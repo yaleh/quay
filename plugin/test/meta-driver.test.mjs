@@ -97,6 +97,7 @@ import {
   collectParkingReadings,
   readingsDigestPartsForParking,
   readingsDigestPartsForDraftGoals,
+  readingsDigestPartForOngoingTakeDevelopRefusal,
   selectDraftGoals,
   deriveDraftGoals,
   readGoalFirstAddSecs,
@@ -788,7 +789,10 @@ const mkReadings = (verdict, noise = 'n1') => ({
   divergences: verdict === 'pass' ? [{ id: 'AC-001', kind: 'pass-but-unflipped', status: 'active', verdict, reason: noise }] : [],
   // 生态读数带上每轮都变的量（staleSecs/记录数），用来证明它们【不】进摘要。
   drivers: [{ kind: 'promotion', running: true, supervisorAlive: true, driverAlive: true, carrierRecords: noise.length, carrierLastTs: null, staleSecs: noise.length }],
-  syncHealth: { window: 200, ffSynced: 1, notFf: 2, ffError: 0, semanticBegin: 0, semanticResolved: 0, semanticConflict: 0, semanticAlignFailed: 0, semanticFfFailed: 0, lastDocToDevelop: 'ok', lastEvent: 'doc-develop-sync-not-ff', lastTs: null },
+  syncHealth: { window: 200, ffSynced: 1, notFf: 2, ffError: 0, semanticBegin: 0, semanticResolved: 0, semanticConflict: 0, semanticAlignFailed: 0, semanticFfFailed: 0, lastDocToDevelop: 'ok', lastEvent: 'doc-develop-sync-not-ff', lastTs: null,
+    // gap-meta-collectsynchealth-2 — 生产读数里这一维恒在场；夹具照生产形态给「查过、没有在持续的拒绝」，
+    // ⛔ 不给缺席（缺席在摘要里是独立 token `sync-refusal:unknown:-`，会让「摘要不随噪声变」测到别的东西）。
+    ongoingTakeDevelopRefusal: { state: 'none', cause: null, withinWindow: false } },
   metaRecords: [],
   // gap-meta-extractnotevaluatedchecker — 三态读数（⛔ 不是 string[]）：这里给「测得、本轮零个」。
   inertCheckers: { evaluated: true, names: [], cause: null },
@@ -1867,6 +1871,148 @@ test('readingsDigest 负臂（消抖）: 同一 refused 阻塞再采集一轮（
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// gap-meta-collectsynchealth-2 — 窗口内的计数**结构上**看不到「持续拒绝」：写侧按同因消抖（一次阻塞 =
+// 一条事件），那条事件随窗口滑动滚出去之后 `semanticTakeDevelopRefused` 归零，而阻塞仍在 ⇒ 与「失败了
+// 没落痕」同形（生产读数：同一窗口 semanticBegin=40、终局 1，lastDocToDevelop 还是 "ok"）。
+test('collectSyncHealth: 窗口【外】的仍在持续的 take-develop 拒绝必须被暴露（⛔ 窗口内计数为 0 ≠ 没有拒绝）', () => {
+  const mk = (name, rows, window) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `meta-driver-ongoing-${name}-`));
+    fs.mkdirSync(path.join(dir, '.quay'), { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, '.quay', 'doc-develop-sync.jsonl'),
+      rows.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\n') + '\n',
+    );
+    return { dir, h: collectSyncHealth(dir, window) };
+  };
+  const refusal = { ts: '2026-12-15T07:00:00Z', event: 'doc-develop-sync-semantic-take-develop-refused', phase: 'take-develop', reason: 'dirty-working-tree', offendingPaths: ['tasks/x.md'] };
+  const begin = (ts) => ({ ts, event: 'doc-develop-sync-semantic', phase: 'begin' });
+  const conflict = (ts) => ({ ts, event: 'doc-develop-sync-semantic-conflict', phase: 'merge' });
+  const dirs = [];
+  try {
+    // 载体的**生产形态**：一条拒绝，其后是两轮 begin+conflict（同因拒绝被消抖成一条）。
+    const ongoingRows = [refusal, begin('2026-12-15T07:01:00Z'), conflict('2026-12-15T07:02:00Z'), begin('2026-12-15T07:03:00Z'), conflict('2026-12-15T07:04:00Z')];
+
+    // ① 窗口=4 ⇒ 拒绝事件（第 0 行）在窗口外 ⇒ 计数为 0（这正是缺陷的读数形态）。
+    const outside = mk('outside', ongoingRows, 4);
+    dirs.push(outside.dir);
+    assert.equal(outside.h.semanticTakeDevelopRefused, 0, '前提：拒绝事件确实落在计数窗口之外（⛔ 否则本用例什么也没证明）');
+    assert.equal(outside.h.semanticConflict, 2, '前提：窗口内只有两轮 conflict，没有任何终局');
+    assert.equal(outside.h.ongoingTakeDevelopRefusal.state, 'ongoing', '⛔ 窗口内 0 条拒绝事件 ≠ 没有在持续的拒绝');
+    assert.equal(outside.h.ongoingTakeDevelopRefusal.cause.reason, 'dirty-working-tree', '成因必须带出（人要知道该清什么）');
+    assert.deepEqual(outside.h.ongoingTakeDevelopRefusal.cause.offendingPaths, ['tasks/x.md']);
+    assert.equal(outside.h.ongoingTakeDevelopRefusal.withinWindow, false, '该事件在窗口外 ⇒ 这就是「计数为 0 而阻塞仍在」的成因');
+
+    // ② 同一载体、窗口够大 ⇒ 计数与持续态**同时**成立（证明①的 0 是窗口造成的，不是拒绝不存在）。
+    const inWindow = mk('inwindow', ongoingRows);
+    dirs.push(inWindow.dir);
+    assert.equal(inWindow.h.semanticTakeDevelopRefused, 1);
+    assert.equal(inWindow.h.ongoingTakeDevelopRefusal.state, 'ongoing');
+    assert.equal(inWindow.h.ongoingTakeDevelopRefusal.withinWindow, true);
+
+    // ③ 清除事件在其后 ⇒ 阻塞结束（⛔ 不能恒报 ongoing：那会让「一直在被拒」恒为真、语义半每轮被叫醒）。
+    const cleared = mk('cleared', [...ongoingRows, { ts: '2026-12-15T07:05:00Z', event: 'doc-develop-sync-semantic-resolved', phase: 'done' }], 4);
+    dirs.push(cleared.dir);
+    assert.equal(cleared.h.ongoingTakeDevelopRefusal.state, 'none');
+    assert.equal(cleared.h.ongoingTakeDevelopRefusal.cause, null);
+
+    // ④ 从未拒绝 ⇒ none（「查过、没有在持续的拒绝」是判定，⛔ 不与未知共用取值）。
+    const never = mk('never', [begin('2026-12-15T07:01:00Z'), conflict('2026-12-15T07:02:00Z')]);
+    dirs.push(never.dir);
+    assert.equal(never.h.ongoingTakeDevelopRefusal.state, 'none');
+
+    // ⑤ 载体缺失/读不出 ⇒ unknown（硬规则 6：缺值 = 未查，不是「没有在持续的拒绝」）。
+    const missing = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-ongoing-missing-'));
+    dirs.push(missing);
+    assert.equal(collectSyncHealth(missing).ongoingTakeDevelopRefusal.state, 'unknown', '载体缺失 ⛔ 不得与 none 同形');
+
+    // ⑥ 坏行【在】拒绝之后 ⇒ 无法排除其后有被吞掉的清除事件 ⇒ unknown（⛔ 不是 ongoing，也不是 none）。
+    const corruptAfter = mk('corrupt-after', [refusal, 'THIS IS NOT JSON']);
+    dirs.push(corruptAfter.dir);
+    assert.equal(corruptAfter.h.ongoingTakeDevelopRefusal.state, 'unknown', '坏行在拒绝之后 ⇒ 持续与否不可知');
+
+    // ⑦ 坏行在拒绝【之前】（更旧）⇒ 不影响结论（按位置判定，不按「载体里有没有坏行」判定）。
+    const corruptBefore = mk('corrupt-before', ['THIS IS NOT JSON', refusal, begin('2026-12-15T07:01:00Z')]);
+    dirs.push(corruptBefore.dir);
+    assert.equal(corruptBefore.h.ongoingTakeDevelopRefusal.state, 'ongoing', '更旧的坏行不影响「拒绝之后没有清除事件」');
+  } finally {
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('collectSyncHealth: 窗口内逐轮 doc→develop 结局必须**计数**（⛔ 只留最后一条 ⇒ 39 轮失败读成健康）', () => {
+  const mk = (rows, window) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-d2d-count-'));
+    fs.mkdirSync(path.join(dir, '.quay'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.quay', 'doc-develop-sync.jsonl'), rows.map((x) => JSON.stringify(x)).join('\n') + '\n');
+    return { dir, h: collectSyncHealth(dir, window) };
+  };
+  const d2d = (v, i) => ({ ts: `2026-12-15T07:${String(i).padStart(2, '0')}:00Z`, event: 'doc-develop-sync-bidirectional', phase: 'done', developToDoc: 'not-ff', docToDevelop: v });
+  const dirs = [];
+  try {
+    // 生产形态：38 轮失败 + 最后一条成功 ⇒ lastDocToDevelop 是 "ok"（看着健康），而失败痕迹其实都在。
+    const failedThenOk = [...Array.from({ length: 38 }, (_, i) => d2d('false', i % 60)), d2d('true', 59)];
+    const a = mk(failedThenOk);
+    dirs.push(a.dir);
+    assert.equal(a.h.lastDocToDevelop, 'ok', '前提：窗口末尾是成功的（这正是「看起来健康」的成因）');
+    assert.equal(a.h.docToDevelopEvents, 39, '每一轮的 bidirectional 都要计入分母');
+    assert.equal(a.h.docToDevelopFailed, 38, '⛔ 只留最后一条会让这 38 轮失败在读数里消失');
+    // 原生布尔与字符串两种写侧形态都认（旧事件是布尔）。
+    const b = mk([{ ts: '2026-12-15T07:00:00Z', event: 'doc-develop-sync-bidirectional', docToDevelop: false }]);
+    dirs.push(b.dir);
+    assert.equal(b.h.docToDevelopFailed, 1, '原生布尔 false 也算失败');
+    // 无法识别的取值 ⛔ 不算进任何一边，只进分母（缺值 = 未查，硬规则 6）。
+    const c = mk([{ ts: '2026-12-15T07:00:00Z', event: 'doc-develop-sync-bidirectional', docToDevelop: 'maybe' }]);
+    dirs.push(c.dir);
+    assert.equal(c.h.docToDevelopEvents, 1);
+    assert.equal(c.h.docToDevelopFailed, 0, '读不懂的值 ⛔ 不得算成失败');
+    assert.equal(c.h.lastDocToDevelop, 'unknown');
+    // 窗口内一条都没有 ⇒ 分母为 0（这一维**未测量**）⇒ ⛔ 不得读成「全部成功」。
+    const d = mk([{ ts: '2026-12-15T07:00:00Z', event: 'doc-develop-sync-ff-synced' }]);
+    dirs.push(d.dir);
+    assert.equal(d.h.docToDevelopEvents, 0, '分母 0 = 未测量（⛔ 不是 0 次失败）');
+    assert.equal(d.h.docToDevelopFailed, 0);
+    // 窗口滑走后计数随之下降（⛔ 不是全载体累计——那两个量分属不同问题）。
+    const e = mk(failedThenOk, 2);
+    dirs.push(e.dir);
+    assert.equal(e.h.docToDevelopEvents, 2, '窗口=2 ⇒ 只数最后两条');
+  } finally {
+    for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('readingsDigest: 持续拒绝进摘要（阻塞开始/清除各变一次），持续期间不变', () => {
+  const withRefusal = (state, reason) => {
+    const r = mkReadings('pass', 'same');
+    r.syncHealth = {
+      ...r.syncHealth,
+      ongoingTakeDevelopRefusal: { state, cause: state === 'ongoing' ? { reason, offendingPaths: ['tasks/x.md'], ts: '2026-12-15T07:00:00Z' } : null, withinWindow: false },
+    };
+    return r;
+  };
+  // 正臂：none → ongoing 是一次结论变更 ⇒ 摘要必须变（否则阻塞开始不唤醒语义半，本维度等于不存在）。
+  assert.notEqual(readingsDigest(withRefusal('none')), readingsDigest(withRefusal('ongoing', 'dirty-working-tree')));
+  // 成因变更（人该清的东西变了）⇒ 摘要必须变。
+  assert.notEqual(
+    readingsDigest(withRefusal('ongoing', 'dirty-working-tree')),
+    readingsDigest(withRefusal('ongoing', 'untracked-would-be-overwritten')),
+  );
+  // 负臂（消抖）：同一持续态再采集一次 ⇒ 摘要相同（⛔ 每轮唤醒语义半）。
+  assert.equal(readingsDigest(withRefusal('ongoing', 'dirty-working-tree')), readingsDigest(withRefusal('ongoing', 'dirty-working-tree')));
+  // 字段结构性缺失（旧读数对象）⇒ 与 unknown 同 token，⛔ 不与 none 同形（硬规则 3b）。
+  const missing = mkReadings('pass', 'same');
+  delete missing.syncHealth.ongoingTakeDevelopRefusal;
+  assert.equal(readingsDigestPartForOngoingTakeDevelopRefusal(undefined), 'sync-refusal:unknown:-');
+  assert.notEqual(readingsDigest(missing), readingsDigest(withRefusal('none')), '缺字段 ⛔ 不得与「没有在持续的拒绝」同形');
+  assert.equal(readingsDigest(missing), readingsDigest(withRefusal('unknown')));
+  // 负臂（⛔ 计数不进摘要）：`docToDevelopFailed` 每轮都可能变，进摘要会让变化检测恒为真、闸失效。
+  const withCount = (n) => {
+    const r = mkReadings('pass', 'same');
+    r.syncHealth = { ...r.syncHealth, docToDevelopEvents: n + 1, docToDevelopFailed: n };
+    return r;
+  };
+  assert.equal(readingsDigest(withCount(3)), readingsDigest(withCount(9)), '逐轮失败计数 ⛔ 不得进摘要');
 });
 
 test('collectDriverReadings: 覆盖全部注册 kind；读不出时刻 ⇒ staleSecs=null（⛔ 不填 0 冒充刚刚）', () => {
@@ -3700,7 +3846,10 @@ test('gap-meta-actionrecordfailures-...: digest 与修复前逐字相同；改�
   // ⚠️ 2026-12-15 重钉（gap-meta-lastroundoutcome）：drivers 行新增**轮终态 token**（`drv:<kind>:…:<outcome>`），
   // digest 的组成因此**有意**改变一次 ⇒ golden 重取。本测试真正守的是下面两臂（越阈签名变则变、
   // 计数/时刻变则不变），golden 只是这两臂的基线；⛔ 别把它当成「digest 永不改变」的契约。
-  const golden = 'bfb54e1df88a5e43';
+  // ⚠️ 2026-12-15 再钉一次（gap-meta-collectsynchealth-2）：`syncHealth.ongoingTakeDevelopRefusal` 进摘要
+  // （新增 token `sync-refusal:<state>:<reason>`，理由见该函数注释：窗口内的拒绝计数在阻塞持续期间为 0，
+  // 不单列这一维则阻塞开始/清除不会唤醒语义半）。同样是**有意**变更 ⇒ 同一夹具重取。
+  const golden = '0a14f8aa38e3bfbb';
   assert.equal(readingsDigest(withAfr(reading)), golden, 'digest 必须与修复前逐字相同');
 
   // 正臂：改动任一条**越阈**签名 ⇒ digest 必变。
