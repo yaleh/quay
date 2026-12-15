@@ -1,7 +1,7 @@
 ---
 id: gap-meta-roundterminaloutcome
 title: A goal round that gated nothing reads as `verified` in the drivers reading
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
