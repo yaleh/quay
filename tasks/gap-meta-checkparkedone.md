@@ -1,7 +1,7 @@
 ---
 id: gap-meta-checkparkedone
 title: unpark 判据把散文里引用的已废弃谓词当成可跑命令，且裸 shell 赋值恒 exit 0 ⇒ 假的 unpark-passed
-status: done
+status: ready
 labels:
   - meta-driver
   - driver-candidate
