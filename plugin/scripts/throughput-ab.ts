@@ -128,6 +128,10 @@ import { samplesInWindow, windowMeanStall, type PsiSample } from "./psi-window-j
 // re-declared here: a local copy would be a second home free to drift from what dispatch actually uses.
 import { driverCap, loadDriverConfig } from "./driver-config.ts";
 import { computeDesiredBand, type BandName } from "./cap-from-gate.ts";
+// AC-983: the round carrier's retained history is read through carrier-retention's OWN reader
+// (`readAllRecords`: segment order + `segments.json` + gunzip). ⛔ A second segment-iteration /
+// gunzip implementation here would be a second home free to disagree with what retention writes.
+import { readAllRecords } from "./carrier-retention.ts";
 // AC-983: carriers are gitignored runtime state — a task worktree does not have them. The SAME
 // resolution convention every carrier reader in the tree uses (`--root` → QUAY_MAIN_CHECKOUT → repoRoot).
 import { resolveCarrierRoot } from "./perfile-failure-rate.ts";
@@ -3112,15 +3116,29 @@ export interface CapacityCarrierRead {
   lineCount: number;
   malformedLines: number;
   undatedLines: number;
-  /** Earliest / latest round timestamp anywhere in the FILE. */
+  /** Earliest / latest round timestamp anywhere in the read history (live ∪ archive). */
   fileFirstMs: number | null;
   fileLastMs: number | null;
+  /** Retained archive segments the carrier's manifest/disk scan enumerated. The rounds above are read
+   *  from live ∪ archive; this is the witness that the archive arm was consulted (0 = nothing
+   *  rotated), so "no archive" and "archive read" cannot look the same from outside. */
+  archiveSegments: number;
+  archiveSource: "manifest" | "disk" | "none";
   /** Rounds whose own timestamp is inside [startMs, endMs). */
   samples: CapacityRoundSample[];
 }
 
 /** Read `.quay/outer-round.jsonl` into round samples. `cap` is supplied by the caller (the config
- *  single source) — ⛔ the carrier's own `occupancy.cap` is a hardcoded literal, see the 口径 note. */
+ *  single source) — ⛔ the carrier's own `occupancy.cap` is a hardcoded literal, see the 口径 note.
+ *
+ *  The LIVE carrier is read TOGETHER WITH its retained archive. `carrier-retention.ts` rotates a
+ *  whole-line prefix into `.quay/archive/outer-round.jsonl/*.jsonl[.gz]` as a MOVE, so (segments in
+ *  order, then live) is the pre-archive file byte-for-byte: reading both is ONE history, ⛔ not two.
+ *  The segment order / `segments.json` / gunzip logic is NOT re-implemented here — it lives once in
+ *  `readAllRecords` (the same discipline instrument-decay-check.ts follows for its carrier).
+ *  Without this, a window whose rounds were rotated away reads as UNCOVERED: measured 2026-12-15, the
+ *  baseline arm's coverage fell to 31.8% ⇒ `capacity-carrier-not-covering-window`, AC-983 stuck at
+ *  not-evaluated for 16 consecutive rounds — a retention artifact reported as a measurement gap. */
 export function readCapacityRounds(root: string, startMs: number, endMs: number, cap: number): CapacityCarrierRead {
   const file = path.join(root, CAPACITY_CARRIER_REL);
   const base: CapacityCarrierRead = {
@@ -3133,14 +3151,18 @@ export function readCapacityRounds(root: string, startMs: number, endMs: number,
     undatedLines: 0,
     fileFirstMs: null,
     fileLastMs: null,
+    archiveSegments: 0,
+    archiveSource: "none",
     samples: [],
   };
-  let raw: string;
-  try {
-    raw = fs.readFileSync(file, "utf8");
-  } catch (e) {
-    return { ...base, reason: CAPACITY_REASON.roundCarrierMissing, detail: `${file}: ${(e as Error).message}` };
+  const history = readAllRecords(file);
+  // "Missing" is decided on the FULL history, not on the live path alone: a rotated carrier can have
+  // an absent live tail with its entire history in archive segments (that must read as covered), and
+  // an empty live file with no segments is `carrier-unreadable`, ⛔ not `missing` (3b: three states).
+  if (history.segments.length === 0 && !fs.existsSync(file)) {
+    return { ...base, reason: CAPACITY_REASON.roundCarrierMissing, detail: `${file}: no live carrier and no archive segment` };
   }
+  const raw = history.text;
   const samples: CapacityRoundSample[] = [];
   let lineCount = 0;
   let malformedLines = 0;
@@ -3189,6 +3211,8 @@ export function readCapacityRounds(root: string, startMs: number, endMs: number,
     undatedLines,
     fileFirstMs: Number.isFinite(firstMs) ? firstMs : null,
     fileLastMs: Number.isFinite(lastMs) ? lastMs : null,
+    archiveSegments: history.segments.length,
+    archiveSource: history.source,
     samples,
   };
 }
@@ -3607,7 +3631,12 @@ function capacityMethod(
   return {
     roundCarrier: rounds.path,
     roundCarrierType: "the resident driver's unconditional per-round record (outer-driver.ts)",
-    roundCarrierRecords: { total: rounds.lineCount, inUnionWindow: rounds.samples.length, malformed: rounds.malformedLines, undated: rounds.undatedLines },
+    roundCarrierRecords: { total: rounds.lineCount, inUnionWindow: rounds.samples.length, malformed: rounds.malformedLines, undated: rounds.undatedLines, archiveSegments: rounds.archiveSegments },
+    roundCarrierHistoryRule:
+      `the round carrier is read as live ∪ retained archive (${rounds.archiveSource}): carrier-retention.ts rotates a ` +
+      "whole-line prefix as a MOVE, so segments-then-live is the pre-archive file exactly — one history, ⛔ not two. " +
+      "archiveSegments=0 says nothing was rotated; >0 says the archive arm was consulted (a bounded carrier must not " +
+      "read as an uncovered arm)",
     poolWidthSource: `driverCap(${root},"worker") = ${pool} — plugin/scripts/drivers.yml via driver-config (the dispatcher's own single source)`,
     poolWidthRule:
       "⛔ NOT occupancy.cap from the round carrier: outer-driver.occupancyRoutine invokes slot-refill with a hardcoded " +

@@ -33,6 +33,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
 import {
   buildCarrier,
@@ -1864,6 +1865,8 @@ test("write mode refuses to overwrite an incumbent it could not parse (never a s
 //   (c9) a late start INSIDE the  ⇒ evaluated:true with uncoveredHours declared ⇒ ⛔ never a capacity loss
 //        coverage floor
 //   (c10) the REAL workspace     ⇒ the production carrier path is exercised, not only fixtures
+//   (c13) retention rotated a    ⇒ the ARCHIVE segments are read together with the live tail, so a
+//         whole-line prefix          bounded carrier is not reported as an uncovered arm
 
 const ROUND_STEP_MS = 60_000;
 const PSI_STEP_MS = 30_000;
@@ -1889,6 +1892,31 @@ function writeRoundCarrier(repo, { fromMs, toMs, stepMs = ROUND_STEP_MS, outage 
   }
   fs.writeFileSync(path.join(dir, "outer-round.jsonl"), rows.join("\n") + "\n");
   return rows.length;
+}
+
+/** Rotate the carrier's `[fromMs, splitAtMs)` prefix into ONE gzip archive segment and leave
+ *  `[splitAtMs, toMs)` as the live tail — the exact shape `carrier-retention.ts` writes (a MOVE, so
+ *  segment text + live text is the pre-archive file byte-for-byte; nothing is duplicated). */
+function rotateRoundCarrier(repo, { fromMs, splitAtMs, toMs, stepMs = ROUND_STEP_MS }) {
+  const dir = path.join(repo, ".quay", "archive", "outer-round.jsonl");
+  fs.mkdirSync(dir, { recursive: true });
+  const archived = [];
+  for (let t = fromMs; t < splitAtMs; t += stepMs) archived.push(JSON.stringify(roundRecord(t)));
+  const live = [];
+  for (let t = splitAtMs; t < toMs; t += stepMs) live.push(JSON.stringify(roundRecord(t)));
+  const gz = gzipSync(Buffer.from(archived.join("\n") + "\n", "utf8"));
+  const file = `outer-round.${isoAt(splitAtMs).slice(0, 10)}.jsonl.gz`;
+  fs.writeFileSync(path.join(dir, file), gz);
+  fs.writeFileSync(
+    path.join(dir, "segments.json"),
+    JSON.stringify({
+      version: 1,
+      carrier: "outer-round.jsonl",
+      segments: [{ file, bytes: gz.length, lines: archived.length, archivedAt: isoAt(splitAtMs) }],
+    }),
+  );
+  fs.writeFileSync(path.join(repo, ".quay", "outer-round.jsonl"), live.join("\n") + "\n");
+  return { archived: archived.length, live: live.length };
 }
 
 /** Write ONE `suite-load-<runId>.jsonl` PSI series at `cpu_stall` over [fromMs, toMs). */
@@ -2131,4 +2159,41 @@ test("(c12) the CLI summary reports the verdict when capacity IS evaluated (the 
   const written = JSON.parse(fs.readFileSync(out, "utf8"));
   assert.equal(written.effectiveCapacity.evaluated, true);
   assert.equal(written.effectiveCapacity.verdict, "comparable");
+});
+
+test("(c13) a rotated archive segment is read WITH the live tail (retention ⛔ never reads as uncovered)", (t) => {
+  // Retention bounds the carrier by moving a whole-line prefix into
+  // `.quay/archive/outer-round.jsonl/*.jsonl.gz`. A reader that opens only the LIVE path then sees no
+  // round before the split, so the older arm is refused as "carrier does not cover the window"
+  // (measured 2026-12-15: baseline coverage 31.8% ⇒ AC-983 stuck at not-evaluated for 16 rounds) —
+  // a ROTATION ARTIFACT reported as a measurement gap. The segment is the same rounds as a MOVE, so
+  // reading live ∪ archive is one history: no round may be counted twice.
+  const { repo, artifact } = buildCapacityFixture(t, { writeRounds: false });
+  const split = rotateRoundCarrier(repo, { fromMs: BASELINE_START_MS, splitAtMs: BASELINE_END_MS, toMs: NOW_MS });
+
+  // ── negative control (硬规则 2: the predicate must reject a known-FALSE sample) ──
+  // The SAME live tail with the archive absent cannot witness the baseline window, so the green below
+  // can only come from the archive being read — never from a fixture that was already covered.
+  const liveOnly = buildCapacityFixture(t, { writeRounds: false });
+  writeRoundCarrier(liveOnly.repo, { fromMs: BASELINE_END_MS, toMs: NOW_MS });
+  const refused = capacityOf(liveOnly.repo, liveOnly.artifact);
+  assert.equal(refused.evaluated, false, "premise: the live tail alone must NOT be evaluated");
+  assert.equal(refused.reason, CAPACITY_REASON.roundCarrierNotCovering);
+  assert.equal(refused.arms.baseline.coverageRatio, 0, "the live tail reaches none of the baseline window");
+
+  // ── the archive is read ──
+  const cap = capacityOf(repo, artifact);
+  assert.equal(cap.evaluated, true, `the archive segment must be read: ${cap.reason}: ${cap.detail}`);
+  assert.equal(cap.arms.baseline.coverageRatio, 1, "the baseline arm is fully witnessed by live ∪ archive");
+  assert.ok(cap.arms.candidate.coverageRatio >= MIN_CAPACITY_COVERAGE_RATIO,
+    `the live tail still covers the candidate arm; got ${cap.arms.candidate.coverageRatio}`);
+  // The archive arm is DISCLOSED, not silently used (a reader of the carrier can tell 0 segments read
+  // from 1 — the "was retention consulted?" question is answerable from the artifact alone).
+  assert.equal(cap.method.roundCarrierRecords.archiveSegments, 1);
+  // One history, ⛔ not two: every round in the segment and the tail lands in the union window once.
+  assert.equal(cap.method.roundCarrierRecords.total, split.archived + split.live);
+  assert.equal(cap.method.roundCarrierRecords.inUnionWindow, split.archived + split.live,
+    "no round may be double-counted or dropped when the archive is joined to the live tail");
+  assert.ok(Math.abs(cap.arms.baseline.capacityPerHour - 5) < 1e-9,
+    `a fully covered arm reads the pool width; got ${cap.arms.baseline.capacityPerHour}`);
 });
