@@ -98,3 +98,11 @@ File the phase-2 decomposition the investigation already specified: extract R10 
 - `plugin/test/worker-driver-retry-classification.test.mjs`
 - `docs/analysis/worker-driver-decomposition-investigation.md`
 - `tasks/gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revaluation-t.md`
+
+## Blocker
+
+**2026-12-15T17:11:30.597Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 断言签名的提取点只许有一处 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/worker-driver-fan-in-s04.test.mjs,plugin/test/worker-driver-fan-in-s04.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：73c80ee6-9ede-4a01-bf1d-1b8dedef9502
