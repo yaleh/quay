@@ -2,7 +2,7 @@
 id: gap-meta-goal-record-timeout-coverage
 title: AC-985 的期限覆盖门按字面 `node --test` 匹配 ⇒ 最贵的判据 AC-987（嵌套重跑全部 achieved 判据）无
   record timeoutMs，连续 9 轮被 60000ms 默认值杀掉而门仍绿
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
