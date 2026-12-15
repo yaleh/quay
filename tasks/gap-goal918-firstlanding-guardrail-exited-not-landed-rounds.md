@@ -2,7 +2,7 @@
 id: gap-goal918-firstlanding-guardrail-exited-not-landed-rounds
 title: AC-973 三条护栏越线：首轮落地率 −16.86pp 里 26/56 个 landed 任务各多出一轮，25 轮的 round-1 是
   exited-not-landed（任务仍 ready + 遗留 worktree）——修掉该轮次来源后靠干净落地累积转绿
-status: ready
+status: done
 labels:
   - gap
   - defect
