@@ -623,7 +623,10 @@ test("AC1(静态相位) — 机器行/结束行被识别，失败块里指名的
 });
 
 test("AC1(盲区已消除) — 源码现在认得静态相位的机器行（旧读数：grep -c 'STATIC_CHECK_FAILED' = 0）", () => {
-  const src = fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", "worker-driver.ts"), "utf8");
+  // 实现宿主随抽取搬家：R7 relatedness / 静态相位归因 / 重试豁免整簇现在住在 worker-retry-exemption.ts
+  // （tasks/gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revaluation-t）。
+  // pin 跟【实现】走，⛔ 不跟旧路径走——否则它会在搬家后静默变成对一份 no-op 指针的断言。
+  const src = fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", "worker-retry-exemption.ts"), "utf8");
   assert.ok(src.includes("STATIC_CHECK_FAILED"), "归因器必须认得这条机器行（旧实现 grep 计数为 0 ⇒ 该相位对分类器不可见）");
   assert.ok(src.includes("#\\s*suite red static-check"), "静态相位的 suite 收尾行同样被认得");
 });

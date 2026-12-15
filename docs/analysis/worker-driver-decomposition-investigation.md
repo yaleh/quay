@@ -398,6 +398,38 @@ worker-driver.ts（驱动主线，~3284 行）
 
 ---
 
+## 二期落地记录（2026-12-16，`gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revaluation-t`）
+
+上面 §AC5 的反例判据**已经触发**（文件长到 10276 行，远过 ~3300 的阈值）⇒ 按本文自己写下的条件重评并执行第二期。
+落地的是本文 §AC4「第二期」表里**依赖闭合**的那几项；表里没落地的项，理由是可核的结构事实（不是裁量）：
+
+| 表里的候选 | 现状（2026-12-16） | 依据 |
+|---|---|---|
+| `worker-quick-death.ts`（R10） | **已落地，但落在 `worker-pool.ts`**（AC-914 把它并进 `WorkerPool` 的状态机） | `grep -n "QUICK_DEATH\|isQuickDeath" plugin/scripts/worker-pool.ts` |
+| `worker-config.ts`（R9） | **本任务落地**：6 个 parse/exit-code 导出 + `parseDispatchWakeMode` / `parseDispatchWakeDebounceMs` + 两个缺省常量（`RESIDENT_INTERVAL_MS_DEFAULT` / `RECONCILE_INTERVAL_SECS_DEFAULT`，值仍派生自 driver-config） | 本文件顶部的 import/re-export 块 + `plugin/scripts/worker-config.ts` |
+| `worker-retry-exemption.ts`（R7） | **本任务落地**：relatedness 两信号 + 静态相位归因 + 十态 verdict + 语义兜底台账 + per-run OOM 证据读取（判定簇整体搬迁，语义零改动） | `plugin/scripts/worker-retry-exemption.ts` |
+| `worker-dispatch-store.ts`（R13） | **一半已落地，另一半【不拆】**：类型 / 读写 / 三态判定 7 个导出已在 `driver-shared.ts`；残余 5 个（`orphanDispatchCandidates` / `computeOrphanFinalizedOutcome` / `computeAdoptedOutcome` / `finalizeOrphanDispatch` / `adoptOrphanWorker`）**不是 store，是驱动的结局/清理编排**——它们调用 `computeOutcome` / `cleanupOrphanWorktree` / `appendOutcomeToFile` / `resolveWorkerProcessName`，即本文件的核心主流程。再抽就是「把驱动拆成两半」，且必造值环（`import-graph-check` 的 valueSccs 棘轮基线 = 0 ⇒ 直接红）。⇒ 保留在驱动主线，理由与本表「保留在 worker-driver.ts」那行同源 | `grep -n "^export function finalizeOrphanDispatch" -A40 plugin/scripts/worker-driver.ts` 可见其对 `computeOutcome` / `cleanupOrphanWorktree` 的直接调用 |
+
+**判据（可复核，⛔ 不是「看起来小了」）**：
+
+```bash
+cd <repo-root>
+wc -l plugin/scripts/worker-driver.ts      # 10276 → 8963（-1313）
+wc -l plugin/scripts/worker-config.ts      # 112（新增）
+wc -l plugin/scripts/worker-retry-exemption.ts  # 1376（新增）
+node --experimental-strip-types plugin/scripts/import-graph-check.ts   # valueSccs=0（搬家没造值环）
+```
+
+**三条不变量（搬迁必须证明的、零语义漂移）**：
+
+1. **导入面逐字不变**：`worker-driver.ts` 的 ESM 导出集合在搬家前后**同集**（295 → 297，增量为两个原本私有、搬迁后必须导出的 helper：`suiteTokenDetail` / `compactRelatednessNote`；⛔ 无一个导出丢失）。判据 = 同一进程里 `import` 前后两棵树并差集。
+2. **判定语义零改动**：搬的是文本位置，不是判据；`plugin/test/worker-driver-retry-classification.test.mjs`（49 项）与 `worker-driver.test.mjs` / `worker-driver-suite-oom-attribution.test.mjs` 全绿，覆盖十态 verdict 的正负臂。
+3. **目录级环仍为 0**：AC-916 的结构闸（`import-graph-check` 的 valueSccs / typeSccs）+ archguard 目录环读数不升。
+
+**剩余的量（诚实读数，⛔ 不粉饰）**：8963 行仍是本仓库最大的脚本。剩下的体量是**驱动主线本身**（派发环 / `runOneWorker` / 结局处理 / 落地判定 / 常驻环 / prompt 构造），本文 §AC4 已判定「再拆就是把驱动骨架拆散，收益为负」。⇒ 本调查的建议在二期落地后更新为：**拆到 R9/R7（+ R15/R10 已落地）为止；下一步若还要降，目标不是继续切文件，而是把驱动主线的「结局处理注册表」之外的编排也变成扩展点**（AC-915 已开了这个口子）。
+
+---
+
 ## 附：可复核命令（读者可独立验证本文每个数字）
 
 ```bash
