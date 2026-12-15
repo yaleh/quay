@@ -2,7 +2,7 @@
 id: AC-986
 title: GOAL-918 的 goal 级处置必须与载体自带的护栏读数对账：护栏臂为 fail 时 goalOutcome 必须点名违例臂，且
   verdict 不得是 achieved
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -69,6 +69,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-15T08:51:55.164Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
