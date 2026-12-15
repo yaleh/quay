@@ -2196,4 +2196,21 @@ test("(c13) a rotated archive segment is read WITH the live tail (retention ⛔ 
     "no round may be double-counted or dropped when the archive is joined to the live tail");
   assert.ok(Math.abs(cap.arms.baseline.capacityPerHour - 5) < 1e-9,
     `a fully covered arm reads the pool width; got ${cap.arms.baseline.capacityPerHour}`);
+
+  // ── a FULLY rotated carrier: the live path is GONE, the whole history is in one archive segment ──
+  // Retention can leave an absent live path. That is still a readable carrier — the third state stays
+  // `carrier-missing` only when there is neither a live path NOR a segment, so "rotated away" never
+  // collapses back into "missing" (the 3b trap in its other direction).
+  const fullyRotated = buildCapacityFixture(t, { writeRounds: false });
+  const all = rotateRoundCarrier(fullyRotated.repo, { fromMs: BASELINE_START_MS, splitAtMs: NOW_MS, toMs: NOW_MS });
+  fs.rmSync(path.join(fullyRotated.repo, ".quay", "outer-round.jsonl"));
+  const archiveOnly = capacityOf(fullyRotated.repo, fullyRotated.artifact);
+  assert.equal(archiveOnly.evaluated, true,
+    `an archive-only carrier must be readable, ⛔ not carrier-missing: ${archiveOnly.reason}: ${archiveOnly.detail}`);
+  assert.equal(archiveOnly.method.roundCarrierRecords.archiveSegments, 1);
+  assert.equal(archiveOnly.method.roundCarrierRecords.total, all.archived);
+  assert.equal(archiveOnly.method.roundCarrierRecords.inUnionWindow, all.archived);
+  assert.equal(archiveOnly.arms.baseline.coverageRatio, 1, "the archive alone witnesses the baseline window");
+  assert.ok(archiveOnly.arms.candidate.coverageRatio >= MIN_CAPACITY_COVERAGE_RATIO,
+    `…and the candidate window; got ${archiveOnly.arms.candidate.coverageRatio}`);
 });
