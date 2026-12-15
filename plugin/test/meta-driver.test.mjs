@@ -129,7 +129,10 @@ import { createHash } from 'node:crypto';
 import { computeRoundRecord } from '../scripts/quality-gate-driver.ts';
 // 轮终态读数的单一实现（gap-meta-lastroundoutcome）：分类谓词与尾部读取住在 Layer 0 载体读数里，
 // 测试直接 import 那一个（⛔ 不在测试里重写一份「什么是失败轮」——重写的判据测的是抄写，不是行为）。
-import { driverRoundTerminalReading, roundTerminalOutcome } from '../scripts/driver-carrier-readings.ts';
+import { BYPASS_FACT_NAMES, driverRoundTerminalReading, roundTerminalOutcome } from '../scripts/driver-carrier-readings.ts';
+// 旁路 fact 的**写侧**名字（gap-meta-targethealthfact）：读侧名册必须与它一致，pin 断言 import 两侧
+// 各自的真相源，⛔ 不在测试里重抄一个字面量（重抄的断言测的是抄写）。
+import { TARGET_HEALTH_FACT_NAME } from '../scripts/goal-driver.ts';
 import { createMetaStore } from '../../packages/quay/src/meta-store.ts';
 // 停放载体的路径单一真相源（⛔ 测试里不重拼字面量：重拼一份就等于允许生产方换路径而测试仍绿）。
 import { PARKING_READING_REL, readUnparkDeclaration } from '../scripts/needs-human-parking-recheck.ts';
@@ -4791,6 +4794,45 @@ test('roundTerminalOutcome: Fact state not-evaluated ⇒ 独立取值（⛔ 折�
   assert.equal(
     roundTerminalOutcome({ round: 11, facts: [{ name: 'goal-ring', state: 'not-evaluated' }, { name: 'x', state: 'failed' }] }),
     'failed',
+  );
+});
+
+// ── gap-meta-targethealthfact ────────────────────────────────────────────────────────────────────
+// 缺陷：goal-driver 在 runGoalRound 之外追加一条**旁路** fact（goal-target-health），未声明目标/
+// 探针失败时结构上恒为 `not-evaluated`；上面的谓词把它与相位 fact 一视同仁 ⇒ goal 轮**结构上**
+// 永远读不成 verified，`drivers.goal.consecutiveFailedRounds` 只能单调上升（实测 2026-12-15：187 且
+// truncated），健康的 goal driver 与死掉的同形（硬规则 4）。
+// 修法：旁路 fact 的 state **不参与判定**（读侧登记面 = BYPASS_FACT_NAMES 一份，⛔ 不新建并行机制）。
+test('roundTerminalOutcome: 旁路 fact 的 state 不决定整轮终态（⛔ 恒红读数，硬规则 4）', () => {
+  const bypass = { name: 'goal-target-health', state: 'not-evaluated', reason: 'no-target-configured' };
+  const phases = ['goal-ring', 'goal-sufficiency', 'goal-objective', 'goal-gaps', 'goal-next']
+    .map((name) => ({ name, state: 'verified', reason: null }));
+  // 生产形态（.quay/goal-round.jsonl 2026-12-15T10:15:03.847Z）：自己相位全 verified + 旁路读数
+  // not-evaluated（cause=probe-failed）⇒ 这一轮**跑完了**，⛔ 不得因旁路读数读成未评估。
+  assert.equal(roundTerminalOutcome({ round: 1, ts: '2026-12-15T00:00:00Z', facts: [...phases, bypass] }), 'verified');
+  // 负控制①：旁路 fact 之外仍有相位事实在 not-evaluated ⇒ 仍是 not-evaluated（⛔ 修成「一律绿」）。
+  assert.equal(
+    roundTerminalOutcome({ round: 2, ts: '2026-12-15T00:00:01Z', facts: [{ name: 'goal-ring', state: 'not-evaluated', reason: 'round completed at a stop boundary' }, bypass] }),
+    'not-evaluated',
+  );
+  // 负控制②：旁路 fact 说自己 failed 也不得把这一轮标成失败（它不参与任何判定）——而参与判定的
+  // fact failed 仍然红（下一行是同一记录里比对，⛔ 不是「全都不算」）。
+  assert.equal(
+    roundTerminalOutcome({ round: 3, facts: [...phases, { name: 'goal-target-health', state: 'failed', reason: 'probe boom' }] }),
+    'verified',
+  );
+  assert.equal(
+    roundTerminalOutcome({ round: 4, facts: [...phases, { name: 'goal-gaps', state: 'failed', reason: 'boom' }] }),
+    'failed',
+  );
+});
+
+test('BYPASS_FACT_NAMES 与生产者的 fact 名字一致（改名必须同步登记，⛔ 静默失配）', () => {
+  // 读侧登记面是唯一正本，写侧的名字是它自己的导出 ⇒ 两处一致由这条 pin 断言保守（改名不登记 ⇒ 红）。
+  assert.ok(
+    BYPASS_FACT_NAMES.has(TARGET_HEALTH_FACT_NAME),
+    `${TARGET_HEALTH_FACT_NAME} 未登记进 driver-carrier-readings.ts 的 BYPASS_FACT_NAMES：`
+    + '它的 not-evaluated 会重新决定整轮终态（gap-meta-targethealthfact）',
   );
 });
 

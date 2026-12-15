@@ -20,6 +20,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { DRIVER_KINDS, KNOWN_KINDS } from "../scripts/driver-runtime.ts";
+import { roundTerminalOutcome } from "../scripts/driver-carrier-readings.ts";
 import {
   ROUND_LOG_REL,
   OUTER_CONTROL_STATE_REL,
@@ -176,6 +177,36 @@ test("runResidentOuterLoop writes a halted round when control state is halted", 
   const rec = JSON.parse(fs.readFileSync(roundLog, "utf8").trim());
   assert.equal(rec.action, "halted");
   assert.equal(rec.halted, true);
+});
+
+// gap-meta-computeselfstop: 零推进轮⛔不是「失败轮」。自停条件是一个从不被执行的观测（no-terminate
+// 裁定），把它记成 state:"failed" 会让 driver-carrier-readings 的 failureMarker 把每个空闲轮都判成
+// failed ⇒ drivers.outer.consecutiveFailedRounds 恒增、lastRoundOutcome 恒 failed（硬规则 3b/4）。
+// 判据取假：把实现改回 state:"failed" ⇒ roundTerminalOutcome 变 "failed" ⇒ 本测试红。
+test("no-progress rounds are verified, not failed (self_stop carries the idle observation)", async () => {
+  const root = makeRoot("idle");
+  const roundLog = path.join(root, ROUND_LOG_REL);
+  const routines = [
+    { name: "closure_pass", schedule: EVERY_ROUND, run: () => [{ name: "closure_pass", value: { scanned: 1, closed: 0 }, state: "verified", reason: null }] },
+  ];
+  const code = await runResidentOuterLoop({
+    root, intervalMs: 1, once: false, maxRounds: 3, roundLogFile: roundLog, runId: "idle", json: false, routines,
+  });
+  assert.equal(code, 0);
+  const recs = fs.readFileSync(roundLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(recs.length, 3, "three no-progress rounds ⇒ three round records (the loop does not exit on emptiness)");
+  for (const rec of recs) {
+    const f = rec.facts.find((x) => x && x.name === "self_stop");
+    assert.ok(f, `round ${rec.round} carries a self_stop fact`);
+    assert.notEqual(f.state, "failed", `round ${rec.round} must not record a no-progress round as state:failed`);
+    assert.equal(roundTerminalOutcome(rec), "verified", `round ${rec.round} terminal outcome must be verified, ⛔ not failed`);
+  }
+  // 观测本身没丢：计数连续递增，第 3 轮 tripped=true。
+  assert.deepEqual(recs.map((r) => r.facts.find((x) => x.name === "self_stop").value), [
+    { counter: 1, tripped: false },
+    { counter: 2, tripped: false },
+    { counter: 3, tripped: true },
+  ]);
 });
 
 test("halt 不再终止进程：halted 下 maxRounds=3 ⇒ 3 条 round 记录 round 1/2/3（循环继续）", async () => {

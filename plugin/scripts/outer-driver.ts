@@ -142,7 +142,11 @@ export function parseClosureTerminal(text: string): { scanned: number; closed: n
 }
 
 /** B12 自身停止条件：连续 no-progress 轮计数。progress=true（本轮推进了任务状态）⇒ 归零；false ⇒ 递增。
- *  纯函数，可单测。返回 { counter, shouldStop }——counter >= 3 ⇒ shouldStop（连续 3 轮零推进）。 */
+ *  纯函数，可单测。返回 { counter, shouldStop }——counter >= 3 ⇒ shouldStop（连续 3 轮零推进）。
+ *
+ *  ⛔ `shouldStop` 是**观测**，不是进程终止条件：no-terminate 裁定（见 `runResidentOuterLoop` 的
+ *  halted 注释，gap-drain-on-routine-driver-empties-round-and-respawn-loops）规定零推进轮继续循环，
+ *  所以 loop 从不执行它。调用方⛔不得把「条件成立」翻译成轮的失败态（见循环体内 self_stop 的 WHY）。 */
 export function computeSelfStop(counter: number, progress: boolean): { counter: number; shouldStop: boolean } {
   const next = progress ? 0 : counter + 1;
   return { counter: next, shouldStop: next >= 3 };
@@ -451,11 +455,19 @@ export async function runResidentOuterLoop(opts: ResidentOuterLoopOptions): Prom
     const progress = Number.isFinite(closedCount) && closedCount > 0;
     const selfStop = computeSelfStop(selfStopCounter, progress);
     selfStopCounter = selfStop.counter;
-    if (selfStop.shouldStop) {
-      facts.push({ name: "self_stop", value: { counter: selfStop.counter }, state: "failed", reason: "consecutive 3 rounds no task progress (0 terminal brackets closed)" });
-    } else {
-      facts.push({ name: "self_stop", value: { counter: selfStop.counter }, state: "verified", reason: null });
-    }
+    // B12 是一个**观测**（已连续 N 轮零推进），⛔ 不是这一轮的失败。no-terminate 裁定（见上）规定
+    // 零推进轮继续循环，故该条件从不被执行；把「条件成立」记成 state:"failed" 会让
+    // driver-carrier-readings 的 failureMarker 把**每一个空闲轮**都判成 failed
+    // （fact-failed ⇒ roundTerminalOutcome="failed"），于是 drivers.outer.consecutiveFailedRounds
+    // 恒增、lastRoundOutcome 恒 failed——空闲驱动与坏掉的驱动结构上同形（硬规则 3b/4：
+    // 一个永远为真的读数携带零信息）。轮本身跑完了 ⇒ verified；零推进信号留在 value 里
+    // （counter + tripped），⛔ 不靠失败态承载观测。
+    facts.push({
+      name: "self_stop",
+      value: { counter: selfStop.counter, tripped: selfStop.shouldStop },
+      state: "verified",
+      reason: null,
+    });
 
     const record = computeOuterRoundRecord({ round, runId, pid: process.pid, at: ts(), facts, halted, error: null });
     try { appendHeartbeatLine(roundLogFile, record); } catch { /* 日志写失败不致命 */ }
