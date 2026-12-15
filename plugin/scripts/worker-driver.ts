@@ -2291,10 +2291,14 @@ export function applyDevelopRedObservation(opts: {
       // DoD 反例判据：**把派生读数关掉** —— 读数 `null` ⇒ 判定拿不到读数 ⇒ 动作必然消失；
       // 载体的 `state` / `reds` / `reasonKind` 逐字不变（⛔ 不是把整条求值旁路掉）。
       next.reading = null;
-      next.prioritySignal = developRedPrioritySignal(null, next.evaluatedAt, thresholds);
+      next.prioritySignal = developRedPrioritySignal(null, next.evaluatedAt, {
+        knownReds: next.reds.length, reasonKind: next.reasonKind,
+      }, thresholds);
     } else if (next.prioritySignal !== null) {
       next.prioritySignal = {
-        ...developRedPrioritySignal(next.reading, next.evaluatedAt, thresholds),
+        ...developRedPrioritySignal(next.reading, next.evaluatedAt, {
+          knownReds: next.reds.length, reasonKind: next.reasonKind,
+        }, thresholds),
       };
       if (next.reading !== null && next.prioritySignal.crossed) {
         const actedAt = (opts.now ?? (() => new Date()))().toISOString();

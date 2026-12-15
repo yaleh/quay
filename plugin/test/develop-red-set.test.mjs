@@ -1169,7 +1169,7 @@ test("AC2 (streak axis) — `no-task-side-failures` CARRIES the streak; an unrea
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   fs.writeFileSync(path.join(root, DEVELOP_RED_SET_REL), JSON.stringify({
     develop: D, evaluatedAt: SINCE, state: "not-evaluated", reasonKind: "incomplete", reason: "fixture",
-    reds: [], reading: live, prioritySignal: developRedPrioritySignal(live, SINCE),
+    reds: [], reading: live, prioritySignal: developRedPrioritySignal(live, SINCE, { knownReds: 0, reasonKind: "incomplete" }),
   }), "utf8");
   applyDevelopRedObservation({ root, observation: {
     state: "not-evaluated", task: "gap-fixture-task", evaluatedAt: "2026-12-14T19:40:47.128Z",
@@ -1454,7 +1454,7 @@ test("AC2 — the pure spec builder: a not-evaluated streak with no known red fi
   });
   assert.equal(s2.reading.consecutiveNonClean, 2);
   assert.equal(s2.reading.ageMinutes, 90);
-  const signal = developRedPrioritySignal(s2.reading, s2.evaluatedAt);
+  const signal = developRedPrioritySignal(s2.reading, s2.evaluatedAt, { knownReds: 0, reasonKind: "oom-killed" });
   assert.equal(signal.crossed, true);
   const spec = developRedPriorityTaskSpec(s2, s2.reading, signal);
   assert.deepEqual(spec.labels, ["gap", "priority:p1"]);
@@ -1462,7 +1462,7 @@ test("AC2 — the pure spec builder: a not-evaluated streak with no known red fi
   assert.match(spec.body, /not-evaluated/);
   // …and the clean state can NEVER produce a crossed signal (the ladder is one-directional).
   const cleanReading = advanceDevelopRedReading(null, "2026-12-11T00:00:00.000Z", "clean");
-  assert.equal(developRedPrioritySignal(cleanReading, "2026-12-11T00:00:00.000Z").crossed, false);
+  assert.equal(developRedPrioritySignal(cleanReading, "2026-12-11T00:00:00.000Z", { knownReds: 0, reasonKind: null }).crossed, false);
 });
 
 // ── AC4 / DoD negative control ──────────────────────────────────────────────────────────────────────
@@ -1539,4 +1539,147 @@ test("DoD negative control — turning the derived reading OFF removes the actio
 
   fs.rmSync(rootOn, { recursive: true, force: true });
   fs.rmSync(rootOff, { recursive: true, force: true });
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-develop-baseline-fix-20261215t0822z — a GREEN round with NO known red is not a priority signal
+//
+// PRODUCTION READING (`.quay/develop-red-set.json`, 2026-12-15T09:47:36Z):
+//   {"state":"not-evaluated","reasonKind":"no-observation-on-green-round","reds":[],
+//    "reading":{"consecutiveNonClean":1,"nonCleanSince":"2026-12-15T08:22:57.000Z","ageMinutes":84},
+//    "prioritySignal":{"crossed":true,"triggeredBy":["ageMinutes"],"action":"filed",
+//                      "taskId":"gap-develop-baseline-fix-20261215t0822z"}}
+// The streak started on a GREEN round (suite-end ok at 08:22:57Z) from a CLEAN carrier; every later
+// round was green too (no `baseline-red` step in `.quay/fan-in-step-trace.jsonl`). The age arm then
+// crossed 60min and filed a "fix the develop baseline" p1 task whose body lists NO red file — the
+// requested action has no object. `suppressed` is the honest third value: this axis had no input.
+// ⛔ The suppression is NARROW (green round + zero known reds): a round that TRIED and failed to read
+// develop (`oom-killed`, `task-side-signatures-unevaluable`, …) is still an escalation.
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** The verbatim production carrier above (reds empty, green-round reason, an 84-minute streak). */
+const PRODUCTION_GREEN_CARRIER = () => ({
+  develop: "5271ab41ff1bdb3035aef59fd9a8b1c42b727b19",
+  evaluatedAt: "2026-12-15T09:47:36.000Z",
+  state: "not-evaluated",
+  reasonKind: "no-observation-on-green-round",
+  reason: "no-observation-on-green-round",
+  reds: [],
+  reading: {
+    consecutiveNonClean: 1, nonCleanSince: "2026-12-15T08:22:57.000Z", ageMinutes: 84, state: "not-evaluated",
+  },
+  prioritySignal: null,
+});
+
+function seedCarrier(root, set) {
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(path.join(root, DEVELOP_RED_SET_REL), JSON.stringify(set, null, 2), "utf8");
+}
+
+test("AC1 (production replay) — a green round with zero known reds does NOT cross and files NOTHING", () => {
+  const root = tmpRoot("green-no-reds");
+  seedCarrier(root, PRODUCTION_GREEN_CARRIER());
+  const filed = [];
+  const pri = { enabled: true, filer: makeFiler(root, filed) };
+  // The next round is green too (same shape the production trace shows: no baseline-red step).
+  const res = applyDevelopRedObservation({
+    root,
+    greenRound: { task: "gap-fixture-task", evaluatedAt: "2026-12-15T10:30:00.000Z", develop: "5".repeat(40) },
+    priority: pri,
+  });
+  assert.equal(res.written, true, res.reason ?? "");
+  // The carrier keeps its honest tri-state reading (the green round is not clean, the streak is carried).
+  assert.equal(res.state, "not-evaluated");
+  assert.equal(res.reading.consecutiveNonClean, 1);
+  assert.ok(res.reading.ageMinutes >= 60, `the fixture must span the age arm, got ${res.reading.ageMinutes}`);
+  // …but the priority axis is SUPPRESSED, and suppressed is a value of its own (⛔ not "below threshold").
+  assert.equal(res.prioritySignal.crossed, false);
+  assert.deepEqual(res.prioritySignal.triggeredBy, []);
+  assert.equal(res.prioritySignal.suppressed, "no-observation-on-green-round");
+  assert.equal(res.prioritySignal.action, "none");
+  assert.equal(res.prioritySignal.taskId, null);
+  assert.equal(filed.length, 0, "a green round with no known red must NOT file a baseline-fix task");
+  // The record survives the round-trip through the carrier validator (self-consistent on disk).
+  const onDisk = readDevelopRedSet(root);
+  assert.equal(onDisk.evaluated, true, onDisk.evaluated ? "" : onDisk.reason);
+  assert.equal(onDisk.set.prioritySignal.suppressed, "no-observation-on-green-round");
+  assert.equal(onDisk.set.prioritySignal.crossed, false);
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("AC1 (read side) — the production green-round carrier prints crossed:false + the suppression token", () => {
+  const root = tmpRoot("green-no-reds-read");
+  seedCarrier(root, PRODUCTION_GREEN_CARRIER());
+  const report = JSON.parse(execFileSync("node", [
+    "--no-warnings", "--experimental-strip-types", WORKER_DRIVER, "--develop-red-reading", "--root", root,
+  ], { encoding: "utf8" }).trim());
+  assert.equal(report.state, "not-evaluated", "the tri-state is unchanged by the suppression");
+  assert.equal(report.reds, 0);
+  assert.equal(report.reading.consecutiveNonClean, 1);
+  assert.equal(report.crossed, false, "the 84-minute green-round streak must not read as a crossed signal");
+  assert.deepEqual(report.triggeredBy, []);
+  assert.equal(report.suppressed, "no-observation-on-green-round");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("AC2 (negative control) — a round that TRIED to read develop and failed still crosses with zero reds", () => {
+  const live = {
+    consecutiveNonClean: 2, nonCleanSince: "2026-12-15T08:00:00.000Z", ageMinutes: 90, state: "not-evaluated",
+  };
+  // The SAME reading + zero known reds, but the round is an unreadable evaluation (not a green round):
+  // that is a genuine escalation ("fix the baseline evaluation") and must NOT be suppressed.
+  const signal = developRedPrioritySignal(live, "2026-12-15T09:30:00.000Z", { knownReds: 0, reasonKind: "oom-killed" });
+  assert.equal(signal.crossed, true);
+  assert.deepEqual(signal.triggeredBy, ["ageMinutes"]);
+  assert.equal(signal.suppressed, null);
+});
+
+test("AC2 (negative control) — a green round carrying a KNOWN red still crosses (the stale-red arm survives)", () => {
+  const live = {
+    consecutiveNonClean: 2, nonCleanSince: "2026-12-15T08:00:00.000Z", ageMinutes: 90, state: "not-evaluated",
+  };
+  const signal = developRedPrioritySignal(live, "2026-12-15T09:30:00.000Z", {
+    knownReds: 1, reasonKind: "no-observation-on-green-round",
+  });
+  assert.equal(signal.crossed, true, "a known red that has not been re-verified for >60min is still a priority");
+  assert.deepEqual(signal.triggeredBy, ["ageMinutes"]);
+  assert.equal(signal.suppressed, null);
+});
+
+test("AC2 (validator) — `suppressed` is self-consistent and the field is BACKWARD compatible", () => {
+  const D = "7".repeat(40);
+  const baseSignal = {
+    threshold: { consecutiveNonClean: 3, ageMinutes: 60 },
+    crossed: false, triggeredBy: [], at: "2026-12-15T09:30:00.000Z",
+    action: "none", taskId: null, reason: null, actedAt: null,
+  };
+  const carrier = (prioritySignal) => ({
+    develop: D, evaluatedAt: "2026-12-15T09:30:00.000Z", state: "not-evaluated",
+    reasonKind: "no-observation-on-green-round", reason: "no-observation-on-green-round",
+    reds: [], reading: { consecutiveNonClean: 1, nonCleanSince: "2026-12-15T08:22:57.000Z", ageMinutes: 68, state: "not-evaluated" },
+    prioritySignal,
+  });
+
+  // ① backward compatible: a legacy record with NO `suppressed` key reads as `null` (not "suppressed").
+  const legacy = tmpRoot("suppressed-legacy");
+  seedCarrier(legacy, carrier(baseSignal));
+  const legacyRead = readDevelopRedSet(legacy);
+  assert.equal(legacyRead.evaluated, true);
+  assert.equal(legacyRead.set.prioritySignal.suppressed, null);
+
+  // ② self-consistency: a "suppressed" record may not also claim a crossing/action.
+  const lying = tmpRoot("suppressed-lying");
+  seedCarrier(lying, carrier({ ...baseSignal, crossed: true, triggeredBy: ["ageMinutes"], suppressed: "no-observation-on-green-round" }));
+  const lyingRead = readDevelopRedSet(lying);
+  assert.equal(lyingRead.evaluated, false, "a suppressed-but-crossed record must not be readable as valid");
+  assert.match(lyingRead.reason, /suppressed-with-action/);
+
+  // ③ an unknown suppression token is unreadable (硬规则 3b: do not guess).
+  const unknown = tmpRoot("suppressed-unknown");
+  seedCarrier(unknown, carrier({ ...baseSignal, suppressed: "some-new-token" }));
+  const unknownRead = readDevelopRedSet(unknown);
+  assert.equal(unknownRead.evaluated, false);
+  assert.match(unknownRead.reason, /bad-prioritySignal:suppressed/);
+
+  for (const r of [legacy, lying, unknown]) fs.rmSync(r, { recursive: true, force: true });
 });
