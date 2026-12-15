@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-extract-touches-section-two-rules
 title: "semantic-dedup-scan: Same name, same package, two selection rules:
   domain uses exact-Touches-wins/highest-level (measured); blocking latches the
   first /^touches/i heading. Divergen"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
