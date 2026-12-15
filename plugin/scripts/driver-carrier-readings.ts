@@ -182,6 +182,213 @@ export function carrierStats(root: string, kind: DriverKind): CarrierStats {
   return { records, lastTs, primaryPath, lastTsCarrier, files, unreadable };
 }
 
+// ── 轮记录分类 + 尾部窗口读取（逐字搬自 workspace-driver-reconciliation.ts）────────────────────
+// 为什么搬到这里（⛔ 不是复制一份）：两处都要回答「这条轮记录是跑完还是失败/被杀」，而
+// 「按位置判定失败标记」这条谓词的单一真相源必须只有一份（硬规则 5b）。上移到 Layer 0 载体读数
+// 之后，依赖方向变成 reconciliation → carrier-readings（Leaf），⛔ 不会出现读物层反向 import 报表层。
+// 搬迁逐字：workspace-driver-reconciliation.ts 仍 import 这些名字，公开面与判定行为逐字不变。
+
+/** 一条轮记录 + 它的 ts（两处消费者都按 ts 排序/取最新）。 */
+export interface ParsedRoundLine {
+  rec: Record<string, unknown>;
+  ts: string;
+}
+
+/** Failure markers this report recognises on a round record. Each is a shape the producing drivers
+ *  actually write: generic `error` (promotion/worker/goal round records), `action:"error"` (worker),
+ *  `stopped_mid_round` (quality/goal interruption), `ok:false` / non-zero `exit`, and a Fact with
+ *  `state:"failed"` (a round that ran a check which FAILED did not fully succeed — the Fact state
+ *  vocabulary is the driver's own, not a re-spelling of it).
+ *
+ *  ⛔ `watchdogs` is deliberately NOT a marker: a round record's `watchdogs` is a per-routine
+ *  DESCRIPTIVE reading (`{routine, watchdogMs, bounded, source}`), present on every healthy round
+ *  (measured 2026-12-10 on the live quay workspace: goal-round's 386/386 records carry it with
+ *  `bounded:true`). Treating a non-empty array as a failure turned every goal round red — that is
+ *  the "a normal field read as a verdict" failure mode (hard rule 2: judge by position/shape, not by
+ *  a keyword being present).
+ *
+ *  Anything else that has a parseable `ts` is a round that ran. */
+export function failureMarker(rec: Record<string, unknown>): string | null {
+  const err = rec.error;
+  if (err !== null && err !== undefined && (typeof err !== "string" || err.trim() !== "")) return "error";
+  if (rec.action === "error") return "error";
+  if (rec.stopped_mid_round === true || (rec.stopped_mid_round !== null && typeof rec.stopped_mid_round === "object")) return "stopped_mid_round";
+  if (rec.ok === false) return "ok=false";
+  if (typeof rec.exit === "number" && rec.exit !== 0) return `exit=${rec.exit}`;
+  if (Array.isArray(rec.facts) && rec.facts.some((f) => f !== null && typeof f === "object" && (f as Record<string, unknown>).state === "failed")) return "fact-failed";
+  return null;
+}
+
+function successStatus(rec: Record<string, unknown>): string {
+  if (typeof rec.action === "string" && rec.action.trim() !== "") return rec.action;
+  if (typeof rec.ok === "boolean") return `ok=${rec.ok}`;
+  return "ok";
+}
+
+export function classifyRound(rec: Record<string, unknown>): { outcome: "success" | "failed"; status: string } {
+  const marker = failureMarker(rec);
+  return marker !== null ? { outcome: "failed", status: marker } : { outcome: "success", status: successStatus(rec) };
+}
+
+// 生产轮载体是 multi-MB 的 append-only JSONL（2026-12-10 实测活 quay 工作区：quality 35 MB /
+// goal 8.6 MB / outer 8.5 MB）。窗口按块扩大、⛔ 从不整文件读入内存。
+export const TAIL_WINDOW_BYTES = 64 * 1024;
+export const TAIL_WINDOW_MAX_BYTES = 8 * 1024 * 1024;
+
+export interface TailRead {
+  state: "read" | "unreadable";
+  reason?: string;
+  /** Records in FILE ORDER (oldest→newest) that carry a parseable `ts`. */
+  records: ParsedRoundLine[];
+  /** True when the scanned window reached the start of the file. */
+  complete: boolean;
+}
+
+/** Read the last `windowBytes` bytes of `file` into parsed round records. A partial first line (the
+ *  window began mid-record) is dropped: it is the OLDEST line of the window, never the newest. */
+export function readTailRecords(file: string, windowBytes: number): TailRead {
+  let fd: number;
+  try {
+    fd = fs.openSync(file, "r");
+  } catch (e) {
+    return { state: "unreadable", reason: (e as Error).message, records: [], complete: false };
+  }
+  try {
+    const size = fs.fstatSync(fd).size;
+    if (size <= 0) return { state: "read", records: [], complete: true };
+    const want = Math.min(windowBytes, size);
+    const start = size - want;
+    const buf = Buffer.alloc(want);
+    let filled = 0;
+    while (filled < want) {
+      const n = fs.readSync(fd, buf, filled, want - filled, start + filled);
+      if (n <= 0) break;
+      filled += n;
+    }
+    let text = buf.subarray(0, filled).toString("utf8");
+    if (start > 0) {
+      const nl = text.indexOf("\n");
+      text = nl === -1 ? "" : text.slice(nl + 1);
+    }
+    const records: ParsedRoundLine[] = [];
+    for (const line of text.split("\n")) {
+      if (!line.trim()) continue;
+      let rec: unknown;
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        continue; // torn/partial tail line (a live writer may be mid-append)
+      }
+      if (rec === null || typeof rec !== "object" || Array.isArray(rec)) continue;
+      const ts = (rec as Record<string, unknown>).ts;
+      if (typeof ts !== "string") continue; // ts-less lines are OTHER writers (e.g. pool-quality-judge)
+      if (!Number.isFinite(Date.parse(ts))) continue;
+      records.push({ rec: rec as Record<string, unknown>, ts });
+    }
+    return { state: "read", records, complete: start === 0 };
+  } catch (e) {
+    return { state: "unreadable", reason: (e as Error).message, records: [], complete: false };
+  } finally {
+    try { fs.closeSync(fd); } catch { /* ignore */ }
+  }
+}
+
+// ── 轮的【终态】读数（gap-meta-lastroundoutcome）──────────────────────────────────────────────
+// 缺陷现场（2026-12-15 生产 `.quay/meta-driver-round.jsonl`）：连续多轮是
+// `fact.state:"failed"` + `reason:"routine timed out after 1800000ms (caller-side watchdog)"`，
+// 而 `drivers` 读数只有 running/staleSecs/记录数——被看门狗放弃的轮【自己也会写一条记录】，
+// 于是「轮跑完了」与「轮被杀」在这条读数上**结构上同形**（硬规则 3b/4b：代理量掩盖终态）。
+// 修法：读每个 kind 的轮载体末条记录，按【已经存在的】failureMarker 谓词给出终态 + 连续失败轮数。
+// ⛔ 不新建并行机制：分类谓词与尾部读取都复用上面那一份（DoD ②）。
+
+/** 一轮的终态。四态各自**有真实生产者**（不是预留词）：
+ *  · `verified`          —— 记录里没有任何失败标记：这一轮跑完了。
+ *  · `failed`            —— 跑完了，但它跑的一项检查失败（Fact `state:"failed"`）。
+ *  · `aborted`           —— 轮**自身**异常结束、没跑完（记录级 `error` / `action:"error"` /
+ *                           `ok:false` / `exit≠0`）。实测生产者：quality 的 `ok:false`(245) /
+ *                           `exit≠0`(223) / `error`(2)，worker 的 `exit≠0`(2)。
+ *  · `stopped-mid-round` —— 被停机信号打断（`stopped_mid_round` 标志，布尔或对象形态）；
+ *                           与 `driver-runtime` 的 `STOPPED_MID_ROUND` 同一取词。 */
+export type RoundOutcome = "verified" | "failed" | "aborted" | "stopped-mid-round";
+
+/** 把一条轮记录映射到终态。⛔ 映射的是 failureMarker 的**结构化**取值，⛔ 不匹配 reason 文本（硬规则 2）。 */
+export function roundTerminalOutcome(rec: Record<string, unknown>): RoundOutcome {
+  const marker = failureMarker(rec);
+  if (marker === null) return "verified";
+  if (marker === "stopped_mid_round") return "stopped-mid-round";
+  if (marker === "fact-failed") return "failed";
+  return "aborted";
+}
+
+/** 一个 kind 的轮终态读数。⛔ 四支各自独立取值，绝不互相冒充（硬规则 3b）：
+ *  「没有轮载体」≠「载体读不出」≠「载体可读但没有轮记录」≠「最后一轮是 failed」。 */
+export interface RoundTerminalReading {
+  /** 最新一轮（跨该 kind 全部载体取 ts 最大者）的终态；null = 未评估（无载体/读不出/无轮记录）。 */
+  lastRoundOutcome: RoundOutcome | null;
+  /** 提供 `lastRoundOutcome` 的载体绝对路径；null ⇔ `lastRoundOutcome === null`（同态）。
+   *  ⛔ 与 carrierStats 的 primaryPath 是两个量（registry 首个存在的 ≠ 供出末条轮记录的）。 */
+  lastRoundOutcomeCarrier: string | null;
+  /** 供出 `lastRoundOutcome` 的那个载体**末尾连续非 `verified` 的轮数**
+   *  （即 failed/aborted/stopped-mid-round 的连续段）。null = 未评估。 */
+  consecutiveFailedRounds: number | null;
+  /** true ⇒ 上面的数是**下界**：扫描窗口已到上限仍未遇到 `verified` 轮，更早的历史没读到。 */
+  consecutiveFailedRoundsTruncated: boolean;
+}
+
+/** 一个载体末尾连续非 `verified` 的轮数。窗口从 64 KiB 起按块翻倍，遇到 verified 轮 / 读到文件头
+ *  / 到上限即停 —— ⛔ 不整文件读；⛔ 不把「没读到验证轮」冒充成精确计数（`exact:false`）。 */
+function trailingNonVerifiedRounds(file: string): { count: number; exact: boolean } | null {
+  let window = TAIL_WINDOW_BYTES;
+  for (;;) {
+    const r = readTailRecords(file, window);
+    if (r.state !== "read") return null; // 读不出 ⇒ 未评估（⛔ 不返回 0：0 是「最后一轮就跑完了」）
+    let count = 0;
+    let hitVerified = false;
+    for (let i = r.records.length - 1; i >= 0; i--) {
+      if (roundTerminalOutcome(r.records[i].rec) === "verified") { hitVerified = true; break; }
+      count += 1;
+    }
+    if (hitVerified) return { count, exact: true };
+    if (r.complete) return { count, exact: true }; // 读到文件头，全是非 verified ⇒ 精确
+    if (window >= TAIL_WINDOW_MAX_BYTES) return { count, exact: false }; // 到上限 ⇒ 下界
+    window = Math.min(window * 2, TAIL_WINDOW_MAX_BYTES);
+  }
+}
+
+/** 读一个 kind 的轮终态：最新一轮是「跑完 / 失败 / 自身异常 / 被停机打断」，以及连续失败轮数。
+ *  ⛔ 只读，⛔ 不写任何载体。 */
+export function driverRoundTerminalReading(root: string, kind: DriverKind): RoundTerminalReading {
+  const spec = DRIVER_KINDS[kind];
+  let outcome: RoundOutcome | null = null;
+  let outcomeCarrier: string | null = null;
+  let newestMs = -Infinity;
+  for (const name of spec.carriers) {
+    const file = path.join(root, ".quay", name);
+    const r = readTailRecords(file, TAIL_WINDOW_BYTES);
+    if (r.state !== "read") continue; // 缺失/读不出：该载体不提供末条轮记录（⛔ 不当成「没有轮」）
+    for (const row of r.records) {
+      const ms = Date.parse(row.ts);
+      if (!Number.isFinite(ms)) continue;
+      if (ms > newestMs) {
+        newestMs = ms;
+        outcome = roundTerminalOutcome(row.rec);
+        outcomeCarrier = file;
+      }
+    }
+  }
+  if (outcome === null || outcomeCarrier === null) {
+    // 载体全缺失 / 全读不出 / 可读但没有任何带 ts 的轮记录 ⇒ 未评估（⛔ 不与 verified 同形）。
+    return { lastRoundOutcome: null, lastRoundOutcomeCarrier: null, consecutiveFailedRounds: null, consecutiveFailedRoundsTruncated: false };
+  }
+  const streak = trailingNonVerifiedRounds(outcomeCarrier);
+  return {
+    lastRoundOutcome: outcome,
+    lastRoundOutcomeCarrier: outcomeCarrier,
+    consecutiveFailedRounds: streak === null ? null : streak.count,
+    consecutiveFailedRoundsTruncated: streak === null ? false : !streak.exact,
+  };
+}
+
 /** 派生状态文件的绝对路径（supervisor 共享的一份路径规则，⛔ kind 差异由 registry 表承载）。 */
 export function statePaths(root: string, kind: DriverKind) {
   const spec = DRIVER_KINDS[kind];

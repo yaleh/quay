@@ -46,6 +46,10 @@ import { spawn, spawnSync } from "node:child_process";
 // `.quay/config.yml` 的读取复用既有依赖（同 goal-store.ts / goal-driver.ts 的 `yaml`，⛔ 不手搓 parser）。
 import { parse as YAML } from "yaml";
 import { launchArgv, runAsync, ts, aliveness, carrierStats, KNOWN_KINDS, resolveQuayCodeRoot, resolveKernelPluginRoot, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+// 轮终态读数（gap-meta-lastroundoutcome）：分类谓词 + 尾部窗口读取的唯一实现在 Layer 0 载体读数里，
+// ⛔ 不在这里再写一份「什么是失败轮」（硬规则 5b）。直接 import 该模块（它只依赖 driver-kinds 数据表，
+// 不 import driver-runtime ⇒ 不构成环）。
+import { driverRoundTerminalReading, type RoundOutcome } from "./driver-carrier-readings.ts";
 // quay CLI 入口解析的单一入口（`resolveCliInvocation`）——goal 动词现在经 quay CLI 跑（见
 // goalStoreArgv 的注释），布局知识留在那一个函数里，⛔ 不在本文件第二次拼 `packages/quay/…`。
 import { resolveCliInvocation } from "./start-drivers.ts";
@@ -2282,14 +2286,32 @@ export interface DriverReading {
    *  没有这个字段时，`carrierRecords=0` 同时覆盖「载体为空」「载体读不出」两种世界
    *  （硬规则 3b；gap-meta-collectdriverreadings）。 */
   carrierUnreadable: string[] | null;
+  /** 该 kind **最新一轮的终态**（gap-meta-lastroundoutcome）：跑完 / 失败 / 自身异常 / 被停机打断。
+   *
+   *  ⛔ WHY THIS FIELD EXISTS：`running`/`carrierRecords`/`staleSecs` 在「轮跑完」与「轮被看门狗
+   *  放弃」两种世界里**同样健康**——被放弃的轮自己也会写一条记录，载体照样新鲜（硬规则 4b：
+   *  代理量掩盖终态；3b：未评估与合格同形）。实测 2026-12-15 生产 `.quay/meta-driver-round.jsonl`：
+   *  连续多轮 `failed` + `routine timed out after 1800000ms (caller-side watchdog)`，而 drivers
+   *  读数只有 `running:true`。null = 未评估（无载体 / 读不出 / 可读但没有轮记录）。 */
+  lastRoundOutcome: RoundOutcome | null;
+  /** 提供 `lastRoundOutcome` 的载体绝对路径；null ⇔ `lastRoundOutcome === null`（同态，硬规则 3b）。 */
+  lastRoundOutcomeCarrier: string | null;
+  /** 供出终态的那个载体**末尾连续非 verified 的轮数**（failed/aborted/stopped-mid-round 的连续段）。
+   *  null = 未评估。⛔ 不进 readingsDigest：每失败一轮它就 +1，进了会让摘要恒不相等（硬规则 4 推论一）。 */
+  consecutiveFailedRounds: number | null;
+  /** true ⇒ `consecutiveFailedRounds` 是**下界**（扫描窗口到上限仍未遇到 verified 轮）。 */
+  consecutiveFailedRoundsTruncated: boolean;
 }
 
 export function collectDriverReadings(root: string, now: number = Date.now()): DriverReading[] {
   const out: DriverReading[] = [];
   for (const kind of KNOWN_KINDS) {
-    let a, c;
+    let a, c, t;
     try { a = aliveness(root, kind); } catch { a = null; }
     try { c = carrierStats(root, kind); } catch { c = null; }
+    // 轮终态读数（gap-meta-lastroundoutcome）：读不出 ⇒ null（⛔ 不与 verified 同形，硬规则 3b）。
+    // 谓词与尾部读取复用 driver-carrier-readings.ts 的同一份实现（⛔ 不在此处再写一份分类器）。
+    try { t = driverRoundTerminalReading(root, kind); } catch { t = null; }
     const lastTs = c?.lastTs ?? null;
     const parsed = lastTs ? Date.parse(lastTs) : NaN;
     out.push({
@@ -2305,6 +2327,10 @@ export function collectDriverReadings(root: string, now: number = Date.now()): D
       carrierUnreadable: c ? c.unreadable : null,
       // 读不出时刻 ⇒ null（⛔ 不填 0 冒充"刚刚"，硬规则 6：缺值 = 未查，不是为假）。
       staleSecs: Number.isFinite(parsed) ? Math.round((now - parsed) / 1000) : null,
+      lastRoundOutcome: t === null ? null : t.lastRoundOutcome,
+      lastRoundOutcomeCarrier: t === null ? null : t.lastRoundOutcomeCarrier,
+      consecutiveFailedRounds: t === null ? null : t.consecutiveFailedRounds,
+      consecutiveFailedRoundsTruncated: t === null ? false : t.consecutiveFailedRoundsTruncated,
     });
   }
   return out;
@@ -2907,7 +2933,14 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     ...readings.drivers.map((d) => {
       const run = d.running === null ? "u" : d.running ? 1 : 0;
       const unread = !Array.isArray(d.carrierUnreadable) ? "u" : d.carrierUnreadable.join(",") || "none";
-      return `drv:${d.kind}:${run}:${unread}`;
+      // 轮终态（gap-meta-lastroundoutcome）：**必须进**——「这一 kind 的轮被看门狗放弃」是一次结论
+      // 变更，不进摘要语义半就不会被唤醒去读它（同 carrierUnreadable 的道理）。null（未评估）用独立
+      // token "u"，⛔ 不与 verified（跑完）同形（硬规则 3b）。
+      // ⛔ `consecutiveFailedRounds` **不进**：它每失败一轮就 +1，进了会让摘要恒不相等、变化检测闸
+      // 失效（硬规则 4 推论一；同 staleSecs/记录数/repeatCount 的纪律）。终态 token 只在
+      // verified↔failed/aborted/stopped-mid-round 翻转时变 ⇒ 天然消抖。
+      const outcome = d.lastRoundOutcome ?? "u";
+      return `drv:${d.kind}:${run}:${unread}:${outcome}`;
     }).sort(),
     // 同步只取【最近是否在失败】这个位，⛔ 不取计数。
     // gap-meta-synchealth-doc-to-develop-outcome-invisible：仅取 lastEvent 时，「doc→develop 被拒」

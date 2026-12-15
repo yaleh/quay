@@ -65,6 +65,13 @@ import {
 import { anchorPaths } from "./driver-anchor-state.ts";
 import { loadedVersionReading } from "./driver-version-readings.ts";
 import {
+  classifyRound,
+  readTailRecords,
+  TAIL_WINDOW_BYTES,
+  TAIL_WINDOW_MAX_BYTES,
+  type ParsedRoundLine,
+} from "./driver-carrier-readings.ts";
+import {
   PROBE_TRACK_OWNER,
   ROUTINE_LAST_RUN_REL,
   readLastRunMap,
@@ -87,8 +94,8 @@ export const SCHEMA = "quay-workspace-driver-reconciliation/v1";
 // record is found AND the window has not reached the start of the file. `complete` carries the honest
 // fact "we did not see the whole file", so `not-found-in-scanned-window` never masquerades as
 // "this driver has never had a successful round".
-const TAIL_WINDOW_BYTES = 64 * 1024;
-const TAIL_WINDOW_MAX_BYTES = 8 * 1024 * 1024;
+// The window constants themselves live in driver-carrier-readings.ts (imported above): ⛔ one value,
+// one place — a second copy here would drift the moment one of the two readers is tuned.
 
 export interface BuildOptions {
   /** Clock for the routine due/not-due window (default Date.now). ⛔ never rendered in the output. */
@@ -336,104 +343,9 @@ function buildAnchorReport(root: string): AnchorReport {
 }
 
 // ── round activity ───────────────────────────────────────────────────────────────────────────────
-interface ParsedRoundLine {
-  rec: Record<string, unknown>;
-  ts: string;
-}
-
-/** Failure markers this report recognises on a round record. Each is a shape the producing drivers
- *  actually write: generic `error` (promotion/worker/goal round records), `action:"error"` (worker),
- *  `stopped_mid_round` (quality/goal interruption), `ok:false` / non-zero `exit`, and a Fact with
- *  `state:"failed"` (a round that ran a check which FAILED did not fully succeed — the Fact state
- *  vocabulary is the driver's own, not a re-spelling of it).
- *
- *  ⛔ `watchdogs` is deliberately NOT a marker: a round record's `watchdogs` is a per-routine
- *  DESCRIPTIVE reading (`{routine, watchdogMs, bounded, source}`), present on every healthy round
- *  (measured 2026-12-10 on the live quay workspace: goal-round's 386/386 records carry it with
- *  `bounded:true`). Treating a non-empty array as a failure turned every goal round red — that is
- *  the "a normal field read as a verdict" failure mode (hard rule 2: judge by position/shape, not by
- *  a keyword being present).
- *
- *  Anything else that has a parseable `ts` is a round that ran. */
-function failureMarker(rec: Record<string, unknown>): string | null {
-  const err = rec.error;
-  if (err !== null && err !== undefined && (typeof err !== "string" || err.trim() !== "")) return "error";
-  if (rec.action === "error") return "error";
-  if (rec.stopped_mid_round === true || (rec.stopped_mid_round !== null && typeof rec.stopped_mid_round === "object")) return "stopped_mid_round";
-  if (rec.ok === false) return "ok=false";
-  if (typeof rec.exit === "number" && rec.exit !== 0) return `exit=${rec.exit}`;
-  if (Array.isArray(rec.facts) && rec.facts.some((f) => f !== null && typeof f === "object" && (f as Record<string, unknown>).state === "failed")) return "fact-failed";
-  return null;
-}
-
-function successStatus(rec: Record<string, unknown>): string {
-  if (typeof rec.action === "string" && rec.action.trim() !== "") return rec.action;
-  if (typeof rec.ok === "boolean") return `ok=${rec.ok}`;
-  return "ok";
-}
-
-function classifyRound(rec: Record<string, unknown>): { outcome: "success" | "failed"; status: string } {
-  const marker = failureMarker(rec);
-  return marker !== null ? { outcome: "failed", status: marker } : { outcome: "success", status: successStatus(rec) };
-}
-
-interface TailRead {
-  state: "read" | "unreadable";
-  reason?: string;
-  /** Records in FILE ORDER (oldest→newest) that carry a parseable `ts`. */
-  records: ParsedRoundLine[];
-  /** True when the scanned window reached the start of the file. */
-  complete: boolean;
-}
-
-/** Read the last `windowBytes` bytes of `file` into parsed round records. A partial first line (the
- *  window began mid-record) is dropped: it is the OLDEST line of the window, never the newest. */
-function readTailRecords(file: string, windowBytes: number): TailRead {
-  let fd: number;
-  try {
-    fd = fs.openSync(file, "r");
-  } catch (e) {
-    return { state: "unreadable", reason: (e as Error).message, records: [], complete: false };
-  }
-  try {
-    const size = fs.fstatSync(fd).size;
-    if (size <= 0) return { state: "read", records: [], complete: true };
-    const want = Math.min(windowBytes, size);
-    const start = size - want;
-    const buf = Buffer.alloc(want);
-    let filled = 0;
-    while (filled < want) {
-      const n = fs.readSync(fd, buf, filled, want - filled, start + filled);
-      if (n <= 0) break;
-      filled += n;
-    }
-    let text = buf.subarray(0, filled).toString("utf8");
-    if (start > 0) {
-      const nl = text.indexOf("\n");
-      text = nl === -1 ? "" : text.slice(nl + 1);
-    }
-    const records: ParsedRoundLine[] = [];
-    for (const line of text.split("\n")) {
-      if (!line.trim()) continue;
-      let rec: unknown;
-      try {
-        rec = JSON.parse(line);
-      } catch {
-        continue; // torn/partial tail line (a live writer may be mid-append)
-      }
-      if (rec === null || typeof rec !== "object" || Array.isArray(rec)) continue;
-      const ts = (rec as Record<string, unknown>).ts;
-      if (typeof ts !== "string") continue; // ts-less lines are OTHER writers (e.g. pool-quality-judge)
-      if (!Number.isFinite(Date.parse(ts))) continue;
-      records.push({ rec: rec as Record<string, unknown>, ts });
-    }
-    return { state: "read", records, complete: start === 0 };
-  } catch (e) {
-    return { state: "unreadable", reason: (e as Error).message, records: [], complete: false };
-  } finally {
-    try { fs.closeSync(fd); } catch { /* ignore */ }
-  }
-}
+// 轮记录的失败判定与尾部窗口读取住在 Layer 0 的 driver-carrier-readings.ts（gap-meta-lastroundoutcome
+// 把这两段**逐字**搬到那里：meta-driver 的轮终态读数要复用同一份谓词，而读物层不得反向 import 报表层）。
+// ⛔ 这里只 import，不再保留第二份实现（硬规则 5b：两个消费者 = 一份谓词）。
 
 interface CarrierActivity {
   name: string;
