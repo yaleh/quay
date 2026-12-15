@@ -2,7 +2,7 @@
 id: AC-988
 title: GOAL-918 的 goal 级结论必须有消费者：载体记录 goalOutcome.verdict 时，机制必须产出一条带该 verdict 的
   goal 级处置记录，而不是只把 notMet 当作「再测一次」的到期时钟
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');let
@@ -56,6 +56,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-15T19:11:31.729Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
