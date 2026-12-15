@@ -4,10 +4,13 @@ title: GOAL-918 的判据集不得再把测量丢给未声明的期限：任何 
 status: active
 kind: criterion
 goal: GOAL-918
-criterion: "node -e \"const fs=require('fs');const bad=[];let n=0;for(const f of
+criterion: "node -e \"const fs=require('fs');const
+  D=String.fromCharCode(45).repeat(3);const bad=[];let n=0;for(const f of
   fs.readdirSync('goals')){if(!/^AC-\\d+(-.*)?\\.md$/.test(f))continue;const
-  t=fs.readFileSync('goals/'+f,'utf8');const parts=t.split('---');const
-  fm=parts.length>2?parts[1]:'';if(!/^goal:
+  t=fs.readFileSync('goals/'+f,'utf8');const lines=t.split('\\n');let
+  end=lines.length;for(let
+  i=1;i<lines.length;i++){if(lines[i].trim()===D){end=i;break}}const
+  fm=lines.slice(1,end).join('\\n');if(!/^goal:
   GOAL-918$/m.test(fm))continue;if(!/node --test/.test(fm))continue;n++;const
   id=(fm.match(/^id: (AC-\\d+)$/m)||[null,f])[1];if(!/^timeoutMs:
   [1-9][0-9]*$/m.test(fm))bad.push(id)}if(bad.length){console.error('GOAL-918
