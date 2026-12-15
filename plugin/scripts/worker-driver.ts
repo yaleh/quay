@@ -506,6 +506,9 @@ import {
   readDevelopRedSet,
   maintainDevelopRedSet,
   markDevelopRedNotEvaluated,
+  // 绿轮无观测（`gap-develop-red-set-honest-not-evaluated-on-green-round`）：第三态的**另一个**成因——
+  // 「这一轮没测量」而不是「测量失败」。⛔ 二者不得共用一条落盘路径上的同一个 token。
+  markDevelopRedGreenRoundNoObservation,
   writeDevelopRedSet,
   // 派生读数 + 阈值动作（`gap-develop-red-set-no-priority-signal`）：读数/判定/立案 spec 都在
   // `worker-fan-in.ts`（与载体形状同处），本文件只负责在**唯一写点**上启用动作并落盘。
@@ -514,6 +517,8 @@ import {
   developRedReadingReport,
   developRedPriorityTaskSpec,
   existingDevelopRedPriorityFiling,
+  // AC2 的段内终止条件（解析不出 ⇒ 同段不再 spawn）。⛔ 它只收 `cli-not-resolvable` 一类失败。
+  existingDevelopRedPriorityAttempt,
   fileDevelopRedPriorityTask,
   type DevelopRedSetReading,
   type DevelopRedPrioritySignalRecord,
@@ -1104,6 +1109,231 @@ export function isFfNotFastForwardFailure(outcome: unknown): boolean {
   if ((m as { step?: unknown }).step !== "ff") return false;
   const reason = (m as { reason?: unknown }).reason;
   return typeof reason === "string" && /not a fast-forward/i.test(reason);
+}
+
+// ── 轮次分类词表（AC-973 / GOAL-918 首轮落地率的判据）───────────────────────────────────────────
+// WHY：GOAL-918 的 `firstLandingRate` 只数「该任务在窗口内恰好 1 轮」——一个任务第二轮才落地，就永远
+// 失去「首轮落地」身份。要修它，先要能把【一轮为什么没落地】**枚举**地数出来，而不是把 `failure_reason`
+// 当自由文本搜关键词（硬规则 2：按位置判定）。本词表因此是**唯一**分类判据：生产读数
+// （`summarizeCandidateRounds`）、两臂测试、看板诊断一律消费它（⛔ 不写第二份）。
+//
+// 五类（**枚举**，词表外一律 `other`；硬规则 3b：`other` ⛔ 不得与「落地」同形）：
+//   completed               该轮真的落地（final_state=completed）
+//   orphan-resumed          worker 退出状态从未被观测（driver 重启/刷新间隙里被接管的那一轮）
+//   leftover-worktree-ready exit 0 走到 fan-in 底但任务仍 `ready` + worktree 残留（= 本任务的主类）
+//   genuine-continuation    AC 未全勾——续做只需验证并勾选 AC（唯一「实质续做」类）
+//   other                   读不懂 / 词表外（**不是**任何 pass 类；见 WORKER_ROUND_PASS_CLASSES）
+export const WORKER_ROUND_CLASSES = [
+  "completed",
+  "orphan-resumed",
+  "leftover-worktree-ready",
+  "genuine-continuation",
+  "other",
+] as const;
+
+export type WorkerRoundClass = (typeof WORKER_ROUND_CLASSES)[number];
+
+/** 「算落地」的类集——⛔ `other` 永不在此。把它并进来的实现必须让 AC1 的负臂红。 */
+export const WORKER_ROUND_PASS_CLASSES: readonly WorkerRoundClass[] = ["completed"];
+
+/** 该轮次类是否算「落地」。任何把 `other` 也算成落地的改动都会让这条判据与 AC1 负臂冲突。 */
+export function isPassingWorkerRoundClass(c: WorkerRoundClass): boolean {
+  return WORKER_ROUND_PASS_CLASSES.includes(c);
+}
+
+/** 孤儿接管轮的原因前缀（`computeResumedAfterExitOutcome` 发射，唯一写点用同一个常量）。 */
+export const ORPHAN_RESUMED_REASON_PREFIX = "resumed orphan worker (exit status unobservable) — ";
+
+/** 「AC 未全勾」续做轮的原因形状（`acShortCircuitVerdict` 发射的第二条分支）。 */
+const GENUINE_CONTINUATION_REASON_RE = /^AC 未全勾（checked \d+\/\d+，剩余未勾 \d+）——续做只需验证并勾选 AC$/;
+
+/** 按**位置**（不是关键词搜）把一条 worker-outcome 记录归入 {@link WORKER_ROUND_CLASSES}。
+ *  读不懂（非对象 / `final_state` 缺失）⇒ `other`——**缺值 = 未查**（硬规则 6），且 `other` 不与任何
+ *  pass 类同形（硬规则 3b）。 */
+export function classifyWorkerRound(rec: unknown): WorkerRoundClass {
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return "other";
+  const r = rec as { final_state?: unknown; failure_reason?: unknown };
+  if (typeof r.final_state !== "string") return "other";
+  if (r.final_state === "completed") return "completed";
+  const reason = typeof r.failure_reason === "string" ? r.failure_reason : "";
+  if (reason === "") return "other";
+  // ① 孤儿接管：原因由本文件的 computeResumedAfterExitOutcome 以固定前缀发射（同一常量，⛔ 不猜）。
+  if (reason.startsWith(ORPHAN_RESUMED_REASON_PREFIX)) return "orphan-resumed";
+  // ② 任务仍 ready + worktree 残留：`landingFailedReason` 用 " and " 拼两段，⛔ 不整串匹配（顺序/措辞
+  //    变动会让整串匹配静默失配 —— 那是「读不懂伪装成没这一类」）。两段都**逐段精确**命中才算。
+  const parts = reason.split(" and ");
+  const statusReady = parts.some((p) => /^task status=ready \(not done\)$/.test(p));
+  const leftover = parts.some((p) => /^leftover worktree task\/.+ still present$/.test(p));
+  if (statusReady && leftover) return "leftover-worktree-ready";
+  // ③ AC 未全勾的续做轮（唯一「实质续做」）。
+  if (GENUINE_CONTINUATION_REASON_RE.test(reason)) return "genuine-continuation";
+  // ④ 词表外（failed / killed / suite 红 / ff 非快进 … 的原因串）——**不是** pass 类。
+  return "other";
+}
+
+/** 一条 landed 任务的轮次读数（`summarizeCandidateRounds` 的逐条输出）。 */
+export interface CandidateRoundLine {
+  task: string;
+  rounds: number;
+  /** 按发生顺序的每轮类。 */
+  classes: WorkerRoundClass[];
+}
+
+/** 候选臂的轮次归因读数（AC2 的生产读数）。 */
+export interface CandidateRoundsSummary {
+  /** false = 载体读不出（缺 throughput-ab.json / 无 candidate 窗口 / 无 taskIds）——⛔ 不是「0 条」。 */
+  evaluated: boolean;
+  reason: string | null;
+  windowStart: string | null;
+  windowEnd: string | null;
+  landed: number;
+  multiRound: number;
+  /** **多轮任务的首轮**类分布（立案读数的口径：`orphanResumed=10, leftoverWorktreeReady=15,
+   *  genuineContinuation=1`，且 `completed` 必须打印 0——枚举，不是布尔）。 */
+  byClass: Record<WorkerRoundClass, number>;
+  /** 全部轮次（含单轮任务的落地轮）的类分布——更宽的那一面，与 byClass 并列而非替代。 */
+  byClassAllRounds: Record<WorkerRoundClass, number>;
+  tasks: CandidateRoundLine[];
+}
+
+/** 从**生产载体**（`.quay/throughput-ab.json` 的候选臂窗口 + `.quay/worker-outcome.jsonl`）复算
+ *  逐任务轮数与每轮类。AC2 的「一条命令」就是调它，⛔ 不在测试夹具里造读数。
+ *  `reconstructed === true` 的记录照旧**排除**（与 throughput-ab 的 roundsByTask 同一口径）。 */
+export function summarizeCandidateRounds(root: string): CandidateRoundsSummary {
+  const empty = (): Record<WorkerRoundClass, number> => ({ completed: 0, "orphan-resumed": 0, "leftover-worktree-ready": 0, "genuine-continuation": 0, other: 0 });
+  const base: CandidateRoundsSummary = {
+    evaluated: false, reason: null, windowStart: null, windowEnd: null,
+    landed: 0, multiRound: 0, byClass: empty(), byClassAllRounds: empty(), tasks: [],
+  };
+  let artifact: { candidate?: { windowStart?: unknown; windowEnd?: unknown; taskIds?: unknown } };
+  try {
+    artifact = JSON.parse(fs.readFileSync(path.join(root, ".quay", "throughput-ab.json"), "utf8"));
+  } catch (e) {
+    return { ...base, reason: `throughput-ab.json unreadable: ${(e as Error)?.message ?? String(e)}` };
+  }
+  const cand = artifact?.candidate;
+  const ws = typeof cand?.windowStart === "string" ? Date.parse(cand.windowStart) : NaN;
+  const we = typeof cand?.windowEnd === "string" ? Date.parse(cand.windowEnd) : NaN;
+  const taskIds = Array.isArray(cand?.taskIds) ? cand.taskIds.filter((t): t is string => typeof t === "string") : null;
+  if (!Number.isFinite(ws) || !Number.isFinite(we) || taskIds === null || taskIds.length === 0) {
+    return { ...base, reason: "candidate arm window/taskIds unreadable (缺值 ≠ 0 条)" };
+  }
+  const records: unknown[] = [];
+  let text = "";
+  try {
+    text = fs.readFileSync(path.join(root, WORKER_OUTCOME_REL), "utf8");
+  } catch (e) {
+    return { ...base, reason: `worker-outcome.jsonl unreadable: ${(e as Error)?.message ?? String(e)}` };
+  }
+  for (const line of text.split("\n")) {
+    const t = line.trim();
+    if (!t) continue;
+    try { records.push(JSON.parse(t)); } catch { /* 坏行跳过（运行时日志；⛔ 不因坏行把整体判成空） */ }
+  }
+  const byTask = new Map<string, { tsMs: number; rec: unknown }[]>();
+  const landedSet = new Set(taskIds);
+  for (const rec of records) {
+    const r = rec as { ts?: unknown; task?: unknown; reconstructed?: unknown };
+    if (r.reconstructed === true) continue;
+    if (typeof r.ts !== "string" || typeof r.task !== "string") continue;
+    const t = Date.parse(r.ts);
+    if (!Number.isFinite(t) || t < ws || t >= we) continue;
+    if (!landedSet.has(r.task)) continue;
+    (byTask.get(r.task) ?? byTask.set(r.task, []).get(r.task)!).push({ tsMs: t, rec });
+  }
+  const byClass = empty();
+  const byClassAllRounds = empty();
+  const tasks: CandidateRoundLine[] = [];
+  let multiRound = 0;
+  for (const id of [...taskIds].sort()) {
+    const rounds = (byTask.get(id) ?? []).sort((a, b) => a.tsMs - b.tsMs);
+    const classes = rounds.map((x) => classifyWorkerRound(x.rec));
+    for (const c of classes) byClassAllRounds[c] += 1;
+    if (classes.length > 1) {
+      multiRound += 1;
+      byClass[classes[0]] += 1; // 多轮任务的**首轮**（立案读数口径）
+    }
+    tasks.push({ task: id, rounds: classes.length, classes });
+  }
+  return {
+    evaluated: true, reason: null,
+    windowStart: new Date(ws).toISOString(), windowEnd: new Date(we).toISOString(),
+    landed: taskIds.length, multiRound, byClass, byClassAllRounds, tasks,
+  };
+}
+
+// ── 轮内重试：把「本轮可自愈的 fan-in 红」留在同一轮（gap-goal918-firstlanding-...）──────────────
+// 缺陷（生产读数，见任务体 Finding）：机械 fan-in 一处失败就把**整轮**记成 exited-not-landed，任务要
+// 等下一次派发（新一轮 worker 会话）才落地 ⇒ 该任务永远失去「首轮落地」身份。其中两类红的成因
+// 完全不在 worker 的产出上，而是**合并目标在长 suite 窗口里前进了**：
+//   · `validated-candidate-stale`（ff code 4）：候选验证做完了，但 CAS 时 mergeTarget 已前进 ⇒ 候选作废。
+//     fan-in 自己的结论逐字写着「rebuild it from the new tip … the next fan-in does this」；
+//   · `ff` + "not a fast-forward"：分支落后 ⇒ fan-in 自己的结论逐字写着「Return to 无锁段 step 1
+//     (merge develop again) … re-run」。
+// ⇒ 两者都要求**再跑一次 fan-in**（step 1 会重新 merge 新 tip）。旧实现把「再跑」推给下一轮 crew 会话，
+// 于是它烧掉一整轮。这里把它留在轮内（有界），其余红（suite / anti-drift / delta / merge 冲突）逐字
+// 不变——它们是**真缺陷**，重试只会把同一棵树再跑一遍。
+export const IN_ROUND_FANIN_RETRY_MAX = 1;
+
+/** 一次 fan-in 红是否属于「本轮可自愈」类（合并目标前进 ⇒ 重跑即可，⛔ 不是 worker 的产出问题）。 */
+export function selfHealingFanInRedClass(result: unknown): "validated-candidate-stale" | "ff-not-fast-forward" | null {
+  if (!result || typeof result !== "object") return null;
+  const r = result as { outcome?: unknown; step?: unknown; reason?: unknown };
+  if (r.outcome !== "red") return null;
+  if (r.step === "validated-candidate-stale") return "validated-candidate-stale";
+  if (r.step === "ff" && typeof r.reason === "string" && /not a fast-forward/i.test(r.reason)) return "ff-not-fast-forward";
+  return null;
+}
+
+/** 轮内 fan-in 重试结果（`attempts` = 真跑过几次；`retriedClasses` = **触发过重试**的类，长度恒为
+ *  `attempts - 1`；`terminalRedClass` = 最后一次红的自愈类，null = 最终的红不是自愈类/不是红）。 */
+export interface InRoundFanInOutcome {
+  result: Awaited<ReturnType<MechanicalFanInRunner>>;
+  attempts: number;
+  retriedClasses: Array<"validated-candidate-stale" | "ff-not-fast-forward">;
+  terminalRedClass: "validated-candidate-stale" | "ff-not-fast-forward" | null;
+}
+
+/** 落进 `worker-outcome.jsonl` 的 `fan_in_retry` 读数（只有**真重试过**才发射——缺键 = 不适用）。 */
+export interface InRoundFanInRetryReading {
+  attempts: number;
+  retried_classes: string[];
+  /** 最终那次红的自愈类；null = 重试后仍非自愈类红（或重试落地）。 */
+  terminal_class: string | null;
+}
+
+/** 跑一次机械 fan-in；若红属于「本轮可自愈」类且有界余量，**重跑**（fan-in step 1 会把新 tip 重新
+ *  merge 进来）。⛔ 不新增判定点：调用方仍用返回的 `result` 走原来的落地判定/原因组装（逐字不变）。 */
+export async function runFanInWithInRoundRetry(opts: {
+  runner: MechanicalFanInRunner;
+  task: string;
+  worktree: string;
+  root: string;
+  runId: string;
+  mergeTarget: string;
+  /** 总尝试上限（含首次）。缺省 = 1 + IN_ROUND_FANIN_RETRY_MAX。 */
+  maxAttempts?: number;
+  /** 每次尝试**之前**（含重试）调用——重跑前要 flush 合批记账提交（ff 的前置是干净树）。 */
+  onAttempt?: (attempt: number) => void;
+}): Promise<InRoundFanInOutcome> {
+  const maxAttempts = Math.max(1, opts.maxAttempts ?? 1 + IN_ROUND_FANIN_RETRY_MAX);
+  const retriedClasses: Array<"validated-candidate-stale" | "ff-not-fast-forward"> = [];
+  let attempts = 0;
+  let result: Awaited<ReturnType<MechanicalFanInRunner>>;
+  let terminalRedClass: "validated-candidate-stale" | "ff-not-fast-forward" | null = null;
+  for (;;) {
+    attempts += 1;
+    opts.onAttempt?.(attempts);
+    result = await opts.runner({
+      task: opts.task, worktree: opts.worktree, root: opts.root, runId: opts.runId, mergeTarget: opts.mergeTarget,
+    });
+    const klass = selfHealingFanInRedClass(result);
+    terminalRedClass = klass;
+    if (klass === null) break;          // 非自愈类红 / 落地 ⇒ 同一轮结束（⛔ 不重试真缺陷）
+    if (attempts >= maxAttempts) break; // 有界：余量用完（终态仍是自愈类红，如实留在 terminalRedClass）
+    retriedClasses.push(klass);         // 只有**真重试**才记（attempts - 1 === retriedClasses.length）
+  }
+  return { result, attempts, retriedClasses, terminalRedClass };
 }
 
 // ── suite 锁指标（gap-suite-lock-starvation-long-validation-hold AC2）────────────────────────────
@@ -1915,6 +2145,38 @@ export function isShaAncestorOfBranch(root: string, sha: string, branch: string 
 // （`state` + `reasonKind` + `reason`，`reds` 原样沿用），⛔ 不再「本轮不写」—— 那会让旧的 `reds: []`
 // 继续冒充「基线干净」，正是本任务要消灭的折叠。`null`（这一轮没进 A/B）仍不写：它是不适用，⛔ 不是
 // 「没评估成」（两者在类型上分开）。
+/** 一轮机械 fan-in 是否「**绿轮**且没有 develop 观测」——判据**只读**结果上的直接量，⛔ 不猜、⛔ 不读墙钟。
+ *
+ *  病（`gap-develop-red-set-carrier-stale-on-green-round`）：`baseline-red` 的 A/B **只在 suite 红时**
+ *  才跑（`worker-fan-in.ts` 的 `runBaselineEquivalence` 挂在红块上）⇒ 绿轮**结构上**永远拿不到观测，
+ *  `observation === null` ⇒ 旧实现整轮不写 ⇒ 载体停在上一个红轮。本函数把「这一轮确实是绿轮」这个
+ *  事实从结果里**取出来**，让写侧能落第三态而不是当作「不适用」。
+ *
+ *  绿轮的两条**互斥**来路（都与「没跑 suite」不同形）：
+ *   · `suiteOutcome === "done"` —— suite 真跑过且绿；
+ *   · `rerun.state === "rerun-green"` —— suite 红、但本轮内重跑点名文件后转绿（终态仍是绿）。
+ *  ⛔ `landed-already`（分支早就在 develop 上、**suite 根本没跑**）⇒ `suiteOutcome === null` ⇒ 这里
+ *  返回 `null`：它没有观测，也没有「绿」这个事实，⛔ 不能冒充一次绿轮（否则每次陈旧 worktree 重入
+ *  都会把载体刷成 not-evaluated 并让年龄读数虚增）。
+ *  `evaluatedAt` 取**这一轮自己的** suite 结束时刻（`suiteFinishedEpoch`），⛔ 不取墙钟：两个方向的
+ *  年龄读数才是同一把尺。取不到 ⇒ 省略（由调用方用 `now()` 兜底，⛔ 不在这里伪造一个时刻）。 */
+export function greenRoundWithoutDevelopObservation(
+  result: Pick<MechanicalFanInResult, "outcome" | "suiteOutcome" | "suiteFinishedEpoch" | "rerun" | "developSha">,
+  task: string,
+): { task: string; evaluatedAt?: string; develop?: string | null } | null {
+  if (!isLandedFanInOutcome(result.outcome)) return null;
+  const green = result.suiteOutcome === "done" || result.rerun?.state === "rerun-green";
+  if (!green) return null;
+  const epoch = result.suiteFinishedEpoch;
+  const evaluatedAt = typeof epoch === "number" && Number.isFinite(epoch) && epoch > 0
+    ? new Date(epoch * 1000).toISOString()
+    : undefined;
+  // 本轮**已知**的基线 SHA（mergeTarget tip，ff 之前）——它是这一轮真正对之运行的那棵树；
+  // 取不到 ⇒ `null`（纯函数侧沿用上一份，⛔ 不伪造）。
+  const develop = typeof result.developSha === "string" && result.developSha.trim() !== "" ? result.developSha : null;
+  return { task, ...(evaluatedAt === undefined ? {} : { evaluatedAt }), develop };
+}
+
 /** 阈值动作（AC2）的启用/注入面。
  *  ⛔ **缺省不启用**：`applyDevelopRedObservation` 的生产动作只由 driver 的 `--mechanical-fan-in`
  *  入口打开（`priority.enabled`）—— 于是纯维护调用（含既有测试）保持逐字行为，而「动作来自读数」
@@ -1927,6 +2189,10 @@ export interface DevelopRedPriorityOptions {
   deriveReading?: boolean;
   thresholds?: DevelopRedPriorityThresholds;
   quayNativeCli?: string;
+  /** 本 kernel 的 plugin root（第三方宿主里 `<kernel>/vendor/quay-native/dist/quay-native.js` 的锚点）。
+   *  缺省 = `resolveKernelPluginRoot()`；显式 `null` = 没有 kernel 根（hermetic 负控）。
+   *  ⛔ 不把 CLI 路径本身传进来：路径解析只有 `resolveTaskCliEntry` 一份（AC3）。 */
+  kernelPluginRoot?: string | null;
   /** 注入缝：`null` = 真实立案。返回 `{ ok, taskId, reason }`。 */
   filer?: ((spec: DevelopRedPriorityTaskSpec) => { ok: boolean; taskId: string; reason: string }) | null;
 }
@@ -1936,6 +2202,19 @@ export function applyDevelopRedObservation(opts: {
   /** 取 SHA 祖先关系的 git 上下文（通常是 fan-in worktree）；缺省 = root。 */
   worktree?: string;
   observation: DevelopRedReading | null | undefined;
+  /** **绿轮**（suite 真跑过、终态绿）却**没有** baseline-red 观测 —— 显式的第三态输入
+   *  （`gap-develop-red-set-honest-not-evaluated-on-green-round`）。
+   *  ⛔ 缺省/`null` ⇒ 逐字旧行为（`observation` 为空 ⇒ `no-observation`，整轮不写）：
+   *  「这一轮**没进** A/B」（不适用）与「这一轮是绿轮、**没有观测源**」在类型上分开，⛔ 不共用一个 `null`
+   *  （硬规则 3b：两种不同的世界不得共用同一个取值）。 */
+  greenRound?: {
+    /** 做这次 fan-in 的任务（进载体的溯源面）。 */
+    task: string;
+    /** 这一轮的时刻（ISO）；缺省取 `now()`。 */
+    evaluatedAt?: string;
+    /** 本轮已知的基线 SHA（mergeTarget tip）；不知道 ⇒ 省略（⛔ 不伪造）。 */
+    develop?: string | null;
+  } | null;
   /** 注入缝（测试用）；缺省走 `git merge-base --is-ancestor`。 */
   isAncestor?: (ancestor: string, descendant: string) => boolean | null;
   /** 阈值动作（AC2）：缺省 `null` ⇒ 只落读数与判定，不立案。 */
@@ -1952,7 +2231,8 @@ export function applyDevelopRedObservation(opts: {
   prioritySignal: DevelopRedPrioritySignalRecord | null;
 } {
   const obs = opts.observation;
-  if (obs === null || obs === undefined) {
+  const green = opts.greenRound ?? null;
+  if ((obs === null || obs === undefined) && green === null) {
     return { written: false, reason: "no-observation", develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
   }
   const prev = readDevelopRedSet(opts.root);
@@ -1962,9 +2242,21 @@ export function applyDevelopRedObservation(opts: {
     return { written: false, reason: `carrier-unreadable: ${prev.reason}`, develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
   }
   const prevSet = prev.evaluated ? prev.set : null;
-  // ── 两条分支，**一个**写调用点（既有 AC4 的「写者唯一」判据按调用点数计，⛔ 不因新增分支而放宽）──
+  // ── 三条分支，**一个**写调用点（既有 AC4 的「写者唯一」判据按调用点数计，⛔ 不因新增分支而放宽）──
   let next;
-  if (obs.state === "not-evaluated") {
+  if (obs === null || obs === undefined) {
+    // 绿轮无观测（第三态的**另一个**成因）：⛔ 不是「不写」（那样载体永远停在上一个红轮），也⛔ 不是
+    // 「clean」（任务树绿 ≠ develop 绿 —— 硬规则 4b）。写显式的未测量载体，`reds` 与连续计数原样沿用。
+    next = markDevelopRedGreenRoundNoObservation(prevSet, {
+      task: green!.task,
+      evaluatedAt: green!.evaluatedAt ?? (opts.now ?? (() => new Date()))().toISOString(),
+      ...(typeof green!.develop === "string" && green!.develop.trim() !== "" ? { develop: green!.develop } : {}),
+    });
+    // 同款守卫：一个说不出 develop 是谁的载体没有信息量（⛔ 不伪造一个 SHA）。
+    if (next.develop.trim() === "") {
+      return { written: false, reason: "green-round-without-develop-sha", develop: null, reds: 0, state: null, reading: null, prioritySignal: null };
+    }
+  } else if (obs.state === "not-evaluated") {
     // 未评估：写一份**显式的**未评估载体（AC1 ①），`reds` 原样沿用。
     next = markDevelopRedNotEvaluated(prevSet, obs);
     // ⛔ 一个说不出 develop 是谁的载体没有信息量（且会让旧读者把它当「这一版 develop 上没有红」）。
@@ -2016,17 +2308,33 @@ export function applyDevelopRedObservation(opts: {
             actedAt,
           };
         } else {
-          const spec = developRedPriorityTaskSpec(next, next.reading, next.prioritySignal);
-          const filed = priority.filer
-            ? priority.filer(spec)
-            : fileDevelopRedPriorityTask(opts.root, spec, { quayNativeCli: priority.quayNativeCli });
-          next.prioritySignal = {
-            ...next.prioritySignal,
-            action: filed.ok ? "filed" : "filing-failed",
-            taskId: filed.ok ? filed.taskId : null,
-            reason: filed.ok ? null : filed.reason,
-            actedAt,
-          };
+          const attempted = existingDevelopRedPriorityAttempt(prevSet, next.reading);
+          if (attempted !== null) {
+            // 同段内已尝试过、且失败原因是「解析不出 CLI」⇒ ⛔ 不再 spawn（它只会原样重演）。
+            // 独立取值：⛔ 不折叠成 `filing-failed`（那读作「这次失败、下次再试」，正是本缺陷的形态）。
+            next.prioritySignal = {
+              ...next.prioritySignal,
+              action: "already-attempted",
+              taskId: null,
+              reason: attempted.reason,
+              actedAt,
+            };
+          } else {
+            const spec = developRedPriorityTaskSpec(next, next.reading, next.prioritySignal);
+            const filed = priority.filer
+              ? priority.filer(spec)
+              : fileDevelopRedPriorityTask(opts.root, spec, {
+                ...(priority.quayNativeCli === undefined ? {} : { quayNativeCli: priority.quayNativeCli }),
+                ...(priority.kernelPluginRoot === undefined ? {} : { kernelPluginRoot: priority.kernelPluginRoot }),
+              });
+            next.prioritySignal = {
+              ...next.prioritySignal,
+              action: filed.ok ? "filed" : "filing-failed",
+              taskId: filed.ok ? filed.taskId : null,
+              reason: filed.ok ? null : filed.reason,
+              actedAt,
+            };
+          }
         }
       }
     }
@@ -6731,7 +7039,7 @@ export function computeResumedAfterExitOutcome(opts: {
     // 「为什么没落地」（suite 红 / ff 非快进 / merge conflict）必须进人读面：经【既有单一实现】
     // formatExitedNotLandedReason 拼 step=<step>: <reason>；fanIn 缺失 ⇒ 原样回退第二个实参
     // （与修前逐字节相同，⛔ 不重写回退分支）。
-    failureReason = `resumed orphan worker (exit status unobservable) — ${
+    failureReason = `${ORPHAN_RESUMED_REASON_PREFIX}${
       formatExitedNotLandedReason(opts.landing.reason ?? "task did not land", opts.fanIn)
     }`;
   }
@@ -6790,6 +7098,8 @@ export async function resumeExitedOrphanFanIn(opts: {
   const paths = worktreePathsForTask(rootDir, taskId);
   let mechResult: MechanicalFanInResult | null = null;
   let shortCircuitReason: string | null = null;
+  /** 轮内重试读数：只在真重试过时非 null（缺键 = 不适用，硬规则 6：⛔ 不用 0 冒充「没重试」）。 */
+  let inRoundFanIn: InRoundFanInRetryReading | null = null;
   if (paths.length > 0 && paths[0]) {
     const sc = acShortCircuitVerdict(paths[0], taskId);
     if (sc.shortCircuit) {
@@ -6799,14 +7109,18 @@ export async function resumeExitedOrphanFanIn(opts: {
       // 合批队列必须在机械 fan-in 之前 flush：ff-merge 的前置是主检出干净树，而合批把派生注记的
       // 提交推迟到轮末 ⇒ 未 flush 的 `tasks/*.md` 会让 ff 以「工作树脏」失败（memory
       // uncommitted-promotion-blocks-fan-in-clean-tree）。
-      flushBookkeepingCommits(rootDir);
-      mechResult = await runner({
+      // ⚠️ 轮内重试的每一次尝试**都要**重新 flush（重跑会让新的记账提交排队）。
+      const run = await runFanInWithInRoundRetry({
+        runner,
         task: taskId,
         worktree: paths[0],
         root: rootDir,
         runId,
         mergeTarget: resolveTaskMergeTarget(taskId, rootDir),
+        onAttempt: () => flushBookkeepingCommits(rootDir),
       });
+      mechResult = run.result;
+      if (run.attempts > 1) inRoundFanIn = { attempts: run.attempts, retried_classes: run.retriedClasses, terminal_class: run.terminalRedClass };
     }
   }
   const endedAtMs = Date.now();
@@ -6831,7 +7145,7 @@ export async function resumeExitedOrphanFanIn(opts: {
   // 机械 fan-in 结果落进载体（与 finish() 同一字段 mechanical_fan_in），⛔ 只在真跑过时非 null——
   // 短路（AC 未全勾）与无 worktree 两条路径结构上没有 fan-in 结果。
   const outcome = mechResult
-    ? { ...base, mechanical_fan_in: withRecordedSuiteSignatures(rootDir, mechResult) }
+    ? { ...base, mechanical_fan_in: withRecordedSuiteSignatures(rootDir, mechResult), ...(inRoundFanIn ? { fan_in_retry: inRoundFanIn } : {}) }
     : base;
   appendOutcomeToFile(outcomeFile, outcome);
   // exited-not-landed ⇒ 把「为什么没落地」投影到任务记录（与 finish() 同通道，看板可见）；失败不致命
@@ -7190,7 +7504,7 @@ export function workerSpawnOptions(opts: { cwd: string; stderrFd: number }): {
  * adoption）：kind 停机把在飞 worker 交给下一个循环时由 `RunningWorker.detach` 置位。见
  * `WorkerDetachSignal` 的 WHY——置位后本函数对该 worker 的**全部**收尾路径失效。
  */
-function runOneWorker({
+export function runOneWorker({
   taskId,
   selectorReason,
   runId,
@@ -7209,6 +7523,7 @@ function runOneWorker({
   argvSource = "launchArgv",
   onSpawned,
   onWorkerExited,
+  fanInRunner = null,
 }: {
   taskId: string;
   selectorReason: string;
@@ -7236,6 +7551,10 @@ function runOneWorker({
    *  ⛔ 不在 fan-in 之后补）。两者都在**同一个** runOneWorker 生命周期里，不另起观察路径。 */
   onSpawned?: (workerPid: number | null) => void;
   onWorkerExited?: (info: { code: number | null; signal: string | null; spawnError: string | null }) => void;
+  /** 测试缝：替身化收尾流水线里的真机械 fan-in（缺省 spawnMechanicalFanIn）。它的存在只为让
+   *  「轮内重试 ⇒ 同一轮落地」这一条能在单测里真跑（本仓库 fan-in 要跑分钟级 suite）；生产缺省
+   *  ⛔ 不变。与 `resumeExitedOrphanFanIn` 的同名缝同一语义。 */
+  fanInRunner?: MechanicalFanInRunner | null;
 }): Promise<WorkerRunResult> {
   // Dispatch-time slice baseline (fire-and-forget; fail-open — see queueSliceBaseline).
   if (role === "task-worker") queueSliceBaseline(taskId, rootDir);
@@ -7252,6 +7571,9 @@ function runOneWorker({
     // 作用域）。`null` = 本次尝试没跑机械 fan-in（AC 短路 / exit≠0 / 无 worktree）——**不适用**，由
     // `mechanical_fan_in` 的有无分开，⛔ 不与「跑了但读不到」同形。
     let faninEndedAtMs: number | null = null;
+    // 轮内重试读数（gap-goal918-firstlanding-...）：只在**真重试过**时非 null ⇒ 缺键 = 不适用
+    // （硬规则 6：⛔ 不用 0/空对象冒充「没重试」；与「重试了但一次就成」也不同形）。
+    let inRoundFanIn: InRoundFanInRetryReading | null = null;
     let child: ReturnType<typeof spawn> | null = null;
     let spawnError: string | null = null;
     // worker stderr 尾部捕获（gap-worker-quick-death-environment-fatal-halts-driver）：旧实现
@@ -7386,6 +7708,9 @@ function runOneWorker({
         }
       })();
       Object.assign(outcome, provenance);
+      // 轮内重试读数（gap-goal918-firstlanding-...）：只有真重试过才落键——读者据此区分
+      // 「本轮的 fan-in 红是重试后仍红」与「一次就红」（两者的 failure_reason 逐字相同）。
+      if (inRoundFanIn) (outcome as unknown as Record<string, unknown>).fan_in_retry = inRoundFanIn;
       // 快速死亡【判定】先于载体落盘：判定可能依赖【跨任务】状态（同一签名窗口内 ≥2 个不同任务 ⇒
       // environment-fatal），逐记录的无状态重算看不到它。就地用判定结果校准载体的 quick_death_cause，
       // ⛔ 否则会出现「driver 因这条记录而停」而「载体说它是 ordinary」的错报。
@@ -7511,17 +7836,34 @@ function runOneWorker({
             // SPEC-goal-branch §4.3：落地目标由【同一解析函数】给出——branch-mode goal 的任务 fan-in
             // 到 `goal/<id>`（并在 fan-in 内追平 develop），非 goal 任务仍落 develop（opt-in 缺省）。
             // 合批队列必须在机械 fan-in 之前 flush（ff-merge 的前置是主检出干净树）——同上。
-            flushBookkeepingCommits(rootDir);
-            mechResult = await spawnMechanicalFanIn({
+            //
+            // gap-goal918-firstlanding-guardrail-exited-not-landed-rounds（AC3 的断点）：这里此前是
+            // **一次** fan-in 调用，失败即整轮记 exited-not-landed、任务等下一次派发（新一轮 worker
+            // 会话）才落地 ⇒ 该任务永远失去「首轮落地」身份。对**合并目标在长 suite 窗口里前进**那
+            // 两类红（validated-candidate-stale / ff 非快进），fan-in 自己的结论就写着「重跑」（step 1
+            // 会重新 merge 新 tip），它们是轮内可自愈的；其余红（suite / anti-drift / delta / merge
+            // 冲突）逐字不变。⛔ 不是新判定点：走的是既有 spawnMechanicalFanIn 同一入口。
+            const run = await runFanInWithInRoundRetry({
+              runner: fanInRunner ?? spawnMechanicalFanIn,
               task: taskId, worktree: paths[0], root: rootDir, runId,
               mergeTarget: resolveTaskMergeTarget(taskId, rootDir),
+              onAttempt: (attempt) => {
+                flushBookkeepingCommits(rootDir);
+                if (attempt > 1 && json) {
+                  process.stdout.write(
+                    `${JSON.stringify({ event: "mechanical-fan-in-retry", task: taskId, attempt })}\n`,
+                  );
+                }
+              },
             });
+            mechResult = run.result;
+            if (run.attempts > 1) inRoundFanIn = { attempts: run.attempts, retried_classes: run.retriedClasses, terminal_class: run.terminalRedClass };
             // fan-in 结束时刻（相位直接量）：此刻 fan-in 子进程已 exit、结果已解析回来。⛔ 与
             // `worker_exited_at` 是两个不同的相位——这正是本任务要把它们分开的那一对。
             faninEndedAtMs = Date.now();
             if (json) {
               process.stdout.write(
-                `${JSON.stringify({ event: "mechanical-fan-in", task: taskId, wall_clock_ms: Date.now() - startMechMs, ...mechResult })}\n`,
+                `${JSON.stringify({ event: "mechanical-fan-in", task: taskId, wall_clock_ms: Date.now() - startMechMs, attempts: run.attempts, ...mechResult })}\n`,
               );
             }
           }
@@ -7710,6 +8052,24 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
   const stash = stashIfDirty(rootDir);
   if (json) {
     process.stdout.write(`${JSON.stringify({ event: "stash", stashed: stash.stashed, files: stash.files, error: stash.error })}\n`);
+  }
+
+  // 启动时的【滞留簿记回收】（gap-meta-flushbookkeepingcommits）：上一个驱动进程可能在「派生注记
+  // 已写盘、提交还留在合批队列」之间死掉。队列现在落盘（`.quay/bookkeeping-queue.jsonl`）⇒ 本进程
+  // 第一轮之前就能把它清掉——⛔ 不让一段滞留的 `tasks/*.md` 脏改动先挡掉一次 doc→develop
+  // （`take-develop` 的脏树守卫在轮内，见 driver-filters 的 discardedCommitsAreDisposable）。
+  // 位置在这里是**事件**而非时间阈值（硬规则 4 推论二）：驱动启动时结构上没有任何本进程的在飞
+  // worker，正是合批 flush 允许的那个「无在飞」条件。失败不致命（记录卡住不该搞死启动），但不静默。
+  try {
+    const recovered = flushBookkeepingCommits(rootDir);
+    if (!recovered.committed && recovered.files.length > 0) {
+      process.stderr.write(`worker-driver: startup bookkeeping recovery failed for [${recovered.files.join(", ")}] — still queued\n`);
+    }
+    if (json && recovered.files.length > 0) {
+      process.stdout.write(`${JSON.stringify({ event: "bookkeeping-recovered", committed: recovered.committed, files: recovered.files })}\n`);
+    }
+  } catch (e) {
+    process.stderr.write(`worker-driver: startup bookkeeping recovery threw: ${(e as Error)?.message ?? String(e)}\n`);
   }
 
   const running: RunningWorker[] = [];
@@ -9502,9 +9862,16 @@ export async function main(argv: string[]): Promise<number> {
       root: rootDir,
       worktree: mechWorktree,
       observation: result.baselineEquivalence?.developRedObservation ?? null,
+      // 绿轮**没有观测源**（suite 绿 ⇒ 从不进 baseline-red A/B）：旧实现整轮不写 ⇒ 载体停在上一个红轮，
+      // 而「没测量」与「测了还是那批红」在载体上同形（`gap-develop-red-set-carrier-stale-on-green-round`
+      // 的实测：连续 3 个成功轮后 carrier 仍是 15:32 的红态）。⇒ 有观测走观测；没观测但**这一轮确实是
+      // 绿轮** ⇒ 显式的 `not-evaluated` 第三态（⛔ 不伪造 clean，⛔ 不清空 reds）。
+      greenRound: greenRoundWithoutDevelopObservation(result, task),
       // AC2：阈值动作的**生产启用点** —— 只有 driver 的机械 fan-in 入口打开它。越过声明阈值时
       // 经 Provider ABI 立一条 `priority:p1` 基线修复任务；同一连续段只立一次（载体去重）。
-      priority: { enabled: true },
+      // AC4（本任务）：kernelPluginRoot 由**本 kernel 自己的安装位置**解析（第三方宿主没有 `packages/`
+      // ⇒ 出厂布局的 vendored bundle 才是可解析的那一支）。⛔ 调用方不手工传 CLI 路径。
+      priority: { enabled: true, kernelPluginRoot: resolveKernelPluginRoot() },
     });
     if (!redSet.written && redSet.reason !== "no-observation") {
       process.stderr.write(`worker-driver: develop-red-set not written: ${redSet.reason}\n`);

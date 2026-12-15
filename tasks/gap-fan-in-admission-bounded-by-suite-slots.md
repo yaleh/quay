@@ -1,7 +1,7 @@
 ---
 id: gap-fan-in-admission-bounded-by-suite-slots
 title: 机械 fan-in 的准入按 suite 槽数限流——candidate-base 必须在拿到许可之后才读，队列长度永远 ≤ 1 个 suite
-status: ready
+status: done
 labels:
   - gap
   - mechanism

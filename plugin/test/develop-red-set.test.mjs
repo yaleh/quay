@@ -49,8 +49,10 @@ import {
   developRedPrioritySignal,
   developRedPriorityTaskSpec,
   minutesBetween,
+  markDevelopRedGreenRoundNoObservation,
+  fileDevelopRedPriorityTask,
 } from "../scripts/worker-fan-in.ts";
-import { applyDevelopRedObservation } from "../scripts/worker-driver.ts";
+import { applyDevelopRedObservation, greenRoundWithoutDevelopObservation } from "../scripts/worker-driver.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
@@ -694,6 +696,192 @@ test("AC1/AC3 — a legacy carrier with no `state` field is NEVER read as clean"
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-develop-red-set-honest-not-evaluated-on-green-round
+//
+// THE DEFECT: `baseline-red`'s A/B only runs when the suite is RED, so a GREEN round structurally has no
+// develop observation. The old writer treated `observation === null` as "not applicable" and wrote
+// nothing ⇒ the carrier froze on the last red round. Measured on the real workspace: after three
+// consecutive successful rounds the carrier still said `state:"reds"` / `consecutiveNonClean:5`.
+//
+// THE FIX: a green round writes the HONEST third state — `not-evaluated` + `no-observation-on-green-round`
+// — keeping `reds` and the streak. ⛔ It never writes `clean` (a green task tree is NOT a green develop —
+// hard rule 4b: the task tree contains this task's own changes).
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+const GREEN_REASON = "no-observation-on-green-round";
+
+/** A carrier produced by a REAL red round (the state the defect leaves behind). */
+function seedRedCarrier(root, { develop = "1".repeat(40), at = "2026-12-14T15:32:15.743Z" } = {}) {
+  const res = applyDevelopRedObservation({ root, observation: obs({
+    develop, evaluatedAt: at, points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"],
+  }) });
+  assert.equal(res.written, true, `seed write failed: ${res.reason}`);
+  assert.equal(JSON.parse(readCarrierBytes(root)).state, "reds");
+}
+
+test("AC1 (green round) — a round with no baseline-red observation writes not-evaluated + the reason, reds UNCHANGED", () => {
+  const root = tmpRoot("green-round-write");
+  const RED_AT = "2026-12-14T15:32:15.743Z";
+  const GREEN_AT = "2026-12-14T15:52:16.000Z";
+  seedRedCarrier(root, { at: RED_AT });
+  const before = JSON.parse(readCarrierBytes(root));
+  assert.equal(before.reds.length, 1);
+
+  // The exact production shape: observation === null (the suite was green ⇒ A/B never ran) + greenRound.
+  const res = applyDevelopRedObservation({
+    root,
+    observation: null,
+    greenRound: { task: "gap-fixture-task", evaluatedAt: GREEN_AT, develop: "2".repeat(40) },
+  });
+  assert.equal(res.written, true, `green-round write failed: ${res.reason}`);
+  const after = JSON.parse(readCarrierBytes(root));
+
+  assert.equal(after.state, "not-evaluated");
+  assert.equal(after.reasonKind, GREEN_REASON);
+  assert.equal(after.reason, GREEN_REASON, "AC1 names the literal reason token — it must land verbatim");
+  assert.equal(after.evaluatedAt, GREEN_AT, "the snapshot says WHEN it was not measured");
+  // ① the known red set survives byte-for-byte in identity and last-seen
+  assert.equal(after.reds.length, before.reds.length, "the reds array length must not change");
+  assert.deepEqual(after.reds.map((e) => e.key), before.reds.map((e) => e.key));
+  assert.equal(after.reds[0].lastSeenAt, RED_AT, "nothing was observed ⇒ lastSeenAt must NOT be refreshed");
+  // ② and the reader parses it without collapsing it into clean/reds
+  const read = readDevelopRedSet(root);
+  assert.equal(read.evaluated, true);
+  assert.equal(read.set.state, "not-evaluated");
+  assert.equal(read.set.reasonKind, GREEN_REASON);
+  assert.equal(developRedSetView(read).kind, "not-evaluated");
+
+  // ③ ⛔ the OLD contract is untouched: `observation: null` with NO greenRound still writes nothing
+  //    ("this round did not enter A/B at all" stays distinguishable from "a green round had nothing to measure").
+  const bytes = readCarrierBytes(root);
+  const nope = applyDevelopRedObservation({ root, observation: null });
+  assert.equal(nope.written, false);
+  assert.equal(nope.reason, "no-observation");
+  assert.equal(readCarrierBytes(root), bytes, "the not-applicable arm must not touch the carrier");
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("AC1 (predicate) — greenRoundWithoutDevelopObservation reads ONLY the round's own direct readings", () => {
+  const base = { outcome: "landed", suiteOutcome: "done", suiteFinishedEpoch: 1797263536, rerun: null, developSha: "d".repeat(40) };
+  const got = greenRoundWithoutDevelopObservation(base, "gap-fixture-task");
+  assert.deepEqual(got, { task: "gap-fixture-task", evaluatedAt: "2026-12-14T15:52:16.000Z", develop: "d".repeat(40) });
+
+  // ⛔ landed-already (branch already on develop) ⇒ the suite NEVER ran ⇒ it is NOT a green round
+  //    (otherwise every stale-worktree re-entry would bump the carrier's age).
+  assert.equal(greenRoundWithoutDevelopObservation({ ...base, suiteOutcome: null, suiteFinishedEpoch: null }, "t"), null);
+  // ⛔ a red round is not a green round
+  assert.equal(greenRoundWithoutDevelopObservation({ ...base, outcome: "red", suiteOutcome: "red" }, "t"), null);
+  // ⛔ a watchdog-killed (hung) round is no conclusion at all
+  assert.equal(greenRoundWithoutDevelopObservation({ ...base, suiteOutcome: "hung" }, "t"), null);
+  // …but an in-round rerun that turned green IS a green round (suite red, terminal verdict green).
+  const rerunGreen = greenRoundWithoutDevelopObservation(
+    { ...base, suiteOutcome: "red", rerun: { state: "rerun-green", files: ["plugin/test/a.test.mjs"] } }, "t");
+  assert.equal(rerunGreen?.evaluatedAt, "2026-12-14T15:52:16.000Z");
+  // An unreadable finish epoch ⇒ no fabricated timestamp (the caller falls back to its own clock).
+  const noEpoch = greenRoundWithoutDevelopObservation({ ...base, suiteFinishedEpoch: null }, "t");
+  assert.equal(noEpoch.evaluatedAt, undefined);
+});
+
+test("AC2 — the read side separates RED from STALE: `--develop-red-reading` reports not-evaluated, reds still visible", () => {
+  const root = tmpRoot("green-round-reading");
+  const RED_AT = "2026-12-14T15:32:15.743Z";
+  const GREEN_AT = "2026-12-14T15:52:16.000Z";
+  seedRedCarrier(root, { at: RED_AT });
+  applyDevelopRedObservation({
+    root, observation: null,
+    greenRound: { task: "gap-fixture-task", evaluatedAt: GREEN_AT, develop: "2".repeat(40) },
+  });
+
+  const out = execFileSync("node", [
+    "--no-warnings", "--experimental-strip-types", WORKER_DRIVER, "--develop-red-reading", "--root", root,
+  ], { encoding: "utf8" });
+  const report = JSON.parse(out.trim());
+  // ⛔ THE FOLD THIS TASK KILLS: the carrier holds a red set, but the reading must NOT say "reds".
+  assert.equal(report.state, "not-evaluated", "a stale red set must not be reported as a current red reading");
+  assert.notEqual(report.state, "reds");
+  // …while the things a human needs stay visible:
+  assert.equal(report.reds, 1, "the red COUNT must stay visible alongside the not-evaluated state");
+  assert.equal(report.evaluatedAt, GREEN_AT);
+  assert.equal(report.reasonKind, GREEN_REASON);
+  assert.equal(report.notEvaluatedReason, GREEN_REASON);
+  assert.equal(report.develop, "2".repeat(40));
+  // The streak is neither reset nor advanced by a green round (see AC4).
+  assert.equal(report.reading.consecutiveNonClean, 1);
+  assert.equal(report.reading.state, "not-evaluated");
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("AC3 (negative control) — a RED round is untouched: state stays reds and consecutiveNonClean INCREASES", () => {
+  const root = tmpRoot("red-round-control");
+  const D = "3".repeat(40);
+  applyDevelopRedObservation({ root, observation: obs({
+    develop: D, evaluatedAt: "2026-12-14T15:00:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"],
+  }) });
+  const first = JSON.parse(readCarrierBytes(root));
+  assert.equal(first.state, "reds");
+  assert.equal(first.reading.consecutiveNonClean, 1);
+
+  // A second red round WITH a complete observation (points + evaluatedFiles) — the pre-existing path.
+  applyDevelopRedObservation({ root, observation: obs({
+    develop: D, evaluatedAt: "2026-12-14T15:30:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"],
+  }) });
+  const second = JSON.parse(readCarrierBytes(root));
+  assert.equal(second.state, "reds", "a real red observation still writes reds — the green path did not hijack it");
+  assert.equal(second.reasonKind, null);
+  assert.equal(second.reason, null);
+  assert.equal(second.reading.consecutiveNonClean, 2, "a red round still ADVANCES the streak");
+  assert.ok(second.reading.consecutiveNonClean > first.reading.consecutiveNonClean);
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("AC4 — a green round NEVER fabricates clean and NEVER zeroes the streak", () => {
+  const root = tmpRoot("green-round-no-clean");
+  seedRedCarrier(root, { at: "2026-12-14T15:32:15.743Z" });
+  const before = JSON.parse(readCarrierBytes(root));
+  assert.equal(before.reading.consecutiveNonClean, 1);
+
+  // Three consecutive green rounds — exactly the measured production window (15:38 / 15:45 / 15:52).
+  const rounds = ["2026-12-14T15:38:26.000Z", "2026-12-14T15:45:20.000Z", "2026-12-14T15:52:16.000Z"];
+  for (const at of rounds) {
+    applyDevelopRedObservation({ root, observation: null, greenRound: { task: "gap-fixture-task", evaluatedAt: at } });
+    const mid = JSON.parse(readCarrierBytes(root));
+    assert.notEqual(mid.state, "clean", `green round @${at} must NOT claim develop is clean`);
+    assert.notEqual(mid.reading.consecutiveNonClean, 0, `green round @${at} must NOT zero the streak`);
+    assert.equal(mid.reds.length, before.reds.length, `green round @${at} must NOT drop the known reds`);
+  }
+  const after = JSON.parse(readCarrierBytes(root));
+  // The streak is *carried*, not advanced: a green round is not an observation on the red axis, so it
+  // neither resets the streak (forbidden) nor inflates it towards the priority threshold (a success
+  // would otherwise auto-file a baseline-fix task).
+  assert.equal(after.reading.consecutiveNonClean, before.reading.consecutiveNonClean);
+  assert.equal(after.reading.nonCleanSince, before.reading.nonCleanSince);
+  assert.equal(after.reading.state, "not-evaluated");
+  // …and the pure function agrees with the write path.
+  const pure = markDevelopRedGreenRoundNoObservation(
+    { ...before }, { task: "t", evaluatedAt: "2026-12-14T16:00:00.000Z", develop: "4".repeat(40) });
+  assert.equal(pure.state, "not-evaluated");
+  assert.equal(pure.reasonKind, GREEN_REASON);
+  assert.equal(pure.develop, "4".repeat(40));
+  assert.equal(pure.reds.length, before.reds.length);
+  // First-round (no previous carrier) ⇒ count starts at 1, never a fabricated history (硬规则 6).
+  const fresh = markDevelopRedGreenRoundNoObservation(null, { task: "t", evaluatedAt: "2026-12-14T16:00:00.000Z" });
+  assert.deepEqual(fresh.reds, []);
+  assert.equal(fresh.reading.consecutiveNonClean, 1);
+  assert.equal(fresh.reading.nonCleanSince, "2026-12-14T16:00:00.000Z");
+  // A carrier that cannot say which develop it describes is refused, not faked.
+  const noSha = applyDevelopRedObservation({
+    root: tmpRoot("green-round-nosha"), observation: null,
+    greenRound: { task: "t", evaluatedAt: "2026-12-14T16:00:00.000Z" },
+  });
+  assert.equal(noSha.written, false);
+  assert.equal(noSha.reason, "green-round-without-develop-sha");
+
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 // ── AC3 ─────────────────────────────────────────────────────────────────────────────────────────────
 test("AC3 — the carrier still has exactly ONE production write call site, and it is worker-driver.ts", () => {
   const callSites = [];
@@ -1148,6 +1336,109 @@ test("AC2 (failure arm) — a failed filing is recorded as filing-failed with th
   // ⛔ 读不懂 ≠ 已处理: the failed filing is IN the carrier, so the next round retries instead of claiming done.
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, DEVELOP_RED_SET_REL), "utf8")).prioritySignal.action, "filing-failed");
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-develop-red-priority-filer-cli-unresolvable-in-consumer-host — the real production topology:
+// a CONSUMER host (no `packages/` tree) whose task store CLI lives in the kernel's vendored bundle.
+// The old filer spawned `path.join(root, "packages", "quay-native", "bin", "quay-native.ts")` literally
+// ⇒ MODULE_NOT_FOUND every round, and `filing-failed` was not a terminal condition ⇒ the baseline-fix
+// task was NEVER filed (claudecodeui 2026-12-14, `action:"filing-failed"` + `taskId:null`).
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+const KERNEL_PLUGIN_ROOT = path.join(REPO, "plugin");
+// The contract token is pinned HERE as a literal, not imported from the implementation: a test that
+// reads the same constant it asserts on cannot detect a rename (硬规则 4 — the reading must be able
+// to go false). If the carrier's token changes, this arm must red.
+const CLI_NOT_RESOLVABLE = "cli-not-resolvable";
+
+function baselineFixSpec(taskId) {
+  return {
+    taskId,
+    title: "fixture: develop baseline fix",
+    labels: ["gap", "priority:p1"],
+    extra: { kind: "develop-red-priority" },
+    body: [
+      "## Finding",
+      "fixture baseline red",
+      "",
+      "## Touches",
+      `- tasks/${taskId}.md`,
+      "",
+    ].join("\n"),
+  };
+}
+
+test("AC1 (consumer-host topology) — a root with NO packages/ resolves the VENDORED CLI and the task really lands", () => {
+  const root = tmpRoot("consumer-host-resolvable");
+  try {
+    assert.equal(fs.existsSync(path.join(root, "packages")), false,
+      "the fixture MUST be the third-party topology (no packages/ tree) — otherwise this arm proves nothing");
+    const vendored = path.join(KERNEL_PLUGIN_ROOT, "vendor", "quay-native", "dist", "quay-native.js");
+    assert.equal(fs.existsSync(vendored), true, `the kernel fixture must carry the vendored bundle: ${vendored}`);
+
+    const spec = baselineFixSpec("gap-develop-baseline-fix-20261215t0000z");
+    const res = fileDevelopRedPriorityTask(root, spec, { kernelPluginRoot: KERNEL_PLUGIN_ROOT });
+
+    assert.equal(res.ok, true, `the filer must resolve the vendored bundle, got: ${res.reason}`);
+    assert.equal(res.taskId, spec.taskId);
+    // The carrier is the FILE on disk — a returned `ok` alone would not prove a filing happened.
+    const hits = fs.readdirSync(path.join(root, "tasks")).filter((f) => /^gap-develop-baseline-fix-.*\.md$/.test(f));
+    assert.ok(hits.length >= 1, `filed_task_files must be >= 1, got ${hits.length}`);
+    const raw = fs.readFileSync(path.join(root, "tasks", hits[0]), "utf8");
+    assert.match(raw, new RegExp(`^id: ${spec.taskId}$`, "m"), "the landed file must carry the spec's id");
+    assert.match(raw, /^title: "?fixture: develop baseline fix"?$/m);
+    assert.match(raw, /^## Finding$/m, "the body must survive the CLI round-trip");
+    // eslint-disable-next-line no-console
+    console.log(`AC1 ls hits: ${hits.map((f) => `tasks/${f}`).join(" ")}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC2 (negative control) — unresolvable CLI is `cli-not-resolvable` with the tried paths, and the same streak does NOT re-spawn", () => {
+  const root = tmpRoot("consumer-host-unresolvable");
+  try {
+    const D = "f".repeat(40);
+    // kernelPluginRoot:null = a host with NEITHER a packages/ tree NOR a kernel root (hermetic negative control).
+    const pri = { enabled: true, kernelPluginRoot: null };
+    const times = ["2026-12-11T00:00:00.000Z", "2026-12-11T00:10:00.000Z", "2026-12-11T00:20:00.000Z"];
+    let res;
+    for (const t of times) {
+      res = applyRed(root, obs({ develop: D, evaluatedAt: t, points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+    }
+    assert.equal(res.prioritySignal.crossed, true, "round 3 must cross the declared N threshold");
+    assert.equal(res.prioritySignal.action, "filing-failed");
+    assert.equal(res.prioritySignal.taskId, null);
+    const firstReason = String(res.prioritySignal.reason);
+    // 独立取值 + 尝试过的路径（⛔ 不是泛泛的 spawn error）。
+    assert.match(firstReason, new RegExp(`^${CLI_NOT_RESOLVABLE}:`));
+    assert.ok(firstReason.includes(path.join(root, "packages", "quay-native", "bin", "quay-native.ts")),
+      `the reason must name the path that was tried, got: ${firstReason}`);
+    assert.equal(fs.existsSync(path.join(root, "tasks")), false, "nothing may be filed when the CLI is unresolvable");
+
+    // DISCRIMINATING NEGATIVE CONTROL: after the first failure, make the SOURCE-CHECKOUT layout
+    // resolvable by planting an executable that would leave a marker if it were ever spawned.
+    // (Without the streak dedup, round 4 would resolve it and create the marker.)
+    const planted = path.join(root, "packages", "quay-native", "bin", "quay-native.ts");
+    fs.mkdirSync(path.dirname(planted), { recursive: true });
+    const marker = path.join(root, "spawn-marker.txt");
+    fs.writeFileSync(planted, `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker)}, "spawned");\n`);
+
+    const round4 = applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T00:30:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+    assert.equal(round4.prioritySignal.crossed, true);
+    assert.equal(round4.prioritySignal.action, "already-attempted",
+      "same streak + cli-not-resolvable ⇒ the independent value, ⛔ not filing-failed and ⛔ not filed");
+    assert.equal(round4.prioritySignal.taskId, null);
+    assert.equal(round4.prioritySignal.reason, firstReason, "the verbatim original reason must be preserved, not re-derived");
+    assert.equal(fs.existsSync(marker), false,
+      "the same streak must NOT spawn again (the planted CLI would have created the marker)");
+    // eslint-disable-next-line no-console
+    console.log(`AC2 reason (round 3): ${firstReason}`);
+    // eslint-disable-next-line no-console
+    console.log(`AC2 reason (round 4): ${round4.prioritySignal.reason}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("AC2 — the pure spec builder: a not-evaluated streak with no known red files still yields a valid, self-touching task", () => {

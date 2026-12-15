@@ -1615,35 +1615,113 @@ export function syncDocDevelopBidirectional(root: string, docBranch: string | nu
 //
 // 三态返回（硬规则 3b）：`{committed:false, files:[]}` = 空队列（无物可提交，不是失败）；
 // `{committed:false, files:[…]}` = 有物但 git 提交失败（调用方必须看得见这个区别）。
+//
+// ── 队列必须【跨进程】存活（gap-meta-flushbookkeepingcommits）────────────────────────────────────
+// 事故：队列原先只活在模块级 `Map` 里，而【写盘在入队之前】已经完成。驱动在写盘之后、flush 之前
+// 退出/被杀 ⇒ 那个 task 文件在盘上永久是脏的，**再没有任何存活对象记得它欠一条提交**
+// （`tasks/gap-routine-semantic-dedup-scan-write-state-unguarded-on-full-suite-state.md` 正是这样
+// 卡住的：tracked-dirty，diff 恰好是一段被清掉的 `## Blocker`）。`take-develop` 的脏树守卫于是
+// 每一轮都拒绝 doc→develop，而拒绝是去重的 ⇒ 连日志都不再长。原注释声称的兜底「下一次驱动启动的
+// 轮末兜底」在结构上不可能成立：**队列不跨进程，下一轮读到的是空队列**。
+// ⇒ 队列落盘（`.quay/bookkeeping-queue.jsonl`，gitignored 运行态，与 worker-outcome.jsonl 同族）。
+// 内存 `Map` 退化为**本进程缓存 + 盘不可写时的兜底**（repo-less 单测根），⛔ 不再是唯一持有者。
+// 盘上的是「欠一条提交」这一**簿记事实**，⛔ 不是第二真相源：任务体本身仍是唯一真相，flush 成功即清空。
 
-/** root → 待提交的 task 文件相对路径 → 该文件的提交文案（文案只用于合成批次 message）。 */
+/** 队列的持久化载体（仓库相对路径）。与 `.quay/worker-outcome.jsonl` 同族：运行时状态，永不入库。 */
+export const BOOKKEEPING_QUEUE_REL = ".quay/bookkeeping-queue.jsonl";
+
+/** root → 待提交的 task 文件相对路径 → 该文件的提交文案（文案只用于合成批次 message）。
+ *  ⚠️ 这是【本进程】的缓存/兜底；跨进程的真相在 {@link BOOKKEEPING_QUEUE_REL}。 */
 const BOOKKEEPING_QUEUE = new Map<string, Map<string, string>>();
 
+const DEFAULT_BOOKKEEPING_MESSAGE = "tasks: 簿记合批";
+
+function bookkeepingQueueFile(root: string): string {
+  return path.join(root, BOOKKEEPING_QUEUE_REL);
+}
+
+/** 盘上队列的条目（入队序，同一 rel 以最后一条为准）。文件缺失 = 空队列（合法的首轮状态）；
+ *  读不懂（EACCES 等）同样退化成空表——本进程的内存缓存仍然持有它，所以不会丢（⛔ 不 throw）。 */
+function readBookkeepingQueueDisk(root: string): Array<[string, string]> {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(bookkeepingQueueFile(root), "utf8");
+  } catch {
+    return [];
+  }
+  const out: Array<[string, string]> = [];
+  for (const line of raw.split("\n")) {
+    if (line.trim() === "") continue;
+    try {
+      const rec = JSON.parse(line) as { rel?: unknown; message?: unknown };
+      if (typeof rec.rel === "string" && rec.rel.length > 0) {
+        out.push([rec.rel, typeof rec.message === "string" && rec.message.trim() !== "" ? rec.message : DEFAULT_BOOKKEEPING_MESSAGE]);
+      }
+    } catch {
+      // 半行（进程在 append 中途死）⇒ 跳过：这条记不下的簿记仍由【盘上已写的任务体】兜底，
+      // 而下一轮 enqueue 会把同一路径重新写进队列。
+    }
+  }
+  return out;
+}
+
+/** 盘上队列 ∪ 本进程缓存（缓存里的文案更新 ⇒ 覆盖同 rel 的旧文案，位置沿用首次入队处）。 */
+function readBookkeepingQueue(root: string): Map<string, string> {
+  const q = new Map<string, string>();
+  for (const [rel, message] of readBookkeepingQueueDisk(root)) q.set(rel, message);
+  for (const [rel, message] of BOOKKEEPING_QUEUE.get(root) ?? []) q.set(rel, message);
+  return q;
+}
+
+function normalizeBookkeepingMessage(message: string): string {
+  return typeof message === "string" && message.trim() !== "" ? message : DEFAULT_BOOKKEEPING_MESSAGE;
+}
+
 /** 把一条【已写盘】的派生簿记交给本轮合批队列。返回 true = 已入队；false = 入队失败（空 rel）。
- *  ⛔ 不提交、不同步——提交发生在 {@link flushBookkeepingCommits}。 */
+ *  ⛔ 不提交、不同步——提交发生在 {@link flushBookkeepingCommits}。
+ *  落盘是**尽力而为**：盘写不进去（repo-less 单测根 / 只读挂载）时内存缓存仍持有该条 ⇒ 返回值
+ *  「已入队」在两种情况下都成立（⛔ 不让一次盘故障把调用方推去立即提交、绕过合批）。 */
 export function queueBookkeepingCommit(root: string, rel: string, message: string): boolean {
   if (typeof rel !== "string" || rel.length === 0) return false;
+  const msg = normalizeBookkeepingMessage(message);
   let q = BOOKKEEPING_QUEUE.get(root);
   if (!q) { q = new Map(); BOOKKEEPING_QUEUE.set(root, q); }
-  q.set(rel, typeof message === "string" && message.trim() !== "" ? message : "tasks: 簿记合批");
+  q.set(rel, msg);
+  try {
+    const file = bookkeepingQueueFile(root);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    // append 而非 read-modify-write：一条 JSONL 行是一次 `write(2)`，不会把上一个进程写下的条目
+    // 读丢（同一 rel 的重复由 {@link readBookkeepingQueue} 折叠成最后一条）。
+    fs.appendFileSync(file, `${JSON.stringify({ rel, message: msg })}\n`);
+  } catch {
+    /* 盘不可写 ⇒ 本进程的内存缓存是唯一持有者（与改动前同形） */
+  }
   return true;
 }
 
 /** 当前排队待提交的相对路径（时间序 = 入队序）。空数组 = 无待提交项（⛔ 非「提交失败」）。 */
 export function pendingBookkeepingFiles(root: string): string[] {
-  return [...(BOOKKEEPING_QUEUE.get(root)?.keys() ?? [])];
+  return [...readBookkeepingQueue(root).keys()];
 }
 
 /** 清空队列而不提交——只给单测/回滚用；生产路径一律走 flush。 */
 export function clearBookkeepingQueue(root: string): void {
   BOOKKEEPING_QUEUE.delete(root);
+  try {
+    fs.rmSync(bookkeepingQueueFile(root), { force: true });
+  } catch {
+    /* best effort：清不掉的盘上条目下一轮会被裁剪（见 flushBookkeepingCommits 的干净路径裁剪） */
+  }
 }
 
 /** 合成批次提交文案：单条沿用该条自己的文案（逐字保持既有可读证据）；多条点名条数 + 任务 id，
  *  并保留去重后的类别短语，使 `git log` 仍能按类型检索（AC1 的按类型计数口径）。 */
 export function bookkeepingBatchMessage(root: string): string | null {
-  const q = BOOKKEEPING_QUEUE.get(root);
-  if (!q || q.size === 0) return null;
+  return composeBookkeepingBatchMessage(readBookkeepingQueue(root));
+}
+
+function composeBookkeepingBatchMessage(q: Map<string, string>): string | null {
+  if (q.size === 0) return null;
   const entries = [...q.entries()];
   if (entries.length === 1) return entries[0][1];
   const ids = entries.map(([rel]) => path.basename(rel, ".md"));
@@ -1661,20 +1739,83 @@ export function classifyBookkeepingMessage(message: string): string {
   return "";
 }
 
+/** 给定路径里【还欠一条提交】的那些：`git status --porcelain -- <paths…>` 只列出脏的。
+ *
+ *  WHY 需要这条裁剪：队列现在**跨进程**存活（{@link BOOKKEEPING_QUEUE_REL}），所以盘上条目可能来自
+ *  上一个进程，而那个文件此后完全可能已被 `git checkout -- tasks/` / reset 还原。对一条干净路径
+ *  `git commit -- <rel>` 永远「nothing to commit」⇒ 整批返回 false ⇒ 队列原样保留 ⇒ **每一轮都重演**。
+ *  那是比原缺陷更硬的永久 wedge（原缺陷至少随进程死掉）。⇒ 干净路径必须离队。
+ *  ⛔ git 失败 / 非 git 仓库 ⇒ `null`（读不懂）：把「查不到」当成「干净」会把一条真正的待提交项
+ *  静默丢掉（硬规则 3b，与 6「缺值 = 未查」同源）。 */
+function bookkeepingDirtyPaths(root: string, paths: readonly string[]): Set<string> | null {
+  if (paths.length === 0) return new Set();
+  let out: string;
+  try {
+    // 一次 `git status` 覆盖整批（⛔ 不 per-path spawn）。
+    out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "status", "--porcelain", "--", ...paths], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null;
+  }
+  const dirty = new Set<string>();
+  for (const line of out.split("\n")) {
+    if (line.trim() === "") continue;
+    // 行格式 `XY <path>`；重命名是 `XY <old> -> <new>`。本判定只问「这条路径脏不脏」，
+    // 所以取箭头右侧（新路径）再和入参求交——⛔ 不做前缀匹配（硬规则 2：按位置，不按关键词）。
+    const rest = line.slice(3);
+    const target = rest.includes(" -> ") ? rest.slice(rest.lastIndexOf(" -> ") + 4) : rest;
+    dirty.add(target.replace(/^"|"$/g, ""));
+  }
+  return dirty;
+}
+
+/** 把队列**重写**成给定条目（裁剪用）。⛔ 只在 flush 的失败/裁剪路径上调用——正常路径靠 append + 删除。 */
+function rewriteBookkeepingQueue(root: string, paths: readonly string[], messages: ReadonlyMap<string, string>): void {
+  try {
+    fs.writeFileSync(
+      bookkeepingQueueFile(root),
+      paths.map((rel) => `${JSON.stringify({ rel, message: messages.get(rel) ?? DEFAULT_BOOKKEEPING_MESSAGE })}\n`).join(""),
+    );
+  } catch {
+    /* best effort：写不进去时条目原样留在盘上，下一轮重试（与改动前的内存语义等价） */
+  }
+}
+
 /** 把本轮排队的所有写入合成【一条】commit，并（一次）把 doc 分支同步到 develop。返回独立取值：
  *   - `{committed:true,  files, message}`  合批提交落地 + 同步已尝试
  *   - `{committed:false, files:[], message:null}` 队列为空（无物可提交——⛔ 不是失败）
  *   - `{committed:false, files, message}`  有物但 git 提交失败（非静默；队列保留，调用方可重试）
  *  ⛔ 不复用 syncDocDevelopBidirectional：它会把 develop 再按 ff 拉回 doc，而本函数只需要「派生注记
- *  以 develop 为终点」这半边（doc→develop）。 */
+ *  以 develop 为终点」这半边（doc→develop）。
+ *
+ *  读取面是 `盘 ∪ 本进程缓存`（{@link readBookkeepingQueue}）——原实现只读内存，于是「下一次驱动
+ *  启动的轮末兜底」在结构上不可能成立（见上方本段 WHY）。 */
 export function flushBookkeepingCommits(root: string): { committed: boolean; files: string[]; message: string | null } {
-  const q = BOOKKEEPING_QUEUE.get(root);
-  if (!q || q.size === 0) return { committed: false, files: [], message: null };
-  const files = [...q.keys()];
-  const message = bookkeepingBatchMessage(root) ?? "tasks: 簿记合批";
+  const q = readBookkeepingQueue(root);
+  if (q.size === 0) return { committed: false, files: [], message: null };
+  const queued = [...q.keys()];
+  // 只提交「确实还欠一条提交」的路径（见 bookkeepingDirtyPaths 的 WHY）。读不懂 ⇒ 原样保留。
+  const dirty = bookkeepingDirtyPaths(root, queued);
+  const files = dirty === null ? queued : queued.filter((rel) => dirty.has(rel));
+  if (files.length === 0) {
+    // 队列里每一条都已干净 ⇒ 无物可提交。这【不是】失败，但盘上队列必须清掉——否则下一轮又读到它。
+    clearBookkeepingQueue(root);
+    return { committed: false, files: [], message: null };
+  }
+  if (files.length !== queued.length) {
+    // 把已被证明干净的条目从盘上裁掉，只留真正待提交的：失败时下一步只重试它们。
+    rewriteBookkeepingQueue(root, files, q);
+    // 本进程缓存同步裁剪（否则下一轮读到的并集里它们又回来，每条都要再查一次 `git status`）。
+    const cache = BOOKKEEPING_QUEUE.get(root);
+    if (cache) for (const rel of queued) if (!files.includes(rel)) cache.delete(rel);
+  }
+  const message = composeBookkeepingBatchMessage(new Map(files.map((rel) => [rel, q.get(rel) ?? DEFAULT_BOOKKEEPING_MESSAGE])))
+    ?? DEFAULT_BOOKKEEPING_MESSAGE;
   const committed = commitTaskFiles(root, files, message);
   if (!committed) return { committed: false, files, message };
-  BOOKKEEPING_QUEUE.delete(root);
+  clearBookkeepingQueue(root);
   // ⛔ 只在 develop 已存在时推进它：`git push . <doc>:develop` 会【凭空创建】develop ref，而在
   // fixture / 第三方 checkout 里「没有 develop」是真实状态，凭空造一条会让 fan-in 的 merge target
   // 从「不存在（落地必然失败）」变成「存在」，即簿记 flush 悄悄改变了落地判定（实测：worker-driver

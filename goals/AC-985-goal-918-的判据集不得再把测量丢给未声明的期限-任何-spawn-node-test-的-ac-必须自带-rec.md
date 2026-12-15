@@ -4,18 +4,18 @@ title: GOAL-918 的判据集不得再把测量丢给未声明的期限：任何 
 status: draft
 kind: criterion
 goal: GOAL-918
-criterion: "node -e \"const fs=require('fs');const bad=[];for(const f of
-  fs.readdirSync('goals')){if(!/^AC-\\d+\\.md$/.test(f))continue;const
+criterion: "node -e \"const fs=require('fs');const bad=[];let n=0;for(const f of
+  fs.readdirSync('goals')){if(!/^AC-\\d+(-.*)?\\.md$/.test(f))continue;const
   t=fs.readFileSync('goals/'+f,'utf8');const parts=t.split('---');const
-  fm=parts.length>2?parts[1]:'';if(!/^goal: GOAL-918$/m.test(fm))continue;const
-  id=(fm.match(/^id: (AC-\\d+)$/m)||[null,f])[1];if(!/node
-  --test/.test(fm))continue;if(!/^timeoutMs:
+  fm=parts.length>2?parts[1]:'';if(!/^goal:
+  GOAL-918$/m.test(fm))continue;if(!/node --test/.test(fm))continue;n++;const
+  id=(fm.match(/^id: (AC-\\d+)$/m)||[null,f])[1];if(!/^timeoutMs:
   [1-9][0-9]*$/m.test(fm))bad.push(id)}if(bad.length){console.error('GOAL-918
   ACs whose criterion spawns node --test but declare no record timeoutMs (so the
   gate resolves the 60000ms default and the host can silently kill the
   measurement):
-  '+bad.join(','));process.exit(1)}console.log(JSON.stringify({checked:'GOAL-918
-  test-spawning ACs',missing:0}))\""
+  '+bad.join(','));process.exit(1)}console.log(JSON.stringify({checked:n,missin\
+  g:0}))\""
 expect: Passes only when each GOAL-918 AC whose criterion spawns a test file
   declares its own record `timeoutMs`; because `resolveAcceptanceTimeout` gives
   the record top precedence above env and the 60000ms default, the gate's

@@ -126,6 +126,9 @@ import {
 } from '../scripts/meta-driver.ts';
 import { createHash } from 'node:crypto';
 import { computeRoundRecord } from '../scripts/quality-gate-driver.ts';
+// 轮终态读数的单一实现（gap-meta-lastroundoutcome）：分类谓词与尾部读取住在 Layer 0 载体读数里，
+// 测试直接 import 那一个（⛔ 不在测试里重写一份「什么是失败轮」——重写的判据测的是抄写，不是行为）。
+import { driverRoundTerminalReading, roundTerminalOutcome } from '../scripts/driver-carrier-readings.ts';
 import { createMetaStore } from '../../packages/quay/src/meta-store.ts';
 // 停放载体的路径单一真相源（⛔ 测试里不重拼字面量：重拼一份就等于允许生产方换路径而测试仍绿）。
 import { PARKING_READING_REL, readUnparkDeclaration } from '../scripts/needs-human-parking-recheck.ts';
@@ -3691,10 +3694,13 @@ test('gap-meta-actionrecordfailures-...: digest 与修复前逐字相同；改�
   // `readingsDigestPartsForActionFailures` 的修复前 golden（只取越阈签名、排序确定性）。
   assert.deepEqual(readingsDigestPartsForActionFailures(reading),
     ['actfail-x:alpha failed', 'actfail-x:beta exploded']);
-  // `readingsDigest` 的修复前 golden —— 改码前从**同一夹具**采集。本次改动⛔ 不碰
+  // `readingsDigest` 的 golden —— 改码前从**同一夹具**采集。本次改动⛔ 不碰
   // `readingsDigest`/`readingsDigestPartsForActionFailures`：digest 仍吃【完整读数】（内存里的
   // `readings.actionRecordFailures`），不是轮记录的摘要投影 ⇒ 两者逐字相同是硬要求。
-  const golden = '613456da599bdcfe';
+  // ⚠️ 2026-12-15 重钉（gap-meta-lastroundoutcome）：drivers 行新增**轮终态 token**（`drv:<kind>:…:<outcome>`），
+  // digest 的组成因此**有意**改变一次 ⇒ golden 重取。本测试真正守的是下面两臂（越阈签名变则变、
+  // 计数/时刻变则不变），golden 只是这两臂的基线；⛔ 别把它当成「digest 永不改变」的契约。
+  const golden = 'bfb54e1df88a5e43';
   assert.equal(readingsDigest(withAfr(reading)), golden, 'digest 必须与修复前逐字相同');
 
   // 正臂：改动任一条**越阈**签名 ⇒ digest 必变。
@@ -4590,4 +4596,118 @@ test('DivergenceKind ↔ probe 规格 未评估态: 联合体读不出 / 规格�
   assert.equal(divergenceKindMembers(null), null);
   // 有开头但没有结尾的 ';'（读了一半）⇒ 未评估，⛔ 不许把半份清单当成「取全了」
   assert.equal(divergenceKindMembers('export type DivergenceKind =\n  | "a"\n  | "b"'), null);
+});
+
+// ── gap-meta-lastroundoutcome ────────────────────────────────────────────────────────────────────
+// 缺陷：drivers 读数只有 running/staleSecs/记录数 ⇒「这一轮跑完了」与「这一轮被看门狗放弃」同形
+// （被放弃的轮自己也写一条记录，载体照样新鲜；硬规则 4b 代理量 / 3b 未评估与合格同形）。
+// 修法：每条 driver 读数带【四态可区分的轮终态】+ 连续失败轮数，谓词复用已有的 failureMarker。
+test('roundTerminalOutcome: 结构化标记 → 四态（⛔ 不读 reason 文本，硬规则 2）', () => {
+  // 跑完：没有任何失败标记。
+  assert.equal(roundTerminalOutcome({ round: 1, facts: [{ name: 'x', state: 'verified' }] }), 'verified');
+  // 跑完但一项检查失败 —— Fact 的 state 词表是 driver 自己的，⛔ 不重拼。
+  assert.equal(roundTerminalOutcome({ round: 2, facts: [{ name: 'x', state: 'failed', reason: 'boom' }] }), 'failed');
+  // 轮自身异常结束、没跑完：记录级 error / ok:false / exit≠0 / action:error。
+  assert.equal(roundTerminalOutcome({ round: 3, error: 'spawn failed' }), 'aborted');
+  assert.equal(roundTerminalOutcome({ round: 3, ok: false }), 'aborted');
+  assert.equal(roundTerminalOutcome({ round: 3, exit: 2 }), 'aborted');
+  assert.equal(roundTerminalOutcome({ round: 3, action: 'error' }), 'aborted');
+  // 被停机信号打断（布尔形态与对象形态都是 stopped_mid_round）——⛔ 从未与 verified 同形。
+  assert.equal(roundTerminalOutcome({ round: 4, stopped_mid_round: true }), 'stopped-mid-round');
+  assert.equal(roundTerminalOutcome({ round: 5, stopped_mid_round: { step: 'criteria', after_stop: false } }), 'stopped-mid-round');
+  // error:null 是【正常】形态（promotion/worker 每轮都写它）⇒ 不是失败标记。
+  assert.equal(roundTerminalOutcome({ round: 6, error: null, action: 'none' }), 'verified');
+});
+
+function writeRounds(dir, name, records) {
+  fs.mkdirSync(path.join(dir, '.quay'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.quay', name), records.map((r) => JSON.stringify(r) + '\n').join(''), 'utf8');
+}
+
+test('driverRoundTerminalReading: 末轮终态 + 连续失败轮数（遇 verified 即停）', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-round-outcome-'));
+  try {
+    writeRounds(tmp, 'meta-driver-round.jsonl', [
+      { round: 1, ts: '2026-12-15T00:00:00Z', facts: [{ name: 'r', state: 'verified' }] },
+      { round: 2, ts: '2026-12-15T00:10:00Z', facts: [{ name: 'r', state: 'failed' }] },
+      { round: 3, ts: '2026-12-15T00:20:00Z', ok: false },
+      { round: 4, ts: '2026-12-15T00:30:00Z', stopped_mid_round: true, facts: [{ name: 'r', state: 'not-evaluated' }] },
+    ]);
+    // 末轮被停机打断 ⇒ stopped-mid-round；它前面两轮也非 verified ⇒ 连续 3 轮。
+    assert.deepEqual(driverRoundTerminalReading(tmp, 'meta'), {
+      lastRoundOutcome: 'stopped-mid-round',
+      lastRoundOutcomeCarrier: path.join(tmp, '.quay', 'meta-driver-round.jsonl'),
+      consecutiveFailedRounds: 3,
+      consecutiveFailedRoundsTruncated: false,
+    });
+    // 再写一条跑完的轮 ⇒ 终态 verified、连续失败归零（⛔ 不把「历史上有过失败」留成现值）。
+    fs.appendFileSync(path.join(tmp, '.quay', 'meta-driver-round.jsonl'),
+      JSON.stringify({ round: 5, ts: '2026-12-15T00:40:00Z', facts: [{ name: 'r', state: 'verified' }] }) + '\n');
+    assert.equal(driverRoundTerminalReading(tmp, 'meta').lastRoundOutcome, 'verified');
+    assert.equal(driverRoundTerminalReading(tmp, 'meta').consecutiveFailedRounds, 0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('driverRoundTerminalReading: 无载体 / 读不出 ⇒ null（⛔ 不填 verified/0 冒充「跑完了」）', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-round-outcome-absent-'));
+  try {
+    // 空工作区：没有任何轮载体 ⇒ 未评估。
+    assert.deepEqual(driverRoundTerminalReading(tmp, 'meta'), {
+      lastRoundOutcome: null, lastRoundOutcomeCarrier: null, consecutiveFailedRounds: null, consecutiveFailedRoundsTruncated: false,
+    });
+    // 目录冒充载体：open 成功、read 报 EISDIR ⇒ 读不出 ⇒ 未评估（⛔ 与「没有轮记录」同形与否都要分得开）。
+    fs.mkdirSync(path.join(tmp, '.quay', 'meta-driver-round.jsonl'), { recursive: true });
+    assert.equal(driverRoundTerminalReading(tmp, 'meta').lastRoundOutcome, null);
+    assert.equal(driverRoundTerminalReading(tmp, 'meta').consecutiveFailedRounds, null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('driverRoundTerminalReading: 多载体 kind 取 ts 最大的那条轮（⛔ 按 registry 顺序取首个）', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-round-outcome-multi-'));
+  try {
+    // promotion 的 registry 顺序是 outcome 在前、round 在后：按顺序取首个会把 15:00 的旧终态当成现值。
+    writeRounds(tmp, 'promotion-outcome.jsonl', [{ round: 1, ts: '2026-12-15T01:00:00Z', ok: false }]);
+    writeRounds(tmp, 'promotion-round.jsonl', [{ round: 2, ts: '2026-12-15T02:00:00Z', error: null, action: 'none' }]);
+    const r = driverRoundTerminalReading(tmp, 'promotion');
+    assert.equal(r.lastRoundOutcome, 'verified');
+    assert.equal(r.lastRoundOutcomeCarrier, path.join(tmp, '.quay', 'promotion-round.jsonl'));
+    assert.equal(r.consecutiveFailedRounds, 0, '连续失败数必须由【供出末条轮记录的】载体算，⛔ 跨载体拼接');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('collectDriverReadings: 每条读数都带轮终态；空工作区 ⇒ null（⛔ 不是 verified）', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-drv-outcome-'));
+  try {
+    const rows = collectDriverReadings(tmp);
+    assert.ok(rows.length >= 5);
+    for (const r of rows) {
+      assert.equal(r.lastRoundOutcome, null, `${r.kind}: 没有轮载体 ⇒ 未评估（⛔ 不填 verified）`);
+      assert.equal(r.consecutiveFailedRounds, null, `${r.kind}: 未评估 ⇒ null（⛔ 不填 0 = 「最后一轮就跑完了」）`);
+      assert.equal(r.lastRoundOutcomeCarrier, null, `${r.kind}: 终态与来源载体同态`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('readingsDigest: 轮终态进摘要（翻转必须唤醒语义半）；连续失败计数不进（⛔ 闸会恒变）', () => {
+  const mk = (lastRoundOutcome, consecutiveFailedRounds) => ({
+    goals: [], criteria: [], divergences: [], metaRecords: [], inertCheckers: { evaluated: true, names: [], cause: null }, focus: null,
+    timeSeries: [],
+    actionRecordFailures: MK_AFR_NONE,
+    drivers: [{ kind: 'meta', running: true, supervisorAlive: true, driverAlive: true, carrierRecords: 3, carrierLastTs: '2026-12-15T00:00:00Z', staleSecs: 5, carrierUnreadable: [], lastRoundOutcome, lastRoundOutcomeCarrier: lastRoundOutcome ? '/x/.quay/meta-driver-round.jsonl' : null, consecutiveFailedRounds, consecutiveFailedRoundsTruncated: false }],
+    syncHealth: { window: 200, ffSynced: 0, notFf: 0, ffError: 0, semanticBegin: 0, semanticResolved: 0, semanticConflict: 0, semanticAlignFailed: 0, semanticFfFailed: 0, lastEvent: null, lastTs: null },
+  });
+  assert.notEqual(readingsDigest(mk('verified', 0)), readingsDigest(mk('stopped-mid-round', 1)),
+    '轮由跑完变被放弃必须改变摘要（否则结论变了而闸不跑）');
+  assert.notEqual(readingsDigest(mk(null, null)), readingsDigest(mk('verified', 0)),
+    '未评估 ⛔ 不与「跑完了」同形（硬规则 3b）');
+  assert.equal(readingsDigest(mk('failed', 1)), readingsDigest(mk('failed', 148)),
+    '连续失败计数 ⛔ 不进摘要：它每失败一轮就 +1，进了会让摘要恒不相等、变化检测闸失效');
 });

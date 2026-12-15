@@ -34,7 +34,12 @@ import { isDirectEntry } from "./gate-script-base.ts";
 // ⛔ 不再 import DRIVER_KINDS / isHalted / sleep（常驻 driver kind 面已按人 2026-09-07 裁定退役）。
 import { ts, appendHeartbeatLine, splitArgs, isNonNegInt } from "./driver-runtime.ts";
 // suite 槽路径单一真相源（TS 侧；与 bash suite-slot-lib.sh 同语义）。
-import { suiteLockBase } from "./suite-lock-slots.ts";
+import {
+  suiteLockBase,
+  suiteLockSlotResolution,
+  suiteAdmissionSlotPaths,
+  type SuiteLockSlotSource,
+} from "./suite-lock-slots.ts";
 
 // ── 常量（⛔ suite kind 已从 DRIVER_KINDS registry 退役——载体路径改为字面量，不再由 registry 派生）──
 /** 主载体（.quay/suite-round.jsonl，gitignored 运行时日志——一轮一条三态 outcome）。 */
@@ -86,6 +91,12 @@ export interface SuiteRunResult {
 }
 
 // ── slot-holder wrapper（bash）：取槽 → exec，持锁跨 exec、随子进程终结自然释放 ────────────────
+/** 排队期心跳标记（P0-1 的静默语义，2026-12-14）：holder 在【等槽】时每 heartbeat 秒向 stderr 发一条，
+ *  使「静默」只意味着静默、排队期成为一个可读状态（⛔ 与挂死同形）。**单一实现**：holder 脚本、解析器、
+ *  以及准入许可（下面的 SUITE_ADMISSION_HOLDER）都引用这一个常量——三处各写一份字面量就是漂移源。 */
+export const SUITE_SLOT_WAIT_MARKER = "__SUITE_SLOT_WAIT__";
+/** 取槽成功标记（单发事件，带 `waited_s=`）。与上面同族的单一实现。 */
+export const SUITE_SLOT_ACQUIRED_MARKER = "__SUITE_SLOT_ACQUIRED__";
 // 复用 bash 侧 suite-slot-lib.sh 的 suite_slot_paths（同一 S 单一真相源），FD 动态分配、非阻塞试每槽、
 // 全忙则无界排队（flock -w 1 逐槽重试）——与 scripts/test.sh 的 full_suite_lock_acquire 同一语义。exec
 // 后 FD 继承给 suite 进程，suite 退出 ⇒ FD 关闭 ⇒ flock 自动释放（crash-autorelease 保留：挂死被杀也
@@ -129,7 +140,7 @@ suite_slot_holder() {
     # The overall wait stays UNBOUNDED (same liveness contract as scripts/test.sh: correctness is
     # flock-guarded, liveness is crash-autorelease) — only the silence is bounded now.
     while [ -z "\$held" ]; do
-      echo "__SUITE_SLOT_WAIT__ waited_s=\${waited_s}" >&2
+      echo "${SUITE_SLOT_WAIT_MARKER} waited_s=\${waited_s}" >&2
       local tick=0
       while [ "\$tick" -lt "\$hb_s" ] && [ -z "\$held" ]; do
         idx=0
@@ -142,7 +153,7 @@ suite_slot_holder() {
       waited_s=\$((waited_s+hb_s))
     done
   fi
-  echo "__SUITE_SLOT_ACQUIRED__ waited_s=\${waited_s:-0}" >&2
+  echo "${SUITE_SLOT_ACQUIRED_MARKER} waited_s=\${waited_s:-0}" >&2
   exec "\$@"
 }
 `;
@@ -161,6 +172,160 @@ export function slotHolderArgv(args: {
   const heartbeatMs = Math.max(200, Math.floor(args.heartbeatMs ?? 30_000));
   const script = `${SLOT_HOLDER_FN}\nsuite_slot_holder ${JSON.stringify(args.slotBase)} ${JSON.stringify(args.slotLib)} ${String(heartbeatMs)} ${inner}`;
   return ["bash", "-c", script];
+}
+
+// ── 准入许可（gap-fan-in-admission-bounded-by-suite-slots）────────────────────────────────────
+//
+// 直接量（2026-12-14）：`.quay/worker-round.jsonl` 同一时刻最多 5 个任务在飞（loop.concurrency: 4 +
+// 两批共 7 个 todo→ready），而 suite 槽 S=1（`.quay/verification-round.jsonl` 的
+// `concurrentSuiteSlots:1`，同批记录里 `concurrentSuitesRunning:3`）。21:49 三个机械 fan-in 同时进入
+// 验证段：一个拿到槽跑 941s，另外两个在槽外等满 900s 被静默看门狗杀掉。
+//
+// P0-1（心跳）修好了「排队不再被杀」，但排队长度本身是成本：第 k 个排队者要等约 k×suite 时长
+//（当前 suite 894–968s）。更关键的是 **candidate-base 在排队之前读取** —— 一个等了两轮 suite 的
+// fan-in，落地时它的 baseSha 已经旧了约 30 分钟，stale 概率显著升高
+//（`.quay/fan-in-validated-candidates.jsonl` 的 6 次 base-advanced 里 3 次集中在同一任务的三连试上）。
+// 所以本机制要的不是「少排一会」，而是「**candidate-base 必须在拿到许可之后才读**」。
+//
+// 机制：一个许可 = 一个 admission 槽（`suiteAdmissionSlotPaths`，槽数 S 与 suite 槽【同一个 SSOT】，
+// ⛔ 不新写并发常量）。机械 fan-in 在 candidate-base 之前取许可、ff 之后立即释放 ⇒ 排队期结构上不再
+// 落在 candidate-base 与 merge 之间：第 S+1 个的 candidate-base 必然晚于第 1 个的 suite-end。
+// ⛔ 不新增第二套超时：等待无界（与 fan-in 正确性锁同契约，ADR-034），排队期复用 P0-1 的心跳
+//（SUITE_SLOT_WAIT_MARKER，⛔ 不造第二个静默语义）。释放只靠「holder 退出 ⇒ 内核关 fd ⇒ flock 释放」
+// ——holder 里【不写】任何显式解锁调用：取/放同一执行点（holder 进程）与 suite 槽的不变量同形，
+// plugin/test/suite-driver.test.mjs 的 AC4 正则对同一文件继续成立。
+//
+// 与 suite 槽为什么是【两个家族】（见 suiteAdmissionLockBase 的 WHY）：fan-in 跨 `spawnSuiteAndWait`
+// 持有许可，而 suite 的 slot-holder 在子进程里 flock 一个 suite 槽；若共用文件，S=1 时 fan-in 自己的
+// 许可正是它 suite 在等的槽 ⇒ 死锁。两个家族、一个计数：准入限「进入验证段的 fan-in 数」，suite 槽限
+// 「真在跑的 suite 数」，两者都等于 S ⇒ 被准入的 fan-in 总能等到槽（有界，不会无限饥饿）。
+const SUITE_ADMISSION_HOLDER = `
+hb_ms="\$1"; shift
+slots=("\$@")
+fds=(); paths=(); idx=0; held=""
+for s in "\${slots[@]}"; do
+  # 花括号组把重定向限制在 open 尝试上（⛔ 不写在无命令的 exec 上——那会永久静默本 shell 的 stderr，
+  # 排队心跳与取得标记就都到不了调用方；同 suite_slot_holder 的实测注释）。
+  { exec {fd}>"\$s"; } 2>/dev/null && { fds+=("\$fd"); paths+=("\$s"); }
+done
+if [ "\${#fds[@]}" -eq 0 ]; then
+  # 一个槽文件都打不开 ⇒ 无法评估（⛔ 不得伪装成「排队中」无限挂住；硬规则 3b 的镜像）。
+  echo "suite-admission-holder: cannot open any admission slot: \$*" >&2
+  exit 3
+fi
+for fd in "\${fds[@]}"; do
+  if flock -n "\$fd" 2>/dev/null; then held="\$idx"; break; fi
+  idx=\$((idx+1))
+done
+if [ -z "\$held" ]; then
+  hb_s=\$(( hb_ms / 1000 )); [ "\$hb_s" -lt 1 ] && hb_s=1
+  waited_s=0
+  # 有界切片等待：每 hb_s 秒把每个槽重试一遍后发一次心跳。整体等待无界（同 scripts/test.sh 的
+  # full_suite_lock_acquire：正确性由 flock 保证，活性由 crash-autorelease 保证）。
+  while [ -z "\$held" ]; do
+    echo "${SUITE_SLOT_WAIT_MARKER} waited_s=\${waited_s}" >&2
+    tick=0
+    while [ "\$tick" -lt "\$hb_s" ] && [ -z "\$held" ]; do
+      idx=0
+      for fd in "\${fds[@]}"; do
+        if flock -w 1 "\$fd" 2>/dev/null; then held="\$idx"; break; fi
+        idx=\$((idx+1))
+      done
+      tick=\$((tick+1))
+    done
+    waited_s=\$((waited_s+hb_s))
+  done
+fi
+echo "${SUITE_SLOT_ACQUIRED_MARKER} waited_s=\${waited_s:-0} slot=\${paths[\$held]}" >&2
+cat >/dev/null
+exit 0
+`;
+
+/** 一次准入许可的持有句柄。release() 关 stdin 写端 ⇒ holder 的 `cat` 读到 EOF ⇒ 退出 ⇒ 内核关 fd
+ *  ⇒ flock 释放（driver 死 = 同一路径，无孤儿、无残留槽）。 */
+export interface SuiteAdmissionPermit {
+  /** holder 进程 pid（诊断/看门狗用；spawn 失败为 null 且不会 resolve）。 */
+  holderPid: number | null;
+  /** 取得许可时所读的槽 lock base（S 与来源都从它解析）。 */
+  slotBase: string;
+  /** 槽数 S = suiteLockSlotCount(slotBase)（⛔ 不是字面量——AC2 要的正是这个读数）。 */
+  slotCount: number;
+  /** S 的来源（seam|file|knob|default）：硬规则 3b，「没配」不得与「配了 1」同形。 */
+  slotSource: SuiteLockSlotSource;
+  /** 全部 S 个 admission 槽路径（S 生成，⛔ 不写死两个）。 */
+  slotPaths: string[];
+  /** 本次持有的那个槽文件（holder 回传）。 */
+  slotPath: string;
+  /** 排队时长（ms）。0 = 立刻取到（holder 的 acquired 标记给出读点，⛔ 不是「没测」）。 */
+  waitedMs: number;
+  release: () => Promise<void>;
+}
+
+/** 取一个 suite 准入许可（S 个槽，与 suite 槽同一个 SSOT）。无界等待（见上方 WHY），排队期每
+ *  heartbeatMs 发一条心跳。reject = holder 在取得前死（无法打开任何槽 / spawn 失败）——调用方须把它
+ *  当 red 步（⛔ 不得把「取不到许可」读成「已准入」）。 */
+export function acquireSuiteAdmissionPermit(args: {
+  slotBase: string;
+  /** 心跳间隔（调用方按自己的静默阈值派生，⛔ 不写死依赖宿主的字面量）。 */
+  heartbeatMs?: number;
+}): Promise<SuiteAdmissionPermit> {
+  // 槽数与来源：与 suite 槽同一次解析（同一个 `.concurrency` 文件 / 同一个 seam）。
+  const resolution = suiteLockSlotResolution(args.slotBase);
+  const slotPaths = suiteAdmissionSlotPaths(args.slotBase);
+  const heartbeatMs = Math.max(200, Math.floor(args.heartbeatMs ?? 30_000));
+  const startedMs = Date.now();
+  const child = spawn(
+    "bash",
+    ["-c", SUITE_ADMISSION_HOLDER, "suite-admission-holder", String(heartbeatMs), ...slotPaths],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+
+  return new Promise<SuiteAdmissionPermit>((resolvePermit, rejectPermit) => {
+    let settled = false;
+    let stderrBuf = "";
+    let slotPath = "";
+    const release = (): Promise<void> => {
+      // 已退出（含 holder 自己的失败退出）⇒ 槽早已由内核释放，⛔ 不再等一个已经发生过的 close。
+      if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+      child.stdin?.end();
+      return new Promise<void>((res) => child.once("close", () => res()));
+    };
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderrBuf += chunk.toString("utf8");
+      let nl: number;
+      while ((nl = stderrBuf.indexOf("\n")) >= 0) {
+        const line = stderrBuf.slice(0, nl);
+        stderrBuf = stderrBuf.slice(nl + 1);
+        if (settled || !line.includes(SUITE_SLOT_ACQUIRED_MARKER)) continue;
+        settled = true;
+        const m = /\bslot=(\S+)/.exec(line);
+        slotPath = m?.[1] ?? "";
+        resolvePermit({
+          holderPid: child.pid ?? null,
+          slotBase: args.slotBase,
+          slotCount: resolution.count,
+          slotSource: resolution.source,
+          slotPaths,
+          slotPath,
+          waitedMs: Date.now() - startedMs,
+          release,
+        });
+      }
+    });
+    child.on("error", (e) => {
+      if (settled) return;
+      settled = true;
+      rejectPermit(new Error(`suite admission holder spawn error: ${(e as Error).message}`));
+    });
+    child.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      // 取得前退出：不是「拿到许可」，也不是「排队中」——独立取值（硬规则 3b）。
+      rejectPermit(new Error(
+        `suite admission holder exited before acquiring (code ${code}): ${stderrBuf.trim() || "<no output>"}`,
+      ));
+    });
+  });
 }
 
 // ── 静默看门狗 + 进程级 wait（AC2/AC3 核心）─────────────────────────────────────────────────
@@ -261,8 +426,8 @@ export async function spawnSuiteAndWait(args: {
       while ((nl = stderrBuf.indexOf("\n")) >= 0) {
         const line = stderrBuf.slice(0, nl);
         stderrBuf = stderrBuf.slice(nl + 1);
-        if (line.includes("__SUITE_SLOT_WAIT__")) sawSlotWait = true;
-        if (line.includes("__SUITE_SLOT_ACQUIRED__") && slotAcquiredAtMs === null) slotAcquiredAtMs = Date.now();
+        if (line.includes(SUITE_SLOT_WAIT_MARKER)) sawSlotWait = true;
+        if (line.includes(SUITE_SLOT_ACQUIRED_MARKER) && slotAcquiredAtMs === null) slotAcquiredAtMs = Date.now();
       }
     });
     /** 相位三态（缺值 ≠ 某个取值）：已取槽 ⇒ suite；心跳过 ⇒ queue；两半都没读到 ⇒ unknown。 */

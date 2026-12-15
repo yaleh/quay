@@ -89,6 +89,12 @@
       "readers": "unaudited"
     },
     {
+      "name": "bookkeeping-queue.jsonl",
+      "kind": "jsonl-log",
+      "owner": "plugin/scripts/driver-filters.ts",
+      "readers": ["plugin/scripts/driver-filters.ts"]
+    },
+    {
       "name": "channel-probe-evidence.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",

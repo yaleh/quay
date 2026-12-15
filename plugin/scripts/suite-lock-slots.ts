@@ -149,6 +149,38 @@ export function suiteLockSlotPaths(base: string): string[] {
   return out;
 }
 
+/** The ADMISSION lock base — a SIBLING family of the suite slots (`${base}.admission`), derived from
+ *  the SAME base so its slot COUNT is the SAME reading (`suiteLockSlotCount(base)`) and never a second
+ *  concurrency constant (硬规则 4 推论二: a hardcoded count is a host-dependent literal).
+ *
+ *  WHY A SIBLING FAMILY INSTEAD OF THE SUITE SLOTS THEMSELVES (gap-fan-in-admission-bounded-by-suite-
+ *  slots): the mechanical fan-in holds this permit ACROSS `spawnSuiteAndWait`, whose slot-holder
+ *  flocks a SUITE slot from a CHILD process. flock is per open-file-description, so a child opening the
+ *  same file contends with its own parent. If admission used the suite files, the fan-in's permit
+ *  would be the very slot its suite is waiting for ⇒ at S=1 the suite never starts, the silence
+ *  watchdog kills it, and the permit is released only by that failure. Two FAMILIES, ONE COUNT:
+ *  admission bounds how many fan-ins are in the verification segment (candidate-base → suite → ff);
+ *  the suite slots bound how many suites actually run. With admission = S, the suite always eventually
+ *  gets a slot (the admitted set is never larger than the slot count). */
+export function suiteAdmissionLockBase(base: string): string {
+  return `${base}.admission`;
+}
+
+/** The S admission slot paths — `${base}.admission.0 .. ${base}.admission.S-1`, S-generated.
+ *
+ *  ⚠️ The count is read AT `base` (⛔ NOT at `suiteAdmissionLockBase(base)`): the `.concurrency` scalar
+ *  file lives next to the SUITE lock base (`${base}.concurrency` — the file scripts/test.sh and
+ *  full-suite-runner write), so reading `${base}.admission.concurrency` would silently fall through to
+ *  the 1 default whenever an operator configured S=2+ ⇒ admission and suite slots would disagree. One
+ *  base, one `.concurrency` file, one S — the paths differ only in the family prefix. */
+export function suiteAdmissionSlotPaths(base: string): string[] {
+  const count = suiteLockSlotCount(base);
+  const admissionBase = suiteAdmissionLockBase(base);
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) out.push(`${admissionBase}.${i}`);
+  return out;
+}
+
 /** Resolve the suite-lock BASE the same way scripts/test.sh's full_suite_lock does:
  *  `${FULL_SUITE_LOCK_FILE}` env override → `git rev-parse --git-common-dir` (the SHARED lock dir ALL
  *  worktrees of this repo contend on — a per-checkout lock would NOT serialize across worktrees, the

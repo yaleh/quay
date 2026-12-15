@@ -33,7 +33,18 @@
 //     --band [--state <file>] [--root <dir>]
 //
 // Exit: 0 ok; 1 a --band violation (an in-family failure lacks an isolate_rerun verdict) or a
-// --record-verdict out-of-range index; 2 usage/env error.
+// --record-verdict out-of-range index; 2 usage/env error; 3 the state write was REFUSED because a
+// NEWER suite run now owns the state file (this round's triage result was NOT recorded — re-run
+// against the current round).
+//
+// ⚠️ GENERATION GUARD (finding `write-state-unguarded-on-full-suite-state`, routine
+// `semantic-dedup-scan`): the state file has exactly ONE writer family — runner-state-write.ts's
+// runId generation guard. This module used to keep its own private `writeState` that called
+// `writeJsonAtomic` directly, so a `--partition` / `--record-verdict` run racing a live round was
+// last-write-wins: the runner's `running` state (or an early-red) could be clobbered by a triage
+// verdict computed from a superseded read. The private writer is GONE — both write paths route
+// through `writeStateGuarded`, and a refusal exits 3 instead of reporting a record that never landed
+// (硬规则 3b: "not recorded" must not share the success vocabulary).
 
 import { repoRoot } from "./repo-root.ts";
 import path from "node:path";
@@ -45,7 +56,10 @@ import { fileURLToPath } from "node:url";
 // byte-identical (semantic-dedup-scan finding `read-current-state-duplicate`).
 import { isDirectEntry, flagValue, readJsonOrNull } from "./gate-script-base.ts";
 import { scanFamily, kindForFile, isFamilyMember } from "./known-load-sensitive.ts";
-import { writeJsonAtomic } from "./write-json-atomic.ts";
+// ⛔ NOT write-json-atomic.ts directly — the state file's single writer family is
+// runner-state-write.ts, whose `writeStateGuarded` refuses a write from a SUPERSEDED generation
+// (finding `write-state-unguarded-on-full-suite-state`).
+import { readStateRunId, writeStateGuarded } from "./runner-state-write.ts";
 import { fullSuiteStatePath } from "./quay-state-paths.ts";
 
 const REPO_ROOT = repoRoot();
@@ -154,8 +168,25 @@ export function recordVerdict(failures, index, verdict) {
 
 // ── I/O helpers ──────────────────────────────────────────────────────────────────────────────────────
 
-function writeState(file, state) {
-  writeJsonAtomic(file, state);
+/**
+ * Record a triage result through the state file's GENERATION-GUARDED writer. Returns false (and the
+ * file is left untouched) when a NEWER run owns the state — the caller must report that the result
+ * was NOT recorded rather than printing a success line over a stale file (硬规则 3b).
+ */
+function persistTriagedState(stateFile, triaged) {
+  return writeStateGuarded(stateFile, triaged);
+}
+
+/** One-line refusal diagnostic naming both generations — the operator needs to see WHICH round won.
+ *  Exported for the test that pins "the refusal names the REAL on-disk generation, not the triaged
+ *  one" (a message printing only the stale runId would be indistinguishable from a success line). */
+export function refusedMessage(mode, stateFile, triagedRunId) {
+  const onDisk = readStateRunId(stateFile);
+  return (
+    `red-window-triage ${mode}: state write REFUSED — a NEWER suite run now owns ${stateFile} ` +
+    `(on-disk runId=${onDisk ?? "(none)"}, triaged runId=${triagedRunId ?? "(none)"}); ` +
+    `this round's triage result was NOT recorded — re-run against the current round\n`
+  );
 }
 
 const usage = `red-window-triage.ts — mechanical red-window triage: partition + isolate-rerun trigger + verdict
@@ -166,7 +197,8 @@ Usage:
   red-window-triage.ts --record-verdict <index> <green|red> [--state <file>] [--root <dir>]
   red-window-triage.ts --band [--state <file>] [--root <dir>]
 
-Exit: 0 ok; 1 band violation / out-of-range index; 2 usage/env error.`;
+Exit: 0 ok; 1 band violation / out-of-range index; 2 usage/env error; 3 state write refused
+(a NEWER run owns the state file — the triage result was NOT recorded).`;
 
 export function main(argv) {
   const args = argv.slice(2);
@@ -184,7 +216,10 @@ export function main(argv) {
       return 2;
     }
     const { state: enriched, inFamily, notInFamily, command } = applyTriage(state, family, root);
-    writeState(stateFile, enriched);
+    if (!persistTriagedState(stateFile, enriched)) {
+      process.stderr.write(refusedMessage("--partition", stateFile, enriched.runId));
+      return 3;
+    }
     process.stdout.write("red-window-triage --partition:\n");
     process.stdout.write(`  in-family (${inFamily.length}): ${inFamily.join(", ") || "(none)"}\n`);
     process.stdout.write(`  not-in-family (${notInFamily.length}): ${notInFamily.join(", ") || "(none)"}\n`);
@@ -218,7 +253,11 @@ export function main(argv) {
       process.stderr.write(`red-window-triage: --record-verdict index ${idx} out of range (failures.length=${state.failures?.length ?? 0})\n`);
       return 1;
     }
-    writeState(stateFile, { ...state, failures });
+    const next = { ...state, failures };
+    if (!persistTriagedState(stateFile, next)) {
+      process.stderr.write(refusedMessage("--record-verdict", stateFile, state.runId));
+      return 3;
+    }
     process.stdout.write(
       `red-window-triage --record-verdict: failures[${idx}] isolate_rerun_result=${verdict}${state.failures[idx]?.kind ? ` (kind=${state.failures[idx].kind})` : ""}\n`
     );

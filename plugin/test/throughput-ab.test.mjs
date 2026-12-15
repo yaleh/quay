@@ -1398,6 +1398,104 @@ test("(e9) experiments: the TEN REAL artifacts in this repo all project to a dis
 });
 
 
+// ── AC-984: adopted evidence × the two arms' sign (WRITE-face reconciliation) ───────────────────
+//
+// (e2) above proves an adopted disposition is REACHABLE from one experiment's OWN artifact with no arm
+// input at all — so an adopted entry carrying a positive reading could be written into the carrier while
+// the aggregate went backwards. AC-984 closes that at the write face, where the carrier is assembled:
+//   (ac984-a)  adopted (0.42 / 0.03) + arms 1.0 → 0.7 ⇒ evaluated:false + NAMED adopted-sign-flip-vs-two-arms,
+//              armRelativeImprovement = -0.3, and the entry's disposition STAYS "adopted" (⛔ not rewritten);
+//   (ac984-b)  the same adopted entry + arms 1.0 → 1.5 ⇒ evaluated:true, adopted kept (⛔ not over-tightened);
+//   (ac984-b2) the ten maintain artifacts + arms 1.0 → 0.7 ⇒ evaluated:true (maintain is never touched);
+//   (ac984-c)  adopted + candidate.evaluated:false ⇒ armReconciliation:"not-computable" (⛔ never a reconciled
+//              pass), armRelativeImprovement:null (⛔ not 0), and the block is NOT downgraded for it.
+//
+// The arms are handed in as the carrier's OWN published readings (evaluated + rate), never derived from
+// the bootstrap — the criterion recomputes the same ratio from those two fields.
+
+const ADOPTED_AC958 = {
+  artifacts: EXPERIMENT_ARTIFACTS,
+  rawArtifacts: {
+    "AC-958": JSON.stringify({
+      generatedAt: "2026-12-11T00:00:00.000Z",
+      threshold: { upliftPoint: 0.42, ci95LowAcrossProjects: 0.03, proceedToEventDispatch: true },
+      counterfactual: { pollZero: { evaluatedProjects: 3 } },
+    }),
+  },
+};
+const armInput = (evaluated, acceptedLandedTasksPerHour) => ({ evaluated, acceptedLandedTasksPerHour });
+
+test("(ac984-a) experiments: an adopted entry whose evidence sign disagrees with the two arms ⇒ evaluated:false + NAMED adopted-sign-flip-vs-two-arms (⛔ not rewritten to maintain)", (t) => {
+  const root = mkExperimentRoot(t, ADOPTED_AC958);
+  const block = buildExperiments({
+    root,
+    baselineArm: armInput(true, 1.0),
+    candidateArm: armInput(true, 0.7),
+  });
+  assert.equal(block.armReconciliation, "reconciled");
+  assert.ok(
+    typeof block.armRelativeImprovement === "number" && Math.abs(block.armRelativeImprovement - -0.3) < 1e-9,
+    `armRelativeImprovement must be the two-arm ratio -0.3, got ${block.armRelativeImprovement}`,
+  );
+  assert.equal(block.evaluated, false, "an adopted entry must not survive a sign flip in the carrier's own arms");
+  assert.ok(nonWhitespace(block.armReconciliationReason) >= 8);
+  const hit = block.notEvaluated.find((n) => n.ac === "AC-958");
+  assert.ok(hit, `notEvaluated must name AC-958, got ${JSON.stringify(block.notEvaluated)}`);
+  assert.match(hit.reason, /adopted-sign-flip-vs-two-arms/);
+  const entry = block.entries.find((e) => e.ac === "AC-958");
+  assert.equal(entry.disposition, "adopted", "the disposition is NOT silently rewritten to maintain");
+  assert.deepEqual(entry.evidence, { taskId: "carrier-ac-958", pointEstimate: 0.42, ciLow: 0.03 });
+});
+
+test("(ac984-b) experiments: the same adopted entry with arms 1.0 → 1.5 stays evaluated:true and adopted (⛔ not over-tightened)", (t) => {
+  const root = mkExperimentRoot(t, ADOPTED_AC958);
+  const block = buildExperiments({
+    root,
+    baselineArm: armInput(true, 1.0),
+    candidateArm: armInput(true, 1.5),
+  });
+  assert.equal(block.evaluated, true, `detail=${block.detail}`);
+  assert.equal(block.armReconciliation, "reconciled");
+  assert.ok(
+    typeof block.armRelativeImprovement === "number" && Math.abs(block.armRelativeImprovement - 0.5) < 1e-9,
+    `armRelativeImprovement=${block.armRelativeImprovement}`,
+  );
+  assert.equal(block.summary.adopted, 1);
+  assert.equal(block.entries.find((e) => e.ac === "AC-958").disposition, "adopted");
+  assert.deepEqual(block.notEvaluated, []);
+});
+
+test("(ac984-b2) experiments: the ten maintain artifacts with arms 1.0 → 0.7 stay evaluated:true — the reconciliation only judges adopted entries", (t) => {
+  const root = mkExperimentRoot(t);
+  const block = buildExperiments({
+    root,
+    baselineArm: armInput(true, 1.0),
+    candidateArm: armInput(true, 0.7),
+  });
+  assert.equal(block.evaluated, true, `detail=${block.detail}`);
+  assert.equal(block.armReconciliation, "reconciled");
+  assert.equal(block.summary.adopted, 0);
+  assert.equal(block.summary.maintain, 10);
+  assert.deepEqual(block.notEvaluated, []);
+});
+
+test("(ac984-c) experiments: an unreadable candidate arm ⇒ armReconciliation:'not-computable' (⛔ not a reconciled pass), armRelativeImprovement:null (⛔ not 0)", (t) => {
+  const root = mkExperimentRoot(t, ADOPTED_AC958);
+  const block = buildExperiments({
+    root,
+    baselineArm: armInput(true, 1.0),
+    candidateArm: armInput(false, null),
+  });
+  assert.equal(block.evaluated, true, `an absent arm reading must not downgrade the disposition set: ${block.detail}`);
+  assert.equal(block.armReconciliation, "not-computable");
+  assert.notEqual(block.armReconciliation, "reconciled");
+  assert.equal(block.armRelativeImprovement, null, "缺值 = 未查，⛔ 不是 0");
+  assert.ok(nonWhitespace(block.armReconciliationReason) >= 8, "the not-computable state must carry a named reason");
+  assert.match(block.armReconciliationReason, /candidate\.evaluated/);
+  assert.equal(block.summary.adopted, 1, "without a computable rel no adopted entry is rejected");
+});
+
+
 // ── goal-level outcome (AC-981) ──────────────────────────────────────────────────────────────────
 //
 // The block must be a READING on both axes, so each arm is reachable and each can red independently:

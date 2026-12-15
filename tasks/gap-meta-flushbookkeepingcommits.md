@@ -1,7 +1,7 @@
 ---
 id: gap-meta-flushbookkeepingcommits
 title: 簿记合批队列只活在内存：进程一死，盘上已改的 task 文件再无提交者，doc→develop 被永久拒绝
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -41,3 +41,12 @@ extra: {}
 - 2026-12-15：上一轮 exited-not-landed 的真因不是实现缺陷，而是**新载体未登记**：本任务在 `plugin/scripts/driver-filters.ts:1631` 新增了 `.quay/bookkeeping-queue.jsonl`，而 `docs/carrier-registry.json` 未声明它 ⇒ `plugin/test/carrier-registry-completeness.test.mjs`（code ⊆ registry）红，进而被 baseline A/B 判为 task-introduced-red。
 - 修复：按该 gate 的契约补登记 —— `owner: plugin/scripts/driver-filters.ts`（写者）、`readers: ["plugin/scripts/driver-filters.ts"]`（`readBookkeepingQueue` 的读面；`worker-driver.ts:8058` 只在注释里提及，不构成读面）。
 - 复跑读数：`node --experimental-strip-types --test plugin/test/carrier-registry-completeness.test.mjs` ⇒ tests 7 / pass 7 / fail 0（含「谓词对已知真样本命中」的零计数对照与 stale 反向门）。
+
+## Blocker
+
+**2026-12-15T04:02:58.974Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 未登记的载体 / unregistered carriers (code has a carrier name that docs/carrier-registry.json does not declare — add an entry): [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/carrier-registry-completeness.test.mjs,plugin/test/carrier-registry-completeness.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：f7f592a2-9442-447f-adec-819e350e5cc7
+- 2026-12-15（本次续做）：真因已定位并修复（见 `## Evidence`），待 scoped gate 复跑确认。

@@ -282,6 +282,10 @@ export const REASON = {
   experimentsTaskStoreUnreadable: "experiment-task-store-unreadable",
   experimentsSpecSetMismatch: "experiment-spec-set-mismatch",
   experimentsNotEvaluated: "experiment-dispositions-not-evaluated",
+  // ── experiment arm-sign reconciliation (AC-984): an adopted entry that outlived a sign flip in the
+  //    carrier's own two arms is its OWN named not-evaluated state, never a silent maintain ──
+  adoptedSignFlipVsTwoArms: "adopted-sign-flip-vs-two-arms",
+  adoptedNonNumericEvidence: "accepted-with-non-numeric-evidence",
   // ── producer identity (AC-977): "this carrier's producer is unknown" is its OWN named state ──
   producerIdentityUnavailable: "producer-identity-unavailable",
   // ── goal-level outcome (AC-981): "the AC set could not be read" and "the main metric is not
@@ -1958,7 +1962,7 @@ export interface ExperimentDispositionEntry {
 }
 
 export interface ExperimentsBlock {
-  /** 十条实验全部派生成功？缺 artifact / 缺载体任务 / store 读不到 ⇒ false（⛔ 与「读到且维持」不同形）。 */
+  /** 十条实验全部派生成功？缺 artifact / 缺载体任务 / store 读不到 / 符号对账拒绝 ⇒ false（⛔ 与「读到且维持」不同形）。 */
   evaluated: boolean;
   reason: ReasonToken | null;
   detail: string | null;
@@ -1967,6 +1971,79 @@ export interface ExperimentsBlock {
   /** 未能评估的条目 + 具名原因（硬规则 3b：与「读到且维持」必须不同形）。 */
   notEvaluated: { ac: string; reason: string }[];
   summary: { experiments: number; adopted: number; maintain: number };
+  /**
+   * AC-984：每条 adopted 的证据符号与时下两臂的符号对账的**独立**取值（硬规则 3 — 三态，不是布尔）。
+   *
+   * `"reconciled"` = 两臂速率可读、`rel` 已从两臂重算、每条 adopted 都已对账（⛔ 不表示「无命中」：
+   *   命中会进 `notEvaluated` 并让 `evaluated:false`）；`"not-computable"` = 有输入缺失 ⇒ **没有**做对账，
+   *   由 `armReconciliationReason` 点名（⛔ 不得与 `"reconciled"` 同形）。
+   */
+  armReconciliation: "reconciled" | "not-computable";
+  /** 非空。`"reconciled"` 时引用 `adopted-sign-flip-vs-two-arms` 这条规则；不可计算时点名缺失的输入。 */
+  armReconciliationReason: string;
+  /** 可计算时为 `(candidate - baseline) / baseline`（⛔ 不复用 bootstrap 派生量）；不可计算时 `null`（⛔ 不是 0）。 */
+  armRelativeImprovement: number | null;
+}
+
+/** AC-984 的对账输入：一条臂的最小读数 —— 它**自己**的 `evaluated` 与它**自己**的速率。 */
+export interface ExperimentsArmInput {
+  evaluated: boolean;
+  acceptedLandedTasksPerHour: number | null;
+}
+
+/** AC-984 的对账三段：可计算的 `rel` + 三态取值 + 具名理由（纯函数，导出为单测 seam）。 */
+export interface ArmReconciliation {
+  rel: number | null;
+  state: "reconciled" | "not-computable";
+  reason: string;
+}
+
+/**
+ * AC-984：从**已发布的两臂**重算 `rel = (candidate - baseline) / baseline`，并给出对账的三态取值。
+ * ⛔ 不复用 `bootstrap.pointEstimate / baseRate`（今天数值相同只是巧合；硬规则 4b：判据要读的量是两臂本身）。
+ * `rel` 不可计算时返回 `rel:null` + `"not-computable"` + 点名缺失输入的理由（⛔ 不写 0，⛔ 不声称已对账）。
+ */
+export function reconcileArmsAgainstBaseline(
+  baseline: ExperimentsArmInput | null | undefined,
+  candidate: ExperimentsArmInput | null | undefined,
+): ArmReconciliation {
+  const missing: string[] = [];
+  if (!baseline) missing.push("baseline arm was not supplied");
+  else {
+    if (baseline.evaluated !== true) missing.push(`baseline.evaluated=${JSON.stringify(baseline.evaluated)}`);
+    const b = baseline.acceptedLandedTasksPerHour;
+    if (!Number.isFinite(b) || !(b! > 0)) {
+      missing.push(`baseline.acceptedLandedTasksPerHour=${JSON.stringify(b ?? null)} (must be a finite rate > 0)`);
+    }
+  }
+  if (!candidate) missing.push("candidate arm was not supplied");
+  else {
+    if (candidate.evaluated !== true) missing.push(`candidate.evaluated=${JSON.stringify(candidate.evaluated)}`);
+    const c = candidate.acceptedLandedTasksPerHour;
+    if (!Number.isFinite(c)) {
+      missing.push(`candidate.acceptedLandedTasksPerHour=${JSON.stringify(c ?? null)} (null is not 0)`);
+    }
+  }
+  if (missing.length) {
+    return {
+      rel: null,
+      state: "not-computable",
+      reason:
+        `arm reconciliation not computable — the baseline→candidate ratio needs both arms' own readings and ` +
+        `both arms evaluated: ${missing.join("; ")}`,
+    };
+  }
+  const b = baseline!.acceptedLandedTasksPerHour as number;
+  const c = candidate!.acceptedLandedTasksPerHour as number;
+  return {
+    rel: (c - b) / b,
+    state: "reconciled",
+    reason:
+      `rel = (candidate.acceptedLandedTasksPerHour - baseline.acceptedLandedTasksPerHour) / ` +
+      `baseline.acceptedLandedTasksPerHour = (${c} - ${b}) / ${b} = ${(c - b) / b}; every adopted entry's ` +
+      `evidence sign is reconciled against it (mismatch ⇒ named not-evaluated reason ` +
+      `"adopted-sign-flip-vs-two-arms")`,
+  };
 }
 
 /** tasks/ 的最小读数（id / status / goal_ac）。`null` = 读不到任务 store（⛔ 不当「没有任务」用）。 */
@@ -2238,6 +2315,10 @@ export interface ExperimentsOptions {
   root: string;
   /** 任务 store 的读数；缺省 = 从 `root/tasks` 现读。`null` = 读不到（⛔ 不当「没有任务」用）。 */
   taskFacts?: TaskFactLite[] | null;
+  /** AC-984 的两臂读数（baseline / candidate 各自的 `evaluated` + 速率）。缺省 ⇒ 对账 `"not-computable"`
+   *  （⛔ 不当作已对账，也⛔ 不因此把整个 experiments 块降级 —— 那会撞坏「experiments 独立于主指标样本地板」）。 */
+  baselineArm?: ExperimentsArmInput | null;
+  candidateArm?: ExperimentsArmInput | null;
 }
 
 /**
@@ -2248,12 +2329,22 @@ export interface ExperimentsOptions {
  *   ② artifact 记录 A/B 读数且达标（点估计 ≥ +10% 且 CI 下界 >0）⇒ 只能 adopted，且载体任务必须 `done`。
  *   ③ artifact 记录 maintain 但读数达标 / 记录 adopted 但读数不达标 ⇒ **自相矛盾** ⇒ `evaluated:false` + 具名 reason。
  *   ④ 其余（读数不达标或无读数）⇒ maintain，reason 逐字引用 artifact 自己记录的理由。
+ *   ⑤ AC-984：每条 adopted 的 `evidence.pointEstimate` 必须与时下两臂重算的 `rel` 符号一致；非有限数 ⇒
+ *      `accepted-with-non-numeric-evidence`，`>0` 而 `rel<=0` ⇒ `adopted-sign-flip-vs-two-arms`，两者都是
+ *      **具名 not-evaluated**（⛔ 不静默改写成 maintain）。`rel` 不可计算 ⇒ `armReconciliation:"not-computable"`
+ *      （未评估态，⛔ 不是已对账，也⛔ 不把块降级）。
  */
 export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
   const root = path.resolve(opts.root);
   const taskFacts = opts.taskFacts === undefined ? readTaskFactsSync(root) : opts.taskFacts;
   const entries: ExperimentDispositionEntry[] = [];
   const notEvaluated: { ac: string; reason: string }[] = [];
+  const reconciled = reconcileArmsAgainstBaseline(opts.baselineArm, opts.candidateArm);
+  const armFields = {
+    armReconciliation: reconciled.state,
+    armReconciliationReason: reconciled.reason,
+    armRelativeImprovement: reconciled.rel,
+  } as const;
 
   const blockReason = (reason: ReasonToken, detail: string): ExperimentsBlock => ({
     evaluated: false,
@@ -2267,6 +2358,7 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
       adopted: entries.filter((e) => e.disposition === "adopted").length,
       maintain: entries.filter((e) => e.disposition === "maintain").length,
     },
+    ...armFields,
   });
 
   // 任务 store 读不到 ⇒ 载体任务无法解析 ⇒ 十条实验的处置都不可派生。⛔ 不把它们写成 maintain：
@@ -2418,6 +2510,41 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
     });
   }
 
+  // ── AC-984: the write-face arm-sign reconciliation ──
+  // An adopted disposition claims the experiment cleared its bar; that claim must not survive a sign flip
+  // in the carrier's OWN two arms (the aggregate went negative while the entry still says adopted). `rel`
+  // is recomputed from the PUBLISHED arms, never from the bootstrap's derived pointEstimate. ⛔ Never
+  // rewrite adopted→maintain: that would disguise a self-contradiction as a reasoned maintain.
+  if (reconciled.state === "reconciled") {
+    const rel = reconciled.rel as number;
+    const baselineRate = opts.baselineArm?.acceptedLandedTasksPerHour as number;
+    const candidateRate = opts.candidateArm?.acceptedLandedTasksPerHour as number;
+    for (const entry of entries) {
+      if (entry.disposition !== "adopted") continue;
+      const pe = entry.evidence?.pointEstimate;
+      if (typeof pe !== "number" || !Number.isFinite(pe)) {
+        notEvaluated.push({
+          ac: entry.ac,
+          reason:
+            `${entry.ac}: ${REASON.adoptedNonNumericEvidence} — the adopted disposition carries ` +
+            `evidence.pointEstimate=${JSON.stringify(pe ?? null)}, which is not a finite number, so its sign ` +
+            `cannot be reconciled against the carrier's own two arms`,
+        });
+        continue;
+      }
+      if (pe > 0 && !(rel > 0)) {
+        notEvaluated.push({
+          ac: entry.ac,
+          reason:
+            `${entry.ac}: ${REASON.adoptedSignFlipVsTwoArms} — adopted on evidence.pointEstimate=${pe} while ` +
+            `the carrier's own two arms give ${(rel * 100).toFixed(2)}% ` +
+            `(baseline ${baselineRate} → candidate ${candidateRate} tasks/h), so the adopted disposition ` +
+            `outlived a sign flip in the arms`,
+        });
+      }
+    }
+  }
+
   const complete = notEvaluated.length === 0 && entries.length === EXPERIMENT_ACS.length;
   if (complete) {
     return {
@@ -2432,6 +2559,7 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
         adopted: entries.filter((e) => e.disposition === "adopted").length,
         maintain: entries.filter((e) => e.disposition === "maintain").length,
       },
+      ...armFields,
     };
   }
   return blockReason(
@@ -3476,7 +3604,15 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
   // ── AC-976's disposition half ──
   // Read from the task store (carrier task + its status) and each experiment's OWN artifact. ⛔ 独立于
   // 主指标的样本地板：一个窗口太短的候选臂仍然有十个实验的处置记录，两者互不折叠。
-  const experiments = buildExperiments({ root });
+  // AC-984: the two arms' OWN published readings (evaluated + rate) go IN, so every adopted entry's evidence
+  // sign is reconciled against them at write time — the carrier cannot be produced with an adopted entry
+  // that outlived a sign flip. Unsupplied/unreadable arms ⇒ `armReconciliation:"not-computable"` (named),
+  // ⛔ never a reconciled pass and ⛔ never an experiments-level downgrade.
+  const experiments = buildExperiments({
+    root,
+    baselineArm: { evaluated: baseline.evaluated, acceptedLandedTasksPerHour: baseline.acceptedLandedTasksPerHour },
+    candidateArm: { evaluated: candidate.evaluated, acceptedLandedTasksPerHour: candidate.acceptedLandedTasksPerHour },
+  });
   if (!experiments.evaluated && experiments.reason) noteReason("experiments", experiments.reason);
 
   const candidateComplexity = buildCandidateComplexity(fullHistory, candidate.taskIds);
@@ -3607,6 +3743,16 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
         adoptionBar: EXPERIMENT_ADOPTION_BAR,
         failureRule:
           "a missing/corrupt artifact, a missing carrier task, or a disposition that contradicts its own reading is a NAMED not-evaluated — never silently folded into maintain (硬规则 3b)",
+        armReconciliationRule:
+          `every adopted entry's evidence.pointEstimate is reconciled in sign against ` +
+          `rel = (candidate.acceptedLandedTasksPerHour - baseline.acceptedLandedTasksPerHour) / ` +
+          `baseline.acceptedLandedTasksPerHour, recomputed from the two PUBLISHED arms (⛔ not from the ` +
+          `bootstrap's pointEstimate); a non-finite pointEstimate is "${REASON.adoptedNonNumericEvidence}" and ` +
+          `pointEstimate>0 while rel<=0 is "${REASON.adoptedSignFlipVsTwoArms}" — each a named not-evaluated ` +
+          `entry carrying the AC id and the recomputed rel, which sets the block evaluated:false (⛔ never a ` +
+          `silent adopted→maintain rewrite). When either arm is not evaluated or a rate is unreadable, ` +
+          `armReconciliation="not-computable" + a reason naming the missing input + armRelativeImprovement=null ` +
+          `(⛔ not 0, ⛔ not a reconciled pass) and the experiments block is NOT downgraded for that alone.`,
       },
       goalOutcome: {
         goal: GOAL_ID,

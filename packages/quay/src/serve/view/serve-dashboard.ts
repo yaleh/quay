@@ -1,9 +1,6 @@
 // serve-dashboard.ts — /dashboard route handler + task-summary cache, split from serve-handlers.ts.
 
 import type { IncomingMessage, ServerResponse } from "node:http";
-import fs from "node:fs";
-import path from "node:path";
-import YAML from "yaml";
 import type { ProviderClient } from "../../provider-client.ts";
 import { readLive, readSystem, readManagerLight, readTests, readTestsNonBlocking, readGitHistory, readCurrentSuiteRun, readWorkerOutcomeRecords, yieldToEventLoop, DEFAULT_DRIVER_CAP, type LiveResult, type SystemResult, type ManagerResult, type TestsResult, type GitHistoryResult, type CurrentSuiteRun, type WorkerOutcomeRecord, type DriverKindReading } from "../../observation.ts";
 import { TASK_STATUS, type GoalRecord } from "../../abi.ts";
@@ -520,52 +517,15 @@ export function renderTaskCard(
 // (isGoalAchieved / checkStaleness) without touching the store.
 //
 // The two policy scalars (cap, staleMs) are NOT goal data — they are workspace policy from
-// `.quay/config.yml`'s `goals:` section. readGoalPolicy() reads them DIRECTLY here (a small mirror of
-// goal-store.readGoalConfig) because AC3 forbids importing goal-store: importing the whole store into
-// the hot dashboard path for two scalars is exactly the coupling the ABI exists to remove. Defaults
-// mirror the store (cap=3, stale=7d) so a bare workspace renders identically.
+// `.quay/config.yml`'s `goals:` section. ⛔ AC3 forbids importing the STORE here (goal data must
+// come through the ABI), but it does not forbid sharing a LEAF: `core/goal-policy.ts` owns the
+// duration grammar, the default pair and the config read, and BOTH this card and the store import
+// it (gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard — the copy that used
+// to live here was byte-identical to the store's and drifted as a "mirror" by construction).
+// `readGoalPolicy` is re-exported below so this module's public surface is unchanged.
+import { DEFAULT_GOAL_CAP, DEFAULT_GOAL_STALE_MS, readGoalPolicy } from "../../core/goal-policy.ts";
+export { readGoalPolicy } from "../../core/goal-policy.ts";
 
-const DEFAULT_GOAL_CAP = 3;
-const DEFAULT_GOAL_STALE_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** Parse a `goals.stale` duration ("7d" / "12h" / "90m", or bare number = days) → ms. Null when
- *  unparseable (caller falls back to the default). Mirrors goal-store.parseStaleMs. */
-function parseGoalStaleMs(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value * 86400_000;
-  if (typeof value === "string") {
-    const m = value.trim().match(/^(\d+(?:\.\d+)?)\s*(d|h|m)$/i);
-    if (m) {
-      const n = Number(m[1]);
-      const mult = m[2].toLowerCase() === "d" ? 86400_000 : m[2].toLowerCase() === "h" ? 3600_000 : 60_000;
-      return n * mult;
-    }
-  }
-  return null;
-}
-
-/** Read the goal mechanism's two policy scalars (I1′ cap, I3 stale window) from `.quay/config.yml`'s
- *  `goals:` section, falling back to the store's defaults. Never throws (an absent/unparseable config
- *  yields the defaults — the dashboard must render in a bare checkout with no config.yml). */
-export function readGoalPolicy(workspaceRoot: string | undefined): { cap: number; staleMs: number } {
-  let cap = DEFAULT_GOAL_CAP;
-  let staleMs = DEFAULT_GOAL_STALE_MS;
-  if (workspaceRoot != null) {
-    try {
-      const cfgPath = path.join(workspaceRoot, ".quay", "config.yml");
-      if (fs.existsSync(cfgPath)) {
-        const parsed = YAML.parse(fs.readFileSync(cfgPath, "utf8"));
-        const goals = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>).goals : undefined;
-        if (goals && typeof goals === "object") {
-          const g = goals as Record<string, unknown>;
-          if (typeof g.cap === "number" && Number.isFinite(g.cap) && g.cap >= 1) cap = g.cap;
-          const sd = parseGoalStaleMs(g.stale);
-          if (sd !== null) staleMs = sd;
-        }
-      }
-    } catch { /* unparseable config.yml → defaults (never crash the dashboard) */ }
-  }
-  return { cap, staleMs };
-}
 
 /** I3 staleness for ONE active GOAL, DERIVED from its ACs' `evidence.at` max — the SAME derivation
  *  goal-store.checkStaleness uses. Three named states, never a fresh/stale binary: zero ACs (or no
