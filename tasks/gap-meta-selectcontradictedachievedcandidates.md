@@ -2,7 +2,7 @@
 id: gap-meta-selectcontradictedachievedcandidates
 title: selectContradictedAchievedCandidates 把 AC-987 选进自己的候选集 ⇒
   contradictedAchieved 永远为 null（自指死锁）
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
