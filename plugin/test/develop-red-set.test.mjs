@@ -50,6 +50,7 @@ import {
   developRedPriorityTaskSpec,
   minutesBetween,
   markDevelopRedGreenRoundNoObservation,
+  fileDevelopRedPriorityTask,
 } from "../scripts/worker-fan-in.ts";
 import { applyDevelopRedObservation, greenRoundWithoutDevelopObservation } from "../scripts/worker-driver.ts";
 
@@ -1335,6 +1336,109 @@ test("AC2 (failure arm) — a failed filing is recorded as filing-failed with th
   // ⛔ 读不懂 ≠ 已处理: the failed filing is IN the carrier, so the next round retries instead of claiming done.
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, DEVELOP_RED_SET_REL), "utf8")).prioritySignal.action, "filing-failed");
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-develop-red-priority-filer-cli-unresolvable-in-consumer-host — the real production topology:
+// a CONSUMER host (no `packages/` tree) whose task store CLI lives in the kernel's vendored bundle.
+// The old filer spawned `path.join(root, "packages", "quay-native", "bin", "quay-native.ts")` literally
+// ⇒ MODULE_NOT_FOUND every round, and `filing-failed` was not a terminal condition ⇒ the baseline-fix
+// task was NEVER filed (claudecodeui 2026-12-14, `action:"filing-failed"` + `taskId:null`).
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+const KERNEL_PLUGIN_ROOT = path.join(REPO, "plugin");
+// The contract token is pinned HERE as a literal, not imported from the implementation: a test that
+// reads the same constant it asserts on cannot detect a rename (硬规则 4 — the reading must be able
+// to go false). If the carrier's token changes, this arm must red.
+const CLI_NOT_RESOLVABLE = "cli-not-resolvable";
+
+function baselineFixSpec(taskId) {
+  return {
+    taskId,
+    title: "fixture: develop baseline fix",
+    labels: ["gap", "priority:p1"],
+    extra: { kind: "develop-red-priority" },
+    body: [
+      "## Finding",
+      "fixture baseline red",
+      "",
+      "## Touches",
+      `- tasks/${taskId}.md`,
+      "",
+    ].join("\n"),
+  };
+}
+
+test("AC1 (consumer-host topology) — a root with NO packages/ resolves the VENDORED CLI and the task really lands", () => {
+  const root = tmpRoot("consumer-host-resolvable");
+  try {
+    assert.equal(fs.existsSync(path.join(root, "packages")), false,
+      "the fixture MUST be the third-party topology (no packages/ tree) — otherwise this arm proves nothing");
+    const vendored = path.join(KERNEL_PLUGIN_ROOT, "vendor", "quay-native", "dist", "quay-native.js");
+    assert.equal(fs.existsSync(vendored), true, `the kernel fixture must carry the vendored bundle: ${vendored}`);
+
+    const spec = baselineFixSpec("gap-develop-baseline-fix-20261215t0000z");
+    const res = fileDevelopRedPriorityTask(root, spec, { kernelPluginRoot: KERNEL_PLUGIN_ROOT });
+
+    assert.equal(res.ok, true, `the filer must resolve the vendored bundle, got: ${res.reason}`);
+    assert.equal(res.taskId, spec.taskId);
+    // The carrier is the FILE on disk — a returned `ok` alone would not prove a filing happened.
+    const hits = fs.readdirSync(path.join(root, "tasks")).filter((f) => /^gap-develop-baseline-fix-.*\.md$/.test(f));
+    assert.ok(hits.length >= 1, `filed_task_files must be >= 1, got ${hits.length}`);
+    const raw = fs.readFileSync(path.join(root, "tasks", hits[0]), "utf8");
+    assert.match(raw, new RegExp(`^id: ${spec.taskId}$`, "m"), "the landed file must carry the spec's id");
+    assert.match(raw, /^title: "?fixture: develop baseline fix"?$/m);
+    assert.match(raw, /^## Finding$/m, "the body must survive the CLI round-trip");
+    // eslint-disable-next-line no-console
+    console.log(`AC1 ls hits: ${hits.map((f) => `tasks/${f}`).join(" ")}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC2 (negative control) — unresolvable CLI is `cli-not-resolvable` with the tried paths, and the same streak does NOT re-spawn", () => {
+  const root = tmpRoot("consumer-host-unresolvable");
+  try {
+    const D = "f".repeat(40);
+    // kernelPluginRoot:null = a host with NEITHER a packages/ tree NOR a kernel root (hermetic negative control).
+    const pri = { enabled: true, kernelPluginRoot: null };
+    const times = ["2026-12-11T00:00:00.000Z", "2026-12-11T00:10:00.000Z", "2026-12-11T00:20:00.000Z"];
+    let res;
+    for (const t of times) {
+      res = applyRed(root, obs({ develop: D, evaluatedAt: t, points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+    }
+    assert.equal(res.prioritySignal.crossed, true, "round 3 must cross the declared N threshold");
+    assert.equal(res.prioritySignal.action, "filing-failed");
+    assert.equal(res.prioritySignal.taskId, null);
+    const firstReason = String(res.prioritySignal.reason);
+    // 独立取值 + 尝试过的路径（⛔ 不是泛泛的 spawn error）。
+    assert.match(firstReason, new RegExp(`^${CLI_NOT_RESOLVABLE}:`));
+    assert.ok(firstReason.includes(path.join(root, "packages", "quay-native", "bin", "quay-native.ts")),
+      `the reason must name the path that was tried, got: ${firstReason}`);
+    assert.equal(fs.existsSync(path.join(root, "tasks")), false, "nothing may be filed when the CLI is unresolvable");
+
+    // DISCRIMINATING NEGATIVE CONTROL: after the first failure, make the SOURCE-CHECKOUT layout
+    // resolvable by planting an executable that would leave a marker if it were ever spawned.
+    // (Without the streak dedup, round 4 would resolve it and create the marker.)
+    const planted = path.join(root, "packages", "quay-native", "bin", "quay-native.ts");
+    fs.mkdirSync(path.dirname(planted), { recursive: true });
+    const marker = path.join(root, "spawn-marker.txt");
+    fs.writeFileSync(planted, `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(marker)}, "spawned");\n`);
+
+    const round4 = applyRed(root, obs({ develop: D, evaluatedAt: "2026-12-11T00:30:00.000Z", points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+    assert.equal(round4.prioritySignal.crossed, true);
+    assert.equal(round4.prioritySignal.action, "already-attempted",
+      "same streak + cli-not-resolvable ⇒ the independent value, ⛔ not filing-failed and ⛔ not filed");
+    assert.equal(round4.prioritySignal.taskId, null);
+    assert.equal(round4.prioritySignal.reason, firstReason, "the verbatim original reason must be preserved, not re-derived");
+    assert.equal(fs.existsSync(marker), false,
+      "the same streak must NOT spawn again (the planted CLI would have created the marker)");
+    // eslint-disable-next-line no-console
+    console.log(`AC2 reason (round 3): ${firstReason}`);
+    // eslint-disable-next-line no-console
+    console.log(`AC2 reason (round 4): ${round4.prioritySignal.reason}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("AC2 — the pure spec builder: a not-evaluated streak with no known red files still yields a valid, self-touching task", () => {

@@ -517,6 +517,8 @@ import {
   developRedReadingReport,
   developRedPriorityTaskSpec,
   existingDevelopRedPriorityFiling,
+  // AC2 的段内终止条件（解析不出 ⇒ 同段不再 spawn）。⛔ 它只收 `cli-not-resolvable` 一类失败。
+  existingDevelopRedPriorityAttempt,
   fileDevelopRedPriorityTask,
   type DevelopRedSetReading,
   type DevelopRedPrioritySignalRecord,
@@ -2187,6 +2189,10 @@ export interface DevelopRedPriorityOptions {
   deriveReading?: boolean;
   thresholds?: DevelopRedPriorityThresholds;
   quayNativeCli?: string;
+  /** 本 kernel 的 plugin root（第三方宿主里 `<kernel>/vendor/quay-native/dist/quay-native.js` 的锚点）。
+   *  缺省 = `resolveKernelPluginRoot()`；显式 `null` = 没有 kernel 根（hermetic 负控）。
+   *  ⛔ 不把 CLI 路径本身传进来：路径解析只有 `resolveTaskCliEntry` 一份（AC3）。 */
+  kernelPluginRoot?: string | null;
   /** 注入缝：`null` = 真实立案。返回 `{ ok, taskId, reason }`。 */
   filer?: ((spec: DevelopRedPriorityTaskSpec) => { ok: boolean; taskId: string; reason: string }) | null;
 }
@@ -2302,17 +2308,33 @@ export function applyDevelopRedObservation(opts: {
             actedAt,
           };
         } else {
-          const spec = developRedPriorityTaskSpec(next, next.reading, next.prioritySignal);
-          const filed = priority.filer
-            ? priority.filer(spec)
-            : fileDevelopRedPriorityTask(opts.root, spec, { quayNativeCli: priority.quayNativeCli });
-          next.prioritySignal = {
-            ...next.prioritySignal,
-            action: filed.ok ? "filed" : "filing-failed",
-            taskId: filed.ok ? filed.taskId : null,
-            reason: filed.ok ? null : filed.reason,
-            actedAt,
-          };
+          const attempted = existingDevelopRedPriorityAttempt(prevSet, next.reading);
+          if (attempted !== null) {
+            // 同段内已尝试过、且失败原因是「解析不出 CLI」⇒ ⛔ 不再 spawn（它只会原样重演）。
+            // 独立取值：⛔ 不折叠成 `filing-failed`（那读作「这次失败、下次再试」，正是本缺陷的形态）。
+            next.prioritySignal = {
+              ...next.prioritySignal,
+              action: "already-attempted",
+              taskId: null,
+              reason: attempted.reason,
+              actedAt,
+            };
+          } else {
+            const spec = developRedPriorityTaskSpec(next, next.reading, next.prioritySignal);
+            const filed = priority.filer
+              ? priority.filer(spec)
+              : fileDevelopRedPriorityTask(opts.root, spec, {
+                ...(priority.quayNativeCli === undefined ? {} : { quayNativeCli: priority.quayNativeCli }),
+                ...(priority.kernelPluginRoot === undefined ? {} : { kernelPluginRoot: priority.kernelPluginRoot }),
+              });
+            next.prioritySignal = {
+              ...next.prioritySignal,
+              action: filed.ok ? "filed" : "filing-failed",
+              taskId: filed.ok ? filed.taskId : null,
+              reason: filed.ok ? null : filed.reason,
+              actedAt,
+            };
+          }
         }
       }
     }
@@ -9829,7 +9851,9 @@ export async function main(argv: string[]): Promise<number> {
       greenRound: greenRoundWithoutDevelopObservation(result, task),
       // AC2：阈值动作的**生产启用点** —— 只有 driver 的机械 fan-in 入口打开它。越过声明阈值时
       // 经 Provider ABI 立一条 `priority:p1` 基线修复任务；同一连续段只立一次（载体去重）。
-      priority: { enabled: true },
+      // AC4（本任务）：kernelPluginRoot 由**本 kernel 自己的安装位置**解析（第三方宿主没有 `packages/`
+      // ⇒ 出厂布局的 vendored bundle 才是可解析的那一支）。⛔ 调用方不手工传 CLI 路径。
+      priority: { enabled: true, kernelPluginRoot: resolveKernelPluginRoot() },
     });
     if (!redSet.written && redSet.reason !== "no-observation") {
       process.stderr.write(`worker-driver: develop-red-set not written: ${redSet.reason}\n`);

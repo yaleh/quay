@@ -1662,13 +1662,28 @@ export function renderRoutineTaskBody(
  *  shipped layout has the vendored bundle beside this kernel. Returns null when NEITHER exists —
  *  the caller must report that as "unresolvable", never as "nothing to file" (硬规则 3b). */
 export function resolveTaskCliEntry(root: string, kernelPluginRoot: string | null): string[] | null {
+  return taskCliCandidates(root, kernelPluginRoot).find((c) => fs.existsSync(c.file))?.argv ?? null;
+}
+
+/** The **candidate** store layouts (in resolution order), whether or not they exist on disk.
+ *
+ *  This is the single source the repo-relative path literal lives in: `resolveTaskCliEntry` picks the
+ *  first candidate that exists, and a caller that must REPORT an unresolvable layout (硬规则 3b: say
+ *  which paths were tried, never return "nothing to file") reads the same list instead of re-writing the
+ *  `packages/quay-native/...` join (gap-develop-red-priority-filer-cli-unresolvable-in-consumer-host AC3:
+ *  a second copy of that literal is exactly how a third-party host keeps spawning a missing module). */
+export function taskCliCandidates(
+  root: string,
+  kernelPluginRoot: string | null,
+): Array<{ layout: "source-checkout" | "vendored-bundle"; file: string; argv: string[] }> {
+  const out: Array<{ layout: "source-checkout" | "vendored-bundle"; file: string; argv: string[] }> = [];
   const src = path.join(root, "packages", "quay-native", "bin", "quay-native.ts");
-  if (fs.existsSync(src)) return ["--no-warnings", "--experimental-strip-types", src];
+  out.push({ layout: "source-checkout", file: src, argv: ["--no-warnings", "--experimental-strip-types", src] });
   if (kernelPluginRoot) {
     const vendored = path.join(kernelPluginRoot, "vendor", "quay-native", "dist", "quay-native.js");
-    if (fs.existsSync(vendored)) return ["--no-warnings", vendored];
+    out.push({ layout: "vendored-bundle", file: vendored, argv: ["--no-warnings", vendored] });
   }
-  return null;
+  return out;
 }
 
 // ── CLI ──────────────────────────────────────────────────────────────────────────────────────────
