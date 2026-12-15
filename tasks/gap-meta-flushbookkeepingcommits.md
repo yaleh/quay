@@ -1,7 +1,7 @@
 ---
 id: gap-meta-flushbookkeepingcommits
 title: 簿记合批队列只活在内存：进程一死，盘上已改的 task 文件再无提交者，doc→develop 被永久拒绝
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
