@@ -2580,7 +2580,11 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
 //                   `not-achieved` only when the bootstrap interval lies ENTIRELY below +10%;
 //                   `continue` for everything else (incl. "exit condition met but ACs remain");
 //   · `evaluated` — three-state (硬规则 3b): `goals/` unreadable or the main metric not fully
-//                   evaluated ⇒ `false` + a named reason, NEVER `true` with a null verdict.
+//                   evaluated ⇒ `false` + a named reason, NEVER `true` with a null verdict;
+//   · `guardrailViolations` — the SAME block's MEASURED `fail` arms, named at the goal level
+//                   (AC-986). `inputs.guardrailBreaches` already carried them, but a reader of the
+//                   conclusion alone could not see that quality collapsed while the reason quoted
+//                   only the CI — the goal record now reconciles with its own carrier.
 //
 // The derivation rule is published verbatim in `method.goalOutcome.rule` (same discipline as
 // `method.experiments`): a judge/implementation drift must be visible as a diff between the two.
@@ -2650,6 +2654,11 @@ export interface GoalOutcomeBlock {
   /** Every AC still active under the goal. `null` = the AC set could not be read (`[]` would read as
    *  "nothing is outstanding" — a different state). */
   notMet: string[] | null;
+  /** The guardrail arms whose MEASURED verdict is `fail`, sorted — the carrier's own quality side,
+   *  named on the goal-level conclusion (AC-986). `null` = the guardrails could not be measured
+   *  (`[]` would read as "no violation" — 硬规则 3b; a different state that AC-986's criterion
+   *  already refuses upstream when `guardrails.evaluated` is false). */
+  guardrailViolations: string[] | null;
   /** Reading-derived prose when evaluated; the NAMED refusal token when not evaluated. */
   reason: string | null;
   /** The refusal's specifics (`null` when evaluated). */
@@ -2686,6 +2695,10 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     .filter(([, v]) => v === "fail")
     .map(([k]) => k)
     .sort();
+  // AC-986: the goal-level conclusion publishes the SAME reading at the top level. `null` when the
+  // guards were not measured — `[]` is a measurement ("every arm stayed inside its bound"), and the
+  // two must not share a shape (硬规则 3b). Derived from `verdicts` ONLY, never from a second count.
+  const guardrailViolations = opts.guardrails.evaluated ? guardrailBreaches : null;
   const active =
     opts.goalFacts === null
       ? null
@@ -2726,6 +2739,9 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     goal,
     verdict: null,
     notMet,
+    // The guardrail reading is INDEPENDENT of the refusal: it is still published (null when the
+    // guards were not measured), so a refused conclusion cannot hide a measured quality collapse.
+    guardrailViolations,
     reason,
     detail,
     inputs,
@@ -2765,8 +2781,11 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     verdict = "not-achieved";
     reason =
       `relative improvement ${pctOf(relativeImprovement)}, bootstrap 95% CI [${pctOf(relativeCiLow)}, ` +
-      `${pctOf(relativeCiHigh)}] lies entirely below the ${exitThresholdLabel()} exit condition; ` +
-      `${active.length} ACs remain active: ${activeList}`;
+      `${pctOf(relativeCiHigh)}] lies entirely below the ${exitThresholdLabel()} exit condition` +
+      (guardrailViolations !== null && guardrailViolations.length > 0
+        ? `; ${guardrailViolations.length} guardrail(s) breach their bound (${guardrailViolations.join(", ")})`
+        : "") +
+      `; ${active.length} ACs remain active: ${activeList}`;
   } else {
     verdict = "continue";
     if (exitConditionMet === true) {
@@ -2792,7 +2811,7 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
         `so the A/B is inconclusive; ${active.length} ACs remain active: ${activeList}`;
     }
   }
-  return { evaluated: true, goal, verdict, notMet: active, reason, detail: null, inputs };
+  return { evaluated: true, goal, verdict, notMet: active, guardrailViolations, reason, detail: null, inputs };
 }
 
 /** `-1.538` → "-1.5389533741815222" — a reading quoted verbatim, never rounded into a claim. */
@@ -3771,7 +3790,11 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
           "guardrails.evaluated && guardrailBreaches is empty AND notMet is empty; not-achieved iff that exit " +
           "condition fails AND relativeCiHigh < 0.10; continue otherwise (the CI crosses the threshold, the " +
           "ratio is not computable, or the exit condition holds while ACs remain active). Every verdict carries " +
-          "a reading-derived reason (>=8 non-whitespace characters, never a constant sentence).",
+          "a reading-derived reason (>=8 non-whitespace characters, never a constant sentence). " +
+          "guardrailViolations = the sorted names of the guardrails.verdicts arms reading exactly \"fail\" " +
+          "when guardrails.evaluated is true, and null when the guards could not be measured " +
+          "(an empty array is the MEASURED 'every arm inside its bound', never the unmeasured state); " +
+          "a non-empty guardrailViolations forbids verdict \"achieved\" by the exit condition above.",
       },
     },
     inputs: {
