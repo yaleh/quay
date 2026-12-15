@@ -45,6 +45,8 @@ import {
   runPoolQualityJudge,
   runArchitectureReview,
   archReviewJudgePrompt,
+  poolJudgePrompt,
+  sanitizeNulForArgv,
   buildArchGapWorkerPrompt,
   buildPackagingGapWorkerPrompt,
   qualityGateRoutines,
@@ -924,6 +926,70 @@ test("AC1/AC2 — prompt 含上一轮 findings 清单 + current-source 要求（
   assert.ok(withPrior.includes('"priorFindings"'), "prompt 规定输出形态含 priorFindings");
   // 首轮：没有上一轮 findings ⇒ 明说为空，⛔ 不是含糊省略。
   assert.match(archReviewJudgePrompt(clusters, "/repo"), /No prior-round findings/);
+});
+
+// ── NUL 净化（gap-meta-priorreasoning）──────────────────────────────────────────────────────────
+// 病根：judge prompt 是 argv 的**一个元素**（launchArgv 的 `-p <prompt>`）。上一轮 judged 载体的
+// reasoning 里带一个真 NUL（judge 在 JSON 里写 `\u0000` 转义，JSON.parse 把它变成 U+0000）⇒
+// 之后**每个 due 轮**构造出含 NUL 的 argv ⇒ `child_process.spawn` 同步抛
+// `TypeError: The argument 'args[N]' must be a string without null bytes` ⇒ runAsync 归成
+// no-stdout（可重试）⇒ 所有 due 轮读成 failed，而 consecutiveFailedRounds 只看 due 轮，闸是暗的。
+const NUL = String.fromCharCode(0);
+
+test("AC — arch review judge prompt 不含 NUL，且 cluster / prior 两块都还在", () => {
+  const clusters = [{ clusterId: "c1", primitive: "p", files: ["a.ts"], rawCount: 2, label: "x" + NUL + "y" }];
+  const prior = [{
+    clusterId: "p1", primitive: "p", priorVerdict: "abstract", priorRound: 1, label: "l", files: ["a.ts"],
+    priorReasoning: "r" + NUL + "s",
+  }];
+  const p = archReviewJudgePrompt(clusters, ".", prior);
+  assert.ok(p.indexOf(NUL) < 0, "prompt 仍携带 U+0000 ⇒ argv[14] 不可 spawn，due 轮必失败");
+  assert.ok(p.indexOf("c1") >= 0 && p.indexOf("p1") >= 0, "净化不得丢掉 cluster / prior 块");
+  // 「替换」而不是「删除」：可见转义记法在，NUL 两侧的字符也在（硬规则 3b：坏字节不得伪装成干净输入）。
+  assert.ok(p.includes("x\\u0000y"), "cluster label 的 NUL 应保留为可见 \\u0000 记法");
+  assert.ok(p.includes("r\\u0000s"), "priorReasoning 的 NUL 应保留为可见 \\u0000 记法");
+});
+
+test("AC — 负控制：未净化的同一字符串确实让 spawn 同步抛 TypeError（判据能取假）", () => {
+  const raw = "r" + NUL + "s";
+  // 这条对照是「判据不是自证」的那一半：没有 sanitizeNulForArgv 时，spawn 真的抛。
+  assert.throws(() => spawnSync(process.execPath, ["-e", "0", raw]), /must be a string without null bytes/);
+  const sanitized = sanitizeNulForArgv(raw);
+  assert.equal(sanitized.indexOf(NUL), -1);
+  assert.equal(spawnSync(process.execPath, ["-e", "0", sanitized]).status, 0, "净化后的同一字符串可 spawn");
+});
+
+test("AC — 本载体每个「prompt → argv」构造点都净化（⛔ 不只修被报的那一个，硬规则 5b）", () => {
+  const nulFile = "plugin/scripts/a" + NUL + ".ts";
+  const nulTask = { id: "t" + NUL, status: "ready", title: NUL, acChecked: 0, acTotal: 1 };
+  const cases = {
+    poolJudgePrompt: poolJudgePrompt(
+      { triggers: { fired: true, reasons: [NUL], poolCount: 1, oldestUnreviewedAgeMs: 0, roundsSinceLastJudge: 0 },
+        pool: ["t" + NUL], tasks: [nulTask], lastJudgeState: { status: "none" } },
+      "/repo" + NUL,
+    ),
+    archReviewJudgePrompt: archReviewJudgePrompt(
+      [{ clusterId: "c1", primitive: "p", files: [nulFile], rawCount: 1, label: "l" + NUL }], "/repo",
+      [{ clusterId: "p1", primitive: "p", priorVerdict: "abstract", priorRound: 1, label: NUL, files: [nulFile], priorReasoning: NUL }],
+    ),
+    buildArchGapWorkerPrompt: buildArchGapWorkerPrompt("/repo", [
+      { clusterId: "c" + NUL, primitive: "p", verdict: "abstract", reasoning: NUL, suggestedAction: NUL, actionable: true, round: 1, label: NUL },
+    ]),
+    buildPackagingGapWorkerPrompt: buildPackagingGapWorkerPrompt("/repo", ["drift" + NUL]),
+    buildInstrumentDecayGapWorkerPrompt: buildInstrumentDecayGapWorkerPrompt("/repo", [
+      { file: "f" + NUL + ".jsonl", kind: "rate-stopped", findings: [
+        { group: NUL, kind: "rate-stopped", count: 1, lastWriteMs: 1, detail: NUL },
+      ] },
+    ]),
+  };
+  for (const [name, p] of Object.entries(cases)) {
+    assert.equal(p.indexOf(NUL), -1, `${name} 产出的 argv prompt 仍含 NUL`);
+  }
+  // 第 6 个构造点（probe 轨道的 argv 闭包）没有可导出的构造函数：它在 runResidentQualityGateLoop
+  // 内部调用同一个 sanitizeNulForArgv —— 用**位置**钉住它（硬规则 2：注释/字符串里提到不算）。
+  const src = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts", "quality-gate-driver.ts"), "utf8");
+  const probeWrap = src.split("\n").filter((l) => /^\s*const safe = sanitizeNulForArgv\(prompt\);/.test(l));
+  assert.equal(probeWrap.length, 1, "probe argv 构造点必须过同一个净化（缺了就是 5b 的兄弟实例）");
 });
 
 test("AC1/AC2 — 第二轮载体带逐条三态；task-store 依据的 denied 被降级为 not-evaluated", async (t) => {

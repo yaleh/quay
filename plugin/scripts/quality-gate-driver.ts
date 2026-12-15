@@ -613,10 +613,24 @@ export function parsePackagingHygieneReport(stdout: string): PackagingHygieneRep
   }
 }
 
+/** argv 元素必须是**不含 NUL 字节**的字符串：`child_process.spawn` 收到 U+0000 会【同步抛出】
+ *  `TypeError: The argument 'args[N]' must be a string without null bytes`，`runAsync` 把它归成
+ *  spawn error ⇒ 本轮被读成可重试的 no-stdout ⇒ **一个字符让每一个 due 轮都死在同一个位置**
+ *  （2026-12-15 实测：architecture-review 连续 8 条 failed 事实，根因是上一轮判词 reasoning 里带了一个
+ *  NUL —— judge 在 JSON 里写 `\u0000` 转义，`JSON.parse` 把它变成一个真 NUL 字符）。
+ *
+ *  这些文本的来源是 **LLM 的自由文本**（judge 的 reasoning / 机械聚类的 label 与路径）——字节内容
+ *  不由我们决定，所以在 **prompt 构造边界**统一净化，⛔ 不在某个调用点逐字加 escape（硬规则 5b：
+ *  同一载体内每个「prompt → argv」构造点都要过这里）。替换成**可见的 `\\u0000` 记法**而不是删掉：
+ *  删掉会让「这里原本有一个 NUL」从输入里消失（硬规则 3b：坏字节不得伪装成干净输入）。PURE。 */
+export function sanitizeNulForArgv(s: string): string {
+  return String(s).replace(/\u0000/g, "\\u0000");
+}
+
 /** gap-filing prompt：把漂移清单交给短命 agent，经 quay-file-task 立案（同 goal-driver G9 的措辞，
  *  mechanism-based dedup）。 */
 export function buildPackagingGapWorkerPrompt(root: string, drift: string[]): string {
-  return [
+  return sanitizeNulForArgv([
     "You are a gap-filing agent in the quay repo. A packaging-hygiene standing check found drift — delivered artifacts that are structurally broken (a config key with no consumer, or a shipped entry-like file not runnable from an install location) and will recur until fixed in source.",
     `Repo root: ${root}.`,
     "Drift items:",
@@ -628,7 +642,7 @@ export function buildPackagingGapWorkerPrompt(root: string, drift: string[]): st
     "The `quay:quay-file-task` skill performs MECHANISM-BASED dedup. Apply the TWO rules below — an OPEN claim and a DONE claim are NOT the same case — and report every existing task id you matched:",
     "  • OPEN claim (existing task in todo/ready/needs-human) — it claims the same drift ⇒ a real duplicate: do NOT file; report that task id instead.",
     "  • DONE/superseded claim — a done task claiming the same drift is NOT proof the drift is gone (a task can be closed while the drift is still visible in the current source; done ≠ absent, hard rule 5b). Verify against the CURRENT SOURCE before deciding: re-read the named check / file:line you named above. STILL visible ⇒ FILE the task, and carry the old task id in the body as traceability (`prior-claim: <id>`) — that is not a duplicate. GONE from the current source ⇒ do NOT file; report 'the old task already fixed it' together with the evidence you checked.",
-  ].join("\n");
+  ].join("\n"));
 }
 
 /** gap-filing agent argv = launchArgv("fix-worker", <prompt>)。gapWorkerCmd 覆盖【前缀】时把 prompt
@@ -762,9 +776,9 @@ export function parsePoolQualityPlan(stdout: string): PoolQualityPlan | null {
 /** B15 judge prompt（单个 `claude -p` worker 判整个 pool；机械输入来自 --plan，判定交给 LLM——ADR-033）。
  *  ⛔ 不按任务拆 schema agent（那是 Workflow 工具的形态，driver 进程没有）——本 driver 用单一批判
  *  `claude -p`，输出 JSON 数组，聚合仍走 pool-quality-judge.ts 的单一 JS 算术。 */
-function poolJudgePrompt(plan: PoolQualityPlan, root: string): string {
+export function poolJudgePrompt(plan: PoolQualityPlan, root: string): string {
   const ids = plan.pool.join(", ");
-  return [
+  return sanitizeNulForArgv([
     `You are the pool-quality gate for the quay task pool (ADR-033: mechanical script only counts AC boxes; the VERDICT is your semantic job).`,
     `Repo root: ${root}. Pool task ids: ${ids || "(empty)"}.`,
     `Mechanical input per task (trust it as arithmetic, NOT a verdict): ${JSON.stringify(plan.tasks)}.`,
@@ -775,7 +789,7 @@ function poolJudgePrompt(plan: PoolQualityPlan, root: string): string {
     `  uncertain    — verification-window ACs or genuinely ambiguous; needs human.`,
     `Reply with ONLY a JSON array, one object per task:`,
     `[{"id":"<id>","verdict":"ready|needs-work|should-remove|uncertain","acCompleteness":"all-checked|partial|none","premiseSound":true|false,"evidence":"<one line>","recommendation":"<one line>"}]`,
-  ].join(" ");
+  ].join(" "));
 }
 
 /** 缺省 B15 judge 命令（launchArgv role=pool-judge → 短命 claude -p，AC140 单一构造点）。 */
@@ -1032,7 +1046,7 @@ export function archReviewJudgePrompt(clusters: Cluster[], root: string, priorFi
     : [
         "No prior-round findings are available (this is the first judged round) — emit an empty `priorFindings` array.",
       ];
-  return [
+  return sanitizeNulForArgv([
     "You are the architecture-review judge for the quay repo (docs/proposals/archguard-generation-era-primitives.md §3).",
     "Mechanical clustering already grouped suspicious files into candidate clusters — trust it as arithmetic, NOT a verdict.",
     `Repo root: ${root}. Candidate clusters:`,
@@ -1043,7 +1057,7 @@ export function archReviewJudgePrompt(clusters: Cluster[], root: string, priorFi
     ...priorBlock,
     "Reply with ONLY a JSON object (no prose, no code fence):",
     '{"clusters":[{"clusterId":"<id>","verdict":"abstract|coincidental|uncertain","reasoning":"<one line>","suggestedAction":"<one line>","actionable":true|false}],"priorFindings":[{"clusterId":"<prior cluster id, verbatim>","state":"survived|resolved|denied|not-evaluated","evidence":"<path:line or grep hit>"}]}',
-  ].join("\n");
+  ].join("\n"));
 }
 
 /** 缺省架构复核 judge 命令（launchArgv role=pool-judge → 短命 claude -p，复用 B15 的 profile 机制）。 */
@@ -1065,7 +1079,7 @@ export const ARCH_GAP_WORKER_TIMEOUT_MS_DEFAULT = PACKAGING_GAP_WORKER_TIMEOUT_M
  *  原语），差别只在证据形状——故两段措辞不同而机制相同。⛔ 本 prompt 不得让 agent 顺手修缺陷：
  *  「排除 .archguard/output 与 .claude/worktrees」那类结论该由**立出来的任务**去做（本任务 DoD）。 */
 export function buildArchGapWorkerPrompt(root: string, conclusions: ArchReviewClusterVerdict[]): string {
-  return [
+  return sanitizeNulForArgv([
     "You are a gap-filing agent in the quay repo. The architecture-review routine judged some candidate clusters and marked them ACTIONABLE — each one names a defect that must be closed by a task (real replication/deletion debt to merge, or a defect in the detector/pipeline that produced the cluster). Nothing has been filed for them yet.",
     `Repo root: ${root}.`,
     "Actionable conclusions:",
@@ -1080,7 +1094,7 @@ export function buildArchGapWorkerPrompt(root: string, conclusions: ArchReviewCl
     "  • OPEN claim (existing task in todo/ready/needs-human) — it claims the same mechanism ⇒ a real duplicate: do NOT file; report that task id instead.",
     "  • DONE/superseded claim — a done task claiming the same mechanism is NOT proof the defect is gone (a task can be closed while the defect is still visible in the current source; done ≠ absent, hard rule 5b). Verify against the CURRENT SOURCE before deciding: grep/read the file:line you named above. STILL visible ⇒ FILE the task, and carry the old task id in the body as traceability (`prior-claim: <id>`) — that is not a duplicate. GONE from the current source ⇒ do NOT file; report 'the old task already fixed it' together with the file:line / grep hit you checked.",
     "⛔ Do NOT fix the defect here, and ⛔ do NOT touch the detector sources — filing the task is the whole deliverable.",
-  ].join("\n");
+  ].join("\n"));
 }
 
 /** gap-filing agent argv = launchArgv("fix-worker", <prompt>)。archGapWorkerCmd 覆盖【前缀】时把 prompt
@@ -3243,7 +3257,7 @@ export function buildInstrumentDecayGapWorkerPrompt(
     "  • DONE/superseded claim — a done task claiming the same rot is NOT proof the rot is gone (a task can be closed while the carrier still reads dark; done ≠ absent, hard rule 5b). Verify against the CURRENT CARRIER before deciding: re-read the carrier named above (and the writer path) at the current HEAD. STILL dark ⇒ FILE the task and carry the old task id in the body as traceability (`prior-claim: <id>`) — that is not a duplicate. NO LONGER dark ⇒ do NOT file; report 'the old task already fixed it' together with the evidence you checked.",
     "A finding that is rare-BY-DESIGN (a step only reachable on an exceptional path) is still worth a task ONLY if the writer path is gone or the trigger has not occurred in far longer than its own cadence; otherwise report the adjudication instead of filing. Name which of the two you concluded.",
   );
-  return lines.join("\n");
+  return sanitizeNulForArgv(lines.join("\n"));
 }
 
 /** gap-filing agent argv = launchArgv("fix-worker", <prompt>)（测试缝：前缀覆盖时把 prompt 追加）。 */
@@ -4457,7 +4471,10 @@ export async function main(argv: string[]): Promise<number> {
   const probeArgv = probeRunnerCmd
     ? (prompt: string) => {
       const prefix = splitArgs(probeRunnerCmd as string);
-      return prefix.length === 0 ? launchArgv(PROBE_ROLE_DEFAULT, prompt, rootDir) : [...prefix, prompt];
+      // 同一「prompt → argv」净化面（本文件第 5 个构造点；spec 文本目前是仓库内的，但一条 spawn
+      // 就是一个 argv 边界 —— 不按「来源现在可信」分级，见 sanitizeNulForArgv 的注释）。
+      const safe = sanitizeNulForArgv(prompt);
+      return prefix.length === 0 ? launchArgv(PROBE_ROLE_DEFAULT, safe, rootDir) : [...prefix, safe];
     }
     : undefined;
   // ⛔ 不在这里拼规格根：probe 规格随插件发布，住在**本 kernel 的 plugin root** 下
