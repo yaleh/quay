@@ -2,7 +2,7 @@
 id: AC-986
 title: GOAL-918 的 goal 级处置必须与载体自带的护栏读数对账：护栏臂为 fail 时 goalOutcome 必须点名违例臂，且
   verdict 不得是 achieved
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -62,4 +62,15 @@ origin: "readings.criteria: AC-973 status=achieved, verdict=fail with reason
   ('relative improvement -25.14% …'), so a reader of goalOutcome alone cannot
   tell that quality collapsed too. Additive to AC-981, not a replacement —
   AC-981's active-AC enumeration is untouched."
+activatedAt: 2026-12-15T07:52:12.363Z
+statusLog:
+  - at: 2026-12-15T07:52:12.363Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-15T07:52:12.362Z
 ---
