@@ -2,7 +2,7 @@
 id: AC-988
 title: GOAL-918 的 goal 级结论必须有消费者：载体记录 goalOutcome.verdict 时，机制必须产出一条带该 verdict 的
   goal 级处置记录，而不是只把 notMet 当作「再测一次」的到期时钟
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');let
@@ -49,4 +49,15 @@ origin: "divergences AC-968/AC-974/AC-975 are all `active-but-failing` with
   verdict is to measure again. Draft GOAL-919 (ageDays 2.65, unadjudicated) asks
   about the measurement window, not about wiring a consumer — this AC is
   additive, not a duplicate of it."
+activatedAt: 2026-12-15T17:45:45.078Z
+statusLog:
+  - at: 2026-12-15T17:45:45.078Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-15T17:45:45.078Z
 ---
