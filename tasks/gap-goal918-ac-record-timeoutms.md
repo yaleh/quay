@@ -45,7 +45,52 @@ goal 记录侧同一读数：`goal get <id> --json` 对这 13 条全部 `timeout
 
 AC985-MEASUREMENTS-BEGIN
 # <AC id> <实测墙钟 ms> <声明的 timeoutMs>
+AC-957 1927 90000
+AC-958 1148 90000
+AC-959 8907 90000
+AC-960 7241 90000
+AC-961 9447 90000
+AC-962 24450 105000
+AC-963 1363 90000
+AC-964 29912 120000
+AC-965 3596 90000
+AC-966 1944 90000
+AC-968 2952 90000
+AC-972 1037 90000
+AC-985 436 90000
 AC985-MEASUREMENTS-END
+
+## 实现轮读数（2026-12-15，工作树 `/data/home/yale/work/quay-worktrees/gap-goal918-ac-record-timeoutms`）
+
+### 测量与取值规则
+
+- 每条都用 `date +%s%3N` 前后夹住 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate <id> --dry-run --json --timeout 600000 --root .`（`--dry-run` 不落 ledger；`--timeout 600000` 只是把**测量这一跑**的上限抬高——测量时这些记录还没有 `timeoutMs`，若不抬，门会按 60000 默认值把它砍掉，测到的就是"默认期限"而不是该条目的成本）。
+- 取值规则：`declaredMs = max(90000, ceil_to_15s(measuredMs × 4))`——至少 4× 实测、至少 90s。90s floor 不是照抄默认值（60000 仍低于它）：13 条里 11 条的实测在 0.4–9.4s，4× 仍 < 90s，选 90s 是为了让最便宜的一条也不再停在一个**负载中的宿主机能随手打穿**的档位；两条最慢的按同一规则各自抬档。
+- 测量时宿主：128 核，loadavg 31.4 / 33.9 / 41.4（`uptime`）——即读数本身取自带负载的宿主机，不是空机理想值。
+- 抬档的两条：AC-962 → 105000（4×24450 = 97800，向上取 15s 格）；AC-964 → 120000（4×29912 = 119648）。
+- AC-968 的 2952ms 取自**生产载体在读**的主检出（`.quay/throughput-ab.json` 存在）；同一 criterion 在工作树里 425ms 就 exit 3（carrier 不在工作树），那是"读不到"而不是它的成本，故不采用。2952ms 那一跑把判据逻辑（含 seeded bootstrap）全部跑完了，exit 1 的原因是 CI 下界 > 0 不成立，不是早退。
+- 验证轮重测（DoD 第 2 条，最慢两条，在**各自声明值已生效**下）：AC-962 重测 23543ms、deadline=105000、verdict=pass；AC-964 重测 29051ms、deadline=120000、verdict=pass。两条都仍满足 `declaredMs > measuredMs`。
+
+### 判据修复（必答项：为什么"只补记录"不够）
+
+补齐 13 条记录后，AC-985 的 criterion **仍然**点名 `AC-985`。原因不是记录没补上，而是判据在自己的文本上解析自己：原判据用 `const parts=t.split('---');const fm=parts.length>2?parts[1]:''` 取 frontmatter，而**它自己的 `criterion` 正文里就含有 `split('---')`** ⇒ AC-985 文件 `split('---')` 得到 4 段，`parts[1]` 在 `split('` 处截断，`timeoutMs:`（序列化在 `criterion` 之后）永远落在 `parts[3]`，判据因此**永远看不见自己的期限行**。这是"判据的输入包含判据自身"一类，任何只补记录的路线都无法让它变绿。
+
+修复**只改解析、不改范围**：frontmatter 改为**按行**取（第一行 `---` 之后、下一条**整行等于** `---` 之前），分隔符用 `String.fromCharCode(45).repeat(3)` 生成，使该记录文本里不再出现字面三段横线；谓词其余部分（`goal: GOAL-918` + `/node --test/` + `^timeoutMs: [1-9][0-9]*$`）**逐字保留**。⇒
+- `checked` 仍是 **13**（没有从 13 张掉到 0 张，也没有把 AC-968 / AC-985 排除——两条声明都保留）；
+- 第 3 条负控制实跑通过：armA 绿、armB 只点名 AC-957；
+- 写入面是 `quay goal write AC-985 --criterion <new>`（提交 `goals: AC-985 field:criterion by cli:…`），⛔ 没有手改 `goals/*.md`。
+
+### AC 实跑输出（逐条）
+
+- AC-1（把 store 里的 criterion 逐字取出后跑）：`{"checked":13,"missing":0}`，exit 0。
+- AC-2（13 条 record 源 + 端到端期限）：13 条全部 `source: "record"`；`{"gateEndToEnd":90000}`，exit 0。逐条声明：AC-957/958/959/960/961/963/965/966/968/972/985 = 90000，AC-962 = 105000，AC-964 = 120000。
+- AC-3（负控制）：`{"armA":"green","armB":"red-naming-AC-957"}`，exit 0。
+- AC-4（测量块自洽）：`{"rows":13}`，exit 0。
+- goal store 侧独立判定：`goal gate AC-985 --json`（非 dry-run）⇒ `{"verdict":"pass","timeoutMs":90000,"dryRun":false}`，`.quay/gate-events.jsonl` 新增 `{"item_id":"AC-985","verdict":"pass","timestamp":"2026-12-15T08:32:57.226Z"}`。
+
+### 暗轴
+
+该轴仍暗,理由：本任务只经 goal store 写手为 13 份 goal 记录补 `timeoutMs` 声明、并修复 AC-985 判据自身的 frontmatter 解析，不触碰 `packages/` 的依赖结构、模块边界或重复抽象，L_D/L_G 轴对此类记录声明没有信号。
 
 ## AC
 
