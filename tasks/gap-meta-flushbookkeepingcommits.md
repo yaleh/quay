@@ -22,6 +22,12 @@ extra: {}
 - [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
 - [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
+## L_D / L_G（ADR-007 暗轴读数）
+- L_D archguard: entitySccCount=0 directoryCycleCount=0 scopes=7（PASS — no dependency cycles in any scope）
+- L_G archguard: directoryCyclesEvaluated=true scopes=7（同一份 runner 输出；本条修改在 plugin/scripts 内，未新增模块边）
+
+采于 2026-12-15，由本 worker 在本任务 worktree 上跑 `node --experimental-strip-types plugin/scripts/archguard-runner.ts --root <worktree>` 机械采集。
+
 ## Touches
 - `plugin/scripts/driver-filters.ts`
 - `plugin/scripts/worker-driver.ts`
