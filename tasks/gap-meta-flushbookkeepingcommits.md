@@ -15,15 +15,16 @@ extra: {}
 本轮读数（syncHealth.lastDocToDevelop）= `"refused"`，采于 2026-12-15T03:03:09Z，由 meta-driver 机械采集。
 涉及机制关键词：`flushBookkeepingCommits`（立案前已搜既有任务，无人认领）。
 
-## AC（draft）
-- [ ] `node --test plugin/test/bookkeeping-queue-strand-recovery.test.mjs` ⇒ A fixture that clears a `## Blocker` section into a task file and then drops ALL in-memory queue state (fresh module/process) still ends with that path committed — `git status --porcelain -- tasks/` empty — so a stranded bookkeeping write can no longer wedge doc→develop across a driver restart.
+## Acceptance Criteria
+- [x] `node --test plugin/test/bookkeeping-queue-strand-recovery.test.mjs` ⇒ A fixture that clears a `## Blocker` section into a task file and then drops ALL in-memory queue state (fresh module/process) still ends with that path committed — `git status --porcelain -- tasks/` empty — so a stranded bookkeeping write can no longer wedge doc→develop across a driver restart.
 
-## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+## Definition of Done
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
 ## Touches
 - `plugin/scripts/driver-filters.ts`
 - `plugin/scripts/worker-driver.ts`
 - `plugin/test/bookkeeping-queue-strand-recovery.test.mjs`
+- `.gitignore`
 - `tasks/gap-meta-flushbookkeepingcommits.md`
