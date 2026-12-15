@@ -37,7 +37,7 @@ changed: 人 2026-12-15 选定本次立案范围（T1/T2/T3/T4，T5 并入 T1）
 
 - [x] AC1（复现，两个载体对照）：贴出载体 `evaluatedAt` 与之后 ≥2 个 completed 轮的时间戳，证明载体未刷新。判据：一条读 `.quay/develop-red-set.json` 的命令 + `tail -5 .quay/worker-outcome.jsonl`，两段输出逐字贴出。→ 见 EV1（立案时态：`evaluatedAt=2026-12-14T15:32:15.743Z` 早于 15:38:26.707 / 15:45:20.416 / 15:52:16.398 三个 completed 轮；今日 live 复测同贴出）
 - [x] AC2（读面说谎）：同一时刻 `quay driver --develop-red-reading --json`（或 `worker-driver.ts` 等价入口）输出仍含 `"state":"reds"` 与 `"consecutiveNonClean":5`。判据：贴出逐字 stdout 单行 JSON。→ 见 EV2（逐字两项在立案时载体 replay 上复现；今日 live 载体是 `reds`/`2`，⛔ 不是 `5`——差异逐字写明）
-- [x] AC3（无观测源，按位置计数）：`grep -n "develop-red-set" plugin/scripts/worker-fan-in.ts` 与 `grep -n "applyDevelopRedSet" plugin/scripts/worker-driver.ts` 的命中数与前 3 条内容，证明观测只在 baseline-red 路径产生、写入点唯一。判据：两段 grep 输出 + 命中计数。→ 见 EV3（`develop-red-set` 24 命中，其中 `traceSuiteEvent` 唯一 1 处=4745；`applyDevelopRedSet` 今日 0 命中 + 正控 `applyDevelopRedObservation` 4 命中、调用点唯一=9843）
+- [x] AC3（无观测源，按位置计数）：`grep -n "develop-red-set" plugin/scripts/worker-fan-in.ts` 与 `grep -n "applyDevelopRedSet" plugin/scripts/worker-driver.ts` 的命中数与前 3 条内容，证明观测只在 baseline-red 路径产生、写入点唯一。判据：两段 grep 输出 + 命中计数。→ 见 EV3（`develop-red-set` 24 命中，其中 `traceSuiteEvent` 唯一 1 处=4745；`applyDevelopRedSet` 全历史 0 实码命中——它是本任务正文里的**幻觉符号**，已更正为 `applyDevelopRedObservation`：4 命中、调用点唯一=9843）
 - [x] AC4（三候选成本表）：对候选 1/2/3 各给出「新增载体字段 / 需要跑的命令 / 每轮是否要跑 develop-only suite」三列，⛔ 不填任何阈值数字。判据：表格就地写入本任务 Evidence。→ 见 EV4（三行三列表格，无任何阈值数字）
 - [x] AC5（裁定与后续）：由人选定权威读取语义；若选 2/3，开一条 contract 任务并在本任务互链；本任务只记录不实现。→ 见 EV5（2026-12-15 人裁定 D=候选 3；后续任务 `gap-develop-red-set-honest-not-evaluated-on-green-round` 在 develop 上 `status: done`，双向互链；立案时的「待外部」已由该裁定解除）
 
@@ -86,7 +86,7 @@ $ tail -5 .quay/worker-outcome.jsonl | jq -c '{ts,task,final_state,exit_code}'
 {"ts":"2026-12-15T02:36:42.414Z","task":"gap-fan-in-admission-bounded-by-suite-slots","final_state":"completed","exit_code":0}
 ```
 
-`evaluatedAt=2026-12-15T00:03:19.404Z` 之后有 **7 个 completed 轮**（上面 5 行里 4 个 + 00:47:19.999 / 01:07:52.026），载体一次都没被重写 ⇒ 「绿轮没有观测源 ⇒ 载体不刷新」今天仍是**活的直接量**（读盘，不是代理量）。
+`evaluatedAt=2026-12-15T00:03:19.404Z` 之后有 **7 个 completed 轮**：`00:11:33.949` / `00:47:19.999` / `01:07:52.026` / `01:25:28.485` / `01:40:34.257` / `02:15:02.856` / `02:36:42.414`（`tail -5` 只显示后 5 个，前两个由 `worker-outcome.jsonl` 全量扫出），**载体一次都没被重写** ⇒ 「绿轮没有观测源 ⇒ 载体不刷新」今天仍是**活的直接量**（读盘，不是代理量）。
 ⚠️ 但这里载体停在的是**良性值** `clean`（不是 reds），所以这一段单独**不能**证明「读面说谎」——它证明的是缺口本身。
 
 **(c) 今日 live 复测 — claudecodeui（finding 的原始载体）**
@@ -160,10 +160,25 @@ $ grep -n "applyDevelopRedObservation" plugin/scripts/worker-driver.ts
 505:  // `applyDevelopRedObservation` 与 `--mechanical-fan-in` 入口用的就是这个绑定。
 2181: *  ⛔ **缺省不启用**：`applyDevelopRedObservation` 的生产动作只由 driver 的 `--mechanical-fan-in`
 2200:export function applyDevelopRedObservation(opts: {
-9843:    const set = applyDevelopRedObservation({        ← 调用点（唯一）
+9843:    const redSet = applyDevelopRedObservation({        ← 调用点（唯一）
 ```
 
-**零计数的正控（硬规则 2 的另一半，必做）**：`applyDevelopRedSet` 今日 0 命中**不是**谓词坏了——finding 立案后该符号被改名，`git log -S` 只有 d1d906906 一个提交，其 diff 里同位置函数即今日的 `applyDevelopRedObservation`；同一谓词的 live 形式命中 4（2 注释 + 1 定义 + 1 调用点）。⇒ 观测只在 baseline-red 路径产生，写入点唯一（1 个调用点）。AC3 成立。
+**零计数的正控（硬规则 2 的另一半，必做）——结论不是「改名」，是 finding 文本点名的第二个符号本来就写错了**：
+
+```
+$ git log --oneline --all -S"applyDevelopRedSet"
+f7c1a9f10 tasks: gap-develop-red-set-carrier-stale-on-green-round task_write by cli:349194
+a0bb96949 tasks: gap-develop-red-set-carrier-stale-on-green-round task_write by cli:608493
+```
+
+`applyDevelopRedSet` 在**全部历史**里只命中两个 task-file 提交（即**只有本任务自己的正文提到它**），代码里从来没有这个符号。真正的写入函数一直是 `applyDevelopRedObservation`（2822285da 2026-10-27 引入写入点，95c1e9084 2026-12-11 加读数），**立案前就存在**：
+
+```
+$ git grep -c "applyDevelopRedObservation" 361fdcfbb -- plugin/scripts/worker-driver.ts   # 立案当日(2026-12-14)的 worker-driver.ts
+4
+```
+
+⇒ AC3 的结论（观测只在 baseline-red 路径产生、写入点唯一）**不受影响**；但它点名的第二个符号 `applyDevelopRedSet` 是**幻觉符号**，本任务在此更正为 `applyDevelopRedObservation`。同段引用的 `worker-driver.ts:1988` 行号也已漂移（今日 1988 行是 worker 回收逻辑），故此后一律按**符号名 + 当前行号**定位，⛔ 不按旧行号。
 
 ### EV4 — AC4：三候选成本表（⛔ 表内不填任何阈值数字）
 
