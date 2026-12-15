@@ -1,7 +1,7 @@
 ---
 id: gap-codebuddy-skill-delivery-measurement
 title: 隔离 HOME 实测 CodeBuddy 技能投递 M1–M6 并产出 Phase 1 evidence
-status: ready
+status: done
 labels:
   - gap
 parent: null
