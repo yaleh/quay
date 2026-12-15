@@ -89,3 +89,13 @@ depends_on: []
 
 - L_G archguard: cycles=0 scopes=6/6 evaluated basis=module-graph — `plugin/scripts/archguard-runner.ts` 的 `readDirectoryCycleReading`，artifact 2026-12-14T18:41:33Z；本任务只改既有模块的 import 面，未新增依赖边
 - 本地 scoped gate（`scripts/test.sh --for-task … --allow-thin`）与 anti-drift Touches 门见 fan-in 轮次读数。
+
+## Blocker
+
+**2026-12-15T00:22:19.269Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=validated-candidate-stale: fan-in-ff-merge: inert-base-advance recovery NOT taken — the advance since the verified base touches code the checkers read (packages/quay/src/core/goal-policy.ts packages/quay/src/core/goal-store.ts packages/quay/src/serve/view/serve-dashboard.ts packages/quay/test/goal-policy.test.mjs)
+fan-in-ff-merge: VALIDATED CANDIDATE REFUSED (stale) — base-advanced: recorded dbbe21ece8c0965be129608147de54b8c9809fe4 observed 45a3f6486f6e1c6dc08a94e341478d7e04f3d31f. The pre-landing checks verified 35695fa1f0e9edc5953204baf548997bb29fbc63 on base dbbe21ece8c0965be129608147de54b8c9809fe4; develop is now 45a3f6486f6e1c6dc08a94e341478d7e04f3d31f. NOT fast-forwarding: the old verification belongs to another tree and must NOT be reused. REBUILD the candidate from the new tip and re-run the pre-landing gates + suite (a fresh fan-in does exactly this).
+candidate 35695fa1f0e9edc5953204baf548997bb29fbc63 was verified on base dbbe21ece8c0965be129608147de54b8c9809fe4; develop advanced before the CAS. The candidate is invalidated: rebuild it from the new tip and re-run the pre-landing gates + suite (the next fan-in does this); the previous verification is NOT reusable.
+- run_id：wk-prod-anchor
+- session_id：30a8ca71-69d1-482e-a3a8-263133e4e11d

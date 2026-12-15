@@ -175,3 +175,10 @@ REAL LANDING：不是「测试绿了」，而是**生产循环里一个真实 wo
 - plugin/scripts/worker-driver.ts
 - plugin/test/worker-driver.test.mjs
 - tasks/gap-goal918-firstlanding-guardrail-exited-not-landed-rounds.md
+
+## Blocker
+
+**2026-12-15T00:04:40.330Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: finishAsync spawns a fresh mechanical fan-in process (⛔ in-process runMechanicalFanIn) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/worker-driver-fan-in-s06.test.mjs,plugin/test/worker-driver-fan-in-s06.test.mjs,plugin/test/fan-in-driver-mechanical-orchestration.test.mjs,plugin/test/fan-in-driver-mechanical-orchestration.test.mjs,plugin/test/worker-driver-fan-in-s08.test.mjs,plugin/test/worker-driver-fan-in-s08.test.mjs changed=-]
+- run_id：wk-prod-anchor
