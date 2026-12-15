@@ -45,7 +45,7 @@ resume dev 通道切换失败可从 `codebuddy plugin list` / 安装树恢复；
 - [x] AC1–AC8 全部通过，命令与原始输出逐字贴入 §Verification；每个变异都有“改前绿、改后红、还原后绿”的三段读数。
 - [x] `bash plugin/scripts/codebuddy-plugin-install.sh --verify` exit 0 且打印 12/12；`node --experimental-strip-types plugin/scripts/host-doctor.ts --host codebuddy --json` 三态可辨（兼容 / 不兼容 / not-evaluated 各有实测读数）。
 - [x] `node --test --test-reporter=tap plugin/test/host-doctor.test.mjs plugin/test/codebuddy-stage1-adapter.test.mjs` 打印 `# fail 0`（# tests 59 / # pass 58 / # fail 0 / # skipped 1）。
-- [ ] `bash scripts/test.sh --for-task gap-codebuddy-skill-release-channel --allow-thin` 绿；`npx tsc --noEmit -p tsconfig.json` 绿（tsc 已绿；scoped gate 待跑）。
+- [x] `bash scripts/test.sh --for-task gap-codebuddy-skill-release-channel --allow-thin` 绿（exit 0；# tests 344 / # pass 343 / # fail 0 / # skipped 1，静态闸同轮全 PASS）；`npx tsc --noEmit -p tsconfig.json` 绿（exit 0）。
 - [x] 版本递增后 `version-consistency` 相关检查绿，且 `quay --version` 与 `VERSION` 一致（0.38.0-dev = resolveVersion(0.38.0,'tracked')）。
 
 ## Touches
@@ -220,6 +220,10 @@ $ node --experimental-strip-types plugin/scripts/capability-catalog.ts --table |
 summary: 471 scripts | 471 declared | 0 unclassified | 464 ship
 $ node --experimental-strip-types plugin/scripts/instrument-failure-check.ts --gate
 instrument-failure-check --gate: PASS — 5/5 families mechanically detectable, no shrink-only violation
+$ bash scripts/test.sh --for-task gap-codebuddy-skill-release-channel --allow-thin
+… static checks all PASS …
+ℹ tests 344 / ℹ pass 343 / ℹ fail 0 / ℹ skipped 1
+EXIT=0
 ```
 
 ## Dark axes (ADR-007)
