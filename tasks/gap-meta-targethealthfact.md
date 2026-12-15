@@ -2,7 +2,7 @@
 id: gap-meta-targethealthfact
 title: "drivers.goal.consecutiveFailedRounds is permanently red: a bypass fact
   decides the goal round's terminal outcome"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
