@@ -145,6 +145,16 @@
 // goal-driver reading it — producer and judge stay separate (hard rule 4: the thing that produces
 // the reading never certifies it).
 //
+// ── THE CARRIER'S VERDICT GETS A DISPOSITION RECORD (AC-988) ──────────────────────────────────
+// Every ENABLED invocation also emits a `goal-outcome-disposition` Fact carrying the carrier's
+// `goalOutcome.goal` + `goalOutcome.verdict` verbatim (built by `buildGoalOutcomeDispositionFact`,
+// section "THE GOAL-LEVEL VERDICT NEEDS AN ADDRESSEE" below). It exists because the block's only
+// consumer used to be ⑤d, which reads `notMet` as a re-measure clock — so a `not-achieved`
+// conclusion had no record and no addressee. The Fact COPIES the verdict (⛔ re-derives nothing) and
+// is `recorded` only for an evaluated, vocabulary-valid verdict; every other state is a named
+// `not-evaluated`. The kill switch suppresses it: a disabled routine must not keep producing a live
+// reading.
+//
 // ⛔ Not on the fan-in / scoped-gate / CI hot path: it spawns a 35s git-reading producer and is
 // only reachable from the quality driver's routine table.
 
@@ -160,7 +170,9 @@ import { readLoopSectionConfig } from "./loop-section-config.ts";
 // ⑤d reads the SAME goal-AC facts the producer publishes in `goalOutcome.notMet`. Imported (never
 // re-parsed here) so the staleness comparison can never drift from the derivation that wrote the
 // block: one goal id, one frontmatter reader, one `status: active` filter.
-import { GOAL_ID, readGoalAcFactsSync } from "./throughput-ab.ts";
+// `GOAL_OUTCOME_VERDICTS` is imported for the same reason (AC-988): "is this a verdict the producer
+// can emit" must have ONE spelling — a local copy would let a new producer verdict read as unreadable.
+import { GOAL_ID, GOAL_OUTCOME_VERDICTS, readGoalAcFactsSync } from "./throughput-ab.ts";
 
 /** The routine's name — ONE key in `.quay/routine-last-run.json` (shared map; names never collide). */
 export const ROUTINE_NAME = "throughput-ab-refresh";
@@ -710,6 +722,180 @@ export function buildThroughputAbRefreshTrigger(gates: {
   return parts.length === 0 ? null : (parts.join("+") as ThroughputAbRefreshTrigger);
 }
 
+// ── THE GOAL-LEVEL VERDICT NEEDS AN ADDRESSEE, NOT ONLY A RE-MEASURE CLOCK (AC-988) ─────────────
+// `goalOutcome` (AC-981 / AC-986 / AC-987) is the goal-level CONCLUSION: `verdict` says whether
+// GOAL-918 is `achieved` / `continue` / `not-achieved`, `notMet` names the ACs still outstanding, and
+// `guardrailViolations` / `contradictedAchieved` say what refutes it. Before this Fact, the block's
+// only reader was ⑤d — and ⑤d reads `notMet` SOLELY as the question "is a re-measure due". So a
+// carrier that had concluded `not-achieved` (production reading 2026-12-15T17:34:50Z: verdict
+// `not-achieved`, four guardrail arms breached, `contradictedAchieved:["AC-973"]`) left NO record
+// anywhere saying a goal-level disposition had been taken, and the mechanism's reply to a negative
+// verdict was to measure again. ⇒ every enabled invocation of this routine now ALSO emits ONE
+// `goal-outcome-disposition` Fact carrying `goal` + `verdict` verbatim from the carrier it reads.
+// The routine still does not ADJUDICATE (see "NOT A JUDGE" in the header) and derives nothing new.
+//
+// SIX REFUSAL STATES, never a boolean (hard rules 3/3b/6): the Fact is `recorded` ONLY when the
+// carrier carries `goalOutcome.evaluated:true` ∧ a verdict from the producer's own closed vocabulary
+// ∧ a non-empty goal id. Every other state is `not-evaluated` WITH a named cause (`no-carrier` /
+// `carrier-unreadable` / `foreign-schema` / `no-goal-outcome` / `not-evaluated` /
+// `unreadable-verdict`) — a refused conclusion must never share a shape with a recorded disposition,
+// because the disposition is the record a downstream consumer would act on.
+//
+// ⛔ The verdict is COPIED, never re-derived: re-deriving it here would be a second judge of the same
+// reading (hard rule 4 — the producer that computes the reading is not the one that certifies it),
+// and the two derivations would drift silently. `GOAL_OUTCOME_VERDICTS` is imported from the
+// producer so "is this a verdict it can emit" has one spelling.
+//
+// ⛔ NOT emitted when the kill switch is off (`enabled:false`): that section's contract is "the WHOLE
+// routine is off, observably" — a routine that keeps producing a live reading while `disabled` has
+// not been switched off. Every other early return (not-due / halted / failed / unreadable) DOES emit
+// it, because the carrier those paths leave published is exactly what a disposition has to describe.
+
+/** The Fact name AC-988 reads. Exported, so producer and criterion cannot drift on the spelling. */
+export const GOAL_OUTCOME_DISPOSITION_FACT = "goal-outcome-disposition";
+
+/** What the disposition record IS, enumerated. The carrier's OWN unreadable states are mirrored
+ *  one-for-one (`no-carrier` / `carrier-unreadable` / `foreign-schema`) rather than folded into a
+ *  single "could not read it": "there is no artifact", "the artifact is not JSON" and "the artifact
+ *  belongs to someone else" are three different operational facts (hard rule 3). */
+export type GoalOutcomeDispositionKind =
+  | "recorded"
+  | "no-carrier"
+  | "carrier-unreadable"
+  | "foreign-schema"
+  | "no-goal-outcome"
+  | "not-evaluated"
+  | "unreadable-verdict";
+
+/** The `goal-outcome-disposition` Fact's value surface. */
+export interface GoalOutcomeDispositionValue {
+  mode: "goal-outcome-disposition";
+  disposition: GoalOutcomeDispositionKind;
+  /** AC-988's two fields, VERBATIM from `carrier.goalOutcome` — `null` iff no conclusion exists. */
+  goal: string | null;
+  verdict: string | null;
+  /** The carrier's own reading-derived reason (verbatim) when recorded; the named refusal otherwise. */
+  reason: string | null;
+  /** The rest of the goal-level block, verbatim. `null` = the carrier published no such list;
+   *  `[]` = it published a MEASURED empty one (硬规则 3b: the two are different states). */
+  notMet: string[] | null;
+  guardrailViolations: string[] | null;
+  contradictedAchieved: string[] | null;
+  /** The window this disposition DESCRIBES (`candidate.windowEnd` of the carrier read for it), so a
+   *  consumer can place the record relative to the reading it disposes of (AC-988's own
+   *  `ts >= windowEnd` rule) without re-reading the carrier. */
+  carrierWindowEnd: string | null;
+  carrierPath: string;
+}
+
+/** A published string list, or `null` when the carrier did not publish one (`[]` stays `[]`). */
+function stringListOrNull(v: unknown): string[] | null {
+  return Array.isArray(v) ? v.filter((x) => typeof x === "string").map(String) : null;
+}
+
+/** Build the disposition Fact from ONE carrier read. Pure. The caller passes the read it made
+ *  (⛔ never a document held from before a promotion — see the call site). */
+export function buildGoalOutcomeDispositionFact(root: string, carrier: CarrierRead): Fact<GoalOutcomeDispositionValue> {
+  const carrierPath = path.join(path.resolve(root), CARRIER_REL);
+  const base: GoalOutcomeDispositionValue = {
+    mode: "goal-outcome-disposition",
+    disposition: "no-carrier",
+    goal: null,
+    verdict: null,
+    reason: null,
+    notMet: null,
+    guardrailViolations: null,
+    contradictedAchieved: null,
+    carrierWindowEnd: carrier.windowEnd,
+    carrierPath,
+  };
+  const refused = (disposition: Exclude<GoalOutcomeDispositionKind, "recorded">, detail: string): Fact<GoalOutcomeDispositionValue> =>
+    stampFactOutcome(
+      {
+        name: GOAL_OUTCOME_DISPOSITION_FACT,
+        value: { ...base, disposition, reason: detail },
+        state: "not-evaluated",
+        reason: `not-evaluated:${disposition} — ${detail}`,
+      },
+      "unknown",
+    );
+
+  if (carrier.state !== "ok" || carrier.carrier === null) {
+    // The carrier read is four-valued and its refusals are THREE DIFFERENT facts — mirror them
+    // (⛔ never fold "not JSON" and "someone else's artifact" into "there is none").
+    const kind: Exclude<GoalOutcomeDispositionKind, "recorded"> =
+      carrier.state === "missing" ? "no-carrier" : carrier.state === "foreign-schema" ? "foreign-schema" : "carrier-unreadable";
+    return refused(
+      kind,
+      `${carrier.detail ?? `${CARRIER_REL} is not readable`} — there is no goal-level conclusion to dispose of`,
+    );
+  }
+  const block = carrier.carrier.goalOutcome;
+  if (block === null || typeof block !== "object" || Array.isArray(block)) {
+    return refused(
+      "no-goal-outcome",
+      `${CARRIER_REL} carries no goalOutcome block — no goal-level conclusion was published, so none is disposed of`,
+    );
+  }
+  const rec = block as Record<string, unknown>;
+  const goal = typeof rec.goal === "string" && rec.goal.trim() !== "" ? rec.goal.trim() : null;
+  const withBlock: GoalOutcomeDispositionValue = {
+    ...base,
+    goal,
+    notMet: stringListOrNull(rec.notMet),
+    guardrailViolations: stringListOrNull(rec.guardrailViolations),
+    contradictedAchieved: stringListOrNull(rec.contradictedAchieved),
+  };
+  // The producer's OWN refusal (main metric not evaluated / AC set unreadable) is published, never
+  // overwritten: a refused conclusion is not a disposition, and the reason it refused is the reading.
+  if (rec.evaluated !== true) {
+    const producerReason = typeof rec.reason === "string" && rec.reason.trim() !== "" ? rec.reason.trim() : null;
+    const refusal = "the carrier's goalOutcome is not evaluated (`evaluated:" + JSON.stringify(rec.evaluated ?? null) + "`)" +
+      (producerReason === null ? "" : ` with reason ${producerReason}`) + " — a refused conclusion is not a disposition";
+    return stampFactOutcome(
+      {
+        name: GOAL_OUTCOME_DISPOSITION_FACT,
+        value: { ...withBlock, disposition: "not-evaluated", reason: producerReason ?? refusal },
+        state: "not-evaluated",
+        reason: `not-evaluated:not-evaluated — ${refusal}`,
+      },
+      "unknown",
+    );
+  }
+  const verdict =
+    typeof rec.verdict === "string" && (GOAL_OUTCOME_VERDICTS as readonly string[]).includes(rec.verdict) ? rec.verdict : null;
+  if (verdict === null || goal === null) {
+    const detail =
+      verdict === null
+        ? `goalOutcome.evaluated is true but verdict ${JSON.stringify(rec.verdict ?? null)} is not one of ${GOAL_OUTCOME_VERDICTS.join("|")}`
+        : `goalOutcome.evaluated is true but goal ${JSON.stringify(rec.goal ?? null)} is not a goal id`;
+    return stampFactOutcome(
+      { name: GOAL_OUTCOME_DISPOSITION_FACT, value: { ...withBlock, disposition: "unreadable-verdict", reason: detail }, state: "not-evaluated", reason: `not-evaluated:unreadable-verdict — ${detail}; no disposition recorded` },
+      "unknown",
+    );
+  }
+  const carrierReason = typeof rec.reason === "string" && rec.reason.trim() !== "" ? rec.reason.trim() : null;
+  const counts: string[] = [];
+  if (withBlock.guardrailViolations !== null) counts.push(`${withBlock.guardrailViolations.length} guardrail violation(s)`);
+  if (withBlock.notMet !== null) counts.push(`${withBlock.notMet.length} AC(s) still active`);
+  if (withBlock.contradictedAchieved !== null) counts.push(`${withBlock.contradictedAchieved.length} achieved AC(s) contradicted`);
+  return stampFactOutcome(
+    {
+      name: GOAL_OUTCOME_DISPOSITION_FACT,
+      value: { ...withBlock, disposition: "recorded", verdict, reason: carrierReason },
+      state: "verified",
+      // A RECORDED disposition is `verified` in the driver's Fact vocabulary because the reading was
+      // made — ⛔ not because the verdict is good news. `not-achieved` is a reading like any other;
+      // reporting it as `failed` would make every quality round red for a conclusion it merely read.
+      reason:
+        `recorded: ${goal} goal-level verdict "${verdict}" for the carrier window ending ${carrier.windowEnd}` +
+        (counts.length ? ` (${counts.join(", ")})` : "") +
+        " — the recorded conclusion now has a disposition record",
+    },
+    "ran-with-clusters",
+  );
+}
+
 // ── the round ────────────────────────────────────────────────────────────────────────────────────
 export interface ThroughputAbRefreshFactValue {
   mode: "throughput-ab-refresh-round";
@@ -1158,15 +1344,22 @@ export function buildThroughputAbRefreshRoutine(
   return {
     name: ROUTINE_NAME,
     schedule: { kind: "interval", minutes },
-    run: async (ctx) => [
-      await runThroughputAbRefreshRound({
+    run: async (ctx) => {
+      const roundFact = await runThroughputAbRefreshRound({
         ...opts,
         root,
         config: read.config,
         configError: read.error,
         halted: ctx?.halted === true,
-      }),
-    ],
+      });
+      // AC-988: an invocation must leave behind MORE than "the carrier's age was judged" — the carrier's
+      // goal-level verdict gets a disposition record every time it is read. The carrier is read AGAIN
+      // from disk, AFTER the round (hard rule 4c): when this round promoted a fresh measurement, the
+      // disposition must describe the bytes that landed, ⛔ not the incumbent held in memory before the
+      // rename. The kill switch is the ONE path that suppresses it — see the section header.
+      if ((roundFact.value as ThroughputAbRefreshFactValue | null)?.action === "disabled") return [roundFact];
+      return [roundFact, buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root))];
+    },
   };
 }
 
