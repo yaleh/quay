@@ -24,6 +24,10 @@
 //       never a forced re-measure); a fresh measurement that would still bind a stale/absent
 //       producer is REFUSED before the rename (carrier byte-identical). The pre-existing arms above
 //       keep their verdicts — re-asserted inside the same named test.
+//   (h) identity BYPASS (AC-977 ⑤b): a NEW on-disk producer blob bypasses the durable interval
+//       window ONCE — the spawn happens in the SAME round (`refreshed`); the SAME blob on the next
+//       round is `not-due` (zero extra spawn) and stays so until the blob changes again; a matching
+//       binding is `current`, zero spawn.
 //
 // And the two structural properties the ACs pin:
 //   • the threshold is a FUNCTION: DEFAULT_MAX_AGE_HOURS + DEFAULT_INTERVAL_MINUTES/60 +
@@ -59,9 +63,12 @@ import {
   classifyProducerIdentity,
   formatThroughputAbRefreshAssembly,
   parseThroughputAbRefreshSection,
+  producerIdentityBypassesWindow,
   producerIdentityForcesRemeasure,
+  producerIdentitySignature,
   readProducerBindingBlock,
   readProducerIdentity,
+  readProducerIdentityAttempt,
   readThroughputAbCarrier,
   readThroughputAbRefreshConfig,
   refreshBudgetHours,
@@ -147,6 +154,30 @@ function workspace(prefix) {
   const producer = (opts) => ({ script: fakeProducer(root, `fake-producer-${Math.random().toString(36).slice(2)}.cjs`, { logFile, ...opts }), logFile });
   return { root, producer, logFile };
 }
+
+/** A root that holds the producer source whose blob id IS the identity gate's reading. A plain temp
+ *  dir is enough: `git hash-object <explicit path>` needs no repository. */
+function identityRoot(prefix) {
+  const root = tmp(prefix);
+  const producerFile = path.join(root, PRODUCER_REL);
+  fs.mkdirSync(path.dirname(producerFile), { recursive: true });
+  fs.writeFileSync(producerFile, "// fixture producer source — its git blob id IS the identity\n");
+  const sha = execFileSync("git", ["-C", root, "hash-object", PRODUCER_REL], { encoding: "utf8" }).trim();
+  assert.match(sha, /^[0-9a-f]{40}$/, "fixture identity is a real blob id, not a constant");
+  const logFile = path.join(root, "spawn.log");
+  const producer = (opts) => ({ script: fakeProducer(root, `fake-producer-${Math.random().toString(36).slice(2)}.cjs`, { logFile, ...opts }), logFile });
+  return { root, sha, producer, logFile };
+}
+
+/** Rewrite the fixture producer source (a simulated commit) and return its NEW blob id. */
+function rewriteProducerSource(root, text) {
+  fs.writeFileSync(path.join(root, PRODUCER_REL), text, "utf8");
+  return execFileSync("git", ["-C", root, "hash-object", PRODUCER_REL], { encoding: "utf8" }).trim();
+}
+
+/** The production reading this task was filed on: the last attempt was 56m ago, inside the 120m
+ *  interval, so the ordinary interval gate answers `not-due`. */
+const ATTEMPT_56M_AGO = () => Date.now() - 56 * 60_000;
 
 // ── (a) age <= T ⇒ current, zero spawn ───────────────────────────────────────────────────────────
 
@@ -320,19 +351,7 @@ test("AC(f) — foreign schema: `not-evaluated:foreign-schema`, ZERO spawn, carr
 // ── (g) producer identity change forces a re-measure (AC-977) ───────────────────────────────────
 
 test("producer identity change forces a re-measure even under the age threshold (AC-977)", async () => {
-  // A root that holds the producer source whose blob id is the carrier's identity binding. A plain
-  // temp dir is enough: `git hash-object <explicit path>` needs no repository.
-  const identityRoot = (prefix) => {
-    const root = tmp(prefix);
-    const producerFile = path.join(root, PRODUCER_REL);
-    fs.mkdirSync(path.dirname(producerFile), { recursive: true });
-    fs.writeFileSync(producerFile, "// fixture producer source — its git blob id IS the identity\n");
-    const sha = execFileSync("git", ["-C", root, "hash-object", PRODUCER_REL], { encoding: "utf8" }).trim();
-    assert.match(sha, /^[0-9a-f]{40}$/, "fixture identity is a real blob id, not a constant");
-    const logFile = path.join(root, "spawn.log");
-    const producer = (opts) => ({ script: fakeProducer(root, `fake-producer-${Math.random().toString(36).slice(2)}.cjs`, { logFile, ...opts }), logFile });
-    return { root, sha, producer, logFile };
-  };
+  // `identityRoot()` (module scope) is a root whose producer source blob id is the identity binding.
   const binding = (sha) => ({ producerPath: PRODUCER_REL, producerSha: sha, reason: sha === null ? "producer-identity-unavailable" : null, rule: "fixture" });
   const freshDoc = (sha) => carrierDoc(iso(0), { producerBinding: binding(sha) });
 
@@ -465,6 +484,103 @@ test("producer identity change forces a re-measure even under the age threshold 
   const factForeign = await runRound(foreign.root, foreign.producer({ doc: freshDoc(foreign.sha) }));
   assert.equal(factForeign.value.action, "foreign-schema");
   assert.equal(spawnLog(foreign.logFile).length, 0);
+});
+
+// ── (h) a NEW producer blob bypasses the durable window ONCE (AC-977 ⑤b) ───────────────────────
+//
+// Measured 2026-12-15T12:31:10.571Z on the production carrier: the producer source changed at
+// 12:03:37Z, ⑤b answered `mismatch` (due), and ⑧ still turned the round into `action:"not-due"`
+// because the last attempt was 56m inside the 120m interval — nothing spawned until 13:35Z. ⑤d
+// already had the state-change bypass; ⑤b did not. These arms pin BOTH directions of the fix: a new
+// blob MUST spawn in the same round, and the SAME blob MUST stay rate-limited (no duty cycle).
+
+test("producer identity mismatch bypasses the durable attempt window once", async () => {
+  const binding = (sha) => ({ producerPath: PRODUCER_REL, producerSha: sha, reason: null, rule: "fixture" });
+  const staleSha = "0".repeat(40);
+  /** Seed the durable window with the production reading: an attempt 56m ago (< 120m interval). */
+  const seedWindow = (root) => {
+    const lastRunPath = path.join(root, "routine-last-run.json");
+    fs.writeFileSync(lastRunPath, JSON.stringify({ [ROUTINE_NAME]: ATTEMPT_56M_AGO() }), "utf8");
+    return lastRunPath;
+  };
+  const failedDoc = () => ({ ...carrierDoc(iso(0)), evaluated: false, reason: "candidate-sample-too-small" });
+  assert.equal(Math.round((Date.now() - ATTEMPT_56M_AGO()) / 60_000), 56, "种子就是生产读数：上次尝试 56m 前（< 120m interval）");
+
+  // ① a NEW producer blob (the carrier binds a DIFFERENT sha) while the last attempt is still 56m
+  //    inside the interval ⇒ the identity bypass fires: EXACTLY ONE spawn, `refreshed`, and the
+  //    promoted carrier binds the blob on disk NOW.
+  const fresh = identityRoot("ab-refresh-ident-bypass-");
+  writeCarrier(fresh.root, carrierDoc(iso(1 * HOUR_MS), { producerBinding: binding(staleSha) })); // 1h < 6h threshold
+  const freshLastRun = seedWindow(fresh.root);
+  const fact1 = await runRound(fresh.root, fresh.producer({ doc: carrierDoc(iso(0), { producerBinding: binding(fresh.sha) }) }), { lastRunPath: freshLastRun });
+
+  assert.equal(spawnLog(fresh.logFile).length, 1, "⛔ 新生产者 blob 即使上次尝试只在 56m 前也必须重测，且恰好一次");
+  assert.equal(fact1.state, "verified");
+  assert.equal(fact1.value.action, "refreshed");
+  assert.equal(fact1.value.trigger, "producer-identity", "触发原因是生产者身份，而不是墙钟年龄");
+  assert.equal(fact1.value.producerIdentity, "mismatch");
+  assert.equal(fact1.value.producerSha, fresh.sha);
+  assert.equal(fact1.value.carrierProducerSha, staleSha);
+  assert.equal(
+    JSON.parse(fs.readFileSync(carrierPath(fresh.root), "utf8")).producerBinding.producerSha,
+    fresh.sha,
+    "提升后的载体确实绑定当前生产者 blob（不是「打算绑定」）",
+  );
+
+  // ② the SAME blob on the next round ⇒ the ordinary interval applies again: `not-due`, zero extra
+  //    spawn. The producer FAILS here so the stale carrier survives the attempt — the hardest case
+  //    for the storm bound: a persistently mismatched carrier must never become a duty cycle.
+  const capped = identityRoot("ab-refresh-ident-capped-");
+  writeCarrier(capped.root, carrierDoc(iso(1 * HOUR_MS), { producerBinding: binding(staleSha) }));
+  const cappedLastRun = seedWindow(capped.root);
+  const first = await runRound(capped.root, capped.producer({ doc: failedDoc() }), { lastRunPath: cappedLastRun });
+  assert.equal(first.value.action, "failed", "生产者失败 ⇒ 载体不变，读数如实");
+  assert.equal(spawnLog(capped.logFile).length, 1);
+  const second = await runRound(capped.root, capped.producer({ doc: failedDoc() }), { lastRunPath: cappedLastRun });
+  assert.equal(second.value.action, "not-due", "⛔ 同一 blob 的重复失配回到 120m 限速");
+  assert.equal(second.value.trigger, "producer-identity", "not-due 的读数仍点名身份闸");
+  assert.match(second.reason, /within the 120m interval — nothing spawned/, "同一 blob 回到 120m 限速（生产形态：上次尝试 56m 前）");
+  assert.equal(spawnLog(capped.logFile).length, 1, "⛔ 同一个 blob 只 spawn 一次");
+
+  // ③ the on-disk producer blob changes AGAIN (the next commit) ⇒ a NEW observation ⇒ bypasses once
+  //    more: cumulative spawn 2, even though the interval still has not expired.
+  const nextSha = rewriteProducerSource(capped.root, "// fixture producer source v2 — a later commit\n");
+  assert.notEqual(nextSha, capped.sha, "生产者 blob 确实变了（不是同一个 sha 的重放）");
+  const third = await runRound(capped.root, capped.producer({ doc: failedDoc() }), { lastRunPath: cappedLastRun });
+  assert.equal(third.value.producerSha, nextSha);
+  assert.equal(third.value.producerIdentity, "mismatch");
+  assert.equal(third.value.action, "failed", "生产者仍失败 ⇒ 载体不变");
+  assert.equal(spawnLog(capped.logFile).length, 2, "新 blob ⇒ 再越过一次频控（累计 2 次 spawn）");
+
+  // ④ the carrier binds the blob on disk NOW ⇒ `current`, zero spawn (the age gate alone: 1h < 6h).
+  const matched = identityRoot("ab-refresh-ident-matched-");
+  writeCarrier(matched.root, carrierDoc(iso(1 * HOUR_MS), { producerBinding: binding(matched.sha) }));
+  const matchedLastRun = seedWindow(matched.root);
+  const fact4 = await runRound(matched.root, matched.producer({ doc: carrierDoc(iso(0), { producerBinding: binding(matched.sha) }) }), { lastRunPath: matchedLastRun });
+  assert.equal(fact4.state, "verified");
+  assert.equal(fact4.value.action, "current");
+  assert.equal(fact4.value.producerIdentity, "match");
+  assert.equal(fact4.value.trigger, null, "载体是当前 ⇒ 不报触发原因");
+  assert.equal(spawnLog(matched.logFile).length, 0, "⛔ 身份一致 ⇒ 零 spawn");
+
+  // The bypass bookkeeping is EXACTLY two sibling keys, and the stamp is the LAST blob acted on —
+  // the shared durable-window map never grows one key per blob (DoD: spawn 风暴界).
+  const map = JSON.parse(fs.readFileSync(cappedLastRun, "utf8"));
+  const identityKeys = Object.keys(map).filter((k) => k.includes("producer_identity"));
+  assert.deepEqual(identityKeys.sort(), [`${ROUTINE_NAME}@producer_identity`, `${ROUTINE_NAME}@producer_identity@attempt`]);
+  const stamped = readProducerIdentityAttempt(cappedLastRun);
+  assert.equal(stamped.signature, producerIdentitySignature("mismatch", nextSha));
+  assert.ok(typeof stamped.ts === "number" && stamped.ts > 0, "尝试时间戳与签名同处");
+  assert.equal(producerIdentityBypassesWindow(stamped, producerIdentitySignature("mismatch", capped.sha)), true, "旧 blob 不再是「刚做过的那一个」⇒ 可再越过");
+  assert.equal(producerIdentityBypassesWindow(stamped, stamped.signature), false, "刚做过的 blob ⇒ 受频控");
+
+  // `unavailable` / `match` carry NO signature — "could not judge" and "judged current" must never
+  // fabricate a due-ness (hard rule 3b).
+  assert.equal(producerIdentitySignature("unavailable", null), null);
+  assert.equal(producerIdentitySignature("match", matched.sha), null);
+  for (const state of ["mismatch", "carrier-unbound", "carrier-binding-malformed"]) {
+    assert.match(producerIdentitySignature(state, capped.sha), new RegExp(`^producerIdentity=${state} producerSha=${capped.sha}$`));
+  }
 });
 
 // ── the threshold inequality (AC2) ──────────────────────────────────────────────────────────────

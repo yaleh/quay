@@ -1,7 +1,7 @@
 ---
 id: AC-987
 title: GOAL-918 的 goal 级结论必须点名被同一载体推翻的 achieved AC（当前 AC-973 缺失），而不只枚举 active AC
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs'),cp=require('child_process');const
@@ -75,6 +75,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-15T13:14:24.675Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

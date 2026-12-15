@@ -164,3 +164,10 @@ marker after the rebuild: state=consumed pending=0
 - `docs/carrier-registry.json`
 - `plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs`
 - `tasks/gap-goal918-carrier-invalidation-on-ac-status-write.md`
+
+## Blocker
+
+**2026-12-15T12:56:18.664Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 927 lines (lines 547-1473); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
+- run_id：wk-prod-anchor

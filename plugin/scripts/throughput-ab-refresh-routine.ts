@@ -32,7 +32,8 @@
 //      `<PRODUCER_REL>` (under `<root>`, the same reading the producer binds) READ THIS ROUND via
 //      `git hash-object`. `mismatch` / absent / malformed ⇒ the round is DUE even when the age is
 //      under the threshold; `unavailable` (the identity cannot be read at all) is its OWN state and
-//      never counts as a match — it falls back to the age gate alone.
+//      never counts as a match — it falls back to the age gate alone. A NEW on-disk producer blob
+//      also bypasses ⑧ ONCE (the same state-change bypass ⑤d has — see ⑧ below).
 //   ⑤c measurement (`AC-979`) — the carrier's top-level `evaluated`, read as THREE states
 //      (`evaluated` / `not-evaluated` / `unknown`). `not-evaluated` (the producer's
 //      `evaluated:false` + `reason`) and `unknown` (absent field / unreadable / foreign schema) both
@@ -48,9 +49,11 @@
 //      than the carrier                      ⇒ verified, `action:"current"`, zero spawn
 //   ⑦ halted                                                   ⇒ `not-evaluated`, zero spawn (halt gates the SPAWN)
 //   ⑧ within the durable attempt window                        ⇒ `not-evaluated`, `action:"not-due"`, zero spawn
-//      (⑤d's mismatch and ⑤e's fresh marker are the two exceptions, each bypassing the window ONCE
-//       per observation: waiting out the interval would leave an already-stale block published for up
-//       to `interval`; the observation actually acted on is stamped next to the attempt so the SAME
+//      (THREE exceptions, all STATE-CHANGE triggers rather than overrides: ⑤d's AC-set mismatch,
+//       ⑤b's producer-identity mismatch and ⑤e's fresh write-path invalidation marker. The FIRST
+//       time a given observation is seen it bypasses the window, because waiting out the interval
+//       would leave an already-stale carrier published for up to `interval`; the observed signature
+//       (or, for ⑤e, the marker's own `ts`) is stamped next to the attempt so the SAME
 //       observation never bypasses twice — the spawn storm bound of ⑧ is preserved)
 //   ⑨ otherwise: spawn the producer EXACTLY ONCE and:
 //        · producer unresolvable / non-zero exit / timeout     ⇒ `failed:<named reason>`, carrier untouched
@@ -69,8 +72,11 @@
 // current — regardless of age. The comparison is five-valued (see `classifyProducerIdentity`):
 // `unavailable` (identity unreadable) is NOT `match`; it falls back to the age gate and the Fact
 // says so, because "could not judge" must not share a shape with "judged current" (hard rule 3b).
-// The durable interval window still rate-limits the spawn (a failed re-measure must not become a
-// duty cycle), so a source change becomes visible within one interval — not within the age bound.
+// The durable interval window still rate-limits a REPEATED spawn (a failed re-measure must not
+// become a duty cycle), but a NEW producer blob is a state change, not an interval: it bypasses ⑧
+// ONCE (the same discipline as ⑤d), so a source change becomes visible in the SAME round instead of
+// up to one interval later — the red window ⑤b exists to close (measured 2026-12-15T12:31:10.571Z:
+// identity `mismatch` was judged due, and the 120m window still swallowed the spawn).
 // The fresh measurement is validated to BIND the on-disk producer BEFORE the rename: promoting a
 // carrier that would still read as superseded is refused (`failed:producer-binding-*`), which is
 // what keeps "the fix landed but was never run" from hiding behind a successful spawn.
@@ -475,6 +481,73 @@ export function classifyProducerIdentity(binding: ProducerBindingRead, producer:
  *  the distinction. */
 export function producerIdentityForcesRemeasure(state: ProducerIdentityState): boolean {
   return state === "mismatch" || state === "carrier-unbound" || state === "carrier-binding-malformed";
+}
+
+// ── the identity mismatch's own state-change bypass of the durable window (⑤b) ───────────────────
+// WHY ⑤b NEEDS THE ⑤d MECHANISM (measured 2026-12-15T12:31:10.571Z, `.quay/quality-round.jsonl`):
+// the producer source changed at 12:03:37Z, so ⑤b correctly answered `mismatch` and the round was
+// due — but ⑧ only had ⑤d's bypass, so the 120m durable window turned the whole round into
+// `action:"not-due"` (last attempt 56m earlier) and NOTHING spawned until 13:35Z. The carrier stays
+// red for the entire remainder of the interval, on every round, while ⑤b keeps saying "due". AC-977
+// is a PER-MOMENT criterion: a newly committed producer source must be re-measured NOW, not at the
+// next interval boundary.
+//
+// The fix is ⑤d's discipline applied to the identity reading: the bypass is a STATE-CHANGE trigger,
+// not an override. The signature is the blob id of the producer ON DISK (plus the identity state, so
+// a carrier edit that changes `carrier-unbound` → `mismatch` is also a new observation). It is
+// stamped next to the attempt, so the SAME blob never bypasses twice — a persistently failing
+// producer still costs at most ONE extra spawn per new producer blob (the ⑧ storm bound survives).
+// ⛔ `unavailable` (the identity could not be read) is NOT a state change: "could not judge" must
+// never fabricate a due-ness (hard rule 3b), so it has no signature and falls back to the interval.
+
+/** The signature of an identity reading that FORCES a re-measure: the on-disk producer blob plus
+ *  the identity state. `null` ⇔ the reading does not force (`match` / `unavailable`) ⇒ no bypass.
+ *  Both components are in the signature because either one moving is a new observation (the same
+ *  rule ⑤d's two-set signature follows). */
+export function producerIdentitySignature(state: ProducerIdentityState, producerSha: string | null): string | null {
+  if (!producerIdentityForcesRemeasure(state)) return null;
+  return `producerIdentity=${state} producerSha=${String(producerSha)}`;
+}
+
+/** The two sibling keys this routine stamps next to its own `routine-last-run.json` entry (same
+ *  discipline as ⑤d's `@goal_outcome_ac_set` pair): WHICH identity reading was last acted on, and
+ *  WHEN. Bounded to exactly two keys — ⛔ never one key per blob (that map is the durable window for
+ *  every routine in the workspace). */
+export const producerIdentitySignatureKey = (name: string): string => `${name}@producer_identity`;
+export const producerIdentityAttemptKey = (name: string): string => `${name}@producer_identity@attempt`;
+
+export interface ProducerIdentityAttempt {
+  signature: string | null;
+  ts: number | null;
+}
+
+/** Read the last identity reading ACTED ON. `signature:null` ⇔ no attempt has ever been made for an
+ *  identity mismatch (so the next one bypasses the window — it is new by definition). */
+export function readProducerIdentityAttempt(lastRunPath: string, name: string = ROUTINE_NAME): ProducerIdentityAttempt {
+  const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
+  const sig = map[producerIdentitySignatureKey(name)];
+  const ts = map[producerIdentityAttemptKey(name)];
+  return {
+    signature: typeof sig === "string" && sig !== "" ? sig : null,
+    ts: typeof ts === "number" && Number.isFinite(ts) && ts > 0 ? ts : null,
+  };
+}
+
+/** Record the identity reading this round is about to act on (one read-modify-write, both keys). */
+export function recordProducerIdentityAttempt(lastRunPath: string, signature: string, ts: number, name: string = ROUTINE_NAME): void {
+  const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
+  map[producerIdentitySignatureKey(name)] = signature;
+  map[producerIdentityAttemptKey(name)] = ts;
+  fs.mkdirSync(path.dirname(lastRunPath), { recursive: true });
+  fs.writeFileSync(lastRunPath, JSON.stringify(map, null, 1), "utf8");
+}
+
+/** Is THIS identity reading one the durable window must still rate-limit? Only when the routine
+ *  already attempted exactly this reading — a new producer blob (or a new identity state) is a new
+ *  observation and bypasses the interval, because the ordinary spawn it would otherwise wait for is
+ *  up to `interval` away while the carrier is already superseded. */
+export function producerIdentityBypassesWindow(attempt: ProducerIdentityAttempt, signature: string): boolean {
+  return attempt.signature !== signature;
 }
 
 // ── the carrier's goal-level AC set, vs the AC set active under the goal NOW (⑤d) ─────────────────
@@ -926,6 +999,8 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     goalOutcomeAcSet === "mismatch"
       ? goalOutcomeAcSetSignature(carrierAcSet.notMet ?? [], activeGoalAcs ?? [])
       : null;
+  // ⑤b's own state-change signature (null ⇔ the identity reading does not force a re-measure).
+  const identitySignature = producerIdentitySignature(identity, producer.sha);
 
   // ⑤e the WRITE-PATH invalidation marker (gap-goal918-carrier-invalidation-on-ac-status-write).
   //    ⑤d can only see staleness while a round is RUNNING, and a round runs on the routine's own
@@ -994,16 +1069,17 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   //    (success or failure) — otherwise a persistently `evaluated:false` producer would spawn every
   //    driver round (its 35s wall clock would become the duty cycle). The Fact's `action` keeps
   //    "attempted and failed" distinguishable from "did not attempt".
-  //    ⑤d's mismatch is the ONE exception, and only ONCE per observed mismatch: waiting out the
-  //    interval would mean the stale block stays published for up to `interval` after an AC already
-  //    changed — the exact window this gate exists to close. The bypass is therefore a STATE-CHANGE
-  //    trigger, not an override: the signature of the mismatch acted on is stamped next to the
-  //    attempt, so the SAME mismatch does not bypass again (a persistently failing producer still
-  //    costs at most one spawn per distinct AC-set observation, never one per round).
-  //    ⑤e's SHORT-CIRCUIT is the sibling rule, with the same "once per observation" bound: a fresh
-  //    marker forces the round past the interval, and the marker's own `ts` is stamped next to the
-  //    attempt so a producer that keeps FAILING cannot turn this into a duty cycle. The marker is
-  //    also CONSUMED on a successful rebuild (below), so the normal steady state is `consumed`.
+  //    ⑤d's AC-set mismatch, ⑤b's identity mismatch and ⑤e's fresh marker are the THREE exceptions,
+  //    each only ONCE per observed state: waiting out the interval would leave an already-stale
+  //    carrier published for up to `interval` after the AC set / the producer source already
+  //    changed — the exact window those gates exist to close. Each bypass is therefore a
+  //    STATE-CHANGE trigger, not an override: the signature acted on is stamped next to the
+  //    attempt, so the SAME observation does not bypass again (a persistently failing producer still
+  //    costs at most one spawn per distinct AC-set / producer-blob observation, never one per round).
+  //    ⑤e's SHORT-CIRCUIT carries the same "once per observation" bound: a fresh marker forces the
+  //    round past the interval, and the marker's own `ts` is stamped next to the attempt so a
+  //    producer that keeps FAILING cannot turn this into a duty cycle. The marker is also CONSUMED
+  //    on a successful rebuild (below), so the normal steady state is `consumed`.
   const lastRunPath = opts.lastRunPath ?? path.join(root, ROUTINE_LAST_RUN_REL);
   const lastMap = readLastRunMap(lastRunPath);
   const last = Number(lastMap[ROUTINE_NAME]);
@@ -1011,10 +1087,12 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   const invalidationTs = invalidation.last?.ts ?? null;
   const invalidationBypassesWindow =
     invalidationForces && invalidationTs !== null && readGoalOutcomeInvalidationAttempt(lastRunPath) !== invalidationTs;
+  const identityBypassesWindow = identitySignature !== null && producerIdentityBypassesWindow(readProducerIdentityAttempt(lastRunPath), identitySignature);
   if (
     !isDue({ kind: "interval" as const, minutes: config.intervalMinutes }, { now: started, lastRun: last }) &&
     !acSetBypassesWindow &&
-    !invalidationBypassesWindow
+    !invalidationBypassesWindow &&
+    !identityBypassesWindow
   ) {
     const agoMin = Number.isFinite(last) && last > 0 ? Math.round((started - last) / 60_000) : null;
     return stampFactOutcome(
@@ -1055,6 +1133,10 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     // consumption is the SUCCESS path's business; a failure must leave the marker pending (the
     // stamp is what keeps that from spawning every round).
     if (invalidationForces && invalidationTs !== null) recordGoalOutcomeInvalidationAttempt(lastRunPath, invalidationTs);
+    // ⑤b: same discipline for the identity reading — the attempt re-derives the carrier's binding
+    // either way, so the SAME producer blob must not bypass the window a second time. ⛔ Only ever
+    // written after an attempt: a halted / not-due round must leave the previous stamp alone.
+    if (identitySignature !== null) recordProducerIdentityAttempt(lastRunPath, identitySignature, started);
   } catch {
     /* a window we cannot persist degrades to "every round is due" — reported by the next attempt's
        Fact, but it must not make THIS attempt's reading disappear. */
