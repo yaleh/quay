@@ -1105,25 +1105,69 @@ function isSyncClearedEvent(e: string, r: Record<string, unknown>): boolean {
   return false;
 }
 
+/** 从载体末尾往回扫「仍在持续的那一次 take-develop 拒绝」的**共用扫描器**（写侧消抖与读侧
+ *  `collectSyncHealth` 都走它，gap-meta-collectsynchealth-2）。
+ *
+ *  **为什么必须扫【全载体】而不是只扫计数窗口**：拒绝事件在写侧按同因消抖（`refuseTakeDevelop`：一次
+ *  阻塞 = 一条事件），于是「一直在被拒绝」在窗口里只留下一条事件，而那条事件会随窗口滑动滚出去 ⇒
+ *  `semanticTakeDevelopRefused=0` 而阻塞仍在 ⇒ 与「失败了没落痕」在读数上**同形**（生产实测：同一窗口
+ *  里 `semanticBegin=40`，终局只有 1，其余 39 次进入的结局无处可查，而 `lastDocToDevelop="ok"`
+ *  让整份读数看起来健康 —— 硬规则 3b 的形态）。
+ *
+ *  **与写侧共用同一个「持续」定义**（`isSyncClearedEvent`）：读侧说「仍在拒绝」与写侧说「同因不重复
+ *  落痕」必须指同一件事，否则两个读者各说各话（硬规则 5b）。
+ *
+ *  ⛔ 结果不是布尔：`refusal:null` 同时覆盖「从未拒绝」「已被清除」「读不懂」三种处境，
+ *  调用方必须自己把「读不懂」单独取值（见 `corruptNewer`）。 */
+export interface OngoingTakeDevelopRefusalScan {
+  /** 从 EOF 往回遇到的第一个标记是拒绝 ⇒ 该次阻塞仍在持续（其后没有成功/清除事件）。
+   *  null = 先遇到清除事件，或两头都没有该标记。 */
+  refusal: {
+    reason: unknown; offendingPaths: unknown; ts: string | null;
+    /** 该事件在传入 `lines` 里的下标与总行数——供调用方判断它是否落在自己的计数窗口内。 */
+    line: number; totalLines: number;
+  } | null;
+  /** 拒绝与 EOF 之间夹着无法解析的行 ⇒ ⛔ 无法排除其后有一条**被吞掉的清除事件**。
+   *  两个调用方对它的处置【故意不同】，各有代价结构：写侧消抖忽略它（误判「仍在持续」只少落一条痕；
+   *  误判「已清除」会让同一条阻塞逐 tick 重发，生产实测 25 分钟 21 条）；读侧据此报「未评估」
+   *  （读侧把读不懂当成结论，正是硬规则 3b 禁的那种伪装）。 */
+  corruptNewer: boolean;
+}
+
+export function scanOngoingTakeDevelopRefusal(lines: readonly string[]): OngoingTakeDevelopRefusalScan {
+  let corruptNewer = false;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const t = lines[i].trim();
+    if (!t) continue;
+    let r: Record<string, unknown>;
+    try { r = JSON.parse(t); } catch { corruptNewer = true; continue; }
+    const e = String(r.event ?? "");
+    if (e === "doc-develop-sync-semantic-take-develop-refused") {
+      return {
+        refusal: {
+          reason: r.reason, offendingPaths: r.offendingPaths,
+          ts: typeof r.ts === "string" ? r.ts : null,
+          line: i, totalLines: lines.length,
+        },
+        corruptNewer,
+      };
+    }
+    if (isSyncClearedEvent(e, r)) return { refusal: null, corruptNewer };
+  }
+  return { refusal: null, corruptNewer };
+}
+
 /** 读【仍在持续的那一次 take-develop 拒绝】的成因，供消抖比较。从载体末尾往回扫：先遇到拒绝 ⇒ 该次
  *  阻塞仍在持续（拒绝与本 tick 之间没有成功事件）；先遇到成功/清除事件 ⇒ 上一次阻塞已结束 ⇒ 返回 null
  *  （新拒绝是新阻塞，不消抖）。读不到/坏行 ⇒ null（不消抖——读不懂不得与「同因」同形，硬规则 6）。 */
 function lastOngoingRefusal(root: string): { reason: unknown; offendingPaths: unknown } | null {
   let text: string;
   try { text = fs.readFileSync(path.join(root, DOC_DEVELOP_SYNC_EVENT_REL), "utf8"); } catch { return null; }
-  const lines = text.split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const t = lines[i].trim();
-    if (!t) continue;
-    let r: Record<string, unknown>;
-    try { r = JSON.parse(t); } catch { continue; }
-    const e = String(r.event ?? "");
-    if (e === "doc-develop-sync-semantic-take-develop-refused") {
-      return { reason: r.reason, offendingPaths: r.offendingPaths };
-    }
-    if (isSyncClearedEvent(e, r)) return null;
-  }
-  return null;
+  // 消抖侧【忽略】corruptNewer（读侧相反，见 `OngoingTakeDevelopRefusalScan.corruptNewer`）。
+  const scan = scanOngoingTakeDevelopRefusal(text.trim().split("\n"));
+  return scan.refusal === null
+    ? null
+    : { reason: scan.refusal.reason, offendingPaths: scan.refusal.offendingPaths };
 }
 
 /** 落一条 take-develop 拒绝事件（拒绝与「已同步」必须在载体上不同形，硬规则 3b）。⛔ 无论成因为何，

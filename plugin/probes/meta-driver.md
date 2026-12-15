@@ -185,6 +185,41 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   - `"ok"` — the last doc→develop in the window succeeded (ff or semantic fallback).
   - `"unknown"` — **not evaluated**: no such event in the window, an unrecognizable value, a malformed
     line after it, or an unreadable carrier. ⛔ Never read `"unknown"` as `"ok"`.
+  `ongoingTakeDevelopRefusal` is a **tri-state** (`"none"` / `"ongoing"` / `"unknown"`) describing a
+  take-develop refusal that is **still in force** — the last such marker in the WHOLE carrier, with no
+  clearing event (a successful ff / a `semantic-resolved` / a `bidirectional` with `docToDevelop: true`)
+  after it. It exists because the refusal counts above are **windowed** while the writer debounces
+  same-cause refusals to one event: once that single event scrolls out of the window,
+  `semanticTakeDevelopRefused` is `0` **while the block is still on**, and `lastEvent` /
+  `lastDocToDevelop` both keep saying something healthy. Production reading that motivated it: one
+  window with `semanticBegin=40` and exactly one terminal, 39 entries with no attributable outcome.
+  `withinWindow:false` + `"ongoing"` is precisely "this block is invisible to the counts".
+  `cause.reason` / `cause.offendingPaths` come from that same event record. Disposition:
+  - `"ongoing"` — author↔develop semantic sync is **blocked right now**, and it may have been blocked
+    for many rounds without a single new event. Name `cause.reason` and `cause.offendingPaths`: a
+    `dirty-working-tree` / `untracked-would-be-overwritten` / `non-doc-paths` block is **the human's
+    territory** (⛔ do not reseed or reset a shared checkout to "fix" it — say what must be cleaned).
+    This is the SAME block `lastDocToDevelop:"refused"` describes; the two are one state read two
+    ways, ⛔ not two mechanisms — do not file a second task for it, and note that a `"refused"`
+    `lastDocToDevelop` can be missing while this is `"ongoing"` (the block started before the window).
+  - `"none"` — no refusal is in force (never refused, or a clearing event follows the last one).
+  - `"unknown"` — **not evaluated**: the carrier is unreadable, or an unparseable line sits between
+    the refusal and the end of the carrier (so a clearing event may have been swallowed). ⛔ Never read
+    `"unknown"` as `"none"`.
+  Like `lastDocToDevelop`, the digest carries the state plus `cause.reason` (not timestamps or paths):
+  it changes when the block starts, when its cause changes, and when it clears — so you are woken once
+  per transition, not once per round.
+  `docToDevelopEvents` / `docToDevelopFailed` count, over the SAME window, every
+  `doc-develop-sync-bidirectional` record and how many of them had `docToDevelop` false — i.e. one row
+  per round's doc→develop **outcome**. `lastDocToDevelop` only reports the LAST such outcome, so a
+  window whose tail happens to be a success reads as healthy while every earlier round failed; these
+  two counts make that arithmetic visible (production: `semanticBegin=40`, `semanticConflict=39`,
+  `semanticResolved=1`, `docToDevelopFailed=39` — the traces existed, nothing counted them). ⛔
+  `docToDevelopEvents===0` means **not measured** for this dimension (no such record in the window),
+  ⛔ not "everything succeeded". These counts are deliberately NOT in the digest (they change every
+  round, which would defeat the change-detection gate) — read them when you are judging a sync
+  divergence, together with `semanticTakeDevelopRefused` (that one counts debounced refusal EVENTS;
+  this one counts round OUTCOMES — neither is a substitute for the other).
 - `metaRecords`: `proposed` META records (`meta/META-NNN.md`) — **messages sent TO you**. This is how
   a bare defect or requirement reaches you: a human (or any layer) writes a META record (the fifth
   store kind, peer to task/adr/goal/document — NOT a task label) via `quay meta write`, and it shows

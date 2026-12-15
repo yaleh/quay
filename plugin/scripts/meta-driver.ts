@@ -121,7 +121,7 @@ import { parseFrontmatterCompletely, frontmatterGoalAc, frontmatterDependsOn, re
 // 依赖判定的【单一核】（gap-meta-goalactasks）：`judgeDeps` 是 done/superseded/blocking 三值判定的
 // 唯一实现（ready-pool-check depsReadinessFor、slot-refill、portfolio-choice、本文件共用）。
 // ⛔ 本文件不再写一份「逐个 dep 查 status !== done」的循环——那正是本任务要消除的第二种判定。
-import { judgeDeps } from "./driver-filters.ts";
+import { judgeDeps, scanOngoingTakeDevelopRefusal } from "./driver-filters.ts";
 // 停放判定（`**PARKED**` 行首标记）的【单一实现】——`isParked` 就是派发池排除用的那一个判官
 // （`ready-pool-check.ts`，含 code-span/fence 掩码：引用标记 ≠ 打上标记）。
 // ⛔ 本文件不再写第二份 `**PARKED**` 正则：`collectGoalAcTasks` 报出的「还有人在办吗」必须与
@@ -2380,8 +2380,54 @@ export interface SyncHealth {
    *    - `"unknown"` — 窗口内无该事件 / 值非布尔 / 其后有坏行 / 载体读不出 ⇒ **未评估**，⛔ 不与
    *                    `"ok"` 同形（硬规则 6：缺值 = 未查，不是为假）。 */
   lastDocToDevelop: "ok" | "refused" | "unknown";
+  /** 窗口内 `doc-develop-sync-bidirectional` 事件的**总数**（下面 `docToDevelopFailed` 的分母）。
+   *  ⚠️ 2026-12-15 补（gap-meta-collectsynchealth-2）：`lastDocToDevelop` 只读**最后一条**，而窗口里
+   *  每轮失败**各自**留下一条 `bidirectional`（`docToDevelop:"false"`）—— 生产实测同一窗口
+   *  `semanticBegin=40` / `semanticConflict=39` / `semanticResolved=1`：39 轮失败的痕迹其实都在载体里，
+   *  只是没有任何量把它们**数**出来，读者只看见「最后一条是 ok」。
+   *  ⛔ `0` 的含义取决于这一格：`docToDevelopEvents===0` ⇒ 窗口内一条都没有 ⇒
+   *  **这一维本轮未测量**（硬规则 3b：⛔ 不得读成「全部成功」）。 */
+  docToDevelopEvents: number;
+  /** 窗口内 doc→develop **失败**的轮数（`bidirectional` 事件的 `docToDevelop` 为假）。
+   *  ⛔ 与 `semanticTakeDevelopRefused` 分工不同、不可互相替代：后者数的是**拒绝事件**，而写侧把同因
+   *  拒绝消抖成一条（一次阻塞 = 一条事件）⇒ 一条持续很久的阻塞在事件流里只占一行；每一轮的**结局**
+   *  却都落在 `bidirectional` 上。两个量一起读，才能区分「39 轮里 38 轮被拒」与「39 轮失败却没落痕」。 */
+  docToDevelopFailed: number;
+  /** ⚠️ 2026-12-15 补（gap-meta-collectsynchealth-2）：**仍在持续**的 take-develop 拒绝，三态。
+   *
+   *  **为什么单列这一维**：`semanticTakeDevelopRefused` 只数【窗口内】的拒绝事件，而写侧按同因消抖
+   *  （一次阻塞 = 一条事件，`refuseTakeDevelop`）⇒ 一条持续很久的阻塞在窗口里只占一行，滑出去之后
+   *  `semanticTakeDevelopRefused=0` 而阻塞仍在。生产读数正是这样：同一窗口 `semanticBegin=40`、
+   *  终局只有 1，其余 39 次进入的结局无处可查，`lastDocToDevelop="ok"` 又让整份读数看起来健康
+   *  ⇒「一直在被拒绝」与「失败了没落痕」两种处境**同形**（硬规则 3b）。
+   *
+   *  ⛔ 三态，不用布尔：
+   *    - `"none"`    — 载体里没有在持续的拒绝（从未拒绝，或最近一个标记是清除事件）；
+   *    - `"ongoing"` — 从 EOF 往回扫到的第一个标记就是拒绝 ⇒ 阻塞**仍在**，与它是否还在计数窗口内无关；
+   *    - `"unknown"` — 载体读不出，或拒绝与 EOF 之间夹着坏行（无法排除其后有被吞掉的清除事件）
+   *                    ⇒ **未评估**，⛔ 不与 `"none"` 同形（硬规则 6：缺值 = 未查，不是为假）。
+   *
+   *  判据与写侧消抖共用 `driver-filters.scanOngoingTakeDevelopRefusal`：读侧与写侧对「持续」必须是
+   *  同一个定义（硬规则 5b），而不是又抄一份「末尾往回扫」的循环。 */
+  ongoingTakeDevelopRefusal: OngoingTakeDevelopRefusalReading;
   lastEvent: string | null;
   lastTs: string | null;
+}
+
+/** 见 `SyncHealth.ongoingTakeDevelopRefusal`。`cause` 只在 `state==="ongoing"` 时非 null——
+ *  未评估时给出成因会让「读不懂」看起来像一条可处置的结论。 */
+export interface OngoingTakeDevelopRefusalReading {
+  state: "none" | "ongoing" | "unknown";
+  cause: {
+    /** 写侧恒写字符串；非字符串/缺键 ⇒ null（⛔ 不猜。硬规则 6）。 */
+    reason: string | null;
+    /** 写侧截到 20 条；非数组/缺键 ⇒ null（⛔ 不是 `[]`——「未查」不等于「没有路径」）。 */
+    offendingPaths: string[] | null;
+    ts: string | null;
+  } | null;
+  /** 该拒绝事件是否落在【计数窗口】内。false + `state==="ongoing"` ⇒ 正是本任务要暴露的那种情形：
+   *  `semanticTakeDevelopRefused` 因此为 0，而阻塞仍在。 */
+  withinWindow: boolean;
 }
 
 export function collectSyncHealth(root: string, window = 200): SyncHealth {
@@ -2394,6 +2440,12 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
     // 缺省即「未评估」：载体不存在 / 读不出 / 窗口内无该事件时都落在这里（⛔ 不填 "ok"——
     // 把「没读到」当成「同步健康」正是本任务要消灭的那种同形，硬规则 3b）。
     lastDocToDevelop: "unknown",
+    // 窗口内 bidirectional 的计数：两者都从 0 起算（「窗口内一条都没有」由 `docToDevelopEvents===0`
+    // 表达，不靠把 failed 填成 -1 之类的哨兵值——哨兵会被当成一个真计数参与算术）。
+    docToDevelopEvents: 0,
+    docToDevelopFailed: 0,
+    // 同上：载体读不出时这一维**未评估**，⛔ 不填 "none"（那会把「没读到」伪装成「没有在持续的拒绝」）。
+    ongoingTakeDevelopRefusal: { state: "unknown", cause: null, withinWindow: false },
     lastEvent: null, lastTs: null,
   };
   let lines: string[];
@@ -2431,8 +2483,41 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
       h.lastDocToDevelop = v === true || v === "true" ? "ok"
         : v === false || v === "false" ? "refused"
         : "unknown";
+      // 逐轮结局的**计数**（gap-meta-collectsynchealth-2）：`lastDocToDevelop` 只留最后一条，而窗口内
+      // 每一轮失败的痕迹都在这里。⛔ 不把无法识别的取值算进任何一边（缺值 = 未查，硬规则 6）——
+      // 它们只留在 `lastDocToDevelop==="unknown"` 那一格里。
+      h.docToDevelopEvents++;
+      if (v === false || v === "false") h.docToDevelopFailed++;
     }
     if (e) { h.lastEvent = e; h.lastTs = typeof r.ts === "string" ? r.ts : null; }
+  }
+  // gap-meta-collectsynchealth-2 — 仍在持续的拒绝：**全载体**扫，不是窗口扫。
+  // 上面的循环只数窗口内的拒绝事件，而写侧按同因消抖（一次阻塞 = 一条事件）⇒ 一条持续很久的阻塞
+  // 会随窗口滑动滚出去，`semanticTakeDevelopRefused` 归零而阻塞仍在 —— 「一直在被拒绝」与「失败了
+  // 没落痕」同形（生产读数：semanticBegin=40 / 终局 1）。原因不在这个函数少扫了几行，而在
+  // 「窗口内的计数」这一维**结构上**看不到持续态 ⇒ 单列一维，⛔ 不去把窗口外的拒绝加进计数
+  // （那会让 `semanticTakeDevelopRefused` 不再是「窗口内拒绝事件数」这个可被独立核对的量）。
+  // 扫描器与写侧消抖共用（`driver-filters.scanOngoingTakeDevelopRefusal`），两处对「持续」同一定义。
+  const refusalScan = scanOngoingTakeDevelopRefusal(lines);
+  if (refusalScan.refusal !== null) {
+    const rf = refusalScan.refusal;
+    const withinWindow = rf.line >= lines.length - window;
+    // 坏行夹在拒绝与 EOF 之间 ⇒ 无法排除其后有一条被吞掉的清除事件 ⇒ 报「未评估」（硬规则 3b）。
+    h.ongoingTakeDevelopRefusal = refusalScan.corruptNewer
+      ? { state: "unknown", cause: null, withinWindow: false }
+      : {
+          state: "ongoing",
+          cause: {
+            reason: typeof rf.reason === "string" ? rf.reason : null,
+            offendingPaths: Array.isArray(rf.offendingPaths) ? (rf.offendingPaths as unknown[]).map(String) : null,
+            ts: rf.ts,
+          },
+          withinWindow,
+        };
+  } else {
+    h.ongoingTakeDevelopRefusal = refusalScan.corruptNewer
+      ? { state: "unknown", cause: null, withinWindow: false }
+      : { state: "none", cause: null, withinWindow: false };
   }
   return h;
 }
@@ -2906,6 +2991,31 @@ export function readingsDigestPartsForActionFailures(r: ActionFailureReading): s
   return crossed.length > 0 ? crossed.map((s) => `actfail-x:${s}`) : ["actfail-state:crossed-empty"];
 }
 
+/** 仍在持续的 take-develop 拒绝对摘要的贡献（gap-meta-collectsynchealth-2）。
+ *
+ *  **为什么必须进摘要**：读数不进摘要 ⇒ 摘要不变 ⇒ 变化检测闸判「没变」⇒ 语义半不被唤醒 ⇒ 这一维
+ *  等于不存在（本仓库的「有输入无输出」形态）。而这一维**恰恰**是「阻塞开始了」的唯一可唤醒信号：
+ *  拒绝事件被消抖成一条后滚出计数窗口，`lastEvent` / `lastDocToDevelop` 两格在阻塞持续期间都不变
+ *  （生产实测：`lastDocToDevelop="ok"` 而阻塞还在）。
+ *
+ *  ⛔ 只取两格：三态 `state` + 成因 `reason`（成因决定人该清什么，见 probe 的处置口径）。**不取**
+ *  `ts` / `offendingPaths` / 任何计数：时间与「脏文件清单」每个 tick 都可能变，进了摘要会让变化检测
+ *  恒为真、闸失效（硬规则 4 推论一，同 staleSecs 的纪律）；它们逐条留在 readings 里，语义半照样读得到。
+ *  而 `state`/`reason` 只在**阻塞开始、清除、成因变更**三个时点翻转 ⇒ 每个时点最多唤醒一次，天然消抖。
+ *
+ *  ⛔ 结构性缺失（旧读数对象 / 字段不在）⇒ 与「未评估」同 token，绝不落 `none`——把「没读到这一维」
+ *  当成「没有在持续的拒绝」正是硬规则 3b 禁的那种伪装。 */
+export function readingsDigestPartForOngoingTakeDevelopRefusal(
+  r: OngoingTakeDevelopRefusalReading | undefined | null,
+): string {
+  if (!r || typeof r !== "object") return "sync-refusal:unknown:-";
+  const state =
+    r.state === "none" || r.state === "ongoing" || r.state === "unknown" ? r.state : "unknown";
+  // `ongoing` 却没有成因 ⇒ 构造异常，给一个与「无成因可言」(`-`) 不同的独立取值（硬规则 3b/8）。
+  const reason = state === "ongoing" ? (r.cause?.reason ?? "cause-missing") : "-";
+  return `sync-refusal:${state}:${reason}`;
+}
+
 /** 读数的稳定摘要：只含【会改变判读结论】的量（每条 AC 的 verdict/status + 偏离类别），
  *  ⛔ 不含时间戳/reason 文本（那些每轮都变，会让摘要恒不相等 ⇒ 变化检测恒为真 ⇒ 闸失效）。 */
 export function readingsDigest(readings: MetaRoundReadings): string {
@@ -2949,7 +3059,10 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     // 持续期间不变 ⇒ 语义半至多各判读一次，天然消抖。⛔ 不引入计数/时间阈值（硬规则 4 推论一：
     // 成本结构未实测前不设阈值）。字段结构性缺失 ⇒ "unknown"（不与 "ok" 同形，硬规则 3b）。
     `sync:${readings.syncHealth.lastEvent ?? "none"}:${readings.syncHealth.lastDocToDevelop ?? "unknown"}`,
-    // 寄给它的消息：id + status 都进摘要。**必须进**——否则人新发一条 META 记录不会改变摘要，
+    // gap-meta-collectsynchealth-2：上面两格在「take-develop 一直被拒绝」时**都不变**（拒绝事件被
+    // 消抖成一条后滚出窗口，lastEvent 是其后那些 begin/conflict，lastDocToDevelop 仍读到最后一次
+    // 双向汇总的 "ok"）⇒ 摘要看起来健康 ⇒ 语义半永不被唤醒。持续态单列一个 token（成因见函数注释）。
+    readingsDigestPartForOngoingTakeDevelopRefusal(readings.syncHealth?.ongoingTakeDevelopRefusal),    // 寄给它的消息：id + status 都进摘要。**必须进**——否则人新发一条 META 记录不会改变摘要，
     // 变化检测闸会把那一轮判为"读数没变"而跳过语义半 ⇒ 这个入口在定时轮里等于不存在。
     ...readings.metaRecords.map((m) => `meta:${m.id}:${m.status}`).sort(),
     // gap-not-evaluated-checkers-never-persisted — 惰性守卫的名字必须进摘要（⛔ 只进计数会让新出现的
