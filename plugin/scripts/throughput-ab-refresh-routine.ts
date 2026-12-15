@@ -44,14 +44,14 @@
 //      `match` does not; `carrier-unreadable` / `goal-set-unreadable` are their own states and do
 //      not fabricate a due-ness.
 //   ⑥ `age <= T` AND the binding matches (or is unavailable) AND the carrier is a measurement AND
-//      the published AC set still equals the live one
-//                                                              ⇒ verified, `action:"current"`, zero spawn
+//      the published AC set still equals the live one AND no write-path invalidation marker is newer
+//      than the carrier                      ⇒ verified, `action:"current"`, zero spawn
 //   ⑦ halted                                                   ⇒ `not-evaluated`, zero spawn (halt gates the SPAWN)
 //   ⑧ within the durable attempt window                        ⇒ `not-evaluated`, `action:"not-due"`, zero spawn
-//      (⑤d's mismatch is the one exception: the FIRST time a given mismatch is observed it bypasses
-//       the window, because waiting out the interval would leave an already-stale block published
-//       for up to `interval`; the observed signature is stamped next to the attempt so the SAME
-//       mismatch never bypasses twice — the spawn storm bound of ⑧ is preserved)
+//      (⑤d's mismatch and ⑤e's fresh marker are the two exceptions, each bypassing the window ONCE
+//       per observation: waiting out the interval would leave an already-stale block published for up
+//       to `interval`; the observation actually acted on is stamped next to the attempt so the SAME
+//       observation never bypasses twice — the spawn storm bound of ⑧ is preserved)
 //   ⑨ otherwise: spawn the producer EXACTLY ONCE and:
 //        · producer unresolvable / non-zero exit / timeout     ⇒ `failed:<named reason>`, carrier untouched
 //        · stdout not JSON / `evaluated:false`                 ⇒ `failed:<producer reason>`, carrier untouched
@@ -103,6 +103,24 @@
 // is DELIBERATELY outside the set this gate reads. Folding a refuted-achieved id into `notMet` would
 // make every round a set mismatch — i.e. a re-measure duty cycle bought by mislabelling an achieved
 // AC as outstanding — and the new field is where that fact belongs instead.
+//
+// ── WHY ⑤d ALONE IS NOT ENOUGH (⑤e, tasks/gap-goal918-carrier-invalidation-on-ac-status-write) ───
+// ⑤d compares the two sets WHEN A ROUND RUNS, and a round runs on the routine's own cadence. So an
+// AC activated moments after a round still leaves the carrier stale until the NEXT round — and the
+// measured episode that motivated this gate (AC-983, 2026-12-13T22:08:58Z → 23:02:53Z) shows what
+// that costs: 8 AC-981 fail events over 54 minutes, with the round that COULD have noticed running
+// at 22:23:43 and answering `current` because that process was still executing pre-⑤d code and the
+// only gate that eventually fired was `age` at 6.37h. The write path is the one place that knows the
+// change happened AT THE MOMENT it happens, so Core's goal store appends a marker (timestamp + the
+// active-set signature at that instant) before `write()` returns. This gate reads it: a PENDING
+// marker NEWER than the carrier's `candidate.windowEnd` is proof the derived block cannot contain
+// that change, whatever `age` / `interval` / the durable window say. On a successful rebuild the
+// marker is CONSUMED (appended, never rewritten) so it forces exactly once.
+// ⛔ Still ONE writer: the routine remains the carrier's only writer; ⑤e changes only WHEN it is due.
+// ⛔ Residual, named: the marker closes the "the routine did not know" half, NOT the "no round is
+// running" half — a marker written just after a round is acted on by the next one, so the closed
+// window is bounded by the routine's evaluation cadence (measured 13-43 min in the production
+// workspace), not by zero.
 //
 // ── WHY THE PRODUCER IS INVOKED READ-ONLY, AND THE ROUTINE WRITES THE STAGING ARTIFACT ─────────
 // AC(b) pins the invocation as bearing `--root <root>` and `--out <root>/.quay/throughput-ab.json`;
@@ -156,6 +174,16 @@ import { readLoopSectionConfig } from "./loop-section-config.ts";
 // re-parsed here) so the staleness comparison can never drift from the derivation that wrote the
 // block: one goal id, one frontmatter reader, one `status: active` filter.
 import { GOAL_ID, readGoalAcFactsSync } from "./throughput-ab.ts";
+// ⑤e — the WRITE-PATH invalidation marker (tasks/gap-goal918-carrier-invalidation-on-ac-status-write).
+// The AC status write (Core's goal store) appends it; this routine reads and consumes it. Imported
+// from Core (⛔ never re-implemented here) so "what counts as a fresh marker" has ONE definition —
+// the same discipline as ⑤d's shared goal-AC reader above.
+import {
+  consumeGoalOutcomeInvalidation,
+  goalOutcomeInvalidationForcesRemeasure,
+  readGoalOutcomeInvalidation,
+  type GoalOutcomeInvalidationReading,
+} from "../../packages/quay/src/core/goal-outcome-invalidation.ts";
 
 /** The routine's name — ONE key in `.quay/routine-last-run.json` (shared map; names never collide). */
 export const ROUTINE_NAME = "throughput-ab-refresh";
@@ -581,6 +609,30 @@ export function goalOutcomeAcSetBypassesWindow(attempt: GoalOutcomeAcSetAttempt,
   return attempt.signature !== signature;
 }
 
+// ── ⑤e: the write-path invalidation marker's own attempt stamp ────────────────────────────────────
+/** The key holding the marker `ts` the routine already spawned FOR (⑤e). ONE key, the same
+ *  bounded-shape discipline as ⑤d's pair (⛔ no per-marker key accumulation). Kept separate from
+ *  ⑤d's pair on purpose: the two gates observe DIFFERENT facts, and folding them into one signature
+ *  would let one gate's consumption silence the other's. */
+export const goalOutcomeInvalidationAttemptKey = (name: string): string => `${name}@goal_outcome_invalidated@attempt`;
+
+/** Read the marker `ts` the routine already acted on. `null` ⇔ never (so the first marker bypasses
+ *  the durable window by definition — it is a new observation). */
+export function readGoalOutcomeInvalidationAttempt(lastRunPath: string, name: string = ROUTINE_NAME): string | null {
+  const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
+  const ts = map[goalOutcomeInvalidationAttemptKey(name)];
+  return typeof ts === "string" && ts.trim() !== "" ? ts.trim() : null;
+}
+
+/** Stamp the marker `ts` this attempt was FOR. ⛔ Only ever written after an attempt (a halted /
+ *  not-due round must leave the previous stamp alone), so the bypass stays a state-change trigger. */
+export function recordGoalOutcomeInvalidationAttempt(lastRunPath: string, invalidatedTs: string, name: string = ROUTINE_NAME): void {
+  const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
+  map[goalOutcomeInvalidationAttemptKey(name)] = invalidatedTs;
+  fs.mkdirSync(path.dirname(lastRunPath), { recursive: true });
+  fs.writeFileSync(lastRunPath, JSON.stringify(map, null, 1), "utf8");
+}
+
 // ── producer resolution ──────────────────────────────────────────────────────────────────────────
 /** Resolve the producer to a spawnable argv. Order: an explicit argv (tests/embedders) → an
  *  explicit path → the kernel's own sibling (source tree `.ts`, installed artifact `dist/*.js`).
@@ -617,8 +669,20 @@ export type ThroughputAbRefreshBaseTrigger =
 /** Every gate that can make a carrier NOT current, plus their composites (components joined with
  *  `+`, always in this order). Null ⇔ the carrier WAS current. Kept as a closed union — a bare
  *  string would let a typo or an unknown cause read as "some reason", which is how "current" and
- *  "not judged" end up looking alike (hard rule 3). */
-export type ThroughputAbRefreshTrigger = null | ThroughputAbRefreshBaseTrigger | `${ThroughputAbRefreshBaseTrigger}+goal-outcome-ac-set`;
+ *  "not judged" end up looking alike (hard rule 3).
+ *
+ *  The two GOAL-CYCLE components are APPENDED in a fixed order (⑤d's live set comparison, then ⑤e's
+ *  write-path marker), so every composite the pre-⑤e routine could already emit keeps its exact
+ *  spelling — a stored Fact or a test that names one must not silently change meaning. */
+export type ThroughputAbRefreshGoalCycleTrigger = "goal-outcome-ac-set" | "goal-outcome-invalidated";
+
+export type ThroughputAbRefreshTrigger =
+  | null
+  | ThroughputAbRefreshBaseTrigger
+  | ThroughputAbRefreshGoalCycleTrigger
+  | `${ThroughputAbRefreshBaseTrigger}+${ThroughputAbRefreshGoalCycleTrigger}`
+  | `${ThroughputAbRefreshBaseTrigger}+goal-outcome-ac-set+goal-outcome-invalidated`
+  | "goal-outcome-ac-set+goal-outcome-invalidated";
 
 /** Compose the trigger from the gate booleans. Pure, so the unit test can prove each gate
  *  contributes its own component (and that an all-false round yields `null`, not a default). */
@@ -629,12 +693,15 @@ export function buildThroughputAbRefreshTrigger(gates: {
   /** ⑤d. Optional so an embedder that only knows the three gates composes the pre-change
    *  composite verbatim; the round ALWAYS passes it. */
   goalOutcomeAcSetForces?: boolean;
+  /** ⑤e — a write-path invalidation marker NEWER than the carrier. Optional for the same reason. */
+  goalOutcomeInvalidationForces?: boolean;
 }): ThroughputAbRefreshTrigger {
   const parts: string[] = [];
   if (gates.ageDue) parts.push("age");
   if (gates.identityForces) parts.push("producer-identity");
   if (gates.measurementNotEvaluated) parts.push("carrier-not-evaluated");
   if (gates.goalOutcomeAcSetForces) parts.push("goal-outcome-ac-set");
+  if (gates.goalOutcomeInvalidationForces) parts.push("goal-outcome-invalidated");
   return parts.length === 0 ? null : (parts.join("+") as ThroughputAbRefreshTrigger);
 }
 
@@ -674,7 +741,10 @@ export interface ThroughputAbRefreshFactValue {
    *    • `goal-outcome-ac-set`      — the carrier's `goalOutcome.notMet` is NOT the AC set active
    *      under the goal NOW (⑤d): the block is derived at BUILD time, so an AC that changed status
    *      between two windows leaves it frozen while every other gate reads `current`.
-   *  ⛔ The first three values keep their meanings verbatim; the new component is the fourth. */
+   *    • `goal-outcome-invalidated` — a WRITE-PATH invalidation marker (⑤e) is PENDING and NEWER
+   *      than the carrier's window end: an AC's active-set membership changed after the carrier was
+   *      built, so its derived block cannot contain that change.
+   *  ⛔ The first four values keep their meanings verbatim; the new component is the fifth. */
   trigger: ThroughputAbRefreshTrigger;
   /** ⑤d: the four-valued comparison the round made (`match` / `mismatch` / and two DISTINCT
    *  "could not judge" states). Reported on EVERY round whose carrier was readable, so "the sets
@@ -686,6 +756,15 @@ export interface ThroughputAbRefreshFactValue {
   carrierGoalOutcomeNotMet: string[] | null;
   /** ⑤d: the ids `goals/*.md` says are active NOW (`null` ⇔ `goals/` could not be enumerated). */
   activeGoalAcs: string[] | null;
+  /** ⑤e: the folded state of the WRITE-PATH invalidation carrier (`none` / `pending` / `consumed` /
+   *  `unreadable`). Reported on every round so "no marker was ever written" and "the marker was
+   *  already folded in" never share a shape (hard rule 3b). */
+  goalOutcomeInvalidation: GoalOutcomeInvalidationReading["state"];
+  /** ⑤e: the newest marker's active-set signature (`null` ⇔ no marker). */
+  goalOutcomeInvalidationSignature: string | null;
+  /** ⑤e: the newest marker's own timestamp (`null` ⇔ no marker) — the quantity the "newer than the
+   *  carrier" test is made on. */
+  goalOutcomeInvalidationTs: string | null;
   /** Is the incumbent carrier a MEASUREMENT? Read at the START of this round (before any promotion),
    *  so `current` / `failed` / `halted` / `not-due` / `refreshed` can all say whether the carrier
    *  they were talking about was a measurement or merely a document. `unknown` covers absent /
@@ -747,6 +826,9 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     goalOutcomeAcSet: "carrier-unreadable",
     carrierGoalOutcomeNotMet: null,
     activeGoalAcs: null,
+    goalOutcomeInvalidation: "none",
+    goalOutcomeInvalidationSignature: null,
+    goalOutcomeInvalidationTs: null,
     carrierMeasurement: "unknown",
     afterProducerSha: null,
     producerReason: null,
@@ -845,18 +927,53 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
       ? goalOutcomeAcSetSignature(carrierAcSet.notMet ?? [], activeGoalAcs ?? [])
       : null;
 
+  // ⑤e the WRITE-PATH invalidation marker (gap-goal918-carrier-invalidation-on-ac-status-write).
+  //    ⑤d can only see staleness while a round is RUNNING, and a round runs on the routine's own
+  //    cadence — so an AC activated 10 s after a round, moments before AC-981's judge runs, still
+  //    waits for the NEXT round. The goal store's `write()` therefore appends a marker (timestamp +
+  //    the active-set signature at that instant) BEFORE it returns; a marker NEWER than the carrier
+  //    is proof the derived block cannot contain the change, whatever `age`/`interval`/the durable
+  //    attempt window say. The routine stays the carrier's ONLY writer — this gate only decides WHEN
+  //    it is due.
+  const invalidation = readGoalOutcomeInvalidation(root);
+  const invalidationForces = goalOutcomeInvalidationForcesRemeasure(invalidation, carrier.windowEndMs);
+  const withInvalidation: ThroughputAbRefreshFactValue = {
+    ...withGoalOutcome,
+    goalOutcomeInvalidation: invalidation.state,
+    goalOutcomeInvalidationSignature: invalidation.last?.signature ?? null,
+    goalOutcomeInvalidationTs: invalidation.last?.ts ?? null,
+  };
+  /** The write-path half of the due judgment, as one clause every reason can name. */
+  const invalidationClause =
+    invalidation.state === "none"
+      ? "no write-path invalidation marker exists"
+      : invalidation.state === "consumed"
+        ? `the last invalidation marker (${invalidation.last?.signature ?? "?"}, written ${invalidation.last?.ts ?? "?"}) was already consumed`
+        : invalidation.state === "unreadable"
+          ? `the invalidation carrier is unreadable (${invalidation.detail}) — marker freshness cannot be judged`
+          : invalidationForces
+            ? `an invalidation marker (${invalidation.last?.signature ?? "?"}) was written at ${invalidation.last?.ts ?? "?"}, AFTER the carrier's window ended ${carrier.windowEnd} — the carrier predates that AC status write`
+            : `the invalidation marker (${invalidation.last?.signature ?? "?"}, written ${invalidation.last?.ts ?? "?"}) is older than the carrier's window end ${carrier.windowEnd} — already folded in`;
+
   // Why the carrier is NOT current — enumerated, never a bare boolean.
-  const trigger = buildThroughputAbRefreshTrigger({ ageDue, identityForces, measurementNotEvaluated, goalOutcomeAcSetForces: goalOutcomeForces });
+  const trigger = buildThroughputAbRefreshTrigger({
+    ageDue,
+    identityForces,
+    measurementNotEvaluated,
+    goalOutcomeAcSetForces: goalOutcomeForces,
+    goalOutcomeInvalidationForces: invalidationForces,
+  });
 
   // ⑥ fresh enough AND bound to the producer on disk AND a measurement AND the published AC set still
-  //   agrees with the live one — ZERO spawn, and the Fact says so explicitly. ⛔ Only the literal
-  //   `evaluated:true` reads as current, and only an EQUAL AC set does.
-  if (!ageDue && !identityForces && !measurementNotEvaluated && !goalOutcomeForces) {
+  //   agrees with the live one AND no write-path marker is newer than the carrier — ZERO spawn, and
+  //   the Fact says so explicitly. ⛔ Only the literal `evaluated:true` reads as current, and only an
+  //   EQUAL AC set (and a folded-in marker) does.
+  if (!ageDue && !identityForces && !measurementNotEvaluated && !goalOutcomeForces && !invalidationForces) {
     return stampFactOutcome(
       fact(
         "verified",
-        { ...withGoalOutcome, action: "current", trigger, ageHours: round(ageHours) },
-        `current: carrier window ended ${round(ageHours)}h ago (<= ${config.maxAgeHours}h threshold), ${identityClause}, ${measurementClause} and ${goalOutcomeClause} — nothing spawned`,
+        { ...withInvalidation, action: "current", trigger, ageHours: round(ageHours) },
+        `current: carrier window ended ${round(ageHours)}h ago (<= ${config.maxAgeHours}h threshold), ${identityClause}, ${measurementClause}, ${goalOutcomeClause} and ${invalidationClause} — nothing spawned`,
       ),
       "ran-empty",
     );
@@ -866,8 +983,8 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   if (opts.halted) {
     return fact(
       "not-evaluated",
-      { ...withGoalOutcome, action: "halted", ageHours: round(ageHours), trigger },
-      `halted: producer spawn suppressed while due by ${trigger} (${identityClause}; ${measurementClause}; ${goalOutcomeClause}; halt gates the spawn, not the routine track) — nothing spawned`,
+      { ...withInvalidation, action: "halted", ageHours: round(ageHours), trigger },
+      `halted: producer spawn suppressed while due by ${trigger} (${identityClause}; ${measurementClause}; ${goalOutcomeClause}; ${invalidationClause}; halt gates the spawn, not the routine track) — nothing spawned`,
     );
   }
 
@@ -883,17 +1000,28 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   //    trigger, not an override: the signature of the mismatch acted on is stamped next to the
   //    attempt, so the SAME mismatch does not bypass again (a persistently failing producer still
   //    costs at most one spawn per distinct AC-set observation, never one per round).
+  //    ⑤e's SHORT-CIRCUIT is the sibling rule, with the same "once per observation" bound: a fresh
+  //    marker forces the round past the interval, and the marker's own `ts` is stamped next to the
+  //    attempt so a producer that keeps FAILING cannot turn this into a duty cycle. The marker is
+  //    also CONSUMED on a successful rebuild (below), so the normal steady state is `consumed`.
   const lastRunPath = opts.lastRunPath ?? path.join(root, ROUTINE_LAST_RUN_REL);
   const lastMap = readLastRunMap(lastRunPath);
   const last = Number(lastMap[ROUTINE_NAME]);
   const acSetBypassesWindow = acSetSignature !== null && goalOutcomeAcSetBypassesWindow(readGoalOutcomeAcSetAttempt(lastRunPath), acSetSignature);
-  if (!isDue({ kind: "interval" as const, minutes: config.intervalMinutes }, { now: started, lastRun: last }) && !acSetBypassesWindow) {
+  const invalidationTs = invalidation.last?.ts ?? null;
+  const invalidationBypassesWindow =
+    invalidationForces && invalidationTs !== null && readGoalOutcomeInvalidationAttempt(lastRunPath) !== invalidationTs;
+  if (
+    !isDue({ kind: "interval" as const, minutes: config.intervalMinutes }, { now: started, lastRun: last }) &&
+    !acSetBypassesWindow &&
+    !invalidationBypassesWindow
+  ) {
     const agoMin = Number.isFinite(last) && last > 0 ? Math.round((started - last) / 60_000) : null;
     return stampFactOutcome(
       fact(
         "not-evaluated",
-        { ...withGoalOutcome, action: "not-due", ageHours: round(ageHours), trigger },
-        `not due: due by ${trigger} (${identityClause}; ${measurementClause}; ${goalOutcomeClause}) but the last attempt was ${agoMin === null ? "never" : `${agoMin}m ago`} within the ${config.intervalMinutes}m interval — nothing spawned`,
+        { ...withInvalidation, action: "not-due", ageHours: round(ageHours), trigger },
+        `not due: due by ${trigger} (${identityClause}; ${measurementClause}; ${goalOutcomeClause}; ${invalidationClause}) but the last attempt was ${agoMin === null ? "never" : `${agoMin}m ago`} within the ${config.intervalMinutes}m interval — nothing spawned`,
       ),
       "not-due",
     );
@@ -903,7 +1031,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   const producerArgv = resolveProducerArgv({ producerArgv: opts.producerArgv, producerPath: opts.producerPath });
   if (!producerArgv) {
     return stampFactOutcome(
-      fact("failed", { ...withGoalOutcome, action: "failed", ageHours: round(ageHours), producerReason: "producer-unresolvable", trigger }, `failed:producer-unresolvable — the kernel sibling ${PRODUCER_SIBLING} is not resolvable and no --producer <path> was given; nothing spawned`),
+      fact("failed", { ...withInvalidation, action: "failed", ageHours: round(ageHours), producerReason: "producer-unresolvable", trigger }, `failed:producer-unresolvable — the kernel sibling ${PRODUCER_SIBLING} is not resolvable and no --producer <path> was given; nothing spawned`),
       "failed",
     );
   }
@@ -923,13 +1051,17 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     // bypass the window a second time. ⛔ Only ever written after an attempt: a halted / not-due
     // round must leave the previous stamp alone.
     if (acSetSignature !== null) recordGoalOutcomeAcSetAttempt(lastRunPath, acSetSignature, started);
+    // ⑤e: same stamp for the invalidation marker this attempt was FOR. ⛔ Attempted, not consumed —
+    // consumption is the SUCCESS path's business; a failure must leave the marker pending (the
+    // stamp is what keeps that from spawning every round).
+    if (invalidationForces && invalidationTs !== null) recordGoalOutcomeInvalidationAttempt(lastRunPath, invalidationTs);
   } catch {
     /* a window we cannot persist degrades to "every round is due" — reported by the next attempt's
        Fact, but it must not make THIS attempt's reading disappear. */
   }
   const failed = (reasonToken: string, detail: string): Fact<ThroughputAbRefreshFactValue> =>
     stampFactOutcome(
-      fact("failed", { ...withGoalOutcome, action: "failed", ageHours: round(ageHours), trigger, producerReason: reasonToken, producerExit: run.status, producerMs }, `failed:${reasonToken} — ${detail} (carrier left untouched)`),
+      fact("failed", { ...withInvalidation, action: "failed", ageHours: round(ageHours), trigger, producerReason: reasonToken, producerExit: run.status, producerMs }, `failed:${reasonToken} — ${detail} (carrier left untouched)`),
       "failed",
     );
 
@@ -1013,7 +1145,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     return stampFactOutcome(
       fact(
         "failed",
-        { ...withGoalOutcome, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
+        { ...withInvalidation, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
         `failed:post-write-mismatch — the carrier reads back as ${readBack.state} with windowEnd ${JSON.stringify(readBack.windowEnd)} after the promotion (expected ${String(afterRaw)})`,
       ),
       "failed",
@@ -1023,7 +1155,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     return stampFactOutcome(
       fact(
         "failed",
-        { ...withGoalOutcome, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-binding-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
+        { ...withInvalidation, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-binding-mismatch", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
         `failed:post-write-binding-mismatch — the carrier on disk binds producer ${String(readBackBinding.sha).slice(0, 12)} after the promotion (expected ${producer.sha.slice(0, 12)})`,
       ),
       "failed",
@@ -1037,7 +1169,7 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     return stampFactOutcome(
       fact(
         "failed",
-        { ...withGoalOutcome, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-not-evaluated", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
+        { ...withInvalidation, action: "failed", ageHours: round(ageHours), trigger, producerReason: "post-write-not-evaluated", producerExit: run.status, producerMs, afterWindowEnd: readBack.windowEnd, afterProducerSha: readBackBinding.sha },
         `failed:post-write-not-evaluated — the carrier reads back with evaluated:${JSON.stringify((readBack.carrier ?? {}).evaluated ?? null)} (measurement ${readBack.measurement}) after the promotion — a non-measurement must not read as refreshed`,
       ),
       "failed",
@@ -1045,20 +1177,35 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   }
   const beforeBindingLabel = binding.sha === null ? binding.state : binding.sha.slice(0, 12);
   const afterBindingLabel = readBackBinding.sha === null ? `${readBackBinding.state} (identity unavailable)` : readBackBinding.sha.slice(0, 12);
+  // ⑤e CONSUME: the carrier on disk is now NEWER than every marker that was pending at judgement
+  // time, so those markers have done their job. Appended (never rewritten) and keyed on the marker's
+  // own `ts`, so a marker written WHILE this rebuild ran stays pending for the next round. ⛔ Only on
+  // this path — every failure above returns before it, leaving the marker pending (the attempt stamp
+  // is what keeps a failing producer from becoming a duty cycle).
+  const consumed =
+    invalidation.state === "pending" && invalidation.last !== null
+      ? consumeGoalOutcomeInvalidation(root, {
+          invalidatedTs: invalidation.last.ts,
+          signature: invalidation.last.signature,
+          carrierWindowEnd: readBack.windowEnd,
+          at: new Date(now()).toISOString(),
+        })
+      : false;
   return stampFactOutcome(
     fact(
       "verified",
       {
-        ...withGoalOutcome,
+        ...withInvalidation,
         action: "refreshed",
         ageHours: round(ageHours),
         trigger,
+        goalOutcomeInvalidation: consumed || invalidation.state !== "pending" ? "consumed" : invalidation.state,
         afterWindowEnd: readBack.windowEnd,
         afterProducerSha: readBackBinding.sha,
         producerExit: run.status,
         producerMs,
       },
-      `refreshed: carrier window advanced ${carrier.windowEnd} -> ${readBack.windowEnd} and producerBinding ${beforeBindingLabel} -> ${afterBindingLabel} (due by ${trigger}; was ${round(ageHours)}h old; ${goalOutcomeClause} at judgement time; producer ${producerMs}ms)`,
+      `refreshed: carrier window advanced ${carrier.windowEnd} -> ${readBack.windowEnd} and producerBinding ${beforeBindingLabel} -> ${afterBindingLabel} (due by ${trigger}; was ${round(ageHours)}h old; ${goalOutcomeClause}; ${invalidationClause}; producer ${producerMs}ms)`,
     ),
     "ran-empty",
   );

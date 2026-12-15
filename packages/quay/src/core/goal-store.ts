@@ -116,6 +116,11 @@ import { ensureGoalBranch, discardGoalBranch, goalBranchName, goalBranchRefExist
 // staleness reporting. The public surface is re-exported at the sections the code used to live in,
 // so every historical importer is unchanged.
 import { appendGoalStalenessSignal, resolveGoalStaleness } from "./goal-staleness.ts";
+// The WRITE-PATH half of the throughput carrier's staleness mechanism
+// (tasks/gap-goal918-carrier-invalidation-on-ac-status-write): the second leaf carrier extracted on
+// the same reasoning as `goal-staleness.ts` — one JSONL file, one lifecycle, imported by `write()`
+// at exactly ONE call site and by the polling routine that consumes it.
+import { appendGoalOutcomeInvalidation, goalOutcomeActiveSetSignature } from "./goal-outcome-invalidation.ts";
 // The cap/stale policy scalars, their duration grammar and the `.quay/config.yml` read live in ONE
 // leaf both layers import (core/goal-store.ts + serve/view/serve-dashboard.ts) —
 // gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard.
@@ -317,6 +322,19 @@ export {
   type GoalStaleness,
   type GoalStalenessSignal,
 } from "./goal-staleness.ts";
+// The same forwarding discipline for the second leaf carrier: the write path records the marker, the
+// polling routine reads/consumes it, and this store re-exports the surface so a consumer never has to
+// reach past the store's front door (⛔ a re-export, never a copy).
+export {
+  GOAL_OUTCOME_INVALIDATION_REL,
+  appendGoalOutcomeInvalidation,
+  consumeGoalOutcomeInvalidation,
+  goalOutcomeActiveSetSignature,
+  goalOutcomeInvalidationForcesRemeasure,
+  readGoalOutcomeInvalidation,
+  type GoalOutcomeInvalidationReading,
+  type GoalOutcomeInvalidationRecord,
+} from "./goal-outcome-invalidation.ts";
 
 /** The owning GOAL's status AS STORED, or null when the record is absent / unreadable / carries no
  *  status. Read-only: ⛔ this never writes the GOAL's record (see `./goal-staleness.ts`'s section
@@ -1299,6 +1317,33 @@ export function createGoalStore(
               `goal-store: ${id} was filed ${nextStatus} under ${owningGoal} which reads achieved — recorded a goal-staleness signal (the GOAL record itself is NOT modified; reopening is a human decision)`,
             );
           }
+        }
+        // ── goalOutcome carrier invalidation (gap-goal918-carrier-invalidation-on-ac-status-write) ──
+        // The throughput carrier's `goalOutcome.notMet` is a READING derived at BUILD time, and the
+        // carrier's only writer is the polling refresh routine. So the moment an AC's membership in
+        // the ACTIVE SET changes, the carrier is stale — and nothing rewrites it at that moment;
+        // AC-981, whose whole criterion IS that block, then truthfully reports red for the entire
+        // window (measured: 26 of its 49 fail events, five episodes tied to five AC activations).
+        // This write is the ONLY place that KNOWS the change happened ⇒ leave a marker BEFORE
+        // returning, so the routine can judge "the carrier is older than this write" instead of
+        // waiting out `age` / `interval` / the durable attempt window.
+        // ⛔ The carrier itself is NOT touched and opens NO second write path to it (its routine
+        // stays the only writer); ⛔ the predicate is ACTIVE-SET MEMBERSHIP, not `statusChanged`: an
+        // AC filed directly as `active` (prevStatus undefined) is an activation too, while an edit
+        // that moves no membership must leave NO marker (the negative arm).
+        if (owningGoal !== "" && (prevStatus === "active") !== (nextStatus === "active")) {
+          const activeAcs = list()
+            .filter((p) => !isGoalId(String(p.id)) && String(p.goal) === owningGoal && p.status === "active")
+            .map((p) => String(p.id));
+          appendGoalOutcomeInvalidation(workspaceRootForCapability, {
+            goalId: owningGoal,
+            acId: id,
+            from: prevStatus ?? null,
+            to: nextStatus,
+            activeAcs,
+            signature: goalOutcomeActiveSetSignature(activeAcs),
+            ts: new Date().toISOString(),
+          });
         }
       } else if (nextStatus === "active") {
         // AC3 — the HUMAN CONFIRMATION PATH is this EXISTING write, ⛔ not a new verb: when a GOAL is
