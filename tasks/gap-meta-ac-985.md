@@ -45,3 +45,5 @@ AC-985 的 criterion 遍历 goals/ 却用 /^AC-\d+\.md$/ 过滤文件名，而�
   未触碰 `resolveAcceptanceTimeout` / `GoalFrontmatter.timeoutMs` 机制。
 - **标题归一**：实现轮把 `## AC（draft）` / `## DoD（draft）` 改为 done gate 注册的 `## AC` / `## DoD`
   （`packages/quay-native/src/store.ts:2360` 只读后一组名字；draft 变体仅 ready 门注册）。
+## ADR-007 暗轴记录
+- 该轴仍暗,理由:本任务只改 `goals/AC-985-….md` 的 criterion 谓词（记录内的一段 node -e 读数），未新增或移动模块、未改 import 边，L_D/L_G 结构量不变；其验收是行为级 fixture A/B（见上节读数），不是依赖结构读数。
