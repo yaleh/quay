@@ -1,7 +1,7 @@
 ---
 id: gap-meta-lastroundoutcome
 title: drivers 读数必须带轮的终态：被看门狗放弃的轮与完成的轮在读数上同形（running:true 掩盖每轮被杀）
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
