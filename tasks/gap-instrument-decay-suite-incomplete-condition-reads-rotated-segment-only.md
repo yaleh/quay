@@ -69,7 +69,7 @@ decayed[] = {group:"baseline-red-exempt", kind:"rate-stopped", count:127, lastWr
 - [ ] AC1–AC7 全绿。
 - [ ] **真实载体读数（不是 fixture 回显）**：AC1 / AC2 / AC3 / AC6 的读数由**生产** `.quay/fan-in-step-trace.jsonl` 与 `.quay/verification-round.jsonl`（含 archive 段）实跑产生，贴运行时刻、`freshest`、本组的 `count` / `lastWrite`；fixture 只用于 AC5 的正负臂。
 - [ ] 根因写成机制（条件命令只读被轮转的活段），⛔ 不写成「写手停写」；写手路径 `worker-fan-in.ts` 的 diff 为空。
-- [ ] 落地后主检出的同一条 detector 命令里，`suite-incomplete` 带 `count` / `lastWrite` / `condition.exitCode:0` 出现在 `adjudicated[]`；`--now` 越过新 `reviewAfter` 能把它打回 `decayed[]` 并点名新日期 ⇒ 没有引入永久豁免。
+- [ ] 在落地后的主检出复读同一条 detector 命令：`suite-incomplete` 带 `count` / `lastWrite` / `condition.exitCode:0` 出现在 `adjudicated[]`；`--now` 越过新 `reviewAfter` 能把它打回 `decayed[]` 并点名新日期 ⇒ 没有引入永久豁免。
 - [ ] 全历史那 2 条历史遗留无记录原轮（`2026-12-06`）在证据里被打印并说明被窗口边界排除（硬规则 3b：排除本身进读数）。
 - [ ] 落点只在 `plugin/scripts/instrument-decay-check.ts`（`SUITE_INCOMPLETE_TRIGGER_CMD` 及其 reason 的过期证据句）、`plugin/test/instrument-decay-check.test.mjs`、`tasks/gap-instrument-decay-suite-incomplete-condition-reads-rotated-segment-only.md`。⛔ 不改 Shape B 判定逻辑、⛔ 不改 `worker-fan-in.ts`、⛔ 不动另两组的裁定条目、⛔ 不加永久豁免开关、⛔ 不新增 `plugin/scripts/*.ts`。
 
