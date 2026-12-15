@@ -79,7 +79,7 @@ develop 基线已经连续 **1** 次求值非 clean（起点 `2026-12-15T08:22:5
 - [x] AC2（负控两臂，⛔ 抑制不得外溢）：(a) 尝试读 develop 失败（`oom-killed`、零已知红）**仍然**越线（`triggeredBy:["ageMinutes"]`、`suppressed:null`）；(b) 绿轮但带 1 条已知红**仍然**越线。判据：两条用例 pass + 贴出读数。→ EV2
 - [x] AC3（读面区分）：`--develop-red-reading` 对生产载体输出 `crossed:false` ∧ `suppressed:"no-observation-on-green-round"`，同时 `state:"not-evaluated"` / `reds:0` / `reading.consecutiveNonClean:1` 逐字不变。判据：逐字 stdout。→ EV3
 - [x] AC4（载体自洽 + 向后兼容）：旧载体（无 `suppressed` 键）读成 `suppressed:null`；`suppressed` 非空却声明 `crossed:true`/带动作的载体**读不懂**（`bad-prioritySignal:suppressed-with-action`）；未知 token 读不懂。判据：三条断言 pass + 真实生产载体仍可读。→ EV4
-- [ ] AC5（回归）：`bash scripts/test.sh --for-task gap-develop-baseline-fix-20261215t0822z --allow-thin` rc=0。判据：贴出 rc 与 `# tests` / `# pass` / `# fail`。→ EV5
+- [x] AC5（回归）：`bash scripts/test.sh --for-task gap-develop-baseline-fix-20261215t0822z --allow-thin` rc=0。判据：贴出 rc 与 `# tests` / `# pass` / `# fail`。→ EV5
 - [ ] `.quay/develop-red-set.json` 的下一次真实求值写出 `state: "clean"` 且 `consecutiveNonClean: 0`（待外部）
 
 ## Definition of Done
@@ -145,6 +145,22 @@ F_REAL_CARRIER {"evaluated":true,"state":"not-evaluated","reds":0,"suppressed":n
 
 `F_REAL_CARRIER` 读的是**主检出的真实生产载体**（由旧代码写出，含 `action:"filed"`）：新校验器**仍读得懂**，
 `suppressed:null` —— 新增字段是向后兼容的，不会让现网载体变成「读不懂」。
+
+### EV5 — AC5：scoped 门（与 driver 的 fan-in 跑的同一条命令）
+
+```
+$ bash scripts/test.sh --for-task gap-develop-baseline-fix-20261215t0822z --allow-thin
+rc=0
+ℹ tests 227
+ℹ pass 226
+ℹ fail 0
+ℹ skipped 1
+ℹ duration_ms 78315.890807
+tmp-root-telemetry: root=/tmp/quay-suite-993557-rx6itE created=9 reaped=9 leaked=0 evaluated=true
+```
+
+（本条门的 prebuilt-dist 前置是**真实 build 步骤**，在 worktree 内先跑
+`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`；产物不进 git。）
 
 ### EV6 — 生产读数（修复前后，可复跑）
 
