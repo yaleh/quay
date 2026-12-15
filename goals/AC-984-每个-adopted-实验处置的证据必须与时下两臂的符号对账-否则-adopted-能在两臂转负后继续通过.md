@@ -1,7 +1,7 @@
 ---
 id: AC-984
 title: 每个 adopted 实验处置的证据必须与时下两臂的符号对账，否则 adopted 能在两臂转负后继续通过
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -48,4 +48,15 @@ origin: criteria[AC-976].verdict=pass on a criterion that only checks each
   −30.15% point estimate and AC-968 verdict=fail with ciLow<=0, so an adopted
   entry carrying stale positive evidence currently passes while the aggregate is
   negative.
+activatedAt: 2026-12-15T03:18:32.619Z
+statusLog:
+  - at: 2026-12-15T03:18:32.619Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-15T03:18:32.619Z
 ---
