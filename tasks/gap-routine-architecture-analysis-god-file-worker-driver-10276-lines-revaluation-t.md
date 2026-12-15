@@ -69,6 +69,9 @@ File the phase-2 decomposition the investigation already specified: extract R10 
 - 两个新模块按目录登记在 `plugin/scripts/capability-catalog-declarations.json`（QUESTION / CADENCE /
   INVALIDATION / LAST_REAFFIRMED / MATCHING / CONSUMER 六项，`capability-catalog.sh` 读数 466/466 declared、
   0 unclassified）。
+- 任务体直读特许名单随搬家同步：`plugin/scripts/task-file-bypass-check.ts` 的 ALLOWLIST 新增
+  `worker-retry-exemption.ts`（reason + expected=1，搬过去的 `taskTouches` 读），并把 worker-driver 的
+  expected 由**已过期的 4** 校正为实测 10（develop 上本已是 11，本任务搬走 1 个 ⇒ 10；⛔ 不是放宽棘轮）。
 
 ## Dark axis（ADR-007）
 - L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0（搬家后实测，双向零值环；kernelChecked=true）
@@ -89,6 +92,7 @@ File the phase-2 decomposition the investigation already specified: extract R10 
 - `plugin/scripts/worker-retry-exemption.ts`
 - `plugin/scripts/worker-fan-in.ts`
 - `plugin/scripts/capability-catalog-declarations.json`
+- `plugin/scripts/task-file-bypass-check.ts`
 - `plugin/test/worker-driver-retry-classification.test.mjs`
 - `docs/analysis/worker-driver-decomposition-investigation.md`
 - `tasks/gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revaluation-t.md`
