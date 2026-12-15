@@ -15,10 +15,10 @@ extra: {}
 本轮读数（syncHealth.semanticConflict）= `39`，采于 2026-12-15T07:34:28Z，由 meta-driver 机械采集。
 ⚠️ 机制词 `collectSyncHealth` 命中【已完成】任务：gap-meta-call-author-develop-take-develop-30.md[done]、gap-meta-collectsynchealth.md[done]、gap-meta-doc-develop-sync-semantic-take-develop-failed.md[done]、gap-meta-synchealth-doc-to-develop-outcome-invisible.md[done]——问题仍在而任务已 done ⇒ 先查那些任务为何没解决它，⛔ 不要在它们旁边新造一个并行机制。
 
-## AC（draft）
+## Acceptance Criteria
 - [x] `node --experimental-strip-types --input-type=module -e "import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import { collectSyncHealth } from './plugin/scripts/meta-driver.ts';const dir=fs.mkdtempSync(path.join(os.tmpdir(),'synch-ongoing-'));fs.mkdirSync(path.join(dir,'.quay'),{recursive:true});const rows=[{ts:'2026-01-01T00:00:00Z',event:'doc-develop-sync-semantic-take-develop-refused',phase:'take-develop',reason:'dirty-working-tree',offendingPaths:['tasks/x.md']},{ts:'2026-01-01T00:01:00Z',event:'doc-develop-sync-semantic',phase:'begin'},{ts:'2026-01-01T00:02:00Z',event:'doc-develop-sync-semantic-conflict',phase:'merge'},{ts:'2026-01-01T00:03:00Z',event:'doc-develop-sync-semantic',phase:'begin'},{ts:'2026-01-01T00:04:00Z',event:'doc-develop-sync-semantic-conflict',phase:'merge'}];fs.writeFileSync(path.join(dir,'.quay','doc-develop-sync.jsonl'),rows.map(r=>JSON.stringify(r)).join(String.fromCharCode(10)));const h=collectSyncHealth(dir,4);fs.rmSync(dir,{recursive:true,force:true});const exposed=(typeof h.semanticTakeDevelopRefused==='number'&&h.semanticTakeDevelopRefused>0)||JSON.stringify(h).includes('dirty-working-tree');if(!exposed){console.error('窗口内两次 semantic-conflict 没有计入的终局，syncHealth 也不暴露仍在持续的 take-develop 拒绝（refused='+h.semanticTakeDevelopRefused+' resolved='+h.semanticResolved+' conflict='+h.semanticConflict+'）');process.exit(1);}console.log(JSON.stringify({exposed:true,refused:h.semanticTakeDevelopRefused,conflict:h.semanticConflict}));"` ⇒ 载体里存在一条仍在持续（其后没有清除事件）的 take-develop 拒绝时，即使该事件落在计数窗口之外，collectSyncHealth 也必须把它暴露出来（refused 计数非零，或以某个字段带出该拒绝的成因）；这样「一直在被拒绝」与「失败了没落痕」在读数上不再同形。
 
-## DoD（draft）
+## Definition of Done
 - [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
 - [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
@@ -48,4 +48,4 @@ extra: {}
 
 **不新建并行机制（DoD2）**：持续态的判据与**写侧消抖共用同一个扫描器**（`driver-filters.scanOngoingTakeDevelopRefusal`，`isSyncClearedEvent` 是同一个「已清除」定义）——读侧说「仍在拒绝」与写侧说「同因不重复落痕」现在是同一件事（硬规则 5b），⛔ 不是又抄一份「末尾往回扫」。`driver-filters` 既有 103 例、`meta-driver` 既有+新增 223 例全绿 ⇒ 消抖行为未变。
 
-- L_D/L_G：该轴仍暗,理由: 本任务只在既有 syncHealth 读数上增加字段与计数、并把写侧已有的扫描逻辑提成一个共用导出，meta-driver→driver-filters 的 import 边【改前已存在】、未新增模块间依赖边、未改包结构，无可采的数值读数。
+- 该轴仍暗,理由: 本任务只在既有 syncHealth 读数上增加字段与计数，并把写侧已有的末尾回溯扫描提成一个共用导出；meta-driver→driver-filters 的 import 边改前已存在，未新增模块间依赖边、未改包结构，无可采的数值读数。
