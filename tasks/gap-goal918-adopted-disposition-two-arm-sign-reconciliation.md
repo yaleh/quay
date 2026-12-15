@@ -2,7 +2,7 @@
 id: gap-goal918-adopted-disposition-two-arm-sign-reconciliation
 title: AC-984 的符号对账只在读面成立：producer 的 buildExperiments({root}) 从不读两臂，adopted 条目可与
   −25.14% 的聚合并存并写成 evaluated:true —— 在写面加 adopted×两臂符号对账（反向 ⇒ 具名 not-evaluated）
-status: todo
+status: ready
 labels:
   - gap
   - mechanism
