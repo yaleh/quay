@@ -51,15 +51,45 @@ git add -A
 GIT_AUTHOR_DATE="2026-08-01T00:00:00Z" GIT_COMMITTER_DATE="2026-08-01T00:00:00Z" \
   git commit -q -m "chore: gitignore"
 
+# ── capture, DON'T swallow (tasks/gap-checker-mutation-precondition-three-state, Plan 3) ─────────────
+# ⛔ `checker_cmd` used to end with `>/dev/null 2>&1`. A node child that DIED (V8's
+# `FatalProcessOutOfMemory`, `Failed to reserve virtual memory`, an assertion) then left the CI log
+# with only the shell's `Aborted (core dumped)` line — the crash's FIRST line, the only reading that
+# says WHY, was discarded by this case. Now each subprocess's stdout+stderr is captured; on a NON-ZERO
+# exit the last ${TAIL_LINES} lines go to stderr, which the mutation runner captures and streams into
+# the static-phase log. The exit code still drives this case's protocol ($?), so the
+# pass/stayed-green/always-red vocabulary is unchanged — and the arms that EXPECT a RED (③/⑥, the
+# injected unknown forms) legitimately replay their output too, which is what makes a real crash
+# distinguishable from an expected rejection in the same log.
+TAIL_LINES=20
+run_captured() {
+  local out rc=0
+  out="$("$@" 2>&1)" || rc=$?
+  if [ "${rc}" -ne 0 ] && [ -n "${out}" ]; then
+    printf -- '── subprocess failed (exit %s): %s ──\n' "${rc}" "$*" >&2
+    printf '%s\n' "${out}" | tail -n "${TAIL_LINES}" >&2
+  fi
+  return "${rc}"
+}
+
 checker_cmd() {
-  node --no-warnings --experimental-strip-types "${checker_dir}/direct-to-develop-bypass-check.ts" \
-    --root "${repo}" >/dev/null 2>&1
+  run_captured node --no-warnings --experimental-strip-types "${checker_dir}/direct-to-develop-bypass-check.ts" \
+    --root "${repo}"
 }
 
 # 退出码 + JSON 读数分开取（bash 里同时拿两者要么靠临时文件、要么跑两次——两次更清楚，单次 ~0.4s）。
+# stdout 直通（调用方要解析 JSON）；⛔ stderr 不再丢进 /dev/null：失败时回显尾部，否则一个崩溃的
+# `--json` 调用只会让下游 JSON.parse 失败，而崩溃首行什么都读不到。
 checker_json() {
+  local err_file="${workdir}/checker-json.stderr" rc=0
   node --no-warnings --experimental-strip-types "${checker_dir}/direct-to-develop-bypass-check.ts" \
-    --root "${repo}" --json 2>/dev/null
+    --root "${repo}" --json 2>"${err_file}" || rc=$?
+  if [ "${rc}" -ne 0 ] && [ -s "${err_file}" ]; then
+    printf -- '── checker --json failed (exit %s) ──\n' "${rc}" >&2
+    tail -n "${TAIL_LINES}" "${err_file}" >&2
+  fi
+  rm -f "${err_file}"
+  return "${rc}"
 }
 
 # GREEN baseline: only a design-internal direct commit → exit 0.

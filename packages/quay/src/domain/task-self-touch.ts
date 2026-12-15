@@ -24,6 +24,13 @@
 // `touches-parser.ts` (gap-touches-parser-early-subheading-latch-hides-declaration): an EXACT
 // `Touches` heading wins, otherwise the highest level; the section ends at the next heading of ANY
 // depth. Moving it here is a MOVE, not a rewrite — the parser parity test stays the golden.
+//
+// Consumers of the SECTION LOCATOR below (all read this one function object, never a copy):
+//   · `plugin/scripts/touches-parser.ts` (re-export → the methodology judges);
+//   · `domain/task-dedup.ts` (concept dedup);
+//   · `observation/blocking.ts` (Core's cross-task blocking display) — adopted by
+//     gap-routine-semantic-dedup-scan-extract-touches-section-two-rules, whose finding measured the
+//     two rules diverging on 5 of 3518 store bodies (the local latch read ZERO entries there).
 
 import { normalizeTouchEntry, stripTouchQuotes } from "./touches-annotation.ts";
 
