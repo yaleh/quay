@@ -159,6 +159,10 @@ const fact = (id, { status = "achieved", goal = GOAL_ID, criterion = null } = {}
 
 const GUARDRAIL_CRITERION = `node -e "const d=JSON.parse(require('fs').readFileSync('.quay/throughput-ab.json','utf8'));if(!d.guardrails.evaluated)process.exit(3)"`;
 const CARRIER_CRITERION = `node -e "JSON.parse(require('fs').readFileSync('.quay/throughput-ab.json','utf8'))"`;
+/** The CONSUMER shape (AC-987's shipped criterion): carries BOTH scope tokens — `guardrails` and the
+ *  carrier path — and additionally reads the field the producer is computing. It must stay out of
+ *  the candidate set, otherwise the reading it checks can never become measured. */
+const CONSUMER_CRITERION = `node -e "const d=JSON.parse(require('fs').readFileSync('.quay/throughput-ab.json','utf8'));if(!d.guardrails.evaluated)process.exit(3);if(!Array.isArray(d.goalOutcome.contradictedAchieved))process.exit(3)"`;
 
 // ── (a) the field is published at the goal level and notMet is NOT polluted ──────────────────────
 
@@ -256,13 +260,19 @@ test("(c) candidates = achieved ∧ GOAL-918 ∧ criterion decided by THIS carri
     fact("AC-973", { criterion: GUARDRAIL_CRITERION }),
     fact("AC-986", { criterion: CARRIER_CRITERION }),
     // An ACTIVE AC is not a claim of achievement — the refutation question does not apply to it.
-    fact("AC-987", { status: "active", criterion: GUARDRAIL_CRITERION }),
+    fact("AC-990", { status: "active", criterion: GUARDRAIL_CRITERION }),
     // A sibling goal's AC is not this goal-level conclusion's business.
     fact("AC-900", { goal: "GOAL-919", criterion: GUARDRAIL_CRITERION }),
     // No criterion ⇒ nothing to run (the goal store reports that as its own `no-criterion` kind).
     fact("AC-901", { criterion: null }),
     // Names the guards but does NOT read this carrier ⇒ not evidence about this document.
     fact("AC-902", { criterion: `node -e "console.log('guardrails')"` }),
+    // THE READING'S OWN CONSUMER — AC-987's shipped shape: achieved, names the guards, reads the
+    // carrier, AND reads the field this build produces. The token pair alone would select it, but
+    // running it here judges a draft whose `contradictedAchieved` is still the null being computed
+    // (its exit 3 ⇒ evaluated:false ⇒ the field stays null ⇒ exit 3 forever). Self-reference, not
+    // an id special-case: any criterion naming the produced field is downstream of the reading.
+    fact("AC-987", { criterion: CONSUMER_CRITERION }),
   ]);
   assert.deepEqual(
     candidates.map((c) => c.id),
