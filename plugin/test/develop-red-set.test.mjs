@@ -53,6 +53,10 @@ import {
   fileDevelopRedPriorityTask,
 } from "../scripts/worker-fan-in.ts";
 import { applyDevelopRedObservation, greenRoundWithoutDevelopObservation } from "../scripts/worker-driver.ts";
+// The FILED BODY is judged by these two shipped judges — imported, never re-implemented (a private
+// copy of the `（待外部）` predicate would be exactly the drift this test exists to catch).
+import { isExternalVerificationItem } from "../scripts/ready-pool-check.ts";
+import { flipAcGateVerdict } from "../scripts/fan-in-ac-completion-gate.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
@@ -1301,6 +1305,43 @@ test("AC2 (above, N arm) — crossing N consecutive non-clean files ONE priority
   assert.equal(res.prioritySignal.action, "already-filed");
   assert.equal(res.prioritySignal.taskId, spec.taskId);
   assert.equal(filed.length, 1, "同一连续段只立一次案");
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+// ── the FILED BODY must be landable by the flip gate ────────────────────────────────────────────────
+// 病（2026-12-15T13:19Z 的生产实例）：`renderDevelopRedPriorityBody` 把 `（待外部）` 写进反引号里
+// （`` `（待外部）` ``），于是条目的最后一个文本是**反引号**，而 `isExternalVerificationItem` 是
+// **位置判据** `/（待外部）\s*[。.]*\s*$/` ⇒ 判成「未标注」⇒ fail-closed 默认读成 `（待本任务）` ⇒
+// `fan-in-ac-completion-gate` 拒翻 ⇒ 每一条机械立出的基线修复任务一到就要一个 worker 轮次去重写自己的
+// AC 文本。判据不是「body 里出现了 `（待外部）` 这个词」（那在反引号里也成立），而是**shipped 分类器
+// 对它的回答**。
+test("AC2 (filing spec) — the mechanically filed body is LANDABLE: the shipped classifier reads its two （待外部） items as external", () => {
+  const root = tmpRoot("filed-body-landable");
+  const D = "f".repeat(40);
+  const filed = [];
+  const pri = { enabled: true, filer: makeFiler(root, filed) };
+  for (const t of ["2026-12-11T00:00:00.000Z", "2026-12-11T00:10:00.000Z", "2026-12-11T00:20:00.000Z"]) {
+    applyRed(root, obs({ develop: D, evaluatedAt: t, points: [RED_POINT()], evaluatedFiles: ["plugin/test/a.test.mjs"] }), { priority: pri });
+  }
+  assert.equal(filed.length, 1, "premise: the streak filed one task");
+  const body = filed[0].body;
+
+  const items = body.split("\n").filter((l) => /^- \[ \]/.test(l)).map((l) => l.replace(/^- \[ \] /, ""));
+  assert.equal(items.length, 3, `premise: two AC items + one DoD item, got ${JSON.stringify(items)}`);
+  // Every unchecked item is READ by the shipped classifier as the enum value the template declares.
+  assert.equal(isExternalVerificationItem(items[0]), false, "AC1 is this executor's own arm — （待本任务） must NOT read as external");
+  assert.equal(isExternalVerificationItem(items[1]), true, "AC2 declares （待外部） — the shipped classifier must SEE it (a backtick-wrapped marker is invisible)");
+  assert.equal(isExternalVerificationItem(items[2]), true, "the DoD item declares （待外部） — same");
+
+  // …and the gate the fan-in actually runs agrees: refused as filed (the executor's arm is open)…
+  assert.equal(flipAcGateVerdict(body).status, "fail", "as filed, the executor still owes its own arm");
+  // …and LANDABLE the moment the executor ticks its own arm. This is the reading the defect broke:
+  // pre-fix this stayed `fail` forever, because the two （待外部） items were read as 待本任务.
+  const ticked = body.replace("- [ ] `node --test", "- [x] `node --test");
+  const verdict = flipAcGateVerdict(ticked);
+  assert.equal(verdict.status, "pass-external", `AC1 ticked ⇒ only （待外部） items remain ⇒ flip allowed, got ${JSON.stringify(verdict)}`);
+  assert.equal(verdict.total, 3);
+  assert.equal(verdict.checked, 1);
   fs.rmSync(root, { recursive: true, force: true });
 });
 
