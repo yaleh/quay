@@ -3385,13 +3385,28 @@ function emitFanInTransitionEvent(
  *  gap-fan-in-flip-done-already-done-not-landed：「先 flip 后 ff」（人 2026-08-14 裁定）留下的
  *  「done 但未落地」不一致中间态（worktree 已翻 done、develop 未含落地提交）在重跑时收敛——读到
  *  `status: done` 先判真落地：
- *    - 已真落地（mergeTarget 的 tasks/<task>.md status=done）⇒ skip（不 reset、不重翻，返回 ok）；
- *    - 未真落地（mergeTarget 仍是 ready / 读不到）⇒ reset 到 ready 再 flip（两提交，ff 落在新 flip tip）。
+ *    - 已真落地（mergeTarget 的 tasks/<task>.md status=done）⇒ skip（不重翻、不写事件，返回 ok）；
+ *    - 未真落地（mergeTarget 仍是 ready / 读不到）⇒ **一次落地只写一条 `ready→done`**（见下条）。
  *  正常 `status: ready` 的 flip 行为不变（AC4）。判落地用「mergeTarget 的任务文件 status」直接量
  *  （⛔ 不各写一遍 computeLandingState 的 landing 判定——本函数只判 flip 侧的一致性）。
  *
- *  gap-task-status-events-contract-v1：每次提交成功后 emit 一行 v1 转移事件（reset 与 flip 各一行
- *  ——它们是两次真实的 status 变更）。`ctx.root` 是工作区根（事件载体 `.quay/task-status-events.jsonl`
+ *  gap-goal918-flipreset-emits-done-ready-per-landing（2026-12-15）：收敛**不再 reset 回 ready 再翻**。
+ *  旧写法为一次落地写了两条 v1 事件（`done→ready` + `ready→done`），而那条 `done→ready` 是**分支内
+ *  簿记**——它从未在 mergeTarget 上成立过（mergeTarget 全程是 ready），却因为与下一条 `ready→done` 只差
+ *  约 70ms、落在 `.quay/task-status-events.jsonl` 里，被 AC-973 的 `regressionPerLandedTask`
+ *  （定义逐字是 "the share rolled back after landing"）计成「落地后回滚」：窗口内该护栏分子 15/16 由它
+ *  贡献、事件率 0.467/h，是四条护栏里唯一仍在增长的一条（另三条分子已冻结）。
+ *  现在的语义：**任务文件停在 done 上，落地本身（ff）把它带到 mergeTarget** —— 对同一任务只 emit 一条
+ *  `ready→done`。
+ *    - `evidence.commit` 必须是**真的携带这份 done blob** 的提交：HEAD 的 `tasks/<task>.md` blob 与
+ *      landing 内容逐字相同时复用 HEAD（tip 不变 ⇒ 8.9 记的 candidateSha 仍是刚被验过的那棵树）；
+ *      不同（工作树脏 / 从未提交）⇒ 照常提交一次（那是**真实**的 status 写入，仍 emit）。
+ *      ⛔ 不造空提交：`git commit --allow-empty` 的 message 会声称一次 git 历史里看不见的翻转。
+ *    - `at` = 本次 fan-in 落地的时刻（这次把 done 带到 mergeTarget 的时刻），⛔ 不是复用提交的提交时刻。
+ *
+ *  gap-task-status-events-contract-v1：每次**真实**写入的 status 变更 emit 一行 v1 转移事件（复用的
+ *  分支没有新写入，emit 的是这次落地的 `ready→done`；⛔ 不存在「有变更但不 emit」的静默抑制——旧 reset
+ *  提交被整条删除，不是被静音）。`ctx.root` 是工作区根（事件载体 `.quay/task-status-events.jsonl`
  *  所在），`ctx.cause.runId` 是本轮 fan-in 的过程 id。⛔ 事件 emit 失败不改判 ok（内核 fail-open +
  *  计数 + stderr；缺口归 reconcile）。 */
 async function flipTaskDone(
@@ -3423,24 +3438,29 @@ async function flipTaskDone(
     return res;
   }
   if (from === "done") {
-    // done 已存在：判真落地（mergeTarget 的任务文件是否已 done）。已落地 ⇒ skip；未落地 ⇒ reset→flip。
+    // done 已存在：判真落地（mergeTarget 的任务文件是否已 done）。已落地 ⇒ skip（无写入 ⇒ 无事件）；
+    // 未落地 ⇒ 收敛，且【只】emit 一条 ready→done（gap-goal918-flipreset-emits-done-ready-per-landing）。
     const landed = await fetchTaskStatusAtRef(worktree, mergeTarget, task);
     if (landed === "done") return { ok: true, reason: null };
-    const reset = patchStatusField(split.frontmatterRaw, "ready");
-    if (!reset.ok) return { ok: false, reason: `reset to ready failed: ${reset.reason}` };
-    const resetText = rebuild(reset.fm);
-    const resetResult = await commitTaskStatusChange(
-      worktree, task, file, resetText,
-      `tasks: reset ${task} done→ready（fan-in 收敛「done 未落地」中间态）`,
-    );
-    if (!resetResult.ok) return resetResult;
-    emitFanInTransitionEvent(ctx, task, "done", "ready", resetResult.at, resetText, resetResult.commit, "worker-fan-in flipTaskDone reset");
-    const flipped = patchStatusField(reset.fm, "done");
-    if (!flipped.ok) return { ok: false, reason: `flip after reset failed: ${flipped.reason}` };
-    const flipText = rebuild(flipped.fm);
-    const flipResult = await commitTaskStatusChange(worktree, task, file, flipText, flipMessage);
-    if (flipResult.ok) emitFanInTransitionEvent(ctx, task, "ready", "done", flipResult.at, flipText, flipResult.commit, "worker-fan-in flipTaskDone");
-    return flipResult;
+    const flipped = patchStatusField(split.frontmatterRaw, "done");
+    if (!flipped.ok) return { ok: false, reason: `flip failed: ${flipped.reason}` };
+    const landText = rebuild(flipped.fm);
+    // 该提交必须真的携带这份 done blob，否则 evidence.statusBlobSha 与 `commit:tasks/<task>.md` 不是
+    // 同一个 blob（读者无从核验）。HEAD 已逐字携带 ⇒ 复用（tip 不变）；否则提交一次真实的写入。
+    const tipBlob = await mechSh(["git", "-C", worktree, "rev-parse", "--verify", `HEAD:tasks/${task}.md`], 30_000);
+    const tipSha = tipBlob.ok ? tipBlob.stdout.trim() : "";
+    if (tipSha === gitBlobSha(landText)) {
+      const head = await mechSh(["git", "-C", worktree, "rev-parse", "HEAD"], 30_000);
+      const headSha = head.ok ? head.stdout.trim() : "";
+      emitFanInTransitionEvent(
+        ctx, task, "ready", "done", new Date().toISOString(), landText,
+        /^[0-9a-f]{40,64}$/i.test(headSha) ? headSha : null, "worker-fan-in flipTaskDone",
+      );
+      return { ok: true, reason: null };
+    }
+    const res = await commitTaskStatusChange(worktree, task, file, landText, flipMessage);
+    if (res.ok) emitFanInTransitionEvent(ctx, task, "ready", "done", res.at, landText, res.commit, "worker-fan-in flipTaskDone");
+    return res;
   }
   return { ok: false, reason: `expected status 'ready' or 'done', got ${from === null ? "none" : JSON.stringify(from)}` };
 }
