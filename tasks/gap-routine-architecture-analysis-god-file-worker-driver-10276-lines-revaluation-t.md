@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revalua
 title: "architecture-analysis: plugin/scripts/worker-driver.ts is 10276 lines
   with 249 export statements / 150 exported functions (next-largest plugin
   script goal-driver.ts 7188, next-larg"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
