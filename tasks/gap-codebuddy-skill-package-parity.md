@@ -54,6 +54,7 @@ resume n/a：包构建幂等，无长跑作业或外部资源
 - `tasks/gap-codebuddy-skill-package-parity.md`
 - `plugin/hosts.json`
 - `plugin/codebuddy/.codebuddy-plugin/plugin.json`
+- `plugin/codebuddy/.mcp.json`
 - `plugin/codebuddy/mcp_config.json`
 - `plugin/codebuddy/skills/*`
 - `plugin/skills/*/SKILL.md`
@@ -61,6 +62,8 @@ resume n/a：包构建幂等，无长跑作业或外部资源
 - `plugin/scripts/codebuddy-plugin-install.sh`
 - `plugin/scripts/host-parity-check.ts`
 - `plugin/scripts/codebuddy-stage1-selfcheck.ts`
+- `plugin/scripts/host-doctor.ts`
+- `plugin/scripts/checker-mutation-cases/host-parity-check.sh`
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/test/host-parity-check.test.mjs`
 - `plugin/test/host-skill-mapping.test.mjs`
