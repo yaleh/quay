@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { connectStdioServer } from "../../quay/src/mcp-server-bootstrap.ts";
 import { z } from "zod";
 import { createStore } from "./store.ts";
 // ADR store is a generic filesystem-frontmatter store, now owned by `quay`
@@ -762,21 +762,9 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
     }
   );
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  // Connect + stdin-EOF shutdown live in the ONE shared bootstrap (also used by Core,
+  // quay-github and quay-backlog) so no Provider can silently drift out of it.
+  await connectStdioServer(server);
   // Server now runs until stdin closes; log to stderr (stdout is the MCP channel).
   console.error(`quay-native mcp: serving tasks from ${tasksDir}, ADRs from ${resolvedAdrDir}, meta from ${resolvedMetaDir}`);
-
-  // gap-suite-speedup (task gap-suite-speedup): when the client disconnects
-  // (stdin EOF), close the transport so the process exits promptly. The SDK
-  // StdioServerTransport only watches stdin for 'data'/'error', never
-  // 'end'/'close' — so a disconnected server whose event loop still holds a
-  // live handle would otherwise never drain, and an SDK client's
-  // StdioClientTransport.close() would fall back to its 2s SIGTERM timeout.
-  // Closing the transport on stdin EOF drains those handles so the process
-  // exits on its own. No behavior change to serving: only shutdown becomes
-  // prompt.
-  process.stdin.on("close", () => {
-    void transport.close();
-  });
 }
