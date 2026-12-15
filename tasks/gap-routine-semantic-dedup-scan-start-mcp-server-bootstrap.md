@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-start-mcp-server-bootstrap
 title: "semantic-dedup-scan: Per-provider entries are the intended ABI shape,
   but the bootstrap scaffolding is copy-paste and already drifted:
   native/github/core install the stdin-close sh"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
