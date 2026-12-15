@@ -16,6 +16,9 @@ import { parseFrontmatter } from "../core/frontmatter-store-base.ts";
 // gap-routine-semantic-dedup-scan-parse-touch-paths for the whole bullet→path pipeline). The kernel
 // is the one location both layers reach without a `packages/**` → `plugin/**` reverse edge.
 import { parseTouchBulletPaths } from "../domain/touches-annotation.ts";
+// The SECTION LOCATOR — the ONE selection rule, shared with plugin/scripts/touches-parser.ts via the
+// domain leaf (task gap-routine-semantic-dedup-scan-extract-touches-section-two-rules).
+import { extractTouchesSection } from "../domain/task-self-touch.ts";
 import type { InFlightTask } from "./model.ts";
 
 // ── Cross-task blocking visibility (gap-webui-cross-task-blocking-visibility) ───────────────────
@@ -42,13 +45,18 @@ import type { InFlightTask } from "./model.ts";
 // overlap", which is the same judgment surface the tick-log prose describes, while slot-refill's own
 // expand-and-check remains the single dispatch truth.
 //
-// ⚠️ The SECTION LOCATOR (`extractTouchesSection` below) is still a local simplification of the
-// plugin's, NOT shared: it takes the FIRST heading matching /^touches\b/i, while the plugin's adds the
-// exact-`Touches`-wins + highest-level tie-break selection rule (gap-touches-parser-early-subheading-
-// latch-hides-declaration). The two agree on every task body in this store today; the difference only
-// shows on an early `### Touches …` subheading, where core would latch early and read no entries.
-// Left as-is by the extraction task above (its finding names the ENTRY pipeline): changing it also
-// changes which rows the display shows, which needs its own before/after evidence.
+// The SECTION LOCATOR is now shared too (task gap-routine-semantic-dedup-scan-extract-touches-
+// section-two-rules, filed off the `semantic-dedup-scan` routine's `same-symbol-multi-file` finding).
+// This module used to carry a local latch — "the FIRST heading matching /^touches\b/i" — while the
+// domain/plugin rule is exact-`Touches`-wins, else highest level
+// (gap-touches-parser-early-subheading-latch-hides-declaration). The two were NOT in agreement on
+// "every task body in this store", as the note here previously claimed: measured over `tasks/*.md`
+// (3518 bodies), 5 bodies read ZERO declared Touches under the local latch and 5–9 under the shared
+// rule — each carries an earlier `### Touches <prose>` subheading (e.g.
+// gap-init-summary-workspace-ready-prints-parent-dir.md: `### Touches widening (transport, not scope
+// creep)` at :79 before `## Touches` at :85). Those 5 tasks therefore showed no blocking rows at all.
+// Adopting the domain function object makes a second selection rule structurally impossible, the same
+// move gap-routine-semantic-dedup-scan-parse-touch-paths made for the entry pipeline.
 
 /** A task's blocking-relevant facts, parsed from its on-disk `tasks/<id>.md`. */
 export interface BlockingTask {
@@ -60,25 +68,13 @@ export interface BlockingTask {
   touches: string[];
 }
 
-/** Locate the `## Touches` section of a task body (mirrors touches-parser.ts extractTouchesSection). */
-export function extractTouchesSection(body: string): { hasSection: boolean; section: string } {
-  const lines = String(body ?? "").split(/\r?\n/);
-  let inSection = false;
-  let hasSection = false;
-  const out: string[] = [];
-  for (const raw of lines) {
-    const line = raw.trimEnd();
-    const heading = line.match(/^#{1,6}\s+(.*)$/);
-    if (heading) {
-      if (inSection) break; // the next heading of any depth ends the section
-      inSection = /^touches\b/i.test(heading[1].trim());
-      if (inSection) hasSection = true;
-      continue;
-    }
-    if (inSection) out.push(line);
-  }
-  return { hasSection, section: out.join("\n") };
-}
+// The SECTION LOCATOR: ONE definition in the domain leaf (`../domain/task-self-touch.ts`), the same
+// function object the plugin's touches-parser.ts re-exports. Re-exported here because
+// `observation.ts` does `export *` from this module and its readers import the name from Core's
+// observation surface. `body` (frontmatter already stripped by `readTaskBlockingInputs`) is a full
+// text as far as the locator is concerned — it scans headings only.
+export { extractTouchesSection };
+export type { TouchesSectionReading } from "../domain/task-self-touch.ts";
 
 // Touches-entry pipeline: ONE definition in the kernel leaf (`./domain/touches-annotation.ts`),
 // shared with plugin/scripts/touches-parser.ts. This module used to carry a hand-maintained mirror of
