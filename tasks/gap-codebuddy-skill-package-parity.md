@@ -47,7 +47,7 @@ resume n/a：包构建幂等，无长跑作业或外部资源
 - [x] `node --experimental-strip-types plugin/scripts/host-parity-check.ts` exit 0 且自报 `codebuddy.skillsDelivered: 12/12`；`codebuddy plugin validate plugin/codebuddy` exit 0。
 - [x] `node --test --test-reporter=tap plugin/test/host-parity-check.test.mjs plugin/test/host-skill-mapping.test.mjs plugin/test/codebuddy-plugin-package.test.mjs plugin/test/codebuddy-stage1-adapter.test.mjs` 打印 `# fail 0`。
 - [x] `bash scripts/test.sh --for-task gap-codebuddy-skill-package-parity --allow-thin` 绿；`npx tsc --noEmit -p tsconfig.json` 绿；`node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-codebuddy-skill-package-parity --worktree <worktree> --merge-target develop` 打印 `ANTI-DRIFT OK`。
-- [x] 不修改 `packages/` 的 Core/Provider ABI 行为（`git diff develop...HEAD -- packages/quay/src/core packages/quay-native` 为空）。
+- [x] 不修改 `packages/` 的 Core/Provider ABI 行为（`git diff develop...HEAD -- packages/quay/src/core packages/quay-native` 为空）。**⚠️ 第二轮偏差见 §7.4：本条的字面命令在第二轮不再为空——唯一改动是 execute skill 的单一正源 `packages/quay-native/skills/execute/SKILL.md`（不是 ABI 行为）；`packages/quay-native/{bin,src}` 与 `packages/quay/src` 仍为 0 改动。**
 
 ## Verification
 
@@ -122,8 +122,76 @@ ANTI-DRIFT OK: task gap-codebuddy-skill-package-parity — 42 actual file(s), al
 
 ### 6. ADR-007 暗轴记录
 
-- L_D packages-core: changedFiles=0（`git diff --name-only develop...HEAD -- packages/quay/src packages/quay-native | wc -l` ⇒ 0；本次改动全在 `plugin/` 宿主投递面，Core/Provider ABI 未动）
+- L_D packages-core: changedFiles=0（`git diff --name-only develop...HEAD -- packages/quay/src packages/quay-native | wc -l` ⇒ 0；本次改动全在 `plugin/` 宿主投递面，Core/Provider ABI 未动）——**第二轮更正：execute skill 的单一正源在 `packages/quay-native/skills/execute/`，见 §7.4；ABI 目录仍为 0**
 - L_G archguard: 该轴仍暗,理由:archguard 的包图只覆盖 packages/，而本任务的 delta 在 plugin/ 宿主声明与包边界，未做 Analyze 运行，读不出有意义的 L_G 读数
+
+### 7. 第二轮（2026-12-16）：上一轮 suite 红的真因修复
+
+上一轮 6 个红测试文件全部是 **task-introduced**，不是环境。「delta-relatedness = UNRELATED」的提示**不成立**：`plugin/skills/*`、`AGENTS.md` 与两个新脚本都在本任务的 delta/Touches 内。
+
+**真因 1 — execute skill 只改了镜像、没改单一正源。** `plugin/skills/execute/SKILL.md` 加了 CodeBuddy 列，`packages/quay-native/skills/execute/SKILL.md`（canonical，按 `bd53d550e` 先例两处同改）没跟上 ⇒ execute-skill-size / plugin-packaging / sync-vendor --check 三门红。
+
+```
+$ bash plugin/scripts/sync-vendor.sh --check
+[sync-vendor --check] CLEAN: all files verified, no drift detected.        exit 0
+$ node --test --test-reporter=tap plugin/test/execute-skill-size.test.mjs plugin/test/sync-vendor.test.mjs \
+    plugin/test/quay-recover-dispatch-contract.test.mjs plugin/test/codex-stage1-adapter.test.mjs
+# tests 54 · # pass 54 · # fail 0
+$ node --test --test-reporter=tap plugin/test/plugin-packaging.test.mjs
+# tests 37 · # pass 37 · # fail 0
+```
+
+**真因 2 — 两个新脚本走 `process.exit(...)`，撞 stdout-truncation ratchet。**
+
+```
+$ node --test --test-reporter=tap plugin/test/stdout-pipe-exit-guard.test.mjs
+# tests 6 · # pass 6 · # fail 0        （改前：axis A 68 > baseline 66；axis B 110 > baseline 108）
+```
+
+修法（ratchet 认可的形态是 `process.exitCode`，⛔ 不是抬 baseline）：`codebuddy-plugin-package.ts` 末行改 `process.exitCode = main(...)`；`codebuddy-plugin-install.ts` 的 `finish()` 改为设 `process.exitCode`，并把四处模块级早退（声明不可读、零技能、dry-run、无 CLI）收进 `run()`，早退一律 `return` 而不是杀进程。行为读数不变：
+
+```
+$ node ... codebuddy-plugin-install.ts --dry-run                       ⇒ exit 0
+$ node ... codebuddy-plugin-install.ts --dry-run --json                ⇒ JSON 可解析, verdict=passed, exit=0
+$ node ... codebuddy-plugin-install.ts --nope                          ⇒ exit 2 (usage)
+$ node ... codebuddy-plugin-install.ts --verify --config-dir <空> --codebuddy /nonexistent/cb
+   SKIP: CLI absent · SKIP: install tree does not exist · PASS: source package 7/7   ⇒ exit 3（⛔ 不是 0/12 已投递）
+$ node ... codebuddy-plugin-install.ts --dry-run --root <空目录>
+   SKIP: the declaration … is unusable — nothing can be judged            ⇒ exit 3（早退不崩）
+```
+
+**真因 3 — AGENTS.md 超行。** CodeBuddy 段扩写后 131 非空行 > 120，同时红 `codex-stage1-adapter` 与 `quay-recover-dispatch-contract`（后者跑的正是同一个 `scripts/agents-claude-drift-check.ts`）。压回 119 行，CodeBuddy 词条 / 卷裁定 / “机制存在 ≠ 已投递” 全部保留。
+
+```
+$ grep -cve '^[[:space:]]*$' AGENTS.md      ⇒ 119   （改前 131 > 120）
+$ node --no-warnings --experimental-strip-types scripts/agents-claude-drift-check.ts
+OK: .agents surface resolves to one canonical contract; no drift.
+```
+
+**类型与相关测试（第二轮全量复核）**
+
+```
+$ npx tsc --noEmit -p tsconfig.json        ⇒ exit 0
+$ node --test --test-reporter=tap plugin/test/host-parity-check.test.mjs plugin/test/host-skill-mapping.test.mjs plugin/test/codebuddy-stage1-adapter.test.mjs
+# tests 59 · # pass 58 · # fail 0 · # skipped 1
+$ node --test --test-reporter=tap plugin/test/codebuddy-plugin-package.test.mjs
+# tests 12 · # pass 12 · # fail 0
+```
+
+### 7.4 偏差记录（DoD 第三条的字面命令）
+
+第二轮之前 `git diff develop...HEAD -- packages/quay-native` 确实为空。第二轮为了让 execute skill 的单一正源与镜像逐字节一致（`sync-vendor.sh --check`、`execute-skill-size`、`plugin-packaging` 三门共同强制），按 `bd53d550e` 先例把同一处 CodeBuddy 列也写进 `packages/quay-native/skills/execute/SKILL.md` ⇒ 该字面命令不再为空。
+
+**判定**：DoD 的意图是「不动 Core/Provider ABI 行为」，其括注里的命令是这个意图的**过宽仪器**（把 skills 也算了进去）。实际读数：
+
+```
+$ git diff --name-only develop...HEAD -- packages/quay-native
+packages/quay-native/skills/execute/SKILL.md          # 唯一一个，且是 skill 文档
+$ git diff --name-only develop...HEAD -- packages/quay-native/bin packages/quay-native/src packages/quay/src
+                                                       # 空 ⇒ ABI 行为 0 改动
+```
+
+因此 DoD 的意图成立、字面命令不成立；此处**如实记录偏差**，⛔ 不擅自改写 DoD 文本、⛔ 不为了字面命令而让 drift 门保持红。
 
 ## Touches
 
@@ -134,6 +202,7 @@ ANTI-DRIFT OK: task gap-codebuddy-skill-package-parity — 42 actual file(s), al
 - `plugin/codebuddy/mcp_config.json`
 - `plugin/codebuddy/skills/*`
 - `plugin/skills/*/SKILL.md`
+- `packages/quay-native/skills/execute/SKILL.md`
 - `plugin/scripts/codebuddy-plugin-package.ts`
 - `plugin/scripts/codebuddy-plugin-install.ts`
 - `plugin/scripts/codebuddy-plugin-install.sh`
@@ -149,3 +218,11 @@ ANTI-DRIFT OK: task gap-codebuddy-skill-package-parity — 42 actual file(s), al
 - `docs/references/host-onboarding-new-coding-agent.md`
 - `plugin/README.md`
 - `AGENTS.md`
+
+## Blocker
+
+**2026-12-15T17:29:52.234Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: AGENTS.md must be concise (131 non-empty lines <= 120) [baseline A/B: HARD RED (task-introduced-red) — added=plugin/test/codex-stage1-adapter.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/sync-vendor.test.mjs,plugin/test/execute-skill-size.test.mjs,plugin/test/quay-recover-dispatch-contract.test.mjs,plugin/test/plugin-packaging.test.mjs]
+- run_id：wk-prod-anchor
+- **第二轮已修复四处真因，见 §7。**

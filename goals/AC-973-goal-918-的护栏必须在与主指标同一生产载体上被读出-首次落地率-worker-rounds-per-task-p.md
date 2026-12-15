@@ -10,8 +10,8 @@ criterion: "node -e \"const fs=require('fs');let
   e){console.error('carrier not evaluated — unreadable carrier:
   '+e.message);process.exit(3)}const cp=require('child_process');const
   pb=d&&d.producerBinding,decl=pb&&pb.producerSha,prodRoots=[(d&&typeof
-  d.root==='string'&&d.root)||null].filter(Boolean);let disk=null;for(const
-  q of prodRoots){try{const
+  d.root==='string'&&d.root)||null].filter(Boolean);let disk=null;for(const q of
+  prodRoots){try{const
   h=cp.execFileSync('git',['-C',q,'hash-object','plugin/scripts/throughput-ab.t\
   s'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim();if(/^[0-9a-f]{\
   40}$/.test(h)){disk=h;break}}catch(e){}}if(typeof
@@ -86,4 +86,5 @@ fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2026-12-12T10:23:39.929Z
+timeoutMs: 90000
 ---
