@@ -3,7 +3,7 @@ id: gap-instrument-decay-rate-stopped-baseline-red-exempt-expired-and-suite-neve
 title: "instrument-decay: fan-in-step-trace 的 rate-stopped 复发 —
   baseline-red-exempt 裁定于 2026-11-22 过期且证据句漂移，同载体的新写手组 suite-never-started
   至今没有任何裁定"
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -95,3 +95,9 @@ decayed[1] = {group:"suite-never-started", kind:"rate-stopped", count:2,
 - plugin/scripts/instrument-decay-check.ts
 - plugin/test/instrument-decay-check.test.mjs
 - tasks/gap-instrument-decay-rate-stopped-baseline-red-exempt-expired-and-suite-never-started-unregistered.md
+
+## Needs-Human
+
+**执行 2026-12-15T11:36:55.070Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[落地后主检出的同一条 detector 命令给出 `ok:true` / `decayedCount:0`，且 `baseline-red-exempt` 与 `suite-never-started` 仍各自带 `count` / `lastWrite` 出现在 `adjudicated[]`（⛔ 不是从读数里消失）。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
