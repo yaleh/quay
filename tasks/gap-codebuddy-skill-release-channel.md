@@ -2,7 +2,7 @@
 id: gap-codebuddy-skill-release-channel
 title: CodeBuddy 技能包发布面：版本递增 + marketplace + --verify + host-doctor
   codebuddy.skills 臂 + dev 通道开关
-status: ready
+status: done
 labels:
   - gap
 parent: null
