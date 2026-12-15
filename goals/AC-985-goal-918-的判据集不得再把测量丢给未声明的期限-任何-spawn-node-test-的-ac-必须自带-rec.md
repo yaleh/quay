@@ -1,7 +1,7 @@
 ---
 id: AC-985
 title: GOAL-918 的判据集不得再把测量丢给未声明的期限：任何 spawn `node --test` 的 AC 必须自带 record `timeoutMs`
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const bad=[];let n=0;for(const f of
@@ -33,4 +33,15 @@ origin: "Readings this round: `criteria` AC-957, AC-960, AC-962, AC-982 (and
   (`packages/quay/src/domain/gate-run-options.ts:resolveAcceptanceTimeout`),
   while `GoalFrontmatter.timeoutMs` is the supported top-precedence knob
   (precedent: `goals/AC-908-….md` declares it)."
+activatedAt: 2026-12-15T07:51:31.179Z
+statusLog:
+  - at: 2026-12-15T07:51:31.179Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-15T07:51:31.178Z
 ---
