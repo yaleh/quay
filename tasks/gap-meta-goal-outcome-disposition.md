@@ -28,7 +28,7 @@ The throughput carrier records goalOutcome.verdict='not-achieved' for GOAL-918, 
 该轴仍暗,理由:本任务只给既有例程 `throughput-ab-refresh` 增加一条 Fact（goal 级处置记录），零新增/移动模块与依赖边，L_D/L_G 的结构读数不因本 diff 改变，无可归因的增量读数。
 
 ## Evidence
-- 机制：`throughput-ab-refresh` 例程每次 enabled 调用在既有轮读数之外再交出一条 `goal-outcome-disposition` Fact（`goal` + `verdict` 逐字取自载体 `goalOutcome`，另带 `notMet` / `guardrailViolations` / `contradictedAchieved` / `carrierWindowEnd`）；四种具名拒绝（`no-carrier` / `no-goal-outcome` / `not-evaluated` / `unreadable-verdict`）都带 `not-evaluated`，⛔ 不与 `recorded` 同形；kill switch（`enabled:false`）不产出该读数。
+- 机制：`throughput-ab-refresh` 例程每次 enabled 调用在既有轮读数之外再交出一条 `goal-outcome-disposition` Fact（`goal` + `verdict` 逐字取自载体 `goalOutcome`，另带 `notMet` / `guardrailViolations` / `contradictedAchieved` / `carrierWindowEnd`）；六种具名拒绝（载体自身的 `no-carrier` / `carrier-unreadable` / `foreign-schema` 逐一镜像，加 `no-goal-outcome` / `not-evaluated` / `unreadable-verdict`）都带 `not-evaluated`，⛔ 不与 `recorded` 同形；kill switch（`enabled:false`）不产出该读数。
 - 判据实跑（本会话）：把本机制从生产形状载体产出的 round 记录喂给 AC-988 判据 ⇒ exit 0（`{"goal":"GOAL-918","verdict":"not-achieved","dispositions":[...]}`）；负臂 exit 1/1/1、未评估载体 exit 3。测试文件 `plugin/test/ac979-carrier-measurement-witness.test.mjs` 12/12 绿。
 - 生产读数（未取，故本任务 AC 标注待外部）：worker worktree 里没有生产 `.quay/quality-round.jsonl`（gitignored 运行时载体），且本 worker 不得写主检出。落地后生产 quality 轮次（refresh 例程 ≤120m 一次）会写出该 Fact；unpark 检查 = 在主检出 /data/home/yale/work/quay 下重跑本任务的那条 AC 命令（只读，期望 exit 0 且 `dispositions >= 1`）。
 
