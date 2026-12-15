@@ -234,7 +234,7 @@ $ bash scripts/test.sh --for-task gap-codebuddy-skill-delivery-measurement --all
 
 ## Dispatch review
 
-reviewer: worker (per-task)
+reviewer: inner
 at: 2026-12-15
 changed: 人 2026-12-15 裁定选项 C 并规定「先量后改」——本任务只产出读数，⛔ 不编辑 `plugin/hosts.json`（CodeBuddy 仍是 `skills.set: "none"`）。测量过程中发现三个产品侧事实，已写入证据而非当场修改：① `plugin validate` 不校验 `skills` 目录存在（AC1 负向控制）；② 在**同一** config dir 里 `plugin validate` 会留下 `<configDir>/.settings.json.workbuddy.lock` 目录，随后 `plugin add` 报 `Lock file is already being held`（probe 因此按臂隔离 config dir，并把该泄漏记成观测项）；③ 同名技能跨两个 marketplace 时被限定为 `<plugin>:<skill>`，冲突可见。
 
