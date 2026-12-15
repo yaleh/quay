@@ -2703,12 +2703,21 @@ export function renderDevelopRedPriorityBody(
       ? [...new Set(set.reds.flatMap((e) => e.files))].sort().map((f) => `- ${f}`)
       : []),
     "",
+    // ⛔ THE ANNOTATION IS NOT WRAPPED IN BACKTICKS — it is a POSITION judgment, not prose.
+    // `（待外部）`/`（待本任务）` are read by `ready-pool-check.ts`'s `isExternalVerificationItem`
+    // (`/（待外部）\s*[。.]*\s*$/`) — the marker must be the item's LAST text. The shipped template
+    // wrote them as `` `（待外部）` ``, so the item ended on a BACKTICK, the classifier answered
+    // "unannotated", the fail-closed default read it as `（待本任务）` and `fan-in-ac-completion-gate`
+    // refused the flip: every mechanically filed baseline-fix task arrived un-landable and cost a
+    // worker round rewriting its own AC text (production instance: the very task filed at
+    // 2026-12-15T13:19Z — `checked 1/3, 剩余未勾 2 含非待外部项` on its own two `（待外部）` items).
+    // The declaration is the marker's POSITION; styling it as code destroys it.
     "## AC（draft）",
-    `- [ ] \`node --test <上面列出的红文件>\` 在 develop 上全绿 \`（待本任务）\``,
-    `- [ ] \`.quay/develop-red-set.json\` 的下一次真实求值写出 \`state: "clean"\` 且 \`consecutiveNonClean: 0\` \`（待外部）\``,
+    "- [ ] `node --test <上面列出的红文件>` 在 develop 上全绿（待本任务）",
+    "- [ ] `.quay/develop-red-set.json` 的下一次真实求值写出 `state: \"clean\"` 且 `consecutiveNonClean: 0`（待外部）",
     "",
     "## DoD（draft）",
-    "- [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线 `（待外部）`",
+    "- [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线（待外部）",
     "",
   ].join("\n");
 }
