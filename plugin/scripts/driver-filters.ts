@@ -2087,10 +2087,73 @@ function needsHumanCommitLabel(kind: NeedsHumanKind): string {
   return "机械停派";
 }
 
+// ── 写入面的【状态来源】：以 merge target 为准，⛔ 不以主检出旧快照为准 ────────────────────────────
+//
+// gap-goal918-blockernote-replays-stale-status-unlands-landed-task 的机制根因：簿记写入（blocker 注记、
+// markNeedsHuman）读的是**主检出工作树**里的整份任务文件，而主检出落后时那份 `status:` 是上一轮的旧值
+// ⇒ 一条「记录未落地原因」的注记把本轮机械 fan-in 刚翻成 `done`（只在 develop 上）的任务在 develop 上
+// 打回 `ready`（窗口内 61/61 条注记提交写回 `ready`、30 条 fan-in reset）。
+//
+// 修法不是新增第二个状态写入口，而是给这两个【已有】写入面一个共同的状态来源读数。
+// 三态（硬规则 3b：读不懂 ⛔ 不与「读到 ready」同形）：
+//    evaluated:false                              —— ref 缺失 / 非 git 仓库 / git 失败（未查）
+//    evaluated:true, present:false                —— 该文件在该 ref 上不存在（任务尚未落到 merge target）
+//    evaluated:true, present:true, status:string  —— 读到
+//    evaluated:true, present:true, status:null    —— 文件在、但没有 `status:` 行（读不懂，⛔ 不当作缺省值）
+/** 一次 merge-target 状态读数的四种取值（见上一段的三态说明）。 */
+export type MergeTargetStatusReading =
+  | { evaluated: false; reason: string }
+  | { evaluated: true; present: false }
+  | { evaluated: true; present: true; status: string | null };
+
+/** 读 `<mergeTarget>:<rel>` 上任务文件的 `status:`（唯一实现，blocker 注记与 markNeedsHuman 共用）。
+ *  `rel` 是仓库相对路径（`tasks/<id>.md`）。⛔ 不读工作树——工作树正是落后/脏的那一份。
+ *  ref 解析与文件存在性**分开判**：`git show` 的 "path ... does not exist" 是「该 ref 上还没这个任务」
+ *  （新任务，正常），而 ref 本身解析不出是「未查」——两者折叠会让 fail-closed 变成 fail-open。 */
+export function readTaskStatusAtMergeTarget(root: string, rel: string, mergeTarget: string): MergeTargetStatusReading {
+  const ref = typeof mergeTarget === "string" ? mergeTarget.trim() : "";
+  if (ref === "") return { evaluated: false, reason: "merge-target-empty" };
+  try {
+    execFileSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`], {
+      encoding: "utf8",
+      timeout: 30_000,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return { evaluated: false, reason: `merge-target-ref-unresolvable(${ref})` };
+  }
+  let raw: string;
+  try {
+    raw = execFileSync("git", ["-C", root, "show", `${ref}:${normalizePath(rel)}`], {
+      encoding: "utf8",
+      timeout: 30_000,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (e) {
+    const stderr = String((e as { stderr?: unknown })?.stderr ?? "");
+    // 「该 ref 上没有这个路径」是【读到了：不存在】，⛔ 与「读不懂」同形。
+    if (/does not exist in|exists on disk, but not in|path '.*' does not exist/i.test(stderr)) {
+      return { evaluated: true, present: false };
+    }
+    return { evaluated: false, reason: `git-show-failed(${ref}:${rel})` };
+  }
+  const split = splitTaskFile(raw);
+  if (!split) return { evaluated: false, reason: `merge-target-no-frontmatter(${ref}:${rel})` };
+  const status = statusFromFrontmatter(split.frontmatterRaw);
+  const trimmed = typeof status === "string" ? status.trim() : "";
+  return { evaluated: true, present: true, status: trimmed === "" ? null : trimmed };
+}
+
 /** 把修满/派满上限仍不合格的任务标 needs-human（status todo/ready → needs-human）+ 追加一条
  *  `## Needs-Human` 审计记录（grep-able 原因，⛔ 静默翻转）。worker 派发的是 ready 任务、promotion
  *  修的是 todo 任务 ⇒ 两者都可翻 needs-human；其它状态（needs-human/done/superseded…）拒写。
  *  只在 status ∈ {todo, ready} 时写（并发保护，同 ready-pool-check 的 setTaskStatus）。
+ *  ⚠️ **这个 `status ∈ {todo, ready}` 判定以 merge target 为准**（gap-goal918-blockernote-replays-
+ *  stale-status-unlands-landed-task AC3）：主检出落后 develop 时，主检出副本的 `ready` 是旧值，拿它判定
+ *  会把一条已 landed（develop=done）的任务写成 needs-human。merge target 读到非 todo/ready ⇒ 拒写并具名
+ *  （`merge-target-status-<status>`）；读不懂（无 `status:` 行）⇒ 拒写（`merge-target-status-unreadable`），
+ *  ⛔ 不静默沿用旧值。merge target **完全读不到**（ref 不存在 / 非 git 仓库）⇒ 退回本地 status——
+ *  该情形下不存在第二份可落后的副本（生产 merge target 恒为 develop 或 goal 分支，恒解析得出）。
  *  COMMIT-AFTER-WRITE (gap-mark-needs-human-commit-after-write)：写盘即提交（复用 commitTaskFile 族，
  *  ⛔ 不写第四份）——翻转后主检出不留脏树（硬规则 11b：盘上翻转改变派发计算但对读 git 的人不可见）。
  *  返回 { id, ok, reason, committed }——ok=false 表示未写（missing/无 frontmatter/非 todo·ready）；
@@ -2106,8 +2169,24 @@ export function markNeedsHuman(root: string, id: string, reason: string, kind: N
   // statusFromFrontmatter / patchStatusField，单一 parser，⛔ 不再手搓 status 行正则）。
   const split = splitTaskFile(raw);
   if (!split) return { id, ok: false, reason: "no-frontmatter", committed: false };
-  const from = statusFromFrontmatter(split.frontmatterRaw);
-  if (from !== TASK_STATUS.TODO && from !== TASK_STATUS.READY) return { id, ok: false, reason: "not-todo", committed: false };
+  // gap-goal918-blockernote-replays-stale-status-unlands-landed-task AC3：`from` 的**权威来源是 merge
+  // target**，不是主检出工作树那一份（落后时它就是旧值）。读到什么用什么；读到非 todo/ready ⇒ 拒写
+  // （含 done —— 这正是「把 landed 任务打成 needs-human」的那一格）；读不懂（无 status 行）⇒ 拒写。
+  const statusSourceRel = path.join("tasks", `${id}.md`);
+  const mtReading = readTaskStatusAtMergeTarget(root, statusSourceRel, "develop");
+  if (mtReading.evaluated && mtReading.present && mtReading.status === null) {
+    return { id, ok: false, reason: "merge-target-status-unreadable", committed: false };
+  }
+  const from =
+    mtReading.evaluated && mtReading.present && mtReading.status !== null
+      ? mtReading.status
+      : statusFromFrontmatter(split.frontmatterRaw);
+  if (from !== TASK_STATUS.TODO && from !== TASK_STATUS.READY) {
+    // merge target 读到具体非 todo/ready ⇒ 具名报出那一个值（⛔ 不折叠成 "not-todo"：done 与
+    // needs-human/superseded 是不同事实，读注记的人要能区分）。
+    const readFromMergeTarget = mtReading.evaluated && mtReading.present && mtReading.status !== null;
+    return { id, ok: false, reason: readFromMergeTarget ? `merge-target-status-${from}` : "not-todo", committed: false };
+  }
   const patched = patchStatusField(split.frontmatterRaw, TASK_STATUS.NEEDS_HUMAN);
   if (!patched.ok) return { id, ok: false, reason: patched.reason, committed: false };
   // gap-needs-human-note-carries-step-verdict：注记携带最近 exited-not-landed 的实际失败步+判词

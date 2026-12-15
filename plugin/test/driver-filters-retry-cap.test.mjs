@@ -31,6 +31,7 @@ import {
   clearBookkeepingQueue,
   bookkeepingBatchMessage,
   classifyBookkeepingMessage,
+  markNeedsHuman,
 } from "../scripts/driver-filters.ts";
 import { projectBlockerToTaskRecord } from "../scripts/worker-driver.ts";
 import {
@@ -140,8 +141,17 @@ test("projectBlockerToTaskRecord(deferCommit): writes the note to DISK immediate
   const reason = "suite red: plugin/test/x.test.mjs（step=suite）";
   const headBefore = git("rev-parse", "HEAD");
   const note = projectBlockerToTaskRecord(root, "gap-a", "exited-not-landed", reason, { ts: "2026-12-15T00:00:00.000Z" }, { deferCommit: true });
-  assert.deepEqual(note, { ok: true, changed: true, committed: false, queued: true },
-    "queued=true is a THIRD value:写盘已完成、提交待合批（⛔ 不与提交失败同形）");
+  // gap-goal918-blockernote-replays-stale-status-unlands-landed-task: the result now ALSO carries the
+  // named status-source reading (AC5's `statusPreserved`). The four original values are unchanged.
+  assert.deepEqual(
+    { ok: note.ok, changed: note.changed, committed: note.committed, queued: note.queued },
+    { ok: true, changed: true, committed: false, queued: true },
+    "queued=true is a THIRD value: 写盘已完成、提交待合批（⛔ 不与提交失败同形）",
+  );
+  assert.equal(note.statusPreserved, true, "the note did NOT change status: (AC2 of gap-goal918-…-unlands-landed-task)");
+  assert.equal(note.statusSource, "merge-target", "status came from develop, not from the (possibly stale) checkout copy");
+  assert.equal(note.mergeTargetStatus, "ready");
+  assert.equal(note.refusal, null);
   // visibility is unchanged: the board (disk) carries the reason the instant the worker exits
   assert.match(fs.readFileSync(path.join(root, "tasks", "gap-a.md"), "utf8"), /## Blocker/);
   assert.equal(git("rev-parse", "HEAD"), headBefore, "no commit yet");
@@ -268,3 +278,107 @@ function suiteBase(root) {
   } catch { /* non-git root ⇒ suite-lock-slots' own fallback */ }
   return path.join(path.resolve(root, commonDir), "full-suite.lock");
 }
+
+// ── 写入面的【状态来源】：注记/flip 不得改变 landed 的 status ───────────────────────────────────────
+//
+// gap-goal918-blockernote-replays-stale-status-unlands-landed-task: `projectBlockerToTaskRecord` was a
+// whole-file read-modify-write of the MAIN-CHECKOUT copy — it echoed `split.frontmatterRaw` (including
+// `status:`) back and propagated it to develop. When the checkout lags develop, that `status:` is the
+// previous round's value ⇒ a "记录未落地原因" note knocked a task the fan-in had just flipped to `done`
+// back to `ready` (62 note commits / 61 writing `ready` / 30 fan-in resets in the AC-973 window).
+// The fix takes `status:` from the MERGE TARGET instead, and fails closed (named reason) when it cannot
+// be read. `markNeedsHuman` gets the same source for its `status ∈ {todo,ready}` admission judgment.
+
+/** Put `id` at `status` on `develop` and leave the checkout on `author` holding a DIFFERENT (stale)
+ *  status — the live defect's exact input shape: develop has the truth, the checkout has yesterday's. */
+function divergeCheckoutFromDevelop(t, root, git, id, { developStatus, checkoutStatus }) {
+  git("checkout", "-q", "develop");
+  fs.writeFileSync(
+    path.join(root, "tasks", `${id}.md`),
+    `---\nid: ${id}\nstatus: ${developStatus}\n---\n\n## AC\n\n- [x] x\n`,
+  );
+  git("add", "--", `tasks/${id}.md`);
+  git("commit", "-q", "-m", `fan-in: ${id} ${developStatus}`);
+  git("checkout", "-q", "author");
+  fs.writeFileSync(
+    path.join(root, "tasks", `${id}.md`),
+    `---\nid: ${id}\nstatus: ${checkoutStatus}\n---\n\n## AC\n\n- [ ] x\n`,
+  );
+  return root;
+}
+
+test("projectBlockerToTaskRecord: the note does NOT replay a stale status — merge target wins (AC2 正臂)", (t) => {
+  const { root, git } = makeRepo(t);
+  clearBookkeepingQueue(root);
+  divergeCheckoutFromDevelop(t, root, git, "gap-a", { developStatus: "done", checkoutStatus: "ready" });
+  assert.match(
+    fs.readFileSync(path.join(root, "tasks", "gap-a.md"), "utf8"),
+    /^status:\s*ready$/m,
+    "precondition: the checkout copy is the stale pre-landing one (the defect's input)",
+  );
+
+  const note = projectBlockerToTaskRecord(
+    root,
+    "gap-a",
+    "exited-not-landed",
+    "suite red: plugin/test/x.test.mjs（step=suite）",
+    { ts: "2026-12-15T00:00:00.000Z" },
+    { deferCommit: true },
+  );
+  const written = fs.readFileSync(path.join(root, "tasks", "gap-a.md"), "utf8");
+  assert.match(written, /^status:\s*done$/m, "the landed flip SURVIVES the note (⛔ ready replayed from the stale checkout)");
+  assert.match(written, /## Blocker/, "and the Blocker channel still works (§ the channel is not sacrificed)");
+  assert.match(written, /suite red: plugin\/test\/x\.test\.mjs/, "the reason is still visible on the board");
+  assert.equal(note.statusPreserved, true, "the named reading AC5 measures");
+  assert.equal(note.statusSource, "merge-target");
+  assert.equal(note.mergeTargetStatus, "done");
+  assert.equal(note.refusal, null);
+});
+
+test("projectBlockerToTaskRecord: merge-target status unreadable ⇒ fail-closed, NAMED, nothing written (AC2)", (t) => {
+  // A repo WITHOUT the merge target ref (git init's default branch only): the status cannot be read.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `bookkeeping-nomt-${Date.now()}-`));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-q", ".");
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  const body = `---\nid: gap-a\nstatus: ready\n---\n\n## AC\n\n- [ ] x\n`;
+  fs.writeFileSync(path.join(root, "tasks", "gap-a.md"), body);
+  git("add", ".");
+  git("commit", "-q", "-m", "init");
+
+  const note = projectBlockerToTaskRecord(root, "gap-a", "exited-not-landed", "suite red", {}, { deferCommit: true });
+  assert.equal(note.ok, false, "refused — ⛔ not silently carried over");
+  assert.equal(note.changed, false);
+  assert.equal(note.statusPreserved, false, "a refusal is its OWN value (⛔ 与 true 同形)");
+  assert.match(note.refusal, /^merge-target-status-unreadable: merge-target-ref-unresolvable\(develop\)$/);
+  assert.equal(
+    fs.readFileSync(path.join(root, "tasks", "gap-a.md"), "utf8"),
+    body,
+    "⛔ no write at all: neither the stale status nor a null was written back",
+  );
+});
+
+test("markNeedsHuman: merge target says done ⇒ refuse — a landed task is never turned needs-human (AC3)", (t) => {
+  const { root, git } = makeRepo(t);
+  divergeCheckoutFromDevelop(t, root, git, "gap-a", { developStatus: "done", checkoutStatus: "ready" });
+  const res = markNeedsHuman(root, "gap-a", "worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）");
+  assert.equal(res.ok, false, "refused");
+  assert.equal(res.reason, "merge-target-status-done", "the NAMED reason carries the value develop actually has");
+  assert.match(
+    fs.readFileSync(path.join(root, "tasks", "gap-a.md"), "utf8"),
+    /^status:\s*ready$/m,
+    "the stale checkout copy is NOT rewritten to needs-human",
+  );
+});
+
+test("markNeedsHuman POSITIVE CONTROL: merge target says ready ⇒ the flip still happens (AC3 negative control)", (t) => {
+  const { root, git } = makeRepo(t);
+  divergeCheckoutFromDevelop(t, root, git, "gap-b", { developStatus: "ready", checkoutStatus: "ready" });
+  const res = markNeedsHuman(root, "gap-b", "reason");
+  assert.equal(res.ok, true, "a genuinely-ready task still flips (the guard is not a blanket refusal)");
+  assert.match(fs.readFileSync(path.join(root, "tasks", "gap-b.md"), "utf8"), /^status:\s*needs-human$/m);
+});

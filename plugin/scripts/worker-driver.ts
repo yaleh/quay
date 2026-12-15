@@ -226,7 +226,7 @@ export {
 // AC152：派发前过滤的【可组合谓词列表】单一实现（driver-filters.ts）。worker 的派发环消费
 // applyTaskFilters（函数级复用，⛔ 不各写一遍）。readTaskStatus 亦上收到 driver-filters.ts，
 // 本文件 re-export 保持旧 import 面（worker-driver.test.mjs / computeLandingState 等）。
-import { applyTaskFilters, makeFilterContext, computeDispatchExclusion, readTaskStatus, advanceRetryCap, reconcileNeedsHumanWithDisk, RETRY_CAP_DEFAULT, lastExitedNotLandedReason, exitedNotLandedAttempts, formatExitedNotLandedReason, syncDocDevelopBidirectional, queueBookkeepingCommit, flushBookkeepingCommits, pendingBookkeepingFiles, WORKER_OUTCOME_REL, relaxedDispatchEntry, judgeDeps, taskBranchAheadOf, type RetryState, type ExitedNotLandedAttempt, type NeedsHumanKind, type FilterTraceEntry } from "./driver-filters.ts";
+import { applyTaskFilters, makeFilterContext, computeDispatchExclusion, readTaskStatus, advanceRetryCap, reconcileNeedsHumanWithDisk, RETRY_CAP_DEFAULT, lastExitedNotLandedReason, exitedNotLandedAttempts, formatExitedNotLandedReason, syncDocDevelopBidirectional, queueBookkeepingCommit, flushBookkeepingCommits, pendingBookkeepingFiles, WORKER_OUTCOME_REL, relaxedDispatchEntry, judgeDeps, taskBranchAheadOf, readTaskStatusAtMergeTarget, type RetryState, type ExitedNotLandedAttempt, type NeedsHumanKind, type FilterTraceEntry } from "./driver-filters.ts";
 export { readTaskStatus, lastExitedNotLandedReason, exitedNotLandedAttempts, WORKER_OUTCOME_REL } from "./driver-filters.ts";
 // GOAL-037（AC-366）：放宽账本的【写入器】与【读取器】（AC-363）。⛔ 路径字面量只经它的
 // `RELAXED_DISPATCH_REL`；⛔ 本文件不复写第二份 jsonl 解析（名额 / 「不连锁」的读数源 = 它的
@@ -2574,11 +2574,47 @@ export function buildBlockerSection(
   return lines.join("\n");
 }
 
+/** `projectBlockerToTaskRecord` 的返回值（**每个取值独立，⛔ 不折叠**，硬规则 3b）。
+ *  `statusPreserved` 是本任务（gap-goal918-blockernote-replays-stale-status-unlands-landed-task）新加的
+ *  **具名三态读数**，AC5 要求它落进每轮的载体里 —— 所以它随 outcome 记录一起写进
+ *  `.quay/worker-outcome.jsonl`（`blocker_note`），⛔ 不是只活在 stdout 的 worker-done 事件里：
+ *    true   写盘完成，且写入后的 `status:` 取自 merge target（注记没有改变 landed 状态）
+ *    false  拒绝写入（读不到 merge target 的 status / 本地 status 行读不懂），具名原因在 `refusal`
+ *    null   本轮根本没写盘（no-op / 原因逐字相同 / 非本函数管辖的 final_state）⇒ 未评估 */
+export interface BlockerNoteResult {
+  ok: boolean;
+  changed: boolean;
+  committed: boolean;
+  queued: boolean;
+  statusPreserved: boolean | null;
+  /** 本次写入采用的 `status:` 来源：`merge-target` = 读到并采用 merge target 上的值；
+   *  `local-absent-on-merge-target` = 该任务在 merge target 上还没有文件（从未落地过），用本地值；
+   *  null = 未写盘。 */
+  statusSource: "merge-target" | "local-absent-on-merge-target" | null;
+  /** 本次解析出的 merge target（`develop` 或 `goal/<GOAL-NNN>`）——AC5 的读数要能指名它。 */
+  mergeTarget: string;
+  /** 读到的 merge-target status；未读到 / 未评估 ⇒ null（⛔ 不与某个具体状态同形）。 */
+  mergeTargetStatus: string | null;
+  /** 拒绝写盘的具名原因（ok=true ⇒ null）。 */
+  refusal: string | null;
+}
+
 /** 投影「上一次卡住的原因」到任务记录（AC4 裁定的通道，AC2 的一条命令读的就是它）。
  *  exited-not-landed ⇒ 写/更新 `## Blocker`；completed ⇒ 清除（已落地不留噪声，AC3）；其它 final_state
  *  ⇒ no-op（本任务只裁 exited-not-landed——failed/killed/timed-out 的成因另有观测面）。
- *  返回 { ok, changed, committed, queued }（**独立取值，⛔ 不折叠**，硬规则 3b）：
- *    ok=false       任务文件缺失 / 无 frontmatter（读不懂，⛔ 不等于「没有卡住」）
+ *
+ *  ⚠️ **本函数的最初缺陷（gap-goal918-blockernote-replays-stale-status-unlands-landed-task）**：它做的是
+ *  **主检出工作树**上整文件 read-modify-write，把 `split.frontmatterRaw`（含 `status:`）原样写回并
+ *  propagate 到 develop。主检出落后 develop 时，那份 `status:` 是上一轮的旧值 ⇒ 一条「记录未落地原因」
+ *  的注记把本轮机械 fan-in 刚翻成 `done` 的任务在 develop 上打回 `ready`（窗口内 61/61 条注记提交写回
+ *  `ready`、30 条 fan-in reset ⇒ 14 个 landed 任务被计成回归）。
+ *  **修法**：写盘前的 `status:` 一律取 **merge target** 上的值（`readTaskStatusAtMergeTarget`），⛔ 不沿用
+ *  本地旧值；读不到 ⇒ fail-closed 拒绝写盘并给出具名 `refusal`（⛔ 不静默沿用旧值、⛔ 不写回 null）。
+ *  ⛔ 不新增第二个状态写入口/第二个注记载体——落点仍是本函数与它已用的 `commitTaskFile` /
+ *  `syncDocDevelopBidirectional`。
+ *
+ *  返回见 {@link BlockerNoteResult}（ok / changed / committed / queued 各自独立）：
+ *    ok=false       任务文件缺失 / 无 frontmatter / merge-target 状态读不到（读不懂，⛔ 不等于「没有卡住」）
  *    changed=false  本次没改（无段可写 / 原因与上次逐字相同 / 已落地且本无段）
  *    queued=true    写盘已完成、提交交给本轮的簿记合批队列（`opts.deferCommit`），
  *                   ⇒ committed 必为 false 但【不是提交失败】（gap-develop-bookkeeping-churn-
@@ -2591,52 +2627,120 @@ export function projectBlockerToTaskRecord(
   finalState: string,
   reason: string | null,
   meta: { ts?: string | null; runId?: string | null; sessionId?: string | null } = {},
-  opts: { deferCommit?: boolean } = {},
-): { ok: boolean; changed: boolean; committed: boolean; queued: boolean } {
-  const done = (r: { ok: boolean; changed: boolean; committed: boolean; queued?: boolean }) =>
-    ({ ok: r.ok, changed: r.changed, committed: r.committed, queued: r.queued === true });
+  opts: { deferCommit?: boolean; mergeTarget?: string } = {},
+): BlockerNoteResult {
+  const done = (
+    r: Partial<Omit<BlockerNoteResult, "mergeTarget">> & { ok: boolean; changed: boolean; committed: boolean },
+    ctx: { mergeTarget: string; mergeTargetStatus: string | null },
+  ): BlockerNoteResult => ({
+    ok: r.ok,
+    changed: r.changed,
+    committed: r.committed,
+    queued: r.queued === true,
+    statusPreserved: r.statusPreserved ?? null,
+    statusSource: r.statusSource ?? null,
+    mergeTarget: ctx.mergeTarget,
+    mergeTargetStatus: ctx.mergeTargetStatus,
+    refusal: r.refusal ?? null,
+  });
+  // merge target 在这里解析一次（与 fan-in / 派发同一个解析函数，⛔ 不写死 develop）。
+  const mergeTarget =
+    typeof opts.mergeTarget === "string" && opts.mergeTarget.trim() !== ""
+      ? opts.mergeTarget.trim()
+      : resolveTaskMergeTarget(taskId, root);
+  const idle = { mergeTarget, mergeTargetStatus: null };
   if (finalState !== "exited-not-landed" && finalState !== "completed") {
-    return done({ ok: false, changed: false, committed: false });
+    return done({ ok: false, changed: false, committed: false }, idle);
   }
   const rel = path.join("tasks", `${taskId}.md`);
   let raw: string;
   try {
     raw = fs.readFileSync(path.join(root, rel), "utf8");
   } catch {
-    return done({ ok: false, changed: false, committed: false });
+    return done({ ok: false, changed: false, committed: false }, idle);
   }
   const split = splitTaskFile(raw);
-  if (!split) return done({ ok: false, changed: false, committed: false });
+  if (!split) return done({ ok: false, changed: false, committed: false }, idle);
+
+  if (finalState === "completed") {
+    // 落地即清除。本无段 ⇒ 不写盘、不提交（成功路径零副作用——⛔ 不让每个正常落地都产生一条提交）。
+    if (split.body.trim() === stripBlockerSection(split.body).trim()) {
+      return done({ ok: true, changed: false, committed: false }, idle);
+    }
+  } else {
+    // exited-not-landed：同一原因不重复重写（去重靠原因文本，⛔ 不靠时间戳——每轮新 ts 会让去重失效）。
+    const rendered = reason && reason.trim() !== "" ? reason : UNREADABLE_BLOCKER_REASON;
+    if (blockerReasonInBody(split.body) === rendered) {
+      return done({ ok: true, changed: false, committed: false }, idle);
+    }
+  }
+
+  // ── 到这里【确定要写盘】才去读 merge target 的 status（no-op 轮次零 git 调用）────────────────────
+  const mtReading = readTaskStatusAtMergeTarget(root, rel, mergeTarget);
+  if (!mtReading.evaluated) {
+    const ctx = { mergeTarget, mergeTargetStatus: null };
+    return done(
+      { ok: false, changed: false, committed: false, statusPreserved: false, refusal: `merge-target-status-unreadable: ${mtReading.reason}` },
+      ctx,
+    );
+  }
+  if (mtReading.present && mtReading.status === null) {
+    const ctx = { mergeTarget, mergeTargetStatus: null };
+    return done(
+      { ok: false, changed: false, committed: false, statusPreserved: false, refusal: `merge-target-status-unreadable: no-status-line(${mergeTarget}:${rel})` },
+      ctx,
+    );
+  }
+  let statusToWrite: string;
+  let statusSource: "merge-target" | "local-absent-on-merge-target";
+  if (mtReading.present) {
+    statusToWrite = mtReading.status as string;
+    statusSource = "merge-target";
+  } else {
+    // 该任务在 merge target 上还没有文件（从未落地过）⇒ 没有第二份可落后的副本，用本地值。
+    const localStatus = statusFromFrontmatter(split.frontmatterRaw);
+    const trimmed = typeof localStatus === "string" ? localStatus.trim() : "";
+    if (trimmed === "") {
+      const ctx = { mergeTarget, mergeTargetStatus: null };
+      return done(
+        { ok: false, changed: false, committed: false, statusPreserved: false, refusal: `local-status-unreadable: absent-on-merge-target(${mergeTarget})` },
+        ctx,
+      );
+    }
+    statusToWrite = trimmed;
+    statusSource = "local-absent-on-merge-target";
+  }
+  const patchedFm = patchStatusField(split.frontmatterRaw, statusToWrite);
+  if (!patchedFm.ok) {
+    const ctx = { mergeTarget, mergeTargetStatus: mtReading.present ? (mtReading.status as string) : null };
+    return done(
+      { ok: false, changed: false, committed: false, statusPreserved: false, refusal: `local-frontmatter-${patchedFm.reason}` },
+      ctx,
+    );
+  }
+  const ctx = { mergeTarget, mergeTargetStatus: mtReading.present ? (mtReading.status as string) : null };
+  const writeResult = (landed: { ok: boolean; changed: boolean; committed: boolean; queued?: boolean }) =>
+    done({ ...landed, statusPreserved: true, statusSource }, ctx);
 
   /** 写盘已完成 ⇒ 提交（或入合批队列）。合批只在【本轮】内发生，flush 由轮末/机械 fan-in 前/
    *  驱动停机负责；⛔ 不跨轮累积（跨轮脏树会挡住 fan-in-ff-merge.sh）。 */
   const land = (message: string) => {
     if (opts.deferCommit === true && queueBookkeepingCommit(root, rel, message)) {
-      return { ok: true, changed: true, committed: false, queued: true };
+      return writeResult({ ok: true, changed: true, committed: false, queued: true });
     }
     const committed = commitTaskFile(root, rel, message);
     syncDocDevelopBidirectional(root);
-    return { ok: true, changed: true, committed, queued: false };
+    return writeResult({ ok: true, changed: true, committed, queued: false });
   };
 
   if (finalState === "completed") {
-    // 落地即清除。本无段 ⇒ 不写盘、不提交（成功路径零副作用——⛔ 不让每个正常落地都产生一条提交）。
-    if (split.body.trim() === stripBlockerSection(split.body).trim()) {
-      return done({ ok: true, changed: false, committed: false });
-    }
     const body = upsertBlockerSection(split.body, null);
-    fs.writeFileSync(path.join(root, rel), `${split.open}${split.frontmatterRaw}${split.close}${body}`);
-    return done(land(`tasks: ${taskId} 清除未落地原因（已落地）`));
-  }
-
-  // exited-not-landed：同一原因不重复重写（去重靠原因文本，⛔ 不靠时间戳——每轮新 ts 会让去重失效）。
-  const rendered = reason && reason.trim() !== "" ? reason : UNREADABLE_BLOCKER_REASON;
-  if (blockerReasonInBody(split.body) === rendered) {
-    return done({ ok: true, changed: false, committed: false });
+    fs.writeFileSync(path.join(root, rel), `${split.open}${patchedFm.fm}${split.close}${body}`);
+    return land(`tasks: ${taskId} 清除未落地原因（已落地）`);
   }
   const body = upsertBlockerSection(split.body, buildBlockerSection(reason, meta));
-  fs.writeFileSync(path.join(root, rel), `${split.open}${split.frontmatterRaw}${split.close}${body}`);
-  return done(land(`tasks: ${taskId} 记录未落地原因（worker exited-not-landed）`));
+  fs.writeFileSync(path.join(root, rel), `${split.open}${patchedFm.fm}${split.close}${body}`);
+  return land(`tasks: ${taskId} 记录未落地原因（worker exited-not-landed）`);
 }
 
 // liveness 检查（gap-resident-driver-stable-carrier-liveness Finding）已上收 driver-runtime.ts
@@ -7147,10 +7251,12 @@ export async function resumeExitedOrphanFanIn(opts: {
   const outcome = mechResult
     ? { ...base, mechanical_fan_in: withRecordedSuiteSignatures(rootDir, mechResult), ...(inRoundFanIn ? { fan_in_retry: inRoundFanIn } : {}) }
     : base;
-  appendOutcomeToFile(outcomeFile, outcome);
   // exited-not-landed ⇒ 把「为什么没落地」投影到任务记录（与 finish() 同通道，看板可见）；失败不致命
   // （记录卡住不该搞死整轮），但结果落 stderr（⛔ 不静默）。completed ⇒ 清除（projectBlocker 自带该语义）。
-  let blockerNote: ReturnType<typeof projectBlockerToTaskRecord> | null = null;
+  // 【顺序变更是有意的】投影先算、再连同 `blocker_note` 一起写进本轮载体：AC5 要的是**载体上的具名
+  // 三态读数**（`statusPreserved`），stdout 的 worker-done 事件不是持久载体（硬规则 4 推论三）。
+  // 投影抛错时 catch 兜住，载体照写（⛔ 不因簿记失败丢一条 round 记录）。
+  let blockerNote: BlockerNoteResult | null = null;
   try {
     blockerNote = projectBlockerToTaskRecord(
       rootDir,
@@ -7159,13 +7265,13 @@ export async function resumeExitedOrphanFanIn(opts: {
       formatExitedNotLandedReason(outcome.failure_reason, (outcome as { mechanical_fan_in?: unknown }).mechanical_fan_in),
       { ts: outcome.ts, runId, sessionId: null },
       // 派生注记的提交进本轮合批队列（轮末 flush）；写盘仍立即 ⇒ 看板可见性不变。
-      { deferCommit: true },
+      { deferCommit: true, mergeTarget: resolveTaskMergeTarget(taskId, rootDir) },
     );
   } catch (e) {
-    blockerNote = { ok: false, changed: false, committed: false, queued: false };
+    blockerNote = null;
     process.stderr.write(`worker-driver: blocker-note projection failed for ${taskId}: ${(e as Error)?.message ?? String(e)}\n`);
   }
-  void blockerNote;
+  appendOutcomeToFile(outcomeFile, blockerNote === null ? outcome : { ...outcome, blocker_note: blockerNote });
   removeDispatchRecord(dispatchStoreFile(rootDir), taskId);
   const exitCode = outcome.final_state === "completed" ? 0 : EXITED_NOT_LANDED_EXIT;
   return { taskId, outcome, exitCode };
@@ -7761,13 +7867,14 @@ export function runOneWorker({
         : baseOutcome.final_state === "timed-out"
           ? { ...baseOutcome, worktree_preserved: true }
           : baseOutcome;
-      appendOutcomeToFile(outcomeFile, finalOutcome);
       // gap-worker-blocker-reason-invisible-on-the-board（AC4 的落点）：worker 一退出就把「为什么没落地」
       // 投影到【任务记录】（看板读的载体）——worker-outcome.jsonl 是 gitignored 运行态，干净 checkout 里
       // 没有、看板也读不到 ⇒ 「任务为何卡住」不可见。这里跑在 worker 已退出之后（⛔ 不与在飞 worker 的
       // task_write 抢同一个任务文件），落点与 markNeedsHuman 同族（写盘即提交 + 双向同步）。投影失败
       // ⛔ 不致命（记录卡住不该搞死整轮），但**不静默**：结果落 worker-done 事件的 blockerNote 字段。
-      let blockerNote: ReturnType<typeof projectBlockerToTaskRecord> | null = null;
+      // 【顺序变更是有意的】投影先算、再连同 `blocker_note` 一起写进本轮载体：AC5 的具名三态读数
+      // （`statusPreserved`）必须落在**持久载体**上，stdout 事件不是载体（硬规则 4 推论三）。
+      let blockerNote: BlockerNoteResult | null = null;
       try {
         blockerNote = projectBlockerToTaskRecord(
           rootDir,
@@ -7776,12 +7883,13 @@ export function runOneWorker({
           formatExitedNotLandedReason(finalOutcome.failure_reason, (finalOutcome as { mechanical_fan_in?: unknown }).mechanical_fan_in),
           { ts: finalOutcome.ts, runId: finalOutcome.run_id, sessionId: finalOutcome.session_id },
           // 派生注记的提交进本轮合批队列（轮末 flush）；写盘仍立即 ⇒ 看板可见性不变。
-          { deferCommit: true },
+          { deferCommit: true, mergeTarget: resolveTaskMergeTarget(taskId, rootDir) },
         );
       } catch (e) {
-        blockerNote = { ok: false, changed: false, committed: false, queued: false };
+        blockerNote = null;
         process.stderr.write(`worker-driver: blocker-note projection failed for ${taskId}: ${(e as Error)?.message ?? String(e)}\n`);
       }
+      appendOutcomeToFile(outcomeFile, blockerNote === null ? finalOutcome : { ...finalOutcome, blocker_note: blockerNote });
       // 终态已算 ⇒ dispatch 已了结，清持久记录（gap-worker-driver-restart-orphan-no-outcome-no-timeout）。
       // 记录本不存在（spawn-failed / not-dispatched 未写）时 removeDispatchRecord 是 no-op。
       removeDispatchRecord(dispatchStoreFile(rootDir), taskId);

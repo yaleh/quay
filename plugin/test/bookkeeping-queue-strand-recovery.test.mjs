@@ -112,7 +112,7 @@ test("a stranded bookkeeping write is RECOVERED by a fresh process: the queue su
     { deferCommit: true },
   );
   assert.deepEqual(
-    note,
+    { ok: note.ok, changed: note.changed, committed: note.committed, queued: note.queued },
     { ok: true, changed: true, committed: false, queued: true },
     "写盘已完成、提交待合批（⛔ 不与提交失败同形）",
   );
