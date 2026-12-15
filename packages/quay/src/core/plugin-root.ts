@@ -22,14 +22,14 @@
 //      `plugin/scripts/…` and `scripts/…` at each walk-up level.
 //
 // ⛔ This module ships under packages/quay (Core), so it MUST stay dependency-free on the
-// plugin layer (engine.ts rule) — it only probes the filesystem and `git worktree list`.
+// plugin layer (engine.ts rule) — it only probes the filesystem and `git rev-parse`.
 //
 // ⚠️ LOCATION SENSITIVITY (tasks/gap-src-root-gate-cycle-break): the implementation lives in
 // `core/`, ONE level deeper than the forwarding `src/plugin-root.ts`. That is deliberate and safe
 // because nothing here counts `..` levels: `moduleDir()` only anchors the START of an UNBOUNDED
-// walk-up (`resolvePluginRootFrom`), and `mainCheckoutRoot()` asks `git worktree list`, which is
-// indifferent to depth. ⛔ Do not introduce a fixed parent-count — that would silently re-anchor the
-// resolver relative to this file's new depth.
+// walk-up (`resolvePluginRootFrom`), and `mainCheckoutRoot()` asks `git rev-parse
+// --git-common-dir` / `--git-dir`, which is indifferent to depth. ⛔ Do not introduce a fixed
+// parent-count — that would silently re-anchor the resolver relative to this file's new depth.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -83,34 +83,88 @@ function kernelAnchorExists(root: string): boolean {
 }
 
 /**
- * If `dir` is inside a NON-main linked git worktree (the literal `git worktree add` kind),
- * return the MAIN checkout's root; otherwise null. Constraint ①: a resolver that walks up
- * from a worktree-loaded module would land on the worktree's `plugin/` copy — this is the
- * single point that redirects to the main checkout instead.
+ * One `git -C dir rev-parse <flag>` reading of a repo path, ABSOLUTE (older git has no
+ * `--path-format=absolute` and answers e.g. `.git` relative to the CWD) and resolved against `dir`
+ * either way. `""` when git cannot answer at all — git absent, or `dir` not inside a repo. Callers
+ * fold that `""` into their own miss value; it is never a path.
+ */
+function gitRepoPath(dir: string, flag: "--git-dir" | "--git-common-dir" | "--show-toplevel"): string {
+  const read = (extra: string[]): string => {
+    try {
+      return execFileSync("git", ["-C", dir, ...extra, "rev-parse", flag], {
+        encoding: "utf8",
+        timeout: 5_000,
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+    } catch {
+      return "";
+    }
+  };
+  let out = read(["--path-format=absolute"]);
+  if (!out) out = read([]); // git < 2.31: no --path-format (its output may then be CWD-relative)
+  if (!out) return "";
+  return path.isAbsolute(out) ? path.resolve(out) : path.resolve(dir, out);
+}
+
+/** Two repo paths are the same dir, tolerating symlinks on either side (`a` is realpath'd by the
+ *  caller when it can be; this never throws). */
+function sameRepoPath(a: string, b: string): boolean {
+  if (a === b) return true;
+  return (realpathOrNull(a) ?? a) === (realpathOrNull(b) ?? b);
+}
+
+/**
+ * If `dir` is inside a NON-main linked git worktree (the literal `git worktree add` kind), return
+ * the MAIN checkout's root; otherwise null. Constraint ①: a resolver that walks up from a
+ * worktree-loaded module would land on the worktree's `plugin/` copy — this is the single point that
+ * redirects to the main checkout instead.
+ *
+ * The derivation is ORDER-INDEPENDENT: the main checkout is the PARENT of the repo's shared `.git`
+ * dir (`git rev-parse --git-common-dir`), and "am I in a linked worktree?" is `--git-dir` differing
+ * from `--git-common-dir` (a linked worktree keeps its own administrative dir under
+ * `<common>/worktrees/<name>`; the main working tree and a bare repo point both flags at the same
+ * dir ⇒ null).
+ *
+ * ⛔ NEVER from `git worktree list --porcelain`'s first entry. This function used to take
+ * `worktrees[0]` under the comment "git always lists the main worktree first" — an assumption the
+ * sibling derivation documents as FALSE (the list's order is not guaranteed; a linked or detached
+ * worktree can be listed before the main one), so ONE concept carried TWO algorithms under one name
+ * (semantic-dedup-scan finding `main-checkout-root-two-algorithms`, verdict
+ * `divergent-implementation`, runId `semantic-dedup-scan-1797348992009`).
+ *
+ * ⛔ MIRROR: `plugin/scripts/repo-root.ts::mainCheckoutRoot` — SAME derivation, different guard: that
+ * one is UNCONDITIONAL (it answers "where is main?" and returns it from the main checkout too, `""`
+ * on failure); this one answers "must I relocate, and to where?". They cannot share an
+ * implementation: that file is laid into CONSUMER workspaces
+ * (`packages/quay/src/init/provider-maintenance.ts`), where no `packages/quay/src` tree exists, so it
+ * must stay standalone. Change both; `plugin/test/repo-root.test.mjs` pins the two to agree on one
+ * set of fixtures.
  */
 export function mainCheckoutRoot(dir: string): string | null {
-  try {
-    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
-    // porcelain path column is resolved and prefix-compared against `dir`; a C-quoted non-ASCII
-    // worktree path would never match and the resolver would fall back to the worktree's own plugin/.
-    const out = execFileSync("git", ["-C", dir, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const worktrees = out
-      .split("\n")
-      .filter((l) => l.startsWith("worktree "))
-      .map((l) => path.resolve(l.slice("worktree ".length).trim()));
-    if (worktrees.length < 2) return null; // no linked worktrees → not a worktree context
-    const main = worktrees[0]; // git always lists the main worktree first
-    const real = path.resolve(dir);
-    for (const w of worktrees.slice(1)) {
-      if (real === w || real.startsWith(w + path.sep)) return main;
-    }
-    return null;
-  } catch {
-    return null; // git unavailable / not a repo → no linked-worktree relocation applies
-  }
+  const commonDir = gitRepoPath(dir, "--git-common-dir");
+  if (!commonDir) return null; // not a git repo → no linked-worktree relocation applies
+  const ownGitDir = gitRepoPath(dir, "--git-dir");
+  if (!ownGitDir) return null;
+  if (sameRepoPath(ownGitDir, commonDir)) return null; // main working tree (or bare repo) ⇒ no relocation
+  const main = path.dirname(commonDir);
+  return realpathOrNull(main) ?? main;
+}
+
+/**
+ * True when `dir` IS the top-level of a LINKED (non-main) git worktree — the order-independent form
+ * of the former "is `dir` one of the `git worktree list` entries after the first?" membership test
+ * (the same first-entry assumption `mainCheckoutRoot` carried; `driver-control.ts::isWorktreeRoot`
+ * is the consumer). A subdirectory of a linked worktree is NOT a worktree root here.
+ */
+export function isLinkedWorktreeRoot(dir: string): boolean {
+  const target = realpathOrNull(path.resolve(dir)) ?? path.resolve(dir);
+  const commonDir = gitRepoPath(dir, "--git-common-dir");
+  if (!commonDir) return false;
+  const ownGitDir = gitRepoPath(dir, "--git-dir");
+  if (!ownGitDir || sameRepoPath(ownGitDir, commonDir)) return false;
+  const top = gitRepoPath(dir, "--show-toplevel");
+  if (!top) return false; // bare repo / no working tree
+  return sameRepoPath(top, target);
 }
 
 /**
@@ -241,7 +295,7 @@ export function resolvePluginScript(rel: string): string | null {
 
 /** `resolvePluginScript` against an ALREADY-RESOLVED root — so a caller that needs the root twice
  *  (resolvePluginScriptExec: once for the raw path, once for the source-checkout predicate) pays the
- *  `resolvePluginRoot()` walk exactly once (it can spawn `git worktree list`). */
+ *  `resolvePluginRoot()` walk exactly once (it can spawn `git rev-parse`). */
 function resolvePluginScriptUnder(root: string, rel: string): string | null {
   const abs = path.resolve(root, rel);
   return fs.existsSync(abs) ? abs : null;

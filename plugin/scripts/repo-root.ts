@@ -118,6 +118,17 @@ export function repoRoot(
  * NOT guaranteed to place the main working tree first (a linked/detached worktree can be listed
  * before it). Returns the absolute main-checkout path, or "" when `startDir` is not a git repo /
  * unresolvable (callers apply their own fallback — fail-open, never abort).
+ *
+ * ⛔ MIRROR: `packages/quay/src/core/plugin-root.ts::mainCheckoutRoot` — SAME derivation (parent of
+ * the shared `.git` dir), different guard: that one is CONDITIONAL (it answers "must I relocate, and
+ * to where?" and returns null unless `startDir` is inside a linked worktree), and it also exposes
+ * `isLinkedWorktreeRoot`. The two CANNOT share an implementation: this file is laid into CONSUMER
+ * workspaces (`packages/quay/src/init/provider-maintenance.ts`) where no `packages/quay/src` tree
+ * exists, so it must stay standalone (node builtins only). They carried the same concept under one
+ * name with two algorithms once, and the Core half trusted `worktrees[0]` — semantic-dedup-scan
+ * finding `main-checkout-root-two-algorithms`, verdict `divergent-implementation`, runId
+ * `semantic-dedup-scan-1797348992009`. Change both; `plugin/test/repo-root.test.mjs` pins them to
+ * agree on one set of fixtures.
  */
 export function mainCheckoutRoot(startDir: string = path.dirname(fileURLToPath(import.meta.url))): string {
   const dir = path.resolve(startDir);

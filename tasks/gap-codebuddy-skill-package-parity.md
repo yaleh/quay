@@ -1,7 +1,7 @@
 ---
 id: gap-codebuddy-skill-package-parity
 title: CodeBuddy 升级为 package 投递宿主：全 12 个 portableSkills + 5 处断言翻转 + 12 份 Host mapping
-status: todo
+status: ready
 labels:
   - gap
 parent: null
@@ -54,6 +54,7 @@ resume n/a：包构建幂等，无长跑作业或外部资源
 - `tasks/gap-codebuddy-skill-package-parity.md`
 - `plugin/hosts.json`
 - `plugin/codebuddy/.codebuddy-plugin/plugin.json`
+- `plugin/codebuddy/.mcp.json`
 - `plugin/codebuddy/mcp_config.json`
 - `plugin/codebuddy/skills/*`
 - `plugin/skills/*/SKILL.md`
@@ -61,6 +62,8 @@ resume n/a：包构建幂等，无长跑作业或外部资源
 - `plugin/scripts/codebuddy-plugin-install.sh`
 - `plugin/scripts/host-parity-check.ts`
 - `plugin/scripts/codebuddy-stage1-selfcheck.ts`
+- `plugin/scripts/host-doctor.ts`
+- `plugin/scripts/checker-mutation-cases/host-parity-check.sh`
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/test/host-parity-check.test.mjs`
 - `plugin/test/host-skill-mapping.test.mjs`

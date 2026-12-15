@@ -2,7 +2,7 @@
 id: gap-checker-mutation-precondition-three-state
 title: casePrecondition 把 spawn 失败/信号杀当成「syntax error」——spawnSync 的 status:null
   与「bash 解析不了」同形，且无重试
-status: ready
+status: done
 labels:
   - gap
   - defect
