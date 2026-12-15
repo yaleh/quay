@@ -2,7 +2,7 @@
 id: gap-goal918-carrier-invalidation-on-ac-status-write
 title: GOAL-918 载体的 goalOutcome 必须在 AC 状态变更写路径即失效，而不是等 routine 轮询：实测每次 AC 激活都让
   AC-981 红 2–10 轮（5 次激活、26 条 fail 事件）
-status: ready
+status: needs-human
 labels:
   - gap
 parent: null
@@ -245,10 +245,22 @@ SUMMARY baseline=0 stale=1 after=0 marker=consumed action=refreshed
 
 ## Blocker
 
-**2026-12-15T14:30:27.363Z — worker 未落地（exited-not-landed）**
+**2026-12-15T14:36:51.681Z — worker 未落地（exited-not-landed）**
 
 - 未落地原因：step=merge-develop: Auto-merging tasks/gap-goal918-carrier-invalidation-on-ac-status-write.md
 CONFLICT (content): Merge conflict in tasks/gap-goal918-carrier-invalidation-on-ac-status-write.md
 Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
-- session_id：67505832-5be2-4823-a4a8-3bdd1293d49e
+- session_id：e93234ca-a8bb-400c-8f12-30c1156e317c
+
+## Needs-Human
+
+**执行 2026-12-15T14:36:51.900Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：step=merge-develop: Auto-merging tasks/gap-goal918-carrier-invalidation-on-ac-status-write.md
+CONFLICT (content): Merge conflict in tasks/gap-goal918-carrier-invalidation-on-ac-status-write.md
+Automatic merge failed; fix conflicts and then commit the result.
+- run_id：wk-prod-anchor
+- session_id：e93234ca-a8bb-400c-8f12-30c1156e317c
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-goal918-carrier-invalidation-on-ac-status-write-wk-prod-anchor.log
