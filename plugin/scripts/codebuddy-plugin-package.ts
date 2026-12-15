@@ -340,6 +340,159 @@ export function verifyPackage(opts: VerifyOptions): VerifyResult {
   return { checks, state, exit: failed ? 1 : notEval ? 3 : 0 }
 }
 
+// ── the INSTALLED-tree reading (what the host actually holds, after an install) ───────────────
+//
+// `verifyPackage` judges a package DIRECTORY. This reads the host's own bookkeeping to find WHICH
+// directory an install produced, then judges THAT with the same function — one judgement, two
+// entry points (⛔ never a second declared-vs-present implementation; hard rule 5b).
+//
+// Measured 2026-12-16 on CodeBuddy 2.191.2 in an isolated config dir:
+//   · `<configDir>/plugins/installed_plugins.json`,
+//       { version: 2, plugins: { "quay@<marketplace>": [ { scope, installPath, version, … } ] } }
+//     — the AUTHORITATIVE record: `installPath` is the cache directory the host serves skills from;
+//   · the cache itself, `<configDir>/plugins/cache/<marketplace>/quay/<version>/`, carries
+//     `skills/<name>/SKILL.md` + `.codebuddy-plugin/plugin.json` — the fallback when the record is
+//     unreadable, never a substitute for taking the reading.
+// ⛔ A record naming a path that does not exist is `not-evaluated` with the path named (硬规则 3b):
+// "the host thinks it installed something" and "there is an installed tree to judge" differ.
+
+export interface InstalledCandidate {
+  /** the `name@marketplace` key the host lists (`quay@quay`, `quay@quay-dev`, …) */
+  id: string
+  marketplace: string
+  installPath: string
+  version: string | null
+  scope: string | null
+  /** the manifest the INSTALLED tree carries (its own identity, not the record's claim) */
+  manifestVersion: string | null
+}
+
+export interface InstalledReading {
+  state: State
+  candidates: InstalledCandidate[]
+  /** the candidate the judgement was made on (null when there was none) */
+  installPath: string | null
+  skillsPresent: number
+  skillsExpected: number
+  missing: string[]
+  checks: Check[]
+  reason: string
+}
+
+/** Every quay install the host knows about. Empty ⇒ nothing is installed (the caller decides
+ *  whether that is `not-evaluated` or a named red). */
+export function readInstalledCandidates(configDir: string): InstalledCandidate[] {
+  const dir = path.resolve(configDir)
+  const out: InstalledCandidate[] = []
+  const seen = new Set<string>()
+  const record = readJsonOrNull<any>(path.join(dir, 'plugins', 'installed_plugins.json'))
+  if (record && record.plugins && typeof record.plugins === 'object') {
+    for (const [id, entries] of Object.entries<any>(record.plugins)) {
+      if (!id.startsWith('quay@') || !Array.isArray(entries)) continue
+      const marketplace = id.slice('quay@'.length)
+      for (const e of entries) {
+        if (!e || typeof e.installPath !== 'string' || e.installPath === '') continue
+        const installPath = path.resolve(e.installPath)
+        if (seen.has(installPath)) continue
+        seen.add(installPath)
+        const manifest = readManifest(installPath)
+        out.push({
+          id,
+          marketplace,
+          installPath,
+          version: typeof e.version === 'string' ? e.version : null,
+          scope: typeof e.scope === 'string' ? e.scope : null,
+          manifestVersion: typeof manifest?.version === 'string' ? manifest.version : null,
+        })
+      }
+    }
+  }
+  if (out.length > 0) return out
+
+  // Fallback: the cache walk. `<configDir>/plugins/cache/<marketplace>/quay/<version>/`.
+  const cache = path.join(dir, 'plugins', 'cache')
+  let marketplaces: fs.Dirent[] = []
+  try { marketplaces = fs.readdirSync(cache, { withFileTypes: true }) } catch { return out }
+  for (const mkt of marketplaces) {
+    if (!mkt.isDirectory()) continue
+    const quayDir = path.join(cache, mkt.name, 'quay')
+    let versions: fs.Dirent[] = []
+    try { versions = fs.readdirSync(quayDir, { withFileTypes: true }) } catch { continue }
+    for (const v of versions) {
+      if (!v.isDirectory()) continue
+      const installPath = path.join(quayDir, v.name)
+      const manifest = readManifest(installPath)
+      if (manifest === null) continue
+      if (seen.has(installPath)) continue
+      seen.add(installPath)
+      out.push({
+        id: `quay@${mkt.name}`,
+        marketplace: mkt.name,
+        installPath,
+        version: v.name,
+        scope: null,
+        manifestVersion: typeof manifest.version === 'string' ? manifest.version : null,
+      })
+    }
+  }
+  return out
+}
+
+/** Judge ONE installed tree with the same judgement a package directory gets. */
+export function readInstalledPackage(
+  configDir: string,
+  config: PackageConfig,
+  opts: { marketplace?: string } = {},
+): InstalledReading {
+  const all = readInstalledCandidates(configDir)
+  const candidates = opts.marketplace === undefined ? all : all.filter((c) => c.marketplace === opts.marketplace)
+  const why = opts.marketplace === undefined ? '' : ` (marketplace ${JSON.stringify(opts.marketplace)})`
+  if (candidates.length === 0) {
+    return {
+      state: 'not-evaluated',
+      candidates: all,
+      installPath: null,
+      skillsPresent: 0,
+      skillsExpected: config.skills.length,
+      missing: [],
+      checks: [],
+      reason: `${path.join(configDir, 'plugins')} carries no installed quay package${why} — there is no install tree to read (⛔ an absent tree is not 0/${config.skills.length} delivered)`,
+    }
+  }
+  const chosen = candidates[candidates.length - 1]
+  if (!fs.existsSync(chosen.installPath)) {
+    return {
+      state: 'not-evaluated',
+      candidates: all,
+      installPath: chosen.installPath,
+      skillsPresent: 0,
+      skillsExpected: config.skills.length,
+      missing: [],
+      checks: [],
+      reason: `the host records ${chosen.id} at ${chosen.installPath}, but that path does not exist — the record and the tree disagree`,
+    }
+  }
+  const judged = verifyPackage({ packageDir: chosen.installPath, config, selfContained: true, siblingPluginRoot: null })
+  const present = (() => {
+    try {
+      return fs.readdirSync(path.join(chosen.installPath, 'skills'), { withFileTypes: true })
+        .filter((e) => e.isDirectory() || e.isSymbolicLink())
+        .map((e) => e.name)
+    } catch { return [] }
+  })()
+  const missing = config.skills.filter((n) => !present.includes(n))
+  return {
+    state: judged.state,
+    candidates: all,
+    installPath: chosen.installPath,
+    skillsPresent: config.skills.length - missing.length,
+    skillsExpected: config.skills.length,
+    missing,
+    checks: judged.checks,
+    reason: `${config.skills.length - missing.length}/${config.skills.length} declared skills in ${chosen.id} at ${chosen.installPath}`,
+  }
+}
+
 // ── build: repo → assembled package ────────────────────────────────────────────────────────────
 
 export interface BuildResult {
@@ -350,16 +503,37 @@ export interface BuildResult {
   version: string
 }
 
-/** Assemble a SELF-CONTAINED package (real files, symlinks dereferenced) from the repo tree.
+/**
+ * WHICH TREE THE SOURCES COME FROM (task gap-codebuddy-skill-release-channel, AC7).
+ *  · `repo`     — this checkout: sources live under `<root>/plugin/` (`plugin/skills`,
+ *                 `plugin/codebuddy`, `plugin/scripts/<x>.ts`). What a developer installs.
+ *  · `artifact` — the PUBLISHED tree built by publish-dist-branch.sh: the artifact root IS the
+ *                 plugin tree (`<root>/skills`, `<root>/codebuddy`, `<root>/scripts/dist/<x>.js`).
+ *                 The two differ by exactly the `plugin/` prefix and by the dist rewrite, which is
+ *                 why the release package must be assembled from the ARTIFACT: a package built from
+ *                 the checkout would carry raw `.ts` references, and the artifact strips raw `.ts`.
+ */
+export type BuildLayout = 'repo' | 'artifact'
+
+/** Assemble a SELF-CONTAINED package (real files, symlinks dereferenced) from a source tree.
  *  Fails closed on: an absent declared skill, a skill whose frontmatter cannot identify it, a
- *  runtime reference the repo does not carry, or an output directory inside the repo's plugin/. */
-export function buildPackage(opts: { root: string; outDir: string; config: PackageConfig }): BuildResult {
+ *  runtime reference the source tree does not carry, or (repo layout) an output directory inside
+ *  the repo's plugin/. */
+export function buildPackage(opts: { root: string; outDir: string; config: PackageConfig; layout?: BuildLayout; marketplaceName?: string }): BuildResult {
   const root = path.resolve(opts.root)
-  const pluginRoot = path.join(root, 'plugin')
+  const layout: BuildLayout = opts.layout ?? 'repo'
+  const pluginRoot = layout === 'artifact' ? root : path.join(root, 'plugin')
   const outDir = path.resolve(opts.outDir)
-  const relToPlugin = path.relative(pluginRoot, outDir)
-  if (relToPlugin === '' || (!relToPlugin.startsWith('..') && !path.isAbsolute(relToPlugin))) {
-    throw new Error(`--out must NOT be inside ${pluginRoot} (${outDir}); the repo tree is an INPUT — an assembled package is a different artifact`)
+  // ⛔ Only the REPO layout has a tree that is an input-by-definition. In artifact layout the output
+  // is `${artifact}/codebuddy-package` — INSIDE the tree it reads — so the guard is scoped rather
+  // than dropped: the output must still not BE the source package it reads its manifest from.
+  if (layout === 'repo') {
+    const relToPlugin = path.relative(pluginRoot, outDir)
+    if (relToPlugin === '' || (!relToPlugin.startsWith('..') && !path.isAbsolute(relToPlugin))) {
+      throw new Error(`--out must NOT be inside ${pluginRoot} (${outDir}); the repo tree is an INPUT — an assembled package is a different artifact`)
+    }
+  } else if (outDir === path.join(pluginRoot, 'codebuddy')) {
+    throw new Error(`--out must not BE the artifact's source package (${outDir}); the source is an INPUT — assemble into a sibling directory (e.g. <artifact>/codebuddy-package)`)
   }
 
   const sourceManifest = readManifest(path.join(pluginRoot, 'codebuddy'))
@@ -414,6 +588,28 @@ export function buildPackage(opts: { root: string; outDir: string; config: Packa
   const mcpText = fs.readFileSync(path.join(pluginRoot, 'codebuddy', 'mcp_config.json'), 'utf8')
   fs.writeFileSync(path.join(outDir, '.mcp.json'), mcpText, 'utf8')
   fs.writeFileSync(path.join(outDir, 'mcp_config.json'), mcpText, 'utf8')
+  // 3b. the MARKETPLACE declaration, COPIED from the tracked source (never generated here: the name
+  //     a host installs under is a published interface, so it lives in a file a reviewer can read).
+  //     Its `source.path` is `.` — the package root IS the marketplace's single plugin — which is
+  //     what makes `codebuddy plugin marketplace add <package>` + `install quay@<name>` reproduce
+  //     the same install every time (measured 2026-12-16 on 2.191.2).
+  const marketplace = path.join(pluginRoot, 'codebuddy', '.codebuddy-plugin', 'marketplace.json')
+  if (fs.existsSync(marketplace)) {
+    const dest = path.join(outDir, '.codebuddy-plugin', 'marketplace.json')
+    // ── THE MARKETPLACE NAME IS PART OF THE CHANNEL'S IDENTITY (measured 2026-12-16, 2.191.3) ──
+    // The CLI keys a registered marketplace by its MANIFEST `name`, not by the `-n` alias: two
+    // directory marketplaces whose manifests both say `name: "quay"` end up as ONE listed marketplace,
+    // and the second `plugin install quay@<alias>` then fails with
+    // `✘ Marketplace '<alias>' is not ready`. So the dev channel's package must DECLARE `quay-dev` —
+    // an alias alone cannot separate two channels that live in one config dir.
+    const declared = readJsonOrNull<any>(marketplace)
+    const want = typeof opts.marketplaceName === 'string' && opts.marketplaceName !== '' ? opts.marketplaceName : null
+    if (want !== null && declared !== null && declared.name !== want) {
+      fs.writeFileSync(dest, `${JSON.stringify({ ...declared, name: want }, null, 2)}\n`, 'utf8')
+    } else {
+      fs.copyFileSync(marketplace, dest)
+    }
+  }
 
   // 4. the assembled package must pass the SELF-CONTAINED judgement it will be installed as.
   const judged = verifyPackage({
@@ -450,6 +646,12 @@ const USAGE = [
   '',
   '  --root <dir>        repo root (default: this script\'s repo)',
   '  --hosts <file>      declaration (default: <root>/plugin/hosts.json)',
+  '  --artifact-layout   --root is a PUBLISHED artifact tree (root == plugin root: skills/ +',
+  '                      codebuddy/ at the top, dist-rewritten bodies) instead of a checkout',
+  '  --marketplace <name> build: declare this marketplace name in the assembled package (default:',
+  '                      the tracked `.codebuddy-plugin/marketplace.json` name). The CLI keys',
+  '                      marketplaces by MANIFEST name, so two channels in one config dir need',
+  '                      two DIFFERENT names — an `-n` alias alone makes the second one not ready.',
   '  --self-contained    judge an ASSEMBLED package: the runtime closure must resolve inside it',
   '  --json              machine-readable report',
   '',
@@ -464,12 +666,14 @@ const USAGE = [
 function main(argv: string[]): number {
   const parsed = baseParseArgs([process.execPath, 'codebuddy-plugin-package.ts', ...argv], {
     minArgs: 0,
-    usage: '<verify|build> [--package <dir>] [--out <dir>] [--root <dir>] [--hosts <file>] [--self-contained] [--json]',
+    usage: '<verify|build> [--package <dir>] [--out <dir>] [--root <dir>] [--hosts <file>] [--artifact-layout] [--self-contained] [--json]',
     flags: {
       package: { type: 'string' },
       out: { type: 'string' },
       root: { type: 'string' },
       hosts: { type: 'string' },
+      'artifact-layout': { type: 'boolean' },
+      marketplace: { type: 'string' },
       'self-contained': { type: 'boolean' },
       json: { type: 'boolean' },
     },
@@ -489,7 +693,10 @@ function main(argv: string[]): number {
   }
   const AS_JSON = parsed.flags.json === true
   const ROOT = path.resolve(typeof parsed.flags.root === 'string' ? parsed.flags.root : path.join(SCRIPT_DIR, '..', '..'))
-  const HOSTS = typeof parsed.flags.hosts === 'string' ? path.resolve(parsed.flags.hosts) : path.join(ROOT, 'plugin', 'hosts.json')
+  const LAYOUT: BuildLayout = parsed.flags['artifact-layout'] === true ? 'artifact' : 'repo'
+  // In artifact layout the artifact root IS the plugin tree, so `hosts.json` sits at its top level.
+  const PLUGIN_ROOT = LAYOUT === 'artifact' ? ROOT : path.join(ROOT, 'plugin')
+  const HOSTS = typeof parsed.flags.hosts === 'string' ? path.resolve(parsed.flags.hosts) : path.join(PLUGIN_ROOT, 'hosts.json')
 
 function emit(report: Record<string, unknown>, exit: number): number {
   if (AS_JSON) {
@@ -525,22 +732,28 @@ if (VERB === 'build') {
     return 2
   }
   try {
-    const built = buildPackage({ root: ROOT, outDir: out, config })
+    const built = buildPackage({
+      root: ROOT,
+      outDir: out,
+      config,
+      layout: LAYOUT,
+      marketplaceName: typeof parsed.flags.marketplace === 'string' ? parsed.flags.marketplace : undefined,
+    })
     const judged = verifyPackage({ packageDir: out, config, selfContained: true, siblingPluginRoot: null })
-    return emit({ verb: 'build', verdict: judged.state, exit: judged.exit, hosts: HOSTS, outDir: out, packageDir: out, built, checks: judged.checks }, judged.exit)
+    return emit({ verb: 'build', verdict: judged.state, exit: judged.exit, hosts: HOSTS, outDir: out, packageDir: out, layout: LAYOUT, built, checks: judged.checks }, judged.exit)
   } catch (err: any) {
-    return emit({ verb: 'build', verdict: 'failed', exit: 1, hosts: HOSTS, outDir: out, error: err?.message ?? String(err), checks: [] }, 1)
+    return emit({ verb: 'build', verdict: 'failed', exit: 1, hosts: HOSTS, outDir: out, layout: LAYOUT, error: err?.message ?? String(err), checks: [] }, 1)
   }
 }
 
-const packageDir = typeof parsed.flags.package === 'string' ? path.resolve(parsed.flags.package) : path.join(ROOT, 'plugin', 'codebuddy')
+const packageDir = typeof parsed.flags.package === 'string' ? path.resolve(parsed.flags.package) : path.join(PLUGIN_ROOT, 'codebuddy')
 const result = verifyPackage({
   packageDir,
   config,
   selfContained: parsed.flags['self-contained'] === true,
-  siblingPluginRoot: path.join(ROOT, 'plugin'),
+  siblingPluginRoot: PLUGIN_ROOT,
 })
-return emit({ verb: 'verify', verdict: result.state, exit: result.exit, hosts: HOSTS, packageDir, checks: result.checks }, result.exit)
+return emit({ verb: 'verify', verdict: result.state, exit: result.exit, hosts: HOSTS, packageDir, layout: LAYOUT, checks: result.checks }, result.exit)
 }
 
 // `process.exitCode` (not the exit primitive): a piped stdout must be allowed to flush — the

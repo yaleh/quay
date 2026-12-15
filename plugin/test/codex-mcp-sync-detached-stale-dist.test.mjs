@@ -76,6 +76,11 @@ function makeRepoLayoutTree() {
   // `plugin/agy/plugin.json: unreadable: ENOENT` — the fixture enumerates the build carrier set, so a
   // NEW build carrier must be mirrored here or this test reds on a correct producer.
   writeFile(path.join(root, "plugin", "agy", "plugin.json"), JSON.stringify({ name: "quay", version: "0.0.0-dev" }, null, 2) + "\n");
+  // The CodeBuddy package manifest — a `plugin/`-scoped build carrier added by
+  // gap-codebuddy-skill-release-channel (the version an install records and `codebuddy plugin list`
+  // prints). Same reason as the agy line above: this fixture ENUMERATES the build carrier set, so a
+  // new build carrier must be mirrored here or this test reds on a correct producer.
+  writeFile(path.join(root, "plugin", "codebuddy", ".codebuddy-plugin", "plugin.json"), JSON.stringify({ name: "quay", version: "0.0.0-dev" }, null, 2) + "\n");
   writeFile(path.join(root, "plugin", "vendor", "quay", "dist", "quay.js"), BUNDLE_ANCHOR);
   git(root, "init", "-q", "-b", "master");
   git(root, "-c", "user.name=test", "-c", "user.email=test@invalid", "add", "-A");

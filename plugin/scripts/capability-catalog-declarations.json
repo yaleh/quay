@@ -493,8 +493,10 @@
     "codebuddy-skill-delivery-probe.ts": "CodeBuddy 到底有没有把执行面技能（plugin/hosts.json portableSkills 的 12 个）投递进一个会话？六条臂各自一条真实读数：M1 清单校验（plugin validate 的 valid:true，附一个「skills 指向不存在的目录仍 valid」的负向控制）、M2 安装产物（隔离 CODEBUDDY_CONFIG_DIR 里 12/12 skills/<name>/SKILL.md 且二次安装树 sha256 不变）、M3 会话内发现（受控 codebuddy -p 会话自己发出的 Skill 工具描述里的 <available_skills> 块，⛔ 不用 validate 通过或安装树存在替代）、M4 描述预算（12 条列表描述的实际字符数与 … 截断标记；正文按需 Read 是否被硬顶，未观测则记 not-evaluated 并写明探测方式）、M5 同名冲突（两个 marketplace 同供一个名字时列表是否可辨地限定为 <plugin>:<skill>，⛔ 不得静默取其一）、M6 MCP 共存（安装技能包前后 quay 仍 ✓ Connected 且非本工具创建的 entry 字节不变）；外加零副作用（真实 ~/.codebuddy 配置与 ~/.codebuddy/plugins 树 sha256/size/mtime 整轮前后一致）与模型边界（每个 model-capable argv 都只打 127.0.0.1 回环捕获端点）。(task gap-codebuddy-skill-delivery-measurement，人 2026-12-15 裁定选项 C 的门禁第一相)",
     "codebuddy-skill-delivery-probe.sh": "Thin forwarder to codebuddy-skill-delivery-probe.ts — the Phase 1 skill-delivery gate entry point (same three-valued exit 0/1/3).",
     "codebuddy-plugin-package.ts": "CodeBuddy 的「可安装包」到底装的是什么、缺了什么？把 plugin/hosts.json 的 portableSkills 当唯一清单，逐项判：① .codebuddy-plugin/plugin.json 的 skills 是否为显式路径数组且与声明逐项相等（CodeBuddy 2.191.2 实测形，不是 glob）；②交付树 skills/<name>/SKILL.md 12/12 是否落地；③从包自身正文派生的 runtime closure（plugin/hosts.json skillRuntimeClosure）是否在该包里可解析——source 包可回落到兄弟 plugin/，装配包（--self-contained）必须自带；④references/ 指针闭包是否随技能一起走；⑤包根 .mcp.json 与 tracked mcp_config.json 的 mcpServers.quay 是否同一份。⛔ 不用 codebuddy plugin validate 判交付：实测（2026-12-15 M1）它接受指向不存在目录的 skill 项并仍 valid:true。",
-    "codebuddy-plugin-install.sh": "CodeBuddy 宿主上，「装上了」这件事到底有没有真实读数？install 模式：validate（只记录，⛔ 不作判据）→ builder verify → 装配 stage → codebuddy plugin add -s user --yes <stage>；--verify 模式：读宿主自己的 codebuddy plugin list 是否 quay enabled + 读安装树 <config dir>/plugins/cache/*/quay/*/skills/<name>/SKILL.md 是否 12/12，两臂都带名字地报缺。⛔ 退出码不是读数：codebuddy plugin install 实测打印 Failed to install 仍 exit 0（2026-12-16 复测）。三值：CLI 缺失或安装树不存在是 not-evaluated(3)，树存在但缺技能是 failed(1)。",
-    "codebuddy-plugin-install.ts": "CodeBuddy 宿主上，「装上了」这件事到底有没有真实读数？install 模式：validate（只记录，⛔ 不作判据）→ builder verify → 装配 stage → codebuddy plugin add -s user --yes <stage>；--verify 模式：读宿主自己的 codebuddy plugin list 是否 quay enabled + 读安装树 <config dir>/plugins/cache/*/quay/*/skills/<name>/SKILL.md 是否 12/12，两臂都带名字地报缺。⛔ 退出码不是读数：codebuddy plugin install 实测打印 Failed to install 仍 exit 0（2026-12-16 复测）。三值：CLI 缺失或安装树不存在是 not-evaluated(3)，树存在但缺技能是 failed(1)。（本 .ts 是程序本体；.sh 只是薄转发，shell census 的 embedded-interpreter 计数为 0）"
+    "codebuddy-plugin-install.sh": "CodeBuddy 宿主上，「装上了」这件事到底有没有真实读数？install 模式：validate（只记录，⛔ 不作判据）→ builder verify → 装配到稳定 <config dir>/plugin-packages/<marketplace> → codebuddy plugin marketplace add <dir> -n <marketplace> → codebuddy plugin install -s user quay@<marketplace>；--verify 模式：读宿主自己的 codebuddy plugin list 是否 quay enabled + 读安装树 <config dir>/plugins/cache/*/quay/*/skills/<name>/SKILL.md 是否 12/12，两臂都带名字地报缺。⛔ 退出码不是读数：codebuddy plugin install 实测打印 Failed to install 仍 exit 0（2026-12-16 复测）。三值：CLI 缺失或安装树不存在是 not-evaluated(3)，树存在但缺技能是 failed(1)。",
+    "codebuddy-plugin-install.ts": "CodeBuddy 宿主上，「装上了」这件事到底有没有真实读数？install 模式：validate（只记录，⛔ 不作判据）→ builder verify → 装配到稳定 <config dir>/plugin-packages/<marketplace> → codebuddy plugin marketplace add <dir> -n <marketplace> → codebuddy plugin install -s user quay@<marketplace>；--verify 模式：读宿主自己的 codebuddy plugin list 是否 quay enabled + 读安装树 <config dir>/plugins/cache/*/quay/*/skills/<name>/SKILL.md 是否 12/12，两臂都带名字地报缺。⛔ 退出码不是读数：codebuddy plugin install 实测打印 Failed to install 仍 exit 0（2026-12-16 复测）。三值：CLI 缺失或安装树不存在是 not-evaluated(3)，树存在但缺技能是 failed(1)。（本 .ts 是程序本体；.sh 只是薄转发，shell census 的 embedded-interpreter 计数为 0）",
+    "codebuddy-plugin-channel.sh": "CodeBuddy 宿主当前启用的是哪一条 quay 通道、两条是否同时启用？读 codebuddy plugin list 的行集合（> quay@<marketplace> + Version/Scope/Status），枚举成 release | dev | ambiguous | none | not-evaluated：恰好一条 enabled 且 marketplace 以 -dev 结尾是 dev，否则 release；两条以上 enabled 是 ambiguous（⛔ 不静默取其一）；一条都没有是 none；CLI 缺失或 list 读不出是 not-evaluated(3)。--dev/--release 先 enable 目标再 disable 其它，然后重读通道自证（⛔ 不用命令自身退出码当读数）。⛔ 退出码不是读数：实测两条同时 enabled 时 codebuddy plugin list 仍 exit 0。（本 .sh 只是薄转发，shell census 的 embedded-interpreter 计数为 0）",
+    "codebuddy-plugin-channel.ts": "CodeBuddy 宿主当前启用的是哪一条 quay 通道、两条是否同时启用？读 codebuddy plugin list 的行集合（> quay@<marketplace> + Version/Scope/Status），枚举成 release | dev | ambiguous | none | not-evaluated：恰好一条 enabled 且 marketplace 以 -dev 结尾是 dev，否则 release；两条以上 enabled 是 ambiguous（⛔ 不静默取其一）；一条都没有是 none；CLI 缺失或 list 读不出是 not-evaluated(3)。--dev/--release 先 enable 目标再 disable 其它，然后重读通道自证（⛔ 不用命令自身退出码当读数）。⛔ 退出码不是读数：实测两条同时 enabled 时 codebuddy plugin list 仍 exit 0。（本 .ts 是程序本体；parsePluginList/classifyChannel 也被 host-doctor 的 codebuddy.channel 臂 import，⛔ 不复制行解析）"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -975,7 +977,9 @@
     "codebuddy-skill-delivery-probe.sh": "按需",
     "codebuddy-plugin-package.ts": "按需",
     "codebuddy-plugin-install.sh": "按需",
-    "codebuddy-plugin-install.ts": "按需"
+    "codebuddy-plugin-install.ts": "按需",
+    "codebuddy-plugin-channel.sh": "按需",
+    "codebuddy-plugin-channel.ts": "按需"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
@@ -1445,8 +1449,10 @@
     "codebuddy-skill-delivery-probe.ts": "失效前提：① CodeBuddy 仍以 CODEBUDDY_CONFIG_DIR/HOME 定位配置与插件安装（measured 2.191.2, 2026-12-15：plugin add 写 <configDir>/plugins/cache/<marketplace>/<plugin>/<version>/skills/<name>/SKILL.md）；② 会话仍通过 Skill 工具描述里的 <available_skills> 块列出技能，且同名冲突仍渲染为 <plugin>:<skill>（名字一旦改成别的载体，M3/M5 的读数必须改判 not-evaluated 而不是继续读旧形状）；③ 请求仍是 OpenAI 兼容的 /chat/completions 且 stream:true（非 SSE 响应会被客户端拒绝，往返臂随之失效）；④ 描述预算仍以 200 字符 + … 截断（实测值；若客户端改预算，M4 的 descriptionCap 必须重核）；⑤ 安装技能包仍不改写 .mcp.json（M6 的字节不变判据以此为前提）。任一变化 ⇒ 本条与调用方 probe 必须同步重核，否则「没读到」会被写成「没投递」或反过来",
     "codebuddy-skill-delivery-probe.sh": "失效前提：一条 exec 转发（exec node --no-warnings --experimental-strip-types codebuddy-skill-delivery-probe.ts \"$@\"）—— 若包装不再转发到该 .ts 或不再透传退出码，则本条与 .ts 条目失效",
     "codebuddy-plugin-package.ts": "失效前提：①plugin/hosts.json 的 portableSkills 仍是技能集合的唯一清单，hosts.codebuddy.skills 仍为 {set:portable, delivery:package}；②manifest 的 skills 仍是显式路径数组（若某版本改为 glob，package.manifestSkills 的判据必须改判为 not-evaluated 而不是继续绿）；③source 包的 skills/* 仍是指向 plugin/skills/* 的 symlink、.mcp.json 仍是指向 mcp_config.json 的 symlink（装配时解引用）；④skillRuntimeClosure / references 两条正则仍由 plugin/hosts.json 单一持有（本文件不新增第二条）。",
-    "codebuddy-plugin-install.sh": "失效前提：①本地包的安装入口仍是 codebuddy plugin add -s user --yes <dir>（若某版本改为别的动词，install 臂必须改判）；②安装树仍落在 <CODEBUDDY_CONFIG_DIR>/plugins/cache/<marketplace>/<plugin>/<version>/skills/；③codebuddy plugin list 仍以 quay@… + Status: enabled 报安装态；④--dry-run 仍不写任何东西。任一变化 ⇒ 该臂改判 not-evaluated，⛔ 不得沿用旧读数。",
-    "codebuddy-plugin-install.ts": "失效前提：①本地包的安装入口仍是 codebuddy plugin add -s user --yes <dir>（若某版本改为别的动词，install 臂必须改判）；②安装树仍落在 <CODEBUDDY_CONFIG_DIR>/plugins/cache/<marketplace>/<plugin>/<version>/skills/；③codebuddy plugin list 仍以 quay@… + Status: enabled 报安装态；④--dry-run 仍不写任何东西。任一变化 ⇒ 该臂改判 not-evaluated，⛔ 不得沿用旧读数。"
+    "codebuddy-plugin-install.sh": "失效前提：①安装入口仍是 codebuddy plugin marketplace add -n <name> + codebuddy plugin install -s user <name>@<marketplace>（若某版本改为别的动词，install 臂必须改判）；②安装树仍落在 <CODEBUDDY_CONFIG_DIR>/plugins/cache/<marketplace>/<plugin>/<version>/skills/；③codebuddy plugin list 仍以 quay@… + Status: enabled 报安装态；④--dry-run 仍不写任何东西。任一变化 ⇒ 该臂改判 not-evaluated，⛔ 不得沿用旧读数。",
+    "codebuddy-plugin-install.ts": "失效前提：①安装入口仍是 codebuddy plugin marketplace add -n <name> + codebuddy plugin install -s user <name>@<marketplace>（若某版本改为别的动词，install 臂必须改判）；②安装树仍落在 <CODEBUDDY_CONFIG_DIR>/plugins/cache/<marketplace>/<plugin>/<version>/skills/；③codebuddy plugin list 仍以 quay@… + Status: enabled 报安装态；④--dry-run 仍不写任何东西。任一变化 ⇒ 该臂改判 not-evaluated，⛔ 不得沿用旧读数。",
+    "codebuddy-plugin-channel.sh": "失效前提：①codebuddy plugin list 仍以 > name@marketplace + Version:/Scope:/Status: 四行报安装态（measured 2.191.2, 2026-12-16）；②codebuddy plugin enable/disable 仍按 <name>@<marketplace> 标识；③dev/release 通道仍以 marketplace 名区分（-dev 结尾为 dev）——若通道改由别处表达（例如安装记录的版本后缀），本判据必须同步改判而不是沿用旧读数；④plugin list 在两条同时 enabled 时仍 exit 0（这正是本检查器存在的原因）。任一变化 ⇒ not-evaluated，⛔ 不得当作 release/dev。",
+    "codebuddy-plugin-channel.ts": "失效前提：①codebuddy plugin list 仍以 > name@marketplace + Version:/Scope:/Status: 四行报安装态（measured 2.191.2, 2026-12-16）；②codebuddy plugin enable/disable 仍按 <name>@<marketplace> 标识；③dev/release 通道仍以 marketplace 名区分（-dev 结尾为 dev）——若通道改由别处表达（例如安装记录的版本后缀），本判据必须同步改判而不是沿用旧读数；④plugin list 在两条同时 enabled 时仍 exit 0（这正是本检查器存在的原因）。任一变化 ⇒ not-evaluated，⛔ 不得当作 release/dev。"
   },
   "LAST_REAFFIRMED": {
     "agy-compat-probe.ts": "2026-12-04",
@@ -1917,7 +1923,9 @@
     "codebuddy-skill-delivery-probe.sh": "2026-12-15",
     "codebuddy-plugin-package.ts": "2026-12-16",
     "codebuddy-plugin-install.sh": "2026-12-16",
-    "codebuddy-plugin-install.ts": "2026-12-16"
+    "codebuddy-plugin-install.ts": "2026-12-16",
+    "codebuddy-plugin-channel.sh": "2026-12-16",
+    "codebuddy-plugin-channel.ts": "2026-12-16"
   },
   "MATCHING": {
     "agy-compat-probe.ts": "enumerative",
@@ -2388,7 +2396,9 @@
     "codebuddy-skill-delivery-probe.sh": "keyword",
     "codebuddy-plugin-package.ts": "keyword",
     "codebuddy-plugin-install.sh": "keyword",
-    "codebuddy-plugin-install.ts": "keyword"
+    "codebuddy-plugin-install.ts": "keyword",
+    "codebuddy-plugin-channel.sh": "keyword",
+    "codebuddy-plugin-channel.ts": "keyword"
   },
   "CONSUMER": {
     "ready-pool-starvation.ts": "谁按：轮次里要回答「为什么没任务可派」的人与会话 —— node --experimental-strip-types plugin/scripts/ready-pool-starvation.ts --root <workspace> [--tasks-dir <dir>] [--develop <ref>] [--top <N>] [--json]；退出码 0=已评估（计数是读数，⛔ 不是通过/失败）/ 2=用法 / 3=NOT-EVALUATED（输入不可读或分区不成立，reasons=null，⛔ 不与「全零」同形）。测试面 = plugin/test/ready-pool-starvation.test.mjs。⛔ 只读：不写 tasks/**、不翻转状态、不改调度、不进 fan-in / scoped-gate / 任何每轮热路径。",
@@ -2656,7 +2666,9 @@
     "codebuddy-skill-delivery-probe.sh": "谁按：人/会话按需运行 bash plugin/scripts/codebuddy-skill-delivery-probe.sh 复核 CodeBuddy 的技能投递是否仍然成立（同三值退出码 0/1/3）",
     "codebuddy-plugin-package.ts": "谁按：人/会话按需跑 node --experimental-strip-types plugin/scripts/codebuddy-plugin-package.ts verify [--self-contained]（0/1/3）；codebuddy-plugin-install.ts（经 codebuddy-plugin-install.sh 转发）的 install/--verify 两个模式都 import 它的 verifyPackage/buildPackage；plugin/test/codebuddy-plugin-package.test.mjs 逐臂弯曲一个输入看它变红，host-parity-check.ts 的 codebuddy.* 臂与它判同一份交付树。产物：装配包（build --out）与其 7 条 check 的逐条读数。",
     "codebuddy-plugin-install.sh": "谁按：人按需 bash plugin/scripts/codebuddy-plugin-install.sh [--verify|--dry-run]（薄转发到 codebuddy-plugin-install.ts，逻辑不在此 .sh 里）；plugin/test/codebuddy-plugin-package.test.mjs 用显式 --config-dir/--home 在临时目录里跑它的三个模式（缺省不碰真实 ~/.codebuddy）；AGENTS.md 的 CodeBuddy 段与 hosts.json 的 hosts.codebuddy.userInstall.installer 指向它。",
-    "codebuddy-plugin-install.ts": "谁按：codebuddy-plugin-install.sh 经 gate_delegate_ts 转发到这里；plugin/test/codebuddy-plugin-package.test.mjs 跑它的三个模式；它 import codebuddy-plugin-package.ts 的 verifyPackage/buildPackage（⛔ 不复制技能清单与闭包正则）。"
+    "codebuddy-plugin-install.ts": "谁按：codebuddy-plugin-install.sh 经 gate_delegate_ts 转发到这里；plugin/test/codebuddy-plugin-package.test.mjs 跑它的三个模式；它 import codebuddy-plugin-package.ts 的 verifyPackage/buildPackage（⛔ 不复制技能清单与闭包正则）。",
+    "codebuddy-plugin-channel.sh": "谁按：人/会话按需 bash plugin/scripts/codebuddy-plugin-channel.sh --status|--dev|--release（薄转发到 codebuddy-plugin-channel.ts）；docs/references/host-onboarding-new-coding-agent.md 把它写成通道切换入口；AC5 的负控手工同时启用两条通道后由它读成 ambiguous。",
+    "codebuddy-plugin-channel.ts": "谁按：codebuddy-plugin-channel.sh 经 gate_delegate_ts 转发到这里；host-doctor.ts import 它的 parsePluginList/classifyChannel 作为 codebuddy.channel 臂（⛔ 不复制行解析）；plugin/test/codebuddy-plugin-package.test.mjs 用假 CLI 跑五种读数。"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",
@@ -2705,6 +2717,7 @@
     "supervisor-bus-identity.sh": "consumer-facing: the sender-identity verification command in the manager docs",
     "supervisor-preempt.sh": "consumer-facing: the process-level preempt command in the supervisor docs",
     "sync-lag-check.sh": "consumer-facing: the cross-machine sync heartbeat in the tick docs",
-    "codebuddy-plugin-install.sh": "consumer-facing: the CodeBuddy package install/verify entry point named by plugin/hosts.json hosts.codebuddy.userInstall.installer"
+    "codebuddy-plugin-install.sh": "consumer-facing: the CodeBuddy package install/verify entry point named by plugin/hosts.json hosts.codebuddy.userInstall.installer",
+    "codebuddy-plugin-channel.sh": "consumer-facing: the CodeBuddy channel switch named by the CodeBuddy onboarding guide (docs/references/host-onboarding-new-coding-agent.md) — --status | --dev | --release, five-valued (release|dev|ambiguous|none|not-evaluated)"
   }
 }

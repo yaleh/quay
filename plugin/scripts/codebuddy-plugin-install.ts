@@ -44,6 +44,7 @@ import { parseArgs as baseParseArgs, helpExit } from './gate-script-base.ts'
 import {
   buildPackage,
   loadConfig,
+  readInstalledPackage,
   verifyPackage,
   type Check,
   type PackageConfig,
@@ -51,7 +52,6 @@ import {
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN_NAME = 'quay'
-
 type State = 'passed' | 'failed' | 'not-evaluated'
 interface Line { state: State; text: string }
 
@@ -69,7 +69,12 @@ const USAGE = [
   '  --home <dir>        HOME for the host CLI (default: $HOME)',
   '  --timeout <s>       per CLI call (default: 180)',
   '  --json              machine-readable verdict',
-  '  --mcp               ALSO register the user-level MCP server (codebuddy-mcp-install.sh)',
+  '  --mcp               ALSO register the user-level MCP server (codebuddy-mcp-install.sh);',
+  '                      with --verify, a MISSING quay row in .mcp.json is then a failure',
+  '  --marketplace <name> the marketplace id to install under (default: quay). The package is',
+  '                      assembled into <config dir>/plugin-packages/<name> and registered as a',
+  '                      DIRECTORY marketplace, so `plugin install -s user quay@<name>` is',
+  '                      reproducible and idempotent (a second run leaves the tree identical).',
   '',
   'Exit: 0 = pass · 1 = a reading disagrees · 2 = usage · 3 = not evaluated',
   '⛔ Reads/writes only the config dir you name; the operator\'s real ~/.codebuddy is untouched',
@@ -90,6 +95,7 @@ const parsed = baseParseArgs(process.argv, {
     timeout: { type: 'string' },
     json: { type: 'boolean' },
     mcp: { type: 'boolean' },
+    marketplace: { type: 'string' },
   },
   help: 'return',
   unknown: 'reject',
@@ -118,6 +124,14 @@ const CONFIG_DIR = path.resolve(
 const CODEBUDDY = typeof parsed.flags.codebuddy === 'string' ? parsed.flags.codebuddy : (process.env.CODEBUDDY_BIN || 'codebuddy')
 const TIMEOUT_MS = Number(typeof parsed.flags.timeout === 'string' ? parsed.flags.timeout : 180) * 1000
 const DO_MCP = parsed.flags.mcp === true
+const MARKETPLACE = typeof parsed.flags.marketplace === 'string' && parsed.flags.marketplace.trim() !== ''
+  ? parsed.flags.marketplace.trim()
+  : 'quay'
+// The assembled package lives at a STABLE path, not in a throwaway tmp dir: `plugin marketplace add`
+// RECORDS the directory, so a deleted stage would leave the host's own marketplace list pointing at
+// nothing (measured 2026-12-16: `marketplace add` persists `<configDir>/plugins/known_marketplaces.json`
+// → source.path). A stable path also makes the install reproducible and the re-install byte-stable.
+const PACKAGE_ROOT = path.join(CONFIG_DIR, 'plugin-packages', MARKETPLACE)
 
 const lines: Line[] = []
 const pass = (t: string) => lines.push({ state: 'passed', text: t })
@@ -257,8 +271,71 @@ function verifyInstall(): void {
     else fail(`install tree: ${delivered}/${config.skills.length} declared skills present — MISSING: ${missing.join(' ')}`)
   }
 
-  // 3. the package this tree came from must still pass its own verify.
+  // 2b. the INSTALLED package judged as a package: the host's own record says WHICH directory the
+  //     install produced, and that directory is judged SELF-CONTAINED — so the two closures AC3
+  //     names (skill RUNTIME closure and the `references/` pointer closure) are read from what the
+  //     host actually holds, not from the repo it was built out of. ⛔ One judgement, reused.
+  //     ⛔ NOT filtered by `--marketplace`: that flag names where an INSTALL goes, while this arm
+  //     judges what the host has. Filtering here made a host with `quay@quay-dev` read as "no install
+  //     at all" (measured 2026-12-16) — the channel is a different axis, owned by
+  //     codebuddy-plugin-channel.sh.
+  const installed = readInstalledPackage(CONFIG_DIR, config)
+  if (installed.state === 'not-evaluated') {
+    skip(`installed package: ${installed.reason}`)
+  } else {
+    const red = installed.checks.filter((c) => c.state === 'failed')
+    const noEval = installed.checks.filter((c) => c.state === 'not-evaluated')
+    const closure = installed.checks.filter((c) => c.name === 'package.runtimeClosure' || c.name === 'package.referencesClosure')
+    if (red.length > 0) fail(`installed package ${installed.installPath} FAILED: ${red.map((c) => `${c.name}: ${c.detail}`).join(' | ')}`)
+    else if (noEval.length > 0) skip(`installed package ${installed.installPath} NOT-EVALUATED: ${noEval.map((c: Check) => `${c.name}: ${c.detail}`).join(' | ')}`)
+    else pass(`installed package ${installed.installPath}: ${installed.reason}; closures — ${closure.map((c) => c.detail).join(' | ')}`)
+  }
+
+  // 2c. the MCP HALF, read from the host's OWN config dir. Three-valued by design: a config dir with
+  //     no quay row is "nothing to judge here" (not-evaluated) UNLESS `--mcp` says this install owns
+  //     that half — then the missing row is a failure. A row that exists but points nowhere is
+  //     always a failure.
+  verifyMcpRow()
+
+  // 3. the package this tree came from must still pass its own verify. This is the REPO-side arm (it
+  //    needs no host), and it is what keeps "the install is fine but the source package rotted" from
+  //    reading as a clean host.
   verifySourcePackage()
+}
+
+/** The user-level `.mcp.json` quay row — the same file `codebuddy mcp list` reads. */
+function verifyMcpRow(): void {
+  const file = path.join(CONFIG_DIR, '.mcp.json')
+  let text: string | null = null
+  try { text = fs.readFileSync(file, 'utf8') } catch { text = null }
+  if (text === null) {
+    skip(`MCP row: no ${file} — the user-level registration cannot be read (⛔ an absent config is not a broken one)`)
+    return
+  }
+  let doc: any = null
+  try { doc = JSON.parse(text) } catch { doc = null }
+  if (doc === null) {
+    skip(`MCP row: ${file} is not parseable JSON — the registration cannot be judged`)
+    return
+  }
+  const entry = doc?.mcpServers?.quay
+  if (!entry || typeof entry !== 'object') {
+    if (DO_MCP) fail(`MCP row: ${file} carries no mcpServers.quay although --mcp was requested (entries: ${JSON.stringify(Object.keys(doc?.mcpServers ?? {}))})`)
+    else skip(`MCP row: ${file} carries no mcpServers.quay — this config dir has no quay registration to judge (pass --mcp to require one)`)
+    return
+  }
+  const arg0 = Array.isArray(entry.args) ? entry.args[0] : undefined
+  if (typeof arg0 !== 'string' || arg0 === '') {
+    fail(`MCP row: mcpServers.quay.args[0] is ${JSON.stringify(arg0 ?? null)}`)
+    return
+  }
+  const resolved = arg0.startsWith('~/') ? path.join(TARGET_HOME, arg0.slice(2)) : arg0
+  if (!fs.existsSync(resolved)) {
+    fail(`MCP row: mcpServers.quay.args[0]=${arg0} does not resolve (${resolved})`)
+    return
+  }
+  const foreign = Object.keys(doc?.mcpServers ?? {}).filter((n) => n !== 'quay')
+  pass(`MCP row: mcpServers.quay -> ${arg0} (resolves; ${foreign.length} other entr${foreign.length === 1 ? 'y' : 'ies'} left untouched: ${foreign.join(' ') || '(none)'})`)
 }
 
 // ── install ───────────────────────────────────────────────────────────────────────────────────
@@ -271,25 +348,29 @@ function stageAndInstall(): void {
 
   verifySourcePackage()
 
-  const stage = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'codebuddy-quay-package-'))
+  // Assemble into the STABLE package root (see PACKAGE_ROOT): the marketplace record the host keeps
+  // points at this directory, so it must outlive the command.
+  let built
   try {
-    let built
-    try {
-      built = buildPackage({ root: ROOT, outDir: stage, config })
-    } catch (err: any) {
-      fail(`the package builder could not assemble a self-contained package: ${err?.message ?? err}`)
-      return
-    }
-    note(`staged ${built.skills.length} skill(s), ${built.runtimeClosure.length} runtime file(s), ${built.references} references/ pointer(s), version ${built.version} at ${stage}`)
-
-    // ⛔ Exit status is NOT the reading: `plugin install` printed a failure and exited 0.
-    const add = runCli(CLI_PATH as string, ['plugin', 'add', '-s', 'user', '--yes', stage])
-    if (/failed to install|✘/i.test(add.out)) fail(`codebuddy plugin add reported a failure (exit ${String(add.status)}): ${add.out.trim().slice(0, 240)}`)
-    else if (add.status !== 0) fail(`codebuddy plugin add exited ${String(add.status)}: ${add.out.trim().slice(0, 240)}`)
-    else pass(`codebuddy plugin add -s user: ${(add.out.split(/\r?\n/).find((l) => l.includes('Installed')) ?? '').trim()}`)
-  } finally {
-    fs.rmSync(stage, { recursive: true, force: true })
+    built = buildPackage({ root: ROOT, outDir: PACKAGE_ROOT, config, marketplaceName: MARKETPLACE })
+  } catch (err: any) {
+    fail(`the package builder could not assemble a self-contained package: ${err?.message ?? err}`)
+    return
   }
+  note(`assembled ${built.skills.length} skill(s), ${built.runtimeClosure.length} runtime file(s), ${built.references} references/ pointer(s), version ${built.version} at ${PACKAGE_ROOT}`)
+
+  // ⛔ Exit status is NOT the reading: `plugin install` printed a failure and exited 0.
+  // The marketplace is added BY NAME from that stable directory, so the install id
+  // (`quay@<marketplace>`) is a stable identity the channel switch can read back.
+  const mk = runCli(CLI_PATH as string, ['plugin', 'marketplace', 'add', PACKAGE_ROOT, '-n', MARKETPLACE])
+  if (/✘|failed to add|error:/i.test(mk.out)) fail(`codebuddy plugin marketplace add reported a failure (exit ${String(mk.status)}): ${mk.out.trim().slice(0, 240)}`)
+  else if (mk.status !== 0) fail(`codebuddy plugin marketplace add exited ${String(mk.status)}: ${mk.out.trim().slice(0, 240)}`)
+  else pass(`codebuddy plugin marketplace add ${PACKAGE_ROOT} -n ${MARKETPLACE}: ${(mk.out.split(/\r?\n/).find((l) => /added/i.test(l)) ?? '').trim()}`)
+
+  const add = runCli(CLI_PATH as string, ['plugin', 'install', '-s', 'user', `${PLUGIN_NAME}@${MARKETPLACE}`])
+  if (/failed to install|✘/i.test(add.out)) fail(`codebuddy plugin install ${PLUGIN_NAME}@${MARKETPLACE} reported a failure (exit ${String(add.status)}): ${add.out.trim().slice(0, 240)}`)
+  else if (add.status !== 0) fail(`codebuddy plugin install ${PLUGIN_NAME}@${MARKETPLACE} exited ${String(add.status)}: ${add.out.trim().slice(0, 240)}`)
+  else pass(`codebuddy plugin install -s user ${PLUGIN_NAME}@${MARKETPLACE}: ${(add.out.split(/\r?\n/).find((l) => /installed/i.test(l)) ?? '').trim()}`)
 
   if (DO_MCP) {
     const r = spawnSync('bash', [path.join(SCRIPT_DIR, 'codebuddy-mcp-install.sh'), '--config-dir', CONFIG_DIR, '--home', TARGET_HOME], {
@@ -314,8 +395,9 @@ function run(): void {
 
   if (MODE === 'dry-run') {
     note(`would run: ${CODEBUDDY} plugin validate ${PACKAGE}`)
-    note(`would build: an assembled package from ${PACKAGE} (symlinks dereferenced)`)
-    note(`would run: ${CODEBUDDY} plugin add -s user --yes <stage>  (HOME=${TARGET_HOME} CODEBUDDY_CONFIG_DIR=${CONFIG_DIR})`)
+    note(`would build: an assembled package from ${PACKAGE} into ${PACKAGE_ROOT} (symlinks dereferenced)`)
+    note(`would run: ${CODEBUDDY} plugin marketplace add ${PACKAGE_ROOT} -n ${MARKETPLACE}  (HOME=${TARGET_HOME} CODEBUDDY_CONFIG_DIR=${CONFIG_DIR})`)
+    note(`would run: ${CODEBUDDY} plugin install -s user ${PLUGIN_NAME}@${MARKETPLACE}`)
     note(`would run: ${CODEBUDDY} plugin list`)
     note(`would read: ${CONFIG_DIR}/plugins/cache/*/${PLUGIN_NAME}/*/skills/<name>/SKILL.md  (expect ${config.skills.length}/${config.skills.length})`)
     if (DO_MCP) note(`would run: bash ${path.join(SCRIPT_DIR, 'codebuddy-mcp-install.sh')} --config-dir ${CONFIG_DIR} --home ${TARGET_HOME}`)

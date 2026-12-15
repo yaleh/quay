@@ -476,6 +476,29 @@ These cost real rounds. Treat them as constraints to measure, not folklore.
   build/verify + install precedent for a host whose validator cannot judge delivery: the closure
   and `references/` patterns come from `plugin/hosts.json`, and the install is judged by the
   install TREE and the host's own `plugin list`, never by an exit code.
+- `plugin/scripts/codebuddy-plugin-channel.sh` (+ `.ts`) — the CHANNEL precedent (task
+  gap-codebuddy-skill-release-channel): `--status | --dev | --release`, five-valued
+  (`release | dev | ambiguous | none | not-evaluated`). The host may hold both installs; at most ONE
+  may be enabled, because two enabled copies load duplicated same-name commands (agy measured it,
+  CodeBuddy reports `lastWarnedAmbiguousSkillNames`). ⛔ The reading is the ROW SET from the host's
+  own `codebuddy plugin list` — measured 2026-12-16 on 2.191.3, that command exits **0** while
+  printing two enabled `quay@…` rows, so its exit code cannot distinguish one channel from two.
+  Switching enables the target first and then disables the rest, and PROVES the switch by re-reading.
+- **Release wiring for a package host** (AC7 of the same task): `publish-dist-branch.sh` assembles
+  the artifact's `<artifact>/codebuddy-package/` with
+  `codebuddy-plugin-package.ts build --artifact-layout --root <artifact>` — AFTER the dist rewrite,
+  because the artifact's skill bodies point at `scripts/dist/*.js` and its raw `.ts` is stripped. The
+  artifact's own `codebuddy/` is the SOURCE package (symlinked skills) and is **not** installable:
+  measured 2026-12-16, a marketplace install of that tree lands in the host cache with **0**
+  `SKILL.md`. `release.yml`'s `verify-plugin-channel` job re-verifies the assembled package from the
+  archived artifact and asserts its skill names equal the artifact's own `hosts.json`
+  `portableSkills`.
+- **The marketplace declaration is part of the channel identity.** `codebuddy plugin marketplace add
+  -n <alias>` records the alias, but the CLI keys a marketplace by its MANIFEST `name` — two
+  directory marketplaces whose manifests both say `name: "quay"` collapse into ONE listing and the
+  second `plugin install quay@<alias>` fails with `✘ Marketplace '<alias>' is not ready` (measured
+  2026-12-16 on 2.191.3, in one config dir). That is why `build --marketplace <name>` lets the dev
+  channel's package declare `quay-dev` while the tracked declaration stays `quay`.
 - `plugin/test/agy-recover-dispatch-live.test.mjs` — the opt-in behavior-eval precedent.
 - `AGENTS.md` — the host-facing operating surface.
 - `docs/references/external-consumer-cli-location.md` — the repo's "measured, dated, no second

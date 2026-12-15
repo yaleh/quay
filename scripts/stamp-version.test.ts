@@ -224,6 +224,11 @@ test('buildCarriers projects the table onto a plugin-rooted artifact tree', () =
     // `buildPath`, so the projection derives `agy/plugin.json` by prefix-stripping. It is a carrier
     // because `agy plugin validate --strict` rejects a manifest with no `version` field.
     'agy/plugin.json',
+    // `plugin/codebuddy/.codebuddy-plugin/plugin.json` (gap-codebuddy-skill-release-channel) — the
+    // CodeBuddy PACKAGE manifest, a plugin/-scoped carrier with no `buildPath`, so the projection
+    // derives `codebuddy/.codebuddy-plugin/plugin.json` by prefix-stripping. It is what the host
+    // records for an install and prints in `codebuddy plugin list`.
+    'codebuddy/.codebuddy-plugin/plugin.json',
     'vendor/quay/package.json',
   ]);
   // The projection is DERIVED: a carrier added under plugin/ (or given an explicit buildPath) appears

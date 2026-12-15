@@ -197,7 +197,11 @@ test('installer --dry-run prints the declared set and every command, and writes 
   const r = runSh(['--dry-run', '--home', home, '--config-dir', configDir])
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
   assert.match(r.stdout, new RegExp(`declared portable skills \\(${PORTABLE.length}\\)`))
-  assert.match(r.stdout, /would run: .*plugin add -s user --yes/)
+  // The install entry is the MARKETPLACE one (gap-codebuddy-skill-release-channel, AC2): `plugin add
+  // <dir>` auto-creates a `quay@local-<hash>` id that no channel switch can name, while
+  // `marketplace add -n <name>` + `install quay@<name>` gives the install a STABLE identity.
+  assert.match(r.stdout, /would run: .*plugin marketplace add .* -n quay/)
+  assert.match(r.stdout, /would run: .*plugin install -s user quay@quay/)
   assert.match(r.stdout, /would read: .*plugins\/cache/)
   assert.equal(fs.existsSync(configDir), false, '--dry-run must not create the config dir')
 })
@@ -239,4 +243,141 @@ test('installer: an ABSENT install tree (no cache dir at all) is not-evaluated, 
   assert.equal(r.status, 3, `${r.stdout}\n${r.stderr}`)
   assert.match(r.stdout, /does not exist — there is no install to read/)
   assert.doesNotMatch(r.stdout, /0\/12 declared skills present/)
+})
+
+// ── the MARKETPLACE channel + the INSTALLED-package arm (gap-codebuddy-skill-release-channel) ────
+
+const channel = path.join(pluginDir, 'scripts', 'codebuddy-plugin-channel.sh')
+
+function runChannel(args, opts = {}) {
+  const r = spawnSync('bash', [channel, ...args], { encoding: 'utf8', timeout: 300_000, ...opts })
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr }
+}
+
+/** A fake CodeBuddy CLI: only `plugin list` is needed (that is the channel's whole input). */
+function fakeCodebuddy(binDir, listText) {
+  fs.mkdirSync(binDir, { recursive: true })
+  const cli = path.join(binDir, 'codebuddy')
+  fs.writeFileSync(cli, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "2.191.3"; exit 0; fi\nif [ "$1" = "plugin" ] && [ "$2" = "list" ]; then cat "${listText}"; exit 0; fi\nexit 0\n`)
+  fs.chmodSync(cli, 0o755)
+  return cli
+}
+
+function pluginList(rows) {
+  const body = ['Installed plugins:', '']
+  for (const r of rows) body.push(`  > ${r.id}`, `    Version: ${r.version}`, '    Scope: user', `    Status: ${r.status}`, '')
+  return `${body.join('\n')}\n`
+}
+
+test('channel --status: the five readings, from the host\'s OWN row set (never the exit code)', () => {
+  const cases = [
+    { name: 'none', rows: [], channel: 'none', exit: 0 },
+    { name: 'release', rows: [{ id: 'quay@quay', version: '0.38.0', status: 'enabled' }], channel: 'release', exit: 0 },
+    { name: 'dev', rows: [{ id: 'quay@quay-dev', version: '0.38.0-dev', status: 'enabled' }], channel: 'dev', exit: 0 },
+    {
+      name: 'ambiguous',
+      rows: [
+        { id: 'quay@quay', version: '0.38.0', status: 'enabled' },
+        { id: 'quay@quay-dev', version: '0.38.0-dev', status: 'enabled' },
+      ],
+      channel: 'ambiguous',
+      exit: 1,
+    },
+    {
+      name: 'one-enabled-one-disabled is NOT ambiguous',
+      rows: [
+        { id: 'quay@quay', version: '0.38.0', status: 'enabled' },
+        { id: 'quay@quay-dev', version: '0.38.0-dev', status: 'disabled' },
+      ],
+      channel: 'release',
+      exit: 0,
+    },
+  ]
+  for (const arm of cases) {
+    const home = tmp(`cbp-ch-${arm.name.replace(/\W+/g, '-')}-`)
+    const configDir = path.join(home, '.codebuddy')
+    const listFile = path.join(home, 'list.txt')
+    fs.writeFileSync(listFile, pluginList(arm.rows))
+    fakeCodebuddy(path.join(home, 'bin'), listFile)
+    const r = runChannel(['--status', '--json', '--home', home, '--config-dir', configDir], { env: { ...process.env, PATH: `${path.join(home, 'bin')}:${process.env.PATH}` } })
+    assert.equal(r.status, arm.exit, `${arm.name}: ${r.stdout}\n${r.stderr}`)
+    const report = JSON.parse(r.stdout)
+    assert.equal(report.channel, arm.channel, `${arm.name}: ${r.stdout}`)
+  }
+
+  // not-evaluated: no CLI at all — ⛔ never folded into `none`. (An explicit path with a separator is
+  // resolved by existence, so this needs no PATH surgery — and PATH surgery would break `bash` too.)
+  const home = tmp('cbp-ch-nocli-')
+  const r = runChannel(['--status', '--json', '--home', home, '--config-dir', path.join(home, '.codebuddy'), '--codebuddy', path.join(home, 'no-such-codebuddy')])
+  assert.equal(r.status, 3, `${r.stdout}\n${r.stderr}`)
+  assert.equal(JSON.parse(r.stdout).channel, 'not-evaluated')
+})
+
+test('build: the tracked marketplace declaration travels, and --marketplace renames it (the channel identity)', () => {
+  const tracked = JSON.parse(fs.readFileSync(path.join(pluginDir, 'codebuddy', '.codebuddy-plugin', 'marketplace.json'), 'utf8'))
+  assert.equal(tracked.name, 'quay', 'the RELEASE channel is the tracked declaration')
+  assert.deepEqual(tracked.plugins.map((p) => p.name), ['quay'])
+  assert.equal(tracked.plugins[0].source.path, '.')
+
+  const plain = assemble()
+  const copied = JSON.parse(fs.readFileSync(path.join(plain, '.codebuddy-plugin', 'marketplace.json'), 'utf8'))
+  assert.equal(copied.name, 'quay', 'without --marketplace the assembled package keeps the tracked name')
+
+  // ⛔ MEASURED (2026-12-16, 2.191.3): the CLI keys a registered marketplace by its MANIFEST name, not
+  // by the `-n` alias — two directory marketplaces whose manifests both say `name: "quay"` collapse
+  // into ONE listed marketplace and the second `plugin install quay@<alias>` fails with
+  // `✘ Marketplace '<alias>' is not ready`. So the dev channel's package must DECLARE its own name.
+  const out = path.join(tmp('cbp-mkt-'), 'package')
+  const built = run(['build', '--out', out, '--marketplace', 'quay-dev', '--json'])
+  assert.equal(built.status, 0, `${built.stdout}\n${built.stderr}`)
+  const dev = JSON.parse(fs.readFileSync(path.join(out, '.codebuddy-plugin', 'marketplace.json'), 'utf8'))
+  assert.equal(dev.name, 'quay-dev')
+  assert.deepEqual(dev.plugins, copied.plugins, 'only the marketplace NAME moves — the plugin entry is the declaration')
+})
+
+test('installer --verify: the INSTALLED package is judged self-contained (the closures AC3 names)', () => {
+  const home = tmp('cbp-installed-home-')
+  const configDir = path.join(home, '.codebuddy')
+  // The host's OWN record, in the shape measured on 2.191.3 — the installer must read the directory
+  // it names rather than guess the cache layout.
+  const installPath = path.join(configDir, 'plugins', 'cache', 'quay', 'quay', '0.0.0')
+  fs.mkdirSync(path.dirname(installPath), { recursive: true })
+  fs.cpSync(assemble(), installPath, { recursive: true })
+  fs.writeFileSync(path.join(configDir, 'plugins', 'installed_plugins.json'), `${JSON.stringify({
+    version: 2,
+    plugins: { 'quay@quay': [{ scope: 'user', installPath, version: '0.0.0' }] },
+  }, null, 2)}\n`)
+
+  const r = runSh(['--verify', '--home', home, '--config-dir', configDir, '--codebuddy', path.join(home, 'no-such-codebuddy')])
+  const installedLine = r.stdout.split('\n').find((l) => l.includes('installed package'))
+  assert.ok(installedLine, `the installed-package arm must be reported:\n${r.stdout}`)
+  assert.match(installedLine, /^PASS: installed package/, installedLine)
+  assert.match(installedLine, /resolve against the package itself/, 'the runtime closure must be read from the INSTALLED tree')
+  assert.match(installedLine, /references\/ pointer\(s\)/, 'the references/ closure must be read from the INSTALLED tree')
+
+  // Negative arm: the same tree, one skill removed ⇒ the installed-package arm reds.
+  fs.rmSync(path.join(installPath, 'skills', PORTABLE[0]), { recursive: true, force: true })
+  const red = runSh(['--verify', '--home', home, '--config-dir', configDir, '--codebuddy', path.join(home, 'no-such-codebuddy')])
+  const redLine = red.stdout.split('\n').find((l) => l.includes('installed package'))
+  assert.match(redLine, /^FAIL: installed package/, redLine)
+  assert.match(redLine, new RegExp(`MISSING: ${PORTABLE[0]}\\b`))
+  assert.equal(red.status, 1)
+})
+
+test('installer --verify: the MCP row arm is three-valued (absent ⇒ not-evaluated, --mcp makes it a red)', () => {
+  const home = tmp('cbp-mcprow-home-')
+  const configDir = path.join(home, '.codebuddy')
+  // An existing row that points nowhere is a FAIL — never "not evaluated".
+  fs.mkdirSync(configDir, { recursive: true })
+  fs.writeFileSync(path.join(configDir, '.mcp.json'), `${JSON.stringify({ mcpServers: { quay: { type: 'stdio', command: 'node', args: ['/nonexistent/quay.js', 'mcp'] } } }, null, 2)}\n`)
+  const broken = runSh(['--verify', '--home', home, '--config-dir', configDir, '--codebuddy', path.join(home, 'no-such-codebuddy')])
+  const brokenLine = broken.stdout.split('\n').find((l) => l.startsWith('FAIL: MCP row'))
+  assert.match(brokenLine, /does not resolve/, brokenLine)
+
+  // No quay row at all: not a defect on its own, but a FAILURE once `--mcp` says this install owns it.
+  fs.writeFileSync(path.join(configDir, '.mcp.json'), `${JSON.stringify({ mcpServers: { 'foreign-entry': { command: 'node', args: ['/x'] } } }, null, 2)}\n`)
+  const silent = runSh(['--verify', '--home', home, '--config-dir', configDir, '--codebuddy', path.join(home, 'no-such-codebuddy')])
+  assert.match(silent.stdout.split('\n').find((l) => l.includes('MCP row')), /^SKIP:/)
+  const required = runSh(['--verify', '--mcp', '--home', home, '--config-dir', configDir, '--codebuddy', path.join(home, 'no-such-codebuddy')])
+  assert.match(required.stdout.split('\n').find((l) => l.startsWith('FAIL: MCP row')), /although --mcp was requested/)
 })

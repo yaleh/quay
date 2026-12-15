@@ -66,7 +66,7 @@ scripts_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)/scripts"
 mkdir -p "${workdir}/packages/quay" "${workdir}/packages/quay-native" \
   "${workdir}/packages/quay-github" "${workdir}/packages/quay-backlog" \
   "${workdir}/plugin/.claude-plugin" "${workdir}/plugin/vendor/quay" \
-  "${workdir}/plugin/agy" "${workdir}/.codex-plugin"
+  "${workdir}/plugin/agy" "${workdir}/plugin/codebuddy/.codebuddy-plugin" "${workdir}/.codex-plugin"
 
 # The derived tracked form the carriers must carry, and the bare base the source must hold.
 carrier_ver="1.0.0-dev"
@@ -91,6 +91,10 @@ mkver "quay"        "${carrier_ver}" "${workdir}/.codex-plugin/plugin.json"
 # addition surfaced (2026-12-04): the green baseline reddened with
 # `plugin/agy/plugin.json: ERROR — unreadable: ENOENT` and blocked the task's fan-in.
 mkver "quay"        "${carrier_ver}" "${workdir}/plugin/agy/plugin.json"
+# CodeBuddy package manifest (task gap-codebuddy-skill-release-channel, AC1) — the version the
+# CodeBuddy host records for an install and prints in `codebuddy plugin list`. Same INVARIANT (a) as
+# every other artifact above: absent here ⇒ mode:'error' ⇒ the whole case reports `always-red`.
+mkver "quay"        "${carrier_ver}" "${workdir}/plugin/codebuddy/.codebuddy-plugin/plugin.json"
 # Prose carrier — must be present and parseable, else the baseline reads mode:'error' (NOT exit 0).
 printf '# quay plugin\n\nquay plugin v%s - fixture.\n' "${carrier_ver}" > "${workdir}/plugin/README.md"
 # Plain-text stamp — MUST be present, else the entry reads mode:'error' and the whole case reports a
@@ -200,6 +204,7 @@ mkver "quay"         "1.0.1-dev" "${workdir}/plugin/vendor/quay/package.json"
 printf '{\n  "name": "quay",\n  "version": "1.0.1-dev",\n  "main": "dist/entry.js"\n}\n' > "${workdir}/plugin/.claude-plugin/plugin.json"
 mkver "quay"         "1.0.1-dev" "${workdir}/.codex-plugin/plugin.json"
 mkver "quay"         "1.0.1-dev" "${workdir}/plugin/agy/plugin.json"
+mkver "quay"         "1.0.1-dev" "${workdir}/plugin/codebuddy/.codebuddy-plugin/plugin.json"
 printf '# quay plugin\n\nquay plugin v1.0.1-dev - fixture.\n' > "${workdir}/plugin/README.md"
 printf '1.0.1-dev\n' > "${workdir}/plugin/VERSION"
 mkmanifest "1.0.1-dev"
@@ -218,6 +223,7 @@ mkver "quay"         "${carrier_ver}" "${workdir}/plugin/vendor/quay/package.jso
 printf '{\n  "name": "quay",\n  "version": "%s",\n  "main": "dist/entry.js"\n}\n' "${carrier_ver}" > "${workdir}/plugin/.claude-plugin/plugin.json"
 mkver "quay"         "${carrier_ver}" "${workdir}/.codex-plugin/plugin.json"
 mkver "quay"         "${carrier_ver}" "${workdir}/plugin/agy/plugin.json"
+mkver "quay"         "${carrier_ver}" "${workdir}/plugin/codebuddy/.codebuddy-plugin/plugin.json"
 printf '# quay plugin\n\nquay plugin v%s - fixture.\n' "${carrier_ver}" > "${workdir}/plugin/README.md"
 printf '%s\n' "${carrier_ver}" > "${workdir}/plugin/VERSION"
 mkmanifest "${carrier_ver}"
@@ -263,6 +269,24 @@ fi
 mkver "quay" "${carrier_ver}" "${workdir}/plugin/agy/plugin.json"
 if checker_cmd "${workdir}"; then :; else
   echo "ALWAYS-RED — restored agy manifest consistency still reddens the checker" >&2
+  exit 4
+fi
+
+# INJECT 9 (CodeBuddy package manifest only): bump ONLY plugin/codebuddy/.codebuddy-plugin/plugin.json
+# → drift → exit 1. Same doctrine as Inject 8 (hard rule 4): without this path, "the CodeBuddy
+# manifest was added to the carrier table" and "the manifest actually participates in the judgment"
+# are indistinguishable — and this carrier was added by gap-codebuddy-skill-release-channel, so the
+# "added but not judging" reading is again not hypothetical.
+mkver "quay" "1.0.1-dev" "${workdir}/plugin/codebuddy/.codebuddy-plugin/plugin.json"
+if checker_cmd "${workdir}"; then
+  echo "STAYED-GREEN — codebuddy-manifest-only version drift did not redden the checker (carrier not judging)" >&2
+  exit 3
+fi
+
+# RESTORE: the CodeBuddy manifest back to carrier_ver → exit 0.
+mkver "quay" "${carrier_ver}" "${workdir}/plugin/codebuddy/.codebuddy-plugin/plugin.json"
+if checker_cmd "${workdir}"; then :; else
+  echo "ALWAYS-RED — restored codebuddy manifest consistency still reddens the checker" >&2
   exit 4
 fi
 
