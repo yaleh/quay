@@ -60,7 +60,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
+import { parseArgs as baseParseArgs, helpExit, isDirectEntrySafe, readJsonOrNull } from './gate-script-base.ts'
 import {
   deriveSkillRuntimeClosure,
   loadClosurePatterns,
@@ -457,36 +457,41 @@ const USAGE = [
   '      3 = a check could not be evaluated (the reading is absent, not satisfied)',
 ].join('\n')
 
-const parsed = baseParseArgs(process.argv, {
-  minArgs: 0,
-  usage: '<verify|build> [--package <dir>] [--out <dir>] [--root <dir>] [--hosts <file>] [--self-contained] [--json]',
-  flags: {
-    package: { type: 'string' },
-    out: { type: 'string' },
-    root: { type: 'string' },
-    hosts: { type: 'string' },
-    'self-contained': { type: 'boolean' },
-    json: { type: 'boolean' },
-  },
-  help: 'return',
-  unknown: 'reject',
-})
-if (parsed.help) helpExit(USAGE)
-if (parsed.error) {
-  console.error(parsed.error)
-  process.exit(2)
-}
+// ⛔ GUARDED CLI, because this module is ALSO a library: codebuddy-plugin-install.ts imports
+// verifyPackage / buildPackage / loadConfig from it. Unguarded, the import would parse the
+// IMPORTER's argv against THIS file's flag set and exit 2 on `--dry-run` (the exact failure that
+// added this guard). Same idiom as codex-plugin-package.ts.
+function main(argv: string[]): number {
+  const parsed = baseParseArgs([process.execPath, 'codebuddy-plugin-package.ts', ...argv], {
+    minArgs: 0,
+    usage: '<verify|build> [--package <dir>] [--out <dir>] [--root <dir>] [--hosts <file>] [--self-contained] [--json]',
+    flags: {
+      package: { type: 'string' },
+      out: { type: 'string' },
+      root: { type: 'string' },
+      hosts: { type: 'string' },
+      'self-contained': { type: 'boolean' },
+      json: { type: 'boolean' },
+    },
+    help: 'return',
+    unknown: 'reject',
+  })
+  if (parsed.help) helpExit(USAGE)
+  if (parsed.error) {
+    console.error(parsed.error)
+    return 2
+  }
 
-const VERB = parsed.args[0] ?? 'verify'
-if (VERB !== 'verify' && VERB !== 'build') {
-  console.error(`codebuddy-plugin-package: unknown verb ${JSON.stringify(VERB)} (expected verify|build)\n\n${USAGE}`)
-  process.exit(2)
-}
-const AS_JSON = parsed.flags.json === true
-const ROOT = path.resolve(typeof parsed.flags.root === 'string' ? parsed.flags.root : path.join(SCRIPT_DIR, '..', '..'))
-const HOSTS = typeof parsed.flags.hosts === 'string' ? path.resolve(parsed.flags.hosts) : path.join(ROOT, 'plugin', 'hosts.json')
+  const VERB = parsed.args[0] ?? 'verify'
+  if (VERB !== 'verify' && VERB !== 'build') {
+    console.error(`codebuddy-plugin-package: unknown verb ${JSON.stringify(VERB)} (expected verify|build)\n\n${USAGE}`)
+    return 2
+  }
+  const AS_JSON = parsed.flags.json === true
+  const ROOT = path.resolve(typeof parsed.flags.root === 'string' ? parsed.flags.root : path.join(SCRIPT_DIR, '..', '..'))
+  const HOSTS = typeof parsed.flags.hosts === 'string' ? path.resolve(parsed.flags.hosts) : path.join(ROOT, 'plugin', 'hosts.json')
 
-function emit(report: Record<string, unknown>, exit: number): never {
+function emit(report: Record<string, unknown>, exit: number): number {
   if (AS_JSON) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
   } else {
@@ -503,28 +508,28 @@ function emit(report: Record<string, unknown>, exit: number): never {
     }
     console.log(`\n=== RESULT: ${String(report.verdict).toUpperCase()} (exit ${exit}) ===`)
   }
-  process.exit(exit)
+  return exit
 }
 
 let config: PackageConfig
 try {
   config = loadConfig(HOSTS)
 } catch (err: any) {
-  emit({ verb: VERB, verdict: 'not-evaluated', exit: 3, hosts: HOSTS, error: err?.message ?? String(err), checks: [] }, 3)
+  return emit({ verb: VERB, verdict: 'not-evaluated', exit: 3, hosts: HOSTS, error: err?.message ?? String(err), checks: [] }, 3)
 }
 
 if (VERB === 'build') {
   const out = typeof parsed.flags.out === 'string' ? path.resolve(parsed.flags.out) : null
   if (out === null) {
     console.error(`codebuddy-plugin-package build: --out <dir> is required (the repo's plugin/ tree is an input, never the output)\n\n${USAGE}`)
-    process.exit(2)
+    return 2
   }
   try {
     const built = buildPackage({ root: ROOT, outDir: out, config })
     const judged = verifyPackage({ packageDir: out, config, selfContained: true, siblingPluginRoot: null })
-    emit({ verb: 'build', verdict: judged.state, exit: judged.exit, hosts: HOSTS, outDir: out, packageDir: out, built, checks: judged.checks }, judged.exit)
+    return emit({ verb: 'build', verdict: judged.state, exit: judged.exit, hosts: HOSTS, outDir: out, packageDir: out, built, checks: judged.checks }, judged.exit)
   } catch (err: any) {
-    emit({ verb: 'build', verdict: 'failed', exit: 1, hosts: HOSTS, outDir: out, error: err?.message ?? String(err), checks: [] }, 1)
+    return emit({ verb: 'build', verdict: 'failed', exit: 1, hosts: HOSTS, outDir: out, error: err?.message ?? String(err), checks: [] }, 1)
   }
 }
 
@@ -535,4 +540,7 @@ const result = verifyPackage({
   selfContained: parsed.flags['self-contained'] === true,
   siblingPluginRoot: path.join(ROOT, 'plugin'),
 })
-emit({ verb: 'verify', verdict: result.state, exit: result.exit, hosts: HOSTS, packageDir, checks: result.checks }, result.exit)
+return emit({ verb: 'verify', verdict: result.state, exit: result.exit, hosts: HOSTS, packageDir, checks: result.checks }, result.exit)
+}
+
+if (isDirectEntrySafe('codebuddy-plugin-package')) process.exit(main(process.argv.slice(2)))
