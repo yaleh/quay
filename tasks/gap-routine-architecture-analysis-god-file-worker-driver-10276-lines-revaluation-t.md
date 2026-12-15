@@ -74,9 +74,18 @@ File the phase-2 decomposition the investigation already specified: extract R10 
   expected 由**已过期的 4** 校正为实测 10（develop 上本已是 11，本任务搬走 1 个 ⇒ 10；⛔ 不是放宽棘轮）。
 - **scoped 门实跑**：`bash scripts/test.sh --for-task <id> --allow-thin` ⇒ `pass 511 / fail 0 / skipped 1`，
   exit 0（含 `task-file-bypass-check` / `import-graph-check` / `sh-census-check` / `capability-catalog` 等静态面）。
+- **上一轮 fan-in 在 suite 步 `exited-not-landed` 的那一个红点，本轮修掉（2026-12-16）**：
+  红点是 `plugin/test/worker-driver-fan-in-s04.test.mjs` 的「断言签名的提取点只许有一处」——
+  该 pin 仍按「提取点落在 `worker-driver.ts`」计数，而 R7 整簇已把 `assertionSignaturesFromSuiteLog`
+  连同其 `AssertionError(?:` 正则搬进 `worker-retry-exemption.ts` ⇒ 计数 0 ≠ 1。
+  修法与本案先例（2026-10-22 归一化点迁 `worker-pool.ts`）同形：判据改为**三个宿主文件合计**计数，
+  并各自钉死落点（提取点 `worker-retry-exemption.ts` = 1、`worker-driver.ts` = 0 只 re-export；
+  归一化点仍 `worker-pool.ts` = 1）。⛔ 不是放宽——新增一条「`worker-driver.ts` 提取点必须为 0」的断言，
+  第二份实现照样红。实跑 `node --test plugin/test/worker-driver-fan-in-s04.test.mjs` ⇒ `pass 10 / fail 0`。
+  pin 为什么必须跟着实现搬：让它继续读一份只剩指针的旧文件，会让它静默变成恒真（同上面 AC1 那条）。
 
 ## Dark axis（ADR-007）
-- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0（搬家后实测，双向零值环；kernelChecked=true）
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0（本轮实测，含测试 pin 修改后的树；kernelChecked=true）
 - L_G archguard: cycles=0（本任务的纪律是同一条：结构闸只在「可评估」时算数——archguard 把 plugin/scripts 视作单包，
   其 0 环本身是 not-evaluated，故以 import-graph-check 的 valueSccs 读数为准，见该脚本头注释）
 
@@ -96,5 +105,14 @@ File the phase-2 decomposition the investigation already specified: extract R10 
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/scripts/task-file-bypass-check.ts`
 - `plugin/test/worker-driver-retry-classification.test.mjs`
+- `plugin/test/worker-driver-fan-in-s04.test.mjs`
 - `docs/analysis/worker-driver-decomposition-investigation.md`
 - `tasks/gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revaluation-t.md`
+
+## Blocker
+
+**2026-12-15T17:11:30.597Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 断言签名的提取点只许有一处 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/worker-driver-fan-in-s04.test.mjs,plugin/test/worker-driver-fan-in-s04.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：73c80ee6-9ede-4a01-bf1d-1b8dedef9502
