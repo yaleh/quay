@@ -1,7 +1,7 @@
 ---
 id: gap-meta-reconcilegoalfiling
 title: regressed goal gap 的立案不能被 deduped-by-skill 静默终止：必须落成真实载体或 needs-human
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
