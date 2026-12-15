@@ -2,7 +2,7 @@
 id: gap-meta-priorreasoning
 title: architecture-review judge prompt carries U+0000 from prior-round
   reasoning, so every due round dies at spawn
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
