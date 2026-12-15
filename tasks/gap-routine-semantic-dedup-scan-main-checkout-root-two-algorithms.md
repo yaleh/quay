@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-main-checkout-root-two-algorithms
 title: "semantic-dedup-scan: One concept, two algorithms: repo-root derives it
   from --git-common-dir and its header states worktree-list order is NOT
   guaranteed; plugin-root trusts worktre"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
