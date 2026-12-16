@@ -31,7 +31,10 @@ import { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMP
 import { MODEL_NAMESPACE_UNASSIGNED, workspaceScopeFor } from "../semantic/semantic-fingerprint.ts";
 import { createSemanticStore } from "../semantic/semantic-store.ts";
 import type { TaskLike } from "../semantic/semantic-fingerprint.ts";
-import { diffSnapshotToTasks, freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, REPORT_LAYOUT, type FrozenSnapshot, type SnapshotDiff } from "./report-snapshot.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
+import { diffSnapshotToTasks, freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, REPORT_LAYOUT, type FrozenSnapshot, type SnapshotDiff, type SnapshotReadState } from "./report-snapshot.ts";
 import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-planner.ts";
 import {
   buildReportUnits,
@@ -439,8 +442,27 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     const report: ReportDocument = { ...document, reportId: computeReportId(document) };
     const written = writeReport(root, report);
     run.progress.sectionsCovered = built.coverage.sections;
-    record("write", phaseTokens("none", estimated, null, "the immutable report + the latest pointer; no model call"), `report ${report.reportId} (${written.created ? "created" : "already present"})`);
     writeLatest(root, { runId: run.runId, reportId: report.reportId, snapshotId: snapshot.snapshotId }, now);
+    // The GOAL-920 production carrier (AC-989) is projected from THIS run's readings, AFTER the
+    // report and its `latest` pointer are installed (delivery resolves the pointer). A carrier write
+    // that fails does NOT un-succeed a report that was produced — but it is RECORDED in the write
+    // phase's note, never swallowed (硬规则 3b): an absent carrier then reads not-evaluated (exit 3)
+    // downstream, which is the honest state, while this run manifest names why it is absent.
+    let carrierNote: string;
+    try {
+      const carrier = buildGoalCarrier({ root, snapshot, report, coverage: built.coverage, verification, verifiedItems: allItems.length, now });
+      writeGoalCarrier(root, carrier);
+      carrierNote = carrier.evaluated
+        ? `goal carrier ${REPORT_LAYOUT.goalCarrierFile} written (all AC-989 readings hold)`
+        : `goal carrier ${REPORT_LAYOUT.goalCarrierFile} written with FALSE readings: ${carrier.reason ?? ""}`;
+    } catch (err) {
+      carrierNote = `goal carrier ${REPORT_LAYOUT.goalCarrierFile} NOT written: ${(err as Error).message}`;
+    }
+    record(
+      "write",
+      phaseTokens("none", estimated, null, "the immutable report + the latest pointer + the AC-989 carrier; no model call"),
+      `report ${report.reportId} (${written.created ? "created" : "already present"}); ${carrierNote}`,
+    );
     return finalise(root, run, "succeeded", { now, error: null, report, cancelled: false, usage, startedAll, reportId: report.reportId });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -497,6 +519,307 @@ export async function runReportInline(
   const prepared = prepareReportRun(prepare);
   const result = await executeReportRun({ ...execute, root: prepare.root, runId: prepared.runId });
   return { ...result, snapshot: prepared.snapshot };
+}
+
+// ── THE GOAL-920 PRODUCTION CARRIER (AC-989) ─────────────────────────────────────────────────
+// AC-989 (`goals/AC-989-quay-task-extraction-and-full-history-report-production-carr.md`) evaluates
+// `.quay/report-goal-920.json` every round. Until this block existed NOTHING in the repo wrote that
+// path — grep found it only in the goal record and one task body — so the criterion exited 3
+// (not-evaluated) forever no matter how much of GOAL-920 landed (task gap-meta-report-layout).
+// The carrier is therefore a PROJECTION of a real report run, installed by the SAME write phase that
+// publishes the immutable report and moves `latest`. It is NOT a second generator and NOT a claim
+// sheet: every boolean below is derived, and each derivation has an input that makes it false.
+//
+//   allTasks                  complete frozen snapshot ∧ its task ids ≡ the report's task ids ∧ the
+//                             snapshot re-read FROM DISK still hashes to its own id
+//   incrementalDirtySections  the coverage block's `miss` equals an INDEPENDENT recount over the
+//                             report's own task rows, and every canonical section carries a cache
+//                             state (hit/miss/deferred/tombstoned/dangling sums to the section count)
+//   fullHistory               the report names THIS snapshot id and frozenAt, covers every frozen
+//                             task, and the frozen store is non-empty
+//   snapshotHash              the frozen snapshot id, after the read-back above (never a copy alone)
+//   citationsValidated        verification was EVALUATED, checked EXACTLY the items handed to it, and
+//                             reported zero invalid citations
+// A run over an empty store therefore writes a carrier whose `fullHistory` and `citationsValidated`
+// are FALSE — the criterion reads that as a failure, never as a pass (硬规则 3b).
+//
+// DELIVERY is the one block that is a DECLARATION, not a live measurement: the three surfaces are a
+// CLI process, an MCP server and the Web UI, and the write phase cannot observe them from inside.
+// The declaration is pinned to reality by `plugin/test/goal920-report-carrier.test.mjs`, which
+// asserts each declared surface module actually calls the shared readers and that all three resolve
+// the same reportId for the same workspace; its runtime half (`reportReadable`, `latestPointer`) is
+// measured here. A surface that stops reading the shared carrier reds that test instead of silently
+// flipping a boolean (硬规则 4 — a value that cannot fail is not a measurement).
+
+export const REPORT_GOAL_CARRIER_SCHEMA = "quay-report-goal-carrier/v1";
+export const REPORT_GOAL_CARRIER_GOAL = "GOAL-920";
+
+/** The delivery contract: WHICH surface module reads the shared report carriers, and through which
+ *  readers. One declaration; the carrier carries it verbatim so a consumer can see what 「delivery」
+ *  means, and the test checks each module against it. */
+export interface ReportDeliverySurface {
+  module: string;
+  readers: readonly string[];
+}
+
+export const REPORT_DELIVERY_SURFACES: Record<"cli" | "mcp" | "webUi", ReportDeliverySurface> = {
+  cli: { module: "packages/quay/src/cli/report.ts", readers: ["showReport", "latestReport", "validateReport"] },
+  mcp: { module: "packages/quay/src/mcp-handlers.ts", readers: ["showReport", "latestReport", "validateReport"] },
+  webUi: { module: "packages/quay/src/serve/report-routes.ts", readers: ["showReport", "latestReport", "validateReport"] },
+};
+
+export const DELIVERY_SURFACE_NAMES = ["cli", "mcp", "webUi"] as const;
+
+export interface GoalCarrierMaintenance {
+  allTasks: boolean;
+  tasksScanned: number;
+  tasksMalformed: number;
+  tasksWithoutShape: number;
+  incrementalDirtySections: boolean;
+  sections: number;
+  /** The DIRTY sections: a cache miss is the only state a model call would be needed for. */
+  miss: number;
+  hit: number;
+  deferred: number;
+  tombstoned: number;
+  dangling: number;
+  semanticCoverage: number;
+}
+
+export interface GoalCarrierReport {
+  fullHistory: boolean;
+  /** The frozen snapshot id — verified by a read-back, never merely copied. */
+  snapshotHash: string;
+  snapshotRead: SnapshotReadState;
+  frozenAt: string;
+  citationsValidated: boolean;
+  citationsEvaluated: boolean;
+  citationsChecked: number;
+  citationsInvalid: number;
+  reportSchema: string;
+  contract: { canonicalizationVersion: string; extractionContract: string; promptSchema: string };
+}
+
+export interface GoalCarrierDelivery {
+  cli: boolean;
+  mcp: boolean;
+  webUi: boolean;
+  /** Workspace-relative path of the carrier all three surfaces resolve. */
+  carrier: string;
+  readPath: string;
+  reportReadable: boolean;
+  latestPointer: boolean;
+  surfaces: typeof REPORT_DELIVERY_SURFACES;
+}
+
+export interface GoalReportCarrier {
+  schema: typeof REPORT_GOAL_CARRIER_SCHEMA;
+  goal: typeof REPORT_GOAL_CARRIER_GOAL;
+  generatedAt: string;
+  runId: string;
+  reportId: string;
+  /** true ⇔ every boolean AC-989 requires is true. The criterion does not read this field — it is
+   *  the honest single verdict beside the enumerated readings (硬规则 3). */
+  evaluated: boolean;
+  /** Named false readings, or null. NEVER a bare 「failed」. */
+  reason: string | null;
+  maintenance: GoalCarrierMaintenance;
+  report: GoalCarrierReport;
+  delivery: GoalCarrierDelivery;
+}
+
+export interface GoalCarrierOptions {
+  root: string;
+  snapshot: FrozenSnapshot;
+  report: ReportDocument;
+  coverage: ReportCoverage;
+  verification: CitationVerification;
+  /** How many items were handed to verification — the independent denominator for `citationsChecked`. */
+  verifiedItems: number;
+  now?: () => Date;
+}
+
+function sameIdList(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const left = [...a].sort();
+  const right = [...b].sort();
+  return left.every((id, index) => id === right[index]);
+}
+
+/** Project a succeeded run's own readings onto the AC-989 carrier. Pure w.r.t. the clock (`now` is
+ *  injected); it re-reads the frozen snapshot, the report and the `latest` pointer from disk because
+ *  the values it publishes are claims about what is CARRIED, not about what was in memory. */
+export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier {
+  const now = options.now ?? (() => new Date());
+  const { root, snapshot, report, coverage, verification } = options;
+
+  const snapshotRead = readFrozenSnapshot(root, snapshot.snapshotId);
+  const snapshotVerified = snapshotRead.state === "ok" && snapshotRead.snapshot?.snapshotId === snapshot.snapshotId;
+
+  const frozenIds = snapshot.tasks.map((t) => t.taskId);
+  const reportIds = report.tasks.map((t) => t.taskId);
+  const sameTaskSet = sameIdList(frozenIds, reportIds);
+
+  const allTasks =
+    snapshot.complete &&
+    snapshotVerified &&
+    sameTaskSet &&
+    coverage.tasks === snapshot.tasks.length &&
+    snapshot.taskCount === report.snapshot.taskCount;
+
+  // An INDEPENDENT recount: the report's task rows carry their own per-section cache state, so a
+  // coverage block that stopped counting misses is caught here rather than trusted.
+  let rowSections = 0;
+  let rowDirty = 0;
+  for (const row of report.tasks) {
+    for (const section of row.sections) {
+      rowSections += 1;
+      if (section.state === "miss") rowDirty += 1;
+    }
+  }
+  const classified = coverage.hit + coverage.miss + coverage.deferred + coverage.tombstoned + coverage.dangling;
+  const incrementalDirtySections =
+    coverage.sections > 0 &&
+    rowSections === coverage.sections &&
+    rowDirty === coverage.miss &&
+    classified === coverage.sections;
+
+  const fullHistory =
+    snapshotVerified &&
+    snapshot.complete &&
+    snapshot.taskCount > 0 &&
+    sameTaskSet &&
+    report.snapshotId === snapshot.snapshotId &&
+    report.frozenAt === snapshot.frozenAt &&
+    report.snapshot.taskCount === snapshot.taskCount;
+
+  const citationsValidated =
+    verification.evaluated &&
+    verification.checked > 0 &&
+    verification.checked === options.verifiedItems &&
+    verification.invalid.length === 0;
+
+  const reportRead = readReport(root, report.runId);
+  const latest = readLatest(root);
+  const reportReadable = reportRead.state === "ok" && reportRead.report?.reportId === report.reportId;
+  const latestPointer = latest.pointer?.reportId === report.reportId && latest.pointer?.runId === report.runId;
+  const declared = (surface: (typeof DELIVERY_SURFACE_NAMES)[number]): boolean => {
+    const entry = REPORT_DELIVERY_SURFACES[surface];
+    return Boolean(entry) && typeof entry.module === "string" && entry.module !== "" && entry.readers.includes("showReport");
+  };
+  const delivery: GoalCarrierDelivery = {
+    cli: declared("cli") && reportReadable && latestPointer,
+    mcp: declared("mcp") && reportReadable && latestPointer,
+    webUi: declared("webUi") && reportReadable && latestPointer,
+    carrier: reportReadable ? `${REPORT_LAYOUT.runsDir.split(path.sep).join("/")}/${report.runId}/report.json` : "",
+    readPath: "report-service.showReport",
+    reportReadable,
+    latestPointer,
+    surfaces: REPORT_DELIVERY_SURFACES,
+  };
+
+  const maintenance: GoalCarrierMaintenance = {
+    allTasks,
+    tasksScanned: coverage.tasks,
+    tasksMalformed: snapshot.malformed.length,
+    tasksWithoutShape: coverage.tasksWithoutShape,
+    incrementalDirtySections,
+    sections: coverage.sections,
+    miss: coverage.miss,
+    hit: coverage.hit,
+    deferred: coverage.deferred,
+    tombstoned: coverage.tombstoned,
+    dangling: coverage.dangling,
+    semanticCoverage: coverage.semanticCoverage,
+  };
+
+  const reportBlock: GoalCarrierReport = {
+    fullHistory,
+    snapshotHash: snapshot.snapshotId,
+    snapshotRead: snapshotRead.state,
+    frozenAt: snapshot.frozenAt,
+    citationsValidated,
+    citationsEvaluated: verification.evaluated,
+    citationsChecked: verification.checked,
+    citationsInvalid: verification.invalid.length,
+    reportSchema: report.schema,
+    contract: {
+      canonicalizationVersion: report.contract.canonicalizationVersion,
+      extractionContract: report.contract.extractionContract,
+      promptSchema: report.contract.promptSchema,
+    },
+  };
+
+  const failures: string[] = [];
+  if (!allTasks) failures.push(`allTasks=false (scanned ${coverage.tasks}/${snapshot.taskCount} task(s), malformed ${snapshot.malformed.length}, sameTaskSet ${sameTaskSet})`);
+  if (!incrementalDirtySections) failures.push(`incrementalDirtySections=false (sections ${coverage.sections}, classified ${classified}, rowSections ${rowSections}, dirty ${rowDirty}/${coverage.miss})`);
+  if (!fullHistory) failures.push(`fullHistory=false (frozen tasks ${snapshot.taskCount}, complete ${snapshot.complete}, snapshot ${snapshotRead.state})`);
+  if (!reportBlock.snapshotHash) failures.push("snapshotHash is empty");
+  if (!citationsValidated) failures.push(`citationsValidated=false (evaluated ${verification.evaluated}, checked ${verification.checked}/${options.verifiedItems}, invalid ${verification.invalid.length})`);
+  for (const surface of DELIVERY_SURFACE_NAMES) {
+    if (!delivery[surface]) failures.push(`delivery.${surface}=false (readable ${reportReadable}, latestPointer ${latestPointer}, declared ${declared(surface)})`);
+  }
+
+  return {
+    schema: REPORT_GOAL_CARRIER_SCHEMA,
+    goal: REPORT_GOAL_CARRIER_GOAL,
+    generatedAt: now().toISOString(),
+    runId: report.runId,
+    reportId: report.reportId,
+    evaluated: failures.length === 0,
+    reason: failures.length === 0 ? null : `not evaluated: ${failures.join("; ")}`,
+    maintenance,
+    report: reportBlock,
+    delivery,
+  };
+}
+
+/** Install the carrier atomically. ONE writer: the report service's write phase. */
+export function writeGoalCarrier(root: string, carrier: GoalReportCarrier): { path: string; written: boolean } {
+  if (carrier.schema !== REPORT_GOAL_CARRIER_SCHEMA || carrier.goal !== REPORT_GOAL_CARRIER_GOAL) {
+    throw new Error(`report goal carrier: refusing to write a ${String(carrier.schema)} document for goal ${String(carrier.goal)}`);
+  }
+  const file = path.join(root, REPORT_LAYOUT.goalCarrierFile);
+  writeJsonAtomic(file, carrier);
+  return { path: file, written: true };
+}
+
+function isGoalCarrierDocument(value: unknown): boolean {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const rec = value as Record<string, unknown>;
+  return (
+    rec.schema === REPORT_GOAL_CARRIER_SCHEMA &&
+    rec.goal === REPORT_GOAL_CARRIER_GOAL &&
+    Boolean(rec.maintenance) && typeof rec.maintenance === "object" &&
+    Boolean(rec.report) && typeof rec.report === "object" &&
+    Boolean(rec.delivery) && typeof rec.delivery === "object"
+  );
+}
+
+export type GoalCarrierReadState = "ok" | "absent" | "unreadable";
+
+/** Read the carrier. Three states, never conflated (硬规则 3b): a malformed document is
+ *  `unreadable`, NOT `absent` — 「no carrier yet」 and 「a carrier nothing can parse」 are different
+ *  facts, and only the first one is the honest not-evaluated state. */
+export function readGoalCarrier(root: string): { state: GoalCarrierReadState; carrier: GoalReportCarrier | null; reason: string | null } {
+  const file = path.join(root, REPORT_LAYOUT.goalCarrierFile);
+  if (!fs.existsSync(file)) return { state: "absent", carrier: null, reason: `no report goal carrier at ${REPORT_LAYOUT.goalCarrierFile}` };
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { state: "unreadable", carrier: null, reason: `unreadable: ${(e as Error).message}` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { state: "unreadable", carrier: null, reason: `unparseable JSON: ${(e as Error).message}` };
+  }
+  if (!isGoalCarrierDocument(parsed)) {
+    return { state: "unreadable", carrier: null, reason: `not a ${REPORT_GOAL_CARRIER_SCHEMA} document for ${REPORT_GOAL_CARRIER_GOAL}` };
+  }
+  return { state: "ok", carrier: parsed as GoalReportCarrier, reason: null };
 }
 
 // ── readings: status / show / latest / validate ──────────────────────────────────────────────
