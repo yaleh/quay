@@ -51,6 +51,7 @@ extra:
 - plugin/test/quay-semantic-section-contract.test.mjs (new)
 - plugin/test/quay-semantic-fingerprint.test.mjs (new)
 - plugin/test/quay-semantic-store-replay.test.mjs (new)
+- packages/quay/test/cli.test.mjs
 - tasks/gap-quay-semantic-section-contract-cache.md
 
 ## Blocker
