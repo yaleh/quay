@@ -2,7 +2,7 @@
 id: gap-goal918-carrier-remeasure-invocation-interval-gate
 title: GOAL-918 AC-977：载体重测例程只在 driver 的 120m 间隔闸放行时才被调用（轮内第 17/18 位、单条看门狗
   30min）——生产载体实测 8.5h 零次重测，判据红无承接
-status: needs-human
+status: ready
 labels:
   - gap
   - throughput
@@ -80,7 +80,7 @@ for (const r of routines) {
 - [ ] 取假实跑：把 driver 的强制调用判定短路成 `false`（= 今日实现）⇒ AC1 正臂与 AC2 必须红；贴输出；恢复实现后同一命令回 `# fail 0`。
 - [ ] 真实落地（不是只调单元函数）：临时 workspace 里用**真** `.quay/config.yml` + 真生产者脚本跑**真** `runResidentQualityGateLoop({ once: true })`，贴该轮记录与前后载体 `producerBinding.producerSha`（旧 blob → 新 blob），证明确实是「driver 的一轮把载体换读了」，而不是测试直接调 `runThroughputAbRefreshRound`。
 - [ ] 回归面：既有 `plugin/test/throughput-ab-refresh-routine.test.mjs`、`plugin/test/ac978-throughput-round-witness.test.mjs`、`plugin/test/ac979-carrier-measurement-witness.test.mjs`、`plugin/test/quality-gate-driver-loop-watchdog.test.mjs` 全绿（新门是**补充**入口，⑧ 窗口与「每 blob 一次」语义不变）。
-- [ ] 生产见证 ⛔ 不是本任务的 checkbox：落地后由 AC-977 判据自身在下一轮 goal driver 复验。worker ⛔ 不读、⛔ 不写主检出 `.quay/throughput-ab.json`（该载体唯一写入者是例程）；本任务不以「主检出载体已绑定」自证 done。
+- [ ] 生产见证 ⛔ 不是本任务的 checkbox：落地后由 AC-977 判据自身在下一轮 goal driver 复验。worker ⛔ 不读、⛔ 不写主检出 `.quay/throughput-ab.json`（该载体唯一写入者是例程）；本任务不以「主检出载体已绑定」自证 done。（待外部）
 
 ## Touches
 
@@ -95,3 +95,4 @@ for (const r of routines) {
 **执行 2026-12-16T08:22:16.515Z — 连续修满重试上限仍不合格（标 needs-human）**
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[生产见证 ⛔ 不是本任务的 checkbox：落地后由 AC-977 判据自身在下一轮 goal driver 复验。worker ⛔ 不读、⛔ 不写主检出 `.quay/throughput-ab.json`（该载体唯一写入者是例程）；本任务不以「主检出载体已绑定」自证 done。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
+- **2026-12-16T13:22Z 解除（CAS `--expect-status needs-human` → `ready`）**：命中的该项已按 gate 约定在行末标注`（待外部）`，因此不再被 `unsatisfiableUnannotatedAc` 拦截、任务回到可派发池；该标注只表示「证据在当前执行面之外」，**不构成 done 证据**。
