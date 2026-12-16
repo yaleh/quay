@@ -34,6 +34,27 @@ export function hhmmss(t: number): string {
   return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
 }
 
+// gap-webui-long-range-timeline-window-24h-7d-30d AC4: the ONE timeline axis-tick formatter, shared
+// by every timeline SVG (`renderTimelineBarSvg` — dashboard G/H AND /tests — plus the live gantt and
+// the legacy swimlane). It is the counterpart of the ceiling: the window can now span 720h, and two
+// ends of a 30d bar both reading "14:05" is not a reading.
+//
+//   windowHours <= 24  → `HH:MM` (the wall-clock tick the bars have always carried)
+//   windowHours  > 24  → `M/D`, and `YYYY/M/D` when the tick's year differs from the window end's —
+//                        the year is only shown where it is needed to disambiguate, so a window that
+//                        straddles New Year reads `12/28 · 1/3` … `2026/12/28 · 1/3`.
+//
+// `nowMs` (the window END, i.e. the instant the right-hand label sits at) is an explicit parameter
+// with a `Date.now()` default: the year test is a comparison against the window's own end, NOT
+// against the wall clock, so a pinned-clock test and a live page agree. Pure — no Date.now() is read
+// when the caller passes it.
+export function timelineAxisLabel(t: number, windowHours: number, nowMs: number = Date.now()): string {
+  if (!(windowHours > 24)) return hhmm(t);
+  const d = new Date(t);
+  const monthDay = `${d.getMonth() + 1}/${d.getDate()}`;
+  return d.getFullYear() === new Date(nowMs).getFullYear() ? monthDay : `${d.getFullYear()}/${monthDay}`;
+}
+
 // gap-webui-live-implcomplete-state-render: the impl-complete boundary (implCompletedAtMs) splits an
 // in-flight run into implementing (null) vs awaiting-land (non-null). The awaiting-land duration is
 // now − implCompletedAtMs, where "now" is the observation instant ALREADY embedded in the snapshot

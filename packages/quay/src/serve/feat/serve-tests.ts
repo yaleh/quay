@@ -22,7 +22,7 @@ import {
   // the one Vary/Cookie was declared for) and never re-derives a label.
   htmlLangTag, pageNameFor, DEFAULT_LANG, type Lang,
 } from "../view/serve-render.ts";
-import { renderTimelineBarSvg, DEFAULT_TIMELINE_HOURS, parseTimelineHours, stateColorToken } from "../view/serve-dashboard.ts";
+import { renderTimelineBarSvg, DEFAULT_TIMELINE_HOURS, parseTimelineHours, renderTimelineHourLinks, stateColorToken } from "../view/serve-dashboard.ts";
 // gap-routine-semantic-dedup-scan-hhmm-formatter-x3: the ONE HH:MM:SS formatter (three inline
 // re-spellings of the same three-component body used to live in this file).
 import { hhmmss } from "../view/serve-live-format.ts";
@@ -292,7 +292,8 @@ ${points}
 // 一处 —— /tests 作为 verification-round.jsonl 的正主页面反而没有（页面上只有 loadavg curve 与
 // per-file gantt 两个 svg）。本段在 /tests 顶部复用该 export（import，不复制渲染逻辑），数据取
 // tests.runs（与 dashboard 同源），分段颜色按 state red/green，窗口档位与 dashboard 一致
-// （1h·3h·6h·12h，parseTimelineHours 另允许 1..24 的更长档）。
+// （7 档 1h·3h·6h·12h·24h·7d·30d；上限 MAX_TIMELINE_HOURS = 720，两页同一个 ——
+// gap-webui-long-range-timeline-window-24h-7d-30d）。
 //
 // gap-routine-semantic-dedup-scan-statecolortoken-pair: 颜色映射同样走 import —— 此处曾有第二份
 // `timelineColorToken` 三元复刻，它存在的唯一理由是 serve-dashboard 的 stateColorToken 当时是模块
@@ -879,11 +880,13 @@ function renderTestsPage(
     : "";
   // gap-webui-tests-page-missing-rounds-timeline-bar — 最近测试记录分段时间轴（复用 dashboard 的
   // renderTimelineBarSvg）。放在 suite 状态摘要（latestBanner）之下、负载曲线之上。窗口档位与
-  // dashboard 一致（1h·3h·6h·12h，页面重载链接）；?hours= 另可设 1..24 的更长档（parseTimelineHours）。
+  // dashboard 一致 —— gap-webui-long-range-timeline-window-24h-7d-30d 起是同一个 7 档列表
+  // （TIMELINE_HOUR_TIERS：1h·3h·6h·12h·24h·7d·30d，页面重载链接，两页共用
+  // renderTimelineHourLinks）；?hours= 的上限就是 MAX_TIMELINE_HOURS = 720（30d），与 dashboard 同一个。
+  // ⚠️ 30d 下这条单行 bar 会糊成实心负载条，这是【接受的】：它表达「这段时间忙不忙」，不是逐条可读
+  // （AC7 实测每 lane 平均间距后才有资格改判——⛔ 不要在这里预先引入按天聚合）。
   const roundsTimelineBar = renderTestsTimelineBar(tests.runs, hours, Date.now(), lang);
-  const hourLinks = [1, 3, 6, 12]
-    .map((n) => html`<a href="/tests?hours=${n}" style="color:var(--color-accent);text-decoration:none;${n === hours ? "font-weight:700" : ""}">${n}h</a>`)
-    .join(" · ");
+  const hourLinks = renderTimelineHourLinks("/tests", hours);
   const roundsTimeline = roundsTimelineBar
     ? html`<h2>${escapeHtml(L.roundsTimelineHeading)}</h2>
         <p class="meta">${fillLabel(L.dataSourceRoundsTimeline, { code: "<code>.quay/verification-round.jsonl</code>" })}</p>

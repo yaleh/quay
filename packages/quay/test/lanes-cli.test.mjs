@@ -33,12 +33,15 @@ import {
   packLanes,
 } from "../src/dashboard-kernel.ts";
 import { readLive, readWorkerOutcomeRecords } from "../src/observation.ts";
-// The window default/validator the card's `?hours=` param uses — imported (not re-typed) so this
-// file cannot agree with the CLI while BOTH disagree with the card.
-import { DEFAULT_TIMELINE_HOURS } from "../src/serve/view/serve-dashboard.ts";
-// The CLI face's own ceiling + the in-process reader the long-range ACs call directly
-// (task gap-lanes-window-hours-max-720-for-long-range-gantt).
-import { LANES_MAX_WINDOW_HOURS, readGanttLanes } from "../src/cli/lanes.ts";
+// The window default/validator/ceiling the card's `?hours=` param uses — imported (not re-typed) so
+// this file cannot agree with the CLI while BOTH disagree with the card.
+import { DEFAULT_TIMELINE_HOURS, MAX_TIMELINE_HOURS } from "../src/serve/view/serve-dashboard.ts";
+// The in-process reader the long-range ACs call directly (task
+// gap-lanes-window-hours-max-720-for-long-range-gantt). The CEILING is no longer exported by
+// cli/lanes.ts — gap-webui-long-range-timeline-window-24h-7d-30d collapsed the Web-side and
+// CLI-side constants into `MAX_TIMELINE_HOURS` (imported above), so the help-consistency AC below
+// now compares the printed prose against the ONE definition point rather than against a CLI copy.
+import { readGanttLanes } from "../src/cli/lanes.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
@@ -428,12 +431,15 @@ test("hard rule 3b: an unreadable carrier exits non-zero with NO document — ne
 });
 
 // ══════════════════════════════════════════════════════════════════════════════════════════════════
-// gap-lanes-window-hours-max-720-for-long-range-gantt — the CLI's window ceiling is 720h (30d),
-// while the Web card's `?hours=` keeps its own 24h bound. SAME parser, TWO bounds.
+// gap-lanes-window-hours-max-720-for-long-range-gantt — the CLI's window ceiling is 720h (30d).
 //
-// ⛔ WHY >24h IS A CLI-ONLY SEMANTICS: the card renders `hhmm` axis labels and 1h/3h/6h/12h tick
-// tiers; a >24h window needs a DATE axis, i.e. a different product surface (the task's Non-goals).
-// The CLI publishes lanes, it does not draw them — so it can carry a range the card cannot.
+// ⚠️ WHY >24h USED TO BE "CLI-ONLY" — AND WHY IT NO LONGER IS. When this block was written the card
+// rendered `hhmm` axis labels and 1h/3h/6h/12h tick tiers, so a >24h window needed a DATE axis and
+// was a different product surface; the CLI could carry a range the card could not. task
+// gap-webui-long-range-timeline-window-24h-7d-30d built that date axis (`timelineAxisLabel`), gave
+// the Web UI the same 7 tiers up to 30d and collapsed the two ceiling constants into ONE
+// (`MAX_TIMELINE_HOURS`, src/serve/view/serve-live-cell.ts). So the band asserted below is now the
+// band BOTH faces share — the assertions themselves are unchanged, only the reason text is.
 //
 // ⛔ THE ALTERNATIVE ORACLE (why AC2 is not self-certification): AC2 does NOT compare the kernel
 // against a second run of the same kernel. It asserts a JUDGEABLE property — set(24) ⊆ set(168) ⊆
@@ -480,7 +486,7 @@ test("AC1 (window-hours max 720): --window-hours 168 / 720 echo back EXACTLY 168
   }
 
   // …and the ceiling is not merely "some number ≥ 720": it is exactly 30 days.
-  assert.equal(LANES_MAX_WINDOW_HOURS, 720, "the CLI ceiling is 720h = 30d");
+  assert.equal(MAX_TIMELINE_HOURS, 720, "the ONE timeline ceiling is 720h = 30d");
 });
 
 test("AC2 (window-hours max 720): a long window is a REAL re-filter — set(24) ⊆ set(168) ⊆ set(720), -200h in, -800h out, and every window balances against the merge kernel", () => {
@@ -554,20 +560,20 @@ test("AC3 (window-hours max 720): out-of-range / illegal values still fall back 
     assert.equal(
       doc.windowHours,
       DEFAULT_TIMELINE_HOURS,
-      `--window-hours ${JSON.stringify(bad)} → ${DEFAULT_TIMELINE_HOURS}, not a clamp to ${LANES_MAX_WINDOW_HOURS}`,
+      `--window-hours ${JSON.stringify(bad)} → ${DEFAULT_TIMELINE_HOURS}, not a clamp to ${MAX_TIMELINE_HOURS}`,
     );
   }
 
   // The negative control for the bound itself: the value JUST inside it is accepted.
-  const edge = lanesDocumentOf(runLanesCli(ws, ["--window-hours", String(LANES_MAX_WINDOW_HOURS)]));
-  assert.equal(edge.windowHours, LANES_MAX_WINDOW_HOURS, `${LANES_MAX_WINDOW_HOURS} is in range (the bound is inclusive)`);
+  const edge = lanesDocumentOf(runLanesCli(ws, ["--window-hours", String(MAX_TIMELINE_HOURS)]));
+  assert.equal(edge.windowHours, MAX_TIMELINE_HOURS, `${MAX_TIMELINE_HOURS} is in range (the bound is inclusive)`);
 });
 
-test("AC5 (help): `quay lanes --help` prints the ceiling that EQUALS LANES_MAX_WINDOW_HOURS — and names the card's separate 24h bound", () => {
+test("AC5 (help): `quay lanes --help` prints the ceiling that EQUALS MAX_TIMELINE_HOURS — and says the Web UI shares that band", () => {
   // ⛔ A consistency test, not an import: help.ts is loaded by EVERY invocation, so it must not
   // import the web render module just to interpolate one number. The two writing surfaces (the
-  // constant in cli/lanes.ts, the prose here) are locked by THIS assertion instead — a help that
-  // says 720 while the code says 24 would be silent otherwise.
+  // constant in serve-live-cell.ts, the prose here) are locked by THIS assertion instead — a help
+  // that says 720 while the code says 24 would be silent otherwise.
   const res = spawnSync(
     process.execPath,
     ["--experimental-strip-types", CLI_ENTRY, "lanes", "--help"],
@@ -580,12 +586,18 @@ test("AC5 (help): `quay lanes --help` prints the ceiling that EQUALS LANES_MAX_W
   assert.ok(band, `the help must state the window band as [1,<max>]; got:\n${help}`);
   assert.equal(
     Number(band[1]),
-    LANES_MAX_WINDOW_HOURS,
-    "the ceiling PRINTED by the help must equal LANES_MAX_WINDOW_HOURS — help and code must not drift",
+    MAX_TIMELINE_HOURS,
+    "the ceiling PRINTED by the help must equal MAX_TIMELINE_HOURS — help and code must not drift",
   );
 
-  // ① the card's own bound is named, so a reader cannot conclude `?hours=720` works on the Web UI.
-  assert.match(help, /card's `\?hours=` keeps its own, narrower bound of 24/i, "the help must say the card's ?hours= still stops at 24");
+  // ① the help must say the Web UI shares this band (gap-webui-long-range-timeline-window-24h-7d-30d
+  //    reversed the old "the card stops at 24" claim; ⛔ that sentence must not survive in the help).
+  assert.match(help, /ONE ceiling for BOTH faces/i, "the help must say the 720 ceiling is shared by the CLI and the Web UI");
+  assert.doesNotMatch(
+    help,
+    /narrower bound of 24/,
+    "…and must NOT repeat the retired claim that the card's ?hours= stops at 24 — code and prose must agree",
+  );
   // ② the in-flight sentence is the ACCURATE one (dashboard-kernel.ts: in-flight is filtered only by
   //    `startedAtMs <= nowMs`; a start before the window is kept and clipped by the renderer).
   assert.match(help, /filtered ONLY by `startedAtMs <= nowMs`/, "the help must state the real in-flight rule");
@@ -597,6 +609,8 @@ test("AC5 (help): `quay lanes --help` prints the ceiling that EQUALS LANES_MAX_W
   // ③ the definition-point pointer names the file that actually defines it.
   assert.match(help, /src\/serve\/view\/serve-live-cell\.ts/, "DEFAULT_TIMELINE_HOURS lives in serve/view/serve-live-cell.ts");
   assert.doesNotMatch(help, /DEFAULT_TIMELINE_HOURS` in src\/serve\/serve-dashboard\.ts/, "…⛔ not the re-exporting serve-dashboard.ts");
+  // ④ the help names the ONE ceiling constant, so a reader can find it from the CLI alone.
+  assert.match(help, /MAX_TIMELINE_HOURS/, "the help must name MAX_TIMELINE_HOURS as the single ceiling");
 });
 
 test("AC6 (window-hours max 720): the published shape is UNCHANGED at 720 — document keys exactly {windowHours,nowMs,lanes,overflow}, interval keys exactly the consumer's 7, lanes.length === 5", () => {

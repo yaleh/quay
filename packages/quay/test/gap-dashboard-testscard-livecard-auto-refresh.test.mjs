@@ -50,7 +50,9 @@ test("AC1: the dashboard HTML carries the auto-refresh script targeting the card
   const html = renderDashboardPage(makeDashboardArgs());
   assert.ok(html.includes("setInterval"), "AC1: rendered HTML has setInterval (the timed poll)");
   assert.ok(html.includes("fetch("), "AC1: rendered HTML has a fetch call");
-  assert.ok(html.includes('fetch("/dashboard/cards"'), "AC1: the fetch targets the /dashboard/cards data endpoint");
+  // gap-webui-long-range-timeline-window-24h-7d-30d: the poll URL now carries the SERVER-RESOLVED
+  // window (`?hours=<resolved>`), not just the bare endpoint — see that task's AC6.
+  assert.ok(html.includes('fetch("/dashboard/cards?hours='), "AC1: the fetch targets the /dashboard/cards data endpoint, carrying the resolved window");
   assert.ok(html.includes('id="live-card"'), "AC1: liveCard carries a stable id for the script to swap");
   assert.ok(html.includes('id="tests-card"'), "AC1: testsCard carries a stable id for the script to swap");
   assert.ok(html.includes('getElementById("live-card")'), "AC1: the script targets the live-card DOM node only");
@@ -119,7 +121,7 @@ test("AC4: /dashboard/cards returns both card fragments as no-store JSON (the sc
 
     const dash = await request(port, "/dashboard");
     assert.equal(dash.status, 200, "AC1: GET /dashboard returns 200");
-    assert.ok(dash.body.includes('fetch("/dashboard/cards"'), "AC1: the served /dashboard script fetches /dashboard/cards");
+    assert.ok(dash.body.includes('fetch("/dashboard/cards?hours='), "AC1: the served /dashboard script fetches /dashboard/cards with the resolved window");
     assert.ok(dash.body.includes('id="live-card"'), "AC1: served /dashboard HTML carries id=live-card");
     assert.ok(dash.body.includes('id="tests-card"'), "AC1: served /dashboard HTML carries id=tests-card");
     assert.ok(dash.body.includes("setInterval"), "AC1: served /dashboard HTML carries the setInterval poll");
