@@ -25,8 +25,10 @@
 //      true even if assembly were unconditional.
 //   E  KILL SWITCH — `enabled:false` records `disabled` and runs nothing (the carrier stays absent).
 //   F  "WRITTEN" IS NOT "SATISFIED" — over an EMPTY task store the report run still installs a
-//      carrier, but its readings are false; the round must record `failed` and must NOT advance the
-//      durable window (a failed round that consumed the interval would look "scheduled").
+//      carrier, but its readings are false; the round must record `failed` (with the carrier's own
+//      reason) while the ATTEMPT is stamped in the durable window. The window is a rate limiter, not
+//      a success ledger: advancing it only on success would turn a persistent failure into a duty
+//      cycle (a ~7s whole-store scan on every driver round).
 //   G  NO SECOND SCAN — a round that finds a fresh `evaluated:true` carrier reports `current` and
 //      leaves the carrier's bytes untouched (the wall-clock gate is real, not decorative).
 //
@@ -277,7 +279,7 @@ test("E — enabled:false records not-evaluated:disabled and writes no carrier",
 });
 
 // ── F: "written" is not "satisfied", and a failed round must not consume the interval ─────────
-test("F — an empty task store yields a carrier with FALSE readings ⇒ the round is failed and the window does not advance", async () => {
+test("F — an empty task store yields a carrier with FALSE readings ⇒ the round is failed (the attempt is recorded)", async () => {
   const root = makeWorkspace({ tasks: false });
   const { entry } = table(root);
   const facts = await entry.run();
@@ -290,9 +292,11 @@ test("F — an empty task store yields a carrier with FALSE readings ⇒ the rou
   assert.equal(carrier.carrier.evaluated, false, "the service writes evaluated:false for an empty store");
 
   assert.equal(fact.state, "failed", `「written」 must not be read as 「satisfied」; got ${fact.state}: ${fact.reason}`);
+  assert.equal(fact.value.action, "failed");
   assert.equal(fact.value.evaluated, false);
   assert.match(fact.reason, /FALSE readings/);
-  assert.deepEqual(lastRunKeys(root), [], "a failed round must NOT advance the durable window");
+  assert.deepEqual(lastRunKeys(root), [ROUTINE_NAME],
+    "the ATTEMPT must be recorded (a rate limiter, not a success ledger) — and the Fact is what keeps it from reading as success");
 });
 
 // ── G: a fresh measurement is not re-scanned ─────────────────────────────────────────────────

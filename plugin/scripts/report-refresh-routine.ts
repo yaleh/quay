@@ -37,9 +37,12 @@
 //        · carrier present but `evaluated:false`                ⇒ `failed:<the carrier's own reason>`
 //          (the report ran; the AC-989 readings do not hold. ⛔ never 「written ⇒ done」)
 //        · carrier present and `evaluated:true`                 ⇒ `verified`, action `refreshed`
-//      The durable window advances ONLY on verified/current — a failed round must not consume the
-//      interval, or a persistently failing producer would be re-tried once per interval forever
-//      while looking "scheduled".
+//      The durable window is advanced on EVERY ATTEMPT, success or failure (the sibling
+//      `throughput-ab-refresh` policy, same reason): the window is a RATE LIMITER, not a success
+//      ledger. A round that fails (unreadable store, `evaluated:false` carrier) is retried once per
+//      interval; advancing only on success would turn a persistent failure into a duty cycle —
+//      a ~7s whole-store scan on every driver round. The Fact's `state`/`action` is what keeps
+//      「attempted and failed」 apart from 「did not attempt」 (硬规则 3b); the window does not.
 //
 // WHY "THE CARRIER IS ABSENT" IS THE DEFAULT-ON DECLARATION. The sibling `throughput-ab-refresh`
 // is default-on when its carrier exists — the carrier's presence is the declaration. That trigger
@@ -421,16 +424,18 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
     );
   }
 
-  // ⑥ the run.
+  // ⑥ the run. The durable window is stamped FIRST (the attempt happens either way — see the header:
+  //    the window is a rate limiter, and the Fact's state/action is what carries success vs failure).
   let summary: ReportRunSummary;
   try {
+    writeLastRun(lastRunPath, ROUTINE_NAME, started);
     summary = await runReport(root, now);
   } catch (e) {
-    return stampFactOutcome(fact("failed", windowFact, `report run failed — ${(e as Error).message} (the carrier was not touched; window not advanced)`), "failed");
+    return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `report run failed — ${(e as Error).message} (the carrier was not touched; the attempt was recorded)`), "failed");
   }
   if (summary.error || summary.phase !== "succeeded") {
     return stampFactOutcome(
-      fact("failed", { ...windowFact, runId: summary.runId, phase: summary.phase }, `report run ${summary.phase} — ${summary.error ?? "no reason recorded"} (the carrier was not touched; window not advanced)`),
+      fact("failed", { ...windowFact, action: "failed", runId: summary.runId, phase: summary.phase }, `report run ${summary.phase} — ${summary.error ?? "no reason recorded"} (the carrier was not touched; the attempt was recorded)`),
       "failed",
     );
   }
@@ -449,12 +454,11 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
     sections: after.sections,
   };
   if (after.state !== "ok") {
-    return stampFactOutcome(fact("failed", value, `the report run succeeded but ${CARRIER_REL} is ${after.state} — ${after.reason ?? "no reason recorded"} (window not advanced)`), "failed");
+    return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the report run succeeded but ${CARRIER_REL} is ${after.state} — ${after.reason ?? "no reason recorded"} (the attempt was recorded)`), "failed");
   }
   if (after.evaluated !== true) {
-    return stampFactOutcome(fact("failed", value, `the carrier was written with FALSE readings — ${after.reason ?? "the document names no reason"} (the criterion reads this as a failure, never as a pass; window not advanced)`), "failed");
+    return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the carrier was written with FALSE readings — ${after.reason ?? "the document names no reason"} (the criterion reads this as a failure, never as a pass; the attempt was recorded)`), "failed");
   }
-  writeLastRun(lastRunPath, ROUTINE_NAME, started);
   return stampFactOutcome(
     fact("verified", { ...value, action: "refreshed" },
       `refreshed: a report run produced ${String(summary.reportId)} and installed ${CARRIER_REL} with every AC-989 reading true (${after.tasksScanned ?? "?"} task(s), snapshot ${after.snapshotHash ?? "?"})`),
