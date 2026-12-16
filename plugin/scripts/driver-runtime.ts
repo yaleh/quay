@@ -1412,6 +1412,9 @@ export function anchorHosts(root: string, kind: DriverKind): { hosted: boolean; 
 // ⚠️ 观测窗（`hostStartedAtMs`）：宿主刚起来时，**在它起来之前**就已经陈旧的载体不能直接判停滞 ——
 // 我们还没观察够一个完整上限（否则每次 anchor 重启都会把所有 kind 先报一遍停滞）。这段窗口内的读数
 // 落 `not-evaluated` + `observation-window-too-short`，⛔ 不落 `advancing`（那是「查过且健康」的取值）。
+// ⛔ **但观测窗只限定归因，不得压制一次已经超限的静默**（gap-meta-kindheartbeatmap）：静默本身 >
+// `limitMs` ⇒ 直接 `stalled`，先于观测窗判定。否则 anchor 重启得比观测窗更频繁时，一个 8h 未推进的
+// kind 会**永久**停在 `observation-window-too-short`，而它的载体早已远超 2h 上限。
 
 /** 轮心跳未推进的容忍上限（ms）。**静默看门狗与心跳读数共用这一个上限**（`driver-anchor.ts` 的
  *  `startSilenceWatch` 与本文件的 `kindHeartbeat`）—— 两处各存一份会在下次调参时分叉。
@@ -1547,7 +1550,8 @@ export interface KindHeartbeatReading {
   state: KindHeartbeatState;
   /** 本次判定用的上限（ms）。 */
   limitMs: number;
-  /** 距最后一次推进/宿主启动的时长（ms）；`not-evaluated` 且无任何输入时 ⇒ null（⛔ 不写 0）。 */
+  /** 距该 kind **自己最后一次推进**的时长（ms，即真实静默）；`not-evaluated` 且无任何输入时 ⇒ null
+   *  （⛔ 不写 0）。⛔ **不含**宿主启动时刻 —— 见 `kindHeartbeat` 头注释（gap-meta-kindheartbeatmap）。 */
   staleMs: number | null;
   /** 最后一次推进的时刻（ISO；无载体 ⇒ null）。 */
   lastProgressAt: string | null;
@@ -1561,7 +1565,17 @@ export interface KindHeartbeatReading {
 
 /** 一个 kind 的轮心跳读数。
  *  `hostStartedAtMs` = 承载该 kind 的宿主启动时刻（anchor 的 `startedAt` / legacy supervisor 的
- *  `/proc` 启动时刻；读不到 ⇒ null）。它只用来划**观测窗**，⛔ 不参与「载体新鲜度」本身。 */
+ *  `/proc` 启动时刻；读不到 ⇒ null）。它只用来划**观测窗**（限定**归因**），⛔ 不参与「载体新鲜度」本身。
+ *
+ *  ⚠️ **超限静默优先于观测窗**（gap-meta-kindheartbeatmap）：旧实现 `referenceMs =
+ *  Math.max(lastTsMs, hostStartedAtMs)` 把 `staleMs` 折算成「本 anchor 已运行多久」，于是**只要 anchor
+ *  重启得比观测窗更频繁**（生产实测 342 次重启），`nowMs - hostStartedAtMs < limitMs` 恒真 ⇒ 一个载体
+ *  已静默 8h30m（`limitMs` = 2h）的 kind **永久**落 `not-evaluated:observation-window-too-short`，六个
+ *  kind 里只有它一个是死的，而没有任何读数会报红（硬规则 4b：停摆与健康同形）。
+ *  观测窗要回答的是「宿主起来**之后**还没观察够一个上限，所以分不清『起之前就停了』与『正在慢启动』」；
+ *  但静默本身**已经超过上限**时**不需要**再观察 —— 它起之前就已经超限，再等一个窗口只会把一次已经发生的
+ *  停摆永久藏起来。⇒ 判定顺序固定为：`staleMs > limitMs ⇒ stalled`（**先于**观测窗），观测窗只对
+ *  **未超限**的静默生效。 */
 export function kindHeartbeat(
   root: string,
   kind: DriverKind,
@@ -1592,14 +1606,17 @@ export function kindHeartbeat(
   if (hostStartedAtMs === null) {
     return { ...base, state: "not-evaluated", staleMs: Math.max(0, nowMs - p.lastTsMs), reason: "no-host" };
   }
-  const referenceMs = Math.max(p.lastTsMs, hostStartedAtMs ?? 0);
-  const staleMs = Math.max(0, nowMs - referenceMs);
+  // 参考量 = 该 kind **自己的**载体里末条 round 的 ts。⛔ 不让 `hostStartedAtMs` 参与 `Math.max`：
+  // 那会把真实静默折算成 anchor 的 uptime（见本函数头注释）。
+  const staleMs = Math.max(0, nowMs - p.lastTsMs);
+  // ⚠️ 顺序不可交换：**超限静默先判 stalled**，观测窗只对未超限的静默生效 —— 否则重启得比观测窗更频繁
+  // 的 anchor 会把一次已经超限的停摆永久压成 not-evaluated。
+  if (staleMs > limitMs) return { ...base, state: "stalled", staleMs, reason: null };
   // 观测窗：宿主起来之后**没有**观察到任何推进，且宿主还不到一个上限 —— 无法区分「起之前就停了」与
-  // 「正在慢启动」。⇒ 独立取值，⛔ 不落 advancing、⛔ 不落 stalled。
-  if (hostStartedAtMs !== null && nowMs - hostStartedAtMs < limitMs && p.lastTsMs <= hostStartedAtMs) {
+  // 「正在慢启动」。⇒ 独立取值，⛔ 不落 advancing（那是「查过且健康」）。这里只处理**未超限**的静默。
+  if (nowMs - hostStartedAtMs < limitMs && p.lastTsMs <= hostStartedAtMs) {
     return { ...base, state: "not-evaluated", staleMs, reason: "observation-window-too-short" };
   }
-  if (staleMs > limitMs) return { ...base, state: "stalled", staleMs, reason: null };
   return { ...base, state: "advancing", staleMs, reason: null };
 }
 
