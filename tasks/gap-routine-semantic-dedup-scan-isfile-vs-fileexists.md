@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-isfile-vs-fileexists
 title: "semantic-dedup-scan: Same `try { return fs.statSync(p).isFile() } catch
   { return false }`; the name fileExists misstates the predicate (regular-file
   test) and red-on-omission-audit"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
