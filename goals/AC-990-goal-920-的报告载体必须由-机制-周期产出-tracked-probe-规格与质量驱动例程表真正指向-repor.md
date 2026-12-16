@@ -1,0 +1,33 @@
+---
+id: AC-990
+title: GOAL-920 的报告载体必须由【机制】周期产出：tracked probe 规格与质量驱动例程表真正指向
+  report-refresh-routine.ts，而不是只有人跑 `quay report run` 才有载体
+status: draft
+kind: criterion
+goal: GOAL-920
+criterion: "node --test plugin/test/report-refresh-routine.test.mjs && node -e
+  \"const fs=require('fs');const
+  p='plugin/probes/report-refresh.md';if(!fs.existsSync(p)){console.error('trac\
+  ked probe spec absent: '+p+' -> the witness face must be a TRACKED file, not
+  the gitignored .quay/config.yml');process.exit(1)}const
+  s=fs.readFileSync(p,'utf8');if(!/report-refresh-routine[.]ts/.test(s)){consol\
+  e.error('probe spec does not name the standing producer
+  plugin/scripts/report-refresh-routine.ts -> the witness is a prose claim, not
+  a resolvable
+  path');process.exit(1)}console.log(JSON.stringify({probe:'report-refresh',pro\
+  ducer:'plugin/scripts/report-refresh-routine.ts'}))\""
+expect: 退出 0 意味着：tracked probe 规格指名常驻产出者，且见证测试证明质量驱动的例程表确实装配并解析到它——该载体由机制每 due
+  轮产出，而非靠人手动跑一次报告。
+origin: "divergences[4] (AC-989) repeatCount 16 with cause 'declared' (exit 3,
+  ENOENT on .quay/report-goal-920.json); this round's goalAcTasks shows both
+  AC-989-linked tasks (gap-meta-report-layout, gap-quay-report-webui-delivery)
+  at status done, i.e. AC-989 is passable only transiently — the carrier is
+  gitignored runtime state, so a single manual `quay report run` satisfies it
+  and the next fresh round does not. Code reading: grep for
+  prepareReportRun/executeReportRun outside tests returns only cli/report.ts,
+  mcp-handlers.ts, serve/report-routes.ts; plugin/probes/ has no report spec and
+  .quay/config.yml declares no report routine. This is the GOAL-920 analogue of
+  AC-972 for GOAL-918 — that AC exists for GOAL-918's carrier and is achieved,
+  and this one exists for neither. Does not retire AC-989: that one still checks
+  the carrier's content; this one checks the producer."
+---
