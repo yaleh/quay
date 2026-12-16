@@ -77,6 +77,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { repoRoot } from "./repo-root.ts";
 import { walkFiles } from "./fs-walk.ts";
+import { isRegularFile } from "./fs-path.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -254,27 +255,23 @@ function listDirs(parent: string): string[] {
   } catch { return []; }
 }
 
-function fileExists(p: string): boolean {
-  try { return fs.statSync(p).isFile(); } catch { return false; }
-}
-
 function runSupersededCheck(tables: Tables, scriptsDir: string): number {
   const root = repoRoot(scriptsDir);
   const superseded = tables.SUPERSEDED;
   let viol = "";
   for (const b of Object.keys(superseded)) {
     const stem = b.replace(/\.[^.]*$/, "");
-    if (fileExists(path.join(root, "plugin", "scripts", b))) {
+    if (isRegularFile(path.join(root, "plugin", "scripts", b))) {
       viol += `  plugin/scripts/${b} — superseded implementation still exists\n`;
     }
     for (const pkg of listDirs(path.join(root, "packages"))) {
       const v = path.join(root, "packages", pkg, "plugin", "scripts", b);
-      if (fileExists(v)) viol += `  packages/${pkg}/plugin/scripts/${b} — superseded vendored copy still exists\n`;
+      if (isRegularFile(v)) viol += `  packages/${pkg}/plugin/scripts/${b} — superseded vendored copy still exists\n`;
     }
-    if (fileExists(path.join(root, "plugin", "test", b))) {
+    if (isRegularFile(path.join(root, "plugin", "test", b))) {
       viol += `  plugin/test/${b} — superseded test still exists\n`;
     }
-    if (fileExists(path.join(root, "plugin", "test", `${stem}.test.mjs`))) {
+    if (isRegularFile(path.join(root, "plugin", "test", `${stem}.test.mjs`))) {
       viol += `  plugin/test/${stem}.test.mjs — superseded test still exists\n`;
     }
     const teaching: string[] = [];
@@ -282,7 +279,7 @@ function runSupersededCheck(tables: Tables, scriptsDir: string): number {
     teaching.push(path.join(root, "plugin", "README.md"), path.join(root, "README.md"));
     for (const pkg of listDirs(path.join(root, "packages"))) teaching.push(path.join(root, "packages", pkg, "README.md"));
     for (const tf of teaching) {
-      if (!fileExists(tf)) continue;
+      if (!isRegularFile(tf)) continue;
       if (fs.readFileSync(tf, "utf8").includes(stem)) {
         viol += `  ${path.relative(root, tf)} teaches the superseded capability ${b} (stem ${stem})\n`;
       }

@@ -86,7 +86,9 @@ import path from "node:path";
 import { createRequire as nodeCreateRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { isDirectEntry } from "./gate-script-base.ts";
-import { realpathOrResolve } from "./fs-path.ts";
+// `isRegularFile` (regular-file test) is the plugin-tree leaf shared with capability-catalog.ts —
+// ⛔ never re-declare it privately here (finding isfile-vs-fileexists).
+import { isRegularFile, realpathOrResolve } from "./fs-path.ts";
 
 // ── The six scopes archguard analyzes. Each scope carries an EXPLICIT label (NOT basename(sourceDir)):
 //    packages/quay-native|github|backlog all have a `src/` basename (and two dirs a `scripts/` basename),
@@ -236,14 +238,6 @@ function isExecutableFile(p: string): boolean {
   }
 }
 
-function isFile(p: string): boolean {
-  try {
-    return fs.statSync(p).isFile();
-  } catch {
-    return false;
-  }
-}
-
 /** The Claude plugin roots to consult. `$CLAUDE_CONFIG_DIR` wins when set (Claude Code honours it),
  *  otherwise `~/.claude` — ⛔ the caller's absolute home path is never written down here. */
 function claudePluginRoots(): string[] {
@@ -308,12 +302,12 @@ function archguardPluginCandidateRoots(pluginsRoot: string): string[] {
 function resolveArchguardInPluginRoot(pluginRoot: string, searched: string[]): string | null {
   const direct = path.join(pluginRoot, "node_modules", ...ARCHGUARD_PKG_NAME.split("/"), ...ARCHGUARD_CLI_REL.split("/"));
   searched.push(direct);
-  if (isFile(direct)) return direct;
+  if (isRegularFile(direct)) return direct;
   try {
     const req = nodeCreateRequire(path.join(pluginRoot, "package.json"));
     const resolved = req.resolve(`${ARCHGUARD_PKG_NAME}/${ARCHGUARD_CLI_REL}`);
     searched.push(`createRequire(${pluginRoot}) → ${resolved}`);
-    if (isFile(resolved)) return resolved;
+    if (isRegularFile(resolved)) return resolved;
   } catch (err) {
     searched.push(`createRequire(${pluginRoot}) → ${(err as Error)?.message?.split("\n")[0] ?? "unresolvable"}`);
   }
@@ -321,7 +315,7 @@ function resolveArchguardInPluginRoot(pluginRoot: string, searched: string[]): s
   for (let i = 0; i < 8; i += 1) {
     const candidate = path.join(cur, "npm-cache", "node_modules", ...ARCHGUARD_PKG_NAME.split("/"), ...ARCHGUARD_CLI_REL.split("/"));
     searched.push(candidate);
-    if (isFile(candidate)) return candidate;
+    if (isRegularFile(candidate)) return candidate;
     const parent = path.dirname(cur);
     if (parent === cur) break;
     cur = parent;

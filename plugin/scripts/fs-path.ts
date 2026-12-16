@@ -1,4 +1,5 @@
-// fs-path.ts — canonical plugin-script implementation of the exact "realpath, else path.resolve" predicate.
+// fs-path.ts — canonical plugin-script implementation of the exact "realpath, else path.resolve"
+// predicate, and of the regular-file predicate (`isRegularFile`).
 //
 // WHY this leaf exists (tasks/gap-routine-semantic-dedup-scan-normalize-path-triple, and the eight
 // earlier `semantic-dedup-scan` filings of the same body): the six-line body
@@ -21,6 +22,12 @@
 //
 // ⛔ Never throws: an unresolvable path falls back to its `path.resolve` form, so "could not
 // resolve" is never conflated with "resolved to a different place" (hard rule 3b).
+//
+// Second predicate, same reason (finding `isfile-vs-fileexists`, runId
+// semantic-dedup-scan-1797437202012): `try { return fs.statSync(p).isFile(); } catch { return false; }`
+// was carried byte-identically by `archguard-runner.ts` (`isFile`) and `capability-catalog.ts`
+// (`fileExists`). One implementation here, imported by both; `plugin/test/fs-path.test.mjs` pins that
+// position so a third private copy cannot appear.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -34,5 +41,23 @@ export function realpathOrResolve(p: string): string {
     return fs.realpathSync(p);
   } catch {
     return path.resolve(p);
+  }
+}
+
+/** `fs.statSync(p).isFile()` — the REGULAR-FILE test, `false` when `p` is absent, unreadable, a
+ *  directory, a device, or a symlink whose target is not a regular file.
+ *
+ *  The name states the predicate on purpose (tasks/gap-routine-semantic-dedup-scan-isfile-vs-fileexists,
+ *  finding `isfile-vs-fileexists`): `fileExists` / `existsSync` name an EXISTENCE test, which this is
+ *  not — `existsSync` answers true for a directory too. Callers that genuinely ask "does this path
+ *  exist?" must say `fs.existsSync`; callers that ask "is this a regular file?" share THIS one.
+ *
+ *  ⛔ Never throws: an unreadable stat is reported as `false`, matching the private copies it replaces
+ *  (archguard-runner `isFile`, capability-catalog `fileExists`). */
+export function isRegularFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
   }
 }
