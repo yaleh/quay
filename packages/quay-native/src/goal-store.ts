@@ -25,3 +25,19 @@ export {
   isCriterionId,
 } from "../../quay/src/core/goal-store.ts";
 export type { DisposeOld } from "../../quay/src/core/goal-store.ts";
+
+// The carrier-invalidation marker (tasks/gap-goal918-carrier-invalidation-on-ac-status-write) rides
+// the SAME forwarding rule: the WRITE that flips an AC's active-set membership appends the marker
+// inside `createGoalStore(...).write()` (Core), and the polling refresh routine reads/consumes it.
+// Forwarded here so the Provider's own consumers reach it through the goal-store shim, exactly like
+// every other store surface above — ⛔ never by importing Core's internals directly.
+export {
+  GOAL_OUTCOME_INVALIDATION_REL,
+  appendGoalOutcomeInvalidation,
+  consumeGoalOutcomeInvalidation,
+  goalOutcomeActiveSetSignature,
+  goalOutcomeInvalidationForcesRemeasure,
+  readGoalOutcomeInvalidation,
+  type GoalOutcomeInvalidationReading,
+  type GoalOutcomeInvalidationRecord,
+} from "../../quay/src/core/goal-outcome-invalidation.ts";
