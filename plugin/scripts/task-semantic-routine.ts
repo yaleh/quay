@@ -117,6 +117,10 @@ export const EXTRACTION_MAX_TURNS = 1;
 /** Per-call timeout. A hung call must not hold the section lock past its lease. */
 export const EXTRACTION_CALL_TIMEOUT_MS = 120_000;
 
+// concurrency-default-fallback: this is a per-ROUND COST bound (how many extraction subprocesses
+// one routine round keeps in flight), not a host-capability read — the host cannot derive it, and
+// the operator overrides it from the routine declaration (loop.routines max_concurrency). Kept as
+// ONE literal here rather than spread across the round body.
 export const DEFAULT_MAX_CONCURRENCY = 2;
 export const DEFAULT_MAX_WALL_MS = 600_000;
 

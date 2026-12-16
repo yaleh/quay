@@ -20,7 +20,7 @@
 // The replay fixture (A2/A3) uses the launcher SHAPE, not a real `claude` binary: `spawnFn` is the
 // seam. A real call is development evidence (the task's AC4), never a test input.
 
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -42,8 +42,19 @@ const { buildTaskSemanticKeys, workspaceScopeFor } = await import(pathToFileURL(
 const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION } = await import(pathToFileURL(CONTRACT_MODULE).href);
 
 // ── fixtures ────────────────────────────────────────────────────────────────────────────────────
+/** Every fixture dir is registered in ONE carrier and removed in ONE `after()` hook — the
+ *  tmp-leak-pairing gate's accepted shape (an unpaired `mkdtemp` result leaks /tmp across runs). */
+const createdDirs = [];
+after(() => {
+  for (const dir of createdDirs) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ }
+  }
+});
+
 function makeTmpDir(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
 }
 
 /** A contract-shape body: `## Contract` is what `detectShape` anchors on, and every section is

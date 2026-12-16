@@ -26,7 +26,7 @@
 // seams are used only where the test must SIMULATE a pid that was reused (that cannot be produced on
 // demand).
 
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -38,8 +38,19 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const LOCK_MODULE = path.join(REPO_ROOT, "plugin", "scripts", "task-semantic-lock.ts");
 const lock = await import(pathToFileURL(LOCK_MODULE).href);
 
+/** Every fixture dir is registered in ONE carrier and removed in ONE `after()` hook — the
+ *  tmp-leak-pairing gate's accepted shape (an unpaired `mkdtemp` result leaks /tmp across runs). */
+const createdDirs = [];
+after(() => {
+  for (const dir of createdDirs) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ }
+  }
+});
+
 function makeTmpDir(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
 }
 
 const SECTION = "T-1|ac#0|fp1:deadbeef";

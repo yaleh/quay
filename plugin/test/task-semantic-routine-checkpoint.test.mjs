@@ -19,7 +19,7 @@
 // Everything is the replay/fixture seam: `spawnFn` decides whether a call succeeds, so the fault is
 // injected at a chosen section and nowhere else.
 
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -33,8 +33,19 @@ const MANIFEST_MODULE = path.join(REPO_ROOT, "plugin", "scripts", "task-semantic
 const { runTaskSemanticRound } = await import(pathToFileURL(ROUTINE_MODULE).href);
 const { readManifest, TASK_SEMANTIC_MANIFEST_REL } = await import(pathToFileURL(MANIFEST_MODULE).href);
 
+/** Every fixture dir is registered in ONE carrier and removed in ONE `after()` hook — the
+ *  tmp-leak-pairing gate's accepted shape (an unpaired `mkdtemp` result leaks /tmp across runs). */
+const createdDirs = [];
+after(() => {
+  for (const dir of createdDirs) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ }
+  }
+});
+
 function makeTmpDir(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
 }
 
 function contractBody(texts = {}) {
