@@ -3,7 +3,7 @@ id: gap-goal920-exit-condition3-four-states-have-no-goal-level-reading
 title: GOAL-920 充分性 insufficient 连续 24 条轮记录未变：退出条件③要求失败/取消/未评估 usage/deferred
   dirty sections 各有独立可读状态且不得用空值伪装成功，而在域三条 AC（989/990/991）对这四项零读数——AC-989 在「其所指
   run 已 failed」的 fixture 上仍 exit 0 ⇒ 提 option (a)：新加一条 AC（候选 AC-992）
-status: todo
+status: ready
 labels:
   - gap
   - defect
