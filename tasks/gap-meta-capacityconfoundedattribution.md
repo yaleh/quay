@@ -1,7 +1,7 @@
 ---
 id: gap-meta-capacityconfoundedattribution
 title: A/B 载体声明产能不可比却仍发布吞吐效应：混淆归因未被禁止（AC-983 复红）
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
