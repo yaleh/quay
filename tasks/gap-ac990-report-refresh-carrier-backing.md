@@ -43,7 +43,7 @@ goal_ac: AC-990
 
 ## Evidence
 
-**本次实测读数（2026-12-16T21:18Z–21:21Z，任务 worktree `/data/home/yale/work/quay-worktrees/gap-ac990-report-refresh-carrier-backing`，HEAD 由 develop `078f59a92` 分叉、merge develop 后 `Already up to date`）**
+**本次实测读数（2026-12-16T21:18Z–21:24Z，任务 worktree `/data/home/yale/work/quay-worktrees/gap-ac990-report-refresh-carrier-backing`，HEAD 由 develop `078f59a92` 分叉、merge develop 后 `Already up to date`）**
 
 ### AC1 — AC-990 判据逐字复跑（exit 0）
 
@@ -100,7 +100,7 @@ $ bash scripts/test.sh --for-task gap-ac990-report-refresh-carrier-backing --all
 ℹ fail 0
 GATE_EXIT=0
 ```
-2026-12-16T21:20:1xZ 起跑，2026-12-16T21:21:36Z 结束，`GATE_EXIT=0`。同一 worktree 首次跑该门时为 `PREBUILT_DIST_MISSING` + exit 3（该 worktree 尚未有 `packages/*/dist`），与 fan-in step 5.7 同一入口补齐预构建 dist 后逐字复跑得到上面的绿读数：`ensurePrebuiltDist` ⇒ `{"ok":true,"source":"fresh-build","buildDistMs":649}`，`QUAY_PREBUILT_DIST_SOURCE` 同 fan-in 口径。
+2026-12-16T21:20:1xZ 起跑，2026-12-16T21:21:36Z 结束，`GATE_EXIT=0`。同一 worktree 首次跑该门时为 `PREBUILT_DIST_MISSING` + exit 3（该 worktree 尚未有 `packages/*/dist`），与 fan-in step 5.7 同一入口补齐预构建 dist 后逐字复跑得到上面的绿读数：`ensurePrebuiltDist` ⇒ `{"ok":true,"source":"fresh-build","buildDistMs":649}`，`QUAY_PREBUILT_DIST_SOURCE` 同 fan-in 口径。`--verify-run` 在同一 ticked 树上复跑同一 argv（`bash <worktree>/scripts/test.sh --for-task gap-ac990-report-refresh-carrier-backing --allow-thin`）⇒ `{"exitCode":0,"wallMs":51088,"classification":"green","mustFix":[]}`。
 
 ### 生产面旁证（机制已在 develop，本任务不新建任何第二套产出者/探针/例程）
 
@@ -108,6 +108,23 @@ GATE_EXIT=0
 - 例程持久窗口 `.quay/routine-last-run.json`：`report-refresh = 1797449380310`（`new Date(1797449380310).toISOString()` = `2026-12-16T19:29:40.310Z`）。
 - 装配记录 `.quay/anchor.log` 第 112533、112649 行逐字：`quality-gate-driver: report-refresh 例程已装配（enabled, interval=720m，声明的节奏；report-only：…）`。
 - AC-990 自身判据在 `.quay/gate-events.jsonl` 的最近三次 `verdict:"pass"`（`reason:"acceptance passed (exit 0)"`）：2026-12-16T20:43:48.065Z、20:59:46.048Z、21:00:29.687Z。
+
+### acCarrierGate 三态实读（直接调用 `plugin/scripts/goal-driver.ts` 的导出，2026-12-16T21:2xZ）
+
+```
+$ node --experimental-strip-types -e 'const m = await import("…/goal-driver.ts"); const birth = m.acBirthMs({activatedAt:"2026-12-16T20:35:20.107Z"}); …'
+{
+ "activatedAt": "2026-12-16T20:35:20.107Z",
+ "birthMs": 1797453320107,
+ "ruleEpochMs": 1796952938439,
+ "bornAfterRule": true,
+ "before_link":      {"ac":"AC-990","state":"unlinked-postrule","tasks":[]},
+ "with_ready_task":  {"ac":"AC-990","state":"not-done","tasks":[{"id":"gap-ac990-report-refresh-carrier-backing","status":"ready"}]},
+ "after_done":       {"ac":"AC-990","state":"backed","tasks":[{"id":"gap-ac990-report-refresh-carrier-backing","status":"done"}]}
+}
+```
+
+⇒ 本任务就是 AC-990 当前的唯一 `goal_ac` 载体：一旦 done，goal driver 的 I2 载体判定读到的就是 `backed`（不再是 `unlinked-postrule`）。本任务自身不翻任何 goal/AC 状态。
 
 ### 结论 + 暗轴（ADR-007）
 
