@@ -3,7 +3,7 @@ id: gap-meta-kindheartbeatmap
 title: Kind heartbeat can never report `stalled` while the anchor restarts more
   often than the observation window, so a dead routine kind is permanently
   invisible
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
