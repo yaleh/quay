@@ -377,6 +377,20 @@ export interface ReportRefreshRunOptions {
 
 const MINUTE_MS = 60_000;
 
+/** The durable key carrying the last cadence signature this routine ACTED on (a string, so it can
+ *  say 「the carrier declared no interval」 as `"null"`). One key pair, the sibling's
+ *  `@producer_identity@attempt` discipline: the signature is what makes the bypass once-per-observation. */
+export const CADENCE_ATTEMPT_KEY = `${ROUTINE_NAME}@cadence@attempt`;
+
+/** Record the cadence reading this round is about to act on (one read-modify-write, both keys). */
+function recordCadenceAttempt(lastRunPath: string, signature: string, ts: number): void {
+  const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
+  map[CADENCE_ATTEMPT_KEY] = signature;
+  map[`${ROUTINE_NAME}@cadence`] = ts;
+  fs.mkdirSync(path.dirname(lastRunPath), { recursive: true });
+  fs.writeFileSync(lastRunPath, JSON.stringify(map, null, 1), "utf8");
+}
+
 const fact = (state: Fact["state"], value: Record<string, unknown>, reason: string): Fact => ({ name: ROUTINE_NAME, value, state, reason });
 
 /** ONE due round. Order is the point: config → kill switch → halt → current → durable window →
@@ -407,23 +421,42 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   }
 
   // ④ someone else's report run already refreshed it — a second full-store scan buys nothing.
+  //    ⚠️ `current` ALSO requires the carrier to DECLARE THIS ROUTINE'S CADENCE (AC-991): a fresh
+  //    `evaluated:true` carrier that declares no interval (or another one) was produced by something
+  //    that is not this standing producer, so it must not be read as 「the mechanism keeps this
+  //    current」 — that is the one-shot-vs-live confusion AC-991 exists to forbid. Such a carrier is
+  //    a STATE CHANGE, not an interval (see ⑤), so it is acted on in the same round.
   const before = await readCarrierFn(root);
   const ageMs = carrierAgeMs(before, started);
   const intervalMs = read.config.intervalMinutes * MINUTE_MS;
   const windowFact = { ...base, carrierState: before.state, carrierAgeMinutes: ageMs === null ? null : Math.round(ageMs / MINUTE_MS) };
-  if (before.state === "ok" && before.evaluated === true && ageMs !== null && ageMs < intervalMs) {
+  const cadenceForces = before.state === "ok" && before.evaluated === true && before.refreshIntervalMinutes !== read.config.intervalMinutes;
+  if (before.state === "ok" && before.evaluated === true && !cadenceForces && ageMs !== null && ageMs < intervalMs) {
     writeLastRun(lastRunPathOf(opts), ROUTINE_NAME, started);
     return stampFactOutcome(
-      fact("verified", { ...windowFact, action: "current", runId: before.runId, reportId: before.reportId, snapshotHash: before.snapshotHash, tasksScanned: before.tasksScanned, sections: before.sections },
-        `current: the carrier is a real measurement ${Math.round(ageMs / MINUTE_MS)}m old (< ${read.config.intervalMinutes}m) — zero runs (a manual or MCP report run already refreshed it)`),
+      fact("verified", { ...windowFact, action: "current", runId: before.runId, reportId: before.reportId, snapshotHash: before.snapshotHash, tasksScanned: before.tasksScanned, sections: before.sections, refreshIntervalMinutes: before.refreshIntervalMinutes },
+        `current: the carrier is a real measurement ${Math.round(ageMs / MINUTE_MS)}m old (< ${read.config.intervalMinutes}m) that declares this routine's own ${read.config.intervalMinutes}m cadence — zero runs (a manual or MCP report run already refreshed it)`),
       "ran-empty",
     );
   }
 
   // ⑤ the durable window (the loop's own lastRun map is IN-MEMORY ⇒ a driver restart re-fires).
+  //    ONE exception, and it is a STATE CHANGE rather than an override: a carrier that declares the
+  //    WRONG cadence (or none) bypasses the window ONCE per observed signature — waiting out the
+  //    interval would leave a 「not refreshed by this mechanism」 carrier published as live for up to
+  //    that whole interval. The signature is stamped next to the attempt (the same discipline as
+  //    `throughput-ab-refresh`'s `@producer_identity@attempt`), so a producer that keeps FAILING to
+  //    fix the declaration costs at most one run per distinct observation — never one per round.
   const lastRunPath = lastRunPathOf(opts);
-  const last = Number(readLastRunMap(lastRunPath)[ROUTINE_NAME]);
-  if (!isDue({ kind: "interval", minutes: read.config.intervalMinutes }, { now: started, lastRun: last })) {
+  const lastMap = readLastRunMap(lastRunPath);
+  const last = Number(lastMap[ROUTINE_NAME]);
+  const cadenceSignature = cadenceForces ? String(before.refreshIntervalMinutes) : null;
+  const cadenceBypassesWindow =
+    cadenceSignature !== null && String(lastMap[CADENCE_ATTEMPT_KEY] ?? "") !== cadenceSignature;
+  if (
+    !isDue({ kind: "interval", minutes: read.config.intervalMinutes }, { now: started, lastRun: last }) &&
+    !cadenceBypassesWindow
+  ) {
     const agoMin = Number.isFinite(last) && last > 0 ? Math.round((started - last) / MINUTE_MS) : null;
     return stampFactOutcome(
       fact("not-evaluated", { ...windowFact, minutesSinceLastRun: agoMin, action: "not-due" },
@@ -437,6 +470,7 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   let summary: ReportRunSummary;
   try {
     writeLastRun(lastRunPath, ROUTINE_NAME, started);
+    if (cadenceSignature !== null) recordCadenceAttempt(lastRunPath, cadenceSignature, started);
     summary = await runReport(root, now, read.config.intervalMinutes);
   } catch (e) {
     return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `report run failed — ${(e as Error).message} (the carrier was not touched; the attempt was recorded)`), "failed");

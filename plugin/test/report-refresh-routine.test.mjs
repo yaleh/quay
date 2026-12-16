@@ -360,3 +360,39 @@ test("G — a fresh evaluated:true carrier reports current and leaves its bytes 
   assert.equal(fact.value.action, "current", `a carrier younger than the interval must not be regenerated; got ${fact.value.action}: ${fact.reason}`);
   assert.equal(fs.readFileSync(file, "utf8"), before, "the carrier bytes must be untouched (no second report run)");
 });
+
+// ── H: a carrier that does not declare THIS cadence is a STATE CHANGE, not an interval ───────
+test("H — a fresh carrier that declares no cadence is refreshed in the SAME round (≠ read as current)", async () => {
+  const root = makeWorkspace();
+  const { entry } = table(root);
+
+  // A carrier produced by something that is NOT this standing producer: fresh, evaluated:true, and
+  // declaring no cadence (exactly what a manual `quay report run` leaves behind). Its own durable
+  // window is deliberately already stamped, so the interval alone would answer `not-due`.
+  const { prepareReportRun, executeReportRun, resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-service.ts"));
+  const ns = resolveExtractionNamespace(root);
+  const tasks = ["fix-one", "fix-two"].map((id) => ({
+    id, title: `fixture ${id}`, status: "ready", labels: ["gap"],
+    body: fs.readFileSync(path.join(root, "tasks", `${id}.md`), "utf8"),
+  }));
+  const prepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns.namespace, execution: "inline" });
+  await executeReportRun({ root, runId: prepared.runId });
+  assert.equal(readGoalCarrier(root).carrier.refreshIntervalMinutes, null, "precondition: a one-shot carrier");
+  fs.writeFileSync(
+    path.join(root, ".quay", "routine-last-run.json"),
+    `${JSON.stringify({ [ROUTINE_NAME]: Date.now() }, null, 1)}\n`,
+    "utf8",
+  );
+
+  const facts = await entry.run();
+  const fact = facts[0];
+  assert.equal(fact.state, "verified", `the cadence state change must bypass the window; got ${fact.state}: ${fact.reason}`);
+  assert.equal(fact.value.action, "refreshed");
+  assert.equal(readGoalCarrier(root).carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "the re-run is what makes the carrier declare the mechanism's cadence");
+
+  // …and the SAME observation does not bypass twice: the next round is `current` (the signature is
+  // now matching), so a repeatedly-failing fix can never become a per-round duty cycle.
+  const next = (await entry.run())[0];
+  assert.equal(next.value.action, "current", `the bypass must be once per observation; got ${next.value.action}: ${next.reason}`);
+});
