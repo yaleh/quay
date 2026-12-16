@@ -452,8 +452,13 @@ import {
   aggregateSemanticFallback,
   withRecordedSuiteSignatures,
   judgeRetryExemption,
+  readInfraBudget,
+  confirmedInfraSubtype,
+  INFRA_RETRY_BUDGET_DEFAULT,
   type RetryExemptionVerdict,
   type RetryExemptionJudgment,
+  type InfraBudgetReading,
+  type InfraSubtype,
   type SemanticFallbackOutcome,
   type SemanticFallbackRecord,
 } from "./worker-retry-exemption.ts";
@@ -485,6 +490,11 @@ export {
   readSuiteMemoryEvidence,
   suiteOomReason,
   judgeRetryExemption,
+  // gap-suite-infra-abort-retry-budget：独立的基建重试预算读数（AC6 的生产读面 = round 记录的
+  // `infra_budget`；这两个名字同时是单测 / 事后取证的入口）。
+  readInfraBudget,
+  confirmedInfraSubtype,
+  INFRA_RETRY_BUDGET_DEFAULT,
 } from "./worker-retry-exemption.ts";
 export type {
   RelatednessVerdict,
@@ -492,6 +502,11 @@ export type {
   StaticPhaseFailureParse,
   RetryExemptionVerdict,
   RetryExemptionJudgment,
+  InfraBudgetReading,
+  InfraBudgetAttempt,
+  InfraBudgetGeneration,
+  InfraSubtype,
+  SuiteIncompleteEvidence,
   RerunFlakeRow,
   SemanticFallbackPhase,
   SemanticFallbackOutcome,
@@ -3098,6 +3113,30 @@ export function computeWorkerRoundRecord(opts: {
    *  kind ∈ count-and-retry / stop-terminal——两取值可区分（AC3，硬规则 3b：读不懂的 verdict 不得与
    *  「已归因」共用同一动作）。缺省/空 = 本轮无该判定。 */
   exitedNotLandedStops?: Array<{ task: string; kind: string; verdict: string; reason: string; suiteLogHash: string | null }>;
+  /** gap-suite-infra-abort-retry-budget（AC6）：本轮逐任务的 infra 预算读数（代际边界 / 计入与排除计数 /
+   *  verdict 类 / ambiguous / 剩余预算）。三态（硬规则 3b）：
+   *    非空 — 跑过该判定（每一条 exited-not-landed 尝试一条读数）；
+   *    []   — 跑过该步、本轮无 exited-not-landed 尝试（⛔ 与「没跑」可区分）；
+   *    null — 本轮**没跑**该判定（缺省；例如 `--mechanical-fan-in` 这类不派发 worker 的进程、或在
+   *           exited-not-landed 分支之前就抛错的 error 轮）。 */
+  infraBudget?: Array<{
+    task: string;
+    evaluated: boolean;
+    kind: string;
+    budget: number;
+    remaining: number | null;
+    generation: { kind: string; id: string; eventId: string | null; carrierEpoch: string | null; seq: number | null; order: number | null; at: string | null };
+    includedCount: number;
+    confirmedCount: number;
+    confirmedSubtypes: Record<string, number>;
+    verdictCounts: Record<string, number>;
+    excludedPreReset: number;
+    excludedPreResetConfirmed: number;
+    ambiguousCount: number;
+    duplicateRecords: number;
+    corruptLines: number;
+    summary: string;
+  }>;
   /** 本轮 superseded worktree 回收结果（gap-superseded-task-residual-worktree-never-reclaimed AC7）：
    *  { candidateCount, reclaimed, skipped, perTask }。候选数为 0 时 candidateCount=0（⛔ 不省略——「跑过
    *  且无候选」与「压根没跑」在载体上可区分，硬规则 4 推论三的读生产载体半边）。缺省 null = 没跑该步
@@ -3169,6 +3208,10 @@ export function computeWorkerRoundRecord(opts: {
     reconciled_needs_human: opts.reconciledNeedsHuman ?? [],
     retry_exemptions: opts.retryExemptions ?? [],
     exited_not_landed_stops: opts.exitedNotLandedStops ?? [],
+    // gap-suite-infra-abort-retry-budget（AC6）：本轮逐任务的 infra 预算读数（三态：非空 / [] 跑过 /
+    // null 没跑该步）。与 exited_not_landed_stops 并列而不是塞进去：后者是「该怎么处置这条失败」，
+    // 前者是「基建预算在这一代的账」，两个量可以各自独立地缺失。
+    infra_budget: opts.infraBudget ?? null,
     superseded_reclaim: opts.supersededReclaim ?? null,
     // gap-ac271-finish-step-needs-self-acting-carrier：本轮 release 分支 janitor 读数（枚举为空也记，
     // ⛔ 不省略——「跑过且无分支可处理」与「没跑该步」在载体上可区分；后者为 null）。
@@ -4070,7 +4113,10 @@ function unattributablePriorAttempts(
     const tsMs = Date.parse(String((rec as { ts?: unknown }).ts));
     if (!Number.isFinite(tsMs) || tsMs >= currentTsMs) continue;
     const prior = judgeRetryExemption(root, taskId, rec, { windowMs, nowMs });
-    if (prior.verdict !== "insufficient-data-fallback") continue;
+    // 「归因不出」的两个取值都算「上一轮也没归因出」：`insufficient-data-fallback`（跑完但读不懂）
+    // 与 `suite-incomplete`（suite 没跑完 ⇒ 未评估）。⛔ 不含任何已确认基建取值——那些有**自己**的预算
+    // （`readInfraBudget`），把它们算进「至多一次重试」会让两套预算互相冲抵。
+    if (prior.verdict !== "insufficient-data-fallback" && prior.verdict !== "suite-incomplete") continue;
     out.push({ tsMs, hash: suiteLogContentHash(root, suiteLogBasenameFromOutcome(rec)) });
   }
   return out;
@@ -4177,9 +4223,29 @@ export function decideExitedNotLandedAction(
         `and never parked as an implementation failure`,
     };
   }
+  // ── gap-suite-infra-abort-retry-budget（AC3）─────────────────────────────────────────────────────
+  // **已确认基建**（AC2 的具名子类 `oom` / `refused` / `race`）不是「拿新会话去撞同一堵墙」的场景，
+  // 也不是任务缺陷：它⛔ 不消耗实现重试预算（判词必须说清这一点），改由**另一个**有界预算
+  // （`readInfraBudget`：一代内一次重试）决定是否还能再派。这里只回答「不计数、继续走」；停派决定由
+  // 调用方拿 infra 读数做（`kind === "park"` ⇒ 覆盖为 stop-terminal），⛔ 不在本函数里二次判定预算——
+  // 预算的唯一实现是 `readInfraBudget`（硬规则 5b：同一判定只有一份实现）。
+  const infraSubtype = confirmedInfraSubtype(exemption.verdict);
+  if (infraSubtype !== null) {
+    return {
+      kind: "count-and-retry",
+      verdict: exemption.verdict,
+      suiteLogHash: null,
+      reason:
+        `${exemption.reason} — CONFIRMED infrastructure event (subtype=${infraSubtype}): it does not consume the ` +
+        `ordinary implementation retry budget; the separate task-level infra budget decides whether another ` +
+        `attempt is allowed`,
+    };
+  }
   // 非「归因不出」的 verdict（已归因的实现缺陷 / 判为无关 flaky）⇒ 动作不变（既有路径，⛔ 本改动
   // 不掐死正常重试——AC2 的双向控制半边）。
-  if (exemption.verdict !== "insufficient-data-fallback") {
+  // `suite-incomplete`（suite 没跑完 ⇒ 未评估）与 `insufficient-data-fallback` 走**同一条**有界路径
+  // （至多一次重试后停）：两者都不可归因，只是「没跑完」比「跑完但读不懂」更难看出一堵墙的形状。
+  if (exemption.verdict !== "insufficient-data-fallback" && exemption.verdict !== "suite-incomplete") {
     return {
       kind: "count-and-retry",
       verdict: exemption.verdict,
@@ -6891,6 +6957,9 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
   // 判定结果（splice(0) 快照清空，⛔ 不跨轮累积）。生产载体 = round 记录（生产 driver argv 无 --json ⇒
   // json 事件不可观测，同 markNeedsHuman 的 needsHumanResults）。三态在 round 记录里可区分（AC5）。
   const retryExemptions: NonNullable<Parameters<typeof computeWorkerRoundRecord>[0]["retryExemptions"]> = [];
+  // gap-suite-infra-abort-retry-budget（AC6）：本轮逐任务的 infra 预算读数（同样是 splice(0) 快照，
+  // ⛔ 不跨轮累积——预算本身是**每轮从耐久载体重算**的量，累积它会造出第二个真相源）。
+  const infraBudgets: NonNullable<Parameters<typeof computeWorkerRoundRecord>[0]["infraBudget"]> = [];
   // 归因不出的后续动作判定（gap-fan-in-suite-red-with-no-attributable-test-still-redispatches-worker）：
   // 每轮【新】的判定结果（splice(0) 快照清空，⛔ 不跨轮累积）。kind ∈ count-and-retry / stop-terminal
   // 在 round 记录里可区分（AC3 生产载体）。
@@ -7081,6 +7150,10 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       // gap-fan-in-suite-red-with-no-attributable-test-still-redispatches-worker：本轮「归因不出」的
       // 后续动作判定（splice(0) 快照清空）。kind 可区分（count-and-retry / stop-terminal）。
       exitedNotLandedStops: exitedNotLandedStops.splice(0),
+      // gap-suite-infra-abort-retry-budget AC6：本轮 infra 预算读数（splice(0) 快照清空）。round 记录是
+      // 生产 driver（argv 无 --json）下这组读数的**唯一**载体 ⇒ 边界 / 计入排除 / ambiguous / 剩余预算
+      // 必须落在这里，⛔ 只活在内存或 stdout。
+      infraBudget: infraBudgets.splice(0),
       // gap-superseded-task-residual-worktree-never-reclaimed AC7：本轮 superseded worktree 回收结果
       // （候选数 0 也记 0，⛔ 不省略——「跑过且无候选」与「没跑」可区分）。
       supersededReclaim,
@@ -7139,6 +7212,9 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       reconciledNeedsHuman: [],
       retryExemptions: [],
       exitedNotLandedStops: [],
+      // 错误轮：本轮没有走过「worker 终态归一化」那条判定（它只在 onWorkerFinished 里跑）⇒ 本轮
+      // **没跑**该步 ⇒ null（⛔ 不写成 []：那会把「跑过且无基建读数」与「压根没跑」压成同形）。
+      infraBudget: null,
       // 抛错发生在 push-lag 步【之后】时，本轮确实跑过该步 ⇒ 把它带上（⛔ 不因「本轮以 error 收尾」
       // 就抹成 null——那会让「跑过且无滞后」与「没跑」在错误轮上不可区分，硬规则 3b）。
       pushLag: pushLagReading,
@@ -7268,13 +7344,44 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
           staticPhaseNamedFiles: exemption.staticPhaseNamedFiles,
         });
         if (json) process.stdout.write(`${JSON.stringify({ event: "retry-exemption", task: r.taskId, ...exemption })}\n`);
+        // ── gap-suite-infra-abort-retry-budget（AC3/AC4/AC6）────────────────────────────────────────
+        // 独立的基建重试预算：从**两份耐久载体**重新推导（outcome 尝试记录 + resolve 代际边界），
+        // ⛔ 不读任何运行时状态 ⇒ driver 重启后读数不变、重复扫描不重复计数。
+        // 已确认基建（`confirmedInfraSubtype`）才消费它；本轮的判定直接传进去，保证「据此动作的判定」
+        // 与「据此记账的判定」是同一个（⛔ 不重算第二份）。
+        const infra = readInfraBudget(rootDir, r.taskId, { currentOutcome: r.outcome, currentJudgment: exemption });
+        infraBudgets.push({
+          task: r.taskId,
+          evaluated: infra.evaluated,
+          kind: infra.kind,
+          budget: infra.budget,
+          remaining: infra.remaining,
+          generation: { ...infra.generation },
+          includedCount: infra.includedCount,
+          confirmedCount: infra.confirmedCount,
+          confirmedSubtypes: { ...infra.confirmedSubtypes },
+          verdictCounts: { ...infra.verdictCounts },
+          excludedPreReset: infra.excludedPreReset,
+          excludedPreResetConfirmed: infra.excludedPreResetConfirmed,
+          ambiguousCount: infra.ambiguous.length,
+          duplicateRecords: infra.duplicateRecords,
+          corruptLines: infra.corruptLines,
+          summary: infra.summary,
+        });
+        if (json) process.stdout.write(`${JSON.stringify({ event: "infra-budget", task: r.taskId, ...infra })}\n`);
         // 动作跟着读数分叉（gap-fan-in-suite-red-with-no-attributable-test-still-redispatches-worker）：
         // 同一条 verdict 下，后续动作【不】与「已归因的实现缺陷」共用重派分支。判为「归因不出」且
         // 已用尽至多一次重试（或与上一轮日志内容逐字节相同）⇒ 停，标 needs-human 终态，
         // ⛔ 不再拿一个新 claude 会话去撞同一堵墙（每轮成功率零：日志里没有可修对象）。
         const decision = decideExitedNotLandedAction(rootDir, r.taskId, r.outcome, exemption);
-        exitedNotLandedStops.push({ task: r.taskId, kind: decision.kind, verdict: decision.verdict, reason: decision.reason, suiteLogHash: decision.suiteLogHash });
-        if (json) process.stdout.write(`${JSON.stringify({ event: "exited-not-landed-action", task: r.taskId, ...decision })}\n`);
+        // 已确认基建 × 本代预算用尽 ⇒ 停派（AC3 的「第二次已确认基建失败即停」）。判词用预算读数本身
+        // （边界身份 / 计入排除 / 子类计数 / 剩余预算），⛔ 不另拼一句无据的定性话。`evaluated:false`
+        // ⇒ ⛔ **不**停派（读不懂预算不得伪装成「已用尽」，硬规则 3b）——照既有豁免路径重派。
+        const infraPark = confirmedInfraSubtype(exemption.verdict) !== null && infra.evaluated && infra.kind === "park";
+        const decisionKind = infraPark ? "stop-terminal" : decision.kind;
+        const decisionReason = infraPark ? infra.summary : decision.reason;
+        exitedNotLandedStops.push({ task: r.taskId, kind: decisionKind, verdict: decision.verdict, reason: decisionReason, suiteLogHash: decision.suiteLogHash });
+        if (json) process.stdout.write(`${JSON.stringify({ event: "exited-not-landed-action", task: r.taskId, ...decision, kind: decisionKind, reason: decisionReason })}\n`);
         // gap-fanin-suite-gate-no-baseline-equivalent-exception AC4 —— 电路断路器。既有路径对「归因不出」
         // 有「至多一次重试 + 停派」，对 `unrelated-flaky-exempt`（跨任务签名复发）更是**从不**计数 ⇒ 一条
         // 三方循环死锁可以无限重派下去，而每一轮都只是换个任务去撞同一堵墙。这里在【同一份耐久载体】
@@ -7282,7 +7389,7 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
         // ⇒ 主动停派 + 落一段可读的「循环死锁」诊断（点名同签名的其它任务 + 建议落地顺序）。
         // ⛔ 它只回答「该不该再拿一个新会话去撞同一堵墙」：判定住在 worker-fan-in.ts（签名定义处），本处
         // 只消费；`count-and-retry` 的诊断与计数仍由既有 advanceRetryCap 路径负责。
-        const deadlock = decision.kind === "count-and-retry"
+        const deadlock = decisionKind === "count-and-retry"
           ? baselineRedDeadlockReading(rootDir, r.taskId, maxRetries)
           : null;
         let deadlockReading: ExitedNotLandedOutcome["deadlock"] = null;
@@ -7301,13 +7408,17 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
         }
         exitedNotLanded = {
           evaluated: true,
-          decisionKind: decision.kind,
-          decisionReason: decision.reason,
+          decisionKind,
+          decisionReason,
           failingTestFiles: exemption.failingTestFiles ?? [],
           deadlock: deadlockReading,
           retryExempt: retryExemptionDoesNotCount(exemption.verdict),
           exemptionVerdict: exemption.verdict,
           exemptionReason: exemption.reason ?? null,
+          // AC2/AC3 的生产读数面：已确认基建子类 + 本次 infra 预算判词（处理单元据此渲染停派注记，
+          // ⛔ 不让「为什么停」只活在 reason 文本里而没有结构化的子类）。
+          infraSubtype: exemption.infraSubtype ?? null,
+          infraSummary: infra.summary,
         };
       }
     }

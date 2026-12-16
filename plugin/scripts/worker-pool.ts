@@ -495,6 +495,12 @@ export interface ExitedNotLandedOutcome {
   exemptionVerdict: string | null;
   /** 归因依据文本（`suite-oom` 注记要把它写进去）。 */
   exemptionReason: string | null;
+  /** gap-suite-infra-abort-retry-budget（AC2/AC3）：**已确认基建**的具名子类（`oom` / `refused` / `race`）。
+   *  null = 本轮不是已确认基建事件（⛔ 与「未评估」区分：后者在 `evaluated` / `exemptionVerdict` 上）。
+   *  消费方只是**渲染**：停派注记据此说明「这是一次已被独立证据确认的基建事件」，⛔ 不据此改判。 */
+  infraSubtype?: string | null;
+  /** 本轮 `readInfraBudget` 的证据摘要（边界身份 / 计入排除 / 子类计数 / 剩余预算）。null = 没算。 */
+  infraSummary?: string | null;
 }
 
 /** `recordQuickDeathBackoff` 的返回形状（处理单元消费的字段子集，⛔ 不另造一份语义）。 */
@@ -576,10 +582,20 @@ export const BUILTIN_OUTCOME_HANDLER_IDS = [
  *  ⚠️ 形态迁到本文件（AC-915）：内置 stop-terminal 处理单元要用它，而本文件 ⛔ 不得 import
  *  worker-driver.ts（import cycle）；worker-driver.ts 原样 re-export 旧名字，消费者 import 面不变。 */
 export function exitedNotLandedStopNote(
-  decision: { reason: string },
+  decision: { reason: string; infraSubtype?: string | null },
   exemption: { failingTestFiles?: string[] },
 ): string {
   const attributed = exemption.failingTestFiles ?? [];
+  // gap-suite-infra-abort-retry-budget（AC3）—— 已确认基建的停派注记：这一段⛔ 不得沿用下面「无法归因 /
+  // 基建·契约**疑似**」的措辞。真态恰恰相反：本次失败**已被独立证据确认**为基建事件，停派的原因是
+  // **基建预算用尽**（一代内第二次），不是「读不懂」。两态共用一个抬头正是硬规则 3b 要禁止的平均化。
+  if (typeof decision.infraSubtype === "string" && decision.infraSubtype !== "") {
+    return (
+      `exited-not-landed：本轮失败已被独立证据确认为**基建事件**（subtype=${decision.infraSubtype}），` +
+      `同一代内的基建重试预算已用尽（第二次已确认基建失败）⇒ 停止重派，⛔ 不再拿新会话撞同一堵墙。` +
+      `⛔ 未计入实现重试预算；人的 resolve（needs-human→ready）会开启新一代并恢复整份额度`
+    ).concat(`：${decision.reason}`);
+  }
   // 归因到 ≥1 个文件 ⇒ 真态是「读到了，但没能判为既存红 / 没能落地」。⛔ 这一段【逐字不得出现】「无法归因」
   // ——AC4 的判据是「渲染文本不再包含该词」，连「⛔ 不是『无法归因』」这种否定式引用也算命中（判据按
   // 字面量查，不按语义查：硬规则 2「按位置判定，不按关键词」在这里反过来用——要证明「不在场」，就不能
@@ -641,7 +657,7 @@ function builtinOutcomeHandlers(): OutcomeHandlerUnit[] {
         needsHuman: [{
           taskId: e.taskId,
           reason: exitedNotLandedStopNote(
-            { reason: e.exitedNotLanded!.decisionReason ?? "" },
+            { reason: e.exitedNotLanded!.decisionReason ?? "", infraSubtype: e.exitedNotLanded!.infraSubtype ?? null },
             { failingTestFiles: e.exitedNotLanded!.failingTestFiles },
           ),
           kind: "stop-terminal",

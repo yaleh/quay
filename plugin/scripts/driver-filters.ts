@@ -36,7 +36,7 @@ import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile,
 // 转移表判 kind + git blob 摘要（`git hash-object` 的纯函数形）。⛔ 不在此重写「写事件」的第二份。
 // GOAL-037（AC-362）filtered-empty 归因：waitedMinutes 的载体读面 = kernel 单一转移视图读取器
 // （⛔ 不手搓 jsonl 解析，硬规则 1）。
-import { edgeKindFor, appendTaskStatusEvent, gitBlobSha, readTaskStatusTransitions } from "../../packages/quay/src/domain/task-transition.ts";
+import { edgeKindFor, appendTaskStatusEvent, gitBlobSha, readTaskStatusTransitions, taskStatusEventsPath } from "../../packages/quay/src/domain/task-transition.ts";
 import { parseTouches, checkTouchesPair, normalizePath, matchGlob, isOverbroadDeclaration } from "./touches-orthogonality-check.ts";
 import { expandDeclaredTouches } from "./concurrent-batch-scheduler.ts";
 // GOAL-037（AC-365）放宽谓词的【配置面】：只读，单一实现在 AC-364 的模块里（硬规则 1 / 5b——
@@ -2358,6 +2358,169 @@ export function buildReadyAtMsMap(root: string): Map<string, number> {
     if (!map.has(t.taskId)) map.set(t.taskId, at);
   }
   return map;
+}
+
+// ── resolve 代数：infra 预算的 generation 边界（gap-suite-infra-abort-retry-budget）────────────────
+//
+// WHY 住在本文件：`.quay/task-status-events.jsonl` 的读面已经在这里（`buildReadyAtMsMap` 之上，单一
+// 真相源 = kernel 的 `readTaskStatusTransitions`）⇒ ⛔ 不在 worker-retry-exemption.ts 里另写第二份
+// 载体解析器（硬规则 1 / 5b）。
+//
+// 判据（AC4/AC5）：**最近一条** `needs-human → ready` 的转移（`kind=resolve`，或 v0 记录缺 `kind` 而
+// from/to 就是这条边）是当下这一代的显式边界。为什么⛔ 不是「最近一次进入 ready」：`retreat`
+// （needs-human → todo）与 fan-in 的 done → ready 复位都不是人的 resolve 裁定——把它们当边界会让
+// 「基础设施重试预算」在没有人的情况下被静默重置（硬规则 3b：重置发生过 / 没发生过必须可区分）。
+//
+// 边界**身份**用载体的稳定键（`eventId` / `(carrierEpoch, seq)` / 载体位置 `order`），⛔ 不用「第几条
+// 时间戳」这类重算会漂的量；`at` 只用于与尝试起点做严格比较。
+
+/** resolve 代际边界在耐久载体上的身份（三键都可缺：v0 记录没有 eventId/seq/carrierEpoch，`order` 恒有）。 */
+export interface ResolveGenerationBoundaryRecord {
+  eventId: string | null;
+  carrierEpoch: string | null;
+  seq: number | null;
+  /** 载体位置（0-based 行序）——v0 记录没有 seq，它仍有唯一位置。 */
+  order: number;
+  /** 状态写入时刻（v1 `at` / v0 `ts`）。null = 记录没带（⛔ 不回落 `recordedAt`：那是**写入载体**的
+   *  时刻，用它分区会把边界附近的一次尝试错代——「缺值 = 未查」在这里直接决定预算算不算得出来）。 */
+  at: string | null;
+  from: string | null;
+  to: string | null;
+  kind: string | null;
+}
+
+export interface ResolveGenerationBoundaryReading {
+  /** 载体读成功 ⇒ true。false = 读不懂 ⇒ ⛔ 不得当成「从未 resolve」（那会把一份读不出的载体当成
+   *  genesis 代，从而把一个旧代的事件算进这一代）。 */
+  evaluated: boolean;
+  reason: string | null;
+  /** 该任务**最近一条** resolve 转移；null = 载体可读且这个任务从来没有 resolve 事件（= genesis 代）。 */
+  boundary: ResolveGenerationBoundaryRecord | null;
+  /** 被检查过的该任务 `needs-human → ready` 转移数（0 = 载体里没有这类事件）。 */
+  scanned: number;
+  /** from/to 说 `needs-human → ready`、而 `kind` 明确写了**别的**取值的记录数：它们各自都不是边界，
+   *  且⛔ 不得静默丢弃（一条自相矛盾的记录既不能当边界，也不能当「没有边界」）。 */
+  inconsistentKind: number;
+  /** 载体坏行数（kernel 读数原样透传，⛔ 不与「没有该任务的事件」同形）。 */
+  corruptLines: number;
+}
+
+/** 读「该任务最近一条 resolve 边界」。纯读（⛔ 不写盘、⛔ 不创建 epoch sidecar）。 */
+export function readResolveGenerationBoundary(root: string, taskId: string): ResolveGenerationBoundaryReading {
+  let reading: ReturnType<typeof readTaskStatusTransitions>;
+  try {
+    reading = readTaskStatusTransitions(root);
+  } catch (e) {
+    return {
+      evaluated: false,
+      reason: `task-status-events carrier unreadable: ${(e as Error)?.message ?? String(e)}`,
+      boundary: null,
+      scanned: 0,
+      inconsistentKind: 0,
+      corruptLines: 0,
+    };
+  }
+  // kernel 的载体读取把「文件不存在」与「文件读不出」压成同一个 `exists:false`（读面既有行为，本文件
+  // ⛔ 不改 kernel）。这里用【直接量】把它拆开：盘上确实有这个文件、而 kernel 报 absent ⇒ 读不出 ⇒
+  // **未评估**（⛔ 伪装成 genesis：那会把上一代的事件算进这一代，正是 AC4/AC5 禁止的静默跨代）。
+  if (!reading.carrier.exists && fs.existsSync(taskStatusEventsPath(root))) {
+    return {
+      evaluated: false,
+      reason: "task-status-events carrier exists on disk but could not be read",
+      boundary: null,
+      scanned: 0,
+      inconsistentKind: 0,
+      corruptLines: 0,
+    };
+  }
+  let boundary: ResolveGenerationBoundaryRecord | null = null;
+  let scanned = 0;
+  let inconsistentKind = 0;
+  for (const t of reading.transitions) {
+    if (t.taskId !== taskId) continue;
+    if (t.from !== TASK_STATUS.NEEDS_HUMAN || t.to !== TASK_STATUS.READY) continue;
+    scanned++;
+    if (t.kind !== null && t.kind !== "resolve") {
+      inconsistentKind++;
+      continue;
+    }
+    // 载体序 ⇒ 最后一条即「最近一次 resolve」。
+    boundary = {
+      eventId: t.eventId,
+      carrierEpoch: t.carrierEpoch,
+      seq: t.seq,
+      order: t.order,
+      at: t.at,
+      from: t.from,
+      to: t.to,
+      kind: t.kind,
+    };
+  }
+  return { evaluated: true, reason: null, boundary, scanned, inconsistentKind, corruptLines: reading.corrupt };
+}
+
+/** `.quay/worker-outcome.jsonl` 里该任务的一条 exited-not-landed 记录（infra 预算的记账行）。
+ *  ⚠️ 与 `exitedNotLandedRecordsForTask`（worker-driver.ts，按 48h 窗口过滤）**不是**同一个量：代际由
+ *  resolve 事件给出，时间窗会把「上一代 / 这一代」压成「最近 48h」⇒ 这里⛔ 不过滤时间。 */
+export interface ExitedNotLandedOutcomeRecord {
+  raw: unknown;
+  ts: string | null;
+  /** 尝试**起点**（AC5 的严格比较键）：`started_at` ?? `dispatched_at`；两者都缺 ⇒ null（ambiguous）。
+   *  ⛔ `.quay/worker-dispatch.json` 是可变投影：它在完成时刻已可能指向**下一次**派发，
+   *  拿它定代际等于用别人的起点给自己记账（AC5 的第二半）。 */
+  startedAt: string | null;
+  runId: string | null;
+}
+
+/** 该任务全部 exited-not-landed 记录（文件行序 = 时间序）。三态（硬规则 3b）：
+ *    `readable:false`            — 载体读不出（⛔ 与「确实没有失败」同形）；
+ *    `readable:true, records:[]`  — 读过、确实没有；
+ *    `corruptLines > 0`           — 有读不懂的行（原样计数，⛔ 静默丢弃）。 */
+export function exitedNotLandedOutcomeRecords(
+  root: string,
+  taskId: string,
+): { readable: boolean; reason: string | null; records: ExitedNotLandedOutcomeRecord[]; corruptLines: number } {
+  let text: string;
+  const file = path.join(root, WORKER_OUTCOME_REL);
+  // 载体**不存在**是一个合法状态（新工作区还没跑过 worker）⇒ 读过、确实没有（records:[]）。
+  // ⛔ 只有「文件在、读不出」才落 readable:false（硬规则 3b：两种状态不得同形）。
+  if (!fs.existsSync(file)) return { readable: true, reason: null, records: [], corruptLines: 0 };
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { readable: false, reason: `worker-outcome carrier unreadable: ${(e as Error)?.message ?? String(e)}`, records: [], corruptLines: 0 };
+  }
+  const records: ExitedNotLandedOutcomeRecord[] = [];
+  let corrupt = 0;
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    let rec: { task?: unknown; final_state?: unknown; ts?: unknown; started_at?: unknown; dispatched_at?: unknown; run_id?: unknown };
+    try {
+      rec = JSON.parse(trimmed);
+    } catch {
+      corrupt++;
+      continue;
+    }
+    if (!rec || typeof rec !== "object") {
+      corrupt++;
+      continue;
+    }
+    if (rec.task !== taskId || rec.final_state !== "exited-not-landed") continue;
+    const startedAt =
+      typeof rec.started_at === "string" && rec.started_at
+        ? rec.started_at
+        : typeof rec.dispatched_at === "string" && rec.dispatched_at
+          ? rec.dispatched_at
+          : null;
+    records.push({
+      raw: rec,
+      ts: typeof rec.ts === "string" ? rec.ts : null,
+      startedAt,
+      runId: typeof rec.run_id === "string" ? rec.run_id : null,
+    });
+  }
+  return { readable: true, reason: null, records, corruptLines: corrupt };
 }
 
 /** touchesDisjoint 条目的归因面：对每个在飞对手跑【真实】`checkTouchesPair`，取首个非互斥者作
