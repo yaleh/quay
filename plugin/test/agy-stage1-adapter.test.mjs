@@ -1394,3 +1394,92 @@ test('S5 (AC2): --release without a snapshot undoes the switch through agy verbs
   assert.deepEqual(after.mcpServers.quay.args, [f.stable, 'mcp'], 'the release row is re-added at the stable dist')
   assert.equal(runSync(f, ['--status']).status, 0)
 })
+
+// ── E9: the CALL-PATH token is THREE-VALUED, and every value is constructible ──────────────────────
+// `agy-stage1-selfcheck.sh` block 6b consumes exactly ONE token from `agy-mcp-path-probe.ts
+// --call-status` (硬规则 5b: one implementation). Its three values map onto the self-check's three
+// outcomes: `ok:<tool>` ⇒ pass, `impure:<n>` ⇒ failed (a strict client drops the server),
+// `no-call` / `call-failed:<why>` ⇒ named NOT-EVALUATED. Until this test the vocabulary was only
+// asserted in prose, and the 2026-12-16 CI host read `no-call` for a server that DID list `init` —
+// because the probe's client lookup (a PATH `agy`) failed and it never reached the handshake. Each
+// value below is now produced by a fixture on purpose, on any host.
+test('E16 the call-path token takes all three values: ok:<tool> / impure:<n> / no-call, from fixtures', () => {
+  const callStatus = (home) =>
+    runNode(mcpProbe, ['--project', home.project, '--cwd', home.project, '--server', 'quay', '--agy', home.agy, '--no-live', '--call-status', '--timeout', '10'], {
+      env: { HOME: home.home },
+      timeoutMs: 60_000,
+    });
+
+  // (1) ok — the server lists a callable tool and answers the call.
+  {
+    const work = tmp('agy-tok-ok-');
+    const project = path.join(work, 'project');
+    fs.mkdirSync(project, { recursive: true });
+    // A server that LISTS a read-only tool and ANSWERS `tools/call` (the shared `mcpServer` helper
+    // models a server that lists only — which is exactly arm (3)'s premise shape, so it cannot be
+    // reused here).
+    const server = path.join(work, 'answering.mjs');
+    fs.writeFileSync(
+      server,
+      `import readline from "node:readline";
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  let m; try { m = JSON.parse(line); } catch { return; }
+  const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+  if (m.method === "server/discover") out({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
+  else if (m.method === "initialize") out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "answering", version: "0" } } });
+  else if (m.method === "tools/list") out({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "task_list" }, { name: "task_get" }] } });
+  else if (m.method === "tools/call") out({ jsonrpc: "2.0", id: m.id, result: { content: [{ type: "text", text: "[]" }] } });
+});
+`,
+    );
+    const home = homeWithConfig({ quay: { command: NODE, args: [server] } });
+    const r = callStatus({ project, home, agy: fakeAgy(work).bin });
+    assert.equal(r.stdout.trim(), 'ok:task_list', `a listed, answering tool ⇒ ok:<tool> (got ${JSON.stringify(r.stdout.trim())}; stderr ${r.stderr})`);
+  }
+
+  // (2) failed — the server writes a NON-JSON line to stdout: a strict client drops it.
+  {
+    const work = tmp('agy-tok-impure-');
+    const project = path.join(work, 'project');
+    fs.mkdirSync(project, { recursive: true });
+    const srv = path.join(work, 'impure.mjs');
+    fs.writeFileSync(
+      srv,
+      `import readline from "node:readline";
+process.stdout.write("progress: warming up\\n");
+const rl = readline.createInterface({ input: process.stdin });
+rl.on("line", (line) => {
+  if (!line.trim()) return;
+  let m; try { m = JSON.parse(line); } catch { return; }
+  const out = (o) => process.stdout.write(JSON.stringify(o) + "\\n");
+  if (m.method === "server/discover") out({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
+  else if (m.method === "initialize") out({ jsonrpc: "2.0", id: m.id, result: { protocolVersion: "2024-11-05", capabilities: { tools: {} }, serverInfo: { name: "impure", version: "0" } } });
+  else if (m.method === "tools/list") out({ jsonrpc: "2.0", id: m.id, result: { tools: [{ name: "task_list" }] } });
+  else if (m.method === "tools/call") out({ jsonrpc: "2.0", id: m.id, result: { content: [] } });
+});
+`,
+    );
+    const home = homeWithConfig({ quay: { command: NODE, args: [srv] } });
+    const r = callStatus({ project, home, agy: fakeAgy(work).bin });
+    assert.match(r.stdout.trim(), /^impure:[1-9]/, `a non-JSON stdout line ⇒ impure:<n> (got ${JSON.stringify(r.stdout.trim())})`);
+  }
+
+  // (3) not-evaluated — the server lists only tools this probe refuses to call, so it makes NO call.
+  {
+    const work = tmp('agy-tok-nocall-');
+    const project = path.join(work, 'project');
+    fs.mkdirSync(project, { recursive: true });
+    const server = mcpServer(work, { tools: ['mystery_tool'] });
+    const home = homeWithConfig({ quay: { command: NODE, args: [server] } });
+    const r = callStatus({ project, home, agy: fakeAgy(work).bin });
+    assert.equal(r.stdout.trim(), 'no-call', `no callable tool listed ⇒ no-call (a named not-evaluated), got ${JSON.stringify(r.stdout.trim())}`);
+    // …and the report says WHY (the same run in --json carries the reason).
+    const j = runNode(mcpProbe, ['--project', project, '--cwd', project, '--server', 'quay', '--agy', fakeAgy(work).bin, '--no-live', '--json', '--timeout', '10'], {
+      env: { HOME: home },
+      timeoutMs: 60_000,
+    });
+    assert.match(j.stdout, /listed no callable tool/, 'the not-evaluated reason must name the empty callable set');
+  }
+});

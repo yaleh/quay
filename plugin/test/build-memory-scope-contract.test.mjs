@@ -257,13 +257,32 @@ test("AC3: inherited mode records the measured job ceiling plus the software con
   assert.equal(fs.existsSync(marker), true, "the build must actually run under the inherited ceiling");
 
   const record = recordWith(result.stderr, (item) => item.scopeMode === "inherited");
-  assert.equal(record.readingsEvaluated, true, "the cgroup readings must be present, not inferred from the requested limit");
+  // The boundary VALUES are the caller's (injected) decision — they do not depend on the host.
   assert.equal(record.jobCeilingBytes, 34359738368);
   assert.equal(record.concurrency, 3);
   assert.equal(record.gomaxprocs, 2);
   assert.equal(record.requestedLimit, "4G");
-  assert.equal(typeof record.memoryMaxBytes, "number");
-  assert.equal(Number.isInteger(record.oomKill), true);
+
+  // The MEASURED half depends on ONE premise: does the caller's own cgroup carry a hard
+  // `memory.max`? Both arms are real readings of this host's cgroup (read it just before the
+  // record was written), and each asserts a DIFFERENT, falsifiable shape — 硬规则 3b:
+  // "readable but unbounded" must not share the shape of "evaluated, ceiling = null".
+  const cgroup = MOD.readCgroupMemory();
+  if (cgroup.evaluated === true && typeof cgroup.memoryMaxBytes === "number") {
+    // ARM A — premise present (a hard cgroup, e.g. a container with --memory, or a MemoryMax scope).
+    assert.equal(record.readingsEvaluated, true, "the cgroup readings must be present, not inferred from the requested limit");
+    assert.equal(typeof record.memoryMaxBytes, "number");
+    assert.equal(record.memoryMaxBytes, cgroup.memoryMaxBytes, "the record must carry the ceiling that was just measured");
+    assert.equal(Number.isInteger(record.oomKill), true);
+  } else {
+    // ARM B — premise absent (the cgroup is readable and says `max`: this repo's CI host, where the
+    // suite runs in a `systemd-run --user --scope` with MemoryAccounting and no MemoryMax). The
+    // record must say NOT-EVALUATED and NAME the reason — ⛔ never `readingsEvaluated:true` with a
+    // null ceiling (that shape passed on the CI host while the ceiling it claimed did not exist).
+    assert.equal(record.readingsEvaluated, false, "an unbounded cgroup is not an evaluated ceiling");
+    assert.equal(record.memoryMaxBytes, null, "there is no measured ceiling to report");
+    assert.match(String(record.readingsReason), /memory\.max=max/, "the reason must name the file's content, not a generic 'unreadable'");
+  }
 });
 
 test("AC2/AC3: a 64 MB scope kills a touched-page 320 MB allocation (137, peak 64 MiB, oom_kill>=1) and the no-limit control succeeds", (t) => {

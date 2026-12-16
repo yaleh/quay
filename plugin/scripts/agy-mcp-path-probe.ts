@@ -401,21 +401,39 @@ async function handshake(opts: {
     // free. A missing tool / a tool-level error is RECORDED (`ok:false` with the error text), not
     // thrown: the reading "the server answers calls" and the reading "this call failed" are two
     // different facts, and only the first one this probe is entitled to demand here.
-    if (result.tools.includes('init')) {
+    // ── WHICH tool to call: a tool the server ACTUALLY LISTED, never an assumed name ────────────
+    // `init` is the PREFERRED target (it is the tool whose progress lines polluted real agy
+    // sessions, and `dryRun:true` makes it side-effect free). ⛔ But requiring the literal name
+    // `init` made the call path unmeasurable on any server whose list uses another vocabulary —
+    // the premise could not be constructed, and the reading collapsed to `no-call` (task AC6:
+    // "若源于对 init 工具名的假定，须改成用 tools/list 里真实存在的工具发起一次 call"). Fall back
+    // to the FIRST listed READ-ONLY tool; never call an unknown/mutating one just to have a call.
+    const READ_ONLY_CALLABLE = ['init', 'task_list', 'task_get', 'goal_list', 'meta_list', 'gate_list', 'action_list', 'adr_list', 'adr_get', 'config_validate'];
+    const callable = result.tools.find((t) => t === 'init') ?? result.tools.find((t) => READ_ONLY_CALLABLE.includes(t));
+    if (callable !== undefined) {
       // `root` is REQUIRED by the `init` tool: without it the handler refuses at the schema boundary
       // and never reaches `runInit` — i.e. the call would exercise nothing, least of all the progress
       // lines that poisoned real agy sessions. `opts.cwd` is the server's own working directory, the
       // same place agy spawns it, so this is the workspace the call is ABOUT. `dryRun` keeps it
       // side-effect free.
-      const called = await request(4, 'tools/call', { name: 'init', arguments: { root: opts.cwd, dryRun: true } });
-      const callErr = (called.error ?? null) as { message?: string } | null;
-      const payload = (called.result ?? null) as { isError?: boolean; content?: unknown } | null;
-      result.call = {
-        name: 'init',
-        ok: !callErr && payload !== null && payload.isError !== true,
-        error: callErr ? String(callErr.message ?? JSON.stringify(callErr)) : payload?.isError === true ? 'tool returned isError:true' : null,
-        result: payload,
-      };
+      const callArgs = callable === 'init' ? { root: opts.cwd, dryRun: true } : {};
+      // ⛔ The call is BOUNDED and its failure is a READING, never an exception: a server that lists
+      // a tool and then does not answer `tools/call` must read `call-failed:<why>` — before this it
+      // threw out of the handshake, overwriting `discover.error` (the only record of agy's
+      // `server/discover` fallback) with a timeout message from a LATER step.
+      try {
+        const called = await request(4, 'tools/call', { name: callable, arguments: callArgs });
+        const callErr = (called.error ?? null) as { message?: string } | null;
+        const payload = (called.result ?? null) as { isError?: boolean; content?: unknown } | null;
+        result.call = {
+          name: callable,
+          ok: !callErr && payload !== null && payload.isError !== true,
+          error: callErr ? String(callErr.message ?? JSON.stringify(callErr)) : payload?.isError === true ? 'tool returned isError:true' : null,
+          result: payload,
+        };
+      } catch (err) {
+        result.call = { name: callable, ok: false, error: String((err as Error).message), result: null };
+      }
     }
   } finally {
     result.stderr = stderr;
@@ -593,7 +611,15 @@ export async function probe(args: Args): Promise<McpPathReport> {
 
   if (!report.agy.found) {
     notEvaluatedReasons.push(`agy not found at "${args.agyPath}" — nothing about path resolution can be measured`);
-    return report;
+    // ⛔ EXCEPT in `--call-status` mode: that token is a reading of the CONFIGURED SERVER (the
+    // JSON-RPC handshake spawns the server directly), not of the client. A missing client used to
+    // end the run here, so the token degraded to `no-call` and its consumer
+    // (agy-stage1-selfcheck.sh block 6b) reported "the server exposes no init tool" — a statement
+    // about the SERVER, produced by the ABSENCE OF THE CLIENT (measured 2026-12-16 on the
+    // CI-equivalent host, where `agy` is not on PATH; the dev box has it, so the same commit read
+    // `ok:init` there). The call-path reading is taken either way; `agy.found` stays false in the
+    // report so no consumer can mistake this for a client measurement.
+    if (!args.callStatus) return report;
   }
 
   // ── Project-scope support is MEASURED: what agy lists must not contain the candidate's servers.
@@ -694,7 +720,7 @@ export async function probe(args: Args): Promise<McpPathReport> {
   if (!spawnMeasured) notEvaluatedReasons.push(`the ${target.level}-level spawn cwd was not measured`);
   if (!report.handshake.initialize.ok) notEvaluatedReasons.push('the JSON-RPC initialize produced no serverInfo');
   if (args.live && !agySawServer) notEvaluatedReasons.push(`agy recorded no tool schemas for "${args.server}" — it did not connect on this run`);
-  if (hs && !hs.call) notEvaluatedReasons.push(`the server exposes no "init" tool, so no real tools/call was made (a tools/list-only reading is not a call-path reading)`);
+  if (hs && !hs.call) notEvaluatedReasons.push(`the server listed no callable tool (${hs.tools.length === 0 ? "its tools/list was empty" : `listed: ${hs.tools.slice(0, 8).join(", ")}`}), so no real tools/call was made (a tools/list-only reading is not a call-path reading)`);
 
   // ⛔ A non-JSON line on stdout is a MEASURED protocol violation, not a missing reading: a strict
   // client (agy's `mcp_manager.go:2233`) drops the server on the first one, so the verdict must say
@@ -728,7 +754,7 @@ function printHuman(r: McpPathReport): void {
   out(`  tools:           ${r.handshake.tools.count}`);
   out(
     `  tools/call:      ${
-      r.handshake.call ? `${r.handshake.call.name} -> ${r.handshake.call.ok ? 'ok' : `FAILED (${r.handshake.call.error ?? 'unknown'})`}` : 'none made (no `init` tool on this server)'
+      r.handshake.call ? `${r.handshake.call.name} -> ${r.handshake.call.ok ? 'ok' : `FAILED (${r.handshake.call.error ?? 'unknown'})`}` : 'none made (the server listed no callable tool)'
     }`,
   );
   out(
