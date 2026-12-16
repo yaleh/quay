@@ -464,3 +464,32 @@ test("default spawn — a round with NO spawnFn seam really spawns (and a missin
   assert.equal(fact.value.failed, 1);
   assert.match(String(fact.value.failedItems[0].reason), /CALL_FAILED/);
 });
+
+// ── the DEFAULT store read (resolveTaskCliEntry → the task CLI, spawned by us) ─────────────────
+test("default snapshot — the production store read is wired (a fake task CLI is really spawned)", async () => {
+  const root = makeTmpDir("tsr-default-snapshot-");
+  // A real layout the resolver knows (source checkout), carrying a CLI that prints one task. This is
+  // the PRODUCTION read path: a bare call site here (a re-export with no local binding) is exactly
+  // what threw `spawnCapture is not defined` in a real driver round.
+  const binDir = path.join(root, "packages", "quay-native", "bin");
+  fs.mkdirSync(binDir, { recursive: true });
+  const body = contractBody();
+  fs.writeFileSync(
+    path.join(binDir, "quay-native.ts"),
+    `const tasks = [{ id: "T-FAKE", title: "fake", status: "ready", labels: ["gap"], body: ${JSON.stringify(body)} }];\nprocess.stdout.write(JSON.stringify(tasks));\n`,
+    "utf8",
+  );
+
+  const spawnFn = replaySpawn();
+  const fact = await runTaskSemanticRound(root, {
+    root,
+    config: { enabled: true, intervalMinutes: 60, maxSectionsPerRound: 4, maxConcurrency: 1, maxWallMs: 60_000, servedModel: "test-model" },
+    spawnFn,
+    launchFn: fakeLaunch,
+  });
+  assert.equal(fact.state, "verified", `reason: ${fact.reason}`);
+  assert.equal(fact.value.scan.tasks, 1, "the round read the store through the task CLI");
+  assert.match(String(fact.value.scan.source), /quay-native/, `scan.source must name the CLI it spawned — got ${fact.value.scan.source}`);
+  assert.equal(fact.value.completed, 4);
+  assert.equal(spawnFn.calls.length, 4);
+});

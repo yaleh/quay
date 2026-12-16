@@ -245,7 +245,7 @@ export async function readTaskSnapshotDefault(root: string, kernelPluginRoot: st
   // executable): both layouts it knows are `[node flags…, <entry>]`. Prefixing `process.execPath` is
   // therefore required — a spawn of `--no-warnings` itself is `ENOENT`, which the error path above
   // names explicitly rather than reading as 「no tasks」.
-  const res = await spawnCapture([process.execPath, ...argv, "task", "list", "--json"], { cwd: root, timeoutMs: 300_000, stdinData: undefined });
+  const res = await spawnModelCall([process.execPath, ...argv, "task", "list", "--json"], { cwd: root, timeoutMs: 300_000, stdinData: undefined });
   if (res.error) return { tasks: [], source: argv.join(" "), error: `TASK_CLI_SPAWN_FAILED: ${res.error.message}` };
   if (res.status !== 0) {
     return { tasks: [], source: argv.join(" "), error: `TASK_CLI_EXIT_${String(res.status)}: ${firstLine(res.stderr) || firstLine(res.stdout) || "no output"}` };
@@ -269,9 +269,9 @@ function firstLine(s: string): string {
  *  timeout/SIGKILL/error-returning semantics and its stdin transport are exactly what this routine
  *  needs, and a second implementation would drift from them the first time either is fixed.
  *  ⚠️ It must be a real LOCAL binding as well as a re-export: `export { X as Y } from "…"` creates
- *  NO local name, so a `?? spawnCapture` default inside this module would throw
- *  `spawnCapture is not defined` the moment no seam is injected (measured 2026-12-16 in a real
- *  driver round). */
+ *  NO local name, so a bare `spawnCapture(...)` call site inside this module threw
+ *  `spawnCapture is not defined` in a real driver round (measured 2026-12-16, twice: the store
+ *  read and the extraction call were BOTH bare call sites). */
 import { spawnModelCall } from "./open-semantic-discovery-routine.ts";
 export { spawnModelCall as spawnCapture };
 
