@@ -1758,6 +1758,112 @@ test("第 12 条 MANIFEST 声明 — 与 suite-recovery-baseline-exempt 是**两
 });
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════
+// 两条裁定的续期 / 登记
+// （gap-instrument-decay-rate-stopped-baseline-red-exempt-expired-and-suite-never-started-unregistered）
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
+// ① baseline-red-exempt 的裁定记录本身腐烂：reviewAfter 停在 2026-11-22（判定时刻已过），且 reason 里
+//    冻结的「全历史 79 条 / 间隔中位数 0.58h」随载体增长已成假读数 ⇒ 续期 + 把每个计数改写成「截至某时刻」。
+//    写手与触发条件都没变（conditionCmd 原样不动，实跑 exit 0）。
+// ② suite-never-started 是 58baaf537（2026-12-14）新增的写手组，**从未登记过任何裁定** ⇒ 检测器只能给出
+//    detail:null 的裸 rate-stopped，每轮重报同一个假阳性。它按设计只在例外路径可达（确定性成因短路的
+//    终端分支 ⇒ 结构上进不了恢复梯），故登记 rare-by-design，⚠️ 但必须带可过期的 reviewAfter。
+// ⛔ 本段不碰 Shape B 判定逻辑、不碰写手路径、不加永久豁免开关。
+
+/** 载体：伴生 + suite 决策步骤都在 RECENT 写，而 suite-never-started 停在 OLD（> 24h）。 */
+function suiteNeverStartedFixture({ withLastWrite = true } = {}) {
+  const dir = tmpDir("idc-sns-");
+  const rows = fanInStepTraceRows({ includeSuite: true });
+  if (withLastWrite) {
+    rows.push({ ...stepRec("suite-never-started", OLD), task: "gap-never-started", terminal: 0, planned: 1160 });
+  }
+  writeCarrier(dir, "fan-in-step-trace.jsonl", rows);
+  return dir;
+}
+
+test("suite-never-started — 生产 MANIFEST 登记 rare-by-design（可过期、非永久白名单），reason 带写手行号与触发形态", () => {
+  const decl = MANIFEST[0].adjudicated.find((a) => a.group === "suite-never-started");
+  assert.ok(decl, "the new writer group must be REGISTERED — an unregistered group can only ever be a bare rate-stopped");
+  assert.equal(decl.kind, "rare-by-design", "it is a by-design rare terminal branch, not a condition-gated absence");
+  // ⚠️ 可过期：有限日期且晚于夹具判定时刻（NOW_MS）——⛔ 不是永久白名单、⛔ 不是 undefined。
+  const reviewMs = Date.parse(decl.reviewAfter);
+  assert.ok(Number.isFinite(reviewMs), `reviewAfter must be a finite date (got ${JSON.stringify(decl.reviewAfter)})`);
+  assert.ok(reviewMs > NOW_MS, "an adjudication is a re-review date, not a permanent exemption");
+  // 写手行号用**形状**钉（worker-fan-in.ts:<n>）：钉死具体数字会在文件增长时假红（本任务的缘起正是行号漂移）。
+  assert.match(decl.reason, /worker-fan-in\.ts:\d+/, "the reason must carry the writer's real line number");
+  assert.match(decl.reason, /zeroTerminal \|\| staticGate\.red/, "the reason must name the deterministic-cause short-circuit");
+  assert.match(decl.reason, /return failSuite/, "the reason must state that the branch returns instead of entering the recovery ladder");
+  assert.match(decl.reason, /rare-by-design/, "the reason must state the conclusion it is being registered for");
+  // 父输入类为空这一读数必须在理由里（写手在场 ≠ 触发在窗口内发生过）。
+  assert.match(decl.reason, /suite-incomplete/, "the reason must name the parent input class it measured");
+  // ⛔ 不登记 conditionCmd：窗口内父输入为 0 条，条件臂必然是空转真值（exit 1）。
+  assert.equal(decl.conditionCmd, undefined, "an empty window cannot be turned into an explained-absent condition arm");
+});
+
+test("suite-never-started 正臂 — 载体里一条陈旧的 never-started 进 adjudicated[]（count/lastWrite 照出），不进 decayed[]", () => {
+  const dir = suiteNeverStartedFixture();
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.deepEqual(rateStoppedGroups(res), [], "the registered group must not be re-reported as rot");
+  const a = res.adjudicated.find((x) => x.group === "suite-never-started");
+  assert.ok(a, "the group must be in adjudicated[] — ⛔ 已裁定 ≠ 从读数里消失（硬规则 3b）");
+  assert.equal(a.kind, "rare-by-design");
+  assert.equal(a.state, "rare-by-design");
+  assert.equal(a.condition, null, "rare-by-design carries no condition reading");
+  assert.equal(a.count, 1, "the count is still shown verbatim");
+  assert.equal(a.lastWriteMs, Date.parse(OLD), "the last write is still shown verbatim");
+});
+
+test("suite-never-started 负臂 — 把 reviewAfter 拨到过去 ⇒ 回到 decayed[] 且 detail 点名过期（不是白名单）", () => {
+  const dir = suiteNeverStartedFixture();
+  const spec = manifestSpecWithGroupOverride("suite-never-started", { reviewAfter: PAST });
+  const res = analyzeCarrier(dir, spec, DEFAULT_STALE_SECONDS, NOW_MS);
+  const d = res.decayed.find((x) => x.group === "suite-never-started");
+  assert.ok(d, "an expired adjudication must surface as decay, not vanish");
+  assert.equal(d.kind, "rate-stopped");
+  assert.match(d.detail ?? "", /adjudication expired at 2026-10-01/, "the decay must name the expiry, not a generic stop");
+  assert.ok(!res.adjudicated.some((x) => x.group === "suite-never-started"), "an expired declaration exempts nothing");
+});
+
+test("suite-never-started — 从未写过也不得被裁定成健康（裁定的对象是「停写」，不是「没写」）", () => {
+  const dir = suiteNeverStartedFixture({ withLastWrite: false });
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.ok(!res.adjudicated.some((x) => x.group === "suite-never-started"), "no history ⇒ nothing to adjudicate");
+  assert.deepEqual(rateStoppedGroups(res), []);
+});
+
+test("baseline-red-exempt — 生产声明续期到旧的 2026-11-22 之后，且 reason 不再冻结会漂移的计数", () => {
+  const bre = MANIFEST[0].adjudicated.find((a) => a.group === "baseline-red-exempt");
+  assert.ok(bre, "production MANIFEST must still carry the baseline-red-exempt adjudication");
+  assert.ok(
+    Date.parse(bre.reviewAfter) > Date.parse("2026-11-22T00:00:00.000Z"),
+    `the adjudication must be renewed past its 2026-11-22 expiry (got ${bre.reviewAfter})`,
+  );
+  assert.equal(bre.kind, "conditional-on-input", "the renewal must not change the KIND (it stays condition-gated)");
+  assert.ok(typeof bre.conditionCmd === "string" && bre.conditionCmd.length > 0, "the trigger reading is unchanged");
+  // ⛔ 冻结计数：旧 reason 里的「全历史 79 条」「0.58h」是立案时的读数，随载体增长已成假证据。
+  assert.equal(bre.reason.includes("全历史 79 条"), false, "no frozen whole-history count");
+  assert.equal(bre.reason.includes("0.58h"), false, "no frozen interval median");
+  assert.match(bre.reason, /截至 \d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z/, "every count must be anchored to a 'as of' instant");
+  assert.match(bre.reason, /worker-fan-in\.ts:\d+/, "the reason must carry the writer's real line number");
+  // 近名陷阱与 ⊆ 判据都还在（既有测试依赖 ⊆；条件命令依赖两条收尾路径都被认）。
+  assert.ok(bre.reason.includes("⊆"), "the set-inclusion criterion must survive the rewrite");
+  assert.match(bre.reason, /suite-recovery-baseline-exempt/, "the near-name trap note must survive the rewrite");
+});
+
+test("没有任何用例的绿依赖「生产里恰有一条 reviewAfter 已过期」", () => {
+  // 判定时刻钉在 NOW_MS 的用例若依赖某条生产 reviewAfter 恰好过期，就会在续期后假红/假绿。
+  // 反过来说：所有生产裁定在 NOW_MS 都未过期 ⇒ 就没有「恰好过期」可以被依赖。
+  const expired = MANIFEST[0].adjudicated.filter((a) => {
+    const ms = Date.parse(a.reviewAfter);
+    return !Number.isFinite(ms) || ms <= NOW_MS;
+  }).map((a) => `${a.group}@${a.reviewAfter}`);
+  assert.deepEqual(expired, [], "a production date that is already expired at the fixture judge instant is exactly the hidden dependency to forbid");
+  // 过期行为只由**自己造的** PAST 覆盖臂行使（自给自足），不读生产日期。
+  const dir = suiteNeverStartedFixture();
+  const res = analyzeCarrier(dir, manifestSpecWithGroupOverride("suite-never-started", { reviewAfter: PAST }), DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.ok(res.decayed.some((x) => x.group === "suite-never-started"), "the expiry arm must be exercised through the self-made PAST override");
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════
 // 形状 B 的第三态：载体级静默期（gap-instrument-decay-rate-stopped-blind-to-carrier-idle-window）
 // ═══════════════════════════════════════════════════════════════════════════════════════════════════
 // 缺陷（受控重放，真实载体）：Shape B 的参照量 `freshest` 由同一个载体的写手产生 ⇒ 整个管线停摆时
