@@ -2,7 +2,7 @@
 id: gap-suite-infra-abort-retry-budget
 title: incomplete suite outcomes need confirmed-infrastructure attribution and a
   durable bounded retry budget
-status: ready
+status: done
 labels:
   - gap
 parent: null
