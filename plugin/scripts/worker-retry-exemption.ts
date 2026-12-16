@@ -30,11 +30,28 @@ import { parseLoadSensitiveAnnotation } from "./known-load-sensitive.ts";
 import { normalizeRel } from "./gate-script-base.ts";
 // suite 日志的失败行解析器（单一真相源在 worker-fan-in.ts，方向只能是 fan-in → 本模块，
 // ⛔ 反向：worker-driver 已值 import worker-fan-in，反指会成值环）。
-import { failingTestFilesFromSuiteLog, parseSuiteLogFailures, type MechanicalFanInResult } from "./worker-fan-in.ts";
+import {
+  failingTestFilesFromSuiteLog,
+  parseSuiteLogFailures,
+  extractSuiteIncompleteMarker,
+  extractSuitePlanMarker,
+  type MechanicalFanInResult,
+  type SuiteIncompleteReading,
+  type SuitePlanReading,
+} from "./worker-fan-in.ts";
 // 断言签名的归一化（唯一正本点 normalizeAssertionSignature 在 worker-pool.ts）。
 import { normalizeAssertionSignature } from "./worker-pool.ts";
 // 耐久台账路径 + 重试上限缺省 + 尝试记录类型（单一真相源 driver-filters.ts）。
-import { WORKER_OUTCOME_REL, RETRY_CAP_DEFAULT, type ExitedNotLandedAttempt } from "./driver-filters.ts";
+// resolve 代际边界与 outcome 记账行也走同一个文件的读面（gap-suite-infra-abort-retry-budget）：
+// ⛔ 本模块不另写第二份 `.quay/task-status-events.jsonl` / `worker-outcome.jsonl` 解析器（硬规则 1/5b）。
+import {
+  WORKER_OUTCOME_REL,
+  RETRY_CAP_DEFAULT,
+  readResolveGenerationBoundary,
+  exitedNotLandedOutcomeRecords,
+  type ExitedNotLandedAttempt,
+  type ExitedNotLandedOutcomeRecord,
+} from "./driver-filters.ts";
 // per-run cgroup OOM 证据的形状（writer 在 full-suite-runner.ts，本模块只读）。
 import type { SuiteMemoryEvidence } from "./full-suite-runner-types.ts";
 
@@ -457,20 +474,59 @@ export type RetryExemptionVerdict =
   // 2026-12-14 fan-in 失败风暴（P1-5）：`step=validated-candidate-stale` = develop 在 suite 期间前进，
   // 旧验证作废、必须重建重跑。这是**并发调度竞态**（不是任务的实现缺陷）。旧实现落 own-defect-counted
   // ⇒ 3 轮上限 ⇒ 把 suite 绿了 3 次的任务（14040 passed / 0 failed）机械翻成 needs-human。
-  | "infra-race-exempt";
+  | "infra-race-exempt"
+  // gap-suite-infra-abort-retry-budget（AC1）：suite **没有跑完**——runner 自己写的完整性读数
+  // （`SUITE-INCOMPLETE reason=… planned=… terminal=… missing=…` / `SUITE-PLAN … completeness=incomplete`）
+  // 说「计划集里有文件没有终态记录」。这一轮的结论是**未评估**，⛔ 既不是绿、也⛔ 不是「某个测试文件
+  // 断言失败」（解析器读到的零星 `__PERFILE__ passed=false` 只是证据，不是结论：没跑完的轮次里
+  // 「谁红了」与「谁根本没跑」不可分）。⛔ 也不得直接进 infra 预算：缺文件本身不证明成因是基建
+  // （AC2 负控制：watchdog 标记 / 裸信号 / 缺计划文件单独出现都不算）——只有独立佐证（本轮 per-run
+  // cgroup OOM 证据 / 结构化拒绝 / 调度竞态读数）才升级为 `suite-oom` / `infra-refused-exempt` /
+  // `infra-race-exempt` 这些**已确认基建**取值。
+  | "suite-incomplete";
 
 /** 该 verdict 是否**不计入**任务自身的连续失败重试预算（单一真相源：`normalizeWorkerOutcome`
  *  与测试都读它，⛔ 不在调用点各写一份 verdict 比较）。
  *
- *  四臂都不计数、都不翻 needs-human，但成因不同：`unrelated-flaky-exempt` = 失败与本任务无关且跨任务
+ *  五臂都不计数、都不翻 needs-human，但成因不同：`unrelated-flaky-exempt` = 失败与本任务无关且跨任务
  *  复发；`infra-refused-exempt` = suite **根本没跑**（被资源闸拒绝，基建事件）；
  *  `suite-never-ran-exempt` = suite 日志为空（没有测试输出，未评估）；`infra-race-exempt` =
- *  develop 在验证窗口内前进（调度竞态，需要重建重跑而非修实现）。 */
+ *  develop 在验证窗口内前进（调度竞态，需要重建重跑而非修实现）；`suite-oom` =
+ *  **已确认**的 infra 事件（本轮 per-run cgroup 证据 `oom_kill>0`）。
+ *
+ *  ⚠️ `suite-oom` 进这一臂是 gap-suite-infra-abort-retry-budget AC3 的语义变更：它此前被当实现缺陷
+ *  计数（3 次撞上限 ⇒ 把一次环境事件记成「任务修不好」）。已确认的基建失败⛔ 不消耗**实现**重试预算，
+ *  改由本模块的**独立、有界、可重启重算**的 infra 预算管（`readInfraBudget`：一代内一次重试，第二次
+ *  已确认基建失败即停派）；两者互不冲抵——「不计数」不代表「无限重派」。
+ *
+ *  ⛔ `suite-incomplete` 刻意**不在**这一臂：它是「未评估」而不是基建事件。它走既有的「归因不出」有界
+ *  路径（至多一次重试后停），⛔ 不占用 infra 预算，也⛔ 不被当成绿。 */
 export function retryExemptionDoesNotCount(verdict: RetryExemptionVerdict): boolean {
   return verdict === "unrelated-flaky-exempt"
     || verdict === "infra-refused-exempt"
     || verdict === "suite-never-ran-exempt"
-    || verdict === "infra-race-exempt";
+    || verdict === "infra-race-exempt"
+    || verdict === "suite-oom";
+}
+
+// ── 已确认的基建子类（AC2 / AC3：唯一允许进入 infra 预算的那一簇）───────────────────────────────────
+//
+// 判据是【独立佐证】，⛔ 不是日志里的任何单个标记：
+//   · `oom`     —— 本轮 per-run cgroup 证据 `oom_kill>0`（内核计数器，与 suite 日志独立）；
+//   · `refused` —— runner 的**结构化** `SUITE-NOT-RUN branch=<name>` 行（本轮明知没跑，且点得了名）；
+//   · `race`    —— fan-in 的**结构化** `step=validated-candidate-stale`（develop 在验证窗口内前进）。
+// ⛔ 单独不算的（AC2 负控制，逐条有测试）：`suite-watchdog` 伪阶段 token、裸外部信号标记、
+// 缺计划文件（`SUITE-INCOMPLETE missing>0` 但没有 OOM 证据）、以及「解析器一条失败也没读到」。
+//
+// ⇒ 一个独立的**词表 + 函数**，⛔ 不让「哪些 verdict 算已确认基建」散落在调用点各写一份（硬规则 5b）。
+export type InfraSubtype = "oom" | "refused" | "race";
+
+/** 已确认基建子类；⛔ 非确认取值一律 null（「未评估」与「已确认为基建」绝不共用取值，硬规则 3b）。 */
+export function confirmedInfraSubtype(verdict: RetryExemptionVerdict): InfraSubtype | null {
+  if (verdict === "suite-oom") return "oom";
+  if (verdict === "infra-refused-exempt") return "refused";
+  if (verdict === "infra-race-exempt") return "race";
+  return null;
 }
 
 /** 一次 exited-not-landed 的重试豁免判定结果（可扩展输出，⛔ 不重写接线）。 */
@@ -498,6 +554,41 @@ export interface RetryExemptionJudgment {
   staticPhaseCheckers?: string[];
   /** 静态相位失败块指名的 artifact token（原样留证）。 */
   staticPhaseNamedFiles?: string[];
+  /** gap-suite-infra-abort-retry-budget（AC2）：**已确认**基建子类。null = 未确认为基建（含
+   *  「不是基建」与「判不出」——两者的区分在 `verdict` 上，⛔ 不压进这一个字段）。
+   *  唯一消费者是 `readInfraBudget` 的记账臂：⛔ 不得用它替代 verdict 比较。 */
+  infraSubtype?: InfraSubtype | null;
+  /** gap-suite-infra-abort-retry-budget（AC1）：suite 未跑完的**本次读数**（planned/terminal/missing +
+   *  可得的 abort/OOM 证据）。缺省 = 本轮不是 incomplete 轮（⛔ 与「读了、没有」区分，硬规则 6）。 */
+  suiteIncomplete?: SuiteIncompleteEvidence;
+}
+
+/** suite **没跑完**的一轮的可核读数（AC1 要求随 not-evaluated 记录一起留下）。
+ *
+ *  每一项都是**证据**，⛔ 没有一项单独构成基建归因（AC2 的负控制逐条钉住这一点）：
+ *    · `planned/terminal/missing` —— runner 的计划集完整性三态（`SUITE-INCOMPLETE` 行 / 计划清单载体）；
+ *    · `oomKill`                 —— runner 在本轮日志行里自报的 OOM 数（`unknown` = 没读到，⛔ 不是 0）；
+ *    · `abortMarkers`            —— 日志里的中止标记（`suite-watchdog` 伪阶段 / 外部信号）原样留证；
+ *    · `partialFailingFiles`     —— 解析器在**没跑完**的日志里读到的失败文件。它⛔ 不是结论：没跑完的
+ *      轮次里「谁红了」与「谁根本没跑」不可分，所以 `verdict` 仍是 `suite-incomplete` 而不是
+   *      `own-defect-counted`（AC1 的「⛔ 不得仅因解析器没读到失败文件就报成文件级断言失败」的镜像）。 */
+export interface SuiteIncompleteEvidence {
+  /** runner 自报的成因 token（`SUITE-INCOMPLETE reason=`）。缺行 ⇒ 由 `completeness` 推得，取 "incomplete"。 */
+  reason: "incomplete" | "oom-killed";
+  planned: number | null;
+  terminal: number;
+  missing: number;
+  oomKill: number | "unknown";
+  /** `SUITE-PLAN` 行的 completeness token（`incomplete` / `not-evaluated` / `complete`）；null = 没读到。 */
+  completeness: string | null;
+  /** 日志里读到的中止标记（原样 token，⛔ 不是归因）。 */
+  abortMarkers: string[];
+  /** `suite-watchdog` 伪阶段 token 是否出现（AC2 负控制：单独出现不构成基建）。 */
+  watchdog: boolean;
+  /** 日志里读到的外部信号名（如 `SIGTERM`）；null = 没读到。 */
+  signal: string | null;
+  /** 没跑完的日志里解析器读到的失败测试文件（证据，⛔ 不是结论）。 */
+  partialFailingFiles: string[];
 }
 
 /** 近期窗口缺省：48h（与提案 48h needs-human 复盘同窗）。非新设数值阈值——只是「近期」的操作化，与
@@ -1135,8 +1226,52 @@ export function suiteOomReason(ev: SuiteMemoryEvidence): string {
   );
 }
 
-/** 重试豁免判定（纯结构性、不调 LLM、不写盘）。对一次 exited-not-landed 判定「本次是否计入该任务自身
- *  重试计数」。⛔ 只判 suite-red（非 suite red = merge 冲突 / typecheck / scoped-gate / ac-gate 等，天然
+/** 日志里的中止标记（AC1 的「可得的 abort 证据」半边）。⛔ 全是**证据**，⛔ 没有一项单独构成基建归因
+ *  （AC2 负控制：`suite-watchdog` 伪阶段 token 与裸外部信号都不允许进入已确认基建预算）。
+ *  读法按位置：只看日志行里的这两个形态，⛔ 不按提示词/注释里的词猜（硬规则 2）。 */
+function suiteAbortMarkers(logText: string): { markers: string[]; watchdog: boolean; signal: string | null } {
+  const text = String(logText ?? "");
+  const markers: string[] = [];
+  const watchdog = /suite-watchdog/.test(text);
+  if (watchdog) markers.push("suite-watchdog");
+  const signal = /(SIG[A-Z]+)/.exec(text)?.[1] ?? null;
+  if (signal !== null) markers.push(`signal=${signal}`);
+  if (/terminated by an external signal/.test(text)) markers.push("external-signal");
+  return { markers, watchdog, signal };
+}
+
+/** 组装 suite 未跑完的读数（AC1）。三态来源各自保留：`SUITE-INCOMPLETE`（只在没跑全/被 OOM 杀时写）与
+ *  `SUITE-PLAN`（绿轮也写）由 runner 写、解析器与 fan-in 同源（`worker-fan-in.ts` 的 extract*，⛔ 本函数
+ *  不另写一份正则）。两行都没读到 ⇒ `missing:0 / planned:null`（缺值 = 未查，⛔ 不伪造成 0 个缺文件）。 */
+export function suiteIncompleteEvidence(
+  logText: string,
+  marker: SuiteIncompleteReading | null,
+  plan: SuitePlanReading | null,
+): SuiteIncompleteEvidence {
+  const abort = suiteAbortMarkers(logText);
+  const partial = failingTestFilesFromSuiteLog(logText);
+  return {
+    reason: marker?.reason ?? "incomplete",
+    planned: marker?.planned ?? plan?.planned ?? null,
+    terminal: marker?.terminal ?? plan?.terminal ?? 0,
+    missing: marker?.missing ?? plan?.missing ?? 0,
+    oomKill: marker?.oomKill ?? plan?.oomKill ?? "unknown",
+    completeness: plan?.completeness ?? null,
+    abortMarkers: abort.markers,
+    watchdog: abort.watchdog,
+    signal: abort.signal,
+    partialFailingFiles: partial,
+  };
+}
+
+/** 未跑完那一轮的人可读读数（判词用：只报可核的量，⛔ 不做「基建/契约疑似」这类无所指的断言）。 */
+function suiteIncompleteDetail(ev: SuiteIncompleteEvidence): string {
+  const planned = ev.planned === null ? "unknown" : String(ev.planned);
+  const abort = ev.abortMarkers.length > 0 ? `; abort markers: ${ev.abortMarkers.join(", ")}` : "";
+  return `planned=${planned} terminal=${ev.terminal} missing=${ev.missing} oomKill=${ev.oomKill}${abort}`;
+}
+
+/** 重试豁免判定（纯结构性、不调 LLM、不写盘）。⛔ 只判 suite-red（非 suite red = merge 冲突 / typecheck / scoped-gate / ac-gate 等，天然
  *  是任务自身缺陷候选，无「不相关 flaky」可豁免）。读不懂的每一步都回退 insufficient-data-fallback
  *  （照常计数），绝不与 unrelated-flaky-exempt 同形（硬规则 3b）。 */
 export function judgeRetryExemption(
@@ -1189,6 +1324,8 @@ export function judgeRetryExemption(
     const summary = (mfi as { verdict?: { summary?: unknown } }).verdict?.summary;
     return {
       verdict: "infra-race-exempt",
+      // AC2 正对照：结构化竞态读数是**已确认基建**的一个具名子类（独立于 suite 日志文本的 fan-in 读数）。
+      infraSubtype: "race",
       reason:
         "validated-candidate-stale: the merge target advanced inside the verification window, so the " +
         "old verification belongs to another tree and the candidate must be rebuilt and re-run — a " +
@@ -1215,6 +1352,8 @@ export function judgeRetryExemption(
     if (typeof branch === "string" && branch !== "" && typeof line === "string" && line !== "") {
       return {
         verdict: "infra-refused-exempt",
+        // AC2 正对照：runner 的**结构化**拒绝行（点得了名的 branch）是已确认基建的一个具名子类。
+        infraSubtype: "refused",
         reason:
           `suite was NOT run (refused by branch=${branch}): ${line} — no test was executed by this round, ` +
           `so this is an infrastructure/environment event, not a task defect; exempt from the retry budget ` +
@@ -1263,6 +1402,59 @@ export function judgeRetryExemption(
     suitePseudoStages: parsed.pseudoStages,
   };
   const failingTestFiles = parsed.files;
+  // ── gap-suite-infra-abort-retry-budget（AC1/AC2）─────────────────────────────────────────────────
+  // suite **没有跑完**（runner 自己的完整性读数：`SUITE-INCOMPLETE` 行，或恒写的 `SUITE-PLAN` 行里
+  // `completeness=incomplete`）。这一轮的结论是「未评估」：缺计划文件的那部分**根本没有结论**，
+  // 于是「谁红了」与「谁没跑」不可分 ⇒ ⛔ 不得报成绿、⛔ 也不得报成文件级断言失败（即使解析器在残缺
+  // 日志里读到了零星 `__PERFILE__ passed=false`——它只作证据进 `suiteIncomplete.partialFailingFiles`）。
+  // 判据顺序有意如此：完整性先于失败归因。反过来的旧行为会把一次「跑了 11% 就被杀」的轮次按那 11%
+  // 里的红点记成任务实现缺陷（gap-suite-verdict-green-on-oom-killed-incomplete-run-lands-on-11-percent-
+  // of-files 的镜像形态：那边是「没跑完却报绿」，这边是「没跑完却报红」）。
+  const incompleteMarker = extractSuiteIncompleteMarker(logText);
+  const planMarker = extractSuitePlanMarker(logText);
+  if (incompleteMarker !== null || planMarker?.completeness === "incomplete") {
+    const evidence = suiteIncompleteEvidence(logText, incompleteMarker, planMarker);
+    // 独立佐证（AC2 正对照）：本轮 per-run cgroup 证据 `oom_kill>0` ⇒ 成因是**已确认**的 OOM
+    // （内核计数器，与 suite 日志互相独立）⇒ 升级为 `suite-oom`（具名子类 `oom`，进 infra 预算）。
+    const memoryEvidence = readSuiteMemoryEvidence(root, suiteRunIdFromOutcome(outcome));
+    if (memoryEvidence && memoryEvidence.oomKill > 0) {
+      return {
+        verdict: "suite-oom",
+        infraSubtype: "oom",
+        reason:
+          `${suiteOomReason(memoryEvidence)} — the suite did not complete either (${suiteIncompleteDetail(evidence)}), ` +
+          `so its file-level results carry no correctness conclusion`,
+        failingTestFiles: [],
+        signatures: [],
+        recurredTasks: [],
+        ...parseNote,
+        suiteIncomplete: evidence,
+      };
+    }
+    // ⛔ 没有独立佐证 ⇒ `suite-incomplete`（未评估）：不进 infra 预算，也不按实现缺陷计数。
+    // 缺文件 / watchdog 标记 / 裸信号**单独**都不构成基建归因（AC2 负控制逐条钉住）。
+    return {
+      verdict: "suite-incomplete",
+      infraSubtype: null,
+      reason:
+        `the suite did not complete (${suiteIncompleteDetail(evidence)}; completeness=${evidence.completeness ?? "unreadable"}) ` +
+        `— files without a terminal record carry NO verdict, so this round is not-evaluated: neither a green ` +
+        `run nor a file-level assertion failure can be reported from it. Missing files, a suite-watchdog ` +
+        `stage token or a bare external-signal marker are NOT proof of an infrastructure cause; without ` +
+        `independent corroboration (this round's per-run cgroup OOM evidence, a structured refusal, or a ` +
+        `structured scheduling-race step) this round does not enter the confirmed-infrastructure budget` +
+        (evidence.partialFailingFiles.length > 0
+          ? `; the parser did read ${evidence.partialFailingFiles.length} failing file(s) in the partial log ` +
+            `(${evidence.partialFailingFiles.slice(0, 5).join(", ")}${evidence.partialFailingFiles.length > 5 ? ", …" : ""}) ` +
+            `but they are EVIDENCE, not a conclusion`
+          : ""),
+      failingTestFiles: [],
+      signatures: [],
+      recurredTasks: [],
+      ...parseNote,
+      suiteIncomplete: evidence,
+    };
+  }
   // 静态相位红：日志里【没有】失败测试行（`# tests 0`），真因在 STATIC_CHECK_FAILED / 失败块里。
   // ⇒ 走静态相位归因（旧实现对它恒返 insufficient-data-fallback，判词与真因完全不符）。
   const staticPhase = parseStaticCheckFailures(logText);
@@ -1286,6 +1478,8 @@ export function judgeRetryExemption(
     if (memoryEvidence && memoryEvidence.oomKill > 0) {
       return {
         verdict: "suite-oom",
+        // AC2 正对照：本轮 per-run cgroup 证据是**独立佐证** ⇒ 具名子类 `oom`，进 infra 预算。
+        infraSubtype: "oom",
         reason: suiteOomReason(memoryEvidence),
         failingTestFiles: [],
         signatures: [],
@@ -1372,5 +1566,299 @@ export function judgeRetryExemption(
     failingTestFiles,
     signatures,
     recurredTasks: [],
+  };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+// ── 独立的、任务级、有界、可重启重算的 infra 重试预算（gap-suite-infra-abort-retry-budget AC3-AC6）───
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+//
+// 病（本任务要修的那一格）：已确认的基建失败此前**要么**被当成实现缺陷计数（`suite-oom` 旧行为：3 次
+// 撞实现重试上限 ⇒ 一次环境事件被记成「任务修不好」），**要么**被完全豁免且**无上界**（`unrelated-flaky`
+// / `infra-*` 臂：`count-and-retry` + `retryExempt` ⇒ 没有任何处理单元命中 ⇒ 永远重派）。两条路都不
+// 回答「基建其实一直没修好，还要不要继续烧整会话」。
+//
+// 本段给出第三个答案：**独立的 infra 预算**。
+//   · 有界       —— `INFRA_RETRY_BUDGET_DEFAULT = 1`：同一代内第一次已确认基建失败允许重试；**第二次**
+//                   即停派（AC3）。数值是「一次重试」，不是拍脑袋的阈值（硬规则 4 推论三）。
+//   · 独立       —— ⛔ 不碰 `RetryState.counts`（实现重试计数）；两条预算互不冲抵：基建失败不消耗实现
+//                   预算（AC3 前半），实现失败也不消耗基建预算。
+//   · 可重启重算 —— 完全不落新账本：**每次从两份耐久载体重新推导**（`.quay/worker-outcome.jsonl` 的尝试
+//                   记录 + `.quay/task-status-events.jsonl` 的 resolve 边界）⇒ driver 重启后读数不变（AC4），
+//                   重复扫描不会重复计数（去重键见下，AC6）。⇒ 无需新的 attempt journal（DoD 的条件）
+//                   ——现有载体足够；单次尝试的**代**由其自身 `started_at`（派发时写下）决定，
+//                   ⛔ 不查 `.quay/worker-dispatch.json` 那份可变的当前派发投影（AC5 第二半）。
+//   · 代际边界   —— 最近一条 `needs-human → ready` 的 `kind=resolve` 转移（AC4）。resolve 同时保留既有的
+//                   实现计数清零语义（`reconcileNeedsHumanWithDisk`，driver-filters.ts，⛔ 本段不改它）。
+//   · 内部恢复梯 —— 一轮 worker 尝试内部降并发重跑的档位**不产生**额外的 outcome 记录 ⇒ 天然算作**一次**
+//                   尝试（AC3 后半）。本函数按 outcome 记录计数，结构上不可能把档位算成尝试。
+//
+// 硬规则 3b 的落地：`evaluated:false`（载体读不出 / 边界时刻读不出）是一个**与任何结论不同形**的取值
+// ⇒ 下游⛔ 不得把它当成「预算用尽」去停派，⛔ 也不得当成「没有基建失败」去无限重派。
+
+/** 同一代内允许的**已确认基建**重试次数（一次）。第二次已确认基建失败 ⇒ 停派。 */
+export const INFRA_RETRY_BUDGET_DEFAULT = 1;
+
+/** 一条计入/排除的尝试读数。 */
+export interface InfraBudgetAttempt {
+  runId: string | null;
+  /** 尝试起点（严格比较键）。 */
+  startedAt: string | null;
+  ts: string | null;
+  verdict: RetryExemptionVerdict;
+  /** 已确认基建子类；null = 本轮不是已确认基建事件。 */
+  subtype: InfraSubtype | null;
+}
+
+/** 代际边界（`resolve` 事件，或 genesis = 这个任务从来没有 resolve 事件）。 */
+export interface InfraBudgetGeneration {
+  kind: "resolve" | "genesis";
+  /** 稳定身份串：`eventId:<id>` / `epoch:<carrierEpoch>#seq:<n>` / `order:<n>` / `genesis`。⛔ 不含
+   *  重算会漂的量（时间戳只用于严格比较，不作为身份）。 */
+  id: string;
+  eventId: string | null;
+  carrierEpoch: string | null;
+  seq: number | null;
+  order: number | null;
+  /** 边界时刻（ISO）。`kind==="genesis"` ⇒ null（没有边界可比）。 */
+  at: string | null;
+}
+
+/** 一次 infra 预算读数的完整输出（AC6：边界 / 计入排除计数 / verdict 类 / ambiguous / 剩余预算全在里面）。 */
+export interface InfraBudgetReading {
+  /** false = 无法安全地划代（载体读不出 / 边界缺 `at`）⇒ 下游必须按「未评估」处理。 */
+  evaluated: boolean;
+  reason: string | null;
+  /** 本代的预算（缺省 1）。 */
+  budget: number;
+  /** `allow-retry` = 本代内还可以再试；`park` = 预算已用尽（第二次已确认基建失败）；`not-evaluated`。 */
+  kind: "allow-retry" | "park" | "not-evaluated";
+  generation: InfraBudgetGeneration;
+  /** 本代（边界之后、起点严格大于边界）的尝试，按载体序。 */
+  included: InfraBudgetAttempt[];
+  includedCount: number;
+  /** 其中「已确认基建」的条数。 */
+  confirmedCount: number;
+  /** 已确认基建的具名子类计数（`oom` / `refused` / `race`）。 */
+  confirmedSubtypes: Record<string, number>;
+  /** 本代全部 verdict 的计数（证明「计入的到底是什么」）。 */
+  verdictCounts: Record<string, number>;
+  /** 边界**之前**（上一代）的尝试条数。 */
+  excludedPreReset: number;
+  /** 其中已确认基建的条数（「重置之前确实有过基建失败」可读）。 */
+  excludedPreResetConfirmed: number;
+  /** 起点读不出 / 恰好落在边界上的尝试——⛔ 不被静默算进任何一代（AC5）。 */
+  ambiguous: Array<{ runId: string | null; startedAt: string | null; ts: string | null; reason: string }>;
+  /** 内容重复的行（同 `run_id|started_at|ts`）——重复扫描 / 载体被重复追加时只计一次（AC6）。 */
+  duplicateRecords: number;
+  /** 载体里读不懂的行数（原样计数，⛔ 静默丢弃）。 */
+  corruptLines: number;
+  /** 剩余预算（`budget - confirmedCount`，下限 0）；未评估 ⇒ null。 */
+  remaining: number | null;
+  /** 一句可读的证据摘要（park 注记直接用它；⛔ 不含无依据的定性断言）。 */
+  summary: string;
+}
+
+/** 尝试的稳定身份（去重键）。两个都缺的记录仍能被去重（同一行重复出现 ⇒ 同键 ⇒ 只计一次）。 */
+function attemptIdentity(runId: string | null, startedAt: string | null, ts: string | null): string {
+  return `${runId ?? "-"}|${startedAt ?? "-"}|${ts ?? "-"}`;
+}
+
+/**
+ * 推导该任务**当前代**的 infra 预算读数。纯读：⛔ 不写盘、⛔ 不建载体、⛔ 不碰运行时状态。
+ *
+ * @param opts.budget          本代预算（缺省 `INFRA_RETRY_BUDGET_DEFAULT`）。
+ * @param opts.currentOutcome  本轮 outcome（可缺：它通常已在载体里，去重后只计一次；给它是为了**没落地
+ *                             到载体**的单测/调用路径也能得到正确读数）。
+ * @param opts.currentJudgment 本轮已算出的判定（给了就不重算——保证「驱动据此动作的那一个分类」与
+ *                             「预算据此记账的那一个分类」是同一个，⛔ 不出现两份判定）。
+ */
+export function readInfraBudget(
+  root: string,
+  taskId: string,
+  opts: { budget?: number; currentOutcome?: unknown; currentJudgment?: RetryExemptionJudgment } = {},
+): InfraBudgetReading {
+  const budget =
+    typeof opts.budget === "number" && Number.isInteger(opts.budget) && opts.budget >= 0
+      ? opts.budget
+      : INFRA_RETRY_BUDGET_DEFAULT;
+  const boundaryReading = readResolveGenerationBoundary(root, taskId);
+  const carrier = exitedNotLandedOutcomeRecords(root, taskId);
+  const boundary = boundaryReading.boundary;
+  const generation: InfraBudgetGeneration = boundary
+    ? {
+      kind: "resolve",
+      id:
+        boundary.eventId !== null
+          ? `eventId:${boundary.eventId}`
+          : boundary.carrierEpoch !== null && boundary.seq !== null
+            ? `epoch:${boundary.carrierEpoch}#seq:${boundary.seq}`
+            : `order:${boundary.order}`,
+      eventId: boundary.eventId,
+      carrierEpoch: boundary.carrierEpoch,
+      seq: boundary.seq,
+      order: boundary.order,
+      at: boundary.at,
+    }
+    : { kind: "genesis", id: "genesis", eventId: null, carrierEpoch: null, seq: null, order: null, at: null };
+
+  const empty = (evaluated: boolean, reason: string | null, summary: string): InfraBudgetReading => ({
+    evaluated,
+    reason,
+    budget,
+    kind: evaluated ? "allow-retry" : "not-evaluated",
+    generation,
+    included: [],
+    includedCount: 0,
+    confirmedCount: 0,
+    confirmedSubtypes: {},
+    verdictCounts: {},
+    excludedPreReset: 0,
+    excludedPreResetConfirmed: 0,
+    ambiguous: [],
+    duplicateRecords: 0,
+    corruptLines: carrier.corruptLines,
+    remaining: evaluated ? budget : null,
+    summary,
+  });
+
+  // ① 划定代际的前提：两份载体都读得出。读不出 ⇒ **未评估**（⛔ 不落 genesis 代去猜）。
+  if (!boundaryReading.evaluated) {
+    return empty(false, boundaryReading.reason, `infra budget not evaluated: ${boundaryReading.reason ?? "resolve boundary unreadable"}`);
+  }
+  if (!carrier.readable) {
+    return empty(false, carrier.reason, `infra budget not evaluated: ${carrier.reason ?? "worker-outcome carrier unreadable"}`);
+  }
+  // 边界存在但时刻读不出 ⇒ 无法把尝试分到两侧 ⇒ 未评估（⛔ 把读不懂当「没有边界」）。
+  let boundaryAtMs: number | null = null;
+  if (boundary !== null) {
+    const parsed = boundary.at === null ? NaN : Date.parse(boundary.at);
+    if (!Number.isFinite(parsed)) {
+      return empty(
+        false,
+        `resolve boundary (${generation.id}) carries no readable \`at\` timestamp`,
+        `infra budget not evaluated: the latest resolve boundary ${generation.id} has no readable timestamp, so attempts cannot be placed on either side of it`,
+      );
+    }
+    boundaryAtMs = parsed;
+  }
+
+  // ② 候选集：载体记录（载体序）+ 本轮 outcome（若不在载体里）。去重键 = run_id|started_at|ts。
+  const candidates: Array<{ rec: ExitedNotLandedOutcomeRecord; isCurrent: boolean }> = [];
+  const seen = new Set<string>();
+  let duplicateRecords = 0;
+  for (const rec of carrier.records) {
+    const id = attemptIdentity(rec.runId, rec.startedAt, rec.ts);
+    if (seen.has(id)) {
+      duplicateRecords++;
+      continue;
+    }
+    seen.add(id);
+    candidates.push({ rec, isCurrent: false });
+  }
+  if (opts.currentOutcome && typeof opts.currentOutcome === "object") {
+    const cur = opts.currentOutcome as { ts?: unknown; started_at?: unknown; dispatched_at?: unknown; run_id?: unknown };
+    const startedAt =
+      typeof cur.started_at === "string" && cur.started_at
+        ? cur.started_at
+        : typeof cur.dispatched_at === "string" && cur.dispatched_at
+          ? cur.dispatched_at
+          : null;
+    const ts = typeof cur.ts === "string" ? cur.ts : null;
+    const runId = typeof cur.run_id === "string" ? cur.run_id : null;
+    const id = attemptIdentity(runId, startedAt, ts);
+    if (!seen.has(id)) {
+      seen.add(id);
+      candidates.push({ rec: { raw: opts.currentOutcome, ts, startedAt, runId }, isCurrent: true });
+    }
+  }
+
+  // ③ 逐条判代 + 判类。当前尝试用调用方**已算出**的判定（同一份分类器，同一个结果）。
+  const included: InfraBudgetAttempt[] = [];
+  const ambiguous: InfraBudgetReading["ambiguous"] = [];
+  let excludedPreReset = 0;
+  let excludedPreResetConfirmed = 0;
+  const confirmedSubtypes: Record<string, number> = {};
+  const verdictCounts: Record<string, number> = {};
+  for (const { rec, isCurrent } of candidates) {
+    const startMs = rec.startedAt === null ? NaN : Date.parse(rec.startedAt);
+    if (!Number.isFinite(startMs)) {
+      ambiguous.push({
+        runId: rec.runId,
+        startedAt: rec.startedAt,
+        ts: rec.ts,
+        reason: "attempt start timestamp missing or unparseable (started_at / dispatched_at)",
+      });
+      continue;
+    }
+    const judgment =
+      isCurrent && opts.currentJudgment
+        ? opts.currentJudgment
+        : judgeRetryExemption(root, taskId, rec.raw);
+    const subtype = confirmedInfraSubtype(judgment.verdict);
+    if (boundaryAtMs !== null) {
+      // 严格比较（AC5）：起点**等于**边界时刻的尝试既不属于上一代也不属于这一代 ⇒ ambiguous。
+      if (startMs === boundaryAtMs) {
+        ambiguous.push({
+          runId: rec.runId,
+          startedAt: rec.startedAt,
+          ts: rec.ts,
+          reason: "attempt started exactly at the resolve boundary (strict comparison cannot place it in either generation)",
+        });
+        continue;
+      }
+      if (startMs < boundaryAtMs) {
+        excludedPreReset++;
+        if (subtype !== null) excludedPreResetConfirmed++;
+        continue;
+      }
+    }
+    included.push({ runId: rec.runId, startedAt: rec.startedAt, ts: rec.ts, verdict: judgment.verdict, subtype });
+    verdictCounts[judgment.verdict] = (verdictCounts[judgment.verdict] ?? 0) + 1;
+    if (subtype !== null) confirmedSubtypes[subtype] = (confirmedSubtypes[subtype] ?? 0) + 1;
+  }
+
+  const confirmedCount = included.filter((a) => a.subtype !== null).length;
+  const remaining = Math.max(0, budget - confirmedCount);
+  const kind: InfraBudgetReading["kind"] = confirmedCount > budget ? "park" : "allow-retry";
+  const genText =
+    generation.kind === "resolve"
+      ? `generation=${generation.id} (needs-human→ready resolve at ${generation.at}${generation.carrierEpoch !== null ? `, carrierEpoch=${generation.carrierEpoch}` : ""}${generation.seq !== null ? `, seq=${generation.seq}` : ""})`
+      : "generation=genesis (this task has no needs-human→ready resolve event on the carrier)";
+  const subText = Object.keys(confirmedSubtypes).length > 0
+    ? ` [${Object.entries(confirmedSubtypes).map(([k, v]) => `${k}=${v}`).join(", ")}]`
+    : "";
+  const verdictText = Object.keys(verdictCounts).length > 0
+    ? `; verdicts: ${Object.entries(verdictCounts).map(([k, v]) => `${k}=${v}`).join(", ")}`
+    : "";
+  const ambiguousText = ambiguous.length > 0 ? `; ambiguous=${ambiguous.length}` : "";
+  const base =
+    `infra budget: ${genText}; included=${included.length} attempt(s)${verdictText}; ` +
+    `confirmed-infra=${confirmedCount}/${budget}${subText}; excluded-pre-reset=${excludedPreReset}` +
+    `${excludedPreResetConfirmed > 0 ? ` (confirmed-infra=${excludedPreResetConfirmed})` : ""}` +
+    `${ambiguousText}; duplicate-records=${duplicateRecords}; remaining=${remaining}`;
+  const summary = kind === "park"
+    ? `${base} — a second confirmed infrastructure failure inside the same generation parks this task instead of spending another worker session; ` +
+      `the ordinary implementation retry budget was NOT consumed (confirmed infra failures never do), ` +
+      `and a human resolve (needs-human→ready, kind=resolve) starts a new generation with a full budget`
+    : `${base} — one bounded retry is allowed inside this generation; confirmed infra failures do not consume the ordinary implementation retry budget`;
+  return {
+    evaluated: true,
+    reason: null,
+    budget,
+    kind,
+    generation,
+    included,
+    includedCount: included.length,
+    confirmedCount,
+    confirmedSubtypes,
+    verdictCounts,
+    excludedPreReset,
+    excludedPreResetConfirmed,
+    ambiguous,
+    duplicateRecords,
+    corruptLines: carrier.corruptLines,
+    remaining,
+    summary,
   };
 }

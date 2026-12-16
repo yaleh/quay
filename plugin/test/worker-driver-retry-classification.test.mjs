@@ -34,6 +34,10 @@ import {
   WORKER_OUTCOME_REL,
   // gap-suite-refusal-counts-as-retryable-red — 重试预算豁免的单一真相源（判定 → 记账）。
   retryExemptionDoesNotCount,
+  // gap-suite-infra-abort-retry-budget（AC1-AC6）：独立、有界、可重启重算的基建重试预算 + 已确认基建子类。
+  readInfraBudget,
+  confirmedInfraSubtype,
+  INFRA_RETRY_BUDGET_DEFAULT,
   // ── PROMPT-COMPACT（gap-prompt-compact-driver-retry-packet）────────────────────────────────
   WORKER_PACKET_SCHEMA,
   PACKET_SAFETY_BOUNDARY_MARKERS,
@@ -72,7 +76,10 @@ import {
   SUITE_LOG_NOT_RUN_PREFIX,
 } from "./helpers/worker-driver-fan-in-harness.mjs";
 import { WorkerPool } from "../scripts/worker-pool.ts";
-import { advanceRetryCap } from "../scripts/driver-filters.ts";
+import { advanceRetryCap, reconcileNeedsHumanWithDisk } from "../scripts/driver-filters.ts";
+// gap-suite-infra-abort-retry-budget（AC4）：状态事件的**生产写入器**（⛔ 测试不手搓载体 jsonl 形状——
+// 边界身份三键必须由真实 carrier 产生，否则「身份稳定」这条断言测的是 fixture 而不是机制）。
+import { appendTaskStatusEvent } from "../../packages/quay/src/domain/task-transition.ts";
 
 // ── 夹具：真实的「归因不出」suite 日志（形状逐字取自第三方项目 quay-fleet 的两轮 fan-in 日志）──
 // 关键性质：没有任何 `__PERFILE__ … passed=false` 行 ⇒ failingTestFilesFromSuiteLog = [] ⇒
@@ -1165,6 +1172,10 @@ function exitedNotLandedEvent(taskId, exemption, decision) {
       retryExempt: retryExemptionDoesNotCount(exemption.verdict),
       exemptionVerdict: exemption.verdict,
       exemptionReason: exemption.reason ?? null,
+      // gap-suite-infra-abort-retry-budget（AC2/AC3）：已确认基建子类与预算判词——处理单元据此渲染停派
+      // 注记（⛔ 不让「为什么停」只活在 reason 文本里）。
+      infraSubtype: exemption.infraSubtype ?? null,
+      infraSummary: decision.infraSummary ?? null,
     },
     quickDeath: null,
     maxRetries: 3,
@@ -1379,4 +1390,542 @@ test("P1-5 — validated-candidate-stale ⇒ infra-race-exempt（不计数；仍
   };
   assert.equal(judgeRetryExemption(root, "gap-a", gateOutcome, { nowMs: NOW }).verdict, "own-defect-counted",
     "ac-gate 失败仍是任务自身缺陷（⛔ 被竞态豁免吞掉）");
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-suite-infra-abort-retry-budget — suite 未跑完 / 已确认基建 / 独立有界的 infra 预算（AC1-AC6）
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+//
+// 三条判定必须互不同形（硬规则 3b）：
+//   ① `suite-incomplete`（未评估：suite 没跑完，缺文件那部分根本没有结论）；
+//   ② 已确认基建（`oom` / `refused` / `race` 三个**具名子类**，各有独立佐证）；
+//   ③ 实现失败（`own-defect-counted` / `static-phase-attributed`）。
+// 只有 ② 进 infra 预算；①走既有「至多一次重试」；③走既有实现重试上限。
+
+const INFRA_TASK = "gap-infra";
+// ⚠️ 这些时刻必须落在本文件既有 48h 窗口夹具 `NOW` 之**前**且窗口之内：`decideExitedNotLandedAction`
+// 与 `unattributablePriorAttempts` 都按 [nowMs-48h, nowMs] 读历史（窗口外的一次失败不得停掉今天的
+// 新失败）⇒ 用 NOW 之后的日期会让「上一轮」结构上读不到，测的就成了一条空路径。
+const T_BOUNDARY = "2026-09-12T00:00:00.000Z";
+const T_A1 = "2026-09-12T01:00:00.000Z";
+const T_A2 = "2026-09-12T02:00:00.000Z";
+const T_A3 = "2026-09-12T03:00:00.000Z";
+
+/** runner 真实的 incomplete 轮日志（两行标记的字段顺序与 full-suite-runner 的写入点同源，⛔ 自造形状）。
+ *  `partialFailing` = 残缺日志里解析器仍读到的失败文件（AC1 要害：它是**证据**，不是结论）。 */
+function incompleteSuiteLog({ oomKill = "unknown", abort = [] } = {}) {
+  return [
+    "__PERFILE__ duration_ms=10 plugin/test/partial.test.mjs passed=false end_ms=1",
+    "  AssertionError [ERR_ASSERTION]: a failure inside a 11%-complete run",
+    ...abort,
+    `[full-suite-runner] SUITE-PLAN planned=579 terminal=65 missing=514 source=probe plan_error=null completeness=incomplete oomKill=${oomKill} telemetry=ok localOomKill=${oomKill} oomKillDescendants=0 laneCount=64`,
+    `[full-suite-runner] SUITE-INCOMPLETE reason=${oomKill === "unknown" ? "incomplete" : "oom-killed"} planned=579 terminal=65 missing=514 oomKill=${oomKill} files=plugin/test/never-ran-1.test.mjs,plugin/test/never-ran-2.test.mjs`,
+    "",
+  ].join("\n");
+}
+
+/** 本轮 per-run cgroup OOM 证据（独立佐证；⛔ 与 suite 日志互相独立的内核计数器）。 */
+function writeMemoryEvidence(root, runId, oomKill) {
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, ".quay", `suite-memory-evidence-${runId}.json`),
+    JSON.stringify({
+      runId, peakBytes: 4 * 1024 * 1024 * 1024, memoryMaxBytes: 3 * 1024 * 1024 * 1024,
+      oom: oomKill, oomKill, phase: "main", scopeUnit: "run-x.scope", samples: 9,
+      capturedAt: "2026-12-01T00:30:00.000Z",
+    }),
+    "utf8",
+  );
+}
+
+/** 一条带**尝试起点**的 exited-not-landed 记录（infra 预算的记账行；`started_at` 是严格比较键）。 */
+function appendInfraOutcome(root, { taskId = INFRA_TASK, startedAt = null, ts, runId, mfi }) {
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.appendFileSync(
+    path.join(root, WORKER_OUTCOME_REL),
+    JSON.stringify({
+      ts, task: taskId, final_state: "exited-not-landed", run_id: runId, session_id: "s",
+      ...(startedAt !== null ? { started_at: startedAt, dispatched_at: startedAt } : {}),
+      ...(mfi !== undefined ? { mechanical_fan_in: mfi } : {}),
+    }) + "\n",
+    "utf8",
+  );
+}
+
+/** 用 kernel 的**生产写入器**追加一条 resolve 事件（⛔ 测试不手搓状态载体形状）。 */
+function appendResolveEvent(root, { taskId = INFRA_TASK, at = T_BOUNDARY, kind = "resolve" } = {}) {
+  return appendTaskStatusEvent(root, {
+    taskId, from: "needs-human", to: "ready", kind, at,
+    actor: { kind: "cli", id: "retry-classification-test" }, recordedAt: at,
+    reason: "human resolve",
+  });
+}
+
+/** 结构化调度竞态记录（已确认基建子类 `race`；无需日志文件 ⇒ 完全耐久）。 */
+const raceOutcome = (ts, runId) => ({
+  ts, runId,
+  mfi: {
+    outcome: "red", step: "validated-candidate-stale",
+    verdict: { step: "validated-candidate-stale", verdict: "failed", exitCode: null, summary: "base-advanced: recorded aaa observed bbb", logFile: null },
+  },
+});
+
+// ── AC1：incomplete suite 是「未评估」，⛔ 不是绿、⛔ 不是文件级断言失败 ───────────────────────────
+
+test("AC1 — incomplete suite ⇒ suite-incomplete（未评估），带 planned/terminal/missing 与 abort/OOM 证据", (t) => {
+  const root = makeRoot("infra-ac1");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const log = writeSuiteLog(root, "fan-in-suite-gap-infra~run-ac1~1.log", incompleteSuiteLog());
+
+  const outcome = { ts: T_A1, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "run-ac1", mechanical_fan_in: { outcome: "red", step: "suite", suiteLog: log } };
+  const j = judgeRetryExemption(root, INFRA_TASK, outcome, { nowMs: NOW });
+
+  assert.equal(j.verdict, "suite-incomplete", `没跑完 ⇒ 独立取值（got ${j.verdict} / ${j.reason}）`);
+  assert.notEqual(j.verdict, "own-defect-counted", "⛔ 不得仅因残缺日志里读到 __PERFILE__ passed=false 就报成实现缺陷");
+  assert.deepEqual(j.failingTestFiles, [], "file-level 红不成立（缺文件那部分没有结论）");
+  assert.deepEqual(j.suiteIncomplete.partialFailingFiles, ["plugin/test/partial.test.mjs"],
+    "解析器读到的失败文件作为【证据】留证（⛔ 丢掉，也⛔ 当结论）");
+  assert.equal(j.suiteIncomplete.planned, 579, "planned 来自 runner 的完整性读数");
+  assert.equal(j.suiteIncomplete.terminal, 65, "terminal 同上");
+  assert.equal(j.suiteIncomplete.missing, 514, "missing 同上");
+  assert.equal(j.suiteIncomplete.oomKill, "unknown", "oomKill 没读到 ⇒ unknown（⛔ 伪造成 0）");
+  assert.equal(j.suiteIncomplete.completeness, "incomplete", "SUITE-PLAN 的 completeness token 原样带出");
+  assert.equal(confirmedInfraSubtype(j.verdict), null, "未评估 ⛔ 不得落进已确认基建（AC2 负控制的正面）");
+  assert.equal(retryExemptionDoesNotCount(j.verdict), false, "未评估⛔ 不占用 infra 预算的豁免臂（它走有界重试）");
+
+  const d = decideExitedNotLandedAction(root, INFRA_TASK, outcome, j, { nowMs: NOW });
+  assert.equal(d.kind, "count-and-retry", "首次未评估 ⇒ 允许至多一次重试（既有语义逐字不变）");
+});
+
+test("AC1（负控制）— incomplete suite 的【第二次】仍归因不出 ⇒ stop-terminal（有界，⛔ 无限重派）", (t) => {
+  const root = makeRoot("infra-ac1-bounded");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const first = writeSuiteLog(root, "fan-in-suite-gap-infra~run-a~1.log", incompleteSuiteLog());
+  const second = writeSuiteLog(root, "fan-in-suite-gap-infra~run-b~1.log", incompleteSuiteLog());
+  appendInfraOutcome(root, { startedAt: T_A1, ts: T_A1, runId: "run-a", mfi: { outcome: "red", step: "suite", suiteLog: first } });
+
+  const outcome = { ts: T_A2, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "run-b", started_at: T_A2, mechanical_fan_in: { outcome: "red", step: "suite", suiteLog: second } };
+  const j = judgeRetryExemption(root, INFRA_TASK, outcome, { nowMs: NOW });
+  assert.equal(j.verdict, "suite-incomplete");
+  const d = decideExitedNotLandedAction(root, INFRA_TASK, outcome, j, { nowMs: NOW });
+  assert.equal(d.kind, "stop-terminal", "第二次未评估 ⇒ 停（⛔ 不再拿新会话撞同一堵墙）");
+});
+
+// ── AC2 负控制：单独的中止标记 / 缺文件 / 空失败集 ⛔ 不进已确认基建 ─────────────────────────────
+
+test("AC2 负控制 ①— suite-watchdog + 裸外部信号 + 缺计划文件，但无独立佐证 ⇒ ⛔ 不进基建预算", (t) => {
+  const root = makeRoot("infra-ac2-neg-watchdog");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const log = writeSuiteLog(
+    root,
+    "fan-in-suite-gap-infra~run-neg~1.log",
+    incompleteSuiteLog({ abort: ["not ok - suite-watchdog: terminated by an external signal before the suite finished"] }),
+  );
+  const outcome = { ts: T_A1, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "run-neg", started_at: T_A1, mechanical_fan_in: { outcome: "red", step: "suite", suiteLog: log } };
+  const j = judgeRetryExemption(root, INFRA_TASK, outcome, { nowMs: NOW });
+
+  assert.equal(j.verdict, "suite-incomplete", "watchdog 标记 + 裸信号 ⛔ 不足以确认基建");
+  assert.equal(j.suiteIncomplete.watchdog, true, "标记**读到了**（⛔ 不是没读到）");
+  assert.equal(j.suiteIncomplete.signal, null, "日志没有 SIG* 名字 ⇒ signal:null（⛔ 编一个）");
+  assert.ok(j.suiteIncomplete.abortMarkers.includes("external-signal"), "裸信号标记原样留证");
+  assert.equal(confirmedInfraSubtype(j.verdict), null);
+  const budget = readInfraBudget(root, INFRA_TASK, { currentOutcome: outcome, currentJudgment: j });
+  assert.equal(budget.confirmedCount, 0, "已确认基建计数 = 0（AC2 负控制的核心断言）");
+  assert.equal(budget.kind, "allow-retry", "预算未被消耗 ⇒ 仍是 allow-retry（⛔ 停派）");
+});
+
+test("AC2 负控制 ②— 缺计划文件但无 OOM/拒绝/竞态佐证 ⇒ ⛔ 不进基建预算", (t) => {
+  const root = makeRoot("infra-ac2-neg-missing");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const log = writeSuiteLog(root, "fan-in-suite-gap-infra~run-miss~1.log", incompleteSuiteLog());
+  const outcome = { ts: T_A1, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "run-miss", started_at: T_A1, mechanical_fan_in: { outcome: "red", step: "suite", suiteLog: log } };
+  const j = judgeRetryExemption(root, INFRA_TASK, outcome, { nowMs: NOW });
+  assert.equal(j.suiteIncomplete.missing, 514, "有 514 个计划文件缺终态（前置可核）");
+  assert.equal(confirmedInfraSubtype(j.verdict), null, "缺文件本身 ⛔ 不是基建归因");
+  assert.equal(readInfraBudget(root, INFRA_TASK, { currentOutcome: outcome, currentJudgment: j }).confirmedCount, 0);
+});
+
+test("AC2 负控制 ③— watchdog/裸信号日志（没有 incomplete 标记）仍 insufficient-data-fallback，⛔ 不进基建预算", (t) => {
+  const root = makeRoot("infra-ac2-neg-signal");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const log = writeSuiteLog(root, "fan-in-suite-gap-infra~run-sig~1.log", [
+    "# tests 0", "# pass 0", "# fail 0",
+    "not ok - suite-watchdog: terminated by an external signal before the suite finished",
+    "",
+  ].join("\n"));
+  const outcome = { ts: T_A1, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "run-sig", started_at: T_A1, mechanical_fan_in: { outcome: "red", step: "suite", suiteLog: log } };
+  const j = judgeRetryExemption(root, INFRA_TASK, outcome, { nowMs: NOW });
+  assert.equal(j.verdict, "insufficient-data-fallback", "既有取值逐字不变（⛔ 被新分支吞掉）");
+  assert.equal(confirmedInfraSubtype(j.verdict), null, "watchdog/裸信号 ⛔ 不是已确认基建");
+});
+
+test("AC2 负控制 ④— 空失败集（归因不出）⛔ 不进基建预算", (t) => {
+  const root = makeRoot("infra-ac2-neg-empty");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const log = writeSuiteLog(root, "fan-in-suite-gap-infra~run-empty~1.log", UNATTRIBUTABLE_LOG);
+  const outcome = { ts: T_A1, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "run-empty", started_at: T_A1, mechanical_fan_in: { outcome: "red", step: "suite", suiteLog: log } };
+  const j = judgeRetryExemption(root, INFRA_TASK, outcome, { nowMs: NOW });
+  assert.equal(j.verdict, "insufficient-data-fallback");
+  assert.equal(confirmedInfraSubtype(j.verdict), null);
+  assert.equal(readInfraBudget(root, INFRA_TASK, { currentOutcome: outcome, currentJudgment: j }).confirmedCount, 0);
+});
+
+// ── AC2 正对照：独立佐证 ⇒ 具名子类；真断言红 ⇒ 实现失败 ─────────────────────────────────────────
+
+test("AC2 正对照 ①— 本轮 per-run OOM 证据 + 未跑完 ⇒ suite-oom / subtype=oom（升级为已确认基建）", (t) => {
+  const root = makeRoot("infra-ac2-pos-oom");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["packages/quay/src/serve/view/serve-dashboard.ts"]);
+  const runId = "mfi-gap-infra-1700000000000-abc123";
+  const log = writeSuiteLog(root, `fan-in-suite-${INFRA_TASK}~${runId}~1.log`, incompleteSuiteLog({ oomKill: "1" }));
+  writeMemoryEvidence(root, runId, 1);
+  const outcome = { ts: T_A1, task: INFRA_TASK, final_state: "exited-not-landed", run_id: runId, started_at: T_A1, mechanical_fan_in: { outcome: "red", step: "suite", suiteLog: log } };
+  const j = judgeRetryExemption(root, INFRA_TASK, outcome, { nowMs: NOW });
+
+  assert.equal(j.verdict, "suite-oom", `OOM 证据 ⇒ 已确认基建（got ${j.verdict} / ${j.reason}）`);
+  assert.equal(j.infraSubtype, "oom", "具名子类（AC2 要求「classified with a named subtype」）");
+  assert.equal(confirmedInfraSubtype(j.verdict), "oom");
+  assert.equal(j.suiteIncomplete.planned, 579, "未跑完的读数一并保留（AC1 + AC2 同时成立）");
+  assert.match(j.reason, /OOM-killed 1 process/, "判词带可核的读数（⛔ 一句无据的「疑似」）");
+  assert.equal(retryExemptionDoesNotCount(j.verdict), true, "已确认基建 ⛔ 不消耗实现重试预算（AC3）");
+
+  const d = decideExitedNotLandedAction(root, INFRA_TASK, outcome, j, { nowMs: NOW });
+  assert.equal(d.kind, "count-and-retry", "不停在「归因不出」的停派臂上");
+  assert.match(d.reason, /CONFIRMED infrastructure event \(subtype=oom\)/, "判词说明这是已确认基建 + 具名子类");
+  assert.match(d.reason, /does not consume the ordinary implementation retry budget/, "并说明不消耗实现预算");
+});
+
+test("AC2 正对照 ②— 结构化拒绝 / 结构化竞态 ⇒ subtype=refused / race", (t) => {
+  const root = makeRoot("infra-ac2-pos-refused-race");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  const refused = {
+    ts: T_A1, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "r-ref",
+    mechanical_fan_in: {
+      outcome: "red", step: "suite",
+      refused: { branch: "resource-gate-wait", line: "[full-suite-runner] SUITE-NOT-RUN branch=resource-gate-wait" },
+    },
+  };
+  const jRef = judgeRetryExemption(root, INFRA_TASK, refused, { nowMs: NOW });
+  assert.equal(jRef.verdict, "infra-refused-exempt");
+  assert.equal(jRef.infraSubtype, "refused", "拒绝轮有具名子类");
+
+  const race = { ts: T_A2, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "r-race", mechanical_fan_in: raceOutcome(T_A2, "r-race").mfi };
+  const jRace = judgeRetryExemption(root, INFRA_TASK, race, { nowMs: NOW });
+  assert.equal(jRace.verdict, "infra-race-exempt");
+  assert.equal(jRace.infraSubtype, "race", "竞态有具名子类");
+});
+
+test("AC2 正对照 ③— 真文件级断言（落在本任务 Touches）⇒ own-defect-counted，⛔ 不在基建预算内", (t) => {
+  const root = makeRoot("infra-ac2-pos-own");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/test/some.test.mjs"]);
+  const log = writeSuiteLog(root, "fan-in-suite-gap-infra~run-own~1.log", ATTRIBUTABLE_LOG);
+  const outcome = { ts: T_A1, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "run-own", started_at: T_A1, mechanical_fan_in: { outcome: "red", step: "suite", suiteLog: log } };
+  const j = judgeRetryExemption(root, INFRA_TASK, outcome, { nowMs: NOW });
+  assert.equal(j.verdict, "own-defect-counted", "完整的 suite 红 × 本任务 Touches ⇒ 实现缺陷");
+  assert.equal(confirmedInfraSubtype(j.verdict), null, "实现缺陷 ⛔ 混进基建预算");
+  const budget = readInfraBudget(root, INFRA_TASK, { currentOutcome: outcome, currentJudgment: j });
+  assert.equal(budget.confirmedCount, 0);
+  assert.equal(budget.verdictCounts["own-defect-counted"], 1, "仍被计入「本代尝试」并如实报出类别");
+});
+
+// ── AC3：有界（一次重试；第二次停）+ 与实现重试预算互不相干 + 内部恢复梯算一次尝试 ────────────────
+
+test("AC3 — 已确认基建：本代第一次 allow-retry、第二次 park；实现重试计数不受影响", async (t) => {
+  const root = makeGitRoot("infra-ac3-budget");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+
+  assert.equal(INFRA_RETRY_BUDGET_DEFAULT, 1, "预算 = 一次重试（AC3 的「one retry」）");
+  appendInfraOutcome(root, { startedAt: T_A1, ts: T_A1, runId: "r1", mfi: raceOutcome(T_A1, "r1").mfi });
+  const first = readInfraBudget(root, INFRA_TASK);
+  assert.equal(first.evaluated, true);
+  assert.equal(first.confirmedCount, 1);
+  assert.equal(first.kind, "allow-retry", "第一次已确认基建 ⇒ 允许重试");
+  assert.equal(first.remaining, 0, "额度已用完（remaining = budget - confirmed = 0）");
+  assert.deepEqual(first.confirmedSubtypes, { race: 1 }, "具名子类计数可核对");
+
+  appendInfraOutcome(root, { startedAt: T_A2, ts: T_A2, runId: "r2", mfi: raceOutcome(T_A2, "r2").mfi });
+  const second = readInfraBudget(root, INFRA_TASK);
+  assert.equal(second.confirmedCount, 2);
+  assert.equal(second.kind, "park", "第二次已确认基建 ⇒ 停派（有界）");
+  assert.match(second.summary, /confirmed-infra=2\/1/, "判词带分子/分母（可核）");
+  assert.match(second.summary, /ordinary implementation retry budget was NOT consumed/,
+    "判词说清两条预算互不冲抵");
+
+  // 与实现重试预算互不相干：已确认基建 ⇒ retryExempt（处理单元不声明 retryAdvance ⇒ 计数不动）。
+  const j = judgeRetryExemption(root, INFRA_TASK, raceOutcome(T_A2, "r2").mfi && { ts: T_A2, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "r2", started_at: T_A2, mechanical_fan_in: raceOutcome(T_A2, "r2").mfi }, { nowMs: NOW });
+  assert.equal(retryExemptionDoesNotCount(j.verdict), true, "已确认基建不计入实现重试预算");
+  const d = decideExitedNotLandedAction(root, INFRA_TASK, { ts: T_A2, task: INFRA_TASK, final_state: "exited-not-landed", run_id: "r2", started_at: T_A2, mechanical_fan_in: raceOutcome(T_A2, "r2").mfi }, j, { nowMs: NOW });
+  const pool = new WorkerPool();
+  const state = { counts: new Map([[INFRA_TASK, 2]]), needsHuman: new Set() };
+  const reports = pool.dispatchOutcome({ ...exitedNotLandedEvent(INFRA_TASK, j, d) });
+  const retryIds = reports.flatMap((rep) => rep.transition.retryAdvance?.taskIds ?? []);
+  for (const id of retryIds) advanceRetryCap(state, [id], 3);
+  assert.deepEqual(retryIds, [], "没有任何处理单元声明 retryAdvance ⇒ 实现重试计数逐字不变");
+  assert.equal(state.counts.get(INFRA_TASK), 2, "计数 2 ⇒ 2（基建事件⛔ 消耗实现预算）");
+  assert.equal(pool.needsHuman(INFRA_TASK), false, "allow-retry 轮⛔ 翻 needs-human");
+});
+
+test("AC3 — 预算用尽时才停派：park 事件由 stop-terminal 单元落 needs-human，注记点名基建子类", () => {
+  const pool = new WorkerPool();
+  const exemption = { verdict: "suite-oom", reason: "cgroup OOM killed 1 process", failingTestFiles: [], signatures: [], recurredTasks: [], infraSubtype: "oom" };
+  const decision = {
+    kind: "stop-terminal",
+    verdict: "suite-oom",
+    reason: "infra budget: generation=eventId:abc; included=2; confirmed-infra=2/1; remaining=0",
+    suiteLogHash: null,
+    infraSummary: "infra budget: generation=eventId:abc; confirmed-infra=2/1",
+  };
+  const reports = pool.dispatchOutcome(exitedNotLandedEvent(INFRA_TASK, exemption, decision));
+  const declaration = reports.flatMap((r) => r.transition.needsHuman ?? []).map((n) => n.reason);
+  const note = declaration[0] ?? "";
+  assert.ok(note.length > 0, `stop-terminal 单元必须声明 needs-human：${JSON.stringify(reports)}`);
+  assert.match(note, /subtype=oom/, "注记点名已确认基建的具名子类");
+  assert.match(note, /基建重试预算已用尽/, "注记说明停派在【预算】上，不是「归因不出」");
+  assert.doesNotMatch(note, /无法归因/, "⛔ 不得沿用「无法归因 / 基建·契约疑似」的抬头（那是另一种真态）");
+  assert.match(note, /⛔ 未计入实现重试预算/, "注记说清两条预算互不冲抵");
+  assert.equal(reports[0].needsHumanResults[0]?.committed, false,
+    "无 root 的内存构造 ⇒ 落盘承诺 committed:false（可观测，⛔ 静默成功）");
+});
+
+test("AC3 — 内部降并发恢复梯算【一次】尝试：预算只按 outcome 记录计数，⛔ 读恢复梯/step-trace", (t) => {
+  const root = makeRoot("infra-ac3-rungs");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  // 一条记录里带内部恢复梯读数（fan-in 在同一轮 worker 尝试内部降并发重跑 2 档）
+  appendInfraOutcome(root, {
+    startedAt: T_A1, ts: T_A1, runId: "r-rungs",
+    mfi: {
+      ...raceOutcome(T_A1, "r-rungs").mfi,
+      rerun: { attempts: 3, retried_classes: ["incomplete"], terminal_class: "complete-red" },
+      recoveryRounds: [{ concurrency: 64 }, { concurrency: 48 }, { concurrency: 32 }],
+    },
+  });
+  const budget = readInfraBudget(root, INFRA_TASK);
+  assert.equal(budget.includedCount, 1, "一轮 worker 尝试 = 一条 outcome 记录 ⇒ 恢复梯 3 档仍算 1 次");
+  assert.equal(budget.confirmedCount, 1, "⛔ 把每个恢复档算成一次尝试（那会 1 轮就撞预算）");
+
+  // 结构性断言：预算函数的数据源只有 outcome 记账行，⛔ 不读恢复梯 / step-trace 载体。
+  const src = fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", "worker-retry-exemption.ts"), "utf8");
+  const fn = src.slice(src.indexOf("export function readInfraBudget("));
+  assert.ok(fn.includes("exitedNotLandedOutcomeRecords("), "数据源 = outcome 记账行");
+  for (const forbidden of ["recoveryConcurrencySteps", "SUITE_RECOVERY_CONCURRENCY_LADDER", "fan-in-step-trace"]) {
+    assert.equal(fn.includes(forbidden), false, `⛔ readInfraBudget 不得读 ${forbidden}（否则档位会被算成尝试）`);
+  }
+});
+
+// ── AC4：重启后重算不丢 / resolve 是显式的代际重置边界 ────────────────────────────────────────────
+
+test("AC4 — 预算从耐久载体重算：同一份载体两次读数逐字相同（driver 重启不重置）", (t) => {
+  const root = makeRoot("infra-ac4-restart");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  appendInfraOutcome(root, { startedAt: T_A1, ts: T_A1, runId: "r1", mfi: raceOutcome(T_A1, "r1").mfi });
+  appendInfraOutcome(root, { startedAt: T_A2, ts: T_A2, runId: "r2", mfi: raceOutcome(T_A2, "r2").mfi });
+
+  const a = readInfraBudget(root, INFRA_TASK);
+  const b = readInfraBudget(root, INFRA_TASK); // 进程内重读 = 重启后的读法（函数无状态、⛔ 不缓存在内存）
+  assert.equal(a.confirmedCount, 2);
+  assert.equal(b.confirmedCount, 2, "重启不重置（读数完全由盘上载体决定）");
+  assert.equal(b.kind, "park", "重启后仍然是 park（⛔ 回到 allow-retry）");
+  assert.deepEqual(b.included.map((x) => x.runId), ["r1", "r2"], "计入的尝试清单可复核");
+  assert.deepEqual(a.confirmedSubtypes, b.confirmedSubtypes);
+});
+
+test("AC4 — 最近一条 needs-human→ready resolve 是代际边界：之前的已确认基建被排除，额度恢复", (t) => {
+  const root = makeRoot("infra-ac4-reset");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  appendInfraOutcome(root, { startedAt: T_A1, ts: T_A1, runId: "r1", mfi: raceOutcome(T_A1, "r1").mfi });
+  appendInfraOutcome(root, { startedAt: T_A2, ts: T_A2, runId: "r2", mfi: raceOutcome(T_A2, "r2").mfi });
+  assert.equal(readInfraBudget(root, INFRA_TASK).kind, "park", "前置：无边界时两次已确认基建 ⇒ park");
+
+  // 人的 resolve 落在两次尝试【之后】⇒ 新一代开始，额度恢复。
+  const ev = appendResolveEvent(root, { at: T_A3 });
+  const after = readInfraBudget(root, INFRA_TASK);
+  assert.equal(after.evaluated, true);
+  assert.equal(after.generation.kind, "resolve");
+  assert.equal(after.generation.eventId, ev.record.eventId, "边界身份 = resolve 事件的 eventId（稳定键）");
+  assert.equal(after.generation.carrierEpoch, ev.record.carrierEpoch, "carrierEpoch 可核");
+  assert.equal(after.generation.seq, ev.record.seq, "seq 可核");
+  assert.equal(after.excludedPreReset, 2, "边界前的两次尝试被排除（⛔ 静默计入本代）");
+  assert.equal(after.excludedPreResetConfirmed, 2, "其中两次是已确认基建（重置前确实有过）");
+  assert.equal(after.confirmedCount, 0, "本代 = 0");
+  assert.equal(after.kind, "allow-retry", "resolve 之后额度恢复");
+
+  // 边界之后的一次已确认基建 ⇒ 只算一次（⛔ 把上一代的两次一起算进来）
+  const T_A4 = "2026-12-02T00:00:00.000Z";
+  appendInfraOutcome(root, { startedAt: T_A4, ts: T_A4, runId: "r3", mfi: raceOutcome(T_A4, "r3").mfi });
+  const next = readInfraBudget(root, INFRA_TASK);
+  assert.equal(next.confirmedCount, 1, "新一代只计 1 次 ⇒ allow-retry（预算按代重置）");
+  assert.equal(next.kind, "allow-retry");
+  assert.equal(next.excludedPreReset, 2, "上一代仍如实报出（⛔ 消失）");
+});
+
+test("AC4 — needs-human→todo（retreat）⛔ 不是代际重置：只有 resolve 才重置", (t) => {
+  const root = makeRoot("infra-ac4-retreat");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  appendInfraOutcome(root, { startedAt: T_A1, ts: T_A1, runId: "r1", mfi: raceOutcome(T_A1, "r1").mfi });
+  appendInfraOutcome(root, { startedAt: T_A2, ts: T_A2, runId: "r2", mfi: raceOutcome(T_A2, "r2").mfi });
+  appendTaskStatusEvent(root, {
+    taskId: INFRA_TASK, from: "needs-human", to: "todo", kind: "retreat", at: T_A3,
+    actor: { kind: "cli", id: "retry-classification-test" }, recordedAt: T_A3,
+  });
+  const r = readInfraBudget(root, INFRA_TASK);
+  assert.equal(r.generation.kind, "genesis", "retreat 不是 resolve ⇒ 仍没有代际边界");
+  assert.equal(r.confirmedCount, 2, "上一代的两次仍然计入（⛔ 被一次 retreat 静默重置）");
+  assert.equal(r.kind, "park");
+});
+
+test("AC4 — resolve 保持既有实现计数清零语义（reconcileNeedsHumanWithDisk 仍清 counts）", () => {
+  // infra 预算只**读** resolve，⛔ 不改现有实现计数语义：人把 needs-human 翻回 ready 后，内存计数清零。
+  // 这条断言是「resolve 的两半」的第二半（第一半在 readInfraBudget 的代际边界上）。
+  const state = { counts: new Map([["t1", 3]]), needsHuman: new Set(["t1"]) };
+  const root = makeRoot("rcl-resolve-counts");
+  try {
+    fs.writeFileSync(path.join(root, "tasks", "t1.md"), "---\nid: t1\nstatus: ready\n---\n", "utf8");
+    const cleared = reconcileNeedsHumanWithDisk(state, root);
+    assert.deepEqual(cleared, ["t1"], "磁盘离开 needs-human ⇒ 清除");
+    assert.equal(state.counts.get("t1"), undefined, "实现重试计数被清零（既有语义逐字不变）");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ── AC5：稳定身份 + 严格起点比较；边界/缺失/坏记录各自可辨且⛔ 静默计代 ───────────────────────────
+
+test("AC5 — 尝试起点【恰好等于】边界 ⇒ ambiguous（⛔ 静默算进任何一代）", (t) => {
+  const root = makeRoot("infra-ac5-equal");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  appendResolveEvent(root, { at: T_BOUNDARY });
+  appendInfraOutcome(root, { startedAt: T_BOUNDARY, ts: T_BOUNDARY, runId: "r-eq", mfi: raceOutcome(T_BOUNDARY, "r-eq").mfi });
+  const r = readInfraBudget(root, INFRA_TASK);
+  assert.equal(r.evaluated, true);
+  assert.equal(r.confirmedCount, 0, "边界上的尝试 ⛔ 计入本代");
+  assert.equal(r.excludedPreReset, 0, "也 ⛔ 计入上一代");
+  assert.equal(r.ambiguous.length, 1, "它被单独报为 ambiguous");
+  assert.match(r.ambiguous[0].reason, /exactly at the resolve boundary/);
+});
+
+test("AC5 — 起点缺失 ⇒ ambiguous（⛔ 拿 ts 冒充起点、⛔ 静默计数）", (t) => {
+  const root = makeRoot("infra-ac5-missing");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  appendInfraOutcome(root, { ts: T_A1, runId: "r-nostart", mfi: raceOutcome(T_A1, "r-nostart").mfi }); // 无 started_at
+  const r = readInfraBudget(root, INFRA_TASK);
+  assert.equal(r.confirmedCount, 0, "没有尝试起点 ⇒ 不可判代 ⇒ 不计");
+  assert.equal(r.ambiguous.length, 1);
+  assert.match(r.ambiguous[0].reason, /attempt start timestamp missing/);
+  assert.equal(r.kind, "allow-retry", "未评估的条目⛔ 触发停派");
+});
+
+test("AC5 — 边界本身缺可读时间戳 ⇒ evaluated:false（⛔ 当成 genesis 而把旧代算进来）", (t) => {
+  const root = makeRoot("infra-ac5-bad-boundary");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  appendInfraOutcome(root, { startedAt: T_A1, ts: T_A1, runId: "r1", mfi: raceOutcome(T_A1, "r1").mfi });
+  // 生产写入器接受空串 `at`（`event.at ?? now`：空串不是 null）⇒ 真实存在的「时刻读不出」形态。
+  appendResolveEvent(root, { at: "" });
+  const r = readInfraBudget(root, INFRA_TASK);
+  assert.equal(r.evaluated, false, "边界时刻读不出 ⇒ 未评估（独立取值）");
+  assert.equal(r.kind, "not-evaluated");
+  assert.equal(r.remaining, null, "未评估 ⇒ remaining null（⛔ 写 0 让下游以为额度用尽）");
+  assert.match(r.reason ?? "", /no readable `at` timestamp/);
+});
+
+test("AC5 — 坏行 / 重复行：corruptLines 与 duplicateRecords 各计各的，⛔ 静默丢、⛔ 重复计数", (t) => {
+  const root = makeRoot("infra-ac5-corrupt-dup");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  appendInfraOutcome(root, { startedAt: T_A1, ts: T_A1, runId: "r1", mfi: raceOutcome(T_A1, "r1").mfi });
+  // 同一行重复追加（重放/重复扫描的形态）⇒ 去重键命中 ⇒ 只计一次
+  appendInfraOutcome(root, { startedAt: T_A1, ts: T_A1, runId: "r1", mfi: raceOutcome(T_A1, "r1").mfi });
+  fs.appendFileSync(path.join(root, WORKER_OUTCOME_REL), '{"task":"gap-infra","final_state":"exited-not-landed",\n', "utf8"); // 坏行
+
+  const r = readInfraBudget(root, INFRA_TASK);
+  assert.equal(r.confirmedCount, 1, "重复扫描 ⛔ 重复计数（AC6 幂等）");
+  assert.equal(r.duplicateRecords, 1, "重复行被计数（可观测，⛔ 静默吞）");
+  assert.equal(r.corruptLines, 1, "坏行被计数（⛔ 静默丢）");
+  assert.equal(readInfraBudget(root, INFRA_TASK).confirmedCount, 1, "再扫一次仍 1（幂等）");
+});
+
+test("AC5 — 起点严格大于边界 ⇒ 计入本代；严格小于 ⇒ 排除（边界两侧都取假）", (t) => {
+  const root = makeRoot("infra-ac5-strict");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  appendResolveEvent(root, { at: T_A2 });
+  appendInfraOutcome(root, { startedAt: T_A1, ts: T_A1, runId: "before", mfi: raceOutcome(T_A1, "before").mfi });
+  appendInfraOutcome(root, { startedAt: T_A3, ts: T_A3, runId: "after", mfi: raceOutcome(T_A3, "after").mfi });
+  const r = readInfraBudget(root, INFRA_TASK);
+  assert.deepEqual(r.included.map((x) => x.runId), ["after"], "只计边界之后的尝试");
+  assert.equal(r.excludedPreReset, 1, "边界之前的被排除并计数");
+  assert.equal(r.excludedPreResetConfirmed, 1, "被排除的那条也是已确认基建（收紧方向可核）");
+  assert.equal(r.confirmedCount, 1);
+  assert.equal(r.kind, "allow-retry");
+});
+
+// ── AC6：决策输出暴露边界 / 计数 / 类别 / ambiguous / 剩余预算，且落在 round 载体上 ────────────────
+
+test("AC6 — 决策输出含全部六项读数，round 记录带 infra_budget（生产 driver 无 --json ⇒ 载体是唯一读面）", (t) => {
+  const root = makeRoot("infra-ac6-output");
+  t.after(() => rmSafe(root));
+  writeTaskWithTouches(root, INFRA_TASK, ["plugin/scripts/x.ts"]);
+  const ev = appendResolveEvent(root, { at: T_BOUNDARY });
+  appendInfraOutcome(root, { startedAt: T_A1, ts: T_A1, runId: "r1", mfi: raceOutcome(T_A1, "r1").mfi });
+  const r = readInfraBudget(root, INFRA_TASK);
+
+  assert.equal(r.generation.eventId, ev.record.eventId, "① 重置边界");
+  assert.equal(r.includedCount, 1, "② 计入条数");
+  assert.equal(r.excludedPreReset, 0, "② 排除条数");
+  assert.equal(r.verdictCounts["infra-race-exempt"], 1, "③ verdict 类别计数");
+  assert.deepEqual(r.confirmedSubtypes, { race: 1 }, "③ 已确认基建的具名子类");
+  assert.deepEqual(r.ambiguous, [], "④ ambiguous 明细（空 = 没有；⛔ 不是没算）");
+  assert.equal(r.remaining, 0, "⑤ 剩余预算");
+  assert.equal(r.budget, 1, "⑤ 预算分母");
+  assert.ok(r.summary.includes("generation="), "⑥ 摘要可读");
+
+  const rec = computeWorkerRoundRecord({
+    round: 1, runId: "r", pid: 1, at: "t", action: "idle", inFlight: 0, pool: 0, stopReason: null,
+    coldStartInflight: [],
+    infraBudget: [{
+      task: INFRA_TASK, evaluated: r.evaluated, kind: r.kind, budget: r.budget, remaining: r.remaining,
+      generation: { ...r.generation }, includedCount: r.includedCount, confirmedCount: r.confirmedCount,
+      confirmedSubtypes: { ...r.confirmedSubtypes }, verdictCounts: { ...r.verdictCounts },
+      excludedPreReset: r.excludedPreReset, excludedPreResetConfirmed: r.excludedPreResetConfirmed,
+      ambiguousCount: r.ambiguous.length, duplicateRecords: r.duplicateRecords, corruptLines: r.corruptLines,
+      summary: r.summary,
+    }],
+  });
+  assert.equal(rec.infra_budget.length, 1, "读数进了 round 记录（生产可观测）");
+  assert.equal(rec.infra_budget[0].generation.eventId, ev.record.eventId, "边界身份在载体上");
+  assert.equal(rec.infra_budget[0].confirmedCount, 1);
+  assert.equal(rec.infra_budget[0].remaining, 0);
+  assert.equal(computeWorkerRoundRecord({
+    round: 2, runId: "r", pid: 1, at: "t", action: "idle", inFlight: 0, pool: 0, stopReason: null,
+    coldStartInflight: [],
+  }).infra_budget, null, "没给读数 ⇒ null（⛔ 与「跑过且无」的 [] 同形）");
+});
+
+test("AC6/AC3（接线）— driver 在已确认基建 × 预算用尽时把动作覆盖为 stop-terminal，并把子类传给注记", () => {
+  const src = fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", "worker-driver.ts"), "utf8");
+  const at = src.indexOf("const infra = readInfraBudget(rootDir, r.taskId");
+  assert.ok(at >= 0, "normalizeWorkerOutcome 必须真的调用 readInfraBudget（⛔ 只在注释里提一句）");
+  const tail = src.slice(at, at + 6000);
+  assert.match(tail, /infraBudgets\.push\(/, "读数进本轮载体");
+  assert.match(tail, /const infraPark = confirmedInfraSubtype\(exemption\.verdict\) !== null && infra\.evaluated && infra\.kind === "park"/,
+    "停派的判据 = 已确认基建 ∧ 预算已评估 ∧ park（⛔ 在 evaluated:false 上停派）");
+  assert.match(tail, /decisionKind = infraPark \? "stop-terminal" : decision\.kind/, "覆盖为 stop-terminal");
+  assert.match(tail, /infraSubtype: exemption\.infraSubtype \?\? null/, "子类传进归一化事件（注记据此渲染）");
+  const poolSrc = fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", "worker-pool.ts"), "utf8");
+  assert.match(poolSrc, /infraSubtype: e\.exitedNotLanded!\.infraSubtype \?\? null/, "处理单元把子类交给注记渲染");
 });
