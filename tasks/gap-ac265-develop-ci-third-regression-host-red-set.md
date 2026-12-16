@@ -2,7 +2,7 @@
 id: gap-ac265-develop-ci-third-regression-host-red-set
 title: AC-265 第三次回归：develop CI 自 2026-11-06 起零 decisive 绿，最新 run 的 6
   个红文件全部只在本机绿（CI 宿主就是本机容器，可本地复现）
-status: todo
+status: ready
 labels:
   - gap
   - defect
