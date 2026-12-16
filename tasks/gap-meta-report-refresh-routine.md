@@ -52,3 +52,11 @@ goal_ac: AC-989
 - `plugin/scripts/scan-scope-declarations.json`
 - `packages/quay/src/report/report-service.ts`
 - `tasks/gap-meta-report-refresh-routine.md`
+
+## Blocker
+
+**2026-12-16T19:32:50.194Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite never started (0/1118 files) — static-check red — failed checkers: kernel-sibling-resolution-check(exit=1) (0 tests executed) — static gate failed closed on kernel-sibling-resolution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-meta-report-refresh-routine~wk-prod-anchor~1797449441287-c010dd.log
+- run_id：wk-prod-anchor
+- session_id：ba612011-257f-4072-b096-9c03964a5dd2
