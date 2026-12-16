@@ -41,14 +41,14 @@ for (const r of routines) {
 
 两个方向上的实测（同一张表里各一条）：
 
-1. **间隔闸**：`.quay/quality-round.jsonl` 里 `throughput-ab-refresh` 的 Fact 只出现在 `18:04:59 / 18:59:24 / 19:53:11 / 22:35:54 / 23:02:51`（这几轮的 `round` 都等于 `1` —— driver 重启后内存 `lastRun` 为空 ⇒ 全 due）与 `22:02:16`（`round:143`，距上次调用满 120m 才到）。**最后一条 Fact：`2026-12-15T23:02:51.168Z`，`action:"current"`、`trigger:null`、`producerIdentity:"match"`**（当时载体确实绑当时的磁盘 blob）。此后到 23:45Z 主检出换成新 blob 之间，driver 又跑了 40+ 轮（轮记录逐条在），`throughput-ab-refresh` **一条 Fact 都没有**。
-2. **轮内串行尾部**：23:45:56Z 之后 `.quay/quality-round.jsonl` **没有任何记录**（末条 `2026-12-15T23:45:56.125Z`，读于 08:14Z），而 `outer-round` / `worker-round` / `promotion-round` 一直写到 23:51–23:52Z ⇒ anchor 在 23:52Z 前后整体消失（`anchor.json` 的 takeover：前一 pid `4091261` 无 exit 记录），`2026-12-16T07:46:32Z` 才重启。重启后首轮（`lastRun` 为空 ⇒ 18 条例程全 due）按**表序**串行执行，`throughput-ab-refresh` 是第 **17/18** 条（23:02:51Z 那轮的 18 条 Fact 次序可查）。08:15Z 时该轮只推进到第 6/8/9 条（`.quay/routine-last-run.json`：`freshness-refresh` 07:49:07Z、`arch-discovery` 与 `discovery-method` 07:53:29Z、`open-semantic-discovery` 08:06:45Z），而 `throughput-ab-refresh` 仍是 `1797364352608`（= `2026-12-15T19:52:32Z`）。单条例程看门狗缺省 30min（`ROUTINE_WATCHDOG_MS_DEFAULT`，`quality-gate-driver.ts:482`）⇒ 一轮的**最坏**时长 ≈ 18 × 30min ≈ 9h，而重测排在第 17 位 ⇒ 它的延迟上限是「另外 17 条例程的时长之和」。
+1. **间隔闸**：`.quay/quality-round.jsonl` 里 `throughput-ab-refresh` 的 Fact 只出现在 `18:04:59 / 18:59:24 / 19:53:11 / 22:35:54 / 23:02:51`（这几轮的 `round` 都等于 `1` —— driver 重启后内存 `lastRun` 为空 ⇒ 全 due）与 `22:02:16`（`round:143`，距上次调用满 120m 才到）。**最后一条 Fact：`2026-12-15T23:02:51.168Z`，`action:"current"`、`trigger:null`、`producerIdentity:"match"`**（当时载体确实绑当时的磁盘 blob）。此后到 23:45Z 主检出换成新 blob 之间，driver 又跑了 47 轮（轮号 1→49 逐条在），`throughput-ab-refresh` **一条 Fact 都没有**。
+2. **轮内串行尾部**：23:45:56Z 之后 `.quay/quality-round.jsonl` **没有任何记录**（末条 `2026-12-15T23:45:56.125Z`，读于 08:14Z），而 `outer-round` / `worker-round` / `promotion-round` 一直写到 23:51–23:52Z ⇒ anchor 在 23:52Z 前后整体消失（`anchor.json` 的 takeover：前一 pid `4091261` 无 exit 记录），`2026-12-16T07:46:32Z` 才重启。重启后首轮（`lastRun` 为空 ⇒ 18 条例程全 due）按**表序**串行执行，`throughput-ab-refresh` 是第 **17/18** 条（23:02:51Z 那轮的 18 条 Fact 次序可查）。08:15Z 时该轮只开始了第 6 / 8 / 9 / 10 条（`.quay/routine-last-run.json`：`freshness-refresh` 07:49:07Z、`arch-discovery` 与 `discovery-method` 07:53:29Z、`open-semantic-discovery` 08:06:45Z），而 `throughput-ab-refresh` 仍是 `1797364352608`（= `2026-12-15T19:52:32Z`）。单条例程看门狗缺省 30min（`ROUTINE_WATCHDOG_MS_DEFAULT`，`quality-gate-driver.ts:482`）⇒ 一轮的**最坏**时长 ≈ 18 × 30min ≈ 9h，而重测排在第 17 位 ⇒ 它的延迟上限是「另外 17 条例程的时长之和」。
 
 ⚠️ 读数边界（硬规则 4c）：一轮若**从未跑完**，它的 Facts 就不会落盘，所以「没有 Fact」本身不严格等于「没被调用」。上面第 1 条取的是**有完整轮记录**的窗口（22:02 / 22:35 / 23:02 三轮的 18 条 Fact 都在），第 2 条取的是「轮根本没写出来」这一独立读数——两条证据分别针对两道门，不互相冒充。
 
 **（三）为什么这不是「等下一轮就好」**
 
-判据是逐时刻性质。从「磁盘生产者变了」到「重测真的跑了」之间，AC-977 **必然**红，而红窗长度由**别的例程**决定：①同一 driver 实例内剩餘的 ≤120m 间隔；②重启后的表位（17/18）；③anchor 死亡期间无上限（本次 8.5h）。三样都不在判据能约束的范围内 ⇒ 红窗没有上界，也没有 todo/ready 任务承接（本轮由 goal driver 立案）。
+判据是逐时刻性质。从「磁盘生产者变了」到「重测真的跑了」之间，AC-977 **必然**红，而红窗长度由**别的例程**决定：①同一 driver 实例内剩余的 ≤120m 间隔；②重启后的表位（17/18）；③anchor 死亡期间无上限（本次 8.5h）。三样都不在判据能约束的范围内 ⇒ 红窗没有上界，也没有 todo/ready 任务承接（本轮由 goal driver 立案）。
 
 **（四）早先的 done 任务为什么没兜住（不是重复立案）**
 
