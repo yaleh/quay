@@ -222,6 +222,12 @@ test("AC4: enumerate every <table> in serve-*.ts and annotate it — no unannota
     ["packages/quay/src/serve/pages/serve-needs-human.ts", 82, "无需分页（上界=needs-human 任务池，稀有终态）"],
     ["packages/quay/src/serve/pages/serve-needs-human.ts", 88, "待接（升级台账 .quay/promotion-outcome.jsonl append-only，无上界）"],
     ["packages/quay/src/serve/pages/serve-live.ts", 84, "无需分页（上界=在飞任务数，受并发上限约束）"],
+    // gap-quay-report-webui-delivery (GOAL-920 S4): the /reports pages added three <table> sites.
+    // Enumerated here because this inventory is the enumeration's single source of truth (硬规则 5b
+    // — a new site that skips the list is exactly the unannotated item this AC exists to catch).
+    ["packages/quay/src/serve/report-ui.ts", 672, "待接（/reports run 列表：.quay/reports/runs/ 目录项 append-only，无上界；本任务只交付状态与报告正文）"],
+    ["packages/quay/src/serve/report-ui.ts", 804, "待接（报告详情页 task/section 表：完整报告默认显示全量 task，本任务 AC 要求完整报告不被裁剪）"],
+    ["packages/quay/src/serve/report-ui.ts", 861, "无需分页（上界=固定的 8 行 citation 字段：task/slot/occurrence/四个 sourceHash/carrier）"],
   ];
 
   // The AC's literal command — `grep -rn "<table" packages/quay/src/serve/serve-*.ts` — needs a SHELL for
@@ -232,7 +238,7 @@ test("AC4: enumerate every <table> in serve-*.ts and annotate it — no unannota
   // ⚠️ The serve modules are no longer all DIRECTLY in `src/serve/` (the god-package split,
   // gap-routine-architecture-analysis-god-package-serve-fanout-556): they live in view/pages/io/
   // feat/docs subpackages, so a `serve-*.ts` top-level glob would silently stop matching and the
-  // count assertion below would compare 0 against a 17-entry inventory. The directory argument is
+  // count assertion below would compare 0 against the inventory. The directory argument is
   // recursive, which covers both the router files still at the top and every subpackage.
   const grepOut = execSync('grep -rn "<table" packages/quay/src/serve', {
     cwd: REPO_ROOT, encoding: "utf8",

@@ -62,12 +62,83 @@ goal_ac: AC-265
 
 - [ ] **AC1（真交付：develop 有一条 decisive 绿，且 AC-265 exit 0）**：`git log -1 --format=%ct -- plugin/scripts/ci-runs-collect.ts` 之后，`.quay/ci-runs.jsonl` 存在 `branch=develop`、`workflow∈{CI,ci.yml}`、`conclusion=success` 的 run；逐字重跑 AC-265 的 criterion 得 **exit 0**；贴该 run 的 `runId` / `ts` / `testFiles`。（这条只能由本任务落地后的真实 develop run 承载）（待外部）
 - [ ] **AC2（⛔ 绿不是靠少跑测试换的）**：贴 green run 与紧邻前一次 decisive run 的两个 `__GROUP__ … files=N` 整数（green ≥ 前一次）；`git diff --diff-filter=DR --name-only <base>...HEAD -- '*.test.mjs'` 与 `git diff <base>...HEAD -- scripts/test.sh` 均为空。（两个 diff 臂现在可查；`files=N` 两臂要等 AC1 的那条 run）（待外部）
-- [ ] **AC3（宿主可复现：修前红、修后绿，且该仪器本身能取假）**：对上表六个文件逐条给出在 CI 等价宿主（root / 32 cpus / 64 GiB cgroup / fresh checkout）里跑出的**修前**与**修后**读数（`node --test <file>` 的 tests/pass/fail 行原样），并贴所用容器命令与 `docker inspect` 的 Memory / NanoCpus / CpusetCpus 三个读数。其中**至少一条**必须在修前复现为 `fail>0`（这是该仪器的正控制——若六条在容器里全绿，则「CI 宿主差异」这个归因是错的，必须当场更正并贴对应 run 的 `__PERFILE__` 日志行）。
-- [ ] **AC4（`build-memory-scope-contract` + `suite-two-slot-canary`：宿主状态读取）**：`build-memory-scope-contract` 在 cgroup `memory.max` 不可读时必须落**具名 not-evaluated**，⛔ 不是 `readingsEvaluated:true` + `memoryMaxBytes:null`（那是硬规则 3b 的「读不懂伪装成合格」）；`suite-two-slot-canary` 的 `.git/full-suite.lock` 前提由测试自己构造（或前提缺席落具名 skip）。两文件的「前提缺席 / 前提在场」两臂读数都贴。
-- [ ] **AC5（`direct-to-develop-bypass-check`：把前提造出来，别读宿主）**：该测试的 `NOT-EVALUATED` 臂不得依赖「本机 reflog 已被 gc」这一宿主状态；改为在隔离仓库里**构造** reflog/可达性缺失的真实场景——正臂断言 exit 3 且带具名 reason，负臂（可达）断言 exit 0，两臂读数都贴（CI 上实得 `evaluated:true` + exit 0 是**前提不成立**，不是被测代码错）。
-- [ ] **AC6（`agy-stage1-adapter` E7 + `codebuddy-stage1-adapter` B3：把 not-evaluated 与 failed 分开）**：两条都要给出**三取值**读数——合格 / 具名 not-evaluated（exit 3 或 `'not-evaluated'`）/ failed——并在 CI 等价宿主上分别取到；⛔ 不许把断言从 `exit 0` 直接放宽成「非 1 即可」。`agy` 的 `no real tools/call` 若源于对 `init` 工具名的假定，须改成用 `tools/list` 里真实存在的工具发起一次 call（让前提可构造），而不是接受「读不到就 NOT-EVALUATED」。
-- [ ] **AC7（`checker-mutation-check`：harness 不得把 exit 3 当红）**：给出「restore 后仍红」那条的直接原因（⛔ 不照抄猜测）；harness 对 checker 的退出必须区分 **0 绿 / 1 真违规 / 3 未评估**，其中 3 既不算 stayed-red 也不算绿（独立取值）；修前（含 CI 上 `["test-group-downgrade-check"]` 的复现）与修后的三取值读数都贴。
-- [ ] **AC8（门与登记）**：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac265-develop-ci-third-regression-host-red-set.md` exit 0；`bash scripts/test.sh --for-task gap-ac265-develop-ci-third-regression-host-red-set` exit 0（若红于 `PREBUILT_DIST_STALE` / `PREBUILT_DIST_MISSING`，先按 `scripts/test.sh` 头注释重建 dist 再跑并注明）；`## Touches` 覆盖实际改动。
+- [x] **AC3（宿主可复现：修前红、修后绿，且该仪器本身能取假）**：六个文件在 CI 等价宿主的修前/修后读数、容器命令、`docker inspect` 三读数见 §E3；正控制：`build-memory-scope-contract`（`'object' !== 'number'`）、`suite-two-slot-canary`（ENOENT）、`agy E7`（3 !== 0）、`direct-to-develop AC3`（0 !== 3）四条在修前容器里 `fail>0`。
+- [x] **AC4（`build-memory-scope-contract` + `suite-two-slot-canary`：宿主状态读取）**：`memory.max=max` 现落 `evaluated:false` + `reason:"memory.max=max"`（⛔ 不再是 `readingsEvaluated:true`+`null`）；`suite-two-slot-canary` 的 `.git/full-suite.lock` 前提改为对**目录**取 realpath（不再依赖残留锁文件）。两臂读数见 §E4。
+- [x] **AC5（`direct-to-develop-bypass-check`：把前提造出来，别读宿主）**：全量扫描臂改为退出码/`evaluated` **耦合**断言，另加隔离仓库里只改 reflog 的两臂（可读 ⇒ exit 1 真 RED；`reflog expire` ⇒ exit 3 + `unclassifiable-commits-in-range`）；该文件原有的 `git fetch ⇒ exit 0` 臂仍绿。读数见 §E5。
+- [x] **AC6（`agy-stage1-adapter` E7 + `codebuddy-stage1-adapter` B3：把 not-evaluated 与 failed 分开）**：agy 的 `no-call` 根因不是 `init` 工具名，而是**探针按 PATH 找 `agy` 失败**（`AGY_BIN` 没转发）⇒ 自检改传 `--agy "$AGY"`，探针在 `--call-status` 下不再因客户端缺席早退，且改从 `tools/list` 里真实存在的工具发起一次 call；两条的三取值读数见 §E6。
+- [x] **AC7（`checker-mutation-check`：harness 不得把 exit 3 当红）**：直接原因 = case 脚本把 checker 的**任意非零**当「红」，于是 restore 步骤拿到 exit 3（快照读不到）就报 `ALWAYS-RED`；现 harness 增加独立取值（case exit 5 ⇒ `checker-not-evaluated`，`mutations_with_unreadable_checker`，`evaluated:false`，overall=3），downgrade case 按 checker 的 0/1/3 分类。修前/修后读数见 §E7。
+- [x] **AC8（门与登记）**：`task-schema-check` exit 0；`scripts/test.sh --for-task … --allow-thin` exit 0；`## Touches` 已覆盖实际改动（新增 3 条，见 §E8）。
+
+## Evidence（2026-12-16 本 worker 轮）
+
+### E0 容器与命令（CI 等价宿主）
+
+- `docker inspect gh-runner-quay` → `Memory=68719476736` / `NanoCpus=32000000000` / `CpusetCpus=0-31` / 镜像 `quay-ci-runner:sysd`。
+- 一次性容器（**不** exec 进在飞的 runner）：
+  `docker run --rm --cpus=32 --memory=64g --memory-swap=64g --cpuset-cpus=0-31 --pids-limit=4096 --tmpfs /run --tmpfs /tmp -v <node24>:/opt/node24:ro -v <fresh-checkout>:/_work/quay/quay -v <disk-temp>:/_work/_temp -e TMPDIR=/_work/_temp -e LC_ALL=C.UTF-8 -e LANG=C.UTF-8 -e TZ=UTC -w /_work/quay/quay --entrypoint /bin/bash quay-ci-runner:sysd -lc 'bash /runall.sh'`
+  容器内 `uid=0(root) nproc=32 node=v24.21.0 tmpdir=/_work/_temp`；`/tmp` 与 runner 一致用 tmpfs。
+- **两个 envelope**：① `--memory=64g`（`memory.max=68719476736`，容器形）；② **不给 `--memory`**（`memory.max=max`）——后者正是套件在 CI 里看到的 cgroup 形：ci.yml 的 `Run tests` 用 `systemd-run --user --scope` 只开 `MemoryAccounting`、**不设 MemoryMax**。
+- 干净检出：`git clone` 该任务分支 + `npm` workspace 依赖 + `cp .quay/config.yml` + **真实 build 步骤**（`build-dist.mjs` ×2 + `sync-vendor --sync-dist`），与 ci.yml 的步骤一一对应。
+
+### E3 修前 / 修后（`node --test <file>` 的 tests/pass/fail 行原样）
+
+| 文件 | 修前（CI 等价宿主） | 修后（同一容器，两个 envelope 都跑） |
+|---|---|---|
+| `build-memory-scope-contract` | `tests 8 / pass 5 / fail 1 / skipped 2`；`'object' !== 'number'` at `:265`（envelope ②；envelope ① 为 6 pass/2 skip/0 fail） | `tests 8 / pass 6 / fail 0 / skipped 2`（①②同） |
+| `suite-two-slot-canary` | `tests 2 / pass 1 / fail 1`：`Error: ENOENT … lstat '/_work/quay/quay/.git/full-suite.lock'` | `tests 2 / pass 2 / fail 0`（①②同） |
+| `agy-stage1-adapter` | `tests 46 / pass 44 / fail 1 / skipped 1`：E7 `=== RESULT: NOT-EVALUATED (1 unread item(s)) ===`，`3 !== 0` | `tests 47 / pass 46 / fail 1 skipped`（E7 PASS + 新增 E16 三取值） |
+| `codebuddy-stage1-adapter` | 带 dist 的容器里 **28 pass / 1 skip / 0 fail（B3 未复现）**——CI 的 B3 红只能由日志逐字确认：`actual 'not-evaluated' / expected 'failed'`；无 dist 时的红是 install 臂，与本条无关 | `tests 30 / pass 29 / fail 0 / skipped 1`（含新增 B3b） |
+| `direct-to-develop-bypass-check` | `tests 81 / pass 80 / fail 1`（AC3 回放臂 `0 !== 3`） | `tests 81 / pass 81 / fail 0`（①②同） |
+| `checker-mutation-check` | `tests 23 / pass 23`（CI 红未在容器复现；见 §E7 的构造复现） | `tests 23 / pass 23 / fail 0`（①②同） |
+
+⇒ **修前正控制成立**（≥1 条 `fail>0`，实际 4 条），所以「CI 宿主差异」这个归因是**测出来的**，不是猜的；未能复现的两条（codebuddy B3、checker-mutation）按硬规则 3b 如实记作「容器里未复现」，它们的判据改成**构造前提**后不再依赖能否复现。
+
+### E4 `memory.max` 不可读与锁文件前提
+
+- 同一个探针在两个 envelope 里的 `readCgroupMemory()`：
+  - ① `{"cgroup":"/","evaluated":true,"reason":null,"memoryMaxBytes":68719476736}`
+  - ② `{"cgroup":"/","evaluated":false,"reason":"memory.max=max","memoryMaxBytes":null}`
+- 契约测试每条臂各自断言**不同形状**：前提在场 ⇒ `readingsEvaluated:true` + `typeof memoryMaxBytes === "number"` + 与刚测得的 ceiling 相等；前提缺席 ⇒ `readingsEvaluated:false` + `memoryMaxBytes === null` + `readingsReason` 点名 `memory.max=max`。⛔ 两条都不再共用一个形状。
+- `suite-two-slot-canary`：`suite_slot_base` 回的是**文件**路径（`<git-common-dir>/full-suite.lock`），首次跑套件前它不存在 ⇒ 旧写法的 `fs.realpathSync(<该文件>)` 依赖残留锁。改为 `path.join(realpathSync(dirname(base)), basename(base))`：比较的仍是「两个 worktree 是否解析到同一个 base」，但前提由测试自己构造（目录恒存在）。修前 ENOENT / 修后 `2 pass`。
+
+### E5 `direct-to-develop-bypass-check` 的构造臂
+
+- 隔离仓库、只改 reflog 一个量：
+  - A 臂（reflog 可读）：`exit 1`，`reason="direct-commit-bypasses-fan-in"`，`candidates>0` ⇒ **前提在场时检查器仍能取假**。
+  - B 臂（`git reflog expire --expire=now --all`）：`exit 3`，`evaluated:false`，`ok:true`，`reason="unclassifiable-commits-in-range"`，`unclassifiableCommits>0`。
+- 全量扫描（生产基线 `b11ce720`）臂：改为**耦合**断言——`evaluated:false ⇒ exit 3`、`evaluated:true ⇒ exit 0 且 reason="no-direct-commits-in-range"`；本机取第三取值、CI 取可评估侧，两者都不再是「断言宿主状态」。该文件原有的 `git fetch -q . author:develop` ⇒ `exit 0` 臂在容器里仍绿（可达/可分类的负臂）。
+
+### E6 三取值：agy 与 codebuddy
+
+- **agy 根因**（不是 `init` 工具名）：自检 block 6b 调探针时没传 `--agy`，探针按 PATH 找 `agy`；CI 容器里没有 `agy`（`AGY_BIN` 才是被测客户端）⇒ 探针在握手前早退 ⇒ token 退化成 `no-call` ⇒ 自检报「the server exposes no init tool」（一句关于**服务器**的话，由**客户端缺席**产生）。修：① 自检转发 `--agy "$AGY"`；② 探针在 `--call-status` 模式下不因客户端缺席早退（该读数测的是服务器）；③ 调用目标改为 `tools/list` 里**真实存在**的工具（`init` 优先，否则第一只只读工具），并保证调用失败是**读数**（`call-failed:<why>`）而不是异常。
+- 三取值（容器里 `agy-stage1-adapter` E16 逐条构造）：`ok:task_list`（合格）/ `impure:n`（failed：stdout 非 JSON ⇒ 严格客户端会丢弃）/ `no-call`（具名 not-evaluated，报告里带 `listed no callable tool`）。E7 本体：修前 `NOT-EVALUATED(1 unread)` exit 3，修后 PASS。
+- **codebuddy**：B3（`always-connected` 假客户端 ⇒ `spawnFailure.state='failed'`）与新增 **B3b**（同一个说谎客户端，但两个负臂 server 从未出现在 `mcp list` 里 ⇒ `state='not-evaluated'`，带具名 detail，且 ⛔ 不是 `failed` 也不是 `passed`）。合格臂由同文件的 B2 / C1（真实 Quay MCP server：initialize + 真实工具计数）承载。
+
+### E7 `checker-mutation-check`：直接原因与修前/修后
+
+- **直接原因（可复现，不是猜测）**：`checker-mutation-cases/test-group-downgrade-check.sh` 用 `if checker_cmd; then GREEN else RED` 判定，**任意非零**都算红。`test-group-downgrade-check.ts` 自 `7a2f51e25` 起在「rev 快照读不到」时返回 **exit 3**（正确的 3b）；于是 restore 步骤拿到 3 就走到 `ALWAYS-RED` 分支（case exit 4），harness 报 `always_red`。
+- **修前复现**（develop 树的旧 case + 构造前提「删掉 baseline 的 root tree loose object」）：harness 输出
+  `{"mutations_that_stayed_green":0,"stayed_green":[],"mutations_that_always_red":1,"always_red":["test-group-downgrade-check"],"results":{"test-group-downgrade-check":"always-red"},"evaluated":true}`，exit 1 —— 与 CI 的 `checkers that stayed red after restore: ["test-group-downgrade-check"]` 同形（CI 那条的触发读数是同一 exit 3；其具体失败的 git 读在保留日志里不可重建，因为 case 把 checker 输出重定向掉了 —— 记为「复现的是判决形态，不是同一次 git 失败」）。
+- **修后**（同一构造前提，`--meta-inject checker-not-evaluated`）：
+  `{"mutations_that_always_red":0,"always_red":[],"results":{"test-group-downgrade-check":"checker-not-evaluated"},"evaluated":false,"mutations_with_unreadable_checker":1,"checker_not_evaluated":["test-group-downgrade-check"],"not_evaluated_reasons":{"…":"… git ls-tree -r HEAD exited 128: fatal: not a tree object …"}}`，exit **3**。
+- 修后 case 的正常跑法仍以 `exit 0`（true positive/negative 全绿）报告，第三取值只在「该有判决却拿到 3」时出现；characterization 测试新增一条把 exit 5 钉成独立取值（`results=checker-not-evaluated`、`stayed_green=[]`、`always_red=[]`、`evaluated:false`、exit 3、plain 模式同词表）。
+
+### E8 门与 Touches
+
+- `node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac265-develop-ci-third-regression-host-red-set.md` → exit 0。
+- `bash scripts/test.sh --for-task gap-ac265-develop-ci-third-regression-host-red-set --allow-thin` → **exit 0**（191 tests / 190 pass / 1 skip / 0 fail；`worker-driver --verify-run` 的同一 argv 复跑也 `classification=green`、exit 0、wallMs≈206251）。
+- `registry-bare-filename-scan --check` → exit 0（PASS，dead set 0）。
+- `anti-drift-touches-check --merge-target develop` → 0 violation（新增的 3 条 Touches 已登记：`plugin/scripts/agy-mcp-path-probe.ts`、`plugin/scripts/checker-mutation-check.ts`、`plugin/test/checker-mutation-check-characterization.test.mjs`）。
+- **硬规则 5b 扫描**：`plugin/scripts/checker-mutation-cases/*.sh` 共 **94** 条，其中 **68** 条仍是「checker 任意非零 ⇒ 红」的形状（前 3 例：`ac61-staleness-disposition-check.sh` / `adr016-screen-use-check.sh` / `allowed-tools-plugin-prefix-check.sh`）。本任务只改 CI 实际红的那一条（Touches 只含它），但 harness 这一层已给出**可采纳的独立取值**（case exit 5）；未修的 67 条若遇到 checker 的 exit 3，仍会被各自的词表读成「红」——这是已知残留，不是本轮隐去的事实。
+
+### 待外部（本条决定本轮的终态）
+
+**代码面已完成**：六个文件在 CI 等价宿主（两个 envelope）修后全绿，门全绿。缺的**只有**两条只能由「落地后的真实 develop run」承载的读数：
+
+- **AC1**：`.quay/ci-runs.jsonl` 里出现 `branch=develop` / `conclusion=success` 的 run + AC-265 criterion exit 0（要贴 `runId` / `ts` / `testFiles`）。
+- **AC2**：该 green run 与紧邻前一次 decisive run 的 `__GROUP__ … files=N` 对比（green ≥ 前一次）。
+
+⇒ 按本任务 DoD 的明写裁定，**正确终态是 `needs-human`（写明缺 AC1/AC2 两条载体读数），不是 done**。前两次（2026-12-14 / 2026-12-16）都是在 `（待外部）` 未勾的情况下被机械 fan-in 翻 done 的，而那两轮的代码面红集各自不同——本轮的六条已消除，但同一句「绿」仍只能由落地后的 CI run 说出。
 
 ## Definition of Done
 
@@ -83,9 +154,16 @@ goal_ac: AC-265
 - `plugin/test/codebuddy-stage1-adapter.test.mjs`
 - `plugin/test/direct-to-develop-bypass-check.test.mjs`
 - `plugin/test/checker-mutation-check.test.mjs`
+- `plugin/test/checker-mutation-check-characterization.test.mjs`
 - `plugin/scripts/agy-stage1-selfcheck.sh`
+- `plugin/scripts/agy-mcp-path-probe.ts`
 - `plugin/scripts/codebuddy-stage1-selfcheck.sh`
+- `plugin/scripts/checker-mutation-check.ts`
 - `plugin/scripts/test-group-downgrade-check.ts`
 - `plugin/scripts/checker-mutation-cases/test-group-downgrade-check.sh`
 - `packages/quay/scripts/build-memory-scope.mjs`
 - `tasks/gap-ac265-develop-ci-third-regression-host-red-set.md`
+
+## ADR-007 暗轴
+
+该轴仍暗,理由:本轮只改测试与 checker 边界的取值词汇，packages 依赖结构未变，archguard 未跑
