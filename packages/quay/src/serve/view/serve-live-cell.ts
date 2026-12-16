@@ -135,13 +135,28 @@ export function renderLiveCard(
 /** Default timeline window (hours) for the tests/fan-in segmented bars. */
 export const DEFAULT_TIMELINE_HOURS = 3;
 
-/** Parse `?hours=` into the timeline window: a valid integer in [1,24] → that value; missing / illegal
- *  / out-of-range ("abc", 0, 999, 1.5, …) → DEFAULT_TIMELINE_HOURS (never throws, never clamps an
- *  out-of-range value into 24 — AC7). */
-export function parseTimelineHours(raw: string | null | undefined): number {
+/** Upper bound for the WEB CARD's `?hours=` param — the default `maxHours` of
+ *  `parseTimelineHours` below. ⛔ Clamping the dashboard to a month would change `hhmm` axis labels,
+ *  the 1h/3h/6h/12h tiers and the SVG rendering (a >24h window needs a DATE axis), so >24h is a
+ *  CLI-only semantics: `quay lanes` passes its own `LANES_MAX_WINDOW_HOURS` (720) explicitly
+ *  (task gap-lanes-window-hours-max-720-for-long-range-gantt). SAME parser, TWO bounds — the
+ *  validator is shared, the ceiling is not. */
+export const WEB_MAX_TIMELINE_HOURS = 24;
+
+/** Parse a timeline window: a valid integer in [1, `maxHours`] → that value; missing / illegal /
+ *  out-of-range ("abc", 0, 999, 1.5, …) → DEFAULT_TIMELINE_HOURS (never throws, never clamps an
+ *  out-of-range value up to `maxHours` — AC7).
+ *
+ *  `maxHours` defaults to `WEB_MAX_TIMELINE_HOURS` (24) so the card's `?hours=` reads exactly as it
+ *  always has; the CLI's `quay lanes` is the one caller that widens it (to 720 = 30d) and it does so
+ *  by passing the bound in — ⛔ NOT by a second parse function. */
+export function parseTimelineHours(
+  raw: string | null | undefined,
+  maxHours: number = WEB_MAX_TIMELINE_HOURS,
+): number {
   if (raw == null || raw === "") return DEFAULT_TIMELINE_HOURS;
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1 || n > 24) return DEFAULT_TIMELINE_HOURS;
+  if (!Number.isInteger(n) || n < 1 || n > maxHours) return DEFAULT_TIMELINE_HOURS;
   return n;
 }
 

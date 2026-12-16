@@ -1,7 +1,7 @@
 ---
 id: gap-lanes-window-hours-max-720-for-long-range-gantt
 title: 放宽 quay lanes --window-hours 上限到 720（30d）；Web 卡片的 ?hours= 上限保持 24
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -47,43 +47,60 @@ resume   重跑 `bash scripts/test.sh --for-task gap-lanes-window-hours-max-720-
 
 ## Acceptance Criteria
 
-- [ ] AC1 回显：fixture workspace 上分别跑 `--window-hours 168` 与 `720`，两次 exit 0，且
+- [x] AC1 回显：fixture workspace 上分别跑 `--window-hours 168` 与 `720`，两次 exit 0，且
       `document.windowHours` 分别严格等于 168 / 720（⛔ 不是"请求 720 拿到 24"）。
-- [ ] AC2 长窗口是真 re-filter（可判假性质，**直接调 `readGanttLanes(root, { nowMs })` 固定时钟，不走 CLI**）：
+- [x] AC2 长窗口是真 re-filter（可判假性质，**直接调 `readGanttLanes(root, { nowMs })` 固定时钟，不走 CLI**）：
       fixture 记录放在 -1h/-10h/-100h/-200h/-800h，且**不得造出重复的 `taskId|startMs` key**（否则会被
       跨源去重悄悄改掉断言）。断言 ①`set(24) ⊆ set(168) ⊆ set(720)`（按 taskId+startMs）；
       ②`lanes(720)` 包含 -200h、排除 -800h；③每个窗口都满足
       `sum(lanes) + overflow === mergeLiveAndHistoryIntervals(inFlight, records, nowMs-h*3600000, nowMs).length`
       （⛔ 对照物是 merged 数，不是 worker-outcome 原始文件条数）；④每个窗口回显 `windowHours === 请求值`。
-- [ ] AC3 越界/非法仍回落 3：`721`、`1000`、`0`、`abc`、`1.5`、空串逐个断言回显 3；`999` 一并断言回显 3
+- [x] AC3 越界/非法仍回落 3：`721`、`1000`、`0`、`abc`、`1.5`、空串逐个断言回显 3；`999` 一并断言回显 3
       （保留既有语义与其既有测试）。
-- [ ] AC4 Web 上限不变（同解析器、两个上限）：`parseTimelineHours("25") === 3`、
+- [x] AC4 Web 上限不变（同解析器、两个上限）：`parseTimelineHours("25") === 3`、
       `parseTimelineHours("25",720) === 25`、`parseTimelineHours("720",720) === 720`、
       `parseTimelineHours("721",720) === 3`。既有 `"999"→3`、`"24"→24` 等断言不改。
-- [ ] AC5 help 三处修正：①范围改为 `[1,720]` 并说明卡片的 `?hours=` 仍自带上限 24；
+- [x] AC5 help 三处修正：①范围改为 `[1,720]` 并说明卡片的 `?hours=` 仍自带上限 24；
       ②删掉/改准 "in-flight runs older than the window … are excluded" —— 准确说法是
       "in-flight 只按 `startedAtMs <= nowMs` 过滤；起点早于窗口的 in-flight 仍保留，由渲染层裁剪"
       （`dashboard-kernel.ts:99-102` 确认无 `>= windowStartMs` 判断）；③定义点指针由
       `src/serve/serve-dashboard.ts` 改为 `src/serve/view/serve-live-cell.ts`（前者只是 re-export）。
       另加一致性测试：help 文本中的上限数值必须等于 `LANES_MAX_WINDOW_HOURS`（防"help 说 720、代码是 24"
       的静默漂移）。
-- [ ] AC6 形状不变：document 键集**恰为** `{windowHours,nowMs,lanes,overflow}`；每个 interval 键集**恰为**
+- [x] AC6 形状不变：document 键集**恰为** `{windowHours,nowMs,lanes,overflow}`；每个 interval 键集**恰为**
       `{taskId,runId,startMs,endMs,phase,finalState,fanInOutcome}`；`lanes.length === 5` 恒成立。
       在 720 读数上断言（长窗口不引入新字段/新 lane 数）。
-- [ ] AC7 读生产载体（**只断言可判假的**）：在真实 quay workspace 上跑 `lanes --json --window-hours 720`，
+- [x] AC7 读生产载体（**只断言可判假的**）：在真实 quay workspace 上跑 `lanes --json --window-hours 720`，
       断言 exit 0 且回显 720；把 `sum(lanes)+overflow` 与 `document.nowMs` 作为证据记录。
       ⛔ 不与 worker-outcome 原始文件条数做等值断言（那会因 in-flight、去重、`startMs<=nowMs`、
       `endMs>=startMs` 三重条件而**假红**）；该值为 0 不判失败（空窗口是合法读数），回显不是 720 才判失败。
 
 ## Definition of Done
 
-- [ ] 三处源文件改动落地（`serve-live-cell.ts` 解析器加 `maxHours` 默认参 24、`lanes.ts` 定义并传入
+- [x] 三处源文件改动落地（`serve-live-cell.ts` 解析器加 `maxHours` 默认参 24、`lanes.ts` 定义并传入
       `LANES_MAX_WINDOW_HOURS = 720`、`help.ts` 三处修正），`readGanttLanes` 与输出文档签名/字段零改动。
-- [ ] `bash scripts/test.sh --for-task gap-lanes-window-hours-max-720-for-long-range-gantt` 绿，
+- [x] `bash scripts/test.sh --for-task gap-lanes-window-hours-max-720-for-long-range-gantt` 绿，
       且 AC2–AC6 对应的新增测试在被单独 `--test-name-pattern` 选中时也绿（证明不是被别的用例带绿）。
-- [ ] 负控制已执行并留痕：删掉 `lanes.ts` 里的第二实参 ⇒ AC2 红；`LANES_MAX_WINDOW_HOURS` 改回 24 ⇒ AC1 红；恢复 ⇒ 绿。
-- [ ] 未新增 verb / MCP 工具 / frontmatter 字段 / 输出字段（AC6 为可判假检查，不是注释约定）。
-- [ ] 代码改动提交在任务分支上并给出提交 sha（合并到 develop 由 driver 的 fan-in 机械完成，不计入本任务 DoD——merge ≠ done）。
+- [x] 负控制已执行并留痕：删掉 `lanes.ts` 里的第二实参 ⇒ AC2 红；`LANES_MAX_WINDOW_HOURS` 改回 24 ⇒ AC1 红；恢复 ⇒ 绿。
+- [x] 未新增 verb / MCP 工具 / frontmatter 字段 / 输出字段（AC6 为可判假检查，不是注释约定）。
+- [x] 代码改动提交在任务分支上并给出提交 sha（合并到 develop 由 driver 的 fan-in 机械完成，不计入本任务 DoD——merge ≠ done）。
+
+## Evidence
+
+- 实现提交 sha：`87ff74d2e`（任务分支 `task/gap-lanes-window-hours-max-720-for-long-range-gantt`）。
+- 单文件绿：`node --test packages/quay/test/lanes-cli.test.mjs` ⇒ tests 14 / pass 14 / fail 0；
+  `node --test packages/quay/test/gap-dashboard-fanin-panel-and-timeline-bars.test.mjs` ⇒ tests 19 / pass 19 / fail 0。
+- 单独选中（DoD 第 2 条）：`--test-name-pattern "window-hours max 720"` ⇒ lanes-cli 5/5 绿、dashboard 1/1 绿。
+- 负控制①（删 `lanes.ts` 第二实参 `parseTimelineHours(rawWindow)`）⇒ AC1/AC2/AC3/AC6/AC7 全红（5 红）；
+  恢复 ⇒ 5/5 绿。负控制②（`LANES_MAX_WINDOW_HOURS` 改回 24）⇒ AC1/AC2/AC6/AC7 红、AC3 仍绿
+  （越界回落语义未被顺手改掉，正是它该绿）；恢复 ⇒ 5/5 绿。
+- scoped gate：`bash scripts/test.sh --for-task gap-lanes-window-hours-max-720-for-long-range-gantt --allow-thin`
+  ⇒ `tests 106 / pass 106 / fail 0`，exit 0。
+- AC7 生产载体读数（任务 worktree，真实 `.workflow-events` + `.quay/worker-outcome.jsonl`）：
+  `exit=0 windowHours=720 sum(lanes)=0 overflow=0 nowMs=1797423222648` —— 0 interval 是合法空窗口读数，
+  失败条件只有回显 ≠ 720（未触发）。
+- L_D archguard（import-graph）：files=701 edges=2148 value=1971 type=177 valueSccs=0 typeSccs=0 reverseEdges=0 gateLayerViolations=0 retiredShimHits=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .`，exit 0 PASS）
+- L_G：该轴仍暗,理由:archguard CLI 不在本 worktree 的 PATH 上（`plugin/scripts/archguard-runner.ts` 对它 fail-closed），且本改动只放宽一个数值上限、不新增/删除任何模块或依赖边（上一条 L_D 的 valueSccs=0 即同一棵树的读数）。
 
 ## Touches
 

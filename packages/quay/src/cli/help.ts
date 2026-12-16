@@ -951,14 +951,24 @@ Usage:
   overflow    Concurrency beyond the 5 lanes. Counted, NEVER dropped
               (\`sum(lanes) + overflow\` === the number of in-window intervals).
 
-  --window-hours <n>  The timeline window, in hours — an integer in [1,24]. It RE-FILTERS the two
-              record sources (in-flight runs older than the window, and history that ended before
-              it, are excluded) — ⛔ it is not a visual zoom of an already-built timeline.
-              Missing / illegal / out-of-range (\`abc\`, 0, 999, 1.5) → the default, which is the
-              same value and the same validator the card's \`?hours=\` param uses — 3 hours, whose ONE
-              definition point is \`DEFAULT_TIMELINE_HOURS\` in src/serve/serve-dashboard.ts (⛔ not re-typed
-              at this help site: this file is loaded by EVERY invocation, so it must not import the
-              web render module just to interpolate one number).
+  --window-hours <n>  The timeline window, in hours — an integer in [1,720] (720 = 30 days; the
+              longest range an external consumer asks for). ⛔ This ceiling is the CLI's ALONE: the
+              Web card's \`?hours=\` keeps its own, narrower bound of 24 (a >24h card would need a
+              date axis and different tick tiers — a different product surface). Same parser, two
+              bounds: \`parseTimelineHours(raw, maxHours)\`.
+              It RE-FILTERS the two record sources — ⛔ it is not a visual zoom of an already-built
+              timeline. ⚠️ Precisely: in-flight runs are filtered ONLY by \`startedAtMs <= nowMs\`
+              (an in-flight run that started BEFORE the window is still kept — the bar is clipped by
+              the render layer, not by the reader), and a history record is excluded when it ENDED
+              before the window start or STARTED after now. So an interval's \`startMs\` may precede
+              \`nowMs - n*3600000\`.
+              Missing / illegal / out-of-range (\`abc\`, 0, 721, 999, 1000, 1.5) → the default, which
+              is the same value and the same validator the card's \`?hours=\` param uses — 3 hours,
+              whose ONE definition point is \`DEFAULT_TIMELINE_HOURS\` in
+              src/serve/view/serve-live-cell.ts (⛔ not re-typed at this help site: this file is
+              loaded by EVERY invocation, so it must not import the web render module just to
+              interpolate one number; the 720 above is likewise locked to
+              \`LANES_MAX_WINDOW_HOURS\` — cli/lanes.ts — by a consistency test, not by an import).
   --root <path>       Workspace root (default: discovered via .quay/config.yml from cwd).
 
   Exit codes: 0 = a real reading, INCLUDING an empty window (5 empty lanes); 1 = no workspace found,
