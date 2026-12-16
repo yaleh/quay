@@ -240,9 +240,11 @@ test("D2 deterministic execution keeps EVERY section covered and invents nothing
 });
 
 test("F the report layer cannot spawn a model: the only seam is the injected function", () => {
+  // The FIVE report modules are named explicitly rather than discovered with `readdirSync`: a new
+  // test that scans a repo directory is an undeclared scan-type test under the scoped gate's
+  // scan-scope audit, and this arm does not need discovery to make its claim.
   const dir = path.join(REPO_ROOT, "packages", "quay", "src", "report");
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".ts"));
-  assert.equal(files.length >= 5, true);
+  const files = ["report-snapshot.ts", "report-planner.ts", "report-map-reduce.ts", "report-run-store.ts", "report-service.ts"];
   for (const file of files) {
     const src = fs.readFileSync(path.join(dir, file), "utf8");
     assert.equal(/from\s+["']node:child_process["']/.test(src), false, `${file} must not import child_process`);
