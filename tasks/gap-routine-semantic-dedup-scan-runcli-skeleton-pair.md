@@ -46,6 +46,11 @@ extract
 - [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
+- `plugin/scripts/codebuddy-host-cli-lib.ts`
 - `plugin/scripts/codebuddy-plugin-channel.ts`
 - `plugin/scripts/codebuddy-plugin-install.ts`
+- `plugin/scripts/codebuddy-mcp-install.ts`
+- `plugin/scripts/capability-catalog-declarations.json`
+- `plugin/scripts/scan-scope-declarations.json`
+- `plugin/test/codebuddy-host-cli-lib.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-runcli-skeleton-pair.md`
