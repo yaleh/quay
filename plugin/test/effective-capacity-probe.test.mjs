@@ -495,6 +495,30 @@ test("effectiveAncestorMemoryLimit — a quay-anchor-* ANCESTOR layer is SKIPPED
   assert.deepEqual(got.skippedQuayScopes, ["user.slice/quay-anchor-A.scope"], "the quay-own ancestor was skipped and NAMED");
 });
 
+test("effectiveAncestorMemoryLimit — a quay-anchor-*.SERVICE ancestor is skipped too (the anchor's unit type since 2026-12-16)", () => {
+  // gap-anchor-transient-scope-has-no-restart-policy: the anchor stopped being a `.scope`. Matching
+  // only `.scope` here would CONSUME the anchor's own envelope as if it were an external capacity
+  // cap — every derived ceiling would silently pin to the anchor's guardrail (a fraction of the host)
+  // instead of the host's real size. The quay-own layer is deliberately tighter (1G vs 4G) so this
+  // assertion discriminates instead of passing for the wrong reason.
+  const root = makeCgroupFixture([
+    ["user.slice", null],
+    ["user.slice/quay-anchor-S.service", "1073741824"],
+    ["user.slice/quay-anchor-S.service/child", "4294967296"],
+  ]);
+  const got = effectiveAncestorMemoryLimit({ cgroupRoot: root, procSelfCgroup: "0::/user.slice/quay-anchor-S.service/child\n" });
+  assert.equal(got.bytes, 4294967296, `the non-quay child layer is consumed (got ${got.bytes})`);
+  assert.deepEqual(got.skippedQuayScopes, ["user.slice/quay-anchor-S.service"], "the quay-own service ancestor was skipped and NAMED");
+  // A FOREIGN `.service` layer (the user manager) is NOT quay's own — it must still be consumed.
+  const foreign = makeCgroupFixture([
+    ["user.slice/user@1000.service", "2147483648"],
+    ["user.slice/user@1000.service/app.slice", "4294967296"],
+  ]);
+  const fgot = effectiveAncestorMemoryLimit({ cgroupRoot: foreign, procSelfCgroup: "0::/user.slice/user@1000.service/app.slice\n" });
+  assert.equal(fgot.bytes, 2147483648, `a non-quay .service cap is a REAL limit and must be consumed (got ${fgot.bytes})`);
+  assert.deepEqual(fgot.skippedQuayScopes, []);
+});
+
 test("effectiveAncestorMemoryLimit — the TIGHTEST non-quay layer wins (an excluded tighter layer changes nothing)", () => {
   const root = makeCgroupFixture([
     ["user.slice", "2147483648"], // 2G, an ordinary (non-quay) ancestor cap — must be consumed
