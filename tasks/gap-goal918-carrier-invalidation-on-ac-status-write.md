@@ -2,7 +2,7 @@
 id: gap-goal918-carrier-invalidation-on-ac-status-write
 title: GOAL-918 载体的 goalOutcome 必须在 AC 状态变更写路径即失效，而不是等 routine 轮询：实测每次 AC 激活都让
   AC-981 红 2–10 轮（5 次激活、26 条 fail 事件）
-status: ready
+status: done
 labels:
   - gap
 parent: null
