@@ -10,7 +10,9 @@
 //        集合逐条相等；且 develop 标签出现次数 = 1（当前 6）。
 //   AC4  交互机件归零：serve-git.ts 中 expanded[ / 点击展开 / 折叠 / git-svg-hit / appendChip 全为 0。
 //   AC5  悬空标记归零：渲染后无「窗口外分叉」文本；布局输出的行对象不再有 fork / merge / open 字段。
-//   AC6  纵轴方向：y 最小的那一行（rows[0]）= `git log --all -1 --pretty=%H`（最新提交）。
+//   AC6  纵轴方向：y 最小的那一行（rows[0]）= 生产同一条走法 `git log <window> --topo-order` 的**第一个**
+//        提交，且它是窗口内的一个 tip、没有任何 tip 比它更新（⛔ 不是 `git log -1`——那是默认的
+//        commit-date 序，与 `--topo-order` 是两个问题，见 AC6 前的注释）。
 //   AC7  滚动加载未被打回：client 脚本仍带 sentinel IntersectionObserver + before= 分页自链
 //        （详细自链/终止判据由 gap-git-graph-scroll-loader-self-chain-blocked-by-loadingolder-flag 覆盖）。
 //
@@ -220,14 +222,73 @@ test("AC5: no 窗口外分叉 text, and layout rows carry no fork/merge/open fie
 });
 
 // ── AC6: the smallest y (rows[0]) is the newest commit ──────────────────────────────────────────────
+//
+// The oracle USED to be `git log <window> -1 --pretty=%H` — git's DEFAULT ordering (commit-date) — while
+// production reads `--topo-order`. Those are two different questions, and they disagree as soon as the
+// window holds a commit whose parent is not older: a merge created in the SAME SECOND as the tip it
+// merges gives parent and child an identical committer date, and date-order may then emit the PARENT
+// first (measured 2026-12-16 11:04:42Z at develop 09a51fa7: default order → `8d68b432` (the develop
+// tip), `--topo-order` → `9362e83e` (the merge whose parent is `8d68b432`); both ct=1797418162) ⇒ a
+// false red that blocked `gap-quay-semantic-section-contract-cache`'s fan-in and aged into this
+// develop-red-priority task. `--topo-order` is the side that can honour production's contract (a child
+// row must precede every parent row; date order cannot), so the ASSERTION was wrong, not the layout.
+//
+// Two oracles now, and neither is an echo of `history.commits`:
+//   (A) the SAME walk production asks for — the first commit `git log <window> --topo-order` emits;
+//   (B) the order-agnostic semantic claim — rows[0] is a TIP (no commit inside the window lists it as a
+//       parent) and no tip in the window carries a newer committer date (ties allowed, as above).
+// ⛔ (B) is NOT decoration and NOT an independent measurement either: a wrong top row fails BOTH arms
+// (measured: candidate = rows[1] ⇒ armA=false, armB=isTip=false), and under today's argv (B) cannot fail
+// while (A) passes — that is git's own guarantee (topo-order emits a newest tip first), not a test
+// property. (B) earns its place for the ONE case (A) structurally cannot see: if production AND this
+// oracle ever drift together to a non-topological order, (A)'s same-argv equality passes while "the top
+// row is the newest commit" stops being true. Stated here so the next reader does not mistake the pair
+// for two independent readings (硬规则 4). Falsifier for (A): reverse `layout.rows` ⇒ red.
+
+/** The window's commits with committer date + parents, read straight from git. `--topo-order` is used
+ *  only to enumerate the SAME window production reads; every claim built on it here is order-agnostic
+ *  (a *set*, a *child* relation, a *max*), so it cannot inherit the walk's tie-breaking. */
+function windowCommitsWithDates(refs, n = LIMIT) {
+  const out = execFileSync("git", ["-C", REPO_ROOT, "log", ...windowScopeArgs(refs), "--topo-order", "-n", String(n), "--pretty=format:%H%x1f%ct%x1f%P"], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const commits = [];
+  for (const line of out.split("\n")) {
+    if (!line.trim()) continue;
+    const [hash, ct, parents] = line.split("\x1f");
+    commits.push({ hash, ct: Number(ct), parentHashes: (parents ?? "").split(/\s+/).filter(Boolean) });
+  }
+  return commits;
+}
 
 test("AC6: the top row (smallest y) is the newest commit in the production ref scope", () => {
   withStableWindow((refs) => {
     const history = readGitHistory(REPO_ROOT, { limit: LIMIT, exec: windowGitExec(refs) });
     const layout = layoutGitGraph(history);
     assert.ok(layout.rows.length > 0, "production rows exist");
-    const newest = execFileSync("git", ["-C", REPO_ROOT, "log", ...windowScopeArgs(refs), "-1", "--pretty=%H"], { encoding: "utf8" }).trim();
-    assert.equal(layout.rows[0].hash, newest, "rows[0] (smallest y) is the newest --all commit");
+    const top = layout.rows[0].hash;
+
+    // (A) production's own walk: the first commit `git log <window> --topo-order` emits.
+    const firstEmitted = execFileSync(
+      "git",
+      ["-C", REPO_ROOT, "log", ...windowScopeArgs(refs), "--topo-order", "-n", "1", "--pretty=format:%H"],
+      { encoding: "utf8" },
+    ).trim();
+    assert.equal(top, firstEmitted, "rows[0] (smallest y) is the first commit of production's --topo-order walk");
+
+    // (B) "newest" without leaning on any ordering: a tip, and no tip is newer.
+    const commits = windowCommitsWithDates(refs, layout.rows.length);
+    const inWindow = new Set(commits.map((c) => c.hash));
+    const hasChildInWindow = new Set();
+    for (const c of commits) for (const p of c.parentHashes) if (inWindow.has(p)) hasChildInWindow.add(p);
+    const tips = commits.filter((c) => !hasChildInWindow.has(c.hash));
+    assert.ok(tips.length > 0, "the window carries at least one tip");
+    const topCommit = commits.find((c) => c.hash === top);
+    assert.ok(topCommit, "rows[0] is a commit inside the window");
+    assert.ok(!hasChildInWindow.has(top), "rows[0] is a tip — no commit in the window lists it as a parent");
+    const newestTipTs = Math.max(...tips.map((c) => c.ct));
+    assert.equal(topCommit.ct, newestTipTs, "no tip in the window is newer than rows[0]");
   });
 });
 
