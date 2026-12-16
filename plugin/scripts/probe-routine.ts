@@ -149,12 +149,24 @@ const FILE_ONLY_ALLOWED_PREFIXES = ["tasks/"];
 // （唯一文法实现），且 plugin/test/probe-routine.test.mjs 用同一批 fixture 对 readLoopParams
 // 做 no-drift 断言（形状分歧会被那条用例抓住）。
 
-/** 一条声明式 routine（与 loop-params.ts 校验的名字段同名）。 */
+/** 一条声明式 routine（与 loop-params.ts 校验的名字段同名）。
+ *
+ *  `routine`（task gap-quay-task-semantic-maintenance-routine）：第三种动作形态——声明一条**内建的
+ *  TS 例程**（名字指向本 kernel 已实现的一条 Layer-1b 例程），与 `probe:`（派 fresh-context agent）
+ *  和 `dispatch:`（legacy 魔法串）并列。⛔ 本模块**不**解析内建例程的名字表（那是 quality driver 的
+ *  装配点）：这里只负责把**声明**读直，含它自带的参数（`options`，闭集解析在例程自己那里，
+ *  这样 kernel 读者不必知道 task-semantic 的每一个旋钮）。
+ *  `options` 里**不含** name/trigger/probe/dispatch/routine 这些动作键——它们已有具名字段，
+ *  留在 options 里会让同一个量出现两处（硬规则 5b）。 */
 export interface RoutineDecl {
   name: string;
   trigger: string;
   probe: string | null;
   dispatch: string | null;
+  /** 内建 TS 例程名（`routine: <name>`）；`null` = 本条不是内建例程声明。 */
+  routine: string | null;
+  /** 本条声明的其余键（内建例程自己的参数）。⛔ 不是「未识别键」垃圾桶：解析是例程侧的闭集。 */
+  options: Record<string, unknown>;
 }
 
 /** 读 `.quay/config.yml` 的 `loop.routines:`。**无该节 ⇒ `[]`**（本节可选，同 suite-params 的契约）。
@@ -194,10 +206,17 @@ export function readRoutinesConfig(workspaceRoot: string): RoutineDecl[] {
     }
     const probe = typeof rec.probe === "string" && rec.probe.trim() ? rec.probe.trim() : null;
     const dispatch = typeof rec.dispatch === "string" && rec.dispatch.trim() ? rec.dispatch.trim() : null;
-    if (!probe && !dispatch) {
-      throw new Error(`FAIL-CLOSED: .quay/config.yml loop.routines[${i}] ('${name}') needs 'probe' (DIR-056) or 'dispatch' (legacy)`);
+    const routine = typeof rec.routine === "string" && rec.routine.trim() ? rec.routine.trim() : null;
+    if (!probe && !dispatch && !routine) {
+      throw new Error(`FAIL-CLOSED: .quay/config.yml loop.routines[${i}] ('${name}') needs 'probe' (DIR-056), 'dispatch' (legacy), or 'routine' (built-in TS routine)`);
     }
-    return { name, trigger: rec.trigger.trim(), probe, dispatch };
+    // 动作键之外的键 = 内建例程自己的参数（解析是例程侧的闭集，⛔ 不是「未识别键」垃圾桶）。
+    const options: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(rec)) {
+      if (key === "name" || key === "trigger" || key === "probe" || key === "dispatch" || key === "routine") continue;
+      options[key] = value;
+    }
+    return { name, trigger: rec.trigger.trim(), probe, dispatch, routine, options };
   });
 }
 
@@ -214,6 +233,12 @@ export function selectProbeRoutines(decls: readonly RoutineDecl[]): {
   const skipped: { name: string; trigger: string; reason: string }[] = [];
   for (const d of decls) {
     const t = parseTrigger(d.trigger);
+    // 内建 TS 例程声明（`routine:`）由它自己的装配点承接，⛔ 不是「本机制没看见」：给一条具名理由，
+    // 让「probe 轨道跳过了它」与「没人声明过它」在读数上不同形（硬规则 3b）。
+    if (d.routine) {
+      skipped.push({ name: d.name, trigger: d.trigger, reason: `'routine: ${d.routine}' — a built-in TS routine is assembled by its own host (not by the probe track)` });
+      continue;
+    }
     if (!d.probe) {
       skipped.push({ name: d.name, trigger: d.trigger, reason: "no 'probe:' — legacy 'dispatch:' form is not hosted here" });
       continue;

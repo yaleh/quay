@@ -131,6 +131,11 @@ import { defaultDriverConfig, loadDriverConfig } from "./driver-config.ts";
 // 的 interval 例程 → 派 fresh-context 探针 → 结构化 finding 落载体）。本 driver 是承载它的活调用点
 // （§5.1：⛔ 不为 probe 新造 driver kind——Layer 1b 的 RoutineSpec 已经是 probe 抽象）。
 import { PROBE_ROLE_DEFAULT, llmProbeRoutine, probeRoutinesFromConfig, type RoutineDecl } from "./probe-routine.ts";
+// TASK-SEMANTIC 轨道（task gap-quay-task-semantic-maintenance-routine，GOAL-920 S2）：`loop.routines:`
+// 的第三形态 `routine: task-semantic` —— 声明式地把一条**内建 TS 例程**挂上本 driver 的例程表。
+// 与 probe 轨道的区别是**它不派 agent**：例程自己全量扫描 task store、只对 dirty section 走
+// launchArgv/claude stream-json 做 extraction。⛔ 与 fan-in/scoped-gate 无关（同族纪律）。
+import { formatTaskSemanticAssembly, taskSemanticRoutineFromRoutines } from "./task-semantic-routine.ts";
 // arch-DISCOVERY 轨道（gap-arch-discovery-not-wired-into-routine-track-report-only）：把两个已验证的
 // 静态仪器（docs/analysis/arch-discovery-{space,time}.mjs）的 `--scan` 接上轮子。**只读、只报**——
 // 该例程不 import 任何立案/撰写函数，唯一持久化是 gitignored 载体 + 既有的 quality-round Fact。
@@ -3640,6 +3645,14 @@ export interface QualityGateOptions {
    *  校验 `evaluated:true` + 窗口终点可解析 + 严格晚于现任值三者同时成立才 rename 覆盖载体，否则
    *  旧载体字节不变 + `failed`。⛔ 它只写载体、不当判据（AC-968/970/971 仍由 goal-driver 裁决）。 */
   throughputAbRefreshRoutine?: RoutineSpec | null;
+  /** task-semantic 例程（task gap-quay-task-semantic-maintenance-routine）：由 main() 从
+   *  `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的**声明**装配后注入
+   *  （⛔ 本函数不自己读配置，同上面各条的注入纪律）。缺省 null = 未声明 ⇒ 未声明的工作区例程表
+   *  逐条不变（AC144 的「恰好四条」判据仍成立）。声明了但 enabled:false/写坏 ⇒ 仍装配，因为
+   *  「不跑」必须可观测（disabled / failed 读数，硬规则 3b）。**它回答的问题**：本 workspace
+   *  task store 里每个 canonical section 的语义 extraction 缓存是否还配得上它的源文本 —— 每轮
+   *  全量扫描、只对 dirty section 花模型调用，⛔ 从不写回 tasks/。 */
+  taskSemanticRoutine?: RoutineSpec | null;
 }
 
 /** 四条例程（B15 pool-quality-judge + B17 judgment-consumer-check + 架构复核 + packaging-hygiene）。
@@ -3761,6 +3774,12 @@ export function qualityGateRoutines(root: string, opts: QualityGateOptions): Rou
     // **它回答的问题**：「AC-971 读的那个主指标载体，最后一次测量是不是还在 24h 内」——按墙钟的
     // 重测（超阈值才 spawn 生产者一次），report-only，⛔ 不 ratchet、⛔ 不在 fan-in 热路径上。
     ...(opts.throughputAbRefreshRoutine ? [opts.throughputAbRefreshRoutine] : []),
+    // 第十八类：TASK-SEMANTIC 例程（同一「声明式 + 可观测」族：间隔与开关来自 `.quay/config.yml`
+    // `loop.routines:` 的 `routine: task-semantic` 条目）。缺席 ⇒ 不加入（老行为，内建四条不变）；
+    // 加入而声明写坏 ⇒ 仍装配并记 failed（坏配置的可观测面）。**与上面各条的区别**：它的单元是
+    // **任务正文的 section**（全量扫描 + 只对 dirty 做 extraction），⛔ 不写回 tasks/、⛔ 不立案、
+    // ⛔ 不进 fan-in 热路径。
+    ...(opts.taskSemanticRoutine ? [opts.taskSemanticRoutine] : []),
   ];
 }
 
@@ -4731,6 +4750,22 @@ export async function main(argv: string[]): Promise<number> {
     maxAgeHours: throughputAbRefresh.maxAgeHours,
   })}`);
 
+  // task-semantic 轨道：读 `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的声明
+  // （第三形态；同一个 loop.routines 读者，⛔ 不新造 section）。未声明 ⇒ 不装配（例程表逐条不变）；
+  // 声明了但 enabled:false/写坏 ⇒ 仍装配（disabled / failed 必须可观测，硬规则 3b）。
+  // ⚠️ 装配行**总是**打（含未声明）：一条 `routine:` 声明没被挂上，与「没人声明过」在启动记录上
+  //    必须不同形（硬规则 3b/9）。`unknownRoutineNames` 也打在同行——一个指向未实现内建名的声明
+  //    不会被静默吞掉。
+  const taskSemantic = taskSemanticRoutineFromRoutines(rootDir);
+  if (taskSemantic.unknownRoutineNames.length > 0) {
+    console.error(`quality-gate-driver: loop.routines 声明了未知的内建例程 —— ${taskSemantic.unknownRoutineNames.join(", ")}（未知名字不会被挂载；实现它的 host 必须自己登记）`);
+  }
+  console.error(`quality-gate-driver: ${formatTaskSemanticAssembly({
+    present: taskSemantic.present,
+    error: taskSemantic.error,
+    config: taskSemantic.config,
+  })}`);
+
   const routines = qualityGateRoutines(rootDir, {
     planCmd: planCmd ? splitArgs(planCmd) : null,
     judgeArgv: judgeCmd ? splitArgs(judgeCmd) : null,
@@ -4763,6 +4798,7 @@ export async function main(argv: string[]): Promise<number> {
     instrumentDecayRoutine: instrumentDecay.routine,
     hostReadinessRoutine: hostReadiness.routine,
     throughputAbRefreshRoutine: throughputAbRefresh.routine,
+    taskSemanticRoutine: taskSemantic.routine,
   });
 
   return runResidentQualityGateLoop({ root: rootDir, intervalMs: interval, once, maxRounds, roundLogFile, runId: resolvedRunId, json, pidFile, routines, routineWatchdogMs, kind: "quality" });

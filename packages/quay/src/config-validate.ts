@@ -620,11 +620,15 @@ function checkRoutines(loopParsed: unknown | null): ConfigIssue[] {
 
     const hasDispatch = typeof entry.dispatch === "string" && (entry.dispatch as string).trim() !== "";
     const hasProbe = typeof entry.probe === "string" && (entry.probe as string).trim() !== "";
-    if (!hasDispatch && !hasProbe) {
+    // Third action form (gap-quay-task-semantic-maintenance-routine): `routine: <built-in name>`.
+    // Mirrors readLoopParams — the closed name registry belongs to the host that assembles the
+    // routine, so this validator only requires a non-empty string.
+    const hasRoutine = typeof entry.routine === "string" && (entry.routine as string).trim() !== "";
+    if (!hasDispatch && !hasProbe && !hasRoutine) {
       issues.push({
         severity: "error",
         field: `loop.routines[${i}]`,
-        message: `Routine "${entry.name ?? `[${i}]`}" needs at least one of "dispatch" or "probe"`,
+        message: `Routine "${entry.name ?? `[${i}]`}" needs at least one of "dispatch", "probe", or "routine"`,
       });
     }
   }

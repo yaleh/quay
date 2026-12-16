@@ -100,14 +100,30 @@ export function dueRoutines(routines: any[], state: { iteration?: number; event?
 // DIR-056: given a due routine, resolve what action to take.
 // Returns: { kind: "dispatch", action: string }
 //        | { kind: "probe", name: string, pluginRoot: string }
+//        | { kind: "routine", name: string }        ← gap-quay-task-semantic-maintenance-routine
 //        | { kind: "skip", reason: string }
 // Never throws (fail-closed per routine, not per loop).
+//
+// `routine:` — the THIRD action form: a declaration that names a BUILT-IN TypeScript routine the host
+// driver assembles into its routine table (e.g. `task-semantic`). It exists because a routine whose
+// work is a mechanical scan plus bounded model calls is neither a probe SPEC (an agent prompt) nor a
+// legacy `dispatch:` magic string — and forcing it into either would make 「declared」 and 「actually
+// driven」 indistinguishable. ⛔ The NAME REGISTRY IS NOT HERE: this function answers 「what does the
+// declaration ask for」, the host answers 「is that name real」 (an unknown name must be reported by
+// the assembler rather than silently satisfied here — 硬规则 3b).
+//
+// PRECEDENCE when a declaration carries more than one action key (legacy workspaces may predate the
+// three-way split): `routine` > `probe` > `dispatch`. Precedence is stated ONCE, here, so every
+// caller sees the same answer; the declaration itself is ambiguous, and the probe track separately
+// reports a `routine:`-bearing entry as skipped rather than silently driving both.
 export function resolveRoutineAction(routine, pluginRoot) {
+  const hasRoutine = typeof routine.routine === "string" && routine.routine.trim();
   const hasProbe = typeof routine.probe === "string" && routine.probe.trim();
   const hasDispatch = typeof routine.dispatch === "string" && routine.dispatch.trim();
 
+  if (hasRoutine) return { kind: "routine", name: routine.routine.trim() };
   if (hasProbe) {
-    // probe: takes priority; pluginRoot is required
+    // probe: takes priority over legacy dispatch; pluginRoot is required
     if (!pluginRoot || typeof pluginRoot !== "string") {
       return { kind: "skip", reason: `routine "${routine.name}": probe requires pluginRoot but none provided` };
     }
@@ -118,7 +134,7 @@ export function resolveRoutineAction(routine, pluginRoot) {
     return { kind: "dispatch", action: routine.dispatch.trim() };
   }
   // neither — skip with error log
-  return { kind: "skip", reason: `routine "${routine.name}": has neither 'probe' nor 'dispatch' — skipped (fix loop.yml)` };
+  return { kind: "skip", reason: `routine "${routine.name}": has none of 'routine', 'probe' or 'dispatch' — skipped (fix loop.yml)` };
 }
 
 // ── CLI ──────────────────────────────────────────────────────────────────────────────────────────
@@ -130,7 +146,8 @@ export function resolveRoutineAction(routine, pluginRoot) {
 // DIR-056: output line format:
 //   DUE: <name> (<trigger>) → dispatch <action>       (legacy dispatch: path)
 //   DUE: <name> (<trigger>) → probe <name>            (new probe: path)
-//   SKIP: <name> (<trigger>) → <reason>               (neither dispatch nor probe)
+//   DUE: <name> (<trigger>) → routine <name>          (built-in TS routine; host assembles it)
+//   SKIP: <name> (<trigger>) → <reason>               (no action form)
 function usage() { process.stderr.write("Usage: routine-scheduler.mjs [--iteration N] [--event X] [--now <epoch-ms>] [--last-run <json>] [--plugin-root <dir>] <routines.json>\n"); }
 
 export async function main(argv) {
@@ -169,6 +186,8 @@ export async function main(argv) {
       process.stdout.write(`DUE: ${r.name} (${r.trigger}) → dispatch ${action.action}\n`);
     } else if (action.kind === "probe") {
       process.stdout.write(`DUE: ${r.name} (${r.trigger}) → probe ${action.name}\n`);
+    } else if (action.kind === "routine") {
+      process.stdout.write(`DUE: ${r.name} (${r.trigger}) → routine ${action.name}\n`);
     } else {
       process.stderr.write(`SKIP: ${r.name} (${r.trigger}) → ${action.reason}\n`);
     }
