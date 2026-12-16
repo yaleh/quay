@@ -707,6 +707,13 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
       : roundState === "failed"
         ? "every attempted extraction failed"
         : null;
+  // ONE final index rebuild, single-threaded. `applyExtraction` rebuilds after every object (the
+  // object is the fact; the index is derived), but with concurrent attempts two rebuilds can each
+  // read the objects dir before the other's object lands — the LAST writer's index would then lack
+  // an entry whose object exists, and the next round would pay for that section again. This one
+  // rebuild, after every attempt has finished, sees all of them. ⛔ It is not a cache write: the
+  // index is still fully derivable from `objects/` (S1's `rebuildIndex()` contract).
+  if (modelCalls > 0) store.rebuildIndex();
   const closed = closeRoundManifest(manifest, save, { now, startedMs, state: roundState, endReason });
   // The backlog is pruned by the round's OWN completion reading (not by a second scan): a completed
   // identity is gone; a failed/deferred/single-flight one keeps its original firstDirtyAt.
