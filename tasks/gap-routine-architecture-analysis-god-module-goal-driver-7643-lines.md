@@ -50,5 +50,12 @@ Extract the three nameable clusters into SIBLING modules inside plugin/scripts (
 
 ## Touches
 - `plugin/scripts/goal-driver.ts`
+- `plugin/scripts/goal-driver-limits.ts`
+- `plugin/scripts/goal-body-sections.ts`
+- `plugin/scripts/goal-judge-cache.ts`
+- `plugin/scripts/goal-frozen-failing.ts`
+- `plugin/scripts/goal-sufficiency-judge.ts`
+- `plugin/scripts/goal-objective-judge.ts`
 - `plugin/scripts/capability-catalog-declarations.json`
+- `packages/quay/test/verdict-parse-ownership.test.mjs`
 - `tasks/gap-routine-architecture-analysis-god-module-goal-driver-7643-lines.md`

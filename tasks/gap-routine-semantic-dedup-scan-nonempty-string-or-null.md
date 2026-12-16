@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-nonempty-string-or-null
 title: 'semantic-dedup-scan: Three identical `typeof v === "string" && v.trim()
   !== "" ? v : null` bodies; the packages carrier declares LEAF DISCIPLINE
   (imports nothing), so this needs th'
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
