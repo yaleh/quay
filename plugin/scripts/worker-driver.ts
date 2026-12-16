@@ -454,11 +454,8 @@ import {
   judgeRetryExemption,
   readInfraBudget,
   confirmedInfraSubtype,
-  INFRA_RETRY_BUDGET_DEFAULT,
   type RetryExemptionVerdict,
   type RetryExemptionJudgment,
-  type InfraBudgetReading,
-  type InfraSubtype,
   type SemanticFallbackOutcome,
   type SemanticFallbackRecord,
 } from "./worker-retry-exemption.ts";
