@@ -1317,7 +1317,32 @@ test("gap-worker-verify-condenser AC4 — create 与 continue 两个构造点都
   }
 });
 
-// ── gap-continue-prompt-delta-relatedness-note — 续做 prompt 两条结构性信号 ─────────────────────────
+// ── gap-meta-verifyloopnote — 验证指令必须同时给出【等待方式】 ─────────────────────────────────────
+// 事故形态：prompt 点名了 `--verify-run`（跑几分钟），但没说怎么等它 ⇒ worker 串接 `sleep N; tail`
+// /`sleep N; wc -l` 轮询，harness 拒绝，12/10/6/5/5/4/3 个独立会话各撞一次、各自本地兜底烧一轮。
+// 项目可控的诱因面就是【这两条 prompt】。判据与任务 AC 同形（run_in_background | Monitor），
+// 负控制：把等待子句整段剥掉后同一谓词必须判假（⛔ 不是恒真断言）。
+test("gap-meta-verifyloopnote — create/continue 两个 prompt 都在验证入口旁给出等待语义（run_in_background/Monitor），⛔ 不再诱导 sleep+tail 轮询", () => {
+  const cases = [
+    ["create", buildWorkerPrompt("gap-x", "/r")],
+    ["continue", buildContinueWorkerPrompt("gap-x", "/r", {
+      worktreePath: "/wt", branchCommits: 3, branchHeadSubject: "x", acChecked: 0, acTotal: 3, failureReason: "r", attempts: [],
+    })],
+  ];
+  // 与任务 AC 逐字同一条谓词。
+  const awaitsLongCommand = (t) => /run_in_background|Monitor/.test(t);
+  // 等待子句的正本字面（片段）：剥离它即回到事故形态（旧 prompt）。
+  const AWAIT_CLAUSE = /it runs for minutes — launch it with Bash `run_in_background` or `Monitor` and poll the output, ⛔ never chain `sleep N; tail`/;
+  for (const [name, prompt] of cases) {
+    assert.match(prompt, AWAIT_CLAUSE, `${name}: the await clause sits next to the verify entry`);
+    assert.ok(awaitsLongCommand(prompt), `${name}: the task's AC predicate (run_in_background|Monitor) holds`);
+    assert.match(prompt, /--verify-run/, `${name}: still points at the verify entry (not a replacement)`);
+    // 负控制：删掉等待子句 ⇒ 谓词判假（证明这段文字是谓词唯一的来源，而非凑巧命中别处）。
+    const withoutAwait = prompt.replace(AWAIT_CLAUSE, "");
+    assert.ok(!awaitsLongCommand(withoutAwait), `${name}: negative control — stripping the await clause must falsify the predicate`);
+  }
+});
+
 
 // 写一个带 ## Touches 的任务文件（非 git makeRoot，delta = Touches）。
 function writeRelatednessTask(root, task, touches) {

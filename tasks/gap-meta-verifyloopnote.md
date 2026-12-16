@@ -2,7 +2,7 @@
 id: gap-meta-verifyloopnote
 title: Worker dispatch prompt gives no way to await a long-running command, so
   workers chain `sleep N; tail` and the harness blocks them
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate

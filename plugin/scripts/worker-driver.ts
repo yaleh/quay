@@ -3282,8 +3282,8 @@ function acCheckNote(): string {
   return [
     `verify each Acceptance Criterion one-by-one; record the AC state through the Provider ABI — do NOT`,
     `hand-edit the \`- [ ]\`/\`- [x]\` checkboxes: \`task_check\` to confirm, then \`task_write\` the updated`,
-    `\`## Acceptance Criteria\` section (satisfied as \`- [x]\`); \`task_write\` commits \`tasks/<id>.md\``,
-    `branch-aware, so the tick reaches fan-in's ac-precheck (an unchecked AC fails it and burns the run).`,
+    `\`## Acceptance Criteria\` section (satisfied as \`- [x]\`); that commit is branch-aware, so the tick`,
+    `reaches fan-in's ac-precheck (an unchecked AC fails it).`,
   ].join(" ");
 }
 
@@ -3642,10 +3642,10 @@ function dispatchSetupSignature(root: string, worktree: string, base?: string): 
  *  body. 创建 prompt 与续做 prompt 共用（单一真相源，硬规则 5b）。 */
 function darkAxisRecordNote(): string {
   return [
-    `ADR-007 dark-axis record — the mechanical fan-in REFUSES the done flip unless the task body carries ONE of:`,
-    `(a) a numeric L_D/L_G reading: token \`L_D\`/\`L_G\` at a LINE START plus a concrete \`key=value\`/\`key: value\` quantity — e.g. \`- L_G archguard: cycles=0\`; a prose mention is NOT a reading;`,
-    `(b) \`该轴仍暗,理由:<one-line reason>\` — a bare "still dark" does NOT discharge it.`,
-    `Record whichever via \`task_write\` (never hand-edit the file).`,
+    `ADR-007 dark-axis record — fan-in REFUSES the done flip unless the body carries ONE of:`,
+    `(a) a numeric L_D/L_G reading: the axis token at a LINE START + a concrete \`key=value\`, e.g. \`- L_G archguard: cycles=0\` (a prose mention is NOT a reading);`,
+    `(b) \`该轴仍暗,理由:<one-line reason>\` (a bare "still dark" does NOT discharge it).`,
+    `Record it via \`task_write\`.`,
   ].join(" ");
 }
 
@@ -3658,13 +3658,22 @@ function continueDarkAxisNote(state: { failureReason: string | null }): string {
   return `The previous round was refused BY THE dark-axis STEP (verbatim: ${reason}) — add the missing L_D/L_G reading or 该轴仍暗,理由:... declaration to the task body via \`task_write\` before exiting.`;
 }
 
+/** 长命令的【等待方式】（gap-meta-verifyloopnote）：harness 拒绝 `sleep N; tail` / `sleep N; wc -l`
+ *  这种串接轮询，而 worker prompt 是项目可控的诱因面——它只说了「跑什么」，没说「怎么等」⇒ 12/10/6/5/5/4/3
+ *  个会话各自撞红、各自本地兜底、各自烧一轮。本 note 把等待姿势写进【同一句】验证指令旁，不新开并行机制
+ *  （DoD②：已有的验证入口就是机制，只是漏了等待语义）。创建 prompt 与续做 prompt 共用（单一真相源，硬规则 5b）。 */
+function longRunningAwaitNote(): string {
+  return `it runs for minutes — launch it with Bash \`run_in_background\` or \`Monitor\` and poll the output, ⛔ never chain \`sleep N; tail\``;
+}
+
 /** worker 会话内验证入口（gap-worker-verify-condenser）的 prompt 子句：把「自己跑 scoped 门并读原始日志」
  *  换成「调用 --verify-run / --verify-rerun」。入口与 scoped-gate-cache 写入同一 `node …worker-driver.ts`
  *  （workerDriverSelfInvocation 单一真相源）。⛔ 极简：预退出跑完整 scoped 门仍是 preMergeNote 的硬路径
- *  （本子句不替代它）；长度受 gap-worker-prompt-note-family-slimming 的合并字符上限约束。 */
+ *  （本子句不替代它）；长度受 gap-worker-prompt-note-family-slimming 的合并字符上限约束（为容纳
+ *  gap-meta-verifyloopnote 的等待语义，darkAxisRecordNote/acCheckNote 已同步压缩——净额仍在阈内）。 */
 function verifyLoopNote(task: string, root: string, worktree: string): string {
   const base = workerDriverSelfInvocation();
-  return `ITERATIVE VERIFY: WT=${worktree}; \`${base} --verify-run --task ${task} --worktree "$WT" --root ${root}\`; \`--verify-rerun --task ${task} --worktree "$WT"\` (must-fix only)`;
+  return `ITERATIVE VERIFY: WT=${worktree}; \`${base} --verify-run --task ${task} --worktree "$WT" --root ${root}\`; \`--verify-rerun --task ${task} --worktree "$WT"\` (must-fix only); ${longRunningAwaitNote()}`;
 }
 
 /** 创建 prompt（无保留 worktree 时的 implement-only prompt，单一真相源）。续做 prompt 见
@@ -4692,7 +4701,7 @@ export function renderWorkerPacket(p: WorkerPacket): string {
     lines.push(`(1) continue per Proposal/Plan/AC/DoD (⛔ do not redo the ${p.branchCommits ?? "?"} commits already on the branch); ${acClause}`);
     lines.push(`(1a) ${darkAxisClause}${continueDarkAxisNote({ failureReason: p.failure?.reason ?? null }) ? ` note: ${continueDarkAxisNote({ failureReason: p.failure?.reason ?? null })}` : ""}`);
   }
-  lines.push(`ITERATIVE VERIFY: \`${workerDriverSelfInvocation()} --verify-run --task ${p.task} --worktree WT --root ${p.root}\`; \`--verify-rerun\` same args (must-fix only);`);
+  lines.push(`ITERATIVE VERIFY: \`${workerDriverSelfInvocation()} --verify-run --task ${p.task} --worktree WT --root ${p.root}\`; \`--verify-rerun\` same args (must-fix only); ${longRunningAwaitNote()}`);
   lines.push(`(2b) pre-merge: \`git -C WT merge --no-edit develop\` (resolve conflicts with Edit, ⛔ never skip); ${scopedClause}`);
   lines.push(`(2c) ${antiDriftClause}`);
   const experiment = experimentResumeClause(p.root, p.task, p.worktree);
