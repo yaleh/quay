@@ -1,7 +1,7 @@
 ---
 id: gap-webui-long-range-timeline-window-24h-7d-30d
 title: Quay Web UI 支持 24h/7d/30d 时间窗：单行 7 档选择器、日期轴、一个上限常量
-status: ready
+status: done
 labels:
   - gap
 parent: null
