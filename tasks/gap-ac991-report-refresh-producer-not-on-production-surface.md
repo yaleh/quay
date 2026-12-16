@@ -28,13 +28,13 @@ granularity：`task-granularity-advice.ts --touches plugin/scripts/driver-filter
 
 假说（未检验，不当作结论投递，硬规则 4 推论四）：冻结点是「某个 doc 侧状态翻转把该文件写进主检出却没能提交」（同族记忆 native-task-edit-commit-can-fail-silently）。判别手段：清掉该脏文件后 `merge --ff-only develop` 若立刻成功 ⇒ 它是唯一阻塞；若仍失败 ⇒ 假说被证伪，按新实测重写清单，不得照抄本条。
 
-## AC（draft）
+## AC
 
 - [ ] 判别 + 解冻：`git -C /data/home/yale/work/quay status --porcelain tasks/gap-meta-report-refresh-routine.md` 清空后，`git -C /data/home/yale/work/quay merge --ff-only develop` 成功且 `git -C /data/home/yale/work/quay rev-list --count HEAD..develop` = 0，其后 `.quay/doc-develop-sync.jsonl` 不再新增 `doc-develop-sync-ff-error` 或 `developToDoc:"error"`；若清空后仍非快进 ⇒ 本项不得记通过，须按新读数重写清单。清理必须无损（该文件盘上内容不含 develop 缺失的信息），并把命令与前后 `git show develop:tasks/gap-meta-report-refresh-routine.md` 的对照一并留下。
 - [ ] 防复发（机制侧，⛔ 不新建并行同步）：`plugin/test/driver-filters.test.mjs` 新增一条臂 —— 工作树里一个已跟踪的任务/文档文件脏、且其内容已被入站 develop 提交 supersede 时，双向同步必须收敛（`developToDoc` 不再是 error），而不是无限期停在 `take-develop-refused`；同臂保留负控制：一个含 develop 没有的独有内容的脏 doc 文件仍必须拒绝（`reason=dirty-working-tree`）。`node --test plugin/test/driver-filters.test.mjs` 全绿，且把修复去掉时新臂变红（附变异读数）。
 - [ ] 活机制读数取自生产面而非 worktree：`test -f plugin/scripts/report-refresh-routine.ts && grep -q reportRefresh plugin/scripts/quality-gate-driver.ts` 成立，且 `.quay/anchor.log` 里 `quality-gate-driver: report-refresh 例程已装配（enabled` 至少 1 行（今天 0 行）；同轮 AC-991 判据 exit 0，`refreshIntervalMinutes` 仍为 720、`generatedAt` 在 2× 窗口内。
 
-## DoD（draft）
+## DoD
 
 - [ ] 上面的判据实跑通过，且判据本身能取假（把清理或修复任一半去掉时会红）
 - [ ] 结论若是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制；⛔ 不手写载体、不靠人记得清理
