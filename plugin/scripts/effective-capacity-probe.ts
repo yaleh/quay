@@ -292,7 +292,8 @@ export const QUAY_OWN_SCOPE_PREFIXES = ["quay-anchor-", "quay-serve-", "run-"] a
  *  `memory.max` — a distinguishable "no external limit", ⛔ never coerced to 0 or to "unlimited". */
 export interface AncestorMemoryLimit {
   bytes: number | null;
-  /** cgroup-relative dirs skipped because their `.scope` unit name is quay's own. */
+  /** cgroup-relative dirs skipped because their transient-unit name (`.scope` OR `.service`) is
+   *  quay's own. */
   skippedQuayScopes: string[];
 }
 
@@ -330,7 +331,12 @@ export function effectiveAncestorMemoryLimit(opts: AncestorMemoryLimitOptions = 
     dir = path.join(dir, seg);
     const rel = path.relative(root, dir);
     if (rel.startsWith("..") || path.isAbsolute(rel)) return { bytes: null, skippedQuayScopes: [] }; // malformed /proc entry — fail open
-    if (seg.endsWith(".scope") && prefixes.some((p) => seg.startsWith(p))) {
+    // ⚠️ BOTH transient unit types: since 2026-12-16 the anchor is a `quay-anchor-*.service`
+    // (gap-anchor-transient-scope-has-no-restart-policy). Matching only `.scope` would make quay's
+    // OWN envelope stop being excluded here ⇒ the envelope's `MemoryMax` would be consumed as if it
+    // were an external capacity cap, silently capping every derived suite ceiling at the anchor's
+    // guardrail (a fraction of the host) instead of the host's real size.
+    if ((seg.endsWith(".scope") || seg.endsWith(".service")) && prefixes.some((p) => seg.startsWith(p))) {
       skippedQuayScopes.push(rel);
       continue;
     }

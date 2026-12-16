@@ -57,6 +57,12 @@ export const LINUX_CGROUP_V2_ROOT = "/sys/fs/cgroup";
  *  elsewhere is a PATH question, not a code change). */
 export const SYSTEMD_RUN_BIN = "systemd-run";
 
+/** The systemctl binary NAME — the read side of the same mechanism (`systemctl --user show <unit>
+ *  -p MainPID`). ⛔ Same rule as `SYSTEMD_RUN_BIN`: a NAME, so a host that has it elsewhere is a PATH
+ *  question. Lives here because it is the SAME mechanism's read half (`systemd-scope.ts`), not a
+ *  second source in `driver-runtime.ts`. */
+export const SYSTEMD_SYSTEMCTL_BIN = "systemctl";
+
 /** Default MemoryMax = host totalmem × this fraction. ⚠️ host-DERIVED on purpose: a literal ceiling
  *  is only ever "equivalent to unlimited" on the machine that wrote it and a real limit elsewhere
  *  (CLAUDE.md 硬规则 4 推论二). ⛔ Never write such a literal.
@@ -82,6 +88,34 @@ const SCOPE_ENVELOPE_PAGE_BYTES = 4096;
  *  `quay-serve-quay-<ts>.service` (a different unit TYPE, so no name collision). */
 export const SERVE_UNIT_PREFIX = "quay-serve-";
 
+// ── UNIT TYPE: the ONE axis that decides whether a restart policy can exist at all ──────────────
+// MEASURED 2026-12-16 (this host, a live transient unit):
+//   `systemctl --user show quay-anchor-quay-*.scope -p Restart` ⇒ `Restart=` (EMPTY — a `.scope`
+//   has no such property and systemd reports no default for it).
+//   `systemd-run --user --unit=<probe>.service --property=Restart=on-failure …` ⇒ accepted, and
+//   `systemctl --user show <probe>.service -p Restart -p RestartUSec` reads `Restart=on-failure` /
+//   `RestartUSec=2s`; a failing member was really restarted (`NRestarts=4` after 5s) while an
+//   exit-0 member was NOT (`Result=success`, `NRestarts=0`, unit collected).
+// ⇒ 「进程死了之后有没有东西再起一份」 is decided by the unit TYPE, not by a property we could add
+//   to the scope arm. A `.scope` is deliberately a one-shot, policy-less unit: there is nothing to
+//   configure. So 「restart-protected」 is expressed by choosing `.service`, ⛔ never by adding a
+//   property to a scope (the property would be silently rejected/ignored).
+export type ScopeUnitType = "scope" | "service";
+
+/** The systemd unit-name suffixes for the two types. ⛔ Not a third source: `scopeUnitName` below is
+ *  the only place a unit name is built; readers must accept BOTH (see `driver-runtime.ts`). */
+export const SCOPE_UNIT_SUFFIX = ".scope";
+export const SERVICE_UNIT_SUFFIX = ".service";
+
+/** The restart policy a transient service carries. `policy` is the `Restart=` value; `sec` is the
+ *  `RestartSec=` value. ⛔ The VALUE is the caller's decision (the anchor layer owns
+ *  `on-failure` — see `ANCHOR_RESTART_POLICY` in `plugin/scripts/driver-runtime.ts`); this leaf only
+ *  knows how to express it. */
+export interface UnitRestartPolicy {
+  policy: string;
+  sec: string;
+}
+
 /** Env override for the serve host's MemoryMax, same syntax as the anchor/suite limit strings
  *  (`MemoryMax=…`; an explicitly empty string = set no ceiling). Separate name from the driver's so
  *  tuning one never silently retunes the other. */
@@ -98,9 +132,17 @@ export type ScopeEnvelopeSource = "host-derived" | "env-override" | "env-unlimit
 /** The resolved envelope. `envelope: "none"` + a named `reason` is an INDEPENDENT value, ⛔ not a
  *  missing field and ⛔ not shaped like `"scope"`. */
 export interface ResolvedScopeEnvelope {
-  /** `"scope"` = spawn inside a transient `--unit=<name>.scope`; `"none"` = fall back to a bare
-   *  detached spawn (the pre-fix behaviour). */
-  envelope: "scope" | "none";
+  /** `"scope"` = spawn inside a transient `--unit=<name>.scope` (one-shot, ⛔ NO restart policy
+   *  exists on it); `"service"` = spawn as a transient `--unit=<name>.service` carrying `restart`
+   *  (the ONLY unit type systemd supports a `Restart=` policy on); `"none"` = fall back to a bare
+   *  detached spawn (the pre-fix behaviour). ⛔ Three independent values, never folded into two. */
+  envelope: "scope" | "service" | "none";
+  /** The unit type, or null when `envelope === "none"` (nothing is created ⇒ there is no type). */
+  unitType: ScopeUnitType | null;
+  /** The restart policy the launch carries, or null. ⛔ Non-null ONLY for `envelope === "service"`:
+   *  a `.scope` cannot carry one, so a non-null value on the scope arm would be a lie the mechanism
+   *  does not honour. */
+  restart: UnitRestartPolicy | null;
   /** The ceiling to pass as `-p MemoryMax=<v>`, or null ⇒ pass NO property (「不限制」 expressed in
    *  the mechanism, ⛔ not as an "equivalent-unlimited" literal). */
   memoryMax: string | null;
@@ -187,6 +229,129 @@ export function boundedScopeArgv(
   return [...argv, ...innerArgv];
 }
 
+/** Bounded crash-loop policy for the service arm. ⚠️ MEASURED 2026-12-16: with `RestartSec=2s` and
+ *  systemd's DEFAULT start limit (5 starts / 10s) the limit is never reached — 5 restarts spaced 2s
+ *  apart span ~10s, so the counter keeps sliding and an immediately-failing unit restarts FOR EVER
+ *  (observed: two test-spawned units still `activating/auto-restart` minutes after their workspace was
+ *  deleted). A permanently broken anchor must stop and leave a collectable record instead.
+ *  ⇒ widen the window explicitly: 5 failures within 5 minutes ⇒ the unit gives up (`failed`) and
+ *  `--collect` reaps it. A healthy anchor that is OOM-killed once will never see 5 failures. */
+export const SERVICE_START_LIMIT_INTERVAL_SEC = "300";
+export const SERVICE_START_LIMIT_BURST = "5";
+
+/** The mechanism knobs of the SERVICE arm — the restart-protected sibling of `boundedScopeArgv`. */
+export interface ServiceLaunchOptions {
+  /** `--unit=<name>.service` (REQUIRED — a restart policy is only meaningful on a named unit). */
+  unit: string;
+  /** `Restart=` / `RestartSec=` — the entire reason this arm exists (a `.scope` has neither). */
+  restart: UnitRestartPolicy;
+  /** `StandardOutput=append:`/`StandardError=append:` target. The scope arm gets its log target for
+   *  free from fd inheritance (the caller spawns `systemd-run` with the log fd); a SERVICE's members
+   *  are started by systemd, not by us, so the same file must be handed over as a property or the
+   *  anchor's whole log silently moves to the journal (measured 2026-12-16: without these two
+   *  properties the probe's stdout never reached the append file). ⛔ null ⇒ leave systemd's default. */
+  logFile?: string | null;
+  /** The environment to hand the unit. ⚠️ MEASURED 2026-12-16: a transient SERVICE does NOT inherit
+   *  the `systemd-run` client's environment — a probe unit saw 19 variables (the user manager's) and
+   *  `QUAY_PROBE_ENV=hello` was absent, while the SAME value was visible under `--scope` (which is
+   *  the same process tree). ⇒ every variable must be forwarded with `-E NAME=VALUE` or the anchor
+   *  silently loses `QUAY_DRIVER_SYSTEMD_RUN_LIMITS`, `QUAY_ANCHOR_ENVELOPE_SOURCE` and the PATH its
+   *  child processes need. `null`/absent ⇒ forward nothing (test seam). */
+  env?: Record<string, string | undefined> | null;
+  /** Preserve the caller's working directory (`--same-dir`). A service otherwise starts in the
+   *  manager's default (`/` or `$HOME`), while the scope arm inherited the caller's cwd — scripts
+   *  that fall back to `process.cwd()` would silently change what they read. */
+  sameDir?: boolean;
+}
+
+/** What `-E` forwarding could and could not carry. ⛔ `dropped` is reported, never swallowed: a
+ *  variable the unit did not receive must be visible to whoever reads the anchor log (硬规则 3b). */
+export interface ServiceEnvForwarding {
+  args: string[];
+  /** Variable names NOT forwarded, as `<NAME> (<why>)`. */
+  dropped: string[];
+}
+
+/** Build the `-E NAME=VALUE` pairs that hand `env` to a transient service. Names must be valid
+ *  POSIX/systemd names and values must be single-line — systemd's environment parser splits on
+ *  newlines, so such a value cannot be carried verbatim; ⛔ we name it instead of truncating it. */
+export function serviceEnvArgs(env: Record<string, string | undefined> | null | undefined): ServiceEnvForwarding {
+  const args: string[] = [];
+  const dropped: string[] = [];
+  if (!env) return { args, dropped };
+  for (const [name, value] of Object.entries(env)) {
+    if (value === undefined) continue;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      dropped.push(`${name} (not a valid environment variable name)`);
+      continue;
+    }
+    if (/[\r\n]/.test(value)) {
+      dropped.push(`${name} (value spans lines — systemd's environment parser would truncate it)`);
+      continue;
+    }
+    args.push("-E", `${name}=${value}`);
+  }
+  return { args, dropped };
+}
+
+/**
+ * THE argv builder for a `systemd-run --user --service` envelope — the restart-protected arm.
+ *
+ * ⛔ NOT `--scope`: the two are mutually exclusive unit TYPES, and the difference is load-bearing.
+ *   · `--scope` execs the inner argv IN PLACE (pid preserved), which is what makes the serve host's
+ *     pid/lock semantics work — and it is exactly why a scope cannot carry `Restart=`.
+ *   · `--service` FORKS: `systemd-run` returns while the unit's `MainPID` is a DIFFERENT process.
+ *     ⇒ a caller of this builder MUST resolve the pid from `MainPID` (see
+ *     `readAnchorUnitMainPid` in `plugin/scripts/driver-runtime.ts`), never from the spawned
+ *     `systemd-run` pid.
+ *
+ * The property list is `SCOPE_PROPERTY_ARGS` + the limit properties — the SAME arrays the scope arm
+ * passes, so the memory envelope (`MemoryMax`, `MemoryAccounting`, `OOMPolicy=continue`) cannot drift
+ * between the two arms (硬规则 5b).
+ *
+ * `--collect` is kept: with `Restart=on-failure` it reaps the unit once systemd's start rate limit
+ * gives up on a crash loop (default 5 starts / 10s), so a permanently broken anchor leaves a named,
+ * collectable corpse instead of piling units up.
+ */
+export function boundedServiceArgv(
+  innerArgv: string[],
+  limits: ScopeResourceLimits,
+  opts: ServiceLaunchOptions,
+): string[] {
+  return boundedServiceArgvDetailed(innerArgv, limits, opts).argv;
+}
+
+/** `boundedServiceArgv` plus the env-forwarding report (the caller must LOG the dropped names rather
+ *  than let them vanish). Separate return value, ⛔ not a side channel on the argv. */
+export function boundedServiceArgvDetailed(
+  innerArgv: string[],
+  limits: ScopeResourceLimits,
+  opts: ServiceLaunchOptions,
+): { argv: string[]; droppedEnv: string[] } {
+  // ⛔ NO `--service` FLAG: systemd 255's `systemd-run` has none — `--scope` is the only type flag,
+  // and a service is what you get by OMITTING it. (MEASURED 2026-12-16: `--service` is parsed as an
+  // abbreviation of `--service-type=` and swallows the next token ⇒
+  // `Failed to start transient service unit: Invalid Type setting: --collect`.)
+  // ⇒ the service arm is recognisable by `--unit=<name>.service` + a `Restart=` property + the
+  // ABSENCE of `--scope`. `unitType` is therefore not re-derivable from argv — it is carried by the
+  // resolved envelope (`ResolvedScopeEnvelope.unitType`) and by the unit-name suffix.
+  const argv = [SYSTEMD_RUN_BIN, "--user", "--collect", `--unit=${opts.unit}`];
+  if (opts.sameDir) argv.push("--same-dir");
+  argv.push(...SCOPE_PROPERTY_ARGS, ...scopeLimitPropertyArgs(limits));
+  argv.push(
+    `--property=Restart=${opts.restart.policy}`,
+    `--property=RestartSec=${opts.restart.sec}`,
+    `--property=StartLimitIntervalSec=${SERVICE_START_LIMIT_INTERVAL_SEC}`,
+    `--property=StartLimitBurst=${SERVICE_START_LIMIT_BURST}`,
+  );
+  if (opts.logFile) {
+    argv.push(`--property=StandardOutput=append:${opts.logFile}`, `--property=StandardError=append:${opts.logFile}`);
+  }
+  const env = serviceEnvArgs(opts.env ?? null);
+  argv.push(...env.args);
+  return { argv: [...argv, ...innerArgv], droppedEnv: env.dropped };
+}
+
 /** The availability probe's argv — a REAL transient scope carrying EXACTLY the properties the real
  *  invocations carry (so a green probe implies the real call can succeed). `argv[0]` is the binary;
  *  the trailing `true` is the no-op member. ⛔ Built by `boundedScopeArgv`, NOT spelled by hand:
@@ -234,11 +399,17 @@ export function systemdScopeAvailable(): boolean {
 /** The transient scope's unit name: `<prefix><root base>-<ts>.scope`. Sanitized to systemd's
  *  allowed character set. ⛔ Not relied on to be globally unique — `systemd-run` itself refuses a
  *  name that already exists, which is the honest failure. */
-export function scopeUnitName(prefix: string, root: string, nowMs: number): string {
+export function scopeUnitName(
+  prefix: string,
+  root: string,
+  nowMs: number,
+  unitType: ScopeUnitType = "scope",
+): string {
   const base = path.basename(path.resolve(root)).replace(/[^A-Za-z0-9_.-]/g, "-").replace(/^[^A-Za-z0-9]+/, "");
   const slug = base === "" ? "root" : base;
-  // systemd's unit-name limit is 255; leave room for the prefix and the ".scope" suffix.
-  return `${prefix}${slug.slice(0, 180)}-${nowMs}.scope`;
+  // systemd's unit-name limit is 255; leave room for the prefix and the unit-type suffix.
+  const suffix = unitType === "service" ? SERVICE_UNIT_SUFFIX : SCOPE_UNIT_SUFFIX;
+  return `${prefix}${slug.slice(0, 180)}-${nowMs}${suffix}`;
 }
 
 /** Round a byte count DOWN to a page boundary, never below one page. The ONE page-alignment routine
@@ -406,6 +577,12 @@ export interface ScopeEnvelopeOptions {
   nowMs?: number;
   /** Test seam: the host-derived fraction. Default = `SCOPE_ENVELOPE_HOST_FRACTION`. */
   totalmemFraction?: number;
+  /** The unit type to create. Default `"scope"` (the serve host + the suite, which must keep the
+   *  in-place-exec pid semantics); the ANCHOR passes `"service"` so it can carry a restart policy. */
+  unitType?: ScopeUnitType;
+  /** The restart policy to carry. ⛔ REQUIRED by `unitType: "service"`, ⛔ ILLEGAL with `"scope"`
+   *  (a `.scope` has no `Restart=` — advertising one would be a value the mechanism cannot honour). */
+  restart?: UnitRestartPolicy | null;
 }
 
 /** Resolve whether to wrap and with what. **Pure** once its inputs are injected ⇒ two hosts with
@@ -416,6 +593,8 @@ export function resolveScopeEnvelope(opts: ScopeEnvelopeOptions): ResolvedScopeE
   if (!available) {
     return {
       envelope: "none",
+      unitType: null,
+      restart: null,
       memoryMax: null,
       source: null,
       unit: null,
@@ -436,11 +615,19 @@ export function resolveScopeEnvelope(opts: ScopeEnvelopeOptions): ResolvedScopeE
     memoryMax = defaultScopeMemoryMax(opts.totalmemBytes ?? os.totalmem(), opts.totalmemFraction);
     source = "host-derived";
   }
+  const unitType: ScopeUnitType = opts.unitType ?? "scope";
+  // ⛔ A restart policy on a scope is a value the mechanism CANNOT honour (`Restart=` does not exist
+  // on a `.scope`), so it is dropped rather than reported — and the resolved envelope says `restart:
+  // null`, which is the honest reading (硬规则 3b: an unavailable capability must not share a shape
+  // with an applied one).
+  const restart = unitType === "service" ? (opts.restart ?? null) : null;
   return {
-    envelope: "scope",
+    envelope: unitType,
+    unitType,
+    restart,
     memoryMax,
     source,
-    unit: scopeUnitName(opts.prefix, opts.root, opts.nowMs ?? Date.now()),
+    unit: scopeUnitName(opts.prefix, opts.root, opts.nowMs ?? Date.now(), unitType),
     reason: null,
   };
 }
@@ -453,12 +640,42 @@ export function resolveScopeEnvelope(opts: ScopeEnvelopeOptions): ResolvedScopeE
  *  passed only when present (⛔ never as an "equivalent-unlimited" literal).
  *
  *  Since `boundedScopeArgv` exists this is a thin, serve-shaped CALL of it — ⛔ not a second argv
- *  builder (硬规则 5b). The suite's envelope goes through the same function. */
+ *  builder (硬规则 5b). The suite's envelope goes through the same function.
+ *
+ *  ── THE SERVICE ARM (2026-12-16, gap-anchor-transient-scope-has-no-restart-policy) ─────────────
+ *  When the resolved envelope says `"service"` this dispatches to `boundedServiceArgv` instead — a
+ *  DIFFERENT unit type with different pid semantics (fork, not in-place exec). The serve host's
+ *  envelope is still resolved with the default `"scope"` unit type, so `resolveServeEnvelope`'s
+ *  behaviour is unchanged; only the anchor asks for `"service"`. */
 export function scopeLaunchArgv(
   innerArgv: string[],
-  res: { envelope: "scope" | "none"; memoryMax: string | null; unit: string | null },
+  res: {
+    envelope: "scope" | "service" | "none";
+    memoryMax: string | null;
+    unit: string | null;
+    restart?: UnitRestartPolicy | null;
+  },
+  opts: {
+    logFile?: string | null;
+    /** Forwarded only on the SERVICE arm (a scope inherits the environment by being the same
+     *  process tree; a service does not — see `ServiceLaunchOptions.env`). */
+    env?: Record<string, string | undefined> | null;
+    sameDir?: boolean;
+  } = {},
 ): string[] {
   if (res.envelope === "none" || !res.unit) return innerArgv;
+  // ⛔ Dispatch on the RESOLVED unit type, never on "is a restart policy present": a service without
+  // a policy would silently become a scope (pid semantics flip with it), and a scope carrying a
+  // policy would advertise a restart that systemd ignores.
+  if (res.envelope === "service" && res.restart) {
+    return boundedServiceArgv(innerArgv, { memoryMax: res.memoryMax }, {
+      unit: res.unit,
+      restart: res.restart,
+      logFile: opts.logFile ?? null,
+      env: opts.env ?? null,
+      sameDir: opts.sameDir ?? false,
+    });
+  }
   return boundedScopeArgv(innerArgv, { memoryMax: res.memoryMax }, { collect: true, unit: res.unit });
 }
 

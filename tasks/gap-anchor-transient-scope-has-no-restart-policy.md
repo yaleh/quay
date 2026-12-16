@@ -4,7 +4,7 @@ title: AC-978 的产出节奏只有观测没有修复：anchor 以 systemd trans
   Restart 策略），2026-12-15T23:52Z 无痕死亡后 7h54m 无人接手，主指标载体的生产回合出现 8h21m 空洞 —— 把
   anchor 生命周期交给带 Restart=on-failure 的 transient **service**，并修好 `--unit` 的
   MainPID 语义
-status: ready
+status: done
 labels:
   - gap
   - defect

@@ -107,7 +107,9 @@ test("AC1(a) — MemoryMax is host-derived: two injected host sizes give two dif
 
 test("AC1(b) — an explicitly empty override string yields NO -p MemoryMax= (and still an envelope)", () => {
   const res = resolveAnchorEnvelope({ root: "/w/x", totalmemBytes: 64 * GIB, limitsRaw: "", systemdRun: true, nowMs: 7 });
-  assert.equal(res.envelope, "scope");
+  // 2026-12-16: the anchor's unit type is `service` (restart-protected). The memory contract below is
+  // unchanged — only the unit TYPE the same envelope rides on moved (see driver-anchor-restart-policy).
+  assert.equal(res.envelope, "service");
   assert.equal(res.memoryMax, null);
   assert.equal(res.source, "env-unlimited");
   const argv = anchorLaunchArgv(["node", "driver-anchor.ts", "__anchor"], res);
@@ -146,7 +148,10 @@ test("AC1(c) — systemd-run unavailable ⇒ envelope:'none' is PRESENT and name
 
 test("AC5 — the enveloped argv ends with the inner argv (no shell ⇒ in-place exec keeps the pid)", () => {
   const inner = ["node", "--experimental-strip-types", "/w/driver-anchor.ts", "__anchor", "--root", "/w/x", "--takeover", "42"];
-  const res = resolveAnchorEnvelope({ root: "/w/x", totalmemBytes: 64 * GIB, limitsRaw: undefined, systemdRun: true, nowMs: 3 });
+  // ⚠️ `unitType: "scope"` pins THIS test's subject — the in-place-exec arm. Production moved to the
+  // service arm (fork ⇒ `MainPID`, pinned by driver-anchor-restart-policy.test.mjs); the scope arm is
+  // still reachable and still has to keep the inner argv as its tail.
+  const res = resolveAnchorEnvelope({ root: "/w/x", totalmemBytes: 64 * GIB, limitsRaw: undefined, systemdRun: true, nowMs: 3, unitType: "scope" });
   const argv = anchorLaunchArgv(inner, res);
   assert.deepEqual(argv.slice(argv.length - inner.length), inner, "inner argv must be the tail — no `bash -c` in between");
   assert.equal(argv[0], "systemd-run");
@@ -179,7 +184,9 @@ test("the env seam is read through when nothing is injected (and only then)", ()
 
 test("readAnchorEnvelope — this process is NOT in this mechanism's scope: named reason, ⛔ not a bare 'none'", () => {
   const reading = readAnchorEnvelope();
-  if (reading.envelope === "scope") {
+  // Both unit TYPES are this mechanism's envelope: `.service` since 2026-12-16, `.scope` before it
+  // (an old anchor still in flight reads as `scope`, ⛔ not as "no envelope").
+  if (reading.envelope === "scope" || reading.envelope === "service") {
     assert.equal(reading.unit.startsWith(ANCHOR_UNIT_PREFIX), true);
     assert.equal(typeof reading.memoryMax, "string");
   } else {
@@ -195,14 +202,17 @@ test("AC4 — real-cgroup negative control: the KERNEL OOM-kills the hog inside 
     t.skip("not-evaluated: systemd-run --user --scope unavailable on this host — the cgroup control did not run");
     return;
   }
-  const res = resolveAnchorEnvelope({ root: "/w/negctl", systemdRun: true, limitsRaw: "MemoryMax=256M" });
+  // ⚠️ `unitType: "scope"` on purpose: this control is a ONE-SHOT unit whose `memory.events` are read
+  // back after it dies, and it reads them from a `--scope` (the in-place arm). A service arm would
+  // additionally restart it on the OOM (Restart=on-failure) and make the fixture non-terminating.
+  const res = resolveAnchorEnvelope({ root: "/w/negctl", systemdRun: true, limitsRaw: "MemoryMax=256M", unitType: "scope" });
   // gap-oom-fixture-unit-naming-and-classifier — NAME the control's scope. `res` is plain data
   // (`resolveAnchorEnvelope` is pure); overriding `unit` here keeps the production anchor prefix
   // untouched while making THIS deliberate OOM distinguishable in `journalctl -k` (the kernel records
   // the unit in `oom_memcg=`). Everything below asserts against `named.unit`, ⛔ not the auto name.
   const controlUnit = `${NEGCTL_OOM_UNIT_PREFIX}anchor-${Date.now()}-${process.pid}.scope`;
   assert.equal(controlUnit.startsWith(ANCHOR_UNIT_PREFIX), false, "the control must NOT pose as a production anchor scope (else a real anchor OOM and this control would share a name shape)");
-  const named = { ...res, unit: controlUnit };
+  const named = { ...res, unit: controlUnit, unitType: "scope", restart: null };
   const inner = [process.execPath, "-e", oomControlScript()];
   const argv = anchorLaunchArgv(inner, named);
   // 让 OOM 确定发生：不许逃进 swap（否则内存在足够 swap 的宿主上可能「换出去而不是被杀」）。
@@ -247,7 +257,10 @@ test("AC4 — real-cgroup negative control: the KERNEL OOM-kills the hog inside 
 
 test("planned == kernel-in-effect == systemctl reading (all three, read from INSIDE the live scope)", () => {
   const planned = "268435456";
-  const res = resolveAnchorEnvelope({ root: "/w/x", totalmemBytes: 64 * GIB, limitsRaw: `MemoryMax=${planned}`, systemdRun: true });
+  // `unitType: "scope"` — this case reads the kernel/systemctl readings from a SYNCHRONOUS one-shot
+  // unit (spawnSync waits for the member's exit), which is the scope arm's shape; the service arm is
+  // pinned by driver-anchor-restart-policy.test.mjs.
+  const res = resolveAnchorEnvelope({ root: "/w/x", totalmemBytes: 64 * GIB, limitsRaw: `MemoryMax=${planned}`, systemdRun: true, unitType: "scope" });
   const argv = anchorLaunchArgv([process.execPath, "-e", "0"], res);
   const idx = argv.indexOf(`MemoryMax=${planned}`);
   assert.ok(idx > 0 && argv[idx - 1] === "-p", `property must be passed as a -p pair: ${argv.join(" ")}`);
