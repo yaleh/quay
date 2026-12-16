@@ -331,6 +331,59 @@ test("AC3 — 没有活着的宿主承载该 kind ⇒ not-evaluated:no-host（�
 // 现场（本轮实测）：旧实现 `Number(process.env.X ?? "")` 里 `Number("") === 0` ⇒ env **没设**时
 // `kindSilenceMs()` 返回 0 = 静默关闭看门狗 ⇒ 2h 缺省是死代码，生产上那个看门狗从未生效。
 // 这一支必须能取假：把「未设置」解析成 0 时本测试红。
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-meta-kindheartbeatmap：观测窗只限定**归因**，不得压制一次已经超限的静默
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// 现场（任务 Finding，meta-driver 机械采集 2026-12-16T08:07:40Z）：旧实现 `referenceMs =
+// `Math.max(lastTsMs, hostStartedAtMs)` ⇒ `staleMs` 被折算成「本 anchor 已运行多久」，加上观测窗分支
+// 要求 `nowMs - hostStartedAtMs < limitMs`，于是**只要 anchor 重启得比观测窗更频繁**（生产实测 342 次
+// 重启），一个载体已静默 8h30m（`drivers.quality.staleSecs`=30549，上限 2h）的 kind **永久**落
+// `not-evaluated:observation-window-too-short`：六个 kind 里五个在推进，quality 一个是死的，而没有任何
+// 读数会报红。⇒ 判定顺序必须是「超限静默先判 stalled」，观测窗只对**未超限**的静默生效。
+test("gap-meta-kindheartbeatmap — 载体静默超过上限时，刚重启的宿主（观测窗未满）⛔ 不得把它压成 not-evaluated：必须 stalled，且 staleMs 是**真实静默**而非 anchor uptime", (t) => {
+  const root = makeRoot("khb-overlimit");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const limitMs = 2 * 60 * 60_000; // 生产缺省（2h）
+  const nowMs = Date.now();
+  const silenceMs = 8 * 60 * 60_000; // 生产读数：8h30m 未推进
+  fs.writeFileSync(
+    path.join(root, ".quay", CARRIER),
+    JSON.stringify({ round: 1, ts: new Date(nowMs - silenceMs).toISOString() }) + "\n",
+    "utf8",
+  );
+  // 宿主 = 30 分钟前刚起来的 anchor（观测窗远未跑满一个上限）—— 这正是旧实现在生产上的常态。
+  const h = kindHeartbeat(root, KIND, { nowMs, limitMs, hostStartedAtMs: nowMs - 30 * 60_000 });
+  assert.equal(h.state, "stalled", `载体已静默 8h（上限 2h）⇒ stalled（实际 ${h.state}:${h.reason}）`);
+  assert.equal(h.reason, null, "stalled 是一个判定，不是「未评估」");
+  assert.equal(h.staleMs, silenceMs, "staleMs 必须是真实静默（⛔ 不是 anchor 的 uptime 30min）");
+  assert.ok(h.staleMs > limitMs, "过期判据：staleMs 必须越过上限，否则这条断言不测量任何东西");
+
+  // 负控制 A：观测窗**没有**被删掉 —— 未超限的静默 + 刚起来的宿主仍落第三态（⛔ 不是 advancing）。
+  // （若实现直接删掉观测窗分支，本臂会红：那会让每次 anchor 重启都先把所有 kind 报一遍停摆。）
+  const freshRoot = makeRoot("khb-window");
+  t.after(() => fs.rmSync(freshRoot, { recursive: true, force: true }));
+  fs.writeFileSync(
+    path.join(freshRoot, ".quay", CARRIER),
+    JSON.stringify({ round: 1, ts: new Date(nowMs - 60_000).toISOString() }) + "\n",
+    "utf8",
+  );
+  const subLimit = kindHeartbeat(freshRoot, KIND, { nowMs, limitMs, hostStartedAtMs: nowMs - 60_000 });
+  assert.equal(subLimit.state, "not-evaluated", "静默 1min（< 2h）且宿主刚起来 ⇒ 观测窗未满");
+  assert.equal(subLimit.reason, "observation-window-too-short");
+  assert.equal(subLimit.staleMs, 60_000, "该臂的 staleMs 也是真实静默");
+
+  // 负控制 B：宿主起来**之后**观察到过推进、且未超限 ⇒ advancing（观测窗不误伤健康 kind）。
+  const healthyRoot = makeRoot("khb-healthy");
+  t.after(() => fs.rmSync(healthyRoot, { recursive: true, force: true }));
+  fs.writeFileSync(
+    path.join(healthyRoot, ".quay", CARRIER),
+    JSON.stringify({ round: 2, ts: new Date(nowMs - 10_000).toISOString() }) + "\n",
+    "utf8",
+  );
+  const healthy = kindHeartbeat(healthyRoot, KIND, { nowMs, limitMs, hostStartedAtMs: nowMs - 60_000 });
+  assert.equal(healthy.state, "advancing", "宿主启动之后有推进且未超限 ⇒ advancing");
+});
+
 test("AC1 前置 — kindSilenceMs(): 未设置/空串走 2h 缺省（⛔ 不是 0=关闭），显式 0 才关闭，非数字回落缺省", () => {
   assert.equal(kindSilenceMs({}), KIND_SILENCE_MS_DEFAULT, "未设置 ⇒ 缺省（⛔ 不是 0）");
   assert.equal(kindSilenceMs({ QUAY_ANCHOR_KIND_SILENCE_MS: "" }), KIND_SILENCE_MS_DEFAULT, "空串 ⇒ 缺省（⛔ 不是 0）");
