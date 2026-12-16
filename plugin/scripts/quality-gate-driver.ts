@@ -130,7 +130,7 @@ import { defaultDriverConfig, loadDriverConfig } from "./driver-config.ts";
 // SPEC-capability-planes-and-mechanism-lifecycle §5.2：probe 轨道（`.quay/config.yml` `loop.routines:`
 // 的 interval 例程 → 派 fresh-context 探针 → 结构化 finding 落载体）。本 driver 是承载它的活调用点
 // （§5.1：⛔ 不为 probe 新造 driver kind——Layer 1b 的 RoutineSpec 已经是 probe 抽象）。
-import { PROBE_ROLE_DEFAULT, llmProbeRoutine, probeRoutinesFromConfig, type RoutineDecl } from "./probe-routine.ts";
+import { PROBE_ROLE_DEFAULT, llmProbeRoutine, probeRoutinesFromConfig, readLastRunMap, ROUTINE_LAST_RUN_REL, type RoutineDecl } from "./probe-routine.ts";
 // TASK-SEMANTIC 轨道（task gap-quay-task-semantic-maintenance-routine，GOAL-920 S2）：`loop.routines:`
 // 的第三形态 `routine: task-semantic` —— 声明式地把一条**内建 TS 例程**挂上本 driver 的例程表。
 // 与 probe 轨道的区别是**它不派 agent**：例程自己全量扫描 task store、只对 dirty section 走
@@ -3982,8 +3982,15 @@ export function computeRoundRecord(args: {
   stoppedMidRound?: boolean;
   /** 本轮跑过的每条例程实际生效的看门狗读数（见 `RoutineWatchdogReading`）。 */
   watchdogs?: readonly RoutineWatchdogReading[];
+  /** 本轮**第二道 due 时钟**（`RoutineSpec.forceDue`）判为「强制调用」的例程名（表序）。
+   *  ⛔ 缺省 `[]` 而非缺席：`[]` = 求值过、无强制项；字段缺席只可能是本实现之前写下的旧记录
+   *  （硬规则 3b：两种态不共形）。 */
+  forceDueRoutines?: readonly string[];
+  /** 本轮 `forceDue` **读不到输入**（`evaluated:false`）的例程名。它与 `forceDueRoutines:[]` 不同形：
+   *  「判不了 ⇒ 回落到间隔」不是「判过、不需要强制」（硬规则 3b）。 */
+  forceDueUnevaluated?: readonly string[];
 }): Record<string, unknown> {
-  const { round, runId, pid, at, facts, halted = false, skippedRoutines = [], stoppedMidRound = false, watchdogs = [] } = args;
+  const { round, runId, pid, at, facts, halted = false, skippedRoutines = [], stoppedMidRound = false, watchdogs = [], forceDueRoutines = [], forceDueUnevaluated = [] } = args;
   // 轮级界 = 本轮各例程界里的**最大**有限值；没有任何有限界（未跑 / 全部不设限）⇒ null。
   // ⛔ 不折成 0 或 Infinity：那两种取值会与「设了一个界」同形（硬规则 3b）。
   const finite = watchdogs.map((w) => w.watchdogMs).filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
@@ -3993,6 +4000,11 @@ export function computeRoundRecord(args: {
     //   （硬规则 3b）。⛔ 不含任何「半轮当成完成」的字段——`facts` 里那条 not-evaluated 才是读数。
     stopped_mid_round: stoppedMidRound,
     skipped_routines: [...skippedRoutines],
+    // 第二道 due 时钟的读数（tasks/gap-goal918-carrier-remeasure-invocation-interval-gate）：
+    // 每轮**都在场**——`[]` 是「求值过、无强制项」，缺席只可能是本实现之前写下的旧记录
+    // （⛔ 两者不同形，硬规则 3b）。`forceDueUnevaluated` 是「判不了」这一态的独立读数。
+    forceDueRoutines: [...forceDueRoutines],
+    forceDueUnevaluated: [...forceDueUnevaluated],
     // 看门狗读数（逐例程 + 轮级最大值）：`watchdogMs` 让「这次的界是多少」当场可查。
     // ⛔ 丢掉内部的 `ms`（可能 Infinity ⇒ JSON 变 null，与「没有界」同形）。
     watchdogs: watchdogs.map((w) => ({ routine: w.routine, watchdogMs: w.watchdogMs, bounded: w.bounded, source: w.source })),
@@ -4243,7 +4255,21 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
   // 只停【这一个】循环（收敛后多个 kind 同进程，`kill -TERM <pid>` 不再能只停一个）。
   registerKindStop(kindOfLoop, stopCtl.requestStop);
 
-  const lastRun: Record<string, number> = {};
+  // 例程 interval 调度的窗口状态。**从持久表播种**（tasks/gap-goal918-carrier-remeasure-invocation-
+  // interval-gate）：例程自己的 ⑧ 持久尝试窗口读的就是 `.quay/routine-last-run.json`，而这道
+  // `scheduleIsDue` 门过去只看进程内存 ⇒ 重启后「从未跑过」⇒ 每条例程都 due，与 ⑧ 的读数**分叉**。
+  // 分叉在 AC-977 上的代价是判据不可观测：一个「间隔未到、但状态变更要求重测」的轮，若本门说 due，
+  // 强制调用与「碰巧间隔到了」在轮记录里同形（硬规则 3b）。播种是**读**；例程仍在每次尝试后自己写戳。
+  // ⛔ 只在 `routines` 里出现的名字进入种子（持久表还带 `@producer_identity` 之类的兄弟键）。
+  const lastRun: Record<string, number> = (() => {
+    const durable = readLastRunMap(path.join(path.resolve(root), ROUTINE_LAST_RUN_REL)) as Record<string, unknown>;
+    const seed: Record<string, number> = {};
+    for (const r of routines) {
+      const v = durable[r.name];
+      if (typeof v === "number" && Number.isFinite(v) && v > 0) seed[r.name] = v;
+    }
+    return seed;
+  })();
   let round = 0;
   while (!stopCtl.isStopRequested()) {
     round += 1;
@@ -4267,9 +4293,41 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
     // 本轮**跑过的**每条例程实际生效的看门狗读数（见 `RoutineWatchdogReading`）——进轮记录，
     // 让「这次的界是多少、它是派生的还是缺省」当场可查。
     const watchdogs: RoutineWatchdogReading[] = [];
+    // ── 第二道 due 时钟：**每轮开头、在任何需 spawn 的例程之前**求值一次 ──────────────────────
+    // （tasks/gap-goal918-carrier-remeasure-invocation-interval-gate）线程间纯 interval ⇒ 一条
+    // 状态变更（生产者 blob 变了 / 载体不是测量 / goal AC 集漂移）在间隔边界之前**调不到**例程体内
+    // 的 ⑤b/⑤c/⑤d ⇒ 那些闸在生产上一次都执行不到（实测 8.5h 零次重测）。这里把「调不调用」的判定
+    // 挪到轮的头部队列：谓词为真 ⇒ 本轮无条件调用（绕过 `scheduleIsDue`），且**排在轮的头部**，
+    // ⛔ 不排在表位等兄弟跑完（AC2）。
+    // ⛔ 它只决定「调不调用」：spawn 频率仍由例程内部的 ⑧ 窗口 +「每 blob 一次」的签名戳封顶。
+    // ⛔ 三态（硬规则 3b）：`evaluated:false`（读不到输入）⇒ 不强制 + 名字进 `forceDueUnevaluated`，
+    //    与「求值过、无强制项」在轮记录里不同形。
+    const forced = new Set<string>();
+    const forceDueUnevaluated: string[] = [];
     for (const r of routines) {
+      if (typeof r.forceDue !== "function") continue;
+      let reading: Awaited<ReturnType<NonNullable<RoutineSpec["forceDue"]>>>;
+      try {
+        reading = await r.forceDue();
+      } catch (e) {
+        // 谓词抛错 ⇒ 「判不了」：⛔ 不把抛错读成「需要重测」（那会把一次坏谓词变成每轮 spawn），
+        // 也⛔ 不静默（名字进轮记录的未评估列表，stderr 落痕）。
+        forceDueUnevaluated.push(r.name);
+        process.stderr.write(`quality-gate-driver: force-due predicate threw for routine '${r.name}' — ${(e as Error)?.message ?? String(e)}\n`);
+        continue;
+      }
+      if (reading?.forced === true) forced.add(r.name);
+      else if (reading?.evaluated !== true) forceDueUnevaluated.push(r.name);
+    }
+    // 强制例程排在**头部**（表序内稳定），其余例程逐字沿用原顺序与原判定。
+    const runOrder: RoutineSpec[] = [
+      ...routines.filter((r) => forced.has(r.name)),
+      ...routines.filter((r) => !forced.has(r.name)),
+    ];
+    for (const r of runOrder) {
       const state = { now: Date.now(), lastRun: lastRun[r.name] };
-      if (!scheduleIsDue(r.schedule, state)) continue;
+      // 强制调用 = 绕过间隔门；非强制例程的判定逐字不变（间隔未到就不调用）。
+      if (!forced.has(r.name) && !scheduleIsDue(r.schedule, state)) continue;
       // ① 轮内边界：停机请求到达之后**不再启动**任何 due 例程。⛔ `lastRun` 不为被跳过的例程推进
       //    ——它没跑（硬规则 3b：没跑与跑过不得同形），名字进 `skipped_routines` 落进轮记录。
       if (stopCtl.isStopRequested()) { skipped.push(r.name); continue; }
@@ -4305,6 +4363,8 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
     const rec = computeRoundRecord({
       round, runId, pid: process.pid, at: new Date().toISOString(), facts, halted,
       skippedRoutines: skipped, stoppedMidRound, watchdogs,
+      // 第二道 due 时钟的读数：`[]` = 求值过、无强制项（⛔ 不是「字段缺席」）；未评估项单独一列。
+      forceDueRoutines: [...forced], forceDueUnevaluated,
     });
     try {
       fs.mkdirSync(path.dirname(roundLogFile), { recursive: true });

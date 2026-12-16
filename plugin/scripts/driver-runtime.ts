@@ -4209,12 +4209,38 @@ export class StoppedMidRoundError extends Error {
 
 export const isStoppedMidRound = (e: unknown): e is StoppedMidRoundError => e instanceof StoppedMidRoundError;
 
+/** 一条例程的**第二道 due 时钟**（force-due）的读数（tasks/
+ *  gap-goal918-carrier-remeasure-invocation-interval-gate，GOAL-918 / AC-977）。
+ *
+ *  WHY 需要它：`schedule` 是**纯 interval**。一条例程内部的 ⑤b/⑤c/⑤d 状态变更闸（生产者身份失配 /
+ *  载体不是测量 / goal AC 集漂移）都写在 `run()` 里，而 `scheduleIsDue` 一说「未到」，`run()` 一次都
+ *  不会被调用 ⇒ 那些闸一次都执行不到，红窗由**别的**例程的间隔与表位决定（实测 8.5h 零次重测）。
+ *  本读数就是那道门之前的一半：**廉价、零 spawn、可每轮求值**的谓词，为真 ⇒ 本轮无条件调用该例程。
+ *
+ *  ⛔ 它**不是**「更频繁地 spawn」：spawn 频率仍由例程自己内部的 ⑧ 持久尝试窗口 +「每 blob 一次」的
+ *  签名戳封顶（本谓词只决定「调不调用」，不决定「跑不跑生产者」）。
+ *  ⛔ 三态而非布尔（硬规则 3）：`evaluated:false` 是「判不了」，它与「判过、不需要强制」不同形 ——
+ *  两者都不得强制（判不了就回落到间隔，行为与未接本机制时逐字相同）。 */
+export interface RoutineForceDueReading {
+  /** 这道第二时钟是否**强制**本轮调用该例程（绕过 `scheduleIsDue`）。 */
+  forced: boolean;
+  /** 枚举的原因（`forced` 时非空）；`null` ⇔ 未强制。 */
+  reason: string | null;
+  /** 谓词是否**读得到输入**。`false` ⇒ `forced:false` 的含义是「判不了 ⇒ 回落到间隔」，
+   *  ⛔ 不是「判过且不需要」。轮记录据它把两者分开（`forceDueUnevaluated`）。 */
+  evaluated: boolean;
+}
+
 /** 一条例程（name + schedule 判定 + run(ctx) → Facts[]）。ctx 可选——不读 halt 的例程定义无需该参数；
  *  需按 halt 挡 spawn 的例程用 ctx.halted（只挡动作，不挡观测）。 */
 export interface RoutineSpec {
   name: string;
   schedule: Parameters<typeof isDue>[0];
   run(ctx?: RoutineRunContext): Fact[] | Promise<Fact[]>;
+  /** 可选的第二道 due 时钟（见 `RoutineForceDueReading`）：每轮**开头**、在任何需 spawn 的例程
+   *  之前求值一次；为真 ⇒ 本轮无条件调用本规程（并排在轮的**头部**，⛔ 不排在表位等兄弟跑完）。
+   *  缺席 ⇒ 永不强制的老行为逐字不变。 */
+  forceDue?(): RoutineForceDueReading | Promise<RoutineForceDueReading>;
 }
 
 /** schedule（Layer 1b）：复用 routine-scheduler.ts 的判定函数，⛔ 不新造定时器。 */

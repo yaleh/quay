@@ -722,6 +722,89 @@ export function buildThroughputAbRefreshTrigger(gates: {
   return parts.length === 0 ? null : (parts.join("+") as ThroughputAbRefreshTrigger);
 }
 
+// ── THE SECOND DUE CLOCK, EVALUATED BEFORE THE ROUTINE IS INVOKED (the invocation-timing gate) ──
+// WHY THIS EXISTS (measured 2026-12-16T08:10Z; tasks/gap-goal918-carrier-remeasure-invocation-
+// interval-gate): every gate above lives INSIDE `runThroughputAbRefreshRound`, and the only
+// production caller is the quality driver's routine loop, which invokes a routine only when
+// `scheduleIsDue(r.schedule, …)` says yes — a PURE interval (120m). So a producer source change
+// (the carrier binds `bf5238f…`, the producer on disk is `a070d64…`) is judged `due` by ⑤b on every
+// round, and the round still never calls this function until the interval boundary: the ⑤b
+// state-change bypass of ⑧ (gap-goal918-producer-identity-bypasses-durable-window) was UNREACHABLE
+// in production — it correctly fixed the spawn gate of a routine that was never invoked. The red
+// window is therefore unbounded: it is decided by the OTHER routines' intervals and table positions
+// (measured: 8.5h with zero re-measures; `throughput-ab-refresh` is 17/18 in the table, worst case
+// ≈ 17 × the 30min routine watchdog).
+//
+// The fix is one cheap, ZERO-SPAWN, per-round-evaluable predicate that answers "is a re-measure
+// forced by a STATE CHANGE right now?" — ⑤b (producer identity), ⑤c (the carrier is not a
+// measurement) and ⑤d (the published AC set drifted). The driver evaluates it at the head of every
+// round; `forced` invokes this routine unconditionally (bypassing `scheduleIsDue`) and at the HEAD of
+// the round, so the re-measure is not queued behind routines that have nothing to do with it.
+// ⛔ The SPAWN is still capped by ⑧ + the per-blob signature stamp below: this predicate decides
+// WHETHER the routine runs, never whether the producer is spawned. A persistently stale carrier
+// therefore costs at most one spawn per new observation, exactly as before.
+// ⛔ The age gate is deliberately NOT part of this reading: `scheduleIsDue` already bounds age (the
+// interval is 120m, the max age 6h), and a reading that folded age in would make "forced" fire on
+// every round after a quiet period — i.e. it would re-measure by wall clock, not by state change.
+// ⛔ ONE implementation of every comparison (hard rule 5b): this predicate reuses
+// `readThroughputAbCarrier` / `readProducerBindingBlock` / `readProducerIdentity` /
+// `classifyProducerIdentity` / `producerIdentityForcesRemeasure` / `readCarrierGoalOutcomeAcSet` /
+// `readActiveGoalAcIds` / `classifyGoalOutcomeAcSet` / `goalOutcomeAcSetForcesRemeasure` /
+// `buildThroughputAbRefreshTrigger` — the SAME functions the round body uses, so "forced" and the
+// round's own `trigger` can never disagree.
+
+/** The force-due reading: the composite trigger with the AGE component deliberately absent, plus the
+ *  three gate states (so a reader of the round record / a test can see WHICH clock fired). */
+export interface ThroughputAbForceDueReading {
+  /** The composite state-change trigger — `null` ⇔ no state change forces a re-measure. */
+  trigger: ThroughputAbRefreshTrigger;
+  producerIdentity: ProducerIdentityState;
+  carrierMeasurement: CarrierMeasurement;
+  goalOutcomeAcSet: GoalOutcomeAcSetState;
+  /** Was there a carrier to judge at all? `false` ⇒ `trigger:null` means "could not judge", NOT
+   *  "judged current" (hard rule 3b) — the routine falls back to its interval, exactly as it did
+   *  before this mechanism existed. */
+  evaluated: boolean;
+  detail: string | null;
+}
+
+/** Evaluate the state-change force-due predicate for ONE workspace root. Cheap (one carrier JSON
+ *  read + one `git hash-object` + the `goals/*.md` frontmatter read), ZERO spawn, never throws. */
+export function evaluateThroughputAbForceDue(root: string): ThroughputAbForceDueReading {
+  const resolved = path.resolve(root);
+  const carrier = readThroughputAbCarrier(resolved);
+  if (carrier.state !== "ok" || carrier.carrier === null) {
+    return {
+      trigger: null,
+      producerIdentity: "unavailable",
+      carrierMeasurement: "unknown",
+      goalOutcomeAcSet: "carrier-unreadable",
+      evaluated: false,
+      detail: carrier.detail ?? `${CARRIER_REL} is not readable`,
+    };
+  }
+  const binding = readProducerBindingBlock(carrier.carrier);
+  const producer = readProducerIdentity(resolved);
+  const identity = classifyProducerIdentity(binding, producer);
+  const carrierAcSet = readCarrierGoalOutcomeAcSet(carrier.carrier);
+  const activeGoalAcs = readActiveGoalAcIds(resolved);
+  const goalOutcomeAcSet = classifyGoalOutcomeAcSet(carrierAcSet, activeGoalAcs);
+  const trigger = buildThroughputAbRefreshTrigger({
+    ageDue: false,
+    identityForces: producerIdentityForcesRemeasure(identity),
+    measurementNotEvaluated: carrier.measurement !== "evaluated",
+    goalOutcomeAcSetForces: goalOutcomeAcSetForcesRemeasure(goalOutcomeAcSet),
+  });
+  return {
+    trigger,
+    producerIdentity: identity,
+    carrierMeasurement: carrier.measurement,
+    goalOutcomeAcSet,
+    evaluated: true,
+    detail: trigger === null ? null : `forced by ${trigger}`,
+  };
+}
+
 // ── THE GOAL-LEVEL VERDICT NEEDS AN ADDRESSEE, NOT ONLY A RE-MEASURE CLOCK (AC-988) ─────────────
 // `goalOutcome` (AC-981 / AC-986 / AC-987) is the goal-level CONCLUSION: `verdict` says whether
 // GOAL-918 is `achieved` / `continue` / `not-achieved`, `notMet` names the ACs still outstanding, and
@@ -1341,9 +1424,26 @@ export function buildThroughputAbRefreshRoutine(
   opts: ThroughputAbRefreshRoutineOptions = {},
 ): RoutineSpec {
   const minutes = read.config?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES;
+  // The SECOND due clock (see `evaluateThroughputAbForceDue`'s header). ⛔ Absent when the routine
+  // is not actually on: `enabled:false` / a malformed section are OBSERVABLE states (the routine
+  // still runs on its interval and records `disabled` / `failed`), but they are not "state changes
+  // that force a re-measure" — forcing them would spawn a Fact per round for a routine that is
+  // deliberately off, which is the noise the kill switch exists to avoid.
+  const forceDue =
+    read.error !== null || read.config?.enabled === false
+      ? undefined
+      : (): { forced: boolean; reason: string | null; evaluated: boolean } => {
+          const reading = evaluateThroughputAbForceDue(root);
+          return {
+            forced: reading.evaluated && reading.trigger !== null,
+            reason: reading.detail,
+            evaluated: reading.evaluated,
+          };
+        };
   return {
     name: ROUTINE_NAME,
     schedule: { kind: "interval", minutes },
+    ...(forceDue ? { forceDue } : {}),
     run: async (ctx) => {
       const roundFact = await runThroughputAbRefreshRound({
         ...opts,
