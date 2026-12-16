@@ -16,12 +16,19 @@ extra: {}
 本轮读数（drivers.goal）= `{"kind":"goal","running":true,"supervisorAlive":false,"driverAlive":true,"carrierRecords":230,"carrierLastTs":"2026-12-16T09:29:26.561Z","carrierUnreadable":[],"staleSecs":940,"lastRoundOutcome":null,"lastRoundOutcomeCarrier":null,"consecutiveFailedRounds":null,"consecutiveFailedRoundsTruncated":false}`，采于 2026-12-16T09:37:41Z，由 meta-driver 机械采集。
 涉及机制关键词：`TAIL_WINDOW_BYTES`（立案前已搜既有任务，无人认领）。
 
-## AC（draft）
-- [ ] `node --experimental-strip-types --input-type=module -e "import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import { driverRoundTerminalReading } from './plugin/scripts/driver-carrier-readings.ts';const d=fs.mkdtempSync(path.join(os.tmpdir(),'rt-win-'));fs.mkdirSync(path.join(d,'.quay'),{recursive:true});const rec={ts:'2026-12-16T00:00:00.000Z',facts:[{name:'goal-ring',state:'ok',value:{pad:'x'.repeat(70000)}}]};fs.writeFileSync(path.join(d,'.quay','goal-round.jsonl'),JSON.stringify(rec)+String.fromCharCode(10));const r=driverRoundTerminalReading(d,'goal');fs.rmSync(d,{recursive:true,force:true});if(r.lastRoundOutcome===null){console.error('a single 70KB round record is invisible to the round-terminal read: '+JSON.stringify(r));process.exit(1)}if(r.lastRoundOutcome!=='verified'){console.error('unexpected terminal outcome '+JSON.stringify(r));process.exit(1)}console.log(JSON.stringify(r))"` ⇒ A single round record larger than the tail window is still read: driverRoundTerminalReading returns terminal outcome 'verified' instead of null.
+## Acceptance Criteria
+- [x] `node --experimental-strip-types --input-type=module -e "import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import { driverRoundTerminalReading } from './plugin/scripts/driver-carrier-readings.ts';const d=fs.mkdtempSync(path.join(os.tmpdir(),'rt-win-'));fs.mkdirSync(path.join(d,'.quay'),{recursive:true});const rec={ts:'2026-12-16T00:00:00.000Z',facts:[{name:'goal-ring',state:'ok',value:{pad:'x'.repeat(70000)}}]};fs.writeFileSync(path.join(d,'.quay','goal-round.jsonl'),JSON.stringify(rec)+String.fromCharCode(10));const r=driverRoundTerminalReading(d,'goal');fs.rmSync(d,{recursive:true,force:true});if(r.lastRoundOutcome===null){console.error('a single 70KB round record is invisible to the round-terminal read: '+JSON.stringify(r));process.exit(1)}if(r.lastRoundOutcome!=='verified'){console.error('unexpected terminal outcome '+JSON.stringify(r));process.exit(1)}console.log(JSON.stringify(r))"` ⇒ A single round record larger than the tail window is still read: driverRoundTerminalReading returns terminal outcome 'verified' instead of null.
 
-## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+## Definition of Done
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+
+## Evidence
+- 判据实跑（worktree `gap-meta-tail-window-bytes`，实现提交 76cee8b71）：输出 `{"lastRoundOutcome":"verified","lastRoundOutcomeCarrier":"/tmp/rt-win-E5kalU/.quay/goal-round.jsonl","consecutiveFailedRounds":0,"consecutiveFailedRoundsTruncated":false}`，exit 0。
+- 取假对照（把 `driverRoundTerminalReading` 的载体读取改回定窗 `readTailRecords(file, TAIL_WINDOW_BYTES)`，其余不动）：同一条命令报 `a single 70KB round record is invisible to the round-terminal read: {"lastRoundOutcome":null,…}`；新增的两条测试转红（`plugin/test/meta-driver.test.mjs`：单条超大轮 / 超大失败轮连续段），既有三条仍绿 ⇒ 判据穿过被测行为、且改坏实现时会红。
+- 不新建并行机制：把 streak 读取器里既有的「窗口按块翻倍」循环抽成 `readTailGrow`（唯一扩窗原语），`trailingNonVerifiedRounds` 与 `driverRoundTerminalReading` 共用同一份。
+- L_G/L_D：该轴仍暗,理由:本轮只在单个既有文件内部重排既有的尾部读取原语，未新增/移动模块或依赖边，依赖结构不变。
+- `plugin/test/meta-driver.test.mjs` 全文件 228/228 通过；`plugin/test/outer-driver.test.mjs` 14/14 通过。
 
 ## Touches
 - `plugin/scripts/driver-carrier-readings.ts`
