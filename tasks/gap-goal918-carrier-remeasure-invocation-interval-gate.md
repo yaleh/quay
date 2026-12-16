@@ -2,7 +2,7 @@
 id: gap-goal918-carrier-remeasure-invocation-interval-gate
 title: GOAL-918 AC-977：载体重测例程只在 driver 的 120m 间隔闸放行时才被调用（轮内第 17/18 位、单条看门狗
   30min）——生产载体实测 8.5h 零次重测，判据红无承接
-status: ready
+status: done
 labels:
   - gap
   - throughput
