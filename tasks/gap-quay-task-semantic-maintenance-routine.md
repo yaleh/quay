@@ -37,12 +37,12 @@ depends_on:
 
 - plugin/scripts/routine-scheduler.ts
 - plugin/scripts/quality-gate-driver.ts
-- plugin/scripts/task-semantic-routine.ts
-- plugin/scripts/task-semantic-lock.ts
-- plugin/scripts/task-semantic-manifest.ts
-- packages/quay/src/semantic/semantic-store.ts
-- packages/quay/src/semantic/task-semantic-service.ts
-- plugin/test/task-semantic-routine.test.mjs
-- plugin/test/task-semantic-routine-locks.test.mjs
-- plugin/test/task-semantic-routine-checkpoint.test.mjs
+- plugin/scripts/task-semantic-routine.ts (new)
+- plugin/scripts/task-semantic-lock.ts (new)
+- plugin/scripts/task-semantic-manifest.ts (new)
+- packages/quay/src/semantic/semantic-store.ts (new)
+- packages/quay/src/semantic/task-semantic-service.ts (new)
+- plugin/test/task-semantic-routine.test.mjs (new)
+- plugin/test/task-semantic-routine-locks.test.mjs (new)
+- plugin/test/task-semantic-routine-checkpoint.test.mjs (new)
 - tasks/gap-quay-task-semantic-maintenance-routine.md
