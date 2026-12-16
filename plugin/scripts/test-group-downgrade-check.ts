@@ -35,7 +35,15 @@
 // (commit message 显式标注理由). e.g. `test: @test-group-downgrade move flaky npm-e2e to serial`.
 //
 // Exit: 0 = no un-reasoned downgrade; 1 = ≥1 violation; 2 = usage/environment error (including a
-// missing baseline commit — 硬规则 3b: a broken baseline FAILS CLOSED, never conflated with green).
+// missing baseline commit — 硬规则 3b: a broken baseline FAILS CLOSED, never conflated with green);
+// 3 = NOT-EVALUATED — a rev SNAPSHOT read failed (硬规则 3b, gap-ac265-develop-ci-second-regression:
+// a batched `git ls-tree` / `git grep` / `git log -S` that could not read a blob used to be folded
+// into "no groups" ⇒ every present file defaulted to `engine` ⇒ the baseline target set came back
+// EMPTY ⇒ the "already-target at baseline ⇒ historical" filter silently stopped filtering and the
+// guard reported PHANTOM violations (measured on the CI host 2026-12-16: 5 hits, all four distinct
+// files `serial`/`lowconc` at BOTH baseline and HEAD, while the same commit passed locally). The
+// mirror direction is worse — an unreadable `git log -S` was a `continue`, i.e. a false PASS. Both
+// now carry their own value: `evaluated:false` + the failing read named in `reason`.
 //
 // Usage:
 //   node test-group-downgrade-check.ts [--root <repo-root>] [--baseline <sha>] [--json] [--selftest]
@@ -107,12 +115,39 @@ function git(root: string, args: string[], allowFail = false): { status: number;
 
 // ── git set helpers ──────────────────────────────────────────────────────────────────────────────────
 
-/** The subset of `files` that exists at `rev`. */
-function gitFilesAtRev(root: string, rev: string, files: string[]): Set<string> {
-  if (files.length === 0) return new Set();
+/** A git read's verdict: the data AND whether it was actually obtained.
+ *
+ *  硬规则 3b — the reason this is a struct and not a bare Set: BOTH batched reads below used to
+ *  fold "could not read" into the SAME value as "read, nothing there" (an empty set / an empty
+ *  group map). Every downstream judgment is written on top of "absence means not-a-target", so that
+ *  fold silently INVERTED the guard's filter (see the header's exit-3 note). A read failure must
+ *  reach the caller as its own value. */
+interface GitRead<T> {
+  value: T;
+  readable: boolean;
+  reason: string | null;
+}
+
+/** `git grep`'s exit 1 means "no matches" ONLY when it wrote no diagnostic: an unreadable blob makes
+ *  it exit 1 as well, but with `error: '<rev>:<path>': unable to read <oid>` on stderr (measured
+ *  2026-12-16 on a fixture with one loose blob removed). Exit alone therefore cannot distinguish
+ *  "clean, nothing declared" from "read failed" — stderr is the second half of the predicate. */
+function isCleanNoMatch(status: number, stderr: string): boolean {
+  return status === 1 && !/^(fatal|error):/m.test(stderr);
+}
+
+/** Which of `files` exists at `rev`. */
+function gitFilesAtRev(root: string, rev: string, files: string[]): GitRead<Set<string>> {
+  if (files.length === 0) return { value: new Set(), readable: true, reason: null };
   const r = git(root, ["ls-tree", "-r", rev, "--name-only", "--", ...files], true);
-  if (r.status !== 0) return new Set(); // rev invalid / no such paths — caller decides via revExists
-  return new Set(r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean));
+  if (r.status !== 0) {
+    return {
+      value: new Set(),
+      readable: false,
+      reason: `git ls-tree -r ${rev} exited ${r.status}: ${(r.stderr || r.stdout).trim().slice(0, 300)}`,
+    };
+  }
+  return { value: new Set(r.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)), readable: true, reason: null };
 }
 
 /** A rev's `files` snapshot: which exist there, and each one's DECLARED group.
@@ -134,15 +169,28 @@ function gitFilesAtRev(root: string, rev: string, files: string[]): Set<string> 
  *  engine-declared file whose BODY writes an "@test-group serial" fixture literal,
  *  gap-suite-classification-lpt-scheduler-ts-ization's suite-scheduler.test.mjs) is still rejected,
  *  because `GROUP_RE` only ever reads the FIRST occurrence. */
-function presenceAndGroupsAtRev(
-  root: string,
-  rev: string,
-  files: string[]
-): { present: Set<string>; groups: Map<string, string> } {
-  const present = gitFilesAtRev(root, rev, files);
+interface RevSnapshot {
+  present: Set<string>;
+  groups: Map<string, string>;
+  readable: boolean;
+  reason: string | null;
+}
+
+function presenceAndGroupsAtRev(root: string, rev: string, files: string[]): RevSnapshot {
+  const ls = gitFilesAtRev(root, rev, files);
   const groups = new Map<string, string>();
-  if (present.size === 0) return { present, groups };
+  if (!ls.readable) return { present: ls.value, groups, readable: false, reason: ls.reason };
+  const present = ls.value;
+  if (present.size === 0) return { present, groups, readable: true, reason: null };
   const r = git(root, ["grep", "-n", "-I", "-E", "@test-group[[:space:]]+[A-Za-z]+", rev, "--", ...files], true);
+  if (r.status !== 0 && !isCleanNoMatch(r.status, r.stderr)) {
+    return {
+      present,
+      groups,
+      readable: false,
+      reason: `git grep ${rev} exited ${r.status}: ${(r.stderr || r.stdout).trim().slice(0, 300)}`,
+    };
+  }
   if (r.status === 0) {
     const prefix = `${rev}:`;
     for (const raw of r.stdout.split(/\r?\n/)) {
@@ -158,25 +206,27 @@ function presenceAndGroupsAtRev(
       if (m) groups.set(f, m[1]);
     }
   }
-  return { present, groups };
+  return { present, groups, readable: true, reason: null };
 }
 
 /** The declared group of `file` from a `presenceAndGroupsAtRev` snapshot, or `null` when the file is
  *  ABSENT at that rev — `groupAt()`'s exact contract, without its per-file `git show`. An absent file
- *  and a present-but-undeclared file are different judgments (null vs the `engine` default of AC7). */
+ *  and a present-but-undeclared file are different judgments (null vs the `engine` default of AC7).
+ *  ⛔ Only meaningful on a READABLE snapshot (`readable:false` ⇒ the caller must not judge at all). */
 function groupFrom(pg: { present: Set<string>; groups: Map<string, string> }, file: string): string | null {
   if (!pg.present.has(file)) return null;
   return pg.groups.get(file) ?? "engine";
 }
 
-/** The subset of `files` whose DECLARED group at `rev` is a target (serial|lowconc). */
-function gitTargetFiles(root: string, rev: string, files: string[]): Set<string> {
+/** The subset of `files` whose DECLARED group at `rev` is a target (serial|lowconc), WITH the read's
+ *  own verdict (硬规则 3b): an unreadable snapshot must never present as "no target at this rev". */
+function gitTargetFiles(root: string, rev: string, files: string[]): GitRead<Set<string>> {
   const pg = presenceAndGroupsAtRev(root, rev, files);
   const out = new Set<string>();
   for (const [f, g] of pg.groups) {
     if ((TARGET_GROUPS as readonly string[]).includes(g)) out.add(f);
   }
-  return out;
+  return { value: out, readable: pg.readable, reason: pg.reason };
 }
 
 /** Commits in <baseline>..HEAD that changed any target-group token's occurrence count in ANY of
@@ -193,9 +243,9 @@ function targetTokenCommits(
   root: string,
   baseline: string,
   files: string[]
-): Map<string, { subject: string; touched: Set<string> }> {
+): GitRead<Map<string, { subject: string; touched: Set<string> }>> {
   const out = new Map<string, { subject: string; touched: Set<string> }>();
-  if (files.length === 0) return out;
+  if (files.length === 0) return { value: out, readable: true, reason: null };
   for (const token of TARGET_GROUPS) {
     const r = git(
       root,
@@ -204,7 +254,16 @@ function targetTokenCommits(
       ["log", `${baseline}..HEAD`, "--format=%x01%H%x09%s", "--name-only", "-S", `@test-group ${token}`, "--", ...files],
       true
     );
-    if (r.status !== 0) continue;
+    // 硬规则 3b: a failed `git log -S` used to `continue`, i.e. "could not walk the range" became
+    // "no commit in the range moved a target token" — a false PASS of exactly the shape this guard
+    // exists to prevent. `git log` exits 0 for an empty range, so any non-zero here is a real failure.
+    if (r.status !== 0) {
+      return {
+        value: out,
+        readable: false,
+        reason: `git log ${baseline}..HEAD -S "@test-group ${token}" exited ${r.status}: ${(r.stderr || r.stdout).trim().slice(0, 300)}`,
+      };
+    }
     let cur: { subject: string; touched: Set<string> } | null = null;
     for (const raw of r.stdout.split(/\r?\n/)) {
       if (raw.startsWith("\x01")) {
@@ -224,7 +283,7 @@ function targetTokenCommits(
       if (p && cur) cur.touched.add(p);
     }
   }
-  return out;
+  return { value: out, readable: true, reason: null };
 }
 
 // ── the detection ─────────────────────────────────────────────────────────────────────────────────────
@@ -242,6 +301,10 @@ export interface DowngradeResult {
   violations: DowngradeViolation[];
   files: number;
   baseline: string;
+  /** 硬规则 3b: `false` ⇒ a rev snapshot could not be read; `violations` is then NOT a verdict. */
+  evaluated: boolean;
+  /** Why the guard could not judge (null when evaluated). */
+  reason: string | null;
 }
 
 /** Detect un-reasoned @test-group downgrades in `root` against the `baseline` commit. Pure git +
@@ -257,10 +320,26 @@ export function detectDowngrades(root: string, baseline: string): DowngradeResul
   const wtTarget = new Set(files.filter((f) => (TARGET_GROUPS as readonly string[]).includes(wtGroups.get(f)!)));
 
   const headPG = presenceAndGroupsAtRev(root, "HEAD", files);
+  if (!headPG.readable) {
+    return { violations: [], files: files.length, baseline, evaluated: false, reason: headPG.reason };
+  }
   const headFiles = headPG.present;
   const headList = [...headFiles];
-  const headTarget = gitTargetFiles(root, "HEAD", headList);
-  const baseTarget = gitTargetFiles(root, baseline, headList);
+  const headTargetRead = gitTargetFiles(root, "HEAD", headList);
+  if (!headTargetRead.readable) {
+    return { violations: [], files: files.length, baseline, evaluated: false, reason: headTargetRead.reason };
+  }
+  const headTarget = headTargetRead.value;
+  // 硬规则 3b (the CI-host failure this closes): if the BASELINE read degrades, `baseTarget` comes
+  // back empty and the "already-target at baseline ⇒ historical" filter below silently stops
+  // filtering — every current target file becomes a candidate and the guard reports violations the
+  // baseline read would have excluded (measured 2026-12-16: 5 phantom hits on CI, 0 locally on the
+  // SAME commit). Judge NOTHING on a snapshot the guard could not read.
+  const baseTargetRead = gitTargetFiles(root, baseline, headList);
+  if (!baseTargetRead.readable) {
+    return { violations: [], files: files.length, baseline, evaluated: false, reason: baseTargetRead.reason };
+  }
+  const baseTarget = baseTargetRead.value;
 
   const violations: DowngradeViolation[] = [];
 
@@ -281,11 +360,15 @@ export function detectDowngrades(root: string, baseline: string): DowngradeResul
   //    and some commit after baseline moved it out of the default set without the marker.
   const committedCandidates = [...headTarget].filter((f) => !baseTarget.has(f)); // already-target at baseline → historical, no re-scan
   if (committedCandidates.length > 0) {
-    const commits = targetTokenCommits(root, baseline, committedCandidates);
+    const commitsRead = targetTokenCommits(root, baseline, committedCandidates);
+    if (!commitsRead.readable) {
+      return { violations: [], files: files.length, baseline, evaluated: false, reason: commitsRead.reason };
+    }
+    const commits = commitsRead.value;
     // Snapshot cache keyed by (rev, path-subset): a rev is re-read only when a DIFFERENT commit
     // touches a different set of files. Snapshotting each rev over the WHOLE candidate list instead
     // was measured slower (the `git grep` output grows with the path list) — keep the narrow reads.
-    const snapCache = new Map<string, { present: Set<string>; groups: Map<string, string> }>();
+    const snapCache = new Map<string, RevSnapshot>();
     const snapAt = (rev: string, list: string[]) => {
       const key = `${rev}\0${list.join(",")}`;
       const hit = snapCache.get(key);
@@ -299,6 +382,14 @@ export function detectDowngrades(root: string, baseline: string): DowngradeResul
       if (candidates.length === 0) continue;
       const before = snapAt(`${sha}^`, candidates);
       const after = snapAt(sha, candidates);
+      // A per-commit snapshot that could not be read means THIS commit's move is unjudgeable —
+      // skipping it would drop a real violation (the false-PASS direction of 硬规则 3b).
+      if (!before.readable) {
+        return { violations: [], files: files.length, baseline, evaluated: false, reason: before.reason };
+      }
+      if (!after.readable) {
+        return { violations: [], files: files.length, baseline, evaluated: false, reason: after.reason };
+      }
       for (const f of candidates) {
         const gBefore = groupFrom(before, f);
         const gAfter = groupFrom(after, f);
@@ -316,7 +407,7 @@ export function detectDowngrades(root: string, baseline: string): DowngradeResul
     }
   }
 
-  return { violations, files: files.length, baseline };
+  return { violations, files: files.length, baseline, evaluated: true, reason: null };
 }
 
 // ── CLI ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -324,7 +415,8 @@ export function detectDowngrades(root: string, baseline: string): DowngradeResul
 function usage(): never {
   console.error(
     "usage: node test-group-downgrade-check.ts [--root <repo-root>] [--baseline <sha>] [--json] [--selftest]\n" +
-      "Exit: 0 = no un-reasoned @test-group downgrade; 1 = violation(s); 2 = usage/environment error."
+      "Exit: 0 = no un-reasoned @test-group downgrade; 1 = violation(s); 2 = usage/environment error; " +
+      "3 = NOT-EVALUATED (a rev snapshot could not be read)."
   );
   process.exit(2);
 }
@@ -359,8 +451,23 @@ export function main(argv: string[]): number {
 
   const result = detectDowngrades(root, baseline);
 
+  // 硬规则 3b: a snapshot the guard could not READ is its own value — never `ok:true` (a false PASS)
+  // and never a violation list (phantom reds). Exit 3 is the repo's NOT-EVALUATED code.
+  if (!result.evaluated) {
+    if (asJson) {
+      console.log(JSON.stringify({ ok: false, evaluated: false, reason: result.reason, baseline, files: result.files, violations: [] }, null, 2));
+      return 3;
+    }
+    console.error(
+      `NOT-EVALUATED: the @test-group downgrade guard could not read a rev snapshot — ${result.reason}\n` +
+        `Nothing was judged (硬规则 3b: 读不出来 ≠ 没有降级). The judgment that degrades silently is the ` +
+        `baseline target set: an unreadable baseline makes every current target file a candidate.`
+    );
+    return 3;
+  }
+
   if (asJson) {
-    console.log(JSON.stringify({ ok: result.violations.length === 0, baseline, files: result.files, violations: result.violations }, null, 2));
+    console.log(JSON.stringify({ ok: result.violations.length === 0, evaluated: true, reason: null, baseline, files: result.files, violations: result.violations }, null, 2));
     return result.violations.length === 0 ? 0 : 1;
   }
 
@@ -450,6 +557,30 @@ export function runSelftest(): boolean {
         fx.run(["commit", "-aqm", `test: ${MARKER} move flaky to serial`]);
         const res = detectDowngrades(fx.dir, fx.baseline);
         check("GREEN: marked downgrade passes", res.violations.length === 0, JSON.stringify(res.violations));
+      } finally {
+        cleanup(fx.dir);
+      }
+    }
+
+    // NOT-EVALUATED (硬规则 3b, gap-ac265-develop-ci-second-regression): a BASELINE snapshot that
+    // cannot be READ must not present as "no target at baseline". Construction: HEAD is given its own
+    // readable blob, then the BASELINE blob is removed from the object store — exactly the CI shape
+    // (the HEAD read succeeds, the baseline read degrades to `error: unable to read <oid>`). Before
+    // the fix this returned `violations: []` + the baseline target set EMPTY, i.e. every current
+    // target file became a candidate and the guard reported phantom downgrades.
+    {
+      const fx = makeFixture();
+      try {
+        fs.writeFileSync(path.join(fx.dir, fx.testFile), fx.src("serial"));
+        fx.run(["commit", "-aqm", "move to serial"]);
+        const blob = fx.run(["rev-parse", `${fx.baseline}:${fx.testFile}`]).stdout.trim();
+        fs.rmSync(path.join(fx.dir, ".git", "objects", blob.slice(0, 2), blob.slice(2)), { force: true });
+        const res = detectDowngrades(fx.dir, fx.baseline);
+        check(
+          "NOT-EVALUATED: an unreadable BASELINE snapshot is not 'no downgrade at baseline'",
+          res.evaluated === false && res.violations.length === 0 && /unable to read|grep/.test(res.reason ?? ""),
+          JSON.stringify(res),
+        );
       } finally {
         cleanup(fx.dir);
       }
