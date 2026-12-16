@@ -73,7 +73,11 @@ export interface ServeBindingInput {
   config?: unknown;
 }
 
-/** A non-blank string, or null (the value is present but unusable). */
+/** A non-blank string, or null (the value is present but unusable).
+ *  ⛔ MIRROR: `plugin/scripts/duration-report.ts::asNonEmptyString` — SAME predicate, separate home
+ *  because this module declares LEAF DISCIPLINE (imports nothing). Change BOTH;
+ *  `plugin/test/gap-routine-semantic-dedup-scan-nonempty-string-or-null.test.mjs` pins the two to
+ *  agree on one fixture set (and pins that no third copy exists). */
 function asNonEmptyString(v: unknown): string | null {
   return typeof v === "string" && v.trim() !== "" ? v : null;
 }
