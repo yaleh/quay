@@ -137,10 +137,3 @@ needs UPDATE_SNAPSHOT=1”），用 `UPDATE_SNAPSHOT=1` 重新钉住**仅 `/dash
 
 1. `parseTimelineHours` 的默认实参从 24 变 720 是**有意反转** `gap-lanes-window-hours-max-720-for-long-range-gantt` 当时定下的「>24h 是 CLI 独有语义」。那条注释与两处测试描述必须同改——代码改了而注释还在说反话，正是本仓明令禁止的漂移。
 2. `/tests` 的单行时间轴在 30d 下会糊成实心负载条，这是**接受的**：它表达「这段时间忙不忙」，不是逐条可读。⛔ 不要为它引入按天聚合——那是 AC7 实测间距之后才该做的决定，不是默认动作。
-
-## Blocker
-
-**2026-12-16T16:38:13.815Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: route snapshot: 1 route(s) changed vs the baseline — a rendering change, or a genuine refactor that needs UPDATE_SNAPSHOT=1: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/characterization-serve-routes.test.mjs,packages/quay/test/characterization-serve-routes.test.mjs changed=-]
-- run_id：wk-prod-anchor
