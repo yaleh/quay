@@ -2,7 +2,7 @@
 id: gap-goal918-carrier-remeasure-invocation-interval-gate
 title: GOAL-918 AC-977：载体重测例程只在 driver 的 120m 间隔闸放行时才被调用（轮内第 17/18 位、单条看门狗
   30min）——生产载体实测 8.5h 零次重测，判据红无承接
-status: ready
+status: done
 labels:
   - gap
   - throughput
@@ -69,17 +69,17 @@ for (const r of routines) {
 
 ## AC
 
-- [ ] AC1 正臂+负臂：`node --test --test-reporter=tap plugin/test/quality-gate-driver-force-due.test.mjs` ⇒ `# fail 0`。用例 A：临时 workspace（**真** `.quay/config.yml`，同 `makeWorkspace()` 建法）里放一个 `producerBinding.producerSha` 与 fixture 生产者 blob **不同**的载体，并把 `.quay/routine-last-run.json` 的 `throughput-ab-refresh` 置于 60s 前（120m 间隔**未到**）；跑**一轮** `runResidentQualityGateLoop({ once: true })`（表里是**真** `throughput-ab-refresh` routine，生产者经 `--producer`/`producerArgv` 注入 fixture 脚本）⇒ 该轮记录必须含 `throughput-ab-refresh` 的 Fact 且 `action:"refreshed"`、spawn **恰好 1 次**、载体字节已绑定新 blob。用例 B（负臂）：同一 fixture 但载体绑定与磁盘一致 ⇒ 该轮 **零 spawn**，且该轮记录里**没有** `throughput-ab-refresh` 的 Fact（间隔未到就不得无端调用）。新测试文件必须按 `scripts/test.sh` 头注释的约定带 `@test-group` 标注。
-- [ ] AC2 时机（不是「跑得快」）：同一文件的用例 C —— routine 表里在 `throughput-ab-refresh` **之前**放一条 `sleep 2000ms` 的兄弟例程，一轮内断言载体重测完成时刻早于兄弟例程结束时刻至少 1s（载体 mtime `< 兄弟结束时刻 − 1000ms`）⇒ 强制调用的例程在轮的**头部**跑，⛔ 不排在尾部等兄弟跑完。取假：把强制调用放回表位（等价今日实现）⇒ 本用例必须红，贴红输出。
-- [ ] AC3 无风暴（每 blob 一次）：同一文件的用例 D —— 重测成功后、间隔仍未到的连续 3 轮 ⇒ 零新增 spawn；再把 fixture 生产者换成**第三个** blob ⇒ 下一轮再 spawn **恰好一次**（累计 2），且同一 blob 的第 2 轮不再触发。
-- [ ] AC4 可观测（硬规则 3b）：同一文件的用例 E —— 无强制项的轮记录带 `forceDueRoutines: []`（**在场且为空**）；有失配的轮带 `["throughput-ab-refresh"]`；⛔ 两者都不得以「字段缺席」表示（缺席只可能是本实现之前写下的旧记录）。
+- [x] AC1 正臂+负臂：`node --test --test-reporter=tap plugin/test/quality-gate-driver-force-due.test.mjs` ⇒ `# fail 0`。用例 A：临时 workspace（**真** `.quay/config.yml`，同 `makeWorkspace()` 建法）里放一个 `producerBinding.producerSha` 与 fixture 生产者 blob **不同**的载体，并把 `.quay/routine-last-run.json` 的 `throughput-ab-refresh` 置于 60s 前（120m 间隔**未到**）；跑**一轮** `runResidentQualityGateLoop({ once: true })`（表里是**真** `throughput-ab-refresh` routine，生产者经 `--producer`/`producerArgv` 注入 fixture 脚本）⇒ 该轮记录必须含 `throughput-ab-refresh` 的 Fact 且 `action:"refreshed"`、spawn **恰好 1 次**、载体字节已绑定新 blob。用例 B（负臂）：同一 fixture 但载体绑定与磁盘一致 ⇒ 该轮 **零 spawn**，且该轮记录里**没有** `throughput-ab-refresh` 的 Fact（间隔未到就不得无端调用）。新测试文件必须按 `scripts/test.sh` 头注释的约定带 `@test-group` 标注。
+- [x] AC2 时机（不是「跑得快」）：同一文件的用例 C —— routine 表里在 `throughput-ab-refresh` **之前**放一条 `sleep 2000ms` 的兄弟例程，一轮内断言载体重测完成时刻早于兄弟例程结束时刻至少 1s（载体 mtime `< 兄弟结束时刻 − 1000ms`）⇒ 强制调用的例程在轮的**头部**跑，⛔ 不排在尾部等兄弟跑完。取假：把强制调用放回表位（等价今日实现）⇒ 本用例必须红，贴红输出。
+- [x] AC3 无风暴（每 blob 一次）：同一文件的用例 D —— 重测成功后、间隔仍未到的连续 3 轮 ⇒ 零新增 spawn；再把 fixture 生产者换成**第三个** blob ⇒ 下一轮再 spawn **恰好一次**（累计 2），且同一 blob 的第 2 轮不再触发。
+- [x] AC4 可观测（硬规则 3b）：同一文件的用例 E —— 无强制项的轮记录带 `forceDueRoutines: []`（**在场且为空**）；有失配的轮带 `["throughput-ab-refresh"]`；⛔ 两者都不得以「字段缺席」表示（缺席只可能是本实现之前写下的旧记录）。
 
 ## DoD
 
-- [ ] AC1–AC4 实跑通过，贴命令与 tap 摘要（`# pass` / `# fail 0`）。
-- [ ] 取假实跑：把 driver 的强制调用判定短路成 `false`（= 今日实现）⇒ AC1 正臂与 AC2 必须红；贴输出；恢复实现后同一命令回 `# fail 0`。
-- [ ] 真实落地（不是只调单元函数）：临时 workspace 里用**真** `.quay/config.yml` + 真生产者脚本跑**真** `runResidentQualityGateLoop({ once: true })`，贴该轮记录与前后载体 `producerBinding.producerSha`（旧 blob → 新 blob），证明确实是「driver 的一轮把载体换读了」，而不是测试直接调 `runThroughputAbRefreshRound`。
-- [ ] 回归面：既有 `plugin/test/throughput-ab-refresh-routine.test.mjs`、`plugin/test/ac978-throughput-round-witness.test.mjs`、`plugin/test/ac979-carrier-measurement-witness.test.mjs`、`plugin/test/quality-gate-driver-loop-watchdog.test.mjs` 全绿（新门是**补充**入口，⑧ 窗口与「每 blob 一次」语义不变）。
+- [x] AC1–AC4 实跑通过，贴命令与 tap 摘要（`# pass` / `# fail 0`）。
+- [x] 取假实跑：把 driver 的强制调用判定短路成 `false`（= 今日实现）⇒ AC1 正臂与 AC2 必须红；贴输出；恢复实现后同一命令回 `# fail 0`。
+- [x] 真实落地（不是只调单元函数）：临时 workspace 里用**真** `.quay/config.yml` + 真生产者脚本跑**真** `runResidentQualityGateLoop({ once: true })`，贴该轮记录与前后载体 `producerBinding.producerSha`（旧 blob → 新 blob），证明确实是「driver 的一轮把载体换读了」，而不是测试直接调 `runThroughputAbRefreshRound`。
+- [x] 回归面：既有 `plugin/test/throughput-ab-refresh-routine.test.mjs`、`plugin/test/ac978-throughput-round-witness.test.mjs`、`plugin/test/ac979-carrier-measurement-witness.test.mjs`、`plugin/test/quality-gate-driver-loop-watchdog.test.mjs` 全绿（新门是**补充**入口，⑧ 窗口与「每 blob 一次」语义不变）。
 - [ ] 生产见证 ⛔ 不是本任务的 checkbox：落地后由 AC-977 判据自身在下一轮 goal driver 复验。worker ⛔ 不读、⛔ 不写主检出 `.quay/throughput-ab.json`（该载体唯一写入者是例程）；本任务不以「主检出载体已绑定」自证 done。（待外部）
 
 ## Touches
@@ -96,3 +96,86 @@ for (const r of routines) {
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[生产见证 ⛔ 不是本任务的 checkbox：落地后由 AC-977 判据自身在下一轮 goal driver 复验。worker ⛔ 不读、⛔ 不写主检出 `.quay/throughput-ab.json`（该载体唯一写入者是例程）；本任务不以「主检出载体已绑定」自证 done。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
 - **2026-12-16T13:22Z 解除（CAS `--expect-status needs-human` → `ready`）**：命中的该项已按 gate 约定在行末标注`（待外部）`，因此不再被 `unsatisfiableUnannotatedAc` 拦截、任务回到可派发池；该标注只表示「证据在当前执行面之外」，**不构成 done 证据**。
+
+## Evidence
+
+### AC1 — 正臂 + 负臂（真 loop、真 config、真生产者脚本）
+
+```
+$ node --test --test-reporter=tap plugin/test/quality-gate-driver-force-due.test.mjs
+✔ AC1 正臂 — 生产者 blob 失配 ⇒ 120m 间隔未到也调用例程并重测（恰好 1 次 spawn） (70.223416ms)
+✔ AC1 负臂 — 绑定与磁盘一致 ⇒ 该轮零 spawn 且没有 throughput-ab-refresh 的 Fact (17.094731ms)
+✔ AC2 时机 — 强制例程在轮的**头部**跑：载体重测完成早于兄弟例程结束 1s 以上 (2056.625934ms)
+✔ AC3 无风暴 — 每个 blob 只 spawn 一次；第三个 blob 再 spawn 恰好一次（累计 2） (127.423647ms)
+✔ AC4 可观测 — forceDueRoutines 在场：无强制项 [] / 有失配 [throughput-ab-refresh] (71.943445ms)
+# tests 5
+# pass 5
+# fail 0
+```
+
+### AC2 — 取假实跑（强制调用放回表位 ⇒ 红）
+
+```
+$ node --test --test-reporter=tap --test-name-pattern='AC2 时机' plugin/test/quality-gate-driver-force-due.test.mjs
+not ok 1 - AC2 时机 — 强制例程在轮的**头部**跑：载体重测完成早于兄弟例程结束 1s 以上
+  error: '载体重测完成于 1797427891688.8882，必须早于兄弟结束时刻 1797427891651 至少 1s（差值 -37.88818359375ms）'
+# pass 0
+# fail 1
+```
+
+### DoD 取假实跑（driver 的强制调用判定短路成 false = 今日实现 ⇒ AC1 正臂与 AC2 红）
+
+```
+$ node --test --test-reporter=tap --test-name-pattern='AC1 正臂|AC2 时机' plugin/test/quality-gate-driver-force-due.test.mjs
+not ok 1 - AC1 正臂 — 生产者 blob 失配 ⇒ 120m 间隔未到也调用例程并重测（恰好 1 次 spawn）
+  error: '⛔ 间隔未到 ≠ 可以静默不调用：强制的例程必须留下 Fact'
+not ok 2 - AC2 时机 — 强制例程在轮的**头部**跑：载体重测完成早于兄弟例程结束 1s 以上
+  error: '强制例程真的跑了并重测（⛔ 没跑 ⇒ 下面的时间断言空转）'
+# pass 0
+# fail 2
+```
+
+恢复实现后同一命令回 `# fail 0`（见 AC1 段）。
+
+### 真实落地（真 `runResidentQualityGateLoop({ once: true })`，真 `.quay/config.yml`，真生产者脚本）
+
+```
+loop exit code: 0
+durable window BEFORE round (60s old, 120m interval NOT due): 2026-12-16T13:31:56.148Z
+forceDueRoutines: ["throughput-ab-refresh"] forceDueUnevaluated: []
+spawns: 1
+carrier producerBinding.producerSha  BEFORE: bf5238f67e3145ab79e21a12080dc374a17ff20d
+                                    AFTER : 3c9adff43487a86eac7c336f64ff6c260401e8ed
+round record (facts):
+  - throughput-ab-refresh | verified | "refreshed" | refreshed: carrier window advanced 2026-12-16T12:31:56.137Z -> 2026-12-16T13:32:56.176Z and producerBinding bf5238f67e31 -> 3c9adff43487 (due by producer-identity; was 1h old; ...)
+  - goal-outcome-disposition | not-evaluated | "no-goal-outcome" | ...
+```
+
+### 回归面（既有例程/载体/看门狗测试全绿）
+
+```
+$ node --test --test-reporter=tap plugin/test/quality-gate-driver-loop-watchdog.test.mjs \
+    plugin/test/quality-gate-driver.test.mjs plugin/test/throughput-ab-refresh-routine.test.mjs \
+    plugin/test/throughput-ab-refresh-routine-goal-outcome-staleness.test.mjs \
+    plugin/test/ac978-throughput-round-witness.test.mjs plugin/test/ac979-carrier-measurement-witness.test.mjs \
+    plugin/test/goal-driver-s02.test.mjs plugin/test/goal-driver-s05.test.mjs plugin/test/goal-driver-s09.test.mjs \
+    plugin/test/goal-driver-s11.test.mjs plugin/test/goal-driver-s20.test.mjs \
+    plugin/test/goal-ring-stop-cooperation.test.mjs plugin/test/goal-triage.test.mjs
+# tests 212
+# pass 212
+# fail 0
+```
+
+### scoped 门（driver fan-in 的同一条命令）
+
+```
+$ bash scripts/test.sh --for-task gap-goal918-carrier-remeasure-invocation-interval-gate --allow-thin
+ℹ tests 147
+ℹ pass 147
+ℹ fail 0
+exit=0   （含 scoped static-check 全绿）
+```
+
+## ADR-007 暗轴记录
+
+- 该轴仍暗,理由:本任务只改 driver 的调用时机（一个 on-disk 谓词 + 每轮求值 + 轮记录字段）与测试，不新增模块、不改包/依赖结构、不改并发或生产默认；L_D/L_G 图与改前相同，故无可采的数值读数。

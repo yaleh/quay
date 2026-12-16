@@ -1,7 +1,7 @@
 ---
 id: gap-quay-report-webui-delivery
 title: Quay Web UI delivers full-history reports with display-only windows
-status: todo
+status: ready
 labels:
   - gap
 parent: null
@@ -34,13 +34,21 @@ Quay Web UI 已在真实运行页面展示一份由 Quay report service 生成�
 
 ## Touches
 
-- packages/quay/src/serve.ts
-- packages/quay/src/serve/routes.ts
-- packages/quay/src/serve/report-routes.ts
-- packages/quay/src/serve/report-ui.ts
+- packages/quay/src/serve/serve.ts
+- packages/quay/src/serve/serve-handlers.ts
+- packages/quay/src/serve/report-routes.ts (new)
+- packages/quay/src/serve/report-ui.ts (new)
 - packages/quay/src/cli/report.ts
 - packages/quay/src/mcp-handlers.ts
-- plugin/test/quay-report-webui-contract.test.mjs
-- plugin/test/quay-report-webui-window.test.mjs
-- plugin/test/quay-report-webui-citations.test.mjs
+- plugin/test/quay-report-webui-contract.test.mjs (new)
+- plugin/test/quay-report-webui-window.test.mjs (new)
+- plugin/test/quay-report-webui-citations.test.mjs (new)
 - tasks/gap-quay-report-webui-delivery.md
+
+## Blocker
+
+**2026-12-16T15:00:21.871Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: AC4: grep hits (20) == annotated inventory (17) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs,packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：97b86180-6db1-4d51-9ffb-caa7f7b68103

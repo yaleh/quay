@@ -870,18 +870,50 @@ export const MANIFEST: CarrierSpec[] = [
         group: "baseline-red-exempt",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:3482-3487（**主路径**的既存红等价 A/B 出口）：判据是纯函数 " +
-          "compareFailureSignatures（:1420-1446），exempt ⇔ task 红集 ⊆ baseline 红集 ⇒ 本组的真实触发是" +
+          "写手 worker-fan-in.ts:5828（2026-12-16 HEAD 实读；旧行号 :3482-3487 已漂移）：:5826 " +
+          "`baselineEquivalence = await runBaselineEquivalence(suiteLogText, failedTestFiles, deltaList)` 之后，" +
+          ":5827 `if (baselineEquivalence !== null && baselineEquivalence.verdict.kind === \"exempt\")` 成立即写" +
+          "本组——**主路径**的既存红等价 A/B 出口。判据是纯函数 compareFailureSignatures（:1759），" +
+          "exempt ⇔ task 红集 ⊆ baseline 红集 ⇒ 本组的真实触发是" +
           "「窗口内至少一条 A/B 判 exempt」，与 baseline 红集是否为空无关——baseline 非空且 task 引入基线之外" +
-          "的新红（added>0）时 exempt 同样不可达。全历史 79 条（2026-10-13T00:53:58Z → 2026-10-27T04:58:55Z，" +
-          "间隔中位数 0.58h）= 主流终端分支，不是 rare-by-design。条件读的是【窗口内 A/B 判词的形态】：" +
+          "的新红（added>0）时 exempt 同样不可达。节奏读数（**截至 2026-12-16T13:10Z**，⛔ 不是冻结常量：" +
+          "每个数都会随载体增长，需要现读时取同一载体上 adjudicated[].count 与检测器输出）：共 127 条、" +
+          "首条 2026-10-13T00:53:58.455Z、末次写入 2026-12-13T22:46:48.320Z、最近 30 天 37 条，" +
+          "126 个写入间隔中位 0.55h / p90 13.68h / 最大 782.36h（其中 8 个 >24h）= 主流终端分支，" +
+          "不是 rare-by-design。条件读的是【窗口内 A/B 判词的形态】：" +
           "末次本组写入之后必须 ≥1 条 A/B（⛔ 零 A/B 不是解释）、baselineFiles 字段可读（⛔ 缺值/读不懂即" +
           "fail-closed，不检查其取值——baseline 是否为空不是 exempt 可达性的判据）、且每条 exempt 的" +
           "baseline-red 都必须等到同 task 的收尾（主路径 baseline-red-exempt 或恢复阶梯" +
           "suite-recovery-baseline-exempt——两条路径共用同一个 runBaselineEquivalence，恢复阶梯的收尾⛔ 不得被" +
           "读成主路径写手腐烂）。任何一条不成立 ⇒ 本裁定立即失效、回到 decayed[]。",
         conditionCmd: BASELINE_RED_EXEMPT_TRIGGER_CMD,
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        reviewAfter: "2027-01-02T00:00:00.000Z",
+      },
+      {
+        // gap-instrument-decay-rate-stopped-baseline-red-exempt-expired-and-suite-never-started-unregistered
+        // ——同载体上由 gap-suite-incomplete-zero-terminal-not-recovery（58baaf537，2026-12-14）新增的写手组，
+        //    此前**没有任何裁定**（grep 计数 0）⇒ 检测器每轮只能给出 detail:null 的裸 rate-stopped。
+        //    本组不登记 conditionCmd：窗口内父输入（suite-incomplete）为 0 条，条件臂按「空转真值不是测量」
+        //    必然 exit 1，不能用作 explained-absent（⛔ 不把 exit 1 的臂写成裁定）。
+        group: "suite-never-started",
+        kind: "rare-by-design",
+        reason:
+          "写手 worker-fan-in.ts:5484（2026-12-16 HEAD 实读；立案时记作 :5428-5448，此后文件增长已漂移）位于" +
+          "确定性成因短路的**终端分支**：:5470 `const zeroTerminal = incompleteMarker.terminal === 0;`、" +
+          ":5471 `if (zeroTerminal || staticGate.red) {` ⇒ 写 suite-never-started（:5484）后 :5497 " +
+          "`return failSuite(...)` 直接返回 ⇒ `terminal===0` 或静态门红的 incomplete 结构上进不了恢复梯" +
+          "（gap-suite-incomplete-zero-terminal-not-recovery，58baaf537 引入）⇒ 只在例外路径可达。" +
+          "触发形态（**截至 2026-12-16T13:10Z** 的实读，共 2 条，都在 2026-12-14）：" +
+          "① 2026-12-14T06:13:06.596Z task gap-worker-premerge-dead-set-check terminal=0 planned=718 " +
+          "staticCheck=true（failed checker kernel-sibling-resolution-check exit=1）；" +
+          "② 2026-12-14T09:33:50.739Z task gap-fanin-suite-two-slot-canary terminal=0 planned=1160。" +
+          "两条都与同 task 的 suite-incomplete 落在 0–1ms 内（实测 +1ms / +0ms）——分流是同一段代码的同一轮。" +
+          "父输入类节奏：suite-incomplete 自本组末次写入（2026-12-14T09:33:50.739Z）之后 **0 条**；" +
+          "它自身的间隔（截至同一时刻，n=167 条记录 / 166 个间隔）中位 0.66h / p90 18.72h / 最大 574.98h，" +
+          "其中 12 个 >24h ⇒ 51.6h 的静默 < 其历史最大间隔 574.98h，且 >24h 的间隔在历史上出现 12 次，" +
+          "远未耗尽自身节奏、写手也未消失。**结论：rare-by-design，不是 writer rot**——写手路径在场，且触发在 " +
+          "51.6h 前实际发生过两次。⛔ 本字段不写会随载体增长漂移的冻结计数；上面每个数字都带「截至」时刻。",
+        reviewAfter: "2027-01-02T00:00:00.000Z",
       },
       // ── 3 条新增（gap-instrument-decay-rate-stopped-blind-to-carrier-idle-window）──────────────────
       //    `baseline-red` / `develop-red-set` 的写手都在 `runBaselineEquivalence` 内，而带 SUITE-INCOMPLETE

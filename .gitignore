@@ -833,3 +833,8 @@ meta/*.lock
 # derived state, never git-tracked — the file names are content hashes, so this is a DIRECTORY rule
 # (like `**/.quay/slice-readings/`), not a `*.jsonl` carrier name.
 **/.quay/semantic-cache/
+# GOAL-920 S3 full-history report carriers (gap-quay-full-history-report-generation):
+# `.quay/reports/` holds the frozen task snapshots (`snapshots/<snap>.json`), one directory per run
+# (`runs/<runId>/{run.json,report.json,cancel.json,execute.log}`) and the `latest.json` pointer.
+# Runtime products, never git-tracked — a DIRECTORY rule, not a carrier filename.
+**/.quay/reports/

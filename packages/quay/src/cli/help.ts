@@ -161,6 +161,13 @@ Usage:
   quay live-state [--json] [--stale-ms <n>] [--root <path>]   (first shipped in 0.23.0)
   quay suite [--json] [--limit <n>] [--since <ISO8601>] [--root <path>]   (first shipped in 0.24.0-dev)
   quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>]
+  quay report run [--root <path>] [--provider <id>] [--model <ns>] [--prompt-schema <id>]
+                  [--context-tokens N] [--output-reserve-tokens N] [--detach] [--json]
+  quay report status [--run <runId>] [--json] [--root <path>]
+  quay report cancel [--run <runId>] [--reason <text>] [--json] [--root <path>]
+  quay report show [--run <runId>] [--json] [--root <path>]
+  quay report latest [--json] [--root <path>]
+  quay report validate [--run <runId>] [--json] [--root <path>]
 
 Options for task list:
   --status <status>   Filter by status (todo, ready, done, needs-human, superseded)
@@ -1066,11 +1073,14 @@ Usage:
   read. ⛔ "could not read" and "nothing written yet" never share an output (硬规则 3b).
 `);
   } else if (sub === "report") {
-    process.stdout.write(`quay report — the report service (GOAL-920). THIS build ships \`plan\` only.
-（first shipped in 0.24.0-dev · task gap-quay-semantic-section-contract-cache）
+    process.stdout.write(`quay report — the report service (GOAL-920). \`plan\` plus the full-history run family.
+（plan first shipped in 0.24.0-dev · tasks gap-quay-semantic-section-contract-cache and
+ gap-quay-full-history-report-generation）
 
 Usage:
   quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>]
+  quay report run [...]      freeze the whole store ONCE and write an immutable report
+  quay report status|cancel|show|latest|validate [...]
 
   \`report plan\` is the ZERO-MODEL-CALL projection of the whole task store onto the canonical
   section contract: it reads every task through the Provider ABI, splits each body into canonical
@@ -1111,11 +1121,19 @@ Usage:
   --rebuild            WRITE the derived index while probing rebuildability (default: dry probe).
   --root <path>        Workspace root (default: discovered via .quay/config.yml from cwd).
 
-  \`report run|status|cancel|show|latest|validate\` belong to
-  gap-quay-full-history-report-generation and are NOT part of this build.
+  \`report run\` freezes the WHOLE task store once (title/status/labels/depends_on/body), reuses the
+  content-addressed extraction cache, plans a CJK-aware recursive map/reduce inside the context and
+  output budget, and writes an IMMUTABLE report under .quay/reports/runs/<runId>/report.json plus
+  its run.json. Without a model seam it makes ZERO model calls: sections without an extraction are
+  carried as cited section items, never as invented claims. \`usage.unavailable:true\` is that
+  reading, not a failure. A task edit after the freeze makes the report \`stale\` — the old report
+  is retained and \`validate\` says so; it is never overwritten. \`--detach\` freezes + queues and
+  runs the executor in a detached child (log: runs/<runId>/execute.log).
 
-  Exit codes: 0 = an evaluated reading; 1 = no workspace, an unreadable task store, or the
-  read-failure arms above.
+  Exit codes: 0 = an evaluated reading (a succeeded report, a readable status, or a validated
+  report — \`stale\` included); 1 = a failed run / an unreadable carrier / a refused namespace;
+  3 = NOT-EVALUATED (no such run/report, a queued run, or a cancelled run — nothing to read);
+  2 = usage error.
 `);
   } else {
     process.stdout.write(`Usage: quay ${sub} [...]\nRun \`quay --help\` for full usage documentation.\n`);

@@ -26,8 +26,20 @@ import { TASK_STATUS } from "./abi.ts";
 // document `quay report plan` prints, built by the SAME builder. The builder lives in `semantic/`
 // (not in `cli/report.ts`) exactly so this surface does not import the CLI's provider plumbing to
 // reuse a pure function.
-import { buildReportPlanViaProvider } from "./semantic/report-plan.ts";
+import { buildReportPlanViaProvider, readTaskSnapshot } from "./semantic/report-plan.ts";
 import { MODEL_NAMESPACE_UNASSIGNED } from "./semantic/semantic-fingerprint.ts";
+// gap-quay-full-history-report-generation (GOAL-920 S3): the report RUN face — the SAME service the
+// CLI verb drives (`report/*`), so the two surfaces cannot answer differently.
+import {
+  executeReportRun,
+  latestReport,
+  prepareReportRun,
+  resolveExtractionNamespace,
+  showReport,
+  validateReport,
+  type ExtractionNamespace,
+} from "./report/report-service.ts";
+import { buildRunStatus, latestRunId, requestCancel } from "./report/report-run-store.ts";
 
 export interface ConnectedProvider {
   id: string;
@@ -1376,6 +1388,170 @@ export function registerReportHandlers(
           isError: true,
           content: [{ type: "text" as const, text: (err as Error)?.message ?? String(err) }],
         };
+      }
+    }
+  );
+
+  // ── gap-quay-full-history-report-generation (GOAL-920 S3): the RUN family ──────────────────
+  // These tools are THIN wrappers over `report/report-service.ts` — the same functions the CLI
+  // verbs call. Both surfaces therefore read the SAME carriers and can never return two different
+  // answers to 「what did the run do」.
+  //
+  // ⛔ No model is called unless the CALLER passes a seam, and this MCP surface passes none: a tool
+  // call maps over the extraction cache deterministically and carries uncached sections verbatim
+  // (still cited). That keeps a tool call bounded, replayable and free of provider credentials.
+  server.registerTool(
+    "report_run",
+    {
+      description:
+        "Freeze the WHOLE task store ONCE and generate an immutable full-history report over that snapshot: " +
+        "scan every canonical section, reuse the content-addressed extraction cache, plan a CJK-aware recursive " +
+        "map/reduce within the context/output budget, and write `.quay/reports/runs/<runId>/{run.json,report.json}`. " +
+        "Sections without an extraction are carried as cited section items (never invented claims). Returns the run " +
+        "status — `phase:\"succeeded\"` and `reportReady:true` mean the report exists; a failure or cancellation " +
+        "writes NO report. `usage.actual:null` with `usage.unavailable:true` is a real reading (no model call), " +
+        "not a failure and not a fabricated zero. Thousands of tasks can take a few seconds.",
+      inputSchema: {
+        provider: z.string().optional().describe("Provider id to read the task store from."),
+        model: z.string().optional().describe("Served-model namespace the extraction cache was written under. Default: detected from the cache when unambiguous, else \"unassigned\"."),
+        promptSchema: z.string().optional().describe("Prompt/schema namespace the extraction cache was written under."),
+        extractionContract: z.string().optional().describe("Extraction-contract version (defaults to this build's)."),
+        contextTokens: z.number().int().positive().optional().describe("Context window the map/reduce plan must fit (default 200000)."),
+        outputReserveTokens: z.number().int().positive().optional().describe("Per-call output reserve subtracted from the context window (default 8000)."),
+      },
+    },
+    async ({ provider, model, promptSchema, extractionContract, contextTokens, outputReserveTokens }) => {
+      try {
+        const root = cfg.workspaceRoot;
+        const resolution = resolveExtractionNamespace(root, {
+          ...(model !== undefined ? { servedModel: model } : {}),
+          ...(promptSchema !== undefined ? { promptSchema } : {}),
+          ...(extractionContract !== undefined ? { extractionContract } : {}),
+        });
+        if (resolution.state === "ambiguous" || resolution.state === "unreadable") {
+          const document = { command: "report run", schema: "quay-report-run-start/v1", evaluated: false, runId: null, reason: resolution.reason, namespace: resolution.pairs };
+          return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }], structuredContent: document as unknown as Record<string, unknown> };
+        }
+        const { client } = await getClient(provider);
+        const snapshot = await readTaskSnapshot(client);
+        const prepared = prepareReportRun({
+          root,
+          tasks: snapshot.tasks,
+          malformed: snapshot.malformed,
+          provider: provider ?? null,
+          namespace: resolution.namespace,
+          execution: "inline",
+        });
+        const budget: Record<string, number> = {};
+        if (typeof contextTokens === "number") budget.contextTokens = contextTokens;
+        if (typeof outputReserveTokens === "number") budget.outputReserveTokens = outputReserveTokens;
+        const result = await executeReportRun({ root, runId: prepared.runId, budget });
+        const status = buildRunStatus(root, prepared.runId);
+        const document = { command: "report run", schema: "quay-report-run-start/v1", evaluated: status?.phase === "succeeded", runId: prepared.runId, snapshotId: prepared.snapshot.snapshotId, namespace: resolution, status };
+        return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }], structuredContent: document as unknown as Record<string, unknown> };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text" as const, text: (err as Error)?.message ?? String(err) }] };
+      }
+    }
+  );
+
+  server.registerTool(
+    "report_status",
+    {
+      description:
+        "Read one persisted report run: phase (queued/running/succeeded/failed/cancelled), per-phase wall/tokens, progress, and the INDEPENDENT carrier states (run/report/cancel/latest). Succeeded + reportReady:true is the only state that names a report. Omit runId for the newest run.",
+      inputSchema: { runId: z.string().optional().describe("Run id (e.g. rep-20261216T…); omit for the newest run.") },
+    },
+    async ({ runId }) => {
+      try {
+        const id = runId ?? latestRunId(cfg.workspaceRoot);
+        const document = id ? buildRunStatus(cfg.workspaceRoot, id) : null;
+        if (!document) {
+          const missing = { command: "report status", schema: "quay-report-status/v1", evaluated: false, runId: id ?? null, reason: "no report run exists in this workspace" };
+          return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(missing, null, 2) }], structuredContent: missing as unknown as Record<string, unknown> };
+        }
+        return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }], structuredContent: document as unknown as Record<string, unknown> };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text" as const, text: (err as Error)?.message ?? String(err) }] };
+      }
+    }
+  );
+
+  server.registerTool(
+    "report_cancel",
+    {
+      description:
+        "Append a cancellation FACT (`runs/<runId>/cancel.json`, write-once) that a matching report run observes at its next phase/model-call boundary. A cancelled run writes NO report; a run already terminal reports that, and no state is rewritten.",
+      inputSchema: { runId: z.string().optional().describe("Run id; omit for the newest run."), reason: z.string().optional().describe("Why the run is being cancelled.") },
+    },
+    async ({ runId, reason }) => {
+      try {
+        const id = runId ?? latestRunId(cfg.workspaceRoot);
+        if (!id) {
+          const document = { command: "report cancel", schema: "quay-report-cancel-result/v1", evaluated: false, runId: null, reason: "no report run exists in this workspace" };
+          return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }], structuredContent: document as unknown as Record<string, unknown> };
+        }
+        const result = requestCancel(cfg.workspaceRoot, id, reason ?? "cancelled via MCP report_cancel");
+        const status = buildRunStatus(cfg.workspaceRoot, id);
+        const document = { command: "report cancel", schema: "quay-report-cancel-result/v1", evaluated: true, runId: id, written: result.written, cancel: result.record, status };
+        return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }], structuredContent: document as unknown as Record<string, unknown> };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text" as const, text: (err as Error)?.message ?? String(err) }] };
+      }
+    }
+  );
+
+  server.registerTool(
+    "report_show",
+    {
+      description:
+        "Read one run's IMMUTABLE report document (content-addressed `reportId`): every task/section row, every covered item/claim with a citation, coverage counts and usage. Distinguishes 「absent」 (no run) from 「not-ready」 (the run failed / is still running — no report was written) from 「unreadable」.",
+      inputSchema: { runId: z.string().optional().describe("Run id; omit for the latest SUCCEEDED report.") },
+    },
+    async ({ runId }) => {
+      try {
+        const document = showReport(cfg.workspaceRoot, runId ?? null);
+        return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }], structuredContent: document as unknown as Record<string, unknown> };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text" as const, text: (err as Error)?.message ?? String(err) }] };
+      }
+    }
+  );
+
+  server.registerTool(
+    "report_latest",
+    {
+      description:
+        "The most recent SUCCEEDED full-history report plus its freshness against the LIVE store: `current` (every frozen task row still matches), `stale` (task(s) changed/added/removed since the freeze — the report is retained, not rewritten) or `unknown` (the store could not be read).",
+      inputSchema: { provider: z.string().optional().describe("Provider id to read the live store from for the freshness reading.") },
+    },
+    async ({ provider }) => {
+      try {
+        const { client } = await getClient(provider);
+        const snapshot = await readTaskSnapshot(client);
+        const document = latestReport(cfg.workspaceRoot, snapshot.tasks);
+        return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }], structuredContent: document as unknown as Record<string, unknown> };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text" as const, text: (err as Error)?.message ?? String(err) }] };
+      }
+    }
+  );
+
+  server.registerTool(
+    "report_validate",
+    {
+      description:
+        "Validate a written report INDEPENDENTLY: recompute its content address, re-derive every citation from the frozen snapshot (task/slot/occurrence/sourceHash/sectionKey/objectId), compare the contract versions it was built under with this build's, and report freshness (current/stale/unknown) against the live store. A `stale` report is VALID — it is a retained historical product, not a failure.",
+      inputSchema: { runId: z.string().optional().describe("Run id; omit for the latest succeeded report."), provider: z.string().optional().describe("Provider id to read the live store from for the freshness reading.") },
+    },
+    async ({ runId, provider }) => {
+      try {
+        const { client } = await getClient(provider);
+        const snapshot = await readTaskSnapshot(client);
+        const document = validateReport(cfg.workspaceRoot, { runId: runId ?? null, currentTasks: snapshot.tasks });
+        return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }], structuredContent: document as unknown as Record<string, unknown> };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text" as const, text: (err as Error)?.message ?? String(err) }] };
       }
     }
   );
