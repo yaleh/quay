@@ -36,6 +36,9 @@ import { readLive, readWorkerOutcomeRecords } from "../src/observation.ts";
 // The window default/validator the card's `?hours=` param uses — imported (not re-typed) so this
 // file cannot agree with the CLI while BOTH disagree with the card.
 import { DEFAULT_TIMELINE_HOURS } from "../src/serve/view/serve-dashboard.ts";
+// The CLI face's own ceiling + the in-process reader the long-range ACs call directly
+// (task gap-lanes-window-hours-max-720-for-long-range-gantt).
+import { LANES_MAX_WINDOW_HOURS, readGanttLanes } from "../src/cli/lanes.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkgDir = path.resolve(__dirname, "..");
@@ -423,3 +426,219 @@ test("hard rule 3b: an unreadable carrier exits non-zero with NO document — ne
   assert.notEqual(none.status, 0);
   assert.match(none.stderr, /no \.quay\/config\.yml found/);
 });
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-lanes-window-hours-max-720-for-long-range-gantt — the CLI's window ceiling is 720h (30d),
+// while the Web card's `?hours=` keeps its own 24h bound. SAME parser, TWO bounds.
+//
+// ⛔ WHY >24h IS A CLI-ONLY SEMANTICS: the card renders `hhmm` axis labels and 1h/3h/6h/12h tick
+// tiers; a >24h window needs a DATE axis, i.e. a different product surface (the task's Non-goals).
+// The CLI publishes lanes, it does not draw them — so it can carry a range the card cannot.
+//
+// ⛔ THE ALTERNATIVE ORACLE (why AC2 is not self-certification): AC2 does NOT compare the kernel
+// against a second run of the same kernel. It asserts a JUDGEABLE property — set(24) ⊆ set(168) ⊆
+// set(720), -200h in / -800h out, and `sum(lanes)+overflow === merged.length` computed against
+// `mergeLiveAndHistoryIntervals` itself — any of which goes red if the window stops being applied.
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** A workspace exercising the whole 30-day range: ONE in-flight run (inside every window) plus five
+ *  closed history records at -1h/-10h/-100h/-200h/-800h.
+ *
+ *  ⛔ Every record gets a DISTINCT taskId, so no two intervals can share the kernel's
+ *  `taskId|startMs` dedup key — a collision there would silently shrink one window's set and make
+ *  the subset assertions below pass for the wrong reason. */
+function makeLongRangeWorkspace(tag, nowMs) {
+  const ws = makeWorkspace(tag);
+  writeTelemetry(ws, [{ runId: "live-long", taskId: "ACMAXLIVE", startedAtMs: nowMs - 30 * 60_000 }]);
+  writeOutcomes(ws, [
+    outcome("ACMAX-h1", nowMs - 90 * 60_000, nowMs - 60 * 60_000),
+    outcome("ACMAX-h10", nowMs - 11 * HOUR_MS, nowMs - 10 * HOUR_MS),
+    outcome("ACMAX-h100", nowMs - 101 * HOUR_MS, nowMs - 100 * HOUR_MS),
+    outcome("ACMAX-h200", nowMs - 201 * HOUR_MS, nowMs - 200 * HOUR_MS),
+    outcome("ACMAX-h800", nowMs - 801 * HOUR_MS, nowMs - 800 * HOUR_MS),
+  ]);
+  return ws;
+}
+
+/** Every interval in a lanes document as its kernel identity key (`taskId|startMs`). */
+function keysOf(doc) {
+  return new Set(doc.lanes.flat().map((iv) => `${iv.taskId}|${iv.startMs}`));
+}
+
+test("AC1 (window-hours max 720): --window-hours 168 / 720 echo back EXACTLY 168 / 720 with exit 0", () => {
+  const now = Date.now();
+  const ws = makeLongRangeWorkspace("acmax-echo", now);
+
+  for (const hours of [168, 720]) {
+    const res = runLanesCli(ws, ["--window-hours", String(hours)]);
+    const doc = lanesDocumentOf(res); // asserts exit 0 and an empty stderr
+    assert.equal(
+      doc.windowHours,
+      hours,
+      `--window-hours ${hours} must ECHO ${hours} — ⛔ not a silent fall-back to 24: a consumer that reads the echo to decide whether the plugin supports long ranges would otherwise be told "no" by a quay that does`,
+    );
+  }
+
+  // …and the ceiling is not merely "some number ≥ 720": it is exactly 30 days.
+  assert.equal(LANES_MAX_WINDOW_HOURS, 720, "the CLI ceiling is 720h = 30d");
+});
+
+test("AC2 (window-hours max 720): a long window is a REAL re-filter — set(24) ⊆ set(168) ⊆ set(720), -200h in, -800h out, and every window balances against the merge kernel", () => {
+  const now = Date.now();
+  const ws = makeLongRangeWorkspace("acmax-refilter", now);
+
+  // The raw sources, read once. ⛔ The comparison for ③ is `merged.length` — the kernel's own output
+  // for the same window — NOT the raw worker-outcome file's line count (raw counts are red for
+  // legitimate reasons: in-flight runs, cross-source dedup, startMs<=nowMs, endMs>=startMs).
+  const live = readLive(ws, { nowMs: now });
+  const records = readWorkerOutcomeRecords(ws);
+  assert.equal(live.status, "ok", "the fixture's live carrier must be readable for this AC to bite");
+  assert.ok(
+    records.some((r) => r.task === "ACMAX-h800"),
+    "the -800h record must EXIST on the carrier — otherwise 'excluded at 720' is vacuous",
+  );
+
+  const reads = new Map();
+  for (const hours of [24, 168, 720]) {
+    const reading = readGanttLanes(ws, { nowMs: now, windowHours: hours });
+    const doc = reading.document;
+
+    // ④ echo === request, on the IN-PROCESS reader too (the echo and the filter must be the same value).
+    assert.equal(doc.windowHours, hours, `readGanttLanes must echo windowHours=${hours}`);
+
+    // ③ every interval is either on a lane or counted in overflow.
+    const merged = mergeLiveAndHistoryIntervals(live.inFlight, records, now - hours * HOUR_MS, now);
+    assert.equal(
+      doc.lanes.flat().length + doc.overflow,
+      merged.length,
+      `window ${hours}h: sum(lanes)+overflow must equal the merge kernel's interval count`,
+    );
+
+    reads.set(hours, keysOf(doc));
+  }
+
+  const [w24, w168, w720] = [reads.get(24), reads.get(168), reads.get(720)];
+
+  // ① monotone widening — a window that "accepts 720" but still filters at 24 fails here.
+  for (const k of w24) assert.ok(w168.has(k), `set(24) ⊆ set(168): ${k} is in the 24h reading but not the 168h one`);
+  for (const k of w168) assert.ok(w720.has(k), `set(168) ⊆ set(720): ${k} is in the 168h reading but not the 720h one`);
+  // …and the widening is STRICT (a reader that ignored the window would satisfy ⊆ trivially).
+  assert.ok(w168.size > w24.size, "the 7d window must contain strictly more intervals than the 24h one");
+  assert.ok(w720.size > w168.size, "the 30d window must contain strictly more intervals than the 7d one");
+
+  // ② the boundary the task names: -200h is INSIDE 720h, -800h is OUTSIDE it.
+  const h200 = [...w720].find((k) => k.startsWith("ACMAX-h200|"));
+  const h800 = [...w720].find((k) => k.startsWith("ACMAX-h800|"));
+  assert.ok(h200, "lanes(720) must contain the -200h record (200h < 720h)");
+  assert.equal(h800, undefined, "lanes(720) must EXCLUDE the -800h record (800h > 720h = 30d)");
+  assert.ok([...w168].every((k) => !k.startsWith("ACMAX-h200|")), "…and 168h (7d) must exclude it too");
+
+  // ⑤ the CLI face must reach the SAME reading as the in-process one — i.e. the ceiling is actually
+  //    WIRED into the verb, not merely defined next to it. ⛔ The property assertions above run
+  //    in-process on a pinned clock ON PURPOSE (no spawn ⇒ no clock drift); this one cross-check is
+  //    what the Contract's negative control ("drop the second argument in cli/lanes.ts") lands on,
+  //    and it is stable because the fixture's records sit hours away from every window boundary.
+  const cliDoc = lanesDocumentOf(runLanesCli(ws, ["--window-hours", "720"]));
+  assert.equal(cliDoc.windowHours, 720, "the CLI must echo 720 (a dropped maxHours argument falls back to 3 here)");
+  assert.deepEqual(keysOf(cliDoc), w720, "the CLI's 720 interval set must equal readGanttLanes' 720 interval set");
+});
+
+test("AC3 (window-hours max 720): out-of-range / illegal values still fall back to 3 — including 721 and 1000, above the NEW ceiling", () => {
+  const now = Date.now();
+  const ws = makeLongRangeWorkspace("acmax-fallback", now);
+
+  // 999 keeps its pre-existing meaning (an existing test pins it); 721 and 1000 are the values that
+  // became "out of range" only because the ceiling MOVED — they must fall back, never clamp to 720.
+  for (const bad of ["721", "1000", "0", "abc", "1.5", "", "999"]) {
+    const doc = lanesDocumentOf(runLanesCli(ws, ["--window-hours", bad]));
+    assert.equal(
+      doc.windowHours,
+      DEFAULT_TIMELINE_HOURS,
+      `--window-hours ${JSON.stringify(bad)} → ${DEFAULT_TIMELINE_HOURS}, not a clamp to ${LANES_MAX_WINDOW_HOURS}`,
+    );
+  }
+
+  // The negative control for the bound itself: the value JUST inside it is accepted.
+  const edge = lanesDocumentOf(runLanesCli(ws, ["--window-hours", String(LANES_MAX_WINDOW_HOURS)]));
+  assert.equal(edge.windowHours, LANES_MAX_WINDOW_HOURS, `${LANES_MAX_WINDOW_HOURS} is in range (the bound is inclusive)`);
+});
+
+test("AC5 (help): `quay lanes --help` prints the ceiling that EQUALS LANES_MAX_WINDOW_HOURS — and names the card's separate 24h bound", () => {
+  // ⛔ A consistency test, not an import: help.ts is loaded by EVERY invocation, so it must not
+  // import the web render module just to interpolate one number. The two writing surfaces (the
+  // constant in cli/lanes.ts, the prose here) are locked by THIS assertion instead — a help that
+  // says 720 while the code says 24 would be silent otherwise.
+  const res = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", CLI_ENTRY, "lanes", "--help"],
+    { encoding: "utf8", timeout: 180_000 },
+  );
+  assert.equal(res.status, 0, `quay lanes --help must exit 0; stderr: ${res.stderr}`);
+  const help = res.stdout;
+
+  const band = help.match(/an integer in \[1,(\d+)\]/);
+  assert.ok(band, `the help must state the window band as [1,<max>]; got:\n${help}`);
+  assert.equal(
+    Number(band[1]),
+    LANES_MAX_WINDOW_HOURS,
+    "the ceiling PRINTED by the help must equal LANES_MAX_WINDOW_HOURS — help and code must not drift",
+  );
+
+  // ① the card's own bound is named, so a reader cannot conclude `?hours=720` works on the Web UI.
+  assert.match(help, /card's `\?hours=` keeps its own, narrower bound of 24/i, "the help must say the card's ?hours= still stops at 24");
+  // ② the in-flight sentence is the ACCURATE one (dashboard-kernel.ts: in-flight is filtered only by
+  //    `startedAtMs <= nowMs`; a start before the window is kept and clipped by the renderer).
+  assert.match(help, /filtered ONLY by `startedAtMs <= nowMs`/, "the help must state the real in-flight rule");
+  assert.doesNotMatch(
+    help,
+    /in-flight runs older than the window/,
+    "…and must NOT repeat the old (false) claim that old in-flight runs are excluded",
+  );
+  // ③ the definition-point pointer names the file that actually defines it.
+  assert.match(help, /src\/serve\/view\/serve-live-cell\.ts/, "DEFAULT_TIMELINE_HOURS lives in serve/view/serve-live-cell.ts");
+  assert.doesNotMatch(help, /DEFAULT_TIMELINE_HOURS` in src\/serve\/serve-dashboard\.ts/, "…⛔ not the re-exporting serve-dashboard.ts");
+});
+
+test("AC6 (window-hours max 720): the published shape is UNCHANGED at 720 — document keys exactly {windowHours,nowMs,lanes,overflow}, interval keys exactly the consumer's 7, lanes.length === 5", () => {
+  const now = Date.now();
+  const ws = makeLongRangeWorkspace("acmax-shape", now);
+
+  const doc = lanesDocumentOf(runLanesCli(ws, ["--window-hours", "720"]));
+  assert.equal(doc.windowHours, 720, "the 720 reading is the one whose shape is under test");
+
+  assert.deepEqual(
+    Object.keys(doc).sort(),
+    ["lanes", "nowMs", "overflow", "windowHours"],
+    "a long window must not introduce a field (nor drop one) — the consumer's QuayGanttLanes type would not describe it",
+  );
+  assert.equal(doc.lanes.length, FIXED_GANTT_LANES, "lanes.length is the fixed visual contract, independent of the window");
+  assert.equal(FIXED_GANTT_LANES, 5);
+
+  const intervals = doc.lanes.flat();
+  assert.ok(intervals.length >= 4, `the 30d fixture must publish several intervals for this AC to bite; got ${intervals.length}`);
+  for (const iv of intervals) {
+    assert.deepEqual(
+      Object.keys(iv).sort(),
+      ["endMs", "fanInOutcome", "finalState", "phase", "runId", "startMs", "taskId"],
+      `a long-window interval carries exactly the consumer's 7 fields (got: ${JSON.stringify(iv)})`,
+    );
+  }
+});
+
+test("AC7 (window-hours max 720): reads the REAL workspace carrier — exit 0 and a 720 echo (no equality against raw file counts)", () => {
+  // ⛔ ONLY the judgeable readings are asserted here. An equality against the raw worker-outcome line
+  // count would be a FALSE RED: in-flight runs, cross-source dedup, `startMs <= nowMs` and
+  // `endMs >= startMs` all shrink the merged set, and a genuinely EMPTY window is a legal reading
+  // (0 intervals is not a failure). The echo is the failure condition.
+  const res = runLanesCli(repoRoot, ["--window-hours", "720"]);
+  const doc = lanesDocumentOf(res);
+  assert.equal(doc.windowHours, 720, "the production carrier must echo 720 — anything else means the ceiling is not live here");
+
+  // Evidence (recorded, not asserted on): the balance identity and the reading instant. ⛔ No
+  // `assert.equal(x, x)` stand-in — an identity that cannot take the value false is not a measurement.
+  const packed = doc.lanes.flat().length;
+  console.log(
+    `[AC7 evidence] root=${repoRoot} nowMs=${doc.nowMs} windowHours=${doc.windowHours} sum(lanes)=${packed} overflow=${doc.overflow}`,
+  );
+});
+
