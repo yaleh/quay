@@ -30,6 +30,11 @@ import { handleArchitecture } from "./docs/serve-architecture.ts";
 import { handleDashboard, handleDashboardCards } from "./view/serve-dashboard.ts";
 import { handleSend } from "./io/serve-send.ts";
 import { handleNeedsHuman } from "./pages/serve-needs-human.ts";
+// gap-quay-report-webui-delivery (GOAL-920 S4): the /reports pages + JSON API. Dispatched through
+// ONE no-literal call below so the characterization route-set derivation (which scans THIS file for
+// pathname-equality matchers) is not silently widened by a route family owned in its own module;
+// the family's own dispatcher checks the prefix/method.
+import { handleReportRoutes } from "./report-routes.ts";
 
 // Re-export the full public surface (shared render helpers + domain render/handler functions) so
 // serve.ts's named re-exports and existing test imports remain unchanged.
@@ -84,6 +89,10 @@ export async function handleAllRoutes(
   // read would fragment caches for a reason that does not apply here.)
   res.setHeader("Vary", "Cookie");
   const reqCfg: ServePageCfg = { ...cfg, lang };
+
+  // gap-quay-report-webui-delivery: the /reports page + JSON API family (GET pages, POST generate/
+  // cancel). Handled before the legacy matchers; returns false for every path outside /reports.
+  if (await handleReportRoutes(req, res, url, client, manifest, reqCfg)) return;
 
   // gap-webui-session-lifecycle: the three lifecycle POST routes (headless driver start/stop/restart,
   // new -p session, --resume restart). Dispatched on METHOD, before the GET matchers below (a GET on

@@ -126,14 +126,19 @@ goal_ac: AC-265
 ### E8 门与 Touches
 
 - `node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac265-develop-ci-third-regression-host-red-set.md` → exit 0。
-- `bash scripts/test.sh --for-task gap-ac265-develop-ci-third-regression-host-red-set --allow-thin` → **exit 0**（191 tests / 190 pass / 1 skip / 0 fail；prebuilt-dist source=fresh）。
+- `bash scripts/test.sh --for-task gap-ac265-develop-ci-third-regression-host-red-set --allow-thin` → **exit 0**（191 tests / 190 pass / 1 skip / 0 fail；`worker-driver --verify-run` 的同一 argv 复跑也 `classification=green`、exit 0、wallMs≈206251）。
 - `registry-bare-filename-scan --check` → exit 0（PASS，dead set 0）。
 - `anti-drift-touches-check --merge-target develop` → 0 violation（新增的 3 条 Touches 已登记：`plugin/scripts/agy-mcp-path-probe.ts`、`plugin/scripts/checker-mutation-check.ts`、`plugin/test/checker-mutation-check-characterization.test.mjs`）。
-- **硬规则 5b 扫描**：`plugin/scripts/checker-mutation-cases/*.sh` 共 **94** 条，其中 **68** 条仍是「checker 任意非零 ⇒ 红」的形状（前 3 例：`ac61-staleness-disposition-check.sh` / `adr016-screen-use-check.sh` / `allowed-tools-plugin-prefix-check.sh`）。本任务只改 CI 实际红的那一条（Touches 只含它），但 harness 这一层已给出**可采纳的独立取值**（case exit 5）；未修的 67 条若遇到 checker 的 exit 3，仍会被本 case 自己的词表读成「红」——这是已知残留，不是本轮隐去的事实。
+- **硬规则 5b 扫描**：`plugin/scripts/checker-mutation-cases/*.sh` 共 **94** 条，其中 **68** 条仍是「checker 任意非零 ⇒ 红」的形状（前 3 例：`ac61-staleness-disposition-check.sh` / `adr016-screen-use-check.sh` / `allowed-tools-plugin-prefix-check.sh`）。本任务只改 CI 实际红的那一条（Touches 只含它），但 harness 这一层已给出**可采纳的独立取值**（case exit 5）；未修的 67 条若遇到 checker 的 exit 3，仍会被各自的词表读成「红」——这是已知残留，不是本轮隐去的事实。
 
-### 待外部
+### 待外部（本条决定本轮的终态）
 
-AC1 / AC2 的 `files=N` 两臂只能由**本任务落地后**的真实 develop CI run 承载（§Finding 第 1 条机制：前两次都是在这两条未勾的情况下被机械 fan-in 翻 done 的）。本 worker 轮**不**把它们记成已满足。
+**代码面已完成**：六个文件在 CI 等价宿主（两个 envelope）修后全绿，门全绿。缺的**只有**两条只能由「落地后的真实 develop run」承载的读数：
+
+- **AC1**：`.quay/ci-runs.jsonl` 里出现 `branch=develop` / `conclusion=success` 的 run + AC-265 criterion exit 0（要贴 `runId` / `ts` / `testFiles`）。
+- **AC2**：该 green run 与紧邻前一次 decisive run 的 `__GROUP__ … files=N` 对比（green ≥ 前一次）。
+
+⇒ 按本任务 DoD 的明写裁定，**正确终态是 `needs-human`（写明缺 AC1/AC2 两条载体读数），不是 done**。前两次（2026-12-14 / 2026-12-16）都是在 `（待外部）` 未勾的情况下被机械 fan-in 翻 done 的，而那两轮的代码面红集各自不同——本轮的六条已消除，但同一句「绿」仍只能由落地后的 CI run 说出。
 
 ## Definition of Done
 
