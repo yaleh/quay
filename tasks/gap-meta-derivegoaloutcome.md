@@ -2,7 +2,7 @@
 id: gap-meta-derivegoaloutcome
 title: throughput-ab 的 goalOutcome 在 verdict=continue 时必须声明
   continueBudget（连续轮数与上限），否则 AC-992 的「持有态」与「仍在测量」不可区分
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
