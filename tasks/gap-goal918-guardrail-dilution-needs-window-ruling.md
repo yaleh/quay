@@ -2,7 +2,7 @@
 id: gap-goal918-guardrail-dilution-needs-window-ruling
 title: AC-973 四条护栏的分子已无可修来源：转绿只剩固定候选臂窗口里的稀释（回归护栏需 landed ≥167 / +65），需要人裁定「等稀释 /
   重锚窗口 / 修正回归口径 / supersede」
-status: todo
+status: needs-human
 labels:
   - gap
   - throughput
