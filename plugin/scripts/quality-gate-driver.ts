@@ -301,6 +301,7 @@ import {
 } from "./report-refresh-routine.ts";
 import {
   DEFAULT_INTERVAL_MINUTES as DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
+  GOAL_OUTCOME_DISPOSITION_FACT,
   formatThroughputAbRefreshAssembly,
   throughputAbRefreshRoutineFromConfig,
 } from "./throughput-ab-refresh-routine.ts";
@@ -3962,6 +3963,9 @@ export interface QualityGateLoopOptions {
   stopGraceMs?: number;
   /** 轮内停机探针的轮询周期（ms，缺省 `DISK_STOP_POLL_MS_DEFAULT`）。 */
   stopPollMs?: number;
+  /** 哪些 Fact 一产出就落一行（见 `IMMEDIATE_CARRIER_FACTS`）。缺省 = 生产集合；`[]` 是负臂
+   *  （等价于「删掉即时落盘」这个改坏实现）：同一份 fixture 上 AC-988 判据必须因此变假。 */
+  immediateCarrierFacts?: readonly string[];
 }
 
 /** 停机时给**在飞例程**的协作宽限（ms）。
@@ -3995,6 +3999,78 @@ export interface RoutineWatchdogReading {
   bounded: boolean;
   /** `derived` = 调用方按本轮声明预算算出；`option` = 调用方给的扁平数字；`default` = 回落缺省。 */
   source: "derived" | "option" | "default";
+}
+
+// ── 即时落盘的 Fact：一条读数不该等到整轮结束才可见 ──────────────────────────────────────────
+// 靶子（tasks/gap-goal-outcome-disposition-lags-carrier-promotion；2026-12-16T23:10Z 主检出实测）：
+// `goal-outcome-disposition` 是 throughput-ab-refresh 例程的返回值之一，而轮记录过去**只在整轮跑完**
+// 时落盘（`computeRoundRecord` → `appendFileSync`，在例程 for 循环之后）。于是在
+// [载体 promote, 轮记录落盘] 之间（生产实测 ≈14–15 分钟；`23:05:16Z` promote vs 上一轮记录
+// `23:03:56Z`）载体**已经**携带新 verdict，而消费者（goal-driver 的 AC-988 判据）读到的仍是旧窗口
+// 的处置记录 ⇒ AC-988 在这个窗口内为假；若本轮被中止，新窗口的处置记录**永远**缺失。
+// 「只测不处置」在时间上因此仍未闭合——不是没有机制，是机制的记录晚到了。
+//
+// ⇒ 这类 Fact **一产出**就落一行，⛔ 不等整轮。落的是**独立形状**的记录（`kind:"immediate-fact"`），
+// ⛔ 不是第二条轮记录：轮记录的形状（`halted` / `stopped_mid_round` / `skipped_routines` /
+// `watchdogs` / `forceDueRoutines`）表达的是「整轮跑完了什么」，而这条只表达「这一条读数何时被看到」。
+// 两者同形会让「轮跑完了」与「轮还在飞」在载体上不可区分（硬规则 3b），而本任务的全部意义正是让
+// 「在飞窗口内的读数」与「轮末才有的读数」可区分。
+//
+// ⛔ 只落**点名**的 Fact（`IMMEDIATE_CARRIER_FACTS`）：每条例程读数都提前落一行会把轮记录变成两倍
+// 长，而只有「消费者在另一进程里按 `ts` 判读的结论」有「晚到即失效」的性质。
+export const IMMEDIATE_FACT_RECORD_KIND = "immediate-fact";
+
+/** 必须即时落盘的 Fact 名。`goal-outcome-disposition` 是 AC-988 的消费对象：它的 `ts` 与
+ *  `carrierWindowEnd` 一起被判据比较（`ts >= candidate.windowEnd`），所以「何时落盘」本身是读数的一部分。 */
+export const IMMEDIATE_CARRIER_FACTS: readonly string[] = [GOAL_OUTCOME_DISPOSITION_FACT];
+
+/** 一条即时落盘记录的形状。⛔ 与轮记录**不同形**（见块注释）：没有 `halted` / `stopped_mid_round` /
+ *  `skipped_routines` / `watchdogs`，多一个 `kind` + `routine`（哪条例程产出了它）。
+ *  `ts` / `round` / `facts` 与轮记录同名，因为 AC-988 的判据正是按这三样读的。 */
+export function buildImmediateFactRecord(args: {
+  round: number;
+  runId: string;
+  pid: number;
+  at: string;
+  routine: string;
+  facts: readonly Fact<unknown>[];
+}): Record<string, unknown> {
+  return {
+    kind: IMMEDIATE_FACT_RECORD_KIND,
+    round: args.round,
+    run_id: args.runId,
+    pid: args.pid,
+    ts: args.at,
+    routine: args.routine,
+    facts: [...args.facts],
+  };
+}
+
+/** 把一条例程刚交出的 Facts 里**点名的**那几条立刻追加进轮载体。
+ *
+ *  ⛔ 写失败**不静默**（硬规则 3b/9）：轮记录的写失败过去被 `catch {}` 吞掉（运行时日志，不因日志
+ *  炸循环），但那对**普通**轮记录是可接受的——它的读数还会在下一轮出现；对本函数点名的 Fact，
+ *  写失败就等于退回「等到轮末」，而轮末可能永远不来。所以失败落 stderr 并点名「回到轮末可见性」。
+ *
+ *  返回写入条数（0 = 没有点名的 Fact，与「点名了但写失败」不同形）。 */
+export function flushImmediateFactRecords(
+  file: string,
+  args: { round: number; runId: string; pid: number; at: string; routine: string; facts: readonly Fact<unknown>[]; names: readonly string[] },
+): number {
+  const named = args.facts.filter((f) => f !== null && typeof f === "object" && args.names.includes(f.name));
+  if (named.length === 0) return 0;
+  const rec = buildImmediateFactRecord({ round: args.round, runId: args.runId, pid: args.pid, at: args.at, routine: args.routine, facts: named });
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify(rec) + "\n", "utf8");
+  } catch (e) {
+    process.stderr.write(
+      `quality-gate-driver: immediate Fact record NOT written to ${file} — ${(e as Error)?.message ?? String(e)}; ` +
+        `${named.map((f) => f.name).join(", ")} from routine '${args.routine}' is back to round-end visibility (it will be absent if this round never ends)\n`,
+    );
+    return 0;
+  }
+  return named.length;
 }
 
 /** 组装一条 round 记录（heartbeat carrier 的一行）。facts 是轮内跑出的全部例程读数。 */
@@ -4218,6 +4294,9 @@ async function runRoutineWithWatchdog(
 export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): Promise<number> {
   const { root, intervalMs, once, maxRounds, roundLogFile, runId, json, pidFile, routines } = opts;
   const controlStateRel = opts.controlStateRel ?? QUALITY_CONTROL_STATE_REL;
+  /** 哪些 Fact 一产出就落一行（见 `IMMEDIATE_CARRIER_FACTS`）。缺省 = 生产集合；`[]` 是负臂/改坏
+   *  实现的等价物（同一份 fixture 上关掉即时落盘 ⇒ AC-988 判据必须为假，否则它测的不是这件事）。 */
+  const immediateCarrierFacts = opts.immediateCarrierFacts ?? IMMEDIATE_CARRIER_FACTS;
   /** 取**这一次**调用该例程的看门狗界（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog）。
    *
    *  ⛔ 每轮、每条例程重新求值——**不**在循环外算一次：调用方的派生函数读的是「本轮要跑的子步骤」，
@@ -4384,7 +4463,15 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
         // 结局戳：`state` 是**枚举值**（⛔ 不是 reason 文本），`failed` 因此可以由它机械推出；例程自己
         // 已经盖过的戳一律保留（`stampFactOutcome` 只补空缺）。其余 state 不可反推（`not-evaluated`
         // 同时容纳 not-due / disabled / blocked），⛔ 不由这里猜——由各自的产出侧盖戳。
-        facts.push(...outcome.facts.map((f) => (f.state === "failed" ? stampFactOutcome(f, "failed") : f)));
+        const routineFacts = outcome.facts.map((f) => (f.state === "failed" ? stampFactOutcome(f, "failed") : f));
+        facts.push(...routineFacts);
+        // AC-988 的可见性/耐久性半（tasks/gap-goal-outcome-disposition-lags-carrier-promotion）：
+        // 即时落盘的 Fact **这一条例程一产出**就落一行，⛔ 不等整轮跑完。见
+        // `IMMEDIATE_CARRIER_FACTS` 的块注释（为什么另起一种记录形状，而不是第二条轮记录）。
+        flushImmediateFactRecords(roundLogFile, {
+          round, runId, pid: process.pid, at: new Date().toISOString(), routine: r.name,
+          facts: routineFacts, names: immediateCarrierFacts,
+        });
       } catch (e) {
         facts.push(stampFactOutcome({ name: r.name, value: null, state: "failed", reason: `routine threw: ${(e as Error).message}` }, "failed"));
       }

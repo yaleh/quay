@@ -167,7 +167,15 @@ function refreshRoutine(root, producer) {
   return buildThroughputAbRefreshRoutine(root, read, { producerArgv: producer.argv, timeoutMs: 60_000 });
 }
 
-/** Drive the REAL resident loop for N rounds and return its round records (in order). */
+/** Drive the REAL resident loop for N rounds and return its round records (in order).
+ *
+ *  ⛔ The carrier also holds IMMEDIATE-fact records (`kind:"immediate-fact"`, written the moment a
+ *  named Fact is produced — AC-988's visibility half, task
+ *  gap-goal-outcome-disposition-lags-carrier-promotion). They are NOT rounds: they carry only that
+ *  one Fact and none of the round envelope's keys (`halted` / `skipped_routines` / `watchdogs` / …).
+ *  Counting them as rounds would make "four rounds ran" unreadable, so they are filtered HERE by
+ *  their declared `kind` — ⛔ not by the absence of a field, which an older round record could also
+ *  lack. */
 async function runRounds(root, routines, { maxRounds = 1, roundLogFile } = {}) {
   const log = roundLogFile ?? path.join(root, "quality-round.jsonl");
   const code = await runResidentQualityGateLoop({
@@ -183,7 +191,8 @@ async function runRounds(root, routines, { maxRounds = 1, roundLogFile } = {}) {
     routineWatchdogMs: 60_000,
   });
   assert.equal(code, 0, "the loop must exit 0");
-  return fs.readFileSync(log, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l));
+  return fs.readFileSync(log, "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l))
+    .filter((rec) => rec.kind !== "immediate-fact");
 }
 
 const factOf = (rec, name = ROUTINE_NAME) => rec.facts.find((f) => f.name === name);
