@@ -1,7 +1,7 @@
 ---
 id: gap-quay-semantic-section-contract-cache
 title: Quay task section semantic contract and content-addressed extraction cache
-status: todo
+status: ready
 labels:
   - gap
 parent: null
