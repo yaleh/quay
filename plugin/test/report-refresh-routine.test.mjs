@@ -158,6 +158,19 @@ function runCriterion(cwd) {
   return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
 }
 
+/** AC-991's criterion (the carrier's own cadence + 2× freshness clause), READ from its goal record.
+ *  `null` when that record does not exist in this tree — the arm is then skipped, never faked. */
+function ac991Criterion() {
+  const rel = fs
+    .readdirSync(path.join(REPO_ROOT, "goals"))
+    .filter((n) => /^AC-991-.*\.md$/.test(n))
+    .sort()[0];
+  if (!rel) return null;
+  const src = fs.readFileSync(path.join(REPO_ROOT, "goals", rel), "utf8");
+  const raw = parseYaml(src.slice(3, src.indexOf("\n---", 3)));
+  return typeof raw.criterion === "string" && raw.criterion.trim() !== "" ? raw.criterion : null;
+}
+
 function lastRunKeys(root) {
   const file = path.join(root, ".quay", "routine-last-run.json");
   if (!fs.existsSync(file)) return [];
@@ -239,6 +252,39 @@ test("C — one round of the table's entry installs the carrier in a workspace t
   const criterion = runCriterion(root);
   assert.equal(criterion.status, 0, `AC-989's own criterion must pass on the produced carrier; stderr=${criterion.stderr}`);
   assert.match(criterion.stdout, /GOAL-920/);
+
+  // The carrier also declares ITS OWN cadence (AC-991): a mechanism-produced carrier must be able to
+  // say how often it is refreshed. AC-991's criterion, read from its goal record when that record
+  // exists, is run against the same fixture — a carrier with no cadence reads as 「one-shot」 there.
+  assert.equal(carrier.carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "the routine must hand its own interval to the write phase, and the carrier must record it");
+  const ac991 = ac991Criterion();
+  if (ac991 !== null) {
+    const res = spawnSync(ac991, { cwd: root, shell: true, encoding: "utf8", timeout: 120_000 });
+    assert.equal(res.status, 0, `AC-991's own criterion must pass on a mechanism-produced carrier; stderr=${res.stderr}`);
+  }
+});
+
+// ── C2: a MANUAL run is not a cadence — the same field stays null ─────────────────────────────
+test("C2 — a manual report run (no schedule behind it) installs a carrier that declares NO cadence", async () => {
+  const root = makeWorkspace();
+  // The CLI/MCP/Web-UI path: the run is triggered by a person, so nothing declares an interval.
+  const { prepareReportRun, executeReportRun, resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-service.ts"));
+  const ns = resolveExtractionNamespace(root);
+  // The same two tasks `makeWorkspace` wrote — named, not enumerated (no directory scan here).
+  const tasks = ["fix-one", "fix-two"].map((id) => ({
+    id,
+    title: `fixture ${id}`,
+    status: "ready",
+    labels: ["gap"],
+    body: fs.readFileSync(path.join(root, "tasks", `${id}.md`), "utf8"),
+  }));
+  const prepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns.namespace, execution: "inline" });
+  await executeReportRun({ root, runId: prepared.runId });
+  const carrier = readGoalCarrier(root);
+  assert.equal(carrier.state, "ok");
+  assert.equal(carrier.carrier.refreshIntervalMinutes, null,
+    "an on-demand run must not fabricate a cadence — AC-991 reads null as 「no usable interval」");
 });
 
 // ── D: NEGATIVE CONTROL — remove the assembly input, the same assertions go red ────────────────

@@ -276,8 +276,12 @@ export async function readWorkspaceTaskStore(root: string): Promise<{
 /** Run the report pipeline ONCE. This is the production write path (the same functions the CLI, the
  *  MCP tool and the Web UI call); the AC-989 carrier is installed by `executeReportRun`'s write
  *  phase. An ambiguous extraction namespace is REFUSED here, before the run, because a report that
- *  silently mixes two contracts is worse than no report. */
-export async function runReportPipeline(root: string, now: () => number): Promise<ReportRunSummary> {
+ *  silently mixes two contracts is worse than no report.
+ *
+ *  `refreshIntervalMinutes` is this routine's OWN cadence, handed to the write phase so the carrier
+ *  declares it (`GoalReportCarrier.refreshIntervalMinutes`, read by AC-991): the carrier must be
+ *  able to say 「a mechanism refreshes me every N minutes」, which a manual run cannot. */
+export async function runReportPipeline(root: string, now: () => number, refreshIntervalMinutes: number | null = null): Promise<ReportRunSummary> {
   const service = await importQuaySrc("report/report-service.ts");
   const resolved = service.resolveExtractionNamespace(root);
   if (resolved.state === "ambiguous" || resolved.state === "unreadable") {
@@ -293,7 +297,7 @@ export async function runReportPipeline(root: string, now: () => number): Promis
     execution: "inline",
     now: () => new Date(now()),
   });
-  const result = await service.executeReportRun({ root, runId: prepared.runId, now: () => new Date(now()) });
+  const result = await service.executeReportRun({ root, runId: prepared.runId, refreshIntervalMinutes, now: () => new Date(now()) });
   return {
     runId: prepared.runId,
     reportId: result.report?.reportId ?? null,
@@ -316,6 +320,9 @@ export interface CarrierReading {
   tasksScanned: number | null;
   sections: number | null;
   snapshotHash: string | null;
+  /** The cadence the carrier DECLARES (AC-991). `null` = the document declares none — a one-shot
+   *  carrier, not a live one. */
+  refreshIntervalMinutes: number | null;
 }
 
 /** Read the carrier through the SERVICE's own reader (so this module never decides what a valid
@@ -325,7 +332,7 @@ export async function readCarrier(root: string): Promise<CarrierReading> {
   const service = await importQuaySrc("report/report-service.ts");
   const read = service.readGoalCarrier(root);
   if (read.state !== "ok" || !read.carrier) {
-    return { state: read.state === "absent" ? "absent" : "unreadable", evaluated: null, reason: read.reason, generatedAt: null, runId: null, reportId: null, tasksScanned: null, sections: null, snapshotHash: null };
+    return { state: read.state === "absent" ? "absent" : "unreadable", evaluated: null, reason: read.reason, generatedAt: null, runId: null, reportId: null, tasksScanned: null, sections: null, snapshotHash: null, refreshIntervalMinutes: null };
   }
   const c = read.carrier;
   return {
@@ -338,6 +345,7 @@ export async function readCarrier(root: string): Promise<CarrierReading> {
     tasksScanned: c.maintenance?.tasksScanned ?? null,
     sections: c.maintenance?.sections ?? null,
     snapshotHash: c.report?.snapshotHash ?? null,
+    refreshIntervalMinutes: typeof c.refreshIntervalMinutes === "number" ? c.refreshIntervalMinutes : null,
   };
 }
 
@@ -363,7 +371,7 @@ export interface ReportRefreshRunOptions {
   /** Seams: the clock, the durable-window path, the pipeline and the carrier reader. */
   now?: () => number;
   lastRunPath?: string;
-  runReport?: (root: string, now: () => number) => Promise<ReportRunSummary>;
+  runReport?: (root: string, now: () => number, refreshIntervalMinutes: number | null) => Promise<ReportRunSummary>;
   readCarrier?: (root: string) => Promise<CarrierReading>;
 }
 
@@ -429,7 +437,7 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   let summary: ReportRunSummary;
   try {
     writeLastRun(lastRunPath, ROUTINE_NAME, started);
-    summary = await runReport(root, now);
+    summary = await runReport(root, now, read.config.intervalMinutes);
   } catch (e) {
     return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `report run failed — ${(e as Error).message} (the carrier was not touched; the attempt was recorded)`), "failed");
   }
@@ -452,6 +460,7 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
     snapshotHash: after.snapshotHash,
     tasksScanned: after.tasksScanned,
     sections: after.sections,
+    refreshIntervalMinutes: after.refreshIntervalMinutes,
   };
   if (after.state !== "ok") {
     return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the report run succeeded but ${CARRIER_REL} is ${after.state} — ${after.reason ?? "no reason recorded"} (the attempt was recorded)`), "failed");
