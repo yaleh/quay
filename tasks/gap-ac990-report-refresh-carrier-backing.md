@@ -2,7 +2,7 @@
 id: gap-ac990-report-refresh-carrier-backing
 title: AC-990 判据已绿却零 goal_ac 载体（unlinked-postrule）：为已落地的 report-refresh 常驻产出者补齐
   AC-990 关联任务，复测 tracked probe 与质量驱动例程表确实解析到 report-refresh-routine.ts
-status: ready
+status: done
 labels:
   - gap
 parent: null
