@@ -359,14 +359,20 @@ if [ "$DO_REGISTER" -eq 1 ]; then
   #
   # `--no-live` on purpose: this block judges the call path, not agy's spawn cwd (Stage 6 above and
   # the probe's own live mode own that), so we avoid spawning agy twice for one reading.
-  # `--call-status` prints ONE token and exits 0: the judgement stays in the TS probe (硬规则 5b — a
-  # second, inline copy of the report parser here would be the drift this repo deletes on sight).
-  CALL_STATE="$(node --experimental-strip-types "$SCRIPT_DIR/agy-mcp-path-probe.ts" --project "$REPO_ROOT" --cwd "$NESTED" --server "$PLUGIN_NAME" --no-live --call-status --timeout 60 2>/dev/null | head -1 | tr -d '[:space:]')"
+  # `--call-status` prints ONE token and exits 0: the judgement stays in the TS probe (硬规则 5b —
+  # a second, inline copy of the report parser here would be the drift this repo deletes on sight).
+  # ⛔ `--agy "$AGY"` is NOT decoration: the probe defaults to a PATH lookup for `agy`, while this
+  # script has been driving the client named by `AGY_BIN` all along. On a host where `agy` is not on
+  # PATH the probe could not find it, returned before the handshake, and the token degraded to
+  # `no-call` — a statement about the SERVER produced by the ABSENCE OF THE CLIENT (measured
+  # 2026-12-16 in the CI-equivalent host: `=== RESULT: NOT-EVALUATED … the server exposes no init
+  # tool`). Forwarding the SAME client makes the premise constructible on every host.
+  CALL_STATE="$(node --experimental-strip-types "$SCRIPT_DIR/agy-mcp-path-probe.ts" --project "$REPO_ROOT" --cwd "$NESTED" --server "$PLUGIN_NAME" --agy "$AGY" --no-live --call-status --timeout 60 2>/dev/null | head -1 | tr -d '[:space:]')"
   case "$CALL_STATE" in
     ok:*)      pass "the probe completed a real tools/call (${CALL_STATE#ok:}) with a clean stdout — the call path is live, not merely listed" ;;
     impure:*)  bad "the server wrote ${CALL_STATE#impure:} non-JSON line(s) to stdout — a strict client (agy's mcp_manager.go:2233) drops this whole server" ;;
     call-failed:*) skip "a real tools/call was made but FAILED (${CALL_STATE#call-failed:}) — the call path is not proven" ;;
-    no-call)   skip "no real tools/call was made (the server exposes no init tool) — a tools/list-only reading is not a call-path reading" ;;
+    no-call)   skip "no real tools/call was made (the server's tools/list carried no callable tool) — a tools/list-only reading is not a call-path reading" ;;
     *)         skip "the probe produced no readable call-status token — the call path could not be evaluated" ;;
   esac
   if [ "$DO_INSTALL" -eq 1 ]; then
