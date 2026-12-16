@@ -60,3 +60,4 @@ Quay Web UI 已在真实运行页面展示一份由 Quay report service 生成�
 - plugin/test/quay-report-webui-window.test.mjs (new)
 - plugin/test/quay-report-webui-citations.test.mjs (new)
 - tasks/gap-quay-report-webui-delivery.md
+- packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs
