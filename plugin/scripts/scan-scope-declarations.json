@@ -37,7 +37,7 @@
         "plugin/test/capability-catalog.test.mjs",
         "plugin/test/canonical-json-lib.test.mjs",
         "plugin/test/checker-mutation-check.test.mjs",
-    "plugin/test/codebuddy-host-cli-lib.test.mjs",
+        "plugin/test/codebuddy-host-cli-lib.test.mjs",
         "plugin/test/entry-guard-adoption.test.mjs",
         "plugin/test/gap-b3-readfilesafe-normalizerel-unification.test.mjs",
         "plugin/test/gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair.test.mjs",
@@ -155,6 +155,10 @@
     {
       "test": "plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs",
       "reason": "SINGLE-RECORD LOOKUP, not an inventory ratchet: it readdirSyncs goals/ only to FIND the one record whose name starts with `AC-986-` (criterionOf) and parses that record's own frontmatter. It asserts nothing family-wide over goals/, so ADDING a goal record cannot red it — which is exactly the property the ratchet rule exists for. Judged on the rule's own two axes (2026-12-16, gap-ac265): declaring it under a goals/ scope would instead CLAIM that adding a goals file must select it, which is false, so the exemption arm is the semantically correct one."
+    },
+    {
+      "test": "plugin/test/report-refresh-routine.test.mjs",
+      "reason": "SINGLE-RECORD LOOKUP, not an inventory ratchet: it readdirSyncs goals/ only to FIND the newest `AC-991-*` record (the carrier-cadence criterion this routine's carrier must satisfy) and parses that record's own criterion. Nothing it asserts is family-wide, so adding a goal record cannot red it — the same shape as the exemption for throughput-ab-goaloutcome-guardrails.test.mjs."
     }
   ]
 }

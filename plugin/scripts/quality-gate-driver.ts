@@ -286,6 +286,19 @@ import {
 // 载体存在即 DEFAULT-ON 装配）。**report-only 且只在 due 轮**：超阈值才 spawn 生产者一次，校验通过
 // 才 rename 覆盖载体；⛔ 它不是判据——AC-968/970/971 仍由 goal-driver 读载体裁决。
 // ⛔ 不进 runner-static-gate / test.sh / fan-in：它 spawn 一个 ~35s 的 git 读取者，结构上非 hermetic。
+// REPORT-REFRESH 轨道（tasks/gap-meta-report-refresh-routine，GOAL-920 / AC-990）：AC-989 读的
+// `.quay/report-goal-920.json` 此前【零常驻产出者】—— `prepareReportRun`/`executeReportRun` 的调用者
+// 只有 cli/mcp/webui 三个按需面，于是「没人刚跑过报告」的每一轮该载体都不存在，判据恒 exit 3
+// （实测 repeatCount=16）。本轨把「周期产出该载体」接成声明式例程（`loop.report_refresh:` 可调参/关停；
+// 段缺席时以**tracked 的 demand** 为 DEFAULT-ON 判据：`goals/*.md` 里有判据读该载体路径 ⇒ 装配）。
+// **report-only 且只在 due 轮**：跑一次报告流水线（deterministic，零模型调用），由其写相装载体，然后
+// 回读盘上字节——⛔ 它不是判据，AC-989 仍由 goal-driver 裁决。
+// ⛔ 不进 runner-static-gate / test.sh / fan-in：它全量扫描 task store，结构上不该在每任务热路径上。
+import {
+  DEFAULT_INTERVAL_MINUTES as DEFAULT_REPORT_REFRESH_INTERVAL_MIN,
+  formatReportRefreshAssembly,
+  reportRefreshRoutineFromConfig,
+} from "./report-refresh-routine.ts";
 import {
   DEFAULT_INTERVAL_MINUTES as DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
   formatThroughputAbRefreshAssembly,
@@ -3645,6 +3658,14 @@ export interface QualityGateOptions {
    *  校验 `evaluated:true` + 窗口终点可解析 + 严格晚于现任值三者同时成立才 rename 覆盖载体，否则
    *  旧载体字节不变 + `failed`。⛔ 它只写载体、不当判据（AC-968/970/971 仍由 goal-driver 裁决）。 */
   throughputAbRefreshRoutine?: RoutineSpec | null;
+  /** report-refresh 例程（tasks/gap-meta-report-refresh-routine，GOAL-920 / AC-990）：同族的声明式注入
+   *  纪律（main() 从 `.quay/config.yml` `loop.report_refresh:` + `goals/*.md` 的 demand 装配后注入，
+   *  ⛔ 本函数不自己读配置）。**DEFAULT-ON 的判据是 tracked 的 demand**（段缺席但某个 goal 判据读
+   *  `.quay/report-goal-920.json` ⇒ 仍装配；第三方工作区的 goals/ 不读该路径 ⇒ 不装配，不会往别人
+   *  的 workspace 写 GOAL-920 产物）。缺省 null = 未装配 ⇒ 无声明无 demand 的工作区例程表逐条不变
+   *  （AC144 的「恰好四条」仍成立）。**report-only**：每 due 轮跑一次报告流水线并由其写相装载体，
+   *  读数回读自盘上字节；`evaluated:false` / 载体缺失 / 不可读分别记具名 failed，⛔ 不写成「写过了」。 */
+  reportRefreshRoutine?: RoutineSpec | null;
   /** task-semantic 例程（task gap-quay-task-semantic-maintenance-routine）：由 main() 从
    *  `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的**声明**装配后注入
    *  （⛔ 本函数不自己读配置，同上面各条的注入纪律）。缺省 null = 未声明 ⇒ 未声明的工作区例程表
@@ -3780,6 +3801,14 @@ export function qualityGateRoutines(root: string, opts: QualityGateOptions): Rou
     // **任务正文的 section**（全量扫描 + 只对 dirty 做 extraction），⛔ 不写回 tasks/、⛔ 不立案、
     // ⛔ 不进 fan-in 热路径。
     ...(opts.taskSemanticRoutine ? [opts.taskSemanticRoutine] : []),
+    // 第十九类：REPORT-REFRESH 例程（同一「声明式 + 可观测」族：间隔与开关来自 `.quay/config.yml`
+    // `loop.report_refresh:`，**段缺席时的 DEFAULT-ON 判据是一个 tracked 的 demand**——某个
+    // `goals/*.md` 的判据读 `.quay/report-goal-920.json`）。缺席 ⇒ 不加入（老行为，内建四条不变）；
+    // 加入而声明/demand 写坏 ⇒ 仍装配并记 failed（坏配置的可观测面）。
+    // **它回答的问题**：「AC-989 每轮读的那个载体，此刻有没有一个常驻产出者」——每 due 轮跑一次报告
+    // 流水线（deterministic，零模型调用）并由其既有写相装载体，然后回读盘上字节；report-only，
+    // ⛔ 不 ratchet、⛔ 不立案、⛔ 不在 fan-in 热路径上（全量扫描 task store）。
+    ...(opts.reportRefreshRoutine ? [opts.reportRefreshRoutine] : []),
   ];
 }
 
@@ -4810,6 +4839,22 @@ export async function main(argv: string[]): Promise<number> {
     maxAgeHours: throughputAbRefresh.maxAgeHours,
   })}`);
 
+  // report-refresh 轨道：读 `.quay/config.yml` `loop.report_refresh:` 与 `goals/*.md` 的 demand
+  // （同一注入纪律）。**段缺席时以 tracked demand 为 DEFAULT-ON 判据**：某个 goal 判据读
+  // `.quay/report-goal-920.json` ⇒ 本工作区需要一个常驻产出者，无需第二个声明；第三方工作区的
+  // goals/ 不读该路径 ⇒ 不装配（⛔ 不往别人的 workspace 写 GOAL-920 产物）。段缺席且无 demand ⇒
+  // 不装配（例程表逐条不变）；声明/demand 写坏 ⇒ 仍装配（failed 必须可观测，硬规则 3b）。
+  const reportRefresh = reportRefreshRoutineFromConfig(rootDir);
+  console.error(`quality-gate-driver: ${formatReportRefreshAssembly({
+    present: reportRefresh.present,
+    error: reportRefresh.error,
+    enabled: reportRefresh.enabled,
+    demand: reportRefresh.demand,
+    demandFiles: reportRefresh.demandFiles,
+    intervalMinutes:
+      (reportRefresh.routine?.schedule as { minutes?: number } | undefined)?.minutes ?? DEFAULT_REPORT_REFRESH_INTERVAL_MIN,
+  })}`);
+
   // task-semantic 轨道：读 `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的声明
   // （第三形态；同一个 loop.routines 读者，⛔ 不新造 section）。未声明 ⇒ 不装配（例程表逐条不变）；
   // 声明了但 enabled:false/写坏 ⇒ 仍装配（disabled / failed 必须可观测，硬规则 3b）。
@@ -4858,6 +4903,7 @@ export async function main(argv: string[]): Promise<number> {
     instrumentDecayRoutine: instrumentDecay.routine,
     hostReadinessRoutine: hostReadiness.routine,
     throughputAbRefreshRoutine: throughputAbRefresh.routine,
+    reportRefreshRoutine: reportRefresh.routine,
     taskSemanticRoutine: taskSemantic.routine,
   });
 
