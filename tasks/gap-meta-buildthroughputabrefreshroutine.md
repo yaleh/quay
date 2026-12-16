@@ -30,7 +30,7 @@ buildThroughputAbRefreshRoutine's run() never reads ctx.signal, so a round aband
 - scoped 门（fan-in 同款）：`bash scripts/test.sh --for-task gap-meta-buildthroughputabrefreshroutine --allow-thin` exit 0。
 - 改的是既有机制：`runThroughputAbRefreshRound` 自己的早退路径（round 头 / 生产者 settle 后、promotion 前）加上 `buildThroughputAbRefreshRoutine` 的 ctx 透传；⛔ 未新建并行机制、未新增独立 watchdog。
 
-- L_G archguard: 该轴仍暗,理由: 本变更只改一条既有 routine 模块的一个早退判定及其 ctx 透传（外加一个测试文件），没有新增/移动模块、没有改变包边界或公共依赖面，archguard 对本变更的输入为零；它返回的「无环/无重复」与「未评估」同形，故不伪造为该轴的读数。
+- L_G: 该轴仍暗,理由: 本变更只改一条既有 routine 模块的一个早退判定及其 ctx 透传（外加一个测试文件），没有新增/移动模块、没有改变包边界或公共依赖面，archguard 对本变更的输入为零；它返回的「无环/无重复」与「未评估」同形，故不伪造为该轴的读数。
 
 ## Touches
 - `plugin/scripts/throughput-ab-refresh-routine.ts`
