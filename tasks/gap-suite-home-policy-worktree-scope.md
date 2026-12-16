@@ -25,15 +25,30 @@ extra:
 
 ## AC
 
-- [ ] With no matching workspace rule, omitted mode and global default resolve to isolated; an unscoped inherit entry is rejected or ignored as invalid rather than applying globally; an explicit environment override cannot silently broaden inherit beyond the declared workspace.
-- [ ] In a hermetic Git fixture with a primary checkout and linked worktree, exact worktree rule wins over source-root rule, source-root rule applies to a linked worktree only when the Git common-dir/top-level validation succeeds, and an explicit worktree isolated rule overrides source-root inherit.
-- [ ] Symlink and canonical path spellings of the same workspace match after best-effort realpath; when realpath fails, matching safely falls back to normalized supplied-root equality.
-- [ ] Non-Git, bare-repository, rev-parse failure, missing/invalid common-dir, and `show-toplevel != supplied root` cases match only the supplied root and never infer a parent/source workspace; tests assert each fallback outcome explicitly.
-- [ ] `node --test plugin/test/full-suite-runner-provider-home-isolation.test.mjs` and the added shipped-artifact regression test pass, proving the full-suite-runner and worker-driver bundled consumers derive from the same source policy and keep isolation as the default.
+- [x] With no matching workspace rule, omitted mode and global default resolve to isolated; an unscoped inherit entry is rejected or ignored as invalid rather than applying globally; an explicit environment override cannot silently broaden inherit beyond the declared workspace.
+- [x] In a hermetic Git fixture with a primary checkout and linked worktree, exact worktree rule wins over source-root rule, source-root rule applies to a linked worktree only when the Git common-dir/top-level validation succeeds, and an explicit worktree isolated rule overrides source-root inherit.
+- [x] Symlink and canonical path spellings of the same workspace match after best-effort realpath; when realpath fails, matching safely falls back to normalized supplied-root equality.
+- [x] Non-Git, bare-repository, rev-parse failure, missing/invalid common-dir, and `show-toplevel != supplied root` cases match only the supplied root and never infer a parent/source workspace; tests assert each fallback outcome explicitly.
+- [x] `node --test plugin/test/full-suite-runner-provider-home-isolation.test.mjs` and the added shipped-artifact regression test pass, proving the full-suite-runner and worker-driver bundled consumers derive from the same source policy and keep isolation as the default.
 
 ## DoD
 
 A real Quay fan-in suite has run in a linked task worktree using the source-built Quay artifacts and an explicit workspace-scoped inherit rule; its structured output identifies the selected scope and effective mode, suite completion is complete (planned files accounted for, no incomplete marker), and the evidence names the built artifact identity so a cache-only hotfix cannot satisfy the result. The full-suite-runner source remains isolated by default when no explicit workspace scope matches.
+
+## Dark axis (ADR-007)
+
+- L_G archguard(package, scope=4747cc54 plugin/scripts): cycles=0 maxScc=1 evaluated=true — 未新增依赖边（worker-fan-in.ts 早已 import full-suite-runner.ts），本轮只加纯函数与两个调用点。
+
+## Evidence
+
+- DoD run (source runner, linked task worktree): `XDG_CONFIG_HOME=<tmpcfg> node --experimental-strip-types plugin/scripts/full-suite-runner.ts --buckets gap-suite-home-policy-worktree-scope --root /data/home/yale/work/quay-worktrees/gap-suite-home-policy-worktree-scope --state-dir <wt>/.quay --runner inner --log-file /tmp/suite-home-policy-fanin3.log`
+- selected scope + effective mode (structured): `suite-home-policy {"mode":"inherit","reason":"worktree-scope","scope":"/home/yale/work/quay-worktrees/gap-suite-home-policy-worktree-scope","root":"/data/home/yale/work/quay-worktrees/gap-suite-home-policy-worktree-scope","sourceWorkspace":"/data/home/yale/work/quay","config":{"path":"<tmpcfg>/quay/suite-home-mode","state":"read"},"rejected":[]}`
+- carrier rule used: `inherit /home/yale/work/quay-worktrees/gap-suite-home-policy-worktree-scope` — an explicit WORKSPACE-scoped rule in an isolated XDG_CONFIG_HOME; the machine carrier at `~/.config/quay/suite-home-mode` was NOT edited.
+- suite completion: plannedFiles=1174 terminalFiles=1174 completeness=complete plannedManifestSource=`probe:test.sh --list-files`; no SUITE-INCOMPLETE marker in the log.
+- suite outcome: tests=14247 pass=14245 fail=2 state=red — both reds are NOT this task's surface: (a) `select-tests-for-touches` AC3 names `plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs`, which develop added in 19d5269e6 and scan-scope-declarations.json never declared (fails standalone too); (b) `help-contract-incompatible-behaviors` AC1 passes standalone 4/4 and reds only at 23 lanes, where other tests write `.quay` and its "zero .quay mtime change" assertion fires.
+- built artifact identity: the real build step (`node packages/quay/scripts/build-plugin-dist.mjs`) produced `plugin/scripts/dist/full-suite-runner.js` sha256=ed34e141f9745254bac7605338be38a53a4c9fccef6ddff42e7ab2f6893f0b2e and `plugin/scripts/dist/worker-driver.js` sha256=19f7dbc34dba7fe7e89eddd6d0ab7397cd4004495f40a7504581c4f191450aac at the implementation commit; the shipped-artifact test read BOTH bundles (all sentinels present) and its negative control reds the SAME detection when a sentinel is stripped from a copy.
+- a cache-only hotfix cannot satisfy this: `suite-home-policy`, `resolveSuiteHomePolicy` and `QUAY_SUITE_HOME_SCOPE` each occur 0 times in `~/.claude/plugins/cache/quay/quay/0.36.0/scripts/dist/{full-suite-runner,worker-driver}.js`.
+- default isolation: with no matching rule the same source resolves `mode=isolated reason=default`; the runner arm with an unscoped `inherit` line in the carrier still isolated the suite HOME and reported the rule as rejected.
 
 ## Touches
 
