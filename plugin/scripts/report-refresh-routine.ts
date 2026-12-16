@@ -262,6 +262,10 @@ export async function readWorkspaceTaskStore(root: string): Promise<{
     // No readable config / no native provider: `<root>/tasks` is the store's own default location.
   }
   const { createStore } = await import(pathToFileURL(storeFile).href);
+  // ⛔ The store's factory mkdirs its tasks dir; a workspace WITHOUT a task store must not have one
+  // created as a side effect of a reading. An absent store is an empty reading (the report then
+  // installs a carrier whose readings are false, which the round records as `failed` — honest).
+  if (!fs.existsSync(tasksDir)) return { tasks: [], malformed: [], provider, tasksDir };
   const { tasks, malformed } = createStore(tasksDir).listWithMalformed();
   return { tasks, malformed, provider, tasksDir };
 }
