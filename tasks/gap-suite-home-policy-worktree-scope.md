@@ -38,6 +38,7 @@ A real Quay fan-in suite has run in a linked task worktree using the source-buil
 ## Touches
 
 - plugin/scripts/full-suite-runner.ts
+- plugin/scripts/worker-fan-in.ts
 - plugin/test/full-suite-runner-provider-home-isolation.test.mjs
 - plugin/test/plugin-test-spawns-vendored-bundle.test.mjs
 - tasks/gap-suite-home-policy-worktree-scope.md
