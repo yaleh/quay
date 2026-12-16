@@ -36,14 +36,14 @@ Quay 在真实 workspace 通过 `report run` 产出一份完整全历史 report.
 
 ## Touches
 
-- packages/quay/src/report/report-service.ts
-- packages/quay/src/report/report-planner.ts
-- packages/quay/src/report/report-run-store.ts
-- packages/quay/src/report/report-snapshot.ts
-- packages/quay/src/report/report-map-reduce.ts
+- packages/quay/src/report/report-service.ts (new)
+- packages/quay/src/report/report-planner.ts (new)
+- packages/quay/src/report/report-run-store.ts (new)
+- packages/quay/src/report/report-snapshot.ts (new)
+- packages/quay/src/report/report-map-reduce.ts (new)
 - packages/quay/src/cli/report.ts
 - packages/quay/src/mcp-handlers.ts
-- plugin/test/quay-report-snapshot.test.mjs
-- plugin/test/quay-report-incremental.test.mjs
-- plugin/test/quay-report-map-reduce-replay.test.mjs
+- plugin/test/quay-report-snapshot.test.mjs (new)
+- plugin/test/quay-report-incremental.test.mjs (new)
+- plugin/test/quay-report-map-reduce-replay.test.mjs (new)
 - tasks/gap-quay-full-history-report-generation.md
