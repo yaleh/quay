@@ -959,10 +959,11 @@ Usage:
               (\`sum(lanes) + overflow\` === the number of in-window intervals).
 
   --window-hours <n>  The timeline window, in hours — an integer in [1,720] (720 = 30 days; the
-              longest range an external consumer asks for). ⛔ This ceiling is the CLI's ALONE: the
-              Web card's \`?hours=\` keeps its own, narrower bound of 24 (a >24h card would need a
-              date axis and different tick tiers — a different product surface). Same parser, two
-              bounds: \`parseTimelineHours(raw, maxHours)\`.
+              longest range an external consumer asks for). ⛔ 720 is the ONE ceiling for BOTH faces:
+              the Web UI's \`?hours=\` on /dashboard and /tests accepts the same band (its picker is
+              1h·3h·6h·12h·24h·7d·30d), and a window past 24h is drawn with a DATE axis there. Both
+              resolve through \`parseTimelineHours(raw, maxHours)\`, whose default \`maxHours\` is
+              \`MAX_TIMELINE_HOURS\`.
               It RE-FILTERS the two record sources — ⛔ it is not a visual zoom of an already-built
               timeline. ⚠️ Precisely: in-flight runs are filtered ONLY by \`startedAtMs <= nowMs\`
               (an in-flight run that started BEFORE the window is still kept — the bar is clipped by
@@ -974,8 +975,9 @@ Usage:
               whose ONE definition point is \`DEFAULT_TIMELINE_HOURS\` in
               src/serve/view/serve-live-cell.ts (⛔ not re-typed at this help site: this file is
               loaded by EVERY invocation, so it must not import the web render module just to
-              interpolate one number; the 720 above is likewise locked to
-              \`LANES_MAX_WINDOW_HOURS\` — cli/lanes.ts — by a consistency test, not by an import).
+              interpolate one number; the 720 above is likewise locked to \`MAX_TIMELINE_HOURS\` —
+              src/serve/view/serve-live-cell.ts, imported by cli/lanes.ts — by a consistency test,
+              not by an import).
   --root <path>       Workspace root (default: discovered via .quay/config.yml from cwd).
 
   Exit codes: 0 = a real reading, INCLUDING an empty window (5 empty lanes); 1 = no workspace found,

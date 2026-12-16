@@ -1,7 +1,7 @@
 ---
 id: gap-webui-long-range-timeline-window-24h-7d-30d
 title: Quay Web UI 支持 24h/7d/30d 时间窗：单行 7 档选择器、日期轴、一个上限常量
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -83,6 +83,24 @@ tests 94 轮 → 窗口内 94 段 → 94 rect；fan-in 3435 条记录 → 窗口
 ⚠️ 同时如实记录：单行 bar（fan-in 437 段共享 592px）为 **1.35px/段**，低于 2px —— 按任务注释 #2
 这是**接受**的画法（它表达「忙不忙」，不承诺逐条可读），不是 5 lane 甘特的密度判据。
 
+## 2026-12-17 续轮：characterization baseline 重新钉住（上一轮 suite 红的真因）
+
+上一轮 `step=suite` 红在 `packages/quay/test/characterization-serve-routes.test.mjs`（`/dashboard: body differs at char 35253`）。
+本轮在本 worktree 内单跑该文件**复现**（不是环境 flake），并核对为**本任务自己的渲染变更**：
+
+| 读数 | 值 |
+|---|---|
+| 红的路由 | 仅 `/dashboard`（route-set 不变、status 均 200） |
+| 差异起点 | char 35253，即档位链 `12h</a>` 之后插入 `24h`·`7d`·`30d` 三个 anchor |
+| body 长度 | 54335 → 55104（+769B） |
+| 其它路由 | 逐路由 JSON 比对：added=[] removed=[] changed=['/dashboard'] |
+
+两个变更点都在本任务的 diff 里：① `hourLinks` 从写死的 `[1,3,6,12]` 改为共享的 `TIMELINE_HOUR_TIERS`（7 档）；
+② 自动刷新脚本把服务端解析出的窗口烘进 poll URL（AC6）。按该 baseline 自身的约定（文件头 “a rendering change …
+needs UPDATE_SNAPSHOT=1”），用 `UPDATE_SNAPSHOT=1` 重新钉住**仅 `/dashboard` 一条**，随后三条用例 3/3 绿。
+
+`serve-routes.snapshot.json` 因此进入 `## Touches`（它是被本任务渲染变更驱动而改的生产基线，不是顺手改的别的钉子）。
+
 ## ADR-007 dark-axis record
 
 - L_D directory-cycle check: valueSccs=0 typeSccs=0 reverseEdges=0 (packages/quay/test/directory-cycle.test.mjs, via scripts/test.sh --for-task, 2026-12-16)
@@ -103,6 +121,7 @@ tests 94 轮 → 窗口内 94 段 → 94 rect；fan-in 3435 条记录 → 窗口
 - packages/quay/test/gap-webui-tests-page-missing-rounds-timeline-bar.test.mjs
 - packages/quay/test/gap-dashboard-testscard-livecard-auto-refresh.test.mjs
 - packages/quay/test/gap-webui-long-range-timeline-window.test.mjs
+- packages/quay/test/fixtures/characterization/serve-routes.snapshot.json
 - tasks/gap-webui-long-range-timeline-window-24h-7d-30d.md
 
 ## Non-goals（本期不做，非本任务 DoD）
@@ -118,3 +137,10 @@ tests 94 轮 → 窗口内 94 段 → 94 rect；fan-in 3435 条记录 → 窗口
 
 1. `parseTimelineHours` 的默认实参从 24 变 720 是**有意反转** `gap-lanes-window-hours-max-720-for-long-range-gantt` 当时定下的「>24h 是 CLI 独有语义」。那条注释与两处测试描述必须同改——代码改了而注释还在说反话，正是本仓明令禁止的漂移。
 2. `/tests` 的单行时间轴在 30d 下会糊成实心负载条，这是**接受的**：它表达「这段时间忙不忙」，不是逐条可读。⛔ 不要为它引入按天聚合——那是 AC7 实测间距之后才该做的决定，不是默认动作。
+
+## Blocker
+
+**2026-12-16T16:38:13.815Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: route snapshot: 1 route(s) changed vs the baseline — a rendering change, or a genuine refactor that needs UPDATE_SNAPSHOT=1: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/characterization-serve-routes.test.mjs,packages/quay/test/characterization-serve-routes.test.mjs changed=-]
+- run_id：wk-prod-anchor

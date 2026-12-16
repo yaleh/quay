@@ -330,7 +330,19 @@ export function buildConcurrency() {
   return Math.max(1, Math.min(os.availableParallelism(), Math.floor(bytes / (2 * (1024 ** 3)))));
 }
 
-/** The MEASURED ceiling of the caller's own cgroup, or an explicit not-evaluated reason. */
+/**
+ * The MEASURED ceiling of the caller's own cgroup, or an explicit not-evaluated reason.
+ *
+ * ⛔ `memory.max` == `"max"` is NOT a reading of a ceiling: the cgroup is READABLE but carries no
+ * hard limit, so there is no ceiling to report. It used to come back as
+ * `{ evaluated: true, memoryMaxBytes: null }` — i.e. "evaluated, and the ceiling is null" — which
+ * is the "could not judge, dressed as judged" shape (硬规则 3b). It is the ordinary state of this
+ * repo's CI host: the suite runs inside a `systemd-run --user --scope` with `MemoryAccounting=yes`
+ * and NO `MemoryMax` (ci.yml `Run tests`), so every `[quay-build-memory]` record written there
+ * claimed `readingsEvaluated: true` with a null ceiling while `build-memory-scope-contract` AC3
+ * asserted the ceiling is a NUMBER (measured 2026-12-16, run 49812455801). The two states are now
+ * separate values: an unbounded cgroup is `evaluated:false` with the literal file content named.
+ */
 export function readCgroupMemory() {
   try {
     const cgroup = fs.readFileSync("/proc/self/cgroup", "utf8")
@@ -346,14 +358,22 @@ export function readCgroupMemory() {
       const [key, value] = line.trim().split(/\s+/, 2);
       return [key, Number(value)];
     }));
-    return {
-      evaluated: true,
+    const base = {
       cgroup,
-      memoryMaxBytes: maxText === "max" ? null : Number(maxText),
       memorySwapMaxBytes: swapText === "max" ? null : Number(swapText),
       memoryPeakBytes: Number(read("memory.peak")),
       events,
     };
+    if (maxText === "max") {
+      // Named, not null: the file was read and it says "no hard limit". The reason string is the
+      // literal content so the refusal ladder below still composes `…/memory.max=max`.
+      return { ...base, evaluated: false, reason: "memory.max=max", memoryMaxBytes: null };
+    }
+    const bytes = Number(maxText);
+    if (!Number.isInteger(bytes)) {
+      return { ...base, evaluated: false, reason: `memory.max-unparseable:${maxText.slice(0, 40)}`, memoryMaxBytes: null };
+    }
+    return { ...base, evaluated: true, reason: null, memoryMaxBytes: bytes };
   } catch (error) {
     return { evaluated: false, reason: `cgroup-read-failed:${error instanceof Error ? error.message : String(error)}` };
   }

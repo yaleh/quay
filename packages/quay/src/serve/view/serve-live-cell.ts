@@ -14,7 +14,7 @@ import type { IncomingMessage } from "node:http";
 import type { LiveResult, WorkerOutcomeRecord } from "../../observation.ts";
 import { DEFAULT_LANG, type Lang, html, escapeHtml } from "./serve-render.ts";
 import { dashboardLabelsFor, fillLabel } from "./serve-i18n.ts";
-import { awaitingLandMs, formatAwaitingDuration, hhmm, suiteSuffix } from "./serve-live-format.ts";
+import { awaitingLandMs, formatAwaitingDuration, suiteSuffix, timelineAxisLabel } from "./serve-live-format.ts";
 import { FIXED_GANTT_LANES, mergeLiveAndHistoryIntervals, packLanes, type LiveGanttInterval } from "../../dashboard-kernel.ts";
 
 // gap-webui-dashboard-tests-card-latest-round-no-live-signal: elapsed-time formatter for a suite
@@ -135,24 +135,56 @@ export function renderLiveCard(
 /** Default timeline window (hours) for the tests/fan-in segmented bars. */
 export const DEFAULT_TIMELINE_HOURS = 3;
 
-/** Upper bound for the WEB CARD's `?hours=` param — the default `maxHours` of
- *  `parseTimelineHours` below. ⛔ Clamping the dashboard to a month would change `hhmm` axis labels,
- *  the 1h/3h/6h/12h tiers and the SVG rendering (a >24h window needs a DATE axis), so >24h is a
- *  CLI-only semantics: `quay lanes` passes its own `LANES_MAX_WINDOW_HOURS` (720) explicitly
- *  (task gap-lanes-window-hours-max-720-for-long-range-gantt). SAME parser, TWO bounds — the
- *  validator is shared, the ceiling is not. */
-export const WEB_MAX_TIMELINE_HOURS = 24;
+/** The timeline window ceiling, in hours: 720 = 30 days — ⛔ THE ONE definition point for it.
+ *
+ *  Every surface that takes a window resolves through `parseTimelineHours` below with this as the
+ *  bound: the Web cards' `?hours=` (`/dashboard` + `/tests`) AND `quay lanes --window-hours`.
+ *  There used to be TWO names for this one quantity — a Web-side ceiling of 24 that lived here and
+ *  a CLI-side ceiling of 720 that lived in cli/lanes.ts — i.e. one number with two definition
+ *  points, the drift class this repo forbids. task
+ *  gap-webui-long-range-timeline-window-24h-7d-30d collapsed them into this constant and REVERSED
+ *  the earlier ruling that >24h is "CLI-only semantics": that ruling's reason was the card's `hhmm`
+ *  axis, and the card now renders a DATE axis past 24h (`timelineAxisLabel`, serve-live-format.ts).
+ *  (The two retired constant names are deliberately NOT spelled out here — AC5 of that task pins a
+ *  zero-hit grep for them under `packages/`, so a comment mentioning them would read as a
+ *  regression.) */
+export const MAX_TIMELINE_HOURS = 720;
+
+/** The page's window presets, in hours — ONE list for `/dashboard` and `/tests` (they are the same
+ *  product surface: "how far back do I look"). `7d`/`30d` are labelled by their day count, not by
+ *  `168h`/`720h`, because that is how a human reads a long range. ⛔ The last tier IS
+ *  `MAX_TIMELINE_HOURS` by construction — a tier above the ceiling would render a link the parser
+ *  silently rewrites to the default, i.e. a link that lies about where it goes. */
+export const TIMELINE_HOUR_TIERS = [1, 3, 6, 12, 24, 168, MAX_TIMELINE_HOURS] as const;
+
+/** A tier's link text: `1h` … `24h`, then `7d` / `30d` for whole-day ranges PAST a day (168h = 7d,
+ *  720h = 30d). ⛔ 24 itself stays `24h`: it is the last hour-resolution tier, and labelling it `1d`
+ *  would both contradict the picker's product wording and hide where the time axis ends. A
+ *  non-whole-day value falls back to `<n>h` so an ad-hoc `?hours=100` still renders a truthful label. */
+export function timelineTierLabel(hours: number): string {
+  return hours > 24 && hours % 24 === 0 ? `${hours / 24}d` : `${hours}h`;
+}
+
+/** The single-line window picker shared by `/dashboard` and `/tests` — one anchor per
+ *  `TIMELINE_HOUR_TIERS` entry, the CURRENT window bolded. `basePath` is the page ("/dashboard" or
+ *  "/tests"); a page-reload link, so the window survives a navigation without any client JS. */
+export function renderTimelineHourLinks(basePath: string, hours: number): string {
+  return TIMELINE_HOUR_TIERS
+    .map((n) => `<a href="${basePath}?hours=${n}" style="color:var(--color-accent);text-decoration:none;${n === hours ? "font-weight:700" : ""}">${timelineTierLabel(n)}</a>`)
+    .join(" · ");
+}
 
 /** Parse a timeline window: a valid integer in [1, `maxHours`] → that value; missing / illegal /
  *  out-of-range ("abc", 0, 999, 1.5, …) → DEFAULT_TIMELINE_HOURS (never throws, never clamps an
  *  out-of-range value up to `maxHours` — AC7).
  *
- *  `maxHours` defaults to `WEB_MAX_TIMELINE_HOURS` (24) so the card's `?hours=` reads exactly as it
- *  always has; the CLI's `quay lanes` is the one caller that widens it (to 720 = 30d) and it does so
- *  by passing the bound in — ⛔ NOT by a second parse function. */
+ *  `maxHours` defaults to `MAX_TIMELINE_HOURS` (720 = 30d) for EVERY caller — the Web cards and
+ *  `quay lanes` alike, since there is one ceiling now. The parameter survives because the
+ *  fallback arms are bound-independent and a narrower caller-side bound is still a legitimate
+ *  request ("what does 25 mean under a 5h ceiling?"), ⛔ not because a second bound exists. */
 export function parseTimelineHours(
   raw: string | null | undefined,
-  maxHours: number = WEB_MAX_TIMELINE_HOURS,
+  maxHours: number = MAX_TIMELINE_HOURS,
 ): number {
   if (raw == null || raw === "") return DEFAULT_TIMELINE_HOURS;
   const n = Number(raw);
@@ -245,8 +277,11 @@ export function renderTimelineBarSvg(
     .join("");
 
   const axis = `<line x1="${pad}" y1="${axisY}" x2="${W - pad}" y2="${axisY}" stroke="var(--color-neutral-300)"></line>`;
-  const leftLabel = `<text x="${pad}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)">${hhmm(windowStartMs)}</text>`;
-  const rightLabel = `<text x="${W - pad}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)" text-anchor="end">${hhmm(windowEndMs)}</text>`;
+  // gap-webui-long-range-timeline-window-24h-7d-30d AC4: the tick text is `timelineAxisLabel`'s —
+  // HH:MM for a same-day window, a DATE once the window exceeds 24h (a 30d bar whose ends both read
+  // "14:05" says nothing). Same pure function at every render site, so the formats cannot drift.
+  const leftLabel = `<text x="${pad}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)">${timelineAxisLabel(windowStartMs, windowHours, windowEndMs)}</text>`;
+  const rightLabel = `<text x="${W - pad}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)" text-anchor="end">${timelineAxisLabel(windowEndMs, windowHours, windowEndMs)}</text>`;
 
   const aria = escapeHtml(fillLabel(dashboardLabelsFor(lang).timelineAriaPastHours, { hours: windowHours }));
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${aria}" style="width:100%;height:auto;margin-top:4px;display:block">
@@ -307,8 +342,8 @@ export function renderLiveSwimlaneSvg(
     .join("");
 
   const axis = `<line x1="${plotL}" y1="${axisY}" x2="${W - pad}" y2="${axisY}" stroke="var(--color-neutral-300)"></line>`;
-  const leftLabel = `<text x="${plotL}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)">${hhmm(windowStartMs)}</text>`;
-  const rightLabel = `<text x="${W - pad}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)" text-anchor="end">${hhmm(nowMs)}</text>`;
+  const leftLabel = `<text x="${plotL}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)">${timelineAxisLabel(windowStartMs, windowHours, nowMs)}</text>`;
+  const rightLabel = `<text x="${W - pad}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)" text-anchor="end">${timelineAxisLabel(nowMs, windowHours, nowMs)}</text>`;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${aria}" style="width:100%;height:auto;margin-top:4px;display:block">
 ${axis}
@@ -418,8 +453,8 @@ export function renderLiveGanttSvg(
     : "";
 
   const axis = `<line x1="${plotL}" y1="${axisY}" x2="${W - pad}" y2="${axisY}" stroke="var(--color-neutral-300)"></line>`;
-  const leftLabel = `<text x="${plotL}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)">${hhmm(windowStartMs)}</text>`;
-  const rightLabel = `<text x="${W - pad}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)" text-anchor="end">${hhmm(nowMs)}</text>`;
+  const leftLabel = `<text x="${plotL}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)">${timelineAxisLabel(windowStartMs, windowHours, nowMs)}</text>`;
+  const rightLabel = `<text x="${W - pad}" y="${H - 1}" font-size="9" fill="var(--color-neutral-700)" text-anchor="end">${timelineAxisLabel(nowMs, windowHours, nowMs)}</text>`;
 
   const aria = escapeHtml(fillLabel(L.liveGanttAria, { lanes: FIXED_GANTT_LANES }));
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${aria}" style="width:100%;height:auto;margin-top:4px;display:block">

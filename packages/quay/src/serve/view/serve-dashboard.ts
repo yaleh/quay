@@ -30,12 +30,15 @@ import {
   parseTimelineHours,
   renderLiveCard,
   renderTimelineBarSvg,
+  renderTimelineHourLinks,
   stateColorToken,
   timelineHoursFromRequest,
 } from "./serve-live-cell.ts";
 export {
   DEFAULT_TIMELINE_HOURS,
   FIXED_GANTT_LANES,
+  MAX_TIMELINE_HOURS,
+  TIMELINE_HOUR_TIERS,
   formatDurationMs,
   formatSuiteElapsed,
   mergeLiveAndHistoryIntervals,
@@ -45,7 +48,9 @@ export {
   renderLiveGanttSvg,
   renderLiveSwimlaneSvg,
   renderTimelineBarSvg,
+  renderTimelineHourLinks,
   stateColorToken,
+  timelineTierLabel,
   type LiveGanttInterval,
 } from "./serve-live-cell.ts";
 
@@ -323,7 +328,7 @@ export function sparklineSvg(history, loadThreshold, thresholdLabel) {
 
 /** The inline auto-refresh <script> injected into the dashboard page. Pure — returns a string, so a
  *  unit test can grep it for setInterval/fetch/visibilityState and prove no location.reload (AC1/AC3). */
-export function renderDashboardCardRefreshScript(lang: Lang = DEFAULT_LANG): string {
+export function renderDashboardCardRefreshScript(lang: Lang = DEFAULT_LANG, hours: number = DEFAULT_TIMELINE_HOURS): string {
   // The sparkline's threshold word is resolved SERVER-side and embedded as a literal: the client
   // re-renders the sparkline from in-memory history (sparklineSvg is serialized into this script),
   // so without this the redraw would drop back to a language it cannot know (gap-webui-dashboard-
@@ -352,8 +357,13 @@ export function renderDashboardCardRefreshScript(lang: Lang = DEFAULT_LANG): str
 
   var refresh = function () {
     if (document.visibilityState !== "visible") { return; }
-    var qs = new URLSearchParams(window.location.search).get("hours");
-    fetch("/dashboard/cards" + (qs != null ? "?hours=" + encodeURIComponent(qs) : ""), { headers: { Accept: "application/json" } })
+    // gap-webui-long-range-timeline-window-24h-7d-30d AC6: the window is resolved ONCE — server-side,
+    // by parseTimelineHours under MAX_TIMELINE_HOURS — and BAKED into the poll URL. A page opened as
+    // ?hours=720 therefore keeps polling 720: the 30s swap can never quietly fall back to the default
+    // 3, and the cards and the bars cannot end up reading different windows. (The URL used to be
+    // rebuilt from window.location.search, i.e. the raw param was parsed a SECOND time here — the
+    // page's own window and the poll's window were two independent parses of the same input.)
+    fetch("/dashboard/cards?hours=${hours}", { headers: { Accept: "application/json" } })
       .then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); })
       .then(function (d) {
         var live = document.getElementById("live-card");
@@ -902,9 +912,9 @@ export function renderDashboardPage(
   // gap-dashboard-fanin-panel-and-timeline-bars (window presets): a small set of page-reload links that
   // set the shared G/H timeline window. The refresh script carries the current ?hours= into its own
   // /dashboard/cards poll, so a preset change survives the 30s auto-refresh without the bars jumping.
-  const hourLinks = [1, 3, 6, 12]
-    .map((n) => html`<a href="/dashboard?hours=${n}" style="color:var(--color-accent);text-decoration:none;${n === hours ? "font-weight:700" : ""}">${n}h</a>`)
-    .join(" · ");
+  // gap-webui-long-range-timeline-window-24h-7d-30d: the tier list is the ONE shared
+  // `TIMELINE_HOUR_TIERS` (7 tiers, 1h…30d) — /tests renders the same list off the same helper.
+  const hourLinks = renderTimelineHourLinks("/dashboard", hours);
 
   // gap-ac288-webui-lang-switch-mechanism: the language tag comes from the dispatcher-resolved
   // `opts.lang` (undefined ⇒ DEFAULT_LANG `en`, so the direct-render unit tests that predate this
@@ -921,7 +931,7 @@ export function renderDashboardPage(
       ${renderWorkProgressRow(goalCard, taskCard, testsCard, fanInCard)}
       <h2>${escapeHtml(L.changeLog)}</h2>
       ${renderCardGrid([commitsCard, gitHistoryCard])}
-    </main>${renderDashboardCardRefreshScript(opts.lang)}</body></html>`;
+    </main>${renderDashboardCardRefreshScript(opts.lang, hours)}</body></html>`;
 }
 
 /** Build the `/dashboard/cards` JSON payload object (before `JSON.stringify`), extracted so the AC3

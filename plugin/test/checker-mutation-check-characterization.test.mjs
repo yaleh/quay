@@ -191,6 +191,40 @@ test("verdict vocabulary: an all-pass fixture exits 0 and reports uncovered = th
 // AC3: a case file that cannot be evaluated is NEVER reported as a pass
 // ════════════════════════════════════════════════════════════════════════════════════════════════════
 
+test("verdict vocabulary: exit 5 (the case's CHECKER was not-evaluated) is its own value — never stayed-green, never always-red, never pass", () => {
+  // The CI-host reading this pins out of existence (run 49812455801, 2026-12-16):
+  //   `AssertionError: checkers that stayed red after restore: ["test-group-downgrade-check"]`
+  // produced by a checker that answered exit 3 in a GREEN-expected step. 0 green / 1 violation /
+  // 3 not-evaluated are the CHECKER's three values; the case reports the third as exit 5 so the
+  // harness can keep it apart from the case's own stayed-green (3) and always-red (4).
+  const root = makeFixtureRoot({
+    extra: {
+      "fake-checker-ne": '#!/usr/bin/env bash\n# the checker answered 3: it could not READ its input\necho "checker-not-evaluated: the checker could not read its rev snapshot (git ls-tree exited 128)"\nexit 5\n',
+    },
+    register: ["fake-pass", "fake-checker-ne"],
+  });
+  const r = cmcJson(["--repo-root", root, "--run", "--json", "--only", "fake-pass,fake-checker-ne"]);
+  assert.equal(r.json.results["fake-checker-ne"], "checker-not-evaluated");
+  assert.equal(r.json.results["fake-pass"], "pass", "the sibling case must still be judged (the third value is not contagious)");
+  assert.deepEqual(r.json.stayed_green, [], "exit 5 is NOT a stayed-green finding");
+  assert.deepEqual(r.json.always_red, [], "exit 5 is NOT 'restored but still red' — that conflation is the defect");
+  assert.equal(r.json.mutations_with_unreadable_checker, 1);
+  assert.deepEqual(r.json.checker_not_evaluated, ["fake-checker-ne"]);
+  assert.equal(r.json.evaluated, false, "a run carrying an unreadable checker is not an evaluated run");
+  assert.match(
+    r.json.not_evaluated_reasons["fake-checker-ne"],
+    /could not read its rev snapshot/,
+    "the case's own reason line must reach the carrier (a named not-evaluated, not a bare name)",
+  );
+  assert.equal(r.status, 3, "the third value exits 3 — ⛔ not 1 (a finding) and not 0 (a pass)");
+  // Plain mode carries the same three-valued vocabulary, and says WHY.
+  const plain = cmc(["--repo-root", root, "--run", "--only", "fake-pass,fake-checker-ne"]);
+  assert.match(plain.stdout, /^MUTATION fake-checker-ne: checker-not-evaluated$/m);
+  assert.match(plain.stdout, /^mutations_with_unreadable_checker: 1$/m);
+  assert.match(plain.stdout, /could not read its rev snapshot/);
+  assert.match(plain.stdout, /^RESULT: NOT-EVALUATED /m);
+});
+
 test("AC3: a malformed case file is never reported as a pass (and the vocabulary is explicit)", () => {
   // ⛔ ONLY the pass + malformed cases are registered: this test is about the NOT-EVALUATED value, and
   // the fixture MUST be free of a real violation, because a violation (1) deliberately outranks

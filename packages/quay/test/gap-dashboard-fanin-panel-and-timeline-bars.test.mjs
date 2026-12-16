@@ -5,7 +5,8 @@
 //   H   新增 Fan-in 卡片（跨任务 mechanical_fan_in 列表，lockAcquireEpoch 倒序，复用 renderFanInCell）
 //       + 同款分段 bar（区间 [lockAcquireEpoch, lockReleaseEpoch]，outcome landed/red 配色）。
 //   I   liveCard 在飞列表每行补任务 title（join 同请求的 readTaskSummary）。
-//   窗口配置：/dashboard + /dashboard/cards 读 ?hours=（默认 3，钳 [1,24]，非法/超界回退默认 3）。
+//   窗口配置：/dashboard + /dashboard/cards 读 ?hours=（默认 3，钳 [1,MAX_TIMELINE_HOURS]=[1,720]，
+//   非法/超界回退默认 3 —— 24 上限已由 gap-webui-long-range-timeline-window-24h-7d-30d 撤销）。
 //
 // Run (scoped): node --test packages/quay/test/gap-dashboard-fanin-panel-and-timeline-bars.test.mjs
 import { test } from "node:test";
@@ -25,6 +26,7 @@ import {
   renderTimelineBarSvg,
   parseTimelineHours,
   DEFAULT_TIMELINE_HOURS,
+  MAX_TIMELINE_HOURS,
 } from "../src/serve/view/serve-dashboard.ts";
 import { relativeTime } from "../src/serve/view/serve-render.ts";
 import { dashboardLabelsFor } from "../src/serve/view/serve-i18n.ts";
@@ -225,22 +227,25 @@ test("AC7 (default/illegal fallback): parseTimelineHours falls back to 3 without
   assert.equal(parseTimelineHours("24"), 24, "valid 24 → 24");
 });
 
-// ── gap-lanes-window-hours-max-720-for-long-range-gantt AC4: TWO bounds, ONE parser ──────────────
+// ── gap-lanes-window-hours-max-720-for-long-range-gantt AC4: ONE parser, ONE ceiling ─────────────
 //
-// The CLI's `quay lanes --window-hours` accepts up to 720 (30d); the Web card's `?hours=` must keep
-// its own 24h bound. Both resolve through this ONE function — the extra `maxHours` argument is the
-// only difference, so the fallback semantics (missing/illegal/out-of-range → 3, never a clamp) are
-// shared by construction and cannot drift between the two faces.
+// task gap-webui-long-range-timeline-window-24h-7d-30d REVERSED the earlier "two bounds" split: the
+// Web card's `?hours=` and the CLI's `--window-hours` now share the ONE ceiling `MAX_TIMELINE_HOURS`
+// (720 = 30d), because the card grew the date axis that a >24h window needs. The `maxHours`
+// parameter survives only as an explicit narrower bound (and to keep the fallback arms provably
+// bound-independent).
 //
-// ⛔ The default stays 24: every existing assertion above (including `"999" → 3`) is unchanged,
-// which is exactly what pins the card's bound — widening the DEFAULT would silently red them *and*
-// silently widen the Web surface.
-test("AC4 (window-hours max 720): parseTimelineHours takes an optional maxHours — 24 by default, 720 when the CLI passes it", () => {
-  // The card's bound is the DEFAULT (no second argument anywhere in the web path).
-  assert.equal(parseTimelineHours("25"), 3, "card: 25 is out of range → default 3");
+// ⛔ `parseTimelineHours("25")` therefore changed from 3 to 25 — that is this task's PURPOSE, not a
+// regression. It is asserted below so the reversal is pinned by a test rather than by prose.
+test("AC4 (one ceiling): parseTimelineHours defaults to MAX_TIMELINE_HOURS — 25 is INSIDE the band now", () => {
+  // The card's bound IS the default (no second argument anywhere in the web path).
+  assert.equal(MAX_TIMELINE_HOURS, 720, "the one ceiling is 720h = 30d");
+  assert.equal(parseTimelineHours("25"), 25, "card: 25 is inside [1,720] → 25 (was 3 before the reversal)");
   assert.equal(parseTimelineHours("25", 720), 25, "CLI: 25 is inside [1,720] → 25");
   assert.equal(parseTimelineHours("720", 720), 720, "CLI: the ceiling itself is inclusive → 720");
+  assert.equal(parseTimelineHours("720"), 720, "card: the ceiling itself is inclusive → 720 (same bound)");
   assert.equal(parseTimelineHours("721", 720), 3, "CLI: one past the ceiling → default 3, never a clamp to 720");
+  assert.equal(parseTimelineHours("721"), 3, "card: one past the ceiling → default 3, never a clamp to 720");
 
   // The shared fallback arms must not depend on the bound.
   for (const bad of [null, undefined, "", "abc", "0", "1.5"]) {
