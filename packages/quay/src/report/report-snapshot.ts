@@ -48,6 +48,13 @@ export const REPORT_LAYOUT = {
   snapshotsDir: path.join(".quay", "reports", "snapshots"),
   runsDir: path.join(".quay", "reports", "runs"),
   latestFile: path.join(".quay", "reports", "latest.json"),
+  /** The GOAL-920 PRODUCTION carrier (AC-989): ONE projection of a succeeded run's own readings.
+   *  Written by `report-service.ts` at the write phase — the same phase that installs the immutable
+   *  report and moves `latest`. Distinct from the report store on purpose: the report is the full
+   *  product (whole snapshot bodies, every claim), while this carrier is the small, stable reading a
+   *  goal criterion can evaluate each round without loading the report. Absent ⇒ AC-989 reads
+   *  not-evaluated (exit 3), never 「pass」. Runtime state, gitignored per-carrier. */
+  goalCarrierFile: path.join(".quay", "report-goal-920.json"),
 } as const;
 
 /** One frozen task row. `body` is the source text every later phase reads — never the live store. */
