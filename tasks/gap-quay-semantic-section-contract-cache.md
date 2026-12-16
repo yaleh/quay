@@ -55,8 +55,8 @@ extra:
 
 ## Blocker
 
-**2026-12-16T10:00:51.572Z — worker 未落地（exited-not-landed）**
+**2026-12-16T11:04:44.537Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: __PERFILE__ duration_ms=12522 packages/quay/test/cli.test.mjs passed=false end_ms=1797414462920 cpu_ms=26217.422 mem_peak_kb=151948 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/cli.test.mjs,packages/quay/test/cli.test.mjs changed=-]
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: rows[0] (smallest y) is the newest --all commit [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=packages/quay/test/gap-git-graph-adopt-git-column-algorithm-and-decorate-labels.test.mjs]
 - run_id：wk-prod-anchor
-- session_id：44e79b13-403f-49d1-b150-dbb987edeae2
+- session_id：95adae13-dd5f-44c6-bb61-f2d59422b523
