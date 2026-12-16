@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-runcli-skeleton-pair
 title: "semantic-dedup-scan: Same spawnSync/HOME/CODEBUDDY_CONFIG_DIR skeleton,
   but one reads an Options bag and the other module constants — only the
   constants' provenance differs, so par"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
