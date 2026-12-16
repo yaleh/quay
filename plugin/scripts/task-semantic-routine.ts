@@ -267,8 +267,13 @@ function firstLine(s: string): string {
 // ── one extraction call ────────────────────────────────────────────────────────────────────────
 /** The spawn primitive is the SIBLING ROUTINES' OWN, imported rather than copied (硬规则 5b): its
  *  timeout/SIGKILL/error-returning semantics and its stdin transport are exactly what this routine
- *  needs, and a second implementation would drift from them the first time either is fixed. */
-export { spawnModelCall as spawnCapture } from "./open-semantic-discovery-routine.ts";
+ *  needs, and a second implementation would drift from them the first time either is fixed.
+ *  ⚠️ It must be a real LOCAL binding as well as a re-export: `export { X as Y } from "…"` creates
+ *  NO local name, so a `?? spawnCapture` default inside this module would throw
+ *  `spawnCapture is not defined` the moment no seam is injected (measured 2026-12-16 in a real
+ *  driver round). */
+import { spawnModelCall } from "./open-semantic-discovery-routine.ts";
+export { spawnModelCall as spawnCapture };
 
 /** The extraction prompt. Deliberately minimal and STRICT-JSON: a section's semantic reading is a
  *  small fixed shape, so the parser below can refuse anything else instead of storing prose. */
@@ -592,7 +597,7 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
   let aborted = false;
   let wallExhausted = false;
 
-  const spawnFn = opts.spawnFn ?? spawnCapture;
+  const spawnFn = opts.spawnFn ?? spawnModelCall;
   const launch = opts.launchFn ?? launchArgv;
 
   /** ONE section: lock → attempt-start → call → object → attempt-end → release. */

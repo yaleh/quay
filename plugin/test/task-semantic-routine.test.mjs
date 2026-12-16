@@ -444,3 +444,23 @@ test("registration — the quality driver's routine TABLE carries the injected t
   });
   assert.equal(without.some((r) => r.name === "task-semantic"), false);
 });
+
+// ── the DEFAULT spawn path (a re-export is not a local binding) ────────────────────────────────
+test("default spawn — a round with NO spawnFn seam really spawns (and a missing binary is a recorded failure, not a crash)", async () => {
+  const root = makeTmpDir("tsr-default-spawn-");
+  // A launcher argv pointing at a path that does not exist: the REAL `spawnModelCall` runs, the child
+  // cannot be created, and the failure must land as a per-section `CALL_FAILED` — ⛔ not as a thrown
+  // exception and ⛔ not as a silent zero. (This arm exists because a re-export creates no local
+  // binding: `?? spawnCapture` used to throw `spawnCapture is not defined` at exactly this point.)
+  const missingLaunch = () => ["/nonexistent-task-semantic-binary", "-p"];
+  const fact = await runTaskSemanticRound(root, {
+    ...baseOptions(root, [makeTask("T-1")]),
+    spawnFn: undefined,
+    launchFn: missingLaunch,
+    config: { enabled: true, intervalMinutes: 60, maxSectionsPerRound: 1, maxConcurrency: 1, maxWallMs: 60_000, servedModel: "test-model" },
+  });
+  assert.equal(fact.state, "failed", `every attempted call failed — reason: ${fact.reason}`);
+  assert.equal(fact.value.modelCalls, 1, "the call was really attempted");
+  assert.equal(fact.value.failed, 1);
+  assert.match(String(fact.value.failedItems[0].reason), /CALL_FAILED/);
+});
