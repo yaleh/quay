@@ -39,10 +39,12 @@ depends_on:
 
 ## Evidence（开发期真实读数，2026-12-16）
 
-- 真实 claude 调用（手工单发，`--run`，本任务 worktree + 真实 `.quay/config.yml` 声明）：3545 tasks 全量扫描、12191 个 canonical section（hit=0 / miss=12176 / deferred=15 / tombstoned=0 / dangling=0），1 个 section 完成，1 次模型调用（turns=1、duration_ms=3136、total_cost_usd≈0.101，usage 非约束），wall 8.6s，object 落 `.quay/semantic-cache/objects/`。
-- 真实例程驱动运行（`quality-gate-driver.ts --once --root . --run-id tsr-driver-evidence`，同一 worktree 与同一份声明）：`quality-round.jsonl` 里出现 `task-semantic=verified`，`value.invokedBy=resident-driver`，`scan.tasks=3545`，`hit=1`（= 上一次手工轮的 object 被命中 ⇒ **重复运行只补 dirty section**）、`completed=1`、`pass=2`（恢复了上一轮 manifest）、`overflow=12174`、usage telemetry 同落值。
-- `driver status --kind quality --root . --json`（主检出）：`running=0`、`kind_heartbeat=not-evaluated / no-host`、carrier `quality-round.jsonl` 有 100707 条、最后一条 2026-12-16T12:19:51Z。⇒ **residency 是独立读数**：本任务证明的是「装配 + 被既有例程环驱动跑起来」这条路径（上面那轮就是 driver 进程跑的），quality kind 此刻是否常驻由这条命令如实报出，⛔ 不混作同一结论。
-- 自动测试全部用 replay fixture（`spawnFn` 注入），⛔ 不 spawn 真 claude：三份测试合计 24 个 arm（含注册/装配臂与负控制：未注入时例程表不增长）。
+- 真实 claude 调用（手工单发 `--run --root <worktree> --served-model v4.1flash`，真实 `.quay/config.yml` 声明）：3545 tasks 全量扫描、12191 个 canonical section（hit=0 / miss=12176 / deferred=15 / tombstoned=0 / dangling=0），1 个 section 完成，1 次模型调用（turns=1、duration_ms=3136、total_cost_usd≈0.101，usage 非约束），wall 8.6s，object 落 `.quay/semantic-cache/objects/`。
+- **例程驱动运行（最终读数，run_id `tsr-driver-evidence4`，真实 `quality-gate-driver.ts --once --root <worktree>`，Fact 落在该 workspace 的 `.quay/quality-round.jsonl`）**：`task-semantic=verified`、`value.invokedBy=resident-driver`、`scan.tasks=3544`、`scan.sections=12188`、`scan.hit=2`（= 前两轮写下的 object 被命中 ⇒ **重复运行只补 dirty section**）、`dirty=12171`、`selected=1`、`completed=1`、`pass=3`（恢复了上一轮 manifest）、`usage={modelCalls:1, turns:1, durationMs:3347, costUsd≈0.101}`、`completedItems[0].objectId=sha256:9e6f08f0…`。
+- 载体（同一 workspace 的 `.quay/semantic-cache/`）：`routine/manifest.json` = `{state:"completed", pass:3, shard:0, last:{phase:"attempt-end", sectionKey:"-h|proposal#0|fp1:1c27a5…"}, counts:{candidates:1, completed:1, deferred:0, failed:0, singleFlight:0, pending:0}, resumed:{roundId, completedSkipped:[…dod…]}, wallMs:8600}`；`backlog.json` = 12170 条 dirty identity，最老一批 `firstDirtyAt=2026-12-16T12:25:52.803Z`（早于本轮）且 `attempts:0` ⇒ 旧 dirty 保留且按 firstDirtyAt 排序，`cursor` 指向本轮最后一条。deferred / failed 的具名清单在 Fact 的 `deferredItems` / `failedItems`（本轮两者均为空，wall 未触发）。
+- 中断恢复的不重复调用：`plugin/test/task-semantic-routine-checkpoint.test.mjs` 的 C2/C3 两个臂（硬中断 ⇒ `pending`；恢复轮对已 completed 的 identity **0 次调用**，`resumed.completedSkipped` 点名它们）；同一性质在真实载体上也可见（上一轮 manifest 的 `resumed.completedSkipped` 有 1 条，本轮对应 section 未再付费）。
+- `driver status --kind quality --root . --json`（主检出）：`running=0`、`kind_heartbeat=not-evaluated / no-host`、carrier `quality-round.jsonl` 100707 条、最后一条 2026-12-16T12:19:51Z。⇒ **residency 是独立读数**：本任务证明「装配 + 被既有例程环驱动跑起来」（上面那轮就是 driver 进程跑的），quality kind 此刻是否常驻由该命令如实报出，⛔ 不混作同一结论。
+- 自动测试全部用 replay fixture / 假 CLI，⛔ 不 spawn 真 claude：三份测试合计 26 个 arm（含注册/装配臂、负控制（未注入时例程表不增长），以及两个**默认路径**臂——真 spawn 拿到不存在的二进制必须记 `CALL_FAILED` 而不是抛 `not defined`，以及生产 snapshot 读经真 task CLI spawn）。
 
 ## Dark axes（ADR-007）
 
