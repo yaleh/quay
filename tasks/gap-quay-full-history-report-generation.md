@@ -1,7 +1,7 @@
 ---
 id: gap-quay-full-history-report-generation
 title: Quay generates incremental full-history reports from frozen task snapshots
-status: todo
+status: ready
 labels:
   - gap
 parent: null
