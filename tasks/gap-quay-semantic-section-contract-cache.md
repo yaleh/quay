@@ -34,12 +34,12 @@ extra:
 ## Touches
 
 - packages/quay/src/kernel/shape-sections.ts
-- packages/quay/src/semantic/section-contract.ts
-- packages/quay/src/semantic/semantic-fingerprint.ts
-- packages/quay/src/semantic/semantic-store.ts
-- packages/quay/src/cli/report.ts
+- packages/quay/src/semantic/section-contract.ts (new)
+- packages/quay/src/semantic/semantic-fingerprint.ts (new)
+- packages/quay/src/semantic/semantic-store.ts (new)
+- packages/quay/src/cli/report.ts (new)
 - packages/quay/src/mcp-handlers.ts
-- plugin/test/quay-semantic-section-contract.test.mjs
-- plugin/test/quay-semantic-fingerprint.test.mjs
-- plugin/test/quay-semantic-store-replay.test.mjs
+- plugin/test/quay-semantic-section-contract.test.mjs (new)
+- plugin/test/quay-semantic-fingerprint.test.mjs (new)
+- plugin/test/quay-semantic-store-replay.test.mjs (new)
 - tasks/gap-quay-semantic-section-contract-cache.md
