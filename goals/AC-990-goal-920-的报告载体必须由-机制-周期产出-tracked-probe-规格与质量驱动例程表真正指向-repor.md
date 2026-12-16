@@ -2,7 +2,7 @@
 id: AC-990
 title: GOAL-920 的报告载体必须由【机制】周期产出：tracked probe 规格与质量驱动例程表真正指向
   report-refresh-routine.ts，而不是只有人跑 `quay report run` 才有载体
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node --test plugin/test/report-refresh-routine.test.mjs && node -e
@@ -30,4 +30,15 @@ origin: "divergences[4] (AC-989) repeatCount 16 with cause 'declared' (exit 3,
   AC-972 for GOAL-918 — that AC exists for GOAL-918's carrier and is achieved,
   and this one exists for neither. Does not retire AC-989: that one still checks
   the carrier's content; this one checks the producer."
+activatedAt: 2026-12-16T20:35:20.107Z
+statusLog:
+  - at: 2026-12-16T20:35:20.107Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-16T20:35:20.107Z
 ---
