@@ -1,0 +1,309 @@
+// section-contract.ts — the ONE versioned canonical-section contract for task semantic extraction
+// (task gap-quay-semantic-section-contract-cache, GOAL-920 S1).
+//
+// ── WHAT THIS FILE IS ────────────────────────────────────────────────────────────────────────────
+// A *derived*, *versioned* view of the shape section-heading tables. The tables themselves live in
+// exactly one place — `packages/quay/src/kernel/shape-sections.ts` (`SHAPE_SECTIONS`) — and this
+// module does NOT restate them: every canonical slot, heading alias list and canonical heading is
+// GENERATED from that table at module load (`canonicalContract()`). Adding a registered heading
+// variant there (e.g. a new AC suffix) therefore reaches the extraction contract with no second
+// edit, and a heading this module does not know is a heading the two judges do not know either.
+//
+// What this file ADDS on top of the tables is the identity of a *section instance*:
+//
+//   (shape, canonical slot, occurrence)   ← the stable address of one semantic section
+//
+// The tables answer 「this heading belongs to the AC dimension」; they do not answer 「which of the
+// THREE `## AC` headings in this body is this, and is its text the same text the cached extraction
+// was computed from」. That second question is what the semantic cache is keyed on, so it must be
+// answered by a contract with its OWN version, bumpable independently of the tables.
+//
+// ── THE THREE STATES THAT MUST NEVER COLLAPSE (硬规则 3b) ─────────────────────────────────────────
+// A task body can be (a) a registered shape, (b) a body carrying `##` headings none of which is a
+// registered shape carrier, (c) a body with no `##` heading at all. (b) and (c) are DIFFERENT
+// readings — 「无法识别」 vs 「缺失」 — and neither is 「shape 识别成功、section 数为 0」. They are
+// published as `shapeState` (`recognized` | `unrecognized-shape` | `missing-shape`) and they are
+// never counted as sections, hits, misses or deferrals.
+//
+// ── WHY `sectionBlocks` IS NOT A SECOND `extractSection` ────────────────────────────────────────
+// `kernel/extract-section.ts` answers 「give me the body of the FIRST `## X` section」 — text only, no
+// positions, no occurrence index. The extraction contract needs ALL section instances with their
+// document position and a per-instance occurrence counter, which that signature structurally cannot
+// return. This module therefore walks the body itself, applying the SAME termination rule (a block
+// ends at the next heading of the same-or-shallower depth), and the PURE single-heading lookup keeps
+// its single definition in the kernel. One deliberate strictness difference: a markdown heading
+// requires whitespace after the `#` run (`##Acceptance` is not a heading), whereas `extractSection`'s
+// `\s*` tolerates a zero-space form. The contract is a NEW canonicalization and requires the
+// CommonMark form; the older judge is untouched, so no behavior of `task check`/`ready-pool-check`
+// moves with this file.
+
+import { createHash } from "node:crypto";
+import { SHAPE_SECTIONS } from "../kernel/shape-sections.ts";
+import { detectShape, MIN_SECTION_CHARS, type TaskShape } from "../kernel/task-shape-artifacts.ts";
+
+/** Bump when the canonicalization of a section's SOURCE changes (whitespace/heading normalization).
+ *  Every fingerprint carries it, so a bump invalidates every cached extraction by construction —
+ *  that is the point: a cache hit must mean 「same semantic input under the same canonicalization」. */
+export const CANONICALIZATION_VERSION = "quay-section-canonicalization/v1";
+
+/** Bump when the extraction contract (what counts as one extractable unit, what output shape is
+ *  requested) changes. Distinct from the canonicalization version on purpose: normalizing source
+ *  text and changing what we ASK of the model are different reasons to invalidate. */
+export const EXTRACTION_CONTRACT_VERSION = "quay-section-extraction/v1";
+
+/** The prompt/schema namespace an extraction was produced under. Part of the fingerprint (a prompt
+ *  change must not reuse an old object), versioned here so a caller never invents one ad hoc. */
+export const EXTRACTION_PROMPT_SCHEMA = "quay-section-extract-prompt/v1";
+
+/** The document/object schema versions this module writes. */
+export const SEMANTIC_OBJECT_SCHEMA = "quay-extraction-object/v1";
+export const SEMANTIC_INDEX_SCHEMA = "quay-semantic-index/v1";
+
+/** The four artifact dimensions every registered shape declares (the `SHAPE_SECTIONS` keys). A
+ *  `finding`-shape task has no `plan` dimension — that is the shape's spec, not a waiver here. */
+export type CanonicalSlot = "proposal" | "plan" | "ac" | "dod";
+
+/** The registered shapes, in the table's own order. `unknown` is NOT a shape: an unregistered body
+ *  carries no one. */
+export const REGISTERED_SHAPES = ["contract", "finding", "plan", "proposal"] as const;
+export type RegisteredShape = (typeof REGISTERED_SHAPES)[number];
+
+/** `recognized` — a registered shape carrier heading was found.
+ *  `unrecognized-shape` — the body has `##` headings, but none is a registered shape carrier.
+ *  `missing-shape` — the body has no `##` heading at all.
+ *  ⛔ These three are independent readings; none of them equals 「0 sections」. */
+export type ShapeState = "recognized" | "unrecognized-shape" | "missing-shape";
+
+export interface SlotContract {
+  slot: CanonicalSlot;
+  /** Every heading (exact text, no `##`) the tables register for this slot, in table order. */
+  headings: string[];
+  /** The canonical heading used to canonicalize a section's source: the FIRST registered variant
+   *  (`Finding` for a finding-shape proposal slot, `Contract` for a contract-shape plan slot). */
+  canonicalHeading: string;
+}
+
+export interface ShapeContract {
+  shape: RegisteredShape;
+  slots: SlotContract[];
+}
+
+/** The contract, GENERATED from `SHAPE_SECTIONS` — never hand-listed. */
+export function canonicalContract(): ShapeContract[] {
+  return REGISTERED_SHAPES.map((shape) => ({
+    shape,
+    slots: Object.entries(SHAPE_SECTIONS[shape]).map(([slot, headings]) => ({
+      slot: slot as CanonicalSlot,
+      headings: [...(headings as readonly string[])],
+      canonicalHeading: (headings as readonly string[])[0],
+    })),
+  }));
+}
+
+/** The shape's contract, or `null` for a shape the tables do not register. */
+export function contractForShape(shape: TaskShape | string): ShapeContract | null {
+  const found = canonicalContract().find((c) => c.shape === shape);
+  return found ?? null;
+}
+
+/** One `##`/`#` block: its heading text, depth, body and 0-based line position. */
+export interface SectionBlock {
+  depth: number;
+  heading: string;
+  content: string;
+  /** 0-based line index of the heading line. */
+  headingLine: number;
+}
+
+const HEADING_RE = /^(#{1,6})[ \t]+(\S.*?)[ \t]*$/;
+
+/**
+ * ALL depth ≤ 2 blocks of `body`, in document order, each running until the next heading of the
+ * same-or-shallower depth (or the end of the body) — the kernel `extractSection` termination rule.
+ * Deeper headings (`### …`) are NOT separate blocks: their lines belong to the enclosing block
+ * (that is what 「a `## X` section extends through its `### ` subheadings」 means).
+ *
+ * An H1 block is returned too (depth 1 terminates an H2 block, exactly as `extractSection` does);
+ * the slot matcher below requires depth 2, so an H1 never becomes a slot.
+ *
+ * ⛔ LINE ENDINGS ARE NORMALIZED BEFORE SCANNING (`\r\n`/`\r` → `\n`), the same normalization
+ * `canonicalizeSectionContent` performs. Without it a CRLF body's heading line keeps a trailing `\r`
+ * that the exact-match rule then rejects — every section of a Windows-authored task would silently
+ * become "unmapped", which is a scanner artifact masquerading as a contract verdict (measured: the
+ * G2 arm of quay-semantic-section-contract.test.mjs was red for exactly this). The `content` field
+ * is therefore the authored body with its line endings normalized, nothing else changed.
+ */
+export function sectionBlocks(body: string): SectionBlock[] {
+  const text = (typeof body === "string" ? body : "").replace(/\r\n?/g, "\n");
+  const lines = text.split("\n");
+  const blocks: SectionBlock[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const m = HEADING_RE.exec(lines[i]);
+    if (!m || m[1].length > 2) {
+      i += 1;
+      continue;
+    }
+    const depth = m[1].length;
+    const stopRe = new RegExp(`^#{1,${depth}}[ \\t]`);
+    let j = i + 1;
+    while (j < lines.length && !stopRe.test(lines[j])) j += 1;
+    blocks.push({ depth, heading: m[2], content: lines.slice(i + 1, j).join("\n"), headingLine: i });
+    i = j;
+  }
+  return blocks;
+}
+
+/**
+ * Classify a body's shape state. `recognized` iff `detectShape` (the kernel's one shape judge)
+ * names a registered shape; otherwise `unrecognized-shape` when the body carries any `##` heading,
+ * `missing-shape` when it carries none.
+ */
+export function classifyShapeState(body: string): { shape: TaskShape; shapeState: ShapeState } {
+  const shape = detectShape(typeof body === "string" ? body : "");
+  if (shape !== "unknown") return { shape, shapeState: "recognized" };
+  const hasH2 = sectionBlocks(body).some((b) => b.depth === 2);
+  return { shape, shapeState: hasH2 ? "unrecognized-shape" : "missing-shape" };
+}
+
+/** Section source canonicalization — the ONLY normalizer, versioned by CANONICALIZATION_VERSION.
+ *  CRLF → LF; trailing whitespace per line stripped; runs of 3+ newlines collapsed to 2; outer
+ *  whitespace trimmed. Nothing else: changing what a section SAYS must change the hash, and changing
+ *  only how it is laid out must not. */
+export function canonicalizeSectionContent(raw: string): string {
+  return String(raw ?? "")
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+$/, ""))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** sha256 of a section's canonical source (`## <canonical heading>` + canonical content). */
+export function sectionSourceHash(canonicalHeading: string, canonicalContent: string): string {
+  return "sha256:" + createHash("sha256").update(`## ${canonicalHeading}\n${canonicalContent}`, "utf8").digest("hex");
+}
+
+/** One semantic section instance — the unit the cache is keyed on. */
+export interface CanonicalSection {
+  slot: CanonicalSlot;
+  /** 0-based index among the task's sections OF THIS SLOT, in document order. */
+  occurrence: number;
+  /** The heading exactly as authored (e.g. `AC（draft）`). */
+  heading: string;
+  /** The contract's canonical heading for this slot. */
+  canonicalHeading: string;
+  /** 0-based index among ALL of the task's mapped sections, in document order. */
+  order: number;
+  /** Body exactly as authored. */
+  content: string;
+  canonicalContent: string;
+  sourceHash: string;
+  nonWhitespaceChars: number;
+  /** true ⇔ there is too little content for an extraction to be meaningful (see `deferred`). */
+  deferred: boolean;
+}
+
+export interface SectionScan {
+  shape: TaskShape;
+  shapeState: ShapeState;
+  /** Every mapped section instance, document order. */
+  sections: CanonicalSection[];
+  /** `##` headings under `recognized` that no registered variant matches — reported, never dropped. */
+  unmappedHeadings: string[];
+  /** Slots the shape's contract declares for which the body carries NO heading instance. */
+  absentSlots: CanonicalSlot[];
+  /** `null` when the shape is not recognized (there is nothing to count against). */
+  slotCounts: Record<string, number> | null;
+}
+
+/** The content floor below which a section is not worth sending to a model. It is the SAME floor
+ *  the artifact-completeness judge uses (`MIN_SECTION_CHARS`, kernel) — one constant, not a second
+ *  number that could drift from it. */
+export const SECTION_EXTRACTION_MIN_CHARS = MIN_SECTION_CHARS;
+
+/**
+ * Scan a task body into canonical section instances.
+ *
+ * - A `##` heading matches a slot only if its text EXACTLY equals a registered variant for the
+ *   task's shape (`## Acceptance Criteria for the OLD design` and `## Finding (measured …)` are
+ *   unmapped, matching the judges' exact-heading rule).
+ * - Duplicate headings (same slot, any variant) become occurrence 0,1,2… — distinct identities.
+ * - `AC（draft）` / `AC (draft)` are registered on the FINDING shape only, from the tables.
+ * - An unrecognized/missing shape yields NO sections; that state is carried in `shapeState`.
+ */
+export function scanTaskSections(body: string): SectionScan {
+  const { shape, shapeState } = classifyShapeState(body);
+  const contract = contractForShape(shape);
+  if (!contract) {
+    return {
+      shape,
+      shapeState,
+      sections: [],
+      unmappedHeadings: sectionBlocks(body).filter((b) => b.depth === 2).map((b) => b.heading),
+      absentSlots: [],
+      slotCounts: null,
+    };
+  }
+  const slotHeadings = new Map<string, CanonicalSlot>();
+  for (const slot of contract.slots) {
+    for (const heading of slot.headings) slotHeadings.set(heading, slot.slot);
+  }
+  const sections: CanonicalSection[] = [];
+  const unmappedHeadings: string[] = [];
+  const occurrences = new Map<CanonicalSlot, number>();
+  const slotCounts: Record<string, number> = {};
+  for (const block of sectionBlocks(body)) {
+    if (block.depth !== 2) continue;
+    const slot = slotHeadings.get(block.heading);
+    if (!slot) {
+      unmappedHeadings.push(block.heading);
+      continue;
+    }
+    const slotContract = contract.slots.find((s) => s.slot === slot)!;
+    const occurrence = occurrences.get(slot) ?? 0;
+    occurrences.set(slot, occurrence + 1);
+    const canonicalContent = canonicalizeSectionContent(block.content);
+    const nonWhitespaceChars = canonicalContent.replace(/\s/g, "").length;
+    sections.push({
+      slot,
+      occurrence,
+      heading: block.heading,
+      canonicalHeading: slotContract.canonicalHeading,
+      order: sections.length,
+      content: block.content,
+      canonicalContent,
+      sourceHash: sectionSourceHash(slotContract.canonicalHeading, canonicalContent),
+      nonWhitespaceChars,
+      deferred: nonWhitespaceChars < SECTION_EXTRACTION_MIN_CHARS,
+    });
+    slotCounts[slot] = (slotCounts[slot] ?? 0) + 1;
+  }
+  const absentSlots = contract.slots
+    .map((s) => s.slot)
+    .filter((slot) => (slotCounts[slot] ?? 0) === 0);
+  return { shape, shapeState, sections, unmappedHeadings, absentSlots, slotCounts };
+}
+
+/** The published contract description — what `report plan` prints so a consumer can prove WHICH
+ *  contract a plan was computed under without reading this file. */
+export function describeContract(): {
+  canonicalizationVersion: string;
+  extractionContract: string;
+  promptSchema: string;
+  objectSchema: string;
+  indexSchema: string;
+  minSectionChars: number;
+  shapes: ShapeContract[];
+} {
+  return {
+    canonicalizationVersion: CANONICALIZATION_VERSION,
+    extractionContract: EXTRACTION_CONTRACT_VERSION,
+    promptSchema: EXTRACTION_PROMPT_SCHEMA,
+    objectSchema: SEMANTIC_OBJECT_SCHEMA,
+    indexSchema: SEMANTIC_INDEX_SCHEMA,
+    minSectionChars: SECTION_EXTRACTION_MIN_CHARS,
+    shapes: canonicalContract(),
+  };
+}

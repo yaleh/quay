@@ -160,6 +160,7 @@ Usage:
   quay lanes [--json] [--window-hours <n>] [--root <path>]
   quay live-state [--json] [--stale-ms <n>] [--root <path>]   (first shipped in 0.23.0)
   quay suite [--json] [--limit <n>] [--since <ISO8601>] [--root <path>]   (first shipped in 0.24.0-dev)
+  quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>]
 
 Options for task list:
   --status <status>   Filter by status (todo, ready, done, needs-human, superseded)
@@ -1053,6 +1054,58 @@ Usage:
   Exit codes: 0 = an evaluated reading (absent carriers and an empty --since window INCLUDED);
   1 = no workspace found, an invalid --limit/--since value, or an existing carrier that could not be
   read. ⛔ "could not read" and "nothing written yet" never share an output (硬规则 3b).
+`);
+  } else if (sub === "report") {
+    process.stdout.write(`quay report — the report service (GOAL-920). THIS build ships \`plan\` only.
+（first shipped in 0.24.0-dev · task gap-quay-semantic-section-contract-cache）
+
+Usage:
+  quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>]
+
+  \`report plan\` is the ZERO-MODEL-CALL projection of the whole task store onto the canonical
+  section contract: it reads every task through the Provider ABI, splits each body into canonical
+  section instances (shape × slot × occurrence), computes each instance's semantic key, and reports
+  how many the content-addressed extraction cache already answers. It generates no report, calls no
+  model, and writes no task.
+
+  Output (always JSON; \`--json\` is accepted and is a no-op):
+    { command, schema, generatedAt, root, workspaceScope, model, contract,
+      snapshot, shapeStates, sections, cache, tasks, evaluated, reason }
+
+    contract       The VERSIONED contract this plan was computed under — canonicalization,
+                   extraction, prompt/schema and object/index schema ids, the min section content
+                   floor, and the per-shape slot tables (GENERATED from kernel/shape-sections.ts).
+    shapeStates    {recognized, unrecognized-shape, missing-shape, tasksWithoutShape[]}.
+                   ⛔ \`unrecognized-shape\` (has ## headings, none is a registered shape carrier) and
+                   \`missing-shape\` (no ## heading at all) are INDEPENDENT states — neither is
+                   "recognized shape with 0 sections", and neither is counted in \`sections\`.
+    sections       {total, hit, miss, deferred, tombstoned, dangling, partition, bySlot,
+                   deferredSections[]}. \`total\` is every canonical section instance in the snapshot;
+                   \`partition\` asserts total === hit+miss+deferred+tombstoned+dangling.
+                   \`deferred\` = a real section whose content is below the extraction floor (nothing
+                   to extract), NOT a miss; \`tombstoned\` = a deletion fact (never resurrected as a
+                   hit); \`dangling\` = an index entry whose object is unreadable.
+    cache          {scope, layout, objects, tombstones, index:{state,reason}, rebuildable, rebuild}.
+                   \`rebuild\` is a DRY rebuild of the two fact dirs (objects/ + tombstones/), so
+                   「可重建」 is computed. index.state is ok | absent | unreadable (never collapsed).
+    evaluated      false ⇔ the reading could not be taken — e.g. the Provider returned tasks with no
+                   body text (every task would falsely read \`missing-shape\`), or the index is
+                   unreadable AND the fact dirs cannot repair it. Then \`reason\` names it and the
+                   exit code is 1. ⛔ never read \`sections.total\` as coverage when this is false.
+
+  --model <namespace>  The served-model namespace fingerprints are computed under. Default
+                       \`unassigned\` — a real namespace no extraction is written under by accident, so
+                       a plan cannot hit objects produced by a real model.
+  --summary            Omit each task's per-section rows (counts are always kept). Bounds the output
+                       for a large store; this is the MCP surface's default.
+  --rebuild            WRITE the derived index while probing rebuildability (default: dry probe).
+  --root <path>        Workspace root (default: discovered via .quay/config.yml from cwd).
+
+  \`report run|status|cancel|show|latest|validate\` belong to
+  gap-quay-full-history-report-generation and are NOT part of this build.
+
+  Exit codes: 0 = an evaluated reading; 1 = no workspace, an unreadable task store, or the
+  read-failure arms above.
 `);
   } else {
     process.stdout.write(`Usage: quay ${sub} [...]\nRun \`quay --help\` for full usage documentation.\n`);

@@ -22,6 +22,12 @@ import { listGates } from "./gate/registry.ts";
 import { runComplete, runAdjudicate, runPromote, runRetreat, runCompleteOutOfBand } from "./gate/lifecycle.ts";
 import { validateConfig } from "./config-validate.ts";
 import { TASK_STATUS } from "./abi.ts";
+// GOAL-920 (gap-quay-semantic-section-contract-cache): `report_plan` — the SAME zero-model-call
+// document `quay report plan` prints, built by the SAME builder. The builder lives in `semantic/`
+// (not in `cli/report.ts`) exactly so this surface does not import the CLI's provider plumbing to
+// reuse a pure function.
+import { buildReportPlanViaProvider } from "./semantic/report-plan.ts";
+import { MODEL_NAMESPACE_UNASSIGNED } from "./semantic/semantic-fingerprint.ts";
 
 export interface ConnectedProvider {
   id: string;
@@ -1202,6 +1208,7 @@ export function registerAllHandlers(
   registerMetaHandlers(server, getClient);
   registerActionHandlers(server, getClient, cfg);
   registerConfigHandlers(server, cfg);
+  registerReportHandlers(server, getClient, cfg);
 }
 
 export function registerActionHandlers(
@@ -1306,6 +1313,70 @@ export function registerActionHandlers(
         content: [{ type: "text" as const, text: JSON.stringify(combined, null, 2) }],
         structuredContent: combined,
       };
+    }
+  );
+}
+
+export function registerReportHandlers(
+  server: McpServer,
+  getClient: (id: string | undefined) => Promise<ConnectedProvider>,
+  cfg: ReturnType<typeof loadConfig>
+): void {
+  // report_plan (GOAL-920 / gap-quay-semantic-section-contract-cache S1): the MCP face of
+  // `quay report plan`. SAME builder, SAME document schema (`quay-report-plan/v1`) — the CLI verb
+  // and this tool cannot answer differently, because there is only one implementation
+  // (`semantic/report-plan.ts`).
+  //
+  // ZERO MODEL CALLS: this path reads the task store through the Provider ABI and the cache dirs
+  // under `.quay/semantic-cache/`; it never invokes a model and never writes a task. The
+  // rebuildability probe is a DRY rebuild (no file written).
+  //
+  // ⛔ Defaults chosen for a single MCP response's size, NOT to hide work: `summary:true` omits the
+  // per-task per-section rows and `taskLimit` bounds the task rows — while every COUNT in the
+  // document is still computed over the WHOLE store and `tasksOmitted` says how many rows were held
+  // back. Collapsing those two (a truncated read that looks complete) is exactly what 硬规则 3b
+  // forbids.
+  server.registerTool(
+    "report_plan",
+    {
+      description:
+        "Plan a full-history report WITHOUT calling any model: projects the workspace's whole task store onto the " +
+        "versioned canonical section contract (generated from kernel/shape-sections.ts) and reports, per task, its " +
+        "shape state (`recognized` | `unrecognized-shape` | `missing-shape` — independent states, never 'recognized " +
+        "with 0 sections'), and per canonical section instance (shape × slot × occurrence) its semantic fingerprint " +
+        "plus the extraction cache verdict: hit / miss / deferred (content below the extraction floor — nothing to " +
+        "extract) / tombstoned (a deletion fact) / dangling (index entry whose object is unreadable). Also reports " +
+        "the cache scope and a DRY rebuild of the content-addressed object + tombstone dirs, so 'rebuildable' is a " +
+        "computed reading. `evaluated:false` means the reading could NOT be taken (e.g. the Provider returned no " +
+        "bodies) — do not read the counts as coverage then. Mirrors `quay report plan`.",
+      inputSchema: {
+        provider: z.string().optional().describe("Provider id to read the task store from (defaults to the first-enabled Provider in .quay/config.yml)."),
+        model: z.string().optional().describe(`Served-model namespace the fingerprints are computed under. Default "${MODEL_NAMESPACE_UNASSIGNED}" — a real namespace no extraction is written under by accident, so a plan cannot hit objects produced by a real model.`),
+        summary: z.boolean().optional().describe("Omit each task's per-section rows (counts are always computed over the WHOLE store). Default: true."),
+        taskLimit: z.number().int().min(0).optional().describe("Maximum task ROWS to return. Default 200. Rows held back are counted in `tasksOmitted`; the section counts are unaffected."),
+      },
+    },
+    async ({ provider, model, summary, taskLimit }) => {
+      try {
+        const { client } = await getClient(provider);
+        const document = await buildReportPlanViaProvider(client, provider ?? null, {
+          root: cfg.workspaceRoot,
+          servedModel: model ?? MODEL_NAMESPACE_UNASSIGNED,
+          summary: summary !== false,
+          taskRowLimit: typeof taskLimit === "number" ? taskLimit : 200,
+        });
+        const isError = document.evaluated === false;
+        return {
+          isError,
+          content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }],
+          structuredContent: document as unknown as Record<string, unknown>,
+        };
+      } catch (err) {
+        return {
+          isError: true,
+          content: [{ type: "text" as const, text: (err as Error)?.message ?? String(err) }],
+        };
+      }
     }
   );
 }
