@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-stale-goal-009-ac-239-upgrade-face
 title: "freshness-refresh: same run as AC-238 (no separate command exists:
   --ac239-e2e only writes a record inside --verify-upgrade), margin 26 against a
   26.18-commit threshold, evidence 8"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
