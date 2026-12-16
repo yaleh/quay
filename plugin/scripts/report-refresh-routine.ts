@@ -72,9 +72,11 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { isDue, parseTrigger } from "./routine-scheduler.ts";
-import { resolveQuayCodeRoot, resolveQuaySrcModule, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+import { resolveKernelPluginRoot, resolveQuayCodeRoot, resolveQuaySrcModule, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+import { resolveTaskCliEntry } from "./routine-file-gate.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 import { isDirectEntry, parseArgs as baseParseArgs, helpExit } from "./gate-script-base.ts";
 import { readLoopSectionConfig } from "./loop-section-config.ts";
@@ -231,11 +233,29 @@ async function importQuaySrc(rel: string): Promise<Record<string, any>> {
   return import(pathToFileURL(file).href);
 }
 
-/** The workspace's task store, read through the NATIVE store's own parser (⛔ never a second
- *  frontmatter parser). `tasksDir` comes from the workspace config's active native provider when it
- *  can be read, else `<root>/tasks` — the same fallback `malformed-task-check.ts` uses. The store
- *  module is resolved from quay's code root: the routine runs from the kernel's installation, which
- *  is NOT the workspace (AC-203). */
+/** The workspace's task store, read through the NATIVE store's own parser (`task list --json` is that
+ *  parser's own CLI face — ⛔ never a second frontmatter parser).
+ *
+ *  WHY A SUBPROCESS AND NOT AN IMPORT. `packages/quay-native/src/store.ts` cannot be anchored on a
+ *  root: the shipped plugin carries no `packages/` tree (only the vendored bundle
+ *  `<pluginRoot>/vendor/quay-native/dist/quay-native.js`), so an in-process import of ANOTHER
+ *  package's SOURCE module is a MODULE_NOT_FOUND waiting for the first non-dev install — that is
+ *  exactly what `kernel-sibling-resolution-check` P4 (the AC-203 family) reds on. The layout must be
+ *  read from the ONE place that knows both layouts: `resolveTaskCliEntry` (routine-file-gate.ts). Its
+ *  source-checkout arm is anchored on quay's CODE root, ⛔ not the workspace root — the kernel's
+ *  installation is not the workspace (AC-203); its shipped arm is the vendored bundle.
+ *
+ *  `tasksDir` comes from the workspace config's active native provider when it can be read, else
+ *  `<root>/tasks` — the same fallback `malformed-task-check.ts` uses. It is handed to the child as
+ *  `QUAY_NATIVE_TASKS_DIR` (the `fileRoutineTask` discipline): the child's own `resolveTasksDir()`
+ *  reads env → repo root from cwd → cwd and never the config's `tasks_dir`, so without this the read
+ *  could land on a different directory than the config names.
+ *
+ *  ⛔ The CLI's plain `task list` is ALL-OR-NOTHING on a malformed file (store.ts `list()` re-throws;
+ *  only `listWithMalformed()` is tolerant, and the CLI does not expose it). Reaching this function's
+ *  return therefore really means "no malformed task files" — `malformed: []` is a consequence, not a
+ *  default. A malformed file surfaces as a NAMED `failed` round instead of a report that silently
+ *  omits the row (硬规则 3b: the two states must not look alike). */
 export async function readWorkspaceTaskStore(root: string): Promise<{
   tasks: unknown[];
   malformed: Array<{ file: string; error: string }>;
@@ -243,13 +263,11 @@ export async function readWorkspaceTaskStore(root: string): Promise<{
   tasksDir: string;
 }> {
   const codeRoot = resolveQuayCodeRoot();
-  if (!codeRoot) throw new Error("quay code root is unresolvable — the task store parser cannot be located");
-  const storeCandidates = [
-    path.join(codeRoot, "packages", "quay-native", "src", "store.ts"),
-    path.join(codeRoot, "packages", "quay-native", "dist", "store.js"),
-  ];
-  const storeFile = storeCandidates.find((c) => fs.existsSync(c));
-  if (!storeFile) throw new Error(`the native task store module is unresolvable (tried ${storeCandidates.join(", ")})`);
+  if (!codeRoot) throw new Error("quay code root is unresolvable — the task store CLI cannot be located");
+  const cliArgv = resolveTaskCliEntry(codeRoot, resolveKernelPluginRoot());
+  if (!cliArgv) {
+    throw new Error(`the task store CLI is unresolvable (code root ${codeRoot}; tried <codeRoot>/packages/quay-native/bin/quay-native.ts and <pluginRoot>/vendor/quay-native/dist/quay-native.js)`);
+  }
 
   let tasksDir = path.join(root, "tasks");
   let provider: string | null = null;
@@ -264,13 +282,33 @@ export async function readWorkspaceTaskStore(root: string): Promise<{
   } catch {
     // No readable config / no native provider: `<root>/tasks` is the store's own default location.
   }
-  const { createStore } = await import(pathToFileURL(storeFile).href);
-  // ⛔ The store's factory mkdirs its tasks dir; a workspace WITHOUT a task store must not have one
-  // created as a side effect of a reading. An absent store is an empty reading (the report then
+  // ⛔ A workspace WITHOUT a task store must not have one CREATED as a side effect of a reading (the
+  // store's factory mkdirs its tasks dir). An absent store is an empty reading (the report then
   // installs a carrier whose readings are false, which the round records as `failed` — honest).
   if (!fs.existsSync(tasksDir)) return { tasks: [], malformed: [], provider, tasksDir };
-  const { tasks, malformed } = createStore(tasksDir).listWithMalformed();
-  return { tasks, malformed, provider, tasksDir };
+
+  const res = spawnSync(process.execPath, [...cliArgv, "task", "list", "--json"], {
+    cwd: root,
+    env: { ...process.env, QUAY_NATIVE_TASKS_DIR: path.resolve(tasksDir) },
+    encoding: "utf8",
+    // The whole store WITH bodies measured 38 MB at 3.5k tasks; the default 1 MB buffer would ENOBUFS
+    // this read as a "failed" round on the real workspace.
+    maxBuffer: 512 * 1024 * 1024,
+    timeout: 300_000,
+  });
+  if (res.error) throw new Error(`task store read failed: the task CLI could not be spawned (${(res.error as Error).message})`);
+  if (res.status !== 0) {
+    const first = String(res.stderr ?? "").trim().split("\n")[0] || "no output";
+    throw new Error(`task store read failed: task list exit ${String(res.status)} — ${first}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(res.stdout);
+  } catch (e) {
+    throw new Error(`task store read failed: task list printed non-JSON (${(e as Error).message})`);
+  }
+  if (!Array.isArray(parsed)) throw new Error("task store read failed: task list must print a JSON array of tasks");
+  return { tasks: parsed, malformed: [], provider, tasksDir };
 }
 
 /** Run the report pipeline ONCE. This is the production write path (the same functions the CLI, the
