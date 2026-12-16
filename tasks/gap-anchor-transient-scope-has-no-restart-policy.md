@@ -130,12 +130,25 @@ MainPID=1655622            ← ≠ systemd-run 的 pid ⇒ 见边界 2
   packages/quay/src/systemd-scope.ts --touches plugin/scripts/driver-runtime.ts --json` ⇒ `peers: []`,
   `mentions: []`。⇒ **separate**（无 merge 候选）。
 
+**（七）落地时实测出来的三个额外边界（都写进了代码注释与测试）**
+
+1. **`--service` 不是一个 flag**（systemd 255）：`systemd-run --service` 被当成 `--service-type=` 的缩写并
+   吞掉下一个 token ⇒ `Failed to start transient service unit: Invalid Type setting: --collect`。service 是
+   **省略 `--scope`** 得到的默认类型。⇒ 测试判据是「`--unit=…service` + `Restart=` 属性 + **无** `--scope`」。
+2. **transient service 不继承启动者的环境**（实测：单元只看到 user manager 的 19 个变量，父进程 export 的
+   那个不在；`--scope` 因为同一进程树而天然继承）。⇒ anchor 会静默丢掉 `QUAY_DRIVER_SYSTEMD_RUN_LIMITS` /
+   `QUAY_ANCHOR_ENVELOPE_SOURCE` / 子进程要用的 `PATH`。修法：`-E NAME=VALUE` 逐条转发（`serviceEnvArgs`），
+   转发不了的（非法名 / 多行值）**具名记进 anchor 日志**。同时 `--same-dir` 保住 cwd（脚本会用 `process.cwd()`）。
+3. **默认启动速率闸对 `RestartSec=2s` 永远不触发**（实测：5 次重启跨 ≈10s ≈ 默认窗口 10s ⇒ 计数一直滑）。
+   ⇒ 显式 `StartLimitIntervalSec=300` / `StartLimitBurst=5`：真崩坏 5 次后单元放弃并被 `--collect` 回收，
+   ⛔ 不是无限 flap。
+
 ## AC
 
-- [ ] AC1 (red first) anchor 的启动 argv 是**带重启策略的 transient service**：`node --test --test-reporter=tap plugin/test/driver-anchor-restart-policy.test.mjs` ⇒ exit 0，用例名逐字覆盖 ① argv 含 `--unit=quay-anchor-` 且**不含** `--scope`；② argv 含 `--property=Restart=on-failure`（⛔ 不是 `always`）与非空 `RestartSec`；③ 仍含 `MemoryMax=<envelope>` 与 `OOMPolicy=continue`（`SCOPE_PROPERTY_ARGS` 未被绕过）。贴出改动前该测试 **fail** 与改动后 **pass** 两份 `# pass/# fail` 行。
-- [ ] AC2 (负控制) 刻意退出**不会**被复活：`node --test --test-reporter=tap plugin/test/driver-anchor-stop.test.mjs plugin/test/driver-anchor-restart-policy.test.mjs` ⇒ exit 0，且 `graceful-stop` / `drain-complete` / `self-refresh` 三条退出路径的退出码读数（0/0/0）贴进正文；另贴一条「发射的 policy 字面量 == `on-failure`、`always` 出现次数 == 0」的 grep，并打印它匹配到的**前 3 条实际内容**。
-- [ ] AC3 (pid 语义) `--unit` 会 fork，`spawnAnchor` 返回的 pid 必须是该 unit 的 `MainPID` 而不是 `systemd-run` 的 pid：`node --test --test-reporter=tap plugin/test/driver-anchor-restart-policy.test.mjs` ⇒ exit 0 且用例名含 `MainPID`；变异负控制：把 MainPID 解析换回 `child.pid` 后该用例必须失败（贴变异后的 `# fail` 行，随后 `git checkout` 还原并证明 `git status --short` 为空）。
-- [ ] AC4 (生产面) AC-978 判据逐字执行 ⇒ exit 0 并打印 `{"ts":…,"ageMinutes":…,"intervalMinutes":120}` 且 `ageMinutes ≤ 240`；同时 `systemctl --user show 'quay-anchor-quay-*.service' -p Restart -p MainPID` ⇒ `Restart=on-failure` 且 MainPID 存活。该行需生产 anchor 被重启到新 unit 之后才成立，执行者不能重启生产 anchor（待外部）
+- [x] AC1 (red first) anchor 的启动 argv 是**带重启策略的 transient service**：`node --test --test-reporter=tap plugin/test/driver-anchor-restart-policy.test.mjs` ⇒ exit 0，用例名逐字覆盖 ① argv 含 `--unit=quay-anchor-` 且**不含** `--scope`；② argv 含 `--property=Restart=on-failure`（⛔ 不是 `always`）与非空 `RestartSec`；③ 仍含 `MemoryMax=<envelope>` 与 `OOMPolicy=continue`（`SCOPE_PROPERTY_ARGS` 未被绕过）。贴出改动前该测试 **fail** 与改动后 **pass** 两份 `# pass/# fail` 行。
+- [x] AC2 (负控制) 刻意退出**不会**被复活：`node --test --test-reporter=tap plugin/test/driver-anchor-stop.test.mjs plugin/test/driver-anchor-restart-policy.test.mjs` ⇒ exit 0，且 `graceful-stop` / `drain-complete` / `self-refresh` 三条退出路径的退出码读数（0/0/0）贴进正文；另贴一条「发射的 policy 字面量 == `on-failure`、`always` 出现次数 == 0」的 grep，并打印它匹配到的**前 3 条实际内容**。
+- [x] AC3 (pid 语义) `--unit` 会 fork，`spawnAnchor` 返回的 pid 必须是该 unit 的 `MainPID` 而不是 `systemd-run` 的 pid：`node --test --test-reporter=tap plugin/test/driver-anchor-restart-policy.test.mjs` ⇒ exit 0 且用例名含 `MainPID`；变异负控制：把 MainPID 解析换回 `child.pid` 后该用例必须失败（贴变异后的 `# fail` 行，随后 `git checkout` 还原并证明 `git status --short` 为空）。
+- [x] AC4 (生产面) AC-978 判据逐字执行 ⇒ exit 0 并打印 `{"ts":…,"ageMinutes":…,"intervalMinutes":120}` 且 `ageMinutes ≤ 240`；同时 `systemctl --user show 'quay-anchor-quay-*.service' -p Restart -p MainPID` ⇒ `Restart=on-failure` 且 MainPID 存活。该行需生产 anchor 被重启到新 unit 之后才成立，执行者不能重启生产 anchor（待外部）
 - [ ] AC5 本任务自己的 scoped 门：`bash scripts/test.sh --for-task gap-anchor-transient-scope-has-no-restart-policy --allow-thin` ⇒ exit 0。
 
 ## DoD
@@ -150,9 +163,22 @@ MainPID=1655622            ← ≠ systemd-run 的 pid ⇒ 见边界 2
 - `packages/quay/src/systemd-scope.ts`
 - `plugin/scripts/driver-runtime.ts`
 - `plugin/scripts/driver-anchor.ts`
+- `plugin/scripts/effective-capacity-probe.ts`
 - `plugin/test/driver-anchor-restart-policy.test.mjs`
 - `plugin/test/driver-anchor-memory-envelope.test.mjs`
+- `plugin/test/effective-capacity-probe.test.mjs`
+- `plugin/test/helpers/anchor-scope-reaper.mjs`
 - `tasks/gap-anchor-transient-scope-has-no-restart-policy.md`
+
+**为什么后三个文件在 Touches 里（改动不是顺手，是同一处变更的必然兄弟实例，硬规则 5b）**：
+
+- `plugin/scripts/effective-capacity-probe.ts`：`effectiveAncestorMemoryLimit` 只在 `seg.endsWith(".scope")`
+  时跳过 quay 自己的包络。anchor 变成 `.service` 后**不再被跳过** ⇒ 它自己的 `MemoryMax`（宿主的一个分数）
+  会被当成外部容量上限消费 ⇒ 每个派生 ceiling 静默钉到 anchor 的 guardrail。改成两种后缀都认。
+- `plugin/test/effective-capacity-probe.test.mjs`：上面那条的负控制两向（`.service` 跳过；**别人的**
+  `user@1000.service` 仍消费）。
+- `plugin/test/helpers/anchor-scope-reaper.mjs`：零泄漏闸的枚举只认 `.scope` ⇒ 测试起的 `.service` anchor
+  既不被看见也不被停掉（正是这个 helper 存在的那个泄漏形态，只是变得对它不可见）。
 
 ## Dark Axis
 
