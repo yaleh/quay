@@ -2,7 +2,7 @@
 id: gap-goal918-carrier-invalidation-on-ac-status-write
 title: GOAL-918 载体的 goalOutcome 必须在 AC 状态变更写路径即失效，而不是等 routine 轮询：实测每次 AC 激活都让
   AC-981 红 2–10 轮（5 次激活、26 条 fail 事件）
-status: needs-human
+status: ready
 labels:
   - gap
 parent: null
@@ -264,3 +264,6 @@ Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
 - session_id：e93234ca-a8bb-400c-8f12-30c1156e317c
 - fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-goal918-carrier-invalidation-on-ac-status-write-wk-prod-anchor.log
+
+---
+_2026-12-16T13:25:41.393Z_: **2026-12-16T13:4xZ 续做准备（人授权）**：保留的 worktree `/data/home/yale/work/quay-worktrees/gap-goal918-carrier-invalidation-on-ac-status-write` 已收干净 —— ① 先前遗留的 `UU tasks/…` 冲突已按「任务文件逐 hunk 取并」合并（保留 develop 的 status/Needs-Human + 分支的解除记录）；② `git merge develop` 已合到 develop tip `1eb1d6679`，冲突处理：`throughput-ab.ts` 与 `goals/AC-987` 取 develop 侧（develop 的 3395795e6/01:34 比分支 9209de17f/22:16 更新，是同一缺陷的后续判定），`throughput-ab-refresh-routine.ts` 的 ⑤e 导入取语义并集（develop 的 `GOAL_OUTCOME_VERDICTS` + 分支的 invalidation 四个符号）；③ 合并后 `npx tsc --noEmit` 逐包 exit 0。⇒ 经 CAS `--expect-status needs-human` 转 `ready`，按**续做**（reuse 该 worktree，⛔ 不重建）派发。
