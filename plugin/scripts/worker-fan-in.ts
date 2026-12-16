@@ -83,7 +83,7 @@ import { splitAttributableFailures, type GlobalSurfaceTestDeclaration } from "./
 import { computeDocCheckFaceKey, readDocCheckCache, writeDocCheckCache, readGreenCache, writeGreenCache } from "./doc-check-cache.ts";
 import type { GreenCacheEntry } from "./doc-check-cache.ts";
 import { buildMirrorState, writeMirrorState, shouldSkipMirrorWrite, readCurrentState } from "./mirror-full-suite-state.ts";
-import { defaultLaneCount, readLoadAvg, passedFileSet, extractNotEvaluatedChecker, extractFailClosedChecker, provisionSuiteHome, suiteHomeEnv } from "./full-suite-runner.ts";
+import { defaultLaneCount, readLoadAvg, passedFileSet, extractNotEvaluatedChecker, extractFailClosedChecker, provisionSuiteHome, suiteHomeEnv, resolveSuiteHomePolicy, formatSuiteHomePolicyLine } from "./full-suite-runner.ts";
 import type { NotEvaluatedChecker } from "./full-suite-runner-types.ts";
 import { SUITE_LOG_NOT_RUN_PREFIX, SUITE_LOG_RUN_START_PREFIX, SUITE_LOG_INCOMPLETE_PREFIX, SUITE_LOG_PLAN_PREFIX } from "./full-suite-runner.ts";
 import { buildPreVerifiedRoundRecord, appendPreVerifiedRound } from "./pre-verified-round-record.ts";
@@ -4445,16 +4445,29 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   // 修法：本次 fan-in 起**一棵**隔离 home，重跑与基线重跑共用它 —— 两臂从此按同一套 provisioning 规则
   // 观测（同一 seed 集合、同一隔离）。⛔ 不替换整个环境，只覆写 `suiteHomeEnv` 的几个键。
   // ⛔ 读不懂（provisioning 失败）⇒ 抛给调用方落 `rerun-not-evaluated`，不得静默回落到环境 HOME。
-  let rerunHome: { home: string; env: Record<string, string> } | null = null;
+  //
+  // gap-suite-home-policy-worktree-scope：HOME 模式由**同一个 resolver**决定（runner 与这里共享
+  // `resolveSuiteHomePolicy`，⛔ 不各写一份）。`inherit` 只在显式声明了本 workspace 的规则时生效
+  // （精确 worktree 规则，或该 linked worktree 的 source workspace 规则）——**两臂必须与全量 suite
+  // 观测同一个 home**，否则「任务臂隔离、基线臂继承」的错配会原样回来。
+  let rerunHome: { home: string | null; env: Record<string, string> } | null = null;
   const rerunEnv = (): Record<string, string> => {
     if (rerunHome !== null) return rerunHome.env;
+    // full-suite-runner 以 `--root <worktree>` 起 suite ⇒ 这里是**同一个** root。
+    const policy = resolveSuiteHomePolicy({ root: worktree });
+    process.stderr.write(`fan-in: ${formatSuiteHomePolicyLine(policy)}\n`);
+    if (policy.mode === "inherit") {
+      // 显式 workspace 作用域 ⇒ 两臂都继承 operator HOME（与全量 suite 同形），⛔ 不建隔离 home。
+      rerunHome = { home: null, env: {} };
+      return rerunHome.env;
+    }
     const home = fs.mkdtempSync(path.join(os.tmpdir(), `quay-fanin-rerun-home-${runIdSafe}-`));
     provisionSuiteHome(home, process.env.HOME ?? null);
     rerunHome = { home, env: suiteHomeEnv(home) };
     return rerunHome.env;
   };
   const releaseRerunHome = (): void => {
-    if (rerunHome === null) return;
+    if (rerunHome === null || rerunHome.home === null) { rerunHome = null; return; }
     try { fs.rmSync(rerunHome.home, { recursive: true, force: true }); } catch { /* best-effort */ }
     rerunHome = null;
   };

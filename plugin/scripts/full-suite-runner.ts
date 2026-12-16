@@ -130,6 +130,19 @@
 //   genuinely needs the real home). It is logged every round so the bypass is visible.
 //   Any other value is an ERROR (exit path: state=red reason=aborted) — a typo is not a mode.
 //
+//   WORKSPACE-SCOPED POLICY (gap-suite-home-policy-worktree-scope): `inherit` for one workspace
+//   instead of the whole host. The carrier is `$XDG_CONFIG_HOME/quay/suite-home-mode`
+//   (default `$HOME/.config/quay/suite-home-mode`), one rule per line:
+//       <isolated|inherit> <workspace-root>      # scoped rule
+//       isolated                                 # == the default (an unscoped `inherit` is REJECTED)
+//   Specificity: exact worktree > source workspace (the primary checkout a linked worktree was cut
+//   from, derived only when git's common-dir/top-level chain validates) > global default. Paths are
+//   canonicalized best-effort with realpath, falling back to normalized `path.resolve` equality.
+//   A non-Git root, bare repository, failed `rev-parse`, missing/invalid common dir, or a root that
+//   is not git's reported top level matches ONLY the supplied root. `QUAY_SUITE_HOME_SCOPE` narrows
+//   an env override the same way; outside it the override does not apply. Every round prints one
+//   `suite-home-policy {json}` line naming the selected scope, the effective mode and the reason.
+//
 // Concurrency knob FORK (gap-full-suite-runner-red-pattern-matches-bare-x-vitest-false-red AC3):
 // the --lane-count splice only applies to node:test/test.sh projects (--test-concurrency=N).
 // For a vitest project pass --command "npx vitest run --maxWorkers=<n>" — vitest's real
@@ -142,7 +155,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import readline from "node:readline";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
@@ -3215,6 +3228,335 @@ export function resolveSuiteHomeMode(raw: string | undefined = process.env.QUAY_
   );
 }
 
+// ── suite provider-HOME POLICY: explicit workspace scopes (gap-suite-home-policy-worktree-scope) ──
+//
+// WHY THE MODE ALONE IS NOT ENOUGH. `gap-suite-child-provider-home-isolation` shipped ONE global
+// switch, so a suite that genuinely needs the operator's real home (browser caches, fleet fixtures,
+// provider auth) forced `inherit` for EVERY workspace on the host. The practical carrier became a
+// per-host file `$XDG_CONFIG_HOME/quay/suite-home-mode` (default `$HOME/.config/quay/suite-home-mode`)
+// with `<mode> [<workspace-root>]` lines, plus a hotfix patched into the 0.36.0 INSTALLED dist. That
+// hotfix is not shippable (an upgrade overwrites it) and it answered three questions wrong:
+//   (a) an UNSCOPED `inherit` line applied globally — one typo disabled isolation host-wide;
+//   (b) matching was raw `path.resolve()` string equality, so a symlink alias never matched;
+//   (c) it compared the supplied --root only, so a rule naming the PRIMARY checkout missed every
+//       LINKED task worktree — precisely the tree the fan-in suite runs in.
+//
+// THE POLICY IMPLEMENTED HERE (single source: the fan-in consumer imports it, ⛔ no second copy).
+// Specificity, highest first:
+//   4. explicit environment override — `QUAY_SUITE_HOME_MODE` (optionally narrowed by
+//      `QUAY_SUITE_HOME_SCOPE`; outside that scope the override does NOT apply).
+//   3. exact worktree scope  — a scoped rule naming the supplied root, when git has PROVEN that root
+//                              is a linked worktree.
+//   2. exact workspace scope — a scoped rule naming the supplied root, or (for a validated linked
+//                              worktree) naming its SOURCE workspace = the primary checkout derived
+//                              from git's common dir.
+//   0. global default — `isolated`. An unscoped `isolated` line says the same thing.
+// An `inherit` WITHOUT a scope is REJECTED and recorded, never applied.
+// Canonicalization is best-effort realpath; when realpath cannot answer, matching falls back to
+// normalized `path.resolve` equality. ⛔ Never a prefix/parent match.
+// Fail-closed widening: a non-Git root, a bare repository, a failed `rev-parse`, a missing/invalid
+// common dir, or `show-toplevel != supplied root` match ONLY the supplied root — a parent workspace
+// is never inferred from an unvalidated path.
+
+/** Where the effective mode came from. ENUMERATED (硬规则 3): "no rule matched", "the carrier could
+ *  not be read", and "a rule matched" must not share a value. */
+export type SuiteHomePolicyReason =
+  | "explicit-env"
+  | "explicit-env-scope"
+  | "worktree-scope"
+  | "workspace-scope"
+  | "source-workspace-scope"
+  | "default";
+
+/** A rule line that was parsed but NOT applied (or not parsed at all) — never silently dropped. */
+export interface SuiteHomePolicyRejection {
+  line: string;
+  reason: string;
+}
+
+export interface SuiteHomePolicy {
+  mode: SuiteHomeMode;
+  reason: SuiteHomePolicyReason;
+  /** Canonical supplied root (best-effort realpath, else normalized absolute). */
+  root: string;
+  /** Canonical primary checkout when `root` is a VALIDATED linked worktree; null otherwise. */
+  sourceWorkspace: string | null;
+  /** The DECLARED scope that decided this policy, verbatim; null for the env-global/default arms. */
+  scope: string | null;
+  /** The policy carrier that was read (or attempted) — `absent` and `unreadable` stay distinct. */
+  config: { path: string; state: "read" | "absent" | "unreadable" };
+  /** Rule lines that did NOT decide the policy, each with why. */
+  rejected: SuiteHomePolicyRejection[];
+}
+
+/** A git read seam. Production always uses the real `git` binary; tests may inject an unreadable one
+ *  to exercise a corrupted-installation fallback that cannot be built on disk. */
+export type SuiteHomeGitReader = (root: string, args: string[]) => { ok: boolean; stdout: string };
+
+/** How `root` relates to a git workspace — every "cannot tell" stays a NAMED value. */
+export type SuiteHomeWorkspaceProbe =
+  | "validated-linked-worktree"
+  | "not-a-linked-worktree"
+  | "not-git"
+  | "bare-repository"
+  | "rev-parse-failed"
+  | "common-dir-missing"
+  | "toplevel-mismatch";
+
+export interface SuiteHomeWorkspaceIdentity {
+  root: string;
+  sourceWorkspace: string | null;
+  linked: boolean;
+  probe: SuiteHomeWorkspaceProbe;
+}
+
+const GIT_READ_TIMEOUT_MS = 10_000;
+
+/** The production git reader. A non-zero exit is `ok:false` (⛔ never an exception the caller must
+ *  remember to catch); stderr is discarded so a corrupted repo cannot pollute the round log. */
+function readGitDefault(root: string, args: string[]): { ok: boolean; stdout: string } {
+  const r = spawnSync("git", ["-C", root, ...args], {
+    encoding: "utf8",
+    timeout: GIT_READ_TIMEOUT_MS,
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (r.error || r.status !== 0) return { ok: false, stdout: "" };
+  return { ok: true, stdout: (r.stdout ?? "").trim() };
+}
+
+/** Best-effort canonical spelling of a path: realpath when the filesystem can answer, else the
+ *  normalized absolute path. ⛔ Never throws — an unresolvable spelling is still comparable. */
+export function canonicalSuiteHomePath(p: string): string {
+  const abs = path.resolve(p);
+  try {
+    const real = fs.realpathSync.native ? fs.realpathSync.native(abs) : fs.realpathSync(abs);
+    return real.length > 1 && real.endsWith(path.sep) ? real.slice(0, -1) : real;
+  } catch {
+    return abs.length > 1 && abs.endsWith(path.sep) ? abs.slice(0, -1) : abs;
+  }
+}
+
+/**
+ * Resolve what workspace `root` belongs to. The SOURCE workspace (the primary checkout a linked
+ * worktree was cut from) is returned ONLY when every link of the chain validates:
+ * `--is-inside-work-tree=true`, `--is-bare-repository=false`, `--show-toplevel` canonicalizes to
+ * `root`, `--git-common-dir` resolves to an existing directory whose parent is itself a readable
+ * work tree at the same path. Any broken link ⇒ `sourceWorkspace:null` (match only `root`).
+ */
+export function resolveSuiteHomeWorkspace(
+  root: string,
+  readGit: SuiteHomeGitReader = readGitDefault,
+): SuiteHomeWorkspaceIdentity {
+  const canonicalRoot = canonicalSuiteHomePath(root);
+  const base = { root: canonicalRoot, sourceWorkspace: null, linked: false };
+
+  const inside = readGit(root, ["rev-parse", "--is-inside-work-tree"]);
+  if (!inside.ok || inside.stdout !== "true") {
+    // A BARE repository answers `--is-inside-work-tree` with `false` (exit 0) — keep it distinct
+    // from "not git at all" (硬规则 3b).
+    const bare = readGit(root, ["rev-parse", "--is-bare-repository"]);
+    if (bare.ok && bare.stdout === "true") return { ...base, probe: "bare-repository" };
+    // A root that CARRIES its own `.git` entry but has no readable repository is a CORRUPT repo,
+    // not a non-Git directory — the two must not collapse into one reading.
+    if (!inside.ok && fs.existsSync(path.join(root, ".git"))) return { ...base, probe: "rev-parse-failed" };
+    return { ...base, probe: "not-git" };
+  }
+
+  const top = readGit(root, ["rev-parse", "--show-toplevel"]);
+  if (!top.ok || top.stdout === "") return { ...base, probe: "rev-parse-failed" };
+  // AC4: a root that is a SUBDIRECTORY of a repo must not be widened to the repo top level.
+  if (canonicalSuiteHomePath(top.stdout) !== canonicalRoot) return { ...base, probe: "toplevel-mismatch" };
+
+  const bare = readGit(root, ["rev-parse", "--is-bare-repository"]);
+  if (!bare.ok) return { ...base, probe: "rev-parse-failed" };
+  if (bare.stdout === "true") return { ...base, probe: "bare-repository" };
+
+  const common = readGit(root, ["rev-parse", "--git-common-dir"]);
+  if (!common.ok || common.stdout === "") return { ...base, probe: "rev-parse-failed" };
+  const commonAbs = path.isAbsolute(common.stdout) ? common.stdout : path.resolve(root, common.stdout);
+  let commonDir: string;
+  try {
+    commonDir = fs.realpathSync.native ? fs.realpathSync.native(commonAbs) : fs.realpathSync(commonAbs);
+    if (!fs.statSync(commonDir).isDirectory()) return { ...base, probe: "common-dir-missing" };
+  } catch {
+    return { ...base, probe: "common-dir-missing" };
+  }
+
+  const candidate = path.dirname(commonDir);
+  if (candidate === commonDir || candidate === path.parse(commonDir).root) {
+    return { ...base, probe: "common-dir-missing" };
+  }
+  const canonicalCandidate = canonicalSuiteHomePath(candidate);
+  // The candidate must ITSELF be a readable work tree at that exact path — else the common dir's
+  // parent is a lucky directory name, not a workspace.
+  const candidateTop = readGit(candidate, ["rev-parse", "--show-toplevel"]);
+  if (!candidateTop.ok || canonicalSuiteHomePath(candidateTop.stdout) !== canonicalCandidate) {
+    return { ...base, probe: "common-dir-missing" };
+  }
+  // The primary checkout is not a "source" of itself.
+  if (canonicalCandidate === canonicalRoot) return { ...base, probe: "not-a-linked-worktree" };
+
+  return { root: canonicalRoot, sourceWorkspace: canonicalCandidate, linked: true, probe: "validated-linked-worktree" };
+}
+
+const SCOPE_WORKTREE = 3;
+const SCOPE_WORKSPACE = 2;
+
+/** How specifically a DECLARED scope names this root; null = it does not name it at all. */
+function scopeSpecificity(scope: string, id: SuiteHomeWorkspaceIdentity): number | null {
+  const canonical = canonicalSuiteHomePath(scope);
+  // Exact worktree: git PROVED the supplied root is a linked worktree and the rule names it.
+  if (id.linked && canonical === id.root) return SCOPE_WORKTREE;
+  // Exact workspace: the supplied root itself. Matching itself never widens scope, so this arm is
+  // available even on a non-Git root (AC4).
+  if (canonical === id.root) return SCOPE_WORKSPACE;
+  // Source workspace: only reachable when the git chain above validated (`linked`).
+  if (id.sourceWorkspace !== null && canonical === id.sourceWorkspace) return SCOPE_WORKSPACE;
+  return null;
+}
+
+interface SuiteHomePolicyRule {
+  mode: SuiteHomeMode;
+  scope: string | null;
+  line: string;
+}
+
+/** The operator's policy carrier path: `$XDG_CONFIG_HOME/quay/suite-home-mode`, defaulting to
+ *  `$HOME/.config/quay/suite-home-mode` (the 0.36.0 hotfix's path — the carrier is compatible). */
+export function defaultSuiteHomePolicyFile(env: NodeJS.ProcessEnv = process.env): string {
+  const xdg = (env.XDG_CONFIG_HOME ?? "").trim();
+  const base = xdg !== "" ? xdg : path.join(env.HOME ?? "", ".config");
+  return path.join(base, "quay", "suite-home-mode");
+}
+
+function readSuiteHomePolicyFile(
+  file: string,
+  rejected: SuiteHomePolicyRejection[],
+): { config: SuiteHomePolicy["config"]; rules: SuiteHomePolicyRule[] } {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    // No carrier is a normal state (isolation is the default); an UNREADABLE carrier is not the
+    // same state and is recorded, but it still falls back to the safe default.
+    if (code === "ENOENT") return { config: { path: file, state: "absent" }, rules: [] };
+    rejected.push({ line: file, reason: `policy carrier unreadable (${code ?? "error"}) — falling back to the isolated default` });
+    return { config: { path: file, state: "unreadable" }, rules: [] };
+  }
+  const rules: SuiteHomePolicyRule[] = [];
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.trim();
+    if (line === "" || line.startsWith("#")) continue;
+    const [modeRaw, ...scopeParts] = line.split(/\s+/);
+    if (modeRaw !== "isolated" && modeRaw !== "inherit") {
+      rejected.push({ line, reason: `unknown mode ${JSON.stringify(modeRaw)} (expected "isolated" or "inherit")` });
+      continue;
+    }
+    const scope = scopeParts.join(" ").trim();
+    if (scope === "") {
+      // A global `inherit` is the typo this policy exists to stop: without a workspace it would
+      // disable provider-HOME isolation for every suite on the host.
+      if (modeRaw === "inherit") {
+        rejected.push({
+          line,
+          reason: "unscoped inherit is not a global switch — a workspace scope is REQUIRED (isolation stays the default)",
+        });
+        continue;
+      }
+      rules.push({ mode: "isolated", scope: null, line });
+      continue;
+    }
+    rules.push({ mode: modeRaw, scope, line });
+  }
+  return { config: { path: file, state: "read" }, rules };
+}
+
+export interface SuiteHomePolicyOptions {
+  /** The workspace whose suite is about to run (the runner's --root; the fan-in's task worktree). */
+  root: string;
+  env?: NodeJS.ProcessEnv;
+  /** Policy carrier override (defaults to `defaultSuiteHomePolicyFile(env)`). */
+  configFile?: string;
+  /** Git read seam (tests only; production uses the real `git`). */
+  readGit?: SuiteHomeGitReader;
+}
+
+/**
+ * THE single resolver for the suite provider-HOME mode. Both produced consumers call THIS function:
+ * `full-suite-runner.ts`'s run() and `worker-fan-in.ts`'s rerun arms (which the worker-driver bundle
+ * inlines). A second hand-maintained copy would be a second answer.
+ */
+export function resolveSuiteHomePolicy(opts: SuiteHomePolicyOptions): SuiteHomePolicy {
+  const env = opts.env ?? process.env;
+  const id = resolveSuiteHomeWorkspace(opts.root, opts.readGit ?? readGitDefault);
+  const configPath = opts.configFile ?? defaultSuiteHomePolicyFile(env);
+  const rejected: SuiteHomePolicyRejection[] = [];
+  const file = readSuiteHomePolicyFile(configPath, rejected);
+  const withMode = (mode: SuiteHomeMode, reason: SuiteHomePolicyReason, scope: string | null): SuiteHomePolicy => ({
+    mode,
+    reason,
+    root: id.root,
+    sourceWorkspace: id.sourceWorkspace,
+    scope,
+    config: file.config,
+    rejected,
+  });
+
+  // 4 — explicit environment override. `QUAY_SUITE_HOME_MODE` alone is the documented global escape
+  // hatch (pre-existing behavior kept verbatim: the prior task's AC2 pins it); with
+  // `QUAY_SUITE_HOME_SCOPE` it must NOT broaden beyond the workspace it names.
+  const rawMode = (env.QUAY_SUITE_HOME_MODE ?? "").trim();
+  if (rawMode !== "") {
+    const mode = resolveSuiteHomeMode(rawMode);
+    const envScope = (env.QUAY_SUITE_HOME_SCOPE ?? "").trim();
+    if (envScope === "") return withMode(mode, "explicit-env", null);
+    if (scopeSpecificity(envScope, id) !== null) return withMode(mode, "explicit-env-scope", envScope);
+    rejected.push({
+      line: `QUAY_SUITE_HOME_MODE=${rawMode} QUAY_SUITE_HOME_SCOPE=${envScope}`,
+      reason: `env scope does not name this root (${id.root}) — the override does not apply outside the declared workspace`,
+    });
+  }
+
+  // 3/2 — declared rules. Highest specificity wins; an EQUAL specificity is resolved by the LAST
+  // declaration (a later line overrides an earlier one for the same workspace).
+  let best: { rule: SuiteHomePolicyRule; specificity: number } | null = null;
+  for (const rule of file.rules) {
+    if (rule.scope === null) continue; // global isolated == the default, resolved below
+    const specificity = scopeSpecificity(rule.scope, id);
+    if (specificity === null) continue;
+    if (best === null || specificity >= best.specificity) best = { rule, specificity };
+  }
+  if (best !== null) {
+    const canonicalScope = canonicalSuiteHomePath(best.rule.scope);
+    const reason: SuiteHomePolicyReason =
+      best.specificity === SCOPE_WORKTREE
+        ? "worktree-scope"
+        : canonicalScope === id.root
+          ? "workspace-scope"
+          : "source-workspace-scope";
+    return withMode(best.rule.mode, reason, best.rule.scope);
+  }
+
+  // 0 — the global default. A carrier that could not be read lands here too, with `config.state`
+  // saying so (⛔ "cannot evaluate" must not read as "a rule said isolated").
+  return withMode("isolated", "default", null);
+}
+
+/** ONE line of structured output naming the selected scope and effective mode — the reading the DoD
+ *  and the round log quote. JSON on one line so it can be grepped without a TUI. */
+export function formatSuiteHomePolicyLine(policy: SuiteHomePolicy): string {
+  return `suite-home-policy ${JSON.stringify({
+    mode: policy.mode,
+    reason: policy.reason,
+    scope: policy.scope,
+    root: policy.root,
+    sourceWorkspace: policy.sourceWorkspace,
+    config: policy.config,
+    rejected: policy.rejected,
+  })}`;
+}
+
 /**
  * The credential/config files seeded from the operator home into the isolated one. Deliberately a
  * MINIMAL allowlist: auth/config only. ⛔ `sessions/`, `projects/`, `history`, and caches are NOT
@@ -3732,7 +4074,12 @@ export async function run(argv: string[]): Promise<number> {
   // be indistinguishable from "isolation is on".
   let suiteHomeDir: string | null = null;
   try {
-    const suiteHomeMode = resolveSuiteHomeMode();
+    // gap-suite-home-policy-worktree-scope — the mode is resolved for THIS workspace's root, not
+    // globally: an explicit scoped rule naming this worktree (or, for a validated linked worktree,
+    // its source workspace) decides it; everything else falls back to `isolated`.
+    const suiteHomePolicy = resolveSuiteHomePolicy({ root });
+    process.stderr.write(`full-suite-runner: ${formatSuiteHomePolicyLine(suiteHomePolicy)}\n`);
+    const suiteHomeMode = suiteHomePolicy.mode;
     if (suiteHomeMode === "inherit") {
       process.stderr.write(
         "full-suite-runner: QUAY_SUITE_HOME_MODE=inherit — suite children INHERIT the operator's " +
@@ -6521,6 +6868,14 @@ Environment:
   QUAY_SUITE_HOME_MODE=inherit  — escape hatch: children inherit the operator's HOME/CODEX_HOME/
                                 CLAUDE_CONFIG_DIR (pre-isolation behavior; logged every round).
                                 Unknown values abort the round.
+  QUAY_SUITE_HOME_SCOPE=<path>  — narrow the mode above to ONE workspace (worktree or its source
+                                workspace); outside it the override does not apply.
+  $XDG_CONFIG_HOME/quay/suite-home-mode (default $HOME/.config/quay/suite-home-mode)
+                                — per-workspace rules: "<isolated|inherit> <workspace-root>".
+                                An unscoped "inherit" line is rejected; unscoped "isolated" is the
+                                default. Exact worktree beats source workspace beats the default.
+                                Every round prints a "suite-home-policy {json}" line naming the
+                                selected scope and effective mode.
 
 Unknown arguments exit 2 and start nothing.
 Exit: 0 green · 1 red or resource-gate WAIT · 2 bad usage.`;

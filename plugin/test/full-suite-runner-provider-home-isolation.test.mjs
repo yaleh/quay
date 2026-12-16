@@ -30,6 +30,11 @@ import os from "node:os";
 import path from "node:path";
 
 import { RUNNER, fakeSuite, runRunner, waitExit } from "./helpers/full-suite-runner-harness.mjs";
+import {
+  canonicalSuiteHomePath,
+  resolveSuiteHomePolicy,
+  resolveSuiteHomeWorkspace,
+} from "../scripts/full-suite-runner.ts";
 
 const TMP_DIRS = [];
 after(() => {
@@ -455,4 +460,374 @@ test("AC5 — the isolated home is reclaimed with the run namespace on both exit
       fs.rmSync(sibling, { recursive: true, force: true });
     }
   }
+});
+
+// ── gap-suite-home-policy-worktree-scope: explicit WORKSPACE scopes ──────────────────────────────
+//
+// THE DEFECT THIS HALF PINS: the mode used to be one global switch, so "this suite needs the real
+// home" had to be flipped for the whole host. The carrier that grew instead is
+// `$XDG_CONFIG_HOME/quay/suite-home-mode` (`<mode> [<workspace-root>]`), and the 0.36.0 INSTALLED-dist
+// hotfix that read it compared only `path.resolve(supplied root)` — so a rule naming the PRIMARY
+// checkout missed every linked task worktree, and an UNSCOPED `inherit` line silently disabled
+// isolation everywhere. These arms pin the shipped policy: specificity (worktree > source workspace
+// > default), best-effort realpath, and every fail-closed fallback.
+
+/** A policy carrier (`<mode> [<scope>]` lines). */
+function policyCarrier(lines) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-policy-carrier-"));
+  TMP_DIRS.push(dir);
+  const file = path.join(dir, "suite-home-mode");
+  fs.writeFileSync(file, lines.length ? `${lines.join("\n")}\n` : "", "utf8");
+  return file;
+}
+
+/** Resolve the policy against a temp carrier. `env` defaults to EMPTY (⛔ the operator's real env,
+ *  whose QUAY_SUITE_HOME_MODE / XDG_CONFIG_HOME would otherwise decide these arms). */
+function policy(root, { lines = [], env = {}, configFile, readGit } = {}) {
+  return resolveSuiteHomePolicy({
+    root,
+    env,
+    configFile: configFile !== undefined ? configFile : policyCarrier(lines),
+    readGit,
+  });
+}
+
+function git(cwd, args, { allowFailure = false } = {}) {
+  const r = spawnSync("git", ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", ...args], {
+    cwd,
+    encoding: "utf8",
+  });
+  if (!allowFailure) assert.equal(r.status, 0, `git ${args.join(" ")} failed in ${cwd}: ${r.stderr}`);
+  return { status: r.status, stdout: (r.stdout ?? "").trim(), stderr: (r.stderr ?? "").trim() };
+}
+
+/** A primary checkout plus a LINKED worktree cut from it (the fan-in shape). Every fixture step is
+ *  asserted: a clone whose identity is missing silently no-ops, which would make the worktree
+ *  assertions below vacuous. */
+function mkWorkspaceFamily(prefix) {
+  const base = mkTemp(prefix);
+  const primary = path.join(base, "primary");
+  fs.mkdirSync(primary);
+  git(primary, ["init", "-q", "-b", "main"]);
+  fs.writeFileSync(path.join(primary, "README.md"), "primary\n");
+  git(primary, ["add", "README.md"]);
+  git(primary, ["commit", "-qm", "init"]);
+  assert.match(git(primary, ["rev-parse", "HEAD"]).stdout, /^[0-9a-f]{40}$/, "the fixture commit exists");
+  const linked = path.join(base, "linked");
+  const added = git(primary, ["worktree", "add", "-q", "--detach", linked]);
+  assert.equal(added.status, 0, `the linked worktree was created: ${added.stderr}`);
+  assert.equal(fs.existsSync(path.join(linked, ".git")), true, "the linked worktree carries a .git entry");
+  return { base, primary, linked };
+}
+
+// ── AC1 — no matching rule ⇒ isolated; an unscoped inherit is REJECTED, never global ─────────────
+
+test("AC1 (policy) — no matching rule resolves to isolated; an unscoped inherit line is rejected, not applied globally", () => {
+  const root = mkTemp("fsr-policy-ac1-root-");
+  const other = mkTemp("fsr-policy-ac1-other-");
+
+  // (a) no carrier at all ⇒ the global default
+  const absent = resolveSuiteHomePolicy({ root, env: {}, configFile: path.join(root, "no-such-carrier") });
+  assert.equal(absent.mode, "isolated");
+  assert.equal(absent.reason, "default");
+  assert.equal(absent.config.state, "absent");
+  assert.deepEqual(absent.rejected, []);
+
+  // (b) a bare `inherit` line is the typo the policy exists to stop: recorded, NOT applied
+  const unscoped = policy(root, { lines: ["inherit"] });
+  assert.equal(unscoped.mode, "isolated", "an unscoped inherit must not become a global switch");
+  assert.equal(unscoped.reason, "default");
+  assert.equal(unscoped.config.state, "read");
+  assert.equal(unscoped.rejected.length, 1);
+  assert.match(unscoped.rejected[0].reason, /unscoped inherit/);
+
+  // (c) an unscoped `isolated` line says the same thing as the default
+  const explicitDefault = policy(root, { lines: ["isolated"] });
+  assert.equal(explicitDefault.mode, "isolated");
+  assert.equal(explicitDefault.reason, "default");
+  assert.deepEqual(explicitDefault.rejected, []);
+
+  // (d) a scoped rule for a DIFFERENT workspace leaves this root isolated
+  const elsewhere = policy(root, { lines: [`inherit ${other}`] });
+  assert.equal(elsewhere.mode, "isolated");
+  assert.equal(elsewhere.scope, null, "no rule named this root, so the reading names no scope");
+
+  // (e) an unknown mode is recorded, never treated as a mode
+  const typo = policy(root, { lines: [`inhert ${root}`] });
+  assert.equal(typo.mode, "isolated");
+  assert.match(typo.rejected[0].reason, /unknown mode/);
+
+  // (f) an explicit env override SCOPED to another workspace cannot broaden inherit to this one
+  const envScoped = policy(root, {
+    env: { QUAY_SUITE_HOME_MODE: "inherit", QUAY_SUITE_HOME_SCOPE: other },
+    configFile: path.join(root, "no-such-carrier"),
+  });
+  assert.equal(envScoped.mode, "isolated", "the override must not apply outside the workspace it names");
+  assert.match(JSON.stringify(envScoped.rejected), /does not name this root/);
+
+  // (g) the documented global escape hatch (no scope) is unchanged — the prior task's AC2 pins it
+  const envGlobal = policy(root, { env: { QUAY_SUITE_HOME_MODE: "inherit" } });
+  assert.equal(envGlobal.mode, "inherit");
+  assert.equal(envGlobal.reason, "explicit-env");
+  assert.equal(envGlobal.scope, null);
+
+  // (h) an unreadable carrier is a DISTINCT state (⛔ not "no rule matched")
+  const carrierDir = path.join(mkTemp("fsr-policy-ac1-dir-"), "carrier-as-dir");
+  fs.mkdirSync(carrierDir);
+  const unreadable = resolveSuiteHomePolicy({ root, env: {}, configFile: carrierDir });
+  assert.equal(unreadable.mode, "isolated", "an unreadable carrier falls back to the safe default");
+  assert.equal(unreadable.config.state, "unreadable");
+  assert.equal(unreadable.rejected.length, 1);
+  assert.match(unreadable.rejected[0].reason, /unreadable/);
+});
+
+test("AC1 (runner arm) — the real runner reads the carrier and keeps isolation when the only inherit line is unscoped", async () => {
+  const root = mkRoot();
+  const outDir = mkTemp("fsr-policy-out1-");
+  const operatorHome = mkTemp("fsr-policy-operator1-");
+  const configHome = mkTemp("fsr-policy-xdg1-");
+  fs.mkdirSync(path.join(configHome, "quay"), { recursive: true });
+  fs.writeFileSync(path.join(configHome, "quay", "suite-home-mode"), "inherit\n", "utf8");
+
+  const suite = fakeSuite(providerEnvSuite({ outDir }));
+  const runId = "policy01";
+  const child = runRunner({
+    root,
+    command: `bash ${suite.f}`,
+    laneCount: 1,
+    runId,
+    capture: true,
+    env: { HOME: operatorHome, XDG_CONFIG_HOME: configHome, TEST_OUT: outDir },
+  });
+  const { code } = await waitExit(child);
+  const captured = child.captured();
+  assert.equal(code, 0, `runner exits 0 on a green fake suite (stderr: ${captured.stderr})`);
+
+  const home = readOut(outDir, "home");
+  assert.equal(path.basename(home), "home", `the suite still got an isolated HOME (got ${home})`);
+  assert.notEqual(home, operatorHome, "an unscoped inherit line did NOT reach the real home");
+
+  const line = captured.stderr.split("\n").find((l) => l.includes("suite-home-policy "));
+  assert.ok(line, `the runner printed the structured policy reading (stderr: ${captured.stderr})`);
+  const reading = JSON.parse(line.slice(line.indexOf("{")));
+  assert.equal(reading.mode, "isolated");
+  assert.equal(reading.reason, "default");
+  assert.equal(reading.scope, null);
+  assert.equal(reading.config.state, "read");
+  assert.match(JSON.stringify(reading.rejected), /unscoped inherit/);
+
+  child.stdout.resume();
+  child.stderr.resume();
+});
+
+// ── AC2 — exact worktree > source workspace > default, on a real git fixture ─────────────────────
+
+test("AC2 — exact worktree rule beats the source-root rule; the source-root rule reaches a linked worktree only when git validation succeeds", () => {
+  const { primary, linked } = mkWorkspaceFamily("fsr-policy-ac2-");
+
+  const id = resolveSuiteHomeWorkspace(linked);
+  assert.equal(id.probe, "validated-linked-worktree");
+  assert.equal(id.linked, true);
+  assert.equal(id.sourceWorkspace, canonicalSuiteHomePath(primary), "the source workspace is the primary checkout");
+
+  // (a) a SOURCE-ROOT rule alone applies to the linked worktree
+  const fromSource = policy(linked, { lines: [`inherit ${primary}`] });
+  assert.equal(fromSource.mode, "inherit");
+  assert.equal(fromSource.reason, "source-workspace-scope");
+  assert.equal(fromSource.scope, primary);
+
+  // (b) the exact WORKTREE rule is the more specific one
+  assert.equal(policy(linked, { lines: [`inherit ${linked}`] }).reason, "worktree-scope");
+
+  // (c) specificity beats line order (both orders of a conflicting pair resolve the same way)
+  for (const lines of [
+    [`inherit ${primary}`, `inherit ${linked}`],
+    [`inherit ${linked}`, `inherit ${primary}`],
+  ]) {
+    assert.equal(policy(linked, { lines }).reason, "worktree-scope", `worktree scope wins for ${JSON.stringify(lines)}`);
+  }
+
+  // (d) an explicit worktree ISOLATED rule overrides a source-root INHERIT — in either line order
+  for (const lines of [
+    [`inherit ${primary}`, `isolated ${linked}`],
+    [`isolated ${linked}`, `inherit ${primary}`],
+  ]) {
+    const p = policy(linked, { lines });
+    assert.equal(p.mode, "isolated", `the worktree's own isolated rule wins (${JSON.stringify(lines)})`);
+    assert.equal(p.reason, "worktree-scope");
+    assert.equal(p.scope, linked);
+  }
+
+  // (e) the primary checkout is not a linked worktree: its rule is a WORKSPACE rule, and a rule
+  //     naming the linked worktree never applies to it
+  assert.equal(resolveSuiteHomeWorkspace(primary).probe, "not-a-linked-worktree");
+  assert.equal(policy(primary, { lines: [`inherit ${primary}`] }).reason, "workspace-scope");
+  assert.equal(policy(primary, { lines: [`inherit ${linked}`] }).mode, "isolated");
+
+  // (f) when the git chain does NOT validate, a source-root rule must not be inferred. Inject a
+  //     common dir that does not exist (a corrupted installation cannot be staged on disk without
+  //     breaking `git` itself).
+  const brokenReader = (root, args) => {
+    const key = args.join(" ");
+    if (key === "rev-parse --is-inside-work-tree") return { ok: true, stdout: "true" };
+    if (key === "rev-parse --show-toplevel") return { ok: true, stdout: root };
+    if (key === "rev-parse --is-bare-repository") return { ok: true, stdout: "false" };
+    if (key === "rev-parse --git-common-dir") return { ok: true, stdout: path.join(root, "no-such-common-dir") };
+    return { ok: false, stdout: "" };
+  };
+  const brokenId = resolveSuiteHomeWorkspace(linked, brokenReader);
+  assert.equal(brokenId.probe, "common-dir-missing");
+  assert.equal(brokenId.sourceWorkspace, null);
+
+  const broken = policy(linked, { lines: [`inherit ${primary}`], readGit: brokenReader });
+  assert.equal(broken.mode, "isolated", "an unvalidated source workspace must never be inferred");
+  assert.equal(broken.sourceWorkspace, null);
+  // ...while the exact WORKTREE rule still applies: matching itself never needs the git chain
+  assert.equal(policy(linked, { lines: [`inherit ${linked}`], readGit: brokenReader }).mode, "inherit");
+});
+
+test("AC2 (runner arm) — an explicit source-workspace inherit rule reaches the REAL runner through the linked worktree", async () => {
+  const { primary, linked } = mkWorkspaceFamily("fsr-policy-ac2run-");
+  const outDir = mkTemp("fsr-policy-out2-");
+  const operatorHome = mkTemp("fsr-policy-operator2-");
+  const configHome = mkTemp("fsr-policy-xdg2-");
+  fs.mkdirSync(path.join(configHome, "quay"), { recursive: true });
+  // The rule names the PRIMARY checkout; the runner's root is the LINKED worktree.
+  fs.writeFileSync(path.join(configHome, "quay", "suite-home-mode"), `inherit ${primary}\n`, "utf8");
+  fs.mkdirSync(path.join(linked, ".quay"), { recursive: true });
+
+  const suite = fakeSuite(providerEnvSuite({ outDir }));
+  const runId = "policy02";
+  const child = runRunner({
+    root: linked,
+    command: `bash ${suite.f}`,
+    laneCount: 1,
+    runId,
+    capture: true,
+    env: { HOME: operatorHome, XDG_CONFIG_HOME: configHome, TEST_OUT: outDir },
+  });
+  const { code } = await waitExit(child);
+  const captured = child.captured();
+  assert.equal(code, 0, `runner exits 0 on a green fake suite (stderr: ${captured.stderr})`);
+
+  assert.equal(readOut(outDir, "home"), operatorHome, "the scoped rule reached the suite: it inherited the operator HOME");
+
+  const line = captured.stderr.split("\n").find((l) => l.includes("suite-home-policy "));
+  assert.ok(line, `the runner printed the structured policy reading (stderr: ${captured.stderr})`);
+  const reading = JSON.parse(line.slice(line.indexOf("{")));
+  assert.equal(reading.mode, "inherit");
+  assert.equal(reading.reason, "source-workspace-scope");
+  assert.equal(reading.scope, primary);
+  assert.equal(reading.sourceWorkspace, canonicalSuiteHomePath(primary));
+
+  child.stdout.resume();
+  child.stderr.resume();
+});
+
+// ── AC3 — symlink/canonical spellings; realpath failure falls back to normalized equality ────────
+
+test("AC3 — symlink and canonical spellings of one workspace match after realpath; a failed realpath falls back to normalized equality", () => {
+  const { base, linked } = mkWorkspaceFamily("fsr-policy-ac3-");
+
+  // (a) a symlink alias of the linked worktree is the SAME workspace after realpath
+  const alias = path.join(base, "alias");
+  fs.symlinkSync(linked, alias);
+  assert.notEqual(alias, linked);
+  assert.equal(canonicalSuiteHomePath(alias), canonicalSuiteHomePath(linked), "realpath resolved the alias");
+  const viaAlias = policy(alias, { lines: [`inherit ${linked}`] });
+  assert.equal(viaAlias.mode, "inherit", "the rule's canonical spelling matches the alias ROOT");
+  assert.equal(viaAlias.reason, "worktree-scope");
+
+  // (b) the reverse spelling (rule names the alias, root is canonical)
+  assert.equal(policy(linked, { lines: [`inherit ${alias}`] }).mode, "inherit");
+
+  // (c) realpath CANNOT answer on either side (the path never exists) ⇒ normalized equality decides
+  const ghost = path.join(base, "ghost");
+  const ghostAlt = path.join(base, "ghost", "..", "ghost");
+  assert.equal(fs.existsSync(ghost), false, "the fallback arm needs a path realpath cannot resolve");
+  assert.equal(canonicalSuiteHomePath(ghost), canonicalSuiteHomePath(ghostAlt), "normalization agrees");
+  const ghostPolicy = policy(ghost, { lines: [`inherit ${ghostAlt}`] });
+  assert.equal(ghostPolicy.mode, "inherit", "best-effort realpath falls back to normalized equality");
+  assert.equal(ghostPolicy.reason, "workspace-scope");
+
+  // (d) ⛔ NEVER a prefix/parent match: parent and child spellings are different workspaces
+  assert.equal(policy(linked, { lines: [`inherit ${base}`] }).mode, "isolated", "a parent directory is not this workspace");
+  const child = path.join(linked, "sub");
+  fs.mkdirSync(child);
+  assert.equal(policy(linked, { lines: [`inherit ${child}`] }).mode, "isolated", "a child directory is not this workspace");
+  assert.equal(policy(linked, { lines: [`inherit ${linked}${path.sep}`] }).mode, "inherit", "a trailing separator is the same workspace");
+});
+
+// ── AC4 — every fail-closed fallback matches ONLY the supplied root ──────────────────────────────
+
+test("AC4 — non-Git, bare, rev-parse failure, missing/invalid common dir and a subdir root each match only the supplied root", () => {
+  const base = mkTemp("fsr-policy-ac4-");
+
+  // (1) a non-Git directory: a rule naming its PARENT must not match
+  const plain = path.join(base, "plain");
+  fs.mkdirSync(plain);
+  const plainId = resolveSuiteHomeWorkspace(plain);
+  assert.equal(plainId.probe, "not-git");
+  assert.equal(plainId.sourceWorkspace, null);
+  assert.equal(policy(plain, { lines: [`inherit ${base}`] }).mode, "isolated");
+  assert.equal(policy(plain, { lines: [`inherit ${plain}`] }).mode, "inherit");
+
+  // (2) a BARE repository is its own named state, not "not-git"
+  const bare = path.join(base, "bare.git");
+  git(base, ["init", "-q", "--bare", bare]);
+  const bareId = resolveSuiteHomeWorkspace(bare);
+  assert.equal(bareId.probe, "bare-repository");
+  assert.equal(bareId.sourceWorkspace, null);
+  assert.equal(policy(bare, { lines: [`inherit ${base}`] }).mode, "isolated");
+  assert.equal(policy(bare, { lines: [`inherit ${bare}`] }).mode, "inherit");
+
+  // (3) a root that carries a `.git` entry pointing nowhere is a CORRUPT repo (rev-parse fails),
+  //     distinct from "not git"
+  const corrupt = path.join(base, "corrupt");
+  fs.mkdirSync(corrupt);
+  fs.writeFileSync(path.join(corrupt, ".git"), "gitdir: /nonexistent-git-dir-for-fixture\n");
+  const corruptId = resolveSuiteHomeWorkspace(corrupt);
+  assert.equal(corruptId.probe, "rev-parse-failed");
+  assert.equal(corruptId.sourceWorkspace, null);
+  assert.equal(policy(corrupt, { lines: [`inherit ${base}`] }).mode, "isolated");
+  assert.equal(policy(corrupt, { lines: [`inherit ${corrupt}`] }).mode, "inherit");
+
+  // (4) a missing/invalid common dir (injected — the on-disk fixture would otherwise have to break
+  //     `git` mid-read) and a common dir whose parent is not a readable work tree
+  // The reader answers ONLY for the supplied root; probing the candidate source workspace fails —
+  // exactly what a real `git -C <non-repo>` does (⛔ a reader that answers every path would "validate"
+  // an arbitrary directory and prove nothing).
+  const readerWithCommon = (probeRoot, commonDir) => (root, args) => {
+    if (root !== probeRoot) return { ok: false, stdout: "" };
+    const key = args.join(" ");
+    if (key === "rev-parse --is-inside-work-tree") return { ok: true, stdout: "true" };
+    if (key === "rev-parse --show-toplevel") return { ok: true, stdout: root };
+    if (key === "rev-parse --is-bare-repository") return { ok: true, stdout: "false" };
+    if (key === "rev-parse --git-common-dir") return { ok: true, stdout: commonDir };
+    return { ok: false, stdout: "" };
+  };
+  const missingCommon = readerWithCommon(base, path.join(base, "gone", ".git"));
+  assert.equal(resolveSuiteHomeWorkspace(base, missingCommon).probe, "common-dir-missing");
+  const notAWorkTreeParent = path.join(base, "orphan");
+  fs.mkdirSync(path.join(notAWorkTreeParent, ".git"), { recursive: true });
+  assert.equal(
+    resolveSuiteHomeWorkspace(base, readerWithCommon(base, path.join(notAWorkTreeParent, ".git"))).probe,
+    "common-dir-missing",
+    "the common dir's parent must itself be a readable work tree",
+  );
+  for (const reader of [missingCommon, readerWithCommon(base, path.join(notAWorkTreeParent, ".git"))]) {
+    const p = policy(base, { lines: [`inherit ${path.dirname(base)}`], readGit: reader });
+    assert.equal(p.mode, "isolated", "an unvalidated common dir never widens scope");
+    assert.equal(p.sourceWorkspace, null);
+  }
+
+  // (5) show-toplevel != supplied root: a SUBDIRECTORY of a repo never widens to the repo root
+  const { primary } = mkWorkspaceFamily("fsr-policy-ac4repo-");
+  const sub = path.join(primary, "sub");
+  fs.mkdirSync(sub);
+  const subId = resolveSuiteHomeWorkspace(sub);
+  assert.equal(subId.probe, "toplevel-mismatch");
+  assert.equal(subId.sourceWorkspace, null);
+  assert.equal(policy(sub, { lines: [`inherit ${primary}`] }).mode, "isolated");
+  assert.equal(policy(sub, { lines: [`inherit ${sub}`] }).mode, "inherit");
 });
