@@ -88,7 +88,8 @@
         "plugin/test/goal918-carrier-criteria-three-state.test.mjs",
         "plugin/test/live-web-address.test.mjs",
         "plugin/test/readme-positioning-criterion.test.mjs",
-        "plugin/test/server-partial-stop-verify.test.mjs"
+        "plugin/test/server-partial-stop-verify.test.mjs",
+        "plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs"
       ]
     },
     {
