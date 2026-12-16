@@ -24,10 +24,11 @@ extra: {}
 - [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
 ## Evidence
-- 判据实跑（worktree `gap-meta-tail-window-bytes`，实现提交 76cee8b71）：输出 `{"lastRoundOutcome":"verified","lastRoundOutcomeCarrier":"/tmp/rt-win-E5kalU/.quay/goal-round.jsonl","consecutiveFailedRounds":0,"consecutiveFailedRoundsTruncated":false}`，exit 0。
+- 判据实跑（worktree `gap-meta-tail-window-bytes`，实现提交 76cee8b71；合入 develop 后于 2026-12-16 复跑）：输出 `{"lastRoundOutcome":"verified","lastRoundOutcomeCarrier":"/tmp/rt-win-UsSF27/.quay/goal-round.jsonl","consecutiveFailedRounds":0,"consecutiveFailedRoundsTruncated":false}`，exit 0。
 - 取假对照（把 `driverRoundTerminalReading` 的载体读取改回定窗 `readTailRecords(file, TAIL_WINDOW_BYTES)`，其余不动）：同一条命令报 `a single 70KB round record is invisible to the round-terminal read: {"lastRoundOutcome":null,…}`；新增的两条测试转红（`plugin/test/meta-driver.test.mjs`：单条超大轮 / 超大失败轮连续段），既有三条仍绿 ⇒ 判据穿过被测行为、且改坏实现时会红。
 - 不新建并行机制：把 streak 读取器里既有的「窗口按块翻倍」循环抽成 `readTailGrow`（唯一扩窗原语），`trailingNonVerifiedRounds` 与 `driverRoundTerminalReading` 共用同一份。
-- L_G/L_D：该轴仍暗,理由:本轮只在单个既有文件内部重排既有的尾部读取原语，未新增/移动模块或依赖边，依赖结构不变。
+- L_D import-graph-check: files=696 edges=2130 valueSccs=0 typeSccs=0 reverseEdges=0 gateLayerViolations=0 verdict=PASS
+- L_G 该轴仍暗,理由:本轮只在单个既有文件内部重排既有的尾部读取原语，未新增既有的模块或依赖边（L_D 读数 reverseEdges=0 即为该判断的机械证据）。
 - `plugin/test/meta-driver.test.mjs` 全文件 228/228 通过；`plugin/test/outer-driver.test.mjs` 14/14 通过。
 
 ## Touches
