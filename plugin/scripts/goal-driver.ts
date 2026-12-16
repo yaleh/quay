@@ -137,7 +137,6 @@ export const INTERVAL_MS_DEFAULT = defaultDriverConfig().goal.intervalMs;
 // ── 本节已迁至兄弟模块 goal-driver-limits.ts（纯搬移；本处只留导出面，逐键不变）
 export { CRITERION_TIMEOUT_MS, GIT_READ_TIMEOUT_MS, SUFFICIENCY_TIMEOUT_MS } from "./goal-driver-limits.ts";
 
-// （同模块的另一段：见上方 goal-driver-limits.ts 的导出面）
 
 /** gap-filing agent spawn 的 wall-clock 上限【缺省回退值】（毫秒，detached 子进程的后台 SIGKILL 预算）。
  *  正源 = drivers.yml
@@ -150,7 +149,6 @@ export { CRITERION_TIMEOUT_MS, GIT_READ_TIMEOUT_MS, SUFFICIENCY_TIMEOUT_MS } fro
  *  「同值」不再是节省，而是把一个角色钉死在不可能完成的预算上。 */
 export const GAP_WORKER_TIMEOUT_MS_DEFAULT = 900_000;
 
-// （同模块的另一段：见上方 goal-driver-limits.ts 的导出面）
 
 /** 配置声明的 LLM 命令集缺省（AC140-4：判定读集合，⛔ 不靠 base==="claude" 字面量）。`claude-fjdac` =
  *  本仓 dev-tree launcher（.quay/profiles.yml 的 worker-default.launcher）——promotion 缺省只落
