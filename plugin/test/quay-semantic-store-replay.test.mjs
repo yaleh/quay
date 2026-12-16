@@ -473,13 +473,16 @@ test("F1 `quay report plan --root <workspace> --json` prints ONE evaluated docum
     assert.equal(fs.existsSync(path.join(root, SEMANTIC_CACHE_LAYOUT.dir)), false, "report plan must not create the cache dir");
 
     // NEGATIVE arm: a sub-verb this build does not ship fails loudly instead of printing nothing.
+    // (`run` is shipped by gap-quay-full-history-report-generation, so the probe uses a verb that
+    // is not part of the family at all — the arm's claim is 「an unknown sub-verb is named」, not
+    // 「run is unknown」.)
     const unsupported = spawnSync(
       process.execPath,
-      ["--no-warnings", "--experimental-strip-types", path.join(REPO_ROOT, "packages", "quay", "bin", "quay.ts"), "report", "run", "--root", root],
+      ["--no-warnings", "--experimental-strip-types", path.join(REPO_ROOT, "packages", "quay", "bin", "quay.ts"), "report", "archive", "--root", root],
       { encoding: "utf8", cwd: root },
     );
-    assert.equal(unsupported.status, 1);
-    assert.match(unsupported.stderr, /usage: quay report plan/);
+    assert.equal(unsupported.status, 2);
+    assert.match(unsupported.stderr, /usage: quay report <plan\|run\|status\|cancel\|show\|latest\|validate>/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
