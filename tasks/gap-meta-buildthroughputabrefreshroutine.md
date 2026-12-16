@@ -2,7 +2,7 @@
 id: gap-meta-buildthroughputabrefreshroutine
 title: throughput-ab-refresh must observe ctx.signal so a step-abandoned round
   never promotes the carrier
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
