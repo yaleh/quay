@@ -155,6 +155,15 @@
 // `not-evaluated`. The kill switch suppresses it: a disabled routine must not keep producing a live
 // reading.
 //
+// ⚠️ THE FACT IS A RECORD, NOT THE ADDRESSEE ITSELF. The consumer that turns this verdict into an
+// ACTION lives in `goal-driver.ts` (`readGoalOutcomeDisposition` /
+// `consumeGoalOutcomeDisposition`, tasks/gap-meta-goaloutcomedispositionconsumer): it calls THIS
+// module's `readThroughputAbCarrier` + `buildGoalOutcomeDispositionFact` and then decides
+// (`escalate-needs-human` for a live `not-achieved` goal). ⛔ It does NOT read the Fact rows back out
+// of `.quay/quality-round.jsonl`: a row there is a snapshot of whenever the QUALITY driver last ran,
+// so a consumer in another process could act on a conclusion older than the carrier it can read
+// itself. One reader + one builder, both re-used ⇒ the two records cannot drift apart.
+//
 // ⛔ Not on the fan-in / scoped-gate / CI hot path: it spawns a 35s git-reading producer and is
 // only reachable from the quality driver's routine table.
 
