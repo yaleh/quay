@@ -99,6 +99,18 @@ import { inAchievedReverifyScope, readsFrozenPopulation, GOAL_ACCEPTANCE_ACTIVE_
 // ⛔ 与 DIR-131 边界无关：读的是**外部 CI 系统**的状态（GitHub Actions），不是本仓 task 的落地率。
 import { collectForRound, DEFAULT_COLLECT_THROTTLE_MS, GH_CALL_TIMEOUT_MS, type CiRunsRoundReading } from "./ci-runs-collect.ts";
 
+// 目标级结论（goalOutcome）的**消费者**（tasks/gap-meta-goaloutcomedispositionconsumer）。
+// ⛔ 读/建两侧都取生产者的单一实现（`readThroughputAbCarrier` 是那纸载体的唯一读取器、
+// `buildGoalOutcomeDispositionFact` 是处置记录的唯一定义）——本文件**不**另写一份 JSON 解析或
+// 另立一套 verdict 词表（硬规则 5b：第二份解析就是两处口径漂移的起点）。
+// ⚠️ 分工：生产者只**记录**结论（`disposition:"recorded"`），⛔ 不裁决；本文件是**消费者**，
+// 它做的是生产者结构上做不到的那件事——把结论变成一条**处置**（含 needs-human 升级）。
+import {
+  buildGoalOutcomeDispositionFact,
+  readThroughputAbCarrier,
+  type GoalOutcomeDispositionValue,
+} from "./throughput-ab-refresh-routine.ts";
+
 // ── 常量（由 DRIVER_KINDS registry 派生，⛔ 不另写一份路径字面量）──────────────────────────
 const GOAL_SPEC = DRIVER_KINDS.goal;
 /** 轮记录载体（.quay/goal-round.jsonl，gitignored 运行时日志——heartbeat，与 round 记录同族）。
@@ -5060,6 +5072,7 @@ export const GOAL_PHASE_NAMES = [
   "readyPool",         // ⑤ stalled 的结构量
   "gaps",              // ⑤ 缺口计算
   "next",              // ⑤b 下一步投影
+  "goalOutcome",       // ⑤c 目标级负结论的处置（读载体 + 消费者的动作）
   "triage",            // ⑦/⑧ draft AC 分诊与激活
   "gapSpawn",          // ⑥ G9 spawn pass
   "sufficiencyStall",  // ⑥b 卡死信号 pass
@@ -5243,6 +5256,174 @@ export async function goalRoundWatchdogMs(
   });
 }
 
+// ── 目标级负结论的**消费者**（tasks/gap-meta-goaloutcomedispositionconsumer）───────────────────
+// THE DEFECT (measured 2026-12-16T13:52:45Z, `divergences[0].repeatCount = 12`):
+// `throughput-ab-refresh-routine.ts` copies the carrier's `goalOutcome` into a
+// `goal-outcome-disposition` Fact every enabled round — and that Fact had ZERO readers in
+// production code (`grep -rn GOAL_OUTCOME_DISPOSITION_FACT` hits only the producer and its own
+// test). So a goal-level `not-achieved` conclusion was written down and dropped, and the ONLY
+// mechanism that ever saw it was the re-measure clock (⑤d reads `notMet` as "is a re-measure
+// due"). AC-968/974/975 stayed `active`+failing for 12 rounds and AC-973 stayed `achieved`+failing
+// for 12 rounds, each round's reply to a NEGATIVE conclusion being "measure again".
+//
+// WHAT THIS SECTION IS (and ⛔ is not). It is the missing consumer: every round it reads the
+// carrier through the PRODUCER's own reader, has the producer's own builder make the disposition
+// record, and then takes a **disposition** — which is the one thing the producer structurally
+// cannot do (`buildGoalOutcomeDispositionFact`'s contract says "The routine still does not
+// ADJUDICATE"). The consumer's record is therefore ⛔ NOT a copy of the producer's record:
+//   · the producer's vocabulary is `disposition` (`recorded` | six refusal kinds);
+//   · the consumer's is `action` (`escalate-needs-human` | `carry-on` | `concluded` |
+//     `goal-not-active` | `not-evaluated`) plus an `escalation` object naming WHO must act;
+//   · `escalate-needs-human` is decided from a fact the carrier cannot carry: the STORE's own
+//     status for the named goal THIS ROUND (a negative verdict about a goal the store no longer
+//     has `active` is not an escalation — that goal is already closed/parked).
+// ⇒ "the same bytes were copied twice" is distinguishable from "a goal-level disposition was
+//   taken" by a field the producer can never emit (`escalation`), not by a comment.
+//
+// THREE-VALUED, never a boolean (hard rules 3/3b). A refused carrier read must NOT read as
+// `carry-on`: "nobody disposed of a conclusion" and "there was no conclusion to dispose of" are
+// different operational facts, and the second one is not evidence that anything is fine. So every
+// refusal keeps the producer's own named cause verbatim and lands `action:"not-evaluated"`.
+//
+// ⛔ NO status flip, and that is deliberate. Writing the goal to `needs-human` here would park the
+// goal (it leaves `active`, so pass 1 stops gating every AC under it) off a verdict this carrier
+// RECOMPUTES every window — one bad window would halt the goal's whole criterion set and the next
+// good window could not raise it back (the only sanctioned reverse flip is the carrier-retreat path).
+// The escalation is therefore a RECORD carrying `target:"human"` + the exact things a human needs
+// to rule (goal · verdict · window · outstanding ACs · breached arms), ⛔ not a silent state
+// change. It re-records every round the verdict stays negative, so the carrier itself shows how
+// long it has been standing.
+
+/** The phase name this read is timed under (`GOAL_PHASE_NAMES` 的单一真相源在本节下方登记)。 */
+export const GOAL_OUTCOME_CONSUMER_PHASE = "goalOutcome";
+
+/** 消费者**自己的**动作词表（⛔ 与生产者的 `disposition` 词表不同形，见本节头注释）。 */
+export const GOAL_OUTCOME_DISPOSITION_ACTIONS = [
+  "escalate-needs-human",
+  "carry-on",
+  "concluded",
+  "goal-not-active",
+  "not-evaluated",
+] as const;
+export type GoalOutcomeDispositionAction = (typeof GOAL_OUTCOME_DISPOSITION_ACTIONS)[number];
+
+/** 升级对象：**人**要做什么、为什么、对应哪一窗结论。`null` ⇔ 本轮不需要升级。 */
+export interface GoalOutcomeEscalation {
+  /** 固定 `human`：这条结论改变不了自己的真值，下一个动作只能是人给的裁定（重新定义目标/退役/判测量无效）。 */
+  target: "human";
+  /** 与生命周期词表同名的动作（GOAL 侧 `needs-human` 就是这个意思）。 */
+  kind: "needs-human";
+  reason: string;
+  /** 被处置的那一窗结论的结束时刻（载体原样），使升级可定位到读数。 */
+  carrierWindowEnd: string | null;
+}
+
+/** 一轮的目标级处置读数。⛔ 恒非 null（每轮都写）：`not-evaluated` 是一个**测量过的拒绝**，
+ *  与「查过且无需动作」按 `action` 区分，⛔ 不共形。 */
+export interface GoalOutcomeDispositionReading {
+  /** 消费者的动作（词表见 `GOAL_OUTCOME_DISPOSITION_ACTIONS`）。 */
+  action: GoalOutcomeDispositionAction;
+  /** true ⇔ 载体确实带着一条**已记录**的目标级结论（生产者 `disposition:"recorded"`）。 */
+  evaluated: boolean;
+  /** 拒因：生产者六种拒态之一（`no-carrier` / `carrier-unreadable` / `foreign-schema` /
+   *  `no-goal-outcome` / `not-evaluated` / `unreadable-verdict`），或消费者的 `unknown-verdict`
+   *  ——⛔ 绝不折成一个布尔。`null` ⇔ `evaluated:true`。 */
+  cause: string | null;
+  goal: string | null;
+  /** 本轮 store 里该 goal 的 status（`null` = 没有这条记录 / 读不出 status）——升级只对**仍 active**
+   *  的目标成立，这个字段就是那条判定的可核半边。 */
+  goalStatus: string | null;
+  verdict: string | null;
+  escalation: GoalOutcomeEscalation | null;
+  /** 结论的三个旁证，原样带出（`null` = 载体没发布该列表；`[]` = 发布了一个**测量过**的空表）。 */
+  notMet: string[] | null;
+  guardrailViolations: string[] | null;
+  contradictedAchieved: string[] | null;
+  carrierWindowEnd: string | null;
+  carrierPath: string;
+  /** 生产者那条记录自己的 reason（原样），使消费者记录可回溯到它处置的那条读数。 */
+  producerReason: string | null;
+}
+
+/** 从**生产者已经建好的**处置记录导出消费者的动作。纯函数（⛔ 不读盘、⛔ 不重算 verdict）。
+ *
+ *  `goalStatus` = 本轮 `goal list` 里那个 goal 的 status（`null` = 没有这条记录）。
+ *  ⛔ verdict 不从 `fact.state` 或 reason 文本里嗅（硬规则 2）：它取自 `value.verdict`，那个字段由
+ *  生产者按自己闭集词表填，未记录时恒 null。 */
+export function consumeGoalOutcomeDisposition(
+  fact: Fact<GoalOutcomeDispositionValue>,
+  goalStatus: string | null,
+): GoalOutcomeDispositionReading {
+  const v = fact.value;
+  const base = {
+    evaluated: false,
+    goal: v.goal,
+    goalStatus,
+    verdict: v.verdict,
+    escalation: null,
+    notMet: v.notMet,
+    guardrailViolations: v.guardrailViolations,
+    contradictedAchieved: v.contradictedAchieved,
+    carrierWindowEnd: v.carrierWindowEnd,
+    carrierPath: v.carrierPath,
+    producerReason: v.reason,
+  };
+  // ① 生产者拒绝了一条结论 ⇒ 消费者也拒绝处置它，并**原样保留**拒因。⛔ 不是 `carry-on`：
+  //    「没人处置」不得长得像「没东西要处置」（硬规则 3b）。
+  if (v.disposition !== "recorded") {
+    return { ...base, action: "not-evaluated", cause: v.disposition };
+  }
+  // ② 记录态：verdict 来自生产者的闭集词表。闭集外的取值 ⇒ 自己的拒因，⛔ 猜成任何一个已知态。
+  const verdict = v.verdict;
+  if (verdict === "achieved") return { ...base, evaluated: true, cause: null, action: "concluded" };
+  if (verdict === "continue") return { ...base, evaluated: true, cause: null, action: "carry-on" };
+  if (verdict !== "not-achieved") {
+    return { ...base, action: "not-evaluated", cause: "unknown-verdict" };
+  }
+  // ③ 负结论。只有**store 里仍 active** 的目标才需要人裁定：已退役/已达成/分诊停放的目标，
+  //    人已经处置过它了，再升级一次是假陈述。
+  if (goalStatus !== "active") {
+    return { ...base, evaluated: true, cause: null, action: "goal-not-active" };
+  }
+  const counts: string[] = [];
+  if (v.notMet !== null) counts.push(`${v.notMet.length} AC(s) still active`);
+  if (v.guardrailViolations !== null) counts.push(`${v.guardrailViolations.length} guardrail arm(s) breached`);
+  if (v.contradictedAchieved !== null && v.contradictedAchieved.length > 0) {
+    counts.push(`${v.contradictedAchieved.length} achieved AC(s) refuted`);
+  }
+  const windowEnd = v.carrierWindowEnd ?? "unknown";
+  return {
+    ...base,
+    evaluated: true,
+    cause: null,
+    action: "escalate-needs-human",
+    escalation: {
+      target: "human",
+      kind: "needs-human",
+      reason:
+        `goal-level verdict "${verdict}" for ${v.goal ?? "an unnamed goal"} (carrier window ending ${windowEnd})` +
+        (counts.length > 0 ? ` — ${counts.join(", ")}` : "") +
+        ": re-measuring the same carrier cannot turn a negative conclusion positive, so the next step belongs to a human" +
+        " — re-scope the goal, retire it, or rule the measurement invalid",
+      carrierWindowEnd: v.carrierWindowEnd,
+    },
+  };
+}
+
+/** 本轮读一次载体并处置它。⛔ 一个读取器、一个建器、一个判器（全在上面/生产者侧），本函数只做接线。 */
+export function readGoalOutcomeDisposition(
+  root: string,
+  records: Array<Record<string, unknown>>,
+): GoalOutcomeDispositionReading {
+  const fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  const goalId = fact.value.goal;
+  const goalRecord = goalId === null ? undefined : records.find((r) => String(r.id ?? "") === goalId);
+  // status 缺失 ⇒ `null`（⛔ 不当成 "active"：读不出状态的目标不配得到一条升级，同 `hasNeedsHumanTask`）。
+  const goalStatus =
+    goalRecord === undefined ? null : typeof goalRecord.status === "string" && goalRecord.status.trim() !== "" ? goalRecord.status.trim() : null;
+  return consumeGoalOutcomeDisposition(fact, goalStatus);
+}
+
 /** 一轮的读数。 */
 export interface GoalRoundReadings {
   goalCount: number;
@@ -5284,6 +5465,13 @@ export interface GoalRoundReadings {
    *  `ensureGoalBranch` 的分类（created/reused/blocked/unreadable，⛔ 不折成布尔）。
    *  ⛔ 空数组 = 本轮无补建（「查过且零条」），不是「没跑这条」——本 pass 无条件执行（硬规则 3b）。 */
   goalBranchBackfills: GoalBranchBackfillReading[];
+  /** ⑤c 目标级结论的**处置**（tasks/gap-meta-goaloutcomedispositionconsumer）：本轮读一次那纸载体，
+   *  把生产者记录下的目标级 verdict 变成**消费者自己的**动作（`escalate-needs-human` / `carry-on` /
+   *  `concluded` / `goal-not-active` / `not-evaluated`），并保留升级所需的全部原样读数。
+   *  ⛔ 恒非 null（每轮都写）：读不到载体是一条 `not-evaluated` + 具名拒因，⛔ 不与「查过且无需动作」
+   *  同形（硬规则 3b）——后者是 `carry-on`/`concluded`/`goal-not-active`。
+   *  ⛔ 不改任何 spawn / flip / 关闭 / 分诊判定（单向只读；本字段是它的**唯一**产出）。 */
+  goalOutcomeDisposition: GoalOutcomeDispositionReading;
   criteria: Array<{ id: string; goal: string; status: string; verdict: "pass" | "fail" | "not-evaluated"; reason: string }>;
   /** AC-967（GOAL-918）——本轮每条【判据 pass】的 AC 的载体背书态（`acCarrierGate` 的四态）。
    *  `not-done` 带 `tasks`（`{id,status}` 列表），使「被闸挡住」/「零关联任务」/「tasks 读不到」三者在
@@ -6173,6 +6361,16 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   const goalNextHistory = readGoalNextHistory(goalNextCarrier);
   const next = await withPhase(clock, "next", () => goalNextProjection(records, gaps, taskFacts, goalNextHistory));
 
+  // ⑤c 目标级结论的处置（tasks/gap-meta-goaloutcomedispositionconsumer）：在此之前，那纸载体里的
+  // `goalOutcome.verdict` 在生产代码里**只有写入者**，而唯一「读」它的是再测一次的时钟（⑤d 把
+  // `notMet` 当 due 判据）⇒ 一条负结论换来的是又一轮测量。本段是它的消费者：读一次载体（经生产者
+  // 自己的读取器）、由生产者自己的建器造出记录、再由本 driver 取**处置动作**（见上方那节头注释）。
+  // ⛔ 单向只读：不改任何 spawn / flip / 关闭 / 分诊判定，⛔ 不翻任何目标的状态（理由见节头）。
+  // ⛔ 停机之后不发起：它是一次盘上读（无 spawn、无网络），保留观测值不会拖长一轮；仍放进
+  //    withPhase 让「这一段花了多久」在工时读数里可查。
+  const goalOutcomeDisposition = await withPhase(clock, GOAL_OUTCOME_CONSUMER_PHASE, () =>
+    readGoalOutcomeDisposition(dataRoot, records));
+
   // ⑦ draft AC 分诊（GOAL-010 范围② / AC-210）：对 active GOAL 名下每条 draft AC 出四态判决并逐条
   // 落痕。分诊循环只【产出判决】，⛔ 不 flip 任何 AC status——判决的消费在 ⑧（仅 activate 一态被
   // 执行；re-anchor / needs-human / hold 仍只落痕不 flip；放弃 retired 归人，且分诊不再判 retire，
@@ -6368,6 +6566,8 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     phases: clock.phases,
     criterionWorktrees,
     goalBranchBackfills,
+    // ⑤c 目标级结论的处置（消费者的动作 + 升级对象 + 原样旁证）：每轮一条，⛔ 不是生产者的副本。
+    goalOutcomeDisposition,
     criteria,
     acCarriers,
     phaseSplit,
@@ -6472,6 +6672,11 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
         // ⑧b 激活阻塞（gap-meta-writegoalstatus）：被能力闸拒绝的 draft AC 数。⛔ 加进这一行不是陪衬——
         // 拦截发生了却在轮记录的一行摘要里读不出来，正是 `closeUnmergedBranch` 那次 5b 遗漏的形态。
         `activationBlocked=${activationBlocked.length} ` +
+        // ⑤c 目标级处置（gap-meta-goaloutcomedispositionconsumer）：`<action>(<goal>/<verdict>)`。
+        // ⛔ 不是陪衬：一条 needs-human 升级发生了却在这一行里读不出来，就正是本任务要消灭的
+        // 「结论被写下来又被丢掉」的形态（同 `activationBlocked` 那次 5b 遗漏）。没读成时是
+        // `not-evaluated:<具名拒因>`，⛔ 不折成一个「无需动作」的取值（硬规则 3b）。
+        `goalOutcome=${goalOutcomeDisposition.action === "not-evaluated" ? `not-evaluated:${goalOutcomeDisposition.cause ?? "unknown"}` : `${goalOutcomeDisposition.action}(${goalOutcomeDisposition.goal ?? "?"}/${goalOutcomeDisposition.verdict ?? "?"})`} ` +
         // 立案台账（gap-goal-driver-filing-ledger）：`terminal/open` = 本轮写终态条数 / 仍 open 的行数；
         // 没核对成 ⇒ `-`（⛔ 不折成 0——读不到与「核过且零 open」同形正是硬规则 3b 禁止的）。
         `filing=${filing.evaluated ? `${filing.appended}/${filing.openAfter}` : "-"} ` +
