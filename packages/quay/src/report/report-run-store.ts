@@ -26,10 +26,10 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { stableStringify } from "../semantic/semantic-fingerprint.ts";
-import { REPORT_LAYOUT } from "./report-snapshot.ts";
+import { REPORT_LAYOUT, sha256Hex } from "./report-snapshot.ts";
 import type { ReportCoverage, ReportItem, ReportSectionRow, ReportTaskRow, SectionState } from "./report-map-reduce.ts";
 import type { PlannerBudget, ReduceLevel, UnitSplit } from "./report-planner.ts";
 
@@ -176,10 +176,6 @@ export interface LatestPointer {
   reportId: string;
   snapshotId: string;
   updatedAt: string;
-}
-
-function sha256Hex(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
 export function runDir(root: string, runId: string): string {

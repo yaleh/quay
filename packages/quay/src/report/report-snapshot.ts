@@ -88,7 +88,8 @@ export interface SnapshotRead {
   reason: string | null;
 }
 
-function sha256Hex(text: string): string {
+/** sha256 hex — the ONE hash helper the report carriers share (snapshot id, record hash, report id). */
+export function sha256Hex(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
