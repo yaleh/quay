@@ -2,7 +2,7 @@
 id: AC-991
 title: GOAL-920 的报告载体必须由周期机制刷新：载体须声明 refreshIntervalMinutes 且 generatedAt 在 2×
   内，否则该读数不得被当作当前证据
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs');const
@@ -40,6 +40,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-16T21:00:32.951Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
