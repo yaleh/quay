@@ -17,17 +17,35 @@ goal_ac: AC-989
 本轮读数（divergences[4].repeatCount）= `16`，采于 2026-12-16T18:47:53Z，由 meta-driver 机械采集。
 涉及机制关键词：`report-refresh-routine`（立案前已搜既有任务，无人认领）。
 
-## AC（draft）
-- [ ] `node --test plugin/test/report-refresh-routine.test.mjs && grep -q 'report-refresh-routine[.]ts' plugin/probes/report-refresh.md` ⇒ 在没有任何人跑过 `quay report run` 的 fixture 工作区里，质量驱动的例程表跑一轮即写出 `.quay/report-goal-920.json`（goals 状态的 projection，不是第二套生成器），且 tracked probe 规格指名该产出者；测试失败即声明未达成。
+## Resolution
+**结论：机制在，触发者不在。** 报告生成/写相（`packages/quay/src/report/report-service.ts` 的 `executeReportRun` write 阶段，即 `buildGoalCarrier`/`writeGoalCarrier`）是唯一生成器且一直可用；缺的是「谁按周期让它跑一次」。所以本任务**没有**新建第二套生成器，只补了一个触发者：
 
-## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- `plugin/scripts/report-refresh-routine.ts`：质量驱动 Layer-1b 例程（与 `throughput-ab-refresh` 同族）。每 due 轮调 `prepareReportRun` + `executeReportRun`（deterministic 路径，零模型调用），载体由**该运行既有的写相**装；例程自身不组装任何文档，读数一律**回读盘上字节**（`readGoalCarrier`）。
+- **DEFAULT-ON 的装配输入是一个 tracked 判据**（⛔ 不是 gitignored 的 `.quay/config.yml`）：`goals/*.md` 里某个 criterion 读 `.quay/report-goal-920.json` ⇒ 本工作区需要一个常驻产出者。今天命中 `goals/AC-989-…md`。第三方工作区的 goals/ 不读该路径 ⇒ 不装配，不会往别人的 workspace 写 GOAL-920 产物。
+- `loop.report_refresh:` 只用于调节奏/关停（`enabled:false` 记 `not-evaluated:disabled`、零 run；写坏记 `failed`）。
+- `plugin/probes/report-refresh.md`：tracked 见证面，指名 `plugin/scripts/report-refresh-routine.ts` 与载体路径。
+
+实测（worktree 代码，生产 store 实跑一轮，2026-12-17）：
+- `report-refresh: verified — refreshed … (3554 tasks, snapshot snap:1f7876d8…)`，墙钟 7.07s（全量扫描，零模型调用）。
+- 同一工作区里 AC-989 的判据从 exit 3 变 **exit 0**（先前无载体）。
+- 例程表装配行（driver 启动日志）在段缺席时走 default-on 分支并点名 demand 文件；未装配分支与「声明过但关掉」不同形。
+
+## Acceptance Criteria
+- [x] `node --test plugin/test/report-refresh-routine.test.mjs && grep -q 'report-refresh-routine[.]ts' plugin/probes/report-refresh.md` ⇒ 在没有任何人跑过 `quay report run` 的 fixture 工作区里，质量驱动的例程表跑一轮即写出 `.quay/report-goal-920.json`（goals 状态的 projection，不是第二套生成器），且 tracked probe 规格指名该产出者；测试失败即声明未达成。
+
+  证据：上述命令在任务 worktree 实跑 `test exit=0` / `grep exit=0`（7 臂全绿）。臂 C 在 fixture 工作区（2 任务、从未跑过报告）经 `qualityGateRoutines(root, {reportRefreshRoutine}).find(name==="report-refresh").run()` 跑一轮后 `.quay/report-goal-920.json` 出现且 `readGoalCarrier(root).state=ok / evaluated=true`，并把 `goals/AC-989-…md` 里**读出**（非本文件重写）的判据在该 fixture 里执行得到 exit 0。臂 D/E/F 是负控制：无 demand ⇒ 例程表无该条目且载体不存在；`enabled:false` ⇒ `disabled` 且零写入；空 task store ⇒ 报告跑出 `evaluated:false` 载体而例程记 `failed` 且**不推进**持久窗口（「写过了」≠「满足了」）。臂 A 还核 probe 规格是 `git ls-files --error-unmatch` 认得的 tracked 文件。
+
+## Definition of Done
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+
+- L_G archguard: cycles=0, entitySccCount=0, directoryCycleCount=0, scopes=6
 
 ## Touches
 - `plugin/scripts/report-refresh-routine.ts`
 - `plugin/probes/report-refresh.md`
 - `plugin/test/report-refresh-routine.test.mjs`
 - `plugin/scripts/quality-gate-driver.ts`
+- `plugin/scripts/capability-catalog-declarations.json`
 - `packages/quay/src/report/report-service.ts`
 - `tasks/gap-meta-report-refresh-routine.md`
