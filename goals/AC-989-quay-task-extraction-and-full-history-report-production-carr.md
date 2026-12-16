@@ -1,7 +1,7 @@
 ---
 id: AC-989
 title: Quay task extraction and full-history report production carrier
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs');const
@@ -22,4 +22,15 @@ expect: 生产载体 `.quay/report-goal-920.json` 可读且声明 GOAL-920；其
   not-evaluated/失败，不能把空值当成功。
 origin: 用户 2026-12-16 批准 GOAL-920：Quay 负责全量 task 语义维护、完整报告生成与 Web UI
   交付；目标需先有可读取的生产载体验收条件。
+activatedAt: 2026-12-16T09:28:29.492Z
+statusLog:
+  - at: 2026-12-16T09:28:29.492Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-16T09:28:29.492Z
 ---
