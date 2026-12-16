@@ -25,6 +25,19 @@
 //       output and exits 1 on the SAME document with the field removed or mismatched — the negative
 //       control is the pre-fix implementation, so the criterion is load-bearing rather than vacuous.
 //
+// AC-992 (gap-meta-derivegoaloutcome) — the `continue` verdict must carry its EXPIRY:
+//   (f) a `continue` verdict carries `continueBudget` with integer `consecutiveRounds` /
+//       `maxConsecutiveRounds` inside the ceiling, and AC-992's SHIPPED criterion exits 0 on it;
+//       `continueBudget` is `null` on achieved / not-achieved / a refusal (no hold to budget);
+//   (g) the PRE-FIX shape — a bare `continue` with no budget, i.e. the producer REVERTED — reds
+//       AC-992 (exit 1), and so does a ceiling of 0 (the integers are actually checked);
+//   (h) `consecutiveRounds > maxConsecutiveRounds` reds AC-992 again, and the carrier's OWN reason
+//       names the required adjudication (not only the criterion's stderr);
+//   (i) the chain is CARRIED FORWARD from the incumbent carrier (n → n+1), and every restart is
+//       NAMED (non-continue incumbent / no incumbent / unreadable incumbent / pre-AC-992 incumbent);
+//   (j) `readPriorGoalOutcomeSync` reads the incumbent document itself — absent, malformed, blockless
+//       and readable-budget states do not share a shape (硬规则 3b), and its reading feeds (i).
+//
 // Run: node --test plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs
 
 import { test, after } from "node:test";
@@ -36,7 +49,12 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { parseFrontmatter } from "../../packages/quay/src/core/frontmatter-store-base.ts";
-import { GOAL_ID, buildGoalOutcome } from "../scripts/throughput-ab.ts";
+import {
+  CONTINUE_BUDGET_MAX_ROUNDS,
+  GOAL_ID,
+  buildGoalOutcome,
+  readPriorGoalOutcomeSync,
+} from "../scripts/throughput-ab.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -92,7 +110,13 @@ function guardrailsBlock(verdicts, { evaluated = true } = {}) {
 const BOOTSTRAP_CLEARS = { evaluated: true, ciLow: 0.9, ciHigh: 1.4, pointEstimate: 1.2 };
 const BASELINE_RATE = 0.5;
 
-function derive({ verdicts = ALL_PASS, evaluated = true, mainMetricEvaluated = true, goalFacts = [] } = {}) {
+function derive({
+  verdicts = ALL_PASS,
+  evaluated = true,
+  mainMetricEvaluated = true,
+  goalFacts = [],
+  priorGoalOutcome,
+} = {}) {
   return buildGoalOutcome({
     root: path.join(REPO_ROOT, "plugin"),
     goalFacts,
@@ -100,7 +124,19 @@ function derive({ verdicts = ALL_PASS, evaluated = true, mainMetricEvaluated = t
     baselineRate: BASELINE_RATE,
     bootstrap: BOOTSTRAP_CLEARS,
     guardrails: guardrailsBlock(verdicts, { evaluated }),
+    // OMITTED (not undefined) when the arm means "this build did not read an incumbent": the
+    // producer's NAMED absence must be exercised, not papered over by a fixture default.
+    ...(priorGoalOutcome === undefined ? {} : { priorGoalOutcome }),
   });
+}
+
+/** The continue-shaped verdict table: one guardrail fails, so the exit condition is unmet while the
+ *  relative CI (2.8/0.5) is far ABOVE the threshold — the `else` continue branch, not not-achieved. */
+const ONE_GUARDRAIL_FAIL = { ...ALL_PASS, workerRoundsPerTaskP50: "fail" };
+
+/** A readable incumbent reading built by hand (the shape `readPriorGoalOutcomeSync` returns). */
+function incumbent(over = {}) {
+  return { evaluated: true, verdict: "continue", consecutiveRounds: 3, detail: null, ...over };
 }
 
 // ── (a) a measured fail arm is NAMED on the conclusion and forbids `achieved` ────────────────────
@@ -240,4 +276,187 @@ test("(e2) the unnamed-arms arm: a carrier without fails leaves the goalOutcome 
   assert.deepEqual(flipped.guardrailViolations, ["humanInterventionPerLandedTask"]);
   assert.notEqual(flipped.verdict, "achieved");
   assert.equal(GOAL_ID, achieved.goal, "the conclusion is GOAL-918's own record");
+});
+
+// ── AC-992 · the `continue` budget ──────────────────────────────────────────────────────────────
+
+test("(f) a continue verdict carries continueBudget inside its ceiling, and AC-992's shipped criterion exits 0", () => {
+  const o = derive({ verdicts: ONE_GUARDRAIL_FAIL });
+  assert.equal(o.evaluated, true, `premise: ${o.reason}`);
+  assert.equal(o.verdict, "continue", `premise: the readings hold the verdict (${o.reason})`);
+
+  const b = o.continueBudget;
+  assert.equal(b && typeof b, "object", "a `continue` verdict must carry the budget OBJECT — an unbounded hold must not look like an ongoing measurement");
+  assert.equal(Number.isInteger(b.consecutiveRounds), true, `consecutiveRounds=${JSON.stringify(b.consecutiveRounds)}`);
+  assert.equal(Number.isInteger(b.maxConsecutiveRounds), true, `maxConsecutiveRounds=${JSON.stringify(b.maxConsecutiveRounds)}`);
+  assert.equal(b.maxConsecutiveRounds, CONTINUE_BUDGET_MAX_ROUNDS, "the ceiling is the producer's ONE constant, not a fixture-local number");
+  assert.ok(b.maxConsecutiveRounds >= 1);
+  assert.ok(b.consecutiveRounds >= 0);
+  assert.ok(b.consecutiveRounds <= b.maxConsecutiveRounds, "this round is INSIDE the budget");
+  // Omitted prior ⇒ the chain starts at 1 AND says why; a silent "1" would hide a never-advanced chain.
+  assert.equal(b.consecutiveRounds, 1);
+  assert.equal(b.source, "fresh");
+  assert.match(b.detail, /did not read an incumbent carrier/);
+  // The carrier's OWN prose carries the expiry too.
+  assert.match(o.reason, /continueBudget 1\/8 consecutive continue rounds/);
+
+  // GREEN — the SHIPPED AC-992 criterion (read from `goals/`, ⛔ never copied) reconciles the output.
+  const criterion = criterionOf("AC-992");
+  const green = runCriterionOnCarrier(criterion, { goalOutcome: o });
+  assert.equal(green.code, 0, `AC-992 must accept the producer's own budgeted continue: ${green.stderr}`);
+  assert.deepEqual(JSON.parse(green.stdout), { verdict: "continue", continueBudget: b });
+
+  // …and no OTHER verdict carries a budget: there is no hold to expire.
+  assert.equal(derive({ verdicts: ALL_PASS }).continueBudget, null, "an achieved verdict has no hold");
+  assert.equal(
+    derive({ goalFacts: null }).continueBudget,
+    null,
+    "a refusal has no verdict, so no hold and no budget — null, not a fabricated round 1",
+  );
+  assert.equal(derive({ mainMetricEvaluated: false }).continueBudget, null, "the not-evaluated refusal carries no budget");
+});
+
+test("(g) the PRE-FIX shape — a bare continue with no budget (the producer reverted) — reds AC-992", () => {
+  const criterion = criterionOf("AC-992");
+  const o = derive({ verdicts: ONE_GUARDRAIL_FAIL });
+  assert.equal(o.verdict, "continue", "premise: a holding reading");
+
+  // NEGATIVE CONTROL: the exact document the producer wrote BEFORE this task — verdict=continue and
+  // no `continueBudget`. This is the mutation "revert the producer to emitting bare continue".
+  const { continueBudget: _dropped, ...bareContinue } = o;
+  const red = runCriterionOnCarrier(criterion, { goalOutcome: bareContinue });
+  assert.equal(red.code, 1, "a bare continue MUST fail AC-992");
+  assert.match(red.stderr, /carries no continueBudget/);
+
+  // …and the criterion reads the INTEGERS: a ceiling of 0 is not "a budget".
+  const zeroCeiling = runCriterionOnCarrier(criterion, {
+    goalOutcome: { ...o, continueBudget: { ...o.continueBudget, maxConsecutiveRounds: 0 } },
+  });
+  assert.equal(zeroCeiling.code, 1, "maxConsecutiveRounds=0 MUST fail AC-992");
+  assert.match(zeroCeiling.stderr, /maxConsecutiveRounds=0/);
+
+  // …and a negative round count is not a reading either.
+  const negativeRounds = runCriterionOnCarrier(criterion, {
+    goalOutcome: { ...o, continueBudget: { ...o.continueBudget, consecutiveRounds: -1 } },
+  });
+  assert.equal(negativeRounds.code, 1, "consecutiveRounds=-1 MUST fail AC-992");
+  assert.match(negativeRounds.stderr, /consecutiveRounds=-1/);
+});
+
+test("(h) an exhausted budget reds AC-992 AND the carrier's own reason names the required adjudication", () => {
+  const criterion = criterionOf("AC-992");
+  // The incumbent is AT the ceiling: this round's carry makes max+1.
+  const o = derive({
+    verdicts: ONE_GUARDRAIL_FAIL,
+    priorGoalOutcome: incumbent({ consecutiveRounds: CONTINUE_BUDGET_MAX_ROUNDS }),
+  });
+  assert.equal(o.verdict, "continue", "the verdict itself stays continue — the EXPIRY is what changes");
+  assert.equal(o.continueBudget.consecutiveRounds, CONTINUE_BUDGET_MAX_ROUNDS + 1);
+  assert.equal(o.continueBudget.source, "carried-forward");
+  // The carrier's OWN prose — not only the criterion's stderr — names the disposition now required.
+  assert.match(o.reason, /EXHAUSTED/);
+  assert.match(o.reason, /a disposition is required now/);
+  assert.match(o.reason, /record not-achieved, retire the outstanding AC set, or raise the ceiling/);
+
+  const red = runCriterionOnCarrier(criterion, { goalOutcome: o });
+  assert.equal(red.code, 1, "an exhausted hold MUST fail AC-992");
+  assert.match(red.stderr, new RegExp(`continue budget exhausted: ${CONTINUE_BUDGET_MAX_ROUNDS + 1} > ${CONTINUE_BUDGET_MAX_ROUNDS}`));
+  assert.match(red.stderr, /the carrier must record the required adjudication instead of repeating continue/);
+});
+
+test("(i) the budget is CARRIED FORWARD from the incumbent, and every restart is NAMED", () => {
+  // continue after continue: the incumbent's own count advances by this round.
+  const carried = derive({ verdicts: ONE_GUARDRAIL_FAIL, priorGoalOutcome: incumbent({ consecutiveRounds: 3 }) });
+  assert.equal(carried.continueBudget.consecutiveRounds, 4, "n → n+1 — a counter restarted every round would be a constant 1");
+  assert.equal(carried.continueBudget.source, "carried-forward");
+  assert.equal(carried.continueBudget.detail, null);
+  assert.match(carried.reason, /continueBudget 4\/8/);
+
+  // …three consecutive builds move it 3 → 4 → 5 → 6 (a chain, not one increment).
+  let prior = incumbent({ consecutiveRounds: 3 });
+  for (const expected of [4, 5, 6]) {
+    const step = derive({ verdicts: ONE_GUARDRAIL_FAIL, priorGoalOutcome: prior });
+    assert.equal(step.continueBudget.consecutiveRounds, expected);
+    prior = { evaluated: true, verdict: "continue", consecutiveRounds: step.continueBudget.consecutiveRounds, detail: null };
+  }
+
+  // A NON-continue incumbent restarts the chain at 1 and NAMES the reason.
+  const afterNotAchieved = derive({
+    verdicts: ONE_GUARDRAIL_FAIL,
+    priorGoalOutcome: incumbent({ verdict: "not-achieved", consecutiveRounds: null }),
+  });
+  assert.equal(afterNotAchieved.continueBudget.consecutiveRounds, 1);
+  assert.equal(afterNotAchieved.continueBudget.source, "fresh");
+  assert.match(afterNotAchieved.continueBudget.detail, /"not-achieved"/);
+
+  // An UNREADABLE incumbent is a named reset — never a silent "round 1".
+  const unreadable = derive({
+    verdicts: ONE_GUARDRAIL_FAIL,
+    priorGoalOutcome: { evaluated: false, verdict: null, consecutiveRounds: null, detail: "no readable incumbent carrier at /x (ENOENT)" },
+  });
+  assert.equal(unreadable.continueBudget.consecutiveRounds, 1);
+  assert.equal(unreadable.continueBudget.source, "fresh");
+  assert.match(unreadable.continueBudget.detail, /ENOENT/);
+
+  // A PRE-AC-992 incumbent (continue, no budget) contributes ONE round — its own; claiming the
+  // unknown earlier rounds would invent history.
+  const legacy = derive({
+    verdicts: ONE_GUARDRAIL_FAIL,
+    priorGoalOutcome: incumbent({
+      consecutiveRounds: null,
+      detail: "the incumbent carrier read continue but carried no readable continueBudget (written before AC-992); its own round is counted once",
+    }),
+  });
+  assert.equal(legacy.continueBudget.consecutiveRounds, 2);
+  assert.equal(legacy.continueBudget.source, "carried-forward");
+  assert.match(legacy.continueBudget.detail, /written before AC-992/);
+
+  // A fresh chain that is inside the ceiling never trips the expiry clause.
+  assert.doesNotMatch(carried.reason, /EXHAUSTED/);
+});
+
+test("(j) readPriorGoalOutcomeSync reads the incumbent carrier document — absent / malformed / blockless are named states", () => {
+  const root = tmp("throughput-ab-prior-goal-outcome-");
+  const carrierPath = path.join(root, ".quay", "throughput-ab.json");
+
+  // ABSENT — no incumbent at all.
+  const absent = readPriorGoalOutcomeSync(root);
+  assert.equal(absent.evaluated, false);
+  assert.equal(absent.consecutiveRounds, null);
+  assert.match(absent.detail, /no readable incumbent carrier/);
+
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+
+  // MALFORMED — bytes exist but are not JSON: the chain cannot be carried, and it says so.
+  fs.writeFileSync(carrierPath, "{ not json");
+  const malformed = readPriorGoalOutcomeSync(root);
+  assert.equal(malformed.evaluated, false);
+  assert.match(malformed.detail, /not parseable JSON/);
+
+  // BLOCKLESS — a carrier written before the goalOutcome block existed.
+  fs.writeFileSync(carrierPath, JSON.stringify({ schema: "quay.goal918-throughput-ab", evaluated: true }));
+  const blockless = readPriorGoalOutcomeSync(root);
+  assert.equal(blockless.evaluated, false);
+  assert.match(blockless.detail, /carries no goalOutcome block/);
+
+  // READABLE — the incumbent's own budget is read verbatim, and it FEEDS the derivation.
+  const produced = derive({ verdicts: ONE_GUARDRAIL_FAIL, priorGoalOutcome: incumbent({ consecutiveRounds: 5 }) });
+  fs.writeFileSync(
+    carrierPath,
+    JSON.stringify({ schema: "quay.goal918-throughput-ab", evaluated: true, goalOutcome: produced }),
+  );
+  const read = readPriorGoalOutcomeSync(root);
+  assert.deepEqual(read, { evaluated: true, verdict: "continue", consecutiveRounds: 6, detail: null });
+  const next = derive({ verdicts: ONE_GUARDRAIL_FAIL, priorGoalOutcome: read });
+  assert.equal(next.continueBudget.consecutiveRounds, 7, "the producer's next round is the incumbent's count + 1");
+
+  // A readable carrier whose budget is absent is still a readable CONTINUE — the chain restarts at
+  // this round with the reason NAMED (not folded into "unreadable").
+  fs.writeFileSync(carrierPath, JSON.stringify({ goalOutcome: { evaluated: true, verdict: "continue" } }));
+  const noBudget = readPriorGoalOutcomeSync(root);
+  assert.equal(noBudget.evaluated, true);
+  assert.equal(noBudget.verdict, "continue");
+  assert.equal(noBudget.consecutiveRounds, null);
+  assert.match(noBudget.detail, /written before AC-992/);
+  assert.equal(derive({ verdicts: ONE_GUARDRAIL_FAIL, priorGoalOutcome: noBudget }).continueBudget.consecutiveRounds, 2);
 });

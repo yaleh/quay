@@ -2867,6 +2867,159 @@ export function evaluateContradictedAchieved(opts: {
 }
 
 
+// ── AC-992 · the `continue` budget (a hold carries its own expiry) ───────────────────────────────
+//
+// `continue` is the verdict for every reading that does not (yet) decide the goal: the CI crosses the
+// threshold, the ratio is not computable, the arms are not capacity-comparable, or the exit condition
+// holds while ACs remain active. Those are legitimate HOLDING readings — and an unbounded hold has
+// exactly the same shape on the carrier as an ongoing measurement. AC-992's origin measured the
+// consequence: one recommendation was emitted 26 consecutive rounds while nothing adjudicated it.
+//
+// The budget is carried FORWARD through the carrier itself: this build reads the incumbent carrier
+// document's own `continueBudget.consecutiveRounds`, and when that incumbent also read `continue` it
+// publishes `prior + 1`. The live carrier document is the ONLY retained chain of published rounds
+// (each refresh overwrites it), so ⛔ a counter stored anywhere else would be a second, silently
+// diverging history. A chain that restarts (a non-`continue` incumbent, no incumbent, an unreadable
+// one) is NAMED in `continueBudget.detail` — a reset must be visible as a reset.
+//
+// `CONTINUE_BUDGET_MAX_ROUNDS` is a SAFETY NET, not a tuned value (硬规则 4 推论一): it counts CARRIER
+// PUBLICATIONS, not wall-clock. The refresh routine publishes at most once per
+// DEFAULT_INTERVAL_MINUTES=120m and at least once per DEFAULT_MAX_AGE_HOURS=6h
+// (throughput-ab-refresh-routine.ts), so 8 publications is >=16h of unadjudicated hold at the fastest
+// cadence and ~48h at the slowest — longer than one working day of "still running", and far shorter
+// than the 26-round hold this criterion came from.
+export const CONTINUE_BUDGET_MAX_ROUNDS = 8;
+
+/** The incumbent carrier document's goal-level reading — the chain the continue budget rides on.
+ *  `evaluated:false` is a NAMED state (absent / unreadable / no block), never folded into either
+ *  "the prior round was continue" or "it was not": 硬规则 3b. */
+export interface PriorGoalOutcomeReading {
+  /** `true` iff an incumbent carrier document was read AND carried a readable `goalOutcome` object. */
+  evaluated: boolean;
+  /** The incumbent's own `goalOutcome.verdict` (`null` when unreadable / not a string). */
+  verdict: string | null;
+  /** The incumbent's own `continueBudget.consecutiveRounds`; `null` when it carried none (a carrier
+   *  written before AC-992) or when the field is not a non-negative integer. */
+  consecutiveRounds: number | null;
+  /** WHY the chain could not be read / could not be carried (`null` when it was). */
+  detail: string | null;
+}
+
+/** The reading for a caller that did not read an incumbent — a NAMED state, so a build that never
+ *  looked cannot be confused with one that looked and found a non-`continue` round. */
+export const PRIOR_GOAL_OUTCOME_NOT_READ: PriorGoalOutcomeReading = {
+  evaluated: false,
+  verdict: null,
+  consecutiveRounds: null,
+  detail: "this build did not read an incumbent carrier document (no prior round was available)",
+};
+
+/** Read the INCUMBENT published carrier's `goalOutcome` (`<root>/.quay/throughput-ab.json`). Pure fs
+ *  READ — never writes, and the path is the module's own `CARRIER_DOC_REL`, so the reader and the
+ *  producer's documented write target cannot drift apart. */
+export function readPriorGoalOutcomeSync(root: string): PriorGoalOutcomeReading {
+  const file = path.join(path.resolve(root), CARRIER_DOC_REL);
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+    return {
+      evaluated: false,
+      verdict: null,
+      consecutiveRounds: null,
+      detail: `no readable incumbent carrier at ${file} (${code})`,
+    };
+  }
+  let doc: unknown;
+  try {
+    doc = JSON.parse(raw);
+  } catch (e) {
+    return {
+      evaluated: false,
+      verdict: null,
+      consecutiveRounds: null,
+      detail: `the incumbent carrier at ${file} is not parseable JSON (${(e as Error).message})`,
+    };
+  }
+  const block = doc && typeof doc === "object" ? (doc as { goalOutcome?: unknown }).goalOutcome : undefined;
+  if (!block || typeof block !== "object") {
+    return {
+      evaluated: false,
+      verdict: null,
+      consecutiveRounds: null,
+      detail: `the incumbent carrier at ${file} carries no goalOutcome block (written before AC-981, or foreign)`,
+    };
+  }
+  const b = block as { verdict?: unknown; continueBudget?: unknown };
+  const verdict = typeof b.verdict === "string" ? b.verdict : null;
+  const budget =
+    b.continueBudget && typeof b.continueBudget === "object"
+      ? (b.continueBudget as { consecutiveRounds?: unknown })
+      : null;
+  const rawRounds = budget ? budget.consecutiveRounds : undefined;
+  const consecutiveRounds =
+    typeof rawRounds === "number" && Number.isInteger(rawRounds) && rawRounds >= 0 ? rawRounds : null;
+  return {
+    evaluated: true,
+    verdict,
+    consecutiveRounds,
+    detail:
+      verdict === "continue" && consecutiveRounds === null
+        ? "the incumbent carrier read continue but carried no readable continueBudget (written before AC-992); its own round is counted once"
+        : null,
+  };
+}
+
+/** AC-992: the expiry reading a `continue` verdict carries. */
+export interface ContinueBudget {
+  /** Consecutive published rounds whose `goalOutcome.verdict` is `continue`, INCLUDING this one. */
+  consecutiveRounds: number;
+  /** The ceiling this round is judged against (`CONTINUE_BUDGET_MAX_ROUNDS`). */
+  maxConsecutiveRounds: number;
+  /** `carried-forward` — the incumbent also read `continue` and its own budget advanced this round;
+   *  `fresh` — the chain starts at this round. */
+  source: "carried-forward" | "fresh";
+  /** NAMED reason for a restart / an uncounted incumbent (`null` when the chain advanced cleanly). */
+  detail: string | null;
+}
+
+/** Derive this round's budget from the incumbent reading. Pure. */
+export function deriveContinueBudget(prior: PriorGoalOutcomeReading): ContinueBudget {
+  if (!(prior.evaluated && prior.verdict === "continue")) {
+    return {
+      consecutiveRounds: 1,
+      maxConsecutiveRounds: CONTINUE_BUDGET_MAX_ROUNDS,
+      source: "fresh",
+      detail: prior.evaluated
+        ? `the incumbent carrier's goalOutcome.verdict is ${JSON.stringify(prior.verdict)} — the hold starts at this round`
+        : (prior.detail ?? PRIOR_GOAL_OUTCOME_NOT_READ.detail),
+    };
+  }
+  // An incumbent that read continue but carried no budget contributes ONE round (its own): the
+  // rounds before AC-992 were not counted, so claiming more would invent history.
+  const priorRounds = prior.consecutiveRounds === null ? 1 : prior.consecutiveRounds;
+  return {
+    consecutiveRounds: priorRounds + 1,
+    maxConsecutiveRounds: CONTINUE_BUDGET_MAX_ROUNDS,
+    source: "carried-forward",
+    detail: prior.detail === null ? null : `${prior.detail}; the incumbent's own round is counted once`,
+  };
+}
+
+/** The hold's expiry, said on the carrier's own prose (AC-992): a budget inside its ceiling is a
+ *  reading; one past it NAMES the disposition that is now required instead of repeating continue. */
+export function continueBudgetClause(b: ContinueBudget): string {
+  if (b.consecutiveRounds > b.maxConsecutiveRounds) {
+    return (
+      `; continueBudget ${b.consecutiveRounds} > ${b.maxConsecutiveRounds} — the hold is EXHAUSTED: a disposition ` +
+      `is required now (record not-achieved, retire the outstanding AC set, or raise the ceiling with a recorded ` +
+      `adjudication) instead of repeating continue`
+    );
+  }
+  return `; continueBudget ${b.consecutiveRounds}/${b.maxConsecutiveRounds} consecutive continue rounds`;
+}
+
 /** The readings the verdict was derived from — every number the carrier published, so a verdict can
  *  be re-checked without re-reading the arms. */
 export interface GoalOutcomeInputs {
@@ -2920,6 +3073,10 @@ export interface GoalOutcomeBlock {
    *  this verdict would be read from are ABSENT from this carrier (the arms are not comparable), so the
    *  conclusion may state GOAL-918's standing but ⛔ never that the change produced the difference. */
   capacityConfounded: boolean;
+  /** AC-992: the hold's expiry reading — an OBJECT iff `verdict === "continue"`, `null` on
+   *  `achieved` / `not-achieved` / a refusal (no hold exists to budget). An unbounded `continue` and
+   *  an ongoing measurement must not share one shape on the carrier. */
+  continueBudget: ContinueBudget | null;
   /** Reading-derived prose when evaluated; the NAMED refusal token when not evaluated. */
   reason: string | null;
   /** The refusal's specifics (`null` when evaluated). */
@@ -2945,6 +3102,10 @@ export interface GoalOutcomeOptions {
    *  gate is a carrier written before it existed, and the goal-level block says so by publishing the
    *  field as `false` rather than by omitting it — omission would make the two indistinguishable). */
   capacityConfounded?: boolean;
+  /** AC-992: the incumbent carrier's own reading, taken by the caller (the derivation stays pure).
+   *  OMITTED ⇒ `PRIOR_GOAL_OUTCOME_NOT_READ`, and a `continue` verdict starts the chain at 1 with
+   *  that absence NAMED in `continueBudget.detail` — never a silent "round 1". */
+  priorGoalOutcome?: PriorGoalOutcomeReading;
 }
 
 /** Derive the goal-level conclusion from readings only. Pure (no fs/git): the AC set is passed in by
@@ -2986,6 +3147,9 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
   // a withheld effect would let the goal-level conclusion announce an achievement the carrier just said
   // it could not attribute (the same defect one layer up).
   const capacityConfounded = opts.capacityConfounded === true;
+  // AC-992: the hold's expiry, carried on the incumbent carrier's own budget. Derived for every
+  // evaluated path and PUBLISHED only on `continue` (see the Interface note); a refusal has no hold.
+  const continueBudget = deriveContinueBudget(opts.priorGoalOutcome ?? PRIOR_GOAL_OUTCOME_NOT_READ);
   const active =
     opts.goalFacts === null
       ? null
@@ -3040,6 +3204,9 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     // …and so is the attribution gate (AC-983): a refused conclusion is not a reason to stop saying
     // that the effect readings it would have used were withheld.
     capacityConfounded,
+    // AC-992: a refusal carries no verdict, so there is no hold to budget — `null`, not a fabricated
+    // round-1 reading (the refusal's own `reason` is the named state).
+    continueBudget: null,
     reason,
     detail,
     inputs,
@@ -3087,7 +3254,8 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
       `effect that is not attributable to the change — the A/B is confounded, not measured ` +
       `(capacityConfounded=true, ciLow=${formatNum(ciLow)}, relative CI [${pctOf(relativeCiLow)}, ` +
       `${pctOf(relativeCiHigh)}], withheld reading kept in attribution.raw); ` +
-      `${active.length} ACs remain active: ${activeList}`;
+      `${active.length} ACs remain active: ${activeList}` +
+      continueBudgetClause(continueBudget);
   } else if (exitConditionMet === false && relativeCiHigh !== null && relativeCiHigh < GOAL918_EXIT_THRESHOLD) {
     verdict = "not-achieved";
     reason =
@@ -3121,6 +3289,9 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
         `${pctOf(GOAL918_EXIT_THRESHOLD)}), ` +
         `so the A/B is inconclusive; ${active.length} ACs remain active: ${activeList}`;
     }
+    // AC-992: every holding reading carries its expiry — an exhausted budget says on the carrier's
+    // OWN prose that a disposition is now required, not just in the criterion's stderr.
+    reason += continueBudgetClause(continueBudget);
   }
   return {
     evaluated: true,
@@ -3130,6 +3301,7 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     guardrailViolations,
     contradictedAchieved,
     capacityConfounded,
+    continueBudget: verdict === "continue" ? continueBudget : null,
     reason,
     detail: null,
     inputs,
@@ -4120,6 +4292,10 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
   // measured input — ⛔ not a patch of a published field (a mutation would let the draft's
   // placeholder survive a refusal path).
   const goalFacts = readGoalAcFactsSync(root);
+  // AC-992: the INCUMBENT carrier's own goal-level reading, read from the carriers root (the same
+  // workspace the runtime carriers come from — `root` in production). It is the chain the continue
+  // budget is carried on; ⛔ not a fresh counter, see the constant block above.
+  const priorGoalOutcome = readPriorGoalOutcomeSync(carriersRoot);
   const goalOutcomeBase = {
     root,
     goalFacts,
@@ -4128,6 +4304,7 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     bootstrap,
     guardrails,
     capacityConfounded,
+    priorGoalOutcome,
   } as const;
   const draftGoalOutcome = buildGoalOutcome({
     ...goalOutcomeBase,
@@ -4262,7 +4439,17 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
           "(the SAME declaration that makes the carrier omit bootstrap.pointEstimate / complexity.pointEstimate / " +
           "complexity.relativeImprovement); it is one more conjunct of the exit condition, so a confounded A/B " +
           "can never be recorded as 'achieved', and the verdict is 'continue' with a reason naming the confound — " +
-          "an effect the carrier withheld is not attributable to the change in either direction.",
+          "an effect the carrier withheld is not attributable to the change in either direction. " +
+          "continueBudget (AC-992) is an OBJECT iff verdict='continue' and null on achieved / not-achieved / a " +
+          "refusal: {consecutiveRounds, maxConsecutiveRounds, source, detail}. consecutiveRounds counts the " +
+          "consecutive published carriers (THIS one included) whose goalOutcome.verdict was 'continue', carried " +
+          "forward from the incumbent carrier document's own continueBudget (the only retained chain of published " +
+          "rounds); a chain restart — a non-continue incumbent, no incumbent, or an unreadable one — starts at 1 " +
+          "with its cause NAMED in detail. maxConsecutiveRounds is CONTINUE_BUDGET_MAX_ROUNDS (a safety net, not a " +
+          "tuned value). consecutiveRounds > maxConsecutiveRounds is the hold's EXPIRY: the verdict stays " +
+          "'continue' but the reason names the disposition now required (record not-achieved, retire the " +
+          "outstanding AC set, or raise the ceiling with a recorded adjudication), so an unbounded hold can no " +
+          "longer look like an ongoing measurement.",
       },
     },
     inputs: {
