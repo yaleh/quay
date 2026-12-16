@@ -298,6 +298,15 @@ packages/quay/plugin/
 # entry a live file here would dirty the checkout (the documented incident class in this file: a dirty
 # checkout made fan-in-ff-merge refuse, unrelated to the blocked task's code).
 **/.quay/goal-staleness-signal.jsonl
+# gap-goal918-carrier-invalidation-on-ac-status-write (2026-12-15): the goalOutcome INVALIDATION
+# marker (.quay/goal-outcome-invalidation.jsonl) — one append-only `invalidated` line per AC write that
+# changes the AC's active-set membership (timestamp + the active set at that instant), plus one
+# `consumed` line when the refresh routine has rebuilt the carrier from it. It is the WRITE-PATH half
+# of the `goalOutcome.notMet` staleness mechanism: the routine keeps being the carrier's only writer,
+# this only tells it WHEN it is due. Written by the goal store's `write()` on ordinary production
+# writes ⇒ without this entry a live file here would dirty the checkout (same incident class as the
+# goal-staleness signal directly above).
+**/.quay/goal-outcome-invalidation.jsonl
 **/.quay/goal-control.json
 **/.quay/goal-driver.pid
 **/.quay/goal-driver-supervisor.pid

@@ -327,6 +327,14 @@
       "readers": "unaudited"
     },
     {
+      "name": "goal-outcome-invalidation.jsonl",
+      "kind": "jsonl-log",
+      "owner": "packages/quay/src/core/goal-outcome-invalidation.ts",
+      "readers": [
+        "plugin/scripts/throughput-ab-refresh-routine.ts"
+      ]
+    },
+    {
       "name": "guard.jsonl",
       "kind": "jsonl-log",
       "owner": "unowned-yet",
