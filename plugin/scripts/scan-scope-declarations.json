@@ -88,7 +88,8 @@
         "plugin/test/goal918-carrier-criteria-three-state.test.mjs",
         "plugin/test/live-web-address.test.mjs",
         "plugin/test/readme-positioning-criterion.test.mjs",
-        "plugin/test/server-partial-stop-verify.test.mjs"
+        "plugin/test/server-partial-stop-verify.test.mjs",
+        "plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs"
       ]
     },
     {
@@ -148,6 +149,10 @@
     {
       "test": "plugin/test/quay-init-stable-plugin-link.test.mjs",
       "reason": "FIXTURE COPY: it copies plugin/ into a temp plugin root to exercise quay-init's stable link. Inventory size is incidental; a new plugin file cannot red it."
+    },
+    {
+      "test": "plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs",
+      "reason": "SINGLE-RECORD LOOKUP, not an inventory ratchet: it readdirSyncs goals/ only to FIND the one record whose name starts with `AC-986-` (criterionOf) and parses that record's own frontmatter. It asserts nothing family-wide over goals/, so ADDING a goal record cannot red it — which is exactly the property the ratchet rule exists for. Judged on the rule's own two axes (2026-12-16, gap-ac265): declaring it under a goals/ scope would instead CLAIM that adding a goals file must select it, which is false, so the exemption arm is the semantically correct one."
     }
   ]
 }

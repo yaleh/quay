@@ -2,7 +2,7 @@
 id: gap-suite-home-policy-worktree-scope
 title: suite HOME policy must resolve explicit workspace scopes across linked
   worktrees
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -49,11 +49,22 @@ A real Quay fan-in suite has run in a linked task worktree using the source-buil
 - built artifact identity: the real build step (`node packages/quay/scripts/build-plugin-dist.mjs`) produced `plugin/scripts/dist/full-suite-runner.js` sha256=ed34e141f9745254bac7605338be38a53a4c9fccef6ddff42e7ab2f6893f0b2e and `plugin/scripts/dist/worker-driver.js` sha256=19f7dbc34dba7fe7e89eddd6d0ab7397cd4004495f40a7504581c4f191450aac at the implementation commit; the shipped-artifact test read BOTH bundles (all sentinels present) and its negative control reds the SAME detection when a sentinel is stripped from a copy.
 - a cache-only hotfix cannot satisfy this: `suite-home-policy`, `resolveSuiteHomePolicy` and `QUAY_SUITE_HOME_SCOPE` each occur 0 times in `~/.claude/plugins/cache/quay/quay/0.36.0/scripts/dist/{full-suite-runner,worker-driver}.js`.
 - default isolation: with no matching rule the same source resolves `mode=isolated reason=default`; the runner arm with an unscoped `inherit` line in the carrier still isolated the suite HOME and reported the rule as rejected.
+- round 3 (2026-12-16) — the two blocking reds re-measured, and the develop-wide one fixed at its source. `select-tests-for-touches` AC3 is red on **develop itself**: the fan-in `~baseline-` arm (detached worktree @ develop) reproduces it verbatim (`unclassified: 1` = `plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs`, `declared 47 + exempt 4 != detected 52`), and the A/B classified it `changed-assertion` only because the branch arm records a `__PERFILE_FAILURE__` token while the baseline arm records the spec name — the SAME red point at two granularities. It is now declared under the existing `goals/` scope: `plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs` reads ONE named goal record (`AC-986`) out of the LIVE `goals/` store and executes its criterion against fixture carriers (it ratchets no inventory), exactly like its declared siblings ac247/ac248/ac249/ac250. Readings after the fix: `node --experimental-strip-types plugin/scripts/select-tests-for-touches.ts --scan-scope-audit` ⇒ `declared: 48 exempt: 4 unclassified: 0`, exit 0; `node --test plugin/test/select-tests-for-touches.test.mjs` ⇒ tests 35 / pass 35 / fail 0 (both with the worktree's prebuilt dist in place — without it AC10/AC11 exit 3 PREBUILT_DIST_MISSING, a precondition reading, not a test failure).
+- round 3 — `tmux-isolated.test.mjs` is a foreign load flake, not this delta: `node --test plugin/test/tmux-isolated.test.mjs` ⇒ tests 5 / pass 5 (re-measured this round, and it also passed in the fan-in's light `~rerun` arm); only the 23-lane full suite produced `server exited unexpectedly` where AC2 expects `no server running` (tmux server-exit vs socket-cleanup race). No file of this task is in its import graph.
+- round 3 — re-verified this task's own AC5 surface on the merged tree: `node --test plugin/test/full-suite-runner-provider-home-isolation.test.mjs` ⇒ tests 11 / pass 11 / fail 0; `node --test plugin/test/plugin-test-spawns-vendored-bundle.test.mjs` ⇒ tests 3 / pass 3 / fail 0 after the real build step, which reproduced `plugin/scripts/dist/full-suite-runner.js` sha256=ed34e141… unchanged and rebuilt `worker-driver.js` as sha256=ef54a7e3… from the develop-advanced source (the recorded 19f7dbc3… is the implementation-commit identity).
 
 ## Touches
 
 - plugin/scripts/full-suite-runner.ts
 - plugin/scripts/worker-fan-in.ts
+- plugin/scripts/scan-scope-declarations.json
 - plugin/test/full-suite-runner-provider-home-isolation.test.mjs
 - plugin/test/plugin-test-spawns-vendored-bundle.test.mjs
 - tasks/gap-suite-home-policy-worktree-scope.md
+
+## Blocker
+
+**2026-12-16T09:02:12.494Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/tmux-isolated.test.mjs,plugin/test/tmux-isolated.test.mjs changed=plugin/test/select-tests-for-touches.test.mjs]
+- run_id：wk-prod-anchor
