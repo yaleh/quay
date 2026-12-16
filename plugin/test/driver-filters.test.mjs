@@ -47,6 +47,10 @@ import {
   // 终局解的【工作树】守卫（reset --hard 除丢提交外还静默丢工作树状态）。
   workingTreeDirtiness,
   parsePorcelain,
+  // gap-ac991-report-refresh-producer-not-on-production-surface：已跟踪脏文件的【可弃性】判别
+  // （盘上字节 == develop 侧字节 ⇒ 覆盖它零信息损失；有独有内容 ⇒ 逐字保留 2026-11-06 的拒绝）。
+  partitionTrackedDirt,
+  worktreeMatchesRef,
   // gap-task-status-events-contract-v1 AC(d): the second status writer this file owns (the
   // develop↔doc determinism alignment) is reached through this exported entry.
   semanticSyncDocToDevelop,
@@ -1917,6 +1921,205 @@ test("AC3② — 只有未跟踪文件（路径在 develop 树里）时也拒绝
   assert.ok(refused.offendingPaths.includes(blocking), "越界路径须枚举");
   assert.equal(fs.readFileSync(path.join(root, blocking), "utf8"), "UNTRACKED-LOCAL\n", "未被 reset 覆盖");
   assert.equal(syncEvents(root).find((e) => e.event === "doc-develop-sync-semantic-resolved"), undefined, "无 resolved 事件");
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+// 已跟踪脏文件的【可弃性】判别（gap-ac991-report-refresh-producer-not-on-production-surface）
+//
+// 生产读数（2026-12-16T20:0xZ，主检出）：`.quay/doc-develop-sync.jsonl` 里 16 条 `ff-error` 逐字点名
+// `tasks/gap-meta-report-refresh-routine.md`（"Your local changes … would be overwritten by merge"），
+// 首末 20:01:32Z→20:11:16Z，同期一条 `semantic-take-develop-refused`（`reason=dirty-working-tree`）。
+// 冻结点不是「有待丢的信息」，而是**盘上字节已经是 develop 的字节**、只差一个提交：解冻它的那次提交
+// `86484c662` 的 blob = `4afb527b8` = `develop:tasks/gap-meta-report-refresh-routine.md`
+// （`git rev-parse 86484c662:tasks/…`）。⇒ 守卫必须区分「盘上 == develop 侧字节」（零信息损失）与
+// 「盘上有 develop 没有的内容」（⛔ 必须拒绝，人 2026-11-06 裁定逐字保留）。
+// ════════════════════════════════════════════════════════════════════════════════════════════════════
+
+const DONE_C = "---\nid: gap-c\nstatus: done\n---\n";
+const READY_C = "---\nid: gap-c\nstatus: ready\n---\n";
+
+/** 生产同形夹具：develop 侧把 `tasks/gap-c.md` 翻成 done（入站提交），author 检出上盘上写的
+ *  **就是 develop 那份字节**却没提交（` M tasks/gap-c.md`，而 `git diff develop -- …` 为空）。
+ *   · mode="structural" — author 另有独有提交（modify/delete）⇒ 语义兜底走到 take-develop 终局解；
+ *   · mode="behind"     — author 是 develop 的严格祖先 ⇒ 走 develop→doc 的 ff 半。
+ *  `localContent` 覆盖盘上字节（负控制：develop 没有的内容 ⇒ 必须拒绝/不许动）。
+ *  `codeDirty`：再放一个**文档面之外**的 develop-equal 脏文件（钉住豁免的面边界，兄弟实例）。
+ *  `unrelatedDirty`：再放一个**入站提交没碰**的独有内容脏 doc 文件（它本就不阻塞快进）。 */
+function makeSupersededDirtFixture(tag, { mode = "structural", localContent = DONE_C, codeDirty = false, unrelatedDirty = false } = {}) {
+  const root = makeGitRoot(tag);
+  writeTask(root, "gap-a", "---\nid: gap-a\nstatus: ready\n---");
+  writeTask(root, "gap-b", "---\nid: gap-b\nstatus: ready\n---");
+  writeTask(root, "gap-c", READY_C);
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".quay", "config.yml"), CONFIG_BASELINE, "utf8");
+  fs.writeFileSync(path.join(root, ".gitignore"), ".quay/*.jsonl\n", "utf8");
+  fs.mkdirSync(path.join(root, "src"), { recursive: true });
+  fs.writeFileSync(path.join(root, "src", "lib.js"), "module.exports = 1;\n", "utf8");
+  fs.mkdirSync(path.join(root, "docs"), { recursive: true });
+  fs.writeFileSync(path.join(root, "docs", "notes.md"), "# notes\n", "utf8"); // 入站提交⛔不碰的另一个 doc 文件
+  git(root, "add", ".");
+  git(root, "commit", "-q", "-m", "baseline");
+  git(root, "branch", "develop");
+  git(root, "branch", "author");
+  git(root, "checkout", "-q", "develop");
+  writeTask(root, "gap-c", DONE_C); // 入站提交：develop 侧独有的 gap-c=done
+  if (mode === "structural") git(root, "rm", "-q", "tasks/gap-b.md"); // ⇒ author 改成 modify/delete
+  git(root, "add", ".");
+  git(root, "commit", "-q", "-m", "develop-side: gap-c done（+ structural delete）");
+  if (codeDirty) {
+    // 代码面的 develop-equal 脏文件需要 develop 侧先有一份不同字节（同胞：`src/lib.js` 1 → 2）。
+    fs.writeFileSync(path.join(root, "src", "lib.js"), "module.exports = 2;\n", "utf8");
+    git(root, "add", "src/lib.js");
+    git(root, "commit", "-q", "-m", "develop-side: src/lib.js bump");
+  }
+  git(root, "checkout", "-q", "author");
+  if (mode === "structural") {
+    writeTask(root, "gap-b", "---\nid: gap-b\nstatus: done\n---");
+    git(root, "add", "tasks/gap-b.md");
+    git(root, "commit", "-q", "-m", "tasks: gap-b ready→done（promotion-driver 机械晋升）");
+  }
+  // 盘上写 develop 的字节（或负控制内容），⛔ 不 add、⛔ 不 commit：正是生产冻结点。
+  writeTask(root, "gap-c", localContent);
+  if (codeDirty) fs.writeFileSync(path.join(root, "src", "lib.js"), "module.exports = 2;\n", "utf8");
+  if (unrelatedDirty) fs.writeFileSync(path.join(root, "docs", "notes.md"), "# notes\n\n本地独有改动\n", "utf8");
+  return root;
+}
+
+test("AC2 (正控·终局解半) — 盘上字节 == develop 侧字节的脏任务文件不再阻塞 take-develop：同步收敛且零信息损失", (t) => {
+  const root = makeSupersededDirtFixture("ac991-terminal-positive", { mode: "structural" });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  // 前置（⛔ 三个读数缺一则本控制空转）：已跟踪脏 + 内容 == develop 侧 + author 有独有提交。
+  assert.match(git(root, "status", "--porcelain", "tasks/gap-c.md"), /^ M tasks\/gap-c\.md$/m,
+    "前置：gap-c 有未提交的已跟踪改动");
+  assert.equal(git(root, "diff", "develop", "--", "tasks/gap-c.md"), "", "前置：盘上字节与 develop 侧逐字节相同");
+  assert.ok(Number(git(root, "rev-list", "--count", "develop..HEAD").trim()) >= 1, "前置：author 有独有提交（走终局解）");
+
+  const result = syncDocDevelopBidirectional(root);
+
+  // ① 直接量：HEAD 落在 develop 上（同步真的收敛，⛔ 不是「事件好看」），盘上仍是 develop 的字节。
+  assert.equal(result, "synced");
+  assert.equal(git(root, "rev-parse", "HEAD").trim(), git(root, "rev-parse", "develop").trim(),
+    "同步必须收敛（⛔ 仍停在 HEAD≠develop ⇒ 与冻结点同形）");
+  assert.equal(fs.readFileSync(path.join(root, "tasks", "gap-c.md"), "utf8"), git(root, "show", "develop:tasks/gap-c.md"),
+    "reset --hard develop 写回的是 develop 的字节（零信息损失）");
+  // ② 不再有 dirty-working-tree 拒绝（AC 点名的失败态）。
+  assert.equal(syncEvents(root).filter((e) => e.event === "doc-develop-sync-semantic-take-develop-refused").length, 0,
+    "⛔ 仍落 take-develop 拒绝 ⇒ 本臂红（这正是生产冻了 13 分钟的那条）");
+  // ③ ⛔ 不是「静默放行」：被覆盖掉的已跟踪脏路径必须出现在 resolved 事件里（硬规则 3b）。
+  const resolved = syncEvents(root).find((e) => e.event === "doc-develop-sync-semantic-resolved");
+  assert.ok(resolved, "终局解必须落 resolved 事件");
+  assert.deepEqual(resolved.supersededDirty, ["tasks/gap-c.md"],
+    `被覆盖的 develop-equal 脏路径须枚举，实得 ${JSON.stringify(resolved.supersededDirty)}`);
+});
+
+test("AC2 (负控制·终局解半) — 含 develop 没有的独有内容的脏任务文件仍必须拒绝（reason=dirty-working-tree，内容存活）", (t) => {
+  const UNIQUE = "---\nid: gap-c\nstatus: done\n---\n\n## 本地独有内容（develop 没有）\n";
+  const root = makeSupersededDirtFixture("ac991-terminal-negative", { mode: "structural", localContent: UNIQUE });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  assert.notEqual(git(root, "diff", "develop", "--", "tasks/gap-c.md"), "", "前置：盘上字节与 develop 侧不同");
+  const onDiskBefore = fs.readFileSync(path.join(root, "tasks", "gap-c.md"), "utf8");
+
+  syncDocDevelopBidirectional(root);
+
+  const refused = syncEvents(root).find((e) => e.event === "doc-develop-sync-semantic-take-develop-refused");
+  assert.ok(refused, "必须拒绝（人 2026-11-06 裁定：工作树不干净即有意拒绝）");
+  assert.equal(refused.reason, "dirty-working-tree", "成因逐字保留");
+  assert.ok(refused.offendingPaths.includes("tasks/gap-c.md"),
+    `独有内容的脏路径须枚举，实得 ${JSON.stringify(refused.offendingPaths)}`);
+  // 直接量：独有内容存活（⛔ 被 reset 抹掉 ⇒ 红）。
+  assert.equal(fs.readFileSync(path.join(root, "tasks", "gap-c.md"), "utf8"), onDiskBefore, "独有内容必须存活");
+  assert.equal(syncEvents(root).find((e) => e.event === "doc-develop-sync-semantic-resolved"), undefined,
+    "拒绝与成功不同形（⛔ 同时落 resolved ⇒ 假）");
+});
+
+test("AC2 (兄弟实例·面边界) — 文档面【之外】的 develop-equal 脏文件仍拒绝：豁免只覆盖 DOC_SURFACES", (t) => {
+  const root = makeSupersededDirtFixture("ac991-surface-boundary", { mode: "structural", codeDirty: true });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  assert.equal(git(root, "diff", "develop", "--", "src/lib.js"), "", "前置：代码文件盘上字节 == develop 侧");
+  assert.match(git(root, "status", "--porcelain", "src/lib.js"), /^ M src\/lib\.js$/m, "前置：它是已跟踪脏文件");
+
+  syncDocDevelopBidirectional(root);
+
+  const refused = syncEvents(root).find((e) => e.event === "doc-develop-sync-semantic-take-develop-refused");
+  assert.ok(refused, "代码树的脏文件仍必须拒绝（取 develop 的授权范围是 doc 投影，⛔ 不是代码树）");
+  assert.equal(refused.reason, "dirty-working-tree");
+  assert.deepEqual(refused.offendingPaths, ["src/lib.js"], "offendingPaths 只含代码面那条（doc 面那条已归 superseded）");
+  assert.equal(fs.readFileSync(path.join(root, "src", "lib.js"), "utf8"), "module.exports = 2;\n", "代码文件未被 reset");
+});
+
+test("AC2 (正控·ff 半) — author 严格落后 + 盘上字节 == develop 字节 ⇒ developToDoc 不再是 error（快进真的发生）", (t) => {
+  const root = makeSupersededDirtFixture("ac991-ff-positive", { mode: "behind" });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  assert.equal(git(root, "rev-list", "--count", "develop..HEAD").trim(), "0", "前置：author 是 develop 的严格祖先");
+  assert.match(git(root, "status", "--porcelain", "tasks/gap-c.md"), /^ M tasks\/gap-c\.md$/m, "前置：已跟踪脏");
+
+  const result = syncDocDevelopBidirectional(root);
+  assert.equal(result, "synced");
+
+  // ① 直接量：两 ref 相等（ff 真的执行了，⛔ 不是只写了条事件）。
+  assert.equal(git(root, "rev-parse", "HEAD").trim(), git(root, "rev-parse", "develop").trim(), "快进后 doc == develop");
+  assert.equal(fs.readFileSync(path.join(root, "tasks", "gap-c.md"), "utf8"), git(root, "show", "develop:tasks/gap-c.md"),
+    "盘上仍是 develop 的字节");
+  // ② AC 点名的读数：双向汇总里 developToDoc 不再是 error。
+  const rows = syncEvents(root).filter((e) => e.event === "doc-develop-sync-bidirectional");
+  assert.ok(rows.length >= 1, "双向汇总事件存在");
+  assert.equal(rows[rows.length - 1].developToDoc, "synced",
+    `developToDoc 须是 synced，实得 ${JSON.stringify(rows[rows.length - 1].developToDoc)}`);
+  // ③ 复归动作可查（⛔ 与「本来就没有脏文件」同形）。
+  const restored = syncEvents(root).find((e) => e.event === "doc-develop-sync-superseded-dirt-restored");
+  assert.ok(restored, "须落 superseded-dirt-restored 事件");
+  assert.deepEqual(restored.paths, ["tasks/gap-c.md"]);
+});
+
+test("AC2 (负控制·ff 半) — 含独有内容的脏文件在场时 ff 仍红（ff-error 落痕）且内容存活", (t) => {
+  const UNIQUE = "---\nid: gap-c\nstatus: done\n---\n\n## 本地独有内容（develop 没有）\n";
+  const root = makeSupersededDirtFixture("ac991-ff-negative", { mode: "behind", localContent: UNIQUE });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const onDiskBefore = fs.readFileSync(path.join(root, "tasks", "gap-c.md"), "utf8");
+
+  syncDocDevelopBidirectional(root);
+
+  const ffErr = syncEvents(root).find((e) => e.event === "doc-develop-sync-ff-error" && e.phase === "merge");
+  assert.ok(ffErr, "独有内容的脏文件仍让 ff 失败并落痕（⛔ 静默快进把它抹掉 ⇒ 假）");
+  assert.match(String(ffErr.detail), /tasks\/gap-c\.md/, `ff-error 须点名阻塞路径，实得 ${JSON.stringify(ffErr.detail)}`);
+  assert.equal(fs.readFileSync(path.join(root, "tasks", "gap-c.md"), "utf8"), onDiskBefore, "独有内容必须存活");
+  assert.equal(syncEvents(root).find((e) => e.event === "doc-develop-sync-superseded-dirt-restored"), undefined,
+    "没有 superseded 路径 ⇒ 不写复归事件");
+});
+
+test("AC2 (正控·混合脏态) — 另有【入站提交没碰】的独有内容脏 doc 时，被 supersede 的那条仍不阻塞快进（收敛，且独有内容存活）", (t) => {
+  const root = makeSupersededDirtFixture("ac991-ff-mixed", { mode: "behind", unrelatedDirty: true });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const notesBefore = fs.readFileSync(path.join(root, "docs", "notes.md"), "utf8");
+
+  syncDocDevelopBidirectional(root);
+
+  assert.equal(git(root, "rev-parse", "HEAD").trim(), git(root, "rev-parse", "develop").trim(),
+    "入站提交没碰的脏路径本就不阻塞快进 ⇒ 复归 superseded 后必须收敛");
+  const rows = syncEvents(root).filter((e) => e.event === "doc-develop-sync-bidirectional");
+  assert.equal(rows[rows.length - 1].developToDoc, "synced", "developToDoc 不再是 error");
+  assert.equal(fs.readFileSync(path.join(root, "docs", "notes.md"), "utf8"), notesBefore,
+    "与入站提交无关的独有内容必须存活（⛔ 被顺手抹掉 ⇒ 红）");
+});
+
+test("AC2 (纯函数) — partitionTrackedDirt 三态可区分：superseded / blocking / unreadable（⛔ 读不懂与可弃同形）", (t) => {
+  const root = makeSupersededDirtFixture("ac991-partition", { mode: "behind", localContent: DONE_C });
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  assert.equal(worktreeMatchesRef(root, "develop", "tasks/gap-c.md"), true, "develop-equal ⇒ true");
+  assert.equal(worktreeMatchesRef(root, "develop", "src/lib.js"), true, "未改动 ⇒ 与 develop 同字节 ⇒ true");
+  fs.writeFileSync(path.join(root, "tasks", "gap-c.md"), "unique\n", "utf8");
+  assert.equal(worktreeMatchesRef(root, "develop", "tasks/gap-c.md"), false, "有差异 ⇒ false");
+  assert.equal(worktreeMatchesRef(root, "no-such-ref", "tasks/gap-c.md"), null, "ref 读不懂 ⇒ null（⛔ 不当成一致）");
+
+  writeTask(root, "gap-c", DONE_C); // 盘上恢复成 develop 的那份字节
+  fs.writeFileSync(path.join(root, "src", "lib.js"), "LOCAL-UNIQUE\n", "utf8");
+  assert.deepEqual(
+    partitionTrackedDirt(root, ["tasks/gap-c.md", "src/lib.js"]),
+    { superseded: ["tasks/gap-c.md"], blocking: ["src/lib.js"], unreadable: [] },
+    "doc 面 develop-equal ⇒ superseded；代码面 ⇒ 永远 blocking（面判定先于内容判定）",
+  );
 });
 
 test("AC3③ (纯函数) — parsePorcelain 按位置区分已跟踪改动 / 未跟踪 / rename；workingTreeDirtiness 读不懂 ⇒ readable:false", (t) => {

@@ -1087,6 +1087,72 @@ function untrackedOverwrittenByReset(root: string, untracked: string[]): string[
   return untracked.filter((p) => tracked.has(p));
 }
 
+// ── 已跟踪脏文件的【可弃性】判别（gap-ac991-report-refresh-producer-not-on-production-surface）──────
+//
+// 缺陷（2026-12-16 生产实测）：`takeDevelopDiscardingDoc` 的工作树守卫对**任何**已跟踪脏文件一票否决
+// （人 2026-11-06 裁定「工作树不干净即有意拒绝」）。但脏【不等于】有待丢的信息——一次 doc 侧状态翻转
+// 把 **develop 的字节**写进主检出、其提交没落地（memory native-task-edit-commit-can-fail-silently），
+// 于是盘上内容与 `develop:<path>` **逐字节相同**，而 index（= 落后的 HEAD）与它不同 ⇒
+// `git merge --ff-only develop` 报 "Your local changes … would be overwritten"、take-develop 报
+// `reason=dirty-working-tree` ⇒ 双向同步每 tick 以 `developToDoc:"error"` 收尾，一直冻到某个写者
+// 偶然把它提交掉（实测冻 13 分钟、16 条 ff-error、首末 20:01:32Z→20:11:16Z；同期
+// `semantic-take-develop-refused` 一条）。**解冻靠的不是任何机制，而是一次无关的提交**。
+//
+// 判据（直接量，硬规则 4b）：把「已跟踪脏路径」按**盘上字节 vs 入站 develop 的同一路径字节**分开：
+//   · superseded — `git diff --quiet develop -- <p>` 无差异 ⇒ 盘上内容【就是】develop 的字节。
+//     `reset --hard develop` / ff-merge 用 develop 的字节覆盖它 ⇒ **零信息损失**（这正是那次翻转想
+//     留下的东西，而且已经在 develop 里）。⇒ 允许继续，不因它拒绝。
+//   · blocking   — 其余（含**非文档面**路径，见下）⇒ 内容含 develop 没有的信息 ⇒ 拒绝，逐字保留
+//     2026-11-06 裁定（负控制：唯一内容的脏 doc 文件仍然 `reason=dirty-working-tree`）。
+//   · unreadable — git 读失败（exit 既非 0 也非 1）⇒ ⛔ 不与 superseded 同形（硬规则 3b），按 blocking
+//     侧处置（fail-closed），但取值可区分，进事件的 `unreadableDirty`。
+//
+// ⛔ 面限定（DOC_SURFACES）：豁免只覆盖裁决自己说的那一面（任务板/文档），产品代码的脏文件即使
+// develop-equal 也照旧拒绝——「取 develop 永远是有效解」的授权范围是 doc 投影，⛔ 不是代码树。
+// ⛔ 不是第二份判定实现：复用 `isDiscardableSurfacePath`（DOC_SURFACES 单一真相源）。
+
+/** 已跟踪脏文件三分表（⛔ 三态不同形，硬规则 3b）。 */
+export interface TrackedDirtPartition {
+  /** 盘上字节 == `develop:<path>` 且落在 DOC_SURFACES ⇒ 覆盖它零信息损失。 */
+  superseded: string[];
+  /** 含 develop 没有的信息（或不在文档面）⇒ 丢弃即丢状态，必须拒绝。 */
+  blocking: string[];
+  /** 无法判定（git 读失败）⇒ 与 blocking 同侧处置，但单独取值可区分。 */
+  unreadable: string[];
+}
+
+/** 工作树某路径的内容是否与 `<ref>:<path>` 逐字节一致（`git diff --quiet <ref> -- <path>`）。
+ *  三态：true 一致 / false 有差异（exit 1）/ null 读不懂（其余 exit 或抛错——⛔ 不当成一致）。
+ *  `--no-optional-locks`：本判定是纯读，⛔ 不因它去刷 index（共享检出的 index 不是谁的私有暂存）。 */
+export function worktreeMatchesRef(root: string, ref: string, rel: string): boolean | null {
+  try {
+    execFileSync(
+      "git",
+      ["--no-optional-locks", "-C", root, "-c", "core.quotepath=false", "diff", "--quiet", "--no-ext-diff", ref, "--", rel],
+      { stdio: "ignore" },
+    );
+    return true;
+  } catch (e) {
+    return (e as { status?: number }).status === 1 ? false : null;
+  }
+}
+
+/** 把 `workingTreeDirtiness().trackedDirty` 分成 superseded / blocking / unreadable（见上段）。 */
+export function partitionTrackedDirt(root: string, trackedDirty: readonly string[]): TrackedDirtPartition {
+  const out: TrackedDirtPartition = { superseded: [], blocking: [], unreadable: [] };
+  for (const rel of trackedDirty) {
+    if (!isDiscardableSurfacePath(rel)) {
+      out.blocking.push(rel); // 非文档面：豁免不适用（⛔ 读 develop 也不需要——面判定先于内容判定）
+      continue;
+    }
+    const same = worktreeMatchesRef(root, "develop", rel);
+    if (same === true) out.superseded.push(rel);
+    else if (same === false) out.blocking.push(rel);
+    else out.unreadable.push(rel);
+  }
+  return out;
+}
+
 /** 两个字符串数组是否逐项相等（消抖判据用）。⛔ 顺序敏感：`git status --porcelain` 对同一状态给出
  *  的路径序是确定的，顺序变了就是成因变了。 */
 function sameStringArray(a: unknown, b: unknown): boolean {
@@ -1179,6 +1245,7 @@ function lastOngoingRefusal(root: string): { reason: unknown; offendingPaths: un
  *  仍保留在【首次】该成因的事件里。成因变了 ⇒ 落新事件。 */
 function refuseTakeDevelop(
   root: string, cur: string, reason: string, offendingPaths: string[], discarded: string[], resolution: string,
+  extra: Record<string, unknown> = {},
 ): void {
   const last = lastOngoingRefusal(root);
   if (
@@ -1194,6 +1261,7 @@ function refuseTakeDevelop(
     reason, offendingPaths,
     workingTree: { trackedDirty: dirt.trackedDirty, untracked: dirt.untracked },
     discardedCount: discarded.length, discarded, resolution,
+    ...extra,
   });
 }
 
@@ -1230,20 +1298,30 @@ export function takeDevelopDiscardingDoc(root: string, cur: string): boolean {
   }
   // 工作树守卫（本段顶部 ①/②）：`reset --hard` 除丢提交外还静默丢工作树状态。先枚举，任何会被它破坏
   // 的状态 ⇒ 拒绝（保守默认，Plan 点 1）。判定序：读不懂 > 已跟踪脏 > 未跟踪会被覆盖。
+  // ⊕ 已跟踪脏【按可弃性分成 superseded / blocking】（partitionTrackedDirt 顶注）：盘上字节就是
+  //   `develop:<path>` 的那些，reset 用同一棵树的字节覆盖它 ⇒ 零信息损失 ⇒ 不构成阻塞；
+  //   blocking ∪ unreadable 逐字沿用 2026-11-06 裁定（唯一内容的脏 doc 文件仍拒绝）。
   const dirt = workingTreeDirtiness(root);
+  const partition = dirt.readable ? partitionTrackedDirt(root, dirt.trackedDirty) : null;
+  const blockingDirt = partition === null ? [] : [...partition.blocking, ...partition.unreadable];
+  const supersededDirt = partition === null ? [] : partition.superseded;
   const overwritten = dirt.readable ? untrackedOverwrittenByReset(root, dirt.untracked) : [];
   const wtreeReason =
     !dirt.readable ? "working-tree-unreadable"
-    : dirt.trackedDirty.length > 0 ? "dirty-working-tree"
+    : blockingDirt.length > 0 ? "dirty-working-tree"
     : overwritten === null ? "working-tree-unreadable"
     : overwritten.length > 0 ? "untracked-would-be-overwritten"
     : null;
   if (wtreeReason !== null) {
     const paths =
-      wtreeReason === "dirty-working-tree" ? dirt.trackedDirty
+      wtreeReason === "dirty-working-tree" ? blockingDirt
       : wtreeReason === "untracked-would-be-overwritten" ? (overwritten ?? [])
       : [];
-    refuseTakeDevelop(root, cur, wtreeReason, paths.slice(0, 20), discarded, `refused-${wtreeReason}`);
+    refuseTakeDevelop(
+      root, cur, wtreeReason, paths.slice(0, 20), discarded, `refused-${wtreeReason}`,
+      // 「读不懂 ⇒ 归 blocking 侧处置」但取值可区分（硬规则 3b）：不读时该键缺席，读不懂时才在场。
+      partition !== null && partition.unreadable.length > 0 ? { unreadableDirty: partition.unreadable } : {},
+    );
     return false;
   }
   // ⊕ 恢复把手（gap-doc-develop-discard-patch-recovery-handle，人 2026-12-12 裁定 = 选项 A + 恢复把手）：
@@ -1272,6 +1350,9 @@ export function takeDevelopDiscardingDoc(root: string, cur: string): boolean {
       : {}),
     ...(archive.error !== null ? { archivePatchError: archive.error } : {}),
     ...(dirt.untracked.length > 0 ? { workingTree: { trackedDirty: [], untracked: dirt.untracked } } : {}),
+    // ⊕ 本次放行【确实丢了】工作树里的已跟踪改动：它们盘上字节 == `develop:<path>`（零信息损失），
+    //   但「丢了、且丢的是 develop 已有的字节」必须可查——⛔ 不与「没有工作树改动」同形（硬规则 3b）。
+    ...(supersededDirt.length > 0 ? { supersededDirty: supersededDirt } : {}),
   });
   return true;
 }
@@ -1575,6 +1656,27 @@ export function syncDevelopToDoc(root: string, docBranch: string | null = resolv
     return "error";
   }
   if (behind === 0) return "already";
+  // ⊕ 已跟踪脏文件里【盘上就是 develop 字节】的那些不阻塞纯快进（partitionTrackedDirt 顶注：2026-12-16
+  //   生产冻结点）。ff-merge 会用同一份字节覆盖它 ⇒ 先把它恢复成 HEAD 的副本让 merge 可写，
+  //   紧接着的 merge 又把 develop 的字节写回盘上 —— 两跳之后盘上仍是 develop 的字节，零信息损失。
+  //   ⛔ 只动 superseded 那部分：blocking / unreadable 的路径原样不动（2026-11-06 裁定），它们是否
+  //   阻塞 merge 由 merge 自己判（入站提交没碰到的脏路径本来就不阻塞快进）。
+  //   `checkout HEAD --` 会写这几个路径的 index 条目（等于把它们的暂存态退回已提交态）——这是
+  //   归一到「干净树」的最小动作，且写面只覆盖【已证明内容 == develop】的路径。
+  //   恢复失败 ⇒ 不吞：落到下面的 merge，由它自己的 stderr 落 ff-error（⛔ 不伪装成已同步）。
+  const dirt = workingTreeDirtiness(root);
+  if (dirt.readable) {
+    const partition = partitionTrackedDirt(root, dirt.trackedDirty);
+    if (partition.superseded.length > 0) {
+      try {
+        execFileSync("git", ["-C", root, "checkout", "HEAD", "--", ...partition.superseded], { stdio: "ignore" });
+        writeDocDevelopSyncEvent(root, {
+          event: "doc-develop-sync-superseded-dirt-restored", phase: "pre-merge", branch: cur,
+          paths: partition.superseded,
+        });
+      } catch { /* fall through：下面的 merge 自己报错并落痕 */ }
+    }
+  }
   try {
     // ⛔ 不用 stdio:"ignore"：此前 44 次 ff-error 全是 phase=merge，而 git 的错误原因被丢弃
     // ⇒ 最常见的硬失败【不可归因】（工作树脏？index lock？钩子？无从分辨）。捕获 stderr。
