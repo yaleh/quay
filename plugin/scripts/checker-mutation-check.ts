@@ -42,7 +42,10 @@
 //   checker-mutation-check.sh --check              # fail-closed gate (wired into run_static_checks)
 //   checker-mutation-check.sh --selftest           # meta-mutation self-check (AC4)
 //   checker-mutation-check.sh --repo-root <dir>    # parse THIS root's test.sh/workflows (tests only)
-//   checker-mutation-check.sh --meta-inject <mode> # test-only breakage: empty-manifest|skip-cases|invert-red
+//   checker-mutation-check.sh --meta-inject <mode> # test-only: empty-manifest|skip-cases|invert-red
+//                                                 # (gate must FAIL) | checker-not-evaluated (runs ONE
+//                                                 # real case whose checker is forced to answer 3 —
+//                                                 # the third value must land in its own cell)
 //   checker-mutation-check.sh --check --only <csv> # run ONLY the named checkers' cases (narrowed cost)
 //   checker-mutation-check.sh --check-changed      # change-tier companion: run the cases of only the
 //                                                  # checkers THIS delta touches (see below)
@@ -52,7 +55,15 @@
 //   Exit 0 = mutation behaved (baseline GREEN → inject → RED → restore → GREEN all proven)
 //   Exit 3 = STAYED-GREEN (defect present, checker still exited 0) → counts as mutations_that_stayed_green
 //   Exit 4 = ALWAYS-RED (restored object, checker still exited non-zero)
+//   Exit 5 = CHECKER-NOT-EVALUATED (the checker answered exit 3 — it could not READ its input, so
+//            the case has no verdict to report). Its own cell: ⛔ not a finding, ⛔ not a pass.
+//            The case prints `checker-not-evaluated: <why>`; the harness replays that reason.
 //   Exit 2 = infrastructure error (case could not run)
+//
+// The checker's OWN three values are 0 green / 1 violation / 3 not-evaluated. A case must never
+// collapse 3 into "red": that is how a checker that could not read a rev snapshot was reported as
+// "stayed red after restore" on the CI host (2026-12-16, `checkers that stayed red after restore:
+// ["test-group-downgrade-check"]`). Cases therefore classify with a 0/1/3 switch and exit 5 on 3.
 //
 // Exit codes (the harness vocabulary in plugin/scripts/checker-cost-lib.sh: 0 = PASS, 1 = RED,
 // 2 = usage/env error, 3 = NOT-EVALUATED):
@@ -204,7 +215,25 @@ export const REGRESSION_CASES = [
   "regression-live-telemetry-empty-activity",
 ];
 
-export type CaseResult = "pass" | "stayed-green" | "always-red" | "error" | "not-evaluated";
+export type CaseResult = "pass" | "stayed-green" | "always-red" | "checker-not-evaluated" | "error" | "not-evaluated";
+
+/**
+ * The CHECKER's own three-valued vocabulary, as the case files report it.
+ *
+ * A case script drives its checker several times (inject → restore, sanctioned → new-file) and the
+ * checker answers 0 = green / 1 = violation / 3 = NOT-EVALUATED (`evaluated:false`, its input could
+ * not be read). Before this, every case folded "non-zero" into RED, so a checker that returned 3 in
+ * a GREEN-expected step produced the case's own `always-red` verdict — the string a reader takes as
+ * "this checker is broken". Measured on the CI host 2026-12-16:
+ *   `AssertionError: checkers that stayed red after restore: ["test-group-downgrade-check"]`
+ * while the same case passed in the static phase of the SAME run (13:57:41 `MUTATION …: pass`) — a
+ * case whose restore step could only be red because the checker could not read its snapshot.
+ * Exit 5 is therefore the case's declaration "the checker was NOT-EVALUATED", and the harness gives
+ * it its own cell: neither a violation (stayed-green / always-red) nor a pass.
+ */
+export const CASE_EXIT_CHECKER_NOT_EVALUATED = 5;
+/** The line a case writes when it exits 5: `checker-not-evaluated: <why>`. */
+export const CHECKER_NOT_EVALUATED_MARKER = "checker-not-evaluated:";
 
 // ── manifest parsing (AC1: run_static_checks + run_operational_checks + run_doc_checks + CI, never hand-written) ──
 
@@ -395,16 +424,24 @@ export function resolvePoolMax(env: NodeJS.ProcessEnv = process.env): number {
 function runCaseFile(
   casePath: string,
   workdir: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ status: number | null; signal: NodeJS.Signals | null; output: string }> {
   return new Promise((resolve) => {
     let out = "";
-    const child = spawn("bash", [casePath, workdir], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("bash", [casePath, workdir], { stdio: ["ignore", "pipe", "pipe"], env });
     child.stdout.on("data", (d) => (out += String(d)));
     child.stderr.on("data", (d) => (out += String(d)));
     child.on("error", () => resolve({ status: null, signal: null, output: out }));
     child.on("close", (status, signal) => resolve({ status, signal, output: out }));
   });
 }
+
+/** `--meta-inject checker-not-evaluated`: the env a case reads to put its checker into the
+ *  "unreadable input" state on purpose. ⛔ Not a second judgement path — the case, the checker and
+ *  the harness's classification are the same ones a real CI host drives; this only makes the
+ *  premise ARRIVABLE on a host whose git reads happen to succeed. */
+export const META_INJECT_CHECKER_NOT_EVALUATED = "checker-not-evaluated";
+export const FORCE_CHECKER_NOT_EVALUATED_ENV = "QUAY_MUTATION_FORCE_CHECKER_NOT_EVALUATED";
 
 /** Bounded retries for ENVIRONMENT-attributable precondition failures (the `bash -n` launcher never
  *  started, or was killed by a signal). Those two are properties of the MACHINE at that instant
@@ -502,6 +539,9 @@ export interface RunOutcome {
   results: Map<string, CaseResult>;
   stayedGreen: string[];
   alwaysRed: string[];
+  /** Cases whose CHECKER answered exit 3 (NOT-EVALUATED) in a step where a verdict was expected.
+   *  Its own cell on purpose: neither `stayedGreen` (a finding) nor a pass (硬规则 3b). */
+  checkerNotEvaluated: string[];
   errorNames: string[];
   notEvaluated: string[];
   /** names of the checker set that carry no mutation case. */
@@ -550,7 +590,7 @@ export function verdictDetailLines(
   reason: string | undefined,
   output: string | undefined,
 ): string[] {
-  if (res !== "not-evaluated" && res !== "error") return [];
+  if (res !== "not-evaluated" && res !== "checker-not-evaluated" && res !== "error") return [];
   const lines: string[] = [];
   if (reason !== undefined) lines.push(`  reason: ${reason}`);
   const tail = (output ?? "")
@@ -582,6 +622,7 @@ export async function runCases(
     results: new Map(),
     stayedGreen: [],
     alwaysRed: [],
+    checkerNotEvaluated: [],
     errorNames: [],
     notEvaluated: [],
     uncovered: [],
@@ -635,7 +676,15 @@ export async function runCases(
   // Any --meta-inject short-circuits the case loop: the injection IS the broken state being
   // demonstrated (parser empty / loop skipped / detection inverted), so the gate must fail without
   // paying the cost of a real run. The per-case behavior is tested by the plain run.
-  const effectiveCases = opts.metaInject !== "" ? [] : caseList;
+  // ⛔ EXCEPT `checker-not-evaluated`: that one does not break the HARNESS — it makes the
+  // CHECKER's unreadable-input premise arrive on a host where git reads happen to succeed, so it
+  // must run exactly ONE real case (the one that honours the env) through the real classification.
+  const effectiveCases =
+    opts.metaInject === META_INJECT_CHECKER_NOT_EVALUATED
+      ? caseList.filter((n) => n === "test-group-downgrade-check")
+      : opts.metaInject !== ""
+        ? []
+        : caseList;
   out.executed = [...effectiveCases];
 
   const poolMax = resolvePoolMax();
@@ -645,6 +694,11 @@ export async function runCases(
   // the SAME text is already streamed as it completes (sink.caseOutput); keeping it here is what
   // makes the tail survive into `--json` mode, where the stream is suppressed entirely.
   const captured = new Map<string, string>();
+  // The forced-premise env (default: none — cases see exactly the caller's environment).
+  const caseEnv: NodeJS.ProcessEnv =
+    opts.metaInject === META_INJECT_CHECKER_NOT_EVALUATED
+      ? { ...process.env, [FORCE_CHECKER_NOT_EVALUATED_ENV]: "1" }
+      : process.env;
   for (const name of effectiveCases) {
     while (pending.size >= poolMax) await Promise.race(pending);
     const task = (async () => {
@@ -656,7 +710,7 @@ export async function runCases(
           channels.set(name, `#not-evaluated:${precondition}`);
           return;
         }
-        const r = await runCaseFile(casePath, workdir);
+        const r = await runCaseFile(casePath, workdir, caseEnv);
         captured.set(name, r.output);
         if (!json) sink.caseOutput(r.output);
         if (r.status === null) {
@@ -702,6 +756,21 @@ export async function runCases(
           res = "always-red";
           out.alwaysRed.push(name);
           break;
+        case CASE_EXIT_CHECKER_NOT_EVALUATED: {
+          // The checker answered exit 3 where the case expected 0/1 — an UNREADABLE INPUT, not a
+          // broken checker. Its own cell, with the case's own reason line when it printed one.
+          res = "checker-not-evaluated";
+          out.checkerNotEvaluated.push(name);
+          const said = String(captured.get(name) ?? "")
+            .split("\n")
+            .reverse()
+            .find((l) => l.trim().startsWith(CHECKER_NOT_EVALUATED_MARKER));
+          out.notEvaluatedReasons.set(
+            name,
+            said ? said.trim().slice(CHECKER_NOT_EVALUATED_MARKER.length).trim() : `case exited ${CASE_EXIT_CHECKER_NOT_EVALUATED} (its checker was not-evaluated; no reason line printed)`,
+          );
+          break;
+        }
         default:
           res = "error";
           out.errorNames.push(name);
@@ -727,7 +796,9 @@ export async function runCases(
   // the one failure mode this whole instrument exists to prevent. A violation is a verdict; a
   // not-evaluated case cannot cancel it. Both are still reported (JSON `not_evaluated`, the plain
   // `not-evaluated:` block), so neither state is hidden by the other.
-  else if (out.notEvaluated.length > 0) out.overall = 3;
+  // `checkerNotEvaluated` joins this branch: a checker that answered 3 in a step where the case
+  // expected a verdict is the SAME third state one layer up — an unreadable input, not a finding.
+  else if (out.notEvaluated.length > 0 || out.checkerNotEvaluated.length > 0) out.overall = 3;
   if (checkers.length === 0) {
     process.stderr.write(
       "checker-mutation-check: ERROR — manifest is EMPTY (parser found no checkers; is scripts/test.sh / .github/workflows present and parseable?)\n",
@@ -746,6 +817,14 @@ export async function runCases(
           : "every RED assertion inverted";
     process.stderr.write(`checker-mutation-check: [meta-inject ${mode}] ${why} — gate must fail\n`);
     out.overall = out.overall === 2 ? 2 : 1;
+  }
+  if (opts.metaInject === META_INJECT_CHECKER_NOT_EVALUATED) {
+    // NOT a gate-breaking injection: the checker's unreadable input is not a finding about the
+    // checker. The real run above decides (exit 3 / `evaluated:false` / its own cell); this line
+    // only makes the mode visible in the log.
+    process.stderr.write(
+      `checker-mutation-check: [meta-inject ${META_INJECT_CHECKER_NOT_EVALUATED}] the case's checker was forced into the unreadable-input state — the third value must be reported on its own, never as stayed-green/always-red\n`,
+    );
   }
   return out;
 }
@@ -776,13 +855,18 @@ export function runPlain(ctx: Ctx, m: Manifest, o: RunOutcome, opts: RunOptions)
     for (const n of o.uncovered) lines.push(`  - ${n}`);
   }
   lines.push(`errors: ${o.errorNames.length}`);
+  lines.push(`mutations_with_unreadable_checker: ${o.checkerNotEvaluated.length}`);
+  if (o.checkerNotEvaluated.length > 0) {
+    lines.push("checker not-evaluated (the checker answered exit 3 where a verdict was expected — ⛔ neither stayed-green nor always-red):");
+    for (const n of o.checkerNotEvaluated) lines.push(`  - ${n}  (${o.notEvaluatedReasons.get(n) ?? "reason not recorded"})`);
+  }
   lines.push(`not_evaluated: ${o.notEvaluated.length}`);
   if (o.notEvaluated.length > 0) {
     lines.push("not-evaluated (the case file could not be read/evaluated at all — ⛔ not a pass):");
     for (const n of o.notEvaluated) lines.push(`  - ${n}  (${o.notEvaluatedReasons.get(n) ?? "reason not recorded"})`);
   }
   lines.push(`duration_ms: ${o.durationMs}`);
-  if (o.notEvaluated.length > 0) {
+  if (o.notEvaluated.length > 0 || o.checkerNotEvaluated.length > 0) {
     lines.push(
       "RESULT: NOT-EVALUATED — at least one case file could not be evaluated (see the list above); a case that cannot report a verdict is never a pass.",
     );
@@ -837,7 +921,9 @@ export function runJsonLine(ctx: Ctx, m: Manifest, o: RunOutcome, opts: RunOptio
     `"uncovered":[${joinJsonNames(o.uncovered)}],"results":${resultsJson},` +
     `"duration_ms":${o.durationMs},"only":[${csvToJsonArray(opts.onlyCsv)}],` +
     `"checkers_executed":[${joinJsonNames(o.executed)}],` +
-    `"evaluated":${o.notEvaluated.length === 0},"not_evaluated":[${joinJsonNames(o.notEvaluated)}],` +
+    `"evaluated":${o.notEvaluated.length === 0 && o.checkerNotEvaluated.length === 0},` +
+    `"mutations_with_unreadable_checker":${o.checkerNotEvaluated.length},"checker_not_evaluated":[${joinJsonNames(o.checkerNotEvaluated)}],` +
+    `"not_evaluated":[${joinJsonNames(o.notEvaluated)}],` +
     `"not_evaluated_reasons":${reasonsJson}}\n`
   );
 }

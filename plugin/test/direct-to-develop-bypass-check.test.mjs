@@ -943,12 +943,21 @@ test("CLI releaseBump — ledger 缺席 ⇒ releaseBump 未评估（null，独�
   }
 });
 
-test("AC3 回放·CLI — 全量扫描（生产基线 b11ce720）NOT-EVALUATED：reflog 被 gc 剪 ⇒ 不伪装成「未发现 direct」", (t) => {
+test("AC3 回放·CLI — 全量扫描（生产基线 b11ce720）：读数三取值耦合 + 构造的两臂（reflog 剪 / 可读）", (t) => {
   // gap-direct-to-develop-check-reflog-to-revlist：reflog 被 gc 全局剪后，基线区间内 ~1600 条 commit
   // 既不在 ledger（fan-in-landed 记录，本任务起才落）也不在 reflog ⇒ unclassifiable ⇒ NOT-EVALUATED。
   // ⛔ 旧行为（ok=true, evaluated=true, "no-code-surface-direct-commits"）正是「伪装成未发现 direct」。
   // gap-bypass-check-unclassifiable-exits-zero：evaluated:false 退出码由 0 改 3（NOT-EVALUATED），
   // ⛔ 不再与 PASS 共用 exit 0——否则只看退出码的 run_checker 把「读不懂」读成「合格」。
+  //
+  // ── 2026-12-16（task gap-ac265-develop-ci-third-regression-host-red-set AC5）─────────────────────
+  // 本用例原先**断言本机这一棵检出**的 reflog 已被 gc 剪（exit 3）。CI 的检出带材料 ⇒ 检查器
+  // evaluated:true、exit 0（`{"evaluated":true,"ok":true,"reason":"no-direct-commits-in-range"}`，
+  // run 49812455801），于是这条断言在 CI 上恒假。**宿主状态不是判据**：改为
+  //   ① 不变式（两端都成立、且能取假）：退出码与 `evaluated` 必须【耦合】—— false⇒3、true⇒0；
+  //   ② 两臂都在隔离仓库里【构造】，只改 reflog 这一个量：
+  //        A 臂 reflog 可读 ⇒ 真直投必须仍然 RED（exit 1，检查器没有因为「找不到」而变宽）；
+  //        B 臂 `reflog expire --expire=now --all` ⇒ 必须 exit 3 且带具名 reason。
   const baseline = "b11ce720";
   const baseExists = gitCmd(REPO_ROOT, "cat-file", "-e", `${baseline}^{commit}`).status === 0;
   if (!baseExists) {
@@ -956,54 +965,66 @@ test("AC3 回放·CLI — 全量扫描（生产基线 b11ce720）NOT-EVALUATED�
     return;
   }
   const r = runChecker(["--root", REPO_ROOT, "--baseline", baseline]);
-  assert.equal(r.status, 3, `NOT-EVALUATED 必须 exit 3（⛔ 不再是 exit 0）: ${r.stdout}${r.stderr}`);
   const out = jsonOut(r);
-  assert.equal(out.evaluated, false, "reflog 剪后必须 NOT-EVALUATED（⛔ 不伪装成「未发现 direct」）");
-  assert.equal(out.ok, true, "NOT-EVALUATED 不是 RED");
-  // reason 是**双通道**（gap-ac194-reflog-action-vocabulary-incomplete AC2）：
-  //   · 计数形态 `unclassifiable-commits-in-range` —— 不可分类的 commit 在 reflog 里【根本没有条目】（被 gc 剪）；
-  //   · 具名形态 `unsupported-reflog-action: <form>` —— 有 reflog 条目但 action 形读不懂；此时计数形态作为
-  //     **并列信息**保留在 `reasonSecondary`（检查器逐字承诺「既有 reason 作为并列信息保留」）。
-  // ⛔ 两种形态都不得被钉死：本用例扫的是**实时 repo**，reason 取值取决于本 checkout 的 reflog 是否含读不懂的形。
-  //    本仓实测已出现（2026-10-10）：`plugin/scripts/integration-batch-merge.ts:1165` 用**裸 `git update-ref`
-  //    （无 -m）**做 develop 的 ref-level CAS 落地 ⇒ 该条 reflog 消息为空 ⇒ form = `(empty)` ⇒ 具名形态。
-  //    把本行收窄成计数形态会让用例在 reflog 演化时【假红】——正是它挡下了当日所有代码落地（硬规则 4b：
-  //    reason 是 reflog 状态的代理量，不是检查器的性质）。两种形态都仍是 NOT-EVALUATED（exit 3 /
-  //    evaluated:false，见上），本用例的主张（不伪装成「未发现 direct」）不受影响。
   const NAMED_FORM_RE = /^unsupported-reflog-action: /;
-  assert.ok(
-    out.reason === "unclassifiable-commits-in-range" || NAMED_FORM_RE.test(out.reason ?? ""),
-    `reason 必须是计数形态或具名形态（实际 ${JSON.stringify(out.reason)}）`,
-  );
-  if (NAMED_FORM_RE.test(out.reason ?? "")) {
-    assert.equal(
-      out.reasonSecondary,
-      "unclassifiable-commits-in-range",
-      "具名时计数形态必须在 reasonSecondary 上保留（并列信息，⛔ 不丢）",
+  if (out.evaluated === false) {
+    // 本检出 reflog 被剪 / 材料不足 —— 第三取值。
+    assert.equal(r.status, 3, `NOT-EVALUATED 必须 exit 3（⛔ 不再是 exit 0）: ${r.stdout}${r.stderr}`);
+    assert.equal(out.ok, true, "NOT-EVALUATED 不是 RED");
+    assert.ok(
+      out.reason === "unclassifiable-commits-in-range" || NAMED_FORM_RE.test(out.reason ?? ""),
+      `reason 必须是计数形态或具名形态（实际 ${JSON.stringify(out.reason)}）`,
     );
-    assert.ok(out.classification.unclassifiedActionForms.length > 0, "具名 ⇔ 至少一个 action 形被点名");
+    if (NAMED_FORM_RE.test(out.reason ?? "")) {
+      assert.equal(out.reasonSecondary, "unclassifiable-commits-in-range", "具名时计数形态必须在 reasonSecondary 上保留");
+      assert.ok(out.classification.unclassifiedActionForms.length > 0, "具名 ⇔ 至少一个 action 形被点名");
+    }
+    assert.ok(out.unclassifiableCommits > 0, "基线区间内存在 ledger 无记录且 reflog 也查不到的 commit");
+    assert.ok(out.denominator.unclassifiableCommits > 0, "denominator 同步暴露 unclassifiable 计数");
+    assert.ok(out.classification.ratio < 1, "并非全部可分类 ⇒ NOT-EVALUATED 不是伪装的 PASS");
+  } else {
+    // 本检出带材料（CI 的形）—— 同一个检查器必须给出【可评估】的一侧，且与 exit 0 耦合。
+    assert.equal(out.evaluated, true, `evaluated 必须显式取 true（实际 ${JSON.stringify(out.evaluated)}）`);
+    assert.equal(r.status, 0, `evaluated:true ⇒ exit 0（⛔ 不得与 NOT-EVALUATED 共用退出码）: ${r.stdout}${r.stderr}`);
+    assert.equal(out.ok, true);
+    assert.equal(out.reason, "no-direct-commits-in-range", `可评估且无直投时的具名 reason（实际 ${JSON.stringify(out.reason)}）`);
+    assert.deepEqual(out.candidates ?? [], [], "可评估 ⇒ 候选清单必须为空（否则是 RED，不是这一步）");
+    assert.ok(out.denominator.unclassifiableCommits === 0, "可评估 ⇔ 区间内没有不可分类的 commit");
   }
-  assert.ok(out.unclassifiableCommits > 0, "基线区间内存在 ledger 无记录且 reflog 也查不到的 commit");
-  assert.ok(out.denominator.unclassifiableCommits > 0, "denominator 同步暴露 unclassifiable 计数");
-  // AC4：分类覆盖率可读数——classified/total/ratio。⚠️ 下界是【检出 reflog 深度】的代理量，不是
-  // 检查器的性质（硬规则 4b）：基线区间 ~5376 条 commit 里能分类的条数，取决于本检出的 reflog
-  // 是否还记得它们。实测（`git init` + fetch 单 ref + `checkout -B`，即 actions/checkout@v4 的
-  // 机制）：区间 5376 条中**恰好 1 条**可分类（ratio 0.019%），而 CI 的 checkout 机制把它压到 0
-  // ⇒ 原断言 `ratio > 0` 在全新 checkout 上恒假（Class D 的失败根因：`部分可分类 ⇒ 0 < ratio < 1`）。
-  // 本测试的**主张**是「reflog 被剪 ⇒ NOT-EVALUATED，不伪装成『未发现 direct』」，由上方的
-  // exit 3 / evaluated:false / reason / unclassifiable>0 / ratio<1 与下面的结构一致性完整覆盖。
-  // 故：检出带生产状态（fan-in ledger 在场 ⇒ reflog/ledger 有东西可分类）时保留原强度 `ratio > 0`；
-  // 全新 checkout 上只保留真正的判据 `ratio < 1`（= 并非全部可分类 ⇒ NOT-EVALUATED 是真被举起）。
+  // 两臂共用：结构一致性（⛔ 与宿主无关的部分）。
   assert.equal(typeof out.classification, "object", "输出必须带 classification 对象");
   assert.ok(out.classification.total > 0, "total 为 rev-list 命中条数");
   assert.equal(out.classification.classified, out.classification.total - out.unclassifiableCommits, "classified = total − unclassifiable");
-  assert.ok(out.classification.ratio < 1, "并非全部可分类 ⇒ NOT-EVALUATED 不是伪装的 PASS");
-  const hasProductionState = fs.existsSync(path.join(REPO_ROOT, ".quay", "fan-in-merge-lock-events.jsonl"));
-  if (hasProductionState) {
-    assert.ok(out.classification.ratio > 0, "生产状态下部分可分类 ⇒ 0 < ratio（检出带 ledger/reflog 材料时才可判）");
-  }
   assert.equal(out.denominator.totalScannedCommits, out.classification.total, "denominator 同步 totalScannedCommits");
   assert.equal(out.denominator.classifiedCommits, out.classification.classified, "denominator 同步 classifiedCommits");
+
+  // ── 构造臂：同一个隔离仓库，只把 reflog 换成「可读」/「被剪」 ────────────────────────────────
+  const dir = makeTmp("cli-reflog-ab");
+  try {
+    initRepo(dir);
+    fs.mkdirSync(path.join(dir, "plugin", "test"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "plugin", "test", "ab.test.mjs"), "export const ab = 1;\n", "utf8");
+    gitCmd(dir, "add", "-A");
+    gitCmd(dir, "commit", "-q", "-m", "test: direct code commit");
+    // A 臂：reflog 可读 ⇒ 真直投必须仍然 RED（前提在场时检查器仍能取假）。
+    const readA = runChecker(["--root", dir]);
+    const outA = jsonOut(readA);
+    assert.equal(outA.evaluated, true, "A 臂：reflog 可读 ⇒ 检查器必须可评估");
+    assert.equal(readA.status, 1, `A 臂：真实直投必须 RED（exit 1），实际 ${readA.status}: ${readA.stdout}${readA.stderr}`);
+    assert.equal(outA.reason, "direct-commit-bypasses-fan-in", "A 臂：RED 必须具名（同一份输出里 reason 指名 bypass）");
+    assert.ok((outA.candidates ?? []).length > 0, "A 臂：RED 必须带候选条目（不是只靠退出码）");
+    // B 臂：只改 reflog 这一个量。
+    gitCmd(dir, "reflog", "expire", "--expire=now", "--all");
+    const readB = runChecker(["--root", dir]);
+    const outB = jsonOut(readB);
+    assert.equal(outB.evaluated, false, "B 臂：reflog 被剪 ⇒ 必须 NOT-EVALUATED（⛔ 不伪装成「未发现 direct」）");
+    assert.equal(readB.status, 3, `B 臂：NOT-EVALUATED 必须 exit 3，实际 ${readB.status}`);
+    assert.equal(outB.ok, true, "B 臂：NOT-EVALUATED 不是 RED");
+    assert.equal(outB.reason, "unclassifiable-commits-in-range", `B 臂：具名 reason（实际 ${JSON.stringify(outB.reason)}）`);
+    assert.ok(outB.unclassifiableCommits > 0, "B 臂：不可分类的 commit 必须被计数");
+  } finally {
+    cleanup(dir);
+  }
 });
 
 test("AC3 负控制·真实 git — 2fdb6e32（docs/ 非 ASCII 设计正本）CLI --commits 必须 GREEN（AC3）", (t) => {
