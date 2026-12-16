@@ -1,7 +1,7 @@
 ---
 id: gap-quay-report-webui-delivery
 title: Quay Web UI delivers full-history reports with display-only windows
-status: todo
+status: ready
 labels:
   - gap
 parent: null
