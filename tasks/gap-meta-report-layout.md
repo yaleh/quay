@@ -2,7 +2,7 @@
 id: gap-meta-report-layout
 title: AC-989 reads a production carrier (.quay/report-goal-920.json) that no
   mechanism in the repo writes
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
