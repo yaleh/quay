@@ -25,17 +25,17 @@ goal_ac: AC-989
 - `loop.report_refresh:` 只用于调节奏/关停（`enabled:false` 记 `not-evaluated:disabled`、零 run；写坏记 `failed`）。
 - `plugin/probes/report-refresh.md`：tracked 见证面，指名 `plugin/scripts/report-refresh-routine.ts` 与载体路径。
 - 持久窗口（`.quay/routine-last-run.json`）在**尝试前**落痕（与 `throughput-ab-refresh` 同策）：窗口是限速器不是成功账本——一次 ~7s 全量扫描若每轮重试就成了 duty cycle；「试过且失败」与「没试」由 Fact 的 state/action 区分。
-- **同族兄弟 AC-991 的缺口一并补掉**（硬规则 5b：修一个实例要 grep 同族）：载体现在声明自己的节奏 `refreshIntervalMinutes`（`ExecuteRunOptions`→`buildGoalCarrier`，由例程把自己的 interval 交给写相）。⛔ 服务从不凭空造一个节奏：人工跑的那条路径仍写 `null`（AC-991 读作「没有可用节奏」），写者仍只有一个。
+- **同族兄弟 AC-991 的缺口一并补掉**（硬规则 5b：修一个实例要 grep 同族）：载体现在声明自己的节奏 `refreshIntervalMinutes`（`ExecuteRunOptions`→`buildGoalCarrier`，由例程把自己的 interval 交给写相）。⛔ 服务从不凭空造一个节奏：人工跑的那条路径仍写 `null`（AC-991 读作「没有可用节奏」），写者仍只有一个。**且「未声明本节奏的年轻载体」是状态变化而非间隔**：它绕过持久窗口一次（按观测签名，同 `@producer_identity@attempt` 纪律），否则一次性载体最多能冒充「机制在刷」整个 interval。
 
-实测（worktree 代码，生产 store 实跑一轮，2026-12-17）：
-- `report-refresh: verified — refreshed … (3554 tasks, snapshot snap:1f7876d8…)`，墙钟 7.07s（全量扫描，零模型调用）。
-- 同一工作区里 AC-989 的判据从 exit 3 变 **exit 0**（先前无载体）。
+实测（worktree 代码，生产 store 实跑，2026-12-17）：
+- `report-refresh: verified — refreshed … (3554 tasks, 12219 sections, snapshot snap:8d16db23…)`，墙钟 ~7s（全量扫描，零模型调用）。
+- 生产工作区里 AC-989 判据从 exit 3（16 轮 not-evaluated）变 **exit 0**；同载体上 **AC-991 也 exit 0**（`{"ageMinutes":0.1,"intervalMinutes":720}`）。
 - 例程表装配行（driver 启动日志）在段缺席时走 default-on 分支并点名 demand 文件；未装配分支与「声明过但关掉」不同形。
 
 ## Acceptance Criteria
 - [x] `node --test plugin/test/report-refresh-routine.test.mjs && grep -q 'report-refresh-routine[.]ts' plugin/probes/report-refresh.md` ⇒ 在没有任何人跑过 `quay report run` 的 fixture 工作区里，质量驱动的例程表跑一轮即写出 `.quay/report-goal-920.json`（goals 状态的 projection，不是第二套生成器），且 tracked probe 规格指名该产出者；测试失败即声明未达成。
 
-  证据：上述命令在任务 worktree 实跑 `test exit=0`（8 臂全绿）/ `grep exit=0`。臂 C 在 fixture 工作区（2 任务、从未跑过报告）经 `qualityGateRoutines(root, {reportRefreshRoutine}).find(name==="report-refresh").run()` 跑一轮后 `.quay/report-goal-920.json` 出现且 `readGoalCarrier(root).state=ok / evaluated=true`，并把 `goals/AC-989-…md` 里**读出**（非本文件重写）的判据在该 fixture 里执行得到 exit 0；同时把 `goals/AC-991-…md` 的判据也读出并对同一载体执行得到 exit 0（载体声明 `refreshIntervalMinutes=720` 且在 2× 内）。负控制：臂 D 无 demand ⇒ 例程表无该条目且载体不存在；臂 E `enabled:false` ⇒ `disabled` 且零写入；臂 F 空 task store ⇒ 报告跑出 `evaluated:false` 载体而例程记 `failed`（「写过了」≠「满足了」，尝试记入窗口以免失败变 duty cycle）；臂 C2 人工跑一次报告 ⇒ 载体 `refreshIntervalMinutes=null`（服务不造节奏）；臂 G 载体已在 interval 内且是真实测量 ⇒ 零重跑、字节不变。臂 A 还核 probe 规格是 `git ls-files --error-unmatch` 认得的 tracked 文件。
+  证据：上述命令在任务 worktree 实跑 `test exit=0`（**9 臂全绿**）/ `grep exit=0`。臂 C 在 fixture 工作区（2 任务、从未跑过报告）经 `qualityGateRoutines(root, {reportRefreshRoutine}).find(name==="report-refresh").run()` 跑一轮后 `.quay/report-goal-920.json` 出现且 `readGoalCarrier(root).state=ok / evaluated=true`，并把 `goals/AC-989-…md` 里**读出**（非本文件重写）的判据在该 fixture 里执行得到 exit 0；同臂把 `goals/AC-991-…md` 的判据也读出并对同一载体执行得到 exit 0（载体声明 `refreshIntervalMinutes=720`）。负控制：臂 D 无 demand ⇒ 例程表无该条目且载体不存在；臂 E `enabled:false` ⇒ `disabled` 且零写入；臂 F 空 task store ⇒ 报告跑出 `evaluated:false` 载体而例程记 `failed`（「写过了」≠「满足了」，尝试记入窗口以免失败变 duty cycle）；臂 C2 人工跑一次报告 ⇒ 载体 `refreshIntervalMinutes=null`（服务不造节奏）；臂 G 载体已在 interval 内且是真实测量 ⇒ 零重跑、字节不变；臂 H 年轻但**未声明本节奏**的载体 ⇒ 本轮即重跑（状态变化绕过窗口），且同一观测只绕一次（下一轮 `current`）。臂 A 还核 probe 规格是 `git ls-files --error-unmatch` 认得的 tracked 文件。
 
 ## Definition of Done
 - [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
