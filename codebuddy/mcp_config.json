@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "quay": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["~/.local/share/quay/quay.js", "mcp"]
+    }
+  }
+}
