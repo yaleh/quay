@@ -263,6 +263,8 @@ test("AC2 — clean exits are not revived: graceful-stop / drain-complete / self
     codes["graceful-stop"] = JSON.parse(line).code;
   }
 
+  // A visible reading (the task's AC2 quotes it): the three exit codes measured on REAL anchor processes.
+  console.log(`[anchor-restart-policy] clean-exit codes: ${JSON.stringify(codes)}`);
   assert.deepEqual(codes, { "self-refresh": 0, "drain-complete": 0, "graceful-stop": 0 }, `the three clean exits must all be exit 0: ${JSON.stringify(codes)}`);
 });
 
