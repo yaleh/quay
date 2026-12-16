@@ -163,6 +163,10 @@ export async function run(argv, ctx = {}) {
     // gap-provider-switch-no-dedicated-entry-point: `provider switch` reports a machine-readable
     // document (what changed, why a refusal happened), so it takes --json like `config validate`.
     (cmd === "provider" && sub === "switch") ||
+    // gap-quay-semantic-section-contract-cache: `report plan` prints ONE machine-readable document
+    // (and `--json` is a no-op for it, exactly as for `suite` — but an invalid `--format` must still
+    // fail fast instead of being silently ignored).
+    (cmd === "report") ||
     (cmd === "config" && ["validate", "check"].includes(sub));
   if (jsonFlag === null && jsonCommands) {
     console.error(`Error: unsupported --format value ${JSON.stringify(flags.format)} (only "json" is supported; use --json instead of --format for non-JSON output)`);
@@ -242,9 +246,14 @@ export async function run(argv, ctx = {}) {
   // `.quay/verification-round.jsonl`), so an external consumer renders the Tests page by spawning
   // this verb instead of reading quay's internal 100 MB+ ledger with its own parser.
   if (cmd === "suite") return (await import("../src/cli/suite.ts")).handleSuite(ctx);
+  // GOAL-920 (gap-quay-semantic-section-contract-cache): `quay report plan` — the ZERO-model-call
+  // projection of the whole task store onto the canonical section contract + extraction cache
+  // (shape states, per-section semantic keys, hit/miss/deferred, rebuildable cache scope).
+  // `run`/`status`/`cancel`/`show`/`latest`/`validate` are gap-quay-full-history-report-generation's.
+  if (cmd === "report") return (await import("../src/cli/report.ts")).handleReport(ctx);
 
   // QX-005: updated fallback with --help hint (UQ-001/UQ-002).
-  console.error("usage: quay <adr|goal|meta|init|task list|view|create|edit|check|log|trace|gate|gate-log|complete|adjudicate|promote|retreat|run|migrate|provider|config validate|config check|action list|action run|serve|server start|server add|server stop|server restart|server status|mcp|manager start|manager arm|driver|lanes|live-state|suite> ...\nRun `quay --help` for full usage documentation.");
+  console.error("usage: quay <adr|goal|meta|init|task list|view|create|edit|check|log|trace|gate|gate-log|complete|adjudicate|promote|retreat|run|migrate|provider|config validate|config check|action list|action run|serve|server start|server add|server stop|server restart|server status|mcp|manager start|manager arm|driver|lanes|live-state|suite|report plan> ...\nRun `quay --help` for full usage documentation.");
   process.exitCode = 1;
     }
 }

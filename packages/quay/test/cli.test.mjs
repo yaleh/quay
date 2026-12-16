@@ -1273,11 +1273,14 @@ async function block14(workspaceRoot) {
     // synopsis line is exactly the drift this assertion exists to catch, so the list is widened here
     // in the same change that adds the route. `lanes` joined it the same way with
     // gap-cli-lanes-json-verb-for-gantt-consumers; `suite` with
-    // gap-suite-read-verb-current-and-recent-rounds.)
+    // gap-suite-read-verb-current-and-recent-rounds; `report` with
+    // gap-quay-semantic-section-contract-cache — a new route with no synopsis line is exactly the
+    // drift this assertion exists to catch, so the list is widened here in the same change that
+    // adds the route.)
     const dispatchVerbs = [
       "adr", "goal", "meta", "task", "action", "serve", "server", "mcp", "init", "config", "gate",
       "gate-log", "complete", "adjudicate", "promote", "retreat", "run", "migrate", "provider",
-      "manager", "driver", "lanes", "live-state", "suite",
+      "manager", "driver", "lanes", "live-state", "suite", "report",
     ];
     const missing = dispatchVerbs.filter((v) => !synopsisVerbs.includes(v));
     const extra = synopsisVerbs.filter((v) => !dispatchVerbs.includes(v));
@@ -2089,11 +2092,15 @@ function block28() {
   // usage line is built from — so a verb legitimately added there can never be reported as drift by
   // this gate. That is not hypothetical: AC-256 added `restart`, the usage line grew it, and this
   // hand-copied list (the only place it was missing) turned the whole file red.
+  // `report plan` joins them for the same reason: the verb family dispatches on `sub` inside
+  // src/cli/report.ts (run|status|… belong to gap-quay-full-history-report-generation), exactly
+  // like config/manager/server — not via a `cmd && sub` route in quay.ts.
   const handlerSubs = [
     "config validate",
     "config check",
     "manager start",
     "manager arm",
+    "report plan",
     ...SERVER_VERBS.map((v) => `server ${v}`),
   ];
   const expected = new Set([...new Set(dispatchTopLevel), ...dispatchSubs, ...handlerSubs]);
