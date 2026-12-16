@@ -34,3 +34,11 @@ extra: {}
 - `plugin/scripts/driver-carrier-readings.ts`
 - `plugin/test/meta-driver.test.mjs`
 - `tasks/gap-meta-tail-window-bytes.md`
+
+## Blocker
+
+**2026-12-16T11:15:56.116Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- run_id：wk-prod-anchor
+- session_id：051ba5ab-fa09-4759-b746-4c8df2f11445
