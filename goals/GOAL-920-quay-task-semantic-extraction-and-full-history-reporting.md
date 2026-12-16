@@ -1,10 +1,17 @@
 ---
 id: GOAL-920
 title: Quay task semantic extraction and full-history reporting
-status: draft
+status: active
 kind: goal
 origin: 用户 2026-12-16 明确裁定：Quay 专注高质量、高效地维护 task 语义信息、生成完整全历史报告并在 Quay Web UI
   交付；不引入费用、用户、租户或预算管理。
+activatedAt: 2026-12-16T08:15:08.094Z
+statusLog:
+  - at: 2026-12-16T08:15:08.095Z
+    from: draft
+    to: active
+    actor: goal-cli
+    reason: ""
 ---
 ## 命题
 
