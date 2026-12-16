@@ -1111,9 +1111,10 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
         host: "anchor",
         // 内核 bundle 同步读数（每趟 pass 重写；`KernelBundleSyncState` 六态各自独立，⛔ 不与 fresh 同形）。
         bundle: bundleReading,
-        // 内存包络读数（**本进程的 cgroup 直接量**，见上面 envelopeReading 的注释）：`envelope:"scope"`
-        // 带 `{unit, memoryMax, source}`；`envelope:"none"` 带**具名 reason**（无 systemd / 不在本机制的
-        // scope 内 / 读不到 cgroup）——⛔ 两态各自独立，⛔ 不与「有包络」同形（硬规则 3b）。放在这里而不是
+        // 内存包络读数（**本进程的 cgroup 直接量**，见上面 envelopeReading 的注释）：`envelope:"service"`
+        // （2026-12-16 起的生产形态）/ `"scope"`（旧形态，滚动重启窗口内仍会被读到）带
+        // `{unit, memoryMax, source}`；`envelope:"none"` 带**具名 reason**（无 systemd / 不在本机制的
+        // 单元内 / 读不到 cgroup）——⛔ 各态独立，⛔ 不与「有包络」同形（硬规则 3b）。放在这里而不是
         // 只留在 anchor 日志里：`anchor.json` 是 manager/外层/`server status` 已经在读的回读面。
         envelope: envelopeReading,
         // 接管异常读数（D3，`TakeoverRecord`）：无记录 ⇒ **null**，⛔ 与那三个具名态都不共用取值。
@@ -1488,6 +1489,11 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
         log(`${ts()} anchor: self-refresh spawn FAILED (${r.error ?? "no pid"}) — staying up rather than dying`);
       } else {
         await new Promise<void>((res) => setTimeout(res, 1000));
+        // ⚠️ `r.pid` 是**替换 anchor 自己的 pid**，⛔ 不是 `systemd-run` 的 launcher pid：替换者自
+        // 2026-12-16 起是一个 `--unit=quay-anchor-*.service`（带 `Restart=on-failure`），而**服务单元
+        // 会 fork** —— `spawn` 返回的 pid 是那个立刻退出的 launcher。`spawnAnchor` 因此把
+        // `systemctl --user show <unit> -p MainPID` 的结果作为 pid 返回（`resolveAnchorSpawnPid`）；
+        // 若这里拿到的是 launcher pid，下面这条 1s 存活检查会**永远**假红，自刷新就再也不交棒。
         if (!pidAlive(r.pid)) {
           log(`${ts()} anchor: replacement pid=${r.pid} died within 1s — staying up rather than dying`);
         } else {

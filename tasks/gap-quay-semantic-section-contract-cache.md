@@ -52,3 +52,11 @@ extra:
 - plugin/test/quay-semantic-fingerprint.test.mjs (new)
 - plugin/test/quay-semantic-store-replay.test.mjs (new)
 - tasks/gap-quay-semantic-section-contract-cache.md
+
+## Blocker
+
+**2026-12-16T10:00:51.572Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: __PERFILE__ duration_ms=12522 packages/quay/test/cli.test.mjs passed=false end_ms=1797414462920 cpu_ms=26217.422 mem_peak_kb=151948 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/cli.test.mjs,packages/quay/test/cli.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：44e79b13-403f-49d1-b150-dbb987edeae2
