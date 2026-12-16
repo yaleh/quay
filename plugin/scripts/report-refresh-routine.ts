@@ -1,0 +1,674 @@
+#!/usr/bin/env node --experimental-strip-types
+// report-refresh-routine.ts — GOAL-920 / AC-990: the AC-989 carrier has no standing producer.
+//
+// THE DEFECT (measured 2026-12-17, task gap-meta-report-refresh-routine). AC-989's criterion reads
+// `.quay/report-goal-920.json` every round. Every writer of that path is an ON-DEMAND surface:
+// `prepareReportRun` / `executeReportRun` are called by `cli/report.ts`, `mcp-handlers.ts` and
+// `serve/report-routes.ts` and by nothing else (comment-masked grep, tests excluded) — the carrier's
+// write phase in `report-service.ts` only runs when a human/MCP/Web-UI asks for a report. `plugin/
+// probes/` had no report spec and `.quay/config.yml` declared no report routine ⇒ in every round
+// where nobody had just run `quay report run` the carrier is ABSENT and the criterion exits 3
+// (NOT-EVALUATED). Measured: `divergences[4].repeatCount = 16` (2026-12-16T18:47:53Z). Both
+// AC-989-linked tasks are `done`, so no future dispatch re-runs a report either: the carrier is
+// gitignored runtime state and a single manual run satisfies the criterion for exactly one round.
+//
+// WHAT THIS MODULE IS. The standing producer: a Layer-1b routine of the quality driver, the same
+// declarative family as `throughput-ab-refresh` / `host-readiness` / `instrument-decay`. Every DUE
+// round it runs the report service's OWN pipeline (`prepareReportRun` + `executeReportRun`) over the
+// workspace's task store, and the service's existing write phase is what projects the AC-989
+// carrier. ⛔ THIS MODULE IS NOT A SECOND GENERATOR: it composes no carrier document and derives no
+// reading of its own — it triggers the one write path and then READS THE CARRIER BACK from disk, so
+// "the round wrote it" is judged on the bytes that landed, not on the round's own intent (硬规则 4c).
+//
+// THE ROUND, IN ORDER (every early return names WHICH gate stopped it):
+//   ① a malformed `loop.report_refresh:` section               ⇒ `failed`, zero run
+//   ② `enabled:false` (kill switch)                            ⇒ `not-evaluated:disabled`, zero run
+//   ③ halted                                                   ⇒ `not-evaluated`, zero run (halt gates
+//      the spawn, ⛔ not the routine track: the carrier reading above it still happens)
+//   ④ the carrier is a real measurement AND younger than the interval ⇒ `verified`, action
+//      `current`, zero run (somebody else's report run already refreshed it — a second full-store
+//      scan would buy nothing)
+//   ⑤ inside the durable window                                ⇒ `not-evaluated:not-due`, zero run
+//   ⑥ run the report pipeline once:
+//        · the report cannot be executed / the run fails       ⇒ `failed:<named reason>`
+//          (a failed run does NOT touch the carrier — the service only installs it in the write phase
+//           of a SUCCEEDED run)
+//        · carrier absent / unreadable after the run           ⇒ `failed:carrier-absent|carrier-unreadable`
+//        · carrier present but `evaluated:false`                ⇒ `failed:<the carrier's own reason>`
+//          (the report ran; the AC-989 readings do not hold. ⛔ never 「written ⇒ done」)
+//        · carrier present and `evaluated:true`                 ⇒ `verified`, action `refreshed`
+//      The durable window is advanced on EVERY ATTEMPT, success or failure (the sibling
+//      `throughput-ab-refresh` policy, same reason): the window is a RATE LIMITER, not a success
+//      ledger. A round that fails (unreadable store, `evaluated:false` carrier) is retried once per
+//      interval; advancing only on success would turn a persistent failure into a duty cycle —
+//      a ~7s whole-store scan on every driver round. The Fact's `state`/`action` is what keeps
+//      「attempted and failed」 apart from 「did not attempt」 (硬规则 3b); the window does not.
+//
+// WHY "THE CARRIER IS ABSENT" IS THE DEFAULT-ON DECLARATION. The sibling `throughput-ab-refresh`
+// is default-on when its carrier exists — the carrier's presence is the declaration. That trigger
+// CANNOT work here: the carrier's absence IS the defect. So this routine's assembly input is the
+// TRACKED WRITER OF THE QUESTION: a `goals/*.md` criterion that reads `CARRIER_REL` (today
+// `goals/AC-989-*.md`). That is a tracked declaration (a task branch can carry it, a gitignored
+// `.quay/config.yml` cannot), it is workspace-specific (a third-party host's `goals/` never names
+// this carrier ⇒ no routine is assembled there, and no GOAL-920 artifact is written into someone
+// else's workspace), and it is the exact condition that makes a standing producer necessary: *some
+// criterion evaluates this path every round*. `loop.report_refresh:` exists only to tune the
+// cadence or to switch it off, and a declared section is ALWAYS observable (disabled / failed
+// readings) — `plugin/probes/report-refresh.md` is the tracked witness that names this producer.
+//
+// ⛔ REPORT-ONLY / NOT A JUDGE: this module files no task, writes no goal and adjudicates no
+// criterion. Whether the carrier's readings satisfy AC-989 is the goal driver's question; the round
+// only records what it found. ⛔ NOT on the fan-in / scoped-gate / suite hot path — it scans the
+// whole task store, so it belongs on a cadence, never in a per-task gate (the
+// `gap-fan-in-remove-archguard-gate` lesson).
+//
+// CLI (the same code path the routine body uses, so "it ran" and "it was scheduled" never diverge):
+//   node --experimental-strip-types plugin/scripts/report-refresh-routine.ts \
+//     [--root <workspace>] [--json] [--no-run]
+// exit 0 = the round finished and the carrier is a verified measurement (or already current)
+// exit 1 = the round ran but the carrier is NOT evaluated / absent / unreadable (a named reason)
+// exit 2 = usage error
+// exit 3 = NOT-EVALUATED (disabled / halted / not due — ⛔ never folded into 0)
+
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { pathToFileURL } from "node:url";
+import { isDue, parseTrigger } from "./routine-scheduler.ts";
+import { resolveKernelPluginRoot, resolveQuayCodeRoot, resolveQuaySrcModule, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+import { resolveTaskCliEntry } from "./routine-file-gate.ts";
+import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
+import { isDirectEntry, parseArgs as baseParseArgs, helpExit } from "./gate-script-base.ts";
+import { readLoopSectionConfig } from "./loop-section-config.ts";
+import { parse as parseYaml } from "yaml";
+
+/** The routine's name — ONE key in `.quay/routine-last-run.json` (a shared map; names never collide). */
+export const ROUTINE_NAME = "report-refresh";
+
+/** The tracked witness spec (plugin/probes/report-refresh.md is what AC-990 reads). */
+export const PROBE_SPEC_NAME = "report-refresh";
+
+/** The producer this spec is the witness for — written ONCE, here, and compared with the spec by
+ *  `plugin/test/report-refresh-routine.test.mjs` (a second literal would drift). */
+export const PRODUCER_REPO_REL = "plugin/scripts/report-refresh-routine.ts";
+
+/** The carrier AC-989 evaluates. Runtime state, gitignored per-carrier (`.gitignore`); its path is
+ *  REPORT_LAYOUT.goalCarrierFile in `packages/quay/src/report/report-snapshot.ts` — this constant is
+ *  pinned to it by the test, ⛔ not re-derived at run time (no module import at load time). */
+export const CARRIER_REL = path.posix.join(".quay", "report-goal-920.json");
+
+/** Default cadence: 12h. The report is a full-store scan (a deterministic map/reduce over the
+ *  extraction cache, ZERO model calls) — cheap enough to be routine, heavy enough not to be a
+ *  per-round duty. A declared `interval` may raise or lower it; the floor stops a mistyped
+ *  `interval:1m` from rescanning the store on every driver tick. */
+export const DEFAULT_INTERVAL_MINUTES = 720;
+export const INTERVAL_FLOOR_MINUTES = 60;
+
+// ── config: `.quay/config.yml` `loop.report_refresh:` (the OPTIONAL tuning/kill-switch face) ─────
+
+export interface ReportRefreshConfig {
+  enabled: boolean;
+  intervalMinutes: number;
+}
+export interface ReportRefreshConfigRead {
+  present: boolean;
+  config: ReportRefreshConfig | null;
+  error: string | null;
+}
+
+const configBad = (why: string): string => `FAIL-CLOSED: loop.report_refresh ${why}`;
+
+/** Parse ONE `loop.report_refresh:` section. `enabled` is REQUIRED and boolean (the sibling tracks'
+ *  grammar — a section that cannot say whether it is on is a bad declaration, not a default);
+ *  `interval` is OPTIONAL and, when present, must be `interval:<N>m` with N >= the floor. */
+export function parseReportRefreshSection(raw: unknown): { config: ReportRefreshConfig | null; error: string | null } {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { config: null, error: configBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
+  }
+  const rec = raw as Record<string, unknown>;
+  if (typeof rec.enabled !== "boolean") {
+    return { config: null, error: configBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
+  }
+  if (rec.enabled === false) return { config: { enabled: false, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: null };
+  if (rec.interval === undefined || rec.interval === null) {
+    return { config: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: null };
+  }
+  if (typeof rec.interval !== "string") {
+    return { config: null, error: configBad(`'interval' must be a string of the form interval:<N>m (got ${JSON.stringify(rec.interval)})`) };
+  }
+  let trigger: { kind: string; minutes?: number };
+  try {
+    trigger = parseTrigger(rec.interval);
+  } catch (e) {
+    return { config: null, error: configBad(`invalid 'interval' — ${(e as Error).message}`) };
+  }
+  if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
+    return { config: null, error: configBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
+  }
+  if (trigger.minutes < INTERVAL_FLOOR_MINUTES) {
+    return { config: null, error: configBad(`interval ${trigger.minutes}m is below the ${INTERVAL_FLOOR_MINUTES}m floor — a round scans the whole task store and is refused, not silently rounded`) };
+  }
+  return { config: { enabled: true, intervalMinutes: trigger.minutes }, error: null };
+}
+
+/** Read `.quay/config.yml` `loop.report_refresh:`. No config file / no `loop:` / no section ⇒
+ *  `present:false` (this is NOT "off" — the demand reading below may still assemble the routine).
+ *  Malformed YAML or a bad section ⇒ `present:true` + `error` (fail-closed, and OBSERVABLE). */
+export function readReportRefreshConfig(workspaceRoot: string): ReportRefreshConfigRead {
+  return readLoopSectionConfig(workspaceRoot, "report_refresh", parseReportRefreshSection);
+}
+
+// ── demand: a tracked goal criterion that READS the carrier ──────────────────────────────────────
+
+export type CarrierDemandState = "present" | "absent" | "unreadable";
+export interface CarrierDemandRead {
+  state: CarrierDemandState;
+  /** The goal records whose criterion names the carrier (repo/workspace-relative file names). */
+  files: string[];
+  reason: string | null;
+}
+
+/** Does any TRACKED goal criterion evaluate the carrier this routine produces?
+ *
+ *  This is the routine's assembly input (see the header). Three states, ⛔ never collapsed: a
+ *  `goals/` directory that could not be read must not read as "nobody needs the carrier" (硬规则
+ *  3b) — it records `unreadable` with the errno. A goal file whose frontmatter cannot be parsed is
+ *  ALSO unreadable (an unreadable declaration is not an absent one). A `goals/` directory that does
+ *  not exist at all is `absent`: a workspace with no goal layer has no criterion to make stale. */
+export function readCarrierDemand(root: string): CarrierDemandRead {
+  const goalsDir = path.join(root, "goals");
+  let names: string[];
+  try {
+    names = fs.readdirSync(goalsDir).filter((n) => n.endsWith(".md")).sort();
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { state: "absent", files: [], reason: `no goals/ directory under ${root}` };
+    return { state: "unreadable", files: [], reason: `goals/ could not be read — ${(e as Error).message}` };
+  }
+  if (names.length === 0) return { state: "absent", files: [], reason: "goals/ holds no .md records" };
+  const hits: string[] = [];
+  for (const name of names) {
+    let text: string;
+    try {
+      text = fs.readFileSync(path.join(goalsDir, name), "utf8");
+    } catch (e) {
+      return { state: "unreadable", files: [], reason: `${name} could not be read — ${(e as Error).message}` };
+    }
+    if (!text.includes(CARRIER_REL)) continue;
+    // The path must be in the CRITERION the goal store runs, not in an origin/expect paragraph: a
+    // prose mention is not a reader (硬规则 2 — position, not keyword).
+    let criterion: unknown;
+    try {
+      if (!text.startsWith("---")) continue;
+      const end = text.indexOf("\n---", 3);
+      if (end < 0) continue;
+      criterion = (parseYaml(text.slice(3, end)) as Record<string, unknown> | null)?.criterion;
+    } catch (e) {
+      return { state: "unreadable", files: [], reason: `${name}: frontmatter is unparseable — ${(e as Error).message}` };
+    }
+    if (typeof criterion === "string" && criterion.includes(CARRIER_REL)) hits.push(name);
+  }
+  if (hits.length === 0) return { state: "absent", files: [], reason: `no goals/*.md criterion reads ${CARRIER_REL}` };
+  return { state: "present", files: hits, reason: null };
+}
+
+// ── the producer: the report service's OWN pipeline (⛔ no second generator) ──────────────────────
+
+export interface ReportRunSummary {
+  runId: string;
+  reportId: string | null;
+  phase: string;
+  /** Non-null when the run could not produce a report (the carrier is then untouched). */
+  error: string | null;
+}
+
+/** Resolve a quay-source module through the ONE layout-aware entry (`resolveQuaySrcModule`: source
+ *  checkout ⇒ `packages/quay/src/…`, shipped ⇒ `src/…`), fail-closed with the paths that were tried. */
+async function importQuaySrc(rel: string): Promise<Record<string, any>> {
+  const file = resolveQuaySrcModule(rel);
+  if (!file) {
+    const codeRoot = resolveQuayCodeRoot();
+    throw new Error(`quay source module ${rel} is unresolvable (code root ${codeRoot === null ? "unresolved" : codeRoot}; tried packages/quay/src/${rel} and src/${rel})`);
+  }
+  return import(pathToFileURL(file).href);
+}
+
+/** The workspace's task store, read through the NATIVE store's own parser (`task list --json` is that
+ *  parser's own CLI face — ⛔ never a second frontmatter parser).
+ *
+ *  WHY A SUBPROCESS AND NOT AN IMPORT. `packages/quay-native/src/store.ts` cannot be anchored on a
+ *  root: the shipped plugin carries no `packages/` tree (only the vendored bundle
+ *  `<pluginRoot>/vendor/quay-native/dist/quay-native.js`), so an in-process import of ANOTHER
+ *  package's SOURCE module is a MODULE_NOT_FOUND waiting for the first non-dev install — that is
+ *  exactly what `kernel-sibling-resolution-check` P4 (the AC-203 family) reds on. The layout must be
+ *  read from the ONE place that knows both layouts: `resolveTaskCliEntry` (routine-file-gate.ts). Its
+ *  source-checkout arm is anchored on quay's CODE root, ⛔ not the workspace root — the kernel's
+ *  installation is not the workspace (AC-203); its shipped arm is the vendored bundle.
+ *
+ *  `tasksDir` comes from the workspace config's active native provider when it can be read, else
+ *  `<root>/tasks` — the same fallback `malformed-task-check.ts` uses. It is handed to the child as
+ *  `QUAY_NATIVE_TASKS_DIR` (the `fileRoutineTask` discipline): the child's own `resolveTasksDir()`
+ *  reads env → repo root from cwd → cwd and never the config's `tasks_dir`, so without this the read
+ *  could land on a different directory than the config names.
+ *
+ *  ⛔ The CLI's plain `task list` is ALL-OR-NOTHING on a malformed file (store.ts `list()` re-throws;
+ *  only `listWithMalformed()` is tolerant, and the CLI does not expose it). Reaching this function's
+ *  return therefore really means "no malformed task files" — `malformed: []` is a consequence, not a
+ *  default. A malformed file surfaces as a NAMED `failed` round instead of a report that silently
+ *  omits the row (硬规则 3b: the two states must not look alike). */
+export async function readWorkspaceTaskStore(root: string): Promise<{
+  tasks: unknown[];
+  malformed: Array<{ file: string; error: string }>;
+  provider: string | null;
+  tasksDir: string;
+}> {
+  const codeRoot = resolveQuayCodeRoot();
+  if (!codeRoot) throw new Error("quay code root is unresolvable — the task store CLI cannot be located");
+  const cliArgv = resolveTaskCliEntry(codeRoot, resolveKernelPluginRoot());
+  if (!cliArgv) {
+    throw new Error(`the task store CLI is unresolvable (code root ${codeRoot}; tried <codeRoot>/packages/quay-native/bin/quay-native.ts and <pluginRoot>/vendor/quay-native/dist/quay-native.js)`);
+  }
+
+  let tasksDir = path.join(root, "tasks");
+  let provider: string | null = null;
+  try {
+    const cfg = await importQuaySrc("config.ts");
+    const loaded = cfg.loadConfig(root);
+    const active = cfg.activeProvider(loaded, "native");
+    if (active?.tasks_dir) {
+      tasksDir = path.resolve(loaded.workspaceRoot ?? root, active.tasks_dir);
+      provider = String(active.id ?? "native");
+    }
+  } catch {
+    // No readable config / no native provider: `<root>/tasks` is the store's own default location.
+  }
+  // ⛔ A workspace WITHOUT a task store must not have one CREATED as a side effect of a reading (the
+  // store's factory mkdirs its tasks dir). An absent store is an empty reading (the report then
+  // installs a carrier whose readings are false, which the round records as `failed` — honest).
+  if (!fs.existsSync(tasksDir)) return { tasks: [], malformed: [], provider, tasksDir };
+
+  const res = spawnSync(process.execPath, [...cliArgv, "task", "list", "--json"], {
+    cwd: root,
+    env: { ...process.env, QUAY_NATIVE_TASKS_DIR: path.resolve(tasksDir) },
+    encoding: "utf8",
+    // The whole store WITH bodies measured 38 MB at 3.5k tasks; the default 1 MB buffer would ENOBUFS
+    // this read as a "failed" round on the real workspace.
+    maxBuffer: 512 * 1024 * 1024,
+    timeout: 300_000,
+  });
+  if (res.error) throw new Error(`task store read failed: the task CLI could not be spawned (${(res.error as Error).message})`);
+  if (res.status !== 0) {
+    const first = String(res.stderr ?? "").trim().split("\n")[0] || "no output";
+    throw new Error(`task store read failed: task list exit ${String(res.status)} — ${first}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(res.stdout);
+  } catch (e) {
+    throw new Error(`task store read failed: task list printed non-JSON (${(e as Error).message})`);
+  }
+  if (!Array.isArray(parsed)) throw new Error("task store read failed: task list must print a JSON array of tasks");
+  return { tasks: parsed, malformed: [], provider, tasksDir };
+}
+
+/** Run the report pipeline ONCE. This is the production write path (the same functions the CLI, the
+ *  MCP tool and the Web UI call); the AC-989 carrier is installed by `executeReportRun`'s write
+ *  phase. An ambiguous extraction namespace is REFUSED here, before the run, because a report that
+ *  silently mixes two contracts is worse than no report.
+ *
+ *  `refreshIntervalMinutes` is this routine's OWN cadence, handed to the write phase so the carrier
+ *  declares it (`GoalReportCarrier.refreshIntervalMinutes`, read by AC-991): the carrier must be
+ *  able to say 「a mechanism refreshes me every N minutes」, which a manual run cannot. */
+export async function runReportPipeline(root: string, now: () => number, refreshIntervalMinutes: number | null = null): Promise<ReportRunSummary> {
+  const service = await importQuaySrc("report/report-service.ts");
+  const resolved = service.resolveExtractionNamespace(root);
+  if (resolved.state === "ambiguous" || resolved.state === "unreadable") {
+    throw new Error(`the extraction namespace is ${resolved.state} — ${resolved.reason ?? "no reason recorded"} (refusing to generate a report that would mix contracts)`);
+  }
+  const store = await readWorkspaceTaskStore(root);
+  const prepared = service.prepareReportRun({
+    root,
+    tasks: store.tasks,
+    malformed: store.malformed,
+    provider: store.provider,
+    namespace: resolved.namespace,
+    execution: "inline",
+    now: () => new Date(now()),
+  });
+  const result = await service.executeReportRun({ root, runId: prepared.runId, refreshIntervalMinutes, now: () => new Date(now()) });
+  return {
+    runId: prepared.runId,
+    reportId: result.report?.reportId ?? null,
+    phase: result.run?.phase ?? "unknown",
+    error: result.error ?? null,
+  };
+}
+
+// ── the carrier reading (three states + the freshness the gate needs) ────────────────────────────
+
+export type CarrierState = "ok" | "absent" | "unreadable";
+export interface CarrierReading {
+  state: CarrierState;
+  /** The document's own `evaluated` (⛔ `null` = absent/unreadable, never `false` by default). */
+  evaluated: boolean | null;
+  reason: string | null;
+  generatedAt: string | null;
+  runId: string | null;
+  reportId: string | null;
+  tasksScanned: number | null;
+  sections: number | null;
+  snapshotHash: string | null;
+  /** The cadence the carrier DECLARES (AC-991). `null` = the document declares none — a one-shot
+   *  carrier, not a live one. */
+  refreshIntervalMinutes: number | null;
+}
+
+/** Read the carrier through the SERVICE's own reader (so this module never decides what a valid
+ *  carrier document is). Three states stay apart: `absent` ("no carrier yet") is NOT `unreadable`
+ *  ("a carrier nothing can parse"). */
+export async function readCarrier(root: string): Promise<CarrierReading> {
+  const service = await importQuaySrc("report/report-service.ts");
+  const read = service.readGoalCarrier(root);
+  if (read.state !== "ok" || !read.carrier) {
+    return { state: read.state === "absent" ? "absent" : "unreadable", evaluated: null, reason: read.reason, generatedAt: null, runId: null, reportId: null, tasksScanned: null, sections: null, snapshotHash: null, refreshIntervalMinutes: null };
+  }
+  const c = read.carrier;
+  return {
+    state: "ok",
+    evaluated: c.evaluated === true,
+    reason: c.reason ?? null,
+    generatedAt: typeof c.generatedAt === "string" ? c.generatedAt : null,
+    runId: c.runId ?? null,
+    reportId: c.reportId ?? null,
+    tasksScanned: c.maintenance?.tasksScanned ?? null,
+    sections: c.maintenance?.sections ?? null,
+    snapshotHash: c.report?.snapshotHash ?? null,
+    refreshIntervalMinutes: typeof c.refreshIntervalMinutes === "number" ? c.refreshIntervalMinutes : null,
+  };
+}
+
+/** Milliseconds since the carrier was written, or `null` when that cannot be read (absent /
+ *  unreadable / no parseable `generatedAt`). ⛔ `null` is NOT 「old」 and NOT 「fresh」 — the caller
+ *  records it as an unevaluated freshness, never as a value that happens to compare favourably. */
+function carrierAgeMs(reading: CarrierReading, now: number): number | null {
+  if (reading.state !== "ok" || !reading.generatedAt) return null;
+  const at = Date.parse(reading.generatedAt);
+  if (!Number.isFinite(at)) return null;
+  return Math.max(0, now - at);
+}
+
+// ── the round ────────────────────────────────────────────────────────────────────────────────────
+
+export interface ReportRefreshRunOptions {
+  /** Workspace root: the carrier lives at `<root>/<CARRIER_REL>` and the durable window at
+   *  `<root>/<ROUTINE_LAST_RUN_REL>` (⛔ never the driver process's cwd). */
+  root: string;
+  read: ReportRefreshConfigRead;
+  /** Round context — `halted` gates the RUN, not the routine track. */
+  halted?: boolean;
+  /** Seams: the clock, the durable-window path, the pipeline and the carrier reader. */
+  now?: () => number;
+  lastRunPath?: string;
+  runReport?: (root: string, now: () => number, refreshIntervalMinutes: number | null) => Promise<ReportRunSummary>;
+  readCarrier?: (root: string) => Promise<CarrierReading>;
+}
+
+const MINUTE_MS = 60_000;
+
+/** The durable key carrying the last cadence signature this routine ACTED on (a string, so it can
+ *  say 「the carrier declared no interval」 as `"null"`). One key pair, the sibling's
+ *  `@producer_identity@attempt` discipline: the signature is what makes the bypass once-per-observation. */
+export const CADENCE_ATTEMPT_KEY = `${ROUTINE_NAME}@cadence@attempt`;
+
+/** Record the cadence reading this round is about to act on (one read-modify-write, both keys). */
+function recordCadenceAttempt(lastRunPath: string, signature: string, ts: number): void {
+  const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
+  map[CADENCE_ATTEMPT_KEY] = signature;
+  map[`${ROUTINE_NAME}@cadence`] = ts;
+  fs.mkdirSync(path.dirname(lastRunPath), { recursive: true });
+  fs.writeFileSync(lastRunPath, JSON.stringify(map, null, 1), "utf8");
+}
+
+const fact = (state: Fact["state"], value: Record<string, unknown>, reason: string): Fact => ({ name: ROUTINE_NAME, value, state, reason });
+
+/** ONE due round. Order is the point: config → kill switch → halt → current → durable window →
+ *  the run. Every early return names WHICH gate stopped it, so "disabled", "not due", "halted",
+ *  "current" and "ran" never share a shape. */
+export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<Fact> {
+  const now = opts.now ?? Date.now;
+  const started = now();
+  const root = opts.root;
+  const runReport = opts.runReport ?? runReportPipeline;
+  const readCarrierFn = opts.readCarrier ?? readCarrier;
+  const read = opts.read;
+  const base: Record<string, unknown> = {
+    enabled: read.config?.enabled === true,
+    intervalMinutes: read.config?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES,
+    carrier: CARRIER_REL,
+  };
+
+  // ① a bad declaration is `failed` (fail-closed), never a silent default.
+  if (read.error) return stampFactOutcome(fact("failed", base, `config invalid — ${read.error} (nothing ran)`), "failed");
+  // ② absent/disabled section: the kill switch is OBSERVABLE (the routine was assembled).
+  if (!read.present || !read.config || read.config.enabled === false) {
+    return stampFactOutcome(fact("not-evaluated", { ...base, enabled: false }, "disabled: loop.report_refresh is absent without a demand or says enabled:false — nothing ran"), "disabled");
+  }
+  // ③ halt gates the run, not the reading below.
+  if (opts.halted) {
+    return stampFactOutcome(fact("not-evaluated", base, "halted: the report run is suppressed (halt gates the run, not the routine track) — nothing ran"), "unknown");
+  }
+
+  // ④ someone else's report run already refreshed it — a second full-store scan buys nothing.
+  //    ⚠️ `current` ALSO requires the carrier to DECLARE THIS ROUTINE'S CADENCE (AC-991): a fresh
+  //    `evaluated:true` carrier that declares no interval (or another one) was produced by something
+  //    that is not this standing producer, so it must not be read as 「the mechanism keeps this
+  //    current」 — that is the one-shot-vs-live confusion AC-991 exists to forbid. Such a carrier is
+  //    a STATE CHANGE, not an interval (see ⑤), so it is acted on in the same round.
+  const before = await readCarrierFn(root);
+  const ageMs = carrierAgeMs(before, started);
+  const intervalMs = read.config.intervalMinutes * MINUTE_MS;
+  const windowFact = { ...base, carrierState: before.state, carrierAgeMinutes: ageMs === null ? null : Math.round(ageMs / MINUTE_MS) };
+  const cadenceForces = before.state === "ok" && before.evaluated === true && before.refreshIntervalMinutes !== read.config.intervalMinutes;
+  if (before.state === "ok" && before.evaluated === true && !cadenceForces && ageMs !== null && ageMs < intervalMs) {
+    writeLastRun(lastRunPathOf(opts), ROUTINE_NAME, started);
+    return stampFactOutcome(
+      fact("verified", { ...windowFact, action: "current", runId: before.runId, reportId: before.reportId, snapshotHash: before.snapshotHash, tasksScanned: before.tasksScanned, sections: before.sections, refreshIntervalMinutes: before.refreshIntervalMinutes },
+        `current: the carrier is a real measurement ${Math.round(ageMs / MINUTE_MS)}m old (< ${read.config.intervalMinutes}m) that declares this routine's own ${read.config.intervalMinutes}m cadence — zero runs (a manual or MCP report run already refreshed it)`),
+      "ran-empty",
+    );
+  }
+
+  // ⑤ the durable window (the loop's own lastRun map is IN-MEMORY ⇒ a driver restart re-fires).
+  //    ONE exception, and it is a STATE CHANGE rather than an override: a carrier that declares the
+  //    WRONG cadence (or none) bypasses the window ONCE per observed signature — waiting out the
+  //    interval would leave a 「not refreshed by this mechanism」 carrier published as live for up to
+  //    that whole interval. The signature is stamped next to the attempt (the same discipline as
+  //    `throughput-ab-refresh`'s `@producer_identity@attempt`), so a producer that keeps FAILING to
+  //    fix the declaration costs at most one run per distinct observation — never one per round.
+  const lastRunPath = lastRunPathOf(opts);
+  const lastMap = readLastRunMap(lastRunPath);
+  const last = Number(lastMap[ROUTINE_NAME]);
+  const cadenceSignature = cadenceForces ? String(before.refreshIntervalMinutes) : null;
+  const cadenceBypassesWindow =
+    cadenceSignature !== null && String(lastMap[CADENCE_ATTEMPT_KEY] ?? "") !== cadenceSignature;
+  if (
+    !isDue({ kind: "interval", minutes: read.config.intervalMinutes }, { now: started, lastRun: last }) &&
+    !cadenceBypassesWindow
+  ) {
+    const agoMin = Number.isFinite(last) && last > 0 ? Math.round((started - last) / MINUTE_MS) : null;
+    return stampFactOutcome(
+      fact("not-evaluated", { ...windowFact, minutesSinceLastRun: agoMin, action: "not-due" },
+        `not due: ${agoMin === null ? "never ran (should be due — check the clock)" : `ran ${agoMin}m ago`} within the ${read.config.intervalMinutes}m interval — nothing ran`),
+      "not-due",
+    );
+  }
+
+  // ⑥ the run. The durable window is stamped FIRST (the attempt happens either way — see the header:
+  //    the window is a rate limiter, and the Fact's state/action is what carries success vs failure).
+  let summary: ReportRunSummary;
+  try {
+    writeLastRun(lastRunPath, ROUTINE_NAME, started);
+    if (cadenceSignature !== null) recordCadenceAttempt(lastRunPath, cadenceSignature, started);
+    summary = await runReport(root, now, read.config.intervalMinutes);
+  } catch (e) {
+    return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `report run failed — ${(e as Error).message} (the carrier was not touched; the attempt was recorded)`), "failed");
+  }
+  if (summary.error || summary.phase !== "succeeded") {
+    return stampFactOutcome(
+      fact("failed", { ...windowFact, action: "failed", runId: summary.runId, phase: summary.phase }, `report run ${summary.phase} — ${summary.error ?? "no reason recorded"} (the carrier was not touched; the attempt was recorded)`),
+      "failed",
+    );
+  }
+
+  // The reading is taken on the BYTES THAT LANDED, after the run (硬规则 4c) — never on the run's
+  // own intent.
+  const after = await readCarrierFn(root);
+  const value = {
+    ...windowFact,
+    runId: summary.runId,
+    reportId: summary.reportId,
+    carrierState: after.state,
+    evaluated: after.evaluated,
+    snapshotHash: after.snapshotHash,
+    tasksScanned: after.tasksScanned,
+    sections: after.sections,
+    refreshIntervalMinutes: after.refreshIntervalMinutes,
+  };
+  if (after.state !== "ok") {
+    return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the report run succeeded but ${CARRIER_REL} is ${after.state} — ${after.reason ?? "no reason recorded"} (the attempt was recorded)`), "failed");
+  }
+  if (after.evaluated !== true) {
+    return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the carrier was written with FALSE readings — ${after.reason ?? "the document names no reason"} (the criterion reads this as a failure, never as a pass; the attempt was recorded)`), "failed");
+  }
+  return stampFactOutcome(
+    fact("verified", { ...value, action: "refreshed" },
+      `refreshed: a report run produced ${String(summary.reportId)} and installed ${CARRIER_REL} with every AC-989 reading true (${after.tasksScanned ?? "?"} task(s), snapshot ${after.snapshotHash ?? "?"})`),
+    "ran-with-clusters",
+  );
+}
+
+function lastRunPathOf(opts: ReportRefreshRunOptions): string {
+  return opts.lastRunPath ?? path.join(opts.root, ROUTINE_LAST_RUN_REL);
+}
+
+// ── the routine (Layer 1b) ───────────────────────────────────────────────────────────────────────
+
+export interface ReportRefreshRoutineOptions extends Omit<ReportRefreshRunOptions, "root" | "read"> {}
+
+/** Build the Layer-1b routine from an ALREADY-PARSED config read (the injection discipline: the
+ *  driver's routine table must not read workspace state itself). */
+export function buildReportRefreshRoutine(root: string, read: ReportRefreshConfigRead, opts: ReportRefreshRoutineOptions = {}): RoutineSpec {
+  const minutes = read.config?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES;
+  return {
+    name: ROUTINE_NAME,
+    schedule: { kind: "interval", minutes },
+    run: async (ctx) => [await runReportRefresh({ ...opts, root, read, halted: ctx?.halted === true })],
+  };
+}
+
+export interface ReportRefreshAssemblyRead {
+  present: boolean;
+  error: string | null;
+  enabled: boolean;
+  demand: CarrierDemandState;
+  demandFiles: string[];
+}
+
+/** Production entry: read the section + the demand, and build the routine. NEVER throws (an optional
+ *  routine track must not take down the driver's startup) — an unreadable config or goal store is
+ *  reported through `error` for the caller to surface VISIBLY (硬规则 3b/9).
+ *
+ *  `routine` is null ONLY when neither a declared section nor a tracked demand exists: a workspace
+ *  whose goals never read `CARRIER_REL` keeps the EXACT routine set it had before. Everything else
+ *  (a declared section, even `enabled:false`, even malformed; a demand; an unreadable demand) yields
+ *  a routine, because the declaration has to be observable. */
+export function reportRefreshRoutineFromConfig(
+  root: string,
+  opts: ReportRefreshRoutineOptions = {},
+): { routine: RoutineSpec | null; error: string | null; present: boolean; enabled: boolean; demand: CarrierDemandState; demandFiles: string[] } {
+  const read = readReportRefreshConfig(root);
+  const demand = readCarrierDemand(root);
+  // An explicit section wins. With no section: a tracked demand assembles the routine at the default
+  // cadence; an UNREADABLE demand also assembles it (recording `failed`) so the outage is visible.
+  let effective: ReportRefreshConfigRead = read;
+  if (!read.present) {
+    if (demand.state === "present") effective = { present: true, config: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: null };
+    else if (demand.state === "unreadable") effective = { present: true, config: null, error: `the carrier demand could not be read — ${demand.reason ?? "no reason recorded"}` };
+  }
+  const assemble = effective.present;
+  return {
+    routine: assemble ? buildReportRefreshRoutine(root, effective, opts) : null,
+    error: effective.error,
+    present: read.present || demand.state === "present",
+    enabled: assemble && effective.config?.enabled !== false && effective.error === null,
+    demand: demand.state,
+    demandFiles: demand.files,
+  };
+}
+
+/** The assembly line for the driver's startup log, as ONE string (硬规则 3b/9: absent / disabled /
+ *  malformed / running must not look the same, and the cadence actually assembled must be readable). */
+export function formatReportRefreshAssembly(a: ReportRefreshAssemblyRead & { intervalMinutes: number }): string {
+  if (a.error !== null) return `report-refresh 例程已装配（${a.error} — 每轮记 failed、零 run）`;
+  if (!a.present && a.demand === "absent") {
+    return `未声明 loop.report_refresh 且无 goals/*.md 判据读 ${CARRIER_REL} — report-refresh 例程未装配（例程表与未接此轨时逐条一致）`;
+  }
+  if (!a.enabled) return "report-refresh 例程已装配（enabled:false — 每轮记 not-evaluated:disabled，零 run）";
+  const declared = a.present ? "声明的节奏" : `未声明 loop.report_refresh ⇒ 缺省节奏（default-on：${a.demandFiles.join(", ") || "一个 goal 判据"} 读 ${CARRIER_REL}）`;
+  return `report-refresh 例程已装配（enabled, interval=${a.intervalMinutes}m，${declared}；report-only：每 due 轮跑一次报告流水线（deterministic，零模型调用）并由其写相装 ${CARRIER_REL}，读数回读自盘上字节，⛔ 不当判据）`;
+}
+
+// ── CLI ──────────────────────────────────────────────────────────────────────────────────────────
+const USAGE = [
+  "Usage: node --experimental-strip-types plugin/scripts/report-refresh-routine.ts [options]",
+  "",
+  "  --root <dir>   workspace root (default: cwd)",
+  "  --json         emit the round Fact as JSON",
+  "  --no-run       assemble + read the carrier, but never run the report (kill switch for manual use)",
+  "",
+  "Exit: 0 = the carrier is a verified measurement (refreshed or already current)",
+  "      1 = the round ran but the carrier is absent / unreadable / evaluated:false (named reason)",
+  "      2 = usage error",
+  "      3 = NOT-EVALUATED (disabled / halted / not due)",
+].join("\n");
+
+export async function main(argv: string[]): Promise<number> {
+  const parsed = baseParseArgs(argv, {
+    minArgs: 0,
+    usage: "[--root <dir>] [--json] [--no-run]",
+    flags: {
+      root: { type: "string" },
+      json: { type: "boolean" },
+      "no-run": { type: "boolean" },
+    },
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+  });
+  if (parsed.help) return helpExit(USAGE);
+  if (parsed.error) {
+    process.stderr.write(`${parsed.error}\n`);
+    return 2;
+  }
+  const flags = parsed.flags;
+  const root = path.resolve(typeof flags.root === "string" && flags.root !== "" ? flags.root : process.cwd());
+  const assembled = reportRefreshRoutineFromConfig(root);
+  const section = readReportRefreshConfig(root);
+  const read: ReportRefreshConfigRead = section.present
+    ? section
+    : assembled.routine
+      ? { present: true, config: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: assembled.error }
+      : { present: false, config: null, error: assembled.error };
+  const round = flags["no-run"] === true
+    ? fact("not-evaluated", { carrier: CARRIER_REL, action: "no-run" }, "no-run: the report was not run by request")
+    : await runReportRefresh({ root, read });
+  if (flags.json === true) process.stdout.write(JSON.stringify(round, null, 2) + "\n");
+  else process.stdout.write(`${round.name}: ${round.state} — ${round.reason ?? ""}\n`);
+  if (round.state === "verified") return 0;
+  if (round.state === "failed") return 1;
+  return 3;
+}
+
+if (isDirectEntry(import.meta, undefined, "report-refresh-routine")) {
+  main(process.argv).then((code) => { process.exitCode = code; });
+}

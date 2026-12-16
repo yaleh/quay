@@ -216,6 +216,13 @@ export interface ExecuteRunOptions {
   failAt?: RunStep;
   /** Existing store seam (tests). */
   store?: ReturnType<typeof createSemanticStore>;
+  /** The CADENCE of the producer that triggered this run, in minutes — recorded on the AC-989
+   *  carrier as `refreshIntervalMinutes`. Omitted/null ⇒ the carrier declares `null`, because a run
+   *  nobody scheduled is not a cadence: AC-991 refuses to read such a carrier as live evidence
+   *  (`goals/AC-991-*`), which is exactly the difference between 「a file exists」 and 「a mechanism
+   *  keeps it current」. The value comes from the CALLER that knows the schedule (the report-refresh
+   *  routine passes its own interval); the service never invents one. */
+  refreshIntervalMinutes?: number | null;
 }
 
 export interface ExecuteRunResult {
@@ -450,7 +457,7 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     // downstream, which is the honest state, while this run manifest names why it is absent.
     let carrierNote: string;
     try {
-      const carrier = buildGoalCarrier({ root, snapshot, report, coverage: built.coverage, verification, verifiedItems: allItems.length, now });
+      const carrier = buildGoalCarrier({ root, snapshot, report, coverage: built.coverage, verification, verifiedItems: allItems.length, refreshIntervalMinutes: options.refreshIntervalMinutes ?? null, now });
       writeGoalCarrier(root, carrier);
       carrierNote = carrier.evaluated
         ? `goal carrier ${REPORT_LAYOUT.goalCarrierFile} written (all AC-989 readings hold)`
@@ -623,6 +630,12 @@ export interface GoalReportCarrier {
   evaluated: boolean;
   /** Named false readings, or null. NEVER a bare 「failed」. */
   reason: string | null;
+  /** The CADENCE of the producer that wrote this carrier, in minutes, or `null` when the run was
+   *  not scheduled by anything. AC-991 (`goals/AC-991-*`) reads it: a carrier with no usable
+   *  interval, or one older than 2× its own declared cadence, is NOT live evidence. The service
+   *  records what its caller declares — it never invents a cadence (硬规则 4: a value that cannot
+   *  fail is not a measurement; a self-declared default would be exactly that). */
+  refreshIntervalMinutes: number | null;
   maintenance: GoalCarrierMaintenance;
   report: GoalCarrierReport;
   delivery: GoalCarrierDelivery;
@@ -636,6 +649,8 @@ export interface GoalCarrierOptions {
   verification: CitationVerification;
   /** How many items were handed to verification — the independent denominator for `citationsChecked`. */
   verifiedItems: number;
+  /** The caller's declared cadence (see `GoalReportCarrier.refreshIntervalMinutes`). Omitted ⇒ null. */
+  refreshIntervalMinutes?: number | null;
   now?: () => Date;
 }
 
@@ -768,6 +783,11 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
     reportId: report.reportId,
     evaluated: failures.length === 0,
     reason: failures.length === 0 ? null : `not evaluated: ${failures.join("; ")}`,
+    // Recorded as DECLARED, never normalized: a non-positive/number-less declaration is a bad
+    // declaration and stays visible as `null` (AC-991 then refuses it as a cadence).
+    refreshIntervalMinutes: typeof options.refreshIntervalMinutes === "number" && Number.isFinite(options.refreshIntervalMinutes) && options.refreshIntervalMinutes > 0
+      ? options.refreshIntervalMinutes
+      : null,
     maintenance,
     report: reportBlock,
     delivery,

@@ -32,6 +32,16 @@
 //   registry of record SHAPES, and `readParkingRecord` takes the LAST record across ALL of them.
 //   ⛔ Adding a producer without adding its shape here re-creates the same defect, silently.
 //
+// ⛔ A SHAPE IS A LABEL A HUMAN ACTUALLY WRITES, not only the literal the driver emits
+//   (tasks/gap-meta-needs-human-parking-recheck-4). The `## Needs-Human` block is authored by hand as often
+//   as by `markNeedsHuman`, and humans label the reason two other ways inside it: a bullet-less
+//   `阻碍原因：…` and a bold `**为什么是 needs-human**：…`. Measured 2026-12-16T19:20:55Z
+//   (parking.needsHuman.counts): `not-evaluated: 2` of 2 needs-human tasks — `gap-goal920-…` for the
+//   missing bullet, `gap-goal918-…` for the bold label — i.e. the ENTIRE live population was unreadable
+//   and 「停放原因是否已过期」 was measured for nobody. ⇒ the bullet is optional on the driver's label and
+//   the human's label has its own registered shape. ⛔ The fix belongs in the READER: the human's parking
+//   note is a record, never something to rewrite into the driver's vocabulary.
+//
 // FOUR STATES (硬规则 3b: 「读不懂」must never share a value with 「查过且干净」):
 //   parking-reason-stale  REPORTED — the recorded judge re-runs clean TODAY, task still needs-human
 //   still-blocked         not reported — the recorded judge still fires (parking is still justified)
@@ -267,8 +277,21 @@ export interface ParkingRecordSource {
   locate: (body: string) => { index: number; reason: string | null } | null;
 }
 
-/** The `- 阻碍原因：` line inside the LAST `## Needs-Human` section (driver-filters.markNeedsHuman). */
-const NEEDS_HUMAN_REASON_RE = /^\s*[-*]\s*阻碍原因\s*[:：]\s*(.*)$/;
+/** The `阻碍原因：` line inside the LAST `## Needs-Human` section (driver-filters.markNeedsHuman).
+ *
+ *  ⛔ THE BULLET IS OPTIONAL, deliberately: the driver writes `- 阻碍原因：…`, but a HUMAN parking a task
+ *  by hand opens the line with the label alone (`阻碍原因：GOAL-920 充分性 insufficient：…`, measured
+ *  2026-12-16 on `gap-goal920-exit-condition4-replay-mechanical-checks-uncovered`). The label is the
+ *  record; the bullet is the producer's decoration. Requiring it made that parking record unreadable —
+ *  「读不懂」 was then counted as `not-evaluated` and the reason could never be re-judged. */
+const NEEDS_HUMAN_REASON_RE = /^\s*(?:[-*]\s+)?阻碍原因\s*[:：]\s*(.*)$/;
+
+/** The OTHER hand-written reason form INSIDE `## Needs-Human`: a human explains the park with
+ *  `**为什么是 needs-human**：<理由>` instead of the driver's `阻碍原因` label (measured 2026-12-16 on
+ *  `gap-goal918-guardrail-dilution-needs-window-ruling`). It is a REASON, not a missing record: the
+ *  surrounding `**` are markdown emphasis on the label, so both are optional — only a line start counts
+ *  (位置判定, 硬规则 ②). */
+const NEEDS_HUMAN_WHY_RE = /^\s*(?:\*\*)?\s*为什么是\s*needs-?human\s*(?:\*\*)?\s*[:：]\s*(.*)$/;
 
 /** A HUMAN park's record. `markNeedsHuman` / `projectBlockerToTaskRecord` are driver-only, so a human (or
  *  a manager session) parks a task by writing the reason into the body BY HAND — the live form is a dated
@@ -277,8 +300,7 @@ const NEEDS_HUMAN_REASON_RE = /^\s*[-*]\s*阻碍原因\s*[:：]\s*(.*)$/;
 const MANUAL_PAUSE_RE = /^\s*(?:\*\*)?\d{4}-\d{2}-\d{2}\s*人工暂停/;
 
 /** One line, fence-masked: a `## Blocker` / `人工暂停` inside a fenced block is a CITATION, not a record. */
-function fenceMask(body: string): boolean[] {
-  const lines = String(body ?? "").split(/\r?\n/);
+function fenceMaskLines(lines: readonly string[]): boolean[] {
   const masked: boolean[] = [];
   let inFence = false;
   for (const line of lines) {
@@ -286,6 +308,27 @@ function fenceMask(body: string): boolean[] {
     masked.push(inFence);
   }
   return masked;
+}
+
+function fenceMask(body: string): boolean[] {
+  return fenceMaskLines(String(body ?? "").split(/\r?\n/));
+}
+
+/** The LAST line of the LAST `## Needs-Human` section that matches `re`, fence-masked; `capture[1]` is the
+ *  reason. Shared by the section's TWO reason forms so neither can drift from the other's position rules. */
+function lastNeedsHumanReasonLine(body: string, re: RegExp): { index: number; reason: string | null } | null {
+  const section = lastSection(body, "Needs-Human");
+  if (section === null) return null;
+  const masked = fenceMaskLines(section.lines);
+  let hit: { index: number; reason: string | null } | null = null;
+  for (let i = 0; i < section.lines.length; i++) {
+    if (masked[i]) continue;
+    const m = re.exec(section.lines[i]);
+    if (!m) continue;
+    const reason = m[1].trim();
+    hit = { index: section.start + 1 + i, reason: reason === "" ? null : reason };
+  }
+  return hit;
 }
 
 /** The registered record SHAPES. Registering a shape = naming the SAME labels the producer writes; the
@@ -296,17 +339,22 @@ export const PARKING_RECORD_SOURCES: readonly ParkingRecordSource[] = Object.fre
     // driver-filters.markNeedsHuman — the mechanical park path (the original population).
     name: "markNeedsHuman(## Needs-Human / 阻碍原因)",
     locate: (body: string) => {
+      const hit = lastNeedsHumanReasonLine(body, NEEDS_HUMAN_REASON_RE);
+      if (hit !== null) return hit;
       const section = lastSection(body, "Needs-Human");
       if (section === null) return null;
-      for (let i = 0; i < section.lines.length; i++) {
-        const m = NEEDS_HUMAN_REASON_RE.exec(section.lines[i]);
-        if (!m) continue;
-        const reason = m[1].trim();
-        return { index: section.start + 1 + i, reason: reason === "" ? null : reason };
-      }
       // Section present, no reason line ⇒ a RECORD we could not read (⛔ not 「没有停放」).
       return { index: section.start, reason: null };
     },
+  }),
+  Object.freeze({
+    // A HUMAN park whose reason lives inside `## Needs-Human` under the hand-written label
+    // (`**为什么是 needs-human**：…`, or the bullet-less `阻碍原因：…`) — same section, same content,
+    // a different label a human actually writes. Its own entry (rather than folding both into the one
+    // above) keeps 「which form was read」 visible in `source` AND lets the LATEST record win when a task
+    // carries the driver's line AND a human's later explanation.
+    name: "manual(## Needs-Human / 为什么是 needs-human)",
+    locate: (body: string) => lastNeedsHumanReasonLine(body, NEEDS_HUMAN_WHY_RE),
   }),
   Object.freeze({
     // worker-driver.projectBlockerToTaskRecord — the exited-not-landed path.

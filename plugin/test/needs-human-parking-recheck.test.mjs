@@ -78,18 +78,30 @@ const RECORDED_UNSAT_REASON =
  *  `blockerSection` adds a `## Blocker` record (raw text — callers pass buildBlockerSection's output so
  *  the fixture is the PRODUCER's real shape); `dodItems` adds a `## DoD` section (null = none, the shape
  *  the flip gate refuses to evaluate; see JUDGE2); `tail` appends arbitrary body text after everything
- *  (the hand-written `人工暂停` park line goes here). */
+ *  (the hand-written `人工暂停` park line goes here); `needsHumanRaw` replaces the `## Needs-Human`
+ *  block's content with hand-written lines (the human-authored label forms, tasks/…-recheck-4). */
 function writeTask(
   root,
   id,
-  { status = "needs-human", acItems = [], needsHumanReason = null, withAcSection = true, blockerSection = null, dodItems = null, tail = "" } = {},
+  {
+    status = "needs-human",
+    acItems = [],
+    needsHumanReason = null,
+    needsHumanRaw = null,
+    withAcSection = true,
+    blockerSection = null,
+    dodItems = null,
+    tail = "",
+  } = {},
 ) {
   const ac = withAcSection ? `\n## Acceptance Criteria\n\n${acItems.join("\n")}\n` : "";
   const dod = dodItems === null ? "" : `\n## DoD\n\n${dodItems.join("\n")}\n`;
   const record =
-    needsHumanReason === null
-      ? ""
-      : `\n## Needs-Human\n\n**执行 2026-10-22T10:21:50.889Z — 连续修满重试上限仍不合格（标 needs-human）**\n\n- 阻碍原因：${needsHumanReason}\n- 失败步/判词：step=suite: 1 failing\n`;
+    needsHumanRaw !== null
+      ? `\n## Needs-Human\n\n${needsHumanRaw}\n`
+      : needsHumanReason === null
+        ? ""
+        : `\n## Needs-Human\n\n**执行 2026-10-22T10:21:50.889Z — 连续修满重试上限仍不合格（标 needs-human）**\n\n- 阻碍原因：${needsHumanReason}\n- 失败步/判词：step=suite: 1 failing\n`;
   const blocker = blockerSection === null ? "" : `\n${blockerSection}\n`;
   const body =
     `---\nid: ${id}\ntitle: "fixture ${id}"\nstatus: ${status}\nlabels:\n  - gap\nparent: null\nchildren: []\nextra: {}\n---\n` +
@@ -321,6 +333,91 @@ test("AC1(h)(e) — the producer's 「原因读不出」sentinel is not a reason
     const t = readReading(root).tasks.find((x) => x.id === "gap-fixture-sentinel");
     assert.equal(t.state, "not-evaluated", `an unreadable reason stays unreadable: ${JSON.stringify(t)}`);
     assert.equal(t.recordedReason, null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// AC1(i) — the HAND-WRITTEN `## Needs-Human` reason forms are read (tasks/gap-meta-needs-human-parking-recheck-4)
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// THE DEFECT THIS PINS: the `## Needs-Human` block was read ONLY as the driver's exact line
+// (`- 阻碍原因：…`), while humans write the same content two other ways inside that section — a
+// BULLET-LESS `阻碍原因：…` and a bold `**为什么是 needs-human**：…`. Measured 2026-12-16T19:20:55Z
+// (parking.needsHuman.counts): `not-evaluated: 2` of 2 needs-human tasks, i.e. the WHOLE live population
+// was unreadable and 「停放原因是否已过期」 had been measured for nobody.
+//
+//   (a) the bullet-less `阻碍原因：…` form is READ (and is not-evaluated before the fix — the negative arm)
+//   (b) the bold `**为什么是 needs-human**：…` form is READ
+//   (c) 位置判定: the label mid-line (not a line start) is NOT a record
+//   (d) a label QUOTED inside a fenced block is a CITATION, not a record
+//   (e) the LATEST record wins when the driver's line and a later human label both exist
+
+const HAND_LABEL_REASON = "GOAL-920 充分性 insufficient：在域 AC 集合为空";
+const HAND_WHY_REASON = "四条护栏的分子已没有可修的来源，剩下的红是窗口里的历史事件稀释——须人裁定验收语义";
+
+test("AC1(i)(a) — a BULLET-LESS `阻碍原因：` inside `## Needs-Human` is READ (the driver's bullet is decoration)", () => {
+  const root = makeRoot("nobullet");
+  try {
+    writeTask(root, "gap-fixture-nobullet", { acItems: ["- [ ] AC1 贴出证据"], needsHumanRaw: `阻碍原因：${HAND_LABEL_REASON}` });
+    const t = readReading(root).tasks.find((x) => x.id === "gap-fixture-nobullet");
+    assert.notEqual(t.state, "not-evaluated", `a bullet-less reason line IS the record: ${JSON.stringify(t)}`);
+    assert.equal(t.recordedReason, HAND_LABEL_REASON, "the hand-written reason is carried verbatim");
+    // A human reason that names no registered mechanical judge is a READING, not a failure to read.
+    assert.equal(t.state, "no-registered-judge", `readable non-mechanical reason: ${JSON.stringify(t)}`);
+    // Negative arm: the SAME text with a prefix character is NOT a line-start label ⇒ unreadable input.
+    writeTask(root, "gap-fixture-midline", { acItems: ["- [ ] AC1 贴出证据"], needsHumanRaw: `请见阻碍原因：${HAND_LABEL_REASON}` });
+    const mid = readReading(root).tasks.find((x) => x.id === "gap-fixture-midline");
+    assert.equal(mid.state, "not-evaluated", `only a LINE START is a label (位置判定): ${JSON.stringify(mid)}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC1(i)(b) — the bold `**为什么是 needs-human**：` form is READ (a human park is a reading)", () => {
+  const root = makeRoot("why-label");
+  try {
+    writeTask(root, "gap-fixture-why", { acItems: ["- [ ] AC1 贴出证据"], needsHumanRaw: `**为什么是 needs-human**：${HAND_WHY_REASON}` });
+    const t = readReading(root).tasks.find((x) => x.id === "gap-fixture-why");
+    assert.notEqual(t.state, "not-evaluated", `the bold human label IS the record: ${JSON.stringify(t)}`);
+    assert.equal(t.recordedReason, HAND_WHY_REASON, "the human's reason is carried verbatim (label stripped)");
+    assert.equal(t.state, "no-registered-judge", `a human decision has no mechanical judge: ${JSON.stringify(t)}`);
+    assert.equal(readReading(root).counts["not-evaluated"], 0, "the population leaves not-evaluated");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC1(i)(c/d) — a fenced or mid-line human label is a CITATION, not a record (位置判定)", () => {
+  const root = makeRoot("why-fenced");
+  try {
+    const fenced = ["```markdown", `**为什么是 needs-human**：${HAND_WHY_REASON}`, "```"].join("\n");
+    writeTask(root, "gap-fixture-why-fenced", { acItems: ["- [ ] AC1 贴出证据"], needsHumanRaw: fenced });
+    const t = readReading(root).tasks.find((x) => x.id === "gap-fixture-why-fenced");
+    assert.equal(t.state, "not-evaluated", `a quoted label is not this task's parking record: ${JSON.stringify(t)}`);
+    assert.equal(t.recordedReason, null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC1(i)(e) — the LATEST of the driver's line and a later human label wins", () => {
+  const root = makeRoot("why-latest");
+  try {
+    const id = "gap-fixture-why-latest";
+    // The driver's mechanical reason comes FIRST; the human's later explanation is the live reason.
+    writeTask(root, id, {
+      acItems: ["- [ ] AC1 人评审门：只能由人裁定（待外部）"],
+      needsHumanRaw: `- 阻碍原因：${RECORDED_UNSAT_REASON}\n\n**为什么是 needs-human**：${HAND_WHY_REASON}`,
+    });
+    const t = readReading(root).tasks.find((x) => x.id === id);
+    assert.equal(t.recordedReason, HAND_WHY_REASON, `the LATER human record is the live one: ${JSON.stringify(t)}`);
+    assert.equal(t.state, "no-registered-judge", `so no judge is re-run on the stale mechanical reason: ${JSON.stringify(t)}`);
+    // Negative control: WITHOUT the human label the SAME mechanical record IS judged (else the arm above
+    // could pass because the mechanical line was simply never read).
+    writeTask(root, id, { acItems: ["- [ ] AC1 人评审门：只能由人裁定（待外部）"], needsHumanReason: RECORDED_UNSAT_REASON });
+    const t2 = readReading(root).tasks.find((x) => x.id === id);
+    assert.equal(t2.state, "parking-reason-stale", `without the later label the mechanical judge is re-run: ${JSON.stringify(t2)}`);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

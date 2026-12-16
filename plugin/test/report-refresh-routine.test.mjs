@@ -1,0 +1,398 @@
+// @test-group engine
+// plugin/test/report-refresh-routine.test.mjs — tasks/gap-meta-report-refresh-routine (GOAL-920 /
+// AC-990). The AC it settles: "in a fixture workspace where nobody has run `quay report run`, ONE
+// round of the quality driver's routine table writes `.quay/report-goal-920.json`, and the TRACKED
+// probe spec names the producer".
+//
+// THE GAP THIS FILE EXISTS FOR: AC-989 evaluates `.quay/report-goal-920.json` every round, and
+// before this change every writer of that path was an on-demand surface (cli / mcp / webui).
+// Measured `.quay/quality-round.jsonl`-independent evidence: `divergences[4].repeatCount = 16`,
+// i.e. sixteen consecutive rounds read the carrier as ABSENT (exit 3). This file judges the fix at
+// the two faces the AC names, plus the round itself:
+//
+//   A  THE TRACKED WITNESS — `plugin/probes/report-refresh.md` is a git-TRACKED file (a task branch
+//      can carry it; the gitignored `.quay/config.yml` cannot), `readProbeSpec` parses it, and its
+//      objective names the standing producer `plugin/scripts/report-refresh-routine.ts` AND the
+//      carrier path. The named producer is a real tracked file.
+//   B  THE MECHANISM FACE — the production assembly (`reportRefreshRoutineFromConfig`) puts the
+//      routine into the driver's table (`qualityGateRoutines`) for a workspace whose TRACKED goal
+//      criterion reads the carrier, and the two faces name the SAME module.
+//   C  ONE ROUND PRODUCES THE CARRIER — in a fixture workspace that has never run a report, the
+//      table entry's `run()` installs `.quay/report-goal-920.json` with `evaluated:true`, and
+//      AC-989's OWN criterion (read from the goal record, never retyped) EXITS 0 there.
+//   D  NEGATIVE CONTROL for B — the same fixture without the tracked demand assembles NOTHING
+//      (routine null, no table entry) and the carrier stays absent. Without this arm, B would be
+//      true even if assembly were unconditional.
+//   E  KILL SWITCH — `enabled:false` records `disabled` and runs nothing (the carrier stays absent).
+//   F  "WRITTEN" IS NOT "SATISFIED" — over an EMPTY task store the report run still installs a
+//      carrier, but its readings are false; the round must record `failed` (with the carrier's own
+//      reason) while the ATTEMPT is stamped in the durable window. The window is a rate limiter, not
+//      a success ledger: advancing it only on success would turn a persistent failure into a duty
+//      cycle (a ~7s whole-store scan on every driver round).
+//   G  NO SECOND SCAN — a round that finds a fresh `evaluated:true` carrier reports `current` and
+//      leaves the carrier's bytes untouched (the wall-clock gate is real, not decorative).
+//
+// Run: scripts/test.sh plugin/test/report-refresh-routine.test.mjs
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { parse as parseYaml } from "yaml";
+
+import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
+import { readProbeSpec } from "../scripts/read-probe-spec.ts";
+import { qualityGateRoutines } from "../scripts/quality-gate-driver.ts";
+import {
+  CARRIER_REL,
+  DEFAULT_INTERVAL_MINUTES,
+  PRODUCER_REPO_REL,
+  PROBE_SPEC_NAME,
+  ROUTINE_NAME,
+  readCarrierDemand,
+  reportRefreshRoutineFromConfig,
+} from "../scripts/report-refresh-routine.ts";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
+const { REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
+const { readGoalCarrier } = await import(mod("packages/quay/src/report/report-service.ts"));
+
+/** The AC-989 goal record — a SPECIFIC tracked path (⛔ no directory scan: the criterion text is
+ *  READ from the store, never retyped here, or this file would pass against a command the driver
+ *  does not run). */
+const AC989_REL = "goals/AC-989-quay-task-extraction-and-full-history-report-production-carr.md";
+
+const long = (label) => `${label}: this sentence states a real commitment and is comfortably above the extraction floor for a canonical section.`;
+
+function writeTask(root, id, body) {
+  fs.writeFileSync(
+    path.join(root, "tasks", `${id}.md`),
+    `---\nid: ${id}\ntitle: fixture task ${id}\nstatus: ready\nlabels:\n  - gap\n---\n\n${body}\n`,
+    "utf8",
+  );
+}
+
+function taskBody() {
+  return [
+    `## Proposal\n${long("proposal")}\n`,
+    `## Acceptance Criteria\n- [ ] ${long("ac")}\n`,
+    `## Definition of Done\n- [ ] ${long("dod")}\n`,
+  ].join("\n");
+}
+
+/** A fixture workspace: a task store (or an empty one) + a TRACKED-shaped goal criterion that reads
+ *  the carrier (the routine's assembly input — see the module header). */
+function makeWorkspace({ tasks = true, demand = true, config = null } = {}) {
+  const root = makeTmpDir("report-refresh-");
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  fs.mkdirSync(path.join(root, "goals"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  if (tasks) {
+    writeTask(root, "fix-one", taskBody());
+    writeTask(root, "fix-two", taskBody());
+  }
+  if (demand) {
+    fs.writeFileSync(
+      path.join(root, "goals", "AC-900-fixture.md"),
+      [
+        "---",
+        "id: AC-900",
+        "title: fixture criterion that reads the GOAL-920 carrier",
+        "status: active",
+        "kind: criterion",
+        "goal: GOAL-920",
+        `criterion: "node -e \\"require('fs').statSync('${CARRIER_REL}')\\""`,
+        "---",
+        "",
+        "fixture body",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+  }
+  if (config !== null) fs.writeFileSync(path.join(root, ".quay", "config.yml"), config, "utf8");
+  return root;
+}
+
+/** The quality driver's non-injected options. Only the interval fields are read while the TABLE is
+ *  built (the rest are read inside `run()` of the routines this file never runs). */
+function baseOpts() {
+  return {
+    planCmd: null, judgeArgv: null, judgmentCmd: null, resourceGateArgv: null,
+    identityCmd: null, lineageCmd: null, deletionCmd: null, archJudgeArgv: null,
+    poolJudgeIntervalMinutes: 10, judgmentIntervalMinutes: 30, archReviewIntervalMinutes: 60,
+    packagingCheckCmd: null, packagingGapWorkerCmd: null, packagingGapWorkerTimeoutMs: 900_000,
+    packagingHygieneIntervalMinutes: 60,
+    archGapWorkerCmd: null, archGapWorkerTimeoutMs: 900_000,
+  };
+}
+
+/** Build the driver's routine table the way `main()` does: assemble from the workspace, then inject
+ *  (see quality-gate-driver.ts's `reportRefreshRoutine: reportRefresh.routine`). */
+function table(root) {
+  const assembled = reportRefreshRoutineFromConfig(root);
+  const routines = qualityGateRoutines(root, assembled.routine
+    ? { ...baseOpts(), reportRefreshRoutine: assembled.routine }
+    : baseOpts());
+  return { assembled, routines, entry: routines.find((r) => r.name === ROUTINE_NAME) ?? null };
+}
+
+/** AC-989's criterion, READ from its goal record, run the way the goal store runs it (a shell
+ *  command in the workspace). */
+function ac989Criterion() {
+  const src = fs.readFileSync(path.join(REPO_ROOT, AC989_REL), "utf8");
+  assert.ok(src.startsWith("---"), "the AC-989 goal record must carry frontmatter");
+  const fm = src.slice(3, src.indexOf("\n---", 3));
+  const raw = parseYaml(fm);
+  assert.equal(raw.id, "AC-989");
+  assert.equal(typeof raw.criterion, "string");
+  assert.ok(raw.criterion.trim() !== "", "AC-989 must carry a runnable criterion");
+  return raw.criterion;
+}
+
+function runCriterion(cwd) {
+  const res = spawnSync(ac989Criterion(), { cwd, shell: true, encoding: "utf8", timeout: 120_000 });
+  return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+/** AC-991's criterion (the carrier's own cadence + 2× freshness clause), READ from its goal record.
+ *  `null` when that record does not exist in this tree — the arm is then skipped, never faked. */
+function ac991Criterion() {
+  const rel = fs
+    .readdirSync(path.join(REPO_ROOT, "goals"))
+    .filter((n) => /^AC-991-.*\.md$/.test(n))
+    .sort()[0];
+  if (!rel) return null;
+  const src = fs.readFileSync(path.join(REPO_ROOT, "goals", rel), "utf8");
+  const raw = parseYaml(src.slice(3, src.indexOf("\n---", 3)));
+  return typeof raw.criterion === "string" && raw.criterion.trim() !== "" ? raw.criterion : null;
+}
+
+function lastRunKeys(root) {
+  const file = path.join(root, ".quay", "routine-last-run.json");
+  if (!fs.existsSync(file)) return [];
+  return Object.keys(JSON.parse(fs.readFileSync(file, "utf8")));
+}
+
+// ── A: the TRACKED witness face ────────────────────────────────────────────────────────────────
+test("A — plugin/probes/report-refresh.md is TRACKED, parses, and names the standing producer + carrier", () => {
+  const specRel = `plugin/probes/${PROBE_SPEC_NAME}.md`;
+  const specPath = path.join(REPO_ROOT, specRel);
+  assert.ok(fs.existsSync(specPath), `the witness face must exist: ${specRel}`);
+
+  // A tracked file, not merely a file on disk: the AC's whole point is that a task branch can carry
+  // it. `git ls-files --error-unmatch` exits 1 for an untracked path.
+  const tracked = spawnSync("git", ["-C", REPO_ROOT, "ls-files", "--error-unmatch", specRel], { encoding: "utf8" });
+  assert.equal(tracked.status, 0, `the witness face must be TRACKED in git: ${specRel} (stderr ${tracked.stderr ?? ""})`);
+
+  const spec = readProbeSpec(PROBE_SPEC_NAME, path.join(REPO_ROOT, "plugin"));
+  assert.equal(typeof spec.instrument, "string");
+  assert.ok(spec.instrument.length > 0, "instrument must be declared — readProbeSpec fails closed without it");
+  assert.match(spec.objective, new RegExp(PRODUCER_REPO_REL.replace(/[.]/g, "\\.")),
+    `the spec must name the producer it witnesses (AC-990 greps exactly this): ${PRODUCER_REPO_REL}`);
+  assert.match(spec.objective, new RegExp(ROUTINE_NAME),
+    "the spec must name the ONE path that produces the carrier — otherwise «declared» and «driven» are unrelated facts");
+  assert.match(spec.objective, new RegExp(CARRIER_REL.replace(/[.]/g, "\\.")),
+    "the spec must name the carrier it reads (the routine writes this same path)");
+
+  // A name is not a file, and the routine's constant must be the service's own layout value.
+  assert.ok(fs.existsSync(path.join(REPO_ROOT, PRODUCER_REPO_REL)), `the named producer must exist: ${PRODUCER_REPO_REL}`);
+  assert.equal(CARRIER_REL, REPORT_LAYOUT.goalCarrierFile.split(path.sep).join("/"),
+    "the routine's carrier constant must be the report service's own layout value (one carrier, one path)");
+});
+
+// ── B: the mechanism face ─────────────────────────────────────────────────────────────────────
+test("B — the production assembly puts report-refresh into the driver's table, resolving the SAME producer", () => {
+  const root = makeWorkspace();
+  const { assembled, entry } = table(root);
+
+  const demand = readCarrierDemand(root);
+  assert.equal(demand.state, "present", `the fixture's tracked criterion must be the assembly input, got ${JSON.stringify(demand)}`);
+  assert.deepEqual(demand.files, ["AC-900-fixture.md"]);
+
+  assert.ok(assembled.routine, "a tracked demand ⇒ the routine is default-assembled (no config section needed)");
+  assert.equal(assembled.routine.name, ROUTINE_NAME);
+  assert.equal(assembled.enabled, true);
+  assert.ok(entry, `the driver's routine table must carry "${ROUTINE_NAME}"`);
+  assert.equal(typeof entry.run, "function");
+  assert.equal(entry.schedule.kind, "interval");
+  assert.equal(entry.schedule.minutes, DEFAULT_INTERVAL_MINUTES);
+});
+
+// ── C: ONE round produces the carrier, and AC-989's own criterion passes ──────────────────────
+test("C — one round of the table's entry installs the carrier in a workspace that never ran a report", async () => {
+  const root = makeWorkspace();
+  assert.equal(fs.existsSync(path.join(root, CARRIER_REL)), false, "precondition: nobody has run a report here");
+
+  const { entry } = table(root);
+  assert.ok(entry, "precondition: the table carries the routine");
+  const facts = await entry.run();
+  assert.equal(facts.length, 1);
+  const fact = facts[0];
+
+  assert.equal(fact.name, ROUTINE_NAME);
+  assert.equal(fact.state, "verified", `the round must verify, got ${fact.state}: ${fact.reason}`);
+  assert.equal(fact.value.action, "refreshed");
+  assert.equal(fact.value.outcome, "ran-with-clusters");
+  assert.equal(fact.value.evaluated, true);
+
+  // The carrier is a real document written by the REPORT SERVICE's write phase, not a stub.
+  const carrier = readGoalCarrier(root);
+  assert.equal(carrier.state, "ok", `the carrier must be readable, got ${carrier.state}: ${carrier.reason ?? ""}`);
+  assert.equal(carrier.carrier.goal, "GOAL-920");
+  assert.equal(carrier.carrier.evaluated, true, `every AC-989 reading must hold: ${carrier.carrier.reason ?? ""}`);
+  assert.equal(carrier.carrier.maintenance.tasksScanned, 2);
+  assert.ok(carrier.carrier.report.snapshotHash, "the carrier must name the frozen snapshot");
+
+  // THE criterion, read from the goal record and executed here: exit 0 means the standing producer
+  // actually closed AC-989's not-evaluated state in this workspace.
+  const criterion = runCriterion(root);
+  assert.equal(criterion.status, 0, `AC-989's own criterion must pass on the produced carrier; stderr=${criterion.stderr}`);
+  assert.match(criterion.stdout, /GOAL-920/);
+
+  // The carrier also declares ITS OWN cadence (AC-991): a mechanism-produced carrier must be able to
+  // say how often it is refreshed. AC-991's criterion, read from its goal record when that record
+  // exists, is run against the same fixture — a carrier with no cadence reads as 「one-shot」 there.
+  assert.equal(carrier.carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "the routine must hand its own interval to the write phase, and the carrier must record it");
+  const ac991 = ac991Criterion();
+  if (ac991 !== null) {
+    const res = spawnSync(ac991, { cwd: root, shell: true, encoding: "utf8", timeout: 120_000 });
+    assert.equal(res.status, 0, `AC-991's own criterion must pass on a mechanism-produced carrier; stderr=${res.stderr}`);
+  }
+});
+
+// ── C2: a MANUAL run is not a cadence — the same field stays null ─────────────────────────────
+test("C2 — a manual report run (no schedule behind it) installs a carrier that declares NO cadence", async () => {
+  const root = makeWorkspace();
+  // The CLI/MCP/Web-UI path: the run is triggered by a person, so nothing declares an interval.
+  const { prepareReportRun, executeReportRun, resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-service.ts"));
+  const ns = resolveExtractionNamespace(root);
+  // The same two tasks `makeWorkspace` wrote — named, not enumerated (no directory scan here).
+  const tasks = ["fix-one", "fix-two"].map((id) => ({
+    id,
+    title: `fixture ${id}`,
+    status: "ready",
+    labels: ["gap"],
+    body: fs.readFileSync(path.join(root, "tasks", `${id}.md`), "utf8"),
+  }));
+  const prepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns.namespace, execution: "inline" });
+  await executeReportRun({ root, runId: prepared.runId });
+  const carrier = readGoalCarrier(root);
+  assert.equal(carrier.state, "ok");
+  assert.equal(carrier.carrier.refreshIntervalMinutes, null,
+    "an on-demand run must not fabricate a cadence — AC-991 reads null as 「no usable interval」");
+});
+
+// ── D: NEGATIVE CONTROL — remove the assembly input, the same assertions go red ────────────────
+test("D — negative control: with no tracked demand the routine is absent from the table and no carrier appears", async () => {
+  const root = makeWorkspace({ demand: false });
+  const { assembled, entry } = table(root);
+
+  assert.equal(assembled.routine, null, "no demand and no section ⇒ nothing is assembled (off by default)");
+  assert.equal(entry, null, `the table must not carry "${ROUTINE_NAME}" — got ${JSON.stringify(entry && entry.name)}`);
+  assert.equal(assembled.demand, "absent");
+  assert.equal(readCarrierDemand(root).state, "absent");
+  assert.equal(fs.existsSync(path.join(root, CARRIER_REL)), false,
+    "with nothing assembled, the carrier stays absent — so arm C's write is attributable to the routine");
+
+  // A criterion that merely MENTIONS the path in prose (origin/expect) is not a reader (硬规则 2).
+  fs.writeFileSync(
+    path.join(root, "goals", "AC-901-prose.md"),
+    ["---", "id: AC-901", "title: prose mention", "status: draft", "kind: criterion", "goal: GOAL-920",
+      `criterion: "node -e \\"process.exit(0)\\""`, "---", "", `origin: someone once read ${CARRIER_REL} by hand`, ""].join("\n"),
+    "utf8",
+  );
+  assert.equal(readCarrierDemand(root).state, "absent",
+    "a path in the origin paragraph is not a criterion that reads it — position, not keyword");
+});
+
+// ── E: the kill switch is observable and runs nothing ─────────────────────────────────────────
+test("E — enabled:false records not-evaluated:disabled and writes no carrier", async () => {
+  const root = makeWorkspace({ config: "loop:\n  report_refresh:\n    enabled: false\n" });
+  const { assembled, entry } = table(root);
+  assert.ok(assembled.routine, "a declared (disabled) section must still assemble — the kill switch is observable");
+  assert.equal(assembled.enabled, false);
+
+  const facts = await entry.run();
+  assert.equal(facts[0].state, "not-evaluated");
+  assert.equal(facts[0].value.outcome, "disabled");
+  assert.match(facts[0].reason, /disabled/);
+  assert.equal(fs.existsSync(path.join(root, CARRIER_REL)), false, "a disabled round runs nothing");
+});
+
+// ── F: "written" is not "satisfied", and a failed round must not consume the interval ─────────
+test("F — an empty task store yields a carrier with FALSE readings ⇒ the round is failed (the attempt is recorded)", async () => {
+  const root = makeWorkspace({ tasks: false });
+  const { entry } = table(root);
+  const facts = await entry.run();
+  const fact = facts[0];
+
+  // The report DID run and DID install a carrier — and that carrier says the readings do not hold.
+  assert.equal(fs.existsSync(path.join(root, CARRIER_REL)), true, "an empty store still gets a carrier (the run succeeded)");
+  const carrier = readGoalCarrier(root);
+  assert.equal(carrier.state, "ok");
+  assert.equal(carrier.carrier.evaluated, false, "the service writes evaluated:false for an empty store");
+
+  assert.equal(fact.state, "failed", `「written」 must not be read as 「satisfied」; got ${fact.state}: ${fact.reason}`);
+  assert.equal(fact.value.action, "failed");
+  assert.equal(fact.value.evaluated, false);
+  assert.match(fact.reason, /FALSE readings/);
+  assert.deepEqual(lastRunKeys(root), [ROUTINE_NAME],
+    "the ATTEMPT must be recorded (a rate limiter, not a success ledger) — and the Fact is what keeps it from reading as success");
+});
+
+// ── G: a fresh measurement is not re-scanned ─────────────────────────────────────────────────
+test("G — a fresh evaluated:true carrier reports current and leaves its bytes untouched", async () => {
+  const root = makeWorkspace();
+  const { entry } = table(root);
+  await entry.run();
+
+  const file = path.join(root, CARRIER_REL);
+  const before = fs.readFileSync(file, "utf8");
+  const facts = await entry.run();
+  const fact = facts[0];
+
+  assert.equal(fact.state, "verified");
+  assert.equal(fact.value.action, "current", `a carrier younger than the interval must not be regenerated; got ${fact.value.action}: ${fact.reason}`);
+  assert.equal(fs.readFileSync(file, "utf8"), before, "the carrier bytes must be untouched (no second report run)");
+});
+
+// ── H: a carrier that does not declare THIS cadence is a STATE CHANGE, not an interval ───────
+test("H — a fresh carrier that declares no cadence is refreshed in the SAME round (≠ read as current)", async () => {
+  const root = makeWorkspace();
+  const { entry } = table(root);
+
+  // A carrier produced by something that is NOT this standing producer: fresh, evaluated:true, and
+  // declaring no cadence (exactly what a manual `quay report run` leaves behind). Its own durable
+  // window is deliberately already stamped, so the interval alone would answer `not-due`.
+  const { prepareReportRun, executeReportRun, resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-service.ts"));
+  const ns = resolveExtractionNamespace(root);
+  const tasks = ["fix-one", "fix-two"].map((id) => ({
+    id, title: `fixture ${id}`, status: "ready", labels: ["gap"],
+    body: fs.readFileSync(path.join(root, "tasks", `${id}.md`), "utf8"),
+  }));
+  const prepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns.namespace, execution: "inline" });
+  await executeReportRun({ root, runId: prepared.runId });
+  assert.equal(readGoalCarrier(root).carrier.refreshIntervalMinutes, null, "precondition: a one-shot carrier");
+  fs.writeFileSync(
+    path.join(root, ".quay", "routine-last-run.json"),
+    `${JSON.stringify({ [ROUTINE_NAME]: Date.now() }, null, 1)}\n`,
+    "utf8",
+  );
+
+  const facts = await entry.run();
+  const fact = facts[0];
+  assert.equal(fact.state, "verified", `the cadence state change must bypass the window; got ${fact.state}: ${fact.reason}`);
+  assert.equal(fact.value.action, "refreshed");
+  assert.equal(readGoalCarrier(root).carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "the re-run is what makes the carrier declare the mechanism's cadence");
+
+  // …and the SAME observation does not bypass twice: the next round is `current` (the signature is
+  // now matching), so a repeatedly-failing fix can never become a per-round duty cycle.
+  const next = (await entry.run())[0];
+  assert.equal(next.value.action, "current", `the bypass must be once per observation; got ${next.value.action}: ${next.reason}`);
+});
