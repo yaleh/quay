@@ -838,3 +838,10 @@ meta/*.lock
 # (`runs/<runId>/{run.json,report.json,cancel.json,execute.log}`) and the `latest.json` pointer.
 # Runtime products, never git-tracked — a DIRECTORY rule, not a carrier filename.
 **/.quay/reports/
+# GOAL-920 production carrier (AC-989, task gap-meta-report-layout):
+# `.quay/report-goal-920.json` projects ONE succeeded report run's own readings (whole-store scan,
+# incremental dirty sections, frozen-snapshot hash, citation validation, delivery surfaces) so the
+# goal criterion can evaluate without loading the full report. It SITS OUTSIDE `.quay/reports/` on
+# purpose (AC-989 names that path), so it needs its own per-carrier rule — this repo has no `.quay/`
+# catch-all. Untracked would dirty the checkout and make fan-in's clean-tree ff refuse every task.
+**/.quay/report-goal-920.json
