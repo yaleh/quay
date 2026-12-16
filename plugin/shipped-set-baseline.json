@@ -648,6 +648,30 @@
         "shLines": 9041
       },
       "why": "v0.36.0 release-cut preflight (2026-12-14): artifact built from develop 53f3e3d24 by the real publish-dist-branch.sh in a release-shaped worktree. Before: 362 files / 102854809 bytes / 8947 .sh lines (the v0.35.0 anchor). After: 367 files / 112682220 bytes / 9041 .sh lines. Rule-excluded (forbidden) content stays exactly 0/0/0 — the three ratchet axes do not move; only the release-gate size ceiling is re-anchored to the publisher's measured output."
+    },
+    {
+      "when": "2026-12-16T13:49:41.910Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 367,
+          "bytes": 112682220,
+          "shLines": 9041
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 438,
+        "bytes": 127204612,
+        "shLines": 9200
+      },
+      "why": "release 0.38.0: artifact built by publish-dist-branch.sh from develop e942b62db — 438 files, 127204612 bytes, 9200 shell lines, forbidden 0 (all 21 rules clean, violations []). Before (v0.36.0 anchor): 367 files, 112682220 bytes, 9041 shell lines. Reanchor to the publisher's measured output; do not bypass the release size gate."
     }
   ],
   "_axes": {
@@ -661,8 +685,8 @@
   "bytes": 0,
   "shLines": 0,
   "shipped": {
-    "files": 367,
-    "bytes": 112682220,
-    "shLines": 9041
+    "files": 438,
+    "bytes": 127204612,
+    "shLines": 9200
   }
 }

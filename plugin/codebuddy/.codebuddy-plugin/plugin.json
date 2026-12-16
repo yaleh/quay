@@ -1,6 +1,6 @@
 {
   "name": "quay",
-  "version": "0.38.0-dev",
+  "version": "0.39.0-dev",
   "description": "quay: a provider-agnostic task board. Carries the 12 portable quay skills declared in plugin/hosts.json `portableSkills` (shared by symlink with plugin/skills, so there is one policy) and registers the existing provider-neutral quay stdio MCP server. `skills` is the EXPLICIT path array CodeBuddy 2.191.2 accepts (measured 2026-12-15, M1); it is derived from the declaration, never a second list.",
   "skills": [
     "./skills/init",
