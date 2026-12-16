@@ -2,7 +2,7 @@
 id: AC-992
 title: GOAL-918 的 goalOutcome `continue` 必须有界：载体须声明 continue 的连续轮数预算与上限，到限仍
   continue 即视为持有态失效，而不是与「仍在测量」同形
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');let
@@ -45,6 +45,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-16T22:55:51.103Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
