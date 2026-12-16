@@ -4,7 +4,7 @@ title: GOAL-920 充分性 insufficient 跨整轮未变：退出条件④要求�
   citation、sourceHash、snapshot 一致性、删除 tombstone、锁回收和增量命中，而在域唯一的 AC-989 只读一个自报
   JSON 的三个布尔（其中四项在该 AC 全文零次出现）⇒ 提 option (a)：新加一条 AC（候选 AC-990）要求一个零真实模型调用的
   replay 验收器，七个条款各自带可取假的变异臂
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
