@@ -62,6 +62,25 @@
 //        · window end NOT strictly later than the incumbent    ⇒ `failed:stale-window`, carrier untouched
 //        · all three hold ⇒ atomic rename staging → carrier    ⇒ verified, `action:"refreshed"`
 //
+// ── A STOPPED ROUND WRITES NOTHING (RoutineRunContext.signal) ────────────────────────────────────
+// The quality driver's stop grace ABANDONS a round that does not settle within `graceMs` and records
+// that its Facts are not part of the (stopped) round, warning that "any write it still performs after
+// this point may land on disk". This routine used to ignore `ctx.signal` entirely, so a round
+// abandoned while the ~35s producer was in flight would still `rename(2)` the fresh measurement onto
+// the carrier — publishing a NEW carrier whose `goal-outcome-disposition` Fact is never recorded (the
+// round that would have carried it was already closed) ⇒ a live carrier no completed round describes
+// (AC-988). The signal is the ONLY channel that tells a running round it was abandoned, so observing
+// it is this routine's obligation. At each reachable interruptible boundary — the round head, and the
+// moment the producer settles BEFORE the staging write and the promotion — an aborted signal answers
+// `not-evaluated: stopped-mid-round` (the shared `STOPPED_MID_ROUND` token the driver keys on) and
+// writes NOTHING: no staging artifact, no rename, carrier byte-identical.
+// ⛔ Never `verified`/`refreshed`: a half round and a completed round must not share a shape (3b).
+// ⛔ The durable attempt window is still advanced when the producer ALREADY RAN — that spend is real,
+// so a stopped round is not a refunded round; only a stop observed at the round head leaves the
+// window alone (nothing was attempted ⇒ the next round is free to re-measure).
+// ⛔ The producer is invoked read-only (`--no-write`), so the run's only possible disk effect on the
+// carrier is the promotion — which is exactly what this gate removes.
+//
 // ── WHY THE PRODUCER *IDENTITY* IS A SECOND DUE CLOCK (AC-977) ─────────────────────────────────
 // The age gate can only see TIME. A producer source change (the fix that landed 64 min after the
 // carrier was written — see goals/AC-977's origin) leaves the carrier's numbers superseded while
@@ -190,7 +209,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { isDue, parseTrigger } from "./routine-scheduler.ts";
-import { kernelSiblingArgv, runAsync, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+import { kernelSiblingArgv, runAsync, stampFactOutcome, STOPPED_MID_ROUND, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 // `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
 // `discovery-config-reader-template`) — shared, never re-implemented at a call site.
@@ -1061,7 +1080,7 @@ export interface ThroughputAbRefreshFactValue {
   mode: "throughput-ab-refresh-round";
   /** What this round DID — enumerated (a bare state string cannot say "refreshed" vs "still current"
    *  vs "the re-measure failed"). AC(b)/(c) read this field. */
-  action: "current" | "refreshed" | "failed" | "disabled" | "not-due" | "halted" | "no-carrier" | "carrier-unreadable" | "foreign-schema";
+  action: "current" | "refreshed" | "failed" | "disabled" | "not-due" | "halted" | "no-carrier" | "carrier-unreadable" | "foreign-schema" | "stopped-mid-round";
   carrierPath: string;
   stagingPath: string;
   schema: string;
@@ -1139,6 +1158,12 @@ export interface RunThroughputAbRefreshOptions {
   configError?: string | null;
   /** Round context: `halted` gates the SPAWN, not the routine track (observation continues). */
   halted?: boolean;
+  /** Cooperative CANCEL signal (`RoutineRunContext.signal`). Observed at every interruptible boundary
+   *  (see "A STOPPED ROUND WRITES NOTHING" in the header). An aborted signal turns this round into a
+   *  `not-evaluated: stopped-mid-round` Fact that promotes NOTHING — the point of the signal is that
+   *  the caller has already stopped waiting, so a write this round still performed would land on a
+   *  carrier no completed round describes. ⛔ Absent ⇒ behaviour is byte-identical to before. */
+  signal?: AbortSignal;
   /** Test seams: the producer argv, the clock, the durable window, the spawn bound. */
   producerArgv?: string[] | null;
   producerPath?: string | null;
@@ -1188,12 +1213,46 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   };
   const fact = (state: Fact["state"], value: ThroughputAbRefreshFactValue, reason: string | null): Fact<ThroughputAbRefreshFactValue> => ({ name, value, state, reason });
 
+  // ── A STOPPED ROUND WRITES NOTHING (RoutineRunContext.signal) ──────────────────────────────────
+  // WHY this checkpoint exists at all: the caller-side stop grace ABANDONS a round after `graceMs`
+  // and records a Fact that says "any write it still performs after this point may land on disk".
+  // This routine's only write is the atomic rename of a fresh measurement onto the carrier — so an
+  // abandoned-but-still-running round could publish a carrier whose `goal-outcome-disposition` Fact
+  // is never recorded (the quality round that would have carried it was already closed), leaving a
+  // live carrier no completed round describes. The signal is the ONE channel that tells this round
+  // it has been abandoned; observing it is the routine's obligation, not the caller's.
+  //
+  // The answer is `not-evaluated: stopped-mid-round` (the shared token the driver keys on — ⛔ never
+  // `verified`, so "half a round" and "a completed round" cannot share a shape, hard rule 3b), and
+  // NOTHING is written: no staging artifact, no promotion. The durable attempt window is treated
+  // exactly like any other attempt (see ⑨b): if the producer already RAN, the attempt is recorded
+  // before the stop is judged, because it really was spent.
+  //
+  // ⛔ The check is at BOUNDARIES only, and exactly TWO are reachable: the round head, and the moment
+  // the producer settles. Every step in between (carrier read, `git hash-object` identity, goal-AC
+  // frontmatter, the durable window) is SYNCHRONOUS, so the event loop cannot deliver an abort there —
+  // a "just before the spawn" check would be unreachable code pretending to be a second guard. From
+  // the producer's settle to the `rename(2)` there is likewise no await, so the post-producer check is
+  // the LAST moment the signal can still change this round's fate.
+  const stopped = (step: string, value: ThroughputAbRefreshFactValue): Fact<ThroughputAbRefreshFactValue> =>
+    stampFactOutcome(
+      fact(
+        "not-evaluated",
+        { ...value, action: "stopped-mid-round" },
+        `${STOPPED_MID_ROUND}: the driver's stop signal arrived ${step} — the round was abandoned mid-flight, so NOTHING was promoted: ${CARRIER_REL} is byte-identical and no staging artifact was written (a stopped round is NOT a completed round)`,
+      ),
+      "unknown",
+    );
+  const stopRequested = (): boolean => opts.signal?.aborted === true;
+
   // ① a bad declaration is `failed` (fail-closed), never a silent default.
   if (opts.configError) return fact("failed", { ...base, action: "failed" }, `config invalid — ${opts.configError} (nothing spawned)`);
   // ② the kill switch is OBSERVABLE (the section was declared, so the routine is assembled).
   if (config.enabled === false) {
     return stampFactOutcome(fact("not-evaluated", { ...base, action: "disabled" }, "disabled: loop.throughput_ab_refresh.enabled=false — nothing spawned"), "disabled");
   }
+  // ⓪ the caller already stopped: the round had not started, so it judges nothing and writes nothing.
+  if (stopRequested()) return stopped("before the round read anything", base);
 
   // ③④⑤ the carrier must be readable AND ours — "could not read it" is never "fresh".
   const carrier = readThroughputAbCarrier(root);
@@ -1419,6 +1478,24 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     /* a window we cannot persist degrades to "every round is due" — reported by the next attempt's
        Fact, but it must not make THIS attempt's reading disappear. */
   }
+
+  // ⑨b THE LOAD-BEARING CHECKPOINT — the producer has settled, and the only thing this round would
+  //     do next is write the staging artifact and rename it onto the carrier. Everything from here to
+  //     the promotion is SYNCHRONOUS, so this is the last place the signal can still change fate: if
+  //     the caller stopped while the producer was in flight, the fresh measurement is DROPPED (never
+  //     staged, never promoted) and the round answers `stopped-mid-round`. The attempt window was
+  //     already advanced above — the producer really ran, so that spend stays spent (a stopped round
+  //     is not a refunded round).
+  if (stopRequested()) {
+    return stopped("while the producer was in flight (before the staging write and the promotion)", {
+      ...withInvalidation,
+      ageHours: round(ageHours),
+      trigger,
+      producerExit: run.status,
+      producerMs,
+    });
+  }
+
   const failed = (reasonToken: string, detail: string): Fact<ThroughputAbRefreshFactValue> =>
     stampFactOutcome(
       fact("failed", { ...withInvalidation, action: "failed", ageHours: round(ageHours), trigger, producerReason: reasonToken, producerExit: run.status, producerMs }, `failed:${reasonToken} — ${detail} (carrier left untouched)`),
@@ -1609,6 +1686,11 @@ export function buildThroughputAbRefreshRoutine(
         config: read.config,
         configError: read.error,
         halted: ctx?.halted === true,
+        // The driver's cooperative stop signal is the routine's ONLY way to learn it has been
+        // abandoned by the caller-side stop grace (see "A STOPPED ROUND WRITES NOTHING" in the
+        // header). ⛔ Not `ctx?.signal` alone: an embedder/test that passed `signal` in `opts` must
+        // keep it when the loop supplies a context without one.
+        signal: ctx?.signal ?? opts.signal,
       });
       // AC-988: an invocation must leave behind MORE than "the carrier's age was judged" — the carrier's
       // goal-level verdict gets a disposition record every time it is read. The carrier is read AGAIN
