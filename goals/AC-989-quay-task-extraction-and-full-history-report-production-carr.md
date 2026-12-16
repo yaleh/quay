@@ -1,7 +1,7 @@
 ---
 id: AC-989
 title: Quay task extraction and full-history report production carrier
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs');const
@@ -29,6 +29,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-16T19:30:01.573Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
