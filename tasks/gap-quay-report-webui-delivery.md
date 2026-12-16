@@ -34,13 +34,13 @@ Quay Web UI 已在真实运行页面展示一份由 Quay report service 生成�
 
 ## Touches
 
-- packages/quay/src/serve.ts
-- packages/quay/src/serve/routes.ts
-- packages/quay/src/serve/report-routes.ts
-- packages/quay/src/serve/report-ui.ts
+- packages/quay/src/serve/serve.ts
+- packages/quay/src/serve/serve-handlers.ts
+- packages/quay/src/serve/report-routes.ts (new)
+- packages/quay/src/serve/report-ui.ts (new)
 - packages/quay/src/cli/report.ts
 - packages/quay/src/mcp-handlers.ts
-- plugin/test/quay-report-webui-contract.test.mjs
-- plugin/test/quay-report-webui-window.test.mjs
-- plugin/test/quay-report-webui-citations.test.mjs
+- plugin/test/quay-report-webui-contract.test.mjs (new)
+- plugin/test/quay-report-webui-window.test.mjs (new)
+- plugin/test/quay-report-webui-citations.test.mjs (new)
 - tasks/gap-quay-report-webui-delivery.md
