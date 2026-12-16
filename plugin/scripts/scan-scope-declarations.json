@@ -40,6 +40,7 @@
         "plugin/test/entry-guard-adoption.test.mjs",
         "plugin/test/gap-b3-readfilesafe-normalizerel-unification.test.mjs",
         "plugin/test/gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair.test.mjs",
+        "plugin/test/gap-routine-semantic-dedup-scan-nonempty-string-or-null.test.mjs",
         "plugin/test/gap-routine-semantic-dedup-scan-read-file-join-root-pair.test.mjs",
         "plugin/test/gap-routine-semantic-dedup-scan-requested-model-byte-identical.test.mjs",
         "plugin/test/gate-script-base-adoption.test.mjs",

@@ -56,7 +56,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDirectEntry } from "./gate-script-base.ts";
-import { NOT_EVALUATED, fmtMaybeNum, percentile, readJsonl, toAttemptRecord, type MaybeNum } from "./duration-report.ts";
+import {
+  NOT_EVALUATED,
+  asNonEmptyString,
+  fmtMaybeNum,
+  percentile,
+  readJsonl,
+  toAttemptRecord,
+  type MaybeNum,
+} from "./duration-report.ts";
 // 单一来源：worker-outcome 载体路径复用 driver-filters 的导出（硬规则 1：⛔ 本模块不复写这个字面量）。
 import { WORKER_OUTCOME_REL } from "./driver-filters.ts";
 
@@ -101,10 +109,9 @@ function describeValue(v: unknown): string {
   return typeof v;
 }
 
-/** 非空字符串取值；否则 null（⛔ 不把空白串当成有值）。 */
-function asNonEmptyString(v: unknown): string | null {
-  return typeof v === "string" && v.trim() !== "" ? v : null;
-}
+/** 非空字符串取值；否则 null（⛔ 不把空白串当成有值）。
+ *  单一来源：实现是 `duration-report.ts::asNonEmptyString`（本文件原私有副本已删，
+ *  gap-routine-semantic-dedup-scan-nonempty-string-or-null）。 */
 
 /** **fail-closed** 校验（同族先例 `dispatch-record.ts` 的理由不足即拒写）：五键任一不合法 ⇒
  *  拒绝，且 `reason` 指名该字段。⛔ 不做任何「缺了就补个默认」的兜底——那正是把「未查」伪装成

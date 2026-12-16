@@ -241,13 +241,21 @@ function iso(v: unknown): number | null {
   const ms = Date.parse(v);
   return Number.isFinite(ms) ? ms : null;
 }
-function str(v: unknown): string | null {
+/** 非空字符串取值：**原样**返回该串（⛔ 不 trim —— 调用方要的是「有没有值」，不是规范化后的值）；
+ *  非字符串或空白串 ⇒ null（硬规则 3b/6：缺值/空白与「有值」形状必须不同）。
+ *  SINGLE SOURCE (gap-routine-semantic-dedup-scan-nonempty-string-or-null): `relaxed-dispatch-ledger.ts`
+ *  的同名私有副本已删，改为从本模块 import——一处实现，两处调用。
+ *  ⛔ MIRROR: `packages/quay/src/serve/view/serve-binding.ts::asNonEmptyString` — SAME predicate,
+ *  separate home because that module declares LEAF DISCIPLINE (imports nothing). Change BOTH;
+ *  `plugin/test/gap-routine-semantic-dedup-scan-nonempty-string-or-null.test.mjs` imports both and
+ *  pins them to agree (and pins that no third copy exists). */
+export function asNonEmptyString(v: unknown): string | null {
   return typeof v === "string" && v.trim() !== "" ? v : null;
 }
 
 /** 把一条 `worker-outcome.jsonl` 记录归一成 AttemptRecord（缺字段 ⇒ null，⛔ 不从别处推）。 */
 export function toAttemptRecord(rec: Record<string, unknown>): AttemptRecord | null {
-  const task = str(rec.task);
+  const task = asNonEmptyString(rec.task);
   if (task === null) return null;
   const tsMs = iso(rec.ts) ?? iso(rec.ended_at);
   if (tsMs === null) return null;
@@ -259,8 +267,8 @@ export function toAttemptRecord(rec: Record<string, unknown>): AttemptRecord | n
   return {
     task,
     tsMs,
-    runId: str(rec.run_id),
-    finalState: str(rec.final_state),
+    runId: asNonEmptyString(rec.run_id),
+    finalState: asNonEmptyString(rec.final_state),
     wallClockMs: num(rec.wall_clock_ms),
     // 新阶段字段：旧记录没有 ⇒ null（未评估）。`dispatched_at` 缺时**不**回退去读 `started_at`——
     // 那正是本任务要消灭的「同义字段悄悄兜底」，读者会以为读到了新口径。（两者同源，新记录必同时有。）
@@ -312,7 +320,7 @@ export function readDispatchStoreState(
     const dispatchedAtMs = num(o.startedAtMs);
     const base = {
       task: entry.taskId,
-      runId: str(o.runId),
+      runId: asNonEmptyString(o.runId),
       workerPid: num(o.workerPid),
       dispatchedAtMs,
       schema: entry.schema,
@@ -348,7 +356,7 @@ export function readTaskStatuses(root: string): Map<string, { readyAtMs: number 
   const out = new Map<string, { readyAtMs: number | null; status: string | null }>();
   const events = readJsonl(path.join(root, ".quay", "task-status-events.jsonl"));
   for (const rec of events.records) {
-    const task = str(rec.taskId);
+    const task = asNonEmptyString(rec.taskId);
     if (task === null) continue;
     const cur = out.get(task) ?? { readyAtMs: null, status: null };
     if (rec.to === "ready") {
@@ -358,7 +366,7 @@ export function readTaskStatuses(root: string): Map<string, { readyAtMs: number 
       // 只记**最早**一次进入 ready（ready→todo→ready 的重入不重置排队起点）。
       if (ms !== null && (cur.readyAtMs === null || ms < cur.readyAtMs)) cur.readyAtMs = ms;
     }
-    const to = str(rec.to);
+    const to = asNonEmptyString(rec.to);
     if (to !== null) cur.status = to;
     out.set(task, cur);
   }
