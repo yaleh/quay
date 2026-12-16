@@ -9,6 +9,7 @@ labels:
 parent: null
 children: []
 extra: {}
+goal_ac: AC-988
 ---
 ## Finding
 AC-988 现在为假，且根因不是「没有任何机制」——done 任务 gap-meta-goal-outcome-disposition（也认领 goal_ac: AC-988）的修复只在【整轮结束之后】才成立。
