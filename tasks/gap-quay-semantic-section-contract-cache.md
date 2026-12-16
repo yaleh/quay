@@ -46,6 +46,7 @@ extra:
 - packages/quay/src/cli/help.ts
 - packages/quay/bin/quay.ts
 - packages/quay/src/mcp-handlers.ts
+- delivery-manifest.json
 - .gitignore
 - plugin/test/quay-semantic-section-contract.test.mjs (new)
 - plugin/test/quay-semantic-fingerprint.test.mjs (new)
