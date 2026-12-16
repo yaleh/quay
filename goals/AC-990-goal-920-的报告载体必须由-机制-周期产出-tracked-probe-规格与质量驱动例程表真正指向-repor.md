@@ -2,7 +2,7 @@
 id: AC-990
 title: GOAL-920 的报告载体必须由【机制】周期产出：tracked probe 规格与质量驱动例程表真正指向
   report-refresh-routine.ts，而不是只有人跑 `quay report run` 才有载体
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node --test plugin/test/report-refresh-routine.test.mjs && node -e
@@ -37,6 +37,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-16T21:40:33.463Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
