@@ -259,10 +259,20 @@ test("AC3 — two independent worktrees: two runners overlap on DIFFERENT slots;
   {
     // The two worktrees must resolve the SAME shared lock base through git-common-dir — that is what
     // makes the slot mechanism cross-worktree (the 2026-08-07 two-worktree incident).
+    //
+    // ⛔ The BASE is a FILE (`<common-dir>/full-suite.lock`) that does not exist until the first
+    // suite takes a slot. `fs.realpathSync(base)` therefore required a LEFTOVER lock file from an
+    // earlier run on this checkout — a host-state premise, not a property of the resolver
+    // (measured 2026-12-16 on the CI-equivalent host: `ENOENT … lstat
+    // '/_work/quay/quay/.git/full-suite.lock'` on a fresh checkout, green on a dev box whose
+    // `.git/full-suite.lock` predates the run). Canonicalise the DIRECTORY (the common git dir,
+    // which always exists) and keep the file's own basename: same identity comparison, no premise.
     const bases = worktrees.map((wt) => {
       const r = spawnSync("bash", ["-c", `source "${path.join(wt, "plugin", "scripts", "suite-slot-lib.sh")}"; suite_slot_base`], { cwd: wt, encoding: "utf8" });
       assert.equal(r.status, 0, `suite_slot_base failed in ${wt}: ${r.stderr}`);
-      return fs.realpathSync(r.stdout.trim());
+      const printed = r.stdout.trim();
+      assert.notEqual(printed, "", `suite_slot_base printed nothing in ${wt} — no base to compare`);
+      return path.join(fs.realpathSync(path.dirname(printed)), path.basename(printed));
     });
     assert.equal(bases[0], bases[1], "two worktrees of this repo must resolve the SAME suite-lock base (git-common-dir)");
 

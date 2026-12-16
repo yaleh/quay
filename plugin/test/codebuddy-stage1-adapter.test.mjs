@@ -124,6 +124,14 @@ if (argv[1] === 'add-json') {
   const positional = scopeIdx >= 0 ? argv.slice(2).filter((_, i) => i !== scopeIdx - 2 && i !== scopeIdx - 1) : argv.slice(2);
   const name = positional[0];
   const entry = JSON.parse(positional[1]);
+  // ── premise-ABSENT arm (B3b): the client ACCEPTS the add and then never lists the two negative-arm
+  // servers. That is the state the CI host was in on 2026-12-16 (the probe's spawnFailure arm came
+  // back 'not-evaluated' while the test demanded 'failed'); constructing it here makes the third
+  // value reachable on EVERY host instead of depending on which host the suite happens to run on.
+  if (MODE === 'drop-negative-arms' && (name === 'phase0-nospawn' || name === 'phase0-fail-init')) {
+    process.stdout.write('Added stdio MCP server ' + name + ' to ' + scope + ' config\\n');
+    process.exit(0);
+  }
   if (scope === 'local') {
     const servers = readLocalFor(process.cwd());
     servers[name] = entry;
@@ -161,7 +169,7 @@ if (argv[1] === 'list') {
   if (user.present && !user.ok && MODE === 'corrupt-still-lists') merged['phase0-shim'] = { command: process.execPath, args: [] };
   for (const [name, entry] of Object.entries(merged)) {
     const line = name + ': ' + [entry.command, ...(entry.args || [])].join(' ');
-    if (MODE === 'always-connected') { process.stdout.write(line + ' - ✓ Connected\\n'); continue; }
+    if (MODE === 'always-connected' || MODE === 'drop-negative-arms') { process.stdout.write(line + ' - ✓ Connected\\n'); continue; }
     if (MODE === 'never-connect') { process.stdout.write(line + ' - ✗ Failed to connect\\n'); continue; }
     const proc = spawnSync(entry.command, entry.args || [], {
       input: [
@@ -329,6 +337,34 @@ test('B3 a client that reports ✓ for EVERYTHING ⇒ failed (a ✓ without a ha
   assert.equal(report.arms.spawnFailure.state, 'failed', 'a server that cannot spawn was reported healthy');
   assert.equal(report.arms.initializeFailure.state, 'failed', 'a server that refuses initialize was reported healthy');
   assert.ok(report.notEvaluatedReasons.length === 0 || report.notEvaluatedReasons.every((x) => x.trim().length > 0));
+});
+
+// ── B3b: the SAME arm with its premise ABSENT — the third value, constructed, not host-dependent ───
+// The 2026-12-16 CI run (49812455801) failed here with
+//   `actual: 'not-evaluated' / expected: 'failed'   a server that cannot spawn was reported healthy`
+// i.e. the arm never got its two servers listed, and the probe said so in its own cell. That is the
+// CORRECT three-valued behaviour (硬规则 3b); the DEFECT was this file demanding `failed` from a run
+// whose premise was absent — which made the test a statement about the runner, not about the probe.
+// Constructing the absent premise (the client accepts `add-json` and then never lists those two
+// servers) makes both values reachable everywhere, and keeps the pair DISTINGUISHED rather than
+// widening `failed` into "anything but passed".
+test('B3b the same lying client with the negative-arm servers never LISTED ⇒ not-evaluated (named), never failed and never passed', () => {
+  const dir = tmp('codebuddy-fake-');
+  const { bin } = fakeCodebuddy(dir, { mode: 'drop-negative-arms' });
+  const r = runNode(compatProbe, ['--json', '--codebuddy', bin, '--timeout', '30'], { env: { HOME: fakeHome() }, timeoutMs: 180_000 });
+  const report = parseJsonOut(r, 'B3b');
+  for (const arm of ['spawnFailure', 'initializeFailure']) {
+    const state = report.arms[arm].state;
+    assert.notEqual(state, 'passed', `${arm}: a ✓ for an unlisted server must never pass`);
+    assert.equal(state, 'not-evaluated', `${arm}: an arm whose servers were never listed is NOT-EVALUATED (its own value), got ${state}`);
+    const detail = String(report.arms[arm].detail ?? '');
+    assert.ok(detail.trim().length > 0, `${arm}: a not-evaluated arm must say WHY`);
+    assert.match(detail, /not exercised|add exit|not listed/, `${arm}: the reason must name the absent premise, got ${JSON.stringify(detail)}`);
+  }
+  // The third value is not a weaker `failed`: the pair above and B3's `failed` must be mutually
+  // exclusive states of the SAME field, so a probe that folded "could not exercise" into "failed"
+  // (or into "passed") still reds one of the two tests.
+  assert.notEqual(report.arms.spawnFailure.state, 'failed', 'the not-evaluated arm must not be dressed as failed');
 });
 
 test('B4 a client that keeps listing a server despite a corrupted config ⇒ badConfig arm fails', () => {
