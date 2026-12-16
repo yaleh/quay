@@ -31,25 +31,25 @@ import { FIXED_GANTT_LANES, mergeLiveAndHistoryIntervals, packLanes, type LiveGa
 // and the very same `DEFAULT_TIMELINE_HOURS` (3). A local `3` here would be a second definition
 // point for a value the Contract requires to equal the card's, i.e. exactly the drift class this
 // repo forbids. The import is paid only by THIS verb — bin/quay.ts loads handlers lazily at dispatch.
-import { DEFAULT_TIMELINE_HOURS, parseTimelineHours } from "../serve/view/serve-dashboard.ts";
+import { DEFAULT_TIMELINE_HOURS, MAX_TIMELINE_HOURS, parseTimelineHours } from "../serve/view/serve-dashboard.ts";
 import { resolveRoot } from "../driver-control.ts";
 import type { CliCtx } from "./context.ts";
 
-/** The CLI face's window ceiling, in hours: 720 = 30 days, the longest range an external consumer
- *  asks for (claudecodeui's Quay tab renders 24h/7d/30d; task
- *  gap-lanes-window-hours-max-720-for-long-range-gantt).
+/** The CLI face's window ceiling is `MAX_TIMELINE_HOURS` (720h = 30d), imported — ⛔ this file no
+ *  longer owns a ceiling of its own.
  *
- *  ⛔ It is NOT the Web card's ceiling: the card's `?hours=` keeps `WEB_MAX_TIMELINE_HOURS` (24) —
- *  a >24h card would need a date axis and different tick tiers, which is a different product
- *  surface. The two bounds share ONE parser (`parseTimelineHours(raw, maxHours)`); this constant is
- *  passed into it below. Anything wider than 30d is a new requirement (payload/render re-estimate),
- *  not a bigger number — and `--window-hours 999 → 3` must keep holding.
+ *  task gap-webui-long-range-timeline-window-24h-7d-30d collapsed the two names into one. This file
+ *  used to own a second constant (720) while the Web card owned a 24h one: one quantity, two
+ *  definition points. The card has since grown the date axis that >24h needed, so the reason the two
+ *  bounds existed is gone and the ceiling is defined ONCE in src/serve/view/serve-live-cell.ts.
+ *  `--window-hours 999 → 3` still holds (out of range, never a clamp), and anything wider than 30d
+ *  remains a new requirement, not a bigger number.
+ *  (The two retired constant names are deliberately NOT spelled out here — the task's AC5 pins a
+ *  zero-hit grep for them under `packages/`.)
  *
- *  ⛔ THIS IS THE ONLY DEFINITION POINT. `cli/help.ts` prints the same number as prose (it must not
- *  import the web render module just to interpolate it — it is loaded by every invocation), so the
- *  two writing surfaces are locked together by `lanes-cli.test.mjs`'s help-consistency test instead
- *  of by an import. */
-export const LANES_MAX_WINDOW_HOURS = 720;
+ *  `cli/help.ts` prints the same 720 as prose (it must not import the web render module just to
+ *  interpolate it — it is loaded by every invocation), so the two writing surfaces are locked
+ *  together by `lanes-cli.test.mjs`'s help-consistency test instead of by an import. */
 
 /** The published document — field-for-field the consumer's `QuayGanttLanes` shape
  *  (`{windowHours, nowMs, lanes[], overflow}`, each interval carrying exactly
@@ -136,8 +136,9 @@ export function runLanes(
     };
   }
   const rawWindow = typeof flags["window-hours"] === "string" ? flags["window-hours"] : null;
-  // The CLI's OWN ceiling (720 = 30d) into the card's shared validator — same function, wider band.
-  const windowHours = parseTimelineHours(rawWindow, LANES_MAX_WINDOW_HOURS);
+  // The ONE ceiling (MAX_TIMELINE_HOURS = 720 = 30d) into the shared validator — the Web cards pass
+  // the very same bound as their default, so this argument is now the same number, not a wider one.
+  const windowHours = parseTimelineHours(rawWindow, MAX_TIMELINE_HOURS);
   const reading = readGanttLanes(root, { windowHours });
   if (reading.status === "error") {
     return {
