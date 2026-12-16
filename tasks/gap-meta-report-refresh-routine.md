@@ -2,7 +2,7 @@
 id: gap-meta-report-refresh-routine
 title: GOAL-920 的报告载体零常驻产出者：AC-989 读 .quay/report-goal-920.json，唯一写入者是按需 report
   run，16 轮 not-evaluated
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
