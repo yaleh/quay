@@ -83,7 +83,7 @@ resume   重跑 `bash scripts/test.sh --for-task gap-lanes-window-hours-max-720-
       且 AC2–AC6 对应的新增测试在被单独 `--test-name-pattern` 选中时也绿（证明不是被别的用例带绿）。
 - [ ] 负控制已执行并留痕：删掉 `lanes.ts` 里的第二实参 ⇒ AC2 红；`LANES_MAX_WINDOW_HOURS` 改回 24 ⇒ AC1 红；恢复 ⇒ 绿。
 - [ ] 未新增 verb / MCP 工具 / frontmatter 字段 / 输出字段（AC6 为可判假检查，不是注释约定）。
-- [ ] 合入 develop。
+- [ ] 代码改动提交在任务分支上并给出提交 sha（合并到 develop 由 driver 的 fan-in 机械完成，不计入本任务 DoD——merge ≠ done）。
 
 ## Touches
 
