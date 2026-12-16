@@ -2,7 +2,7 @@
 id: gap-ac265-develop-ci-second-regression-red-set
 title: AC-265 第二次回归：develop CI 自 2026-11-06 起零 decisive 绿，当前红集 7 个文件（1 条真树 + 5 条
   CI 宿主 + 1 条级联）；上一次宿主可移植修复已落地但未覆盖
-status: todo
+status: ready
 labels:
   - gap
   - defect
