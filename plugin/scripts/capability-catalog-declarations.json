@@ -983,9 +983,9 @@
     "codebuddy-plugin-install.ts": "按需",
     "codebuddy-plugin-channel.sh": "按需",
     "codebuddy-plugin-channel.ts": "按需",
-    "task-semantic-routine.ts": "interval:60m（quality driver 的 Layer-1b 例程轨；声明 = .quay/config.yml loop.routines: 的 \"routine: task-semantic\" 条目，60m 是该例程自己的下限）",
-    "task-semantic-lock.ts": "按需（每次 extraction attempt 前后 acquire/release；无独立调度）",
-    "task-semantic-manifest.ts": "每轮（attempt-start / attempt-end / round-end 各一次原子重写；无独立调度）"
+    "task-semantic-routine.ts": "每轮",
+    "task-semantic-lock.ts": "按需",
+    "task-semantic-manifest.ts": "每轮"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",

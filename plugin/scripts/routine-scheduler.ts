@@ -134,7 +134,7 @@ export function resolveRoutineAction(routine, pluginRoot) {
     return { kind: "dispatch", action: routine.dispatch.trim() };
   }
   // neither — skip with error log
-  return { kind: "skip", reason: `routine "${routine.name}": has none of 'routine', 'probe' or 'dispatch' — skipped (fix loop.yml)` };
+  return { kind: "skip", reason: `routine "${routine.name}": has neither 'probe' nor 'dispatch' (nor 'routine') — skipped (fix loop.yml)` };
 }
 
 // ── CLI ──────────────────────────────────────────────────────────────────────────────────────────
