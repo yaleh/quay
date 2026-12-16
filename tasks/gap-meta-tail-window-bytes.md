@@ -2,7 +2,7 @@
 id: gap-meta-tail-window-bytes
 title: Round-terminal reading must survive a round record larger than its fixed
   tail window
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate

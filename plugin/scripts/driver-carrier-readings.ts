@@ -384,24 +384,44 @@ export interface RoundTerminalReading {
   consecutiveFailedRoundsTruncated: boolean;
 }
 
-/** 一个载体末尾连续非 `verified` 的轮数。窗口从 64 KiB 起按块翻倍，遇到 verified 轮 / 读到文件头
- *  / 到上限即停 —— ⛔ 不整文件读；⛔ 不把「没读到验证轮」冒充成精确计数（`exact:false`）。 */
-function trailingNonVerifiedRounds(file: string): { count: number; exact: boolean } | null {
+/** 尾部读取的**唯一**扩窗原语：从 `TAIL_WINDOW_BYTES` 起按块翻倍，直到 `done(read)` 说够了 /
+ *  读到文件头 / 到 `TAIL_WINDOW_MAX_BYTES` 上限。⛔ 不整文件读。
+ *
+ *  为什么必须扩窗而不是定窗（gap-meta-tail-window-bytes，2026-12-16）：窗口起点若落在**一条记录
+ *  内部**，`readTailRecords` 会丢掉那段不完整的第一行（正确：它是窗口里最老的一行）——但若
+ *  `窗口 ≤ 单条记录长度`，被丢的就是**唯一**那条记录，于是「末轮记录很大」与「载体里没有轮记录」
+ *  输出同形：`lastRoundOutcome` 结构上恒为 null。实测现场：goal kind 载体新鲜且 230 条
+ *  （`staleSecs` 940）而 `lastRoundOutcome: null` —— 正是「goal driver 跑过并验证了」与
+ *  「goal driver 死了」本应被区分的那一维。
+ *
+ *  ⛔ 不新建并行机制（DoD ②）：下面的 streak 计数与 `driverRoundTerminalReading` 共用这一份。 */
+function readTailGrow(
+  file: string,
+  done: (r: TailRead) => boolean,
+): { read: TailRead | null; capped: boolean } {
   let window = TAIL_WINDOW_BYTES;
   for (;;) {
     const r = readTailRecords(file, window);
-    if (r.state !== "read") return null; // 读不出 ⇒ 未评估（⛔ 不返回 0：0 是「最后一轮就跑完了」）
-    let count = 0;
-    let hitVerified = false;
-    for (let i = r.records.length - 1; i >= 0; i--) {
-      if (roundTerminalOutcome(r.records[i].rec) === "verified") { hitVerified = true; break; }
-      count += 1;
-    }
-    if (hitVerified) return { count, exact: true };
-    if (r.complete) return { count, exact: true }; // 读到文件头，全是非 verified ⇒ 精确
-    if (window >= TAIL_WINDOW_MAX_BYTES) return { count, exact: false }; // 到上限 ⇒ 下界
+    if (r.state !== "read") return { read: null, capped: false }; // 读不出 ⇒ 调用方各自报未评估
+    if (done(r)) return { read: r, capped: false };
+    if (r.complete) return { read: r, capped: false }; // 读到文件头：内容已完整
+    if (window >= TAIL_WINDOW_MAX_BYTES) return { read: r, capped: true }; // 到上限 ⇒ 只是下界
     window = Math.min(window * 2, TAIL_WINDOW_MAX_BYTES);
   }
+}
+
+/** 一个载体末尾连续非 `verified` 的轮数。窗口从 64 KiB 起按块翻倍，遇到 verified 轮 / 读到文件头
+ *  / 到上限即停 —— ⛔ 不整文件读；⛔ 不把「没读到验证轮」冒充成精确计数（`exact:false`）。 */
+function trailingNonVerifiedRounds(file: string): { count: number; exact: boolean } | null {
+  const g = readTailGrow(file, (r) => r.records.some((row) => roundTerminalOutcome(row.rec) === "verified"));
+  if (g.read === null) return null; // 读不出 ⇒ 未评估（⛔ 不返回 0：0 是「最后一轮就跑完了」）
+  let count = 0;
+  for (let i = g.read.records.length - 1; i >= 0; i--) {
+    if (roundTerminalOutcome(g.read.records[i].rec) === "verified") break;
+    count += 1;
+  }
+  // `capped` ⇒ 窗口到上限仍未遇到 verified 轮：更早的历史没读到，该数是下界。
+  return { count, exact: !g.capped };
 }
 
 /** 读一个 kind 的轮终态：最新一轮是「跑完 / 未评估 / 失败 / 自身异常 / 被停机打断」，以及连续失败轮数。
@@ -413,9 +433,14 @@ export function driverRoundTerminalReading(root: string, kind: DriverKind): Roun
   let newestMs = -Infinity;
   for (const name of spec.carriers) {
     const file = path.join(root, ".quay", name);
-    const r = readTailRecords(file, TAIL_WINDOW_BYTES);
-    if (r.state !== "read") continue; // 缺失/读不出：该载体不提供末条轮记录（⛔ 不当成「没有轮」）
-    for (const row of r.records) {
+    // ⚠️ 必须扩窗（readTailGrow），⛔ 不能一次固定 TAIL_WINDOW_BYTES：单条记录可以比窗口还大，
+    // 那时定窗读到的第一条“行”是窗口里最老的那段的残片并被丢弃 ⇒ 载体可读、有记录，而末条
+    // 轮记录**结构上永远读不到**（gap-meta-tail-window-bytes 的缺陷现场）。
+    // 停止条件：窗口里已经出现一条完整的、带 ts 的轮记录 ⇒ 尾部最新的那条一定在窗口里
+    // （窗口丢的只可能是最老的行，最新的一行必定完整）。
+    const g = readTailGrow(file, (r) => r.records.length > 0);
+    if (g.read === null) continue; // 缺失/读不出：该载体不提供末条轮记录（⛔ 不当成「没有轮」）
+    for (const row of g.read.records) {
       const ms = Date.parse(row.ts);
       if (!Number.isFinite(ms)) continue;
       if (ms > newestMs) {

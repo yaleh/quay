@@ -1,7 +1,7 @@
 ---
 id: gap-lanes-window-hours-max-720-for-long-range-gantt
 title: 放宽 quay lanes --window-hours 上限到 720（30d）；Web 卡片的 ?hours= 上限保持 24
-status: todo
+status: ready
 labels:
   - gap
 parent: null
