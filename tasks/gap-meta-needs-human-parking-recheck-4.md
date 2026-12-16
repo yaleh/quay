@@ -1,7 +1,7 @@
 ---
 id: gap-meta-needs-human-parking-recheck-4
 title: needs-human 停放原因读取器必须读懂人手写的两种记录形态（**为什么是 needs-human** 与无项目符号的 阻碍原因）
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
