@@ -1,0 +1,522 @@
+// report-routes.ts — the `/reports` Web UI + JSON API routes (GOAL-920 S4,
+// task gap-quay-report-webui-delivery).
+//
+// ── ONE CARRIER, ONE SCHEMA ────────────────────────────────────────────────────────────────────
+// Every JSON endpoint calls the SAME functions the CLI/MCP call (`buildRunStatus`, `showReport`,
+// `latestReport`, `validateReport` in `report/report-service.ts` + `report/report-run-store.ts`) and
+// returns their documents UNCHANGED — the Web UI cannot answer 「what is the run's state」 或者
+// 「what does the report say」 differently from `quay report status/show/latest/validate`.
+// The two presentation-only documents are layered ON TOP of those reads:
+//   · `/reports/api/view`     — the display-windowed view of an immutable report (`report-ui.ts`)
+//   · `/reports/api/citation` — a citation resolved to task / canonical section / occurrence
+//
+// ── GENERATION IS THE REPORT SERVICE, NOT A COPY ───────────────────────────────────────────────
+// POST `/reports/run` resolves the extraction namespace with `resolveExtractionNamespace`, reads
+// the store ONCE through the Provider ABI (`readTaskSnapshot`), freezes it with `prepareReportRun`
+// and executes it with `executeReportRun` — the exact path `quay report run` uses. The run is
+// queued first and executed on the next turn of the event loop, so the page can poll
+// `/reports/api/status` and a repeated POST while a run is queued/running ATTACHES to that run
+// instead of creating a second one. Cancellation writes the same write-once `cancel.json` fact via
+// `requestCancel`; a second cancel request is idempotent (`written:false`).
+//
+// ── WINDOW OPERATIONS DO NOT WRITE ────────────────────────────────────────────────────────────
+// The view is computed in memory from `readReport`/`showReport`; no endpoint under a window filter
+// writes a file, calls a model, creates a run or touches the extraction cache.
+
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ProviderClient } from "../provider-client.ts";
+import type { Manifest, ServePageCfg } from "./view/serve-render.ts";
+import { readTaskSnapshot } from "../semantic/report-plan.ts";
+import {
+  executeReportRun,
+  latestReport,
+  prepareReportRun,
+  resolveExtractionNamespace,
+  showReport,
+  validateReport,
+} from "../report/report-service.ts";
+import {
+  buildRunStatus,
+  latestRunId,
+  listRunIds,
+  readRun,
+  requestCancel,
+} from "../report/report-run-store.ts";
+import type { TaskLike } from "../semantic/semantic-fingerprint.ts";
+import {
+  buildReportView,
+  citationHref,
+  freshnessForReport,
+  isActiveUiPhase,
+  parseDisplayWindow,
+  renderCitationPage,
+  renderReportDetailPage,
+  renderReportsListPage,
+  resolveCitation,
+  uiPhaseOf,
+  unavailableReportView,
+  type CitationResolution,
+  type DisplayWindow,
+  type FreshnessReading,
+} from "./report-ui.ts";
+
+function sendJson(res: ServerResponse, status: number, doc: unknown): void {
+  res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify(doc, null, 2) + "\n");
+}
+
+function sendHtml(res: ServerResponse, status: number, body: string): void {
+  res.writeHead(status, { "Content-Type": "text/html; charset=utf-8" });
+  res.end(body);
+}
+
+function sendHtmlError(res: ServerResponse, status: number, title: string, reason: string): void {
+  sendHtml(
+    res,
+    status,
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escapeForHtml(title)}</title></head>` +
+      `<body><main id="main"><h1>${escapeForHtml(title)}</h1><p>${escapeForHtml(reason)}</p><p><a href="/reports">← Reports</a></p></main></body></html>`,
+  );
+}
+
+function escapeForHtml(s: unknown): string {
+  return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
+}
+
+function wantsJson(req: IncomingMessage, url: URL): boolean {
+  if (url.searchParams.get("format") === "json") return true;
+  const accept = String(req.headers.accept ?? "");
+  if (accept.includes("application/json")) return true;
+  const ct = String(req.headers["content-type"] ?? "");
+  return ct.includes("application/json");
+}
+
+async function readBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    total += buf.length;
+    if (total > 1_000_000) throw new Error("request body too large");
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function readFields(req: IncomingMessage): Promise<Record<string, string>> {
+  const raw = await readBody(req);
+  if (raw.trim() === "") return {};
+  const ct = String(req.headers["content-type"] ?? "");
+  if (ct.includes("application/json")) {
+    try {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed ?? {})) {
+        if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") out[k] = String(v);
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+  const params = new URLSearchParams(raw);
+  const out: Record<string, string> = {};
+  for (const [k, v] of params.entries()) out[k] = v;
+  return out;
+}
+
+function providerIdOf(manifest: Manifest | null | undefined): string | null {
+  const id = manifest && typeof (manifest as Record<string, unknown>).id === "string" ? (manifest as Record<string, unknown>).id : null;
+  return typeof id === "string" && id.trim() !== "" ? id : null;
+}
+
+async function readLiveTasks(client: ProviderClient): Promise<{ tasks: TaskLike[] | null; reason: string | null }> {
+  try {
+    const snapshot = await readTaskSnapshot(client);
+    return { tasks: snapshot.tasks, reason: null };
+  } catch (err) {
+    return { tasks: null, reason: (err as Error)?.message ?? String(err) };
+  }
+}
+
+function unavailableCitation(runId: string, itemId: string, state: "absent" | "unreadable", reason: string | null): CitationResolution {
+  return {
+    command: "report citation",
+    schema: "quay-report-citation/v1",
+    evaluated: false,
+    state,
+    runId,
+    reportId: null,
+    itemId,
+    taskId: null,
+    taskHref: null,
+    section: null,
+    occurrence: null,
+    citation: null,
+    sourceHash: { claimed: null, reportRow: null, snapshot: null, live: null, matches: null },
+    snapshot: { state: "absent", id: "", reason: null },
+    live: { evaluated: false, reason: null },
+    reasons: [reason ?? "no readable report for this citation"],
+    reason: reason ?? "no readable report for this citation",
+  };
+}
+
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+// ── generation (POST /reports/run) ─────────────────────────────────────────────────────────────
+
+async function handleGenerate(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  client: ProviderClient,
+  manifest: Manifest,
+  cfg: ServePageCfg,
+): Promise<void> {
+  const root = cfg.workspaceRoot;
+  const json = wantsJson(req, url);
+
+  // A repeated generate while a run is queued/running ATTACHES to that run (no second run).
+  for (const id of listRunIds(root)) {
+    const read = readRun(root, id);
+    if (read.state === "ok" && read.run && (read.run.phase === "queued" || read.run.phase === "running")) {
+      const status = buildRunStatus(root, id);
+      const doc = {
+        command: "report run",
+        schema: "quay-report-run-start/v1",
+        evaluated: true,
+        attached: true,
+        runId: id,
+        snapshotId: read.run.snapshotId,
+        namespace: read.run.namespace,
+        status,
+        reason: "an active run already exists; attached to it",
+      };
+      if (json) sendJson(res, 200, doc);
+      else {
+        res.writeHead(303, { Location: `/reports/${encodeURIComponent(id)}` });
+        res.end();
+      }
+      return;
+    }
+  }
+
+  let resolution: ReturnType<typeof resolveExtractionNamespace>;
+  try {
+    resolution = resolveExtractionNamespace(root);
+  } catch (err) {
+    const reason = (err as Error)?.message ?? String(err);
+    const doc = { command: "report run", schema: "quay-report-run-start/v1", evaluated: false, runId: null, reason, namespace: [] };
+    if (json) sendJson(res, 500, doc);
+    else sendHtmlError(res, 500, "Report generation failed", reason);
+    return;
+  }
+  if (resolution.state === "ambiguous" || resolution.state === "unreadable") {
+    const doc = {
+      command: "report run",
+      schema: "quay-report-run-start/v1",
+      evaluated: false,
+      runId: null,
+      reason: resolution.reason ?? resolution.state,
+      namespace: resolution.pairs,
+    };
+    if (json) sendJson(res, 409, doc);
+    else sendHtmlError(res, 409, "Report generation refused", doc.reason);
+    return;
+  }
+
+  let snapshot: Awaited<ReturnType<typeof readTaskSnapshot>>;
+  try {
+    snapshot = await readTaskSnapshot(client);
+  } catch (err) {
+    const reason = (err as Error)?.message ?? String(err);
+    const doc = { command: "report run", schema: "quay-report-run-start/v1", evaluated: false, runId: null, reason, namespace: [] };
+    if (json) sendJson(res, 500, doc);
+    else sendHtmlError(res, 500, "Report generation failed", reason);
+    return;
+  }
+
+  let prepared: ReturnType<typeof prepareReportRun>;
+  try {
+    prepared = prepareReportRun({
+      root,
+      tasks: snapshot.tasks,
+      malformed: snapshot.malformed,
+      provider: providerIdOf(manifest),
+      namespace: resolution.namespace,
+      execution: "inline",
+    });
+  } catch (err) {
+    const reason = (err as Error)?.message ?? String(err);
+    const doc = { command: "report run", schema: "quay-report-run-start/v1", evaluated: false, runId: null, reason, namespace: [] };
+    if (json) sendJson(res, 500, doc);
+    else sendHtmlError(res, 500, "Report generation failed", reason);
+    return;
+  }
+
+  const runId = prepared.runId;
+  // Execute AFTER this response is sent: the run is visible as `queued` to a poller / a second
+  // POST, which therefore attaches instead of racing a second snapshot+report.
+  const timer = setTimeout(() => {
+    void executeReportRun({ root, runId }).catch((err) => {
+      console.error(`[quay serve] report run ${runId} execution error:`, (err as Error)?.stack ?? String(err));
+    });
+  }, 5);
+  if (typeof timer.unref === "function") timer.unref();
+
+  const status = buildRunStatus(root, runId);
+  const doc = {
+    command: "report run",
+    schema: "quay-report-run-start/v1",
+    evaluated: true,
+    attached: false,
+    runId,
+    snapshotId: prepared.snapshot.snapshotId,
+    namespace: resolution.namespace,
+    status,
+    reason: null,
+  };
+  if (json) sendJson(res, 202, doc);
+  else {
+    res.writeHead(303, { Location: `/reports/${encodeURIComponent(runId)}` });
+    res.end();
+  }
+}
+
+// ── cancellation (POST /reports/cancel) ────────────────────────────────────────────────────────
+
+async function handleCancel(req: IncomingMessage, res: ServerResponse, url: URL, cfg: ServePageCfg): Promise<void> {
+  const root = cfg.workspaceRoot;
+  const json = wantsJson(req, url);
+  let fields: Record<string, string> = {};
+  try {
+    fields = await readFields(req);
+  } catch {
+    fields = {};
+  }
+  const requestedId = (fields.runId ?? url.searchParams.get("runId") ?? url.searchParams.get("run") ?? "").trim();
+  const id = requestedId !== "" ? requestedId : latestRunId(root);
+  const reason = (fields.reason ?? url.searchParams.get("reason") ?? "").trim() || "cancelled from Quay Web UI";
+  if (!id) {
+    const doc = { command: "report cancel", schema: "quay-report-cancel-result/v1", evaluated: false, runId: null, reason: "no report run exists in this workspace" };
+    if (json) sendJson(res, 404, doc);
+    else sendHtmlError(res, 404, "Cancel refused", doc.reason);
+    return;
+  }
+  const run = readRun(root, id);
+  if (run.state !== "ok" || !run.run) {
+    const doc = { command: "report cancel", schema: "quay-report-cancel-result/v1", evaluated: false, runId: id, reason: `run ${id} is ${run.state}: ${run.reason ?? ""}` };
+    if (json) sendJson(res, 404, doc);
+    else sendHtmlError(res, 404, "Cancel refused", doc.reason);
+    return;
+  }
+  const result = requestCancel(root, id, reason);
+  const doc = {
+    command: "report cancel",
+    schema: "quay-report-cancel-result/v1",
+    runId: id,
+    phase: run.run.phase,
+    written: result.written,
+    alreadyRequestedAt: result.written ? null : result.record.requestedAt,
+    cancel: result.record,
+    terminal: ["succeeded", "failed", "cancelled"].includes(run.run.phase),
+    evaluated: true,
+  };
+  if (json) sendJson(res, 200, doc);
+  else {
+    res.writeHead(303, { Location: `/reports/${encodeURIComponent(id)}` });
+    res.end();
+  }
+}
+
+// ── route dispatch ─────────────────────────────────────────────────────────────────────────────
+
+export async function handleReportRoutes(
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+  client: ProviderClient,
+  manifest: Manifest,
+  cfg: ServePageCfg,
+): Promise<boolean> {
+  const p = url.pathname;
+  if (p !== "/reports" && !p.startsWith("/reports/")) return false;
+  const root = cfg.workspaceRoot;
+  const lang = cfg.lang;
+  const identity = cfg.identity ?? null;
+
+  if (req.method === "POST") {
+    if (p === "/reports/run" || p === "/reports/api/run") {
+      await handleGenerate(req, res, url, client, manifest, cfg);
+      return true;
+    }
+    if (p === "/reports/cancel" || p === "/reports/api/cancel") {
+      await handleCancel(req, res, url, cfg);
+      return true;
+    }
+    sendJson(res, 405, { evaluated: false, reason: `method ${req.method} is not supported on ${p}` });
+    return true;
+  }
+
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    sendJson(res, 405, { evaluated: false, reason: `method ${req.method} is not supported on ${p}` });
+    return true;
+  }
+
+  // ── JSON API ────────────────────────────────────────────────────────────────────────────────
+  if (p === "/reports/api/runs") {
+    const runs: unknown[] = [];
+    const uiStates: Record<string, string> = {};
+    for (const id of listRunIds(root)) {
+      const status = buildRunStatus(root, id);
+      if (!status) continue;
+      runs.push(status);
+      uiStates[id] = uiPhaseOf(status);
+    }
+    sendJson(res, 200, { command: "report runs", schema: "quay-report-runs/v1", evaluated: true, runs, uiStates });
+    return true;
+  }
+
+  if (p === "/reports/api/status") {
+    const requested = url.searchParams.get("runId") ?? url.searchParams.get("run");
+    const id = requested ?? latestRunId(root);
+    const doc = id ? buildRunStatus(root, id) : null;
+    if (!doc) {
+      sendJson(res, 200, {
+        command: "report status",
+        schema: "quay-report-status/v1",
+        evaluated: false,
+        runId: id ?? null,
+        reason: id ? `run ${id} is absent or unreadable` : "no report run exists in this workspace",
+      });
+      return true;
+    }
+    sendJson(res, 200, doc);
+    return true;
+  }
+
+  if (p === "/reports/api/show") {
+    sendJson(res, 200, showReport(root, url.searchParams.get("runId") ?? url.searchParams.get("run") ?? null));
+    return true;
+  }
+
+  if (p === "/reports/api/latest") {
+    const live = await readLiveTasks(client);
+    const doc = latestReport(root, live.tasks);
+    sendJson(res, 200, live.reason ? { ...doc, storeRead: { evaluated: false, reason: live.reason } } : doc);
+    return true;
+  }
+
+  if (p === "/reports/api/validate") {
+    const live = await readLiveTasks(client);
+    const runId = url.searchParams.get("runId") ?? url.searchParams.get("run") ?? null;
+    const doc = validateReport(root, { runId, currentTasks: live.tasks });
+    sendJson(res, 200, live.reason ? { ...doc, storeRead: { evaluated: false, reason: live.reason } } : doc);
+    return true;
+  }
+
+  if (p === "/reports/api/view") {
+    const requested = url.searchParams.get("runId") ?? url.searchParams.get("run");
+    const window = parseDisplayWindow(url.searchParams);
+    const show = showReport(root, requested ?? null);
+    if (show.state === "ok" && show.report) {
+      sendJson(res, 200, buildReportView(show.report, window));
+    } else {
+      sendJson(res, 200, unavailableReportView(show.runId || requested || "", window, show.state === "unreadable" ? "unreadable" : "absent", show.reason));
+    }
+    return true;
+  }
+
+  if (p === "/reports/api/citation") {
+    const requested = url.searchParams.get("runId") ?? url.searchParams.get("run");
+    const itemId = url.searchParams.get("itemId") ?? url.searchParams.get("item") ?? "";
+    const show = showReport(root, requested ?? null);
+    if (itemId === "") {
+      sendJson(res, 400, unavailableCitation(show.runId || requested || "", "", "absent", "itemId is required"));
+      return true;
+    }
+    if (show.state !== "ok" || !show.report) {
+      const state = show.state === "unreadable" ? "unreadable" : "absent";
+      sendJson(res, 200, unavailableCitation(show.runId || requested || "", itemId, state, show.reason));
+      return true;
+    }
+    const live = await readLiveTasks(client);
+    sendJson(res, 200, resolveCitation({ root, report: show.report, itemId, liveTasks: live.tasks }));
+    return true;
+  }
+
+  // ── HTML pages ──────────────────────────────────────────────────────────────────────────────
+  if (p === "/reports") {
+    const live = await readLiveTasks(client);
+    const latest = latestReport(root, live.tasks);
+    const runs: Array<{ status: NonNullable<ReturnType<typeof buildRunStatus>>; uiPhase: ReturnType<typeof uiPhaseOf> }> = [];
+    for (const id of listRunIds(root)) {
+      const status = buildRunStatus(root, id);
+      if (status) runs.push({ status, uiPhase: uiPhaseOf(status) });
+    }
+    sendHtml(res, 200, renderReportsListPage({ runs, latest, identity, lang }));
+    return true;
+  }
+
+  const citationM = /^\/reports\/([^/]+)\/citation\/([^/]+)$/.exec(p);
+  if (citationM) {
+    const runId = decodeSegment(citationM[1]);
+    const itemId = decodeSegment(citationM[2]);
+    const show = showReport(root, runId);
+    let resolution: CitationResolution;
+    if (show.state === "ok" && show.report) {
+      const live = await readLiveTasks(client);
+      resolution = resolveCitation({ root, report: show.report, itemId, liveTasks: live.tasks });
+    } else {
+      const state = show.state === "unreadable" ? "unreadable" : "absent";
+      resolution = unavailableCitation(runId, itemId, state, show.reason);
+    }
+    sendHtml(res, resolution.evaluated ? 200 : 404, renderCitationPage({ runId, resolution, identity, lang }));
+    return true;
+  }
+
+  const detailM = /^\/reports\/([^/]+)$/.exec(p);
+  if (detailM) {
+    const runId = decodeSegment(detailM[1]);
+    const status = buildRunStatus(root, runId);
+    if (!status) {
+      sendHtmlError(res, 404, "Report run not found", `no report run ${runId} in this workspace`);
+      return true;
+    }
+    const show = showReport(root, runId);
+    const window: DisplayWindow = parseDisplayWindow(url.searchParams);
+    const live = await readLiveTasks(client);
+    const freshness: FreshnessReading =
+      show.state === "ok" && show.report
+        ? freshnessForReport(root, show.report, live.tasks)
+        : { state: "unknown", evaluated: false, changed: 0, added: 0, removed: 0, reason: `no readable report: ${show.reason ?? show.state}` };
+    const view = show.state === "ok" && show.report ? buildReportView(show.report, window) : null;
+    sendHtml(
+      res,
+      200,
+      renderReportDetailPage({
+        status,
+        uiPhase: uiPhaseOf(status),
+        show,
+        view,
+        freshness,
+        identity,
+        window,
+        lang,
+      }),
+    );
+    return true;
+  }
+
+  sendHtmlError(res, 404, "Not found", `no route for ${p}`);
+  return true;
+}
+
+/** Re-exported for the contract test to assert the same helper the page uses. */
+export { citationHref, isActiveUiPhase };
