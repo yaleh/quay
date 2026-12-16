@@ -2,7 +2,7 @@
 id: gap-meta-goaloutcomedispositionconsumer
 title: goal 级负结论没有消费者：goal-outcome-disposition Fact 只有写入者，not-achieved 因此连续 12
   轮只换来「再测一次」
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
