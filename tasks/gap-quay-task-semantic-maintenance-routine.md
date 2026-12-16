@@ -1,7 +1,7 @@
 ---
 id: gap-quay-task-semantic-maintenance-routine
 title: Quay routine incrementally maintains all dirty task section extractions
-status: ready
+status: done
 labels:
   - gap
 parent: null
