@@ -47,8 +47,10 @@ Quay Web UI 已在真实运行页面展示一份由 Quay report service 生成�
 
 ## Blocker
 
-**2026-12-16T15:00:21.871Z — worker 未落地（exited-not-landed）**
+**2026-12-16T15:23:44.164Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: AC4: grep hits (20) == annotated inventory (17) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs,packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs changed=-]
+- 未落地原因：step=merge-develop: Auto-merging tasks/gap-quay-report-webui-delivery.md
+CONFLICT (content): Merge conflict in tasks/gap-quay-report-webui-delivery.md
+Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
-- session_id：97b86180-6db1-4d51-9ffb-caa7f7b68103
+- session_id：ffa2542e-06f4-4b11-a9ab-d1170f0992fb
