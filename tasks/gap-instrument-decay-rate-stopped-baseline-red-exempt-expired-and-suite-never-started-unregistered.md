@@ -3,7 +3,7 @@ id: gap-instrument-decay-rate-stopped-baseline-red-exempt-expired-and-suite-neve
 title: "instrument-decay: fan-in-step-trace 的 rate-stopped 复发 —
   baseline-red-exempt 裁定于 2026-11-22 过期且证据句漂移，同载体的新写手组 suite-never-started
   至今没有任何裁定"
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -81,7 +81,7 @@ decayed[1] = {group:"suite-never-started", kind:"rate-stopped", count:2,
 
 - [ ] AC1–AC7 全绿。
 - [ ] **真实载体读数（不是 fixture 回显）**：AC1 / AC2 / AC5 的读数由**生产** `.quay/fan-in-step-trace.jsonl` 实跑产生（贴运行时刻、`freshest`、两组的 `count` / `lastWrite`）；fixture 只用于 AC6 的正负臂。
-- [ ] 落地后主检出的同一条 detector 命令给出 `ok:true` / `decayedCount:0`，且 `baseline-red-exempt` 与 `suite-never-started` 仍各自带 `count` / `lastWrite` 出现在 `adjudicated[]`（⛔ 不是从读数里消失）。
+- [ ] 落地后主检出的同一条 detector 命令给出 `ok:true` / `decayedCount:0`，且 `baseline-red-exempt` 与 `suite-never-started` 仍各自带 `count` / `lastWrite` 出现在 `adjudicated[]`（⛔ 不是从读数里消失）。（待外部）
 - [ ] `--now <新 reviewAfter + 1 天>` 能把两组双双打回 `decayed[]` 并点名新日期 ⇒ 两条登记都可过期、都不是白名单。
 - [ ] 落点只在 `plugin/scripts/instrument-decay-check.ts`（`MANIFEST[0].adjudicated[]` 的两条声明）、`plugin/test/instrument-decay-check.test.mjs`、`tasks/gap-instrument-decay-rate-stopped-baseline-red-exempt-expired-and-suite-never-started-unregistered.md`。⛔ 不改 Shape B 判定逻辑、⛔ 不改 `worker-fan-in.ts` 的写手路径、⛔ 不加永久豁免开关、⛔ 不动其它 21 条裁定。
 - [ ] 两组的复核读数（conditionCmd exit 码、窗口 A/B 普查、两条 suite-never-started 的 ts/terminal/staticCheck、写手真实行号、父类节奏统计）落在任务体内，不靠会话转述。
@@ -101,3 +101,4 @@ decayed[1] = {group:"suite-never-started", kind:"rate-stopped", count:2,
 **执行 2026-12-15T11:36:55.070Z — 连续修满重试上限仍不合格（标 needs-human）**
 
 - 阻碍原因：unsatisfiableUnannotatedAc=[落地后主检出的同一条 detector 命令给出 `ok:true` / `decayedCount:0`，且 `baseline-red-exempt` 与 `suite-never-started` 仍各自带 `count` / `lastWrite` 出现在 `adjudicated[]`（⛔ 不是从读数里消失）。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
+- **2026-12-16T13:22Z 解除（CAS `--expect-status needs-human` → `ready`）**：命中的该项已按 gate 约定在行末标注`（待外部）`，因此不再被 `unsatisfiableUnannotatedAc` 拦截、任务回到可派发池；该标注只表示「证据在当前执行面之外」，**不构成 done 证据**。

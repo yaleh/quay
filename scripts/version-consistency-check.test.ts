@@ -118,13 +118,14 @@ function consistentFixture(name: string, base: string, carrierVersion = `${base}
 }
 
 /**
- * Every carrier ENTRY the checker judges — 15 over 12 files. Held as entries (not files) so the count
+ * Every carrier ENTRY the checker judges — 16 over 13 files. Held as entries (not files) so the count
  * assertions below pin the union size the judge actually walks: `package-lock.json` contributes four.
  * (Was 15 over 12 until 2026-09-20, when the two `marketplace.json` `plugins[].version` entries left
  * the table with the field itself — see ALL_PATHS's note; then 14 over 11, until 2026-12-04 when the
- * agy manifest `plugin/agy/plugin.json` joined the table — see ALL_PATHS's agy note.)
+ * agy manifest `plugin/agy/plugin.json` joined the table; then 16 over 13 when the CodeBuddy package
+ * manifest `plugin/codebuddy/.codebuddy-plugin/plugin.json` did — see ALL_PATHS's codebuddy note.)
  */
-const CARRIER_ENTRY_COUNT = 15;
+const CARRIER_ENTRY_COUNT = 16;
 
 /** The four `package-lock.json` workspace members whose `version` is a carrier entry. */
 const LOCK_WORKSPACE_DIRS = ['quay', 'quay-native', 'quay-github', 'quay-backlog'];
@@ -148,6 +149,11 @@ const ALL_PATHS = [
   // `package-lock.json` note in `makeFixture` records). An entry a fixture does not build is not "a
   // new dimension" — it is a GREEN baseline that lands in mode:'error'.
   'plugin/agy/plugin.json',
+  // The CodeBuddy package manifest — added by gap-codebuddy-skill-release-channel (AC1). CodeBuddy
+  // records this version in its own install record and prints it in `codebuddy plugin list`, so it is
+  // a consumer-facing reading, not decoration. Both fixtures that enumerate the carrier set must learn
+  // it: this one and plugin/scripts/checker-mutation-cases/version-consistency-check.sh.
+  'plugin/codebuddy/.codebuddy-plugin/plugin.json',
   'plugin/README.md',
   'plugin/vendor/quay/package.json',
   'plugin/VERSION',

@@ -21,9 +21,9 @@
 // `./fan-in/` 任何文件（见上一段）。不变式由 GOAL-033/AC-350 的判据机械守着。
 
 import path from "node:path";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { findConfig } from "./config.ts";
-import { resolvePluginScriptExec } from "./core/plugin-root.ts";
+import { resolvePluginScriptExec, isLinkedWorktreeRoot } from "./core/plugin-root.ts";
 import { KINDS, VERBS } from "./driver-vocab.ts";
 
 /** Resolve the workspace root from `--root` (walk-up) or the process cwd; null when no config.
@@ -49,23 +49,15 @@ export function resolveRoot(rootFlag: string | undefined): string | null {
 function isWorktreeRoot(root: string): boolean {
   // ① literal convention the AC names: a `quay-worktrees/` path.
   if (/(^|\/)quay-worktrees(\/|$)/.test(root)) return true;
-  // ② git-backed: root is a LINKED worktree (any non-main entry in `git worktree list`).
-  try {
-    // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
-    // porcelain path column is compared verbatim against `root`; C-quoting a non-ASCII path would
-    // make a linked worktree read as "not a worktree" and re-enable driver start in it.
-    const out = execFileSync("git", ["-C", root, "-c", "core.quotepath=false", "worktree", "list", "--porcelain"], {
-      encoding: "utf8",
-    });
-    const worktrees = out
-      .split("\n")
-      .filter((l) => l.startsWith("worktree "))
-      .map((l) => path.resolve(l.slice("worktree ".length).trim()));
-    const real = path.resolve(root);
-    return worktrees.slice(1).some((w) => w === real);
-  } catch {
-    return false; // git unavailable / not a repo → only the path check applies
-  }
+  // ② git-backed: root IS the top-level of a LINKED worktree.
+  //
+  // ⛔ Never a `git worktree list --porcelain` membership test (`entries.slice(1).some(…)`): that
+  // read silently assumed the list's FIRST entry is the main working tree, which git does NOT
+  // guarantee — with a flipped order a linked worktree root fell out of `slice(1)` and this
+  // predicate said "not a worktree" (the same first-entry assumption `mainCheckoutRoot` carried;
+  // semantic-dedup-scan finding `main-checkout-root-two-algorithms`). `isLinkedWorktreeRoot` derives
+  // it from `--git-common-dir` vs `--git-dir`, so the reading is order-independent.
+  return isLinkedWorktreeRoot(root);
 }
 
 /** Structured result of `runDriver` — the shared core behind both the CLI and the web surface. */

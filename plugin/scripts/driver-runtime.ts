@@ -46,7 +46,7 @@ import os from "node:os";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { isDirectEntry, flagValue, sleep, readFrontmatter } from "./gate-script-base.ts";
 // watch 作用域（gap-meta-watchedmax）：注释里提到一个路径不算依赖 —— 只在**代码位置**匹配 import 说明符，
 // 复用既有的 length-preserving 遮蔽实现（硬规则 1/2：⛔ 不在这里手搓第二个 strip 器）。
@@ -969,8 +969,13 @@ import {
   scopeLaunchArgv,
   SCOPE_ENVELOPE_HOST_FRACTION,
   SERVE_UNIT_PREFIX,
+  SCOPE_UNIT_SUFFIX,
+  SERVICE_UNIT_SUFFIX,
+  SYSTEMD_SYSTEMCTL_BIN,
+  serviceEnvArgs,
   type ResolvedScopeEnvelope,
   type ScopeEnvelopeSource,
+  type ScopeUnitType,
 } from "../../packages/quay/src/systemd-scope.ts";
 
 // ── Layer 0 · 稳定承载（resolveMainRoot，gap-resident-driver-stable-carrier-liveness AC1）──────────
@@ -1407,6 +1412,9 @@ export function anchorHosts(root: string, kind: DriverKind): { hosted: boolean; 
 // ⚠️ 观测窗（`hostStartedAtMs`）：宿主刚起来时，**在它起来之前**就已经陈旧的载体不能直接判停滞 ——
 // 我们还没观察够一个完整上限（否则每次 anchor 重启都会把所有 kind 先报一遍停滞）。这段窗口内的读数
 // 落 `not-evaluated` + `observation-window-too-short`，⛔ 不落 `advancing`（那是「查过且健康」的取值）。
+// ⛔ **但观测窗只限定归因，不得压制一次已经超限的静默**（gap-meta-kindheartbeatmap）：静默本身 >
+// `limitMs` ⇒ 直接 `stalled`，先于观测窗判定。否则 anchor 重启得比观测窗更频繁时，一个 8h 未推进的
+// kind 会**永久**停在 `observation-window-too-short`，而它的载体早已远超 2h 上限。
 
 /** 轮心跳未推进的容忍上限（ms）。**静默看门狗与心跳读数共用这一个上限**（`driver-anchor.ts` 的
  *  `startSilenceWatch` 与本文件的 `kindHeartbeat`）—— 两处各存一份会在下次调参时分叉。
@@ -1542,7 +1550,8 @@ export interface KindHeartbeatReading {
   state: KindHeartbeatState;
   /** 本次判定用的上限（ms）。 */
   limitMs: number;
-  /** 距最后一次推进/宿主启动的时长（ms）；`not-evaluated` 且无任何输入时 ⇒ null（⛔ 不写 0）。 */
+  /** 距该 kind **自己最后一次推进**的时长（ms，即真实静默）；`not-evaluated` 且无任何输入时 ⇒ null
+   *  （⛔ 不写 0）。⛔ **不含**宿主启动时刻 —— 见 `kindHeartbeat` 头注释（gap-meta-kindheartbeatmap）。 */
   staleMs: number | null;
   /** 最后一次推进的时刻（ISO；无载体 ⇒ null）。 */
   lastProgressAt: string | null;
@@ -1556,7 +1565,17 @@ export interface KindHeartbeatReading {
 
 /** 一个 kind 的轮心跳读数。
  *  `hostStartedAtMs` = 承载该 kind 的宿主启动时刻（anchor 的 `startedAt` / legacy supervisor 的
- *  `/proc` 启动时刻；读不到 ⇒ null）。它只用来划**观测窗**，⛔ 不参与「载体新鲜度」本身。 */
+ *  `/proc` 启动时刻；读不到 ⇒ null）。它只用来划**观测窗**（限定**归因**），⛔ 不参与「载体新鲜度」本身。
+ *
+ *  ⚠️ **超限静默优先于观测窗**（gap-meta-kindheartbeatmap）：旧实现 `referenceMs =
+ *  Math.max(lastTsMs, hostStartedAtMs)` 把 `staleMs` 折算成「本 anchor 已运行多久」，于是**只要 anchor
+ *  重启得比观测窗更频繁**（生产实测 342 次重启），`nowMs - hostStartedAtMs < limitMs` 恒真 ⇒ 一个载体
+ *  已静默 8h30m（`limitMs` = 2h）的 kind **永久**落 `not-evaluated:observation-window-too-short`，六个
+ *  kind 里只有它一个是死的，而没有任何读数会报红（硬规则 4b：停摆与健康同形）。
+ *  观测窗要回答的是「宿主起来**之后**还没观察够一个上限，所以分不清『起之前就停了』与『正在慢启动』」；
+ *  但静默本身**已经超过上限**时**不需要**再观察 —— 它起之前就已经超限，再等一个窗口只会把一次已经发生的
+ *  停摆永久藏起来。⇒ 判定顺序固定为：`staleMs > limitMs ⇒ stalled`（**先于**观测窗），观测窗只对
+ *  **未超限**的静默生效。 */
 export function kindHeartbeat(
   root: string,
   kind: DriverKind,
@@ -1587,14 +1606,17 @@ export function kindHeartbeat(
   if (hostStartedAtMs === null) {
     return { ...base, state: "not-evaluated", staleMs: Math.max(0, nowMs - p.lastTsMs), reason: "no-host" };
   }
-  const referenceMs = Math.max(p.lastTsMs, hostStartedAtMs ?? 0);
-  const staleMs = Math.max(0, nowMs - referenceMs);
+  // 参考量 = 该 kind **自己的**载体里末条 round 的 ts。⛔ 不让 `hostStartedAtMs` 参与 `Math.max`：
+  // 那会把真实静默折算成 anchor 的 uptime（见本函数头注释）。
+  const staleMs = Math.max(0, nowMs - p.lastTsMs);
+  // ⚠️ 顺序不可交换：**超限静默先判 stalled**，观测窗只对未超限的静默生效 —— 否则重启得比观测窗更频繁
+  // 的 anchor 会把一次已经超限的停摆永久压成 not-evaluated。
+  if (staleMs > limitMs) return { ...base, state: "stalled", staleMs, reason: null };
   // 观测窗：宿主起来之后**没有**观察到任何推进，且宿主还不到一个上限 —— 无法区分「起之前就停了」与
-  // 「正在慢启动」。⇒ 独立取值，⛔ 不落 advancing、⛔ 不落 stalled。
-  if (hostStartedAtMs !== null && nowMs - hostStartedAtMs < limitMs && p.lastTsMs <= hostStartedAtMs) {
+  // 「正在慢启动」。⇒ 独立取值，⛔ 不落 advancing（那是「查过且健康」）。这里只处理**未超限**的静默。
+  if (nowMs - hostStartedAtMs < limitMs && p.lastTsMs <= hostStartedAtMs) {
     return { ...base, state: "not-evaluated", staleMs, reason: "observation-window-too-short" };
   }
-  if (staleMs > limitMs) return { ...base, state: "stalled", staleMs, reason: null };
   return { ...base, state: "advancing", staleMs, reason: null };
 }
 
@@ -2113,8 +2135,10 @@ export type AnchorEnvelopeSource = ScopeEnvelopeSource;
  *  （硬规则 3b —— ⛔ 不把「无包络」伪装成「有包络」，也 ⛔ 不把它伪装成「检查失败」）；区分「没查成」
  *  与「查了、就是没有」的是 `reason` 的具名取值，⛔ 不是让两者共用 `"none"` 而不给原因。 */
 export interface AnchorEnvelope {
-  /** "scope" = 本进程（或本次启动将）在一个 quay-anchor-*.scope 内；"none" = 无包络（回退当前行为）。 */
-  envelope: "scope" | "none";
+  /** "service" = 本进程（或本次启动将）在一个 `quay-anchor-*.service` 内（2026-12-16 起的生产形态，
+   *  带 `Restart=on-failure`）；"scope" = 旧形态的 `quay-anchor-*.scope`（读侧仍认，见 `readAnchorEnvelope`）；
+   *  "none" = 无包络（回退当前行为）。⛔ 三个取值互不同形（硬规则 3b）。 */
+  envelope: "scope" | "service" | "none";
   /** cgroup 末段单元名（直接量，取自 /proc/self/cgroup）。读不到/不在 scope 内 ⇒ null。 */
   unit: string | null;
   /** 内核**实际生效**的 memory.max（直接量，读 cgroup 的 memory.max 文件；"max" = 内核语的无上限）。
@@ -2126,9 +2150,29 @@ export interface AnchorEnvelope {
   reason: string | null;
 }
 
-/** anchor scope 的单元名前缀。读侧靠它把「我们给的包络」与**环境自带的 scope**（GUI 会话的
- *  `session-N.scope` 等）分开：后者也以 `.scope` 结尾，但**不是**本机制给的包络。 */
+/** anchor 单元（**service**，2026-12-16 起）的前缀。读侧靠它把「我们给的包络」与**环境自带的
+ *  单元**（GUI 会话的 `session-N.scope`、`user@N.service` 等）分开：它们也以 `.scope`/`.service`
+ *  结尾，但**不是**本机制给的包络。 */
 export const ANCHOR_UNIT_PREFIX = "quay-anchor-";
+
+// ── ANCHOR LIFECYCLE: a transient SERVICE with a restart policy ─────────────────────────────────
+// 现场（gap-anchor-transient-scope-has-no-restart-policy，2026-12-15T23:52Z 实读）：
+//   接班 anchor pid=4091261 在 **5m53s** 后无痕死亡（`exitKind` 从未写下），下一份 anchor 起来是
+//   **7h59m50s** 之后、且由人发起；期间主指标载体 `.quay/quality-round.jsonl` 零写入 **8h21m**。
+//   成因不是「没人看日志」，而是**没有任何机制**：anchor 当时是 `systemd-run --user --scope` ——
+//   一个 one-shot、无策略的单元（实测 `systemctl show <unit>.scope -p Restart` ⇒ 空），进程一死，
+//   cgroup 按 KillMode=control-group 拆掉，**没有任何东西再起一份**。
+// ⇒ 把「代表 anchor 的那一个单元」换成 `.service`（systemd 只在这一类上支持 `Restart=`）。
+//
+// ⛔⛔ `on-failure`，绝不是 `always`。三条**干净**退出路径都以 0 退出
+//   （`graceful-stop` / `drain-complete` / `self-refresh`，见 driver-anchor.ts 的 `AnchorExitKind`），
+//   而 `Restart=always` 会在 `self-refresh` 之后把**已经交棒退出**的旧 anchor 再起一份 ⇒ 两个 anchor
+//   同时派发。`on-failure` 同时满足两件事：崩溃/被 OOM 杀 ⇒ 自愈；干净退出 ⇒ 不复活。
+/** `Restart=` 的取值。⛔ 只有 `on-failure` 这一条被本机制允许（理由见上面的块注释）。 */
+export const ANCHOR_RESTART_POLICY = "on-failure";
+/** `RestartSec=` 的取值。2s：短到一次崩溃后几乎立刻接上，长到不会在 systemd 的启动速率闸
+ *  （默认 5 次/10s）里空转。 */
+export const ANCHOR_RESTART_SEC = "2s";
 /** 默认上限 = 宿主总内存 × 本比例。⚠️ **未经测量的起始值**（见上面长注释）——用 MemoryPeak 实测后调。
  *  比例的唯一实现落在 Core `systemd-scope.ts`（serve 宿主共用同一个）；此处只是历来的导出名。 */
 export const ANCHOR_ENVELOPE_HOST_FRACTION = SCOPE_ENVELOPE_HOST_FRACTION;
@@ -2155,11 +2199,13 @@ export function parseAnchorMemoryMaxOverride(raw: string | undefined): { kind: "
   return parseMemoryMaxOverride(raw);
 }
 
-/** anchor 的 scope 单元名（`quay-anchor-<root 基名>-<ts>.scope`）：可读、可按前缀 grep、可按 root 分辨。
+/** anchor 的单元名（`quay-anchor-<root 基名>-<ts>.service`）：可读、可按前缀 grep、可按 root 分辨。
  *  sanitize 到 systemd 允许的字符集；⛔ 不依赖它全局唯一（同名已存在的单元 systemd-run 会拒绝起新的）。
- *  实现落在 Core `systemd-scope.ts`（`scopeUnitName`）——本函数只是历来的导出名 + anchor 的前缀。 */
+ *  实现落在 Core `systemd-scope.ts`（`scopeUnitName`）——本函数只是历来的导出名 + anchor 的前缀。
+ *  ⚠️ 后缀是 `.service`（不是 `.scope`）：anchor 是带重启策略的 transient service，见上面
+ *  `ANCHOR_RESTART_POLICY` 的块注释。 */
 export function anchorUnitName(root: string, nowMs: number): string {
-  return scopeUnitName(ANCHOR_UNIT_PREFIX, root, nowMs);
+  return scopeUnitName(ANCHOR_UNIT_PREFIX, root, nowMs, "service");
 }
 
 /** `systemd-run --user --scope` 在本机是否可用（记忆化）。与 full-suite-runner.systemdRunAvailable 的
@@ -2200,6 +2246,10 @@ export function resolveAnchorEnvelope(opts: {
   /** 测试缝：宿主上**其它**同类 scope 的存活数（`null` = 已知未评估 ⇒ fail-open 回旧值）。
    *  缺省 = 真去读（`listSharedHostScopes().count`）——与 `systemdRun` 同一约定：**能注入，默认探测**。 */
   siblingScopeCount?: number | null;
+  /** 测试缝：单元类型。缺省 `"service"`（生产形态）。⚠️ 只有**真的想跑一个 one-shot 单元**的夹具
+   *  （例如把进程放进一个具名 `.scope` 里读 `memory.events`）才传 `"scope"` —— 那条路径**没有**
+   *  重启策略（`.scope` 结构上不支持），这正是本任务要修掉的生产形态。 */
+  unitType?: ScopeUnitType;
 }): ResolvedAnchorEnvelope {
   const totalmemBytes = opts.totalmemBytes ?? os.totalmem();
   // 读数与计数一起取出：计数进了 ceiling，`reason` 进了返回值的出处（⛔ 不把「没数成」静默成「就我一个」）。
@@ -2221,29 +2271,62 @@ export function resolveAnchorEnvelope(opts: {
       totalmemFraction: 1,
       limitsRaw: opts.limitsRaw,
       nowMs: opts.nowMs,
+      // ── THE ANCHOR'S UNIT TYPE (2026-12-16) ────────────────────────────────────────────────────
+      // 生产形态从 `.scope` 换成 `.service`：只有后者能带 `Restart=`（`.scope` 结构上不支该属性）。
+      // 这是本任务的全部生产语义变更；serve 宿主的包络仍走默认 `"scope"`（`resolveServeEnvelope`
+      // 未传本参数）⇒ 行为一字未变。
+      unitType: opts.unitType ?? "service",
+      restart: { policy: ANCHOR_RESTART_POLICY, sec: ANCHOR_RESTART_SEC },
     }),
     siblingScopeCount,
     siblingScopeReason,
   };
 }
 
-/** 把内层 argv 包进 `systemd-run --user --scope`（envelope==="none" ⇒ **原样返回**内层 argv = 回退当前行为）。
+/** 把内层 argv 包进 anchor 的瞬态单元（envelope==="none" ⇒ **原样返回**内层 argv = 回退当前行为）。
  *  `--scope` 下 systemd-run 会**原地 exec** ⇒ 内层 argv 是**尾段**、pid 与 `.quay/anchor.pid` 的语义不变
  *  （AC5 的结构性理由：⛔ 不经 shell、⛔ 不 fork 一个中间进程）。`--collect` = 单元退出后自动回收
- *  （含失败），避免瞬态 scope 在 user manager 里堆积；`OOMPolicy=continue` = 组内某个进程被 OOM 杀
+ *  （含失败），避免瞬态单元在 user manager 里堆积；`OOMPolicy=continue` = 组内某个进程被 OOM 杀
  *  **不**拖垮整个 anchor（正是事故里那个手工 scope 唯一的正确之处）。
- *  argv 构造的唯一实现在 Core `systemd-scope.ts`（`scopeLaunchArgv`），serve 宿主共用同一份。 */
-export function anchorLaunchArgv(innerArgv: string[], res: { envelope: "scope" | "none"; memoryMax: string | null; unit: string | null }): string[] {
-  return scopeLaunchArgv(innerArgv, res);
+ *  argv 构造的唯一实现在 Core `systemd-scope.ts`（`scopeLaunchArgv`），serve 宿主共用同一份。
+ *
+ *  ⚠️ `res.envelope === "service"`（生产形态）⇒ argv 是 `--service --unit=…service --property=Restart=…`，
+ *  **`--scope` 不出现**，且 `command.pid` 不再等于 anchor：服务由 systemd fork 出来，pid 必须从该
+ *  单元的 `MainPID` 读（`spawnAnchor` 已照此实现，见 `resolveAnchorSpawnPid`）。
+ *
+ *  `logFile` 只在 service 臂被消费（`StandardOutput=append:` / `StandardError=append:`）——scope 臂
+ *  靠 fd 继承拿到同一个文件，service 的成员由 systemd 启动，不继承我们的 fd。 */
+export function anchorLaunchArgv(
+  innerArgv: string[],
+  res: {
+    envelope: "scope" | "service" | "none";
+    memoryMax: string | null;
+    unit: string | null;
+    restart?: { policy: string; sec: string } | null;
+  },
+  opts: {
+    logFile?: string | null;
+    /** Forwarded on the SERVICE arm only (a scope inherits env by being the same process tree). */
+    env?: Record<string, string | undefined> | null;
+    /** Preserve the caller's cwd on the SERVICE arm (`--same-dir`). */
+    sameDir?: boolean;
+  } = {},
+): string[] {
+  return scopeLaunchArgv(innerArgv, res, opts);
 }
 
 /** anchor 侧读**内核实际生效**的包络（直接量）：`/proc/self/cgroup` 取单元名、该 cgroup 的 `memory.max`
  *  取上限。⚠️ 与 `resolveAnchorEnvelope` 的入参不同：那条算「我们要传什么」，本条读「内核真给了什么」——
  *  ⛔ 不回声自己传的参数（硬规则 4b），故两者**可以在诊断上不一致**，而那种不一致正是要能被看见的东西。
  *
- *  四态（`envelope` × `reason`）：`"scope"`（在 `quay-anchor-*.scope` 内，带 memory.max 直接量）/
- *  `"none"` + 具名原因（① 不是 cgroup v2 ② cgroup 读不到 ③ 不在 `.scope` 内 ④ 在别的 scope 内，如
- *  环境自带的 `session-N.scope`）。⛔ 四种原因各自具名，全部与「有包络」不同形。 */
+ *  五态（`envelope` × `reason`）：`"service"`（在 `quay-anchor-*.service` 内 — 2026-12-16 起的生产形态，
+ *  带 memory.max 直接量）/ `"scope"`（在 `quay-anchor-*.scope` 内 — 旧形态，仍在读侧被认，否则一次
+ *  滚动重启的窗口里 anchor 会报「无包络」）/ `"none"` + 具名原因（① 不是 cgroup v2 ② cgroup 读不到
+ *  ③ 不在瞬态单元内 ④ 在别的单元内，如环境自带的 `session-N.scope`）。⛔ 各原因各自具名，全部与
+ *  「有包络」不同形。
+ *
+ *  ⚠️ 单元**类型**直接从内核读（cgroup 末段的后缀），⛔ 不从启动参数回显：这正是「内核真给了什么」
+ *  与「我们打算传什么」可以不一致的地方（硬规则 4b）。 */
 export function readAnchorEnvelope(env: Record<string, string | undefined> = process.env): AnchorEnvelope {
   const source = (env[ANCHOR_ENVELOPE_SOURCE_ENV] ?? null) as AnchorEnvelopeSource;
   let cgroup = "";
@@ -2259,19 +2342,26 @@ export function readAnchorEnvelope(env: Record<string, string | undefined> = pro
   }
   const cgPath = m[1];
   const unit = cgPath.split("/").filter(Boolean).pop() ?? null;
-  if (unit === null || !unit.endsWith(".scope")) {
-    return { envelope: "none", unit, memoryMax: null, source: null, reason: `not inside a transient scope (cgroup=${cgPath})` };
+  // BOTH unit types are this mechanism's envelope: `.service` is what the anchor launches as since
+  // 2026-12-16, `.scope` is the pre-change shape (still honoured while an old anchor is in flight).
+  const unitType: ScopeUnitType | null =
+    unit === null ? null
+    : unit.endsWith(SERVICE_UNIT_SUFFIX) ? "service"
+    : unit.endsWith(SCOPE_UNIT_SUFFIX) ? "scope"
+    : null;
+  if (unit === null || unitType === null) {
+    return { envelope: "none", unit, memoryMax: null, source: null, reason: `not inside a transient unit (cgroup=${cgPath})` };
   }
   if (!unit.startsWith(ANCHOR_UNIT_PREFIX)) {
-    return { envelope: "none", unit, memoryMax: null, source: null, reason: `inside an ambient scope, not this mechanism's envelope (unit=${unit}; expected prefix ${ANCHOR_UNIT_PREFIX})` };
+    return { envelope: "none", unit, memoryMax: null, source: null, reason: `inside an ambient unit, not this mechanism's envelope (unit=${unit}; expected prefix ${ANCHOR_UNIT_PREFIX})` };
   }
   let memoryMax: string;
   try {
     memoryMax = fs.readFileSync(`/sys/fs/cgroup${cgPath}/memory.max`, "utf8").trim();
   } catch (e) {
-    return { envelope: "none", unit, memoryMax: null, source: null, reason: `cannot read the scope's memory.max (${e instanceof Error ? e.message : String(e)}) — limit not evaluated` };
+    return { envelope: "none", unit, memoryMax: null, source: null, reason: `cannot read the unit's memory.max (${e instanceof Error ? e.message : String(e)}) — limit not evaluated` };
   }
-  return { envelope: "scope", unit, memoryMax, source, reason: null };
+  return { envelope: unitType, unit, memoryMax, source, reason: null };
 }
 
 // ── gap-independent-anchor-memory-envelope-oversubscribes-shared-host ────────────────────────────
@@ -2355,17 +2445,31 @@ export interface SharedHostScopeReading {
   reason: string | null;
 }
 
-/** 本进程所在 cgroup 的末段单元名（`.scope` 结尾），读不到 / 不在 scope 内 ⇒ null。
+/** 本进程所在 cgroup 的末段单元名（**瞬态单元**结尾：`.scope` 或 `.service`），读不到 / 不在瞬态单元
+ *  内 ⇒ null。
  *  用来把「自己」从计数里排除：本进程若已在某个 `quay-anchor-*` 里（自刷新 / takeover 路径），
- *  它自己**不是**兄弟；`N+1` 里的那个 `+1` 就是它。 */
-export function selfScopeUnitName(procSelfCgroup?: string | null): string | null {
+ *  它自己**不是**兄弟；`N+1` 里的那个 `+1` 就是它。
+ *  ⚠️ 必须两种类型都认：anchor 自 2026-12-16 起跑在 `.service` 里，只认 `.scope` 会让它在计数里
+ *  **把自己算成一个兄弟** ⇒ ceiling 少一份（N+1 变成 N+2），是静默的过度收紧。 */
+export function selfCgroupUnitName(procSelfCgroup?: string | null): string | null {
   const text = procSelfCgroup === undefined ? readProcSelfCgroupText() : procSelfCgroup;
   if (text === null) return null;
   const m = /(?:^|\n)0::(\/\S*)/.exec(text);
   if (!m) return null;
   const last = m[1].split("/").filter(Boolean).pop() ?? null;
-  return last !== null && last.endsWith(".scope") ? last : null;
+  if (last === null) return null;
+  if (last.endsWith(SCOPE_UNIT_SUFFIX)) return last;
+  // ⚠️ A `.service` last segment is usually NOT a transient unit of ours (`user@1000.service` is the
+  // user manager that CONTAINS the tree) — so only a same-kind PREFIX makes it a candidate. Without
+  // this qualifier every process on the host would read the manager unit as "its own unit" and the
+  // anchor's self-exclusion would point at the wrong name (a silent off-by-one in `N+1`).
+  if (last.endsWith(SERVICE_UNIT_SUFFIX) && SHARED_HOST_SCOPE_PREFIXES.some((p) => last.startsWith(p))) return last;
+  return null;
 }
+
+/** 历来的导出名（`gap-anchor-envelope-probe-scope-never-appears-in-shared-host-enumeration` 起被 test 使用）。
+ *  ⛔ 不是第二份实现：单源是上面的 `selfCgroupUnitName`，名字保留只为不让既有调用点漂移。 */
+export const selfScopeUnitName = selfCgroupUnitName;
 
 /** `/proc/self/cgroup` 里自己**之上**的那些 `.scope` 祖先，写成相对 cgroup 根的路径（最深的在最后）。
  *
@@ -2406,9 +2510,15 @@ function readProcSelfCgroupText(): string | null {
   }
 }
 
-/** 只读枚举宿主上活着的同类 scope（`SHARED_HOST_SCOPE_PREFIXES`），**跨用户**——共享宿主上别人的
+/** 只读枚举宿主上活着的同类**单元**（`SHARED_HOST_SCOPE_PREFIXES`，`.scope` 与 `.service` 两种），
+ *  **跨用户**——共享宿主上别人的
  *  uid 也在跑 quay，只数自己那份会少算一半（实测本机 4 个 uid 各有 anchor）。`/sys/fs/cgroup` 的
  *  `user.slice/user-<uid>.slice/user@<uid>.service/app.slice` 目录对其他 uid 是可读的，故不需要特权。
+ *
+ *  ⚠️ 两种单元类型都要数：anchor 自 2026-12-16 起是 `quay-anchor-*.service`，只数 `.scope` 会让
+ *  **每一个生产 anchor 都从共享宿主计数里消失** ⇒ N 恒为 0 ⇒ 各项目回到「0.5 × host」的互相超配
+ *  （正是这条机制存在的理由）。`.service` 只在**命中前缀**时才算作单元叶子；其余 `.service`（如
+ *  `user@1000.service`）仍照旧向下遍历，否则整棵 systemd 树都会走不到。
  *
  *  Fail-open（硬规则 3b）：cgroup 根都读不到（非 Linux / 无 cgroup v2 / 无权限）⇒ `count: null` +
  *  **具名原因**，调用方回退到原来的固定 0.25（⛔ 不拒绝运行、⛔ 不要求任何外部配置存在）。
@@ -2466,7 +2576,13 @@ export function listSharedHostScopes(
       if (!ent.isDirectory()) continue;
       const name = ent.name;
       const childRel = rel === "" ? name : `${rel}/${name}`;
-      if (name.endsWith(".scope")) {
+      // A `.scope` is ALWAYS a unit leaf (its subdirectories are a delegated subtree). A `.service`
+      // is a unit leaf ONLY when it carries one of our prefixes — the rest (`user@1000.service`,
+      // `dbus.service`, …) must keep being traversed, or every anchor nested under them disappears
+      // from the count (the regression this file's header comment measures).
+      const isScopedUnit = name.endsWith(SCOPE_UNIT_SUFFIX);
+      const isOurServiceUnit = name.endsWith(SERVICE_UNIT_SUFFIX) && prefixes.some((p) => name.startsWith(p));
+      if (isScopedUnit || isOurServiceUnit) {
         if (ownAncestors.has(childRel)) {
           // 自己的祖先：不是「别人的委派子树」，继续下行；⛔ 也不把它算成一个兄弟——它是自己那条链。
           if (depth + 1 > maxDepth) continue;
@@ -2589,27 +2705,136 @@ export function spawnAnchor(
   ];
   if (opts.takeoverPid) innerArgs.push("--takeover", String(opts.takeoverPid));
   const res = resolveAnchorEnvelope({ root });
-  const args = anchorLaunchArgv(innerArgs, res);
   // envelope 读数是**启动者的声明**（内核读不到「上限由谁决定」），经 env 交给 anchor 去发布（Plan 步 2）；
   // ⛔ memoryMax 本身**不**走这条——它由 anchor 从 cgroup 文件读（硬规则 4b）。
   const childEnv: NodeJS.ProcessEnv = res.source ? { ...process.env, [ANCHOR_ENVELOPE_SOURCE_ENV]: res.source } : process.env;
+  // ⚠️ SERVICE 臂**不继承** `systemd-run` 客户端的 env（实测 2026-12-16：探针单元只看到 user manager 的
+  // 19 个变量，父进程 `export` 的那个不在）⇒ 生产 anchor 会静默丢掉 QUAY_DRIVER_SYSTEMD_RUN_LIMITS /
+  // QUAY_ANCHOR_ENVELOPE_SOURCE / 子进程要用的 PATH。`serviceEnvArgs` 是唯一那份转发实现（纯函数），
+  // 这里只消费它的报告；⛔ 传不进去的变量名必须被写进日志，不许静默丢。
+  const envForwarding = serviceEnvArgs(childEnv);
+  const args = anchorLaunchArgv(innerArgs, res, {
+    logFile: anchorLog,
+    env: childEnv,
+    sameDir: true,
+  });
   // 共享宿主那一步的出处必须与 ceiling 同行落痕：读这份日志的人要能分辨「按 N 个同类 scope 收紧过」
   // 与「没数成、退回项目盲的 0.25」（硬规则 3b——两者若同形，「收紧没生效」就永远看不见）。
   const sharedHostNote =
     res.siblingScopeCount === null
       ? `shared-host: sibling count NOT evaluated (${res.siblingScopeReason ?? "reason not recorded"}) — project-blind fraction`
       : `shared-host: ${res.siblingScopeCount} live sibling scope(s) counted`;
+  const restartNote =
+    res.restart === null ? "" : ` restart=${res.restart.policy} restartSec=${res.restart.sec}`;
+  const envNote =
+    res.envelope !== "service" ? ""
+    : envForwarding.dropped.length === 0 ? ` env: ${envForwarding.args.length / 2} variable(s) forwarded`
+    : ` env: ${envForwarding.args.length / 2} forwarded, ${envForwarding.dropped.length} NOT carried (${envForwarding.dropped.join("; ")})`;
   try {
     fs.writeSync(
       fd,
-      res.envelope === "scope"
-        ? `driver-runtime: anchor envelope: unit=${res.unit} memoryMax=${res.memoryMax ?? "(unset — env explicitly unlimited)"} source=${res.source} (${sharedHostNote})\n`
+      res.envelope !== "none"
+        ? `driver-runtime: anchor envelope: unit=${res.unit} type=${res.unitType} memoryMax=${res.memoryMax ?? "(unset — env explicitly unlimited)"} source=${res.source}${restartNote}${envNote} (${sharedHostNote})\n`
         : `driver-runtime: anchor envelope: none — ${res.reason} (${sharedHostNote})\n`,
     );
   } catch { /* 日志写失败不致命 */ }
   const child = spawn(args[0], args.slice(1), { detached: true, stdio: ["ignore", fd, fd], env: childEnv });
   child.unref();
-  return { pid: child.pid ?? null, error: child.pid ? null : "spawn returned no pid" };
+  // ── PID SEMANTICS CHANGED WITH THE UNIT TYPE (硬规则 4b / AC3) ──────────────────────────────
+  // `--scope` exec'd the anchor IN PLACE, so `child.pid` WAS the anchor. `--unit=…service` FORKS:
+  // `child.pid` is the short-lived `systemd-run` launcher, and the anchor is the unit's `MainPID`.
+  // ⛔ Returning `child.pid` on the service arm would make every downstream liveness check
+  // (`startKindViaAnchor`'s `pidAlive(anchorPid)`, the self-refresh `replacement pid=… alive`
+  // check) judge a process that exits within milliseconds — a false-red immediately after a
+  // healthy start, and a false-green against the wrong process for `anchor.pid`.
+  return resolveAnchorSpawnPid({
+    envelope: res.envelope,
+    unit: res.unit,
+    childPid: child.pid ?? null,
+    lookupMainPid: (unit) => readAnchorUnitMainPid(unit),
+  });
+}
+
+/** Parse `systemctl show -p MainPID` output. Returns null for 0/absent (systemd reports `MainPID=0`
+ *  for a unit that has no main process — 「读不到主进程」, ⛔ never folded into a pid). */
+export function parseSystemdMainPid(stdout: string): number | null {
+  const m = /(?:^|\n)MainPID=(\d+)\s*(?:\n|$)/.exec(stdout);
+  if (!m) return null;
+  const pid = Number(m[1]);
+  return Number.isFinite(pid) && pid > 0 ? pid : null;
+}
+
+/** The unit's `MainPID`, with a BOUNDED wait (the unit takes a moment to start after `systemd-run`
+ *  returns; `--collect` + a fast-failing anchor means it can also never appear).
+ *
+ *  Three-valued: `{pid, reason: null}` = read it; `{pid: null, reason}` = could NOT be read, with the
+ *  last raw reading in the reason. ⛔ Never returns a pid it did not read. */
+export function readAnchorUnitMainPid(
+  unit: string,
+  opts: {
+    attempts?: number;
+    intervalMs?: number;
+    /** Test seam: the systemctl invocation. Default = a real `systemctl --user show … -p MainPID`. */
+    run?: (argv: string[]) => string | null;
+  } = {},
+): { pid: number | null; reason: string | null } {
+  const attempts = opts.attempts ?? 50;
+  const intervalMs = opts.intervalMs ?? 100;
+  const run =
+    opts.run ??
+    ((argv: string[]): string | null => {
+      try {
+        return execFileSync(argv[0], argv.slice(1), { encoding: "utf8", timeout: 5_000 });
+      } catch {
+        return null;
+      }
+    });
+  let last = "";
+  for (let i = 0; i < attempts; i++) {
+    const out = run([SYSTEMD_SYSTEMCTL_BIN, "--user", "show", unit, "-p", "MainPID"]);
+    if (out !== null) {
+      last = out.trim();
+      const pid = parseSystemdMainPid(out);
+      if (pid !== null) return { pid, reason: null };
+    }
+    sleepSync(intervalMs);
+  }
+  return {
+    pid: null,
+    reason: `${unit} has no readable MainPID after ${attempts * intervalMs}ms (last reading: ${last || "<none>"}) — ⛔ not falling back to the launcher pid`,
+  };
+}
+
+/** 同步睡 ms（不引入依赖：`Atomics.wait` 在一个永不 notify 的 SharedArrayBuffer 上就是最干净的做法）。 */
+function sleepSync(ms: number): void {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** The pid the caller should treat as "the anchor". **The one place the service/scope difference is
+ *  decided** — a test's mutation control swaps `lookupMainPid(unit).pid` for `childPid` and the
+ *  MainPID case must go red.
+ *
+ *  · `"service"` ⇒ the unit's `MainPID` (forked: `childPid` is the launcher, ⛔ never the anchor).
+ *  · `"scope"`/`"none"` ⇒ `childPid` (in-place exec / bare spawn: `child.pid` IS the anchor).
+ *  Unix ⇒ a `"service"` whose MainPID could not be read returns `{pid: null, error}` — ⛔ never a
+ *  pid-shaped fallback that would make a dead anchor look alive. */
+export function resolveAnchorSpawnPid(input: {
+  envelope: "scope" | "service" | "none";
+  unit: string | null;
+  childPid: number | null;
+  lookupMainPid?: (unit: string) => { pid: number | null; reason: string | null };
+}): { pid: number | null; error: string | null } {
+  if (input.envelope !== "service") {
+    return { pid: input.childPid, error: input.childPid ? null : "spawn returned no pid" };
+  }
+  if (!input.unit) return { pid: null, error: "service envelope resolved without a unit name — cannot read MainPID" };
+  const lookup = input.lookupMainPid ?? ((unit: string) => readAnchorUnitMainPid(unit));
+  const reading = lookup(input.unit);
+  if (reading.pid === null) {
+    return { pid: null, error: `anchor service ${input.unit} started but its MainPID was not readable — ${reading.reason ?? "reason not recorded"}` };
+  }
+  return { pid: reading.pid, error: null };
 }
 
 // ── Layer 0 · 判停（stopCondition，SPEC §2.1 共同不变式：halt ∧ resourceGate）──────────────────────

@@ -128,6 +128,10 @@ import { samplesInWindow, windowMeanStall, type PsiSample } from "./psi-window-j
 // re-declared here: a local copy would be a second home free to drift from what dispatch actually uses.
 import { driverCap, loadDriverConfig } from "./driver-config.ts";
 import { computeDesiredBand, type BandName } from "./cap-from-gate.ts";
+// AC-983: the round carrier's retained history is read through carrier-retention's OWN reader
+// (`readAllRecords`: segment order + `segments.json` + gunzip). ⛔ A second segment-iteration /
+// gunzip implementation here would be a second home free to disagree with what retention writes.
+import { readAllRecords } from "./carrier-retention.ts";
 // AC-983: carriers are gitignored runtime state — a task worktree does not have them. The SAME
 // resolution convention every carrier reader in the tree uses (`--root` → QUAY_MAIN_CHECKOUT → repoRoot).
 import { resolveCarrierRoot } from "./perfile-failure-rate.ts";
@@ -263,6 +267,19 @@ export const CAPACITY_REASON = {
   slotHoursNotPositive: "capacity-slot-hours-not-positive",
 } as const;
 export type CapacityReasonToken = (typeof CAPACITY_REASON)[keyof typeof CAPACITY_REASON];
+
+/** AC-983's attribution-gate tokens — the names `effectiveCapacity.attribution.reason` must START with,
+ *  so "the effect was withheld because the arms are confounded" is a different string from "the effect
+ *  was published because there was no capacity reading to judge" (硬规则 3b: the two `withheld:false`
+ *  states share a boolean, so the reason token is what keeps them distinguishable). */
+export const CAPACITY_ATTRIBUTION_REASON = {
+  /** the arms are comparable ⇒ the effect keys are published as the change's effect. */
+  comparable: "capacity-comparable",
+  /** the arms are NOT comparable ⇒ the effect keys are ABSENT from this carrier, the raw reading kept. */
+  confounded: "capacity-not-comparable",
+  /** no comparability verdict exists ⇒ the effect keys are published, and the criterion refuses upstream. */
+  notEvaluated: "capacity-not-evaluated",
+} as const;
 
 /** Quantize a rate to the artifact's published precision. */
 export function quantizeArtifactRate(value: number): number {
@@ -2687,27 +2704,20 @@ function readGoalAcCriterion(file: string): string | null {
 // unsatisfied": that would also name a reconciliation criterion (AC-986) which PASSES exactly while
 // the guards are red, i.e. it would name an AC the carrier does not refute.
 //
-// The scope predicate is the same pair the shipped AC-987 criterion applies (a READ of the carrier's
-// guardrail block ∧ the carrier path): a criterion that is not decided by this carrier's guards is
-// not evidence about it, and running every achieved AC's criterion would be the goal store's I5 sweep
+// The scope predicate is deliberately the same pair the shipped AC-987 criterion applies (word
+// `guardrails` ∧ the carrier path): a criterion that is not decided by this carrier's guards is not
+// evidence about it, and running every achieved AC's criterion would be the goal store's I5 sweep
 // (~38s/round) transplanted into every producer build.
 //
-// ⛔ POSITION, NOT KEYWORD (硬规则 2). The first form of this predicate was a raw substring test for
-// the word `guardrails` — which the RECONCILER ITSELF satisfies: AC-987's criterion carries
-// `crit.indexOf('guardrails')` as its own scope filter and `.quay/throughput-ab.json` as the document
-// it reads, both inside string literals. So the moment AC-987 flipped `active→achieved`
-// (2026-12-15T13:14:24Z) it became a candidate of its own reading, and the reading's DRAFT carries
-// `contradictedAchieved: null` by construction (`contradictedAchievedNotMeasured("draft pass…")`) ⇒
-// its criterion declared `exit 3` ⇒ `evaluateContradictedAchieved` returned `evaluated:false`, so the
-// next producer build (13:28:40Z) published `goalOutcome.contradictedAchieved: null` — the field the
-// flip had just certified, dead within 14 minutes, and the drift broken in a feedback loop where
-// every rebuild re-certified the absence. A criterion decided by a field it is itself computing is
-// not evidence about that field. The predicate therefore names the ACCESS (`.guardrails` /
-// `["guardrails"]`), which AC-973 and AC-986 both perform (`const g=d.guardrails`) and the reconciler
-// does not. The shipped AC-987 criterion was re-anchored to the SAME rule in the same change
-// (goals/AC-987), because — independently — the substring form also made it re-run ITSELF through
-// its `for(const id of achieved)` loop (measured 2026-12-15T13:37:34Z: `AC-987 criterion exit 3`
-// after an unbounded self-spawn chain).
+// ⛔ AND THE SCOPE PAIR ALONE IS NOT ENOUGH — the reading's own CONSUMER carries both tokens. AC-987
+// (achieved) checks that `goalOutcome.contradictedAchieved` reconciles with the achieved ACs; to do
+// that its criterion both names `guardrails` and reads the carrier document, so a token-pair scope
+// selects it. It then cannot run: the draft it would be judged on is the one THIS build is
+// computing, whose `contradictedAchieved` is still `null` ⇒ its own `exit 3` ⇒ the whole reading
+// goes `evaluated:false` ⇒ the published field is `null` ⇒ the consumer exits 3 again, forever
+// (measured 2026-12-15: candidates `[AC-973,AC-986,AC-987]`, field null for three rounds). A
+// criterion that READS the field this reading produces is downstream of it and can never be an
+// input to it — that is the structural exclusion below, not an id special-case.
 
 /** The carrier document, relative to the workspace root — what a guardrail-decided criterion reads. */
 export const CARRIER_DOC_REL = path.posix.join(".quay", "throughput-ab.json");
@@ -2715,21 +2725,23 @@ export const CARRIER_DOC_REL = path.posix.join(".quay", "throughput-ab.json");
 /** The token a criterion must carry to be decided by the carrier's GUARDRAIL block. */
 export const GUARDRAIL_BLOCK_TOKEN = "guardrails";
 
-/** A criterion READS the guardrail block when it accesses the carrier's property — `.guardrails` or
- *  `["guardrails"]`. ⛔ A mention of the word in a message string or in a criterion's own scope
- *  filter is not a read (硬规则 2: 注释/字符串正文里提到不算命中). */
-export const GUARDRAIL_BLOCK_READ_RE = /\.\s*guardrails\b|\[\s*['"]guardrails['"]\s*\]/;
+/** The goal-level field THIS reading produces. A criterion that names it is a CONSUMER of the
+ *  reading, so it is excluded from the candidate set: judging it here would run it against a draft
+ *  whose field is still the `null` this build is computing (see the header note). */
+export const CONTRADICTED_ACHIEVED_FIELD = "contradictedAchieved";
 
 /** The achieved GOAL-918 ACs this build must MEASURE: their own criterion is decided by the
- *  carrier's guardrail block. Sorted by id so the published array is order-stable. */
+ *  carrier's guardrail block AND is not a consumer of the field being produced. Sorted by id so the
+ *  published array is order-stable. */
 export function selectContradictedAchievedCandidates(facts: GoalAcFact[] | null): GoalAcFact[] {
   if (facts === null) return [];
   return facts
     .filter((f) => f.goal === GOAL_ID && f.status === "achieved")
     .filter((f) => typeof f.criterion === "string" && f.criterion.trim() !== "")
+    .filter((f) => (f.criterion as string).indexOf(CONTRADICTED_ACHIEVED_FIELD) < 0)
     .filter(
       (f) =>
-        GUARDRAIL_BLOCK_READ_RE.test(f.criterion as string) &&
+        (f.criterion as string).indexOf(GUARDRAIL_BLOCK_TOKEN) >= 0 &&
         (f.criterion as string).indexOf(CARRIER_DOC_REL) >= 0,
     )
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -2874,6 +2886,10 @@ export interface GoalOutcomeInputs {
   guardrailsEvaluated: boolean;
   /** The guardrail names whose MEASURED verdict is `fail` (sorted). */
   guardrailBreaches: string[];
+  /** AC-983's attribution gate, restated on the goal-level reading: `true` ⇔ the effect this verdict
+   *  is derived from was withheld from the carrier because the two arms are not capacity-comparable.
+   *  ⛔ derived from the SAME `verdict` the publishing sites read, never re-judged here. */
+  capacityConfounded: boolean;
   /** WHY `contradictedAchieved` is `null` (`null` when the reading was made) — the named half of the
    *  three-state reading, so "unmeasured" always carries its cause (硬规则 3b). */
   contradictedAchievedDetail: string | null;
@@ -2900,6 +2916,10 @@ export interface GoalOutcomeBlock {
    *  would still not be able to SAY that an achieved AC is contradicted. `null` = the reading could
    *  not be made (硬规则 3b; `[]` is the MEASURED "no achieved AC is refuted"). */
   contradictedAchieved: string[] | null;
+  /** AC-983's attribution gate, published on the goal-level conclusion too: `true` ⇔ the effect keys
+   *  this verdict would be read from are ABSENT from this carrier (the arms are not comparable), so the
+   *  conclusion may state GOAL-918's standing but ⛔ never that the change produced the difference. */
+  capacityConfounded: boolean;
   /** Reading-derived prose when evaluated; the NAMED refusal token when not evaluated. */
   reason: string | null;
   /** The refusal's specifics (`null` when evaluated). */
@@ -2921,6 +2941,10 @@ export interface GoalOutcomeOptions {
    *  published as `null` with a named detail: "this caller did not measure it" is a real state and
    *  must not borrow the empty array's shape. */
   contradictedAchieved?: ContradictedAchievedReading;
+  /** AC-983's attribution gate for THIS build. OMITTED ⇒ `false` (a caller that does not know about the
+   *  gate is a carrier written before it existed, and the goal-level block says so by publishing the
+   *  field as `false` rather than by omitting it — omission would make the two indistinguishable). */
+  capacityConfounded?: boolean;
 }
 
 /** Derive the goal-level conclusion from readings only. Pure (no fs/git): the AC set is passed in by
@@ -2958,6 +2982,10 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     ? null
     : (contradictedAchievedReading.detail ??
       "the achieved-AC refutation reading was not evaluated and carries no reason");
+  // AC-983's attribution gate, restated here from the carrier's OWN declaration: a verdict derived from
+  // a withheld effect would let the goal-level conclusion announce an achievement the carrier just said
+  // it could not attribute (the same defect one layer up).
+  const capacityConfounded = opts.capacityConfounded === true;
   const active =
     opts.goalFacts === null
       ? null
@@ -2968,6 +2996,8 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
   // The exit condition, verbatim from `method.goalOutcome.rule`. A `null` reading anywhere makes it
   // UNJUDGEABLE (null) only when the carrier's own `evaluated` says so; inside an evaluated carrier
   // the readings are numbers and `false` is a real negative.
+  // AC-983: a confounded effect cannot satisfy an exit condition it is not allowed to attribute to the
+  // change, so the gate is one more conjunct — ⛔ NOT a rewritten verdict after the fact.
   const exitConditionMet = !opts.mainMetricEvaluated
     ? null
     : opts.bootstrap.evaluated &&
@@ -2976,7 +3006,8 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
       relativeImprovement !== null &&
       relativeImprovement >= GOAL918_EXIT_THRESHOLD &&
       opts.guardrails.evaluated &&
-      guardrailBreaches.length === 0;
+      guardrailBreaches.length === 0 &&
+      !capacityConfounded;
 
   const inputs: GoalOutcomeInputs = {
     goal,
@@ -2992,6 +3023,7 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     exitConditionMet,
     guardrailsEvaluated: opts.guardrails.evaluated,
     guardrailBreaches,
+    capacityConfounded,
     contradictedAchievedDetail,
   };
   const refusal = (reason: ReasonToken, detail: string, notMet: string[] | null): GoalOutcomeBlock => ({
@@ -3005,6 +3037,9 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     // …and so is the achieved-AC refutation reading (AC-987): a refused verdict is not a reason to
     // stop saying that an AC the goal already claims as met no longer holds.
     contradictedAchieved,
+    // …and so is the attribution gate (AC-983): a refused conclusion is not a reason to stop saying
+    // that the effect readings it would have used were withheld.
+    capacityConfounded,
     reason,
     detail,
     inputs,
@@ -3040,6 +3075,19 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
       `relative improvement ${pctOf(relativeImprovement)} with bootstrap 95% CI [${pctOf(relativeCiLow)}, ` +
       `${pctOf(relativeCiHigh)}] clears the ${exitThresholdLabel()} exit condition ` +
       `(ciLow=${formatNum(ciLow)} > 0), every guardrail is inside its bound, and no ${goal} AC remains active`;
+  } else if (capacityConfounded) {
+    // AC-983's gate, one layer up. The carrier has WITHHELD the effect keys because the two arms are not
+    // capacity-comparable; a conclusion that then read the verdict off that effect (in either direction)
+    // would announce an attribution the carrier itself just declined to make. "continue" is the honest
+    // reading: the A/B is inconclusive BECAUSE the arms are confounded — named, not implied.
+    verdict = "continue";
+    reason =
+      `the two arms are not capacity-comparable, so this carrier withholds the throughput effect ` +
+      `(effectiveCapacity.attribution.withheld=true) and ${goal}'s exit condition is ⛔ judged against an ` +
+      `effect that is not attributable to the change — the A/B is confounded, not measured ` +
+      `(capacityConfounded=true, ciLow=${formatNum(ciLow)}, relative CI [${pctOf(relativeCiLow)}, ` +
+      `${pctOf(relativeCiHigh)}], withheld reading kept in attribution.raw); ` +
+      `${active.length} ACs remain active: ${activeList}`;
   } else if (exitConditionMet === false && relativeCiHigh !== null && relativeCiHigh < GOAL918_EXIT_THRESHOLD) {
     verdict = "not-achieved";
     reason =
@@ -3081,6 +3129,7 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     notMet: active,
     guardrailViolations,
     contradictedAchieved,
+    capacityConfounded,
     reason,
     detail: null,
     inputs,
@@ -3117,15 +3166,29 @@ export interface CapacityCarrierRead {
   lineCount: number;
   malformedLines: number;
   undatedLines: number;
-  /** Earliest / latest round timestamp anywhere in the FILE. */
+  /** Earliest / latest round timestamp anywhere in the read history (live ∪ archive). */
   fileFirstMs: number | null;
   fileLastMs: number | null;
+  /** Retained archive segments the carrier's manifest/disk scan enumerated. The rounds above are read
+   *  from live ∪ archive; this is the witness that the archive arm was consulted (0 = nothing
+   *  rotated), so "no archive" and "archive read" cannot look the same from outside. */
+  archiveSegments: number;
+  archiveSource: "manifest" | "disk" | "none";
   /** Rounds whose own timestamp is inside [startMs, endMs). */
   samples: CapacityRoundSample[];
 }
 
 /** Read `.quay/outer-round.jsonl` into round samples. `cap` is supplied by the caller (the config
- *  single source) — ⛔ the carrier's own `occupancy.cap` is a hardcoded literal, see the 口径 note. */
+ *  single source) — ⛔ the carrier's own `occupancy.cap` is a hardcoded literal, see the 口径 note.
+ *
+ *  The LIVE carrier is read TOGETHER WITH its retained archive. `carrier-retention.ts` rotates a
+ *  whole-line prefix into `.quay/archive/outer-round.jsonl/*.jsonl[.gz]` as a MOVE, so (segments in
+ *  order, then live) is the pre-archive file byte-for-byte: reading both is ONE history, ⛔ not two.
+ *  The segment order / `segments.json` / gunzip logic is NOT re-implemented here — it lives once in
+ *  `readAllRecords` (the same discipline instrument-decay-check.ts follows for its carrier).
+ *  Without this, a window whose rounds were rotated away reads as UNCOVERED: measured 2026-12-15, the
+ *  baseline arm's coverage fell to 31.8% ⇒ `capacity-carrier-not-covering-window`, AC-983 stuck at
+ *  not-evaluated for 16 consecutive rounds — a retention artifact reported as a measurement gap. */
 export function readCapacityRounds(root: string, startMs: number, endMs: number, cap: number): CapacityCarrierRead {
   const file = path.join(root, CAPACITY_CARRIER_REL);
   const base: CapacityCarrierRead = {
@@ -3138,14 +3201,18 @@ export function readCapacityRounds(root: string, startMs: number, endMs: number,
     undatedLines: 0,
     fileFirstMs: null,
     fileLastMs: null,
+    archiveSegments: 0,
+    archiveSource: "none",
     samples: [],
   };
-  let raw: string;
-  try {
-    raw = fs.readFileSync(file, "utf8");
-  } catch (e) {
-    return { ...base, reason: CAPACITY_REASON.roundCarrierMissing, detail: `${file}: ${(e as Error).message}` };
+  const history = readAllRecords(file);
+  // "Missing" is decided on the FULL history, not on the live path alone: a rotated carrier can have
+  // an absent live tail with its entire history in archive segments (that must read as covered), and
+  // an empty live file with no segments is `carrier-unreadable`, ⛔ not `missing` (3b: three states).
+  if (history.segments.length === 0 && !fs.existsSync(file)) {
+    return { ...base, reason: CAPACITY_REASON.roundCarrierMissing, detail: `${file}: no live carrier and no archive segment` };
   }
+  const raw = history.text;
   const samples: CapacityRoundSample[] = [];
   let lineCount = 0;
   let malformedLines = 0;
@@ -3194,6 +3261,8 @@ export function readCapacityRounds(root: string, startMs: number, endMs: number,
     undatedLines,
     fileFirstMs: Number.isFinite(firstMs) ? firstMs : null,
     fileLastMs: Number.isFinite(lastMs) ? lastMs : null,
+    archiveSegments: history.segments.length,
+    archiveSource: history.source,
     samples,
   };
 }
@@ -3313,7 +3382,24 @@ export interface EffectiveCapacityArm {
   lastRound: string | null;
 }
 
-export interface EffectiveCapacityBlock {
+/** AC-983's attribution gate — the declarative half that `buildEffectiveCapacity` cannot produce itself
+ *  (it needs the bootstrap/complexity readings, which are built from the arms ABOVE it). Published
+ *  UNCONDITIONALLY on the block: an absent `attribution` is indistinguishable from a carrier written
+ *  before this gate existed, which is exactly the state AC-983's confound clause rejects. */
+export interface CapacityAttribution {
+  /** `true` ⇔ `bootstrap.pointEstimate` / `complexity.pointEstimate` / `complexity.relativeImprovement`
+   *  are ABSENT from this carrier because the two arms are not capacity-comparable. */
+  withheld: boolean;
+  /** Starts with one of `CAPACITY_ATTRIBUTION_REASON`; `null` only in the `comparable` state (there is
+   *  nothing to explain when the effect IS published). */
+  reason: string | null;
+  /** The SUPPRESSED readings, kept verbatim when `withheld` — the measurement is not lost, it is only
+   *  no longer published as the change's effect. `null` when nothing was suppressed. */
+  raw: { pointEstimate: number | null; relativeImprovement: number | null } | null;
+}
+
+/** The capacity block BEFORE the attribution gate — `buildEffectiveCapacity`'s own output. */
+export interface EffectiveCapacityBase {
   evaluated: boolean;
   reason: CapacityReasonToken | null;
   detail: string | null;
@@ -3327,6 +3413,11 @@ export interface EffectiveCapacityBlock {
   axes: { slotParity: boolean | null; psiBandParity: boolean | null; threshold: number };
   arms: { baseline: EffectiveCapacityArm; candidate: EffectiveCapacityArm };
   method: Record<string, unknown>;
+}
+
+/** What the carrier publishes: the reading plus the gate's verdict on publishing the effect keys. */
+export interface EffectiveCapacityBlock extends EffectiveCapacityBase {
+  attribution: CapacityAttribution;
 }
 
 export interface EffectiveCapacityOptions {
@@ -3450,7 +3541,7 @@ export function readEffectiveCapacityArm(input: {
 }
 
 /** Build AC-983's block. Pure except for fs/`drivers.yml` READS — it never writes. */
-export function buildEffectiveCapacity(opts: EffectiveCapacityOptions): EffectiveCapacityBlock {
+export function buildEffectiveCapacity(opts: EffectiveCapacityOptions): EffectiveCapacityBase {
   const root = path.resolve(opts.root);
   const unionStart = Math.min(opts.baselineWindowStartMs, opts.candidateWindowStartMs);
   const unionEnd = Math.max(opts.baselineWindowEndMs, opts.candidateWindowEndMs);
@@ -3593,6 +3684,57 @@ const ratioOf = (num: number | null, den: number | null): number | null =>
 const fmtHours = (v: number | null): string => (v === null ? "NOT-EVALUATED" : `${v.toFixed(2)}h`);
 const fmtPct = (v: number | null): string => (v === null ? "NOT-EVALUATED" : `${(v * 100).toFixed(1)}%`);
 
+/** AC-983's ATTRIBUTION gate — the half the block builder structurally cannot do, because the effect
+ *  readings it judges are produced ABOVE it (the two arms → bootstrap → complexity).
+ *
+ *  The rule has been written in this file's capacity header since the block landed: "`not-comparable`
+ *  is a real answer, not a failure: AC-983 then forbids attributing a throughput difference to the
+ *  change, which is exactly what 'confounded' means." Until this function existed nothing READ the
+ *  verdict at a publishing site, so a carrier could declare the arms incomparable and publish the
+ *  difference as the change's effect in the same breath (measured 2026-12-16: verdict not-comparable,
+ *  slotHours ratio 1.077, −27.5 % published as `complexity.relativeImprovement`).
+ *
+ *  Three states, never two (硬规则 3b):
+ *   · `not-comparable`      ⇒ `withheld:true`, effect keys OMITTED, raw reading retained;
+ *   · `comparable`          ⇒ `withheld:false`, effect keys published;
+ *   · `evaluated !== true`  ⇒ `withheld:false`, effect keys published, reason names
+ *                             `capacity-not-evaluated` — a capacity reading that could not be taken is
+ *                             ⛔ NOT a licence to suppress an effect (that would forge a pass for
+ *                             AC-983 by deletion, and AC-983's criterion refuses in an earlier branch).
+ *
+ *  Pure: it reads the two blocks handed to it and returns the declaration. */
+export function buildCapacityAttribution(
+  effectiveCapacity: EffectiveCapacityBase,
+  readings: { pointEstimate: number | null; relativeImprovement: number | null },
+): CapacityAttribution {
+  if (effectiveCapacity.evaluated === true && effectiveCapacity.verdict === "not-comparable") {
+    const axes = effectiveCapacity.axes;
+    return {
+      withheld: true,
+      reason:
+        `${CAPACITY_ATTRIBUTION_REASON.confounded}: the two arms are not capacity-comparable ` +
+        `(capacityPerHour candidate/baseline = ${formatNum(effectiveCapacity.capacityPerHourRatio)} vs 1, ` +
+        `|ratio−1| > ${GOAL918_EXIT_THRESHOLD}; slotHours ratio = ${formatNum(effectiveCapacity.slotHoursRatio)}, ` +
+        `slotParity=${String(axes.slotParity)}, psiBandParity=${String(axes.psiBandParity)}), so the throughput ` +
+        `difference between them is confounded with the capacity difference and is ⛔ NOT attributable to the ` +
+        `change; the raw readings are retained in attribution.raw and the effect keys are omitted from this carrier`,
+      raw: { pointEstimate: readings.pointEstimate, relativeImprovement: readings.relativeImprovement },
+    };
+  }
+  if (effectiveCapacity.evaluated !== true) {
+    return {
+      withheld: false,
+      reason:
+        `${CAPACITY_ATTRIBUTION_REASON.notEvaluated}: the capacity reading is not evaluated ` +
+        `(${String(effectiveCapacity.reason ?? "unnamed")}), so no comparability verdict exists and the effect ` +
+        `readings are published unchanged — the criterion refuses this carrier upstream, and withholding here ` +
+        `would turn an unreadable capacity into the appearance of a handled confound`,
+      raw: null,
+    };
+  }
+  return { withheld: false, reason: null, raw: null };
+}
+
 /** The declared 口径, published INSIDE the carrier so a reader audits the rule without this source.
  *  ⛔ no disposition sentence here: every field is a rule, and every number in it was read at build. */
 function capacityMethod(
@@ -3612,7 +3754,12 @@ function capacityMethod(
   return {
     roundCarrier: rounds.path,
     roundCarrierType: "the resident driver's unconditional per-round record (outer-driver.ts)",
-    roundCarrierRecords: { total: rounds.lineCount, inUnionWindow: rounds.samples.length, malformed: rounds.malformedLines, undated: rounds.undatedLines },
+    roundCarrierRecords: { total: rounds.lineCount, inUnionWindow: rounds.samples.length, malformed: rounds.malformedLines, undated: rounds.undatedLines, archiveSegments: rounds.archiveSegments },
+    roundCarrierHistoryRule:
+      `the round carrier is read as live ∪ retained archive (${rounds.archiveSource}): carrier-retention.ts rotates a ` +
+      "whole-line prefix as a MOVE, so segments-then-live is the pre-archive file exactly — one history, ⛔ not two. " +
+      "archiveSegments=0 says nothing was rotated; >0 says the archive arm was consulted (a bounded carrier must not " +
+      "read as an uncovered arm)",
     poolWidthSource: `driverCap(${root},"worker") = ${pool} — plugin/scripts/drivers.yml via driver-config (the dispatcher's own single source)`,
     poolWidthRule:
       "⛔ NOT occupancy.cap from the round carrier: outer-driver.occupancyRoutine invokes slot-refill with a hardcoded " +
@@ -3708,6 +3855,11 @@ function buildProducerBinding(root: string): ProducerBinding {
   };
 }
 
+/** The bootstrap block AS PUBLISHED. `pointEstimate` is the one field AC-983's gate can withhold, and it
+ *  is withheld by OMITTING the key — a `null` would be a *published* claim of the wrong type, which
+ *  AC-974 reads as not-evaluated (exit 3) instead of as "no claim was made" (it skips `undefined`). */
+export type PublishedBootstrap = Omit<BootstrapResult, "pointEstimate"> & { pointEstimate?: number | null };
+
 export interface CarrierDoc {
   schema: string;
   version: number;
@@ -3729,7 +3881,9 @@ export interface CarrierDoc {
   baseline: BaselineReading;
   candidate: ArmReading & { evaluated: boolean; reason: ReasonToken | null; detail: string | null };
   changeAnchor: ChangeAnchorReading;
-  bootstrap: BootstrapResult;
+  /** AC-983's attribution gate: when the arms are not capacity-comparable the `pointEstimate` KEY IS
+   *  ABSENT from this block (⛔ not `null` — see `PublishedBootstrap`). */
+  bootstrap: PublishedBootstrap;
   /** AC-983's capacity half: the same two arms, each window's available slot-hours / pool width / CPU
    *  PSI, and an explicit comparable|not-comparable verdict. ORTHOGONAL to `evaluated` (like
    *  `producerBinding`): a capacity reading that cannot be taken must not silently flip the headline
@@ -3748,8 +3902,10 @@ export interface CarrierDoc {
     candidate: CandidateComplexity;
     /** AC-975's coverage declaration (read BEFORE any stratum rate can be recomputed). */
     matched: ComplexityMatched;
-    pointEstimate: number | null;
-    relativeImprovement: number | null;
+    /** AC-983's gate: BOTH keys are ABSENT when the arms are not capacity-comparable (⛔ not `null`,
+     *  which AC-974 reads as a not-evaluated claim rather than as no claim). */
+    pointEstimate?: number | null;
+    relativeImprovement?: number | null;
     goal918ExitThreshold: number;
     meetsGoal918ExitThreshold: boolean | null;
     note: string;
@@ -3936,6 +4092,18 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
   const relativeImprovement =
     pointEstimate !== null && baseRate !== null && baseRate > 0 ? pointEstimate / baseRate : null;
 
+  // ── AC-983's ATTRIBUTION gate ──
+  // ONE decision, read by every publishing site below. `capacityConfounded` is true iff this build's
+  // capacity block says the arms are NOT comparable — the effect keys are then OMITTED from the carrier
+  // (⛔ never `null`: AC-974 skips an absent claim and reads a `null` one as not-evaluated, which would
+  // red AC-982's "no exit 3 on a matching producer binding"), the raw readings stay in
+  // `attribution.raw`, and the goal-level conclusion stops short of "achieved".
+  const attribution = buildCapacityAttribution(effectiveCapacity, { pointEstimate, relativeImprovement });
+  const capacityConfounded = attribution.withheld;
+  // Absence, not null — see `PublishedBootstrap`.
+  const publishedBootstrap: PublishedBootstrap = { ...bootstrap };
+  if (capacityConfounded) delete publishedBootstrap.pointEstimate;
+
   const evaluated =
     baseline.evaluated && changeAnchor.evaluated && candidate.evaluated && bootstrap.evaluated;
   const firstReason = reasons[0]?.reason ?? null;
@@ -3959,6 +4127,7 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     baselineRate: baseRate,
     bootstrap,
     guardrails,
+    capacityConfounded,
   } as const;
   const draftGoalOutcome = buildGoalOutcome({
     ...goalOutcomeBase,
@@ -4088,7 +4257,12 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
           "set cannot be read or one such criterion could not be evaluated (硬规则 3b), and [] only when every " +
           "such criterion was run and none is refuted. It is a SEPARATE field from notMet on purpose: notMet stays " +
           "exactly the status:active set the refresh routine's ⑤d staleness gate compares set-for-set, so a " +
-          "refuted ACHIEVED AC belongs here and ⛔ must never be folded into notMet.",
+          "refuted ACHIEVED AC belongs here and ⛔ must never be folded into notMet. " +
+          "capacityConfounded = effectiveCapacity.evaluated=true AND effectiveCapacity.verdict='not-comparable' " +
+          "(the SAME declaration that makes the carrier omit bootstrap.pointEstimate / complexity.pointEstimate / " +
+          "complexity.relativeImprovement); it is one more conjunct of the exit condition, so a confounded A/B " +
+          "can never be recorded as 'achieved', and the verdict is 'continue' with a reason naming the confound — " +
+          "an effect the carrier withheld is not attributable to the change in either direction.",
       },
     },
     inputs: {
@@ -4098,11 +4272,14 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     baseline,
     candidate,
     changeAnchor,
-    bootstrap,
-    // AC-983 — emitted UNCONDITIONALLY, with its own `evaluated`/`reason`. ⛔ never an omitted block:
-    // omission is indistinguishable from a carrier written before this reading existed, which is the
-    // state AC-983 rejects.
-    effectiveCapacity,
+    // AC-983's gate: `pointEstimate` is ABSENT here when the arms are not capacity-comparable. The
+    // measurement itself is not lost — it is kept in `effectiveCapacity.attribution.raw`, which is the
+    // only place a reader may take it from. `ciLow`/`ciHigh` stay numeric (AC-968/AC-981 read them).
+    bootstrap: publishedBootstrap,
+    // AC-983 — emitted UNCONDITIONALLY, with its own `evaluated`/`reason`/`attribution`. ⛔ never an
+    // omitted block: omission is indistinguishable from a carrier written before this reading existed,
+    // which is the state AC-983 rejects.
+    effectiveCapacity: { ...effectiveCapacity, attribution },
     guardrails,
     experiments,
     goalOutcome: draftGoalOutcome,
@@ -4116,8 +4293,8 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
       },
       candidate: candidateComplexity,
       matched: complexityMatched,
-      pointEstimate,
-      relativeImprovement,
+      // …and the SAME gate on the complexity block's two effect keys (absent, ⛔ never null).
+      ...(capacityConfounded ? {} : { pointEstimate, relativeImprovement }),
       goal918ExitThreshold: GOAL918_EXIT_THRESHOLD,
       meetsGoal918ExitThreshold:
         relativeImprovement === null ? null : relativeImprovement >= GOAL918_EXIT_THRESHOLD,
@@ -4393,6 +4570,16 @@ export function main(argv = process.argv.slice(2)): number {
           doc.effectiveCapacity.evaluated
             ? `${doc.effectiveCapacity.verdict} (slotHoursRatio=${formatNum(doc.effectiveCapacity.slotHoursRatio)})`
             : `NOT-EVALUATED (${doc.effectiveCapacity.reason})`
+        } ` +
+        // AC-983's gate, said out loud: when the effect keys are withheld the summary must NOT go on to
+        // print a bare effect percentage as if it were the change's — the old line reported the two arm
+        // rates and left the reader to infer an effect the carrier had just declined to attribute.
+        `attribution=${
+          doc.effectiveCapacity.attribution.withheld
+            ? `WITHHELD (${doc.effectiveCapacity.attribution.reason})`
+            : doc.effectiveCapacity.attribution.reason
+              ? `published — ${doc.effectiveCapacity.attribution.reason}`
+              : `published (${CAPACITY_ATTRIBUTION_REASON.comparable})`
         } ` +
         `experiments=${
           doc.experiments.evaluated

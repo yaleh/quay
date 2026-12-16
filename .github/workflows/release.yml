@@ -123,6 +123,49 @@ jobs:
           test -f "${RUNNER_TEMP}/plugin-channel-src/bin/quay"
           test -f "${RUNNER_TEMP}/plugin-channel-src/vendor/quay/dist/quay.js"
 
+      - name: Verify the CodeBuddy package in the artifact
+        # (task gap-codebuddy-skill-release-channel, AC7.) The artifact carries TWO CodeBuddy surfaces:
+        # `codebuddy/` (the SOURCE package — symlinked skills, the tracked marketplace declaration) and
+        # `codebuddy-package/` (the ASSEMBLED, dereferenced package `publish-dist-branch.sh` builds from
+        # the rewritten tree). Only the assembled one is installable: measured 2026-12-16 on 2.191.2, a
+        # marketplace install of the symlinked source lands in the cache with ZERO skills.
+        # ⛔ The judgement is the builder's OWN self-contained verify (declared-vs-present + runtime
+        # closure + references/ closure), not `codebuddy plugin validate`: measured 2026-12-15 (M1),
+        # `validate` exits 0 with `valid:true` for a manifest naming a skill directory that does not
+        # exist. `validate` is run as an ADDITIONAL reading when the CLI is on the runner, and is
+        # NOT-EVALUATED (never a pass) when it is not.
+        run: |
+          set -euo pipefail
+          SRC="${RUNNER_TEMP}/plugin-channel-src"
+          test -f "${SRC}/codebuddy-package/.codebuddy-plugin/plugin.json"
+          test -f "${SRC}/codebuddy-package/.codebuddy-plugin/marketplace.json"
+          test -d "${SRC}/codebuddy-package/skills"
+          node --experimental-strip-types plugin/scripts/codebuddy-plugin-package.ts verify \
+            --artifact-layout --root "${SRC}" \
+            --package "${SRC}/codebuddy-package" --self-contained --json
+          # The declared-vs-delivered NAME SET, asserted here as its own step rather than inferred
+          # from the verify's prose: the artifact's 12 skill folders must equal the artifact's OWN
+          # `hosts.json` portableSkills (the declaration travels with the artifact).
+          node -e "
+            const fs=require('node:fs'),path=require('node:path');
+            const src=process.argv[1];
+            const declared=JSON.parse(fs.readFileSync(path.join(src,'hosts.json'),'utf8')).portableSkills.map(s=>s.name).sort();
+            const delivered=fs.readdirSync(path.join(src,'codebuddy-package','skills'),{withFileTypes:true})
+              .filter(e=>e.isDirectory()||e.isSymbolicLink()).map(e=>e.name).sort();
+            if (JSON.stringify(declared)!==JSON.stringify(delivered)) {
+              console.error('FAIL: artifact skill names != hosts.json portableSkills');
+              console.error('  declared :',declared.join(' '));
+              console.error('  delivered:',delivered.join(' '));
+              process.exit(1);
+            }
+            console.log('PASS: artifact codebuddy-package carries exactly the '+delivered.length+' declared portable skills:',delivered.join(' '));
+          " "${SRC}"
+          if command -v codebuddy >/dev/null 2>&1; then
+            codebuddy plugin validate "${SRC}/codebuddy-package"
+          else
+            echo "NOT-EVALUATED: the CodeBuddy CLI is not on this runner — \`codebuddy plugin validate\` was not run (⛔ an absent client is not a pass)"
+          fi
+
       - name: Install the Claude Code CLI (the plugin channel's own installer)
         run: npm install -g @anthropic-ai/claude-code
 

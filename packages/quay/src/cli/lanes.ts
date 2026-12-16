@@ -35,6 +35,22 @@ import { DEFAULT_TIMELINE_HOURS, parseTimelineHours } from "../serve/view/serve-
 import { resolveRoot } from "../driver-control.ts";
 import type { CliCtx } from "./context.ts";
 
+/** The CLI face's window ceiling, in hours: 720 = 30 days, the longest range an external consumer
+ *  asks for (claudecodeui's Quay tab renders 24h/7d/30d; task
+ *  gap-lanes-window-hours-max-720-for-long-range-gantt).
+ *
+ *  ⛔ It is NOT the Web card's ceiling: the card's `?hours=` keeps `WEB_MAX_TIMELINE_HOURS` (24) —
+ *  a >24h card would need a date axis and different tick tiers, which is a different product
+ *  surface. The two bounds share ONE parser (`parseTimelineHours(raw, maxHours)`); this constant is
+ *  passed into it below. Anything wider than 30d is a new requirement (payload/render re-estimate),
+ *  not a bigger number — and `--window-hours 999 → 3` must keep holding.
+ *
+ *  ⛔ THIS IS THE ONLY DEFINITION POINT. `cli/help.ts` prints the same number as prose (it must not
+ *  import the web render module just to interpolate it — it is loaded by every invocation), so the
+ *  two writing surfaces are locked together by `lanes-cli.test.mjs`'s help-consistency test instead
+ *  of by an import. */
+export const LANES_MAX_WINDOW_HOURS = 720;
+
 /** The published document — field-for-field the consumer's `QuayGanttLanes` shape
  *  (`{windowHours, nowMs, lanes[], overflow}`, each interval carrying exactly
  *  `taskId/runId/startMs/endMs/phase/finalState/fanInOutcome`). ⛔ Adding a field here is a breaking
@@ -62,6 +78,14 @@ export interface GanttLanesReading {
  * `live.status !== "ok"` ⇒ no intervals, exactly as the card does (its gantt is computed only on the
  * `ok` arm). That is the CARD's rule, mirrored here on purpose: a parity check that "improved" on it
  * would report a difference that is not a defect.
+ *
+ * ⛔ AN INTERVAL'S `startMs` MAY PRECEDE `nowMs - windowHours*3_600_000`. `mergeLiveAndHistoryIntervals`
+ * excludes history only by `endMs < windowStartMs` (and in-flight only by `startedAtMs <= nowMs`);
+ * it does NOT clip a start that lies before the window — a long run still ongoing has a start older
+ * than the window, and clipping it would move the bar. The consumer must therefore clip the BAR at
+ * the window's left edge itself. ⛔ Do not "fix" the kernel to clip: the Web card renders the same
+ * intervals and its readings would change (task gap-lanes-window-hours-max-720-for-long-range-gantt
+ * note 1).
  */
 export function readGanttLanes(
   root: string,
@@ -112,7 +136,8 @@ export function runLanes(
     };
   }
   const rawWindow = typeof flags["window-hours"] === "string" ? flags["window-hours"] : null;
-  const windowHours = parseTimelineHours(rawWindow);
+  // The CLI's OWN ceiling (720 = 30d) into the card's shared validator — same function, wider band.
+  const windowHours = parseTimelineHours(rawWindow, LANES_MAX_WINDOW_HOURS);
   const reading = readGanttLanes(root, { windowHours });
   if (reading.status === "error") {
     return {

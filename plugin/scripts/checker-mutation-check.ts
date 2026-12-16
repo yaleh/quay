@@ -87,6 +87,27 @@
 // and exited 1; the verdict vocabulary here is one value wider so the unreadable state can never be
 // mistaken for a verdict.
 //
+// ── THE PRECONDITION'S THREE FAILURE MODES ARE NAMED APART ─────────────────────────────────────────
+// tasks/gap-checker-mutation-precondition-three-state: `spawnSync("bash", ["-n", …])` reports a
+// LAUNCHER THAT NEVER STARTED (`error.code`, `status:null`) and one KILLED BY A SIGNAL (`signal`,
+// `status:null`) with the SAME `status !== 0` + empty-stderr shape as a real parse rejection. All
+// three used to print "bash -n rejected the case file (syntax error)" — the 2026-12-14 CI reading
+// `- workflow-runner-self-hosted-check  (bash -n rejected the case file (syntax error))` had NO
+// `: <stderr tail>` suffix precisely because nothing was ever parsed, and the reader was sent after
+// a syntax error that did not exist. Now: `spawn-failed(<code>)`, `killed-by(<signal>)`,
+// `bash -n rejected the case file (syntax error): <tail>` (only when bash NAMED the problem), and
+// `bash -n exited <n> without naming anything` for a silent non-zero exit. The two environment
+// states are retried (bounded, {@link PRECONDITION_MAX_ATTEMPTS}) because a machine that cannot fork
+// is not a property of the case file; the reason carries the attempt count and every outcome.
+//
+// ── A FAILING CASE'S OUTPUT REACHES THE LOG ───────────────────────────────────────────────────────
+// The other half of the same defect: a not-evaluated / errored case used to print its reason only in
+// the trailing summary block, and a case that CRASHED printed nothing at all (its own subprocess
+// calls redirected to /dev/null). The verdict line now carries a bounded diagnostic block
+// ({@link verdictDetailLines}) — reason + the last {@link VERDICT_DETAIL_TAIL_LINES} lines of the
+// case's captured output — so `grep -A3 'MUTATION .*not-evaluated'` is a real reading, and `--json`
+// gained `not_evaluated_reasons` so the machine-readable carrier is no longer the poorer one.
+//
 // ── --check-changed: the CHANGE-TIER COMPANION (gap-checker-mutation-check-has-no-change-tier-companion) ──
 // The full-tier registration above is the whole-store兜底: it mutation-tests ALL registered checkers
 // in one ~19s-median (55.6s median over the last 7 recorded) pass, and it is DEFERRED out of scoped
@@ -385,10 +406,44 @@ function runCaseFile(
   });
 }
 
+/** Bounded retries for ENVIRONMENT-attributable precondition failures (the `bash -n` launcher never
+ *  started, or was killed by a signal). Those two are properties of the MACHINE at that instant
+ *  (EAGAIN/ENOMEM under load — the real 2026-12-14 CI reading), ⛔ not of the case file, so retrying
+ *  is the honest response. The budget is a NAMED, FIXED small number (hard rule 4 推论二: a value
+ *  derived from the host would be a different cap on every machine, silently). */
+export const PRECONDITION_MAX_ATTEMPTS = 3;
+
+/** One `bash -n` attempt. The shape `spawnSync` returns, narrowed to what the attribution reads. */
+export interface PreconditionAttempt {
+  status: number | null;
+  signal?: string | null;
+  stderr?: string | null;
+  error?: { code?: string; message?: string } | null;
+}
+
+export interface CasePreconditionOptions {
+  /** env for the `bash -n` child. Tests point `PATH` at an empty dir to make `bash` unspawnable
+   *  without touching the process-wide env (a global `PATH` edit would leak into sibling tests). */
+  env?: NodeJS.ProcessEnv;
+  /** Attempt budget for environment-attributable failures (default {@link PRECONDITION_MAX_ATTEMPTS}). */
+  maxAttempts?: number;
+  /** Test seam: the single attempt. Defaults to a real `spawnSync("bash", ["-n", casePath])`. */
+  attempt?: (args: string[]) => PreconditionAttempt;
+}
+
 /** The case-file PRECONDITION (硬规则 3b): can this file be evaluated at all?
  *  null = it can; otherwise the reason it cannot. `bash -n` is a pure syntax parse — it runs no part
- *  of the case. */
-export function casePrecondition(casePath: string): string | null {
+ *  of the case.
+ *
+ *  ⛔ THE THREE FAILURE MODES MUST NOT SHARE ONE NAME. `spawnSync` reports ALL of them as
+ *  `status !== 0` with an empty `stderr` when the launcher never ran: a parse REJECTION
+ *  (`status:2`, stderr naming the line), a launcher that could not start (`error.code` set,
+ *  `status:null`), and one killed by a signal (`signal` set, `status:null`). Before
+ *  tasks/gap-checker-mutation-precondition-three-state the last two were reported as
+ *  "bash -n rejected the case file (syntax error)" — sending the reader after a syntax error that
+ *  does not exist, with the EMPTY stderr (the proof that nothing was ever parsed) as the only clue.
+ */
+export function casePrecondition(casePath: string, opts: CasePreconditionOptions = {}): string | null {
   let src: string;
   try {
     src = fs.readFileSync(casePath, "utf8");
@@ -399,12 +454,47 @@ export function casePrecondition(casePath: string): string | null {
   if (codeLines.length === 0) {
     return "case file carries no code (empty or comment-only): nothing in it could report a verdict";
   }
-  const r = spawnSync("bash", ["-n", casePath], { encoding: "utf8" });
-  if (r.status !== 0) {
-    const why = ((r.stderr ?? "").trim().split("\n").pop() ?? "").trim();
-    return `bash -n rejected the case file (syntax error)${why ? `: ${why}` : ""}`;
+  const attempt =
+    opts.attempt ??
+    ((args: string[]): PreconditionAttempt => {
+      const r = spawnSync("bash", args, { encoding: "utf8", ...(opts.env ? { env: opts.env } : {}) });
+      return { status: r.status, signal: r.signal, stderr: r.stderr, error: r.error ?? null };
+    });
+  const maxAttempts = Math.max(1, Math.trunc(opts.maxAttempts ?? PRECONDITION_MAX_ATTEMPTS));
+  const envFailures: string[] = [];
+  for (let n = 1; n <= maxAttempts; n += 1) {
+    let r: PreconditionAttempt;
+    try {
+      r = attempt(["-n", casePath]);
+    } catch (err) {
+      // A throwing launcher is the same state as one that returned `error` — never a syntax verdict.
+      r = { status: null, error: err as { code?: string; message?: string } };
+    }
+    // ① the launcher never started (ENOENT / EAGAIN / ENOMEM …). Environment ⇒ retry.
+    if (r.error) {
+      envFailures.push(`spawn-failed(${r.error.code ?? r.error.message?.split("\n")[0] ?? "unknown"})`);
+      continue;
+    }
+    // ② killed by a signal (OOM killer, an aborting launcher). Environment ⇒ retry.
+    if (r.signal) {
+      envFailures.push(`killed-by(${r.signal})`);
+      continue;
+    }
+    if (r.status === 0) return null;
+    // ③ `bash` RAN and NAMED what it could not parse: the one arm that really is a syntax error.
+    //    Deterministic for a given file ⇒ no retry, and the tail travels in the reason.
+    const stderr = (r.stderr ?? "").replace(/\s+$/, "");
+    if (stderr !== "") {
+      const why = (stderr.split("\n").pop() ?? "").trim();
+      return `bash -n rejected the case file (syntax error): ${why}`;
+    }
+    // ④ `bash` ran, exited non-zero, and said NOTHING. Not a parse rejection (3b: a reader must not
+    //    be sent after a syntax error the process never reported).
+    return `bash -n exited ${r.status} without naming anything (⛔ NOT a syntax error — bash reported no parse error)`;
   }
-  return null;
+  const last = envFailures[envFailures.length - 1] ?? "spawn-failed(unknown)";
+  const tried = envFailures.length === 1 ? "" : ` after ${envFailures.length} attempts (${envFailures.join("; ")})`;
+  return `${last}${tried}`;
 }
 
 export interface RunOutcome {
@@ -432,11 +522,49 @@ export interface RunOptions {
   now?: () => number;
 }
 
+/** How many lines of a failing case's captured output are replayed next to its verdict. Small on
+ *  purpose: the FIRST line of a crash (V8's `FatalProcessOutOfMemory` / `Failed to reserve virtual
+ *  memory` / an assertion) is the reading a log reader needs, and an unbounded dump would bury it. */
+export const VERDICT_DETAIL_TAIL_LINES = 20;
+
 export interface RunSink {
   /** case output as it completes (plain mode only). */
   caseOutput(text: string): void;
-  /** the `MUTATION <name>: <verdict>` line (plain mode only). */
-  verdict(name: string, res: CaseResult): void;
+  /** the `MUTATION <name>: <verdict>` line (plain mode only). `detail` carries the bounded
+   *  diagnostic lines the reporter must print AFTER that line (see {@link verdictDetailLines}). */
+  verdict(name: string, res: CaseResult, detail?: string[]): void;
+}
+
+/** The bounded lines printed AFTER a failing `MUTATION …` line.
+ *
+ *  ⛔ WHY ADJACENT, NOT ONLY IN THE SUMMARY: the production reader is a CI log and `grep -A3
+ *  'MUTATION .*not-evaluated'`. A reason that lives only in the trailing summary block is one grep
+ *  away from invisible, and the case's OWN captured output (the crash's first line) currently
+ *  reaches the log only when `--json` is off AND the case did not redirect it to /dev/null. Both
+ *  halves are fixed here: the reason travels with the verdict, and the captured tail travels with
+ *  it too (so a case that CRASHED is diagnosable, not just one that failed to launch).
+ *  `pass` / `stayed-green` / `always-red` are verdicts about the checker, not the harness — the
+ *  diagnostic is for the two states that mean "this case told us nothing about the checker". */
+export function verdictDetailLines(
+  res: CaseResult,
+  reason: string | undefined,
+  output: string | undefined,
+): string[] {
+  if (res !== "not-evaluated" && res !== "error") return [];
+  const lines: string[] = [];
+  if (reason !== undefined) lines.push(`  reason: ${reason}`);
+  const tail = (output ?? "")
+    .replace(/\s+$/, "")
+    .split("\n")
+    .filter((l) => l.trim() !== "");
+  if (tail.length > 0) {
+    const kept = tail.slice(-VERDICT_DETAIL_TAIL_LINES);
+    lines.push(`  subprocess output (last ${kept.length} line(s)):`);
+    for (const l of kept) lines.push(`    ${l}`);
+  } else {
+    lines.push("  subprocess output: (empty — the case produced nothing on stdout/stderr)");
+  }
+  return lines;
 }
 
 const NULL_SINK: RunSink = { caseOutput: () => {}, verdict: () => {} };
@@ -513,6 +641,10 @@ export async function runCases(
   const poolMax = resolvePoolMax();
   const pending = new Set<Promise<void>>();
   const channels = new Map<string, string>();
+  // Captured stdout+stderr per case, kept for the verdict's bounded diagnostic block. In plain mode
+  // the SAME text is already streamed as it completes (sink.caseOutput); keeping it here is what
+  // makes the tail survive into `--json` mode, where the stream is suppressed entirely.
+  const captured = new Map<string, string>();
   for (const name of effectiveCases) {
     while (pending.size >= poolMax) await Promise.race(pending);
     const task = (async () => {
@@ -525,6 +657,7 @@ export async function runCases(
           return;
         }
         const r = await runCaseFile(casePath, workdir);
+        captured.set(name, r.output);
         if (!json) sink.caseOutput(r.output);
         if (r.status === null) {
           // Killed before reporting, or the launcher never started: an ERROR, never a pass
@@ -577,7 +710,7 @@ export async function runCases(
       }
     }
     out.results.set(name, res);
-    if (!json) sink.verdict(name, res);
+    if (!json) sink.verdict(name, res, verdictDetailLines(res, out.notEvaluatedReasons.get(name), captured.get(name)));
   }
   out.durationMs = now() - started;
 
@@ -689,6 +822,13 @@ export function runJsonLine(ctx: Ctx, m: Manifest, o: RunOutcome, opts: RunOptio
   const resultsJson = `{${[...o.results.entries()]
     .map(([n, r]) => `${JSON.stringify(n)}:${JSON.stringify(r)}`)
     .join(",")}}`;
+  // The reason an entry in `not_evaluated` / `error_names` is there. ⛔ The CI reading this task was
+  // filed from came from `--run --json`, and until this key existed the JSON carried the NAMES only:
+  // the "why" lived solely in the plain report, i.e. the machine-readable carrier was strictly less
+  // informative than the human one — the reader was left to re-derive the cause.
+  const reasonsJson = `{${[...o.notEvaluatedReasons.entries()]
+    .map(([n, why]) => `${JSON.stringify(n)}:${JSON.stringify(why)}`)
+    .join(",")}}`;
   return (
     `{"checkers_total":${m.checkers.length},"checkers_with_mutation":${coveredCount(ctx, m)},` +
     `"mutations_that_stayed_green":${o.stayedGreen.length},"stayed_green":[${joinJsonNames(o.stayedGreen)}],` +
@@ -697,7 +837,8 @@ export function runJsonLine(ctx: Ctx, m: Manifest, o: RunOutcome, opts: RunOptio
     `"uncovered":[${joinJsonNames(o.uncovered)}],"results":${resultsJson},` +
     `"duration_ms":${o.durationMs},"only":[${csvToJsonArray(opts.onlyCsv)}],` +
     `"checkers_executed":[${joinJsonNames(o.executed)}],` +
-    `"evaluated":${o.notEvaluated.length === 0},"not_evaluated":[${joinJsonNames(o.notEvaluated)}]}\n`
+    `"evaluated":${o.notEvaluated.length === 0},"not_evaluated":[${joinJsonNames(o.notEvaluated)}],` +
+    `"not_evaluated_reasons":${reasonsJson}}\n`
   );
 }
 
@@ -831,7 +972,7 @@ export async function runChanged(
   const opts: RunOptions = { json, onlyCsv: carriers.join(","), metaInject: "", now: runOpts.now };
   const outcome = await runCases(ctx, m, opts, {
     caseOutput: (t) => process.stdout.write(t),
-    verdict: (name, res) => out(`MUTATION ${name}: ${res}`),
+    verdict: (name, res, detail) => out([`MUTATION ${name}: ${res}`, ...(detail ?? [])].join("\n")),
   });
   if (json) out(runJsonLine(ctx, m, outcome, opts).replace(/\n$/, ""));
   else out(runPlain(ctx, m, outcome, opts).replace(/\n$/, ""));
@@ -968,7 +1109,8 @@ export async function main(argv: string[]): Promise<number> {
     case "check": {
       const outcome = await runCases(ctx, m, opts, {
         caseOutput: write,
-        verdict: (name, res) => write(`MUTATION ${name}: ${res}\n`),
+        verdict: (name, res, detail) =>
+          write([`MUTATION ${name}: ${res}`, ...(detail ?? [])].map((l) => `${l}\n`).join("")),
       });
       write(p.json ? runJsonLine(ctx, m, outcome, opts) : runPlain(ctx, m, outcome, opts));
       return outcome.overall;

@@ -89,6 +89,11 @@ import { isDirectEntry, parseArgs as baseParseArgs, printJsonCompact } from "./g
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
+/** 分段读取器 `carrier-retention.ts` 的绝对模块路径（单源：段排序 / `segments.json` / gunzip 只在那里
+ *  实现一份）。按**本检测器自身所在目录**解析——条件命令由 `sh -c` 在载体 root 下执行，相对路径会去
+ *  找调用方的 `plugin/scripts/`，在读不到时静默退化成「只有活段」（正是本任务修的那个缺陷的隐身形态）。 */
+const CARRIER_RETENTION_MODULE_PATH = path.join(SCRIPT_DIR, "carrier-retention.ts");
+
 export const DEFAULT_STALE_SECONDS = 86400; // 24h 伴生陈旧间隔（只影响 Shape B）
 
 // ── 已知载体清单（单一正源）─────────────────────────────────────────────────────────────────────────
@@ -236,38 +241,64 @@ export const RECOVERY_LADDER_CONDITION_CMD =
  *     实测：170 条 incomplete/OOM 轮次里 105 条是恢复轮，不排除会把「修复后首次 OOM 风暴」误判成腐烂。
  *
  *  ⚠️ 时间窗 120s：实测「轮次记录落盘 → suite-incomplete 落盘」间隔 6.5–9.5s（65 个样本，p90 9.3s），
- *     12 倍余量；⛔ 不用「零条 incomplete」这种空转真值换绿（orig===0 ⇒ exit 1）。末尾另有一条
- *     「账本仍与载体同步」的守卫：末次 suite-incomplete 之后要么还有轮次跑过、要么它自己那轮的记录
- *     就落在同一个 120s 窗里（写在两个不同 else 分支里）；两者皆无 ⇒ 账本已停写，读数不可信 ⇒ fail-closed。
+ *     12 倍余量。
+ *
+ * 🔴 **读取面：全历史，不是活段**（gap-instrument-decay-suite-incomplete-condition-reads-rotated-segment-only）。
+ *     `.quay/verification-round.jsonl` 由 `retention:` 轮转（`carrier-retention.ts`）：一条被轮转进
+ *     archive 段的原轮从活段里**消失**，而它并没有消失。旧条件 `readFileSync(".quay/verification-round.jsonl")`
+ *     只读活段 ⇒ 轮转边界一旦越过末次 `suite-incomplete` 写入，活段里 `orig` 恒为 0 ⇒ `orig===0` guard 把
+ *     「活段里没有触发输入」读成「声明成因已消失」⇒ 健康写手被报成 rate-stopped。**每次轮转越过末次触发
+ *     都会复发**（2026-12-16 实测：活段首条 2026-12-14T19:20:09.192Z 晚于末次写入 2026-12-14T09:33:50.739Z，
+ *     `orig=0` / `bad=0` / 活性臂为真 ⇒ 失败分支正是 `orig===0`，不是 `bad>0`）。
+ *     ⇒ 记录一律经 `carrier-retention.ts` 导出的 `readAllRecords()`（archive 段按 `segments.json` 排序 +
+ *     活段，gz 解压）。⛔ 不在本文件里再写一份段排序 / `segments.json` / gunzip 逻辑（单源纪律）。
+ *     模块路径按**本检测器自身所在目录**解析：条件命令由 `sh -c` 在载体 root 下跑，相对路径会去读调用方的树。
+ *
+ * 窗口 = `end > 末次 suite-incomplete 写入时刻`（⛔ 不是全历史：全历史另有 2 条 2026-12-06 的历史遗留
+ * 无记录原轮，早于本案的建立，恒红——它们在取证里被**打印出来并说明被窗口边界排除**，⛔ 不静默吞掉）。
+ * 三条守卫，缺一即 exit 1：
+ *   ① **覆盖**：可得记录的最早时刻 ≤ 末次写入；不覆盖（archive 缺失/读不懂）⇒ stderr 点名 `window not covered`
+ *      （fail-closed，⛔ 不是静默放行）。
+ *   ② **活性**：窗口内至少有一轮跑过——否则账本停写与写手腐烂在读数上同形。
+ *   ③ **腐烂信号**：窗口内每条原轮（同 runId 的第一条）的触发，都必须等到同 task、120s 内的
+ *      `suite-incomplete`；缺一条 ⇒ exit 1，并逐条点名（硬规则 3b：排除与缺失都进读数）。
  *
  *  ⛔ 与检测器同口径排除 kind=goal-merge（那不是任务 fan-in 的步骤链）。 */
 export const SUITE_INCOMPLETE_TRIGGER_CMD =
-  `node -e 'const fs=require("fs");const R=[];` +
+  `node --no-warnings --experimental-strip-types -e 'const fs=require("fs");const R=[];` +
   `for(const l of fs.readFileSync(".quay/fan-in-step-trace.jsonl","utf8").split("\\n")){` +
   `if(!l.trim())continue;let r;try{r=JSON.parse(l)}catch{continue}` +
   `if(r.kind==="goal-merge")continue;R.push(r)}` +
   `const inc=R.filter(r=>r.step==="suite-incomplete"&&r.ts);` +
   `let last=null;for(const r of inc)if(!last||r.ts>last)last=r.ts;` +
   `if(!last)process.exit(1);` +
-  `let raw;try{raw=fs.readFileSync(".quay/verification-round.jsonl","utf8")}catch{process.exit(1)}` +
+  `const base=Date.parse(last);` +
+  `const {readAllRecords}=require(${JSON.stringify(CARRIER_RETENTION_MODULE_PATH)});` +
   `const V=[];` +
-  `for(const l of raw.split("\\n")){if(!l.trim())continue;let v;try{v=JSON.parse(l)}catch{continue}` +
-  `if(v&&typeof v.startedAt==="string")V.push(v)}` +
-  `if(V.length===0)process.exit(1);` +
+  `for(const l of readAllRecords(".quay/verification-round.jsonl").lines){` +
+  `let v;try{v=JSON.parse(l)}catch{continue}` +
+  `if(v&&typeof v.startedAt==="string"&&Number.isFinite(Date.parse(v.startedAt)))V.push(v)}` +
+  `if(V.length===0){console.error(` +
+  `"window not covered: no readable round in the live segment or any archive segment");process.exit(1)}` +
+  `const endMs=v=>Date.parse(v.startedAt)+(Number.isFinite(v.durationMs)?v.durationMs:0);` +
+  `const earliest=Math.min(...V.map(v=>Date.parse(v.startedAt)));` +
+  `if(earliest>base){console.error("window not covered: earliest readable round "+` +
+  `new Date(earliest).toISOString()+" is after the last suite-incomplete write "+last+` +
+  `" (archive segment missing or unreadable)");process.exit(1)}` +
+  `const win=V.filter(v=>endMs(v)>base);` +
+  `if(win.length===0){console.error("no round ran after the last suite-incomplete write` +
+  ` — a stopped ledger and a rotted writer read the same");process.exit(1)}` +
   `const first=new Map();` +
   `for(const v of V){if(!v.runId)continue;const p=first.get(v.runId);if(!p||v.startedAt<p.startedAt)first.set(v.runId,v)}` +
-  `const endMs=v=>Date.parse(v.startedAt)+(Number.isFinite(v.durationMs)?v.durationMs:0);` +
   `const trig=v=>{const n=typeof v.notEvaluated==="string"?v.notEvaluated:"";` +
   `return n.indexOf("incomplete ")===0||n.indexOf("oom-killed ")===0};` +
-  `let orig=0,bad=0;` +
-  `for(const v of V){if(first.get(v.runId)!==v)continue;if(!trig(v))continue;orig++;` +
+  `let bad=0;` +
+  `for(const v of win){if(first.get(v.runId)!==v)continue;if(!trig(v))continue;` +
   `const e=endMs(v);` +
-  `if(!inc.some(r=>r.task===v.taskId&&Math.abs(Date.parse(r.ts)-e)<120000))bad++}` +
-  `if(orig===0)process.exit(1);` +
-  `if(bad>0)process.exit(1);` +
-  `if(!V.some(v=>Date.parse(v.startedAt)>Date.parse(last))&&` +
-  `!V.some(v=>Math.abs(endMs(v)-Date.parse(last))<120000))process.exit(1);` +
-  `process.exit(0)'`;
+  `if(!inc.some(r=>r.task===v.taskId&&Math.abs(Date.parse(r.ts)-e)<120000)){bad++;` +
+  `console.error("unrecorded window original round: task="+String(v.taskId)+" startedAt="+v.startedAt+` +
+  `" end="+new Date(e).toISOString()+" notEvaluated="+String(v.notEvaluated))}}` +
+  `process.exit(bad===0?0:1)'`;
 
 /** suite-recovery-accepted 的触发输入读数：**下游写手不变式**（2026-12-12 人裁定方案 A）。
  *
@@ -786,19 +817,22 @@ export const MANIFEST: CarrierSpec[] = [
         group: "suite-incomplete",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:4748（2026-12-12 HEAD 实读），进入条件是 :4738 " +
-          "`extractSuiteIncompleteMarker(suiteLogText)` 非 null（判定函数本体 :849）——即本轮 suite 日志里带了" +
+          "写手 worker-fan-in.ts:5427（2026-12-16 HEAD 实读；2026-12-12 写的 :4748 已漂移），进入条件是 :5418 " +
+          "`if (incompleteMarker !== null)`，标记由 :5417 `extractSuiteIncompleteMarker(suiteLogText)` 产出" +
+          "（判定函数本体 :901）——即本轮 suite 日志里带了" +
           " runner 印的 SUITE-INCOMPLETE 标记（`oom-killed (n)` / `incomplete (missing/planned files)`）。" +
           "同一谓词由 runner 独立落进 .quay/verification-round.jsonl 的" +
-          "`notEvaluated` 字段（full-suite-runner.ts:5131-5138 的 `notEvaluated` 表达式，`incomplete || oomKilled` 同源）" +
-          "⇒ 条件读的是**轮次账本**：只要出现一条【原轮】（同 runId 的第一条——恢复轮与它共用 runId）" +
-          "`notEvaluated` 以 `incomplete `/`oom-killed ` 开头、而载体里 120s 内没有对应的 suite-incomplete，" +
-          "就说明「一轮真的没得出完整结论」却没有被记录 ⇒ 本裁定立即失效、回到 decayed[]。" +
-          "2026-12-12 复核实读：SUITE_INCOMPLETE_TRIGGER_CMD 直接重跑 exit 0（窗口内没有这样的原轮）；" +
-          "本组全历史 153 条、末次写入 2026-12-11T09:48:52.378Z（距今 27.8h）、最大写入间隔 575.0h" +
-          "（2026-11-17T10:49:54.401Z → 2026-12-11T09:48:52.378Z）⇒ 触发确实没发生、静默未超自身节奏。" +
-          "本组历史成因是 OOM 风暴，已由" +
-          "gap-fan-in-recovery-ladder-inert-bucket-full-drops-test-concurrency / -lane-scaled-ladder-floor-32 修。",
+          "`notEvaluated` 字段（full-suite-runner.ts:5378-5385 的 `notEvaluated` 表达式，:5641 " +
+          "`if (incomplete || oomKilled)` 才印标记行 ⇒ 同源）" +
+          "⇒ 条件读的是**轮次账本**：只要窗口（末次本组写入之后）内出现一条【原轮】（同 runId 的第一条——" +
+          "恢复轮与它共用 runId）`notEvaluated` 以 `incomplete `/`oom-killed ` 开头、而载体里 120s 内没有对应的" +
+          "suite-incomplete，就说明「一轮真的没得出完整结论」却没有被记录 ⇒ 本裁定立即失效、回到 decayed[]。" +
+          "🔴 2026-12-16 复核实读（轮转边界，本条的当前成因）：账本读数必须经 `readAllRecords()` 走 live ∪ archive——" +
+          "旧条件只读活段，retention 把末次触发轮移进 verification-round.2026-12-15.jsonl.gz 之后活段首条" +
+          "（2026-12-14T19:20:09.192Z）晚于本组末次写入（2026-12-14T09:33:50.739Z）⇒ `orig=0` ⇒ 条件恒 exit 1，" +
+          "而写手与那条触发轮都还在（`notEvaluated=\"incomplete (1160/1160 missing)\"`、轮次 end 与写入相隔 14.879s）。" +
+          "窗口从末次写入起算：全历史另有 2 条 2026-12-06 的历史遗留无记录原轮，早于本条裁定的建立，窗口边界把它们排除。" +
+          "本组读数（同一次复核实读）：全历史 167 条、末次写入 2026-12-14T09:33:50.739Z、窗口内 100 轮、触发 0 条。",
         // ⚠️ 只读、亚秒级、可证伪；⛔ 恢复轮必须排除（它们自己也 OOM 时不写本组，留着会让条件在风暴后恒红）。
         conditionCmd: SUITE_INCOMPLETE_TRIGGER_CMD,
         reviewAfter: "2026-12-27T00:00:00.000Z",

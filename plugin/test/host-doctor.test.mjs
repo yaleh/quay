@@ -127,6 +127,25 @@ function makeMachine(opts = {}) {
     },
   })
 
+  // ── CodeBuddy PACKAGE install (task gap-codebuddy-skill-release-channel, AC4): the install tree
+  //    the host's own cache holds, and the `plugin list` row that names it. Both are required for a
+  //    "fully provisioned machine": `codebuddy.skills` reads the tree, `codebuddy.channel` reads the
+  //    row set. The tree is laid out exactly as measured on 2.191.3:
+  //    <config dir>/plugins/cache/<marketplace>/quay/<version>/{.codebuddy-plugin/plugin.json,skills/}
+  const cbInstall = path.join(home, '.codebuddy', 'plugins', 'cache', 'quay', 'quay', version)
+  writeJson(path.join(cbInstall, '.codebuddy-plugin', 'plugin.json'), {
+    name: 'quay',
+    version,
+    skills: PORTABLE.map((n) => `./skills/${n}`),
+  })
+  for (const name of PORTABLE) writeFile(path.join(cbInstall, 'skills', name, 'SKILL.md'), `---\nname: ${name}\ndescription: fixture\n---\n# ${name}\n`)
+  // The installed package also carries its MCP declaration (the assembled package writes BOTH names
+  // from the ONE tracked file — `package.mcpDeclaration` judges that they agree and that no machine
+  // path leaked, so the fixture uses the tracked file VERBATIM rather than a hand-built stub).
+  const mcpDeclaration = fs.readFileSync(path.join(pluginDir, 'codebuddy', 'mcp_config.json'), 'utf8')
+  writeFile(path.join(cbInstall, '.mcp.json'), mcpDeclaration)
+  writeFile(path.join(cbInstall, 'mcp_config.json'), mcpDeclaration)
+
   // ── the workspace the doctor judges ─────────────────────────────────────────────────────
   // Portable skill bodies, small enough to sit under agy's 24 KB loader limit.
   for (const name of PORTABLE) writeFile(path.join(ws, 'plugin', 'skills', name, 'SKILL.md'), `# ${name}\n\nfixture body\n`)
@@ -157,6 +176,13 @@ function makeMachine(opts = {}) {
     [
       'if [ "$1" = "--version" ]; then echo "2.190.0"; exit 0; fi',
       `if [ "$1" = "mcp" ] && [ "$2" = "list" ]; then echo "Checking MCP server health..."; echo "quay: node ${dist} mcp - \${CODEBUDDY_TEST_ROW:-✓ Connected}"; exit 0; fi`,
+      // `plugin list` — the channel arm's ONLY input. `CODEBUDDY_TEST_PLUGIN_LIST` bends the row set
+      // (a second enabled channel, a disabled row, an empty list) without a second fixture.
+      'if [ "$1" = "plugin" ] && [ "$2" = "list" ]; then',
+      '  if [ -n "${CODEBUDDY_TEST_PLUGIN_LIST:-}" ]; then printf "%s\\n" "$CODEBUDDY_TEST_PLUGIN_LIST"; else',
+      `    printf "%s\\n" "Installed plugins:" "" "  > quay@quay" "    Version: ${version}" "    Scope: user" "    Status: enabled"; fi`,
+      '  exit 0',
+      'fi',
       'exit 0',
     ].join('\n')
   )
@@ -668,4 +694,82 @@ test('host-doctor: the doctor is a SCHEDULED instrument — it is not wired into
     const invoked = new RegExp(`(?:run_checker|node[^\\n]*)\\s[^\\n]*host-doctor\\.ts`).test(src)
     assert.equal(invoked, false, `${path.relative(root, file)} must not INVOKE host-doctor.ts (scheduled instrument, not a gate)`)
   }
+})
+
+// ── CodeBuddy PACKAGE + CHANNEL arms (task gap-codebuddy-skill-release-channel, AC4/AC5) ─────────
+
+test('host-doctor: codebuddy.skills — 12/12 installed is compatible; a missing skill is red and NAMED', () => {
+  const green = makeMachine()
+  const ok = runDoctor({ home: green.home, workspace: green.ws, host: 'codebuddy', pathEnv: green.bin })
+  assert.equal(states(ok, 'codebuddy')['codebuddy.skills'], 'passed', `${ok.stdout}\n${ok.stderr}`)
+  assert.match(
+    ok.json.hosts[0].checks.find((c) => c.name === 'codebuddy.skills').detail,
+    new RegExp(`12/12`),
+    'the arm must carry the declared/declared count'
+  )
+  assert.equal(ok.json.hosts[0].readings.codebuddySkillCount, '12/12')
+
+  // Negative arm: the install tree loses one declared skill.
+  const red = makeMachine()
+  fs.rmSync(path.join(red.home, '.codebuddy', 'plugins', 'cache', 'quay', 'quay', red.version, 'skills', PORTABLE[0]), { recursive: true, force: true })
+  const report = runDoctor({ home: red.home, workspace: red.ws, host: 'codebuddy', pathEnv: red.bin })
+  const check = report.json.hosts[0].checks.find((c) => c.name === 'codebuddy.skills')
+  assert.equal(check.state, 'failed')
+  assert.match(check.detail, new RegExp(`11/12`))
+  assert.match(check.detail, new RegExp(`MISSING: ${PORTABLE[0]}\\b`), 'the red must name the skill that is absent')
+})
+
+test('host-doctor: codebuddy.skills — NO install tree is not-evaluated (never 0/12 delivered)', () => {
+  const m = makeMachine()
+  fs.rmSync(path.join(m.home, '.codebuddy', 'plugins'), { recursive: true, force: true })
+  const report = runDoctor({ home: m.home, workspace: m.ws, host: 'codebuddy', pathEnv: m.bin })
+  const check = report.json.hosts[0].checks.find((c) => c.name === 'codebuddy.skills')
+  assert.equal(check.state, 'not-evaluated', 'an absent install tree is an absent reading, not a defect')
+  assert.match(check.detail, /no installed quay package/)
+})
+
+test('host-doctor: codebuddy.channel — exactly one enabled channel passes; TWO enabled channels is red', () => {
+  const one = makeMachine()
+  const ok = runDoctor({ home: one.home, workspace: one.ws, host: 'codebuddy', pathEnv: one.bin })
+  assert.equal(states(ok, 'codebuddy')['codebuddy.channel'], 'passed', `${ok.stdout}\n${ok.stderr}`)
+  assert.equal(ok.json.hosts[0].readings.codebuddyChannel, 'release')
+
+  // The measured ambiguity (2026-12-16, 2.191.3): TWO enabled `quay@…` rows, and `plugin list` still
+  // exits 0 — which is exactly why the reading is the ROW SET and not the exit code.
+  const two = makeMachine()
+  const report = runDoctor({
+    home: two.home,
+    workspace: two.ws,
+    host: 'codebuddy',
+    pathEnv: two.bin,
+    extraEnv: {
+      CODEBUDDY_TEST_PLUGIN_LIST: [
+        'Installed plugins:', '',
+        '  > quay@quay', '    Version: 1.2.3', '    Scope: user', '    Status: enabled', '',
+        '  > quay@quay-dev', '    Version: 1.2.3', '    Scope: user', '    Status: enabled',
+      ].join('\n'),
+    },
+  })
+  const check = report.json.hosts[0].checks.find((c) => c.name === 'codebuddy.channel')
+  assert.equal(check.state, 'failed')
+  assert.match(check.detail, /2 quay channels enabled at once/)
+  assert.equal(report.json.hosts[0].verdict, 'incompatible')
+  assert.equal(report.status, 1)
+
+  // The dev channel is a READING, not a red: one enabled row from a `*-dev` marketplace.
+  const dev = makeMachine()
+  const devReport = runDoctor({
+    home: dev.home,
+    workspace: dev.ws,
+    host: 'codebuddy',
+    pathEnv: dev.bin,
+    extraEnv: {
+      CODEBUDDY_TEST_PLUGIN_LIST: [
+        'Installed plugins:', '',
+        '  > quay@quay-dev', '    Version: 1.2.3-dev', '    Scope: user', '    Status: enabled',
+      ].join('\n'),
+    },
+  })
+  assert.equal(states(devReport, 'codebuddy')['codebuddy.channel'], 'passed')
+  assert.equal(devReport.json.hosts[0].readings.codebuddyChannel, 'dev')
 })

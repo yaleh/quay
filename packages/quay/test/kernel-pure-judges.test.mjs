@@ -56,6 +56,8 @@ import { countAcCheckboxes as fromProductEntry, extractSection as extractSection
 import { countAcCheckboxes as fromMechanismEntry, extractSection as extractSectionFromMechanismEntry } from "../../../plugin/scripts/task-schema.ts";
 import { stripTouchAnnotation, parseTouchEntries } from "../../../plugin/scripts/touches-parser.ts";
 import { parseTouchPaths as coreParseTouchPaths } from "../src/observation/blocking.ts";
+import { extractTouchesSection as coreExtractTouchesSection } from "../src/observation/blocking.ts";
+import { extractTouchesSection as domainExtractTouchesSection } from "../src/domain/task-self-touch.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..", "..");
@@ -76,6 +78,7 @@ const JUDGE_HOME = {
   stripTouchQuotes: "packages/quay/src/domain/",
   normalizeTouchEntry: "packages/quay/src/domain/",
   parseTouchBulletPaths: "packages/quay/src/domain/",
+  extractTouchesSection: "packages/quay/src/domain/",
   expandGlob: "packages/quay/src/kernel/",
   extractSection: "packages/quay/src/kernel/",
 };
@@ -187,6 +190,66 @@ test("② plugin parser and Core's blocking display re-export the KERNEL parseTo
   assert.equal(parseTouchEntries, kernelParseTouchBulletPaths, "touches-parser.ts must re-export the kernel pipeline, not carry a copy");
   assert.equal(coreParseTouchPaths, kernelParseTouchBulletPaths, "blocking.ts parseTouchPaths must be the kernel pipeline, not a Core-local mirror");
   assert.equal(parseTouchEntries, coreParseTouchPaths, "the two layers must expose the SAME object");
+});
+
+// The SECTION LOCATOR was the last divergent (not byte-identical) two-copy algorithm the semantic
+// dedup scan found (finding `extract-touches-section-two-rules`, routine runId
+// `semantic-dedup-scan-1797348992009`): packages/quay/src/domain/task-self-touch.ts selects the
+// exact-`Touches`-wins / highest-level section, while packages/quay/src/observation/blocking.ts
+// latched the FIRST heading matching /^touches\b/i. Measured over the store (3518 `tasks/*.md`
+// bodies) the two DISAGREED on 5: each carries an earlier `### Touches <prose>` subheading, so the
+// latch read ZERO declared paths and the display showed no blocking rows for them.
+//
+// The identity assertion is the durable half (a re-introduced local latch fails here even if it is
+// behaviorally plausible today); the behavior assertion is the measured half, with a NEGATIVE
+// CONTROL — the same input through the old latch rule — so it cannot pass vacuously.
+const EARLY_TOUCHES_SUBHEADING_BODY = [
+  "## Plan",
+  "### Touches widening (transport, not scope creep)",
+  "Prose about widening, no declared paths here.",
+  "## Touches",
+  "- `packages/quay/src/a.ts`",
+  "- `tasks/early.md`",
+  "## Evidence",
+  "- `packages/quay/src/not-a-touch.ts`",
+].join("\n");
+
+/** The RETIRED rule, kept ONLY as this test's negative control: the first /^touches\b/i heading
+ *  latches (what blocking.ts used to do). Never call this from product code. */
+function retiringLatchReading(fullText) {
+  let inSection = false;
+  const out = [];
+  for (const raw of String(fullText ?? "").split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (/^#{1,6}\s+/.test(line)) {
+      if (inSection) break;
+      inSection = /^#{1,6}\s+touches\b/i.test(line);
+      continue;
+    }
+    if (inSection) out.push(line);
+  }
+  return out.join("\n");
+}
+
+test("② plugin parser and Core's blocking display expose the SAME extractTouchesSection object", () => {
+  assert.equal(
+    coreExtractTouchesSection,
+    domainExtractTouchesSection,
+    "blocking.ts must re-export the domain section locator, not carry a latch copy",
+  );
+});
+
+test("③ extractTouchesSection — an early `### Touches <prose>` subheading does NOT hide the declaration", () => {
+  const reading = coreExtractTouchesSection(EARLY_TOUCHES_SUBHEADING_BODY);
+  assert.equal(reading.hasSection, true);
+  assert.equal(reading.heading, "Touches", "the exact `Touches` heading must win over the early subheading");
+  assert.equal(reading.level, 2);
+  assert.equal(coreParseTouchPaths(reading.section).length, 2, "both declared paths must be read");
+
+  // NEGATIVE CONTROL — the retired latch on the SAME input: it latches the `###` subheading, whose
+  // body holds no bullets, and the section ends at the next heading ⇒ zero paths. If this ever stops
+  // diverging, the test above has lost its subject and must be re-derived rather than kept green.
+  assert.equal(coreParseTouchPaths(retiringLatchReading(EARLY_TOUCHES_SUBHEADING_BODY)).length, 0);
 });
 
 test("③ parseTouchBulletPaths — every entry shape the store uses, with bullet-free / empty negative controls", () => {

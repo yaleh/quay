@@ -288,7 +288,14 @@ test("③ develop target — ONE v1 event for the ready→done flip, whose evide
   );
 });
 
-test("③ reset shape — the 'done but not landed' rerun emits TWO events (done→ready, then ready→done)", async (t) => {
+// gap-goal918-flipreset-emits-done-ready-per-landing: this shape used to pin TWO events
+// (`done→ready`, then `ready→done`) — the reset commit was branch-internal bookkeeping that never
+// held on the merge target (which stays `ready` throughout), yet it landed in
+// `.quay/task-status-events.jsonl` ~70ms before the re-flip and was counted by AC-973's
+// `regressionPerLandedTask` ("the share rolled back after landing"): 15 of that guardrail's 16
+// numerator events, 0.467/h, the only guardrail numerator still growing. What is pinned now is the
+// END STATE's property: ONE landing ⇒ exactly ONE `ready→done`, ZERO `done→ready`.
+test("③ landing shape — the 'done but not landed' rerun emits exactly ONE event (ready→done, no done→ready)", async (t) => {
   const fx = makeFixture("events-reset", { forkFrom: "develop" });
   t.after(() => cleanup(fx));
 
@@ -305,14 +312,30 @@ test("③ reset shape — the 'done but not landed' rerun emits TWO events (done
   const events = readTransitionEvents(fx);
   assert.deepEqual(
     events.map((e) => `${e.from}→${e.to}`),
-    ["done→ready", "ready→done"],
-    "the reset and the re-flip are TWO status changes ⇒ two events, in that order",
+    ["ready→done"],
+    "one landing is ONE status change on the merge target ⇒ exactly one event; a done→ready here is " +
+      "branch-internal bookkeeping counted as a post-landing rollback by regressionPerLandedTask",
   );
-  assert.equal(events[0].kind, "retreat", "done→ready is the retreat edge");
-  assert.equal(events[1].kind, "promote");
-  // Each event carries its OWN commit — the two commits are different.
-  assert.notEqual(events[0].evidence.commit, events[1].evidence.commit);
-  assert.equal(git(fx.repo, ["show", `${events[1].evidence.commit}:tasks/${TASK}.md`]).match(/^status:\s*(\S+)/m)[1], "done");
+  const ev = events[0];
+  assert.equal(ev.kind, "promote");
+  assert.deepEqual(ev.actor, { kind: "fan-in", id: "worker-fan-in flipTaskDone" });
+  assert.equal(ev.cause.runId, "fanin-events-reset", "the cause names the fan-in round that wrote it");
+  // The evidence is CHECKABLE, not decorative (the same property test ③ pins for the plain path):
+  // the commit resolves on develop after the ff, carries `status: done`, and names exactly the blob
+  // the event reports.
+  assert.match(ev.evidence.commit, /^[0-9a-f]{40}$/);
+  assert.equal(
+    gitStatus(fx.repo, ["merge-base", "--is-ancestor", ev.evidence.commit, "develop"]), 0,
+    `evidence.commit ${ev.evidence.commit} must be an ancestor of develop (the landing carried it there)`,
+  );
+  assert.match(git(fx.repo, ["show", `${ev.evidence.commit}:tasks/${TASK}.md`]), /^status:\s*done$/m, "the evidencing commit carries status: done");
+  assert.equal(
+    ev.evidence.statusBlobSha,
+    git(fx.repo, ["rev-parse", `${ev.evidence.commit}:tasks/${TASK}.md`]),
+    "statusBlobSha is the blob hash of the task file at that commit",
+  );
+  // And the landing really landed: develop's task file says done (not just the event's story).
+  assert.match(git(fx.repo, ["show", `develop:tasks/${TASK}.md`]), /^status:\s*done$/m, "develop must carry status: done after the ff");
 });
 
 test("③ goal target — the doc-face done write emits its own event whose commit resolves to a done flip", async (t) => {

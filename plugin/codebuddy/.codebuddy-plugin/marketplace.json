@@ -1,0 +1,26 @@
+{
+  "name": "quay",
+  "owner": {
+    "name": "Yale Huang",
+    "url": "https://github.com/yaleh"
+  },
+  "plugins": [
+    {
+      "name": "quay",
+      "description": "quay: a provider-agnostic task board — the 12 portable quay skills (declared in plugin/hosts.json portableSkills) plus the provider-neutral quay MCP server. `source.path` is \".\" because the package root IS this marketplace's single plugin: `codebuddy plugin marketplace add <package>` then `codebuddy plugin install -s user quay@quay` reproduces one install idempotently (measured 2026-12-16 on CodeBuddy 2.191.2). No `version` key on purpose — the version is the package manifest's (`.codebuddy-plugin/plugin.json`, a version-carrier in scripts/version-carriers.ts), so declaring it here would be a second source that can disagree.",
+      "license": "MIT",
+      "homepage": "https://github.com/yaleh/quay",
+      "category": "task-management",
+      "tags": [
+        "quay",
+        "tasks",
+        "mcp",
+        "skills"
+      ],
+      "source": {
+        "source": "local",
+        "path": "."
+      }
+    }
+  ]
+}

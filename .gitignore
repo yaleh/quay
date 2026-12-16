@@ -827,3 +827,9 @@ meta/*.lock
 # record of what was measured. Runtime state of the very same family as the carrier: leaving it
 # untracked would dirty the main checkout and make fan-in's clean-tree ff refuse every task.
 **/.quay/throughput-ab.staging.json
+# GOAL-920 S1 semantic extraction cache (gap-quay-semantic-section-contract-cache):
+# `.quay/semantic-cache/` holds content-addressed extraction objects (`objects/<sha256>.json`),
+# deletion FACTS (`tombstones/<sha256>.json`) and the DERIVED, rebuildable `index.json`. Runtime
+# derived state, never git-tracked — the file names are content hashes, so this is a DIRECTORY rule
+# (like `**/.quay/slice-readings/`), not a `*.jsonl` carrier name.
+**/.quay/semantic-cache/

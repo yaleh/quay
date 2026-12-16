@@ -21,6 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { gzipSync } from "node:zlib";
 import {
   MANIFEST,
   analyzeCarrier,
@@ -1126,6 +1127,123 @@ test("三条条件命令 — 载体或账本读不懂时 fail-closed 到 exit 1�
   for (const cmd of [SUITE_INCOMPLETE_TRIGGER_CMD, RECOVERY_ACCEPTED_TRIGGER_CMD, RECOVERY_EXEMPT_TRIGGER_CMD]) {
     assert.equal(runCondition(cmd, emptyCarrier).status, 1, "no suite-incomplete in the carrier ⇒ nothing to explain ⇒ decay");
   }
+});
+
+// ── 轮转边界：条件必须读 live ∪ archive，窗口从末次写入起算 ──────────────────────────────────────
+// gap-instrument-decay-suite-incomplete-condition-reads-rotated-segment-only
+//
+// 生产成因（2026-12-16 实读）：`.quay/verification-round.jsonl` 由 `retention:` 轮转
+// （carrier-retention.ts）。末次触发轮被移进 archive 段之后，**只读活段**的条件里 `orig` 恒为 0 ⇒
+// `orig===0` guard 把「活段里没有触发输入」读成「声明成因已消失」⇒ 健康写手被报成 rate-stopped，
+// 而写手、触发轮、记录三者都还在。轮转每次越过末次触发都会复发。
+//
+// 三臂：
+//   ① 正臂    触发原轮只在 archive 段、活段全是完整轮次 ⇒ 仍 explained-absent（condition.exitCode 0），
+//              count / lastWrite 照出。⛔ 这一臂对**旧条件**是红的（活段 orig=0）——它是承重的判别臂。
+//   ② 负臂 A  同一轮转夹具 + 一条末次写入【之后】未记录的原轮 ⇒ 只有 suite-incomplete 回到 decayed[]，
+//              另两组裁定不受影响。
+//   ③ 负臂 B  覆盖守卫：archive 段被删、活段首条晚于末次写入 ⇒ exit 1 且 stderr 点名 `window not covered`
+//              （⛔ 不得静默判 explained-absent——「读不到历史」与「历史说没事」必须可区分）。
+const ROT_DAY = "2026-08-28";
+
+/** 把轮次分两处落盘：archive 段（`.gz` + `segments.json`）与活段。形态逐字照抄
+ *  `carrier-retention.ts` 的契约（`<carrier>.<YYYY-MM-DD>.jsonl.gz` + `{version:1,carrier,segments}`），
+ *  ⛔ 不是自造一种只有本测试认识的归档格式。 */
+function writeRotatedLedger(dir, { archived = [], live = [] } = {}) {
+  const livePath = path.join(dir, ".quay", "verification-round.jsonl");
+  fs.mkdirSync(path.dirname(livePath), { recursive: true });
+  fs.writeFileSync(livePath, live.map((r) => JSON.stringify(r)).join("\n") + (live.length ? "\n" : ""), "utf8");
+  if (archived.length === 0) return;
+  const segDir = path.join(dir, ".quay", "archive", "verification-round.jsonl");
+  fs.mkdirSync(segDir, { recursive: true });
+  const file = `verification-round.${ROT_DAY}.jsonl.gz`;
+  const gz = gzipSync(Buffer.from(archived.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8"));
+  fs.writeFileSync(path.join(segDir, file), gz);
+  fs.writeFileSync(path.join(segDir, "segments.json"), JSON.stringify({
+    version: 1,
+    carrier: "verification-round.jsonl",
+    segments: [{ file, bytes: gz.length, lines: archived.length, archivedAt: `${ROT_DAY}T00:00:00.000Z` }],
+  }), "utf8");
+}
+
+/** 轮转版三组夹具：**触发原轮只在 archive 段**，活段全是完整（无 notEvaluated）轮次。
+ *  触发原轮结束在末次 suite-incomplete（SUITE_OLD）之前 15s —— 生产实测 14.879s，且这正是
+ *  「轮次先结束、记录随后落盘」的顺序 ⇒ 它落在窗口外，条件不该要求它再有一条记录。 */
+function rotatedSuiteChainFixture({ unrecordedAfterLast = false } = {}) {
+  const dir = suiteChainFixture();
+  fs.rmSync(path.join(dir, ".quay", "verification-round.jsonl"), { force: true });
+  const at = (offsetMs) => new Date(Date.parse(SUITE_OLD) + offsetMs).toISOString();
+  const archived = [
+    // 覆盖守卫的输入：可得记录的最早时刻必须 ≤ 末次写入（否则窗口没被覆盖）。
+    ledgerRound({ runId: "mfi-old-1", endedAt: "2026-08-20T00:00:00.000Z" }),
+    // 触发原轮：只在 archive 段 ⇒ 只读活段的条件结构上看不见它。
+    ledgerRound({ runId: "mfi-gap-x-1", endedAt: at(-15000), notEvaluated: "incomplete (1160/1160 missing)" }),
+    // 恢复轮：同一 runId 的第二条 ⇒ 结构性排除（即使自己也 OOM 也不该让条件变红）。
+    ledgerRound({ runId: "mfi-gap-x-1", endedAt: at(600000), laneCount: 64, notEvaluated: "oom-killed (2)" }),
+  ];
+  const live = [
+    ledgerRound({ runId: "mfi-after-1", endedAt: at(3600000) }),
+    ledgerRound({ runId: "mfi-after-2", endedAt: at(7200000) }),
+  ];
+  if (unrecordedAfterLast) {
+    // 末次写入之后一条【没有记录】的原轮 ⇒ 写手腐烂的真信号。
+    live.push(ledgerRound({
+      runId: "mfi-unrecorded-rotated-1", taskId: "gap-x", endedAt: at(10800000),
+      notEvaluated: "incomplete (7/620 missing)",
+    }));
+  }
+  writeRotatedLedger(dir, { archived, live });
+  return dir;
+}
+
+test("轮转 ① 正臂 — 触发原轮只在 archive 段、活段全是完整轮次 ⇒ suite-incomplete 仍 explained-absent", () => {
+  const dir = rotatedSuiteChainFixture();
+  // 夹具本身必须是「被轮转过」的：活段看不到那条触发原轮，而全历史看得见。
+  const liveLines = fs.readFileSync(path.join(dir, ".quay", "verification-round.jsonl"), "utf8")
+    .split("\n").filter((l) => l.trim());
+  assert.equal(liveLines.length, 2, "the live segment holds only the complete rounds");
+  assert.ok(fs.existsSync(path.join(dir, ".quay", "archive", "verification-round.jsonl", `verification-round.${ROT_DAY}.jsonl.gz`)),
+    "the triggered original round lives in an archive segment");
+
+  const r = runCondition(SUITE_INCOMPLETE_TRIGGER_CMD, dir);
+  assert.equal(r.status, 0, `the condition must read live ∪ archive — stderr: ${r.stderr}`);
+
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  const a = res.adjudicated.find((x) => x.group === "suite-incomplete");
+  assert.ok(a, "suite-incomplete must stay adjudicated after a rotation");
+  assert.equal(a.state, "explained-absent");
+  assert.equal(a.kind, "conditional-on-input");
+  assert.equal(a.condition.exitCode, 0);
+  // ⛔ 已裁定 ≠ 从读数里消失（硬规则 3b）。
+  assert.ok(a.count > 0, "count is still reported");
+  assert.equal(a.lastWriteMs, Date.parse(SUITE_OLD), "lastWrite is still reported");
+  assert.deepEqual(rateStoppedGroups(res), [], "no sibling group may be dragged red by the rotation");
+});
+
+test("轮转 ② 负臂 A — 末次写入之后多一条未记录的原轮 ⇒ 只有 suite-incomplete 回到 decayed[]", () => {
+  const dir = rotatedSuiteChainFixture({ unrecordedAfterLast: true });
+  const r = runCondition(SUITE_INCOMPLETE_TRIGGER_CMD, dir);
+  assert.equal(r.status, 1, "an unrecorded original round after the last write is exactly the rot this declares away");
+  assert.match(r.stderr, /unrecorded window original round/, "the missing record is named, not summarised");
+
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.deepEqual(rateStoppedGroups(res), ["suite-incomplete"]);
+  assert.match(res.decayed.find((d) => d.group === "suite-incomplete").detail,
+    /condition command did not hold \(exit 1\)/, "the false condition must be named");
+  assert.equal(res.adjudicated.length, 2, "the two recovery terminals are unaffected by the rotation");
+});
+
+test("轮转 ③ 负臂 B（覆盖守卫）— archive 段被删、活段首条晚于末次写入 ⇒ exit 1 且点名 window not covered", () => {
+  const dir = rotatedSuiteChainFixture();
+  fs.rmSync(path.join(dir, ".quay", "archive"), { recursive: true, force: true });
+  const r = runCondition(SUITE_INCOMPLETE_TRIGGER_CMD, dir);
+  assert.equal(r.status, 1, "a window whose early edge is unreadable must fail closed");
+  assert.match(r.stderr, /window not covered/, "the un-covered window is named on stderr (⛔ not a silent pass)");
+
+  // ⛔ 读不懂 ≠ 合格：检测器必须把它报成 decayed，不得静默判 explained-absent。
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.deepEqual(rateStoppedGroups(res), ["suite-incomplete"]);
+  assert.equal(res.adjudicated.find((a) => a.group === "suite-incomplete"), undefined);
 });
 
 // ── suite-rerun-green 的【触发式】条件：可达性 + 三态 ──────────────────────────────────────────────

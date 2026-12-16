@@ -186,7 +186,7 @@ SHELL_EXCLUDES="$(node --no-warnings --experimental-strip-types "${PLUGIN_DIR}/s
 # unreadable. Chained onto the existing rsync line (⛔ not a new code line: `plugin/scripts/
 # sh-census-check.ts` ratchets this file's effective-line count), fail-closed under `set -e`'s
 # explicit form — the `|| {…; exit 1; }` arm keeps the abort even if a caller disables errexit.
-rsync -a --exclude='.git' "${RSYNC_EXCLUDES[@]}" "${PLUGIN_DIR}/" "${WORK}/" && node "${REPO_ROOT}/scripts/stamp-marketplace-name.mjs" --root "${WORK}" --repo-root "${REPO_ROOT}" && [ -s "${WORK}/agy/plugin.json" ] && [ -s "${WORK}/hosts.json" ] && [ -s "${WORK}/codebuddy/mcp_config.json" ] || { echo "ERROR: the assembled artifact is missing agy/plugin.json, codebuddy/mcp_config.json or hosts.json — refusing to publish a tree that cannot carry a host package or its single declaration." >&2; exit 1; }
+rsync -a --exclude='.git' "${RSYNC_EXCLUDES[@]}" "${PLUGIN_DIR}/" "${WORK}/" && node "${REPO_ROOT}/scripts/stamp-marketplace-name.mjs" --root "${WORK}" --repo-root "${REPO_ROOT}" && [ -s "${WORK}/agy/plugin.json" ] && [ -s "${WORK}/hosts.json" ] && [ -s "${WORK}/codebuddy/mcp_config.json" ] && [ -s "${WORK}/codebuddy/.codebuddy-plugin/marketplace.json" ] || { echo "ERROR: the assembled artifact is missing agy/plugin.json, codebuddy/mcp_config.json, codebuddy/.codebuddy-plugin/marketplace.json or hosts.json — refusing to publish a tree that cannot carry a host package or its single declaration." >&2; exit 1; }
 
 # ── THE CODEX PLUGIN SURFACE (gap-codex-plugin-surface-not-installable; layout + args fixed by
 #    gap-codex-plugin-mcp-json-nested-in-wrong-level — Bug A layout, Bug B session-cwd-independence;
@@ -283,11 +283,28 @@ echo "[publish-dist-branch] rewriting staged invokers (docs/.sh/quay-init) to re
 #    `plugin/scripts/codex-plugin-install.sh` — both only when `--install-codex` is given (see the
 #    install block after the push branch below). ⛔ The artifact root `skills/` stays the FULL Claude
 #    Code set; the two channels must not share one skills/ directory.
+# ── THE CODEBUDDY PACKAGE, ASSEMBLED FROM THE ARTIFACT (task gap-codebuddy-skill-release-channel,
+#    AC7) ────────────────────────────────────────────────────────────────────────────────────────
+# CodeBuddy installs a PACKAGE (`hosts.codebuddy.skills.delivery = "package"`), and the artifact's
+# `codebuddy/` is the SOURCE package: its `skills/<name>` entries are symlinks to `../../skills/<name>`.
+# Measured 2026-12-16 on 2.191.2: a marketplace install of that symlinked tree lands in the cache with
+# ZERO `skills/<name>/SKILL.md` — the host copies the links, and the links no longer resolve from the
+# cache. So the artifact must ALSO carry an assembled, dereferenced package, and it must be assembled
+# from the ARTIFACT tree (not the checkout): the artifact has already rewritten skill bodies to
+# `scripts/dist/<name>.js` and stripped the raw `.ts`, so a package built from the checkout would
+# point at files the artifact does not carry.
+# ⛔ Chained onto the SAME line as the dist build + stamp + version gate below, for the reason the
+#    comment above already records (`sh-census-check.ts` ratchets this file's effective-line count and
+#    refuses a worktree baseline above git HEAD's). The order matters: the package must be assembled
+#    AFTER `--rewrite`/`stamp-version`, or it would carry pre-publish bodies and a stale version.
+#    `codebuddy-plugin-package.ts build` re-verifies the package it assembled (self-contained: every
+#    runtime reference resolves inside the package) and fails closed, so a green line here means the
+#    artifact's package is installable and its 12 skill names equal `hosts.json`'s `portableSkills`.
 # ⛔ Chained onto the existing stamp/version-gate line, not added as NEW lines: `plugin/scripts/
 #    sh-census-check.ts` ratchets the effective-line count of every embedded-interpreter .sh and
 #    refuses a worktree baseline above git HEAD's, so a new code line here cannot be recovered by
 #    re-anchoring. Comment lines are excluded from that count; code lines are not.
-node --experimental-strip-types "${REPO_ROOT}/packages/quay/scripts/build-plugin-dist.mjs" --rewrite "${WORK}" && node "${REPO_ROOT}/scripts/stamp-version.mjs" --mode build --root "${WORK}" --git-root "${REPO_ROOT}" && node "${REPO_ROOT}/scripts/version-consistency-check.mjs" --stamp-bundle-tree "${WORK}" && node "${REPO_ROOT}/scripts/version-consistency-check.mjs" --bundle-tree "${WORK}" && { _pruned=0; while IFS= read -r _ex; do [ -n "$_ex" ] || continue; if [ ! -e "${WORK}/${_ex}" ]; then echo "ERROR: shipped-shell list names ${_ex}, which is absent from the assembled tree — the derived list and the tree disagree." >&2; exit 1; fi; rm -f "${WORK}/${_ex}"; _pruned=$((_pruned + 1)); done <<< "$SHELL_EXCLUDES"; echo "[publish-dist-branch] pruned ${_pruned} .sh file(s) no runtime surface reaches"; } || { echo "ERROR: version stamp / bundle-tree gate failed — refusing to publish a possibly-stale bundle (a detached/release build must not ship its -dev form)." >&2; exit 1; }
+node --experimental-strip-types "${REPO_ROOT}/packages/quay/scripts/build-plugin-dist.mjs" --rewrite "${WORK}" && node "${REPO_ROOT}/scripts/stamp-version.mjs" --mode build --root "${WORK}" --git-root "${REPO_ROOT}" && node "${REPO_ROOT}/scripts/version-consistency-check.mjs" --stamp-bundle-tree "${WORK}" && node "${REPO_ROOT}/scripts/version-consistency-check.mjs" --bundle-tree "${WORK}" && { _pruned=0; while IFS= read -r _ex; do [ -n "$_ex" ] || continue; if [ ! -e "${WORK}/${_ex}" ]; then echo "ERROR: shipped-shell list names ${_ex}, which is absent from the assembled tree — the derived list and the tree disagree." >&2; exit 1; fi; rm -f "${WORK}/${_ex}"; _pruned=$((_pruned + 1)); done <<< "$SHELL_EXCLUDES"; echo "[publish-dist-branch] pruned ${_pruned} .sh file(s) no runtime surface reaches"; } || { echo "ERROR: version stamp / bundle-tree gate failed — refusing to publish a possibly-stale bundle (a detached/release build must not ship its -dev form)." >&2; exit 1; } && node --no-warnings --experimental-strip-types "${PLUGIN_DIR}/scripts/codebuddy-plugin-package.ts" build --artifact-layout --root "${WORK}" --out "${WORK}/codebuddy-package"
 
 # ── AC-263: the dist reference-closure gate for THIS channel — and it must ABORT, not warn ────────
 # The npm-tarball channel has had an equivalent assertion since gap-plugin-dist-entry-derivation-

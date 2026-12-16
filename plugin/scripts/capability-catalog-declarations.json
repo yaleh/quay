@@ -38,6 +38,8 @@
     "verify-plugin-channel-assertions.ts": "Does a Claude Code plugin-channel install actually WORK — not merely install, start its drivers and answer HTTP? For one install it judges, each as PASS / FAIL / NOT-EVALUATED: the config /quay:init wrote is accepted by BOTH quay config validate and the MCP config_validate tool; the version carriers (VERSION, .claude-plugin/plugin.json, and the byte bundle's own quay --version) agree and carry no -dev; the native provider freezes no path/mcp_entry into config.yml and any leftover .quay/plugin pointer is judged (the guidance link itself is RETIRED — quay init no longer creates it); quay driver status --json exposes loaded_version / path_quay_version / pointer and does not report the pointer behind; the serve host runs in its OWN quay-serve-*.scope (read from /proc/<pid>/cgroup) with a non-empty .quay/serve.log and a server loaded_version that is not behind; and the install record at the requested scope resolves to the verified directory. A local upgrade drill (--upgrade-from) runs the link-to-old, re-init, link-DELETED-by-retirement, validate sequence.",
     "release-cut.sh": "How does a RELEASE CUT — the whole SPEC §4/§12 sequence, not just its last three steps — happen as ONE re-runnable command instead of a remembered list? Measured 2026-09-24 (the v0.12.0 cut): ~12 hand-steps, of which two bit — release-branch-finish.sh --cut requires HEAD == base, so it could not be run from the main checkout (HEAD=author) and the cut moved into an INDEPENDENT CLONE, where the finish record landed in that clone's .quay/ (invisible to the main ledger AC-320 reads); and the next-version bump necessarily staled the closure-ratchet baseline, which the prose never mentioned. This command does the sequence in one invocation: preflight (tag free / version-consistent / clean tree / develop not behind the remote) -> a LINKED WORKTREE off develop (never a clone, never a branch switch in the main checkout) -> release-branch-finish.sh --cut --tag (merge back + tag the merge point + delete) -> push -> dispatch release.yml and echo the run URL -> next-version bump on develop + stamp-version + closure-ratchet re-anchor -> remove the worktree, each stage with its own CAUSE= and exit code, plus an --dry-run that prints every step (including the ledger's ABSOLUTE landing path) while writing nothing?",
     "release-cut.mjs": "plugin/scripts/release-cut.mjs —— release-cut.sh 的【执行体】：那条「一条命令切版」是否真的实现了 SPEC §4/§12 的全链（只读 preflight：tag 未存在 / 版本一致 / 树无 tracked 改动 / develop 未落后远端 → 在 develop 上建 LINKED WORKTREE（⛔ 不是独立 clone、⛔ 不在主检出切分支）→ release-branch-finish.sh --cut --tag（合回 + 在合并点打 tag + 删分支）→ push tag 与 develop → dispatch release.yml 并回显 run URL → develop 上 bump 下一版 + stamp-version + closure-ratchet 重锚并提交 → 清理自建 worktree），每一步自带 CAUSE= 与退出码，且 --dry-run 打印全部步骤（含台账落点的绝对路径）而不写？入口形态仍是 bash plugin/scripts/release-cut.sh（薄壳 exec 本文件），本文件是逻辑正本",
+    "worker-config.ts": "worker 驱动的【配置解析】住在哪 —— CLI flag（--timeout / --interval / --reconcile-interval / --max-retries / --dispatch-wake-mode / --dispatch-wake-debounce-ms）、信号→退出码映射、与并发上限裁决，是不是只有一份 fail-to-default 的纯解析实现（缺省一律派生自 driver-config 的 drivers.yml，⛔ 无字面量、⛔ 不读 env；并发 = 显式 N > 声明式 cap > 任务数），而不是在 CLI 主流程与常驻环里各写一份？",
+    "worker-retry-exemption.ts": "suite 红之后「这一红是不是本任务自己的缺陷」由谁判 —— 失败测试文件与本任务 Touches/diff 的相关性（含一跳 import 与 @load-sensitive 两条机械信号）、静态相位红的点名归因（STATIC_CHECK_FAILED / 失败块里的 checker 与 artifact）、十一态 RetryExemptionVerdict（suite-incomplete = suite 没跑完的「未评估」、ac-not-checked-shortcircuit / suite-oom / infra-refused-exempt / suite-never-ran-exempt / infra-race-exempt 各自独立取值，⛔ 不与「归因不出」同形）、以及跨任务复发的证据面（耐久台账 .quay/worker-outcome.jsonl 里写入时留存的签名与失败文件、语义兜底台账、per-run OOM 证据）、以及独立的 infra 重试预算读数（readInfraBudget：代际边界 = 最近一条 needs-human→ready resolve 事件，已确认基建子类 oom/refused/race 有一代一次的独立额度）是不是集中在同一份【只读、不调 LLM、不写盘】的判定实现里，而不是散落在驱动的编排代码中？",
     "workflow-runner-self-hosted-check.ts": "Is every job of every .github/workflows/*.{yml,yaml} under the tree on a SELF-HOSTED runner — each job's runs-on label list containing self-hosted, a job carrying NO runs-on at all (a reusable-workflow call, whose runner is decided in another file) or an expression runs-on (decided at run time) counted as NOT statically self-hosted, and the offending jobs NAMED in the output — so that the metered hosted-runner billing/spending-limit gate which silently refused to START 7 of this repo's 8 jobs on 2026-09-24 (runner_name='', steps=0, annotation 'The job was not started because recent account payments have failed') can never stop CI or a release unnoticed again; an absent-or-empty workflow population, an unparseable file, a file with no jobs mapping, and an unavailable YAML implementation each report NOT-EVALUATED under their OWN cause token rather than a pass (tasks/gap-metered-hosted-runner-jobs-to-self-hosted, goal AC-319)?",
     "regex-escape.ts": "What is the ONE implementation of \"escape every regex metacharacter in a string\" — the kernel leaf escapeRegExp (the 14 regex-special characters: . * + ? ^ dollar { } ( ) | [ ] backslash) that BOTH packages/quay-native/src/store.ts (product judge) and eleven plugin/scripts instruments reach, so the twelve byte-identical bodies that had accumulated under three names (escapeRe x3 / escapeRegex x2 / escapeRegExp x7) collapse to one and a heading like AC (draft) is escaped identically on both sides (routine semantic-dedup-scan finding escapere-escaperegex-escaperegexp-fndefre-stemre-escapere)?",
     "quay-init-steps.ts": "plugin/scripts/quay-init.sh 的每一个内嵌步骤，现在由 packages/quay/src/init.ts 的哪个函数实现、输入/输出契约是什么，以及去掉那 12 处内嵌 python3（8 段 heredoc + 4 个 -c 单行）之后，这条入口在【没有 python3 的机器】上是否仍能把六文件面写对？（可复核读数是 sh-census-check 里 quay-init.sh 的 embedded 集合不含 python3）",
@@ -487,7 +489,17 @@
     "throughput-ab-refresh-routine.ts": "GOAL-918 的主指标载体 .quay/throughput-ab.json 今天有没有一个按墙钟自发的重测者——每 due 轮算 age = now − candidate.windowEnd：age ≤ T 记 current 且零 spawn；age > T 才 spawn 生产者一次（只读 --no-write --json 形态），校验 evaluated:true + 窗口终点可解析 + 严格晚于现任值，三者同时成立才把 staging 产物原子 rename 覆盖载体并记 refreshed；生产者非零退出/超时/evaluated:false/窗口未前进一律 failed:<具名 reason> 且旧载体字节不变（⛔ 绝不把重测失败写成「载体又新了」）；载体缺失/不可读/schema 不符记 not-evaluated:no-carrier|carrier-unreadable|foreign-schema 且零 spawn？",
     "dispatch-gap-profile.ts": "Across quay / claudecodeui / meta-cc over ONE frozen 72h UTC window: from the instant a worker slot is released to the instant the next dispatch is written, how long is the gap, and how much of it is the worker loop's ~50s polling versus candidate supply (nothing ready / depends_on / Touches overlap / pool eligibility) versus the dispatch spine itself (selector failure / wrong workspace root)?",
     "shell-exec-bench.ts": "高频 shell 调用点各自应该跑在 bash、dash 还是 direct exec 上 —— 对 EXEC-PROFILE 冻结窗口内按【累计 wall time】排名靠前的真实调用点，每形态 warmup≥10、measure≥100、交错执行，逐点报 wall P50/P95、user/sys CPU、max RSS 与 {exit,signal,stdout,stderr} 的 sha256；任一形态语义 hash 不同即 ineligible；只有 P95 改善≥15% 且 bootstrap 95% CI 下界>0 且该差值≥该点【真实生产均值】15% 的调用点才成为 candidate，其余逐点 maintain，且 artifact schema 让「全局替换」不可表达（globalReplacementCount 必须为 0，任何 scope=global 都被 validateArtifact 拒绝）？",
-    "host-share.ts": "What share of a SHARED host may one workspace's test suite use — the host-level share declaration (sharers / optional max_test_concurrency) that the suite lane derivations divide by, with a CONSERVATIVE fallback (declared:false + fallback_reason) when the declaration is absent, unreadable, malformed or carries an unknown key. gap-suite-default-oversubscription-assumes-dedicated-host (人 2026-12-12 裁定候选 1)."
+    "host-share.ts": "What share of a SHARED host may one workspace's test suite use — the host-level share declaration (sharers / optional max_test_concurrency) that the suite lane derivations divide by, with a CONSERVATIVE fallback (declared:false + fallback_reason) when the declaration is absent, unreadable, malformed or carries an unknown key. gap-suite-default-oversubscription-assumes-dedicated-host (人 2026-12-12 裁定候选 1).",
+    "codebuddy-skill-delivery-probe.ts": "CodeBuddy 到底有没有把执行面技能（plugin/hosts.json portableSkills 的 12 个）投递进一个会话？六条臂各自一条真实读数：M1 清单校验（plugin validate 的 valid:true，附一个「skills 指向不存在的目录仍 valid」的负向控制）、M2 安装产物（隔离 CODEBUDDY_CONFIG_DIR 里 12/12 skills/<name>/SKILL.md 且二次安装树 sha256 不变）、M3 会话内发现（受控 codebuddy -p 会话自己发出的 Skill 工具描述里的 <available_skills> 块，⛔ 不用 validate 通过或安装树存在替代）、M4 描述预算（12 条列表描述的实际字符数与 … 截断标记；正文按需 Read 是否被硬顶，未观测则记 not-evaluated 并写明探测方式）、M5 同名冲突（两个 marketplace 同供一个名字时列表是否可辨地限定为 <plugin>:<skill>，⛔ 不得静默取其一）、M6 MCP 共存（安装技能包前后 quay 仍 ✓ Connected 且非本工具创建的 entry 字节不变）；外加零副作用（真实 ~/.codebuddy 配置与 ~/.codebuddy/plugins 树 sha256/size/mtime 整轮前后一致）与模型边界（每个 model-capable argv 都只打 127.0.0.1 回环捕获端点）。(task gap-codebuddy-skill-delivery-measurement，人 2026-12-15 裁定选项 C 的门禁第一相)",
+    "codebuddy-skill-delivery-probe.sh": "Thin forwarder to codebuddy-skill-delivery-probe.ts — the Phase 1 skill-delivery gate entry point (same three-valued exit 0/1/3).",
+    "codebuddy-plugin-package.ts": "CodeBuddy 的「可安装包」到底装的是什么、缺了什么？把 plugin/hosts.json 的 portableSkills 当唯一清单，逐项判：① .codebuddy-plugin/plugin.json 的 skills 是否为显式路径数组且与声明逐项相等（CodeBuddy 2.191.2 实测形，不是 glob）；②交付树 skills/<name>/SKILL.md 12/12 是否落地；③从包自身正文派生的 runtime closure（plugin/hosts.json skillRuntimeClosure）是否在该包里可解析——source 包可回落到兄弟 plugin/，装配包（--self-contained）必须自带；④references/ 指针闭包是否随技能一起走；⑤包根 .mcp.json 与 tracked mcp_config.json 的 mcpServers.quay 是否同一份。⛔ 不用 codebuddy plugin validate 判交付：实测（2026-12-15 M1）它接受指向不存在目录的 skill 项并仍 valid:true。",
+    "codebuddy-plugin-install.sh": "CodeBuddy 宿主上，「装上了」这件事到底有没有真实读数？install 模式：validate（只记录，⛔ 不作判据）→ builder verify → 装配到稳定 <config dir>/plugin-packages/<marketplace> → codebuddy plugin marketplace add <dir> -n <marketplace> → codebuddy plugin install -s user quay@<marketplace>；--verify 模式：读宿主自己的 codebuddy plugin list 是否 quay enabled + 读安装树 <config dir>/plugins/cache/*/quay/*/skills/<name>/SKILL.md 是否 12/12，两臂都带名字地报缺。⛔ 退出码不是读数：codebuddy plugin install 实测打印 Failed to install 仍 exit 0（2026-12-16 复测）。三值：CLI 缺失或安装树不存在是 not-evaluated(3)，树存在但缺技能是 failed(1)。",
+    "codebuddy-plugin-install.ts": "CodeBuddy 宿主上，「装上了」这件事到底有没有真实读数？install 模式：validate（只记录，⛔ 不作判据）→ builder verify → 装配到稳定 <config dir>/plugin-packages/<marketplace> → codebuddy plugin marketplace add <dir> -n <marketplace> → codebuddy plugin install -s user quay@<marketplace>；--verify 模式：读宿主自己的 codebuddy plugin list 是否 quay enabled + 读安装树 <config dir>/plugins/cache/*/quay/*/skills/<name>/SKILL.md 是否 12/12，两臂都带名字地报缺。⛔ 退出码不是读数：codebuddy plugin install 实测打印 Failed to install 仍 exit 0（2026-12-16 复测）。三值：CLI 缺失或安装树不存在是 not-evaluated(3)，树存在但缺技能是 failed(1)。（本 .ts 是程序本体；.sh 只是薄转发，shell census 的 embedded-interpreter 计数为 0）",
+    "codebuddy-plugin-channel.sh": "CodeBuddy 宿主当前启用的是哪一条 quay 通道、两条是否同时启用？读 codebuddy plugin list 的行集合（> quay@<marketplace> + Version/Scope/Status），枚举成 release | dev | ambiguous | none | not-evaluated：恰好一条 enabled 且 marketplace 以 -dev 结尾是 dev，否则 release；两条以上 enabled 是 ambiguous（⛔ 不静默取其一）；一条都没有是 none；CLI 缺失或 list 读不出是 not-evaluated(3)。--dev/--release 先 enable 目标再 disable 其它，然后重读通道自证（⛔ 不用命令自身退出码当读数）。⛔ 退出码不是读数：实测两条同时 enabled 时 codebuddy plugin list 仍 exit 0。（本 .sh 只是薄转发，shell census 的 embedded-interpreter 计数为 0）",
+    "codebuddy-plugin-channel.ts": "CodeBuddy 宿主当前启用的是哪一条 quay 通道、两条是否同时启用？读 codebuddy plugin list 的行集合（> quay@<marketplace> + Version/Scope/Status），枚举成 release | dev | ambiguous | none | not-evaluated：恰好一条 enabled 且 marketplace 以 -dev 结尾是 dev，否则 release；两条以上 enabled 是 ambiguous（⛔ 不静默取其一）；一条都没有是 none；CLI 缺失或 list 读不出是 not-evaluated(3)。--dev/--release 先 enable 目标再 disable 其它，然后重读通道自证（⛔ 不用命令自身退出码当读数）。⛔ 退出码不是读数：实测两条同时 enabled 时 codebuddy plugin list 仍 exit 0。（本 .ts 是程序本体；parsePluginList/classifyChannel 也被 host-doctor 的 codebuddy.channel 臂 import，⛔ 不复制行解析）",
+    "task-semantic-routine.ts": "Is every canonical section of this workspace's task store backed by a semantic extraction that matches its CURRENT source text — and if not, can the whole dirty backlog be drained incrementally, with no time window, no write-back to tasks/, and no second extraction of a section another caller is already holding (tasks/gap-quay-task-semantic-maintenance-routine)?",
+    "task-semantic-lock.ts": "Does at most ONE extractor hold a given task section at a time — the maintenance routine and any on-demand caller alike — and can a lock left behind by a KILLED, pid-REUSED or lease-EXPIRED owner be reclaimed atomically, instead of silently locking that section out (or being reclaimed twice)?",
+    "task-semantic-manifest.ts": "After an interrupted semantic round, what exactly was being attempted (which section, which pass/shard), how many sections completed / deferred / failed, and — on resume — which already-completed sections must NOT be paid for a second time (a paid model call per section)?"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -512,6 +524,8 @@
     "verify-plugin-channel-assertions.ts": "按需",
     "release-cut.sh": "按需",
     "release-cut.mjs": "按需",
+    "worker-config.ts": "每轮",
+    "worker-retry-exemption.ts": "每轮",
     "workflow-runner-self-hosted-check.ts": "每轮",
     "regex-escape.ts": "每里程碑",
     "quay-init-steps.ts": "按需",
@@ -961,7 +975,17 @@
     "throughput-ab-refresh-routine.ts": "按需",
     "dispatch-gap-profile.ts": "按需",
     "shell-exec-bench.ts": "按需",
-    "host-share.ts": "每轮"
+    "host-share.ts": "每轮",
+    "codebuddy-skill-delivery-probe.ts": "按需",
+    "codebuddy-skill-delivery-probe.sh": "按需",
+    "codebuddy-plugin-package.ts": "按需",
+    "codebuddy-plugin-install.sh": "按需",
+    "codebuddy-plugin-install.ts": "按需",
+    "codebuddy-plugin-channel.sh": "按需",
+    "codebuddy-plugin-channel.ts": "按需",
+    "task-semantic-routine.ts": "每轮",
+    "task-semantic-lock.ts": "按需",
+    "task-semantic-manifest.ts": "每轮"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
@@ -976,6 +1000,8 @@
     "verify-plugin-channel-assertions.ts": "失效前提：Claude Code plugin 仍是唯一的发布/安装渠道，且 release.yml 的 verify-plugin-channel 仍是发布门禁（门禁若移到别处，断言实现不变但调用点须同步）；断言依赖的直接量仍存在——VERSION、.claude-plugin/plugin.json、bin/quay --version、项目 .quay/plugin 名字下的状态（自 2026-10-25 起正常值为「不存在」）、.quay/config.yml 的 providers.native、/proc/<pid>/cgroup、.quay/server.json、.quay/serve.log、installed_plugins.json。任一量改由另一个载体承载（例如版本改从被测对象自报接口取）⇒ 本条口径需同步，否则会把读不懂误判为合格。",
     "release-cut.sh": "失效前提：release 切版仍是「从 develop 切 release/vX → 合回 → 在合并点打 tag → 删分支 → push → dispatch release.yml → develop 上 bump 下一版 + closure-ratchet 重锚」这一串（SPEC §4 + §12），且 develop 仍是合回目标、VERSION 仍是唯一版本来源、release-branch-finish.sh 仍是 --cut 的落地载体；若切版改由 CI 内部完成（本命令的前提「develop 未被任何 worktree 占用 / 主检出干净 / tag 未存在」随之失效）、或下一版号规则不再是 (Y+1).0、或 closure-ratchet 基线不再随版本 bump 变脏（那一步的重锚可去掉），本条口径需同步",
     "release-cut.mjs": "失效前提：① 入口形态仍是 bash plugin/scripts/release-cut.sh（薄壳 exec 本文件）—— 入口若换成别的形态（或逻辑搬回 .sh、或换成 --experimental-strip-types 的 .ts），本条与 sh-census 的读数需同步；② release-branch-finish.sh 仍是 --cut 的落地载体、且 --trace-path 仍能给出台账绝对路径；③ develop 仍是合回目标、VERSION 仍是唯一版本来源、下一版号仍是 (Y+1).0、closure-ratchet 基线仍随版本 bump 变脏。任一改变则本条口径需同步",
+    "worker-config.ts": "失效前提：worker-driver.ts 的 CLI 主流程仍经这些 parse* / resolveConcurrency 解析 flag、常驻环仍用 RESIDENT_INTERVAL_MS_DEFAULT / RECONCILE_INTERVAL_SECS_DEFAULT 作缺省，且缺省仍派生自 driver-config 的 drivers.yml；若 flag 解析迁到 kernel（driver-runtime / 新的 argparse 层）或 drivers.yml 不再是缺省来源，本条随迁。",
+    "worker-retry-exemption.ts": "失效前提：① judgeRetryExemption 仍是 worker-driver 对 exited-not-landed outcome 的唯一归因入口、verdict 词表仍是那十一态；② suite 日志的失败行解析器仍住在 worker-fan-in.ts（本模块只消费 failingTestFilesFromSuiteLog / parseSuiteLogFailures，⛔ 不复制第二份解析器）；③ 复发证据仍取写入时留存的 suiteSignatures / failedTestFiles（若改成事后读日志，本模块「不读已被 prune 的日志」这条前提失效）；④ per-run OOM 证据仍是 .quay/suite-memory-evidence-<runId>.json。",
     "workflow-runner-self-hosted-check.ts": "失效前提：本仓库的 CI 与发布仍由 .github/workflows/*.yml 承载，且『某个 job 跑在哪台 runner 上』仍由该 job 自身的 runs-on 静态决定（若 workflow 改由另一机制调度、或 runs-on 改为集中声明/矩阵生成而不再逐 job 可读，本条口径需同步，否则会把读不懂误判为合格）；另：若托管 runner 恢复可用且裁定不再要求 self-hosted，本条退休",
     "regex-escape.ts": "无可测前提，靠周期复核",
     "quay-init-steps.ts": "失效前提：① quay-init.sh 仍以 node --no-warnings --experimental-strip-types \"${SCRIPT_DIR}/quay-init-steps.ts\" <step> … 这一形态调用（build-plugin-dist.mjs 的 INVOCATION_RE 按这个形态把它的 dist 入口派进 bundle 集合，staged 改写把它换成同一目录下的 dist/quay-init-steps.js）；② 由此到达的 init.ts 函数仍是【逐行等价移植】而不是重写；③ 那 12 个调用点仍各自占 quay-init.sh 的一行。三点任一改变（例如 quay-init.sh 整体退役、或改成直调 vendored 的 dist/quay.js），本条的读数不再成立",
@@ -1425,7 +1451,17 @@
     "throughput-ab-refresh-routine.ts": "失效前提：① 载体仍由 plugin/scripts/throughput-ab.ts 生产、schema 仍是 quay.goal918-throughput-ab、candidate.windowEnd 仍是窗口终点的唯一读法；② AC-971 仍以「窗口终点 >24h ⇒ 作废」为判据（本轨的 24h 预算与 T+I/60+W ≤ 18h 不等式从此导出，阈值不是魔数）；③ 生产者仍是 ~35s 的 git 读取者（PRODUCER_WALLCLOCK_HOURS = 0.0096h 是 2026-12-12 实测值；生产者变慢时该不等式与 300s spawn 上限必须同步重核）；④ quality driver 仍是该工作区里跑例程轨的常驻 kind（没有它，例程装配了也没有轮子）。任一改变 ⇒ 本条目需同步重核，否则「重测过」会与「没重测」同形",
     "dispatch-gap-profile.ts": "失效前提：三项目的 .quay/worker-outcome.jsonl 仍写 dispatched_at / fanin_ended_at / worker_exited_at，.quay/worker-round.jsonl 仍写 ts / in_flight / pool / filter_trace / in_flight_tasks，.quay/task-status-events.jsonl 仍写 to:ready，任务文件的 depends_on 与 ## Touches 仍是依赖边与 Touches 的单一正本；若任一载体改名或改 schema、或这些相位不再由 driver 写，本条无对象，退休",
     "shell-exec-bench.ts": "失效前提：① EXEC-PROFILE（docs/analysis/execution-throughput-profile-72h.json）仍带 window.start/end 与 projects[id=quay].sources 里的 fan-in-step-trace / checker-cost 路径，且两条载体仍写 step-end.durationMs 与 checker-cost.ms；② 调用点的生产形态仍可从代码读出（fan-in 的 mechSh(argv) 是 direct；runAcceptance 的 shell:true 是 /bin/sh ⇒ 本机 dash）；③ 三种形态仍可这样构造（bash -c / dash -c + 直接 exec），且 /usr/bin/time 的 -f '%U %S %M' 仍给出 user/sys/峰值 RSS。若载体改名、生产形态改写（例如全部换成自定义 spawn 封装），或 shell 语义发生变化，本条需重写 —— 否则它会把「读不懂的调用点」判成「measured 且 maintain」",
-    "host-share.ts": "失效前提：suite 的 DEFAULT lane 数仍由 host-share.ts 的 /sharers（及可选 max_test_concurrency）派生，且「无声明 ⇒ 保守份额」仍是缺省方向；若默认值改回「整台宿主」（nproc×oversub/S 无份额项）、或宿主级声明被迁出代码面（纯外部配置 / 取消该模块），本条退休"
+    "host-share.ts": "失效前提：suite 的 DEFAULT lane 数仍由 host-share.ts 的 /sharers（及可选 max_test_concurrency）派生，且「无声明 ⇒ 保守份额」仍是缺省方向；若默认值改回「整台宿主」（nproc×oversub/S 无份额项）、或宿主级声明被迁出代码面（纯外部配置 / 取消该模块），本条退休",
+    "codebuddy-skill-delivery-probe.ts": "失效前提：① CodeBuddy 仍以 CODEBUDDY_CONFIG_DIR/HOME 定位配置与插件安装（measured 2.191.2, 2026-12-15：plugin add 写 <configDir>/plugins/cache/<marketplace>/<plugin>/<version>/skills/<name>/SKILL.md）；② 会话仍通过 Skill 工具描述里的 <available_skills> 块列出技能，且同名冲突仍渲染为 <plugin>:<skill>（名字一旦改成别的载体，M3/M5 的读数必须改判 not-evaluated 而不是继续读旧形状）；③ 请求仍是 OpenAI 兼容的 /chat/completions 且 stream:true（非 SSE 响应会被客户端拒绝，往返臂随之失效）；④ 描述预算仍以 200 字符 + … 截断（实测值；若客户端改预算，M4 的 descriptionCap 必须重核）；⑤ 安装技能包仍不改写 .mcp.json（M6 的字节不变判据以此为前提）。任一变化 ⇒ 本条与调用方 probe 必须同步重核，否则「没读到」会被写成「没投递」或反过来",
+    "codebuddy-skill-delivery-probe.sh": "失效前提：一条 exec 转发（exec node --no-warnings --experimental-strip-types codebuddy-skill-delivery-probe.ts \"$@\"）—— 若包装不再转发到该 .ts 或不再透传退出码，则本条与 .ts 条目失效",
+    "codebuddy-plugin-package.ts": "失效前提：①plugin/hosts.json 的 portableSkills 仍是技能集合的唯一清单，hosts.codebuddy.skills 仍为 {set:portable, delivery:package}；②manifest 的 skills 仍是显式路径数组（若某版本改为 glob，package.manifestSkills 的判据必须改判为 not-evaluated 而不是继续绿）；③source 包的 skills/* 仍是指向 plugin/skills/* 的 symlink、.mcp.json 仍是指向 mcp_config.json 的 symlink（装配时解引用）；④skillRuntimeClosure / references 两条正则仍由 plugin/hosts.json 单一持有（本文件不新增第二条）。",
+    "codebuddy-plugin-install.sh": "失效前提：①安装入口仍是 codebuddy plugin marketplace add -n <name> + codebuddy plugin install -s user <name>@<marketplace>（若某版本改为别的动词，install 臂必须改判）；②安装树仍落在 <CODEBUDDY_CONFIG_DIR>/plugins/cache/<marketplace>/<plugin>/<version>/skills/；③codebuddy plugin list 仍以 quay@… + Status: enabled 报安装态；④--dry-run 仍不写任何东西。任一变化 ⇒ 该臂改判 not-evaluated，⛔ 不得沿用旧读数。",
+    "codebuddy-plugin-install.ts": "失效前提：①安装入口仍是 codebuddy plugin marketplace add -n <name> + codebuddy plugin install -s user <name>@<marketplace>（若某版本改为别的动词，install 臂必须改判）；②安装树仍落在 <CODEBUDDY_CONFIG_DIR>/plugins/cache/<marketplace>/<plugin>/<version>/skills/；③codebuddy plugin list 仍以 quay@… + Status: enabled 报安装态；④--dry-run 仍不写任何东西。任一变化 ⇒ 该臂改判 not-evaluated，⛔ 不得沿用旧读数。",
+    "codebuddy-plugin-channel.sh": "失效前提：①codebuddy plugin list 仍以 > name@marketplace + Version:/Scope:/Status: 四行报安装态（measured 2.191.2, 2026-12-16）；②codebuddy plugin enable/disable 仍按 <name>@<marketplace> 标识；③dev/release 通道仍以 marketplace 名区分（-dev 结尾为 dev）——若通道改由别处表达（例如安装记录的版本后缀），本判据必须同步改判而不是沿用旧读数；④plugin list 在两条同时 enabled 时仍 exit 0（这正是本检查器存在的原因）。任一变化 ⇒ not-evaluated，⛔ 不得当作 release/dev。",
+    "codebuddy-plugin-channel.ts": "失效前提：①codebuddy plugin list 仍以 > name@marketplace + Version:/Scope:/Status: 四行报安装态（measured 2.191.2, 2026-12-16）；②codebuddy plugin enable/disable 仍按 <name>@<marketplace> 标识；③dev/release 通道仍以 marketplace 名区分（-dev 结尾为 dev）——若通道改由别处表达（例如安装记录的版本后缀），本判据必须同步改判而不是沿用旧读数；④plugin list 在两条同时 enabled 时仍 exit 0（这正是本检查器存在的原因）。任一变化 ⇒ not-evaluated，⛔ 不得当作 release/dev。",
+    "task-semantic-routine.ts": "失效前提：① task section 的语义身份不再由 section-contract 的 (shape, slot, occurrence, sourceHash, contract, prompt-schema, served-model) 决定（改由别的键 ⇒ 「dirty」不再等于「缓存配不上源文本」）；② 每轮不再全量扫描 task store（改成增量/事件驱动 ⇒ 「全量扫描」这条读数消失，必须换判据）；③ extraction 不再经 launchArgv/claude stream-json（换成别的模型调用面 ⇒ buildExtractionArgv / parseExtractionStream 的判据源消失）；④ 例程不再由 quality driver 的 Layer-1b 例程表驱动（driver kind 被退役/替换）。任一发生 ⇒ 判据需重写，而不是继续引用本模块。",
+    "task-semantic-lock.ts": "失效前提：① 宿主不再提供 /proc/<pid>/stat 的 starttime 与 boot_id（进程身份退化 ⇒ pid-reuse 那条判据失去输入，只剩 pid + lease，必须重写为「读不到就不回收」）；② section owner lock 不再是文件系统上的 wx 原子创建（换成别的互斥原语 ⇒ 本模块的 CAS 语义不再适用于那个原语）；③ 例程与 on-demand 不再共用同一把锁。任一发生 ⇒ 判据需重写。",
+    "task-semantic-manifest.ts": "失效前提：① manifest 的 items[].state 词表改变（pending/completed/deferred/failed/single-flight 合并或改名 ⇒ 「pending 不等于 completed」这条判据的载体消失）；② 恢复不再以 fingerprint 匹配为前提（改成无条件跳过已完成身份 ⇒ 改了源文本的 section 会被误跳过，判据同时失效）；③ 轮不再逐 section 写 attempt-start（先写后调用的顺序被移除 ⇒ 中断态无法与「未开始」区分）。任一发生 ⇒ 判据需重写。"
   },
   "LAST_REAFFIRMED": {
     "agy-compat-probe.ts": "2026-12-04",
@@ -1440,6 +1476,8 @@
     "verify-plugin-channel-assertions.ts": "2026-10-06",
     "release-cut.sh": "2026-09-24",
     "release-cut.mjs": "2026-09-24",
+    "worker-config.ts": "2026-12-16",
+    "worker-retry-exemption.ts": "2026-12-16",
     "workflow-runner-self-hosted-check.ts": "2026-09-24",
     "regex-escape.ts": "2026-09-21",
     "quay-init-steps.ts": "2026-09-20",
@@ -1889,7 +1927,17 @@
     "throughput-ab-refresh-routine.ts": "2026-12-12",
     "dispatch-gap-profile.ts": "2026-12-11",
     "shell-exec-bench.ts": "2026-12-11",
-    "host-share.ts": "2026-12-12"
+    "host-share.ts": "2026-12-12",
+    "codebuddy-skill-delivery-probe.ts": "2026-12-15",
+    "codebuddy-skill-delivery-probe.sh": "2026-12-15",
+    "codebuddy-plugin-package.ts": "2026-12-16",
+    "codebuddy-plugin-install.sh": "2026-12-16",
+    "codebuddy-plugin-install.ts": "2026-12-16",
+    "codebuddy-plugin-channel.sh": "2026-12-16",
+    "codebuddy-plugin-channel.ts": "2026-12-16",
+    "task-semantic-routine.ts": "2026-12-16",
+    "task-semantic-lock.ts": "2026-12-16",
+    "task-semantic-manifest.ts": "2026-12-16"
   },
   "MATCHING": {
     "agy-compat-probe.ts": "enumerative",
@@ -1904,6 +1952,8 @@
     "verify-plugin-channel-assertions.ts": "position",
     "release-cut.sh": "keyword",
     "release-cut.mjs": "keyword",
+    "worker-config.ts": "position",
+    "worker-retry-exemption.ts": "position",
     "workflow-runner-self-hosted-check.ts": "position",
     "regex-escape.ts": "n/a",
     "quay-init-steps.ts": "n/a",
@@ -2353,7 +2403,17 @@
     "throughput-ab-refresh-routine.ts": "position",
     "dispatch-gap-profile.ts": "position",
     "shell-exec-bench.ts": "position",
-    "host-share.ts": "n/a"
+    "host-share.ts": "n/a",
+    "codebuddy-skill-delivery-probe.ts": "keyword",
+    "codebuddy-skill-delivery-probe.sh": "keyword",
+    "codebuddy-plugin-package.ts": "keyword",
+    "codebuddy-plugin-install.sh": "keyword",
+    "codebuddy-plugin-install.ts": "keyword",
+    "codebuddy-plugin-channel.sh": "keyword",
+    "codebuddy-plugin-channel.ts": "keyword",
+    "task-semantic-routine.ts": "enumerative",
+    "task-semantic-lock.ts": "position",
+    "task-semantic-manifest.ts": "position"
   },
   "CONSUMER": {
     "ready-pool-starvation.ts": "谁按：轮次里要回答「为什么没任务可派」的人与会话 —— node --experimental-strip-types plugin/scripts/ready-pool-starvation.ts --root <workspace> [--tasks-dir <dir>] [--develop <ref>] [--top <N>] [--json]；退出码 0=已评估（计数是读数，⛔ 不是通过/失败）/ 2=用法 / 3=NOT-EVALUATED（输入不可读或分区不成立，reasons=null，⛔ 不与「全零」同形）。测试面 = plugin/test/ready-pool-starvation.test.mjs。⛔ 只读：不写 tasks/**、不翻转状态、不改调度、不进 fan-in / scoped-gate / 任何每轮热路径。",
@@ -2369,6 +2429,8 @@
     "verify-plugin-channel-assertions.ts": ".github/workflows/release.yml 的 verify-plugin-channel 步骤（CI 门禁调用点）与发布前本地演练（README「发布前本地演练」）。",
     "release-cut.sh": "谁按：切一次 release 的人按（bash plugin/scripts/release-cut.sh <X.Y.Z>；--dry-run 先看计划，--no-push/--no-dispatch 用于本地或测试切版），也由 SPEC §4/§12 的读者按（那两节的手工步骤散文已改为指向本命令的一行指针）；条件=要把整条切版协议作为一次可重复、每步留 CAUSE= 的动作执行、要在真仓库上切出下一个版本而不手工切换分支或另建一个 clone、或要在动手前先看一次切版会创建/推送/提交什么",
     "release-cut.mjs": "谁按：切一次 release 的人经薄壳按（bash plugin/scripts/release-cut.sh <X.Y.Z>），也可直接 node plugin/scripts/release-cut.mjs <X.Y.Z>；本文件不独立对外，唯一入口形态是 release-cut.sh",
+    "worker-config.ts": "谁按：worker-driver.ts 的 CLI 主流程（--timeout / --interval / --reconcile-interval / --max-retries / --dispatch-wake-* 的解析、spawn 前并发上限裁决）与常驻环缺省间隔；测试面 = plugin/test/worker-driver-fan-in-s02.test.mjs 等（parseIntervalMs / parseReconcileIntervalSecs / RESIDENT_INTERVAL_MS_DEFAULT 的逐值断言，经 worker-driver.ts 的 re-export 面）。⛔ 无 CLI 入口：本模块是模块库。",
+    "worker-retry-exemption.ts": "谁按：worker-driver.ts 的 onWorkerFinished / stop-terminal 判词 / 续做 prompt 渲染（continueRelatednessNote / compactRelatednessNote）经顶部 import 拿本地绑定；其余消费者（plugin/test/worker-driver*.test.mjs）经 worker-driver.ts 的 re-export 面逐字不变。⛔ 无 CLI 入口：本模块是模块库；⛔ 不 import worker-driver.ts（值环）。",
     "workflow-runner-self-hosted-check.ts": "谁按：scripts/test.sh 的 run_static_checks 每轮按（登记在 plugin/scripts/runner-static-gate.ts，@static-tier change / @static-object .github/workflows/ 以及本检查自身的三个文件：plugin/scripts/workflow-runner-self-hosted-check.ts、plugin/test/workflow-runner-self-hosted-check.test.mjs、plugin/scripts/checker-mutation-cases/workflow-runner-self-hosted-check.sh）；⚠️ 同一谓词在 goal 层另有一份【独立测量】—— goals/AC-319-*.md 的 python3+pyyaml criterion 刻意不 import 本脚本（goal 层是独立测量），两份实现的一致性由 plugin/test/workflow-runner-self-hosted-check.test.mjs 用同一组 fixture 跑两份、断言三态结论逐一相同来保持（硬规则 5b：改一处须改另一处，落在同一次提交内）。条件=要判『CI 与发布的每个 job 是否真能起跑』—— 这正是 2026-09-24 hosted runner 账单闸那次静默未启动（job 未启动 ≠ 测试红）的取假点（tasks/gap-metered-hosted-runner-jobs-to-self-hosted，goal AC-319）",
     "quay-init-steps.ts": "谁按：plugin/scripts/quay-init.sh 的 quay-init-step 函数（唯一调用者，每个 step 占一行）；机械消费者是 plugin/test/quay-init-characterization.test.mjs（跑真实入口、把六文件面与退出码按 sha256 钉住，并已实测可取假）与 plugin/scripts/sh-census-check.ts（读 quay-init.sh 的 embedded 集合是否还含 python3）。命令行：node --no-warnings --experimental-strip-types plugin/scripts/quay-init-steps.ts <step> [args…]（--help 列出全部 step）",
     "develop-deliver-python-steps.ts": "谁按：plugin/scripts/develop-deliver-tgz.sh 的 py_steps 包装函数（唯一调用者，每个 step 占一行 —— transport_evidence_append / check_evidence_completeness / check_e2e_pairing / check_upgrade_pairing / selfcheck_adrflip_transport / selfcheck_complete_change_transport / read_state_field / age_seconds）；机械消费者是 plugin/test/develop-deliver-tgz-characterization.test.mjs（跑真实的 --selfcheck* 与 --check 入口，把 12 个契约的 stdout/退出码钉住，并已实测可取假）、plugin/test/develop-deliver-tgz-evidence-transport.test.mjs 与 plugin/scripts/sh-census-check.ts（读 develop-deliver-tgz.sh 的 embedded 集合是否还含 python3）。命令行：node --no-warnings --experimental-strip-types plugin/scripts/develop-deliver-python-steps.ts <step> [args…]（--help 列出全部 step）",
@@ -2614,7 +2676,17 @@
     "throughput-ab.ts": "谁按：GOAL-918 的主指标与 AC-968 的收口门，以及任何「吞吐是否提升」的前后对照（宣称提速前先看同一 artifact 的 baseline / candidate / bootstrap.ciLow）；条件=要在主检出重算两臂读数时跑 node --experimental-strip-types plugin/scripts/throughput-ab.ts --root <主检出> --out <主检出>/.quay/throughput-ab.json（--out 必须显式——默认 cwd 会把载体写进 worktree 副本，goal-driver 读不到），再跑 AC-968 的 node -e 判据命令；候选样本 < 10 时以 evaluated:false + reason 结束，等落地累积后按同一命令重跑（unpark）",
     "throughput-ab-refresh-routine.ts": "谁按：AC-971 的新鲜度判据（goal-driver 读载体）、AC-968 / AC-970 的读数有效性（窗口终点决定它们回答的是「现在」还是「快照」），以及任何宣称吞吐提升的前后对照；条件=quality driver 每 due 轮自动跑（interval 缺省 120m、max_age 缺省 6h、T+I/60+W ≈ 8.01h ≤ 18h 预算），无需人敲命令——这正是本轨要消灭的「靠人记得重跑」形态",
     "dispatch-gap-profile.ts": "谁按：dispatch / worker 调度拓扑的任何行为变更（事件化唤醒、cap 调整、filter 顺序）在宣称提速前，先按其 slot-release→dispatch 的 supply/spine 归因对照本工具产出的 artifact；条件=要复核 docs/analysis/dispatch-gap-72h.json 的输入指纹与分解、或在同一 72h UTC 窗口重跑时，跑 node --experimental-strip-types plugin/scripts/dispatch-gap-profile.ts --project <id>=<root> ... --out-json <file> --out-md <file>",
-    "shell-exec-bench.ts": "谁按：任何要动「某个调用点用哪个 shell / 要不要 shell」的人或层 —— 先跑 --select 看该点在 EXEC-PROFILE 窗口里的排名与累计 wall time，再跑 --run 重生成 docs/analysis/shell-exec-bench.json，并用 --check 核 artifact 形状（10 个已测点、warmup≥10/measure≥100、每点语义 hash 齐全、globalReplacementCount=0、无 scope=global）；条件=要把某个具体调用点从 bash/dash 换成 direct exec（或反向），或要复核既有 artifact 的读数是否仍成立。⛔ 它不是「全局替换」的依据：artifact 的 schema 让全局替换不可表达，逐点 candidate 也只是【提案】，落地前仍须按任务的统一对照（同复杂度基线 tasks/h +10%、首次落地率、worker rounds P50/P95、回归/人工干预护栏）复核"
+    "shell-exec-bench.ts": "谁按：任何要动「某个调用点用哪个 shell / 要不要 shell」的人或层 —— 先跑 --select 看该点在 EXEC-PROFILE 窗口里的排名与累计 wall time，再跑 --run 重生成 docs/analysis/shell-exec-bench.json，并用 --check 核 artifact 形状（10 个已测点、warmup≥10/measure≥100、每点语义 hash 齐全、globalReplacementCount=0、无 scope=global）；条件=要把某个具体调用点从 bash/dash 换成 direct exec（或反向），或要复核既有 artifact 的读数是否仍成立。⛔ 它不是「全局替换」的依据：artifact 的 schema 让全局替换不可表达，逐点 candidate 也只是【提案】，落地前仍须按任务的统一对照（同复杂度基线 tasks/h +10%、首次落地率、worker rounds P50/P95、回归/人工干预护栏）复核",
+    "codebuddy-skill-delivery-probe.ts": "谁按：proof 由人/会话按需运行（bash plugin/scripts/codebuddy-skill-delivery-probe.sh --json --assert-measured --evidence docs/evidence/codebuddy-skill-delivery-measurement.json），产物是版本化证据文件 docs/evidence/codebuddy-skill-delivery-measurement.json（probe 自己写，⛔ 不手编）；plugin/test/codebuddy-skill-delivery-probe.test.mjs 用假 CLI 覆盖六臂与两个负向运行。退出码 0=六臂全通过，1=有臂失败，3=有臂未能评估（stderr 带具名 CAUSE=）",
+    "codebuddy-skill-delivery-probe.sh": "谁按：人/会话按需运行 bash plugin/scripts/codebuddy-skill-delivery-probe.sh 复核 CodeBuddy 的技能投递是否仍然成立（同三值退出码 0/1/3）",
+    "codebuddy-plugin-package.ts": "谁按：人/会话按需跑 node --experimental-strip-types plugin/scripts/codebuddy-plugin-package.ts verify [--self-contained]（0/1/3）；codebuddy-plugin-install.ts（经 codebuddy-plugin-install.sh 转发）的 install/--verify 两个模式都 import 它的 verifyPackage/buildPackage；plugin/test/codebuddy-plugin-package.test.mjs 逐臂弯曲一个输入看它变红，host-parity-check.ts 的 codebuddy.* 臂与它判同一份交付树。产物：装配包（build --out）与其 7 条 check 的逐条读数。",
+    "codebuddy-plugin-install.sh": "谁按：人按需 bash plugin/scripts/codebuddy-plugin-install.sh [--verify|--dry-run]（薄转发到 codebuddy-plugin-install.ts，逻辑不在此 .sh 里）；plugin/test/codebuddy-plugin-package.test.mjs 用显式 --config-dir/--home 在临时目录里跑它的三个模式（缺省不碰真实 ~/.codebuddy）；AGENTS.md 的 CodeBuddy 段与 hosts.json 的 hosts.codebuddy.userInstall.installer 指向它。",
+    "codebuddy-plugin-install.ts": "谁按：codebuddy-plugin-install.sh 经 gate_delegate_ts 转发到这里；plugin/test/codebuddy-plugin-package.test.mjs 跑它的三个模式；它 import codebuddy-plugin-package.ts 的 verifyPackage/buildPackage（⛔ 不复制技能清单与闭包正则）。",
+    "codebuddy-plugin-channel.sh": "谁按：人/会话按需 bash plugin/scripts/codebuddy-plugin-channel.sh --status|--dev|--release（薄转发到 codebuddy-plugin-channel.ts）；docs/references/host-onboarding-new-coding-agent.md 把它写成通道切换入口；AC5 的负控手工同时启用两条通道后由它读成 ambiguous。",
+    "codebuddy-plugin-channel.ts": "谁按：codebuddy-plugin-channel.sh 经 gate_delegate_ts 转发到这里；host-doctor.ts import 它的 parsePluginList/classifyChannel 作为 codebuddy.channel 臂（⛔ 不复制行解析）；plugin/test/codebuddy-plugin-package.test.mjs 用假 CLI 跑五种读数。",
+    "task-semantic-routine.ts": "谁按：quality-gate-driver 的 Layer-1b 常驻例程环（.quay/config.yml loop.routines: 的 \"routine: task-semantic\" 声明 → 每 due 轮调用 runTaskSemanticRound）。手动复跑缝 = node --experimental-strip-types plugin/scripts/task-semantic-routine.ts --run --root <workspace> [--max-sections N] [--served-model <m>] [--json]；退出 0=例程跑了（读数在 Fact.value：全量扫描计数、dirty/selected/completed/deferred/failed、usage telemetry；⛔ deferred 不是 failed），1=failed，2=用法。⛔ 只写 .quay/semantic-cache/（与 S1 同一 gitignored 目录），不写 tasks/**、不翻转状态、不进 fan-in / scoped-gate / 任何每轮热路径。测试面 = plugin/test/task-semantic-routine.test.mjs（含注册/装配臂）。",
+    "task-semantic-lock.ts": "谁按：task-semantic-routine.ts 的每次 attempt（ownerId=routine:<roundId>）与任何 on-demand 调用方（ownerId=on-demand:<pid>）——同一 section 同一时刻只允许一个 owner。手动读缝 = 读 .quay/semantic-cache/routine/locks/<sha256(identity)>.lock 的 {token,pid,procStart,leaseUntil}。测试面 = plugin/test/task-semantic-routine-locks.test.mjs（真进程 kill / pid 重用 / lease 过期 / 并发 CAS / 有界等待）。",
+    "task-semantic-manifest.ts": "谁按：task-semantic-routine.ts 每轮打开（可 resume 上一轮 manifest）并在 attempt-start / attempt-end / round-end 原子重写；中断后的恢复以它的 completed items 为第二证人（第一证人是内容寻址 store 的 index）。手动读缝 = .quay/semantic-cache/routine/manifest.json。测试面 = plugin/test/task-semantic-routine-checkpoint.test.mjs（故障注入第 K 个 section、恢复时已完成 section 的 calls=0、wall 上限 deferred 计数）。"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",
@@ -2662,6 +2734,8 @@
     "supervisor-bus.sh": "consumer-facing: the identity-attributable cross-session message bus (deliver with sender identity + attributable ledger)",
     "supervisor-bus-identity.sh": "consumer-facing: the sender-identity verification command in the manager docs",
     "supervisor-preempt.sh": "consumer-facing: the process-level preempt command in the supervisor docs",
-    "sync-lag-check.sh": "consumer-facing: the cross-machine sync heartbeat in the tick docs"
+    "sync-lag-check.sh": "consumer-facing: the cross-machine sync heartbeat in the tick docs",
+    "codebuddy-plugin-install.sh": "consumer-facing: the CodeBuddy package install/verify entry point named by plugin/hosts.json hosts.codebuddy.userInstall.installer",
+    "codebuddy-plugin-channel.sh": "consumer-facing: the CodeBuddy channel switch named by the CodeBuddy onboarding guide (docs/references/host-onboarding-new-coding-agent.md) — --status | --dev | --release, five-valued (release|dev|ambiguous|none|not-evaluated)"
   }
 }

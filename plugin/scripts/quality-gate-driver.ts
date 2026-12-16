@@ -131,6 +131,11 @@ import { defaultDriverConfig, loadDriverConfig } from "./driver-config.ts";
 // 的 interval 例程 → 派 fresh-context 探针 → 结构化 finding 落载体）。本 driver 是承载它的活调用点
 // （§5.1：⛔ 不为 probe 新造 driver kind——Layer 1b 的 RoutineSpec 已经是 probe 抽象）。
 import { PROBE_ROLE_DEFAULT, llmProbeRoutine, probeRoutinesFromConfig, type RoutineDecl } from "./probe-routine.ts";
+// TASK-SEMANTIC 轨道（task gap-quay-task-semantic-maintenance-routine，GOAL-920 S2）：`loop.routines:`
+// 的第三形态 `routine: task-semantic` —— 声明式地把一条**内建 TS 例程**挂上本 driver 的例程表。
+// 与 probe 轨道的区别是**它不派 agent**：例程自己全量扫描 task store、只对 dirty section 走
+// launchArgv/claude stream-json 做 extraction。⛔ 与 fan-in/scoped-gate 无关（同族纪律）。
+import { formatTaskSemanticAssembly, taskSemanticRoutineFromRoutines } from "./task-semantic-routine.ts";
 // arch-DISCOVERY 轨道（gap-arch-discovery-not-wired-into-routine-track-report-only）：把两个已验证的
 // 静态仪器（docs/analysis/arch-discovery-{space,time}.mjs）的 `--scan` 接上轮子。**只读、只报**——
 // 该例程不 import 任何立案/撰写函数，唯一持久化是 gitignored 载体 + 既有的 quality-round Fact。
@@ -613,10 +618,24 @@ export function parsePackagingHygieneReport(stdout: string): PackagingHygieneRep
   }
 }
 
+/** argv 元素必须是**不含 NUL 字节**的字符串：`child_process.spawn` 收到 U+0000 会【同步抛出】
+ *  `TypeError: The argument 'args[N]' must be a string without null bytes`，`runAsync` 把它归成
+ *  spawn error ⇒ 本轮被读成可重试的 no-stdout ⇒ **一个字符让每一个 due 轮都死在同一个位置**
+ *  （2026-12-15 实测：architecture-review 连续 8 条 failed 事实，根因是上一轮判词 reasoning 里带了一个
+ *  NUL —— judge 在 JSON 里写 `\u0000` 转义，`JSON.parse` 把它变成一个真 NUL 字符）。
+ *
+ *  这些文本的来源是 **LLM 的自由文本**（judge 的 reasoning / 机械聚类的 label 与路径）——字节内容
+ *  不由我们决定，所以在 **prompt 构造边界**统一净化，⛔ 不在某个调用点逐字加 escape（硬规则 5b：
+ *  同一载体内每个「prompt → argv」构造点都要过这里）。替换成**可见的 `\\u0000` 记法**而不是删掉：
+ *  删掉会让「这里原本有一个 NUL」从输入里消失（硬规则 3b：坏字节不得伪装成干净输入）。PURE。 */
+export function sanitizeNulForArgv(s: string): string {
+  return String(s).replace(/\u0000/g, "\\u0000");
+}
+
 /** gap-filing prompt：把漂移清单交给短命 agent，经 quay-file-task 立案（同 goal-driver G9 的措辞，
  *  mechanism-based dedup）。 */
 export function buildPackagingGapWorkerPrompt(root: string, drift: string[]): string {
-  return [
+  return sanitizeNulForArgv([
     "You are a gap-filing agent in the quay repo. A packaging-hygiene standing check found drift — delivered artifacts that are structurally broken (a config key with no consumer, or a shipped entry-like file not runnable from an install location) and will recur until fixed in source.",
     `Repo root: ${root}.`,
     "Drift items:",
@@ -628,7 +647,7 @@ export function buildPackagingGapWorkerPrompt(root: string, drift: string[]): st
     "The `quay:quay-file-task` skill performs MECHANISM-BASED dedup. Apply the TWO rules below — an OPEN claim and a DONE claim are NOT the same case — and report every existing task id you matched:",
     "  • OPEN claim (existing task in todo/ready/needs-human) — it claims the same drift ⇒ a real duplicate: do NOT file; report that task id instead.",
     "  • DONE/superseded claim — a done task claiming the same drift is NOT proof the drift is gone (a task can be closed while the drift is still visible in the current source; done ≠ absent, hard rule 5b). Verify against the CURRENT SOURCE before deciding: re-read the named check / file:line you named above. STILL visible ⇒ FILE the task, and carry the old task id in the body as traceability (`prior-claim: <id>`) — that is not a duplicate. GONE from the current source ⇒ do NOT file; report 'the old task already fixed it' together with the evidence you checked.",
-  ].join("\n");
+  ].join("\n"));
 }
 
 /** gap-filing agent argv = launchArgv("fix-worker", <prompt>)。gapWorkerCmd 覆盖【前缀】时把 prompt
@@ -762,9 +781,9 @@ export function parsePoolQualityPlan(stdout: string): PoolQualityPlan | null {
 /** B15 judge prompt（单个 `claude -p` worker 判整个 pool；机械输入来自 --plan，判定交给 LLM——ADR-033）。
  *  ⛔ 不按任务拆 schema agent（那是 Workflow 工具的形态，driver 进程没有）——本 driver 用单一批判
  *  `claude -p`，输出 JSON 数组，聚合仍走 pool-quality-judge.ts 的单一 JS 算术。 */
-function poolJudgePrompt(plan: PoolQualityPlan, root: string): string {
+export function poolJudgePrompt(plan: PoolQualityPlan, root: string): string {
   const ids = plan.pool.join(", ");
-  return [
+  return sanitizeNulForArgv([
     `You are the pool-quality gate for the quay task pool (ADR-033: mechanical script only counts AC boxes; the VERDICT is your semantic job).`,
     `Repo root: ${root}. Pool task ids: ${ids || "(empty)"}.`,
     `Mechanical input per task (trust it as arithmetic, NOT a verdict): ${JSON.stringify(plan.tasks)}.`,
@@ -775,7 +794,7 @@ function poolJudgePrompt(plan: PoolQualityPlan, root: string): string {
     `  uncertain    — verification-window ACs or genuinely ambiguous; needs human.`,
     `Reply with ONLY a JSON array, one object per task:`,
     `[{"id":"<id>","verdict":"ready|needs-work|should-remove|uncertain","acCompleteness":"all-checked|partial|none","premiseSound":true|false,"evidence":"<one line>","recommendation":"<one line>"}]`,
-  ].join(" ");
+  ].join(" "));
 }
 
 /** 缺省 B15 judge 命令（launchArgv role=pool-judge → 短命 claude -p，AC140 单一构造点）。 */
@@ -1032,7 +1051,7 @@ export function archReviewJudgePrompt(clusters: Cluster[], root: string, priorFi
     : [
         "No prior-round findings are available (this is the first judged round) — emit an empty `priorFindings` array.",
       ];
-  return [
+  return sanitizeNulForArgv([
     "You are the architecture-review judge for the quay repo (docs/proposals/archguard-generation-era-primitives.md §3).",
     "Mechanical clustering already grouped suspicious files into candidate clusters — trust it as arithmetic, NOT a verdict.",
     `Repo root: ${root}. Candidate clusters:`,
@@ -1043,7 +1062,7 @@ export function archReviewJudgePrompt(clusters: Cluster[], root: string, priorFi
     ...priorBlock,
     "Reply with ONLY a JSON object (no prose, no code fence):",
     '{"clusters":[{"clusterId":"<id>","verdict":"abstract|coincidental|uncertain","reasoning":"<one line>","suggestedAction":"<one line>","actionable":true|false}],"priorFindings":[{"clusterId":"<prior cluster id, verbatim>","state":"survived|resolved|denied|not-evaluated","evidence":"<path:line or grep hit>"}]}',
-  ].join("\n");
+  ].join("\n"));
 }
 
 /** 缺省架构复核 judge 命令（launchArgv role=pool-judge → 短命 claude -p，复用 B15 的 profile 机制）。 */
@@ -1065,7 +1084,7 @@ export const ARCH_GAP_WORKER_TIMEOUT_MS_DEFAULT = PACKAGING_GAP_WORKER_TIMEOUT_M
  *  原语），差别只在证据形状——故两段措辞不同而机制相同。⛔ 本 prompt 不得让 agent 顺手修缺陷：
  *  「排除 .archguard/output 与 .claude/worktrees」那类结论该由**立出来的任务**去做（本任务 DoD）。 */
 export function buildArchGapWorkerPrompt(root: string, conclusions: ArchReviewClusterVerdict[]): string {
-  return [
+  return sanitizeNulForArgv([
     "You are a gap-filing agent in the quay repo. The architecture-review routine judged some candidate clusters and marked them ACTIONABLE — each one names a defect that must be closed by a task (real replication/deletion debt to merge, or a defect in the detector/pipeline that produced the cluster). Nothing has been filed for them yet.",
     `Repo root: ${root}.`,
     "Actionable conclusions:",
@@ -1080,7 +1099,7 @@ export function buildArchGapWorkerPrompt(root: string, conclusions: ArchReviewCl
     "  • OPEN claim (existing task in todo/ready/needs-human) — it claims the same mechanism ⇒ a real duplicate: do NOT file; report that task id instead.",
     "  • DONE/superseded claim — a done task claiming the same mechanism is NOT proof the defect is gone (a task can be closed while the defect is still visible in the current source; done ≠ absent, hard rule 5b). Verify against the CURRENT SOURCE before deciding: grep/read the file:line you named above. STILL visible ⇒ FILE the task, and carry the old task id in the body as traceability (`prior-claim: <id>`) — that is not a duplicate. GONE from the current source ⇒ do NOT file; report 'the old task already fixed it' together with the file:line / grep hit you checked.",
     "⛔ Do NOT fix the defect here, and ⛔ do NOT touch the detector sources — filing the task is the whole deliverable.",
-  ].join("\n");
+  ].join("\n"));
 }
 
 /** gap-filing agent argv = launchArgv("fix-worker", <prompt>)。archGapWorkerCmd 覆盖【前缀】时把 prompt
@@ -3243,7 +3262,7 @@ export function buildInstrumentDecayGapWorkerPrompt(
     "  • DONE/superseded claim — a done task claiming the same rot is NOT proof the rot is gone (a task can be closed while the carrier still reads dark; done ≠ absent, hard rule 5b). Verify against the CURRENT CARRIER before deciding: re-read the carrier named above (and the writer path) at the current HEAD. STILL dark ⇒ FILE the task and carry the old task id in the body as traceability (`prior-claim: <id>`) — that is not a duplicate. NO LONGER dark ⇒ do NOT file; report 'the old task already fixed it' together with the evidence you checked.",
     "A finding that is rare-BY-DESIGN (a step only reachable on an exceptional path) is still worth a task ONLY if the writer path is gone or the trigger has not occurred in far longer than its own cadence; otherwise report the adjudication instead of filing. Name which of the two you concluded.",
   );
-  return lines.join("\n");
+  return sanitizeNulForArgv(lines.join("\n"));
 }
 
 /** gap-filing agent argv = launchArgv("fix-worker", <prompt>)（测试缝：前缀覆盖时把 prompt 追加）。 */
@@ -3626,6 +3645,14 @@ export interface QualityGateOptions {
    *  校验 `evaluated:true` + 窗口终点可解析 + 严格晚于现任值三者同时成立才 rename 覆盖载体，否则
    *  旧载体字节不变 + `failed`。⛔ 它只写载体、不当判据（AC-968/970/971 仍由 goal-driver 裁决）。 */
   throughputAbRefreshRoutine?: RoutineSpec | null;
+  /** task-semantic 例程（task gap-quay-task-semantic-maintenance-routine）：由 main() 从
+   *  `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的**声明**装配后注入
+   *  （⛔ 本函数不自己读配置，同上面各条的注入纪律）。缺省 null = 未声明 ⇒ 未声明的工作区例程表
+   *  逐条不变（AC144 的「恰好四条」判据仍成立）。声明了但 enabled:false/写坏 ⇒ 仍装配，因为
+   *  「不跑」必须可观测（disabled / failed 读数，硬规则 3b）。**它回答的问题**：本 workspace
+   *  task store 里每个 canonical section 的语义 extraction 缓存是否还配得上它的源文本 —— 每轮
+   *  全量扫描、只对 dirty section 花模型调用，⛔ 从不写回 tasks/。 */
+  taskSemanticRoutine?: RoutineSpec | null;
 }
 
 /** 四条例程（B15 pool-quality-judge + B17 judgment-consumer-check + 架构复核 + packaging-hygiene）。
@@ -3747,6 +3774,12 @@ export function qualityGateRoutines(root: string, opts: QualityGateOptions): Rou
     // **它回答的问题**：「AC-971 读的那个主指标载体，最后一次测量是不是还在 24h 内」——按墙钟的
     // 重测（超阈值才 spawn 生产者一次），report-only，⛔ 不 ratchet、⛔ 不在 fan-in 热路径上。
     ...(opts.throughputAbRefreshRoutine ? [opts.throughputAbRefreshRoutine] : []),
+    // 第十八类：TASK-SEMANTIC 例程（同一「声明式 + 可观测」族：间隔与开关来自 `.quay/config.yml`
+    // `loop.routines:` 的 `routine: task-semantic` 条目）。缺席 ⇒ 不加入（老行为，内建四条不变）；
+    // 加入而声明写坏 ⇒ 仍装配并记 failed（坏配置的可观测面）。**与上面各条的区别**：它的单元是
+    // **任务正文的 section**（全量扫描 + 只对 dirty 做 extraction），⛔ 不写回 tasks/、⛔ 不立案、
+    // ⛔ 不进 fan-in 热路径。
+    ...(opts.taskSemanticRoutine ? [opts.taskSemanticRoutine] : []),
   ];
 }
 
@@ -4457,7 +4490,10 @@ export async function main(argv: string[]): Promise<number> {
   const probeArgv = probeRunnerCmd
     ? (prompt: string) => {
       const prefix = splitArgs(probeRunnerCmd as string);
-      return prefix.length === 0 ? launchArgv(PROBE_ROLE_DEFAULT, prompt, rootDir) : [...prefix, prompt];
+      // 同一「prompt → argv」净化面（本文件第 5 个构造点；spec 文本目前是仓库内的，但一条 spawn
+      // 就是一个 argv 边界 —— 不按「来源现在可信」分级，见 sanitizeNulForArgv 的注释）。
+      const safe = sanitizeNulForArgv(prompt);
+      return prefix.length === 0 ? launchArgv(PROBE_ROLE_DEFAULT, safe, rootDir) : [...prefix, safe];
     }
     : undefined;
   // ⛔ 不在这里拼规格根：probe 规格随插件发布，住在**本 kernel 的 plugin root** 下
@@ -4714,6 +4750,22 @@ export async function main(argv: string[]): Promise<number> {
     maxAgeHours: throughputAbRefresh.maxAgeHours,
   })}`);
 
+  // task-semantic 轨道：读 `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的声明
+  // （第三形态；同一个 loop.routines 读者，⛔ 不新造 section）。未声明 ⇒ 不装配（例程表逐条不变）；
+  // 声明了但 enabled:false/写坏 ⇒ 仍装配（disabled / failed 必须可观测，硬规则 3b）。
+  // ⚠️ 装配行**总是**打（含未声明）：一条 `routine:` 声明没被挂上，与「没人声明过」在启动记录上
+  //    必须不同形（硬规则 3b/9）。`unknownRoutineNames` 也打在同行——一个指向未实现内建名的声明
+  //    不会被静默吞掉。
+  const taskSemantic = taskSemanticRoutineFromRoutines(rootDir);
+  if (taskSemantic.unknownRoutineNames.length > 0) {
+    console.error(`quality-gate-driver: loop.routines 声明了未知的内建例程 —— ${taskSemantic.unknownRoutineNames.join(", ")}（未知名字不会被挂载；实现它的 host 必须自己登记）`);
+  }
+  console.error(`quality-gate-driver: ${formatTaskSemanticAssembly({
+    present: taskSemantic.present,
+    error: taskSemantic.error,
+    config: taskSemantic.config,
+  })}`);
+
   const routines = qualityGateRoutines(rootDir, {
     planCmd: planCmd ? splitArgs(planCmd) : null,
     judgeArgv: judgeCmd ? splitArgs(judgeCmd) : null,
@@ -4746,6 +4798,7 @@ export async function main(argv: string[]): Promise<number> {
     instrumentDecayRoutine: instrumentDecay.routine,
     hostReadinessRoutine: hostReadiness.routine,
     throughputAbRefreshRoutine: throughputAbRefresh.routine,
+    taskSemanticRoutine: taskSemantic.routine,
   });
 
   return runResidentQualityGateLoop({ root: rootDir, intervalMs: interval, once, maxRounds, roundLogFile, runId: resolvedRunId, json, pidFile, routines, routineWatchdogMs, kind: "quality" });

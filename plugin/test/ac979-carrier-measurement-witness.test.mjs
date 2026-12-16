@@ -36,7 +36,10 @@ import { parse as parseYaml } from "yaml";
 import {
   CARRIER_REL,
   CARRIER_SCHEMA,
+  GOAL_OUTCOME_DISPOSITION_FACT,
   PRODUCER_REL,
+  buildGoalOutcomeDispositionFact,
+  buildThroughputAbRefreshRoutine,
   buildThroughputAbRefreshTrigger,
   readCarrierMeasurement,
   readThroughputAbCarrier,
@@ -419,4 +422,234 @@ test("criterion negative controls flip — mutated copies go red in the expected
   const mutatedNoExit = criterion.replace(exitNeedle, "}");
   assert.notEqual(mutatedNoExit, criterion, "exit-1 clause removed");
   assert.equal(runCriterion(mutatedNoExit, both).status, 0, "⛔ 删掉 exit-1 子句 ⇒ failed,failed 必须翻成 0");
+});
+
+// ── (4) the goal-level verdict gets a DISPOSITION record (AC-988) ───────────────────────────────
+//
+// tasks/gap-meta-goal-outcome-disposition. The carrier's `goalOutcome.verdict` had exactly one reader
+// (⑤d) and that reader asks only "is a re-measure due" — so a carrier concluding `not-achieved` left
+// no record saying a goal-level disposition had been taken, and the mechanism's reply to a negative
+// verdict was to measure again. Every ENABLED round now also emits a `goal-outcome-disposition` Fact.
+//
+// What these arms judge:
+//   (1) the verdict is COPIED from the carrier — three different verdicts, so a hardcoded
+//       `not-achieved` cannot pass (hard rule 4: a structurally-true reading is not a measurement),
+//       and the kill switch still emits nothing but its own marker;
+//   (2) six NAMED refusals (the carrier's own unreadable states mirrored one-for-one, plus the two
+//       block-level ones and the unreadable verdict), none of which may share a shape with a
+//       recorded disposition (硬规则 3b);
+//   (3) AC-988's own criterion — the record THIS mechanism emits satisfies the goal-level consumer,
+//       and the criterion goes red when the record is moved before the window end, renamed, or
+//       carries another verdict (a judge that cannot be made red proves nothing).
+//
+// ⛔ Every arm runs in a throwaway temp root; the live carrier is never read here.
+const DISPOSITION_WINDOW_END = "2026-12-15T16:26:00.000Z";
+
+/** The production carrier's goal-level block (2026-12-15T18:04Z reading), parameterized by verdict. */
+function goalOutcomeBlock(verdict, over = {}) {
+  return {
+    evaluated: true,
+    goal: "GOAL-918",
+    verdict,
+    notMet: ["AC-968", "AC-974", "AC-975", "AC-988"],
+    guardrailViolations: ["firstLandingRate", "humanInterventionPerLandedTask", "regressionPerLandedTask", "workerRoundsPerTaskP95"],
+    contradictedAchieved: ["AC-973"],
+    reason: `relative improvement -19.29%, bootstrap 95% CI [-44.03%, 5.51%] ... (${verdict})`,
+    detail: null,
+    ...over,
+  };
+}
+
+const enabledRead = () => ({ present: false, config: { enabled: true, intervalMinutes: 120, maxAgeHours: 6 }, error: null });
+
+test("goal-outcome-disposition — the verdict is COPIED from the carrier, never re-derived", async () => {
+  const root = tmp("ac988-disposition-");
+  writeCarrier(root, carrierDoc({
+    windowEnd: DISPOSITION_WINDOW_END,
+    evaluated: true,
+    extra: { goalOutcome: goalOutcomeBlock("not-achieved") },
+  }));
+
+  // The WIRING arm: one enabled round hands back BOTH the round reading and the disposition.
+  const routine = buildThroughputAbRefreshRoutine(root, enabledRead());
+  const facts = await routine.run({ halted: false });
+  assert.equal(facts.length, 2, "一轮交出两条 Fact：轮读数 + goal 级处置");
+  assert.equal(facts[0].name, "throughput-ab-refresh", "第一条仍是轮读数（消费者按名字取，顺序不变）");
+  const disposition = facts.find((f) => f.name === GOAL_OUTCOME_DISPOSITION_FACT);
+  assert.ok(disposition, `every ENABLED round must hand over ${GOAL_OUTCOME_DISPOSITION_FACT}`);
+  assert.equal(disposition.value.disposition, "recorded");
+  assert.equal(disposition.state, "verified", "读到了 ⇒ verified —— ⛔ 不是因为 verdict 是好消息");
+  assert.equal(disposition.value.goal, "GOAL-918");
+  assert.equal(disposition.value.verdict, "not-achieved", "verdict 逐字来自载体");
+  assert.deepEqual(disposition.value.notMet, goalOutcomeBlock("not-achieved").notMet, "notMet 逐字");
+  assert.deepEqual(disposition.value.guardrailViolations, goalOutcomeBlock("not-achieved").guardrailViolations, "guardrailViolations 逐字");
+  assert.deepEqual(disposition.value.contradictedAchieved, ["AC-973"], "contradictedAchieved 逐字");
+  assert.equal(disposition.value.carrierWindowEnd, DISPOSITION_WINDOW_END, "记录点名它所描述的那个窗口");
+  assert.equal(disposition.value.outcome, "ran-with-clusters", "typed outcome stamped");
+
+  // ⛔ A builder that hardcoded `not-achieved` would pass the arm above. Two more verdicts prove the
+  // record TRACKS the carrier: `continue` and `achieved` must come back verbatim too.
+  for (const verdict of ["continue", "achieved"]) {
+    writeCarrier(root, carrierDoc({
+      windowEnd: DISPOSITION_WINDOW_END,
+      evaluated: true,
+      extra: { goalOutcome: goalOutcomeBlock(verdict) },
+    }));
+    const fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+    assert.equal(fact.value.disposition, "recorded");
+    assert.equal(fact.value.verdict, verdict, `verdict 必须随载体改变（got ${fact.value.verdict}）`);
+  }
+
+  // The kill switch is the ONE path that emits no disposition: a disabled routine must not keep
+  // producing a live reading (「关掉」必须是关掉整条例程).
+  const disabled = buildThroughputAbRefreshRoutine(root, { present: true, config: { enabled: false, intervalMinutes: null, maxAgeHours: 6 }, error: null });
+  const disabledFacts = await disabled.run({ halted: false });
+  assert.deepEqual(disabledFacts.map((f) => f.name), ["throughput-ab-refresh"], "enabled:false ⇒ 零处置读数");
+  assert.equal(disabledFacts[0].value.action, "disabled");
+});
+
+test("goal-outcome-disposition — six NAMED refusals, never a recorded disposition", () => {
+  const root = tmp("ac988-refusals-");
+
+  // (a) no carrier at all: there is no conclusion to dispose of — and that is its own word.
+  let fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  assert.equal(fact.state, "not-evaluated");
+  assert.equal(fact.value.disposition, "no-carrier");
+  assert.equal(fact.value.verdict, null, "未读到结论 ⇒ verdict 是 null，⛔ 不是空串");
+  assert.match(fact.reason, /no-carrier/);
+
+  // (a2) the carrier EXISTS but is not JSON — "there is none" and "it is unreadable" are different
+  //      facts, and ⛔ neither may borrow the other's word.
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(carrierPath(root), "{ not json", "utf8");
+  fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  assert.equal(fact.state, "not-evaluated");
+  assert.equal(fact.value.disposition, "carrier-unreadable");
+  assert.equal(fact.value.verdict, null);
+
+  // (a3) …and an artifact belonging to someone ELSE is a third fact.
+  writeCarrier(root, { schema: "someone.else-artifact", evaluated: true, candidate: { windowEnd: DISPOSITION_WINDOW_END } });
+  fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  assert.equal(fact.state, "not-evaluated");
+  assert.equal(fact.value.disposition, "foreign-schema");
+  assert.equal(fact.value.verdict, null);
+
+  // (b) a carrier written before goalOutcome existed (the block is absent, not empty).
+  writeCarrier(root, carrierDoc({ windowEnd: DISPOSITION_WINDOW_END, evaluated: true }));
+  fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  assert.equal(fact.state, "not-evaluated");
+  assert.equal(fact.value.disposition, "no-goal-outcome");
+  assert.equal(fact.value.verdict, null);
+
+  // (c) the producer's OWN refusal (`evaluated:false` + its named reason) is published verbatim —
+  //     a refused conclusion must never borrow the recorded shape.
+  writeCarrier(root, carrierDoc({
+    windowEnd: DISPOSITION_WINDOW_END,
+    evaluated: false,
+    extra: { goalOutcome: goalOutcomeBlock(null, { evaluated: false, verdict: null, reason: "goal-outcome-main-metric-not-evaluated", notMet: [] }) },
+  }));
+  fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  assert.equal(fact.state, "not-evaluated");
+  assert.equal(fact.value.disposition, "not-evaluated");
+  assert.equal(fact.value.verdict, null);
+  assert.equal(fact.value.reason, "goal-outcome-main-metric-not-evaluated", "生产者自己的具名原因逐字发布");
+  assert.match(fact.reason, /goal-outcome-main-metric-not-evaluated/);
+
+  // (d) `evaluated:true` with a NULL verdict — the producer never writes it, a foreign writer could.
+  //     ⛔ Never folds into "recorded with no verdict".
+  writeCarrier(root, carrierDoc({ windowEnd: DISPOSITION_WINDOW_END, evaluated: true, extra: { goalOutcome: goalOutcomeBlock(null, { verdict: null }) } }));
+  fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  assert.equal(fact.state, "not-evaluated");
+  assert.equal(fact.value.disposition, "unreadable-verdict");
+  assert.equal(fact.value.verdict, null);
+
+  // (e) a verdict word the producer cannot emit (`GOAL_OUTCOME_VERDICTS` is imported, not copied).
+  writeCarrier(root, carrierDoc({ windowEnd: DISPOSITION_WINDOW_END, evaluated: true, extra: { goalOutcome: goalOutcomeBlock("probably-fine") } }));
+  fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  assert.equal(fact.state, "not-evaluated");
+  assert.equal(fact.value.disposition, "unreadable-verdict");
+  assert.match(fact.reason, /achieved\|continue\|not-achieved/, "拒绝原因点名生产者的闭集");
+
+  // (f) `evaluated:true` with no goal id — the record would have no addressee.
+  writeCarrier(root, carrierDoc({ windowEnd: DISPOSITION_WINDOW_END, evaluated: true, extra: { goalOutcome: goalOutcomeBlock("not-achieved", { goal: null }) } }));
+  fact = buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root));
+  assert.equal(fact.state, "not-evaluated");
+  assert.equal(fact.value.disposition, "unreadable-verdict");
+  assert.equal(fact.value.goal, null);
+});
+
+const GOALS_DIR_AC988 = path.join(REPO_ROOT, "goals");
+
+/** Load AC-988's criterion from its goal record. Unparseable ⇒ THROW (the test goes red), never a
+ *  skip: a criterion this file cannot read is exactly the state AC-988 forbids. */
+function loadAc988Criterion() {
+  const files = fs.readdirSync(GOALS_DIR_AC988).filter((n) => /^AC-988-.*\.md$/.test(n));
+  assert.equal(files.length, 1, `exactly one goals/AC-988-*.md record (found ${JSON.stringify(files)})`);
+  const text = fs.readFileSync(path.join(GOALS_DIR_AC988, files[0]), "utf8");
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  assert.ok(front, "AC-988 record has YAML frontmatter");
+  const doc = parseYaml(front[1]);
+  const criterion = doc && doc.criterion;
+  assert.equal(typeof criterion, "string", "AC-988.criterion parses out as a string");
+  assert.ok(criterion.length > 1000, `folded criterion is > 1000 chars, got ${criterion.length}`);
+  assert.ok(criterion.startsWith('node -e "'), `criterion starts with node -e ", got ${criterion.slice(0, 20)}`);
+  assert.ok(criterion.includes("goal-outcome-disposition"), "the criterion really looks for this Fact name");
+  return criterion;
+}
+
+/** Append `records` as `.quay/quality-round.jsonl` under `dir` (the shape the quality loop writes). */
+function writeRoundLog(dir, records) {
+  fs.mkdirSync(path.join(dir, ".quay"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".quay", "quality-round.jsonl"), records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+}
+
+/** Run a criterion verbatim (`bash -c`) with `dir` as cwd. */
+function runCriterionIn(dir, criterion) {
+  const out = spawnSync("bash", ["-c", criterion], { cwd: dir, encoding: "utf8", timeout: 60_000 });
+  return { status: out.status, stdout: String(out.stdout ?? ""), stderr: String(out.stderr ?? "") };
+}
+
+test("AC-988's own criterion — the emitted record satisfies it, and the criterion can go red", () => {
+  const criterion = loadAc988Criterion();
+  const dir = tmp("ac988-criterion-");
+  writeCarrier(dir, carrierDoc({
+    windowEnd: DISPOSITION_WINDOW_END,
+    evaluated: true,
+    extra: { goalOutcome: goalOutcomeBlock("not-achieved") },
+  }));
+  // The record under judgement is the one the PRODUCER builds from that carrier — ⛔ not a hand-typed
+  // fact, so a shape drift between mechanism and judge reds here instead of in production.
+  const emitted = buildGoalOutcomeDispositionFact(dir, readThroughputAbCarrier(dir));
+  assert.equal(emitted.value.disposition, "recorded", "the fixture carrier really yields a disposition");
+  const roundAt = (ts, fact = emitted) => ({ ts, facts: [fact] });
+  const AFTER_WINDOW = "2026-12-15T17:30:00.000Z";
+  const BEFORE_WINDOW = "2026-12-15T16:00:00.000Z";
+
+  // Positive arm: a round that emitted this record at/after the carrier's window end.
+  writeRoundLog(dir, [roundAt(AFTER_WINDOW)]);
+  const ok = runCriterionIn(dir, criterion);
+  assert.equal(ok.status, 0, `判据必须在这个记录上 exit 0 (got ${ok.status}: ${ok.stderr})`);
+  assert.ok(ok.stdout.includes("not-achieved"), `stdout 照实打印 verdict: ${ok.stdout}`);
+
+  // ⛔ Falsifiability 1 — the same record BEFORE the carrier's window end is not a disposition of it.
+  writeRoundLog(dir, [roundAt(BEFORE_WINDOW)]);
+  assert.equal(runCriterionIn(dir, criterion).status, 1, "窗口终点之前的记录不得读成处置");
+
+  // ⛔ Falsifiability 2 — a record carrying ANOTHER verdict does not dispose of this one.
+  writeRoundLog(dir, [roundAt(AFTER_WINDOW, { ...emitted, value: { ...emitted.value, verdict: "continue" } })]);
+  assert.equal(runCriterionIn(dir, criterion).status, 1, "记录的 verdict 必须与载体一致");
+
+  // ⛔ Falsifiability 3 — the judgment is by NAME, not by a substring of prose.
+  writeRoundLog(dir, [roundAt(AFTER_WINDOW, { ...emitted, name: `${GOAL_OUTCOME_DISPOSITION_FACT}-copy` })]);
+  assert.equal(runCriterionIn(dir, criterion).status, 1, "改名后的 fact 不算处置记录");
+
+  // ⛔ Falsifiability 4 — a carrier whose conclusion is NOT evaluated is a not-evaluated state for
+  // the judge (exit 3): an unmeasured state must never read as a pass.
+  writeCarrier(dir, carrierDoc({
+    windowEnd: DISPOSITION_WINDOW_END,
+    evaluated: true,
+    extra: { goalOutcome: goalOutcomeBlock(null, { evaluated: false, verdict: null, reason: "goal-outcome-main-metric-not-evaluated" }) },
+  }));
+  writeRoundLog(dir, [roundAt(AFTER_WINDOW)]);
+  assert.equal(runCriterionIn(dir, criterion).status, 3, "未评估的结论 ⇒ exit 3");
 });

@@ -8,16 +8,26 @@ allowed-tools: Bash, Read
 
 ## Host mapping
 
-This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+This skill ships in all four host packages (`plugin/hosts.json` → `portableSkills`). The Method
 below is host-neutral; only the harness spellings differ:
 
-| Capability | Claude Code | Codex | agy |
-|---|---|---|---|
-| invoke | `/quay:drivers` (or `Skill(drivers)`) | `$drivers`, or read `SKILL.md` and follow it | `/drivers`, or read `SKILL.md` and follow it |
-| subagent | not used by this skill (the start script is launched in this session) | same — serial in-session | same — serial in-session |
-| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session |
-| MCP | the quay CLI/scripts (no MCP tool required) | same CLI, via the plugin package root | same CLI, via the agy plugin dir or the stable dist `~/.local/share/quay/quay.js` |
-| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
+| Capability | Claude Code | Codex | agy | CodeBuddy |
+|---|---|---|---|---|
+| invoke | `/quay:drivers` (or `Skill(drivers)`) | `$drivers`, or read `SKILL.md` and follow it | `/drivers`, or read `SKILL.md` and follow it | `/drivers`, or read `SKILL.md` and follow it |
+| subagent | not used by this skill (the start script is launched in this session) | same — serial in-session | same — serial in-session | same — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session | not available — do the work in this session |
+| MCP | the quay CLI/scripts (no MCP tool required) | same CLI, via the plugin package root | same CLI, via the agy plugin dir or the stable dist `~/.local/share/quay/quay.js` | same CLI, via the installed package dir or the stable dist `~/.local/share/quay/quay.js` |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` | the installed package dir, or the stable dist `~/.local/share/quay/quay.js` |
+
+**No-subagent hosts run the start serially in this session** — `start-drivers.ts` is launched
+in-process; there is no dispatch to fall back FROM, so the serial path is the only path. **Fail-closed
+conditions** on every host, CodeBuddy included: (a) an unavailable subagent/session primitive is
+never a reason to claim independent verification — the start result is a same-session reading and
+must be labelled as such, never reported as an independent audit (an audit that did not run cannot
+be fabricated); (b) `start-drivers.ts` refusing (worktree root, halted kind, blocked activation
+safety check) is a real reading: report the refusal's own named cause and stop, ⛔ never re-run the
+CLI by hand to force the drivers up; (c) a gate that refuses is never force-passed — route to
+`needs-human` with the refusal quoted instead of reporting the driver as running.
 
 Bring a quay project's **promotion driver**, **worker driver**, and **web server** into the running
 state with a single in-session call — no hand-typed `quay driver` / `quay serve` CLI commands, no

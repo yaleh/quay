@@ -131,7 +131,11 @@ export function readOwnScopes(roots, prefixes = SHARED_HOST_SCOPE_PREFIXES) {
     }
     for (const line of String(r.stdout || "").split("\n")) {
       const unit = line.trim().split(/\s+/)[0];
-      if (!unit || !unit.endsWith(".scope")) continue;
+      // `.service` too: since 2026-12-16 `quay driver start` spawns the anchor as
+      // `quay-anchor-*.service` (gap-anchor-transient-scope-has-no-restart-policy), and a reaper
+      // that only recognised `.scope` would silently leave every test-started anchor running —
+      // the exact leak this helper exists to close, now invisible to it.
+      if (!unit || !(unit.endsWith(".scope") || unit.endsWith(".service"))) continue;
       for (const stem of wanted) if (unit.startsWith(stem)) units.add(unit);
     }
   }

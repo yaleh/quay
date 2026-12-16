@@ -1,15 +1,24 @@
 #!/usr/bin/env node --experimental-strip-types
 /**
- * codebuddy-stage1-selfcheck.ts — the Stage-1 reading for the CodeBuddy MCP-only host.
- * (task gap-codebuddy-mcp-only-host-onboarding, AC2–AC5; consumes gap-codebuddy-mcp-phase0-probe)
+ * codebuddy-stage1-selfcheck.ts — the Stage-1 reading for the CodeBuddy host.
+ * (tasks gap-codebuddy-mcp-only-host-onboarding AC2–AC5 → gap-codebuddy-skill-package-parity,
+ *  which flipped the delivery arms on 2026-12-15; consumes gap-codebuddy-mcp-phase0-probe)
  *
  * ── WHAT THIS PROVES, AND WHAT IT DELIBERATELY DOES NOT ────────────────────────────────────────
- * CodeBuddy is declared `interactive` + MCP-ONLY in `plugin/hosts.json` (`skills.set: "none"`):
- * it receives the quay task-management MCP server and NO skill, and it never starts a driver.
- * This check takes the readings that make that claim falsifiable:
+ * ⚠️ 2026-12-15 (task gap-codebuddy-skill-package-parity, human ruling option C): CodeBuddy is no
+ * longer MCP-only. It is declared `interactive` + `{set:"portable", delivery:"package"}` and
+ * receives the SAME 12 portable skills as Codex/agy, after Phase 1 measured all six delivery arms
+ * as passed (docs/evidence/codebuddy-skill-delivery-measurement.json). The two declaration arms
+ * flipped accordingly: `declaration.skillsNone` → `declaration.skillsDelivered` (a COUNT of what the
+ * package carries) and `declaration.noDriverSkillsDelivered` → `declaration.executionSkillsFailClosed`
+ * (the wording that makes delivering `execute`/`loop-driver`/`drivers` defensible). Role stays
+ * `interactive`: no driver primitive, no cross-session delivery.
  *
- *   1. DECLARATION   — `hosts.codebuddy` is `interactive`, delivers no skill set, and no package /
- *                      skills tree exists for it. A declaration drifting into skill delivery reds.
+ * This check takes the readings that make the claim falsifiable:
+ *
+ *   1. DECLARATION   — `hosts.codebuddy` is `interactive`, declares package delivery, carries every
+ *                      declared portable skill, and each execution skill states its fail-closed
+ *                      clauses. A declaration drifting in EITHER direction reds.
  *   2. TRACKED CONFIG — `plugin/codebuddy/mcp_config.json` is STRICT JSON, names the stable dist
  *                      `~/.local/share/quay/quay.js mcp`, and carries no machine-absolute path.
  *   3. INSTALL        — the REAL installer (one implementation: codebuddy-mcp-install.ts) runs into
@@ -164,6 +173,29 @@ function looksUnauthenticated(text: string): boolean {
 
 // ── 1. the declaration (hosts.json) ─────────────────────────────────────────────────────────────
 
+/**
+ * The three fail-closed clauses a host that receives the EXECUTION-SURFACE skills must state in its
+ * `## Host mapping` (task gap-codebuddy-skill-package-parity, AC2/AC5; human ruling 2026-12-15).
+ * They are the whole risk of granting `execute` / `loop-driver` / `drivers` to a host with no
+ * subagent primitive: a serial run is allowed, a FABRICATED independent audit is not, and a gate
+ * refusal is not a disagreement to be overcome. Each predicate is a phrase the body must carry —
+ * a prose mention elsewhere in the file does not count (the section slice is positional).
+ */
+const FAIL_CLOSED_CLAUSES: Array<{ id: string; match: (section: string) => boolean }> = [
+  { id: 'serial-fallback', match: (t) => /\bserial(ly)?\b/i.test(t) },
+  { id: 'independent-audit-not-fabricated', match: (t) => /independent/i.test(t) && /\baudit/i.test(t) },
+  { id: 'gate-refusal-not-force-passed', match: (t) => /\bgate\b/i.test(t) && /refus/i.test(t) && /(?:never|⛔|not)\b[^.\n]{0,140}(?:force|push|pass)/i.test(t) },
+]
+
+/** The section body of a `## … Host mapping …` heading, to the next `## ` heading (or EOF). */
+function hostMappingSection(text: string): string | null {
+  const m = text.match(/^##\s+.*Host mapping.*$/im)
+  if (!m) return null
+  const rest = text.slice((m.index ?? 0) + m[0].length)
+  const next = rest.search(/^##\s+/m)
+  return next >= 0 ? rest.slice(0, next) : rest
+}
+
 function checkHostDeclaration(): void {
   const hosts = readJsonOrNull<any>(HOSTS_FILE)
   const h = hosts?.hosts?.codebuddy
@@ -174,36 +206,42 @@ function checkHostDeclaration(): void {
   readings.declaration = { role: h.role, skills: h.skills, mcpKind: h.mcp?.kind ?? null }
   push('declaration.codebuddy', h.role === 'interactive' ? 'passed' : 'failed',
     `hosts.codebuddy.role=${JSON.stringify(h.role ?? null)} (must be "interactive" — CodeBuddy must never be a driver)`)
-  const none = h.skills?.set === 'none' && h.skills?.delivery === 'none'
-  push('declaration.skillsNone', none ? 'passed' : 'failed',
-    `hosts.codebuddy.skills=${JSON.stringify(h.skills ?? null)} (must be {set:"none", delivery:"none"} — MCP-only)`)
-  // The DELIVERED surface must carry no driver skill and no skills tree at all.
+  // ── the DELIVERY arm (flipped 2026-12-15: this arm used to assert `skills.set === "none"`) ────
+  // The direction changed because Phase 1 MEASURED delivery, not because the old claim was wrong for
+  // its date. It is a COUNT of what the package actually carries, never a boolean on the declaration:
+  // a declaration saying `portable` while the tree carries nothing is the failure mode to catch.
+  const declared = h.skills ?? {}
+  const declaredOk = declared.set === 'portable' && declared.delivery === 'package'
   const pkgDir = path.join(PLUGIN_ROOT, 'codebuddy')
-  const hasSkillsTree = exists(path.join(pkgDir, 'skills'))
-  const delivered = exists(pkgDir) ? walk(pkgDir).filter((f) => FORBIDDEN_DELIVERED_SKILLS.some((s) => f.split(path.sep).includes(s))) : []
-  push('declaration.noDriverSkillsDelivered', !hasSkillsTree && delivered.length === 0
-    ? 'passed'
-    : 'failed',
-  hasSkillsTree
-    ? `${pkgDir}/skills exists — an MCP-only host must ship no skill tree`
-    : delivered.length === 0
-      ? `plugin/codebuddy/ carries no ${FORBIDDEN_DELIVERED_SKILLS.join('/')} skill (${FORBIDDEN_DELIVERED_SKILLS.length} checked)`
-      : `plugin/codebuddy/ delivers driver skill(s): ${delivered.slice(0, 5).join(', ')}`)
-}
+  const portable: Array<{ name?: unknown }> = Array.isArray(hosts?.portableSkills) ? hosts.portableSkills : []
+  const missing = portable
+    .map((s) => String(s?.name ?? ''))
+    .filter((n) => n !== '' && !exists(path.join(pkgDir, 'skills', n, 'SKILL.md')))
+  const delivered = portable.length - missing.length
+  push('declaration.skillsDelivered',
+    declaredOk && portable.length > 0 && missing.length === 0 ? 'passed' : 'failed',
+    `hosts.codebuddy.skills=${JSON.stringify(declared)} (must be {set:"portable", delivery:"package"}); ` +
+      `plugin/codebuddy/skills/ carries ${delivered}/${portable.length} declared skill(s)` +
+      (missing.length === 0 ? '' : `; MISSING: ${missing.join(', ')}`))
 
-function walk(dir: string): string[] {
-  const out: string[] = []
-  const rec = (d: string) => {
-    let entries: fs.Dirent[] = []
-    try { entries = fs.readdirSync(d, { withFileTypes: true }) } catch { return }
-    for (const e of entries) {
-      const p = path.join(d, e.name)
-      if (e.isDirectory()) rec(p)
-      else out.push(p)
-    }
+  // ── the fail-closed wording arm (replaces `declaration.noDriverSkillsDelivered`) ─────────────
+  // Handing this host `execute` / `loop-driver` / `drivers` is only defensible because each of them
+  // states what it will NOT do. A delivered execution skill whose mapping is silent about the
+  // serial fallback, the un-fabricable independent audit, or the un-forceable gate refusal has lost
+  // the wording that made the grant safe — so the wording is judged HERE, per skill and per clause.
+  const silent: string[] = []
+  for (const name of FORBIDDEN_DELIVERED_SKILLS) {
+    const text = readText(path.join(PLUGIN_ROOT, 'skills', name, 'SKILL.md'))
+    if (text === null) { silent.push(`${name}: SKILL.md unreadable`); continue }
+    const section = hostMappingSection(text)
+    if (section === null) { silent.push(`${name}: no "## Host mapping" section`); continue }
+    const missingClauses = FAIL_CLOSED_CLAUSES.filter((c) => !c.match(section)).map((c) => c.id)
+    if (missingClauses.length > 0) silent.push(`${name}: missing ${missingClauses.join(', ')}`)
   }
-  rec(dir)
-  return out
+  push('declaration.executionSkillsFailClosed', silent.length === 0 ? 'passed' : 'failed',
+    silent.length === 0
+      ? `all ${FORBIDDEN_DELIVERED_SKILLS.length} delivered execution skills state ${FAIL_CLOSED_CLAUSES.map((c) => c.id).join(' / ')} in their ## Host mapping`
+      : `${silent.length}/${FORBIDDEN_DELIVERED_SKILLS.length} delivered execution skill(s) carry incomplete fail-closed wording: ${silent.join('; ')}`)
 }
 
 // ── 2. the tracked declaration ──────────────────────────────────────────────────────────────────

@@ -130,7 +130,7 @@ import { TASK_STATUS } from "./task-status.ts";
 // P50/P95 走【唯一分位叶子】（dist-stats.ts）：nearest-rank 索引数学只在那里声明，
 // ⛔ 不在本文件再推导 `ceil(p·n)−1`（dist-stats-ssot.test.mjs ⑧b 按位置钉死这一点）。
 import { quantile } from "./dist-stats.ts";
-import { extractSection, countAcCheckboxes, fetchTaskStatusAtRef, parseFrontmatterCompletely, frontmatterGoalAc, parseTask, readDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
+import { countAcCheckboxes, fetchTaskStatusAtRef, parseFrontmatterCompletely, frontmatterGoalAc, parseTask, readDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
 // PROMPT-COMPACT packet 的 `## Touches` 读数走【唯一解析器】（touches-parser.ts，ADR-004 单一真相源）；
 // ⛔ 不在本文件再写一份 bullet 解析（两份解析器对同一行的判断会分叉）。
 import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
@@ -158,8 +158,7 @@ import { lookupGoalBranchMode } from "./target-identity-literal-check.ts";
 import { splitTaskFile, statusFromFrontmatter, patchStatusField, commitTaskFile } from "./task-ops.ts";
 import { repoRoot } from "./repo-root.ts";
 // escapeRegExp 的消费者已随 hasLiveWorkerForTask 迁到 driver-shared.ts；本文件不再直接使用它。
-import { parseTouchEntriesWithTags } from "./touches-parser.ts";
-import { parseLoadSensitiveAnnotation } from "./known-load-sensitive.ts";
+// parseLoadSensitiveAnnotation 的唯一消费者（relatedness 信号2）已随整簇迁到 worker-retry-exemption.ts。
 // AC150-3：资源门判定 + 控制态 + 身份闸 + MCP 控制面，抽到 driver-shared.ts 供 promotion-driver 复用
 // （函数级复用，⛔ 非复制粘贴）。本文件仍 re-export 保持旧 import 面（worker-driver.test.mjs 等）。
 import {
@@ -391,7 +390,6 @@ import {
   WORKER_STDERR_TAIL_MAX_BYTES,
   classifyQuickDeathCause,
   isQuickDeath,
-  normalizeAssertionSignature,
   recordQuickDeathBackoff,
   type ExitedNotLandedOutcome,
   type QuickDeathBackoffConfig,
@@ -434,6 +432,112 @@ export type {
   QuickDeathRecord,
   WorkerOutcomeEvent,
 } from "./worker-pool.ts";
+// suite 红【归因】与重试豁免的整簇（R7 relatedness + 静态相位归因 + 十态 verdict + 语义兜底台账 +
+// per-run OOM 证据读取）已抽到 worker-retry-exemption.ts
+// （gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revaluation-t）。该簇在本文件里
+// 是依赖闭合的（只读任务体 / suite 日志 / 耐久台账，不调用本文件的编排或落盘函数）⇒ 单向边、无值环。
+// 下面两条语句是【同一处】的两半（同 worker-fan-in 块的先例）：
+//   · import —— 本文件仍需【直接调用】的符号（⛔ `export { … } from` 不建立本地绑定，不能替代）；
+//   · re-export —— 既有 test 文件对 worker-driver.ts 的 import 面逐字不变，零测试迁移成本。
+import {
+  taskTouches,
+  continueRelatednessNote,
+  compactRelatednessNote,
+  suiteTokenDetail,
+  retryExemptionDoesNotCount,
+  RETRY_EXEMPTION_WINDOW_MS_DEFAULT,
+  aggregateRerunFlakes,
+  SEMANTIC_FALLBACK_GATE_ACTOR,
+  appendSemanticFallbackRecord,
+  aggregateSemanticFallback,
+  withRecordedSuiteSignatures,
+  judgeRetryExemption,
+  readInfraBudget,
+  confirmedInfraSubtype,
+  type RetryExemptionVerdict,
+  type RetryExemptionJudgment,
+  type SemanticFallbackOutcome,
+  type SemanticFallbackRecord,
+} from "./worker-retry-exemption.ts";
+export {
+  parseStaticCheckFailures,
+  namedArtifactHitsDelta,
+  taskTouches,
+  taskDeltaFiles,
+  computeDeltaPaths,
+  directImportRels,
+  classifyDeltaRelatedness,
+  classifyLoadSensitive,
+  relatednessSignalsFor,
+  formatRelatednessNote,
+  continueRelatednessNote,
+  compactRelatednessNote,
+  suiteTokenDetail,
+  retryExemptionDoesNotCount,
+  RETRY_EXEMPTION_WINDOW_MS_DEFAULT,
+  assertionSignaturesFromSuiteLog,
+  aggregateRerunFlakes,
+  SEMANTIC_FALLBACK_LEDGER_REL,
+  SEMANTIC_FALLBACK_GATE_ACTOR,
+  appendSemanticFallbackRecord,
+  aggregateSemanticFallback,
+  suiteRedAttemptsInWindow,
+  withRecordedSuiteSignatures,
+  suiteRunIdFromOutcome,
+  readSuiteMemoryEvidence,
+  suiteOomReason,
+  judgeRetryExemption,
+  // gap-suite-infra-abort-retry-budget：独立的基建重试预算读数（AC6 的生产读面 = round 记录的
+  // `infra_budget`；这两个名字同时是单测 / 事后取证的入口）。
+  readInfraBudget,
+  confirmedInfraSubtype,
+  INFRA_RETRY_BUDGET_DEFAULT,
+} from "./worker-retry-exemption.ts";
+export type {
+  RelatednessVerdict,
+  RelatednessSignal,
+  StaticPhaseFailureParse,
+  RetryExemptionVerdict,
+  RetryExemptionJudgment,
+  InfraBudgetReading,
+  InfraBudgetAttempt,
+  InfraBudgetGeneration,
+  InfraSubtype,
+  SuiteIncompleteEvidence,
+  RerunFlakeRow,
+  SemanticFallbackPhase,
+  SemanticFallbackOutcome,
+  SemanticFallbackRecord,
+  SemanticFallbackLanding,
+  SemanticFallbackReport,
+  SuiteRedAttempt,
+} from "./worker-retry-exemption.ts";
+// R9 配置解析整簇（signalExitCode / resolveConcurrency / 六个 parse* + 两个缺省常量）已抽到
+// worker-config.ts（tasks/gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-
+// revaluation-t）。纯解析、单向依赖 driver-config ⇒ 无值环；下面同样是 import + re-export 两半：
+// 本文件 --<flag> 的 CLI 主流程仍【直接调用】这些函数，而既有 test 文件的 import 面逐字不变。
+import {
+  signalExitCode,
+  resolveConcurrency,
+  parseTimeoutMs,
+  parseIntervalMs,
+  parseReconcileIntervalSecs,
+  parseMaxRetries,
+  parseDispatchWakeMode,
+  parseDispatchWakeDebounceMs,
+} from "./worker-config.ts";
+export {
+  RESIDENT_INTERVAL_MS_DEFAULT,
+  RECONCILE_INTERVAL_SECS_DEFAULT,
+  signalExitCode,
+  resolveConcurrency,
+  parseTimeoutMs,
+  parseIntervalMs,
+  parseReconcileIntervalSecs,
+  parseMaxRetries,
+  parseDispatchWakeMode,
+  parseDispatchWakeDebounceMs,
+} from "./worker-config.ts";
 // 可恢复长实验的簿记（manifest / checkpoint / 身份指纹 / resume 计划）住在 experiment-manifest.ts；
 // 本文件只 import 它的纯函数来把「哪些 stage 已付过钱」写进派发 prompt（见 experimentResumeClause）。
 // ⛔ 反向 import 会造新的 value SCC（import-graph-check shrink-only 棘轮，基线 valueSccs=0 ⇒ 直接红）。
@@ -475,9 +579,8 @@ import {
   resolveScopedGateCommand,
   // suite 日志失败行解析（gap-suite-failure-attribution-third-party-layout 的实现）随本模块对 fan-in 的
   // 反向依赖迁到 worker-fan-in.ts —— 机械 fan-in 的【本轮重跑失败文件】也要这份读数，而 worker-fan-in
-  // ⛔ 不能 import 本文件（值环）。单一真相源住在被依赖的下层，本文件只 re-export 给既有消费者。
-  parseSuiteLogFailures,
-  failingTestFilesFromSuiteLog,
+  // ⛔ 不能 import 本文件（值环）。单一真相源住在被依赖的下层；本文件只在下面 `export { … }` 处再导出
+  // 给既有消费者（本地无调用点 ⇒ 这里不再 import，⛔ 留一个未用绑定只会骗过「谁在用」的读数）。
   // gap-fanin-suite-gate-no-baseline-equivalent-exception：既存红死锁的电路断路器（AC4）。判定住在
   // worker-fan-in.ts（耐久载体的写者与签名的定义处），本文件只消费它的读数 ⇒ 单一真相源。
   baselineRedDeadlockReading,
@@ -891,19 +994,10 @@ export const MAX_TASK_SUBAGENTS_ENV = "QUAY_MAX_TASK_SUBAGENTS";
 // WORKER_PROCESS_NAME / resolveWorkerProcessName 已抽到 driver-shared.ts（duration-report 必须用同一份
 // 判定；本文件 re-export 保持旧 import 面）。见该文件「worker 进程身份」一节。
 
-/** 常驻循环【无在飞 worker 且瞬时 WAIT】时的轮询间隔（ms，测试缝经 --interval 传小值）。与
- *  promotion-driver 的 INTERVAL_MS_DEFAULT 同语义：resource-gate-wait / pool-empty 是瞬时态
- *  （闸随负载降会放行、池随 promotion-driver 持续补），等 intervalMs 后重读而非退出
- *  （gap-worker-driver-stopreason-latch-permanent-stop）。AC155：值从 driver-config 的
- *  drivers.yml 派生（单一真相源，⛔ 本文件不再有独立字面量）。 */
-export const RESIDENT_INTERVAL_MS_DEFAULT = defaultDriverConfig().worker.intervalMs;
-
-/** 协调地板（gap-worker-driver-reconcile-interval，SPEC §5.5）的缺省周期：至少每 N 秒协调一次，
- *  哪怕所有边沿事件（worker 退出）都丢了 ⇒ 降级「慢但正确」而非「静默停摆」（AC155 AC3 兜底轮询）。
- *  缺省【保守】——协调一趟只是读文件+扫进程+算 diff（配合异步化后廉价且有界），300s = 5 分钟：
- *  远小于停摆窗口（今日实测 1h48m），又不会高频重算 ready 池浪费资源（硬规则 4 推论：成本结构已知
- *  为「廉价」后才设值）。AC155：值从 driver-config 的 drivers.yml 派生（单一真相源）。 */
-export const RECONCILE_INTERVAL_SECS_DEFAULT = defaultDriverConfig().worker.reconcileIntervalSecs;
+// RESIDENT_INTERVAL_MS_DEFAULT / RECONCILE_INTERVAL_SECS_DEFAULT 两个缺省常量已随 R9 配置解析整簇迁到
+// worker-config.ts（tasks/gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-
+// revaluation-t）：它们的唯一消费者就是那里的两个 parse*（值仍派生自 driver-config，⛔ 无字面量）。
+// 见顶部 import/re-export 块。
 
 // ── 纯函数（可单测） ───────────────────────────────────────────────────────────────────────────────
 
@@ -3016,6 +3110,30 @@ export function computeWorkerRoundRecord(opts: {
    *  kind ∈ count-and-retry / stop-terminal——两取值可区分（AC3，硬规则 3b：读不懂的 verdict 不得与
    *  「已归因」共用同一动作）。缺省/空 = 本轮无该判定。 */
   exitedNotLandedStops?: Array<{ task: string; kind: string; verdict: string; reason: string; suiteLogHash: string | null }>;
+  /** gap-suite-infra-abort-retry-budget（AC6）：本轮逐任务的 infra 预算读数（代际边界 / 计入与排除计数 /
+   *  verdict 类 / ambiguous / 剩余预算）。三态（硬规则 3b）：
+   *    非空 — 跑过该判定（每一条 exited-not-landed 尝试一条读数）；
+   *    []   — 跑过该步、本轮无 exited-not-landed 尝试（⛔ 与「没跑」可区分）；
+   *    null — 本轮**没跑**该判定（缺省；例如 `--mechanical-fan-in` 这类不派发 worker 的进程、或在
+   *           exited-not-landed 分支之前就抛错的 error 轮）。 */
+  infraBudget?: Array<{
+    task: string;
+    evaluated: boolean;
+    kind: string;
+    budget: number;
+    remaining: number | null;
+    generation: { kind: string; id: string; eventId: string | null; carrierEpoch: string | null; seq: number | null; order: number | null; at: string | null };
+    includedCount: number;
+    confirmedCount: number;
+    confirmedSubtypes: Record<string, number>;
+    verdictCounts: Record<string, number>;
+    excludedPreReset: number;
+    excludedPreResetConfirmed: number;
+    ambiguousCount: number;
+    duplicateRecords: number;
+    corruptLines: number;
+    summary: string;
+  }>;
   /** 本轮 superseded worktree 回收结果（gap-superseded-task-residual-worktree-never-reclaimed AC7）：
    *  { candidateCount, reclaimed, skipped, perTask }。候选数为 0 时 candidateCount=0（⛔ 不省略——「跑过
    *  且无候选」与「压根没跑」在载体上可区分，硬规则 4 推论三的读生产载体半边）。缺省 null = 没跑该步
@@ -3087,6 +3205,10 @@ export function computeWorkerRoundRecord(opts: {
     reconciled_needs_human: opts.reconciledNeedsHuman ?? [],
     retry_exemptions: opts.retryExemptions ?? [],
     exited_not_landed_stops: opts.exitedNotLandedStops ?? [],
+    // gap-suite-infra-abort-retry-budget（AC6）：本轮逐任务的 infra 预算读数（三态：非空 / [] 跑过 /
+    // null 没跑该步）。与 exited_not_landed_stops 并列而不是塞进去：后者是「该怎么处置这条失败」，
+    // 前者是「基建预算在这一代的账」，两个量可以各自独立地缺失。
+    infra_budget: opts.infraBudget ?? null,
     superseded_reclaim: opts.supersededReclaim ?? null,
     // gap-ac271-finish-step-needs-self-acting-carrier：本轮 release 分支 janitor 读数（枚举为空也记，
     // ⛔ 不省略——「跑过且无分支可处理」与「没跑该步」在载体上可区分；后者为 null）。
@@ -3875,1342 +3997,13 @@ function continueSuiteLogNote(attempts: ExitedNotLandedAttempt[]): string {
   return "";
 }
 
-// ── 续做 prompt delta-relatedness 信号 (gap-continue-prompt-delta-relatedness-note) ──────────────────
-//
-// 续做 prompt 已带前 N 次尝试清单 + suite 日志路径 + 冲突消解协议，唯独缺「这次 suite 失败的测试与
-// 本任务改动是否相关」这条机械信号——worker 每次续做都要从零判断「这次红是不是我的问题」。本段补两条
-// 【纯结构性计算、不调 LLM】的信号：
-//   信号1 delta 相关性：失败测试文件本身是否在本任务 `## Touches` / 实际 diff 里；不在，再查一跳导入
-//   （失败测试直接 import 的源文件）是否与本任务改动文件相交。
-//   信号2 load-sensitive 注册表命中：失败测试文件是否已 `@load-sensitive` 标注（复用 known-load-
-//   sensitive.ts 的注解解析，⛔ 不新造分类）。这是一条【事前存在、独立于本次失败】的证据。
-// ⛔ 边界（不做什么）：只产提示不产「跳过」判断；读不懂 ⇒ "unknown"，不与「无关/未标注」同形（硬规则 3b）。
+// ── R7 relatedness / 静态相位归因 / 重试豁免 → 已迁往 worker-retry-exemption.ts ────────────────────────
+// gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revaluation-t：这一簇在【本文件】里
+// 是依赖闭合的（只读任务体 / suite 日志 / 耐久台账，不调用本文件的任何编排或落盘函数）⇒ 整簇抽到
+// worker-retry-exemption.ts，本文件反向 import 并 re-export。⛔ 判定语义零改动：搬的是位置，不是判据。
+// ⛔ 方向只能这一个：worker-retry-exemption.ts ⛔ 不 import 本文件（否则成值环，import-graph-check 的
+// valueSccs 棘轮基线 = 0 ⇒ 直接红）。
 
-/** 信号 verdict 词表：related / unrelated（信号1 正常结论）、load-sensitive / not-annotated（信号2 正常
- *  结论）、unknown（读不懂的独立取值，⛔ 与任何正常结论共用措辞）。 */
-export type RelatednessVerdict = "related" | "unrelated" | "load-sensitive" | "not-annotated" | "unknown";
-
-/** 一条 delta-relatedness 信号。可扩展输出结构（信号3「同一 runId 连续失败同一测试」落地时追加条目，
- *  ⛔ 不重写 note 函数）。 */
-export interface RelatednessSignal {
-  signal: "delta-relatedness" | "load-sensitive";
-  failingTest: string | null;
-  verdict: RelatednessVerdict;
-  reason: string;
-}
-
-// ── suite 失败行解析 → 已迁往 worker-fan-in.ts（**单一真相源**）────────────────────────────────────
-// gap-fan-in-suite-red-no-in-round-rerun-of-red-files：机械 fan-in 的「suite 红后本轮重跑【日志点名的】
-// 失败文件」也要这份读数，而 worker-fan-in.ts ⛔ 不能值 import 本文件（本文件已值 import 它 ⇒ 值环，
-// import-graph-check 的 valueSccs 基线为 0）。修法是【把实现搬到被依赖的下层】，本文件反向 import 并
-// re-export（见文件顶部两条语句）——既有消费者（judgeRetryExemption / stop-terminal 判词 / 既有测试）
-// 的 import 面逐字不变，⛔ 不复制第二份解析器（复制 = 两处漂移源）。
-
-/** 判词的「读到了什么」半边：伪阶段名 + 读不懂的 token 摘要（judgeRetryExemption 与 stop-terminal 判词
- *  共用一份措辞，⛔ 不各写一遍——两份措辞就是两处漂移）。 */
-function suiteTokenDetail(pseudoStages: string[], unclassified: string[]): string {
-  const extra: string[] = [];
-  if (pseudoStages.length) extra.push(`pseudo-stage tokens: ${pseudoStages.slice(0, 5).join(", ")}`);
-  if (unclassified.length) extra.push(`unrecognized tokens: ${unclassified.slice(0, 5).join(", ")}`);
-  return extra.length ? `; ${extra.join("; ")}` : "";
-}
-
-// ── 静态相位失败的归因（gap-suite-red-attribution-blind-to-static-phase）────────────────────────────
-// 上游缺陷：本模块的重试豁免归因【只有一条路】——失败测试文件（`__PERFILE__ … passed=false` /
-// `not ok - …`）。而 suite 死在【静态相位】时日志里根本没有失败测试行（实测 `# tests 0`），真因写在
-// `STATIC_CHECK_FAILED: <checker> exit=<rc>` 机器行 + 它上面那段 checker 违规输出里。于是
-// `failingTestFiles.length === 0` 恒成立 ⇒ 一律 insufficient-data-fallback ⇒ 终局判词
-// 「infra/contract suspected, not an implementable defect」——**而那个相位逐字点名了本任务新文件里的
-// 可修缺陷**。实测（`gap-arch-tsify-checker-mutation-check-sh` 的 fan-in 日志，2026-09-20T20:37Z）：
-//   checker-mechanical-spine-check — 133 checker(s), 1 violation(s), 0 exempted
-//   FAIL: 1 unexempted violation(s):
-//     - checker-mutation-check.ts (json): --json claimed but no JSON primitive
-//   STATIC_CHECK_FAILED: checker-mechanical-spine-check exit=1
-//   # tests 0 / # fail 47 / # suite red static-check
-// 而该任务的 delta 里就有 `plugin/scripts/checker-mutation-check.ts`（本段修复时 grep 复核过）。
-// 与硬规则 3b 同源、方向相反：一个「读不懂」的输入不得触发与「已读懂且判为不可修」相同的动作。
-
-/** 静态相位失败的解析结果（三态可区分，硬规则 3b）。 */
-export interface StaticPhaseFailureParse {
-  /** 日志是不是【静态相位红】（`STATIC_CHECK_FAILED:` 机器行 或 `# suite red static-check` 结束行）。
-   *  ⛔ 与「suite 红但走测试相位」分开：只有它为真才谈得上静态相位归因。 */
-  staticPhaseRed: boolean;
-  /** `STATIC_CHECK_FAILED: <name> exit=<rc>` 点名的 checker 名（去重，按出现序）。 */
-  failedCheckers: string[];
-  /** 失败块内【指名】的 artifact token（原样留证，⛔ 不解析成猜测路径；去重，按出现序）。 */
-  namedArtifacts: string[];
-}
-
-/** `STATIC_CHECK_FAILED: <name> exit=<rc>`（checker-cost-lib 的 fail-closed 机器行，stderr）——静态相位
- *  【唯一】的机器可读失败信号。与 `full-suite-runner.ts` 的 `STATIC_CHECK_FAILED_RE` 同形（薄本地副本，
- *  ⛔ 不 import 那个模块：worker-driver 与 full-suite-runner 之间不新开一条边，import-graph 闸的
- *  valueSccs 基线为 0）。 */
-const STATIC_CHECK_FAILED_LINE_RE = /^STATIC_CHECK_FAILED:\s*(\S+)\s+exit=(\d+)/;
-/** 静态相位红的 suite 收尾行（test.sh 静态检查失败时打的字面量；与机器行互补——任一在 ⇒ 这是静态相位红）。 */
-const STATIC_PHASE_RED_END_RE = /^#\s*suite red static-check\s*$/;
-/** 静态相位失败【块】的起始行。⛔ 只在块内取指名 artifact：baselined 的违规明细在【通过】的 checker
- *  输出里照样逐条打印——本仓库实测一份 fan-in 日志里有 44 条 `VIOLATION:` 明细而 task-contract-check
- *  并未失败（它 print 的是 grandfather 名单）。不加这一层 scoping 会把既有违规误归因到每一个任务，
- *  那是硬规则 3b 的反面（把「不是我的」伪装成「是我的」）。形状取自 `full-suite-runner.ts` 的
- *  `isStaticCheckFailureLine`（a passing run never emits these）。 */
-const STATIC_FAIL_BLOCK_START_RE =
-  /^(?:FAIL:\s*\d+\s+(?:\S+\s+)?violation|new since baseline:\s*[1-9]|CEILING BREACH|ceiling was RAISED)/;
-/** 失败块【内】一条违规明细行 → 它指名的 artifact token（无 ⇒ null）。两种形态各带一个结构标记
- *  （`(dimension)` / `— code:`），⛔ 纯 `  - foo:` 的句子碎片不算指名（那会引入假归因）。 */
-function staticBlockNamedArtifact(line: string): string | null {
-  const dash = /^\s+-\s+(\S+)\s+\([a-z0-9_-]+\)\s*:/.exec(line);
-  if (dash) return dash[1];
-  const vio = /^\s*VIOLATION:\s*(\S+)\s*(?:—|-)\s*\S+\s*:/.exec(line);
-  if (vio) return vio[1];
-  return null;
-}
-
-/** suite 日志 → 静态相位失败解析。⛔ 不返回「有没有可修对象」这种布尔——`staticPhaseRed`、
- *  `failedCheckers`、`namedArtifacts` 三个读数分开给，调用方据此写出如实判词（硬规则 3/3b）。 */
-export function parseStaticCheckFailures(logText: string): StaticPhaseFailureParse {
-  const failedCheckers: string[] = [];
-  const namedArtifacts: string[] = [];
-  let staticPhaseRed = false;
-  let inBlock = false;
-  for (const raw of String(logText ?? "").split("\n")) {
-    const line = raw.replace(/\r$/, "");
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    const m = STATIC_CHECK_FAILED_LINE_RE.exec(trimmed);
-    if (m) {
-      staticPhaseRed = true;
-      inBlock = false; // 机器行是收尾汇总，它自己不开一个失败块
-      if (!failedCheckers.includes(m[1])) failedCheckers.push(m[1]);
-      continue;
-    }
-    if (STATIC_PHASE_RED_END_RE.test(trimmed)) { staticPhaseRed = true; inBlock = false; continue; }
-    if (STATIC_FAIL_BLOCK_START_RE.test(trimmed)) { inBlock = true; continue; }
-    if (!inBlock) continue;
-    // 块内续行 = 缩进的明细行；非缩进行 ⇒ 块结束（下一段 checker 输出 / 下一节标题）。
-    if (!/^\s/.test(line)) { inBlock = false; continue; }
-    const tok = staticBlockNamedArtifact(line);
-    if (tok && !namedArtifacts.includes(tok)) namedArtifacts.push(tok);
-  }
-  return { staticPhaseRed, failedCheckers, namedArtifacts };
-}
-
-/** checker/文件的扩展名孪生集。`.sh` ↔ `.ts` ↔ `.js` 是【同一条判断对象的两种壳】（本仓库的 shell→TS
- *  改写程序把同一个 checker 从 `.sh` 换成 `.ts`）⇒ 判「点名的是不是本任务改的那个文件」时它们等价。 */
-const STATIC_ARTIFACT_EXTS = [".ts", ".sh", ".mjs", ".cjs", ".js", ".tsx", ".jsx", ".mts", ".cts"];
-
-/** 去扩展名的 basename（`a/b/foo-check.ts` ⇒ `foo-check`）。 */
-function artifactStem(p: string): string {
-  const base = path.posix.basename(normalizeRel(p));
-  const ext = path.posix.extname(base).toLowerCase();
-  return STATIC_ARTIFACT_EXTS.includes(ext) ? base.slice(0, -ext.length) : base;
-}
-
-/** 同目录同 stem 的其它扩展名形态（`x.sh` ↔ `x.ts`）。 */
-function artifactExtVariants(p: string): string[] {
-  const rel = normalizeRel(p);
-  const dir = path.posix.dirname(rel);
-  const stem = artifactStem(rel);
-  return STATIC_ARTIFACT_EXTS.map((e) => (dir === "." ? `${stem}${e}` : `${dir}/${stem}${e}`));
-}
-
-/** 一个被指名的 artifact 是否落在本任务 delta 内（AC2/AC3 的判定核）。
- *  ⛔ **不猜目录前缀**：`checker-mutation-check.ts` 出在日志里只有 basename，把 `plugin/scripts/` 当成
- *  前缀补上去正是 `gap-suite-failure-attribution-third-party-layout` 那个缺陷的成因（按本仓库布局写死
- *  判据）。改为**按名字判**，由 delta 侧提供目录：
- *    ① token 自带路径分隔符 ⇒ 整条路径相等，或同目录同 stem 的扩展名孪生（`.sh`↔`.ts`）。
- *    ② token 是裸名 ⇒ delta 里任一文件的 basename 相等，或同 stem（覆盖 `STATIC_CHECK_FAILED` 点名的
- *       checker 名——那是 checker 文件的 stem，不带扩展名）。 */
-export function namedArtifactHitsDelta(artifact: string, deltaPaths: string[]): boolean {
-  const art = normalizeRel(String(artifact ?? "").trim());
-  if (!art) return false;
-  const deltas = deltaPaths.map((d) => normalizeRel(String(d ?? ""))).filter(Boolean);
-  const artStem = artifactStem(art);
-  if (art.includes("/")) {
-    const variants = artifactExtVariants(art);
-    return deltas.some((d) => d === art || variants.includes(d));
-  }
-  return deltas.some((d) => path.posix.basename(d) === art || artifactStem(d) === artStem);
-}
-
-/** 读任务 `## Touches`（repo-relative 路径列表，normalizeRel）。任务文件缺失 / 无 Touches 段 ⇒ null
- *  （读不懂 ≠ 空 Touches——硬规则 3b；「查过且为空」与「没查成」分开）。 */
-export function taskTouches(root: string, task: string): string[] | null {
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(root, "tasks", `${task}.md`), "utf8");
-  } catch {
-    return null;
-  }
-  const sec = extractSection(text, "Touches");
-  if (!sec) return null;
-  return parseTouchEntriesWithTags(sec)
-    .map((e) => e.path)
-    .filter(Boolean)
-    .map((p) => normalizeRel(String(p)));
-}
-
-/** 读任务分支的实际 diff（`git diff --name-only HEAD...task/<id>`——三点差 = 该分支【自己】相对 merge-base
- *  的净变更，⛔ 不含 develop 侧推进）。git 失败 / 分支不存在 ⇒ null（读不懂 ≠ 空 diff）。 */
-export function taskDeltaFiles(root: string, task: string): string[] | null {
-  // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): these
-  // paths are unioned with the task's `## Touches` and judged for overlap; a C-quoted non-ASCII path
-  // would never match its Touches entry, so a real out-of-Touches write could read as clean.
-  const r = spawnSync("git", ["-C", root, "-c", "core.quotepath=false", "diff", "--name-only", `HEAD...task/${task}`], { encoding: "utf8" });
-  if (r.status !== 0 || r.error) return null;
-  return String(r.stdout ?? "").split("\n").map((s) => s.trim()).filter(Boolean).map(normalizeRel);
-}
-
-/** 信号1 的 delta 并集：Touches（必需，读不懂 ⇒ null ⇒ unknown）+ 实际 diff（best-effort，git 失败只用
- *  Touches——单测 makeRoot 非 git 根也照常判定）。 */
-export function computeDeltaPaths(root: string, task: string): string[] | null {
-  const touches = taskTouches(root, task);
-  if (touches === null) return null;
-  const diff = taskDeltaFiles(root, task);
-  const set = new Set(touches);
-  for (const p of diff ?? []) set.add(p);
-  return [...set];
-}
-
-/** 解析一个测试文件的【直接 import】为 repo-relative 源文件路径（一跳）。只解析相对说明符
- *  （`./x` / `../x`）；裸说明符（node_modules / `node:` / 绝对）跳过。读文件失败 ⇒ null（读不懂 ≠ 空 import）。 */
-export function directImportRels(root: string, testFileRel: string): string[] | null {
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(root, testFileRel), "utf8");
-  } catch {
-    return null;
-  }
-  const dir = path.posix.dirname(normalizeRel(testFileRel));
-  const rels = new Set<string>();
-  // `import … from "spec"` / `import "spec"` / `export … from "spec"`——相对说明符才是一跳源文件。
-  const re = /(?:^|\n)[ \t]*(?:import|export)[ \t]+(?:[^'"`\n]*?[ \t]+from[ \t]+)?["']([^"']+)["']/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const spec = m[1];
-    if (!spec.startsWith(".")) continue;
-    const resolved = normalizeRel(path.posix.join(dir, spec));
-    if (resolved) rels.add(resolved);
-  }
-  return [...rels];
-}
-
-/** 一条 import 是否命中 delta 任一文件：精确相等；无扩展名补 `.ts/.mjs/.js/.tsx/.jsx`；`.js(.x)` 补
- *  `.ts(.x)` 变体（TS-ESM 里 `from "./x.js"` 映射到 `x.ts`）。 */
-function importHitsDelta(importRel: string, deltaSet: Set<string>): boolean {
-  const base = normalizeRel(importRel);
-  const ext = path.posix.extname(base);
-  const candidates = [base];
-  if (!ext) {
-    for (const e of [".ts", ".mjs", ".js", ".tsx", ".jsx"]) candidates.push(base + e);
-  } else if (ext === ".js" || ext === ".jsx") {
-    candidates.push(base.slice(0, -ext.length) + (ext === ".js" ? ".ts" : ".tsx"));
-  }
-  return candidates.some((c) => deltaSet.has(c));
-}
-
-/** 信号1 纯判定：失败测试文件是否在本任务 delta 里；不在，再查一跳导入是否与本任务改动文件相交。
- *  delta 读不懂 ⇒ unknown；测试文件读不懂（import 解析失败）且不在 delta ⇒ unknown（⛔ 与「无关」同形）。 */
-export function classifyDeltaRelatedness(
-  failingTestRel: string | null,
-  deltaPaths: string[] | null,
-  importRels: string[] | null,
-): { verdict: RelatednessVerdict; reason: string } {
-  if (deltaPaths === null) {
-    return { verdict: "unknown", reason: "unable to determine this task's Touches/diff (delta unreadable)" };
-  }
-  const rel = failingTestRel ? normalizeRel(String(failingTestRel)) : null;
-  if (!rel) {
-    return { verdict: "unknown", reason: "no failing test file resolved" };
-  }
-  const deltaSet = new Set(deltaPaths.map(normalizeRel));
-  if (deltaSet.has(rel)) {
-    return { verdict: "related", reason: "the failing test file itself is in this task's Touches/diff" };
-  }
-  if (importRels === null) {
-    return { verdict: "unknown", reason: "unable to read the failing test's direct imports (one-hop check unavailable)" };
-  }
-  if (importRels.some((imp) => importHitsDelta(imp, deltaSet))) {
-    return { verdict: "related", reason: "the failing test directly imports a file this task's delta touches (one-hop)" };
-  }
-  return { verdict: "unrelated", reason: "the failing test file is not in this task's Touches/diff, and its direct imports do not intersect this task's delta (one-hop check)" };
-}
-
-/** 信号2 纯判定：失败测试文件是否 `@load-sensitive` 标注（复用 known-load-sensitive.ts 的注解解析）。
- *  读文件失败 ⇒ unknown（⛔ 与「未标注」同形）。 */
-export function classifyLoadSensitive(root: string, failingTestRel: string): RelatednessVerdict {
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(root, failingTestRel), "utf8");
-  } catch {
-    return "unknown";
-  }
-  return parseLoadSensitiveAnnotation(text) !== null ? "load-sensitive" : "not-annotated";
-}
-
-/** 对一个失败测试文件产出两条信号（delta 相关性 + load-sensitive 注册表命中）。 */
-export function relatednessSignalsFor(root: string, task: string, failingTestRels: string[]): RelatednessSignal[] {
-  const delta = computeDeltaPaths(root, task);
-  const signals: RelatednessSignal[] = [];
-  for (const rel of failingTestRels) {
-    const d = classifyDeltaRelatedness(rel, delta, delta === null ? null : directImportRels(root, rel));
-    signals.push({ signal: "delta-relatedness", failingTest: rel, verdict: d.verdict, reason: d.reason });
-    const l = classifyLoadSensitive(root, rel);
-    signals.push({
-      signal: "load-sensitive",
-      failingTest: rel,
-      verdict: l,
-      reason: l === "load-sensitive" ? "declared @load-sensitive" : l === "not-annotated" ? "no @load-sensitive declaration" : "unable to read the test file",
-    });
-  }
-  return signals;
-}
-
-/** 把信号列表拼成续做提示文本。措辞明确「这不是结论，是提示，请重跑验证」，⛔ 不含「跳过/无需检查」等
- *  可被误读为自动放行的措辞（AC4）。
- *
- *  gap-prompt-string-assert-seven-rules-disposition：
- *  · `formatRelatednessNote-1` = **remove**（并入 `-2`）。原来表头写 `(mechanical, not a verdict — verify
- *    before acting)`，与表尾那句是**同一条规则**（「把这块标成非结论」）在两处复述——不是两条可各自违反
- *    的规则。合并后只由表尾承载，表头只留 `(mechanical)`。
- *  · `formatRelatednessNote-2` = **keep**：措辞给的是**给 agent 的解读约束**，机器判不了 agent 怎么读。
- *    它**不是自动放行的依据**这一点由代码保证且可判：豁免判定 `judgeRetryExemption` 只读 delta 相关性 +
- *    断言签名跨任务复发（耐久载体），⛔ 不读这段提示文本 ⇒ 一条 UNRELATED 提示本身永不免除重试计数
- *    （行为守卫见 `worker-driver.test.mjs` 的 `formatRelatednessNote-2` 组）。 */
-export function formatRelatednessNote(signals: RelatednessSignal[]): string {
-  if (signals.length === 0) return "";
-  const lines = signals.map((s) => {
-    if (s.signal === "delta-relatedness") {
-      const v = s.verdict === "related" ? "RELATED" : s.verdict === "unrelated" ? "UNRELATED" : "UNKNOWN";
-      return `  - ${s.failingTest}: delta-relatedness = ${v} (${s.reason})`;
-    }
-    const v = s.verdict === "load-sensitive" ? "registered @load-sensitive" : s.verdict === "not-annotated" ? "not @load-sensitive-annotated" : "UNKNOWN";
-    return `  - ${s.failingTest}: load-sensitive registry = ${v}`;
-  });
-  return [
-    "delta-relatedness check (mechanical):",
-    ...lines,
-    "This is a hint, not a conclusion: it does not prove the failure is unrelated to this task. Re-run the suite once to verify before assuming it is environmental; if it reproduces, treat it as a real finding regardless of this note.",
-  ].join("\n");
-}
-
-/** 续做 prompt 的 delta-relatedness 提示（只在 suite 红时触发，放 continueSuiteLogNote 旁）。取最近一条
- *  带 suiteLog 的尝试，读其 suite 日志提取失败测试，对每个失败测试产出两条信号。无 suite 红 / 读不出
- *  失败测试 ⇒ 空串（不伪造——与 continueSuiteLogNote 同向）。 */
-export function continueRelatednessNote(root: string, task: string, attempts: ExitedNotLandedAttempt[]): string {
-  const signals = relatednessSignalsFromAttempts(root, task, attempts);
-  return signals === null ? "" : formatRelatednessNote(signals);
-}
-
-/** 续做 prompt 的 delta-relatedness 信号的【唯一读取点】（两条渲染共用）：最近一条带 suiteLog 的尝试 →
- *  失败测试文件 → 两条信号。无 suite 红 / 读不出失败测试 ⇒ null（⛔ 不伪造「无信号」）。 */
-function relatednessSignalsFromAttempts(root: string, task: string, attempts: ExitedNotLandedAttempt[]): RelatednessSignal[] | null {
-  let suiteLogPath: string | null = null;
-  for (let i = (attempts ?? []).length - 1; i >= 0; i -= 1) {
-    if (attempts[i].suiteLog) { suiteLogPath = attempts[i].suiteLog; break; }
-  }
-  if (!suiteLogPath) return null;
-  let logText: string;
-  try {
-    logText = fs.readFileSync(suiteLogPath, "utf8");
-  } catch {
-    return null;
-  }
-  const failing = failingTestFilesFromSuiteLog(logText, root);
-  if (failing.length === 0) return null;
-  return relatednessSignalsFor(root, task, failing);
-}
-
-/** 紧凑 relatedness 渲染（PROMPT-COMPACT）：信号【verdict】是证据，原始逐文件长判词是有界摘要——超量时
- *  截断并如实计数（`+N more`），⛔ 不静默丢弃、⛔ 不改判定。 */
-function compactRelatednessNote(root: string, task: string, attempts: ExitedNotLandedAttempt[]): string {
-  const signals = relatednessSignalsFromAttempts(root, task, attempts);
-  if (signals === null) return "";
-  const MAX_RELATEDNESS_FILES = 5;
-  const byFile = new Map<string, RelatednessSignal[]>();
-  for (const s of signals) {
-    const key = s.failingTest ?? "(unknown)";
-    const list = byFile.get(key) ?? [];
-    list.push(s);
-    byFile.set(key, list);
-  }
-  const entries = [...byFile.entries()];
-  const shown = entries.slice(0, MAX_RELATEDNESS_FILES).map(([file, sigs]) => {
-    const verdicts = sigs.map((s) => `${s.signal === "delta-relatedness" ? "delta" : "load"}=${s.verdict}`).join(",");
-    return `${file} (${verdicts})`;
-  });
-  const more = entries.length > MAX_RELATEDNESS_FILES ? `; +${entries.length - MAX_RELATEDNESS_FILES} more failing file(s) — see the suite log` : "";
-  return `mechanical hint, NOT a conclusion (re-run the suite and treat a reproduction as a real finding regardless): ${shown.join("; ")}${more}`;
-}
-
-// ── 重试上限豁免判定（gap-retry-cap-flip-conflates-own-defect-with-unrelated-flaky）─────────────────
-// 根因：driver-filters.ts RETRY_CAP_DEFAULT=3 的 markNeedsHuman 机械翻转不看 suite red 命中的失败测试
-// 文件是否落在该任务 `## Touches` 声明范围内——任务自身改动引入的真缺陷、与任务无关的既有测试基础设施
-// flaky，消耗同一份 3 次重试预算（48h 复盘：26 次 needs-human 里 ~8-9 次真实断言是同一条 probe 饿死，
-// 与各自任务改动无关）。本段补一条【纯结构性判定、不调 LLM】的归因，在 onWorkerFinished 决定「本次
-// exited-not-landed 是否计入该任务自身重试计数」：
-//   ① 失败测试文件集合（suite log 提取）与该任务 Touches/diff 做交集——任一命中 ⇒ 任务自身缺陷，照常计数。
-//   ② 断言签名（suite log 的 `AssertionError …: msg` 归一化）跨任务复发——近期窗口内 ≥2 个不同任务命中
-//     同一签名 ⇒ 已知反复出现的既有 flaky。
-//   ③ ①全无关 ∧ ②复发 ⇒ 本次不计入重试计数（继续重派，⛔ 不是无条件豁免）；否则照常计数。
-// 三态可区分（硬规则 3b/AC5）：unrelated-flaky-exempt / own-defect-counted / insufficient-data-fallback
-// ——「判不出」与「判为无关」绝不共用同一取值。⛔ 只减重试计数，不改 markNeedsHuman 的止损语义：任务
-// 自身缺陷照旧在第 3 次翻转 needs-human（AC2 负控制）。
-
-/** 重试豁免 verdict。own-defect-counted 与 insufficient-data-fallback 都【照常计数】，但后者表示
- *  「读不懂/数据不足」而非「判定为任务自身缺陷」——两态在记录里必须可区分（硬规则 3b）。
- *
- *  `static-phase-attributed`（gap-suite-red-attribution-blind-to-static-phase）：suite 死在【静态相位】、
- *  日志里没有失败测试行，但静态相位的失败信号（`STATIC_CHECK_FAILED` 点名的 checker / 失败块指名的
- *  文件）落在本任务 Touches/diff 内 ⇒ 这是一条**本任务可修的实现缺陷**，⛔ 不得再落
- *  `insufficient-data-fallback`（那会把可修缺陷报成「infra/contract suspected, not an implementable
- *  defect」并推向 needs-human）。与 own-defect-counted 分开取值：成因不同，记录里必须能区分。 */
-export type RetryExemptionVerdict =
-  | "unrelated-flaky-exempt"
-  | "own-defect-counted"
-  | "insufficient-data-fallback"
-  | "static-phase-attributed"
-  // gap-park-reason-mislabels-ac-precheck-as-suite-red：AC 未全勾短路（worker exit 0 但未 spawn 机械
-  // fan-in）也产出一条【没有 mechanical_fan_in】的 outcome。旧实现让它与「fan-in 跑过但归因不出」同形
-  // （都落 insufficient-data-fallback）⇒ 下游当成「suite 红但归因不出」⇒ 两轮即 stop-terminal，停派注记
-  // 写「suite 红归因不出」，而真因是 AC 未勾选、没有 suite 跑过（硬规则 3b：读不懂/另一成因不得与已知
-  // 成因共用取值）。⇒ 独立 verdict，走既有 count-and-retry 路径（⛔ 不进 stop-terminal）。
-  | "ac-not-checked-shortcircuit"
-  // gap-full-suite-scope-oom-policy-stops-whole-suite-unattributable：suite 红，日志里归因不出任何
-  // 失败测试文件（本相位的形态），但本轮 per-run cgroup 证据（suite-memory-evidence-<runId>.json）显示
-  // `oom_kill>0` ⇒ 真因是 OOM（范围/环境），不是「基建/契约疑似」。⛔ 与 insufficient-data-fallback
-  // 分开取值：后者会被下游 stop-terminal 判成「基建疑似」并停派，而这条有确凿读数（峰值/上限/相位）。
-  | "suite-oom"
-  // gap-suite-refusal-counts-as-retryable-red：suite 被资源闸**拒绝**（runner 写了 `SUITE-NOT-RUN
-  // branch=<name>`，一条测试也没跑）⇒ 这是**基建事件**，不是任务缺陷。旧实现把它硬编码成
-  // `outcome:"red"`（failSuite）⇒ 落到 own-defect-counted ⇒ 计入重试预算 ⇒ 3 次后机械翻 needs-human
-  // （实测：`gap-ci-runner-container-memory-cpu-swap-limits` 因此白等 306 分钟）。本臂**不计数、
-  // 不翻 needs-human**；⛔ 分支名读不出时不得落到本取值（fail-closed，硬规则 3b）。
-  | "infra-refused-exempt"
-  // 2026-12-14 fan-in 失败风暴（P0-2）：suite 日志**一个字节都没有** ⇒ 这一轮没有任何测试输出，
-  // 「跑没跑/被谁挡住」都不可判。旧实现落 insufficient-data-fallback ⇒ 与「跑过且归因不出」同形 ⇒
-  // 消耗重试预算；两轮之后 stop-terminal，判词还写着「重试不可能改变结果」——依据是两份空日志的
-  // SHA-256 相等（e3b0c442… 就是 SHA('')，零信息）。空日志是「未评估」，不是「已判定」。
-  | "suite-never-ran-exempt"
-  // 2026-12-14 fan-in 失败风暴（P1-5）：`step=validated-candidate-stale` = develop 在 suite 期间前进，
-  // 旧验证作废、必须重建重跑。这是**并发调度竞态**（不是任务的实现缺陷）。旧实现落 own-defect-counted
-  // ⇒ 3 轮上限 ⇒ 把 suite 绿了 3 次的任务（14040 passed / 0 failed）机械翻成 needs-human。
-  | "infra-race-exempt";
-
-/** 该 verdict 是否**不计入**任务自身的连续失败重试预算（单一真相源：`normalizeWorkerOutcome`
- *  与测试都读它，⛔ 不在调用点各写一份 verdict 比较）。
- *
- *  四臂都不计数、都不翻 needs-human，但成因不同：`unrelated-flaky-exempt` = 失败与本任务无关且跨任务
- *  复发；`infra-refused-exempt` = suite **根本没跑**（被资源闸拒绝，基建事件）；
- *  `suite-never-ran-exempt` = suite 日志为空（没有测试输出，未评估）；`infra-race-exempt` =
- *  develop 在验证窗口内前进（调度竞态，需要重建重跑而非修实现）。 */
-export function retryExemptionDoesNotCount(verdict: RetryExemptionVerdict): boolean {
-  return verdict === "unrelated-flaky-exempt"
-    || verdict === "infra-refused-exempt"
-    || verdict === "suite-never-ran-exempt"
-    || verdict === "infra-race-exempt";
-}
-
-/** 一次 exited-not-landed 的重试豁免判定结果（可扩展输出，⛔ 不重写接线）。 */
-export interface RetryExemptionJudgment {
-  verdict: RetryExemptionVerdict;
-  reason: string;
-  /** 本次 suite red 的失败测试文件（repo-relative）。 */
-  failingTestFiles: string[];
-  /** 本次 suite log 提取的归一化断言签名。 */
-  signatures: string[];
-  /** 窗口内命中同一签名的【其它】不同任务 id（豁免时非空；非豁免 = []）。 */
-  recurredTasks: string[];
-  /** 本次 suite 日志里解析器识别出的失败行数 N。⛔ 与 failingTestFiles 分开记：`0 of N` 才是
-   *  「日志里有 N 行失败、一行也没归因出」的证据；N=0 则说明日志里连失败行形态都没有。
-   *  两者在旧实现里同形（都只说「提取不出」）⇒ 判词曾写成「没有 worker 能修的东西」（硬规则 3b）。 */
-  suiteFailingLines?: number;
-  /** 解析器读不懂的 token（伪阶段名 / 句子碎片，原样留证）。 */
-  suiteUnclassified?: string[];
-  /** 解析器识别出的伪阶段名 token（`lint` / `typecheck`——它们不是测试文件）。 */
-  suitePseudoStages?: string[];
-  /** 本次 suite 红是不是【静态相位】红（`STATIC_CHECK_FAILED` / `# suite red static-check`）。缺省
-   *  undefined = 没走到该分支（⛔ 与 false 区分：false = 读过、不是静态相位）。 */
-  staticPhaseRed?: boolean;
-  /** 静态相位点名的 checker 名（`STATIC_CHECK_FAILED: <name>`）。 */
-  staticPhaseCheckers?: string[];
-  /** 静态相位失败块指名的 artifact token（原样留证）。 */
-  staticPhaseNamedFiles?: string[];
-}
-
-/** 近期窗口缺省：48h（与提案 48h needs-human 复盘同窗）。非新设数值阈值——只是「近期」的操作化，与
- *  flaky 复发语义一致（两周前的 flaky 不算「已知反复出现」）；测试缝可覆盖。 */
-export const RETRY_EXEMPTION_WINDOW_MS_DEFAULT = 48 * 3600 * 1000;
-
-
-/** 从 suite 日志提取归一化断言签名（`AssertionError [ERR_ASSERTION]: msg` / `AssertionError: msg`）。
- *  归一化 = trim + 折叠内部空白 + **易变量折占位**（唯一正本点 `normalizeAssertionSignature`——所有
- *  消费者都经由本函数拿到**已归一化**的签名，⛔ 不存在第二份「哪些字符算易变量」的清单）。
- *  读不出 ⇒ []（不伪造），fail-closed 朝「不复返、照常计数」，硬规则 3b。 */
-export function assertionSignaturesFromSuiteLog(logText: string): string[] {
-  const out: string[] = [];
-  for (const raw of String(logText ?? "").split("\n")) {
-    const m = /AssertionError(?:\s*\[[^\]]*\])?:\s*(.+)$/.exec(raw);
-    if (!m) continue;
-    const sig = normalizeAssertionSignature(m[1]);
-    // 退化签名（折叠后**除占位符外**一个字母都不剩，如 `1 !== 2` ⇒ `<n> !== <n>`）不当作身份：它在
-    // 不同缺陷间恒等 ⇒ 留下它等于制造假豁免。⚠️ 判据必须先把占位符形态**泛型**剥掉再找字母——
-    // `<n>` 自己含字母 `n`，不剥就会把退化签名误判成合格（本轮实测踩到过）。
-    if (!sig || !/\p{L}/u.test(sig.replace(/<[a-z]+>/g, ""))) continue;
-    if (!out.includes(sig)) out.push(sig);
-  }
-  return out;
-}
-
-// ── gap-fan-in-suite-red-no-in-round-rerun-of-red-files：只读仪器（按失败测试文件聚合）──────────────
-// 用途：把「少数脆弱文件在数天内反复红、每次换一个受害任务」这个形态变成一份可排序的清单（redRounds
-// 降序），据此决定该修哪个文件。⛔ 它是**只读观测面**，不参与任何控制流（不是判据输入、不拦截 fan-in）；
-// 数据源是唯一的耐久台账 `.quay/worker-outcome.jsonl`（suite 尝试日志会在落地时被删，台账不会）。
-//
-// ⛔ 产品代码零项目知识：本仪器不分「已知脆弱族」——它只如实聚合台账里被点名过的文件（那条按族分名单
-// 的路 2026-09-03 已被人裁定取消，被取消任务的 id 见本任务 ## Proposal 的 dedup-ref 段）。
-// 三态（硬规则 3b）：`evaluated:true` 的文件进 rows；`evaluated:false` 的轮次单独计进
-// `notEvaluatedRounds`（那是「suite 红但解析不出失败文件」，⛔ 不与 redRounds 混计）；`failedTestFiles`
-// 为 null（suite 从未红 ⇒ 不适用）的记录两边都不进。台账缺失/坏行 ⇒ 跳过（⛔ 不伪造）。
-/** 一条失败测试文件的跨任务聚合读数。 */
-export interface RerunFlakeRow {
-  file: string;
-  /** 被点名为失败文件的轮次数。 */
-  redRounds: number;
-  /** 波及的不同任务（首次出现序）。 */
-  tasks: string[];
-  /** 首红 / 末红（台账记录的 ts；取字典序 min/max —— ISO-8601 ⇒ 与时间序一致）。 */
-  firstRedTs: string;
-  lastRedTs: string;
-  /** 其中【本轮内重跑转绿】的轮次数——真正的 flake 证据（该文件在同一棵合并树上红转绿过）。 */
-  rerunGreenRounds: number;
-}
-
-/** 按失败测试文件聚合 fan-in 的 suite 红记录（只读）。返回 rows 按 redRounds 降序（同数按文件名升序）。 */
-export function aggregateRerunFlakes(root: string): {
-  rows: RerunFlakeRow[];
-  notEvaluatedRounds: number;
-  scannedRounds: number;
-} {
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(root, WORKER_OUTCOME_REL), "utf8");
-  } catch {
-    return { rows: [], notEvaluatedRounds: 0, scannedRounds: 0 };
-  }
-  const acc = new Map<string, RerunFlakeRow>();
-  let notEvaluatedRounds = 0;
-  let scannedRounds = 0;
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let rec: { task?: unknown; ts?: unknown; mechanical_fan_in?: unknown };
-    try {
-      rec = JSON.parse(trimmed);
-    } catch {
-      continue; // 坏行 ⇒ 跳过（⛔ 不伪造成一条读数）
-    }
-    if (!rec || typeof rec !== "object") continue;
-    const mfi = rec.mechanical_fan_in as { failedTestFiles?: unknown; rerun?: unknown } | undefined;
-    if (!mfi || typeof mfi !== "object") continue;
-    const ftf = mfi.failedTestFiles as { evaluated?: unknown; files?: unknown } | undefined;
-    if (!ftf || typeof ftf !== "object") continue; // suite 从未红 ⇒ 不适用（⛔ 不进口径）
-    scannedRounds += 1;
-    const files = Array.isArray(ftf.files) ? ftf.files.filter((f): f is string => typeof f === "string" && f !== "") : [];
-    if (ftf.evaluated !== true || files.length === 0) {
-      notEvaluatedRounds += 1;
-      continue;
-    }
-    const task = typeof rec.task === "string" ? rec.task : "";
-    const ts = typeof rec.ts === "string" ? rec.ts : "";
-    const rerunGreen = (mfi.rerun as { state?: unknown } | undefined)?.state === "rerun-green";
-    for (const file of files) {
-      const row = acc.get(file) ?? { file, redRounds: 0, tasks: [], firstRedTs: ts, lastRedTs: ts, rerunGreenRounds: 0 };
-      row.redRounds += 1;
-      if (task && !row.tasks.includes(task)) row.tasks.push(task);
-      if (ts && (row.firstRedTs === "" || ts < row.firstRedTs)) row.firstRedTs = ts;
-      if (ts && (row.lastRedTs === "" || ts > row.lastRedTs)) row.lastRedTs = ts;
-      if (rerunGreen) row.rerunGreenRounds += 1;
-      acc.set(file, row);
-    }
-  }
-  const rows = [...acc.values()].sort((a, b) => b.redRounds - a.redRounds || a.file.localeCompare(b.file));
-  return { rows, notEvaluatedRounds, scannedRounds };
-}
-
-// ── 语义兜底路径遥测：尝试台账（写侧）+ 只读报告（读侧）────────────────────────────────────────────
-// gap-fan-in-execute-semantic-fallback-telemetry-blind 的落地。背景（任务体 ## Finding）：机械 fan-in
-// 的结果落在 worker-outcome.jsonl 的 `mechanical_fan_in`；而【语义兜底路径】——机械失败后由
-// `plugin/workflows/fan-in-execute.js` 接手——只在【落地成功】时经其 step 5.5b 往
-// .quay/gate-events.jsonl 写一条 actor=quay-fan-in-workflow 的 `complete` 事件。此前两个缺口：
-//   ① 【没有查询面】把这条既有信号读成「语义兜底跑过几次 / 结果如何」——答案在载体里，但没人问得出
-//      （审计据此报「unknowable」，见任务体 ## Finding）；
-//   ② 【跑了但没落地】的尝试（suite 红 / ff 失败 / 插件根非法）在【任何】载体上都不留痕。
-// 本段补两件事：写侧（workflow 在开始/结束时各记一条到 fan-in-semantic-fallback.jsonl）+ 读侧
-// （把新台账与既有 gate-events 信号 join 成单一读数）。
-//
-// ⛔ 本段【不】给 `MechanicalFanInResult.outcome` 加"语义"取值：那个类型描述的是【机械路径】的结果，
-// 语义兜底不是机械结果的一个取值（硬规则 8：命名不复用；两条路径各有各的载体）。
-//
-// ⚠️ 本段【可执行位置】的字面量刻意不含被退役 workflow 的文件名：退役防回归检查器
-// `fan-in-workflow-retirement-check.ts` 扫的是可执行载体【代码位置】的字面量，双副本删净后任何存活
-// 引用都会 RED。actor 用 "quay-fan-in-workflow"（生产载体里的既有取值，机械路径是 "quay-driver"），
-// 台账名用 fan-in-semantic-fallback——两者都不匹配该检查器的位置正则。
-
-/** 语义兜底尝试台账（repo-relative；gitignored 运行时状态，worker-outcome.jsonl 同族）。 */
-export const SEMANTIC_FALLBACK_LEDGER_REL = ".quay/fan-in-semantic-fallback.jsonl";
-
-/** 语义兜底 workflow 写 `complete` GateEvent 时用的 actor（既有生产取值；机械路径是 "quay-driver"）。 */
-export const SEMANTIC_FALLBACK_GATE_ACTOR = "quay-fan-in-workflow";
-
-/** 一次尝试的两个时刻：start = 接管开始（有此条即「跑过」）；end = 有了结果。 */
-export type SemanticFallbackPhase = "start" | "end";
-
-/** 语义兜底的结局词表。⛔ 与 MechanicalFanInResult 的 `"landed" | "red"` 分开——那是机械路径的词表。 */
-export type SemanticFallbackOutcome = "landed" | "red" | "aborted";
-
-export interface SemanticFallbackRecord {
-  ts: string;
-  task: string;
-  runId: string | null;
-  phase: SemanticFallbackPhase;
-  /** phase=end 时非 null；phase=start 时恒 null（「开始」没有结果可报）。 */
-  outcome: SemanticFallbackOutcome | null;
-  reason: string | null;
-  actor: string;
-}
-
-/** 追加一条语义兜底尝试记录到 <root>/.quay/fan-in-semantic-fallback.jsonl（与 appendOutcomeToFile
- *  同款：mkdir + appendFileSync，⛔ 不重写整文件、不手搓 JSON 落盘）。 */
-export function appendSemanticFallbackRecord(root: string, rec: SemanticFallbackRecord): string {
-  const file = path.join(root, SEMANTIC_FALLBACK_LEDGER_REL);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, JSON.stringify(rec) + "\n", "utf8");
-  return file;
-}
-
-export interface SemanticFallbackLanding {
-  task: string;
-  ts: string;
-  id: string | null;
-}
-
-export interface SemanticFallbackReport {
-  /** false ⇒ 两个载体都读不到 ⇒ 真·unknowable（硬规则 3b：⛔ 不与「查过且为零」同形）。 */
-  evaluated: boolean;
-  ledgerPresent: boolean;
-  gateEventsPresent: boolean;
-  /** phase=start 条数 = 语义兜底接管次数。 */
-  attempts: number;
-  /** phase=end 条数 = 记了结果的次数。 */
-  completions: number;
-  /** distinct runId 数（runId 缺失的行各计一次，⛔ 不把若干缺 id 的行折成同一个）。 */
-  runs: number;
-  landings: number;
-  reds: number;
-  aborted: number;
-  /** start 无配对 end 的条数——「跑过、结果未记」；⛔ 不等价于「未落地」（可能仍在飞）。 */
-  unfinished: number;
-  firstTs: string | null;
-  lastTs: string | null;
-  tasks: string[];
-  /** 既有生产载体（.quay/gate-events.jsonl）里 actor=SEMANTIC_FALLBACK_GATE_ACTOR 的 complete 落地——
-   *  这是**新台账建立之前**就已存在的真实证据面（backfill 的替代：读侧 join，⛔ 不伪造台账条目）。 */
-  gateEventLandings: SemanticFallbackLanding[];
-}
-
-/** 只读：把语义兜底新台账 join 既有 gate-events 信号，回答「语义兜底跑过几次、结果如何」。
- *  ⛔ 不写任何文件、不参与控制流。 */
-export function aggregateSemanticFallback(root: string): SemanticFallbackReport {
-  const ledgerFile = path.join(root, SEMANTIC_FALLBACK_LEDGER_REL);
-  const gateFile = path.join(root, ".quay", "gate-events.jsonl");
-  const ledgerPresent = fs.existsSync(ledgerFile);
-  const gateEventsPresent = fs.existsSync(gateFile);
-  const report: SemanticFallbackReport = {
-    evaluated: ledgerPresent || gateEventsPresent,
-    ledgerPresent,
-    gateEventsPresent,
-    attempts: 0,
-    completions: 0,
-    runs: 0,
-    landings: 0,
-    reds: 0,
-    aborted: 0,
-    unfinished: 0,
-    firstTs: null,
-    lastTs: null,
-    tasks: [],
-    gateEventLandings: [],
-  };
-
-  if (ledgerPresent) {
-    let text: string | null = null;
-    try {
-      text = fs.readFileSync(ledgerFile, "utf8");
-    } catch {
-      text = null; // 存在但读不动 ⇒ 该载体本轮不可判（⛔ 不折成 0 条）
-    }
-    if (text != null) {
-      const started = new Set<string>();
-      const ended = new Set<string>();
-      let anonStart = 0;
-      let anonEnd = 0;
-      for (const line of text.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        let rec: { ts?: unknown; task?: unknown; runId?: unknown; phase?: unknown; outcome?: unknown };
-        try {
-          rec = JSON.parse(trimmed);
-        } catch {
-          continue; // 坏行 ⇒ 跳过（⛔ 不伪造成一条读数）
-        }
-        if (!rec || typeof rec !== "object") continue;
-        const phase = rec.phase;
-        if (phase !== "start" && phase !== "end") continue; // 读不懂的行不进任何计数
-        const ts = typeof rec.ts === "string" ? rec.ts : null;
-        const task = typeof rec.task === "string" ? rec.task : null;
-        const rid = typeof rec.runId === "string" && rec.runId !== "" ? rec.runId : null;
-        if (ts) {
-          if (report.firstTs === null || ts < report.firstTs) report.firstTs = ts;
-          if (report.lastTs === null || ts > report.lastTs) report.lastTs = ts;
-        }
-        if (task && !report.tasks.includes(task)) report.tasks.push(task);
-        if (phase === "start") {
-          report.attempts += 1;
-          if (rid) started.add(rid);
-          else anonStart += 1;
-        } else {
-          report.completions += 1;
-          if (rid) ended.add(rid);
-          else anonEnd += 1;
-          if (rec.outcome === "landed") report.landings += 1;
-          else if (rec.outcome === "red") report.reds += 1;
-          else if (rec.outcome === "aborted") report.aborted += 1;
-        }
-      }
-      const paired = new Set<string>(started);
-      for (const r of ended) paired.add(r);
-      report.runs = paired.size + Math.max(anonStart, anonEnd);
-      let unpaired = Math.max(0, anonStart - anonEnd);
-      for (const r of started) if (!ended.has(r)) unpaired += 1;
-      report.unfinished = unpaired;
-    }
-  }
-
-  if (gateEventsPresent) {
-    let text: string | null = null;
-    try {
-      text = fs.readFileSync(gateFile, "utf8");
-    } catch {
-      text = null;
-    }
-    if (text != null) {
-      for (const line of text.split("\n")) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        let rec: { gate?: unknown; actor?: unknown; item_id?: unknown; pipeline_id?: unknown; timestamp?: unknown; id?: unknown };
-        try {
-          rec = JSON.parse(trimmed);
-        } catch {
-          continue;
-        }
-        if (!rec || typeof rec !== "object") continue;
-        if (rec.gate !== "complete" || rec.actor !== SEMANTIC_FALLBACK_GATE_ACTOR) continue;
-        const task = typeof rec.item_id === "string" ? rec.item_id : typeof rec.pipeline_id === "string" ? rec.pipeline_id : "";
-        report.gateEventLandings.push({
-          task,
-          ts: typeof rec.timestamp === "string" ? rec.timestamp : "",
-          id: typeof rec.id === "string" ? rec.id : null,
-        });
-      }
-    }
-  }
-
-  return report;
-}
-
-/** 窗口内全部 suite-red exited-not-landed 尝试（跨任务，⛔ 非 per-task）。读 WORKER_OUTCOME_REL 一次，
- *  对每条 final_state=exited-not-landed ∧ mechanical_fan_in.step=suite ∧ ts 落在 [nowMs-windowMs, nowMs]
- *  的记录，投影出 (taskId, ts, suiteLog 绝对路径, 写入时留存的签名)。读失败 / 无记录 ⇒ []（读不懂 ≠
- *  无失败——空清单与「无记录」同形，豁免判定据此保守回退，⛔ 不伪造成「无复发」）。
- *
- *  `suiteSignatures` / `suiteSignaturesRecorded` 是**耐久证据面**（gap-unrelated-suite-red-exemption-
- *  unreachable）：签名由 `withRecordedSuiteSignatures` 在**写这条记录的那一刻**从 suite 日志抽出并落盘，
- *  复发判定此后只消费这里，⛔ 不再事后 `readFileSync(mfi.suiteLog)`——那些日志在任务落地时会被
- *  `pruneTaskSuiteLogs` 删掉（`worker-fan-in.ts:1628`），事后读它等于让判词取决于无关第三方任务的存活。
- *  三态可区分（硬规则 3b）：
- *    - `suiteSignaturesRecorded=true`  ∧ 数组（可能是 `[]`）⇒ 读了、这是当时的签名全集
- *    - `suiteSignaturesRecorded=false` ∧ `null` ⇒ 这条记录**没留下**证据（旧记录无该字段 / 写入时日志读不出）
- *    - 两者对复发判定同义（不贡献证据），但记录面可区分「查过没有」与「没查成」。
- *
- *  `suiteFailingFiles` / `suiteFailingFilesRecorded` 是同款的【文件级】证据面（gap-stop-terminal-reason-
- *  hardcodes-attributed-none-to-a-file）：取 fan-in 在写记录那一刻落下的 `mechanical_fan_in.failedTestFiles`
- *  （`evaluated===true` 的 `files`）。签名取不到时（整文件死掉的红——日志里没有 `AssertionError` 行）
- *  复发判定回退到【失败文件】为身份，消费这里；⛔ 同样不事后读日志。 */
-export interface SuiteRedAttempt {
-  taskId: string;
-  ts: string;
-  suiteLog: string | null;
-  suiteSignatures: string[] | null;
-  suiteSignaturesRecorded: boolean;
-  /** 该轮记录的失败测试文件；`null` = 没留下文件清单（旧记录 / 未评估）。 */
-  suiteFailingFiles: string[] | null;
-  suiteFailingFilesRecorded: boolean;
-}
-
-export function suiteRedAttemptsInWindow(
-  root: string,
-  windowMs: number,
-  nowMs: number = Date.now(),
-): SuiteRedAttempt[] {
-  let text: string;
-  try {
-    text = fs.readFileSync(path.join(root, WORKER_OUTCOME_REL), "utf8");
-  } catch {
-    return [];
-  }
-  const floor = nowMs - windowMs;
-  const out: SuiteRedAttempt[] = [];
-  for (const line of text.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    let rec: { task?: unknown; final_state?: unknown; ts?: unknown; mechanical_fan_in?: unknown };
-    try {
-      rec = JSON.parse(trimmed);
-    } catch {
-      continue;
-    }
-    if (rec.final_state !== "exited-not-landed") continue;
-    if (typeof rec.ts !== "string" || typeof rec.task !== "string") continue;
-    const tsMs = Date.parse(rec.ts);
-    if (!Number.isFinite(tsMs) || tsMs < floor || tsMs > nowMs) continue;
-    const mfi = rec.mechanical_fan_in as { step?: unknown; suiteLog?: unknown } | undefined;
-    if (!mfi || mfi.step !== "suite") continue;
-    const suiteLog = typeof mfi.suiteLog === "string" && mfi.suiteLog
-      ? path.join(root, ".quay", mfi.suiteLog)
-      : null;
-    // 写入时留存的签名（⛔ 不在此处读日志——那正是本任务修掉的缺陷）。非数组（含 `null` = 写入时读
-    // 不出、或字段缺失 = 旧记录）⇒ 不贡献证据，且 `suiteSignaturesRecorded=false` 如实标出。
-    const rawSigs = (mfi as { suiteSignatures?: unknown }).suiteSignatures;
-    const suiteSignatures = Array.isArray(rawSigs)
-      ? rawSigs.filter((s): s is string => typeof s === "string")
-      : null;
-    // 文件级证据面：只有 `failedTestFiles.evaluated === true` 的 `files` 才贡献证据（`evaluated:false`
-    // 是「读了但没有」——它不贡献复发证据，且与「没留下清单」在【记录面】同义，故都不进 `suiteFailingFiles`）。
-    const rawFtf = (mfi as { failedTestFiles?: unknown }).failedTestFiles;
-    const ftf = (rawFtf && typeof rawFtf === "object")
-      ? (rawFtf as { evaluated?: unknown; files?: unknown })
-      : undefined;
-    const rawFiles = ftf && ftf.evaluated === true ? ftf.files : undefined;
-    const suiteFailingFiles = Array.isArray(rawFiles)
-      ? rawFiles.filter((f): f is string => typeof f === "string" && f !== "")
-      : null;
-    out.push({
-      taskId: rec.task,
-      ts: rec.ts,
-      suiteLog,
-      suiteSignatures,
-      suiteSignaturesRecorded: Array.isArray(rawSigs),
-      suiteFailingFiles,
-      suiteFailingFilesRecorded: Array.isArray(rawFiles),
-    });
-  }
-  return out;
-}
-
-/** 签名跨任务复发：窗口内命中 `signatures` 任一签名的【其它】不同任务 id 并集（⛔ 不含当前任务自身——
- *  「≥2 个不同任务命中同一签名」= 当前任务 + ≥1 其它任务）。
- *
- *  ⛔ **不读任何日志**（gap-unrelated-suite-red-exemption-unreachable 的修法核心）：证据只取
- *  `suiteRedAttemptsInWindow` 投影出的**记录内留存签名**。旧实现在这里 `fs.readFileSync(a.suiteLog)`，
- *  而那些日志在任务落地时被 `pruneTaskSuiteLogs` 删掉 ⇒ 同一个任务、同一份 suite 日志，判词取决于
- *  **无关第三方任务**是否恰好已落地（实测两读：日志在 ⇒ unrelated-flaky-exempt；日志没了 ⇒
- *  own-defect-counted）。记录是 append-only、不轮转的 ⇒ 判定从此只依赖耐久载体，同一输入恒同判词。
- *
- *  计数随结果一并返回，供判词如实报出**证据基础**（硬规则 3b：`own-defect-counted` 有两种成因——
- *  「查过、确实没复发」与「窗口里根本没有带签名的记录可查」，必须在读数上可区分，⛔ 不得同形）。
- *  两者对**动作**同义（fail-closed 照常计数），故不新设 verdict。 */
-function recurringSignatureTasks(
-  root: string,
-  signatures: string[],
-  currentTaskId: string,
-  windowMs: number,
-  nowMs: number,
-): { tasks: string[]; otherAttempts: number; evaluated: number } {
-  const sigTasks = new Map<string, Set<string>>();
-  let otherAttempts = 0;
-  let evaluated = 0;
-  for (const a of suiteRedAttemptsInWindow(root, windowMs, nowMs)) {
-    if (a.taskId === currentTaskId) continue;
-    otherAttempts += 1;
-    // 没留下签名的记录（旧记录 / 写入时读不出）**不贡献证据**——⛔ 不回头读它的日志补齐。
-    if (!a.suiteSignaturesRecorded || a.suiteSignatures === null) continue;
-    evaluated += 1;
-    for (const sig of a.suiteSignatures) {
-      if (!signatures.includes(sig)) continue;
-      if (!sigTasks.has(sig)) sigTasks.set(sig, new Set());
-      sigTasks.get(sig)!.add(a.taskId);
-    }
-  }
-  const tasks = new Set<string>();
-  for (const sig of signatures) {
-    const set = sigTasks.get(sig);
-    if (set) for (const t of set) tasks.add(t);
-  }
-  return { tasks: [...tasks], otherAttempts, evaluated };
-}
-
-/** 文件级复发：窗口内被【其它】不同任务点名为失败文件的同一文件（签名取不到时的回退身份）。
- *
- *  WHY 需要这条回退（gap-stop-terminal-reason-hardcodes-attributed-none-to-a-file）：整文件死掉的红
- *  （spawn 失败 / ENOENT / OOM / 超时）日志里没有 `AssertionError` 行 ⇒ 断言签名恒取不到 ⇒ 签名复发闸
- *  对这类红**永远查不到证据**（实测：这类红两轮即 stop-terminal，判词还把「读到了文件」写成
- *  `attributed none to a file`）。但「同一份文件跨不同任务复发」本身就是外来 flake 的粗一级证据，且已在
- *  耐久载体里（`mechanical_fan_in.failedTestFiles`）——`aggregateRerunFlakes()` 早已在算它，只是它的
- *  自身注释写明「只读观测面，不参与任何控制流」。这里把它接进判定。
- *
- *  与 `recurringSignatureTasks` 同款：⛔ 不读任何日志（只消费记录内留存的文件清单）；计数随结果一并
- *  返回，供判词如实报出**证据基础**（「查过、确实没复发」与「窗口里根本没有可比的记录」不得同形）。 */
-function recurringFailingFileTasks(
-  root: string,
-  files: string[],
-  currentTaskId: string,
-  windowMs: number,
-  nowMs: number,
-): { tasks: string[]; otherAttempts: number; evaluated: number } {
-  const wanted = new Set(files.map((f) => normalizeRel(String(f))));
-  const fileTasks = new Map<string, Set<string>>();
-  let otherAttempts = 0;
-  let evaluated = 0;
-  for (const a of suiteRedAttemptsInWindow(root, windowMs, nowMs)) {
-    if (a.taskId === currentTaskId) continue;
-    otherAttempts += 1;
-    // 没留下文件清单的记录（旧记录 / 未评估）**不贡献证据**——⛔ 不回头读它的日志补齐。
-    if (!a.suiteFailingFilesRecorded || a.suiteFailingFiles === null) continue;
-    evaluated += 1;
-    for (const f of a.suiteFailingFiles) {
-      const rel = normalizeRel(String(f));
-      if (!wanted.has(rel)) continue;
-      if (!fileTasks.has(rel)) fileTasks.set(rel, new Set());
-      fileTasks.get(rel)!.add(a.taskId);
-    }
-  }
-  const tasks = new Set<string>();
-  for (const f of wanted) {
-    const set = fileTasks.get(f);
-    if (set) for (const t of set) tasks.add(t);
-  }
-  return { tasks: [...tasks], otherAttempts, evaluated };
-}
-
-/** 把本次 suite-red 的断言签名**随 outcome 记录一起留存**（gap-unrelated-suite-red-exemption-unreachable
- *  的写入侧半边；读取侧见 `suiteRedAttemptsInWindow` / `recurringSignatureTasks`）。
- *
- *  WHY 必须在**写入那一刻**抽出：日志是**易失**的（落地即被 `pruneTaskSuiteLogs` 删），记录是**耐久**的
- *  （append-only、不轮转）。把易失量在耐久载体里固化一次，是把「事后重读易失物」换成「读当时的读数」的
- *  唯一办法——⛔ 不是「多读一次日志」，而是**换证据来源**。
- *
- *  三态写入（硬规则 3b，⛔ 不与「读了但没有签名」同形）：
- *    - 非 suite-red（`step !== "suite"` / 无 `suiteLog`）⇒ **不加字段**（不适用，⛔ 不是「读了没有」）
- *    - 有 `suiteLog` 但读不出 ⇒ `suiteSignatures: null`（如实记「这次没留下」）
- *    - 读出 ⇒ `suiteSignatures: string[]`（可能是 `[]` = 读了、日志里确实没有断言签名）
- *  返回值是**新对象**（⛔ 不改调用方持有的 `mfi`——同一对象可能在别处还要用）。 */
-export function withRecordedSuiteSignatures<T extends { step?: unknown; suiteLog?: unknown }>(
-  root: string,
-  mfi: T,
-): T & { suiteSignatures?: string[] | null } {
-  if (mfi.step !== "suite") return mfi;
-  const basename = mfi.suiteLog;
-  if (typeof basename !== "string" || !basename) return mfi;
-  try {
-    return { ...mfi, suiteSignatures: assertionSignaturesFromSuiteLog(fs.readFileSync(path.join(root, ".quay", basename), "utf8")) };
-  } catch {
-    return { ...mfi, suiteSignatures: null };
-  }
-}
-
-/** 静态相位红的归因核（AC2/AC3）。检查两类被指名对象是否落在本任务 Touches/diff 内：
- *    ① `STATIC_CHECK_FAILED: <name>` 点名的 checker（按 stem 比 delta 的 basename）
- *    ② 失败块内指名的 artifact token（整条路径 / basename / 扩展名孪生）
- *  任一命中 ⇒ `static-phase-attributed`（本任务可修的实现缺陷，走既有重试上限路径，⛔ 不再被报成
- *  「infra/contract suspected, not an implementable defect」）。
- *  一个都不命中 ⇒ 仍回 insufficient-data-fallback（**走既有不相关路径**，AC3② 的负控制半边），但判词
- *  必须如实报出【静态相位读到了什么】——点名了哪些 checker/文件、且都不在本任务 delta 内。旧措辞
- *  （`0 of 0 failing lines`）在静态相位红上等于说「日志里什么都没有」，那是假话（硬规则 3b）。
- *  delta 读不懂（Touches 缺失/任务文件不在）⇒ 同样 fail-closed 回退，⛔ 不伪造成归因不上。 */
-function judgeStaticPhaseAttribution(
-  root: string,
-  taskId: string,
-  sp: StaticPhaseFailureParse,
-  note: { staticPhaseRed: boolean; staticPhaseCheckers: string[]; staticPhaseNamedFiles: string[] },
-): RetryExemptionJudgment {
-  const base = { failingTestFiles: [] as string[], signatures: [] as string[], recurredTasks: [] as string[], ...note };
-  const delta = computeDeltaPaths(root, taskId);
-  if (delta === null) {
-    return {
-      verdict: "insufficient-data-fallback",
-      reason: `static phase red but this task's Touches/diff is unreadable (cannot attribute)${staticPhaseDetail(sp)}`,
-      ...base,
-    };
-  }
-  const named: Array<{ token: string; origin: string }> = [
-    ...sp.failedCheckers.map((c) => ({ token: c, origin: "STATIC_CHECK_FAILED" })),
-    ...sp.namedArtifacts.map((t) => ({ token: t, origin: "failure-detail" })),
-  ];
-  const hit = named.find((n) => namedArtifactHitsDelta(n.token, delta));
-  if (hit) {
-    return {
-      verdict: "static-phase-attributed",
-      reason: `static phase red names ${hit.token} (${hit.origin}), which is in this task's Touches/diff (own defect)`,
-      ...base,
-    };
-  }
-  return {
-    verdict: "insufficient-data-fallback",
-    reason:
-      `static phase red named ${named.length} artifact(s) and none is in this task's Touches/diff ` +
-      `(no attribution to this task)${staticPhaseDetail(sp)}`,
-    ...base,
-  };
-}
-
-/** 静态相位判词的「读到了什么」半边：点名了哪些 checker / 哪些文件（截断到前 5 条，⛔ 与「什么都没读到」区分）。 */
-function staticPhaseDetail(sp: StaticPhaseFailureParse): string {
-  const parts: string[] = [];
-  if (sp.failedCheckers.length) parts.push(`checkers: ${sp.failedCheckers.slice(0, 5).join(", ")}`);
-  if (sp.namedArtifacts.length) parts.push(`named files: ${sp.namedArtifacts.slice(0, 5).join(", ")}`);
-  return parts.length ? `; ${parts.join("; ")}` : "";
-}
-
-// ── gap-full-suite-scope-oom-policy-stops-whole-suite-unattributable: per-run OOM evidence reader ────
-// The runner lands `<root>/.quay/suite-memory-evidence-<runId>.json` (one file per runId). The mechanical
-// fan-in suite-log basename embeds the SAME runId (`fan-in-suite-<task>~<runId>~<attempt>.log`, the `~`
-// separator from worker-fan-in.ts) ⇒ this layer derives the runId from the outcome and reads THIS round's
-// evidence (⛔ never the newest file — a concurrent suite's file must not be mis-attributed).
-
-/** The per-suite runId embedded in the mechanical fan-in suite-log basename, or null when the shape is
- *  not the canonical `<stem>~<runId>~<attempt>.log` (缺值 ≠ 某个 runId, 硬规则 6). */
-export function suiteRunIdFromOutcome(outcome: unknown): string | null {
-  const mfi = (outcome && typeof outcome === "object")
-    ? (outcome as { mechanical_fan_in?: unknown }).mechanical_fan_in
-    : undefined;
-  if (!mfi || typeof mfi !== "object") return null;
-  const basename = (mfi as { suiteLog?: unknown }).suiteLog;
-  if (typeof basename !== "string" || !basename) return null;
-  const parts = basename.split("~");
-  if (parts.length !== 3) return null;
-  const runId = parts[1];
-  return runId ? runId : null;
-}
-
-/** Read the per-run cgroup OOM evidence `<root>/.quay/suite-memory-evidence-<runId>.json`. Returns null
- *  when the runId is unknown, the file is absent, or it does not carry the ONE field the classification
- *  needs (`oomKill`) — 「读不到」 ≠ 「无 OOM」 (硬规则 3b/6; the caller falls through unchanged).
- *
- *  gap-suite-oom-events-local-vs-hierarchical — `oomKill` is the scope's OWN (`memory.events.local`)
- *  kill count, ⛔ not the hierarchical `memory.events` aggregate: a deliberate fixture OOM nested under
- *  the suite's cgroup lands in `oomKillDescendants` and must never classify the suite as `suite-oom`.
- *  A one-release COMPATIBLE read keeps working against an evidence file written before `localOomKill`
- *  existed (those carry only the old field, whose value was the only reading available then). */
-export function readSuiteMemoryEvidence(root: string, runId: string | null): SuiteMemoryEvidence | null {
-  if (!runId) return null;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(fs.readFileSync(path.join(root, ".quay", `suite-memory-evidence-${runId}.json`), "utf8"));
-  } catch {
-    return null;
-  }
-  if (!raw || typeof raw !== "object") return null;
-  const o = raw as Record<string, unknown>;
-  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
-  // Prefer the EXPLICIT local reading; fall back to the legacy `oomKill` (the one-release compatible
-  // read). Both being non-numeric ⇒ no own-kill reading ⇒ null (the caller must not treat it as 0).
-  const ownKill = num(o.localOomKill) ?? num(o.oomKill);
-  if (ownKill === null) return null;
-  const source = o.localEventsSource;
-  return {
-    runId: typeof o.runId === "string" ? o.runId : runId,
-    peakBytes: num(o.peakBytes),
-    memoryMaxBytes: num(o.memoryMaxBytes),
-    // 硬规则 6 / 3b (gap-suite-resource-measurement-needs-a-host-adapter-not-inline-cgroup-calls):
-    // an `oom` the record does not carry is UNKNOWN (`null`), never 0 — `0` is a measurement
-    // (「no OOM event occurred」) and this reader did not make one.
-    oom: num(o.oom),
-    oomKill: ownKill,
-    // The explicit split, carried through untouched: `localOomKill` equals `oomKill` here, and the
-    // descendant share stays SEPARATE (report-only, ⛔ never merged into the classification trigger).
-    localOomKill: ownKill,
-    oomKillDescendants: num(o.oomKillDescendants),
-    localEventsSource: source === "local" || source === "hierarchical-fallback" ? source : null,
-    localEventsReason: typeof o.localEventsReason === "string" ? o.localEventsReason : null,
-    phase: typeof o.phase === "string" ? o.phase : "",
-    scopeUnit: typeof o.scopeUnit === "string" ? o.scopeUnit : null,
-    samples: typeof o.samples === "number" && Number.isFinite(o.samples) ? o.samples : 0,
-    capturedAt: typeof o.capturedAt === "string" ? o.capturedAt : "",
-  };
-}
-
-/** A byte count as a human-readable MiB string (`null`/non-finite ⇒ "unknown", ⛔ never a fabricated 0). */
-function formatEvidenceBytes(v: number | null): string {
-  if (v === null || !Number.isFinite(v)) return "unknown";
-  return `${(v / (1024 * 1024)).toFixed(1)} MiB`;
-}
-
-/** The `suite-oom` judgment reason — names the OOM count, the phase it happened in, and the peak vs the
- *  MemoryMax limit (the读数 the stop note must carry instead of 「基建/契约疑似」). The count is the
- *  scope's OWN kills; a descendant share, when the evidence recorded one, is named SEPARATELY
- *  (gap-suite-oom-events-local-vs-hierarchical: report-only, ⛔ never folded into the trigger). */
-export function suiteOomReason(ev: SuiteMemoryEvidence): string {
-  const limit = ev.memoryMaxBytes === null ? "unset" : formatEvidenceBytes(ev.memoryMaxBytes);
-  const descendants =
-    typeof ev.oomKillDescendants === "number" && Number.isFinite(ev.oomKillDescendants) && ev.oomKillDescendants > 0
-      ? `; ${ev.oomKillDescendants} delegate descendant-cgroup OOM kill(s) recorded separately (⛔ not attributed to this scope)`
-      : "";
-  return (
-    `suite red: the cgroup scope OOM-killed ${ev.oomKill} process(es) during phase '${ev.phase || "?"}' ` +
-    `(peak ${formatEvidenceBytes(ev.peakBytes)} vs MemoryMax ${limit}; run ${ev.runId})${descendants} — ` +
-    `memory/environment, not an implementable defect`
-  );
-}
-
-/** 重试豁免判定（纯结构性、不调 LLM、不写盘）。对一次 exited-not-landed 判定「本次是否计入该任务自身
- *  重试计数」。⛔ 只判 suite-red（非 suite red = merge 冲突 / typecheck / scoped-gate / ac-gate 等，天然
- *  是任务自身缺陷候选，无「不相关 flaky」可豁免）。读不懂的每一步都回退 insufficient-data-fallback
- *  （照常计数），绝不与 unrelated-flaky-exempt 同形（硬规则 3b）。 */
-export function judgeRetryExemption(
-  root: string,
-  taskId: string,
-  outcome: unknown,
-  opts: { windowMs?: number; nowMs?: number } = {},
-): RetryExemptionJudgment {
-  const windowMs = opts.windowMs ?? RETRY_EXEMPTION_WINDOW_MS_DEFAULT;
-  const nowMs = opts.nowMs ?? Date.now();
-  const mfi = (outcome && typeof outcome === "object")
-    ? (outcome as { mechanical_fan_in?: unknown }).mechanical_fan_in
-    : undefined;
-  if (!mfi || typeof mfi !== "object") {
-    // gap-park-reason-mislabels-ac-precheck-as-suite-red：outcome 没有 mechanical_fan_in 有两种成因——
-    //   ① AC 未全勾短路（worker exit 0 但【未 spawn】fan-in）⇒ 真因是 AC 未勾选，与 suite 无关；
-    //   ② 其它 pre-fan-in 情形 ⇒ 读不懂 / 没跑过 suite，「无法评估」。
-    // 旧实现让两者同形（都落 insufficient-data-fallback）⇒ ① 被下游当成「suite 红但归因不出」，两轮即停派。
-    // 判据两路（都指向同一成因，⛔ 不是关键词猜）：① outcome 上的结构化标记 `short_circuit`（新记录）；
-    // ② `failure_reason` 含「AC 未全勾」（旧记录无标记字段——历史记录只留文本，仍须能正确分类）。
-    const shortCircuit = (outcome && typeof outcome === "object")
-      ? (outcome as { short_circuit?: unknown }).short_circuit
-      : undefined;
-    const failReason = (outcome && typeof outcome === "object")
-      ? (outcome as { failure_reason?: unknown }).failure_reason
-      : undefined;
-    if (
-      shortCircuit === "ac-not-checked" ||
-      (typeof failReason === "string" && failReason.includes("AC 未全勾"))
-    ) {
-      return {
-        verdict: "ac-not-checked-shortcircuit",
-        reason:
-          "AC 未全勾短路（worker 退出但未 spawn 机械 fan-in ⇒ 没有 suite 跑过）——真因是 AC 未勾选，" +
-          "与 suite 无关；走既有重试上限路径计数重派",
-        failingTestFiles: [], signatures: [], recurredTasks: [],
-      };
-    }
-    // 「无法评估」的独立取值（硬规则 3b），判词如实：没有 mechanical_fan_in ⇒ 没有 suite 跑过。
-    // ⛔ 措辞逐字不变——它是 AC7 生产载体谓词（`retry_exemptions[].reason` 为这一句）的匹配串，
-    // 改字会让「谓词匹配 0 条」既可以表示「缺陷已修」也可以表示「字符串变了」（假测量）。
-    return { verdict: "insufficient-data-fallback", reason: "no mechanical fan-in result on the outcome (cannot attribute)", failingTestFiles: [], signatures: [], recurredTasks: [] };
-  }
-  const step = (mfi as { step?: unknown }).step;
-  // 2026-12-14 fan-in 失败风暴（P1-5）：validated-candidate-stale 是【调度竞态】的结构化读数——develop
-  // 在 suite 验证窗口内前进了，旧验证属于另一棵树，必须从新 tip 重建并重跑。它与任务实现无关，也与
-  // 「拿新会话去撞同一堵墙」无关（重跑是机制自己要求的）⇒ 独立取值、不消耗实现重试预算。
-  // ⛔ 只认这个具名 step：其它非 suite 步（ac-gate / anti-drift / typecheck …）仍是任务自身缺陷。
-  if (step === "validated-candidate-stale") {
-    const summary = (mfi as { verdict?: { summary?: unknown } }).verdict?.summary;
-    return {
-      verdict: "infra-race-exempt",
-      reason:
-        "validated-candidate-stale: the merge target advanced inside the verification window, so the " +
-        "old verification belongs to another tree and the candidate must be rebuilt and re-run — a " +
-        "concurrency/scheduling race, not an implementation defect" +
-        (typeof summary === "string" && summary ? ` (${summary.split("\n")[0].slice(0, 300)})` : "") +
-        "; exempt from the retry budget (not counted, not parked)",
-      failingTestFiles: [], signatures: [], recurredTasks: [],
-    };
-  }
-  if (step !== "suite") {
-    return { verdict: "own-defect-counted", reason: `failure is not a suite red (step=${typeof step === "string" ? step : "?"}) — not an unrelated-flaky candidate`, failingTestFiles: [], signatures: [], recurredTasks: [] };
-  }
-  // gap-suite-refusal-counts-as-retryable-red — 「suite 被拒绝、一条测试也没跑」是 fan-in 落下的
-  // **结构化事实**（`mechanical_fan_in.refused`），优先于日志解析（拒绝轮的日志在落地清理后可能已被
-  // prune；且它本来就没有失败签名可比）。三态（硬规则 3b）：
-  //   ① 对象 + `branch` 是非空串 ⇒ infra-refused-exempt（基建事件：不计数、不翻 needs-human）；
-  //   ② 拒绝记录存在但 branch/line 读不出 ⇒ **fail-closed** 按 own-defect-counted 记账——「读不懂」
-  //      ⛔ 不得与「已豁免」同形；
-  //   ③ 缺键 / null ⇒ 不是拒绝轮，继续既有日志解析（真红路径逐字不变）。
-  const refusedRaw = (mfi as { refused?: unknown }).refused;
-  if (refusedRaw !== undefined && refusedRaw !== null) {
-    const branch = refusedRaw && typeof refusedRaw === "object" ? (refusedRaw as { branch?: unknown }).branch : undefined;
-    const line = refusedRaw && typeof refusedRaw === "object" ? (refusedRaw as { line?: unknown }).line : undefined;
-    if (typeof branch === "string" && branch !== "" && typeof line === "string" && line !== "") {
-      return {
-        verdict: "infra-refused-exempt",
-        reason:
-          `suite was NOT run (refused by branch=${branch}): ${line} — no test was executed by this round, ` +
-          `so this is an infrastructure/environment event, not a task defect; exempt from the retry budget ` +
-          `(not counted, not parked)`,
-        failingTestFiles: [], signatures: [], recurredTasks: [],
-      };
-    }
-    return {
-      verdict: "own-defect-counted",
-      reason:
-        `the mechanical fan-in carries a refusal record whose branch/line cannot be parsed — fail-closed: ` +
-        `counted as an own defect (an unreadable refusal must not be shaped like an exemption)`,
-      failingTestFiles: [], signatures: [], recurredTasks: [],
-    };
-  }
-  const suiteLogBasename = (mfi as { suiteLog?: unknown }).suiteLog;
-  if (typeof suiteLogBasename !== "string" || !suiteLogBasename) {
-    return { verdict: "insufficient-data-fallback", reason: "no suite log recorded on the mechanical fan-in result", failingTestFiles: [], signatures: [], recurredTasks: [] };
-  }
-  const suiteLogPath = path.join(root, ".quay", suiteLogBasename);
-  let logText: string;
-  try {
-    logText = fs.readFileSync(suiteLogPath, "utf8");
-  } catch {
-    return { verdict: "insufficient-data-fallback", reason: `unable to read suite log ${suiteLogPath}`, failingTestFiles: [], signatures: [], recurredTasks: [] };
-  }
-  // 2026-12-14 fan-in 失败风暴（P0-2）：日志一个字节都没有 ⇒ 这一轮没有任何测试输出。它可能是排队
-  // 饿死（worker-driver 的 suite 队列）、也可能是起跑前就死掉——两种成因都不可判，也都不是任务缺陷。
-  // ⛔ 不得落进 insufficient-data-fallback（那是「跑了、但归因不出」的同形）：那条会被下游当成
-  // 「重试撞同一堵墙」而停派，且两份空日志会互为「逐字节相同」的伪证据。
-  if (logText.trim() === "") {
-    return {
-      verdict: "suite-never-ran-exempt",
-      reason:
-        `suite log ${suiteLogPath} is empty (0 bytes of suite output) — no test was executed by this ` +
-        `round, so whether it never got the single-flight slot or died before any output is NOT ` +
-        `evaluable; an unrun round is an infrastructure event, not a task defect (exempt from the ` +
-        `retry budget; not counted, not parked)`,
-      failingTestFiles: [], signatures: [], recurredTasks: [],
-    };
-  }
-  const parsed = parseSuiteLogFailures(logText, root);
-  const parseNote = {
-    suiteFailingLines: parsed.failingLines,
-    suiteUnclassified: parsed.unclassified,
-    suitePseudoStages: parsed.pseudoStages,
-  };
-  const failingTestFiles = parsed.files;
-  // 静态相位红：日志里【没有】失败测试行（`# tests 0`），真因在 STATIC_CHECK_FAILED / 失败块里。
-  // ⇒ 走静态相位归因（旧实现对它恒返 insufficient-data-fallback，判词与真因完全不符）。
-  const staticPhase = parseStaticCheckFailures(logText);
-  const staticNote = {
-    staticPhaseRed: staticPhase.staticPhaseRed,
-    staticPhaseCheckers: staticPhase.failedCheckers,
-    staticPhaseNamedFiles: staticPhase.namedArtifacts,
-  };
-  if (failingTestFiles.length === 0 && staticPhase.staticPhaseRed) {
-    return judgeStaticPhaseAttribution(root, taskId, staticPhase, staticNote);
-  }
-  if (failingTestFiles.length === 0) {
-    // gap-full-suite-scope-oom-policy-stops-whole-suite-unattributable — BEFORE falling to the
-    // 「无法归因」 fallback, consult THIS round's cgroup OOM evidence. A whole-suite TERM (the
-    // phenomenon: one OOM-killed process stopped the scope) leaves NO failing test file, so the
-    // parser computes 0 of N and the pre-change code called it 「infra/contract suspected」 and parked
-    // the task. When the evidence says `oom_kill>0`, the cause is a MEASURED fact (peak vs limit,
-    // phase) ⇒ classify `suite-oom` with those readings. ⛔ No evidence / oom_kill 0 ⇒ fall through
-    // to the EXISTING branch unchanged (verbatim reason — the negative control).
-    const memoryEvidence = readSuiteMemoryEvidence(root, suiteRunIdFromOutcome(outcome));
-    if (memoryEvidence && memoryEvidence.oomKill > 0) {
-      return {
-        verdict: "suite-oom",
-        reason: suiteOomReason(memoryEvidence),
-        failingTestFiles: [],
-        signatures: [],
-        recurredTasks: [],
-        ...parseNote,
-      };
-    }
-    // ⛔ 判词不得写成肯定断言（旧措辞「没有 worker 能修的东西」——依据只是「解析器没读懂」，硬规则 3b）。
-    // 只报可核的读数：解析器读到 N 行失败、0 行归因到文件。`0 of N` 与 `0 of 0` 是两种不同的实况。
-    const detail = suiteTokenDetail(parsed.pseudoStages, parsed.unclassified);
-    return {
-      verdict: "insufficient-data-fallback",
-      reason: `no failing test file extracted from the suite log (parser extracted 0 of ${parsed.failingLines} failing lines${detail})`,
-      failingTestFiles: [],
-      signatures: [],
-      recurredTasks: [],
-      ...parseNote,
-    };
-  }
-  const signatures = assertionSignaturesFromSuiteLog(logText);
-  // ① 失败测试文件与任务 Touches/diff 交集——任一命中 ⇒ 任务自身缺陷，照常计数（AC2 防滥用负控制）。
-  // ⛔ 相关性闸排在【签名闸之前】（gap-stop-terminal-reason-hardcodes-attributed-none-to-a-file 的「顺序」
-  // 半边）：整文件死掉的红（spawn 失败 / ENOENT / OOM / 超时）日志里没有 `AssertionError` 行 ⇒ 签名恒为空；
-  // 旧实现在 `signatures.length === 0` 处【提前返回】⇒ 这类红的相关性从不被计算，恒落
-  // insufficient-data-fallback（两轮即 stop-terminal），哪怕该文件明显不在本任务 delta 内。
-  // 能算的先算：delta 读得出就读得出，⛔ 不因「取不到签名」而跳过它。
-  const delta = computeDeltaPaths(root, taskId);
-  if (delta === null) {
-    return { verdict: "insufficient-data-fallback", reason: "unable to read this task's Touches/diff (delta unreadable)", failingTestFiles, signatures, recurredTasks: [], ...parseNote };
-  }
-  for (const rel of failingTestFiles) {
-    const d = classifyDeltaRelatedness(rel, delta, directImportRels(root, rel));
-    if (d.verdict === "related") {
-      return { verdict: "own-defect-counted", reason: `failing test ${rel} is in this task's Touches/diff (own defect)`, failingTestFiles, signatures, recurredTasks: [] };
-    }
-    if (d.verdict === "unknown") {
-      return { verdict: "insufficient-data-fallback", reason: `unable to determine relatedness of failing test ${rel}`, failingTestFiles, signatures, recurredTasks: [], ...parseNote };
-    }
-  }
-  // ② 全部失败测试文件与本任务无关 ⇒ 查复发豁免。身份优先取断言签名（精确到缺陷）；签名取不到（整文件
-  //    死掉的红）⇒ 回退到【失败文件】为复发身份（粗一级，但同一份耐久载体里已有，见 recurringFailingFileTasks）。
-  if (signatures.length > 0) {
-    const recurrence = recurringSignatureTasks(root, signatures, taskId, windowMs, nowMs);
-    if (recurrence.tasks.length >= 1) {
-      return { verdict: "unrelated-flaky-exempt", reason: `signature(s) ${signatures.join("; ")} recurred across ≥2 distinct tasks in window (other: ${recurrence.tasks.join(", ")})`, failingTestFiles, signatures, recurredTasks: recurrence.tasks };
-    }
-    // 判词的证据基础必须可区分两种成因（硬规则 3b）：①查过 N 条带签名的记录、确实没复发；②窗口里
-    // 压根没有带签名的记录可查（旧记录 / 写入时读不出）。两者动作同义（照常计数），但读数不得同形。
-    const evidence = recurrence.otherAttempts === 0
-      ? "no other suite-red attempt in window to compare against"
-      : recurrence.evaluated === 0
-        ? `${recurrence.otherAttempts} other suite-red attempt(s) in window, none carried a recorded signature (legacy/pre-recording) — recurrence unevaluable, not evaluated-and-negative`
-        : `${recurrence.otherAttempts} other suite-red attempt(s) in window, ${recurrence.evaluated} carried recorded signatures and none matched`;
-    return { verdict: "own-defect-counted", reason: `failing tests unrelated to this task's delta, but the assertion signature did not recur across ≥2 distinct tasks in the window (fail-closed count; ${evidence})`, failingTestFiles, signatures, recurredTasks: [] };
-  }
-  const fileRecurrence = recurringFailingFileTasks(root, failingTestFiles, taskId, windowMs, nowMs);
-  if (fileRecurrence.tasks.length >= 1) {
-    return {
-      verdict: "unrelated-flaky-exempt",
-      reason:
-        `this round's suite log carried no assertion signature, so recurrence used the failing-file identity: ` +
-        `file(s) ${failingTestFiles.join(", ")} were attributed to this round but are outside this task's ` +
-        `Touches/diff, and recurred across ≥2 distinct tasks in window (other: ${fileRecurrence.tasks.join(", ")})`,
-      failingTestFiles,
-      signatures,
-      recurredTasks: fileRecurrence.tasks,
-    };
-  }
-  const fileEvidence = fileRecurrence.otherAttempts === 0
-    ? "no other suite-red attempt in window to compare against"
-    : fileRecurrence.evaluated === 0
-      ? `${fileRecurrence.otherAttempts} other suite-red attempt(s) in window, none carried a recorded failing-file list (legacy/pre-recording) — recurrence unevaluable, not evaluated-and-negative`
-      : `${fileRecurrence.otherAttempts} other suite-red attempt(s) in window, ${fileRecurrence.evaluated} carried recorded failing-file lists and none named a file this round attributed`;
-  // 文件级复发也查不到证据 ⇒ 仍 fail-closed 回 insufficient-data-fallback（动作语义逐字不变：照常计数 +
-  // 有界重试 + 停派）。⛔ 但判词不得沿用旧措辞「no assertion signature extracted from the suite log」——
-  // 那句话把本情形说成「连失败文件都没读到」，与 `failingTestFiles` 非空直接矛盾（正是本任务的缺陷：
-  // 读到了却写成没读到）。判词必须同时报出【已算出的相关性】（文件不在本任务 delta 内）与【哪一步查不到】。
-  return {
-    verdict: "insufficient-data-fallback",
-    reason:
-      `failing file(s) ${failingTestFiles.join(", ")} are outside this task's Touches/diff, but no assertion ` +
-      `signature was extracted from the suite log and the failing-file-identity recurrence fallback found no ` +
-      `cross-task evidence (cannot attribute; fail-closed count; ${fileEvidence})`,
-    failingTestFiles,
-    signatures,
-    recurredTasks: [],
-  };
-}
 
 // ── gap-fan-in-suite-red-with-no-attributable-test-still-redispatches-worker ─────────────────────────
 // 缺陷：`insufficient-data-fallback`（suite 红但归因不出任何失败测试文件）与「已归因的实现缺陷」
@@ -5317,7 +4110,10 @@ function unattributablePriorAttempts(
     const tsMs = Date.parse(String((rec as { ts?: unknown }).ts));
     if (!Number.isFinite(tsMs) || tsMs >= currentTsMs) continue;
     const prior = judgeRetryExemption(root, taskId, rec, { windowMs, nowMs });
-    if (prior.verdict !== "insufficient-data-fallback") continue;
+    // 「归因不出」的两个取值都算「上一轮也没归因出」：`insufficient-data-fallback`（跑完但读不懂）
+    // 与 `suite-incomplete`（suite 没跑完 ⇒ 未评估）。⛔ 不含任何已确认基建取值——那些有**自己**的预算
+    // （`readInfraBudget`），把它们算进「至多一次重试」会让两套预算互相冲抵。
+    if (prior.verdict !== "insufficient-data-fallback" && prior.verdict !== "suite-incomplete") continue;
     out.push({ tsMs, hash: suiteLogContentHash(root, suiteLogBasenameFromOutcome(rec)) });
   }
   return out;
@@ -5424,9 +4220,29 @@ export function decideExitedNotLandedAction(
         `and never parked as an implementation failure`,
     };
   }
+  // ── gap-suite-infra-abort-retry-budget（AC3）─────────────────────────────────────────────────────
+  // **已确认基建**（AC2 的具名子类 `oom` / `refused` / `race`）不是「拿新会话去撞同一堵墙」的场景，
+  // 也不是任务缺陷：它⛔ 不消耗实现重试预算（判词必须说清这一点），改由**另一个**有界预算
+  // （`readInfraBudget`：一代内一次重试）决定是否还能再派。这里只回答「不计数、继续走」；停派决定由
+  // 调用方拿 infra 读数做（`kind === "park"` ⇒ 覆盖为 stop-terminal），⛔ 不在本函数里二次判定预算——
+  // 预算的唯一实现是 `readInfraBudget`（硬规则 5b：同一判定只有一份实现）。
+  const infraSubtype = confirmedInfraSubtype(exemption.verdict);
+  if (infraSubtype !== null) {
+    return {
+      kind: "count-and-retry",
+      verdict: exemption.verdict,
+      suiteLogHash: null,
+      reason:
+        `${exemption.reason} — CONFIRMED infrastructure event (subtype=${infraSubtype}): it does not consume the ` +
+        `ordinary implementation retry budget; the separate task-level infra budget decides whether another ` +
+        `attempt is allowed`,
+    };
+  }
   // 非「归因不出」的 verdict（已归因的实现缺陷 / 判为无关 flaky）⇒ 动作不变（既有路径，⛔ 本改动
   // 不掐死正常重试——AC2 的双向控制半边）。
-  if (exemption.verdict !== "insufficient-data-fallback") {
+  // `suite-incomplete`（suite 没跑完 ⇒ 未评估）与 `insufficient-data-fallback` 走**同一条**有界路径
+  // （至多一次重试后停）：两者都不可归因，只是「没跑完」比「跑完但读不懂」更难看出一堵墙的形状。
+  if (exemption.verdict !== "insufficient-data-fallback" && exemption.verdict !== "suite-incomplete") {
     return {
       kind: "count-and-retry",
       verdict: exemption.verdict,
@@ -6453,77 +5269,11 @@ export async function workerArgvForTaskWithSourceAsync(
   return workerArgvFromPrompt(await workerPromptForTaskAsync(task, root), root, opts);
 }
 
-/** 常见信号的 shell 惯例退出码（128+signum）；未知信号给 0（被杀本身已是非零）。 */
-export function signalExitCode(signal: string): number {
-  const map: Record<string, number> = { SIGHUP: 1, SIGINT: 2, SIGQUIT: 3, SIGKILL: 9, SIGTERM: 15 };
-  return map[signal] ?? 0;
-}
-
-/**
- * 并发上限（AC116 阶段 2 ①）：显式 N 优先 → 声明式配置 cap（driver-config 单一真相源，AC155——
- * ⛔ 不再读 QUAY_MAX_TASK_SUBAGENTS env）→ 任务数（无字面量，不依赖宿主规格）。驱动数自己的
- * 子进程，达 cap 则等一个结束再起下一个。`configCap` = 调用方经 driverCap(root,"worker") 现读的
- * drivers.yml cap（纯函数，不自己碰 fs/env）。
- */
-export function resolveConcurrency(
-  explicit: number | undefined,
-  taskCount: number,
-  configCap?: number,
-): number {
-  if (explicit != null && Number.isInteger(explicit) && explicit >= 1) return explicit;
-  if (configCap != null && Number.isInteger(configCap) && configCap >= 1) return configCap;
-  return Math.max(1, taskCount);
-}
-
-/** 解析 --timeout <ms>（毫秒）。缺省/非法 → 0 = 无超时（SPEC §4④ 先无阈值）。 */
-export function parseTimeoutMs(raw: string | undefined): number {
-  if (raw == null) return 0;
-  const n = Number(raw);
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
-}
-
-/** 解析 --interval <ms>（常驻循环无在飞 worker 且瞬时 WAIT 时的轮询间隔）。缺省 = drivers.yml 的
- *  interval_ms（root 缺省时回退 RESIDENT_INTERVAL_MS_DEFAULT 常量）；非法（非有限 / 负数）⇒ 缺省
- *  （⛔ 不因 flag 拼写炸常驻循环）。 */
-export function parseIntervalMs(raw: string | undefined, root?: string): number {
-  const def = root ? loadDriverConfig(root).worker.intervalMs : RESIDENT_INTERVAL_MS_DEFAULT;
-  if (raw == null) return def;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : def;
-}
-
-/** 解析 `--dispatch-wake-mode <polling|event>`（gap-event-dispatch-wakeup-fallback）。缺省/非法 ⇒
- *  `polling` —— **生产默认必须是 polling**（只在统一 tasks/h +10%/95% CI 与四项 guardrail 通过后才可
- *  切换；当前 72h 读数是 MAINTAIN）。⛔ 不因 flag 拼写改变生产默认。 */
-export function parseDispatchWakeMode(raw: string | undefined): "polling" | "event" {
-  return raw === "event" ? "event" : "polling";
-}
-
-/** 解析 `--dispatch-wake-debounce-ms <ms>`；缺省/非法 ⇒ 250（WAKE_EVENT_COALESCE_MS_DEFAULT）。 */
-export function parseDispatchWakeDebounceMs(raw: string | undefined): number {
-  if (raw == null) return WAKE_EVENT_COALESCE_MS_DEFAULT;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : WAKE_EVENT_COALESCE_MS_DEFAULT;
-}
-
-/** 解析 --reconcile-interval <s>（秒，协调地板周期）。缺省 = drivers.yml 的 reconcile_interval_secs
- *  （root 缺省时回退 RECONCILE_INTERVAL_SECS_DEFAULT 常量，保守）；非法（非有限 / 负数）⇒ 缺省
- *  （⛔ 不因 flag 拼写炸常驻循环）。返回毫秒（内部统一用 ms）。 */
-export function parseReconcileIntervalSecs(raw: string | undefined, root?: string): number {
-  const def = root ? loadDriverConfig(root).worker.reconcileIntervalSecs : RECONCILE_INTERVAL_SECS_DEFAULT;
-  if (raw == null) return def * 1000;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? Math.floor(n) * 1000 : def * 1000;
-}
-
-/** 解析 --max-retries <n>（重试上限，gap-worker-driver-retry-cap-not-wired）。缺省 RETRY_CAP_DEFAULT
- *  （与 promotion 的 --max-fix-retries 同值单一真相源）；非法（非正整数）⇒ 缺省（⛔ 不因 flag 拼写
- *  炸常驻循环——与本文件其它 parse* 助手的 fail-to-default 约定一致）。 */
-export function parseMaxRetries(raw: string | undefined): number {
-  if (raw == null) return RETRY_CAP_DEFAULT;
-  const n = Number(raw);
-  return Number.isInteger(n) && n >= 1 ? n : RETRY_CAP_DEFAULT;
-}
+// ── R9 配置解析（signalExitCode / resolveConcurrency / parse*）→ 已迁往 worker-config.ts ─────────────
+// tasks/gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revaluation-t：这一簇是
+// 【纯解析】（唯一外部依赖 = driver-config 的 drivers.yml 读取 + 两个缺省常量），不调用本文件的任何
+// 编排/落盘函数 ⇒ 整簇搬到 worker-config.ts，本文件反向 import 并 re-export（见顶部 import/re-export 块）。
+// ⛔ 方向只能这一个：worker-config.ts ⛔ 不 import 本文件（否则成值环，import-graph-check 直接红）。
 
 /** environment-fatal 的 halted_by 取值（控制态里的停机主体，人/`quay driver start` 拒绝时读它）。 */
 export const ENVIRONMENT_FATAL_HALTED_BY = "worker-driver:environment-fatal";
@@ -8204,6 +6954,9 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
   // 判定结果（splice(0) 快照清空，⛔ 不跨轮累积）。生产载体 = round 记录（生产 driver argv 无 --json ⇒
   // json 事件不可观测，同 markNeedsHuman 的 needsHumanResults）。三态在 round 记录里可区分（AC5）。
   const retryExemptions: NonNullable<Parameters<typeof computeWorkerRoundRecord>[0]["retryExemptions"]> = [];
+  // gap-suite-infra-abort-retry-budget（AC6）：本轮逐任务的 infra 预算读数（同样是 splice(0) 快照，
+  // ⛔ 不跨轮累积——预算本身是**每轮从耐久载体重算**的量，累积它会造出第二个真相源）。
+  const infraBudgets: NonNullable<Parameters<typeof computeWorkerRoundRecord>[0]["infraBudget"]> = [];
   // 归因不出的后续动作判定（gap-fan-in-suite-red-with-no-attributable-test-still-redispatches-worker）：
   // 每轮【新】的判定结果（splice(0) 快照清空，⛔ 不跨轮累积）。kind ∈ count-and-retry / stop-terminal
   // 在 round 记录里可区分（AC3 生产载体）。
@@ -8394,6 +7147,10 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       // gap-fan-in-suite-red-with-no-attributable-test-still-redispatches-worker：本轮「归因不出」的
       // 后续动作判定（splice(0) 快照清空）。kind 可区分（count-and-retry / stop-terminal）。
       exitedNotLandedStops: exitedNotLandedStops.splice(0),
+      // gap-suite-infra-abort-retry-budget AC6：本轮 infra 预算读数（splice(0) 快照清空）。round 记录是
+      // 生产 driver（argv 无 --json）下这组读数的**唯一**载体 ⇒ 边界 / 计入排除 / ambiguous / 剩余预算
+      // 必须落在这里，⛔ 只活在内存或 stdout。
+      infraBudget: infraBudgets.splice(0),
       // gap-superseded-task-residual-worktree-never-reclaimed AC7：本轮 superseded worktree 回收结果
       // （候选数 0 也记 0，⛔ 不省略——「跑过且无候选」与「没跑」可区分）。
       supersededReclaim,
@@ -8452,6 +7209,9 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       reconciledNeedsHuman: [],
       retryExemptions: [],
       exitedNotLandedStops: [],
+      // 错误轮：本轮没有走过「worker 终态归一化」那条判定（它只在 onWorkerFinished 里跑）⇒ 本轮
+      // **没跑**该步 ⇒ null（⛔ 不写成 []：那会把「跑过且无基建读数」与「压根没跑」压成同形）。
+      infraBudget: null,
       // 抛错发生在 push-lag 步【之后】时，本轮确实跑过该步 ⇒ 把它带上（⛔ 不因「本轮以 error 收尾」
       // 就抹成 null——那会让「跑过且无滞后」与「没跑」在错误轮上不可区分，硬规则 3b）。
       pushLag: pushLagReading,
@@ -8581,13 +7341,44 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
           staticPhaseNamedFiles: exemption.staticPhaseNamedFiles,
         });
         if (json) process.stdout.write(`${JSON.stringify({ event: "retry-exemption", task: r.taskId, ...exemption })}\n`);
+        // ── gap-suite-infra-abort-retry-budget（AC3/AC4/AC6）────────────────────────────────────────
+        // 独立的基建重试预算：从**两份耐久载体**重新推导（outcome 尝试记录 + resolve 代际边界），
+        // ⛔ 不读任何运行时状态 ⇒ driver 重启后读数不变、重复扫描不重复计数。
+        // 已确认基建（`confirmedInfraSubtype`）才消费它；本轮的判定直接传进去，保证「据此动作的判定」
+        // 与「据此记账的判定」是同一个（⛔ 不重算第二份）。
+        const infra = readInfraBudget(rootDir, r.taskId, { currentOutcome: r.outcome, currentJudgment: exemption });
+        infraBudgets.push({
+          task: r.taskId,
+          evaluated: infra.evaluated,
+          kind: infra.kind,
+          budget: infra.budget,
+          remaining: infra.remaining,
+          generation: { ...infra.generation },
+          includedCount: infra.includedCount,
+          confirmedCount: infra.confirmedCount,
+          confirmedSubtypes: { ...infra.confirmedSubtypes },
+          verdictCounts: { ...infra.verdictCounts },
+          excludedPreReset: infra.excludedPreReset,
+          excludedPreResetConfirmed: infra.excludedPreResetConfirmed,
+          ambiguousCount: infra.ambiguous.length,
+          duplicateRecords: infra.duplicateRecords,
+          corruptLines: infra.corruptLines,
+          summary: infra.summary,
+        });
+        if (json) process.stdout.write(`${JSON.stringify({ event: "infra-budget", task: r.taskId, ...infra })}\n`);
         // 动作跟着读数分叉（gap-fan-in-suite-red-with-no-attributable-test-still-redispatches-worker）：
         // 同一条 verdict 下，后续动作【不】与「已归因的实现缺陷」共用重派分支。判为「归因不出」且
         // 已用尽至多一次重试（或与上一轮日志内容逐字节相同）⇒ 停，标 needs-human 终态，
         // ⛔ 不再拿一个新 claude 会话去撞同一堵墙（每轮成功率零：日志里没有可修对象）。
         const decision = decideExitedNotLandedAction(rootDir, r.taskId, r.outcome, exemption);
-        exitedNotLandedStops.push({ task: r.taskId, kind: decision.kind, verdict: decision.verdict, reason: decision.reason, suiteLogHash: decision.suiteLogHash });
-        if (json) process.stdout.write(`${JSON.stringify({ event: "exited-not-landed-action", task: r.taskId, ...decision })}\n`);
+        // 已确认基建 × 本代预算用尽 ⇒ 停派（AC3 的「第二次已确认基建失败即停」）。判词用预算读数本身
+        // （边界身份 / 计入排除 / 子类计数 / 剩余预算），⛔ 不另拼一句无据的定性话。`evaluated:false`
+        // ⇒ ⛔ **不**停派（读不懂预算不得伪装成「已用尽」，硬规则 3b）——照既有豁免路径重派。
+        const infraPark = confirmedInfraSubtype(exemption.verdict) !== null && infra.evaluated && infra.kind === "park";
+        const decisionKind = infraPark ? "stop-terminal" : decision.kind;
+        const decisionReason = infraPark ? infra.summary : decision.reason;
+        exitedNotLandedStops.push({ task: r.taskId, kind: decisionKind, verdict: decision.verdict, reason: decisionReason, suiteLogHash: decision.suiteLogHash });
+        if (json) process.stdout.write(`${JSON.stringify({ event: "exited-not-landed-action", task: r.taskId, ...decision, kind: decisionKind, reason: decisionReason })}\n`);
         // gap-fanin-suite-gate-no-baseline-equivalent-exception AC4 —— 电路断路器。既有路径对「归因不出」
         // 有「至多一次重试 + 停派」，对 `unrelated-flaky-exempt`（跨任务签名复发）更是**从不**计数 ⇒ 一条
         // 三方循环死锁可以无限重派下去，而每一轮都只是换个任务去撞同一堵墙。这里在【同一份耐久载体】
@@ -8595,7 +7386,7 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
         // ⇒ 主动停派 + 落一段可读的「循环死锁」诊断（点名同签名的其它任务 + 建议落地顺序）。
         // ⛔ 它只回答「该不该再拿一个新会话去撞同一堵墙」：判定住在 worker-fan-in.ts（签名定义处），本处
         // 只消费；`count-and-retry` 的诊断与计数仍由既有 advanceRetryCap 路径负责。
-        const deadlock = decision.kind === "count-and-retry"
+        const deadlock = decisionKind === "count-and-retry"
           ? baselineRedDeadlockReading(rootDir, r.taskId, maxRetries)
           : null;
         let deadlockReading: ExitedNotLandedOutcome["deadlock"] = null;
@@ -8614,13 +7405,17 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
         }
         exitedNotLanded = {
           evaluated: true,
-          decisionKind: decision.kind,
-          decisionReason: decision.reason,
+          decisionKind,
+          decisionReason,
           failingTestFiles: exemption.failingTestFiles ?? [],
           deadlock: deadlockReading,
           retryExempt: retryExemptionDoesNotCount(exemption.verdict),
           exemptionVerdict: exemption.verdict,
           exemptionReason: exemption.reason ?? null,
+          // AC2/AC3 的生产读数面：已确认基建子类 + 本次 infra 预算判词（处理单元据此渲染停派注记，
+          // ⛔ 不让「为什么停」只活在 reason 文本里而没有结构化的子类）。
+          infraSubtype: exemption.infraSubtype ?? null,
+          infraSummary: infra.summary,
         };
       }
     }

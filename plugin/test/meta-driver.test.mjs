@@ -4898,6 +4898,61 @@ test('driverRoundTerminalReading: 多载体 kind 取 ts 最大的那条轮（⛔
   }
 });
 
+test('driverRoundTerminalReading: 单条轮记录大于尾窗 ⇒ 仍读得到末轮终态（gap-meta-tail-window-bytes）', () => {
+  // 缺陷现场：固定 64 KiB 窗口读到的那条“行”是窗口里最老一段的残片并被丢弃；若**整条**记录
+  // 比窗口还大，被丢的就是唯一那条 ⇒ 载体新鲜、有记录，而 lastRoundOutcome 结构上恒为 null。
+  const big = 'x'.repeat(70_000); // > TAIL_WINDOW_BYTES(64 KiB)
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-round-outcome-bigrec-'));
+  try {
+    // 正臂：唯一一条 70 KB 轮记录，没有失败标记 ⇒ 末轮 verified（⛔ 不是 null）。
+    writeRounds(tmp, 'goal-round.jsonl', [
+      { ts: '2026-12-16T00:00:00.000Z', facts: [{ name: 'goal-ring', state: 'ok', value: { pad: big } }] },
+    ]);
+    const r = driverRoundTerminalReading(tmp, 'goal');
+    assert.equal(r.lastRoundOutcome, 'verified', '一条 70KB 的轮记录不得对轮终态读数隐形');
+    assert.equal(r.lastRoundOutcomeCarrier, path.join(tmp, '.quay', 'goal-round.jsonl'));
+    assert.equal(r.consecutiveFailedRounds, 0);
+    assert.equal(r.consecutiveFailedRoundsTruncated, false);
+
+    // 取假臂：同样的超大记录，但自己相位的 fact 是 failed ⇒ 必须读成 failed（⛔ 不是 verified）。
+    // 只有真读到了这条记录才可能报 failed，所以这条臂不能由“读不到 + 默认值”满足。
+    writeRounds(tmp, 'goal-round.jsonl', [
+      { ts: '2026-12-16T00:00:00.000Z', facts: [{ name: 'goal-ring', state: 'failed', value: { pad: big } }] },
+    ]);
+    assert.equal(driverRoundTerminalReading(tmp, 'goal').lastRoundOutcome, 'failed');
+
+    // 扩窗后仍要**跨过**那条超大记录去数连续失败轮：超大 failed 轮之后一条 verified 小轮
+    // ⇒ 连续失败归 0（⛔ 停在窗口边界就把 1 当现值）。
+    fs.appendFileSync(path.join(tmp, '.quay', 'goal-round.jsonl'),
+      JSON.stringify({ ts: '2026-12-16T00:10:00.000Z', facts: [{ name: 'goal-ring', state: 'ok' }] }) + '\n');
+    const r2 = driverRoundTerminalReading(tmp, 'goal');
+    assert.equal(r2.lastRoundOutcome, 'verified');
+    assert.equal(r2.consecutiveFailedRounds, 0, 'streak 必须读穿那条超大记录，⛔ 把它读成“窗口外”');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('driverRoundTerminalReading: 超大失败轮连续段 ⇒ streak 精确计数（读数穿过扩窗才成立）', () => {
+  const big = 'x'.repeat(70_000);
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-round-outcome-bigstreak-'));
+  try {
+    const rec = (ts, state) => ({ ts, facts: [{ name: 'goal-ring', state, value: { pad: big } }] });
+    writeRounds(tmp, 'goal-round.jsonl', [
+      rec('2026-12-16T00:00:00.000Z', 'ok'),
+      rec('2026-12-16T00:10:00.000Z', 'failed'),
+      rec('2026-12-16T00:20:00.000Z', 'failed'),
+      rec('2026-12-16T00:30:00.000Z', 'failed'),
+    ]);
+    const r = driverRoundTerminalReading(tmp, 'goal');
+    assert.equal(r.lastRoundOutcome, 'failed');
+    assert.equal(r.consecutiveFailedRounds, 3, '三条超大非 verified 轮 ⇒ 精确 3（读到 verified 即停）');
+    assert.equal(r.consecutiveFailedRoundsTruncated, false);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('collectDriverReadings: 每条读数都带轮终态；空工作区 ⇒ null（⛔ 不是 verified）', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-drv-outcome-'));
   try {

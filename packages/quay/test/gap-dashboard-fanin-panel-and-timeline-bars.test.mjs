@@ -225,6 +225,32 @@ test("AC7 (default/illegal fallback): parseTimelineHours falls back to 3 without
   assert.equal(parseTimelineHours("24"), 24, "valid 24 → 24");
 });
 
+// ── gap-lanes-window-hours-max-720-for-long-range-gantt AC4: TWO bounds, ONE parser ──────────────
+//
+// The CLI's `quay lanes --window-hours` accepts up to 720 (30d); the Web card's `?hours=` must keep
+// its own 24h bound. Both resolve through this ONE function — the extra `maxHours` argument is the
+// only difference, so the fallback semantics (missing/illegal/out-of-range → 3, never a clamp) are
+// shared by construction and cannot drift between the two faces.
+//
+// ⛔ The default stays 24: every existing assertion above (including `"999" → 3`) is unchanged,
+// which is exactly what pins the card's bound — widening the DEFAULT would silently red them *and*
+// silently widen the Web surface.
+test("AC4 (window-hours max 720): parseTimelineHours takes an optional maxHours — 24 by default, 720 when the CLI passes it", () => {
+  // The card's bound is the DEFAULT (no second argument anywhere in the web path).
+  assert.equal(parseTimelineHours("25"), 3, "card: 25 is out of range → default 3");
+  assert.equal(parseTimelineHours("25", 720), 25, "CLI: 25 is inside [1,720] → 25");
+  assert.equal(parseTimelineHours("720", 720), 720, "CLI: the ceiling itself is inclusive → 720");
+  assert.equal(parseTimelineHours("721", 720), 3, "CLI: one past the ceiling → default 3, never a clamp to 720");
+
+  // The shared fallback arms must not depend on the bound.
+  for (const bad of [null, undefined, "", "abc", "0", "1.5"]) {
+    assert.equal(parseTimelineHours(bad, 720), 3, `CLI: ${JSON.stringify(bad)} → default 3`);
+  }
+  // …and a narrower caller-side bound is honoured too (the argument is a real parameter, not a switch).
+  assert.equal(parseTimelineHours("6", 5), 3, "a 5h bound rejects 6");
+  assert.equal(parseTimelineHours("5", 5), 5, "…and accepts exactly 5");
+});
+
 // ── gap-dashboard-fanin-timestamp-timeline-anchor: timestamp + window-end anchor fixes ─────────────
 
 test("AC1 (fan-in timestamp): each row renders relativeTime(key*1000) verbatim", () => {

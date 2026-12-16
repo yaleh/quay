@@ -51,6 +51,12 @@ import { spawnSync } from 'node:child_process'
 // the same readText→JSON.parse→null-on-throw body as host-parity-check.ts's copy (architecture-analysis
 // finding `dup-readjson-private-pair-host-doctor-host-parity`).
 import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
+// The CodeBuddy PACKAGE judgement and its install-tree reader are IMPORTED, never re-implemented:
+// `readInstalledPackage` walks the host's own `installed_plugins.json` and judges that directory with
+// the same `verifyPackage` the installer/verify path uses (硬规则 5b — one judgement, two callers).
+// `parsePluginList` / `classifyChannel` are the channel enumeration the switch tool owns.
+import { loadConfig, readInstalledPackage, type PackageConfig } from './codebuddy-plugin-package.ts'
+import { classifyChannel, parsePluginList } from './codebuddy-plugin-channel.ts'
 
 const USAGE = [
   'host-doctor — READ-ONLY machine doctor for the Claude Code / Codex / agy / CodeBuddy quay surfaces',
@@ -147,12 +153,18 @@ function dirNames(dir: string): string[] {
   }
 }
 
-/** Run a read-only command; returns null when the binary is absent / it cannot be read. */
-function run(cmd: string, args: string[], opts: { cwd?: string; timeoutMs?: number } = {}): { ok: boolean; out: string } | null {
+/** Run a read-only command; returns null when the binary is absent / it cannot be read.
+ *  `env` REPLACES the HOME / CodeBuddy-config-dir pair the CLI should honour, so a doctor run with
+ *  `--home <dir>` reads the same root the file readings were taken from (measured 2026-12-16: the
+ *  CodeBuddy CLI resolves BOTH from `HOME` and from `CODEBUDDY_CONFIG_DIR`, and a doctor that passed
+ *  `--home` to its file readers while the CLI inherited the operator's real HOME would report about
+ *  two different trees). */
+function run(cmd: string, args: string[], opts: { cwd?: string; timeoutMs?: number; env?: Record<string, string> } = {}): { ok: boolean; out: string } | null {
   const r = spawnSync(cmd, args, {
     cwd: opts.cwd || WORKSPACE,
     encoding: 'utf8',
     timeout: opts.timeoutMs ?? 15000,
+    env: opts.env ? { ...process.env, ...opts.env } : process.env,
   })
   if (r.error) return null
   return { ok: r.status === 0, out: `${r.stdout || ''}${r.stderr || ''}` }
@@ -722,12 +734,16 @@ function doctorAgy(): HostReport {
   return { host: 'agy', verdict: verdictOf(checks), checks, readings }
 }
 
-// ── CodeBuddy adapter (MCP-ONLY host) ───────────────────────────────────────────────────────────
+// ── CodeBuddy adapter (user-level MCP surface) ─────────────────────────────────────────────────
 //
-// CodeBuddy receives the quay MCP server and NO skill (hosts.codebuddy.skills.set = "none"): there
-// is no package, no skills tree and no versioned manifest to compare, so the machine reading is
-// about the ONE surface it owns — the user-level `.mcp.json` registration — plus the CLI's own
-// `mcp list` row.
+// CodeBuddy has been a PACKAGE-DELIVERY host since 2026-12-15 (hosts.codebuddy.skills =
+// {set:"portable", delivery:"package", packageRoot:"skills"} — task gap-codebuddy-skill-package-
+// parity, human ruling option C). This adapter deliberately still reads the ONE surface it always
+// read — the user-level `.mcp.json` registration — plus the CLI's own `mcp list` row; it asserts
+// nothing about skills. The PACKAGE judgment is `host-parity-check.ts` (repo state) and
+// `codebuddy-plugin-package.ts` (declared-vs-present, closure, install tree) — ⛔ not a third copy
+// here. A future package arm for this host belongs in this adapter only if it can be taken without
+// the operator's real install being a red for a legitimate dev state (the same rule as below).
 //
 // ⛔ THE SPAWN SOURCE IS A READING, NOT A CONSUMER RED. The tracked declaration names the stable
 // dist `~/.local/share/quay/quay.js`; a machine whose row points somewhere else (a dev checkout, a
@@ -781,12 +797,13 @@ function doctorCodebuddy(): HostReport {
 
   const cliPresent = which('codebuddy')
   readings.cliPresent = cliPresent
-  const ver = cliPresent ? run('codebuddy', ['--version'], { cwd: WORKSPACE, timeoutMs: 20000 }) : null
+  const cliEnv = { HOME, CODEBUDDY_CONFIG_DIR: path.dirname(configFile) }
+  const ver = cliPresent ? run('codebuddy', ['--version'], { cwd: WORKSPACE, timeoutMs: 20000, env: cliEnv }) : null
   readings.codebuddyVersion = ver ? ver.out.trim().split(/\r?\n/)[0] : null
   if (!cliPresent) {
     checks.push({ name: 'codebuddy.liveMcpList', state: 'not-evaluated', detail: 'codebuddy CLI absent — a missing client is not a pass' })
   } else {
-    const list = run('codebuddy', ['mcp', 'list'], { cwd: WORKSPACE, timeoutMs: 30000 })
+    const list = run('codebuddy', ['mcp', 'list'], { cwd: WORKSPACE, timeoutMs: 30000, env: cliEnv })
     if (!list) {
       checks.push({ name: 'codebuddy.liveMcpList', state: 'not-evaluated', detail: '`codebuddy mcp list` could not be executed' })
     } else {
@@ -803,6 +820,67 @@ function doctorCodebuddy(): HostReport {
       } else {
         checks.push({ name: 'codebuddy.liveMcpList', state: 'failed', detail: `the quay row is not connected: ${row.trim()}` })
       }
+    }
+  }
+
+  // ── codebuddy.skills — the INSTALLED PACKAGE (task gap-codebuddy-skill-release-channel, AC4) ──
+  //
+  // Three values, and the third one is the point: installed-and-complete / installed-and-missing-a-
+  // skill / NOT EVALUATED (no CLI, no install tree). ⛔ "no install" is never 0/12 delivered —
+  // "there is nothing to read" and "the install lost a skill" are different facts (硬规则 3b).
+  //
+  // ⛔ The judgement is the ONE package judgement, not a fourth declared-vs-present copy: the host's
+  // own `installed_plugins.json` names the directory, and `readInstalledPackage` judges THAT with
+  // `verifyPackage` (manifest skills array, delivered tree, runtime closure, references/ closure).
+  let pkgConfig: PackageConfig | null = null
+  try {
+    pkgConfig = loadConfig(path.join(import.meta.dirname, '..', 'hosts.json'))
+  } catch (err: any) {
+    readings.codebuddyPackageError = String(err?.message ?? err)
+  }
+  if (!cliPresent) {
+    checks.push({ name: 'codebuddy.skills', state: 'not-evaluated', detail: 'codebuddy CLI absent — a missing client is not a pass (the installed package cannot be judged)' })
+  } else if (pkgConfig === null) {
+    checks.push({ name: 'codebuddy.skills', state: 'not-evaluated', detail: `the declaration's portableSkills could not be read: ${String(readings.codebuddyPackageError)}` })
+  } else {
+    const installed = readInstalledPackage(path.dirname(configFile), pkgConfig)
+    readings.codebuddyInstalled = installed.installPath
+    readings.codebuddySkillCount = `${installed.skillsPresent}/${installed.skillsExpected}`
+    if (installed.installPath === null) {
+      // ⛔ "there is no install tree to read" — never 0/12 delivered.
+      checks.push({ name: 'codebuddy.skills', state: 'not-evaluated', detail: installed.reason })
+    } else if (installed.missing.length > 0 || installed.checks.some((c) => c.state === 'failed')) {
+      const red = installed.checks.filter((c) => c.state === 'failed').map((c) => `${c.name}: ${c.detail}`)
+      const named = installed.missing.length > 0 ? `MISSING: ${installed.missing.join(' ')}` : ''
+      checks.push({ name: 'codebuddy.skills', state: 'failed', detail: `${installed.reason}${named ? ` — ${named}` : ''}${red.length ? ` — ${red.join(' | ')}` : ''}` })
+    } else {
+      // The arm's OWN question is the count; the closure readings are reported with their states so
+      // an unevaluated closure is visible rather than folded into "passed" (硬规则 3b).
+      const closures = installed.checks.filter((c) => c.name.startsWith('package.'))
+      const closureText = closures.map((c) => `${c.name}=${c.state}`).join(' ')
+      checks.push({ name: 'codebuddy.skills', state: 'passed', detail: `${installed.reason}; package judgements — ${closureText}` })
+    }
+  }
+
+  // ── codebuddy.channel — AT MOST ONE enabled channel (task gap-codebuddy-skill-release-channel,
+  //    AC5). The reading is the ROW SET, not the command's exit code: measured 2026-12-16,
+  //    `codebuddy plugin list` exits 0 while printing two enabled `quay@…` rows, and two enabled
+  //    copies load duplicated same-name skills. `none` is a legitimate state (no plugin installed —
+  //    the MCP-only onboarding this host shipped before package delivery), so it is a READING;
+  //    only `ambiguous` is red.
+  if (!cliPresent) {
+    checks.push({ name: 'codebuddy.channel', state: 'not-evaluated', detail: 'codebuddy CLI absent — the enabled-channel reading cannot be taken' })
+  } else {
+    const pluginList = run('codebuddy', ['plugin', 'list'], { cwd: WORKSPACE, timeoutMs: 30000, env: cliEnv })
+    if (!pluginList) {
+      checks.push({ name: 'codebuddy.channel', state: 'not-evaluated', detail: '`codebuddy plugin list` could not be executed' })
+    } else {
+      const chan = classifyChannel(parsePluginList(pluginList.out))
+      readings.codebuddyChannel = chan.channel
+      readings.codebuddyChannelRows = chan.rows
+      checks.push(chan.channel === 'ambiguous'
+        ? { name: 'codebuddy.channel', state: 'failed', detail: `${chan.reason} — run codebuddy-plugin-channel.sh --release (or --dev) to leave exactly one enabled` }
+        : { name: 'codebuddy.channel', state: 'passed', detail: chan.reason })
     }
   }
 

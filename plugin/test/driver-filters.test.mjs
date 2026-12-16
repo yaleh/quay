@@ -57,7 +57,13 @@ import {
   TERMINAL_TASK_STATUSES,
   isTerminalTaskStatus,
   assertStatusPriorityCoversVocabulary,
+  // gap-suite-infra-abort-retry-budget（AC4/AC5）：infra 预算的两个读面（resolve 代际边界 +
+  // outcome 记账行）。单一真相源在本文件 ⇒ 测试从这里 import，⛔ 不从 worker-driver 反向取。
+  readResolveGenerationBoundary,
+  exitedNotLandedOutcomeRecords,
 } from "../scripts/driver-filters.ts";
+// 生产写入器（⛔ 测试不手搓状态事件的 jsonl 形状）：边界身份三键必须由真实 carrier 产生。
+import { appendTaskStatusEvent } from "../../packages/quay/src/domain/task-transition.ts";
 import { TASK_STATUSES } from "../scripts/task-status.ts";
 import { readTaskStatus as workerReadTaskStatus } from "../scripts/worker-driver.ts";
 // gap-superseded-dependency-blocks-dispatch-forever AC7: the relation-edge judgment that lives in
@@ -2340,4 +2346,121 @@ test("AC1 (按位置判定) — 归档写入必须【先于】reset --hard，且
   assert.ok(archiveAt < resetAt, "归档必须【先于】reset（之后那些提交已被丢弃，patch 内容取不回来）");
   assert.match(fn, /archivePatch:\s*archive\.needed\s*\?\s*archive\.path\s*:\s*null/,
     "事件字段 archivePatch 由归档结果派生（三态：未归档 null / 已归档路径 / 失败成因另记）");
+});
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-suite-infra-abort-retry-budget AC4/AC5 — resolve 代际边界 + outcome 记账行的读面
+// ═══════════════════════════════════════════════════════════════════════════════════════════════════════
+//
+// 这两个读面是 infra 预算的**唯一**输入。它们必须能取假：一份没有 resolve 事件的载体给 genesis，
+// 一份带 resolve 事件的给具名边界（eventId / carrierEpoch / seq 三键可核），一份读不懂的载体给
+// evaluated:false（⛔ 不得与「从未 resolve」同形）。
+
+/** 用 kernel 的**生产写入器**追加一条 v1 状态事件（⛔ 测试不手搓 jsonl 形状——那会让 fixture 与真实
+ *  载体漂移，而本组断言正落在真实形状上：eventId / carrierEpoch / seq）。 */
+function appendStatusEvent(root, { taskId, from, to, kind, at, reason }) {
+  return appendTaskStatusEvent(root, {
+    taskId, from, to, kind, at, reason,
+    actor: { kind: "cli", id: "driver-filters-test" },
+    recordedAt: at,
+  });
+}
+
+/** 追加一条 exited-not-landed outcome（生产载体 `.quay/worker-outcome.jsonl` 的形状，含尝试起点）。 */
+function appendOutcome(root, { taskId, startedAt, ts, runId, mfi }) {
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.appendFileSync(
+    path.join(root, WORKER_OUTCOME_REL),
+    JSON.stringify({
+      ts, task: taskId, final_state: "exited-not-landed", run_id: runId,
+      started_at: startedAt, dispatched_at: startedAt,
+      ...(mfi !== undefined ? { mechanical_fan_in: mfi } : {}),
+    }) + "\n",
+    "utf8",
+  );
+}
+
+test("AC4 (能取假) — 载体里没有 resolve ⇒ boundary:null / scanned:0（genesis 代），⛔ 不伪造成一条边界", (t) => {
+  const root = makeRoot("genesis");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  appendStatusEvent(root, { taskId: "gap-x", from: "todo", to: "ready", kind: "promote", at: "2026-12-01T00:00:00.000Z" });
+  const r = readResolveGenerationBoundary(root, "gap-x");
+  assert.equal(r.evaluated, true, "载体可读");
+  assert.equal(r.boundary, null, "todo→ready 是 promote，不是 resolve ⇒ 没有代际边界（⛔ 把「进入 ready」当 resolve）");
+  assert.equal(r.scanned, 0, "被检查的 needs-human→ready 转移数 = 0");
+});
+
+test("AC4 — 最近一条 needs-human→ready 是边界，身份三键（eventId / carrierEpoch / seq）可核", (t) => {
+  const root = makeRoot("resolve-boundary");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const first = appendStatusEvent(root, { taskId: "gap-x", from: "needs-human", to: "ready", kind: "resolve", at: "2026-12-01T00:00:00.000Z", reason: "first resolve" });
+  appendStatusEvent(root, { taskId: "gap-y", from: "needs-human", to: "ready", kind: "resolve", at: "2026-12-02T00:00:00.000Z" }); // 别的任务
+  const second = appendStatusEvent(root, { taskId: "gap-x", from: "needs-human", to: "ready", kind: "resolve", at: "2026-12-03T00:00:00.000Z", reason: "second resolve" });
+
+  const r = readResolveGenerationBoundary(root, "gap-x");
+  assert.equal(r.evaluated, true);
+  assert.equal(r.scanned, 2, "该任务的两次 needs-human→ready 都参与了判定");
+  assert.equal(r.boundary.at, "2026-12-03T00:00:00.000Z", "取【最近】一条（载体序最后）");
+  assert.equal(r.boundary.eventId, second.record.eventId, "边界身份 = 载体的 eventId（⛔ 不是重算的时间戳）");
+  assert.equal(r.boundary.carrierEpoch, second.record.carrierEpoch, "carrierEpoch 原样带出");
+  assert.equal(r.boundary.seq, second.record.seq, "seq 原样带出");
+  assert.notEqual(r.boundary.eventId, first.record.eventId, "确实换了一条（前置条件可核）");
+});
+
+test("AC4 — from/to 自相矛盾（needs-human→ready 但 kind≠resolve）⛔ 不当边界，且计数不静默丢弃", (t) => {
+  const root = makeRoot("resolve-inconsistent");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  appendStatusEvent(root, { taskId: "gap-x", from: "needs-human", to: "ready", kind: "retreat", at: "2026-12-03T00:00:00.000Z" });
+  const r = readResolveGenerationBoundary(root, "gap-x");
+  assert.equal(r.boundary, null, "kind 说 retreat ⇒ 不是 resolve 边界");
+  assert.equal(r.inconsistentKind, 1, "自相矛盾的记录被计数（⛔ 静默丢弃）");
+});
+
+test("AC4 — 载体读不出 ⇒ evaluated:false（⛔ 不得伪装成 genesis：那会把旧代事件算进这一代）", (t) => {
+  const root = makeRoot("carrier-unreadable");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // 把载体做成一个**目录** ⇒ readFileSync 抛 EISDIR。
+  fs.mkdirSync(path.join(root, ".quay", "task-status-events.jsonl"), { recursive: true });
+  const r = readResolveGenerationBoundary(root, "gap-x");
+  assert.equal(r.evaluated, false, "读不懂是独立取值");
+  assert.match(r.reason ?? "", /could not be read/, "判词点名「载体在盘上但读不出」（⛔ 与「不存在」同形）");
+  assert.equal(r.boundary, null);
+});
+
+test("AC5 — outcome 记账行取【尝试起点】：started_at 优先、dispatched_at 回退，两者都缺 ⇒ null", (t) => {
+  const root = makeRoot("outcome-starts");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  appendOutcome(root, { taskId: "gap-x", startedAt: "2026-12-01T00:00:00.000Z", ts: "2026-12-01T01:00:00.000Z", runId: "r1" });
+  // 只有 dispatched_at 的旧记录（computeOutcome 之前的历史形状）
+  fs.appendFileSync(
+    path.join(root, WORKER_OUTCOME_REL),
+    JSON.stringify({ ts: "2026-12-02T01:00:00.000Z", task: "gap-x", final_state: "exited-not-landed", run_id: "r2", dispatched_at: "2026-12-02T00:00:00.000Z" }) + "\n",
+    "utf8",
+  );
+  // 两个都缺 ⇒ startedAt null（未评估，⛔ 用 ts 冒充起点）
+  fs.appendFileSync(
+    path.join(root, WORKER_OUTCOME_REL),
+    JSON.stringify({ ts: "2026-12-03T01:00:00.000Z", task: "gap-x", final_state: "exited-not-landed", run_id: "r3" }) + "\n",
+    "utf8",
+  );
+  // 坏行 + 别的任务 + 非 exited-not-landed ⇒ 都不进 records
+  fs.appendFileSync(path.join(root, WORKER_OUTCOME_REL), "{not json}\n", "utf8");
+  fs.appendFileSync(path.join(root, WORKER_OUTCOME_REL), JSON.stringify({ ts: "2026-12-04T00:00:00.000Z", task: "gap-y", final_state: "exited-not-landed" }) + "\n", "utf8");
+  fs.appendFileSync(path.join(root, WORKER_OUTCOME_REL), JSON.stringify({ ts: "2026-12-05T00:00:00.000Z", task: "gap-x", final_state: "completed" }) + "\n", "utf8");
+
+  const r = exitedNotLandedOutcomeRecords(root, "gap-x");
+  assert.equal(r.readable, true);
+  assert.equal(r.corruptLines, 1, "坏行原样计数（⛔ 静默丢弃）");
+  assert.equal(r.records.length, 3, "该任务的 3 条 exited-not-landed（completed 记录不算）");
+  assert.equal(r.records[0].startedAt, "2026-12-01T00:00:00.000Z", "started_at 优先");
+  assert.equal(r.records[1].startedAt, "2026-12-02T00:00:00.000Z", "dispatched_at 回退");
+  assert.equal(r.records[2].startedAt, null, "两者都缺 ⇒ null（⛔ 拿 ts 当时刻起点）");
+});
+
+test("AC4 — 载体不存在 ⇒ readable:true + 空表（「读过、确实没有」⛔ 与「读不出」同形）", (t) => {
+  const root = makeRoot("no-carrier");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const r = exitedNotLandedOutcomeRecords(root, "gap-x");
+  assert.equal(r.readable, true);
+  assert.deepEqual(r.records, []);
 });

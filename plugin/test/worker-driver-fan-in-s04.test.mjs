@@ -116,13 +116,20 @@ test("DoD (落点映射·机械) — 签名归一化只有一个正本点：提�
   //
   // gap-worker-pool-owns-retry-backoff-state（2026-10-22）：快速死亡退避整簇（`quickDeathSignature`
   // 及其唯一归一化点 `normalizeAssertionSignature`）随 `WorkerPool` 迁到 worker-pool.ts ⇒ 归一化点
-  // 从 worker-driver.ts 移到 worker-pool.ts（worker-driver.ts 只 re-export，⛔ 不留第二份实现）；
-  // 提取点 `assertionSignaturesFromSuiteLog` 仍留在 worker-driver.ts。判据因此按【两文件合计】计数
-  // ——位置变了，但「提取点 1 处 / 归一化点 1 处 / 空白折叠 1 处」这条性质不变（⛔ 不是放宽：
-  // 把两份源码拼起来数，第二份清单照样红），并额外钉死各自【应当】落在哪个文件。
+  // 从 worker-driver.ts 移到 worker-pool.ts（worker-driver.ts 只 re-export，⛔ 不留第二份实现）。
+  //
+  // gap-routine-architecture-analysis-god-file-worker-driver-10276-lines-revaluation-t（2026-12-16）：
+  // 第二期拆分的 R7「重试豁免」整簇（提取点 `assertionSignaturesFromSuiteLog` 连同其
+  // `AssertionError(?:` 正则、两个消费者）整体抽到 worker-retry-exemption.ts ⇒ 提取点从
+  // worker-driver.ts 移到那里（worker-driver.ts 只 re-export，⛔ 不留第二份实现）。
+  //
+  // 判据因此按【三文件合计】计数 —— 位置变了，但「提取点 1 处 / 归一化点 1 处 / 空白折叠 1 处」
+  // 这条性质不变（⛔ 不是放宽：把三份源码拼起来数，第二份清单照样红），并额外钉死各自【应当】
+  // 落在哪个文件 —— 单数合计会让「两份各半」或「挪错文件」看起来一样，所以两条都要。
   const src = fs.readFileSync(new URL("../scripts/worker-driver.ts", import.meta.url), "utf8");
   const poolSrc = fs.readFileSync(new URL("../scripts/worker-pool.ts", import.meta.url), "utf8");
-  const both = `${src}\n${poolSrc}`;
+  const exemptionSrc = fs.readFileSync(new URL("../scripts/worker-retry-exemption.ts", import.meta.url), "utf8");
+  const both = `${src}\n${poolSrc}\n${exemptionSrc}`;
   const count = (re, text = both) => (text.match(re) || []).length;
   assert.equal(count(/AssertionError\(\?:/g), 1, "断言签名的提取点只许有一处");
   assert.equal(count(/export function normalizeAssertionSignature\(/g), 1, "归一化函数只许定义一次");
@@ -130,10 +137,11 @@ test("DoD (落点映射·机械) — 签名归一化只有一个正本点：提�
   // 消费者：两个（跨任务复发扫描 + 判定入口），都经 assertionSignaturesFromSuiteLog 拿到已归一化签名。
   assert.equal(count(/assertionSignaturesFromSuiteLog\(/g), 3, "1 处定义 + 2 处消费者，全部经同一提取点");
   // 落点（⛔ 只数合计会让「两份各半」或「挪错文件」看起来一样）：归一化实现只在 worker-pool.ts，
-  // 提取点只在 worker-driver.ts；worker-driver.ts 对归一化只有 re-export。
+  // 提取点只在 worker-retry-exemption.ts；两个原宿主对它们各自的实现只有 re-export。
   assert.equal(count(/export function normalizeAssertionSignature\(/g, poolSrc), 1, "归一化点落在 worker-pool.ts");
   assert.equal(count(/export function normalizeAssertionSignature\(/g, src), 0, "worker-driver.ts ⛔ 不留第二份归一化实现");
-  assert.equal(count(/AssertionError\(\?:/g, src), 1, "提取点落在 worker-driver.ts");
+  assert.equal(count(/AssertionError\(\?:/g, exemptionSrc), 1, "提取点落在 worker-retry-exemption.ts");
+  assert.equal(count(/AssertionError\(\?:/g, src), 0, "worker-driver.ts ⛔ 不留第二份提取实现（只 re-export）");
 });
 
 

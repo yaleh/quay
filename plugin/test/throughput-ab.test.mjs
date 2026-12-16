@@ -33,6 +33,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { execFileSync } from "node:child_process";
 import {
   buildCarrier,
@@ -58,6 +59,7 @@ import {
   // AC-983 — the capacity block's own vocabulary (imported, ⛔ never re-spelled in this file: a local
   // copy of a reason token would let a renamed production token keep passing here).
   CAPACITY_REASON,
+  CAPACITY_ATTRIBUTION_REASON,
   CAPACITY_VERDICTS,
   MIN_CAPACITY_COVERAGE_RATIO,
   MIN_PSI_SAMPLES,
@@ -1864,6 +1866,8 @@ test("write mode refuses to overwrite an incumbent it could not parse (never a s
 //   (c9) a late start INSIDE the  ⇒ evaluated:true with uncoveredHours declared ⇒ ⛔ never a capacity loss
 //        coverage floor
 //   (c10) the REAL workspace     ⇒ the production carrier path is exercised, not only fixtures
+//   (c13) retention rotated a    ⇒ the ARCHIVE segments are read together with the live tail, so a
+//         whole-line prefix          bounded carrier is not reported as an uncovered arm
 
 const ROUND_STEP_MS = 60_000;
 const PSI_STEP_MS = 30_000;
@@ -1889,6 +1893,31 @@ function writeRoundCarrier(repo, { fromMs, toMs, stepMs = ROUND_STEP_MS, outage 
   }
   fs.writeFileSync(path.join(dir, "outer-round.jsonl"), rows.join("\n") + "\n");
   return rows.length;
+}
+
+/** Rotate the carrier's `[fromMs, splitAtMs)` prefix into ONE gzip archive segment and leave
+ *  `[splitAtMs, toMs)` as the live tail — the exact shape `carrier-retention.ts` writes (a MOVE, so
+ *  segment text + live text is the pre-archive file byte-for-byte; nothing is duplicated). */
+function rotateRoundCarrier(repo, { fromMs, splitAtMs, toMs, stepMs = ROUND_STEP_MS }) {
+  const dir = path.join(repo, ".quay", "archive", "outer-round.jsonl");
+  fs.mkdirSync(dir, { recursive: true });
+  const archived = [];
+  for (let t = fromMs; t < splitAtMs; t += stepMs) archived.push(JSON.stringify(roundRecord(t)));
+  const live = [];
+  for (let t = splitAtMs; t < toMs; t += stepMs) live.push(JSON.stringify(roundRecord(t)));
+  const gz = gzipSync(Buffer.from(archived.join("\n") + "\n", "utf8"));
+  const file = `outer-round.${isoAt(splitAtMs).slice(0, 10)}.jsonl.gz`;
+  fs.writeFileSync(path.join(dir, file), gz);
+  fs.writeFileSync(
+    path.join(dir, "segments.json"),
+    JSON.stringify({
+      version: 1,
+      carrier: "outer-round.jsonl",
+      segments: [{ file, bytes: gz.length, lines: archived.length, archivedAt: isoAt(splitAtMs) }],
+    }),
+  );
+  fs.writeFileSync(path.join(repo, ".quay", "outer-round.jsonl"), live.join("\n") + "\n");
+  return { archived: archived.length, live: live.length };
 }
 
 /** Write ONE `suite-load-<runId>.jsonl` PSI series at `cpu_stall` over [fromMs, toMs). */
@@ -1976,6 +2005,14 @@ test("(c1) healthy capacity carriers: evaluated, numerics reconcile, verdict com
   assert.equal(cap.method.capacityCoverageFloor, MIN_CAPACITY_COVERAGE_RATIO);
   assert.ok(typeof cap.method.liveGapThresholdMs === "number" && cap.method.liveGapThresholdMs > 0);
   assert.ok(typeof cap.method.verdictRule?.psiAxis === "string" && cap.method.verdictRule.psiAxis.length > 0);
+  // AC-983's attribution gate, hardened on the healthy arm: a comparable carrier PUBLISHES, so this arm
+  // is the anti-short-circuit control for the outage arm below (a gate that deleted the effect keys
+  // everywhere would pass that one and fail this one).
+  const comparableDoc = buildCarrier(buildOpts(repo, artifact));
+  assert.equal(comparableDoc.effectiveCapacity.attribution.withheld, false);
+  assert.equal(comparableDoc.effectiveCapacity.attribution.reason, null);
+  assert.equal(typeof comparableDoc.bootstrap.pointEstimate, "number", "a comparable arm publishes its effect");
+  assert.equal(typeof comparableDoc.complexity.relativeImprovement, "number");
 });
 
 test("(c2) no round carrier: evaluated:false with a NAMED reason, every numeric null (⛔ never 0)", (t) => {
@@ -2019,6 +2056,14 @@ test("(c4) a real outage in the candidate arm: downtime > 0 ⇒ capacity falls �
   assert.equal(cap.axes.slotParity, false);
   assert.equal(cap.axes.psiBandParity, true, "the PSI axis is unchanged in this arm's fixture");
   assert.equal(cap.verdict, "not-comparable");
+  // AC-983's attribution gate, hardened on the outage arm: a not-comparable carrier must WITHHOLD the
+  // effect (keys absent, ⛔ not null) and keep the suppressed reading in `attribution.raw`.
+  const confoundedDoc = buildCarrier(buildOpts(repo, artifact));
+  assert.equal(confoundedDoc.effectiveCapacity.attribution.withheld, true);
+  assert.ok(confoundedDoc.effectiveCapacity.attribution.reason.startsWith(CAPACITY_ATTRIBUTION_REASON.confounded));
+  assert.equal("pointEstimate" in confoundedDoc.bootstrap, false, "the withheld effect must be OMITTED");
+  assert.equal(typeof confoundedDoc.effectiveCapacity.attribution.raw.pointEstimate, "number",
+    "…and the measurement it replaced must survive in attribution.raw");
 });
 
 test("(c5) the other arm in the production WAIT band flips the verdict on the PSI axis alone", (t) => {
@@ -2131,4 +2176,179 @@ test("(c12) the CLI summary reports the verdict when capacity IS evaluated (the 
   const written = JSON.parse(fs.readFileSync(out, "utf8"));
   assert.equal(written.effectiveCapacity.evaluated, true);
   assert.equal(written.effectiveCapacity.verdict, "comparable");
+});
+
+test("(c13) a rotated archive segment is read WITH the live tail (retention ⛔ never reads as uncovered)", (t) => {
+  // Retention bounds the carrier by moving a whole-line prefix into
+  // `.quay/archive/outer-round.jsonl/*.jsonl.gz`. A reader that opens only the LIVE path then sees no
+  // round before the split, so the older arm is refused as "carrier does not cover the window"
+  // (measured 2026-12-15: baseline coverage 31.8% ⇒ AC-983 stuck at not-evaluated for 16 rounds) —
+  // a ROTATION ARTIFACT reported as a measurement gap. The segment is the same rounds as a MOVE, so
+  // reading live ∪ archive is one history: no round may be counted twice.
+  const { repo, artifact } = buildCapacityFixture(t, { writeRounds: false });
+  const split = rotateRoundCarrier(repo, { fromMs: BASELINE_START_MS, splitAtMs: BASELINE_END_MS, toMs: NOW_MS });
+
+  // ── negative control (硬规则 2: the predicate must reject a known-FALSE sample) ──
+  // The SAME live tail with the archive absent cannot witness the baseline window, so the green below
+  // can only come from the archive being read — never from a fixture that was already covered.
+  const liveOnly = buildCapacityFixture(t, { writeRounds: false });
+  writeRoundCarrier(liveOnly.repo, { fromMs: BASELINE_END_MS, toMs: NOW_MS });
+  const refused = capacityOf(liveOnly.repo, liveOnly.artifact);
+  assert.equal(refused.evaluated, false, "premise: the live tail alone must NOT be evaluated");
+  assert.equal(refused.reason, CAPACITY_REASON.roundCarrierNotCovering);
+  assert.equal(refused.arms.baseline.coverageRatio, 0, "the live tail reaches none of the baseline window");
+
+  // ── the archive is read ──
+  const cap = capacityOf(repo, artifact);
+  assert.equal(cap.evaluated, true, `the archive segment must be read: ${cap.reason}: ${cap.detail}`);
+  assert.equal(cap.arms.baseline.coverageRatio, 1, "the baseline arm is fully witnessed by live ∪ archive");
+  assert.ok(cap.arms.candidate.coverageRatio >= MIN_CAPACITY_COVERAGE_RATIO,
+    `the live tail still covers the candidate arm; got ${cap.arms.candidate.coverageRatio}`);
+  // The archive arm is DISCLOSED, not silently used (a reader of the carrier can tell 0 segments read
+  // from 1 — the "was retention consulted?" question is answerable from the artifact alone).
+  assert.equal(cap.method.roundCarrierRecords.archiveSegments, 1);
+  // One history, ⛔ not two: every round in the segment and the tail lands in the union window once.
+  assert.equal(cap.method.roundCarrierRecords.total, split.archived + split.live);
+  assert.equal(cap.method.roundCarrierRecords.inUnionWindow, split.archived + split.live,
+    "no round may be double-counted or dropped when the archive is joined to the live tail");
+  assert.ok(Math.abs(cap.arms.baseline.capacityPerHour - 5) < 1e-9,
+    `a fully covered arm reads the pool width; got ${cap.arms.baseline.capacityPerHour}`);
+
+  // ── a FULLY rotated carrier: the live path is GONE, the whole history is in one archive segment ──
+  // Retention can leave an absent live path. That is still a readable carrier — the third state stays
+  // `carrier-missing` only when there is neither a live path NOR a segment, so "rotated away" never
+  // collapses back into "missing" (the 3b trap in its other direction).
+  const fullyRotated = buildCapacityFixture(t, { writeRounds: false });
+  const all = rotateRoundCarrier(fullyRotated.repo, { fromMs: BASELINE_START_MS, splitAtMs: NOW_MS, toMs: NOW_MS });
+  fs.rmSync(path.join(fullyRotated.repo, ".quay", "outer-round.jsonl"));
+  const archiveOnly = capacityOf(fullyRotated.repo, fullyRotated.artifact);
+  assert.equal(archiveOnly.evaluated, true,
+    `an archive-only carrier must be readable, ⛔ not carrier-missing: ${archiveOnly.reason}: ${archiveOnly.detail}`);
+  assert.equal(archiveOnly.method.roundCarrierRecords.archiveSegments, 1);
+  assert.equal(archiveOnly.method.roundCarrierRecords.total, all.archived);
+  assert.equal(archiveOnly.method.roundCarrierRecords.inUnionWindow, all.archived);
+  assert.equal(archiveOnly.arms.baseline.coverageRatio, 1, "the archive alone witnesses the baseline window");
+  assert.ok(archiveOnly.arms.candidate.coverageRatio >= MIN_CAPACITY_COVERAGE_RATIO,
+    `…and the candidate window; got ${archiveOnly.arms.candidate.coverageRatio}`);
+});
+
+// ── AC-983's ATTRIBUTION gate (gap-meta-capacityconfoundedattribution) ──────────────────────────
+//
+// `effectiveCapacity.verdict` was published but never READ at a publishing site, so a carrier could
+// declare the two arms not capacity-comparable and, in the same breath, publish the difference between
+// them as the change's throughput effect (measured 2026-12-16: verdict not-comparable, slotHours ratio
+// 1.077, −27.5 % published as complexity.relativeImprovement, AC-983 exit 1). The gate has three
+// states and this section pins ONE arm per state, because the two `withheld:false` states share a
+// boolean and only the reason token tells them apart (硬规则 3b):
+//   comparable            ⇒ effect keys PUBLISHED, withheld:false, reason null
+//   not-comparable        ⇒ effect keys ABSENT (⛔ not null), withheld:true, named reason, raw retained
+//   evaluated:false       ⇒ effect keys PUBLISHED, withheld:false, reason names capacity-not-evaluated
+// Each arm asserts the JSON-ROUND-TRIPPED carrier: a key that survives only as `null` would pass an
+// in-memory `typeof` check and still be a published claim, which is exactly AC-974's exit-3 trigger.
+
+/** The carrier as a reader of `.quay/throughput-ab.json` sees it — after a real serialization round. */
+const roundTrip = (doc) => JSON.parse(JSON.stringify(doc));
+
+test("capacity attribution withheld when the arms are not comparable", (t) => {
+  // The SAME outage fixture (c4) drives this arm: 60 minutes without a round starves the candidate
+  // arm's capacity while its throughput sample stays readable — the real shape of the 2026-12-16 red.
+  const outage = { startMs: BASELINE_END_MS, endMs: BASELINE_END_MS + 60 * 60 * 1000 };
+  const { repo, artifact } = buildCapacityFixture(t, { outage });
+  // A readable AC set, so the goal-level conclusion is DERIVED (an unreadable `goals/` refuses earlier
+  // and would make the assertions about `verdict`/`reason` below vacuous).
+  writeGoalAcs(repo, [["AC-981", {}], ["AC-968", {}]]);
+  const doc = roundTrip(buildCarrier(buildOpts(repo, artifact)));
+
+  // ── the PREMISE: this carrier really is confounded (a gate asserted on a comparable arm would be
+  //    vacuous, so the arm refuses to continue if the fixture drifted out of the not-comparable state).
+  assert.equal(doc.effectiveCapacity.evaluated, true, `premise: ${doc.effectiveCapacity.reason}`);
+  assert.equal(doc.effectiveCapacity.verdict, "not-comparable");
+  assert.equal(doc.effectiveCapacity.axes.slotParity, false, "premise: the slot axis left its band");
+
+  // ── the gate's declaration is PUBLISHED (an absent `attribution` is indistinguishable from a
+  //    carrier written before this gate existed — the state that must not read as "handled").
+  const attribution = doc.effectiveCapacity.attribution;
+  assert.ok(attribution && typeof attribution === "object", "effectiveCapacity.attribution must be published");
+  assert.equal(attribution.withheld, true);
+  assert.ok(
+    typeof attribution.reason === "string" && attribution.reason.startsWith(CAPACITY_ATTRIBUTION_REASON.confounded),
+    `the reason must NAME the confound; got ${JSON.stringify(attribution.reason)}`,
+  );
+  // The measurement is NOT lost — it moves out of the claim surface into the raw record.
+  assert.equal(typeof attribution.raw.pointEstimate, "number");
+  assert.equal(attribution.raw.pointEstimate, doc.goalOutcome.inputs.pointEstimate,
+    "attribution.raw must carry the SAME reading the goal-level inputs recorded");
+  assert.equal(typeof attribution.raw.relativeImprovement, "number");
+
+  // ── the three effect keys are ABSENT after a real JSON round-trip (⛔ not null: AC-974 skips an
+  //    absent claim and reads a null one as not-evaluated, which would red AC-982's no-exit-3 rule).
+  assert.equal("pointEstimate" in doc.bootstrap, false,
+    "bootstrap.pointEstimate must be OMITTED, not null: " + JSON.stringify(doc.bootstrap.pointEstimate));
+  assert.equal("pointEstimate" in doc.complexity, false, "complexity.pointEstimate must be OMITTED");
+  assert.equal("relativeImprovement" in doc.complexity, false, "complexity.relativeImprovement must be OMITTED");
+  // …while the readings the OTHER criteria depend on keep their published form.
+  assert.equal(typeof doc.bootstrap.ciLow, "number", "AC-968/AC-981 read bootstrap.ciLow — it must stay numeric");
+  assert.equal(typeof doc.bootstrap.ciHigh, "number");
+
+  // ── the goal-level conclusion does not attribute the withheld effect either: it cannot be
+  //    "achieved" (the exit condition is one conjunct short) and its reason names the confound.
+  assert.equal(doc.goalOutcome.evaluated, true, `premise: ${doc.goalOutcome.reason}`);
+  assert.equal(doc.goalOutcome.capacityConfounded, true);
+  assert.notEqual(doc.goalOutcome.verdict, "achieved",
+    "a carrier that withheld the effect must never record the goal as achieved");
+  assert.equal(doc.goalOutcome.verdict, "continue",
+    "a confounded A/B is inconclusive — the conclusion says so instead of reading the withheld effect");
+  assert.equal(doc.goalOutcome.inputs.capacityConfounded, true,
+    "the gate is published on the goal-level INPUTS too, so the derivation can be re-checked");
+  assert.match(doc.goalOutcome.reason, /not capacity-comparable/);
+});
+
+test("capacity attribution published when the arms are comparable", (t) => {
+  // The (c1) fixture: a continuous round carrier over both arms, both PSI means in the GO band.
+  const { repo, artifact } = buildCapacityFixture(t);
+  const doc = roundTrip(buildCarrier(buildOpts(repo, artifact)));
+
+  assert.equal(doc.effectiveCapacity.evaluated, true, `premise: ${doc.effectiveCapacity.reason}`);
+  assert.equal(doc.effectiveCapacity.verdict, "comparable", "premise: the fixture's arms are comparable");
+
+  const attribution = doc.effectiveCapacity.attribution;
+  assert.ok(attribution && typeof attribution === "object");
+  assert.equal(attribution.withheld, false, "a comparable arm publishes its effect — the gate must not over-fire");
+  assert.equal(attribution.reason, null, "there is nothing to explain when the effect IS published");
+  assert.equal(attribution.raw, null, "nothing was suppressed, so there is no raw record to carry");
+
+  // Both effect readings are finite numbers — the anti-short-circuit half of the pair (a gate that
+  // simply deleted the keys everywhere would pass the arm above and fail here).
+  assert.equal(typeof doc.bootstrap.pointEstimate, "number");
+  assert.ok(Number.isFinite(doc.bootstrap.pointEstimate));
+  assert.equal(typeof doc.complexity.pointEstimate, "number");
+  assert.ok(Number.isFinite(doc.complexity.pointEstimate));
+  assert.equal(typeof doc.complexity.relativeImprovement, "number");
+  assert.ok(Number.isFinite(doc.complexity.relativeImprovement));
+  assert.equal(doc.complexity.pointEstimate, doc.bootstrap.pointEstimate,
+    "the two effect keys are the same reading — publishing one and withholding the other is incoherent");
+  assert.equal(doc.goalOutcome.capacityConfounded, false);
+});
+
+test("capacity attribution published when the capacity was never evaluated (⛔ not forged as withheld)", (t) => {
+  // No round carrier ⇒ effectiveCapacity.evaluated:false. The gate must PUBLISH the effect and name the
+  // missing capacity: suppressing it here would turn "the capacity could not be read" into the
+  // appearance of a handled confound — the 3b mirror half, and a way to fake AC-983 by deletion.
+  const { repo, artifact } = buildCapacityFixture(t, { writeRounds: false });
+  const doc = roundTrip(buildCarrier(buildOpts(repo, artifact)));
+
+  assert.equal(doc.effectiveCapacity.evaluated, false, "premise: the capacity reading is refused");
+  assert.equal(doc.effectiveCapacity.reason, CAPACITY_REASON.roundCarrierMissing);
+
+  const attribution = doc.effectiveCapacity.attribution;
+  assert.ok(attribution && typeof attribution === "object");
+  assert.equal(attribution.withheld, false, "an unreadable capacity is NOT a licence to withhold the effect");
+  assert.ok(
+    typeof attribution.reason === "string" && attribution.reason.startsWith(CAPACITY_ATTRIBUTION_REASON.notEvaluated),
+    `the reason must name capacity-not-evaluated; got ${JSON.stringify(attribution.reason)}`,
+  );
+  assert.equal(attribution.raw, null);
+  assert.equal(typeof doc.bootstrap.pointEstimate, "number");
+  assert.equal(typeof doc.complexity.relativeImprovement, "number");
+  assert.equal(doc.goalOutcome.capacityConfounded, false);
 });

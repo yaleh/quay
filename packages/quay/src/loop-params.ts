@@ -219,10 +219,17 @@ export function readLoopParams(workspaceRoot) {
       throw new Error(`FAIL-CLOSED: ${src} routines[${i}] ('${r.name}') trigger "interval:${intervalMatch[1]}m" invalid — N must be >= 1`);
     }
     // DIR-056: must have at least one of dispatch (legacy) or probe (new).
+    // gap-quay-task-semantic-maintenance-routine: a THIRD action form — `routine: <name>` mounts a
+    // built-in TS routine (e.g. `task-semantic`) through the host driver's routine table. It is a
+    // DECLARATION of which built-in to run, not a probe spec and not a legacy magic string, so it
+    // is validated here as a non-empty string only: the closed name registry lives with the host
+    // that assembles it (an unknown name must be reported by the assembler, not accepted as 「a
+    // routine that does nothing」).
     const hasDispatch = typeof r.dispatch === "string" && (r.dispatch as string).trim();
     const hasProbe = typeof r.probe === "string" && (r.probe as string).trim();
-    if (!hasDispatch && !hasProbe) {
-      throw new Error(`FAIL-CLOSED: ${src} routines[${i}] ('${r.name}') needs at least one of 'dispatch' (legacy) or 'probe' (DIR-056 probe-spec name)`);
+    const hasRoutine = typeof r.routine === "string" && (r.routine as string).trim();
+    if (!hasDispatch && !hasProbe && !hasRoutine) {
+      throw new Error(`FAIL-CLOSED: ${src} routines[${i}] ('${r.name}') needs at least one of 'dispatch' (legacy), 'probe' (DIR-056 probe-spec name), or 'routine' (built-in TS routine name)`);
     }
   }
 

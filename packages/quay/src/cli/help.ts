@@ -160,6 +160,7 @@ Usage:
   quay lanes [--json] [--window-hours <n>] [--root <path>]
   quay live-state [--json] [--stale-ms <n>] [--root <path>]   (first shipped in 0.23.0)
   quay suite [--json] [--limit <n>] [--since <ISO8601>] [--root <path>]   (first shipped in 0.24.0-dev)
+  quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>]
 
 Options for task list:
   --status <status>   Filter by status (todo, ready, done, needs-human, superseded)
@@ -950,14 +951,24 @@ Usage:
   overflow    Concurrency beyond the 5 lanes. Counted, NEVER dropped
               (\`sum(lanes) + overflow\` === the number of in-window intervals).
 
-  --window-hours <n>  The timeline window, in hours — an integer in [1,24]. It RE-FILTERS the two
-              record sources (in-flight runs older than the window, and history that ended before
-              it, are excluded) — ⛔ it is not a visual zoom of an already-built timeline.
-              Missing / illegal / out-of-range (\`abc\`, 0, 999, 1.5) → the default, which is the
-              same value and the same validator the card's \`?hours=\` param uses — 3 hours, whose ONE
-              definition point is \`DEFAULT_TIMELINE_HOURS\` in src/serve/serve-dashboard.ts (⛔ not re-typed
-              at this help site: this file is loaded by EVERY invocation, so it must not import the
-              web render module just to interpolate one number).
+  --window-hours <n>  The timeline window, in hours — an integer in [1,720] (720 = 30 days; the
+              longest range an external consumer asks for). ⛔ This ceiling is the CLI's ALONE: the
+              Web card's \`?hours=\` keeps its own, narrower bound of 24 (a >24h card would need a
+              date axis and different tick tiers — a different product surface). Same parser, two
+              bounds: \`parseTimelineHours(raw, maxHours)\`.
+              It RE-FILTERS the two record sources — ⛔ it is not a visual zoom of an already-built
+              timeline. ⚠️ Precisely: in-flight runs are filtered ONLY by \`startedAtMs <= nowMs\`
+              (an in-flight run that started BEFORE the window is still kept — the bar is clipped by
+              the render layer, not by the reader), and a history record is excluded when it ENDED
+              before the window start or STARTED after now. So an interval's \`startMs\` may precede
+              \`nowMs - n*3600000\`.
+              Missing / illegal / out-of-range (\`abc\`, 0, 721, 999, 1000, 1.5) → the default, which
+              is the same value and the same validator the card's \`?hours=\` param uses — 3 hours,
+              whose ONE definition point is \`DEFAULT_TIMELINE_HOURS\` in
+              src/serve/view/serve-live-cell.ts (⛔ not re-typed at this help site: this file is
+              loaded by EVERY invocation, so it must not import the web render module just to
+              interpolate one number; the 720 above is likewise locked to
+              \`LANES_MAX_WINDOW_HOURS\` — cli/lanes.ts — by a consistency test, not by an import).
   --root <path>       Workspace root (default: discovered via .quay/config.yml from cwd).
 
   Exit codes: 0 = a real reading, INCLUDING an empty window (5 empty lanes); 1 = no workspace found,
@@ -1053,6 +1064,58 @@ Usage:
   Exit codes: 0 = an evaluated reading (absent carriers and an empty --since window INCLUDED);
   1 = no workspace found, an invalid --limit/--since value, or an existing carrier that could not be
   read. ⛔ "could not read" and "nothing written yet" never share an output (硬规则 3b).
+`);
+  } else if (sub === "report") {
+    process.stdout.write(`quay report — the report service (GOAL-920). THIS build ships \`plan\` only.
+（first shipped in 0.24.0-dev · task gap-quay-semantic-section-contract-cache）
+
+Usage:
+  quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>]
+
+  \`report plan\` is the ZERO-MODEL-CALL projection of the whole task store onto the canonical
+  section contract: it reads every task through the Provider ABI, splits each body into canonical
+  section instances (shape × slot × occurrence), computes each instance's semantic key, and reports
+  how many the content-addressed extraction cache already answers. It generates no report, calls no
+  model, and writes no task.
+
+  Output (always JSON; \`--json\` is accepted and is a no-op):
+    { command, schema, generatedAt, root, workspaceScope, model, contract,
+      snapshot, shapeStates, sections, cache, tasks, evaluated, reason }
+
+    contract       The VERSIONED contract this plan was computed under — canonicalization,
+                   extraction, prompt/schema and object/index schema ids, the min section content
+                   floor, and the per-shape slot tables (GENERATED from kernel/shape-sections.ts).
+    shapeStates    {recognized, unrecognized-shape, missing-shape, tasksWithoutShape[]}.
+                   ⛔ \`unrecognized-shape\` (has ## headings, none is a registered shape carrier) and
+                   \`missing-shape\` (no ## heading at all) are INDEPENDENT states — neither is
+                   "recognized shape with 0 sections", and neither is counted in \`sections\`.
+    sections       {total, hit, miss, deferred, tombstoned, dangling, partition, bySlot,
+                   deferredSections[]}. \`total\` is every canonical section instance in the snapshot;
+                   \`partition\` asserts total === hit+miss+deferred+tombstoned+dangling.
+                   \`deferred\` = a real section whose content is below the extraction floor (nothing
+                   to extract), NOT a miss; \`tombstoned\` = a deletion fact (never resurrected as a
+                   hit); \`dangling\` = an index entry whose object is unreadable.
+    cache          {scope, layout, objects, tombstones, index:{state,reason}, rebuildable, rebuild}.
+                   \`rebuild\` is a DRY rebuild of the two fact dirs (objects/ + tombstones/), so
+                   「可重建」 is computed. index.state is ok | absent | unreadable (never collapsed).
+    evaluated      false ⇔ the reading could not be taken — e.g. the Provider returned tasks with no
+                   body text (every task would falsely read \`missing-shape\`), or the index is
+                   unreadable AND the fact dirs cannot repair it. Then \`reason\` names it and the
+                   exit code is 1. ⛔ never read \`sections.total\` as coverage when this is false.
+
+  --model <namespace>  The served-model namespace fingerprints are computed under. Default
+                       \`unassigned\` — a real namespace no extraction is written under by accident, so
+                       a plan cannot hit objects produced by a real model.
+  --summary            Omit each task's per-section rows (counts are always kept). Bounds the output
+                       for a large store; this is the MCP surface's default.
+  --rebuild            WRITE the derived index while probing rebuildability (default: dry probe).
+  --root <path>        Workspace root (default: discovered via .quay/config.yml from cwd).
+
+  \`report run|status|cancel|show|latest|validate\` belong to
+  gap-quay-full-history-report-generation and are NOT part of this build.
+
+  Exit codes: 0 = an evaluated reading; 1 = no workspace, an unreadable task store, or the
+  read-failure arms above.
 `);
   } else {
     process.stdout.write(`Usage: quay ${sub} [...]\nRun \`quay --help\` for full usage documentation.\n`);

@@ -2,9 +2,15 @@
 // plugin/test/host-skill-mapping.test.mjs — gap-host-skill-mapping-three-hosts (AC2 + AC3).
 //
 // What this file judges: every PORTABLE skill carries a `## Host mapping` section that names all
-// three hosts (Claude Code / Codex / agy), and the three skills whose Method dispatches subagents
-// state BOTH the no-subagent serial fallback and a fail-closed condition. A red names the offending
-// skill and the specific thing it is missing — never a bare count.
+// four hosts (Claude Code / Codex / agy / CodeBuddy), and the three skills whose Method dispatches
+// subagents state BOTH the no-subagent serial fallback and a fail-closed condition. A red names the
+// offending skill and the specific thing it is missing — never a bare count.
+//
+// ⚠️ The CodeBuddy column joined 2026-12-15 (task gap-codebuddy-skill-package-parity, human ruling
+// option C): the host was MCP-only until Phase 1 measured all six delivery arms as passed
+// (docs/evidence/codebuddy-skill-delivery-measurement.json), and now receives the SAME 12 portable
+// skills as Codex/agy at role `interactive`. Before that date this list MUST NOT name it — a mapping
+// required to name a host that receives no skill would be a second, contradictory declaration.
 //
 // The portable list is READ from plugin/hosts.json (the single declaration), not re-listed here:
 // a second list would drift and this test would then judge the wrong set (hard rule 5/11b).
@@ -34,12 +40,22 @@ const PORTABLE = hostsJson.portableSkills.map((s) => s.name)
 const SUBAGENT_SKILLS = new Set(['execute', 'loop-driver', 'quay-task-to-plan'])
 
 // The exact host names the mapping must name. `agy` is matched case-insensitively but as a
-// standalone word: `agile`/`antigravity` must not satisfy it.
+// standalone word: `agile`/`antigravity` must not satisfy it. The required set is DERIVED from the
+// declaration's own delivery class: every host whose `skills.delivery` is `plugin` or `package`
+// must appear, so a host that starts receiving skills can never be missing from a mapping without
+// this list being edited deliberately (the CodeBuddy row is exactly that edit, 2026-12-15).
 const HOST_TOKENS = [
   { label: 'Claude Code', match: (t) => t.includes('claude code') },
   { label: 'Codex', match: (t) => /\bcodex\b/.test(t) },
   { label: 'agy', match: (t) => /\bagy\b/.test(t) },
+  { label: 'CodeBuddy', match: (t) => /\bcodebuddy\b/i.test(t) },
 ]
+
+// The skill-delivering hosts the declaration implies; asserted against HOST_TOKENS below so the two
+// cannot drift (a host declared `none` is not required, and a `package` host is not optional).
+const SKILL_DELIVERING_HOSTS = Object.entries(hostsJson.hosts ?? {})
+  .filter(([, h]) => h?.skills?.delivery === 'plugin' || h?.skills?.delivery === 'package')
+  .map(([id]) => id)
 
 /**
  * Judge ONE skill body. Returns the list of problems (empty = pass). Kept pure so the negative
@@ -70,7 +86,7 @@ function auditSkill(name, body) {
   return problems
 }
 
-test('every portable skill in plugin/hosts.json has a Host mapping naming Claude Code, Codex and agy', () => {
+test('every portable skill in plugin/hosts.json has a Host mapping naming all four skill-delivering hosts', () => {
   assert.ok(PORTABLE.length >= 12, `portableSkills shrank to ${PORTABLE.length} — the declaration lost skills`)
   const failures = []
   for (const name of PORTABLE) {
@@ -86,7 +102,22 @@ test('every portable skill in plugin/hosts.json has a Host mapping naming Claude
     if (problems.length > 0) failures.push(`${name}: ${problems.join('; ')}`)
   }
   assert.deepEqual(failures, [],
-    `${failures.length}/${PORTABLE.length} portable skills fail the three-host mapping check:\n  ${failures.join('\n  ')}`)
+    `${failures.length}/${PORTABLE.length} portable skills fail the four-host mapping check:\n  ${failures.join('\n  ')}`)
+})
+
+test('the required host names track the declaration: every skill-delivering host has a token, and no `none` host does', () => {
+  // The anti-drift half: HOST_TOKENS is hand-written (each token is a PHRASING predicate, not an id),
+  // so it must be tied to the declaration it is supposed to cover. CodeBuddy moving from `none` to
+  // `package` on 2026-12-15 is precisely the edit this arm makes non-silent — forgetting it would
+  // have left all 12 mappings unjudged for the new host while the suite stayed green.
+  assert.deepEqual(SKILL_DELIVERING_HOSTS.sort(), ['agy', 'claude', 'codebuddy', 'codex'],
+    `the declaration's skill-delivering hosts changed: ${JSON.stringify(SKILL_DELIVERING_HOSTS)} — update HOST_TOKENS deliberately`)
+  assert.equal(HOST_TOKENS.length, SKILL_DELIVERING_HOSTS.length,
+    `HOST_TOKENS covers ${HOST_TOKENS.length} host(s) but ${SKILL_DELIVERING_HOSTS.length} host(s) deliver skills`)
+  // And the CodeBuddy token is a WORD match, not a substring: a skill claiming "code buddy" in prose
+  // outside the section must not satisfy it (the section scope is what makes the mapping a mapping).
+  assert.equal(HOST_TOKENS.find((h) => h.label === 'CodeBuddy').match('see the codebuddy docs'), true)
+  assert.equal(HOST_TOKENS.find((h) => h.label === 'CodeBuddy').match('the code buddy pattern'), false)
 })
 
 test('the subagent-dependent skills state the serial fallback AND a fail-closed condition', () => {
@@ -102,18 +133,18 @@ test('the subagent-dependent skills state the serial fallback AND a fail-closed 
 
 // ── negative controls: the predicate above must be able to go RED, for the RIGHT reason ─────────
 // Every arm is built by the same builder with exactly ONE input bent, so a red names its own cause.
-function demoBody({ hosts = ['Claude Code', 'Codex', 'agy'], serial = true, failClosed = true, laterMention = '' } = {}) {
+function demoBody({ hosts = ['Claude Code', 'Codex', 'agy', 'CodeBuddy'], serial = true, failClosed = true, laterMention = '' } = {}) {
   const col = (h) => (hosts.includes(h) ? h : '—')
   const serialCell = serial ? 'or serially in this session' : 'in this session'
   return `# demo
 
 ## Host mapping
 
-| Capability | ${col('Claude Code')} | ${col('Codex')} | ${col('agy')} |
-|---|---|---|---|
-| invoke | \`/demo\` | \`$demo\` | \`/demo\` |
-| subagent | \`Agent\` | \`codex exec\`, ${serialCell} | ${serial ? 'serially in this session' : 'in this session'} |
-| MCP | plugin | user-level | user-level |
+| Capability | ${col('Claude Code')} | ${col('Codex')} | ${col('agy')} | ${col('CodeBuddy')} |
+|---|---|---|---|---|
+| invoke | \`/demo\` | \`$demo\` | \`/demo\` | \`/demo\` |
+| subagent | \`Agent\` | \`codex exec\`, ${serialCell} | ${serial ? 'serially in this session' : 'in this session'} | ${serial ? 'serially in this session' : 'in this session'} |
+| MCP | plugin | user-level | user-level | user-level |
 
 ${failClosed ? 'Fail-closed: stop at needs-human rather than report a verdict that did not run.\n' : ''}
 ## Spec

@@ -165,9 +165,10 @@ function packageLockEntry(dir: string): VersionCarrier {
 // ── THE TABLE (single home — both the judge and the generator import this) ────────────────────────
 
 /**
- * Every version-bearing file, in report order. 14 entries over 11 distinct files:
+ * Every version-bearing file, in report order. 15 entries over 12 distinct files:
  * the 4 `packages/<name>/package.json`, the 4 `package-lock.json` workspace entries,
- * `plugin/.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `plugin/README.md`,
+ * `plugin/.claude-plugin/plugin.json`, `plugin/agy/plugin.json`,
+ * `plugin/codebuddy/.codebuddy-plugin/plugin.json`, `.codex-plugin/plugin.json`, `plugin/README.md`,
  * `plugin/vendor/quay/package.json`, `plugin/VERSION`, and `delivery-manifest.json`.
  *
  * ── WHY THE TWO `marketplace.json` ENTRIES ARE NOT HERE (2026-09-20) ─────────────────────────────
@@ -212,6 +213,22 @@ export const VERSION_CARRIERS: VersionCarrier[] = [
     // and judged by nothing). It lives under `plugin/`, so its artifact path is the derived
     // prefix-stripped one — NO explicit `buildPath` (that is only for carriers outside `plugin/`).
     ...jsonVersionField('plugin/agy/plugin.json', 'plugin/agy/plugin.json'),
+  },
+  {
+    // The CodeBuddy package manifest (task gap-codebuddy-skill-release-channel, AC1). Since
+    // 2026-12-15 CodeBuddy installs a PACKAGE (`hosts.codebuddy.skills.delivery = "package"`), and the
+    // host's install records the VERSION it read from THIS file — measured 2026-12-16: the installed
+    // id is `quay@<marketplace>` and `codebuddy plugin list` prints `Version: <this literal>`. So it
+    // is not decoration: a stale literal is what a consumer sees in `plugin list`, and it is what the
+    // channel switch reads. It lives under `plugin/`, so its artifact path is the derived
+    // prefix-stripped one (`codebuddy/.codebuddy-plugin/plugin.json`).
+    // ⛔ Adding a carrier reds FOUR hand-listed fixtures that synthesize their own tree rather than
+    // deriving it from this table — all four were updated in the same commit (measured class,
+    // 2026-12-04: plugin/agy/plugin.json's addition broke exactly these, two of them outside the
+    // suite glob): plugin/scripts/checker-mutation-cases/version-consistency-check.sh,
+    // plugin/test/codex-mcp-sync-detached-stale-dist.test.mjs, scripts/stamp-version.test.ts,
+    // scripts/version-consistency-check.test.ts.
+    ...jsonVersionField('plugin/codebuddy/.codebuddy-plugin/plugin.json', 'plugin/codebuddy/.codebuddy-plugin/plugin.json'),
   },
   {
     // The Codex publish surface (AC-931) lives at REPO ROOT, not under plugin/ — publish-dist-branch.sh

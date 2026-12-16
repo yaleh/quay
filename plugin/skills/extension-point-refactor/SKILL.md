@@ -8,16 +8,16 @@ allowed-tools: Bash, Read, mcp__plugin_quay_quay__task_get, mcp__plugin_quay_qua
 
 ## Host mapping
 
-This skill ships in all three host packages (`plugin/hosts.json` → `portableSkills`). The Method
+This skill ships in all four host packages (`plugin/hosts.json` → `portableSkills`). The Method
 below is host-neutral; only the harness spellings differ:
 
-| Capability | Claude Code | Codex | agy |
-|---|---|---|---|
-| invoke | `/quay:extension-point-refactor <task-id>` (or `Skill(extension-point-refactor)`) | `$extension-point-refactor <task-id>`, or read `SKILL.md` and follow it | `/extension-point-refactor <task-id>`, or read `SKILL.md` and follow it |
-| subagent | not used by this skill (scaffold/fill/check/land run in this session) | same — serial in-session | same — serial in-session |
-| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session |
-| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) |
-| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` |
+| Capability | Claude Code | Codex | agy | CodeBuddy |
+|---|---|---|---|---|
+| invoke | `/quay:extension-point-refactor <task-id>` (or `Skill(extension-point-refactor)`) | `$extension-point-refactor <task-id>`, or read `SKILL.md` and follow it | `/extension-point-refactor <task-id>`, or read `SKILL.md` and follow it | `/extension-point-refactor <task-id>`, or read `SKILL.md` and follow it |
+| subagent | not used by this skill (scaffold/fill/check/land run in this session) | same — serial in-session | same — serial in-session | same — serial in-session |
+| cross-session | `ListAgents` → `SendMessage` | not available — do the work in this session | not available — do the work in this session | not available — do the work in this session |
+| MCP | `mcp__plugin_quay_quay__<tool>` (plugin auto-registers) | the quay MCP tool `<tool>` (server registered as `quay`) | the quay MCP tool `<tool>` from the user-level server (`agy mcp add quay node ~/.local/share/quay/quay.js mcp`) | the quay MCP tool `<tool>` from the user-level server (`codebuddy mcp add-json -s user quay '<server-json>' (~/.codebuddy/.mcp.json)`) |
+| plugin root | `${CLAUDE_PLUGIN_ROOT}/…` | the package root (sibling of `.codex-plugin/`) | the agy plugin dir, or the stable dist `~/.local/share/quay/quay.js` | the installed package dir, or the stable dist `~/.local/share/quay/quay.js` |
 
 ## Spec
 
