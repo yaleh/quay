@@ -2,7 +2,7 @@
 id: gap-suite-home-policy-worktree-scope
 title: suite HOME policy must resolve explicit workspace scopes across linked
   worktrees
-status: ready
+status: done
 labels:
   - gap
 parent: null
