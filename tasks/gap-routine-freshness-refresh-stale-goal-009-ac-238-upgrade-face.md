@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-stale-goal-009-ac-238-upgrade-face
 title: "freshness-refresh: margin 26 (13.0% of K) is inside the 26.18-commit
   window one 22m49s upgrade-face run plus one 120m interval can consume at the
   measured 11 commits/h peak, and th"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
