@@ -87,12 +87,12 @@ resume   重跑 `bash scripts/test.sh --for-task gap-lanes-window-hours-max-720-
 
 ## Touches
 
-packages/quay/src/serve/view/serve-live-cell.ts
-packages/quay/src/cli/lanes.ts
-packages/quay/src/cli/help.ts
-packages/quay/test/lanes-cli.test.mjs
-packages/quay/test/gap-dashboard-fanin-panel-and-timeline-bars.test.mjs
-tasks/gap-lanes-window-hours-max-720-for-long-range-gantt.md
+- packages/quay/src/serve/view/serve-live-cell.ts
+- packages/quay/src/cli/lanes.ts
+- packages/quay/src/cli/help.ts
+- packages/quay/test/lanes-cli.test.mjs
+- packages/quay/test/gap-dashboard-fanin-panel-and-timeline-bars.test.mjs
+- tasks/gap-lanes-window-hours-max-720-for-long-range-gantt.md
 
 ## Non-goals（本期不做，非本任务 DoD）
 
