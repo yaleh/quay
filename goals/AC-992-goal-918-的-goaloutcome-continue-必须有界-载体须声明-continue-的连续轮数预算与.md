@@ -2,7 +2,7 @@
 id: AC-992
 title: GOAL-918 的 goalOutcome `continue` 必须有界：载体须声明 continue 的连续轮数预算与上限，到限仍
   continue 即视为持有态失效，而不是与「仍在测量」同形
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');let
@@ -38,4 +38,15 @@ origin: "divergences:
   {achieved,continue,not-achieved} 三值，而 AC-981 只要求 verdict 取值在其中、AC-988 只要求该
   verdict 有消费者，没有任何 AC 给 continue 设到期或上限；draftGoals 里 GOAL-919(ageDays 3.87)
   的问法仍以裁定前的「窗口填不满」为前提。该判据今天必然失败（载体无 continueBudget），通过后持有态才有可读的到期面。"
+activatedAt: 2026-12-16T22:12:31.142Z
+statusLog:
+  - at: 2026-12-16T22:12:31.142Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-16T22:12:31.142Z
 ---
