@@ -57,3 +57,10 @@ A real Quay fan-in suite has run in a linked task worktree using the source-buil
 - plugin/test/full-suite-runner-provider-home-isolation.test.mjs
 - plugin/test/plugin-test-spawns-vendored-bundle.test.mjs
 - tasks/gap-suite-home-policy-worktree-scope.md
+
+## Blocker
+
+**2026-12-16T09:02:12.494Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/tmux-isolated.test.mjs,plugin/test/tmux-isolated.test.mjs changed=plugin/test/select-tests-for-touches.test.mjs]
+- run_id：wk-prod-anchor

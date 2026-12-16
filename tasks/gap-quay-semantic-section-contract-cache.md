@@ -22,14 +22,18 @@ extra:
 
 ## Acceptance Criteria
 
-- [ ] `node --test plugin/test/quay-semantic-section-contract.test.mjs` 以合成 task fixture 覆盖四种 shape、AC/DoD draft 全角与半角变体、重复 heading occurrence、unrecognized-shape 强制 miss，并在正向与负向臂分别给出断言。
-- [ ] `node --test plugin/test/quay-semantic-fingerprint.test.mjs` 证明只改 status/labels/history 时 semantic miss 为 0；只改一个 AC 字符时恰有 AC section miss；改 title 时该 task 的全部语义 section miss；顶层与 legacy `extra.depends_on` 都不会被静默漏读。
-- [ ] `node --test plugin/test/quay-semantic-store-replay.test.mjs` 证明 extraction object 内容寻址写入可原子读回，索引删除后可由 objects 重建，task/section 删除写 tombstone，历史 object 仍可被旧 report citation 读取。
-- [ ] `node --experimental-strip-types packages/quay/bin/quay.ts report plan --root . --json` 在零模型调用下输出 canonicalization/extraction contract 版本、全量 section 数、hit/miss/deferred 数和可重建 cache scope；缺失或无法识别 shape 必须是独立状态。
+- [x] `node --test plugin/test/quay-semantic-section-contract.test.mjs` 以合成 task fixture 覆盖四种 shape、AC/DoD draft 全角与半角变体、重复 heading occurrence、unrecognized-shape 强制 miss，并在正向与负向臂分别给出断言。
+- [x] `node --test plugin/test/quay-semantic-fingerprint.test.mjs` 证明只改 status/labels/history 时 semantic miss 为 0；只改一个 AC 字符时恰有 AC section miss；改 title 时该 task 的全部语义 section miss；顶层与 legacy `extra.depends_on` 都不会被静默漏读。
+- [x] `node --test plugin/test/quay-semantic-store-replay.test.mjs` 证明 extraction object 内容寻址写入可原子读回，索引删除后可由 objects 重建，task/section 删除写 tombstone，历史 object 仍可被旧 report citation 读取。
+- [x] `node --experimental-strip-types packages/quay/bin/quay.ts report plan --root . --json` 在零模型调用下输出 canonicalization/extraction contract 版本、全量 section 数、hit/miss/deferred 数和可重建 cache scope；缺失或无法识别 shape 必须是独立状态。
 
 ## DoD
 
 契约、指纹和 store 已由 Quay CLI/MCP 的实际 plan 路径消费；一个真实 workspace 的 task store 能生成可读的 section index 与 content-addressed objects，删除和重建路径均实际运行过，且 replay fixture 使用同一 canonical contract 对拍通过。
+
+## Dark axes（ADR-007）
+
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 kernelChecked=true violations=0
 
 ## Touches
 
@@ -37,8 +41,12 @@ extra:
 - packages/quay/src/semantic/section-contract.ts (new)
 - packages/quay/src/semantic/semantic-fingerprint.ts (new)
 - packages/quay/src/semantic/semantic-store.ts (new)
+- packages/quay/src/semantic/report-plan.ts (new)
 - packages/quay/src/cli/report.ts (new)
+- packages/quay/src/cli/help.ts
+- packages/quay/bin/quay.ts
 - packages/quay/src/mcp-handlers.ts
+- .gitignore
 - plugin/test/quay-semantic-section-contract.test.mjs (new)
 - plugin/test/quay-semantic-fingerprint.test.mjs (new)
 - plugin/test/quay-semantic-store-replay.test.mjs (new)
