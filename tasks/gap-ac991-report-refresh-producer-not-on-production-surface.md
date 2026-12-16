@@ -2,7 +2,7 @@
 id: gap-ac991-report-refresh-producer-not-on-production-surface
 title: AC-991 的绿来自一次 worktree 实跑：report-refresh 产出者只在 develop、生产主检出不装配它，而脏任务文件把
   develop→doc 同步冻住（16 次 ff-error）
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
