@@ -1,6 +1,6 @@
 {
   "name": "quay-plugin-vendor",
-  "version": "0.38.0-dev",
+  "version": "0.39.0-dev",
   "private": true,
   "type": "module"
 }
