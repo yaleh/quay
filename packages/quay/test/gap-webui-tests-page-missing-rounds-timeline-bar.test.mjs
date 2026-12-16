@@ -3,7 +3,8 @@
 // /tests 显示。renderTimelineBarSvg 早已 export 却只被 dashboard 消费，测试的正主页面反而看不到它
 // （页面上只有 loadavg curve 与 per-file gantt 两个 svg）。本任务在 /tests 顶部复用该 export（import，
 // 不复制渲染逻辑），数据取 verification-round.jsonl 的 round 记录，分段颜色按 state red/green，窗口
-// 档位与 dashboard 一致（1h·3h·6h·12h，parseTimelineHours 另允许 1..24 的更长档）。
+// 档位与 dashboard 一致 —— gap-webui-long-range-timeline-window-24h-7d-30d 起是同一个 7 档列表
+// （1h·3h·6h·12h·24h·7d·30d，上限 MAX_TIMELINE_HOURS = 720）。
 //
 //   AC1  生产载体读数：GET /tests 有 aria-label="过去 3 小时时间轴" 的 svg，且内部 <rect> 分段数 > 0。
 //   AC2  复用而非复制：serve-tests.ts 有 `import { renderTimelineBarSvg`，且 0 个 function 定义。
