@@ -3,7 +3,7 @@ id: gap-instrument-decay-rate-stopped-baseline-red-exempt-expired-and-suite-neve
 title: "instrument-decay: fan-in-step-trace 的 rate-stopped 复发 —
   baseline-red-exempt 裁定于 2026-11-22 过期且证据句漂移，同载体的新写手组 suite-never-started
   至今没有任何裁定"
-status: ready
+status: done
 labels:
   - gap
   - defect
