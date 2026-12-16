@@ -1403,7 +1403,7 @@ test('S5 (AC2): --release without a snapshot undoes the switch through agy verbs
 // asserted in prose, and the 2026-12-16 CI host read `no-call` for a server that DID list `init` —
 // because the probe's client lookup (a PATH `agy`) failed and it never reached the handshake. Each
 // value below is now produced by a fixture on purpose, on any host.
-test('E9 the call-path token takes all three values: ok:<tool> / impure:<n> / no-call, from fixtures', () => {
+test('E16 the call-path token takes all three values: ok:<tool> / impure:<n> / no-call, from fixtures', () => {
   const callStatus = (home) =>
     runNode(mcpProbe, ['--project', home.project, '--cwd', home.project, '--server', 'quay', '--agy', home.agy, '--no-live', '--call-status', '--timeout', '10'], {
       env: { HOME: home.home },
