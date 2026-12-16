@@ -2,7 +2,7 @@
 id: gap-goal918-carrier-invalidation-on-ac-status-write
 title: GOAL-918 载体的 goalOutcome 必须在 AC 状态变更写路径即失效，而不是等 routine 轮询：实测每次 AC 激活都让
   AC-981 红 2–10 轮（5 次激活、26 条 fail 事件）
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -231,6 +231,81 @@ SUMMARY baseline=0 stale=1 after=0 marker=consumed action=refreshed
 （演练造的 AC-999 记录在演练后删除，`goals/` 无残留；载体 / routine-last-run / marker 三个运行态文件均回填到演练前状态）
 ```
 
+### 续做轮（2026-12-15，worker 第 3 次落地）—— develop 侧红点的真实根因与修法
+
+**症状**：fan-in 全量套件红在 `plugin/test/goal-outcome-contradicted-achieved.test.mjs` 的 (d)/(d2)：
+`the shipped scope must be exactly the two guardrail-decided ACs, got AC-973,AC-986,AC-987`。
+主检出 develop（`03cdecd88`）同样红 ⇒ 不是本任务引入；但 A/B 把它判成 `changed-assertion`
+（本任务侧日志多一条 `__PERFILE_FAILURE__` token 签名，基线臂 `resolveRerunCommand` 不产该 token），
+子集豁免因此不成立。本轮在 worktree 内复现（修前 6/8）。
+
+**根因（一次 AC 状态写入触发的自指反馈环，正是本任务的主题）**：
+`selectContradictedAchievedCandidates` 的作用域谓词原本是**子串**判定
+（`criterion.indexOf('guardrails')>=0 && criterion.indexOf('.quay/throughput-ab.json')>=0`）。
+AC-987（本读数的 reconciler）自己的判据正文里正好带着这两个子串——`crit.indexOf('guardrails')`
+（它自己的作用域过滤）与 `fs.readFileSync('.quay/throughput-ab.json')`——于是
+`2026-12-15T13:14:24Z` AC-987 `active→achieved` 的那一刻，它成了自己读数的候选；
+而该读数的 DRAFT 按构造携带 `contradictedAchieved: null`（`contradictedAchievedNotMeasured("draft pass…")`）
+⇒ 其判据 `exit 3` ⇒ 整条读数 `evaluated:false` ⇒ 下一次 producer 构建（`generatedAt 13:28:40Z`）
+把 `goalOutcome.contradictedAchieved` 写成 `null`——被该翻转刚刚认证的字段，14 分钟内自我作废，
+且此后每次重建都复述这份缺席。
+
+同一子串谓词还有第二个后果：AC-987 的判据在自己的 `for(const id of achieved)` 循环里把自己再跑一遍。
+`2026-12-15T13:37:34Z` 的 goal-round 记到
+`not-evaluated (declared): acceptance failed (exit 3) — carrier not evaluated — AC-987 criterion exit 3`，
+即一次自 spawn 链（只被进程/资源上限终止）——落在仓库既有的「判据重入」事故类
+（`GOAL_ACCEPTANCE_ACTIVE_ENV` 那道闸罩不住「判据自己直接 spawn 判据」，因为那条 spawn 不过 runner）。
+
+**修法（两处同一条规则：按位置判定，不按关键词 —— 硬规则 2）**
+- `plugin/scripts/throughput-ab.ts`：作用域谓词改为「criterion **读取** 载体的 guardrail 块」
+  （`\.guardrails` / `["guardrails"]` 属性访问），⛔ 不是「正文里出现 guardrails 这个词」；
+  `GUARDRAIL_BLOCK_TOKEN` 保留，新增 `GUARDRAIL_BLOCK_READ_RE`。
+- `goals/AC-987`（本任务 Touches 新增）：判据里的同一处作用域过滤同步改成同一规则
+  （经 `quay goal write --criterion --root <worktree>` 写入，`origin` 原样回传）。
+
+**读数（全部本轮实测）**
+```
+# 作用域（producer 自己的 reader 读真 goals/）
+OLD: AC-973,AC-986,AC-987      ← 修前（AC-987 自指）
+NEW: AC-973,AC-986             ← 修后
+
+# 目标文件：修前 6/8（(d)/(d2) 红）→ 修后
+$ node --test --test-reporter=tap plugin/test/goal-outcome-contradicted-achieved.test.mjs
+# tests 8   # pass 8   # fail 0
+
+# AC-987 判据三臂（fixture carrier；AC-987 自身 achieved —— 自跑臂正是修前递归的那条）
+PASS  carrier names AC-973 (AC-987 itself ACHIEVED — the self-run arm)  exit=0  1697ms
+      stdout: {"achievedJudged":2,"notMet":[],"contradictedAchieved":["AC-973"]}
+PASS  carrier omits AC-973                                              exit=1
+PASS  carrier never measured the field                                  exit=3
+
+# 真实载体读数（producer 只读；⛔ 未写主检出载体）
+$ node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay \
+    --carriers-root /data/home/yale/work/quay --out /tmp/ac987-prod-probe2.json --no-write --json
+evaluated: true  guardrails.evaluated: true  satisfied: false
+contradictedAchieved: ["AC-973"]      ← 修前该字段为 null（自指 ⇒ 未评估）
+notMet: ["AC-968","AC-974","AC-975"]  ← 语义未动（仍是 active 集）
+violations: ["firstLandingRate","humanInterventionPerLandedTask","regressionPerLandedTask","workerRoundsPerTaskP95"]
+
+# 同一份真实产出文档 + 重新锚定后的 shipped 判据：exit=0（13592ms，⛔ 无自 spawn）
+{"achievedJudged":2,"notMet":["AC-968","AC-974","AC-975"],"contradictedAchieved":["AC-973"]}
+
+# 回归面（本轮全绿）
+plugin/test/throughput-ab.test.mjs                                          # tests 66 # pass 66
+plugin/test/throughput-ab-refresh-routine.test.mjs                          # tests 19 # pass 19
+plugin/test/throughput-ab-refresh-routine-goal-outcome-staleness.test.mjs   # tests 7  # pass 7
+plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs        # tests 8  # pass 8
+plugin/test/goal918-carrier-criteria-three-state.test.mjs                   # tests 18 # pass 18
+packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs # tests 6 # pass 6
+```
+（`plugin/test/goal-driver-achieved-failing-scope-fact.test.mjs` 在本会话外壳里因环境变量
+`QUAY_GOAL_ACCEPTANCE_ACTIVE=1` 命中重入闸而 2/4 红；`env -u` 后 4/4 绿，且该文件不 import 本改动的
+任何模块 —— 非本改动引入。）
+
+**对 AC/DoD 的影响**：本任务四条 AC 与三条 DoD 的判据不变、仍全部实跑通过；本轮新增的是一处
+**使 develop 转绿所必需的修复**，它与本任务同源（载体派生读数被一次 AC 状态写入作废），不改变本任务
+的验收边界。
+
 ## Touches
 
 - `plugin/scripts/throughput-ab-refresh-routine.ts`
@@ -242,6 +317,7 @@ SUMMARY baseline=0 stale=1 after=0 marker=consumed action=refreshed
 - `docs/carrier-registry.json`
 - `plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs`
 - `tasks/gap-goal918-carrier-invalidation-on-ac-status-write.md`
+- `goals/AC-987-goal-918-的-goal-级结论必须点名被同一载体推翻的-achieved-ac-当前-ac-973-缺失-而不只.md`
 
 ## Blocker
 
@@ -252,6 +328,8 @@ CONFLICT (content): Merge conflict in tasks/gap-goal918-carrier-invalidation-on-
 Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
 - session_id：e93234ca-a8bb-400c-8f12-30c1156e317c
+
+**2026-12-15T13:35Z — 本轮已解除**：上面那条红就是 `createGoalStore` 的 span 927 > 900；把两个 write-path side-carrier 追加移到模块级函数后 span = 888，同一套件项转绿（见 Evidence「续做轮」）。
 
 ## Needs-Human
 
