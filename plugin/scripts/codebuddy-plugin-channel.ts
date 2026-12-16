@@ -41,11 +41,10 @@
  *      2 = usage · 3 = not-evaluated (no CLI / unreadable list)
  */
 
-import fs from 'node:fs'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { parseArgs as baseParseArgs, helpExit, isDirectEntrySafe } from './gate-script-base.ts'
+import { resolveHostCli, runHostCli, type HostCliScope } from './codebuddy-host-cli-lib.ts'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 export const PLUGIN_NAME = 'quay'
@@ -180,26 +179,11 @@ interface Options {
   json: boolean
 }
 
-function resolveCli(candidate: string): string | null {
-  if (candidate.includes(path.sep)) return fs.existsSync(candidate) ? candidate : null
-  for (const dir of String(process.env.PATH ?? '').split(path.delimiter)) {
-    if (!dir) continue
-    const p = path.join(dir, candidate)
-    try {
-      fs.accessSync(p, fs.constants.X_OK)
-      return p
-    } catch { /* keep looking */ }
-  }
-  return null
-}
-
-function runCli(bin: string, args: string[], o: Options): { status: number | null; out: string } {
-  const r = spawnSync(bin, args, {
-    encoding: 'utf8',
-    timeout: o.timeoutMs,
-    env: { ...process.env, HOME: o.home, CODEBUDDY_CONFIG_DIR: o.configDir },
-  })
-  return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` }
+/** This tool's scope, read off the Options bag — the ONE difference the finding named: this carrier
+ *  takes the three values per invocation, codebuddy-plugin-install.ts takes them from module
+ *  constants. The spawn skeleton itself lives in codebuddy-host-cli-lib.ts (one home). */
+function hostScope(o: Options): HostCliScope {
+  return { home: o.home, configDir: o.configDir, timeoutMs: o.timeoutMs }
 }
 
 function emit(report: Record<string, unknown>, exit: number, asJson: boolean): number {
@@ -218,7 +202,7 @@ function readChannel(bin: string | null, o: Options): { state: ChannelState; lin
       lines: [`NOT-EVALUATED: the CodeBuddy CLI (${o.codebuddy}) is not on PATH — the enabled-channel reading cannot be taken`],
     }
   }
-  const list = runCli(bin, ['plugin', 'list'], o)
+  const list = runHostCli(bin, ['plugin', 'list'], hostScope(o))
   if (list.status !== 0) {
     return {
       state: { channel: 'not-evaluated', rows: [], enabled: [], reason: `codebuddy plugin list exited ${String(list.status)}: ${list.out.split(/\r?\n/)[0] ?? ''}` },
@@ -243,14 +227,14 @@ function switchTo(target: 'release' | 'dev', opts: Options, bin: string | null, 
     return emit({ channel: 'not-evaluated', action: target, lines }, 3, AS_JSON)
   }
 
-  let installed = parsePluginList(runCli(bin, ['plugin', 'list'], opts).out).some((r) => r.id === id)
+  let installed = parsePluginList(runHostCli(bin, ['plugin', 'list'], hostScope(opts)).out).some((r) => r.id === id)
   if (!installed && source !== null) {
-    const mk = runCli(bin, ['plugin', 'marketplace', 'add', source, '-n', marketplace], opts)
+    const mk = runHostCli(bin, ['plugin', 'marketplace', 'add', source, '-n', marketplace], hostScope(opts))
     lines.push(`${mk.status === 0 ? 'PASS' : 'FAIL'}: plugin marketplace add ${source} -n ${marketplace} (exit ${String(mk.status)}) ${mk.out.trim().split(/\r?\n/).slice(-1)[0] ?? ''}`)
     if (mk.status !== 0 || /✘|failed to add|error:/i.test(mk.out)) return emit({ channel: 'not-evaluated', action: target, lines }, 1, AS_JSON)
-    const ins = runCli(bin, ['plugin', 'install', '-s', 'user', id], opts)
+    const ins = runHostCli(bin, ['plugin', 'install', '-s', 'user', id], hostScope(opts))
     lines.push(`${ins.status === 0 && !/failed to install|✘/i.test(ins.out) ? 'PASS' : 'FAIL'}: plugin install -s user ${id} (exit ${String(ins.status)}) ${ins.out.trim().split(/\r?\n/).slice(-1)[0] ?? ''}`)
-    installed = parsePluginList(runCli(bin, ['plugin', 'list'], opts).out).some((r) => r.id === id)
+    installed = parsePluginList(runHostCli(bin, ['plugin', 'list'], hostScope(opts)).out).some((r) => r.id === id)
   }
   if (!installed) {
     lines.push(`FAIL: ${id} is not installed, so there is nothing to switch to. Install it first:`
@@ -260,14 +244,14 @@ function switchTo(target: 'release' | 'dev', opts: Options, bin: string | null, 
 
   // Enable the target FIRST, then disable the others: an interruption between the two leaves the
   // target live (a briefly-ambiguous host) rather than a host with NO channel.
-  const en = runCli(bin, ['plugin', 'enable', id], opts)
+  const en = runHostCli(bin, ['plugin', 'enable', id], hostScope(opts))
   lines.push(`${en.status === 0 ? 'PASS' : 'FAIL'}: plugin enable ${id} (exit ${String(en.status)})`)
   if (en.status !== 0) return emit({ channel: 'not-evaluated', action: target, lines }, 1, AS_JSON)
 
-  const after = parsePluginList(runCli(bin, ['plugin', 'list'], opts).out)
+  const after = parsePluginList(runHostCli(bin, ['plugin', 'list'], hostScope(opts)).out)
   for (const row of after) {
     if (row.status !== 'enabled' || row.id === id) continue
-    const dis = runCli(bin, ['plugin', 'disable', row.id], opts)
+    const dis = runHostCli(bin, ['plugin', 'disable', row.id], hostScope(opts))
     lines.push(`${dis.status === 0 ? 'PASS' : 'FAIL'}: plugin disable ${row.id} (exit ${String(dis.status)})`)
   }
 
@@ -328,7 +312,7 @@ function main(argv: string[]): number {
     json: parsed.flags.json === true,
   }
   const AS_JSON = o.json
-  const bin = resolveCli(o.codebuddy)
+  const bin = resolveHostCli(o.codebuddy)
   const lines: string[] = [`codebuddy: ${bin ?? '<absent>'}, config dir: ${o.configDir}`]
 
   if (o.status) {

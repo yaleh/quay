@@ -46,8 +46,8 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync } from 'node:child_process'
 import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
+import { runHostCli, type HostCliScope } from './codebuddy-host-cli-lib.ts'
 
 const SERVER_NAME = 'quay'
 const STABLE_DIST_REL = path.posix.join('.local', 'share', 'quay', 'quay.js')
@@ -362,13 +362,15 @@ function readConfigText(): { text: string | null; presence: ConfigPresence; reas
   }
 }
 
-function runCli(args: string[]): { status: number | null; error: string | null; stdout: string; stderr: string } {
-  const r = spawnSync(CLI, args, { cwd: CONFIG_DIR, encoding: 'utf8', timeout: TIMEOUT_MS, env: { ...process.env, HOME, CODEBUDDY_CONFIG_DIR: CONFIG_DIR } })
-  return { status: r.status, error: r.error ? String((r.error as NodeJS.ErrnoException).code ?? r.error.message) : null, stdout: r.stdout ?? '', stderr: r.stderr ?? '' }
-}
+/** EVERY host CLI call runs with HOME / CODEBUDDY_CONFIG_DIR redirected to the root this installer
+ *  writes into, AND from that root as cwd (`mcp add --scope local` writes relative to it). The spawn
+ *  skeleton lives in codebuddy-host-cli-lib.ts — the third carrier of it that the
+ *  `runcli-skeleton-pair` finding did not name (硬规则 5b: fixing the reported two is not fixing the
+ *  principle). `cwd` is a PARAMETER there because it is this carrier's one real difference. */
+const CLI_SCOPE: HostCliScope = { home: HOME, configDir: CONFIG_DIR, timeoutMs: TIMEOUT_MS, cwd: CONFIG_DIR }
 
 function cliVersion(): { present: boolean; version: string | null; error: string | null } {
-  const r = runCli(['--version'])
+  const r = runHostCli(CLI, ['--version'], CLI_SCOPE)
   if (r.error) return { present: false, version: null, error: r.error }
   const m = r.stdout.match(/\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?/)
   return { present: r.status === 0, version: m ? m[0] : null, error: r.status === 0 ? null : `exit ${r.status}` }
@@ -415,7 +417,7 @@ function liveCheck(): Check {
   const v = cliVersion()
   readings.cli = v
   if (!v.present) return { name: 'live.mcpRow', state: 'not-evaluated', detail: `the CodeBuddy CLI could not be read (${v.error}) — a missing client is not a pass` }
-  const r = runCli(['mcp', 'list'])
+  const r = runHostCli(CLI, ['mcp', 'list'], CLI_SCOPE)
   readings.liveListExit = r.status
   if (r.error || r.status !== 0) {
     return { name: 'live.mcpRow', state: 'not-evaluated', detail: `\`mcp list\` could not be read (error=${r.error ?? 'none'}, exit=${String(r.status)}, stderr=${r.stderr.trim().slice(0, 200)})` }

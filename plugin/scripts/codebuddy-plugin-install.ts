@@ -49,6 +49,7 @@ import {
   type Check,
   type PackageConfig,
 } from './codebuddy-plugin-package.ts'
+import { resolveHostCli, runHostCli, type HostCliScope } from './codebuddy-host-cli-lib.ts'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const PLUGIN_NAME = 'quay'
@@ -169,32 +170,14 @@ function finish(extra: Record<string, unknown> = {}): void {
   process.exitCode = exit
 }
 
-/** Resolve the host binary: an explicit path is used as given; a bare name is searched on PATH. */
-function resolveCli(candidate: string): string | null {
-  if (candidate.includes(path.sep)) return fs.existsSync(candidate) ? candidate : null
-  for (const dir of String(process.env.PATH ?? '').split(path.delimiter)) {
-    if (!dir) continue
-    const p = path.join(dir, candidate)
-    try {
-      fs.accessSync(p, fs.constants.X_OK)
-      return p
-    } catch { /* keep looking */ }
-  }
-  return null
-}
-
 /** EVERY host CLI call runs with the SAME HOME / CODEBUDDY_CONFIG_DIR the install wrote into.
  *  A `plugin list` that reads the operator's real config while the install went to a throwaway dir
  *  reports "No plugins installed" about a DIFFERENT directory (measured 2026-12-16: the tree arm
- *  said 12/12 while the list arm said 0/1 — both true about different roots). */
-function runCli(bin: string, args: string[]): { status: number | null; out: string } {
-  const r = spawnSync(bin, args, {
-    encoding: 'utf8',
-    timeout: TIMEOUT_MS,
-    env: { ...process.env, HOME: TARGET_HOME, CODEBUDDY_CONFIG_DIR: CONFIG_DIR },
-  })
-  return { status: r.status, out: `${r.stdout ?? ''}${r.stderr ?? ''}` }
-}
+ *  said 12/12 while the list arm said 0/1 — both true about different roots).
+ *  The spawn itself (and `resolveHostCli`) live in codebuddy-host-cli-lib.ts: this carrier's ONLY
+ *  difference from codebuddy-plugin-channel.ts is that the three values come from module constants
+ *  instead of an Options bag (semantic-dedup-scan finding `runcli-skeleton-pair`). */
+const CLI_SCOPE: HostCliScope = { home: TARGET_HOME, configDir: CONFIG_DIR, timeoutMs: TIMEOUT_MS }
 
 // ── the declaration ────────────────────────────────────────────────────────────────────────────
 /** Load + sanity-check the declaration. Returns false when there is nothing to judge — the
@@ -251,7 +234,7 @@ function verifyInstall(): void {
   if (CLI_PATH === null) {
     skip(`codebuddy plugin list: the CLI is absent — the host's own list reading could not be taken`)
   } else {
-    const list = runCli(CLI_PATH, ['plugin', 'list'])
+    const list = runHostCli(CLI_PATH, ['plugin', 'list'], CLI_SCOPE)
     if (list.status !== 0) skip(`codebuddy plugin list exited ${String(list.status)}: ${list.out.split(/\r?\n/)[0] ?? ''}`)
     else if (!new RegExp(`${PLUGIN_NAME}@`).test(list.out)) fail(`codebuddy plugin list carries no ${PLUGIN_NAME}@ row (list: ${list.out.trim().slice(0, 160)})`)
     else if (!/Status:\s*enabled/i.test(list.out)) fail(`codebuddy plugin list carries ${PLUGIN_NAME} but NOT enabled — an installed-but-disabled plugin delivers no skill`)
@@ -342,7 +325,7 @@ function verifyMcpRow(): void {
 function stageAndInstall(): void {
   // Recorded, NOT judged: measured 2026-12-15 (M1), `plugin validate` accepts a manifest naming a
   // nonexistent skill directory.
-  const validate = runCli(CLI_PATH as string, ['plugin', 'validate', PACKAGE])
+  const validate = runHostCli(CLI_PATH as string, ['plugin', 'validate', PACKAGE], CLI_SCOPE)
   if (validate.status === 0) note(`plugin validate: exit 0 (⛔ not a delivery reading — M1 negative control)`)
   else note(`plugin validate: exit ${String(validate.status)}: ${validate.out.trim().slice(0, 200)} (recorded, not the verdict)`)
 
@@ -362,12 +345,12 @@ function stageAndInstall(): void {
   // ⛔ Exit status is NOT the reading: `plugin install` printed a failure and exited 0.
   // The marketplace is added BY NAME from that stable directory, so the install id
   // (`quay@<marketplace>`) is a stable identity the channel switch can read back.
-  const mk = runCli(CLI_PATH as string, ['plugin', 'marketplace', 'add', PACKAGE_ROOT, '-n', MARKETPLACE])
+  const mk = runHostCli(CLI_PATH as string, ['plugin', 'marketplace', 'add', PACKAGE_ROOT, '-n', MARKETPLACE], CLI_SCOPE)
   if (/✘|failed to add|error:/i.test(mk.out)) fail(`codebuddy plugin marketplace add reported a failure (exit ${String(mk.status)}): ${mk.out.trim().slice(0, 240)}`)
   else if (mk.status !== 0) fail(`codebuddy plugin marketplace add exited ${String(mk.status)}: ${mk.out.trim().slice(0, 240)}`)
   else pass(`codebuddy plugin marketplace add ${PACKAGE_ROOT} -n ${MARKETPLACE}: ${(mk.out.split(/\r?\n/).find((l) => /added/i.test(l)) ?? '').trim()}`)
 
-  const add = runCli(CLI_PATH as string, ['plugin', 'install', '-s', 'user', `${PLUGIN_NAME}@${MARKETPLACE}`])
+  const add = runHostCli(CLI_PATH as string, ['plugin', 'install', '-s', 'user', `${PLUGIN_NAME}@${MARKETPLACE}`], CLI_SCOPE)
   if (/failed to install|✘/i.test(add.out)) fail(`codebuddy plugin install ${PLUGIN_NAME}@${MARKETPLACE} reported a failure (exit ${String(add.status)}): ${add.out.trim().slice(0, 240)}`)
   else if (add.status !== 0) fail(`codebuddy plugin install ${PLUGIN_NAME}@${MARKETPLACE} exited ${String(add.status)}: ${add.out.trim().slice(0, 240)}`)
   else pass(`codebuddy plugin install -s user ${PLUGIN_NAME}@${MARKETPLACE}: ${(add.out.split(/\r?\n/).find((l) => /installed/i.test(l)) ?? '').trim()}`)
@@ -406,9 +389,9 @@ function run(): void {
     return
   }
 
-  CLI_PATH = resolveCli(CODEBUDDY)
+  CLI_PATH = resolveHostCli(CODEBUDDY)
   const version = CLI_PATH === null ? null : (() => {
-    const r = runCli(CLI_PATH as string, ['--version'])
+    const r = runHostCli(CLI_PATH as string, ['--version'], CLI_SCOPE)
     return (r.out.split(/\r?\n/)[0] ?? '').trim() || null
   })()
   note(`codebuddy: ${CLI_PATH ?? '<absent>'} (version ${version ?? 'unknown'}), config dir: ${CONFIG_DIR}`)
