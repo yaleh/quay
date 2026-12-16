@@ -2,7 +2,7 @@
 id: AC-991
 title: GOAL-920 的报告载体必须由周期机制刷新：载体须声明 refreshIntervalMinutes 且 generatedAt 在 2×
   内，否则该读数不得被当作当前证据
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs');const
@@ -33,4 +33,15 @@ origin: "Readings: AC-989 is `not-evaluated` (cause `declared`: carrier absent)
   moment a single `quay report run` writes .quay/report-goal-920.json, AC-989
   would certify it permanently. This AC supplies the missing freshness clause on
   the same carrier; it is additive and does not retire or replace AC-989."
+activatedAt: 2026-12-16T19:43:42.383Z
+statusLog:
+  - at: 2026-12-16T19:43:42.383Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-16T19:43:42.382Z
 ---
