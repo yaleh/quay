@@ -8,7 +8,12 @@
 // `packages/quay/src/kernel/verdict-parse.ts::parseBinaryVerdict`. Two callers remain, and each
 // must stay a THIN wrapper that DELEGATES:
 //   · packages/quay/src/**/criterion-fidelity.ts::parseFidelityVerdict       (faithful / vacuous)
-//   · plugin/scripts/goal-driver.ts::parseSemanticSufficiencyVerdict          (covered / insufficient)
+//   · plugin/scripts/goal-sufficiency-judge.ts::parseSemanticSufficiencyVerdict  (covered / insufficient)
+//     ⚠️ MOVED (2026-12-17, tasks/gap-routine-architecture-analysis-god-module-goal-driver-7643-lines):
+//     the first-layer sufficiency judge cluster — wrapper included — was extracted out of
+//     goal-driver.ts into that sibling module, which goal-driver.ts re-exports. This file follows
+//     the DEFINITION, not a path (its own doctrine: a legal layering move must not red it while a
+//     deleted / copied / inlined-away implementation still does).
 //
 // WHY THIS TEST EXISTS (and why it is NOT a path pin). Commit `35dc5da93` sank the gate substrate
 // into `src/core/`: the implementation moved from `packages/quay/src/criterion-fidelity.ts` down to
@@ -42,7 +47,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
  *  one-off stub tree when this file is copied there for the negative control. ⛔ Never `cwd`. */
 const REPO = path.resolve(HERE, "..", "..", "..");
 const SRC = path.join(REPO, "packages", "quay", "src");
-const GOAL_DRIVER = path.join(REPO, "plugin", "scripts", "goal-driver.ts");
+/** The sufficiency caller's home — the extracted sibling module since 2026-12-17 (was goal-driver.ts;
+ *  see the header note). goal-driver.ts re-exports the name, so the export surface is unchanged. */
+const SUFFICIENCY_CALLER = path.join(REPO, "plugin", "scripts", "goal-sufficiency-judge.ts");
 const KERNEL = path.join(SRC, "kernel", "verdict-parse.ts");
 
 /** The definition header, anchored at column 0 so a mention inside a comment/string never counts
@@ -129,21 +136,21 @@ test("the single parseFidelityVerdict definition DELEGATES to parseBinaryVerdict
   );
 });
 
-test("goal-driver's parseSemanticSufficiencyVerdict DELEGATES to parseBinaryVerdict", () => {
+test("the sufficiency caller's parseSemanticSufficiencyVerdict DELEGATES to parseBinaryVerdict", () => {
   assert.ok(
-    fs.existsSync(GOAL_DRIVER),
-    `${rel(GOAL_DRIVER)} is missing — the sufficiency caller cannot be judged (NOT-EVALUATED, not PASS)`,
+    fs.existsSync(SUFFICIENCY_CALLER),
+    `${rel(SUFFICIENCY_CALLER)} is missing — the sufficiency caller cannot be judged (NOT-EVALUATED, not PASS)`,
   );
-  const body = bodyOf(fs.readFileSync(GOAL_DRIVER, "utf8"), "export function parseSemanticSufficiencyVerdict");
+  const body = bodyOf(fs.readFileSync(SUFFICIENCY_CALLER, "utf8"), "export function parseSemanticSufficiencyVerdict");
   assert.ok(
     body !== null,
-    `${rel(GOAL_DRIVER)} no longer defines parseSemanticSufficiencyVerdict — the sufficiency side` +
+    `${rel(SUFFICIENCY_CALLER)} no longer defines parseSemanticSufficiencyVerdict — the sufficiency side` +
       " of GOAL-032's convergence cannot be judged (NOT-EVALUATED, not PASS)",
   );
   assert.match(
     body,
     /parseBinaryVerdict/,
-    `${rel(GOAL_DRIVER)}::parseSemanticSufficiencyVerdict does not delegate to parseBinaryVerdict —` +
+    `${rel(SUFFICIENCY_CALLER)}::parseSemanticSufficiencyVerdict does not delegate to parseBinaryVerdict —` +
       " the fail-closed parse loop was re-inlined on the driver side.",
   );
 });
