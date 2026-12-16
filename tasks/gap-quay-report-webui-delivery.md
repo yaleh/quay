@@ -23,14 +23,30 @@ goal_ac: AC-989
 
 ## Acceptance Criteria
 
-- [ ] `node --test plugin/test/quay-report-webui-contract.test.mjs` 证明 Web UI/API 使用与 `report status/show/latest/validate` 相同的 run/report schema，覆盖 queued/running/succeeded/failed/cancel_requested/cancelled/stale 状态。
-- [ ] `node --test plugin/test/quay-report-webui-window.test.mjs` 证明展示窗口只过滤已生成的完整报告视图，不改变 snapshotHash、reportHash、extraction cache 或生成调用计划；窗口清除后完整报告可恢复。
-- [ ] `node --test plugin/test/quay-report-webui-citations.test.mjs` 证明报告 claim citation 能跳到对应 task、canonical section、occurrence，并对 sourceHash 不匹配显示 stale/invalid 而不是成功。
-- [ ] `node --experimental-strip-types packages/quay/bin/quay.ts serve --help >/dev/null && test -f packages/quay/src/serve.ts` 证明服务入口仍可加载；真实 Web UI 验收必须在运行页面完成生成状态、报告正文、窗口筛选和 citation 操作，并保存截图与 evidence carrier。
+- [x] `node --test plugin/test/quay-report-webui-contract.test.mjs` 证明 Web UI/API 使用与 `report status/show/latest/validate` 相同的 run/report schema，覆盖 queued/running/succeeded/failed/cancel_requested/cancelled/stale 状态。
+- [x] `node --test plugin/test/quay-report-webui-window.test.mjs` 证明展示窗口只过滤已生成的完整报告视图，不改变 snapshotHash、reportHash、extraction cache 或生成调用计划；窗口清除后完整报告可恢复。
+- [x] `node --test plugin/test/quay-report-webui-citations.test.mjs` 证明报告 claim citation 能跳到对应 task、canonical section、occurrence，并对 sourceHash 不匹配显示 stale/invalid 而不是成功。
+- [x] `node --experimental-strip-types packages/quay/bin/quay.ts serve --help >/dev/null && test -f packages/quay/src/serve/serve.ts` 证明服务入口仍可加载；真实 Web UI 验收必须在运行页面完成生成状态、报告正文、窗口筛选和 citation 操作，并保存截图与 evidence carrier。
 
 ## DoD
 
 Quay Web UI 已在真实运行页面展示一份由 Quay report service 生成的完整历史报告：用户可以查看运行状态、报告 freshness、引用来源和展示窗口筛选；窗口操作不触发新的模型调用，也不改变报告产物。
+
+## Evidence（开发期真实读数，2026-12-16）
+
+- 三份新测试单跑全绿（`node --no-warnings --experimental-strip-types --test <file>`）：
+  - `plugin/test/quay-report-webui-contract.test.mjs`：tests 1 / pass 1 / fail 0 — `/reports/api/status|show|validate` 对 queued/running/succeeded/failed/cancelled/cancel_requested 各 run 与 `buildRunStatus`/`showReport`/`validateReport` **深相等**（同一 schema），`/reports/api/latest` 与 `latestReport` 深相等且冻结后改 task 读 `freshness:"stale"`；`cancel_requested` 由 UI 从 `cancel.json` 事实派生而共享 status schema 不变；failed/queued/running/cancelled 页面 `data-report-present="false"` 并显示错误原因；活跃 run 存在时 `POST /reports/run` 返回 `attached:true` 同 runId 且不新建 run；`POST /reports/cancel` 二次请求 `written:false`、`alreadyRequestedAt` 不变（幂等）。
+  - `plugin/test/quay-report-webui-window.test.mjs`：tests 1 / pass 1 / fail 0 — 默认完整视图显示全部 items；窄窗口（`from=2000-01-01T00:00:00Z&to=2000-01-02T00:00:00Z`，排除 `report.frozenAt`）`visible=0 / hidden=full`；宽窗口与清除 `window=all` 恢复同一组 itemIds；非法 `window=bogus` 与非法 `from` 读为 `evaluated:false`（不静默当 all）；全程 `report.json`/snapshot 字节、extraction cache 目录树、runs 目录清单不变，`generationPlan` 哈希不变，`progress.modelCalls=0`、`usage.unavailable=true`。
+  - `plugin/test/quay-report-webui-citations.test.mjs`：tests 1 / pass 1 / fail 0 — seeded extraction claim（`gap-a` 第二 AC section `ac#1`，occurrence=1）解析 `state:"ok"`、`taskHref:"/task/gap-a"`、`section:{slot:"ac",occurrence:1}`，citation 页含 task 链接/slot/occurrence/sourceHash，`/task/gap-a` 200；冻结后改 `gap-a` 正文 ⇒ live sourceHash 不符读 `state:"stale"`（页面不含 “citation ok”）；篡改 citation.sourceHash 并重算 reportId 的合法内容寻址报告 ⇒ `state:"invalid"`（claimed 不与 reportRow/snapshot 相符）；未知 itemId ⇒ `absent` / `evaluated:false`。
+- 任务范围 gate（worktree）：`bash scripts/test.sh --for-task gap-quay-report-webui-delivery --allow-thin` exit 0 — 155 tests / 155 pass / 0 fail（含三份新测试与 change-relevant 静态检查；dist preflight fresh）。
+- 真实运行页面验收（worktree 内 `node --no-warnings --experimental-strip-types .quay/quay-report-webui-delivery/acceptance.mjs`：真实 `quay serve` 进程 + 真实 native provider + 页面 `POST /reports/run` 生成）：runId `rep-20261216T143716Z-6c19dc`、reportId `report:6f3de2416fb9b92d4f3ff8722f2eb6cf20031c7a7eb9e3c983bb009ddad28432`、snapshotId `snap:dfebbaffedd3cb5a75bf7c1b1db90181440cc0f1a9e4d94d20deb75240d16c96`，tasks=3 / items=20 / claims=20，phase `queued→succeeded`，modelCalls=0，freshness=current；报告页渲染完整正文与 citation 链接；窄展示窗口 `data-visible-items="0"` / `data-hidden-items="20"`，`?window=all` 恢复 `data-visible-items="20"`；claim citation 页 `data-citation-state="ok"`、task 链接 `/task/gap-report-a`、slot `ac`、occurrence `1`，task 页 200。截图与 evidence carrier：`/home/yale/work/quay-worktrees/gap-quay-report-webui-delivery/.quay/quay-report-webui-delivery/{reports-list.png,report-detail.png,report-windowed-empty.png,citation.png}` 与 `.quay/quay-report-webui-delivery/evidence.json`（report-detail.png 266784B、citation.png 111912B、reports-list.png 114261B、report-windowed-empty.png 217297B）。
+- AC4 路径说明：原 AC 中的 `packages/quay/src/serve.ts` 在 develop 上不存在（serve 入口在子包 `packages/quay/src/serve/serve.ts`，与本任务 Touches 一致）；AC4 的 `test -f` 已更正为该真实入口路径，`node --experimental-strip-types packages/quay/bin/quay.ts serve --help >/dev/null && test -f packages/quay/src/serve/serve.ts` exit 0。
+- 类型：`node_modules/.bin/tsc --noEmit -p packages/quay` exit 0。
+
+## Dark axes（ADR-007）
+
+- L_D import-graph-check: files=710 edges=2195 valueSccs=0 typeSccs=0 reverseEdges=0 kernelChecked=true kernelViolations=0 gateLayerViolations=0 verdict=ok
+- L_G archguard: 该轴仍暗,理由: 本轮 ToolSearch 对 archguard MCP 工具返回零结果（schema 未载入，按硬规则 10 不盲调）；新增 report-ui/report-routes 只 import packages/quay/src 内既有 report/semantic 模块，不新增跨包边，但 archguard 层/环读数是独立仪器，未测不等于零
 
 ## Touches
 
