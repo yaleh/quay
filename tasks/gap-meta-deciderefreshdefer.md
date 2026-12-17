@@ -1,7 +1,7 @@
 ---
 id: gap-meta-deciderefreshdefer
 title: AC-184 自刷新必须看见【在飞例程轮】：推迟判据只读 worker dispatch store，goal/meta 轮被中途停掉后整轮归零
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
