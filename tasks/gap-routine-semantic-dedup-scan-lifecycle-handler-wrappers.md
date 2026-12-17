@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-lifecycle-handler-wrappers
 title: "semantic-dedup-scan: Four CLI handlers repeat the same parseVerbless ->
   missing-id guard -> withProvider -> resolveGateLogPath -> withGuardedErrors
   skeleton; only the delegated run"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
