@@ -507,7 +507,13 @@
     "task-semantic-routine.ts": "Is every canonical section of this workspace's task store backed by a semantic extraction that matches its CURRENT source text — and if not, can the whole dirty backlog be drained incrementally, with no time window, no write-back to tasks/, and no second extraction of a section another caller is already holding (tasks/gap-quay-task-semantic-maintenance-routine)?",
     "task-semantic-lock.ts": "Does at most ONE extractor hold a given task section at a time — the maintenance routine and any on-demand caller alike — and can a lock left behind by a KILLED, pid-REUSED or lease-EXPIRED owner be reclaimed atomically, instead of silently locking that section out (or being reclaimed twice)?",
     "task-semantic-manifest.ts": "After an interrupted semantic round, what exactly was being attempted (which section, which pass/shard), how many sections completed / deferred / failed, and — on resume — which already-completed sections must NOT be paid for a second time (a paid model call per section)?",
-    "report-refresh-routine.ts": "AC-989 每轮读的 GOAL-920 生产载体 .quay/report-goal-920.json 今天有没有一个【常驻】产出者 —— 质量驱动的 report-refresh 例程是否每 due 轮跑一次报告流水线（prepareReportRun + executeReportRun，deterministic、零模型调用），由其既有写相装该载体，然后【回读盘上字节】判定：evaluated:true 记 verified/refreshed 并推进持久窗口；载体缺失/不可读/写出来是 evaluated:false 一律 failed:<具名 reason> 且窗口不推进（⛔「写过了」不等于「满足了」）；载体已是 interval 内的一次真实测量则记 current 零重跑，段缺席时以 tracked 判据（goals/*.md 的 criterion 读该载体路径）为 DEFAULT-ON 装配输入？(tasks/gap-meta-report-refresh-routine)"
+    "report-refresh-routine.ts": "AC-989 每轮读的 GOAL-920 生产载体 .quay/report-goal-920.json 今天有没有一个【常驻】产出者 —— 质量驱动的 report-refresh 例程是否每 due 轮跑一次报告流水线（prepareReportRun + executeReportRun，deterministic、零模型调用），由其既有写相装该载体，然后【回读盘上字节】判定：evaluated:true 记 verified/refreshed 并推进持久窗口；载体缺失/不可读/写出来是 evaluated:false 一律 failed:<具名 reason> 且窗口不推进（⛔「写过了」不等于「满足了」）；载体已是 interval 内的一次真实测量则记 current 零重跑，段缺席时以 tracked 判据（goals/*.md 的 criterion 读该载体路径）为 DEFAULT-ON 装配输入？(tasks/gap-meta-report-refresh-routine)",
+    "meta-timeseries-signals.ts": "Which module owns meta-driver 机械半的跨轮时序派生（unchanged / expected-absent 两类 streak 的算术、两类安全网阈值常量、以及「这一轮被停机打断、根本没取到读数」的跳过判据）—— 而它是纯函数：只读调用方传入的轮记录数组、不碰磁盘、不 import 本仓任何模块，meta-driver.ts 原样再导出它的每个名字（公开面逐键不变），所以整体搬出不会闭合任何值 SCC？",
+    "meta-round-carrier.ts": "Where does the meta 轮载体（.quay/meta-driver-round.jsonl）的三件事 live as ONE dependency-closed cluster —— 载体相对路径常量、三态流式读取（ok:true 才是读全了；ok:false 是「存在但读不懂」，⛔ 不与「没有历史」同形）、以及「同一 (id, kind) 已连续多少轮产生建议」的机械算术 —— 且不 import meta-driver（偏离身份只用本地结构类型 DivergenceIdentity 的两个字段表达，⛔ 不闭合 typeScc）？",
+    "meta-parking-readings.ts": "Are the two 「已停放但可能该解停」的人群（body-PARKED 的宣告式 unpark 检查是否已通过、needs-human 的停放理由是否已失效）read as ONE self-contained arm —— 四态键表、载体读取 + 活体扫描回退、以及两臂各自独立的 not-evaluated 取值 —— 且依赖闭包全在【外部模块】（needs-human-parking-recheck / fs-path），meta-driver.ts 原样再导出本文件的每个名字（公开面不变）？",
+    "meta-mechanism-eco-readings.ts": "Is the meta 读数的【机制生态臂】—— 每个 driver kind 在不在跑 / 载体多久没动（DriverReading）、author 与 develop 的同步成败计数（SyncHealth）、以及 suite 的惰性守卫是谁（InertCheckersReading）—— ONE dependency-closed cluster, 且那个 in-file 类型 InertCheckersReading 随它的读者一起搬来（⛔ 不留副本、⛔ 不 import meta-driver），meta-driver.ts 原样再导出本文件的每个名字？",
+    "meta-readings-declaration.ts": "Is 「readings 的每一个顶层键都必须在 probe 规格里被声明」这条判据的三个机械件 —— 从源文本按位置取接口体顶层键（读不出 ⇒ null，⛔ 不是空清单）、按项目符号块定位一个键的声明块、以及声明块的密度读数 —— 一处实现且零 import（它解析的是调用方传入的源文本，⛔ 不是本文件）？",
+    "meta-goal-outcome-disposition.ts": "把 goal driver 每轮写进 .quay/goal-round.jsonl 的 goalOutcomeDisposition 读进 meta 层、并用本轮 store 的状态重新核准它的收件人 —— 这一臂是否可整体搬出（它的两个跨簇依赖都已是兄弟模块：轮载体三态读取与 goal-ring 取值），从而只在 meta-driver.ts 留再导出，且动作词表（META_GOAL_OUTCOME_ACTIONS）仍只有一处声明？"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -1001,7 +1007,13 @@
     "task-semantic-routine.ts": "每轮",
     "task-semantic-lock.ts": "按需",
     "task-semantic-manifest.ts": "每轮",
-    "report-refresh-routine.ts": "按需"
+    "report-refresh-routine.ts": "按需",
+    "meta-timeseries-signals.ts": "按需",
+    "meta-round-carrier.ts": "按需",
+    "meta-parking-readings.ts": "按需",
+    "meta-mechanism-eco-readings.ts": "按需",
+    "meta-readings-declaration.ts": "按需",
+    "meta-goal-outcome-disposition.ts": "按需"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
@@ -1485,7 +1497,13 @@
     "task-semantic-routine.ts": "失效前提：① task section 的语义身份不再由 section-contract 的 (shape, slot, occurrence, sourceHash, contract, prompt-schema, served-model) 决定（改由别的键 ⇒ 「dirty」不再等于「缓存配不上源文本」）；② 每轮不再全量扫描 task store（改成增量/事件驱动 ⇒ 「全量扫描」这条读数消失，必须换判据）；③ extraction 不再经 launchArgv/claude stream-json（换成别的模型调用面 ⇒ buildExtractionArgv / parseExtractionStream 的判据源消失）；④ 例程不再由 quality driver 的 Layer-1b 例程表驱动（driver kind 被退役/替换）。任一发生 ⇒ 判据需重写，而不是继续引用本模块。",
     "task-semantic-lock.ts": "失效前提：① 宿主不再提供 /proc/<pid>/stat 的 starttime 与 boot_id（进程身份退化 ⇒ pid-reuse 那条判据失去输入，只剩 pid + lease，必须重写为「读不到就不回收」）；② section owner lock 不再是文件系统上的 wx 原子创建（换成别的互斥原语 ⇒ 本模块的 CAS 语义不再适用于那个原语）；③ 例程与 on-demand 不再共用同一把锁。任一发生 ⇒ 判据需重写。",
     "task-semantic-manifest.ts": "失效前提：① manifest 的 items[].state 词表改变（pending/completed/deferred/failed/single-flight 合并或改名 ⇒ 「pending 不等于 completed」这条判据的载体消失）；② 恢复不再以 fingerprint 匹配为前提（改成无条件跳过已完成身份 ⇒ 改了源文本的 section 会被误跳过，判据同时失效）；③ 轮不再逐 section 写 attempt-start（先写后调用的顺序被移除 ⇒ 中断态无法与「未开始」区分）。任一发生 ⇒ 判据需重写。",
-    "report-refresh-routine.ts": "失效前提：① 载体路径仍是 .quay/report-goal-920.json（REPORT_LAYOUT.goalCarrierFile），且仍由 report-service.ts 的写相（executeReportRun 的 write 阶段）投影、而非另有一个生成器；② AC-989 仍读该载体的 maintenance/report/delivery 三块字段；③ default-on 判据仍是「某个 tracked goals/*.md 的 criterion 读该载体路径」（判据改名/改读别的载体 ⇒ 本轨的装配输入消失，条目需重核）；④ .quay/routine-last-run.json 仍是持久窗口、quality driver 仍是跑例程轨的常驻 kind。任一发生 ⇒ 判据需重写，而不是继续引用本模块。"
+    "report-refresh-routine.ts": "失效前提：① 载体路径仍是 .quay/report-goal-920.json（REPORT_LAYOUT.goalCarrierFile），且仍由 report-service.ts 的写相（executeReportRun 的 write 阶段）投影、而非另有一个生成器；② AC-989 仍读该载体的 maintenance/report/delivery 三块字段；③ default-on 判据仍是「某个 tracked goals/*.md 的 criterion 读该载体路径」（判据改名/改读别的载体 ⇒ 本轨的装配输入消失，条目需重核）；④ .quay/routine-last-run.json 仍是持久窗口、quality driver 仍是跑例程轨的常驻 kind。任一发生 ⇒ 判据需重写，而不是继续引用本模块。",
+    "meta-timeseries-signals.ts": "失效前提：meta-driver.ts 仍再导出本文件的全部名字且 collectReadings 仍调 deriveGoalCarrierSignals 填充 readings.timeSeries；若时序派生改由 goal driver 侧写进载体、或 MetaRoundReadings 不再带 timeSeries 这一维，本条退休",
+    "meta-round-carrier.ts": "失效前提：meta-driver.ts 仍再导出 ROUND_CARRIER_REL 与四个读取/算术函数，且 runMetaRound 仍用它读自己的载体；若轮载体改由 Core 的 store 提供、或重复计数改在 probe 侧算，本条退休",
+    "meta-parking-readings.ts": "失效前提：promotion-driver 仍每轮写 .quay/needs-human-parking-recheck.json 且 meta-driver.ts 仍再导出 collectParkingReadings / readingsDigestPartsForParking；若停放读数改由 promotion-driver 直接推进语义半、或该载体退役，本条退休",
+    "meta-mechanism-eco-readings.ts": "失效前提：driver-runtime.ts / driver-filters.ts 仍是这些读数的唯一来源，且 meta-driver.ts 仍再导出 collectDriverReadings / collectSyncHealth / collectInertCheckers；若 driver 生命周期读数改由 driver-runtime 自报或 InertCheckersReading 迁入 full-suite-runner 的类型面，本条退休",
+    "meta-readings-declaration.ts": "失效前提：plugin/probes/meta-driver.md 仍是 readings 键的声明正本且 plugin/test/meta-driver.test.mjs 仍把 meta-driver.ts 源文本传进来；若 probe 规格改成结构化 schema（不再用 markdown 项目符号声明块）或键清单改由 MetaRoundReadings 的类型反射给出，本条退休",
+    "meta-goal-outcome-disposition.ts": "失效前提：goal driver 仍把 goalOutcomeDisposition 写进轮记录、且 meta-driver.ts 仍再导出 deriveGoalOutcomeDisposition / readingsDigestPartsForGoalOutcomeDisposition；若 goal driver 自己把升级直接投递给人、或该字段从轮记录移除，本条退休"
   },
   "LAST_REAFFIRMED": {
     "agy-compat-probe.ts": "2026-12-04",
@@ -1969,7 +1987,13 @@
     "task-semantic-routine.ts": "2026-12-16",
     "task-semantic-lock.ts": "2026-12-16",
     "task-semantic-manifest.ts": "2026-12-16",
-    "report-refresh-routine.ts": "2026-12-17"
+    "report-refresh-routine.ts": "2026-12-17",
+    "meta-timeseries-signals.ts": "2026-12-18",
+    "meta-round-carrier.ts": "2026-12-18",
+    "meta-parking-readings.ts": "2026-12-18",
+    "meta-mechanism-eco-readings.ts": "2026-12-18",
+    "meta-readings-declaration.ts": "2026-12-18",
+    "meta-goal-outcome-disposition.ts": "2026-12-18"
   },
   "MATCHING": {
     "agy-compat-probe.ts": "enumerative",
@@ -2453,7 +2477,13 @@
     "task-semantic-routine.ts": "enumerative",
     "task-semantic-lock.ts": "position",
     "task-semantic-manifest.ts": "position",
-    "report-refresh-routine.ts": "position"
+    "report-refresh-routine.ts": "position",
+    "meta-timeseries-signals.ts": "n/a",
+    "meta-round-carrier.ts": "n/a",
+    "meta-parking-readings.ts": "n/a",
+    "meta-mechanism-eco-readings.ts": "n/a",
+    "meta-readings-declaration.ts": "n/a",
+    "meta-goal-outcome-disposition.ts": "n/a"
   },
   "CONSUMER": {
     "ready-pool-starvation.ts": "谁按：轮次里要回答「为什么没任务可派」的人与会话 —— node --experimental-strip-types plugin/scripts/ready-pool-starvation.ts --root <workspace> [--tasks-dir <dir>] [--develop <ref>] [--top <N>] [--json]；退出码 0=已评估（计数是读数，⛔ 不是通过/失败）/ 2=用法 / 3=NOT-EVALUATED（输入不可读或分区不成立，reasons=null，⛔ 不与「全零」同形）。测试面 = plugin/test/ready-pool-starvation.test.mjs。⛔ 只读：不写 tasks/**、不翻转状态、不改调度、不进 fan-in / scoped-gate / 任何每轮热路径。",
@@ -2734,7 +2764,13 @@
     "task-semantic-routine.ts": "谁按：quality-gate-driver 的 Layer-1b 常驻例程环（.quay/config.yml loop.routines: 的 \"routine: task-semantic\" 声明 → 每 due 轮调用 runTaskSemanticRound）。手动复跑缝 = node --experimental-strip-types plugin/scripts/task-semantic-routine.ts --run --root <workspace> [--max-sections N] [--served-model <m>] [--json]；退出 0=例程跑了（读数在 Fact.value：全量扫描计数、dirty/selected/completed/deferred/failed、usage telemetry；⛔ deferred 不是 failed），1=failed，2=用法。⛔ 只写 .quay/semantic-cache/（与 S1 同一 gitignored 目录），不写 tasks/**、不翻转状态、不进 fan-in / scoped-gate / 任何每轮热路径。测试面 = plugin/test/task-semantic-routine.test.mjs（含注册/装配臂）。",
     "task-semantic-lock.ts": "谁按：task-semantic-routine.ts 的每次 attempt（ownerId=routine:<roundId>）与任何 on-demand 调用方（ownerId=on-demand:<pid>）——同一 section 同一时刻只允许一个 owner。手动读缝 = 读 .quay/semantic-cache/routine/locks/<sha256(identity)>.lock 的 {token,pid,procStart,leaseUntil}。测试面 = plugin/test/task-semantic-routine-locks.test.mjs（真进程 kill / pid 重用 / lease 过期 / 并发 CAS / 有界等待）。",
     "task-semantic-manifest.ts": "谁按：task-semantic-routine.ts 每轮打开（可 resume 上一轮 manifest）并在 attempt-start / attempt-end / round-end 原子重写；中断后的恢复以它的 completed items 为第二证人（第一证人是内容寻址 store 的 index）。手动读缝 = .quay/semantic-cache/routine/manifest.json。测试面 = plugin/test/task-semantic-routine-checkpoint.test.mjs（故障注入第 K 个 section、恢复时已完成 section 的 calls=0、wall 上限 deferred 计数）。",
-    "report-refresh-routine.ts": "谁按：AC-989 的新鲜度判据（goal-driver 每轮读 .quay/report-goal-920.json，缺文件即 exit 3 = not-evaluated），以及任何引用该载体的 GOAL-920 读数；条件=quality driver 每 due 轮自动跑（interval 缺省 720m、下限 60m），无需人敲 quay report run —— 这正是本轨要消灭的「靠人记得跑一次报告」形态。⛔ 它不裁决 AC-989 是否达成，只保证载体存在且是一次真实测量"
+    "report-refresh-routine.ts": "谁按：AC-989 的新鲜度判据（goal-driver 每轮读 .quay/report-goal-920.json，缺文件即 exit 3 = not-evaluated），以及任何引用该载体的 GOAL-920 读数；条件=quality driver 每 due 轮自动跑（interval 缺省 720m、下限 60m），无需人敲 quay report run —— 这正是本轨要消灭的「靠人记得跑一次报告」形态。⛔ 它不裁决 AC-989 是否达成，只保证载体存在且是一次真实测量",
+    "meta-timeseries-signals.ts": "谁按：meta-driver.ts（静态 import + 原样再导出，历史 import 路径不变；collectReadings 调 deriveGoalCarrierSignals）、meta-goal-outcome-disposition.ts（只取 goalRingValue）；语义半从 readings.timeSeries 消费派生结果。",
+    "meta-round-carrier.ts": "谁按：meta-driver.ts（静态 import + 原样再导出；runMetaRound 经 readMetaCarrier 读历史、经 computeDivergenceRecurrence 给每条偏离附重复计数）、meta-goal-outcome-disposition.ts（RoundCarrierRead 类型）。",
+    "meta-parking-readings.ts": "谁按：meta-driver.ts（静态 import + 原样再导出；collectReadings 填 readings.parking，readingsDigest 取 readingsDigestPartsForParking）。",
+    "meta-mechanism-eco-readings.ts": "谁按：meta-driver.ts（静态 import + 原样再导出；collectReadings 填 drivers / syncHealth / inertCheckers，attachDivergenceHandlers 用 DriverReading 判处理者状态）；plugin/test 经 meta-driver 的既有导出面消费。",
+    "meta-readings-declaration.ts": "谁按：plugin/test/meta-driver.test.mjs（经 meta-driver.ts 的再导出取四个函数与接口名常量）；meta-driver.ts 自身只再导出、不调用。",
+    "meta-goal-outcome-disposition.ts": "谁按：meta-driver.ts（静态 import + 原样再导出；collectReadings 填 readings.goalOutcomeDisposition，readingsDigest 取 readingsDigestPartsForGoalOutcomeDisposition）。"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",
