@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-read-verified-commit
 title: "semantic-dedup-scan: Same git rev-parse HEAD, same 40-hex check, same
   undefined-on-failure; the only delta (explicit stdio ignore) is unobservable
   because the catch discards stderr"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
