@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-dup-interval-section-parser-family-11-site
 title: "architecture-analysis: archguard --duplicates flagged group
   d9a78daf0ce49329 (477 tokens / 20 statements / 29 lines); live byte-comparison
   on HEAD 73d9783 shows parseHostReadinessS"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
