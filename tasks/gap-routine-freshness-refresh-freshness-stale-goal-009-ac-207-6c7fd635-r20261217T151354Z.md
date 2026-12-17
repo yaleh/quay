@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-207-6c7fd635-r2026
 title: "freshness-refresh: AC-207's newest evidence
   (.quay/productization-verification.jsonl:524, ts 2026-12-14T02:40:06Z, 84.51h
   old) is 43 commits from the tip — 0.215 of K against a 0.2"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
