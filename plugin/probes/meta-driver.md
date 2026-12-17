@@ -306,6 +306,21 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   chain). ⛔ NEVER propose or file work that makes a mechanism delete the `PARKED` marker, re-admit the
   task, or flip it itself: the marker is a human declaration, so it is not an `autoDrive` action.
   `unpark-still-blocked` / `no-unpark-check` are normal states, not findings — do not report them.
+- `goalOutcomeDisposition`: the goal driver's OWN goal-level conclusion, read out of
+  `.quay/goal-round.jsonl` (`goal-ring.value.goalOutcomeDisposition`) and re-addressed against THIS
+  round's store — ⛔ never recompute the verdict, it is carried verbatim. `carrierAction` is what the
+  goal driver recorded; `action` is what this layer does now. `escalate-needs-human` (with a non-null
+  `escalation{target:"human", kind:"needs-human", goal, verdict, reason, carrierWindowEnd}`) means the
+  carrier's window reached a NEGATIVE goal-level verdict for a goal that is STILL `active`: measuring
+  the same carrier again cannot turn that conclusion positive, so repeating the ACs is not progress.
+  `disposed-since` = the carrier said so, but the store no longer has that goal active (a human has
+  already redefined/retired/achieved it) — ⛔ do not escalate it again. `carry-on` / `concluded` /
+  `goal-not-active` mean no addressee is needed. `not-evaluated` + a named `cause` (unreadable
+  carrier, no round record, the producer's own refusal, an out-of-vocabulary value) is NOT "nothing
+  to do". DISPOSITION: for `escalate-needs-human`, raise it as a `decisions` entry naming the goal id
+  and the verdict — the next move (re-scope the goal, retire it, or rule the measurement invalid) is
+  the human's; `decisions` is the channel, and ⛔ do not file `autoDrive` work that would re-measure
+  the same carrier or silently flip the goal.
 - `focus` (optional): the **覆盖段** of `orchestration/meta-driver-focus.md`, read mechanically EVERY
   round (NOT a one-shot CLI argument — `--focus` exists only for manual `--once` runs). It is the
   resident driver's human-steering channel: a human edits that file's 覆盖段, and the change reaches
