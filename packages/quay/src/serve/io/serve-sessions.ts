@@ -559,12 +559,22 @@ export interface NewSessionInput {
   root: string;
 }
 
-export interface NewSessionSpec {
+/**
+ * What BOTH argv builders return: the argv to spawn plus the identity the route echoes back in its
+ * 200 body. One shape, two exported names — `newSessionArgs` and `resumeSessionArgs` pin DIFFERENT
+ * argv (`--session-id` mints an id, `--resume` continues one; that divergence IS AC2's contract and
+ * must not be collapsed), but their RESULT is one interface, and a second byte-identical interface
+ * is a second decision table only one copy of which would get the next field.
+ */
+export interface SessionSpawnSpec {
   argv: string[];
   sessionId: string;
   profile: string;
   permissionMode: string;
 }
+
+/** Kept as the builder's own name for the public surface; the shape lives in `SessionSpawnSpec`. */
+export type NewSessionSpec = SessionSpawnSpec;
 
 /**
  * Build the argv for a NEW headless session (`-p --input-format stream-json --session-id <uuid>` +
@@ -602,12 +612,8 @@ export interface ResumeSessionInput {
   root: string;
 }
 
-export interface ResumeSessionSpec {
-  argv: string[];
-  sessionId: string;
-  profile: string;
-  permissionMode: string;
-}
+/** Kept as the builder's own name for the public surface; the shape lives in `SessionSpawnSpec`. */
+export type ResumeSessionSpec = SessionSpawnSpec;
 
 /**
  * Build the argv for RESTARTING an ended session via `--resume <sessionId>` (AC2: context preserved
@@ -709,18 +715,38 @@ export async function handleDriverLifecycle(req: IncomingMessage, res: ServerRes
   writeJson(res, 200, { ok: r.ok, verb: spec.verb, kind: spec.kind, stdout: r.stdout, stderr: r.stderr, exitCode: r.exitCode, reason: r.reason });
 }
 
+/** A route's argv builder adapted to "hand me the parsed body + the workspace root" — `null` means
+ *  the request failed that route's validation and the caller answers 400. */
+type SessionSpecBuilder = (body: Record<string, unknown>, root: string) => SessionSpawnSpec | null;
+
 /**
- * POST /sessions/new — create a NEW headless session. Body: {profile, permissionMode, sessionId?}.
- * ⛔ blocker ③: permissionMode is REQUIRED (no default); missing ⇒ 400.
+ * The ONE `POST body → spec → spawn → JSON` implementation behind `/sessions/new` and
+ * `/sessions/resume`. Both routes are the same HTTP shape — read the (bounded) body, hand it to the
+ * route's own argv builder, answer 400 with the language-resolved refusal row, or spawn the headless
+ * session and echo `{ok, sessionId, pid, profile, permissionMode}` — and differ in exactly two
+ * things: WHICH builder runs (mint `--session-id` vs continue `--resume`) and WHICH i18n row names
+ * the refusal. Those two are the parameters; a third difference would be a bug.
+ *
+ * ⚠️ Why one implementation and not two small handlers: the two bodies were byte-identical
+ * (routine `semantic-dedup-scan` finding `serve-session-handlers`, kind `byte-identical-body`), so
+ * every future fix (a bounded-body change, a new response field) would have had to be applied twice
+ * and only one copy would have got it. ⛔ Do NOT re-inline one route's copy — the builder + the
+ * refusal row are the entire allowed difference.
  */
-export async function handleNewSession(req: IncomingMessage, res: ServerResponse, cfg: ServePageCfg): Promise<void> {
+async function handleSessionSpawn(
+  req: IncomingMessage,
+  res: ServerResponse,
+  cfg: ServePageCfg,
+  build: SessionSpecBuilder,
+  invalidLabel: SessionsKey,
+): Promise<void> {
   const raw = await readBody(req);
   const body = parsePostBody(raw, req.headers["content-type"] ?? "");
-  const spec = newSessionArgs({ profile: body.profile, permissionMode: body.permissionMode, sessionId: body.sessionId, root: cfg.workspaceRoot });
+  const spec = build(body, cfg.workspaceRoot);
   if (spec == null) {
     // ROW 15 ⑤: the JSON `reason` is what the browser SHOWS next (the form posts natively), so it
     // is copy, not a machine code — resolved in the language the dispatcher already decided.
-    writeJson(res, 400, { ok: false, reason: sessionLabel("newSessionInvalid", cfg.lang) });
+    writeJson(res, 400, { ok: false, reason: sessionLabel(invalidLabel, cfg.lang) });
     return;
   }
   const { pid } = spawnSession(spec.argv, cfg.workspaceRoot);
@@ -728,19 +754,27 @@ export async function handleNewSession(req: IncomingMessage, res: ServerResponse
 }
 
 /**
+ * POST /sessions/new — create a NEW headless session. Body: {profile, permissionMode, sessionId?}.
+ * ⛔ blocker ③: permissionMode is REQUIRED (no default); missing ⇒ 400.
+ */
+export async function handleNewSession(req: IncomingMessage, res: ServerResponse, cfg: ServePageCfg): Promise<void> {
+  await handleSessionSpawn(
+    req, res, cfg,
+    (body, root) => newSessionArgs({ profile: body.profile, permissionMode: body.permissionMode, sessionId: body.sessionId, root }),
+    "newSessionInvalid",
+  );
+}
+
+/**
  * POST /sessions/resume — restart an ended session via `--resume <sessionId>` (AC2: context preserved).
  * Body: {sessionId, profile, permissionMode}. A non-UUID sessionId ⇒ 400 (traversal-proof).
  */
 export async function handleResumeSession(req: IncomingMessage, res: ServerResponse, cfg: ServePageCfg): Promise<void> {
-  const raw = await readBody(req);
-  const body = parsePostBody(raw, req.headers["content-type"] ?? "");
-  const spec = resumeSessionArgs({ sessionId: body.sessionId, profile: body.profile, permissionMode: body.permissionMode, root: cfg.workspaceRoot });
-  if (spec == null) {
-    writeJson(res, 400, { ok: false, reason: sessionLabel("resumeSessionInvalid", cfg.lang) });
-    return;
-  }
-  const { pid } = spawnSession(spec.argv, cfg.workspaceRoot);
-  writeJson(res, 200, { ok: true, sessionId: spec.sessionId, pid, profile: spec.profile, permissionMode: spec.permissionMode });
+  await handleSessionSpawn(
+    req, res, cfg,
+    (body, root) => resumeSessionArgs({ sessionId: body.sessionId, profile: body.profile, permissionMode: body.permissionMode, root }),
+    "resumeSessionInvalid",
+  );
 }
 
 // ── 生命周期 UI（原生 form POST，零客户端 JS——与全站约定一致）──────────────────────────────────
