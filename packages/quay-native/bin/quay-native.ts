@@ -464,7 +464,10 @@ Description:
       say(`Created ${result.tasksDir}/ (or already existed)`);
       say(`Created ${result.launchSettingsPath}`);
       console.log(`Created ${result.profilesPath}`);
-      printNextSteps("native", result.tasksDir, result.workspaceRoot);
+      // The standing doc-branch verdict rides the summary's last block here too — the native arm is
+      // the same engine (`runInit`) and must not be a surface where "PENDING" is invisible
+      // (gap-init-pending-branch-model-invisible-and-branch-model-only-ignores-config).
+      printNextSteps("native", result.tasksDir, result.workspaceRoot, result.docBranchInvariant);
     } catch (err) {
       console.error(`quay-native init: ${err instanceof Error ? err.message : String(err)}`);
       process.exitCode = 1;

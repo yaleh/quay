@@ -7,7 +7,7 @@ import { parseFlags, resolveJsonFlag } from "./shared.ts";
 // (gap-quay-init-sh-no-single-naming-point). The two renderings of `quay init --help` — this
 // handler's and help.ts's — used to carry byte-identical copies of these sentences, so every edit
 // had to be made twice and the two could drift apart silently.
-import { INIT_BRANCH_MODEL_ONLY_PROSE, INIT_DOC_BRANCH_NO_DEFAULT_PROSE } from "./help.ts";
+import { INIT_BRANCH_MODEL_ONLY_PROSE, INIT_DOC_BRANCH_NAME_RESOLUTION_PROSE } from "./help.ts";
 import {
   runInit,
   printNextSteps,
@@ -47,6 +47,10 @@ const KNOWN_INIT_FLAGS: ReadonlySet<string> = new Set([
   // The READ-ONLY standing doc-branch invariant check (gap-quay-init-declined-auto-commit-leaves-
   // doc-branch-unenforced): runs the same judgment `ensureDocBranch` acts on, mutates nothing.
   "check-doc-branch",
+  // The NON-read-only half (gap-init-pending-branch-model-invisible-and-branch-model-only-ignores-
+  // config): turns the standing verdict into the exit code a caller can gate on. Deliberately a
+  // separate flag from `--check-doc-branch` — see the arm below for why the two are not one verb.
+  "require-branch-model",
   "project",
   "plugin-root",
   "json",
@@ -82,6 +86,7 @@ Usage:
   quay init --branch-model-only [--adopt-branch-model] [--dry-run] [--root <path>]
   quay init --branch-model-only --doc-branch-name <name> [--dry-run] [--root <path>]
   quay init --check-doc-branch [--doc-branch-name <name>] [--json] [--root <path>]
+  quay init --require-branch-model [--doc-branch-name <name>] [--json] [--root <path>]
 
 ⛔ There is no overwrite flag and no reconcile selector. The STATE of the target decides:
      absent config      ⇒ write a fresh one
@@ -111,8 +116,8 @@ Flags:
                tip and switch the main checkout to it, so human edits and driver commits stop
                sharing one branch and one git index. Already off 'develop' => no-op. <name>
                taken by a branch unrelated to 'develop' => REFUSED (exit 1, nothing moved).
-               Head detached => NOT-EVALUATED (no verdict, nothing moved). This CLI has NO
-               ${INIT_DOC_BRANCH_NO_DEFAULT_PROSE}
+               Head detached => NOT-EVALUATED (no verdict, nothing moved).
+               ${INIT_DOC_BRANCH_NAME_RESOLUTION_PROSE}
   --dry-run    Report what would happen without writing to disk.
   --check-doc-branch
                READ-ONLY: judge the standing doc-branch invariant and exit. The invariant is
@@ -126,6 +131,14 @@ Flags:
                their own states and exit 0 — a withheld verdict is not a violation. Nothing is
                created or moved; run this after any non-quay process has committed a laid-down
                workspace.
+  --require-branch-model
+               Require the STANDING doc-branch invariant as a POST-CONDITION of this run: after it
+               finishes, the state left on disk decides the exit code —
+               SATISFIED => 0; PENDING / VIOLATED / BEHIND => 1; NOT-EVALUATED => 2 (a verdict that
+               could not be reached must not read as success). It establishes nothing itself (use
+               --branch-model-only), and never lowers a code the run already failed with.
+               ⛔ Pass ONE of --check-doc-branch / --require-branch-model: two exit-code contracts
+               over the same reading, and passing both is refused rather than guessed.
   --adopt-branch-model
                When the project already has a 'develop' (or 'author') that is NOT
                a continuation of its default branch, preserve the existing tip
@@ -193,11 +206,11 @@ Description:
   ${INIT_BRANCH_MODEL_ONLY_PROSE}
 
   Adding --doc-branch-name to that entry also ESTABLISHES the doc-only work
-  branch. 'quay init' REPORTS which branch fills the doc role and never names
-  one itself; the name is the caller's (a CLI parameter, or the project's
-  loop.doc_branch). A project whose main checkout stays on 'develop' has no
-  buffer between human edits and the driver's own commits — they share one
-  branch and one git index.
+  branch, from the name resolved above. 'quay init' itself names no branch; the
+  name is the caller's (a CLI parameter, or the project's loop.doc_branch) and
+  the resolution is shared with the full init. A project whose main checkout
+  stays on 'develop' has no buffer between human edits and the driver's own
+  commits — they share one branch and one git index.
 
   This command only scaffolds a brand-new EMPTY task store. It does NOT lay
   down the loop mechanism (workflows, agents, gate scripts, tick docs) — the
@@ -284,14 +297,31 @@ Description:
     : typeof process.env.CLAUDE_PLUGIN_ROOT === "string" && process.env.CLAUDE_PLUGIN_ROOT !== ""
       ? process.env.CLAUDE_PLUGIN_ROOT
       : null;
-  // The doc-branch NAME (gap-quay-init-no-doc-branch-bootstrap-…). ⛔ This CLI carries NO default
-  // literal for it: the caller supplies it (`--doc-branch-name <name>`, or the shipped upgrade
-  // entry — cli/help.ts's `QUAY_INIT_REL` — which resolves flag → `loop.doc_branch` → its own
-  // CLI-parameter default). An absent name is reported as NOT-EVALUATED rather than silently
-  // defaulted here — inventing a branch name inside this layer is exactly the per-project identity
-  // literal `target-identity-literal-check.ts` fails RED on (`"author"` is deliberately NOT in
-  // `LEGAL_IDENTITY_VALUES`).
+  // The doc-branch NAME (gap-quay-init-no-doc-branch-bootstrap-…). ⛔ This CLI spells NO identity
+  // literal of its own: the name comes from `--doc-branch-name`, else the target's
+  // `loop.doc_branch`, else the doc-branch convention — resolved ONCE, in init.ts's
+  // `resolveDocBranchName`, for every entry that needs it (this is the call site the full init, the
+  // `--branch-model-only` bootstrap and both read-only verbs share). Inventing a name inside the CLI
+  // layer would be exactly the per-project identity literal `target-identity-literal-check.ts` fails
+  // RED on (`"author"` is deliberately NOT in `LEGAL_IDENTITY_VALUES`).
   const docBranchName = typeof initFlags["doc-branch-name"] === "string" ? initFlags["doc-branch-name"] : undefined;
+
+  // ⛔ The two read-only verdict verbs are mutually exclusive: they answer the SAME question with
+  // DIFFERENT exit-code tables (`--check-doc-branch` exits 0 on a withheld verdict because it is the
+  // resident probe; `--require-branch-model` exits 1/2 because it is a caller's precondition).
+  // Letting one silently win would report the OTHER one's contract as satisfied — refused here, before
+  // either arm can run, and named so the caller sees which two flags conflict.
+  if (initFlags["check-doc-branch"] === true && initFlags["require-branch-model"] === true) {
+    console.error(
+      "quay init: --check-doc-branch and --require-branch-model are two different exit-code contracts " +
+        "over the same reading;\n" +
+        "pass ONE — `--check-doc-branch` to report (exit 0 when the verdict is withheld), " +
+        "`--require-branch-model` to require the branch model\n" +
+        "(exit 1 on pending/violated/behind, 2 on not-evaluated). Nothing was written."
+    );
+    process.exitCode = 1;
+    return;
+  }
 
   // ── The STANDING doc-branch invariant check (`--check-doc-branch`) ──────────────────────────────
   // (gap-quay-init-declined-auto-commit-leaves-doc-branch-unenforced)
@@ -321,6 +351,26 @@ Description:
     process.exitCode = invariant.state === "violated" || invariant.state === "behind" ? 1 : 0;
     return;
   }
+
+  // ── `--require-branch-model`: the run's STANDING verdict, turned into its exit code ─────────────
+  // (gap-init-pending-branch-model-invisible-and-branch-model-only-ignores-config)
+  //
+  // ⛔ This is a POST-CONDITION over whatever the run did, not a fourth verb: the flag is applied in
+  // the `finally` below, so EVERY arm of a real run (written / rebuilt / reconciled / unchanged /
+  // dry-run / branch-model-only) is judged on the same post-run reading. Doing it per-arm would be a
+  // dozen chances to forget one (硬规则 5b) — and the one forgotten arm would be exactly the
+  // "init succeeded, branch model did not" case this flag exists for.
+  //
+  // It is SEPARATE from `--check-doc-branch` (refused in combination, just above): that verb is the
+  // READ-ONLY resident probe and must be able to RETURN `pending` / `not-evaluated` as exit 0 — a
+  // withheld verdict is not a violation. A caller that needs "do not report success unless the
+  // branch model holds" cannot express that through it, so this flag is its own declared decision
+  // over the SAME report (one judgment source, ADR-004). Exit codes:
+  //   satisfied ⇒ 0 · pending / violated / behind ⇒ 1 · not-evaluated ⇒ 2.
+  // ⛔ `not-evaluated` gets its OWN code, never 0: "I could not judge" must not be shaped like the
+  // success it is not.
+  // ⛔ It also never LOWERS a non-zero code an arm already set: `branch-model-blocked` stays 1 even
+  // when a satisfied invariant is read afterwards (a refusal is not cancelled by the model holding).
 
   // ── AC-331: the project-derived `loop:` values + the optional auto-commit ────────────────────────
   // Explicit flags win; absent ⇒ the target's existing value, else detection / the documented default
@@ -477,11 +527,23 @@ Description:
       // `--adopt-branch-model` is the SAME declared decision for BOTH roles: it already carries the
       // doc-branch collision (`--adopt-branch-model`'s own help text names 'author'), so it is
       // threaded straight through rather than inventing a second adoption flag.
-      const docBranch = ensureDocBranch(targetRoot, { name: docBranchName ?? "", dryRun, adopt: adoptBranchModel });
+      //
+      // The NAME comes from `resolveDocBranchName` — the ONE resolution point the full `quay init`
+      // path uses (flag > `loop.doc_branch` > the convention). ⛔ Before
+      // gap-init-pending-branch-model-invisible-and-branch-model-only-ignores-config this arm passed
+      // `docBranchName ?? ""`, so on a project whose config declares `loop.doc_branch` this entry
+      // printed NOT-EVALUATED (no-doc-branch-name) and never moved the checkout, while a full
+      // `quay init` on the SAME project created and switched to that branch. Two entries of one
+      // command must not resolve the same name two different ways (ADR-004).
+      const resolvedDocBranchName = resolveDocBranchName(targetRoot, docBranchName);
+      const docBranch = ensureDocBranch(targetRoot, { name: resolvedDocBranchName, dryRun, adopt: adoptBranchModel });
       say(formatDocBranchReport(docBranch));
       // The STANDING invariant, re-read AFTER the step above — this entry's own doc-branch action just
-      // happened here (not inside `runInit`), so the report attached by `runInit` predates it.
-      say(formatDocBranchInvariantReport(checkDocBranchInvariant(targetRoot, { name: docBranchName ?? "" })));
+      // happened here (not inside `runInit`), so the report attached by `runInit` predates it. Same
+      // resolved name as the step above: a reading judged against a different name than the step acted
+      // on would be a second predicate (ADR-004).
+      const invariant = checkDocBranchInvariant(targetRoot, { name: resolvedDocBranchName });
+      say(formatDocBranchInvariantReport(invariant));
       // Fail-closed on a real refusal (a name collision) or a failed mutation; a dry run only
       // reports, and an unreadable HEAD is NOT a failure (hard rule 3b).
       if (!docBranch.ok && !dryRun) process.exitCode = 1;
@@ -711,10 +773,39 @@ Description:
       process.exitCode = 1;
     }
     if (result.installSteps && !json) say(result.installSteps);
-    if (!json) printNextSteps("native", result.tasksDir, result.workspaceRoot);
+    // The summary's LAST block carries the standing doc-branch verdict (gap-init-pending-branch-
+    // model-invisible-and-branch-model-only-ignores-config): `tail -30` of a scripted run must see
+    // PENDING + its remedy, not only `Workspace ready at:`, or "the branch model was never
+    // established" is indistinguishable from success. `satisfied` stays silent there.
+    if (!json) printNextSteps("native", result.tasksDir, result.workspaceRoot, result.docBranchInvariant);
   } catch (err) {
     console.error(`quay init: ${err instanceof Error ? err.message : String(err)}`);
     process.exitCode = 1;
+  } finally {
+    // ── `--require-branch-model`: the run's STANDING verdict becomes the exit code ────────────────
+    // (gap-init-pending-branch-model-invisible-and-branch-model-only-ignores-config)
+    //
+    // In the `finally` on purpose: every arm above returns from its own place, and judging per-arm
+    // would be a dozen chances to forget one — the forgotten one would be exactly "init succeeded but
+    // the branch model did not hold", the state this flag exists to stop reading as success (硬规则
+    // 5b). One site, one reading, taken on the state the run LEFT on disk (a `--dry-run` leaves it
+    // unchanged, so the verdict is about the state that run did not establish).
+    //   satisfied ⇒ 0 · pending / violated / behind ⇒ 1 · not-evaluated ⇒ 2.
+    // ⛔ Never LOWERS an exit code an arm already set: a refusal stays a refusal even when a
+    // satisfied invariant is read afterwards (and `not-evaluated` must not mask a written failure).
+    if (initFlags["require-branch-model"] === true) {
+      const name = resolveDocBranchName(targetRoot, docBranchName);
+      const invariant = checkDocBranchInvariant(targetRoot, { name });
+      const code = invariant.state === "satisfied" ? 0 : invariant.state === "not-evaluated" ? 2 : 1;
+      if (code !== 0) {
+        // stderr, always: `--json` keeps stdout to ONE document, and an automated consumer must be
+        // able to see WHY a zero exit was refused without parsing the human report.
+        process.stderr.write(
+          `quay init: --require-branch-model: ${formatDocBranchInvariantReport(invariant)}\n`,
+        );
+      }
+      if (!process.exitCode) process.exitCode = code;
+    }
   }
   return;
 }

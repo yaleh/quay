@@ -54,11 +54,20 @@ export const QUAY_INIT_REL = "plugin/bin/quay";
  *  0.22.0; `--since` and the bounded tail read in the version below. */
 export const DRIVER_LOG_SINCE_FIRST_SHIPPED = "0.24.0-dev";
 
-/** `quay init --help`, the `--doc-branch-name` flag's "no default" clause. Shared VERBATIM by this
- *  file and `cli/init.ts` (both render it; the two copies used to be byte-identical duplicates). */
-export const INIT_DOC_BRANCH_NO_DEFAULT_PROSE =
-  `default for <name>: it is supplied by the caller (the shipped ${QUAY_INIT_REL}\n` +
-  `               entry resolves --doc-branch-name, then loop.doc_branch, then its own default).`;
+/** `quay init --help`, how the DOC-ONLY work branch's NAME is resolved. Shared VERBATIM by this
+ *  file and `cli/init.ts` (both render it; the two copies used to be byte-identical duplicates).
+ *
+ *  ⛔ This says RESOLUTION ORDER, not "no default": since
+ *  gap-init-pending-branch-model-invisible-and-branch-model-only-ignores-config the CLI resolves
+ *  `loop.doc_branch` itself on BOTH entries — `--branch-model-only` used to pass the raw flag (empty
+ *  when absent) while the full init resolved the config, so one command answered its own question two
+ *  ways. `resolveDocBranchName` is the ONE spelling of that chain (the `author` convention
+ *  included), and `plugin/bin/quay` delegates to this same CLI. */
+export const INIT_DOC_BRANCH_NAME_RESOLUTION_PROSE =
+  `The NAME is resolved the same way on every entry: --doc-branch-name, then\n` +
+  `               the target's loop.doc_branch (.quay/config.yml), then the doc-branch naming\n` +
+  `               convention — one resolver, so \`--branch-model-only\` and a full init land on the\n` +
+  `               same branch. The shipped ${QUAY_INIT_REL} entry delegates to this CLI.`;
 
 /** `quay init --help`, the `--branch-model-only` description. Shared VERBATIM by this file and
  *  `cli/init.ts` (same duplication as the constant above). */
@@ -66,7 +75,8 @@ export const INIT_BRANCH_MODEL_ONLY_PROSE =
   `Use --branch-model-only when the project is already initialized and you only\n` +
   `  need the branch model established (the shipped ${QUAY_INIT_REL}\n` +
   `  upgrade entry calls this): it never rewrites config, so an existing project's\n` +
-  `  gates: / loop: / routines: survive.`;
+  `  gates: / loop: / routines: survive, and it also establishes the doc-only work\n` +
+  `  branch from the name resolved above.`;
 
 /** The `Touches grammar` section of `quay task create --help`, DERIVED from the kernel's rule
  *  tables (`packages/quay/src/domain/touches-annotation.ts`) — one line per code, `code [problem|
@@ -420,6 +430,8 @@ Usage:
   quay init [--drop-incompatible] [--dry-run] [--json] [--project <name>] [--adopt-branch-model] [--root <path>]
   quay init --branch-model-only [--adopt-branch-model] [--dry-run] [--root <path>]
   quay init --branch-model-only --doc-branch-name <name> [--dry-run] [--root <path>]
+  quay init --check-doc-branch [--doc-branch-name <name>] [--json] [--root <path>]
+  quay init --require-branch-model [--doc-branch-name <name>] [--json] [--root <path>]
 
 The STATE of the target decides what happens: an absent config is written, a parseable one is
 upgraded in place (comment-preserving, validated before the write), an unreadable one is rebuilt
@@ -441,8 +453,8 @@ Flags:
                tip and switch the main checkout to it, so human edits and driver commits stop
                sharing one branch and one git index. Already off 'develop' => no-op. <name>
                taken by a branch unrelated to 'develop' => REFUSED (exit 1, nothing moved).
-               Head detached => NOT-EVALUATED (no verdict, nothing moved). This CLI has NO
-               ${INIT_DOC_BRANCH_NO_DEFAULT_PROSE}
+               Head detached => NOT-EVALUATED (no verdict, nothing moved).
+               ${INIT_DOC_BRANCH_NAME_RESOLUTION_PROSE}
   --dry-run    Print the generated config to stdout without writing to disk.
   --adopt-branch-model
                When the project already has a 'develop' (or 'author') that is NOT
@@ -458,6 +470,21 @@ Flags:
                project (an existing config is its normal input, so the
                config-exists refusal does not apply). Exits 1 when the landing
                baseline is divergent and no adoption was requested.
+  --check-doc-branch
+               READ-ONLY: judge the standing doc-branch invariant and exit. Prints one
+               machine-readable line:
+                   doc-branch-invariant: SATISFIED|VIOLATED|BEHIND|PENDING|NOT-EVALUATED (reason: ...)
+               Exit 1 only when VIOLATED or BEHIND. PENDING (no commits yet, so no doc branch can
+               be forked) and NOT-EVALUATED (detached HEAD, no name supplied) are their own states
+               and exit 0 — a withheld verdict is not a violation. Nothing is created or moved.
+  --require-branch-model
+               Require the STANDING doc-branch invariant as a POST-CONDITION of this run: after it
+               finishes, the state left on disk decides the exit code —
+               SATISFIED => 0; PENDING / VIOLATED / BEHIND => 1; NOT-EVALUATED => 2 (a verdict that
+               could not be reached must not read as success). It never establishes anything itself
+               (use --branch-model-only), and never lowers an exit code the run already failed with.
+               ⛔ Pass ONE of --check-doc-branch / --require-branch-model: they are two exit-code
+               contracts over the same reading.
   --root <path>  Scaffold at <path> instead of the current working directory.
 
 Description:
@@ -479,11 +506,11 @@ Description:
   ${INIT_BRANCH_MODEL_ONLY_PROSE}
 
   Adding --doc-branch-name to that entry also ESTABLISHES the doc-only work
-  branch. 'quay init' REPORTS which branch fills the doc role and never names
-  one itself; the name is the caller's (a CLI parameter, or the project's
-  loop.doc_branch). A project whose main checkout stays on 'develop' has no
-  buffer between human edits and the driver's own commits — they share one
-  branch and one git index.
+  branch, from the name resolved above. 'quay init' itself names no branch; the
+  name is the caller's (a CLI parameter, or the project's loop.doc_branch) and
+  the resolution is shared with the full init. A project whose main checkout
+  stays on 'develop' has no buffer between human edits and the driver's own
+  commits — they share one branch and one git index.
 
   This command only scaffolds a brand-new EMPTY task store. It does NOT lay
   down the loop mechanism (workflows, agents, gate scripts, tick docs) — the
