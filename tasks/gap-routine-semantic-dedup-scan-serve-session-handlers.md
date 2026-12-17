@@ -2,7 +2,7 @@
 id: gap-routine-semantic-dedup-scan-serve-session-handlers
 title: "semantic-dedup-scan: The two HTTP handlers differ only in which argv
   builder they call and the error label - a pure extract."
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
