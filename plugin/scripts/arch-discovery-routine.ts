@@ -60,8 +60,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { readLoopSectionConfig } from "./loop-section-config.ts";
-import { isDue, parseTrigger } from "./routine-scheduler.ts";
+import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
+import { isDue } from "./routine-scheduler.ts";
 import { runAsync, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 // ⛔ THE TWO-CANDIDATE RESOLUTION IS SHARED, NOT COPIED (routine `architecture-analysis` finding
@@ -239,13 +239,15 @@ const cfgBad = (msg: string) => `loop.arch_discovery ${msg}`;
  *  section must carry a valid `interval:<N>m` ≥ the floor, and any bound that IS present must be in
  *  range (absent bounds take their documented default). */
 export function parseArchDiscoverySection(raw: unknown): { config: ArchDiscoveryConfig | null; error: string | null } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { config: null, error: cfgBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
-  }
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.enabled !== "boolean") {
-    return { config: null, error: cfgBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
-  }
+  // The seven cadence judgements (mapping / enabled / kill switch / interval type / trigger grammar /
+  // interval kind / floor) live ONCE in `parseDeclaredRoutineSection`. What stays here is what is
+  // genuinely this routine's: its bounds and its optional `space_registry`.
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "arch_discovery",
+    floorMinutes: MIN_INTERVAL_MINUTES,
+    floorReason: "a round spawns two node processes and is refused, not silently rounded",
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
   const disabled: ArchDiscoveryConfig = {
     enabled: false,
     trigger: { kind: "interval", minutes: DEFAULT_INTERVAL_MINUTES },
@@ -255,23 +257,10 @@ export function parseArchDiscoverySection(raw: unknown): { config: ArchDiscovery
     maxOldSpaceMb: DEFAULT_MAX_OLD_SPACE_MB,
     spaceRegistry: null,
   };
-  if (rec.enabled === false) return { config: disabled, error: null };
+  if (declared.state === "disabled") return { config: disabled, error: null };
 
-  if (typeof rec.interval !== "string") {
-    return { config: null, error: cfgBad(`needs an 'interval' string of the form interval:<N>m (got ${rec.interval === undefined ? "missing" : JSON.stringify(rec.interval)})`) };
-  }
-  let trigger: { kind: string; minutes?: number };
-  try {
-    trigger = parseTrigger(rec.interval);
-  } catch (e) {
-    return { config: null, error: cfgBad(`invalid 'interval' — ${(e as Error).message}`) };
-  }
-  if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
-    return { config: null, error: cfgBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
-  }
-  if (trigger.minutes < MIN_INTERVAL_MINUTES) {
-    return { config: null, error: cfgBad(`interval ${trigger.minutes}m is below the ${MIN_INTERVAL_MINUTES}m floor — a round spawns two node processes and is refused, not silently rounded`) };
-  }
+  const rec = raw as Record<string, unknown>;
+  const trigger = { kind: "interval", minutes: declared.minutes };
 
   const bound = (key: string, dflt: number, min: number): { value: number | null; error: string | null } => {
     const v = rec[key];

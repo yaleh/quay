@@ -40,7 +40,7 @@ import path from "node:path";
 // `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
 // `discovery-config-reader-template`) — shared, never re-implemented at a call site. The `yaml`
 // import moved with it: this file no longer parses YAML itself.
-import { readLoopSectionConfig } from "./loop-section-config.ts";
+import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
 // 唯一一份 JSONL append 实现（semantic-dedup-scan finding `history-append-byte-identical`：本文件的
 // `appendArchCycleHistory` 与 design-evolution-readings.ts 的 `appendHistoryRecord` 除载体常量外逐字节
@@ -49,7 +49,6 @@ import { isDirectEntry } from "./gate-script-base.ts";
 import { appendJsonlRow, type JsonlAppendResult } from "../../packages/quay/src/core/goal-request.ts";
 // 同族例程的 trigger 解析器（`interval:<N>m` 的单一实现——⛔ 不再写第二个正则，
 // arch_discovery / cross_project_dogfood / probe 轨道都经它解析各自的 interval 声明）。
-import { parseTrigger } from "./routine-scheduler.ts";
 // Layer 0（driver-runtime 单一实现）：DRIVER_KINDS registry（controlFile/carriers 单源）、launchArgv
 // （LLM judge spawn）、isHalted / resourceGateCheck（判停/资源门）。Layer 1b：RoutineSpec / Fact /
 // scheduleIsDue（例程契约）。⛔ 不从 worker/promotion-driver 中转（两 driver 平级继承同一层）。
@@ -1682,35 +1681,20 @@ export interface ArchitectureReviewConfigRead {
  *  低于此界的一轮不是「更快」，是把成本乘上去 ⇒ 拒绝而不是静默取整。 */
 export const ARCH_REVIEW_MIN_INTERVAL_MINUTES = 60;
 
-const cfgBad = (msg: string) => `loop.architecture_review ${msg}`;
-
 /** 纯解析一个 `loop.architecture_review` 值。`enabled` 必填且为布尔；disabled 段立即返回（kill switch
  *  必须在别的键缺席/写坏时也能生效）；enabled 段必须携带合法的 `interval:<N>m` 且不低于下限。 */
 export function parseArchitectureReviewSection(raw: unknown): { config: ArchitectureReviewConfig | null; error: string | null } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { config: null, error: cfgBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
-  }
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.enabled !== "boolean") {
-    return { config: null, error: cfgBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
-  }
-  if (rec.enabled === false) return { config: { enabled: false, intervalMinutes: null }, error: null };
-  if (typeof rec.interval !== "string") {
-    return { config: null, error: cfgBad(`needs an 'interval' string of the form interval:<N>m (got ${rec.interval === undefined ? "missing" : JSON.stringify(rec.interval)})`) };
-  }
-  let trigger: { kind: string; minutes?: number };
-  try {
-    trigger = parseTrigger(rec.interval) as { kind: string; minutes?: number };
-  } catch (e) {
-    return { config: null, error: cfgBad(`invalid 'interval' — ${(e as Error).message}`) };
-  }
-  if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
-    return { config: null, error: cfgBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
-  }
-  if (trigger.minutes < ARCH_REVIEW_MIN_INTERVAL_MINUTES) {
-    return { config: null, error: cfgBad(`interval ${trigger.minutes}m is below the ${ARCH_REVIEW_MIN_INTERVAL_MINUTES}m floor — refused, not silently rounded`) };
-  }
-  return { config: { enabled: true, intervalMinutes: trigger.minutes }, error: null };
+  // 七条节奏判据（mapping / enabled / kill switch / interval 类型 / trigger 文法 / interval 种类 /
+  // 下限）在 `parseDeclaredRoutineSection` 一处；本处只留自己的段名、下限与配置对象构造。
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "architecture_review",
+    floorMinutes: ARCH_REVIEW_MIN_INTERVAL_MINUTES,
+    floorReason: "refused, not silently rounded",
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
+  // 本轨的 `enabled:false` 是「不参与调度」⇒ `intervalMinutes:null`（与「段写坏」不同形，硬规则 3b）。
+  if (declared.state === "disabled") return { config: { enabled: false, intervalMinutes: null }, error: null };
+  return { config: { enabled: true, intervalMinutes: declared.minutes }, error: null };
 }
 
 /** 读 `.quay/config.yml` `loop.architecture_review:`（同族读法：无 config 文件 / 无 `loop:` / 无段
@@ -1789,30 +1773,14 @@ const cfgCoverageBad = (msg: string) => `loop.arch_coverage_report ${msg}`;
  *  `enabled` 必填布尔；disabled 段立即返回——kill switch 必须在别的键缺席/写坏时也能生效；
  *  enabled 段必须携带合法的 `interval:<N>m` 且不低于下限）。 */
 export function parseArchCoverageSection(raw: unknown): { config: ArchCoverageConfig | null; error: string | null } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { config: null, error: cfgCoverageBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
-  }
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.enabled !== "boolean") {
-    return { config: null, error: cfgCoverageBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
-  }
-  if (rec.enabled === false) return { config: { enabled: false, intervalMinutes: null }, error: null };
-  if (typeof rec.interval !== "string") {
-    return { config: null, error: cfgCoverageBad(`needs an 'interval' string of the form interval:<N>m (got ${rec.interval === undefined ? "missing" : JSON.stringify(rec.interval)})`) };
-  }
-  let trigger: { kind: string; minutes?: number };
-  try {
-    trigger = parseTrigger(rec.interval) as { kind: string; minutes?: number };
-  } catch (e) {
-    return { config: null, error: cfgCoverageBad(`invalid 'interval' — ${(e as Error).message}`) };
-  }
-  if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
-    return { config: null, error: cfgCoverageBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
-  }
-  if (trigger.minutes < ARCH_COVERAGE_MIN_INTERVAL_MINUTES) {
-    return { config: null, error: cfgCoverageBad(`interval ${trigger.minutes}m is below the ${ARCH_COVERAGE_MIN_INTERVAL_MINUTES}m floor — refused, not silently rounded`) };
-  }
-  return { config: { enabled: true, intervalMinutes: trigger.minutes }, error: null };
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "arch_coverage_report",
+    floorMinutes: ARCH_COVERAGE_MIN_INTERVAL_MINUTES,
+    floorReason: "refused, not silently rounded",
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
+  if (declared.state === "disabled") return { config: { enabled: false, intervalMinutes: null }, error: null };
+  return { config: { enabled: true, intervalMinutes: declared.minutes }, error: null };
 }
 
 /** 读 `.quay/config.yml` `loop.arch_coverage_report:`（同族读法：无 config / 无 `loop:` / 无段
@@ -2002,33 +1970,15 @@ const cfgCycleBad = (msg: string) => `loop.arch_cycle_report ${msg}`;
  *  在别的键缺席/写坏时也生效）；enabled 段的 `interval` **可省略**（缺省 360m，见 Plan），但一旦声明
  *  就必须是合法的 `interval:<N>m` 且不低于下限——写坏的 interval ⛔ 不静默回退到缺省。 */
 export function parseArchCycleSection(raw: unknown): { config: ArchCycleConfig | null; error: string | null } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { config: null, error: cfgCycleBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
-  }
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.enabled !== "boolean") {
-    return { config: null, error: cfgCycleBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
-  }
-  if (rec.enabled === false) return { config: { enabled: false, intervalMinutes: null }, error: null };
-  if (rec.interval === undefined || rec.interval === null) {
-    return { config: { enabled: true, intervalMinutes: ARCH_CYCLE_INTERVAL_MIN_DEFAULT }, error: null };
-  }
-  if (typeof rec.interval !== "string") {
-    return { config: null, error: cfgCycleBad(`'interval' must be a string of the form interval:<N>m (got ${JSON.stringify(rec.interval)})`) };
-  }
-  let trigger: { kind: string; minutes?: number };
-  try {
-    trigger = parseTrigger(rec.interval) as { kind: string; minutes?: number };
-  } catch (e) {
-    return { config: null, error: cfgCycleBad(`invalid 'interval' — ${(e as Error).message}`) };
-  }
-  if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
-    return { config: null, error: cfgCycleBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
-  }
-  if (trigger.minutes < ARCH_CYCLE_MIN_INTERVAL_MINUTES) {
-    return { config: null, error: cfgCycleBad(`interval ${trigger.minutes}m is below the ${ARCH_CYCLE_MIN_INTERVAL_MINUTES}m floor — refused, not silently rounded`) };
-  }
-  return { config: { enabled: true, intervalMinutes: trigger.minutes }, error: null };
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "arch_cycle_report",
+    floorMinutes: ARCH_CYCLE_MIN_INTERVAL_MINUTES,
+    floorReason: "refused, not silently rounded",
+    defaultMinutes: ARCH_CYCLE_INTERVAL_MIN_DEFAULT,
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
+  if (declared.state === "disabled") return { config: { enabled: false, intervalMinutes: null }, error: null };
+  return { config: { enabled: true, intervalMinutes: declared.minutes }, error: null };
 }
 
 /** 读 `.quay/config.yml` `loop.arch_cycle_report:`（同族读法：无 config / 无 `loop:` / 无段 ⇒
@@ -2665,41 +2615,19 @@ export interface AdrEnforcementConfigRead {
   error: string | null;
 }
 
-function cfgAdrEnforcementBad(msg: string): string {
-  return `loop.adr_enforcement_report ${msg}`;
-}
-
 /** Parse the optional section. Absent ⇒ the routine runs with its default cadence. Present ⇒ must
  *  carry a boolean `enabled`; `interval` is `interval:<N>m` with a floor (a below-floor value is
  *  REFUSED, never silently rounded — same discipline as the sibling routines). */
 export function parseAdrEnforcementSection(raw: unknown): { config: AdrEnforcementConfig | null; error: string | null } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { config: null, error: cfgAdrEnforcementBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
-  }
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.enabled !== "boolean") {
-    return { config: null, error: cfgAdrEnforcementBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
-  }
-  if (rec.enabled === false) return { config: { enabled: false, intervalMinutes: null }, error: null };
-  if (rec.interval === undefined || rec.interval === null) {
-    return { config: { enabled: true, intervalMinutes: ADR_ENFORCEMENT_INTERVAL_MIN_DEFAULT }, error: null };
-  }
-  if (typeof rec.interval !== "string") {
-    return { config: null, error: cfgAdrEnforcementBad(`'interval' must be a string of the form interval:<N>m (got ${JSON.stringify(rec.interval)})`) };
-  }
-  let trigger: { kind: string; minutes?: number };
-  try {
-    trigger = parseTrigger(rec.interval) as { kind: string; minutes?: number };
-  } catch (e) {
-    return { config: null, error: cfgAdrEnforcementBad(`invalid 'interval' — ${(e as Error).message}`) };
-  }
-  if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
-    return { config: null, error: cfgAdrEnforcementBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
-  }
-  if (trigger.minutes < ADR_ENFORCEMENT_MIN_INTERVAL_MINUTES) {
-    return { config: null, error: cfgAdrEnforcementBad(`interval ${trigger.minutes}m is below the ${ADR_ENFORCEMENT_MIN_INTERVAL_MINUTES}m floor — refused, not silently rounded`) };
-  }
-  return { config: { enabled: true, intervalMinutes: trigger.minutes }, error: null };
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "adr_enforcement_report",
+    floorMinutes: ADR_ENFORCEMENT_MIN_INTERVAL_MINUTES,
+    floorReason: "refused, not silently rounded",
+    defaultMinutes: ADR_ENFORCEMENT_INTERVAL_MIN_DEFAULT,
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
+  if (declared.state === "disabled") return { config: { enabled: false, intervalMinutes: null }, error: null };
+  return { config: { enabled: true, intervalMinutes: declared.minutes }, error: null };
 }
 
 /** Read `.quay/config.yml` `loop.adr_enforcement_report:`. Absent (incl. no config / no `loop:`)
@@ -3169,33 +3097,15 @@ const cfgInstrumentDecayBad = (msg: string) => `loop.instrument_decay ${msg}`;
 
 /** 纯解析一个 `loop.instrument_decay` 值（与 parseArchCycleSection 逐条同形）。 */
 export function parseInstrumentDecaySection(raw: unknown): { config: InstrumentDecayConfig | null; error: string | null } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { config: null, error: cfgInstrumentDecayBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
-  }
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.enabled !== "boolean") {
-    return { config: null, error: cfgInstrumentDecayBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
-  }
-  if (rec.enabled === false) return { config: { enabled: false, intervalMinutes: null }, error: null };
-  if (rec.interval === undefined || rec.interval === null) {
-    return { config: { enabled: true, intervalMinutes: INSTRUMENT_DECAY_INTERVAL_MIN_DEFAULT }, error: null };
-  }
-  if (typeof rec.interval !== "string") {
-    return { config: null, error: cfgInstrumentDecayBad(`'interval' must be a string of the form interval:<N>m (got ${JSON.stringify(rec.interval)})`) };
-  }
-  let trigger: { kind: string; minutes?: number };
-  try {
-    trigger = parseTrigger(rec.interval) as { kind: string; minutes?: number };
-  } catch (e) {
-    return { config: null, error: cfgInstrumentDecayBad(`invalid 'interval' — ${(e as Error).message}`) };
-  }
-  if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
-    return { config: null, error: cfgInstrumentDecayBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
-  }
-  if (trigger.minutes < INSTRUMENT_DECAY_MIN_INTERVAL_MINUTES) {
-    return { config: null, error: cfgInstrumentDecayBad(`interval ${trigger.minutes}m is below the ${INSTRUMENT_DECAY_MIN_INTERVAL_MINUTES}m floor — refused, not silently rounded`) };
-  }
-  return { config: { enabled: true, intervalMinutes: trigger.minutes }, error: null };
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "instrument_decay",
+    floorMinutes: INSTRUMENT_DECAY_MIN_INTERVAL_MINUTES,
+    floorReason: "refused, not silently rounded",
+    defaultMinutes: INSTRUMENT_DECAY_INTERVAL_MIN_DEFAULT,
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
+  if (declared.state === "disabled") return { config: { enabled: false, intervalMinutes: null }, error: null };
+  return { config: { enabled: true, intervalMinutes: declared.minutes }, error: null };
 }
 
 /** 读 `.quay/config.yml` `loop.instrument_decay:`（同族读法：无 config / 无 `loop:` / 无段 ⇒
