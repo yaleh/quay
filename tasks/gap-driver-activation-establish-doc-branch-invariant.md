@@ -81,6 +81,14 @@ extra:
 
 **DoD 第 3 条（判定层零分支名字面量）**：`node --no-warnings --experimental-strip-types plugin/scripts/target-identity-literal-check.ts --root <worktree>` → `PASS — 604 kernel file(s) scanned, 0 override-less identity literal(s)`。
 
+**ADR-007 暗轴读数（本变更的 L_D/L_G；真实探针，非散文提及）**
+
+探针：`node --no-warnings --experimental-strip-types plugin/scripts/archguard-runner.ts --root <worktree>`（worktree @ `5c7f3ced3`，exit 0，六 scope 各自独立分析）。
+
+- L_D/L_G structural-drift：src entitySccCount=0 directoryCycleCount=0 entities=1483 relations=4704；scripts entitySccCount=0 directoryCycleCount=0 entities=5985 relations=14680；quay-native-src entitySccCount=0 directoryCycleCount=0 entities=19 relations=62；quay-github-src entitySccCount=0 directoryCycleCount=0 entities=16 relations=16；quay-backlog-src entitySccCount=0 directoryCycleCount=0 entities=4 relations=9；experiments-scripts entitySccCount=0 directoryCycleCount=0 entities=91 relations=112 ⇒ verdict=PASS（六个 scope 的实体粒度与目录粒度环数都为 0）。
+
+读数边界（⛔ 不让「没测」与「干净」同形）：**跨 scope 边（`plugin/scripts` ↔ `packages/*/src`）按 runner 设计是 `crossScope: not-evaluated`**，本读数只覆盖每个 scope 内部的 L_D/L_G。另三条 scope 打印 `reason=reconciliation: sourceFiles vs git ls-files` 差异（src 216/227、scripts 376/591、experiments 22/119）——这是 runner 的独立口径对账，不是环，exit 0。
+
 **AC8**：全量 `scripts/test.sh` 由 fan-in 自己那一次运行判定（worker 不跑），故该项保持未勾并标注 `（待外部）`。
 
 ## Blocker
