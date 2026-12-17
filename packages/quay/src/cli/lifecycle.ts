@@ -12,6 +12,7 @@ import {
   resolveAcceptanceEnvFile,
   withGuardedErrors,
 } from "./shared.ts";
+import type { CliFlags } from "./shared.ts";
 import type { CliCtx } from "./context.ts";
 
 // QENG-3: complete/adjudicate/promote/retreat lifecycle. Verb-less top-level
@@ -26,69 +27,98 @@ import type { CliCtx } from "./context.ts";
 // write something it is not, so the surface declares itself. The correlation id IS a flag, because
 // only the caller knows that two writes belong to one operation; omitted, the record carries no
 // `cause.correlationId` at all rather than an empty one (hard rule 6).
+//
+// gap-routine-semantic-dedup-scan-lifecycle-handler-wrappers: the four verbs used to repeat the
+// SAME skeleton byte-for-byte — parseVerbless → missing-id guard → withProvider →
+// resolveGateLogPath → (optional pinAcceptanceEnv) → withGuardedErrors → one delegated run* call.
+// Only the delegated `run*` and whether the acceptance env is pinned actually differed, so the
+// skeleton lives once in `withLifecycleHandler` below and each verb supplies just its own tail.
+// Pinning stays OPT-IN (`pinEnv`), not a property of "being a lifecycle verb": adjudicate and
+// retreat never run the acceptance gate, so pinning QUAY_ACCEPTANCE_* for them would be a
+// behavior change, not a refactor.
 
 /** The provenance pair every lifecycle verb stamps on its status write. */
-function cliProvenance(vf: { "correlation-id"?: unknown }): { actorKind: string; correlationId?: string } {
+function cliProvenance(vf: CliFlags): { actorKind: string; correlationId?: string } {
   const correlationId = typeof vf["correlation-id"] === "string" ? vf["correlation-id"] : undefined;
   return { actorKind: "cli", ...(correlationId !== undefined ? { correlationId } : {}) };
 }
 
-export async function handleComplete({ sub, rest }: CliCtx) {
-  const { flags: vf, id } = parseVerbless(sub, rest);
-  if (!id) { console.error("quay complete: missing required <task-id> argument"); process.exitCode = 1; return; }
-  await withProvider(async (client, cfg, provider) => {
-    const logPath = resolveGateLogPath(cfg.workspaceRoot, { file: vf.file });
-    // DIR-046-A: `--cwd`/`--timeout` (or a pre-set env var) win over the
-    // workspaceRoot pin — see pinAcceptanceEnv's own doc comment.
-    pinAcceptanceEnv({ workspaceRoot: cfg.workspaceRoot, cwd: vf.cwd, timeout: vf.timeout, envFile: resolveAcceptanceEnvFile(cfg, provider) });
-    // M56-gate-cli-error-ux (AC1): missing-task is a guarded error.
-    await withGuardedErrors(async () => {
-      await runComplete({ client, id, logPath, workspaceRoot: cfg.workspaceRoot, ...cliProvenance(vf) });
-    });
-  }, { providerId: vf.provider, root: vf.root });
-  return;
+/** What a verb's delegated `run*` receives from the shared handler skeleton. */
+interface LifecycleRunContext {
+  client: any;
+  cfg: { workspaceRoot: string };
+  id: string;
+  vf: CliFlags;
+  logPath: string;
 }
 
-export async function handleAdjudicate({ sub, rest }: CliCtx) {
-  const { flags: vf, id } = parseVerbless(sub, rest);
-  if (!id) { console.error("quay adjudicate: missing required <task-id> argument"); process.exitCode = 1; return; }
-  await withProvider(async (client, cfg) => {
-    const logPath = resolveGateLogPath(cfg.workspaceRoot, { file: vf.file });
-    // M56-gate-cli-error-ux (AC1): missing-task is a guarded error.
-    await withGuardedErrors(async () => {
-      await runAdjudicate({ client, id, logPath });
-    });
-  }, { providerId: vf.provider, root: vf.root });
-  return;
+interface LifecycleHandlerOptions {
+  /**
+   * Pin QUAY_ACCEPTANCE_CWD/… before delegating. Opt-in: only the verbs that
+   * may run the acceptance gate (`complete`, `promote`'s ready→done delegate)
+   * set it — see DIR-046-A in `pinAcceptanceEnv`'s own doc comment.
+   */
+  pinEnv?: boolean;
 }
 
-export async function handlePromote({ sub, rest }: CliCtx) {
-  const { flags: vf, id } = parseVerbless(sub, rest);
-  if (!id) { console.error("quay promote: missing required <task-id> argument"); process.exitCode = 1; return; }
-  await withProvider(async (client, cfg, provider) => {
-    const logPath = resolveGateLogPath(cfg.workspaceRoot, { file: vf.file });
-    // DIR-046-A: `--cwd`/`--timeout` (or a pre-set env var) win over the
-    // workspaceRoot pin — see pinAcceptanceEnv's own doc comment.
-    pinAcceptanceEnv({ workspaceRoot: cfg.workspaceRoot, cwd: vf.cwd, timeout: vf.timeout, envFile: resolveAcceptanceEnvFile(cfg, provider) });
+/**
+ * Build a verb-less lifecycle CLI handler around the one shared skeleton.
+ *
+ * `verb` is used ONLY for the missing-id usage error (`quay <verb>: …`), so each
+ * command keeps its own message while sharing the parse/guard/connect/close
+ * sequence. Errors the delegated `run*` throws are still funnelled through
+ * `withGuardedErrors` (M56-gate-cli-error-ux AC1): missing-task and
+ * illegal-transition are user errors (message + exit 1), not stack traces.
+ */
+function withLifecycleHandler(
+  verb: string,
+  run: (ctx: LifecycleRunContext) => Promise<void>,
+  { pinEnv = false }: LifecycleHandlerOptions = {},
+): (ctx: CliCtx) => Promise<void> {
+  return async function handler({ sub, rest }: CliCtx): Promise<void> {
+    const { flags: vf, id } = parseVerbless(sub, rest);
+    if (!id) { console.error(`quay ${verb}: missing required <task-id> argument`); process.exitCode = 1; return; }
+    await withProvider(async (client, cfg, provider) => {
+      const logPath = resolveGateLogPath(cfg.workspaceRoot, { file: vf.file });
+      // DIR-046-A: `--cwd`/`--timeout` (or a pre-set env var) win over the
+      // workspaceRoot pin — see pinAcceptanceEnv's own doc comment.
+      if (pinEnv) {
+        pinAcceptanceEnv({ workspaceRoot: cfg.workspaceRoot, cwd: vf.cwd, timeout: vf.timeout, envFile: resolveAcceptanceEnvFile(cfg, provider) });
+      }
+      await withGuardedErrors(async () => {
+        await run({ client, cfg, id, vf, logPath });
+      });
+    }, { providerId: vf.provider, root: vf.root });
+    return;
+  };
+}
+
+export const handleComplete = withLifecycleHandler(
+  "complete",
+  async ({ client, cfg, id, vf, logPath }) => {
+    // M56-gate-cli-error-ux (AC1): missing-task is a guarded error.
+    await runComplete({ client, id, logPath, workspaceRoot: cfg.workspaceRoot, ...cliProvenance(vf) });
+  },
+  { pinEnv: true },
+);
+
+export const handleAdjudicate = withLifecycleHandler("adjudicate", async ({ client, id, logPath }) => {
+  // M56-gate-cli-error-ux (AC1): missing-task is a guarded error.
+  await runAdjudicate({ client, id, logPath });
+});
+
+export const handlePromote = withLifecycleHandler(
+  "promote",
+  async ({ client, cfg, id, vf, logPath }) => {
     // M56-gate-cli-error-ux (AC1): missing-task / illegal-transition are
     // guarded errors — assertTransition() throws `illegal transition: ...`.
-    await withGuardedErrors(async () => {
-      await runPromote({ client, id, logPath, workspaceRoot: cfg.workspaceRoot, ...cliProvenance(vf) });
-    });
-  }, { providerId: vf.provider, root: vf.root });
-  return;
-}
+    await runPromote({ client, id, logPath, workspaceRoot: cfg.workspaceRoot, ...cliProvenance(vf) });
+  },
+  { pinEnv: true },
+);
 
-export async function handleRetreat({ sub, rest }: CliCtx) {
-  const { flags: vf, id } = parseVerbless(sub, rest);
-  if (!id) { console.error("quay retreat: missing required <task-id> argument"); process.exitCode = 1; return; }
-  await withProvider(async (client, cfg) => {
-    const logPath = resolveGateLogPath(cfg.workspaceRoot, { file: vf.file });
-    // M56-gate-cli-error-ux (AC1): missing-task / illegal-transition are
-    // guarded errors — assertTransition() throws `illegal transition: ...`.
-    await withGuardedErrors(async () => {
-      await runRetreat({ client, id, reason: vf.reason, logPath, ...cliProvenance(vf) });
-    });
-  }, { providerId: vf.provider, root: vf.root });
-  return;
-}
+export const handleRetreat = withLifecycleHandler("retreat", async ({ client, id, vf, logPath }) => {
+  // M56-gate-cli-error-ux (AC1): missing-task / illegal-transition are
+  // guarded errors — assertTransition() throws `illegal transition: ...`.
+  await runRetreat({ client, id, reason: vf.reason, logPath, ...cliProvenance(vf) });
+});
