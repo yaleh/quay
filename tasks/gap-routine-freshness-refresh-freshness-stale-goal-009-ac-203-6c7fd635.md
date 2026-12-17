@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-203-6c7fd635
 title: "freshness-refresh: AC-203's newest evidence
   (.quay/productization-verification.jsonl:520, ts 2026-12-14T02:40:06Z, 84.51h
   old, build dbf0892cf4bb) sits 43 delivery-face commits fro"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
