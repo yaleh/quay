@@ -4,7 +4,7 @@ title: "instrument-decay: fan-in-step-trace.jsonl 的 4 个 rate-stopped 分组�
   suite-rerun-green / baseline-red / develop-red-set）裁定于 2026-11-22 过期 — 复核后
   dates 已不能解决全部四组：baseline-red / develop-red-set 的 A/B 可达性条件把 rerun-green
   第三出口读成腐烂"
-status: todo
+status: ready
 labels:
   - gap
   - defect
