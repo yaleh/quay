@@ -2,7 +2,7 @@
 id: AC-993
 title: GOAL-920 的报告载体必须证明「可复用的 section-level 语义抽取」真实发生：hit>0 且分节口径闭合、命中绑定唯一
   snapshot 与唯一 contract/canonicalization/prompt 命名空间
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs');const
@@ -55,4 +55,15 @@ origin: The carrier AC-989's own criterion reads, .quay/report-goal-920.json,
   and no GOAL-920 AC covers exit condition 2. Corroborated by the goal driver's
   own sufficiency fact for GOAL-920 reading `insufficient`
   (.quay/goal-round.jsonl, 2026-12-17T00:14:59Z round).
+activatedAt: 2026-12-17T00:53:38.599Z
+statusLog:
+  - at: 2026-12-17T00:53:38.599Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-17T00:53:38.599Z
 ---
