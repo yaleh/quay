@@ -3115,13 +3115,8 @@ export function deriveGoalOutcomeDisposition(
   };
 }
 
-/** 读一次 goal-round 载体并派生处置读数（生产调用点；与 `timeSeries` 同一份载体读数传入，⛔ 不重读）。 */
-export function collectGoalOutcomeDisposition(
-  root: string,
-  records: Array<Record<string, unknown>>,
-): GoalOutcomeDispositionMetaReading {
-  return deriveGoalOutcomeDisposition(readRoundCarrier(root, GOAL_ROUND_CARRIER_REL), records);
-}
+// ⛔ 不提供「自己再读一次载体」的便捷入口：`collectReadings` 与 `timeSeries` 共用**同一次**
+//  `readRoundCarrier` 结果（第二次读会让两段读数落在不同时刻、拼出一个不存在的状态组合）。
 
 /** 目标级处置对摘要的贡献：**必须进** digest——不进的话「一条升级出现了」不改变摘要 ⇒ 语义半不被
  *  唤醒 ⇒ 读数到了却到不了动作（同 `readingsDigestPartsForParking` 的教训）。
