@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-module-meta-driver-6071-lines
 title: "architecture-analysis: Live reading 2026-12-18:
   plugin/scripts/meta-driver.ts = 6071 lines / 227 `export` statements / 122
   exported functions / 29 imports, carrying 24 `// ── … ──`"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
