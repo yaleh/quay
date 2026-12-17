@@ -2522,6 +2522,115 @@ test("DECLINED auto-commit on a 0-commit repo: the run carries a machine-readabl
   assert.match(final.stdout, /doc-branch-invariant: SATISFIED/);
 });
 
+// ---------------------------------------------------------------------------
+// The PENDING verdict must be visible where an automated consumer LOOKS
+// (gap-init-pending-branch-model-invisible-and-branch-model-only-ignores-config)
+//
+// Measured 2026-12-17 on a real onboarding: the session ran
+//   `quay init --root . --test-command 'npm test' > out 2>&1; tail -30 out`
+// and the `doc-branch-invariant: PENDING` line + its remedy sat at lines 8-12 of a long report —
+// `tail -30` showed only `Next steps` and `Workspace ready at: …`, exit code 0. So "the branch model
+// was never established" and success were the SAME reading for the one consumer that decides whether
+// to go on. The fix carries the verdict into the summary's LAST block; these tests read the tail, not
+// the whole stream, because the whole-stream reading is exactly what was already passing.
+// ---------------------------------------------------------------------------
+
+/** Both streams + the exit code on success AND failure (`runQuayAllowFail` drops stderr on a red). */
+function runQuayBoth(args, cwd) {
+  const r = spawnSync("node", [quayBin, ...args], { cwd, encoding: "utf8" });
+  return { stdout: r.stdout ?? "", stderr: r.stderr ?? "", exitCode: r.status ?? 1 };
+}
+
+test("AC1: a 0-commit non-interactive init puts PENDING + a runnable remedy in the tail-30 summary; --require-branch-model exits 1", () => {
+  const { dir, g } = freshGitRepo("require-pending", "develop");
+  assert.throws(() => g("rev-parse", "--verify", "HEAD"), /./, "fixture: HEAD is unborn");
+
+  const out = runQuayBoth(["init", "--root", dir], dir);
+  assert.equal(out.exitCode, 0, `a commit-less repo is not a failure:\n${out.stdout}${out.stderr}`);
+  // ⛔ Read the LAST 30 LINES — the width the reported consumer actually sees.
+  const tail = out.stdout.split("\n").slice(-30).join("\n");
+  assert.match(
+    tail,
+    /doc-branch-invariant: PENDING \(reason: no-commits-yet\)/,
+    `the PENDING verdict must reach the summary's tail:\n${tail}`,
+  );
+  // …with the remedy, and a RUNNABLE command in it (not a prose hint).
+  assert.match(tail, /remedy: .*commit the laid-down workspace/);
+  assert.match(tail, /`quay init --doc-branch-name \w+`/, `the remedy must name a real command:\n${tail}`);
+  // The summary is the LAST block: the verdict is after `Tasks dir:`.
+  const summary = out.stdout.slice(out.stdout.lastIndexOf("Next steps:"));
+  assert.ok(summary.includes("doc-branch-invariant: PENDING"), "the verdict belongs to the closing block");
+
+  // …and the strict gate turns that SAME state into a non-zero exit, which is what a script gates on.
+  const req = runQuayBoth(["init", "--root", dir, "--require-branch-model"], dir);
+  assert.equal(req.exitCode, 1, `pending must fail a required branch model:\n${req.stdout}${req.stderr}`);
+  assert.match(req.stderr, /--require-branch-model: doc-branch-invariant: PENDING/);
+});
+
+test("AC2: a committed repo whose main checkout is on the doc branch has a QUIET summary and --require-branch-model exits 0", () => {
+  const { dir, g } = freshGitRepo("require-satisfied", "main", { commit: true });
+  g("checkout", "-q", "-b", "author");
+
+  const out = runQuayBoth(["init", "--root", dir, "--auto-commit-skip"], dir);
+  assert.equal(out.exitCode, 0, `${out.stdout}${out.stderr}`);
+  const summary = out.stdout.slice(out.stdout.lastIndexOf("Next steps:"));
+  assert.ok(summary.length > 0, `the summary block must exist:\n${out.stdout}`);
+  // ⛔ `satisfied` is SILENT here: nothing to act on, so the tail carries no verdict at all.
+  assert.doesNotMatch(summary, /doc-branch-invariant:/, `a satisfied invariant must not add a summary line:\n${summary}`);
+  assert.doesNotMatch(summary, /remedy:/);
+
+  const req = runQuayBoth(["init", "--root", dir, "--require-branch-model"], dir);
+  assert.equal(req.exitCode, 0, `a satisfied invariant must pass:\n${req.stdout}${req.stderr}`);
+  // The read-only gate prints the reading it judged (visible ≠ executed).
+  assert.doesNotMatch(req.stdout + req.stderr, /--require-branch-model: doc-branch-invariant:/);
+});
+
+test("AC3 (negative control): --check-doc-branch keeps its own exit codes AND its --json field set", () => {
+  // pending ⇒ 0 (a withheld verdict is not a violation) …
+  const pending = freshGitRepo("check-pending", "develop");
+  const p = runQuayBoth(["init", "--check-doc-branch", "--root", pending.dir], pending.dir);
+  assert.equal(p.exitCode, 0, `${p.stdout}${p.stderr}`);
+  assert.match(p.stdout, /^doc-branch-invariant: PENDING \(reason: no-commits-yet\)/m);
+
+  // … violated ⇒ 1 …
+  const violated = freshGitRepo("check-violated", "develop", { commit: true });
+  const v = runQuayBoth(["init", "--check-doc-branch", "--root", violated.dir], violated.dir);
+  assert.equal(v.exitCode, 1, `${v.stdout}${v.stderr}`);
+  assert.match(v.stdout, /^doc-branch-invariant: VIOLATED \(reason: on-baseline-no-doc-branch\)/m);
+
+  // … and the `--json` document keeps exactly the same fields (the enum, never prose).
+  const j = runQuayBoth(["init", "--check-doc-branch", "--json", "--root", violated.dir], violated.dir);
+  assert.equal(j.exitCode, 1, j.stderr);
+  const doc = JSON.parse(j.stdout);
+  assert.deepEqual(
+    Object.keys(doc).sort(),
+    [
+      "baseline",
+      "behindBaseline",
+      "check",
+      "checkedOut",
+      "detail",
+      "docBranch",
+      "docBranchSha",
+      "notEvaluated",
+      "ok",
+      "reason",
+      "remedy",
+      "state",
+    ],
+    "the --json field set is unchanged by the new flag",
+  );
+  assert.equal(doc.check, "doc-branch-invariant");
+  assert.equal(doc.state, "violated");
+  assert.equal(doc.notEvaluated, false);
+
+  // ⛔ The two verdict verbs are two exit-code contracts over ONE reading: asking for both is
+  // refused, not silently resolved in favour of either.
+  const both = runQuayBoth(["init", "--check-doc-branch", "--require-branch-model", "--root", violated.dir], violated.dir);
+  assert.equal(both.exitCode, 1, both.stderr);
+  assert.match(both.stderr, /two different exit-code contracts/);
+});
+
 // ══ gap-quay-init-retire-project-plugin-link — `.quay/plugin` is RETIRED ═══════════════════════════
 //
 // Human ruling 2026-10-25: `/quay:init` no longer CREATES the project-internal guidance link. The link

@@ -484,6 +484,136 @@ test("CLI: the config-free entry supersedes the upgrade refusal it shares a comm
   assert.doesNotMatch(bmo.stderr, /upgrade REFUSED/);
 });
 
+// ── `--branch-model-only` RESOLVES the doc-branch name like the full init ───────────────────────
+// (gap-init-pending-branch-model-invisible-and-branch-model-only-ignores-config, AC4/AC5/AC6)
+//
+// Measured on 0.38.0: on a project whose `.quay/config.yml` declares `loop: doc_branch: author`, the
+// SAME repository answered its own question two ways — `quay init --branch-model-only` printed
+// `NOT-EVALUATED (reason: no-doc-branch-name)` and never moved the checkout (the CLI passed
+// `docBranchName ?? ""`), while a full `quay init` created and switched to that branch
+// (`resolveDocBranchName`: flag > `loop.doc_branch` > the convention). These fixtures pin the config
+// half on the CONFIG-FREE entry, with the same collision guard (AC5) and idempotence (AC6) the full
+// path already had.
+
+/** An ALREADY-initialized project checked out on `develop`, whose config declares `loop.doc_branch`. */
+function docBranchConfiguredRepo(tag, docBranch) {
+  const dir = onDevelopRepo(tag);
+  fs.mkdirSync(path.join(dir, ".quay"), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, ".quay", "config.yml"),
+    `providers:\n  native:\n    enabled: true\nloop:\n  doc_branch: ${docBranch}\n`,
+  );
+  // COMMITTED on the baseline: a real initialized project has it in the tree, and the collision
+  // fixtures below switch branches — an untracked config would be removed by that checkout (which
+  // would silently turn the fixture into "the config declares nothing").
+  commit(dir, "declare loop.doc_branch");
+  return dir;
+}
+
+test("AC4: `--branch-model-only` with NO --doc-branch-name reads `loop.doc_branch` (config declares the convention)", () => {
+  const dir = docBranchConfiguredRepo("bmo-cfg-author", "author");
+  const developTip = git(dir, ["rev-parse", "develop"]);
+  assert.equal(git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]), "develop", "fixture: the checkout starts on the baseline");
+
+  const r = runQuayInit(["init", "--branch-model-only", "--root", dir], dir);
+  assert.equal(r.exitCode, 0, `the config-declared name must be used:\n${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /\[CREATED\] doc-branch -> author/);
+  assert.doesNotMatch(r.stdout, /no-doc-branch-name/, "the config's value must not read as an absent name");
+  assert.equal(git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]), "author", "the main checkout was switched");
+  assert.equal(git(dir, ["rev-parse", "author"]), developTip, "created at the landing baseline's tip");
+});
+
+test("AC4 (custom name): the project's OWN name wins — and the convention is not also created", () => {
+  const dir = docBranchConfiguredRepo("bmo-cfg-custom", "notework");
+  const developTip = git(dir, ["rev-parse", "develop"]);
+
+  const r = runQuayInit(["init", "--branch-model-only", "--root", dir], dir);
+  assert.equal(r.exitCode, 0, `${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /\[CREATED\] doc-branch -> notework/);
+  assert.equal(git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]), "notework");
+  assert.equal(git(dir, ["rev-parse", "notework"]), developTip);
+  assert.equal(git(dir, ["branch", "--list", "author"]), "", "the convention must not ALSO be created");
+});
+
+test("DoD: the full init and --branch-model-only land on the SAME config-declared branch", () => {
+  // The two entries of one command, on two copies of the same project. Falsifiable: revert the
+  // `resolveDocBranchName` call in the branch-model-only arm and `bmo` ends on `develop` (its
+  // NOT-EVALUATED arm) while `full` correctly ends on `fromcfg`.
+  const bmo = docBranchConfiguredRepo("cfg-parity-bmo", "fromcfg");
+  const full = docBranchConfiguredRepo("cfg-parity-full", "fromcfg");
+  // The full path also RESOLVES the project's test command and fails closed without one (AC-331).
+  fs.mkdirSync(path.join(full, "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(full, "scripts", "test.sh"), "#!/usr/bin/env bash\nexit 0\n");
+
+  const a = runQuayInit(["init", "--branch-model-only", "--root", bmo], bmo);
+  assert.equal(a.exitCode, 0, `${a.stdout}${a.stderr}`);
+  const b = runQuayInit(["init", "--root", full, "--auto-commit-skip"], full);
+  assert.equal(b.exitCode, 0, `${b.stdout}${b.stderr}`);
+
+  assert.equal(git(bmo, ["rev-parse", "--abbrev-ref", "HEAD"]), "fromcfg", "--branch-model-only");
+  assert.equal(git(full, ["rev-parse", "--abbrev-ref", "HEAD"]), "fromcfg", "full init");
+});
+
+test("AC5: a config-declared name colliding with an unrelated branch is still REFUSED without adoption", () => {
+  const dir = docBranchConfiguredRepo("bmo-cfg-collision", "docwork");
+  // An unrelated line under the very name the config declares.
+  git(dir, ["checkout", "-q", "--orphan", "docwork"]);
+  fs.writeFileSync(path.join(dir, "foreign.txt"), "x\n");
+  commit(dir, "foreign line");
+  git(dir, ["checkout", "-q", "develop"]);
+  const collisionSha = git(dir, ["rev-parse", "docwork"]);
+  const beforeHead = git(dir, ["rev-parse", "HEAD"]);
+  const beforeRefs = refsOf(dir);
+
+  const r = runQuayInit(["init", "--branch-model-only", "--root", dir], dir);
+  assert.equal(r.exitCode, 1, `a collision must fail closed:\n${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /\[BLOCKED\] doc-branch -> docwork/);
+  // NOTHING moved and no backup ref was invented by the refusal.
+  assert.equal(git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]), "develop");
+  assert.equal(git(dir, ["rev-parse", "HEAD"]), beforeHead);
+  assert.equal(git(dir, ["rev-parse", "docwork"]), collisionSha);
+  assert.equal(refsOf(dir), beforeRefs);
+});
+
+test("AC5 (adopt): --adopt-branch-model preserves the colliding tip and re-points the declared name", () => {
+  const dir = docBranchConfiguredRepo("bmo-cfg-adopt", "docwork");
+  git(dir, ["checkout", "-q", "--orphan", "docwork"]);
+  fs.writeFileSync(path.join(dir, "foreign.txt"), "x\n");
+  commit(dir, "foreign line");
+  git(dir, ["checkout", "-q", "develop"]);
+  const collisionSha = git(dir, ["rev-parse", "docwork"]);
+  const developTip = git(dir, ["rev-parse", "develop"]);
+
+  const r = runQuayInit(["init", "--branch-model-only", "--adopt-branch-model", "--root", dir], dir);
+  assert.equal(r.exitCode, 0, `${r.stdout}${r.stderr}`);
+  assert.match(r.stdout, /\[ADOPTED\] doc-branch -> docwork/);
+  assert.equal(git(dir, ["rev-parse", "docwork"]), developTip, "re-pointed at the baseline");
+  assert.equal(
+    git(dir, ["rev-parse", `docwork-pre-quay-init-${collisionSha.slice(0, 8)}`]),
+    collisionSha,
+    "the foreign tip is PRESERVED, not destroyed",
+  );
+  assert.equal(git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]), "docwork");
+});
+
+test("AC6: two consecutive `--branch-model-only` runs are idempotent — refs, HEAD and tree unchanged", () => {
+  const dir = docBranchConfiguredRepo("bmo-cfg-idempotent", "author");
+  const first = runQuayInit(["init", "--branch-model-only", "--root", dir], dir);
+  assert.equal(first.exitCode, 0, `${first.stdout}${first.stderr}`);
+
+  const refs = refsOf(dir);
+  const head = git(dir, ["rev-parse", "HEAD"]);
+  const status = git(dir, ["status", "--porcelain"]);
+
+  const second = runQuayInit(["init", "--branch-model-only", "--root", dir], dir);
+  assert.equal(second.exitCode, 0, `${second.stdout}${second.stderr}`);
+  assert.match(second.stdout, /\[NOOP\] doc-branch -> author/, "the second run must say it was a no-op");
+  assert.equal(git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]), "author");
+  assert.equal(git(dir, ["rev-parse", "HEAD"]), head);
+  assert.equal(refsOf(dir), refs, "no branch created, renamed or re-pointed");
+  assert.equal(git(dir, ["status", "--porcelain"]), status);
+});
+
 // ── the SHIPPED entry: plugin/scripts/quay-init.sh must JUDGE the baseline, never assume it ──────
 // (gap-upgrade-entry-never-establishes-branch-model)
 //

@@ -82,3 +82,11 @@ extra:
 **DoD 第 3 条（判定层零分支名字面量）**：`node --no-warnings --experimental-strip-types plugin/scripts/target-identity-literal-check.ts --root <worktree>` → `PASS — 604 kernel file(s) scanned, 0 override-less identity literal(s)`。
 
 **AC8**：全量 `scripts/test.sh` 由 fan-in 自己那一次运行判定（worker 不跑），故该项保持未勾并标注 `（待外部）`。
+
+## Blocker
+
+**2026-12-17T11:54:47.280Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- run_id：wk-prod-anchor
+- session_id：3d297c85-818f-4a5c-af31-8797522c361a

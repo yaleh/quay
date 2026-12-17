@@ -20,6 +20,7 @@ import {
   landingBaselineEstablishedNow,
   formatBaselineCheckoutReport,
   checkDocBranchInvariant,
+  formatDocBranchInvariantReport,
   type BranchModelReport,
   type DocBranchInvariantReport,
   type DocBranchReport,
@@ -2764,8 +2765,34 @@ function resolveProviderPath(workspaceRoot: string): string {
  * printed the PARENT of the workspace while the `Tasks dir:` line below named the real root, so the
  * summary contradicted itself
  * (gap-init-summary-workspace-ready-prints-parent-dir).
+ *
+ * `invariant` is the STANDING doc-branch verdict the run left on disk. It is rendered HERE, in the
+ * LAST block of the summary, on purpose
+ * (gap-init-pending-branch-model-invisible-and-branch-model-only-ignores-config): the verdict used to
+ * appear only in the middle of a long report, so an automated consumer reading the tail of the output
+ * (`tail -30`) saw `Workspace ready at: …` + exit 0 and could not tell "branch model established" from
+ * "PENDING — the first external commit will break it". A `satisfied` invariant stays SILENT (nothing
+ * to act on); every other state prints its marker + reason + the runnable remedy. ⛔ The token is the
+ * SAME one the `--check-doc-branch` verb prints (`formatDocBranchInvariantReport`) — no second wording
+ * for the same judgment (ADR-004).
  */
-export function printNextSteps(providerId: string, tasksDir: string, workspaceRoot: string): void {
+export function printNextSteps(
+  providerId: string,
+  tasksDir: string,
+  workspaceRoot: string,
+  invariant?: DocBranchInvariantReport | null,
+): void {
+  // ⛔ `satisfied` prints nothing: the invariant holding is the expected state, and a line saying so
+  // would be noise on every healthy run. Every OTHER state is a state an operator (or a script) must
+  // act on, and it is printed even when the caller supplied no invariant at all — an ABSENT reading
+  // is reported as `NOT-EVALUATED`, never silently omitted (hard rule 5: missing ≠ fine).
+  const invariantLine =
+    invariant && invariant.state === "satisfied"
+      ? null
+      : invariant
+        ? formatDocBranchInvariantReport(invariant)
+        : "doc-branch-invariant: NOT-EVALUATED (reason: not-reported) — this run did not carry a " +
+          "reading, so nothing about the branch model is claimed";
   console.log(`
 Next steps:
   1. Create your first task:
@@ -2782,7 +2809,7 @@ Next steps:
 
   Workspace ready at: ${workspaceRoot}
   Provider: ${providerId}
-  Tasks dir: ${tasksDir}
+  Tasks dir: ${tasksDir}${invariantLine ? `\n  ${invariantLine}` : ""}
 `);
 }
 
