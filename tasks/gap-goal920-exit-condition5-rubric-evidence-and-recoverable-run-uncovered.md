@@ -4,7 +4,7 @@ title: GOAL-920 充分性 insufficient 跨整轮未变：退出条件⑤要求�
   证据判断且不以费用/用户/单一窗口吞吐为验收指标，而在域四条 AC（989/990/991/993）对这两项与否定面零读数（载体无
   rubric/recovery/evaluator 字段、run.json 无 recovery、failed run 不可续跑、仓内无 rubric
   产物）⇒ 提 option (a)：新加一条 AC（候选 AC-995）
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
