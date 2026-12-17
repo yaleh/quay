@@ -4,7 +4,7 @@ title: GOAL-920 充分性 insufficient 跨整轮未变：退出条件②后半�
   contract/canonicalization/model namespace 的 extraction，而在域四条
   AC（989/990/991/993）对这半句零读数（AC-991 的 stale 是时间年龄、AC-993 只查 contract 三字段非空、载体不声明
   servedModel 也无 freshness）⇒ 提 option (a)：新加一条 AC（候选 AC-994）
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
