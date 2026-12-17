@@ -2,7 +2,7 @@
 id: gap-init-pending-branch-model-invisible-and-branch-model-only-ignores-config
 title: init 的 PENDING 分支模型对自动化消费者不可见（exit 0 + 摘要只说 Workspace ready），且
   --branch-model-only 不读 loop.doc_branch
-status: todo
+status: ready
 labels:
   - gap
   - defect
