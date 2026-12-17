@@ -47,7 +47,7 @@ extra:
 - help 文案与代码一致；判定层仍不出现 `author` 字面量（`target-identity-literal-check` 通过）。evidence: `node --no-warnings --experimental-strip-types plugin/scripts/target-identity-literal-check.ts --root .` → `PASS — 604 kernel file(s) scanned, 0 override-less identity literal(s)`；help 两处渲染（cli/init.ts 与 cli/help.ts）都写解析顺序与 `--require-branch-model` 的退出码表。
 - `--check-doc-branch` 的只读语义有回归读数，不是「看起来没改」。evidence: AC3 的 exit 码 + `--json` 键集读数（上）。
 - worker 不跑全量 suite；由 fan-in 的那一次运行判定。
-- ADR-007 dark-axis: - L_D code:doc=0.000 docLines=0 codeLines=457 verdict=PASS flagged=false（`git show --numstat HEAD` → `git-lens-instrument.mjs ld`；本任务改动全为 code/test，无 doc 文件）。
+- L_D code:doc=0.000 docLines=0 codeLines=457 verdict=PASS flagged=false —— ADR-007 dark axis 读数：`git show --numstat HEAD` → `git-lens-instrument.mjs ld`（本任务改动全为 code/test，无 doc 文件）。
 
 ## Touches
 
