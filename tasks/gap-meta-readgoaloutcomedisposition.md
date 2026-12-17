@@ -25,5 +25,7 @@ goal_ac: AC-968
 
 ## Touches
 - `plugin/scripts/meta-driver.ts`
+- `plugin/probes/meta-driver.md`
 - `plugin/test/meta-driver-goal-outcome-disposition-reading.test.mjs`
+- `plugin/test/meta-driver.test.mjs`
 - `tasks/gap-meta-readgoaloutcomedisposition.md`
