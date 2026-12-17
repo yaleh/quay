@@ -2,7 +2,7 @@
 id: AC-993
 title: GOAL-920 的报告载体必须证明「可复用的 section-level 语义抽取」真实发生：hit>0 且分节口径闭合、命中绑定唯一
   snapshot 与唯一 contract/canonicalization/prompt 命名空间
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs');const
@@ -62,6 +62,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-17T07:36:53.505Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
