@@ -16,6 +16,15 @@
 //       「共享实现」与「十四份恰好都对的拷贝」。
 //   (e) 位置判据：模板指纹在 plugin/scripts 里只剩**枚举出来的**那几处；新增一份拷贝 ⇒
 //       文件集合变大 ⇒ 红（这是这条 finding 复发时的报警器）。
+//
+// ── SECOND FINDING (2026-12-17): the INNER body, not just the envelope ────────────────────────────
+// (task gap-routine-architecture-analysis-dup-interval-section-parser-family-11-sites-7-fi, routine
+// `architecture-analysis`, finding `dup-interval-section-parser-family-11-sites-7-files`, runId
+// `architecture-analysis-1797524354956`.) The (d)/(e) guards above fingerprinted ONLY the envelope's
+// `'loop:' must be a mapping`, so eleven `parse*Section` functions could each re-implement the SAME
+// seven cadence judgements and stay green — including the copy that landed 2026-12-17
+// (`report-refresh-routine.ts`, commit 1c1242047). (f)/(g) below are that half of the guard:
+// `parseDeclaredRoutineSection` is the ONE body, and a twelfth copy reds by POSITION.
 
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -28,6 +37,7 @@ import {
   LOOP_CONFIG_REL,
   readLoopSectionRaw,
   readLoopSectionConfig,
+  parseDeclaredRoutineSection,
 } from "../scripts/loop-section-config.ts";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -163,6 +173,9 @@ const FAMILY = [
   // 2026-12-10 之后新增、仍带手抄信封的两个读取点（硬规则 5b：同族新拷贝必须一并收编）：
   { file: "host-readiness-probe.ts", exportName: "readHostReadinessConfig", key: "host_readiness" },
   { file: "throughput-ab-refresh-routine.ts", exportName: "readThroughputAbRefreshConfig", key: "throughput_ab_refresh" },
+  // 2026-12-17 落地的第 15 个读取点（finding `dup-interval-section-parser-family-11-sites-7-files`
+  // 点名的那个拷贝）——它当年就是漏在这份枚举之外、因而全绿的那个。
+  { file: "report-refresh-routine.ts", exportName: "readReportRefreshConfig", key: "report_refresh" },
 ];
 
 test("family — every loop-section reader DELEGATES: same verdict on absent / unreadable", async () => {
@@ -239,5 +252,99 @@ test("position — every family reader names the shared module and no longer own
       !src.includes(LOOP_MAPPING_FINGERPRINT),
       `${file} still carries a copy of the envelope's \`loop:\` walk`,
     );
+  }
+});
+
+// ── (f) THE INNER GRAMMAR: `parseDeclaredRoutineSection`'s own contract ───────────────────────────
+//
+// The seven judgements every `parse*Section` used to re-decide. Each arm is asserted by its MESSAGE,
+// because the message is the reading an operator acts on — and the two interval-type wordings are
+// deliberately different (`needs an` for a required interval, `must be a` for an optional one that is
+// present but wrong), so they are separately asserted.
+const SPEC = { sectionName: "demo", floorMinutes: 60, floorReason: "refused, not silently rounded" };
+
+test("inner — the mapping / enabled judgements, and `disabled` short-circuits the rest", () => {
+  assert.match(parseDeclaredRoutineSection(null, SPEC).error, /loop\.demo must be a mapping \(got null\)/);
+  assert.match(parseDeclaredRoutineSection([], SPEC).error, /must be a mapping \(got array\)/);
+  assert.match(parseDeclaredRoutineSection("x", SPEC).error, /must be a mapping \(got string\)/);
+
+  assert.match(parseDeclaredRoutineSection({}, SPEC).error, /needs a boolean 'enabled' \(got missing\)/);
+  assert.match(parseDeclaredRoutineSection({ enabled: "yes" }, SPEC).error, /needs a boolean 'enabled' \(got "yes"\)/);
+
+  // The kill switch wins over a malformed interval: an operator turning a routine OFF must not be
+  // blocked by the key they are about to stop using.
+  assert.deepEqual(parseDeclaredRoutineSection({ enabled: false, interval: "nonsense" }, SPEC), { state: "disabled" });
+});
+
+test("inner — a REQUIRED interval: absent ⇒ 'needs an', present-but-not-a-string ⇒ 'needs an'", () => {
+  assert.match(parseDeclaredRoutineSection({ enabled: true }, SPEC).error, /needs an 'interval' string of the form interval:<N>m \(got missing\)/);
+  assert.match(parseDeclaredRoutineSection({ enabled: true, interval: 60 }, SPEC).error, /needs an 'interval' string .* \(got 60\)/);
+});
+
+test("inner — an OPTIONAL interval: absent ⇒ the documented default; wrong type ⇒ 'must be a string'", () => {
+  const optional = { ...SPEC, defaultMinutes: 360 };
+  assert.deepEqual(parseDeclaredRoutineSection({ enabled: true }, optional), { state: "enabled", minutes: 360 });
+  assert.deepEqual(parseDeclaredRoutineSection({ enabled: true, interval: null }, optional), { state: "enabled", minutes: 360 });
+  // ⛔ Different wording from the required arm ON PURPOSE — the operator typed a value, so telling
+  // them it is "missing" would be a lie.
+  assert.match(parseDeclaredRoutineSection({ enabled: true, interval: 30 }, optional).error, /'interval' must be a string of the form interval:<N>m \(got 30\)/);
+});
+
+test("inner — the trigger grammar is routine-scheduler's, and only `interval:<N>m` is a cadence", () => {
+  assert.match(
+    parseDeclaredRoutineSection({ enabled: true, interval: "nonsense" }, SPEC).error,
+    /invalid 'interval' — routine-scheduler: invalid trigger "nonsense"/,
+  );
+  assert.match(parseDeclaredRoutineSection({ enabled: true, interval: "every(5)" }, SPEC).error, /must be interval:<N>m \(got kind 'every'\)/);
+  assert.match(parseDeclaredRoutineSection({ enabled: true, interval: "on(tick)" }, SPEC).error, /must be interval:<N>m \(got kind 'on'\)/);
+});
+
+test("inner — the floor is REFUSED with its reason, never silently rounded", () => {
+  const below = parseDeclaredRoutineSection({ enabled: true, interval: "interval:59m" }, SPEC);
+  assert.equal(below.state, "refused");
+  assert.match(below.error, /interval 59m is below the 60m floor — refused, not silently rounded/);
+
+  assert.deepEqual(parseDeclaredRoutineSection({ enabled: true, interval: "interval:60m" }, SPEC), { state: "enabled", minutes: 60 });
+});
+
+test("inner — `failClosed` prefixes the refusal (the routines whose read is a gate)", () => {
+  const s = { ...SPEC, failClosed: true };
+  assert.match(parseDeclaredRoutineSection({}, s).error, /^FAIL-CLOSED: loop\.demo /);
+  // ⛔ The prefix is on the REFUSAL only — `disabled` is a declaration, not a failure.
+  assert.deepEqual(parseDeclaredRoutineSection({ enabled: false }, s), { state: "disabled" });
+});
+
+test("inner — `rejectShape` runs on the MAPPING, before `enabled` is judged", () => {
+  const s = { ...SPEC, rejectShape: (rec) => (Object.keys(rec).includes("typo") ? "has unknown key(s): typo" : null) };
+  // The specific complaint wins over the generic one (a typo'd key is the more useful reading).
+  assert.match(parseDeclaredRoutineSection({ typo: 1 }, s).error, /has unknown key\(s\): typo/);
+  assert.match(parseDeclaredRoutineSection({ enabled: true, typo: 1 }, s).error, /has unknown key\(s\): typo/);
+  assert.equal(parseDeclaredRoutineSection([], s).state, "refused");
+});
+
+// ── (g) POSITION: the INNER grammar lives in ONE place ────────────────────────────────────────────
+//
+// 与 (e) 同一条纪律，换一个指纹：上面 (f) 断言的七条判据，在全仓 plugin/scripts 里只许有
+// `loop-section-config.ts` 一处实现。两份指纹都取【源码文本里的那一行】——新增一份手抄体 ⇒ 集合
+// 变大 ⇒ 红。⛔ 这不是"存在性检查"：枚举集合是精确相等的。
+const INNER_TRIGGER_FINGERPRINT = "parseTrigger(rec.interval)";
+const INNER_KIND_FINGERPRINT = "'interval' must be interval:<N>m (got kind '";
+const EXPECTED_INNER_GRAMMAR_FILES = ["loop-section-config.ts"];
+
+test("position — the interval-grammar's fingerprints live in exactly the enumerated files", () => {
+  for (const [label, fingerprint] of [
+    ["parseTrigger(rec.interval)", INNER_TRIGGER_FINGERPRINT],
+    ["'interval' must be interval:<N>m (got kind '", INNER_KIND_FINGERPRINT],
+  ]) {
+    const files = filesContaining(fingerprint);
+    assert.deepEqual(
+      files,
+      EXPECTED_INNER_GRAMMAR_FILES,
+      `a NEW copy of the interval grammar appeared (or one left) for \`${label}\`: ${files.join(", ")} — ` +
+        `route it through parseDeclaredRoutineSection instead of copying the seven judgements`,
+    );
+    // 零计数的配套动作（硬规则 2）：谓词必须对一个【已知为真】的样本命中，否则 deepEqual 只是
+    // 在比较两个空集。
+    assert.ok(files.includes("loop-section-config.ts"), `the fingerprint predicate must match the module itself (${label})`);
   }
 });

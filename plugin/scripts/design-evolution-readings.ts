@@ -95,7 +95,7 @@ import { execFileSync } from "node:child_process";
 import { parse as parseYaml } from "yaml";
 // `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
 // `discovery-config-reader-template`) — shared, never re-implemented at a call site.
-import { readLoopSectionConfig } from "./loop-section-config.ts";
+import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
 import { isDirectEntry, compileGlobPattern, GLOB_DIALECTS } from "./gate-script-base.ts";
 import { repoRoot as findRepoRoot } from "./repo-root.ts";
 // The ADR-008 phase declaration's OWN staleness (tasks/gap-adr008-phase-declaration-staleness-reading).
@@ -2133,35 +2133,31 @@ export function parseSubsystemEntry(raw: unknown, index: number): { spec: Subsys
  *     — a malformed interval is REFUSED, never silently rounded back to the default;
  *   • `subsystems` and `top_n` are optional; a malformed entry is an error, never dropped. */
 export function parseDesignEvolutionSection(raw: unknown): { config: SectionRead["config"]; error: string | null } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { config: null, error: cfgBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
-  }
-  const rec = raw as Record<string, unknown>;
-  const known = new Set(["enabled", "interval", "subsystems", "top_n", "dark_streak_rounds"]);
-  const unknown = Object.keys(rec).filter((k) => !known.has(k));
-  if (unknown.length > 0) return { config: null, error: cfgBad(`has unknown key(s): ${unknown.join(", ")} — a silently ignored key would make the reading lie`) };
-  if (typeof rec.enabled !== "boolean") {
-    return { config: null, error: cfgBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
-  }
-  if (rec.enabled === false) {
+  // The seven cadence judgements (mapping / enabled / kill switch / interval type / trigger grammar /
+  // interval kind / floor) live ONCE in `parseDeclaredRoutineSection`. This routine adds exactly ONE
+  // judgement of its own — the unknown-key refusal — which must run on the mapping BEFORE `enabled`
+  // is judged (a typo'd key is the more specific complaint), hence `rejectShape`.
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "design_evolution_readings",
+    floorMinutes: DESIGN_EVOLUTION_MIN_INTERVAL_MINUTES,
+    floorReason: "refused, not silently rounded",
+    defaultMinutes: DESIGN_EVOLUTION_INTERVAL_MIN_DEFAULT,
+    rejectShape: (rec) => {
+      const known = new Set(["enabled", "interval", "subsystems", "top_n", "dark_streak_rounds"]);
+      const unknown = Object.keys(rec).filter((k) => !known.has(k));
+      return unknown.length > 0 ? `has unknown key(s): ${unknown.join(", ")} — a silently ignored key would make the reading lie` : null;
+    },
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
+  if (declared.state === "disabled") {
     return {
       config: { enabled: false, intervalMinutes: null, subsystems: [], topN: CONTENTION_TOP_N_DEFAULT, darkStreakRounds: DESIGN_EVOLUTION_DARK_STREAK_ROUNDS_DEFAULT },
       error: null,
     };
   }
 
-  let intervalMinutes = DESIGN_EVOLUTION_INTERVAL_MIN_DEFAULT;
-  if (rec.interval !== undefined && rec.interval !== null) {
-    if (typeof rec.interval !== "string") {
-      return { config: null, error: cfgBad(`'interval' must be a string of the form interval:<N>m (got ${JSON.stringify(rec.interval)})`) };
-    }
-    const m = /^interval:(\d+)m$/.exec(rec.interval);
-    if (m === null) return { config: null, error: cfgBad(`'interval' must be interval:<N>m (got '${rec.interval}')`) };
-    intervalMinutes = Number(m[1]);
-    if (!Number.isFinite(intervalMinutes) || intervalMinutes < DESIGN_EVOLUTION_MIN_INTERVAL_MINUTES) {
-      return { config: null, error: cfgBad(`interval ${rec.interval} is below the ${DESIGN_EVOLUTION_MIN_INTERVAL_MINUTES}m floor — refused, not silently rounded`) };
-    }
-  }
+  const rec = raw as Record<string, unknown>;
+  const intervalMinutes = declared.minutes;
 
   let topN = CONTENTION_TOP_N_DEFAULT;
   if (rec.top_n !== undefined && rec.top_n !== null) {

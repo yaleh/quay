@@ -208,12 +208,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { isDue, parseTrigger } from "./routine-scheduler.ts";
+import { isDue } from "./routine-scheduler.ts";
 import { kernelSiblingArgv, runAsync, stampFactOutcome, STOPPED_MID_ROUND, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 // `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
 // `discovery-config-reader-template`) — shared, never re-implemented at a call site.
-import { readLoopSectionConfig } from "./loop-section-config.ts";
+import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
 // ⑤d reads the SAME goal-AC facts the producer publishes in `goalOutcome.notMet`. Imported (never
 // re-parsed here) so the staleness comparison can never drift from the derivation that wrote the
 // block: one goal id, one frontmatter reader, one `status: active` filter.
@@ -314,37 +314,25 @@ const configBad = (why: string): string => `FAIL-CLOSED: loop.throughput_ab_refr
  *  grammar: a section that cannot say whether it is on is a bad declaration, not a default);
  *  `interval` is `interval:<N>m` with N >= the floor; `max_age_hours` is a positive finite number
  *  whose resulting `T + I/60 + W` must stay inside the budget — a threshold that cannot keep the
- *  carrier fresh is REFUSED, never silently clamped. */
+ *  carrier fresh is REFUSED, never silently clamped.
+ *  The cadence grammar lives ONCE in `parseDeclaredRoutineSection`; this call site keeps only its
+ *  section key, its floor, and the config object it builds from the resolved cadence. */
 export function parseThroughputAbRefreshSection(raw: unknown): { config: ThroughputAbRefreshConfig | null; error: string | null } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { config: null, error: configBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
-  }
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.enabled !== "boolean") {
-    return { config: null, error: configBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
-  }
-  if (rec.enabled === false) {
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "throughput_ab_refresh",
+    floorMinutes: INTERVAL_FLOOR_MINUTES,
+    floorReason: "refused, not silently rounded",
+    defaultMinutes: DEFAULT_INTERVAL_MINUTES,
+    failClosed: true,
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
+  // A DISABLED section still carries a cadence: "off" is a declaration an operator made, ⛔ not the
+  // same shape as "declared but unusable" (硬规则 3b).
+  if (declared.state === "disabled") {
     return { config: { enabled: false, intervalMinutes: DEFAULT_INTERVAL_MINUTES, maxAgeHours: DEFAULT_MAX_AGE_HOURS }, error: null };
   }
-  let intervalMinutes = DEFAULT_INTERVAL_MINUTES;
-  if (rec.interval !== undefined && rec.interval !== null) {
-    if (typeof rec.interval !== "string") {
-      return { config: null, error: configBad(`'interval' must be a string of the form interval:<N>m (got ${JSON.stringify(rec.interval)})`) };
-    }
-    let trigger: { kind: string; minutes?: number };
-    try {
-      trigger = parseTrigger(rec.interval);
-    } catch (e) {
-      return { config: null, error: configBad(`invalid 'interval' — ${(e as Error).message}`) };
-    }
-    if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
-      return { config: null, error: configBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
-    }
-    if (trigger.minutes < INTERVAL_FLOOR_MINUTES) {
-      return { config: null, error: configBad(`interval ${trigger.minutes}m is below the ${INTERVAL_FLOOR_MINUTES}m floor — refused, not silently rounded`) };
-    }
-    intervalMinutes = trigger.minutes;
-  }
+  const intervalMinutes = declared.minutes;
+  const rec = raw as Record<string, unknown>;
   let maxAgeHours = DEFAULT_MAX_AGE_HOURS;
   if (rec.max_age_hours !== undefined && rec.max_age_hours !== null) {
     if (typeof rec.max_age_hours !== "number" || !Number.isFinite(rec.max_age_hours) || rec.max_age_hours <= 0) {

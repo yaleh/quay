@@ -157,8 +157,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { readLoopSectionConfig } from "./loop-section-config.ts";
-import { isDue, parseTrigger } from "./routine-scheduler.ts";
+import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
+import { isDue } from "./routine-scheduler.ts";
 // ⛔ THE ENGINE-MODULE LOADER IS SHARED, NOT COPIED (routine `architecture-analysis` finding
 // `dup-discovery-module-loader`): the resolve-then-lazily-import arrow, its "not found at …" / "import
 // failed: …" wording and its by-resolved-path cache used to be byte-identical here and in
@@ -350,13 +350,15 @@ const cfgBad = (msg: string) => `loop.discovery_method ${msg}`;
  *  ENABLED section must carry a valid `interval:<N>m` ≥ the floor, and any bound that IS present must
  *  be in range (absent bounds take their documented default). */
 export function parseDiscoveryMethodSection(raw: unknown): { config: DiscoveryMethodConfig | null; error: string | null } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { config: null, error: cfgBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
-  }
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.enabled !== "boolean") {
-    return { config: null, error: cfgBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
-  }
+  // The seven cadence judgements (mapping / enabled / kill switch / interval type / trigger grammar /
+  // interval kind / floor) live ONCE in `parseDeclaredRoutineSection`. What stays here is what is
+  // genuinely this routine's: the temporary-cadence rule and its bounds.
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "discovery_method",
+    floorMinutes: MIN_INTERVAL_MINUTES,
+    floorReason: "a round spends real model calls and materialises stripped pins, so it is refused rather than silently rounded",
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
   const disabled: DiscoveryMethodConfig = {
     enabled: false,
     trigger: { kind: "interval", minutes: DEFAULT_INTERVAL_MINUTES },
@@ -370,23 +372,10 @@ export function parseDiscoveryMethodSection(raw: unknown): { config: DiscoveryMe
     reflectionTools: DEFAULT_REFLECTION_TOOLS,
     reflectionMaxTurns: DEFAULT_REFLECTION_MAX_TURNS,
   };
-  if (rec.enabled === false) return { config: disabled, error: null };
+  if (declared.state === "disabled") return { config: disabled, error: null };
 
-  if (typeof rec.interval !== "string") {
-    return { config: null, error: cfgBad(`needs an 'interval' string of the form interval:<N>m (got ${rec.interval === undefined ? "missing" : JSON.stringify(rec.interval)})`) };
-  }
-  let trigger: { kind: string; minutes?: number };
-  try {
-    trigger = parseTrigger(rec.interval);
-  } catch (e) {
-    return { config: null, error: cfgBad(`invalid 'interval' — ${(e as Error).message}`) };
-  }
-  if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
-    return { config: null, error: cfgBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
-  }
-  if (trigger.minutes < MIN_INTERVAL_MINUTES) {
-    return { config: null, error: cfgBad(`interval ${trigger.minutes}m is below the ${MIN_INTERVAL_MINUTES}m floor — a round spends real model calls and materialises stripped pins, so it is refused rather than silently rounded`) };
-  }
+  const rec = raw as Record<string, unknown>;
+  const trigger = { kind: "interval", minutes: declared.minutes };
 
   // ⛔ THE TEMPORARY-CADENCE RULE (the whole reason a sub-360m interval is reachable at all): a cadence
   // below the PERMANENT default may only be declared together with the instant it expires. Without an
