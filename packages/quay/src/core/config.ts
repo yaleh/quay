@@ -66,6 +66,44 @@ export function readLoopConfig(startDir = process.cwd()) {
   return null;
 }
 
+/**
+ * Resolve the DOC-branch NAME with the shipped precedence: explicit parameter > the target's
+ * `loop.doc_branch` > the `author` convention.
+ *
+ * ⛔ The precedence is spelled ONCE, here: `init.ts` re-exports this function (init's `quay init`
+ * path) and the shipped kernel's driver-activation preflight (`plugin/scripts/driver-runtime.ts`)
+ * imports it directly. A second copy would let the two write-paths disagree about which branch
+ * carries the doc role — the per-project identity literal `target-identity-literal-check.ts`
+ * fails RED on.
+ *
+ * ⛔ `author` rides an `??` chain on purpose — a BARE identity literal is what
+ * `target-identity-literal-check.ts` fails RED on (`"author"` is deliberately NOT in
+ * `LEGAL_IDENTITY_VALUES`), and this is the ONE place the convention is spelled. ⛔ An explicitly
+ * supplied empty string is NOT replaced (it is the caller saying "no name" and must keep reaching
+ * `ensureDocBranch` / `checkDocBranchInvariant` as NOT-EVALUATED).
+ *
+ * The config read is EXACT-PATH (`<root>/.quay/config.yml`), never a walk up: a parent
+ * workspace's `doc_branch` is not this project's, and an absent/unreadable config legitimately
+ * has no opinion (it falls through to the convention; the state that matters is reported by the
+ * branch judgment, not here).
+ */
+export function resolveDocBranchName(root: string, explicit?: string): string {
+  const configured = (() => {
+    try {
+      const parsed: unknown = YAML.parse(fs.readFileSync(path.join(root, ".quay", "config.yml"), "utf8"));
+      const loop = (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+        ? ((parsed as Record<string, unknown>)["loop"] ?? {})
+        : {}) as Record<string, unknown>;
+      return typeof loop["doc_branch"] === "string" ? (loop["doc_branch"] as string) : undefined;
+    } catch {
+      // An unreadable/missing config has no opinion — fall through to the convention rather than
+      // turning a name resolution into a failure (the state that matters is reported elsewhere).
+      return undefined;
+    }
+  })();
+  return explicit ?? configured ?? "author";
+}
+
 // ── The `release:` section — the DECLARED release-branch model ───────────────────────────────────
 //
 // THE DEFECT THIS CLOSES (gap-release-branch-model-hardcoded-not-configurable): quay's release

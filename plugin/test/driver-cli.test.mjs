@@ -88,7 +88,21 @@ const KERNEL_DEPS = [
 // copy of the kernel dies with ERR_MODULE_NOT_FOUND. The Core direction is the only allowed one —
 // a published Core package must stay dependency-free on the plugin layer (engine.ts rule), so the
 // shared module lives in Core and the plugin imports it, never the reverse.
-const KERNEL_DEPS_REPO_REL = ["packages/quay/src/runtime-artifacts.ts"];
+const KERNEL_DEPS_REPO_REL = [
+  "packages/quay/src/runtime-artifacts.ts",
+  // gap-driver-activation-establish-doc-branch-invariant: driver-runtime.ts's activation preflight
+  // imports the ONE doc-branch name resolver (Core config leaf) + the ONE invariant/judgment
+  // (core/branch-model.ts). Same transitive-closure obligation as the plugin-flat entries above:
+  // without them the hermetic temp root's copy of the kernel dies with ERR_MODULE_NOT_FOUND.
+  // ⛔ NOT `packages/quay/src/init.ts` — the preflight deliberately imports the leaf instead (init's
+  // closure is 63 files a resident driver must not load).
+  "packages/quay/src/core/config.ts",
+  "packages/quay/src/core/plugin-root.ts",
+  "packages/quay/src/core/branch-model.ts",
+  "packages/quay/src/core/branch-model-types.ts",
+  "packages/quay/src/core/ancestry.ts",
+  "packages/quay/src/core/git-runner.ts",
+];
 
 // 两个 kind 的夹具【不同】，因为 --pid-file 的语义按 registry 的 pidSelf 分叉（DRIVER_KINDS[*].pidSelf）：
 //   · pidSelf=true（promotion/outer/quality/meta/goal）：--pid-file = **驱动自己**的 pid 文件，写者 =
@@ -782,6 +796,103 @@ test("零泄漏断言可取假 — 夹具伪造一个本前缀的残留 scope �
   const rec = await reclaimOwnScopes([probeRoot]);
   assert.deepEqual(rec.remainingLive, [], `回收后不该有在跑的成员: ${JSON.stringify(rec.attempts)}`);
   assertNoOwnScopes([probeRoot], "control/post");
+});
+
+// ── doc-branch activation preflight (gap-driver-activation-establish-doc-branch-invariant) ──────
+//
+// The owner-less invariant this task closes: the doc-branch judgment was only ever called by
+// `quay init`; a project whose first commit landed AFTER init kept its main checkout on `develop`,
+// which forces fan-in into `merge` mode, where ONE untracked file refuses every landable task.
+// The preflight now rides the SAME `requireFastActivationSafety` that start/resume/restart share.
+//
+// ⛔ Readings are DIRECT git quantities (branch name / `rev-parse` / `status --porcelain`) and the
+// paths they protect (refs, worktree), never the preflight's own log lines. The log-line assertions
+// below pin the ENUMERATED verdict only; the state readings are what would take a false value.
+
+/** A real temp git repo on `develop` with one commit. `.quay/` is gitignored: the driver's own
+ *  runtime files (control state / anchor logs) must not perturb `git status`, which AC1 compares
+ *  byte-for-byte before/after activation. */
+function makeDocBranchFixture(tag, { config = "providers: {}\n" } = {}) {
+  const root = makeRoot(`docbranch-${tag}`);
+  fs.writeFileSync(path.join(root, ".quay", "config.yml"), config, "utf8");
+  fs.writeFileSync(path.join(root, ".gitignore"), ".quay/\n", "utf8");
+  git(root, ["init", "-q", "-b", "develop"]);
+  git(root, ["add", ".gitignore"]);
+  git(root, ["commit", "-qm", "init"]);
+  return root;
+}
+
+const branchOf = (root) => git(root, ["branch", "--show-current"]).trim();
+const shaOf = (root, rev) => git(root, ["rev-parse", rev]).trim();
+const statusOf = (root) => git(root, ["status", "--porcelain"]);
+function refShaOrNull(root, ref) {
+  try {
+    return git(root, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+  } catch {
+    return null; // absent ref — distinct from a sha (⛔ never a "" that reads like a value)
+  }
+}
+
+test("doc-branch activation AC1 — startKind establishes the doc branch without touching the tree", async (t) => {
+  const root = makeDocBranchFixture("ac1");
+  t.after(() => teardownDrivers(root, ["promotion", "worker"]));
+  const developBefore = shaOf(root, "develop");
+  const statusBefore = statusOf(root);
+  const out = [];
+  const err = [];
+  const rc = await startKind(root, "promotion", { restartDelaySecs: 0, confirmTimeoutSecs: 5 }, (s) => out.push(s), (s) => err.push(s));
+  assert.equal(rc, 0, `start must succeed after establishing the doc branch: ${out.join("")}\n${err.join("")}`);
+  assert.equal(branchOf(root), "author", `the main checkout must be ON the doc branch: ${out.join("")}`);
+  assert.equal(shaOf(root, "author"), developBefore, "the created doc branch must sit at the pre-call develop tip (NO new commit)");
+  assert.equal(shaOf(root, "develop"), developBefore, "develop must not move");
+  assert.equal(statusOf(root), statusBefore, "git status --porcelain must be byte-identical (same commit ⇒ zero tree effect)");
+  assert.match(out.join(""), /main checkout: develop -> author \(created at [0-9a-f]{8}\)/, `the transition must be reported: ${out.join("")}`);
+});
+
+test("doc-branch activation AC3 — a name collision REFUSES activation and moves no ref", async (t) => {
+  const root = makeDocBranchFixture("collision");
+  // A pre-existing `author` sharing NO ancestry with develop (an unrelated root commit).
+  git(root, ["checkout", "-q", "--orphan", "author"]);
+  git(root, ["commit", "-q", "--allow-empty", "-m", "foreign root"]);
+  const foreignSha = shaOf(root, "author");
+  git(root, ["checkout", "-q", "develop"]);
+  const developBefore = shaOf(root, "develop");
+  const out = [];
+  const err = [];
+  const rc = await startKind(root, "promotion", { restartDelaySecs: 0, confirmTimeoutSecs: 0 }, (s) => out.push(s), (s) => err.push(s));
+  assert.notEqual(rc, 0, `activation must be REFUSED on a name collision: ${out.join("")}${err.join("")}`);
+  assert.match(err.join(""), /doc-branch invariant is violated and could not be repaired/);
+  assert.match(err.join(""), /name collision|shares NO ancestry/i);
+  assert.equal(branchOf(root), "develop", "HEAD must not move onto the foreign branch");
+  assert.equal(shaOf(root, "develop"), developBefore, "develop must not move");
+  assert.equal(shaOf(root, "author"), foreignSha, "the colliding branch must not be re-pointed");
+  assert.equal(refShaOrNull(root, `author-pre-quay-init-${foreignSha.slice(0, 8)}`), null,
+    "⛔ the refusal must not secretly carry out --adopt-branch-model");
+  assert.equal(fs.existsSync(path.join(root, ".quay", "promotion-driver-supervisor.pid")), false,
+    "a refused activation must not spawn a supervisor");
+});
+
+test("doc-branch activation AC4 — a doc branch strictly behind develop is fast-forwarded losslessly", async (t) => {
+  const root = makeDocBranchFixture("behind");
+  t.after(() => teardownDrivers(root, ["worker"]));
+  git(root, ["branch", "author"]); // author == C1
+  fs.writeFileSync(path.join(root, "develop-only.txt"), "x\n", "utf8");
+  git(root, ["add", "develop-only.txt"]);
+  git(root, ["commit", "-qm", "advance develop"]); // C2, author now 1 behind
+  const developTip = shaOf(root, "develop");
+  const statusBefore = statusOf(root);
+  fs.writeFileSync(path.join(root, ".quay", "worker-control.json"), JSON.stringify({
+    schemaVersion: 1, halted: true, halted_by: "test-doc-branch", halted_at: "2026-01-01T00:00:00Z",
+    preference: {}, forced: [], relax_halted: false,
+  }), "utf8");
+  const out = [];
+  const rc = resumeKind(root, "worker", (s) => out.push(s));
+  assert.equal(rc, 0, `activation must succeed: ${out.join("")}`);
+  assert.equal(branchOf(root), "author", "the main checkout must now be ON the related doc branch");
+  assert.equal(shaOf(root, "author"), developTip, "author must be fast-forwarded to the develop tip");
+  assert.equal(git(root, ["rev-list", "--count", "author..develop"]).trim(), "0", "no unique commits may be lost or created");
+  assert.equal(statusOf(root), statusBefore, "the worktree must equal develop's tip (no new commit, no stray file)");
+  assert.match(out.join(""), /main checkout: develop -> author \(fast-forwarded at [0-9a-f]{8}\)/, `the lossless ff must be reported: ${out.join("")}`);
 });
 
 after(async () => {

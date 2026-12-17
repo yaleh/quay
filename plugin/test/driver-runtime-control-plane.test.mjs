@@ -30,6 +30,7 @@ import {
   DRIVER_KINDS,
   KNOWN_KINDS,
   kernelSelfPath,
+  resumeKind,
   serveKindControlPlane,
   statePaths,
 } from "../scripts/driver-runtime.ts";
@@ -414,4 +415,105 @@ test("AC4 — a one-shot resident worker driver consumes the halt: next round re
   // ④ 终态 latch ⇒ 常驻循环退出（过程真被消费，⛔ 不是只写了个文件）
   const exited = await waitFor(() => drv.child.exitCode !== null || drv.child.signalCode !== null);
   assert.ok(exited, "mcp-halt 是终态 ⇒ 常驻驱动退出（判停真被消费）");
+});
+
+// ── doc-branch activation preflight (gap-driver-activation-establish-doc-branch-invariant) ──────
+//
+// Same preflight driver-cli.test.mjs drives through `startKind`; here through `resumeKind` — the THIRD
+// activation entry. It runs on a real halted→unhalted transition (halt is the test seam), which is
+// exactly the case `requireFastActivationSafety` is reached from, so this also pins that call site.
+// ⛔ Readings are direct git quantities (branch / rev-parse / status), not the preflight's own lines.
+
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t",
+  GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
+};
+const gitRun = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", env: GIT_ENV });
+const branchOf = (root) => gitRun(root, ["branch", "--show-current"]).trim();
+const shaOf = (root, rev) => gitRun(root, ["rev-parse", rev]).trim();
+const statusOf = (root) => gitRun(root, ["status", "--porcelain"]);
+function refShaOrNull(root, ref) {
+  try {
+    return gitRun(root, ["rev-parse", "--verify", `${ref}^{commit}`]).trim();
+  } catch {
+    return null; // absent ref — distinct from a sha (⛔ never a "" that reads like a value)
+  }
+}
+
+/** A real temp git repo on `develop`. `.quay/` is gitignored so the resume's own control-state write
+ *  never perturbs the `git status` readings. `commit: false` leaves the branch UNBORN. */
+function makeDevelopRepo(tag, { config = null, commit = true } = {}) {
+  const root = makeRoot(`docbranch-${tag}`);
+  if (config !== null) fs.writeFileSync(path.join(root, ".quay", "config.yml"), config, "utf8");
+  fs.writeFileSync(path.join(root, ".gitignore"), ".quay/\n", "utf8");
+  gitRun(root, ["init", "-q", "-b", "develop"]);
+  if (commit) {
+    gitRun(root, ["add", ".gitignore"]);
+    gitRun(root, ["commit", "-qm", "init"]);
+  }
+  return root;
+}
+
+/** Real halted→unhalted transition: the activation entry the shared safety check gates. */
+function activateViaResume(root) {
+  writeControlState(root, {
+    schemaVersion: 1, halted: true, halted_by: "test-doc-branch", halted_at: "2026-01-01T00:00:00Z",
+    preference: {}, forced: [], relax_halted: false,
+  });
+  const out = [];
+  const rc = resumeKind(root, "worker", (s) => out.push(s));
+  return { rc, out: out.join("") };
+}
+
+test("doc-branch activation AC2 — a checkout already OFF develop is independent/noop (negative control)", (t) => {
+  const root = makeDevelopRepo("ac2");
+  t.after(() => rmSafe(root));
+  gitRun(root, ["checkout", "-q", "-b", "author"]); // already on the doc branch
+  const shaBefore = shaOf(root, "HEAD");
+  const statusBefore = statusOf(root);
+  const { rc, out } = activateViaResume(root);
+  assert.equal(rc, 0, `an already-satisfied invariant must not block: ${out}`);
+  assert.equal(branchOf(root), "author", "the branch must NOT change");
+  assert.equal(shaOf(root, "HEAD"), shaBefore, "HEAD must NOT move");
+  assert.equal(statusOf(root), statusBefore, "the worktree must NOT change");
+  assert.match(out, /doc-branch-activation: independent\/noop/, `the no-op must be reported (not silence): ${out}`);
+});
+
+test("doc-branch activation AC5 — a second activation is a complete no-op", (t) => {
+  const root = makeDevelopRepo("ac5");
+  t.after(() => rmSafe(root));
+  const first = activateViaResume(root);
+  assert.equal(first.rc, 0, `first activation must succeed: ${first.out}`);
+  assert.equal(branchOf(root), "author", "the first activation establishes the doc branch");
+  const shaAfterFirst = shaOf(root, "HEAD");
+  const statusAfterFirst = statusOf(root);
+  const second = activateViaResume(root); // re-halt is the test seam; the preflight is the same call
+  assert.equal(second.rc, 0, `second activation must succeed: ${second.out}`);
+  assert.equal(branchOf(root), "author", "the branch must not change on the second activation");
+  assert.equal(shaOf(root, "HEAD"), shaAfterFirst, "HEAD must not move on the second activation");
+  assert.equal(statusOf(root), statusAfterFirst, "git status must not change on the second activation");
+  assert.match(second.out, /doc-branch-activation: independent\/noop/, `the second run must report noop: ${second.out}`);
+});
+
+test("doc-branch activation AC6 — a zero-commit repo reports pending and is NOT blocked", (t) => {
+  const root = makeDevelopRepo("ac6", { commit: false });
+  t.after(() => rmSafe(root));
+  const { rc, out } = activateViaResume(root);
+  assert.equal(rc, 0, `a pending verdict must not block activation: ${out}`);
+  assert.equal(branchOf(root), "develop", "HEAD must not move (the unborn branch is still develop)");
+  assert.equal(refShaOrNull(root, "author"), null, "no branch may be created from an unborn HEAD");
+  assert.match(out, /doc-branch-activation: pending \(reason: no-commits-yet\)/, `pending must be reported verbatim: ${out}`);
+});
+
+test("doc-branch activation AC7 — config loop.doc_branch is honoured (no second name literal)", (t) => {
+  const root = makeDevelopRepo("ac7", { config: "providers: {}\nloop:\n  doc_branch: trunk\n" });
+  t.after(() => rmSafe(root));
+  const developTip = shaOf(root, "develop");
+  const { rc, out } = activateViaResume(root);
+  assert.equal(rc, 0, `activation must succeed: ${out}`);
+  assert.equal(branchOf(root), "trunk", "the CONFIGURED name must be created and switched to");
+  assert.equal(shaOf(root, "trunk"), developTip, "it must sit at the develop tip (same commit, zero tree effect)");
+  assert.equal(refShaOrNull(root, "author"), null, "the convention name must not be created when config names one");
+  assert.match(out, /main checkout: develop -> trunk \(created at [0-9a-f]{8}\)/, `the configured name must be reported: ${out}`);
 });

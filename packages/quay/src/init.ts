@@ -33,7 +33,7 @@ import { escapeRegExp } from "./kernel/regex-escape.ts";
 // `verify_provider_runtime_existence`'s reader resolves the native provider's runtime file through
 // the SAME function the runtime and the validator use, so an omitted binding is verified (from the
 // plugin root) instead of silently skipped.
-import { resolveProviderEntry, NATIVE_PROVIDER_UNRESOLVABLE } from "./config.ts";
+import { resolveProviderEntry, NATIVE_PROVIDER_UNRESOLVABLE, resolveDocBranchName } from "./config.ts";
 // The ONE config judge (gap-init-single-engine-state-based-upgrade-validate-before-write AC3): the
 // upgrade engine validates its candidate TEXT through the SAME `runChecks` pipeline
 // `quay config validate` and MCP `config_validate` use — never a second copy of the checks.
@@ -1952,29 +1952,13 @@ export function runInit(opts: InitOptions): InitResult {
 }
 
 /**
- * Resolve the DOC-branch NAME with the shipped precedence: explicit parameter > the target's
- * `loop.doc_branch` > the `author` convention.
- *
- * ⛔ `author` rides an `??` chain on purpose — a BARE identity literal is what
- * `target-identity-literal-check.ts` fails RED on (`"author"` is deliberately NOT in
- * `LEGAL_IDENTITY_VALUES`), and this is the ONE place the convention is spelled. ⛔ An explicitly
- * supplied empty string is NOT replaced (it is the caller saying "no name" and must keep reaching
- * `ensureDocBranch` / `checkDocBranchInvariant` as NOT-EVALUATED).
+ * ⛔ The doc-branch NAME precedence (explicit > `loop.doc_branch` > the `author` convention) lives
+ * ONCE, in `core/config.ts` — this re-export keeps `init.ts`'s historical import surface without a
+ * second copy. The shipped kernel's driver-activation preflight
+ * (`plugin/scripts/driver-runtime.ts`) imports the SAME function from `core/config.ts`: `init.ts`
+ * drags a 63-file closure a resident driver must not load, while the precedence must not fork.
  */
-export function resolveDocBranchName(root: string, explicit?: string): string {
-  const configured = (() => {
-    try {
-      const cfg = classifyConfig(path.join(root, ".quay", "config.yml"));
-      const loop = (cfg.config?.["loop"] ?? {}) as Record<string, unknown>;
-      return typeof loop["doc_branch"] === "string" ? (loop["doc_branch"] as string) : undefined;
-    } catch {
-      // An unreadable/missing config has no opinion — fall through to the convention rather than
-      // turning a name resolution into a failure (the state that matters is reported elsewhere).
-      return undefined;
-    }
-  })();
-  return explicit ?? configured ?? "author";
-}
+export { resolveDocBranchName };
 
 function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "docBranchInvariant"> {
   const root = path.resolve(opts.root);

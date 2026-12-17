@@ -56,6 +56,11 @@ import { codeOnlyText } from "./source-text-lib.ts";
 import { writeJsonAtomic } from "./write-json-atomic.ts";
 // Layer 0 · 主检出推导（order-independent，gap-main-checkout-root-derivation-recurs-three-sites）。
 import { mainCheckoutRoot, repoRoot } from "./repo-root.ts";
+// Layer 0 · the doc-branch ACTIVATION preflight's two SINGLE SOURCES: the ONE name resolver (Core
+// config leaf — ⛔ importing `init.ts` here would drag a 63-file closure into every resident driver)
+// and the ONE invariant/judgment (`core/branch-model.ts`, whose own closure is ancestry + git-runner).
+import { resolveDocBranchName } from "../../packages/quay/src/core/config.ts";
+import { checkDocBranchInvariant, ensureDocBranch } from "../../packages/quay/src/core/branch-model.ts";
 // Layer 1a · filters（AC152 单一实现：可组合谓词列表，两 driver 共用）。
 import { TASK_FILTERS, applyTaskFilters, makeFilterContext, allDepsDone, readTaskStatus } from "./driver-filters.ts";
 // Layer 0 · ResultVocab + verify（AC153 单一实现：核心不变式 + 词表强制含 not-evaluated）。
@@ -5510,6 +5515,82 @@ async function startKindViaAnchor(
   }
 }
 
+/** The doc-branch ACTIVATION preflight — the OWNER the standing invariant never had.
+ *
+ *  WHY IT IS HERE (`gap-driver-activation-establish-doc-branch-invariant`): the doc-branch invariant
+ *  (`core/branch-model.ts checkDocBranchInvariant`) was called only by `quay init`. A project whose
+ *  first commit landed AFTER init's declined auto-commit kept sitting on `develop` with no doc branch,
+ *  and nothing re-judged it. The consequence is structural, not cosmetic: fan-in runs from the main
+ *  checkout and picks `merge` vs `push` mode by whether the current branch IS `develop`
+ *  (`fan-in/ff-merge.ts:1029`); `merge` mode must pass `cleanTreeCheck` (`:1035`), so ONE untracked
+ *  file blocks EVERY landable task (measured 2026-12-17 on a third-party project: two tasks refused at
+ *  `ff` for a single `?? test/p0/domain-config.mjs` until a human ran `git checkout -b author`).
+ *
+ *  start/resume/restart share `requireFastActivationSafety` — the moment "the loop is about to start
+ *  and fan-in may happen", so an already-initialised project is repaired by a single restart. On the
+ *  "checkout on the baseline, no doc branch" state, `ensureDocBranch` is a same-commit
+ *  `git checkout -b`: zero tree difference, no uncommitted work lost.
+ *
+ *  ⛔ NOT a second judgment: the name comes from the ONE resolver (`resolveDocBranchName`) and the
+ *  state from the ONE invariant (`checkDocBranchInvariant`); this function only decides what
+ *  ACTIVATION does with each state. ⛔ No name literal is spelled here (`target-identity-literal-check`).
+ *  ⛔ It does not loosen `cleanTreeCheck`, change fan-in's merge/push choice, or add an untracked-file
+ *  veto (the fast-safety gate's existing boundary is unchanged).
+ *
+ *  Five states, each its own answer (hard rule 3b — a withheld verdict must not look like a pass):
+ *   satisfied            → `independent/noop`, nothing moved.
+ *   violated             → `ensureDocBranch` establishes/switches. `blocked`/`failed` REFUSE the
+ *                          activation (remedy surfaced); `unreadable` is reported, not blocking.
+ *   pending              → reported, NOT blocking (zero commits: no branch can be forked yet).
+ *   not-evaluated        → reported, NOT blocking (detached HEAD / non-git / no name supplied).
+ *   behind               → reported, NOT blocking: the checkout is already ON the doc branch, so
+ *                          fan-in takes the push path and the clean-tree hazard is absent. ⛔ HEAD is
+ *                          not moved here — fast-forwarding a doc branch is `quay init`'s decision.
+ */
+function requireDocBranchActivation(
+  root: string,
+  action: "start" | "resume" | "restart",
+  out: (s: string) => void,
+  err: (s: string) => void,
+): boolean {
+  const name = resolveDocBranchName(root);
+  const reading = checkDocBranchInvariant(root, { name });
+
+  if (reading.state === "satisfied") {
+    out(`doc-branch-activation: independent/noop — ${reading.detail}\n`);
+    return true;
+  }
+  if (reading.state === "pending" || reading.state === "not-evaluated" || reading.state === "behind") {
+    // Withheld / non-blocking verdicts are REPORTED verbatim: "I could not judge" and "you are behind"
+    // are distinct from both "satisfied" and "the hazard exists".
+    out(`doc-branch-activation: ${reading.state} (reason: ${reading.reason}) — ${reading.detail}\n`);
+    if (reading.remedy) out(`doc-branch-activation: remedy: ${reading.remedy}\n`);
+    return true;
+  }
+
+  // violated: the main checkout sits ON the landing baseline. Act through the ONE judgment.
+  const fixed = ensureDocBranch(root, { name });
+  if (fixed.ok === false) {
+    err(
+      `quay driver: refusing ${action}; the doc-branch invariant is violated and could not be repaired — ` +
+        `the main checkout is on the landing baseline '${reading.baseline}', so human edits and the driver's ` +
+        `commits would share one branch and one git index (fan-in would also be forced into merge mode):\n` +
+        `  - ${fixed.detail}\n` +
+        (reading.remedy ? `  remedy: ${reading.remedy}\n` : ""),
+    );
+    return false;
+  }
+  if (fixed.notEvaluated === true) {
+    out(`doc-branch-activation: not-evaluated (reason: unreadable) — ${fixed.detail}\n`);
+    return true;
+  }
+  out(
+    `main checkout: ${reading.checkedOut ?? "(no branch)"} -> ${fixed.name} ` +
+      `(${fixed.action}${fixed.sha ? ` at ${fixed.sha.slice(0, 8)}` : ""})\n`,
+  );
+  return true;
+}
+
 /** Fast, shared safety check for lifecycle transitions that activate a kind (start/resume/restart).
  *
  *  This is deliberately NOT the exp5 readiness suite: no full test suite, load-bearing audit, generic
@@ -5518,8 +5599,17 @@ async function startKindViaAnchor(
  *  tracked files/index are clean. A non-Git consumer workspace gets an explicit not-applicable result;
  *  once Git metadata exists, unreadable checks fail closed. Run-specific diagnostics stay outside this
  *  common transition guard, so an operator can choose them for a particular halt reason.
+ *
+ *  After those pass, the doc-branch ACTIVATION preflight runs (`requireDocBranchActivation`): the same
+ *  "activation is about to make fan-in reachable" moment is the invariant's last chance to be
+ *  established before fan-in's merge mode starts refusing lands for a dirty main checkout.
  */
-function requireFastActivationSafety(root: string, action: "start" | "resume" | "restart", err: (s: string) => void): boolean {
+function requireFastActivationSafety(
+  root: string,
+  action: "start" | "resume" | "restart",
+  err: (s: string) => void,
+  out: (s: string) => void,
+): boolean {
   const check = checkFastActivationSafety(root);
   if (!check.ok) {
     err(`quay driver: refusing ${action}; shared fast safety check blocked activation:\n` +
@@ -5529,7 +5619,7 @@ function requireFastActivationSafety(root: string, action: "start" | "resume" | 
   if (check.state === "not-applicable") {
     err(`quay driver: shared fast safety check not-applicable for ${action}: ${check.reasons.join("; ")}\n`);
   }
-  return true;
+  return requireDocBranchActivation(root, action, out, err);
 }
 
 /** start/restart 共用的启动参数面（`quay driver start --kind X --cap …` 的透传面）。
@@ -5589,7 +5679,7 @@ export async function startKind(
     err(`quay driver: ${kind} is halted (halted_by=${ctl.state.halted_by ?? "unknown"}${ctl.state.halted_at ? `, halted_at=${ctl.state.halted_at}` : ""}) — refusing to start; clear the halt first with: quay driver resume --kind ${kind}\n`);
     return 1;
   }
-  if (!requireFastActivationSafety(root, "start", err)) return 1;
+  if (!requireFastActivationSafety(root, "start", err, out)) return 1;
 
   // ── 环境冒烟（gap-worker-quick-death-environment-fatal-halts-driver item 4）：起 worker 循环【之前】
   //    用解析出的 launcher + model 做一次最小调用——环境级故障（模型名/密钥/launcher/网关）在起循环
@@ -6067,7 +6157,7 @@ export function resumeKind(root: string, kind: DriverKind, out: (s: string) => v
   }
   // Only a real halted→unhalted transition needs the shared activation check. Repeating resume on an
   // already-unhalted kind remains an idempotent no-op, even if Git is unavailable in a consumer root.
-  if (state.halted && !requireFastActivationSafety(root, "resume", (s) => process.stderr.write(s))) return 1;
+  if (state.halted && !requireFastActivationSafety(root, "resume", (s) => process.stderr.write(s), out)) return 1;
   const next = applyHalt(state, "quay-driver-resume", false);
   const file = writeControlState(root, next, rel);
   out(`resumed: ${kind} halt cleared (new dispatch re-enabled) — control state at ${file}\n`);
@@ -6144,7 +6234,7 @@ export async function restartKind(
     err(`quay driver: ${kind} is halted — refusing restart; use resume --kind ${kind} after the shared safety check\n`);
     return 1;
   }
-  if (!requireFastActivationSafety(root, "restart", err)) return 1;
+  if (!requireFastActivationSafety(root, "restart", err, out)) return 1;
   // 停机前取**一份**代次快照：stop 的确认判据与下面的 before/after 都用它（⛔ 两个函数各读一次）。
   const anchorPath = process.env.QUAY_DRIVER_LEGACY_SUPERVISOR !== "1" && anchorOwns(root, kind);
   const pre = anchorPath ? readAnchorLoopLifecycle(root, kind) : null;
