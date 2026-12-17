@@ -2,7 +2,7 @@
 id: gap-driver-activation-establish-doc-branch-invariant
 title: 驱动 activation 不建立/修复 doc-branch 不变量——主检出停在 develop 时 fan-in 走 merge
   模式，任一脏文件阻塞落地
-status: todo
+status: ready
 labels:
   - gap
   - defect
