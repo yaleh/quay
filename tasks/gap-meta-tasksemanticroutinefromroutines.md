@@ -1,7 +1,7 @@
 ---
 id: gap-meta-tasksemanticroutinefromroutines
 title: task-semantic 抽取例程在本工作区从未装配：报告载体的 section 缓存 hit=0/12219
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
