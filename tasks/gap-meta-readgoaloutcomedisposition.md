@@ -1,7 +1,7 @@
 ---
 id: gap-meta-readgoaloutcomedisposition
 title: goalOutcome escalation is written every round and read by nobody
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
