@@ -430,14 +430,15 @@ export function landingStepConditionCmd(group: string): string {
   );
 }
 
-/** 第二类「rerun 不可达」的条件读数（gap-instrument-decay-suite-red-blocks-landing-steps-unadjudicated）。
+/** rerun 的条件读数（gap-instrument-decay-suite-red-blocks-landing-steps-unadjudicated；行号与措辞
+ *  于 2026-12-17 更正——旧文写「红若全是 OOM/incomplete …… rerun 结构上不可达」，该断言已为假：
+ *  rerun 在最近 30 天写了 151 次，`worker-fan-in.ts:4566` 是活写手）。
  *
- *  rerun 只在 suite 红 + 非 inconclusive + 失败文件解析出 ≥1 个点名文件时写（worker-fan-in.ts:2856
- *  /:2877）。红若全是 OOM/incomplete 形态，恢复阶梯在 rerun 之前接管（worker-fan-in.ts 先写
- *  suite-incomplete 再进恢复阶梯），rerun 结构上不可达。
+ *  rerun 只在 suite 红 + 非 inconclusive + 失败文件解析出 ≥1 个点名文件时写（`worker-fan-in.ts:4542`
+ *  rerun-not-evaluated / `:4566` 正常路径）。
  *
  *  条件读的是【窗口内每一条 suite-end ok:false 是否都伴随 suite-incomplete】：
- *    ① 窗口 = 末次 rerun 写入之后；
+ *    ① 窗口 = 末次 rerun 写入之后（该组每次红都会写 ⇒ 已跑过的红自动移出窗口）；
  *    ② 每一条 suite-end ok:false 都必须等到同 task 的一条 suite-incomplete（ts 在其后）；
  *       ⛔ 出现一条没有 suite-incomplete 的普通红（本该走到 rerun）而 rerun 没写 ⇒ exit 1。
  *  ⛔ 同时排除 kind=goal-merge。 */
@@ -485,18 +486,27 @@ export const SUITE_RERUN_GREEN_CONDITION_CMD =
   `else{for(const r of rerun)if(r.state!=="rerun-red"&&r.state!=="rerun-not-evaluated")process.exit(1)}` +
   `process.exit(0)'`;
 
-/** suite 红轮**没有**进入恢复阶梯时的 A/B 条件读数（gap-instrument-decay-rate-stopped-blind-to-
- *  carrier-idle-window，本任务为 `baseline-red` / `develop-red-set` 新增）。
+/** suite 红轮的 **A/B 可达性**条件读数（`baseline-red` / `develop-red-set` 共用）。
  *
- *  两个写手都在 `runBaselineEquivalence` 里（`worker-fan-in.ts:3295` / `:3456`），而该函数只在**普通红**
- *  路径上被调用（调用点 `:4108`）：带 `SUITE-INCOMPLETE` 标记的红轮在 `:3823` 就走恢复阶梯，根本不进
- *  这个函数 ⇒ 窗口内每条红都等到了同 task 的 `suite-incomplete` ⇒ 该组缺席是结构性的。
+ *  两个写手都在 `runBaselineEquivalence` 里（A/B 比较本身），而该函数只在**红轮没被本轮内重跑放行**
+ *  时被调用。红轮离开 suite 闸的出口因此有**三条**，⛔ 不是两条：
+ *    ① `SUITE-INCOMPLETE` 标记 ⇒ 走恢复阶梯（`worker-fan-in.ts:3823` 一带），不进 A/B；
+ *    ② 无 incomplete、但 `runInRoundRerun` 判 `rerun-green` ⇒ 本轮按绿落地
+ *      （`worker-fan-in.ts:5809 if (rerun.state === "rerun-green")`），**结构上不进入** else 分支里的
+ *      `runBaselineEquivalence`（`worker-fan-in.ts:5826`）⇒ 同样不写 A/B 两组；
+ *    ③ 无 incomplete、rerun 非绿 ⇒ 才真的走到 A/B（本组的触发面）。
+ *  ⛔ 旧条件只数 ①②（其实只数了 ①）⇒ 把 ② 这一类**合法红轮**读成「声明成因已消失」= 仪器缺陷，
+ *     不是写手腐烂（gap-instrument-decay-rate-stopped-four-groups-adjudications-expired：全载体 914
+ *     条红轮里 ② 占 156 条，且最近一次的实例就在 2026-12-16T17:37Z）。
  *
  *  条件读的是【窗口内红轮的形态】，⛔ 不是「本组多久没写」的二次包装：
  *    ① 窗口 = 本组末次写入之后；窗口内必须 ≥1 条记录（⛔ 载体在本组之后一笔都没有 = loop 死，空转
  *       真值不是测量，exit 1）；
- *    ② 窗口内每一条 `suite-end ok:false` 都必须等到**同 task** 的一条 `suite-incomplete`（ts 在其后）。
- *       出现一条没有 incomplete 的红（本该走到 A/B 却没有）⇒ exit 1 ⇒ 该组仍报腐烂。
+ *    ② 窗口内每一条 `suite-end ok:false` 都必须从 ①/② 之一离场：**同 task** 后续 `suite-incomplete`，
+ *       或 **同 task** 后续 `rerun` 且 `state==="rerun-green"`。
+ *       两者都没有（= 本该走到 A/B 却没有）⇒ exit 1 ⇒ 该组仍报腐烂（fail-closed 不变）。
+ *  ⛔ 第三出口必须**按 task 关联**：⛔ 不得弱化为「窗口内存在过一条 rerun-green」——那样任一轮的
+ *     rerun-green 会替所有红轮开脱，「写手真腐烂」重新变得不可见（硬规则 3b）。
  *  ⛔ 与检测器同口径排除 kind=goal-merge（那不是任务 fan-in 的步骤链）。 */
 export function suiteRedGoesToRecoveryConditionCmd(group: string): string {
   const G = JSON.stringify(group);
@@ -512,7 +522,9 @@ export function suiteRedGoesToRecoveryConditionCmd(group: string): string {
     `const after=R.filter(r=>r.ts&&r.ts>last);` +
     `if(after.length===0)process.exit(1);` +
     `for(const r of after)if(r.step==="suite-end"&&r.ok===false){` +
-    `if(!after.some(c=>c.step==="suite-incomplete"&&c.task===r.task&&c.ts&&c.ts>r.ts))process.exit(1)}` +
+    `const recovered=after.some(c=>c.step==="suite-incomplete"&&c.task===r.task&&c.ts&&c.ts>r.ts);` +
+    `const landedGreen=after.some(c=>c.step==="rerun"&&c.task===r.task&&c.state==="rerun-green"&&c.ts&&c.ts>r.ts);` +
+    `if(!recovered&&!landedGreen)process.exit(1)}` +
     `process.exit(0)'`
   );
 }
@@ -619,11 +631,20 @@ export const MANIFEST: CarrierSpec[] = [
         group: "suite-rerun-green",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:3590 只在 in-round rerun 转绿时写。rerun 本身不可达（红全是 OOM/incomplete " +
-          "形态、恢复阶梯在 rerun 之前接管）⇒ 窗口内 rerun=0 ⇒ 绿分支同样结构上不可达。条件读的是 rerun 的" +
-          "【可达性】：rerun 0 条时证成红全是 OOM/incomplete（每条 suite-end ok:false 都等到同 task 的 " +
-          "suite-incomplete）；rerun 非 0 时沿用三态判据（出现 rerun-green 而没写本组、或未知/缺失 state，本" +
-          "裁定立即失效、回到 decayed[]）。⛔ 不点名任何红文件实例——那会让裁定随「当前哪个文件红」翻转。",
+          "写手 worker-fan-in.ts:5811（2026-12-17 HEAD 实读），只在 in-round rerun 判 rerun-green 时与 rerun 同" +
+          "时刻写。**这是节奏型写手，不是结构上不可达**（截至 2026-12-17T18:20Z 的实读，可重算：取同一载体上 " +
+          "adjudicated[].count / lastWrite 现读）：全历史 126 条、最近 30 天 25 条、末次写入 " +
+          "2026-12-16T17:37:45.401Z，与载体 freshest（2026-12-17T18:16:19.503Z）差 24.64h——刚好越过 24h " +
+          "伴生阈值。60 天窗口内 57 个写入间隔：中位 3.16h / p90 30.68h / 最大 737.62h ⇒ 静默跨过 24h 是它自身" +
+          "节奏的常规尾部（历史上 >24h 的间隔反复出现），不是输入消失。窗口形态（同一截至时刻）：末次写入 " +
+          "2026-12-16T17:38Z 之后载体共 22 条 suite-end，其中 ok:false 仅 1 条" +
+          "（2026-12-16T19:32:44.686Z task gap-meta-report-refresh-routine），且该轮 4ms 内有同 task 的 " +
+          "suite-incomplete + suite-never-started（确定性成因短路）⇒ 既没有 rerun 的触发面，也就没有本组的。" +
+          "条件读的是 rerun 的【可达性】：窗口内 rerun 0 条时证成红全是 OOM/incomplete（每条 suite-end " +
+          "ok:false 都等到同 task 的 suite-incomplete）；rerun 非 0 时沿用三态判据（出现 rerun-green 而没写本组、" +
+          "或未知/缺失 state，本裁定立即失效、回到 decayed[]）。⛔ 不点名任何红文件实例——那会让裁定随「当前" +
+          "哪个文件红」翻转。⚠️ 本组缺席**不再**能由「rerun 结构上不可达」解释：2026-12-16T17:37:45Z 的 " +
+          "rerun-green 是本组最近一次写入本身，之后的窗口里没有新的 rerun-green 输入（见上面的红轮形态）。",
         // ⚠️ 只读、亚秒级、可证伪：窗口 = 末次 suite-rerun-green 写入之后。窗口内 rerun 0 条时读 OOM/
         //    incomplete 可达性（⛔ 不再要求「≥1 条 rerun」——rerun 本身不可达时该代理恒 exit 1，把「声明
         //    成因消失」误报出来，本任务修的正是这个）；rerun 非 0 时读三态（rerun-red / rerun-not-evaluated
@@ -634,7 +655,10 @@ export const MANIFEST: CarrierSpec[] = [
         // ⛔ 三态不得压成布尔（硬规则 3b）：rerun-not-evaluated 是写手明确保留的第三态，不得读成「原因消失」。
         // ⛔ 与检测器同口径排除 kind=goal-merge（那不是任务 fan-in 的步骤链）。
         conditionCmd: SUITE_RERUN_GREEN_CONDITION_CMD,
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        // 2026-12-17 续期（gap-instrument-decay-rate-stopped-four-groups-adjudications-expired）：落地日
+        // + 15 天。⛔ 不是永久豁免，也⛔ 不是继续沿用已过期的 2026-11-22；到期后 Shape B 会把它打回
+        // decayed[]（测试「墙钟走过 reviewAfter」负控制）。
+        reviewAfter: "2027-01-01T00:00:00.000Z",
       },
       // ── 6 条新增（gap-instrument-decay-suite-red-blocks-landing-steps-unadjudicated）：2026-11-04T16:06
       //    起的 task-introduced 红（full-suite-runner-cgroup）把每一轮 fan-in 挡死在 suite 闸（suite-end
@@ -695,12 +719,22 @@ export const MANIFEST: CarrierSpec[] = [
         group: "rerun",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:2856/:2877，只在 suite 红 + 非 inconclusive + 失败文件解析出 ≥1 个点名文件时" +
-          "写。当前红全是 OOM/incomplete 形态，恢复阶梯在 rerun 之前接管（suite-incomplete 在场、" +
-          "suite-recovery-blocked 收尾）⇒ rerun 结构上不可达。条件读的是窗口内每一条 suite-end ok:false 是否" +
-          "都伴随 suite-incomplete；出现无 suite-incomplete 的普通红而 rerun 没写 ⇒ 立即失效、回到 decayed[]。",
+          "写手 worker-fan-in.ts:4566（2026-12-17 HEAD 实读），只在 suite 红 + 非 inconclusive + 失败文件解析出 " +
+          "≥1 个点名文件时写。**这是节奏型写手，不是结构上不可达**（截至 2026-12-17T18:20Z 的实读，可重算：取" +
+          "同一载体上 adjudicated[].count / lastWrite 现读）：全历史 545 条、最近 30 天 151 条、末次写入 " +
+          "2026-12-16T17:37:45.401Z，与载体 freshest（2026-12-17T18:16:19.503Z）差 24.64h——刚好越过 24h 伴生" +
+          "阈值。60 天窗口内 344 个写入间隔：中位 0.41h / p90 5.61h / 最大 606.85h ⇒ 每轮红都写，静默跨过 24h " +
+          "落在自身节奏尾部（历史最大间隔 606.85h），不是输入消失。窗口形态（同一截至时刻）：2026-12-16T17:38Z " +
+          "之后载体共 22 条 suite-end，其中 ok:false 仅 1 条（2026-12-16T19:32:44.686Z task " +
+          "gap-meta-report-refresh-routine），且该轮 4ms 内有同 task 的 suite-incomplete + suite-never-started" +
+          "（确定性成因短路）⇒ 最近一次红轮没有进入 rerun 的触发面。条件读的是窗口内每一条 suite-end ok:false " +
+          "是否都伴随同 task 的 suite-incomplete；出现无 suite-incomplete 的普通红而 rerun 没写 ⇒ 立即失效、" +
+          "回到 decayed[]。⚠️ 本组缺席**不再**能由「红全是 OOM/incomplete 形态、恢复阶梯总在 rerun 之前接管」" +
+          "解释：该断言在 2026-12-16T17:36Z 的普通红（task gap-routine-architecture-analysis-god-module-" +
+          "goal-driver-7643-lines）上已为假——那一轮确实走到了 rerun（并判 rerun-green）。",
         conditionCmd: RERUN_UNREACHABLE_CONDITION_CMD,
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        // 2026-12-17 续期：落地日 + 15 天（同 suite-rerun-green 一族：两者由同一段重跑代码写）。⛔ 不是永久豁免。
+        reviewAfter: "2027-01-01T00:00:00.000Z",
       },
       {
         group: "suite-recovery-certified",
@@ -916,35 +950,52 @@ export const MANIFEST: CarrierSpec[] = [
         reviewAfter: "2027-01-02T00:00:00.000Z",
       },
       // ── 3 条新增（gap-instrument-decay-rate-stopped-blind-to-carrier-idle-window）──────────────────
-      //    `baseline-red` / `develop-red-set` 的写手都在 `runBaselineEquivalence` 内，而带 SUITE-INCOMPLETE
-      //    标记的红轮在 `:3823` 就走恢复阶梯、根本不调用它（A/B 的调用点在 `:4108`）⇒ 输入不可达。
-      //    2026-11-08 实读：该组末次写入之后的 **6/6** 条 `suite-end ok:false` 都等到同 task 的
-      //    `suite-incomplete`（缺它的 = 0）⇒ 结构性缺席，不是写手停摆。
-      //    ⛔ 这与「静默期第三态」是两件事：第三态说「当下分不清」，裁定说「触发输入没到」。第三态先判，
-      //    静默期过后这两条裁定才轮到（见头注）。
+      //    `baseline-red` / `develop-red-set` 的写手都在 `runBaselineEquivalence` 内，而该函数只在红轮**没被
+      //    前两条出口接管**时被调用：SUITE-INCOMPLETE 的红轮走恢复阶梯，本轮内 rerun-green 的红轮直接落绿块
+      //    （`worker-fan-in.ts:5809` / A/B 调用点在 `:5826` 的 else 分支）。
+      //    ⚠️ 2026-12-17 更正（gap-instrument-decay-rate-stopped-four-groups-adjudications-expired）：旧文写
+      //    「输入不可达 / 结构性缺席」并引用 2026-11-08 的 6/6 读数——该断言已为假（四组最近 30 天分别写了
+      //    151 / 25 / 126 / 91 次；且 rerun-green 这条**第三出口**当时没被条件数进去，把 156 条合法红轮判成
+      //    腐烂）。现在这两条裁定只声明【节奏 + 窗口形态】，条件读的是三条出口中前两条的可达性。
+      //    ⛔ 这与「静默期第三态」是两件事：第三态说「当下分不清」，裁定说「窗口内红轮都从前两条出口离场」。
+      //    第三态先判，静默期过后这两条裁定才轮到（见头注）。
       {
         group: "baseline-red",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:3295 在 runBaselineEquivalence 内（A/B 等效性比较），该函数只在**普通红**" +
-          "路径被调用（:4108）；带 SUITE-INCOMPLETE 标记的红轮在 :3823 就走恢复阶梯、根本进不到它 ⇒ A/B " +
-          "结构上不可达。2026-11-08 实读：本组末次写入之后的 6/6 条 suite-end ok:false 都等到同 task 的 " +
-          "suite-incomplete（缺它的 = 0）。条件读的是【窗口内红轮的形态】：出现一条没有 incomplete 的红" +
-          "（本该走到 A/B）⇒ 本裁定立即失效、回到 decayed[]。⛔ 不是「本组多久没写」的二次包装。",
+          "写手 worker-fan-in.ts:4606（2026-12-17 HEAD 实读）在 runBaselineEquivalence 内（A/B 等效性比较），" +
+          "该函数只在红轮**没被前两条出口接管**时被调用：带 SUITE-INCOMPLETE 标记的红轮走恢复阶梯；本轮内重跑" +
+          "判 rerun-green 的红轮在 worker-fan-in.ts:5809 直接落绿块，`runBaselineEquivalence`（:5826）只在它的" +
+          "else 分支里 ⇒ 两条出口都不写 A/B。**本组是节奏型写手，不是结构上不可达**（截至 2026-12-17T18:20Z 的" +
+          "实读，可重算：取同一载体上 adjudicated[].count / lastWrite 现读）：全历史 363 条、最近 30 天 126 条、" +
+          "末次写入 2026-12-16T16:38:13.189Z，与载体 freshest（2026-12-17T18:16:19.503Z）差 25.64h——刚好越过 " +
+          "24h 伴生阈值。60 天窗口内 326 个写入间隔：中位 0.39h / p90 6.24h / 最大 606.84h ⇒ 每轮走到 A/B 的红" +
+          "都写，静默跨过 24h 是自身节奏尾部，不是输入消失。窗口形态（同一截至时刻）：2026-12-16T17:38Z 之后 " +
+          "22 条 suite-end 里 ok:false 仅 1 条（2026-12-16T19:32:44.686Z task gap-meta-report-refresh-routine，" +
+          "4ms 内有同 task 的 suite-incomplete + suite-never-started）；而最近一次真正走到 A/B 之前的普通红 " +
+          "（2026-12-16T17:36:45.151Z，task gap-routine-architecture-analysis-god-module-goal-driver-7643-" +
+          "lines）被同 task 的 rerun-green 放行 ⇒ A/B 没有触发面。条件读的是【窗口内红轮的三条出口】：每条 " +
+          "suite-end ok:false 必须等到同 task 的 suite-incomplete **或** 同 task 的 rerun-green；两者都没有 ⇒ " +
+          "本裁定立即失效、回到 decayed[]。⛔ 不是「本组多久没写」的二次包装。",
         conditionCmd: suiteRedGoesToRecoveryConditionCmd("baseline-red"),
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        // 2026-12-17 续期：落地日 + 18 天。⛔ 不是永久豁免：到期后回到 decayed[]（负控制见测试）。
+        reviewAfter: "2027-01-04T00:00:00.000Z",
       },
       {
         group: "develop-red-set",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:3456，与 baseline-red 在**同一个** runBaselineEquivalence 里（:3295 写 baseline-red、" +
-          ":3456 写 develop-red-set）⇒ 同生同灭：带 SUITE-INCOMPLETE 标记的红轮在 :3823 走恢复阶梯、不调用该" +
-          "函数，两组的触发一起不可达。2026-11-08 实读：末次写入后的每一条 suite-end ok:false 都有同 task 的" +
-          "suite-incomplete。条件与 baseline-red 同一条读数（窗口内红轮是否都进了恢复阶梯），⛔ 不是「本组" +
-          "多久没写」。",
+          "写手 worker-fan-in.ts:4850（2026-12-17 HEAD 实读），与 baseline-red 在**同一个** " +
+          "runBaselineEquivalence 里（:4606 写 baseline-red、:4850 写 develop-red-set）⇒ 同生同灭：红轮被恢复" +
+          "阶梯（suite-incomplete）或本轮内 rerun-green 接管时，两组的触发一起不发生。" +
+          "2026-12-17 复核：本组 146 条、最近 30 天 91 条、末次写入 2026-12-16T16:38:13.192Z，与载体 freshest " +
+          "差 25.64h；60 天窗口内 145 个写入间隔中位 0.43h / p90 10.11h / 最大 756.79h ⇒ 节奏型，不是腐烂。" +
+          "窗口形态同 baseline-red（2026-12-16T17:38Z 之后 22 条 suite-end、1 条红，且那一条有同 task " +
+          "suite-incomplete 分流；之前的普通红由 rerun-green 放行）。条件与 baseline-red 同一条读数（窗口内" +
+          "红轮是否都从前两条出口离场），⛔ 不是「本组多久没写」。",
         conditionCmd: suiteRedGoesToRecoveryConditionCmd("develop-red-set"),
-        reviewAfter: "2026-11-22T00:00:00.000Z",
+        // 2026-12-17 续期：落地日 + 18 天（与 baseline-red 同一条件、同一写手 ⇒ 同一复核窗）。
+        reviewAfter: "2027-01-04T00:00:00.000Z",
       },
       {
         group: "suite-recovery-exhausted",

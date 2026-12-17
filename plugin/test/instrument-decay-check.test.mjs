@@ -2095,6 +2095,109 @@ test("AC5/边界 — 本组从未写过 / 它之后载体一笔都没有 ⇒ exi
   }
 });
 
+// ── A/B 的**第三出口**：红轮本轮内重跑转绿（gap-instrument-decay-rate-stopped-four-groups-
+//    adjudications-expired AC7）────────────────────────────────────────────────────────────────────
+// 红轮离开 suite 闸的出口有三条，⛔ 不是两条：① suite-incomplete（恢复阶梯）；② rerun-green（本轮按绿
+// 落地，`worker-fan-in.ts:5809`，结构上不进入 else 分支里的 `runBaselineEquivalence`）；③ 前两条都不走
+// ⇒ 才真的走到 A/B。旧谓词只数 ① ⇒ 把 ② 这一类**合法红轮**读成「声明成因已消失」= 仪器缺陷。
+// 全载体实证：914 条红轮里 ② 占 156 条。
+/** 窗口内一条红之后跟着一条 `rerun`；`rerun` 的 task 与 state 由参数控制。 */
+function thirdExitRows({ rerunTask = "task-a", rerunState = "rerun-green" } = {}) {
+  const rows = [stepRec("baseline-red", RED_LAST), stepRec("develop-red-set", RED_LAST)];
+  for (let h = 2; h <= 30; h += 6) {
+    rows.push(stepRec("merge-develop", new Date(Date.parse(RED_LAST) + h * 3_600_000).toISOString()));
+  }
+  rows.push({ ...stepRec("suite-end", "2026-10-20T02:00:00.000Z"), task: "task-a", ok: false });
+  rows.push({ ...stepRec("rerun", "2026-10-20T02:05:00.000Z"), task: rerunTask, state: rerunState });
+  return rows;
+}
+
+test("AC7②正臂 — 红轮无 incomplete 但**同 task** 的 rerun 是 rerun-green（第三出口）⇒ exit 0 ⇒ explained-absent", () => {
+  const dir = tmpDir("idc-third-exit-green-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", thirdExitRows({ rerunTask: "task-a", rerunState: "rerun-green" }));
+  const nowMs = Date.parse("2026-10-21T08:00:00.000Z");
+  for (const group of ["baseline-red", "develop-red-set"]) {
+    const decl = MANIFEST[0].adjudicated.find((a) => a.group === group);
+    assert.equal(runCondition(decl.conditionCmd, dir).status, 0,
+      `${group}: a red round that re-ran green never reaches runBaselineEquivalence ⇒ the absence is explained`);
+  }
+  const res = analyzeCarrier(dir, redSpec(), DEFAULT_STALE_SECONDS, nowMs);
+  const adj = res.adjudicated.filter((a) => a.group === "baseline-red" || a.group === "develop-red-set");
+  assert.equal(adj.length, 2, "both A/B groups must stay in adjudicated[] (⛔ not vanish from the reading)");
+  for (const a of adj) {
+    assert.equal(a.state, "explained-absent");
+    assert.equal(a.condition.exitCode, 0);
+    assert.equal(a.count, 1);
+  }
+  assert.deepEqual(rateStoppedGroups(res), [], "the third exit explains the absence — this must not read as writer rot");
+});
+
+test("AC7②负臂 — 同 task 的 rerun 是 rerun-red（既无 incomplete 也无 rerun-green）⇒ exit 1 ⇒ 仍报 rate-stopped", () => {
+  const dir = tmpDir("idc-third-exit-red-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", thirdExitRows({ rerunTask: "task-a", rerunState: "rerun-red" }));
+  const nowMs = Date.parse("2026-10-21T08:00:00.000Z");
+  for (const group of ["baseline-red", "develop-red-set"]) {
+    const decl = MANIFEST[0].adjudicated.find((a) => a.group === group);
+    assert.equal(runCondition(decl.conditionCmd, dir).status, 1,
+      `${group}: rerun-red means the round went on to A/B and wrote nothing ⇒ fail closed (the new exit must be falsifiable)`);
+  }
+  const res = analyzeCarrier(dir, redSpec(), DEFAULT_STALE_SECONDS, nowMs);
+  assert.deepEqual(rateStoppedGroups(res), ["baseline-red", "develop-red-set"]);
+  for (const d of res.decayed) assert.match(d.detail, /condition command did not hold \(exit 1\)/);
+});
+
+test("AC7②负臂（按 task 关联）— 窗口内的 rerun-green 属于**别的 task** ⇒ exit 1（⛔ 弱化为「窗口内存在过一条」）", () => {
+  const dir = tmpDir("idc-third-exit-othertask-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", thirdExitRows({ rerunTask: "task-b", rerunState: "rerun-green" }));
+  const nowMs = Date.parse("2026-10-21T08:00:00.000Z");
+  for (const group of ["baseline-red", "develop-red-set"]) {
+    const decl = MANIFEST[0].adjudicated.find((a) => a.group === group);
+    assert.equal(runCondition(decl.conditionCmd, dir).status, 1,
+      `${group}: another task's rerun-green must not excuse this red round (per-task association, hard rule 3b)`);
+  }
+  assert.deepEqual(rateStoppedGroups(analyzeCarrier(dir, redSpec(), DEFAULT_STALE_SECONDS, nowMs)),
+    ["baseline-red", "develop-red-set"]);
+});
+
+test("AC7③ — 四条续期都是有限日期，且判定时刻跨过新日期后四组全部回到 decayed[]（续期不是白名单）", () => {
+  const FOUR = ["rerun", "suite-rerun-green", "baseline-red", "develop-red-set"];
+  const sheet = new Map(MANIFEST[0].adjudicated.map((a) => [a.group, a]));
+  // ① 声明面：日期有限、互不复用旧的 2026-11-22 过期值、且 reviewAfter 可读。
+  for (const g of FOUR) {
+    const a = sheet.get(g);
+    assert.ok(a, `${g} must stay declared`);
+    const ms = Date.parse(a.reviewAfter);
+    assert.ok(Number.isFinite(ms), `${g}: reviewAfter must be expirable (got ${a.reviewAfter})`);
+    assert.ok(ms > Date.parse("2026-11-22T00:00:00.000Z"), `${g}: must be renewed past the 2026-11-22 expiry`);
+    // ⛔ 按位置判定（硬规则 2）：只禁【肯定的】旧断言。reason 里**引用**旧说法（「…」）或**否定**它
+    //    （"不是结构上不可达"）都是合法写法——正则直接扫关键词会把这两种也判红。
+    const affirmative = a.reason.replaceAll(/「[^」]*」/g, "").replaceAll("不是结构上不可达", "");
+    assert.doesNotMatch(affirmative, /结构上不可达|触发未发生/,
+      `${g}: the now-false 'structurally unreachable / trigger never happened' assertion must be gone`);
+    assert.match(a.reason, /最近 30 天 \d+ 条/, `${g}: reason must carry a rhythm reading (30-day count), not a frozen bespoke claim`);
+  }
+  // ② 判据面：同一份夹具在「未过新日期 / 已过新日期」两个判定时刻下读数相反。
+  const dir = tmpDir("idc-four-renew-");
+  const rows = FOUR.map((g) => stepRec(g, RED_LAST));
+  for (let h = 2; h <= 30; h += 6) {
+    rows.push(stepRec("merge-develop", new Date(Date.parse(RED_LAST) + h * 3_600_000).toISOString()));
+  }
+  rows.push({ ...stepRec("suite-end", "2026-10-20T02:00:00.000Z"), task: "task-a", ok: false });
+  rows.push({ ...stepRec("suite-incomplete", "2026-10-20T02:10:00.000Z"), task: "task-a" });
+  writeCarrier(dir, "fan-in-step-trace.jsonl", rows);
+  const fourSpec = { ...redSpec(), adjudicated: FOUR.map((g) => sheet.get(g)) };
+  const before = analyzeCarrier(dir, fourSpec, DEFAULT_STALE_SECONDS, Date.parse("2026-10-21T08:00:00.000Z"));
+  assert.deepEqual(rateStoppedGroups(before), [], "before any reviewAfter: all four are explained absences");
+  assert.deepEqual(before.adjudicated.map((a) => a.group).sort(), FOUR.slice().sort());
+
+  const after = analyzeCarrier(dir, fourSpec, DEFAULT_STALE_SECONDS, Date.parse("2027-01-05T00:00:00.000Z"));
+  assert.deepEqual(rateStoppedGroups(after), FOUR.slice().sort(), "past every new reviewAfter: all four are decay again");
+  for (const d of after.decayed) {
+    const expected = sheet.get(d.group).reviewAfter;
+    assert.ok(d.detail.includes(expected), `${d.group}: the decay must name the NEW expiry (${expected}), got ${d.detail}`);
+  }
+});
+
 test("AC5 — suite-recovery-exhausted 的 rare-by-design 声明带 reviewAfter（ladder-at-floor 是罕见例外，不是腐烂）", () => {
   const decl = MANIFEST[0].adjudicated.find((a) => a.group === "suite-recovery-exhausted");
   assert.ok(decl, "the exhaustion branch must be declared");
