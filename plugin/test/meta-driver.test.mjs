@@ -3852,7 +3852,12 @@ test('gap-meta-actionrecordfailures-...: digest 与修复前逐字相同；改�
   // ⚠️ 2026-12-15 再钉一次（gap-meta-collectsynchealth-2）：`syncHealth.ongoingTakeDevelopRefusal` 进摘要
   // （新增 token `sync-refusal:<state>:<reason>`，理由见该函数注释：窗口内的拒绝计数在阻塞持续期间为 0，
   // 不单列这一维则阻塞开始/清除不会唤醒语义半）。同样是**有意**变更 ⇒ 同一夹具重取。
-  const golden = '0a14f8aa38e3bfbb';
+  // ⚠️ 2026-12-18 再钉一次（gap-meta-readgoaloutcomedisposition）：readings 新增
+  // `goalOutcomeDisposition`（goal driver 早已写下的目标级处置，此前 meta 层零读者），其摘要 token
+  // `goaloutcome:<action>` / `goaloutcome:u[:cause]` 进 digest —— 否则一条 needs-human 升级出现时摘要
+  // 不变、语义半不被唤醒，读数仍然到不了人。同样是**有意**变更 ⇒ 同一夹具重取
+  // （本夹具的 readings 不带该字段 ⇒ `goaloutcome:u`，与「未评估」同形是对的：⛔ 不得落成「无需动作」）。
+  const golden = '3ddb28bff4449db8';
   assert.equal(readingsDigest(withAfr(reading)), golden, 'digest 必须与修复前逐字相同');
 
   // 正臂：改动任一条**越阈**签名 ⇒ digest 必变。
