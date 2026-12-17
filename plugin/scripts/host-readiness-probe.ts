@@ -56,13 +56,13 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { isDue, parseTrigger } from "./routine-scheduler.ts";
+import { isDue } from "./routine-scheduler.ts";
 import { kernelSiblingArgv, runAsync, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 import { appendJsonlRecords, helpExit, isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 // `.quay/config.yml` loop-section envelope + its three-state contract (semantic-dedup-scan finding
 // `discovery-config-reader-template`) — shared, never re-implemented at a call site.
-import { readLoopSectionConfig } from "./loop-section-config.ts";
+import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
 
 /** The routine's name — ONE key in `.quay/routine-last-run.json` (shared map; names never collide). */
 export const ROUTINE_NAME = "host-readiness";
@@ -341,35 +341,22 @@ const configBad = (why: string): string => `FAIL-CLOSED: loop.host_readiness ${w
 
 /** Parse ONE `loop.host_readiness:` section. `enabled` is REQUIRED and boolean (the sibling tracks'
  *  grammar — a section that cannot say whether it is on is a bad declaration, not a default);
- *  `interval` is OPTIONAL and, when present, must be `interval:<N>m` with N >= the floor. */
+ *  `interval` is OPTIONAL and, when present, must be `interval:<N>m` with N >= the floor.
+ *  The seven judgements live ONCE in `parseDeclaredRoutineSection`; this call site keeps only its
+ *  section key, its floor, and the config object it builds from the resolved cadence. */
 export function parseHostReadinessSection(raw: unknown): { config: HostReadinessConfig | null; error: string | null } {
-  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    return { config: null, error: configBad(`must be a mapping (got ${Array.isArray(raw) ? "array" : raw === null ? "null" : typeof raw})`) };
-  }
-  const rec = raw as Record<string, unknown>;
-  if (typeof rec.enabled !== "boolean") {
-    return { config: null, error: configBad(`needs a boolean 'enabled' (got ${rec.enabled === undefined ? "missing" : JSON.stringify(rec.enabled)})`) };
-  }
-  if (rec.enabled === false) return { config: { enabled: false, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: null };
-  if (rec.interval === undefined || rec.interval === null) {
-    return { config: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: null };
-  }
-  if (typeof rec.interval !== "string") {
-    return { config: null, error: configBad(`'interval' must be a string of the form interval:<N>m (got ${JSON.stringify(rec.interval)})`) };
-  }
-  let trigger: { kind: string; minutes?: number };
-  try {
-    trigger = parseTrigger(rec.interval);
-  } catch (e) {
-    return { config: null, error: configBad(`invalid 'interval' — ${(e as Error).message}`) };
-  }
-  if (trigger.kind !== "interval" || typeof trigger.minutes !== "number") {
-    return { config: null, error: configBad(`'interval' must be interval:<N>m (got kind '${trigger.kind}')`) };
-  }
-  if (trigger.minutes < INTERVAL_FLOOR_MINUTES) {
-    return { config: null, error: configBad(`interval ${trigger.minutes}m is below the ${INTERVAL_FLOOR_MINUTES}m floor — a round spawns three host CLIs and is refused, not silently rounded`) };
-  }
-  return { config: { enabled: true, intervalMinutes: trigger.minutes }, error: null };
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "host_readiness",
+    floorMinutes: INTERVAL_FLOOR_MINUTES,
+    floorReason: "a round spawns three host CLIs and is refused, not silently rounded",
+    defaultMinutes: DEFAULT_INTERVAL_MINUTES,
+    failClosed: true,
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
+  // A DISABLED section still carries a cadence: "off" is a declaration an operator made, ⛔ not the
+  // same shape as "declared but unusable" (硬规则 3b).
+  if (declared.state === "disabled") return { config: { enabled: false, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: null };
+  return { config: { enabled: true, intervalMinutes: declared.minutes }, error: null };
 }
 
 /** Read `.quay/config.yml` `loop.host_readiness:`. No config file / no `loop:` / no section ⇒
