@@ -57,7 +57,8 @@ import { isDirectEntry, flagValue } from "./gate-script-base.ts";
 import { launchArgv, resolveKernelPluginRoot, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { resolveTaskCliEntry } from "./routine-file-gate.ts";
 import { parseTrigger } from "./routine-scheduler.ts";
-import { readRoutinesConfig, type RoutineDecl } from "./probe-routine.ts";
+import { readRoutinesConfig, type RoutineDecl, type RoutineDeclarationSource } from "./probe-routine.ts";
+import { CARRIER_REL, readCarrierDemand, type CarrierDemandState } from "./report-refresh-routine.ts";
 import {
   DEFAULT_MAX_SECTIONS_PER_ROUND,
   TASK_SEMANTIC_BACKLOG_REL,
@@ -128,6 +129,11 @@ export const DEFAULT_MAX_WALL_MS = 600_000;
  *  than an hour is refused by name rather than silently rounded (same discipline as the sibling
  *  routines' `MIN_INTERVAL_MINUTES`). */
 export const MIN_INTERVAL_MINUTES = 60;
+
+/** Default cadence for the TRACKED-DEMAND default assembly (no `loop.routines` declaration): the
+ *  same value the floor allows, so a demand-mounted workspace scans hourly until an operator tunes
+ *  it with an explicit declaration. */
+export const DEFAULT_INTERVAL_MINUTES = MIN_INTERVAL_MINUTES;
 
 /** The role `launchArgv` resolves for extraction calls. `meta-driver` is the established "short-lived
  *  claude -p, fresh context, no tools" role in this repo (probe-routine.ts's PROBE_ROLE_DEFAULT
@@ -758,6 +764,19 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
 }
 
 // ── the declaration site: `loop.routines` (the ONE list, read by the ONE reader) ───────────────
+/** Default config for the tracked-demand default assembly (no `loop.routines` declaration): the
+ *  same defaults `parseTaskSemanticConfig` gives when only a trigger is present. */
+function demandDefaultConfig(intervalMinutes: number): TaskSemanticConfig {
+  return {
+    enabled: true,
+    intervalMinutes,
+    maxSectionsPerRound: DEFAULT_MAX_SECTIONS_PER_ROUND,
+    maxConcurrency: DEFAULT_MAX_CONCURRENCY,
+    maxWallMs: DEFAULT_MAX_WALL_MS,
+    servedModel: MODEL_NAMESPACE_UNASSIGNED,
+  };
+}
+
 /** Resolve this routine's declaration out of `.quay/config.yml` `loop.routines:`.
  *
  *  WHY `loop.routines` AND NOT A NEW SECTION: the Plan says this routine is registered there, and
@@ -765,10 +784,26 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
  *  itself kept in no-drift step with the canonical `readLoopParams`). A second section reader would
  *  be a second place where 「what routines exist」 lives (硬规则 5b).
  *
- *  Returns `present:false` when no entry declares `routine: task-semantic` — an undeclared workspace
- *  keeps the EXACT routine table it had (the quality driver's own 「恰好四条」 invariant). A DECLARED
- *  entry always yields either a routine or an `error`, because 「declared but not running」 must be
- *  observable (硬规则 3b).
+ *  ASSEMBLY INPUTS — TWO sources, the same rule the sibling `report-refresh` uses
+ *  (`report-refresh-routine.ts#reportRefreshRoutineFromConfig`):
+ *   - DECLARED: an entry declaring `routine: task-semantic` in `loop.routines` (the explicit face —
+ *     it also carries the cadence/bounds/served_model knobs).
+ *   - TRACKED DEMAND (default-on): when no such declaration exists, a `goals/*.md` criterion that
+ *     reads `CARRIER_REL` (`.quay/report-goal-920.json`) is the tracked writer of the question.
+ *     That carrier's maintenance layer is served from THIS routine's extraction cache; its
+ *     absence of hits (hit=0/12219, measured 2026-12-17) is the defect, so the carrier's presence
+ *     cannot be the signal (it is the thing that is empty). The goal criterion that evaluates it
+ *     every round is tracked (a task branch can carry it; the gitignored `.quay/config.yml`
+ *     cannot), workspace-specific (a third-party host's `goals/` never names this carrier ⇒ no
+ *     routine assembled there) and is exactly the condition that makes a standing writer necessary.
+ *     The default assembly uses `DEFAULT_INTERVAL_MINUTES` + the round defaults, no declaration
+ *     needed. A declaration still wins over the demand.
+ *
+ *  Returns `present:false` / `routine:null` ONLY when neither a declaration nor a tracked demand
+ *  exists — such a workspace keeps the EXACT routine table it had (the quality driver's own
+ *  「恰好四条」 invariant). A DECLARED entry, a demand, or an UNREADABLE demand (`goals/` cannot be
+ *  read) always yields either a routine or an `error`, because 「declared/demanded but not running」
+ *  must be observable (硬规则 3b).
  *
  *  `unknownRoutineNames` names declarations whose `routine:` value is not THIS built-in. The host
  *  driver logs them: a workspace can declare `routine: something-else` and this module must not
@@ -783,18 +818,53 @@ export function taskSemanticRoutineFromRoutines(
   config: TaskSemanticConfig | null;
   unknownRoutineNames: string[];
   declaration: { name: string; trigger: string } | null;
+  demand: CarrierDemandState;
+  demandFiles: string[];
+  source: RoutineDeclarationSource | null;
 } {
+  // Read the tracked demand FIRST: an unreadable `goals/` is a reading of its own (硬规则 3b).
+  const demand = readCarrierDemand(root);
   let decls: RoutineDecl[];
   try {
     decls = readRoutinesConfig(root);
   } catch (e) {
-    return { routine: null, present: false, error: (e as Error).message, config: null, unknownRoutineNames: [], declaration: null };
+    return { routine: null, present: false, error: (e as Error).message, config: null, unknownRoutineNames: [], declaration: null, demand: demand.state, demandFiles: demand.files, source: null };
   }
   const builtinDecls = decls.filter((d) => d.routine !== null);
   const mine = builtinDecls.filter((d) => d.routine === TASK_SEMANTIC_ROUTINE_NAME);
   const unknownRoutineNames = builtinDecls.filter((d) => d.routine !== TASK_SEMANTIC_ROUTINE_NAME).map((d) => `${d.name}→${String(d.routine)}`);
   if (mine.length === 0) {
-    return { routine: null, present: false, error: null, config: null, unknownRoutineNames, declaration: null };
+    if (demand.state === "present") {
+      const config = demandDefaultConfig(DEFAULT_INTERVAL_MINUTES);
+      return {
+        routine: buildTaskSemanticRoutine(root, { present: true, config, error: null }, opts),
+        present: true,
+        error: null,
+        config,
+        unknownRoutineNames,
+        declaration: null,
+        demand: demand.state,
+        demandFiles: demand.files,
+        source: "default-assembly",
+      };
+    }
+    if (demand.state === "unreadable") {
+      const error = `the carrier demand could not be read — ${demand.reason ?? "no reason recorded"}`;
+      return {
+        // A broken default assembly must be VISIBLE (every round records `failed`), never an
+        // absent routine that looks like 「nobody asked for it」.
+        routine: buildTaskSemanticRoutine(root, { present: true, config: null, error }, opts),
+        present: true,
+        error,
+        config: null,
+        unknownRoutineNames,
+        declaration: null,
+        demand: demand.state,
+        demandFiles: demand.files,
+        source: "default-assembly",
+      };
+    }
+    return { routine: null, present: false, error: null, config: null, unknownRoutineNames, declaration: null, demand: demand.state, demandFiles: demand.files, source: null };
   }
   if (mine.length > 1) {
     return {
@@ -804,6 +874,9 @@ export function taskSemanticRoutineFromRoutines(
       config: null,
       unknownRoutineNames,
       declaration: null,
+      demand: demand.state,
+      demandFiles: demand.files,
+      source: "loop.routines",
     };
   }
   const decl = mine[0];
@@ -816,6 +889,9 @@ export function taskSemanticRoutineFromRoutines(
     config: parsed.config,
     unknownRoutineNames,
     declaration: { name: decl.name, trigger: decl.trigger },
+    demand: demand.state,
+    demandFiles: demand.files,
+    source: "loop.routines",
   };
 }
 
@@ -852,14 +928,28 @@ export function buildTaskSemanticRoutine(root: string, read: TaskSemanticConfigR
   };
 }
 
-/** The assembly line, as ONE string: what the declaration actually carried (interval, kill switch,
- *  bounds, served model) — 「declared but disabled」, 「malformed」 and 「running」 never look the same
- *  in the driver's startup log (硬规则 3b/9). */
-export function formatTaskSemanticAssembly(a: { present: boolean; error: string | null; config: TaskSemanticConfig | null }): string {
+/** The assembly line, as ONE string: what the declaration (or the tracked demand) actually carried
+ *  (interval, kill switch, bounds, served model) — 「declared but disabled」, 「malformed」,
+ *  「default-assembled from demand」 and 「running」 never look the same in the driver's startup log
+ *  (硬规则 3b/9). */
+export function formatTaskSemanticAssembly(a: {
+  present: boolean;
+  error: string | null;
+  config: TaskSemanticConfig | null;
+  demand?: CarrierDemandState;
+  demandFiles?: string[];
+  source?: RoutineDeclarationSource | null;
+}): string {
   if (a.error !== null) return `${TASK_SEMANTIC_ROUTINE_NAME} 例程已装配（${a.error} — 每轮记 failed、零调用零写入；⛔ 不回退到缺省参数照跑）`;
-  if (!a.present) return `${TASK_SEMANTIC_ROUTINE_NAME} 例程未声明（loop.routines 无 routine: ${TASK_SEMANTIC_ROUTINE_NAME} 条目）`;
+  if (!a.present) {
+    const demandNote = a.demand === "absent" ? `，且无 goals/*.md 判据读 ${CARRIER_REL}` : "";
+    return `${TASK_SEMANTIC_ROUTINE_NAME} 例程未声明（loop.routines 无 routine: ${TASK_SEMANTIC_ROUTINE_NAME} 条目${demandNote}）`;
+  }
   if (!a.config || !a.config.enabled) return `${TASK_SEMANTIC_ROUTINE_NAME} 例程已装配（enabled:false — 每轮记 not-evaluated:disabled，零调用零写入）`;
-  return `${TASK_SEMANTIC_ROUTINE_NAME} 例程已装配（enabled, interval=${String(a.config.intervalMinutes)}m, max_sections=${a.config.maxSectionsPerRound}, max_concurrency=${a.config.maxConcurrency}, max_wall_ms=${a.config.maxWallMs}, served_model=${a.config.servedModel} — 每轮全量扫描 task store，只对 dirty section 做 extraction；不写回 tasks；usage 读数非约束）`;
+  const origin = a.source === "default-assembly"
+    ? `，未声明 loop.routines ⇒ 缺省节奏（default-on：${(a.demandFiles ?? []).join(", ") || "一个 goal 判据"} 读 ${CARRIER_REL}）`
+    : "";
+  return `${TASK_SEMANTIC_ROUTINE_NAME} 例程已装配（enabled, interval=${String(a.config.intervalMinutes)}m${origin}, max_sections=${a.config.maxSectionsPerRound}, max_concurrency=${a.config.maxConcurrency}, max_wall_ms=${a.config.maxWallMs}, served_model=${a.config.servedModel} — 每轮全量扫描 task store，只对 dirty section 做 extraction；不写回 tasks；usage 读数非约束）`;
 }
 
 // ── CLI (manual path / development evidence) ────────────────────────────────────────────────

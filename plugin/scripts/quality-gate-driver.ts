@@ -3668,12 +3668,13 @@ export interface QualityGateOptions {
    *  读数回读自盘上字节；`evaluated:false` / 载体缺失 / 不可读分别记具名 failed，⛔ 不写成「写过了」。 */
   reportRefreshRoutine?: RoutineSpec | null;
   /** task-semantic 例程（task gap-quay-task-semantic-maintenance-routine）：由 main() 从
-   *  `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的**声明**装配后注入
-   *  （⛔ 本函数不自己读配置，同上面各条的注入纪律）。缺省 null = 未声明 ⇒ 未声明的工作区例程表
-   *  逐条不变（AC144 的「恰好四条」判据仍成立）。声明了但 enabled:false/写坏 ⇒ 仍装配，因为
-   *  「不跑」必须可观测（disabled / failed 读数，硬规则 3b）。**它回答的问题**：本 workspace
-   *  task store 里每个 canonical section 的语义 extraction 缓存是否还配得上它的源文本 —— 每轮
-   *  全量扫描、只对 dirty section 花模型调用，⛔ 从不写回 tasks/。 */
+   *  `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的**声明**，或（无声明时）
+   *  `goals/*.md` 的 tracked demand（某个判据读 `.quay/report-goal-920.json`，同 report-refresh 的
+   *  default-on 规则）装配后注入（⛔ 本函数不自己读配置，同上面各条的注入纪律）。缺省 null =
+   *  无声明且无 demand ⇒ 例程表逐条不变（AC144 的「恰好四条」判据仍成立）。声明了/demand 但
+   *  enabled:false/写坏 ⇒ 仍装配，因为「不跑」必须可观测（disabled / failed 读数，硬规则 3b）。
+   *  **它回答的问题**：本 workspace task store 里每个 canonical section 的语义 extraction 缓存
+   *  是否还配得上它的源文本 —— 每轮全量扫描、只对 dirty section 花模型调用，⛔ 从不写回 tasks/。 */
   taskSemanticRoutine?: RoutineSpec | null;
 }
 
@@ -4943,8 +4944,11 @@ export async function main(argv: string[]): Promise<number> {
   })}`);
 
   // task-semantic 轨道：读 `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的声明
-  // （第三形态；同一个 loop.routines 读者，⛔ 不新造 section）。未声明 ⇒ 不装配（例程表逐条不变）；
-  // 声明了但 enabled:false/写坏 ⇒ 仍装配（disabled / failed 必须可观测，硬规则 3b）。
+  // （第三形态；同一个 loop.routines 读者，⛔ 不新造 section），并读 `goals/*.md` 的 tracked demand
+  // （同 report-refresh 的 default-on 规则：某个 goal 判据读 `.quay/report-goal-920.json` ⇒ 本工作区
+  // 的报告载体靠本例程的抽取缓存服务，无需第二个声明）。无声明且无 demand ⇒ 不装配（例程表逐条
+  // 不变）；声明了/demand/unreadable 但 enabled:false 或写坏 ⇒ 仍装配（disabled / failed 必须可观测，
+  // 硬规则 3b）。
   // ⚠️ 装配行**总是**打（含未声明）：一条 `routine:` 声明没被挂上，与「没人声明过」在启动记录上
   //    必须不同形（硬规则 3b/9）。`unknownRoutineNames` 也打在同行——一个指向未实现内建名的声明
   //    不会被静默吞掉。
@@ -4956,6 +4960,9 @@ export async function main(argv: string[]): Promise<number> {
     present: taskSemantic.present,
     error: taskSemantic.error,
     config: taskSemantic.config,
+    demand: taskSemantic.demand,
+    demandFiles: taskSemantic.demandFiles,
+    source: taskSemantic.source,
   })}`);
 
   const routines = qualityGateRoutines(rootDir, {
