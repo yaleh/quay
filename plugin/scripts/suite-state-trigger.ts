@@ -90,6 +90,16 @@ import { resolveKernelSibling, resolveKernelPluginRoot } from "./driver-runtime.
 import { appendPreVerifiedRound } from "./pre-verified-round-record.ts";
 import { repoRoot } from "./repo-root.ts";
 import { fullSuiteStatePath, verificationRoundPath } from "./quay-state-paths.ts";
+// `.quay/routine-findings.jsonl` finding `read-verified-commit` (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1797523841905`): the tested-tree reader lived here AND in runner-tree-state.ts as
+// two bodies whose only delta was the explicit `stdio: ["ignore","pipe","ignore"]`. The finding calls
+// that delta unobservable ("the catch discards stderr") — MEASURED FALSE: `execFileSync`'s default lets
+// the child's stderr through, so the copy WITHOUT the ignore prints `fatal: not a git repository …` on a
+// non-git root. Hence the shared body keeps the ignore (see its doc in runner-tree-state.ts) and this
+// file imports it — one body, and the quieter behaviour is the one that survives.
+// ⇒ import the FAMILY file (⛔ not full-suite-runner.ts — it imports this module for `runOnce` /
+// `isRunnerInFlight`, so routing through it would close an import cycle).
+import { readVerifiedCommit } from "./runner-tree-state.ts";
 
 const REPO_ROOT = repoRoot();
 
@@ -844,19 +854,13 @@ export function readGitVerificationState(root: string): GitVerificationState {
  * point (the same value full-suite-runner.ts records as `verifiedCommit` at run start). The trigger
  * reads it BEFORE the runner spends 400-550s so it can gate the start. Not a git checkout ⇒ undefined
  * (fail-open — the AC1/AC5 gates both pass when they cannot read a tree).
+ *
+ * ONE implementation — see the import of `./runner-tree-state.ts` at the top of this file. Re-exported
+ * (not re-declared) so this module's public API is unchanged; the local binding exists because the
+ * gates below CALL it (a bare `export … from` binds only the export table, not module scope — the
+ * default-path `ReferenceError` that leaves is invisible to any test that only checks the export).
  */
-export function readVerifiedCommit(root: string): string | undefined {
-  try {
-    const out = execFileSync("git", ["rev-parse", "HEAD"], {
-      cwd: root,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return /^[0-9a-f]{40,}$/i.test(out) ? out : undefined;
-  } catch {
-    return undefined;
-  }
-}
+export { readVerifiedCommit };
 
 /**
  * AC1 — the SHARED "does this verified tree contain the target commit?" judgment

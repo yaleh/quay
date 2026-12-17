@@ -26,10 +26,25 @@ import { resolveKernelPluginRoot } from "./driver-runtime.ts";
  * (the batch-merge helper merges exactly this commit, not the moving integration HEAD). Not a git
  * checkout (a hermetic test root) ⇒ undefined ⇒ the field is omitted (graceful — the AC1 exact-shape
  * test on a non-git temp root stays byte-stable).
+ *
+ * `.quay/routine-findings.jsonl` finding `read-verified-commit` (routine `semantic-dedup-scan`, runId
+ * `semantic-dedup-scan-1797523841905`): suite-state-trigger.ts carried a second copy of this body, and
+ * the merged implementation lives HERE (the family file) — suite-state-trigger re-exports it.
+ * The `stdio: ["ignore","pipe","ignore"]` below is NOT decoration: `execFileSync`'s default lets the
+ * child's stderr THROUGH, so on a non-git root the caller's stderr gets `fatal: not a git
+ * repository …`. That is exactly why the merge direction is "keep the explicit ignore in the shared
+ * body" — suite-state-trigger's Monitor writes EVENTS to stdout and must not gain a git-fatal stream
+ * on stderr, and full-suite-runner (the other caller) is strictly quieter for it. Measured, not
+ * assumed: `execFileSync("git", …, {cwd: <non-git>})` leaks `fatal: …`, with the explicit ignore it
+ * does not (the finding's "the delta is unobservable" premise is FALSE in this direction).
  */
 export function readVerifiedCommit(root: string): string | undefined {
   try {
-    const out = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+    const out = execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
     return /^[0-9a-f]{40,}$/i.test(out) ? out : undefined;
   } catch {
     return undefined;
