@@ -30,15 +30,17 @@ extra:
 3. 不在该路径跑全量 suite、不引入未跟踪文件 veto（与 fast safety gate 的既有边界一致）。
 4. 在 `plugin/test/driver-cli.test.mjs` 与 `plugin/test/driver-runtime-control-plane.test.mjs` 用真实临时 git 仓库覆盖下列 AC。
 
+**落地时的唯一偏离（Plan 第 1 条）**：`resolveDocBranchName` 的实现体移到 `packages/quay/src/core/config.ts`（配置叶子），`init.ts` 改为 re-export。原因是 `driver-runtime.ts` 若 import `init.ts` 会把它的**63 个文件的相对 import 闭包**拉进每一个常驻 driver（而 preflight 只需要配置读取 + `core/branch-model.ts` 的 6 文件闭包）。优先级本身仍**只拼写一次**，`init.ts` 与 driver 消费同一个函数；⛔ 不是第二份实现。
+
 ## Acceptance Criteria
 
-- [ ] AC1 真实临时仓库（1 提交在 develop、无 doc 分支）：经 `startKind`（至少一个端到端入口；另两个入口的行为由其调用同一函数证明）后，当前分支 = 解析出的 doc 分支，分支 SHA = 调用前 develop SHA，且调用前后 `git status --porcelain` 完全一致。
-- [ ] AC2 负对照：主检出已在非 develop 分支 → 分支名与 HEAD SHA 都不变，报告 `independent/noop`，证明判据能取假。
-- [ ] AC3 撞名：预先存在与 develop 无共同祖先的同名分支 → activation 被拒绝（非零/明确 blocked 原因），develop 与该分支两个 ref 都不动，且未隐式执行 `--adopt-branch-model`。
-- [ ] AC4 落后：doc 分支是 develop 的 strict ancestor → 无损 ff 到 develop 尖端后切换；分支 SHA = develop 尖端，不产生新提交，工作树与 develop 一致。
-- [ ] AC5 幂等：同一仓库连续两次 activation，第二次完全 no-op（分支名、HEAD SHA、`git status` 均不变），报告 `independent/noop`。
-- [ ] AC6 0 提交仓库：不移动 HEAD、不创建分支，报告 `pending` 或 `not-evaluated`，且 activation 不被阻塞。
-- [ ] AC7 自定义名字：config 的 `loop.doc_branch` 设为非 `author` 的名字时被遵守（证明复用唯一解析点，判定层不硬编码）。
+- [x] AC1 真实临时仓库（1 提交在 develop、无 doc 分支）：经 `startKind`（至少一个端到端入口；另两个入口的行为由其调用同一函数证明）后，当前分支 = 解析出的 doc 分支，分支 SHA = 调用前 develop SHA，且调用前后 `git status --porcelain` 完全一致。
+- [x] AC2 负对照：主检出已在非 develop 分支 → 分支名与 HEAD SHA 都不变，报告 `independent/noop`，证明判据能取假。
+- [x] AC3 撞名：预先存在与 develop 无共同祖先的同名分支 → activation 被拒绝（非零/明确 blocked 原因），develop 与该分支两个 ref 都不动，且未隐式执行 `--adopt-branch-model`。
+- [x] AC4 落后：doc 分支是 develop 的 strict ancestor → 无损 ff 到 develop 尖端后切换；分支 SHA = develop 尖端，不产生新提交，工作树与 develop 一致。
+- [x] AC5 幂等：同一仓库连续两次 activation，第二次完全 no-op（分支名、HEAD SHA、`git status` 均不变），报告 `independent/noop`。
+- [x] AC6 0 提交仓库：不移动 HEAD、不创建分支，报告 `pending` 或 `not-evaluated`，且 activation 不被阻塞。
+- [x] AC7 自定义名字：config 的 `loop.doc_branch` 设为非 `author` 的名字时被遵守（证明复用唯一解析点，判定层不硬编码）。
 - [ ] AC8 全量 `scripts/test.sh` 绿——由 fan-in 自己那一次全量运行判定（待外部）
 
 ## Definition of Done
@@ -54,4 +56,29 @@ extra:
 - plugin/scripts/driver-shared.ts
 - plugin/test/driver-cli.test.mjs
 - plugin/test/driver-runtime-control-plane.test.mjs
+- packages/quay/src/core/config.ts
+- packages/quay/src/init.ts
 - tasks/gap-driver-activation-establish-doc-branch-invariant.md
+
+## Evidence
+
+**判据复跑（真实临时 git 仓库；读数只取 git 直接量：`branch --show-current` / `rev-parse HEAD` / `status --porcelain`）**
+
+复跑命令：`node --no-warnings --experimental-strip-types /tmp/docbranch-evidence.mjs`（经 `resumeKind` = 与 `startKind` / `restartKind` 共用的**同一个** `requireFastActivationSafety`；AC1 的 `startKind` 端到端由 `doc-branch activation AC1` 用例跑出）。
+
+- AC1（develop + 无 doc 分支）：`before branch=develop head=c5a9432d status=""` → `after branch=author head=c5a9432d status=""`；`author=c5a9432d develop=c5a9432d`（同一 commit ⇒ 零工作树差异），报告 `main checkout: develop -> author (created at c5a9432d)`。
+- AC2（负对照，已在 `author`）：`rc=0`，`before/after branch=author head=c5a9432d status=""`（逐字未变），报告 `doc-branch-activation: independent/noop — …the doc-branch invariant holds` ⇒ 判据能取假，不是恒真回显。
+- AC3（无共同祖先的同名 `author`）：`rc=1`，`before/after branch=develop head=ae8b1e2e status=""`；`author=99f8daa2`（**与调用前逐字相同**），`backup-ref=none` ⇒ 两个 ref 都没动、⛔ 未隐式 adopt。拒绝报告含 `shares NO ancestry with 'develop' … a name collision … NOTHING WAS MOVED` + `remedy: quay init --doc-branch-name author --adopt-branch-model`。
+- AC4（`author` 是 develop 的 strict ancestor）：`rc=0`，`before branch=develop` → `after branch=author`，`head=af8abbe0` 前后相同；`author=develop=af8abbe0`，`author..develop=0`，`status=""`；报告 `main checkout: develop -> author (fast-forwarded at af8abbe0)`。
+- AC5（同一仓库第二次 activation）：`rc=0`，第二次 `branch=author head=ae8b1e2e status=""` 与第一次结束后逐字相同，报告 `doc-branch-activation: independent/noop`。
+- AC6（0 提交仓库）：`rc=0`（不被阻塞），`branch=develop head=(unborn)` 前后相同，`author=absent`（未创建），报告 `doc-branch-activation: pending (reason: no-commits-yet)` + remedy。
+- AC7（`loop.doc_branch: trunk`）：`rc=0`，`before branch=develop head=1e5f164c` → `after branch=trunk head=1e5f164c`，`trunk=1e5f164c`；报告 `main checkout: develop -> trunk (created at 1e5f164c)` ⇒ 名字来自唯一解析点。
+
+**测试面**
+
+- `node --no-warnings --experimental-strip-types --test plugin/test/driver-cli.test.mjs` → `tests 21 / pass 21 / fail 0`（含新增 `doc-branch activation AC1/AC3/AC4`）。
+- `node --no-warnings --experimental-strip-types --test plugin/test/driver-runtime-control-plane.test.mjs` → `tests 11 / pass 11 / fail 0`（含新增 `AC2/AC5/AC6/AC7`）。
+
+**DoD 第 3 条（判定层零分支名字面量）**：`node --no-warnings --experimental-strip-types plugin/scripts/target-identity-literal-check.ts --root <worktree>` → `PASS — 604 kernel file(s) scanned, 0 override-less identity literal(s)`。
+
+**AC8**：全量 `scripts/test.sh` 由 fan-in 自己那一次运行判定（worker 不跑），故该项保持未勾并标注 `（待外部）`。
