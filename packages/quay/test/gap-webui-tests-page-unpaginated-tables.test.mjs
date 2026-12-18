@@ -228,6 +228,9 @@ test("AC4: enumerate every <table> in serve-*.ts and annotate it — no unannota
     ["packages/quay/src/serve/report-ui.ts", 672, "待接（/reports run 列表：.quay/reports/runs/ 目录项 append-only，无上界；本任务只交付状态与报告正文）"],
     ["packages/quay/src/serve/report-ui.ts", 804, "待接（报告详情页 task/section 表：完整报告默认显示全量 task，本任务 AC 要求完整报告不被裁剪）"],
     ["packages/quay/src/serve/report-ui.ts", 861, "无需分页（上界=固定的 8 行 citation 字段：task/slot/occurrence/四个 sourceHash/carrier）"],
+    // gap-quay-partial-report-during-warmup: the provisional-preview page added one <table> site (the
+    // omissions list). It is enumerated here by the same 硬规则 5b rule as the three above.
+    ["packages/quay/src/serve/report-ui.ts", 1090, "待接（provisional preview 的 omissions 表：上界=冻结快照内缺 extraction 的 section 身份数，随任务总量增长、无小上界；本任务只交付 coverage 与原因枚举）"],
   ];
 
   // The AC's literal command — `grep -rn "<table" packages/quay/src/serve/serve-*.ts` — needs a SHELL for

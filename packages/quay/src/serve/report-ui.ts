@@ -30,8 +30,8 @@
 // `perItemTimestamps: false` rather than inventing per-item times. Clearing the window
 // (`window=all`, or omitting the params) restores the complete report by construction.
 
-import type { ReportDocument, RunStatusDocument, TokenReading } from "../report/report-run-store.ts";
-import type { LatestDocument, ShowDocument, ValidateDocument } from "../report/report-service.ts";
+import type { ReportDocument, ReportPreviewDocument, RunStatusDocument, TokenReading } from "../report/report-run-store.ts";
+import type { LatestDocument, PreviewStalenessReading, ShowDocument, ValidateDocument } from "../report/report-service.ts";
 import type { CitationRef } from "../report/report-planner.ts";
 import type { ReportItem, ReportTaskRow } from "../report/report-map-reduce.ts";
 import {
@@ -912,6 +912,262 @@ function pollScript(activeRunIds: string[]): string {
   setTimeout(tick, 250);
 })();
 </script>`;
+}
+
+// ── PROVISIONAL PREVIEW (task gap-quay-partial-report-during-warmup) ─────────────────────────
+//
+// The preview page renders a DIFFERENT document from the report page, and the two are kept apart on
+// purpose: a reader must be able to tell 「this is provisional coverage」 from 「this is the formal
+// latest report」 without reading prose. The separation is carried by markup attributes a test can
+// assert (`data-preview-provisional`, `data-preview-state`, `data-formal-latest`,
+// `data-preview-moves-latest="false"`), not by styling alone.
+//
+// ⛔ The display window is applied HERE, in memory. Applying it can neither rewrite the revision nor
+// move `latest` — `buildPreviewView` is pure and the route never writes on a GET.
+
+export interface PreviewCounts {
+  tasks: number;
+  sections: number;
+  items: number;
+  claims: number;
+}
+
+export interface PreviewViewDocument {
+  command: "report preview view";
+  schema: "quay-report-preview-view/v1";
+  evaluated: boolean;
+  /** Copied verbatim from the immutable revision — a window cannot change the product identity. */
+  revisionId: string;
+  warmupRunId: string;
+  warmupSnapshotId: string;
+  provisional: true;
+  complete: boolean;
+  state: string;
+  frozenAt: string;
+  timeBasis: "preview.frozenAt";
+  window: DisplayWindow;
+  full: PreviewCounts | null;
+  visible: PreviewCounts | null;
+  hidden: PreviewCounts | null;
+  items: ReportItem[];
+  coverage: ReportPreviewDocument["coverage"];
+  omissions: ReportPreviewDocument["omissions"];
+  reason: string | null;
+}
+
+function previewCountsOf(preview: ReportPreviewDocument): PreviewCounts {
+  const tasks = new Set<string>([
+    ...preview.included.map((i) => i.taskId),
+    ...preview.omissions.map((o) => o.taskId),
+  ]).size;
+  return {
+    tasks,
+    sections: preview.coverage.eligible,
+    items: preview.items.length,
+    claims: preview.items.filter((i) => i.kind !== "section").length,
+  };
+}
+
+/** PURE windowing of a preview revision (same time basis as the report view: the freeze instant). */
+export function buildPreviewView(preview: ReportPreviewDocument, window: DisplayWindow): PreviewViewDocument {
+  const full = previewCountsOf(preview);
+  const base: PreviewViewDocument = {
+    command: "report preview view",
+    schema: "quay-report-preview-view/v1",
+    evaluated: false,
+    revisionId: preview.revisionId,
+    warmupRunId: preview.warmupRunId,
+    warmupSnapshotId: preview.warmupSnapshotId,
+    provisional: true,
+    complete: preview.complete,
+    state: preview.state,
+    frozenAt: preview.frozenAt,
+    timeBasis: "preview.frozenAt",
+    window,
+    full,
+    visible: null,
+    hidden: null,
+    items: [],
+    coverage: preview.coverage,
+    omissions: preview.omissions,
+    reason: null,
+  };
+  if (!window.evaluated) return { ...base, reason: window.reason ?? "the display window could not be evaluated" };
+  const frozenMs = Date.parse(preview.frozenAt);
+  if (!Number.isFinite(frozenMs)) return { ...base, reason: `the preview's frozenAt ${JSON.stringify(preview.frozenAt)} is not a parseable instant` };
+  const included = instantInWindow(frozenMs, window);
+  if (included === null) return { ...base, reason: "the display window could not be evaluated against preview.frozenAt" };
+  if (!included) {
+    return { ...base, evaluated: true, visible: { tasks: 0, sections: 0, items: 0, claims: 0 }, hidden: full };
+  }
+  return {
+    ...base,
+    evaluated: true,
+    visible: full,
+    hidden: { tasks: 0, sections: 0, items: 0, claims: 0 },
+    items: preview.items.slice(),
+  };
+}
+
+export interface PreviewRevisionRow {
+  revisionId: string;
+  warmupRunId: string;
+  state: string;
+  covered: number;
+  eligible: number;
+  generatedAt: string;
+  predecessorRevisionId: string | null;
+}
+
+export interface PreviewPageInput {
+  preview: ReportPreviewDocument | null;
+  /** Why there is no preview (`absent` / `unreadable` + reason) — never an empty page. */
+  state: "ok" | "absent" | "unreadable";
+  reason: string | null;
+  staleness: PreviewStalenessReading | null;
+  view: PreviewViewDocument | null;
+  latest: { state: string; runId: string | null };
+  /** The previewable runs (workspace/run selection) and the stored revisions of this run. */
+  runs: Array<{ warmupRunId: string; state: string; eligible: number; covered: number; revisions: number }>;
+  revisions: PreviewRevisionRow[];
+  identity: ServeIdentity | null;
+  window: DisplayWindow;
+  lang?: Lang;
+}
+
+function causeCounts(preview: ReportPreviewDocument): Array<[string, number]> {
+  return [
+    ["pending", preview.coverage.pending],
+    ["deferred", preview.coverage.deferred],
+    ["failed", preview.coverage.failed],
+    ["tombstoned", preview.coverage.tombstoned],
+    ["dangling", preview.coverage.dangling],
+  ];
+}
+
+export function renderReportPreviewPage(input: PreviewPageInput): string {
+  const lang = input.lang ?? DEFAULT_LANG;
+  const { preview, staleness, view, latest, runs, revisions, identity, window } = input;
+
+  const runOptions = runs
+    .map((r) => {
+      const selected = preview?.warmupRunId === r.warmupRunId;
+      return html`<li data-preview-run-option="${escapeHtml(r.warmupRunId)}" data-selected="${selected ? "true" : "false"}">
+        <a href="/reports/preview?warmupRun=${encodeURIComponent(r.warmupRunId)}">${escapeHtml(r.warmupRunId)}</a>
+        — warmup ${escapeHtml(r.state)} · extracted ${r.covered}/${r.eligible} · revisions ${r.revisions}${selected ? " · shown above" : ""}
+      </li>`;
+    })
+    .join("");
+  const revisionOptions = revisions
+    .map(
+      (r) =>
+        html`<li data-preview-revision-option="${escapeHtml(r.revisionId)}"><a href="/reports/preview?revision=${encodeURIComponent(r.revisionId)}"><code>${escapeHtml(r.revisionId)}</code></a>
+          — ${r.covered}/${r.eligible} · ${escapeHtml(r.state)} · predecessor ${r.predecessorRevisionId ? html`<code>${escapeHtml(r.predecessorRevisionId)}</code>` : "none"}</li>`,
+    )
+    .join("");
+
+  const latestSection = html`<section data-formal-latest data-formal-latest-state="${escapeHtml(latest.state)}" data-formal-latest-run="${escapeHtml(latest.runId ?? "")}">
+    <h2>Formal latest report</h2>
+    <p>${latest.state === "ok" && latest.runId
+      ? html`latest is <a href="/reports/${encodeURIComponent(latest.runId)}">${escapeHtml(latest.runId)}</a> — published by a complete formal report run.`
+      : html`<span data-latest-state="${escapeHtml(latest.state)}">${escapeHtml(latest.state)}</span>: no formal report has been published in this workspace yet.`}</p>
+    <p class="meta" data-preview-moves-latest="false">A provisional preview never moves this pointer: publishing latest is the formal report run's write phase, after model synthesis and citation validation.</p>
+  </section>`;
+
+  let body: string;
+  if (!preview || !view) {
+    body = html`<section data-preview-note data-preview-state="${escapeHtml(input.state)}">
+      <h2>No provisional preview</h2>
+      <p><strong>${escapeHtml(input.state)}</strong>: ${escapeHtml(input.reason ?? "no warmup run has a frozen snapshot to preview")}</p>
+      <p class="meta">Start a warmup (<code>quay semantic warmup start</code>) and reload; a preview covers whatever the drain has extracted so far.</p>
+    </section>`;
+  } else {
+    const p = preview;
+    const causes = causeCounts(p);
+    const omissionsHtml =
+      p.omissions.length === 0
+        ? html`<p data-omissions-empty>No eligible section is missing an extraction.</p>`
+        : tableWrap(html`<table data-preview-omissions>
+            <tr><th>identity</th><th>task</th><th>section</th><th>cause</th><th>detail</th></tr>
+            ${p.omissions
+              .map(
+                (o) =>
+                  html`<tr data-omission-identity="${escapeHtml(o.identity)}" data-omission-cause="${escapeHtml(o.cause)}">
+                    <td><code>${escapeHtml(o.identity)}</code></td>
+                    <td><a href="/task/${encodeURIComponent(o.taskId)}">${escapeHtml(o.taskId)}</a></td>
+                    <td><code>${escapeHtml(o.slot)}#${o.occurrence}</code></td>
+                    <td><span data-omission-cause-label>${escapeHtml(o.cause)}</span></td>
+                    <td>${escapeHtml(o.detail ?? "—")}</td>
+                  </tr>`,
+              )
+              .join("")}
+          </table>`);
+
+    const itemsHtml =
+      view.items.length === 0
+        ? html`<p data-preview-items-empty>${view.evaluated ? "No preview item falls inside this display window." : "The display window could not be evaluated."}</p>`
+        : view.items
+            .map((item) => {
+              const c = item.citation;
+              return html`<article class="report-item" data-preview-item-id="${escapeHtml(item.itemId)}" data-item-kind="${escapeHtml(item.kind)}">
+                <p class="report-item-text">${escapeHtml(item.text)}</p>
+                <p class="meta">${escapeHtml(item.kind)} · citation:
+                  task <a href="/task/${encodeURIComponent(c.taskId)}" data-preview-citation-task>${escapeHtml(c.taskId)}</a>
+                  section <code data-preview-citation-section>${escapeHtml(c.slot)}#${c.occurrence}</code>
+                  sourceHash <code data-preview-citation-source-hash>${escapeHtml(c.sourceHash.slice(0, 12))}…</code>
+                  object <code data-preview-citation-object>${escapeHtml(c.objectId ?? "—")}</code>
+                </p>
+              </article>`;
+            })
+            .join("\n");
+
+    body = html`<section data-preview-view data-preview-provisional="true" data-preview-state="${escapeHtml(p.state)}"
+        data-preview-complete="${p.complete ? "true" : "false"}" data-preview-revision="${escapeHtml(p.revisionId)}" data-preview-snapshot="${escapeHtml(p.warmupSnapshotId)}">
+      <h2>Provisional preview</h2>
+      <p data-preview-badge><strong>PROVISIONAL</strong> — coverage of a frozen warmup snapshot. This is NOT the formal report and it never publishes latest.</p>
+      <p class="meta">revision <code data-preview-revision-id>${escapeHtml(p.revisionId)}</code> · predecessor ${p.predecessorRevisionId ? html`<code>${escapeHtml(p.predecessorRevisionId)}</code>` : "none"} · warmup run <code>${escapeHtml(p.warmupRunId)}</code> (${escapeHtml(p.warmupState)}) · snapshot <code>${escapeHtml(p.warmupSnapshotId)}</code></p>
+      <p class="meta" data-preview-coverage data-covered="${p.coverage.covered}" data-eligible="${p.coverage.eligible}" data-ratio="${p.coverage.ratio}">
+        coverage ${p.coverage.covered}/${p.coverage.eligible} = ${(p.coverage.ratio * 100).toFixed(1)}% · complete=${p.complete} · state=${escapeHtml(p.state)}
+      </p>
+      <p class="meta" data-preview-omission-counts>${causes.map(([k, v]) => html`<span data-omission-count="${escapeHtml(k)}">${escapeHtml(k)}=${v}</span> `)}</p>
+      <p class="meta" data-preview-citations>citations ${p.citations.valid}/${p.citations.checked} valid · items ${p.items.length} · synthesis ${escapeHtml(p.synthesis.source)} (model calls ${p.synthesis.modelCalls})</p>
+      <p class="meta" data-staleness-state="${escapeHtml(staleness?.state ?? "unknown")}">freshness against the live store: ${escapeHtml(staleness?.state ?? "unknown")}${staleness?.reason ? ` — ${escapeHtml(staleness.reason)}` : ""}</p>
+      <p class="meta">formal publication — coverageComplete=${p.formalPublication.coverageComplete} · requires model synthesis=${String(p.formalPublication.requiresModelSynthesis)} · requires citation validation=${String(p.formalPublication.requiresCitationValidation)}</p>
+      <ul data-preview-required-before-latest>${p.formalPublication.requiredBeforeLatest.map((r) => html`<li>${escapeHtml(r)}</li>`).join("")}</ul>
+      <form method="get" action="/reports/preview" data-preview-window-form>
+        <input type="hidden" name="warmupRun" value="${escapeHtml(p.warmupRunId)}">
+        <label>from <input type="text" name="from" value="${escapeHtml(window.from ?? "")}" placeholder="ISO instant"></label>
+        <label>to <input type="text" name="to" value="${escapeHtml(window.to ?? "")}" placeholder="ISO instant"></label>
+        <button type="submit">Apply display window</button>
+        <a href="/reports/preview?warmupRun=${encodeURIComponent(p.warmupRunId)}&window=all" data-preview-window-clear>Clear window</a>
+      </form>
+      <p data-preview-view-counts data-full-items="${view.full?.items ?? 0}" data-visible-items="${view.visible?.items ?? 0}" data-hidden-items="${view.hidden?.items ?? 0}">
+        window ${escapeHtml(window.evaluated ? window.label : "not evaluated")} · showing ${view.visible?.items ?? 0} of ${view.full?.items ?? 0} items
+      </p>
+      ${view.evaluated ? "" : html`<p data-preview-window-error><strong>display window not evaluated</strong>: ${escapeHtml(view.reason ?? window.reason ?? "invalid window")}</p>`}
+      <h3>Covered items</h3>
+      ${itemsHtml}
+      <h3>Omitted sections (and why)</h3>
+      ${omissionsHtml}
+    </section>`;
+  }
+
+  return html`<!doctype html>
+    ${docHead("Reports", identity, lang)}
+    <body>${renderMobileChrome("reports", "reports", lang)}${renderSiteNav("reports", lang)}<main id="main" data-report-preview>
+      <p class="meta"><a href="/reports">← Reports</a></p>
+      <h1>Provisional preview</h1>
+      ${body}
+      ${latestSection}
+      <section>
+        <h2>Warmup runs (preview selection)</h2>
+        ${runs.length === 0 ? html`<p>No semantic warmup run exists in this workspace.</p>` : html`<ul data-preview-run-list>${runOptions}</ul>`}
+      </section>
+      <section>
+        <h2>Stored preview revisions</h2>
+        ${revisions.length === 0 ? html`<p>No preview revision has been persisted yet.</p>` : html`<ul data-preview-revision-list>${revisionOptions}</ul>`}
+      </section>
+    </main></body></html>`;
 }
 
 /** Re-exported so a caller can type a freshness reading without importing report-service. */

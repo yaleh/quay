@@ -28,13 +28,19 @@ import type { ProviderClient } from "../provider-client.ts";
 import type { Manifest, ServePageCfg } from "./view/serve-render.ts";
 import { readTaskSnapshot } from "../semantic/report-plan.ts";
 import {
+  buildReportPreview,
   executeReportRun,
   latestReport,
+  listPreviewRuns,
   prepareReportRun,
+  previewStaleness,
   resolveExtractionNamespace,
+  resolvePreviewWorkspace,
   showReport,
+  showReportPreview,
   validateReport,
 } from "../report/report-service.ts";
+import { listPreviewRevisionIds, readPreview } from "../report/report-run-store.ts";
 import {
   buildRunStatus,
   latestRunId,
@@ -44,6 +50,7 @@ import {
 } from "../report/report-run-store.ts";
 import type { TaskLike } from "../semantic/semantic-fingerprint.ts";
 import {
+  buildPreviewView,
   buildReportView,
   citationHref,
   freshnessForReport,
@@ -51,6 +58,7 @@ import {
   parseDisplayWindow,
   renderCitationPage,
   renderReportDetailPage,
+  renderReportPreviewPage,
   renderReportsListPage,
   resolveCitation,
   uiPhaseOf,
@@ -58,6 +66,7 @@ import {
   type CitationResolution,
   type DisplayWindow,
   type FreshnessReading,
+  type PreviewRevisionRow,
 } from "./report-ui.ts";
 
 function sendJson(res: ServerResponse, status: number, doc: unknown): void {
@@ -335,6 +344,116 @@ async function handleCancel(req: IncomingMessage, res: ServerResponse, url: URL,
   }
 }
 
+// ── provisional previews (task gap-quay-partial-report-during-warmup) ────────────────────────
+//
+// GET never writes: the API/page builds the preview IN MEMORY (`write:false`) so reloading a page
+// cannot accrete revisions. Persisting a revision is the explicit POST below (the same
+// `buildReportPreview` call the CLI makes with its default `write:true`).
+//
+// Nothing here touches `latest.json`: the preview document has no latest field and the only writer
+// of the pointer is the formal run's write phase.
+
+interface PreviewRoutePayload {
+  document: unknown;
+  preview: Awaited<ReturnType<typeof showReportPreview>>["preview"];
+  state: "ok" | "absent" | "unreadable";
+  reason: string | null;
+  staleness: ReturnType<typeof previewStaleness> | null;
+  window: DisplayWindow;
+  view: ReturnType<typeof buildPreviewView> | null;
+  latest: { state: string; runId: string | null };
+  runs: ReturnType<typeof listPreviewRuns>["runs"];
+  revisions: PreviewRevisionRow[];
+  effectiveRoot: string;
+}
+
+async function previewPayload(
+  root: string,
+  url: URL,
+  client: ProviderClient,
+  window: DisplayWindow,
+  opts: { write: boolean },
+): Promise<PreviewRoutePayload> {
+  const revision = url.searchParams.get("revision");
+  const requestedRun = url.searchParams.get("warmupRun") ?? url.searchParams.get("warmup-run");
+  const workspace = url.searchParams.get("workspace");
+  let effectiveRoot = root;
+  let warmupRunId = requestedRun;
+  let workspaceResolution: ReturnType<typeof resolvePreviewWorkspace> | null = null;
+  if (workspace !== null && workspace !== "") {
+    workspaceResolution = resolvePreviewWorkspace(root, workspace);
+    if (workspaceResolution.ok && workspaceResolution.root) {
+      effectiveRoot = workspaceResolution.root;
+      warmupRunId = warmupRunId ?? workspaceResolution.warmupRunId;
+    }
+  }
+
+  let preview: PreviewRoutePayload["preview"] = null;
+  let state: PreviewRoutePayload["state"] = "ok";
+  let reason: string | null = null;
+  let document: unknown;
+  if (workspaceResolution !== null && !workspaceResolution.ok) {
+    state = "absent";
+    reason = workspaceResolution.reason;
+    document = { command: "report preview", schema: "quay-report-preview-result/v1", evaluated: false, state, warmupRunId, workspace, reason };
+  } else if (revision !== null && revision !== "") {
+    const shown = showReportPreview(effectiveRoot, { revisionId: revision });
+    preview = shown.preview;
+    state = shown.state;
+    reason = shown.reason;
+    document = shown;
+  } else if (warmupRunId !== null && warmupRunId !== "") {
+    const built = buildReportPreview({ root: effectiveRoot, warmupRunId, write: opts.write });
+    preview = built.preview;
+    state = built.state;
+    reason = built.reason;
+    document = built;
+  } else {
+    const shown = showReportPreview(effectiveRoot, {});
+    preview = shown.preview;
+    state = shown.state;
+    reason = shown.reason;
+    document = shown;
+  }
+
+  // Freshness is only measurable for the SERVED workspace: another workspace's live store needs its
+  // own provider client, and reading the wrong store would be a false 「current」.
+  const sameWorkspace = effectiveRoot === root;
+  const live = preview && sameWorkspace ? await readLiveTasks(client) : { tasks: null, reason: preview ? "the preview belongs to another workspace; its live store is not the served one" : null };
+  const staleness = preview ? previewStaleness(preview, live.tasks) : null;
+  const latest = latestReport(effectiveRoot, null);
+  const runs = listPreviewRuns(effectiveRoot).runs;
+  const revisions: PreviewRevisionRow[] = [];
+  for (const id of listPreviewRevisionIds(effectiveRoot)) {
+    const read = readPreview(effectiveRoot, id);
+    if (read.state !== "ok" || !read.preview) continue;
+    if (warmupRunId && read.preview.warmupRunId !== warmupRunId) continue;
+    revisions.push({
+      revisionId: read.preview.revisionId,
+      warmupRunId: read.preview.warmupRunId,
+      state: read.preview.state,
+      covered: read.preview.coverage.covered,
+      eligible: read.preview.coverage.eligible,
+      generatedAt: read.preview.generatedAt,
+      predecessorRevisionId: read.preview.predecessorRevisionId,
+    });
+  }
+  const view = preview ? buildPreviewView(preview, window) : null;
+  return {
+    document,
+    preview,
+    state,
+    reason,
+    staleness,
+    window,
+    view,
+    latest: { state: latest.state, runId: latest.pointer?.runId ?? null },
+    runs,
+    revisions,
+    effectiveRoot,
+  };
+}
+
 // ── route dispatch ─────────────────────────────────────────────────────────────────────────────
 
 export async function handleReportRoutes(
@@ -358,6 +477,18 @@ export async function handleReportRoutes(
     }
     if (p === "/reports/cancel" || p === "/reports/api/cancel") {
       await handleCancel(req, res, url, cfg);
+      return true;
+    }
+    if (p === "/reports/preview/build" || p === "/reports/api/preview") {
+      // The ONLY write path of the preview feature: persist one immutable revision. It cannot move
+      // `latest.json` (buildReportPreview has no access to the pointer's writer).
+      const payload = await previewPayload(root, url, client, parseDisplayWindow(url.searchParams), { write: true });
+      if (wantsJson(req, url)) sendJson(res, 200, payload.document);
+      else {
+        const rev = payload.preview?.revisionId;
+        res.writeHead(303, { Location: rev ? `/reports/preview?revision=${encodeURIComponent(rev)}` : "/reports/preview" });
+        res.end();
+      }
       return true;
     }
     sendJson(res, 405, { evaluated: false, reason: `method ${req.method} is not supported on ${p}` });
@@ -433,6 +564,33 @@ export async function handleReportRoutes(
     return true;
   }
 
+  if (p === "/reports/api/preview") {
+    const payload = await previewPayload(root, url, client, parseDisplayWindow(url.searchParams), { write: false });
+    sendJson(res, 200, {
+      command: "report preview",
+      schema: "quay-report-preview-api/v1",
+      evaluated: payload.preview !== null,
+      state: payload.state,
+      reason: payload.reason,
+      result: payload.document,
+      revisionId: payload.preview?.revisionId ?? null,
+      provisional: true,
+      preview: payload.preview,
+      view: payload.view,
+      staleness: payload.staleness,
+      latest: payload.latest,
+      runs: payload.runs,
+      revisions: payload.revisions,
+      workspaceRoot: payload.effectiveRoot,
+    });
+    return true;
+  }
+
+  if (p === "/reports/api/previews") {
+    sendJson(res, 200, listPreviewRuns(root));
+    return true;
+  }
+
   if (p === "/reports/api/citation") {
     const requested = url.searchParams.get("runId") ?? url.searchParams.get("run");
     const itemId = url.searchParams.get("itemId") ?? url.searchParams.get("item") ?? "";
@@ -461,6 +619,30 @@ export async function handleReportRoutes(
       if (status) runs.push({ status, uiPhase: uiPhaseOf(status) });
     }
     sendHtml(res, 200, renderReportsListPage({ runs, latest, identity, lang }));
+    return true;
+  }
+
+  // ⛔ BEFORE the `/reports/<id>` detail matcher: `preview` would otherwise be read as a run id.
+  if (p === "/reports/preview") {
+    const payload = await previewPayload(root, url, client, parseDisplayWindow(url.searchParams), { write: false });
+    const preview = payload.preview;
+    sendHtml(
+      res,
+      200,
+      renderReportPreviewPage({
+        preview,
+        state: payload.state,
+        reason: payload.reason,
+        staleness: payload.staleness,
+        view: preview && payload.view ? payload.view : null,
+        latest: payload.latest,
+        runs: payload.runs,
+        revisions: payload.revisions,
+        identity,
+        window: payload.window,
+        lang,
+      }),
+    );
     return true;
   }
 

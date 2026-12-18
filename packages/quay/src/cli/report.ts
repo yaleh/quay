@@ -51,18 +51,26 @@ import type { PlannerBudget } from "../report/report-planner.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE, type ReportModelLimits } from "../report/report-model-call.ts";
 import type { SynthesisPlan } from "../report/report-run-store.ts";
 import {
+  buildReportPreview,
   executeReportRun,
   latestReport,
+  listPreviewRuns,
   prepareReportRun,
+  previewStaleness,
   resolveExtractionNamespace,
+  resolvePreviewWorkspace,
   showReport,
+  showReportPreview,
   validateReport,
   type ExecuteRunResult,
   type LatestDocument,
   type NamespaceResolution,
+  type PreviewBuildResult,
+  type PreviewShowDocument,
   type ShowDocument,
   type ValidateDocument,
 } from "../report/report-service.ts";
+import { listWarmupRunIds } from "./semantic-warmup.ts";
 import {
   buildRunStatus,
   latestRunId,
@@ -360,6 +368,105 @@ export function reportStatusList(root: string): { command: "report status"; runs
   return { command: "report status", runs: listRunIds(root) };
 }
 
+// ── preview (task gap-quay-partial-report-during-warmup) ─────────────────────────────────────
+// `quay report preview` — a PROVISIONAL preview of a warmup run's frozen snapshot. Three readings,
+// never folded: a build (`--warmup-run` / `--workspace` / the newest run), a list (`--list`) and a
+// stored revision (`--show` / `--revision`). The build is the only one that WRITES (an immutable
+// revision under `.quay/reports/previews/`); ⛔ none of them can move `latest.json` — the formal
+// report's write phase is the only writer of that pointer.
+export interface ReportPreviewOutcome {
+  command: "report preview";
+  document: unknown;
+  stdout: string;
+  error: string | null;
+  exitCode: number;
+}
+
+async function liveTasksForPreview(root: string, providerId: string | undefined): Promise<{ tasks: Awaited<ReturnType<typeof readTaskSnapshot>>["tasks"] | null; reason: string | null }> {
+  let tasks: Awaited<ReturnType<typeof readTaskSnapshot>>["tasks"] | null = null;
+  let failure: string | null = null;
+  await withProvider(
+    async (client) => {
+      tasks = (await readTaskSnapshot(client)).tasks;
+    },
+    { providerId, root },
+  ).catch((err) => {
+    failure = (err as Error)?.message ?? String(err);
+  });
+  return { tasks, reason: failure };
+}
+
+export async function runReportPreview(flags: Record<string, any>): Promise<ReportPreviewOutcome> {
+  const root = resolvedRoot(flags);
+  const wantJson = flags.json === true || flags.format === "json";
+  const warmupRunFlag = str(flags, "warmup-run") ?? str(flags, "warmupRun");
+  const revisionFlag = str(flags, "revision");
+  const providerId = str(flags, "provider") ?? undefined;
+
+  if (flags.list === true) {
+    const doc = listPreviewRuns(root);
+    return { command: "report preview", document: doc, stdout: JSON.stringify(doc, null, 2) + "\n", error: null, exitCode: 0 };
+  }
+
+  if (revisionFlag !== null || flags.show === true) {
+    const doc = showReportPreview(root, { revisionId: revisionFlag, warmupRunId: warmupRunFlag });
+    const live = doc.preview ? await liveTasksForPreview(root, providerId) : { tasks: null, reason: null };
+    const staled = doc.preview ? previewStaleness(doc.preview, live.tasks) : null;
+    const out = { ...doc, staleness: staled, storeRead: live.reason ? { evaluated: false, reason: live.reason } : { evaluated: true, reason: null } };
+    if (wantJson) return { command: "report preview", document: out, stdout: JSON.stringify(out, null, 2) + "\n", error: null, exitCode: doc.evaluated ? 0 : doc.state === "unreadable" ? 1 : 3 };
+    if (!doc.preview) return { command: "report preview", document: out, stdout: "", error: `${doc.state}: ${doc.reason ?? ""}`, exitCode: doc.state === "unreadable" ? 1 : 3 };
+    const p = doc.preview;
+    const text =
+      `preview ${p.revisionId} (warmup ${p.warmupRunId}, state ${p.state}, ${p.provisional ? "provisional" : "formal"})\n` +
+      `  coverage ${p.coverage.covered}/${p.coverage.eligible} = ${(p.coverage.ratio * 100).toFixed(1)}% · complete=${p.complete}\n` +
+      `  omissions: pending=${p.coverage.pending} deferred=${p.coverage.deferred} failed=${p.coverage.failed} tombstoned=${p.coverage.tombstoned} dangling=${p.coverage.dangling}\n` +
+      `  citations ${p.citations.valid}/${p.citations.checked} valid · staleness ${staled?.state ?? "unknown"}\n` +
+      `  formal latest: ${doc.latest.state === "absent" ? "(none)" : doc.latest.runId} (a preview never moves it)\n`;
+    return { command: "report preview", document: out, stdout: text, error: null, exitCode: 0 };
+  }
+
+  // Which warmup run? explicit › --workspace resolution › the newest run in this workspace.
+  let effectiveRoot = root;
+  let warmupRunId = warmupRunFlag;
+  const workspaceFlag = str(flags, "workspace");
+  if (warmupRunId === null && workspaceFlag !== null) {
+    const resolution = resolvePreviewWorkspace(root, workspaceFlag);
+    if (!resolution.ok) {
+      const doc = { command: "report preview", schema: "quay-report-preview-result/v1", evaluated: false, state: "absent", warmupRunId: null, workspace: workspaceFlag, reason: resolution.reason };
+      return { command: "report preview", document: doc, stdout: wantJson ? JSON.stringify(doc, null, 2) + "\n" : "", error: resolution.reason, exitCode: 3 };
+    }
+    if (resolution.root) effectiveRoot = resolution.root;
+    warmupRunId = resolution.warmupRunId;
+  }
+  if (warmupRunId === null) {
+    const runs = listWarmupRunIds(effectiveRoot).slice().sort();
+    warmupRunId = runs.length > 0 ? runs[runs.length - 1] : null;
+  }
+  if (warmupRunId === null) {
+    const doc = { command: "report preview", schema: "quay-report-preview-result/v1", evaluated: false, state: "absent", warmupRunId: null, reason: `no semantic warmup run exists under ${effectiveRoot} — start one with \`quay semantic warmup start\`` };
+    return { command: "report preview", document: doc, stdout: wantJson ? JSON.stringify(doc, null, 2) + "\n" : "", error: wantJson ? null : (doc.reason as string), exitCode: 3 };
+  }
+
+  const result = buildReportPreview({ root: effectiveRoot, warmupRunId, write: flags["no-write"] !== true });
+  const live = result.preview ? await liveTasksForPreview(effectiveRoot, providerId) : { tasks: null, reason: null };
+  const staled = result.preview ? previewStaleness(result.preview, live.tasks) : null;
+  const out = { ...result, staleness: staled, storeRead: live.reason ? { evaluated: false, reason: live.reason } : { evaluated: true, reason: null } };
+  const exitCode = result.evaluated ? 0 : result.state === "absent" ? 3 : 1;
+  if (wantJson) return { command: "report preview", document: out, stdout: JSON.stringify(out, null, 2) + "\n", error: result.evaluated ? null : result.reason, exitCode };
+  if (!result.preview) {
+    return { command: "report preview", document: out, stdout: "", error: result.reason, exitCode };
+  }
+  const p = result.preview;
+  const text =
+    `preview ${p.revisionId}${result.written ? " (new revision)" : " (unchanged revision)"}\n` +
+    `  warmup ${p.warmupRunId} · state ${p.state} · provisional=${p.provisional} complete=${p.complete}\n` +
+    `  coverage ${p.coverage.covered}/${p.coverage.eligible} = ${(p.coverage.ratio * 100).toFixed(1)}%\n` +
+    `  omissions: pending=${p.coverage.pending} deferred=${p.coverage.deferred} failed=${p.coverage.failed} tombstoned=${p.coverage.tombstoned} dangling=${p.coverage.dangling}\n` +
+    `  items=${p.items.length} citations=${p.citations.valid}/${p.citations.checked} valid · staleness ${staled?.state ?? "unknown"}\n` +
+    `  formal latest: ${result.latest.state === "absent" ? "(none)" : result.latest.runId} (a preview never moves it)\n`;
+  return { command: "report preview", document: out, stdout: text, error: null, exitCode };
+}
+
 export async function handleReport({ sub, flags }: CliCtx) {
   const wantJson = flags.json === true || flags.format === "json";
   const runFlag = str(flags, "run");
@@ -374,6 +481,14 @@ export async function handleReport({ sub, flags }: CliCtx) {
 
   if (sub === "run") {
     const outcome = await runReportCommand(flags);
+    if (outcome.stdout) process.stdout.write(outcome.stdout);
+    if (outcome.error) process.stderr.write(outcome.error + "\n");
+    process.exitCode = outcome.exitCode;
+    return;
+  }
+
+  if (sub === "preview") {
+    const outcome = await runReportPreview(flags);
     if (outcome.stdout) process.stdout.write(outcome.stdout);
     if (outcome.error) process.stderr.write(outcome.error + "\n");
     process.exitCode = outcome.exitCode;
@@ -485,7 +600,9 @@ export async function handleReport({ sub, flags }: CliCtx) {
   }
 
   process.stderr.write(
-    "usage: quay report <plan|run|status|cancel|show|latest|validate> [...]\n" +
+    "usage: quay report <plan|run|status|cancel|show|latest|validate|preview> [...]\n" +
+      "  preview   [--warmup-run <id>] [--workspace <name|path>] [--list] [--show] [--revision <id>]\n" +
+      "            [--no-write] [--root <ws>] [--provider <id>] [--json]\n" +
       "  plan      [--root <ws>] [--provider <id>] [--model <namespace>] [--summary] [--rebuild] [--json]\n" +
       "  run       [--root <ws>] [--provider <id>] [--model <ns>] [--prompt-schema <id>]\n" +
       "            [--context-tokens N] [--output-reserve-tokens N] [--detach] [--json]\n" +

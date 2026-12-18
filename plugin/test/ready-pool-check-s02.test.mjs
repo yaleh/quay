@@ -242,6 +242,59 @@ test("AC2/AC3 (name mismatch) — analyzeTasks reports the unresolvable name AND
     "AC2: a TYPED record — structurally distinct from «everything is fine», not a silent no-op");
 });
 
+// ── SLUG-SUFFIXED worktree/branch names (gap-worktree-branch-task-id-slug-suffix-unmatched) ────────
+// MEASURED 2026-12-18 (two instances, MU-01/MU-02): the worker creates its worktree the natural way,
+// `git worktree add -b task/<ID>-<slug>` — the task id PLUS a slug, the OPPOSITE direction from the
+// truncation fixture above (`"MU-02".startsWith("MU-02-permission-…")` is false). Under exact equality
+// the exemption never fired: `ready-pool-check --json` reported
+// `excluded MU-02 reasons ["not-yet-flipped"]`, every dependent task read `blockingDeps=MU-02`, and
+// the pool went to zero while MU-02's work sat finished in an open worktree. This pins the real shape
+// through `analyzeTasks` (the production entry point), not just the predicate.
+
+test("AC4 (slug suffix) — a task/<ID>-<slug> worktree keeps the task in the pool, not `not-yet-flipped`", (t) => {
+  const root = makeRealGitRepo("nyf-slug-suffix");
+  const wtRoot = path.join(root, "..", `${path.basename(root)}-slugworktrees`);
+  const id = "gap-nyf-slug";
+  const slugBranch = `${id}-a-natural-worker-slug`; // the measured shape: ID + "-" + slug
+  const wtPath = path.join(wtRoot, slugBranch);
+  t.after(() => {
+    try { execFileSync("git", ["-C", root, "worktree", "remove", "--force", wtPath]); } catch { /* best-effort */ }
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(wtRoot, { recursive: true, force: true });
+  });
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  fs.mkdirSync(path.join(root, "code"), { recursive: true });
+  fs.writeFileSync(path.join(root, "code", "seed.ts"), "export const seed = 1;\n");
+  // The touch EXISTS and is committed ⇒ the workLanded arm fires, so the ONLY thing standing between
+  // this task and a done-flip verdict is the leftover-worktree exemption (same isolation as AC1 above).
+  fs.writeFileSync(path.join(root, "code", "landed.ts"), "export const landed = 1;\n");
+  gitCommit(root, "seed + landed");
+  const body = fourArtifactBody({ checkedAc: 4, touches: ["- code/landed.ts (new)"] });
+  writeTask(root, id, { status: "ready", labels: ["gap"], body });
+  const task = { id, status: "ready", body };
+
+  // PRECONDITION — with no worktree the task is a done-flip. This is the value the arm must be able
+  // to take, i.e. the exemption (not the fixture) is what changes the verdict below (hard rule 4).
+  assert.equal(notYetFlipped(task, root), true, "precondition: no worktree + workLanded + allChecked ⇒ done-flip");
+
+  fs.mkdirSync(wtRoot, { recursive: true });
+  execFileSync("git", ["-C", root, "worktree", "add", "-q", "-b", `task/${slugBranch}`, wtPath]);
+
+  // AC4 — the slug-suffixed worktree is recognized, so the task stays DISPATCHABLE.
+  assert.equal(notYetFlipped(task, root), false,
+    "AC4: task/<ID>-<slug> suppresses the done-flip arms (⛔ excluded as not-yet-flipped)");
+  const r = analyzeTasks({ tasksDir: path.join(root, "tasks"), root });
+  assert.equal(r.ready.includes(id), true, "AC4: the task is in the ready pool");
+  assert.equal(r.excluded.some((e) => e.id === id && e.reasons.includes("not-yet-flipped")), false,
+    "AC4: NOT excluded as `not-yet-flipped` (the measured MU-02 verdict this task exists to remove)");
+  assert.deepEqual(r.mismatched_worktrees.records.map((x) => x.name), [],
+    "AC4: a bindable slug name is not reported as a mismatch");
+
+  // BIDIRECTIONAL — remove the worktree and the done-flip arm fires again.
+  execFileSync("git", ["-C", root, "worktree", "remove", "--force", wtPath]);
+  assert.equal(notYetFlipped(task, root), true, "worktree gone ⇒ done-flip again (the exemption is the only difference)");
+});
+
 // ── HOISTED leftover-worktree exemption + touch-absent-from-ref veto
 // (gap-nyf-doneflipready-arm-bypasses-leftover-worktree-exemption) ───────────────────────────────────
 // The leftover-worktree exemption used to gate ONLY the standalone `allChecked` arm, so the
