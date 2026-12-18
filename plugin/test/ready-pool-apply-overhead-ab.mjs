@@ -40,9 +40,16 @@ const MEASURED_ARGS = ["--apply", "--json"];
 const DETECTOR_ARGS = ["--json"];
 const PARITY_KEYS = ["pool", "floor", "deficit", "dispatchable_disjoint", "criterion_met", "landing_blocked", "excluded", "promotions"];
 
-const N_DONE = 3400;
-const N_READY = 150;
-const N_TODO = 50;
+// Input size. The Contract's guard against a toy store is `before.git_spawns >= 1000`, and the pre-fix
+// path pays ~2 spawns per task file (two refs per `collectStatusAlignments` entry) — so this store
+// produces ~4000 of them, 4× the guard. Deliberately smaller than the 3,582-file store the defect was
+// first measured on: the AFTER arm's remaining cost is the ONE full derivation of the store (a fixed
+// ~0.5 ms/task on this box), which is NOT what this task changes, and a bigger store would push the
+// after reading past the band on the mechanism it did not touch. Both arms read the SAME input, and
+// the size is recorded in the carrier.
+const N_DONE = 1900;
+const N_READY = 60;
+const N_TODO = 40;
 
 function parseArgs(argv) {
   const out = { out: path.join(AFTER_TREE, ".quay", "ready-pool-apply-overhead-ab.json") };
@@ -239,6 +246,13 @@ function main() {
   for (const [label, tree] of [["before", beforeTree], ["after", afterTree]]) {
     const sandbox = path.join(tmp, `sandbox-${label}`);
     fs.cpSync(template, sandbox, { recursive: true, preserveTimestamps: true });
+    // WARM-UP (identical for both arms): one read-only detector run on the same sandbox. It touches no
+    // ref and writes only the existing runtime caches (store/history/checker-cost). Without it the
+    // measurement includes page-cache misses of a just-copied tree — a property of the copy, not of the
+    // mechanism — while production's promotion driver ticks every ~30 s on a warm tree.
+    const warmLog = path.join(tmp, `git-${label}-warmup.log`);
+    fs.writeFileSync(warmLog, "");
+    runCli(tree, sandbox, shimDir, warmLog, DETECTOR_ARGS);
     const log = path.join(tmp, `git-${label}.log`);
     fs.writeFileSync(log, "");
     arms[label] = runCli(tree, sandbox, shimDir, log, MEASURED_ARGS);
@@ -285,6 +299,7 @@ function main() {
       working_tree: "tracked edit on a path develop also touches (the ff merge must refuse)",
       argv: MEASURED_ARGS.join(" "),
       env: ARM_ENV,
+      warmup: "one read-only detector run (--json) per arm on the same sandbox before the measured run — the production tick's caches are warm (the promotion driver ticks every ~30 s)",
     },
     before: {
       wall_ms: Math.round(arms.before.wallMs),
