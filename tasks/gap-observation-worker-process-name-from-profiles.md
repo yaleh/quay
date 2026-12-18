@@ -64,14 +64,22 @@ Core 的所有 live worker cmdline 判定均由目标 workspace 的 task-worker 
 - **真实 claudecodeui 载体验证成立**：`resolveWorkerProcessName("/data/home/yale/work/claudecodeui")` ⇒ `state=resolved`、`name=claudecodeui-task-worker`、`fromProfiles=true`（读的是该工作区真实 `.quay/profiles.yml`，不是 fixture）。
 - `quay driver live --root /data/home/yale/work/claudecodeui --json`（worktree 代码，2026-12-18T03:41:59Z–03:42:04Z）：exit 0，`workerSignal.evaluated=true`，`inFlight=[]`。
 - 同一时刻 `--root /data/home/yale/work/quay` ⇒ `inFlight` 5 条，其中**两个带真实 pid 的活 worker**：`gap-observation-worker-process-name-from-profiles` pid 2179953、`gap-quay-multi-workspace-warmup-coordinator` pid 2200460 ⇒ 改动后的扫描在真实 `/proc` 上仍能读到活 worker，且 root 隔离生效（claudecodeui root **不含**这两个）。
-- **未取到自然生产样本**：执行窗口内 `pgrep -f '^claude .*-n claudecodeui-task-worker'` 恒为 0（锚定 argv[0] 的谓词，排除本次会话里提到该名字的 shell/git 文本）；claudecodeui 自己的 driver 回合 03:40:44Z 与 03:48:37Z 均为 `pool-empty (no dispatchable candidate in the ready pool)`、`in_flight_tasks=[]`，最近一个 worker 在 03:17:38Z–03:38:04Z 已结束。⇒ **「claudecodeui 在飞时读到其 taskId」这一条本轮没有自然窗口，fixture 不作为该条的替代证据，也不声称它已生产验证。**已生产验证的是：真实载体解析、真实双 worker 扫描、两 root 同刻隔离。
+- **未取到自然生产样本**：执行窗口内 `pgrep -f '^claude .*-n claudecodeui-task-worker'` 恒为 0（锚定 argv[0] 的谓词，排除本次会话里提到该名字的 shell/git 文本）；claudecodeui 自己的 driver 回合 03:40:44Z / 03:48:37Z / 03:53:07Z 均为 `pool-empty (no dispatchable candidate in the ready pool)`、`in_flight_tasks=[]`，最近一个 worker 在 03:17:38Z–03:38:04Z 已结束。⇒ **「claudecodeui 在飞时读到其 taskId」这一条本轮没有自然窗口，fixture 不作为该条的替代证据，也不声称它已生产验证。**已生产验证的是：真实载体解析、真实双 worker 扫描、两 root 同刻隔离。
 
 ### AC6 — 门与静态检查（全部在本 worktree 上）
-- `bash <WT>/scripts/test.sh --for-task gap-observation-worker-process-name-from-profiles --allow-thin` ⇒ exit 0（合并 develop 4ecbfc390 之后重跑，153 tests / 153 pass / 0 fail；日志 `/tmp/scoped-gate-3.log`）。首次 exit 3 是 `PREBUILT_DIST_MISSING`（新 worktree 无 dist），按门提示在 worktree 内构建 `packages/quay/dist` + `packages/quay-native/dist` 并 `sync-vendor.sh --sync-dist` 后转绿——不是测试失败。
+- `bash <WT>/scripts/test.sh --for-task gap-observation-worker-process-name-from-profiles --allow-thin` ⇒ exit 0（合并 develop 4ecbfc390 之后重跑，153 tests / 153 pass / 0 fail；日志 `/tmp/scoped-gate-4.log`）。首次 exit 3 是 `PREBUILT_DIST_MISSING`（新 worktree 无 dist），按门提示在 worktree 内构建 `packages/quay/dist` + `packages/quay-native/dist` 并 `sync-vendor.sh --sync-dist` 后转绿——不是测试失败。
 - `worker-driver.ts --verify-run` ⇒ `exitCode=0, classification=green`，argv 与上面 scoped 门逐字相同。
-- `anti-drift-touches-check.ts --task … --worktree <WT> --merge-target develop` ⇒ 无 out-of-declared（Touches 已补 `packages/quay/test/observation-worktree-namespace.test.mjs`：该文件 pin 的正是同一 `/proc` 扫描的 root 隔离，改动后必须显式传入 worker 名以保持其宿主无关性）。
+- `anti-drift-touches-check.ts --task … --worktree <WT> --merge-target develop` ⇒ `ANTI-DRIFT OK … all within declared Touches`（Touches 已补 `packages/quay/test/observation-worktree-namespace.test.mjs`：该文件 pin 的正是同一 `/proc` 扫描的 root 隔离，改动后必须显式传入 worker 名以保持其宿主无关性）。
+- `fan-in-ac-completion-gate.ts --task … --worktree <WT> --json` ⇒ `{"ok":true,"checked":6,"total":6}`。
 - `tsc -p packages/quay/tsconfig.json --noEmit` ⇒ exit 0。
 - `registry-bare-filename-scan.ts --check --root <WT>` ⇒ exit 0（PASS，dead set 内 0 命中）。
+
+### 5b — 同一原则的其它适用点（grep 结果；③ 不在本任务范围，未改）
+`grep -rn 'quay-task-worker' packages/quay/src plugin/scripts`（排除纯注释）命中 3 处可执行字面量：
+1. `packages/quay/src/observation/model.ts` 的 `WORKER_PROCESS_NAME` —— 本任务改为**兼容缺省**（由 root 的 profiles 驱动）。
+2. `packages/quay/src/init.ts:1852` 的 `"    name: quay-task-worker"` —— **正确**：那是 quay 自己项目的 profiles 脚手架文本。
+3. `plugin/scripts/effective-capacity-probe.ts:880` `cl.includes("quay-task-worker")` —— **同类缺陷、未修**：fleet 并发测量的 `worker` 维度对改名项目（claudecodeui / quay-fleet）恒不命中 ⇒ 读数偏低，且与「真的没有 worker」同形（硬规则 3b/4b）。它属插件侧容量观测，超出本任务「只修 Core 观测层」的范围，故按 5b 记录而不扩大 diff。
+插件侧其余存活探测（`driver-shared.ts` 的 `resolveWorkerProcessName`、`worker-driver.ts` 的 `enumerateLiveWorkerCmdlines` / `hasLiveWorkerForTask` / `findLiveWorkerPid`、`duration-report.ts`）已由 `gap-reconcile-finalizes-live-worker-as-exited-and-double-dispatches-same-task` 改为按 root 解析，无需重复修。
 
 ### ADR-007 暗轴记录
 - L_D archguard: scopes=6 evaluated=6 entitySccCount=0 directoryCycleCount=0 maxInDegree=787 verdict=PASS
