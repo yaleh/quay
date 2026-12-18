@@ -1003,13 +1003,13 @@ test("listTaskFiles: 显式清单原样返回（subset 形态）；缺省扫 tas
 
 test("listTaskFiles: 本次改动【删除】的 touched 任务文件不算扫描对象（subset 形态不因 ENOENT 崩）", () => {
   // gap-retire-h-flag-task-object-landing-map 实证：任务体可以在 ## Touches 里声明一个删除
-  // （`tasks/-h.md`），scoped 静态层把该清单原样交给 --strict-subset，于是 collectContractViolations
-  // 对缺席文件 fs.readFileSync 抛 ENOENT —— 每个删除任务文件的任务都会红自己的 scoped 门。
-  // 全量分支是 readdirSync，结构上不可能产出缺席文件；subset 分支必须与它一致。
+  // （被退役的伪任务对象文件），scoped 静态层把该清单原样交给 --strict-subset，于是
+  // collectContractViolations 对缺席文件 fs.readFileSync 抛 ENOENT —— 每个删除任务文件的任务都会红
+  // 自己的 scoped 门。全量分支是 readdirSync，结构上不可能产出缺席文件；subset 分支必须与它一致。
   const root = makeGitRoot("listfiles-deleted");
   const alive = path.join(root, "tasks", "alive.md");
   fs.writeFileSync(alive, taskBody({ labels: ["gap"] }));
-  const gone = path.join(root, "tasks", "-h.md"); // 从未创建 == 被本次改动删除
+  const gone = path.join(root, "tasks", "retired-object.md"); // 从未创建 == 被本次改动删除
   assert.deepEqual(listTaskFiles(root, [gone, alive]), [alive], "缺席项被剔除，在场项原样保留");
   // 正臂：同一清单若不过滤就会 ENOENT —— 消费者直接调用不得抛。
   assert.deepEqual(collectContractViolations(root, listTaskFiles(root, [gone, alive])).entries, []);
