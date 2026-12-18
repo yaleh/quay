@@ -1597,7 +1597,12 @@ export function readAttemptPhaseTimestamps(
  *
  *  名字掉了后缀的 worktree 由逐字相等判据看不见（gap-worktree-task-id-mismatch-defeats-leftover-
  *  worktree-exemption）⇒ 在逐字相等之外并上 resolveWorktreeTaskId 的后缀截断臂，对真实任务 id 集接地
- *  （listTaskIds fail-soft ⇒ 空集 ⇒ 该臂贡献为零，逐字相等臂仍照判）。 */
+ *  （listTaskIds fail-soft ⇒ 空集 ⇒ 该臂贡献为零，逐字相等臂仍照判）。
+ *
+ *  反方向同理（gap-worktree-branch-task-id-slug-suffix-unmatched）：worker 的自然命名
+ *  `task/<ID>-<slug>` 比 task id **长**，逐字相等与截断臂都看不见 ⇒ worktreeMatchesTask 的 `-` 边界
+ *  suffix 臂同样并在这里，并**传入 taskIdSet 接地**（歧义名 `MU-02-foo-bar` 对 `MU-02` 与 `MU-02-foo`
+ *  两候选 ⇒ 谁都不认领，⛔ 不猜）。 */
 export function worktreePresentForTask(root: string, taskId: string): boolean | null {
   // ⚠️ `-c core.quotepath=false` (gap-c-quote-sibling-path-emitters-unswept, hard rule 5b): the
   // porcelain path is matched against a task id / task-id set; C-quoting a non-ASCII path would
@@ -1606,11 +1611,12 @@ export function worktreePresentForTask(root: string, taskId: string): boolean | 
   if (r.status !== 0 || r.error) return null;
   const taskIdSet = new Set(listTaskIds(root));
   return parseWorktreePorcelain(String(r.stdout ?? "")).some(
-    (wt) => worktreeMatchesTask(wt, taskId) || resolveWorktreeTaskId(wt, taskIdSet).taskId === taskId,
+    (wt) => worktreeMatchesTask(wt, taskId, taskIdSet) || resolveWorktreeTaskId(wt, taskIdSet).taskId === taskId,
   );
 }
 
-/** 本任务残留 worktree 的路径列表（形状感知，判定同 worktreePresentForTask，含后缀截断臂）。读失败
+/** 本任务残留 worktree 的路径列表（形状感知，判定同 worktreePresentForTask，含后缀截断臂与
+ *  `task/<ID>-<slug>` 的 slug 后缀臂）。读失败
  *  （非 git 仓库 / git 错误）⇒ []（硬规则 3b：读不懂 ≠ 确认无残留，用 worktreePresentForTask 区分
  *  「读不懂」（null）与「确认无残留」（false））。 */
 export function worktreePathsForTask(root: string, taskId: string): string[] {
@@ -1622,7 +1628,7 @@ export function worktreePathsForTask(root: string, taskId: string): string[] {
   const taskIdSet = new Set(listTaskIds(root));
   const paths: string[] = [];
   for (const wt of parseWorktreePorcelain(String(r.stdout ?? ""))) {
-    if (wt.path && (worktreeMatchesTask(wt, taskId) || resolveWorktreeTaskId(wt, taskIdSet).taskId === taskId)) {
+    if (wt.path && (worktreeMatchesTask(wt, taskId, taskIdSet) || resolveWorktreeTaskId(wt, taskIdSet).taskId === taskId)) {
       paths.push(wt.path);
     }
   }
@@ -1636,7 +1642,7 @@ export async function worktreePresentForTaskAsync(root: string, taskId: string):
   if (r.error || r.status !== 0) return null;
   const taskIdSet = new Set(listTaskIds(root));
   return parseWorktreePorcelain(r.stdout).some(
-    (wt) => worktreeMatchesTask(wt, taskId) || resolveWorktreeTaskId(wt, taskIdSet).taskId === taskId,
+    (wt) => worktreeMatchesTask(wt, taskId, taskIdSet) || resolveWorktreeTaskId(wt, taskIdSet).taskId === taskId,
   );
 }
 
@@ -1647,7 +1653,7 @@ export async function worktreePathsForTaskAsync(root: string, taskId: string): P
   const taskIdSet = new Set(listTaskIds(root));
   const paths: string[] = [];
   for (const wt of parseWorktreePorcelain(r.stdout)) {
-    if (wt.path && (worktreeMatchesTask(wt, taskId) || resolveWorktreeTaskId(wt, taskIdSet).taskId === taskId)) {
+    if (wt.path && (worktreeMatchesTask(wt, taskId, taskIdSet) || resolveWorktreeTaskId(wt, taskIdSet).taskId === taskId)) {
       paths.push(wt.path);
     }
   }
@@ -1664,8 +1670,10 @@ export async function worktreePathsForTaskAsync(root: string, taskId: string): P
 // telemetry 的 listWorktrees/taskIdFromBranch（单一真相源，⛔ 不另写 porcelain 解析器）。
 
 /** 一个 task worktree 的「呈现名 → 真实任务 id」绑定（gap-worktree-task-id-mismatch-defeats-leftover-
- *  worktree-exemption）。`match` 是 resolveTaskName 的四值判定：exact / prefix（名字掉了后缀，唯一前缀
- *  指向一个真实任务 id）/ unmatched（接地过、绑不上）/ ungrounded（无任务库可接地——⛔ 与 unmatched 不同形）。 */
+ *  worktree-exemption）。`match` 是 resolveTaskName 的五值判定：exact / prefix（名字掉了后缀，唯一前缀
+ *  指向一个真实任务 id）/ suffix（名字是 `task/<ID>-<slug>`，即 task id 加 `-` 边界再加 slug——
+ *  gap-worktree-branch-task-id-slug-suffix-unmatched，worker 自然命名的方向）/ unmatched（接地过、绑
+ *  不上）/ ungrounded（无任务库可接地——⛔ 与 unmatched 不同形）。 */
 export interface TaskWorktreeRef {
   /** 分支呈现的名字（`task/<name>` 去掉前缀）——枚举口径与旧 enumerateTaskWorktreeTasks 一致。 */
   name: string;
@@ -1673,7 +1681,7 @@ export interface TaskWorktreeRef {
   branch: string | null;
   /** 绑上的真实任务 id；unmatched / ungrounded ⇒ null（⛔ 不拿名字冒充 id）。 */
   taskId: string | null;
-  match: "exact" | "prefix" | "unmatched" | "ungrounded";
+  match: "exact" | "prefix" | "suffix" | "unmatched" | "ungrounded";
 }
 
 /** 枚举所有开着的 task worktree 的名字→id 绑定（`task/<name>` 分支口径，同旧 enumerateTaskWorktreeTasks）。
