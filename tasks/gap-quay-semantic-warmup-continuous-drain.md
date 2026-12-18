@@ -24,15 +24,25 @@ Add `semantic warmup plan|start|status|pause|resume|cancel` for one workspace. `
 
 ## Acceptance Criteria
 
-- [ ] `node --test plugin/test/semantic-warmup-drain.test.mjs` proves start captures a frozen full-workspace target, continuously launches the next bounded round without interval sleep, stops only at a named terminal condition, and `status` reports snapshot, completed/total, dirty, failed, deferred, calls and usage states.
-- [ ] `node --test plugin/test/semantic-warmup-batching.test.mjs` proves 10 requested sections are sent in one request, each response item is matched and validated independently, successful items are atomically cached immediately, malformed/missing items alone are retried singly, and cache namespace binds served model and contract versions.
-- [ ] `node --test plugin/test/semantic-warmup-priority-resume.test.mjs` proves recent task updates are processed first within the frozen snapshot, interruption/resume skips completed objects, cursor/aging guarantees every remaining old section is eventually attempted, and edits after snapshot do not rewrite the run's frozen inputs.
-- [ ] `node --test plugin/test/semantic-warmup-lifecycle.test.mjs` proves pause/resume/cancel idempotency; running sections finish or record an interrupted attempt, completed cache objects remain reusable, and a cancelled run cannot be resumed under its old runId.
-- [ ] `node --experimental-strip-types packages/quay/bin/quay.ts semantic warmup start --root . --batch-size 10 --max-concurrency 8 --json` returns a persistent runId immediately; `semantic warmup status <runId>` observes continued progress across multiple rounds without waiting for the configured periodic interval.
+- [x] `node --test plugin/test/semantic-warmup-drain.test.mjs` proves start captures a frozen full-workspace target, continuously launches the next bounded round without interval sleep, stops only at a named terminal condition, and `status` reports snapshot, completed/total, dirty, failed, deferred, calls and usage states.
+- [x] `node --test plugin/test/semantic-warmup-batching.test.mjs` proves 10 requested sections are sent in one request, each response item is matched and validated independently, successful items are atomically cached immediately, malformed/missing items alone are retried singly, and cache namespace binds served model and contract versions.
+- [x] `node --test plugin/test/semantic-warmup-priority-resume.test.mjs` proves recent task updates are processed first within the frozen snapshot, interruption/resume skips completed objects, cursor/aging guarantees every remaining old section is eventually attempted, and edits after snapshot do not rewrite the run's frozen inputs.
+- [x] `node --test plugin/test/semantic-warmup-lifecycle.test.mjs` proves pause/resume/cancel idempotency; running sections finish or record an interrupted attempt, completed cache objects remain reusable, and a cancelled run cannot be resumed under its old runId.
+- [x] `node --experimental-strip-types packages/quay/bin/quay.ts semantic warmup start --root . --batch-size 10 --max-concurrency 8 --json` returns a persistent runId immediately; `semantic warmup status <runId>` observes continued progress across multiple rounds without waiting for the configured periodic interval.
 
 ## DoD
 
 A real single workspace has run continuous warmup from a frozen snapshot through the existing Quay Claude launcher, with 10-section batching, strict per-section write-through cache, persisted attempts and resume evidence; a partial or failed run remains explicitly incomplete and does not claim full semantic coverage.
+
+Real-run evidence (2026-12-18, bundle `.quay/ac-warmup-evidence.md` + `.quay/ac-warmup-evidence.d/`): two native-provider workspaces (3 tasks × 4 sections) drained through the workspace's own `meta-driver` launcher role. The post-fix run finished 12/12 in 2 calls — one 10-section batch + one 2-section batch — with 0 single retries, 0 failures, usage turns=2 durationMs=19524 costUsd=0.1925; its journal holds 12 attempt-start + 12 attempt-end records alongside 12 objects and 12 index entries. The literal AC5 command at `--root .` (3582 tasks / 12294 eligible) returned a runId in 11.6 s while the run was still `running`; `status` then read 0/12294 and later 10/12294, and the run was cancelled on purpose — it reports `coverage.complete=false` with named reasons and never claims full coverage. A subsequent `plan` on that workspace reads hit=80 (the cancelled run's objects) / eligible=12214, i.e. completed objects remain reusable. Resume evidence: the replay tests exercise pause→resume and crash→resume with zero re-calls, and the first real run's journal shows the same attempt ledger a resume reads.
+
+- L_D archguard: packageCycles=0 maxScc=1
+  (archguard package-scope cycle reading over this worktree's typescript scope — 7791 entities, the new
+  `packages/quay/src/cli/semantic-warmup.ts` indexed, 2026-12-18; the change adds no dependency cycle. The
+  new module only adds edges of the existing allowed directions: product→`core/plugin-root` and
+  product→`semantic/*`, plus plugin→product for the drain runner, the same direction the routine already
+  used. The shared dirty scan was EXTRACTED (`scanDirtySections`) rather than copied, so there is one
+  definition of 「which sections are dirty」, not two.)
 
 ## Touches
 
@@ -44,6 +54,7 @@ A real single workspace has run continuous warmup from a frozen snapshot through
 - packages/quay/src/cli/help.ts
 - packages/quay/bin/quay.ts
 - packages/quay/src/mcp-handlers.ts
+- packages/quay/test/cli.test.mjs
 - plugin/test/semantic-warmup-drain.test.mjs (new)
 - plugin/test/semantic-warmup-batching.test.mjs (new)
 - plugin/test/semantic-warmup-priority-resume.test.mjs (new)
