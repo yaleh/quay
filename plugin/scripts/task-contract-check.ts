@@ -477,9 +477,29 @@ export function recordNoBlockLedger(root, checker, violations, { at = new Date()
 // the *liveness* predicate — ⛔ the reader must not carry a second parser of task files.
 
 /** The task-file list a scan covers — `runCli`'s own list rule, extracted so the ledger reader
- *  re-evaluates exactly the universe the writer scanned. */
+ *  re-evaluates exactly the universe the writer scanned.
+ *
+ *  A touched task file that is NOT on disk is not part of that universe. The scoped static-check
+ *  tier hands over the task's `## Touches`, and a task may legitimately declare a DELETION (the
+ *  retirement of a pseudo task object, `tasks/-h.md`); the whole-store branch below is a
+ *  `readdirSync`, so it can never yield an absent file — the subset branch must agree with it or
+ *  the two disagree about what "the store" is, and the deleted path reaches
+ *  `fs.readFileSync` as ENOENT and reds the scoped gate of EVERY task that removes a task file.
+ *  The skip is PRINTED rather than absorbed: a `## Touches` entry that was never created is
+ *  indistinguishable from a deletion at this point, so a silent skip would read as
+ *  "scanned and clean" (硬规则 3b). */
 export function listTaskFiles(wsRoot, scanFiles) {
-  if (scanFiles.length > 0) return scanFiles;
+  if (scanFiles.length > 0) {
+    const present = scanFiles.filter((f) => fs.existsSync(f));
+    if (present.length !== scanFiles.length) {
+      const gone = scanFiles.filter((f) => !fs.existsSync(f)).map((f) => path.relative(wsRoot, f));
+      console.error(
+        `task-contract-check: skipped ${gone.length} touched task file(s) absent from the tree ` +
+          `(declared deletion, or a ## Touches entry that was never created): ${gone.join(", ")}`,
+      );
+    }
+    return present;
+  }
   const tasksDir = path.join(wsRoot, "tasks");
   return fs.readdirSync(tasksDir).filter((f) => f.endsWith(".md")).map((f) => path.join(tasksDir, f)).sort();
 }
