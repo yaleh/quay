@@ -758,8 +758,25 @@
         "embeddedInterpreterLines": "+3 = plugin/scripts/codebuddy-skill-delivery-probe.sh 0 -> 3 code lines, embedded [node] on the new side only; the checker --json files[] reports {path: plugin/scripts/codebuddy-skill-delivery-probe.sh, codeLines: 3, embedded: [node], tsTwin: true}. `git diff --name-status -- *.sh` names exactly that one file in this task, residual=0.",
         "duplicateCopies": "0 -> 0: no new same-basename copy (the wrapper delegates to a .ts sibling, which the duplicate axis does not count; symlinkedCopies stays 61)"
       }
+    },
+    {
+      "when": "2026-12-18 (gap-resource-gate-swap-telemetry-not-veto)",
+      "from": {
+        "embeddedInterpreterLines": 6958,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6957,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-1) — the swap-telemetry change added `read_swap_used_kb` and its seam/telemetry wiring to the resource gate, and paid for those lines by FOLDING three pre-existing multi-line shells onto single statements (read_swap_kb 3 -> 1 line, the swap_used_label case and the swap_label if onto one line each). The net of the block is one code line SHORTER than develop, so the live reading (6957) sits one below the committed baseline (6958) and AC6's EQUALITY assertion — not the gate's shrink-only verdict, which stays green — reds. Lowering is the intended direction of the ratchet; it still has to be a committed act, so the baseline is re-anchored to the checker's own reading on the merged tree.",
+      "attribution": {
+        "embeddedInterpreterLines": "-1 = plugin/scripts/resource-gate.sh 425 -> 424 code lines, embedded [python3] on both sides; the checker --json files[] reports {path: plugin/scripts/resource-gate.sh, codeLines: 424, embedded: [python3], exception: false}. `git diff --name-status develop...HEAD -- *.sh` names exactly that one file, residual=0 (the other two task files are .mjs test files, which this axis does not charge).",
+        "duplicateCopies": "0 -> 0: no new same-basename copy (symlinkedCopies stays 61, orphanCandidates 0)"
+      },
+      "structural": "plugin/scripts/resource-gate.sh 425 -> 424 code lines, embedded [python3] on both sides."
     }
   ],
-  "embeddedInterpreterLines": 6958,
+  "embeddedInterpreterLines": 6957,
   "duplicateCopies": 0
 }
