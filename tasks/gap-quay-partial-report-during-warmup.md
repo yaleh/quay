@@ -1,0 +1,53 @@
+---
+id: gap-quay-partial-report-during-warmup
+title: Expose provisional full-history report previews during semantic warmup
+status: todo
+labels:
+  - gap
+parent: null
+children: []
+extra:
+  schema: execution
+  goal: GOAL-920
+depends_on:
+  - gap-quay-report-claude-map-reduce-execution
+  - gap-quay-semantic-warmup-continuous-drain
+  - gap-quay-multi-workspace-warmup-coordinator
+goal_ac: AC-994
+---
+## Proposal
+
+During a multi-project cold start, operators need useful report access before every task section has an extraction. Add immutable provisional report previews over the successfully cached extractions for a named workspace snapshot/warmup run. Every preview must expose coverage, excluded/pending/failed section identities and its snapshot/namespace; it must be visibly partial/provisional and cannot update the formal `latest` pointer. Only a complete eligible-section extraction set followed by successful real Claude map/reduce and citation validation may publish a formal full-history report. This task adds no fee, user, tenant, actor or budget state.
+
+<!-- dedup-ref --> Completed `gap-quay-report-webui-delivery` exposes complete reports and window-only display filtering; this task adds a separate provisional state tied to warmup coverage and a hard promotion boundary, so it extends the report UI without duplicating its complete-report delivery mechanism.
+
+## Plan
+
+Add `report preview --warmup-run <id>` and a persisted preview revision keyed by the frozen snapshot, included extraction object IDs and namespace. Build/map/reduce only over available verified extraction objects, using the real Claude report caller, but record `complete:false`, coverage numerator/denominator, pending/deferred/failed IDs and generated revision; incomplete previews never change `.quay/reports/latest.json`. Each later coverage revision is immutable and references its predecessor. On full completion, execute/revalidate the complete snapshot report and only then atomically promote the formal latest pointer. Quay Web UI and MCP expose preview status and render its provisional badge, coverage and omissions separately from latest; citations remain bound to sourceHash and snapshot.
+
+## Acceptance Criteria
+
+- [ ] `node --test plugin/test/quay-report-preview.test.mjs` proves a preview over a partial cache includes only verified extraction objects for its frozen snapshot, lists omitted sections with cause, carries `complete:false`, immutable revision identity and valid citations, and does not modify formal `latest.json`.
+- [ ] `node --test plugin/test/quay-report-latest-complete-only.test.mjs` proves queued/running/partial/failed/cancelled previews cannot move latest; after every eligible section has a valid extraction and actual Claude map/reduce plus citation validation succeeds, the complete report alone advances latest.
+- [ ] `node --test plugin/test/quay-report-preview-snapshot-revisions.test.mjs` proves a task edit after warmup snapshot marks that preview stale without rewriting it; a later snapshot creates a distinct revision and does not mix old/new namespace objects.
+- [ ] `node --test plugin/test/quay-report-preview-ui.test.mjs` proves the Quay report page distinguishes provisional preview from formal latest, exposes coverage and missing-section causes, supports workspace/run selection and source citations, and display-window filtering does not change the preview snapshot or promote it.
+- [ ] A real multi-workspace warmup with one incomplete and one completed project exposes a readable provisional preview for the incomplete workspace, keeps each project's formal latest unchanged, and publishes a formal latest only for the workspace whose full eligible snapshot has completed model synthesis and validation.
+
+## DoD
+
+During a real warmup, operators can view a useful, citation-checked provisional report for incomplete workspace snapshots while extraction continues; provisional revisions are immutable and separate from formal latest, and the full Claude-synthesized report is promoted only after full coverage and validation. CLI/MCP/Web UI read the same preview/report carriers.
+
+## Touches
+
+- packages/quay/src/report/report-service.ts
+- packages/quay/src/report/report-run-store.ts
+- packages/quay/src/report/report-map-reduce.ts
+- packages/quay/src/cli/report.ts
+- packages/quay/src/mcp-handlers.ts
+- packages/quay/src/serve/report-routes.ts
+- packages/quay/src/serve/report-ui.ts
+- plugin/test/quay-report-preview.test.mjs (new)
+- plugin/test/quay-report-latest-complete-only.test.mjs (new)
+- plugin/test/quay-report-preview-snapshot-revisions.test.mjs (new)
+- plugin/test/quay-report-preview-ui.test.mjs (new)
+- tasks/gap-quay-partial-report-during-warmup.md

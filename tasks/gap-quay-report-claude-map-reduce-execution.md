@@ -38,8 +38,12 @@ A real Quay workspace has completed a full-history report using the existing Cla
 - packages/quay/src/report/report-map-reduce.ts
 - packages/quay/src/report/report-service.ts
 - packages/quay/src/report/report-run-store.ts
+- packages/quay/src/report/report-model-call.ts
 - packages/quay/src/cli/report.ts
+- packages/quay/src/cli/help.ts
 - packages/quay/src/mcp-handlers.ts
+- plugin/scripts/report-model-host.ts
+- plugin/scripts/capability-catalog-declarations.json
 - plugin/test/quay-report-claude-map-reduce.test.mjs
 - plugin/test/quay-report-claude-map-reduce-replay.test.mjs
 - tasks/gap-quay-report-claude-map-reduce-execution.md
