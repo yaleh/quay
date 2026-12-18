@@ -125,7 +125,8 @@ test("gap-driver-status-misreports — 负控制：未被 anchor 点名的 kind 
 // ——「未按发布态托管」与「循环死了」在 handler-routing 轴上同形（硬规则 4b/3b）。
 //
 // 本测试钉住第三条证据：**anchor 进程活着 ∧ 该 kind 自己的轮心跳在静默窗内推进过 ⇒ 不报 false**；
-// 同时用三条负控制证明它**不是 blanket true**（anchor 死 / 载体陈旧 / 载体缺失都必须仍读 false）。
+// 同时用四条边界证明它**不是 blanket true**：载体缺失（本文件）、载体陈旧 / anchor 死 / 逐 kind pid
+// 载体上另有一个活着的 legacy 进程（下一个 test 的三条）都必须仍读 false。
 test("gap-meta-anchorhosts-2 — 活 anchor 未点名该 kind，但它自己的 round 载体在静默窗内推进过 ⇒ running=true（⛔ 不报假死）", (t) => {
   // ⚠️ 夹具的关键：`anchor.json` 的 kinds 里**没有** promotion，且**故意不写** `.quay/promotion-driver.pid`
   // （逐 kind 载体缺失正是缺陷的触发形态）——两条旧判据在这里都给不出「hosted」。
