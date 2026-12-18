@@ -1,7 +1,7 @@
 ---
 id: gap-quay-semantic-warmup-continuous-drain
 title: Add resumable continuous warmup drain for all dirty sections in one workspace
-status: todo
+status: ready
 labels:
   - gap
 parent: null
