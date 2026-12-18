@@ -4949,6 +4949,36 @@ export function aliveness(root: string, kind: DriverKind): {
   // 「承载进程活着 ∧ 该 kind 已被 anchor 接管」，⛔ 不是「supervisor ∧ driver 双活」（那会恒 false，
   // 把收敛后的「在跑」读成「死了」——硬规则 3b 的镜像：读不懂输入 ⇒ 报了一个假死亡）。
   const host = anchorHosts(root, kind);
+  const limitMs = kindSilenceMs();
+  // ── gap-meta-anchorhosts-2：托管关系的【第三条证据】────────────────────────────────────────────
+  // 现场（任务 Finding，meta-driver 机械采集 2026-12-18T05:00:10Z）：`drivers.promotion.running=false`，
+  // 而同一刻六个 kind 里五个的**自己的 round 载体**在 54–74s 前刚推进过（promotion 的 lastRoundOutcome
+  // 还是 verified）。`anchorHosts()` 的托管判据只有两条（回读面 `anchor.json` 点名 / 逐 kind pid 载体写着
+  // anchor 的 pid），而后者按它自己的注释**在收敛形态下本来就可能不存在** ⇒ 一个 live anchor **实际在
+  // 循环**、只是回读面没点名的 kind 被读成 `running:false` / `driver_alive:false`。
+  // ⇒「未按发布态托管」与「循环死了」在 handler-routing 轴上同形（硬规则 4b：代理量在停摆时恰好也
+  //   看不出停摆；硬规则 3b：读不懂输入 ⇒ 报了一个假死亡）。
+  // 第三条证据：**anchor 进程活着 ∧ 该 kind 自己的轮心跳在静默窗内推进过** ⇒ 它的循环确实在推进。
+  // 三处边界（缺一不可）：
+  //   · anchor 必须**活着**——`host.anchorPid` 只在 `pidAlive(anchor.pid)` 为真时非 null（/proc 直接量）；
+  //     anchor 死时**不**采信这条证据（负控制：新鲜载体也不能把推进归因给一个不存在的宿主）。
+  //   · 只读该 kind **自己的**轮载体里末条 round 的 `ts`（`roundHeartbeatProbe`；⛔ 不用 mtime——
+  //     `quality-round.jsonl` 有第二写者，见它的注释），并与看门狗**同一个**上限（`limitMs`）。
+  //   · 拿不到这个量（无载体 / 读不懂 / 无 ts / 判定关闭）⇒ **没有证据**（⛔ 不把「没输入」当「已推进」，
+  //     也⛔ 不把它当「已停摆」——那是把仪器的缺口伪装成 kind 的死亡，硬规则 3b）。
+  // ⛔ 不改 `anchorHosts()` 本身：它还决定 `stop` 的路由（`anchorOwns`），把「载体在推进」当成「anchor
+  //   拥有这个 kind」会让 stop 走 anchor 路径而不去杀一个仍在写的 legacy 循环——正是 `anchorOwns` 注释里
+  //   记录的孤儿事故形态。⇒ 只修**读数面**（本函数），不动控制面。
+  // ⛔ 若逐 kind pid 载体上写着**一个活着的、不是 anchor 的**进程，那就是「谁在跑」的直接反证 ⇒ 不采信
+  //   第三条证据（legacy→anchor 迁移期，旧的孤儿循环仍可能写同一个载体；`anchorOwns` 的注释记录了那次
+  //   四组 supervisor+driver 继续派发的事故）。此处只影响**读数面**，不改变 `anchorOwns` 的路由判断。
+  const legacyClaimant = pidFilePid !== null && pidFilePid !== host.anchorPid && pidAlive(pidFilePid);
+  let hosted = host.hosted;
+  if (!hosted && host.anchorPid !== null && !legacyClaimant) {
+    const progress = roundHeartbeatProbe(root, kind);
+    const silentMs = progress.lastTsMs === null ? null : Math.max(0, Date.now() - progress.lastTsMs);
+    if (limitMs > 0 && silentMs !== null && silentMs <= limitMs) hosted = true;
+  }
   // **承载该 kind 常驻循环的进程**：anchor 承载时**就是 anchor 自己**（`host.anchorPid`），
   // ⛔ 不是「pid 载体文件里碰巧写着谁」——那张文件是**循环的产物**，收敛形态下可能压根不存在（生产
   // 实测 6 个 kind 里 5 个没有它，见 anchorHosts 的注释）。`driver_pid`/`driver_alive` 的语义是
@@ -4957,12 +4987,12 @@ export function aliveness(root: string, kind: DriverKind): {
   // ⚠️ `gap-driver-status-misreports-anchor-hosted-kind-as-down` 的另一半：`packages/quay/src/cli/
   //   server.ts` 用 `driver_alive !== 1` 判「这个 kind 的循环没在转」⇒ ⛔ 不能只修 `running` 而让
   //   `driver_alive` 继续报 0（那只是把一个字段的假死搬到另一个字段）。
-  const driverPid = host.hosted ? host.anchorPid : pidFilePid;
+  const driverPid = hosted ? host.anchorPid : pidFilePid;
   const driverAlive = driverPid != null && pidAlive(driverPid);
   // 「有没有一个活着的承载进程」—— 它**不是** `running`（见本函数末尾的心跳那一段）。
-  const hostAlive = host.hosted ? driverAlive : supervisorAlive && driverAlive;
+  const hostAlive = hosted ? driverAlive : supervisorAlive && driverAlive;
   const deaths: string[] = [];
-  if (!host.hosted) {
+  if (!hosted) {
     // supervisor 死：pid 文件在而进程不在。
     if (supervisorPid != null && !supervisorAlive) deaths.push("supervisor_dead");
     // 孤儿 driver：supervisor 死而 driver 进程还在 —— ⛔ 不算「在跑」（AC3(b)）。
@@ -4978,7 +5008,7 @@ export function aliveness(root: string, kind: DriverKind): {
   // 有意义；缺失/已死/读不到启动时刻 ⇒ not-evaluated（null），⛔ 不与「新鲜」（false）同形。
   // AC-255：anchor 承载时「宿主陈旧」判定的对象是 **anchor 进程**（supervisor 已退役）——同一个直接量
   // （宿主启动时刻 vs 被监视源码 mtime），换的只是宿主的 pid 从哪来。
-  const hostPidForStaleness = host.hosted ? host.anchorPid : supervisorAlive ? supervisorPid : null;
+  const hostPidForStaleness = hosted ? host.anchorPid : supervisorAlive ? supervisorPid : null;
   const staleness = supervisorStaleness(root, kind, hostPidForStaleness);
   // ── gap-meta-anchorhosts：`running` 的回答从「承载进程活着」变成「承载进程活着 ∧ 该 kind 的循环
   // 还在推进」────────────────────────────────────────────────────────────────────────────────────
@@ -4992,12 +5022,12 @@ export function aliveness(root: string, kind: DriverKind): {
   // 的 `startedAt`（同一个事实的第二个载体），⛔ 不回退成「没有宿主」——那会把一次 /proc 读失败
   // 报成 `no-host`。真的没有宿主（两处都读不到）⇒ `no-host`，那是**另一个**事实。
   let heartbeatHostStartedAt = staleness.supervisorStartedAt;
-  if (heartbeatHostStartedAt === null && host.hosted) {
+  if (heartbeatHostStartedAt === null && hosted) {
     const anchorStart = readAnchorStart(root);
     heartbeatHostStartedAt = anchorStart.evaluated ? anchorStart.started_at_ms : null;
   }
   const heartbeat = kindHeartbeat(root, kind, {
-    limitMs: kindSilenceMs(),
+    limitMs,
     hostStartedAtMs: heartbeatHostStartedAt,
   });
   const running = hostAlive && heartbeat.state !== "stalled";
@@ -5013,7 +5043,7 @@ export function aliveness(root: string, kind: DriverKind): {
     supervisorStale: staleness.state === "stale" ? true : staleness.state === "fresh" ? false : null,
     sourceWatch: staleness.sourceWatch,
     sourceWatchDir: staleness.sourceWatchDir,
-    host: host.hosted ? "anchor" : "supervisor",
+    host: hosted ? "anchor" : "supervisor",
     anchorPid: host.anchorPid,
     heartbeat,
   };

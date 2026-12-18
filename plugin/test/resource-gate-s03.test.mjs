@@ -25,7 +25,7 @@
 // SPLIT from resource-gate.test.mjs by gap-suite-split-15-over-30s-test-files — shard 3/8 (8 tests). Shared fixtures: ./helpers/resource-gate-harness.mjs (single source).
 
 import { test } from "node:test";
-import { HOST_SHARE_SINGLE, REPO_ROOT, assert, concurrentSuiteSlots, currentDefaultConcurrency, defaultLaneCount, defaultTestConcurrency, derivedConcurrency, fs, hostParallelism, os, path, runGate, spawnSync, withSeams } from "./helpers/resource-gate-harness.mjs";
+import { HOST_SHARE_SINGLE, GATE, REPO_ROOT, assert, concurrentSuiteSlots, currentDefaultConcurrency, defaultLaneCount, defaultTestConcurrency, derivedConcurrency, fs, hostParallelism, os, path, runGate, spawnSync, withSeams } from "./helpers/resource-gate-harness.mjs";
 
 test("gate FAILS CLOSED when free -m is unreadable", () => {
   const r = runGate({ RESOURCE_GATE_TEST_CPU_AVG10: "10", RESOURCE_GATE_TEST_MEM_AVAIL_MB: "unmeasurable" }, ["--for", "full-suite"]);
@@ -222,3 +222,140 @@ test("AC2 (判据2) — two-suite real sample (16+8>16, load 29.23) replays as N
   assert.equal(oldFirst + oldSecond - nproc * oversub, 8, "pre-fix exceeded nproc×oversub by 8");
   assert.ok(oldFirst + oldSecond > nproc * oversub, "pre-fix 24 > 16 → red (structurally impossible under the pure formula)");
 });
+
+// ══ gap-resource-gate-swap-telemetry-not-veto — the SOURCE AUDIT, executable (not a one-off rg) ═════
+// The task's audit command (`rg -n "swap_kb|RG_SWAP_KB|RESOURCE_GATE_TEST_SWAP_KB"
+// plugin/scripts/resource-gate.sh`) can only describe the file as it is today. This is the same
+// judgment as a predicate over the source text, so it runs on the REAL file AND on MUTATED copies of
+// it — it can be shown to take false (a swap→verdict path reds; a deleted telemetry field reds), which
+// a passing `rg` cannot. Judged BY POSITION (CLAUDE.md 硬规则 2): a swap word inside a comment or a
+// printf is not a hit — the statement it sits in is.
+const SWAP_WORD = /swap/i;
+// `m` so the SAME regex both locates the markers line-by-line AND can splice a mutation into the
+// source string (a non-multiline `^` matches only the start of the whole file — the mutation then
+// silently does nothing and the negative control proves nothing).
+const VERDICT_REGION_START = /^VERDICT=""; REASON=""; CLASSIFICATION=""$/m;
+const VERDICT_REGION_END = /^# --suite-admission/m;
+
+/** Every allowed position for a line that mentions swap. Each entry is [lane, predicate over the
+ *  TRIMMED line]. Reading lanes = the /proc reader + its test-seam apply; output lanes = the printed
+ *  label; telemetry lanes = the JSON export + the JSON fields. Anything else is a violation. */
+const SWAP_ALLOWED_POSITIONS = [
+  ["comment", (t) => t.startsWith("#")],
+  ["reading", (t) => /^(read_swap_kb|swap_used_kb_reading)\(\)/.test(t)],
+  ["reading-seam", (t) => /^swap_kb="\$\{RESOURCE_GATE_TEST_SWAP_KB:-\$\(read_swap_kb\)\}"$/.test(t)],
+  ["reading-seam", (t) => /^swap_used_kb="\$\{RESOURCE_GATE_TEST_SWAP_USED_KB:-\$\(swap_used_kb_reading\)\}"$/.test(t)],
+  ["output", (t) => /^swap_(used_)?label=/.test(t)],
+  ["output", (t) => /\$swap_label\b/.test(t)],
+  ["telemetry", (t) => /RG_SWAP_(USED_)?KB=/.test(t)],
+  ["telemetry", (t) => /"swap_(used_)?kb": num_int\(os\.environ\.get\("RG_SWAP_(USED_)?KB"\)\),/.test(t)],
+];
+
+/**
+ * Audit a resource-gate.sh SOURCE TEXT for swap→verdict coupling. Pure (no I/O) so the negative
+ * controls can feed it a mutated copy of the real source. Four-state honest, never a silent pass:
+ * `evaluated:false` when the verdict region cannot be located (硬规则 3b: 读不懂 ≠ 合格).
+ * Returns {evaluated, reason?, hits:[{n,line,lane}], violations:[{n,why,line}], telemetry:{…}}.
+ */
+function auditSwapSites(src) {
+  const lines = src.split("\n");
+  const regionStart = lines.findIndex((l) => VERDICT_REGION_START.test(l));
+  const regionEnd = lines.findIndex((l) => VERDICT_REGION_END.test(l));
+  if (regionStart < 0 || regionEnd < 0 || regionEnd < regionStart) {
+    return { evaluated: false, reason: "verdict region not located (start/end marker missing)", hits: [], violations: [], telemetry: {} };
+  }
+  const hits = [];
+  const violations = [];
+  lines.forEach((line, i) => {
+    if (!SWAP_WORD.test(line)) return;
+    const n = i + 1;
+    const t = line.trim();
+    // Rule 1 (position, whole file): a swap-reading line may never be the statement that assigns the
+    // verdict or the classification.
+    if (/VERDICT=|CLASSIFICATION=/.test(line)) {
+      violations.push({ n, why: "assigns VERDICT/CLASSIFICATION on a line that reads swap", line: t });
+      return;
+    }
+    // Rule 2: the line must sit in a data lane. The memory branch's DIAGNOSTIC wording (REASON only)
+    // is its own lane, and only inside the verdict region.
+    let lane = SWAP_ALLOWED_POSITIONS.find(([, pred]) => pred(t))?.[0] ?? null;
+    if (lane === null && i >= regionStart && i <= regionEnd && /\bREASON\b/.test(line)) lane = "reason-diagnostic";
+    if (lane === null) violations.push({ n, why: "swap appears outside every allowed lane (reading/output/telemetry/reason)", line: t });
+    else hits.push({ n, line: t, lane });
+  });
+  return {
+    evaluated: true,
+    hits,
+    violations,
+    telemetry: {
+      jsonCapacityField: lines.some((l) => /^\s*"swap_kb": num_int\(os\.environ\.get\("RG_SWAP_KB"\)\),$/.test(l)),
+      jsonUsageField: lines.some((l) => /^\s*"swap_used_kb": num_int\(os\.environ\.get\("RG_SWAP_USED_KB"\)\),$/.test(l)),
+      jsonExport: lines.some((l) => /RG_SWAP_KB="\$\{swap_kb:-0\}" RG_SWAP_USED_KB="\$\{swap_used_kb:-unreadable\}"/.test(l)),
+      textCapacityLabel: lines.some((l) => /^swap_label="swap=0"; if \[ "\$\{swap_kb:-0\}" != "0" \]; then swap_label=/.test(l)),
+      textUsageLabel: lines.some((l) => /^swap_used_label="unreadable"; case "\$\{swap_used_kb:-\}"/.test(l)),
+      reasonDiagnostic: hits.some((h) => h.lane === "reason-diagnostic"),
+    },
+  };
+}
+
+test("AC4 — every swap site is a reading/output/JSON-telemetry/test-seam position; no swap→VERDICT/CLASSIFICATION path", () => {
+  const src = fs.readFileSync(GATE, "utf8");
+  const a = auditSwapSites(src);
+  assert.equal(a.evaluated, true, `the audit must locate the verdict region — a source it cannot read is NOT a pass: ${a.reason}`);
+  // A vacuous pass (zero hits) would be indistinguishable from a clean file (硬规则 3b) — the audit
+  // must FIND the sites it is judging.
+  assert.ok(a.hits.length >= 8, `expected the swap telemetry sites (reader/seam/label/JSON/reason); found ${a.hits.length}:\n${JSON.stringify(a.hits, null, 2)}`);
+  assert.deepEqual(a.violations, [], `swap sites outside the allowed positions:\n${JSON.stringify(a.violations, null, 2)}`);
+  // Every lane the mechanism needs is present — telemetry is preserved, not removed to satisfy "no veto".
+  const { reasonDiagnostic, ...telemetryLanes } = a.telemetry;
+  assert.deepEqual(
+    telemetryLanes,
+    {
+      jsonCapacityField: true,
+      jsonUsageField: true,
+      jsonExport: true,
+      textCapacityLabel: true,
+      textUsageLabel: true,
+    },
+    "capacity AND usage must survive in BOTH the JSON telemetry and the printed line",
+  );
+  assert.equal(reasonDiagnostic, true, "the memory branch must still word the swap state as a DIAGNOSTIC (attribution)");
+  assert.ok(a.hits.some((h) => h.lane === "reading"), "the /proc/meminfo reader must be a swap site");
+  assert.ok(a.hits.some((h) => h.lane === "reading-seam"), "the RESOURCE_GATE_TEST_SWAP_* seams must be swap sites");
+  // …and the readings are REAL (not a literal): capacity from SwapTotal, usage from SwapTotal−SwapFree.
+  assert.match(src, /SwapTotal/, "swap capacity is read from /proc/meminfo");
+  assert.match(src, /SwapFree/, "swap usage is read from /proc/meminfo (total−free)");
+});
+
+test("AC4 negative control — the audit TOOK FALSE on mutated copies: an injected swap veto, a swap-driven wait flag, and a deleted telemetry field", () => {
+  const src = fs.readFileSync(GATE, "utf8");
+  const regionStart = VERDICT_REGION_START;
+
+  // (a) a swap reading that ASSIGNS the verdict (the exact regression the task forbids).
+  const vetoLine = `elif [ "\${swap_kb:-0}" != "0" ]; then VERDICT="WAIT"; CLASSIFICATION="swap-pressure"; REASON="swap full"`;
+  const vetoed = src.replace(regionStart, (m) => `${m}\n${vetoLine}`);
+  assert.notEqual(vetoed, src, "mutation (a) must actually change the source");
+  const av = auditSwapSites(vetoed);
+  assert.equal(av.evaluated, true);
+  assert.ok(
+    av.violations.some((v) => /VERDICT\/CLASSIFICATION/.test(v.why)),
+    `(a) an injected swap→WAIT must be caught, got:\n${JSON.stringify(av.violations, null, 2)}`,
+  );
+
+  // (b) a swap reading that drives another decision flag (no VERDICT= on the line — only the POSITION
+  // check can catch this one, which is why Rule 2 exists).
+  const flagLine = `if [ "\${swap_kb:-0}" -gt 0 ]; then mem_wait=1; fi`;
+  const flagged = src.replace(regionStart, (m) => `${m}\n${flagLine}`);
+  const af = auditSwapSites(flagged);
+  assert.ok(
+    af.violations.some((v) => /outside every allowed lane/.test(v.why)),
+    `(b) a swap-driven wait flag must be caught, got:\n${JSON.stringify(af.violations, null, 2)}`,
+  );
+
+  // (c) deleting the telemetry field must RED the telemetry-present clause (removing the reading is not
+  // a legal way to satisfy "swap is not a veto" — the DoD forbids it).
+  const stripped = src.replace(/^\s*"swap_used_kb": num_int.*\n/m, "");
+  assert.notEqual(stripped, src, "mutation (c) must actually change the source");
+  assert.equal(auditSwapSites(stripped).telemetry.jsonUsageField, false, "(c) a deleted usage field must be visible to the audit");
+});
+
