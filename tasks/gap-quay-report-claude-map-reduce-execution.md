@@ -1,7 +1,7 @@
 ---
 id: gap-quay-report-claude-map-reduce-execution
 title: Execute full-history report map-reduce through Quay's Claude launcher
-status: ready
+status: done
 labels:
   - gap
 parent: null
