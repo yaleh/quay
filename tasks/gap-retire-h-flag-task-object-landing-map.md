@@ -65,7 +65,10 @@ resume    先写映射载体 → 再删除 → 复跑三处检查；任一步完
 
 ## Blocker
 
-**2026-12-18T07:44:22.112Z — worker 未落地（exited-not-landed）**
+**2026-12-18T07:48:53.646Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- 未落地原因：step=merge-develop: Auto-merging tasks/gap-retire-h-flag-task-object-landing-map.md
+CONFLICT (content): Merge conflict in tasks/gap-retire-h-flag-task-object-landing-map.md
+Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
+- session_id：9a1ea5ae-5e42-4179-9d1a-a8335beb7cc9
