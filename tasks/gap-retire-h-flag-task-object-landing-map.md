@@ -1,7 +1,7 @@
 ---
 id: gap-retire-h-flag-task-object-landing-map
 title: 先出落点映射再退役 CLI -h 实体化出的伪任务对象 tasks/-h.md（AC-997）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
