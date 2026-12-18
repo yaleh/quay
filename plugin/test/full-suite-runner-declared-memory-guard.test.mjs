@@ -28,7 +28,7 @@ import path from "node:path";
 
 // The shared-host split's ONE implementation lives in driver-runtime.ts (⛔ no second copy of the
 // formula here — 硬规则 5b); the project-blind fraction's ONE implementation lives in Core's leaf.
-import { sharedHostCeilingBytes, listSharedHostScopes } from "../scripts/driver-runtime.ts";
+import { sharedHostCeilingBytes, listSharedHostScopes, SHARED_HOST_MIN_CEILING_BYTES } from "../scripts/driver-runtime.ts";
 import { defaultScopeMemoryMax, SCOPE_ENVELOPE_HOST_FRACTION } from "../../packages/quay/src/systemd-scope.ts";
 import {
   suiteHostGuard,
@@ -162,6 +162,109 @@ test("AC2 (production wiring, negative control) — an UNDECLARED ceiling still 
       // The split is stable across the resolver's read ⇒ assert the exact rule that produced the guard.
       assert.equal(resolved.hostGuardBytes, sharedHostCeilingBytes(total, nBefore), "the DEFAULT path still goes through the split");
     }
+  } finally {
+    if (saved === undefined) delete process.env.QUAY_SUITE_MEMORY_MAX;
+    else process.env.QUAY_SUITE_MEMORY_MAX = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── gap-suite-memory-policy-provenance-0-5-comment-drift ────────────────────────────────────────
+// The three PROVENANCE paths the guardrail can take, each pinned separately (硬规则 3b — 「按规则不适用」
+// 与「读不出来」与「算出来就是它」不得共用一个取值):
+//   (a) EXPLICIT declaration  ⇒ rule=project-blind, the split was NOT applied (splitBytes null by rule)
+//   (b) DEFAULT declaration   ⇒ rule=shared-host-split, the split WAS evaluated
+//   (c) sibling count null    ⇒ rule=shared-host-split, the count was NOT evaluated (⛔ not 0)
+// Boundary readings: 8 GiB and 32 GiB effective totals with 25 siblings, deterministic on any host.
+
+const PROV_GIB = 1024 ** 3;
+
+test("PROVENANCE (a) — an EXPLICIT declaration names the project-blind rule and records the split as NOT APPLIED", () => {
+  const effective = 32 * PROV_GIB;
+  const declared = { value: "32G", source: "env" };
+  const guard = suiteHostGuard({ effectiveTotalMemBytes: effective, declared, siblingScopeCount: 25 });
+  assert.equal(guard.rule, "project-blind");
+  assert.equal(guard.provenance.effectiveTotalMemBytes, effective, "the effective total that entered the derivation");
+  assert.equal(guard.provenance.projectBlindBytes, 16 * PROV_GIB, "0.5 × 32 GiB");
+  assert.equal(guard.provenance.siblingScopeCount, 25, "the count is still RECORDED (it is a reading), even though this rule ignores it");
+  assert.equal(guard.provenance.splitBytes, null, "the split was NOT applied ⇒ its own null, ⛔ not 0 and ⛔ not a computed number");
+  assert.equal(guard.provenance.candidateBytes, null, "no candidate was formed");
+  assert.equal(guard.provenance.chosenBytes, 16 * PROV_GIB, "the chosen guardrail IS the project-blind value");
+  assert.equal(guard.provenance.bindingTerm, "project-blind");
+  assert.match(guard.provenance.reason, /not applied/, "the null split says WHY it is null (rule, not a failed reading)");
+  assert.equal(guard.hostGuardBytes, guard.provenance.chosenBytes, "the guardrail and its provenance cannot disagree");
+});
+
+test("PROVENANCE (b) — the DEFAULT declaration (8 GiB × 25 siblings) evaluates the split and still names project-blind as the binder", () => {
+  const effective = 8 * PROV_GIB;
+  const declared = { value: SUITE_MEMORY_MAX_DEFAULT, source: "default" };
+  const guard = suiteHostGuard({ effectiveTotalMemBytes: effective, declared, siblingScopeCount: 25 });
+  assert.equal(guard.rule, "shared-host-split", "the project-blind default keeps the split rule");
+  assert.equal(guard.provenance.siblingScopeCount, 25);
+  assert.equal(guard.provenance.splitBytes, Math.floor(effective / 26), "≈315 MiB — a real split value was computed");
+  assert.equal(guard.provenance.floorBytes, SHARED_HOST_MIN_CEILING_BYTES, "the absolute floor is recorded next to it");
+  assert.equal(guard.provenance.candidateBytes, SHARED_HOST_MIN_CEILING_BYTES, "max(split, floor) = the floor");
+  assert.equal(guard.provenance.chosenBytes, 4 * PROV_GIB, "min(project-blind 4 GiB, 26 GiB) = 4 GiB");
+  assert.equal(guard.provenance.bindingTerm, "project-blind", "⇒ the ancestor-derived project-blind value is the binder, ⛔ not the split");
+  assert.equal(guard.hostGuardBytes, 4 * PROV_GIB);
+  // The applied ceiling: the 16G default is ABOVE this host's guardrail, so the guard binds (named).
+  const decision = suiteMemoryMax({ effectiveTotalMemBytes: effective, declared, hostGuard: guard });
+  assert.equal(decision.memoryMax, String(4 * PROV_GIB));
+  assert.equal(decision.bound, "host-guard");
+  assert.match(decision.reason, /guard rule: shared-host-split/, "the clamp NAMES the rule that produced the bound");
+});
+
+test("PROVENANCE (c) — a NULL sibling count is not-evaluated, and the evidence keeps it distinct from 0 siblings", () => {
+  const effective = 8 * PROV_GIB;
+  const declared = { value: SUITE_MEMORY_MAX_DEFAULT, source: "default" };
+  const unknown = suiteHostGuard({ effectiveTotalMemBytes: effective, declared, siblingScopeCount: null });
+  const zero = suiteHostGuard({ effectiveTotalMemBytes: effective, declared, siblingScopeCount: 0 });
+  assert.equal(unknown.provenance.siblingScopeCount, null, "null stays null (⛔ 缺值 ≠ 0)");
+  assert.equal(unknown.provenance.splitBytes, null);
+  assert.equal(unknown.provenance.candidateBytes, null);
+  assert.match(unknown.provenance.reason, /NOT evaluated/, "a NAMED unknown, ⛔ not a silent fallback");
+  assert.equal(unknown.provenance.chosenBytes, unknown.provenance.projectBlindBytes, "the fallback ceiling is the project-blind value");
+  // …and the zero-sibling arm is a REAL derivation with real addends.
+  assert.equal(zero.provenance.siblingScopeCount, 0);
+  assert.equal(zero.provenance.splitBytes, effective, "host/(0+1) = the whole effective total");
+  assert.equal(zero.provenance.bindingTerm, "project-blind");
+  // The two arms are byte-identical here — precisely why the record must not be a bare byte count.
+  assert.equal(unknown.provenance.chosenBytes, zero.provenance.chosenBytes, "same ceiling, different provenance");
+  assert.notEqual(unknown.provenance.splitBytes, zero.provenance.splitBytes, "…and the provenance tells them apart");
+});
+
+test("PROVENANCE (production wiring) — resolveSuiteMemoryMax carries hostGuardRule + guardProvenance from the REAL resolution", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-policy-provenance-"));
+  const saved = process.env.QUAY_SUITE_MEMORY_MAX;
+  delete process.env.QUAY_SUITE_MEMORY_MAX;
+  try {
+    const total = readEffectiveTotalMemBytes();
+    const nBefore = listSharedHostScopes().count;
+    const policy = resolveSuiteMemoryMax(dir);
+    const nAfter = listSharedHostScopes().count;
+    assert.equal(policy.hostGuardRule, "shared-host-split", "no declaration ⇒ the split rule selected the guardrail");
+    assert.equal(policy.guardProvenance.effectiveTotalMemBytes, total, "the recorded effective total is the direct reading");
+    assert.equal(
+      policy.guardProvenance.projectBlindBytes,
+      Number(defaultScopeMemoryMax(total, SCOPE_ENVELOPE_HOST_FRACTION)),
+      "the recorded project-blind addend IS the shared pure derivation",
+    );
+    assert.equal(policy.guardProvenance.floorBytes, SHARED_HOST_MIN_CEILING_BYTES, "the absolute floor rides along");
+    assert.equal(policy.guardProvenance.chosenBytes, policy.hostGuardBytes, "the provenance's chosen value is the policy's guardrail (⛔ no second number)");
+    if (nBefore !== null && nBefore === nAfter) {
+      // Stable across the resolver's own read ⇒ pin the exact addends it must have used.
+      assert.equal(policy.guardProvenance.siblingScopeCount, nBefore);
+      assert.equal(policy.guardProvenance.splitBytes, Math.floor(total / (nBefore + 1)));
+      assert.equal(policy.guardProvenance.candidateBytes, Math.max(Math.floor(total / (nBefore + 1)), SHARED_HOST_MIN_CEILING_BYTES));
+    } else {
+      // The count moved between the two reads ⇒ only the "not fabricated" contract is assertable.
+      assert.equal(
+        policy.guardProvenance.siblingScopeCount === null || typeof policy.guardProvenance.siblingScopeCount === "number",
+        true,
+        "the count is a real reading or the explicit null",
+      );
+    }
+    assert.equal(typeof policy.guardProvenance.reason === "string" || policy.guardProvenance.reason === null, true);
   } finally {
     if (saved === undefined) delete process.env.QUAY_SUITE_MEMORY_MAX;
     else process.env.QUAY_SUITE_MEMORY_MAX = saved;
