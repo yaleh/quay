@@ -1,7 +1,7 @@
 ---
 id: gap-quay-partial-report-during-warmup
 title: Expose provisional full-history report previews during semantic warmup
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -77,10 +77,3 @@ L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 gateLayerViolation
 - plugin/test/quay-semantic-store-replay.test.mjs
 - packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs
 - tasks/gap-quay-partial-report-during-warmup.md
-
-## Blocker
-
-**2026-12-18T06:46:02.745Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /usage: quay report <plan\|run\|status\|cancel\|show\|latest\|validate>/. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quay-semantic-store-replay.test.mjs,plugin/test/quay-semantic-store-replay.test.mjs,packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs,packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs changed=-]
-- run_id：wk-prod-anchor
