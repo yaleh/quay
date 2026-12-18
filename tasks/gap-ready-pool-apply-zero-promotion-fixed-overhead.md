@@ -1,7 +1,7 @@
 ---
 id: gap-ready-pool-apply-zero-promotion-fixed-overhead
 title: ready-pool-check --apply 零晋升路径消除 2.5s 固定开销（短路同步 + 内容寻址 memo + batch 读取）
-status: ready
+status: done
 labels: []
 parent: null
 children: []
