@@ -506,18 +506,24 @@ Options:
 
 Exit codes: 0 = a well-formed reading (ok true OR false); 2 = usage error (unreadable argv).`;
 
+/** A usage error whose message was ALREADY written to stderr by its thrower — the entry catch must
+ *  not print it a second time. It exists because `intFlag` is called from inside an argument list,
+ *  where `return` would return from the arrow rather than from `main`. */
+class UsageError extends Error {}
+
 async function main(): Promise<void> {
   const argv = process.argv;
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(USAGE + "\n");
-    process.exit(0);
+    return;
   }
   const root = flagValue(argv, "--root") ?? process.cwd();
   const callId = flagValue(argv, "--call-id");
   const kind = flagValue(argv, "--kind");
   if (!callId || (kind !== "map" && kind !== "reduce")) {
     process.stderr.write("report-model-host: --call-id and --kind <map|reduce> are required\n" + USAGE + "\n");
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   const intFlag = (name: string, dflt: number, min = 1): number => {
     const raw = flagValue(argv, name);
@@ -525,7 +531,7 @@ async function main(): Promise<void> {
     const n = Number(raw);
     if (!Number.isInteger(n) || n < min) {
       process.stderr.write(`report-model-host: ${name} requires an integer >= ${min} (got ${JSON.stringify(raw)})\n`);
-      process.exit(2);
+      throw new UsageError(`${name} requires an integer >= ${min}`);
     }
     return n;
   };
@@ -534,11 +540,13 @@ async function main(): Promise<void> {
     prompt = fs.readFileSync(0, "utf8");
   } catch (e) {
     process.stderr.write(`report-model-host: could not read the prompt from stdin: ${(e as Error).message}\n`);
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   if (prompt.trim() === "") {
     process.stderr.write("report-model-host: the prompt on stdin is empty\n");
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   const result = await runReportModelHost({
     root: path.resolve(root),
@@ -555,12 +563,17 @@ async function main(): Promise<void> {
     },
   });
   process.stdout.write(JSON.stringify(result) + "\n");
-  process.exit(0);
+  // ⛔ NOT `process.exit(0)` here: `process.stdout` to a PIPE is written ASYNCHRONOUSLY, so exiting in
+  // the same tick terminates the process before libuv flushes and the consumer (`report-model-call.ts`
+  // spawns this host with piped stdio) receives a truncated answer. Leaving the exit code alone and
+  // letting the loop drain is the safe form (gap-ac305-sh-census-json-pipe-exit-truncation).
 }
 
 if (isDirectEntrySafe("report-model-host")) {
   main().catch((e) => {
-    process.stderr.write(`report-model-host: ${(e as Error)?.message ?? String(e)}\n`);
-    process.exit(2);
+    if (!(e instanceof UsageError)) {
+      process.stderr.write(`report-model-host: ${(e as Error)?.message ?? String(e)}\n`);
+    }
+    process.exitCode = 2;
   });
 }
