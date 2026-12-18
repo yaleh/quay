@@ -1,7 +1,7 @@
 ---
 id: gap-task-object-h-flag-landing-map-then-retire
 title: 先出落点映射再退役由 CLI -h 帮助标志实体化出来的伪任务对象 tasks/-h.md
-status: todo
+status: needs-human
 labels: []
 parent: null
 children: []
@@ -51,3 +51,9 @@ resume    先写映射载体 → 再删除 → 复跑三处检查；任一步完
 
 - `tasks/-h.md`
 - `tasks/gap-task-object-h-flag-landing-map-then-retire.md`
+
+## Needs-Human
+
+**执行 2026-12-18T05:01:58.584Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[删除已合入 develop，历史可查。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
