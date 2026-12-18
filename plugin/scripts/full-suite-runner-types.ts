@@ -20,6 +20,11 @@
 
 import type { PerFileRecord } from "./measure-trend-check.ts";
 import type { PhaseDiffRecord } from "./suite-accounting.ts";
+// gap-suite-memory-policy-provenance-0-5-comment-drift — the shared-host ceiling's ADDENDS live next to
+// the formula that computes them (driver-runtime.ts), so the evidence type reuses them instead of
+// declaring a second, drift-prone copy. TYPE-ONLY: it is erased at runtime, and driver-runtime.ts does
+// not import this module, so no cycle (value or type) is created.
+import type { SharedHostCeilingProvenance } from "./driver-runtime.ts";
 
 export type SuiteStateValue = "running" | "green" | "red";
 
@@ -723,6 +728,22 @@ export interface SuiteMemoryMaxPolicy {
   /** Whether that estimate reached/exceeded the host guardrail (i.e. the guard would have bound);
    *  `null` when the estimate could not be computed. */
   laneScaledExceedsHostGuard: boolean | null;
+  /** gap-suite-memory-policy-provenance-0-5-comment-drift — WHICH rule selected `hostGuardBytes`:
+   *  - `"project-blind"` = the ceiling was DECLARED (config/env) ⇒ the guardrail is the project-blind
+   *    fraction and the shared-host split was **not applied at all** (its `splitBytes` is `null`
+   *    by rule, ⛔ not by a failed reading);
+   *  - `"shared-host-split"` = the project-blind DEFAULT ⇒ the split was evaluated and bounded it.
+   *  ⚠️ The two rules produce the SAME byte count in some cases; reading `hostGuardBytes` alone
+   *  cannot tell them apart (硬规则 3b). `SuiteHostGuardRule` (full-suite-runner.ts) is the value's
+   *  home — this module cannot import it back without recreating the type cycle it exists to break,
+   *  so the union is restated here and MUST stay identical. */
+  hostGuardRule: "project-blind" | "shared-host-split";
+  /** The ADDENDS behind `hostGuardBytes` — effective total / project-blind value / sibling count /
+   *  split / floor / candidate / chosen / which term bound it, each with its own "not evaluated"
+   *  value. ⛔ A reader must never reverse-engineer these from the final byte count: on an 8 GiB
+   *  effective host with 25 siblings the project-blind value and the split-bounded value are
+   *  byte-identical (both 4 GiB), so the byte count alone cannot say WHICH bound produced it. */
+  guardProvenance: SharedHostCeilingProvenance;
 }
 
 export interface SuiteMemoryEvidence {

@@ -27,7 +27,7 @@ const HOST_SHARE_SINGLE = new URL("./fixtures/host-share-single.yml", import.met
 // The shared-host envelope's ONE implementation lives in driver-runtime.ts (see the long comment
 // there: `probe → runner-concurrency → driver-runtime` is an existing value-import chain, so adding
 // `driver-runtime → probe` would close a NEW cycle against a `valueSccs: 0` ratchet baseline).
-import { sharedHostCeilingBytes, listSharedHostScopes, SHARED_HOST_MIN_CEILING_BYTES, SHARED_HOST_OBSERVED_PEAK_BYTES } from "../scripts/driver-runtime.ts";
+import { sharedHostCeilingBytes, sharedHostCeilingProvenance, listSharedHostScopes, SHARED_HOST_MIN_CEILING_BYTES, SHARED_HOST_OBSERVED_PEAK_BYTES } from "../scripts/driver-runtime.ts";
 // The ONE lane-scaled derivation lives in Core's systemd-scope.ts leaf (imported by both the plugin
 // side and the serve host) — the AC3 host-shape tests drive THAT function, ⛔ not a copy of it here.
 import { defaultScopeMemoryMax, laneScaledScopeMemoryMax, SCOPE_ENVELOPE_LANE_HEADROOM, SCOPE_ENVELOPE_HOST_FRACTION } from "../../packages/quay/src/systemd-scope.ts";
@@ -2503,3 +2503,81 @@ test(
     }
   },
 );
+
+// ── gap-suite-memory-policy-provenance-0-5-comment-drift ─────────────────────────────────────────
+// The suite's MemoryMax guardrail used to be a bare byte count in the evidence. On an 8 GiB effective
+// host with 25 sibling scopes the two candidate rules produce the SAME bytes (4 GiB), so a reader
+// could not tell 「the ancestor cap bound it」 from 「the shared-host split bound it」 — the provenance
+// was missing, not merely unrecorded. These tests pin the ADDENDS (effective total / project-blind /
+// sibling count / split / floor / chosen / binding term) and, crucially, that a `null` sibling count
+// is its OWN "not evaluated" value rather than a fabricated 0.
+
+const PROV_GIB = 1024 ** 3;
+
+test("PROVENANCE — 8 GiB effective host × 25 siblings: the PROJECT-BLIND term is what binds (⛔ not the split)", () => {
+  const effective = 8 * PROV_GIB;
+  const p = sharedHostCeilingProvenance(effective, 25);
+  // The numbers themselves are asserted (not just the conclusion): each addend is recorded so the
+  // reading is reproducible without re-deriving the formula (硬规则 4 推论四: assert the premise).
+  assert.equal(p.effectiveTotalMemBytes, effective, "effective total recorded verbatim");
+  assert.equal(p.projectBlindBytes, 4 * PROV_GIB, "project-blind = SCOPE_ENVELOPE_HOST_FRACTION × 8 GiB = 4 GiB");
+  assert.equal(p.siblingScopeCount, 25, "the sibling count that entered the formula");
+  assert.equal(p.splitBytes, Math.floor(effective / 26), "split = floor(8 GiB / (25+1)) ≈ 315 MiB — recorded, not inferred");
+  assert.equal(p.floorBytes, SHARED_HOST_MIN_CEILING_BYTES, "the absolute floor is its own recorded addend");
+  assert.equal(p.candidateBytes, SHARED_HOST_MIN_CEILING_BYTES, "max(split, floor) = the floor (split is far below it)");
+  assert.equal(p.chosenBytes, 4 * PROV_GIB, "the final ceiling: min(project-blind, candidate) = 4 GiB");
+  assert.equal(p.bindingTerm, "project-blind", "…and the term that produced it NAMES the project-blind bound");
+  assert.equal(p.chosenBytes, sharedHostCeilingBytes(effective, 25), "the provenance and the ceiling agree byte-for-byte");
+  // The defect this recap fixes: `chosenBytes` alone cannot distinguish the two rules here.
+  assert.equal(p.chosenBytes, sharedHostCeilingBytes(effective, null), "8 GiB/25 and 8 GiB/not-evaluated are byte-identical ⇒ the byte count carries no provenance");
+  assert.equal(sharedHostCeilingProvenance(effective, null).bindingTerm, "project-blind", "the not-evaluated arm is a DIFFERENT provenance record for the SAME bytes");
+});
+
+test("PROVENANCE — 32 GiB effective host × 25 siblings: same rule, a different (still project-blind) ceiling", () => {
+  const effective = 32 * PROV_GIB;
+  const p = sharedHostCeilingProvenance(effective, 25);
+  assert.equal(p.projectBlindBytes, 16 * PROV_GIB, "project-blind = 0.5 × 32 GiB = 16 GiB");
+  assert.equal(p.splitBytes, Math.floor(effective / 26), "split = floor(32 GiB / 26) ≈ 1.2 GiB");
+  assert.equal(p.floorBytes, SHARED_HOST_MIN_CEILING_BYTES);
+  assert.equal(p.candidateBytes, SHARED_HOST_MIN_CEILING_BYTES, "the candidate is still the 26 GiB floor");
+  assert.equal(p.chosenBytes, 16 * PROV_GIB, "min(16 GiB, 26 GiB) = 16 GiB — the project-blind term binds again");
+  assert.equal(p.bindingTerm, "project-blind");
+  assert.equal(sharedHostCeilingBytes(effective, 25), 16 * PROV_GIB, "the ceiling this provenance describes");
+});
+
+test("PROVENANCE — a case where the SPLIT really binds, so `bindingTerm` is a discriminating value (⛔ not constant)", () => {
+  // 247.0 GiB (the 2026-10-15 reading) with 2 siblings: host/3 ≈ 82.3 GiB < the project-blind 123.5 GiB
+  // ⇒ the split is the binding term. Without a case like this, `bindingTerm: "project-blind"` above
+  // would be indistinguishable from a field that never changes (硬规则 4).
+  const effective = 265_182_715_904; // 247.0 GiB
+  const p = sharedHostCeilingProvenance(effective, 2);
+  assert.equal(p.projectBlindBytes, 132_591_357_952, "project-blind = 0.5 × 247.0 GiB ≈ 123.5 GiB");
+  assert.equal(p.splitBytes, Math.floor(effective / 3), "split = floor(247.0 GiB / 3) ≈ 82.3 GiB");
+  assert.ok(p.splitBytes > p.floorBytes, "the split is ABOVE the floor here (so the floor is not what binds)");
+  assert.ok(p.splitBytes < p.projectBlindBytes, "…and BELOW the project-blind bound");
+  assert.equal(p.bindingTerm, "split", "⇒ the split is named as the binding term");
+  assert.equal(p.chosenBytes, Math.floor(p.splitBytes / 4096) * 4096, "the chosen ceiling is the page-aligned split");
+  // …and with enough siblings the FLOOR binds instead (a third, distinct binding term).
+  const floored = sharedHostCeilingProvenance(effective, 17);
+  assert.equal(floored.bindingTerm, "floor", "17 siblings ⇒ floor(247/18) ≈ 13.7 GiB < 26 GiB ⇒ the floor binds");
+  assert.equal(floored.chosenBytes, SHARED_HOST_MIN_CEILING_BYTES);
+  const terms = new Set([p.bindingTerm, floored.bindingTerm, sharedHostCeilingProvenance(8 * PROV_GIB, 25).bindingTerm]);
+  assert.deepEqual([...terms].sort(), ["floor", "project-blind", "split"], "all three binding terms are reachable values");
+});
+
+test("PROVENANCE — a `null` sibling count is NOT EVALUATED (⛔ never a fabricated 0)", () => {
+  const effective = 64 * PROV_GIB;
+  const notEvaluated = sharedHostCeilingProvenance(effective, null);
+  const zero = sharedHostCeilingProvenance(effective, 0);
+  assert.equal(notEvaluated.siblingScopeCount, null, "the count keeps its own null (缺值 ≠ 0)");
+  assert.equal(notEvaluated.splitBytes, null, "no split was computed");
+  assert.equal(notEvaluated.candidateBytes, null);
+  assert.equal(notEvaluated.chosenBytes, notEvaluated.projectBlindBytes, "the ceiling falls back to the project-blind value");
+  assert.match(notEvaluated.reason, /NOT evaluated/, "…and the fallback carries a NAMED reason");
+  // 0 siblings is a REAL reading: the formula ran, and its addends are numbers.
+  assert.equal(zero.siblingScopeCount, 0, "0 is the 'read it, there are none' arm");
+  assert.equal(zero.splitBytes, Math.floor(effective / 1), "…with a real split (host/(0+1))");
+  assert.notEqual(notEvaluated.splitBytes, zero.splitBytes, "the two arms do NOT share a value");
+  // Both are byte-identical ceilings on this host — which is exactly why the provenance must differ.
+  assert.equal(notEvaluated.chosenBytes, zero.chosenBytes, "…while the final bytes coincide");
+});

@@ -171,7 +171,19 @@ import { runOnce, isRunnerInFlight, type SuiteState as TriggerSuiteState } from 
 // excluded). The runner snapshots that surface to DETECT a mid-round edit to a file the running round
 // reads — reuse the single source, never a hand-rolled copy (CLAUDE.md 硬规则 1).
 import { resolveAssertionSurface } from "./precommit-guard.ts";
-import { resolveKernelSibling, resolveKernelPluginRoot, sharedHostCeilingBytes, listSharedHostScopes, procStartTimeMs } from "./driver-runtime.ts";
+import {
+  resolveKernelSibling,
+  resolveKernelPluginRoot,
+  sharedHostCeilingBytes,
+  // gap-suite-memory-policy-provenance-0-5-comment-drift — the ceiling's ADDENDS come from the same
+  // module as the ceiling itself (⛔ not a second formula here, 硬规则 5b): the evidence must say which
+  // term bound the value instead of leaving it to be reverse-engineered from the byte count.
+  sharedHostCeilingProvenance,
+  SHARED_HOST_MIN_CEILING_BYTES,
+  listSharedHostScopes,
+  procStartTimeMs,
+  type SharedHostCeilingProvenance,
+} from "./driver-runtime.ts";
 import { getLoad1 } from "./checker-cost.ts";
 import { scanFamily, kindForFile } from "./known-load-sensitive.ts";
 // gap-leak-residue-per-run-namespace-isolation — the runner-level unified cleanup REUSES the
@@ -246,6 +258,7 @@ import type {
   TestsNotRun,
   SuiteRoundRecord,
   SuiteMemoryEvidence,
+  SuiteMemoryMaxPolicy,
   SuiteMemoryStatSample,
   SuiteMemoryTelemetry,
   SuiteConcurrencyReading,
@@ -264,6 +277,7 @@ export type {
   TestsNotRun,
   SuiteRoundRecord,
   SuiteMemoryEvidence,
+  SuiteMemoryMaxPolicy,
   SuiteMemoryStatSample,
   SuiteMemoryTelemetry,
   SuiteConcurrencyReading,
@@ -1176,7 +1190,8 @@ export type SystemdRunLimits = ResourceLimits;
  *  ⛔ 走 `memoryLayers:"ancestors"` 而不是 probe 默认的 "self"：外部容器/VM/slice 的上限设在
  *  **祖先层**上，只读本进程自己的 cgroup 目录会漏掉它；同时祖先遍历按 `QUAY_OWN_SCOPE_PREFIXES`
  *  跳过 quay 自己的 `quay-anchor-*`/`quay-serve-*`/`run-*` scope —— 那是我们自己设的护栏，
- *  喂进"推导新护栏"会形成反馈环（每嵌套一层就再乘一次 0.25）。**这条排除语义必须保留**：
+ *  喂进"推导新护栏"会形成反馈环（每嵌套一层就再乘一次宿主比例 `SCOPE_ENVELOPE_HOST_FRACTION`）。
+ *  **这条排除语义必须保留**：
  *  本机（128核）进程实际就跑在 `quay-anchor-*.scope`（实测 memory.max=66295676928B）里，
  *  吞掉它会让派生值掉到 16G 上限以下、argv 不再逐字节不变。
  *
@@ -1491,27 +1506,35 @@ export interface SuiteHostGuard {
   reason: string;
   /** The live same-kind scope count the split used; `null` = **not evaluated** (缺值 ≠ 0). */
   siblingScopeCount: number | null;
+  /** The ADDENDS behind `hostGuardBytes` (gap-suite-memory-policy-provenance-0-5-comment-drift):
+   *  effective total / project-blind value / split / floor / candidate / chosen / **which term bound
+   *  it**. On an 8 GiB effective host with 25 siblings the split-bounded and project-blind ceilings are
+   *  byte-identical (4 GiB), so `hostGuardBytes` ALONE cannot say which bound produced it — this can.
+   *  ⛔ `chosenBytes: null` = the formula was not evaluated; it is never a fabricated 0/one-page. */
+  provenance: SharedHostCeilingProvenance;
 }
 
 /** Pick the suite's host-relative guardrail BY THE PROVENANCE OF THE DECLARED CEILING (人 2026-10-15 裁定).
  *
  *  ── 被修的缺陷 ─────────────────────────────────────────────────────────────────────────────────
- *  `sharedHostCeilingBytes` 的**共享宿主公平分摊**（`min(0.25 × host, max(host/(N+1), 26.0 GiB))`）与
+ *  `sharedHostCeilingBytes` 的**共享宿主公平分摊**（`min(F × host, max(host/(N+1), 26.0 GiB))`，
+ *  F = `SCOPE_ENVELOPE_HOST_FRACTION`）与
  *  声明值是**两条独立的规则**，而原代码把分摊值无条件当作声明的上界。本机（247.0 GiB 有效总量、17 个
  *  同类 scope）分摊值恰是 **26.00 GiB**，于是运维在 `.quay/config.yml` `suite: memory_max:` 或
  *  `QUAY_SUITE_MEMORY_MAX` 里写下的任何大于 26 GiB 的值都被**静默压回 26 GiB**（`bound: host-guard`）
- *  ——人写下的一行声明，被一条防「每个 scope 各自按 0.25 叠加」的规则吞掉了。
+ *  ——人写下的一行声明，被一条防「每个 scope 各自按 F 叠加」的规则吞掉了。
  *
  *  ── 分摊规则本来要防什么（⛔ 它没有被取消，只是换了适用面）───────────────────────────────────────
- *  分摊要防的是「**项目盲的默认值**在每个项目上各自按 0.25 套用 ⇒ N 个 scope 之和 = N × 0.25 × host」。
+ *  分摊要防的是「**项目盲的默认值**在每个项目上各自按 F 套用 ⇒ N 个 scope 之和 = N × F × host」。
  *  那个病只在**没人做过决定**时发作：`SUITE_MEMORY_MAX_DEFAULT` 是随仓库走的常量，每个 checkout 都一样。
  *  一旦有人显式声明，值就不再是「项目盲」的了 ⇒ 分摊规则的适用前提消失。
  *  ⇒ 显式声明（`declared.source === "env"`：config `suite: memory_max:` 或 `QUAY_SUITE_MEMORY_MAX`）时，
- *  上界退回**项目盲值** `defaultScopeMemoryMax(total, SCOPE_ENVELOPE_HOST_FRACTION)` = 0.25 × 有效总量
- *  （本机 66 295 676 928 B ≈ 61.74 GiB）；只有**缺省值**（`source === "default"`）才继续走多 scope 分摊。
+ *  上界退回**项目盲值** `defaultScopeMemoryMax(total, SCOPE_ENVELOPE_HOST_FRACTION)` = F × 有效总量
+ *  （本机 132 591 357 952 B ≈ 123.5 GiB）；只有**缺省值**（`source === "default"`）才继续走多 scope 分摊。
  *
- *  ⛔ 三样东西一个字都不改（人 2026-10-15 裁定）：`sharedHostCeilingBytes` 本身、0.25 比例、缺省
- *  `16G`。声明值超过 0.25 × 有效总量的，**仍**被压住（`bound: "host-guard"`，带具名原因）——只是压它的
+ *  ⛔ 三样东西一个字都不改（人 2026-10-15 裁定）：`sharedHostCeilingBytes` 本身、共享比例 F（值只在
+ *  `SCOPE_ENVELOPE_HOST_FRACTION` 上，⛔ 本注释不复制它）、缺省
+ *  `16G`。声明值超过 F × 有效总量的，**仍**被压住（`bound: "host-guard"`，带具名原因）——只是压它的
  *  上界从「分摊值」换成了「项目盲值」，而这条上界仍然是**宿主相对**的、仍随宿主大小缩放（硬规则 4 推论二：
  *  ⛔ 不是写死的字面值）。
  *
@@ -1535,8 +1558,26 @@ export function suiteHostGuard(opts: {
         `shared-host multi-scope split may not lower an operator's explicit declaration; the guardrail is the ` +
         `project-blind ${hostFraction} × the effective host total`,
       siblingScopeCount: opts.siblingScopeCount,
+      // ⛔ `splitBytes: null` here means **not applied by rule**, ⛔ NOT "a reading failed": the
+      // declared path never consults the split, so there is no split to report. `bindingTerm:
+      // "project-blind"` + `rule: "project-blind"` together say exactly that; a reader must not read
+      // the null as 0 siblings (硬规则 3b/6).
+      provenance: {
+        effectiveTotalMemBytes: opts.effectiveTotalMemBytes,
+        projectBlindBytes,
+        siblingScopeCount: opts.siblingScopeCount,
+        splitBytes: null,
+        floorBytes: SHARED_HOST_MIN_CEILING_BYTES,
+        candidateBytes: null,
+        chosenBytes: projectBlindBytes,
+        bindingTerm: "project-blind",
+        reason:
+          "the guardrail is the project-blind value BY RULE (the ceiling was declared) — the shared-host " +
+          "split was not applied, so splitBytes/candidateBytes are null by design (⛔ not a failed reading)",
+      },
     };
   }
+  const provenance = sharedHostCeilingProvenance(opts.effectiveTotalMemBytes, opts.siblingScopeCount, hostFraction);
   return {
     hostGuardBytes: sharedHostCeilingBytes(opts.effectiveTotalMemBytes, opts.siblingScopeCount, hostFraction),
     rule: "shared-host-split",
@@ -1545,6 +1586,7 @@ export function suiteHostGuard(opts: {
       `applied by every same-kind scope at once, so the shared-host split bounds it ` +
       `(${opts.siblingScopeCount === null ? "sibling count NOT evaluated" : `${opts.siblingScopeCount} sibling scope(s)`})`,
     siblingScopeCount: opts.siblingScopeCount,
+    provenance,
   };
 }
 
@@ -1552,7 +1594,7 @@ export function suiteMemoryMax(opts: {
   effectiveTotalMemBytes: number;
   declared: DeclaredSuiteMemoryMax;
   /** The caller's own host-relative guard (already page-aligned), e.g. the shared-host tightening.
-   *  ⛔ Absent ⇒ `floor(effective × 0.25)` from the shared pure function. */
+   *  ⛔ Absent ⇒ `floor(effective × SCOPE_ENVELOPE_HOST_FRACTION)` from the shared pure function. */
   hostGuardBytes?: number;
   /** The guardrail SELECTED by provenance (`suiteHostGuard`). ⛔ `hostGuardBytes` wins when both are
    *  supplied (an explicit byte count is the sharper statement); when only this is supplied its bytes
@@ -1609,7 +1651,8 @@ export const SUITE_MEMORY_MAX_DEFAULT = "16G";
  *
  *  ⛔ `siblingScopeCount: null` here is DELIBERATE, not "not evaluated by omission"
  *  (gap-suite-memorymax-default-nondeterministic-across-cgroup-scope): this function resolves the
- *  DEFAULT from the host's CAPACITY only (the project-blind `0.25 × effective` bound), ⛔ not from the
+ *  DEFAULT from the host's CAPACITY only (the project-blind `SCOPE_ENVELOPE_HOST_FRACTION × effective`
+ *  bound), ⛔ not from the
  *  live same-kind scope count. The count is process-local host state — two processes on the same host
  *  (a test process and a `systemd-run --scope` probe) see different counts, so consuming it here makes
  *  the "default" differ between them. The shared-host split is applied per RUN by
@@ -1686,11 +1729,8 @@ export function resolveSuiteMemoryMax(stateDir: string): SuiteMemoryMaxPolicy {
   // The guardrail is SELECTED by the declared ceiling's provenance (`suiteHostGuard`): an explicitly
   // declared ceiling (config/env) is bounded by the PROJECT-BLIND fraction, not by the shared-host
   // multi-scope split — the split is for the project-blind DEFAULT (人 2026-10-15 裁定).
-  const decision = suiteMemoryMax({
-    effectiveTotalMemBytes: effective,
-    declared,
-    hostGuard: suiteHostGuard({ effectiveTotalMemBytes: effective, declared, siblingScopeCount: listSharedHostScopes().count }),
-  });
+  const guard = suiteHostGuard({ effectiveTotalMemBytes: effective, declared, siblingScopeCount: listSharedHostScopes().count });
+  const decision = suiteMemoryMax({ effectiveTotalMemBytes: effective, declared, hostGuard: guard });
   const measured = readSuiteMemoryMeasurements(stateDir);
   const estimate = laneScaledScopeMemoryMax({
     effectiveTotalMemBytes: effective,
@@ -1707,6 +1747,13 @@ export function resolveSuiteMemoryMax(stateDir: string): SuiteMemoryMaxPolicy {
     declared: declared.value,
     declaredSource: declared.source,
     hostGuardBytes: decision.hostGuardBytes,
+    // gap-suite-memory-policy-provenance-0-5-comment-drift — the guardrail's ADDENDS ride into the
+    // evidence next to the byte count. ⛔ Without them, `hostGuardBytes: 4294967296` on an 8 GiB host
+    // is indistinguishable between 「the ancestor cap bound it」 and 「25 siblings split it down to it」
+    // (they are byte-identical there), and a reader has to reverse-engineer a provenance that was
+    // never recorded (硬规则 3b).
+    hostGuardRule: guard.rule,
+    guardProvenance: guard.provenance,
     headroom: estimate.headroom,
     actualConcurrency: measured.actualConcurrency,
     perFileHighWaterBytes: measured.perFileHighWaterBytes,
