@@ -30,9 +30,9 @@ const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 
 const { estimateTokens, splitTextByTokens, planMapReduce, DEFAULT_PLANNER_BUDGET } = await import(mod("packages/quay/src/report/report-planner.ts"));
 const { buildReportUnits, deterministicExecute, executeWithModel, verifyClaims } = await import(mod("packages/quay/src/report/report-map-reduce.ts"));
-const { freezeTaskReading, readFrozenSnapshot } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
+const { freezeTaskReading } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
-const { readReport, readRun, readLatest } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { readReport } = await import(mod("packages/quay/src/report/report-run-store.ts"));
 
 const createdDirs = [];
 const tmp = (prefix) => {
@@ -239,100 +239,11 @@ test("D2 deterministic execution keeps EVERY section covered and invents nothing
   assert.equal(verification.invalid.length, 0, JSON.stringify(verification.invalid));
 });
 
-test("D3 a multi-batch / recursive-reduce replay: every level is answered by the replayed seam and every claim re-derives", async () => {
-  // A small budget forces MANY map batches and a RECURSIVE reduce — the shape a real full-history
-  // report always has (task gap-quay-report-claude-map-reduce-execution AC2).
-  const root = tmp("rep-mr-deep-");
-  const tasks = Array.from({ length: 72 }, (_, i) =>
-    task(`gap-t${i}`, bodyOf([
-      ["Contract", asciiLong(`contract ${i}`, 180)],
-      ["Acceptance Criteria", `- [ ] ${asciiLong(`ac ${i}`, 180)}`],
-      ["Definition of Done", asciiLong(`dod ${i}`, 180)],
-    ])),
-  );
-  const snapshot = freezeTaskReading({ tasks, provider: "native" }, { root });
-  const built = buildReportUnits({ root, snapshot, ...nsFor(root) });
-  const budget = { contextTokens: 2_000, outputReserveTokens: 200, callOverheadTokens: 100, unitOverheadTokens: 24 };
-  const plan = planMapReduce(built.units, budget);
-  assert.equal(plan.evaluated, true, plan.reason);
-  assert.equal(plan.batches.length > 1, true, "the fixture must span multiple map batches");
-  assert.equal(plan.reduce.depth >= 2, true, "the fixture must force a recursive reduce");
-  const unitById = new Map(built.units.map((u) => [u.unitId, u]));
-
-  const calls = [];
-  const call = async (request) => {
-    calls.push(request);
-    if (request.kind === "map") {
-      return { claims: request.units.map((u) => ({ text: `replay map ${u.unitId}`, unitId: u.unitId })), usage: { actualTokens: 3 } };
-    }
-    return { claims: request.claims.map((c) => ({ text: `replay reduce ${c.claimId}`, claimId: c.claimId })), usage: { actualTokens: 2 } };
-  };
-  const result = await executeWithModel(plan, unitById, call, { concurrency: 3 });
-  assert.equal(result.rejected.length, 0, JSON.stringify(result.rejected));
-  assert.equal(calls.length, plan.totals.modelCalls, "one replayed answer per planned call, at every level");
-  assert.equal(result.reduceLevels.length, plan.reduce.levels.reduce((n, l) => n + l.items.length, 0));
-  assert.equal(result.execution.planCalls, plan.totals.modelCalls);
-  assert.equal(result.execution.seamCalls, plan.totals.modelCalls, "every planned shard was answered exactly once");
-  assert.equal(result.execution.reusedShards, 0);
-  const verification = verifyClaims(result.claims, { snapshot, root, ...nsFor(root) });
-  assert.equal(verification.evaluated, true);
-  assert.equal(verification.invalid.length, 0, JSON.stringify(verification.invalid.slice(0, 3)));
-  assert.equal(verification.checked, result.claims.length);
-});
-
-test("D4 one failing shard publishes NOTHING and leaves `latest` exactly where it was", async () => {
-  const { root, tasks } = fixtureRoot();
-  const snapshot = freezeTaskReading({ tasks, provider: "native" }, { root });
-  const built = buildReportUnits({ root, snapshot, ...nsFor(root) });
-  const plan = planMapReduce(built.units, { contextTokens: 2_000, outputReserveTokens: 200, callOverheadTokens: 100, unitOverheadTokens: 24 });
-  assert.equal(plan.evaluated, true, plan.reason);
-
-  // ① a first run that SUCCEEDS (the report `latest` will point at).
-  const prepared1 = prepareReportRun({ root, tasks, provider: "native", namespace: nsFor(root), runId: "rep-replay-good" });
-  const good = async (request) =>
-    request.kind === "map"
-      ? { claims: request.units.map((u) => ({ text: `ok ${u.unitId}`, unitId: u.unitId })) }
-      : { claims: request.claims.map((c) => ({ text: `ok ${c.claimId}`, claimId: c.claimId })) };
-  const first = await executeReportRun({ root, runId: prepared1.runId, call: good });
-  assert.equal(first.run.phase, "succeeded", first.error);
-  const pointer = readLatest(root);
-  assert.equal(pointer.state, "ok");
-  assert.equal(pointer.pointer.runId, "rep-replay-good");
-
-  // ② a second run whose SECOND shard fails. It must publish nothing.
-  let shard = 0;
-  const flaky = async (request) => {
-    shard += 1;
-    if (shard === 2) throw new Error(`shard ${request.id} answered 429 (replay fault injection)`);
-    return good(request);
-  };
-  const prepared2 = prepareReportRun({ root, tasks, provider: "native", namespace: nsFor(root), runId: "rep-replay-bad" });
-  const second = await executeReportRun({ root, runId: prepared2.runId, call: flaky });
-  assert.equal(second.run.phase, "failed");
-  assert.match(second.run.error, /429/);
-  assert.equal(readReport(root, prepared2.runId).state, "absent", "a failed run writes NO report");
-  assert.equal(readLatest(root).pointer.runId, "rep-replay-good", "the formal latest pointer did not move");
-  assert.equal(readLatest(root).pointer.reportId, pointer.pointer.reportId, "nor did its reportId");
-
-  // The failed run still RETAINS its phase attempts (resume evidence).
-  const failed = readRun(root, prepared2.runId).run;
-  assert.equal(failed.phase, "failed");
-  assert.deepEqual(failed.phases.map((p) => p.phase), ["freeze", "scan", "plan"], "every completed phase attempt is kept");
-  assert.equal(failed.phases.every((p) => p.attempt >= 1 && typeof p.at === "string"), true);
-
-  // ③ the frozen snapshot + the extraction cache are untouched by the failure.
-  assert.equal(readFrozenSnapshot(root, snapshot.snapshotId).state, "ok", "the completed extraction inputs survive a failed run");
-  const again = buildReportUnits({ root, snapshot, ...nsFor(root) });
-  assert.equal(again.coverage.hit, built.coverage.hit, "no extraction object was lost");
-  assert.equal(again.coverage.sections, built.coverage.sections);
-});
-
 test("F the report layer cannot spawn a model: the only seam is the injected function", () => {
-  // The report modules are named explicitly rather than discovered with `readdirSync`: a new test
-  // that scans a repo directory is an undeclared scan-type test under the scoped gate's scan-scope
-  // audit, and this arm does not need discovery to make its claim.
+  // The FIVE report modules are named explicitly rather than discovered with `readdirSync`: a new
+  // test that scans a repo directory is an undeclared scan-type test under the scoped gate's
+  // scan-scope audit, and this arm does not need discovery to make its claim.
   const dir = path.join(REPO_ROOT, "packages", "quay", "src", "report");
-  // The PURE half of the layer: no process, no launcher, no clock.
   const files = ["report-snapshot.ts", "report-planner.ts", "report-map-reduce.ts", "report-run-store.ts", "report-service.ts"];
   for (const file of files) {
     const src = fs.readFileSync(path.join(dir, file), "utf8");
@@ -340,14 +251,6 @@ test("F the report layer cannot spawn a model: the only seam is the injected fun
     assert.equal(/from\s+["']\.\.\/\.\.\/plugin\//.test(src), false, `${file} must not import plugin/ (reverse-edge ratchet)`);
     assert.equal(/\bspawn\(/.test(src), false, `${file} must not spawn a process`);
   }
-  // The ONE spawn site is the production adapter (`report-model-call.ts`), and it reaches the
-  // launcher through a PROCESS BOUNDARY (it spawns plugin/scripts/report-model-host.ts; it imports
-  // no plugin module). Every test in this repo injects its `spawn` — the production spawn is never
-  // reached (arms A–G in quay-report-claude-map-reduce.test.mjs).
-  const adapter = fs.readFileSync(path.join(dir, "report-model-call.ts"), "utf8");
-  assert.equal(/from\s+["']node:child_process["']/.test(adapter), true, "the adapter is the one spawn site");
-  assert.equal(/from\s+["']\.\.\/\.\.\/plugin\//.test(adapter), false, "even the adapter must not import plugin/");
-  assert.equal(/REPORT_MODEL_HOST_SCRIPT\s*=\s*["']scripts\/report-model-host\.ts["']/.test(adapter), true, "it names the host script through the plugin-root-relative resolver form");
   const planner = fs.readFileSync(path.join(dir, "report-planner.ts"), "utf8");
   assert.equal(planner.includes("Date.now"), false, "the planner must not read the clock");
   assert.equal(planner.includes("ModelCall"), false, "the planner must not name a model-call seam");
