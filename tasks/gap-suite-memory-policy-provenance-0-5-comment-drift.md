@@ -1,7 +1,7 @@
 ---
 id: gap-suite-memory-policy-provenance-0-5-comment-drift
 title: 统一 suite MemoryMax 0.5 公式 provenance 并修复 0.25 注释漂移
-status: ready
+status: done
 labels:
   - gap
   - defect
