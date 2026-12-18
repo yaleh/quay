@@ -2,7 +2,7 @@
 id: gap-worktree-branch-task-id-slug-suffix-unmatched
 title: worktree 自然命名 task/<ID>-<slug> 不被 matcher 绑定：fan-in 静默跳过、任务卡
   not-yet-flipped（MU-01/MU-02 两次实例）
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -39,7 +39,7 @@ extra:
 - [ ] AC3 歧义：task ids `MU-02` 与 `MU-02-foo`，name `MU-02-foo-bar` ⇒ suffix 方向两候选 ⇒ `unmatched`，不猜测；name `MU-02-foo` ⇒ `exact`；既有 `prefix` 方向测试不回归。
 - [ ] AC4 消费者集成：带 `task/<ID>-<slug>` worktree 的任务在 `ready-pool-check --json` 中不再被列为 `not-yet-flipped`；`worktreePathsForTask` 返回该 worktree；`exited-not-landed` + `mechanical_fan_in=null` 不再由“找不到 worktree”触发。
 - [ ] AC5 `bash scripts/test.sh --for-task gap-worktree-branch-task-id-slug-suffix-unmatched --allow-thin` 退出 0；`anti-drift-touches-check.ts` 报告所有实际变更在 Touches 内；类型检查通过；既有测试不删不跳。
-- [ ] AC6 生产读数：落地后在真实 worktree 上跑 `ready-pool-check --json` / matcher，记录带 suffix 的 worktree 是否正确绑定；若当轮没有真实 suffix 实例，明确写“fixture 证明实现，生产读数未取到”，不冒充。
+- [ ] AC6 生产读数：在真实 worktree（带 `task/<ID>-<slug>` 分支）上运行 `ready-pool-check --json` / matcher，记录带 suffix 的 worktree 是否正确绑定；若执行窗口没有真实 suffix 实例，明确写“fixture 证明实现，生产读数未取到”，不冒充。
 
 ## Definition of Done
 
@@ -55,9 +55,3 @@ extra:
 - plugin/test/ready-pool-check.test.mjs
 - plugin/test/worker-driver.test.mjs
 - tasks/gap-worktree-branch-task-id-slug-suffix-unmatched.md
-
-## Needs-Human
-
-**执行 2026-12-18T04:08:56.126Z — 连续修满重试上限仍不合格（标 needs-human）**
-
-- 阻碍原因：unsatisfiableUnannotatedAc=[AC6 生产读数：落地后在真实 worktree 上跑 `ready-pool-check --json` / matcher，记录带 suffix 的 worktree 是否正确绑定；若当轮没有真实 suffix 实例，明确写“fixture 证明实现，生产读数未取到”，不冒充。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
