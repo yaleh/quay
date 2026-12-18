@@ -1,7 +1,7 @@
 ---
 id: gap-quay-semantic-warmup-continuous-drain
 title: Add resumable continuous warmup drain for all dirty sections in one workspace
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -60,11 +60,3 @@ Real-run evidence (2026-12-18, bundle `.quay/ac-warmup-evidence.md` + `.quay/ac-
 - plugin/test/semantic-warmup-priority-resume.test.mjs (new)
 - plugin/test/semantic-warmup-lifecycle.test.mjs (new)
 - tasks/gap-quay-semantic-warmup-continuous-drain.md
-
-## Blocker
-
-**2026-12-18T02:55:56.756Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 未登记的载体 / unregistered carriers (code has a carrier name that docs/carrier-registry.json does not declare — add an entry): [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/carrier-registry-completeness.test.mjs,plugin/test/carrier-registry-completeness.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：ffc94a5a-bfce-4ca2-aad7-008ca7174620
