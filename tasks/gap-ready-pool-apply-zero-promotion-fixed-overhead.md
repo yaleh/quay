@@ -55,3 +55,4 @@ resume    短路 → 内容寻址 memo → batch 读取三步分步提交，任�
 - `plugin/scripts/task-schema.ts`
 - `plugin/scripts/driver-filters.ts`
 - `plugin/test/ready-pool-apply-memo.test.mjs`
+- `tasks/gap-ready-pool-apply-zero-promotion-fixed-overhead.md`
