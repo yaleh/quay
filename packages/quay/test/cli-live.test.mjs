@@ -86,6 +86,48 @@ test("AC1: `quay driver live --json` prints the in-flight set with taskId/pid/st
   }
 });
 
+// ── gap-observation-worker-process-name-from-profiles ─────────────────────────────────────────────
+// The verb reaches the /proc scan through `readLive(root, …)` → `readLiveWorkerProcesses("/proc", {root})`
+// — i.e. WITHOUT an explicit `-n` name, so the name is resolved from THIS workspace's
+// `.quay/profiles.yml` on every read. These two tests pin that the new carrier read is on the verb's
+// real path and cannot turn a read-only verb into a crash (硬规则 3b: 「读不懂」不得伪装成「没有在跑」 —
+// but it also must not throw; the verb answers with its own reading).
+test("gap-observation-worker-process-name-from-profiles: a differently-named worker profile is read, not crashed on", async () => {
+  const root = mkWorkspace("profile-name");
+  markDriverActive(root); // driver active ⇒ the /proc scan RUNS (the production path)
+  fs.writeFileSync(
+    path.join(root, ".quay", "profiles.yml"),
+    // A name no host process carries — so the deterministic expectation is "zero workers", but the
+    // reading must still be produced by the resolved name (not by a hardcoded literal).
+    "version: 1\nprofiles:\n  worker-default:\n    launcher: claude\nroles:\n  task-worker:\n    profile: worker-default\n    name: quay-driver-live-fixture-none-task-worker\n",
+  );
+  try {
+    const r = await runCli(["driver", "live", "--json", "--root", root]);
+    assert.equal(r.code, 0, `exit 0 (stderr: ${r.stderr})`);
+    const out = JSON.parse(r.stdout);
+    assert.ok(Array.isArray(out.inFlight), "inFlight is an array");
+    assert.deepEqual(out.inFlight, [], "no process carries the fixture name");
+    assert.equal(out.workerSignal.evaluated, true, "the scan DID run (the name was resolved, not skipped)");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("gap-observation-worker-process-name-from-profiles: an unreadable profiles carrier degrades, never throws", async () => {
+  const root = mkWorkspace("profile-broken");
+  markDriverActive(root);
+  fs.writeFileSync(path.join(root, ".quay", "profiles.yml"), "roles: [unclosed\n  - : :\n");
+  try {
+    const r = await runCli(["driver", "live", "--json", "--root", root]);
+    assert.equal(r.code, 0, `a broken carrier must not fail the read-only verb (stderr: ${r.stderr})`);
+    const out = JSON.parse(r.stdout);
+    assert.ok(Array.isArray(out.inFlight), "the answer is still a well-formed reading");
+    assert.equal(out.workerSignal.evaluated, true, "the scan still ran on the compatibility default");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("AC4: `workerSignal.evaluated` separates 'zero in flight' from 'not evaluated'", async () => {
   const active = mkWorkspace("ac4-active");
   const noDriver = mkWorkspace("ac4-nodriver");

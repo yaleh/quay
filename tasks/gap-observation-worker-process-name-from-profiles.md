@@ -1,7 +1,7 @@
 ---
 id: gap-observation-worker-process-name-from-profiles
 title: Core live worker 扫描从项目 profiles.yml 解析 task-worker 名而非硬编码 quay-task-worker
-status: ready
+status: done
 labels:
   - gap
   - defect

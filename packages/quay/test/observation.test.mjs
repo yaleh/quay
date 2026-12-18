@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
-import { parseVerificationRound, readLive, taskWorktreeOpen, readJournal, parseWorkerOutcomeRecords, parseWorkerOutcomeRecordsDetailed, readFanInAttempts, fanInAttemptFromRecord, workerInFlightTasks, workerDriverOnlineMs, workerTaskIdFromCmdline, readLiveWorkerProcesses, WORKER_PROCESS_NAME, WORKER_OUTCOME_REL, WORKER_ROUND_REL, isValidSessionId, sessionTranscriptPath, projectSlug, transcriptContentBlocks, parseTranscript, readTranscript, readTranscriptTail, readSession, parseClaudeAgentsJson, readTaskStatusAtRef, readTaskAtRefMeta, readTaskTitleMapAtRef, readTaskCommitTimesAtRef, readTaskCommitTimeAtRef, readTaskStatusMapAtRef, refreshDevelopRefCaches, clearTaskStatusRefCache, resetDevelopRefWalkCounts, getDevelopRefFullWalkCount, getDevelopRefBoundedWalkCount, LOOP_DRIVER_CHECK_REL, OBSERVER_REGISTRY_REL, runLoopDriverProbe, readManager, scriptBasename, RESOURCE_GATE_REL, RESOURCE_GATE_NAME, PROCESS_BUDGET_NAME, TASK_STATUS_DRIFT_CHECK_REL, TASK_STATUS_DRIFT_CHECK_NAME } from "../src/observation.ts";
+import { parseVerificationRound, readLive, taskWorktreeOpen, readJournal, parseWorkerOutcomeRecords, parseWorkerOutcomeRecordsDetailed, readFanInAttempts, fanInAttemptFromRecord, workerInFlightTasks, workerDriverOnlineMs, workerTaskIdFromCmdline, workerRepoRootFromCmdline, resolveWorkerProcessName, scanLiveWorkerProcesses, readLiveWorkerProcesses, WORKER_PROCESS_NAME, WORKER_OUTCOME_REL, WORKER_ROUND_REL, isValidSessionId, sessionTranscriptPath, projectSlug, transcriptContentBlocks, parseTranscript, readTranscript, readTranscriptTail, readSession, parseClaudeAgentsJson, readTaskStatusAtRef, readTaskAtRefMeta, readTaskTitleMapAtRef, readTaskCommitTimesAtRef, readTaskCommitTimeAtRef, readTaskStatusMapAtRef, refreshDevelopRefCaches, clearTaskStatusRefCache, resetDevelopRefWalkCounts, getDevelopRefFullWalkCount, getDevelopRefBoundedWalkCount, LOOP_DRIVER_CHECK_REL, OBSERVER_REGISTRY_REL, runLoopDriverProbe, readManager, scriptBasename, RESOURCE_GATE_REL, RESOURCE_GATE_NAME, PROCESS_BUDGET_NAME, TASK_STATUS_DRIFT_CHECK_REL, TASK_STATUS_DRIFT_CHECK_NAME } from "../src/observation.ts";
 import { resolvePluginScript, resolveOrchestrationFile } from "../src/core/plugin-root.ts";
 import { renderSessionPage } from "../src/serve/serve-handlers.ts";
 import { taskRunsBlock, handleTaskList } from "../src/serve/feat/serve-task.ts";
@@ -355,6 +355,223 @@ test("workerTaskIdFromCmdline: extracts the task id from a worker cmdline, null 
     "a worker cmdline with no Task: marker is null");
   assert.equal(workerTaskIdFromCmdline(`node ${WORKER_PROCESS_NAME} -p Task: gap-t. Repo root: /tmp/ws.`), "gap-t",
     "a short id stops at the full stop (word-boundary — no over-match onto a longer id)");
+  // An EMPTY needle is not a wildcard: every process cmdline `includes("")`, so accepting it would
+  // let a broken profiles carrier claim unrelated processes as workers.
+  assert.equal(workerTaskIdFromCmdline("node some-other-process --flag -p Task: X.", ""), null,
+    "an empty worker name matches nothing (never a wildcard)");
+});
+
+// ── gap-observation-worker-process-name-from-profiles ─────────────────────────────────────────────
+// The Core `/proc` scan used to require the literal `quay-task-worker` in the cmdline. Every
+// third-party workspace names its worker after itself, so a REAL in-flight worker never even reached
+// the `Task:` / `Repo root:` parsing: `quay driver live` / the In-flight UI answered 「nothing running」
+// while a task was actively being worked. The name is now read from the workspace's own
+// `.quay/profiles.yml` (`roles["task-worker"].name`), with the old literal kept ONLY as the
+// compatibility default when that carrier cannot be read.
+
+/** A temp workspace whose `.quay/profiles.yml` carries `roles["task-worker"].name` (or a raw body when
+ *  `roleName` is null). Returns the absolute root; callers clean up with the returned `cleanup`. */
+function profileWorkspace(tag, roleName, { raw = null, omitProfiles = false } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `quay-worker-name-${tag}-`));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".quay", "config.yml"), "provider: native\n");
+  if (!omitProfiles) {
+    const body = raw != null
+      ? raw
+      : "version: 1\nprofiles:\n  worker-default:\n    launcher: claude\nroles:\n  task-worker:\n    profile: worker-default\n" +
+        (roleName === null ? "" : `    name: ${roleName}\n`);
+    fs.writeFileSync(path.join(root, ".quay", "profiles.yml"), body);
+  }
+  return root;
+}
+
+test("AC1: a renamed project's worker cmdline is MISSED by the hardcoded name and READ by the profile name", () => {
+  // The real claudecodeui cmdline shape (measured on the live host): `-n <project>-task-worker` plus
+  // the machine-generated `Task: <id>. Repo root: <project>.` sentence.
+  const cmd =
+    "claude --settings {...} --model v4.1flash -n claudecodeui-task-worker -p " +
+    "You are a per-task worker … Task: MU-02. Repo root: /data/home/yale/work/claudecodeui. …";
+
+  // RED-FIRST control: with quay's own default name this IS a valid worker cmdline and still reads as
+  // "not a worker at all" — the pre-fix reading, stated explicitly so the test cannot pass vacuously.
+  assert.equal(workerTaskIdFromCmdline(cmd), null,
+    "control: the hardcoded quay-task-worker does NOT match a claudecodeui worker (the pre-fix miss)");
+  assert.equal(workerRepoRootFromCmdline(cmd), null,
+    "control: the repo-root parser is gated by the same hardcoded name");
+
+  // The workspace's declared name resolves the SAME cmdline.
+  assert.equal(workerTaskIdFromCmdline(cmd, "claudecodeui-task-worker"), "MU-02",
+    "with the profile name the task id is read back");
+  assert.equal(workerRepoRootFromCmdline(cmd, "claudecodeui-task-worker"), "/data/home/yale/work/claudecodeui",
+    "with the profile name the declared repo root is read back");
+
+  // …and the name comes out of the CARRIER, not out of the test's literal.
+  const root = profileWorkspace("ac1", "claudecodeui-task-worker");
+  try {
+    const reading = resolveWorkerProcessName(root);
+    assert.equal(reading.state, "resolved");
+    assert.equal(reading.fromProfiles, true);
+    assert.equal(reading.name, "claudecodeui-task-worker");
+    assert.equal(reading.reason, null);
+    assert.equal(workerTaskIdFromCmdline(cmd, reading.name), "MU-02",
+      "the resolved carrier name drives the parser");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC2: the /proc scan collects ONLY the root-matching project's worker, and flips with the root", () => {
+  const claudeRoot = profileWorkspace("ac2-claudecodeui", "claudecodeui-task-worker");
+  const quayRoot = profileWorkspace("ac2-quay", "quay-task-worker");
+  const fleetRoot = profileWorkspace("ac2-fleet", "quay-fleet-task-worker");
+  const procDir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-proc-names-"));
+  try {
+    fs.writeFileSync(path.join(procDir, "stat"), "cpu  0 0 0\nbtime 1724486400\n");
+    const statPid = (pid) => `${pid} (claude) S 1 ${pid} ${pid} 0 -1 4194560 10 0 0 0 0 0 0 0 20 0 1 0 10000 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n`;
+    const put = (pid, workerName, task, repoRoot) => {
+      fs.mkdirSync(path.join(procDir, pid));
+      fs.writeFileSync(
+        path.join(procDir, pid, "cmdline"),
+        `claude\x00-n\x00${workerName}\x00-p\x00${task == null ? "no task marker" : `Task: ${task}. Repo root: ${repoRoot}. rest`}\x00`,
+      );
+      fs.writeFileSync(path.join(procDir, pid, "stat"), statPid(pid));
+    };
+    put("100", "claudecodeui-task-worker", "MU-02", claudeRoot);
+    put("101", "quay-task-worker", "gap-quay-task", quayRoot);
+    put("102", "quay-fleet-task-worker", "fleet-task", fleetRoot);
+    put("103", "claudecodeui-task-worker", null); // right name, NO `Repo root:` marker
+
+    // Explicit name + root (the AC's pinned call shape).
+    assert.deepEqual(
+      readLiveWorkerProcesses(procDir, { root: claudeRoot, workerProcessName: "claudecodeui-task-worker" }).map((w) => w.taskId),
+      ["MU-02"],
+      "claudecodeui root: only the claudecodeui worker (quay/fleet workers and the marker-less one are excluded)",
+    );
+    // Same fake /proc, other root ⇒ the reverse answer. Same direction one more root over.
+    assert.deepEqual(
+      readLiveWorkerProcesses(procDir, { root: quayRoot, workerProcessName: "quay-task-worker" }).map((w) => w.taskId),
+      ["gap-quay-task"],
+      "quay root: only the quay worker",
+    );
+    assert.deepEqual(
+      readLiveWorkerProcesses(procDir, { root: fleetRoot, workerProcessName: "quay-fleet-task-worker" }).map((w) => w.taskId),
+      ["fleet-task"],
+      "fleet root: only the fleet worker",
+    );
+
+    // PRODUCTION SHAPE: `readLive`/`serve-task` pass ONLY `{root}` — the name must come from that
+    // root's own carrier, or the fix would not reach the surfaces it exists for.
+    assert.deepEqual(
+      scanLiveWorkerProcesses(procDir, { root: claudeRoot }).workers.map((w) => w.taskId),
+      ["MU-02"],
+      "without an explicit name the workspace's own profiles.yml drives the scan (production path)",
+    );
+    const productionReading = scanLiveWorkerProcesses(procDir, { root: claudeRoot });
+    assert.equal(productionReading.processName.state, "resolved");
+    assert.equal(productionReading.processName.fromProfiles, true);
+    assert.equal(productionReading.procState, "ok");
+
+    // The OLD default name is still the default when nothing is resolved — quay's own workspace keeps
+    // working with no carrier at all.
+    assert.deepEqual(
+      readLiveWorkerProcesses(procDir, { root: quayRoot, workerProcessName: WORKER_PROCESS_NAME }).map((w) => w.taskId),
+      ["gap-quay-task"],
+      "the historical name is still a valid explicit name (back-compat)",
+    );
+  } finally {
+    fs.rmSync(procDir, { recursive: true, force: true });
+    fs.rmSync(claudeRoot, { recursive: true, force: true });
+    fs.rmSync(quayRoot, { recursive: true, force: true });
+    fs.rmSync(fleetRoot, { recursive: true, force: true });
+  }
+});
+
+test("AC3: every profiles failure mode has its OWN named state, and is never mistaken for 'resolved, zero workers'", () => {
+  const cases = [
+    // [tag, roleName, opts, expected state]
+    ["absent", null, { omitProfiles: true }, "profiles-absent"],
+    ["invalid-yaml", null, { raw: "roles: [unclosed\n  - : :\n" }, "profiles-invalid-yaml"],
+    ["list-doc", null, { raw: "- just\n- a list\n" }, "profiles-invalid-shape"],
+    ["no-roles", null, { raw: "version: 1\nprofiles: {}\n" }, "role-missing"],
+    ["no-role", null, { raw: "version: 1\nroles:\n  manager:\n    name: quay-manager\n" }, "role-missing"],
+    ["name-missing", null, {}, "role-name-missing"],
+    ["name-empty", "\"\"", {}, "role-name-empty"],
+    ["name-blank", "\"   \"", {}, "role-name-empty"],
+  ];
+  const states = new Set();
+  for (const [tag, roleName, opts, expected] of cases) {
+    const root = profileWorkspace(`ac3-${tag}`, roleName, opts);
+    try {
+      const reading = resolveWorkerProcessName(root);
+      assert.equal(reading.state, expected, `${tag}: state must be "${expected}" (got "${reading.state}")`);
+      assert.equal(reading.fromProfiles, false, `${tag}: a fallback reading must NOT claim to come from profiles`);
+      assert.equal(reading.name, WORKER_PROCESS_NAME, `${tag}: the compatibility default is still usable`);
+      assert.equal(typeof reading.reason, "string", `${tag}: a fallback always names its cause`);
+      assert.ok(reading.reason.length > 0, `${tag}: the reason is not empty`);
+      assert.equal(reading.profilesPath, path.join(root, ".quay", "profiles.yml"),
+        `${tag}: the consulted carrier path is reported`);
+      states.add(reading.state);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+  // The four failure FAMILIES are four values, not one boolean — this is the actual assertion of AC3.
+  assert.deepEqual([...states].sort(), [
+    "profiles-absent", "profiles-invalid-shape", "profiles-invalid-yaml",
+    "role-missing", "role-name-empty", "role-name-missing",
+  ], "each failure mode keeps its own value (no collapse into a single 'not resolved')");
+
+  // NO ROOT: nothing was consulted — its own value, not `profiles-absent`.
+  assert.equal(resolveWorkerProcessName(null).state, "no-root");
+  assert.equal(resolveWorkerProcessName(undefined).state, "no-root");
+
+  // RESOLVED vs FALLBACK must be distinguishable AT THE SAME worker count. A workspace with an
+  // unreadable carrier and one with a resolved name both scan to zero workers here — the named
+  // reading is the ONLY thing that separates 「0 个 worker 在跑」 from 「名字没读出来」.
+  const broken = profileWorkspace("ac3-broken", null, { raw: "roles: [unclosed\n" });
+  const healthy = profileWorkspace("ac3-healthy", "claudecodeui-task-worker");
+  const emptyProc = fs.mkdtempSync(path.join(os.tmpdir(), "fake-proc-empty-"));
+  try {
+    const brokenScan = scanLiveWorkerProcesses(emptyProc, { root: broken });
+    const healthyScan = scanLiveWorkerProcesses(emptyProc, { root: healthy });
+    assert.equal(brokenScan.workers.length, 0);
+    assert.equal(healthyScan.workers.length, 0);
+    assert.notEqual(brokenScan.processName.state, healthyScan.processName.state,
+      "same worker count, DIFFERENT readings — the two are never the same value");
+    assert.equal(brokenScan.processName.state, "profiles-invalid-yaml");
+    assert.equal(healthyScan.processName.state, "resolved");
+
+    // /proc itself unreadable is a THIRD distinguishable fact.
+    const noProc = scanLiveWorkerProcesses("/nonexistent-proc-dir", { root: healthy });
+    assert.equal(noProc.procState, "unreadable", "/proc read failure is named, not folded into an empty set");
+    assert.deepEqual(noProc.workers, []);
+  } finally {
+    fs.rmSync(emptyProc, { recursive: true, force: true });
+    fs.rmSync(broken, { recursive: true, force: true });
+    fs.rmSync(healthy, { recursive: true, force: true });
+  }
+});
+
+test("AC3b: quay's own workspace (no profiles carrier) still scans `quay-task-worker`", () => {
+  const root = profileWorkspace("ac3b-no-profiles", null, { omitProfiles: true });
+  const procDir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-proc-default-"));
+  try {
+    fs.writeFileSync(path.join(procDir, "stat"), "cpu  0 0 0\nbtime 1724486400\n");
+    fs.mkdirSync(path.join(procDir, "200"));
+    fs.writeFileSync(path.join(procDir, "200", "cmdline"),
+      `claude\x00-n\x00${WORKER_PROCESS_NAME}\x00-p\x00Task: gap-legacy. Repo root: ${root}.\x00`);
+    fs.writeFileSync(path.join(procDir, "200", "stat"),
+      "200 (claude) S 1 200 200 0 -1 4194560 10 0 0 0 0 0 0 0 20 0 1 0 10000 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0\n");
+
+    const scan = scanLiveWorkerProcesses(procDir, { root });
+    assert.equal(scan.processName.state, "profiles-absent", "the carrier's absence is named…");
+    assert.equal(scan.processName.name, WORKER_PROCESS_NAME, "…and the historical name is what gets scanned");
+    assert.deepEqual(scan.workers.map((w) => w.taskId), ["gap-legacy"],
+      "a carrier-less workspace still finds its quay-task-worker (back-compat, not a regression)");
+  } finally {
+    fs.rmSync(procDir, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("readLiveWorkerProcesses: scans a fake /proc for worker cmdlines + start times (方向二)", () => {
