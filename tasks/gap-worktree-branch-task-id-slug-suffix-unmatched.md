@@ -2,7 +2,7 @@
 id: gap-worktree-branch-task-id-slug-suffix-unmatched
 title: worktree 自然命名 task/<ID>-<slug> 不被 matcher 绑定：fan-in 静默跳过、任务卡
   not-yet-flipped（MU-01/MU-02 两次实例）
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -55,3 +55,9 @@ extra:
 - plugin/test/ready-pool-check.test.mjs
 - plugin/test/worker-driver.test.mjs
 - tasks/gap-worktree-branch-task-id-slug-suffix-unmatched.md
+
+## Needs-Human
+
+**执行 2026-12-18T04:08:56.126Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[AC6 生产读数：落地后在真实 worktree 上跑 `ready-pool-check --json` / matcher，记录带 suffix 的 worktree 是否正确绑定；若当轮没有真实 suffix 实例，明确写“fixture 证明实现，生产读数未取到”，不冒充。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
