@@ -22,7 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { appendJsonlLineStrict, readFrontmatter } from "./gate-script-base.ts";
-import { parseTask, readDependsOn, readTaskStatusAtRef } from "./task-schema.ts";
+import { parseTask, readDependsOn, readTaskStatusAtRef, beginTaskStatusRefSnapshot, endTaskStatusRefSnapshot } from "./task-schema.ts";
 // 依赖边的三值判定核（judgeDepStatus / judgeDeps）与它旁边的 `depends_on` 投影同住一个 kernel 叶：
 // 产品侧 `task_check`（store.ts）与机制侧（本文件、ready-pool-check、slot-refill、portfolio-choice、
 // meta-driver、it0-split-or-commit）因此读同一个 function object。原先定义在本文件，2026-12-14 上移
@@ -1425,26 +1425,36 @@ export interface StatusAlignmentScan {
  *  （即 cur 侧比 develop 更前进）⇒ 记录 { rel → 胜者 status }（合并后回写用）。纯读取，无 LLM、无 I/O。
  *  直接导出以便单测（AC2）——CLAUDE.md：要紧的分支密集决策函数都有直接 import 单测。 */
 export function collectStatusAlignments(root: string, cur: string): StatusAlignmentScan {
-  const scan: StatusAlignmentScan = { alignments: new Map<string, string>(), ties: [], notEvaluated: [] };
-  for (const rel of listTaskFiles(root, cur)) {
-    const developStatus = statusAtRef(root, "develop", rel);
-    const curStatus = statusAtRef(root, cur, rel);
-    if (developStatus === curStatus) continue;
-    const resolved = resolveStatusPriority(developStatus, curStatus);
-    // 读不懂（词汇表外字面量 / 两侧皆缺）⇒ 未评估：⛔ 旧实现会在此让另一侧胜出（"garbage" vs "ready"
-    // ⇒ ready），把「无法评估」伪装成「已消解」——硬规则 3b。
-    if (resolved === null || resolved.startsWith(UNKNOWN_STATUS_PREFIX)) {
-      scan.notEvaluated.push({ rel, develop: developStatus, doc: curStatus, resolved: resolved ?? "<none-readable>" });
-      continue;
+  // ONE ref→oid pin for the whole scan: this function only READS (the merge/writes happen afterwards
+  // in semanticSyncDocToDevelop), so both refs are provably immovable inside it. Without the pin the
+  // content-addressed status reader would pay a `rev-parse` per call on top of its `git show`;
+  // with it, each call costs the ONE `git show` it always did (gap-ready-pool-apply-zero-promotion-
+  // fixed-overhead C2).
+  beginTaskStatusRefSnapshot(root, ["develop", cur]);
+  try {
+    const scan: StatusAlignmentScan = { alignments: new Map<string, string>(), ties: [], notEvaluated: [] };
+    for (const rel of listTaskFiles(root, cur)) {
+      const developStatus = statusAtRef(root, "develop", rel);
+      const curStatus = statusAtRef(root, cur, rel);
+      if (developStatus === curStatus) continue;
+      const resolved = resolveStatusPriority(developStatus, curStatus);
+      // 读不懂（词汇表外字面量 / 两侧皆缺）⇒ 未评估：⛔ 旧实现会在此让另一侧胜出（"garbage" vs "ready"
+      // ⇒ ready），把「无法评估」伪装成「已消解」——硬规则 3b。
+      if (resolved === null || resolved.startsWith(UNKNOWN_STATUS_PREFIX)) {
+        scan.notEvaluated.push({ rel, develop: developStatus, doc: curStatus, resolved: resolved ?? "<none-readable>" });
+        continue;
+      }
+      // 终态×终态（done vs superseded）：显式取舍（done 携带落地证据）⇒ 记录下来，⛔ 不静默。
+      if (isTerminalTaskStatus(developStatus) && isTerminalTaskStatus(curStatus)) {
+        scan.ties.push({ rel, develop: developStatus, doc: curStatus, resolved });
+      }
+      // 只回写「doc 侧更前进」的情形（resolved ≠ develop 侧）；develop 侧更前进由 -X theirs 已保证。
+      if (resolved !== developStatus) scan.alignments.set(rel, resolved);
     }
-    // 终态×终态（done vs superseded）：显式取舍（done 携带落地证据）⇒ 记录下来，⛔ 不静默。
-    if (isTerminalTaskStatus(developStatus) && isTerminalTaskStatus(curStatus)) {
-      scan.ties.push({ rel, develop: developStatus, doc: curStatus, resolved });
-    }
-    // 只回写「doc 侧更前进」的情形（resolved ≠ develop 侧）；develop 侧更前进由 -X theirs 已保证。
-    if (resolved !== developStatus) scan.alignments.set(rel, resolved);
+    return scan;
+  } finally {
+    endTaskStatusRefSnapshot(root);
   }
-  return scan;
 }
 
 /** 列出 cur 分支 tasks/ 下的任务文件相对路径（`git ls-tree`）。读失败 ⇒ 空表（fail-open：对齐是
@@ -1727,19 +1737,26 @@ function revParse(root: string, ref: string): string | null {
  *   - "no-refs" — 读 ref 失败 / 双分支未建（非 git / bare test repo）⇒ 无同步对象（⛔ 非「无分歧」）
  *   - "already" — 两 ref 相同 ⇒ 无分歧（no-op，不写事件）
  *   - "synced"  — 分歧 ⇒ 双向同步已执行 + 落痕 doc-develop-sync-bidirectional 事件 */
-export function syncDocDevelopBidirectional(root: string, docBranch: string | null = resolveDocBranch(root)): string {
+export function syncDocDevelopBidirectional(root: string, docBranch: string | null = resolveDocBranch(root), opts: { skipDocToDevelop?: boolean } = {}): string {
   if (docBranch === null) return "no-refs"; // 读分支失败 ⇒ 无同步对象（⛔ 非「无分歧」）
   const docSha = revParse(root, docBranch);
   const developSha = revParse(root, "develop");
   if (docSha === null || developSha === null) return "no-refs";
   if (docSha === developSha) return "already";
   const developToDoc = syncDevelopToDoc(root, docBranch);
-  const docToDevelop = propagateDocBranchToDevelop(root);
+  // ── ZERO-PROMOTION SHORT-CIRCUIT (gap-ready-pool-apply-zero-promotion-fixed-overhead C1) ─────────
+  // The CALLER measured that the doc branch carries no commit develop lacks (`rev-list --count
+  // develop..<doc>` = 0) and that nothing was written this round; the doc→develop half can therefore
+  // only fail. It did: `git push . <doc>:develop` is rejected as non-fast-forward (develop is ahead),
+  // which escalated to the semantic fallback and its per-task two-ref status scan. The develop→doc
+  // half still runs — it is the 2026-08-31 divergence fix, unchanged here. The skip is RECORDED as its
+  // own value (`<skipped>`), never as "synced" (硬规则 3b).
+  const docToDevelop = opts.skipDocToDevelop === true ? "skipped-nothing-to-propagate" : String(propagateDocBranchToDevelop(root));
   writeDocDevelopSyncEvent(root, {
     event: "doc-develop-sync-bidirectional",
     phase: "done",
     developToDoc,
-    docToDevelop: String(docToDevelop),
+    docToDevelop,
   });
   return "synced";
 }

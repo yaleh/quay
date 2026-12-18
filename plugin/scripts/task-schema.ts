@@ -300,23 +300,182 @@ export function readFrontField(frontmatterRaw, key) {
 // unreadable (缺值 = 未查, 硬规则 6 — "no status" stays distinguishable from any concrete status word).
 import { execFile, execFileSync } from "node:child_process";
 
-function statusFromTaskFileRaw(raw) {
+/** The ONE status projection over a raw task file — shared with the batched dependency prefetch
+ *  (ready-pool-check primes the memo from `readTaskFilesAtRefBatch`'s raw blobs through THIS, so the
+ *  primed answers and the single `git show` answers cannot disagree). */
+export function statusFromTaskFileRaw(raw) {
   const fmMatch = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
   if (!fmMatch) return null;
   return frontmatterStatus(parseFrontmatterCompletely(fmMatch[1]));
 }
 
-export function readTaskStatusAtRef(root, ref, taskId) {
+// ── CONTENT-ADDRESSED MEMO (gap-ready-pool-apply-zero-promotion-fixed-overhead C2) ────────────────
+//
+// THE MEASURED DEFECT (2026-12-18, same-input sandbox, 3,582 task files): `ready-pool-check --apply`
+// paid 2.55 s with `applied_promotions=0`, while the read-only `--json` paid 0.14 s. The spy counted
+// 7,169 `git show <ref>:tasks/<id>.md` spawns, the same path repeated up to 1,085 times — every
+// answer was already known and re-spawned.
+//
+// WHY THE CACHE KEY IS THE RESOLVED OID, NOT THE REF NAME: a ref's content MOVES inside one process
+// (a promotion commits; the semantic sync commits). A name-keyed memo answers the second call with
+// the tree the ref had at the FIRST call — the exact trap already documented next to ready-pool-check's
+// ref-tree veto (`ready-pool-check.ts` "⛔ The set is NOT memoized at module scope, and NOT keyed by
+// the ref NAME"). The oid IS the content identity, so `(root, refOid, taskId)` can never serve a
+// status from a different tree.
+//
+// ── Why a SNAPSHOT instead of a name→oid cache ─────────────────────────────────────────────────────
+// Resolving the oid costs one `rev-parse`. Paying it per read would trade 1 spawn for 2, so callers
+// that read MANY statuses in one pass open a snapshot (`beginTaskStatusRefSnapshot`): the ref is
+// pinned to the oid it had when the pass started, and every read inside the pass is free. The window
+// must be one in which the ref provably cannot move — `analyzeTasks` (pure derivation; its writes
+// happen after) and `collectStatusAlignments` (read-only scan before the merge). Both close it in a
+// `finally`. Outside a snapshot each read pays its own `rev-parse`: still SOUND (never stale), just
+// not amortized.
+const REF_OID_SNAPSHOT = new Map<string, string | null>(); // `${root}\0${ref}` → pinned oid
+const TASK_STATUS_MEMO = new Map<string, string | null>(); // `${root}\0${refOid}\0${taskId}` → status
+// Bound on the memo: a resident driver (worker-driver) can see many ref oids over days. The cap is an
+// ENTRY COUNT (not a clock/byte literal — hard rule 4 推论二): on overflow the whole map is dropped,
+// which costs re-reads and can never serve a wrong answer.
+const TASK_STATUS_MEMO_MAX_ENTRIES = 200_000;
+
+const TASK_STATUS_STATS = {
+  calls: 0,        // readTaskStatusAtRef invocations (hits + misses)
+  hits: 0,         // answered from the memo (zero git spawn)
+  misses: 0,       // had to read the blob
+  unresolved: 0,   // the ref itself did not resolve (⇒ null, never a fabricated status)
+  refSpawns: 0,    // `git rev-parse` spawned to resolve a ref
+  readSpawns: 0,   // `git show` spawned to read a task file
+  batchIds: 0,     // task ids primed in ONE `git cat-file --batch` (0 spawns per id)
+};
+
+function refOidCacheKey(root, ref) {
+  return `${root}\u0000${ref}`;
+}
+
+function statusMemoKey(root, oid, taskId) {
+  return `${root}\u0000${oid}\u0000${taskId}`;
+}
+
+/** Resolve `ref` to its object id — ONE `git rev-parse --verify`, unless the ref is pinned by an open
+ *  snapshot (zero spawns). null when the ref does not resolve (读不懂 ⇒ null, ⛔ never a status word). */
+export function resolveTaskStatusRefOid(root, ref) {
+  const key = refOidCacheKey(root, ref);
+  if (REF_OID_SNAPSHOT.has(key)) return REF_OID_SNAPSHOT.get(key);
+  TASK_STATUS_STATS.refSpawns += 1;
+  try {
+    const out = execFileSync("git", ["-C", root, "rev-parse", "--verify", ref], {
+      timeout: 30_000,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return out || null;
+  } catch {
+    return null;
+  }
+}
+
+/** Pin `refs` to the oid they carry NOW, for the duration of one read-only pass. Reads inside the
+ *  pass resolve the ref with zero spawns; the pin is `(root, ref)`, while the CONTENT memo key stays
+ *  `(root, refOid, taskId)` — a move after the pass is therefore observed, never hidden. */
+export function beginTaskStatusRefSnapshot(root, refs) {
+  for (const ref of refs) {
+    if (!ref) continue;
+    const key = refOidCacheKey(root, ref);
+    if (REF_OID_SNAPSHOT.has(key)) continue;
+    REF_OID_SNAPSHOT.set(key, resolveTaskStatusRefOid(root, ref));
+  }
+}
+
+/** Drop this root's pins (in a `finally` — a pin outliving its pass is the one way this memo could
+ *  answer from a tree the caller has since moved). */
+export function endTaskStatusRefSnapshot(root) {
+  const prefix = `${root}\u0000`;
+  for (const key of REF_OID_SNAPSHOT.keys()) if (key.startsWith(prefix)) REF_OID_SNAPSHOT.delete(key);
+}
+
+/** Drop every memo entry (and pin) for `root`, or for every root when omitted. Only needed when a
+ *  caller moves refs while a snapshot is open; the content memo itself is oid-keyed and cannot go
+ *  stale. */
+export function invalidateTaskStatusAtRefCache(root = null) {
+  if (root === null) {
+    REF_OID_SNAPSHOT.clear();
+    TASK_STATUS_MEMO.clear();
+    return;
+  }
+  endTaskStatusRefSnapshot(root);
+  const prefix = `${root}\u0000`;
+  for (const key of TASK_STATUS_MEMO.keys()) if (key.startsWith(prefix)) TASK_STATUS_MEMO.delete(key);
+}
+
+function memoizeStatus(key, status) {
+  if (TASK_STATUS_MEMO.size >= TASK_STATUS_MEMO_MAX_ENTRIES) TASK_STATUS_MEMO.clear();
+  TASK_STATUS_MEMO.set(key, status);
+}
+
+/** Read `tasks/<taskId>.md` at an ALREADY-RESOLVED oid (the content-addressed half of
+ *  `readTaskStatusAtRef`). Batch-priming callers use this directly so a whole dependency set costs
+ *  ONE `git cat-file --batch` instead of one `git show` per dependency. */
+export function readTaskStatusAtOid(root, oid, taskId) {
+  if (oid === null || oid === undefined) return null;
+  const key = statusMemoKey(root, oid, taskId);
+  if (TASK_STATUS_MEMO.has(key)) {
+    TASK_STATUS_STATS.hits += 1;
+    return TASK_STATUS_MEMO.get(key);
+  }
+  TASK_STATUS_STATS.misses += 1;
+  TASK_STATUS_STATS.readSpawns += 1;
   let raw;
   try {
-    raw = execFileSync("git", ["-C", root, "show", `${ref}:tasks/${taskId}.md`], {
+    raw = execFileSync("git", ["-C", root, "show", `${oid}:tasks/${taskId}.md`], {
       timeout: 30_000,
       stdio: ["ignore", "pipe", "ignore"],
     }).toString("utf8");
   } catch {
+    memoizeStatus(key, null);
     return null;
   }
-  return statusFromTaskFileRaw(raw);
+  const status = statusFromTaskFileRaw(raw);
+  memoizeStatus(key, status);
+  return status;
+}
+
+/** Prime the memo from a batched read: `entries` are `[taskId, status]` pairs whose statuses the
+ *  caller obtained in ONE `git cat-file --batch` (ready-pool-check's `readTaskFilesAtRefBatch`).
+ *  A missing id MUST be primed as null — that is the "absent at this ref" answer, and priming it
+ *  keeps the per-dep fallback from spawning a doomed `git show`. Returns the count primed, or 0 when
+ *  the ref does not resolve (nothing is stored — ⛔ never a fabricated answer). */
+export function primeTaskStatusAtRefCache(root, ref, entries) {
+  const oid = resolveTaskStatusRefOid(root, ref);
+  if (oid === null) return 0;
+  let primed = 0;
+  for (const [taskId, status] of entries) {
+    memoizeStatus(statusMemoKey(root, oid, taskId), status ?? null);
+    primed += 1;
+  }
+  TASK_STATUS_STATS.batchIds += primed;
+  return primed;
+}
+
+/** The readings the A/B carrier (`.quay/ready-pool-apply-overhead-ab.json`) consumes: how many status
+ *  reads were answered, how many of them cost a spawn, and how many `rev-parse` / `show` spawns the
+ *  reader paid. Pure counter read — recording it never changes behavior. */
+export function taskStatusAtRefStats() {
+  return { ...TASK_STATUS_STATS, gitSpawns: TASK_STATUS_STATS.refSpawns + TASK_STATUS_STATS.readSpawns };
+}
+
+/** Test seam: zero the counters without touching the memo. */
+export function resetTaskStatusAtRefStats() {
+  for (const key of Object.keys(TASK_STATUS_STATS)) TASK_STATUS_STATS[key] = 0;
+}
+
+export function readTaskStatusAtRef(root, ref, taskId) {
+  TASK_STATUS_STATS.calls += 1;
+  const oid = resolveTaskStatusRefOid(root, ref);
+  if (oid === null) {
+    TASK_STATUS_STATS.unresolved += 1;
+    return null;
+  }
+  return readTaskStatusAtOid(root, oid, taskId);
 }
 
 // Async variant of readTaskStatusAtRef (same judgment, promise form) — worker-driver's resident loop
