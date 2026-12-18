@@ -88,3 +88,10 @@ ADR-007 dark axis（上文原声明保留为理由说明；现已有实际读数
 - `tasks/gap-retire-h-flag-task-object-landing-map.md`
 - `plugin/scripts/task-contract-check.ts`
 - `plugin/test/task-contract-check.test.mjs`
+
+## Blocker
+
+**2026-12-18T07:44:22.112Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- run_id：wk-prod-anchor
