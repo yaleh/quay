@@ -1,7 +1,7 @@
 ---
 id: gap-quay-partial-report-during-warmup
 title: Expose provisional full-history report previews during semantic warmup
-status: ready
+status: done
 labels:
   - gap
 parent: null
