@@ -181,6 +181,7 @@ Usage:
   quay report latest [--json] [--root <path>]
   quay report validate [--run <runId>] [--json] [--root <path>]
   quay semantic warmup <plan|start|status|pause|resume|cancel> [--root <path>] [--batch-size <n>] [--max-concurrency <n>] [--json]
+  quay semantic warmup projects <plan|start|status|pause|resume|cancel> --manifest <path> [--root <path>] [--json]
 
 Options for task list:
   --status <status>   Filter by status (todo, ready, done, needs-human, superseded)
@@ -1225,8 +1226,47 @@ Usage:
     run.json       lifecycle + counters + round summaries (atomic rewrite)
     journal.jsonl  append-only attempt ledger (attempt-start BEFORE the call, attempt-end after)
 
-  Exit codes: 0 = an evaluated reading; 1 = a refused/failed operation (cancelled-resume refusal,
-  unresolved runner, store read failure); 2 = usage error; 3 = no such run.
+  ── MULTI-WORKSPACE COORDINATION (task gap-quay-multi-workspace-warmup-coordinator) ──────────
+
+Usage:
+  quay semantic warmup projects plan   --manifest <path> [--root <path>] [--json]
+  quay semantic warmup projects start  --manifest <path> [--root <path>] [--batch-size N]
+                                       [--max-rounds N] [--call-budget N] [--json]
+  quay semantic warmup projects status [runId] [--root <path>] [--json]
+  quay semantic warmup projects pause  [runId] [--root <path>] [--json]
+  quay semantic warmup projects resume [runId] [--root <path>] [--json]
+  quay semantic warmup projects cancel [runId] [--root <path>] [--reason <text>] [--json]
+
+  A workspace-local cap does NOT multiply safely: four projects configured for concurrency 16 can
+  launch 64 Claude subprocesses. \`projects\` takes an explicit manifest of workspace roots and runs
+  ONE host-wide coordinated warmup over them.
+
+  The manifest (JSON, or YAML) is a list, or an object with a \`workspaces\` list; each entry is a
+  root string or {name, root, served_model, max_concurrency, enabled}. Top-level
+  \`global_max_concurrency\` (default 16 — DEFAULT_PROJECTS_GLOBAL_MAX_CONCURRENCY),
+  \`workspace_max_concurrency\` (default 8 — DEFAULT_PROJECTS_WORKSPACE_MAX_CONCURRENCY) and
+  \`batch_size\` (default 10) may be set; \`--global-max-concurrency\` / \`--workspace-max-concurrency\`
+  override them for one invocation.
+
+  plan     ZERO model calls, ZERO writes. Canonicalises every root (realpath), refuses duplicate
+           realpath / duplicate name roots, reports each workspace's task/section snapshot, cache
+           coverage, requested / effective (guaranteed) / ceiling concurrency and the aggregate slot
+           plan. Roots that cannot be read are INDEPENDENT not-evaluated rows — the readable ones
+           are still planned.
+  start    Freezes the host-level run under .quay/semantic-cache/warmup-projects/<runId>/ and returns
+           the runId immediately, spawning the coordinator process (the plugin side that owns the
+           launchers). Each workspace gets its OWN warmup run under ITS
+           .quay/semantic-cache/warmup/<runId>/ — those carriers stay authoritative for progress.
+  status   Folds each workspace's OWN carrier (completed/total, calls, coverage) and reports the
+           host-wide peak in-flight, the per-workspace peaks and the fairness reading. A workspace
+           is COMPLETE only when its coverage is complete AND its post-run eligible count is 0;
+           an unmeasured count is never complete.
+  resume   Re-verifies every frozen realpath first (a retargeted symlink is isolated by name), then
+           continues from each workspace's own journal — completed sections are NOT re-called.
+  cancel   Idempotent and terminal; a cancelled coordinated run cannot be resumed (start a new one).
+
+  Exit codes: 0 = an evaluated reading; 1 = a refused manifest / failed operation; 2 = usage error;
+  3 = NOT EVALUATED (no usable workspace, no such coordinated run).
 `);
   } else {
     process.stdout.write(`Usage: quay ${sub} [...]\nRun \`quay --help\` for full usage documentation.\n`);
