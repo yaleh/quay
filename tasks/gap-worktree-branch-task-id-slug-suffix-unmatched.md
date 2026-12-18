@@ -76,6 +76,7 @@ extra:
 
 ### AC5 — 门
 - `bash scripts/test.sh --for-task gap-worktree-branch-task-id-slug-suffix-unmatched --allow-thin` ⇒ **exit 0**（`ℹ tests 288 / pass 287 / fail 0 / skipped 1`；唯一 skip 是既有的 `shipped 自包含 — bundle worker-driver.js …` `# SKIP`，非本任务新增；EARLY_GATE `import-graph` PASS，scoped static checks 全 PASS）。
+- **合入 develop@5d5184f7e 之后重跑过一遍同样的命令**（重建 dist + sync-vendor 后）：exit 0，`tests 288 / pass 287 / fail 0` —— 缓存按该 develop sha 记录，⛔ 不用「合并前的树」冒充。
 - `anti-drift-touches-check.ts --task … --merge-target develop` ⇒ `ANTI-DRIFT OK: … all within declared Touches`（exit 0）。
 - `registry-bare-filename-scan.ts --check --root <worktree>` ⇒ PASS（exit 0）。
 - `npx tsc --noEmit` ⇒ exit 0。
