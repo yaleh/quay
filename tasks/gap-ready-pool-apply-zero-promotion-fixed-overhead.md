@@ -36,18 +36,42 @@ resume    短路 → 内容寻址 memo → batch 读取三步分步提交，任�
 
 ## Acceptance Criteria
 
-- [ ] AC1 `node -e` 读 `.quay/ready-pool-apply-overhead-ab.json` 退出码 0：`after.promotions_applied===0`、`before.git_spawns>=1000`、`after.git_spawns<=50`、`after.wall_ms<before.wall_ms`、`after.wall_ms<=1000`、`parity.keys_compared>=6`、`parity.mismatches===0`。
-- [ ] AC2 同一载体：`after.max_dup_git_show_per_path<=1`、`after.cat_file_batch_used===true`、`after.read_task_status_calls>0`，退出码 0。
-- [ ] AC3 短路本身有直接读数且能取假：载体记录 `sync.short_circuited===true` 与 `sync.rev_list_count===0`；另在 `develop..author` 非空的对照分支记录 `sync.short_circuited===false`（负控制，证明它不是恒真）。
-- [ ] AC4 逐键列出 C4 的 8 个判定键在改动前后的取值并全部相等；同时列出 `git_show_calls` 与 `git_spawns` 的前后差。
-- [ ] AC5 `node --test` 跑本任务新增的机制单测并全绿：证明 memo 键包含 refOid，且同一 taskId 在两个不同 ref 上不会被串味（先读 develop 再读 author，第二次不得返回第一次的结果）。
+- [x] AC1 `node -e` 读 `.quay/ready-pool-apply-overhead-ab.json` 退出码 0：`after.promotions_applied===0`、`before.git_spawns>=1000`、`after.git_spawns<=50`、`after.wall_ms<before.wall_ms`、`after.wall_ms<=1000`、`parity.keys_compared>=6`、`parity.mismatches===0`。
+- [x] AC2 同一载体：`after.max_dup_git_show_per_path<=1`、`after.cat_file_batch_used===true`、`after.read_task_status_calls>0`，退出码 0。
+- [x] AC3 短路本身有直接读数且能取假：载体记录 `sync.short_circuited===true` 与 `sync.rev_list_count===0`；另在 `develop..author` 非空的对照分支记录 `sync.short_circuited===false`（负控制，证明它不是恒真）。
+- [x] AC4 逐键列出 C4 的 8 个判定键在改动前后的取值并全部相等；同时列出 `git_show_calls` 与 `git_spawns` 的前后差。
+- [x] AC5 `node --test` 跑本任务新增的机制单测并全绿：证明 memo 键包含 refOid，且同一 taskId 在两个不同 ref 上不会被串味（先读 develop 再读 author，第二次不得返回第一次的结果）。
 
 ## Definition of Done
 
-- [ ] 改动落在 develop，`ready-pool-check.ts`、`task-schema.ts`（以及若确有改动的 `driver-filters.ts`）与新增测试同批提交。
-- [ ] `.quay/ready-pool-apply-overhead-ab.json` 由真实执行产生，其 before/after 读数与提交说明一起写入任务的完成记录。
-- [ ] 下一轮 goal 环 AC-995 与 AC-996 转 pass（以 `.quay/gate-events.jsonl` 或 goal 状态为准），而不是只由本任务自报。
-- [ ] 全量 suite 绿；若出现与本改动无关的红，按既有 baseline-red 流程归因，⛔ 不静默改判据或放宽阈值。
+- [ ] 改动落在 develop，`ready-pool-check.ts`、`task-schema.ts`（以及若确有改动的 `driver-filters.ts`）与新增测试同批提交。（待外部）
+- [x] `.quay/ready-pool-apply-overhead-ab.json` 由真实执行产生，其 before/after 读数与提交说明一起写入任务的完成记录。
+- [ ] 下一轮 goal 环 AC-995 与 AC-996 转 pass（以 `.quay/gate-events.jsonl` 或 goal 状态为准），而不是只由本任务自报。（待外部）
+- [ ] 全量 suite 绿；若出现与本改动无关的红，按既有 baseline-red 流程归因，⛔ 不静默改判据或放宽阈值。（待外部）
+
+## Verification
+
+真实执行（`plugin/test/ready-pool-apply-overhead-ab.mjs` = 本任务新增的 A/B 生产脚本，2026-12-18，本机，2,001 任务文件沙箱，两臂**同输入**、同 env 缝、同 warm-up；载体 `.quay/ready-pool-apply-overhead-ab.json` 由该脚本写出，⛔ 未手写）：
+
+| 读数 | before（`git archive develop`） | after（本分支） |
+|---|---|---|
+| `wall_ms` | 15495 | 853 |
+| `git_spawns` | 4077 | 27 |
+| `git_show_calls` | 4042 | 0 |
+| `max_dup_git_show_per_path` | 42 | 0 |
+| `cat_file_batch_used` | false | true |
+| `read_task_status_calls` | 无该读数 | 40（40 hit / 0 blob spawn） |
+| `promotions_applied` | 0 | 0 |
+
+C4 判定面八键（同输入 `--json`，逐键列出）：`pool` 60=60 · `floor` 20=20 · `deficit` 0=0 · `dispatchable_disjoint` 60=60 · `criterion_met` true=true · `landing_blocked` false=false · `excluded` []=[] · `promotions` []=[] ⇒ `parity.keys_compared=8`、`parity.mismatches=0`。
+前后差：`git_show_calls` 4042 → 0（−4042）；`git_spawns` 4077 → 27（−4050）。
+
+C1 短路：`sync.short_circuited=true`、`sync.rev_list_count=0`（`doc_branch=author`）；负控制（author 独有一个 develop 未含的提交）`sync.short_circuited=false`、`sync.rev_list_count=1` ⇒ 短路不是恒真。读不出区间（ref 缺失）⇒ `rev_list_count=null` + `short_circuited=false`（缺值 ≠ 0）。
+C3 预取：`dep_status_prefetch={ids:1,present:1,primed:1}` —— 一次 `git cat-file --batch` 覆盖依赖集，`read_task_status_blob_spawns=0`、`ref_resolve_spawns=1`。
+C2 单测：`node --test plugin/test/ready-pool-apply-memo.test.mjs` ⇒ 7/7 全绿（memo 键含 refOid / 跨 ref 不串味 / 移 ref 后可观测 / 快照只作用于本趟 / batch 预热 0 spawn / C1 三态含负控制）。
+scoped 门：`bash scripts/test.sh --for-task gap-ready-pool-apply-zero-promotion-fixed-overhead --allow-thin` ⇒ exit 0（155 tests pass，含本任务新增单测）。
+
+- 该轴仍暗,理由:L_D/L_G 读的是模块依赖结构（环 / god-package 形状），本任务改的是运行期 git spawn 次数与缓存键，不新增模块依赖边（task-schema、ready-pool-check、driver-filters 三者在改动前已互相 import），故本任务不产出 L_D/L_G 读数。
 
 ## Touches
 
@@ -55,4 +79,6 @@ resume    短路 → 内容寻址 memo → batch 读取三步分步提交，任�
 - `plugin/scripts/task-schema.ts`
 - `plugin/scripts/driver-filters.ts`
 - `plugin/test/ready-pool-apply-memo.test.mjs`
+- `plugin/test/ready-pool-apply-overhead-ab.mjs`
+- `plugin/test/driver-filters.test.mjs`
 - `tasks/gap-ready-pool-apply-zero-promotion-fixed-overhead.md`
