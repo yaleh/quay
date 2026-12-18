@@ -1,7 +1,7 @@
 ---
 id: gap-goal-criteria-parallel-admission-stop-safety
 title: goal criteria parallel admission and stop safety
-status: todo
+status: ready
 labels:
   - gap
   - defect
