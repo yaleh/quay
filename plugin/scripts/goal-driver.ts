@@ -108,6 +108,7 @@ import { collectForRound, DEFAULT_COLLECT_THROTTLE_MS, GH_CALL_TIMEOUT_MS, type 
 import {
   buildGoalOutcomeDispositionFact,
   readThroughputAbCarrier,
+  type GoalOutcomeContinueBudgetReading,
   type GoalOutcomeDispositionValue,
 } from "./throughput-ab-refresh-routine.ts";
 
@@ -3792,6 +3793,20 @@ export async function goalRoundWatchdogMs(
 // different operational facts, and the second one is not evidence that anything is fine. So every
 // refusal keeps the producer's own named cause verbatim and lands `action:"not-evaluated"`.
 //
+// ── `continue` HAS AN EXPIRY; "KEEP MEASURING" IS ONLY THE REPLY INSIDE IT (AC-992) ────────────
+// tasks/gap-meta-goaloutcomedispositionvalue. Every `continue` used to map to `carry-on` with
+// `escalation:null`, on the theory that a holding verdict is a "no action needed" reading. It is —
+// until its budget runs out. The carrier publishes `continueBudget.consecutiveRounds /
+// maxConsecutiveRounds`, and past the ceiling the SAME verdict means "a disposition is required
+// now". Measured on the live carrier 2026-12-18T02:01:35Z: `continueBudget 9/8` (its own reason says
+// EXHAUSTED, and AC-992's criterion fails on exactly that) while the disposition channel read
+// `carry-on` — the one signal saying an action was due never reached the channel that acts. So the
+// consumer now reads the producer's four-state budget: `exhausted` ⇒ `escalate-needs-human` (the
+// same addressee discipline as a negative verdict, incl. the `goal-not-active` guard),
+// `within-ceiling` ⇒ `carry-on`, and `absent` / `unreadable` ⇒ `carry-on` WITH the state carried
+// verbatim in the record (⛔ folded into "inside the ceiling": AC-992's criterion is what reds a
+// carrier that publishes no expiry, this layer does not convict it a second time).
+//
 // ⛔ NO status flip, and that is deliberate. Writing the goal to `needs-human` here would park the
 // goal (it leaves `active`, so pass 1 stops gating every AC under it) off a verdict this carrier
 // RECOMPUTES every window — one bad window would halt the goal's whole criterion set and the next
@@ -3846,6 +3861,11 @@ export interface GoalOutcomeDispositionReading {
   notMet: string[] | null;
   guardrailViolations: string[] | null;
   contradictedAchieved: string[] | null;
+  /** AC-992 的持有预算（**原样**来自载体的 `goalOutcome.continueBudget`，四态）。
+   *  WHY 本层要带它：`continue` 是**有期限**的持有读数，过期之后「再测一次」不再是合法回复。
+   *  ⛔ `null` = 没读到 goalOutcome 块（载体读被拒），不是「在额度内」；`absent` = 载体没发布预算
+   *  （非 continue 的按契约 / pre-AC-992）；`unreadable` = 发布了但两个整数读不出。 */
+  continueBudget: GoalOutcomeContinueBudgetReading | null;
   carrierWindowEnd: string | null;
   carrierPath: string;
   /** 生产者那条记录自己的 reason（原样），使消费者记录可回溯到它处置的那条读数。 */
@@ -3856,7 +3876,9 @@ export interface GoalOutcomeDispositionReading {
  *
  *  `goalStatus` = 本轮 `goal list` 里那个 goal 的 status（`null` = 没有这条记录）。
  *  ⛔ verdict 不从 `fact.state` 或 reason 文本里嗅（硬规则 2）：它取自 `value.verdict`，那个字段由
- *  生产者按自己闭集词表填，未记录时恒 null。 */
+ *  生产者按自己闭集词表填，未记录时恒 null。
+ *  `continue` 的**有效期**同理取自 `value.continueBudget.state`（生产者按自己的四态填），⛔ 不从
+ *  载体 reason 的散文里再解析一次 `9 > 8`（硬规则 2/5b：第二份解析就是漂移的起点）。 */
 export function consumeGoalOutcomeDisposition(
   fact: Fact<GoalOutcomeDispositionValue>,
   goalStatus: string | null,
@@ -3871,6 +3893,7 @@ export function consumeGoalOutcomeDisposition(
     notMet: v.notMet,
     guardrailViolations: v.guardrailViolations,
     contradictedAchieved: v.contradictedAchieved,
+    continueBudget: v.continueBudget ?? null,
     carrierWindowEnd: v.carrierWindowEnd,
     carrierPath: v.carrierPath,
     producerReason: v.reason,
@@ -3883,7 +3906,43 @@ export function consumeGoalOutcomeDisposition(
   // ② 记录态：verdict 来自生产者的闭集词表。闭集外的取值 ⇒ 自己的拒因，⛔ 猜成任何一个已知态。
   const verdict = v.verdict;
   if (verdict === "achieved") return { ...base, evaluated: true, cause: null, action: "concluded" };
-  if (verdict === "continue") return { ...base, evaluated: true, cause: null, action: "carry-on" };
+  // ②b `continue` 是**有期限**的持有读数（AC-992）：预算过期之后，这一轮唯一的合法回复是「要人处置」，
+  //     ⛔ 不是继续测。生产者的 `continueBudget` 四态原样进读数——`within-ceiling` 才是「继续」；
+  //     `absent` / `unreadable` 是「没测到过期」，⛔ 不得冒充「没过期」（硬规则 3b），但它们不构成本
+  //     层的拒态：AC-992 的判据盯的就是「continue 却没带预算」那张载体，本层不重复罚它一次。
+  if (verdict === "continue") {
+    const budget = v.continueBudget;
+    // `!budget` also covers a record that was not built by the builder (the field absent at runtime):
+    // such a record says NOTHING about the expiry, so it cannot be an exhaustion (硬规则 6：缺值 = 未查).
+    if (!budget || budget.state !== "exhausted") {
+      return { ...base, evaluated: true, cause: null, action: "carry-on" };
+    }
+    // 已退役/已达成/分诊停放的目标：人已经处置过它了，再升级一次是假陈述（与 ③ 同一条判据）。
+    if (goalStatus !== "active") {
+      return { ...base, evaluated: true, cause: null, action: "goal-not-active" };
+    }
+    const holdingCounts: string[] = [];
+    if (v.notMet !== null) holdingCounts.push(`${v.notMet.length} AC(s) still active`);
+    if (v.guardrailViolations !== null) holdingCounts.push(`${v.guardrailViolations.length} guardrail arm(s) breached`);
+    return {
+      ...base,
+      evaluated: true,
+      cause: null,
+      action: "escalate-needs-human",
+      escalation: {
+        target: "human",
+        kind: "needs-human",
+        reason:
+          `goal-level verdict "continue" for ${v.goal ?? "an unnamed goal"} (carrier window ending ${v.carrierWindowEnd ?? "unknown"})` +
+          ` — the hold is EXHAUSTED: continueBudget ${budget.consecutiveRounds} > ${budget.maxConsecutiveRounds} consecutive ` +
+          "published rounds" +
+          (holdingCounts.length > 0 ? ` (${holdingCounts.join(", ")})` : "") +
+          ": re-measuring the same carrier again repeats the same holding reading, so the next step belongs to a human" +
+          " — record not-achieved, retire the outstanding AC set, or raise the ceiling with a recorded adjudication",
+        carrierWindowEnd: v.carrierWindowEnd,
+      },
+    };
+  }
   if (verdict !== "not-achieved") {
     return { ...base, action: "not-evaluated", cause: "unknown-verdict" };
   }
