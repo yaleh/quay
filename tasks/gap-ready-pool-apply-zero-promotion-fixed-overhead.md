@@ -26,6 +26,14 @@ C4（语义不变）：同一输入下，改动前后 `--json` 的判定面逐�
 
 C5（载体）：一次真实执行的沙箱 A/B 写出 `.quay/ready-pool-apply-overhead-ab.json`，字段 `before`/`after`/`parity`/`sync`，供 AC-995 与 AC-996 读取。载体由脚本产出，⛔ 不得手写。
 
+measure   `--apply` 的墙钟毫秒与 git spawn / execve 次数（载体 `before.wall_ms`、`after.wall_ms`、`after.git_spawns`、`after.max_dup_git_show_per_path`）
+band      `.quay/ready-pool-apply-overhead-ab.json`：`after.wall_ms<=1000` 且 `after.git_spawns<=50` 且 `after.max_dup_git_show_per_path<=1`，以同输入 `--json` 的 `wall_ms` 为下界参照
+invariant `promotions_empty_implies_no_sync = 1`（`applied_promotions` 为空且 `develop..author` 计数为 0 ⇒ 不进入 doc→develop 同步）
+invariant `memo_key_contains_ref_oid = 1`（`readTaskStatusAtRef` 缓存键为 `(root, refOid, rel)`，⛔ 不以 ref 名作键）
+invoke    `node --experimental-strip-types plugin/scripts/ready-pool-check.ts --root <sandbox> --apply --json`
+control   `develop..author` 非空的对照分支必须记录 `sync.short_circuited===false`（负控制，证明短路不是恒真）；同输入 `--json` 与 `--apply` 的八个判定键逐字相等
+resume    短路 → 内容寻址 memo → batch 读取三步分步提交，任一步完成即写盘；每步后复跑 `--json` 八键对照
+
 ## Acceptance Criteria
 
 - [ ] AC1 `node -e` 读 `.quay/ready-pool-apply-overhead-ab.json` 退出码 0：`after.promotions_applied===0`、`before.git_spawns>=1000`、`after.git_spawns<=50`、`after.wall_ms<before.wall_ms`、`after.wall_ms<=1000`、`parity.keys_compared>=6`、`parity.mismatches===0`。
