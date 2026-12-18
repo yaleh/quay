@@ -2,7 +2,7 @@
 id: gap-meta-anchorhosts-2
 title: drivers reading must not report a kind as stopped while that kind's own
   round carrier is advancing
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
