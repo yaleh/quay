@@ -33,6 +33,13 @@ C5（引用不留悬空）：若代码、文档或测试里确有引用，映射
 
 C6（载体脆弱性）：工作树的 `.quay/` 会被 `refresh-worktree-quay.sh` 从主检出按名快照（同名文件以 `cp -p` 覆盖）。本载体在主检出落地前没有同名文件，故不会被覆盖；但请把判据复跑放在最后一次 suite 之后，且提交后不要再跑会触发 refresh 的入口。
 
+measure   `.quay/task-id-h-landing-map.json` 的 `terms` 条数与 `map` 中非空落点条数；`git ls-files -- 'tasks/-h.md'` 的行数；`git grep -l -- 'tasks/-h.md' -- . ':!goals' ':!tasks'` 的命中数
+band      删除后三处全为 0：工作树 `test ! -e 'tasks/-h.md'` 成立、`git ls-files` 输出为空、`git grep` 无命中
+invariant `map_before_delete = 1`（每个独有词条先有非空正本落点，映射不全不得删）
+invoke    `git rm 'tasks/-h.md'`，同批提交 `.quay/task-id-h-landing-map.json`
+control   若某测试或夹具把它当样本，映射必须指向替代样本而非「已删除」；`git log --diff-filter=D -- 'tasks/-h.md'` 可查到删除提交
+resume    先写映射载体 → 再删除 → 复跑三处检查；任一步完成即写盘
+
 ## Acceptance Criteria
 
 - [ ] AC1 `.quay/task-id-h-landing-map.json` 可解析、`terms` 非空（≥4）且每个词条在 `map` 中都有非空字符串落点：`node -e "const fs=require('fs');const m=JSON.parse(fs.readFileSync('.quay/task-id-h-landing-map.json','utf8'));const t=Array.isArray(m.terms)?m.terms:[];const bad=t.filter(x=>m.map===undefined||typeof m.map[x]!=='string'||m.map[x].trim().length===0);if(t.length<4||bad.length>0){console.error('bad='+bad.join(','));process.exit(1)}console.log('terms='+t.length)"` 退出 0。
