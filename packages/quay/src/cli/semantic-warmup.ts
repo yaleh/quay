@@ -1214,6 +1214,1195 @@ export function runWarmupRunnerForeground(opts: {
   });
 }
 
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+// MULTI-WORKSPACE COORDINATION (task gap-quay-multi-workspace-warmup-coordinator, GOAL-920)
+//
+// ── WHAT PROBLEM THIS ANSWERS ──────────────────────────────────────────────────────────────────
+// A workspace-local warmup cap does not multiply: four active projects each configured for
+// concurrency 16 could launch 64 Claude subprocesses on one host. `semantic warmup projects` takes
+// an EXPLICIT workspace manifest and runs ONE host-level coordinated warmup over it:
+//
+//   · every workspace keeps its OWN carriers — snapshot / run / journal / cache objects all stay
+//     under `<that workspace>/.quay/semantic-cache/`; the coordinator adds a HOST-level run carrier
+//     (this module's `warmup-projects/<runId>/`) that records only cross-workspace readings;
+//   · two HARD ceilings are shared host-wide: `global_max_concurrency` (16) in total and
+//     `workspace_max_concurrency` (8) per workspace. A workspace's declared concurrency is its
+//     ceiling; the share it is GUARANTEED under contention is
+//     `min(ceiling, floor(globalCap / activeWorkspaces))`; slots it does not ask for are LENT to the
+//     others (the runtime half of that rule is plugin/scripts/semantic-warmup-global-slot.ts);
+//   · the per-workspace warmup run stays AUTHORITATIVE for its own extraction attempts. The
+//     coordinator never keeps a second copy of 「which sections are done」: restarting it reads each
+//     workspace's own journal, so a resumed coordinated run replays NOTHING it already completed;
+//   · a workspace that cannot be read is an independent NOT-EVALUATED row (its own name + reason)
+//     and the other workspaces proceed; a DUPLICATE realpath root is refused outright (two names
+//     for one store would make per-workspace fairness and per-workspace carriers ambiguous);
+//   · a frozen root is pinned by REALPATH. A symlink retargeted between `start` and `resume` is
+//     named (`root-retargeted`) and that workspace is isolated — the coordinator never silently
+//     warms a different tree under the same name.
+//
+// ── WHAT IT REFUSES TO DO ─────────────────────────────────────────────────────────────────────
+// No billing, tenant, user identity, cost policy or budget ledger. `projects plan` makes ZERO model
+// calls and writes NOTHING; `projects start` freezes the host manifest and hands the drain to the
+// plugin coordinator process (the launcher boundary — `packages/**` never imports `plugin/**`).
+//
+// ── THE FOUR STATES THAT MUST NOT COLLAPSE (硬规则 3b) ─────────────────────────────────────────
+//   refused          the MANIFEST is unusable (duplicate realpath / duplicate name / no usable
+//                    workspace) — nothing is started, and the named cause is the reading.
+//   not-evaluated    a workspace could not be READ (missing config, unreadable task store). It is a
+//                    NAMED row, never silently absent and never a 0-section success.
+//   incomplete       the workspace ran but has unresolved eligible sections (its own coverage is
+//                    false, or its post-run eligible count is non-zero, or it was not measured).
+//   complete         the run completed AND every frozen target has a cached object AND the
+//                    post-run eligible count is EXACTLY zero. Anything else is never rendered so.
+
+// ── names, carriers, defaults ─────────────────────────────────────────────────────────────────
+export const SEMANTIC_WARMUP_PROJECTS_MANIFEST_SCHEMA = "quay-semantic-warmup-projects-manifest/v1";
+export const SEMANTIC_WARMUP_PROJECTS_RUN_SCHEMA = "quay-semantic-warmup-projects-run/v1";
+export const SEMANTIC_WARMUP_PROJECTS_DIR_REL = path.join(".quay", "semantic-cache", "warmup-projects");
+
+/** The host-wide ceiling: how many model calls ONE coordinated run may keep in flight. */
+export const DEFAULT_PROJECTS_GLOBAL_MAX_CONCURRENCY = 16;
+/** The per-workspace ceiling, whatever the global cap still allows. */
+export const DEFAULT_PROJECTS_WORKSPACE_MAX_CONCURRENCY = 8;
+
+export const PROJECTS_VERBS = ["plan", "start", "status", "pause", "resume", "cancel"] as const;
+export type ProjectsVerb = (typeof PROJECTS_VERBS)[number];
+
+/** The plugin process that owns the launcher for a coordinated run (the same process boundary the
+ *  single-workspace drain uses: `packages/**` must not import `plugin/**`). */
+export const SEMANTIC_WARMUP_COORDINATOR_SCRIPT = "scripts/semantic-warmup-coordinator.ts";
+
+// ── the manifest ──────────────────────────────────────────────────────────────────────────────
+export interface ProjectsManifestEntrySpec {
+  index: number;
+  name: string | null;
+  root: string;
+  servedModel: string | null;
+  maxConcurrency: number | null;
+  enabled: boolean;
+}
+
+export interface ProjectsManifestDocument {
+  schema: string;
+  sourcePath: string;
+  globalMaxConcurrency: number;
+  workspaceMaxConcurrency: number;
+  batchSize: number;
+  entries: ProjectsManifestEntrySpec[];
+}
+
+export interface ProjectsManifestRead {
+  present: boolean;
+  document: ProjectsManifestDocument | null;
+  error: string | null;
+}
+
+function positiveIntField(raw: unknown, name: string): { value: number | null; error: string | null } {
+  if (raw === undefined || raw === null) return { value: null, error: null };
+  const n = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0) {
+    return { value: null, error: `\`${name}\` must be a positive integer (got ${JSON.stringify(raw)})` };
+  }
+  return { value: n, error: null };
+}
+
+/** Accept the two spellings an operator may plausibly write (`global_max_concurrency` in the
+ *  config.yml idiom, `globalMaxConcurrency` in the JSON idiom). Both name the SAME field; a
+ *  manifest that carries both is a contract error (two values for one number). */
+function pairedField(doc: Record<string, unknown>, snake: string, camel: string): unknown {
+  const a = doc[snake];
+  const b = doc[camel];
+  if (a !== undefined && b !== undefined && a !== b) {
+    throw new Error(`manifest carries both \`${snake}\` and \`${camel}\` with different values`);
+  }
+  return a !== undefined ? a : b;
+}
+
+/**
+ * Read a workspace manifest. JSON is the canonical form; YAML is accepted because a quay operator
+ * already lives in `.yml` files and a manifest that cannot be written next to them would be a
+ * needless constraint. An unreadable/unparseable manifest is a NAMED error, never an empty list.
+ */
+export async function readProjectsManifest(manifestPath: string): Promise<ProjectsManifestRead> {
+  const file = path.resolve(manifestPath);
+  if (!fs.existsSync(file)) return { present: false, document: null, error: null };
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { present: true, document: null, error: `manifest unreadable: ${file} — ${(e as Error).message}` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (jsonError) {
+    try {
+      const { parse: parseYaml } = await import("yaml");
+      parsed = parseYaml(raw);
+    } catch (yamlError) {
+      return {
+        present: true,
+        document: null,
+        error: `manifest is neither valid JSON nor valid YAML: ${file} — JSON: ${(jsonError as Error).message}; YAML: ${(yamlError as Error).message}`,
+      };
+    }
+  }
+  try {
+    return { present: true, document: normalizeProjectsManifest(parsed, file), error: null };
+  } catch (e) {
+    return { present: true, document: null, error: `manifest ${file} is malformed: ${(e as Error).message}` };
+  }
+}
+
+/** Normalise the two accepted manifest spellings into ONE document shape — or throw with a named
+ *  cause (the caller turns the throw into a refusal carrying that text). */
+export function normalizeProjectsManifest(parsed: unknown, sourcePath: string): ProjectsManifestDocument {
+  const rawList = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object"
+      ? ((parsed as Record<string, unknown>)["workspaces"] ?? (parsed as Record<string, unknown>)["projects"])
+      : undefined;
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    throw new Error("a workspace manifest must be a non-empty list, or an object carrying a non-empty `workspaces` list");
+  }
+  const container = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  const globalRaw = pairedField(container, "global_max_concurrency", "globalMaxConcurrency");
+  const workspaceRaw = pairedField(container, "workspace_max_concurrency", "workspaceMaxConcurrency");
+  const batchRaw = pairedField(container, "batch_size", "batchSize");
+  const schemaRaw = container["schema"];
+  if (schemaRaw !== undefined && schemaRaw !== SEMANTIC_WARMUP_PROJECTS_MANIFEST_SCHEMA) {
+    throw new Error(`unsupported manifest schema ${JSON.stringify(schemaRaw)} (expected ${SEMANTIC_WARMUP_PROJECTS_MANIFEST_SCHEMA})`);
+  }
+  const globalMax = positiveIntField(globalRaw, "global_max_concurrency");
+  if (globalMax.error) throw new Error(globalMax.error);
+  const workspaceMax = positiveIntField(workspaceRaw, "workspace_max_concurrency");
+  if (workspaceMax.error) throw new Error(workspaceMax.error);
+  const batch = positiveIntField(batchRaw, "batch_size");
+  if (batch.error) throw new Error(batch.error);
+  const entries: ProjectsManifestEntrySpec[] = [];
+  rawList.forEach((item, index) => {
+    if (typeof item === "string") {
+      entries.push({ index, name: null, root: item, servedModel: null, maxConcurrency: null, enabled: true });
+      return;
+    }
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      throw new Error(`workspace entry #${index} must be a root string or an object {name, root, served_model, max_concurrency, enabled}`);
+    }
+    const rec = item as Record<string, unknown>;
+    const root = rec["root"];
+    if (typeof root !== "string" || root.trim() === "") throw new Error(`workspace entry #${index} carries no \`root\` string`);
+    const name = rec["name"];
+    if (name !== undefined && (typeof name !== "string" || name.trim() === "")) throw new Error(`workspace entry #${index} has an empty \`name\``);
+    const modelRaw = pairedField(rec, "served_model", "servedModel");
+    if (modelRaw !== undefined && (typeof modelRaw !== "string" || modelRaw.trim() === "")) throw new Error(`workspace entry #${index} has an empty \`served_model\``);
+    const concRaw = pairedField(rec, "max_concurrency", "maxConcurrency");
+    const conc = positiveIntField(concRaw, `workspaces[${index}].max_concurrency`);
+    if (conc.error) throw new Error(conc.error);
+    const enabled = rec["enabled"];
+    if (enabled !== undefined && typeof enabled !== "boolean") throw new Error(`workspace entry #${index} has a non-boolean \`enabled\``);
+    entries.push({
+      index,
+      name: typeof name === "string" ? name.trim() : null,
+      root: root.trim(),
+      servedModel: typeof modelRaw === "string" ? modelRaw.trim() : null,
+      maxConcurrency: conc.value,
+      enabled: enabled !== false,
+    });
+  });
+  return {
+    schema: SEMANTIC_WARMUP_PROJECTS_MANIFEST_SCHEMA,
+    sourcePath,
+    globalMaxConcurrency: globalMax.value ?? DEFAULT_PROJECTS_GLOBAL_MAX_CONCURRENCY,
+    workspaceMaxConcurrency: workspaceMax.value ?? DEFAULT_PROJECTS_WORKSPACE_MAX_CONCURRENCY,
+    batchSize: batch.value ?? DEFAULT_WARMUP_BATCH_SIZE,
+    entries,
+  };
+}
+
+// ── canonicalisation ─────────────────────────────────────────────────────────────────────────
+export interface CanonicalProjectsWorkspace {
+  index: number;
+  name: string;
+  nameSource: "manifest" | "root-basename";
+  rootGiven: string;
+  realRoot: string;
+  /** true when the declared root is a symlink (or a path with one in it) — the pin is the realpath. */
+  symlinked: boolean;
+  servedModel: string;
+  modelSource: "manifest" | "workspace-config" | "unassigned";
+  requestedConcurrency: number;
+  concurrencySource: "manifest" | "workspace-config" | "default";
+  /** The guaranteed share under full contention = min(ceiling, floor(globalCap/active)). */
+  effectiveConcurrency: number;
+  /** The maximum this workspace may reach when the others are idle (lending). */
+  ceiling: number;
+  provider: string | null;
+}
+
+export interface ProjectsNotEvaluatedRow {
+  index: number;
+  name: string;
+  rootGiven: string;
+  code: "unreadable-root" | "not-a-directory" | "no-workspace-config" | "unreadable-workspace-config" | "invalid-workspace-config" | "unreadable-task-store";
+  reason: string;
+}
+
+export interface ProjectsRefusal {
+  code: "duplicate-realpath" | "duplicate-name" | "unusable-manifest";
+  reason: string;
+  entries: number[];
+  roots: string[];
+}
+
+export interface CanonicalProjectsManifest {
+  manifestPath: string;
+  globalMaxConcurrency: number;
+  workspaceMaxConcurrency: number;
+  batchSize: number;
+  workspaces: CanonicalProjectsWorkspace[];
+  notEvaluated: ProjectsNotEvaluatedRow[];
+  excluded: Array<{ index: number; name: string; rootGiven: string; reason: string }>;
+  refusals: ProjectsRefusal[];
+  evaluated: boolean;
+  reason: string | null;
+}
+
+export interface CanonicalizeProjectsOptions {
+  manifestPath: string;
+  /** The workspace the command runs in (its config resolved the host root). Recorded so a reader
+   *  can tell whether the host workspace is itself one of the coordinated projects. */
+  now?: () => Date;
+}
+
+/** Workspace-local declarations this surface reads from a project's OWN `.quay/config.yml`:
+ *  `loop.semantic_warmup.served_model` (the cache namespace) and
+ *  `loop.semantic_warmup.max_concurrency` (the concurrency the project asks for). Absent ⇒ the
+ *  documented defaults; a present-but-invalid value is a NAMED not-evaluated row, never coerced. */
+interface WorkspaceWarmupDeclaration {
+  servedModel: string | null;
+  maxConcurrency: number | null;
+  error: string | null;
+}
+
+async function readWorkspaceDeclaration(root: string): Promise<WorkspaceWarmupDeclaration> {
+  const { loadConfig } = await import("../config.ts");
+  let cfg: { config: Record<string, unknown> };
+  try {
+    cfg = loadConfig(root) as unknown as { config: Record<string, unknown> };
+  } catch (e) {
+    return { servedModel: null, maxConcurrency: null, error: (e as Error).message };
+  }
+  const loop = (cfg.config as Record<string, unknown>)["loop"];
+  const section = loop && typeof loop === "object" ? (loop as Record<string, unknown>)["semantic_warmup"] : undefined;
+  if (section === undefined || section === null) return { servedModel: null, maxConcurrency: null, error: null };
+  if (typeof section !== "object" || Array.isArray(section)) {
+    return { servedModel: null, maxConcurrency: null, error: "`loop.semantic_warmup` must be a mapping" };
+  }
+  const rec = section as Record<string, unknown>;
+  const model = rec["served_model"];
+  if (model !== undefined && (typeof model !== "string" || model.trim() === "")) {
+    return { servedModel: null, maxConcurrency: null, error: "`loop.semantic_warmup.served_model` must be a non-empty string" };
+  }
+  const concurrency = positiveIntField(rec["max_concurrency"], "loop.semantic_warmup.max_concurrency");
+  if (concurrency.error) return { servedModel: null, maxConcurrency: null, error: concurrency.error };
+  return { servedModel: typeof model === "string" ? model.trim() : null, maxConcurrency: concurrency.value, error: null };
+}
+
+/**
+ * The guaranteed share a workspace gets when every active workspace wants its ceiling.
+ *
+ * ⛔ This is the ONE definition of the plan document's `effectiveConcurrency`; the runtime
+ * scheduler (plugin/scripts/semantic-warmup-global-slot.ts) enforces it by LEVELING (fewest
+ * in-flight admitted first), not by reserving a fixed slice — which is exactly what makes lending
+ * possible once the others go idle.
+ */
+export function effectiveWorkspaceConcurrency(
+  requested: number,
+  opts: { globalCap: number; workspaceCap: number; activeWorkspaces: number },
+): { ceiling: number; effective: number; fairShare: number } {
+  const ceiling = Math.max(1, Math.min(Math.trunc(requested), Math.trunc(opts.workspaceCap)));
+  const active = Math.max(1, Math.trunc(opts.activeWorkspaces));
+  const fairShare = Math.max(1, Math.floor(Math.trunc(opts.globalCap) / active));
+  return { ceiling, effective: Math.max(1, Math.min(ceiling, fairShare)), fairShare };
+}
+
+/** Structural + config-level canonicalisation. PURE apart from filesystem reads (`realpath`,
+ *  `stat`, the workspace's own config) — no model call, no write, no provider connection. The
+ *  task-store readability reading belongs to the PLAN step (it needs the Provider ABI). */
+export async function canonicalizeProjectsManifest(
+  document: ProjectsManifestDocument,
+  opts: CanonicalizeProjectsOptions,
+): Promise<CanonicalProjectsManifest> {
+  const refusals: ProjectsRefusal[] = [];
+  const notEvaluated: ProjectsNotEvaluatedRow[] = [];
+  const excluded: CanonicalProjectsManifest["excluded"] = [];
+  const seen = new Map<string, Array<{ index: number; rootGiven: string }>>();
+  const byRealRoot = new Map<string, { index: number; name: string; rootGiven: string; realRoot: string; symlinked: boolean }>();
+
+  for (const entry of document.entries) {
+    const rootGiven = String(entry.root ?? "").trim();
+    const fallbackName = rootGiven === "" ? `entry-${entry.index}` : path.basename(rootGiven);
+    if (rootGiven === "") {
+      notEvaluated.push({ index: entry.index, name: fallbackName, rootGiven, code: "unreadable-root", reason: "the manifest entry carries no `root`" });
+      continue;
+    }
+    let realRoot: string;
+    try {
+      realRoot = fs.realpathSync(path.resolve(rootGiven));
+    } catch (e) {
+      notEvaluated.push({ index: entry.index, name: fallbackName, rootGiven, code: "unreadable-root", reason: `root does not resolve: ${(e as Error).message}` });
+      continue;
+    }
+    let stat: fs.Stats;
+    try {
+      stat = fs.statSync(realRoot);
+    } catch (e) {
+      notEvaluated.push({ index: entry.index, name: fallbackName, rootGiven, code: "unreadable-root", reason: `root is unreadable: ${(e as Error).message}` });
+      continue;
+    }
+    if (!stat.isDirectory()) {
+      notEvaluated.push({ index: entry.index, name: fallbackName, rootGiven, code: "not-a-directory", reason: `root is not a directory: ${realRoot}` });
+      continue;
+    }
+    if (entry.enabled === false) {
+      excluded.push({ index: entry.index, name: entry.name ?? fallbackName, rootGiven, reason: "the manifest marks this workspace enabled:false" });
+      continue;
+    }
+    const group = seen.get(realRoot) ?? [];
+    group.push({ index: entry.index, rootGiven });
+    seen.set(realRoot, group);
+    byRealRoot.set(realRoot, { index: entry.index, name: entry.name ?? fallbackName, rootGiven, realRoot, symlinked: path.resolve(rootGiven) !== realRoot });
+  }
+
+  // ── duplicate REALPATHS are refused outright ────────────────────────────────────────────────
+  // Two names for one store would (a) let the same section set be counted twice in the slot plan
+  // and (b) make 「this workspace's carriers」 ambiguous. This is a manifest defect, not a project
+  // that happens to be broken — so no run may start.
+  for (const [realRoot, group] of seen) {
+    if (group.length > 1) {
+      refusals.push({
+        code: "duplicate-realpath",
+        reason: `${group.length} manifest entries resolve to the same real path ${realRoot} — one workspace may appear once`,
+        entries: group.map((g) => g.index),
+        roots: group.map((g) => g.rootGiven),
+      });
+    }
+  }
+
+  // ── per-workspace config / declarations ─────────────────────────────────────────────────────
+  const accepted: Array<Omit<CanonicalProjectsWorkspace, "effectiveConcurrency" | "ceiling">> = [];
+  for (const [realRoot, rec] of byRealRoot) {
+    if ((seen.get(realRoot) ?? []).length > 1) continue; // already refused by name
+    const configFile = path.join(realRoot, ".quay", "config.yml");
+    if (!fs.existsSync(configFile)) {
+      notEvaluated.push({ index: rec.index, name: rec.name, rootGiven: rec.rootGiven, code: "no-workspace-config", reason: `no ${configFile} — this root is not a quay workspace` });
+      continue;
+    }
+    const decl = await readWorkspaceDeclaration(realRoot);
+    if (decl.error !== null) {
+      const code = decl.error.includes("no .quay/config.yml") ? "no-workspace-config" : decl.error.includes("YAML") || decl.error.includes("mapping") || decl.error.includes("must be") ? "invalid-workspace-config" : "unreadable-workspace-config";
+      notEvaluated.push({ index: rec.index, name: rec.name, rootGiven: rec.rootGiven, code, reason: decl.error });
+      continue;
+    }
+    const manifestEntry = document.entries.find((e) => e.index === rec.index);
+    const servedModel = manifestEntry?.servedModel ?? decl.servedModel ?? MODEL_NAMESPACE_UNASSIGNED;
+    const modelSource: CanonicalProjectsWorkspace["modelSource"] = manifestEntry?.servedModel ? "manifest" : decl.servedModel ? "workspace-config" : "unassigned";
+    const requested = manifestEntry?.maxConcurrency ?? decl.maxConcurrency ?? DEFAULT_WARMUP_MAX_CONCURRENCY;
+    const concurrencySource: CanonicalProjectsWorkspace["concurrencySource"] = manifestEntry?.maxConcurrency ? "manifest" : decl.maxConcurrency ? "workspace-config" : "default";
+    accepted.push({
+      index: rec.index,
+      name: rec.name,
+      nameSource: manifestEntry?.name ? "manifest" : "root-basename",
+      rootGiven: rec.rootGiven,
+      realRoot,
+      symlinked: rec.symlinked,
+      servedModel,
+      modelSource,
+      requestedConcurrency: requested,
+      concurrencySource,
+      provider: null,
+    });
+  }
+  accepted.sort((a, b) => a.index - b.index);
+
+  // ── duplicate NAMES (after defaults) are refused too: a row name is the operator's handle ───
+  const nameCounts = new Map<string, number[]>();
+  for (const ws of accepted) {
+    const list = nameCounts.get(ws.name) ?? [];
+    list.push(ws.index);
+    nameCounts.set(ws.name, list);
+  }
+  for (const [name, indices] of nameCounts) {
+    if (indices.length > 1) {
+      refusals.push({
+        code: "duplicate-name",
+        reason: `${indices.length} manifest entries are named "${name}" — a coordinated run's per-workspace rows must be distinguishable`,
+        entries: indices,
+        roots: accepted.filter((w) => w.name === name).map((w) => w.rootGiven),
+      });
+    }
+  }
+
+  const activeWorkspaces = accepted.length;
+  const workspaces: CanonicalProjectsWorkspace[] = accepted.map((ws) => {
+    const { ceiling, effective } = effectiveWorkspaceConcurrency(ws.requestedConcurrency, {
+      globalCap: document.globalMaxConcurrency,
+      workspaceCap: document.workspaceMaxConcurrency,
+      activeWorkspaces,
+    });
+    return { ...ws, ceiling, effectiveConcurrency: effective };
+  });
+
+  const refusedNames = new Set(refusals.flatMap((r) => r.entries));
+  const usable = workspaces.filter((w) => !refusedNames.has(w.index));
+  const evaluated = refusals.length === 0 && usable.length > 0;
+  const reason = refusals.length > 0
+    ? refusals.map((r) => `${r.code}: ${r.reason}`).join("; ")
+    : usable.length === 0
+      ? `no usable workspace: ${notEvaluated.length} not-evaluated row(s) (${notEvaluated.map((r) => `${r.name}: ${r.code}`).join(", ")})`
+      : null;
+  return {
+    manifestPath: opts.manifestPath,
+    globalMaxConcurrency: document.globalMaxConcurrency,
+    workspaceMaxConcurrency: document.workspaceMaxConcurrency,
+    batchSize: document.batchSize,
+    workspaces,
+    notEvaluated,
+    excluded,
+    refusals,
+    evaluated,
+    reason,
+  };
+}
+
+// ── the plan (ZERO model calls, ZERO writes) ─────────────────────────────────────────────────
+export interface ProjectsWorkspaceRead {
+  ok: boolean;
+  tasks: TaskLike[];
+  provider: string | null;
+  reason: string | null;
+}
+
+export type ProjectsWorkspaceReader = (ws: { name: string; rootGiven: string; realRoot: string }) => Promise<ProjectsWorkspaceRead>;
+
+/**
+ * The PRODUCTION reader: each workspace's OWN provider, through the Provider ABI this product is
+ * written against. ⛔ The coordinator never reads another workspace's `tasks/*.md` directly —
+ * a GitHub-backed project would then read as 「zero sections」 (硬规则 3b: a read failure must not
+ * look like an empty backlog).
+ */
+async function readWorkspaceViaProvider(ws: { name: string; rootGiven: string; realRoot: string }): Promise<ProjectsWorkspaceRead> {
+  const { loadConfig } = await import("../config.ts");
+  const { connectResolvedProvider } = await import("../provider-connect.ts");
+  const { readTaskSnapshot } = await import("../semantic/report-plan.ts");
+  let client: { close: () => Promise<void> } | null = null;
+  try {
+    const cfg = loadConfig(ws.realRoot);
+    const conn = await connectResolvedProvider(cfg, undefined);
+    client = conn.client as unknown as { close: () => Promise<void> };
+    const snapshot = await readTaskSnapshot(conn.client);
+    return { ok: true, tasks: snapshot.tasks as TaskLike[], provider: (conn.provider as { id?: string } | null)?.id ?? null, reason: null };
+  } catch (e) {
+    return { ok: false, tasks: [], provider: null, reason: (e as Error).message };
+  } finally {
+    try { await client?.close(); } catch { /* already closed / never opened */ }
+  }
+}
+
+export interface ProjectsPlanWorkspaceRow {
+  index: number;
+  name: string;
+  rootGiven: string;
+  realRoot: string;
+  symlinked: boolean;
+  provider: string | null;
+  servedModel: string;
+  modelSource: CanonicalProjectsWorkspace["modelSource"];
+  requestedConcurrency: number;
+  concurrencySource: CanonicalProjectsWorkspace["concurrencySource"];
+  effectiveConcurrency: number;
+  ceiling: number;
+  contract: WarmupContract;
+  counts: WarmupSnapshotCounts;
+  cache: { eligible: number; hit: number; miss: number; coverage: number | null };
+  batchSize: number;
+  estimatedCalls: number;
+  orderPreview: WarmupPlanDocument["orderPreview"];
+  evaluated: boolean;
+  reason: string | null;
+}
+
+export interface ProjectsSlotPlan {
+  globalMaxConcurrency: number;
+  workspaceMaxConcurrency: number;
+  activeWorkspaces: number;
+  fairSharePerWorkspace: number;
+  sumRequested: number;
+  sumEffective: number;
+  sumCeiling: number;
+  /** What binds the aggregate: the host-wide cap, the per-workspace cap, or nothing. */
+  boundBy: "global-cap" | "workspace-cap" | "none";
+  note: string;
+}
+
+export interface ProjectsPlanDocument {
+  command: "semantic warmup projects plan";
+  schema: "quay-semantic-warmup-projects-plan/v1";
+  generatedAt: string;
+  hostRoot: string;
+  manifestPath: string;
+  globalMaxConcurrency: number;
+  workspaceMaxConcurrency: number;
+  batchSize: number;
+  workspaces: ProjectsPlanWorkspaceRow[];
+  notEvaluated: ProjectsNotEvaluatedRow[];
+  excluded: CanonicalProjectsManifest["excluded"];
+  refusals: ProjectsRefusal[];
+  slotPlan: ProjectsSlotPlan;
+  totals: { workspaces: number; evaluated: number; notEvaluated: number; eligibleSections: number; cacheHit: number; estimatedCalls: number };
+  /** `projects plan` writes NOTHING and calls NO model — both are declared, and the carrier
+   *  absence is what a reader can verify (the run directory does not exist after a plan). */
+  writes: 0;
+  modelCalls: 0;
+  /** Whether each workspace's Claude role/model was RESOLVED for this plan. The plugin side owns
+   *  `.quay/profiles.yml`, so when the coordinator cannot be run this is explicitly `false` with a
+   *  reason — never silently omitted (a plan that did not look must not read as one that did). */
+  launcherResolution?: { evaluated: boolean; reason: string | null };
+  evaluated: boolean;
+  reason: string | null;
+}
+
+export interface ProjectsPlanOptions {
+  hostRoot: string;
+  manifest: CanonicalProjectsManifest;
+  readWorkspace?: ProjectsWorkspaceReader;
+  now?: () => Date;
+}
+
+export async function planWarmupProjects(opts: ProjectsPlanOptions): Promise<ProjectsPlanDocument> {
+  const now = opts.now ?? (() => new Date());
+  const read = opts.readWorkspace ?? readWorkspaceViaProvider;
+  const manifest = opts.manifest;
+  const rows: ProjectsPlanWorkspaceRow[] = [];
+  const notEvaluated: ProjectsNotEvaluatedRow[] = [...manifest.notEvaluated];
+  for (const ws of manifest.workspaces) {
+    if (manifest.refusals.some((r) => r.entries.includes(ws.index))) continue;
+    const contract: WarmupContract = {
+      servedModel: ws.servedModel,
+      extractionContract: EXTRACTION_CONTRACT_VERSION,
+      promptSchema: TASK_SEMANTIC_PROMPT_SCHEMA,
+      canonicalizationVersion: CANONICALIZATION_VERSION,
+    };
+    const base = {
+      index: ws.index,
+      name: ws.name,
+      rootGiven: ws.rootGiven,
+      realRoot: ws.realRoot,
+      symlinked: ws.symlinked,
+      provider: ws.provider,
+      servedModel: ws.servedModel,
+      modelSource: ws.modelSource,
+      requestedConcurrency: ws.requestedConcurrency,
+      concurrencySource: ws.concurrencySource,
+      effectiveConcurrency: ws.effectiveConcurrency,
+      ceiling: ws.ceiling,
+      contract,
+      batchSize: manifest.batchSize,
+    };
+    const readResult = await read(ws);
+    if (!readResult.ok) {
+      notEvaluated.push({ index: ws.index, name: ws.name, rootGiven: ws.rootGiven, code: "unreadable-task-store", reason: readResult.reason ?? "the Provider could not be read" });
+      rows.push({
+        ...base,
+        provider: readResult.provider,
+        counts: scanCountsOf({ tasks: 0, tasksWithoutShape: 0, sections: 0, hit: 0, miss: 0, dangling: 0, deferred: 0, tombstoned: 0, completedFromManifest: 0, completedFromManifestIdentities: [] }, 0),
+        cache: { eligible: 0, hit: 0, miss: 0, coverage: null },
+        estimatedCalls: 0,
+        orderPreview: [],
+        evaluated: false,
+        reason: readResult.reason ?? "the Provider could not be read",
+      });
+      continue;
+    }
+    const plan = planWarmup({ root: ws.realRoot, tasks: readResult.tasks, servedModel: ws.servedModel, batchSize: manifest.batchSize, snapshotSource: readResult.provider ?? undefined, now });
+    const missAndHit = plan.counts.hit + plan.counts.miss;
+    rows.push({
+      ...base,
+      provider: readResult.provider,
+      counts: plan.counts,
+      cache: { eligible: plan.counts.eligible, hit: plan.counts.hit, miss: plan.counts.miss, coverage: missAndHit === 0 ? null : Number((plan.counts.hit / missAndHit).toFixed(4)) },
+      estimatedCalls: plan.estimatedCalls,
+      orderPreview: plan.orderPreview,
+      evaluated: plan.evaluated,
+      reason: plan.reason,
+    });
+    if (!plan.evaluated) {
+      notEvaluated.push({ index: ws.index, name: ws.name, rootGiven: ws.rootGiven, code: "unreadable-task-store", reason: plan.reason ?? "the workspace plan was not evaluated" });
+    }
+  }
+  const active = rows.filter((r) => r.evaluated);
+  const fairShare = Math.max(1, Math.floor(manifest.globalMaxConcurrency / Math.max(1, active.length)));
+  const sumRequested = active.reduce((n, r) => n + r.requestedConcurrency, 0);
+  const sumEffective = active.reduce((n, r) => n + r.effectiveConcurrency, 0);
+  const sumCeiling = active.reduce((n, r) => n + r.ceiling, 0);
+  const boundBy: ProjectsSlotPlan["boundBy"] = sumEffective > manifest.globalMaxConcurrency
+    ? "global-cap"
+    : sumCeiling > manifest.globalMaxConcurrency
+      ? "global-cap"
+      : active.some((r) => r.ceiling < r.requestedConcurrency)
+        ? "workspace-cap"
+        : "none";
+  const slotPlan: ProjectsSlotPlan = {
+    globalMaxConcurrency: manifest.globalMaxConcurrency,
+    workspaceMaxConcurrency: manifest.workspaceMaxConcurrency,
+    activeWorkspaces: active.length,
+    fairSharePerWorkspace: fairShare,
+    sumRequested,
+    sumEffective,
+    sumCeiling,
+    boundBy,
+    note:
+      boundBy === "global-cap"
+        ? `the ${manifest.globalMaxConcurrency} host-wide cap binds: ${active.length} workspace(s) ask for ${sumRequested} call(s) in flight and may reach ${sumCeiling}; each is guaranteed ${fairShare}, and idle slots are lent up to its own ceiling`
+        : boundBy === "workspace-cap"
+          ? `the ${manifest.workspaceMaxConcurrency}/workspace cap binds before the ${manifest.globalMaxConcurrency} host-wide one`
+          : `no cap binds: the coordinated set asks for ${sumRequested} call(s) in flight, under both ceilings`,
+  };
+  const eligibleSections = active.reduce((n, r) => n + r.counts.eligible, 0);
+  const cacheHit = active.reduce((n, r) => n + r.counts.hit, 0);
+  const estimatedCalls = active.reduce((n, r) => n + r.estimatedCalls, 0);
+  const evaluated = manifest.refusals.length === 0 && active.length > 0;
+  return {
+    command: "semantic warmup projects plan",
+    schema: "quay-semantic-warmup-projects-plan/v1",
+    generatedAt: now().toISOString(),
+    hostRoot: opts.hostRoot,
+    manifestPath: manifest.manifestPath,
+    globalMaxConcurrency: manifest.globalMaxConcurrency,
+    workspaceMaxConcurrency: manifest.workspaceMaxConcurrency,
+    batchSize: manifest.batchSize,
+    workspaces: rows,
+    notEvaluated,
+    excluded: manifest.excluded,
+    refusals: manifest.refusals,
+    slotPlan,
+    totals: {
+      workspaces: rows.length,
+      evaluated: active.length,
+      // EVERY named not-evaluated row (a root that could not be resolved at all is as much a
+      // not-evaluated reading as one whose task store refused to open).
+      notEvaluated: notEvaluated.length,
+      eligibleSections,
+      cacheHit,
+      estimatedCalls,
+    },
+    writes: 0,
+    modelCalls: 0,
+    evaluated,
+    reason: manifest.refusals.length > 0 ? manifest.refusals.map((r) => `${r.code}: ${r.reason}`).join("; ") : active.length === 0 ? "no workspace could be evaluated" : null,
+  };
+}
+
+// ── the host-level run carrier ───────────────────────────────────────────────────────────────
+export interface ProjectsRunWorkspace {
+  index: number;
+  name: string;
+  rootGiven: string;
+  root: string;
+  realRoot: string;
+  symlinked: boolean;
+  servedModel: string;
+  requestedConcurrency: number;
+  effectiveConcurrency: number;
+  ceiling: number;
+  warmupRunId: string | null;
+  state: "pending" | "running" | "completed" | "incomplete" | "failed" | "cancelled" | "not-evaluated" | "root-retargeted";
+  reason: string | null;
+  launcher: { role: string | null; model: string | null; launcher: string | null; error: string | null };
+  snapshot: { tasks: number; sections: number; eligible: number; workspaceScope: string; frozenAt: string } | null;
+  /** Post-run reading: how many frozen-eligible sections remain. null = NOT MEASURED (never 0). */
+  remainingEligible: number | null;
+  progress: { calls: number; completed: number; total: number; failed: number; deferred: number; coverageComplete: boolean } | null;
+  startedAt: string | null;
+  endedAt: string | null;
+}
+
+export interface ProjectsRunReadings {
+  peakGlobalInFlight: number;
+  peakPerWorkspace: Record<string, number>;
+  admissions: number;
+  maxWaitAdmissions: number;
+  globalMaxConcurrency: number;
+  workspaceMaxConcurrency: number;
+}
+
+export interface ProjectsRunDocument {
+  schema: typeof SEMANTIC_WARMUP_PROJECTS_RUN_SCHEMA;
+  runId: string;
+  hostRoot: string;
+  manifestPath: string;
+  createdAt: string;
+  updatedAt: string;
+  state: "running" | "paused" | "completed" | "failed" | "cancelled";
+  terminalReason: string | null;
+  config: {
+    globalMaxConcurrency: number;
+    workspaceMaxConcurrency: number;
+    batchSize: number;
+    maxRounds: number | null;
+    callBudget: number | null;
+  };
+  workspaces: ProjectsRunWorkspace[];
+  notEvaluated: ProjectsNotEvaluatedRow[];
+  excluded: CanonicalProjectsManifest["excluded"];
+  refusals: ProjectsRefusal[];
+  readings: ProjectsRunReadings;
+  verdict: { complete: string[]; incomplete: string[]; failed: string[]; notEvaluated: string[] } | null;
+  summary: string | null;
+  runner: WarmupRunnerRecord;
+  journalRecords: number;
+}
+
+export type ProjectsJournalRecord =
+  | { t: "workspace-start"; name: string; warmupRunId: string | null; at: string }
+  | { t: "workspace-end"; name: string; state: string; calls: number; completed: number; at: string }
+  | { t: "workspace-error"; name: string; reason: string; at: string }
+  | { t: "lifecycle"; state: string; reason: string | null; at: string }
+  | { t: "run-end"; state: string; terminalReason: string | null; at: string };
+
+export function projectsRunDir(hostRoot: string, runId: string): string {
+  return path.join(hostRoot, SEMANTIC_WARMUP_PROJECTS_DIR_REL, runId);
+}
+export function projectsRunFile(hostRoot: string, runId: string): string {
+  return path.join(projectsRunDir(hostRoot, runId), "run.json");
+}
+export function projectsJournalFile(hostRoot: string, runId: string): string {
+  return path.join(projectsRunDir(hostRoot, runId), "journal.jsonl");
+}
+
+export interface ProjectsRunRead {
+  run: ProjectsRunDocument | null;
+  present: boolean;
+  error: string | null;
+}
+
+export function readProjectsRun(hostRoot: string, runId: string): ProjectsRunRead {
+  const file = projectsRunFile(hostRoot, runId);
+  if (!fs.existsSync(file)) return { run: null, present: false, error: null };
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { run: null, present: true, error: `unreadable: ${(e as Error).message}` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { run: null, present: true, error: `unparseable JSON: ${(e as Error).message}` };
+  }
+  const rec = parsed as Record<string, unknown> | null;
+  if (!rec || typeof rec !== "object" || rec["schema"] !== SEMANTIC_WARMUP_PROJECTS_RUN_SCHEMA || typeof rec["runId"] !== "string") {
+    return { run: null, present: true, error: `not a ${SEMANTIC_WARMUP_PROJECTS_RUN_SCHEMA} document` };
+  }
+  return { run: parsed as ProjectsRunDocument, present: true, error: null };
+}
+
+export function writeProjectsRun(hostRoot: string, run: ProjectsRunDocument): void {
+  writeJsonAtomic(projectsRunFile(hostRoot, run.runId), run);
+}
+
+export function appendProjectsJournal(hostRoot: string, runId: string, record: ProjectsJournalRecord): void {
+  const file = projectsJournalFile(hostRoot, runId);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.appendFileSync(file, JSON.stringify(record) + "\n", "utf8");
+}
+
+/** Read-modify-write on the host run head: every caller re-reads first, so a lifecycle command from
+ *  ANOTHER process (`pause` / `cancel`) is never overwritten by a stale in-memory copy. */
+export function mutateProjectsRun(
+  hostRoot: string,
+  runId: string,
+  fn: (run: ProjectsRunDocument) => void,
+  now: () => Date = () => new Date(),
+): ProjectsRunDocument | null {
+  const read = readProjectsRun(hostRoot, runId);
+  if (!read.run) return null;
+  fn(read.run);
+  read.run.updatedAt = now().toISOString();
+  writeProjectsRun(hostRoot, read.run);
+  return read.run;
+}
+
+export function listProjectsRunIds(hostRoot: string): string[] {
+  const dir = path.join(hostRoot, SEMANTIC_WARMUP_PROJECTS_DIR_REL);
+  try {
+    return fs.readdirSync(dir).filter((name) => fs.existsSync(path.join(dir, name, "run.json"))).sort();
+  } catch {
+    return [];
+  }
+}
+
+export interface CreateProjectsRunOptions {
+  hostRoot: string;
+  manifest: CanonicalProjectsManifest;
+  manifestPath: string;
+  runId?: string;
+  batchSize?: number;
+  maxRounds?: number | null;
+  callBudget?: number | null;
+  now?: () => Date;
+}
+
+/** Freeze the host-level run. ⛔ Nothing is started here: this is the manifest the coordinator and
+ *  every later `status` / `resume` reads, and it is written ONCE (roots are pinned by realpath). */
+export function createProjectsRun(opts: CreateProjectsRunOptions): { runId: string; run: ProjectsRunDocument } {
+  const now = opts.now ?? (() => new Date());
+  const createdAt = now().toISOString();
+  const runId = opts.runId ?? `wsp-${now().getTime()}-${Math.random().toString(36).slice(2, 8)}`;
+  const refusedNames = new Set(opts.manifest.refusals.flatMap((r) => r.entries));
+  const workspaces: ProjectsRunWorkspace[] = opts.manifest.workspaces
+    .filter((ws) => !refusedNames.has(ws.index))
+    .map((ws) => ({
+      index: ws.index,
+      name: ws.name,
+      rootGiven: ws.rootGiven,
+      root: ws.realRoot,
+      realRoot: ws.realRoot,
+      symlinked: ws.symlinked,
+      servedModel: ws.servedModel,
+      requestedConcurrency: ws.requestedConcurrency,
+      effectiveConcurrency: ws.effectiveConcurrency,
+      ceiling: ws.ceiling,
+      warmupRunId: null,
+      state: "pending",
+      reason: null,
+      launcher: { role: null, model: null, launcher: null, error: null },
+      snapshot: null,
+      remainingEligible: null,
+      progress: null,
+      startedAt: null,
+      endedAt: null,
+    }));
+  const run: ProjectsRunDocument = {
+    schema: SEMANTIC_WARMUP_PROJECTS_RUN_SCHEMA,
+    runId,
+    hostRoot: opts.hostRoot,
+    manifestPath: opts.manifestPath,
+    createdAt,
+    updatedAt: createdAt,
+    state: "running",
+    terminalReason: null,
+    config: {
+      globalMaxConcurrency: opts.manifest.globalMaxConcurrency,
+      workspaceMaxConcurrency: opts.manifest.workspaceMaxConcurrency,
+      batchSize: Math.max(1, Math.trunc(opts.batchSize ?? opts.manifest.batchSize)),
+      maxRounds: opts.maxRounds ?? null,
+      callBudget: opts.callBudget ?? null,
+    },
+    workspaces,
+    notEvaluated: opts.manifest.notEvaluated.map((row) => ({ ...row })),
+    excluded: opts.manifest.excluded.map((row) => ({ ...row })),
+    refusals: opts.manifest.refusals.map((r) => ({ ...r })),
+    readings: {
+      peakGlobalInFlight: 0,
+      peakPerWorkspace: {},
+      admissions: 0,
+      maxWaitAdmissions: 0,
+      globalMaxConcurrency: opts.manifest.globalMaxConcurrency,
+      workspaceMaxConcurrency: opts.manifest.workspaceMaxConcurrency,
+    },
+    verdict: null,
+    summary: null,
+    runner: { pid: null, argv: null, startedAt: null, error: null },
+    journalRecords: 0,
+  };
+  fs.mkdirSync(projectsRunDir(opts.hostRoot, runId), { recursive: true });
+  writeProjectsRun(opts.hostRoot, run);
+  // The journal starts EMPTY — an operator reading a fresh run must not see a previous run's lines.
+  fs.writeFileSync(projectsJournalFile(opts.hostRoot, runId), "", "utf8");
+  return { runId, run };
+}
+
+/**
+ * Verify every frozen root still resolves to the realpath it was frozen at. A symlink that now
+ * points somewhere else (or a root that no longer resolves) is marked `root-retargeted` for THAT
+ * workspace only — the run is never silently pointed at a different tree, and the other
+ * workspaces continue.
+ */
+export function verifyProjectsRunRoots(hostRoot: string, runId: string, opts: { now?: () => Date } = {}): { run: ProjectsRunDocument | null; retargeted: string[] } {
+  const now = opts.now ?? (() => new Date());
+  const retargeted: string[] = [];
+  const run = mutateProjectsRun(hostRoot, runId, (r) => {
+    for (const ws of r.workspaces) {
+      if (ws.state === "not-evaluated") continue;
+      let resolved: string | null = null;
+      try {
+        resolved = fs.realpathSync(path.resolve(ws.rootGiven));
+      } catch {
+        resolved = null;
+      }
+      if (resolved !== ws.realRoot) {
+        ws.state = "root-retargeted";
+        ws.reason = resolved === null
+          ? `the frozen root no longer resolves: ${ws.rootGiven} (frozen realRoot ${ws.realRoot})`
+          : `the frozen root now resolves to ${resolved}, not the frozen realRoot ${ws.realRoot} — refusing to retarget`;
+        retargeted.push(ws.name);
+      }
+    }
+  }, now);
+  return { run, retargeted };
+}
+
+export interface ProjectsLifecycleResult {
+  changed: boolean;
+  refused: string | null;
+  run: ProjectsRunDocument | null;
+  present: boolean;
+  error: string | null;
+  retargeted: string[];
+}
+
+export function pauseProjectsRun(hostRoot: string, runId: string, opts: { now?: () => Date } = {}): ProjectsLifecycleResult {
+  const now = opts.now ?? (() => new Date());
+  const read = readProjectsRun(hostRoot, runId);
+  if (!read.present) return { changed: false, refused: null, run: null, present: false, error: null, retargeted: [] };
+  if (read.error || !read.run) return { changed: false, refused: null, run: null, present: true, error: read.error, retargeted: [] };
+  if (read.run.state === "paused") return { changed: false, refused: null, run: read.run, present: true, error: null, retargeted: [] };
+  if (read.run.state !== "running") {
+    return { changed: false, refused: `a ${read.run.state} coordinated run cannot be paused`, run: read.run, present: true, error: null, retargeted: [] };
+  }
+  const run = mutateProjectsRun(hostRoot, runId, (r) => { r.state = "paused"; }, now);
+  appendProjectsJournal(hostRoot, runId, { t: "lifecycle", state: "paused", reason: "operator pause", at: now().toISOString() });
+  return { changed: true, refused: null, run, present: true, error: null, retargeted: [] };
+}
+
+export function cancelProjectsRun(hostRoot: string, runId: string, opts: { reason?: string; now?: () => Date } = {}): ProjectsLifecycleResult {
+  const now = opts.now ?? (() => new Date());
+  const read = readProjectsRun(hostRoot, runId);
+  if (!read.present) return { changed: false, refused: null, run: null, present: false, error: null, retargeted: [] };
+  if (read.error || !read.run) return { changed: false, refused: null, run: null, present: true, error: read.error, retargeted: [] };
+  if (read.run.state === "cancelled") return { changed: false, refused: null, run: read.run, present: true, error: null, retargeted: [] };
+  if (read.run.state === "completed" || read.run.state === "failed") {
+    return { changed: false, refused: `a ${read.run.state} coordinated run cannot be cancelled`, run: read.run, present: true, error: null, retargeted: [] };
+  }
+  const reason = opts.reason && opts.reason.trim() !== "" ? opts.reason.trim() : "operator cancel";
+  const run = mutateProjectsRun(hostRoot, runId, (r) => {
+    r.state = "cancelled";
+    r.terminalReason = "cancelled";
+    r.runner = { ...r.runner, error: reason };
+  }, now);
+  appendProjectsJournal(hostRoot, runId, { t: "lifecycle", state: "cancelled", reason, at: now().toISOString() });
+  return { changed: true, refused: null, run, present: true, error: null, retargeted: [] };
+}
+
+/**
+ * `resume` flips a paused/interrupted coordinated run back to running AFTER re-verifying every
+ * frozen root, and returns the retargeted names. ⛔ A CANCELLED run is refused by name (the same
+ * discipline the single-workspace resume uses): 「cancelled」 and 「still draining」 must not share a
+ * carrier.
+ */
+export function resumeProjectsRun(hostRoot: string, runId: string, opts: { now?: () => Date } = {}): ProjectsLifecycleResult {
+  const now = opts.now ?? (() => new Date());
+  const read = readProjectsRun(hostRoot, runId);
+  if (!read.present) return { changed: false, refused: null, run: null, present: false, error: null, retargeted: [] };
+  if (read.error || !read.run) return { changed: false, refused: null, run: null, present: true, error: read.error, retargeted: [] };
+  if (read.run.state === "cancelled") {
+    return { changed: false, refused: `coordinated run '${runId}' was cancelled — start a new run instead`, run: read.run, present: true, error: null, retargeted: [] };
+  }
+  if (read.run.state === "completed") {
+    return { changed: false, refused: `coordinated run '${runId}' already completed; start a new run instead`, run: read.run, present: true, error: null, retargeted: [] };
+  }
+  const verified = verifyProjectsRunRoots(hostRoot, runId, { now });
+  const retargeted = verified.retargeted;
+  if (read.run.state === "running" && retargeted.length === 0) {
+    return { changed: false, refused: null, run: verified.run ?? read.run, present: true, error: null, retargeted };
+  }
+  const run = read.run.state === "running"
+    ? verified.run
+    : mutateProjectsRun(hostRoot, runId, (r) => { r.state = "running"; }, now);
+  appendProjectsJournal(hostRoot, runId, { t: "lifecycle", state: "running", reason: retargeted.length > 0 ? `operator resume (isolated: ${retargeted.join(", ")})` : "operator resume", at: now().toISOString() });
+  return { changed: true, refused: null, run, present: true, error: null, retargeted };
+}
+
+// ── status: each workspace's OWN carrier is authoritative ────────────────────────────────────
+export interface ProjectsStatusWorkspaceRow {
+  name: string;
+  realRoot: string;
+  warmupRunId: string | null;
+  state: ProjectsRunWorkspace["state"];
+  reason: string | null;
+  runState: WarmupRunDocument["state"] | null;
+  completed: number | null;
+  total: number | null;
+  calls: number | null;
+  failed: number | null;
+  deferred: number | null;
+  coverageComplete: boolean;
+  coverageReasons: string[];
+  /** The coordinator's post-run reading of how many eligible sections remain. null = NOT MEASURED. */
+  remainingEligible: number | null;
+  launcher: ProjectsRunWorkspace["launcher"];
+}
+
+export interface ProjectsStatusDocument {
+  command: "semantic warmup projects status";
+  schema: "quay-semantic-warmup-projects-status/v1";
+  runId: string;
+  state: ProjectsRunDocument["state"];
+  terminalReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+  config: ProjectsRunDocument["config"];
+  readings: ProjectsRunReadings;
+  workspaces: ProjectsStatusWorkspaceRow[];
+  notEvaluated: ProjectsNotEvaluatedRow[];
+  excluded: CanonicalProjectsManifest["excluded"];
+  refusals: ProjectsRefusal[];
+  verdict: { complete: string[]; incomplete: string[]; failed: string[]; notEvaluated: string[] };
+  /** The coordinator's OWN closing sentence (recorded at run end), reported verbatim. */
+  coordinatorSummary: string | null;
+  runner: WarmupRunnerRecord & { alive: boolean };
+  /** true ONLY when every coordinated workspace is COMPLETE and nothing is unmeasured. */
+  complete: boolean;
+  evaluated: boolean;
+  reason: string | null;
+}
+
+export function warmupProjectsStatus(hostRoot: string, runId: string, opts: { now?: () => Date } = {}): { document: ProjectsStatusDocument | null; present: boolean; error: string | null } {
+  const read = readProjectsRun(hostRoot, runId);
+  if (!read.present) return { document: null, present: false, error: null };
+  if (read.error || !read.run) return { document: null, present: true, error: read.error };
+  const run = read.run;
+  const rows: ProjectsStatusWorkspaceRow[] = run.workspaces.map((ws) => {
+    const status = ws.warmupRunId === null ? null : warmupStatus(ws.realRoot, ws.warmupRunId);
+    const doc = status?.document ?? null;
+    const coverageReasons = doc?.coverage.reasons ?? (ws.warmupRunId === null ? ["no workspace warmup run was created for this workspace"] : [status?.error ?? "the workspace warmup run is unreadable"]);
+    let coverageComplete = doc?.coverage.complete === true;
+    if (coverageComplete && ws.remainingEligible !== 0) {
+      coverageComplete = false;
+      coverageReasons.push(ws.remainingEligible === null
+        ? "the post-run eligible-section count was NOT MEASURED (a workspace is never complete on an unmeasured reading)"
+        : `${ws.remainingEligible} eligible section(s) remain in the workspace after the run`);
+    }
+    return {
+      name: ws.name,
+      realRoot: ws.realRoot,
+      warmupRunId: ws.warmupRunId,
+      state: ws.state,
+      reason: ws.reason,
+      runState: doc?.state ?? null,
+      completed: doc?.completed ?? null,
+      total: doc?.total ?? null,
+      calls: doc?.calls ?? null,
+      failed: doc?.failed ?? null,
+      deferred: doc?.deferred ?? null,
+      coverageComplete,
+      coverageReasons,
+      remainingEligible: ws.remainingEligible,
+      launcher: ws.launcher,
+    };
+  });
+  const complete = rows.filter((r) => r.state !== "root-retargeted" && r.coverageComplete).map((r) => r.name);
+  const failed = rows.filter((r) => r.state === "failed" || r.state === "root-retargeted" || r.state === "cancelled").map((r) => r.name);
+  const notEvaluatedNames = run.notEvaluated.map((r) => r.name);
+  const incomplete = rows
+    .filter((r) => !complete.includes(r.name) && !failed.includes(r.name))
+    .map((r) => r.name);
+  const allComplete = rows.length > 0 && complete.length === rows.length && run.notEvaluated.length === 0;
+  return {
+    document: {
+      command: "semantic warmup projects status",
+      schema: "quay-semantic-warmup-projects-status/v1",
+      runId,
+      state: run.state,
+      terminalReason: run.terminalReason,
+      createdAt: run.createdAt,
+      updatedAt: run.updatedAt,
+      config: run.config,
+      readings: run.readings,
+      workspaces: rows,
+      notEvaluated: run.notEvaluated,
+      excluded: run.excluded,
+      refusals: run.refusals,
+      verdict: { complete, incomplete, failed, notEvaluated: notEvaluatedNames },
+      coordinatorSummary: run.summary,
+      runner: { ...run.runner, alive: run.runner.pid !== null && isPidAlive(run.runner.pid) },
+      complete: allComplete,
+      evaluated: true,
+      reason: null,
+    },
+    present: true,
+    error: null,
+  };
+}
+
+// ── the coordinator boundary (a PROCESS: packages/** never imports plugin/**) ────────────────
+export function resolveProjectsRunnerArgv(): { argv: string[] | null; path: string | null; reason: string | null } {
+  const resolved = resolvePluginScriptExec(SEMANTIC_WARMUP_COORDINATOR_SCRIPT);
+  if (!resolved) {
+    return { argv: null, path: null, reason: `the plugin's ${SEMANTIC_WARMUP_COORDINATOR_SCRIPT} was not found (QUAY_PLUGIN_ROOT / plugin checkout missing)` };
+  }
+  const argv = [process.execPath, "--no-warnings", ...(resolved.stripTypes ? ["--experimental-strip-types"] : []), resolved.path];
+  return { argv, path: resolved.path, reason: null };
+}
+
+export function buildProjectsRunnerArgv(prefix: readonly string[], hostRoot: string, runId: string): string[] {
+  // The host root is pinned ABSOLUTE for the same reason the single-workspace runner pins it: the
+  // child sets its own cwd, and a `--root .` inherited from the operator's shell would then mean
+  // 「the child's cwd」 — one flag, two meanings.
+  return [...prefix, "--run", runId, "--root", path.resolve(hostRoot), "--json"];
+}
+
+export function spawnProjectsRunnerDetached(opts: {
+  argvPrefix: readonly string[];
+  hostRoot: string;
+  runId: string;
+}): { pid: number | null; argv: string[]; error: string | null } {
+  const argv = buildProjectsRunnerArgv(opts.argvPrefix, opts.hostRoot, opts.runId);
+  try {
+    const child = spawn(argv[0], argv.slice(1), { cwd: opts.hostRoot, stdio: "ignore", detached: true });
+    child.unref();
+    return { pid: typeof child.pid === "number" ? child.pid : null, argv, error: null };
+  } catch (e) {
+    return { pid: null, argv, error: (e as Error).message };
+  }
+}
+
+export function buildProjectsPlanArgv(prefix: readonly string[], manifestPath: string, hostRoot: string): string[] {
+  return [...prefix, "--plan", "--manifest", path.resolve(manifestPath), "--root", path.resolve(hostRoot), "--json"];
+}
+
+/**
+ * Run the plugin-side plan in the FOREGROUND and capture its ONE JSON document. The plugin side is
+ * the only side that can resolve each workspace's Claude role/model (`.quay/profiles.yml` is plugin
+ * policy), so the product `projects plan` relays that document instead of inventing a second
+ * reading. A child that cannot run, exits non-zero or prints unparseable output is reported by the
+ * CALLER as a named fallback — never silently rendered as an empty plan (硬规则 3b).
+ */
+export function runProjectsPlanForeground(opts: {
+  argvPrefix: readonly string[];
+  manifestPath: string;
+  hostRoot: string;
+}): Promise<{ argv: string[]; status: number | null; stdout: string; stderr: string; error: string | null }> {
+  const argv = buildProjectsPlanArgv(opts.argvPrefix, opts.manifestPath, opts.hostRoot);
+  return new Promise((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(argv[0], argv.slice(1), { cwd: opts.hostRoot, stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      resolve({ argv, status: null, stdout: "", stderr: "", error: (e as Error).message });
+      return;
+    }
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (d) => { stdout += d; });
+    child.stderr?.on("data", (d) => { stderr += d; });
+    child.on("error", (e) => resolve({ argv, status: null, stdout, stderr, error: e.message }));
+    child.on("close", (code) => resolve({ argv, status: code, stdout, stderr, error: null }));
+  });
+}
+
 // ── CLI handler ─────────────────────────────────────────────────────────────────────────────
 interface WarmupIo {
   out: (text: string) => void;
@@ -1232,6 +2421,8 @@ function printUsage(io: WarmupIo): void {
       "  pause  <runId> [--root <path>] [--json]",
       "  resume <runId> [--root <path>] [--json] [--detach]",
       "  cancel <runId> [--root <path>] [--reason <text>] [--json]",
+      "",
+      "  projects plan|start|status|pause|resume|cancel --manifest <path> [...]  (one host-wide run)",
     ].join("\n") + "\n",
   );
 }
@@ -1247,6 +2438,280 @@ function positiveInt(raw: unknown, name: string): { value: number | null; error:
 
 /** The workspace root for the carrier-only verbs. Resolved lazily so this module's import cost
  *  stays off the plugin runner's path. */
+function printProjectsUsage(io: WarmupIo): void {
+  io.err(
+    [
+      "usage: quay semantic warmup projects <plan|start|status|pause|resume|cancel> --manifest <path> [...]",
+      "",
+      "  plan   --manifest <path> [--root <path>] [--json]",
+      "  start  --manifest <path> [--root <path>] [--batch-size N] [--max-rounds N] [--call-budget N] [--json]",
+      "  status <runId> [--root <path>] [--json]",
+      "  pause  <runId> [--root <path>] [--json]",
+      "  resume <runId> [--root <path>] [--json]",
+      "  cancel <runId> [--root <path>] [--reason <text>] [--json]",
+    ].join("\n") + "\n",
+  );
+}
+
+/** Apply the two cap flags as OVERRIDES on the manifest document (before canonicalisation, so the
+ *  per-workspace effective/ceiling readings are computed against what will actually run). */
+function withProjectsCapOverrides(
+  document: ProjectsManifestDocument,
+  globals: { globalMax: number | null; workspaceMax: number | null; batch: number | null },
+): ProjectsManifestDocument {
+  return {
+    ...document,
+    globalMaxConcurrency: globals.globalMax ?? document.globalMaxConcurrency,
+    workspaceMaxConcurrency: globals.workspaceMax ?? document.workspaceMaxConcurrency,
+    batchSize: globals.batch ?? document.batchSize,
+  };
+}
+
+function projectsSummaryLine(row: { name: string; requestedConcurrency: number; effectiveConcurrency: number; ceiling: number }): string {
+  return `${row.name}: requested=${row.requestedConcurrency} guaranteed=${row.effectiveConcurrency} ceiling=${row.ceiling}`;
+}
+
+async function handleWarmupProjects(ctx: CliCtx, io: WarmupIo): Promise<void> {
+  const flags = ctx.flags as Record<string, unknown>;
+  const projectsVerb = ctx.positional[1];
+  if (projectsVerb === undefined || !(PROJECTS_VERBS as readonly string[]).includes(projectsVerb)) {
+    printProjectsUsage(io);
+    process.exitCode = 2;
+    return;
+  }
+  const manifestFlag = typeof flags.manifest === "string" ? flags.manifest.trim() : "";
+  const globalOverride = positiveInt(flags["global-max-concurrency"], "global-max-concurrency");
+  if (globalOverride.error) { io.err(`quay semantic warmup projects: ${globalOverride.error}\n`); process.exitCode = 2; return; }
+  const workspaceOverride = positiveInt(flags["workspace-max-concurrency"], "workspace-max-concurrency");
+  if (workspaceOverride.error) { io.err(`quay semantic warmup projects: ${workspaceOverride.error}\n`); process.exitCode = 2; return; }
+  const batchOverride = positiveInt(flags["batch-size"], "batch-size");
+  if (batchOverride.error) { io.err(`quay semantic warmup projects: ${batchOverride.error}\n`); process.exitCode = 2; return; }
+  const maxRoundsFlag = positiveInt(flags["max-rounds"], "max-rounds");
+  if (maxRoundsFlag.error) { io.err(`quay semantic warmup projects: ${maxRoundsFlag.error}\n`); process.exitCode = 2; return; }
+  const callBudgetFlag = positiveInt(flags["call-budget"], "call-budget");
+  if (callBudgetFlag.error) { io.err(`quay semantic warmup projects: ${callBudgetFlag.error}\n`); process.exitCode = 2; return; }
+
+  if (projectsVerb === "plan" || projectsVerb === "start") {
+    if (manifestFlag === "") { io.err("quay semantic warmup projects: --manifest <path> is required\n"); process.exitCode = 2; return; }
+    const manifestPath = path.resolve(manifestFlag);
+    const manifestRead = await readProjectsManifest(manifestPath);
+    if (!manifestRead.present) {
+      if (ctx.wantsJson) io.json({ command: `semantic warmup projects ${projectsVerb}`, manifestPath, evaluated: false, reason: `no manifest at ${manifestPath}` });
+      else io.err(`semantic warmup projects ${projectsVerb}: no manifest at ${manifestPath}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    if (manifestRead.error !== null || manifestRead.document === null) {
+      if (ctx.wantsJson) io.json({ command: `semantic warmup projects ${projectsVerb}`, manifestPath, evaluated: false, reason: manifestRead.error });
+      else io.err(`semantic warmup projects ${projectsVerb}: ${manifestRead.error}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    const document = withProjectsCapOverrides(manifestRead.document, {
+      globalMax: globalOverride.value,
+      workspaceMax: workspaceOverride.value,
+      batch: batchOverride.value,
+    });
+    const hostRoot = await resolveRootLazy(flags.root);
+    const canonical = await canonicalizeProjectsManifest(document, { manifestPath });
+
+    if (projectsVerb === "plan") {
+      // The plugin side is the only side that can resolve each workspace's Claude role/model from
+      // ITS OWN .quay/profiles.yml, so `plan` RELAYS the coordinator's one JSON document. When the
+      // coordinator is not resolvable (a source tree whose new script has not landed yet, or no
+      // plugin checkout) the product-side plan is emitted with `launcherResolution.evaluated:false`
+      // — the same snapshot/cache/concurrency readings, and an explicit statement of what was NOT
+      // read.
+      const planRunner = resolveProjectsRunnerArgv();
+      let plan: ProjectsPlanDocument | null = null;
+      let launcherFailure: string | null = null;
+      if (planRunner.argv) {
+        const child = await runProjectsPlanForeground({ argvPrefix: planRunner.argv, manifestPath, hostRoot });
+        let relayed: ProjectsPlanDocument | null = null;
+        try {
+          relayed = JSON.parse(child.stdout) as ProjectsPlanDocument;
+        } catch {
+          relayed = null;
+        }
+        if (child.error === null && child.status !== null && relayed !== null && typeof relayed.evaluated === "boolean") {
+          plan = relayed;
+        } else {
+          launcherFailure = child.error !== null
+            ? `the coordinator could not be run: ${child.error}`
+            : `the coordinator printed no readable plan document (exit ${String(child.status)}${child.stderr.trim() ? `: ${child.stderr.trim().split("\n").slice(-1)[0]}` : ""})`;
+        }
+      } else {
+        launcherFailure = planRunner.reason;
+      }
+      if (plan === null) {
+        plan = await planWarmupProjects({ hostRoot, manifest: canonical });
+        plan.launcherResolution = { evaluated: false, reason: launcherFailure };
+      }
+      if (ctx.wantsJson) io.json(plan);
+      else {
+        io.out(`semantic warmup projects plan — ${plan.totals.evaluated}/${plan.totals.workspaces} workspace(s) evaluated, ${plan.totals.eligibleSections} eligible section(s), ${plan.totals.estimatedCalls} estimated minimum call(s)\n`);
+        for (const row of plan.workspaces) {
+          io.out(`  ${projectsSummaryLine(row)} · ${row.evaluated ? `${row.counts.eligible} eligible / cache hit=${row.counts.hit} miss=${row.counts.miss}` : `NOT EVALUATED — ${row.reason}`}\n`);
+        }
+        for (const row of plan.notEvaluated) io.out(`  NOT EVALUATED ${row.name} (${row.code}): ${row.reason}\n`);
+        io.out(`  slot plan: global=${plan.slotPlan.globalMaxConcurrency} workspace=${plan.slotPlan.workspaceMaxConcurrency} fair-share=${plan.slotPlan.fairSharePerWorkspace} boundBy=${plan.slotPlan.boundBy}\n`);
+        io.out(`  ${plan.slotPlan.note}\n`);
+        if (plan.launcherResolution && !plan.launcherResolution.evaluated) {
+          io.out(`  launcher role/model: NOT RESOLVED — ${plan.launcherResolution.reason ?? "unknown"}\n`);
+        }
+      }
+      // 0 = an evaluated plan; 1 = the manifest was refused; 3 = nothing could be evaluated.
+      if (plan.evaluated) process.exitCode = 0;
+      else process.exitCode = plan.refusals.length > 0 ? 1 : 3;
+      return;
+    }
+
+    // ── start ─────────────────────────────────────────────────────────────────────────────────
+    // A refused manifest starts NOTHING (duplicate realpath / duplicate name / no usable
+    // workspace). A partially readable manifest DOES start: the unreadable workspaces are frozen
+    // as not-evaluated rows and the readable ones proceed (that isolation is the whole point).
+    if (canonical.refusals.length > 0) {
+      const reading = { command: "semantic warmup projects start", manifestPath, evaluated: false, started: false, refusals: canonical.refusals, notEvaluated: canonical.notEvaluated, reason: canonical.reason };
+      if (ctx.wantsJson) io.json(reading);
+      else io.err(`semantic warmup projects start: REFUSED — ${canonical.reason}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    if (!canonical.evaluated || canonical.workspaces.length === 0) {
+      const reading = { command: "semantic warmup projects start", manifestPath, evaluated: false, started: false, refusals: canonical.refusals, notEvaluated: canonical.notEvaluated, reason: canonical.reason };
+      if (ctx.wantsJson) io.json(reading);
+      else io.err(`semantic warmup projects start: NOT EVALUATED — ${canonical.reason}\n`);
+      process.exitCode = 3;
+      return;
+    }
+    const created = createProjectsRun({
+      hostRoot,
+      manifest: canonical,
+      manifestPath,
+      batchSize: document.batchSize,
+      maxRounds: maxRoundsFlag.value,
+      callBudget: callBudgetFlag.value,
+    });
+    const runner = resolveProjectsRunnerArgv();
+    if (!runner.argv) {
+      mutateProjectsRun(hostRoot, created.runId, (r) => {
+        r.state = "failed";
+        r.terminalReason = "runner-unavailable";
+        r.runner = { pid: null, argv: null, startedAt: null, error: runner.reason };
+      });
+      const read = readProjectsRun(hostRoot, created.runId).run;
+      if (ctx.wantsJson) io.json({ command: "semantic warmup projects start", runId: created.runId, state: read?.state ?? "failed", terminalReason: read?.terminalReason ?? null, reason: runner.reason });
+      else io.out(`semantic warmup projects start: run ${created.runId} FAILED — ${runner.reason}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    const spawned = spawnProjectsRunnerDetached({ argvPrefix: runner.argv, hostRoot, runId: created.runId });
+    mutateProjectsRun(hostRoot, created.runId, (r) => {
+      r.runner = { pid: spawned.pid, argv: spawned.argv, startedAt: new Date().toISOString(), error: spawned.error };
+      if (spawned.error) { r.state = "failed"; r.terminalReason = "runner-spawn-failed"; }
+    });
+    if (ctx.wantsJson) {
+      io.json({
+        command: "semantic warmup projects start",
+        runId: created.runId,
+        state: spawned.error ? "failed" : "running",
+        globalMaxConcurrency: created.run.config.globalMaxConcurrency,
+        workspaceMaxConcurrency: created.run.config.workspaceMaxConcurrency,
+        workspaces: created.run.workspaces.map((ws) => ({ name: ws.name, root: ws.realRoot, servedModel: ws.servedModel, requestedConcurrency: ws.requestedConcurrency, effectiveConcurrency: ws.effectiveConcurrency, ceiling: ws.ceiling })),
+        notEvaluated: created.run.notEvaluated,
+        runner: { pid: spawned.pid, error: spawned.error, argv: spawned.argv },
+        next: `quay semantic warmup projects status ${created.runId} --json`,
+      });
+    } else {
+      io.out(`semantic warmup projects started: ${created.runId} (global=${created.run.config.globalMaxConcurrency}, per-workspace=${created.run.config.workspaceMaxConcurrency})\n`);
+      for (const ws of created.run.workspaces) io.out(`  ${projectsSummaryLine(ws)}\n`);
+      for (const row of created.run.notEvaluated) io.out(`  NOT EVALUATED ${row.name} (${row.code}): ${row.reason}\n`);
+      io.out(`  progress: quay semantic warmup projects status ${created.runId}\n`);
+    }
+    if (spawned.error) process.exitCode = 1;
+    return;
+  }
+
+  // ── carrier-only verbs ─────────────────────────────────────────────────────────────────────
+  const hostRoot = await resolveRootLazy(flags.root);
+  const explicitRunId = typeof ctx.positional[2] === "string" ? ctx.positional[2] : null;
+  const runId = explicitRunId ?? listProjectsRunIds(hostRoot).slice(-1)[0] ?? null;
+  if (runId === null) {
+    if (ctx.wantsJson) io.json({ command: `semantic warmup projects ${projectsVerb}`, evaluated: false, reason: `no coordinated run under ${path.join(hostRoot, SEMANTIC_WARMUP_PROJECTS_DIR_REL)}` });
+    else io.err(`semantic warmup projects ${projectsVerb}: no coordinated run under ${path.join(hostRoot, SEMANTIC_WARMUP_PROJECTS_DIR_REL)}\n`);
+    process.exitCode = 3;
+    return;
+  }
+
+  if (projectsVerb === "status") {
+    const status = warmupProjectsStatus(hostRoot, runId);
+    if (!status.present) {
+      if (ctx.wantsJson) io.json({ command: "semantic warmup projects status", runId, evaluated: false, reason: `no coordinated run '${runId}'` });
+      else io.err(`semantic warmup projects status: no coordinated run '${runId}'\n`);
+      process.exitCode = 3;
+      return;
+    }
+    if (status.error !== null || status.document === null) {
+      if (ctx.wantsJson) io.json({ command: "semantic warmup projects status", runId, evaluated: false, reason: status.error });
+      else io.err(`semantic warmup projects status: ${status.error}\n`);
+      process.exitCode = 1;
+      return;
+    }
+    const doc = status.document;
+    if (ctx.wantsJson) io.json(doc);
+    else {
+      io.out(`semantic warmup projects ${doc.runId}: ${doc.state}${doc.terminalReason ? ` (${doc.terminalReason})` : ""}\n`);
+      io.out(`  global peak in-flight ${doc.readings.peakGlobalInFlight}/${doc.readings.globalMaxConcurrency} · per-workspace cap ${doc.readings.workspaceMaxConcurrency} · max wait ${doc.readings.maxWaitAdmissions} admission(s)\n`);
+      for (const row of doc.workspaces) {
+        const progress = row.total === null ? "no run carrier" : `${row.completed ?? "?"}/${row.total} sections, ${row.calls ?? 0} call(s)`;
+        io.out(`  ${row.name}: ${row.coverageComplete ? "COMPLETE" : "INCOMPLETE"} — ${progress}${row.coverageComplete ? "" : ` (${row.coverageReasons.join("; ")})`}\n`);
+      }
+      for (const row of doc.notEvaluated) io.out(`  NOT EVALUATED ${row.name} (${row.code}): ${row.reason}\n`);
+      io.out(`  verdict: complete=[${doc.verdict.complete.join(", ")}] incomplete=[${doc.verdict.incomplete.join(", ")}] failed=[${doc.verdict.failed.join(", ")}] not-evaluated=[${doc.verdict.notEvaluated.join(", ")}]\n`);
+      if (doc.coordinatorSummary) io.out(`  coordinator: ${doc.coordinatorSummary}\n`);
+    }
+    return;
+  }
+
+  if (projectsVerb === "pause") {
+    const result = pauseProjectsRun(hostRoot, runId);
+    if (!result.present) { io.err(`semantic warmup projects pause: no coordinated run '${runId}'\n`); process.exitCode = 3; return; }
+    if (result.error) { io.err(`semantic warmup projects pause: ${result.error}\n`); process.exitCode = 1; return; }
+    if (result.refused) { io.err(`semantic warmup projects pause: ${result.refused}\n`); process.exitCode = 1; return; }
+    if (ctx.wantsJson) io.json({ command: "semantic warmup projects pause", runId, state: result.run?.state, changed: result.changed, idempotent: !result.changed });
+    else io.out(`semantic warmup projects pause: ${runId} → ${result.run?.state}${result.changed ? "" : " (already there)"}\n`);
+    return;
+  }
+
+  if (projectsVerb === "cancel") {
+    const result = cancelProjectsRun(hostRoot, runId, { reason: typeof flags.reason === "string" ? flags.reason : undefined });
+    if (!result.present) { io.err(`semantic warmup projects cancel: no coordinated run '${runId}'\n`); process.exitCode = 3; return; }
+    if (result.error) { io.err(`semantic warmup projects cancel: ${result.error}\n`); process.exitCode = 1; return; }
+    if (result.refused) { io.err(`semantic warmup projects cancel: ${result.refused}\n`); process.exitCode = 1; return; }
+    if (ctx.wantsJson) io.json({ command: "semantic warmup projects cancel", runId, state: result.run?.state, changed: result.changed, idempotent: !result.changed });
+    else io.out(`semantic warmup projects cancel: ${runId} → ${result.run?.state}${result.changed ? "" : " (already there)"}\n`);
+    return;
+  }
+
+  // projectsVerb === "resume"
+  const resumed = resumeProjectsRun(hostRoot, runId);
+  if (!resumed.present) { io.err(`semantic warmup projects resume: no coordinated run '${runId}'\n`); process.exitCode = 3; return; }
+  if (resumed.error) { io.err(`semantic warmup projects resume: ${resumed.error}\n`); process.exitCode = 1; return; }
+  if (resumed.refused) {
+    if (ctx.wantsJson) io.json({ command: "semantic warmup projects resume", runId, resumed: false, reason: resumed.refused });
+    else io.err(`semantic warmup projects resume: ${resumed.refused}\n`);
+    process.exitCode = 1;
+    return;
+  }
+  const runner = resolveProjectsRunnerArgv();
+  if (!runner.argv) { io.err(`semantic warmup projects resume: ${runner.reason}\n`); process.exitCode = 1; return; }
+  const spawned = spawnProjectsRunnerDetached({ argvPrefix: runner.argv, hostRoot, runId });
+  if (spawned.error) { io.err(`semantic warmup projects resume: could not start the coordinator — ${spawned.error}\n`); process.exitCode = 1; return; }
+  mutateProjectsRun(hostRoot, runId, (r) => { r.runner = { pid: spawned.pid, argv: spawned.argv, startedAt: new Date().toISOString(), error: null }; });
+  if (ctx.wantsJson) io.json({ command: "semantic warmup projects resume", runId, resumed: true, detached: true, retargeted: resumed.retargeted, runner: { pid: spawned.pid, argv: spawned.argv } });
+  else io.out(`semantic warmup projects resume: ${runId} coordinating in the background (pid ${String(spawned.pid ?? "?")})${resumed.retargeted.length > 0 ? ` — isolated: ${resumed.retargeted.join(", ")}` : ""}\n`);
+}
+
 async function resolveRootLazy(rootFlag: unknown): Promise<string> {
   const { resolveWorkspaceRootOrThrow } = await import("../gate/config/loader.ts");
   return resolveWorkspaceRootOrThrow(typeof rootFlag === "string" ? rootFlag : process.cwd());
@@ -1261,6 +2726,13 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
   };
   const flags = ctx.flags as Record<string, unknown>;
   const verb = ctx.positional[0];
+  // `projects` is the HOST-LEVEL coordinated surface (task gap-quay-multi-workspace-warmup-coordinator):
+  // it has its own verb list and its own carrier, and it is routed before the single-workspace
+  // verb check so 「quay semantic warmup projects …」 never falls through to the single-run usage.
+  if (ctx.sub === "warmup" && verb === "projects") {
+    await handleWarmupProjects(ctx, io);
+    return;
+  }
   if (ctx.sub !== "warmup" || verb === undefined || !(WARMUP_VERBS as readonly string[]).includes(verb)) {
     printUsage(io);
     process.exitCode = 2;
