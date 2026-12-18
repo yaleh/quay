@@ -51,4 +51,22 @@ extra:
 
 ## Blocker
 
-（**已解决**，2026-12-18 续做轮）上一轮 `exited-not-landed`（run_id `wk-prod-anchor`）的 suite 红不是环境噪声，而是**本任务自身的向下漂移**：`resource-gate.sh` 折叠 3 行使该轴净 −1（425 → 424 code lines），sh-census 的 shrink-only 门仍绿，但 `sh-census-check.test.mjs` 的 AC6 要求 committed baseline **等于** live reading ⇒ `actual 6957` vs `expected 6958`。修法 = 在任务分支把 `plugin/sh-census-baseline.json` 重锚到 6957 并在 `_reanchorLog` 记逐文件归因（提交 `4964b1852`），该测试文件现 26/26 绿。
+**2026-12-18T04:18:34.360Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=parse-mechanical-fan-in: unparseable fresh mechanical fan-in output: (node:3907934) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay/plugin/scripts/worker-driver.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+file:///data/home/yale/work/quay/plugin/scripts/full-suite-runner.ts:181
+  sharedHostCeilingProvenance,
+  ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+SyntaxError: The requested module './driver-runtime.ts' does not provide an export named 'sharedHostCeilingProvenance'
+    at #asyncInstantiate (node:internal/modules/esm/module_job:455:21)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async ModuleJob.run (node:internal/modules/esm/module_job:553:5)
+    at async node:internal/modules/esm/loader:647:26
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5)
+
+Node.js v24.21.0
+- run_id：wk-prod-anchor
+- session_id：58632627-11ba-41b0-a67d-7f2ac11d2e70
