@@ -167,6 +167,9 @@ export async function run(argv, ctx = {}) {
     // (and `--json` is a no-op for it, exactly as for `suite` — but an invalid `--format` must still
     // fail fast instead of being silently ignored).
     (cmd === "report") ||
+    // gap-quay-semantic-warmup-continuous-drain: `semantic warmup <verb>` prints one machine-readable
+    // document per verb (plan/start/status/pause/resume/cancel), so it takes --json like `report`.
+    (cmd === "semantic") ||
     (cmd === "config" && ["validate", "check"].includes(sub));
   if (jsonFlag === null && jsonCommands) {
     console.error(`Error: unsupported --format value ${JSON.stringify(flags.format)} (only "json" is supported; use --json instead of --format for non-JSON output)`);
@@ -251,9 +254,14 @@ export async function run(argv, ctx = {}) {
   // (shape states, per-section semantic keys, hit/miss/deferred, rebuildable cache scope).
   // `run`/`status`/`cancel`/`show`/`latest`/`validate` are gap-quay-full-history-report-generation's.
   if (cmd === "report") return (await import("../src/cli/report.ts")).handleReport(ctx);
+  // gap-quay-semantic-warmup-continuous-drain: `quay semantic warmup <plan|start|status|pause|resume|
+  // cancel>` — the operator-controlled continuous drain of the whole workspace's dirty semantic
+  // sections. The verb family dispatches on the FIRST positional after `warmup` (like report on
+  // `sub`), so the route lives in src/cli/semantic-warmup.ts.
+  if (cmd === "semantic") return (await import("../src/cli/semantic-warmup.ts")).handleSemanticWarmup(ctx);
 
   // QX-005: updated fallback with --help hint (UQ-001/UQ-002).
-  console.error("usage: quay <adr|goal|meta|init|task list|view|create|edit|check|log|trace|gate|gate-log|complete|adjudicate|promote|retreat|run|migrate|provider|config validate|config check|action list|action run|serve|server start|server add|server stop|server restart|server status|mcp|manager start|manager arm|driver|lanes|live-state|suite|report plan> ...\nRun `quay --help` for full usage documentation.");
+  console.error("usage: quay <adr|goal|meta|init|task list|view|create|edit|check|log|trace|gate|gate-log|complete|adjudicate|promote|retreat|run|migrate|provider|config validate|config check|action list|action run|serve|server start|server add|server stop|server restart|server status|mcp|manager start|manager arm|driver|lanes|live-state|suite|report plan|semantic warmup> ...\nRun `quay --help` for full usage documentation.");
   process.exitCode = 1;
     }
 }

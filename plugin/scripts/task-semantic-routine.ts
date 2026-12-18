@@ -62,6 +62,7 @@ import { CARRIER_REL, readCarrierDemand, type CarrierDemandState } from "./repor
 import {
   DEFAULT_MAX_SECTIONS_PER_ROUND,
   TASK_SEMANTIC_BACKLOG_REL,
+  TASK_SEMANTIC_PROMPT_SCHEMA,
   applyExtraction,
   pruneCompletedFromBacklog,
   readBacklog,
@@ -89,6 +90,11 @@ import {
   type AcquireResult,
 } from "./task-semantic-lock.ts";
 import {
+  runWarmupDrain,
+  type WarmupCallFn,
+  type WarmupCallResult,
+} from "../../packages/quay/src/cli/semantic-warmup.ts";
+import {
   beginAttempt,
   closeRoundManifest,
   completedFingerprintMap,
@@ -108,8 +114,13 @@ export const TASK_SEMANTIC_ROUTINE_NAME = "task-semantic";
 
 /** The prompt/schema namespace this routine's extractions are produced under. It is deliberately a
  *  DIFFERENT literal from S1's `EXTRACTION_PROMPT_SCHEMA`: S1 fixed the contract, S2 owns the first
- *  real prompt. Both are versioned; a prompt change must bump this one. */
-export const TASK_SEMANTIC_PROMPT_SCHEMA = "quay-task-semantic-extract-prompt/v1";
+ *  real prompt. Both are versioned; a prompt change must bump this one.
+ *
+ *  ⛔ ONE definition point (硬规则 5b): the constant lives in `task-semantic-service.ts` because the
+ *  continuous warmup drain (packages/quay/src/cli/semantic-warmup.ts) writes the SAME extraction
+ *  objects from BATCHED calls, and a second literal would split the cache into two namespaces the
+ *  first time either copy changed. Re-exported here so this module's public surface is unchanged. */
+export { TASK_SEMANTIC_PROMPT_SCHEMA };
 
 /** Max model turns per extraction. The child has NO tools (`--tools ""`), so one turn is the whole
  *  budget; the value is stated rather than left to the launcher's default. */
@@ -351,10 +362,18 @@ export interface ExtractionParse {
   usage: { turns: number | null; durationMs: number | null; costUsd: number | null; isError: boolean };
 }
 
-/** Read the launcher's stream-json output: the last `result` event carries the answer AND the
- *  non-binding usage telemetry. ⛔ A missing `result` event is `NO_RESULT_EVENT` — never an empty
- *  payload that would be cached as a real extraction. */
-export function parseExtractionStream(stdout: string): ExtractionParse {
+export interface ModelStreamRead {
+  /** The model's own TEXT answer (the last `result` event, else the last assistant text). `null`
+   *  ⇔ the launcher emitted neither — a transport fact, never an empty answer. */
+  body: string | null;
+  usage: { turns: number | null; durationMs: number | null; costUsd: number | null; isError: boolean };
+  reason: string | null;
+}
+
+/** Read the launcher's stream-json output into the model's TEXT plus the non-binding usage
+ *  telemetry. This is the ONE stream reader: the single-section parser below and the warmup's
+ *  batched host both consume it, so the two paths cannot disagree about what the launcher said. */
+export function readModelStream(stdout: string): ModelStreamRead {
   const usage = { turns: null as number | null, durationMs: null as number | null, costUsd: null as number | null, isError: false };
   let resultText: string | null = null;
   let lastAssistantText: string | null = null;
@@ -377,9 +396,18 @@ export function parseExtractionStream(stdout: string): ExtractionParse {
     }
   }
   const body = resultText ?? lastAssistantText;
-  if (body === null) return { ok: false, payload: null, reason: "NO_RESULT_EVENT: the launcher emitted no result event (nor any assistant text)", usage };
-  if (usage.isError) return { ok: false, payload: null, reason: `RESULT_IS_ERROR: ${firstLine(body).slice(0, 200)}`, usage };
-  const slice = firstJsonObject(body);
+  if (body === null) return { body: null, usage, reason: "NO_RESULT_EVENT: the launcher emitted no result event (nor any assistant text)" };
+  return { body, usage, reason: null };
+}
+
+/** Read + validate ONE single-section extraction answer. ⛔ A missing `result` event is
+ *  `NO_RESULT_EVENT` — never an empty payload that would be cached as a real extraction. */
+export function parseExtractionStream(stdout: string): ExtractionParse {
+  const stream = readModelStream(stdout);
+  const usage = stream.usage;
+  if (stream.body === null) return { ok: false, payload: null, reason: stream.reason, usage };
+  if (usage.isError) return { ok: false, payload: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, usage };
+  const slice = firstJsonObject(stream.body);
   if (slice === null) return { ok: false, payload: null, reason: "PAYLOAD_NOT_JSON: no balanced JSON object in the result text", usage };
   let payload: unknown;
   try {
@@ -952,18 +980,99 @@ export function formatTaskSemanticAssembly(a: {
   return `${TASK_SEMANTIC_ROUTINE_NAME} 例程已装配（enabled, interval=${String(a.config.intervalMinutes)}m${origin}, max_sections=${a.config.maxSectionsPerRound}, max_concurrency=${a.config.maxConcurrency}, max_wall_ms=${a.config.maxWallMs}, served_model=${a.config.servedModel} — 每轮全量扫描 task store，只对 dirty section 做 extraction；不写回 tasks；usage 读数非约束）`;
 }
 
+// ── the continuous warmup drain runner (the MODEL-calling side of `quay semantic warmup`) ────────
+/**
+ * The production `WarmupCallFn`: ONE batch call through the SAME hardened launcher argv the routine
+ * uses (`--tools "" --disable-slash-commands --no-session-persistence --max-turns 1
+ * --output-format stream-json --verbose`, prompt on stdin), with the stream read by
+ * `readModelStream` — the one reader, so 「what the launcher said」 cannot differ between the
+ * routine's single-section path and the warmup's batched path.
+ *
+ * ⛔ `packages/**` never imports `plugin/**`; this function is why the boundary is a PROCESS: the
+ * product-layer drain calls it through `task-semantic-routine.ts --warmup-drain <runId>`.
+ */
+export function makeWarmupDrainCallFn(
+  root: string,
+  deps: { spawnFn?: typeof spawnModelCall; launchFn?: typeof launchArgv } = {},
+): WarmupCallFn {
+  const spawnFn = deps.spawnFn ?? spawnModelCall;
+  const launch = deps.launchFn ?? launchArgv;
+  return async (prompt, ctx): Promise<WarmupCallResult> => {
+    const startedMs = Date.now();
+    const empty = { turns: null, durationMs: null, costUsd: null };
+    let argv: string[];
+    let stdin: string;
+    try {
+      ({ argv, stdin } = buildExtractionArgv(launch, prompt, root));
+    } catch (e) {
+      // A launcher that cannot be resolved is a CONFIGURATION fact, never 「the model said nothing」.
+      return { ok: false, body: null, reason: `LAUNCHER_UNRESOLVED: ${(e as Error).message}`, status: null, usage: empty, argv: null, wallMs: Date.now() - startedMs };
+    }
+    const res = await spawnFn(argv, { cwd: root, timeoutMs: ctx.timeoutMs, stdinData: stdin });
+    const wallMs = Date.now() - startedMs;
+    if (res.error) {
+      return { ok: false, body: null, reason: `CALL_FAILED: ${res.error.message}`, status: res.status, usage: empty, argv, wallMs };
+    }
+    if (res.status !== 0) {
+      const tail = firstLine(res.stderr).slice(0, 200);
+      return { ok: false, body: null, reason: `EXIT_${String(res.status)}: ${tail || "no stderr"}`, status: res.status, usage: empty, argv, wallMs };
+    }
+    const stream = readModelStream(res.stdout);
+    const usage = { turns: stream.usage.turns, durationMs: stream.usage.durationMs, costUsd: stream.usage.costUsd };
+    if (stream.body === null) {
+      return { ok: false, body: null, reason: stream.reason, status: res.status, usage, argv, wallMs };
+    }
+    if (stream.usage.isError) {
+      return { ok: false, body: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, status: res.status, usage, argv, wallMs };
+    }
+    return { ok: true, body: stream.body, reason: null, status: res.status, usage, argv, wallMs };
+  };
+}
+
 // ── CLI (manual path / development evidence) ────────────────────────────────────────────────
 function usage(): void {
   process.stderr.write(
-    "Usage: task-semantic-routine.ts --run --root <workspace> [--max-sections N] [--max-concurrency N] [--max-wall-ms N] [--served-model <m>] [--interval <interval:Nm>] [--json]\n",
+    "Usage: task-semantic-routine.ts --run --root <workspace> [--max-sections N] [--max-concurrency N] [--max-wall-ms N] [--served-model <m>] [--interval <interval:Nm>] [--json]\n" +
+      "       task-semantic-routine.ts --warmup-drain <runId> --root <workspace> [--json]   (the continuous warmup drain runner)\n",
   );
 }
 
 export async function main(argv: string[]): Promise<number> {
   const args = argv.slice(2);
   const rootArg = flagValue(args, "--root");
-  const run = args.includes("--run");
   const json = args.includes("--json");
+
+  // The continuous warmup drain runner (`quay semantic warmup start|resume` spawns this). It is a
+  // SEPARATE mode on purpose: the routine path below is the periodic single-round driver action,
+  // while this path owns the launcher for a whole continuous run.
+  const drainRunId = flagValue(args, "--warmup-drain");
+  if (drainRunId !== undefined && drainRunId !== "") {
+    if (!rootArg) { usage(); return 2; }
+    const root = path.resolve(rootArg);
+    const controller = new AbortController();
+    const stop = (): void => controller.abort();
+    process.once("SIGTERM", stop);
+    process.once("SIGINT", stop);
+    const outcome = await runWarmupDrain(root, drainRunId, {
+      callFn: makeWarmupDrainCallFn(root),
+      runnerArgv: [process.execPath, ...process.argv.slice(1)],
+      signal: controller.signal,
+    });
+    const summary = {
+      mode: "semantic-warmup-drain",
+      runId: drainRunId,
+      evaluated: outcome.evaluated,
+      state: outcome.state,
+      terminalReason: outcome.terminalReason,
+      roundsRun: outcome.roundsRun,
+      reason: outcome.reason,
+    };
+    if (json) process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
+    else process.stdout.write(`semantic warmup drain ${drainRunId}: ${outcome.state}${outcome.terminalReason ? ` (${outcome.terminalReason})` : ""} — ${outcome.roundsRun} round(s)${outcome.reason ? `; ${outcome.reason}` : ""}\n`);
+    return outcome.evaluated && outcome.state !== "failed" ? 0 : 1;
+  }
+
+  const run = args.includes("--run");
   if (!run || !rootArg) { usage(); return 2; }
   const root = path.resolve(rootArg);
   const decl: Record<string, unknown> = {
