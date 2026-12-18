@@ -2,7 +2,7 @@
 id: gap-ac992-continue-budget-expiry-disposition
 title: throughput-ab 的 goalOutcome 到期后必须落处置：continueBudget 超限时 verdict 不得再发
   continue（AC-992 现在的红就是这个）
-status: ready
+status: done
 labels:
   - gap
   - defect
