@@ -1,7 +1,7 @@
 ---
 id: gap-quay-multi-workspace-warmup-coordinator
 title: Coordinate semantic warmup fairly across multiple Quay workspaces
-status: todo
+status: ready
 labels:
   - gap
 parent: null
