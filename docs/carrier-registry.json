@@ -377,6 +377,12 @@
       "readers": "unaudited"
     },
     {
+      "name": "journal.jsonl",
+      "kind": "jsonl-log",
+      "owner": "packages/quay/src/cli/semantic-warmup.ts",
+      "readers": ["packages/quay/src/cli/semantic-warmup.ts"]
+    },
+    {
       "name": "live-state.json",
       "kind": "state-json",
       "owner": "plugin/scripts/worker-driver.ts",

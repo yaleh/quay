@@ -1280,7 +1280,7 @@ async function block14(workspaceRoot) {
     const dispatchVerbs = [
       "adr", "goal", "meta", "task", "action", "serve", "server", "mcp", "init", "config", "gate",
       "gate-log", "complete", "adjudicate", "promote", "retreat", "run", "migrate", "provider",
-      "manager", "driver", "lanes", "live-state", "suite", "report",
+      "manager", "driver", "lanes", "live-state", "suite", "report", "semantic",
     ];
     const missing = dispatchVerbs.filter((v) => !synopsisVerbs.includes(v));
     const extra = synopsisVerbs.filter((v) => !dispatchVerbs.includes(v));
@@ -2101,6 +2101,10 @@ function block28() {
     "manager start",
     "manager arm",
     "report plan",
+    // `semantic warmup` joins them: the verb family dispatches on the first positional after
+    // `warmup` inside src/cli/semantic-warmup.ts, exactly like report/config/server — not via a
+    // `cmd && sub` route in quay.ts (gap-quay-semantic-warmup-continuous-drain).
+    "semantic warmup",
     ...SERVER_VERBS.map((v) => `server ${v}`),
   ];
   const expected = new Set([...new Set(dispatchTopLevel), ...dispatchSubs, ...handlerSubs]);

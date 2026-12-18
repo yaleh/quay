@@ -180,6 +180,7 @@ Usage:
   quay report show [--run <runId>] [--json] [--root <path>]
   quay report latest [--json] [--root <path>]
   quay report validate [--run <runId>] [--json] [--root <path>]
+  quay semantic warmup <plan|start|status|pause|resume|cancel> [--root <path>] [--batch-size <n>] [--max-concurrency <n>] [--json]
 
 Options for task list:
   --status <status>   Filter by status (todo, ready, done, needs-human, superseded)
@@ -1174,6 +1175,58 @@ Usage:
   report — \`stale\` included); 1 = a failed run / an unreadable carrier / a refused namespace;
   3 = NOT-EVALUATED (no such run/report, a queued run, or a cancelled run — nothing to read);
   2 = usage error.
+`);
+  } else if (sub === "semantic" || sub === "warmup") {
+    process.stdout.write(`quay semantic warmup — the operator-controlled CONTINUOUS drain of the workspace's
+dirty semantic sections (task gap-quay-semantic-warmup-continuous-drain, GOAL-920)
+
+Usage:
+  quay semantic warmup plan    [--root <path>] [--batch-size N] [--served-model <m>] [--json]
+  quay semantic warmup start   [--root <path>] [--batch-size N] [--max-concurrency N] [--served-model <m>] [--json]
+  quay semantic warmup status  <runId> [--root <path>] [--json]
+  quay semantic warmup pause   <runId> [--root <path>] [--json]
+  quay semantic warmup resume  <runId> [--root <path>] [--json] [--detach]
+  quay semantic warmup cancel  <runId> [--root <path>] [--reason <text>] [--json]
+
+  The periodic \`task-semantic\` routine drains at most max_sections per ROUND and waits a full
+  interval (floor 60 minutes) between rounds. \`semantic warmup\` is the explicit cold-start drain:
+  \`start\` freezes the workspace's eligible section set ONCE, then runs bounded rounds back-to-back
+  (no interval wait) until the frozen set is drained or the run hits a NAMED terminal.
+
+  plan     ZERO model calls. Reads the whole store through the Provider ABI, reports
+           eligible/hit/miss/deferred/tombstoned/dangling counts, the cache namespace the run
+           would write under, and the frozen order's head (task updatedAt newest-first, then the
+           durable firstDirtyAt aging key). Writes nothing.
+  start    Freezes the snapshot under .quay/semantic-cache/warmup/<runId>/ and returns the runId
+           IMMEDIATELY, spawning the drain process (the plugin runner that owns the launcher).
+           ⛔ The returned runId is the persistent carrier: \`status\` reads it.
+  status   Reports snapshot counts, completed/total, dirty, failed (attempts exhausted), deferred,
+           retryable, interrupted attempts, calls and the launcher's usage readings. Coverage is
+           COMPLETE only when the run completed AND every frozen target has a cached object.
+  pause    Idempotent. The drain stops between batches; in-flight sections finish and their
+           attempts are recorded.
+  resume   Continues a paused/interrupted run from its journal (completed objects are skipped, not
+           re-called). Idempotent on a running run. ⛔ A CANCELLED run cannot be resumed under its
+           old runId — start a new run instead.
+  cancel   Idempotent and terminal. Completed cache objects stay reusable.
+
+  Batching: one request carries up to \`--batch-size\` (default 10 — DEFAULT_WARMUP_BATCH_SIZE) sections;
+  each answer is matched and validated PER ITEM, a valid item is cached immediately, and only the
+  missing/malformed items are retried as single-section requests (2 attempts max —
+  DEFAULT_WARMUP_MAX_ATTEMPTS). \`--max-concurrency\` (default 4 — DEFAULT_WARMUP_MAX_CONCURRENCY)
+  bounds the batch calls in flight per round; one call's own bound is 120000 ms
+  (WARMUP_CALL_TIMEOUT_MS) and a round's wall bound is 600000 ms (WARMUP_ROUND_WALL_MS): work not
+  started is DEFERRED and named, never dropped. ⛔ The four values above are stated here as literals
+  because this file is loaded by EVERY invocation (the lanes/suite precedent); their ONE definition
+  point is packages/quay/src/cli/semantic-warmup.ts, and a change there must move these numbers.
+
+  Carriers (gitignored, under .quay/semantic-cache/warmup/<runId>/):
+    snapshot.json  frozen inputs (write-once)
+    run.json       lifecycle + counters + round summaries (atomic rewrite)
+    journal.jsonl  append-only attempt ledger (attempt-start BEFORE the call, attempt-end after)
+
+  Exit codes: 0 = an evaluated reading; 1 = a refused/failed operation (cancelled-resume refusal,
+  unresolved runner, store read failure); 2 = usage error; 3 = no such run.
 `);
   } else {
     process.stdout.write(`Usage: quay ${sub} [...]\nRun \`quay --help\` for full usage documentation.\n`);
