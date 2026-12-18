@@ -55,6 +55,7 @@ Real-run evidence (2026-12-18, bundle `.quay/ac-warmup-evidence.md` + `.quay/ac-
 - packages/quay/bin/quay.ts
 - packages/quay/src/mcp-handlers.ts
 - delivery-manifest.json
+- docs/carrier-registry.json
 - packages/quay/test/cli.test.mjs
 - plugin/test/semantic-warmup-drain.test.mjs (new)
 - plugin/test/semantic-warmup-batching.test.mjs (new)
