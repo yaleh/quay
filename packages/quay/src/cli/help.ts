@@ -173,6 +173,8 @@ Usage:
   quay report plan [--json] [--model <namespace>] [--summary] [--rebuild] [--root <path>]
   quay report run [--root <path>] [--provider <id>] [--model <ns>] [--prompt-schema <id>]
                   [--context-tokens N] [--output-reserve-tokens N] [--detach] [--json]
+                  [--no-model-synthesis] [--model-timeout-ms N] [--model-max-wall-ms N]
+                  [--model-concurrency N] [--model-retries N] [--model-max-turns N]
   quay report status [--run <runId>] [--json] [--root <path>]
   quay report cancel [--run <runId>] [--reason <text>] [--json] [--root <path>]
   quay report show [--run <runId>] [--json] [--root <path>]
@@ -1153,11 +1155,20 @@ Usage:
   \`report run\` freezes the WHOLE task store once (title/status/labels/depends_on/body), reuses the
   content-addressed extraction cache, plans a CJK-aware recursive map/reduce inside the context and
   output budget, and writes an IMMUTABLE report under .quay/reports/runs/<runId>/report.json plus
-  its run.json. Without a model seam it makes ZERO model calls: sections without an extraction are
-  carried as cited section items, never as invented claims. \`usage.unavailable:true\` is that
-  reading, not a failure. A task edit after the freeze makes the report \`stale\` — the old report
-  is retained and \`validate\` says so; it is never overwritten. \`--detach\` freezes + queues and
-  runs the executor in a detached child (log: runs/<runId>/execute.log).
+  its run.json. With \`--model <ns>\` the map/reduce phases run through the workspace's Quay Claude
+  launcher (\`launchArgv\` → one host process per shard, prompt on stdin); the report then carries
+  \`modelSynthesis\` (source/modelCalls/reusedShards/servedModel/actualTokens) and every attempt is in
+  run.json's \`modelCalls\`. \`--no-model-synthesis\` pins the zero-model path while still choosing a
+  namespace: sections without an extraction are carried as cited section items, never as invented
+  claims, and \`usage.unavailable:true\` is that reading, not a failure. A model run whose launcher
+  host cannot be resolved FAILS — it never silently degrades into a deterministic report. Per-call
+  bounds: \`--model-timeout-ms\` (per shard), \`--model-max-wall-ms\` (whole map/reduce stage),
+  \`--model-concurrency\` (shards in flight), \`--model-retries\` (bounded retries of a failed shard).
+  A completed shard is cached under .quay/reports/model-shards/<snapshotId>/ so a retry run re-calls
+  ONLY what failed. A task edit after the freeze makes the report \`stale\` — the old report is
+  retained and \`validate\` says so; it is never overwritten. \`--detach\` freezes + queues and runs
+  the executor in a detached child (log: runs/<runId>/execute.log; the synthesis plan is frozen into
+  the run manifest, so the child executes what the caller asked for).
 
   Exit codes: 0 = an evaluated reading (a succeeded report, a readable status, or a validated
   report — \`stale\` included); 1 = a failed run / an unreadable carrier / a refused namespace;

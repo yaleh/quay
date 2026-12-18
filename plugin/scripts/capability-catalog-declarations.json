@@ -513,7 +513,8 @@
     "meta-parking-readings.ts": "Are the two 「已停放但可能该解停」的人群（body-PARKED 的宣告式 unpark 检查是否已通过、needs-human 的停放理由是否已失效）read as ONE self-contained arm —— 四态键表、载体读取 + 活体扫描回退、以及两臂各自独立的 not-evaluated 取值 —— 且依赖闭包全在【外部模块】（needs-human-parking-recheck / fs-path），meta-driver.ts 原样再导出本文件的每个名字（公开面不变）？",
     "meta-mechanism-eco-readings.ts": "Is the meta 读数的【机制生态臂】—— 每个 driver kind 在不在跑 / 载体多久没动（DriverReading）、author 与 develop 的同步成败计数（SyncHealth）、以及 suite 的惰性守卫是谁（InertCheckersReading）—— ONE dependency-closed cluster, 且那个 in-file 类型 InertCheckersReading 随它的读者一起搬来（⛔ 不留副本、⛔ 不 import meta-driver），meta-driver.ts 原样再导出本文件的每个名字？",
     "meta-readings-declaration.ts": "Is 「readings 的每一个顶层键都必须在 probe 规格里被声明」这条判据的三个机械件 —— 从源文本按位置取接口体顶层键（读不出 ⇒ null，⛔ 不是空清单）、按项目符号块定位一个键的声明块、以及声明块的密度读数 —— 一处实现且零 import（它解析的是调用方传入的源文本，⛔ 不是本文件）？",
-    "meta-goal-outcome-disposition.ts": "把 goal driver 每轮写进 .quay/goal-round.jsonl 的 goalOutcomeDisposition 读进 meta 层、并用本轮 store 的状态重新核准它的收件人 —— 这一臂是否可整体搬出（它的两个跨簇依赖都已是兄弟模块：轮载体三态读取与 goal-ring 取值），从而只在 meta-driver.ts 留再导出，且动作词表（META_GOAL_OUTCOME_ACTIONS）仍只有一处声明？"
+    "meta-goal-outcome-disposition.ts": "把 goal driver 每轮写进 .quay/goal-round.jsonl 的 goalOutcomeDisposition 读进 meta 层、并用本轮 store 的状态重新核准它的收件人 —— 这一臂是否可整体搬出（它的两个跨簇依赖都已是兄弟模块：轮载体三态读取与 goal-ring 取值），从而只在 meta-driver.ts 留再导出，且动作词表（META_GOAL_OUTCOME_ACTIONS）仍只有一处声明？",
+    "report-model-host.ts": "全历史报告的每一个 map/reduce 分片，能不能在【不把 prompt 塞进 argv】的前提下真的跑一次本工作区的 Claude launcher，并把 served model、usage 与具名终态（NO_RESULT_EVENT / RESULT_IS_ERROR / MAX_TURNS / TRUNCATED / SCHEMA_INVALID / TIMEOUT）如实带回，而不是把「没答出来」伪装成一份空答案？(tasks/gap-quay-report-claude-map-reduce-execution)"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -1013,7 +1014,8 @@
     "meta-parking-readings.ts": "按需",
     "meta-mechanism-eco-readings.ts": "按需",
     "meta-readings-declaration.ts": "按需",
-    "meta-goal-outcome-disposition.ts": "按需"
+    "meta-goal-outcome-disposition.ts": "按需",
+    "report-model-host.ts": "按需"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
@@ -1503,7 +1505,8 @@
     "meta-parking-readings.ts": "失效前提：promotion-driver 仍每轮写 .quay/needs-human-parking-recheck.json 且 meta-driver.ts 仍再导出 collectParkingReadings / readingsDigestPartsForParking；若停放读数改由 promotion-driver 直接推进语义半、或该载体退役，本条退休",
     "meta-mechanism-eco-readings.ts": "失效前提：driver-runtime.ts / driver-filters.ts 仍是这些读数的唯一来源，且 meta-driver.ts 仍再导出 collectDriverReadings / collectSyncHealth / collectInertCheckers；若 driver 生命周期读数改由 driver-runtime 自报或 InertCheckersReading 迁入 full-suite-runner 的类型面，本条退休",
     "meta-readings-declaration.ts": "失效前提：plugin/probes/meta-driver.md 仍是 readings 键的声明正本且 plugin/test/meta-driver.test.mjs 仍把 meta-driver.ts 源文本传进来；若 probe 规格改成结构化 schema（不再用 markdown 项目符号声明块）或键清单改由 MetaRoundReadings 的类型反射给出，本条退休",
-    "meta-goal-outcome-disposition.ts": "失效前提：goal driver 仍把 goalOutcomeDisposition 写进轮记录、且 meta-driver.ts 仍再导出 deriveGoalOutcomeDisposition / readingsDigestPartsForGoalOutcomeDisposition；若 goal driver 自己把升级直接投递给人、或该字段从轮记录移除，本条退休"
+    "meta-goal-outcome-disposition.ts": "失效前提：goal driver 仍把 goalOutcomeDisposition 写进轮记录、且 meta-driver.ts 仍再导出 deriveGoalOutcomeDisposition / readingsDigestPartsForGoalOutcomeDisposition；若 goal driver 自己把升级直接投递给人、或该字段从轮记录移除，本条退休",
+    "report-model-host.ts": "失效前提：① report/ 层仍经【进程边界】调本脚本（packages/** 不 import plugin/**，import-graph reverseEdges 基线 0 ⇒ 本脚本是那条边的对侧）；② launchArgv 仍是 kind→profile→argv 的单一构造点、且 -p 仍是 argv 最后元素（prompt 走 stdin，避开 MAX_ARG_STRLEN）；③ 报告仍按 stream-json 解析（type:result 事件 + modelUsage/assistant.message.model + usage）；④ report-service 仍把每次调用的 attempt/servedModel/usage 落到 run.json 的 modelCalls。任一发生 ⇒ 条目需重核，而不是继续引用本模块。"
   },
   "LAST_REAFFIRMED": {
     "agy-compat-probe.ts": "2026-12-04",
@@ -1993,7 +1996,8 @@
     "meta-parking-readings.ts": "2026-12-18",
     "meta-mechanism-eco-readings.ts": "2026-12-18",
     "meta-readings-declaration.ts": "2026-12-18",
-    "meta-goal-outcome-disposition.ts": "2026-12-18"
+    "meta-goal-outcome-disposition.ts": "2026-12-18",
+    "report-model-host.ts": "2026-12-18"
   },
   "MATCHING": {
     "agy-compat-probe.ts": "enumerative",
@@ -2483,7 +2487,8 @@
     "meta-parking-readings.ts": "n/a",
     "meta-mechanism-eco-readings.ts": "n/a",
     "meta-readings-declaration.ts": "n/a",
-    "meta-goal-outcome-disposition.ts": "n/a"
+    "meta-goal-outcome-disposition.ts": "n/a",
+    "report-model-host.ts": "position"
   },
   "CONSUMER": {
     "ready-pool-starvation.ts": "谁按：轮次里要回答「为什么没任务可派」的人与会话 —— node --experimental-strip-types plugin/scripts/ready-pool-starvation.ts --root <workspace> [--tasks-dir <dir>] [--develop <ref>] [--top <N>] [--json]；退出码 0=已评估（计数是读数，⛔ 不是通过/失败）/ 2=用法 / 3=NOT-EVALUATED（输入不可读或分区不成立，reasons=null，⛔ 不与「全零」同形）。测试面 = plugin/test/ready-pool-starvation.test.mjs。⛔ 只读：不写 tasks/**、不翻转状态、不改调度、不进 fan-in / scoped-gate / 任何每轮热路径。",
@@ -2770,7 +2775,8 @@
     "meta-parking-readings.ts": "谁按：meta-driver.ts（静态 import + 原样再导出；collectReadings 填 readings.parking，readingsDigest 取 readingsDigestPartsForParking）。",
     "meta-mechanism-eco-readings.ts": "谁按：meta-driver.ts（静态 import + 原样再导出；collectReadings 填 drivers / syncHealth / inertCheckers，attachDivergenceHandlers 用 DriverReading 判处理者状态）；plugin/test 经 meta-driver 的既有导出面消费。",
     "meta-readings-declaration.ts": "谁按：plugin/test/meta-driver.test.mjs（经 meta-driver.ts 的再导出取四个函数与接口名常量）；meta-driver.ts 自身只再导出、不调用。",
-    "meta-goal-outcome-disposition.ts": "谁按：meta-driver.ts（静态 import + 原样再导出；collectReadings 填 readings.goalOutcomeDisposition，readingsDigest 取 readingsDigestPartsForGoalOutcomeDisposition）。"
+    "meta-goal-outcome-disposition.ts": "谁按：meta-driver.ts（静态 import + 原样再导出；collectReadings 填 readings.goalOutcomeDisposition，readingsDigest 取 readingsDigestPartsForGoalOutcomeDisposition）。",
+    "report-model-host.ts": "packages/quay/src/report/report-model-call.ts（report/ 内唯一 spawn 点，经 resolvePluginScriptExec 定位本脚本）"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",

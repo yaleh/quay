@@ -16,9 +16,14 @@
 // question.
 //
 // ── MODEL CALLS ───────────────────────────────────────────────────────────────────────────────
-// `report run` without a model seam makes NO model call: it maps over the extraction cache's own
-// payloads and carries sections without one verbatim (still cited). The model seam is injected by a
-// caller that owns a launcher (tests replay it; the map/reduce plan is the same either way).
+// `report run --model <ns>` SYNTHESISES through the workspace's Quay Claude launcher (map/reduce via
+// `report-model-host.ts`), and `report run` without `--model` stays the zero-model deterministic
+// path (extraction-cache claims + cited sections). `--no-model-synthesis` pins the deterministic path
+// while still choosing a namespace. The two are carried APART on the report (`modelSynthesis.source`
+// + `modelCalls`), so a deterministic report can never be read as Claude synthesis.
+//
+// ⛔ A model run whose launcher host cannot be resolved FAILS by name — it never silently degrades
+// into the deterministic path (that would be 「asked for Claude, got a cache union」 with a green run).
 //
 // ── EXIT CODES (the family) ───────────────────────────────────────────────────────────────────
 //   0 = an evaluated reading (a succeeded report; a readable status; a validated report — `stale`
@@ -43,6 +48,8 @@ import {
   type FrozenSnapshot,
 } from "../report/report-snapshot.ts";
 import type { PlannerBudget } from "../report/report-planner.ts";
+import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE, type ReportModelLimits } from "../report/report-model-call.ts";
+import type { SynthesisPlan } from "../report/report-run-store.ts";
 import {
   executeReportRun,
   latestReport,
@@ -154,6 +161,38 @@ function resolvedRoot(flags: Record<string, any>): string {
   return loadConfig().workspaceRoot;
 }
 
+/**
+ * The synthesis plan a `report run` is queued with.
+ *
+ * `--model <ns>` is the switch: it names the extraction namespace the report is computed under AND
+ * asks for Claude map/reduce, because a report's namespace is the model that produced its readings.
+ * `--no-model-synthesis` pins the deterministic path (`modelCalls=0`) while still choosing the
+ * namespace — the two readings stay separable on every carrier.
+ */
+export function parseSynthesisFlags(flags: Record<string, any>): { synthesis: SynthesisPlan; error: string | null } {
+  const limits: ReportModelLimits = { ...DEFAULT_MODEL_LIMITS };
+  const numeric: Array<[string, keyof ReportModelLimits, number]> = [
+    ["model-timeout-ms", "timeoutMs", 1],
+    ["model-max-wall-ms", "maxWallMs", 0],
+    ["model-concurrency", "concurrency", 1],
+    ["model-retries", "retries", 0],
+    ["model-max-turns", "maxTurns", 1],
+  ];
+  for (const [flag, field, min] of numeric) {
+    const raw = flags[flag];
+    if (raw === undefined) continue;
+    const n = typeof raw === "string" ? Number(raw) : NaN;
+    if (!Number.isInteger(n) || n < min) {
+      return { synthesis: { source: "deterministic", role: null, limits: null }, error: `--${flag} requires an integer >= ${min} (got ${JSON.stringify(raw)})` };
+    }
+    limits[field] = n;
+  }
+  const asked = str(flags, "model") !== null;
+  const suppressed = flags["no-model-synthesis"] === true;
+  if (!asked || suppressed) return { synthesis: { source: "deterministic", role: null, limits: null }, error: null };
+  return { synthesis: { source: "model", role: REPORT_MODEL_ROLE, limits }, error: null };
+}
+
 function writeJson(value: unknown): void {
   process.stdout.write(JSON.stringify(value, null, 2) + "\n");
 }
@@ -190,6 +229,10 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
   const budgetParsed = parseBudgetFlags(flags);
   if (budgetParsed.error) {
     return { runId: executeRun ?? "", phase: "usage", reportId: null, error: budgetParsed.error, cancelled: false, stdout: "", exitCode: 2 };
+  }
+  const synthesisParsed = parseSynthesisFlags(flags);
+  if (synthesisParsed.error) {
+    return { runId: executeRun ?? "", phase: "usage", reportId: null, error: synthesisParsed.error, cancelled: false, stdout: "", exitCode: 2 };
   }
   const wantJson = flags.json === true || flags.format === "json";
   if (executeRun) {
@@ -239,6 +282,9 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
         provider: provider?.id ?? null,
         namespace: resolution.namespace,
         execution: detach ? "detached" : "inline",
+        // The synthesis plan is FROZEN into the manifest: the detached child re-reads it from there,
+        // so a run launched with `--detach` executes what the caller asked for, not a default.
+        synthesis: synthesisParsed.synthesis,
       });
     },
     { providerId: flags.provider, root: rootArg },
@@ -443,6 +489,8 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "  plan      [--root <ws>] [--provider <id>] [--model <namespace>] [--summary] [--rebuild] [--json]\n" +
       "  run       [--root <ws>] [--provider <id>] [--model <ns>] [--prompt-schema <id>]\n" +
       "            [--context-tokens N] [--output-reserve-tokens N] [--detach] [--json]\n" +
+      "            [--no-model-synthesis] [--model-timeout-ms N] [--model-max-wall-ms N]\n" +
+      "            [--model-concurrency N] [--model-retries N] [--model-max-turns N]\n" +
       "  status    [--root <ws>] [--run <runId>] [--json]\n" +
       "  cancel    [--root <ws>] [--run <runId>] [--reason <text>] [--json]\n" +
       "  show      [--root <ws>] [--run <runId>] [--json]\n" +

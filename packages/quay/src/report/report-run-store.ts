@@ -4,8 +4,10 @@
 // ── THE LAYOUT (one definition, imported by every reader) ─────────────────────────────────────
 //   .quay/reports/snapshots/<snap>.json          ← the frozen input (IMMUTABLE, report-snapshot.ts)
 //   .quay/reports/runs/<runId>/run.json          ← the run manifest (single writer, atomic rewrite)
+//                                                   incl. the model-call ledger + the synthesis plan
 //   .quay/reports/runs/<runId>/report.json       ← the report (IMMUTABLE once written)
 //   .quay/reports/runs/<runId>/cancel.json       ← a cancellation FACT (write-once, append-only)
+//   .quay/reports/model-shards/<snapshotId>/<key>.json ← answered map/reduce shards (resume cache)
 //   .quay/reports/latest.json                    ← pointer to the most recent SUCCEEDED report
 //
 // ── WHY CANCELLATION IS A SEPARATE FILE ───────────────────────────────────────────────────────
@@ -91,6 +93,80 @@ export interface RunProgress {
   sectionsCovered: number;
   modelCalls: number;
   rejectedClaims: number;
+  /** Shard answers reused from the persisted per-snapshot cache (⛔ not model calls). Absent on
+   *  manifests written before this field existed — read it as 0, never as 「unknown」. */
+  reusedShards?: number;
+}
+
+/** The model-call limits a run is executed under. Recorded on the run manifest so the EXECUTOR (a
+ *  later inline call, or the detached child) runs under the SAME bounds the caller asked for — the
+ *  detached child never re-reads CLI flags. */
+export interface ModelCallLimits {
+  timeoutMs: number;
+  maxTurns: number;
+  concurrency: number;
+  retries: number;
+  maxWallMs: number;
+  retryBackoffMs: number;
+}
+
+/** HOW this run synthesises its report. `deterministic` = zero model calls (the extraction cache's
+ *  own claims + cited sections); `model` = Claude map/reduce through the workspace launcher. The
+ *  distinction is a CARRIER, not a comment: `report show/latest/validate` publish it, so a
+ *  deterministic report can never be read as Claude synthesis (AC3). */
+export interface SynthesisPlan {
+  source: "model" | "deterministic";
+  /** The profile KIND the launcher resolves through (present ⇔ source === "model"). */
+  role: string | null;
+  limits: ModelCallLimits | null;
+}
+
+export const DETERMINISTIC_SYNTHESIS: SynthesisPlan = { source: "deterministic", role: null, limits: null };
+
+/**
+ * ONE attempt of ONE planned shard (map batch / reduce item). This is the manifest's per-call
+ * ledger: attempt start/end, prompt size, estimated + actual tokens, wall, the launcher/served model
+ * and the NAMED terminal. A failed shard leaves its records here AND its answer in the shard cache
+ * (when it completed), which is exactly what a retry run resumes from (AC4).
+ */
+export interface ModelCallRecord {
+  callId: string;
+  kind: "map" | "reduce";
+  level: number;
+  /** 1-based attempt number; 0 for a `reused` cache hit (nothing was invoked). */
+  attempt: number;
+  status: "ok" | "failed" | "reused";
+  /** `ok` / `REUSED` / `TIMEOUT` / `MAX_TURNS` / `SCHEMA_INVALID` / `WALL_BUDGET_EXCEEDED` / … */
+  terminal: string;
+  /** `sha256(snapshotId ␀ kind ␀ callId ␀ prompt)` — the resume identity. */
+  inputKey: string;
+  startedAt: string;
+  endedAt: string;
+  wallMs: number;
+  promptChars: number;
+  estimatedTokens: number;
+  actualTokens: number | null;
+  servedModel: string | null;
+  declaredModel: string | null;
+  launcher: string | null;
+  claims: number;
+  reason: string | null;
+}
+
+/** One persisted shard answer. The DIRECTORY is the snapshot id, so 「the inputs still match the
+ *  snapshot」 is structural: a different snapshot can never read this file. */
+export interface ModelShardRecord {
+  schema: "quay-report-model-shard/v1";
+  snapshotId: string;
+  inputKey: string;
+  callId: string;
+  kind: "map" | "reduce";
+  level: number;
+  claims: Array<{ text: string; unitId?: string; claimId?: string }>;
+  servedModel: string | null;
+  declaredModel: string | null;
+  actualTokens: number | null;
+  recordedAt: string;
 }
 
 export interface RunManifest {
@@ -111,6 +187,10 @@ export interface RunManifest {
   usage: TokenReading;
   error: string | null;
   durationMs: number | null;
+  /** HOW this run synthesises (see `SynthesisPlan`). Absent on legacy manifests ⇒ deterministic. */
+  synthesis: SynthesisPlan;
+  /** Every model-call attempt this run made (empty for a deterministic run). */
+  modelCalls: ModelCallRecord[];
 }
 
 export interface ReportDocument {
@@ -150,6 +230,23 @@ export interface ReportDocument {
     estimatedModelCalls: number;
   };
   usage: TokenReading;
+  /** HOW this report was synthesised, and what it cost in launcher calls. A deterministic report
+   *  carries `source:"deterministic"` + `modelCalls:0` — it is structurally impossible to read it as
+   *  Claude synthesis (AC3). Absent on reports written before this field existed. */
+  modelSynthesis: {
+    source: "model" | "deterministic";
+    /** Launcher processes actually started (retries included) — never the plan's estimate. */
+    modelCalls: number;
+    /** Shard answers read from the persisted cache (not model calls). */
+    reusedShards: number;
+    /** The planner's planned shard count. */
+    planCalls: number;
+    /** The model the launcher reported serving (null ⇔ it reported none). */
+    servedModel: string | null;
+    servedModels: string[];
+    actualTokens: number | null;
+    limits: ModelCallLimits | null;
+  };
   evaluated: boolean;
   reason: string | null;
 }
@@ -201,7 +298,7 @@ export function makeRunId(now: () => Date = () => new Date(), rand: () => string
 }
 
 export function emptyProgress(): RunProgress {
-  return { tasks: 0, sections: 0, units: 0, mapBatches: 0, reduceLevels: 0, claims: 0, sectionsCovered: 0, modelCalls: 0, rejectedClaims: 0 };
+  return { tasks: 0, sections: 0, units: 0, mapBatches: 0, reduceLevels: 0, claims: 0, sectionsCovered: 0, modelCalls: 0, rejectedClaims: 0, reusedShards: 0 };
 }
 
 export function createRunManifest(input: {
@@ -211,6 +308,8 @@ export function createRunManifest(input: {
   namespace: RunManifest["namespace"];
   execution: "inline" | "detached";
   now: () => Date;
+  /** Defaults to DETERMINISTIC: a run nobody asked to synthesise makes zero model calls. */
+  synthesis?: SynthesisPlan;
 }): RunManifest {
   const at = input.now().toISOString();
   return {
@@ -230,6 +329,8 @@ export function createRunManifest(input: {
     usage: tokenReading({ estimated: null, reason: "the run has not reached a phase that estimates tokens yet" }),
     error: null,
     durationMs: null,
+    synthesis: input.synthesis ?? DETERMINISTIC_SYNTHESIS,
+    modelCalls: [],
   };
 }
 
@@ -270,6 +371,12 @@ export function readRun(root: string, runId: string): RunRead {
   }
   if (!isRunManifest(parsed)) return { state: "unreadable", run: null, reason: `not a ${REPORT_RUN_SCHEMA} document` };
   if (parsed.runId !== runId) return { state: "unreadable", run: null, reason: `file names run ${parsed.runId}, not ${runId}` };
+  // LEGACY NORMALISATION (not a rewrite): a manifest written before `synthesis`/`modelCalls` existed
+  // is read as a deterministic run with an empty ledger. The file on disk is NOT touched.
+  if (!parsed.synthesis || typeof parsed.synthesis !== "object") parsed.synthesis = { ...DETERMINISTIC_SYNTHESIS };
+  if (!Array.isArray(parsed.modelCalls)) parsed.modelCalls = [];
+  if (!parsed.progress || typeof parsed.progress !== "object") parsed.progress = emptyProgress();
+  if (typeof parsed.progress.reusedShards !== "number") parsed.progress.reusedShards = 0;
   return { state: "ok", run: parsed, reason: null };
 }
 
@@ -337,6 +444,56 @@ export function readCancel(root: string, runId: string): { state: CarrierState; 
 
 export function isCancelRequested(root: string, runId: string): boolean {
   return readCancel(root, runId).state === "ok";
+}
+
+// ── the model shard cache (resume across runs) ──────────────────────────────────────────────
+//   .quay/reports/model-shards/<snapshotId>/<inputKey>.json
+// One file per answered shard. The DIRECTORY is the snapshot id ⇒ a shard can only ever be read by
+// a run over the SAME frozen snapshot (AC4: 「whose inputs still match the snapshot」). Runtime state
+// under `.quay/reports/`, which is gitignored wholesale — no new carrier needs registering.
+
+export const MODEL_SHARD_LAYOUT = path.join(".quay", "reports", "model-shards");
+
+export function modelShardDir(root: string, snapshotId: string): string {
+  return path.join(root, MODEL_SHARD_LAYOUT, snapshotId.replace(/[^A-Za-z0-9._-]/g, "_"));
+}
+
+export function modelShardPath(root: string, snapshotId: string, inputKey: string): string {
+  return path.join(modelShardDir(root, snapshotId), `${inputKey}.json`);
+}
+
+/** Three states, never two (硬规则 3b): an unreadable shard is NOT a miss — a corrupt cache entry
+ *  must stay visible instead of silently becoming 「we never answered this」. */
+export function readModelShard(root: string, snapshotId: string, inputKey: string): { state: "ok" | "absent" | "unreadable"; record: ModelShardRecord | null; reason: string | null } {
+  const file = modelShardPath(root, snapshotId, inputKey);
+  if (!fs.existsSync(file)) return { state: "absent", record: null, reason: null };
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { state: "unreadable", record: null, reason: `unreadable: ${(e as Error).message}` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { state: "unreadable", record: null, reason: `unparseable JSON: ${(e as Error).message}` };
+  }
+  const rec = parsed as ModelShardRecord | null;
+  if (!rec || rec.schema !== "quay-report-model-shard/v1" || !Array.isArray(rec.claims)) {
+    return { state: "unreadable", record: null, reason: "not a quay-report-model-shard/v1 document" };
+  }
+  if (rec.inputKey !== inputKey || rec.snapshotId !== snapshotId) {
+    // A shard stored under a key that does not match its own identity cannot be trusted as a hit.
+    return { state: "unreadable", record: null, reason: `the shard names ${rec.snapshotId}/${rec.inputKey}, not the requested identity` };
+  }
+  return { state: "ok", record: rec, reason: null };
+}
+
+export function writeModelShard(root: string, record: ModelShardRecord): { path: string } {
+  const file = modelShardPath(root, record.snapshotId, record.inputKey);
+  writeJsonAtomic(file, record);
+  return { path: file };
 }
 
 // ── the report (content-addressed, immutable) ────────────────────────────────────────────────
@@ -446,6 +603,11 @@ export interface RunStatusDocument {
   progress: RunProgress;
   usage: TokenReading;
   phases: RunPhaseRecord[];
+  /** The synthesis plan this run was queued with (carried so a detached child and a status reader
+   *  see the same intent as the caller). */
+  synthesis: SynthesisPlan;
+  /** The per-attempt model-call ledger (empty ⇔ deterministic or not yet started). */
+  modelCalls: ModelCallRecord[];
   /** Independent readings, never folded into `phase`. */
   carriers: {
     run: CarrierState;
@@ -483,6 +645,8 @@ export function buildRunStatus(root: string, runId: string): RunStatusDocument |
     progress: run.progress,
     usage: run.usage,
     phases: run.phases,
+    synthesis: run.synthesis,
+    modelCalls: run.modelCalls,
     carriers: { run: read.state, report: report.state, cancel: cancel.state, latest: latest.state },
     reportReady,
     evaluated: run.phase !== "queued",

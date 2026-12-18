@@ -1,0 +1,579 @@
+#!/usr/bin/env node
+// report-model-host.ts — ONE Claude map/reduce call for the full-history report
+// (GOAL-920 S3; task gap-quay-report-claude-map-reduce-execution).
+//
+// ── WHY THIS SCRIPT EXISTS AT ALL (the defect it closes) ──────────────────────────────────────
+// `quay report run` had a working plan, a deterministic reducer, citation verification and three
+// delivery surfaces — but NO production model caller: the `ModelCall` seam was only ever supplied by
+// tests, so every real run reported `modelCalls=0` and the report was the deterministic union of the
+// extraction cache. A report that says 「no model was called」 is honest; a *product* whose only
+// possible report is that one is not the feature GOAL-920 describes. This script is the missing
+// production caller.
+//
+// ── WHERE IT SITS, AND WHY IT IS A SEPARATE PROCESS ───────────────────────────────────────────
+// The report layer (`packages/quay/src/report/*`) must not import `plugin/**` (the reverse-edge
+// ratchet, `plugin/scripts/import-graph-check.ts`, baseline `reverseEdges: 0`) and must not spawn a
+// process (`plugin/test/quay-report-map-reduce-replay.test.mjs`, arm F). The launcher resolution,
+// however, lives in `plugin/scripts/driver-runtime.ts` (`launchArgv` = the SINGLE construction point
+// for 「which profile/model/launcher do we call」). The two constraints are reconciled the same way
+// every other cross-layer call in this repo is: **a process boundary**. The report side spawns this
+// script with the prompt on stdin; this script owns `launchArgv` + the launcher's `stream-json`
+// parsing and answers with ONE JSON document. No second launcher implementation exists anywhere.
+//
+// ── THE FOUR THINGS A CALL MUST PROVE (each has an input that makes it false) ─────────────────
+//   1. THE PROMPT WENT THROUGH STDIN — `-p` is the last argv element with NO value; the prompt is
+//      written to the child's stdin. (A prompt in argv hits Linux `MAX_ARG_STRLEN` = 128 KiB; a
+//      map batch is bounded by the planner's context budget, which is far larger.)
+//   2. A RESULT WAS ACTUALLY PRODUCED — a missing `result` event is `NO_RESULT_EVENT`, never an
+//      empty payload that a caller could cache as a real answer.
+//   3. THE PAYLOAD MATCHES THE PROMPT'S SCHEMA — `{"claims":[{"text":…,"unitId"|"claimId":…}]}`.
+//      Anything else is `SCHEMA_INVALID`, named, and never guessed at.
+//   4. THE CALL IS NOT SILENTLY DEGRADED — `is_error`, `error_max_turns`, `stop_reason:"max_tokens"`,
+//      an exit-less timeout and a truncated JSON object are FIVE distinct terminals (硬规则 3b: a
+//      reader must be able to tell 「the model answered」 from 「the model was cut off」).
+//
+// ── WHAT IT DELIBERATELY DOES NOT DO ─────────────────────────────────────────────────────────
+// ⛔ It does not validate citation *identity* (that a `unitId` is one of the batch's ids): that is the
+// report layer's provenance authority (`executeWithModel` / `verifyClaims`). ⛔ It does not decide
+// whether a report may be published, does not write any carrier, and keeps no state between calls —
+// the caller owns retries, the shard cache and the run manifest.
+//
+// Usage (one call per process; the prompt is stdin, everything else is argv):
+//   node --experimental-strip-types report-model-host.ts --root <ws> --call-id <id> --kind map|reduce
+//        [--level N] [--max-turns N] [--timeout-ms N] [--role task-worker]
+//        [--launch-root <dir>] [--json]
+//   The JSON answer is written to stdout. Exit 0 = a well-formed reading (ok true OR false);
+//   2 = usage error / unreadable argv (⛔ never conflated with a call that ran and failed).
+
+import fs from "node:fs";
+import path from "node:path";
+import { launchArgv, runAsync, resolveKernelPluginRoot } from "./driver-runtime.ts";
+import { isDirectEntrySafe, flagValue } from "./gate-script-base.ts";
+// The `--model` probe has exactly ONE home in plugin/scripts (routine-engine-module-loader's
+// `requestedModelFromArgv`, pinned by gap-routine-semantic-dedup-scan-requested-model-byte-identical).
+// ⛔ A private copy here is the byte-identical-duplication defect that test exists to stop.
+import { requestedModelFromArgv } from "./routine-engine-module-loader.ts";
+
+export const REPORT_MODEL_CALL_SCHEMA = "quay-report-model-call/v1";
+/** The profile KIND this call resolves through. The report is a worker-shaped model call: no tools,
+ *  no session persistence, one shot — so it uses the worker profile rather than inventing one. */
+export const REPORT_MODEL_ROLE = "task-worker";
+/** One turn: `--tools ""` leaves the model nothing to call. A second turn is allowed for a model that
+ *  emits a thinking block first; beyond that the call is `MAX_TURNS`. */
+export const REPORT_MODEL_MAX_TURNS = 2;
+export const REPORT_MODEL_TIMEOUT_MS = 300_000;
+/** Slack the PARENT adds on top of the child's own timeout, so the child's named terminal
+ *  (`TIMEOUT`, with stderr) wins over the parent's blunter kill (硬规则 3b: name the cause). */
+export const REPORT_MODEL_PARENT_MARGIN_MS = 30_000;
+
+/** The launcher's own argv builder (`launchArgv`) — injected so the tests never need a real profile. */
+export type ReportModelLaunch = (role: string, prompt: string, root: string, opts?: Record<string, unknown>) => string[];
+
+/** The bounded spawn primitive (`runAsync`) — injected so the tests never spawn anything. */
+export type ReportModelRunner = (
+  argv: string[],
+  opts: { timeoutMs: number; collectStderr?: boolean; stdinData?: string },
+) => Promise<{ status: number | null; stdout: string; stderr: string; error: Error | null }>;
+
+export type ReportModelTerminal =
+  | "ok"
+  | "NO_RESULT_EVENT"
+  | "RESULT_IS_ERROR"
+  | "MAX_TURNS"
+  | "TRUNCATED"
+  | "PAYLOAD_NOT_JSON"
+  | "PAYLOAD_UNPARSEABLE"
+  | "SCHEMA_INVALID"
+  | "EXIT_NONZERO"
+  | "TIMEOUT"
+  | "SPAWN_ERROR"
+  | "LAUNCHER_UNAVAILABLE";
+
+export interface ReportModelClaim {
+  text: string;
+  unitId?: string;
+  claimId?: string;
+}
+
+export interface ReportModelUsage {
+  /** input+output as the launcher reported them, or null when it reported no usage at all. */
+  actualTokens: number | null;
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cacheReadInputTokens: number | null;
+  cacheCreationInputTokens: number | null;
+  costUsd: number | null;
+  /** `launcher` ⇔ at least one token count came off the stream; `none` ⇔ nothing was reported. */
+  source: "launcher" | "none";
+}
+
+export interface ReportModelHostRequest {
+  callId: string;
+  kind: "map" | "reduce";
+  level: number;
+  prompt: string;
+  maxOutputTokens: number;
+  maxTurns: number;
+  timeoutMs: number;
+  role: string;
+}
+
+export interface ReportModelHostResult {
+  schema: typeof REPORT_MODEL_CALL_SCHEMA;
+  ok: boolean;
+  callId: string;
+  kind: "map" | "reduce";
+  level: number;
+  claims: ReportModelClaim[];
+  /** The model the launcher reported SERVING this call (init/assistant/modelUsage) — null when it
+   *  reported none. ⛔ Never substituted with the declared `--model` alias: alias ≠ served model. */
+  servedModel: string | null;
+  /** The `--model` value in the argv we actually spawned (the ALIAS). Kept apart on purpose. */
+  declaredModel: string | null;
+  usage: ReportModelUsage;
+  turns: number | null;
+  stopReason: string | null;
+  terminal: ReportModelTerminal;
+  reason: string | null;
+  launcher: string | null;
+  /** The argv actually spawned. The prompt is absent BY CONSTRUCTION (it travels on stdin), so this
+   *  can be recorded verbatim without elision. */
+  argv: string[];
+  promptChars: number;
+  promptViaStdin: true;
+  wallMs: number;
+  stdoutBytes: number;
+  stderrTail: string | null;
+}
+
+export interface ParsedStream {
+  terminal: ReportModelTerminal;
+  reason: string | null;
+  claims: ReportModelClaim[];
+  servedModel: string | null;
+  usage: ReportModelUsage;
+  turns: number | null;
+  stopReason: string | null;
+  resultEventPresent: boolean;
+}
+
+/** The first balanced `{…}` slice of a text (a model that wrapped its JSON in prose still yields its
+ *  own object; nothing is synthesised or repaired). */
+export function firstJsonObject(text: string): string | null {
+  const s = String(text ?? "");
+  const start = s.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < s.length; i += 1) {
+    const ch = s[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return s.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
+
+function emptyUsage(): ReportModelUsage {
+  return { actualTokens: null, inputTokens: null, outputTokens: null, cacheReadInputTokens: null, cacheCreationInputTokens: null, costUsd: null, source: "none" };
+}
+
+/** The served model, read off the stream in DECREASING order of authority:
+ *   `result.modelUsage` keys (what the gateway actually billed) → the last `assistant.message.model`
+ *   → the `system/init` `model` field. ⛔ Never the argv's `--model` alias. */
+function servedModelOf(events: ReadonlyArray<Record<string, unknown>>): string | null {
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const evt = events[i];
+    if (evt.type !== "result") continue;
+    const modelUsage = evt.modelUsage;
+    if (modelUsage && typeof modelUsage === "object" && !Array.isArray(modelUsage)) {
+      const names = Object.keys(modelUsage as Record<string, unknown>);
+      if (names.length > 0) return names[0];
+    }
+  }
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const evt = events[i];
+    if (evt.type !== "assistant") continue;
+    const message = evt.message as { model?: unknown } | undefined;
+    const name = str(message?.model);
+    if (name) return name;
+  }
+  for (const evt of events) {
+    if (evt.type === "system" && evt.subtype === "init") {
+      const name = str(evt.model);
+      if (name) return name;
+    }
+  }
+  return null;
+}
+
+/**
+ * Read the launcher's `stream-json` output into the ONE answer this call may have.
+ *
+ * Every rejection below is a DIFFERENT terminal, because they need different operator action:
+ * `NO_RESULT_EVENT` (the launcher never finished a turn) / `RESULT_IS_ERROR` (it reported a failure)
+ * / `MAX_TURNS` (it ran out of turns) / `TRUNCATED` (the budget cut the answer) / `PAYLOAD_*` (the
+ * model did not answer in the required shape).
+ */
+export function parseReportModelStream(stdout: string, request: Pick<ReportModelHostRequest, "kind" | "maxTurns">): ParsedStream {
+  const events: Array<Record<string, unknown>> = [];
+  for (const line of String(stdout ?? "").split("\n")) {
+    const t = line.trim();
+    if (!t.startsWith("{")) continue;
+    try {
+      const evt = JSON.parse(t) as unknown;
+      if (evt && typeof evt === "object" && !Array.isArray(evt)) events.push(evt as Record<string, unknown>);
+    } catch {
+      // A non-JSON line is not an event; the terminal is decided by what IS there.
+    }
+  }
+
+  let turns: number | null = null;
+  let stopReason: string | null = null;
+  let isError = false;
+  let resultSubtype: string | null = null;
+  let resultText: string | null = null;
+  let resultEventPresent = false;
+  let inputTokens: number | null = null;
+  let outputTokens: number | null = null;
+  let cacheRead: number | null = null;
+  let cacheCreation: number | null = null;
+  let costUsd: number | null = null;
+  let assistantText: string | null = null;
+  let assistantStop: string | null = null;
+
+  for (const evt of events) {
+    if (evt.type === "assistant") {
+      const message = evt.message as { content?: Array<{ type?: string; text?: string }>; stop_reason?: unknown } | undefined;
+      const texts = (message?.content ?? [])
+        .filter((c) => c && c.type === "text" && typeof c.text === "string")
+        .map((c) => c.text as string);
+      if (texts.length > 0) assistantText = texts.join("\n");
+      const s = str(message?.stop_reason);
+      if (s) assistantStop = s;
+      continue;
+    }
+    if (evt.type !== "result") continue;
+    resultEventPresent = true;
+    turns = num(evt.num_turns) ?? turns;
+    stopReason = str(evt.stop_reason) ?? stopReason;
+    resultSubtype = str(evt.subtype) ?? resultSubtype;
+    isError = evt.is_error === true;
+    if (typeof evt.result === "string") resultText = evt.result;
+    costUsd = num(evt.total_cost_usd) ?? costUsd;
+    const usage = evt.usage as Record<string, unknown> | undefined;
+    if (usage && typeof usage === "object") {
+      inputTokens = num(usage.input_tokens) ?? inputTokens;
+      outputTokens = num(usage.output_tokens) ?? outputTokens;
+      cacheRead = num(usage.cache_read_input_tokens) ?? cacheRead;
+      cacheCreation = num(usage.cache_creation_input_tokens) ?? cacheCreation;
+    }
+  }
+
+  const usage: ReportModelUsage =
+    inputTokens === null && outputTokens === null
+      ? emptyUsage()
+      : {
+          actualTokens: (inputTokens ?? 0) + (outputTokens ?? 0),
+          inputTokens,
+          outputTokens,
+          cacheReadInputTokens: cacheRead,
+          cacheCreationInputTokens: cacheCreation,
+          costUsd,
+          source: "launcher",
+        };
+
+  const base = {
+    claims: [] as ReportModelClaim[],
+    servedModel: servedModelOf(events),
+    usage,
+    turns,
+    stopReason,
+    resultEventPresent,
+  };
+
+  if (!resultEventPresent) {
+    return { ...base, terminal: "NO_RESULT_EVENT", reason: "the launcher emitted no `result` event (no turn completed)" };
+  }
+  if (isError) {
+    const terminal: ReportModelTerminal = resultSubtype && resultSubtype.includes("max_turns") ? "MAX_TURNS" : "RESULT_IS_ERROR";
+    return { ...base, terminal, reason: `the launcher reported is_error=true (subtype ${JSON.stringify(resultSubtype)})` };
+  }
+  if (resultSubtype && resultSubtype.startsWith("error")) {
+    const terminal: ReportModelTerminal = resultSubtype.includes("max_turns") ? "MAX_TURNS" : "RESULT_IS_ERROR";
+    return { ...base, terminal, reason: `the launcher reported subtype ${JSON.stringify(resultSubtype)}` };
+  }
+  if (turns !== null && turns > request.maxTurns) {
+    return { ...base, terminal: "MAX_TURNS", reason: `the call used ${turns} turn(s) > the ${request.maxTurns} allowed` };
+  }
+  if (stopReason === "max_tokens" || assistantStop === "max_tokens") {
+    return { ...base, terminal: "TRUNCATED", reason: 'stop_reason "max_tokens": the answer was cut off' };
+  }
+
+  // The answer text: the `result` event's own `result`, else the last assistant text. The result
+  // event is REQUIRED above, so this fallback only matters when `result` is not a string.
+  const body = resultText ?? assistantText;
+  if (body === null) {
+    return { ...base, terminal: "SCHEMA_INVALID", reason: "the result event carried no text and no assistant text was seen" };
+  }
+  const slice = firstJsonObject(body);
+  if (slice === null) {
+    const looksCut = body.includes("{") && !body.includes("}");
+    return {
+      ...base,
+      terminal: looksCut ? "TRUNCATED" : "PAYLOAD_NOT_JSON",
+      reason: looksCut ? "the answer text contains an unterminated JSON object (truncated)" : "no balanced JSON object in the result text",
+    };
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(slice);
+  } catch (e) {
+    return { ...base, terminal: "PAYLOAD_UNPARSEABLE", reason: `the JSON object does not parse: ${(e as Error).message}` };
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { ...base, terminal: "SCHEMA_INVALID", reason: "the payload is not a JSON object" };
+  }
+  const rawClaims = (payload as Record<string, unknown>).claims;
+  if (!Array.isArray(rawClaims)) {
+    return { ...base, terminal: "SCHEMA_INVALID", reason: 'the payload has no `claims` array' };
+  }
+  const idField = request.kind === "map" ? "unitId" : "claimId";
+  const claims: ReportModelClaim[] = [];
+  for (const raw of rawClaims) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+      return { ...base, terminal: "SCHEMA_INVALID", reason: "a claim entry is not an object" };
+    }
+    const rec = raw as Record<string, unknown>;
+    const text = typeof rec.text === "string" ? rec.text.trim() : "";
+    const id = rec[idField];
+    if (text === "") return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has no text (${idField}=${JSON.stringify(id ?? null)})` };
+    if (typeof id !== "string" || id.trim() === "") {
+      return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has no ${idField}` };
+    }
+    claims.push({ text, [idField]: id.trim() } as ReportModelClaim);
+  }
+  return { ...base, claims, terminal: "ok", reason: null };
+}
+
+/**
+ * Build the argv ONE call runs with. `-p` carries NO value (the prompt travels on stdin); every extra
+ * flag is spliced BEFORE it, so `-p` is the argv's last element — the invariant `launchArgv`'s own
+ * `promptViaStdin` contract states.
+ */
+export function buildReportModelArgv(
+  launch: ReportModelLaunch,
+  request: Pick<ReportModelHostRequest, "prompt" | "maxTurns" | "role">,
+  launchRoot: string,
+): { argv: string[]; stdin: string } {
+  // ⛔ prompt "" with `promptViaStdin`: the prompt must not appear in argv at all (MAX_ARG_STRLEN).
+  const argv = launch(request.role, "", launchRoot, { promptViaStdin: true });
+  if (argv.length === 0 || argv[argv.length - 1] !== "-p") {
+    throw new Error(`report model host: the launcher argv does not end with "-p" (got ${JSON.stringify(argv.slice(-2))}) — prompt-on-stdin is not supported by this launcher`);
+  }
+  const extra = [
+    "--tools", "",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+    "--strict-mcp-config",
+    "--max-turns", String(request.maxTurns),
+    "--output-format", "stream-json",
+    "--verbose",
+  ];
+  argv.splice(argv.length - 1, 0, ...extra);
+  return { argv, stdin: request.prompt };
+}
+
+function tail(s: unknown, max: number): { tail: string; truncated: boolean; chars: number } {
+  const text = typeof s === "string" ? s : "";
+  return text.length <= max
+    ? { tail: text, truncated: false, chars: text.length }
+    : { tail: text.slice(text.length - max), truncated: true, chars: text.length };
+}
+
+export interface RunReportModelHostOptions {
+  root: string;
+  request: ReportModelHostRequest;
+  /** Test seam: the launcher argv builder. Defaults to the production `launchArgv`. */
+  launch?: ReportModelLaunch | null;
+  /** Test seam: the spawn primitive. Defaults to the production `runAsync`. */
+  run?: ReportModelRunner | null;
+  /** Where the launcher's profile (`profiles.yml`) and `--settings` live. Defaults to `root` when
+   *  that workspace ships its own profile, else the kernel plugin root (same fallback shape as
+   *  `quay-launch.sh`: a workspace that carries no launcher profile still runs the shipped one). */
+  launchRoot?: string | null;
+  now?: () => number;
+}
+
+export function resolveLaunchRoot(root: string): string {
+  if (fs.existsSync(path.join(root, ".quay", "profiles.yml"))) return root;
+  return resolveKernelPluginRoot();
+}
+
+/** Run ONE call end to end. Never throws for a call that ran and failed — the terminal carries it. */
+export async function runReportModelHost(options: RunReportModelHostOptions): Promise<ReportModelHostResult> {
+  const now = options.now ?? (() => Date.now());
+  const request = options.request;
+  const started = now();
+  const base = {
+    schema: REPORT_MODEL_CALL_SCHEMA as typeof REPORT_MODEL_CALL_SCHEMA,
+    callId: request.callId,
+    kind: request.kind,
+    level: request.level,
+    claims: [] as ReportModelClaim[],
+    servedModel: null as string | null,
+    declaredModel: null as string | null,
+    usage: emptyUsage(),
+    turns: null as number | null,
+    stopReason: null as string | null,
+    launcher: null as string | null,
+    argv: [] as string[],
+    promptChars: request.prompt.length,
+    promptViaStdin: true as const,
+    stdoutBytes: 0,
+    stderrTail: null as string | null,
+  };
+  let built: { argv: string[]; stdin: string };
+  let launchRootUsed: string | null = null;
+  try {
+    const launch = options.launch ?? (launchArgv as unknown as ReportModelLaunch);
+    const launchRoot = options.launchRoot ?? resolveLaunchRoot(options.root);
+    launchRootUsed = launchRoot;
+    built = buildReportModelArgv(launch, request, launchRoot);
+  } catch (e) {
+    // No argv ⇒ no call was made. `LAUNCHER_UNAVAILABLE` is NOT 「the model failed」 (硬规则 3b).
+    return { ...base, ok: false, terminal: "LAUNCHER_UNAVAILABLE", reason: (e as Error).message, wallMs: now() - started };
+  }
+  const run = options.run ?? (runAsync as unknown as ReportModelRunner);
+  const r = await run(built.argv, { timeoutMs: request.timeoutMs, collectStderr: true, stdinData: built.stdin });
+  const wallMs = now() - started;
+  const stderr = tail(r.stderr, 4_000);
+  // The ALIAS the launcher was asked for, read through the ONE shared probe (the argv we spawned is
+  // handed back to it verbatim, so the reading is of THIS call's argv, not of a re-derived one).
+  const declaredModel = requestedModelFromArgv(() => built.argv, launchRootUsed ?? options.root, request.maxTurns);
+  const withArgv = { ...base, argv: built.argv, launcher: built.argv[0] ?? null, declaredModel, stdoutBytes: r.stdout.length, stderrTail: stderr.tail === "" ? null : stderr.tail };
+  if (r.error) {
+    const timedOut = /timeout/i.test(r.error.message);
+    return { ...withArgv, ok: false, terminal: timedOut ? "TIMEOUT" : "SPAWN_ERROR", reason: r.error.message, wallMs };
+  }
+  const parsed = parseReportModelStream(r.stdout, request);
+  const ok = parsed.terminal === "ok" && (r.status === null || r.status === 0);
+  return {
+    ...withArgv,
+    ok,
+    claims: parsed.claims,
+    servedModel: parsed.servedModel,
+    usage: parsed.usage,
+    turns: parsed.turns,
+    stopReason: parsed.stopReason,
+    terminal: ok ? "ok" : parsed.terminal === "ok" ? "EXIT_NONZERO" : parsed.terminal,
+    reason: ok ? null : parsed.reason ?? `the launcher exited ${String(r.status)}`,
+    wallMs,
+  };
+}
+
+// ── CLI ──────────────────────────────────────────────────────────────────────────────────────
+const USAGE = `Usage: node --experimental-strip-types report-model-host.ts --root <ws> --call-id <id> --kind <map|reduce> [options]
+
+ONE Claude map/reduce call for the quay full-history report. The PROMPT is read from stdin; every
+other input is an argv flag. The answer is ONE JSON document (\`quay-report-model-call/v1\`) on stdout.
+
+Options:
+  --root <dir>          Workspace root the call is made for (child cwd + launcher profile lookup).
+  --launch-root <dir>   Where profiles.yml/--settings live (default: <root> when it ships
+                        .quay/profiles.yml, else the kernel plugin root).
+  --call-id <id>        The plan's batch id (map) or reduce item id — echoed back.
+  --kind <map|reduce>   Which prompt schema the answer must satisfy (unitId vs claimId).
+  --level <n>           Reduce level (0 for map). Default 0.
+  --max-turns <n>       Turn ceiling; a call that exceeds it is MAX_TURNS. Default ${REPORT_MODEL_MAX_TURNS}.
+  --timeout-ms <n>      Per-call wall bound (SIGKILL). Default ${REPORT_MODEL_TIMEOUT_MS}.
+  --role <kind>         Profile kind to launch through. Default ${REPORT_MODEL_ROLE}.
+  --json                Accepted for symmetry (the answer is always JSON).
+  --help | -h           Print this usage, exit 0.
+
+Exit codes: 0 = a well-formed reading (ok true OR false); 2 = usage error (unreadable argv).`;
+
+/** A usage error whose message was ALREADY written to stderr by its thrower — the entry catch must
+ *  not print it a second time. It exists because `intFlag` is called from inside an argument list,
+ *  where `return` would return from the arrow rather than from `main`. */
+class UsageError extends Error {}
+
+async function main(): Promise<void> {
+  const argv = process.argv;
+  if (argv.includes("--help") || argv.includes("-h")) {
+    process.stdout.write(USAGE + "\n");
+    return;
+  }
+  const root = flagValue(argv, "--root") ?? process.cwd();
+  const callId = flagValue(argv, "--call-id");
+  const kind = flagValue(argv, "--kind");
+  if (!callId || (kind !== "map" && kind !== "reduce")) {
+    process.stderr.write("report-model-host: --call-id and --kind <map|reduce> are required\n" + USAGE + "\n");
+    process.exitCode = 2;
+    return;
+  }
+  const intFlag = (name: string, dflt: number, min = 1): number => {
+    const raw = flagValue(argv, name);
+    if (raw === undefined) return dflt;
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < min) {
+      process.stderr.write(`report-model-host: ${name} requires an integer >= ${min} (got ${JSON.stringify(raw)})\n`);
+      throw new UsageError(`${name} requires an integer >= ${min}`);
+    }
+    return n;
+  };
+  let prompt = "";
+  try {
+    prompt = fs.readFileSync(0, "utf8");
+  } catch (e) {
+    process.stderr.write(`report-model-host: could not read the prompt from stdin: ${(e as Error).message}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  if (prompt.trim() === "") {
+    process.stderr.write("report-model-host: the prompt on stdin is empty\n");
+    process.exitCode = 2;
+    return;
+  }
+  const result = await runReportModelHost({
+    root: path.resolve(root),
+    launchRoot: flagValue(argv, "--launch-root") ?? null,
+    request: {
+      callId,
+      kind,
+      level: intFlag("--level", 0, 0),
+      prompt,
+      maxOutputTokens: intFlag("--max-output-tokens", 0, 0),
+      maxTurns: intFlag("--max-turns", REPORT_MODEL_MAX_TURNS),
+      timeoutMs: intFlag("--timeout-ms", REPORT_MODEL_TIMEOUT_MS),
+      role: flagValue(argv, "--role") ?? REPORT_MODEL_ROLE,
+    },
+  });
+  process.stdout.write(JSON.stringify(result) + "\n");
+  // ⛔ NOT `process.exit(0)` here: `process.stdout` to a PIPE is written ASYNCHRONOUSLY, so exiting in
+  // the same tick terminates the process before libuv flushes and the consumer (`report-model-call.ts`
+  // spawns this host with piped stdio) receives a truncated answer. Leaving the exit code alone and
+  // letting the loop drain is the safe form (gap-ac305-sh-census-json-pipe-exit-truncation).
+}
+
+if (isDirectEntrySafe("report-model-host")) {
+  main().catch((e) => {
+    if (!(e instanceof UsageError)) {
+      process.stderr.write(`report-model-host: ${(e as Error)?.message ?? String(e)}\n`);
+    }
+    process.exitCode = 2;
+  });
+}
