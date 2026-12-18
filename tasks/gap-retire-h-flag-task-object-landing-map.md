@@ -1,7 +1,7 @@
 ---
 id: gap-retire-h-flag-task-object-landing-map
 title: 先出落点映射再退役 CLI -h 实体化出的伪任务对象 tasks/-h.md（AC-997）
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -62,13 +62,3 @@ resume    先写映射载体 → 再删除 → 复跑三处检查；任一步完
 - `tasks/-h.md` (delete)
 - `.quay/task-id-h-landing-map.json` (new)
 - `tasks/gap-retire-h-flag-task-object-landing-map.md`
-
-## Blocker
-
-**2026-12-18T07:48:53.646Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=merge-develop: Auto-merging tasks/gap-retire-h-flag-task-object-landing-map.md
-CONFLICT (content): Merge conflict in tasks/gap-retire-h-flag-task-object-landing-map.md
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor
-- session_id：9a1ea5ae-5e42-4179-9d1a-a8335beb7cc9
