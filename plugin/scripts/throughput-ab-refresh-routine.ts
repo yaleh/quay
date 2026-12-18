@@ -908,6 +908,18 @@ export function evaluateThroughputAbForceDue(root: string): ThroughputAbForceDue
 // `unreadable-verdict`) — a refused conclusion must never share a shape with a recorded disposition,
 // because the disposition is the record a downstream consumer would act on.
 //
+// ── AND THE VERDICT ALONE IS NOT THE WHOLE CONCLUSION (tasks/gap-meta-goaloutcomedispositionvalue)
+// `continue` is a HOLDING verdict with an EXPIRY (AC-992): the carrier publishes
+// `continueBudget.consecutiveRounds / maxConsecutiveRounds`, and once the count passes the ceiling
+// the hold is exhausted — "a disposition is required now". This record used to copy `goal` +
+// `verdict` + the three lists and ⛔ NOT the budget, so the consumer's only available reading of
+// `continue` was "keep measuring": the production carrier read `continueBudget 9/8` (EXPIRED) while
+// every round's disposition was `carry-on` with `escalation:null`. The one signal that says a
+// disposition is due never reached the disposition channel. `continueBudget` is therefore copied
+// VERBATIM here as a FOUR-state reading (`within-ceiling` / `exhausted` / `absent` / `unreadable`) —
+// ⛔ not a boolean, because "the carrier published no expiry" and "the expiry has not passed" are
+// different operational facts and only the second one means the hold may continue.
+//
 // ⛔ The verdict is COPIED, never re-derived: re-deriving it here would be a second judge of the same
 // reading (hard rule 4 — the producer that computes the reading is not the one that certifies it),
 // and the two derivations would drift silently. `GOAL_OUTCOME_VERDICTS` is imported from the
@@ -934,6 +946,28 @@ export type GoalOutcomeDispositionKind =
   | "not-evaluated"
   | "unreadable-verdict";
 
+/** AC-992's hold expiry, carried through the disposition record — FOUR states, ⛔ never a boolean
+ *  (硬规则 3/3b): `within-ceiling` (`continue` may keep measuring), `exhausted` (the hold is past its
+ *  ceiling ⇒ a disposition is REQUIRED now), `absent` (the carrier published no budget: a verdict
+ *  that is not `continue` by contract, or a pre-AC-992 carrier), `unreadable` (the block exists but
+ *  its two integers are not integers ⇒ `detail` names why). `absent`/`unreadable` ⛔ must not read
+ *  as `within-ceiling`: "no expiry was published" is not "the expiry has not passed".
+ *
+ *  ⛔ The verdict is COPIED, never re-derived — this is the producer's own `continueBudget` block,
+ *  read off the same carrier document as `goal`/`verdict` (see `readCarrierContinueBudget`). */
+export type GoalOutcomeContinueBudgetReading =
+  | {
+      state: "within-ceiling" | "exhausted";
+      /** The carrier's own two integers, verbatim. */
+      consecutiveRounds: number;
+      maxConsecutiveRounds: number;
+      /** The carrier's own provenance note (`carried-forward` / `fresh`) and its chain detail. */
+      source: string | null;
+      detail: string | null;
+    }
+  | { state: "absent"; detail: string }
+  | { state: "unreadable"; detail: string };
+
 /** The `goal-outcome-disposition` Fact's value surface. */
 export interface GoalOutcomeDispositionValue {
   mode: "goal-outcome-disposition";
@@ -948,6 +982,10 @@ export interface GoalOutcomeDispositionValue {
   notMet: string[] | null;
   guardrailViolations: string[] | null;
   contradictedAchieved: string[] | null;
+  /** AC-992: the hold's expiry, so the "a disposition is required now" signal reaches the
+   *  disposition channel instead of dying on the carrier's prose. `null` ⇔ NO `goalOutcome` block
+   *  was read at all (the carrier-read refusals: there is no conclusion, hence no hold either). */
+  continueBudget: GoalOutcomeContinueBudgetReading | null;
   /** The window this disposition DESCRIBES (`candidate.windowEnd` of the carrier read for it), so a
    *  consumer can place the record relative to the reading it disposes of (AC-988's own
    *  `ts >= windowEnd` rule) without re-reading the carrier. */
@@ -958,6 +996,66 @@ export interface GoalOutcomeDispositionValue {
 /** A published string list, or `null` when the carrier did not publish one (`[]` stays `[]`). */
 function stringListOrNull(v: unknown): string[] | null {
   return Array.isArray(v) ? v.filter((x) => typeof x === "string").map(String) : null;
+}
+
+/** A published non-empty string, trimmed; `null` when absent / blank / not a string. */
+function nonEmptyStringOrNull(v: unknown): string | null {
+  return typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+}
+
+/** The carrier's `goalOutcome.continueBudget` (AC-992), read into the disposition record's FOUR
+ *  states. ⛔ No `>` comparison happens here: `exhausted` is decided by `isContinueBudgetExhausted`,
+ *  the SAME predicate the producer's own prose uses (`continueBudgetClause` in `throughput-ab.ts`),
+ *  so "the carrier says the hold is exhausted" and "the disposition acts on an exhausted hold" cannot
+ *  drift into two spellings. ⛔ It never invents a budget: a carrier that published none stays
+ *  `absent`, not `within-ceiling`. */
+export function isContinueBudgetExhausted(b: { consecutiveRounds: number; maxConsecutiveRounds: number }): boolean {
+  return b.consecutiveRounds > b.maxConsecutiveRounds;
+}
+
+/** Read `goalOutcome.continueBudget` verbatim from an already-read goal-level block. Pure. */
+export function readCarrierContinueBudget(rec: Record<string, unknown>): GoalOutcomeContinueBudgetReading {
+  const raw = rec.continueBudget;
+  if (raw === null || raw === undefined) {
+    // The producer's contract: the block is an OBJECT iff verdict is `continue`. So its absence on a
+    // non-`continue` verdict is BY CONTRACT; on a `continue` verdict it means a pre-AC-992 carrier.
+    const verdict = nonEmptyStringOrNull(rec.verdict);
+    return {
+      state: "absent",
+      detail:
+        verdict === "continue"
+          ? "the carrier read continue but published no continueBudget (written before AC-992) — its hold carries no expiry, so ⛔ no expiry has been measured"
+          : `the carrier's verdict is ${JSON.stringify(rec.verdict ?? null)} — no hold exists to budget (continueBudget is published only on continue)`,
+    };
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { state: "unreadable", detail: `goalOutcome.continueBudget is ${Array.isArray(raw) ? "an array" : typeof raw}, not an object` };
+  }
+  const b = raw as Record<string, unknown>;
+  const consecutiveRounds =
+    typeof b.consecutiveRounds === "number" && Number.isInteger(b.consecutiveRounds) && b.consecutiveRounds >= 0
+      ? b.consecutiveRounds
+      : null;
+  const maxConsecutiveRounds =
+    typeof b.maxConsecutiveRounds === "number" && Number.isInteger(b.maxConsecutiveRounds) && b.maxConsecutiveRounds >= 0
+      ? b.maxConsecutiveRounds
+      : null;
+  if (consecutiveRounds === null || maxConsecutiveRounds === null) {
+    return {
+      state: "unreadable",
+      detail:
+        `goalOutcome.continueBudget carries consecutiveRounds=${JSON.stringify(b.consecutiveRounds ?? null)} / ` +
+        `maxConsecutiveRounds=${JSON.stringify(b.maxConsecutiveRounds ?? null)} — both must be non-negative integers, ` +
+        "so whether the hold has expired is NOT measured",
+    };
+  }
+  return {
+    state: isContinueBudgetExhausted({ consecutiveRounds, maxConsecutiveRounds }) ? "exhausted" : "within-ceiling",
+    consecutiveRounds,
+    maxConsecutiveRounds,
+    source: nonEmptyStringOrNull(b.source),
+    detail: nonEmptyStringOrNull(b.detail),
+  };
 }
 
 /** Build the disposition Fact from ONE carrier read. Pure. The caller passes the read it made
@@ -973,6 +1071,7 @@ export function buildGoalOutcomeDispositionFact(root: string, carrier: CarrierRe
     notMet: null,
     guardrailViolations: null,
     contradictedAchieved: null,
+    continueBudget: null,
     carrierWindowEnd: carrier.windowEnd,
     carrierPath,
   };
@@ -1012,6 +1111,12 @@ export function buildGoalOutcomeDispositionFact(root: string, carrier: CarrierRe
     notMet: stringListOrNull(rec.notMet),
     guardrailViolations: stringListOrNull(rec.guardrailViolations),
     contradictedAchieved: stringListOrNull(rec.contradictedAchieved),
+    // AC-992's expiry is part of the conclusion, not carrier decoration: a `continue` together with
+    // an EXHAUSTED hold is the one reading that says "a disposition is required now". Copying the
+    // block without it left the consumer staring at `continue` with no way to tell "keep measuring"
+    // from "the hold has expired" — the exact reading this task starts from (9/8, disposition
+    // `carry-on`). VERBATIM: the two integers are the carrier's own, the state is their comparison.
+    continueBudget: readCarrierContinueBudget(rec),
   };
   // The producer's OWN refusal (main metric not evaluated / AC set unreadable) is published, never
   // overwritten: a refused conclusion is not a disposition, and the reason it refused is the reading.
