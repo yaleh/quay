@@ -42,20 +42,34 @@ resume    先写映射载体 → 再删除 → 复跑三处检查；任一步完
 
 ## Acceptance Criteria
 
-- [ ] AC1 `.quay/task-id-h-landing-map.json` 可解析、`terms` 非空（≥4）且每个词条在 `map` 中都有非空字符串落点：`node -e "const fs=require('fs');const m=JSON.parse(fs.readFileSync('.quay/task-id-h-landing-map.json','utf8'));const t=Array.isArray(m.terms)?m.terms:[];const bad=t.filter(x=>m.map===undefined||typeof m.map[x]!=='string'||m.map[x].trim().length===0);if(t.length<4||bad.length>0){console.error('bad='+bad.join(','));process.exit(1)}console.log('terms='+t.length)"` 退出 0。
-- [ ] AC2 `map` 的每个落点都在树里真实存在：`node -e "const fs=require('fs');const m=JSON.parse(fs.readFileSync('.quay/task-id-h-landing-map.json','utf8'));const ks=Object.keys(m.map===undefined?{}:m.map);const miss=ks.filter(k=>typeof m.map[k]==='string'&&m.map[k].trim().length>0&&fs.existsSync(m.map[k])===false);if(miss.length>0){console.error('missing='+miss.join(','));process.exit(1)}console.log('landings='+ks.length)"` 退出 0。
-- [ ] AC3 `test ! -e 'tasks/-h.md'` 成立，且 `git ls-files -- 'tasks/-h.md'` 输出为空（两处都查，缺一即失败）。
-- [ ] AC4 引用数为 0：`git grep -l -- 'tasks/-h.md' -- . ':!goals' ':!tasks'` 退出 1（无命中）；若曾有命中，先打印前 3 条原文（硬规则 2）再逐条处理后复跑为 0。
-- [ ] AC5 映射载体本身不含该字面路径：`grep -qF -- 'tasks/-h.md' .quay/task-id-h-landing-map.json` 返回 1（用文件读取而非 `git grep`，否则未跟踪文件上这条是恒真的空转）。
-- [ ] AC6 删除提交可查且同批携带映射：`h=$(git log --diff-filter=D --format=%H -1 -- 'tasks/-h.md'); test -n "$h" && git show --stat --format= "$h" | grep -q 'task-id-h-landing-map.json'` 退出 0。
-- [ ] AC7 在任务工作树里原样复跑 AC-997 判据：`node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-997 --root . --dry-run --json` 退出 0（判据不得改写；不通过时原样贴出 reason）。
+- [x] AC1 `.quay/task-id-h-landing-map.json` 可解析、`terms` 非空（≥4）且每个词条在 `map` 中都有非空字符串落点：`node -e "const fs=require('fs');const m=JSON.parse(fs.readFileSync('.quay/task-id-h-landing-map.json','utf8'));const t=Array.isArray(m.terms)?m.terms:[];const bad=t.filter(x=>m.map===undefined||typeof m.map[x]!=='string'||m.map[x].trim().length===0);if(t.length<4||bad.length>0){console.error('bad='+bad.join(','));process.exit(1)}console.log('terms='+t.length)"` 退出 0。
+- [x] AC2 `map` 的每个落点都在树里真实存在：`node -e "const fs=require('fs');const m=JSON.parse(fs.readFileSync('.quay/task-id-h-landing-map.json','utf8'));const ks=Object.keys(m.map===undefined?{}:m.map);const miss=ks.filter(k=>typeof m.map[k]==='string'&&m.map[k].trim().length>0&&fs.existsSync(m.map[k])===false);if(miss.length>0){console.error('missing='+miss.join(','));process.exit(1)}console.log('landings='+ks.length)"` 退出 0。
+- [x] AC3 `test ! -e 'tasks/-h.md'` 成立，且 `git ls-files -- 'tasks/-h.md'` 输出为空（两处都查，缺一即失败）。
+- [x] AC4 引用数为 0：`git grep -l -- 'tasks/-h.md' -- . ':!goals' ':!tasks'` 退出 1（无命中）；若曾有命中，先打印前 3 条原文（硬规则 2）再逐条处理后复跑为 0。
+- [x] AC5 映射载体本身不含该字面路径：`grep -qF -- 'tasks/-h.md' .quay/task-id-h-landing-map.json` 返回 1（用文件读取而非 `git grep`，否则未跟踪文件上这条是恒真的空转）。
+- [x] AC6 删除提交可查且同批携带映射：`h=$(git log --diff-filter=D --format=%H -1 -- 'tasks/-h.md'); test -n "$h" && git show --stat --format= "$h" | grep -q 'task-id-h-landing-map.json'` 退出 0。
+- [x] AC7 在任务工作树里原样复跑 AC-997 判据：`node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-997 --root . --dry-run --json` 退出 0（判据不得改写；不通过时原样贴出 reason）。
 
 ## Definition of Done
 
-- [ ] `.quay/task-id-h-landing-map.json` 已提交，且从 `git show --stat` 的删除提交里可读到它。
-- [ ] `tasks/-h.md` 已从索引与工作树移除，删除提交可用 `git log --diff-filter=D` 定位。
-- [ ] 每个词条的正本落点都指向树里真实存在的路径，不出现「已删除」型落点。
-- [ ] 任务记录里贴出 AC1–AC7 的复跑结果（不是「看起来做了」）。
+- [x] `.quay/task-id-h-landing-map.json` 已提交，且从 `git show --stat` 的删除提交里可读到它。
+- [x] `tasks/-h.md` 已从索引与工作树移除，删除提交可用 `git log --diff-filter=D` 定位。
+- [x] 每个词条的正本落点都指向树里真实存在的路径，不出现「已删除」型落点。
+- [x] 任务记录里贴出 AC1–AC7 的复跑结果（不是「看起来做了」）。
+
+## Evidence
+
+复跑环境：任务工作树 `/data/home/yale/work/quay-worktrees/gap-retire-h-flag-task-object-landing-map`；删除提交 `3b2f935d5`（`git rm` 该伪任务对象与新增 `.quay/task-id-h-landing-map.json` 是同一个提交）。
+
+- AC1 退出 0，`terms=5`（5 个词条全部在 `map` 中有非空字符串落点）。
+- AC2 退出 0，`landings=5`（5 个落点均在树里真实存在）。
+- AC3 `test ! -e` 退出 0（工作树无该文件）；`git ls-files -- 'tasks/-h.md'` 输出为空。
+- AC4 退出 1（零命中）。零计数的配套控制（硬规则 2）：同一 `git grep -l` 谓词对 `tasks/gap-retire-h-flag-task-object-landing-map.md` 这一已知为真样本退出 0，证明谓词本身会命中；零命中不是谓词失效。
+- AC5 `grep -qF` 退出 1（映射载体本身不含该字面路径）。配套控制：同一 `grep -qF` 对任务文件退出 0。
+- AC6 删除提交 `3b2f935d51314a8b5e902d7ea98f501090c0fe62` 的 `git show --stat` 含 `task-id-h-landing-map.json`，退出 0。
+- AC7 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-997 --root . --dry-run --json` 退出 0，`verdict: "pass"`，`reason: "acceptance passed (exit 0)"`，`evaluationRoot` 为该任务工作树。
+
+ADR-007 dark axis：该轴仍暗,理由:本任务只删除一个空 body 的伪任务对象文件并新增其落点映射载体，不新增或移动模块、不改变 import 依赖结构，L_D/L_G 轴对此类任务文件退役不提供可测信号；本任务的验收面是删除的三处一致性（工作树/索引/引用扫描），与结构轴正交。
 
 ## Touches
 
