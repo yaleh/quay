@@ -39,7 +39,8 @@ import {
   validateReport,
   type ExtractionNamespace,
 } from "./report/report-service.ts";
-import { buildRunStatus, latestRunId, requestCancel } from "./report/report-run-store.ts";
+import { buildRunStatus, DETERMINISTIC_SYNTHESIS, latestRunId, requestCancel, type SynthesisPlan } from "./report/report-run-store.ts";
+import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE } from "./report/report-model-call.ts";
 
 export interface ConnectedProvider {
   id: string;
@@ -1397,9 +1398,11 @@ export function registerReportHandlers(
   // verbs call. Both surfaces therefore read the SAME carriers and can never return two different
   // answers to 「what did the run do」.
   //
-  // ⛔ No model is called unless the CALLER passes a seam, and this MCP surface passes none: a tool
-  // call maps over the extraction cache deterministically and carries uncached sections verbatim
-  // (still cited). That keeps a tool call bounded, replayable and free of provider credentials.
+  // ⛔ A tool call makes NO model call unless the caller passes `modelSynthesis:true`. The default
+  // is the deterministic map over the extraction cache (bounded, replayable, zero cost); asking for
+  // synthesis routes through the SAME production adapter the CLI uses (`report-model-host.ts` ⇒
+  // `launchArgv`), and the report records `modelSynthesis.source` either way so a deterministic
+  // report can never be read as Claude synthesis.
   server.registerTool(
     "report_run",
     {
@@ -1407,10 +1410,12 @@ export function registerReportHandlers(
         "Freeze the WHOLE task store ONCE and generate an immutable full-history report over that snapshot: " +
         "scan every canonical section, reuse the content-addressed extraction cache, plan a CJK-aware recursive " +
         "map/reduce within the context/output budget, and write `.quay/reports/runs/<runId>/{run.json,report.json}`. " +
-        "Sections without an extraction are carried as cited section items (never invented claims). Returns the run " +
+        "With `modelSynthesis:true` the map/reduce phases run through the workspace's Quay Claude launcher " +
+        "(served model + usage recorded on the report); without it the run makes ZERO model calls and carries " +
+        "sections without an extraction as cited section items (never invented claims). Returns the run " +
         "status — `phase:\"succeeded\"` and `reportReady:true` mean the report exists; a failure or cancellation " +
-        "writes NO report. `usage.actual:null` with `usage.unavailable:true` is a real reading (no model call), " +
-        "not a failure and not a fabricated zero. Thousands of tasks can take a few seconds.",
+        "writes NO report. `usage.actual:null` with `usage.unavailable:true` is a real reading, " +
+        "not a failure and not a fabricated zero.",
       inputSchema: {
         provider: z.string().optional().describe("Provider id to read the task store from."),
         model: z.string().optional().describe("Served-model namespace the extraction cache was written under. Default: detected from the cache when unambiguous, else \"unassigned\"."),
@@ -1418,9 +1423,14 @@ export function registerReportHandlers(
         extractionContract: z.string().optional().describe("Extraction-contract version (defaults to this build's)."),
         contextTokens: z.number().int().positive().optional().describe("Context window the map/reduce plan must fit (default 200000)."),
         outputReserveTokens: z.number().int().positive().optional().describe("Per-call output reserve subtracted from the context window (default 8000)."),
+        modelSynthesis: z.boolean().optional().describe("Run the map/reduce phases through the Claude launcher (default false = zero model calls). A run whose launcher host cannot be resolved FAILS; it never silently degrades to a deterministic report."),
+        modelTimeoutMs: z.number().int().positive().optional().describe("Per-call wall bound for a synthesis call (default 300000)."),
+        modelConcurrency: z.number().int().positive().optional().describe("Shards in flight at once (default 4)."),
+        modelRetries: z.number().int().nonnegative().optional().describe("Retries per failed shard (default 1)."),
+        modelMaxWallMs: z.number().int().nonnegative().optional().describe("Wall budget for the whole map/reduce stage (default 1800000; 0 = unbounded)."),
       },
     },
-    async ({ provider, model, promptSchema, extractionContract, contextTokens, outputReserveTokens }) => {
+    async ({ provider, model, promptSchema, extractionContract, contextTokens, outputReserveTokens, modelSynthesis, modelTimeoutMs, modelConcurrency, modelRetries, modelMaxWallMs }) => {
       try {
         const root = cfg.workspaceRoot;
         const resolution = resolveExtractionNamespace(root, {
@@ -1434,6 +1444,10 @@ export function registerReportHandlers(
         }
         const { client } = await getClient(provider);
         const snapshot = await readTaskSnapshot(client);
+        // The SAME plan shape the CLI builds (`parseSynthesisFlags`): omitted limits keep the
+        // production defaults, and `modelSynthesis` is the only switch that enables model calls.
+        const limits = { ...DEFAULT_MODEL_LIMITS, ...(modelTimeoutMs !== undefined ? { timeoutMs: modelTimeoutMs } : {}), ...(modelConcurrency !== undefined ? { concurrency: modelConcurrency } : {}), ...(modelRetries !== undefined ? { retries: modelRetries } : {}), ...(modelMaxWallMs !== undefined ? { maxWallMs: modelMaxWallMs } : {}) };
+        const synthesis: SynthesisPlan = modelSynthesis === true ? { source: "model", role: REPORT_MODEL_ROLE, limits } : DETERMINISTIC_SYNTHESIS;
         const prepared = prepareReportRun({
           root,
           tasks: snapshot.tasks,
@@ -1441,6 +1455,7 @@ export function registerReportHandlers(
           provider: provider ?? null,
           namespace: resolution.namespace,
           execution: "inline",
+          synthesis,
         });
         const budget: Record<string, number> = {};
         if (typeof contextTokens === "number") budget.contextTokens = contextTokens;

@@ -400,6 +400,21 @@ export interface ModelAnswer {
   /** Map: each claim must cite a unitId from the request. Reduce: each claim must cite a claimId. */
   claims: Array<{ text: string; unitId?: string; claimId?: string }>;
   usage?: { actualTokens?: number | null };
+  /** The model the launcher reported SERVING this call (null/absent = it reported none). This is a
+   *  reading of the stream, ⛔ never the requested alias — 「请求的模型」 and 「实际服务的模型」 are
+   *  two different facts (GOAL-920 S3). */
+  servedModel?: string | null;
+  /** Terminal the call reached. Absent ⇒ `"ok"` (a plain seam that threw has already failed). */
+  terminal?: string;
+  /** true ⇔ this answer came from the persisted shard cache, not a launcher invocation. */
+  reused?: boolean;
+  /** Launcher processes this answer cost (retries included). Absent ⇒ 0 (a synthetic seam). */
+  invocations?: number;
+  /** Attempts this shard took (1 = no retry). */
+  attempts?: number;
+  wallMs?: number;
+  promptChars?: number;
+  launcher?: string | null;
 }
 
 export type ModelCall = (request: ModelMapRequest | ModelReduceRequest) => Promise<ModelAnswer>;
@@ -451,6 +466,27 @@ export interface ModelExecuteResult {
   reduceLevels: ReduceLevelResult[];
   rejected: RejectedClaim[];
   usage: { calls: number; actualTokens: number | null; unavailable: boolean };
+  /** The EXECUTION reading, kept apart from `usage` on purpose: how many shards were answered, how
+   *  many of those cost a launcher process, how many came from the resume cache, which model served
+   *  them. A run that answered everything from the cache has `launcherCalls:0` — it must not be
+   *  reported as `planCalls` model calls (硬规则 3b/4b). */
+  execution: ModelExecutionReading;
+}
+
+export interface ModelExecutionReading {
+  /** The planner's planned call count (`plan.totals.modelCalls`). */
+  planCalls: number;
+  /** Shard answers obtained (map batches + reduce items executed). */
+  seamCalls: number;
+  /** Launcher processes actually started (retries included). */
+  launcherCalls: number;
+  /** Shard answers read from the persisted cache (⛔ not launcher calls). */
+  reusedShards: number;
+  attempts: number;
+  servedModel: string | null;
+  servedModels: string[];
+  promptChars: number;
+  wallMs: number;
 }
 
 /**
@@ -462,41 +498,109 @@ export interface ModelExecuteResult {
  *  (a cancelled run is a terminal STATE, never a failure with a stack trace). */
 export const REPORT_CANCELLED_MESSAGE = "REPORT_CANCELLED";
 
+/**
+ * Run `worker` over `items` with at most `limit` in flight, preserving plan order in the result.
+ * After the FIRST failure no new work starts (the in-flight ones settle) and that error is rethrown
+ * — a failing shard must stop the run, not be raced by the rest of the plan (AC4).
+ */
+export async function runConcurrentOrdered<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  if (items.length === 0) return results;
+  let next = 0;
+  let firstError: unknown = null;
+  const width = Math.max(1, Math.min(Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : 1, items.length));
+  const runner = async (): Promise<void> => {
+    for (;;) {
+      if (firstError !== null) return;
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      try {
+        results[index] = await worker(items[index], index);
+      } catch (err) {
+        if (firstError === null) firstError = err;
+        return;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: width }, () => runner()));
+  if (firstError !== null) throw firstError;
+  return results;
+}
+
 export async function executeWithModel(
   plan: MapReducePlan,
   unitById: ReadonlyMap<string, ReportUnit>,
   call: ModelCall,
-  options: { cancelCheck?: () => boolean } = {},
+  options: { cancelCheck?: () => boolean; concurrency?: number } = {},
 ): Promise<ModelExecuteResult> {
   const cancelled = (): void => {
     if (options.cancelCheck?.() === true) throw new Error(REPORT_CANCELLED_MESSAGE);
   };
+  const concurrency = options.concurrency && options.concurrency > 0 ? options.concurrency : 1;
   const rejected: RejectedClaim[] = [];
-  const usage = { calls: 0, actualTokens: 0 as number | null, unavailable: false };
+  const usage = { calls: 0, actualTokens: null as number | null, unavailable: false };
+  const execution: ModelExecutionReading = {
+    planCalls: plan.totals.modelCalls,
+    seamCalls: 0,
+    launcherCalls: 0,
+    reusedShards: 0,
+    attempts: 0,
+    servedModel: null,
+    servedModels: [],
+    promptChars: 0,
+    wallMs: 0,
+  };
   const addActual = (value: number | null | undefined): void => {
     if (typeof value === "number" && Number.isFinite(value)) usage.actualTokens = (usage.actualTokens ?? 0) + value;
     else usage.unavailable = true;
   };
+  /** Fold one answered shard's self-report into the run-level execution reading. */
+  const observe = (answer: ModelAnswer, promptFallback: number): void => {
+    execution.seamCalls += 1;
+    execution.launcherCalls += typeof answer?.invocations === "number" && Number.isFinite(answer.invocations) ? answer.invocations : 0;
+    if (answer?.reused === true) execution.reusedShards += 1;
+    execution.attempts += typeof answer?.attempts === "number" && Number.isFinite(answer.attempts) ? answer.attempts : 1;
+    execution.promptChars += typeof answer?.promptChars === "number" && Number.isFinite(answer.promptChars) ? answer.promptChars : promptFallback;
+    execution.wallMs += typeof answer?.wallMs === "number" && Number.isFinite(answer.wallMs) ? answer.wallMs : 0;
+    const served = typeof answer?.servedModel === "string" && answer.servedModel.trim() !== "" ? answer.servedModel.trim() : null;
+    if (served) {
+      if (execution.servedModel === null) execution.servedModel = served;
+      if (!execution.servedModels.includes(served)) execution.servedModels.push(served);
+    }
+  };
 
-  // MAP
-  const nodeClaims = new Map<string, ReportItem[]>();
-  const sections: SectionItem[] = [];
-  for (const batch of plan.batches) {
+  // ── MAP (batches are independent ⇒ they run `concurrency`-wide, plan order preserved) ──────
+  const mapRequests: ModelMapRequest[] = plan.batches.map((batch) => ({
+    kind: "map" as const,
+    id: batch.batchId,
+    prompt: buildMapPrompt(batch),
+    maxOutputTokens: batch.outputReserveTokens,
+    units: batch.units.map((chunk) => {
+      const unit = unitById.get(chunk.sourceUnitId);
+      if (!unit) throw new Error(`report map-reduce: plan chunk ${chunk.planUnitId} names an unknown unit`);
+      return { unitId: chunk.planUnitId, citation: chunk.citation, state: unit.state, text: chunk.text };
+    }),
+  }));
+  const mapAnswers = await runConcurrentOrdered(mapRequests, concurrency, async (request) => {
     cancelled();
-    const request: ModelMapRequest = {
-      kind: "map",
-      id: batch.batchId,
-      prompt: buildMapPrompt(batch),
-      maxOutputTokens: batch.outputReserveTokens,
-      units: batch.units.map((chunk) => {
-        const unit = unitById.get(chunk.sourceUnitId);
-        if (!unit) throw new Error(`report map-reduce: plan chunk ${chunk.planUnitId} names an unknown unit`);
-        return { unitId: chunk.planUnitId, citation: chunk.citation, state: unit.state, text: chunk.text };
-      }),
-    };
     usage.calls += 1;
     const answer = await call(request);
     addActual(answer?.usage?.actualTokens);
+    observe(answer, request.prompt.length);
+    return answer;
+  });
+
+  const nodeClaims = new Map<string, ReportItem[]>();
+  const sections: SectionItem[] = [];
+  for (let batchIndex = 0; batchIndex < plan.batches.length; batchIndex += 1) {
+    const batch = plan.batches[batchIndex];
+    const request = mapRequests[batchIndex];
+    const answer = mapAnswers[batchIndex];
     if (!answer || !Array.isArray(answer.claims)) throw new Error(`report map-reduce: map call ${batch.batchId} returned no claims[]`);
     const byId = new Map(request.units.map((u) => [u.unitId, u]));
     const claims: ReportItem[] = [];
@@ -533,12 +637,12 @@ export async function executeWithModel(
     }
   }
 
-  // REDUCE (recursive, consuming the previous level's claims only)
+  // ── REDUCE (recursive, consuming the previous level's claims only) ─────────────────────────
   const reduceLevels: ReduceLevelResult[] = [];
   let finalItemId: string | null = plan.batches.length === 1 ? plan.batches[0].batchId : null;
   for (const level of plan.reduce.levels) {
-    for (const item of level.items) {
-      cancelled();
+    cancelled();
+    const jobs = level.items.map((item) => {
       const inputClaims: ReportItem[] = [];
       const seen = new Set<string>();
       for (const sourceId of item.sourceIds) {
@@ -556,22 +660,32 @@ export async function executeWithModel(
         maxOutputTokens: budgetOf(plan),
         claims: inputClaims.map((c) => ({ claimId: c.itemId, text: c.text, citation: c.citation })),
       };
+      return { item, inputClaims, request };
+    });
+    const levelAnswers = await runConcurrentOrdered(jobs, concurrency, async (job) => {
+      cancelled();
       usage.calls += 1;
-      const answer = await call(request);
+      const answer = await call(job.request);
       addActual(answer?.usage?.actualTokens);
-      if (!answer || !Array.isArray(answer.claims)) throw new Error(`report map-reduce: reduce call ${item.itemId} returned no claims[]`);
-      const byId = new Map(inputClaims.map((c) => [c.itemId, c]));
+      observe(answer, job.request.prompt.length);
+      return answer;
+    });
+    for (let jobIndex = 0; jobIndex < jobs.length; jobIndex += 1) {
+      const job = jobs[jobIndex];
+      const answer = levelAnswers[jobIndex];
+      if (!answer || !Array.isArray(answer.claims)) throw new Error(`report map-reduce: reduce call ${job.item.itemId} returned no claims[]`);
+      const byId = new Map(job.inputClaims.map((c) => [c.itemId, c]));
       const output: ReportItem[] = [];
       const outSeen = new Set<string>();
       for (const raw of answer.claims) {
         const text = typeof raw?.text === "string" ? raw.text.trim() : "";
         if (text === "") {
-          rejected.push({ text: String(raw?.text ?? ""), reason: "EMPTY_CLAIM_TEXT", at: item.itemId });
+          rejected.push({ text: String(raw?.text ?? ""), reason: "EMPTY_CLAIM_TEXT", at: job.item.itemId });
           continue;
         }
         const source = typeof raw.claimId === "string" ? byId.get(raw.claimId) : undefined;
         if (!source) {
-          rejected.push({ text, reason: `UNKNOWN_CLAIM ${JSON.stringify(raw.claimId ?? null)}`, at: item.itemId });
+          rejected.push({ text, reason: `UNKNOWN_CLAIM ${JSON.stringify(raw.claimId ?? null)}`, at: job.item.itemId });
           continue;
         }
         const merged: ReportItem = {
@@ -588,14 +702,13 @@ export async function executeWithModel(
         outSeen.add(merged.itemId);
         output.push(merged);
       }
-      nodeClaims.set(item.itemId, output);
-      reduceLevels.push({ level: level.level, itemId: item.itemId, inputs: [...item.sourceIds], inputClaims: inputClaims.length, outputClaims: output.length });
-      if (level.items.length === 1) finalItemId = item.itemId;
+      nodeClaims.set(job.item.itemId, output);
+      reduceLevels.push({ level: level.level, itemId: job.item.itemId, inputs: [...job.item.sourceIds], inputClaims: job.inputClaims.length, outputClaims: output.length });
+      if (level.items.length === 1) finalItemId = job.item.itemId;
     }
   }
-  if (usage.actualTokens === null) usage.unavailable = true;
   const claims = finalItemId ? nodeClaims.get(finalItemId) ?? [] : [...nodeClaims.values()].flat();
-  return { claims, sections, mapBatches: plan.batches.length, reduceLevels, rejected, usage };
+  return { claims, sections, mapBatches: plan.batches.length, reduceLevels, rejected, usage, execution };
 }
 
 function budgetOf(plan: MapReducePlan): number {

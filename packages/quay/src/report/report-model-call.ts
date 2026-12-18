@@ -1,0 +1,483 @@
+// report-model-call.ts — THE production `ModelCall` for the full-history report: one planned
+// map/reduce shard per launcher process, with bounded retries, a persisted shard cache and an
+// attempt record for every invocation (GOAL-920 S3; task gap-quay-report-claude-map-reduce-execution).
+//
+// ── THE HOLE THIS FILLS ────────────────────────────────────────────────────────────────────────
+// `report-map-reduce.ts` defines the ONE model seam (`ModelCall`) and deliberately never spawns:
+// that is what lets a replay test drive the whole plan with synthetic answers. But NOTHING in
+// production ever passed a seam, so every `quay report run` reported `modelCalls=0` and the report
+// was only the deterministic union of the extraction cache. This module is the caller: it spawns
+// `plugin/scripts/report-model-host.ts` (the layer boundary is a PROCESS, so `packages/**` still
+// imports no `plugin/**` — the import-graph reverse-edge ratchet stays at 0), which owns `launchArgv`
+// and the launcher's stream-json parsing.
+//
+// ── FOUR READINGS THIS FILE MUST KEEP APART (硬规则 3b) ─────────────────────────────────────────
+//   · SHARD ANSWERED BY THE LAUNCHER  — a real invocation; `invocations` counts it.
+//   · SHARD ANSWERED BY THE CACHE     — `reused:true`, `invocations:0`. A retry run after a failure
+//                                       reuses every completed shard and re-calls only what failed
+//                                       (the resume contract), and none of the reused ones are
+//                                       misreported as model calls.
+//   · SHARD FAILED                    — a NAMED terminal (`TIMEOUT`, `MAX_TURNS`, `SCHEMA_INVALID`, …)
+//                                       plus the attempt records. Never an empty answer.
+//   · NO ANSWER AT ALL                — the host could not even be resolved/spawned
+//                                       (`LAUNCHER_UNAVAILABLE` / `SPAWN_ERROR`). That is a
+//                                       configuration fact, not 「the model said nothing」.
+//
+// ── THE RESUME KEY IS THE INPUT, NOT THE ROUND ────────────────────────────────────────────────
+// A shard's cache key is `sha256(snapshotId ␀ kind ␀ callId ␀ prompt)`. The snapshot id makes
+// 「the inputs still match the snapshot」 STRUCTURAL: a task edit changes the snapshot id, so no
+// shard from the old snapshot can ever be reused for the new one. The prompt is included because it
+// is the shard's whole input (plan chunking, budget and prompt schema all fold into it).
+
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { estimateTokens } from "./report-planner.ts";
+import { REPORT_CANCELLED_MESSAGE, type ModelAnswer, type ModelCall, type ModelMapRequest, type ModelReduceRequest } from "./report-map-reduce.ts";
+import {
+  readModelShard,
+  writeModelShard,
+  type ModelCallRecord,
+  type ModelShardRecord,
+  type TokenReading,
+} from "./report-run-store.ts";
+import { resolvePluginScriptExec } from "../core/plugin-root.ts";
+
+/** The host script (plugin layer) this adapter spawns — plugin-root-relative, the form
+ *  `resolvePluginScriptExec` takes. */
+export const REPORT_MODEL_HOST_SCRIPT = "scripts/report-model-host.ts";
+export const REPORT_MODEL_CALL_SCHEMA = "quay-report-model-call/v1";
+/** The profile KIND a report call resolves through: the worker profile (one shot, no tools, no
+ *  session persistence). The host has the same default; the run manifest records this value so a
+ *  reader can tell WHICH profile produced the readings. */
+export const REPORT_MODEL_ROLE = "task-worker";
+/** The parent's timeout is the child's own bound plus this slack, so the child's NAMED terminal
+ *  (`TIMEOUT`, with the launcher's stderr) wins over the parent's blunter SIGKILL. */
+export const HOST_PARENT_MARGIN_MS = 30_000;
+
+export const DEFAULT_MODEL_TIMEOUT_MS = 300_000;
+export const DEFAULT_MODEL_MAX_TURNS = 2;
+export const DEFAULT_MODEL_CONCURRENCY = 4;
+export const DEFAULT_MODEL_RETRIES = 1;
+export const DEFAULT_MODEL_MAX_WALL_MS = 1_800_000;
+export const DEFAULT_MODEL_RETRY_BACKOFF_MS = 1_500;
+
+/** Terminals worth a second attempt: transport/shape failures that a fresh call can fix. A
+ *  `MAX_TURNS`/`TRUNCATED` answer or an unavailable launcher cannot be fixed by retrying the same
+ *  prompt, so those are NOT retried (a retry there only multiplies cost for the same result). */
+const RETRYABLE_TERMINALS = new Set([
+  "TIMEOUT",
+  "SPAWN_ERROR",
+  "EXIT_NONZERO",
+  "NO_RESULT_EVENT",
+  "RESULT_IS_ERROR",
+  "PAYLOAD_NOT_JSON",
+  "PAYLOAD_UNPARSEABLE",
+  "SCHEMA_INVALID",
+  "HOST_UNREADABLE",
+]);
+
+/** The spawn seam. Its shape is deliberately the kernel's `runAsync` shape (status/stdout/stderr/
+ *  error) so production passes the real spawn and a test passes a canned one — ⛔ no test spawns. */
+export type SpawnFn = (
+  argv: string[],
+  opts: { cwd: string; timeoutMs: number; stdinData?: string },
+) => Promise<{ status: number | null; stdout: string; stderr: string; error: Error | null }>;
+
+export interface ReportModelLimits {
+  timeoutMs: number;
+  maxTurns: number;
+  concurrency: number;
+  retries: number;
+  maxWallMs: number;
+  retryBackoffMs: number;
+}
+
+export const DEFAULT_MODEL_LIMITS: ReportModelLimits = {
+  timeoutMs: DEFAULT_MODEL_TIMEOUT_MS,
+  maxTurns: DEFAULT_MODEL_MAX_TURNS,
+  concurrency: DEFAULT_MODEL_CONCURRENCY,
+  retries: DEFAULT_MODEL_RETRIES,
+  maxWallMs: DEFAULT_MODEL_MAX_WALL_MS,
+  retryBackoffMs: DEFAULT_MODEL_RETRY_BACKOFF_MS,
+};
+
+/** Resolve the host argv (`node [--experimental-strip-types] <plugin>/scripts/report-model-host.ts`).
+ *  `argv: null` ⇒ the host could not be located; the caller must surface that by NAME rather than
+ *  silently running without a model. */
+export function resolveReportModelHostArgv(): { argv: string[] | null; path: string | null; reason: string | null } {
+  const resolved = resolvePluginScriptExec(REPORT_MODEL_HOST_SCRIPT);
+  if (!resolved) {
+    return { argv: null, path: null, reason: `the plugin's ${REPORT_MODEL_HOST_SCRIPT} was not found (QUAY_PLUGIN_ROOT / plugin checkout missing)` };
+  }
+  const argv = [process.execPath, "--no-warnings", ...(resolved.stripTypes ? ["--experimental-strip-types"] : []), resolved.path];
+  return { argv, path: resolved.path, reason: null };
+}
+
+/** The host's answer document (the shape `report-model-host.ts` prints on stdout). */
+export interface ReportModelHostAnswer {
+  schema: string;
+  ok: boolean;
+  callId: string;
+  kind: "map" | "reduce";
+  level: number;
+  claims: Array<{ text: string; unitId?: string; claimId?: string }>;
+  servedModel: string | null;
+  declaredModel: string | null;
+  usage: {
+    actualTokens: number | null;
+    inputTokens: number | null;
+    outputTokens: number | null;
+    cacheReadInputTokens: number | null;
+    cacheCreationInputTokens: number | null;
+    costUsd: number | null;
+    source: "launcher" | "none";
+  };
+  turns: number | null;
+  stopReason: string | null;
+  terminal: string;
+  reason: string | null;
+  launcher: string | null;
+  argv: string[];
+  promptChars: number;
+  promptViaStdin: true;
+  wallMs: number;
+  stdoutBytes: number;
+  stderrTail: string | null;
+}
+
+/** The last JSON object on the host's stdout. A host that crashed mid-write leaves unparseable bytes;
+ *  that is `HOST_UNREADABLE`, never an empty answer. */
+export function parseHostAnswer(stdout: string): ReportModelHostAnswer | null {
+  const lines = String(stdout ?? "").split("\n");
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i].trim();
+    if (!line.startsWith("{") || !line.endsWith("}")) continue;
+    try {
+      const parsed = JSON.parse(line) as ReportModelHostAnswer;
+      if (parsed && parsed.schema === REPORT_MODEL_CALL_SCHEMA) return parsed;
+    } catch {
+      // keep looking further up: a launcher/plugin notice may have printed a `{…}` fragment
+    }
+  }
+  return null;
+}
+
+export function modelShardInputKey(snapshotId: string, request: ModelMapRequest | ModelReduceRequest): string {
+  return createHash("sha256")
+    .update(`${snapshotId}\u0000${request.kind}\u0000${request.id}\u0000${request.prompt}`)
+    .digest("hex");
+}
+
+/** The production spawn: one host process, prompt on stdin, bounded wall, stderr captured. */
+export function spawnReportModelHost(argv: string[], opts: { cwd: string; timeoutMs: number; stdinData?: string }) {
+  return new Promise<{ status: number | null; stdout: string; stderr: string; error: Error | null }>((resolve) => {
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(argv[0], argv.slice(1), {
+        cwd: opts.cwd,
+        stdio: [opts.stdinData === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+      });
+    } catch (e) {
+      resolve({ status: null, stdout: "", stderr: "", error: e as Error });
+      return;
+    }
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const finish = (status: number | null, error: Error | null): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({ status, stdout, stderr, error });
+    };
+    if (Number.isFinite(opts.timeoutMs)) {
+      timer = setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+        finish(null, new Error(`the report model host exceeded ${opts.timeoutMs}ms (SIGKILL)`));
+      }, opts.timeoutMs);
+    }
+    if (opts.stdinData !== undefined && child.stdin) {
+      child.stdin.on("error", () => { /* the child's own exit decides the outcome */ });
+      child.stdin.end(opts.stdinData);
+    }
+    child.stdout?.on("data", (d) => { stdout += d; });
+    child.stderr?.on("data", (d) => { stderr += d; });
+    child.on("error", (e) => finish(null, e));
+    child.on("close", (code) => finish(code, null));
+  });
+}
+
+export interface ReportModelCallOptions {
+  root: string;
+  /** The frozen snapshot this run reads — part of every shard's resume key. */
+  snapshotId: string;
+  /** The host argv prefix (see `resolveReportModelHostArgv`). `null` ⇒ the model path is unavailable. */
+  hostArgv: string[] | null;
+  /** Why `hostArgv` is null, when it is. */
+  hostUnavailableReason?: string | null;
+  /** The profile KIND to launch through. Defaults to `REPORT_MODEL_ROLE`. */
+  role?: string | null;
+  limits?: Partial<ReportModelLimits>;
+  /** Test seam: defaults to `spawnReportModelHost`. */
+  spawn?: SpawnFn | null;
+  /** Test seam: the retry backoff. Defaults to a real `setTimeout`. */
+  sleep?: ((ms: number) => Promise<void>) | null;
+  /** Observed at every attempt boundary; throwing is how a run reports cancellation. */
+  cancelCheck?: (() => boolean) | null;
+  /** Every attempt (ok / failed / reused) is handed here — the run manifest's per-call ledger. */
+  onRecord?: ((record: ModelCallRecord) => void) | null;
+  /** Persisted shard answers for resume. `null`/omitted ⇒ no cache (every shard is called). */
+  shardCache?: boolean;
+  now?: () => Date;
+}
+
+function sleepReal(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export interface ReportModelCallLedger {
+  /** Launcher processes actually started (retries counted individually). */
+  invocations: number;
+  /** Shards answered from the persisted cache (⛔ not invocations). */
+  reusedShards: number;
+  attempts: number;
+  prompted: number;
+  wallMs: number;
+}
+
+/**
+ * Build the production model call. The returned function's answer carries the metadata the service
+ * needs to tell a real call from a replayed one (`invocations`, `reused`, `servedModel`, `terminal`).
+ */
+export function createReportModelCall(
+  options: ReportModelCallOptions,
+): { call: ModelCall; ledger: ReportModelCallLedger } {
+  const limits: ReportModelLimits = { ...DEFAULT_MODEL_LIMITS, ...(options.limits ?? {}) };
+  const spawnFn: SpawnFn = options.spawn ?? spawnReportModelHost;
+  const sleep = options.sleep ?? sleepReal;
+  const now = options.now ?? (() => new Date());
+  const startedAt = Date.now();
+  const ledger: ReportModelCallLedger = { invocations: 0, reusedShards: 0, attempts: 0, prompted: 0, wallMs: 0 };
+  const useCache = options.shardCache !== false;
+
+  const record = (input: Omit<ModelCallRecord, "startedAt" | "endedAt" | "wallMs"> & { startedAt: string; endedAt: string; wallMs: number }): void => {
+    options.onRecord?.(input);
+  };
+
+  const call: ModelCall = async (request) => {
+    if (options.cancelCheck?.() === true) throw new Error(REPORT_CANCELLED_MESSAGE);
+    if (!options.hostArgv || options.hostArgv.length === 0) {
+      // Fail closed by NAME: 「asked for Claude synthesis, no launcher host」 must never be
+      // represented as a deterministic report (AC3).
+      throw new Error(`report model call ${request.id}: ${options.hostUnavailableReason ?? "the report model host is not available"}`);
+    }
+    const inputKey = modelShardInputKey(options.snapshotId, request);
+    const estimated = estimateTokens(request.prompt);
+
+    if (useCache) {
+      const shard = readModelShard(options.root, options.snapshotId, inputKey);
+      if (shard.state === "ok" && shard.record) {
+        ledger.reusedShards += 1;
+        const at = now().toISOString();
+        record({
+          callId: request.id,
+          kind: request.kind,
+          level: request.kind === "map" ? 0 : (request as ModelReduceRequest).level,
+          attempt: 0,
+          status: "reused",
+          terminal: "REUSED",
+          inputKey,
+          startedAt: at,
+          endedAt: at,
+          wallMs: 0,
+          promptChars: request.prompt.length,
+          estimatedTokens: estimated,
+          actualTokens: shard.record.actualTokens ?? null,
+          servedModel: shard.record.servedModel ?? null,
+          declaredModel: shard.record.declaredModel ?? null,
+          launcher: null,
+          claims: shard.record.claims.length,
+          reason: null,
+        });
+        return {
+          claims: shard.record.claims,
+          servedModel: shard.record.servedModel ?? null,
+          reused: true,
+          invocations: 0,
+          terminal: "ok",
+          wallMs: 0,
+          promptChars: request.prompt.length,
+        } satisfies ModelAnswer;
+      }
+      if (shard.state === "unreadable") {
+        // An unreadable shard is NOT a miss: it is a corrupt cache entry, named. Calling again is
+        // the only way forward, but the corruption stays visible in the ledger.
+        record({
+          callId: request.id,
+          kind: request.kind,
+          level: request.kind === "map" ? 0 : (request as ModelReduceRequest).level,
+          attempt: 0,
+          status: "failed",
+          terminal: "SHARD_UNREADABLE",
+          inputKey,
+          startedAt: now().toISOString(),
+          endedAt: now().toISOString(),
+          wallMs: 0,
+          promptChars: request.prompt.length,
+          estimatedTokens: estimated,
+          actualTokens: null,
+          servedModel: null,
+          declaredModel: null,
+          launcher: null,
+          claims: 0,
+          reason: shard.reason,
+        });
+      }
+    }
+
+    const maxAttempts = Math.max(1, Math.floor(limits.retries) + 1);
+    let lastTerminal = "UNKNOWN";
+    let lastReason: string | null = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (options.cancelCheck?.() === true) throw new Error(REPORT_CANCELLED_MESSAGE);
+      const wallUsed = Date.now() - startedAt;
+      if (limits.maxWallMs > 0 && wallUsed > limits.maxWallMs) {
+        const reason = `WALL_BUDGET_EXCEEDED: ${wallUsed}ms used of ${limits.maxWallMs}ms before ${request.id} (attempt ${attempt})`;
+        record({
+          callId: request.id,
+          kind: request.kind,
+          level: request.kind === "map" ? 0 : (request as ModelReduceRequest).level,
+          attempt,
+          status: "failed",
+          terminal: "WALL_BUDGET_EXCEEDED",
+          inputKey,
+          startedAt: now().toISOString(),
+          endedAt: now().toISOString(),
+          wallMs: 0,
+          promptChars: request.prompt.length,
+          estimatedTokens: estimated,
+          actualTokens: null,
+          servedModel: null,
+          declaredModel: null,
+          launcher: null,
+          claims: 0,
+          reason,
+        });
+        throw new Error(`report model call ${request.id}: ${reason}`);
+      }
+      const argv = [
+        ...options.hostArgv,
+        "--root", options.root,
+        "--call-id", request.id,
+        "--kind", request.kind,
+        "--level", String(request.kind === "reduce" ? (request as ModelReduceRequest).level : 0),
+        "--role", options.role ?? REPORT_MODEL_ROLE,
+        "--max-turns", String(limits.maxTurns),
+        "--timeout-ms", String(limits.timeoutMs),
+        "--max-output-tokens", String(request.maxOutputTokens),
+      ];
+      const attemptStart = now();
+      ledger.invocations += 1;
+      ledger.attempts += 1;
+      ledger.prompted += request.prompt.length;
+      const r = await spawnFn(argv, {
+        cwd: options.root,
+        timeoutMs: limits.timeoutMs + HOST_PARENT_MARGIN_MS,
+        stdinData: request.prompt,
+      });
+      const attemptEnd = now();
+      const wallMs = Math.max(0, attemptEnd.getTime() - attemptStart.getTime());
+      ledger.wallMs += wallMs;
+      const answer = r.error ? null : parseHostAnswer(r.stdout);
+      const terminal = r.error
+        ? /timeout/i.test(r.error.message)
+          ? "TIMEOUT"
+          : "SPAWN_ERROR"
+        : answer
+          ? answer.terminal
+          : "HOST_UNREADABLE";
+      const reason = r.error
+        ? r.error.message
+        : answer
+          ? answer.reason
+          : `the host printed no ${REPORT_MODEL_CALL_SCHEMA} document (stdout ${r.stdout.length} bytes, stderr ${r.stderr.length} bytes)`;
+      const okShard = !r.error && answer !== null && answer.ok === true && answer.terminal === "ok";
+      lastTerminal = terminal;
+      lastReason = reason;
+      record({
+        callId: request.id,
+        kind: request.kind,
+        level: request.kind === "map" ? 0 : (request as ModelReduceRequest).level,
+        attempt,
+        status: okShard ? "ok" : "failed",
+        terminal,
+        inputKey,
+        startedAt: attemptStart.toISOString(),
+        endedAt: attemptEnd.toISOString(),
+        wallMs,
+        promptChars: request.prompt.length,
+        estimatedTokens: estimated,
+        actualTokens: answer?.usage?.actualTokens ?? null,
+        servedModel: answer?.servedModel ?? null,
+        declaredModel: answer?.declaredModel ?? null,
+        launcher: answer?.launcher ?? null,
+        claims: answer?.claims?.length ?? 0,
+        reason,
+      });
+      if (okShard && answer) {
+        const claims = answer.claims.map((c) => ({
+          text: c.text,
+          ...(typeof c.unitId === "string" ? { unitId: c.unitId } : {}),
+          ...(typeof c.claimId === "string" ? { claimId: c.claimId } : {}),
+        }));
+        if (useCache) {
+          const shardRecord: ModelShardRecord = {
+            schema: "quay-report-model-shard/v1",
+            snapshotId: options.snapshotId,
+            inputKey,
+            callId: request.id,
+            kind: request.kind,
+            level: request.kind === "map" ? 0 : (request as ModelReduceRequest).level,
+            claims,
+            servedModel: answer.servedModel ?? null,
+            declaredModel: answer.declaredModel ?? null,
+            actualTokens: answer.usage?.actualTokens ?? null,
+            recordedAt: now().toISOString(),
+          };
+          writeModelShard(options.root, shardRecord);
+        }
+        return {
+          claims,
+          usage: { actualTokens: answer.usage?.actualTokens ?? null },
+          servedModel: answer.servedModel ?? null,
+          terminal: "ok",
+          reused: false,
+          invocations: 1,
+          attempts: attempt,
+          wallMs,
+          promptChars: request.prompt.length,
+          launcher: answer.launcher ?? null,
+        } satisfies ModelAnswer;
+      }
+      if (!RETRYABLE_TERMINALS.has(terminal)) break;
+      if (attempt < maxAttempts) await sleep(limits.retryBackoffMs);
+    }
+    throw new Error(`report model call ${request.id} failed after ${maxAttempts} attempt(s): ${lastTerminal}: ${lastReason ?? "no reason reported"}`);
+  };
+
+  return { call, ledger };
+}
+
+/** The token reading a model-backed run publishes. Kept here so the service and the adapter cannot
+ *  disagree about 「the launcher reported no usage」 (it is `unavailable`, never a fabricated 0). */
+export function modelUsageReading(actualTokens: number | null, estimatedTokens: number | null): TokenReading {
+  const actual = typeof actualTokens === "number" && Number.isFinite(actualTokens) ? actualTokens : null;
+  return {
+    actual,
+    estimated: typeof estimatedTokens === "number" && Number.isFinite(estimatedTokens) ? estimatedTokens : null,
+    unavailable: actual === null,
+    reason: actual === null ? "the launcher reported no actual token usage for at least one call" : null,
+    source: actual !== null ? "launcher" : estimatedTokens !== null ? "estimate" : "none",
+  };
+}

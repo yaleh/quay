@@ -53,6 +53,7 @@ import {
 import {
   createRunManifest,
   computeReportId,
+  DETERMINISTIC_SYNTHESIS,
   emptyProgress,
   isCancelRequested,
   latestRunId,
@@ -65,12 +66,15 @@ import {
   writeReport,
   writeRun,
   type ContractVersions,
+  type ModelCallRecord,
   type ReportDocument,
   type RunManifest,
   type RunProgress,
   type RunStep,
+  type SynthesisPlan,
   type TokenReading,
 } from "./report-run-store.ts";
+import { createReportModelCall, resolveReportModelHostArgv, REPORT_MODEL_ROLE } from "./report-model-call.ts";
 
 export const REPORT_HISTORY_COMMAND = "report run";
 
@@ -174,6 +178,9 @@ export interface PrepareRunOptions {
   execution?: "inline" | "detached";
   runId?: string;
   now?: () => Date;
+  /** HOW this run synthesises. Omitted ⇒ deterministic (zero model calls). Recorded on the manifest
+   *  so the detached child executes under the SAME plan the caller asked for. */
+  synthesis?: SynthesisPlan;
 }
 
 export interface PreparedRun {
@@ -198,6 +205,7 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
     namespace: options.namespace,
     execution: options.execution ?? "inline",
     now,
+    synthesis: options.synthesis ?? DETERMINISTIC_SYNTHESIS,
   });
   writeRun(options.root, run);
   return { run, snapshot, runId };
@@ -207,7 +215,8 @@ export interface ExecuteRunOptions {
   root: string;
   runId: string;
   now?: () => Date;
-  /** The model seam. Omitted ⇒ deterministic map/reduce with ZERO model calls. */
+  /** The model seam. Omitted ⇒ the run executes the synthesis plan recorded on its manifest
+   *  (`model` ⇒ the production Claude launcher adapter; `deterministic` ⇒ zero model calls). */
   call?: ModelCall;
   /** Test seam; defaults to the workspace's own cancel carrier. */
   cancelCheck?: () => boolean;
@@ -216,6 +225,16 @@ export interface ExecuteRunOptions {
   failAt?: RunStep;
   /** Existing store seam (tests). */
   store?: ReturnType<typeof createSemanticStore>;
+  /** Per-call in-flight cap for the model path (default 4; the manifest's limits win when present). */
+  concurrency?: number;
+  /** Test seam: the adapter's spawn (the replay tests inject a canned one — ⛔ no test spawns a
+   *  model). Omitted ⇒ the production `spawnReportModelHost`. */
+  spawn?: ReportModelSpawn | null;
+  /** Test seam: the adapter's retry backoff (no test waits on wall clock). */
+  sleep?: ((ms: number) => Promise<void>) | null;
+  /** Test seam: the host argv prefix. Omitted ⇒ the PRODUCTION resolution
+   *  (`resolveReportModelHostArgv`). `null` ⇒ predictably unavailable (the negative arm). */
+  hostArgv?: string[] | null;
   /** The CADENCE of the producer that triggered this run, in minutes — recorded on the AC-989
    *  carrier as `refreshIntervalMinutes`. Omitted/null ⇒ the carrier declares `null`, because a run
    *  nobody scheduled is not a cadence: AC-991 refuses to read such a carrier as live evidence
@@ -224,6 +243,8 @@ export interface ExecuteRunOptions {
    *  routine passes its own interval); the service never invents one. */
   refreshIntervalMinutes?: number | null;
 }
+
+export type ReportModelSpawn = NonNullable<Parameters<typeof createReportModelCall>[0]["spawn"]>;
 
 export interface ExecuteRunResult {
   run: RunManifest;
@@ -344,22 +365,89 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     let rejected = 0;
     let modelCalls = 0;
     let usage: TokenReading;
-    if (options.call) {
-      const result = await executeWithModel(plan, unitById, options.call, { cancelCheck });
+    // ── WHICH SYNTHESIS PATH RUNS IS THE MANIFEST'S DECISION, NOT A DEFAULT ────────────────────
+    // `run.synthesis` was frozen at prepare time (and is what a detached child inherits). A caller
+    // that injects its own seam (`options.call`) overrides it for replay tests and for callers that
+    // own a launcher. Otherwise a `model` plan gets THIS module's production adapter — the gap this
+    // task closes: before it, `options.call` was the ONLY model entry and no production caller ever
+    // passed one, so every real report was `modelCalls=0`.
+    const synthesisPlan: SynthesisPlan = run.synthesis ?? DETERMINISTIC_SYNTHESIS;
+    const wantModel = Boolean(options.call) || synthesisPlan.source === "model";
+    let modelCall: ModelCall | null = options.call ?? null;
+    if (!modelCall) {
+      const host = options.hostArgv !== undefined ? { argv: options.hostArgv, reason: options.hostArgv === null ? "the report model host is not available (explicit null)" : null } : resolveReportModelHostArgv();
+      // A record is flushed to the manifest IMMEDIATELY when it is a failure/reuse (the two states a
+      // resume reader needs) and every 20 ok-records (so a long run does not rewrite a growing
+      // manifest thousands of times). Phase boundaries always flush.
+      let okSinceFlush = 0;
+      const created = createReportModelCall({
+        root,
+        snapshotId: snapshot.snapshotId,
+        hostArgv: host.argv,
+        hostUnavailableReason: host.reason,
+        role: synthesisPlan.role ?? REPORT_MODEL_ROLE,
+        ...(synthesisPlan.limits ? { limits: synthesisPlan.limits } : {}),
+        ...(options.spawn !== undefined ? { spawn: options.spawn } : {}),
+        ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
+        cancelCheck,
+        shardCache: true,
+        onRecord: (record: ModelCallRecord) => {
+          run.modelCalls.push(record);
+          if (record.status !== "ok" || okSinceFlush >= 20) {
+            okSinceFlush = 0;
+            writeRun(root, run);
+          } else {
+            okSinceFlush += 1;
+          }
+        },
+      });
+      modelCall = created.call;
+    }
+    let execution: { seamCalls: number; launcherCalls: number; reusedShards: number; attempts: number; servedModel: string | null; servedModels: string[]; promptChars: number; wallMs: number; planCalls: number } = {
+      seamCalls: 0,
+      launcherCalls: 0,
+      reusedShards: 0,
+      attempts: 0,
+      servedModel: null,
+      servedModels: [],
+      promptChars: 0,
+      wallMs: 0,
+      planCalls: plan.totals.modelCalls,
+    };
+    if (wantModel) {
+      const concurrency = options.concurrency ?? synthesisPlan.limits?.concurrency;
+      const result = await executeWithModel(plan, unitById, modelCall!, {
+        cancelCheck,
+        ...(typeof concurrency === "number" && concurrency > 0 ? { concurrency } : {}),
+      });
       if (result.rejected.length > 0) {
         throw new Error(
           `the model answered with ${result.rejected.length} claim(s) whose citation did not resolve (first: ${result.rejected[0].reason}) — refusing to publish a report with unverifiable provenance`,
         );
       }
+      execution = result.execution;
+      // EVERY planned shard must have been answered. A plan that was only partly executed can
+      // never publish a report (AC3/AC4: 完整覆盖 is a precondition, not a hope).
+      if (execution.seamCalls !== plan.totals.modelCalls) {
+        throw new Error(`the model answered ${execution.seamCalls} of ${plan.totals.modelCalls} planned shard(s) — refusing to publish a partial report`);
+      }
       claims = result.claims;
       sections = result.sections;
       reduceLevels = result.reduceLevels;
       rejected = result.rejected.length;
-      modelCalls = result.usage.calls;
+      modelCalls = execution.launcherCalls;
       usage = tokenReading({ actual: result.usage.actualTokens, estimated, reason: result.usage.unavailable ? "the launcher reported no actual token usage for at least one call" : null });
-      record("map", phaseTokens("model", estimated, result.usage.actualTokens, "the injected model seam answered the map/reduce plan"), `${result.mapBatches} map batch(es), ${result.rejected.length} rejected claim(s)`);
+      record(
+        "map",
+        phaseTokens("model", estimated, result.usage.actualTokens, "the injected model seam answered the map/reduce plan"),
+        `${result.mapBatches} map batch(es), ${execution.launcherCalls} launcher call(s), ${execution.reusedShards} reused shard(s), ${result.rejected.length} rejected claim(s)`,
+      );
       if (options.failAt === "map") throw new Error("injected failure at map (test seam)");
-      record("reduce", phaseTokens("model", estimated, result.usage.actualTokens, "the injected model seam ran the planned reduce levels"), `${result.reduceLevels.length} reduce call(s)`);
+      record(
+        "reduce",
+        phaseTokens("model", estimated, result.usage.actualTokens, "the model seam ran the planned reduce levels"),
+        `${result.reduceLevels.length} reduce call(s) across ${plan.reduce.levels.length} level(s), served by ${execution.servedModel ?? "(unreported model)"}`,
+      );
       if (options.failAt === "reduce") throw new Error("injected failure at reduce (test seam)");
     } else {
       const result = deterministicExecute(plan, unitById);
@@ -406,6 +494,7 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
 
     run.progress.claims = claims.length;
     run.progress.modelCalls = modelCalls;
+    run.progress.reusedShards = execution.reusedShards;
     run.progress.rejectedClaims = rejected;
     run.progress.sectionsCovered = built.coverage.sections;
 
@@ -443,6 +532,18 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
         estimatedModelCalls: plan.totals.modelCalls,
       },
       usage,
+      modelSynthesis: {
+        // Derived from what RAN, never from what was asked for: a run with no model path is
+        // `deterministic` and a deterministic report can never read as Claude synthesis (AC3).
+        source: wantModel ? "model" : "deterministic",
+        modelCalls: execution.launcherCalls,
+        reusedShards: execution.reusedShards,
+        planCalls: plan.totals.modelCalls,
+        servedModel: execution.servedModel,
+        servedModels: execution.servedModels,
+        actualTokens: usage.actual,
+        limits: synthesisPlan.limits,
+      },
       evaluated: true,
       reason: null,
     };
@@ -905,6 +1006,9 @@ export interface LatestDocument {
     deferred: number;
     claims: number;
     usage: TokenReading;
+    /** HOW the report was synthesised, and what it cost: a deterministic report can never be read
+     *  as Claude synthesis (AC3). `null` ⇔ the report predates the field. */
+    synthesis: ReportDocument["modelSynthesis"] | null;
     /** `current` | `stale` when the live store was supplied; `unknown` when it was not read. */
     freshness: "current" | "stale" | "unknown";
     changed: number;
@@ -961,6 +1065,7 @@ export function latestReport(root: string, currentTasks?: readonly TaskLike[] | 
       deferred: doc.coverage.deferred,
       claims: doc.claims.length,
       usage: doc.usage,
+      synthesis: doc.modelSynthesis ?? null,
       freshness,
       changed,
       added,
@@ -983,6 +1088,9 @@ export interface ValidateDocument {
   citations: CitationVerification;
   versions: { report: ContractVersions | null; current: ContractVersions; consistent: boolean };
   freshness: { state: "current" | "stale" | "unknown"; diff: SnapshotDiff | null };
+  /** The report's own synthesis reading, re-read from the immutable document. `null` ⇔ the report
+   *  predates the field (⛔ not 「deterministic」 — that would be an invented reading). */
+  synthesis: ReportDocument["modelSynthesis"] | null;
   reason: string | null;
 }
 
@@ -1008,6 +1116,7 @@ export function validateReport(root: string, options: { runId?: string | null; c
       citations: { checked: 0, valid: 0, invalid: [], evaluated: false, reason: "no report" },
       versions: { report: null, current, consistent: false },
       freshness: { state: "unknown", diff: null },
+      synthesis: null,
       reason: "no report run exists in this workspace",
     };
   }
@@ -1025,6 +1134,7 @@ export function validateReport(root: string, options: { runId?: string | null; c
       citations: { checked: 0, valid: 0, invalid: [], evaluated: false, reason: read.reason },
       versions: { report: null, current, consistent: false },
       freshness: { state: "unknown", diff: null },
+      synthesis: null,
       reason: read.reason,
     };
   }
@@ -1093,6 +1203,7 @@ export function validateReport(root: string, options: { runId?: string | null; c
     citations,
     versions: { report: report.contract, current, consistent: versionsConsistent },
     freshness: { state: freshness, diff },
+    synthesis: report.modelSynthesis ?? null,
     reason,
   };
 }
