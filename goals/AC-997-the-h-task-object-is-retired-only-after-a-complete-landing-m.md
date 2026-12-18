@@ -1,7 +1,7 @@
 ---
 id: AC-997
 title: The -h task object is retired only after a complete landing map
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-921
 criterion: "node -e \"const fs=require('fs');const
@@ -29,4 +29,10 @@ origin: 2026-12-18 核实：`tasks/-h.md` 自 2026-10-31 起被 git 跟踪，其
   `propagateDocBranchToDevelop` 的 `statusAtRef` 正在对该 id 执行 `git show
   develop:tasks/-h.md`。
 activatedAt: 2026-12-18T04:54:18.904Z
+statusLog:
+  - at: 2026-12-18T08:46:06.279Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
