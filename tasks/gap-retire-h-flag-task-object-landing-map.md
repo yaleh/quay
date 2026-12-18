@@ -69,7 +69,10 @@ resume    先写映射载体 → 再删除 → 复跑三处检查；任一步完
 - AC6 删除提交 `3b2f935d51314a8b5e902d7ea98f501090c0fe62` 的 `git show --stat` 含 `task-id-h-landing-map.json`，退出 0。
 - AC7 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-997 --root . --dry-run --json` 退出 0，`verdict: "pass"`，`reason: "acceptance passed (exit 0)"`，`evaluationRoot` 为该任务工作树。
 
-ADR-007 dark axis：该轴仍暗,理由:本任务只删除一个空 body 的伪任务对象文件并新增其落点映射载体，不新增或移动模块、不改变 import 依赖结构，L_D/L_G 轴对此类任务文件退役不提供可测信号；本任务的验收面是删除的三处一致性（工作树/索引/引用扫描），与结构轴正交。
+- L_D import-graph-check: files=732 edges=2329 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .`，exit 0 PASS，2026-12-18 在本任务工作树实测）
+- L_G archguard-runner: scopes=6 evaluated=6 entitySccCount=0 directoryCycleCount_scripts=0 directoryCycleCount_src=1（`node --no-warnings --experimental-strip-types plugin/scripts/archguard-runner.ts --root .`，exit 1；src 那条目录环是既有读数 —— 本 delta 在 `packages/` 下零改动（`git diff --stat develop...HEAD -- packages/` 为空），故不可归因于本任务，如实记为 1 而不写成 0）
+
+ADR-007 dark axis（上文原声明保留为理由说明；现已有实际读数，故不再以「仍暗」结案）：本任务只删除一个空 body 的伪任务对象文件并新增其落点映射载体，不新增或移动模块、不改变 import 依赖结构；本任务的验收面是删除的三处一致性（工作树/索引/引用扫描）。
 
 **scoped 门暴露的机制缺陷（本轮修复，非本任务原始范围）**：本任务第一次让「删除一个任务文件」走到 scoped 静态层，
 `task-contract-check` 的 `listTaskFiles` 把 `--strict-subset` 清单原样返回，于是被删除的 `tasks/-h.md` 落到
