@@ -344,6 +344,9 @@ export function createReportModelCall(
           });
           return {
             claims: canonical.claims,
+            // The cached call's own usage reading travels with it: a resumed run that reports
+            // `actual:0/unavailable` would be a different fact about the same paid call.
+            usage: { actualTokens: shard.record.actualTokens ?? null },
             servedModel: shard.record.servedModel ?? null,
             reused: true,
             invocations: 0,

@@ -4,8 +4,10 @@
 // ── THE LAYOUT (one definition, imported by every reader) ─────────────────────────────────────
 //   .quay/reports/snapshots/<snap>.json          ← the frozen input (IMMUTABLE, report-snapshot.ts)
 //   .quay/reports/runs/<runId>/run.json          ← the run manifest (single writer, atomic rewrite)
+//                                                   incl. the model-call ledger + the synthesis plan
 //   .quay/reports/runs/<runId>/report.json       ← the report (IMMUTABLE once written)
 //   .quay/reports/runs/<runId>/cancel.json       ← a cancellation FACT (write-once, append-only)
+//   .quay/reports/model-shards/<snapshotId>/<key>.json ← answered map/reduce shards (resume cache)
 //   .quay/reports/latest.json                    ← pointer to the most recent SUCCEEDED report
 //
 // ── WHY CANCELLATION IS A SEPARATE FILE ───────────────────────────────────────────────────────

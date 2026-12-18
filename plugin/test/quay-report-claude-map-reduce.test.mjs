@@ -396,6 +396,10 @@ test("F2 the service runs the REAL adapter shape: modelCalls>0, served model + u
   assert.equal(resumed.run.progress.reusedShards, resumed.report.modelSynthesis.planCalls);
   assert.equal(resumed.report.modelSynthesis.reusedShards, resumed.report.modelSynthesis.planCalls);
   assert.equal(resumed.report.modelSynthesis.source, "model", "the report is still model synthesis (it came from model answers)");
+  // The cached calls' own usage travels with the answers: a resumed run must not read as
+  // 「the launcher reported nothing」 for calls that were already paid for.
+  assert.equal(resumed.report.usage.unavailable, false);
+  assert.equal(resumed.report.usage.actual > 0, true, `resumed usage actual=${resumed.report.usage.actual}`);
 });
 
 test("G a model run whose launcher host is unavailable FAILS by name (never a silent deterministic report)", async () => {

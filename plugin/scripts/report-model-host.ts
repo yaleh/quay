@@ -49,6 +49,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { launchArgv, runAsync, resolveKernelPluginRoot } from "./driver-runtime.ts";
 import { isDirectEntrySafe, flagValue } from "./gate-script-base.ts";
+// The `--model` probe has exactly ONE home in plugin/scripts (routine-engine-module-loader's
+// `requestedModelFromArgv`, pinned by gap-routine-semantic-dedup-scan-requested-model-byte-identical).
+// ⛔ A private copy here is the byte-identical-duplication defect that test exists to stop.
+import { requestedModelFromArgv } from "./routine-engine-module-loader.ts";
 
 export const REPORT_MODEL_CALL_SCHEMA = "quay-report-model-call/v1";
 /** The profile KIND this call resolves through. The report is a worker-shaped model call: no tools,
@@ -393,11 +397,6 @@ export function buildReportModelArgv(
   return { argv, stdin: request.prompt };
 }
 
-function modelFlagOf(argv: readonly string[]): string | null {
-  const idx = argv.indexOf("--model");
-  return idx >= 0 && typeof argv[idx + 1] === "string" ? argv[idx + 1] : null;
-}
-
 function tail(s: unknown, max: number): { tail: string; truncated: boolean; chars: number } {
   const text = typeof s === "string" ? s : "";
   return text.length <= max
@@ -448,9 +447,11 @@ export async function runReportModelHost(options: RunReportModelHostOptions): Pr
     stderrTail: null as string | null,
   };
   let built: { argv: string[]; stdin: string };
+  let launchRootUsed: string | null = null;
   try {
     const launch = options.launch ?? (launchArgv as unknown as ReportModelLaunch);
     const launchRoot = options.launchRoot ?? resolveLaunchRoot(options.root);
+    launchRootUsed = launchRoot;
     built = buildReportModelArgv(launch, request, launchRoot);
   } catch (e) {
     // No argv ⇒ no call was made. `LAUNCHER_UNAVAILABLE` is NOT 「the model failed」 (硬规则 3b).
@@ -460,7 +461,10 @@ export async function runReportModelHost(options: RunReportModelHostOptions): Pr
   const r = await run(built.argv, { timeoutMs: request.timeoutMs, collectStderr: true, stdinData: built.stdin });
   const wallMs = now() - started;
   const stderr = tail(r.stderr, 4_000);
-  const withArgv = { ...base, argv: built.argv, launcher: built.argv[0] ?? null, declaredModel: modelFlagOf(built.argv), stdoutBytes: r.stdout.length, stderrTail: stderr.tail === "" ? null : stderr.tail };
+  // The ALIAS the launcher was asked for, read through the ONE shared probe (the argv we spawned is
+  // handed back to it verbatim, so the reading is of THIS call's argv, not of a re-derived one).
+  const declaredModel = requestedModelFromArgv(() => built.argv, launchRootUsed ?? options.root, request.maxTurns);
+  const withArgv = { ...base, argv: built.argv, launcher: built.argv[0] ?? null, declaredModel, stdoutBytes: r.stdout.length, stderrTail: stderr.tail === "" ? null : stderr.tail };
   if (r.error) {
     const timedOut = /timeout/i.test(r.error.message);
     return { ...withArgv, ok: false, terminal: timedOut ? "TIMEOUT" : "SPAWN_ERROR", reason: r.error.message, wallMs };
