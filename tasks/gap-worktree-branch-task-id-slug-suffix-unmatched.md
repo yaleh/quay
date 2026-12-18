@@ -93,7 +93,7 @@ extra:
 ## ADR-007 暗轴记录
 
 - L_D code:doc — docLines=0 codeLines=319 ratio=0 verdict=PASS
-- L_G：该轴仍暗,理由:本 worktree 无 archguard query/manifest.json ⇒ git-lens lg 探针 exit 3 NOT-EVALUATED（⛔ 不是 cycles=0）；本 diff 只在既有 matcher 函数内增量修改，未新增 import 边或新模块
+- L_G：该轴仍暗,理由:本 worktree 无 archguard query/manifest.json ⇒ git-lens lg 探针 exit 3 NOT-EVALUATED（⛔ 不得当作「无 cycle」，那是未评估）；本 diff 只在既有 matcher 函数内增量修改，未新增 import 边或新模块
 
 ## Touches
 
