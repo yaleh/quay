@@ -24,6 +24,14 @@ C3（提交携带映射）：删除提交的 message 或同批文件里能读到
 
 C4（引用不得只写 deleted）：若任何测试或夹具把它当样本使用，映射必须指向替代样本，而不是「已删除」。
 
+measure   `.quay/task-id-h-landing-map.json` 的 `terms` 条数与 `map` 中非空落点条数；`git ls-files tasks/-h.md` 的行数；`git grep -l -- 'tasks/-h.md'` 在 `:!goals :!tasks` 范围内的命中数
+band      删除后三处检查全为 0：工作树 `test ! -e tasks/-h.md` 成立、`git ls-files tasks/-h.md` 输出为空、`git grep` 无命中
+invariant `map_before_delete = 1`（每个独有词条先有非空正本落点，映射不全不得删）
+invariant `delete_commit_carries_map = 1`（删除提交说明或同批文件可读到完整映射）
+invoke    `git rm tasks/-h.md`（同批提交 `.quay/task-id-h-landing-map.json`）
+control   若某测试或夹具把它当样本，映射必须指向替代样本而非「已删除」；`git log --diff-filter=D -- tasks/-h.md` 可查到该删除提交
+resume    先写映射载体 → 再删除 → 复跑三处检查；任一步完成即写盘
+
 ## Acceptance Criteria
 
 - [ ] AC1 `.quay/task-id-h-landing-map.json` 存在，`terms` 非空且每个词条都有非空落点。
