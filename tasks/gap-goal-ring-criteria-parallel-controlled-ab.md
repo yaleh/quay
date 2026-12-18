@@ -1,7 +1,7 @@
 ---
 id: gap-goal-ring-criteria-parallel-controlled-ab
 title: goal 判据并行的受控对照实验（同判据集 N=1 vs N=4，以相位时长与超时条数决定采纳或拒绝）
-status: todo
+status: ready
 labels: []
 parent: null
 children: []
