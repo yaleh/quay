@@ -13,7 +13,7 @@ depends_on:
   - gap-quay-report-claude-map-reduce-execution
   - gap-quay-semantic-warmup-continuous-drain
   - gap-quay-multi-workspace-warmup-coordinator
-goal_ac: AC-990
+goal_ac: AC-994
 ---
 ## Proposal
 
