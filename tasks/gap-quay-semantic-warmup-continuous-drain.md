@@ -60,3 +60,13 @@ Real-run evidence (2026-12-18, bundle `.quay/ac-warmup-evidence.md` + `.quay/ac-
 - plugin/test/semantic-warmup-priority-resume.test.mjs (new)
 - plugin/test/semantic-warmup-lifecycle.test.mjs (new)
 - tasks/gap-quay-semantic-warmup-continuous-drain.md
+
+## Blocker
+
+**2026-12-18T02:27:24.714Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=merge-develop: Auto-merging tasks/gap-quay-semantic-warmup-continuous-drain.md
+CONFLICT (content): Merge conflict in tasks/gap-quay-semantic-warmup-continuous-drain.md
+Automatic merge failed; fix conflicts and then commit the result.
+- run_id：wk-prod-anchor
+- session_id：d0618b65-8017-41f5-aec1-9740008c122f
