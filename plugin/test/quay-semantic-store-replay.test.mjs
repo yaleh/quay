@@ -482,7 +482,9 @@ test("F1 `quay report plan --root <workspace> --json` prints ONE evaluated docum
       { encoding: "utf8", cwd: root },
     );
     assert.equal(unsupported.status, 2);
-    assert.match(unsupported.stderr, /usage: quay report <plan\|run\|status\|cancel\|show\|latest\|validate>/);
+    // The family list is pinned exactly: `preview` joined it in gap-quay-partial-report-during-warmup,
+    // so the pin moves with the shipped verb set (the `archive` probe still proves an unknown verb is named).
+    assert.match(unsupported.stderr, /usage: quay report <plan\|run\|status\|cancel\|show\|latest\|validate\|preview>/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
