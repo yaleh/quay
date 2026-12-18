@@ -115,6 +115,12 @@ import {
 // 以下六个兄弟模块承载从本文件抽出的三簇读数（finding god-module-goal-driver-7643-lines）。
 // 每个名字在本文件仍可导入（re-export 段在各自原来的位置），⛔ 公开导出面不变。
 import { CRITERION_TIMEOUT_MS, SUFFICIENCY_TIMEOUT_MS } from "./goal-driver-limits.ts";
+// 判据并行受控对照（GOAL-921 / AC-998）的两处单一实现，⛔ 不各写一份：
+//   · `readCpuStall` —— `/proc/pressure/cpu` 的 PSI 读取器（suite-load-sampler 已导出；它按契约在
+//     读不到时返回 `null` 而非 0，正是「负载不可比」需要一个独立取值时需要的那个口径）；
+//   · `writeJsonAtomic` —— 载体落盘的唯一原子写（`.quay/*.json` 回读面同款，⛔ 不内联第二份 tmp+rename）。
+import { readCpuStall } from "./suite-load-sampler.ts";
+import { writeJsonAtomic } from "./write-json-atomic.ts";
 import { checkAchievedFailing, readReverifyScope, achievedFailingSpawnBoundMs, composeAchievedFailingReading, readFrozenFailing, recheckFrozenFailing, recheckStandingFailing, sweepFrozenAcs } from "./goal-frozen-failing.ts";
 import type { AchievedFailingCause, FrozenFailingReading, PrefilingRecheckReading } from "./goal-frozen-failing.ts";
 import { goalSufficiencyVerdict, sufficiencyCacheKey, semanticSufficiencyVerdictDetail, semanticSufficiencyVerdict } from "./goal-sufficiency-judge.ts";
@@ -207,6 +213,28 @@ export function goalGapWorkerTimeoutMs(root: string, explicit?: number): number 
     /* drivers.yml 缺失/不可解析 ⇒ 回退缺省（同 goalSpawnCap 的 fail-open） */
   }
   return GAP_WORKER_TIMEOUT_MS_DEFAULT;
+}
+
+/** pass 1 判据的并行宽度：explicit（CLI --criteria-concurrency）优先 → drivers.yml 的
+ *  `kinds.goal.criteria_concurrency` → 缺省 1（= 逐条 await，与引入本旋钮之前逐字相同）。
+ *
+ *  ⛔ **为什么生产真源里写 4 而不是代码缺省 4**：并发是被一次**受控对照**采纳的
+ *  （tasks/gap-goal-ring-criteria-parallel-controlled-ab；载体 `.quay/goal-criteria-parallel-ab.json`，
+ *  verdict=adopt：同判据集 N=4 相位 49,068ms vs N=1 132,687ms，两臂 timeout_count 均为 0）。
+ *  「采纳」是一个**声明**，所以它落在配置真源里（同 ci_runs_collect 的接法），⛔ 不是把代码缺省
+ *  改成 4 让所有测试与第三方项目跟着变——代码缺省保持 1，第三方项目不声明就还是串行。
+ *  接法照 goalSpawnCap：就地读 drivers.yml（单一真相源 DRIVERS_CONFIG_REL，基准 = workspace root）。 */
+export function goalCriteriaConcurrency(root: string, explicit?: number): number {
+  if (explicit != null && Number.isInteger(explicit) && explicit >= 1) return explicit;
+  try {
+    const text = fs.readFileSync(path.join(root, DRIVERS_CONFIG_REL), "utf8");
+    const parsed = parseYaml(text) as { kinds?: { goal?: { criteria_concurrency?: unknown } } } | null;
+    const v = parsed?.kinds?.goal?.criteria_concurrency;
+    if (typeof v === "number" && Number.isFinite(v) && Number.isInteger(v) && v >= 1) return v;
+  } catch {
+    /* drivers.yml 缺失/不可解析 ⇒ 回退缺省（同 goalSpawnCap 的 fail-open） */
+  }
+  return 1;
 }
 
 /** ⑨ 每轮 CI run 采集的开关。**代码缺省 false、生产真源 drivers.yml 显式 true**（见 GoalRoundOptions
@@ -4196,6 +4224,326 @@ export interface UnreachableDraftsReading {
   evaluated: boolean;
 }
 
+// ── 判据并行的受控对照（GOAL-921 / AC-998）───────────────────────────────────────────────────────
+//
+// WHY THIS EXISTS（tasks/gap-goal-ring-criteria-parallel-controlled-ab；人 2026-12-18 裁定：
+// 「goal 判据并行的对照实验可以在 quay 自己的 goal 环上跑，算受控测量」）：
+// pass 1 里判据是逐条 `await gateCriterion(...)`（串行）。并行**看起来**能缩短相位时长，但它同时
+// 改变每条判据的超时分布与主机负载画像 ⇒ 本模块只做**受控对照、不预设采纳**：同判据集跑 N=1 与
+// N=4 两臂，以 `criteria_phase_ms` 与 `timeout_count` 两个量决定 `adopt`/`reject`/`not-evaluated`。
+//
+// ⛔ 判据集不是合成基准：它来自本仓**真实的 goal store**（active GOAL 名下的 AC，与 pass 1 同一个
+// 谓词、同一个 `gateCriterion`），并对 (AC id, criterion 文本) 做**有序哈希** ⇒「两臂同一判据集」
+// 是可机械核对的读数，而不是一句声明（C1）。
+//
+// ⛔ 两个量是**唯一**采纳依据（C2）：`criteria_phase_ms` / `timeout_count`。`criteria_count`、
+// `host_load`、窗口起止一并记录，但**不用来替代**前两者，也不为它们设任何数值阈值。
+
+/** 一次主机负载采样。两个分量都允许 `null`：`null` = **读不到**，⛔ 不是 0（硬规则 3b）。 */
+export interface HostLoadSample {
+  loadavg1: number | null;
+  cpuStall: number | null;
+}
+
+/** 一臂的负载读数（min/mean/max 是观测值，⛔ 不是阈值）。 */
+export interface HostLoadReading {
+  /** 两个分量都至少取到一次读数 ⇒ true。⛔ 读不到时为 false 并带 `cause`，不与「负载很低」同形。 */
+  evaluated: boolean;
+  cause: string | null;
+  samples: number;
+  loadavg_1m: { min: number; mean: number; max: number } | null;
+  cpu_psi_avg10: { min: number; mean: number; max: number } | null;
+  /** 宿主并行度（`os.availableParallelism()`）——同一台机器上两臂共享它，供读者判断 N=4 的余量。 */
+  parallelism: number;
+}
+
+/** 读一次主机负载。`loadavg` 走 Node 内建（⛔ 不新写第三个 `/proc/loadavg` 读取器，硬规则 5b），
+ *  CPU stall 复用 suite-load-sampler 的**已导出**单一实现（它按契约返回 `null` 而非 0）。 */
+export function readHostLoadSample(): HostLoadSample {
+  let loadavg1: number | null = null;
+  try {
+    const v = os.loadavg()[0];
+    if (typeof v === "number" && Number.isFinite(v)) loadavg1 = v;
+  } catch {
+    loadavg1 = null;
+  }
+  return { loadavg1, cpuStall: readCpuStall() };
+}
+
+/** 把一臂的采样序列折成读数。`null` 分量不参与统计（⛔ 不折成 0）。 */
+export function summarizeHostLoad(samples: readonly HostLoadSample[]): HostLoadReading {
+  const summarize = (xs: number[]): { min: number; mean: number; max: number } | null => {
+    if (xs.length === 0) return null;
+    const sum = xs.reduce((a, b) => a + b, 0);
+    return { min: Math.min(...xs), mean: sum / xs.length, max: Math.max(...xs) };
+  };
+  const la = samples.map((s) => s.loadavg1).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  const cs = samples.map((s) => s.cpuStall).filter((v): v is number => typeof v === "number" && Number.isFinite(v));
+  const loadavg = summarize(la);
+  const cpu = summarize(cs);
+  const missing: string[] = [];
+  if (loadavg === null) missing.push("loadavg");
+  if (cpu === null) missing.push("cpu-psi");
+  return {
+    evaluated: missing.length === 0,
+    cause: missing.length === 0 ? null : `host-load-unreadable: ${missing.join("+")}`,
+    samples: samples.length,
+    loadavg_1m: loadavg,
+    cpu_psi_avg10: cpu,
+    parallelism: os.availableParallelism(),
+  };
+}
+
+/** 有序预取池：`width` = 同时在飞的判据条数。
+ *
+ *  ⛔ 顺序与归属是**结构保证**，不是约定：每个 index 的 promise 存在自己的槽里，`take(i)` 只返回
+ *  第 i 条的 promise ⇒ 消费方按原顺序 await，每条 verdict 仍归它自己的 AC（AC4 的单测钉的正是
+ *  这两条：顺序不变、归属不变）。
+ *  `width === 1` 时 `take(i)` 只启动第 i 条（`startUpTo(i+1)`）⇒ 与「逐条 await」逐字等价。
+ *  `shouldStart()` 为假时**不再发起**新判据（停机闸）；已发起的不取消——取消会把「跑了一半」伪装成
+ *  「没跑」（硬规则 3b）。对未启动的 index，`take` 返回 `null`（独立的第三态，⛔ 不是空结果）。 */
+export function createOrderedGatePool<T, R>(
+  items: readonly T[],
+  width: number,
+  run: (item: T, index: number) => Promise<R>,
+  opts: { shouldStart?: () => boolean } = {},
+): { take: (index: number) => Promise<R> | null } {
+  const w = Number.isInteger(width) && width >= 1 ? width : 1;
+  const shouldStart = opts.shouldStart ?? (() => true);
+  const started = new Map<number, Promise<R>>();
+  let next = 0;
+  const startUpTo = (end: number): void => {
+    while (next < items.length && next < end) {
+      if (!shouldStart()) return;
+      const i = next++;
+      started.set(i, run(items[i], i));
+    }
+  };
+  return {
+    take: (index: number) => {
+      startUpTo(index + w);
+      return started.get(index) ?? null;
+    },
+  };
+}
+
+/** 判据集指纹：对**有序**的 `(AC id, criterion 文本)` 做 sha256。⛔ 不含 status/timeoutMs 等会
+ *  在轮间漂移的字段——两臂比的是「同一条判据」，不是「同一个状态快照」。 */
+export function criteriaSetFingerprint(criteria: ReadonlyArray<{ id: string; criterion: string }>): string {
+  const ordered = criteria.map((c) => `${c.id}\u0000${c.criterion}`);
+  return createHash("sha256").update(ordered.join("\n"), "utf8").digest("hex");
+}
+
+export const CRITERIA_AB_SCHEMA = "quay-goal-criteria-parallel-ab/v1";
+/** 载体相对路径（`<root>/.quay/goal-criteria-parallel-ab.json`；AC-998 的判据逐字读这个路径）。 */
+export const CRITERIA_AB_CARRIER_REL = path.join(".quay", "goal-criteria-parallel-ab.json");
+/** 两臂宽度：N=1（串行，今天的生产行为）与 N=4。 */
+export const CRITERIA_AB_DEFAULT_WIDTHS = [1, 4] as const;
+/** 负载采样间隔（毫秒）。⛔ 不是判据阈值：它只决定曲线密度。 */
+const CRITERIA_AB_SAMPLE_MS = 2000;
+
+export interface CriteriaAbArm {
+  /** 并行宽度（同时在飞的判据条数）。 */
+  n: number;
+  criteria_set_fingerprint: string;
+  criteria_count: number;
+  criteria_phase_ms: number;
+  timeout_count: number;
+  window_start: string;
+  window_end: string;
+  host_load: HostLoadReading;
+  /** 每条判据的归属与读数（`id` + `goal` + `verdict` + `cause` + `ms`）。⛔ 归属原样保留，供
+   *  「并行没把 verdict 张冠李戴」这件事被独立核对。 */
+  criteria: Array<{ id: string; goal: string; verdict: string; cause: string | null; ms: number }>;
+}
+
+export interface CriteriaAbOptions {
+  scriptRoot?: string | null;
+  /** goals/ 所在根；缺省 = `root`（与 `runGoalRound` 同一约定）。 */
+  dataRoot?: string | null;
+  widths?: readonly number[];
+  /** 载体路径覆盖（测试缝 / 显式落点）。缺省 `<root>/.quay/goal-criteria-parallel-ab.json`。 */
+  carrierPath?: string;
+  now?: () => Date;
+  sampleIntervalMs?: number;
+  /** 负载采样注入（测试缝）。缺省 `readHostLoadSample`。 */
+  readHostLoad?: () => HostLoadSample;
+}
+
+export interface CriteriaAbResult {
+  carrier: Record<string, unknown>;
+  path: string;
+}
+
+/** 两臂的负载区间是否**重叠**。⛔ 阈值自由：只用两臂自己观测到的区间判断「是否跑在同一段负载
+ *  条件下」，⛔ 不引入任何「差多少算不可比」的常数（硬规则 4 推论：成本结构未知前不设数值阈值）。 */
+export function hostLoadRangesOverlap(a: HostLoadReading, b: HostLoadReading): boolean {
+  const ra = a.loadavg_1m;
+  const rb = b.loadavg_1m;
+  if (ra === null || rb === null) return false;
+  return Math.max(ra.min, rb.min) <= Math.min(ra.max, rb.max);
+}
+
+/** 结论三态（C3）的**纯判定**——⛔ 不做任何 I/O，使「三态互不同形」可以被逐条单测钉住，
+ *  而不是只能靠真跑一次去观察。`adopt` 只在两个量同时成立时产出（C2：它们是**唯一**依据）。 */
+export function decideCriteriaAbVerdict(
+  arms: readonly CriteriaAbArm[],
+  setSize: number,
+): { verdict: "adopt" | "reject" | "not-evaluated"; reason: string | null } {
+  const [armA, armB] = arms;
+  if (arms.length !== 2 || armA === undefined || armB === undefined) {
+    return { verdict: "not-evaluated", reason: `expected exactly 2 arms (N=1 and N=4), got ${arms.length}` };
+  }
+  if (setSize === 0) {
+    return { verdict: "not-evaluated", reason: "no criteria in the set: no active GOAL owns an evaluable AC (nothing was measured)" };
+  }
+  const unreadable = [armA, armB].filter((a) => !a.host_load.evaluated);
+  if (unreadable.length > 0) {
+    return {
+      verdict: "not-evaluated",
+      reason: `host load not readable for ${unreadable.map((a) => `N=${a.n} (${a.host_load.cause})`).join(", ")} — the two arms' conditions cannot be compared`,
+    };
+  }
+  if (armA.criteria_count !== setSize || armB.criteria_count !== setSize) {
+    return {
+      verdict: "not-evaluated",
+      reason: `arm did not complete: criteria_count N=${armA.n}:${armA.criteria_count}, N=${armB.n}:${armB.criteria_count}, set size ${setSize}`,
+    };
+  }
+  if (!hostLoadRangesOverlap(armA.host_load, armB.host_load)) {
+    return {
+      verdict: "not-evaluated",
+      reason: `the two arms' observed 1m-load ranges do not overlap (N=${armA.n}: ${armA.host_load.loadavg_1m?.min}..${armA.host_load.loadavg_1m?.max}, N=${armB.n}: ${armB.host_load.loadavg_1m?.min}..${armB.host_load.loadavg_1m?.max}) — they did not run under comparable host conditions`,
+    };
+  }
+  if (armB.criteria_phase_ms < armA.criteria_phase_ms && armB.timeout_count <= armA.timeout_count) {
+    return { verdict: "adopt", reason: null };
+  }
+  const failed: string[] = [];
+  if (!(armB.criteria_phase_ms < armA.criteria_phase_ms)) {
+    failed.push(`phase not strictly shorter: N=${armB.n} ${armB.criteria_phase_ms}ms vs N=${armA.n} ${armA.criteria_phase_ms}ms`);
+  }
+  if (!(armB.timeout_count <= armA.timeout_count)) {
+    failed.push(`timeouts increased: N=${armB.n} ${armB.timeout_count} vs N=${armA.n} ${armA.timeout_count}`);
+  }
+  return { verdict: "reject", reason: failed.join("; ") };
+}
+
+/** 跑一次判据并行的受控对照并写载体。
+ *
+ *  结论三态（C3），互不同形：
+ *   · `adopt`         —— N=4 的 `criteria_phase_ms` **严格小于** N=1 **且** `timeout_count` 不增；
+ *   · `reject`        —— 跑完了但上面那条不成立，`reason` 点名是哪一条没成立；
+ *   · `not-evaluated` —— 没跑完 / 负载读不到 / 两臂负载区间不重叠，`reason` 写明缺什么。
+ *  ⛔ 三者共用同一个输出形态以外的任何东西都是错的：「没测成」不得穿 `adopt` 的衣服（硬规则 3b）。 */
+export async function runGoalCriteriaParallelAb(
+  root: string,
+  opts: CriteriaAbOptions = {},
+): Promise<CriteriaAbResult> {
+  const scriptRoot = opts.scriptRoot ?? resolveQuayCodeRoot();
+  const dataRoot = opts.dataRoot ?? root;
+  const now = opts.now ?? (() => new Date());
+  const widths = [...(opts.widths ?? CRITERIA_AB_DEFAULT_WIDTHS)];
+  const carrierPath = opts.carrierPath ? path.resolve(opts.carrierPath) : path.join(root, CRITERIA_AB_CARRIER_REL);
+  const readLoad = opts.readHostLoad ?? readHostLoadSample;
+  const sampleMs = opts.sampleIntervalMs !== undefined && opts.sampleIntervalMs > 0 ? opts.sampleIntervalMs : CRITERIA_AB_SAMPLE_MS;
+
+  // ── 判据集（与 pass 1 同一个谓词；⛔ 不另立一份「哪些 AC 参与评估」的规则，硬规则 5b）────────────
+  const records = await listGoalRecords(scriptRoot, dataRoot, { noEvidence: true });
+  const isGoal = (r: Record<string, unknown>): boolean => String(r.id ?? "").startsWith("GOAL-");
+  const isAc = (r: Record<string, unknown>): boolean => String(r.id ?? "").startsWith("AC-");
+  const activeGoals = records.filter((r) => isGoal(r) && r.status === "active");
+  const branchModeGoalIds = new Set<string>();
+  for (const r of records) {
+    const gid = String(r.id ?? "");
+    if (!gid.startsWith("GOAL-") || r.branch !== true) continue;
+    if (goalBranchRefExists(dataRoot, gid)) branchModeGoalIds.add(gid);
+  }
+  const preMerge = preMergePhaseExcludedAcIds(records, (gid) => branchModeGoalIds.has(gid));
+  const set: Array<{ id: string; goal: string; criterion: string; timeoutMs: unknown }> = [];
+  for (const goal of activeGoals) {
+    const gid = String(goal.id);
+    for (const ac of records) {
+      if (!isAc(ac) || String(ac.goal ?? "") !== gid) continue;
+      const id = String(ac.id);
+      if (preMerge.has(id)) continue;
+      set.push({ id, goal: gid, criterion: typeof ac.criterion === "string" ? ac.criterion : "", timeoutMs: ac.timeoutMs });
+    }
+  }
+  const fingerprint = criteriaSetFingerprint(set);
+
+  const arms: CriteriaAbArm[] = [];
+  for (const width of widths) {
+    const samples: HostLoadSample[] = [readLoad()];
+    const sampler = setInterval(() => { samples.push(readLoad()); }, sampleMs);
+    // 采样器不得让进程活着（否则一次 --criteria-ab 会挂住）：unref。
+    if (typeof (sampler as unknown as { unref?: () => void }).unref === "function") {
+      (sampler as unknown as { unref: () => void }).unref();
+    }
+    const windowStart = now().toISOString();
+    const t0 = Date.now();
+    const rows: CriteriaAbArm["criteria"] = new Array(set.length);
+    // ⛔ 每条判据仍走同一个 `gateCriterion`（同一条判据、同一个 timeout 解析、同一份 GateEvent 账本）。
+    const pool = createOrderedGatePool(set, width, async (c) => {
+      const gt = Date.now();
+      const r = await gateCriterion(scriptRoot, c.id, dataRoot, { recordTimeoutMs: c.timeoutMs });
+      return { ...r, ms: Date.now() - gt };
+    });
+    for (let i = 0; i < set.length; i++) {
+      const pending = pool.take(i);
+      if (pending === null) continue;
+      const r = await pending;
+      rows[i] = { id: set[i].id, goal: set[i].goal, verdict: r.verdict, cause: r.cause, ms: r.ms };
+    }
+    const criteriaPhaseMs = Date.now() - t0;
+    clearInterval(sampler);
+    samples.push(readLoad());
+    const windowEnd = now().toISOString();
+    arms.push({
+      n: width,
+      criteria_set_fingerprint: fingerprint,
+      criteria_count: rows.filter((r) => r !== undefined).length,
+      criteria_phase_ms: criteriaPhaseMs,
+      timeout_count: rows.filter((r) => r !== undefined && r.cause === "timeout").length,
+      window_start: windowStart,
+      window_end: windowEnd,
+      host_load: summarizeHostLoad(samples),
+      criteria: rows.filter((r) => r !== undefined),
+    });
+  }
+
+  // ── 结论三态（纯判定，见 decideCriteriaAbVerdict 的单测）────────────────────────────────────
+  const setSize = set.length;
+  const { verdict, reason } = decideCriteriaAbVerdict(arms, setSize);
+
+  const carrier: Record<string, unknown> = {
+    schema: CRITERIA_AB_SCHEMA,
+    task: "gap-goal-ring-criteria-parallel-controlled-ab",
+    goal: "GOAL-921",
+    goalAc: "AC-998",
+    generatedAt: now().toISOString(),
+    root,
+    method: {
+      criteriaSet: "every AC of every active GOAL (same predicate as runGoalRound pass 1), minus pre-merge ACs",
+      criterionRunner: "gateCriterion (the SAME function pass 1 calls; same timeout resolution, same gate ledger)",
+      arms: "N=1 = today's serial await; N=4 = createOrderedGatePool width 4 over the SAME ordered criteria set",
+      armsRunOrder: widths.map((w) => `N=${w}`),
+      fingerprint: "sha256 over the ordered (AC id \\u0000 criterion text) list",
+      metrics: "criteria_phase_ms and timeout_count are the ONLY adoption inputs; criteria_count / host_load / windows are recorded for reading, never substituted for them",
+      timeoutCount: "criteria whose gate verdict carried cause=timeout (the acceptance runner's own cause vocabulary)",
+      comparability: "both arms' host load readable AND both arms completed AND the two observed 1m-load ranges overlap (no numeric threshold)",
+    },
+    criteria_set_fingerprint: fingerprint,
+    criteria_set: set.map((c) => c.id),
+    criteria_count: setSize,
+    arms,
+    verdict,
+    reason,
+  };
+  writeJsonAtomic(carrierPath, carrier);
+  return { carrier, path: carrierPath };
+}
+
 export interface GoalRoundOptions {
   /** quay CLI 的代码根（缺省 = `resolveQuayCodeRoot()`——从【本 kernel 自身安装位置】反推，⛔ 不是
    *  dataRoot/workspaceRoot：第三方项目 root 下没有 quay 自己的代码树，按 root 拼会得到
@@ -4264,6 +4612,11 @@ export interface GoalRoundOptions {
   ciRunsCollectFn?: (root: string, opts: { throttleMs?: number }) => CiRunsRoundReading;
   /** 本轮标识（立案台账 requestId 的稳定派生项；测试缝：同一输入 ⇒ 同一 requestId，可断言重放）。 */
   roundTag?: string;
+  /** pass 1 判据的并行宽度（同时在飞的判据条数）。缺省 **1** = 逐条 await，与引入本旋钮之前逐字
+   *  相同。>1 时走 `createOrderedGatePool`：顺序与归属由结构保证（每条 verdict 仍归它自己的 AC）。
+   *  ⚠️ 生产缺省保持 1——是否改成 4 只由 `runGoalCriteriaParallelAb` 的受控对照决定（GOAL-921 /
+   *  AC-998）；在结论为 `adopt` 之前，把它设成 >1 就是「没测就启用」。 */
+  criteriaConcurrency?: number;
   /** 立案台账路径覆盖（测试缝）。缺省 `<root>/.quay/goal-filing.jsonl`。 */
   filingLedgerPath?: string;
   /** 请求队列路径覆盖（测试缝）。缺省 `<root>/.quay/goal-requests.jsonl`。 */
@@ -4503,7 +4856,22 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     if (stopRequested()) { noteStop("criteria", deferAfter("criteria")); break; }
     const gid = String(goal.id);
     const acs = records.filter((r) => isAc(r) && String(r.goal ?? "") === gid);
-    for (const ac of acs) {
+    // 判据并行的受控对照（GOAL-921 / AC-998）：宽度缺省 1 ⇒ 与「逐条 await」逐字等价。
+    // ⛔ 顺序与归属由 `createOrderedGatePool` 的结构保证（按 index 取回），本循环仍按原顺序消费
+    // ⇒ flip / 载体读数 / criteria 数组的顺序与串行时完全一致。
+    const gateWidth = Number.isInteger(opts.criteriaConcurrency) && (opts.criteriaConcurrency as number) >= 1
+      ? (opts.criteriaConcurrency as number)
+      : 1;
+    const gatePool = createOrderedGatePool(acs, gateWidth, async (ac) => {
+      const t0 = Date.now();
+      // ⛔ 在飞的这一条判据由 `stopAware` 兜住（消费侧）：它是一条约 20s 的子进程，等它就会撞穿
+      //    调用方的 `stopGraceMs`（缺省 5s）⇒ 整轮被放弃。不再等它的残留 = 一条幂等的 GateEvent。
+      const r = await gateCriterion(scriptRoot, String(ac.id), dataRoot, { recordTimeoutMs: ac.timeoutMs });
+      return { r, ms: Date.now() - t0 };
+    }, { shouldStart: () => !stopRequested() });
+    const acLoopT0 = Date.now();
+    for (let ai = 0; ai < acs.length; ai++) {
+      const ac = acs[ai];
       if (stopRequested()) continue;
       const id = String(ac.id);
       // SPEC-goal-branch §4.7 (裁定⑭⑮) — pre-merge, a post-merge AC is NOT evaluated: its reading is
@@ -4513,15 +4881,19 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
         criteria.push({ id, goal: gid, status: String(ac.status ?? ""), verdict: "not-evaluated", reason: "pre-merge-phase" });
         continue;
       }
+      const pending = gatePool.take(ai);
+      // `null` = 这一条**没有发起**（停机闸在 take 之前关上了）——独立的第三态，⛔ 不是「跑了但空」。
+      if (pending === null) continue;
       const gateT0 = Date.now();
-      // ⛔ 在飞的这一条判据由 `stopAware` 兜住：它是一条约 20s 的子进程，等它就会撞穿调用方的
-      //    `stopGraceMs`（缺省 5s）⇒ 整轮被放弃。不再等它的残留 = 一条幂等的 GateEvent（见 `stopAware`）。
-      const gated = await stopAware(gateCriterion(scriptRoot, id, dataRoot, { recordTimeoutMs: ac.timeoutMs }), signal);
-      clock.add("criteria", Date.now() - gateT0);
-      if (gated === STOPPED) continue;
+      const outcome = await stopAware(pending, signal);
+      // 相位计时：宽度 1 时逐条累加（与引入本旋钮之前逐字相同）；宽度 >1 时逐条累加会把并行重叠的
+      // 墙钟重复计数 ⇒ 改记本 GOAL 判据循环的墙钟（一次），使 `phases.criteria` 仍是「花了多久」而不是
+      // 「各条之和」。两者都是墙钟读数，⛔ 不是估算。
+      if (gateWidth === 1) clock.add("criteria", Date.now() - gateT0);
+      if (outcome === STOPPED) continue;
       gatedCount += 1;
-      const { verdict, reason, cause } = gated;
-      criteria.push({ id, goal: gid, status: String(ac.status ?? ""), verdict, reason });
+      const { verdict, reason, cause } = outcome.r;
+      criteria.push({ id, goal: gid, status: String(ac.status ?? ""), verdict, reason, ...(cause !== null ? { cause } : {}) });
       // SPEC-goal-branch §4.7 裁定⑮ 辅助读数: a PRE-merge AC under a branch-mode goal that ended in
       // carrier-absence (exit 3 ⇒ cause `declared`) on the goal-branch tree is a HINT that it may
       // really be post-merge. ⛔ A hint only — the phase is declared by the author, never reclassified
@@ -4580,6 +4952,8 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       // 打架，且判据可能只是暂时红。唯一例外是上面 AC-967 的载体清退（依据是 done 载体缺失这条
       // 确定性证据，⛔ 不是判据红）。
     }
+    // 宽度 >1：本 GOAL 的判据循环墙钟一次入账（逐条累加会重复计数并行重叠的部分，见循环内注释）。
+    if (gateWidth > 1) clock.add("criteria", Date.now() - acLoopT0);
     // 停机闸（第二处，见上）：判据之后、两条判官之前。判官是**外部 LLM spawn**（生产实测 150s / 轮），
     // 停机之后 ⛔ 一条都不再发起——否则「一轮被截断」还会顺带把预算花在一件没人等它的重活上。
     if (stopRequested()) { noteStop("criteria", deferAfter("criteria")); break; }
@@ -6039,6 +6413,10 @@ const HELP = [
   "  --target-host <h>       覆盖被驱动系统所在主机（缺省 drivers.yml goal.target_host；空 = 目标在本机）",
   "  --target-root <dir>     覆盖被驱动系统根路径（缺省 drivers.yml goal.target_root；未声明 ⇒ 该读数 not-evaluated）",
   "  --health-window-sec <n> 被驱动系统健康度的 fan-in 窗口（秒，缺省 " + HEALTH_WINDOW_SEC_DEFAULT + "）",
+  "  --criteria-concurrency <n> pass 1 判据的并行宽度（缺省 1 = 逐条 await；>1 见 --criteria-ab 的对照）",
+  "  --criteria-ab           跑判据并行的受控对照（N=1 vs N=4，同一判据集）并写载体后退出，⛔ 不跑整轮",
+  "  --ab-carrier <path>     对照载体路径（缺省 <root>/.quay/goal-criteria-parallel-ab.json）",
+  "  --ab-widths <csv>       对照的两臂宽度（缺省 1,4；只用于复跑/负控制）",
   "  --json                 每轮向 stdout 打一条 JSON 事件行",
   "",
   "Exit: 0 = 轮跑完（含 not-evaluated）; 1 = 轮失败; 2 = usage",
@@ -6067,6 +6445,10 @@ export async function main(argv: string[]): Promise<number> {
   let sufficiencyStallWindowMsRaw: string | undefined;
   let sufficiencyFollowupCmd: string | undefined;
   let sufficiencyFollowupTimeoutMsRaw: string | undefined;
+  let criteriaConcurrencyRaw: string | undefined;
+  let criteriaAb = false;
+  let abCarrier: string | undefined;
+  let abWidthsRaw: string | undefined;
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -6090,6 +6472,10 @@ export async function main(argv: string[]): Promise<number> {
     else if (a === "--sufficiency-stall-window-ms") sufficiencyStallWindowMsRaw = args[++i];
     else if (a === "--sufficiency-followup-cmd") sufficiencyFollowupCmd = args[++i];
     else if (a === "--sufficiency-followup-timeout-ms") sufficiencyFollowupTimeoutMsRaw = args[++i];
+    else if (a === "--criteria-concurrency") criteriaConcurrencyRaw = args[++i];
+    else if (a === "--criteria-ab") criteriaAb = true;
+    else if (a === "--ab-carrier") abCarrier = args[++i];
+    else if (a === "--ab-widths") abWidthsRaw = args[++i];
     else if (a === "--json") json = true;
     else if (a === "--help" || a === "-h") { process.stdout.write(HELP + "\n"); return 0; }
     else { process.stderr.write(`goal-driver: unknown argument: ${a}\n${HELP}\n`); return 2; }
@@ -6102,6 +6488,47 @@ export async function main(argv: string[]): Promise<number> {
   if (maxRounds !== null && (!Number.isInteger(maxRounds) || maxRounds < 1)) {
     process.stderr.write("goal-driver: --max-rounds must be a positive integer\n");
     return 2;
+  }
+  // 判据并行宽度：正整数才合法（1 = 逐条 await）。⛔ 0/负/非整数是 usage 错，⛔ 不静默回落。
+  const criteriaConcurrency = criteriaConcurrencyRaw === undefined
+    ? undefined
+    : (() => {
+        const n = Number(criteriaConcurrencyRaw);
+        return Number.isInteger(n) && n >= 1 ? n : null;
+      })();
+  if (criteriaConcurrencyRaw !== undefined && criteriaConcurrency === null) {
+    process.stderr.write("goal-driver: --criteria-concurrency must be a positive integer\n");
+    return 2;
+  }
+  // 判据并行受控对照（GOAL-921 / AC-998）：跑两臂、写载体、退出——⛔ 不跑整轮（整轮的 flip / 立案
+  // 等副作用不属于一次测量）。载体落点缺省 `<root>/.quay/goal-criteria-parallel-ab.json`。
+  if (criteriaAb) {
+    const widths = abWidthsRaw === undefined
+      ? [...CRITERIA_AB_DEFAULT_WIDTHS]
+      : abWidthsRaw.split(",").map((s) => Number(s.trim()));
+    if (widths.length !== 2 || widths.some((n) => !Number.isInteger(n) || n < 1)) {
+      process.stderr.write("goal-driver: --ab-widths must be two positive integers (e.g. 1,4)\n");
+      return 2;
+    }
+    const ab = await runGoalCriteriaParallelAb(rootDir, {
+      scriptRoot: scriptRootRaw ? path.resolve(scriptRootRaw) : undefined,
+      dataRoot: rootDir,
+      widths,
+      carrierPath: abCarrier ? path.resolve(abCarrier) : undefined,
+    });
+    process.stdout.write(JSON.stringify({
+      ok: true,
+      carrier: ab.path,
+      verdict: ab.carrier.verdict,
+      reason: ab.carrier.reason,
+      arms: (ab.carrier.arms as Array<Record<string, unknown>>).map((a) => ({
+        n: a.n,
+        criteria_phase_ms: a.criteria_phase_ms,
+        timeout_count: a.timeout_count,
+        criteria_count: a.criteria_count,
+      })),
+    }) + "\n");
+    return 0;
   }
 
   const roundLogFile = roundLogPath ? path.resolve(roundLogPath) : path.join(rootDir, GOAL_ROUND_REL);
@@ -6169,6 +6596,9 @@ export async function main(argv: string[]): Promise<number> {
     llmCommands,
     spawnCap: spawnCap ?? undefined,
     gapWorkerTimeoutMs: gapWorkerTimeoutMs ?? undefined,
+    // 判据并行宽度：explicit（--criteria-concurrency）→ drivers.yml goal.criteria_concurrency → 1。
+    // 「采纳」这个声明住在配置真源里（见 goalCriteriaConcurrency 的注释与 AC-998 的对照载体）。
+    criteriaConcurrency: goalCriteriaConcurrency(rootDir, criteriaConcurrency ?? undefined),
     // 显式传 null 表示「本次运行不读 drivers.yml 的绑定」（--target-host '' 的用法），undefined 才回落。
     targetHost: targetHostRaw,
     targetRoot: targetRootRaw,

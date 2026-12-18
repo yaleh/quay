@@ -43,6 +43,13 @@ kinds:
                          # 900000（900s）> 602.9s 留 ~1.5x 余量。promotion fix-worker 保持 180s
                          # （400 轮 266/266 零超时）——两角色工作量不同，不再同值。
                          # goal-driver.goalGapWorkerTimeoutMs 就地读此字段（照 goalSpawnCap 接法）。
+    # pass 1 判据的并行宽度（同时在飞的判据条数）。缺省（不写本行）= 1 = 逐条 await。
+    # 4 是**受控对照采纳的结果**，⛔ 不是「看起来更快」：tasks/gap-goal-ring-criteria-parallel-controlled-ab
+    # 在 quay 自己的 goal store 上跑了同判据集两臂（载体 `.quay/goal-criteria-parallel-ab.json`，
+    # verdict=adopt）——N=4 相位 49,068ms vs N=1 132,687ms，两臂 timeout_count 均为 0、40 条判据同指纹。
+    # ⛔ 改动本值等于改生产行为：先看那纸载体的两个量（相位时长、超时条数），别只改数字。
+    # goal-driver.goalCriteriaConcurrency 就地读此字段（照 goalSpawnCap 接法）。
+    criteria_concurrency: 4
     # ── 被驱动系统（目标项目）绑定（gap-goal-driver-blind-to-driven-system-health）────────────
     # 本 driver 每轮额外产出一条 `goal-target-health` 读数（外部视角）：目标项目的 driver 进程数 /
     # round 心跳龄 / 窗口内 fan-in 成败分布 / 配置形状版本 / 关键载体存在性。
