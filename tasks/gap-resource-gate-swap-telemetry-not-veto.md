@@ -1,7 +1,7 @@
 ---
 id: gap-resource-gate-swap-telemetry-not-veto
 title: 资源门将宿主 SWAP 保留为 telemetry 而不作为 Quay GO/WAIT veto
-status: todo
+status: ready
 labels:
   - gap
   - defect
