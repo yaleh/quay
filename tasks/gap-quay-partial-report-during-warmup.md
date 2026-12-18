@@ -52,6 +52,7 @@ During a real warmup, operators can view a useful, citation-checked provisional 
 - `node --test plugin/test/quay-report-preview-ui.test.mjs` → 1/1 pass (`/reports/api/preview` + `/reports/preview`: provisional badge, coverage, omission causes, citation links, run + workspace selection, `from=2000-01-01..2000-01-02` hides items while the revision and latest stay byte-identical; POST persists the same revision and still publishes nothing).
 - Scoped gate `bash scripts/test.sh --for-task gap-quay-partial-report-during-warmup --allow-thin` → exit 0, 88/88 pass (includes all five AC tests).
 - CLI smoke on a real workspace (`quay report preview --root <ws> --warmup-run <id>`): `coverage 1/4 = 25.0%`, `pending=3`, `items=2 citations=2/2 valid · staleness current`, `formal latest: (none) (a preview never moves it)`; `--list` and `--show` read the same carrier.
+- Task-introduced reds surfaced by the full suite were fixed at their sources (2026-12-18): (a) `plugin/test/quay-semantic-store-replay.test.mjs` pins the `quay report` verb family exactly — the pin now includes the new `preview` verb (the `archive` unknown-verb negative arm is unchanged); (b) `packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs` enumerates every `<table>` under `src/serve/` — the preview page's omissions table is now inventoried (21/21). Both files re-run green in the worktree.
 
 ## ADR-007 dark-axis record
 
@@ -69,8 +70,17 @@ L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 gateLayerViolation
 - packages/quay/src/mcp-handlers.ts
 - packages/quay/src/serve/report-routes.ts
 - packages/quay/src/serve/report-ui.ts
-- plugin/test/quay-report-preview.test.mjs (new)
-- plugin/test/quay-report-latest-complete-only.test.mjs (new)
-- plugin/test/quay-report-preview-snapshot-revisions.test.mjs (new)
-- plugin/test/quay-report-preview-ui.test.mjs (new)
+- plugin/test/quay-report-preview.test.mjs
+- plugin/test/quay-report-latest-complete-only.test.mjs
+- plugin/test/quay-report-preview-snapshot-revisions.test.mjs
+- plugin/test/quay-report-preview-ui.test.mjs
+- plugin/test/quay-semantic-store-replay.test.mjs
+- packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs
 - tasks/gap-quay-partial-report-during-warmup.md
+
+## Blocker
+
+**2026-12-18T06:46:02.745Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /usage: quay report <plan\|run\|status\|cancel\|show\|latest\|validate>/. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quay-semantic-store-replay.test.mjs,plugin/test/quay-semantic-store-replay.test.mjs,packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs,packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs changed=-]
+- run_id：wk-prod-anchor
