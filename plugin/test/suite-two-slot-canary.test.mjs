@@ -98,8 +98,15 @@ emit "{\\"ev\\":\\"acquired\\",\\"ts\\":$(now),\\"slot\\":$held}"
 if node --test "$here/canary-suite.test.mjs" >/dev/null 2>&1; then st=complete; else st=incomplete; fi
 emit "{\\"ev\\":\\"suite_end\\",\\"ts\\":$(now),\\"status\\":\\"$st\\"}"
 sleep "$(awk -v m="$hold_ms" 'BEGIN{printf "%.3f", m/1000}')"
+# The release INSTANT is stamped BEFORE the unlock, and only the event WRITE follows it. The waiter's
+# 'flock -w 1' can succeed the very moment the lock drops; its own 'now' is a SEPARATE bash process, so
+# a post-unlock stamp here can land a few ms AFTER the waiter's stamp and the record then reads as
+# "acquired before released" (measured 2026-12-18 on an idle host: 1 red in 3 runs, inversions of 2-3ms —
+# the flock ordering itself was correct, only the recording was). A pre-unlock stamp makes the recorded
+# interval a LOWER bound on the true hold, so waiter.acquired >= holder.released holds with no tolerance.
+rel_ts=$(now)
 flock -u "\${fds[$held]}" 2>/dev/null
-emit "{\\"ev\\":\\"released\\",\\"ts\\":$(now),\\"slot\\":$held}"
+emit "{\\"ev\\":\\"released\\",\\"ts\\":$rel_ts,\\"slot\\":$held}"
 exit 0
 `;
 
