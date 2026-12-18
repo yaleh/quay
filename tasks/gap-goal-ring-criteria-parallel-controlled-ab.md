@@ -24,6 +24,14 @@ C3（结论三态）：`adopt`（N=4 相位时长严格更小**且**超时条数
 
 C4（实现约束）：若 `adopt`，并行实现必须保证每条 verdict 仍归属原 AC、顺序与归属有单测可证；若 `reject`，不得保留未启用的并行代码。任何新增的 `plugin/scripts/*.ts` 必须在同一次落地里完成 capability catalog 声明与单测，否则按既有归档排除检查会红。
 
+measure   两臂 `criteria_phase_ms` 与 `timeout_count`（`.quay/goal-criteria-parallel-ab.json`），`criteria_count` / `host_load` / 实验窗口起止一并记录
+band      `adopt` 仅当 N=4 的 `criteria_phase_ms` 严格小于 N=1 且 `timeout_count` 不增；⛔ 不为这两个量设任何数值阈值
+invariant `criteria_set_fingerprint_equal = 1`（两臂与载体顶层三处指纹一致，否则实验作废）
+invariant `verdict_three_state_distinct = 1`（`adopt`/`reject`/`not-evaluated` 互不同形，非 `adopt` 必须带非空 `reason`）
+invoke    在 quay 自己的 goal 环上分别跑 N=1 与 N=4 两臂，产出 `.quay/goal-criteria-parallel-ab.json`
+control   负载不可比或未跑完 ⇒ `not-evaluated`（⛔ 不得用 `adopt` 的形态表达「没测成」）；`reject` 时用 `git grep` 证明没有留下未启用的并行实现
+resume    两臂 → 载体 → 结论三态分步提交；任一步完成即写盘
+
 ## Acceptance Criteria
 
 - [ ] AC1 `.quay/goal-criteria-parallel-ab.json` 存在，两臂 `n` 分别为 1 与 4，三处 `criteria_set_fingerprint` 相等，每臂 `criteria_count>0`、`criteria_phase_ms>0`、`timeout_count` 为非负数字。
