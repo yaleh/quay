@@ -363,7 +363,6 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     let sections: SectionItem[];
     let reduceLevels: Array<{ level: number; itemId: string; inputs: string[]; inputClaims: number; outputClaims: number }>;
     let rejected = 0;
-    let modelCalls = 0;
     let usage: TokenReading;
     // ── WHICH SYNTHESIS PATH RUNS IS THE MANIFEST'S DECISION, NOT A DEFAULT ────────────────────
     // `run.synthesis` was frozen at prepare time (and is what a detached child inherits). A caller
@@ -393,6 +392,11 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
         shardCache: true,
         onRecord: (record: ModelCallRecord) => {
           run.modelCalls.push(record);
+          // The counters are bumped HERE (not from the returned execution reading) so a run that
+          // FAILS still reports the calls it actually made — a failed run that did real work must
+          // not read as `modelCalls:0` (硬规则 3b).
+          if (record.status === "reused") run.progress.reusedShards = (run.progress.reusedShards ?? 0) + 1;
+          else run.progress.modelCalls += 1;
           if (record.status !== "ok" || okSinceFlush >= 20) {
             okSinceFlush = 0;
             writeRun(root, run);
@@ -435,7 +439,6 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       sections = result.sections;
       reduceLevels = result.reduceLevels;
       rejected = result.rejected.length;
-      modelCalls = execution.launcherCalls;
       usage = tokenReading({ actual: result.usage.actualTokens, estimated, reason: result.usage.unavailable ? "the launcher reported no actual token usage for at least one call" : null });
       record(
         "map",
@@ -493,8 +496,6 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     }
 
     run.progress.claims = claims.length;
-    run.progress.modelCalls = modelCalls;
-    run.progress.reusedShards = execution.reusedShards;
     run.progress.rejectedClaims = rejected;
     run.progress.sectionsCovered = built.coverage.sections;
 
@@ -536,7 +537,7 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
         // Derived from what RAN, never from what was asked for: a run with no model path is
         // `deterministic` and a deterministic report can never read as Claude synthesis (AC3).
         source: wantModel ? "model" : "deterministic",
-        modelCalls: execution.launcherCalls,
+        modelCalls: run.progress.modelCalls,
         reusedShards: execution.reusedShards,
         planCalls: plan.totals.modelCalls,
         servedModel: execution.servedModel,

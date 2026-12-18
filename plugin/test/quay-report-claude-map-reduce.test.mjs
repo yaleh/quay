@@ -93,6 +93,16 @@ function streamOf({ result, isError = false, subtype = "success", model = "v4.1f
   return lines.join("\n") + "\n";
 }
 const MAP_REQUEST = { callId: "batch-1", kind: "map", level: 0, prompt: "PROMPT-FOR-BATCH-1", maxOutputTokens: 100, maxTurns: 2, timeoutMs: 1_000, role: "task-worker" };
+// A request the answer is allowed to cite: the adapter refuses (and never caches) an answer whose
+// citations are not ids the request named.
+const mapRequest = (id, prompt) => ({
+  kind: "map", id, prompt, maxOutputTokens: 10,
+  units: [{ unitId: "u1", citation: { taskId: "t", slot: "plan", occurrence: 0, sourceHash: "s", sectionKey: "k" }, state: "hit", text: "unit text" }],
+});
+const reduceRequest = (id, prompt) => ({
+  kind: "reduce", id, level: 1, prompt, maxOutputTokens: 10,
+  claims: [{ claimId: "item:abc", text: "a claim", citation: { taskId: "t", slot: "plan", occurrence: 0, sourceHash: "s", sectionKey: "k" } }],
+});
 const fakeRun = (stdout, { status = 0, stderr = "", error = null } = {}) => {
   const calls = [];
   const run = async (argv, opts) => {
@@ -200,7 +210,7 @@ test("E the adapter spawns the host with the prompt on stdin, retries a failed s
     root, snapshotId: "snap:aaa", hostArgv: ["/fake/node", "/fake/report-model-host.ts"], spawn,
     shardCache: false, onRecord: (r) => records.push(r), limits: { retries: 1, retryBackoffMs: 1 }, sleep: async () => {},
   });
-  const request = { kind: "map", id: "batch-1", prompt: "P", maxOutputTokens: 10, units: [] };
+  const request = mapRequest("batch-1", "P");
   const answer = await call(request);
   assert.equal(attempt, 2, "one retry after the failed attempt");
   assert.equal(answer.claims.length, 1);
@@ -218,7 +228,7 @@ test("E the adapter spawns the host with the prompt on stdin, retries a failed s
   const seen = [];
   const spySpawn = async (argv, opts) => { seen.push({ argv, opts }); return { status: 0, stdout: JSON.stringify({ ...okAnswer, callId: "batch-2" }), stderr: "", error: null }; };
   const { call: call2 } = createReportModelCall({ root, snapshotId: "snap:aaa", hostArgv: ["/fake/node", "/fake/host.ts"], spawn: spySpawn, shardCache: false });
-  await call2({ kind: "map", id: "batch-2", prompt: "PROMPT-2", maxOutputTokens: 10, units: [] });
+  await call2(mapRequest("batch-2", "PROMPT-2"));
   assert.equal(seen[0].opts.stdinData, "PROMPT-2", "prompt on stdin");
   assert.equal(seen[0].argv.includes("PROMPT-2"), false, "prompt never in argv");
   assert.equal(seen[0].argv[seen[0].argv.indexOf("--call-id") + 1], "batch-2");
@@ -228,18 +238,18 @@ test("E the adapter spawns the host with the prompt on stdin, retries a failed s
   // Retries exhausted ⇒ the SAME named terminal is thrown (a failure a caller can attribute).
   const alwaysBad = async () => ({ status: 0, stdout: JSON.stringify(failedAnswer), stderr: "", error: null });
   const { call: call3 } = createReportModelCall({ root, snapshotId: "snap:aaa", hostArgv: ["/fake/node", "/fake/host.ts"], spawn: alwaysBad, shardCache: false, limits: { retries: 0 }, sleep: async () => {} });
-  await assert.rejects(() => call3({ kind: "map", id: "batch-9", prompt: "P", maxOutputTokens: 10, units: [] }), /failed after 1 attempt\(s\): SCHEMA_INVALID/);
+  await assert.rejects(() => call3(mapRequest("batch-9", "P")), /failed after 1 attempt\(s\): SCHEMA_INVALID/);
 
   // A host that prints nothing parseable is HOST_UNREADABLE, never an empty answer.
   const silent = async () => ({ status: 0, stdout: "not json at all", stderr: "oops", error: null });
   const { call: call4 } = createReportModelCall({ root, snapshotId: "snap:aaa", hostArgv: ["/fake/node", "/fake/host.ts"], spawn: silent, shardCache: false, limits: { retries: 0 }, sleep: async () => {} });
-  await assert.rejects(() => call4({ kind: "map", id: "batch-10", prompt: "P", maxOutputTokens: 10, units: [] }), /HOST_UNREADABLE/);
+  await assert.rejects(() => call4(mapRequest("batch-10", "P")), /HOST_UNREADABLE/);
   assert.equal(parseHostAnswer("not json"), null);
   assert.equal(parseHostAnswer(JSON.stringify(okAnswer)).callId, "batch-1");
 
   // An unavailable host fails closed BY NAME (it never silently degrades into a deterministic run).
   const { call: noHost } = createReportModelCall({ root, snapshotId: "snap:aaa", hostArgv: null, hostUnavailableReason: "host not found (test)", spawn, shardCache: false });
-  await assert.rejects(() => noHost({ kind: "map", id: "b", prompt: "P", maxOutputTokens: 10, units: [] }), /host not found/);
+  await assert.rejects(() => noHost(mapRequest("b", "P")), /host not found/);
 });
 
 test("F the shard cache is the resume key: same snapshot reuses, a different snapshot reuses nothing", async () => {
@@ -257,7 +267,7 @@ test("F the shard cache is the resume key: same snapshot reuses, a different sna
     counts.set(id, (counts.get(id) ?? 0) + 1);
     return { status: 0, stdout: JSON.stringify(okAnswer(id)), stderr: "", error: null };
   };
-  const request = { kind: "map", id: "batch-1", prompt: "SAME-PROMPT", maxOutputTokens: 10, units: [] };
+  const request = mapRequest("batch-1", "SAME-PROMPT");
   const first = createReportModelCall({ root, snapshotId: "snap:one", hostArgv: ["/fake/node", "/h"], spawn, sleep: async () => {} });
   const a1 = await first.call(request);
   assert.equal(a1.reused, false);

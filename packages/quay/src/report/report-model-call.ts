@@ -73,6 +73,7 @@ const RETRYABLE_TERMINALS = new Set([
   "PAYLOAD_NOT_JSON",
   "PAYLOAD_UNPARSEABLE",
   "SCHEMA_INVALID",
+  "CITATION_UNKNOWN",
   "HOST_UNREADABLE",
 ]);
 
@@ -166,6 +167,43 @@ export function modelShardInputKey(snapshotId: string, request: ModelMapRequest 
   return createHash("sha256")
     .update(`${snapshotId}\u0000${request.kind}\u0000${request.id}\u0000${request.prompt}`)
     .digest("hex");
+}
+
+/** The ids an answer is allowed to cite, per the request it answered. */
+function citableIds(request: ModelMapRequest | ModelReduceRequest): { ids: Set<string>; prefix: string; field: "unitId" | "claimId" } {
+  if (request.kind === "map") return { ids: new Set(request.units.map((u) => u.unitId)), prefix: "", field: "unitId" };
+  return { ids: new Set(request.claims.map((c) => c.claimId)), prefix: "item:", field: "claimId" };
+}
+
+/**
+ * Validate (and canonicalise) an answer's citations against the request it answered.
+ *
+ * WHY THIS EXISTS AT ALL, given `executeWithModel` is the provenance authority: an answer whose
+ * citations do not resolve must NEVER be written to the shard cache. Measured on a real run
+ * (2026-12-18): the model answered reduce ids with the `item:` prefix STRIPPED, the run correctly
+ * refused to publish — but the unusable answer was already cached, so the next run would have
+ * replayed it forever. The acceptance here is EXACT identity only: the id as written, or the same
+ * id with the prompt's own prefix missing (a formatting truncation the model makes routinely, and
+ * which maps back to exactly one id). ⛔ Never a prefix match, never a nearest neighbour — that
+ * would fabricate provenance, which is the one thing this layer must not do.
+ *
+ * `executeWithModel` still performs its own check (a synthetic seam bypasses this one entirely).
+ */
+export function canonicalizeClaims(
+  claims: ReadonlyArray<{ text: string; unitId?: string; claimId?: string }>,
+  request: ModelMapRequest | ModelReduceRequest,
+): { claims: Array<{ text: string; unitId?: string; claimId?: string }>; reason: string | null } {
+  const { ids, prefix, field } = citableIds(request);
+  const out: Array<{ text: string; unitId?: string; claimId?: string }> = [];
+  for (const claim of claims) {
+    const raw = field === "unitId" ? claim.unitId : claim.claimId;
+    if (typeof raw !== "string" || raw.trim() === "") return { claims: [], reason: `a claim has no ${field}` };
+    const value = raw.trim();
+    const resolved = ids.has(value) ? value : prefix !== "" && !value.startsWith(prefix) && ids.has(prefix + value) ? prefix + value : null;
+    if (resolved === null) return { claims: [], reason: `${field} ${JSON.stringify(value)} is not an id this request named` };
+    out.push({ text: claim.text, [field]: resolved } as { text: string; unitId?: string; claimId?: string });
+  }
+  return { claims: out, reason: null };
 }
 
 /** The production spawn: one host process, prompt on stdin, bounded wall, stderr captured. */
@@ -278,18 +316,52 @@ export function createReportModelCall(
     if (useCache) {
       const shard = readModelShard(options.root, options.snapshotId, inputKey);
       if (shard.state === "ok" && shard.record) {
-        ledger.reusedShards += 1;
-        const at = now().toISOString();
+        // A cached answer is only a HIT when its citations still resolve against THIS request: a
+        // shard written by an older/broken answer must be re-called, never replayed.
+        const canonical = canonicalizeClaims(shard.record.claims, request);
+        if (canonical.reason === null) {
+          ledger.reusedShards += 1;
+          const at = now().toISOString();
+          record({
+            callId: request.id,
+            kind: request.kind,
+            level: request.kind === "map" ? 0 : (request as ModelReduceRequest).level,
+            attempt: 0,
+            status: "reused",
+            terminal: "REUSED",
+            inputKey,
+            startedAt: at,
+            endedAt: at,
+            wallMs: 0,
+            promptChars: request.prompt.length,
+            estimatedTokens: estimated,
+            actualTokens: shard.record.actualTokens ?? null,
+            servedModel: shard.record.servedModel ?? null,
+            declaredModel: shard.record.declaredModel ?? null,
+            launcher: null,
+            claims: canonical.claims.length,
+            reason: null,
+          });
+          return {
+            claims: canonical.claims,
+            servedModel: shard.record.servedModel ?? null,
+            reused: true,
+            invocations: 0,
+            terminal: "ok",
+            wallMs: 0,
+            promptChars: request.prompt.length,
+          } satisfies ModelAnswer;
+        }
         record({
           callId: request.id,
           kind: request.kind,
           level: request.kind === "map" ? 0 : (request as ModelReduceRequest).level,
           attempt: 0,
-          status: "reused",
-          terminal: "REUSED",
+          status: "failed",
+          terminal: "SHARD_UNUSABLE",
           inputKey,
-          startedAt: at,
-          endedAt: at,
+          startedAt: now().toISOString(),
+          endedAt: now().toISOString(),
           wallMs: 0,
           promptChars: request.prompt.length,
           estimatedTokens: estimated,
@@ -298,17 +370,8 @@ export function createReportModelCall(
           declaredModel: shard.record.declaredModel ?? null,
           launcher: null,
           claims: shard.record.claims.length,
-          reason: null,
+          reason: `the cached shard's citations do not resolve (${canonical.reason}) — re-calling`,
         });
-        return {
-          claims: shard.record.claims,
-          servedModel: shard.record.servedModel ?? null,
-          reused: true,
-          invocations: 0,
-          terminal: "ok",
-          wallMs: 0,
-          promptChars: request.prompt.length,
-        } satisfies ModelAnswer;
       }
       if (shard.state === "unreadable") {
         // An unreadable shard is NOT a miss: it is a corrupt cache entry, named. Calling again is
@@ -390,19 +453,30 @@ export function createReportModelCall(
       const wallMs = Math.max(0, attemptEnd.getTime() - attemptStart.getTime());
       ledger.wallMs += wallMs;
       const answer = r.error ? null : parseHostAnswer(r.stdout);
-      const terminal = r.error
-        ? /timeout/i.test(r.error.message)
-          ? "TIMEOUT"
-          : "SPAWN_ERROR"
-        : answer
-          ? answer.terminal
-          : "HOST_UNREADABLE";
-      const reason = r.error
+      const rawReason = r.error
         ? r.error.message
         : answer
           ? answer.reason
           : `the host printed no ${REPORT_MODEL_CALL_SCHEMA} document (stdout ${r.stdout.length} bytes, stderr ${r.stderr.length} bytes)`;
-      const okShard = !r.error && answer !== null && answer.ok === true && answer.terminal === "ok";
+      // A schema-valid answer whose citations do not resolve is STILL a failed shard: it must not
+      // be cached and must not be handed to the report (see `canonicalizeClaims`).
+      const canonical = !r.error && answer !== null && answer.ok === true && answer.terminal === "ok"
+        ? canonicalizeClaims(answer.claims, request)
+        : { claims: [] as Array<{ text: string; unitId?: string; claimId?: string }>, reason: null as string | null };
+      const citationOk = canonical.reason === null;
+      const terminal = r.error
+        ? /timeout/i.test(r.error.message)
+          ? "TIMEOUT"
+          : "SPAWN_ERROR"
+        : !answer
+          ? "HOST_UNREADABLE"
+          : answer.terminal !== "ok"
+            ? answer.terminal
+            : citationOk
+              ? "ok"
+              : "CITATION_UNKNOWN";
+      const reason = citationOk ? rawReason : canonical.reason;
+      const okShard = !r.error && answer !== null && answer.ok === true && answer.terminal === "ok" && citationOk;
       lastTerminal = terminal;
       lastReason = reason;
       record({
@@ -426,11 +500,9 @@ export function createReportModelCall(
         reason,
       });
       if (okShard && answer) {
-        const claims = answer.claims.map((c) => ({
-          text: c.text,
-          ...(typeof c.unitId === "string" ? { unitId: c.unitId } : {}),
-          ...(typeof c.claimId === "string" ? { claimId: c.claimId } : {}),
-        }));
+        // The CANONICALISED claims are what the report gets and what the cache stores — the same
+        // ids the next run will read back, so a replay cannot drift from the original call.
+        const claims = canonical.claims;
         if (useCache) {
           const shardRecord: ModelShardRecord = {
             schema: "quay-report-model-shard/v1",

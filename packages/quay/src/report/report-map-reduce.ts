@@ -430,6 +430,7 @@ export function buildMapPrompt(batch: MapReducePlan["batches"][number]): string 
     "Rules:",
     "- One entry per falsifiable statement the unit makes. Do not merge units; do not invent content.",
     "- unitId MUST be one of the ids shown in square brackets.",
+    "- Copy each id EXACTLY as printed, character for character (no prefix added or removed).",
     `- At most ${batch.outputReserveTokens} output tokens.`,
     "",
     ...batch.units.map(
@@ -446,6 +447,7 @@ export function buildReducePrompt(level: number, claims: Array<{ claimId: string
     '{"claims":[{"text":string,"claimId":string}]}',
     "Rules:",
     "- claimId MUST be one of the ids shown in square brackets.",
+    "- Copy each id EXACTLY as printed, character for character (no prefix added or removed).",
     "- Do not add a statement that is not a rewording of an input claim.",
     `- At most ${maxOutputTokens} output tokens.`,
     "",
