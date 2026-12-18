@@ -31,8 +31,13 @@
 //       `continueBudget` is `null` on achieved / not-achieved / a refusal (no hold to budget);
 //   (g) the PRE-FIX shape — a bare `continue` with no budget, i.e. the producer REVERTED — reds
 //       AC-992 (exit 1), and so does a ceiling of 0 (the integers are actually checked);
-//   (h) `consecutiveRounds > maxConsecutiveRounds` reds AC-992 again, and the carrier's OWN reason
-//       names the required adjudication (not only the criterion's stderr);
+//   (h) `consecutiveRounds > maxConsecutiveRounds` is a DISPOSITION, not prose
+//       (gap-ac992-continue-budget-expiry-disposition): the round publishes `verdict:"not-achieved"`
+//       (⛔ never another `continue`), its reason names the expiry reading `continueBudget 9 > 8` AND
+//       separates "the hold expired" from "a negative effect was measured", the shipped AC-992
+//       criterion exits 0 on it — and the PRE-FIX shape (the same round with `continue` put back)
+//       still reds that criterion. A within-ceiling hold (4/8) keeps publishing `continue` + its
+//       budget, so the change did not become "every hold concludes";
 //   (i) the chain is CARRIED FORWARD from the incumbent carrier (n → n+1), and every restart is
 //       NAMED (non-continue incumbent / no incumbent / unreadable incumbent / pre-AC-992 incumbent);
 //   (j) `readPriorGoalOutcomeSync` reads the incumbent document itself — absent, malformed, blockless
@@ -53,6 +58,7 @@ import {
   CONTINUE_BUDGET_MAX_ROUNDS,
   GOAL_ID,
   buildGoalOutcome,
+  deriveContinueBudget,
   readPriorGoalOutcomeSync,
 } from "../scripts/throughput-ab.ts";
 
@@ -343,25 +349,75 @@ test("(g) the PRE-FIX shape — a bare continue with no budget (the producer rev
   assert.match(negativeRounds.stderr, /consecutiveRounds=-1/);
 });
 
-test("(h) an exhausted budget reds AC-992 AND the carrier's own reason names the required adjudication", () => {
+test("(h) an EXPIRED hold publishes not-achieved (⛔ not another continue) and AC-992's shipped criterion exits 0", () => {
   const criterion = criterionOf("AC-992");
   // The incumbent is AT the ceiling: this round's carry makes max+1.
-  const o = derive({
-    verdicts: ONE_GUARDRAIL_FAIL,
-    priorGoalOutcome: incumbent({ consecutiveRounds: CONTINUE_BUDGET_MAX_ROUNDS }),
-  });
-  assert.equal(o.verdict, "continue", "the verdict itself stays continue — the EXPIRY is what changes");
-  assert.equal(o.continueBudget.consecutiveRounds, CONTINUE_BUDGET_MAX_ROUNDS + 1);
-  assert.equal(o.continueBudget.source, "carried-forward");
-  // The carrier's OWN prose — not only the criterion's stderr — names the disposition now required.
-  assert.match(o.reason, /EXHAUSTED/);
-  assert.match(o.reason, /a disposition is required now/);
-  assert.match(o.reason, /record not-achieved, retire the outstanding AC set, or raise the ceiling/);
+  const prior = incumbent({ consecutiveRounds: CONTINUE_BUDGET_MAX_ROUNDS });
+  // The chain itself is unchanged — the expired round still carries n → n+1 and names the carry.
+  const carried = deriveContinueBudget(prior);
+  assert.equal(carried.consecutiveRounds, CONTINUE_BUDGET_MAX_ROUNDS + 1);
+  assert.equal(carried.source, "carried-forward");
 
-  const red = runCriterionOnCarrier(criterion, { goalOutcome: o });
-  assert.equal(red.code, 1, "an exhausted hold MUST fail AC-992");
-  assert.match(red.stderr, new RegExp(`continue budget exhausted: ${CONTINUE_BUDGET_MAX_ROUNDS + 1} > ${CONTINUE_BUDGET_MAX_ROUNDS}`));
+  const o = derive({ verdicts: ONE_GUARDRAIL_FAIL, priorGoalOutcome: prior });
+  assert.equal(o.evaluated, true, `premise: the reading is evaluated (${o.reason})`);
+  // THE EXPIRY IS A VERDICT. The pre-fix implementation published `continue` here and said the
+  // disposition only in prose — "an action is due" was indistinguishable from "keep measuring" on the
+  // artifact, and the next round (and the next) published the same thing.
+  assert.equal(o.verdict, "not-achieved", "an expired hold MUST NOT keep publishing continue — that is the defect this arm pins");
+  // The carrier's SHAPE does not change: `continueBudget` is an OBJECT iff verdict='continue'.
+  assert.equal(o.continueBudget, null, "a non-continue verdict carries no budget — the expiry fact rides on the verdict + reason");
+  // The carrier's OWN reason names the expiry READING (not only the criterion's stderr) …
+  assert.match(o.reason, /continueBudget 9 > 8/);
+  // … and separates the HOLD expiring from a MEASURED negative effect (the semantics of the value).
+  assert.match(o.reason, /hold has EXPIRED/);
+  assert.match(o.reason, /not a measured negative effect/);
+  assert.match(o.reason, /no recorded adjudication extends it/);
+  // The AC set is still the reading — the disposition invents no negative conclusion from the arms.
+  assert.equal(o.inputs.exitConditionMet, false, "premise: this round's exit condition is unmet (a failing guardrail)");
+
+  // GREEN — the SHIPPED AC-992 criterion (read from `goals/`, ⛔ never copied) accepts the disposition:
+  // a carrier that RECORDED the required adjudication is no longer "repeating continue".
+  const green = runCriterionOnCarrier(criterion, { goalOutcome: o });
+  assert.equal(green.code, 0, `AC-992 must accept the recorded disposition: ${green.stderr}`);
+  assert.equal(JSON.parse(green.stdout).verdict, "not-achieved");
+  assert.equal(JSON.parse(green.stdout).continueBudget, "not-required");
+
+  // RED (negative control) — THE PRE-FIX SHAPE: this same round with the holding branch reverted to
+  // `verdict:"continue"` (publishing the expired budget, exactly as the old producer did). This is the
+  // mutation "put `continue` back into the expiry branch"; if the fix were cosmetic this document
+  // would still pass. It must not.
+  const reverted = {
+    ...o,
+    verdict: "continue",
+    continueBudget: {
+      consecutiveRounds: CONTINUE_BUDGET_MAX_ROUNDS + 1,
+      maxConsecutiveRounds: CONTINUE_BUDGET_MAX_ROUNDS,
+      source: "carried-forward",
+      detail: null,
+    },
+  };
+  const red = runCriterionOnCarrier(criterion, { goalOutcome: reverted });
+  assert.equal(red.code, 1, "the reverted (still-continue) expired carrier MUST fail AC-992 — the criterion is not an echo");
+  assert.match(
+    red.stderr,
+    new RegExp(`continue budget exhausted: ${CONTINUE_BUDGET_MAX_ROUNDS + 1} > ${CONTINUE_BUDGET_MAX_ROUNDS}`),
+  );
   assert.match(red.stderr, /the carrier must record the required adjudication instead of repeating continue/);
+});
+
+test("(h2) a hold INSIDE its ceiling (4/8) still publishes continue + its budget — the expiry did not become 'every hold concludes'", () => {
+  const criterion = criterionOf("AC-992");
+  const o = derive({ verdicts: ONE_GUARDRAIL_FAIL, priorGoalOutcome: incumbent({ consecutiveRounds: 3 }) });
+  assert.equal(o.verdict, "continue", "a within-ceiling hold IS the ongoing measurement — flipping every continue reds here");
+  assert.equal(o.continueBudget.consecutiveRounds, 4);
+  assert.equal(o.continueBudget.maxConsecutiveRounds, CONTINUE_BUDGET_MAX_ROUNDS);
+  assert.equal(o.continueBudget.source, "carried-forward");
+  assert.match(o.reason, /continueBudget 4\/8 consecutive continue rounds/);
+  assert.doesNotMatch(o.reason, /EXPIRED|not a measured negative effect/);
+
+  const green = runCriterionOnCarrier(criterion, { goalOutcome: o });
+  assert.equal(green.code, 0, `a within-ceiling continue must pass AC-992: ${green.stderr}`);
+  assert.deepEqual(JSON.parse(green.stdout), { verdict: "continue", continueBudget: o.continueBudget });
 });
 
 test("(i) the budget is CARRIED FORWARD from the incumbent, and every restart is NAMED", () => {
