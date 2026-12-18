@@ -2754,10 +2754,11 @@ export function sharedHostCeilingBytes(
 /** 上式的**分数**形态，供证据/日志直接引用「算出来的分数值」。
  *
  *  ⛔ 未评估 ⇒ 原样返回 `baseFraction`（与 `sharedHostCeilingBytes` 的 fail-open 一致）。
- *  ⛔ 而**收紧没生效**时（`bindingTerm === "project-blind"`，含 `N ≤ 1/F − 1` 的临界区）也返回
- *  `baseFraction` —— 那**正是**当时生效的规则：ceiling 逐字节等于项目盲值，能产生它的比例就是
- *  `baseFraction` 本身。若在这里回算 `pageAlign(...)/total`，得到的是一个略小于 `baseFraction` 的
- *  「看起来像测量值的数」，把「规则没变」显示成「规则变了一点点」（硬规则 3b）。 */
+ *  ⛔ 而**收紧没生效**时（最终 ceiling **逐字节等于**项目盲值，含 `N ≤ 1/F − 1` 的临界区）也返回
+ *  `baseFraction` —— 那**正是**当时生效的规则：能产生它的比例就是 `baseFraction` 本身。判据用**字节
+ *  相等**（⛔ 不是 `bindingTerm`：两者在页对齐窗口上可能差一页）。若在这里回算 `pageAlign(...)/total`，
+ *  得到的是一个略小于 `baseFraction` 的「看起来像测量值的数」，把「规则没变」显示成「规则变了一点点」
+ *  （硬规则 3b）。 */
 export function sharedHostEnvelopeFraction(
   totalmemBytes: number,
   siblingScopeCount: number | null,
@@ -2768,7 +2769,10 @@ export function sharedHostEnvelopeFraction(
   if (total === 0) return baseFraction;
   const provenance = sharedHostCeilingProvenance(total, siblingScopeCount, baseFraction);
   if (provenance.chosenBytes === null) return baseFraction;
-  return provenance.bindingTerm === "project-blind" ? baseFraction : provenance.chosenBytes / total;
+  // Byte comparison (⛔ not `bindingTerm`): the two can differ by a single page-alignment window, and
+  // the byte-level rule is exactly the pre-provenance behaviour a caller may rely on.
+  if (provenance.projectBlindBytes !== null && provenance.chosenBytes === provenance.projectBlindBytes) return baseFraction;
+  return provenance.chosenBytes / total;
 }
 
 /** 起一个 anchor 子进程（detached，setsid 等价）。返回 {pid, error}。⛔ 不继承调用者 stdout/stderr。
