@@ -182,6 +182,21 @@ function spawnReading(logPath) {
   return { gitSpawns: lines.length, gitShowCalls: showCalls, maxDupShowPerPath: maxDup, catFileBatch };
 }
 
+// The environment BOTH arms run under. Two seams, both pinned identically for before AND after so the
+// comparison isolates the mechanism under test (a constant present in one arm only would be measured
+// as if it were part of the change):
+//   · QUAY_READY_POOL_BACKOFF=0 — the pure detector's replay cache would otherwise return a previous
+//     report instead of deriving (a replayed report is not a reading). `--apply` never uses it.
+//   · RESOURCE_GATE_TEST_NODE_PROCS=0 — the DECLARED deterministic seam for the cross-worktree
+//     test-process count (`runner-concurrency.ts testProcessesInUse`). Unset, that reading shells out
+//     to `process-budget.sh --json`, which sleeps and probes /proc (measured here: 1.5-4.5 s per call)
+//     — a fixed cost of the host probe, not of the ready-pool mechanism, and unrelated to this task.
+//     Pinning it also makes the reading repeatable on a box that is running a suite.
+const ARM_ENV = {
+  QUAY_READY_POOL_BACKOFF: "0",
+  RESOURCE_GATE_TEST_NODE_PROCS: "0",
+};
+
 function runCli(tree, sandbox, shimDir, spawnLog, args) {
   const t0 = process.hrtime.bigint();
   const r = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", path.join(tree, "plugin", "scripts", "ready-pool-check.ts"), "--root", sandbox, ...args], {
@@ -192,9 +207,7 @@ function runCli(tree, sandbox, shimDir, spawnLog, args) {
       ...process.env,
       PATH: `${shimDir}:${process.env.PATH}`,
       GIT_SPAWN_LOG: spawnLog,
-      // The detector's backoff would replay a previous report instead of deriving; both arms must
-      // derive (a replayed report is not a reading).
-      QUAY_READY_POOL_BACKOFF: "0",
+      ...ARM_ENV,
     },
   });
   const wallMs = Number(process.hrtime.bigint() - t0) / 1e6;
@@ -271,6 +284,7 @@ function main() {
       develop_to_author_count: 0,
       working_tree: "tracked edit on a path develop also touches (the ff merge must refuse)",
       argv: MEASURED_ARGS.join(" "),
+      env: ARM_ENV,
     },
     before: {
       wall_ms: Math.round(arms.before.wallMs),

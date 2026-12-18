@@ -339,7 +339,7 @@ const TASK_STATUS_MEMO = new Map<string, string | null>(); // `${root}\0${refOid
 const TASK_STATUS_MEMO_MAX_ENTRIES = 200_000;
 
 const TASK_STATUS_STATS = {
-  calls: 0,        // readTaskStatusAtRef invocations (hits + misses)
+  calls: 0,        // status reads of `tasks/<id>.md` at a resolved ref (hits + misses; BOTH entry points)
   hits: 0,         // answered from the memo (zero git spawn)
   misses: 0,       // had to read the blob
   unresolved: 0,   // the ref itself did not resolve (⇒ null, never a fabricated status)
@@ -417,6 +417,7 @@ function memoizeStatus(key, status) {
  *  ONE `git cat-file --batch` instead of one `git show` per dependency. */
 export function readTaskStatusAtOid(root, oid, taskId) {
   if (oid === null || oid === undefined) return null;
+  TASK_STATUS_STATS.calls += 1;
   const key = statusMemoKey(root, oid, taskId);
   if (TASK_STATUS_MEMO.has(key)) {
     TASK_STATUS_STATS.hits += 1;
@@ -469,7 +470,6 @@ export function resetTaskStatusAtRefStats() {
 }
 
 export function readTaskStatusAtRef(root, ref, taskId) {
-  TASK_STATUS_STATS.calls += 1;
   const oid = resolveTaskStatusRefOid(root, ref);
   if (oid === null) {
     TASK_STATUS_STATS.unresolved += 1;
