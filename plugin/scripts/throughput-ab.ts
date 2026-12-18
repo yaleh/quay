@@ -2888,6 +2888,15 @@ export function evaluateContradictedAchieved(opts: {
 // (throughput-ab-refresh-routine.ts), so 8 publications is >=16h of unadjudicated hold at the fastest
 // cadence and ~48h at the slowest — longer than one working day of "still running", and far shorter
 // than the 26-round hold this criterion came from.
+//
+// ⛔ THE EXPIRY IS A VERDICT, NOT A SENTENCE IN `reason` (gap-ac992-continue-budget-expiry-disposition).
+// The first implementation of this budget kept publishing `verdict:"continue"` past the ceiling and
+// only wrote "a disposition is required now" into the prose. That is unobservable on the artifact —
+// "kept" and "not kept" shared one shape, so nothing could act on it (硬规则 9), and the actual
+// observed consequence was the same `continue` re-published round after round while AC-992's
+// criterion reddened on the carrier. The ladder below therefore READS the budget: inside the ceiling
+// `continue`; past it `not-achieved` (a value of AC-981's closed set) whose reason separates "the hold
+// expired" from "a negative effect was measured".
 export const CONTINUE_BUDGET_MAX_ROUNDS = 8;
 
 /** The incumbent carrier document's goal-level reading — the chain the continue budget rides on.
@@ -3007,14 +3016,28 @@ export function deriveContinueBudget(prior: PriorGoalOutcomeReading): ContinueBu
   };
 }
 
-/** The hold's expiry, said on the carrier's own prose (AC-992): a budget inside its ceiling is a
- *  reading; one past it NAMES the disposition that is now required instead of repeating continue. */
+/** AC-992's expiry predicate — ONE spelling, read by both the carrier's prose (`continueBudgetClause`)
+ *  and the verdict ladder (`buildGoalOutcome`), so "the carrier says the hold expired" and "the verdict
+ *  acts on an expired hold" cannot drift into two comparisons. The disposition consumer mirrors this
+ *  comparison (`isContinueBudgetExhausted` in throughput-ab-refresh-routine.ts); ⛔ it cannot be
+ *  imported here — that module imports THIS one. */
+function isContinueBudgetExpired(b: ContinueBudget): boolean {
+  return b.consecutiveRounds > b.maxConsecutiveRounds;
+}
+
+/** The hold's expiry, said on the carrier's own prose (AC-992). Inside the ceiling it is a READING
+ *  ("3/8 consecutive continue rounds"); past it the expiry IS the conclusion the carrier records, so
+ *  the same clause names the disposition now required AND says that the hold expiring is ⛔ not a
+ *  measured negative effect (the effect readings in `inputs` are unchanged by it). */
 export function continueBudgetClause(b: ContinueBudget): string {
-  if (b.consecutiveRounds > b.maxConsecutiveRounds) {
+  if (isContinueBudgetExpired(b)) {
     return (
-      `; continueBudget ${b.consecutiveRounds} > ${b.maxConsecutiveRounds} — the hold is EXHAUSTED: a disposition ` +
-      `is required now (record not-achieved, retire the outstanding AC set, or raise the ceiling with a recorded ` +
-      `adjudication) instead of repeating continue`
+      `; continueBudget ${b.consecutiveRounds} > ${b.maxConsecutiveRounds} — the hold has EXPIRED: ` +
+      `${b.consecutiveRounds} consecutive published carriers read continue against a ceiling of ` +
+      `${b.maxConsecutiveRounds} and no recorded adjudication extends it. ⛔ The hold EXPIRING is not a ` +
+      `measured negative effect (the effect readings are unchanged); what expired is the measurement ` +
+      `hold, so a disposition is required now: record not-achieved, retire the outstanding AC set, or ` +
+      `raise the ceiling with a recorded adjudication`
     );
   }
   return `; continueBudget ${b.consecutiveRounds}/${b.maxConsecutiveRounds} consecutive continue rounds`;
@@ -3150,6 +3173,13 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
   // AC-992: the hold's expiry, carried on the incumbent carrier's own budget. Derived for every
   // evaluated path and PUBLISHED only on `continue` (see the Interface note); a refusal has no hold.
   const continueBudget = deriveContinueBudget(opts.priorGoalOutcome ?? PRIOR_GOAL_OUTCOME_NOT_READ);
+  // AC-992: `continue` is publishable ONLY inside its ceiling. Past the ceiling the expiry is itself
+  // the conclusion the carrier must record, so every holding branch below publishes THIS value instead
+  // of a hard-coded `continue` — the expiry is read in the same place the reason is written, so the
+  // verdict can never lag the prose (the defect this task exists for). The disposition value is
+  // `not-achieved`, a member of AC-981's closed set: ⛔ not a claim that a negative effect was measured
+  // — the reason says the HOLD expired and that the effect readings are unchanged.
+  const holdVerdict: GoalOutcomeVerdict = isContinueBudgetExpired(continueBudget) ? "not-achieved" : "continue";
   const active =
     opts.goalFacts === null
       ? null
@@ -3246,8 +3276,10 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     // AC-983's gate, one layer up. The carrier has WITHHELD the effect keys because the two arms are not
     // capacity-comparable; a conclusion that then read the verdict off that effect (in either direction)
     // would announce an attribution the carrier itself just declined to make. "continue" is the honest
-    // reading: the A/B is inconclusive BECAUSE the arms are confounded — named, not implied.
-    verdict = "continue";
+    // reading: the A/B is inconclusive BECAUSE the arms are confounded — named, not implied. AC-992: like
+    // every holding branch, this one reads `holdVerdict` — an expired hold publishes `not-achieved` here
+    // too, and the clause says the expiry (not the withheld effect) is what concluded the round.
+    verdict = holdVerdict;
     reason =
       `the two arms are not capacity-comparable, so this carrier withholds the throughput effect ` +
       `(effectiveCapacity.attribution.withheld=true) and ${goal}'s exit condition is ⛔ judged against an ` +
@@ -3266,7 +3298,11 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
         : "") +
       `; ${active.length} ACs remain active: ${activeList}`;
   } else {
-    verdict = "continue";
+    // AC-992: the holding branch. Inside the ceiling this is `continue`; past it `holdVerdict` is
+    // `not-achieved` and the clause appended below names the expiry — the verdict and the prose are
+    // derived from ONE reading, so no round can say "the hold is exhausted" while still publishing
+    // `continue` (the pre-fix shape, which AC-992's criterion reddened round after round).
+    verdict = holdVerdict;
     if (exitConditionMet === true) {
       reason =
         `exit condition met (ciLow=${formatNum(ciLow)} > 0, relative improvement ${pctOf(relativeImprovement)} ` +
@@ -3289,8 +3325,9 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
         `${pctOf(GOAL918_EXIT_THRESHOLD)}), ` +
         `so the A/B is inconclusive; ${active.length} ACs remain active: ${activeList}`;
     }
-    // AC-992: every holding reading carries its expiry — an exhausted budget says on the carrier's
-    // OWN prose that a disposition is now required, not just in the criterion's stderr.
+    // AC-992: every holding reading carries its expiry. Inside the ceiling that clause is the round
+    // count; past it the clause names the disposition the expired hold now requires — and `holdVerdict`
+    // above already published `not-achieved` for it, so the prose cannot outrun the verdict.
     reason += continueBudgetClause(continueBudget);
   }
   return {
@@ -4446,10 +4483,13 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
           "forward from the incumbent carrier document's own continueBudget (the only retained chain of published " +
           "rounds); a chain restart — a non-continue incumbent, no incumbent, or an unreadable one — starts at 1 " +
           "with its cause NAMED in detail. maxConsecutiveRounds is CONTINUE_BUDGET_MAX_ROUNDS (a safety net, not a " +
-          "tuned value). consecutiveRounds > maxConsecutiveRounds is the hold's EXPIRY: the verdict stays " +
-          "'continue' but the reason names the disposition now required (record not-achieved, retire the " +
-          "outstanding AC set, or raise the ceiling with a recorded adjudication), so an unbounded hold can no " +
-          "longer look like an ongoing measurement.",
+          "tuned value). consecutiveRounds > maxConsecutiveRounds is the hold's EXPIRY and it is a DISPOSITION, " +
+          "not prose: the verdict is 'not-achieved' (⛔ never another 'continue'), and its reason names the expiry " +
+          "reading while stating that the HOLD expiring is ⛔ not a measured negative effect (the effect readings " +
+          "are unchanged). Extending an expired hold requires a RECORDED adjudication and ⛔ no adjudication " +
+          "carrier is introduced here: the existing records (the goal record's own status, the task store, the " +
+          "outstanding AC set) are where a renewal is written down, so this producer never renews a ceiling on " +
+          "its own — an unadjudicated expiry keeps concluding until a human rules it.",
       },
     },
     inputs: {

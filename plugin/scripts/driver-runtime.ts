@@ -2234,10 +2234,11 @@ export interface ResolvedAnchorEnvelope extends ResolvedScopeEnvelope {
  *  ⇒ 两个注入宿主必得两个不同的 MemoryMax（AC1），且 systemd 不可用时有独立取值 `"none"`（⛔ 不是缺字段）。
  *  实现落在 Core `systemd-scope.ts`（`resolveScopeEnvelope`）——本函数只是 anchor 的前缀/env 绑定。
  *
- *  自 `gap-independent-anchor-memory-envelope-oversubscribes-shared-host` 起，宿主推导的**比例**不再是
- *  固定的 0.25：本函数先只读枚举宿主上活着的同类 scope（`listSharedHostScopes`），把它交给
+ *  自 `gap-independent-anchor-memory-envelope-oversubscribes-shared-host` 起，宿主推导的**比例**不再只是
+ *  一个固定分数：本函数先只读枚举宿主上活着的同类 scope（`listSharedHostScopes`），把它交给
  *  `sharedHostCeilingBytes` 得出**字节** ceiling 再注入（见那段长注释里的公式与两个校准依据）。
- *  ⛔ `N = 0`（含 N ≤ 3）时结果**逐字节**等于改动前的 `defaultAnchorMemoryMax(totalmem)`。 */
+ *  分数本身仍只有一处（`SCOPE_ENVELOPE_HOST_FRACTION`）——⛔ 本注释不复制它的数值。
+ *  ⛔ `N ≤ 1/F − 1`（F = 0.5 ⇒ N ≤ 1）时结果**逐字节**等于改动前的 `defaultAnchorMemoryMax(totalmem)`。 */
 export function resolveAnchorEnvelope(opts: {
   root: string;
   /** 测试缝：宿主总内存（字节）。缺省 = `os.totalmem()`。 */
@@ -2370,15 +2371,20 @@ export function readAnchorEnvelope(env: Record<string, string | undefined> = pro
 }
 
 // ── gap-independent-anchor-memory-envelope-oversubscribes-shared-host ────────────────────────────
-// 宿主推导的包络公式 `floor(host_totalmem × 0.25)`（`SCOPE_ENVELOPE_HOST_FRACTION`）里有一个**未声明
+// 宿主推导的包络公式 `floor(host_totalmem × SCOPE_ENVELOPE_HOST_FRACTION)` 里有一个**未声明
 // 的前提**：「这台宿主机上只有我这一个项目在做同样的事」。共享宿主上每个同类 scope 各自独立套用同一条
-// 公式 ⇒ **无人协调**，N 个 scope 的 ceiling 之和 = N × 0.25 × host。
+// 公式 ⇒ **无人协调**，N 个 scope 的 ceiling 之和 = N × `SCOPE_ENVELOPE_HOST_FRACTION` × host。
+// ⚠️ 比例**只有一处**：Core `systemd-scope.ts` 的 `SCOPE_ENVELOPE_HOST_FRACTION`（2026-10-27 起
+// = 0.5）。本注释⛔ 不复写这个数值，下面公式与临界点一律以该常量为准——写成"固定 0.25"正是本任务
+// （gap-suite-memory-policy-provenance-0-5-comment-drift）修掉的漂移。
 //
 // ── 实测（2026-10-10，本机，`free -b` + 逐 scope `cat /sys/fs/cgroup/.../memory.max`）──────────
 // 宿主总内存 265 182 715 904 B（247.0 GiB）。枚举宿主上全部 `quay-anchor-*` / `quay-serve-*`
 // scope（**跨用户**：本机同时有 yale/kai/vince/zhengji 四个 uid 在跑 quay，`/sys/fs/cgroup/user.slice/
 // user-<uid>.slice/user@<uid>.service/app.slice/` 全部可读）得 12 个，每个 ceiling 都是 66 295 676 928 B
-// （= 0.25 × host）⇒ **求和 795 548 123 136 B = 2.75 × 宿主总内存**。其中至少 2 个根本不是真项目：
+// （**测量当时的**常量比例 = 宿主总内存的四分之一；该常量此后已升到 `SCOPE_ENVELOPE_HOST_FRACTION`，
+// ⇒ 同一读数今天不会被复现，保留它只是为了记录那次超配的量级）
+// ⇒ **求和 795 548 123 136 B = 2.75 × 宿主总内存**。其中至少 2 个根本不是真项目：
 // `quay-anchor-anchor-boundary-IfIFT6-*` / `quay-anchor-anchor-partial-FutWOQ-*` 的 cmdline 是
 // `driver-anchor.ts __anchor --root /tmp/anchor-boundary-IfIFT6`——测试的 tmp workspace 遗留（见本任务 AC1）。
 //
@@ -2392,23 +2398,28 @@ export function readAnchorEnvelope(env: Record<string, string | undefined> = pro
 //
 // ── 修法：只读感知，⛔ 不引入任何跨进程锁 / 预留 / 互斥 / 共享配置文件（DIR-132 的方向）──────
 // 计算自己的分数**之前**，先枚举宿主上还活着多少个同类 scope（`listSharedHostScopes`），据此把自己的
-// 固定 0.25 收紧。没有协议、没有配置、没有协调——纯读 `/sys/fs/cgroup`。
+// `SCOPE_ENVELOPE_HOST_FRACTION` 收紧。没有协议、没有配置、没有协调——纯读 `/sys/fs/cgroup`。
 //
 // ── 公式（`sharedHostCeilingBytes`）与它的两个校准依据 ─────────────────────────────────────────
-//     ceiling(N) = pageAlign( min( 0.25 × host , max( host / (N+1) , FLOOR ) ) )
+//     ceiling(N) = pageAlign( min( F × host , max( host / (N+1) , FLOOR ) ) )，F = SCOPE_ENVELOPE_HOST_FRACTION
 //   · `host / (N+1)` —— **系数 k = 1**：N+1 个活着的同类 scope 把宿主总内存**平摊一次**，而不是各拿
-//     0.25。k=1 的**临界点恰好落在旧公式开始超配的地方**：旧式 (N+1) × 0.25 ≤ 1 ⟺ N ≤ 3，即
-//     N ≤ 3 时旧公式本来就没超配（无需收紧），N ≥ 4 时旧式必然超过宿主（5 × 0.25 = 1.25 × host）。
-//     ⛔ 这就是为什么 **N=0（乃至 N≤3）时公式逐字节退化为原来的固定 0.25**——不是特例，是临界点。
+//     F 份。k=1 的**临界点恰好落在旧公式开始超配的地方**：旧式 (N+1) × F ≤ 1 ⟺ N ≤ 1/F − 1
+//     （F = 0.5 ⇒ N ≤ 1），即 N ≤ 1 时旧公式本来就没超配（无需收紧），N ≥ 2 时旧式必然超过宿主
+//     （3 × F = 1.5 × host）。⛔⚠️ 这个临界点**随 F 移动**，2026-10-27 把 F 从 0.25 提到 0.5 时它就从
+//     N ≤ 3 移到了 N ≤ 1——写死"N≤3"的注释正是这样过期的（本任务修的漂移）。
+//     ⛔ 这就是为什么 **N=0（乃至 N ≤ 1/F − 1）时公式逐字节退化为项目盲值**——不是特例，是临界点。
+//     ⚠️ 另一个退化区与小宿主有关：F × host ≤ FLOOR（F = 0.5 时 host ≤ 52 GiB）时 `max(…, FLOOR)`
+//     永远 ≥ F × host ⇒ 结果 = F × host，**与 N 无关**。
 //   · `FLOOR = 2 × 已观测到的真实长期峰值` —— 裸除法会**过度收紧**。实测（ClaudeCodeUI 侧，2026-10-10）：
 //     `quay-anchor-cantus-*` 存活 6 天的 peak = 13.0 GiB、`quay-anchor-claudecodeui-*` 35 分钟的
-//     peak = 12.2 GiB——相对 61.74 GiB 的 ceiling 有约 4.75× headroom。**12 个 scope 时裸除法给出
-//     61.74/12 ≈ 5.1 GiB**，已低于已观测的真实需求 ⇒ 会杀掉健康的 anchor。故取 **2 倍**最大实测峰值
-//     作为下界：**26.0 GiB**。⛔ 这是**绝对值**不是宿主比例：0.25 那条公式本身是宿主推导的，而这个下界
-//     表达的是「一个真实 anchor 绝对需要多少」——写成比例会在小宿主上按比例缩到真实需求以下（本机
-//     0.105 × host）；写成字节数在小宿主上被 `min(0.25 × host, …)` 挡回去，只收紧不放松。
-//     ⚠️ 后果（如实写出）：`0.25 × host ≤ 26.0 GiB`（host ≤ 104 GiB）时下界主导 ⇒ 结果 = 0.25 × host，
-//     **小宿主上不收紧**。这是有意的保守方向：宁可少收紧，不可把已观测的真实需求砍掉。
+//     peak = 12.2 GiB——相对项目盲值（本机 123.5 GiB = F × 247.0 GiB）有约 9.5× headroom。**12 个
+//     scope 时裸除法给出 123.5/12 ≈ 10.3 GiB**，已低于已观测的 13.0 GiB 真实需求 ⇒ 会杀掉健康的
+//     anchor。故取 **2 倍**最大实测峰值作为下界：**26.0 GiB**。⛔ 这是**绝对值**不是宿主比例：F 那条
+//     公式本身是宿主推导的，而这个下界表达的是「一个真实 anchor 绝对需要多少」——写成比例会在小宿主上
+//     按比例缩到真实需求以下（本机 26.0/247.0 ≈ 0.105 × host）；写成字节数在小宿主上被
+//     `min(F × host, …)` 挡回去，只收紧不放松。
+//     ⚠️ 后果（如实写出）：`F × host ≤ 26.0 GiB`（F = 0.5 时 host ≤ 52 GiB）时下界主导 ⇒
+//     结果 = F × host，**小宿主上不收紧**。这是有意的保守方向：宁可少收紧，不可把已观测的真实需求砍掉。
 //
 // ── 为什么实现在本文件而不是 `effective-capacity-probe.ts` ────────────────────────────────────
 // 本任务声明的 Touches 里有 `effective-capacity-probe.ts`（它 `QUAY_OWN_SCOPE_PREFIXES` 那份「quay 自己
@@ -2526,7 +2537,8 @@ function readProcSelfCgroupText(): string | null {
  *  `user@1000.service`）仍照旧向下遍历，否则整棵 systemd 树都会走不到。
  *
  *  Fail-open（硬规则 3b）：cgroup 根都读不到（非 Linux / 无 cgroup v2 / 无权限）⇒ `count: null` +
- *  **具名原因**，调用方回退到原来的固定 0.25（⛔ 不拒绝运行、⛔ 不要求任何外部配置存在）。
+ *  **具名原因**，调用方回退到项目盲的共享比例（`SCOPE_ENVELOPE_HOST_FRACTION`；⛔ 不拒绝运行、⛔ 不要求
+ *  任何外部配置存在）。
  *  子树读不到 ⇒ 仍给 `count`，但 `reason` 说明它是**下界**：少数的方向是「ceiling 更松」，⛔ 永远不会
  *  因为读不到而**多收紧**。
  *  ⛔ 一个 scope 目录内的子 cgroup 是它的委派子树（不是单元），故不再向下走——**唯一例外是
@@ -2624,33 +2636,129 @@ export function listSharedHostScopes(
   };
 }
 
+/** 共享宿主公式的**出处**（`gap-suite-memory-policy-provenance-0-5-comment-drift`）：把 ceiling 的每一个
+ *  加数都摊开，使读证据的人能分辨「按 N 个同类 scope 分摊收紧」与「项目盲比例本来就是绑定项」——
+ *  **⛔ 不是靠反算最终字节数**（反算得到的是一个看起来像测量值的数，硬规则 3b）。
+ *
+ *  为什么必须有它：在同一台 8 GiB 有效总量的机器上，`siblingScopeCount = 25` 的最终 ceiling 与
+ *  `siblingScopeCount = null`（未评估）**逐字节相同**（都是 4 GiB = 项目盲值）。只看 `chosenBytes` 与
+ *  `rule` 的读者会把「分摊生效了但被 project-blind 挡住」误读成「分摊没生效/没评估」。`bindingTerm`
+ *  就是那个独立的取值。 */
+export interface SharedHostCeilingProvenance {
+  /** 公式用的宿主有效总量（字节）；`null` = 读不出/不合法 ⇒ 公式**未评估**（缺值 ≠ 0）。 */
+  effectiveTotalMemBytes: number | null;
+  /** `defaultScopeMemoryMax(effectiveTotal, baseFraction)` = 项目盲上界（已页对齐）；未评估 ⇒ null。 */
+  projectBlindBytes: number | null;
+  /** 实际进入公式的同类 scope 数（已归一化为 ≥ 0 的整数）；`null` = **未评估**，⛔ 不是 0。 */
+  siblingScopeCount: number | null;
+  /** `floor(effectiveTotal / (N+1))` —— 裸分摊值；未评估 ⇒ null。 */
+  splitBytes: number | null;
+  /** 绝对值下界 `SHARED_HOST_MIN_CEILING_BYTES`；未评估 ⇒ null。 */
+  floorBytes: number | null;
+  /** `max(split, floor)` —— `min` 的候选；未评估 ⇒ null。 */
+  candidateBytes: number | null;
+  /** 最终（已页对齐）ceiling；未评估 ⇒ null。 */
+  chosenBytes: number | null;
+  /** **哪一个加数决定了结果**：`"project-blind"` = `min` 选了项目盲值（含「分摊没收紧」与「计数未评估」
+   *  两支）；`"split"` = 裸分摊值高于下界且低于项目盲值；`"floor"` = 下界主导；未评估 ⇒ null。 */
+  bindingTerm: "project-blind" | "split" | "floor" | null;
+  /** 未评估/边界情形的具名原因；正常评估时为 null。 */
+  reason: string | null;
+}
+
+/** `sharedHostCeilingBytes` 的**加数出处**（ONE implementation，硬规则 5b：ceiling 函数本身由本函数导出，
+ *  ⛔ 不是两条各算一遍的公式）。纯函数（宿主字节数 / 计数全可注入）⇒ 两个注入宿主必得两个不同的读数
+ *  （硬规则 4）。 */
+export function sharedHostCeilingProvenance(
+  totalmemBytes: number,
+  siblingScopeCount: number | null,
+  baseFraction: number = SCOPE_ENVELOPE_HOST_FRACTION,
+): SharedHostCeilingProvenance {
+  const totalEvaluated = Number.isFinite(totalmemBytes) && totalmemBytes > 0;
+  if (!totalEvaluated) {
+    // ⛔ 一个独立的"未评估"取值，不与「算出来是 0/一页」共用输出（硬规则 3b）。
+    return {
+      effectiveTotalMemBytes: null,
+      projectBlindBytes: null,
+      siblingScopeCount,
+      splitBytes: null,
+      floorBytes: null,
+      candidateBytes: null,
+      chosenBytes: null,
+      bindingTerm: null,
+      reason: `the effective host total (${String(totalmemBytes)}) is not a positive finite byte count — the shared-host formula was NOT evaluated`,
+    };
+  }
+  const projectBlind = Number(defaultScopeMemoryMax(totalmemBytes, baseFraction));
+  const evaluated = {
+    effectiveTotalMemBytes: totalmemBytes,
+    projectBlindBytes: projectBlind,
+    floorBytes: SHARED_HOST_MIN_CEILING_BYTES,
+    reason: null,
+  };
+  if (siblingScopeCount === null) {
+    return {
+      ...evaluated,
+      siblingScopeCount: null,
+      splitBytes: null,
+      candidateBytes: null,
+      chosenBytes: projectBlind,
+      bindingTerm: "project-blind",
+      reason:
+        "the live same-kind scope count was NOT evaluated — the project-blind fraction applies byte-for-byte " +
+        "(this is ⛔ NOT 'zero siblings'; the two cases are indistinguishable from the byte count alone)",
+    };
+  }
+  const n = Number.isFinite(siblingScopeCount) && siblingScopeCount > 0 ? Math.floor(siblingScopeCount) : 0;
+  const split = Math.floor(totalmemBytes / (n + 1));
+  const candidate = Math.max(split, SHARED_HOST_MIN_CEILING_BYTES);
+  // 页对齐复用同一实现（`defaultScopeMemoryMax(x, 1)` = pageAlign(floor(x))）——⛔ 不自带第二份对齐逻辑。
+  const chosen = Number(defaultScopeMemoryMax(Math.min(projectBlind, candidate), 1));
+  // `>=`：`candidate === projectBlind` 时 `min` 的取值就是项目盲值 ⇒ 说「项目盲绑定」才是真话。
+  const bindingTerm = candidate >= projectBlind ? "project-blind" : split >= SHARED_HOST_MIN_CEILING_BYTES ? "split" : "floor";
+  return {
+    ...evaluated,
+    siblingScopeCount: n,
+    splitBytes: split,
+    candidateBytes: candidate,
+    chosenBytes: chosen,
+    bindingTerm,
+    reason:
+      bindingTerm === "project-blind" && n <= 1 / baseFraction - 1
+        ? `N=${n} is at or below the critical point (N ≤ 1/F − 1) — the split cannot tighten, so the ceiling is byte-identical to the project-blind value`
+        : null,
+  };
+}
+
 /** 本 scope 可用的内存 ceiling（字节，**已页对齐**）——共享宿主感知的那条公式（见上面长注释）。
  *
- *  `siblingScopeCount`：`null` = **未评估** ⇒ 返回原来的项目盲值 `defaultScopeMemoryMax(total, 0.25)`
- *  （**逐字节**等于改动前的值，⛔ 不是「约等于」）；`0..3` 时 `host/(N+1) ≥ 0.25 × host`，`min` 让结果
- *  同样**逐字节**等于旧值（临界点，见上）；`≥4` 起才真正收紧，并止于 `SHARED_HOST_MIN_CEILING_BYTES`。
- *  ⛔ 纯函数（宿主字节数 / 计数全可注入）⇒ 两个注入宿主必得两个不同的值（硬规则 4）。 */
+ *  `siblingScopeCount`：`null` = **未评估** ⇒ 返回原来的项目盲值 `defaultScopeMemoryMax(total, F)`
+ *  （**逐字节**等于改动前的值，⛔ 不是「约等于」）；`host/(N+1) ≥ F × host`（⟺ `N ≤ 1/F − 1`，F = 0.5
+ *  ⇒ `N ≤ 1`）时 `min` 让结果同样**逐字节**等于旧值（临界点，见上）；越过临界点才真正收紧，并止于
+ *  `SHARED_HOST_MIN_CEILING_BYTES`。⚠️ 阈值随 F 移动——⛔ 不要把 `N ≤ 3` 之类的旧临界点抄回来。
+ *  ⛔ 纯函数（宿主字节数 / 计数全可注入）⇒ 两个注入宿主必得两个不同的值（硬规则 4）。
+ *  逐加数的出处由 `sharedHostCeilingProvenance` 给出（同一个实现，⛔ 不是第二份公式）。 */
 export function sharedHostCeilingBytes(
   totalmemBytes: number,
   siblingScopeCount: number | null,
   baseFraction: number = SCOPE_ENVELOPE_HOST_FRACTION,
 ): number {
+  const provenance = sharedHostCeilingProvenance(totalmemBytes, siblingScopeCount, baseFraction);
+  if (provenance.chosenBytes !== null) return provenance.chosenBytes;
+  // 宿主总量不合法：**保留改动前的退化取值**（`defaultScopeMemoryMax(0) = 一页`）——出处里它记成
+  // 独立的"未评估"，⛔ 不是把这个 0 当成一个测量值（硬规则 3b/6）。
   const total = Number.isFinite(totalmemBytes) && totalmemBytes > 0 ? totalmemBytes : 0;
-  const projectBlind = Number(defaultScopeMemoryMax(total, baseFraction));
-  if (siblingScopeCount === null) return projectBlind;
-  const n = Number.isFinite(siblingScopeCount) && siblingScopeCount > 0 ? Math.floor(siblingScopeCount) : 0;
-  const split = Math.floor(total / (n + 1));
-  const chosen = Math.min(projectBlind, Math.max(split, SHARED_HOST_MIN_CEILING_BYTES));
-  // 页对齐复用同一实现（`defaultScopeMemoryMax(x, 1)` = pageAlign(floor(x))）——⛔ 不自带第二份对齐逻辑。
-  return Number(defaultScopeMemoryMax(chosen, 1));
+  return Number(defaultScopeMemoryMax(total, baseFraction));
 }
 
 /** 上式的**分数**形态，供证据/日志直接引用「算出来的分数值」。
  *
  *  ⛔ 未评估 ⇒ 原样返回 `baseFraction`（与 `sharedHostCeilingBytes` 的 fail-open 一致）。
- *  ⛔ 而**收紧没生效**时（`N ≤ 3`）也返回 `baseFraction` —— 那**正是**当时生效的规则：ceiling 逐字节
- *  等于项目盲值，能产生它的比例就是 0.25 本身。若在这里回算 `pageAlign(...)/total`，得到的是
- *  `0.2499999922…`——一个「看起来像测量值的数」，把「规则没变」显示成「规则变了一点点」（硬规则 3b）。 */
+ *  ⛔ 而**收紧没生效**时（最终 ceiling **逐字节等于**项目盲值，含 `N ≤ 1/F − 1` 的临界区）也返回
+ *  `baseFraction` —— 那**正是**当时生效的规则：能产生它的比例就是 `baseFraction` 本身。判据用**字节
+ *  相等**（⛔ 不是 `bindingTerm`：两者在页对齐窗口上可能差一页）。若在这里回算 `pageAlign(...)/total`，
+ *  得到的是一个略小于 `baseFraction` 的「看起来像测量值的数」，把「规则没变」显示成「规则变了一点点」
+ *  （硬规则 3b）。 */
 export function sharedHostEnvelopeFraction(
   totalmemBytes: number,
   siblingScopeCount: number | null,
@@ -2659,9 +2767,12 @@ export function sharedHostEnvelopeFraction(
   if (siblingScopeCount === null) return baseFraction;
   const total = Number.isFinite(totalmemBytes) && totalmemBytes > 0 ? totalmemBytes : 0;
   if (total === 0) return baseFraction;
-  const projectBlind = Number(defaultScopeMemoryMax(total, baseFraction));
-  const ceiling = sharedHostCeilingBytes(total, siblingScopeCount, baseFraction);
-  return ceiling === projectBlind ? baseFraction : ceiling / total;
+  const provenance = sharedHostCeilingProvenance(total, siblingScopeCount, baseFraction);
+  if (provenance.chosenBytes === null) return baseFraction;
+  // Byte comparison (⛔ not `bindingTerm`): the two can differ by a single page-alignment window, and
+  // the byte-level rule is exactly the pre-provenance behaviour a caller may rely on.
+  if (provenance.projectBlindBytes !== null && provenance.chosenBytes === provenance.projectBlindBytes) return baseFraction;
+  return provenance.chosenBytes / total;
 }
 
 /** 起一个 anchor 子进程（detached，setsid 等价）。返回 {pid, error}。⛔ 不继承调用者 stdout/stderr。
@@ -2724,7 +2835,7 @@ export function spawnAnchor(
     sameDir: true,
   });
   // 共享宿主那一步的出处必须与 ceiling 同行落痕：读这份日志的人要能分辨「按 N 个同类 scope 收紧过」
-  // 与「没数成、退回项目盲的 0.25」（硬规则 3b——两者若同形，「收紧没生效」就永远看不见）。
+  // 与「没数成、退回项目盲的共享比例」（硬规则 3b——两者若同形，「收紧没生效」就永远看不见）。
   const sharedHostNote =
     res.siblingScopeCount === null
       ? `shared-host: sibling count NOT evaluated (${res.siblingScopeReason ?? "reason not recorded"}) — project-blind fraction`
