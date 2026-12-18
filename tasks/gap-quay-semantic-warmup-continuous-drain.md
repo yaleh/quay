@@ -65,10 +65,8 @@ Real-run evidence (2026-12-18, bundle `.quay/ac-warmup-evidence.md` + `.quay/ac-
 
 ## Blocker
 
-**2026-12-18T02:27:24.714Z — worker 未落地（exited-not-landed）**
+**2026-12-18T02:55:56.756Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=merge-develop: Auto-merging tasks/gap-quay-semantic-warmup-continuous-drain.md
-CONFLICT (content): Merge conflict in tasks/gap-quay-semantic-warmup-continuous-drain.md
-Automatic merge failed; fix conflicts and then commit the result.
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 未登记的载体 / unregistered carriers (code has a carrier name that docs/carrier-registry.json does not declare — add an entry): [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/carrier-registry-completeness.test.mjs,plugin/test/carrier-registry-completeness.test.mjs changed=-]
 - run_id：wk-prod-anchor
-- session_id：d0618b65-8017-41f5-aec1-9740008c122f
+- session_id：ffc94a5a-bfce-4ca2-aad7-008ca7174620
