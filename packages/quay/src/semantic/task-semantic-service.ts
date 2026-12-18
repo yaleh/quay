@@ -77,6 +77,21 @@ export const TASK_SEMANTIC_BACKLOG_SCHEMA = "quay-task-semantic-backlog/v1";
  *  and picked up by later rounds (see `overflow`). */
 export const DEFAULT_MAX_SECTIONS_PER_ROUND = 12;
 
+/** The prompt/schema namespace EVERY extraction produced by this repo is cached under: the routine's
+ *  one-section-per-call path and the warmup's batched path ask the SAME question of the same
+ *  canonical section, so they share ONE namespace — an answer produced by a batch is a valid cache
+ *  hit for a later single-section round, and vice versa. It is versioned: a prompt change must bump
+ *  it, and every cached key then misses by construction.
+ *
+ *  ⛔ ONE definition point (硬规则 5b): the routine (`plugin/scripts/task-semantic-routine.ts`)
+ *  re-exports this constant rather than spelling the literal a second time. It previously lived in
+ *  the routine; the batched path needs it too, and two literals would drift the first time either
+ *  changed — silently splitting the cache into two namespaces. */
+export const TASK_SEMANTIC_PROMPT_SCHEMA = "quay-task-semantic-extract-prompt/v1";
+
+/** The per-item payload version every extraction answer must carry (the store caches it verbatim). */
+export const EXTRACTION_PAYLOAD_VERSION = "quay-task-semantic-extract/v1";
+
 /** One durable backlog entry — the fairness bookkeeping for one semantic identity. */
 export interface BacklogEntry {
   /** `${taskId}|${slot}#${occurrence}|${fingerprint}` — stable while the fingerprint is. */
@@ -263,17 +278,27 @@ export interface SelectDirtyOptions {
 }
 
 /**
- * FULL scan → dirty backlog → this round's bounded selection.
- *
- * The scan is over EVERY task handed in (no filter, no window): `hit` sections are counted and
- * dropped, `deferred` sections are counted and dropped, `tombstoned` are counted and dropped, and
- * `miss`/`dangling` become dirty work items.
+ * The scan HALF of `selectDirtySections`, extracted so the continuous warmup run uses the SAME
+ * dirty-detection definition (硬规则 5b: one answer to 「which sections are dirty」, never a second
+ * copy). It returns the dirty items in DETECTION order (task order, section order); ordering and
+ * bounding belong to the callers, which answer different questions:
+ *   · a routine round orders by `firstDirtyAt`/cursor (fairness across rounds);
+ *   · a warmup run orders by the task's `updatedAt` newest-first, then aging, over a FROZEN set.
  */
-export function selectDirtySections(opts: SelectDirtyOptions): RoundSelection {
+export interface DirtyScan {
+  /** Dirty items in detection order (deduped by identity). */
+  dirty: SemanticWorkItem[];
+  scanned: ScanCounts;
+  scope: string;
+  nowIso: string;
+  /** Durable backlog entries by identity (for callers that persist/age them). */
+  previous: Map<string, BacklogEntry>;
+}
+
+export function scanDirtySections(opts: Omit<SelectDirtyOptions, "maxSections" | "completedIdentities"> & { completedIdentities?: ReadonlyMap<string, string> }): DirtyScan {
   const scope = opts.backlog?.workspaceScope && opts.backlog.workspaceScope !== "" ? opts.backlog.workspaceScope : workspaceScopeFor(opts.root);
   const now = opts.now();
   const nowIso = now.toISOString();
-  const maxSections = Math.max(0, Math.trunc(opts.maxSections ?? DEFAULT_MAX_SECTIONS_PER_ROUND));
   const servedModel = opts.servedModel ?? MODEL_NAMESPACE_UNASSIGNED;
   const completed = opts.completedIdentities ?? new Map<string, string>();
   const resolver = opts.store.createResolver();
@@ -357,8 +382,26 @@ export function selectDirtySections(opts: SelectDirtyOptions): RoundSelection {
     }
   }
 
+  return { dirty: [...dirtyByIdentity.values()], scanned: counts, scope, nowIso, previous };
+}
+
+/**
+ * FULL scan → dirty backlog → this round's bounded selection.
+ *
+ * The scan is over EVERY task handed in (no filter, no window): `hit` sections are counted and
+ * dropped, `deferred` sections are counted and dropped, `tombstoned` are counted and dropped, and
+ * `miss`/`dangling` become dirty work items.
+ */
+export function selectDirtySections(opts: SelectDirtyOptions): RoundSelection {
+  const scan = scanDirtySections(opts);
+  const counts = scan.scanned;
+  const previous = scan.previous;
+  const nowIso = scan.nowIso;
+  const scope = scan.scope;
+  const maxSections = Math.max(0, Math.trunc(opts.maxSections ?? DEFAULT_MAX_SECTIONS_PER_ROUND));
+
   // ── order: firstDirtyAt ascending, identity as the deterministic tie-break ────────────────────
-  const dirty = [...dirtyByIdentity.values()].sort((a, b) =>
+  const dirty = [...scan.dirty].sort((a, b) =>
     a.firstDirtyAt !== b.firstDirtyAt
       ? a.firstDirtyAt < b.firstDirtyAt ? -1 : 1
       : a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0,
@@ -403,6 +446,330 @@ export function selectDirtySections(opts: SelectDirtyOptions): RoundSelection {
   return { dirty, selected, overflow, scanned: counts, nextState };
 }
 
+// ── the continuous warmup run's frozen target set ─────────────────────────────────────────────
+/** One frozen unit of work for a warmup run: the routine's work item PLUS the priority key. The
+ *  canonical CONTENT is frozen with it — an edit after the snapshot is a DIFFERENT semantic input
+ *  (new fingerprint) and therefore belongs to a SUBSEQUENT drain, never to this run's inputs. */
+export interface WarmupTarget extends SemanticWorkItem {
+  /** The task's own `updatedAt` in epoch ms, or `null` when the store did not publish one
+   *  (缺值 ≠ 0: a task with no timestamp is ordered AFTER every task that has one). */
+  taskUpdatedAt: number | null;
+}
+
+/** The store's `updatedAt` field is not part of the ABI's required view-model, so it is read
+ *  structurally and normalised: an ISO string or a finite number (seconds when < 1e11, ms
+ *  otherwise, mirroring `quay suite`'s unit rule). Anything else is `null`, never 0. */
+export function taskUpdatedAtMs(task: unknown): number | null {
+  if (!task || typeof task !== "object") return null;
+  const raw = (task as Record<string, unknown>).updatedAt;
+  if (typeof raw === "number" && Number.isFinite(raw)) return raw < 1e11 ? raw * 1000 : raw;
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const asNumber = Number(raw);
+    if (Number.isFinite(asNumber) && raw.trim() !== "") return asNumber < 1e11 ? asNumber * 1000 : asNumber;
+    const ms = Date.parse(raw);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+
+export interface WarmupTargetPlan {
+  /** The eligible targets in the run's OWN order: task `updatedAt` newest-first, then the durable
+   *  aging key (`firstDirtyAt` ascending), then the stable identity. */
+  targets: WarmupTarget[];
+  order: string[];
+  scanned: ScanCounts;
+  scope: string;
+}
+
+/**
+ * Freeze the eligible section set of a whole workspace, in the warmup run's priority order.
+ *
+ * ORDER, and why BOTH keys exist:
+ *   · `task updatedAt` DESC — a section of a task somebody just edited is the reading most likely
+ *     to be asked for next, so a continuous run answers recent work first;
+ *   · `firstDirtyAt` ASC — among equally-recent tasks, the identity that has been dirty longest
+ *     goes first (the same aging key the routine's fair backlog uses), so 「newest-first」 can never
+ *     become 「newest-only」: the run's cursor walks the FROZEN list once and wraps, so every
+ *     remaining identity is attempted within ceil(remaining / (batchSize × concurrency)) rounds.
+ *
+ * The scan itself is `scanDirtySections` — the ONE dirty-detection definition (硬规则 5b).
+ */
+export function selectWarmupTargets(opts: SelectDirtyOptions): WarmupTargetPlan {
+  const scan = scanDirtySections(opts);
+  const updatedById = new Map<string, number | null>();
+  for (const task of opts.tasks) updatedById.set(String(task.id), taskUpdatedAtMs(task));
+  const targets: WarmupTarget[] = scan.dirty.map((item) => ({
+    ...item,
+    taskUpdatedAt: updatedById.get(item.taskId) ?? null,
+  }));
+  targets.sort((a, b) => {
+    if (a.taskUpdatedAt !== b.taskUpdatedAt) {
+      if (a.taskUpdatedAt === null) return 1;
+      if (b.taskUpdatedAt === null) return -1;
+      return b.taskUpdatedAt - a.taskUpdatedAt;
+    }
+    if (a.firstDirtyAt !== b.firstDirtyAt) {
+      if (a.firstDirtyAt === "") return 1;
+      if (b.firstDirtyAt === "") return -1;
+      return a.firstDirtyAt < b.firstDirtyAt ? -1 : 1;
+    }
+    return a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0;
+  });
+  return { targets, order: targets.map((t) => t.identity), scanned: scan.scanned, scope: scan.scope };
+}
+
+// ── batching: ONE request for N sections, matched and validated PER ITEM ──────────────────────
+/** The first balanced `{…}` slice of a text (a model that wrapped its JSON in prose still yields
+ *  its own object; nothing is synthesised or repaired). */
+export function firstJsonObject(text: string): string | null {
+  const s = String(text ?? "");
+  const start = s.indexOf("{");
+  if (start < 0) return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < s.length; i += 1) {
+    const ch = s[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return s.slice(start, i + 1);
+    }
+  }
+  return null;
+}
+
+/** The id ONE section carries in a batched request: `s1`, `s2`, … (1-based, request order).
+ *
+ *  WHY A SHORT ALIAS AND NOT THE FULL IDENTITY: a semantic identity is ~90 characters
+ *  (`taskId|slot#occurrence|fp1:<64 hex>`). Measured on a real 10-section batch (3582-task
+ *  workspace, 2026-12-18): the model omitted or mis-copied ids for 30 of 80 items, which forced
+ *  per-item single retries — the batching existed to avoid exactly that. The alias is the ONLY
+ *  thing the answer has to echo; the full identity stays in the request as context and the caller
+ *  maps `s3` → the third requested section by POSITION. ⛔ The mapping is exact and guarded: an
+ *  alias that does not match `s<1..N>` is an extra id, never a guessed target. */
+export function batchSectionId(index: number): string {
+  return `s${index + 1}`;
+}
+
+/**
+ * The prompt for ONE batched extraction call.
+ *
+ * Every section carries its own short `id=` header — the id the answer MUST echo, which is what
+ * makes per-item matching possible (a positional order would silently bind a reading to the wrong
+ * section the first time a model reorders or drops one).
+ *
+ * OUTPUT BUDGET: summaries are capped at 200 characters (the single-section prompt's 400 does not
+ * fit ten items in one answer — a real batch answer was truncated mid-JSON at ~3.5 KB). The cap is
+ * part of the prompt contract, and `parseBatchExtractionAnswer` additionally SALVAGES every complete
+ * item from a truncated answer instead of discarding the whole call.
+ */
+export function buildBatchExtractionPrompt(items: readonly SemanticWorkItem[]): string {
+  const lines: string[] = [
+    `You extract ${items.length} canonical section(s) of quay tasks in ONE reply. Reply with STRICT JSON only — no prose, no markdown fence.`,
+    'The JSON object must have exactly one key: {"items": [...]} with ONE item per requested section.',
+    `Each item must be {"id": string, "summary": string, "claims": string[], "entities": string[], "openQuestions": string[], "version": ${JSON.stringify(EXTRACTION_PAYLOAD_VERSION)}}.`,
+    "Rules:",
+    "- id: copy the SECTION id VERBATIM (`s1`, `s2`, … — the short id in that section's header). It is the only way an answer is matched to a section.",
+    "- Emit exactly one item per section. Never merge two sections, never omit one, never invent an id.",
+    "- summary: at most 200 characters, in the section's own language, stating what the section commits to. Keep it short: the WHOLE reply must stay valid JSON.",
+    "- claims: each falsifiable statement the section makes (may be empty; omit items you have nothing to add for).",
+    "- entities: file paths, task ids, goal ids or symbols the section names (may be empty).",
+    "- openQuestions: what the section leaves undecided or unverified (may be empty).",
+    "",
+  ];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
+    lines.push(`=== SECTION id=${batchSectionId(i)} task=${item.taskId} slot=${item.slot}#${item.occurrence} (begin) ===`);
+    lines.push(`TASK TITLE: ${item.title}`);
+    lines.push(item.canonicalContent);
+    lines.push("=== SECTION (end) ===");
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+export interface BatchAnswerItem {
+  identity: string;
+  ok: boolean;
+  payload: unknown;
+  reason: string | null;
+}
+
+export interface BatchAnswer {
+  /** false ⇔ the answer as a whole was unusable (no JSON object / no `items` array). Per-item
+   *  verdicts are still reported: an unusable container settles EVERY requested item as failed. */
+  ok: boolean;
+  reason: string | null;
+  /** One entry per REQUESTED identity, in request order — never one per answer item: an answer that
+   *  omitted a section must yield a `MISSING_ITEM` verdict for it, not a shorter list. */
+  items: BatchAnswerItem[];
+  /** Requested identities the answer did not name. */
+  missing: string[];
+  /** Ids the answer named that were NOT requested (recorded, never cached). */
+  extra: string[];
+}
+
+/** Validate ONE answer item's payload against the extraction contract. Returns the canonical
+ *  payload (missing optional arrays are defaulted to `[]`) or a named reason. */
+export function validateExtractionPayload(raw: unknown): { ok: boolean; payload: unknown; reason: string | null } {
+  const rec = raw as Record<string, unknown> | null;
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return { ok: false, payload: null, reason: "PAYLOAD_NOT_AN_OBJECT" };
+  if (typeof rec.summary !== "string" || rec.summary.trim() === "") return { ok: false, payload: null, reason: "PAYLOAD_MISSING_SUMMARY" };
+  const arr = (v: unknown, key: string): { ok: boolean; value: string[]; reason: string | null } => {
+    if (v === undefined) return { ok: true, value: [], reason: null };
+    if (!Array.isArray(v) || v.some((x) => typeof x !== "string")) return { ok: false, value: [], reason: `${key} must be an array of strings` };
+    return { ok: true, value: v as string[], reason: null };
+  };
+  const claims = arr(rec.claims, "claims");
+  if (!claims.ok) return { ok: false, payload: null, reason: `PAYLOAD_INVALID: ${claims.reason}` };
+  const entities = arr(rec.entities, "entities");
+  if (!entities.ok) return { ok: false, payload: null, reason: `PAYLOAD_INVALID: ${entities.reason}` };
+  const openQuestions = arr(rec.openQuestions, "openQuestions");
+  if (!openQuestions.ok) return { ok: false, payload: null, reason: `PAYLOAD_INVALID: ${openQuestions.reason}` };
+  if (rec.version !== undefined && rec.version !== EXTRACTION_PAYLOAD_VERSION) {
+    return { ok: false, payload: null, reason: `PAYLOAD_VERSION_MISMATCH: ${JSON.stringify(rec.version)}` };
+  }
+  return {
+    ok: true,
+    payload: {
+      summary: rec.summary,
+      claims: claims.value,
+      entities: entities.value,
+      openQuestions: openQuestions.value,
+      version: EXTRACTION_PAYLOAD_VERSION,
+    },
+    reason: null,
+  };
+}
+
+/**
+ * Parse ONE answer to a batched request into PER-ITEM verdicts.
+ *
+ * ⛔ The unit of success is the ITEM, not the call: a reply that got 8 of 10 sections right must
+ * cache those 8 and re-ask ONLY the two that were malformed or missing. Folding the call into a
+ * single pass/fail would either discard 8 good readings or cache 2 unusable ones — both are the
+ * 「读不懂 ⇒ 伪装成合格/全败」 shape 硬规则 3b forbids.
+ */
+/**
+ * Every COMPLETE object inside the `items` array of a possibly TRUNCATED answer.
+ *
+ * A model that runs out of output budget stops mid-JSON; the items it already finished are still
+ * valid readings. Discarding them would make one truncation cost the whole batch (ten single
+ * retries), which is the cost the batching exists to avoid. This scans the array element by
+ * element, brace-balanced and string-aware, and returns only the slices that parse — a partially
+ * written element is dropped, never repaired. ⛔ It never invents an item and never accepts one
+ * with an incomplete body.
+ */
+export function salvageCompleteAnswerItems(text: string): Array<Record<string, unknown>> {
+  const s = String(text ?? "");
+  const key = s.indexOf('"items"');
+  if (key < 0) return [];
+  const open = s.indexOf("[", key);
+  if (open < 0) return [];
+  const out: Array<Record<string, unknown>> = [];
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  let start = -1;
+  for (let i = open + 1; i < s.length; i += 1) {
+    const ch = s[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === "{") {
+      if (depth === 0) start = i;
+      depth += 1;
+      continue;
+    }
+    if (ch === "}") {
+      depth -= 1;
+      if (depth === 0 && start >= 0) {
+        const slice = s.slice(start, i + 1);
+        start = -1;
+        try {
+          const value = JSON.parse(slice);
+          if (value && typeof value === "object" && !Array.isArray(value)) out.push(value as Record<string, unknown>);
+        } catch {
+          // an element that does not parse on its own is dropped, never repaired
+        }
+      }
+      continue;
+    }
+    if (ch === "]" && depth === 0) break;
+  }
+  return out;
+}
+
+export function parseBatchExtractionAnswer(body: string | null, requested: readonly string[]): BatchAnswer {
+  if (typeof body !== "string" || body.trim() === "") {
+    return { ok: false, reason: "NO_ANSWER_TEXT", items: requested.map((identity) => ({ identity, ok: false, payload: null, reason: "NO_ANSWER_TEXT" })), missing: [...requested], extra: [] };
+  }
+  const slice = firstJsonObject(body);
+  let list: unknown;
+  let containerReason: string | null = null;
+  if (slice === null) {
+    containerReason = "ANSWER_NOT_JSON";
+  } else {
+    let parsed: unknown = null;
+    let parseError: string | null = null;
+    try {
+      parsed = JSON.parse(slice);
+    } catch (e) {
+      parseError = `ANSWER_UNPARSEABLE: ${(e as Error).message}`;
+    }
+    const rec = parsed as Record<string, unknown> | null;
+    list = rec && typeof rec === "object" && !Array.isArray(rec) ? (rec as Record<string, unknown>).items : undefined;
+    if (parseError !== null) containerReason = parseError;
+  }
+  // TRUNCATED / malformed container (a cut-off answer has no balanced outer object at all):
+  // salvage every complete item it already wrote. The requested ids it did not carry are
+  // `MISSING_ITEM` and are retried singly — the per-item contract holds even when the call was cut
+  // off. ⛔ Nothing is repaired and nothing is invented.
+  const entries: unknown[] = Array.isArray(list) ? list : salvageCompleteAnswerItems(body);
+  if (entries.length === 0) {
+    const reason = containerReason ?? "ANSWER_MISSING_ITEMS_ARRAY";
+    return { ok: false, reason, items: requested.map((identity) => ({ identity, ok: false, payload: null, reason })), missing: [...requested], extra: [] };
+  }
+  // ONE map from id → the FIRST item naming it. A duplicate id is not silently merged into a later
+  // item: the first answer is the one a model committed to.
+  const byId = new Map<string, Record<string, unknown>>();
+  const extra: string[] = [];
+  const requestedSet = new Set(requested);
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    const id = typeof item.id === "string" ? item.id : null;
+    if (id === null) continue;
+    if (!requestedSet.has(id)) { if (!extra.includes(id)) extra.push(id); continue; }
+    if (!byId.has(id)) byId.set(id, item);
+  }
+  const items: BatchAnswerItem[] = [];
+  const missing: string[] = [];
+  for (const identity of requested) {
+    const found = byId.get(identity);
+    if (!found) {
+      missing.push(identity);
+      items.push({ identity, ok: false, payload: null, reason: "MISSING_ITEM" });
+      continue;
+    }
+    const validated = validateExtractionPayload(found);
+    items.push({ identity, ok: validated.ok, payload: validated.payload, reason: validated.reason });
+  }
+  return { ok: true, reason: null, items, missing, extra };
+}
+
 /** Drop the identities a round COMPLETED, so the durable backlog only ever describes work that is
  *  still due. Without this the backlog would keep naming a section the store can already answer
  *  until the NEXT round's scan pruned it — a backlog that over-reports 「dirty」 is the mirror of the
@@ -426,6 +793,11 @@ export function applyExtraction(
   item: SemanticWorkItem,
   payload: unknown,
   meta: { servedModel: string; extractedAt: string; workspaceScope: string; canonicalizationVersion: string; extractionContract: string; promptSchema: string },
+  /** `rebuildIndex:false` is for the BATCHED caller: the object is still written immediately (the
+   *  fact), but the derived index is rebuilt ONCE after the batch instead of per item — a batched
+   *  round would otherwise re-read every object file 10× per call. The default is the routine's
+   *  proven write-through behaviour, unchanged. */
+  options?: { rebuildIndex?: boolean },
 ): { objectId: string; created: boolean; entries: number; tombstones: number } {
   const written = store.writeObject({
     fingerprint: item.fingerprint,
@@ -442,6 +814,10 @@ export function applyExtraction(
     extractedAt: meta.extractedAt,
     payload,
   });
+  if (options?.rebuildIndex === false) {
+    const stats = store.stats();
+    return { objectId: written.objectId, created: written.created, entries: stats.objects, tombstones: stats.tombstones };
+  }
   const rebuilt = store.rebuildIndex();
   return { objectId: written.objectId, created: written.created, entries: rebuilt.objectCount, tombstones: rebuilt.tombstoneCount };
 }
