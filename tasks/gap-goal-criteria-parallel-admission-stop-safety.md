@@ -46,3 +46,10 @@ resume    Apply one admission/stop correction at a time; rerun targeted gate-poo
 - `plugin/scripts/goal-driver.ts`
 - `plugin/test/goal-driver.test.mjs`
 - `tasks/gap-goal-criteria-parallel-admission-stop-safety.md`
+
+## Blocker
+
+**2026-12-18T09:11:54.368Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/8，剩余未勾 8）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
