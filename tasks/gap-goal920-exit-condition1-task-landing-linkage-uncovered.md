@@ -3,7 +3,7 @@ id: gap-goal920-exit-condition1-task-landing-linkage-uncovered
 title: GOAL-920 充分性 insufficient 跨整轮未变：退出条件①的「均由对应任务落地，并由 Provider ABI
   任务状态与可复核产物关联」在域五条 AC 零读数——无一条读 tasks/*.md 或 goal_ac，AC-989 已 achieved 而
   map-reduce 组件仍 ready ⇒ 提 option (a)：新加一条 AC（候选 AC-996）
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
