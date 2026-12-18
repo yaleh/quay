@@ -1,0 +1,26 @@
+{
+  "description": "Landing map for the pseudo task object materialized when the CLI help flag was parsed as a task id. Hard rule 5 (source completeness): every unique term of that file must have a canonical home BEFORE the file is removed. Terms are descriptive names, never path literals — this carrier is itself inside the scope of AC-997's reference scan, so writing the literal path here would make the criterion reject the retirement.",
+  "goal": "AC-997",
+  "task": "gap-retire-h-flag-task-object-landing-map",
+  "terms": [
+    "h-flag-pseudo-task-object",
+    "cli-help-flag-parsed-as-task-id",
+    "finding-shape-self-touch-entry",
+    "fourArtifacts-selfTouchOk-promotion-reading",
+    "spurious-empty-body-task-object"
+  ],
+  "map": {
+    "h-flag-pseudo-task-object": "goals/AC-997-the-h-task-object-is-retired-only-after-a-complete-landing-m.md",
+    "cli-help-flag-parsed-as-task-id": "packages/quay/bin/quay.ts",
+    "finding-shape-self-touch-entry": "docs/references/task-schema-canonical.md",
+    "fourArtifacts-selfTouchOk-promotion-reading": "plugin/scripts/ready-pool-check.ts",
+    "spurious-empty-body-task-object": "docs/references/task-schema-canonical.md"
+  },
+  "notes": {
+    "h-flag-pseudo-task-object": "The retired object itself. Its canonical statement of record is the goal criterion that requires the retirement to be proven by this map; the file has no independent semantics to preserve.",
+    "cli-help-flag-parsed-as-task-id": "The CLI surface that produced the spurious id: the help flag handling in the Core CLI entry point is the authority on what a task id argument may be.",
+    "finding-shape-self-touch-entry": "The finding-shape self-touch convention (a task listing its own file under Touches) is documented in the canonical task schema reference.",
+    "fourArtifacts-selfTouchOk-promotion-reading": "The fourArtifacts / selfTouchOk readings the pseudo object produced are defined by the author-to-ready promotion check in the ready-pool checker.",
+    "spurious-empty-body-task-object": "An empty-body task object with no recognized shape is the failure case the task-shape discipline describes; the canonical schema reference is its home."
+  }
+}
