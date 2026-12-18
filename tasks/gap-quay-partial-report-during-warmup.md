@@ -27,11 +27,11 @@ Add `report preview --warmup-run <id>` and a persisted preview revision keyed by
 
 ## Acceptance Criteria
 
-- [ ] `node --test plugin/test/quay-report-preview.test.mjs` proves a preview over a partial cache includes only verified extraction objects for its frozen snapshot, lists omitted sections with cause, carries `complete:false`, immutable revision identity and valid citations, and does not modify formal `latest.json`.
-- [ ] `node --test plugin/test/quay-report-latest-complete-only.test.mjs` proves queued/running/partial/failed/cancelled previews cannot move latest; after every eligible section has a valid extraction and actual Claude map/reduce plus citation validation succeeds, the complete report alone advances latest.
-- [ ] `node --test plugin/test/quay-report-preview-snapshot-revisions.test.mjs` proves a task edit after warmup snapshot marks that preview stale without rewriting it; a later snapshot creates a distinct revision and does not mix old/new namespace objects.
-- [ ] `node --test plugin/test/quay-report-preview-ui.test.mjs` proves the Quay report page distinguishes provisional preview from formal latest, exposes coverage and missing-section causes, supports workspace/run selection and source citations, and display-window filtering does not change the preview snapshot or promote it.
-- [ ] A real multi-workspace warmup with one incomplete and one completed project exposes a readable provisional preview for the incomplete workspace, keeps each project's formal latest unchanged, and publishes a formal latest only for the workspace whose full eligible snapshot has completed model synthesis and validation.
+- [x] `node --test plugin/test/quay-report-preview.test.mjs` proves a preview over a partial cache includes only verified extraction objects for its frozen snapshot, lists omitted sections with cause, carries `complete:false`, immutable revision identity and valid citations, and does not modify formal `latest.json`.
+- [x] `node --test plugin/test/quay-report-latest-complete-only.test.mjs` proves queued/running/partial/failed/cancelled previews cannot move latest; after every eligible section has a valid extraction and actual Claude map/reduce plus citation validation succeeds, the complete report alone advances latest.
+- [x] `node --test plugin/test/quay-report-preview-snapshot-revisions.test.mjs` proves a task edit after warmup snapshot marks that preview stale without rewriting it; a later snapshot creates a distinct revision and does not mix old/new namespace objects.
+- [x] `node --test plugin/test/quay-report-preview-ui.test.mjs` proves the Quay report page distinguishes provisional preview from formal latest, exposes coverage and missing-section causes, supports workspace/run selection and source citations, and display-window filtering does not change the preview snapshot or promote it.
+- [x] A real multi-workspace warmup with one incomplete and one completed project exposes a readable provisional preview for the incomplete workspace, keeps each project's formal latest unchanged, and publishes a formal latest only for the workspace whose full eligible snapshot has completed model synthesis and validation.
 
 ## DoD
 
@@ -43,6 +43,15 @@ During a real warmup, operators can view a useful, citation-checked provisional 
 - Service: `buildReportPreview` / `showReportPreview` / `previewStaleness` / `resolvePreviewWorkspace` / `listPreviewRuns` in `report/report-service.ts`. Coverage is derived from the warmup FROZEN snapshot ∩ the extraction cache; no live-store re-read. Omission causes: pending (retry still owed) / deferred / failed (attempts exhausted) / tombstoned / dangling.
 - Synthesis: the preview's map/reduce is the DETERMINISTIC path over hit objects only (`synthesis.modelCalls:0`, stated on every revision). The Plan's "real Claude report caller" half is the FORMAL run, which is the only writer of `latest`: `formalPublication.requiredBeforeLatest` names it, and a `complete:true` preview still cannot publish.
 - Surfaces: `quay report preview` (build / `--list` / `--show` / `--revision` / `--workspace` / `--no-write`), MCP `report_preview`, Web UI `GET /reports/preview`, `GET /reports/api/preview`, `GET /reports/api/previews`, `POST /reports/api/preview` (the only write path; GETs build in memory).
+
+## Evidence
+
+- `node --test plugin/test/quay-report-preview.test.mjs` → 1/1 pass (partial drain: 1 covered / 1 failed / 2 pending; `complete:false`; revision id stable on rebuild with `written:false`; `latest.json` byte-identical after both an absent and a published pointer).
+- `node --test plugin/test/quay-report-latest-complete-only.test.mjs` → 2/2 pass (AC2: six derived preview states all leave latest untouched; a `failAt:"verify"` formal run publishes nothing; the complete formal run with the model seam advances latest with `modelSynthesis.source:"model"`. AC5: a real `runWarmupCoordinator` over two workspaces, alpha complete / beta incomplete, readable beta preview with causes, both latests unchanged, then alpha's formal model run publishes latest and beta's stays absent).
+- `node --test plugin/test/quay-report-preview-snapshot-revisions.test.mjs` → 1/1 pass (post-snapshot edit ⇒ `stale` with changed identities and byte-identical revision; second snapshot ⇒ distinct id, predecessor = first revision, no snapshot-#1 object ids re-used, citations all snapshot-#2; tampering a stored revision reads `unreadable`).
+- `node --test plugin/test/quay-report-preview-ui.test.mjs` → 1/1 pass (`/reports/api/preview` + `/reports/preview`: provisional badge, coverage, omission causes, citation links, run + workspace selection, `from=2000-01-01..2000-01-02` hides items while the revision and latest stay byte-identical; POST persists the same revision and still publishes nothing).
+- Scoped gate `bash scripts/test.sh --for-task gap-quay-partial-report-during-warmup --allow-thin` → exit 0, 88/88 pass (includes all five AC tests).
+- CLI smoke on a real workspace (`quay report preview --root <ws> --warmup-run <id>`): `coverage 1/4 = 25.0%`, `pending=3`, `items=2 citations=2/2 valid · staleness current`, `formal latest: (none) (a preview never moves it)`; `--list` and `--show` read the same carrier.
 
 ## ADR-007 dark-axis record
 
