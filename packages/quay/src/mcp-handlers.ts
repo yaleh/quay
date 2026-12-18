@@ -31,11 +31,14 @@ import { MODEL_NAMESPACE_UNASSIGNED } from "./semantic/semantic-fingerprint.ts";
 // gap-quay-full-history-report-generation (GOAL-920 S3): the report RUN face — the SAME service the
 // CLI verb drives (`report/*`), so the two surfaces cannot answer differently.
 import {
+  buildReportPreview,
   executeReportRun,
   latestReport,
   prepareReportRun,
   resolveExtractionNamespace,
+  resolvePreviewWorkspace,
   showReport,
+  showReportPreview,
   validateReport,
   type ExtractionNamespace,
 } from "./report/report-service.ts";
@@ -1546,6 +1549,47 @@ export function registerReportHandlers(
         const snapshot = await readTaskSnapshot(client);
         const document = latestReport(cfg.workspaceRoot, snapshot.tasks);
         return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }], structuredContent: document as unknown as Record<string, unknown> };
+      } catch (err) {
+        return { isError: true, content: [{ type: "text" as const, text: (err as Error)?.message ?? String(err) }] };
+      }
+    }
+  );
+
+  // ── gap-quay-partial-report-during-warmup: PROVISIONAL previews ──────────────────────────────
+  // Same builder as `quay report preview` and the Web UI's `/reports/api/preview`: a preview covers
+  // only the warmup snapshot's already-extracted sections, names every omission with its cause, and
+  // ⛔ can never move `latest` (the document has no latest field; the formal run's write phase is
+  // the pointer's only writer).
+  server.registerTool(
+    "report_preview",
+    {
+      description:
+        "Build or read a PROVISIONAL preview of a semantic warmup run's FROZEN snapshot: every eligible section that already has a verified extraction is mapped/reduced and cited, every other section is listed with its cause (pending/deferred/failed/tombstoned/dangling). The document carries `provisional:true`, `complete:false|true`, coverage covered/eligible and an immutable `revisionId` (content-addressed; a predecessor link records coverage growth). It makes ZERO model calls and NEVER publishes `latest` — the formal report run (`report_run` with modelSynthesis) is the only pointer writer. Omit `warmupRun` to read the newest stored revision; pass `revision` to read one revision.",
+      inputSchema: {
+        warmupRun: z.string().optional().describe("Warmup run id (`quay semantic warmup status` lists them). Omit for the newest stored revision."),
+        revision: z.string().optional().describe("Read one stored preview revision by id instead of building."),
+        workspace: z.string().optional().describe("Multi-workspace warmup: the workspace name (or root) whose warmup run to preview."),
+        write: z.boolean().optional().describe("Persist the revision (default true). A revision is immutable: an unchanged coverage returns the same id and writes nothing."),
+      },
+    },
+    async ({ warmupRun, revision, workspace, write }) => {
+      try {
+        let root = cfg.workspaceRoot;
+        let runId = warmupRun ?? null;
+        if (workspace) {
+          const resolution = resolvePreviewWorkspace(root, workspace);
+          const doc = resolution.ok
+            ? (resolution.root ? buildReportPreview({ root: resolution.root, warmupRunId: runId ?? resolution.warmupRunId ?? "", write: write !== false }) : null)
+            : { command: "report preview", schema: "quay-report-preview-result/v1", evaluated: false, state: "absent", warmupRunId: null, workspace, reason: resolution.reason };
+          const payload = doc ?? { command: "report preview", schema: "quay-report-preview-result/v1", evaluated: false, state: "absent", warmupRunId: runId, workspace, reason: resolution.reason };
+          return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(payload, null, 2) }], structuredContent: payload as unknown as Record<string, unknown> };
+        }
+        if (revision || !runId) {
+          const shown = showReportPreview(root, { revisionId: revision ?? null, warmupRunId: runId });
+          return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(shown, null, 2) }], structuredContent: shown as unknown as Record<string, unknown> };
+        }
+        const built = buildReportPreview({ root, warmupRunId: runId, write: write !== false });
+        return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(built, null, 2) }], structuredContent: built as unknown as Record<string, unknown> };
       } catch (err) {
         return { isError: true, content: [{ type: "text" as const, text: (err as Error)?.message ?? String(err) }] };
       }

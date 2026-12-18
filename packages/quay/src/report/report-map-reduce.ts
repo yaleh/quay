@@ -237,6 +237,155 @@ export function buildReportUnits(options: BuildUnitsOptions): BuiltUnits {
   };
 }
 
+// ── PROVISIONAL PREVIEWS: the units a preview maps over (task gap-quay-partial-report-during-warmup) ──
+//
+// A preview covers exactly ONE frozen warmup snapshot. Its input is the warmup's `targets` (the
+// frozen eligible sections — task/slot/occurrence/fingerprint/sourceHash/canonical text), NOT a
+// `FrozenSnapshot`: the warmup already froze the sections, and re-freezing the live store here would
+// make a preview silently mix two instants (exactly what AC3 of this task forbids).
+//
+// The three-way difference from `buildReportUnits`:
+//   · only a section whose extraction RESOLVES (state `hit`) becomes an included unit; a miss is an
+//     OMISSION with a cause, never a unit carrying raw section text (a provisional preview over
+//     「the cache plus raw bodies」 would look complete while synthesising nothing);
+//   · the omitted identity keeps WHY it is missing (pending / deferred / failed / tombstoned /
+//     dangling), because 「not attempted yet」 and 「attempts exhausted」 are different operator
+//     readings;
+//   · an object id is carried on every included unit so the preview names its INPUTS (the set of
+//     cached extractions it was built from), which is what makes a later revision comparable.
+export type PreviewCause = "pending" | "deferred" | "failed" | "tombstoned" | "dangling";
+
+export interface PreviewOmission {
+  identity: string;
+  taskId: string;
+  slot: string;
+  occurrence: number;
+  sourceHash: string;
+  cause: PreviewCause;
+  /** The failure/deferral reason the drain recorded, when it recorded one; null ⇔ none. */
+  detail: string | null;
+}
+
+export interface PreviewCoverage {
+  /** Sections the warmup FROZE for this snapshot — the denominator. */
+  eligible: number;
+  /** Sections this preview covers (a verified extraction resolved AND was cited) — the numerator. */
+  covered: number;
+  /** covered / eligible; 1 when eligible is 0 (an empty snapshot is fully covered, not 0%). */
+  ratio: number;
+  pending: number;
+  deferred: number;
+  failed: number;
+  tombstoned: number;
+  dangling: number;
+}
+
+export interface PreviewIncludedSection {
+  identity: string;
+  taskId: string;
+  slot: string;
+  occurrence: number;
+  sourceHash: string;
+  objectId: string;
+}
+
+/** One frozen warmup target, structurally (the caller passes `WarmupTarget[]`). Deliberately NOT
+ *  imported from the warmup module: `report/` must not depend on the CLI's warmup implementation
+ *  for its types (the values are passed in by the caller). */
+export interface PreviewTarget {
+  identity: string;
+  taskId: string;
+  slot: string;
+  occurrence: number;
+  sourceHash: string;
+  fingerprint: string;
+  canonicalContent: string;
+}
+
+/** The store verdict a target's fingerprint resolved to (the semantic store's own four values). */
+export type PreviewResolve = { state: "hit"; objectId: string; payload: unknown } | { state: "miss" | "tombstoned" | "dangling" };
+
+export interface BuildPreviewUnitsOptions {
+  targets: readonly PreviewTarget[];
+  resolve: (fingerprint: string) => PreviewResolve;
+  /** Per-identity settlement facts from the drain's journal (failed / deferred / retry-pending),
+   *  by identity. */
+  settled?: ReadonlyMap<string, { cause: PreviewCause; detail: string | null }>;
+}
+
+export interface BuiltPreviewUnits {
+  units: ReportUnit[];
+  included: PreviewIncludedSection[];
+  omissions: PreviewOmission[];
+  coverage: PreviewCoverage;
+}
+
+function nonWhitespaceCount(text: string): number {
+  return text.replace(/\s+/g, "").length;
+}
+
+/**
+ * Build a preview's included units and its named omissions from ONE frozen warmup snapshot.
+ *
+ * A section is included ⇔ the store RESOLVES its fingerprint to a `hit` with an object id. The
+ * object's payload is carried as the unit's payload and the resolution is recorded in `included`;
+ * every other section lands in `omissions` with the most specific cause available:
+ *   journal `failed` > journal `deferred` > store `tombstoned` > store `dangling` > `pending`.
+ * (`pending` = 「the drain has not produced this extraction yet」 — the normal mid-warmup reading.)
+ */
+export function buildPreviewUnits(options: BuildPreviewUnitsOptions): BuiltPreviewUnits {
+  const units: ReportUnit[] = [];
+  const included: PreviewIncludedSection[] = [];
+  const omissions: PreviewOmission[] = [];
+  const coverage: PreviewCoverage = { eligible: 0, covered: 0, ratio: 0, pending: 0, deferred: 0, failed: 0, tombstoned: 0, dangling: 0 };
+  for (const target of options.targets) {
+    coverage.eligible += 1;
+    const resolved = options.resolve(target.fingerprint);
+    if (resolved.state === "hit") {
+      coverage.covered += 1;
+      included.push({
+        identity: target.identity,
+        taskId: target.taskId,
+        slot: target.slot,
+        occurrence: target.occurrence,
+        sourceHash: target.sourceHash,
+        objectId: resolved.objectId,
+      });
+      const citation: CitationRef = {
+        taskId: target.taskId,
+        slot: target.slot,
+        occurrence: target.occurrence,
+        sourceHash: target.sourceHash,
+        sectionKey: target.fingerprint,
+        objectId: resolved.objectId,
+      };
+      units.push({
+        unitId: target.identity,
+        citation,
+        text: renderExtractionText(resolved.payload) ?? target.canonicalContent,
+        state: "hit",
+        payload: resolved.payload,
+        nonWhitespaceChars: nonWhitespaceCount(target.canonicalContent),
+      });
+      continue;
+    }
+    const settled = options.settled?.get(target.identity) ?? null;
+    const cause: PreviewCause = settled ? settled.cause : resolved.state === "miss" ? "pending" : resolved.state;
+    coverage[cause] += 1;
+    omissions.push({
+      identity: target.identity,
+      taskId: target.taskId,
+      slot: target.slot,
+      occurrence: target.occurrence,
+      sourceHash: target.sourceHash,
+      cause,
+      detail: settled?.detail ?? null,
+    });
+  }
+  coverage.ratio = coverage.eligible === 0 ? 1 : coverage.covered / coverage.eligible;
+  return { units, included, omissions, coverage };
+}
+
 /** One covered item in the report: a claim (from an extraction) or a section (content without one). */
 export interface ReportItem {
   schema: typeof REPORT_ITEM_SCHEMA;
