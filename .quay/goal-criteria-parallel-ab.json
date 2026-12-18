@@ -1,0 +1,683 @@
+{
+  "schema": "quay-goal-criteria-parallel-ab/v1",
+  "task": "gap-goal-ring-criteria-parallel-controlled-ab",
+  "goal": "GOAL-921",
+  "goalAc": "AC-998",
+  "generatedAt": "2026-12-18T05:20:27.596Z",
+  "root": "/home/yale/work/quay-worktrees/gap-goal-ring-criteria-parallel-controlled-ab",
+  "method": {
+    "criteriaSet": "every AC of every active GOAL (same predicate as runGoalRound pass 1), minus pre-merge ACs",
+    "criterionRunner": "gateCriterion (the SAME function pass 1 calls; same timeout resolution, same gate ledger)",
+    "arms": "N=1 = today's serial await; N=4 = createOrderedGatePool width 4 over the SAME ordered criteria set",
+    "armsRunOrder": [
+      "N=1",
+      "N=4"
+    ],
+    "fingerprint": "sha256 over the ordered (AC id \\u0000 criterion text) list",
+    "metrics": "criteria_phase_ms and timeout_count are the ONLY adoption inputs; criteria_count / host_load / windows are recorded for reading, never substituted for them",
+    "timeoutCount": "criteria whose gate verdict carried cause=timeout (the acceptance runner's own cause vocabulary)",
+    "comparability": "both arms' host load readable AND both arms completed AND the two observed 1m-load ranges overlap (no numeric threshold)"
+  },
+  "criteria_set_fingerprint": "de3bb25d601128ab8755c89a335801c938056c3110083126d7b2e738a4907c07",
+  "criteria_set": [
+    "AC-957",
+    "AC-958",
+    "AC-959",
+    "AC-960",
+    "AC-961",
+    "AC-962",
+    "AC-963",
+    "AC-964",
+    "AC-965",
+    "AC-966",
+    "AC-967",
+    "AC-968",
+    "AC-970",
+    "AC-971",
+    "AC-972",
+    "AC-973",
+    "AC-974",
+    "AC-975",
+    "AC-976",
+    "AC-977",
+    "AC-978",
+    "AC-979",
+    "AC-981",
+    "AC-982",
+    "AC-983",
+    "AC-984",
+    "AC-985",
+    "AC-986",
+    "AC-987",
+    "AC-988",
+    "AC-992",
+    "AC-989",
+    "AC-990",
+    "AC-991",
+    "AC-993",
+    "AC-994",
+    "AC-995",
+    "AC-996",
+    "AC-997",
+    "AC-998"
+  ],
+  "criteria_count": 40,
+  "arms": [
+    {
+      "n": 1,
+      "criteria_set_fingerprint": "de3bb25d601128ab8755c89a335801c938056c3110083126d7b2e738a4907c07",
+      "criteria_count": 40,
+      "criteria_phase_ms": 142608,
+      "timeout_count": 0,
+      "window_start": "2026-12-18T05:16:56.169Z",
+      "window_end": "2026-12-18T05:19:18.777Z",
+      "host_load": {
+        "evaluated": true,
+        "cause": null,
+        "samples": 73,
+        "loadavg_1m": {
+          "min": 51.08,
+          "mean": 53.885753424657516,
+          "max": 57.56
+        },
+        "cpu_psi_avg10": {
+          "min": 1,
+          "mean": 1.3147945205479454,
+          "max": 2.02
+        },
+        "parallelism": 128
+      },
+      "criteria": [
+        {
+          "id": "AC-957",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 2537
+        },
+        {
+          "id": "AC-958",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 1539
+        },
+        {
+          "id": "AC-959",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 9966
+        },
+        {
+          "id": "AC-960",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 7683
+        },
+        {
+          "id": "AC-961",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 11401
+        },
+        {
+          "id": "AC-962",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 26067
+        },
+        {
+          "id": "AC-963",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 1559
+        },
+        {
+          "id": "AC-964",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 31396
+        },
+        {
+          "id": "AC-965",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 5500
+        },
+        {
+          "id": "AC-966",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 2931
+        },
+        {
+          "id": "AC-967",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 1606
+        },
+        {
+          "id": "AC-968",
+          "goal": "GOAL-918",
+          "verdict": "fail",
+          "cause": null,
+          "ms": 539
+        },
+        {
+          "id": "AC-970",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 519
+        },
+        {
+          "id": "AC-971",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 510
+        },
+        {
+          "id": "AC-972",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 1432
+        },
+        {
+          "id": "AC-973",
+          "goal": "GOAL-918",
+          "verdict": "fail",
+          "cause": null,
+          "ms": 534
+        },
+        {
+          "id": "AC-974",
+          "goal": "GOAL-918",
+          "verdict": "fail",
+          "cause": null,
+          "ms": 545
+        },
+        {
+          "id": "AC-975",
+          "goal": "GOAL-918",
+          "verdict": "fail",
+          "cause": null,
+          "ms": 526
+        },
+        {
+          "id": "AC-976",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 534
+        },
+        {
+          "id": "AC-977",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 542
+        },
+        {
+          "id": "AC-978",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 905
+        },
+        {
+          "id": "AC-979",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 685
+        },
+        {
+          "id": "AC-981",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 569
+        },
+        {
+          "id": "AC-982",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 3540
+        },
+        {
+          "id": "AC-983",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 562
+        },
+        {
+          "id": "AC-984",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 527
+        },
+        {
+          "id": "AC-985",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 568
+        },
+        {
+          "id": "AC-986",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 513
+        },
+        {
+          "id": "AC-987",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 18870
+        },
+        {
+          "id": "AC-988",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 800
+        },
+        {
+          "id": "AC-992",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 546
+        },
+        {
+          "id": "AC-989",
+          "goal": "GOAL-920",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 491
+        },
+        {
+          "id": "AC-990",
+          "goal": "GOAL-920",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 2477
+        },
+        {
+          "id": "AC-991",
+          "goal": "GOAL-920",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 578
+        },
+        {
+          "id": "AC-993",
+          "goal": "GOAL-920",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 512
+        },
+        {
+          "id": "AC-994",
+          "goal": "GOAL-920",
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 451
+        },
+        {
+          "id": "AC-995",
+          "goal": "GOAL-921",
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 492
+        },
+        {
+          "id": "AC-996",
+          "goal": "GOAL-921",
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 553
+        },
+        {
+          "id": "AC-997",
+          "goal": "GOAL-921",
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 580
+        },
+        {
+          "id": "AC-998",
+          "goal": "GOAL-921",
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 523
+        }
+      ]
+    },
+    {
+      "n": 4,
+      "criteria_set_fingerprint": "de3bb25d601128ab8755c89a335801c938056c3110083126d7b2e738a4907c07",
+      "criteria_count": 40,
+      "criteria_phase_ms": 68818,
+      "timeout_count": 0,
+      "window_start": "2026-12-18T05:19:18.778Z",
+      "window_end": "2026-12-18T05:20:27.596Z",
+      "host_load": {
+        "evaluated": true,
+        "cause": null,
+        "samples": 36,
+        "loadavg_1m": {
+          "min": 51.36,
+          "mean": 53.86305555555552,
+          "max": 55.74
+        },
+        "cpu_psi_avg10": {
+          "min": 1,
+          "mean": 1.1319444444444444,
+          "max": 1.43
+        },
+        "parallelism": 128
+      },
+      "criteria": [
+        {
+          "id": "AC-957",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 2481
+        },
+        {
+          "id": "AC-958",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 1417
+        },
+        {
+          "id": "AC-959",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 9993
+        },
+        {
+          "id": "AC-960",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 8132
+        },
+        {
+          "id": "AC-961",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 11665
+        },
+        {
+          "id": "AC-962",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 26294
+        },
+        {
+          "id": "AC-963",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 1608
+        },
+        {
+          "id": "AC-964",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 31004
+        },
+        {
+          "id": "AC-965",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 4748
+        },
+        {
+          "id": "AC-966",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 2595
+        },
+        {
+          "id": "AC-967",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 1691
+        },
+        {
+          "id": "AC-968",
+          "goal": "GOAL-918",
+          "verdict": "fail",
+          "cause": null,
+          "ms": 482
+        },
+        {
+          "id": "AC-970",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 528
+        },
+        {
+          "id": "AC-971",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 560
+        },
+        {
+          "id": "AC-972",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 1474
+        },
+        {
+          "id": "AC-973",
+          "goal": "GOAL-918",
+          "verdict": "fail",
+          "cause": null,
+          "ms": 551
+        },
+        {
+          "id": "AC-974",
+          "goal": "GOAL-918",
+          "verdict": "fail",
+          "cause": null,
+          "ms": 555
+        },
+        {
+          "id": "AC-975",
+          "goal": "GOAL-918",
+          "verdict": "fail",
+          "cause": null,
+          "ms": 552
+        },
+        {
+          "id": "AC-976",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 558
+        },
+        {
+          "id": "AC-977",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 536
+        },
+        {
+          "id": "AC-978",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 703
+        },
+        {
+          "id": "AC-979",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 698
+        },
+        {
+          "id": "AC-981",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 547
+        },
+        {
+          "id": "AC-982",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 3454
+        },
+        {
+          "id": "AC-983",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 596
+        },
+        {
+          "id": "AC-984",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 522
+        },
+        {
+          "id": "AC-985",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 546
+        },
+        {
+          "id": "AC-986",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 523
+        },
+        {
+          "id": "AC-987",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 19261
+        },
+        {
+          "id": "AC-988",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 757
+        },
+        {
+          "id": "AC-992",
+          "goal": "GOAL-918",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 522
+        },
+        {
+          "id": "AC-989",
+          "goal": "GOAL-920",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 543
+        },
+        {
+          "id": "AC-990",
+          "goal": "GOAL-920",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 2500
+        },
+        {
+          "id": "AC-991",
+          "goal": "GOAL-920",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 559
+        },
+        {
+          "id": "AC-993",
+          "goal": "GOAL-920",
+          "verdict": "pass",
+          "cause": null,
+          "ms": 641
+        },
+        {
+          "id": "AC-994",
+          "goal": "GOAL-920",
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 574
+        },
+        {
+          "id": "AC-995",
+          "goal": "GOAL-921",
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 542
+        },
+        {
+          "id": "AC-996",
+          "goal": "GOAL-921",
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 504
+        },
+        {
+          "id": "AC-997",
+          "goal": "GOAL-921",
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 519
+        },
+        {
+          "id": "AC-998",
+          "goal": "GOAL-921",
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 541
+        }
+      ]
+    }
+  ],
+  "verdict": "adopt",
+  "reason": null
+}

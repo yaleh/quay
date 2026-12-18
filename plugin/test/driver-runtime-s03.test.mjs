@@ -115,6 +115,96 @@ test("gap-driver-status-misreports — 负控制：未被 anchor 点名的 kind 
 });
 
 
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-meta-anchorhosts-2：活 anchor **没在回读面点名**、但该 kind 自己的轮载体在静默窗内推进过
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// 现场（任务 Finding，meta-driver 机械采集 2026-12-18T05:00:10Z）：`drivers.promotion.running=false`，
+// 而同一刻六个 kind 里五个的**自己的 round 载体**在 54–74s 前刚推进过（promotion 的 lastRoundOutcome
+// 还是 verified）。旧实现把 hostAlive 完全押在「anchor.json 的 kinds 点名」+「逐 kind pid 载体」上，
+// 于是一个 live anchor **实际在循环**、只是回读面没点名的 kind 被读成 `running:false` / `driver_alive:false`
+// ——「未按发布态托管」与「循环死了」在 handler-routing 轴上同形（硬规则 4b/3b）。
+//
+// 本测试钉住第三条证据：**anchor 进程活着 ∧ 该 kind 自己的轮心跳在静默窗内推进过 ⇒ 不报 false**；
+// 同时用四条边界证明它**不是 blanket true**：载体缺失（本文件）、载体陈旧 / anchor 死 / 逐 kind pid
+// 载体上另有一个活着的 legacy 进程（下一个 test 的三条）都必须仍读 false。
+test("gap-meta-anchorhosts-2 — 活 anchor 未点名该 kind，但它自己的 round 载体在静默窗内推进过 ⇒ running=true（⛔ 不报假死）", (t) => {
+  // ⚠️ 夹具的关键：`anchor.json` 的 kinds 里**没有** promotion，且**故意不写** `.quay/promotion-driver.pid`
+  // （逐 kind 载体缺失正是缺陷的触发形态）——两条旧判据在这里都给不出「hosted」。
+  const root = writeAnchorHostedRoot("progress-evidence", ["worker"]);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const q = path.join(root, ".quay");
+  assert.equal(fs.existsSync(path.join(q, "promotion-driver.pid")), false, "夹具：逐 kind pid 载体确实不存在");
+
+  // 负控制①（同一夹具的「没有推进证据」半边）：载体还没写 ⇒ 不得凭空报「在跑」，心跳落独立的未评估态。
+  const before = aliveness(root, "promotion");
+  assert.equal(before.running, false, "没有推进证据 ⇒ ⛔ 不得报在跑（防 blanket true）");
+  assert.equal(before.driverAlive, false, "没有推进证据 ⇒ 承载进程那一半也不得凭空报活");
+  assert.equal(before.heartbeat.state, "not-evaluated", "无载体 ⇒ 第三态（⛔ 不落 stalled/advancing）");
+  assert.equal(before.heartbeat.reason, "no-carrier");
+
+  // 生产形状：该 kind **自己的** round 载体刚刚推进过一条（Finding 实测 54–74s）。
+  fs.writeFileSync(
+    path.join(q, "promotion-round.jsonl"),
+    JSON.stringify({ ts: new Date().toISOString(), runId: "dr-anchor-progress-evidence" }) + "\n",
+    "utf8",
+  );
+
+  const a = aliveness(root, "promotion");
+  assert.equal(a.host, "anchor", "活 anchor 是承载该循环的宿主");
+  assert.equal(a.anchorPid, process.pid);
+  assert.equal(a.driverPid, process.pid, "承载进程 = anchor（⛔ 不是「pid 载体里碰巧写了谁」）");
+  assert.equal(a.driverAlive, true, "载体在推进 + anchor 活着 ⇒ 承载进程报活（server.ts 的消费点）");
+  assert.equal(a.running, true, "⛔ 不得报 running:false（这正是任务 Finding 的核心）");
+  assert.equal(a.heartbeat.state, "advancing", "该 kind 自己的心跳在推进");
+  assert.equal(a.deaths.includes("kind_heartbeat_stalled"), false, "推进中的 kind 不得报停摆");
+});
+
+test("gap-meta-anchorhosts-2 — 负控制：anchor 死 / 载体陈旧 / 载体缺失 ⇒ 仍读 false（⛔ 第三条证据不是 blanket true）", (t) => {
+  // ① 活 anchor + **陈旧**载体（超过静默上限）：⛔ 不得把「很久以前推进过」当成「在跑」。
+  const rootA = writeAnchorHostedRoot("progress-stale", ["worker"]);
+  t.after(() => fs.rmSync(rootA, { recursive: true, force: true }));
+  const limitMs = 2 * 60 * 60_000; // 生产缺省（kindSilenceMs）；本夹具用 3× 上限的静默
+  fs.writeFileSync(
+    path.join(rootA, ".quay", "promotion-round.jsonl"),
+    JSON.stringify({ ts: new Date(Date.now() - 3 * limitMs).toISOString(), runId: "dr-stale" }) + "\n",
+    "utf8",
+  );
+  const stale = aliveness(rootA, "promotion");
+  assert.equal(stale.running, false, "静默超过上限 ⇒ 不得凭借「载体存在」报在跑");
+  assert.equal(stale.host, "supervisor", "未点名且无新鲜证据 ⇒ 回落 legacy 形态");
+  assert.equal(stale.heartbeat.state, "not-evaluated", "没有活着的宿主承载 ⇒ 未评估（⛔ 不是 advancing）");
+
+  // ② **anchor 已死** + 新鲜载体：⛔ 不得把推进归因给一个不存在的宿主（AC 点名的 anchor-dead 负控制）。
+  const rootB = writeAnchorHostedRoot("progress-deadanchor", ["worker"], { anchorPid: Number(deadPid()) });
+  t.after(() => fs.rmSync(rootB, { recursive: true, force: true }));
+  fs.writeFileSync(
+    path.join(rootB, ".quay", "promotion-round.jsonl"),
+    JSON.stringify({ ts: new Date().toISOString(), runId: "dr-dead-anchor" }) + "\n",
+    "utf8",
+  );
+  const dead = aliveness(rootB, "promotion");
+  assert.equal(dead.anchorPid, null, "anchor 死 ⇒ 没有可归因的宿主 pid");
+  assert.equal(dead.host, "supervisor");
+  assert.equal(dead.running, false, "anchor 死 ⇒ ⛔ 不得报在跑");
+  assert.equal(dead.heartbeat.reason, "no-host", "没人在跑 ⇒ 具名未评估（⛔ 不是 stalled）");
+
+  // ③ 活 anchor + 新鲜载体，但逐 kind pid 载体写着**另一个活着的进程** ⇒ 那是「谁在跑」的直接反证，
+  //    ⛔ 不得把推进归因给 anchor（legacy→anchor 迁移期的孤儿循环形态）。
+  const rootC = writeAnchorHostedRoot("progress-legacyclaim", ["worker"]);
+  t.after(() => fs.rmSync(rootC, { recursive: true, force: true }));
+  writePidFile(path.join(rootC, ".quay", "promotion-driver.pid"), 1); // pid 1：活着，且 ≠ anchor pid
+  assert.notEqual(process.pid, 1, "夹具前提：legacy 载体指向的不是 anchor 自己");
+  fs.writeFileSync(
+    path.join(rootC, ".quay", "promotion-round.jsonl"),
+    JSON.stringify({ ts: new Date().toISOString(), runId: "dr-legacy-claimant" }) + "\n",
+    "utf8",
+  );
+  const legacy = aliveness(rootC, "promotion");
+  assert.equal(legacy.host, "supervisor", "有活的 legacy 载体 ⇒ ⛔ 不归因给 anchor");
+  assert.equal(legacy.driverPid, 1, "承载进程读数仍是 legacy 载体上的那个 pid");
+  assert.equal(legacy.running, false, "旧形态无 supervisor ⇒ 孤儿 driver ⛔ 不算在跑（既有 AC3(b) 语义）");
+});
+
 test("gap-driver-status-misreports — AC2 交叉核对：`status --json` 同时给出 host/alive 与独立的载体新鲜度直接量", (t) => {
   const root = makeRoot("anchorhosted");
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

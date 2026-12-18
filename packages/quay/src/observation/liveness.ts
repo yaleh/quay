@@ -16,6 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
+import YAML from "yaml";
 import { readProcCmdlineText } from "../kernel/proc-identity.ts";
 import { TASK_STATUS } from "../core/types.ts";
 import {
@@ -26,7 +27,9 @@ import {
   WORKER_ROUND_REL,
   FAN_IN_LOCK_EVENTS_REL,
   FULL_SUITE_STATE_REL,
+  PROFILES_REL,
   WORKER_PROCESS_NAME,
+  WORKER_ROLE_NAME,
 } from "./model.ts";
 import type { InFlightPhase, InFlightTask, RunLiveness, SuiteStateView } from "./model.ts";
 import { parseWorkerOutcomeRecords, readCarrierText } from "./records.ts";
@@ -141,23 +144,162 @@ export interface LiveWorker {
   repoRoot: string | null;
 }
 
+/**
+ * Every outcome `resolveWorkerProcessName` can produce. It is an ENUM, not a boolean
+ * "did profiles resolve": 「没有 profiles 文件」「profiles 读不懂」「有 roles 但没有 task-worker」
+ * 「有 role 但 name 缺失/为空」are four different operational facts with four different repairs, and a
+ * boolean collapses all of them into the same value as 「profiles 解析成功」 (硬规则 3 / 3b).
+ */
+export type WorkerProcessNameState =
+  /** The caller handed the name in (`{ workerProcessName }`) — no carrier was consulted. */
+  | "caller-override"
+  /** `roles["task-worker"].name` read out of THIS workspace's `.quay/profiles.yml`. */
+  | "resolved"
+  /** No workspace root was supplied — there is nothing to resolve against. */
+  | "no-root"
+  /** `.quay/profiles.yml` does not exist in this workspace (ENOENT). */
+  | "profiles-absent"
+  /** `.quay/profiles.yml` exists but the read failed (EACCES/EISDIR/…) — exists ≠ readable. */
+  | "profiles-unreadable"
+  /** `.quay/profiles.yml` was read but is not parseable YAML. */
+  | "profiles-invalid-yaml"
+  /** Parsed, but the document is not a mapping (e.g. a list / a scalar / null). */
+  | "profiles-invalid-shape"
+  /** Parsed mapping, but it declares no `roles["task-worker"]` entry. */
+  | "role-missing"
+  /** The role exists but carries no string `name` field. */
+  | "role-name-missing"
+  /** The role exists and `name` is a string but empty/whitespace-only (an EMPTY name would match
+   *  every cmdline as a substring — 空 role 名不得被当作有效名字). */
+  | "role-name-empty";
+
+/**
+ * The worker process-name reading: WHICH `-n` name this workspace's worker cmdlines carry, and
+ * WHERE that answer came from.
+ *
+ * `name` is ALWAYS a usable string (fail-soft: the scan must not stop existing because a carrier is
+ * broken), but `state` is what tells a caller whether the string is this workspace's own declared
+ * name (`resolved`) or the compatibility default that was used BECAUSE the carrier could not be read.
+ * A caller that must distinguish 「扫描成功且 0 个 worker」 from 「名字没读出来 ⇒ 扫描结果不可信」 reads
+ * `state`; ⛔ it must never infer that distinction from `name` or from an empty worker list.
+ */
+export interface WorkerProcessNameReading {
+  state: WorkerProcessNameState;
+  /** The `-n` name the scan matched on. Never empty. */
+  name: string;
+  /** True ONLY when `name` came from this workspace's `.quay/profiles.yml` (`state === "resolved"`). */
+  fromProfiles: boolean;
+  /** Absolute path of the profile carrier consulted, or null when none was (no-root/override). */
+  profilesPath: string | null;
+  /** Human-readable cause for a non-`resolved` state; null for `resolved`/`caller-override`. */
+  reason: string | null;
+}
+
+/**
+ * Resolve the worker process `-n` name from a workspace's own `.quay/profiles.yml`
+ * (`roles["task-worker"].name`) — the name `plugin/scripts/worker-driver.ts` actually passes to
+ * `claude -n` when it spawns a worker (via profile-policy's `resolveRole(config, "task-worker").name`).
+ *
+ * 🔴 WHY (gap-observation-worker-process-name-from-profiles, sibling of the plugin-side fix
+ * gap-reconcile-finalizes-live-worker-as-exited-and-double-dispatches-same-task): the Core `/proc`
+ * scan required the cmdline to contain the literal `quay-task-worker`. Every third-party project
+ * names its worker after itself (claudecodeui → `claudecodeui-task-worker`), so a REAL, busy worker
+ * never even reached the `Task:` / `Repo root:` parsing — the In-flight UI rendered empty while a
+ * task was actively being worked. 硬规则 4b: a literal that depends on the host is not "the" name.
+ *
+ * The fallback direction is deliberate: an unreadable carrier degrades to the historical
+ * `WORKER_PROCESS_NAME` rather than to "no name", because the display surface must keep working and
+ * root scoping (`Repo root:`) independently excludes other projects' workers. What the fallback is
+ * NOT allowed to do is look like a successful resolution — that is what `state` prevents.
+ */
+export function resolveWorkerProcessName(
+  root: string | null | undefined,
+  { profilesRel = PROFILES_REL }: { profilesRel?: string } = {},
+): WorkerProcessNameReading {
+  const fallback = (state: WorkerProcessNameState, reason: string, profilesPath: string | null): WorkerProcessNameReading => ({
+    state,
+    name: WORKER_PROCESS_NAME,
+    fromProfiles: false,
+    profilesPath,
+    reason,
+  });
+
+  if (!root) {
+    return fallback("no-root", "no workspace root was supplied — there is no .quay/profiles.yml to resolve against", null);
+  }
+  const profilesPath = path.join(root, profilesRel);
+
+  let text: string;
+  try {
+    text = fs.readFileSync(profilesPath, "utf8");
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    const msg = err instanceof Error ? err.message : String(err);
+    if (code === "ENOENT") {
+      return fallback("profiles-absent", `${profilesPath} does not exist — this workspace declares no worker name, falling back to "${WORKER_PROCESS_NAME}"`, profilesPath);
+    }
+    return fallback("profiles-unreadable", `${profilesPath} exists but could not be read (${msg}) — falling back to "${WORKER_PROCESS_NAME}"`, profilesPath);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = YAML.parse(text);
+  } catch (err) {
+    return fallback("profiles-invalid-yaml", `${profilesPath} is not valid YAML (${err instanceof Error ? err.message : String(err)}) — falling back to "${WORKER_PROCESS_NAME}"`, profilesPath);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return fallback("profiles-invalid-shape", `${profilesPath} is not a YAML mapping (got ${Array.isArray(parsed) ? "array" : parsed === null ? "null" : typeof parsed}) — falling back to "${WORKER_PROCESS_NAME}"`, profilesPath);
+  }
+  const roles = (parsed as Record<string, unknown>).roles;
+  if (!roles || typeof roles !== "object" || Array.isArray(roles)) {
+    return fallback("role-missing", `${profilesPath} declares no \`roles\` mapping — falling back to "${WORKER_PROCESS_NAME}"`, profilesPath);
+  }
+  const role = (roles as Record<string, unknown>)[WORKER_ROLE_NAME];
+  if (!role || typeof role !== "object" || Array.isArray(role)) {
+    return fallback("role-missing", `${profilesPath} declares no \`roles.${WORKER_ROLE_NAME}\` role — falling back to "${WORKER_PROCESS_NAME}"`, profilesPath);
+  }
+  const name = (role as Record<string, unknown>).name;
+  if (typeof name !== "string") {
+    return fallback("role-name-missing", `${profilesPath} \`roles.${WORKER_ROLE_NAME}\` declares no string \`name\` — falling back to "${WORKER_PROCESS_NAME}"`, profilesPath);
+  }
+  if (name.trim().length === 0) {
+    // An EMPTY name must never be handed to the scan: `cmdline.includes("")` is true for EVERY
+    // process ⇒ every process would be probed for `Task:` and the workspace would claim unrelated ones.
+    return fallback("role-name-empty", `${profilesPath} \`roles.${WORKER_ROLE_NAME}.name\` is empty — falling back to "${WORKER_PROCESS_NAME}"`, profilesPath);
+  }
+  return { state: "resolved", name, fromProfiles: true, profilesPath, reason: null };
+}
+
 /** Extract a task id from a worker process cmdline (the prompt carries `Task: <id>. Repo root: …`).
- *  Pure; null when the cmdline is not a worker or carries no `Task:` marker. */
-export function workerTaskIdFromCmdline(cmdline: string): string | null {
-  if (!cmdline.includes(WORKER_PROCESS_NAME)) return null;
+ *  Pure; null when the cmdline is not a worker or carries no `Task:` marker.
+ *
+ *  `workerProcessName` is the workspace's `-n` worker name (see `resolveWorkerProcessName`); it
+ *  DEFAULTS to `WORKER_PROCESS_NAME` so callers that predate per-workspace names keep working —
+ *  ⛔ but every production caller must pass the resolved name, or a renamed project silently reads
+ *  as "no workers" (the exact defect this parameter exists to remove). */
+export function workerTaskIdFromCmdline(cmdline: string, workerProcessName: string = WORKER_PROCESS_NAME): string | null {
+  if (!matchesWorkerName(cmdline, workerProcessName)) return null;
   const m = /Task:\s*([A-Za-z0-9_-]+)/.exec(cmdline);
   return m ? m[1] : null;
 }
 
+/** Does this cmdline belong to a worker of the given `-n` name? An EMPTY name answers false for every
+ *  input (硬规则 3b: an empty needle is not a wildcard — `"".includes`-style matching would make every
+ *  process a candidate and let this workspace claim unrelated ones). */
+function matchesWorkerName(cmdline: string, workerProcessName: string): boolean {
+  if (typeof workerProcessName !== "string" || workerProcessName.length === 0) return false;
+  return cmdline.includes(workerProcessName);
+}
+
 /** Extract the workspace root a worker process declares (`Repo root: <path>.` — the machine-generated
  *  sentence in worker-driver.ts's dispatch prompt, `Task: … . Repo root: … .`). Pure; null when the
- *  cmdline is not a worker or carries no marker.
+ *  cmdline is not a worker (by `workerProcessName`, resolved per workspace) or carries no marker.
  *
  *  The marker is terminated by the sentence's `. ` — the path itself may contain dots, so the capture
  *  is lazy up to a `.` followed by whitespace/end (a greedy `\S+` would swallow the sentence period).
  *  Trailing slashes are stripped so `/x/y` and `/x/y/` compare equal. */
-export function workerRepoRootFromCmdline(cmdline: string): string | null {
-  if (!cmdline.includes(WORKER_PROCESS_NAME)) return null;
+export function workerRepoRootFromCmdline(cmdline: string, workerProcessName: string = WORKER_PROCESS_NAME): string | null {
+  if (!matchesWorkerName(cmdline, workerProcessName)) return null;
   const m = /Repo root:\s*(\S+?)\.(?:\s|$)/.exec(cmdline);
   if (!m) return null;
   const p = m[1].replace(/\/+$/, "");
@@ -182,17 +324,36 @@ function procStartTimeMs(procDir: string, pid: string, btimeSec: number | null):
   }
 }
 
-/** Scan `/proc` for live worker processes: every cmdline carrying `quay-task-worker` + `Task: <id>`
- *  is a running worker (方向二 — the only carrier for a first-dispatched worker, which has no outcome
- *  record yet). `procDir` is a test seam. /proc unreadable ⇒ [] (hard rule ③b: read-fail is NOT
- *  "no live workers" — but for the display surface failing closed to "nothing shown" is the safe
- *  direction, and the caller gates this on workerDriverActive so a non-worker workspace never scans).
+/** The `/proc` scan's full reading — the workers PLUS the two facts a caller needs in order to tell
+ *  「confirmed zero」 from 「could not evaluate」 (硬规则 3b):
+ *   · `processName` — which `-n` name was matched, and whether it came from this workspace's profile
+ *     carrier (`resolveWorkerProcessName`);
+ *   · `procState` — whether `/proc` itself was readable.
+ *  `readLiveWorkerProcesses` is the array projection of this reading, kept for its existing callers. */
+export interface LiveWorkerScan {
+  workers: LiveWorker[];
+  processName: WorkerProcessNameReading;
+  procState: "ok" | "unreadable";
+  procDir: string;
+}
+
+/**
+ * Scan `/proc` for live worker processes: every cmdline carrying the workspace's worker `-n` name +
+ * `Task: <id>` is a running worker (方向二 — the only carrier for a first-dispatched worker, which has
+ * no outcome record yet). `procDir` is a test seam.
+ *
+ * The `-n` name is NOT a literal: it is `workerProcessName` when the caller passes one, else the name
+ * this workspace's own `.quay/profiles.yml` declares (`roles["task-worker"].name`), else the
+ * compatibility default (`WORKER_PROCESS_NAME`) with a named reason — see `resolveWorkerProcessName`.
+ * 🔴 A hardcoded `quay-task-worker` made every renamed project (claudecodeui, quay-fleet) read as
+ * 「零 worker 在跑」 while a worker was busy: its cmdline never matched, so it never reached the
+ * `Task:`/`Repo root:` parsing at all.
  *
  *  WORKSPACE SCOPING (gap-observation-hardcodes-quay-worktrees-ignoring-config-worktree-root):
- *  `/proc` is HOST-GLOBAL — the `quay-task-worker` cmdline carries no workspace identity of its own.
- *  Before this, `workerDriverActive(root)` was the only gate, and it says "THIS workspace has a
- *  driver", NOT "these processes belong to THIS workspace". Measured 2026-09-13: the third-party
- *  project /home/yale/work/quay-fleet (0 tasks, 0 workflow-events, empty `in_flight_tasks`) reported
+ *  `/proc` is HOST-GLOBAL — a worker cmdline carries no workspace identity of its own. Before this,
+ *  `workerDriverActive(root)` was the only gate, and it says "THIS workspace has a driver", NOT
+ *  "these processes belong to THIS workspace". Measured 2026-09-13: the third-party project
+ *  /home/yale/work/quay-fleet (0 tasks, 0 workflow-events, empty `in_flight_tasks`) reported
  *  「在飞 5」 — five of the quay checkout's workers, found by the unscoped scan. `root`, when given,
  *  filters to workers whose cmdline's own `Repo root:` is this workspace.
  *
@@ -201,10 +362,25 @@ function procStartTimeMs(procDir: string, pid: string, btimeSec: number | null):
  *  bounded — the process signal is a SUPPLEMENT to the driver's own carriers (round
  *  `in_flight_tasks` / outcome records), so an unattributable worker degrades to the carrier view
  *  rather than disappearing outright. Omitting `root` keeps the raw host-wide scan (tests / callers
- *  that want the unscoped set). */
-export function readLiveWorkerProcesses(procDir: string = "/proc", { root = null }: { root?: string | null } = {}): LiveWorker[] {
+ *  that want the unscoped set).
+ *
+ *  /proc unreadable ⇒ `{procState:"unreadable", workers: []}` — the named reading says WHY the array
+ *  is empty; the array-only projection still fails closed to "nothing shown" (the display direction).
+ */
+export function scanLiveWorkerProcesses(
+  procDir: string = "/proc",
+  { root = null, workerProcessName = null }: { root?: string | null; workerProcessName?: string | null } = {},
+): LiveWorkerScan {
+  // An explicit name wins and costs no carrier read; otherwise the workspace's own carrier decides.
+  const processName: WorkerProcessNameReading =
+    typeof workerProcessName === "string" && workerProcessName.length > 0
+      ? { state: "caller-override", name: workerProcessName, fromProfiles: false, profilesPath: null, reason: null }
+      : resolveWorkerProcessName(root);
+  const name = processName.name;
+
   let entries: string[];
-  try { entries = fs.readdirSync(procDir); } catch { return []; }
+  try { entries = fs.readdirSync(procDir); }
+  catch { return { workers: [], processName, procState: "unreadable", procDir }; }
   let btimeSec: number | null = null;
   try {
     const statText = fs.readFileSync(path.join(procDir, "stat"), "utf8");
@@ -220,9 +396,9 @@ export function readLiveWorkerProcesses(procDir: string = "/proc", { root = null
     const text = readProcCmdlineText(e, procDir);
     if (text === null) continue;
     const cmdline = text.trim();
-    const taskId = workerTaskIdFromCmdline(cmdline);
+    const taskId = workerTaskIdFromCmdline(cmdline, name);
     if (!taskId) continue;
-    const repoRoot = workerRepoRootFromCmdline(cmdline);
+    const repoRoot = workerRepoRootFromCmdline(cmdline, name);
     if (rootAbs != null) {
       // Direct量: the process's OWN declared repo root must be this workspace. Unattributable
       // (no marker) ⇒ excluded, never assumed to be ours.
@@ -230,7 +406,17 @@ export function readLiveWorkerProcesses(procDir: string = "/proc", { root = null
     }
     out.push({ taskId, pid: e, startedAtMs: procStartTimeMs(procDir, e, btimeSec), repoRoot });
   }
-  return out;
+  return { workers: out, processName, procState: "ok", procDir };
+}
+
+/** Array projection of `scanLiveWorkerProcesses` (the shape every existing caller already consumes).
+ *  ⚠️ `[]` alone cannot distinguish 「确认没有 worker」 from 「名字/`/proc` 读不出来」 — a caller that
+ *  needs that distinction reads `scanLiveWorkerProcesses().processName` / `.procState`. */
+export function readLiveWorkerProcesses(
+  procDir: string = "/proc",
+  { root = null, workerProcessName = null }: { root?: string | null; workerProcessName?: string | null } = {},
+): LiveWorker[] {
+  return scanLiveWorkerProcesses(procDir, { root, workerProcessName }).workers;
 }
 
 /**
