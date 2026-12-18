@@ -180,6 +180,8 @@ Usage:
   quay report show [--run <runId>] [--json] [--root <path>]
   quay report latest [--json] [--root <path>]
   quay report validate [--run <runId>] [--json] [--root <path>]
+  quay report preview [--warmup-run <id>] [--workspace <name|path>] [--list] [--show]
+                      [--revision <id>] [--no-write] [--root <path>] [--json]
   quay semantic warmup <plan|start|status|pause|resume|cancel> [--root <path>] [--batch-size <n>] [--max-concurrency <n>] [--json]
   quay semantic warmup projects <plan|start|status|pause|resume|cancel> --manifest <path> [--root <path>] [--json]
 

@@ -2,7 +2,7 @@
 id: gap-worktree-branch-task-id-slug-suffix-unmatched
 title: worktree 自然命名 task/<ID>-<slug> 不被 matcher 绑定：fan-in 静默跳过、任务卡
   not-yet-flipped（MU-01/MU-02 两次实例）
-status: ready
+status: done
 labels:
   - gap
   - defect

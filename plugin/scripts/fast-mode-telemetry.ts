@@ -412,23 +412,61 @@ export function isBranchMerged(root, taskId) {
 }
 
 /**
- * Shape-aware worktree→task match — the SINGLE judgment source for "is this worktree the task's?"
- * (gap-task-branch-prefix-assumption-scattered-read-sites-orphan-enumeration-blind). A worktree
- * matches `taskId` when EITHER its path basename equals `taskId` OR its branch ref, with the
- * `refs/heads/` namespace and an optional `task/` prefix stripped, equals `taskId`. A detached-HEAD
- * worktree (branch null) matches only by path basename. Pure — the caller supplies the worktree
- * record (from listWorktrees), so tests inject deterministic facts without faking git.
- * @param {{path?:string|null, branch?:string|null}} worktree
+ * Does ONE presented name BIND to `taskId`?
+ *   exact    the name IS the task id;
+ *   suffix   the name is the task id followed by the `-` BOUNDARY and a slug — the worker's natural
+ *            `task/<ID>-<slug>` naming (gap-worktree-branch-task-id-slug-suffix-unmatched). The
+ *            boundary is what keeps `MU-020-foo` from binding `MU-02`: a shared character prefix is
+ *            not a task-id boundary.
+ * `taskIdSet` GROUNDS the suffix arm, with three distinct states (hard rule 3b — they must not wear
+ * each other's face):
+ *   omitted (null/undefined)  the pure shape question — "is this the `<taskId>-<slug>` form?" — asked
+ *                             by callers with no store at hand. The boundary match stands alone.
+ *   supplied, non-empty       the name must resolve BACK to `taskId` under `resolveTaskName`, so an
+ *                             ambiguous name (`MU-02-foo-bar` against both `MU-02` and `MU-02-foo`) is
+ *                             claimed by nobody instead of by both, and a name that binds EXACTLY to
+ *                             another id (`MU-02-foo`) is not that other task's here.
+ *   supplied, empty           the store was read and holds nothing to ground against ⇒ the suffix arm
+ *                             contributes NOTHING (exact equality is the whole judgment), the same
+ *                             fail-closed rule the truncation arm follows.
+ * Pure.
+ * @param {string|null|undefined} name
  * @param {string} taskId
+ * @param {Set<string>|null|undefined} [taskIdSet]
  * @returns {boolean}
  */
-export function worktreeMatchesTask(worktree, taskId) {
+function nameBindsTask(name, taskId, taskIdSet = null) {
+  if (!name || !taskId) return false;
+  if (name === taskId) return true;
+  if (!name.startsWith(`${taskId}-`)) return false;
+  if (taskIdSet == null) return true;
+  if (taskIdSet.size === 0) return false;
+  return resolveTaskName(name, taskIdSet).taskId === taskId;
+}
+
+/**
+ * Shape-aware worktree→task match — the SINGLE judgment source for "is this worktree the task's?"
+ * (gap-task-branch-prefix-assumption-scattered-read-sites-orphan-enumeration-blind). A worktree
+ * matches `taskId` when EITHER its path basename OR its branch ref (with the `refs/heads/` namespace
+ * and an optional `task/` prefix stripped) binds to `taskId` — either EXACTLY, or as the slug-suffixed
+ * form `<taskId>-<slug>` (gap-worktree-branch-task-id-slug-suffix-unmatched: a worker's natural
+ * `git worktree add -b task/<ID>-<slug>` presents a name LONGER than the id, which neither exact
+ * equality nor the truncation arm's direction can see). A detached-HEAD worktree (branch null)
+ * matches only by path basename. `taskIdSet`, when supplied, grounds the suffix arm (an AMBIGUOUS
+ * name is claimed by no task — see `nameBindsTask`). Pure — the caller supplies the worktree record
+ * (from listWorktrees), so tests inject deterministic facts without faking git.
+ * @param {{path?:string|null, branch?:string|null}} worktree
+ * @param {string} taskId
+ * @param {Set<string>|null} [taskIdSet] — grounding for the suffix arm
+ * @returns {boolean}
+ */
+export function worktreeMatchesTask(worktree, taskId, taskIdSet = null) {
   if (!worktree || !taskId) return false;
-  if (worktree.path && path.basename(worktree.path) === taskId) return true;
+  if (nameBindsTask(worktree.path ? path.basename(worktree.path) : null, taskId, taskIdSet)) return true;
   if (!worktree.branch) return false;
   let short = worktree.branch.startsWith("refs/heads/") ? worktree.branch.slice("refs/heads/".length) : worktree.branch;
   if (short.startsWith("task/")) short = short.slice("task/".length);
-  return short === taskId;
+  return nameBindsTask(short, taskId, taskIdSet);
 }
 
 /**
@@ -455,20 +493,26 @@ export function worktreeNames(worktree) {
 /**
  * Bind ONE presented worktree name to a REAL task id.
  *
- * Four verdicts, pairwise distinct (hard rule 3b — `ungrounded` must not wear `unmatched`'s face, and
+ * Five verdicts, pairwise distinct (hard rule 3b — `ungrounded` must not wear `unmatched`'s face, and
  * neither may wear `exact`'s):
  *   `exact`      the name IS a real task id.
  *   `prefix`     the name is a PROPER PREFIX of exactly ONE real task id — the truncation shape
  *                (gap-worktree-task-id-mismatch-defeats-leftover-worktree-exemption). Uniqueness is
  *                what makes the inference safe; an AMBIGUOUS prefix (≥2 candidates) resolves to
  *                nothing and is reported as `unmatched`, never guessed.
+ *   `suffix`     the name is exactly ONE real task id followed by the `-` boundary and a slug — the
+ *                natural `task/<ID>-<slug>` worker naming (gap-worktree-branch-task-id-slug-suffix-
+ *                unmatched, the direction the `prefix` arm structurally cannot see). Same uniqueness
+ *                rule: two or more candidate ids ⇒ `unmatched`.
  *   `unmatched`  grounded (a non-empty task-id set was supplied) and nothing bound.
  *   `ungrounded` no task-id set to ground against (empty/absent task store) — reporting `unmatched`
  *                here would be a fabricated diagnosis (hard rule 6: 缺值 = 未查).
+ * Priority: `exact` > `prefix` > `suffix` (a name that both truncates one id and slug-extends another
+ * is not a real shape; the ordering is fixed here so no caller re-derives it).
  * Pure; `taskIdSet` injected (`listTaskIds` / `allTasks.keys()` in production).
  * @param {string|null|undefined} name
  * @param {Set<string>} taskIdSet
- * @returns {{taskId:string|null, match:"exact"|"prefix"|"unmatched"|"ungrounded"}}
+ * @returns {{taskId:string|null, match:"exact"|"prefix"|"suffix"|"unmatched"|"ungrounded"}}
  */
 export function resolveTaskName(name, taskIdSet) {
   if (!name || !taskIdSet || taskIdSet.size === 0) return { taskId: null, match: "ungrounded" };
@@ -476,6 +520,13 @@ export function resolveTaskName(name, taskIdSet) {
   const candidates = [];
   for (const t of taskIdSet) if (t !== name && t.startsWith(name)) candidates.push(t);
   if (candidates.length === 1) return { taskId: candidates[0], match: "prefix" };
+  // An ambiguous PREFIX and a suffix candidate can coexist in principle; the ambiguity is the
+  // stronger fact (≥2 ids already claim the name), so it resolves to nothing rather than falling
+  // through to the other direction.
+  if (candidates.length > 1) return { taskId: null, match: "unmatched" };
+  const suffixCandidates = [];
+  for (const t of taskIdSet) if (t !== name && name.startsWith(`${t}-`)) suffixCandidates.push(t);
+  if (suffixCandidates.length === 1) return { taskId: suffixCandidates[0], match: "suffix" };
   return { taskId: null, match: "unmatched" };
 }
 
@@ -493,14 +544,16 @@ export function resolveTaskName(name, taskIdSet) {
  * against the real store). Root cause of the truncation itself is NOT assumed here; this binds what
  * the name CAN be bound to and reports the rest.
  *
- * EXACT wins over PREFIX across all presented names (two passes, `worktreeNames` order within each):
- * a worktree whose basename merely prefixes some task must not shadow its own `task/<id>` branch.
+ * EXACT wins over PREFIX wins over SUFFIX across all presented names (three passes, `worktreeNames`
+ * order within each): a worktree whose basename merely prefixes some task must not shadow its own
+ * `task/<id>` branch, and a basename that slug-extends one id must not shadow a branch naming
+ * another.
  * Returns `{ taskId: null, name, match: "ungrounded" }` when there is no task-id set to ground
  * against — the exact-equality arm is the CALLER's to keep in that case (hard rule 3b: an unreadable
  * store must not silently widen into a diagnosis).
  * @param {{path?:string|null, branch?:string|null}} worktree
  * @param {Set<string>} taskIdSet
- * @returns {{taskId:string|null, name:string|null, match:"exact"|"prefix"|"unmatched"|"ungrounded"}}
+ * @returns {{taskId:string|null, name:string|null, match:"exact"|"prefix"|"suffix"|"unmatched"|"ungrounded"}}
  */
 export function resolveWorktreeTaskId(worktree, taskIdSet) {
   const names = worktreeNames(worktree);
@@ -509,6 +562,10 @@ export function resolveWorktreeTaskId(worktree, taskIdSet) {
   for (const name of names) {
     const { taskId, match } = resolveTaskName(name, taskIdSet);
     if (match === "prefix") return { taskId, name, match };
+  }
+  for (const name of names) {
+    const { taskId, match } = resolveTaskName(name, taskIdSet);
+    if (match === "suffix") return { taskId, name, match };
   }
   return { taskId: null, name: names[0] ?? null, match: "unmatched" };
 }
@@ -519,14 +576,15 @@ export function resolveWorktreeTaskId(worktree, taskIdSet) {
  * record is kept). Any git failure → false (listWorktrees is fail-soft).
  *
  * The exact-equality arm is ALWAYS evaluated (it is the whole judgment when the store is unreadable);
- * the suffix-truncated arm is added on top, grounded against the real task-id set
- * (gap-worktree-task-id-mismatch-defeats-leftover-worktree-exemption: without it a worktree whose
- * name lost a suffix is invisible and the callers read "no executor" while one is mid-flight).
- * `listTaskIds` is fail-soft ([] ⇒ ungrounded ⇒ the truncated arm contributes nothing).
+ * the off-by-a-name arms are added on top, grounded against the real task-id set — truncation
+ * (gap-worktree-task-id-mismatch-defeats-leftover-worktree-exemption) and slug-suffix
+ * (gap-worktree-branch-task-id-slug-suffix-unmatched). Without them a worktree whose name is off by a
+ * suffix in EITHER direction is invisible and the callers read "no executor" while one is mid-flight.
+ * `listTaskIds` is fail-soft ([] ⇒ ungrounded ⇒ the off-name arms fall back to their boundary form).
  */
 export function worktreeExists(root, taskId) {
   const taskIdSet = new Set(listTaskIds(root));
-  return listWorktrees(root).some((wt) => worktreeMatchesTask(wt, taskId) || resolveWorktreeTaskId(wt, taskIdSet).taskId === taskId);
+  return listWorktrees(root).some((wt) => worktreeMatchesTask(wt, taskId, taskIdSet) || resolveWorktreeTaskId(wt, taskIdSet).taskId === taskId);
 }
 
 /**

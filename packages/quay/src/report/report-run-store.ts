@@ -32,7 +32,16 @@ import { randomBytes } from "node:crypto";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { stableStringify } from "../semantic/semantic-fingerprint.ts";
 import { REPORT_LAYOUT, sha256Hex } from "./report-snapshot.ts";
-import type { ReportCoverage, ReportItem, ReportSectionRow, ReportTaskRow, SectionState } from "./report-map-reduce.ts";
+import type {
+  PreviewCoverage,
+  PreviewIncludedSection,
+  PreviewOmission,
+  ReportCoverage,
+  ReportItem,
+  ReportSectionRow,
+  ReportTaskRow,
+  SectionState,
+} from "./report-map-reduce.ts";
 import type { PlannerBudget, ReduceLevel, UnitSplit } from "./report-planner.ts";
 
 export const REPORT_RUN_SCHEMA = "quay-report-run/v1";
@@ -666,4 +675,196 @@ export function sectionStateCounts(report: ReportDocument): Record<SectionState,
   const counts: Record<SectionState, number> = { hit: 0, miss: 0, deferred: 0, tombstoned: 0, dangling: 0 };
   for (const task of report.tasks) for (const section of task.sections) counts[section.state] += 1;
   return counts;
+}
+
+// ── PROVISIONAL PREVIEWS (task gap-quay-partial-report-during-warmup, GOAL-920) ────────────────
+//
+// A preview is the READ-ONLY report an operator can use WHILE a semantic warmup is still filling the
+// extraction cache: every section of the warmup's FROZEN snapshot that already has a verified
+// extraction is mapped/reduced and cited; every section that does not is named with its cause.
+//
+// ── THE FOUR STRUCTURAL GUARANTEES (each has a field, not a comment) ──────────────────────────
+//   · `complete` is DERIVED from the coverage partition, never set by a caller, and even a
+//     `complete:true` preview is `provisional:true` — it is still NOT the formal report.
+//   · The document has NO latest pointer and this module never imports/writes `latest.json`. A
+//     preview therefore cannot move the formal pointer, by construction (not by discipline).
+//   · `revisionId` is the CONTENT ADDRESS of (warmup snapshot, namespace, included objects,
+//     predecessor): the same coverage state rebuilds the same revision, and a revision file is
+//     never rewritten (⛔ an immutable carrier that can be overwritten is not a revision).
+//   · Every later revision names its predecessor, so the chain 「coverage only grew, nothing was
+//     re-interpreted」 is readable without replaying the cache.
+//
+// The carriers live under `.quay/reports/previews/<revision>.json` — a sibling tree of `runs/`, so
+// a preview's presence can never be mistaken for a run (a run id names `runs/<runId>/run.json`).
+
+export const REPORT_PREVIEW_SCHEMA = "quay-report-preview/v1";
+
+export const PREVIEW_LAYOUT = {
+  dir: path.join(".quay", "reports", "previews"),
+} as const;
+
+/** The preview's own state, DERIVED from the warmup run's state + its coverage (never passed in). */
+export type PreviewState = "queued" | "running" | "partial" | "complete" | "failed" | "cancelled";
+
+export interface PreviewCitationReading {
+  evaluated: boolean;
+  checked: number;
+  valid: number;
+  invalid: Array<{ itemId: string; reason: string }>;
+  reason: string | null;
+}
+
+export interface ReportPreviewDocument {
+  schema: typeof REPORT_PREVIEW_SCHEMA;
+  /** `prev:<64 hex>` — the content address of this revision's own reading. */
+  revisionId: string;
+  /** The revision this one grew out of (same warmup snapshot, smaller coverage), or null. */
+  predecessorRevisionId: string | null;
+  warmupRunId: string;
+  /** `warmup-snap:<64 hex>` — sha256 of the warmup snapshot carrier's own content. */
+  warmupSnapshotId: string;
+  /** The warmup run's state at build time (the raw reading behind `state`). */
+  warmupState: string;
+  workspaceScope: string;
+  frozenAt: string;
+  generatedAt: string;
+  state: PreviewState;
+  /** ALWAYS true: this document is never the formal report (see `formalPublication`). */
+  provisional: true;
+  /** true ⇔ the frozen eligible set is FULLY covered by verified extractions. Derived, not passed. */
+  complete: boolean;
+  contract: { servedModel: string; extractionContract: string; promptSchema: string; canonicalizationVersion: string };
+  coverage: PreviewCoverage;
+  omissions: PreviewOmission[];
+  included: PreviewIncludedSection[];
+  includedObjectIds: string[];
+  items: ReportItem[];
+  citations: PreviewCitationReading;
+  mapReduce: { units: number; mapBatches: number; reduceLevels: number; truncated: false };
+  /** A preview never calls a model (see report-service.ts's header): zero model calls, stated. */
+  synthesis: { source: "deterministic"; modelCalls: 0; reason: string };
+  /** What a FORMAL latest publication additionally requires. A preview that satisfies half of it
+   *  must not read as ready — hence separate readings instead of one boolean. `requiredBeforeLatest`
+   *  is DERIVED and is NEVER empty: 「model synthesis + citation validation, performed by a full
+   *  `quay report run --model`」 is always outstanding for a preview (a preview cannot publish). */
+  formalPublication: {
+    coverageComplete: boolean;
+    requiresModelSynthesis: true;
+    requiresCitationValidation: true;
+    requiredBeforeLatest: string[];
+    reason: string;
+  };
+}
+
+export interface PreviewRead {
+  state: CarrierState;
+  preview: ReportPreviewDocument | null;
+  reason: string | null;
+}
+
+/** The canonical content a revision id addresses. Deliberately excludes `generatedAt`/`state`
+ *  labels so a rebuild of the SAME coverage is the SAME revision (an id that moved on every
+ *  rebuild would make 「immutable revision」 unobservable). */
+function previewAddressInput(input: Omit<ReportPreviewDocument, "revisionId">): unknown {
+  return {
+    schema: input.schema,
+    warmupRunId: input.warmupRunId,
+    warmupSnapshotId: input.warmupSnapshotId,
+    contract: input.contract,
+    coverage: input.coverage,
+    included: input.included,
+    omissions: input.omissions,
+    predecessorRevisionId: input.predecessorRevisionId,
+  };
+}
+
+export function computePreviewRevisionId(preview: Omit<ReportPreviewDocument, "revisionId">): string {
+  return `prev:${sha256Hex(stableStringify(previewAddressInput(preview)))}`;
+}
+
+export function previewDir(root: string): string {
+  return path.join(root, PREVIEW_LAYOUT.dir);
+}
+
+export function previewFilePath(root: string, revisionId: string): string {
+  // A revision id is `prev:<hex>`; the colon is legal on POSIX and keeps the file name equal to the
+  // id an operator read from the CLI (a re-derived name would be a second spelling).
+  return path.join(previewDir(root), `${revisionId}.json`);
+}
+
+/** Persist one revision. ⛔ IMMUTABLE: an existing file is never rewritten; a content mismatch
+ *  between the stored revision and the one being written is a NAMED failure (not a silent no-op). */
+export function writePreview(root: string, preview: ReportPreviewDocument): { path: string; created: boolean } {
+  const file = previewFilePath(root, preview.revisionId);
+  if (fs.existsSync(file)) {
+    const existing = readPreview(root, preview.revisionId);
+    if (existing.state !== "ok" || !existing.preview) {
+      throw new Error(`preview revision ${preview.revisionId} exists but is ${existing.state}: ${existing.reason ?? ""}`);
+    }
+    const same = stableStringify(previewAddressInput(existing.preview)) === stableStringify(previewAddressInput(preview));
+    if (!same) throw new Error(`preview revision ${preview.revisionId} already holds a DIFFERENT reading — a revision is immutable`);
+    return { path: file, created: false };
+  }
+  fs.mkdirSync(previewDir(root), { recursive: true });
+  writeJsonAtomic(file, preview);
+  return { path: file, created: true };
+}
+
+export function readPreview(root: string, revisionId: string): PreviewRead {
+  const file = previewFilePath(root, revisionId);
+  if (!fs.existsSync(file)) return { state: "absent", preview: null, reason: `no preview revision ${revisionId}` };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as ReportPreviewDocument;
+    if (!parsed || parsed.schema !== REPORT_PREVIEW_SCHEMA || typeof parsed.revisionId !== "string") {
+      return { state: "unreadable", preview: null, reason: "not a quay-report-preview/v1 document" };
+    }
+    // The content address is RE-DERIVED on read: a revision file edited on disk is unreadable, not
+    // 「a slightly different preview」.
+    const { revisionId: storedId, ...rest } = parsed;
+    const derived = computePreviewRevisionId(rest);
+    if (derived !== storedId) {
+      return { state: "unreadable", preview: null, reason: `the preview's content hashes to ${derived}, not its stored id ${storedId}` };
+    }
+    return { state: "ok", preview: parsed, reason: null };
+  } catch (e) {
+    return { state: "unreadable", preview: null, reason: (e as Error).message };
+  }
+}
+
+/** Every preview revision id in this workspace, oldest file name first (revision ids are content
+ *  addresses, so ordering is by name — a reader that needs chronology reads `generatedAt`). */
+export function listPreviewRevisionIds(root: string): string[] {
+  const dir = previewDir(root);
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith(".json"))
+    .map((f) => f.slice(0, -".json".length))
+    .sort();
+}
+
+/** The newest revision (by `generatedAt`, then revision id) — the one a UI shows by default. */
+export function latestPreview(root: string, opts: { warmupRunId?: string | null } = {}): PreviewRead {
+  const ids = listPreviewRevisionIds(root);
+  let best: ReportPreviewDocument | null = null;
+  for (const id of ids) {
+    const read = readPreview(root, id);
+    if (read.state !== "ok" || !read.preview) continue;
+    if (opts.warmupRunId && read.preview.warmupRunId !== opts.warmupRunId) continue;
+    if (
+      best === null ||
+      read.preview.generatedAt > best.generatedAt ||
+      (read.preview.generatedAt === best.generatedAt && read.preview.revisionId > best.revisionId)
+    ) {
+      best = read.preview;
+    }
+  }
+  if (!best) {
+    return {
+      state: "absent",
+      preview: null,
+      reason: opts.warmupRunId ? `no preview revision exists for warmup run ${opts.warmupRunId}` : "no preview revision exists in this workspace",
+    };
+  }
+  return { state: "ok", preview: best, reason: null };
 }
