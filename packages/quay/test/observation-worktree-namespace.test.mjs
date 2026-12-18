@@ -185,11 +185,17 @@ test("readLiveWorkerProcesses({root}) scopes the HOST-GLOBAL /proc scan to this 
     const unscoped = readLiveWorkerProcesses(procDir);
     assert.equal(unscoped.length, 3, "unscoped (no root) keeps the raw host-wide set — the pre-fix behavior");
 
-    const mine = readLiveWorkerProcesses(procDir, { root: "/home/yale/work/quay" });
+    // ⚠️ The `-n` name is passed EXPLICITLY here, and that is the point: this test pins ROOT SCOPING,
+    // not naming. Since gap-observation-worker-process-name-from-profiles the scan resolves the name
+    // from the given root's own `.quay/profiles.yml` — leaving it implicit would make these assertions
+    // depend on whatever profiles the developer's real /home/yale/work/* checkouts happen to carry
+    // (hard rule 4b: a reading that depends on the host is not a measurement). Naming/its failure states
+    // are pinned hermetically in observation.test.mjs (AC1-AC3b).
+    const mine = readLiveWorkerProcesses(procDir, { root: "/home/yale/work/quay", workerProcessName: WORKER_PROCESS_NAME });
     assert.deepEqual(mine.map((w) => w.taskId), ["TASK-MINE"],
       "scoped: a co-resident project's worker (101) and an unattributable one (102) are EXCLUDED");
 
-    const foreign = readLiveWorkerProcesses(procDir, { root: "/home/yale/work/quay-fleet" });
+    const foreign = readLiveWorkerProcesses(procDir, { root: "/home/yale/work/quay-fleet", workerProcessName: WORKER_PROCESS_NAME });
     assert.deepEqual(foreign.map((w) => w.taskId), ["TASK-FOREIGN"],
       "the same /proc answers differently per workspace — this is the reading quay-fleet was missing");
     assert.equal(foreign[0].repoRoot, "/home/yale/work/quay-fleet", "the declared repo root is carried on the entry");

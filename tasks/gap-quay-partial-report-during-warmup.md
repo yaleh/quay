@@ -1,7 +1,7 @@
 ---
 id: gap-quay-partial-report-during-warmup
 title: Expose provisional full-history report previews during semantic warmup
-status: todo
+status: ready
 labels:
   - gap
 parent: null
@@ -37,12 +37,26 @@ Add `report preview --warmup-run <id>` and a persisted preview revision keyed by
 
 During a real warmup, operators can view a useful, citation-checked provisional report for incomplete workspace snapshots while extraction continues; provisional revisions are immutable and separate from formal latest, and the full Claude-synthesized report is promoted only after full coverage and validation. CLI/MCP/Web UI read the same preview/report carriers.
 
+## Implementation
+
+- Carriers: `.quay/reports/previews/<rev>.json`, schema `quay-report-preview/v1`, content-addressed `prev:<sha256>`, immutable (an existing id is never rewritten; a differing write is a named failure), verified on read by re-deriving the id. Sibling of `runs/`, so a preview can never be read as a run.
+- Service: `buildReportPreview` / `showReportPreview` / `previewStaleness` / `resolvePreviewWorkspace` / `listPreviewRuns` in `report/report-service.ts`. Coverage is derived from the warmup FROZEN snapshot ∩ the extraction cache; no live-store re-read. Omission causes: pending (retry still owed) / deferred / failed (attempts exhausted) / tombstoned / dangling.
+- Synthesis: the preview's map/reduce is the DETERMINISTIC path over hit objects only (`synthesis.modelCalls:0`, stated on every revision). The Plan's "real Claude report caller" half is the FORMAL run, which is the only writer of `latest`: `formalPublication.requiredBeforeLatest` names it, and a `complete:true` preview still cannot publish.
+- Surfaces: `quay report preview` (build / `--list` / `--show` / `--revision` / `--workspace` / `--no-write`), MCP `report_preview`, Web UI `GET /reports/preview`, `GET /reports/api/preview`, `GET /reports/api/previews`, `POST /reports/api/preview` (the only write path; GETs build in memory).
+
+## ADR-007 dark-axis record
+
+L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 gateLayerViolations=0
+
+(Measured with `node --experimental-strip-types plugin/scripts/import-graph-check.ts --json` over 732 files / 2327 edges. The new read-only edge `report/report-service.ts -> cli/semantic-warmup.ts` closes no cycle — the warmup module imports nothing from `report/` — and no type SCC was introduced: the new preview types live in `report-map-reduce.ts` precisely so `report-run-store.ts` keeps its single (existing) type edge.)
+
 ## Touches
 
 - packages/quay/src/report/report-service.ts
 - packages/quay/src/report/report-run-store.ts
 - packages/quay/src/report/report-map-reduce.ts
 - packages/quay/src/cli/report.ts
+- packages/quay/src/cli/help.ts
 - packages/quay/src/mcp-handlers.ts
 - packages/quay/src/serve/report-routes.ts
 - packages/quay/src/serve/report-ui.ts
