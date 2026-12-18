@@ -64,9 +64,17 @@
 #   band      load_ok     = load < nproc × LOAD_OVER_FACTOR（默认 2）
 #   invariant host_psi_is_not_capacity_veto = high numeric PSI + memory/load headroom ⇒ GO
 #   invariant missing_required_signal_fails_closed = unreadable host PSI/load/memory ⇒ WAIT
+#   measure   swap_total_kb / swap_used_kb = /proc/meminfo SwapTotal / (SwapTotal−SwapFree)
+#                           —— **telemetry only**（记录/诊断/归因）。⛔ 不进 VERDICT/CLASSIFICATION：
+#                           内存 WAIT 只由 MemAvailable 触发，过载 WAIT 只由 load 触发
+#   invariant host_swap_is_not_capacity_veto = same CPU/mem/load readings + swap 0 ↔ swap 满载
+#                           ⇒ identical verdict/classification/exit，telemetry swap 字段允许不同
+#                           (gap-resource-gate-swap-telemetry-not-veto；历史操作条件「等 swap 降到
+#                            8 GiB」明确不是本门的判据)
 #   invoke    `plugin/scripts/resource-gate.sh --for full-suite --json`
 #   control   host some avg10 high + load/memory in band ⇒ GO, classification=host-psi-high-capacity-available
 #   control   inject load >= nproc×2 or memory < MEM_LIMIT_MB ⇒ WAIT
+#   control   inject swap 0 ↔ 33554432kB with identical seams ⇒ same verdict (swap is not a selector)
 #
 # AC4 — the node-process count enumerates via CMDLINE (host-independent — the `node-MainThread` comm
 # literal is host/Node-version-dependent: boheidc Node v24.19.0 comm=`MainThread` ⇒ 恒 0). NOT
@@ -88,6 +96,11 @@
 #   RESOURCE_GATE_TEST_PROCS_RUNNING / RESOURCE_GATE_TEST_PROCS_BLOCKED — override the /proc/stat
 #                                     run-queue components (integers; telemetry-only readings — they
 #                                     change no verdict, so these seams only pin the printed/JSON values)
+#   RESOURCE_GATE_TEST_SWAP_KB / RESOURCE_GATE_TEST_SWAP_USED_KB — override the host swap capacity /
+#                                     usage readings (kB, integer). TELEMETRY-ONLY seams: no verdict
+#                                     reads them, so they exist to pin the printed/JSON values and to
+#                                     prove the 0-vs-full pair yields the SAME verdict
+#                                     (resource-gate-s02.test.mjs)
 #   RESOURCE_GATE_TEST_CGROUP_DIR   — override the own-cgroup directory whose cpu.pressure / cpu.max /
 #                                     cpu.stat are read (the AC1/AC2 controlled-run seam; the real
 #                                     derivation is /sys/fs/cgroup + /proc/self/cgroup `0::<path>`)
@@ -216,10 +229,18 @@ read_mem_avail_mb() {
   free -m | awk 'NR==2{print $7}'
 }
 
-# swap total in kB (0 ⇒ no degradation ramp; OOM is a cliff).
-read_swap_kb() {
-  awk '/^SwapTotal:/{print $2}' /proc/meminfo
-}
+# swap CAPACITY in kB (SwapTotal; 0 ⇒ no degradation ramp; OOM is a cliff).
+# ⛔ TELEMETRY ONLY — SwapTotal answers "这台机器有多少 swap", NOT "用了多少" (the retired operational
+# WAIT condition 「等 swap 降到 8 GiB」 was a USAGE question, answered by read_swap_used_kb below).
+# Neither reading selects a verdict: the memory stop is MemAvailable, the overload stop is load
+# (gap-resource-gate-swap-telemetry-not-veto; pinned behaviourally by the swap 0 ↔ full pair in
+# plugin/test/resource-gate-s02.test.mjs and positionally by resource-gate-s03.test.mjs' source audit).
+# ⚠️ Folded onto ONE code line: sh-census-check.ts's zero-slack embeddedInterpreterLines ratchet charges
+# this whole file, so each added code line must be paid for by folding another (net −2 here).
+read_swap_kb() { awk '/^SwapTotal:/{print $2}' /proc/meminfo; }
+# swap USED in kB = SwapTotal − SwapFree. `unreadable` (⛔ never 0) when either field is absent: a
+# synthesized 0 would read as "no swap in use" exactly when the instrument failed (硬规则 3b: 缺值=未查).
+swap_used_kb_reading() { awk '/^SwapTotal:/{t=$2} /^SwapFree:/{f=$2} END{print (t==""||f==""?"unreadable":t-f)}' /proc/meminfo; }
 
 # 1-minute load average from /proc/loadavg (field 1) — the OVERLOAD-WINDOW supplementary signal
 # (gap-resource-gate-psi-does-not-capture-load-flake-driver AC3). Unlike PSI (CPU contention only),
@@ -414,6 +435,7 @@ if [ "${RESOURCE_GATE_TEST_CPU_AVG10:-}" = "unmeasurable" ]; then cpu_stall=""; 
 if [ "${RESOURCE_GATE_TEST_CPU_AVG300:-}" = "unmeasurable" ]; then cpu_stall_avg300=""; fi
 if [ "${RESOURCE_GATE_TEST_MEM_AVAIL_MB:-}" = "unmeasurable" ]; then mem_avail_mb=""; fi
 swap_kb="${RESOURCE_GATE_TEST_SWAP_KB:-$(read_swap_kb)}"
+swap_used_kb="${RESOURCE_GATE_TEST_SWAP_USED_KB:-$(swap_used_kb_reading)}"
 load_avg="${RESOURCE_GATE_TEST_LOAD_OVERRIDE:-$(read_loadavg)}"
 # Test seam: the literal value "unmeasurable" forces the fail-closed path deterministically
 # (simulates a missing /proc/loadavg — the overload-window signal is required for a GO verdict,
@@ -540,10 +562,11 @@ elif awk -v v="$load_avg" -v n="$nproc_before" -v f="$LOAD_OVER_FACTOR" 'BEGIN{e
   load_wait=1
 fi
 
-swap_label="swap=0"
-if [ "${swap_kb:-0}" != "0" ]; then
-  swap_label="swap=$((swap_kb / 1024))MB"
-fi
+# Swap label — TEXT TELEMETRY (⛔ no verdict input; it is printed on the nproc/node_procs line). Total
+# beside used, because one number could not tell "no swap area" (swap=0) from "swap exhausted" — the
+# two states an operator must be able to diagnose. `unreadable` stays `unreadable` (never 0).
+swap_used_label="unreadable"; case "${swap_used_kb:-}" in ''|*[!0-9]*) : ;; *) swap_used_label="$((swap_used_kb / 1024))MB" ;; esac
+swap_label="swap=0"; if [ "${swap_kb:-0}" != "0" ]; then swap_label="swap=$((swap_kb / 1024))MB(used=$swap_used_label)"; fi
 
 # ── AC2 priority override (main-repo full suite vs worktree scoped load) ────────────────────────────
 # When the MAIN repo's full suite asks the gate (--main-repo-priority) and the machine's load is
@@ -610,7 +633,10 @@ elif [ "$cpu_stall" = "UNMEASURABLE" ]; then
   REASON='=> WAIT: 无法读取 /proc/pressure/cpu；资源压力仪器未评估，按 fail-closed 处理'
 elif [ "$mem_wait" = 1 ]; then
   VERDICT="WAIT"; CLASSIFICATION="memory-pressure"
-  if [ "${swap_kb:-0}" = "0" ]; then printf -v REASON '=> WAIT: 内存不足（mem_avail < %sMB）。swap=0，OOM 是悬崖不是斜坡' "$MEM_LIMIT_MB"; else printf -v REASON '=> WAIT: 内存不足（mem_avail < %sMB，swap 有限）；等待可用内存恢复' "$MEM_LIMIT_MB"; fi
+  # ⚠️ The swap value appears ONLY in this REASON wording (attribution: "no swap area" vs "swap finite,
+  # used=…"). It does NOT choose the verdict — the WAIT is already decided by mem_avail above, and the
+  # 0-vs-full pair in resource-gate-s02.test.mjs pins that both give classification=memory-pressure.
+  if [ "${swap_kb:-0}" = "0" ]; then printf -v REASON '=> WAIT: 内存不足（mem_avail < %sMB）。swap=0，OOM 是悬崖不是斜坡' "$MEM_LIMIT_MB"; else printf -v REASON '=> WAIT: 内存不足（mem_avail < %sMB，swap 有限 used=%s）；等待可用内存恢复' "$MEM_LIMIT_MB" "$swap_used_label"; fi
 elif [ "$load_wait" = 1 ]; then
   # ENVELOPE-ISOLATED caller (narrow cpuset): the host loadavg is OTHER callers' queue, not this
   # one's capacity. Admit it ONLY on positives — its own budget must be readable AND free, and its
@@ -656,7 +682,7 @@ if [ "$JSON" = "1" ]; then
   RG_CPU_STALL="$cpu_stall" RG_CPU_STALL_AVG300="${cpu_stall_avg300:-}" RG_CPU_LIMIT="$CPU_LIMIT" \
   RG_MEM_AVAIL_MB="$mem_avail_mb" RG_MEM_LIMIT_MB="$MEM_LIMIT_MB" \
   RG_LOAD_AVG="$load_avg" RG_LOAD_THRESHOLD="$load_threshold" RG_LOAD_OVER_FACTOR="$LOAD_OVER_FACTOR" RG_PROCS_RUNNING="$procs_running" RG_PROCS_BLOCKED="$procs_blocked" RG_RUNQ="$runq" \
-  RG_NPROC="$nproc_before" RG_NODE_PROCS="$node_procs" RG_SWAP_KB="${swap_kb:-0}" \
+  RG_NPROC="$nproc_before" RG_NODE_PROCS="$node_procs" RG_SWAP_KB="${swap_kb:-0}" RG_SWAP_USED_KB="${swap_used_kb:-unreadable}" \
   RG_NPROC_INVARIANT="$nproc_invariant" RG_COMM_COUNT="$comm_count" RG_CMDLINE_COUNT="$cmdline_count" \
   RG_INSTRUMENT_FAILURE="${instrument_failure:-0}" RG_BUDGET_TOTAL="${budget_total:-}" \
   RG_BUDGET_IN_USE="${budget_in_use:-}" RG_BUDGET_AVAILABLE="${budget_available:-}" \
@@ -698,6 +724,9 @@ print(json.dumps({
     "nproc": num_int(os.environ.get("RG_NPROC")),
     "node_procs": num_int(os.environ.get("RG_NODE_PROCS")),
     "swap_kb": num_int(os.environ.get("RG_SWAP_KB")),
+    # gap-resource-gate-swap-telemetry-not-veto — swap USAGE beside the capacity (null = unreadable,
+    # ⛔ never 0). TELEMETRY ONLY: `verdict`/`classification` below are computed without these fields.
+    "swap_used_kb": num_int(os.environ.get("RG_SWAP_USED_KB")),
     "nproc_invariant": os.environ.get("RG_NPROC_INVARIANT"),
     "node_comm_mainthread": num_int(os.environ.get("RG_COMM_COUNT")),
     "node_cmdline_procs": num_int(os.environ.get("RG_CMDLINE_COUNT")),

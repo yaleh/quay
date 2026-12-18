@@ -329,3 +329,112 @@ test("AC4 — an envelope-isolated caller with its OWN budget free is not vetoed
   assert.equal(busy.status, 1, `an exhausted own budget must keep WAIT, got ${busy.status}\n${busy.stdout}`);
   assert.equal(JSON.parse(busy.stdout.trim()).classification, "overload-window");
 });
+
+// ══ gap-resource-gate-swap-telemetry-not-veto — SWAP is TELEMETRY, never a GO/WAIT selector ═════════
+// Host SWAP was once an OPERATIONAL precondition ("wait until swap drops below 8 GiB"). As an
+// admission criterion that is wrong twice over: swap USAGE answers "how much is paged out", not "can
+// this suite run" (measured 2026-12-18 on this host: swap 32767/32768 MB used — effectively full —
+// while MemAvailable was 138 GB and the gate legitimately returned GO). So the reading is kept for
+// recording / diagnosis / attribution, and the hard stops stay MemAvailable and the load overload
+// window. The pair below holds every OTHER reading constant and changes ONLY the swap seam: if swap
+// ever becomes a selector again, the two verdicts/classifications/exit codes split and this reds.
+const SWAP_PAIR_BASE = {
+  RESOURCE_GATE_TEST_CPU_AVG10: "10",
+  RESOURCE_GATE_TEST_MEM_AVAIL_MB: "4000",
+  RESOURCE_GATE_TEST_LOAD_OVERRIDE: "1",
+  RESOURCE_GATE_TEST_NPROC: "8",
+  RESOURCE_GATE_TEST_PROCS_RUNNING: "2",
+  RESOURCE_GATE_TEST_PROCS_BLOCKED: "0",
+  // Pinned in BOTH arms so the ONLY differing seam is RESOURCE_GATE_TEST_SWAP_KB (the AC's control),
+  // and so no arm reads the live host's swap usage.
+  RESOURCE_GATE_TEST_SWAP_USED_KB: "0",
+};
+
+test("swap is telemetry, not a veto — ONLY RESOURCE_GATE_TEST_SWAP_KB differs ⇒ identical verdict/classification/exit, telemetry field differs", () => {
+  const none = runGate({ ...SWAP_PAIR_BASE, RESOURCE_GATE_TEST_SWAP_KB: "0" }, ["--for", "full-suite", "--json"]);
+  const full = runGate({ ...SWAP_PAIR_BASE, RESOURCE_GATE_TEST_SWAP_KB: "33554432" }, ["--for", "full-suite", "--json"]);
+  assert.equal(none.status, 0, `swap=0 with memory/load headroom must GO, got ${none.status}\n${none.stdout}`);
+  assert.equal(full.status, 0, `swap=full with the SAME headroom must GO too, got ${full.status}\n${full.stdout}`);
+  const a = JSON.parse(none.stdout.trim());
+  const b = JSON.parse(full.stdout.trim());
+  // The invariant: identical VERDICT + CLASSIFICATION (and identical wait flags — the decision inputs).
+  assert.equal(a.verdict, "GO");
+  assert.equal(b.verdict, a.verdict, "a 32 GiB swap reading must not change the verdict");
+  assert.equal(a.classification, "capacity-available");
+  assert.equal(b.classification, a.classification, "a 32 GiB swap reading must not change the classification");
+  for (const key of ["cpu_wait", "mem_wait", "load_wait", "cpu_stall_avg10", "mem_avail_mb", "loadavg", "nproc"]) {
+    assert.deepEqual(b[key], a[key], `${key} must be identical across the pair — only the swap seam differs`);
+  }
+  // The measurement: the telemetry field DOES differ (otherwise "no veto" could be satisfied by
+  // dropping the reading — which the DoD forbids).
+  assert.equal(a.swap_kb, 0, "swap=0 is recorded as 0");
+  assert.equal(b.swap_kb, 33554432, "the 32 GiB reading reaches JSON telemetry");
+  assert.equal(a.swap_used_kb, 0);
+  assert.equal(b.swap_used_kb, 0, "usage is pinned in both arms: swap CAPACITY is the only differing reading");
+
+  // Text mode: the swap reading stays VISIBLE (diagnosable) while the verdict line stays GO.
+  const noneText = runGate({ ...SWAP_PAIR_BASE, RESOURCE_GATE_TEST_SWAP_KB: "0" }, ["--for", "full-suite"]);
+  const fullText = runGate({ ...SWAP_PAIR_BASE, RESOURCE_GATE_TEST_SWAP_KB: "33554432" }, ["--for", "full-suite"]);
+  assert.equal(noneText.status, 0);
+  assert.equal(fullText.status, 0);
+  assert.match(noneText.stdout, /swap=0\b/, "the no-swap host is printed as swap=0");
+  assert.match(fullText.stdout, /swap=32768MB\(used=0MB\)/, "the swap reading is printed (total beside used)");
+  assert.match(fullText.stdout, /=> GO:/, "the printed verdict is GO in the swap=full arm");
+});
+
+test("swap telemetry carries USAGE beside capacity — total and used are independent fields (a full swap area is visible)", () => {
+  // The retired operational question was "how much swap is in use", which SwapTotal alone cannot
+  // answer. Both readings must reach the telemetry, and neither may move the verdict.
+  const r = runGate({ ...SWAP_PAIR_BASE, RESOURCE_GATE_TEST_SWAP_KB: "33554432", RESOURCE_GATE_TEST_SWAP_USED_KB: "33554384" }, ["--for", "full-suite", "--json"]);
+  assert.equal(r.status, 0, `a full swap area with headroom must still GO, got ${r.status}\n${r.stdout}`);
+  const j = JSON.parse(r.stdout.trim());
+  assert.equal(j.swap_kb, 33554432, "capacity (SwapTotal) telemetry");
+  assert.equal(j.swap_used_kb, 33554384, "usage (SwapTotal−SwapFree) telemetry — ⛔ not folded into swap_kb");
+  assert.equal(j.verdict, "GO");
+  assert.equal(j.classification, "capacity-available");
+  const text = runGate({ ...SWAP_PAIR_BASE, RESOURCE_GATE_TEST_SWAP_KB: "33554432", RESOURCE_GATE_TEST_SWAP_USED_KB: "33554384" }, ["--for", "full-suite"]);
+  assert.match(text.stdout, /swap=32768MB\(used=32767MB\)/, "the text line distinguishes a full swap area from no swap at all");
+});
+
+test("swap is not a veto — NEGATIVE CONTROL: with swap=0 the real memory stop, the load overload window and an exhausted own budget all still WAIT", () => {
+  // The other half of "swap must not select": removing swap as a criterion must not turn the gate
+  // into an unconditional GO. Each arm sets swap=0 and drives a REAL stop.
+  const mem = runGate({ ...SWAP_PAIR_BASE, RESOURCE_GATE_TEST_MEM_AVAIL_MB: "1000", RESOURCE_GATE_TEST_SWAP_KB: "0" }, ["--for", "full-suite", "--json"]);
+  assert.equal(mem.status, 1, `low MemAvailable must WAIT even with swap=0, got ${mem.status}\n${mem.stdout}`);
+  const mj = JSON.parse(mem.stdout.trim());
+  assert.equal(mj.verdict, "WAIT");
+  assert.equal(mj.classification, "memory-pressure", "the memory stop keeps its own classification");
+  assert.equal(mj.mem_wait, 1);
+
+  const load = runGate({ ...SWAP_PAIR_BASE, RESOURCE_GATE_TEST_LOAD_OVERRIDE: "300", RESOURCE_GATE_TEST_SWAP_KB: "0" }, ["--for", "full-suite", "--json"]);
+  assert.equal(load.status, 1, `the overload window must WAIT even with swap=0, got ${load.status}\n${load.stdout}`);
+  const lj = JSON.parse(load.stdout.trim());
+  assert.equal(lj.classification, "overload-window");
+  assert.equal(lj.load_wait, 1);
+
+  // Envelope-isolated caller (the negative control shape of the own-budget arm above): budget_available=0
+  // is never turned green, and swap=0 must not act as the missing positive reading.
+  const budget = runGate(
+    { ...SWAP_PAIR_BASE, RESOURCE_GATE_TEST_LOAD_OVERRIDE: "400", RESOURCE_GATE_TEST_ENVELOPE: "1", RESOURCE_GATE_TEST_BUDGET_AVAILABLE: "0", RESOURCE_GATE_TEST_SWAP_KB: "0" },
+    ["--for", "full-suite", "--json"],
+  );
+  assert.equal(budget.status, 1, `an exhausted own budget must still WAIT with swap=0, got ${budget.status}\n${budget.stdout}`);
+  assert.equal(JSON.parse(budget.stdout.trim()).classification, "overload-window");
+});
+
+test("swap attribution — when memory IS short, swap=0 and swap=full WAIT with the SAME classification; swap only changes the diagnostic wording", () => {
+  const short = { ...SWAP_PAIR_BASE, RESOURCE_GATE_TEST_MEM_AVAIL_MB: "1000" };
+  const plain = runGate({ ...short, RESOURCE_GATE_TEST_SWAP_KB: "0" }, ["--for", "full-suite", "--json"]);
+  const swapped = runGate({ ...short, RESOURCE_GATE_TEST_SWAP_KB: "33554432", RESOURCE_GATE_TEST_SWAP_USED_KB: "33554384" }, ["--for", "full-suite", "--json"]);
+  assert.equal(plain.status, 1);
+  assert.equal(swapped.status, 1);
+  const a = JSON.parse(plain.stdout.trim());
+  const b = JSON.parse(swapped.stdout.trim());
+  assert.equal(a.verdict, "WAIT");
+  assert.equal(b.verdict, a.verdict);
+  assert.equal(a.classification, "memory-pressure");
+  assert.equal(b.classification, a.classification, "the classification is decided by MemAvailable, not by swap");
+  // The swap value IS used for attribution inside the reason — the two arms word the SAME WAIT differently.
+  assert.match(a.reason, /swap=0/, "the reason names the no-swap-area case");
+  assert.match(b.reason, /swap 有限 used=32767MB/, "the reason names the finite-swap case with its usage reading");
+});
