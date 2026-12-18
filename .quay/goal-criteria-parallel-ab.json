@@ -3,8 +3,8 @@
   "task": "gap-goal-ring-criteria-parallel-controlled-ab",
   "goal": "GOAL-921",
   "goalAc": "AC-998",
-  "generatedAt": "2026-12-18T05:20:27.596Z",
-  "root": "/home/yale/work/quay-worktrees/gap-goal-ring-criteria-parallel-controlled-ab",
+  "generatedAt": "2026-12-18T08:11:21.112Z",
+  "root": "/data/home/yale/work/quay-worktrees/gap-ac998-criteria-parallel-ab-rerunnable-carrier",
   "method": {
     "criteriaSet": "every AC of every active GOAL (same predicate as runGoalRound pass 1), minus pre-merge ACs",
     "criterionRunner": "gateCriterion (the SAME function pass 1 calls; same timeout resolution, same gate ledger)",
@@ -16,7 +16,8 @@
     "fingerprint": "sha256 over the ordered (AC id \\u0000 criterion text) list",
     "metrics": "criteria_phase_ms and timeout_count are the ONLY adoption inputs; criteria_count / host_load / windows are recorded for reading, never substituted for them",
     "timeoutCount": "criteria whose gate verdict carried cause=timeout (the acceptance runner's own cause vocabulary)",
-    "comparability": "both arms' host load readable AND both arms completed AND the two observed 1m-load ranges overlap (no numeric threshold)"
+    "comparability": "both arms' host load readable AND both arms completed AND the two observed 1m-load ranges overlap (no numeric threshold)",
+    "runs": "one record per real arm execution; the same criteria_phase_ms / timeout_count as arms[] so any quoted number can be located verbatim"
   },
   "criteria_set_fingerprint": "de3bb25d601128ab8755c89a335801c938056c3110083126d7b2e738a4907c07",
   "criteria_set": [
@@ -67,23 +68,23 @@
       "n": 1,
       "criteria_set_fingerprint": "de3bb25d601128ab8755c89a335801c938056c3110083126d7b2e738a4907c07",
       "criteria_count": 40,
-      "criteria_phase_ms": 142608,
+      "criteria_phase_ms": 137978,
       "timeout_count": 0,
-      "window_start": "2026-12-18T05:16:56.169Z",
-      "window_end": "2026-12-18T05:19:18.777Z",
+      "window_start": "2026-12-18T08:08:02.462Z",
+      "window_end": "2026-12-18T08:10:20.440Z",
       "host_load": {
         "evaluated": true,
         "cause": null,
-        "samples": 73,
+        "samples": 70,
         "loadavg_1m": {
-          "min": 51.08,
-          "mean": 53.885753424657516,
-          "max": 57.56
+          "min": 48.82,
+          "mean": 98.8927142857143,
+          "max": 162.16
         },
         "cpu_psi_avg10": {
-          "min": 1,
-          "mean": 1.3147945205479454,
-          "max": 2.02
+          "min": 1.16,
+          "mean": 18.85628571428571,
+          "max": 34.32
         },
         "parallelism": 128
       },
@@ -93,280 +94,280 @@
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 2537
+          "ms": 2187
         },
         {
           "id": "AC-958",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 1539
+          "ms": 1363
         },
         {
           "id": "AC-959",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 9966
+          "ms": 9131
         },
         {
           "id": "AC-960",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 7683
+          "ms": 7436
         },
         {
           "id": "AC-961",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 11401
+          "ms": 9280
         },
         {
           "id": "AC-962",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 26067
+          "ms": 26836
         },
         {
           "id": "AC-963",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 1559
+          "ms": 2102
         },
         {
           "id": "AC-964",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 31396
+          "ms": 36819
         },
         {
           "id": "AC-965",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 5500
+          "ms": 6743
         },
         {
           "id": "AC-966",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 2931
+          "ms": 3873
         },
         {
           "id": "AC-967",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 1606
+          "ms": 2170
         },
         {
           "id": "AC-968",
           "goal": "GOAL-918",
-          "verdict": "fail",
-          "cause": null,
-          "ms": 539
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 757
         },
         {
           "id": "AC-970",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 519
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 973
         },
         {
           "id": "AC-971",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 510
+          "ms": 812
         },
         {
           "id": "AC-972",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 1432
+          "ms": 2077
         },
         {
           "id": "AC-973",
           "goal": "GOAL-918",
-          "verdict": "fail",
-          "cause": null,
-          "ms": 534
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 944
         },
         {
           "id": "AC-974",
           "goal": "GOAL-918",
-          "verdict": "fail",
-          "cause": null,
-          "ms": 545
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 1064
         },
         {
           "id": "AC-975",
           "goal": "GOAL-918",
-          "verdict": "fail",
-          "cause": null,
-          "ms": 526
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 861
         },
         {
           "id": "AC-976",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 534
+          "ms": 902
         },
         {
           "id": "AC-977",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 542
+          "ms": 825
         },
         {
           "id": "AC-978",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 905
+          "ms": 815
         },
         {
           "id": "AC-979",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 685
+          "ms": 847
         },
         {
           "id": "AC-981",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 569
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 860
         },
         {
           "id": "AC-982",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 3540
+          "ms": 781
         },
         {
           "id": "AC-983",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 562
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 856
         },
         {
           "id": "AC-984",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 527
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 837
         },
         {
           "id": "AC-985",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 568
+          "ms": 1131
         },
         {
           "id": "AC-986",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 513
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 1012
         },
         {
           "id": "AC-987",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 18870
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 925
         },
         {
           "id": "AC-988",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 800
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 844
         },
         {
           "id": "AC-992",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 546
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 819
         },
         {
           "id": "AC-989",
           "goal": "GOAL-920",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 491
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 842
         },
         {
           "id": "AC-990",
           "goal": "GOAL-920",
           "verdict": "pass",
           "cause": null,
-          "ms": 2477
+          "ms": 3589
         },
         {
           "id": "AC-991",
           "goal": "GOAL-920",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 578
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 913
         },
         {
           "id": "AC-993",
           "goal": "GOAL-920",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 512
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 998
         },
         {
           "id": "AC-994",
           "goal": "GOAL-920",
           "verdict": "not-evaluated",
           "cause": "declared",
-          "ms": 451
+          "ms": 1038
         },
         {
           "id": "AC-995",
           "goal": "GOAL-921",
           "verdict": "not-evaluated",
           "cause": "declared",
-          "ms": 492
+          "ms": 842
         },
         {
           "id": "AC-996",
           "goal": "GOAL-921",
           "verdict": "not-evaluated",
           "cause": "declared",
-          "ms": 553
+          "ms": 827
         },
         {
           "id": "AC-997",
           "goal": "GOAL-921",
-          "verdict": "not-evaluated",
-          "cause": "declared",
-          "ms": 580
+          "verdict": "pass",
+          "cause": null,
+          "ms": 1165
         },
         {
           "id": "AC-998",
           "goal": "GOAL-921",
-          "verdict": "not-evaluated",
-          "cause": "declared",
-          "ms": 523
+          "verdict": "pass",
+          "cause": null,
+          "ms": 882
         }
       ]
     },
@@ -374,23 +375,23 @@
       "n": 4,
       "criteria_set_fingerprint": "de3bb25d601128ab8755c89a335801c938056c3110083126d7b2e738a4907c07",
       "criteria_count": 40,
-      "criteria_phase_ms": 68818,
+      "criteria_phase_ms": 60671,
       "timeout_count": 0,
-      "window_start": "2026-12-18T05:19:18.778Z",
-      "window_end": "2026-12-18T05:20:27.596Z",
+      "window_start": "2026-12-18T08:10:20.441Z",
+      "window_end": "2026-12-18T08:11:21.112Z",
       "host_load": {
         "evaluated": true,
         "cause": null,
-        "samples": 36,
+        "samples": 32,
         "loadavg_1m": {
-          "min": 51.36,
-          "mean": 53.86305555555552,
-          "max": 55.74
+          "min": 161.26,
+          "mean": 167.85281249999997,
+          "max": 179.33
         },
         "cpu_psi_avg10": {
-          "min": 1,
-          "mean": 1.1319444444444444,
-          "max": 1.43
+          "min": 32.27,
+          "mean": 33.497812499999995,
+          "max": 34.67
         },
         "parallelism": 128
       },
@@ -400,282 +401,304 @@
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 2481
+          "ms": 3897
         },
         {
           "id": "AC-958",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 1417
+          "ms": 2521
         },
         {
           "id": "AC-959",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 9993
+          "ms": 14217
         },
         {
           "id": "AC-960",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 8132
+          "ms": 13548
         },
         {
           "id": "AC-961",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 11665
+          "ms": 18462
         },
         {
           "id": "AC-962",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 26294
+          "ms": 31172
         },
         {
           "id": "AC-963",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 1608
+          "ms": 2868
         },
         {
           "id": "AC-964",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 31004
+          "ms": 36616
         },
         {
           "id": "AC-965",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 4748
+          "ms": 6593
         },
         {
           "id": "AC-966",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 2595
+          "ms": 3472
         },
         {
           "id": "AC-967",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 1691
+          "ms": 2273
         },
         {
           "id": "AC-968",
           "goal": "GOAL-918",
-          "verdict": "fail",
-          "cause": null,
-          "ms": 482
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 988
         },
         {
           "id": "AC-970",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 528
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 952
         },
         {
           "id": "AC-971",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 560
+          "ms": 860
         },
         {
           "id": "AC-972",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 1474
+          "ms": 2118
         },
         {
           "id": "AC-973",
           "goal": "GOAL-918",
-          "verdict": "fail",
-          "cause": null,
-          "ms": 551
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 832
         },
         {
           "id": "AC-974",
           "goal": "GOAL-918",
-          "verdict": "fail",
-          "cause": null,
-          "ms": 555
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 931
         },
         {
           "id": "AC-975",
           "goal": "GOAL-918",
-          "verdict": "fail",
-          "cause": null,
-          "ms": 552
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 900
         },
         {
           "id": "AC-976",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 558
+          "ms": 943
         },
         {
           "id": "AC-977",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 536
+          "ms": 855
         },
         {
           "id": "AC-978",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 703
+          "ms": 939
         },
         {
           "id": "AC-979",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 698
+          "ms": 956
         },
         {
           "id": "AC-981",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 547
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 916
         },
         {
           "id": "AC-982",
           "goal": "GOAL-918",
-          "verdict": "pass",
+          "verdict": "fail",
           "cause": null,
-          "ms": 3454
+          "ms": 920
         },
         {
           "id": "AC-983",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 596
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 875
         },
         {
           "id": "AC-984",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 522
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 904
         },
         {
           "id": "AC-985",
           "goal": "GOAL-918",
           "verdict": "pass",
           "cause": null,
-          "ms": 546
+          "ms": 843
         },
         {
           "id": "AC-986",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 523
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 1042
         },
         {
           "id": "AC-987",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 19261
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 1006
         },
         {
           "id": "AC-988",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 757
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 938
         },
         {
           "id": "AC-992",
           "goal": "GOAL-918",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 522
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 854
         },
         {
           "id": "AC-989",
           "goal": "GOAL-920",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 543
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 886
         },
         {
           "id": "AC-990",
           "goal": "GOAL-920",
           "verdict": "pass",
           "cause": null,
-          "ms": 2500
+          "ms": 3556
         },
         {
           "id": "AC-991",
           "goal": "GOAL-920",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 559
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 836
         },
         {
           "id": "AC-993",
           "goal": "GOAL-920",
-          "verdict": "pass",
-          "cause": null,
-          "ms": 641
+          "verdict": "not-evaluated",
+          "cause": "declared",
+          "ms": 759
         },
         {
           "id": "AC-994",
           "goal": "GOAL-920",
           "verdict": "not-evaluated",
           "cause": "declared",
-          "ms": 574
+          "ms": 755
         },
         {
           "id": "AC-995",
           "goal": "GOAL-921",
           "verdict": "not-evaluated",
           "cause": "declared",
-          "ms": 542
+          "ms": 858
         },
         {
           "id": "AC-996",
           "goal": "GOAL-921",
           "verdict": "not-evaluated",
           "cause": "declared",
-          "ms": 504
+          "ms": 896
         },
         {
           "id": "AC-997",
           "goal": "GOAL-921",
-          "verdict": "not-evaluated",
-          "cause": "declared",
-          "ms": 519
+          "verdict": "pass",
+          "cause": null,
+          "ms": 1200
         },
         {
           "id": "AC-998",
           "goal": "GOAL-921",
-          "verdict": "not-evaluated",
-          "cause": "declared",
-          "ms": 541
+          "verdict": "pass",
+          "cause": null,
+          "ms": 981
         }
       ]
+    }
+  ],
+  "runs": [
+    {
+      "run_index": 0,
+      "n": 1,
+      "criteria_set_fingerprint": "de3bb25d601128ab8755c89a335801c938056c3110083126d7b2e738a4907c07",
+      "criteria_count": 40,
+      "criteria_phase_ms": 137978,
+      "timeout_count": 0,
+      "window_start": "2026-12-18T08:08:02.462Z",
+      "window_end": "2026-12-18T08:10:20.440Z"
+    },
+    {
+      "run_index": 1,
+      "n": 4,
+      "criteria_set_fingerprint": "de3bb25d601128ab8755c89a335801c938056c3110083126d7b2e738a4907c07",
+      "criteria_count": 40,
+      "criteria_phase_ms": 60671,
+      "timeout_count": 0,
+      "window_start": "2026-12-18T08:10:20.441Z",
+      "window_end": "2026-12-18T08:11:21.112Z"
     }
   ],
   "verdict": "adopt",

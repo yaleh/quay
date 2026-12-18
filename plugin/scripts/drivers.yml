@@ -46,7 +46,9 @@ kinds:
     # pass 1 判据的并行宽度（同时在飞的判据条数）。缺省（不写本行）= 1 = 逐条 await。
     # 4 是**受控对照采纳的结果**，⛔ 不是「看起来更快」：tasks/gap-goal-ring-criteria-parallel-controlled-ab
     # 在 quay 自己的 goal store 上跑了同判据集两臂（载体 `.quay/goal-criteria-parallel-ab.json`，
-    # verdict=adopt）——N=4 相位 49,068ms vs N=1 132,687ms，两臂 timeout_count 均为 0、40 条判据同指纹。
+    # 由 `scripts/goal-criteria-parallel-ab.mjs` 可独立重跑）。引用点与载体同源（AC-998 AC4，
+    # `scripts/goal-criteria-parallel-ab.test.mjs` 钉住）——读数行逐字取自载体 `arms[]`：
+    #   verdict=adopt; N=1 criteria_phase_ms=137978 timeout_count=0 criteria_count=40；N=4 criteria_phase_ms=60671 timeout_count=0 criteria_count=40
     # ⛔ 改动本值等于改生产行为：先看那纸载体的两个量（相位时长、超时条数），别只改数字。
     # goal-driver.goalCriteriaConcurrency 就地读此字段（照 goalSpawnCap 接法）。
     criteria_concurrency: 4
