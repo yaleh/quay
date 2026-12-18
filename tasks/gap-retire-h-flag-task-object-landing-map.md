@@ -71,8 +71,17 @@ resume    先写映射载体 → 再删除 → 复跑三处检查；任一步完
 
 ADR-007 dark axis：该轴仍暗,理由:本任务只删除一个空 body 的伪任务对象文件并新增其落点映射载体，不新增或移动模块、不改变 import 依赖结构，L_D/L_G 轴对此类任务文件退役不提供可测信号；本任务的验收面是删除的三处一致性（工作树/索引/引用扫描），与结构轴正交。
 
+**scoped 门暴露的机制缺陷（本轮修复，非本任务原始范围）**：本任务第一次让「删除一个任务文件」走到 scoped 静态层，
+`task-contract-check` 的 `listTaskFiles` 把 `--strict-subset` 清单原样返回，于是被删除的 `tasks/-h.md` 落到
+`fs.readFileSync` 抛 ENOENT、整个 scoped 门 `STATIC_CHECK_FAILED`（实测 `Error: ENOENT … tasks/-h.md` at
+`collectContractViolations`）。全量分支是 `readdirSync`，结构上产不出缺席路径 —— 两个分支对「什么算 store」不一致。
+修法：`listTaskFiles` 剔除不在盘上的项并**打印**该跳过（无声跳过会与「扫过且干净」同形，硬规则 3b）。
+回归测试 `plugin/test/task-contract-check.test.mjs` 钉住：缺席项被剔除、在场项保留、消费者调用不抛、全量分支仍看得见在场文件。
+
 ## Touches
 
 - `tasks/-h.md` (delete)
 - `.quay/task-id-h-landing-map.json` (new)
 - `tasks/gap-retire-h-flag-task-object-landing-map.md`
+- `plugin/scripts/task-contract-check.ts`
+- `plugin/test/task-contract-check.test.mjs`
