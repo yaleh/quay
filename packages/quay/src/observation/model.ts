@@ -143,8 +143,27 @@ export const FAN_IN_LOCK_EVENTS_REL = ".quay/fan-in-lock-events.jsonl";
  *  gap-live-fan-in-execution-phase-two-axis: carried on a fan-in task as its suite state. */
 export const FULL_SUITE_STATE_REL = ".quay/full-suite-state.json";
 
-/** The worker-driver's spawned worker process `-n` name (worker-driver.ts WORKER_PROCESS_NAME —
- *  `quay-launch.sh task-worker`). Core cannot import plugin/, so the name is mirrored here for the
- *  /proc process-signal probe (方向二): a first-dispatched worker has no outcome record yet, so its
- *  live process cmdline (`Task: <id>`) is the only carrier that shows it in-flight. */
+/** The per-workspace profile carrier, repo-relative — the file `quay init` scaffolds and
+ *  `plugin/scripts/profile-policy.ts` reads. Core reads ONLY `roles["task-worker"].name` out of it
+ *  (the worker process `-n` name); every other profile field stays the plugin's business. */
+export const PROFILES_REL = ".quay/profiles.yml";
+
+/** The role key whose `name` is the worker process `-n` name (profile-policy.ts `resolveRole(
+ *  loadProfiles(root), "task-worker")`). Named once here so the reader and its tests cannot drift
+ *  on the role spelling. */
+export const WORKER_ROLE_NAME = "task-worker";
+
+/** The **compatibility default** for the worker process `-n` name — the name QUAY'S OWN
+ *  `.quay/profiles.yml` declares (`roles.task-worker.name`), kept for workspaces whose profile
+ *  carrier is absent/unreadable (there is nothing to resolve then, and `quay-task-worker` is the
+ *  historical behaviour).
+ *
+ *  🔴 It is NOT the only name a worker can carry (gap-observation-worker-process-name-from-profiles;
+ *  read first-hand off the two co-resident checkouts, 2026-12-18): every third-party workspace names
+ *  its worker after itself —
+ *  claudecodeui → `claudecodeui-task-worker`, quay-fleet → `quay-fleet-task-worker`. A hardcoded
+ *  literal made the Core `/proc` scan miss those workers entirely (its `-n` name never matched), so
+ *  a project with a live in-flight worker rendered an EMPTY in-flight set —「有效 worker 从不进入
+ *  解析」与「确实没有 worker 在跑」同形 (硬规则 3b/4b). The authoritative name therefore comes from
+ *  the observed workspace's own carrier; see `resolveWorkerProcessName` in ./liveness.ts. */
 export const WORKER_PROCESS_NAME = "quay-task-worker";
