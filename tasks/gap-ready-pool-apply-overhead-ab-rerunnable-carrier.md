@@ -54,6 +54,6 @@ AC-995 的判据只读 `.quay/ready-pool-apply-overhead-ab.json` 一份 JSON：b
 
 ## Touches
 
-- `scripts/ready-pool-apply-overhead-ab.mjs`
-- `scripts/ready-pool-apply-overhead-ab.test.mjs`
+- `scripts/ready-pool-apply-overhead-ab.mjs` (new)
+- `scripts/ready-pool-apply-overhead-ab.test.mjs` (new)
 - `tasks/gap-ready-pool-apply-overhead-ab-rerunnable-carrier.md`
