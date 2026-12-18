@@ -2342,6 +2342,66 @@ test("worktreePresentForTaskAsync / worktreePathsForTaskAsync — bare-<id> bran
   assert.deepEqual(await worktreePathsForTaskAsync(root, "gap-bare-async"), [wtPath], "async: bare-<id> branch path listed");
 });
 
+// ── gap-worktree-branch-task-id-slug-suffix-unmatched ───────────────────────────────────────────────
+// The MEASURED production shape (2026-12-18, MU-01 / MU-02): the worker's natural worktree branch is
+// `task/<ID>-<slug>` — the task id PLUS a slug, the opposite direction from the truncation tests
+// above. `worktreePathsForTask` answering [] there is what made the worker exit without mechanical
+// fan-in (`final_state=exited-not-landed`, `mechanical_fan_in=null`) while the implementation sat in
+// an open worktree. These tests pin the read sites — and the AMBIGUITY control that keeps the new
+// arm from letting a task claim a STRANGER's worktree (cleanupOrphanWorktree would delete it).
+
+test("worktreePresentForTask / worktreePathsForTask — task/<ID>-<slug> worktree is the task's (slug-suffix arm, both directions)", (t) => {
+  const root = makeGitRoot("slugsuffix");
+  const wtPath = path.join(root, "..", `wt-slug-${path.basename(root)}`);
+  t.after(() => {
+    try { runGit(root, ["worktree", "remove", "--force", wtPath]); } catch { /* best-effort */ }
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(wtPath, { recursive: true, force: true });
+  });
+  writeTaskFile(root, "gap-slug", "ready");
+  runGit(root, ["branch", "develop"]);
+  runGit(root, ["worktree", "add", "-q", "-b", "task/gap-slug-a-natural-worker-branch", wtPath]);
+
+  assert.equal(worktreePresentForTask(root, "gap-slug"), true, "the slug-suffixed branch is this task's worktree");
+  assert.deepEqual(worktreePathsForTask(root, "gap-slug"), [wtPath], "…and its path is what fan-in/cleanup must see");
+  assert.deepEqual(worktreePathsForTask(root, "gap-other"), [], "an unrelated task still has no worktree");
+});
+
+test("worktreePresentForTaskAsync / worktreePathsForTaskAsync — slug-suffix worktree detected (async parity)", async (t) => {
+  const root = makeGitRoot("slugsuffixasync");
+  const wtPath = path.join(root, "..", `wt-slugasync-${path.basename(root)}`);
+  t.after(() => {
+    try { runGit(root, ["worktree", "remove", "--force", wtPath]); } catch { /* best-effort */ }
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(wtPath, { recursive: true, force: true });
+  });
+  writeTaskFile(root, "gap-slug-async", "ready");
+  runGit(root, ["branch", "develop"]);
+  runGit(root, ["worktree", "add", "-q", "-b", "task/gap-slug-async-a-natural-worker-branch", wtPath]);
+
+  assert.equal(await worktreePresentForTaskAsync(root, "gap-slug-async"), true, "async: slug-suffixed branch present");
+  assert.deepEqual(await worktreePathsForTaskAsync(root, "gap-slug-async"), [wtPath], "async: slug-suffixed path listed");
+});
+
+test("worktreePathsForTask — AMBIGUOUS slug name is claimed by NO task (⛔ cleanup cannot delete a stranger's worktree)", (t) => {
+  const root = makeGitRoot("slugsuffixambiguous");
+  const wtPath = path.join(root, "..", `wt-slugamb-${path.basename(root)}`);
+  t.after(() => {
+    try { runGit(root, ["worktree", "remove", "--force", wtPath]); } catch { /* best-effort */ }
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(wtPath, { recursive: true, force: true });
+  });
+  // TWO real ids are suffix-candidates for the branch name: `gap-slug` and `gap-slug-async`.
+  writeTaskFile(root, "gap-slug", "ready");
+  writeTaskFile(root, "gap-slug-async", "ready");
+  runGit(root, ["branch", "develop"]);
+  runGit(root, ["worktree", "add", "-q", "-b", "task/gap-slug-async-a-natural-worker-branch", wtPath]);
+
+  assert.deepEqual(worktreePathsForTask(root, "gap-slug"), [], "ambiguous ⇒ not claimed by the shorter id");
+  assert.deepEqual(worktreePathsForTask(root, "gap-slug-async"), [], "ambiguous ⇒ not claimed by the longer id either (never guessed)");
+});
+
+
 // ── gap-worker-cleanup-judgment-precision：清理前 git log 判产出 + failed 按信号区分 ──────────────────
 // AC1（能取假）：清理前查 `git log develop..task/<id>`——零提交 ⇒ 无产出可清、有提交 ⇒ 有实现保留
 //  （⛔ 纯终态字符串布尔判断、不看提交 ⇒ 假）。AC2（能取假）：failed 桶按信号区分，exit_code=143

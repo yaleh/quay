@@ -1446,10 +1446,16 @@ export function notYetFlipped(task, repoRoot, gitIndex, opts = null) {
   // 30+ hours with no signal distinguishing that from "work really is done, only the status flip is
   // missing" (hard rule 3b). The exact arm stays ALWAYS evaluated — it is the whole judgment when the
   // task store is unreadable (`resolveWorktreeTaskId` then answers `ungrounded`, never a guess).
+  // The SLUG-SUFFIX direction joins the same judgment (gap-worktree-branch-task-id-slug-suffix-
+  // unmatched): a worker's natural `task/<ID>-<slug>` worktree is LONGER than the id, so neither
+  // exact equality nor the truncation arm sees it — measured 2026-12-18 (MU-02): the task was
+  // excluded as `not-yet-flipped` while its implementation sat in an open worktree, zeroing the pool.
+  // `worktreeMatchesTask` gets `taskIdSet` so the suffix arm is GROUNDED (an ambiguous name is
+  // claimed by nobody rather than by every candidate).
   const taskIdSet = o.taskIds ?? new Set(listTaskIds(repoRoot));
   const hasLeftoverWorktree = o.worktrees
     ? o.worktrees.some(
-        (wt) => worktreeMatchesTask(wt, task.id) || resolveWorktreeTaskId(wt, taskIdSet).taskId === task.id,
+        (wt) => worktreeMatchesTask(wt, task.id, taskIdSet) || resolveWorktreeTaskId(wt, taskIdSet).taskId === task.id,
       )
     : worktreeExists(repoRoot, task.id);
   if (hasLeftoverWorktree) return false;

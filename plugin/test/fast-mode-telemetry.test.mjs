@@ -2012,7 +2012,9 @@ test("taskIdFromBranchRef — task/<id> unconditionally; a bare ref only when gr
 // leftover-worktree exemption never fired (task trapped out of the pool 30+ h, indistinguishable from
 // "work really is done, only the status flip is missing") and the superseded reclaim reported
 // `unreadable` (a truncated string queried against the real store). `resolveTaskName` /
-// `resolveWorktreeTaskId` / `mismatchedWorktreeNames` are the fix; these tests pin all FOUR verdicts.
+// `resolveWorktreeTaskId` / `mismatchedWorktreeNames` are the fix; these tests pin all FOUR verdicts
+// that existed then. (gap-worktree-branch-task-id-slug-suffix-unmatched later added a FIFTH, `suffix`,
+// for the opposite direction — pinned in its own block below; the assertions here are unchanged.)
 
 test("resolveTaskName — exact / prefix / unmatched / ungrounded are pairwise distinct (hard rule 3b)", async () => {
   const cli = await importCli();
@@ -2026,9 +2028,11 @@ test("resolveTaskName — exact / prefix / unmatched / ungrounded are pairwise d
   // AMBIGUOUS prefix: `gap-` prefixes three real ids. Guessing one would silently attribute work to
   // the wrong task ⇒ resolve nothing and report it instead.
   assert.deepEqual(cli.resolveTaskName("gap-", taskIds), { taskId: null, match: "unmatched" }, "an AMBIGUOUS prefix resolves to nothing (never guessed)");
-  // Direction matters: a name LONGER than a real id is not a truncation of it.
+  // A name LONGER than a real id is not a truncation of it. Since the `suffix` arm landed this stays
+  // `unmatched` for a DIFFERENT (and stricter) reason: it slug-extends TWO real ids here
+  // (`gap-full-name` and `gap-full-name-with-a-long-suffix`), so it is ambiguous rather than unseen.
   assert.deepEqual(cli.resolveTaskName("gap-full-name-with-a-long-suffix-x", taskIds), { taskId: null, match: "unmatched" },
-    "a name that EXTENDS a real id is not a truncation ⇒ no false match (the pre-existing prefix negative control)");
+    "a name that EXTENDS two real ids resolves to neither (ambiguous suffix, ⛔ never guessed)");
 });
 
 test("resolveWorktreeTaskId — basename AND de-prefixed branch name both bind; exact wins over prefix", async () => {
@@ -2056,6 +2060,76 @@ test("resolveWorktreeTaskId — basename AND de-prefixed branch name both bind; 
     { taskId: null, name: "x", match: "unmatched" }, "a non-task worktree binds to nothing");
   assert.deepEqual(cli.resolveWorktreeTaskId({ path: "/tmp/x", branch: null }, new Set()),
     { taskId: null, name: "x", match: "ungrounded" }, "no task store ⇒ ungrounded, not unmatched");
+});
+
+// ── SLUG-SUFFIXED worktree/branch names (gap-worktree-branch-task-id-slug-suffix-unmatched) ──────
+// The measured shape (2026-12-18, two instances MU-01 / MU-02): a worker's natural
+// `git worktree add -b task/<ID>-<slug>` presents a name LONGER than the task id. Exact equality
+// fails AND the truncation arm above fails too, because it asks the wrong direction
+// (`"MU-02".startsWith("MU-02-permission-…")` is false). Consequences measured in production:
+// `worktreePathsForTask` found no worktree ⇒ the worker exited without mechanical fan-in
+// (`final_state=exited-not-landed`, `mechanical_fan_in=null`), and ready-pool-check excluded the task
+// as `not-yet-flipped` — pool 0, everything depending on it blocked. The suffix arm closes it.
+
+const SLUG_TASK_ID = "MU-02";
+const SLUG_WORKTREE_NAME = "MU-02-permission-contract-default-deny-ratchet";
+const SLUG_WORKTREE = {
+  path: `/home/yale/work/quay-worktrees/${SLUG_WORKTREE_NAME}`,
+  branch: `refs/heads/task/${SLUG_WORKTREE_NAME}`,
+};
+
+test("AC1 (red-first) — task/<ID>-<slug> binds to <ID> in BOTH judgments (worktreeMatchesTask + resolveWorktreeTaskId)", async () => {
+  const cli = await importCli();
+  const taskIds = new Set([SLUG_TASK_ID, "MU-03"]);
+  assert.equal(cli.worktreeMatchesTask(SLUG_WORKTREE, SLUG_TASK_ID), true,
+    "the measured shape: branch task/MU-02-… is MU-02's worktree");
+  assert.equal(cli.worktreeMatchesTask({ path: "/tmp/elsewhere", branch: `refs/heads/${SLUG_WORKTREE_NAME}` }, SLUG_TASK_ID), true,
+    "a bare <ID>-<slug> branch (no task/ prefix) binds on the branch slot");
+  assert.equal(cli.worktreeMatchesTask({ path: `/home/yale/work/quay-worktrees/${SLUG_WORKTREE_NAME}`, branch: null }, SLUG_TASK_ID), true,
+    "a detached-HEAD worktree binds on the path-basename slot");
+  assert.deepEqual(cli.resolveTaskName(SLUG_WORKTREE_NAME, taskIds), { taskId: SLUG_TASK_ID, match: "suffix" },
+    "resolveTaskName reports the new FIFTH verdict `suffix` (⛔ not `unmatched`)");
+  assert.deepEqual(cli.resolveWorktreeTaskId(SLUG_WORKTREE, taskIds),
+    { taskId: SLUG_TASK_ID, name: SLUG_WORKTREE_NAME, match: "suffix" },
+    "resolveWorktreeTaskId grounds the slug name to the real task id");
+});
+
+test("AC2 — the suffix arm is BOUNDARY-aware and fail-closed", async () => {
+  const cli = await importCli();
+  // Boundary: MU-020-foo extends MU-02 by a character, not by the `-` boundary separator.
+  assert.equal(cli.worktreeMatchesTask({ path: "/tmp/MU-020-foo", branch: "refs/heads/task/MU-020-foo" }, SLUG_TASK_ID), false,
+    "MU-020-foo must NOT bind MU-02 (a shared character prefix is not a task-id boundary)");
+  assert.deepEqual(cli.resolveTaskName("MU-020-foo", new Set([SLUG_TASK_ID])), { taskId: null, match: "unmatched" },
+    "resolveTaskName agrees: no suffix binding across the non-boundary");
+  // The three shapes that MUST still bind / not bind.
+  assert.equal(cli.worktreeMatchesTask({ path: "/tmp/MU-02", branch: "refs/heads/task/MU-02" }, SLUG_TASK_ID), true, "exact still binds");
+  assert.equal(cli.worktreeMatchesTask({ path: "/tmp/MU-02-foo", branch: "refs/heads/task/MU-02-foo" }, SLUG_TASK_ID), true, "suffix binds");
+  // Fail-closed shapes: no name at all, detached HEAD with an unrelated basename, an unrelated ref.
+  assert.equal(cli.worktreeMatchesTask({ path: "", branch: null }, SLUG_TASK_ID), false, "empty path + detached HEAD ⇒ false");
+  assert.equal(cli.worktreeMatchesTask({ path: "/tmp/unrelated", branch: null }, SLUG_TASK_ID), false, "detached HEAD with an unrelated basename ⇒ false");
+  assert.equal(cli.worktreeMatchesTask({ path: "/tmp/x", branch: "refs/heads/develop" }, SLUG_TASK_ID), false, "develop ⇒ false");
+  assert.equal(cli.worktreeMatchesTask({ path: "/tmp/x", branch: "refs/heads/task/MU-03-foo" }, SLUG_TASK_ID), false, "another task's slug ⇒ false");
+  assert.deepEqual(cli.resolveWorktreeTaskId({ path: "", branch: null }, new Set([SLUG_TASK_ID])),
+    { taskId: null, name: null, match: "unmatched" }, "a nameless worktree binds to nothing (and does not claim a task)");
+});
+
+test("AC3 — an AMBIGUOUS suffix resolves to nothing (never guessed); exact wins", async () => {
+  const cli = await importCli();
+  const taskIds = new Set(["MU-02", "MU-02-foo"]);
+  assert.deepEqual(cli.resolveTaskName("MU-02-foo-bar", taskIds), { taskId: null, match: "unmatched" },
+    "two suffix candidates (MU-02 and MU-02-foo both prefix the name) ⇒ unresolved, ⛔ never guessed");
+  assert.deepEqual(cli.resolveTaskName("MU-02-foo", taskIds), { taskId: "MU-02-foo", match: "exact" },
+    "an exact id beats the suffix arm");
+  assert.deepEqual(cli.resolveTaskName("MU-02-bar", taskIds), { taskId: "MU-02", match: "suffix" },
+    "exactly one suffix candidate ⇒ resolves");
+  // Grounded worktree matching must not over-claim under ambiguity (it would let
+  // cleanupOrphanWorktree delete a STRANGER's worktree).
+  assert.equal(cli.worktreeMatchesTask({ path: "/tmp/MU-02-foo-bar", branch: "refs/heads/task/MU-02-foo-bar" }, "MU-02", taskIds), false,
+    "grounded: an ambiguous suffix name is claimed by neither task");
+  assert.equal(cli.worktreeMatchesTask({ path: "/tmp/MU-02-foo", branch: "refs/heads/task/MU-02-foo" }, "MU-02", taskIds), false,
+    "grounded: the name binds EXACTLY to MU-02-foo ⇒ it is not MU-02's worktree");
+  assert.equal(cli.worktreeMatchesTask({ path: "/tmp/MU-02-foo", branch: "refs/heads/task/MU-02-foo" }, "MU-02-foo", taskIds), true,
+    "…and it IS MU-02-foo's (positive control for the grounding arm)");
 });
 
 test("mismatchedWorktreeNames — AC2 diagnostic: unmatched task worktrees are reported; resolved ones and non-task worktrees are not", async () => {
