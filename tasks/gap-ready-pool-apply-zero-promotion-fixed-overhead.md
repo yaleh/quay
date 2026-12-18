@@ -87,3 +87,11 @@ scoped 门：`bash scripts/test.sh --for-task gap-ready-pool-apply-zero-promotio
 - `plugin/test/driver-filters.test.mjs`
 - `plugin/test/suite-two-slot-canary.test.mjs`
 - `tasks/gap-ready-pool-apply-zero-promotion-fixed-overhead.md`
+
+## Blocker
+
+**2026-12-18T08:38:18.469Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the waiting runner must acquire only after the holder released (r1.acquired=1797581991450, r2.released=1797581991453) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/suite-two-slot-canary.test.mjs,plugin/test/suite-two-slot-canary.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：e50353da-4ea8-4a87-8f0e-866c896b4eb1

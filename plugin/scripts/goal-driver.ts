@@ -220,7 +220,9 @@ export function goalGapWorkerTimeoutMs(root: string, explicit?: number): number 
  *
  *  ⛔ **为什么生产真源里写 4 而不是代码缺省 4**：并发是被一次**受控对照**采纳的
  *  （tasks/gap-goal-ring-criteria-parallel-controlled-ab；载体 `.quay/goal-criteria-parallel-ab.json`，
- *  verdict=adopt：同判据集 N=4 相位 49,068ms vs N=1 132,687ms，两臂 timeout_count 均为 0）。
+ *  由 `scripts/goal-criteria-parallel-ab.mjs` 可独立重跑）。引用点与载体同源（AC-998 AC4，
+ *  `scripts/goal-criteria-parallel-ab.test.mjs` 钉住）——读数行逐字取自载体 `arms[]`：
+ *    verdict=adopt; N=1 criteria_phase_ms=137978 timeout_count=0 criteria_count=40；N=4 criteria_phase_ms=60671 timeout_count=0 criteria_count=40
  *  「采纳」是一个**声明**，所以它落在配置真源里（同 ci_runs_collect 的接法），⛔ 不是把代码缺省
  *  改成 4 让所有测试与第三方项目跟着变——代码缺省保持 1，第三方项目不声明就还是串行。
  *  接法照 goalSpawnCap：就地读 drivers.yml（单一真相源 DRIVERS_CONFIG_REL，基准 = workspace root）。 */
@@ -4357,6 +4359,22 @@ export interface CriteriaAbArm {
   criteria: Array<{ id: string; goal: string; verdict: string; cause: string | null; ms: number }>;
 }
 
+/** 一次**臂执行**的记录（AC-998 的 `runs[]`）。
+ *
+ *  `arms[]` 是「这次实验的两个因子水平」，`runs[]` 是「每一次真实执行」。同一组读数在两处同值
+ *  记录 ⇒ 任何被引用点写下的数字都必须能在 `runs[]` 里逐字定位，而 `runs[]` 又只在真跑时产生
+ *  （⛔ 不是手写常量）。AC-998 的单测钉的正是这条同源关系：删掉 `runs[]` 或改任一侧数字即红。 */
+export interface CriteriaAbRun {
+  run_index: number;
+  n: number;
+  criteria_set_fingerprint: string;
+  criteria_count: number;
+  criteria_phase_ms: number;
+  timeout_count: number;
+  window_start: string;
+  window_end: string;
+}
+
 export interface CriteriaAbOptions {
   scriptRoot?: string | null;
   /** goals/ 所在根；缺省 = `root`（与 `runGoalRound` 同一约定）。 */
@@ -4473,6 +4491,8 @@ export async function runGoalCriteriaParallelAb(
   const fingerprint = criteriaSetFingerprint(set);
 
   const arms: CriteriaAbArm[] = [];
+  /** 每一次真实臂执行的记录（AC-998 `runs[]`）——与 `arms[]` 同值，但语义是「这一次运行」。 */
+  const runs: CriteriaAbRun[] = [];
   for (const width of widths) {
     const samples: HostLoadSample[] = [readLoad()];
     const sampler = setInterval(() => { samples.push(readLoad()); }, sampleMs);
@@ -4499,7 +4519,7 @@ export async function runGoalCriteriaParallelAb(
     clearInterval(sampler);
     samples.push(readLoad());
     const windowEnd = now().toISOString();
-    arms.push({
+    const arm: CriteriaAbArm = {
       n: width,
       criteria_set_fingerprint: fingerprint,
       criteria_count: rows.filter((r) => r !== undefined).length,
@@ -4509,6 +4529,19 @@ export async function runGoalCriteriaParallelAb(
       window_end: windowEnd,
       host_load: summarizeHostLoad(samples),
       criteria: rows.filter((r) => r !== undefined),
+    };
+    arms.push(arm);
+    // 每一次臂执行都单独留一条 run（同一组读数，⛔ 不是另算一遍）——引用点写下的数字因此能在
+    // `runs[]` 里逐字定位（AC-998 AC3）。
+    runs.push({
+      run_index: runs.length,
+      n: arm.n,
+      criteria_set_fingerprint: arm.criteria_set_fingerprint,
+      criteria_count: arm.criteria_count,
+      criteria_phase_ms: arm.criteria_phase_ms,
+      timeout_count: arm.timeout_count,
+      window_start: arm.window_start,
+      window_end: arm.window_end,
     });
   }
 
@@ -4532,11 +4565,13 @@ export async function runGoalCriteriaParallelAb(
       metrics: "criteria_phase_ms and timeout_count are the ONLY adoption inputs; criteria_count / host_load / windows are recorded for reading, never substituted for them",
       timeoutCount: "criteria whose gate verdict carried cause=timeout (the acceptance runner's own cause vocabulary)",
       comparability: "both arms' host load readable AND both arms completed AND the two observed 1m-load ranges overlap (no numeric threshold)",
+      runs: "one record per real arm execution; the same criteria_phase_ms / timeout_count as arms[] so any quoted number can be located verbatim",
     },
     criteria_set_fingerprint: fingerprint,
     criteria_set: set.map((c) => c.id),
     criteria_count: setSize,
     arms,
+    runs,
     verdict,
     reason,
   };
