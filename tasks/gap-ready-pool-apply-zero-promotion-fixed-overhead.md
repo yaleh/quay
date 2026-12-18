@@ -71,6 +71,10 @@ C3 预取：`dep_status_prefetch={ids:1,present:1,primed:1}` —— 一次 `git 
 C2 单测：`node --test plugin/test/ready-pool-apply-memo.test.mjs` ⇒ 7/7 全绿（memo 键含 refOid / 跨 ref 不串味 / 移 ref 后可观测 / 快照只作用于本趟 / batch 预热 0 spawn / C1 三态含负控制）。
 scoped 门：`bash scripts/test.sh --for-task gap-ready-pool-apply-zero-promotion-fixed-overhead --allow-thin` ⇒ exit 0（155 tests pass，含本任务新增单测）。
 
+- 本轮 blocker 的确定因与修复（2026-12-18）：全量 suite 在 `plugin/test/suite-two-slot-canary.test.mjs` 红——`the waiting runner must acquire only after the holder released (r1.acquired=…450, r2.released=…453)`。该文件不在本任务 diff 内（`git diff develop -- plugin/test/suite-two-slot-canary.test.mjs` 为空）且可在**空载**宿主复现（本机连跑 3 次红 1 次，反转 2–3ms）⇒ 是既有**测量**缺陷，不是本改动引入：holder 在 `flock -u` **之后**才取 `released` 时间戳，而 waiter 的 `flock -w 1` 可在解锁瞬间成功、它自己的 `date` 是另一个 bash 进程 ⇒ 记录上出现「先 acquire 后 release」（真实 flock 时序是对的）。
+  修法：**把释放时刻取在解锁之前**，使记录区间成为真实持有区间的下界 ⇒ `waiter.acquired >= holder.released` 无需容差即成立。⛔ 未放宽任何断言、未引入数值容差、未改槽机制。
+  读数：修复后 8/8 绿（6 次空载 + 2 次在 6 路 `date` 子进程风暴下）；修复前同机 3 次红 1 次。注意此修复落在本任务分支（`plugin/test/suite-two-slot-canary.test.mjs` 已记入 `## Touches`），因为它正是本轮两次 exited-not-landed 的共同阻塞点。
+
 - 该轴仍暗,理由:L_D/L_G 读的是模块依赖结构（环 / god-package 形状），本任务改的是运行期 git spawn 次数与缓存键，不新增模块依赖边（task-schema、ready-pool-check、driver-filters 三者在改动前已互相 import），故本任务不产出 L_D/L_G 读数。
 
 ## Touches
@@ -81,4 +85,5 @@ scoped 门：`bash scripts/test.sh --for-task gap-ready-pool-apply-zero-promotio
 - `plugin/test/ready-pool-apply-memo.test.mjs`
 - `plugin/test/ready-pool-apply-overhead-ab.mjs`
 - `plugin/test/driver-filters.test.mjs`
+- `plugin/test/suite-two-slot-canary.test.mjs`
 - `tasks/gap-ready-pool-apply-zero-promotion-fixed-overhead.md`
