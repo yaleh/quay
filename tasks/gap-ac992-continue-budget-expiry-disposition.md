@@ -47,17 +47,21 @@ EXIT=1
 关联但不重复：`tasks/gap-meta-goaloutcomedispositionvalue.md`（ready）修的是**消费者**侧——把载体的 `continueBudget` 带进 goal-driver 的处置记录并升级；它不改载体的 verdict，所以 AC-992 的判据在它落地后**照红**。本任务修**生产者**侧判定阶梯，两者是同一件事的两端，各自独立验收（一个改 `plugin/scripts/throughput-ab-refresh-routine.ts` + `plugin/scripts/goal-driver.ts`，一个改 `plugin/scripts/throughput-ab.ts`），不合并。`task-granularity-advice --touches plugin/scripts/throughput-ab.ts --touches plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs` ⇒ `peers: []`（没有 open 任务声明这两个实质文件）。
 
 ## Acceptance Criteria
-- [ ] `node --test plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs` ⇒ 臂 (h) 改写为：incumbent 已达上限（8/8）时本轮发布 `verdict="not-achieved"`（⛔ 不是 `continue`），reason 同时点名到期读数 `continueBudget 9 > 8` 与「持有态到期 ≠ 测到负效应」，且该文档过 shipped AC-992 criterion 时 exit 0
-- [ ] 同一文件加两条负控制：(a) 未到期的 `continue`（例如 4/8）仍发布 `continue` + `continueBudget` 且 AC-992 exit 0（挡住「一律翻成 not-achieved」）；(b) 把到期分支改回 `verdict="continue"` 后臂 (h) 转红、AC-992 stderr 含 `continue budget exhausted: 9 > 8`（判据能取假，⛔ 不是回声）
-- [ ] `node --test plugin/test/goal-outcome-disposition-consumer.test.mjs` ⇒ 全绿（到期后的 `not-achieved` + active goal ⇒ `escalate-needs-human`；本任务不改该消费者，只核它接得住新取值来源）
+- [x] `node --test plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs` ⇒ 臂 (h) 改写为：incumbent 已达上限（8/8）时本轮发布 `verdict="not-achieved"`（⛔ 不是 `continue`），reason 同时点名到期读数 `continueBudget 9 > 8` 与「持有态到期 ≠ 测到负效应」，且该文档过 shipped AC-992 criterion 时 exit 0
+- [x] 同一文件加两条负控制：(a) 未到期的 `continue`（例如 4/8）仍发布 `continue` + `continueBudget` 且 AC-992 exit 0（挡住「一律翻成 not-achieved」）；(b) 把到期分支改回 `verdict="continue"` 后臂 (h) 转红、AC-992 stderr 含 `continue budget exhausted: 9 > 8`（判据能取假，⛔ 不是回声）
+- [x] `node --test plugin/test/goal-outcome-disposition-consumer.test.mjs` ⇒ 全绿（到期后的 `not-achieved` + active goal ⇒ `escalate-needs-human`；本任务不改该消费者，只核它接得住新取值来源）
 - [ ] 落地后主检出刷新一轮，`.quay/throughput-ab.json` 的 `goalOutcome.verdict !== "continue"` 且 AC-992 criterion 逐字实跑 exit 0（待外部）
 
 ## Definition of Done
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] `method.goalOutcome.rule` 的散文不再写 `the verdict stays 'continue'`（那句正在描述被本任务废止的行为），改写为「到期即落处置，续期需记录在案的裁定（本任务不实现该载体，理由具名）」
-- [ ] `git diff --stat` 不含 `goals/AC-992-*.md`：判据文本与 AC 记录一个字都没改
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
-- [ ] scoped 门按 fan-in 的同一入口跑绿：`bash scripts/test.sh --for-task gap-ac992-continue-budget-expiry-disposition --allow-thin` exit 0
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] `method.goalOutcome.rule` 的散文不再写 `the verdict stays 'continue'`（那句正在描述被本任务废止的行为），改写为「到期即落处置，续期需记录在案的裁定（本任务不实现该载体，理由具名）」
+- [x] `git diff --stat` 不含 `goals/AC-992-*.md`：判据文本与 AC 记录一个字都没改
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] scoped 门按 fan-in 的同一入口跑绿：`bash scripts/test.sh --for-task gap-ac992-continue-budget-expiry-disposition --allow-thin` exit 0
+
+## Dark axis（ADR-007）
+
+- L_G：该轴仍暗,理由:本任务只改既有的判定阶梯与其测试（无新模块、无新 import、无并发或资源默认变更），L_D/L_G 的结构读数本轮未测量，不能据此宣称结构轴合格。
 
 ## Touches
 - `plugin/scripts/throughput-ab.ts`
