@@ -236,7 +236,9 @@ read_mem_avail_mb() {
 # (gap-resource-gate-swap-telemetry-not-veto; pinned behaviourally by the swap 0 ↔ full pair in
 # plugin/test/resource-gate-s02.test.mjs and positionally by resource-gate-s03.test.mjs' source audit).
 # ⚠️ Folded onto ONE code line: sh-census-check.ts's zero-slack embeddedInterpreterLines ratchet charges
-# this whole file, so each added code line must be paid for by folding another (net −2 here).
+# this whole file, so each added code line must be paid for by folding another (net −1 here — the block
+# is one code line SHORTER than develop; plugin/sh-census-baseline.json carries the matching re-anchor,
+# because AC6 demands the committed baseline EQUAL the live reading, not merely be ≥ it).
 read_swap_kb() { awk '/^SwapTotal:/{print $2}' /proc/meminfo; }
 # swap USED in kB = SwapTotal − SwapFree. `unreadable` (⛔ never 0) when either field is absent: a
 # synthesized 0 would read as "no swap in use" exactly when the instrument failed (硬规则 3b: 缺值=未查).
