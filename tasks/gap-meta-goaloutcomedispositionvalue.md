@@ -2,7 +2,7 @@
 id: gap-meta-goaloutcomedispositionvalue
 title: Carry the exhausted goalOutcome continueBudget into the goal-outcome
   disposition instead of dropping it as carry-on
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
