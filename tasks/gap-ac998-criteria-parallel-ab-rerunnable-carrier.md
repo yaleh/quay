@@ -1,7 +1,7 @@
 ---
 id: gap-ac998-criteria-parallel-ab-rerunnable-carrier
 title: AC-998：判据并行的同判据集 A/B 必须由仓库脚本可独立重跑，且载体读数与两处引用点同源
-status: ready
+status: done
 labels:
   - gap
   - defect
