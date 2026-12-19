@@ -19,13 +19,13 @@ Production goal criterion evaluation has three linked correctness risks: the par
 
 ## Contract
 
-measure   For each production round, record selected criterion ids, excluded ids, started gate ids, settled outcomes, and abort/drain completion in a deterministic test trace.
-band      The trace must show zero gate starts for excluded criteria, and every started gate must have exactly one observed terminal outcome before the round settles.
+measure criterion_trace = `node --test plugin/test/goal-driver-s21.test.mjs` output containing selected, excluded, started, settled, and abort/drain fields.
+band excluded_starts = `node --test plugin/test/goal-driver-s21.test.mjs` reports zero started gate ids for every excluded criterion position.
 invariant `premerge_excluded_never_starts = 1` (exclusion is applied before pool admission for every criterion position).
 invariant `started_outcomes_are_observed = 1` (abort/stop drains or observes all started promises, including rejections).
-invoke    Run the goal-driver criterion evaluation through the production selection and ordered-pool path with controlled gate promises.
-control   Positive controls prove branch backfill remains admitted; exclusion controls place pre-merge entries at first, middle, and last indices; abort controls hold multiple gates in flight and reject a later promise.
-resume    Apply one admission/stop correction at a time; rerun targeted gate-pool tests and preserve traces after each step.
+invoke `node --test plugin/test/goal-driver-s21.test.mjs` runs the goal-driver criterion evaluation through the production selection and ordered-pool path with controlled gate promises.
+control Positive controls prove branch backfill remains admitted; exclusion controls place pre-merge entries at first, middle, and last indices; abort controls hold multiple gates in flight and reject a later promise.
+resume Apply one admission/stop correction at a time; rerun targeted gate-pool tests and preserve traces after each step.
 
 ## AC
 
@@ -53,3 +53,9 @@ resume    Apply one admission/stop correction at a time; rerun targeted gate-poo
 - Focused command run in the retained task worktree after moving the test into the canonical `-s21` shard and adding `after()` cleanup for both mkdtemp roots: `node --test plugin/test/goal-driver-s21.test.mjs` — 8 tests passed, 0 failed, 0 cancelled, wall time 6.9s.
 - AC1–AC5 are backed by the named tests in that committed test file: AC1 one backfill case; AC2 first/middle/last exclusion cases; AC3 multiple in-flight gates plus late rejection; AC4 production/A-B ordered selection parity; AC5 trace round-trip and recomputed invariants.
 - The test-generated trace is written to an isolated temporary workspace and reread before assertions; all fixture roots are removed by the test file's `after()` cleanup. No hand-authored production evidence was used. Full scoped gate and mechanical fan-in remain pending and are intentionally not claimed here.
+
+## Dispatch review
+
+reviewer: outer
+at: 2026-12-19T03:10:00Z
+changed: The merged task body names the canonical `goal-driver-s21` focused test, declares executable Contract measure/invoke commands, and records the implementation evidence without claiming the pending scoped or full fan-in gates.
