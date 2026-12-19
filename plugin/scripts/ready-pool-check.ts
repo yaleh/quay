@@ -184,7 +184,15 @@ export { artifactsComplete, detectShape, MIN_SECTION_CHARS };
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { parseTask, extractSection, readDependsOn, readTaskStatusAtRef, readFrontField } from "./task-schema.ts";
+import {
+  parseTask, extractSection, readDependsOn, readTaskStatusAtRef, readFrontField,
+  // CONTENT-ADDRESSED STATUS MEMO (gap-ready-pool-apply-zero-promotion-fixed-overhead C2/C3): the
+  // ref→oid pin + the oid-keyed status memo + the batch primer. `readTaskStatusAtRef` itself is now
+  // (root, resolved refOid, taskId)-keyed — its former per-call `git show <ref>:path` spawned once
+  // per dependency per candidate (7,169 spawns / 2.55 s on the 3,582-task store).
+  resolveTaskStatusRefOid, readTaskStatusAtOid, primeTaskStatusAtRefCache,
+  beginTaskStatusRefSnapshot, endTaskStatusRefSnapshot, taskStatusAtRefStats, statusFromTaskFileRaw,
+} from "./task-schema.ts";
 // The ONE {id} → {id, body} task-store reader (task gap-routine-semantic-dedup-scan-readtasks-
 // duplicate). ⛔ never re-declare this closure locally — inner-wakeup-heartbeat-check.ts calls the
 // same import, and two copies is exactly the drift the task removed.
@@ -219,7 +227,11 @@ import { decideTransition, patchStatusField as applyKernelStatusPatch, appendTas
 // 布尔投影只够准入判定，不够读数（硬规则 3b）。
 // gap-routine-semantic-dedup-scan-rev-parse-head-identical：`revParseHeadOf` 也复用 driver-filters.ts
 // 的那一份（本文件此前的 `revParseHead` 是逐字副本 —— 单一实现，⛔ 不各写一遍）。
-import { judgeDeps, syncDocDevelopBidirectional, revParseHeadOf } from "./driver-filters.ts";
+// `resolveDocBranch` — the doc/work branch is derived at runtime (the checked-out branch), ⛔ never a
+// hardcoded "author" (gap-doc-branch-hardcoded-author-breaks-third-party-develop-sync). The C1
+// short-circuit below measures `develop..<docBranch>` through THIS, so the reading and the sync it
+// guards name the same branch by construction.
+import { judgeDeps, syncDocDevelopBidirectional, revParseHeadOf, resolveDocBranch } from "./driver-filters.ts";
 // criterion-cost self-record (gap-no-criterion-records-its-own-cost-checker-cost-jsonl): this
 // criterion KNOWS its input size n (the ready pool count) — the ONLY field that splits "the
 // criterion got slower" into "n got bigger" vs "the machine got busier" (the 35.8→91.2→157.0
@@ -2554,12 +2566,44 @@ export function depsReadinessFor(task, allTasks, root, develop = "develop") {
   // gap-superseded-dependency-blocks-dispatch-forever：返回【三值读数】而非布尔 —— 退役依赖
   // （superseded，终态）不再阻塞，但走自己的集合，⛔ 不与 done 合并（硬规则 3b）。parent 边与
   // depends_on 边共用同一份判定（本条 AC7：parent 边是 superseded 也得给可区分读数）。
+  // ── C3 (gap-ready-pool-apply-zero-promotion-fixed-overhead): the dependency-set read is CONTENT-
+  // ADDRESSED — resolve the ref to its oid ONCE, then read every dependency at that oid. Inside an
+  // `analyzeTasks` pass the oid is already pinned (`beginTaskStatusRefSnapshot`), so this costs ZERO
+  // spawns and every answer comes from the ONE batched prefetch below; outside a pass it costs one
+  // `rev-parse` per call instead of one `git show` per dependency. ⛔ Not a ref-name-keyed cache: the
+  // oid IS the content identity, so a ref that moved mid-process is observed rather than hidden.
+  const depRefOid = root ? resolveTaskStatusRefOid(root, develop) : null;
   return judgeDeps(deps, (depId) => {
-    const refStatus = root ? readTaskStatusAtRef(root, develop, depId) : null;
+    const refStatus = depRefOid !== null ? readTaskStatusAtOid(root, depRefOid, depId) : null;
     if (refStatus !== null) return refStatus;
     const p = allTasks.get(depId);
     return p ? p.status : null;
   });
+}
+
+/** ONE `git cat-file --batch` for EVERY dependency id the pass can ask about (parent edges +
+ *  `depends_on` edges, shape-aware: a compound parent is an aggregate, not a prerequisite — the same
+ *  exclusion `depsReadinessFor` applies), priming the oid-keyed memo so each later per-candidate
+ *  `depsReadinessFor` is a cache hit. Returns the readings the carrier consumes: how many ids were
+ *  asked for and how many the ref actually carries (0 present ⇒ nothing primed — ⛔ a wholesale git
+ *  failure must not be memoized as "absent"). */
+function primeDependencyStatuses(root, ref, allTasks) {
+  const ids = new Set();
+  for (const [, t] of allTasks) {
+    const parent = t.parent;
+    if (parent && parent !== "null" && parent !== "~" && !isCompoundTask(allTasks.get(parent))) ids.add(parent);
+    for (const d of readDependsOn(t.frontmatterRaw)) ids.add(d);
+  }
+  if (ids.size === 0) return { ids: 0, present: 0, primed: 0 };
+  const rawById = readTaskFilesAtRefBatch(root, ref, [...ids]);
+  if (rawById.size === 0) return { ids: ids.size, present: 0, primed: 0 };
+  // Absent ids are primed as null too: "this ref does not carry it" is an ANSWER (the caller then
+  // falls back to the in-memory store), not a reason to spawn a doomed `git show` per dependency.
+  const entries = [];
+  for (const id of ids) {
+    entries.push([id, rawById.has(id) ? statusFromTaskFileRaw(rawById.get(id)) : null]);
+  }
+  return { ids: ids.size, present: rawById.size, primed: primeTaskStatusAtRefCache(root, ref, entries) };
 }
 
 /** Boolean projection of `depsReadinessFor` — the admission judge. ⚠️ `true` means "no LIVE unmet
@@ -3781,7 +3825,25 @@ export { readTaskStatusAtRef };
  *  TARGETED-PROMOTION query (gap-targeted-promotion-operation-does-not-exist) — when set, a
  *  `targeted_promotion` result for that one id is produced (floor-INDEPENDENT, AC2), supplemental
  *  to and never altering the bulk `promotions` path (AC3). */
-export function analyzeTasks({ tasksDir, root, cap = CONCURRENCY_CAP_DEFAULT, floorMult = POOL_FLOOR_MULT_DEFAULT, floorCap, inFlight = [], closedButLive = [], topN = 0, targetedId = null, develop = "develop", integration = "integration", master = "master", landingStalenessMs = LANDING_STALENESS_MS_DEFAULT, landingBehindThreshold = LANDING_BEHIND_THRESHOLD_DEFAULT, redWindowMin = RED_WINDOW_MIN_DEFAULT, now = Date.now(), taskReadRef = null }) {
+// ── SNAPSHOT SCOPE (gap-ready-pool-apply-zero-promotion-fixed-overhead C2/C3) ─────────────────────
+// One analysis pass is the window in which the read refs provably CANNOT move: the pass only derives
+// (every write in the write path happens after it returns). Pinning `develop` (and the dispatch read
+// ref) here makes each status-at-ref read cost ZERO `rev-parse`, while the content memo stays keyed by
+// the resolved oid — so a ref that moves between two passes is read fresh, never answered from the
+// previous pass's tree. The pin is closed in `finally`; a pin outliving its pass is the only way this
+// memo could hide a move.
+export function analyzeTasks(opts) {
+  const root = opts.root;
+  const refs = [opts.develop ?? "develop", opts.taskReadRef ?? null];
+  if (root) beginTaskStatusRefSnapshot(root, refs);
+  try {
+    return analyzeTasksInner(opts);
+  } finally {
+    if (root) endTaskStatusRefSnapshot(root);
+  }
+}
+
+function analyzeTasksInner({ tasksDir, root, cap = CONCURRENCY_CAP_DEFAULT, floorMult = POOL_FLOOR_MULT_DEFAULT, floorCap, inFlight = [], closedButLive = [], topN = 0, targetedId = null, develop = "develop", integration = "integration", master = "master", landingStalenessMs = LANDING_STALENESS_MS_DEFAULT, landingBehindThreshold = LANDING_BEHIND_THRESHOLD_DEFAULT, redWindowMin = RED_WINDOW_MIN_DEFAULT, now = Date.now(), taskReadRef = null }) {
   const allTasks = new Map();
   const fileNames = fs.existsSync(tasksDir)
     ? fs.readdirSync(tasksDir).filter((f) => f.endsWith(".md"))
@@ -3808,6 +3870,12 @@ export function analyzeTasks({ tasksDir, root, cap = CONCURRENCY_CAP_DEFAULT, fl
     allTasks.set(id, task);
   }
 
+  // ── C3 (gap-ready-pool-apply-zero-promotion-fixed-overhead): ONE batched dependency-status read for
+  // the whole pass. The store above is read from the ref already (`loadParsedTaskStoreAtRef`), but a
+  // DEPENDENCY's status must be the ref's (硬规则 4b) and was read with one `git show` per dependency
+  // per candidate — the dominant fixed cost of a zero-promotion `--apply`. Priming is safe here for
+  // exactly the reason the ref-tree veto above injects its `ls-tree`: this pass cannot move the ref.
+  const depPriming = root ? primeDependencyStatuses(root, develop, allTasks) : { ids: 0, present: 0, primed: 0 };
   // BODY-FRESHNESS (gap-ready-pool-body-still-read-from-stale-main-checkout): ONE ledger read per
   // analysis; the per-task git measurement is MEMOIZED and only paid for the tasks whose last ledger
   // record is a write-face propagation failure (rare — the ledger's `propagated:false` is mostly the
@@ -4247,6 +4315,11 @@ export function analyzeTasks({ tasksDir, root, cap = CONCURRENCY_CAP_DEFAULT, fl
     revaluation_count: revaluation.length,
     top_relevance,
     scanned: allTasks.size,
+    // C3 reading: the dependency-status prefetch performed by THIS pass — one `cat-file --batch`
+    // covers `ids` dependency ids, `present` of which the ref actually carries (0 present ⇒ nothing
+    // primed and the per-dependency fallback path is live). ⛔ A zero here is a measurement ("nothing
+    // to prefetch" or "the batch failed"), not an absence of the mechanism.
+    dep_status_prefetch: depPriming,
     top_relevance: topRelevance,
     ready_relevance: readyRelevance,
     closed_but_live: (closedButLive || []).map((t) => t.id),
@@ -4559,6 +4632,7 @@ export function checkTouchesNotOverbroad(body) {
  *  with its label in place" is mechanically checkable — the dispatch-time axis is guaranteed in place
  *  for the NEXT selection, instead of being applied (too late) after dispatch. */
 export function applyPromotions(opts) {
+  const readStatsAtEntry = taskStatusAtRefStats();
   const result = analyzeTasks(opts);
   const shouldApply = result.promotions.length > 0;
   const applied = [];
@@ -4674,7 +4748,24 @@ export function applyPromotions(opts) {
   // （author ↔ develop）不同即双向同步，⛔ 不依赖 shouldApply/翻转落地（池空无翻转也要同步，
   // 缺口 2026-08-31 主检出落后 10 提交）。syncDocDevelopBidirectional 内部按分歧门控，无分歧/非 git
   // no-op。
-  syncDocDevelopBidirectional(opts.root);
+  //
+  // ── C1 (gap-ready-pool-apply-zero-promotion-fixed-overhead): ZERO-PROMOTION SHORT-CIRCUIT ─────────
+  // THE MEASURED COST: with `applied_promotions=0` the run still entered the doc→develop half. When
+  // the doc branch carries NO commit develop lacks, that half has nothing to propagate — yet
+  // `ffPushToDevelop` (`git push . <doc>:develop`) is REJECTED (develop is ahead ⇒ non-fast-forward),
+  // which escalates to `semanticSyncDocToDevelop` → `collectStatusAlignments` → two `git show` per
+  // task file (7,169 spawns / 2.4 s of the 2.55 s total on the 3,582-task store).
+  //
+  // The decision is made from TWO readings, never from "we did not write anything" (which is an
+  // inference, not a measurement):
+  //   ① `applied_promotions` is empty — no status write happened, so no new commit on this side;
+  //   ② `git rev-list --count develop..<docBranch>` is 0 — the doc branch has nothing develop lacks.
+  // ② unreadable (null: non-git root / ref absent) ⇒ ⛔ NOT short-circuited — "could not measure" is
+  // not "nothing to propagate" (硬规则 3b/6). The develop→doc half still runs: it is the 2026-08-31
+  // divergence-fix and this task does not narrow it.
+  const syncReading = computeSyncShortCircuit(opts.root, applied.length);
+  const bidirectional = syncDocDevelopBidirectional(opts.root, undefined, { skipDocToDevelop: syncReading.short_circuited });
+  const readStatsAtExit = taskStatusAtRefStats();
   return {
     ...result, should_apply: shouldApply, applied_promotions: applied, transition_refusals: transitionRefusals,
     // AC4 的生产可读面：本轮因【可用 suite 槽不足】被推迟的候选 + 具名原因。⛔ 空数组 = 没有推迟项
@@ -4683,7 +4774,36 @@ export function applyPromotions(opts) {
     suite_slots: slotReading,
     // 本轮合批提交面：「一条还是 N 条」这个量是 AC2 的机制读数（files 是本次 commit 携带的任务文件）。
     promotion_commit: { committed: batchCommitted, files: batchFiles },
+    // ── the C1 reading (three-state, ⛔ never folded into one boolean) ──────────────────────────────
+    // `rev_list_count: null` = the range could not be measured; `short_circuited: false` then. The
+    // negative control (doc branch ahead ⇒ count > 0 ⇒ short_circuited false) is what proves the
+    // short-circuit is a measurement rather than a constant.
+    sync: { ...syncReading, bidirectional },
+    // ── the C2/C3 reading: status reads at a ref, and how many of them cost a git spawn ────────────
+    // Delta over THIS run (a resident process calling applyPromotions repeatedly must not report the
+    // previous run's counters).
+    git_read_stats: diffTaskStatusStats(readStatsAtEntry, readStatsAtExit),
   };
+}
+
+/** `git rev-list --count develop..<docBranch>` + the applied-promotion count → the C1 decision, with
+ *  its inputs kept verbatim (a bare boolean would make "measured zero" and "could not measure"
+ *  indistinguishable — 硬规则 3b). */
+export function computeSyncShortCircuit(root, appliedPromotions, docBranch = resolveDocBranch(root)) {
+  const count = docBranch === null ? null : readGitRevCount(root, `develop..${docBranch}`);
+  return {
+    doc_branch: docBranch,
+    applied_promotions: appliedPromotions,
+    rev_list_count: count,
+    short_circuited: appliedPromotions === 0 && count === 0,
+  };
+}
+
+/** Per-run delta of the task-schema status-reader counters. */
+function diffTaskStatusStats(before, after) {
+  const out = {};
+  for (const key of Object.keys(after)) out[key] = after[key] - (before[key] ?? 0);
+  return out;
 }
 
 /** REVALUATION WRITE (AC46 判据3 / AC2 — gap-ac46-pool-criteria-in-gate-plus-revaluation-executor):

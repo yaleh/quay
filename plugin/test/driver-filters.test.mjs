@@ -1193,7 +1193,10 @@ test("AC1 — 两触发点改分歧检测：markNeedsHuman 与 applyPromotions �
   assert.doesNotMatch(rpc, /if\s*\(\s*committed\s*\)\s*propagateDocBranchToDevelop/, "ready-pool-check 不再 if(committed) 单触发 propagate");
   // 两触发点都改走分歧检测双向同步（读两 ref，不依赖翻转）。
   assert.match(df, /syncDocDevelopBidirectional\s*\(\s*root\s*\)/, "markNeedsHuman 触发点改 syncDocDevelopBidirectional");
-  assert.match(rpc, /syncDocDevelopBidirectional\s*\(\s*opts\.root\s*\)/, "applyPromotions 触发点改 syncDocDevelopBidirectional（每轮无条件）");
+  // ⚠️ 调用形态在 gap-ready-pool-apply-zero-promotion-fixed-overhead 后带上了第三个 opts 参数（C1 的
+  // 短路只作用于 doc→develop 半边，develop→doc 半边仍每轮无条件跑）。断言仍是「每轮无条件调用」这一
+  // 事实，⛔ 不是逐字文本——所以只钉住 `(opts.root,` 这个调用面，不钉 opts 的字面量。
+  assert.match(rpc, /syncDocDevelopBidirectional\s*\(\s*opts\.root\s*,/, "applyPromotions 触发点改 syncDocDevelopBidirectional（每轮无条件；短路经 opts 只跳 doc→develop 半边）");
 });
 
 test("AC2 — 双向：syncDocDevelopBidirectional 函数体同时调用 develop→doc 与 doc→develop 两方向", () => {
