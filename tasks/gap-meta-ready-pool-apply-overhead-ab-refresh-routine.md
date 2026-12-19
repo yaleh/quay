@@ -60,3 +60,12 @@ goal_ac: AC-1000
 - `plugin/test/loop-section-config.test.mjs`
 - `.gitignore`
 - `tasks/gap-meta-ready-pool-apply-overhead-ab-refresh-routine.md`
+
+## Blocker
+
+**2026-12-19T16:37:47.993Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=ff: fan-in-ff-merge: inert base advance RECOVERED — d13b8d5b513d733cd4ae80327f17c672bdc198cd advanced over 8257ccfa83a4e72376311bf68d1441613f32ca95 with 3 inert path(s); merged into the verified candidate 2ac0f549dd35de0e72161ea36d557fd16cc88355 inside the lock ⇒ landing 92e10424a0594c307c93bf2800e55fcaef3c3bb4 (code tree unchanged, advance preserved)
+fan-in-ff-merge: FF FAILED — ! [rejected]            92e10424a0594c307c93bf2800e55fcaef3c3bb4 -> develop (stale info); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
+- run_id：wk-prod-anchor

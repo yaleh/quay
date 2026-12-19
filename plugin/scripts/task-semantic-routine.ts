@@ -328,32 +328,14 @@ export function buildExtractionArgv(
   return { argv, stdin: prompt };
 }
 
-/** The first balanced `{…}` slice of a text (a model that wrapped its JSON in prose still yields
- *  its own object; nothing is synthesised or repaired). */
-export function firstJsonObject(text: string): string | null {
-  const s = String(text ?? "");
-  const start = s.indexOf("{");
-  if (start < 0) return null;
-  let depth = 0;
-  let inString = false;
-  let escaped = false;
-  for (let i = start; i < s.length; i += 1) {
-    const ch = s[i];
-    if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === "\\") escaped = true;
-      else if (ch === '"') inString = false;
-      continue;
-    }
-    if (ch === '"') { inString = true; continue; }
-    if (ch === "{") depth += 1;
-    else if (ch === "}") {
-      depth -= 1;
-      if (depth === 0) return s.slice(start, i + 1);
-    }
-  }
-  return null;
-}
+/** The first balanced `{…}` slice of a text is NOT re-implemented here: its plugin home is
+ *  `report-model-host.ts` (the same parse runs on the report host's model answer), and this routine
+ *  imports it — 硬规则 5b, a second copy drifts the first time the string/escape scan is fixed
+ *  (architecture-analysis finding `first-json-object-byte-identical-in-3-files`).
+ *  A real LOCAL binding + re-export, never `export { X as Y } from "…"` (that binds no local name
+ *  and a bare call site throws — the failure this file already paid for once, line 292). */
+import { firstJsonObject } from "./report-model-host.ts";
+export { firstJsonObject };
 
 export interface ExtractionParse {
   ok: boolean;

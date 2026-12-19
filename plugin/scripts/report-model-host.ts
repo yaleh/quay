@@ -158,7 +158,17 @@ export interface ParsedStream {
 }
 
 /** The first balanced `{…}` slice of a text (a model that wrapped its JSON in prose still yields its
- *  own object; nothing is synthesised or repaired). */
+ *  own object; nothing is synthesised or repaired).
+ *
+ *  ⛔ ONE PLUGIN HOME (architecture-analysis finding `first-json-object-byte-identical-in-3-files`,
+ *  routine `architecture-analysis`, runId `architecture-analysis-1797679467587`): this is the plugin
+ *  implementation. `task-semantic-routine.ts` imports it instead of carrying its own copy — do not
+ *  re-inline it there.
+ *  ⛔ MIRROR: `packages/quay/src/semantic/task-semantic-service.ts::firstJsonObject` — SAME algorithm,
+ *  separate home (plugin/scripts is laid into consumer workspaces where `packages/quay/src` may not
+ *  exist, so the pair can never share an import). Change one and the other MUST follow;
+ *  `plugin/test/first-json-object-mirror.test.mjs` pins both to one fixture set and arms a
+ *  negative control, so a drift between the homes goes red. */
 export function firstJsonObject(text: string): string | null {
   const s = String(text ?? "");
   const start = s.indexOf("{");
