@@ -33,6 +33,7 @@ import { FIXED_GANTT_LANES, mergeLiveAndHistoryIntervals, packLanes, type LiveGa
 // repo forbids. The import is paid only by THIS verb — bin/quay.ts loads handlers lazily at dispatch.
 import { DEFAULT_TIMELINE_HOURS, MAX_TIMELINE_HOURS, parseTimelineHours } from "../serve/view/serve-dashboard.ts";
 import { resolveRoot } from "../driver-control.ts";
+import { emitRunResult } from "./shared.ts";
 import type { CliCtx } from "./context.ts";
 
 /** The CLI face's window ceiling is `MAX_TIMELINE_HOURS` (720h = 30d), imported — ⛔ this file no
@@ -151,8 +152,5 @@ export function runLanes(
 }
 
 export async function handleLanes({ flags }: CliCtx) {
-  const r = runLanes(flags, resolveRoot(flags.root));
-  if (r.stdout) process.stdout.write(r.stdout);
-  if (r.reason) process.stderr.write(r.reason + "\n");
-  process.exitCode = r.exitCode;
+  emitRunResult(runLanes(flags, resolveRoot(flags.root)));
 }
