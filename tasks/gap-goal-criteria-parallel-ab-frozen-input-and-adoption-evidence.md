@@ -1,7 +1,7 @@
 ---
 id: gap-goal-criteria-parallel-ab-frozen-input-and-adoption-evidence
 title: goal criteria parallel A/B frozen inputs and adoption evidence
-status: ready
+status: done
 labels:
   - gap
   - defect

@@ -28,6 +28,7 @@
 
 import path from "node:path";
 import { parseIsoSince, parseFlags, resolveJsonFlag } from "./flags.ts";
+import { emitRunResult } from "./shared.ts";
 import { readFanInAttempts, readLiveWorkers, type FanInAttemptsResult, type InFlightTask } from "../observation.ts";
 // gap-fan-in-instrument-availability-self-check AC3：`quay driver status --kind worker` 也报这两个 fan-in
 // 仪器的当前读数。⛔ 只读（探针不写任何 quay 状态）、⛔ 不改退出码——它是**事实**，不是拦截信号。
@@ -174,10 +175,7 @@ carried from the workspace root (main checkout), not a short-lived worktree.
   // carried by a short-lived worktree, and reading a log / the in-flight set from one is harmless (and
   // useful: an operator debugging a worktree reads it there).
   if (sub === "log") {
-    const r = runDriverLog(flags, resolveRoot(flags.root));
-    if (r.stdout) process.stdout.write(r.stdout);
-    if (r.reason) process.stderr.write(r.reason + "\n");
-    process.exitCode = r.exitCode;
+    emitRunResult(runDriverLog(flags, resolveRoot(flags.root)));
     return;
   }
 
@@ -185,10 +183,7 @@ carried from the workspace root (main checkout), not a short-lived worktree.
   // the web dashboard's "Loop pulse" card — the current in-flight worker set, as JSON, with NO new
   // /proc scan (it reuses observation.readLive's chain). ⛔ Read-only: it never starts/stops/spawns.
   if (sub === "live") {
-    const r = runDriverLive(flags, resolveRoot(flags.root));
-    if (r.stdout) process.stdout.write(r.stdout);
-    if (r.reason) process.stderr.write(r.reason + "\n");
-    process.exitCode = r.exitCode;
+    emitRunResult(runDriverLive(flags, resolveRoot(flags.root)));
     return;
   }
 
@@ -214,10 +209,7 @@ carried from the workspace root (main checkout), not a short-lived worktree.
       process.exitCode = 2;
       return;
     }
-    const res = await runDriverStatusAll(flags, rest, resolveRoot(flags.root));
-    if (res.stdout) process.stdout.write(res.stdout);
-    if (res.reason) process.stderr.write(res.reason + "\n");
-    process.exitCode = res.exitCode;
+    emitRunResult(await runDriverStatusAll(flags, rest, resolveRoot(flags.root)));
     return;
   }
 
@@ -229,10 +221,10 @@ carried from the workspace root (main checkout), not a short-lived worktree.
     r.ok && r.root !== null && r.kernelPath !== null
       ? withWorkerInstrumentReadings(sub, flags.kind, r.stdout, r.root, r.kernelPath)
       : r.stdout;
-  if (stdout) process.stdout.write(stdout);
-  if (r.stderr) process.stderr.write(r.stderr);
-  if (r.reason) console.error(r.reason);
-  process.exitCode = r.exitCode;
+  // ⛔ `stderr` is the kernel's own bytes (written verbatim); `reason` is OUR message (one trailing
+  // newline, exactly what `console.error` wrote before). Two field roles, declared — see the
+  // emitter's header in ./shared.ts.
+  emitRunResult(r, { stdout, raw: ["stderr"], errors: ["reason"] });
   return;
 }
 

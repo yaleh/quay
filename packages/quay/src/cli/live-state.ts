@@ -22,6 +22,7 @@
 
 import { readLiveState, LIVE_STATE_STALE_MS, type LiveStateReading } from "../observation.ts";
 import { resolveRoot } from "../driver-control.ts";
+import { emitRunResult } from "./shared.ts";
 import type { CliCtx } from "./context.ts";
 
 /**
@@ -66,8 +67,5 @@ export function runLiveState(
 }
 
 export async function handleLiveState({ flags }: CliCtx) {
-  const r = runLiveState(flags, resolveRoot(flags.root));
-  if (r.stdout) process.stdout.write(r.stdout);
-  if (r.reason) process.stderr.write(r.reason + "\n");
-  process.exitCode = r.exitCode;
+  emitRunResult(runLiveState(flags, resolveRoot(flags.root)));
 }
