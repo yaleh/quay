@@ -27,3 +27,7 @@ AC-994 的判据读 `.quay/report-goal-920-coldstart.json`，但该载体从未�
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/test/coldstart-warmup-carrier.test.mjs`
 - `tasks/gap-meta-coldstart-warmup-carrier.md`
+
+## 暗轴记录（ADR-007）
+
+- L_G：该轴仍暗,理由:本任务只补 AC-994 的载体生产者（判据由 not-evaluated 变为可评估），GOAL-920 的关闭仍需人的裁定 —— AC-968/973/974/975 四条读数仍 fail，故本里程碑不主张 L_G/L_D 前进。
