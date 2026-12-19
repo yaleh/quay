@@ -2,7 +2,7 @@
 id: gap-meta-pendingadjudication
 title: Goal-outcome escalation must know it is already pending as a draft
   adjudication instead of re-routing it every round
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
