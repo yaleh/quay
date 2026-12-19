@@ -1,7 +1,7 @@
 ---
 id: gap-goal-ready-pool-parity-requires-all-eight-keys
 title: AC-995 parity must compare all eight decision keys
-status: todo
+status: ready
 labels:
   - gap
   - defect
