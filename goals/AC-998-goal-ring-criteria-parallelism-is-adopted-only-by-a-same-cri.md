@@ -2,7 +2,7 @@
 id: AC-998
 title: Goal-ring criteria parallelism is adopted only by a same-criteria-set
   controlled A/B
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-921
 criterion: "node -e \"const fs=require('fs');const
@@ -34,4 +34,10 @@ origin: 2026-12-18 复核实测：goal 判据在 goal-driver.ts:4460 的循环�
   gateCriterion(...)`，即串行；quay 近 196 轮 criteria 相位均 842s、最长 5,497s，均 61
   条判据（≈13.8s/条）。并行化会改变超时分布与主机负载画像，因此只能以同判据集 A/B 决定采纳或拒绝。
 activatedAt: 2026-12-18T04:54:26.679Z
+statusLog:
+  - at: 2026-12-19T11:15:10.079Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

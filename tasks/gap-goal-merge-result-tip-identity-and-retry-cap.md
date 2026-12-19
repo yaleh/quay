@@ -1,7 +1,7 @@
 ---
 id: gap-goal-merge-result-tip-identity-and-retry-cap
 title: goal-merge-result 记录 request.tipSha 而非实际执行 tip ⇒ 同一棵树每轮无界重跑；需身份修正 + 同签名重试上限
-status: todo
+status: ready
 labels:
   - gap
 parent: null

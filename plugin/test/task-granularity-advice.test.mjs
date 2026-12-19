@@ -140,7 +140,8 @@ const MAIN_CARRIER = path.join(MAIN, ".quay", "worker-outcome.jsonl");
 // ── AC1: the literal CLI command ─────────────────────────────────────────────────────────────────
 
 test("AC1: `--touches <path> --json` exits 0 and emits peers + perFile with the path intact", () => {
-  const r = runCli(["--touches", "plugin/scripts/worker-driver.ts", "--json"]);
+  const root = mkTmpRepo({ "t-cli": { touches: ["plugin/scripts/worker-driver.ts"] } });
+  const r = runCli(["--root", root, "--touches", "plugin/scripts/worker-driver.ts", "--json"]);
   assert.equal(r.code, 0);
   const d = JSON.parse(r.stdout);
   assert.ok(Array.isArray(d.peers), "peers must be an array");
@@ -480,6 +481,15 @@ test("landing index: a landed task's size comes from its merge's develop-side di
   assert.equal(t.files.get("impl.test.ts"), 1);
   assert.equal(t.size, 4, "code + tests count toward size");
   assert.ok(!t.files.has("other.txt"), "develop's own changes are NOT attributed to the task");
+
+  // Report mode may skip diff work for landed ids absent from the real outcome carrier, but the
+  // population and per-task shell remain intact for denominator accounting.
+  const populationOnly = landingTasksForRoot(dir, () => {}, new Set());
+  assert.equal(populationOnly.mergeTaskCount, 1, "measurement filtering must not drop landed task ids");
+  assert.equal(populationOnly.byId.size, 1);
+  assert.equal(populationOnly.byId.get("gap-fixture").size, 0, "an unmeasured task gets no fabricated diff");
+  const selected = landingTasksForRoot(dir, () => {}, new Set(["gap-fixture"]));
+  assert.deepEqual([...selected.byId.get("gap-fixture").files], [...t.files]);
 
   // Per-file: the 3 added lines land under the file path, and the task's executions come from the
   // carrier (absent here ⇒ 0 records, which is a REAL 0 for an empty carrier file, not a missing one).

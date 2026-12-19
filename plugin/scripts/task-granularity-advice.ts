@@ -206,7 +206,11 @@ export interface LandingIndex {
 
 /** Derive each landed task's landing diff from its LAST `Merge branch 'develop' into task/<id>`
  *  commit, relative to that commit's develop-side parent (`^2`). */
-export function landingTasksForRoot(root: string, log: (m: string) => void = () => {}): LandingIndex {
+export function landingTasksForRoot(
+  root: string,
+  log: (m: string) => void = () => {},
+  measureTaskIds?: ReadonlySet<string>,
+): LandingIndex {
   const byId = new Map<string, LandingTask>();
   let out: string;
   try {
@@ -228,7 +232,9 @@ export function landingTasksForRoot(root: string, log: (m: string) => void = () 
     const id = m[1].trim();
     if (!id || byId.has(id)) continue; // git log is newest-first ⇒ the FIRST hit is the LAST merge
     byId.set(id, { id, root, files: new Map(), size: 0 });
-    shas.push({ sha, id, parents: parentsRaw.trim().split(/\s+/).filter(Boolean) });
+    if (!measureTaskIds || measureTaskIds.has(id)) {
+      shas.push({ sha, id, parents: parentsRaw.trim().split(/\s+/).filter(Boolean) });
+    }
   }
   for (const { sha, id, parents } of shas) {
     if (parents.length < 2) continue; // not a two-parent merge ⇒ no develop-side parent
@@ -681,8 +687,6 @@ export function buildReport(opts: ReportOptions): Report {
   const notes: string[] = [];
 
   for (const root of opts.roots) {
-    const idx = landingTasksForRoot(root, log);
-    landing.set(root, idx);
     const outcomeMap = new Map<string, OutcomeRecord[]>();
     const carrier = carrierStatus(root);
     if (carrier.evaluated) {
@@ -691,6 +695,16 @@ export function buildReport(opts: ReportOptions): Report {
     } else {
       notes.push(`root ${root}: carrier not readable (${carrier.reason}) — its tasks are NOT in the sample`);
     }
+    // Keep the complete landed-id population for accounting, but only run an expensive per-merge
+    // numstat for tasks that can enter this report's first-dispatch window.
+    const measuredIds = new Set<string>();
+    for (const [id, records] of outcomeMap) {
+      if (!since || records.reduce((first, row) => row.ts < first ? row.ts : first, records[0]!.ts) >= since) {
+        measuredIds.add(id);
+      }
+    }
+    const idx = landingTasksForRoot(root, log, measuredIds);
+    landing.set(root, idx);
     outcomesByRoot.set(root, outcomeMap);
     if (!idx.evaluated) notes.push(`root ${root}: ${idx.reason}`);
     const measures = measureRoot(root, idx, outcomeMap);

@@ -65,6 +65,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { readGitObjectsAt } from "./git-object-batch.ts";
 // ONE percentile convention (ceil(p·n)−1, empty ⇒ null). ⛔ Do not re-derive it here.
 import { quantile } from "./dist-stats.ts";
 // The production final_state classifier — the four-state judgement is REUSED, never re-implemented.
@@ -590,22 +591,16 @@ export function readGitExtract(root: string, startMs: number, endMs: number): Gi
     /* merge index unavailable ⇒ complexity axis is not-evaluated (reason recorded by the caller) */
   }
 
-  // Landed task files, read at the landing commit (the done-flip commit carries the task file).
+  // Landed task files are read at their done-flip commits in one batch.
   const taskFiles: Record<string, string | null> = {};
   const lastFlip: Record<string, string> = {};
   for (const l of landed) lastFlip[l.taskId] = l.sha; // landed is sorted ascending ⇒ last wins
-  for (const id of Object.keys(lastFlip).sort()) {
-    let content: string | null = null;
-    for (const ref of [lastFlip[id], `${branch}`]) {
-      try {
-        content = git(root, ["show", `${ref}:tasks/${id}.md`]);
-        break;
-      } catch {
-        /* try the branch head next, then leave null */
-      }
-    }
-    taskFiles[id] = content;
-  }
+  const ids = Object.keys(lastFlip).sort();
+  const atFlip = readGitObjectsAt(root, ids.map((id) => `${lastFlip[id]}:tasks/${id}.md`));
+  const missingIds = ids.filter((_, index) => atFlip[index] === null);
+  const atHead = readGitObjectsAt(root, missingIds.map((id) => `${branch}:tasks/${id}.md`));
+  const fallback = new Map(missingIds.map((id, index) => [id, atHead[index] ?? null]));
+  ids.forEach((id, index) => { taskFiles[id] = atFlip[index] ?? fallback.get(id) ?? null; });
 
   return { evaluated: true, reason: null, targetBranch: branch, head, landed, merges, taskFiles };
 }

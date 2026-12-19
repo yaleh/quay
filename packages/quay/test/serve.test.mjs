@@ -92,12 +92,22 @@ function seedTask(tasksDir, id, fields) {
 
 let failures = 0;
 let _lastAssertMs = 0; // AC1b assertion-gap timing (gap-suite-cost-model-is-wrong-optimizations-buy-nothing)
+let _phaseStartedAt = Date.now();
+let _phaseName = "setup";
+function timingPhase(name) {
+  if (!process.env.QUAY_TEST_ASSERT_TIMING) return;
+  const now = Date.now();
+  console.error(`[timing-phase] ${_phaseName} ${now - _phaseStartedAt}ms`);
+  _phaseName = name;
+  _phaseStartedAt = now;
+  _lastAssertMs = now;
+}
 function assert(cond, msg) {
   if (process.env.QUAY_TEST_ASSERT_TIMING) {
     const now = Date.now();
     if (_lastAssertMs) {
       const gap = now - _lastAssertMs;
-      if (gap >= 1000) console.error(`[timing] +${Math.round(gap)}ms: ${String(msg).slice(0, 80)}`);
+      if (gap >= 1000) console.error(`[timing] phase=${_phaseName} +${Math.round(gap)}ms: ${String(msg).slice(0, 80)}`);
     }
     _lastAssertMs = now;
   }
@@ -211,6 +221,7 @@ async function main() {
     fs.rmSync(workspaceRoot, { recursive: true, force: true });
   }
 
+  timingPhase("prefix-filter");
   // --- QX-004 (experiment 4, iteration 1): prefix filter via ?prefix= query param ---
   // Tests for the new ?prefix=<value> filtering added to serve.js's list route.
   // Runs a fresh isolated server with tasks across two distinct prefixes.
@@ -272,6 +283,7 @@ async function main() {
     }
   }
 
+  timingPhase("sort-and-updated");
   // --- QX-008 (experiment 4, iteration 2): ?sort=updated on Web UI list page ---
   // Tests for "Updated ↓" sort support, closing CB-005 and the Web UI analog
   // of CB-012. Creates tasks in time-ordered sequence in a fresh isolated server.
@@ -362,6 +374,7 @@ async function main() {
   }
   assert(threw, "composePayload() throws for an unknown actionId (no such action button)");
 
+  timingPhase("navigation-and-layout");
   // --- QX-011..QX-015 (experiment 4, iteration 3): back-link context, mobile columns,
   //     error/success banners, orientation banner ---
   // Uses a fresh isolated server with one todo task (AC section with no
@@ -526,6 +539,7 @@ async function main() {
     }
   }
 
+  timingPhase("filters-and-search");
   // --- QX-016..QX-019 (experiment 4, iteration 4): multi-label filter, updatedAt
   //     display, and target-status tooltip backport (the former M33 G-S4-01 POST
   //     action-route banner-honesty block and the sticky .col-actions CSS checks
@@ -715,6 +729,7 @@ async function main() {
     }
   }
 
+  timingPhase("body-search-and-navigation");
   // --- QX-023 (experiment 4, iteration 6): body search (CB-016) ---
   // --- QX-024 (experiment 4, iteration 6): label nav truncation (UQ-025) ---
   // --- QX-025 (experiment 4, iteration 6): clear link filter preservation (UQ-026) ---
@@ -1669,6 +1684,7 @@ async function main() {
     }
   }
 
+  timingPhase("live-journal-and-observation");
   // --- gap-web-cannot-show-what-the-loop-is-doing-now ---
   // /live + /journal render what the loop is doing right now. The data access is quarantined
   // in observation.ts (the ONLY serve-path module that knows `.workflow-events/`,
@@ -2426,6 +2442,7 @@ async function main() {
     }
   }
 
+  timingPhase("identity-and-title-rendering");
   // ── gap-web-ui-pages-carry-no-host-project-identity: page identity + single-source titles ──────
   //
   // The behaviour these tests pin: two quay webs open at once must NOT render the same tab label,
@@ -2559,6 +2576,7 @@ async function main() {
     }
   }
 
+  timingPhase("serve-admission-lock-e2e");
   // ══ gap-serve-same-root-admission-lock: the same-root admission lock ═════════════════════════
   //
   // The lock's whole job is 「same workspace root ⇒ at most ONE live host」, and its only judge is
@@ -2852,6 +2870,7 @@ async function main() {
     }
   }
 
+  timingPhase("complete");
   console.log(failures === 0 ? "\nAll QN-031 serve/action regression tests passed." : `\n${failures} test(s) FAILED`);
   process.exitCode = failures === 0 ? 0 : 1;
 }
