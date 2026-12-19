@@ -378,6 +378,11 @@ export interface AnchorOptions {
   takeoverPid?: number | null;
   /** 事件循环层 respawn 的退避基准（秒，缺省 5，与旧 supervisor 的 --restart-delay 同值）。 */
   restartDelaySecs?: number;
+  /** 同一错误签名**连续**抛出**超过**这个次数 ⇒ 该 kind 判为 `permanent-failure`（见 `nextKindFailure`）
+   *  并停止本代 anchor 内的 respawn。缺省 = `kindFailureRepeatLimit()`（env
+   *  `QUAY_ANCHOR_KIND_FAILURE_REPEAT_LIMIT` > 5）。`<= 0`/非数字 ⇒ 缺省（⛔ 不提供「关掉升级」的取值：
+   *  那会让 gap-meta-kindrespawn 的形态重新变回静默）。 */
+  kindFailureRepeatLimit?: number;
   /** 期望态 reconcile 周期（ms，缺省 500）。 */
   reconcileMs?: number;
   /** 测试缝：跑满 N 轮 reconcile 后停机退出（⛔ 生产不传 = 常驻）。 */
@@ -435,6 +440,125 @@ async function invokeKindDefault(kind: DriverKind, root: string, runId: string, 
   return await mod.main(argv);
 }
 
+// ── 同一错误签名的**有界升级**（gap-meta-kindrespawn）────────────────────────────────────────────
+//
+// 现场（meta-driver 机械采集，2026-12-18T09:12Z 起约 26h）：六个 kind 的环在**同一个模块链接错误**上
+// 每 60s respawn 一次，直到 anchor 进程被整体重启才恢复；同一时段 AC-184 自刷新一次也没发生。
+// 既有 respawn 路径只有两样东西——退避（`restartDelayMs * restarts`，封顶 60s）与一行日志：
+// **没有上限、没有 cache-bust、也没有把「这个 kind 已经永久失败」写进任何盘上状态** ⇒ `ps` 看见 anchor
+// 活着、`.quay/anchor.json` 的 `kinds` 里有它、日志每 60s 一行，而环实际什么都没做，26h 内没有消费者知道
+//（硬规则 4b：日志不是读数面；「进程在 + 日志在写」与「这个 kind 在干活」同形）。
+//
+// 修法 = 在这条**既有** respawn 路径上加一个终局（⛔ 不新建并行重启机制，DoD 第 2 条）：
+//   ① 同一条错误签名**连续**抛出超过 K 次 ⇒ 该 kind 判为 `permanent-failure`；
+//   ② 记录发布进 `.quay/anchor.json` 的 `kindFailures`（**既有**回读面，⛔ 不新建 carrier：
+//      新 carrier 要 co-land `.gitignore` + `docs/carrier-registry.json`，与本任务的判据无关）；
+//   ③ 本代 anchor **不再 respawn 它**，reconcile 也不再拉起（否则「越界后停一会儿又被拉起」只是把
+//      无上限换成慢周期，仍然无上限）；
+//   ④ 恢复 = 人看清原因后重启 anchor（记录里的 `respawn:"halted"` 就是说这件事；⛔ 不自动整进程替换：
+//      模块链接错误在**同一份 bundle** 上重启必然复现，只会把「静默 60s 一次」换成「静默整进程一次」，
+//      而那正是本任务要消灭的形态）。
+//
+// ⚠️ 判据的边界（写出来是为了让下一个人知道它**不**管什么）：
+//   · 「签名」= `name: 消息首行`（压空白、截断 240 字符）。带易变值（pid / 时间戳 / 随机后缀）的消息会
+//     得到**不同**签名 ⇒ 不升级。这是有意的 fail-open：去数字/去时间戳的正则本身就是一个未被检验的
+//     过滤器（硬规则 4b），宁可漏判也不把两个不同的故障合并成一个「升级」。
+//   · 一次**返回**或一次**静默**都会中断「连续抛出」这一串（静默有自己的看门狗与判据，不是抛出）。
+//   · 判据上界 K 是**分类阈值**（「这还算局部可恢复吗」），⛔ 不是资源阈值；它的取值只决定升级多早发生。
+
+/** 同一错误签名连续抛出的缺省上限（K）。 */
+export const KIND_FAILURE_REPEAT_LIMIT_DEFAULT = 5;
+
+/** 签名的字符上限（截断面固定 ⇒ 「同一条错误」可比较）。 */
+export const KIND_FAILURE_SIGNATURE_MAX_CHARS = 240;
+
+/** 判据上界 K：env 覆盖 > 缺省。⛔ 未设置/空串/非数字/`< 1` 一律走缺省 —— `Number("") === 0` 的坑
+ *  正是 `kindSilenceMs` 已经踩过的那一个（把「没给输入」解析成「明确要关掉」＝硬规则 3b 的形态）。 */
+export function kindFailureRepeatLimit(env: NodeJS.ProcessEnv = process.env): number {
+  const rawEnv = env.QUAY_ANCHOR_KIND_FAILURE_REPEAT_LIMIT;
+  if (rawEnv === undefined || rawEnv.trim() === "") return KIND_FAILURE_REPEAT_LIMIT_DEFAULT;
+  const raw = Number(rawEnv);
+  return Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : KIND_FAILURE_REPEAT_LIMIT_DEFAULT;
+}
+
+/** 一次失败的**签名**：`<name>: <消息首行>`（压空白、截断）。⛔ 不用 stack —— 栈里带行号/路径，
+ *  同一故障在两次 bundle 之间就换签名，「连续同一错误」将永远数不到 2。 */
+export function kindFailureSignature(error: unknown): string {
+  const err = error as { name?: unknown; message?: unknown } | null;
+  const name = typeof err?.name === "string" && err.name.trim() !== "" ? err.name.trim() : "Error";
+  const msg = typeof err?.message === "string" ? err.message : String(error);
+  const firstLine = msg.split("\n", 1)[0].replace(/\s+/g, " ").trim();
+  return `${name}: ${firstLine}`.slice(0, KIND_FAILURE_SIGNATURE_MAX_CHARS);
+}
+
+/** 一个 kind 的失败读数（发布面 = `.quay/anchor.json` 的 `kindFailures[kind]`）。 */
+export type KindFailureState = "repeating" | "permanent-failure";
+
+export interface KindFailureRecord {
+  kind: DriverKind;
+  /** `repeating` = 还在计数（仍会 respawn）；`permanent-failure` = 已越界（本代 anchor 内 ⛔ 不再 respawn）。 */
+  state: KindFailureState;
+  signature: string;
+  /** 同一签名**连续**抛出次数（换签名 ⇒ 1；一次返回/静默 ⇒ 清掉记录）。 */
+  consecutive: number;
+  /** 本代 anchor 的判据上界 K（如实写出，⛔ 不让读者去猜 env 的值）。 */
+  limit: number;
+  firstAt: string;
+  lastAt: string;
+  escalatedAt: string | null;
+  /** ⛔ 与 `state` 不共用取值：`state` 是判定，这里是对应的**动作**（还会不会重起它）。 */
+  respawn: "continuing" | "halted";
+}
+
+/** 一次 `nextKindFailure` 的结论。 */
+export interface KindFailureStep {
+  record: KindFailureRecord;
+  /** 本步是否**首次**越界（升级只发生一次；之后再抛不会重复升级）。 */
+  escalated: boolean;
+}
+
+/** 纯函数：把一次「抛错」累加进该 kind 的失败记录。⛔ 不写盘、不判定是否重起——那是调用方的事。
+ *  `prev === null` = 本代 anchor 至今没记过这个 kind 的失败。 */
+export function nextKindFailure(
+  prev: KindFailureRecord | null,
+  kind: DriverKind,
+  error: unknown,
+  input: { limit: number; nowMs: number },
+): KindFailureStep {
+  const signature = kindFailureSignature(error);
+  const at = new Date(input.nowMs).toISOString();
+  // `<= 0`/非有限 ⇒ 缺省（与 `kindFailureRepeatLimit` 同一取值规则）。
+  const limit = Number.isFinite(input.limit) && input.limit >= 1 ? Math.floor(input.limit) : KIND_FAILURE_REPEAT_LIMIT_DEFAULT;
+  const sameRun = prev !== null && prev.signature === signature;
+  const consecutive = sameRun ? prev.consecutive + 1 : 1;
+  const alreadyPermanent = prev !== null && sameRun && prev.state === "permanent-failure";
+  const escalated = !alreadyPermanent && consecutive > limit;
+  const state: KindFailureState = alreadyPermanent || escalated ? "permanent-failure" : "repeating";
+  return {
+    record: {
+      kind,
+      state,
+      signature,
+      consecutive,
+      limit,
+      firstAt: sameRun ? prev.firstAt : at,
+      lastAt: at,
+      escalatedAt: escalated ? at : sameRun ? prev.escalatedAt : null,
+      respawn: state === "permanent-failure" ? "halted" : "continuing",
+    },
+    escalated,
+  };
+}
+
+/** 逐 kind 失败记录的本代 anchor 内存正本 + 发布动作（`.quay/anchor.json` 的 `kindFailures`）。 */
+interface KindRespawnContext {
+  failures: Map<DriverKind, KindFailureRecord>;
+  limit: number;
+  /** 升级时**立刻**发布一次（生产 = `writeState()`）——⛔ 不只是等下一趟 reconcile：如果 anchor 在
+   *  那一趟之前死掉，升级就只剩日志（正是本任务要消灭的形态）。 */
+  publish: () => void;
+}
+
 /** 启动一个 kind 的常驻循环（含事件循环层错误边界 + 重启计数）。
  *
  *  §6.1 的对应关系，逐条可核：
@@ -458,6 +582,7 @@ function startKindTask(
   opts: AnchorOptions,
   log: (line: string) => void,
   active: Map<DriverKind, KindTask>,
+  respawnCtx: KindRespawnContext,
   entry: AnchorDesiredEntry = {},
 ): KindTask {
   const st = statePaths(opts.root, kind);
@@ -568,6 +693,35 @@ function startKindTask(
       } else {
         log(`${ts()} anchor: kind=${kind} loop THREW after ${Date.now() - startedAt}ms: ${outcome.error instanceof Error ? `${outcome.error.message}\n${outcome.error.stack ?? ""}` : String(outcome.error)}`);
       }
+      // ── 同一错误签名的**有界升级**（见本函数上方那一节）：先计数、再判是否越界 ─────────────────────
+      // ⛔ 顺序是承重的：只有「抛错」才累加同一签名的连续串；一次**返回**或一次**静默**都会中断它
+      //    （静默有自己的看门狗与判据，不是抛出；把两种故障合并计数会让两种成因同形）。
+      // ⛔ 失败动作必须发生在下面既有的「期望态/停机」判据**之前**还是之后？——之前：越界是终局，
+      //    即便期望态仍要它，本代 anchor 也不再 respawn（这正是「无上限」被拿掉的地方）。
+      if (outcome.state === "threw") {
+        const step = nextKindFailure(respawnCtx.failures.get(kind) ?? null, kind, outcome.error, {
+          limit: respawnCtx.limit,
+          nowMs: Date.now(),
+        });
+        respawnCtx.failures.set(kind, step.record);
+        if (step.escalated) {
+          const r = step.record;
+          log(
+            `${ts()} anchor: kind=${kind} PERMANENT FAILURE — the SAME error signature threw ${r.consecutive} ` +
+            `consecutive time(s) (limit=${r.limit}; first at ${r.firstAt}, last at ${r.lastAt}) ⇒ respawn HALTED ` +
+            `for this anchor generation. signature="${r.signature}"; published as ` +
+            `.quay/anchor.json kindFailures.${kind} {state:"permanent-failure", respawn:"halted", consecutive:${r.consecutive}, limit:${r.limit}} ` +
+            `— ⛔ this anchor will NOT restart it again (a bounded escalation, not another backoff cycle). ` +
+            `Recovery: fix the cause, then restart the anchor (quay driver restart).`,
+          );
+          // 立刻发布一次（⛔ 不等下一趟 reconcile：本进程若在这一趟之前死掉，升级就只剩日志）。
+          try { respawnCtx.publish(); } catch { /* 发布失败不改变「已判永久失败」这件事；日志行已在 */ }
+          break;
+        }
+      } else {
+        // 中断「连续同一签名抛出」这一串（⛔ 不是「失败清零」——静默与返回各有自己的判据）。
+        respawnCtx.failures.delete(kind);
+      }
       // 期望态里已经不要它了（stop / drain 到终态）⇒ 正常收尾，⛔ 不重启。
       const wanted = readDesired(opts.root)?.kinds ?? [];
       if (stopRequested || !wanted.includes(kind)) break;
@@ -580,7 +734,13 @@ function startKindTask(
     // 收尾：摘掉本 kind 的 pid 文件 —— 留着会让「已经在跑」与「已经停了」同形（硬规则 3b）。
     try { fs.rmSync(st.driverPidFile, { force: true }); } catch { /* ignore */ }
     active.delete(kind);
-    log(`${ts()} anchor: kind=${kind} loop stopped`);
+    // ⛔ 两种结束分开可见（硬规则 3b）：`permanent-failure` 下它离开 `kinds` **不是**「操作员停的」，
+    //    也不是「正常收尾」——`kindFailures` 是把它与那两者区分开的唯一读数。
+    const perm = respawnCtx.failures.get(kind);
+    log(
+      `${ts()} anchor: kind=${kind} loop stopped` +
+      (perm?.state === "permanent-failure" ? ` (halted: permanent-failure, consecutive=${perm.consecutive}, limit=${perm.limit})` : ""),
+    );
   })();
 
   const task: KindTask = { stop, done };
@@ -950,6 +1110,20 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   }
   const hostStartedAt = Date.now();
   const active = new Map<DriverKind, KindTask>();
+  // ── 同一错误签名的有界升级（gap-meta-kindrespawn）─────────────────────────────────────────────
+  // 逐 kind 失败记录的本代 anchor 内存正本；发布面是 `.quay/anchor.json` 的 `kindFailures`（见
+  // `nextKindFailure` 那一节）。判据上界 K 在**启动时**解析一次（选项 > env > 缺省），⛔ 不每趟重读 env：
+  // 那样一个半途改 env 的操作者会得到一个与前几趟不同判据的记录，而记录里写出的 `limit` 只是最后一趟的。
+  const kindFailureLimit = opts.kindFailureRepeatLimit ?? kindFailureRepeatLimit();
+  const respawnCtx: KindRespawnContext = {
+    failures: new Map<DriverKind, KindFailureRecord>(),
+    limit: kindFailureLimit,
+    // 由下面 `writeState` 的**同一次**原子写承担（⛔ 不在这里另写一份 `.quay/anchor.json`：同一载体两个
+    // 写者，字段集会立刻分叉）。`writeState` 在首次调用 `startKindTask` 之前已初始化（本函数体内顺序）。
+    publish: () => { writeState(); },
+  };
+  // 「被永久失败的 kind 不再由 reconcile 拉起」这条闸的日志只打一次（同 `staleBundleLogged` 的手法）。
+  let haltedKindsLogged = "";
 
   // ── 退出记录（gap-anchor-exit-without-trace-result-success；载体语义见 driver-runtime 的
   //    `AnchorExitReading` 头注释）─────────────────────────────────────────────────────────────────
@@ -1144,6 +1318,14 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
         // ⚠️ 本趟的判定发生在 writeState(snap) 之后（见 reconcile 里的推迟段）⇒ 该段在**结局变化**时
         //    再写一次状态，使读数与日志同趟可见（≤1 个 reconcile 周期的滞后只存在于「结局未变」的趟）。
         refreshDeferred: refreshDeferredReading,
+        // 逐 kind 的**同一错误签名连续失败**读数（gap-meta-kindrespawn，每趟 reconcile 重写）：
+        // `{state:"repeating"|"permanent-failure", signature, consecutive, limit, respawn, firstAt, lastAt, escalatedAt}`。
+        // 为什么必须在这里（⛔ 不是只留在 anchor 日志里）：本任务要抓的形态正是「日志每 60s 一行、
+        // 而没有任何机器可读面说这个 kind 已经永久失败」——日志行数不是读数，`anchor.json` 才是
+        // manager / 外层 / `server status` 已经在读的回读面（与 `bundle`/`takeover`/`declaration` 同形）。
+        // ⛔ `{}` 的语义 = 「本代 anchor 至今没有任何 kind 抛错」——它是一次**评估过的**空集，
+        // 而不是「这个字段没被评估」（后者根本不会出现：发布是每趟无条件的）。
+        kindFailures: Object.fromEntries(respawnCtx.failures),
       });
     } catch { /* 回读面写失败不致命（日志行仍在） */ }
   };
@@ -1152,7 +1334,7 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   log(`${ts()} anchor: host pid=${process.pid} root=${opts.root} kinds=[${initial.join(",")}] reconcile=${opts.reconcileMs ?? 500}ms`);
 
   const desiredOpts = (): Record<string, AnchorDesiredEntry> => readDesired(opts.root)?.opts ?? {};
-  for (const kind of initial) startKindTask(kind, opts, log, active, desiredOpts()[kind] ?? {});
+  for (const kind of initial) startKindTask(kind, opts, log, active, respawnCtx, desiredOpts()[kind] ?? {});
   writeState();
 
   let stopping = false;
@@ -1228,9 +1410,29 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
     //   超过接管者的等待预算 ⇒ `REFUSING to start` + 旧 anchor 随后退出 = **零 anchor 27 分钟**。
     if (!stopping) {
       const opts0 = desired?.opts ?? {};
+      // ⛔ **永久失败闸**（gap-meta-kindrespawn）：本代 anchor 已判定 `permanent-failure` 的 kind ⛔ 不再由
+      //   reconcile 拉起。缺这道闸，`startKindTask` 里的 `break` 只会让 respawn 从「60s 一次、无上限」
+      //   变成「每趟 reconcile 一次、无上限」——**上限仍然不存在**，只是换了个更快的循环（而且
+      //   `kindFailures.consecutive` 会被一遍遍从 1 数起，读数随之撒谎）。恢复 = 人重启 anchor
+      //   （`kindFailures` 是本代 anchor 的内存正本，新进程从空集开始重新尝试）。
+      const halted: DriverKind[] = [];
       for (const kind of wanted) {
+        const failure = respawnCtx.failures.get(kind);
+        if (failure?.state === "permanent-failure") { halted.push(kind); continue; }
         // ⚠️ 用**本趟快照**的 opts（⛔ 不是再读一次盘）：同一趟的判定面全部同源。
-        if (!active.has(kind)) startKindTask(kind, opts, log, active, opts0[kind] ?? {});
+        if (!active.has(kind)) startKindTask(kind, opts, log, active, respawnCtx, opts0[kind] ?? {});
+      }
+      // ⛔ 不每 500ms 刷屏（同 `staleBundleLogged` 的手法）：集合变化时才打一行。
+      const haltedKey = halted.join(",");
+      if (haltedKey !== haltedKindsLogged) {
+        haltedKindsLogged = haltedKey;
+        if (halted.length > 0) {
+          log(
+            `${ts()} anchor: kind(s) [${haltedKey}] are PERMANENTLY FAILED in this anchor generation and will ` +
+            `NOT be restarted (see .quay/anchor.json kindFailures) — recovery is ` +
+            `\`quay driver restart\` after fixing the cause; ⛔ no further respawn attempts are made for them`,
+          );
+        }
       }
     }
     // 停：在跑而期望态里没有 ⇒ 只停那一个（§6.9 不变式 2：⛔ 不波及其余）。

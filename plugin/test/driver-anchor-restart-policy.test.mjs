@@ -45,6 +45,12 @@ import {
   resolveAnchorEnvelope,
   resolveAnchorSpawnPid,
 } from "../scripts/driver-runtime.ts";
+import {
+  KIND_FAILURE_REPEAT_LIMIT_DEFAULT,
+  kindFailureRepeatLimit,
+  kindFailureSignature,
+  nextKindFailure,
+} from "../scripts/driver-anchor.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -331,4 +337,200 @@ test("readAnchorEnvelope — unit TYPE is read from the kernel and both types ar
     assert.equal(typeof reading.reason, "string");
     assert.ok(reading.reason.length > 0, "「无包络」必须带具名原因");
   }
+});
+
+// ── AC4 — the SAME error signature, repeated past a bound ⇒ a bounded ESCALATION (gap-meta-kindrespawn)
+//
+// 现场（meta-driver 机械采集，2026-12-18T09:12Z 起约 26h）：六个 kind 的环在**同一个模块链接错误**上每
+// 60s respawn 一次，直到 anchor 被整体重启；既有 respawn 路径只有退避与一行日志 ⇒ `ps` 见 anchor 活着、
+// `kinds` 里有它、日志在写，而六个环什么都没做，26h 无人知。本臂判的就是「上限」与「可观测」两件事。
+//
+// 两条臂互为负控制（缺一条这条判据就不承重）：
+//   ① limit=1：同一签名第 2 次抛出 ⇒ `.quay/anchor.json` 的 `kindFailures.<kind>.state === "permanent-failure"`
+//      + `respawn === "halted"`，且该 kind 从 `kinds` 消失、之后**不再有**新的 respawn —— 今天的内核没有
+//      这个字段，所以本臂在今天的代码上**必红**（轮询超时，不是断言一处巧合）。
+//   ② limit=50：同样的抛出只写 `state:"repeating"`，⛔ 不升级、kind 仍在 `kinds` 里 —— 若实现「一见错误就
+//      升级」，本臂红（它证明升级是**有界**的，不是一个更高的日志级别）。
+// ⛔ 读的是**盘上回读面**（`.quay/anchor.json`），⛔ 不是日志行/标准输出：本任务要修的正是「只有日志」。
+// ⛔ 不起真实的 driver：`invokeKind` 注入一个每次都抛同一句话的循环（失败形态是**数据**，进程是真的）。
+
+const FAILURE_SIGNATURE =
+  "driver-anchor: driver module not found for kind=outer (/w/plugin/scripts/outer-driver.ts)";
+
+/** 一个只跑一个 kind 的 anchor 夹具：`outer` 的 invoke 永远抛同一句话。 */
+function writeFailureHarness(root) {
+  const file = path.join(root, "anchor-kind-failure-harness.mjs");
+  fs.writeFileSync(
+    file,
+    `import path from "node:path";
+import { runAnchor } from ${JSON.stringify(ANCHOR_SCRIPT)};
+
+const root = process.argv[2];
+const limit = Number(process.argv[3]);
+const opts = {
+  root,
+  kinds: ["outer"],
+  reconcileMs: 15,
+  restartDelaySecs: 1,
+  maxReconcilePasses: 100000,
+  logFile: path.join(root, ".quay", "anchor.log"),
+  kindFailureRepeatLimit: limit,
+  invokeKind: async () => { throw new Error(${JSON.stringify(FAILURE_SIGNATURE)}); },
+};
+const code = await runAnchor(opts);
+process.stdout.write(JSON.stringify({ code }) + "\\n");
+process.exit(code);
+`,
+    "utf8",
+  );
+  return file;
+}
+
+/** `.quay/anchor.json` 的读法：不存在/半写 ⇒ null（原子替换下不该有半写；下一趟再看）。 */
+function readAnchorJson(root) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(root, ".quay", "anchor.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+function startFailureAnchor(root, limit) {
+  const file = writeFailureHarness(root);
+  return spawn(process.execPath, ["--no-warnings", "--experimental-strip-types", file, root, String(limit)], {
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      QUAY_PLUGIN_ROOT: path.join(root, "plugin"),
+      QUAY_ANCHOR_SHUTDOWN_GRACE_MS: "2000",
+      // 本臂不是关于静默的：关掉静默看门狗，使「抛错」是唯一被判据看见的结局。
+      QUAY_ANCHOR_KIND_SILENCE_MS: "0",
+    },
+  });
+}
+
+/** 轮询 `.quay/anchor.json` 直到 `want(record, state)` 为真，返回**那一趟**的读数。
+ *  ⛔ 超时消息里的派生量必须在**超时那一刻**算（把这个串在调用点拼好 = 拼的是 spawn 之前的读数，
+ *  一个「还没写出来」的 null 会被误读成「机制没写」）。 */
+async function waitForKindFailure(root, want, timeoutMs, what) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const state = readAnchorJson(root);
+    const record = state?.kindFailures?.outer ?? null;
+    if (record && want(record, state)) return { record, state };
+    if (Date.now() >= deadline) {
+      assert.fail(`timed out waiting for ${what}; last .quay/anchor.json=${JSON.stringify(state)}`);
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+test("AC4① — the bound is real: past K the kind is published as permanent-failure and respawning STOPS", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "anchor-kind-failure-"));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.mkdirSync(path.join(root, "plugin", "scripts"), { recursive: true });
+  const child = startFailureAnchor(root, 1);
+  t.after(() => {
+    try { child.kill("SIGKILL"); } catch { /* gone */ }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const { record } = await waitForKindFailure(
+    root,
+    (r, j) => r.state === "permanent-failure" && !(j.kinds ?? []).includes("outer"),
+    25_000,
+    "kindFailures.outer.state=permanent-failure in .quay/anchor.json + outer leaving kinds " +
+    "(the escalation is an OBSERVABLE STATE, not a log line)",
+  );
+
+  assert.equal(record.kind, "outer");
+  assert.equal(record.state, "permanent-failure");
+  // ⛔ `respawn:"halted"` 是**动作**那一半：判为永久失败却继续 respawn 就还是无上限。
+  assert.equal(record.respawn, "halted");
+  assert.equal(record.limit, 1, `the reading must publish the bound it was judged against, got ${record.limit}`);
+  assert.ok(record.consecutive > record.limit, `越界 = 「连续**超过** K 次」⇒ consecutive > limit, got ${record.consecutive}/${record.limit}`);
+  assert.match(record.signature, /driver module not found/, `the signature names the SAME error: ${record.signature}`);
+  assert.equal(typeof record.escalatedAt, "string");
+  assert.ok(!Number.isNaN(Date.parse(record.escalatedAt)), `escalatedAt is a timestamp: ${record.escalatedAt}`);
+  // 日志是**追加**证据（不是判据本身）：升级行必须点名「PERMANENT FAILURE」与恢复动作。
+  const logText = fs.readFileSync(path.join(root, ".quay", "anchor.log"), "utf8");
+  assert.match(logText, /PERMANENT FAILURE/);
+  assert.match(logText, /respawn HALTED/);
+
+  // ⛔ 行为的那一半（本臂的核心）：越界之后**不再有**新的 respawn。只断言「记录存在」会把
+  //   「判了永久失败但 reconcile 每 500ms 又把它拉起来」这种实现放过去 —— 那正是无上限换了个周期。
+  const countRespawn = () => (fs.readFileSync(path.join(root, ".quay", "anchor.log"), "utf8").match(/restarting in \d+ms/g) ?? []).length;
+  const before = countRespawn();
+  await new Promise((r) => setTimeout(r, 1500));
+  const after = countRespawn();
+  assert.equal(after, before, `no respawn cycle may start after the escalation (before=${before}, after=${after})`);
+  const final = readAnchorJson(root);
+  assert.equal(final.kindFailures.outer.state, "permanent-failure", "the record survives the next reconcile pass");
+  assert.equal((final.kinds ?? []).includes("outer"), false, "a permanent-failure kind is NOT hosted (⛔ 不在 kinds 里 = 不再 respawn 的直接量)");
+});
+
+test("AC4② — the escalation is BOUNDED: below K the same signature is only 'repeating' (no upgrade, still hosted)", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "anchor-kind-repeating-"));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.mkdirSync(path.join(root, "plugin", "scripts"), { recursive: true });
+  const child = startFailureAnchor(root, 50);
+  t.after(() => {
+    try { child.kill("SIGKILL"); } catch { /* gone */ }
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const { record } = await waitForKindFailure(
+    root,
+    (r) => r.state === "repeating" && r.consecutive >= 2,
+    25_000,
+    "kindFailures.outer.state=repeating with consecutive ≥ 2 below the bound (limit=50)",
+  );
+  assert.equal(record.respawn, "continuing");
+  assert.equal(record.escalatedAt, null, "还没越界 ⇒ 没有升级时刻（⛔ 不预填一个时间戳）");
+  assert.equal(record.limit, 50);
+
+  // 跨过若干次抛出之后仍不得升级：升级是「连续超过 K」，不是一个更醒目的日志级别。
+  await new Promise((r) => setTimeout(r, 2000));
+  const j = readAnchorJson(root);
+  assert.equal(j.kindFailures.outer.state, "repeating", "below the bound there is NO permanent-failure");
+  assert.equal(j.kindFailures.outer.respawn, "continuing");
+  assert.equal((j.kinds ?? []).includes("outer"), true, "below the bound the kind is still hosted (it keeps being respawned)");
+  assert.ok(j.kindFailures.outer.consecutive > record.consecutive, "the counter is advancing while the signature stays the same");
+});
+
+// ── AC4③ — the counter itself (pure): what counts as "the SAME error, consecutively" ─────────────
+test("AC4③ — nextKindFailure: same signature counts up, a different one resets, escalation fires ONCE at K+1", () => {
+  const limit = 2;
+  const ts = (n) => 1_700_000_000_000 + n;
+  assert.equal(kindFailureSignature(new Error("boom\nstack line")), "Error: boom", "signature = name + FIRST line (a stack would change between bundles)");
+  assert.equal(kindFailureSignature(new TypeError("  a   b  ")), "TypeError: a b", "whitespace is collapsed ⇒ the same error compares equal");
+  assert.ok(Number.isInteger(KIND_FAILURE_REPEAT_LIMIT_DEFAULT) && KIND_FAILURE_REPEAT_LIMIT_DEFAULT >= 1, "the default bound is a real positive integer");
+
+  let record = null;
+  const steps = [1, 2, 3, 4].map((n) => {
+    const step = nextKindFailure(record, "outer", new Error("boom"), { limit, nowMs: ts(n) });
+    record = step.record;
+    return step;
+  });
+  assert.deepEqual(steps.map((s) => s.record.consecutive), [1, 2, 3, 4]);
+  assert.deepEqual(steps.map((s) => s.escalated), [false, false, true, false], "「超过 K 次」⇒ 第 K+1 次升级，且只升一次");
+  assert.deepEqual(steps.map((s) => s.record.state), ["repeating", "repeating", "permanent-failure", "permanent-failure"]);
+  assert.equal(steps[2].record.escalatedAt, new Date(ts(3)).toISOString());
+  assert.equal(steps[3].record.escalatedAt, new Date(ts(3)).toISOString(), "后续抛出不重写升级时刻");
+  assert.equal(steps[3].record.respawn, "halted");
+  assert.equal(steps[0].record.firstAt, new Date(ts(1)).toISOString());
+
+  // 换签名 = 另一条故障 ⇒ 从 1 重数（⛔ 不把两种错误合并成一个「升级」）。
+  const other = nextKindFailure(steps[1].record, "outer", new Error("a different failure"), { limit, nowMs: ts(9) });
+  assert.equal(other.record.consecutive, 1);
+  assert.equal(other.record.state, "repeating");
+  assert.equal(other.escalated, false);
+  assert.equal(other.record.firstAt, new Date(ts(9)).toISOString());
+
+  // 判据上界：env 未设置/空白/非数字/`< 1` ⇒ 缺省（⛔ 不把「没给输入」解析成 0 = 关闭升级）。
+  assert.equal(kindFailureRepeatLimit({}), KIND_FAILURE_REPEAT_LIMIT_DEFAULT);
+  assert.equal(kindFailureRepeatLimit({ QUAY_ANCHOR_KIND_FAILURE_REPEAT_LIMIT: "  " }), KIND_FAILURE_REPEAT_LIMIT_DEFAULT);
+  assert.equal(kindFailureRepeatLimit({ QUAY_ANCHOR_KIND_FAILURE_REPEAT_LIMIT: "abc" }), KIND_FAILURE_REPEAT_LIMIT_DEFAULT);
+  assert.equal(kindFailureRepeatLimit({ QUAY_ANCHOR_KIND_FAILURE_REPEAT_LIMIT: "0" }), KIND_FAILURE_REPEAT_LIMIT_DEFAULT);
+  assert.equal(kindFailureRepeatLimit({ QUAY_ANCHOR_KIND_FAILURE_REPEAT_LIMIT: "3" }), 3);
 });
