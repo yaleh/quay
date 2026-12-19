@@ -4069,6 +4069,12 @@ export interface GoalRoundReadings {
    *  ⛔ 不改任何 spawn / flip / 关闭 / 分诊判定（单向只读；本字段是它的**唯一**产出）。 */
   goalOutcomeDisposition: GoalOutcomeDispositionReading;
   criteria: Array<{ id: string; goal: string; status: string; verdict: "pass" | "fail" | "not-evaluated"; reason: string }>;
+  /** 判据**准入 + 停机观测**的机器可读轨迹（tasks/gap-goal-criteria-parallel-admission-stop-safety AC5）：
+   *  五列各记一个维度（selected / excluded / started / settled / abort+drain），两条契约不变量由五列重算。
+   *  ⛔ 不与 `criteria` 合并：`criteria` 是「每条 AC 的判定」，本字段是「池的**生命周期**」——一条被排除的
+   *  AC 在 `criteria` 里是 `not-evaluated`，在本字段里是 `excluded` 且**从未**出现在 `started` 中，
+   *  两者的差集正是「排除先于准入」那条不变量。 */
+  criteriaAdmission: CriterionAdmissionTrace;
   /** AC-967（GOAL-918）——本轮每条【判据 pass】的 AC 的载体背书态（`acCarrierGate` 的四态）。
    *  `not-done` 带 `tasks`（`{id,status}` 列表），使「被闸挡住」/「零关联任务」/「tasks 读不到」三者在
    *  `.quay/goal-round.jsonl` 上互相可区分（⛔ 布尔折叠，硬规则 3b）。空数组 = 本轮没有 pass 的 AC
@@ -4296,6 +4302,18 @@ export function summarizeHostLoad(samples: readonly HostLoadSample[]): HostLoadR
   };
 }
 
+/** 池里一条判据的**终态观测**（`drain` / `onSettled` 的载荷）。
+ *
+ *  ⛔ `outcome` 不用布尔：`fulfilled`（有值）与 `rejected`（有拒因）互不同形，正是「静默丢弃的拒绝」
+ *  与「跑完了的值」必须能分开的那条边界（硬规则 3b）。 */
+export interface GatePoolSettlement<T, R> {
+  index: number;
+  item: T;
+  outcome: "fulfilled" | "rejected";
+  value: R | null;
+  reason: string | null;
+}
+
 /** 有序预取池：`width` = 同时在飞的判据条数。
  *
  *  ⛔ 顺序与归属是**结构保证**，不是约定：每个 index 的 promise 存在自己的槽里，`take(i)` 只返回
@@ -4303,22 +4321,67 @@ export function summarizeHostLoad(samples: readonly HostLoadSample[]): HostLoadR
  *  这两条：顺序不变、归属不变）。
  *  `width === 1` 时 `take(i)` 只启动第 i 条（`startUpTo(i+1)`）⇒ 与「逐条 await」逐字等价。
  *  `shouldStart()` 为假时**不再发起**新判据（停机闸）；已发起的不取消——取消会把「跑了一半」伪装成
- *  「没跑」（硬规则 3b）。对未启动的 index，`take` 返回 `null`（独立的第三态，⛔ 不是空结果）。 */
+ *  「没跑」（硬规则 3b）。对未启动的 index，`take` 返回 `null`（独立的第三态，⛔ 不是空结果）。
+ *
+ *  ⛔ **预取出来的每一条都必须被观测**（tasks/gap-goal-criteria-parallel-admission-stop-safety）：
+ *  停机时消费方只 `take` 到一半就 `continue`/`break`，剩下**已经发起**的那几条若没人挂 handler，一条
+ *  迟到的 rejection 就会升级成进程级 `unhandledRejection`（anchor 的 crash 兜底会把整个进程打掉）。
+ *  故终态观测在**发起时**同步挂上（`onSettled`），`drain()` 再等所有已发起的观测到终态；`drain` 之后
+ *  `started` 与 `settled` 一一对应，这条不变量因此在结构上可核（⛔ 不是靠调用方记得 await）。 */
 export function createOrderedGatePool<T, R>(
   items: readonly T[],
   width: number,
   run: (item: T, index: number) => Promise<R>,
-  opts: { shouldStart?: () => boolean } = {},
-): { take: (index: number) => Promise<R> | null } {
+  opts: {
+    shouldStart?: () => boolean;
+    /** 每**发起**一条判据同步调一次（在 `run()` 返回之后、任何 await 之前）。 */
+    onStart?: (item: T, index: number) => void;
+    /** 每**观测到**一条终态调一次（兑现与拒绝都走这里；拒绝在此被消费，⛔ 不再上抛）。 */
+    onSettled?: (settlement: GatePoolSettlement<T, R>) => void;
+  } = {},
+): {
+  take: (index: number) => Promise<R> | null;
+  /** 等所有**已发起**的判据观测到终态（⛔ 不发起新的），按 index 返回终态。 */
+  drain: () => Promise<Array<GatePoolSettlement<T, R>>>;
+  startedCount: () => number;
+  /** 已观测到终态的条数；`drain` 之前也可读（停机后迟到的终态会继续累加）。 */
+  settledCount: () => number;
+  /** 已发起但尚未观测到终态的条数（停机闸收尾时的 `pending` 就是它）。 */
+  pendingCount: () => number;
+} {
   const w = Number.isInteger(width) && width >= 1 ? width : 1;
   const shouldStart = opts.shouldStart ?? (() => true);
   const started = new Map<number, Promise<R>>();
+  const settlements = new Map<number, GatePoolSettlement<T, R>>();
+  /** 观测承诺本身**永不 reject**（两个 handler 都提供）⇒ 它的 await 不会把判据的拒绝再抛一次。 */
+  const observers: Array<Promise<void>> = [];
   let next = 0;
   const startUpTo = (end: number): void => {
     while (next < items.length && next < end) {
       if (!shouldStart()) return;
       const i = next++;
-      started.set(i, run(items[i], i));
+      const item = items[i];
+      const p = run(item, i);
+      started.set(i, p);
+      opts.onStart?.(item, i);
+      observers.push(p.then(
+        (value) => {
+          const s: GatePoolSettlement<T, R> = { index: i, item, outcome: "fulfilled", value, reason: null };
+          settlements.set(i, s);
+          opts.onSettled?.(s);
+        },
+        (e: unknown) => {
+          const s: GatePoolSettlement<T, R> = {
+            index: i,
+            item,
+            outcome: "rejected",
+            value: null,
+            reason: e instanceof Error ? e.message : String(e),
+          };
+          settlements.set(i, s);
+          opts.onSettled?.(s);
+        },
+      ));
     }
   };
   return {
@@ -4326,6 +4389,111 @@ export function createOrderedGatePool<T, R>(
       startUpTo(index + w);
       return started.get(index) ?? null;
     },
+    drain: async () => {
+      // 快照：`take` 之后不会再有新的 observer 入列（drain 不发起任何东西）。
+      await Promise.all([...observers]);
+      return [...settlements.values()].sort((a, b) => a.index - b.index);
+    },
+    startedCount: () => started.size,
+    settledCount: () => settlements.size,
+    pendingCount: () => started.size - settlements.size,
+  };
+}
+
+/** 判据集的**唯一选择源**：生产 pass 1 与受控对照（A/B 两臂）都走它。
+ *
+ *  WHY 要有这一处（tasks/gap-goal-criteria-parallel-admission-stop-safety）：此前两条路径各写一份
+ *  「哪些 AC 参与评估」的谓词——生产 pass 1 按 `goal` 过滤出**全部** AC 再进池（pre-merge 排除只发生在
+ *  池**外**的循环里），A/B 则先减掉 pre-merge 再建集。两份谓词一旦漂移，「A/B 臂测到的判据集」就不再是
+ *  「生产真的会跑的判据集」，而这类漂移在读数上**不可见**（两臂都自洽）。⇒ 选择/回填只有这一份实现。
+ *
+ *  返回 `ordered`（原顺序 + 每条是否准入）而不是只返回准入子集：生产循环必须**保持** `criteria` 读数的
+ *  原顺序（pre-merge 的那条仍要落一条 `not-evaluated / pre-merge-phase`），若只拿子集就得在别处重算
+ *  顺序——正是本函数要消灭的第二份实现。 */
+export interface CriterionSelectionEntry {
+  id: string;
+  goal: string;
+  criterion: string;
+  timeoutMs: unknown;
+  /** false ⇒ pre-merge 排除：⛔ 永不进池（「排除先于准入」的结构保证就在这一列）。 */
+  admitted: boolean;
+  /** 原始记录（同一份引用；生产循环读 status / phase / timeoutMs）。 */
+  record: Record<string, unknown>;
+}
+
+export interface CriterionSelection {
+  /** 每个 goal 名下的每条 AC，按（goal 顺序 → 记录顺序）。 */
+  ordered: CriterionSelectionEntry[];
+  /** 准入子集（= 池的 item 列表 / A/B 的判据集），顺序不变。 */
+  selected: CriterionSelectionEntry[];
+  /** pre-merge 排除子集（⛔ 从未进池），顺序不变。 */
+  excluded: CriterionSelectionEntry[];
+}
+
+export function selectCriterionSet(
+  records: ReadonlyArray<Record<string, unknown>>,
+  goals: ReadonlyArray<Record<string, unknown>>,
+  excludedAcIds: ReadonlySet<string> = new Set<string>(),
+): CriterionSelection {
+  const isAc = (r: Record<string, unknown>): boolean => String(r.id ?? "").startsWith("AC-");
+  const ordered: CriterionSelectionEntry[] = [];
+  for (const goal of goals) {
+    const gid = String(goal.id ?? "");
+    for (const ac of records) {
+      if (!isAc(ac) || String(ac.goal ?? "") !== gid) continue;
+      const id = String(ac.id);
+      ordered.push({
+        id,
+        goal: gid,
+        criterion: typeof ac.criterion === "string" ? ac.criterion : "",
+        timeoutMs: ac.timeoutMs,
+        // 排除【先于】准入：这一列就是那条不变量的落点（⛔ 池永远看不到被排除的条目）。
+        admitted: !excludedAcIds.has(id),
+        record: ac,
+      });
+    }
+  }
+  return {
+    ordered,
+    selected: ordered.filter((e) => e.admitted),
+    excluded: ordered.filter((e) => !e.admitted),
+  };
+}
+
+/** 判据准入/停机可观测性轨迹的 schema 名（AC5 的机器可读载体；`GoalRoundReadings.criteriaAdmission`）。 */
+export const CRITERION_ADMISSION_TRACE_SCHEMA = "quay-goal-criteria-admission-trace/v1";
+
+/** 判据准入 + 停机观测的**机器可读轨迹**（tasks/gap-goal-criteria-parallel-admission-stop-safety AC5）。
+ *
+ *  五列各记一个维度，⛔ 不折成布尔：`selected` / `excluded` / `started` / `settled` / `abort`+`drain`。
+ *  两条不变量由这五列**重算**（`invariants` 字段）——⛔ 不是另记一份声明：同源 ⇒ 不可能与列表漂移。 */
+export interface CriterionAdmissionTrace {
+  schema: typeof CRITERION_ADMISSION_TRACE_SCHEMA;
+  /** 本轮被准入（= 可进池）的判据 id，按生产顺序。 */
+  selected: string[];
+  /** 被 pre-merge 排除、⛔ 从未进池的判据 id，按同一顺序。 */
+  excluded: string[];
+  /** 真发起过 gate 的判据 id（= 池里真启动过的那些），按发起顺序。 */
+  started: string[];
+  /** 每条 started 的终态。`drain.completed` 为真时与 `started` 一一对应。 */
+  settled: Array<{ id: string; outcome: "fulfilled" | "rejected"; verdict: string | null; reason: string | null }>;
+  /** 停机/中止读数：`requested:false` ⇒ 本轮没收到停机要求（⛔ 与「收到但没截断」不同形）。 */
+  abort: { requested: boolean; at: string | null };
+  /** 排空读数：`completed:true` ⇒ 全部 started 都已观测到终态；否则 `pending` 逐条点名。 */
+  drain: { completed: boolean; started: number; settled: number; pending: string[] };
+  /** 契约的两条不变量，由上面五列重算（`premerge_excluded_never_starts` / `started_outcomes_are_observed`）。 */
+  invariants: { premerge_excluded_never_starts: boolean; started_outcomes_are_observed: boolean };
+}
+
+/** 从五列重算两条不变量（纯函数：测试与生产读的是同一份判定）。 */
+export function criterionAdmissionInvariants(
+  trace: Pick<CriterionAdmissionTrace, "started" | "excluded" | "settled" | "drain">,
+): CriterionAdmissionTrace["invariants"] {
+  const excluded = new Set(trace.excluded);
+  return {
+    premerge_excluded_never_starts: trace.started.every((id) => !excluded.has(id)),
+    // 观测 = 已观测到终态的条数等于已发起条数（⛔ 不是「没有拒绝」：被拒绝的终态同样是**已观测**）。
+    started_outcomes_are_observed: trace.settled.length === trace.started.length,
   };
 }
 
@@ -4386,6 +4554,17 @@ export interface CriteriaAbOptions {
   sampleIntervalMs?: number;
   /** 负载采样注入（测试缝）。缺省 `readHostLoadSample`。 */
   readHostLoad?: () => HostLoadSample;
+  /** `goal list` 的调用注入（测试缝）。缺省 = meta-driver 的 `listGoalRecords`。
+   *  ⚠️ 与 `GoalRoundOptions.listGoalRecordsFn` 同形：AC4 的「生产 vs A/B 选择一致」判据要让两条路径
+   *  读**同一份**记录，否则比的是两个夹具。 */
+  listGoalRecordsFn?: (
+    scriptRoot: string | null,
+    dataRoot: string,
+    opts: { noEvidence?: boolean },
+  ) => Promise<Array<Record<string, unknown>>>;
+  /** 判据执行注入（测试缝）。缺省 = `gateCriterion`（生产实现）。
+   *  ⛔ 换的是**传输层**（受控 promise），⛔ 不是判据语义：选择/回填仍走 `selectCriterionSet`。 */
+  gateCriterionFn?: typeof gateCriterion;
 }
 
 export interface CriteriaAbResult {
@@ -4467,9 +4646,13 @@ export async function runGoalCriteriaParallelAb(
   const sampleMs = opts.sampleIntervalMs !== undefined && opts.sampleIntervalMs > 0 ? opts.sampleIntervalMs : CRITERIA_AB_SAMPLE_MS;
 
   // ── 判据集（与 pass 1 同一个谓词；⛔ 不另立一份「哪些 AC 参与评估」的规则，硬规则 5b）────────────
-  const records = await listGoalRecords(scriptRoot, dataRoot, { noEvidence: true });
+  // ⛔ 选择/回填走 `selectCriterionSet`（**唯一**实现，生产 pass 1 调的是同一个函数）⇒ 两臂的判据集
+  // 与生产这一轮的判据集在结构上不可能漂移（AC4）。
+  const listRecords = opts.listGoalRecordsFn
+    ?? ((sr: string | null, dr: string, o: { noEvidence?: boolean }) => listGoalRecords(sr, dr, o));
+  const runGate = opts.gateCriterionFn ?? gateCriterion;
+  const records = await listRecords(scriptRoot, dataRoot, { noEvidence: true });
   const isGoal = (r: Record<string, unknown>): boolean => String(r.id ?? "").startsWith("GOAL-");
-  const isAc = (r: Record<string, unknown>): boolean => String(r.id ?? "").startsWith("AC-");
   const activeGoals = records.filter((r) => isGoal(r) && r.status === "active");
   const branchModeGoalIds = new Set<string>();
   for (const r of records) {
@@ -4478,16 +4661,13 @@ export async function runGoalCriteriaParallelAb(
     if (goalBranchRefExists(dataRoot, gid)) branchModeGoalIds.add(gid);
   }
   const preMerge = preMergePhaseExcludedAcIds(records, (gid) => branchModeGoalIds.has(gid));
-  const set: Array<{ id: string; goal: string; criterion: string; timeoutMs: unknown }> = [];
-  for (const goal of activeGoals) {
-    const gid = String(goal.id);
-    for (const ac of records) {
-      if (!isAc(ac) || String(ac.goal ?? "") !== gid) continue;
-      const id = String(ac.id);
-      if (preMerge.has(id)) continue;
-      set.push({ id, goal: gid, criterion: typeof ac.criterion === "string" ? ac.criterion : "", timeoutMs: ac.timeoutMs });
-    }
-  }
+  const selection = selectCriterionSet(records, activeGoals, preMerge);
+  const set: Array<{ id: string; goal: string; criterion: string; timeoutMs: unknown }> = selection.selected.map((c) => ({
+    id: c.id,
+    goal: c.goal,
+    criterion: c.criterion,
+    timeoutMs: c.timeoutMs,
+  }));
   const fingerprint = criteriaSetFingerprint(set);
 
   const arms: CriteriaAbArm[] = [];
@@ -4506,7 +4686,7 @@ export async function runGoalCriteriaParallelAb(
     // ⛔ 每条判据仍走同一个 `gateCriterion`（同一条判据、同一个 timeout 解析、同一份 GateEvent 账本）。
     const pool = createOrderedGatePool(set, width, async (c) => {
       const gt = Date.now();
-      const r = await gateCriterion(scriptRoot, c.id, dataRoot, { recordTimeoutMs: c.timeoutMs });
+      const r = await runGate(scriptRoot, c.id, dataRoot, { recordTimeoutMs: c.timeoutMs });
       return { ...r, ms: Date.now() - gt };
     });
     for (let i = 0; i < set.length; i++) {
@@ -4515,6 +4695,10 @@ export async function runGoalCriteriaParallelAb(
       const r = await pending;
       rows[i] = { id: set[i].id, goal: set[i].goal, verdict: r.verdict, cause: r.cause, ms: r.ms };
     }
+    // 排空：已发起的每一条都必须观测到终态（含拒绝），否则一条迟到的 rejection 会在两臂之间泄漏成
+    // 进程级 unhandledRejection（见 `createOrderedGatePool` 的注释）。本循环逐条 await 过，故这里
+    // 通常立即返回——它守的是「`take` 返回 null 的第三态」那条路径。
+    await pool.drain();
     const criteriaPhaseMs = Date.now() - t0;
     clearInterval(sampler);
     samples.push(readLoad());
@@ -4685,6 +4869,14 @@ export interface GoalRoundOptions {
     dataRoot: string,
     opts: { noEvidence?: boolean },
   ) => Promise<Array<Record<string, unknown>>>;
+  /** 判据执行注入（测试缝）。缺省 = `gateCriterion`（生产实现）。
+   *
+   *  ⚠️ 为什么必须有这条缝（tasks/gap-goal-criteria-parallel-admission-stop-safety）：本任务的判据是
+   *  「**准入/停机**的行为」，它只在「多条判据同时在飞 + 其中一条迟到拒绝」时可见——真跑
+   *  `gateCriterion` 无法控制哪一条何时拒绝（那要 wait 20s 的子进程），于是「拒绝被静默丢弃」这条
+   *  缺陷结构上不可复现。⛔ 换的是**传输层**（受控 promise），选择/回填仍走 `selectCriterionSet`，
+   *  verdict 归属仍走生产同一段代码。 */
+  gateCriterionFn?: typeof gateCriterion;
 }
 
 export interface GoalRoundResult {
@@ -4778,6 +4970,8 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
   // vs 1.4s）。测试缝可整体替换（`listGoalRecordsFn`），使「pass 1 要 no-evidence、pass 2 要 evidence」
   // 成为**可观测的调用事实**，而不是一句注释。
   const listRecords = opts.listGoalRecordsFn ?? ((sr: string | null, dr: string, o: { noEvidence?: boolean }) => listGoalRecords(sr, dr, o));
+  // 判据执行器：缺省 = 生产实现。测试缝只换**传输层**（受控 promise），判据语义/选择/归属仍走生产代码。
+  const runGate = opts.gateCriterionFn ?? gateCriterion;
 
   let records: Array<Record<string, unknown>>;
   try {
@@ -4873,11 +5067,27 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
    *  就会让 `value.stop.criteriaDeferred` 恒报 0 —— 一个结构上取不到真值的字段（硬规则 4）。 */
   let gatedCount = 0;
   /** 本轮**应 gate** 的 AC 总数（= 各 active GOAL 名下非 pre-merge 的 AC）。pre-merge AC ⛔ 不计：
-   *  它们在**任何**一轮都不 gate（那一维由 `phaseSplit` 承载），把它算成「被停机截断」是假归因。 */
+   *  它们在**任何**一轮都不 gate（那一维由 `phaseSplit` 承载），把它算成「被停机截断」是假归因。
+   *  ⛔ 用「池实际拿到的那个列表」的长度（`selectCriterionSet(...).selected`，与两臂同一份选择源），
+   *  不另写一份「应 gate 谓词」——两份谓词漂移时这个数会与池里的条数对不上，而它正是停机归因的分母。 */
   const totalGateable = activeGoals.reduce(
-    (n, g) => n + records.filter((r) => isAc(r) && String(r.goal ?? "") === String(g.id) && !preMergePhaseAcIds.has(String(r.id ?? ""))).length,
+    (n, g) => n + selectCriterionSet(records, [g], preMergePhaseAcIds).selected.length,
     0,
   );
+  /** 判据准入/停机可观测性的机器可读轨迹（AC5）。五列各记一个维度，两条不变量在轮末由五列重算。
+   *  ⚠️ 这是**活对象**：停机后迟到的终态会继续写进 `settled`（`onSettled` 在发起时就挂上了），
+   *  故读它的判据可以在轮返回之后再看一次——`drain.completed:false` 且 `pending` 非空就是那一刻的
+   *  「还有几条在飞」（⛔ 不是「没有终态」：终态只是还没到）。 */
+  const admissionTrace: CriterionAdmissionTrace = {
+    schema: CRITERION_ADMISSION_TRACE_SCHEMA,
+    selected: [],
+    excluded: [],
+    started: [],
+    settled: [],
+    abort: { requested: false, at: null },
+    drain: { completed: true, started: 0, settled: 0, pending: [] },
+    invariants: { premerge_excluded_never_starts: true, started_outcomes_are_observed: true },
+  };
   /** 本轮**会被停机闸跳过**的工作单元，按轮内顺序（`requests` / `gaps` / `next` / `triage` 不在此列：
    *  它们不受停机闸约束、照常跑——见各自的调用点）。`deferAfter(u)` = 「在 u 处停下时，还有哪些单元
    *  没跑」⇒ ⛔ 不手写一份份「推迟清单」（手写的那份必然与代码实际跳过的东西漂移，硬规则 5b）。 */
@@ -4890,33 +5100,54 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     const goal = activeGoals[gi];
     if (stopRequested()) { noteStop("criteria", deferAfter("criteria")); break; }
     const gid = String(goal.id);
-    const acs = records.filter((r) => isAc(r) && String(r.goal ?? "") === gid);
+    // ⛔ 选择/回填只有一个源（`selectCriterionSet`）：pre-merge 排除在**入池之前**就作用在 `admitted`
+    //    这一列上 ⇒ 被排除的条目**结构上不可能**被池预取（旧实现按全部 AC 建池、只在循环里跳过，
+    //    于是 `take(i + width)` 会把后面几条 pre-merge 判据先发起来——一条永远不会被消费的 gate）。
+    const selection = selectCriterionSet(records, [goal], preMergePhaseAcIds);
+    const acs = selection.ordered;
+    admissionTrace.selected.push(...selection.selected.map((e) => e.id));
+    admissionTrace.excluded.push(...selection.excluded.map((e) => e.id));
     // 判据并行的受控对照（GOAL-921 / AC-998）：宽度缺省 1 ⇒ 与「逐条 await」逐字等价。
     // ⛔ 顺序与归属由 `createOrderedGatePool` 的结构保证（按 index 取回），本循环仍按原顺序消费
     // ⇒ flip / 载体读数 / criteria 数组的顺序与串行时完全一致。
     const gateWidth = Number.isInteger(opts.criteriaConcurrency) && (opts.criteriaConcurrency as number) >= 1
       ? (opts.criteriaConcurrency as number)
       : 1;
-    const gatePool = createOrderedGatePool(acs, gateWidth, async (ac) => {
+    const gatePool = createOrderedGatePool(selection.selected, gateWidth, async (entry) => {
       const t0 = Date.now();
       // ⛔ 在飞的这一条判据由 `stopAware` 兜住（消费侧）：它是一条约 20s 的子进程，等它就会撞穿
       //    调用方的 `stopGraceMs`（缺省 5s）⇒ 整轮被放弃。不再等它的残留 = 一条幂等的 GateEvent。
-      const r = await gateCriterion(scriptRoot, String(ac.id), dataRoot, { recordTimeoutMs: ac.timeoutMs });
+      const r = await runGate(scriptRoot, entry.id, dataRoot, { recordTimeoutMs: entry.timeoutMs });
       return { r, ms: Date.now() - t0 };
-    }, { shouldStart: () => !stopRequested() });
+    }, {
+      shouldStart: () => !stopRequested(),
+      // 发起即记账（同步，在 `run()` 之后、任何 await 之前）——停机后没被 take 的那几条因此仍然可读。
+      onStart: (entry) => { admissionTrace.started.push(entry.id); },
+      onSettled: (s) => {
+        admissionTrace.settled.push({
+          id: s.item.id,
+          outcome: s.outcome,
+          verdict: s.outcome === "fulfilled" ? s.value.r.verdict : null,
+          reason: s.outcome === "fulfilled" ? s.value.r.reason : s.reason,
+        });
+      },
+    });
     const acLoopT0 = Date.now();
+    /** 池的准入下标（⛔ 不是 `acs` 的下标：被排除的条目从不占池槽，故「后一条回填前一个槽」是结构性的）。 */
+    let admittedIdx = 0;
     for (let ai = 0; ai < acs.length; ai++) {
-      const ac = acs[ai];
+      const entry = acs[ai];
+      const ac = entry.record;
       if (stopRequested()) continue;
-      const id = String(ac.id);
+      const id = entry.id;
       // SPEC-goal-branch §4.7 (裁定⑭⑮) — pre-merge, a post-merge AC is NOT evaluated: its reading is
       // `not-evaluated` with the exact reason `pre-merge-phase`, and it is neither flipped nor gapped.
       // ⛔ `not-evaluated` (not `fail`) so a reader can tell "waiting for the merge" from "false".
-      if (preMergePhaseAcIds.has(id)) {
+      if (!entry.admitted) {
         criteria.push({ id, goal: gid, status: String(ac.status ?? ""), verdict: "not-evaluated", reason: "pre-merge-phase" });
         continue;
       }
-      const pending = gatePool.take(ai);
+      const pending = gatePool.take(admittedIdx++);
       // `null` = 这一条**没有发起**（停机闸在 take 之前关上了）——独立的第三态，⛔ 不是「跑了但空」。
       if (pending === null) continue;
       const gateT0 = Date.now();
@@ -4989,6 +5220,13 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     }
     // 宽度 >1：本 GOAL 的判据循环墙钟一次入账（逐条累加会重复计数并行重叠的部分，见循环内注释）。
     if (gateWidth > 1) clock.add("criteria", Date.now() - acLoopT0);
+    // ── 排空（tasks/gap-goal-criteria-parallel-admission-stop-safety）──────────────────────────────
+    // 已发起的判据都付了代价，必须**观测到终态**：终态 handler 在发起时（`onStart`/`onSettled`）就挂上，
+    // 故迟到的 rejection 被消费并记进 `settled`，⛔ 不会升级成进程级 unhandledRejection。
+    // ⛔ 停机时**不再等**（等就撞穿调用方的 `stopGraceMs`，那正是 `stopAware` 存在的理由）：
+    // `stopAware` 在 `signal.aborted` 时立即返回哨兵，剩下在飞的那几条由活列表 `settled` 继续记账。
+    // 非停机路径：这里真的等所有已发起判据落终态 ⇒ `started` 与 `settled` 在轮写记录时一一对应。
+    await stopAware(gatePool.drain(), signal);
     // 停机闸（第二处，见上）：判据之后、两条判官之前。判官是**外部 LLM spawn**（生产实测 150s / 轮），
     // 停机之后 ⛔ 一条都不再发起——否则「一轮被截断」还会顺带把预算花在一件没人等它的重活上。
     if (stopRequested()) { noteStop("criteria", deferAfter("criteria")); break; }
@@ -5079,6 +5317,22 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     pendingCloses.push({ goal, gid, sufficiency });
   }
 
+  // ── 准入/排空轨迹的快照（pass 1 结束时刻）───────────────────────────────────────────────────────
+  // ⛔ `drain` 是**快照**、`settled` 是**活列表**：停机后迟到的终态会继续追加进 `settled`（那正是
+  // 「拒绝没有被静默丢弃」的证据），而 `drain.pending` 记的是 pass 1 结束时**仍在飞**的那几条 id。
+  // 两条不变量由五列**重算**（`criterionAdmissionInvariants`；⛔ 不另记一份声明）。
+  {
+    const settledIds = new Set(admissionTrace.settled.map((s) => s.id));
+    admissionTrace.drain = {
+      completed: admissionTrace.started.every((id) => settledIds.has(id)),
+      started: admissionTrace.started.length,
+      settled: admissionTrace.settled.length,
+      pending: admissionTrace.started.filter((id) => !settledIds.has(id)),
+    };
+    admissionTrace.abort = { requested: stopRequested(), at: stopRequested() ? (stopReading?.at ?? new Date().toISOString()) : null };
+    admissionTrace.invariants = criterionAdmissionInvariants(admissionTrace);
+  }
+
   // pass 1b — AC-216 复验域：把【声明在 Core、此前只有 I5 在跑】的常设不变式接进**每轮 gate 集合**。
   // 不接的后果（本任务立案读数，可复现）：AC-161 的 GOAL-003 早年翻 achieved 后它再没被 gate 过，台账
   // 尾事件永久定格为旧 runner 写的裸 fail（无成因）⇒ AC-241（「任何 goal-gate fail 的 reason 不得是空因
@@ -5091,7 +5345,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     if (stopRequested()) { noteStop("criteria", deferAfter("criteria")); break; }
     const id = String(ac.id);
     const gateT0 = Date.now();
-    const gated = await stopAware(gateCriterion(scriptRoot, id, dataRoot, { recordTimeoutMs: ac.timeoutMs }), signal);
+    const gated = await stopAware(runGate(scriptRoot, id, dataRoot, { recordTimeoutMs: ac.timeoutMs }), signal);
     clock.add("criteria", Date.now() - gateT0);
     if (gated === STOPPED) { noteStop("criteria", deferAfter("criteria")); break; }
     const { verdict, reason } = gated;
@@ -5544,6 +5798,9 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     // ⑤c 目标级结论的处置（消费者的动作 + 升级对象 + 原样旁证）：每轮一条，⛔ 不是生产者的副本。
     goalOutcomeDisposition,
     criteria,
+    // 判据准入/停机观测轨迹（AC5）：selected / excluded / started / settled / abort+drain 五列，
+    // 两条不变量由五列重算。⛔ 不与 `criteria` 合并（见接口注释）。
+    criteriaAdmission: admissionTrace,
     acCarriers,
     phaseSplit,
     flips,
