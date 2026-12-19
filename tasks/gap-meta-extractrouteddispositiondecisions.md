@@ -2,7 +2,7 @@
 id: gap-meta-extractrouteddispositiondecisions
 title: From-goalOutcomeDisposition 决策缺 subjectGoal 时链接被静默丢弃，导致
   pendingAdjudication 读成 null
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
