@@ -42,8 +42,20 @@
 // USAGE
 //   node scripts/ready-pool-apply-overhead-ab.mjs --before-rev <rev> [--after-rev develop]
 //        [--task-count 3582] [--seed 20261218] [--runs 3] [--root <repo>] [--out <path>]
+//        [--interval-minutes 720]
 //   test-only seams: --shim-log <path> (instrument control), --inject-after-json <path> (parity control;
 //                    requires an explicit --out so an injected carrier can never take the production path)
+//
+// PRODUCER BINDING (AC-1000 / task gap-meta-ready-pool-apply-overhead-ab-refresh-routine)
+// ------------------------------------------------------------------------------------
+// A carrier that does not say WHICH mechanism produced it and AT WHAT CADENCE cannot be told apart
+// from a one-shot artifact someone left behind. Every carrier this script writes therefore carries
+// `producerBinding {producedBy, producedAt, intervalMinutes}` — `producedBy` is the probe-spec name
+// (`plugin/probes/ready-pool-apply-overhead-ab.md` is its tracked witness) and `intervalMinutes` is
+// the refresh cadence the CALLER (the quality driver's `ready-pool-apply-overhead-ab-refresh`
+// routine) declares, so the document is self-describing. ⛔ `producedAt` is stamped at WRITE time,
+// never copied from the incumbent carrier: a producer that re-serializes an old timestamp would make
+// 「曾产出过」 and 「刚产出」 the same shape (硬规则 3b).
 //
 // EXIT
 //   0 = carrier written and every measured precondition holds
@@ -65,10 +77,43 @@ import { fileURLToPath } from "node:url";
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
 const TASK_ID = "gap-ready-pool-apply-overhead-ab-rerunnable-carrier";
-const SCHEMA = "quay.ready-pool-apply-overhead-ab";
+export const SCHEMA = "quay.ready-pool-apply-overhead-ab";
 const DEFAULT_TASK_COUNT = 3582;
 const DEFAULT_SEED = 20261218;
 const DEFAULT_RUNS = 3;
+/** The producer identity the carrier declares (AC-1000). It is ALSO the probe-spec basename:
+ *  `plugin/probes/<producedBy>.md` must exist as a TRACKED witness, so this string is load-bearing
+ *  in two places and is written ONCE here (the routine imports it, ⛔ no second literal). */
+export const PRODUCED_BY = "ready-pool-apply-overhead-ab";
+/** The tracked witness spec the identity above resolves to. Spelled once; the routine and the test
+ *  compare against this constant instead of re-typing the path. */
+export const PROBE_SPEC_REL = `plugin/probes/${PRODUCED_BY}.md`;
+/** Default refresh cadence (minutes) when the caller does not declare one. It MUST equal the
+ *  routine's `DEFAULT_INTERVAL_MINUTES` (pinned by `plugin/test/ready-pool-apply-overhead-ab-refresh-
+ *  routine.test.mjs`): the carrier's `producerBinding.intervalMinutes` is what AC-1000 ages against,
+ *  so a generator default that drifted from the routine's cadence would publish a freshness budget
+ *  the mechanism never keeps. */
+export const DEFAULT_PRODUCER_INTERVAL_MINUTES = 720;
+
+/** Build the `producerBinding` block — the carrier's own declaration of WHO produces it and HOW
+ *  OFTEN. Fail-closed (throws) on a cadence/timestamp that cannot be declared: a binding with a
+ *  malformed field is exactly the «declared» state AC-1000 refuses, and writing it silently would
+ *  make a one-shot carrier look live. */
+export function buildProducerBinding(intervalMinutes = DEFAULT_PRODUCER_INTERVAL_MINUTES, producedAt = new Date().toISOString()) {
+  if (!Number.isFinite(intervalMinutes) || !(intervalMinutes > 0)) {
+    throw new ArgvError(`producer intervalMinutes must be a positive number (got ${JSON.stringify(intervalMinutes)})`);
+  }
+  if (!Number.isFinite(Date.parse(producedAt))) {
+    throw new ArgvError(`producer producedAt must be a parseable timestamp (got ${JSON.stringify(producedAt)})`);
+  }
+  return {
+    producedBy: PRODUCED_BY,
+    producedAt,
+    intervalMinutes,
+    producerScript: "scripts/ready-pool-apply-overhead-ab.mjs",
+    probeSpec: PROBE_SPEC_REL,
+  };
+}
 /** Known number of probe invocations. The counter must read EXACTLY this after the probe. */
 export const PROBE_INVOCATIONS = 3;
 const PROBE_ARGV = ["--version"];
@@ -128,6 +173,7 @@ export function parseArgs(argv) {
     shimLog: null,
     injectAfterJson: null,
     keepTrees: false,
+    intervalMinutes: DEFAULT_PRODUCER_INTERVAL_MINUTES,
   };
   const value = (i, flag) => {
     const v = argv[i];
@@ -151,6 +197,7 @@ export function parseArgs(argv) {
     else if (a === "--out") out.out = path.resolve(value(++i, a));
     else if (a === "--shim-log") out.shimLog = path.resolve(value(++i, a));
     else if (a === "--inject-after-json") out.injectAfterJson = path.resolve(value(++i, a));
+    else if (a === "--interval-minutes") out.intervalMinutes = Number(value(++i, a));
     else if (a === "--keep-trees") out.keepTrees = true;
     else throw new ArgvError(`unknown flag: ${a}`);
   }
@@ -160,6 +207,9 @@ export function parseArgs(argv) {
     }
     if (out.taskCount < 8) throw new ArgvError(`--task-count must be at least 8 (got ${out.taskCount})`);
     if (out.runs < 1) throw new ArgvError(`--runs must be at least 1 (got ${out.runs})`);
+    if (!Number.isFinite(out.intervalMinutes) || !(out.intervalMinutes > 0)) {
+      throw new ArgvError(`--interval-minutes must be a positive number (got ${JSON.stringify(out.intervalMinutes)}): the carrier's producerBinding declares it and AC-1000 ages the reading against it`);
+    }
     // An injected carrier must be distinguishable AND must not be able to occupy the production path:
     // a fixture-satisfied reading is not a measurement (硬规则 4 推论三), so injection requires an
     // explicit --out.
@@ -471,6 +521,7 @@ function usage() {
   return [
     "usage: node scripts/ready-pool-apply-overhead-ab.mjs --before-rev <rev> [--after-rev develop]",
     "       [--task-count 3582] [--seed 20261218] [--runs 3] [--root <repo>] [--out <path>] [--keep-trees]",
+    `       [--interval-minutes ${DEFAULT_PRODUCER_INTERVAL_MINUTES}]   (declared in the carrier's producerBinding, AC-1000)`,
     "test-only: --shim-log <path>, --inject-after-json <path> (requires --out)",
   ].join("\n");
 }
@@ -603,10 +654,14 @@ function main(argv) {
   if (afterReading.json?.dep_status_prefetch) after.dep_status_prefetch = afterReading.json.dep_status_prefetch;
 
   const beforeReading = arms.before.chosen;
+  // ONE timestamp for the whole document: `at` and `producerBinding.producedAt` are the same instant
+  // (two `new Date()` calls would disagree by milliseconds and invite a reader to pick the kinder one).
+  const producedAt = new Date().toISOString();
   const carrier = {
     schema: SCHEMA,
     task: TASK_ID,
-    at: new Date().toISOString(),
+    at: producedAt,
+    producerBinding: buildProducerBinding(opts.intervalMinutes, producedAt),
     generator: {
       script: "scripts/ready-pool-apply-overhead-ab.mjs",
       argv: ["--task-count", String(opts.taskCount), "--before-rev", opts.beforeRev, "--after-rev", opts.afterRev, "--seed", String(opts.seed), "--runs", String(opts.runs)],

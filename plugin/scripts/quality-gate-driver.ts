@@ -305,6 +305,22 @@ import {
   formatThroughputAbRefreshAssembly,
   throughputAbRefreshRoutineFromConfig,
 } from "./throughput-ab-refresh-routine.ts";
+// READY-POOL-APPLY-OVERHEAD-A/B-REFRESH 轨道（tasks/gap-meta-ready-pool-apply-overhead-ab-refresh-
+// routine，GOAL-921 / AC-1000）：AC-995 / AC-996 / AC-1000 每轮读的
+// `.quay/ready-pool-apply-overhead-ab.json` 此前【零常驻产出者】—— 可重跑生成器早就在
+// `scripts/ready-pool-apply-overhead-ab.mjs`，但它的两个生产者任务都已 done ⇒ 再没有派发会重跑它，
+// 而该载体是 gitignored 运行时状态，一次 checkout/清理就消失 ⇒ 三条判据恒 exit 3。本轨把「同输入
+// A/B 的周期重测」接成声明式例程（`loop.ready_pool_apply_overhead_ab_refresh:` 可调参/关停；段缺席时
+// 以 **tracked demand** 为 DEFAULT-ON 判据：`goals/*.md` 的判据读该载体路径 ⇒ 装配）。**两个时钟**：
+// 轮按 CHECK_INTERVAL_MINUTES 跑（只读一个 JSON），只有过期才 spawn 生成器一次（实测 2m01s），
+// 载体声明的 producerBinding.intervalMinutes 是 AC-1000 用来判新鲜的节奏。⛔ 它不是判据：
+// AC-995/996/1000 仍由 goal-driver 裁决。⛔ 不进 fan-in / test.sh / 任何每任务热路径（要解两棵树）。
+import {
+  DEFAULT_INTERVAL_MINUTES as DEFAULT_READY_POOL_APPLY_OVERHEAD_AB_REFRESH_INTERVAL_MIN,
+  CHECK_INTERVAL_MINUTES as READY_POOL_APPLY_OVERHEAD_AB_REFRESH_CHECK_INTERVAL_MIN,
+  formatReadyPoolApplyOverheadAbRefreshAssembly,
+  readyPoolApplyOverheadAbRefreshRoutineFromConfig,
+} from "./ready-pool-apply-overhead-ab-refresh-routine.ts";
 
 // ── 常量（由 DRIVER_KINDS registry 派生，⛔ 不另写一份路径字面量）──────────────────────────
 const QUALITY_SPEC = DRIVER_KINDS.quality;
@@ -3587,6 +3603,15 @@ export interface QualityGateOptions {
    *  **它回答的问题**：本 workspace task store 里每个 canonical section 的语义 extraction 缓存
    *  是否还配得上它的源文本 —— 每轮全量扫描、只对 dirty section 花模型调用，⛔ 从不写回 tasks/。 */
   taskSemanticRoutine?: RoutineSpec | null;
+  /** ready-pool-apply-overhead-ab-refresh 例程（tasks/gap-meta-ready-pool-apply-overhead-ab-refresh-
+   *  routine，GOAL-921 / AC-1000）：同族的声明式注入纪律（main() 从 `.quay/config.yml`
+   *  `loop.ready_pool_apply_overhead_ab_refresh:` + `goals/*.md` 的 demand 装配后注入，⛔ 本函数不
+   *  自己读配置）。**DEFAULT-ON 的判据是 tracked 的 demand**（段缺席但某个 goal 判据读
+   *  `.quay/ready-pool-apply-overhead-ab.json` ⇒ 仍装配；第三方工作区的 goals/ 不读该路径 ⇒ 不装配）。
+   *  缺省 null = 未装配 ⇒ 无声明无 demand 的工作区例程表逐条不变（AC144 的「恰好四条」仍成立）。
+   *  **report-only**：轮按检查节奏跑（只读载体），只有过期才 spawn 同输入 A/B 生成器一次（staging →
+   *  校验 producerBinding → 原子 rename），⛔ 不当判据（AC-995/996/1000 仍由 goal-driver 裁决）。 */
+  readyPoolApplyOverheadAbRefreshRoutine?: RoutineSpec | null;
 }
 
 /** 四条例程（B15 pool-quality-judge + B17 judgment-consumer-check + 架构复核 + packaging-hygiene）。
@@ -3722,6 +3747,14 @@ export function qualityGateRoutines(root: string, opts: QualityGateOptions): Rou
     // 流水线（deterministic，零模型调用）并由其既有写相装载体，然后回读盘上字节；report-only，
     // ⛔ 不 ratchet、⛔ 不立案、⛔ 不在 fan-in 热路径上（全量扫描 task store）。
     ...(opts.reportRefreshRoutine ? [opts.reportRefreshRoutine] : []),
+    // 第二十类：READY-POOL-APPLY-OVERHEAD-A/B-REFRESH 例程（同一「声明式 + 可观测」族：间隔与开关来自
+    // `.quay/config.yml` `loop.ready_pool_apply_overhead_ab_refresh:`，**段缺席时的 DEFAULT-ON 判据是一个
+    // tracked 的 demand**——某个 `goals/*.md` 的判据读 `.quay/ready-pool-apply-overhead-ab.json`）。
+    // 缺席 ⇒ 不加入（老行为，内建四条不变）；加入而声明/demand 写坏 ⇒ 仍装配并记 failed（坏配置的可观测面）。
+    // **它回答的问题**：「AC-995/996/1000 每轮读的那个同输入 A/B 载体，此刻有没有一个常驻产出者」——
+    // 轮只读载体（便宜），过期才 spawn 生成器一次并原子 rename；report-only，⛔ 不 ratchet、⛔ 不立案、
+    // ⛔ 不在 fan-in 热路径上（要解两棵 revision 树并跑 6 次生成器）。
+    ...(opts.readyPoolApplyOverheadAbRefreshRoutine ? [opts.readyPoolApplyOverheadAbRefreshRoutine] : []),
   ];
 }
 
@@ -4862,6 +4895,25 @@ export async function main(argv: string[]): Promise<number> {
       (reportRefresh.routine?.schedule as { minutes?: number } | undefined)?.minutes ?? DEFAULT_REPORT_REFRESH_INTERVAL_MIN,
   })}`);
 
+  // ready-pool-apply-overhead-ab-refresh 轨道：读 `.quay/config.yml`
+  // `loop.ready_pool_apply_overhead_ab_refresh:` 与 `goals/*.md` 的 demand（同一注入纪律）。
+  // **段缺席时以 tracked demand 为 DEFAULT-ON 判据**：某个 goal 判据读
+  // `.quay/ready-pool-apply-overhead-ab.json`（AC-995/996/1000）⇒ 本工作区需要一个常驻产出者；
+  // 第三方工作区的 goals/ 不读该路径 ⇒ 不装配（⛔ 不往别人的 workspace 写本仓库的 A/B 载体）。
+  // 段缺席且无 demand ⇒ 不装配（例程表逐条不变）；声明/demand 写坏 ⇒ 仍装配（failed 必须可观测）。
+  // ⚠️ 这里打印的是【新鲜度节奏】（生成器写进载体的 producerBinding.intervalMinutes），轮本身的
+  //    检查节奏是另一个常量（CHECK_INTERVAL_MINUTES）——「多久检查一次」与「读数多久算新鲜」不是
+  //    同一个量，启动行必须说清是哪一个。
+  const readyPoolApplyOverheadAbRefresh = readyPoolApplyOverheadAbRefreshRoutineFromConfig(rootDir);
+  console.error(`quality-gate-driver: ${formatReadyPoolApplyOverheadAbRefreshAssembly({
+    present: readyPoolApplyOverheadAbRefresh.present,
+    error: readyPoolApplyOverheadAbRefresh.error,
+    enabled: readyPoolApplyOverheadAbRefresh.enabled,
+    demand: readyPoolApplyOverheadAbRefresh.demand,
+    demandFiles: readyPoolApplyOverheadAbRefresh.demandFiles,
+    intervalMinutes: readyPoolApplyOverheadAbRefresh.intervalMinutes ?? DEFAULT_READY_POOL_APPLY_OVERHEAD_AB_REFRESH_INTERVAL_MIN,
+  })}`);
+
   // task-semantic 轨道：读 `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的声明
   // （第三形态；同一个 loop.routines 读者，⛔ 不新造 section），并读 `goals/*.md` 的 tracked demand
   // （同 report-refresh 的 default-on 规则：某个 goal 判据读 `.quay/report-goal-920.json` ⇒ 本工作区
@@ -4918,6 +4970,7 @@ export async function main(argv: string[]): Promise<number> {
     throughputAbRefreshRoutine: throughputAbRefresh.routine,
     reportRefreshRoutine: reportRefresh.routine,
     taskSemanticRoutine: taskSemantic.routine,
+    readyPoolApplyOverheadAbRefreshRoutine: readyPoolApplyOverheadAbRefresh.routine,
   });
 
   return runResidentQualityGateLoop({ root: rootDir, intervalMs: interval, once, maxRounds, roundLogFile, runId: resolvedRunId, json, pidFile, routines, routineWatchdogMs, kind: "quality" });
