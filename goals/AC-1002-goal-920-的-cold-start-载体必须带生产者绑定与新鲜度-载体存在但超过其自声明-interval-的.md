@@ -2,7 +2,7 @@
 id: AC-1002
 title: GOAL-920 的 cold-start 载体必须带生产者绑定与新鲜度：载体存在但超过其自声明 interval 的 2×
   未刷新时，不得被读成当前证据（否则一次 --run 可让 AC-994 永久为绿）
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs'),cp=require('child_process');const
@@ -56,4 +56,15 @@ origin: "AC-994 is the only AC naming `.quay/report-goal-920-coldstart.json`
   current criterion indefinitely with no freshness consumer left to notice a
   stopped routine. Purely additive: it does not replace AC-994's content checks,
   which this criterion does not measure."
+activatedAt: 2026-12-19T18:32:59.494Z
+statusLog:
+  - at: 2026-12-19T18:32:59.494Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-19T18:32:59.494Z
 ---
