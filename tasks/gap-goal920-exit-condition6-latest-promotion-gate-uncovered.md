@@ -137,6 +137,8 @@ $ cat .quay/report-goal-920.json  →
 
 ⛔ 同族提案点名的候选 id（AC-990 / AC-992 / AC-994 / AC-995 / AC-996 / AC-1002）现在**都已被别的 AC 占用**（AC-990/994/1002 属 GOAL-920，AC-992 属 GOAL-918，AC-995/996 是别的判据），本提案因此用 **AC-1004**。
 
+下面 `criterion:` 是**完整、可直接跑的逐字文本**（88 行，md5 `6c821756320744504bd596f79bddf660`；本任务当场干跑的也就是这份字节，见 E4/E5/E6）：
+
 ```yaml
 id: AC-1004                    # 候选；由人指定/改
 title: GOAL-920 的正式 latest 只由「冻结 snapshot 完整覆盖 + 实际 Claude map/reduce + citations 逐条绑定」的 report 持有，且 deterministic / 空 report 两种 run 不得移动它
@@ -164,7 +166,69 @@ criterion: |
     }
   done
   node <<'JS'
-  <the 60-line gate program printed verbatim in Evidence E6b>
+  const fs=require("fs");
+  const ne=[],bad=[];
+  const S="./.quay/reports";
+  const rd=(p)=>{try{return {ok:true,v:JSON.parse(fs.readFileSync(p,"utf8"))}}catch(e){return {ok:false,e:e.message}}};
+  if(!fs.existsSync(S+"/latest.json")){console.error("NOT-EVALUATED: no formal latest pointer (.quay/reports/latest.json) — nothing has been promoted, so nothing is measured");process.exit(3)}
+  const L=rd(S+"/latest.json");
+  if(!L.ok){console.error("NOT-EVALUATED: latest pointer unreadable — "+L.e);process.exit(3)}
+  const lp=L.v||{};
+  if(lp.schema!=="quay-report-latest/v1"){console.error("NOT-EVALUATED: latest pointer is not a quay-report-latest/v1 document: schema="+JSON.stringify(lp.schema));process.exit(3)}
+  for(const k of ["runId","reportId","snapshotId"])if(typeof lp[k]!=="string"||lp[k].trim()===""){console.error("NOT-EVALUATED: latest pointer declares no "+k);process.exit(3)}
+  const R=rd(S+"/runs/"+lp.runId+"/run.json");
+  if(!R.ok){console.error("NOT-EVALUATED: the run latest names ("+lp.runId+") has no readable run.json — "+R.e);process.exit(3)}
+  const D=rd(S+"/runs/"+lp.runId+"/report.json");
+  if(!D.ok){console.error("NOT-EVALUATED: the run latest names ("+lp.runId+") has no readable report.json — "+D.e);process.exit(3)}
+  const run=R.v,rep=D.v||{};
+  if(run.phase!=="succeeded")bad.push("latest names run "+lp.runId+" whose phase="+JSON.stringify(run.phase)+" — only a succeeded run may hold the formal pointer");
+  if(run.reportId!==lp.reportId)bad.push("run.reportId="+JSON.stringify(run.reportId)+" != latest.reportId="+JSON.stringify(lp.reportId));
+  if(rep.reportId!==lp.reportId)bad.push("report.reportId="+JSON.stringify(rep.reportId)+" != latest.reportId="+JSON.stringify(lp.reportId));
+  if(rep.snapshotId!==lp.snapshotId)bad.push("report.snapshotId="+JSON.stringify(rep.snapshotId)+" != latest.snapshotId="+JSON.stringify(lp.snapshotId));
+  const snap=rep.snapshot||{},cov=rep.coverage||{};
+  if(snap.complete!==true)bad.push("report.snapshot.complete="+JSON.stringify(snap.complete)+" — the formal latest was built over an INCOMPLETE frozen snapshot");
+  if(!Number.isInteger(snap.taskCount))ne.push("report.snapshot.taskCount="+JSON.stringify(snap.taskCount)+" is not an integer");
+  const tasks=Array.isArray(rep.tasks)?rep.tasks:null;
+  if(!tasks)ne.push("report.tasks[] is absent — the report's own rows cannot be recounted");
+  else if(tasks.length===0)bad.push("report.tasks[] is empty — an empty report cannot be the formal latest");
+  for(const k of ["sections","hit","miss","deferred","tombstoned","dangling"])if(!Number.isInteger(cov[k]))ne.push("report.coverage."+k+"="+JSON.stringify(cov[k])+" is not an integer");
+  if(ne.length===0){
+    if(cov.sections<=0)bad.push("report covers 0 sections — an empty report cannot be the formal latest");
+    const sum=cov.hit+cov.miss+cov.deferred+cov.tombstoned+cov.dangling;
+    if(sum!==cov.sections)bad.push("coverage does not close: hit+miss+deferred+tombstoned+dangling="+sum+" != sections="+cov.sections);
+    if(tasks.length!==snap.taskCount)bad.push("report.tasks[] has "+tasks.length+" task(s) but the frozen snapshot declares "+snap.taskCount+" — the report does not cover the whole snapshot");
+    const recount={hit:0,miss:0,deferred:0,tombstoned:0,dangling:0};let rows=0;
+    for(const t of tasks)for(const s of (Array.isArray(t.sections)?t.sections:[])){rows++;if(recount[s.state]!==undefined)recount[s.state]++;else bad.push("section row state="+JSON.stringify(s.state)+" is outside the five verdicts")}
+    if(rows!==cov.sections)bad.push("the report's own rows recount to "+rows+" section(s) but coverage.sections="+cov.sections+" — the coverage block does not describe the report it ships with");
+    for(const k of Object.keys(recount))if(recount[k]!==cov[k])bad.push("coverage."+k+"="+cov[k]+" disagrees with the row recount ("+recount[k]+")");
+    if(cov.dangling>0)bad.push(cov.dangling+" section(s) are dangling (an index entry whose object is missing) — the formal latest carries unbound sections");
+  }
+  const ms=rep.modelSynthesis||{};
+  if(ms.source!=="model")bad.push("report.modelSynthesis.source="+JSON.stringify(ms.source)+" — the formal latest was NOT produced by actual Claude map/reduce");
+  if(!Number.isInteger(ms.modelCalls)||ms.modelCalls<=0)bad.push("report.modelSynthesis.modelCalls="+JSON.stringify(ms.modelCalls)+" — zero model calls cannot be actual map/reduce");
+  if(typeof ms.servedModel!=="string"||ms.servedModel.trim()==="")bad.push("report.modelSynthesis.servedModel="+JSON.stringify(ms.servedModel)+" — the served model is unrecorded");
+  const usage=rep.usage||{};
+  if(usage.unavailable===true||typeof usage.actual!=="number"||!Number.isFinite(usage.actual))bad.push("report.usage.actual="+JSON.stringify(usage.actual)+" (unavailable="+JSON.stringify(usage.unavailable)+") — no actual model-usage reading exists");
+  const mr=rep.mapReduce||{};
+  if(!Number.isInteger(mr.chunks)||mr.chunks<=0)bad.push("report.mapReduce.chunks="+JSON.stringify(mr.chunks)+" — no map/reduce was planned and executed");
+  const byKey=new Map();
+  for(const t of (tasks||[]))for(const s of (Array.isArray(t.sections)?t.sections:[]))byKey.set(t.taskId+"|"+s.slot+"|"+s.occurrence,{sourceHash:s.sourceHash,sectionKey:s.sectionKey,objectId:s.objectId});
+  const items=Array.isArray(rep.items)?rep.items:null;
+  if(!items)ne.push("report.items[] is absent — the cited items cannot be read");
+  else if(items.length===0)bad.push("report.items[] is empty — a report that cites nothing proves nothing, and it must not hold the formal pointer");
+  if(byKey.size===0&&items&&items.length>0)bad.push("report rows are empty while items are claimed — citations resolve against nothing");
+  let invalid=0,first=null;
+  for(const it of (items||[])){
+    const c=it&&it.citation;
+    if(!c){invalid++;first=first||"an item carries no citation";continue}
+    const row=byKey.get(c.taskId+"|"+c.slot+"|"+c.occurrence);
+    if(!row){invalid++;first=first||("citation "+(c.taskId+"/"+c.slot+"/"+c.occurrence)+" resolves to no section row");continue}
+    for(const k of ["sourceHash","sectionKey","objectId"])if(row[k]!==c[k]){invalid++;first=first||("citation "+(c.taskId+"/"+c.slot+"/"+c.occurrence)+" "+k+"="+JSON.stringify(c[k])+" != the section row's "+JSON.stringify(row[k]));break}
+  }
+  if(invalid>0)bad.push(invalid+"/"+(items||[]).length+" citation(s) do not bind to their section row (first: "+first+") — the formal latest's citations are NOT validated");
+  if(ne.length){console.error("NOT-EVALUATED: "+ne.join(" | "));process.exit(3)}
+  if(bad.length){console.error("UNMET: "+bad.join(" | "));process.exit(1)}
+  console.log(JSON.stringify({latest:{runId:lp.runId,reportId:lp.reportId,snapshotId:lp.snapshotId},snapshot:{taskCount:snap.taskCount,complete:snap.complete},coverage:{tasks:tasks.length,sections:cov.sections,deferred:cov.deferred,dangling:cov.dangling},modelSynthesis:{source:ms.source,modelCalls:ms.modelCalls,servedModel:ms.servedModel},citations:{items:(items||[]).length,invalid:0}}));
   JS
   g=$?
   if [ "$g" -eq 1 ]; then verdict=1; fi
@@ -206,12 +270,12 @@ expect: |
 - [ ] AC1｜**触发读数与负控制在场。** 贴 `.quay/goal-sufficiency-followup.json` 的 `entries["GOAL-920"]`（key/since/filedAt）、最后一轮（ts=2026-12-19T21:16:27.504Z）两条 `goal-sufficiency` fact 逐字，并贴同一谓词的分组负控制（GOAL-918/covered 135 / GOAL-920/insufficient 135 / GOAL-921/covered 25 + not-evaluated 1）（E1）。
 - [ ] AC2｜**未覆盖的那句话逐字在场，零覆盖有计数、有命中样本、有负控制。** §一 逐字引用 `goals/GOAL-920-…md:35` 退出条件第 6 条；§二 贴 8 个谓词 × 7 条在域 AC 的计数表与 `goal`/`criterion`/`title` 的负控制命中数，并给出 `deferred`/`citationsValidated` 的命中样本及其「不是该判据」的理由（E2）。
 - [ ] AC3｜**活读数证明差距在生产上成立。** 贴 `.quay/reports/latest.json` 全文、被指 report 的 `phase/modelSynthesis/usage/coverage/snapshot/tasks.length/items.length`、`.quay/report-goal-920.json` 的 `evaluated/citationsValidated/latestPointer`，贴空 task store 正式 run 的逐字输出（`phase:"succeeded"`, `sections:0`, `items:0`, `latest.pointer.runId="rep-empty"`），并贴 `report-service.ts:581/:520-521/:840-847/:854-857`、`report-refresh-routine.ts:307-323`、`coldstart-warmup-carrier.ts:863` 的代码读数（E3）。
-- [ ] AC4｜**拟加 criterion 当场干跑：红臂、绿臂、19 个变异臂逐字。** 真仓根 exit 1（两条具名臂缺失 + 生产 latest 是 deterministic）＋ 诚实 fixture exit 0（含 `deferred>0` 仍为绿的反过度严格臂）＋ 各变异臂 exit 1/3，命令与输出同 E4/E6；并贴绿臂可达的证明（E5）。
+- [ ] AC4｜**拟加 criterion 当场干跑：红臂、绿臂、19 个变异臂逐字。** 真仓根 exit 1（两条具名臂缺失 + 生产 latest 是 deterministic）＋ 诚实 fixture exit 0（含 `deferred>0` 仍为绿的反过度严格臂）＋ 各变异臂 exit 1/3，命令与输出同 E4/E5/E6，且 §四 的 criterion 字节 md5 与 E6 一致（E4/E5/E6）。
 - [ ] AC5｜**不改任何状态。** `git status --porcelain goals/` 为空；本任务未写 goal store、未创建/激活任何 AC；生成轮只新增本任务文件，未修改任何其它 `tasks/*.md`（E7）。
 
 ## DoD
 
-一条可被人直接采纳或驳回的 AC 提案：逐字包含未覆盖的退出条件⑥、7 条在域 AC 的零覆盖计数与命中样本、生产上的活读数与代码读数、逐字 criterion 与 expect，以及当场干跑的红/绿/变异臂读数。采纳后由人（或 `quay goal` CLI）创建并激活 AC-1004；后续实现任务把晋升门加进 `packages/quay/src/report/report-service.ts` 的 write 相位、把 `delivery.*` 与 `latestPointer` 解耦、并给 `plugin/test/quay-report-latest-complete-only.test.mjs` 增加两个具名 subtest，然后跑一次真实的 `--model` 完整报告让合格 report 持有 latest（⛔ 本任务不实现）。若人驳回，须同时给出「退出条件⑥改措辞」或「该条由哪条 AC 承接」的裁定，否则本目标会继续停在 `insufficient`。
+一条可被人直接采纳或驳回的 AC 提案：逐字包含未覆盖的退出条件⑥、7 条在域 AC 的零覆盖计数与命中样本、生产上的活读数与代码读数、可直接跑的完整 criterion 与 expect，以及当场干跑的红/绿/变异臂读数。采纳后由人（或 `quay goal` CLI）创建并激活 AC-1004；后续实现任务把晋升门加进 `packages/quay/src/report/report-service.ts` 的 write 相位、把 `delivery.*` 与 `latestPointer` 解耦、并给 `plugin/test/quay-report-latest-complete-only.test.mjs` 增加两个具名 subtest，然后跑一次真实的 `--model` 完整报告让合格 report 持有 latest（⛔ 本任务不实现）。若人驳回，须同时给出「退出条件⑥改措辞」或「该条由哪条 AC 承接」的裁定，否则本目标会继续停在 `insufficient`。
 
 ## Evidence
 
@@ -246,7 +310,7 @@ UNMET: report.modelSynthesis.source="deterministic" — the formal latest was NO
 EXIT=1
 ```
 
-**E5 — 绿臂可达（AC4）**：把诚实 fixture（1 task / 2 sections / 2 items，`source:"model"`, `modelCalls:7`, `servedModel:"claude-opus-5-5"`, `usage.actual:4242`, `coverage.deferred:0`）与三个具名 subtest 放到一个临时根里跑同一份 criterion：
+**E5 — 绿臂可达（AC4）**：把诚实 fixture（1 task / 2 sections / 2 items，`source:"model"`, `modelCalls:7`, `servedModel:"claude-opus-5-5"`, `usage.actual:4242`, `coverage.deferred:0`）与三个具名 subtest 放到一个临时根里跑**同一份** criterion：
 
 ```
 $ bash criterion.sh
@@ -260,7 +324,7 @@ EXIT=0
 
 ⇒ criterion 不是恒红：同一个字符串在合格世界读绿、在真仓读红。
 
-**E6a — 19 个变异臂（AC4；同一份 gate 程序，逐臂独立 tmp 副本）**
+**E6 — 19 个变异臂与 criterion 身份（AC4；同一份 gate 程序，逐臂独立 tmp 副本）**
 
 ```
 A  honest model+complete+validated ................... expect=0 got=0
@@ -284,74 +348,9 @@ C16 empty report promoted .......................... expect=1 got=1
 C17 rows empty while items claimed ................. expect=1 got=1
 C18 items[] absent ................................. expect=3 got=3
 （19/19 与预期一致；C9 的预期在把「空 items 被晋升」由 not-evaluated 改判为 UNMET 后由 3 改为 1）
-```
 
-**E6b — criterion 里的门程序（60 行，逐字；替换 §四 的 `<the 60-line gate program …>`）**
-
-```js
-const fs=require("fs");
-const ne=[],bad=[];
-const S="./.quay/reports";
-const rd=(p)=>{try{return {ok:true,v:JSON.parse(fs.readFileSync(p,"utf8"))}}catch(e){return {ok:false,e:e.message}}};
-if(!fs.existsSync(S+"/latest.json")){console.error("NOT-EVALUATED: no formal latest pointer (.quay/reports/latest.json) — nothing has been promoted, so nothing is measured");process.exit(3)}
-const L=rd(S+"/latest.json");
-if(!L.ok){console.error("NOT-EVALUATED: latest pointer unreadable — "+L.e);process.exit(3)}
-const lp=L.v||{};
-if(lp.schema!=="quay-report-latest/v1"){console.error("NOT-EVALUATED: latest pointer is not a quay-report-latest/v1 document: schema="+JSON.stringify(lp.schema));process.exit(3)}
-for(const k of ["runId","reportId","snapshotId"])if(typeof lp[k]!=="string"||lp[k].trim()===""){console.error("NOT-EVALUATED: latest pointer declares no "+k);process.exit(3)}
-const R=rd(S+"/runs/"+lp.runId+"/run.json");
-if(!R.ok){console.error("NOT-EVALUATED: the run latest names ("+lp.runId+") has no readable run.json — "+R.e);process.exit(3)}
-const D=rd(S+"/runs/"+lp.runId+"/report.json");
-if(!D.ok){console.error("NOT-EVALUATED: the run latest names ("+lp.runId+") has no readable report.json — "+D.e);process.exit(3)}
-const run=R.v,rep=D.v||{};
-if(run.phase!=="succeeded")bad.push("latest names run "+lp.runId+" whose phase="+JSON.stringify(run.phase)+" — only a succeeded run may hold the formal pointer");
-if(run.reportId!==lp.reportId)bad.push("run.reportId="+JSON.stringify(run.reportId)+" != latest.reportId="+JSON.stringify(lp.reportId));
-if(rep.reportId!==lp.reportId)bad.push("report.reportId="+JSON.stringify(rep.reportId)+" != latest.reportId="+JSON.stringify(lp.reportId));
-if(rep.snapshotId!==lp.snapshotId)bad.push("report.snapshotId="+JSON.stringify(rep.snapshotId)+" != latest.snapshotId="+JSON.stringify(lp.snapshotId));
-const snap=rep.snapshot||{},cov=rep.coverage||{};
-if(snap.complete!==true)bad.push("report.snapshot.complete="+JSON.stringify(snap.complete)+" — the formal latest was built over an INCOMPLETE frozen snapshot");
-if(!Number.isInteger(snap.taskCount))ne.push("report.snapshot.taskCount="+JSON.stringify(snap.taskCount)+" is not an integer");
-const tasks=Array.isArray(rep.tasks)?rep.tasks:null;
-if(!tasks)ne.push("report.tasks[] is absent — the report's own rows cannot be recounted");
-else if(tasks.length===0)bad.push("report.tasks[] is empty — an empty report cannot be the formal latest");
-for(const k of ["sections","hit","miss","deferred","tombstoned","dangling"])if(!Number.isInteger(cov[k]))ne.push("report.coverage."+k+"="+JSON.stringify(cov[k])+" is not an integer");
-if(ne.length===0){
-  if(cov.sections<=0)bad.push("report covers 0 sections — an empty report cannot be the formal latest");
-  const sum=cov.hit+cov.miss+cov.deferred+cov.tombstoned+cov.dangling;
-  if(sum!==cov.sections)bad.push("coverage does not close: hit+miss+deferred+tombstoned+dangling="+sum+" != sections="+cov.sections);
-  if(tasks.length!==snap.taskCount)bad.push("report.tasks[] has "+tasks.length+" task(s) but the frozen snapshot declares "+snap.taskCount+" — the report does not cover the whole snapshot");
-  const recount={hit:0,miss:0,deferred:0,tombstoned:0,dangling:0};let rows=0;
-  for(const t of tasks)for(const s of (Array.isArray(t.sections)?t.sections:[])){rows++;if(recount[s.state]!==undefined)recount[s.state]++;else bad.push("section row state="+JSON.stringify(s.state)+" is outside the five verdicts")}
-  if(rows!==cov.sections)bad.push("the report's own rows recount to "+rows+" section(s) but coverage.sections="+cov.sections+" — the coverage block does not describe the report it ships with");
-  for(const k of Object.keys(recount))if(recount[k]!==cov[k])bad.push("coverage."+k+"="+cov[k]+" disagrees with the row recount ("+recount[k]+")");
-  if(cov.dangling>0)bad.push(cov.dangling+" section(s) are dangling (an index entry whose object is missing) — the formal latest carries unbound sections");
-}
-const ms=rep.modelSynthesis||{};
-if(ms.source!=="model")bad.push("report.modelSynthesis.source="+JSON.stringify(ms.source)+" — the formal latest was NOT produced by actual Claude map/reduce");
-if(!Number.isInteger(ms.modelCalls)||ms.modelCalls<=0)bad.push("report.modelSynthesis.modelCalls="+JSON.stringify(ms.modelCalls)+" — zero model calls cannot be actual map/reduce");
-if(typeof ms.servedModel!=="string"||ms.servedModel.trim()==="")bad.push("report.modelSynthesis.servedModel="+JSON.stringify(ms.servedModel)+" — the served model is unrecorded");
-const usage=rep.usage||{};
-if(usage.unavailable===true||typeof usage.actual!=="number"||!Number.isFinite(usage.actual))bad.push("report.usage.actual="+JSON.stringify(usage.actual)+" (unavailable="+JSON.stringify(usage.unavailable)+") — no actual model-usage reading exists");
-const mr=rep.mapReduce||{};
-if(!Number.isInteger(mr.chunks)||mr.chunks<=0)bad.push("report.mapReduce.chunks="+JSON.stringify(mr.chunks)+" — no map/reduce was planned and executed");
-const byKey=new Map();
-for(const t of (tasks||[]))for(const s of (Array.isArray(t.sections)?t.sections:[]))byKey.set(t.taskId+"|"+s.slot+"|"+s.occurrence,{sourceHash:s.sourceHash,sectionKey:s.sectionKey,objectId:s.objectId});
-const items=Array.isArray(rep.items)?rep.items:null;
-if(!items)ne.push("report.items[] is absent — the cited items cannot be read");
-else if(items.length===0)bad.push("report.items[] is empty — a report that cites nothing proves nothing, and it must not hold the formal pointer");
-if(byKey.size===0&&items&&items.length>0)bad.push("report rows are empty while items are claimed — citations resolve against nothing");
-let invalid=0,first=null;
-for(const it of (items||[])){
-  const c=it&&it.citation;
-  if(!c){invalid++;first=first||"an item carries no citation";continue}
-  const row=byKey.get(c.taskId+"|"+c.slot+"|"+c.occurrence);
-  if(!row){invalid++;first=first||("citation "+(c.taskId+"/"+c.slot+"/"+c.occurrence)+" resolves to no section row");continue}
-  for(const k of ["sourceHash","sectionKey","objectId"])if(row[k]!==c[k]){invalid++;first=first||("citation "+(c.taskId+"/"+c.slot+"/"+c.occurrence)+" "+k+"="+JSON.stringify(c[k])+" != the section row's "+JSON.stringify(row[k]));break}
-}
-if(invalid>0)bad.push(invalid+"/"+(items||[]).length+" citation(s) do not bind to their section row (first: "+first+") — the formal latest's citations are NOT validated");
-if(ne.length){console.error("NOT-EVALUATED: "+ne.join(" | "));process.exit(3)}
-if(bad.length){console.error("UNMET: "+bad.join(" | "));process.exit(1)}
-console.log(JSON.stringify({latest:{runId:lp.runId,reportId:lp.reportId,snapshotId:lp.snapshotId},snapshot:{taskCount:snap.taskCount,complete:snap.complete},coverage:{tasks:tasks.length,sections:cov.sections,deferred:cov.deferred,dangling:cov.dangling},modelSynthesis:{source:ms.source,modelCalls:ms.modelCalls,servedModel:ms.servedModel},citations:{items:(items||[]).length,invalid:0}}));
+$ md5sum criterion.sh
+6c821756320744504bd596f79bddf660  criterion.sh     (88 行；§四 的 criterion 与 E4/E5/E6 干跑的是同一份字节)
 ```
 
 **E7 — 状态未动（AC5）**
@@ -366,7 +365,7 @@ $ git status --porcelain goals/
 阻碍原因：GOAL-920 充分性 `insufficient` 跨整轮未变（在域 AC 7 条，全部 achieved），退出条件⑥整句零覆盖；生产上的正式 latest 今天由一份 deterministic（`modelCalls:0`）report 持有，而 AC-989 同时为绿。
 
 要人裁定的三件事：
-① **采纳 / 驳回候选 AC-1004**（`id`、`criterion`、`expect` 三处可改；§四 是逐字文本）。
+① **采纳 / 驳回候选 AC-1004**（`id`、`criterion`、`expect` 三处可改；§四 是逐字可跑文本）。
 ② **若采纳**，必须同时裁定 `delivery.{cli,mcp,webUi}` 与 `latestPointer` 是否解耦——不解耦则「不合格 run 不再晋升」会让同一次 run 的 AC-989 载体读成 `delivery.*=false`，AC-989 会变红（§三 的最后一条 ⚠️）。
 ③ **若驳回**，须同时给出「退出条件⑥改措辞」或「该条由哪条 AC 承接」的裁定——否则本目标会继续停在 `insufficient`，且正式 latest 可以继续被任何一次便宜的 deterministic run 覆盖。
 
