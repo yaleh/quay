@@ -2,7 +2,7 @@
 id: gap-meta-coldstart-warmup-carrier-2
 title: Run the landed cold-start carrier producer so AC-994 stops reading
   not-evaluated
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
