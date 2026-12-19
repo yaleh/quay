@@ -3,7 +3,7 @@ id: gap-goal920-exit-condition5-isolation-and-preview-coverage-uncovered
 title: GOAL-920 充分性 insufficient 跨整轮未变：退出条件⑤的「任务/缓存/失败相互隔离」与「warmup preview 显示
   snapshot 与覆盖率」在域六条 AC 零读数（隔离 0/6、覆盖率 0/6，AC-994 的 criterion 只读 11 个总布尔、不读
   warmup.workspaces 也不读 partialAccess.preview）⇒ 提 option (a)：新加一条 AC（候选 AC-1002）
-status: ready
+status: todo
 labels:
   - gap
   - defect
@@ -76,7 +76,7 @@ AC-1001  active
 ### 三、为什么加这一条 AC 能收口（机制已存在，缺的是投影与对账）
 
 - **隔离的真源**：`plugin/scripts/semantic-warmup-coordinator.ts:29`「ISOLATION (a broken workspace must not take the run down)」；其 run 文档 `packages/quay/src/core/semantic-warmup-carriers.ts:351-372` 已逐 workspace 记录 `root/realRoot/state{completed|incomplete|failed|cancelled|not-evaluated|root-retargeted}/reason/snapshot.workspaceScope/warmupRunId/remainingEligible`。
-- **preview 的真源**：`packages/quay/src/report/report-run-store.ts:717-757` 的 `quay-report-preview/v1` 已逐 revision 记录 `revisionId`（`prev:<64hex>` 内容地址）/`warmupSnapshotId`（`warmup-snap:<64hex>`）/`workspaceScope`/`provisional:true`/`coverage{eligible,covered,pending,deferred,failed,tombstoned,dangling}`/`formalPublication.requiredBeforeLatest`。
+- **preview 的真源**：`packages/quay/src/report/report-run-store.ts:717-757` 的 `quay-report-preview/v1` 已逐 revision 记录 `revisionId`（`prev:<64hex>` 内容地址）/`warmupSnapshotId`（`warmup-snap:<64hex>`）/`workspaceScope`/`provisional:true`/`coverage{eligible,covered,pending,deferred,failed,tombstoned,dangling,ratio}`/`formalPublication.requiredBeforeLatest`。
 - **但生产载体的投影里没有它们**（本任务当场取）：`grep -c '"isolation"' plugin/scripts/coldstart-warmup-carrier.ts` = **0**；carrier 的 `warmup.workspaces[]`（`coldstart-warmup-carrier.ts:193-202`）没有 `workspaceScope`/`reason`/`broken`/`carrierRoots`；`partialAccess.preview`（`:220`）没有 `warmupSnapshotId`/`coverage`/`formalPublication`。
 
 所以本 AC 不是要新能力，而是要求**把已有机制读数投影到生产载体并两侧对账**：isolation 与 coordinator 的 run 文档逐条比 `state`/`reason`；preview 与磁盘上被点名的 revision 文件逐字段比 snapshot/coverage。任一侧被改写，criterion 都取假——这正是「可复核产物」而非「自报成功」。
@@ -90,110 +90,110 @@ kind: criterion
 goal: GOAL-920
 status: active                 # 由人激活
 criterion: |
-set -u
-C=.quay/report-goal-920-coldstart.json
-if [ ! -f "$C" ]; then
-  echo "NOT-EVALUATED: $C absent" >&2
-  exit 3
-fi
-node -e '
-const fs=require("fs"), path=require("path");
-const p=process.argv[1];
-let d; try{ d=JSON.parse(fs.readFileSync(p,"utf8")) }catch(e){ console.error("NOT-EVALUATED: carrier unparseable — "+e.message); process.exit(3) }
-if(!d||typeof d!=="object"||Array.isArray(d)){ console.error("NOT-EVALUATED: carrier is not a JSON object"); process.exit(3) }
-const bad=[], ne=[];
-const isStr=v=>typeof v==="string"&&v.trim()!=="";
-const isInt=v=>typeof v==="number"&&Number.isFinite(v)&&Number.isInteger(v);
-const COV=["eligible","covered","pending","deferred","failed","tombstoned","dangling"];
-const iso=d.isolation;
-if(!iso||typeof iso!=="object"||Array.isArray(iso)) ne.push("carrier isolation block absent - 「任务/缓存/失败相互隔离」 has no production reading");
-else {
-  if(!isStr(iso.runDoc)) ne.push("isolation.runDoc absent - the isolation reading must point at the coordinator own run document");
-  const ws=Array.isArray(iso.workspaces)?iso.workspaces:null;
-  if(!ws||ws.length<2) ne.push("isolation.workspaces="+(ws?ws.length:JSON.stringify(iso.workspaces))+" (need >=2 workspaces)");
+  set -u
+  C=.quay/report-goal-920-coldstart.json
+  if [ ! -f "$C" ]; then
+    echo "NOT-EVALUATED: $C absent" >&2
+    exit 3
+  fi
+  node -e '
+  const fs=require("fs"), path=require("path");
+  const p=process.argv[1];
+  let d; try{ d=JSON.parse(fs.readFileSync(p,"utf8")) }catch(e){ console.error("NOT-EVALUATED: carrier unparseable — "+e.message); process.exit(3) }
+  if(!d||typeof d!=="object"||Array.isArray(d)){ console.error("NOT-EVALUATED: carrier is not a JSON object"); process.exit(3) }
+  const bad=[], ne=[];
+  const isStr=v=>typeof v==="string"&&v.trim()!=="";
+  const isInt=v=>typeof v==="number"&&Number.isFinite(v)&&Number.isInteger(v);
+  const COV=["eligible","covered","pending","deferred","failed","tombstoned","dangling"];
+  const iso=d.isolation;
+  if(!iso||typeof iso!=="object"||Array.isArray(iso)) ne.push("carrier isolation block absent - 「任务/缓存/失败相互隔离」 has no production reading");
   else {
-    for(const [i,w] of ws.entries()) if(!w||!isStr(w.name)||!isStr(w.root)||!isStr(w.workspaceScope)) ne.push("isolation.workspaces["+i+"] lacks name/root/workspaceScope");
-    if(ne.length===0){
-      const scopes=ws.map(w=>w.workspaceScope);
-      if(new Set(scopes).size!==scopes.length) bad.push("two workspaces share one workspaceScope "+JSON.stringify(scopes)+" - per-workspace isolation is not readable");
-      const roots=ws.map(w=>path.resolve(w.root));
-      if(new Set(roots).size!==roots.length) bad.push("two workspaces share one root");
-      const broken=ws.filter(w=>w.broken===true);
-      if(broken.length<1) bad.push("no workspace was exercised as broken - the failure-isolation arm is assumed, not measured");
-      for(const b of broken) if(!isStr(b.reason)) bad.push("broken workspace "+JSON.stringify(b.name)+" names no reason - an unnamed failure reads as success");
-      for(const w of ws.filter(x=>x.broken!==true)){
-        if(w.state!=="completed") bad.push("healthy workspace "+JSON.stringify(w.name)+" state="+JSON.stringify(w.state)+" (need completed) - one broken workspace took the run down");
-        if(w.coverageComplete!==true) bad.push("healthy workspace "+JSON.stringify(w.name)+" coverageComplete="+JSON.stringify(w.coverageComplete));
-      }
-      for(const w of ws){
-        const others=ws.filter(x=>x!==w).map(x=>path.resolve(x.root));
-        for(const q of (Array.isArray(w.carrierRoots)?w.carrierRoots:[]))
-          for(const r of others) if(typeof q==="string"&&(path.resolve(q)===r||path.resolve(q).startsWith(r+path.sep))) bad.push("workspace "+JSON.stringify(w.name)+" records a carrier under ANOTHER workspace root: "+q);
-      }
-      for(const b of broken) for(const w of ws.filter(x=>x.broken!==true)){
-        let raw=""; try{ raw=JSON.stringify(w) }catch(e){}
-        if(isStr(b.reason)&&raw.includes(b.reason)) bad.push("broken workspace reason of "+JSON.stringify(b.name)+" appears inside healthy workspace "+JSON.stringify(w.name)+" - failures are not isolated");
-      }
-      if(isStr(iso.runDoc)){
-        let run=null;
-        try{ run=JSON.parse(fs.readFileSync(iso.runDoc,"utf8")) }catch(e){ ne.push("isolation.runDoc "+iso.runDoc+" unreadable - "+e.message) }
-        if(run&&ne.length===0){
-          const rows=Array.isArray(run.workspaces)?run.workspaces:null;
-          if(!rows) ne.push("isolation.runDoc has no workspaces[] - the coordinator document cannot corroborate the carrier");
-          else for(const w of ws){
-            const row=rows.find(r=>r&&r.name===w.name);
-            if(!row){ ne.push("isolation.runDoc names no workspace "+JSON.stringify(w.name)+" - the carrier row has no production source"); continue }
-            if(row.state!==w.state) bad.push("carrier state of "+JSON.stringify(w.name)+"="+JSON.stringify(w.state)+" disagrees with the coordinator run document state="+JSON.stringify(row.state));
-            if((row.reason===undefined?null:row.reason)!==(w.reason===undefined?null:w.reason)) bad.push("carrier reason of "+JSON.stringify(w.name)+" disagrees with the coordinator run document");
+    if(!isStr(iso.runDoc)) ne.push("isolation.runDoc absent - the isolation reading must point at the coordinator own run document");
+    const ws=Array.isArray(iso.workspaces)?iso.workspaces:null;
+    if(!ws||ws.length<2) ne.push("isolation.workspaces="+(ws?ws.length:JSON.stringify(iso.workspaces))+" (need >=2 workspaces)");
+    else {
+      for(const [i,w] of ws.entries()) if(!w||!isStr(w.name)||!isStr(w.root)||!isStr(w.workspaceScope)) ne.push("isolation.workspaces["+i+"] lacks name/root/workspaceScope");
+      if(ne.length===0){
+        const scopes=ws.map(w=>w.workspaceScope);
+        if(new Set(scopes).size!==scopes.length) bad.push("two workspaces share one workspaceScope "+JSON.stringify(scopes)+" - per-workspace isolation is not readable");
+        const roots=ws.map(w=>path.resolve(w.root));
+        if(new Set(roots).size!==roots.length) bad.push("two workspaces share one root");
+        const broken=ws.filter(w=>w.broken===true);
+        if(broken.length<1) bad.push("no workspace was exercised as broken - the failure-isolation arm is assumed, not measured");
+        for(const b of broken) if(!isStr(b.reason)) bad.push("broken workspace "+JSON.stringify(b.name)+" names no reason - an unnamed failure reads as success");
+        for(const w of ws.filter(x=>x.broken!==true)){
+          if(w.state!=="completed") bad.push("healthy workspace "+JSON.stringify(w.name)+" state="+JSON.stringify(w.state)+" (need completed) - one broken workspace took the run down");
+          if(w.coverageComplete!==true) bad.push("healthy workspace "+JSON.stringify(w.name)+" coverageComplete="+JSON.stringify(w.coverageComplete));
+        }
+        for(const w of ws){
+          const others=ws.filter(x=>x!==w).map(x=>path.resolve(x.root));
+          for(const q of (Array.isArray(w.carrierRoots)?w.carrierRoots:[]))
+            for(const r of others) if(typeof q==="string"&&(path.resolve(q)===r||path.resolve(q).startsWith(r+path.sep))) bad.push("workspace "+JSON.stringify(w.name)+" records a carrier under ANOTHER workspace root: "+q);
+        }
+        for(const b of broken) for(const w of ws.filter(x=>x.broken!==true)){
+          let raw=""; try{ raw=JSON.stringify(w) }catch(e){}
+          if(isStr(b.reason)&&raw.includes(b.reason)) bad.push("broken workspace reason of "+JSON.stringify(b.name)+" appears inside healthy workspace "+JSON.stringify(w.name)+" - failures are not isolated");
+        }
+        if(isStr(iso.runDoc)){
+          let run=null;
+          try{ run=JSON.parse(fs.readFileSync(iso.runDoc,"utf8")) }catch(e){ ne.push("isolation.runDoc "+iso.runDoc+" unreadable - "+e.message) }
+          if(run&&ne.length===0){
+            const rows=Array.isArray(run.workspaces)?run.workspaces:null;
+            if(!rows) ne.push("isolation.runDoc has no workspaces[] - the coordinator document cannot corroborate the carrier");
+            else for(const w of ws){
+              const row=rows.find(r=>r&&r.name===w.name);
+              if(!row){ ne.push("isolation.runDoc names no workspace "+JSON.stringify(w.name)+" - the carrier row has no production source"); continue }
+              if(row.state!==w.state) bad.push("carrier state of "+JSON.stringify(w.name)+"="+JSON.stringify(w.state)+" disagrees with the coordinator run document state="+JSON.stringify(row.state));
+              if((row.reason===undefined?null:row.reason)!==(w.reason===undefined?null:w.reason)) bad.push("carrier reason of "+JSON.stringify(w.name)+" disagrees with the coordinator run document");
+            }
           }
         }
+        if(!isInt(iso.leakedCarriers)) ne.push("isolation.leakedCarriers="+JSON.stringify(iso.leakedCarriers)+" is not an integer - a not-evaluated leak count must not read as 0");
+        else if(iso.leakedCarriers!==0) bad.push("isolation.leakedCarriers="+iso.leakedCarriers+" - carriers leaked across workspace roots");
       }
-      if(!isInt(iso.leakedCarriers)) ne.push("isolation.leakedCarriers="+JSON.stringify(iso.leakedCarriers)+" is not an integer - a not-evaluated leak count must not read as 0");
-      else if(iso.leakedCarriers!==0) bad.push("isolation.leakedCarriers="+iso.leakedCarriers+" - carriers leaked across workspace roots");
     }
   }
-}
-const pv=d.preview;
-if(!pv||typeof pv!=="object"||Array.isArray(pv)) ne.push("carrier preview block absent - 「warmup preview 显示 snapshot 与覆盖率」 has no production reading");
-else {
-  if(!/^prev:[0-9a-f]{64}$/.test(String(pv.revisionId))) ne.push("preview.revisionId="+JSON.stringify(pv.revisionId)+" is not a content address");
-  if(!/^warmup-snap:[0-9a-f]{64}$/.test(String(pv.warmupSnapshotId))) ne.push("preview.warmupSnapshotId="+JSON.stringify(pv.warmupSnapshotId)+" - the preview does not display WHICH frozen snapshot it covers");
-  if(pv.provisional!==true) bad.push("preview.provisional="+JSON.stringify(pv.provisional)+" - a preview claims to be the formal report");
-  if(pv.movedLatest!==false) bad.push("preview.movedLatest="+JSON.stringify(pv.movedLatest)+" - a provisional preview moved the formal latest pointer");
-  const fp=pv.formalPublication||{};
-  if(!Array.isArray(fp.requiredBeforeLatest)||fp.requiredBeforeLatest.length===0) bad.push("preview.formalPublication.requiredBeforeLatest is empty - the preview reads as ready-to-publish");
-  const c=pv.coverage||{};
-  for(const k of COV) if(!isInt(c[k])) ne.push("preview.coverage."+k+"="+JSON.stringify(c[k])+" is not an integer");
-  if(ne.length===0&&isStr(pv.workspaceScope)){
-    const list=(d.isolation&&Array.isArray(d.isolation.workspaces))?d.isolation.workspaces:[];
-    const owner=list.find(w=>w&&w.workspaceScope===pv.workspaceScope);
-    if(!owner) bad.push("preview.workspaceScope="+JSON.stringify(pv.workspaceScope)+" matches no workspace in isolation.workspaces - the preview cannot be attributed to one workspace");
-    else {
-      const f=path.join(owner.root,".quay","reports","previews",String(pv.revisionId)+".json");
-      let rev=null;
-      try{ rev=JSON.parse(fs.readFileSync(f,"utf8")) }catch(e){ ne.push("preview revision "+f+" unreadable - "+e.message) }
-      if(rev){
-        if(rev.schema!=="quay-report-preview/v1") bad.push("preview revision schema="+JSON.stringify(rev.schema)+" (need quay-report-preview/v1)");
-        if(rev.revisionId!==pv.revisionId) bad.push("preview revision file id="+JSON.stringify(rev.revisionId)+" != carrier revisionId");
-        if(rev.warmupSnapshotId!==pv.warmupSnapshotId) bad.push("preview revision warmupSnapshotId="+JSON.stringify(rev.warmupSnapshotId)+" != carrier "+JSON.stringify(pv.warmupSnapshotId));
-        if(rev.provisional!==true) bad.push("preview revision provisional="+JSON.stringify(rev.provisional));
-        const rc=rev.coverage||{};
-        for(const k of COV) if(!isInt(rc[k])) ne.push("preview revision coverage."+k+"="+JSON.stringify(rc[k])+" is not an integer");
-        if(ne.length===0){
-          const sum=rc.covered+rc.pending+rc.deferred+rc.failed+rc.tombstoned+rc.dangling;
-          if(sum!==rc.eligible) bad.push("preview coverage does not close: covered+pending+deferred+failed+tombstoned+dangling="+sum+" != eligible="+rc.eligible);
-          const ratio=rc.eligible===0?1:rc.covered/rc.eligible;
-          if(typeof rc.ratio!=="number"||Math.abs(rc.ratio-ratio)>1e-9) bad.push("preview.coverage.ratio="+rc.ratio+" disagrees with covered/eligible="+ratio);
+  const pv=d.preview;
+  if(!pv||typeof pv!=="object"||Array.isArray(pv)) ne.push("carrier preview block absent - 「warmup preview 显示 snapshot 与覆盖率」 has no production reading");
+  else {
+    if(!/^prev:[0-9a-f]{64}$/.test(String(pv.revisionId))) ne.push("preview.revisionId="+JSON.stringify(pv.revisionId)+" is not a content address");
+    if(!/^warmup-snap:[0-9a-f]{64}$/.test(String(pv.warmupSnapshotId))) ne.push("preview.warmupSnapshotId="+JSON.stringify(pv.warmupSnapshotId)+" - the preview does not display WHICH frozen snapshot it covers");
+    if(pv.provisional!==true) bad.push("preview.provisional="+JSON.stringify(pv.provisional)+" - a preview claims to be the formal report");
+    if(pv.movedLatest!==false) bad.push("preview.movedLatest="+JSON.stringify(pv.movedLatest)+" - a provisional preview moved the formal latest pointer");
+    const fp=pv.formalPublication||{};
+    if(!Array.isArray(fp.requiredBeforeLatest)||fp.requiredBeforeLatest.length===0) bad.push("preview.formalPublication.requiredBeforeLatest is empty - the preview reads as ready-to-publish");
+    const c=pv.coverage||{};
+    for(const k of COV) if(!isInt(c[k])) ne.push("preview.coverage."+k+"="+JSON.stringify(c[k])+" is not an integer");
+    if(ne.length===0&&isStr(pv.workspaceScope)){
+      const list=(d.isolation&&Array.isArray(d.isolation.workspaces))?d.isolation.workspaces:[];
+      const owner=list.find(w=>w&&w.workspaceScope===pv.workspaceScope);
+      if(!owner) bad.push("preview.workspaceScope="+JSON.stringify(pv.workspaceScope)+" matches no workspace in isolation.workspaces - the preview cannot be attributed to one workspace");
+      else {
+        const f=path.join(owner.root,".quay","reports","previews",String(pv.revisionId)+".json");
+        let rev=null;
+        try{ rev=JSON.parse(fs.readFileSync(f,"utf8")) }catch(e){ ne.push("preview revision "+f+" unreadable - "+e.message) }
+        if(rev){
+          if(rev.schema!=="quay-report-preview/v1") bad.push("preview revision schema="+JSON.stringify(rev.schema)+" (need quay-report-preview/v1)");
+          if(rev.revisionId!==pv.revisionId) bad.push("preview revision file id="+JSON.stringify(rev.revisionId)+" != carrier revisionId");
+          if(rev.warmupSnapshotId!==pv.warmupSnapshotId) bad.push("preview revision warmupSnapshotId="+JSON.stringify(rev.warmupSnapshotId)+" != carrier "+JSON.stringify(pv.warmupSnapshotId));
+          if(rev.provisional!==true) bad.push("preview revision provisional="+JSON.stringify(rev.provisional));
+          const rc=rev.coverage||{};
+          for(const k of COV) if(!isInt(rc[k])) ne.push("preview revision coverage."+k+"="+JSON.stringify(rc[k])+" is not an integer");
+          if(ne.length===0){
+            const sum=rc.covered+rc.pending+rc.deferred+rc.failed+rc.tombstoned+rc.dangling;
+            if(sum!==rc.eligible) bad.push("preview coverage does not close: covered+pending+deferred+failed+tombstoned+dangling="+sum+" != eligible="+rc.eligible);
+            const ratio=rc.eligible===0?1:rc.covered/rc.eligible;
+            if(typeof rc.ratio!=="number"||Math.abs(rc.ratio-ratio)>1e-9) bad.push("preview.coverage.ratio="+rc.ratio+" disagrees with covered/eligible="+ratio);
+          }
+          for(const k of COV) if(rc[k]!==c[k]) bad.push("carrier preview.coverage."+k+"="+JSON.stringify(c[k])+" disagrees with the revision file "+JSON.stringify(rc[k]));
         }
-        for(const k of COV) if(rc[k]!==c[k]) bad.push("carrier preview.coverage."+k+"="+JSON.stringify(c[k])+" disagrees with the revision file "+JSON.stringify(rc[k]));
       }
     }
   }
-}
-if(ne.length){ console.error("NOT-EVALUATED: "+ne.join(" | ")); process.exit(3) }
-if(bad.length){ console.error("UNMET: "+bad.join(" | ")); process.exit(1) }
-console.log(JSON.stringify({isolation:{workspaces:d.isolation.workspaces.length,broken:d.isolation.workspaces.filter(w=>w.broken===true).map(w=>w.name)},preview:{revisionId:pv.revisionId,warmupSnapshotId:pv.warmupSnapshotId,coverage:pv.coverage}}));
-' "$C"
+  if(ne.length){ console.error("NOT-EVALUATED: "+ne.join(" | ")); process.exit(3) }
+  if(bad.length){ console.error("UNMET: "+bad.join(" | ")); process.exit(1) }
+  console.log(JSON.stringify({isolation:{workspaces:d.isolation.workspaces.length,broken:d.isolation.workspaces.filter(w=>w.broken===true).map(w=>w.name)},preview:{revisionId:pv.revisionId,warmupSnapshotId:pv.warmupSnapshotId,coverage:pv.coverage}}));
+  ' "$C"
 expect: |
   退出 0 意味着 GOAL-920 退出条件⑤的隔离与 preview 两处在**生产载体**上被读出，且每条都能取假：
 
