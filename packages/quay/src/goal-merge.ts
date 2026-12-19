@@ -349,11 +349,48 @@ export function readGoalMergeResults(root: string): GoalMergeResult[] {
   });
 }
 
+/** The default cap on CONSECUTIVE red attempts that share one (actual tip, failure signature).
+ *
+ *  Why a cap at all (gap-goal-merge-result-tip-identity-and-retry-cap): a deterministic red
+ *  (`step=merge-conflict`, or one failing assertion) does not become green by running the same tree
+ *  again — an unbounded retry only burns the full suite + both fan-in locks every round. The status
+ *  quo's "a moved tip retries, the same tip never does" also could not be enforced while the result
+ *  event recorded the REQUEST's tip: after a branch advance every round looked like "a new tip" and
+ *  the same tree was re-run forever. With the identity fixed (the result records the EXECUTED tip),
+ *  the retry budget is counted per (actual tip + signature) — a red that keeps its signature at a
+ *  frozen tip stops at this cap; a different signature or a moved tip resets it.
+ *
+ *  Same value as `plugin/scripts/driver-filters.ts` `RETRY_CAP_DEFAULT` by CONVENTION, ⛔ not by
+ *  import: Core is the lower layer (plugin imports Core, never the reverse), so the leaf that both
+ *  could share does not exist. */
+export const GOAL_MERGE_SAME_SIGNATURE_RETRY_CAP_DEFAULT = 3;
+
+/** WHY a pending attempt is going to run — the three log-distinguishable states the retry cap must
+ *  keep apart (硬规则 3: enum, not a boolean "retrying"). A CAPPED goal is NOT pending at all, so it
+ *  never appears here; the driver reports it from `stalledGoalMerges(...).retry.capped`. */
+export type GoalMergeRetryKind =
+  | "first-attempt"
+  | "tip-advanced"
+  | "explicit-rerequest"
+  | "same-signature-retry";
+
+/** The retry budget one pending attempt is drawn from, as DATA (⛔ never re-derived from log text by
+ *  the consumer). `attempts` = red attempts already recorded at this (actual tip, signature). */
+export interface GoalMergeRetryBudget {
+  kind: GoalMergeRetryKind;
+  /** The last red attempt's signature (`""` when there is no attempt at the current tip yet). */
+  signature: string;
+  attempts: number;
+  cap: number;
+}
+
 export interface PendingGoalMerge {
   goalId: string;
   request: GoalMergeRequest;
   /** The CURRENT `goal/<id>` tip (may differ from the request's — ruling ⑳ auto-retry). */
   tipSha: string;
+  /** Why this request will be attempted now (see `GoalMergeRetryKind`). */
+  retry: GoalMergeRetryBudget;
 }
 
 /**
@@ -378,25 +415,109 @@ function requestSupersedesResult(request: GoalMergeRequest, result: GoalMergeRes
   return Number.isFinite(rq) && Number.isFinite(rs) && rq > rs;
 }
 
+/** Strip the run-to-run NOISE from one failure line before it can serve as an identity.
+ *
+ *  Why this is not optional: Node's test reporter prints `(<12.345678ms>)` on every test line and the
+ *  runner's final line carries `durationMs=630429` — both differ between two runs of the SAME tree.
+ *  A signature that keeps them would make every attempt look like a NEW failure, so the same-signature
+ *  cap could never fire (硬规则 4b: a derived quantity must still be the same quantity). */
+function normalizeSignatureLine(line: string): string {
+  return line
+    .replace(/\u001b\[[0-9;]*m/g, "") // ANSI colour, when a runner colours its pipe
+    .replace(/\(\s*\d+(?:\.\d+)?\s*ms\s*\)/g, "(<ms>)")
+    .replace(/\b(durationMs|elapsedMs|took)\s*[=:]\s*\d+(?:\.\d+)?/g, "$1=<ms>")
+    .replace(/\b\d+(?:\.\d+)?\s*ms\b/g, "<ms>")
+    .trim();
+}
+
+/**
+ * The failure SIGNATURE of one execution result: its `step` plus the FIRST informative line of its
+ * `reason` (for a suite red that is the first failing test / assertion line; for a merge red, the
+ * first git line). `""` for a landed attempt — a success carries no failure identity.
+ *
+ * DERIVED from the fields the result event already carries (硬规则 4b: ⛔ no second stored field
+ * that could disagree with the reason it was computed from).
+ */
+export function goalMergeFailureSignature(
+  result: Pick<GoalMergeResult, "outcome" | "step" | "reason">,
+): string {
+  if (result.outcome !== "red") return "";
+  const first = String(result.reason ?? "")
+    .split("\n")
+    .map((l) => l.trim())
+    .find((l) => l !== "") ?? "";
+  return `${result.step ?? "unknown"} :: ${normalizeSignatureLine(first)}`;
+}
+
+/** Group results by goal, preserving the ledger's append order inside each group. */
+function resultsByGoal(results: GoalMergeResult[]): Map<string, GoalMergeResult[]> {
+  const by = new Map<string, GoalMergeResult[]>();
+  for (const r of results) {
+    const list = by.get(r.goalId);
+    if (list === undefined) by.set(r.goalId, [r]);
+    else list.push(r);
+  }
+  return by;
+}
+
+/** How many TRAILING results share the last result's (actual tip, signature) — the retry budget's
+ *  direct reading. A different tip, a different signature, or a landed result ends the streak. */
+export function goalMergeSameSignatureStreak(results: GoalMergeResult[]): {
+  attempts: number;
+  signature: string;
+  tipSha: string;
+} {
+  const last = results[results.length - 1];
+  if (last === undefined) return { attempts: 0, signature: "", tipSha: "" };
+  if (last.outcome !== "red") return { attempts: 0, signature: "", tipSha: last.tipSha };
+  const signature = goalMergeFailureSignature(last);
+  let attempts = 0;
+  for (let i = results.length - 1; i >= 0; i -= 1) {
+    const r = results[i];
+    if (r.outcome !== "red" || r.tipSha !== last.tipSha) break;
+    if (goalMergeFailureSignature(r) !== signature) break;
+    attempts += 1;
+  }
+  return { attempts, signature, tipSha: last.tipSha };
+}
+
+export interface PendingGoalMergesOptions {
+  /** Override `GOAL_MERGE_SAME_SIGNATURE_RETRY_CAP_DEFAULT` (tests / an operator hand-run). */
+  sameSignatureRetryCap?: number;
+}
+
+/** Resolve the cap; an unreadable override (non-integer / < 1) falls back to the DEFAULT rather than
+ *  to "unbounded" — a typo must not silently reopen the unbounded-retry loop this cap exists for. */
+function resolveRetryCap(explicit: number | undefined): number {
+  return typeof explicit === "number" && Number.isInteger(explicit) && explicit >= 1
+    ? explicit
+    : GOAL_MERGE_SAME_SIGNATURE_RETRY_CAP_DEFAULT;
+}
+
 /**
  * The DERIVED set of merge requests still to execute (⛔ no stored state — SPEC §4.7 硬规则 4b):
- *   a request exists ∧ `goal/<id>` exists ∧ it is not yet an ancestor of develop
- *   ∧ (the tip has ADVANCED past the last recorded execution ∨ the request is newer than that result).
+ *   a request exists ∧ `goal/<id>` exists ∧ it is not yet an ancestor of develop ∧
+ *   (no execution at the CURRENT actual tip                                      ⇒ `first-attempt` /
+ *    the last execution's tip is not the current tip                            ⇒ `tip-advanced` /
+ *    the request is newer than the last execution                               ⇒ `explicit-rerequest` /
+ *    fewer than `cap` consecutive reds share this (tip, signature)              ⇒ `same-signature-retry`).
  *
- * The tip clause is ruling ⑳'s auto-retry rule: a red attempt is retried when a fix moved the tip.
- * Re-running the SAME tree with no new request would only re-roll the suite flake, so that alone still
- * does not retry. The request-time clause is the human's explicit re-request: it is what rescues a goal
- * wedged on an infrastructure red (the tip will never advance to "fix" a crashed hook). The LATEST
+ * Ruling ⑳'s auto-retry rule, now enforced on the EXECUTED tip: `runGoalMergeFanIn` records the tree
+ * it actually merged, so "the tip did not move" is a fact rather than a guess. A moved tip retries
+ * (the human approved the objective, not one tree); the SAME tree with the SAME failure retries only
+ * while its streak is under the cap — past it, the goal returns to `stalledGoalMerges` (needs-human)
+ * instead of re-rolling a 20-minute suite forever. The request-time clause is the human's explicit
+ * re-request: it is what rescues a goal wedged on an infrastructure red (the tip will never advance
+ * to "fix" a crashed hook) and is exactly the unfreeze path once the cap is reached. The LATEST
  * request per goal wins.
  */
-export function pendingGoalMerges(root: string): PendingGoalMerge[] {
+export function pendingGoalMerges(root: string, opts: PendingGoalMergesOptions = {}): PendingGoalMerge[] {
+  const cap = resolveRetryCap(opts.sameSignatureRetryCap);
   const requests = readGoalMergeRequests(root);
   if (requests.length === 0) return [];
   const latest = new Map<string, GoalMergeRequest>();
   for (const r of requests) latest.set(r.goalId, r); // append order ⇒ last wins
-  const results = readGoalMergeResults(root);
-  const lastResult = new Map<string, GoalMergeResult>();
-  for (const r of results) lastResult.set(r.goalId, r);
+  const byGoal = resultsByGoal(readGoalMergeResults(root));
 
   const out: PendingGoalMerge[] = [];
   for (const [goalId, request] of latest) {
@@ -405,36 +526,64 @@ export function pendingGoalMerges(root: string): PendingGoalMerge[] {
     if (isAncestor(root, branch, "develop")) continue; // already landed
     const tipSha = git(root, ["rev-parse", branch]).stdout;
     if (!tipSha) continue;
-    const prev = lastResult.get(goalId);
-    // tip 未变【且】没有晚于该结果的请求 ⇒ 不重跑（裁定⑳，同一棵树重跑只是在赌偶发）。
-    if (prev && prev.tipSha === tipSha && !requestSupersedesResult(request, prev)) continue;
-    out.push({ goalId, request, tipSha });
+    const history = byGoal.get(goalId) ?? [];
+    const prev = history[history.length - 1];
+    if (prev === undefined) {
+      out.push({ goalId, request, tipSha, retry: { kind: "first-attempt", signature: "", attempts: 0, cap } });
+      continue;
+    }
+    if (prev.tipSha !== tipSha) {
+      // A fix advanced the branch: this is a NEW tree, so the budget starts over.
+      out.push({ goalId, request, tipSha, retry: { kind: "tip-advanced", signature: "", attempts: 0, cap } });
+      continue;
+    }
+    if (requestSupersedesResult(request, prev)) {
+      const streak = goalMergeSameSignatureStreak(history);
+      out.push({ goalId, request, tipSha, retry: { kind: "explicit-rerequest", signature: streak.signature, attempts: streak.attempts, cap } });
+      continue;
+    }
+    if (prev.outcome !== "red") continue; // the last execution at this tip already landed
+    const streak = goalMergeSameSignatureStreak(history);
+    if (streak.attempts >= cap) continue; // 达上限停止（同签名、同一棵树）⇒ 交回 stalled/needs-human
+    out.push({ goalId, request, tipSha, retry: { kind: "same-signature-retry", signature: streak.signature, attempts: streak.attempts, cap } });
   }
   return out;
 }
 
+/** The retry state of a stalled red — the two states a human-facing signal must keep apart:
+ *  `capped:false` = the auto-retry still has budget (the goal is ALSO pending), `capped:true` = the
+ *  streak hit the cap at the CURRENT tip with no newer request, so nothing will retry it on its own. */
+export interface GoalMergeRetryState {
+  signature: string;
+  attempts: number;
+  cap: number;
+  capped: boolean;
+}
+
 /** A merge request whose most recent execution went red and whose branch still exists and is not yet
  *  an ancestor of develop — the SPEC §4.7「有并入请求 ∧ 最近一次执行红」signal for gap filing
- *  (裁定⑫). ⛔ NOT the same as `pendingGoalMerges`: a red merge with a FROZEN tip is exactly the
- *  deadlock this reading exists to expose (the retry guard skips it, so nothing else advances it). */
+ *  (裁定⑫). ⛔ NOT the same as `pendingGoalMerges`: this reading reports EVERY latest-red goal (so a
+ *  still-retrying one is visible too); `retry.capped` is what separates "the loop will try again"
+ *  from "the loop stopped — needs human". */
 export interface StalledGoalMerge {
   goalId: string;
   request: GoalMergeRequest;
   result: GoalMergeResult;
   tipSha: string;
+  retry: GoalMergeRetryState;
 }
 
 /** The latest red merge requests still waiting for a fix (see `StalledGoalMerge`). The LATEST request
  *  and the LATEST result per goal win; a landed result or a deleted/ancestor branch removes the goal
- *  from the set. */
-export function stalledGoalMerges(root: string): StalledGoalMerge[] {
+ *  from the set. `retry.capped` follows `pendingGoalMerges` EXACTLY (same tip, same request, streak ≥
+ *  cap) — one rule, so the two readings cannot disagree about whether the next round will run. */
+export function stalledGoalMerges(root: string, opts: PendingGoalMergesOptions = {}): StalledGoalMerge[] {
+  const cap = resolveRetryCap(opts.sameSignatureRetryCap);
   const requests = readGoalMergeRequests(root);
   if (requests.length === 0) return [];
   const latestReq = new Map<string, GoalMergeRequest>();
   for (const r of requests) latestReq.set(r.goalId, r);
-  const results = readGoalMergeResults(root);
-  const latestResult = new Map<string, GoalMergeResult>();
-  for (const r of results) latestResult.set(r.goalId, r);
+  const byGoal = resultsByGoal(readGoalMergeResults(root));
 
   const out: StalledGoalMerge[] = [];
   for (const [goalId, request] of latestReq) {
@@ -443,9 +592,13 @@ export function stalledGoalMerges(root: string): StalledGoalMerge[] {
     if (isAncestor(root, branch, "develop")) continue; // already landed
     const tipSha = git(root, ["rev-parse", branch]).stdout;
     if (!tipSha) continue;
-    const result = latestResult.get(goalId);
-    if (!result || result.outcome !== "red") continue; // no execution, or the last execution landed
-    out.push({ goalId, request, result, tipSha });
+    const history = byGoal.get(goalId) ?? [];
+    const result = history[history.length - 1];
+    if (result === undefined || result.outcome !== "red") continue; // no execution, or the last execution landed
+    const streak = goalMergeSameSignatureStreak(history);
+    const capped =
+      result.tipSha === tipSha && !requestSupersedesResult(request, result) && streak.attempts >= cap;
+    out.push({ goalId, request, result, tipSha, retry: { signature: streak.signature, attempts: streak.attempts, cap, capped } });
   }
   return out;
 }

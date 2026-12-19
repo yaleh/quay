@@ -68,6 +68,7 @@ import {
   stalledGoalMerges,
   type GoalMergeRequest,
   type GoalMergeResult,
+  type GoalMergeRetryState,
   type StalledGoalMerge,
 } from "../../packages/quay/src/goal-merge.ts";
 // gate-script-base 是叶子（只 import node 内建）——⛔ 不成环。normalizeRel 供本文件的 suite 日志
@@ -6322,8 +6323,9 @@ export function mirrorMechanicalFanInSuiteState(opts: {
 //     （裁定⑲）——develop 本身仍只做 ff，故「develop 上每个提交都是被验证过的树」不变。
 //   · 验证（typecheck / scoped 门 / 全量 suite）跑在临时 worktree 上；绿 ⇒ 用 ff-merge 的【源参数】
 //     （gap-goal-branch-ff-merge-source-param 的 `sourceRef`）把 develop ff 到该合并提交，删 goal 分支。
-//   · 红或冲突 ⇒ 不动任何 ref，释放锁，写 `goal-merge-result`；请求仍「待执行」（tip 前进后自动重试，
-//     裁定⑳）——重试由 `pendingGoalMerges`（Core）派生，⛔ 本函数不存状态。
+//   · 红或冲突 ⇒ 不动任何 ref，释放锁，写 `goal-merge-result`（`tipSha` = **本次实际执行的**
+//     `goal/<id>` tip，见函数内的 IDENTITY 段）；请求仍「待执行」——重试由 `pendingGoalMerges`（Core）
+//     按「实际 tip + 失败签名」的连续计数派生（同签名、同一棵树连续达上限即停），⛔ 本函数不存状态。
 
 /** goal→develop 并入写进共享步骤 trace 载体时的**判别键**取值（`kind` 字段，随每条 begin/end 落盘）。
  *
@@ -6427,22 +6429,38 @@ function findGoalBranchUnmergedTask(root: string, goalId: string, acIds: string[
   return null;
 }
 
-/** 机械渲染 gap 任务体（⛔ 不把写文件的权力交给 LLM——这里是 worker-driver 的机械立案，不是语义 agent）。 */
-function renderGoalBranchUnmergedBody(goalId: string, result: GoalMergeResult, tipSha: string): string {
+/** 机械渲染 gap 任务体（⛔ 不把写文件的权力交给 LLM——这里是 worker-driver 的机械立案，不是语义 agent）。
+ *
+ *  The retry state is part of the Finding, not decoration: the SAME red means different things before
+ *  and after the cap (gap-goal-merge-result-tip-identity-and-retry-cap). Before it, the worker-driver
+ *  is still re-running the merge (a transient/fixing situation); after it, nothing will — only a
+ *  human-facing change (advance the branch, or re-request) moves the goal. ⛔ 不把两种状态写成一句话。 */
+function renderGoalBranchUnmergedBody(
+  goalId: string,
+  result: GoalMergeResult,
+  tipSha: string,
+  retry: GoalMergeRetryState,
+): string {
   const step = result.step ?? "unknown";
   const reason = result.reason ?? "no reason recorded";
+  const budget =
+    `This exact failure signature has been attempted ${retry.attempts}/${retry.cap} time(s) at the current tip` +
+    ` (\`${retry.signature || step}\`).`;
+  const state = retry.capped
+    ? `The retry budget is EXHAUSTED, so the worker-driver will not re-run this merge on its own.`
+    : `The retry budget is NOT exhausted yet: if the tree is unchanged the worker-driver may re-run this merge (up to the cap), which is why this gap is filed early.`;
   return [
     "## Finding",
-    `The branch-mode goal ${goalId} has a pending merge request into \`develop\`, and the worker-driver's latest execution went red at step \`${step}\`: ${reason}. The goal branch tip is frozen at \`${tipSha}\`, so the retry guard (\`pendingGoalMerges\`, ruling ⑳) will not re-run the merge on its own. Without a task advancing \`goal/${goalId}\`, the request deadlocks — no gap task, no fix, no auto-retry.`,
+    `The branch-mode goal ${goalId} has a pending merge request into \`develop\`, and the worker-driver's latest execution went red at step \`${step}\`: ${reason}. The executed goal branch tip is \`${tipSha}\`. ${budget} ${state}`,
     "",
     "## Requested action",
-    `Fix \`goal/${goalId}\` so the merge succeeds (resolve the conflict or make the verification pass), advance the branch to a new tip, and let the worker-driver auto-retry the pending merge (ruling ⑳). Do NOT re-issue the merge request — the existing request stays valid until the branch is merged or the goal leaves \`active\`.`,
+    `Fix \`goal/${goalId}\` so the merge succeeds (resolve the conflict or make the verification pass) and advance the branch to a new tip — a moved tip resets the retry budget and the worker-driver auto-retries the pending merge (ruling ⑳). Alternatively, re-issue the merge request (\`quay goal merge ${goalId} --reason "retry after <what changed>"\`): a NEW request explicitly authorizes one more attempt at the same tree, which is the unfreeze path once the cap is reached. Both paths are valid; the goal is never permanently wedged.`,
     "",
     "## AC（draft）",
-    `- [ ] \`goal/${goalId}\` advances to a new tip and the next worker-driver round auto-runs the merge; the \`goal-merge-result\` event for ${goalId} shows \`outcome=landed\`.`,
+    `- [ ] \`goal/${goalId}\` advances to a new tip (or a new merge request is recorded) and the next worker-driver round auto-runs the merge; the \`goal-merge-result\` event for ${goalId} shows \`outcome=landed\`.`,
     "",
     "## DoD（draft）",
-    "- [ ] The deadlock class is removed: the merge lands without a human re-issuing the request, and no further gap task for this goal is filed.",
+    "- [ ] The deadlock class is removed: the merge lands without a human hand-running the fan-in, and no further gap task for this goal is filed.",
     "",
   ].join("\n");
 }
@@ -6452,9 +6470,9 @@ function renderGoalBranchUnmergedBody(goalId: string, result: GoalMergeResult, t
  *  title/labels/goal_ac/extra/body。env 把 tasks dir 指到 `root`（⛔ 不依赖 spawn 进程的 cwd）。 */
 function fileGoalBranchUnmergedTask(
   root: string,
-  args: { taskId: string; goalId: string; acId: string | null; result: GoalMergeResult; tipSha: string; entry: string[] },
+  args: { taskId: string; goalId: string; acId: string | null; result: GoalMergeResult; tipSha: string; retry: GoalMergeRetryState; entry: string[] },
 ): { ok: boolean; reason: string } {
-  const { taskId, goalId, acId, result, tipSha, entry } = args;
+  const { taskId, goalId, acId, result, tipSha, retry, entry } = args;
   const argv = [
     "node", ...entry,
     "task", "edit", taskId,
@@ -6462,7 +6480,7 @@ function fileGoalBranchUnmergedTask(
     "--labels", `gap,${GOAL_UNMERGED_GAP_KIND}`,
     ...(acId ? ["--goal-ac", acId] : []),
     "--extra", JSON.stringify({ kind: GOAL_UNMERGED_GAP_KIND, goal: goalId }),
-    "--body", renderGoalBranchUnmergedBody(goalId, result, tipSha),
+    "--body", renderGoalBranchUnmergedBody(goalId, result, tipSha, retry),
   ];
   const r = spawnSync(argv[0], argv.slice(1), {
     cwd: root,
@@ -6506,7 +6524,7 @@ export async function fileGoalBranchUnmergedGaps(
     }
     const taskId = `gap-goal-branch-unmerged-${s.goalId.toLowerCase()}`;
     const res = fileGoalBranchUnmergedTask(root, {
-      taskId, goalId: s.goalId, acId: acIds[0] ?? null, result: s.result, tipSha: s.tipSha, entry,
+      taskId, goalId: s.goalId, acId: acIds[0] ?? null, result: s.result, tipSha: s.tipSha, retry: s.retry, entry,
     });
     out.push({ goalId: s.goalId, filed: res.ok, taskId: res.ok ? taskId : null, reason: res.reason });
   }
@@ -6551,7 +6569,17 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
   const branch = goalBranchName(goalId);
   const runId = opts.runId ?? `gm-${goalId}-${Date.now()}`;
   const perSuiteRunId = opts.perSuiteRunId ?? newMechanicalSuiteRunId(goalId);
-  const tipSha = request.tipSha || (await mechSh(["git", "-C", root, "rev-parse", branch], 30_000)).stdout.trim();
+  // ── IDENTITY: the tip this attempt ACTUALLY executes ────────────────────────────────────────────
+  // Resolved from `goal/<id>` at execution start; ⛔ NEVER from `request.tipSha`. The request's tip is
+  // the tree the human previewed when they asked — request-side metadata. Recording it as the
+  // result's tip made the ruling-⑳ guard (`pendingGoalMerges`: "same tip ⇒ same tree ⇒ do not retry")
+  // compare the request's stale tip against the CURRENT tip: once a fix advanced the branch the two
+  // could never be equal, so every round re-ran the same 20-minute suite and wrote the old request
+  // tip back again (the unbounded-retry loop this task removes — `.quay/gate-events.jsonl` held 963
+  // such records for one goal/request/tip).
+  // An unresolvable branch records `""` (a distinguishable "could not read it"), ⛔ not the request's
+  // guess: a stale identity is worse than none (硬规则 3b — the two must not share a shape).
+  const tipSha = (await mechSh(["git", "-C", root, "rev-parse", branch], 30_000)).stdout.trim();
   const suiteCapture = opts.suiteCapture ?? path.join(root, ".quay", `goal-merge-suite-${goalId}.env`);
   const suiteStateFile = opts.suiteStateFile ?? path.join(root, ".quay", "full-suite-state.json");
   const suiteLogFile = opts.suiteLogFile ?? path.join(root, ".quay", `goal-merge-suite-${goalId}-${runId.replace(/[^A-Za-z0-9_.-]/g, "_")}.log`);
