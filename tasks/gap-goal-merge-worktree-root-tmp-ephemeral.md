@@ -2,7 +2,7 @@
 id: gap-goal-merge-worktree-root-tmp-ephemeral
 title: goal→develop 并入的临时 worktree 建在 os.tmpdir()：路径分类断言把 cwd/HOME 判为
   ephemeral，且 /tmp 可能被清理
-status: ready
+status: done
 labels:
   - gap
 parent: null

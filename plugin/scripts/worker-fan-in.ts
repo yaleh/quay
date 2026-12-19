@@ -6563,6 +6563,45 @@ export interface GoalMergeFanInResult {
   requestEventId: string;
 }
 
+// ── gap-goal-merge-worktree-root-tmp-ephemeral：并入 worktree 的父根 ⛔ 不再落在 `os.tmpdir()` ─────────
+//
+// 那个 worktree 是 suite 的**唯一执行树**，而消费方项目按路径把临时根判成 ephemeral
+// （claudecodeui `server/shared/utils/workspace.ts::classifyEphemeralProjectPath`：`os.tmpdir()` /
+// `/tmp` / `/private/tmp` / `/var/tmp` / 任一带 `.baseline-` 前缀的段 ⇒ 非 null）。根在临时目录下时，
+// 【任何把 cwd/HOME 当真实项目】的断言都会在并入 worktree 里再次变红（2026-12-18 GOAL-057：两条测试
+// 只能各自钉死一个稳定根来绕过），且 `/tmp` 不一定活得过一次 20+ 分钟的并入。落在 `.quay/` 旁与既有
+// 运行时载体同处——同一个可清理位置，不在任何临时根下。
+//
+// ⚠️ 这个目录是 `.quay/` 的**直接子目录**：`snapshotQuayDirInto` 会递归走 `.quay/`，所以它同时登记在
+// `PREVIEW_SNAPSHOT_SKIP_DIRS`（packages/quay/src/goal-preview.ts）与 `REFRESH_SNAPSHOT_EXCLUDE`
+// （plugin/scripts/refresh-worktree-quay.sh）里。否则快照会把一个**活的** worktree 拷进目标 `.quay`
+// （目标就在被走的子树里 ⇒ 自我递归）。⛔ 三者是同一份布局知识，改这里必须同时改那两处。
+/** 父根覆盖（绝对路径；相对路径按进程 cwd 解析）。 */
+export const GOAL_MERGE_WORKTREE_ROOT_ENV = "QUAY_GOAL_MERGE_WORKTREE_ROOT";
+
+/** 本次并入的父根：`QUAY_GOAL_MERGE_WORKTREE_ROOT` 非空 ⇒ 用它；否则 `<root>/.quay/goal-merge-worktrees`。 */
+export function goalMergeWorktreeBase(root: string): string {
+  const override = (process.env[GOAL_MERGE_WORKTREE_ROOT_ENV] ?? "").trim();
+  return path.resolve(override !== "" ? override : path.join(root, ".quay", "goal-merge-worktrees"));
+}
+
+/** 收尾：删本函数为一次并入 mkdtemp 出来的父目录；父根空了就一并收掉（best-effort）。
+ *
+ *  安全判据（⛔ 不是「删 base 下的一切」）：parent 的 basename 以 `goal-merge-` 开头、它正是 `worktree`
+ *  的 dirname、且它是 `base` 的**直接子目录**——三条全成立才删。取假时不得删除任何东西（夹具的
+ *  `keep-me` 断言：不属于并入的目录必须原样还在）。父根只 rmdir 空目录：非空/并发/外部 override
+ *  都失败即原样保留。 */
+export function removeGoalMergeWorktreeParent(parent: string, worktree: string, base: string): void {
+  const p = path.resolve(parent);
+  const w = path.resolve(worktree);
+  const b = path.resolve(base);
+  const isOurs =
+    path.basename(p).startsWith("goal-merge-") && path.dirname(w) === p && path.dirname(p) === b;
+  if (!isOurs) return; // 判据取假 ⇒ 一个路径都不动（父根也不碰）
+  try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* best-effort */ }
+  try { fs.rmdirSync(b); } catch { /* not empty / already gone — keep it */ }
+}
+
 /** 把仍「待执行」的一条 goal 合并请求机械执行一次。⛔ 不调 LLM、不做语义修复；失败即 red + 落事件。 */
 export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<GoalMergeFanInResult> {
   const { root, goalId, request } = opts;
@@ -6638,9 +6677,11 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
   let developLock: FanInLockHandle | null = null;
   let tmpWorktree: string | null = null;
   // mkdtemp 建出来的是【父目录】，worktree 只是它的 `wt` 子目录（见下面建它的那行）。父目录要自己
-  // 记着——`tmpWorktree` 指向子目录，清理子目录【不会】删掉父目录，于是每次并入都在 /tmp 留下一个
-  // 空的 `goal-merge-GOAL-NNN-XXXXXX`（2026-10-06 实测 584 个）。⛔ 只记本函数 mkdtemp 出来的那个。
+  // 记着——`tmpWorktree` 指向子目录，清理子目录【不会】删掉父目录。⛔ 只记本函数 mkdtemp 出来的那个。
   let tmpWorktreeParent: string | null = null;
+  // 本次使用的父根（默认 `<root>/.quay/goal-merge-worktrees`，可被 QUAY_GOAL_MERGE_WORKTREE_ROOT 覆盖）
+  // ——记下来而不是收尾时重读 env：判定「要删的父目录确实是本函数建在【这个】根下的」需要同一个值。
+  let tmpWorktreeBase: string | null = null;
   try {
     // 两个 acquire 各成一步：**等锁**往往是并入耗时的大头（unbounded 排队），单独成步才读得出它占了多久。
     try {
@@ -6671,8 +6712,11 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
 
     // 2. 临时 worktree 检出 develop（detached），造 --no-ff 合并提交（裁定⑲）。
     //    路径用 mkdtemp 的【子目录】——`git worktree add <dir>` 要求目标不存在（mkdtemp 自身建的空目录
-    //    会让 git 报 "already exists"）。
-    tmpWorktreeParent = fs.mkdtempSync(path.join(os.tmpdir(), `goal-merge-${goalId}-`));
+    //    会让 git 报 "already exists"）。父根**不在 `os.tmpdir()` 下**：见 goalMergeWorktreeBase 的注释
+    //    （临时根会把整棵并入工作树变成「ephemeral 项目」并污染所有路径分类断言）。
+    tmpWorktreeBase = goalMergeWorktreeBase(root);
+    fs.mkdirSync(tmpWorktreeBase, { recursive: true });
+    tmpWorktreeParent = fs.mkdtempSync(path.join(tmpWorktreeBase, `goal-merge-${goalId}-`));
     tmpWorktree = path.join(tmpWorktreeParent, "wt");
     const add = await tracedStep(
       "worktree-add",
@@ -6808,17 +6852,13 @@ export async function runGoalMergeFanIn(opts: GoalMergeFanInOptions): Promise<Go
       await mechSh(["git", "-C", root, "worktree", "remove", "--force", tmpWorktree], 60_000);
       try { fs.rmSync(tmpWorktree, { recursive: true, force: true }); } catch { /* best-effort */ }
     }
-    // 上面那步只够得着 `wt` 子目录——再删 mkdtemp 出来的父目录，否则每次并入（成功或失败）都在
-    // /tmp 留一个空目录。删之前确认它【确实是本函数建的那个】：basename 以 `goal-merge-` 开头，
-    // 且它就是 `tmpWorktree` 的 dirname。⛔ 绝不删 `os.tmpdir()` 本身或任何别的路径 —— 这条判据
-    // 取假（用例里的 `keep-me` 安全断言：不属于函数的目录必须原样还在）。
-    if (
-      tmpWorktreeParent !== null &&
-      tmpWorktree !== null &&
-      path.basename(tmpWorktreeParent).startsWith("goal-merge-") &&
-      path.dirname(tmpWorktree) === tmpWorktreeParent
-    ) {
-      try { fs.rmSync(tmpWorktreeParent, { recursive: true, force: true }); } catch { /* best-effort */ }
+    // 上面那步只够得着 `wt` 子目录——再删 mkdtemp 出来的父目录，否则每次并入（成功或失败）都留一个空
+    // 的 `goal-merge-GOAL-NNN-XXXXXX`；父根空了也一并收掉，让检出回到并入前的样子。
+    // 删之前确认它【确实是本函数建的那个】（安全判据在 removeGoalMergeWorktreeParent 里：basename、
+    // dirname 关系、且是本次父根的直接子目录）。⛔ 绝不删父根本身以外的路径、也不删任何不属于本次
+    // mkdtemp 的目录 —— 这条判据取假（用例里的 `keep-me` 安全断言：不属于并入的目录必须原样还在）。
+    if (tmpWorktreeParent !== null && tmpWorktree !== null && tmpWorktreeBase !== null) {
+      removeGoalMergeWorktreeParent(tmpWorktreeParent, tmpWorktree, tmpWorktreeBase);
     }
     if (developLock) await developLock.release();
     if (goalLock) await goalLock.release();

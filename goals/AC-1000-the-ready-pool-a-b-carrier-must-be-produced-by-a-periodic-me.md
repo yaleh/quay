@@ -3,7 +3,7 @@ id: AC-1000
 title: The ready-pool A/B carrier must be produced by a periodic mechanism
   (declared producer + freshness), not by a one-shot task run that leaves a
   stale .quay file
-status: draft
+status: active
 kind: criterion
 goal: GOAL-921
 criterion: "node -e \"const fs=require('fs');const
@@ -41,4 +41,15 @@ origin: "Readings: AC-995 and AC-996 both
   carrier, while GOAL-918's AC-972/AC-978 and GOAL-920's AC-990/AC-991 show the
   shape this goal lacks: a producer identity plus a refresh cadence bound to
   it."
+activatedAt: 2026-12-19T13:57:24.672Z
+statusLog:
+  - at: 2026-12-19T13:57:24.672Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-19T13:57:24.672Z
 ---
