@@ -176,6 +176,10 @@ const FAMILY = [
   // 2026-12-17 落地的第 15 个读取点（finding `dup-interval-section-parser-family-11-sites-7-files`
   // 点名的那个拷贝）——它当年就是漏在这份枚举之外、因而全绿的那个。
   { file: "report-refresh-routine.ts", exportName: "readReportRefreshConfig", key: "report_refresh" },
+  // 2026-12-19 落地的第 16 个读取点（tasks/gap-meta-ready-pool-apply-overhead-ab-refresh-routine）：
+  // 它从第一天就经本模块读信封（⛔ 无手抄副本），这条枚举存在的意义正是让下一个「自己写一遍」的
+  // reader 在这里红，而不是在 greens 里消失（硬规则 5b）。
+  { file: "ready-pool-apply-overhead-ab-refresh-routine.ts", exportName: "readReadyPoolApplyOverheadAbRefreshConfig", key: "ready_pool_apply_overhead_ab_refresh" },
 ];
 
 test("family — every loop-section reader DELEGATES: same verdict on absent / unreadable", async () => {
