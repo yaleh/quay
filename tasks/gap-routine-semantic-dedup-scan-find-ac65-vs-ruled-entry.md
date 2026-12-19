@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-find-ac65-vs-ruled-entry
 title: "semantic-dedup-scan: Byte-identical sha-prefix table lookups differing
   only in the default table; the adjacent commitHasAc65Declaration/Verification
   and gitCommitSubject/Message pa"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
