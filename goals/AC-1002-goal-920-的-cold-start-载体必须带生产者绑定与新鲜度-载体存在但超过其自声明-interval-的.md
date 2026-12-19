@@ -2,7 +2,7 @@
 id: AC-1002
 title: GOAL-920 的 cold-start 载体必须带生产者绑定与新鲜度：载体存在但超过其自声明 interval 的 2×
   未刷新时，不得被读成当前证据（否则一次 --run 可让 AC-994 永久为绿）
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs'),cp=require('child_process');const
@@ -63,6 +63,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-19T19:38:37.778Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
