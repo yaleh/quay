@@ -428,8 +428,18 @@ test('(f) 在飞窗口：宿主轮尚未写轮记录时处置记录已在载体�
   const rec = probe.immediate[0];
   assert.equal(rec.kind, 'immediate-fact', '记录自带 kind（与轮记录不同形）');
   assert.equal(rec.routine, ROUTINE_NAME, '记录点名产出它的例程');
-  assert.equal(rec.facts.length, 1, '只落点名的那条 Fact（⛔ 把整轮 Facts 提前落一遍）');
-  const fact = rec.facts[0];
+  // The record carries ONLY the NAMED Facts, in the order the routine returned them. ⛔ A count (the
+  // old `length === 1`) would read "a second named Fact" as "the whole round was flushed": since
+  // tasks/gap-ac978-throughput-round-fact-round-end-only-visibility the refresh routine's OTHER Fact
+  // (`throughput-ab-refresh`, the one AC-978 reads) is named too and rides this same record. Pinning
+  // the NAMES keeps the property this arm is about falsifiable — an UNNAMED Fact still reds here.
+  assert.deepEqual(
+    rec.facts.map((f) => f.name),
+    [ROUTINE_NAME, GOAL_OUTCOME_DISPOSITION_FACT],
+    '只落点名的 Fact（⛔ 把整轮 Facts 提前落一遍）',
+  );
+  const fact = rec.facts.find((f) => f.name === GOAL_OUTCOME_DISPOSITION_FACT);
+  assert.ok(fact, '处置那条 Fact 在记录里');
   assert.equal(fact.name, GOAL_OUTCOME_DISPOSITION_FACT);
   assert.equal(fact.value.disposition, 'recorded', '处置来自载体的已评估结论');
   assert.equal(fact.value.goal, 'GOAL-918', 'goal 逐字取自载体');

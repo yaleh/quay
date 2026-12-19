@@ -4,7 +4,7 @@ title: "semantic-dedup-scan: Shared
   countCompletionCheckboxes+isOuterVerificationItem skeleton but opposite
   polarity (landing evidence vs self-reported completion claim); parameterizable
   r"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed

@@ -301,6 +301,7 @@ import {
 import {
   DEFAULT_INTERVAL_MINUTES as DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
   GOAL_OUTCOME_DISPOSITION_FACT,
+  ROUTINE_NAME as THROUGHPUT_AB_REFRESH_ROUTINE_NAME,
   formatThroughputAbRefreshAssembly,
   throughputAbRefreshRoutineFromConfig,
 } from "./throughput-ab-refresh-routine.ts";
@@ -3932,8 +3933,16 @@ export interface RoutineWatchdogReading {
 export const IMMEDIATE_FACT_RECORD_KIND = "immediate-fact";
 
 /** 必须即时落盘的 Fact 名。`goal-outcome-disposition` 是 AC-988 的消费对象：它的 `ts` 与
- *  `carrierWindowEnd` 一起被判据比较（`ts >= candidate.windowEnd`），所以「何时落盘」本身是读数的一部分。 */
-export const IMMEDIATE_CARRIER_FACTS: readonly string[] = [GOAL_OUTCOME_DISPOSITION_FACT];
+ *  `carrierWindowEnd` 一起被判据比较（`ts >= candidate.windowEnd`），所以「何时落盘」本身是读数的一部分。
+ *
+ *  `throughput-ab-refresh`（tasks/gap-ac978-throughput-round-fact-round-end-only-visibility）是同一个
+ *  返回值的**另一半**：AC-978 判据读的正是它（`facts[].name === "throughput-ab-refresh"` ∧
+ *  `value.mode === "throughput-ab-refresh-round"`），而上面那段块注释的论证对两条 Fact **同样成立**
+ *  ——所以「点名」的集合里有它才算把论证装完（硬规则 5b：只修被报出来的那一个，兄弟实例照旧缺）。
+ *  2026-12-19T11:10:59Z 生产实测：例程**真的**重测并覆盖了载体（`carrierWindowEnd=11:10:59.474Z`），
+ *  例程 11:11:44Z 也**真的**返回了，而同一轮的轮记录至今未落盘 ⇒ 判据读到 1676 分钟前。
+ *  ⛔ 名字绑在例程自己导出的 `ROUTINE_NAME` 上，⛔ 不写第二份字面量副本（副本会与例程改名静默漂移）。 */
+export const IMMEDIATE_CARRIER_FACTS: readonly string[] = [GOAL_OUTCOME_DISPOSITION_FACT, THROUGHPUT_AB_REFRESH_ROUTINE_NAME];
 
 /** 一条即时落盘记录的形状。⛔ 与轮记录**不同形**（见块注释）：没有 `halted` / `stopped_mid_round` /
  *  `skipped_routines` / `watchdogs`，多一个 `kind` + `routine`（哪条例程产出了它）。
