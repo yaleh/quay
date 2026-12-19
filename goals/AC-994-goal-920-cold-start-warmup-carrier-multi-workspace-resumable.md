@@ -2,7 +2,7 @@
 id: AC-994
 title: "GOAL-920 cold-start warmup carrier: multi-workspace, resumable and
   partial-safe"
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs');const
@@ -30,4 +30,10 @@ origin: 用户 2026-12-17 明确要求基于 batch=10、并发 4/8/16 实测扩�
   全量冷启动，最新优先但无饥饿、checkpoint/resume、warmup 时可访问 partial report、完整 Claude
   map/reduce 后才提升 latest。
 activatedAt: 2026-12-18T00:42:18.742Z
+statusLog:
+  - at: 2026-12-19T18:55:35.703Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
