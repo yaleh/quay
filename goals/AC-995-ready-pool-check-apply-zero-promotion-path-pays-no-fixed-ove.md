@@ -1,7 +1,7 @@
 ---
 id: AC-995
 title: ready-pool-check --apply zero-promotion path pays no fixed overhead
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-921
 criterion: "node -e \"const fs=require('fs');const
@@ -27,4 +27,10 @@ origin: 2026-12-18 实测：`--apply` 在同输入、applied_promotions=0 时
   buildCandidate→depsReadyFor→depsReadinessFor→judgeDeps→readTaskStatusAtRef 与
   propagateDocBranchToDevelop→semanticSyncDocToDevelop→collectStatusAlignments→statusAtRef。
 activatedAt: 2026-12-18T04:54:03.390Z
+statusLog:
+  - at: 2026-12-19T18:55:44.660Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
