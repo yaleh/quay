@@ -8,6 +8,7 @@ labels:
 parent: null
 children: []
 extra: {}
+goal_ac: AC-994
 ---
 ## Finding
 AC-994 读 `.quay/report-goal-920-coldstart.json`。它的生产者 `plugin/scripts/coldstart-warmup-carrier.ts` 已落地且**实测可跑**（gap-meta-coldstart-warmup-carrier-2，2026-12-19：`--run --root .` 一次 ~55s 写出 `evaluated:true` 载体，AC-994 自己的判据在其上 exit 0；把生产臂改成「一轮抽干」⇒ 生产者 `evaluated:false` 且判据 exit 1；载体不在 ⇒ exit 3）。**但没有任何机件在生产 workspace 根上跑它**：
