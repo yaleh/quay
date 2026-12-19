@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-ac916-directory-cycle-guard-blind-to-multi
 title: 'architecture-analysis: Both the standing guard and its AC-916 criterion
   apply the same `^`-anchored regex one line at a time (test:103-104 `for (const
   line of fs.readFileSync(f,"ut'
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

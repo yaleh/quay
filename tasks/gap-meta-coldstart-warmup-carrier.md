@@ -1,7 +1,7 @@
 ---
 id: gap-meta-coldstart-warmup-carrier
 title: GOAL-920 AC-994 的冷启动载体没有生产者：造一个可重跑的 coldstart 载体生产者，让退出条件⑤可判定
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
