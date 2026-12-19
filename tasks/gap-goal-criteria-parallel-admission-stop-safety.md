@@ -54,6 +54,10 @@ resume Apply one admission/stop correction at a time; rerun targeted gate-pool t
 - AC1–AC5 are backed by the named tests in that committed test file: AC1 one backfill case; AC2 first/middle/last exclusion cases; AC3 multiple in-flight gates plus late rejection; AC4 production/A-B ordered selection parity; AC5 trace round-trip and recomputed invariants.
 - The test-generated trace is written to an isolated temporary workspace and reread before assertions; all fixture roots are removed by the test file's `after()` cleanup. No hand-authored production evidence was used. Full scoped gate and mechanical fan-in remain pending and are intentionally not claimed here.
 
+## Dark-axis record (ADR-007)
+
+- L_D dependency-edges: `plugin/scripts/goal-driver.ts` import-lines=30 on both sides (develop vs task branch), added-import-lines=0 removed-import-lines=0 across `c4da2cb21` — the admission/stop correction is intra-module, so it introduces no new module edge and no new cycle.
+
 ## Dispatch review
 
 reviewer: outer
