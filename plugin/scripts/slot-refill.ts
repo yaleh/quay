@@ -646,6 +646,36 @@ export function isOuterVerificationItem(text) {
   return isExternalVerificationItem(text) || OUTER_VERIFICATION_RE.test(text);
 }
 
+/** SHARED COMPLETION SKELETON — the ONE implementation behind isLandedCodeComplete / isBodyLanded
+ *  (.quay/routine-findings.jsonl finding `is-landed-code-complete-vs-body-landed`, routine
+ *  `semantic-dedup-scan`, runId `semantic-dedup-scan-1797678836105`, suggestedAction `extract`).
+ *  The two predicates answer DIFFERENT questions — "is the code landing complete?" (dispatch
+ *  evidence) vs "does the body CLAIM itself complete?" (self-report) — so they must NOT be merged
+ *  into one exported name. They share EVERY arm except one: the zero-checkbox arm. That axis is the
+ *  `emptyTotalLanded` parameter here, so the skeleton exists once and the two callers cannot drift
+ *  on the shared arms:
+ *    - absent/unrecognized AC/DoD section ⇒ false (fail-closed, AC47) — shared
+ *    - total === 0 ⇒ emptyTotalLanded — THE ONLY divergent arm
+ *        isLandedCodeComplete: true  (a landing's closeout may carry no completion boxes)
+ *        isBodyLanded:        false (a no-checkbox fresh task must never be judged landed from
+ *                                    body alone — that is the phantom-killer FALSE POSITIVE)
+ *    - checked === total ⇒ true — shared
+ *    - every remaining unchecked item is an outer/external-verification item ⇒ true — shared
+ *  Reuses the pool's single-source countCompletionCheckboxes / isOuterVerificationItem (the outer
+ *  full-suite family is slot-refill's only local addition), never a parallel copy. */
+function completionClaimedExceptOuter(body, emptyTotalLanded) {
+  const { total, checked, uncheckedItems, sectionFound } = countCompletionCheckboxes(body);
+  // AC47 (gap-ac47-completion-predicate-consumer-fail-closed, AC1/AC2): an ABSENT/UNRECOGNIZED
+  // AC/DoD section is fail-CLOSED — never "landed". This is the main fail-open consumer (the
+  // LANDED-IMPLEMENTATION recommendation path): DIR-014's 5 unchecked boxes under a suffixed heading
+  // previously read as {total:0} → total===0 → judged landed. Now sectionFound:false returns false
+  // (and countCompletionCheckboxes total is NaN, so the arms below are structurally unreachable).
+  if (!sectionFound) return false;
+  if (total === 0) return emptyTotalLanded;
+  if (checked === total) return true;
+  return uncheckedItems.length > 0 && uncheckedItems.every(isOuterVerificationItem);
+}
+
 /** LANDED-IMPLEMENTATION completion gate (gap-slot-refill-recommends-landed-code-complete-tasks): the
  *  new step-4 check is a "已合待翻 done" exclusion — the task is a done-flip candidate (NOT fresh
  *  dispatchable work) ONLY when its self-declared completion checkboxes (AC + DoD, shape-aware: the
@@ -659,18 +689,11 @@ export function isOuterVerificationItem(text) {
  *  AC-incomplete landed task carries real remaining implementation — STUCK-WORK — and must stay
  *  dispatchable (gap-ready-pool-worklanded-traps-stuck-work parity: the pure-git signal alone would
  *  wrongly trap it). Reuses the pool's single-source countCompletionCheckboxes / isExternalVerificationItem
- *  (the outer family is the ONLY addition), never a parallel copy. */
+ *  (the outer family is the ONLY addition), never a parallel copy.
+ *  The arms themselves live ONCE in completionClaimedExceptOuter — this export only binds the
+ *  zero-checkbox arm to `true` (a landing-closeout task legitimately carries no completion boxes). */
 export function isLandedCodeComplete(body) {
-  const { total, checked, uncheckedItems, sectionFound } = countCompletionCheckboxes(body);
-  // AC47 (gap-ac47-completion-predicate-consumer-fail-closed, AC1/AC2): an ABSENT/UNRECOGNIZED
-  // AC/DoD section is fail-CLOSED — never "landed". This is the main fail-open consumer (the
-  // LANDED-IMPLEMENTATION recommendation path): DIR-014's 5 unchecked boxes under a suffixed heading
-  // previously read as {total:0} → total===0 → judged landed. Now sectionFound:false returns false
-  // (and countCompletionCheckboxes total is NaN, so `total===0` is structurally unreachable).
-  if (!sectionFound) return false;
-  if (total === 0) return true;
-  if (checked === total) return true;
-  return uncheckedItems.length > 0 && uncheckedItems.every(isOuterVerificationItem);
+  return completionClaimedExceptOuter(body, true);
 }
 
 /** TASK-BODY-SIDE COMPLETION CLAIM — ⛔ NO LONGER LANDING EVIDENCE (gap-meta-isbodylanded).
@@ -695,15 +718,12 @@ export function isLandedCodeComplete(body) {
  *  item is outer-verification) is "已合待翻 done" even when no commit names its id. total > 0 is
  *  REQUIRED — a no-checkbox task (a fresh task with no completion boxes) must NOT be judged landed
  *  from body alone (that would be a phantom-killer FALSE POSITIVE: genuinely-new no-checkbox work
- *  swallowed). Reuses the single-source countCompletionCheckboxes + isOuterVerificationItem. */export function isBodyLanded(body) {
-  const { total, checked, uncheckedItems, sectionFound } = countCompletionCheckboxes(body);
-  // AC47 (gap-ac47-completion-predicate-consumer-fail-closed, AC1/AC2): fail-closed on an
-  // ABSENT/UNRECOGNIZED AC/DoD section — a body whose completion predicate cannot read its AC/DoD is
-  // never judged body-side landed (matches isLandedCodeComplete's fail-closed).
-  if (!sectionFound) return false;
-  if (total === 0) return false;
-  if (checked === total) return true;
-  return uncheckedItems.length > 0 && uncheckedItems.every(isOuterVerificationItem);
+ *  swallowed). Reuses the single-source countCompletionCheckboxes + isOuterVerificationItem.
+ *  The arms live ONCE in completionClaimedExceptOuter — this export only binds the zero-checkbox arm
+ *  to `false` (body-declared completion of a task with NO completion boxes is not landing evidence;
+ *  that polarity split is the ONLY difference from isLandedCodeComplete). */
+export function isBodyLanded(body) {
+  return completionClaimedExceptOuter(body, false);
 }
 
 /** IN-FLIGHT DISJOINTNESS with C8 SELF-FILE EXEMPTION
