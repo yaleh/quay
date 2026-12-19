@@ -84,6 +84,21 @@ post-fix 在整棵 `plugin/scripts` scope 重扫，`firstJsonObject` 不再出�
 ## L_G 读数（ADR-007）
 - L_G archguard: duplicateGroups=2, firstJsonObjectGroups=0, negativeControlGroups=1 （post-fix `plugin/scripts` scope；负控制=pre-fix 两文件重扫得同组 40101239b3fb8574）
 
+## 本轮续做（2026-12-20）：上轮 suite red 的真因与处置
+
+上一轮 `exited-not-landed` 的唯一红点是 `plugin/test/worker-driver-resident-s07.test.mjs` 的两条负臂
+（`countOf(p, "byte-identical")` 期望 0、实读 5）。**真因不是本任务的 delta**：该 prompt 里嵌的是 kernel 的
+**绝对路径**，而本任务的 worktree 恰好以其 id 命名（`…-first-json-object-byte-identical-in-3-files`）——
+裸 `countOf` 把【路径】读成了【指令】（硬规则 2「按位置判定」的反例；主检出根路径 `/data/home/yale/work/quay`
+同一文件 17/17 绿，worktree 里 2 条红，正是这条不对称的读数）。
+
+处置（改的是**读数面**，⛔ 不是把断言放宽）：新增 `promptText()`，把仓库根路径（含 realpath，`/data/home`
+与 `/home` 两种形态都可能进 prompt）抹成 `<REPO_ROOT>` 后再计数，散文指令逐字保留；本文件 10 个
+prompt 计数点全部改用它（`grep -c 'countOf(p, '` = 0）。负臂仍能取假：同一测试内加了两条对照——
+① 只有一条 kernel 绝对路径时计 0；② 散文里同一针仍计 1。
+
+复跑读数：`node --test plugin/test/worker-driver-resident-s07.test.mjs` ⇒ **17/17 pass**（含上面两条对照）。
+
 ## Touches
 - `packages/quay/src/semantic/task-semantic-service.ts`
 - `plugin/scripts/task-semantic-routine.ts`
