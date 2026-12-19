@@ -29,6 +29,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+// AC-995 PARITY (gap-goal-ready-pool-parity-requires-all-eight-keys): the compared-key set and the
+// judgment live in ready-pool-check.ts, NOT here. This producer used to own a local `PARITY_KEYS`
+// list and to read a missing key as `?? null`, so a surface that stopped emitting a decision field
+// could compare "equal" and pass with six or seven keys. Importing the single home makes that class
+// of drift impossible from the producer side.
+import { compareReadyPoolParity } from "../scripts/ready-pool-check.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const AFTER_TREE = path.resolve(__dirname, "../..");
@@ -38,7 +44,6 @@ const TASK_ID = "gap-ready-pool-apply-zero-promotion-fixed-overhead";
 // today; overwriting these three is NOT needed (the whole tree comes from develop).
 const MEASURED_ARGS = ["--apply", "--json"];
 const DETECTOR_ARGS = ["--json"];
-const PARITY_KEYS = ["pool", "floor", "deficit", "dispatchable_disjoint", "criterion_met", "landing_blocked", "excluded", "promotions"];
 
 // Input size. The Contract's guard against a toy store is `before.git_spawns >= 1000`, and the pre-fix
 // path pays ~2 spawns per task file (two refs per `collectStatusAlignments` entry) — so this store
@@ -272,19 +277,24 @@ function main() {
   // input (no writes ⇒ one fresh copy serves both).
   const paritySandbox = path.join(tmp, "sandbox-parity");
   fs.cpSync(template, paritySandbox, { recursive: true, preserveTimestamps: true });
-  const parity = { keys_compared: PARITY_KEYS.length, mismatches: 0, keys: {} };
   const detector = {};
   for (const [label, tree] of [["before", beforeTree], ["after", afterTree]]) {
     const log = path.join(tmp, `git-parity-${label}.log`);
     fs.writeFileSync(log, "");
     detector[label] = runCli(tree, paritySandbox, shimDir, log, DETECTOR_ARGS);
   }
-  for (const key of PARITY_KEYS) {
-    const b = JSON.stringify(detector.before.json[key] ?? null);
-    const a = JSON.stringify(detector.after.json[key] ?? null);
-    const equal = b === a;
-    if (!equal) parity.mismatches += 1;
-    parity.keys[key] = { before: detector.before.json[key] ?? null, after: detector.after.json[key] ?? null, equal };
+  // AC-995 (gap-goal-ready-pool-parity-requires-all-eight-keys): the comparison is the shared
+  // checker — exactly eight decision keys, presence-checked (never `?? null`), zero mismatches.
+  // A carrier whose parity surface is not the exact eight keys is NEVER written: the producer exits
+  // nonzero instead of emitting a "green" A/B claim with a hollow judgment surface.
+  const parity = compareReadyPoolParity(detector.before.json, detector.after.json);
+  if (!parity.ok) {
+    throw new Error(
+      `AC-995 parity surface failed: keys_compared=${parity.keys_compared}/${parity.expected_keys.length} ` +
+      `missing=[${parity.missing_keys.join(",")}] extra=[${parity.extra_keys.join(",")}] ` +
+      `duplicates=[${parity.duplicate_keys.join(",")}] mismatches=${parity.mismatches} ` +
+      `[${parity.mismatch_keys.join(",")}]`,
+    );
   }
 
   const carrier = {
