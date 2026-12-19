@@ -104,6 +104,7 @@ prompt 计数点全部改用它（`grep -c 'countOf(p, '` = 0）。负臂仍能�
 - `plugin/scripts/task-semantic-routine.ts`
 - `plugin/scripts/report-model-host.ts`
 - `plugin/test/first-json-object-mirror.test.mjs`
+- `plugin/test/worker-driver-resident-s07.test.mjs`
 - `tasks/gap-routine-architecture-analysis-first-json-object-byte-identical-in-3-files.md`
 
 ## Blocker
