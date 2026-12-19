@@ -88,8 +88,12 @@ export const PREVIEW_INSTANCE_FILES: readonly string[] = [
 
 /** Heavy/wasteful `.quay/` entries a snapshot skips — the same set `refresh-worktree-quay.sh`
  *  excludes (a compile cache is regenerable; dated logs and machine-local inboxes are irrelevant to
- *  a preview). Entries are workspace-relative to `.quay/`. */
-export const PREVIEW_SNAPSHOT_SKIP_DIRS: readonly string[] = ["node-compile-cache", "manager-inbox", "outer-inbox"];
+ *  a preview). Entries are workspace-relative to `.quay/`.
+ *  `goal-merge-worktrees` is not merely heavy: it holds a **live `git worktree`** while a goal→develop
+ *  merge runs (`worker-fan-in.ts` `goalMergeWorktreeBase`), and a snapshot's destination can sit inside
+ *  that subtree — walking it would copy the in-progress worktree into the snapshot (and into itself).
+ *  ⛔ Keep this entry in sync with the goal-merge base derivation. */
+export const PREVIEW_SNAPSHOT_SKIP_DIRS: readonly string[] = ["node-compile-cache", "manager-inbox", "outer-inbox", "goal-merge-worktrees"];
 /** Skip predicate for a whole file name matching the dated full-suite log convention. */
 export function isPreviewSnapshotSkippedLog(name: string): boolean {
   return /^full-suite-.*\.log$/.test(name);

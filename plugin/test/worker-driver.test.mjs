@@ -5586,13 +5586,12 @@ function goalMergeTrace(repo, goalId) {
     .filter((e) => e.kind === GOAL_MERGE_TRACE_KIND && e.task === goalId);
 }
 
-// ── gap-goal-merge-leaks-empty-mkdtemp-parent-dirs — 并入用过的 mkdtemp 父目录必须被删掉 ────────────
+// ── gap-goal-merge-leaks-empty-mkdtemp-parent-dirs + gap-goal-merge-worktree-root-tmp-ephemeral ────
 //
-// 直接量不是「函数有没有调 rmSync」，而是【并入跑完后那个 TMPDIR 里还剩什么】。所以用例给并入一段
-// 独占的 TMPDIR：`os.tmpdir()` 在 POSIX 每次调用都重读 `process.env.TMPDIR`（本机 Node 实测），
-// 于是 `runGoalMergeFanIn` 内部 `mkdtempSync(os.tmpdir(), "goal-merge-…")` 建出的父目录就落在
-// `tmp` 里，`goalMergeEntriesIn(tmp)` 一眼可数。⛔ 夹具仓库根（basename 也是 `goal-merge-e2e-*`）
-// 必须由调用方在【进这个函数之前】建好，否则它自己就命中断言谓词。
+// 直接量不是「函数有没有调 rmSync」，而是【并入跑完后那两个位置里还剩什么】。用例给并入一段独占的
+// TMPDIR：`os.tmpdir()` 在 POSIX 每次调用都重读 `process.env.TMPDIR`（本机 Node 实测）。本任务之后
+// 父目录已【不在】TMPDIR 下，所以这个读数变成**回归负控制**：谁把父根挪回 os.tmpdir()，它就会非空。
+// 新位置的读数在 gmScratchDir(root) 上（下面两个 e2e 各自断言）。
 async function withExclusiveTmpdir(fn) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "gm-exclusive-tmpdir-"));
   const prev = process.env.TMPDIR;
@@ -5605,9 +5604,14 @@ async function withExclusiveTmpdir(fn) {
   }
 }
 
-/** 独占 TMPDIR 里所有 `goal-merge-*` 条目——并入泄漏 mkdtemp 父目录的直接读数（应为空）。 */
-function goalMergeEntriesIn(tmp) {
-  return fs.readdirSync(tmp).filter((n) => n.startsWith("goal-merge-"));
+/** 并入的临时 worktree 父根（`worker-fan-in.ts` `goalMergeWorktreeBase` 的默认值）。 */
+function gmScratchDir(root) {
+  return path.join(root, ".quay", "goal-merge-worktrees");
+}
+
+/** 某目录里的 `goal-merge-*` 条目——并入泄漏 mkdtemp 父目录的直接读数（应为空；目录不存在时也是空）。 */
+function goalMergeEntriesIn(dir) {
+  try { return fs.readdirSync(dir).filter((n) => n.startsWith("goal-merge-")); } catch { return []; }
 }
 
 test("goal-merge e2e — green suite: develop gets exactly ONE goal/GOAL-901 merge commit on its first-parent chain, develop is ff'd to it, the goal branch is deleted", async () => {
@@ -5615,10 +5619,25 @@ test("goal-merge e2e — green suite: develop gets exactly ONE goal/GOAL-901 mer
   try {
     await withExclusiveTmpdir(async (tmp) => {
       assert.deepEqual(goalMergeEntriesIn(tmp), [], "独占 TMPDIR 开局是空的（谓词对着已知为真的样本干跑）");
+      const base = gmScratchDir(root);
+      const marker = path.join(tmp, "inrun-marker");
       const pending = pendingGoalMerges(root);
       assert.equal(pending.length, 1, "the recorded request is pending");
-      const r = await runGoalMergeFanIn({ ...gmOpts(root, ["bash", "-c", "exit 0"]), request: pending[0].request });
+      // 运行中的**正读数**（gap-goal-merge-worktree-root-tmp-ephemeral）：suite 跑的那一刻，worktree
+      // 就在 `<root>/.quay/goal-merge-worktrees/…/wt`，且 git 真的注册了它。marker 里的路径就是直接量
+      // ——父根若退回 `os.tmpdir()`，`ls` 什么也找不到 ⇒ marker 为空/报错 ⇒ 下面断言红。
+      const probe =
+        `ls -d "${base}"/goal-merge-${GM_GOAL}-*/wt > "${marker}" 2>&1; ` +
+        `git -C "${root}" worktree list --porcelain >> "${marker}" 2>&1; exit 0`;
+      const r = await runGoalMergeFanIn({ ...gmOpts(root, ["bash", "-c", probe]), request: pending[0].request });
       assert.equal(r.outcome, "landed");
+      const inRun = fs.readFileSync(marker, "utf8");
+      const wtPath = inRun.split("\n")[0].trim();
+      assert.ok(
+        wtPath.startsWith(`${base}/goal-merge-${GM_GOAL}-`) && wtPath.endsWith("/wt"),
+        `运行中的 worktree 在 <root>/.quay/goal-merge-worktrees/ 下（读数：${JSON.stringify(inRun)}）`,
+      );
+      assert.ok(inRun.split("\n").includes(`worktree ${wtPath}`), "git worktree list 在并入期间注册了它（porcelain 读数）");
       const merges = execFileSync("git", ["-C", root, "log", "develop", "--first-parent", "--merges", "--format=%H %s"], { encoding: "utf8" })
         .trim().split("\n").filter(Boolean);
       assert.equal(merges.length, 1, "exactly one merge commit on develop's first-parent chain");
@@ -5631,8 +5650,12 @@ test("goal-merge e2e — green suite: develop gets exactly ONE goal/GOAL-901 mer
         "the goal branch was deleted",
       );
       assert.equal(pendingGoalMerges(root).length, 0, "a landed merge is no longer pending");
-      // 泄漏判据（本任务的核心读数）：并入跑完后 TMPDIR 里一个 goal-merge-* 都不剩。
+      // 两个方向的清理判据（直接量 = 两个目录里实际剩下的条目）：
+      //  · TMPDIR 空 ⇒ 父根确实不在临时目录下（本任务要消掉的旧形态的回归负控制）；
+      //  · 新父根空且父根目录本身也收掉 ⇒ mkdtemp 父目录与新父根都不残留。
       assert.deepEqual(goalMergeEntriesIn(tmp), [], "成功并入后独占 TMPDIR 里不得残留任何 goal-merge-* 条目");
+      assert.deepEqual(goalMergeEntriesIn(base), [], "成功并入后 <root>/.quay/goal-merge-worktrees 下不留 mkdtemp 父目录");
+      assert.equal(fs.existsSync(base), false, "空的父根一并收掉（检出回到并入前的样子）");
 
       // ── gap-goal-merge-execution-writes-no-step-trace AC1 ────────────────────────────────────────
       // 「并入慢在哪一步」必须是直接量：每个**实际执行**的步骤在共享载体上恰有一对 begin/end，
@@ -5672,18 +5695,29 @@ test("goal-merge e2e — red suite: all refs unchanged, a goal-merge-result is w
       const devBefore = execFileSync("git", ["-C", root, "rev-parse", "develop"], { encoding: "utf8" }).trim();
       const tip = execFileSync("git", ["-C", root, "rev-parse", "goal/GOAL-901"], { encoding: "utf8" }).trim();
       const pending = pendingGoalMerges(root);
-      const r = await runGoalMergeFanIn({ ...gmOpts(root, ["bash", "-c", "echo boom; exit 1"]), request: pending[0].request });
+      // 运行中的正读数同样在这一臂取：红的是 suite，不是「worktree 没建在新父根下」。
+      const base = gmScratchDir(root);
+      const marker = path.join(tmp, "inrun-marker");
+      const probe = `ls -d "${base}"/goal-merge-${GM_GOAL}-*/wt > "${marker}" 2>&1; echo boom; exit 1`;
+      const r = await runGoalMergeFanIn({ ...gmOpts(root, ["bash", "-c", probe]), request: pending[0].request });
       assert.equal(r.outcome, "red");
       assert.equal(r.step, "suite");
+      const wtPath = fs.readFileSync(marker, "utf8").split("\n")[0].trim();
+      assert.ok(
+        wtPath.startsWith(`${base}/goal-merge-${GM_GOAL}-`) && wtPath.endsWith("/wt"),
+        `红的这一臂里 worktree 也在 <root>/.quay/goal-merge-worktrees/ 下（读数：${JSON.stringify(wtPath)}）`,
+      );
       assert.equal(execFileSync("git", ["-C", root, "rev-parse", "develop"], { encoding: "utf8" }).trim(), devBefore, "develop unchanged on red");
       assert.equal(execFileSync("git", ["-C", root, "rev-parse", "goal/GOAL-901"], { encoding: "utf8" }).trim(), tip, "goal branch unchanged on red");
       const results = readGoalMergeResults(root);
       assert.equal(results.length, 1);
       assert.equal(results[0].outcome, "red");
       assert.equal(results[0].tipSha, tip, "the result carries the attempted tip");
-      // 泄漏判据（红的这一臂）：失败的并入同样必须清掉自己的 mkdtemp 父目录——失败路径正是
-      // 2026-10-06 那 584 个空目录里 9 个真实条目的来源。
+      // 清理判据（红的这一臂）：失败的并入同样必须清掉自己的 mkdtemp 父目录与新父根——失败路径正是
+      // 2026-10-06 那 584 个空目录里 9 个真实条目的来源。TMPDIR 空 = 父根没退回 os.tmpdir()。
       assert.deepEqual(goalMergeEntriesIn(tmp), [], "suite 红的并入之后独占 TMPDIR 里不得残留任何 goal-merge-* 条目");
+      assert.deepEqual(goalMergeEntriesIn(base), [], "suite 红的并入之后新父根下不得残留 mkdtemp 父目录");
+      assert.equal(fs.existsSync(base), false, "红的这一臂也把空父根收掉");
 
       // gap-goal-merge-execution-writes-no-step-trace AC1（红的一臂）：轨迹里【最后一条】 `step-end`
       // 就是红的那一步（suite）且 `ok:false` —— ⛔ 不必再从 goal-merge-request / goal-merge-result 两个
@@ -5714,11 +5748,79 @@ test("goal-merge e2e — red suite: all refs unchanged, a goal-merge-result is w
       assert.equal(r2.outcome, "landed", "the retry after the fix lands");
       assert.match(execFileSync("git", ["-C", root, "log", "develop", "--first-parent", "--merges", "--format=%s"], { encoding: "utf8" }), /goal\/GOAL-901/);
 
-      // 两次并入（一红一绿）之后：既没有 goal-merge-* 残留，也没有误删不属于它的目录。
+      // 两次并入（一红一绿）之后：既没有 goal-merge-* 残留（两个位置都查），也没有误删不属于它的目录。
       assert.deepEqual(goalMergeEntriesIn(tmp), [], "两次并入之后独占 TMPDIR 里不得残留任何 goal-merge-* 条目");
+      assert.deepEqual(goalMergeEntriesIn(base), [], "两次并入之后新父根下不得残留 mkdtemp 父目录");
+      assert.equal(fs.existsSync(base), false, "两次并入之后空父根不残留");
       assert.equal(fs.existsSync(path.join(tmp, "keep-me")), true, "不属于并入的目录（keep-me）必须原样还在");
     });
   } finally { gmCleanup(root); }
+});
+
+// ── gap-goal-merge-worktree-root-tmp-ephemeral AC3 — 三条退出路径都不留 worktree/父目录 ────────────────
+//
+// 成功（上一条绿）、失败（上一条红）之外的第三条：**抛异常**。用不可加载的 ff 模块在 suite 之后抛，
+// 此时 worktree 与 mkdtemp 父目录都已存在 ⇒ 只有 finally 的收尾能清掉它们。直接量仍是目录里剩下什么
+// 与 `git worktree list`，⛔ 不是「有没有调 rmSync」。
+test("goal-merge e2e — a THROWN step still removes the worktree, its mkdtemp parent and the empty base; no stale registration remains", async () => {
+  const root = makeGoalMergeRepo("exception");
+  try {
+    await withExclusiveTmpdir(async (tmp) => {
+      const base = gmScratchDir(root);
+      const marker = path.join(tmp, "inrun-marker");
+      const probe = `ls -d "${base}"/goal-merge-${GM_GOAL}-*/wt > "${marker}" 2>&1; exit 0`;
+      const pending = pendingGoalMerges(root);
+      assert.equal(pending.length, 1, "the recorded request is pending");
+      const r = await runGoalMergeFanIn({
+        ...gmOpts(root, ["bash", "-c", probe]),
+        ffMergeModule: path.join(root, "no-such-ff-merge-module.ts"),
+        request: pending[0].request,
+      });
+      assert.equal(r.outcome, "red");
+      assert.equal(r.step, "exception", "the unloadable ff module is the exception this arm needs");
+      const wtPath = fs.readFileSync(marker, "utf8").split("\n")[0].trim();
+      assert.ok(
+        wtPath.startsWith(`${base}/goal-merge-${GM_GOAL}-`) && wtPath.endsWith("/wt"),
+        `抛异常之前 worktree 已建在新父根下（读数：${JSON.stringify(wtPath)}）`,
+      );
+      assert.deepEqual(goalMergeEntriesIn(tmp), [], "异常路径不得在 TMPDIR 留下 goal-merge-*");
+      assert.deepEqual(goalMergeEntriesIn(base), [], "异常路径不得留下 mkdtemp 父目录");
+      assert.equal(fs.existsSync(base), false, "异常路径也收掉空父根");
+      const wl = execFileSync("git", ["-C", root, "worktree", "list", "--porcelain"], { encoding: "utf8" });
+      assert.ok(!wl.includes("goal-merge-worktrees"), `git worktree list 不得残留并入 worktree（实测：${wl.trim()}）`);
+    });
+  } finally { gmCleanup(root); }
+});
+
+// ── AC2 — `QUAY_GOAL_MERGE_WORKTREE_ROOT` 覆盖：父根真的换了位置，且默认位置**不被触碰** ──────────────
+test("goal-merge e2e — QUAY_GOAL_MERGE_WORKTREE_ROOT relocates the scratch root and is cleaned up there", async () => {
+  const root = makeGoalMergeRepo("override");
+  const overrideBase = fs.mkdtempSync(path.join(os.tmpdir(), "gm-override-base-"));
+  const prev = process.env.QUAY_GOAL_MERGE_WORKTREE_ROOT;
+  process.env.QUAY_GOAL_MERGE_WORKTREE_ROOT = overrideBase;
+  try {
+    await withExclusiveTmpdir(async (tmp) => {
+      const marker = path.join(tmp, "inrun-marker");
+      const base = gmScratchDir(root);
+      const probe = `ls -d "${overrideBase}"/goal-merge-${GM_GOAL}-*/wt > "${marker}" 2>&1; exit 0`;
+      const pending = pendingGoalMerges(root);
+      assert.equal(pending.length, 1, "the recorded request is pending");
+      const r = await runGoalMergeFanIn({ ...gmOpts(root, ["bash", "-c", probe]), request: pending[0].request });
+      assert.equal(r.outcome, "landed");
+      const wtPath = fs.readFileSync(marker, "utf8").split("\n")[0].trim();
+      assert.ok(
+        wtPath.startsWith(`${overrideBase}/goal-merge-${GM_GOAL}-`) && wtPath.endsWith("/wt"),
+        `覆盖值成为父根（读数：${JSON.stringify(wtPath)}）`,
+      );
+      assert.equal(fs.existsSync(base), false, "覆盖生效时默认父根不会被创建/使用");
+      assert.deepEqual(goalMergeEntriesIn(overrideBase), [], "覆盖位置也不留 mkdtemp 父目录");
+    });
+  } finally {
+    if (prev === undefined) delete process.env.QUAY_GOAL_MERGE_WORKTREE_ROOT;
+    else process.env.QUAY_GOAL_MERGE_WORKTREE_ROOT = prev;
+    try { fs.rmSync(overrideBase, { recursive: true, force: true }); } catch { /* best-effort */ }
+    gmCleanup(root);
+  }
 });
 
 // ── gap-goal-merge-result-tip-identity-and-retry-cap AC2 — 结果事件的 tipSha 是【实际执行】的树 ─────
