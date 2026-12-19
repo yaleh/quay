@@ -1,7 +1,7 @@
 ---
 id: GOAL-921
 title: Quay 机械环在无事可做的路径上不支付固定开销，且每项成本下降都有同输入对照载体
-status: active
+status: achieved
 kind: goal
 origin: 用户 2026-12-18 裁定：(a) 复核后细化方案中的第 1–3 条合并为一个任务；(b) `tasks/-h.md`
   先出落点映射再退役；(c) goal 判据并行的对照实验可在 quay 自己的 goal 环上跑，算受控测量。命题与退出条件由同日实测支撑：--apply
@@ -9,6 +9,12 @@ origin: 用户 2026-12-18 裁定：(a) 复核后细化方案中的第 1–3 条�
   buildCandidate→depsReadyFor→depsReadinessFor→judgeDeps→readTaskStatusAtRef 与
   propagateDocBranchToDevelop→semanticSyncDocToDevelop→collectStatusAlignments→statusAtRef。
 activatedAt: 2026-12-18T04:54:39.436Z
+statusLog:
+  - at: 2026-12-19T19:04:30.539Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: all ACs achieved + sufficiency covered"
 ---
 ## 命题
 
