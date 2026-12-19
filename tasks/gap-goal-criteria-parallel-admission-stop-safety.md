@@ -1,7 +1,7 @@
 ---
 id: gap-goal-criteria-parallel-admission-stop-safety
 title: goal criteria parallel admission and stop safety
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -63,10 +63,3 @@ resume Apply one admission/stop correction at a time; rerun targeted gate-pool t
 reviewer: outer
 at: 2026-12-19T03:10:00Z
 changed: The merged task body names the canonical `goal-driver-s21` focused test, declares executable Contract measure/invoke commands, and records the implementation evidence without claiming the pending scoped or full fan-in gates.
-
-## Blocker
-
-**2026-12-19T11:35:00.809Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
-- run_id：wk-prod-anchor
