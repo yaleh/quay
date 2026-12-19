@@ -1,7 +1,7 @@
 ---
 id: gap-meta-coldstart-carrier-standby-routine-missing
 title: 把已落地的 cold-start 载体生产者登记进 quality driver 例程表，让 AC-994 在生产根上被刷新
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
