@@ -22,7 +22,9 @@
 //      production reading holds. Each required key is then broken in turn and must red it; a
 //      non-40-hex producer identity and an absent carrier are NOT-EVALUATED (exit 3), never pass.
 //   D  THE GOAL RECORD'S AC-994 CRITERION agrees with C on the same carrier (it is the real judge
-//      the goal store runs, so the carrier must satisfy BOTH).
+//      the goal store runs, so the carrier must satisfy BOTH), AND its producer guard makes a
+//      stale / older-producer / no-cadence / unbound carrier NOT-EVALUATED or red — never pass.
+//      Without that arm, a routine that stopped refreshing left AC-994 green forever (AC-1002).
 //   E  PRODUCER IDENTITY IS CONTENT, NOT SELF-REPORT — `producerSha` is `git hash-object` of the
 //      script, and one changed byte changes it.
 //   F  A BROKEN RUN DOES NOT OVERWRITE THE LAST HONEST CARRIER — a protocol that throws writes
@@ -259,7 +261,18 @@ test("D the goal record's AC-994 criterion agrees with the task's AC on the same
   const command = ac994Criterion();
   const green = greenShape(result.carrier);
 
-  writeCarrier(carrierFile, green);
+  // AC-994 carries a CONSUMER-SIDE producer guard on top of the content check (AC-1002's gap): the
+  // carrier only counts as current evidence when the producer identity matches the script on disk,
+  // a cadence is declared, and it was produced within 2× that interval. A live routine sets both
+  // (the routine's DEFAULT_INTERVAL_MINUTES=1440), so every pass/content arm must start from that
+  // shape — ⛔ never the bare one-shot producer output, whose `intervalMinutes` is null by design.
+  const current = (c) => {
+    c.producerBinding.intervalMinutes = 1440;
+    c.producerBinding.producedAt = new Date().toISOString();
+    return c;
+  };
+
+  writeCarrier(carrierFile, current(structuredClone(green)));
   const pass = runCriterion(command, tree);
   assert.equal(pass.status, 0, `AC-994 must evaluate on the production-shaped carrier:\n${pass.stderr}\n${pass.stdout}`);
 
@@ -270,15 +283,33 @@ test("D the goal record's AC-994 criterion agrees with the task's AC on the same
     ["report.actualClaudeMapReduce", (c) => { c.report.actualClaudeMapReduce = false; }],
     ["benchmark.concurrencyTested", (c) => { c.benchmark.concurrencyTested = [4, 16]; }],
   ]) {
-    const broken = structuredClone(green);
+    const broken = current(structuredClone(green));
     mutate(broken);
     writeCarrier(carrierFile, broken);
     assert.equal(runCriterion(command, tree).status, 1, `「${label}」 must FAIL AC-994`);
   }
 
+  // The freshness/binding guards — the consumer half AC-994 was missing (AC-1002's finding). A
+  // carrier written by a producer that no longer matches, or not refreshed by a live routine, is
+  // NOT-EVALUATED (3), never a verdict handed to a human as if the mechanism had answered; one that
+  // IS bound but stopped being refreshed is a real red (1), because the reading did get taken and
+  // is genuinely stale. Either way ⛔ never pass.
+  for (const [label, mutate, expected] of [
+    ["stale carrier beyond 2x its declared interval", (c) => { c.producerBinding.producedAt = new Date(Date.now() - (c.producerBinding.intervalMinutes * 2 + 120) * 60_000).toISOString(); }, 1],
+    ["an older producer's sha", (c) => { c.producerBinding.producerSha = "0".repeat(40); }, 3],
+    ["no declared interval", (c) => { c.producerBinding.intervalMinutes = null; }, 3],
+    ["no producerBinding", (c) => { delete c.producerBinding; }, 3],
+  ]) {
+    const broken = current(structuredClone(green));
+    mutate(broken);
+    writeCarrier(carrierFile, broken);
+    const verdict = runCriterion(command, tree);
+    assert.equal(verdict.status, expected, `「${label}」 must exit ${expected} under AC-994 (got ${verdict.status}):\n${verdict.stderr}`);
+  }
+
   fs.rmSync(carrierFile, { force: true });
   assert.equal(runCriterion(command, tree).status, 3, "an absent carrier must be NOT-EVALUATED for AC-994 too");
-  writeCarrier(carrierFile, green);
+  writeCarrier(carrierFile, current(structuredClone(green)));
 });
 
 // ── E ───────────────────────────────────────────────────────────────────────────────────────
