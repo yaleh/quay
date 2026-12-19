@@ -279,6 +279,10 @@ import {
 // this enumerator give the merge-surface path the SAME liveness judgment as the task-worktree path.
 import { enumerateProcs, cwdUnder } from "./worktree-process-reaper.ts";
 import { isDirectEntry, helpExit, readJsonLines } from "./gate-script-base.ts";
+// AC-995 PARITY VERDICT: deterministic JSON for the before/after comparison. Deep key-sort matters
+// here: the two arms are separate processes, and an insertion-order difference in a nested decision
+// object (`excluded`, `landing_blocked`) would otherwise read as a parity mismatch.
+import { canonicalJson } from "./canonical-json-lib.ts";
 import { TASK_STATUS, isTaskStatus } from "./task-status.ts";
 // DISPATCH-CAP SINGLE SOURCE (tasks/gap-execution-loop-p4-dispatch-productization AC1): the dispatch
 // concurrency cap derives from driver-config's defaultDriverConfig().worker.cap — the SAME single
@@ -407,6 +411,132 @@ export function computePoolFloor(cap = CONCURRENCY_CAP_DEFAULT, floorMult = POOL
   // the "obligation disappears when the machine is busy" channel is closed).
   const effectiveFloorCap = floorCap === undefined ? cap : Math.max(cap, floorCap);
   return effectiveFloorCap * floorMult;
+}
+
+// ── AC-995 PARITY SURFACE (gap-goal-ready-pool-parity-requires-all-eight-keys) ──────────────────
+// The A/B carrier's `parity` object is what the goal criterion reads. Two defects motivated this
+// tightened checker:
+//   1. the compared-key set was a FREE list owned by the producer, so a drifted producer could compare
+//      six or seven keys and still report zero mismatches; and
+//   2. a missing key was read as `json[key] ?? null`, which conflates "absent" with "explicitly null"
+//      — a surface that STOPPED emitting a decision field compared "equal" and passed.
+// This is the ONE home of the judgment. The compared set must be EXACTLY these eight keys and the
+// count must be exactly eight: six or seven compared keys can never pass. AC-995's live criterion
+// (`keys_compared>=6`) is deliberately NOT edited — an exact-eight reading satisfies it, so the
+// follow-up only strengthens the reading without touching the active ready-pool task or its ACs.
+// `promotions` is a report-array field, not a scalar; it is compared like every other key (deep JSON
+// equality) so that "省掉的只是等待，不是判定" stays a two-sided claim.
+export const PARITY_DECISION_KEYS = [
+  "pool",
+  "floor",
+  "deficit",
+  "dispatchable_disjoint",
+  "criterion_met",
+  "landing_blocked",
+  "excluded",
+  "promotions",
+] as const;
+
+export type ParityDecisionKey = (typeof PARITY_DECISION_KEYS)[number];
+
+/** The REQUIRED compared-key count — derived from the list, never a parallel literal. */
+export const PARITY_REQUIRED_KEY_COUNT = PARITY_DECISION_KEYS.length;
+
+/** The count gate, isolated so a weakened threshold (`>=6`) is detectable by its own assertion
+ *  rather than only through the aggregate verdict (AC4's mutation control). */
+export function parityCountIsExact(keysCompared: number): boolean {
+  return keysCompared === PARITY_REQUIRED_KEY_COUNT;
+}
+
+function hasOwnKey(o: unknown, key: string): boolean {
+  return !!o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, key);
+}
+
+export interface ReadyPoolParityComparison {
+  /** true iff the exact eight decision keys were compared, exactly once each, with zero mismatches. */
+  ok: boolean;
+  /** How many of the eight canonical keys were actually compared (present in BOTH surfaces). The
+   *  gate is `=== 8`; a seven-key control therefore fails on the COUNT, which is what makes a
+   *  weakened `>=6` threshold visible to the focused test. */
+  keys_compared: number;
+  expected_keys: string[];
+  requested_keys: string[];
+  compared_keys: string[];
+  /** Canonical keys not compared — omitted by the caller or absent from a surface. Reported (so the
+   *  control "identifies the omitted key") but never a SEPARATE gate: `keys_compared===8` subsumes
+   *  it, and a second gate would hide a weakened count. */
+  missing_keys: string[];
+  /** Requested keys outside the canonical eight. */
+  extra_keys: string[];
+  /** Keys requested more than once — "compared exactly once" is part of the contract. */
+  duplicate_keys: string[];
+  /** A NUMBER (not an array) on purpose: AC-995's live criterion reads `q.mismatches!==0`. */
+  mismatches: number;
+  mismatch_keys: string[];
+  keys: Record<string, { before: unknown; after: unknown; equal: boolean }>;
+}
+
+/** Compare the before/after decision surfaces. `requestedKeys` defaults to the canonical eight; a
+ *  caller that asks for fewer (the seven-key negative control) gets `ok:false` plus the omitted key
+ *  in `missing_keys`. Unknown/duplicate requests fail too — the contract is the exact set. */
+export function compareReadyPoolParity(
+  before: unknown,
+  after: unknown,
+  requestedKeys: readonly string[] = PARITY_DECISION_KEYS,
+): ReadyPoolParityComparison {
+  const canonical = [...PARITY_DECISION_KEYS] as string[];
+  const canonicalSet = new Set(canonical);
+  const requested: string[] = [];
+  const duplicateKeys: string[] = [];
+  const requestedSet = new Set<string>();
+  for (const raw of requestedKeys) {
+    const key = String(raw);
+    if (requestedSet.has(key)) { duplicateKeys.push(key); continue; }
+    requestedSet.add(key);
+    requested.push(key);
+  }
+  const extraKeys = requested.filter((k) => !canonicalSet.has(k));
+  const missingKeys: string[] = [];
+  const comparedKeys: string[] = [];
+  const mismatchKeys: string[] = [];
+  const detail: Record<string, { before: unknown; after: unknown; equal: boolean }> = {};
+  for (const key of canonical) {
+    if (!requestedSet.has(key) || !hasOwnKey(before, key) || !hasOwnKey(after, key)) {
+      missingKeys.push(key);
+      continue;
+    }
+    const b = (before as Record<string, unknown>)[key];
+    const a = (after as Record<string, unknown>)[key];
+    const equal = canonicalJson(b) === canonicalJson(a);
+    if (!equal) mismatchKeys.push(key);
+    comparedKeys.push(key);
+    detail[key] = { before: b ?? null, after: a ?? null, equal };
+  }
+  const keysCompared = comparedKeys.length;
+  return {
+    ok: parityCountIsExact(keysCompared) && mismatchKeys.length === 0 && extraKeys.length === 0 && duplicateKeys.length === 0,
+    keys_compared: keysCompared,
+    expected_keys: canonical,
+    requested_keys: requested,
+    compared_keys: comparedKeys,
+    missing_keys: missingKeys,
+    extra_keys: extraKeys,
+    duplicate_keys: duplicateKeys,
+    mismatches: mismatchKeys.length,
+    mismatch_keys: mismatchKeys,
+    keys: detail,
+  };
+}
+
+/** Validate a standalone parity fixture — the same judgment the producer applies to the real A/B
+ *  arms, reachable without a 3,582-task sandbox. Shape: `{ before, after, requested_keys? }`. */
+export function checkParityFixture(fixture: unknown): ReadyPoolParityComparison {
+  if (!fixture || typeof fixture !== "object") throw new Error("parity fixture must be a JSON object");
+  const f = fixture as { before?: unknown; after?: unknown; requested_keys?: unknown };
+  if (!f.before || typeof f.before !== "object") throw new Error("parity fixture needs a `before` object");
+  if (!f.after || typeof f.after !== "object") throw new Error("parity fixture needs an `after` object");
+  const requested = Array.isArray(f.requested_keys) ? (f.requested_keys as string[]) : [...PARITY_DECISION_KEYS];
+  return compareReadyPoolParity(f.before, f.after, requested);
 }
 
 // `MIN_SECTION_CHARS` (the per-section non-whitespace floor, mirroring quay-native store.ts) now
@@ -4899,9 +5029,13 @@ function main(argv) {
   let landingStalenessMs = LANDING_STALENESS_MS_DEFAULT;
   let landingBehindThreshold = LANDING_BEHIND_THRESHOLD_DEFAULT;
   let redWindowMin = RED_WINDOW_MIN_DEFAULT;
+  // AC-995 parity checker (gap-goal-ready-pool-parity-requires-all-eight-keys): validate a standalone
+  // parity fixture and exit 0 iff the exact eight decision keys were compared. Not part of the
+  // promotion/detector path — a caller that never passes the flag is byte-identically unchanged.
+  let parityFixturePath = null;
   const args = argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
-    helpExit(`usage: node --experimental-strip-types plugin/scripts/ready-pool-check.ts [--root <repo>] [--cap <n>] [--floor-mult <n>] [--floor-cap <n>] [--in-flight <ids>] [--closed-but-live <ids>] [--top <n>] [--targeted <id>] [--develop <ref>] [--integration <ref>] [--master <ref>] [--landing-staleness-ms <n>] [--landing-behind-threshold <n>] [--red-window-min <n>] [--apply] [--revaluate-apply] [--suite-slot-throttle] [--json]`);
+    helpExit(`usage: node --experimental-strip-types plugin/scripts/ready-pool-check.ts [--root <repo>] [--cap <n>] [--floor-mult <n>] [--floor-cap <n>] [--in-flight <ids>] [--closed-but-live <ids>] [--top <n>] [--targeted <id>] [--develop <ref>] [--integration <ref>] [--master <ref>] [--landing-staleness-ms <n>] [--landing-behind-threshold <n>] [--red-window-min <n>] [--apply] [--revaluate-apply] [--suite-slot-throttle] [--parity-check <fixture>] [--json]`);
   }
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--root") root = args[++i];
@@ -4925,6 +5059,9 @@ function main(argv) {
       closedButLiveIds = String(args[++i] || "").split(",").map((s) => s.trim()).filter(Boolean);
     } else if (args[i] === "--suite-slot-throttle") {
       suiteSlotThrottle = true;
+    } else if (args[i] === "--parity-check") {
+      parityFixturePath = String(args[++i] || "");
+      if (!parityFixturePath) { console.error("ready-pool-check: --parity-check needs a fixture path"); process.exit(2); }
     } else if (args[i] === "--promote") {
       // gap-ready-pool-unknown-flag-fail-open AC3: `--promote` is NOT a flag here — promote is
       // executed by `quay promote <id>` (the caller reads stdout `targeted_promotion`/`promotions`
@@ -4939,6 +5076,20 @@ function main(argv) {
       console.error(`ready-pool-check: unknown flag: ${args[i]} (run with --help for the full flag list)`);
       process.exit(2);
     }
+  }
+  // AC-995 PARITY CHECKER MODE. Short-circuits BEFORE any workspace read: a fixture is the whole
+  // input. Exit 0 iff the exact eight decision keys were compared with zero mismatches, 1 on a
+  // parity failure (the negative controls), 2 when the fixture itself cannot be read/shaped — an
+  // unreadable fixture must never be mistaken for a passing comparison.
+  if (parityFixturePath !== null) {
+    let fixture;
+    try { fixture = JSON.parse(fs.readFileSync(parityFixturePath, "utf8")); }
+    catch (e) { console.error(`ready-pool-check: cannot read --parity-check fixture ${parityFixturePath}: ${(e as Error).message}`); return 2; }
+    let result;
+    try { result = checkParityFixture(fixture); }
+    catch (e) { console.error(`ready-pool-check: invalid --parity-check fixture: ${(e as Error).message}`); return 2; }
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return result.ok ? 0 : 1;
   }
   const rootDir = root ? path.resolve(root) : repoRoot(process.cwd());
   const tasksDir = path.join(rootDir, "tasks");

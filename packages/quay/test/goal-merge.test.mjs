@@ -13,7 +13,15 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
-import { recordGoalMergeRequest, readGoalMergeRequests, pendingGoalMerges, stalledGoalMerges } from "../src/goal-merge.ts";
+import {
+  GOAL_MERGE_SAME_SIGNATURE_RETRY_CAP_DEFAULT,
+  goalMergeFailureSignature,
+  goalMergeSameSignatureStreak,
+  recordGoalMergeRequest,
+  readGoalMergeRequests,
+  pendingGoalMerges,
+  stalledGoalMerges,
+} from "../src/goal-merge.ts";
 
 const _dirs = [];
 test.after(() => {
@@ -46,12 +54,12 @@ function appendGoalEvent(root, acId, verdict) {
 /** Append a `goal-merge-result` event as the worker-driver's fan-in writes it (the shape
  *  `readGoalMergeResults` reads back). Lets a test stage an infrastructure-red ledger without running
  *  the whole merge. */
-function appendGoalMergeResult(root, { goalId = "GOAL-900", tipSha, requestEventId, timestamp, step = "suite" }) {
+function appendGoalMergeResult(root, { goalId = "GOAL-900", tipSha, requestEventId, timestamp, step = "suite", reason = "boom" }) {
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   fs.appendFileSync(ledgerPath(root), JSON.stringify({
-    id: `res-${requestEventId}`, item_id: goalId, pipeline_id: goalId, gate: "goal-merge-result",
-    actor: "quay-driver", verdict: "fail", timestamp,
-    payload: { outcome: "red", step, reason: "boom", tipSha, requestEventId, landedSha: null },
+    id: `res-${requestEventId}-${Math.random().toString(16).slice(2)}`, item_id: goalId, pipeline_id: goalId,
+    gate: "goal-merge-result", actor: "quay-driver", verdict: "fail", timestamp,
+    payload: { outcome: "red", step, reason, tipSha, requestEventId, landedSha: null },
   }) + "\n");
 }
 
@@ -184,12 +192,11 @@ test("pendingGoalMerges derives the request, and stops reporting it once merged 
   assert.equal(pendingGoalMerges(root).length, 0, "an ancestor goal branch is not pending");
 });
 
-test("pendingGoalMerges: a red result at a frozen tip does NOT retry, but a request NEWER than that result does (explicit human retry)", () => {
+test("pendingGoalMerges: a red at the current tip retries WITHIN the budget, a re-request is its own kind, and a moved tip starts over", () => {
   const root = makeRepo({ tag: "explicit-retry" });
   const tip = git(root, ["rev-parse", "goal/GOAL-900"]).trim();
 
-  // T0: a request, then a RED result at the SAME tip — an infrastructure red leaves the tip frozen, so
-  // the tip will never "advance to fix it" (the GOAL-904 shape this task is about).
+  // T0: a request, then a RED result at the SAME tip — the executed tree is the current tip.
   recordGoalMergeRequest({ root, goalId: "GOAL-900", reason: "first request", now: () => new Date("2026-01-01T00:00:00.000Z") });
   const firstReq = requestEvents(root)[0];
   assert.ok(firstReq?.payload?.eventId, "the first request carries an eventId");
@@ -197,29 +204,117 @@ test("pendingGoalMerges: a red result at a frozen tip does NOT retry, but a requ
     tipSha: tip, requestEventId: firstReq.payload.eventId, timestamp: "2026-01-01T00:05:00.000Z",
   });
 
-  // No new request ∧ tip unchanged ⇒ NOT pending (ruling ⑳: re-running the same tree is a flake roll).
-  assert.equal(pendingGoalMerges(root).length, 0, "tip unchanged + no new request ⇒ not retried");
+  // The SAME tree just went red: it is retried, but it is a BUDGETED retry (1 of the cap), ⛔ not an
+  // unbounded one — the log must be able to tell this apart from a first attempt or a moved tip.
+  const first = pendingGoalMerges(root);
+  assert.equal(first.length, 1, "the first red at the current tip is retried within the budget");
+  assert.equal(first[0].retry.kind, "same-signature-retry");
+  assert.equal(first[0].retry.attempts, 1, "one attempt recorded at this (tip, signature)");
+  assert.equal(first[0].retry.cap, GOAL_MERGE_SAME_SIGNATURE_RETRY_CAP_DEFAULT);
 
-  // A strictly-LATER request event (same tip) IS the human's explicit retry ⇒ pending.
+  // A strictly-LATER request event (same tip) IS the human's explicit retry ⇒ its own kind.
   recordGoalMergeRequest({ root, goalId: "GOAL-900", reason: "retry after the infra red", now: () => new Date("2026-01-01T00:10:00.000Z") });
   const pendingAfterRerequest = pendingGoalMerges(root);
   assert.equal(pendingAfterRerequest.length, 1, "a request newer than the last red result is an explicit retry");
   assert.equal(pendingAfterRerequest[0].goalId, "GOAL-900");
+  assert.equal(pendingAfterRerequest[0].retry.kind, "explicit-rerequest", "the re-request is its own kind, not a budgeted retry");
 
-  // The re-request is consumed once a NEWER result records that it ran (same tip, so nothing pends).
+  // The re-request is consumed once a NEWER result records that it ran: same tip + same signature ⇒
+  // back to a budgeted retry (2 of the cap), which is what makes an explicit re-request cost ONE
+  // attempt rather than resetting the budget.
   const latestReq = requestEvents(root).at(-1);
   appendGoalMergeResult(root, {
     tipSha: tip, requestEventId: latestReq.payload.eventId, timestamp: "2026-01-01T00:15:00.000Z",
   });
-  assert.equal(pendingGoalMerges(root).length, 0, "the re-request was consumed by a newer result at the same tip");
+  const consumed = pendingGoalMerges(root);
+  assert.equal(consumed.length, 1, "the re-request was consumed by the newer result; the budget still has room");
+  assert.equal(consumed[0].retry.kind, "same-signature-retry");
+  assert.equal(consumed[0].retry.attempts, 2, "two consecutive same-signature attempts at this tip");
 
-  // Ruling ⑳'s other half is UNCHANGED: advancing the tip retries even with no new request.
+  // Ruling ⑳'s other half: advancing the tip is a NEW tree ⇒ pending as `tip-advanced`, budget reset.
   git(root, ["checkout", "-q", "goal/GOAL-900"]);
   fs.writeFileSync(path.join(root, "fix.txt"), "fix\n");
   git(root, ["add", "-A"]);
   git(root, ["commit", "-q", "-m", "fix the suite"]);
   git(root, ["checkout", "-q", "develop"]);
-  assert.equal(pendingGoalMerges(root).length, 1, "tip advanced ⇒ retried (existing rule unchanged)");
+  const advanced = pendingGoalMerges(root);
+  assert.equal(advanced.length, 1, "tip advanced ⇒ retried (ruling ⑳ unchanged)");
+  assert.equal(advanced[0].retry.kind, "tip-advanced");
+  assert.equal(advanced[0].retry.attempts, 0, "a new tree starts with an empty budget");
+});
+
+test("same-signature cap: 3 consecutive same-signature reds at one tip stop the auto-retry, and a CHANGED signature or a moved tip resumes it", () => {
+  const root = makeRepo({ tag: "retry-cap" });
+  const tip = git(root, ["rev-parse", "goal/GOAL-900"]).trim();
+  recordGoalMergeRequest({ root, goalId: "GOAL-900", reason: "mature enough now", now: () => new Date("2026-01-01T00:00:00.000Z") });
+  const req = requestEvents(root)[0].payload.eventId;
+  const red = (timestamp, reason = "✖ AC2 — the registry is gitignored (12.027294ms)") =>
+    appendGoalMergeResult(root, { tipSha: tip, requestEventId: req, timestamp, reason });
+
+  // Two same-signature reds at the same tip: still pending, attempts counted.
+  red("2026-01-01T00:05:00.000Z");
+  red("2026-01-01T00:15:00.000Z", "✖ AC2 — the registry is gitignored (9.463853ms)");
+  const before = pendingGoalMerges(root);
+  assert.equal(before.length, 1, "two same-signature attempts are still under the cap");
+  assert.equal(before[0].retry.attempts, 2, "the timing suffix (12ms vs 9ms) must NOT make it a new signature");
+
+  // The third: the cap is reached ⇒ NOT pending; the stalled reading still reports it, CAPPED.
+  red("2026-01-01T00:25:00.000Z", "✖ AC2 — the registry is gitignored (14.936628ms)");
+  assert.equal(pendingGoalMerges(root).length, 0, "three consecutive same-signature reds at one tip ⇒ capped");
+  const stalled = stalledGoalMerges(root);
+  assert.equal(stalled.length, 1, "a capped red is still a stalled merge (the needs-human signal)");
+  assert.equal(stalled[0].goalId, "GOAL-900");
+  assert.equal(stalled[0].retry.attempts, 3);
+  assert.equal(stalled[0].retry.capped, true, "stalled.retry.capped marks the state that stops the loop");
+
+  // Negative control (硬规则 4 推论三): the SAME ledger under a higher cap IS pending — so the cap is
+  // what removed it, not some independent condition that happens to be false in this fixture.
+  const higher = pendingGoalMerges(root, { sameSignatureRetryCap: 10 });
+  assert.equal(higher.length, 1, "the same ledger under cap=10 is pending ⇒ the cap is the deciding input");
+  assert.equal(stalledGoalMerges(root, { sameSignatureRetryCap: 10 })[0].retry.capped, false);
+
+  // A DIFFERENT failure signature is new information ⇒ the streak resets and one more attempt runs.
+  red("2026-01-01T00:35:00.000Z", "✖ AC5 — a different assertion fails (1.614572ms)");
+  const changed = pendingGoalMerges(root);
+  assert.equal(changed.length, 1, "a changed signature restores pending");
+  assert.equal(changed[0].retry.kind, "same-signature-retry");
+  assert.equal(changed[0].retry.attempts, 1, "the streak restarts at the new signature");
+  const changedStalled = stalledGoalMerges(root);
+  assert.equal(changedStalled[0].retry.capped, false, "not capped at a fresh signature");
+
+  // A moved tip also restores pending (the repair path of ruling ⑳), even with the same signature.
+  git(root, ["checkout", "-q", "goal/GOAL-900"]);
+  fs.writeFileSync(path.join(root, "fix.txt"), "fix\n");
+  git(root, ["add", "-A"]);
+  git(root, ["commit", "-q", "-m", "advance the tip"]);
+  git(root, ["checkout", "-q", "develop"]);
+  assert.equal(pendingGoalMerges(root)[0]?.retry.kind, "tip-advanced", "a moved tip restores pending");
+});
+
+test("same-signature cap: a NEW human request unfreezes a capped goal for exactly one more attempt (⛔ never wedged)", () => {
+  const root = makeRepo({ tag: "unfreeze" });
+  const tip = git(root, ["rev-parse", "goal/GOAL-900"]).trim();
+  const first = recordGoalMergeRequest({ root, goalId: "GOAL-900", reason: "first request", now: () => new Date("2026-01-01T00:00:00.000Z") });
+  const firstId = first.request.eventId;
+  appendGoalMergeResult(root, { tipSha: tip, requestEventId: firstId, timestamp: "2026-01-01T00:05:00.000Z", reason: "boom assertion" });
+  appendGoalMergeResult(root, { tipSha: tip, requestEventId: firstId, timestamp: "2026-01-01T00:15:00.000Z", reason: "boom assertion" });
+  appendGoalMergeResult(root, { tipSha: tip, requestEventId: firstId, timestamp: "2026-01-01T00:25:00.000Z", reason: "boom assertion" });
+  assert.equal(pendingGoalMerges(root).length, 0, "capped after three identical attempts");
+
+  // AC3: a NEW request event (new eventId) is the human's explicit retry — the cap must not wedge it.
+  const second = recordGoalMergeRequest({ root, goalId: "GOAL-900", reason: "retry now, I fixed something", now: () => new Date("2026-01-01T00:40:00.000Z") });
+  assert.notEqual(second.request.eventId, firstId, "a re-request is a NEW eventId");
+  const unfrozen = pendingGoalMerges(root);
+  assert.equal(unfrozen.length, 1, "a new request unfreezes the capped goal");
+  assert.equal(unfrozen[0].retry.kind, "explicit-rerequest");
+
+  // It runs exactly ONE more time: the attempt records the new request id, and the same signature puts
+  // it back at the cap (⛔ no unbounded loop, ⛔ no permanent wedge — a further request unfreezes again).
+  appendGoalMergeResult(root, { tipSha: tip, requestEventId: second.request.eventId, timestamp: "2026-01-01T00:45:00.000Z", reason: "boom assertion" });
+  assert.equal(pendingGoalMerges(root).length, 0, "the re-quested attempt red again ⇒ capped again");
+  const third = recordGoalMergeRequest({ root, goalId: "GOAL-900", reason: "still failing, but retry once more", now: () => new Date("2026-01-01T01:00:00.000Z") });
+  assert.equal(pendingGoalMerges(root).length, 1, "a later request unfreezes it again ⇒ not permanently wedged");
+  assert.notEqual(third.request.eventId, second.request.eventId);
 });
 
 test("readGoalMergeRequests reads back the recorded request", () => {
@@ -240,16 +335,44 @@ test("stalledGoalMerges reports a red merge whose branch still exists, and stops
   const req = requestEvents(root)[0];
   appendGoalMergeResult(root, { tipSha: tip, requestEventId: req.payload.eventId, timestamp: "2026-01-01T00:05:00.000Z" });
 
-  // The tip is frozen at the red attempt, so pendingGoalMerges would NOT retry — but the red is still
-  // a stalled merge that must file a gap.
-  assert.equal(pendingGoalMerges(root).length, 0, "tip unchanged ⇒ not pending (the deadlock shape)");
+  // One red inside the budget is BOTH pending (the loop will try again) and stalled (a red exists).
+  // `retry.capped:false` is what keeps the two readings from contradicting each other.
+  assert.equal(pendingGoalMerges(root).length, 1, "one red is still inside the retry budget");
   const stalled = stalledGoalMerges(root);
   assert.equal(stalled.length, 1);
   assert.equal(stalled[0].goalId, "GOAL-900");
   assert.equal(stalled[0].result.outcome, "red");
   assert.equal(stalled[0].tipSha, tip);
+  assert.equal(stalled[0].retry.capped, false, "not capped ⇒ the loop is still retrying it");
 
   // Landing the branch removes it from the stalled set (ancestor of develop ⇒ no longer red-pending).
   git(root, ["merge", "-q", "--no-ff", "goal/GOAL-900", "-m", "merge goal"]);
   assert.equal(stalledGoalMerges(root).length, 0, "an ancestor goal branch is not stalled");
+});
+
+test("goalMergeFailureSignature: step + first reason line, with run-to-run timings normalized away", () => {
+  const mk = (reason, step = "suite", outcome = "red") => ({ outcome, step, reason });
+  const a = goalMergeFailureSignature(mk("✖ AC2 — registry (12.027294ms)\nfull-suite-runner: FINAL state=red durationMs=630429 exit=1"));
+  const b = goalMergeFailureSignature(mk("✖ AC2 — registry (9.463853ms)\nfull-suite-runner: FINAL state=red durationMs=604221 exit=1"));
+  assert.equal(a, b, "the same assertion with different timings is ONE signature");
+  assert.match(a, /^suite :: ✖ AC2 — registry/);
+  assert.match(a, /\(<ms>\)/, "the per-test timing is normalized");
+  assert.notEqual(a, goalMergeFailureSignature(mk("✖ AC3 — another assertion (1.2ms)")), "a different failure line is a different signature");
+  assert.notEqual(a, goalMergeFailureSignature(mk("✖ AC2 — registry (1ms)", "merge-conflict")), "the step is part of the signature");
+  assert.equal(goalMergeFailureSignature(mk(null, null, "landed")), "", "a landed attempt carries no failure signature");
+
+  assert.deepEqual(
+    goalMergeSameSignatureStreak([]),
+    { attempts: 0, signature: "", tipSha: "" },
+    "no attempts ⇒ an explicit zero reading",
+  );
+  assert.equal(
+    goalMergeSameSignatureStreak([
+      { outcome: "red", step: "suite", reason: "x", tipSha: "t0" },
+      { outcome: "red", step: "suite", reason: "x", tipSha: "t1" },
+      { outcome: "red", step: "suite", reason: "x", tipSha: "t1" },
+    ]).attempts,
+    2,
+    "only the trailing run at ONE tip counts",
+  );
 });
