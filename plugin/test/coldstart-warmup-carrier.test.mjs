@@ -27,6 +27,9 @@
 //      script, and one changed byte changes it.
 //   F  A BROKEN RUN DOES NOT OVERWRITE THE LAST HONEST CARRIER — a protocol that throws writes
 //      nothing, leaving the previous carrier byte-identical.
+//   G  THE RUN LEAVES NO UNTRACKED PATH — both things a real run writes (the carrier and the fixture
+//      tree) are gitignored, and the check that says so can also say NO. Without this, taking the
+//      production measurement dirties the checkout and fan-in's clean-tree `ff` refuses every task.
 //
 // Run: scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs
 
@@ -323,4 +326,25 @@ test("F a broken run leaves the last honest carrier untouched", async () => {
   assert.equal(failed.written, false, "a protocol that could not run must not write a carrier");
   assert.notEqual(failed.error, null, "the failure is returned by name");
   assert.equal(fs.readFileSync(carrierFile, "utf8"), before, "the previous carrier is byte-identical after the broken run");
+});
+
+// ── G ───────────────────────────────────────────────────────────────────────────────────────
+// A real `--run` writes TWO paths under the workspace: the carrier AC-994 reads, and the fixture
+// tree. Both must be gitignored — measured 2026-12-19: one full protocol run left 1,344 fixture
+// files (8.1 MB) plus the carrier as UNTRACKED, and this repo has no `.quay/` catch-all, so a taken
+// measurement would dirty the checkout and make fan-in's clean-tree `ff` refuse every task. The
+// rules live in the root `.gitignore` (ONE source of truth, ⛔ not retyped here — only the paths are).
+test("G a real run writes nothing untracked: the carrier and the fixture tree are gitignored", () => {
+  const ignoreVerdict = (rel) => spawnSync("git", ["check-ignore", "-q", rel], { cwd: REPO_ROOT }).status;
+  const written = [
+    COLDSTART_CARRIER_FILE,
+    path.posix.join(path.posix.dirname(COLDSTART_CARRIER_FILE), "coldstart", "production", "ws-a", "tasks", "probe.md"),
+  ];
+  for (const rel of written) {
+    assert.equal(ignoreVerdict(rel), 0, `${rel} is WRITTEN by a real run but NOT gitignored — the run would leave an untracked path (add a per-carrier rule to the root .gitignore)`);
+  }
+  // The other half of the reading (hard rule 2): the SAME predicate must be able to answer NO on a
+  // path a run does not write, otherwise `0` above is not a measurement of anything.
+  const control = path.posix.join("tasks", `${TASK_ID}.md`);
+  assert.equal(ignoreVerdict(control), 1, `control ${control} must NOT be ignored — the check cannot distinguish "ignored" from "always 0"`);
 });
