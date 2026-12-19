@@ -379,8 +379,12 @@
     {
       "name": "journal.jsonl",
       "kind": "jsonl-log",
-      "owner": "packages/quay/src/cli/semantic-warmup.ts",
-      "readers": ["packages/quay/src/cli/semantic-warmup.ts"]
+      "owner": "packages/quay/src/core/semantic-warmup-carriers.ts",
+      "readers": [
+        "packages/quay/src/core/semantic-warmup-carriers.ts",
+        "packages/quay/src/cli/semantic-warmup.ts",
+        "packages/quay/src/report/report-service.ts"
+      ]
     },
     {
       "name": "live-state.json",
