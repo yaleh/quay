@@ -3,7 +3,7 @@ id: gap-goal920-exit-condition5-isolation-and-preview-coverage-uncovered
 title: GOAL-920 充分性 insufficient 跨整轮未变：退出条件⑤的「任务/缓存/失败相互隔离」与「warmup preview 显示
   snapshot 与覆盖率」在域六条 AC 零读数（隔离 0/6、覆盖率 0/6，AC-994 的 criterion 只读 11 个总布尔、不读
   warmup.workspaces 也不读 partialAccess.preview）⇒ 提 option (a)：新加一条 AC（候选 AC-1002）
-status: todo
+status: ready
 labels:
   - gap
   - defect
