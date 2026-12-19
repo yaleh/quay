@@ -29,7 +29,7 @@ resume    Apply one admission/stop correction at a time; rerun targeted gate-poo
 
 ## AC
 
-- [x] AC1 `node --test plugin/test/goal-driver.test.mjs` exits 0 with a positive branch-backfill case proving an eligible later criterion fills the available slot after exclusions.
+- [x] AC1 `node --test plugin/test/goal-driver-s21.test.mjs` exits 0 with a positive branch-backfill case proving an eligible later criterion fills the available slot after exclusions.
 - [x] AC2 In production-path tests, pre-merge-excluded entries at first, middle, and last positions each produce zero gate starts; assertions compare started ids against exclusions and run all three positions.
 - [x] AC3 With multiple gates in flight, abort/stop settles the round only after each started promise is observed; a later-rejecting in-flight gate is caught/recorded and causes the test to fail if silently dropped.
 - [x] AC4 A production-versus-A/B selection test uses the same criterion-selection/backfill source and asserts identical ordered selected ids for a fixture containing excluded entries and backfill candidates.
@@ -44,12 +44,12 @@ resume    Apply one admission/stop correction at a time; rerun targeted gate-poo
 ## Touches
 
 - `plugin/scripts/goal-driver.ts`
-- `plugin/test/goal-driver.test.mjs`
+- `plugin/test/goal-driver-s21.test.mjs`
 - `tasks/gap-goal-criteria-parallel-admission-stop-safety.md`
 
 ## Evidence
 
 - Implementation commit: `c4da2cb21` (`goal-driver: apply pre-merge exclusion before pool admission, observe every started gate through stop, share one criterion-selection source`).
-- Focused command run in the retained task worktree after restoring the committed test path: `node --test plugin/test/goal-driver.test.mjs` — 8 tests passed, 0 failed, 0 cancelled, wall time 6.6s.
+- Focused command run in the retained task worktree after moving the test into the canonical `-s21` shard and adding `after()` cleanup for both mkdtemp roots: `node --test plugin/test/goal-driver-s21.test.mjs` — 8 tests passed, 0 failed, 0 cancelled, wall time 6.9s.
 - AC1–AC5 are backed by the named tests in that committed test file: AC1 one backfill case; AC2 first/middle/last exclusion cases; AC3 multiple in-flight gates plus late rejection; AC4 production/A-B ordered selection parity; AC5 trace round-trip and recomputed invariants.
-- The test-generated trace is written to an isolated temporary workspace and reread before assertions; no hand-authored production evidence was used. Full scoped gate and mechanical fan-in remain pending and are intentionally not claimed here.
+- The test-generated trace is written to an isolated temporary workspace and reread before assertions; all fixture roots are removed by the test file's `after()` cleanup. No hand-authored production evidence was used. Full scoped gate and mechanical fan-in remain pending and are intentionally not claimed here.
