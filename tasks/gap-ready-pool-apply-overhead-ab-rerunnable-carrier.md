@@ -1,7 +1,7 @@
 ---
 id: gap-ready-pool-apply-overhead-ab-rerunnable-carrier
 title: AC-995：零晋升 --apply 开销 A/B 载体必须由仓库脚本可独立重跑（同 3,582 输入、shim 计数、判定面对照）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
