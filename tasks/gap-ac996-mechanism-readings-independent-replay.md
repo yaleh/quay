@@ -59,7 +59,6 @@ resume    先落校验器与其负控制（可在实现未落地时独立变红�
 
 ## Touches
 
-- `scripts/ready-pool-overhead-replay.mjs`
-- `scripts/ready-pool-overhead-replay.test.mjs`
-- `.quay/ready-pool-apply-overhead-ab.json`
+- `scripts/ready-pool-overhead-replay.mjs` (new)
+- `scripts/ready-pool-overhead-replay.test.mjs` (new)
 - `tasks/gap-ac996-mechanism-readings-independent-replay.md`
