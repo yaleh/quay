@@ -57,6 +57,20 @@ import {
 import { repoRoot, mainCheckoutRoot } from "../scripts/repo-root.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+let _productionSnapshot;
+let _productionAnalysis;
+function productionSnapshot() {
+  if (_productionSnapshot) return _productionSnapshot;
+  const main = mainCheckoutRoot(HERE) || repoRoot(HERE);
+  const carrier = path.join(main, ".quay", "worker-outcome.jsonl");
+  if (!fs.existsSync(carrier)) return null;
+  _productionSnapshot = buildDataset({ root: main });
+  return _productionSnapshot;
+}
+function productionAnalysis(ds) {
+  _productionAnalysis ??= analyseDataset(ds, { minBinN: 10, permutations: 100 });
+  return _productionAnalysis;
+}
 
 // ── tmp-dir carrier (the tmp-leak-pairing-check contract) ─────────────────────────────────────────
 // Every synthetic-repo dir is registered here and removed once at the end of the file. A mkdtemp
@@ -475,15 +489,15 @@ test("AC1: the real corpus yields ≥600 analysable tasks with the full field se
   // The carrier is a gitignored RUNTIME artifact: it lives in the MAIN checkout, and a task
   // worktree does not receive it (.worktreeinclude deliberately copies only config.yml + vendor
   // dist). Resolve the main checkout, exactly as the script itself does.
-  const main = repoRoot(HERE) === "" ? "" : (mainCheckoutRoot(HERE) || repoRoot(HERE));
+  const main = mainCheckoutRoot(HERE) || repoRoot(HERE);
   const carrier = path.join(main, ".quay", "worker-outcome.jsonl");
-  if (!fs.existsSync(carrier)) {
+  const ds = productionSnapshot();
+  if (!ds) {
     // LOUD skip: an absent carrier is NOT-EVALUATED, and the code below still asserts the ≥600
     // floor whenever it IS present (every production host has it — the loop writes it every round).
     t.diagnostic(`NOT-EVALUATED: production carrier absent at ${carrier} — the ≥600-task reading is unverified on this host`);
     return;
   }
-  const ds = buildDataset({ root: main });
   assert.ok(
     ds.population.analysable >= 600,
     `AC1 requires ≥600 analysable tasks on the REAL corpus; got ${ds.population.analysable} (of ${ds.population.taskFiles} task files, ${ds.outcomes.totalRecords} outcome records)`,
@@ -512,10 +526,9 @@ test("AC1: the real corpus yields ≥600 analysable tasks with the full field se
 });
 
 test("AC2: on the real corpus, EVERY under-sampled bin has null statistics", () => {
-  const main = mainCheckoutRoot(HERE) || repoRoot(HERE);
-  if (!fs.existsSync(path.join(main, ".quay", "worker-outcome.jsonl"))) return; // NOT-EVALUATED
-  const ds = buildDataset({ root: main });
-  const an = analyseDataset(ds, { minBinN: 10, permutations: 100 });
+  const ds = productionSnapshot();
+  if (!ds) return; // NOT-EVALUATED: production carrier absent
+  const an = productionAnalysis(ds);
   let checked = 0;
   for (const f of an.factors) {
     for (const g of f.groups) {
@@ -532,10 +545,9 @@ test("AC2: on the real corpus, EVERY under-sampled bin has null statistics", () 
 });
 
 test("AC3+AC4: the real-corpus analysis is internally consistent", () => {
-  const main = mainCheckoutRoot(HERE) || repoRoot(HERE);
-  if (!fs.existsSync(path.join(main, ".quay", "worker-outcome.jsonl"))) return; // NOT-EVALUATED
-  const ds = buildDataset({ root: main });
-  const an = analyseDataset(ds, { minBinN: 10, permutations: 100 });
+  const ds = productionSnapshot();
+  if (!ds) return; // NOT-EVALUATED: production carrier absent
+  const an = productionAnalysis(ds);
   const p = an.factors.find((f) => f.factor === "touchesFileCount").permutation;
   assert.ok(p, "the headline factor carries its permutation null");
   assert.ok(p.nullP50 <= p.nullP95 && p.nullP95 <= p.nullP99 && p.nullP99 <= p.nullMax, "the null quantiles are ordered");

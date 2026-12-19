@@ -258,7 +258,9 @@ test("AC5 regression: on an N=2000 store the cached call BYPASSES the store read
 
   // The first call is COLD and both asserts the fixture and populates the cache — it is deliberately
   // not one of the measured runs (a cold call is the thing the cache exists to avoid paying for).
+  const fixtureStarted = performance.now();
   assert.equal(run().r.scanned, N, `fixture precondition: ${N} tasks scanned`);
+  const fixtureMs = performance.now() - fixtureStarted;
 
   // Two INTERLEAVED arms per iteration, so JIT state and page cache are shared — the comparison is
   // "the same work with the cache vs without", not "this commit vs that commit". Each arm also reports
@@ -267,12 +269,18 @@ test("AC5 regression: on an N=2000 store the cached call BYPASSES the store read
   const uncachedMs = [];
   let cachedReads = 0;
   let uncachedReads = 0;
+  const cachedShimMs = [];
+  const uncachedShimMs = [];
   for (let i = 0; i < 2; i++) {
     let ms = 0;
+    const shimStarted = performance.now();
     cachedReads += countGitBlobReads(() => { ms = run().ms; });
+    cachedShimMs.push(Math.max(0, performance.now() - shimStarted - ms));
     cachedMs.push(ms);
     ms = 0;
+    const uncachedShimStarted = performance.now();
     uncachedReads += countGitBlobReads(() => withCacheOff(() => { ms = run().ms; }));
+    uncachedShimMs.push(Math.max(0, performance.now() - uncachedShimStarted - ms));
     uncachedMs.push(ms);
   }
   const tCached = Math.min(...cachedMs);
@@ -282,7 +290,7 @@ test("AC5 regression: on an N=2000 store the cached call BYPASSES the store read
   // Report BOTH readings on the PASSING path too — a green run whose numbers nobody can see is the
   // "structure without a reading" shape this repo keeps re-learning (硬规则 3b). The wall-clock ratio
   // stays a DIAGNOSTIC only: it drifts with host load, which is exactly why it is no longer asserted.
-  t.diagnostic(`AC5 N=${N}: cached=${tCached}ms uncached=${tUncached}ms ratio=${ratio.toFixed(2)} · task-blob reads cached=${cachedReads} uncached=${uncachedReads} (pre-fix: the kill-switch was a no-op so BOTH arms read the whole store)`);
+  t.diagnostic(`AC5 N=${N}: fixture+warmup=${fixtureMs.toFixed(1)}ms; cached=${tCached}ms uncached=${tUncached}ms ratio=${ratio.toFixed(2)}; shim=${cachedShimMs.map((x) => x.toFixed(1)).join(",")}/${uncachedShimMs.map((x) => x.toFixed(1)).join(",")}ms · task-blob reads cached=${cachedReads} uncached=${uncachedReads} (pre-fix: the kill-switch was a no-op so BOTH arms read the whole store)`);
 
   // DETERMINISTIC assertion: the cached arm is served from the content-addressed cache, so it reads
   // (near-)nothing; the bypass arm (kill-switch on) must read the whole store, one task file per id.

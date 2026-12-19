@@ -132,6 +132,7 @@ import { computeDesiredBand, type BandName } from "./cap-from-gate.ts";
 // (`readAllRecords`: segment order + `segments.json` + gunzip). ⛔ A second segment-iteration /
 // gunzip implementation here would be a second home free to disagree with what retention writes.
 import { readAllRecords } from "./carrier-retention.ts";
+import { readGitObjectsAt } from "./git-object-batch.ts";
 // AC-983: carriers are gitignored runtime state — a task worktree does not have them. The SAME
 // resolution convention every carrier reader in the tree uses (`--root` → QUAY_MAIN_CHECKOUT → repoRoot).
 import { resolveCarrierRoot } from "./perfile-failure-rate.ts";
@@ -597,40 +598,7 @@ export function frontmatterOf(content: string): string | null {
 /** `git cat-file --batch` for N `<rev>:<path>` specs in ONE subprocess. A missing object answers
  *  `null` (a distinguishable "unreadable"), never an empty string ("read fine, empty file"). */
 export function readObjectsAt(root: string, specs: string[]): (string | null)[] {
-  if (specs.length === 0) return [];
-  let out: Buffer;
-  try {
-    out = execFileSync("git", ["-C", root, "cat-file", "--batch"], {
-      input: specs.map((s) => `${s}\n`).join(""),
-      maxBuffer: 1 << 30,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-  } catch {
-    return specs.map(() => null);
-  }
-  const results: (string | null)[] = [];
-  let pos = 0;
-  const NL = 0x0a;
-  for (let i = 0; i < specs.length; i++) {
-    const nl = out.indexOf(NL, pos);
-    if (nl < 0) {
-      // The stream ended early: every remaining spec is UNREADABLE, not empty.
-      while (results.length < specs.length) results.push(null);
-      break;
-    }
-    const header = out.toString("utf8", pos, nl);
-    const parts = header.split(" ");
-    if (parts.length === 3 && /^(blob|tree|commit|tag)$/.test(parts[1]!) && Number.isFinite(Number(parts[2]))) {
-      const size = Number(parts[2]);
-      const start = nl + 1;
-      results.push(out.toString("utf8", start, start + size));
-      pos = start + size + 1; // the batch stream appends one LF after each object body
-    } else {
-      results.push(null); // "<spec> missing" / "ambiguous" — unreadable, never ""
-      pos = nl + 1;
-    }
-  }
-  return results;
+  return readGitObjectsAt(root, specs);
 }
 
 /** First done-flip commit (chronologically, on the target branch) whose OWN `tasks/<id>.md`
