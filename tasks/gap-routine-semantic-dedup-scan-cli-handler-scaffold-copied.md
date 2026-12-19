@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-cli-handler-scaffold-copied
 title: "semantic-dedup-scan: Identical stdout/stderr/exitCode scaffold around
   runX(flags, resolveRoot(flags.root)); the same block recurs in
   cli/driver.ts:180/191/235 and cli/report.ts:478"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
