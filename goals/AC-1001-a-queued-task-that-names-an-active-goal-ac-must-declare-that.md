@@ -3,7 +3,7 @@ id: AC-1001
 title: A queued task that names an ACTIVE goal AC must declare that AC's
   goal_ac, so the AC→task ownership reading cannot report 'absent' while the
   work is queued
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: node -e "const fs=require('fs');const active=new Set();for(const f of
@@ -49,6 +49,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-19T17:57:15.020Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
