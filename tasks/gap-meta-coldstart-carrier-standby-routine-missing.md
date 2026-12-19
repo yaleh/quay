@@ -63,3 +63,13 @@ AC-994 读 `.quay/report-goal-920-coldstart.json`。它的生产者 `plugin/scri
 - `plugin/scripts/capability-catalog-declarations.json`
 - `.gitignore`
 - `tasks/gap-meta-coldstart-carrier-standby-routine-missing.md`
+
+## Blocker
+
+**2026-12-19T17:22:58.896Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=merge-develop: Auto-merging .gitignore
+CONFLICT (content): Merge conflict in .gitignore
+Automatic merge failed; fix conflicts and then commit the result.
+- run_id：wk-prod-anchor
+- session_id：9ac435b4-d746-4b75-ab6c-87ebeb76d2f9
