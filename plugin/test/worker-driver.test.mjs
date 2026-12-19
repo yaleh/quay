@@ -5695,8 +5695,12 @@ test("goal-merge e2e — red suite: all refs unchanged, a goal-merge-result is w
       assert.equal(lastEnd.ok, false, "最后一条 step-end 的 ok:false");
       assert.equal(typeof lastEnd.durationMs, "number", "失败步的 step-end 也自带数值 durationMs");
 
-      // tip 不变 ⇒ 下一轮不重试；tip 前进 ⇒ 重试（裁定⑳：人批准的是业务目标，不是某一棵树）。
-      assert.equal(pendingGoalMerges(root).length, 0, "tip unchanged ⇒ not retried");
+      // tip 不变 ⇒ 同一棵树的红在预算内仍可重试（同签名计数，达上限才停）；tip 前进 ⇒ 作为新树重试
+      // （裁定⑳：人批准的是业务目标，不是某一棵树）。
+      const sameTree = pendingGoalMerges(root);
+      assert.equal(sameTree.length, 1, "a red at the current tip is still inside the retry budget");
+      assert.equal(sameTree[0].retry.kind, "same-signature-retry");
+      assert.equal(sameTree[0].retry.attempts, 1);
       const g = (...a) => execFileSync("git", ["-C", root, ...a], { encoding: "utf8" });
       g("checkout", "-q", `goal/${GM_GOAL}`);
       fs.writeFileSync(path.join(root, "fix.txt"), "fix\n");
@@ -5704,6 +5708,7 @@ test("goal-merge e2e — red suite: all refs unchanged, a goal-merge-result is w
       g("checkout", "-q", "develop-work");
       const retry = pendingGoalMerges(root);
       assert.equal(retry.length, 1, "tip advanced ⇒ retried");
+      assert.equal(retry[0].retry.kind, "tip-advanced", "a moved tip is a NEW tree, not a budgeted same-tree retry");
 
       const r2 = await runGoalMergeFanIn({ ...gmOpts(root, ["bash", "-c", "exit 0"]), request: retry[0].request });
       assert.equal(r2.outcome, "landed", "the retry after the fix lands");
@@ -5712,6 +5717,48 @@ test("goal-merge e2e — red suite: all refs unchanged, a goal-merge-result is w
       // 两次并入（一红一绿）之后：既没有 goal-merge-* 残留，也没有误删不属于它的目录。
       assert.deepEqual(goalMergeEntriesIn(tmp), [], "两次并入之后独占 TMPDIR 里不得残留任何 goal-merge-* 条目");
       assert.equal(fs.existsSync(path.join(tmp, "keep-me")), true, "不属于并入的目录（keep-me）必须原样还在");
+    });
+  } finally { gmCleanup(root); }
+});
+
+// ── gap-goal-merge-result-tip-identity-and-retry-cap AC2 — 结果事件的 tipSha 是【实际执行】的树 ─────
+//
+// 直接量 = `goal-merge-result` 事件里落盘的 `tipSha`（⛔ 不是 `runGoalMergeFanIn` 的返回值）。夹具把
+// request 侧的请求 tip 显式改成另一个值：旧实现在 `request.tipSha || rev-parse` 处取前者，于是事件
+// 记录的永远是请求时那棵树；分支一前进，裁定⑳ 的「同一棵树不重跑」比较就永远不等 ⇒ 同一棵树每轮重跑。
+// 负控制：`request.tipSha` 缺失/空串时仍必须解析出真实 tip（⛔ 不以「请求没写」为由落空值）。
+test("goal-merge e2e — a result event records the EXECUTED goal tip, never the request's tip (identity)", async () => {
+  const root = makeGoalMergeRepo("tip-identity");
+  try {
+    await withExclusiveTmpdir(async () => {
+      const actual = execFileSync("git", ["-C", root, "rev-parse", `goal/${GM_GOAL}`], { encoding: "utf8" }).trim();
+      const pending = pendingGoalMerges(root);
+      // A 40-hex sha that is NOT the branch tip (shaped like a sha; the value only has to differ).
+      const staleRequestTip = "1111111111111111111111111111111111111111";
+      assert.notEqual(staleRequestTip, actual, "the fixture's two tips really differ");
+      // 请求侧元数据保持不变（事件里的请求 tip 仍是请求时记录的那个）——本用例只关心结果事件。
+      assert.equal(pending[0].request.tipSha, actual, "the recorded request carries the tip it saw");
+
+      const r = await runGoalMergeFanIn({
+        ...gmOpts(root, ["bash", "-c", "echo boom; exit 1"]),
+        request: { ...pending[0].request, tipSha: staleRequestTip },
+      });
+      assert.equal(r.outcome, "red");
+      assert.equal(r.tipSha, actual, "the returned tip is the executed tip");
+      const results = readGoalMergeResults(root);
+      assert.equal(results.length, 1);
+      assert.equal(results[0].tipSha, actual, "the RESULT EVENT records the executed goal tip");
+      assert.notEqual(results[0].tipSha, staleRequestTip, "the request's tip was NOT copied into the result");
+
+      // Negative control: a request with no tip at all still resolves the executed tip.
+      const r2 = await runGoalMergeFanIn({
+        ...gmOpts(root, ["bash", "-c", "echo boom; exit 1"]),
+        request: { ...pending[0].request, tipSha: "" },
+      });
+      assert.equal(r2.outcome, "red");
+      const after = readGoalMergeResults(root);
+      assert.equal(after.length, 2);
+      assert.equal(after[1].tipSha, actual, "a missing request tip does not leave the result tip empty");
     });
   } finally { gmCleanup(root); }
 });

@@ -1,7 +1,7 @@
 ---
 id: gap-ac991-carrier-fresh-after-kind-outage
 title: AC-991 因 kind 环 26h 停摆而红：恢复后必须由周期机制（例程戳+Fact+载体同一 runId）把载体刷进 2× 窗口，手跑不算
-status: ready
+status: done
 labels:
   - gap
   - defect
