@@ -69,9 +69,9 @@ node -e "const fs=require('fs'),cp=require('child_process');const p='.quay/repor
 
 ## Definition of Done
 
-- [ ] 上面三条 AC 实跑通过，命令与 stdout/exit 记录在任务体里（不是「应该会通过」）。
-- [ ] 负控已记录：同一六臂 harness 改前记录（`git show develop:goals/AC-994-goal-920-cold-start-warmup-carrier-multi-workspace-resumable.md` 写进临时 worktree 的 `goals/`）⇒ exit 1 且点名陈旧/旧生产者/无 interval/无 binding 四臂 gave pass；换回新记录 ⇒ exit 0。判据能取假，不是恒真。
-- [ ] criterion 真的落在 goal 记录里而不是只在临时文件：`quay goal show AC-994 --json --root <task worktree>` 回读的 `criterion` 与写进 `goals/AC-994-…md` frontmatter 的字符串逐字一致，且 AC-1002 的判据一字未改。
+- [x] 上面三条 AC 实跑通过，命令与 stdout/exit 记录在任务体里（不是「应该会通过」）。
+- [x] 负控已记录：同一六臂 harness 改前记录（`git show develop:goals/AC-994-goal-920-cold-start-warmup-carrier-multi-workspace-resumable.md` 写进临时 worktree 的 `goals/`）⇒ exit 1 且点名陈旧/旧生产者/无 interval/无 binding 四臂 gave pass；换回新记录 ⇒ exit 0。判据能取假，不是恒真。
+- [x] criterion 真的落在 goal 记录里而不是只在临时文件：`quay goal show AC-994 --json --root <task worktree>` 回读的 `criterion` 与写进 `goals/AC-994-…md` frontmatter 的字符串逐字一致，且 AC-1002 的判据一字未改。
 
 ## Touches
 
