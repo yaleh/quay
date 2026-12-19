@@ -1,7 +1,7 @@
 ---
 id: gap-meta-coldstart-carrier-standby-routine-missing
 title: 把已落地的 cold-start 载体生产者登记进 quality driver 例程表，让 AC-994 在生产根上被刷新
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -64,13 +64,3 @@ AC-994 读 `.quay/report-goal-920-coldstart.json`。它的生产者 `plugin/scri
 - `plugin/scripts/capability-catalog-declarations.json`
 - `.gitignore`
 - `tasks/gap-meta-coldstart-carrier-standby-routine-missing.md`
-
-## Blocker
-
-**2026-12-19T17:22:58.896Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=merge-develop: Auto-merging .gitignore
-CONFLICT (content): Merge conflict in .gitignore
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor
-- session_id：9ac435b4-d746-4b75-ab6c-87ebeb76d2f9
