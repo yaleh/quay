@@ -1,0 +1,852 @@
+{
+  "schema": "quay-goal-criteria-parallel-ab-contract/v1",
+  "task": "gap-goal-criteria-parallel-ab-frozen-input-and-adoption-evidence",
+  "generatedAt": "2026-12-19T14:05:30.730Z",
+  "run_id": "2026-12-19T14-05-30-730Z",
+  "root": "/home/yale/work/quay-worktrees/gap-goal-criteria-parallel-ab-frozen-input-and-adoption-evidence",
+  "widths": [
+    1,
+    4
+  ],
+  "method": {
+    "arms": "N=1 (serial baseline) and N=4 (ordered pool) over the SAME frozen criterion set; only widths 1 and 4 are accepted",
+    "inputs": "goal-store `list --no-evidence` snapshot; per criterion the original text (sha256 + length) and timeoutMs",
+    "outcomes": "per-AC verdict + cause from both arms, compared one-by-one",
+    "identity": "implementation revision (git HEAD), effective config identity (drivers.yml + .quay/config.yml), goal-store snapshot identity",
+    "ledger": "experiment records go to a namespace-tagged ledger under .quay/experiment/; the production gate ledger is never a legal destination",
+    "productionReading": "the first production goal-round record (goal-ring fact) after the adoption timestamp; absent ⇒ not-evaluated",
+    "timingVerdict": "not an adoption input here — AC-998's carrier owns the timing decision"
+  },
+  "inputs": {
+    "frozen_at": "2026-12-19T14:05:30.730Z",
+    "source": "goal-store list --no-evidence snapshot taken BEFORE the arms ran; the arms were fed exactly this snapshot",
+    "goal_store_snapshot": "1bff7b1047dec487d2be2833937291a619bd98f537ad5a1a36889fd1d68f19c3",
+    "fingerprint": "b193c37085878e2ecd49b39c4a13b76909641d4fa62aa32be898d874d76a8088",
+    "count": 324,
+    "criteria": [
+      {
+        "id": "AC-957",
+        "criterion_sha256": "ae36f0e7f25d42d222e7c5a7bf4dde5f1cb6354dc48a5caf8eaf118b08ce0c10",
+        "criterion_chars": 219,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-958",
+        "criterion_sha256": "e0517ebfff3ba048b4c15d6f74c2f2c4f2feb739e08794ba5ae80bbb685070e7",
+        "criterion_chars": 210,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-959",
+        "criterion_sha256": "f880e0222ec12cecadeb63a8c436b06bf46158c2deb32a08d05b4a9681304322",
+        "criterion_chars": 217,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-960",
+        "criterion_sha256": "8d4413455ad3403020ce928e76e178e532af68c060f969e902987cebb04555e8",
+        "criterion_chars": 214,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-961",
+        "criterion_sha256": "7c94e1d4d7504c6cfdf434b017585f52ed2ea4b8766a6593c5c5c0c72cbe06d6",
+        "criterion_chars": 229,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-962",
+        "criterion_sha256": "df68f5ecf342a5a0db16e2591698465ef3309dd69bb7bb486a04698d39d388c8",
+        "criterion_chars": 217,
+        "timeout_ms": 105000
+      },
+      {
+        "id": "AC-963",
+        "criterion_sha256": "6de721c4501e89391f170074d3e6ab4791860c48b35b26dfd83a935ea74f9302",
+        "criterion_chars": 210,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-964",
+        "criterion_sha256": "f051455d493958e33d3f29f84cd1d80f68d967e637a132f47fc096e626ccc2ec",
+        "criterion_chars": 247,
+        "timeout_ms": 120000
+      },
+      {
+        "id": "AC-965",
+        "criterion_sha256": "915d1b3bd3399d4d90e73583a16353d915e3c08ee179386fa8fc6709260e943b",
+        "criterion_chars": 216,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-966",
+        "criterion_sha256": "c72a335a0b40706db1ea5ca24f2c2ce2c70d7babb5e957ae0f5e56995a0ac8a9",
+        "criterion_chars": 225,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-967",
+        "criterion_sha256": "7713db574498b5690146f3e35d202c12401b44cf38aa5fbd08189d6ce1e931b9",
+        "criterion_chars": 1170,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-968",
+        "criterion_sha256": "1707416be4a111510464c72a238c4c16a121a4163f1d242a8f422db9849472b3",
+        "criterion_chars": 2458,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-970",
+        "criterion_sha256": "f650f76f9ee7a493550426c779d4ec8f3e0a2b57c3c6297a88e27c4a35f74f8f",
+        "criterion_chars": 1027,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-971",
+        "criterion_sha256": "f462468677e5b3eeea6cbb9ddfb3aefb96ef10d42da90a534b3266ba8d65e410",
+        "criterion_chars": 631,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-972",
+        "criterion_sha256": "e21e182a39e87c5a42ac8f2ac4f9672d227bcb4b5e9f2d581a5be8e34a152227",
+        "criterion_chars": 842,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-973",
+        "criterion_sha256": "2447010c8a8b5f2f68d9b2266f27bda86e01f5b0b1dd0593b48296b462db7259",
+        "criterion_chars": 3249,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-974",
+        "criterion_sha256": "9e9025178598fc33c3289d89634ee522db9b2f51701d4b669124421a11b65e03",
+        "criterion_chars": 3115,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-975",
+        "criterion_sha256": "afceadb81f66e4a8fbe29cd4b11514a66ed6760ceecdd4beac92eb48a0ee4329",
+        "criterion_chars": 6877,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-976",
+        "criterion_sha256": "9b48c42b0ed9b67c0f4349f822e9630a048f7675fb8904233c1d962d530dff33",
+        "criterion_chars": 3609,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-977",
+        "criterion_sha256": "ade61589ad6e3a29bb35c40fcce452a241d53ce10d5950b913701d3b41bcbf3e",
+        "criterion_chars": 958,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-978",
+        "criterion_sha256": "8ca9ba9235f57aa2afefaf872593b8f593d65270c263ad5ddb87e8600f1d872f",
+        "criterion_chars": 1212,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-979",
+        "criterion_sha256": "f5819050ad0f79f8194b34287b00461703023478dc46ca797b73d9b152279338",
+        "criterion_chars": 1215,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-981",
+        "criterion_sha256": "c8678b8b1bf37064b7c8e0344ad81fbecd949303649674819d2877077abd4928",
+        "criterion_chars": 2224,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-982",
+        "criterion_sha256": "8e1041e139f028b063b7ee4f57152a0c0e65e627b9da0af23c03cb5b17c5e8ad",
+        "criterion_chars": 1468,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-983",
+        "criterion_sha256": "2046efd1cb0797c377bcd5b17d5ddf1a7b8767acc82aa94511764a1740a7e545",
+        "criterion_chars": 3008,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-984",
+        "criterion_sha256": "1bfe2ad56ebf4af8587a88ebcc4f0338a7f173f9a750612a22b653728303a618",
+        "criterion_chars": 2009,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-985",
+        "criterion_sha256": "74e9cc95cb8c143b53c4fc645afd5489587da49bc3a143a163262802cda0f889",
+        "criterion_chars": 981,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-986",
+        "criterion_sha256": "01ccf7dfb2b61e9faf440e786f8f9dc98ef4902a9b26beb8e4d358dec94938c6",
+        "criterion_chars": 2464,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-987",
+        "criterion_sha256": "da0f010527d5c8bc80eef5609efcb38ec9ee5cf20d6a42575ce99562867e5c56",
+        "criterion_chars": 2764,
+        "timeout_ms": 90000
+      },
+      {
+        "id": "AC-988",
+        "criterion_sha256": "32b350b0f7e9fad12f0ba15805127ad08cada465191c5a48bdf8326facf0a505",
+        "criterion_chars": 1546,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-992",
+        "criterion_sha256": "83bada83306af5661bfb1c9f49c66a4d2942adf7dc464dbbbce682a4455c37a4",
+        "criterion_chars": 1519,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-989",
+        "criterion_sha256": "0f2af7d4d43ac650a51420e7d4a931f27d4b64929b94e7dd4ec2fc48dd03b53c",
+        "criterion_chars": 742,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-990",
+        "criterion_sha256": "c8a162dfb1ab76a406897e5591598f094ce4a7d5f141328f092303b2138d0fb8",
+        "criterion_chars": 660,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-991",
+        "criterion_sha256": "7872cab03826d1385626d95cbc6ab58dda7ad467d3e55421f0929539258b61b3",
+        "criterion_chars": 905,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-993",
+        "criterion_sha256": "5c136a5e0af3d689e2dab015fc20e6160e02164e57d013ad0ce1cd5dd9ebd509",
+        "criterion_chars": 2211,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-994",
+        "criterion_sha256": "7e4fa99a5f2d295e74c3e92368e69623a4c9cf0b58364c6153a49699feced277",
+        "criterion_chars": 1041,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-1000",
+        "criterion_sha256": "a1478f5254227119c970354b2668d9ae50d746b96084af5aecd97553fcc3679e",
+        "criterion_chars": 1414,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-995",
+        "criterion_sha256": "033caf21912f07aa96cad4b7612c5e87d30270ac7c74978288321a87133aef26",
+        "criterion_chars": 784,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-996",
+        "criterion_sha256": "097042913b6a6ecc2c26424de99e3a9d5388b976d6ccfc696fbd7f7941b0d0e1",
+        "criterion_chars": 632,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-997",
+        "criterion_sha256": "403abe08a9c3ce85111d12accffbd47b02557887865cf76e23b051994d9dca68",
+        "criterion_chars": 1004,
+        "timeout_ms": null
+      },
+      {
+        "id": "AC-998",
+        "criterion_sha256": "9cb71eba0a03f709f9f026ba6a6e3bfc01789150de2722111ea4041e1d4fcba9",
+        "criterion_chars": 1303,
+        "timeout_ms": null
+      }
+    ],
+    "used_fingerprint": "3221bc74e6f470ec435d576a676eeeb98f8a3bfd73c985c40c04860d0b52836d",
+    "used_count": 41
+  },
+  "arms": [
+    {
+      "n": 1,
+      "criteria_count": 41,
+      "input_count": 41,
+      "input_fingerprint": "3221bc74e6f470ec435d576a676eeeb98f8a3bfd73c985c40c04860d0b52836d",
+      "criteria_phase_ms": 126509,
+      "timeout_count": 0,
+      "window_start": "2026-12-19T14:05:31.918Z",
+      "window_end": "2026-12-19T14:07:38.427Z",
+      "outcomes": [
+        {
+          "id": "AC-957",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-958",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-959",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-960",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-961",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-962",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-963",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-964",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-965",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-966",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-967",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-968",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-970",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-971",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-972",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-973",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-974",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-975",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-976",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-977",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-978",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-979",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-981",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-982",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-983",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-984",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-985",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-986",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-987",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-988",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-992",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-989",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-990",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-991",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-993",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-994",
+          "verdict": "not-evaluated",
+          "cause": "declared"
+        },
+        {
+          "id": "AC-1000",
+          "verdict": "not-evaluated",
+          "cause": "declared"
+        },
+        {
+          "id": "AC-995",
+          "verdict": "not-evaluated",
+          "cause": "declared"
+        },
+        {
+          "id": "AC-996",
+          "verdict": "not-evaluated",
+          "cause": "declared"
+        },
+        {
+          "id": "AC-997",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-998",
+          "verdict": "pass",
+          "cause": null
+        }
+      ]
+    },
+    {
+      "n": 4,
+      "criteria_count": 41,
+      "input_count": 41,
+      "input_fingerprint": "3221bc74e6f470ec435d576a676eeeb98f8a3bfd73c985c40c04860d0b52836d",
+      "criteria_phase_ms": 62817,
+      "timeout_count": 0,
+      "window_start": "2026-12-19T14:07:38.427Z",
+      "window_end": "2026-12-19T14:08:41.244Z",
+      "outcomes": [
+        {
+          "id": "AC-957",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-958",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-959",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-960",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-961",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-962",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-963",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-964",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-965",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-966",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-967",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-968",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-970",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-971",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-972",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-973",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-974",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-975",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-976",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-977",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-978",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-979",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-981",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-982",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-983",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-984",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-985",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-986",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-987",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-988",
+          "verdict": "fail",
+          "cause": null
+        },
+        {
+          "id": "AC-992",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-989",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-990",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-991",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-993",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-994",
+          "verdict": "not-evaluated",
+          "cause": "declared"
+        },
+        {
+          "id": "AC-1000",
+          "verdict": "not-evaluated",
+          "cause": "declared"
+        },
+        {
+          "id": "AC-995",
+          "verdict": "not-evaluated",
+          "cause": "declared"
+        },
+        {
+          "id": "AC-996",
+          "verdict": "not-evaluated",
+          "cause": "declared"
+        },
+        {
+          "id": "AC-997",
+          "verdict": "pass",
+          "cause": null
+        },
+        {
+          "id": "AC-998",
+          "verdict": "pass",
+          "cause": null
+        }
+      ]
+    }
+  ],
+  "parity": {
+    "ok": true,
+    "compared": 41,
+    "failures": []
+  },
+  "identity": {
+    "recorded": {
+      "implementation_revision": "6a5094df27c6795264ebd6fb053f19a4272dcec2",
+      "config_identity": "fe00e1195f2dd6bc7e2588c811b1a4fad5eaf246afaa2991db4531e45a8b41d1",
+      "config_sources": [
+        {
+          "path": "plugin/scripts/drivers.yml",
+          "readable": true,
+          "sha256": "a0db55ba2d5e012ae41c232a4bc1b07db9a065512a4389c7443432abef0b62a8"
+        },
+        {
+          "path": ".quay/config.yml",
+          "readable": true,
+          "sha256": "ac5ff7a29e4826e409ea1c0b4ca76eef44283a11790f3ad4eb816439dc9b860c"
+        }
+      ],
+      "goal_store_snapshot": "1bff7b1047dec487d2be2833937291a619bd98f537ad5a1a36889fd1d68f19c3"
+    },
+    "before": {
+      "implementation_revision": "6a5094df27c6795264ebd6fb053f19a4272dcec2",
+      "config_identity": "fe00e1195f2dd6bc7e2588c811b1a4fad5eaf246afaa2991db4531e45a8b41d1",
+      "config_sources": [
+        {
+          "path": "plugin/scripts/drivers.yml",
+          "readable": true,
+          "sha256": "a0db55ba2d5e012ae41c232a4bc1b07db9a065512a4389c7443432abef0b62a8"
+        },
+        {
+          "path": ".quay/config.yml",
+          "readable": true,
+          "sha256": "ac5ff7a29e4826e409ea1c0b4ca76eef44283a11790f3ad4eb816439dc9b860c"
+        }
+      ],
+      "goal_store_snapshot": "1bff7b1047dec487d2be2833937291a619bd98f537ad5a1a36889fd1d68f19c3"
+    },
+    "arm_identities": [
+      {
+        "n": 1,
+        "implementation_revision": "6a5094df27c6795264ebd6fb053f19a4272dcec2",
+        "config_identity": "fe00e1195f2dd6bc7e2588c811b1a4fad5eaf246afaa2991db4531e45a8b41d1",
+        "config_sources": [
+          {
+            "path": "plugin/scripts/drivers.yml",
+            "readable": true,
+            "sha256": "a0db55ba2d5e012ae41c232a4bc1b07db9a065512a4389c7443432abef0b62a8"
+          },
+          {
+            "path": ".quay/config.yml",
+            "readable": true,
+            "sha256": "ac5ff7a29e4826e409ea1c0b4ca76eef44283a11790f3ad4eb816439dc9b860c"
+          }
+        ],
+        "goal_store_snapshot": "1bff7b1047dec487d2be2833937291a619bd98f537ad5a1a36889fd1d68f19c3"
+      },
+      {
+        "n": 4,
+        "implementation_revision": "6a5094df27c6795264ebd6fb053f19a4272dcec2",
+        "config_identity": "fe00e1195f2dd6bc7e2588c811b1a4fad5eaf246afaa2991db4531e45a8b41d1",
+        "config_sources": [
+          {
+            "path": "plugin/scripts/drivers.yml",
+            "readable": true,
+            "sha256": "a0db55ba2d5e012ae41c232a4bc1b07db9a065512a4389c7443432abef0b62a8"
+          },
+          {
+            "path": ".quay/config.yml",
+            "readable": true,
+            "sha256": "ac5ff7a29e4826e409ea1c0b4ca76eef44283a11790f3ad4eb816439dc9b860c"
+          }
+        ],
+        "goal_store_snapshot": "1bff7b1047dec487d2be2833937291a619bd98f537ad5a1a36889fd1d68f19c3"
+      }
+    ],
+    "mismatches": [],
+    "gaps": []
+  },
+  "ledger": {
+    "experiment": {
+      "path": "/home/yale/work/quay-worktrees/gap-goal-criteria-parallel-ab-frozen-input-and-adoption-evidence/.quay/experiment/goal-criteria-parallel-ab-contract-2026-12-19T14-05-30-730Z.jsonl",
+      "namespace": "experiment:goal-criteria-parallel-ab-contract:2026-12-19T14-05-30-730Z",
+      "isolated": true,
+      "records": 89
+    },
+    "production_gate_ledger": {
+      "path": "/data/home/yale/work/quay/.quay/gate-events.jsonl",
+      "exists": true,
+      "size": 267338630,
+      "prefix_bytes": 1048576,
+      "prefix_sha256": "dfb135b47cd5c73751f2f6591b5e03ef0ec35b42661cb72312ba5b523d3e1f85",
+      "before": {
+        "path": "/data/home/yale/work/quay/.quay/gate-events.jsonl",
+        "exists": true,
+        "size": 267330647,
+        "prefix_bytes": 1048576,
+        "prefix_sha256": "dfb135b47cd5c73751f2f6591b5e03ef0ec35b42661cb72312ba5b523d3e1f85"
+      },
+      "prefix_unchanged": true,
+      "size_delta": 7983,
+      "note": "the experiment ran against its own root; the production round loop keeps appending concurrently (size_delta is NOT attributed to this experiment)"
+    },
+    "refused_destination": "/home/yale/work/quay-worktrees/gap-goal-criteria-parallel-ab-frozen-input-and-adoption-evidence/.quay/gate-events.jsonl",
+    "experiment_gate_ledger": {
+      "path": "/home/yale/work/quay-worktrees/gap-goal-criteria-parallel-ab-frozen-input-and-adoption-evidence/.quay/gate-events.jsonl",
+      "note": "gate events produced by the arms inside the experiment root — isolated from the production checkout's ledger by construction (different --root)",
+      "gate_calls": 82
+    }
+  },
+  "adoption": {
+    "verdict": "adopted",
+    "reasons": [],
+    "at": "2026-12-19T14:08:41.655Z"
+  },
+  "adoption_complete": true,
+  "production_reading": {
+    "evaluated": true,
+    "log_path": "/data/home/yale/work/quay/.quay/goal-round.jsonl",
+    "after": "2026-12-19T14:08:41.655Z",
+    "post_adoption_rounds": 1,
+    "ts": "2026-12-19T14:16:01.120Z",
+    "round": 2,
+    "run_id": "gl-prod-anchor",
+    "halted": false,
+    "result": {
+      "goal_count": 3,
+      "criterion_count": 81,
+      "stop": null
+    }
+  },
+  "timing": {
+    "verdict": "adopt",
+    "reason": null,
+    "note": "AC-998 timing verdict — recorded for reading, NOT an input to this contract's adoption decision"
+  },
+  "production_reading_recorded_at": "2026-12-19T14:16:14.669Z"
+}
