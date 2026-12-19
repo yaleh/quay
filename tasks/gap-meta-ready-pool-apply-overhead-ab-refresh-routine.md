@@ -25,6 +25,7 @@ goal_ac: AC-1000
 2. `plugin/scripts/ready-pool-apply-overhead-ab-refresh-routine.ts`：质量驱动的 Layer-1b 例程。**两个时钟**——轮按 `CHECK_INTERVAL_MINUTES=60m` 跑（只读载体），载体声明的 `producerBinding.intervalMinutes=720m` 才是 AC-1000 用来判新鲜的节奏（实测一次生成器 113.7s，720m 的节奏下 AC-1000 的 2× 窗口=24h 有充足余量）；只有载体不是「当前」时才 spawn 生成器一次，写 staging → 校验 schema/binding/两臂/parity → 原子 rename → **回读盘上字节**。
 3. `plugin/scripts/quality-gate-driver.ts`：装配 + 注入例程表；DEFAULT-ON 判据是 tracked demand（`goals/*.md` 的 criterion 读该载体路径 ⇒ 装配）。
 4. `plugin/probes/ready-pool-apply-overhead-ab.md`：tracked 见证面（AC-1000 解析 `plugin/probes/<producedBy>.md`）。
+5. `.gitignore`：载体与 staging 属于运行时状态（同 throughput-ab.json / report-goal-920.json 一族），逐名登记 —— 本仓库没有 `.quay/` catch-all，未忽略的载体每次 `git status` 都脏，且会让 fan-in 的 clean-tree ff 拒单。
 
 ## Acceptance Criteria
 - [ ] `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1000 --json --root /data/home/yale/work/quay` ⇒ exit 0 — AC-1000's own criterion passes: the carrier exists, declares `producerBinding` {producedBy, intervalMinutes, producedAt} within 2x its declared interval, and `plugin/probes/<producedBy>.md` is a tracked spec (no near-duplicate check is written; the AC remains the single judge). 该判据的 cwd=主检出：本 worker 不得写主检出，且 probe spec 与载体只有在合入后由主检出的常驻例程产出首轮才存在；判据本身已在 worktree 上逐字跑通（正反臂见 ## Evidence），主检出那一次是落地后的外部事件（待外部）
@@ -41,6 +42,7 @@ goal_ac: AC-1000
 - **判据正臂（逐字跑 AC-1000 的 criterion，只把 root 指向 worktree）**：`quay goal gate AC-1000 --json --root <worktree>` ⇒ `verdict: pass`（exit 0），`evaluationRoot` = worktree。
 - **判据取假（同一 criterion，改坏载体）**：删掉 `producerBinding` ⇒ `verdict: not-evaluated, cause: declared`（内部 exit 3）；`producedAt` 改到 3 天前（> 2×720m）⇒ `verdict: fail`（exit 1）；恢复后 ⇒ `pass`。三次的载体 sha256 前/后一致（`d8dde119…`）。
 - **第二轮的 cheaper 半边**：同一条命令再跑一次 ⇒ `state=verified, action=current`，`carrierAgeMinutes=1`，`0.30s`，**零 spawn**（新鲜度门是真读数，不是装饰）。
+- **scoped 门**：`bash scripts/test.sh --for-task gap-meta-ready-pool-apply-overhead-ab-refresh-routine --allow-thin` ⇒ exit 0（456 tests pass，含变更相关的静态检查）。
 - **未评估 / 不计入通过的部分**：主检出 `/data/home/yale/work/quay` 上的那一次（AC 的字面命令）——本 worker 不写主检出，且 probe spec 与首轮载体随合入才出现。unpark（只读复核，落地后由主检出的 quality driver 自动满足）：`node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1000 --json --root /data/home/yale/work/quay`；若仍 exit 3 ⇒ `node --experimental-strip-types plugin/scripts/ready-pool-apply-overhead-ab-refresh-routine.ts --root /data/home/yale/work/quay --json` 指名它是 disabled / halted / not-due / failed 中的哪一个。
 
 ## Dark-axis (ADR-007)
@@ -56,4 +58,5 @@ goal_ac: AC-1000
 - `plugin/scripts/capability-catalog-declarations.json`
 - `plugin/test/ready-pool-apply-overhead-ab-refresh-routine.test.mjs`
 - `plugin/test/loop-section-config.test.mjs`
+- `.gitignore`
 - `tasks/gap-meta-ready-pool-apply-overhead-ab-refresh-routine.md`
