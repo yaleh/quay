@@ -23,7 +23,7 @@
 //
 // Run: node --test plugin/test/goal-driver.test.mjs
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -46,6 +46,11 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const GOAL = "GOAL-950";
 const BRANCH = `goal/${GOAL}`;
 const AC = (i) => `AC-95${i}`;
+const _created = [];
+
+after(() => {
+  for (const root of _created) fs.rmSync(root, { recursive: true, force: true });
+});
 
 // ── 夹具 ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -93,6 +98,8 @@ function acRecord({ id, goal, status = "active", phase, criterion }) {
 function mkFixture({ acCount = 4, postMerge = [] } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "goal-admission-"));
   const ns = fs.mkdtempSync(path.join(os.tmpdir(), "goal-admission-ns-"));
+  _created.push(tmp);
+  _created.push(ns);
   fs.mkdirSync(path.join(tmp, "goals"), { recursive: true });
   fs.mkdirSync(path.join(tmp, ".quay"), { recursive: true });
   fs.writeFileSync(path.join(tmp, ".gitignore"), ".quay/\n", "utf8");
