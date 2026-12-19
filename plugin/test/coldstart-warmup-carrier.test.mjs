@@ -143,8 +143,14 @@ test("A the producer runs the real protocol and its warmup / restart / partial-a
   assert.equal(carrier.goal, "GOAL-920");
   assert.equal(carrier.benchmark.batchSize, 10, "the benchmark's fixed batch size is 10");
   assert.deepEqual([...carrier.benchmark.concurrencyTested].sort((a, b) => a - b), [4, 8, 16], "every declared concurrency was really run");
-  assert.ok(carrier.runs.length >= 3, `at least three coordinated runs must be recorded (got ${carrier.runs.length})`);
+  assert.equal(carrier.runs.length >= 3, true, `at least three coordinated runs must be recorded (got ${carrier.runs.length})`);
   for (const run of carrier.runs) assert.equal(run.completed, true, `run ${run.runId} must have completed its frozen set`);
+
+  // The carrier's own provenance: a stable handle + when it was produced, and a cadence that is
+  // NULL because nothing schedules this producer yet (⛔ the producer must not invent one).
+  assert.equal(carrier.producerBinding.producedBy, "coldstart-warmup-carrier");
+  assert.equal(typeof carrier.producerBinding.producedAt, "string");
+  assert.equal(carrier.producerBinding.intervalMinutes, null, "no scheduler declared a cadence — the producer records null, never a made-up interval");
 
   // warmup: every workspace of the coordinated run drained its OWN frozen set.
   assert.equal(carrier.warmup.allWorkspaces, true);

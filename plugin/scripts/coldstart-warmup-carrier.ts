@@ -55,7 +55,7 @@
 //        [--root <workspace>] [--out <path>] [--work-dir <dir>] \
 //        [--workspace <root> ...]                      (production arm roots; default = fixtures)
 //        [--batch-size 10] [--concurrency 4,8,16] \
-//        [--scale-sections 160] [--production-sections 20] \
+//        [--scale-sections 160] [--production-sections 24] [--interval-minutes <N>] \
 //        [--no-scale-runs] [--no-production-run] [--json]
 //   node --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --read [--root <dir>] [--json]
 //
@@ -103,6 +103,8 @@ export const COLDSTART_CARRIER_GOAL = "GOAL-920";
 export const COLDSTART_CARRIER_FILE = path.join(".quay", "report-goal-920-coldstart.json");
 /** The producer, repo-relative — the identity `producerBinding.producerSha` is the hash OF. */
 export const COLDSTART_PRODUCER_REL = "plugin/scripts/coldstart-warmup-carrier.ts";
+/** The producer's stable handle (the name a probe spec / routine declaration would name). */
+export const COLDSTART_PRODUCER_NAME = "coldstart-warmup-carrier";
 /** The benchmark's fixed batch size (AC-994's `benchmark.batchSize`). */
 export const COLDSTART_BATCH_SIZE = 10;
 /** The concurrency settings the carrier must record having tested. */
@@ -162,7 +164,20 @@ export interface ColdstartCarrier {
   schema: typeof COLDSTART_CARRIER_SCHEMA;
   goal: typeof COLDSTART_CARRIER_GOAL;
   generatedAt: string;
-  producerBinding: { script: string; producerSha: string | null; shaReason: string | null; hashedAt: string };
+  /** `script` is this file's repo path; `producerSha` its `git hash-object`. */
+  producerBinding: {
+    script: string;
+    producerSha: string | null;
+    shaReason: string | null;
+    hashedAt: string;
+    /** The producer's stable handle — the name a probe spec / a routine declaration would name. */
+    producedBy: string;
+    producedAt: string;
+    /** The cadence a SCHEDULER declared for this carrier, in minutes. `null` ⇔ nothing external
+     *  runs this producer: the carrier is a one-shot reading and ⛔ must not be read as current
+     *  merely because it exists (a wiring task decides a cadence; this file never invents one). */
+    intervalMinutes: number | null;
+  };
   benchmark: {
     batchSize: number;
     concurrencyTested: number[];
@@ -257,6 +272,9 @@ export interface ColdstartOptions {
   reportCall?: ModelCall;
   /** Seam for the workspace task read (default = the workspace's own Provider ABI). */
   readWorkspaceTasks?: (root: string) => Promise<TaskLike[]>;
+  /** The cadence a scheduler declares for this carrier, recorded verbatim (never invented here).
+   *  `--interval-minutes N` is what a routine wiring would pass; omitted ⇒ null. */
+  intervalMinutes?: number | null;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -516,6 +534,7 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
   const concurrencies = (options.concurrencies ?? [...COLDSTART_CONCURRENCIES]).map((n) => Math.max(1, Math.trunc(n)));
   const workDir = path.resolve(options.workDir ?? path.join(root, ".quay", "coldstart"));
   const outFile = path.resolve(options.outFile ?? path.join(root, COLDSTART_CARRIER_FILE));
+  const intervalMinutes = typeof options.intervalMinutes === "number" && Number.isFinite(options.intervalMinutes) && options.intervalMinutes > 0 ? Math.trunc(options.intervalMinutes) : null;
   const runScale = options.runScale !== false;
   const runProduction = options.runProduction !== false;
   const scaleSections = Math.max(FIXTURE_SECTIONS.length, Math.trunc(options.scaleSectionsPerWorkspace ?? batchSize * Math.max(...concurrencies)));
@@ -873,7 +892,7 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
       schema: COLDSTART_CARRIER_SCHEMA,
       goal: COLDSTART_CARRIER_GOAL,
       generatedAt,
-      producerBinding: { script: COLDSTART_PRODUCER_REL, producerSha: producer.sha, shaReason: producer.reason, hashedAt: now().toISOString() },
+      producerBinding: { script: COLDSTART_PRODUCER_REL, producerSha: producer.sha, shaReason: producer.reason, hashedAt: now().toISOString(), producedBy: COLDSTART_PRODUCER_NAME, producedAt: generatedAt, intervalMinutes },
       benchmark: {
         batchSize,
         // The DECLARED settings the SCALE arms actually ran at (each is that run's own cap, not a
@@ -961,7 +980,7 @@ function usage(): void {
   process.stderr.write(
     "Usage: coldstart-warmup-carrier.ts --run [--root <workspace>] [--out <path>] [--work-dir <dir>]\n" +
       "         [--workspace <root> ...] [--batch-size 10] [--concurrency 4,8,16]\n" +
-      "         [--scale-sections N] [--production-sections N] [--no-scale-runs] [--no-production-run] [--json]\n" +
+      "         [--scale-sections N] [--production-sections N] [--interval-minutes N] [--no-scale-runs] [--no-production-run] [--json]\n" +
       "       coldstart-warmup-carrier.ts --read [--root <dir>] [--out <path>] [--json]\n",
   );
 }
@@ -1004,6 +1023,7 @@ export async function main(argv: string[]): Promise<number> {
     ...(concurrenciesArg === undefined ? {} : { concurrencies: concurrenciesArg.split(",").map((n) => Number(n)) }),
     ...(flagValue(args, "--scale-sections") === undefined ? {} : { scaleSectionsPerWorkspace: Number(flagValue(args, "--scale-sections")) }),
     ...(flagValue(args, "--production-sections") === undefined ? {} : { productionSectionsPerWorkspace: Number(flagValue(args, "--production-sections")) }),
+    ...(flagValue(args, "--interval-minutes") === undefined ? {} : { intervalMinutes: Number(flagValue(args, "--interval-minutes")) }),
     ...(args.includes("--no-scale-runs") ? { runScale: false } : {}),
     ...(args.includes("--no-production-run") ? { runProduction: false } : {}),
   });
