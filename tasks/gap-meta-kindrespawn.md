@@ -1,7 +1,7 @@
 ---
 id: gap-meta-kindrespawn
 title: kind 环在同一模块链接错误上无限 respawn：局部永久失败既不 cache-bust 也不升级，整环停摆 26h 无人知
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
