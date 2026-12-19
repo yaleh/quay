@@ -3,7 +3,7 @@ id: AC-1000
 title: The ready-pool A/B carrier must be produced by a periodic mechanism
   (declared producer + freshness), not by a one-shot task run that leaves a
   stale .quay file
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-921
 criterion: "node -e \"const fs=require('fs');const
@@ -48,6 +48,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-19T18:55:41.685Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
