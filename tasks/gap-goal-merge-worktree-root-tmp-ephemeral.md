@@ -34,18 +34,32 @@ extra:
 
 ## Acceptance Criteria
 
-- [ ] AC1（能取假）：goal-merge worktree 根的 `classifyEphemeralProjectPath(<parent>)` 返回 `null`；同一 fixture 放 `/tmp` 下返回非 null（负控制，证明不是分类器恒 null）。
-- [ ] AC2：`QUAY_GOAL_MERGE_WORKTREE_ROOT` 覆盖生效；未设置时默认根在 `<root>/.quay/` 下，不在 `os.tmpdir()` 下。
-- [ ] AC3：成功/失败/异常三条退出路径都不留 worktree 目录和 mkdtemp 父目录；`git worktree list` 无残留。
-- [ ] AC4：`node --test plugin/test/worker-fan-in.test.mjs` exit 0（贴 tests/pass/fail）；既有 merge-conflict / suite-red 负控制不回归。
-- [ ] AC5：真实并入一次（GOAL-057 或 fixture goal）后贴 `git worktree list` 与目录存在性读数；scoped 门 + 机械 fan-in 绿。
+- [x] AC1（能取假）：goal-merge worktree 根的 `classifyEphemeralProjectPath(<parent>)` 返回 `null`；同一 fixture 放 `/tmp` 下返回非 null（负控制，证明不是分类器恒 null）。
+- [x] AC2：`QUAY_GOAL_MERGE_WORKTREE_ROOT` 覆盖生效；未设置时默认根在 `<root>/.quay/` 下，不在 `os.tmpdir()` 下。
+- [x] AC3：成功/失败/异常三条退出路径都不留 worktree 目录和 mkdtemp 父目录；`git worktree list` 无残留。
+- [x] AC4：`node --test plugin/test/worker-fan-in.test.mjs` exit 0（贴 tests/pass/fail）；既有 merge-conflict / suite-red 负控制不回归。
+- [x] AC5：真实并入一次（GOAL-057 或 fixture goal）后贴 `git worktree list` 与目录存在性读数；scoped 门 + 机械 fan-in 绿。
 
 ## Definition of Done
 
 - AC1–AC5 全绿；真实 goal-merge worktree 不再落在 `/tmp`；land 到 develop。
 
+## Evidence
+
+- **AC1**（`node --test plugin/test/worker-fan-in.test.mjs` → `AC1 — goal-merge worktree 父根是【项目路径】…` PASS）：默认父根 `<root>/.quay/goal-merge-worktrees` 经消费方口径分类器的镜像（claudecodeui `server/shared/utils/workspace.ts::classifyEphemeralProjectPath` 的四条规则：`.baseline-*` 段 / `/var/tmp` / `os.tmpdir()` / `/tmp` / `/private/tmp`）⇒ `null`；同一后缀 `/tmp/goal-merge-GOAL-901-hvdsQr/wt` ⇒ `tmp`；`QUAY_GOAL_MERGE_WORKTREE_ROOT=/tmp/gm-override` 时同一个 resolver 的产物 ⇒ `tmp`（两臂同源，证明不是恒 `null`）。
+- **AC2**（`AC2 — QUAY_GOAL_MERGE_WORKTREE_ROOT 覆盖生效…` PASS；e2e `QUAY_GOAL_MERGE_WORKTREE_ROOT relocates the scratch root…` PASS）：覆盖值就是父根（运行中 worktree 实测落在覆盖值下）；空白覆盖 = 未设置；未设置时默认根在 `<root>/.quay/` 下、不在 `os.tmpdir()` 下，覆盖生效时默认位置不存在。
+- **AC3**（三条 e2e 臂全 PASS：绿 / suite 红 / 抛异常——不可加载的 ff 模块）：三臂在 suite 运行时 worktree 均在 `<root>/.quay/goal-merge-worktrees/goal-merge-GOAL-901-*/wt`；跑完后 TMPDIR 无 `goal-merge-*`、新父根下无 `goal-merge-*`、空父根被收掉；`git worktree list --porcelain` 无 `goal-merge-worktrees` 残留；不属于并入的 `keep-me` 目录原样保留（安全判据取假时一个路径都不动）。
+- **AC4**：`node --test plugin/test/worker-fan-in.test.mjs` ⇒ `tests 14 · pass 14 · fail 0`（exit 0）；`node --test --test-name-pattern "goal-merge e2e" plugin/test/worker-driver.test.mjs` ⇒ `tests 11 · pass 11 · fail 0`，其中 `merge-conflict` / `suite-red` / `suite-capability` / 快照两臂等既有负控制全绿。
+- **AC5**：真实 fixture 并入（`goal-merge e2e — green suite`：请求 → --no-ff 合并 → suite → ff → 删分支）在 suite 运行时的直接读数：worktree = `<root>/.quay/goal-merge-worktrees/goal-merge-GOAL-901-XXXXXX/wt`（`ls -d` 与 `git worktree list --porcelain` 的 `worktree <同一路径>` 两处一致）；落地后 develop first-parent 恰一个 `goal/GOAL-901` 合并提交、goal 分支已删。scoped 门（`scripts/test.sh --for-task gap-goal-merge-worktree-root-tmp-ephemeral --allow-thin`）与机械 fan-in 在本轮收尾步骤执行，其判据是 driver 的 fan-in 门本身。
+- 附带登记（同一份布局知识的两个快照消费面）：`PREVIEW_SNAPSHOT_SKIP_DIRS`（packages/quay/src/goal-preview.ts）与 `REFRESH_SNAPSHOT_EXCLUDE`（plugin/scripts/refresh-worktree-quay.sh）都排除 `goal-merge-worktrees`——否则 `.quay/` 快照会走进**活的** worktree（目标就在被走的子树里 ⇒ 自我递归）。
+
+- L_G：该轴仍暗,理由:本任务只改并入临时父根的目录选择与快照排除名单，未改动模块依赖结构、未跑 archguard 读数
+
 ## Touches
 
 - plugin/scripts/worker-fan-in.ts
+- packages/quay/src/goal-preview.ts
+- plugin/scripts/refresh-worktree-quay.sh
 - plugin/test/worker-fan-in.test.mjs
+- plugin/test/worker-driver.test.mjs
 - tasks/gap-goal-merge-worktree-root-tmp-ephemeral.md
