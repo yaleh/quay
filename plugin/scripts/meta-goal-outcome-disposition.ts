@@ -50,6 +50,31 @@ export interface GoalOutcomeMetaEscalation {
   carrierWindowEnd: string | null;
 }
 
+/** 一条**已经被路由成 draft GOAL**的处置决策——决策通道自己的载体
+ *  （`.quay/meta-driver-round.jsonl` 的 `value.decisions[]`）里的一条 accepted 记录。
+ *
+ *  为什么需要它（gap-meta-pendingadjudication）：`escalate-needs-human` 每轮都被重新提出，而
+ *  决策通道的落地物（draft GOAL）在下一轮读数里**没有任何结构化的回链** ⇒ 本层无法区分
+ *  「已经作为 draft 立过案（在等人）」与「还需要提一次」——实测同一条建议连续 43 轮、status 一轮未变。
+ *  `subjectGoal` 是**被决策的那个 goal id**，由决策条目自己记录（`item.subjectGoal`）；⛔ 不从标题
+ *  或散文里抽 id（那条路正是「同一个意思换个措辞就变新案」的缺陷）。 */
+export interface RoutedDispositionDecision {
+  /** 被路由到的 draft GOAL id（`decisions[].id`，accepted 才有值）。 */
+  draftGoalId: string;
+  /** 这次决策要裁的是哪个 goal。 */
+  subjectGoal: string;
+  /** 决策被路由的那一轮时刻（轮记录 `ts`/`at` 原样）；读不出 ⇒ null。 */
+  routedAt: string | null;
+}
+
+/** 本读数「已作为 draft 裁定立案」的结构化指针：`null` ⇔ 没有一条**处置路由的**决策在等裁定
+ *  （或那条 draft GOAL 已离开 draft / 决策不是从本读数路由的）。 */
+export interface PendingAdjudication {
+  subjectGoal: string;
+  draftGoalId: string;
+  routedAt: string | null;
+}
+
 /** 一条目标级处置读数。⛔ 恒非 null（每轮都写）：`not-evaluated` 是一个**测量过的拒绝**，与
  *  「查过且无需动作」按 `action` 区分，⛔ 不共形。 */
 export interface GoalOutcomeDispositionMetaReading {
@@ -73,6 +98,15 @@ export interface GoalOutcomeDispositionMetaReading {
   carrierReadAt: string | null;
   carrierWindowEnd: string | null;
   escalation: GoalOutcomeMetaEscalation | null;
+  /** 本读数**已经被作为一条 draft 裁定立案**时的结构化指针：那条 draft GOAL 仍 `status: draft` ⇒
+   *  `{subjectGoal, draftGoalId, routedAt}`；否则 `null`。它让语义半能区分「已在人面前」与「还没提过」
+   *  ——⛔ 不靠标题/散文里出现的 goal id 猜（匹配只按决策条目自己记录的 `subjectGoal` 字段）。
+   *  这正是 `escalate-needs-human` 每轮重复提出却没有执行器的结构性缺口。 */
+  pendingAdjudication: PendingAdjudication | null;
+  /** `pendingAdjudication` 的**未评估半边**（硬规则 3b）：`null` ⇔ 决策通道读到了（无论有没有待裁项）；
+   *  非空 ⇒ 决策通道读不懂（`decisions-channel-unreadable`），此时 `pendingAdjudication:null` **不得**
+   *  被读成「查过、没有待裁」。 */
+  pendingAdjudicationCause: string | null;
   /** 结论的三个旁证，原样带出（`null` = 载体没发布该列表；`[]` = 发布了一个**测量过**的空表）。 */
   notMet: string[] | null;
   guardrailViolations: string[] | null;
@@ -114,10 +148,100 @@ function unevaluatedGoalOutcome(cause: string, extra: Partial<GoalOutcomeDisposi
     carrierReadAt: null,
     carrierWindowEnd: null,
     escalation: null,
+    pendingAdjudication: null,
+    pendingAdjudicationCause: null,
     notMet: null,
     guardrailViolations: null,
     contradictedAchieved: null,
     ...extra,
+  };
+}
+
+/** GOAL id 的字面形状——`subjectGoal` 与 `draftGoalId` 都必须过这关，⛔ 空白/散文不参与身份。 */
+const GOAL_ID_RE = /^GOAL-[0-9]+$/;
+
+/** 决策通道里一条 accepted 记录的结构（`fileDecisions` 的 `DecisionResult` 原样落进轮载体）。 */
+const isGoalId = (v: unknown): v is string => typeof v === "string" && GOAL_ID_RE.test(v);
+
+/** 从**同一份** meta 轮载体记录里抽出「从目标级处置读数路由出去的、已接受的决策」。
+ *
+ *  身份两半都必须是**记录下来的字段**：`id`（draft GOAL，accepted 才有）+ `item.subjectGoal`（被裁的
+ *  goal）——⛔ 不解析标题/散文（那会把「换个措辞重述」当成新事实，正是本任务要消灭的重复）。
+ *  `item.evidenceKey` 必须落在本读数上（`goalOutcomeDisposition...`）：一条决策即使误填了
+ *  `subjectGoal`，只要它不是从本读数路由的，就不算本读数的待裁项。
+ *  ⛔ 不接受 `accepted:false` / `id:null`（没落地的建议不是「已立案」）。 */
+export function extractRoutedDispositionDecisions(
+  records: Array<Record<string, unknown>>,
+): RoutedDispositionDecision[] {
+  const out: RoutedDispositionDecision[] = [];
+  const seen = new Set<string>();
+  for (const round of records) {
+    if (!round || typeof round !== "object") continue;
+    const facts = round.facts;
+    if (!Array.isArray(facts)) continue;
+    const routedAt = nonEmptyStr(round.ts) ?? nonEmptyStr(round.at);
+    for (const f of facts) {
+      if (!f || typeof f !== "object") continue;
+      const value = (f as Record<string, unknown>).value;
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const decisions = (value as Record<string, unknown>).decisions;
+      if (!Array.isArray(decisions)) continue;
+      for (const raw of decisions) {
+        if (!raw || typeof raw !== "object") continue;
+        const d = raw as Record<string, unknown>;
+        if (d.accepted !== true) continue;
+        if (!isGoalId(d.id)) continue;
+        const item = d.item;
+        if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+        const it = item as Record<string, unknown>;
+        if (!isGoalId(it.subjectGoal)) continue;
+        const key = nonEmptyStr(it.evidenceKey);
+        if (key === null || !key.startsWith("goalOutcomeDisposition")) continue;
+        // 同一 (draftGoalId, subjectGoal) 只留一条（载体理论上每条只出现一次；重复时以最后一次为准）。
+        const id = `${d.id}\u0000${it.subjectGoal}`;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        out.push({ draftGoalId: d.id, subjectGoal: it.subjectGoal, routedAt });
+      }
+    }
+  }
+  return out;
+}
+
+/** 本读数是否**已经在等人裁定**：匹配只按决策条目记录的 `subjectGoal`（⛔ 不看标题散文），
+ *  并且那条 draft GOAL **现在**仍是 `status: draft`（`records` = 本轮 store 的同一批记录）。
+ *  多条同 subjectGoal 的 draft 决策 ⇒ 取最近路由的那条（它就是「已经挂在我面前」的那一条）；
+ *  只剩非 draft 的 ⇒ `null`（人已处置 / 已离开待裁面）。 */
+export function derivePendingAdjudication(
+  subjectGoal: string | null,
+  routedDecisions: readonly RoutedDispositionDecision[] | null,
+  records: Array<Record<string, unknown>>,
+): PendingAdjudication | null {
+  if (subjectGoal === null || routedDecisions === null) return null;
+  const drafts = routedDecisions.filter((d) => d.subjectGoal === subjectGoal).flatMap((d) => {
+    const rec = records.find((r) => String(r.id ?? "") === d.draftGoalId);
+    return rec !== undefined && String(rec.status ?? "") === "draft" ? [d] : [];
+  });
+  if (drafts.length === 0) return null;
+  const latest = [...drafts].sort((a, b) => {
+    const at = a.routedAt ?? "";
+    const bt = b.routedAt ?? "";
+    if (at !== bt) return at < bt ? -1 : 1;
+    return a.draftGoalId < b.draftGoalId ? -1 : a.draftGoalId > b.draftGoalId ? 1 : 0;
+  })[drafts.length - 1];
+  return { subjectGoal, draftGoalId: latest.draftGoalId, routedAt: latest.routedAt };
+}
+
+/** `goal` 已读出来时一并产出的待裁两字段（`routedDecisions:null` = 决策通道读不懂 ⇒ 具名拒因）。 */
+function pendingFields(
+  goal: string | null,
+  routedDecisions: readonly RoutedDispositionDecision[] | null,
+  records: Array<Record<string, unknown>>,
+): Pick<GoalOutcomeDispositionMetaReading, "pendingAdjudication" | "pendingAdjudicationCause"> {
+  return {
+    pendingAdjudication: derivePendingAdjudication(goal, routedDecisions, records),
+    pendingAdjudicationCause:
+      goal !== null && routedDecisions === null ? "decisions-channel-unreadable" : null,
   };
 }
 
@@ -130,10 +254,15 @@ function unevaluatedGoalOutcome(cause: string, extra: Partial<GoalOutcomeDisposi
  *  - 生产者的 `action:"not-evaluated"` ⇒ `producer-not-evaluated:<cause>`（原样保留它的拒因）
  *  - action 落在闭集外 ⇒ `unknown-carrier-action`（⛔ 猜成任一已知态）
  *  - verdict 落在闭集外（`achieved`/`continue`/`not-achieved`）⇒ `unknown-verdict`
+ *
+ *  `routedDecisions` = **同一次** meta 轮载体读里抽出的、从本读数路由出去且已接受的决策（见
+ *  `extractRoutedDispositionDecisions`）。`null` = 决策通道读不懂 ⇒ `pendingAdjudicationCause` 具名，
+ *  ⛔ 不要让 `pendingAdjudication:null` 冒充「查过、没有待裁」（硬规则 3b）。
  */
 export function deriveGoalOutcomeDisposition(
   carrier: RoundCarrierRead,
   records: Array<Record<string, unknown>>,
+  routedDecisions: readonly RoutedDispositionDecision[] | null = null,
 ): GoalOutcomeDispositionMetaReading {
   if (!carrier.ok) return unevaluatedGoalOutcome(`carrier-unreadable:${carrier.code}`);
   let round: Record<string, unknown> | null = null;
@@ -170,6 +299,7 @@ export function deriveGoalOutcomeDisposition(
     notMet: strList(record.notMet),
     guardrailViolations: strList(record.guardrailViolations),
     contradictedAchieved: strList(record.contradictedAchieved),
+    ...pendingFields(goal, routedDecisions, records),
   };
   if (carrierAction === null || !CARRIER_GOAL_OUTCOME_ACTIONS.includes(carrierAction)) {
     return unevaluatedGoalOutcome("unknown-carrier-action", base);
@@ -223,7 +353,9 @@ export function deriveGoalOutcomeDisposition(
  *  ⛔ 只取会改变判读结论的位：动作 + 被点名的 goal id。⛔ `carrierReadAt`（时间）与三个旁证列表
  *  （每条 AC 失败都会让它们变）不进——它们会随测量波动，进了会让变化检测恒不相等（硬规则 4 推论一）。
  *  三态各一个独立 token（⛔「字段不在」不得与「查过、无需动作」同形，硬规则 3b）：
- *  `goaloutcome:u[:cause]` = 未评估；`goaloutcome:escalate:<GOAL-id>` = 要人；其余动作逐字进。 */
+ *  `goaloutcome:u[:cause]` = 未评估；`goaloutcome:escalate:<GOAL-id>[:pending:<draft-id>]` = 要人
+ *  （`pending` 半边只在**已在待裁面**时出现：一条升级「从没提过」与「已经立成 draft 在等」是两种
+ *  状态，摘要必须能区分——⛔ 不把 `routedAt` 放进 token：那是时间，每轮不必变）；其余动作逐字进。 */
 export function readingsDigestPartsForGoalOutcomeDisposition(
   r: GoalOutcomeDispositionMetaReading | null | undefined,
 ): string[] {
@@ -231,7 +363,10 @@ export function readingsDigestPartsForGoalOutcomeDisposition(
   if (r.action === "not-evaluated" || r.evaluated !== true) {
     return [`goaloutcome:u:${r.cause ?? "unknown"}`];
   }
-  if (r.action === "escalate-needs-human") return [`goaloutcome:escalate:${r.goal ?? "?"}`];
+  if (r.action === "escalate-needs-human") {
+    const p = r.pendingAdjudication;
+    return [`goaloutcome:escalate:${r.goal ?? "?"}${p ? `:pending:${p.draftGoalId}` : ""}`];
+  }
   return [`goaloutcome:${r.action}`];
 }
 

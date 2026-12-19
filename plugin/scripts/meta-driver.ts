@@ -156,7 +156,8 @@ import {
   type DriverReading, type InertCheckersReading, type OngoingTakeDevelopRefusalReading, type SyncHealth,
 } from "./meta-mechanism-eco-readings.ts";
 import {
-  deriveGoalOutcomeDisposition, readingsDigestPartsForGoalOutcomeDisposition,
+  deriveGoalOutcomeDisposition, extractRoutedDispositionDecisions,
+  readingsDigestPartsForGoalOutcomeDisposition,
   type GoalOutcomeDispositionMetaReading,
 } from "./meta-goal-outcome-disposition.ts";
 
@@ -1748,7 +1749,12 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   // 目标级处置（gap-meta-readgoaloutcomedisposition）：**同一份**载体读数（⛔ 第二次读会让两段读数
   // 落在不同时刻、拼出一个不存在的状态组合）。`all` 是上面那次 store 读的结果——收件人核准用**本轮**
   // 的 status，而不是载体里那条写于过去某一刻的快照。
-  const goalOutcomeDisposition = deriveGoalOutcomeDisposition(goalCarrier, all);
+  // 已路由的处置决策（gap-meta-pendingadjudication）：从**同一次** meta 轮载体读（`metaCarrier`，上面
+  // 为重复计数已读过）里抽，⛔ 不第二次读载体；读不懂 ⇒ null（`pendingAdjudicationCause` 具名，硬规则 3b）。
+  const routedDispositionDecisions = metaCarrier.ok
+    ? extractRoutedDispositionDecisions(metaCarrier.records)
+    : null;
+  const goalOutcomeDisposition = deriveGoalOutcomeDisposition(goalCarrier, all, routedDispositionDecisions);
   // 第七类读数：动作记录失败聚合。⚠️ 这是本函数里**唯一可能长时间阻塞**的一步（真扫语料
   // 实测 ≥15 分钟）——所以它自己带 TTL 缓存，且 `scan_ttl` 未配置时从不自动扫（见该函数注释）。
   const actionRecordFailures = await collectActionRecordFailures(root);
@@ -1988,9 +1994,11 @@ export type { NeedsHumanParkingArm, ParkedUnparkArm, ParkingArmBase, ParkingRoun
 export {
   META_GOAL_OUTCOME_ACTIONS,
   deriveGoalOutcomeDisposition,
+  derivePendingAdjudication,
+  extractRoutedDispositionDecisions,
   readingsDigestPartsForGoalOutcomeDisposition,
 } from "./meta-goal-outcome-disposition.ts";
-export type { GoalOutcomeDispositionMetaReading, GoalOutcomeMetaEscalation, MetaGoalOutcomeAction } from "./meta-goal-outcome-disposition.ts";
+export type { GoalOutcomeDispositionMetaReading, GoalOutcomeMetaEscalation, MetaGoalOutcomeAction, PendingAdjudication, RoutedDispositionDecision } from "./meta-goal-outcome-disposition.ts";
 
 // ── 读数声明覆盖（gap-meta-readingsdigestpartsforparking） ✦ 已整体迁出 → ./meta-readings-declaration.ts───────
 // 零 import、零 in-file 依赖 ⇒ 本文件只做再导出（公开面逐键不变），实现在 ./meta-readings-declaration.ts。
@@ -2820,6 +2828,16 @@ export interface DecisionItem {
   irreversible?: string;
   /** carrier=needs-human-task 必填：授权面（同 autoDrive 的 Touches）。 */
   touches?: string;
+  /** **仅当这条决策是从 `goalOutcomeDisposition` 读数路由出去时**填：被裁的那个 goal id
+   *  （`goalOutcomeDisposition.goal`，原样）。
+   *
+   *  这是决策通道对「我这条 draft GOAL 裁的是哪个 goal」的**结构化回链**（gap-meta-pendingadjudication）。
+   *  此前 draft GOAL 的记录里没有任何字段能回指被裁的 goal，读数据此只能每轮把同一条升级重提一次
+   *  （实测 repeatCount 43 而 status 未变）。本字段被原样落进轮载体
+   *  （`.quay/meta-driver-round.jsonl` 的 `value.decisions[].item`），下一轮的处置读数据此报出
+   *  `pendingAdjudication`。⛔ 不从标题/散文里抽 id：换个措辞就不是同一次裁定。
+   *  非本读数路由的决策**不要**填它（填错会让一条无关注释掉处置升级的待裁面）。 */
+  subjectGoal?: string;
 }
 
 /** 下一个可用 GOAL id（薄包装：nextSequenceId 是唯一定义）。⛔ 不复用编号（硬规则 8）。 */
@@ -4586,6 +4604,11 @@ export function parseProbeOutput(stdout: string): {
           ...(typeof d.scope === "string" ? { scope: d.scope.trim() } : {}),
           ...(typeof d.irreversible === "string" ? { irreversible: d.irreversible.trim() } : {}),
           ...(typeof d.touches === "string" ? { touches: d.touches.trim() } : {}),
+          // subjectGoal：**只收 GOAL-id 字面形状**。散文/空白不是「被裁的 goal」，⛔ 不补默认值、
+          // 不把它凑成一条看起来合格的回链（硬规则 3b）——判重面据此匹配，读不懂即不参与。
+          ...(typeof d.subjectGoal === "string" && /^GOAL-[0-9]+$/.test(d.subjectGoal.trim())
+            ? { subjectGoal: d.subjectGoal.trim() }
+            : {}),
           // conflict：只收 {source,quote} 两个字段都是非空字符串的条目。形状不对的条目直接丢弃，
           // ⛔ 不补默认值——一个形状不对的引用不得被凑成"看起来合格"（硬规则 3b）。
           ...(Array.isArray(d.conflict)

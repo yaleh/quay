@@ -321,6 +321,14 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   and the verdict — the next move (re-scope the goal, retire it, or rule the measurement invalid) is
   the human's; `decisions` is the channel, and ⛔ do not file `autoDrive` work that would re-measure
   the same carrier or silently flip the goal.
+  ⚠️ `pendingAdjudication` closes the loop on your OWN routings: it is `{subjectGoal, draftGoalId,
+  routedAt}` when an accepted `decisions` entry you routed **from this reading** is still a
+  `status: draft` GOAL, and `null` otherwise (the draft was adjudicated, or nothing was routed).
+  `pendingAdjudicationCause` is `null` when the decisions channel was actually read; a non-null cause
+  means it could NOT be read — that `null` is NOT "nothing pending". ⛔ WHILE `pendingAdjudication`
+  is non-null, do NOT file another decision for that goal: it is already in front of the human, and a
+  second draft GOAL is the measured defect (43 identical recommendations across 43 rounds). Say in the
+  divergence `interpretation` that it is awaiting adjudication instead.
 - `focus` (optional): the **覆盖段** of `orchestration/meta-driver-focus.md`, read mechanically EVERY
   round (NOT a one-shot CLI argument — `--focus` exists only for manual `--once` runs). It is the
   resident driver's human-steering channel: a human edits that file's 覆盖段, and the change reaches
@@ -482,6 +490,11 @@ RESTRAINT — this is the point of the mechanism, not an afterthought:
    project has a 12-item, 10-day-dead escalations file proving exactly that).
    Every item needs: `title`, `question`, `options` (alternatives AND their costs — a decision with
    one option is not a decision), `evidenceKey` (dotted path, resolved mechanically), `origin`.
+   ⚠️ EVERY decision routed from `goalOutcomeDisposition` MUST also carry `subjectGoal` = that
+   reading's `goal` id. It is the ONLY structural link from the draft GOAL back to the goal it
+   decides — the next round's `pendingAdjudication` is matched by it (⛔ never by title prose), so
+   omitting it makes the escalation look "never raised" and it will be re-filed. Do not set it on a
+   decision that came from any other reading.
 
    ⚠️ YOU MUST ALSO CHOOSE THE CARRIER — `"carrier"` is required, and each carrier has its own
    mechanical gate. Needing a human's judgment does NOT mean the thing is goal-sized; those two were
@@ -544,6 +557,7 @@ REPLY WITH ONLY a JSON object, no prose around it:
  "decisions":[{"title":"<one line>","question":"<what must be settled>",
   "options":"<alternatives and what each costs>","evidenceKey":"<dotted path into the readings>",
   "origin":"<why a machine must not settle this>","carrier":"goal|needs-human-task",
+  "subjectGoal":"<GOAL-NNN, ONLY when routed from goalOutcomeDisposition — the structural link>",
   "scope":"<carrier=goal: comma-separated paths, >=3 must exist>",
   "conflict":[{"source":"<repo-relative file>","quote":"<verbatim text that IS in that file>"}],
   "irreversible":"<carrier=needs-human-task: what becomes hard to undo if you choose wrong>",
