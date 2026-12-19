@@ -28,15 +28,19 @@ extra:
 
 ## Acceptance Criteria
 
-- [ ] AC1（能取假）：fixture ledger —— 同 request、同 tip、连续 3 条同签名 red ⇒ 第 4 轮 `pendingGoalMerges` 不再返回该 goal，`stalledGoalMerges` 仍返回它（可观测）；恢复/换签名后恢复 pending。
-- [ ] AC2（身份）：`runGoalMergeFanIn` 写出的 `goal-merge-result.tipSha` 等于执行时 `git rev-parse goal/<id>`，不等于 `request.tipSha`（两者构造为不同值）；负控制：`request.tipSha` 缺失时仍能解析。
-- [ ] AC3（人类解冻）：同签名达上限后，记录一条新的 `goal merge` 请求（新 eventId）⇒ 再执行一次；⛔ 不因上限永久卡死。
-- [ ] AC4（不回退）：`node --test packages/quay/test/goal-merge.test.mjs plugin/test/worker-driver.test.mjs plugin/test/worker-fan-in.test.mjs` exit 0（贴 tests/pass/fail）。
-- [ ] AC5：真实读数：贴 GOAL-057 的 963 条统计（上述数字）与修复后同一 goal 不再每轮重跑的 `goal-merge-result` 增量；scoped 门 + 机械 fan-in 绿。
+- [x] AC1（能取假）：fixture ledger（`packages/quay/test/goal-merge.test.mjs`「same-signature cap: 3 consecutive…」）——同 request、同 tip、连续 3 条同签名 red ⇒ `pendingGoalMerges` 返回 0，`stalledGoalMerges` 仍返回 1 且 `retry.capped=true`（第 4 轮不再自动重跑，可观测）；负控制：同一 ledger 传 `sameSignatureRetryCap:10` 时仍返回 1（⛔ 非恒真，cap 是决定性输入）；换签名 ⇒ 恢复 pending（attempts 重置为 1）；tip 前进 ⇒ 恢复 pending（kind=tip-advanced）。
+- [x] AC2（身份）：`plugin/test/worker-driver.test.mjs`「a result event records the EXECUTED goal tip…」——request.tipSha 构造为 `1111…`（与真实 tip 不同），`goal-merge-result.tipSha` == 执行时 `git rev-parse goal/GOAL-901`（实测 = 夹具真实 tip），≠ request.tipSha；负控制 `request.tipSha:""` 仍解析出真实 tip（第二条结果事件同样等于真实 tip）。
+- [x] AC3（人类解冻）：`goal-merge.test.mjs`「a NEW human request unfreezes a capped goal…」——同签名达上限（3/3）后 `pendingGoalMerges` 返回 0；记录一条新 `goal merge` 请求（新 eventId）⇒ 再返回它（kind=explicit-rerequest）且只再执行一次（该次结果记录新 requestEventId 后重新达上限）；再来一条新请求仍能解冻（⛔ 不永久卡死）。
+- [x] AC4（不回退）：2026-12-19 实跑 `node --test packages/quay/test/goal-merge.test.mjs plugin/test/worker-driver.test.mjs plugin/test/worker-fan-in.test.mjs` 全绿 —— goal-merge: tests 14 / pass 14 / fail 0；worker-fan-in: tests 10 / pass 10 / fail 0；worker-driver: tests 179 / pass 178 / fail 0 / skipped 1。
+- [x] AC5：真实读数 —— Proposal 所引 GOAL-057 的 963 条窗口在活载体 `.quay/gate-events.jsonl` 已不可复现（2026-12-19 实测 `GOAL-057` / `e09db9911c` / `fa5ec1a5` 命中均为 0 ⇒ 按「读数型 AC 在原载体消失时在活载体重测」重测）：全量 `goal-merge-result` 66 条 / 10 个 goal；同形实例 GOAL-912 = 38 条结果（37 red + 1 landed）、同一 requestEventId `9095b18f…`、同一记录 tip `4f8ccf46…`、窗口 2026-10-29T16:13:41Z→2026-10-30T00:22:04Z（8h08m）、期间 goal/GOAL-912 实际前进 10 个提交（10 棵不同树，合并第二父 `f6887841` ≠ 记录 tip）⇒ 身份缺陷在生产载体上可核；用修复后的签名判定回放这 37 条红：29 条同一签名、最长连续同签名 25 条（同一断言「AC2 — the registry is gitignored…」，仅耗时不同且已归一为 `<ms>`）、末尾连续 4 条 ⇒ 修复后同一棵树最多 3 次即停（25→3：少 22 次全量 suite，按实测约每 13 分钟一次 ≈ 4.8h 的重复 suite + 锁占用）；scoped 门 `scripts/test.sh --for-task … --allow-thin` exit 0（worker-driver --verify-run：exitCode 0 / classification green / wallMs 193244）；机械 fan-in 由本 worker 退出后的 worker-driver 执行，该半边由 fan-in 自身判定。
 
 ## Definition of Done
 
 - AC1–AC5 全绿；同签名确定性 red 有上限且可被新请求解冻；land 到 develop。
+
+## Dark axis
+
+该轴仍暗,理由: 本任务只改 fan-in 结果事件的 tip 身份字段与 Core 的重试计数判定（Touches 全是既有文件的字段/分支改动，无新模块、无新依赖边），L_D/L_G 结构在本轮不构成判据，故未取轴读数。
 
 ## Touches
 
