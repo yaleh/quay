@@ -72,6 +72,7 @@ import {
   AC65_VERIFICATION_RE,
   AC65_LEGACY_RE,
   findAc65Entry,
+  findShaPrefixEntry,
   commitHasAc65Declaration,
   commitHasAc65Verification,
   extractAc65Evidence,
@@ -589,6 +590,19 @@ test("PURE RULED — findRuledHistoricalEntry 前缀匹配 + 表有界（非入�
   assert.equal(findRuledHistoricalEntry(""), undefined);
   assert.equal(findRuledHistoricalEntry(null), undefined);
   assert.equal(RULED_HISTORICAL_COMMITS.length >= 1, true, "豁免表非空（承载 8e024f88）");
+});
+
+// finding `find-ac65-vs-ruled-entry`（routine semantic-dedup-scan, runId semantic-dedup-scan-1797678836105）：
+// 两条表的查表体原为逐字相同的两份 ⇒ 抽成单一 `findShaPrefixEntry`。本测钉住**两个入口的委托语义**，
+// 包括抽取后新增的显式表 / null 表路径（默认参数在 `null` 实参下不生效，必须由共享体兜住）。
+test("PURE — findAc65Entry/findRuledHistoricalEntry 共用 findShaPrefixEntry（显式表 / null 表语义一致）", () => {
+  const table = [{ sha: "abc1234", reason: "fixture" }];
+  assert.equal(findAc65Entry("abc1234def", table), table[0], "AC65 入口委托共享实现（显式表生效）");
+  assert.equal(findRuledHistoricalEntry("abc1234def", table), table[0], "ruled 入口委托同一实现");
+  assert.equal(findAc65Entry("abc1234def"), undefined, "⛔ 显式表不回落默认表（两表仍独立）");
+  assert.equal(findShaPrefixEntry("abc1234def", null), undefined, "null 表 ⇒ undefined（⛔ 不抛）");
+  assert.equal(findShaPrefixEntry("", table), undefined);
+  assert.equal(findShaPrefixEntry("abc1234def", table)?.reason, "fixture");
 });
 
 test("PURE classifyCommit — 8e024f88 → ruledHistorical（非 bypass 非 ac65Authorized）；真直投（无豁免无 AC65）仍红", () => {
