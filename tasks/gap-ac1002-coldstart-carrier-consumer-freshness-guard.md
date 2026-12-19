@@ -2,7 +2,7 @@
 id: gap-ac1002-coldstart-carrier-consumer-freshness-guard
 title: AC-994 读 cold-start 载体时不看 producerBinding 与新鲜度：补消费者侧守卫，使旧生产者或超过载体自声明
   interval 2× 的载体读作非当前证据（AC-1002 的标题缺口）
-status: todo
+status: ready
 labels:
   - gap
   - defect
