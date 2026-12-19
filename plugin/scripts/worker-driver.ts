@@ -148,6 +148,7 @@ import {
   pendingGoalMerges,
   readGoalMergeRequests,
   readGoalMergeResults,
+  stalledGoalMerges,
   type GoalMergeRequest,
   type GoalMergeResult,
   type PendingGoalMerge,
@@ -649,6 +650,7 @@ export {
   pendingGoalMerges,
   readGoalMergeRequests,
   readGoalMergeResults,
+  stalledGoalMerges,
   type GoalMergeRequest,
   type GoalMergeResult,
   type PendingGoalMerge,
@@ -7925,8 +7927,10 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
       // 1d. goal→develop 最终 fan-in（SPEC-goal-branch-2026-10-03 §4.7，裁定⑭⑳）：人在终端跑
       //   `quay goal merge` 只【记录请求】；真正把 goal/<id> --no-ff 并入 develop、验证、ff、删分支的是
       //   本驱动（task 落地机制的所有者，DIR-131）。每轮从 ledger 重派生「待执行」（⛔ 不存状态）：
-      //   有请求 ∧ 分支存在 ∧ 非 develop 祖先 ∧ tip 前进过（tip 不变不重跑，裁定⑳）。执行本身持
-      //   goal 锁 + develop 锁（固定顺序）并跑全量 suite——代价高，但只在有请求时发生。
+      //   有请求 ∧ 分支存在 ∧ 非 develop 祖先 ∧（tip 前进过 ∨ 新请求 ∨ 同签名连续红未达上限）。上限
+      //   判据的 tip 是【实际执行】的 tip（结果事件记录它），⛔ 不是 request.tipSha——那会让「同一棵树」
+      //   永远显得在前进。执行本身持 goal 锁 + develop 锁（固定顺序）并跑全量 suite——代价高，但只在
+      //   有请求且预算未耗尽时发生。
       //   ⛔ 本步失败绝不能让整轮抛错（下一轮重派生重试，不是错误轮）；读数进 round（唯一观测载体）。
       step = "goal-merge";
       try {
@@ -7934,7 +7938,19 @@ export async function runResidentLoop(opts: ResidentOptions): Promise<number> {
         for (const p of pending) {
           // runId / scriptsDir 缺省由执行侧解析（⛔ 不把驻留环的变量名假设带进去）。
           const r = await runGoalMergeFanIn({ root: rootDir, goalId: p.goalId, request: p.request });
-          if (json) process.stdout.write(`${JSON.stringify({ event: "goal-merge", goalId: p.goalId, outcome: r.outcome, step: r.step, reason: r.reason, landedSha: r.landedSha })}\n`);
+          // `retry` = WHY this attempt ran (`first-attempt` / `tip-advanced` / `explicit-rerequest` /
+          // `same-signature-retry`) + the streak at the executed tip. It is the log's third state
+          // (gap-goal-merge-result-tip-identity-and-retry-cap): without it "a retry" cannot be told
+          // apart from "a new tree" from the outside.
+          if (json) process.stdout.write(`${JSON.stringify({ event: "goal-merge", goalId: p.goalId, outcome: r.outcome, step: r.step, reason: r.reason, landedSha: r.landedSha, retry: p.retry })}\n`);
+        }
+        // 达上限停止（与已派发的区分开）：同签名在同一棵树上的连续红已达 cap，本轮的 `pending`
+        // 因此**不含**它——这一行是「停了、为什么停」的唯一可观测面（⛔ 静默）。
+        const capped = stalledGoalMerges(rootDir).filter((s) => s.retry.capped && !pending.some((p) => p.goalId === s.goalId));
+        if (json) {
+          for (const c of capped) {
+            process.stdout.write(`${JSON.stringify({ event: "goal-merge-retry-capped", goalId: c.goalId, tipSha: c.tipSha, signature: c.retry.signature, attempts: c.retry.attempts, cap: c.retry.cap })}\n`);
+          }
         }
       } catch (e: any) {
         // 执行侧已自行 try/catch 并落事件；此处只兜「派生/装配」的意外抛错（⛔ 不成错误轮，下一轮重试）。
