@@ -10,7 +10,8 @@ labels:
   - goal-sufficiency
 parent: null
 children: []
-extra: {}
+extra:
+  schema: execution
 ---
 **type:** proposal
 
