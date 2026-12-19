@@ -845,3 +845,16 @@ meta/*.lock
 # purpose (AC-989 names that path), so it needs its own per-carrier rule — this repo has no `.quay/`
 # catch-all. Untracked would dirty the checkout and make fan-in's clean-tree ff refuse every task.
 **/.quay/report-goal-920.json
+# GOAL-921 / AC-1000's ready-pool A/B carrier (.quay/ready-pool-apply-overhead-ab.json) —
+# tasks/gap-meta-ready-pool-apply-overhead-ab-refresh-routine. The quality driver's
+# `ready-pool-apply-overhead-ab-refresh` routine spawns `scripts/ready-pool-apply-overhead-ab.mjs`,
+# which writes ONE same-input A/B document (before/after git spawns + wall clock, the parity surface,
+# and the `producerBinding` identity/cadence AC-1000 ages) into the MAIN checkout's `.quay/`. Runtime
+# state, never git-tracked — the same family as throughput-ab.json / report-goal-920.json. Per-carrier
+# entry, deliberately: this repo has NO `.quay/` catch-all rule, and an untracked carrier would dirty
+# the checkout and make fan-in's clean-tree ff refuse every task.
+**/.quay/ready-pool-apply-overhead-ab.json
+# The same routine's STAGING artifact: a round writes its fresh measurement here, validates the
+# `producerBinding`, and only then renames it onto the carrier above — so it exists between "the
+# producer answered" and "the promotion succeeded" (and is removed on a refused round).
+**/.quay/ready-pool-apply-overhead-ab.staging.json
