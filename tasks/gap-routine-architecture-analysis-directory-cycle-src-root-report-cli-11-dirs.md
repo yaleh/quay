@@ -39,15 +39,30 @@ Break the cycle by extracting the warmup carrier readers (readWarmupSnapshot/lis
 - recorded_at: 2026-12-19T11:24:27.587Z
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `directory-cycle-src-root-report-cli-11-dirs`（routine `architecture-analysis`，runId `architecture-analysis-1797679467587`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `directory-cycle-src-root-report-cli-11-dirs`（routine `architecture-analysis`，runId `architecture-analysis-1797679467587`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+
+## Evidence
+复核与处置（worktree 内实跑，archguard 0.1.45；命令 `ARCHGUARD_RUNNER_CLI=/data/home/yale/work/archguard/dist/cli/index.js node --experimental-strip-types plugin/scripts/archguard-runner.ts --root <wt> --work-dir /tmp/ac-dircycle-{baseline,after}`）：
+
+- 修前（分支点 develop f14835c67）：`src — evaluated=true entitySccCount=0 directoryCycleCount=1`，SCC = `["serve/feat","serve/io","serve/pages","serve/docs","serve","serve/store","serve/view","fan-in","cli","report",""]` —— 与 finding 逐字一致（11 节点）。
+- 修后：`src — evaluated=true entitySccCount=0 directoryCycleCount=0 directoryCyclesEvaluated=true entities=1656 relations=5295 sourceFiles=219`，runner 终判 `PASS — no dependency cycles in any scope`。
+- 处置内容：warmup carrier 层（snapshot/run/journal 的路径 + 三态 reader + 原子写 + fold，以及多工作区 projects-run 的类型与读写）从 `packages/quay/src/cli/semantic-warmup.ts` 移到共享叶子 `packages/quay/src/core/semantic-warmup-carriers.ts`；`packages/quay/src/report/report-service.ts` 改为 import 该叶子（`grep -c 'cli/semantic-warmup' report-service.ts` = 1，且只出现在说明注释里，⛔ 无 import 语句）。`cli/semantic-warmup.ts` 保留全部原导出（`export * from` + 显式 import），因此 `plugin/scripts/task-semantic-routine.ts` / `semantic-warmup-coordinator.ts` 与既有测试的 import 面不变（硬规则 5b：一份定义，不是两份拷贝）。
+- 佐证：`npx tsc --noEmit` exit 0；`plugin/test/semantic-warmup-{batching,lifecycle,priority-resume,multi-workspace,global-concurrency,coordinator-resume}.test.mjs` 全绿；`plugin/test/quay-report-{preview,preview-snapshot-revisions,latest-complete-only}.test.mjs` 全绿；`plugin/test/carrier-registry-completeness.test.mjs` 全绿（`docs/carrier-registry.json` 的 journal.jsonl owner 已改写为新叶子并枚举 report reader）。
+- 机制侧说明：archguard MCP 的 scope 快照仍是 stale，这正是本 finding 指出的「快照仪器绿而活树红」——本任务修的是活树的边，而不是刷新快照；快照刷新不在本任务范围。
+
+## Dark axis
+- L_G archguard: directoryCycleCount=0, entitySccCount=0（六 scope 全 evaluated，修前 src 为 1）
 
 ## Touches
 - `packages/quay/src/report/report-service.ts`
+- `packages/quay/src/cli/semantic-warmup.ts`
+- `packages/quay/src/core/semantic-warmup-carriers.ts`
+- `docs/carrier-registry.json`
 - `packages/quay/src/mcp-handlers.ts`
 - `packages/quay/src/cli/action.ts`
 - `tasks/gap-routine-architecture-analysis-directory-cycle-src-root-report-cli-11-dirs.md`
