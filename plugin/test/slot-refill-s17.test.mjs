@@ -42,6 +42,34 @@ test("LANDED-IMPLEMENTATION — isLandedCodeComplete: all-checked true, open imp
   assert.equal(isLandedCodeComplete(ext), true, "every remaining item （待外部） ⇒ code-complete (awaiting verification)");
 });
 
+test("SHARED SKELETON — isLandedCodeComplete / isBodyLanded agree on every arm EXCEPT the zero-checkbox polarity (.quay/routine-findings.jsonl finding is-landed-code-complete-vs-body-landed)", () => {
+  // The dedup finding asked for a PARAMETERIZATION, not a straight merge: the two predicates answer
+  // different questions (dispatch landing evidence vs body self-report), so they stay two exports —
+  // but they share one implementation, and the ONLY arm on which they may diverge is total===0.
+  // This test pins that contract behaviourally: reintroducing a second copy of the skeleton (or
+  // drifting one arm) without touching the other now fails here instead of re-filing the finding.
+  const noSection = "## Proposal\n\nno AC/DoD headings at all\n";
+  const outerOnly = landedStuckWorkBody(2, 3).replace(
+    "- [ ] AC3: a long enough acceptance criterion item number 3",
+    "- [ ] AC3: await external verification （待外部）",
+  );
+  // Shared arms: identical verdict REQUIRED on both predicates.
+  const sharedArms = [
+    ["absent/unrecognized AC/DoD section ⇒ fail-closed", noSection, false],
+    ["all completion boxes checked", landedAllCheckedBody(), true],
+    ["open implementation items stay stuck-work", landedStuckWorkBody(2, 5), false],
+    ["dispatchable body with an open AC", dispatchableBody(["- code/x.ts (new)"]), false],
+    ["every remaining unchecked item is outer verification", outerOnly, true],
+  ];
+  for (const [label, body, expected] of sharedArms) {
+    assert.equal(isLandedCodeComplete(body), expected, `isLandedCodeComplete: ${label}`);
+    assert.equal(isBodyLanded(body), expected, `isBodyLanded: ${label} (shared arm must agree)`);
+  }
+  // The ONE declared divergence: a present-but-empty completion section (total===0).
+  assert.equal(isLandedCodeComplete(landedNoCheckboxBody()), true, "zero boxes is the landing's closeout for the dispatch gate");
+  assert.equal(isBodyLanded(landedNoCheckboxBody()), false, "zero boxes is NOT body-side landing evidence (phantom-killer false positive)");
+});
+
 
 
 test("AC47 — SHAPE_SECTIONS registration: the DIR-014 suffixed AC/DoD headings ARE recognized and its 5 unchecked boxes are counted (AC3)", () => {

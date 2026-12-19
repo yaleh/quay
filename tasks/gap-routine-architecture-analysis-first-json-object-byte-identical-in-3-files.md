@@ -90,3 +90,10 @@ post-fix 在整棵 `plugin/scripts` scope 重扫，`firstJsonObject` 不再出�
 - `plugin/scripts/report-model-host.ts`
 - `plugin/test/first-json-object-mirror.test.mjs`
 - `tasks/gap-routine-architecture-analysis-first-json-object-byte-identical-in-3-files.md`
+
+## Blocker
+
+**2026-12-19T15:52:10.225Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: AC1: the hand-run byte-identical re-sync instruction is gone (the machine does it) [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/worker-driver-resident-s07.test.mjs]
+- run_id：wk-prod-anchor
