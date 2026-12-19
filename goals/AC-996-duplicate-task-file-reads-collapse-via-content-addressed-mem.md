@@ -1,7 +1,7 @@
 ---
 id: AC-996
 title: Duplicate task-file reads collapse via content-addressed memo and batch reader
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-921
 criterion: "node -e \"const fs=require('fs');const
@@ -22,4 +22,10 @@ origin: 2026-12-18 spy 读数：单次 --apply 中同一路径
   `develop:tasks/gap-routine-semantic-…` 被重复 `git show` 1,085 次；现有 batch 读者在
   ready-pool-check.ts:2984（`read-tasks-batch`，`git cat-file --batch`）已存在但依赖集未走它。
 activatedAt: 2026-12-18T04:54:10.838Z
+statusLog:
+  - at: 2026-12-19T18:55:47.917Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
