@@ -3,7 +3,7 @@ id: gap-goal920-exit-condition5-drain-recent-first-anti-starvation-uncovered
 title: GOAL-920 充分性 insufficient 跨轮未变：退出条件⑤第 1 分句的 continuous drain /
   recent-first / anti-starvation 在域 7 条 AC 零 criterion 读数（AC-994 expect
   有、criterion 0）⇒ 提 option (a)：新加一条 AC（候选 AC-1004）要求载体投影调度三块并与机制载体逐字段对账
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
