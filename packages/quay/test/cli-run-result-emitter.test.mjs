@@ -107,7 +107,7 @@ function scaffoldLines(codeSrc) {
  * root / no `.ts` files) — a distinct outcome from `evaluated:true` with zero hits (硬规则 3b).
  */
 function scanScaffold(root) {
-  const out = { evaluated: false, reason: null, scannedFiles: 0, hits: [] };
+  const out = { evaluated: false, reason: null, scannedFiles: 0, files: [], hits: [] };
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) {
     out.reason = `scan root missing or not a directory: ${root}`;
     return out;
@@ -118,6 +118,7 @@ function scanScaffold(root) {
     return out;
   }
   out.scannedFiles = files.length;
+  out.files = files;
   for (const rel of files) {
     const code = blankNonCode(fs.readFileSync(path.join(root, rel), "utf8"));
     for (const line of scaffoldLines(code)) out.hits.push({ file: rel, line });
@@ -130,7 +131,11 @@ function scanScaffold(root) {
 test("real tree: zero run-result scaffolds under packages/quay/src", () => {
   const scan = scanScaffold(SRC_ROOT);
   assert.equal(scan.evaluated, true, `scan surface unreadable: ${scan.reason}`);
-  assert.ok(scan.scannedFiles > 100, `only ${scan.scannedFiles} .ts files read — the scan is a skim, not the surface`);
+  // Coverage is asserted BY NAME, not by a file count (⛔ no invented threshold): every former carrier
+  // was actually read, so "zero hits" is a statement about the files that used to carry the scaffold.
+  for (const rel of FORMER_CARRIERS) {
+    assert.ok(scan.files.includes(rel), `${rel} was not in the scanned surface (${scan.scannedFiles} files)`);
+  }
   assert.deepEqual(
     scan.hits.map((h) => `${h.file}:${h.line}`),
     [],
