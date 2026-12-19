@@ -1,7 +1,7 @@
 ---
 id: gap-meta-goalacfromevidencekey-2
 title: autoDrive 只引整个 `divergences` 数组时 goal_ac 落空：在办的 AC 再次读成没有 owner
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
