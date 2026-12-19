@@ -2,7 +2,7 @@
 id: gap-ac996-mechanism-readings-independent-replay
 title: AC-996 的机制三条读数由新鲜复跑独立重算（dup&lt;=1 / cat-file batch / 读函数仍被调用
   &gt;0），校验器能取假、读不到记未评估
-status: todo
+status: ready
 labels:
   - gap
 parent: null
