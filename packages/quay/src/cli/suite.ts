@@ -37,6 +37,7 @@ import {
 } from "../observation/liveness.ts";
 import { resolveRoot } from "../driver-control.ts";
 import { parseIsoSince, parseVerbless } from "./flags.ts";
+import { emitRunResult } from "./shared.ts";
 import type { CliCtx } from "./context.ts";
 
 /** The version this verb first ships in — the consumer's capability probe (AC6). */
@@ -163,8 +164,5 @@ export function runSuite(
  */
 export async function handleSuite({ sub, rest }: CliCtx) {
   const { flags } = parseVerbless(sub, rest);
-  const r = runSuite(flags, resolveRoot(flags.root));
-  if (r.stdout) process.stdout.write(r.stdout);
-  if (r.reason) process.stderr.write(r.reason + "\n");
-  process.exitCode = r.exitCode;
+  emitRunResult(runSuite(flags, resolveRoot(flags.root)));
 }

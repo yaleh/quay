@@ -37,7 +37,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { CliCtx } from "./context.ts";
-import { withProvider } from "./shared.ts";
+import { emitRunResult, withProvider } from "./shared.ts";
 import { loadConfig } from "../config.ts";
 import { resolveWorkspaceRootOrThrow } from "../gate/config/loader.ts";
 import { MODEL_NAMESPACE_UNASSIGNED } from "../semantic/semantic-fingerprint.ts";
@@ -472,26 +472,17 @@ export async function handleReport({ sub, flags }: CliCtx) {
   const runFlag = str(flags, "run");
 
   if (sub === "plan") {
-    const r = await runReportPlan(flags);
-    if (r.stdout) process.stdout.write(r.stdout);
-    if (r.reason) process.stderr.write(r.reason + "\n");
-    process.exitCode = r.exitCode;
+    emitRunResult(await runReportPlan(flags));
     return;
   }
 
   if (sub === "run") {
-    const outcome = await runReportCommand(flags);
-    if (outcome.stdout) process.stdout.write(outcome.stdout);
-    if (outcome.error) process.stderr.write(outcome.error + "\n");
-    process.exitCode = outcome.exitCode;
+    emitRunResult(await runReportCommand(flags), { errors: ["error"] });
     return;
   }
 
   if (sub === "preview") {
-    const outcome = await runReportPreview(flags);
-    if (outcome.stdout) process.stdout.write(outcome.stdout);
-    if (outcome.error) process.stderr.write(outcome.error + "\n");
-    process.exitCode = outcome.exitCode;
+    emitRunResult(await runReportPreview(flags), { errors: ["error"] });
     return;
   }
 

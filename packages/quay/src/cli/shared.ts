@@ -63,6 +63,47 @@ export function printJson(obj) {
   process.stdout.write(JSON.stringify(obj, null, 2) + "\n");
 }
 
+// gap-routine-semantic-dedup-scan-cli-handler-scaffold-copied (routine `semantic-dedup-scan`,
+// runId `semantic-dedup-scan-1797678836105`, kind `byte-identical-body`, verdict
+// `real-duplication`): `handleLanes` and `handleLiveState` had byte-identical bodies — the three
+// lines that print a `run*(flags, resolveRoot(flags.root))` result's stdout, print its message to
+// stderr and set `process.exitCode` — and the same three lines recurred at a further seven CLI
+// sites (cli/suite.ts, cli/driver.ts ×3, cli/report.ts ×3). Nothing in this module wrote a run
+// result, so every handler re-decided the same output contract, and a handler that dropped ONE
+// channel (stderr, say) did so invisibly: it exits 0 with an empty stream — the "looks evaluated"
+// shape of 硬规则 3b. The scaffold now exists ONCE, here.
+//
+// The result fields stay EXPLICIT per call site — the producers do not share one error key:
+//   • `errors` — human messages, written with ONE trailing "\n" (`run*` readers' `reason`,
+//                report bodies' `error`);
+//   • `raw`    — kernel bytes, written VERBATIM (`runDriver`'s `stderr` already owns its line
+//                endings; appending one would change the bytes the kernel produced).
+// ⛔ Not a `??` chain over the three names: "the producer stopped carrying `reason`" must read as
+// "nothing to print", never be silently satisfied by whichever other field happens to be set.
+//
+// Written in this order — stdout, raw, errors, exitCode — because that is the order the eight
+// former copies wrote them (cli/driver.ts's kernel delegation is the only `raw` user). `exitCode`
+// is last: Node only reads it at exit, so assigning it here cannot reorder the streams.
+//
+// @param {{ stdout?: string | null, exitCode: number }} result
+// @param {{ stdout?: string | null, errors?: readonly string[], raw?: readonly string[] }} [opts]
+//   `opts.stdout` overrides `result.stdout` (cli/driver.ts renders the fan-in instrument readings
+//   onto the kernel's stdout first).
+export function emitRunResult(
+  result: { stdout?: string | null; exitCode: number } & Record<string, any>,
+  opts: { stdout?: string | null; errors?: readonly string[]; raw?: readonly string[] } = {},
+): void {
+  const out = opts.stdout !== undefined ? opts.stdout : result.stdout;
+  if (out) process.stdout.write(out);
+  for (const field of opts.raw ?? []) {
+    if (result[field]) process.stderr.write(result[field]);
+  }
+  for (const field of opts.errors ?? ["reason"]) {
+    if (result[field]) process.stderr.write(result[field] + "\n");
+  }
+  process.exitCode = result.exitCode;
+}
+
 // M56-gate-cli-error-ux (AC1): the QENG gate/lifecycle engine (engine.js
 // `runGate`, lifecycle.js `assertTransition` via runPromote/runRetreat) throws
 // a plain Error on a small, closed set of EXPECTED/guarded conditions —
