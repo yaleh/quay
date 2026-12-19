@@ -1,0 +1,530 @@
+#!/usr/bin/env node --experimental-strip-types
+// coldstart-carrier-routine.ts — the STANDING PRODUCER of the GOAL-920 cold-start carrier
+// (`.quay/report-goal-920-coldstart.json`) that AC-994 evaluates every round
+// (task gap-meta-coldstart-carrier-standby-routine-missing).
+//
+// ── THE DEFECT THIS CLOSES ──────────────────────────────────────────────────────────────────────
+// The producer already exists and is measured: `plugin/scripts/coldstart-warmup-carrier.ts`
+// (`--run` executes the whole protocol once — ~55s wall, 2 real model calls, `evaluated:true` on
+// 2026-12-19 per task gap-meta-coldstart-warmup-carrier-2). What was missing is a CALLER: the driver
+// carried no `coldstart` reference at all (`grep -c coldstart plugin/scripts/quality-gate-driver.ts`
+// returns no match; positive control — the same pattern matches its sibling `report-refresh` in the
+// same file), and every write of the carrier was a human/agent typing `--run`. The carrier is
+// WORKSPACE-LOCAL RUNTIME STATE (gitignored), so a worker can only ever produce it inside its own
+// worktree — the production workspace root never sees it. That is half of the mechanism behind
+// AC-994's 19 consecutive `not-evaluated` rounds: not "the capability is absent", but "nothing runs
+// the capability here".
+//
+// ⛔ THIS MODULE IS NOT A SECOND PRODUCER. It composes no carrier document and derives no reading of
+// its own: it (a) decides whether a round is due, (b) INVOKES the existing producer, and (c) READS
+// THE CARRIER BACK through the producer's own reader (`readColdstartCarrier`) so the judgement is
+// made on the bytes that landed, not on the round's intent (硬规则 4c). The single producer stays
+// single: `PRODUCER_REPO_REL` below is the ONLY name that can produce this carrier, and the test
+// pins it to the module this routine imports.
+//
+// ── THE ROUND, IN ORDER (every early return names WHICH gate stopped it) ────────────────────────
+//   ① a malformed `loop.coldstart_carrier:` section        ⇒ `failed`, zero run
+//   ② `enabled:false` (kill switch)                        ⇒ `not-evaluated:disabled`, zero run
+//   ③ halted                                               ⇒ `not-evaluated`, zero run
+//   ④ the carrier is a real measurement, YOUNGER than the interval and DECLARES THIS routine's
+//      cadence (`producerBinding.intervalMinutes`)          ⇒ `verified`, action `current`, zero run
+//      (somebody else's `--run` already refreshed it; a second 55s / 2-model-call protocol buys
+//       nothing)
+//   ⑤ inside the durable window                             ⇒ `not-evaluated:not-due`, zero run
+//   ⑥ invoke the producer once, then read the carrier back:
+//        · the invocation throws                             ⇒ `failed:<the error>`
+//        · the producer wrote nothing (its own NOT-EVALUATED arm — CLI exit 3)
+//                                                            ⇒ `failed:<the producer's reason>`
+//        · carrier absent / unreadable after the run          ⇒ `failed:carrier-absent|carrier-unreadable`
+//        · carrier present but `evaluated:false`              ⇒ `failed:<the carrier's own reason>`
+//          (the protocol ran; its readings do not hold. ⛔ never 「written ⇒ done」, 硬规则 3b)
+//        · carrier present and `evaluated:true`               ⇒ `verified`, action `refreshed`
+//      The durable window is advanced on EVERY ATTEMPT, success or failure (the sibling
+//      `report-refresh` / `throughput-ab-refresh` policy, same reason): the window is a RATE LIMITER,
+//      not a success ledger. A round that fails is retried once per interval; advancing only on
+//      success would turn a persistent failure into a duty cycle — a 55s, 2-model-call protocol on
+//      EVERY driver round.
+//
+// ── WHY DEFAULT-ON IS A TRACKED DEMAND, NOT A CONFIG SECTION ───────────────────────────────────
+// The sibling `report-refresh` cannot use "the carrier exists" as its declaration, because the
+// carrier's ABSENCE is the defect. The same holds here, so the assembly input is the TRACKED WRITER
+// OF THE QUESTION: a `goals/*.md` criterion whose `criterion:` (the command the goal store runs)
+// names `CARRIER_REL` — today `goals/AC-994-*.md`. That is a tracked declaration (a task branch can
+// carry it; a gitignored `.quay/config.yml` cannot), it is workspace-specific (a third-party host's
+// `goals/` never names this carrier ⇒ no routine is assembled there and no GOAL-920 artifact is
+// written into someone else's workspace), and it is exactly the condition that makes a standing
+// producer necessary: *some criterion evaluates this path every round*.
+// `loop.coldstart_carrier:` exists only to tune the cadence or to switch the routine off, and a
+// declared section is ALWAYS observable (disabled / failed readings).
+//
+// ── THE CADENCE IS DERIVED FROM THE PRODUCER'S MEASURED COST (⛔ no magic number) ───────────────
+// Measured cost of ONE full protocol run: ~55s wall for the producer itself (75s end-to-end for the
+// first real round through this routine — fixture writes + report included) and 2 real model calls
+// (the production arm's launcher call and the formal report's map/reduce), task
+// gap-meta-coldstart-warmup-carrier-2, 2026-12-19. AC-994's criterion carries NO freshness term — it
+// asks whether the carrier PROVES the measured multi-workspace/resumable/partial-safe protocol, not
+// whether it did so recently — so the cadence is bounded by COST, not by a staleness budget: one
+// re-measure per day (1440m) costs at most 2 model calls and ~1 minute of wall per day, i.e. roughly
+// one interactive request, and still notices a regression within a day. The FLOOR (60m) is where that
+// stops being routine: at the floor the producer already costs 48 model calls and ~60 minutes of wall
+// per day (48 × the 75s end-to-end round), and a mistyped `interval: 1m` would be 2880 calls/day. Both
+// numbers are the producer's own measured cost, not a preference.
+//
+// ── WHAT IT DOES NOT DO ────────────────────────────────────────────────────────────────────────
+// ⛔ No task write, no status flip, no goal adjudication: whether the carrier's readings satisfy
+// AC-994 is the goal driver's question; a round only records what it found. ⛔ Not on the fan-in /
+// scoped-gate / suite hot path: one round spawns a 55s protocol with real model calls.
+//
+// CLI (the same code path the routine body uses, so "it ran" and "it was scheduled" never diverge):
+//   node --experimental-strip-types plugin/scripts/coldstart-carrier-routine.ts \
+//     [--root <workspace>] [--json] [--no-run]
+// exit 0 = the carrier is a verified measurement (refreshed or already current)
+// exit 1 = the round ran but the carrier is NOT evaluated / absent / unreadable (a named reason)
+// exit 2 = usage error
+// exit 3 = NOT-EVALUATED (disabled / halted / not due — ⛔ never folded into 0)
+
+import fs from "node:fs";
+import path from "node:path";
+import { parse as parseYaml } from "yaml";
+import { isDue } from "./routine-scheduler.ts";
+import { stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
+import { isDirectEntry, parseArgs as baseParseArgs, helpExit } from "./gate-script-base.ts";
+import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
+import type { ColdstartOptions, ColdstartRead, ColdstartResult } from "./coldstart-warmup-carrier.ts";
+
+/** The routine's name — ONE key in `.quay/routine-last-run.json` (a shared map; names never collide). */
+export const ROUTINE_NAME = "coldstart-carrier";
+
+/** The ONE producer of this carrier. Written here ONCE and pinned to the module this routine
+ *  dynamically imports by the test (a second literal would drift silently). */
+export const PRODUCER_REPO_REL = "plugin/scripts/coldstart-warmup-carrier.ts";
+
+/** The carrier AC-994 evaluates. Runtime state, gitignored per-carrier (`.gitignore`). Pinned to the
+ *  producer's own `COLDSTART_CARRIER_FILE` by the test — ⛔ not re-derived at run time (no heavy
+ *  module import at load time: the driver loads this file on every start). */
+export const CARRIER_REL = path.posix.join(".quay", "report-goal-920-coldstart.json");
+
+/** Default cadence: one re-measure per day. Derived in the header from the producer's measured cost
+ *  (~55s + 2 real model calls per run); a declared `interval` may raise or lower it. */
+export const DEFAULT_INTERVAL_MINUTES = 1440;
+
+/** The floor stops a mistyped `interval:1m` from running a 55s / 2-model-call protocol every round
+ *  (48 calls + ~44 min of wall per day at the floor; 2880 calls/day at 1m). */
+export const INTERVAL_FLOOR_MINUTES = 60;
+
+const MINUTE_MS = 60_000;
+
+// ── the producer module (loaded LAZILY: it statically imports the quay source graph, which the
+//    driver's own startup must not pay for; ⛔ never a second implementation) ────────────────────
+
+type ProducerModule = typeof import("./coldstart-warmup-carrier.ts");
+let producerModulePromise: Promise<ProducerModule> | null = null;
+
+/** The ONE import site of the producer. A failure here is a NAMED `failed` round, never a silent
+ *  `verified`: an unreadable producer is not an absent one (硬规则 3b). */
+async function producerModule(): Promise<ProducerModule> {
+  producerModulePromise ??= import("./coldstart-warmup-carrier.ts");
+  return producerModulePromise;
+}
+
+/** The DEFAULT producer invocation — the real `runColdstartCarrier` with the whole protocol.
+ *  `extra` is a TEST seam (the suite must not spend the producer's 2 real model calls); production
+ *  passes nothing. `root`/`intervalMinutes` are applied LAST so a seam can never redirect the write
+ *  away from the workspace under judgement. */
+export async function invokeProducer(
+  root: string,
+  intervalMinutes: number,
+  extra: Partial<ColdstartOptions> = {},
+): Promise<ColdstartResult> {
+  const producer = await producerModule();
+  return producer.runColdstartCarrier({ ...extra, root, intervalMinutes });
+}
+
+/** The DEFAULT carrier read — the PRODUCER'S OWN reader (`readColdstartCarrier`), so this module
+ *  never decides what a valid carrier document is. Three states (`ok`/`absent`/`unreadable`) stay
+ *  apart; ⛔ `unreadable` is never folded into `absent`. */
+export async function readProducerCarrier(root: string): Promise<ColdstartRead> {
+  const producer = await producerModule();
+  return producer.readColdstartCarrier(root);
+}
+
+// ── config: `.quay/config.yml` `loop.coldstart_carrier:` (the OPTIONAL tuning/kill-switch face) ──
+
+export interface ColdstartCarrierConfig {
+  enabled: boolean;
+  intervalMinutes: number;
+}
+export interface ColdstartCarrierConfigRead {
+  present: boolean;
+  config: ColdstartCarrierConfig | null;
+  error: string | null;
+}
+
+/** Parse ONE `loop.coldstart_carrier:` section. `enabled` is REQUIRED and boolean (the family's
+ *  grammar — a section that cannot say whether it is on is a bad declaration, not a default);
+ *  `interval` is OPTIONAL and, when present, must be `interval:<N>m` with N >= the floor. The seven
+ *  judgements live ONCE in `parseDeclaredRoutineSection`; this call site keeps only its section key,
+ *  its floor, and the config object it builds from the resolved cadence. */
+export function parseColdstartCarrierSection(raw: unknown): { config: ColdstartCarrierConfig | null; error: string | null } {
+  const declared = parseDeclaredRoutineSection(raw, {
+    sectionName: "coldstart_carrier",
+    floorMinutes: INTERVAL_FLOOR_MINUTES,
+    floorReason: "one run is a ~55s protocol carrying 2 real model calls, so a below-floor cadence is refused, not silently rounded",
+    defaultMinutes: DEFAULT_INTERVAL_MINUTES,
+    failClosed: true,
+  });
+  if (declared.state === "refused") return { config: null, error: declared.error };
+  // A DISABLED section still carries a cadence: "off" is a declaration an operator made, ⛔ not the
+  // same shape as "declared but unusable" (硬规则 3b).
+  if (declared.state === "disabled") return { config: { enabled: false, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: null };
+  return { config: { enabled: true, intervalMinutes: declared.minutes }, error: null };
+}
+
+/** Read `.quay/config.yml` `loop.coldstart_carrier:`. No config file / no `loop:` / no section ⇒
+ *  `present:false` (this is NOT "off" — the demand reading below may still assemble the routine).
+ *  Malformed YAML or a bad section ⇒ `present:true` + `error` (fail-closed, and OBSERVABLE). */
+export function readColdstartCarrierConfig(workspaceRoot: string): ColdstartCarrierConfigRead {
+  return readLoopSectionConfig(workspaceRoot, "coldstart_carrier", parseColdstartCarrierSection);
+}
+
+// ── demand: a tracked goal criterion that READS the carrier ──────────────────────────────────────
+
+export type CarrierDemandState = "present" | "absent" | "unreadable";
+export interface ColdstartCarrierDemandRead {
+  state: CarrierDemandState;
+  /** The goal records whose criterion names the carrier (file names under `goals/`). */
+  files: string[];
+  reason: string | null;
+}
+
+/** Does any TRACKED goal criterion evaluate the carrier this routine produces?
+ *
+ *  Three states, ⛔ never collapsed: a `goals/` directory that could not be read must not read as
+ *  "nobody needs the carrier" (硬规则 3b) — it records `unreadable` with the errno. A goal file
+ *  whose frontmatter cannot be parsed is ALSO unreadable (an unreadable declaration is not an absent
+ *  one). A `goals/` directory that does not exist at all is `absent`: a workspace with no goal layer
+ *  has no criterion to make stale. */
+export function readColdstartCarrierDemand(root: string): ColdstartCarrierDemandRead {
+  const goalsDir = path.join(root, "goals");
+  let names: string[];
+  try {
+    names = fs.readdirSync(goalsDir).filter((n) => n.endsWith(".md")).sort();
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { state: "absent", files: [], reason: `no goals/ directory under ${root}` };
+    return { state: "unreadable", files: [], reason: `goals/ could not be read — ${(e as Error).message}` };
+  }
+  if (names.length === 0) return { state: "absent", files: [], reason: "goals/ holds no .md records" };
+  const hits: string[] = [];
+  for (const name of names) {
+    let text: string;
+    try {
+      text = fs.readFileSync(path.join(goalsDir, name), "utf8");
+    } catch (e) {
+      return { state: "unreadable", files: [], reason: `${name} could not be read — ${(e as Error).message}` };
+    }
+    if (!text.includes(CARRIER_REL)) continue;
+    // The path must be in the CRITERION the goal store runs, not in an origin/expect paragraph: a
+    // prose mention is not a reader (硬规则 2 — position, not keyword).
+    let criterion: unknown;
+    try {
+      if (!text.startsWith("---")) continue;
+      const end = text.indexOf("\n---", 3);
+      if (end < 0) continue;
+      criterion = (parseYaml(text.slice(3, end)) as Record<string, unknown> | null)?.criterion;
+    } catch (e) {
+      return { state: "unreadable", files: [], reason: `${name}: frontmatter is unparseable — ${(e as Error).message}` };
+    }
+    if (typeof criterion === "string" && criterion.includes(CARRIER_REL)) hits.push(name);
+  }
+  if (hits.length === 0) return { state: "absent", files: [], reason: `no goals/*.md criterion reads ${CARRIER_REL}` };
+  return { state: "present", files: hits, reason: null };
+}
+
+// ── the carrier reading (three states + the freshness the round needs) ──────────────────────────
+
+/** Milliseconds since the carrier was written, or `null` when that cannot be read (absent /
+ *  unreadable / no parseable `generatedAt`). ⛔ `null` is NOT 「old」 and NOT 「fresh」 — the caller
+ *  records it as an unevaluated freshness, never as a value that happens to compare favourably. */
+function carrierAgeMs(read: ColdstartRead, now: number): number | null {
+  const at = read.carrier?.generatedAt;
+  if (read.state !== "ok" || typeof at !== "string") return null;
+  const parsed = Date.parse(at);
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(0, now - parsed);
+}
+
+/** The cadence the carrier DECLARES (`producerBinding.intervalMinutes`); `null` = nothing external
+ *  scheduled it (a one-shot `--run`), so it must not be read as 「the mechanism keeps this current」. */
+function declaredInterval(read: ColdstartRead): number | null {
+  const value = read.carrier?.producerBinding?.intervalMinutes;
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+// ── the round ────────────────────────────────────────────────────────────────────────────────────
+
+export interface ColdstartCarrierRunOptions {
+  /** Workspace root: the carrier lives at `<root>/<CARRIER_REL>` and the durable window at
+   *  `<root>/<ROUTINE_LAST_RUN_REL>` (⛔ never the driver process's cwd). */
+  root: string;
+  read: ColdstartCarrierConfigRead;
+  /** Round context — `halted` gates the SPAWN, not the routine track. */
+  halted?: boolean;
+  /** Seams: the clock, the durable-window path, the producer invocation and the carrier reader. */
+  now?: () => number;
+  lastRunPath?: string;
+  runProducer?: (root: string, intervalMinutes: number) => Promise<ColdstartResult>;
+  /** Merged into the DEFAULT producer invocation only (a test seam; production passes none). */
+  producerOptions?: Partial<ColdstartOptions>;
+  readCarrier?: (root: string) => Promise<ColdstartRead>;
+}
+
+const fact = (state: Fact["state"], value: Record<string, unknown>, reason: string): Fact => ({ name: ROUTINE_NAME, value, state, reason });
+
+function lastRunPathOf(opts: ColdstartCarrierRunOptions): string {
+  return opts.lastRunPath ?? path.join(opts.root, ROUTINE_LAST_RUN_REL);
+}
+
+/** ONE due round. Order is the point: config → kill switch → halt → current → durable window → the
+ *  run. Every early return names WHICH gate stopped it, so "disabled", "not due", "halted",
+ *  "current" and "ran" never share a shape. */
+export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions): Promise<Fact> {
+  const now = opts.now ?? Date.now;
+  const started = now();
+  const root = opts.root;
+  const runProducer = opts.runProducer ?? ((r: string, minutes: number) => invokeProducer(r, minutes, opts.producerOptions ?? {}));
+  const readCarrierFn = opts.readCarrier ?? readProducerCarrier;
+  const read = opts.read;
+  const base: Record<string, unknown> = {
+    enabled: read.config?.enabled === true,
+    intervalMinutes: read.config?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES,
+    carrier: CARRIER_REL,
+    producer: PRODUCER_REPO_REL,
+  };
+
+  // ① a bad declaration is `failed` (fail-closed), never a silent default.
+  if (read.error) return stampFactOutcome(fact("failed", base, `config invalid — ${read.error} (nothing ran)`), "failed");
+  // ② absent/disabled section: the kill switch is OBSERVABLE (the routine was assembled).
+  if (!read.present || !read.config || read.config.enabled === false) {
+    return stampFactOutcome(fact("not-evaluated", { ...base, enabled: false }, "disabled: loop.coldstart_carrier is absent without a demand or says enabled:false — nothing ran"), "disabled");
+  }
+  // ③ halt gates the spawn, not the reading below.
+  if (opts.halted) {
+    return stampFactOutcome(fact("not-evaluated", base, "halted: the producer invocation is suppressed (halt gates the spawn, not the routine track) — nothing ran"), "unknown");
+  }
+
+  // ④ somebody else's `--run` already refreshed it. `current` ALSO requires the carrier to DECLARE
+  //    THIS routine's cadence: a fresh `evaluated:true` carrier that declares none (a hand-run
+  //    one-shot) was produced by something that is not this standing producer, so it is not read as
+  //    「the mechanism keeps this current」 — the durable window below still governs that case.
+  const before = await readCarrierFn(root);
+  const ageMs = carrierAgeMs(before, started);
+  const intervalMs = read.config.intervalMinutes * MINUTE_MS;
+  const windowFact = {
+    ...base,
+    carrierState: before.state,
+    carrierAgeMinutes: ageMs === null ? null : Math.round(ageMs / MINUTE_MS),
+    producedBy: before.carrier?.producerBinding?.producedBy ?? null,
+  };
+  if (
+    before.state === "ok"
+    && before.carrier?.evaluated === true
+    && declaredInterval(before) === read.config.intervalMinutes
+    && ageMs !== null
+    && ageMs < intervalMs
+  ) {
+    writeLastRun(lastRunPathOf(opts), ROUTINE_NAME, started);
+    return stampFactOutcome(
+      fact("verified", { ...windowFact, action: "current", evaluated: true, generatedAt: before.carrier.generatedAt, producerSha: before.carrier.producerBinding?.producerSha ?? null, intervalMinutesDeclared: declaredInterval(before) },
+        `current: ${CARRIER_REL} is a real measurement ${Math.round(ageMs / MINUTE_MS)}m old (< ${read.config.intervalMinutes}m) that declares this routine's own ${read.config.intervalMinutes}m cadence — zero runs (a manual --run already refreshed it)`),
+      "ran-empty",
+    );
+  }
+
+  // ⑤ the durable window (the loop's own lastRun map is IN-MEMORY ⇒ a driver restart re-fires).
+  const lastRunPath = lastRunPathOf(opts);
+  const last = Number(readLastRunMap(lastRunPath)[ROUTINE_NAME]);
+  if (!isDue({ kind: "interval", minutes: read.config.intervalMinutes }, { now: started, lastRun: last })) {
+    const agoMin = Number.isFinite(last) && last > 0 ? Math.round((started - last) / MINUTE_MS) : null;
+    return stampFactOutcome(
+      fact("not-evaluated", { ...windowFact, minutesSinceLastRun: agoMin, action: "not-due" },
+        `not due: ${agoMin === null ? "never ran (should be due — check the clock)" : `ran ${agoMin}m ago`} within the ${read.config.intervalMinutes}m interval — nothing ran`),
+      "not-due",
+    );
+  }
+
+  // ⑥ the run. The durable window is stamped FIRST (the attempt happens either way — see the header:
+  //    the window is a rate limiter, and the Fact's state/action is what carries success vs failure).
+  let result: ColdstartResult;
+  try {
+    writeLastRun(lastRunPath, ROUTINE_NAME, started);
+    result = await runProducer(root, read.config.intervalMinutes);
+  } catch (e) {
+    return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `the producer could not be invoked — ${(e as Error).message} (the attempt was recorded)`), "failed");
+  }
+  if (result.error !== null || !result.written) {
+    return stampFactOutcome(
+      fact("failed", { ...windowFact, action: "failed", producerEvaluated: result.evaluated, written: result.written },
+        `the producer did not produce a carrier — ${result.error ?? "it wrote nothing (its own NOT-EVALUATED arm)"} (the attempt was recorded; ⛔ nothing written is not 「nothing to report」)`),
+      "failed",
+    );
+  }
+
+  // The reading is taken on the BYTES THAT LANDED, through the PRODUCER'S OWN reader (硬规则 4c) —
+  // never on the run's own intent, never by re-parsing the JSON here.
+  let after: ColdstartRead;
+  try {
+    after = await readCarrierFn(root);
+  } catch (e) {
+    return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `the carrier could not be read back — ${(e as Error).message} (the attempt was recorded)`), "failed");
+  }
+  const value = {
+    ...windowFact,
+    action: "refreshed",
+    carrierState: after.state,
+    evaluated: after.carrier?.evaluated ?? null,
+    generatedAt: after.carrier?.generatedAt ?? null,
+    producerSha: after.carrier?.producerBinding?.producerSha ?? null,
+    intervalMinutesDeclared: declaredInterval(after),
+  };
+  if (after.state === "absent") {
+    return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the producer reported a write but ${CARRIER_REL} is ABSENT — ${after.reason ?? "no reason recorded"} (the attempt was recorded)`), "failed");
+  }
+  if (after.state !== "ok" || after.carrier === null) {
+    return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the producer reported a write but ${CARRIER_REL} is unreadable — ${after.reason ?? "no reason recorded"} (the attempt was recorded)`), "failed");
+  }
+  if (after.carrier.evaluated !== true) {
+    return stampFactOutcome(
+      fact("failed", value, `the producer wrote the carrier with FALSE readings — ${after.carrier.reason ?? "the document names no reason"} (a written carrier is not a satisfied one; the attempt was recorded)`),
+      "failed",
+    );
+  }
+  return stampFactOutcome(
+    fact("verified", value,
+      `refreshed: the producer ran the protocol and installed ${CARRIER_REL} with every reading true (producedBy=${after.carrier.producerBinding?.producedBy ?? "?"}, producerSha=${after.carrier.producerBinding?.producerSha ?? "?"})`),
+    "ran-with-clusters",
+  );
+}
+
+// ── the routine (Layer 1b) ───────────────────────────────────────────────────────────────────────
+
+export interface ColdstartCarrierRoutineOptions extends Omit<ColdstartCarrierRunOptions, "root" | "read"> {}
+
+/** Build the Layer-1b routine from an ALREADY-PARSED config read (the injection discipline: the
+ *  driver's routine table must not read workspace state itself). */
+export function buildColdstartCarrierRoutine(root: string, read: ColdstartCarrierConfigRead, opts: ColdstartCarrierRoutineOptions = {}): RoutineSpec {
+  const minutes = read.config?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES;
+  return {
+    name: ROUTINE_NAME,
+    schedule: { kind: "interval", minutes },
+    run: async (ctx) => [await runColdstartCarrierRound({ ...opts, root, read, halted: ctx?.halted === true })],
+  };
+}
+
+export interface ColdstartCarrierAssemblyRead {
+  present: boolean;
+  error: string | null;
+  enabled: boolean;
+  demand: CarrierDemandState;
+  demandFiles: string[];
+}
+
+/** Production entry: read the section + the demand, and build the routine. NEVER throws (an optional
+ *  routine track must not take down the driver's startup) — an unreadable config or goal store is
+ *  reported through `error` for the caller to surface VISIBLY (硬规则 3b/9).
+ *
+ *  `routine` is null ONLY when neither a declared section nor a tracked demand exists: a workspace
+ *  whose goals never read `CARRIER_REL` keeps the EXACT routine set it had before. Everything else
+ *  (a declared section, even `enabled:false`, even malformed; a demand; an unreadable demand) yields
+ *  a routine, because the declaration has to be observable. */
+export function coldstartCarrierRoutineFromConfig(
+  root: string,
+  opts: ColdstartCarrierRoutineOptions = {},
+): { routine: RoutineSpec | null; error: string | null; present: boolean; enabled: boolean; demand: CarrierDemandState; demandFiles: string[] } {
+  const read = readColdstartCarrierConfig(root);
+  const demand = readColdstartCarrierDemand(root);
+  // An explicit section wins. With no section: a tracked demand assembles the routine at the default
+  // cadence; an UNREADABLE demand also assembles it (recording `failed`) so the outage is visible.
+  let effective: ColdstartCarrierConfigRead = read;
+  if (!read.present) {
+    if (demand.state === "present") effective = { present: true, config: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: null };
+    else if (demand.state === "unreadable") effective = { present: true, config: null, error: `the carrier demand could not be read — ${demand.reason ?? "no reason recorded"}` };
+  }
+  const assemble = effective.present;
+  return {
+    routine: assemble ? buildColdstartCarrierRoutine(root, effective, opts) : null,
+    error: effective.error,
+    present: read.present || demand.state === "present",
+    enabled: assemble && effective.config?.enabled !== false && effective.error === null,
+    demand: demand.state,
+    demandFiles: demand.files,
+  };
+}
+
+/** The assembly line for the driver's startup log, as ONE string (硬规则 3b/9: absent / disabled /
+ *  malformed / running must not look the same, and the cadence actually assembled must be readable). */
+export function formatColdstartCarrierAssembly(a: ColdstartCarrierAssemblyRead & { intervalMinutes: number }): string {
+  if (a.error !== null) return `coldstart-carrier 例程已装配（${a.error} — 每轮记 failed、零 spawn）`;
+  if (!a.present && a.demand === "absent") {
+    return `未声明 loop.coldstart_carrier 且无 goals/*.md 判据读 ${CARRIER_REL} — coldstart-carrier 例程未装配（例程表与未接此轨时逐条一致）`;
+  }
+  if (!a.enabled) return "coldstart-carrier 例程已装配（enabled:false — 每轮记 not-evaluated:disabled，零 spawn）";
+  const declared = a.present ? "声明的节奏" : `未声明 loop.coldstart_carrier ⇒ 缺省节奏（default-on：${a.demandFiles.join(", ") || "一个 goal 判据"} 读 ${CARRIER_REL}）`;
+  return `coldstart-carrier 例程已装配（enabled, interval=${a.intervalMinutes}m，${declared}；report-only：每 due 轮调用一次既有的生产者 ${PRODUCER_REPO_REL}（~55s + 2 次真模型调用），由其写相装 ${CARRIER_REL}，再用生产者自己的 readColdstartCarrier 回读判读——⛔ 不当判据、⛔ 不在 fan-in 热路径上）`;
+}
+
+// ── CLI ────────────────────────────────────────────────────────────────────────────────────────
+const USAGE = [
+  "Usage: node --experimental-strip-types plugin/scripts/coldstart-carrier-routine.ts [options]",
+  "",
+  "  --root <dir>   workspace root (default: cwd)",
+  "  --json         emit the round Fact as JSON",
+  "  --no-run       assemble + read the carrier, but never invoke the producer (manual kill switch)",
+  "",
+  "Exit: 0 = the carrier is a verified measurement (refreshed or already current)",
+  "      1 = the round ran but the carrier is absent / unreadable / evaluated:false (named reason)",
+  "      2 = usage error",
+  "      3 = NOT-EVALUATED (disabled / halted / not due)",
+].join("\n");
+
+export async function main(argv: string[]): Promise<number> {
+  const parsed = baseParseArgs(argv, {
+    minArgs: 0,
+    usage: "[--root <dir>] [--json] [--no-run]",
+    flags: {
+      root: { type: "string" },
+      json: { type: "boolean" },
+      "no-run": { type: "boolean" },
+    },
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+  });
+  if (parsed.help) return helpExit(USAGE);
+  if (parsed.error) {
+    process.stderr.write(`${parsed.error}\n`);
+    return 2;
+  }
+  const flags = parsed.flags;
+  const root = path.resolve(typeof flags.root === "string" && flags.root !== "" ? flags.root : process.cwd());
+  const assembled = coldstartCarrierRoutineFromConfig(root);
+  const section = readColdstartCarrierConfig(root);
+  const read: ColdstartCarrierConfigRead = section.present
+    ? section
+    : assembled.routine
+      ? { present: true, config: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: assembled.error }
+      : { present: false, config: null, error: assembled.error };
+  const round = flags["no-run"] === true
+    ? fact("not-evaluated", { carrier: CARRIER_REL, action: "no-run" }, "no-run: the producer was not invoked by request")
+    : await runColdstartCarrierRound({ root, read });
+  if (flags.json === true) process.stdout.write(JSON.stringify(round, null, 2) + "\n");
+  else process.stdout.write(`${round.name}: ${round.state} — ${round.reason ?? ""}\n`);
+  if (round.state === "verified") return 0;
+  if (round.state === "failed") return 1;
+  return 3;
+}
+
+if (isDirectEntry(import.meta, undefined, "coldstart-carrier-routine")) {
+  main(process.argv).then((code) => { process.exitCode = code; });
+}

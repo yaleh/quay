@@ -845,3 +845,15 @@ meta/*.lock
 # purpose (AC-989 names that path), so it needs its own per-carrier rule — this repo has no `.quay/`
 # catch-all. Untracked would dirty the checkout and make fan-in's clean-tree ff refuse every task.
 **/.quay/report-goal-920.json
+# GOAL-920 COLD-START carrier (AC-994, task gap-meta-coldstart-carrier-standby-routine-missing):
+# `.quay/report-goal-920-coldstart.json` is what plugin/scripts/coldstart-warmup-carrier.ts writes on
+# one protocol run (~55s + 2 real model calls) and what the quality driver's `coldstart-carrier`
+# routine re-produces every due round. Workspace-local runtime state, never git-tracked; like the
+# AC-989 carrier above it sits OUTSIDE `.quay/reports/`, so it needs its own per-carrier rule (this
+# repo has no `.quay/` catch-all). ⛔ Leaving it untracked dirties the checkout and makes fan-in's
+# clean-tree ff refuse every task — measured on the first real run of the new routine.
+**/.quay/report-goal-920-coldstart.json
+# The same producer's FIXTURE work tree: one real quay workspace per arm under
+# `<root>/.quay/coldstart/<arm>/ws-*`, rebuilt from scratch on every run. A DIRECTORY rule (like
+# `**/.quay/reports/`), because the names are generated per run and per concurrency.
+**/.quay/coldstart/
