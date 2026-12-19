@@ -11,6 +11,23 @@ function countOf(haystack, needle) {
   return haystack.split(needle).length - 1;
 }
 
+/** 计数的**文本面**：worker prompt 里嵌着 kernel 的【绝对路径】，而作答的是【指令文本】。
+ *  当仓库根路径本身含有被计数的针时（典型：worktree 以任务 id 命名，如
+ *  `…-first-json-object-byte-identical-in-3-files`），裸 countOf 读的是【路径】而不是【指令】——
+ *  硬规则 2「按位置判定」的反例，实测把负臂从 0 抬到 5（一条从不存在的「手跑指令」）。
+ *  先把根路径（含 realpath，`/data/home` 与 `/home` 两种形态都进 prompt）抹成占位符；散文指令
+ *  逐字保留 ⇒ 负臂仍能取假（下面 AC2 负臂自带那条对照：真指令仍计 1）。 */
+const ROOT_PATH_FORMS = (() => {
+  const forms = new Set([REPO_ROOT]);
+  try { forms.add(fs.realpathSync(REPO_ROOT)); } catch { /* 不可解析的根只贡献它自己 */ }
+  return [...forms].filter(Boolean).sort((a, b) => b.length - a.length);
+})();
+function promptText(p) {
+  let out = String(p);
+  for (const root of ROOT_PATH_FORMS) out = out.split(root).join("<REPO_ROOT>");
+  return out;
+}
+
 /** worker-driver 生产路径里那条批量命令的 CLI 入口（与 kernelSiblingArgv 同源形态：raw .ts + flag）。 */
 const RULES_CLI = path.join(REPO_ROOT, "plugin", "scripts", "conflict-resolution-rules.ts");
 
@@ -46,7 +63,7 @@ test("AC1/AC2/AC3 (能取假) — buildContinueWorkerPrompt encodes the merge-co
   // 「只处理它点名 MANUAL 的文件」。能取假：命令缺席 / 手跑指令回潮 ⇒ 红。
   assert.match(p, new RegExp(`${RESOLVE_ALL_FLAG} /wt`), "AC2: prompt names the ONE mechanical resolver command, scoped to this worktree");
   assert.match(p, /handle ONLY the files it names/, "AC2: only the files the command did NOT resolve are the worker's job");
-  assert.equal(countOf(p, "git checkout develop"), 0, "AC2 (负臂): the hand-run `git checkout develop --` instruction is gone (the machine runs it)");
+  assert.equal(countOf(promptText(p), "git checkout develop"), 0, "AC2 (负臂): the hand-run `git checkout develop --` instruction is gone (the machine runs it)");
   assert.doesNotMatch(p, /write-inventory/, "AC2: ⛔ no longer re-run the retired --write-inventory");
   // AC3 (code 并集 + commit): code conflict ⇒ semantic union + git commit --no-edit.
   assert.match(p, /semantic union/, "AC3: code-file conflict ⇒ take the semantic union of both sides");
@@ -75,7 +92,7 @@ test("gap-fan-in-continue-resolution-dual-copy-and-ff-not-fast-forward — AC1/A
   // `git checkout develop -- <rel>` + 字节同步），prompt 不再教 agent 手跑 ⇒ 此处断言的是
   // 「prompt 点名 dual-copy 属于该命令覆盖的范围」+「手跑指令 0 次」（下面 AC2 负臂有逐字计数）。
   assert.match(p, /dual-copy/, "AC1: prompt names the dual-copy file type as covered by the mechanical resolver");
-  assert.equal(countOf(p, "byte-identical"), 0, "AC1: the hand-run byte-identical re-sync instruction is gone (the machine does it)");
+  assert.equal(countOf(promptText(p), "byte-identical"), 0, "AC1: the hand-run byte-identical re-sync instruction is gone (the machine does it)");
   // AC2 (ff): ff-not-fast-forward 时先 merge develop 再 ff，⛔ 不重实现。
   assert.match(p, /not fast-forward/, "AC2: prompt names the ff-not-fast-forward failure");
   assert.match(p, /merge develop again/, "AC2: ff-not-fast-forward ⇒ merge develop again before the driver re-runs ff");
@@ -326,8 +343,8 @@ test("gap-conflict-outline-half-only-in-prompt-prose AC3 — the worker prompt s
   // 反面对照：注册表的散文渲染**不再**出现在 prompt 里（它现在是命令的输出，不是提示词的副本）。
   const rendered = takeDevelopDocPromptRules().join(" ");
   assert.equal(p.includes(rendered), false, "AC3: the registry's prose rendering is no longer copied into the prompt");
-  assert.equal(countOf(p, "git checkout develop"), 0, "AC3: the take-develop hand-run instruction is gone from the prompt");
-  assert.equal(countOf(p, "do NOT hand-merge the counts"), 0, "AC3: the outline's hand-merge ⛔ clause is gone from the prompt");
+  assert.equal(countOf(promptText(p), "git checkout develop"), 0, "AC3: the take-develop hand-run instruction is gone from the prompt");
+  assert.equal(countOf(promptText(p), "do NOT hand-merge the counts"), 0, "AC3: the outline's hand-merge ⛔ clause is gone from the prompt");
   // (b) worker-driver holds ZERO occurrences of the path string — the prose literal is gone.
   const src = fs.readFileSync(DRIVER, "utf8");
   const occurrences = src.split("quay-product-outline").length - 1;
@@ -433,7 +450,7 @@ function extractBatchCommandFromPrompt(worktree) {
   const start = p.lastIndexOf("`node ", end);
   assert.ok(start >= 0 && start < end, "AC1: the command must be rendered inside a code span starting at `node ");
   const command = p.slice(start + 1, end + marker.length);
-  assert.equal(countOf(p, RESOLVE_ALL_FLAG), 1, "AC1: exactly ONE command (a second one would be a second source)");
+  assert.equal(countOf(promptText(p), RESOLVE_ALL_FLAG), 1, "AC1: exactly ONE command (a second one would be a second source)");
   return command;
 }
 
@@ -518,16 +535,23 @@ test("gap-conflict-mechanical-resolver-not-wired AC2 (负臂, 逐字计数 0) �
     failureReason: "mechanical fan-in red at merge develop (CONFLICT)",
   });
   // (a) machine-decidable instructions (rules 1 & 3) — 0 occurrences each.
-  assert.equal(countOf(p, "git checkout develop"), 0, "rule (1): the hand-run `git checkout develop --` instruction is gone");
+  assert.equal(countOf(promptText(p), "git checkout develop"), 0, "rule (1): the hand-run `git checkout develop --` instruction is gone");
   // ⚠️ 判据按【指令形态】计数，⛔ 不按短语计数：`take the develop version` 仍出现 1 次，但那是规则
   // (2b) 的**禁止句**（`⛔ do NOT "take the develop version"`）——任务文件恰恰不许取 develop 版。
   // 机器可判的那条指令的形态是「短语 + 括号里的 git 命令」，它必须为 0。
-  assert.equal(countOf(p, "take the develop version (`"), 0,
+  assert.equal(countOf(promptText(p), "take the develop version (`"), 0,
     "rule (1): the take-develop INSTRUCTION form (phrase + its git command) is gone; rule (2b)'s ⛔ prohibition legitimately survives");
   assert.match(p, /do NOT "take the develop version"/, "rule (2b)'s prohibition against taking develop's version survives (it is the opposite instruction)");
-  assert.equal(countOf(p, "byte-identical"), 0, "rule (3): the hand-run byte-identical re-sync instruction is gone");
-  assert.equal(countOf(p, "do NOT take a semantic union"), 0, "rule (3): the dual-copy ⛔ clause is gone");
-  assert.equal(countOf(p, "do NOT hand-merge the counts"), 0, "rule (1): the outline ⛔ clause is gone");
+  assert.equal(countOf(promptText(p), "byte-identical"), 0, "rule (3): the hand-run byte-identical re-sync instruction is gone");
+  assert.equal(countOf(promptText(p), "do NOT take a semantic union"), 0, "rule (3): the dual-copy ⛔ clause is gone");
+  assert.equal(countOf(promptText(p), "do NOT hand-merge the counts"), 0, "rule (1): the outline ⛔ clause is gone");
+  // (a2) 计数面的对照（硬规则 4 推论三：抹掉根路径不得把真指令一起抹掉，否则上面的 0 是空转）：
+  //  ① 只有一条 kernel 绝对路径时读到 0（即便这条根路径自身含被计数的针 —— 那正是本任务 worktree 的情形）；
+  //  ② 同一条针出现在散文里仍读到 1。
+  assert.equal(countOf(promptText(`${path.join(REPO_ROOT, "plugin", "scripts", "x.ts")}\n`), "byte-identical"), 0,
+    "the root path alone never counts as an instruction (a worktree named after a task id is not a prompt instruction)");
+  assert.equal(countOf(promptText("rule (3): sync the pair byte-identical\n"), "byte-identical"), 1,
+    "a REAL instruction is still counted after the redaction (otherwise the 0 arms would be vacuous)");
   // (b) judging rules (2)/(2b)/(5)/(6) + FF — still present.
   assert.match(p, /semantic union/, "rule (2) code semantic union survives");
   assert.match(p, /per-hunk union/, "rule (2b) task-file per-hunk union survives");

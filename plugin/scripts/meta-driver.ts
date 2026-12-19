@@ -2244,6 +2244,10 @@ export const AC_KEYED_READING_ARRAYS: readonly string[] = ["criteria", "divergen
  *  `null` = 未点名 AC（`drivers.goal.running` / `syncHealth.notFf` / `goals.GOAL-002.status` …）
  *  ⇒ 调用方**不写** `goal_ac`，⛔ 不臆造一个。
  *
+ *  **三种点名方式**（都要认，否则闸准入的写法与投影给出的链接对不上）：① 字面 AC id
+ *  （`divergences.AC-964.handler`）；② 位置型（`criteria[23].verdict`，AC 从本轮读数取）；
+ *  ③ 裸数组名（`divergences`，AC 从**条目标题**取，且必须唯一——gap-meta-goalacfromevidencekey-2）。
+ *
  *  为什么这个投影要存在（gap-meta-createautodrivetask）：下一轮的处理者读数
  *  `collectGoalAcTasks` 只读 `tasks/*.md` 的**顶层 `goal_ac`**。meta-driver 为自己立的修复任务
  *  若不写它，同一份读数里就查不到「已有在办 owner」——一条 ready 的修复任务在跑，而该 AC 的偏离
@@ -2291,8 +2295,16 @@ export function evidenceKeySegments(evidenceKey: string): string[] {
 const ARRAY_INDEX_SEGMENT = /^(?:0|[1-9]\d*)$/;
 
 /** 一条 AC id 的字面形态。⚠️ 单列常量（⛔ 不在两处各写一份正则）：`goalAcFromEvidenceKey` 既要用它
- *  判 key 的第二段，也要用它判**位置型 key 解析出的那一行**的 id——两处必须同形。 */
-const AC_ID_SEGMENT = /^AC-\d+$/;
+ *  判 key 的第二段，也要用它判**位置型 key 解析出的那一行**的 id——两处必须同形。
+ *  `AC_ID_PATTERN_SOURCE` 是同一形态的**非锚定**来源：裸数组名那条路径要从**条目标题**里扫出 AC id
+ *  （标题是一句话，锚定版扫不出），但两者必须同形——⛔ 各写一份正则就会漂移。 */
+const AC_ID_PATTERN_SOURCE = "AC-\\d+";
+const AC_ID_SEGMENT = new RegExp(`^${AC_ID_PATTERN_SOURCE}$`);
+
+/** 自由文本里出现的**不同** AC id（去重，保持出现顺序）。 */
+function distinctAcIdsInText(text: string | null | undefined): string[] {
+  return [...new Set(String(text ?? "").match(new RegExp(`\\b${AC_ID_PATTERN_SOURCE}\\b`, "g")) || [])];
+}
 
 /** 在 id-keyed 数组里按**业务键**取一条；业务键不命中时，若该段是**数字下标**则按**位置**取。
  *  业务键优先：既有语义不变（`drivers.goal.running` 仍按 `kind` 索引），数字下标只是补上
@@ -2314,10 +2326,20 @@ function findIdKeyed(
 export function goalAcFromEvidenceKey(
   evidenceKey: string,
   readings?: MetaRoundReadings | null,
+  title?: string | null,
 ): string | null {
   const parts = evidenceKeySegments(evidenceKey);
-  if (parts.length < 2) return null;
+  if (parts.length === 0) return null;
   if (!AC_KEYED_READING_ARRAYS.includes(parts[0])) return null;
+  // 裸数组名（`divergences` / `criteria`）：key 只引用**整个数组**，它自己不点名任何一条 AC。
+  // 证据闸承认这种写法（`resolveEvidence` 返回数组本身，见 gap-meta-goalacfromevidencekey-2 的
+  // Finding），但 AC id 只能从**条目标题**里取——这正是本缺陷的修法。⚠️ 标题必须**唯一**点名一条
+  // AC：0 条（没写）或 ≥2 条不同 id（标题里写了别人的 AC）⇒ null，⛔ 不猜（猜错就是把任务挂到
+  // 别人的 AC 上，比不写更坏）。
+  if (parts.length === 1) {
+    const ids = distinctAcIdsInText(title);
+    return ids.length === 1 ? ids[0] : null;
+  }
   const segment = parts[1];
   // 字面 AC id：key 自己就点名了这条 AC（`divergences.AC-964.handler` / `criteria.AC-180`）。
   if (AC_ID_SEGMENT.test(segment)) return segment;
@@ -2644,14 +2666,17 @@ export async function createTask(
  *  只传 --title/--labels/--body 的立案在下一轮读数里**结构上不可见**。
  *
  *  `readings`：**位置型 evidenceKey（`criteria[23].verdict`）的 AC id 只能从本轮读数取**——同一份
- *  读数既喂证据闸也喂这个投影（gap-meta-goalacfromevidencekey），⛔ 不让两条路径各解析一次。 */
+ *  读数既喂证据闸也喂这个投影（gap-meta-goalacfromevidencekey），⛔ 不让两条路径各解析一次。
+ *  `item.title` 同理**也是**一份读数来源：**裸数组名**（`divergences`）的 key 不点名 AC，唯一的
+ *  点名处在条目标题（gap-meta-goalacfromevidencekey-2）——所以标题一并传给投影，⛔ 不在调用方
+ *  另写一份「标题里找 AC」的解析（那会与投影各判一次，两条路径可能给出不同答案）。 */
 export async function createAutoDriveTask(
   root: string, id: string, item: AutoDriveItem, body: string,
   readings?: MetaRoundReadings | null,
 ): Promise<{ ok: boolean; reason: string }> {
   return createTask(
     root, id, item.title, ["meta-driver", "driver-candidate"], body,
-    undefined, goalAcFromEvidenceKey(item.evidenceKey, readings),
+    undefined, goalAcFromEvidenceKey(item.evidenceKey, readings, item.title),
   );
 }
 

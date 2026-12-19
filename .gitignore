@@ -858,3 +858,16 @@ meta/*.lock
 # `producerBinding`, and only then renames it onto the carrier above — so it exists between "the
 # producer answered" and "the promotion succeeded" (and is removed on a refused round).
 **/.quay/ready-pool-apply-overhead-ab.staging.json
+# GOAL-920 cold-start carrier + its fixture tree (AC-994, producer plugin/scripts/coldstart-warmup-carrier.ts):
+# `.quay/report-goal-920-coldstart.json` is ONE measurement of the running workspace (absolute fixture
+# roots, a producerSha re-hashed from the script on disk) — committing it would pin one host's paths and
+# make a runtime reading look like source. `.quay/coldstart/` is that run's fixture tree, rebuilt from
+# scratch on every invocation (measured 2026-12-19: 1,344 files / 8.1 MB for one full protocol run).
+# Both are per-carrier rules for the SAME reason as the two entries above — this repo has no `.quay/`
+# catch-all — and the producer's own docblock takes them as its premise (a run must leave no untracked
+# path behind, or fan-in's clean-tree ff refuses every task after a real measurement is taken).
+# ⛔ No `@quay-runtime-artifact` marker on purpose: quay-runtime-artifacts.txt's inclusion criterion
+# excludes `<workspace>/.quay/` state (quay-init already writes a covering `.quay/*` rule for consumers),
+# so marking these would put them out of sync with the manifest by design.
+**/.quay/report-goal-920-coldstart.json
+**/.quay/coldstart/

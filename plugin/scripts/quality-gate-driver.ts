@@ -298,6 +298,21 @@ import {
   formatReportRefreshAssembly,
   reportRefreshRoutineFromConfig,
 } from "./report-refresh-routine.ts";
+// COLDSTART-CARRIER 轨道（tasks/gap-meta-coldstart-carrier-standby-routine-missing，GOAL-920 /
+// AC-994）：AC-994 每轮读的 `.quay/report-goal-920-coldstart.json` 的**生产者已经存在**（
+// `plugin/scripts/coldstart-warmup-carrier.ts`，实测 ~55s + 2 次真模型调用），但此前**零调用者**：
+// 载体是各 workspace 自己的运行时态（gitignored），worker 只能在自己的工作树里写它 ⇒ 生产根上永远
+// 读不到（这正是 AC-994 divergence 连续 19 轮 not-evaluated 的机制一半）。本轨把「周期调用既有生产者」
+// 接成声明式例程（`loop.coldstart_carrier:` 可调参/关停；段缺席时以 **tracked 的 demand** 为
+// DEFAULT-ON 判据：`goals/*.md` 里有判据读该载体路径 ⇒ 装配）。**report-only 且只在 due 轮**：调用
+// 生产者一次，再用**生产者自己的** `readColdstartCarrier` 回读盘上字节——⛔ 它不是判据（AC-994 仍由
+// goal-driver 裁决），⛔ 不是第二个生产者（不重写协议、不构造载体文档）。
+// ⛔ 不进 runner-static-gate / test.sh / fan-in：一轮是一条 ~55s、带 2 次真模型调用的协议。
+import {
+  DEFAULT_INTERVAL_MINUTES as DEFAULT_COLDSTART_CARRIER_INTERVAL_MIN,
+  formatColdstartCarrierAssembly,
+  coldstartCarrierRoutineFromConfig,
+} from "./coldstart-carrier-routine.ts";
 import {
   DEFAULT_INTERVAL_MINUTES as DEFAULT_THROUGHPUT_AB_REFRESH_INTERVAL_MIN,
   GOAL_OUTCOME_DISPOSITION_FACT,
@@ -3594,6 +3609,17 @@ export interface QualityGateOptions {
    *  （AC144 的「恰好四条」仍成立）。**report-only**：每 due 轮跑一次报告流水线并由其写相装载体，
    *  读数回读自盘上字节；`evaluated:false` / 载体缺失 / 不可读分别记具名 failed，⛔ 不写成「写过了」。 */
   reportRefreshRoutine?: RoutineSpec | null;
+  /** coldstart-carrier 例程（tasks/gap-meta-coldstart-carrier-standby-routine-missing，GOAL-920 /
+   *  AC-994）：同族的声明式注入纪律（main() 从 `.quay/config.yml` `loop.coldstart_carrier:` +
+   *  `goals/*.md` 的 demand 装配后注入，⛔ 本函数不自己读配置）。**DEFAULT-ON 的判据是 tracked 的
+   *  demand**（段缺席但某个 goal 判据读 `.quay/report-goal-920-coldstart.json` ⇒ 仍装配；第三方
+   *  工作区的 goals/ 不读该路径 ⇒ 不装配，不会往别人的 workspace 写 GOAL-920 冷启动产物）。
+   *  缺省 null = 未装配 ⇒ 无声明无 demand 的工作区例程表逐条不变（AC144 的「恰好四条」仍成立）。
+   *  **report-only**：每 due 轮**调用既有的生产者** `plugin/scripts/coldstart-warmup-carrier.ts`
+   *  一次（~55s + 2 次真模型调用），再用**生产者自己的** `readColdstartCarrier` 回读盘上字节；
+   *  `evaluated:false` / 载体缺失 / 不可读 / 生产者没写 分别记具名 failed，⛔ 不写成「写过了」。
+   *  ⛔ 不是第二个生产者：本函数只注入一条「调用 + 回读」的例程，不构造载体文档。 */
+  coldstartCarrierRoutine?: RoutineSpec | null;
   /** task-semantic 例程（task gap-quay-task-semantic-maintenance-routine）：由 main() 从
    *  `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的**声明**，或（无声明时）
    *  `goals/*.md` 的 tracked demand（某个判据读 `.quay/report-goal-920.json`，同 report-refresh 的
@@ -3747,7 +3773,16 @@ export function qualityGateRoutines(root: string, opts: QualityGateOptions): Rou
     // 流水线（deterministic，零模型调用）并由其既有写相装载体，然后回读盘上字节；report-only，
     // ⛔ 不 ratchet、⛔ 不立案、⛔ 不在 fan-in 热路径上（全量扫描 task store）。
     ...(opts.reportRefreshRoutine ? [opts.reportRefreshRoutine] : []),
-    // 第二十类：READY-POOL-APPLY-OVERHEAD-A/B-REFRESH 例程（同一「声明式 + 可观测」族：间隔与开关来自
+    // 第二十类：COLDSTART-CARRIER 例程（同一「声明式 + 可观测」族：间隔与开关来自 `.quay/config.yml`
+    // `loop.coldstart_carrier:`，**段缺席时的 DEFAULT-ON 判据是一个 tracked 的 demand**——某个
+    // `goals/*.md` 的判据读 `.quay/report-goal-920-coldstart.json`）。缺席 ⇒ 不加入（老行为，内建四条
+    // 不变）；加入而声明/demand 写坏 ⇒ 仍装配并记 failed（坏配置的可观测面）。
+    // **它回答的问题**：「AC-994 每轮读的那个冷启动载体，此刻有没有一个常驻调用者」——每 due 轮调用一次
+    // **既有的**生产者（`coldstart-warmup-carrier.ts`，~55s + 2 次真模型调用），再用生产者自己的
+    // `readColdstartCarrier` 回读盘上字节；report-only，⛔ 不 ratchet、⛔ 不立案、⛔ 不是第二个生产者、
+    // ⛔ 不在 fan-in 热路径上。
+    ...(opts.coldstartCarrierRoutine ? [opts.coldstartCarrierRoutine] : []),
+    // 第二十一类：READY-POOL-APPLY-OVERHEAD-A/B-REFRESH 例程（同一「声明式 + 可观测」族：间隔与开关来自
     // `.quay/config.yml` `loop.ready_pool_apply_overhead_ab_refresh:`，**段缺席时的 DEFAULT-ON 判据是一个
     // tracked 的 demand**——某个 `goals/*.md` 的判据读 `.quay/ready-pool-apply-overhead-ab.json`）。
     // 缺席 ⇒ 不加入（老行为，内建四条不变）；加入而声明/demand 写坏 ⇒ 仍装配并记 failed（坏配置的可观测面）。
@@ -4914,6 +4949,22 @@ export async function main(argv: string[]): Promise<number> {
     intervalMinutes: readyPoolApplyOverheadAbRefresh.intervalMinutes ?? DEFAULT_READY_POOL_APPLY_OVERHEAD_AB_REFRESH_INTERVAL_MIN,
   })}`);
 
+  // coldstart-carrier 轨道：读 `.quay/config.yml` `loop.coldstart_carrier:` 与 `goals/*.md` 的 demand
+  // （同一注入纪律）。**段缺席时以 tracked demand 为 DEFAULT-ON 判据**：某个 goal 判据读
+  // `.quay/report-goal-920-coldstart.json` ⇒ 本工作区需要一个常驻调用者，无需第二个声明；第三方
+  // 工作区的 goals/ 不读该路径 ⇒ 不装配（⛔ 不往别人的 workspace 写 GOAL-920 冷启动产物）。
+  // 段缺席且无 demand ⇒ 不装配（例程表逐条不变）；声明/demand 写坏 ⇒ 仍装配（failed 必须可观测）。
+  const coldstartCarrier = coldstartCarrierRoutineFromConfig(rootDir);
+  console.error(`quality-gate-driver: ${formatColdstartCarrierAssembly({
+    present: coldstartCarrier.present,
+    error: coldstartCarrier.error,
+    enabled: coldstartCarrier.enabled,
+    demand: coldstartCarrier.demand,
+    demandFiles: coldstartCarrier.demandFiles,
+    intervalMinutes:
+      (coldstartCarrier.routine?.schedule as { minutes?: number } | undefined)?.minutes ?? DEFAULT_COLDSTART_CARRIER_INTERVAL_MIN,
+  })}`);
+
   // task-semantic 轨道：读 `.quay/config.yml` `loop.routines:` 里 `routine: task-semantic` 的声明
   // （第三形态；同一个 loop.routines 读者，⛔ 不新造 section），并读 `goals/*.md` 的 tracked demand
   // （同 report-refresh 的 default-on 规则：某个 goal 判据读 `.quay/report-goal-920.json` ⇒ 本工作区
@@ -4969,6 +5020,7 @@ export async function main(argv: string[]): Promise<number> {
     hostReadinessRoutine: hostReadiness.routine,
     throughputAbRefreshRoutine: throughputAbRefresh.routine,
     reportRefreshRoutine: reportRefresh.routine,
+    coldstartCarrierRoutine: coldstartCarrier.routine,
     taskSemanticRoutine: taskSemantic.routine,
     readyPoolApplyOverheadAbRefreshRoutine: readyPoolApplyOverheadAbRefresh.routine,
   });

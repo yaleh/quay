@@ -47,8 +47,13 @@
 //
 // ── WHAT IT DOES NOT DO ───────────────────────────────────────────────────────────────────────
 // ⛔ No task-store write, no status flip, no fan-in / gate involvement. The fixture workspaces live
-// under `<workDir>/<arm>/ws-*` (default `<root>/.quay/coldstart/`), entirely inside the runtime
-// artifact tree the repo already gitignores. `--read` writes nothing at all.
+// under `<workDir>/<arm>/ws-*` (default `<root>/.quay/coldstart/`). `--read` writes nothing at all.
+// 🔴 BOTH written paths must be GITIGNORED runtime artifacts, or a real run dirties the checkout and
+// fan-in's clean-tree `ff` refuses every task after it: the carrier (`.quay/report-goal-920-coldstart.json`)
+// and the fixture tree (`.quay/coldstart/`, measured 1,344 files / 8.1 MB for one full protocol run,
+// 2026-12-19). This repo has NO `.quay/` catch-all, so the two rules are declared per-carrier in the
+// root `.gitignore` — that file is the ONE source of truth for them (⛔ not a list copied here);
+// `plugin/test/coldstart-warmup-carrier.test.mjs` arm G pins the binding mechanically.
 //
 // ── CLI ──────────────────────────────────────────────────────────────────────────────────────
 //   node --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run \

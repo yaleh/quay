@@ -520,7 +520,15 @@ export function selectWarmupTargets(opts: SelectDirtyOptions): WarmupTargetPlan 
 
 // ── batching: ONE request for N sections, matched and validated PER ITEM ──────────────────────
 /** The first balanced `{…}` slice of a text (a model that wrapped its JSON in prose still yields
- *  its own object; nothing is synthesised or repaired). */
+ *  its own object; nothing is synthesised or repaired).
+ *
+ *  ⛔ MIRROR: `plugin/scripts/report-model-host.ts::firstJsonObject` — SAME algorithm, separate
+ *  home. Core cannot share an import with the plugin tree (the plugin is vendored/laid into
+ *  consumer workspaces where `packages/quay/src` need not exist), so this copy is a DECLARED twin,
+ *  not a duplicate to delete. Change one and the other MUST follow:
+ *  `plugin/test/first-json-object-mirror.test.mjs` pins both homes to one fixture set and arms a
+ *  negative control (a retired divergent implementation must go red), so a drift between them is a
+ *  failing test rather than a silent fork. */
 export function firstJsonObject(text: string): string | null {
   const s = String(text ?? "");
   const start = s.indexOf("{");
