@@ -30,6 +30,11 @@
 //       isomorphic to "read it, nothing pending".
 //   (f) NOT VACUOUS: the pending fact MOVES `readingsDigest` (otherwise the semantic half is never
 //       woken to act on it), and is stable when re-read with the same carrier.
+//   (g) THE LINK CANNOT BE OMITTED (gap-meta-extractrouteddispositiondecisions): `fileDecisions` backfills
+//       `item.subjectGoal` from the disposition reading for decisions routed from it — so an LLM turn that
+//       forgets the field still lands a link the NEXT round can read; another reading's decision gets no
+//       link, an explicitly recorded one is not overwritten, and an unevaluated reading defaults to NOTHING
+//       (⛔ no fabricated GOAL id).
 //
 // Run: node --test plugin/test/meta-driver-pending-adjudication-reading.test.mjs plugin/test/meta-driver-goal-outcome-disposition-reading.test.mjs
 
@@ -42,6 +47,7 @@ import {
   deriveGoalOutcomeDisposition,
   derivePendingAdjudication,
   extractRoutedDispositionDecisions,
+  fileDecisions,
   readingsDigest,
   readingsDigestPartsForGoalOutcomeDisposition,
 } from '../scripts/meta-driver.ts';
@@ -334,4 +340,63 @@ test('(f) 非空转: 待裁出现/消失必须改变摘要（否则语义半不�
     disposition: negativeDisposition(), decisions: [decisionEntry()],
   }), null);
   assert.equal(readingsDigest(routed), readingsDigest(again), '同样的待裁读数 ⇒ 同样的摘要');
+});
+
+// ── (g) the link cannot be omitted: fileDecisions backfills it from the reading ────────────────
+
+test('(g) 回链不可省: 从本读数路由的决策缺 subjectGoal ⇒ fileDecisions 用读数的 goal 回填', async () => {
+  const root = tmpdir('backfill');
+  for (const f of ['a.ts', 'b.ts', 'c.ts']) fs.writeFileSync(path.join(root, f), '');
+  // A decision the semantic half routed FROM this reading but filed WITHOUT the link (the real GOAL-922
+  // shape). Same quality/scope fields a production item carries — otherwise the arm would pin the gate,
+  // not the backfill.
+  const routedDecision = (over = {}) => ({
+    title: '目标级处置的链接字段缺失举例',
+    question: '为什么这一条目标级处置不能由机器自行裁定而必须交给人',
+    options: '(a) 接受未达成并退役或重定目标 ; (b) 判定该测量无效并重测',
+    origin: '退役或重测会改变程序目标，这是人的选择而不是机械判断',
+    evidenceKey: 'goalOutcomeDisposition.carrierAction',
+    carrier: 'goal',
+    scope: 'a.ts,b.ts,c.ts',
+    ...over,
+  });
+  const run = (item, readings) => fileDecisions(root, [item], readings, [], { cap: 2, dryRun: true, at: ROUTED_AT });
+  // The FULL disposition reading as `collectReadings` publishes it (the fixture above pins the derived
+  // reader; `carrierAction` is what the production reader carries and what the evidence key names).
+  const reading = (over = {}) => ({ ...negativeDisposition(), carrierAction: 'escalate-needs-human', ...over });
+
+  // POSITIVE: no subjectGoal in ⇒ the reading's goal out (the link the next round reads).
+  const backfilled = await run(routedDecision(), { goalOutcomeDisposition: reading() });
+  assert.equal(backfilled[0].accepted, true, `前提：这条决策通过了闸（否则测的不是回填）：${JSON.stringify(backfilled[0])}`);
+  assert.equal(backfilled[0].item.subjectGoal, SUBJECT_GOAL,
+    '缺省的回链必须由读数补上——⛔ 缺它 extractRoutedDispositionDecisions 会静默跳过，下一轮把「已立案」读成「从未立案」');
+  // …and the NEXT round's extractor does link it (the whole point of the field).
+  assert.deepEqual(
+    extractRoutedDispositionDecisions([{ ts: ROUTED_AT, facts: [{ name: 'meta-driver', value: { decisions: [backfilled[0]] } }] }]),
+    [{ draftGoalId: backfilled[0].id, subjectGoal: SUBJECT_GOAL, routedAt: ROUTED_AT }],
+    '回填后的载体条目就是下一轮 extract 认得的回链（端到端，⛔ 不只看单个字段）',
+  );
+
+  // NEGATIVE CONTROL: a decision routed from ANOTHER reading gets no link (that reading has no
+  // "goal being adjudicated" concept; a filled field here would suppress an unrelated escalation).
+  const otherReading = await run(routedDecision({ evidenceKey: 'syncHealth.notFf' }),
+    { goalOutcomeDisposition: reading(), syncHealth: { notFf: 3 } });
+  assert.equal(otherReading[0].accepted, true, `前提：别的读数的决策同样通过了闸：${JSON.stringify(otherReading[0])}`);
+  assert.equal(otherReading[0].item.subjectGoal, undefined, '⛔ 别的读数没有「被裁的 goal」——不得回填');
+
+  // An explicitly recorded link is NOT overwritten (the model may be naming a goal other than the
+  // last one the reading mentions; the recorded field is authoritative).
+  const explicit = await run(routedDecision({ subjectGoal: 'GOAL-777' }), { goalOutcomeDisposition: reading() });
+  assert.equal(explicit[0].item.subjectGoal, 'GOAL-777', '已记录且形状合格的 subjectGoal 不被回填覆盖');
+
+  // UNEVALUATED reading ⇒ NO fabricated id (hard rule 3b: an unreadable input must not come out
+  // looking like a valid link).
+  const noReading = await run(routedDecision(), {
+    goalOutcomeDisposition: reading({ evaluated: false, action: 'not-evaluated', cause: 'no-round-record', goal: null, carrierAction: null }),
+  });
+  assert.equal('subjectGoal' in noReading[0].item, false, '读数没评估出 goal ⇒ ⛔ 不编一个看起来合格的回链');
+  const garbageGoal = await run(routedDecision(), {
+    goalOutcomeDisposition: reading({ goal: 'not-a-goal-id' }),
+  });
+  assert.equal('subjectGoal' in garbageGoal[0].item, false, '读数的 goal 不是 GOAL-id 字面形状 ⇒ 同样不补（⛔ 把读不懂的输入凑成合格输出）');
 });

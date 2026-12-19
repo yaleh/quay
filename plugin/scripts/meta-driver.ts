@@ -3142,6 +3142,37 @@ export function renderHumanCallBody(item: DecisionItem, evidence: unknown, at: s
 
 export interface DecisionResult { item: DecisionItem; id: string | null; accepted: boolean; reason: string }
 
+/** 证据键落在目标级处置读数上的前缀（与 `extractRoutedDispositionDecisions` 的 `startsWith` 同一身份；
+ *  ⛔ 两边都改才算改——本文件只做「从本读数路由出去」的前缀判定，抽取器仍是回链的唯一消费者）。 */
+const GOAL_OUTCOME_DISPOSITION_EVIDENCE_PREFIX = "goalOutcomeDisposition";
+
+/** GOAL id 的**字面**形状（⛔ 散文/空白不参与回链，与 `meta-goal-outcome-disposition.ts` 的 `isGoalId` 同义）。
+ *  这里单独写一份是刻意的：它是本文件**写入侧**的门，读取侧那道门必须独立成立（否则一个放宽就两边同假）。 */
+const GOAL_ID_LITERAL_RE = /^GOAL-[0-9]+$/;
+
+/** 决策回链（`subjectGoal`）在【结构上】由读数决定：一条从 `goalOutcomeDisposition` 读数路由出去的决策，
+ *  它裁的就是该读数的 `goal`（那条读数按构造只讲一个目标）。
+ *
+ *  THE DEFECT THIS CLOSES (gap-meta-extractrouteddispositiondecisions)：模型这一轮没给 subjectGoal 时，
+ *  旧代码原样把 item 落进轮载体 ⇒ 载体里没有回链 ⇒ `extractRoutedDispositionDecisions` 的
+ *  `if (!isGoalId(it.subjectGoal)) continue` 静默跳过它 ⇒ 下一轮 `pendingAdjudication` 读成 null ⇒
+ *  「已立案」与「从未立案」**同形**，抑制不生效，同一裁定一轮轮被重新提出（实读四条 divergence
+ *  repeatCount 38–47）。⇒ 回链不许是模型可选字段：在落载体【之前】从本轮读数回填，使它在结构上不可省。
+ *
+ *  ⛔ 只在 evidenceKey 落在本读数上时回填——别的读数没有「被裁的 goal」这个概念，乱填会让一条无关
+ *  注释掉处置升级的待裁面（见 `DecisionItem.subjectGoal` 的约束）。⛔ 不从标题/散文里抽 id：那是把
+ *  「换个措辞重述」当成新案，正是本任务要消灭的重复；回填的是**记录下来的读数**。
+ *  ⛔ 已给出且形状合格的 subjectGoal 不被覆盖；读数的 goal 不是 GOAL-id 字面形状时**不补**
+ *  （⛔ 不把读不懂的输入凑成看起来合格的输出 —— 硬规则 3b）。 */
+export function backfillDecisionSubjectGoal(item: DecisionItem, readings: MetaRoundReadings): DecisionItem {
+  if (!String(item.evidenceKey ?? "").startsWith(GOAL_OUTCOME_DISPOSITION_EVIDENCE_PREFIX)) return item;
+  if (typeof item.subjectGoal === "string" && GOAL_ID_LITERAL_RE.test(item.subjectGoal)) return item;
+  const raw = readings.goalOutcomeDisposition?.goal;
+  const goal = typeof raw === "string" ? raw.trim() : "";
+  if (!GOAL_ID_LITERAL_RE.test(goal)) return item;
+  return { ...item, subjectGoal: goal };
+}
+
 /** 决策的闸 + 落地。与自动驱动同源的证据纪律：evidenceKey 必须在本轮读数里解析得出。 */
 export async function fileDecisions(
   root: string, items: DecisionItem[], readings: MetaRoundReadings,
@@ -3159,7 +3190,10 @@ export async function fileDecisions(
   // id 是 title slug，换个措辞就是新 id，那正是缺陷（见 humanCallIdentity 处注释）。
   let openHumanCalls: ReturnType<typeof scanOpenHumanCalls> | null = null;
   let filed = 0;
-  for (const item of items) {
+  for (const routedItem of items) {
+    // 回链先于一切判定：载体里的 item 必须自带 subjectGoal（见 backfillDecisionSubjectGoal）。
+    // ⛔ 这不是「补个默认值让闸好过」：subjectGoal 由本轮读数在结构上决定，缺它 = 下一轮读不到「已立案」。
+    const item = backfillDecisionSubjectGoal(routedItem, readings);
     if (filed >= opts.cap) {
       out.push({ item, id: null, accepted: false, reason: `rate: 本轮已路由 ${filed} 条决策，上限 ${opts.cap}` });
       continue;
