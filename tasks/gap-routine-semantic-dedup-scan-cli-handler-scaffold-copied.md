@@ -62,6 +62,15 @@ extract
   `r.status` 返回值 + 无 `exitCode` 字段（由调用方赋）；`fan-in/ff-merge.ts:1411` 是 `+ "\n"` 变体且赋
   `r.code`。二者保留原样并已在此说明，⛔ 不是漏改。
 
+## Dark-axis（ADR-007）
+
+- L_D import-graph（本任务树，`plugin/scripts/import-graph-check.ts . --json`，exit 0）: files=736, edges=2336, valueSccs=0, typeSccs=0, reverseEdges=0
+
+读法：这是 develop(11e872951) + 本任务提交的树上的实测读数（2026-12-19）。本改动只把同目录 `cli/*.ts`
+的收尾改为 import `cli/shared.ts`，⛔ 不新增跨包 / 跨 scope 边，所以 valueSccs / typeSccs / reverseEdges
+全为 0 是预期值、且它就是基线值（`plugin/import-graph-baseline.json` 三键同为 0，verdict.baselineRaised=[]）。
+L_G / L_S 本轮**未取**（未跑 archguard analyze）——⛔ 不以 prose 里提到轴名冒充读数。
+
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `cli-handler-scaffold-copied`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797678836105`）所描述的问题被复核并处置
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
