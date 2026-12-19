@@ -39,7 +39,7 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-18T08:55:0
 
 修法（任务体允许的「改成正确断言」）：`promptText(p)` 在计数前把**仓库根（含 realpath 形态，`/home` 与 `/data/home` 两种都进 prompt）**替换成 `<REPO_ROOT>` 占位符 —— **只抹路径、不抹散文** ⇒ 负臂仍能取假。并加两条**同测试内对照**（硬规则 4 推论三，防「抹掉后恒真」）：只有 kernel 绝对路径时读到 0；同一条针出现在散文里仍读到 1。
 
-同一缺陷的兄弟实例（硬规则 5b：修好一个 ≠ 没有别的）一并改掉：本文件里**全部**裸计数调用点（`git checkout develop` / `byte-identical` / `do NOT take a semantic union` / `do NOT hand-merge the counts` / `RESOLVE_ALL_FLAG` / 两处 `take the develop version (`），不止被基线点名的那两条。
+同一缺陷的兄弟实例（硬规则 5b：修好一个 ≠ 没有别的）一并改掉：本文件里**全部**裸计数调用点（`git checkout develop` / `byte-identical` / `do NOT take a semantic union` / `do NOT hand-merge the counts` / `RESOLVE_ALL_FLAG` / 两处 `take the develop version (`），不止被基线点名的那两条。**残余面实测**：`countOf(` 这个 helper 全仓库只存在于本文件（`grep -rl 'countOf(' plugin/test/*.mjs` ⇒ 1 个文件）；另有 13 个测试文件用内联 `split().length - 1` 计数，但计的是**源码/判据文本**而非渲染后的 worker prompt，不含可变的 kernel 绝对路径 ⇒ 不暴露在本缺陷下（这是观察，不是阻塞前置）。
 
 ## Touches
 - tasks/gap-develop-baseline-fix-20261218t0855z.md
@@ -58,10 +58,18 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-18T08:55:0
 ## 本轮验证记录（2026-12-20，worker）
 A/B 在同一台机、同一份 develop 代码上做，唯一变量是「worktree 路径名是否含针」与「是否带本任务修复」：
 
-- **red 臂**（develop 原始代码 + 路径含针的 worktree `/home/yale/work/quay-worktrees/probe-byte-identical-3-files`）⇒ `17 tests / fail 2`，断言签名与载体记录的 **`5 !== 0` 逐字一致**（`AC1: the hand-run byte-identical re-sync instruction is gone` / `rule (3): the hand-run byte-identical re-sync instruction is gone`）。
+- **red 臂**（develop 原始代码 + 路径含针的 worktree）⇒ `17 tests / fail 2`，断言签名与载体记录的 **`5 !== 0` 逐字一致**（`AC1: the hand-run byte-identical re-sync instruction is gone` / `rule (3): the hand-run byte-identical re-sync instruction is gone`）。
 - **green 臂**（**同一路径**，打上本任务修复后）⇒ `17 pass / 0 fail`。
 - **正对照**（非针路径的本任务 worktree）⇒ `17 pass / 0 fail`；`scripts/test.sh plugin/test/worker-driver-resident-s07.test.mjs`（真 suite 入口）⇒ exit 0。
 - **负对照**（develop 原始代码 + 非针路径）⇒ `17 pass / 0 fail` ⇒ 证明红只由**路径形态**造成，不是代码回归。
+
+红臂的可重建复现配方（只读、不写仓库）—— 把 `<针>` 换成任意含 `byte-identical` 的目录名即可：
+```
+git -C /data/home/yale/work/quay worktree add --detach /home/yale/work/quay-worktrees/probe-byte-identical-3-files develop
+ln -s /data/home/yale/work/quay/node_modules /home/yale/work/quay-worktrees/probe-byte-identical-3-files/node_modules
+cd /home/yale/work/quay-worktrees/probe-byte-identical-3-files \
+  && node --no-warnings --experimental-strip-types --test plugin/test/worker-driver-resident-s07.test.mjs   # ⇒ fail 2（修复前）/ 0 fail（修复后）
+```
 
 待外部两项的可运行只读复现命令（不写任何东西）：
 `node --no-warnings --experimental-strip-types plugin/scripts/worker-driver.ts --develop-red-reading --json --root /data/home/yale/work/quay`
