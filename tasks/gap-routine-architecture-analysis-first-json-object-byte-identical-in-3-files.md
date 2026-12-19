@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-first-json-object-byte-identical-in-3-file
 title: "architecture-analysis: Three copies of `firstJsonObject` whose 24-line
   bodies hash identically (sha256
   fbcff052034b40a9b65dfeba21e7ac6d2a95cbec69b48f0502ae7a4a337295d0): packages/q"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
