@@ -3,7 +3,7 @@ id: gap-ac978-throughput-round-fact-round-end-only-visibility
 title: AC-978 判据读的那条 Fact 只有轮末可见：同一次返回里的 goal-outcome-disposition
   已即时落盘，throughput-ab-refresh 却在内存里等一个可能永远不来的轮末 —— 生产 11:10:59Z 真的跑了，判据仍读 1676
   分钟前
-status: todo
+status: ready
 labels:
   - gap
   - defect
