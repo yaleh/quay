@@ -228,3 +228,75 @@ test('AC1(位置型 key 取假臂): 点名不到任何 AC 的 key ⇒ 落盘任�
   assert.equal(links.evaluated, true);
   assert.equal(links.links.find((l) => l.taskId === id), undefined, '该任务不得出现在 AC→任务链接读数里');
 });
+
+// ── gap-meta-goalacfromevidencekey-2: a BARE-ARRAY evidenceKey names an AC only through the TITLE ──
+// The gate admits `divergences` (evidenceKeySegments ⇒ one segment ⇒ resolveEvidence returns the whole
+// array), but `parts.length < 2` short-circuited the projection ⇒ the filed task carried no `goal_ac`
+// ⇒ the next round's owner reading reported `absent` while the fix was queued.
+// The AC id can only come from the item title, and ONLY when the title names exactly one distinct AC
+// (0 or ≥2 ⇒ null — never a guess: a wrong link is worse than no link).
+test('AC1(裸数组名): key 只引用整个数组 ⇒ AC id 取自条目标题的唯一 AC id', () => {
+  // 生产读数里的原始形态：evidenceKey 是裸数组名，标题点名一条 AC。
+  assert.equal(goalAcFromEvidenceKey('divergences', positionalReadings, '修复 AC-964 判据恒失败'), 'AC-964',
+    '裸数组名 + 标题唯一点名一条 AC ⇒ 必须给出该 AC id');
+  assert.equal(goalAcFromEvidenceKey('criteria', positionalReadings, `排查 ${POSITIONAL_AC}`), POSITIONAL_AC,
+    'criteria 同样是 AC-keyed 数组，裸名走同一条路径');
+  assert.equal(goalAcFromEvidenceKey('divergences', positionalReadings, 'AC-964 与 AC-964 是同一个 id'), 'AC-964',
+    '标题里重复出现同一个 id 只算【一条】AC（去重后唯一 ⇒ 可以写）');
+
+  // 0 条：标题没点名任何 AC ⇒ 未点名（⛔ 不臆造）
+  assert.equal(goalAcFromEvidenceKey('divergences', positionalReadings, '修复一个没有编号的问题'), null,
+    '标题不点名 AC ⇒ null');
+  assert.equal(goalAcFromEvidenceKey('divergences', positionalReadings), null,
+    '没有标题 ⇒ 未点名（⛔ 不臆造）');
+
+  // ≥2 条不同 id：标题同时点了两条 AC ⇒ 不知道是哪条 ⇒ null（⛔ 不猜）
+  assert.equal(goalAcFromEvidenceKey('divergences', positionalReadings, 'AC-964 与 AC-982 都有问题'), null,
+    '标题点名 ≥2 条不同 AC ⇒ null（猜一条就是把任务挂到别人的 AC 上）');
+
+  // 非 AC-keyed 的裸数组名：即便标题点名了 AC，该数组也不是「这条 AC」——与两段路径同一条纪律。
+  assert.equal(goalAcFromEvidenceKey('metaRecords', positionalReadings, '修复 AC-964'), null,
+    'metaRecords 不是 AC-keyed 数组 ⇒ 裸名不派生 AC');
+  assert.equal(goalAcFromEvidenceKey('syncHealth', positionalReadings, '修复 AC-964'), null,
+    'syncHealth 不是数组 ⇒ 裸名不派生 AC');
+  assert.equal(goalAcFromEvidenceKey('', positionalReadings, '修复 AC-964'), null,
+    '空 key 读不懂 ⇒ null（即便标题点名了一条 AC）');
+});
+
+test('AC1(裸数组名 落地臂): 裸数组名立案 ⇒ 落盘任务携带 goal_ac 且下一轮 owner 读数看得见', async (t) => {
+  const root = mkRoot(t);
+  const { id, text } = await fileWith(
+    root,
+    autoDriveItem({ evidenceKey: 'divergences', mechanismKeyword: 'zzz-no-such-bare-array-goal-ac-keyword' }),
+    t,
+    positionalReadings,
+  );
+  assert.match(frontmatterOf(text), new RegExp(`^goal_ac:\\s*["']?${AC_ID}["']?\\s*$`, 'm'),
+    `裸数组名立案必须携带 goal_ac: ${AC_ID}（来自条目标题）`);
+
+  const links = collectGoalAcTasks(root);
+  assert.equal(links.evaluated, true);
+  const link = links.links.find((l) => l.ac === AC_ID);
+  assert.ok(link, `collectGoalAcTasks 必须读到 AC ${AC_ID} 的链接，实读：${JSON.stringify(links.links)}`);
+  assert.equal(link.taskId, id);
+  assert.ok(['todo', 'ready'].includes(link.status), `落盘任务必须处于在办态，实读 status=${link.status}`);
+});
+
+test('AC1(裸数组名 取假臂): 标题点名 ≥2 条 AC ⇒ 落盘任务不带 goal_ac（⛔ 不猜）', async (t) => {
+  const root = mkRoot(t);
+  const { id, text } = await fileWith(
+    root,
+    autoDriveItem({
+      evidenceKey: 'divergences',
+      title: `修复 AC-964 与 AC-982 的共享缺陷`,
+      mechanismKeyword: 'zzz-no-such-bare-array-ambiguous-goal-ac-keyword',
+    }),
+    t,
+    positionalReadings,
+  );
+  assert.doesNotMatch(frontmatterOf(text), /^goal_ac:/m,
+    '标题点名两条 AC ⇒ 不得写 goal_ac（写哪一条都是猜）');
+  const links = collectGoalAcTasks(root);
+  assert.equal(links.evaluated, true);
+  assert.equal(links.links.find((l) => l.taskId === id), undefined, '该任务不得出现在 AC→任务链接读数里');
+});
