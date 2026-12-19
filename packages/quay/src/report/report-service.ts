@@ -32,9 +32,12 @@ import { MODEL_NAMESPACE_UNASSIGNED, buildTaskSemanticKeys, stableStringify, wor
 import { semanticIdentity } from "../semantic/task-semantic-service.ts";
 import { createSemanticStore } from "../semantic/semantic-store.ts";
 import type { TaskLike } from "../semantic/semantic-fingerprint.ts";
-// The warmup carriers are OWNED by the warmup module (`cli/semantic-warmup.ts`); this service only
-// READS them. Importing the readers (rather than re-implementing the snapshot/journal shapes here)
-// is what keeps 「which sections did the warmup freeze」 a single definition (硬规则 5b).
+// The warmup carriers live in the shared leaf BELOW both `cli/` and `report/`
+// (`core/semantic-warmup-carriers.ts`); this service only READS them. Importing the readers (rather
+// than re-implementing the snapshot/journal shapes here) is what keeps 「which sections did the
+// warmup freeze」 a single definition (硬规则 5b). ⛔ Never import `../cli/semantic-warmup.ts` from
+// here — that edge closed an 11-directory module cycle (routine `architecture-analysis` finding
+// `directory-cycle-src-root-report-cli-11-dirs`).
 import {
   foldWarmupJournal,
   listProjectsRunIds,
@@ -42,7 +45,7 @@ import {
   readProjectsRun,
   readWarmupRun,
   readWarmupSnapshot,
-} from "../cli/semantic-warmup.ts";
+} from "../core/semantic-warmup-carriers.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";

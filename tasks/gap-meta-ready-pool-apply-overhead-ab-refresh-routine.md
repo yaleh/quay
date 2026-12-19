@@ -3,7 +3,7 @@ id: gap-meta-ready-pool-apply-overhead-ab-refresh-routine
 title: Give the ready-pool A/B carrier a declared periodic producer
   (`producerBinding` + tracked probe spec) so AC-995/996/1000 stop reading as
   not-evaluated
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate

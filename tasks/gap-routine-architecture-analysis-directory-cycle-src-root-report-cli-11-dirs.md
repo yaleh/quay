@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-directory-cycle-src-root-report-cli-11-dir
 title: "architecture-analysis: Live archguard-runner over the working tree
   (--root . --work-dir /tmp, exit message 'structural violation: directory-level
   dependency cycles detected') repor"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
