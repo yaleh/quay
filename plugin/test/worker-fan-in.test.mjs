@@ -40,7 +40,13 @@ import { fileURLToPath } from "node:url";
 import { execFileSync, spawnSync } from "node:child_process";
 
 // The module UNDER TEST — imported directly (the fan-in orchestration module, not a re-export hub).
-import { runMechanicalFanIn } from "../scripts/worker-fan-in.ts";
+import {
+  runMechanicalFanIn,
+  goalMergeWorktreeBase,
+  removeGoalMergeWorktreeParent,
+  GOAL_MERGE_WORKTREE_ROOT_ENV,
+} from "../scripts/worker-fan-in.ts";
+import { snapshotQuayDirInto, PREVIEW_SNAPSHOT_SKIP_DIRS } from "../../packages/quay/src/goal-preview.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "..", "..");
@@ -522,5 +528,126 @@ test("AC3 (能取假) — the flip's judgment and the standalone CLI agree state
     }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── gap-goal-merge-worktree-root-tmp-ephemeral ─────────────────────────────────────────────────────
+//
+// 被测对象 = goal→develop 并入使用的**临时 worktree 父根**（`runGoalMergeFanIn` 的 `git worktree add`
+// 目标，是 suite 的唯一执行树）。旧形态是 `os.tmpdir()`：消费方项目按**路径**把临时根判成 ephemeral
+// （claudecodeui `server/shared/utils/workspace.ts::classifyEphemeralProjectPath`，2026-12-19 读源：
+// 任一带 `.baseline-` 前缀的段 ⇒ `baseline-worktree`；`/var/tmp` 下 ⇒ `var-tmp`；`os.tmpdir()` /
+// `/tmp` / `/private/tmp` 下 ⇒ `tmp`；否则 `null`）。并入 worktree 一旦在临时根下，任何「把 cwd/HOME
+// 当真实项目」的测试都会系统性变红（2026-12-18 GOAL-057：两条测试各自钉死一个稳定根来绕过），而且
+// `/tmp` 不保证活过一次 20+ 分钟的并入。
+//
+// 读数 = 父根的**分类**，同一个后缀两臂取到不同值：默认根是项目路径（`null`），覆盖值指到 `/tmp`
+// 时是 `tmp`（负控制，证明 oracle 不是恒 `null`）。quay 没有消费方分类器的副本（它住在那个产品里），
+// 所以 oracle 是上面四条规则的镜像；刻意只镜像那四条，任一侧漂移都会在这里显形。
+const EPHEMERAL_FIXED_ROOTS = ["/tmp", "/private/tmp"];
+function classifyEphemeralProjectPath(p) {
+  if (typeof p !== "string" || p.trim() === "") return null;
+  const abs = path.resolve(p);
+  if (abs.split(/[\\/]+/).some((s) => s.startsWith(".baseline-"))) return "baseline-worktree";
+  const under = (root) => abs === root || abs.startsWith(`${root}/`);
+  if (under("/var/tmp")) return "var-tmp";
+  if (under(os.tmpdir()) || EPHEMERAL_FIXED_ROOTS.some(under)) return "tmp";
+  return null;
+}
+
+test("AC1 — goal-merge worktree 父根是【项目路径】(null)；同样后缀放 /tmp 下非 null（能取假的两臂）", () => {
+  const stableRoot = "/data/work/example-repo";
+  const base = goalMergeWorktreeBase(stableRoot);
+  assert.equal(base, path.join(stableRoot, ".quay", "goal-merge-worktrees"), "默认父根在 <root>/.quay/ 下");
+  assert.equal(classifyEphemeralProjectPath(base), null, "默认父根必须被判为项目路径");
+  assert.equal(classifyEphemeralProjectPath(`${base}/goal-merge-GOAL-901-hvdsQr/wt`), null, "worktree 本身同样是项目路径");
+  // 负控制（AC1 要求的另一半）：同一形状在 /tmp 下 ⇒ 非 null，证明这个 oracle 不是恒 null。
+  assert.equal(classifyEphemeralProjectPath("/tmp/goal-merge-GOAL-901-hvdsQr/wt"), "tmp");
+  // 同一个 resolver 的第二臂：覆盖值指到临时根 ⇒ 它的产物被判成 ephemeral（⛔ resolver 不是恒返回项目路径）。
+  const prev = process.env[GOAL_MERGE_WORKTREE_ROOT_ENV];
+  process.env[GOAL_MERGE_WORKTREE_ROOT_ENV] = "/tmp/gm-override";
+  try {
+    assert.equal(classifyEphemeralProjectPath(goalMergeWorktreeBase(stableRoot)), "tmp",
+      "覆盖到 /tmp 后 classifier 给出非 null（两臂来自同一个 resolver）");
+  } finally {
+    if (prev === undefined) delete process.env[GOAL_MERGE_WORKTREE_ROOT_ENV];
+    else process.env[GOAL_MERGE_WORKTREE_ROOT_ENV] = prev;
+  }
+});
+
+test("AC2 — QUAY_GOAL_MERGE_WORKTREE_ROOT 覆盖生效；未设置/空白时默认根在 <root>/.quay/ 下（不在 os.tmpdir() 下）", () => {
+  const root = "/data/work/example-repo";
+  const prev = process.env[GOAL_MERGE_WORKTREE_ROOT_ENV];
+  try {
+    process.env[GOAL_MERGE_WORKTREE_ROOT_ENV] = "/data/work/scratch-base";
+    assert.equal(goalMergeWorktreeBase(root), "/data/work/scratch-base", "覆盖值就是父根");
+    process.env[GOAL_MERGE_WORKTREE_ROOT_ENV] = "   ";
+    assert.equal(goalMergeWorktreeBase(root), path.join(root, ".quay", "goal-merge-worktrees"), "空白覆盖 = 未设置（⛔ 不产出空根）");
+    delete process.env[GOAL_MERGE_WORKTREE_ROOT_ENV];
+    const base = goalMergeWorktreeBase(root);
+    assert.equal(base.startsWith(`${path.resolve(os.tmpdir())}/`), false, `默认父根不在 os.tmpdir() 下（实测 ${base}）`);
+    assert.equal(base.includes(`${path.sep}.quay${path.sep}`), true, "默认父根在 .quay/ 下");
+  } finally {
+    if (prev === undefined) delete process.env[GOAL_MERGE_WORKTREE_ROOT_ENV];
+    else process.env[GOAL_MERGE_WORKTREE_ROOT_ENV] = prev;
+  }
+});
+
+test("AC3 — 收尾只删本函数 mkdtemp 出来的父目录：不属于并入的目录（keep-me）与安全判据取假的路径都原样保留", () => {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "gm-cleanup-"));
+  try {
+    const base = path.join(fixture, ".quay", "goal-merge-worktrees");
+    fs.mkdirSync(base, { recursive: true });
+    const mkParent = (dir, name) => {
+      const p = path.join(dir, name);
+      fs.mkdirSync(path.join(p, "wt"), { recursive: true });
+      fs.writeFileSync(path.join(p, "wt", "partial.txt"), "mid-merge\n");
+      return p;
+    };
+    // ① 本函数建的那个 ⇒ 删掉；父根空了 ⇒ 一并收掉（AC3 的「不留 worktree 目录和父目录」）。
+    const ours = mkParent(base, "goal-merge-GOAL-1-abc");
+    removeGoalMergeWorktreeParent(ours, path.join(ours, "wt"), base);
+    assert.equal(fs.existsSync(ours), false, "mkdtemp 父目录被删掉");
+    assert.equal(fs.existsSync(base), false, "空的父根被收掉");
+    // ② 不属于并入的目录 ⇒ 原样还在（同 e2e 里 `keep-me` 的安全断言，单元层的同一判据）。
+    fs.mkdirSync(base, { recursive: true });
+    const keep = path.join(base, "keep-me");
+    fs.mkdirSync(keep);
+    removeGoalMergeWorktreeParent(keep, path.join(keep, "wt"), base);
+    assert.equal(fs.existsSync(keep), true, "basename 不以 goal-merge- 开头的目录不得删除");
+    // ③ 是 goal-merge-* 但【不是本次父根的直接子目录】⇒ 不删（安全判据取假）。
+    const otherBase = path.join(fixture, "other-base");
+    fs.mkdirSync(otherBase, { recursive: true });
+    const foreign = mkParent(otherBase, "goal-merge-GOAL-2-def");
+    removeGoalMergeWorktreeParent(foreign, path.join(foreign, "wt"), base);
+    assert.equal(fs.existsSync(foreign), true, "不是本次父根的直接子目录 ⇒ 不删");
+    // ④ worktree 不是它的 dirname ⇒ 不删（第三条件取假）。
+    removeGoalMergeWorktreeParent(foreign, path.join(fixture, "elsewhere", "wt"), otherBase);
+    assert.equal(fs.existsSync(foreign), true, "worktree 不在它下面 ⇒ 不删");
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
+test("AC2b — `.quay/` 快照跳过【活的】goal-merge worktree 目录（否则把进行中的并入拷进快照/自身）", () => {
+  const main = fs.mkdtempSync(path.join(os.tmpdir(), "gm-snap-main-"));
+  const dst = fs.mkdtempSync(path.join(os.tmpdir(), "gm-snap-dst-"));
+  try {
+    fs.mkdirSync(path.join(main, ".quay"), { recursive: true });
+    fs.writeFileSync(path.join(main, ".quay", "config.yml"), "loop: {}\n", "utf8");
+    const wt = path.join(main, ".quay", "goal-merge-worktrees", "goal-merge-GOAL-901-abc", "wt");
+    fs.mkdirSync(wt, { recursive: true });
+    fs.writeFileSync(path.join(wt, "in-flight.txt"), "mid-merge\n", "utf8");
+    const r = snapshotQuayDirInto(main, dst);
+    assert.equal(r.state, "copied");
+    assert.ok(r.excluded.includes("goal-merge-worktrees/"), `该目录必须作为 excluded 被报告（实测 ${JSON.stringify(r)}）`);
+    assert.equal(fs.existsSync(path.join(dst, ".quay", "goal-merge-worktrees")), false, "活的 worktree 目录不得进入快照");
+    // 负控制：普通 carrier 仍必须被复制（证明不是「什么都没拷」）。
+    assert.equal(fs.readFileSync(path.join(dst, ".quay", "config.yml"), "utf8"), "loop: {}\n");
+    // 名单与 worker-fan-in 的父根派生是同一份布局知识：两处必须同名。
+    assert.ok(PREVIEW_SNAPSHOT_SKIP_DIRS.includes("goal-merge-worktrees"), "skip 名单里必须有这个目录名");
+  } finally {
+    fs.rmSync(main, { recursive: true, force: true });
+    fs.rmSync(dst, { recursive: true, force: true });
   }
 });

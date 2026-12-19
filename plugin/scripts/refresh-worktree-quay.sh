@@ -93,6 +93,10 @@ REFRESH_SNAPSHOT_EXCLUDE=(
   # ruled that live-window readings are accepted (`.quay/config.yml:556-564`). NOT `!`-prefixed ⇒ it is
   # also PRUNED from worktree snapshots made before this policy (second semantics below).
   "archive/**"
+  # 活着的 `git worktree`（`worker-fan-in.ts` 的 goal→develop 并入父根 `<root>/.quay/goal-merge-worktrees`）：
+  # 复制进来的是【一次进行中的并入】的碎片，prune 掉也只是删掉目标里的陈旧副本（原树在源侧）。与
+  # `packages/quay/src/goal-preview.ts` 的 `PREVIEW_SNAPSHOT_SKIP_DIRS` 同名同理。
+  "goal-merge-worktrees/**"
   "manager-inbox/**"
   "outer-inbox/**"
   "*-round.jsonl"
