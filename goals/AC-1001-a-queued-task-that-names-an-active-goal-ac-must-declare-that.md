@@ -3,7 +3,7 @@ id: AC-1001
 title: A queued task that names an ACTIVE goal AC must declare that AC's
   goal_ac, so the AC→task ownership reading cannot report 'absent' while the
   work is queued
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: node -e "const fs=require('fs');const active=new Set();for(const f of
@@ -42,4 +42,15 @@ origin: "AC-994 divergence (repeatCount 19, handler.kind none / state absent)
   goal_ac' — and the other queued tasks naming achieved/retired ACs (AC-998,
   AC-184, AC-203, AC-207) do not fire, so the predicate is not merely counting
   queued tasks."
+activatedAt: 2026-12-19T15:33:35.429Z
+statusLog:
+  - at: 2026-12-19T15:33:35.429Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-19T15:33:35.429Z
 ---

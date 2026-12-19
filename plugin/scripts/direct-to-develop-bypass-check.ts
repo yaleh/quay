@@ -277,10 +277,26 @@ export const AC65_VERIFICATION_RE = /AC65-Verified:/m;
  *  但有实际验证输出。声明/验证两谓词都容忍它，使 02b2b2fc 重判为 ac65Authorized（不补写历史）。PURE。 */
 export const AC65_LEGACY_RE = /AC65 一条命令验证/;
 
-/** 一条 commit sha 是否命中 AC65 展示表（前缀匹配——git 可能给全量或缩写 sha）。纯展示，不参与判定。PURE。 */
-export function findAc65Entry(sha, table = AC65_AUTHORIZED_DIRECT_FIXES) {
+/**
+ * sha 前缀查表的**唯一实现**（`table` 缺省/为空 ⇒ undefined；`git` 可能给全量或缩写 sha）。PURE。
+ *
+ * 两条有界 sha 表（AC65 展示表 / ruled 豁免表）的查表体原先逐字相同、只在默认表上不同 ⇒ 由
+ * `semantic-dedup-scan` finding `find-ac65-vs-ruled-entry`（routine `semantic-dedup-scan`,
+ * runId `semantic-dedup-scan-1797678836105`）立案抽取，任务
+ * `gap-routine-semantic-dedup-scan-find-ac65-vs-ruled-entry`。⛔ 两表语义仍各自独立（判定面 vs 纯展示），
+ * 只有查表体共用——不合并表、不合并分类。
+ */
+export function findShaPrefixEntry<T extends { sha: string }>(
+  sha: string | null | undefined,
+  table: readonly T[] | null | undefined,
+): T | undefined {
   if (!sha) return undefined;
   return (table ?? []).find((e) => e && sha.startsWith(e.sha));
+}
+
+/** 一条 commit sha 是否命中 AC65 展示表（前缀匹配——git 可能给全量或缩写 sha）。纯展示，不参与判定。PURE。 */
+export function findAc65Entry(sha, table = AC65_AUTHORIZED_DIRECT_FIXES) {
+  return findShaPrefixEntry(sha, table);
 }
 
 /** 提交消息是否携带 AC65 声明（`^AC65:` 行，或 legacy `AC65 一条命令验证` 合一短语）。PURE。 */
@@ -482,10 +498,10 @@ export const RULED_HISTORICAL_COMMITS: { sha: string; reason: string }[] = [
   },
 ];
 
-/** 一条 commit sha 是否命中 ruled 豁免表（前缀匹配——git 可能给全量或缩写 sha）。PURE。 */
+/** 一条 commit sha 是否命中 ruled 豁免表（前缀匹配——git 可能给全量或缩写 sha）。PURE。
+ *  查表体 = 单一实现 `findShaPrefixEntry`（finding `find-ac65-vs-ruled-entry`）。 */
 export function findRuledHistoricalEntry(sha, table = RULED_HISTORICAL_COMMITS) {
-  if (!sha) return undefined;
-  return (table ?? []).find((e) => e && sha.startsWith(e.sha));
+  return findShaPrefixEntry(sha, table);
 }
 
 // ── releaseBump 结构分类（tasks/gap-ac194-release-bump-classified-as-bypass）──────────────────────
