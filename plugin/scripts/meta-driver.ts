@@ -80,7 +80,7 @@ import { isDirectEntry } from "./gate-script-base.ts";
 import { writeJsonAtomic } from "./write-json-atomic.ts";
 // ⛔ 必须 import，不能只靠下面的 re-export：`export { x } from "..."` 只绑定导出表、不在本模块作用域
 // 绑定 x，本文件内裸调用会 ReferenceError（gap-meta-driver-snapshot-tracked-changes-reference-error）。
-import { snapshotTrackedChanges, probeWriteViolations } from "./probe-write-guard.ts";
+import { snapshotTrackedChanges, attributeProbeWriteViolations } from "./probe-write-guard.ts";
 // AC155（gap-drivers-yml-interval-not-honored-for-routine-kinds）：轮询间隔的单一真相源——
 // drivers.yml 经 driver-config 加载，⛔ 不在本文件另写一份字面量（goal/quality/outer 同款接法）。
 // routineGlobalCeiling 同属该配置面：driveItems 的真实全局天花板从这里读（本任务新增）。
@@ -4832,11 +4832,18 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     const reason = `probe spawn error: ${r.error.message}`;
     return { fact: { name: "meta-driver", value: { ...base, digest }, state: "not-evaluated", reason } };
   }
-  // FILE-ONLY 守卫的后照 + 判定。违约 ⇒ fail-closed：不解析、不落任何东西。
-  const violations = probeWriteViolations(beforeChanges, snapshotTrackedChanges(root));
-  if (violations !== null && violations.length > 0) {
-    const reason = `probe 违约：spawn 期间改动了 ${violations.length} 个 tracked 文件（${violations.slice(0, 5).join(", ")}）⇒ 本轮不落任何提案/决策/任务`;
-    return { fact: { name: "meta-driver", value: { ...base, digest, probeWroteFiles: violations }, state: "failed", reason } };
+  // FILE-ONLY 守卫的后照 + 归因（gap-meta-probe-write-guard）：只有**未被其它写面解释**的新增改动
+  // 才归咎于探针；落在 ABI/.quay 载体里的并发写入（常驻 driver 翻状态、routine 落 findings）留痕、
+  // ⛔ 不再 void 整轮（实测 5 次误杀，最常见的违约"文件"就是别的机制刚写的任务）。
+  const attribution = attributeProbeWriteViolations(beforeChanges, snapshotTrackedChanges(root));
+  if (attribution === null) {
+    // 硬规则 3b：读不出 ≠ 没违约。旧写法在这里继续解析探针输出，等于把「无法评估」当成「合格」。
+    const reason = "probe write guard could not read the tree (git unavailable) — probe output NOT trusted, nothing recorded";
+    return { fact: { name: "meta-driver", value: { ...base, digest }, state: "not-evaluated", reason } };
+  }
+  if (attribution.violations.length > 0) {
+    const reason = `probe 违约：spawn 期间改动了 ${attribution.violations.length} 个 tracked 文件（${attribution.violations.slice(0, 5).join(", ")}）⇒ 本轮不落任何提案/决策/任务`;
+    return { fact: { name: "meta-driver", value: { ...base, digest, probeWroteFiles: attribution.violations }, state: "failed", reason } };
   }
 
   const parsed = parseProbeOutput(r.stdout);
@@ -4937,6 +4944,10 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     // 增量 finding 扫描读数（gap-meta-incremental-finding-fingerprint）：关闭时也落一条
     // `enabled:false`（⛔ 不与「扫过、零重复」同形），启用时逐条枚举被跳过的重复项。
     incrementalFindings: incrementalReading,
+    // 归因留痕：spawn 期间被其它写面（ABI/常驻 driver/routine）写过的 tracked 载体。空数组 =
+    // 查过且没有；字段缺席 = 守卫没跑到（no-llm/skip 路径）。⛔ 不静默吞掉，否则「本轮有别的
+    // 机制在写任务」在载体上就不可见（硬规则 3b）。
+    probeWritesAttributedToOtherMechanisms: attribution.externallyWritten,
   };
   return {
     fact: { name: "meta-driver", value, state: "verified", reason: `${readings.divergences.length} divergences, ${acceptedIds.length}/${effective.proposals.length} proposals, ${drivenIds.length}/${effective.autoDrive.length} auto-driven, ${decidedIds.length}/${effective.decisions.length} decisions routed${scan ? `, incremental ${incrementalReading.processed}/${incrementalReading.total} processed` : ""}` },
