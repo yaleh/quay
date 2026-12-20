@@ -1,7 +1,7 @@
 ---
 id: gap-semantic-report-plane-baseline
 title: 记录角色分离前后的 no-behavior-change 基线（prompt/schema/cache 身份）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
