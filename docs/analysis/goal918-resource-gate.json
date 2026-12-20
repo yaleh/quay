@@ -1,10 +1,10 @@
 {
   "schema": "quay.goal918-resource-gate",
   "schemaVersion": 1,
-  "generatedAt": "2026-12-20T10:05:22.027Z",
+  "generatedAt": "2026-12-20T10:06:40.392Z",
   "generatedBy": {
     "script": "scripts/analysis/goal918-resource-gate.mjs",
-    "scriptSha256": "32503db51d330b25e527016afc293cac2a1d30e341a7f4ce01e34bbf31977c93",
+    "scriptSha256": "0cb53f20ab1f6f16d3f9c042cc7b70fa30cd49ca51b9bf575c0639856672dfe9",
     "root": "/data/home/yale/work/quay-worktrees/gap-resource-gate-impact",
     "carriers": "/data/home/yale/work/quay/.quay"
   },
@@ -101,6 +101,11 @@
         "start": "2026-12-10T01:00:00.000+08:00",
         "end": "2026-12-11T20:55:42.000+08:00"
       },
+      "rounds": {
+        "promotion": 2953,
+        "worker": 1796,
+        "total": 4749
+      },
       "vetoRounds": {
         "promotion": 34,
         "worker": 18,
@@ -110,6 +115,11 @@
         "promotion": 0.5491,
         "worker": 0.5113,
         "total": 1.0604
+      },
+      "dispatch": {
+        "promotion": 46,
+        "worker": 45,
+        "total": 91
       }
     },
     {
@@ -124,6 +134,11 @@
         "start": "2026-12-11T20:55:42.000+08:00",
         "end": "2026-12-20T17:51:41.668+08:00"
       },
+      "rounds": {
+        "promotion": 10668,
+        "worker": 5993,
+        "total": 16661
+      },
       "vetoRounds": {
         "promotion": 0,
         "worker": 0,
@@ -133,6 +148,11 @@
         "promotion": 0,
         "worker": 0,
         "total": 0
+      },
+      "dispatch": {
+        "promotion": 453,
+        "worker": 120,
+        "total": 573
       }
     }
   ],
@@ -403,7 +423,7 @@
       "coverage": {
         "promotionRound": {
           "carrierFirst": "2026-11-06T09:23:41.200Z",
-          "carrierLast": "2026-12-20T10:04:36.132Z",
+          "carrierLast": "2026-12-20T10:05:43.828Z",
           "windowRows": 4862,
           "spansWindowStart": true,
           "spansWindowEnd": true,
@@ -779,7 +799,7 @@
       "coverage": {
         "promotionRound": {
           "carrierFirst": "2026-11-06T09:23:41.200Z",
-          "carrierLast": "2026-12-20T10:04:36.132Z",
+          "carrierLast": "2026-12-20T10:05:43.828Z",
           "windowRows": 7358,
           "spansWindowStart": true,
           "spansWindowEnd": true,
@@ -1107,7 +1127,7 @@
       "coverage": {
         "promotionRound": {
           "carrierFirst": "2026-11-06T09:23:41.200Z",
-          "carrierLast": "2026-12-20T10:04:36.132Z",
+          "carrierLast": "2026-12-20T10:05:43.828Z",
           "windowRows": 1401,
           "spansWindowStart": true,
           "spansWindowEnd": true,

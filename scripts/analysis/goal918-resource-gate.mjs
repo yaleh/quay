@@ -742,8 +742,12 @@ async function measure(root, carriersDir) {
         note: s.note,
         utc: { start: s.start, end: s.end, hours: r(hoursBetween(s.start, s.end), 4) },
         utc8: { start: utc8(s.start), end: utc8(s.end) },
+        // `rounds` is the coverage proof: "0 vetoes" is only a measurement if the driver kept
+        // polling through the regime. Both counts are re-derived, never quoted from prose.
+        rounds: { promotion: pr.rounds.value, worker: wk.rounds.value, total: (pr.rounds.value || 0) + (wk.rounds.value || 0) },
         vetoRounds: { promotion: pr.vetoRounds.value, worker: wk.vetoRounds.value, total: (pr.vetoRounds.value || 0) + (wk.vetoRounds.value || 0) },
         blockedSlotHours: { promotion: pr.blockedSlotHours.value, worker: wk.blockedSlotHours.value, total: r((pr.blockedSlotHours.value || 0) + (wk.blockedSlotHours.value || 0)) },
+        dispatch: { promotion: pr.dispatch.n ?? 0, worker: wk.dispatch.n ?? 0, total: (pr.dispatch.n || 0) + (wk.dispatch.n || 0) },
       });
     }
   }
