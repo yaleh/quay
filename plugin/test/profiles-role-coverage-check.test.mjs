@@ -5,14 +5,25 @@
 // The carrier `.quay/profiles.yml` is what `launchArgv(role, …)` resolves a driver's sub-session
 // from, and a role it cannot resolve is a hard throw (profile-policy.ts resolveRole, fail-closed,
 // no fallback) — so a carrier missing a requested role means that driver can NEVER dispatch. This
-// file asserts on what a REAL `quay-init.sh` run produces into a real temp workspace, never on a
-// template file: the defect this closes was a "fixed" carrier the init path never used.
+// file asserts on what a REAL init run produces into a real temp workspace, never on a template
+// file: the defect this closes was a "fixed" carrier the init path never used.
+//
+// THE ENGINE IS THE WORKING-TREE SOURCE, NOT THE VENDORED BUNDLE (gap-meta-requestedroleset,
+// 2026-12-20). `plugin/scripts/quay-init.sh` → `plugin/bin/quay` → `plugin/vendor/quay/dist/quay.js`,
+// a GENERATED mirror that only the real build step refreshes; a test that spawns it measures the
+// last build, not the tree (hard rule 4b — read the direct quantity). Measured: the authoritative
+// checkout carried a Dec-16 bundle while `packages/quay/src/init.ts` gained the GOAL-923 batch
+// roles on Dec 20 ⇒ this file reported FOUR role-coverage failures that existed only in the stale
+// artifact, and AC-1013 could never clear there. The checker this file guards already runs
+// `packages/quay/bin/quay.ts` (source) for exactly this reason; the witness now does the same.
+// The shim chain keeps its own coverage (plugin/test/cold-start-skill.test.mjs,
+// plugin/test/worktree-root-fs-check.test.mjs) — it is not dropped, only not measured twice.
 //
 // Every assertion carries a reachable red — case 2 deletes a role from the produced carrier and
 // proves `launchArgv` then throws, so case 1's green cannot be constant.
 //
 // KNOWN-LOAD-SENSITIVE (same family as plugin/test/quay-init.test.mjs): each case spawns a real
-// quay-init.sh subprocess tree, so the file is pinned to the concurrency-1 serial phase
+// init subprocess tree, so the file is pinned to the concurrency-1 serial phase
 // (gap-install-family-tests-rotate-flakes-under-full-suite).
 //
 // Run: scripts/test.sh plugin/test/profiles-role-coverage-check.test.mjs
@@ -36,7 +47,7 @@ import { readProfilesConfig } from "../scripts/profile-policy.ts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(PLUGIN_ROOT, "..");
-const QUAY_INIT = path.join(PLUGIN_ROOT, "scripts", "quay-init.sh");
+const QUAY_CLI = path.join(REPO_ROOT, "packages", "quay", "bin", "quay.ts");
 const CHECKER = path.join(PLUGIN_ROOT, "scripts", "profiles-role-coverage-check.ts");
 const SHIPPED_CARRIER = path.join(PLUGIN_ROOT, ".quay", "profiles.yml");
 
@@ -77,10 +88,21 @@ function makeWorkspace(base) {
   return root;
 }
 
+/** Run the init ENGINE the working tree carries (`packages/quay/bin/quay.ts`, source) — the same
+ *  entry plugin/bin/quay bundles for release, and the same one the checker spawns. Spawning the
+ *  shell shim instead would measure `plugin/vendor/quay/dist` (a generated mirror), see the header. */
 function runInit(root) {
   return spawnSync(
-    "bash",
-    [QUAY_INIT, "--root", root, "--plugin-root", PLUGIN_ROOT, "--test-command", "true"],
+    process.execPath,
+    [
+      "--no-warnings",
+      "--experimental-strip-types",
+      QUAY_CLI,
+      "init",
+      "--root", root,
+      "--plugin-root", PLUGIN_ROOT,
+      "--test-command", "true",
+    ],
     { encoding: "utf8", timeout: 180_000 },
   );
 }
@@ -201,7 +223,12 @@ test("AC4 — two differently-named projects get different, project-derived sess
   }
 });
 
-test("skip semantics — a carrier the user already had is never overwritten", () => {
+test("carrier upgrade — a carrier the user already had keeps every byte and only GAINS the missing roles", () => {
+  // GOAL-923 S5 changed this contract deliberately: an existing carrier is still never REPLACED by
+  // the template (the user's launcher/model/env/comments are theirs), but it IS extended in place
+  // with the batch-job profile + roles this quay version dispatches — create-if-absent alone left
+  // every pre-GOAL-923 workspace unable to run those jobs. Both halves are asserted here: every
+  // original line survives, AND the missing declarations appear with the project's own prefix.
   const root = makeWorkspace("user-owned");
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   const carrier = path.join(root, ".quay", "profiles.yml");
@@ -209,7 +236,17 @@ test("skip semantics — a carrier the user already had is never overwritten", (
   fs.writeFileSync(carrier, mine);
   const r = runInit(root);
   assert.equal(r.status, 0, `quay-init must succeed\n${r.stdout}\n${r.stderr}`);
-  assert.equal(fs.readFileSync(carrier, "utf8"), mine, "a PRE-EXISTING carrier belongs to the user and must survive init byte-for-byte");
+  const after = fs.readFileSync(carrier, "utf8");
+  let cursor = 0;
+  for (const line of mine.split("\n")) {
+    const at = after.split("\n").indexOf(line, cursor);
+    assert.notEqual(at, -1, `a PRE-EXISTING carrier belongs to the user — this line must survive: ${JSON.stringify(line)}`);
+    cursor = at;
+  }
+  const roles = readCarrier(carrier);
+  assert.equal(roles.manager, "my-own-manager", "the user's own role must be byte-identical");
+  assert.equal(roles["semantic-extractor"], "my-own-semantic-extractor", "the added role derives its prefix from the carrier's own role names");
+  assert.equal(roles["report-synthesizer"], "my-own-report-synthesizer");
 });
 
 test("the produced carrier is the shipped template, differing only by the role-name prefix", () => {
@@ -217,7 +254,25 @@ test("the produced carrier is the shipped template, differing only by the role-n
   const shipped = fs.readFileSync(SHIPPED_CARRIER, "utf8");
   const produced = fs.readFileSync(carrier, "utf8");
   const swap = (text, prefix) => text.replace(/^(\s*name:\s*)quay-/gm, `$1${prefix}-`);
-  assert.equal(produced, swap(shipped, "prefix-swap"), "the shell entry must lay the shipped carrier down verbatim, with the project-derived names");
+  assert.equal(produced, swap(shipped, "prefix-swap"), "init must lay the shipped carrier down verbatim, with the project-derived names");
+});
+
+// ── the witness measures the working tree (gap-meta-requestedroleset) ─────────────────────────────
+// The arm above is only as good as the engine that produced it. Spawning the retired shell shim
+// reaches `plugin/vendor/quay/dist/quay.js`, a generated mirror refreshed only by the real build, so
+// in any checkout whose bundle lags the source this file reports role-coverage failures that live in
+// the ARTIFACT — and AC-1013 pins this file, so that red is un-clearable code-independently.
+// Reachable red: mutate the source template (init.ts) without rebuilding ⇒ this arm goes red while
+// the stale engine still satisfies the assertions above.
+test("the witness measures the working tree — a real init's output equals what the SOURCE template generates now", async () => {
+  const { generateProfilesContent } = await import("../../packages/quay/src/init.ts");
+  const { carrier } = initialised("source-pin");
+  const produced = fs.readFileSync(carrier, "utf8");
+  assert.equal(
+    produced,
+    generateProfilesContent("source-pin"),
+    "the carrier a real init produced must equal the SOURCE template's output — a mismatch means this witness is measuring a stale artifact (e.g. plugin/vendor/quay/dist), not the tree",
+  );
 });
 
 // ── gap-single-session-single-model-invariant ──────────────────────────────────────────────────────

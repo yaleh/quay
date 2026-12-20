@@ -55,3 +55,11 @@ GOAL-923 S2：semantic extraction 目前使用 `EXTRACTION_ROLE = "meta-driver"`
 - plugin/test/semantic-extractor-role.test.mjs
 - plugin/test/semantic-warmup-drain.test.mjs
 - tasks/gap-semantic-extractor-role.md
+
+## Blocker
+
+**2026-12-20T06:44:01.988Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the requested-model probe must have exactly one home (routine-engine-module-loader.requestedModelFromArgv); carried elsewhere by: task-semantic-routine.ts [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/gap-routine-semantic-dedup-scan-requested-model-byte-identical.test.mjs,plugin/test/gap-routine-semantic-dedup-scan-requested-model-byte-identical.test.mjs changed=plugin/test/throughput-ab.test.mjs]
+- run_id：wk-prod-anchor
+- session_id：d2cd6464-97e2-478d-8aa7-338d75afca48

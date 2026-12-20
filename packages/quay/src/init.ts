@@ -39,6 +39,10 @@ import { resolveProviderEntry, NATIVE_PROVIDER_UNRESOLVABLE, resolveDocBranchNam
 // upgrade engine validates its candidate TEXT through the SAME `runChecks` pipeline
 // `quay config validate` and MCP `config_validate` use — never a second copy of the checks.
 import { validateConfigText, type ConfigIssue } from "./config-validate.ts";
+// The batch-job ROLE + PROFILE names a carrier upgrade has to add (GOAL-923 S5). ⛔ Imported, never
+// re-spelled: the same constants are what `profiles-role-coverage-check.ts` judges a carrier against,
+// so the upgrade and the checker cannot disagree about which names "the current role set" means.
+import { BATCH_JOB_PROFILE, REQUESTED_PROFILE_ROLES } from "./core/profile-roles.ts";
 // The project-scope version cross-check (gap-init-plugin-version-crosscheck-project-scope-shadow):
 // what version THIS project will actually load (the session layer's projectPath tier rule) vs the
 // version running init. The reading lives in loaded-version.ts — the ONE module that reads the install
@@ -782,6 +786,14 @@ export interface InitResult {
   /** The full generated .quay/profiles.yml content (for dry-run printing). */
   profilesContent: string;
   /**
+   * What the COMMENT-PRESERVING carrier upgrade did (GOAL-923 S5): `created` (no carrier existed →
+   * the full template), `upgraded` (missing batch-job profile/roles added, every existing byte
+   * kept), `unchanged` (already current — not rewritten) or `refused` (the carrier is not a shape
+   * this upgrade can extend; the file is byte-identical and `reason` names why). Absent on outcome
+   * paths that never reach the carrier step.
+   */
+  profilesUpgrade?: ProfilesUpgradeReading;
+  /**
    * The quay branch model this init established (or would establish). See branch-model.ts: the
    * landing baseline (`develop`) the fan-in/anti-drift path reads is ESTABLISHED here, never
    * assumed — that is the whole fix for
@@ -986,6 +998,19 @@ export interface InitOptions {
    * projects).
    */
   branchModelOnly?: boolean;
+  /**
+   * The CARRIER-ONLY entry (`quay init --profiles-only`, GOAL-923 S5): converge `.quay/profiles.yml`
+   * on this version's role set and touch NOTHING else — no `.quay/config.yml` write, no `tasks/`
+   * mkdir, no launch settings, no branch-model establishment, no `.quay/plugin` step.
+   *
+   * ⛔ Why it is its own entry instead of riding the full `quay init`: the consumers that need it are
+   * LIVE workspaces (their drivers, their own config edits) whose carriers predate the batch-job
+   * roles. Making them re-run a full init to gain two additive roles would also re-run the config
+   * upgrade and the branch-model steps on those projects — a far wider mutation than "add two role
+   * declarations". This is the narrow command `profile-policy.ts#resolveRole` names when a role is
+   * missing at dispatch time.
+   */
+  profilesOnly?: boolean;
   /**
    * The four PROJECT-DERIVED `loop:` values, explicit (the CLI's `--repo-root` / `--test-command` /
    * `--tmux-session` / `--worktree-root`). Each is OPTIONAL: absent ⇒ the target's existing config
@@ -1775,9 +1800,11 @@ function convergeDeliverySurface(
   return { added, warnings: [...host.warnings, ...gi.warnings] };
 }
 
-/** Build the `<project>-<role>` session-name prefix. Mirrored (same rule, same output) by
- * `quay-init.sh`'s `profiles_name_prefix()`; a divergence is caught by the byte-equality test in
- * `plugin/test/profiles-role-coverage-check.test.mjs`. */
+/** Build the `<project>-<role>` session-name prefix. Since GOAL-029 `quay-init.sh` is a pure shim
+ * that execs this engine, so there is no second implementation to mirror; the produced carrier's
+ * byte-equality with the source template is pinned by
+ * `plugin/test/profiles-role-coverage-check.test.mjs` (which spawns THIS module, not the vendored
+ * bundle, so the pin cannot be satisfied by a stale build artifact). */
 export function profilesNamePrefix(projectName: string): string {
   const cleaned = projectName.replace(/[^A-Za-z0-9._-]/g, "-");
   return cleaned === "" ? "quay" : cleaned;
@@ -1908,6 +1935,335 @@ const SHIPPED_PROFILES_TEMPLATE = [
   "",
 ].join("\n");
 
+// ── The COMMENT-PRESERVING carrier upgrade (GOAL-923 S5) ─────────────────────────────────────────
+//
+// WHY THIS EXISTS: `quay init` lays `.quay/profiles.yml` down CREATE-IF-ABSENT (see the write section
+// — an existing carrier is the user's own file and is never rewritten). That is right for the user's
+// choices and fatal for a ROLE SET that grows: a workspace initialized before GOAL-923 never gains
+// `semantic-extractor` / `report-synthesizer`, `launchArgv("<new role>")` throws, and the drivers
+// that dispatch batch jobs can never start there. The two failures to avoid are symmetric:
+//   · overwrite the carrier with the template → the user's launcher/model/env (their whole stack
+//     wiring) is silently replaced by bare-machine defaults; and
+//   · leave it alone → the workspace silently predates the role set and only fails at dispatch.
+// So the upgrade ADDS what is absent and touches nothing else. It is TEXT SURGERY against the parsed
+// document, not a YAML round-trip: `YAML.parse` + `YAML.stringify` would delete every comment in the
+// file, which is exactly the user-facing knowledge (the stack rationale, the gateway/model pins) this
+// repository deliberately keeps in these carriers.
+//
+// ⛔ Comment-preserving is a PRODUCT, not a promise: `plugin/test/profiles-upgrade-roles.test.mjs`
+// asserts the user's comment lines survive byte-for-byte and that a second run is a no-op.
+//
+// ⛔ Unknown/foreign carriers FAIL CLOSED with a named reason instead of guessing. A carrier with no
+// `profiles:` / `roles:` mapping (or no `worker-default` to inherit launcher/model from) is not a
+// shape this upgrade can extend; it is left BYTE-IDENTICAL and the caller reports why. The runtime
+// half of the same contract is `profile-policy.ts#resolveRole`: a missing role throws and NAMES the
+// upgrade command, so a workspace that was never upgraded fails closed at dispatch, not silently.
+
+/** What `upgradeProfilesContent` decided to do. Four states, never a boolean (硬规则 3). */
+export type ProfilesUpgradeState = "upgraded" | "unchanged" | "refused";
+
+export interface ProfilesUpgradeResult {
+  state: ProfilesUpgradeState;
+  /** The full carrier text. Byte-identical to the input unless `state === "upgraded"`. */
+  content: string;
+  /** Profiles this upgrade ADDED (empty unless `state === "upgraded"`). */
+  addedProfiles: string[];
+  /** Roles this upgrade ADDED (empty unless `state === "upgraded"`). */
+  addedRoles: string[];
+  /** Why nothing could be added — present iff `state === "refused"`. */
+  reason: string | null;
+  /**
+   * The prefix ACTUALLY used for the added session names, or `null` when nothing was added (so
+   * "no name was needed" is never reported as some name, 硬规则 3b). ⛔ Not the caller's fallback:
+   * an existing carrier's own role names win over the workspace directory name, and a reading that
+   * echoed the fallback would misstate which rule produced the names on disk.
+   */
+  projectName: string | null;
+}
+
+function isPlainMapping(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+function profilesUpgradeRefused(raw: string, reason: string): ProfilesUpgradeResult {
+  return { state: "refused", content: raw, addedProfiles: [], addedRoles: [], reason, projectName: null };
+}
+
+/**
+ * The project-name prefix carried by an EXISTING carrier's role session names (`<project>-manager`,
+ * `<project>-task-worker`, `<project>-outer`). Derived from the carrier itself so an upgrade keeps
+ * naming new sessions exactly like the sessions the project already has — ⛔ never quay's own
+ * `quay-` names (those collide with quay's sessions, and cross-session delivery addresses peers BY
+ * NAME) and never a name invented from the directory when the file already says what the project is.
+ */
+export function deriveProfilesProjectName(roles: Record<string, unknown>): string | null {
+  const candidates: ReadonlyArray<readonly [string, string]> = [
+    ["manager", "-manager"],
+    ["task-worker", "-task-worker"],
+    ["outer", "-outer"],
+  ];
+  for (const [roleKey, suffix] of candidates) {
+    const role = roles[roleKey];
+    if (isPlainMapping(role) && typeof role.name === "string" && role.name.endsWith(suffix)) {
+      const prefix = role.name.slice(0, -suffix.length);
+      if (prefix.length > 0) return prefix;
+    }
+  }
+  return null;
+}
+
+/**
+ * Insert `block` (a YAML mapping body, already indented by two spaces) at the END of the top-level
+ * mapping named `key`, preserving every existing byte.
+ *
+ * The block's end is found STRUCTURALLY, not by matching the next key's name: any non-blank line
+ * whose first character is not whitespace ends the mapping — INCLUDING a column-0 `#` comment,
+ * which is the usual introducer of the NEXT top-level key (inserting before it keeps that comment
+ * attached to what it documents). Indented comment/blank lines are part of this mapping's tail.
+ * Returns `null` when the mapping is absent or is written inline (`key: {…}`), which the caller
+ * reports as a refusal rather than rewriting the user's line.
+ */
+function insertAtEndOfTopLevelMapping(text: string, key: string, block: string): string | null {
+  const lines = text.split("\n");
+  const body = block.replace(/\n$/, "").split("\n");
+  const header = new RegExp(`^${escapeRegExp(key)}:\\s*(#.*)?$`);
+  let headerIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    if (header.test(lines[i])) {
+      headerIdx = i;
+      break;
+    }
+  }
+  if (headerIdx === -1) {
+    // `key: {}` — an explicitly-empty mapping. Rewrite THAT line (and only that line) to the block
+    // form, so the upgrade still adds the entries; anything else inline is refused by the caller.
+    const emptyInline = new RegExp(`^${escapeRegExp(key)}:\\s*\\{\\s*\\}\\s*(#.*)?$`);
+    const inlineIdx = lines.findIndex((l) => emptyInline.test(l));
+    if (inlineIdx === -1) return null;
+    lines[inlineIdx] = `${key}:`;
+    lines.splice(inlineIdx + 1, 0, ...body);
+    return lines.join("\n");
+  }
+  let lastContent = -1;
+  for (let i = headerIdx + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.length > 0 && !/^\s/.test(line)) break; // a top-level line ends the mapping
+    if (line.trim().length > 0) lastContent = i;
+  }
+  const insertAt = lastContent === -1 ? headerIdx + 1 : lastContent + 1;
+  lines.splice(insertAt, 0, ...body);
+  return lines.join("\n");
+}
+
+/** Render a nested mapping as YAML indented under a top-level key (two-space unit). */
+function renderIndentedMapping(entries: Record<string, unknown>): string {
+  const yaml = YAML.stringify(entries, { indent: 2 });
+  return yaml
+    .split("\n")
+    .filter((l) => l.length > 0)
+    .map((l) => `  ${l}`)
+    .join("\n");
+}
+
+/**
+ * Add the batch-job profile + roles a carrier from an OLDER quay is missing, preserving every
+ * existing byte (comments included). Idempotent: a carrier that already declares them is returned
+ * as `unchanged` with the ORIGINAL text, so a second run rewrites nothing.
+ *
+ * Precedence for the new session names: `projectName` (an explicit `--project`) > the carrier's own
+ * role names (`deriveProfilesProjectName`) > `fallbackProjectName` (the workspace directory name,
+ * the same default a fresh `quay init` uses).
+ */
+export function upgradeProfilesContent(
+  raw: string,
+  opts: { projectName?: string; fallbackProjectName?: string } = {},
+): ProfilesUpgradeResult {
+  let doc: unknown;
+  try {
+    doc = YAML.parse(raw);
+  } catch (e) {
+    return profilesUpgradeRefused(raw, `profiles carrier is not valid YAML: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  if (!isPlainMapping(doc)) return profilesUpgradeRefused(raw, "profiles carrier must be a YAML mapping");
+  const profiles = doc.profiles;
+  const roles = doc.roles;
+  if (!isPlainMapping(profiles)) {
+    return profilesUpgradeRefused(raw, "profiles carrier has no top-level `profiles:` mapping to extend");
+  }
+  if (!isPlainMapping(roles)) {
+    return profilesUpgradeRefused(raw, "profiles carrier has no top-level `roles:` mapping to extend");
+  }
+
+  const has = (m: Record<string, unknown>, k: string) => Object.prototype.hasOwnProperty.call(m, k);
+  // A role KEY that exists but is empty (`semantic-extractor:` with no body parses as null) is NOT a
+  // usable declaration: `resolveRole` refuses it (`if (!role) throw`), so treating it as "present"
+  // would let this upgrade report `unchanged` while dispatch keeps failing — a success-shaped answer
+  // to a broken carrier (硬规则 3b). Refuse it BY NAME instead.
+  const malformedRoles = REQUESTED_PROFILE_ROLES.filter((r) => has(roles, r) && !isPlainMapping(roles[r]));
+  if (malformedRoles.length > 0) {
+    return profilesUpgradeRefused(
+      raw,
+      `role declaration(s) ${malformedRoles.join(", ")} exist but are not mappings — fix them by hand (an empty role is not a dispatchable declaration)`,
+    );
+  }
+  const missingRoles = REQUESTED_PROFILE_ROLES.filter((r) => !has(roles, r));
+  if (missingRoles.length === 0) {
+    return { state: "unchanged", content: raw, addedProfiles: [], addedRoles: [], reason: null, projectName: null };
+  }
+
+  // The profile a new role points at. Phase 1 is an IDENTITY clone: `llm-default` inherits the
+  // workspace's own `worker-default` (launcher/model/auth/env), so moving a batch call onto these
+  // roles changes provenance only. ⛔ Never a bare-machine default: that would silently move the
+  // workspace's model back to `claude` and is exactly the "upgrade changed my stack" failure.
+  const addedProfiles: string[] = [];
+  const newProfiles: Record<string, unknown> = {};
+  if (has(profiles, BATCH_JOB_PROFILE) && !isPlainMapping(profiles[BATCH_JOB_PROFILE])) {
+    return profilesUpgradeRefused(
+      raw,
+      `profile "${BATCH_JOB_PROFILE}" exists but is not a mapping — the roles cannot resolve to it; fix it by hand`,
+    );
+  }
+  if (!has(profiles, BATCH_JOB_PROFILE)) {
+    const base = profiles["worker-default"];
+    if (!isPlainMapping(base)) {
+      return profilesUpgradeRefused(
+        raw,
+        `cannot add profile "${BATCH_JOB_PROFILE}": the carrier declares no \`worker-default\` profile to inherit launcher/model from`,
+      );
+    }
+    newProfiles[BATCH_JOB_PROFILE] = { ...base };
+    addedProfiles.push(BATCH_JOB_PROFILE);
+  }
+
+  const project =
+    (opts.projectName !== undefined && opts.projectName.trim() !== "" ? opts.projectName.trim() : null) ??
+    deriveProfilesProjectName(roles) ??
+    (opts.fallbackProjectName !== undefined && opts.fallbackProjectName.trim() !== ""
+      ? opts.fallbackProjectName.trim()
+      : null);
+  if (project === null) {
+    return profilesUpgradeRefused(
+      raw,
+      "cannot derive the project name for the new role session names (no manager/task-worker/outer role name to read it from, and no --project supplied)",
+    );
+  }
+  const prefix = profilesNamePrefix(project);
+
+  const newRoles: Record<string, unknown> = {};
+  for (const role of missingRoles) {
+    newRoles[role] = { profile: BATCH_JOB_PROFILE, name: `${prefix}-${role}` };
+  }
+
+  let content = raw;
+  if (addedProfiles.length > 0) {
+    const next = insertAtEndOfTopLevelMapping(content, "profiles", renderIndentedMapping(newProfiles));
+    if (next === null) {
+      return profilesUpgradeRefused(raw, "`profiles:` is written in a form this upgrade cannot extend (expected a block mapping)");
+    }
+    content = next;
+  }
+  const withRoles = insertAtEndOfTopLevelMapping(content, "roles", renderIndentedMapping(newRoles));
+  if (withRoles === null) {
+    return profilesUpgradeRefused(raw, "`roles:` is written in a form this upgrade cannot extend (expected a block mapping)");
+  }
+  content = withRoles;
+
+  // ⛔ Judge the RESULT before handing it back: text surgery that produces a carrier the parser reads
+  // differently than intended must fail closed here, not at the next dispatch. Re-parse and require
+  // the added set to be present and every pre-existing role/profile key to still be there.
+  let check: unknown;
+  try {
+    check = YAML.parse(content);
+  } catch (e) {
+    return profilesUpgradeRefused(raw, `the upgraded carrier did not parse (nothing was changed): ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const checkRoles = isPlainMapping(check) && isPlainMapping((check as Record<string, unknown>).roles)
+    ? ((check as Record<string, unknown>).roles as Record<string, unknown>)
+    : null;
+  const checkProfiles = isPlainMapping(check) && isPlainMapping((check as Record<string, unknown>).profiles)
+    ? ((check as Record<string, unknown>).profiles as Record<string, unknown>)
+    : null;
+  const lost =
+    checkRoles === null
+      ? ["roles"]
+      : [
+          ...Object.keys(roles).filter((k) => !has(checkRoles, k)),
+          ...missingRoles.filter((r) => !has(checkRoles, r)),
+        ];
+  const lostProfiles =
+    checkProfiles === null
+      ? ["profiles"]
+      : [
+          ...Object.keys(profiles).filter((k) => !has(checkProfiles, k)),
+          ...addedProfiles.filter((p) => !has(checkProfiles, p)),
+        ];
+  if (lost.length > 0 || lostProfiles.length > 0) {
+    return profilesUpgradeRefused(
+      raw,
+      `the upgraded carrier did not read back as expected (missing ${[...lost, ...lostProfiles].join(", ")}); the original was kept`,
+    );
+  }
+
+  return { state: "upgraded", content, addedProfiles, addedRoles: [...missingRoles], reason: null, projectName: project };
+}
+
+/** The same upgrade against a REAL workspace file — the only place that reads/writes disk. */
+export interface ProfilesUpgradeReading extends Omit<ProfilesUpgradeResult, "state"> {
+  /** "created" = there was no carrier and the full template was laid down; the three states above
+   *  otherwise. Every value is a distinct fact (硬规则 3), never a boolean. */
+  state: ProfilesUpgradeState | "created";
+  path: string;
+  /** True when a NON-dry run changed the file (created or upgraded). */
+  wrote: boolean;
+}
+
+export function upgradeProfilesCarrier(
+  root: string,
+  opts: { projectName?: string; dryRun?: boolean } = {},
+): ProfilesUpgradeReading {
+  const carrierPath = path.join(root, ".quay", "profiles.yml");
+  const projectName = opts.projectName ?? path.basename(root);
+  if (!fs.existsSync(carrierPath)) {
+    const content = generateProfilesContent(projectName);
+    const wrote = opts.dryRun !== true;
+    if (wrote) {
+      fs.mkdirSync(path.dirname(carrierPath), { recursive: true });
+      writeFileAtomic(carrierPath, content);
+    }
+    const parsed: unknown = YAML.parse(content);
+    const createdRoles = isPlainMapping(parsed) && isPlainMapping((parsed as Record<string, unknown>).roles)
+      ? Object.keys((parsed as Record<string, unknown>).roles as Record<string, unknown>)
+      : [];
+    const createdProfiles = isPlainMapping(parsed) && isPlainMapping((parsed as Record<string, unknown>).profiles)
+      ? Object.keys((parsed as Record<string, unknown>).profiles as Record<string, unknown>)
+      : [];
+    return {
+      state: "created",
+      path: carrierPath,
+      projectName,
+      content,
+      addedProfiles: createdProfiles,
+      addedRoles: createdRoles,
+      reason: null,
+      wrote,
+    };
+  }
+  const raw = fs.readFileSync(carrierPath, "utf8");
+  const result = upgradeProfilesContent(raw, {
+    ...(opts.projectName !== undefined ? { projectName: opts.projectName } : {}),
+    fallbackProjectName: projectName,
+  });
+  const wouldWrite = result.state === "upgraded";
+  const wrote = wouldWrite && opts.dryRun !== true;
+  if (wrote) writeFileAtomic(carrierPath, result.content);
+  return {
+    ...result,
+    state: result.state,
+    path: carrierPath,
+    wrote,
+  };
+}
+
 /**
  * The operator-facing WARNING for a project-scope version cross-check `mismatch` — the sentence
  * `runInit` emits (to STDERR) when `projectScopedVersionReading` reports `mismatch`.
@@ -2016,6 +2372,36 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
       branchModel,
       branchModelReport: formatBranchModelReport(branchModel),
       pluginLink: { state: "not-run", reason: "the config-free branch-model entry touches no config" },
+      validated: "not-evaluated",
+    };
+  }
+
+  // ── The CARRIER-ONLY entry (quay init --profiles-only, GOAL-923 S5) ────────────────────────────
+  // Second config-free entry, same placement as the one above and for the same reason: an existing
+  // `.quay/config.yml` is this entry's normal input, and NOTHING past this point may run — the whole
+  // contract is "converge `.quay/profiles.yml`, leave every other path alone" (no config write, no
+  // tasks/ mkdir, no launch settings, no branch-model establishment). The branch model is still
+  // JUDGED with `dryRun: true` (classify-and-report, mutate nothing) only because the result type
+  // carries that reading on every outcome — the CLI does not print it for this entry.
+  if (opts.profilesOnly === true) {
+    const branchModel = ensureBranchModel(root, { dryRun: true });
+    return {
+      outcome: "profiles-only",
+      configState: classifyConfig(configPath).state,
+      configPath,
+      tasksDir,
+      content: "",
+      launchSettingsPath,
+      launchSettingsContent: "",
+      profilesPath,
+      profilesContent: "",
+      profilesUpgrade: upgradeProfilesCarrier(root, {
+        ...(opts.project !== undefined ? { projectName: opts.project } : {}),
+        dryRun: opts.dryRun === true,
+      }),
+      branchModel,
+      branchModelReport: formatBranchModelReport(branchModel),
+      pluginLink: { state: "not-run", reason: "the carrier-only entry touches only .quay/profiles.yml" },
       validated: "not-evaluated",
     };
   }
@@ -2407,6 +2793,10 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
       launchSettingsContent,
       profilesPath,
       profilesContent,
+      profilesUpgrade: upgradeProfilesCarrier(root, {
+        ...(opts.project !== undefined ? { projectName: opts.project } : {}),
+        dryRun: true,
+      }),
       branchModel,
       branchModelReport,
       ...docBranchFields,
@@ -2426,6 +2816,9 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
   const installStepsText = printInstallSteps({ homeDir: opts.homeDir ?? process.env.HOME ?? os.homedir() });
   let autoCommit: AutoCommitReading | undefined;
   let pluginLink: PluginLinkOutcome = { state: "not-run", reason: "the run aborted before the link step" };
+  // The carrier upgrade's reading. Declared out here because the write happens inside the try and the
+  // result is assembled after it; `undefined` = the run never reached the carrier step.
+  let profilesUpgrade: ProfilesUpgradeReading | undefined;
   // The unborn-repository re-judgment's own failure channel (see the block after this try). `null`
   // while nothing has gone wrong — including on every path that never reaches that block.
   let postWriteBranchModelFailure: string | null = null;
@@ -2437,13 +2830,26 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     fs.mkdirSync(quayDir, { recursive: true });
     writeFileAtomic(configPath, content);
 
-    // .quay/profiles.yml (the profile carrier, AC154) — create-if-absent discipline. Written BEFORE
-    // the `.claude/*` files, in the shipped shell entry's order, so a `.claude` that cannot be
-    // created aborts AFTER the config surface is complete (the partial-state report must be truthful
-    // about WHICH items landed).
-    if (!fs.existsSync(profilesPath)) {
-      fs.mkdirSync(path.dirname(profilesPath), { recursive: true });
-      fs.writeFileSync(profilesPath, profilesContent, "utf8");
+    // .quay/profiles.yml (the profile carrier, AC154). Written BEFORE the `.claude/*` files, in the
+    // shipped shell entry's order, so a `.claude` that cannot be created aborts AFTER the config
+    // surface is complete (the partial-state report must be truthful about WHICH items landed).
+    //
+    // ⛔ CREATE-IF-ABSENT, never overwrite (AC-330) — but "the user's own file" is not the same fact
+    // as "a file from an OLDER quay". An existing carrier is the user's wiring AND may predate this
+    // version's role set (GOAL-923 S5): the drivers then ask `launchArgv("semantic-extractor", …)`
+    // for a role it never declares and that dispatch dies with a throw. `upgradeProfilesCarrier`
+    // resolves the two: it ADDS only the missing batch-job profile/roles, byte-preserving every
+    // existing line (comments included), and reports `unchanged` when there is nothing to add — so a
+    // current carrier is still never rewritten. A REFUSED upgrade leaves the file byte-identical and
+    // is carried on `profilesUpgrade.reason`; it is a warning here (config init is not what failed),
+    // while the runtime half fails closed at dispatch with the same named remedy.
+    profilesUpgrade = upgradeProfilesCarrier(root, {
+      ...(opts.project !== undefined ? { projectName: opts.project } : {}),
+    });
+    if (profilesUpgrade.state === "refused") {
+      process.stderr.write(
+        `quay init: WARNING — .quay/profiles.yml was left unchanged: ${profilesUpgrade.reason}\n`,
+      );
     }
 
     // tasks/ + goals/ — the dual carrier the native provider's goal store needs.
@@ -2614,6 +3020,7 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     launchSettingsContent,
     profilesPath,
     profilesContent,
+    ...(profilesUpgrade !== undefined ? { profilesUpgrade } : {}),
     branchModel,
     branchModelReport,
     ...docBranchFields,
@@ -2690,8 +3097,23 @@ export interface InitReport {
    * a caller never has to parse prose to tell `pending` from `satisfied`.
    */
   docBranchInvariant: DocBranchInvariantReport;
+  /**
+   * What the comment-preserving `.quay/profiles.yml` carrier upgrade did (GOAL-923 S5) — absent on
+   * outcomes that never reach the carrier step, and `null` is not a stand-in for "unchanged"
+   * (the reading carries its own four states). ⛔ `content` is dropped here for the same reason the
+   * config text is: `--json` carries one document, and the full carrier is only useful under
+   * `--dry-run` (where `content` is supplied at the top level).
+   */
+  profilesUpgrade?: Omit<ProfilesUpgradeReading, "content">;
   /** The generated config text — present only in a dry run (nothing else has a use for the bytes). */
   content?: string;
+}
+
+/** Drop the carrier text from the JSON report (the reading's facts are the answer; the bytes are
+ *  only useful in a dry run, where the generated config text rides `content` at the top level). */
+function profilesUpgradeWithoutContent(p: ProfilesUpgradeReading): Omit<ProfilesUpgradeReading, "content"> {
+  const { content: _carrierText, ...rest } = p;
+  return rest;
 }
 
 /**
@@ -2730,6 +3152,7 @@ export function buildInitReport(result: InitResult, o: { dryRun: boolean }): Ini
     deliverySurfaceAdded: result.deliverySurfaceAdded ?? [],
     pluginLink: result.pluginLink,
     docBranchInvariant: result.docBranchInvariant,
+    ...(result.profilesUpgrade !== undefined ? { profilesUpgrade: profilesUpgradeWithoutContent(result.profilesUpgrade) } : {}),
     ...(o.dryRun ? { content: result.content } : {}),
   };
 }

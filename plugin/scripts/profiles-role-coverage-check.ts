@@ -24,6 +24,12 @@
 //   A2  roles(shipped carrier)        ⊇ requested roles  — the OTHER template, same bar
 //   A3  roles(init output)            == roles(shipped carrier)  — a one-sided edit to either
 //       template goes RED here; this is the control for "fixed one copy, production uses the other"
+//   A4  roles(each `--carrier <file>`) ⊇ requested roles  — the carrier of an ALREADY-INITIALIZED
+//       CONSUMER workspace (quay's own dev-tree root, plantuml-js, meta-cc, …). This is the arm that
+//       makes the checker usable on an existing workspace at all: such a workspace has no init
+//       output to read, but it DOES have the carrier its drivers actually dispatch from, and a
+//       carrier that predates a requested role means those drivers can never start there
+//       (GOAL-923 S5 — `quay init --profiles-only` is the upgrade that fixes it).
 //   R   reverse redundancy (reported)  roles present in the output that NO driver requests
 //
 // ⛔ NOT-EVALUATED is a first-class outcome (exit 3), never conflated with PASS: when the Core CLI
@@ -257,6 +263,8 @@ interface Result {
   unknownRoles: string[];
   modelInvariantViolations: string[];
   modelInvariantCarriers: string[];
+  /** A4 — each explicit `--carrier <file>` and the requested roles it does NOT declare. */
+  carrierRoleCoverage: { file: string; missing: string[] }[];
 }
 
 function evaluate(root: string, extraCarriers: string[] = []): Result {
@@ -276,6 +284,7 @@ function evaluate(root: string, extraCarriers: string[] = []): Result {
     unknownRoles: [],
     modelInvariantViolations: [],
     modelInvariantCarriers: [],
+    carrierRoleCoverage: [],
   };
 
   // ── The OTHER template (the one `quay-init.sh` copies into a project) ───────────────────────────
@@ -289,6 +298,28 @@ function evaluate(root: string, extraCarriers: string[] = []): Result {
   } catch (e) {
     res.notEvaluatedReason = `shipped carrier unreadable (${pluginRoot}/.quay/profiles.yml): ${e instanceof Error ? e.message : String(e)}`;
     return res;
+  }
+
+  // ── A4: the EXPLICIT `--carrier <file>` inputs (a consumer workspace's own carrier) ─────────────
+  // Evaluated BEFORE the init artifact, and independently of it: an existing consumer workspace has
+  // no `packages/quay` tree, so gating this arm on one would make the precise case the arm exists for
+  // unreportable. Each carrier is judged against the SAME requested set (computed from the quay
+  // plugin root this checker runs from) and its model invariant.
+  for (const carrierFile of extraCarriers) {
+    try {
+      const carrierConfig = readProfilesFile(carrierFile);
+      res.modelInvariantViolations.push(...carrierModelInvariantViolations(carrierConfig, `carrier:${carrierFile}`));
+      res.modelInvariantCarriers.push(carrierFile);
+      const present = roleSet(carrierConfig);
+      res.carrierRoleCoverage.push({
+        file: carrierFile,
+        missing: sorted(new Set([...requestedSet].filter((r) => !present.has(r)))),
+      });
+    } catch (e) {
+      // An unreadable carrier is a FAIL for its own arm (the caller named a file and it did not
+      // read), not a NOT-EVALUATED for the whole run: the input exists, it just is not usable.
+      res.carrierRoleCoverage.push({ file: carrierFile, missing: [`<carrier unreadable: ${e instanceof Error ? e.message : String(e)}>`] });
+    }
   }
 
   // ── The REAL init output (A1/A3's object) ──────────────────────────────────────────────────────
@@ -360,18 +391,8 @@ function evaluate(root: string, extraCarriers: string[] = []): Result {
       }
     }
 
-    // ── Explicit `--carrier <file>` inputs (cross-project evidence, e.g. claudecodeui's carrier).
-    for (const carrierFile of extraCarriers) {
-      try {
-        res.modelInvariantViolations.push(...carrierModelInvariantViolations(readProfilesFile(carrierFile), `carrier:${carrierFile}`));
-        res.modelInvariantCarriers.push(carrierFile);
-      } catch (e) {
-        res.modelInvariantViolations.push(
-          `carrier unreadable (${carrierFile}): ${e instanceof Error ? e.message : String(e)}`,
-        );
-        res.modelInvariantCarriers.push(carrierFile);
-      }
-    }
+    // (`--carrier` inputs were evaluated before the init artifact — A4 — so a consumer workspace is
+    // judged even where no Core CLI exists.)
 
     return res;
   } finally {
@@ -416,6 +437,17 @@ function main(argv: string[]): number {
 
   const res = evaluate(root, extraCarriers);
 
+  // ── A4 first: an explicit carrier's missing roles are a FAIL of a named input, never softened by
+  // a NOT-EVALUATED on the init artifact (a consumer workspace that lacks the Core CLI still has a
+  // real, judgeable carrier — that is the whole point of the arm).
+  const carriersMissing = res.carrierRoleCoverage.filter((c) => c.missing.length > 0);
+  if (carriersMissing.length > 0) {
+    const parts = carriersMissing.map((c) => `${c.file} lacks requested role(s): ${c.missing.join(", ")}`);
+    const model = res.modelInvariantViolations.length
+      ? [`single-session-single-model invariant violated: ${res.modelInvariantViolations.join(" | ")}`]
+      : [];
+    return emitFail([...parts, ...model].join("; "), res, { json: asJson });
+  }
   if (res.notEvaluatedReason) {
     return emitNotEvaluated(res.notEvaluatedReason, res, { json: asJson });
   }
@@ -443,6 +475,9 @@ function main(argv: string[]): number {
   if (res.unknownRoles.length) notes.push(`unconsumed by any known consumer: ${res.unknownRoles.join(", ")}`);
   if (res.modelInvariantCarriers.length) {
     notes.push(`single-model invariant green on ${res.modelInvariantCarriers.length} carrier(s)`);
+  }
+  if (res.carrierRoleCoverage.length) {
+    notes.push(`${res.carrierRoleCoverage.length} explicit carrier(s) cover every requested role`);
   }
   return emitPass(
     `init output covers all ${res.requested.length} requested role(s) and matches the shipped carrier` +
