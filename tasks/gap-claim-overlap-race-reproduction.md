@@ -1,7 +1,7 @@
 ---
 id: gap-claim-overlap-race-reproduction
 title: Reproduce overlapping remote claim race in an isolated harness
-status: ready
+status: done
 labels:
   - gap
   - defect
