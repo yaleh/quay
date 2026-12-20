@@ -2,7 +2,7 @@
 id: gap-meta-boundedexcerpt
 title: A failing criterion's own cause is deleted by the 500-char head-keep
   whenever its stderr begins with a Node framework warning
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
