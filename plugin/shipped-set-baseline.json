@@ -672,6 +672,30 @@
         "shLines": 9200
       },
       "why": "release 0.38.0: artifact built by publish-dist-branch.sh from develop e942b62db — 438 files, 127204612 bytes, 9200 shell lines, forbidden 0 (all 21 rules clean, violations []). Before (v0.36.0 anchor): 367 files, 112682220 bytes, 9041 shell lines. Reanchor to the publisher's measured output; do not bypass the release size gate."
+    },
+    {
+      "when": "2026-12-20T06:12:31.634Z",
+      "from": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0,
+        "shipped": {
+          "files": 438,
+          "bytes": 127204612,
+          "shLines": 9200
+        }
+      },
+      "to": {
+        "files": 0,
+        "bytes": 0,
+        "shLines": 0
+      },
+      "shipped": {
+        "files": 444,
+        "bytes": 140946520,
+        "shLines": 9200
+      },
+      "why": "v0.39.0 release-cut preflight: artifact built from develop ee283e8a0 by the canonical publisher (plugin/scripts/publish-dist-branch.sh) in a release-form branch; before = v0.38.0 anchor 438 files / 9200 sh lines; +6 shipped files are legitimate new routine/probe entries since v0.38.0: probes/ready-pool-apply-overhead-ab.md, probes/report-refresh.md, scripts/dist/coldstart-warmup-carrier.js, scripts/dist/ready-pool-apply-overhead-ab-refresh-routine.js, scripts/dist/report-refresh-routine.js, scripts/dist/semantic-warmup-coordinator.js (bytes +13741908 from regenerated bundles, reported not gated)"
     }
   ],
   "_axes": {
@@ -685,8 +709,8 @@
   "bytes": 0,
   "shLines": 0,
   "shipped": {
-    "files": 438,
-    "bytes": 127204612,
+    "files": 444,
+    "bytes": 140946520,
     "shLines": 9200
   }
 }
