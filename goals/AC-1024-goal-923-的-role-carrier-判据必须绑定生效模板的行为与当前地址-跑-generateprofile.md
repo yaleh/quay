@@ -2,7 +2,7 @@
 id: AC-1024
 title: GOAL-923 的 role carrier 判据必须绑定生效模板的行为与当前地址：跑 generateProfilesContent +
   role-coverage checker，而不是 grep 已迁空的 packages/quay/src/init.ts
-status: draft
+status: active
 kind: criterion
 goal: GOAL-923
 criterion: node --experimental-strip-types --input-type=module -e 'import
@@ -25,6 +25,17 @@ origin: "divergences.AC-1013 verdict=fail: \"UNMET: role carrier/init generator
   documents that seam as the template's home. The capability holds; the
   criterion's file address is stale. This proposal only DECLARES the replacement
   — retiring/amending AC-1013 remains a human decision."
+activatedAt: 2026-12-20T16:26:26.351Z
+statusLog:
+  - at: 2026-12-20T16:26:26.351Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-1013
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-20T16:26:26.351Z
 ---
