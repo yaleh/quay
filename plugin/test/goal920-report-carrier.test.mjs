@@ -46,6 +46,7 @@ const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/section-contract.ts"));
 const { MODEL_NAMESPACE_UNASSIGNED } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { readFrozenSnapshot, REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
+const { MODEL_SYNTHESIS, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 const {
   prepareReportRun,
   executeReportRun,
@@ -118,6 +119,7 @@ async function runReport(root, tasks, extra = {}) {
     namespace: namespace(),
     execution: "inline",
     runId: extra.runId ?? "rep-20261217T000000Z-goal92",
+    ...(extra.synthesis ? { synthesis: extra.synthesis } : {}),
   });
   const executed = await executeReportRun({ root, runId: prepared.runId, ...(extra.execute ?? {}) });
   return { prepared, executed };
@@ -163,7 +165,13 @@ test("A a real report run installs the carrier, and AC-989's own criterion passe
   assert.equal(carrier.delivery.mcp, true);
   assert.equal(carrier.delivery.webUi, true);
   assert.equal(carrier.delivery.reportReadable, true);
-  assert.equal(carrier.delivery.latestPointer, true);
+  // ── TWO READINGS, NOT ONE (AC-1004 decoupling) ─────────────────────────────────────────────
+  // This fixture is a DETERMINISTIC run: it installs the carrier (the three surfaces resolve it by
+  // runId) but it does NOT hold the formal pointer — since the promotion gate only a report with
+  // real map/reduce calls may move `latest`. Folding that back into `delivery.{cli,mcp,webUi}`
+  // would make the standing refresh routine read `failed` for doing exactly the right thing.
+  assert.equal(carrier.delivery.latestPointer, false, "a deterministic run writes the carrier but does not hold the formal pointer");
+  assert.equal(carrier.evaluated, true, "…and that is NOT a failed carrier: AC-989's delivery claim is 「three surfaces read the same carrier」");
 
   // The criterion itself, read from the goal record, run as a shell command in this workspace.
   const verdict = runCriterion(root);
@@ -171,6 +179,21 @@ test("A a real report run installs the carrier, and AC-989's own criterion passe
   const printed = JSON.parse(verdict.stdout.trim().split("\n").pop());
   assert.equal(printed.goal, REPORT_GOAL_CARRIER_GOAL);
   assert.equal(printed.report.snapshotHash, prepared.snapshot.snapshotId);
+
+  // ── the POSITIVE arm for `latestPointer`: a MODEL run's carrier reads true ──────────────────
+  // Without this, `latestPointer:false` above would be a reading that cannot fail (硬规则 4).
+  const model = await runReport(root, tasks, {
+    runId: "rep-20261217T000100Z-model0",
+    synthesis: MODEL_SYNTHESIS,
+    execute: replayExecuteOptions(),
+  });
+  assert.equal(model.executed.run.phase, "succeeded", `the model run must succeed: ${model.executed.error ?? ""}`);
+  assert.equal(model.executed.run.latestPromotion?.moved, true, `the model run holds the pointer: ${JSON.stringify(model.executed.run.latestPromotion?.reasons)}`);
+  const modelCarrier = readGoalCarrier(root).carrier;
+  assert.equal(modelCarrier.runId, model.prepared.runId, "the carrier was re-projected from the model run");
+  assert.equal(modelCarrier.delivery.latestPointer, true, "a model run's carrier reads latestPointer:true");
+  assert.equal(modelCarrier.delivery.cli && modelCarrier.delivery.mcp && modelCarrier.delivery.webUi, true, "and all three surfaces still resolve it");
+  assert.equal(modelCarrier.evaluated, true, `the model carrier is fully evaluated: ${modelCarrier.reason ?? ""}`);
 });
 
 test("B a workspace with no report run reads NOT-EVALUATED (exit 3), never pass", () => {
@@ -277,9 +300,16 @@ test("F delivery is pinned to reality: each declared surface calls the shared re
   assert.equal(callsReader("packages/quay/src/report/does-not-exist.ts", "showReport"), false, "negative control: an absent module fails");
 
   // All three surfaces read through the same three readers; they must resolve the SAME reportId.
+  // The fixture run is a MODEL run (production adapter, replayed host): `latestReport` resolves the
+  // FORMAL pointer, and since AC-1004 only an eligible (model) report holds it.
   const root = workspace("goal920-carrier-f");
   const tasks = [task("gap-a", CONTRACT_BODY)];
-  const { prepared, executed } = await runReport(root, tasks, { runId: "rep-20261217T000006Z-same00" });
+  const { prepared, executed } = await runReport(root, tasks, {
+    runId: "rep-20261217T000006Z-same00",
+    synthesis: MODEL_SYNTHESIS,
+    execute: replayExecuteOptions(),
+  });
+  assert.equal(executed.run.latestPromotion?.moved, true, `the fixture run must hold the pointer: ${JSON.stringify(executed.run.latestPromotion?.reasons)}`);
   const reportId = executed.report.reportId;
   assert.equal(showReport(root, prepared.runId).state, "ok");
   assert.equal(showReport(root, prepared.runId).report.reportId, reportId);
