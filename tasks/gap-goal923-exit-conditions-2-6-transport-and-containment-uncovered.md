@@ -5,7 +5,7 @@ title: GOAL-923 充分性 insufficient 跨整轮未变：退出条件②要求 e
   role`/`servedModel` 零命中、`transport` 只落在冷启动一条（生产语义 round manifest 12 次真实调用零
   provenance，报告 run 仍以 `synthesis.role="task-worker"` 借用身份）⇒ 提 option (a)：新加一条
   AC（候选 AC-1022）
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
