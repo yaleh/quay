@@ -37,7 +37,7 @@ criterion: |-
   let V=null;try{V=JSON.parse(v.stdout)}catch(e){}
   const vwhy=V&&V.reason?' — '+V.reason:'';
   if(v.status===0){if(!V)ne.push('report validate output unparseable')}
-  else if(v.status===1)bad.push('report validate --json exit 1: the report is READABLE and validate definitively rejects it (state=ok, evaluated=false)'+vwhy);
+  else if(v.status===1)bad.push('report validate --json returned status=1: the report is READABLE and validate definitively rejects it (state=ok, evaluated=false)'+vwhy);
   else ne.push('report validate --json exit '+v.status+' (not a reading)'+vwhy+(V?'':' / output unparseable'));
   if(V){
    if(V.state!=='ok'||V.present!==true)bad.push('validate state='+JSON.stringify(V.state)+' present='+JSON.stringify(V.present));
