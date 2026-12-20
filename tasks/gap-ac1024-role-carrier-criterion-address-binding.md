@@ -2,7 +2,7 @@
 id: gap-ac1024-role-carrier-criterion-address-binding
 title: AC-1024 的 role-carrier 绑定落成常驻地址对账：从 packages/quay/src/init.ts facade 派生模板
   live home，未 superseded 的 role-carrier 判据不得按路径字面量读已迁走的 init.ts
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -67,10 +67,3 @@ AC-1024 本轮现场重跑为绿：`node --experimental-strip-types --input-type
 - plugin/scripts/capability-catalog-declarations.json
 - plugin/test/profiles-role-coverage-check.test.mjs
 - tasks/gap-ac1024-role-carrier-criterion-address-binding.md
-
-## Blocker
-
-**2026-12-20T19:47:00.569Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: suite never started (0/775 files) — static-check red — failed checkers: rhythm-consumer-check(exit=1) (0 tests executed) — static gate failed closed on rhythm-consumer-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-ac1024-role-carrier-criterion-address-binding~wk-prod-anchor~1797794622507-4501a2.log
-- run_id：wk-prod-anchor
