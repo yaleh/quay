@@ -84,7 +84,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { isDue } from "./routine-scheduler.ts";
-import { resolveKernelPluginRoot, resolveQuayCodeRoot, resolveQuaySrcModule, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+import { resolveKernelPluginRoot, resolveQuayCodeRoot, resolveQuaySrcModule, stampFactOutcome, type Fact, type RoutineForceDueReading, type RoutineSpec } from "./driver-runtime.ts";
 import { resolveTaskCliEntry } from "./routine-file-gate.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 import { isDirectEntry, makeRoutineFact, runRoutineRoundCli } from "./gate-script-base.ts";
@@ -770,13 +770,88 @@ function lastRunPathOf(opts: ReportRefreshRunOptions): string {
 
 export interface ReportRefreshRoutineOptions extends Omit<ReportRefreshRunOptions, "root" | "read"> {}
 
+/** THE SECOND DUE CLOCK (`RoutineSpec.forceDue`) — the state-change reading evaluated BEFORE the
+ *  driver decides whether to invoke this routine at all. Cheap (one carrier read + one identity
+ *  read, ZERO producer spawn), WRITES NOTHING, never throws.
+ *
+ *  Why it must exist (task gap-meta-buildreportrefreshroutine): the round body's TWO state-change
+ *  bypasses (`cadenceForces` / `producerForces`, ⑤) live INSIDE `runReportRefresh`, and the driver
+ *  invokes a routine only when `scheduleIsDue(...)` says yes — a pure interval. So a carrier written
+ *  by an OLDER producer / declaring ANOTHER cadence waits out the whole interval (default 720m)
+ *  while AC-1007 / AC-1012 stay red, even though the state change was readable on disk in the very
+ *  next round. This predicate is the SAME reading moved to the round's head; the sibling routines
+ *  `throughput-ab-refresh` and `coldstart-carrier` already declare their second clock this way.
+ *
+ *  ⛔ It decides WHETHER the routine is invoked, never whether the report runs: the round re-reads
+ *  every gate itself (durable window + once-per-observation signatures), so a forced invocation
+ *  whose observation was already addressed lands on the round's own `current` / `not-due` answer.
+ *
+ *  Three shapes, never two (硬规则 3b): an `unbound` carrier whose sha differs from the producer on
+ *  disk, or a carrier declaring another cadence ⇒ `forced:true`; a carrier BOUND to the on-disk
+ *  producer that declares this routine's cadence ⇒ `forced:false, evaluated:true`; an unreadable
+ *  carrier / producer identity ⇒ `evaluated:false` — which is NOT 「judged, no force」 and must
+ *  never fabricate a state change. */
+export async function evaluateReportRefreshForceDue(
+  root: string,
+  read: ReportRefreshConfigRead,
+  opts: Pick<ReportRefreshRunOptions, "readCarrier"> = {},
+): Promise<RoutineForceDueReading> {
+  const expectedMinutes = read.config?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES;
+  let before: CarrierReading;
+  let onDiskProducerSha: string | null;
+  let onDiskProducerPath: string;
+  let onDiskReason: string | null;
+  try {
+    before = await (opts.readCarrier ?? readCarrier)(root);
+    const service = await importQuaySrc("report/report-service.ts");
+    const onDisk = service.buildGoalCarrierProducerBinding(root);
+    onDiskProducerSha = onDisk.producerSha ?? null;
+    onDiskProducerPath = onDisk.producerPath;
+    onDiskReason = onDisk.reason ?? null;
+  } catch (e) {
+    return { forced: false, evaluated: false, reason: `the carrier state could not be read — ${(e as Error).message}` };
+  }
+  if (onDiskProducerSha === null) {
+    return {
+      forced: false,
+      evaluated: false,
+      reason: `the on-disk producer identity (${onDiskProducerPath}) is unreadable — ${onDiskReason ?? "no reason recorded"}`,
+    };
+  }
+  // The SAME two predicates ⑤ uses, on the same readings — a second definition would let
+  // 「forced」 and the round's own verdict disagree.
+  const cadenceForces =
+    before.state === "ok" && before.evaluated === true && before.refreshIntervalMinutes !== expectedMinutes;
+  const producerForces =
+    before.state === "ok" && (before.producerBindingState !== "bound" || before.producerSha !== onDiskProducerSha);
+  const forced = cadenceForces || producerForces;
+  return {
+    forced,
+    evaluated: true,
+    reason: forced
+      ? producerForces
+        ? `producer identity ${before.producerBindingState} — carrier declares ${String(before.producerSha)}, producer on disk ${onDiskProducerSha}`
+        : `carrier declares cadence ${String(before.refreshIntervalMinutes)}m, this routine runs ${expectedMinutes}m`
+      : null,
+  };
+}
+
 /** Build the Layer-1b routine from an ALREADY-PARSED config read (the injection discipline: the
  *  driver's routine table must not read workspace state itself). */
 export function buildReportRefreshRoutine(root: string, read: ReportRefreshConfigRead, opts: ReportRefreshRoutineOptions = {}): RoutineSpec {
   const minutes = read.config?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES;
+  // The SECOND due clock (see `evaluateReportRefreshForceDue`). ⛔ Absent when the routine is not
+  // actually ON: `enabled:false` and a malformed section are OBSERVABLE states (the routine still
+  // runs on its interval and records `disabled` / `failed`), but forcing them would emit a Fact per
+  // round for a routine that is deliberately off.
+  const forceDue =
+    read.error !== null || read.config?.enabled === false
+      ? undefined
+      : () => evaluateReportRefreshForceDue(root, read, opts);
   return {
     name: ROUTINE_NAME,
     schedule: { kind: "interval", minutes },
+    ...(forceDue ? { forceDue } : {}),
     run: async (ctx) => [await runReportRefresh({ ...opts, root, read, halted: ctx?.halted === true })],
   };
 }
