@@ -1,7 +1,7 @@
 ---
 id: gap-semantic-coldstart-plane-provenance
 title: 冷启动记录 job/role/model/transport provenance，并由 semantic status 读取
-status: todo
+status: ready
 labels:
   - gap
 parent: null
