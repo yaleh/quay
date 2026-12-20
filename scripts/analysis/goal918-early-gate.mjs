@@ -437,7 +437,7 @@ function readMainCarrier(carriersDir, lo, hi) {
   };
 }
 
-function readWorktreeSnapshot(worktreesDir, lo, hi) {
+function readWorktreeSnapshot(worktreesDir, lo, hi, mainRowKeys = new Set()) {
   if (!existsSync(worktreesDir)) return { scannedDir: worktreesDir, dirs: 0, carriers: 0, rows: [], absent: true };
   const dirs = readdirSync(worktreesDir).filter((d) => {
     try {
@@ -448,15 +448,28 @@ function readWorktreeSnapshot(worktreesDir, lo, hi) {
   });
   const rows = [];
   let carriers = 0;
+  let copies = 0;
   for (const d of dirs) {
     const f = path.join(worktreesDir, d, ".quay/checker-cost.jsonl");
     if (!existsSync(f)) continue;
     carriers++;
     const { early } = earlyRowsFromCost(f, lo, hi);
-    for (const r of early) rows.push({ task: d, name: r.name, ms: r.ms, at: r.at, verdict: r.verdict, carrier: path.join(worktreesDir, d, ".quay/checker-cost.jsonl") });
+    for (const r of early) {
+      // A worktree's .quay is a COPY of the main one refreshed by the suite launcher
+      // (refresh-worktree-quay.sh). A row that is byte-identical to a main-carrier row is that
+      // copy, not an independent invocation — counting it would double every main-checkout run
+      // and would make the artifact "grow" when a live worktree refreshes. ⛔ Not a guess: the
+      // identity is (name, at, ms) exactly.
+      const key = `${r.name}|${r.at}|${r.ms}`;
+      if (mainRowKeys.has(key)) {
+        copies++;
+        continue;
+      }
+      rows.push({ task: d, name: r.name, ms: r.ms, at: r.at, verdict: r.verdict, carrier: f });
+    }
   }
   rows.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  return { scannedDir: worktreesDir, dirs: dirs.length, carriers, rows, absent: false };
+  return { scannedDir: worktreesDir, dirs: dirs.length, carriers, rows, copiesFromMain: copies, absent: false };
 }
 
 function readFanInRounds(traceFile, lo, hi) {
@@ -720,7 +733,8 @@ function rebuild({ root, carriers, worktreesDir, to }) {
 
   const enablement = readEnablement(root);
   const main = readMainCarrier(carriers, lo, to);
-  const wt = readWorktreeSnapshot(worktreesDir, lo, to);
+  const mainRowKeys = new Set(main.earlyRows.map((r) => `${r.name}|${r.at}|${r.ms}`));
+  const wt = readWorktreeSnapshot(worktreesDir, lo, to, mainRowKeys);
   const rounds = readFanInRounds(path.join(carriers, "fan-in-step-trace.jsonl"), lo, to);
   const conflict = readAc960Conflict(root, enablement);
 
@@ -1366,7 +1380,7 @@ function checkRederive(doc, { root, carriers, worktreesDir }, report) {
   }
 
   // (5) worktree snapshot — per-row, NOT-EVALUATED when the carrier is gone (never "agrees")
-  const wt = readWorktreeSnapshot(worktreesDir, lo, hi);
+  const wt = readWorktreeSnapshot(worktreesDir, lo, hi, new Set(main.earlyRows.map((r) => `${r.name}|${r.at}|${r.ms}`)));
   const nowRows = wt.rows.map((r) => ({ task: r.task, name: r.name, ms: r.ms, at: r.at, verdict: r.verdict }));
   for (const row of doc.overhead.worktreeSnapshot.rows) {
     const idx = nowRows.findIndex((r) => r.task === row.task && r.at === row.at && r.name === row.name);

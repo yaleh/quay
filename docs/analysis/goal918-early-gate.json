@@ -4,11 +4,11 @@
   "task": "gap-early-gate-net-benefit",
   "goal": "GOAL-918",
   "goalAc": "AC-960",
-  "generatedAt": "2026-12-20T10:21:41Z",
+  "generatedAt": "2026-12-20T10:24:15Z",
   "root": "/data/home/yale/work/quay-worktrees/gap-early-gate-net-benefit",
   "window": {
    "from": "2026-12-11T00:34:27Z",
-   "to": "2026-12-20T10:21:41Z",
+   "to": "2026-12-20T10:24:15Z",
    "fromBasis": "committer time of 6cd92512838079612396cbf21057cb27e8966f23 (earliest commit carrying '# @early-gate'), converted to UTC",
    "toBasis": "freeze instant of this artifact: every carrier reading is re-derived INSIDE [from, to], so later carrier growth cannot change (or red) a frozen reading"
   },
@@ -55,19 +55,19 @@
      "kind": "code",
      "source": "scripts/test.sh",
      "query": "source … runner-static-gate.ts",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     },
     {
      "kind": "code",
      "source": "plugin/scripts/runner-static-gate.ts",
      "query": "_reg=\"${repo_root}/plugin/scripts/runner-static-gate.ts\"",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     },
     {
      "kind": "dist",
      "source": "plugin/vendor/quay/dist/quay.js",
      "query": "/run_early_gate/ (must be absent)",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ]
   },
@@ -94,7 +94,7 @@
       "kind": "code",
       "source": "scripts/test.sh",
       "query": "match /^\\s*check_group_declarations;\\s*run_early_gate\\s*$/",
-      "observedAt": "2026-12-20T10:21:41Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    },
@@ -120,7 +120,7 @@
       "kind": "code",
       "source": "scripts/test.sh",
       "query": "match /^\\s*run_early_gate;\\s*run_scoped_static_checks\\s+\"\\$\\{task_id\\}\"/",
-      "observedAt": "2026-12-20T10:21:41Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    }
@@ -135,7 +135,7 @@
      "kind": "code",
      "source": "scripts/test.sh",
      "query": "count of run_early_gate call sites",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ]
   },
@@ -152,7 +152,7 @@
       "kind": "code",
       "source": "plugin/scripts/runner-static-gate.ts",
       "query": "run_early_gate body matches /QUAY_TEST_NESTED\\b/",
-      "observedAt": "2026-12-20T10:21:41Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    },
@@ -168,7 +168,7 @@
       "kind": "code",
       "source": "plugin/scripts/runner-static-gate.ts",
       "query": "run_early_gate body matches /QUAY_TEST_SKIP_STATIC_CHECKS\\b/",
-      "observedAt": "2026-12-20T10:21:41Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    }
@@ -183,7 +183,7 @@
      "kind": "code",
      "source": "plugin/scripts/runner-static-gate.ts",
      "query": "run_early_gate early-return branches",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ]
   },
@@ -199,7 +199,7 @@
      "kind": "code",
      "source": "plugin/scripts/runner-static-gate.ts",
      "query": "awk '/^[ \\t]*# @early-gate([ \\t]|$)/ { want = 1; next } /^[ \\t]*run_checker[ \\t]+\"/ { if (want) { print; want = 0 } }' /data/home/yale/work/quay-worktrees/gap-early-gate-net-benefit/plugin/scripts/runner-static-gate.ts",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ]
   },
@@ -213,7 +213,7 @@
      "kind": "code",
      "source": "plugin/scripts/runner-static-gate.ts",
      "query": "EARLY_GATE_FAILED empty-set branch",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ]
   },
@@ -232,7 +232,7 @@
      "kind": "code",
      "source": "scripts/test.sh",
      "query": "^\\s*run_static_checks\\s*$ outside run_selected()",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ]
   },
@@ -246,7 +246,7 @@
      "kind": "code",
      "source": "scripts/test.sh",
      "query": "^\\s*run_static_checks\\s*$ inside run_selected()",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ]
   },
@@ -260,7 +260,7 @@
      "kind": "config",
      "source": ".quay/config.yml",
      "query": "non-comment line matching /early/i",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ],
    "coverage": "the whole .quay/config.yml was scanned; a key naming the early gate would have matched"
@@ -275,7 +275,7 @@
      "kind": "config",
      "source": ".quay/config.yml",
      "query": "non-comment /early/i lines",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ]
   },
@@ -293,7 +293,7 @@
      "kind": "config",
      "source": ".quay/config.yml",
      "query": "loop.scoped_command / loop.suite_runner",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ]
   },
@@ -307,7 +307,7 @@
      "kind": "code",
      "source": ".github/workflows/ci.yml",
      "query": "non-comment line matching /bash scripts\\/test\\.sh/",
-     "observedAt": "2026-12-20T10:21:41Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ]
   }
@@ -322,8 +322,8 @@
     {
      "kind": "carrier",
      "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
-     "query": "name=/^early-/ AND at ∈ [2026-12-11T00:34:27Z, 2026-12-20T10:21:41Z]",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "query": "name=/^early-/ AND at ∈ [2026-12-11T00:34:27Z, 2026-12-20T10:24:15Z]",
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "rows": [
@@ -364,15 +364,15 @@
   },
   "worktreeSnapshotInvocations": {
    "state": "measured",
-   "value": 9,
+   "value": 7,
    "unit": "invocations",
-   "n": 9,
+   "n": 7,
    "sourceRefs": [
     {
      "kind": "carrier",
      "source": "/data/home/yale/work/quay-worktrees",
      "query": "*/​.quay/checker-cost.jsonl name=/^early-/",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "rows": [
@@ -412,13 +412,6 @@
      "verdict": "pass"
     },
     {
-     "task": "gap-ac1009-report-run-recovery-production-carrier",
-     "name": "early-import-graph-check",
-     "ms": 839,
-     "at": "2026-12-20T10:07:38Z",
-     "verdict": "pass"
-    },
-    {
      "task": "gap-resource-gate-impact",
      "name": "early-import-graph-check",
      "ms": 795,
@@ -431,32 +424,25 @@
      "ms": 779,
      "at": "2026-12-20T10:11:36Z",
      "verdict": "pass"
-    },
-    {
-     "task": "gap-suite-resource-profile",
-     "name": "early-import-graph-check",
-     "ms": 738,
-     "at": "2026-12-20T10:11:37Z",
-     "verdict": "pass"
     }
    ],
    "scanned": {
-    "dirs": 29,
-    "carriers": 21
+    "dirs": 28,
+    "carriers": 20
    },
    "coverage": "partial"
   },
   "totalObserved": {
    "state": "measured",
-   "value": 14,
+   "value": 12,
    "unit": "invocations",
-   "n": 14,
+   "n": 12,
    "sourceRefs": [
     {
      "kind": "derived",
      "source": "this artifact",
      "query": "main + worktree snapshot",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ]
   },
@@ -464,13 +450,13 @@
    "state": "measured",
    "value": 1,
    "unit": "reds",
-   "n": 14,
+   "n": 12,
    "sourceRefs": [
     {
      "kind": "derived",
      "source": "this artifact",
      "query": "early rows with verdict=fail",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "rows": [
@@ -499,14 +485,14 @@
      "kind": "carrier",
      "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
      "query": "no exit-code/stderr field on checker-cost rows",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ]
   },
   "layerAttribution": {
    "L3": 5,
    "L2": 1,
-   "L1-or-L2": 8,
+   "L1-or-L2": 6,
    "rule": "main-checkout row ⇒ L3; worktree row whose `at` coincides (±2 s) with a fan-in scoped-gate step-end for the same task ⇒ L2; any other worktree row ⇒ L1-or-L2 (⛔ not split by guess)"
   },
   "coverage": {
@@ -524,8 +510,8 @@
     {
      "kind": "carrier",
      "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
-     "query": "name^=early- AND at ∈ [2026-12-11T00:34:27Z, 2026-12-20T10:21:41Z]",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "query": "name^=early- AND at ∈ [2026-12-11T00:34:27Z, 2026-12-20T10:24:15Z]",
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "layer": "L3",
@@ -571,15 +557,15 @@
   },
   "worktreeSnapshot": {
    "state": "measured",
-   "value": 6259,
+   "value": 4682,
    "unit": "ms",
-   "n": 9,
+   "n": 7,
    "sourceRefs": [
     {
      "kind": "carrier",
      "source": "/data/home/yale/work/quay-worktrees",
-     "query": "*/​.quay/checker-cost.jsonl name^=early- AND at ∈ [2026-12-11T00:34:27Z, 2026-12-20T10:21:41Z]",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "query": "*/​.quay/checker-cost.jsonl name^=early- AND at ∈ [2026-12-11T00:34:27Z, 2026-12-20T10:24:15Z]",
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "rows": [
@@ -619,13 +605,6 @@
      "verdict": "pass"
     },
     {
-     "task": "gap-ac1009-report-run-recovery-production-carrier",
-     "name": "early-import-graph-check",
-     "ms": 839,
-     "at": "2026-12-20T10:07:38Z",
-     "verdict": "pass"
-    },
-    {
      "task": "gap-resource-gate-impact",
      "name": "early-import-graph-check",
      "ms": 795,
@@ -638,13 +617,6 @@
      "ms": 779,
      "at": "2026-12-20T10:11:36Z",
      "verdict": "pass"
-    },
-    {
-     "task": "gap-suite-resource-profile",
-     "name": "early-import-graph-check",
-     "ms": 738,
-     "at": "2026-12-20T10:11:37Z",
-     "verdict": "pass"
     }
    ],
    "perRowMs": [
@@ -653,32 +625,30 @@
     748,
     756,
     748,
-    839,
     795,
-    779,
-    738
+    779
    ],
    "attribution": {
     "L2": 1,
-    "L1-or-L2": 8
+    "L1-or-L2": 6
    },
    "coverage": "partial — a task worktree's .quay vanishes with the worktree; only surviving carriers are counted",
    "scanned": {
-    "dirs": 29,
-    "carriers": 21
+    "dirs": 28,
+    "carriers": 20
    }
   },
   "totalObservedMs": {
    "state": "measured",
-   "value": 9925,
+   "value": 8348,
    "unit": "ms",
-   "n": 14,
+   "n": 12,
    "sourceRefs": [
     {
      "kind": "derived",
      "source": "this artifact",
      "query": "mainCarrier + worktreeSnapshot",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ]
   },
@@ -686,18 +656,18 @@
    "state": "measured",
    "value": 748,
    "unit": "ms per invocation",
-   "n": 14,
+   "n": 12,
    "sourceRefs": [
     {
      "kind": "derived",
      "source": "this artifact",
      "query": "median over every early-* row in window",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "p75": 795,
    "min": 42,
-   "max": 839
+   "max": 816
   },
   "runsAlsoInFullGate": {
    "state": "measured",
@@ -709,13 +679,13 @@
      "kind": "code",
      "source": "plugin/scripts/runner-static-gate.ts",
      "query": "the '# @early-gate' marker precedes the KEPT run_checker line inside run_static_checks",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     },
     {
      "kind": "carrier",
      "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
      "query": "same-run pairs early-import-graph-check → import-graph-check",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "interpretation": "the early checker is still registered in the full gate, so on a GREEN tree the early run is an ADDITION (the full gate pays its own run seconds later), not a replacement"
@@ -726,19 +696,19 @@
    "state": "no-production-evidence",
    "value": 0,
    "unit": "ms",
-   "n": 14,
+   "n": 12,
    "sourceRefs": [
     {
      "kind": "carrier",
      "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
      "query": "early-* rows with verdict=fail in window",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     },
     {
      "kind": "carrier",
      "source": "/data/home/yale/work/quay-worktrees",
      "query": "*/​.quay/checker-cost.jsonl early-* rows with verdict=fail",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "coverage": "every early-* row in the window was read and NONE produced a witnessed saving: the single red aborted work the scoped tier would not have run (see misjudgmentRetries.scopedSelection), so no work was avoided — ⛔ if that red was genuine, avoided work exists but is unmeasurable ⇒ perEventMs=unknown, not this 0"
@@ -754,7 +724,7 @@
      "kind": "carrier",
      "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
      "query": "verdict=fail early rows",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ]
   },
@@ -769,7 +739,7 @@
       "kind": "derived",
       "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
       "query": "final import-graph-check row minus early row, same invocation",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:16Z"
      }
     ],
     "samples": [
@@ -827,7 +797,7 @@
       "kind": "carrier",
       "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
       "query": "suite-end duration inside a red round (total ≥ 1s)",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:16Z"
      }
     ],
     "interpretation": "L2: a genuine red caught at the fan-in scoped gate prevents the round's SUITE (the scoped tier already ran / was not going to red), but not the merge/doc-check/build already paid"
@@ -842,11 +812,11 @@
       "kind": "carrier",
       "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
       "query": "sum of step durations in a red round (total ≥ 1s)",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:16Z"
      }
     ],
     "p75": 1258135,
-    "rounds": 510,
+    "rounds": 511,
     "red": 238,
     "redAbortedBeforeWork": 46,
     "interpretation": "L1 upper bracket: a red caught in the worker's PRE-MERGE scoped gate means the whole fan-in round never starts"
@@ -864,13 +834,13 @@
      "kind": "carrier",
      "source": "/data/home/yale/work/quay-worktrees",
      "query": "early-* rows verdict=fail with ms below the minimum observed PASS duration",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     },
     {
      "kind": "control",
      "source": "method.controls[no-git-tree]",
      "query": "import-graph-check against a tree with no .git",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "detail": [
@@ -901,7 +871,7 @@
      "kind": "carrier",
      "source": "/data/home/yale/work/quay-worktrees",
      "query": "git rev-parse in the same directory",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "hypothesis": "environment error (git unreadable) rather than an import-graph violation",
@@ -940,13 +910,13 @@
      "kind": "instrument",
      "source": "plugin/scripts/select-static-checks-for-touches.ts",
      "query": "--touches <the body's ## Touches at 2026-12-14T02:45:28Z> --names",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     },
     {
      "kind": "carrier",
      "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
      "query": "scoped-gate step-end at 2026-12-14T02:45:28Z",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ]
   },
@@ -960,7 +930,7 @@
      "kind": "carrier",
      "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
      "query": "steps of the round terminating at the 2026-12-14T02:45:28Z red",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "round": {
@@ -984,7 +954,7 @@
      "kind": "carrier",
      "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
      "query": "rounds for gap-fan-in-ff-failure-touches-starvation in the window",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "roundsForTask": 1
@@ -993,20 +963,20 @@
  "netBenefit": {
   "observedNetMs": {
    "state": "measured",
-   "value": -63971,
+   "value": -62394,
    "unit": "ms",
-   "n": 14,
+   "n": 12,
    "sourceRefs": [
     {
      "kind": "derived",
      "source": "this artifact",
      "query": "Σ perLayer.netMsObserved",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "ledger": {
     "avoided": 0,
-    "overhead": 9925,
+    "overhead": 8348,
     "abortedRound": 54046
    },
    "identity": "observedNetMs = avoided.totalObservedMs − overhead.totalObservedMs − misjudgmentRetries.abortedRoundCostMs, and it is ALSO Σ perLayer.netMsObserved"
@@ -1023,13 +993,13 @@
      "state": "measured",
      "value": 0,
      "unit": "genuine early-caught reds",
-     "n": 14,
+     "n": 12,
      "sourceRefs": [
       {
        "kind": "carrier",
        "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
        "query": "verdict=fail early rows",
-       "observedAt": "2026-12-20T10:21:42Z"
+       "observedAt": "2026-12-20T10:24:16Z"
       }
      ]
     },
@@ -1050,13 +1020,13 @@
      "state": "measured",
      "value": 1,
      "unit": "reds (cause unknown)",
-     "n": 14,
+     "n": 12,
      "sourceRefs": [
       {
        "kind": "carrier",
        "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
        "query": "scoped-gate step-end coincident with an early-* row",
-       "observedAt": "2026-12-20T10:21:42Z"
+       "observedAt": "2026-12-20T10:24:16Z"
       }
      ],
      "rows": [
@@ -1091,13 +1061,13 @@
      "state": "measured",
      "value": 0,
      "unit": "reds",
-     "n": 14,
+     "n": 12,
      "sourceRefs": [
       {
        "kind": "carrier",
        "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
        "query": "verdict=fail early rows",
-       "observedAt": "2026-12-20T10:21:42Z"
+       "observedAt": "2026-12-20T10:24:16Z"
       }
      ]
     },
@@ -1116,30 +1086,30 @@
     "perEventBasis": null,
     "eventsObserved": {
      "state": "measured",
-     "value": 8,
+     "value": 6,
      "unit": "invocations",
-     "n": 8,
+     "n": 6,
      "sourceRefs": [
       {
        "kind": "carrier",
        "source": "/data/home/yale/work/quay-worktrees",
        "query": "worktree early-* rows with no coincident scoped-gate step-end",
-       "observedAt": "2026-12-20T10:21:42Z"
+       "observedAt": "2026-12-20T10:24:16Z"
       }
      ]
     },
-    "overheadAttributedMs": 6217,
+    "overheadAttributedMs": 4640,
     "overheadBasis": "worktree rows with no coincident fan-in step",
     "avoidedMs": 0,
     "abortedRoundMs": 0,
-    "netMsObserved": -6217
+    "netMsObserved": -4640
    }
   ],
   "breakEven": {
    "state": "measured",
    "value": 996,
    "unit": "invocations per genuine catch",
-   "n": 14,
+   "n": 12,
    "basis": "L1 whole-round bracket ÷ median per-invocation overhead: how many invocations one genuine early catch has to pay for",
    "numeratorMs": 744477,
    "denominatorMsPerInvocation": 748,
@@ -1148,7 +1118,7 @@
      "kind": "derived",
      "source": "this artifact",
      "query": "l1_wholeRoundMs / perInvocationMs",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ]
   },
@@ -1163,7 +1133,7 @@
      "kind": "carrier",
      "source": ".quay/fan-in-step-trace.jsonl|.quay/per-task-suite-records.jsonl",
      "query": "no carrier pairs the early gate with a landed/h reading",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:16Z"
     }
    ],
    "substitutedBy": null,
@@ -1205,19 +1175,19 @@
     "kind": "code",
     "source": "scripts/test.sh",
     "query": "source … runner-static-gate.ts",
-    "observedAt": "2026-12-20T10:21:41Z"
+    "observedAt": "2026-12-20T10:24:15Z"
    },
    {
     "kind": "code",
     "source": "plugin/scripts/runner-static-gate.ts",
     "query": "_reg=\"${repo_root}/plugin/scripts/runner-static-gate.ts\"",
-    "observedAt": "2026-12-20T10:21:41Z"
+    "observedAt": "2026-12-20T10:24:15Z"
    },
    {
     "kind": "dist",
     "source": "plugin/vendor/quay/dist/quay.js",
     "query": "/run_early_gate/ (must be absent)",
-    "observedAt": "2026-12-20T10:21:41Z"
+    "observedAt": "2026-12-20T10:24:15Z"
    }
   ]
  },
@@ -1236,7 +1206,7 @@
       "kind": "artifact",
       "source": "docs/analysis/early-gate-replay.json",
       "query": ".failureDetection.conclusion",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    },
@@ -1253,7 +1223,7 @@
       "kind": "artifact",
       "source": "docs/analysis/early-gate-replay.json",
       "query": ".failureDetection.conclusionReason",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    },
@@ -1270,7 +1240,7 @@
       "kind": "code",
       "source": "scripts/test.sh",
       "query": "^\\s*check_group_declarations;\\s*run_early_gate",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    },
@@ -1287,13 +1257,13 @@
       "kind": "config",
       "source": ".quay/config.yml",
       "query": "non-comment /early/i",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      },
      {
       "kind": "code",
       "source": "plugin/scripts/runner-static-gate.ts",
       "query": "run_early_gate early-return branches",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    },
@@ -1310,7 +1280,7 @@
       "kind": "git",
       "source": "6cd92512838079612396cbf21057cb27e8966f23",
       "query": "git show --name-only",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    },
@@ -1327,7 +1297,7 @@
       "kind": "task",
       "source": "tasks/gap-early-gate-ratchet-import-boundary.md",
       "query": "verbatim clause",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    },
@@ -1344,7 +1314,7 @@
       "kind": "task",
       "source": "tasks/gap-early-gate-ratchet-import-boundary.md",
       "query": "verbatim clause",
-      "observedAt": "2026-12-20T10:21:42Z"
+      "observedAt": "2026-12-20T10:24:15Z"
      }
     ]
    },
@@ -1370,7 +1340,7 @@
      "kind": "derived",
      "source": "this artifact",
      "query": "items with relation=contradicts-doc",
-     "observedAt": "2026-12-20T10:21:42Z"
+     "observedAt": "2026-12-20T10:24:15Z"
     }
    ],
    "contradicts": [
