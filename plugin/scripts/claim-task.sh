@@ -31,6 +31,7 @@
 #   claim-task.sh <task-id> [--root <repo>] [--remote <remote>] [--check-touches] [--sync] [--dry-run] [--json]
 #   claim-task.sh --status <task-id> [--root <repo>] [--remote <remote>]
 #   claim-task.sh --reclaim <task-id> [--stale-after <hours>] [--root <repo>] [--remote <remote>]
+#   claim-task.sh --drop-admission <task-id> [--root <repo>] [--remote <remote>]   (release calls this)
 #
 #   --root          repo root (default: auto-derived from this script's location)
 #   --remote        the claim remote (a git remote name or a filesystem path; GitHub origin in the
@@ -115,52 +116,37 @@ do_claim() {
   fi
 
   # 1. THE ADMISSION BOUNDARY: one canonical claim-state ref, expected-old-OID CAS, complete
-  #    snapshot + Touches re-evaluation after every conflict, ambiguous CAS reconciled from the ref.
-  #    The decision logic is entirely in claim-task.ts (no second copy here); this wrapper only
-  #    translates its exit code and publishes the per-task marker afterwards.
+  #    snapshot + Touches re-evaluation after every conflict, ambiguous CAS reconciled from the ref,
+  #    and the per-task marker publication — ALL of it in claim-task.ts (`--admit`). This wrapper
+  #    validates, runs the optional downsync, and relays the adapter's verdict + exit code; it holds
+  #    no second copy of the claim, which is what keeps the bash layer a thin entry.
   local admit_args=(--admit --task "$repo_root/tasks/$id.md" --root "$repo_root" --remote "$remote")
   [ "${check_touches:-0}" -eq 1 ] && admit_args+=(--check-touches)
   [ "${dry_run:-0}" -eq 1 ] && admit_args+=(--dry-run)
   [ "${json:-0}" -eq 1 ] && admit_args+=(--json)
-
-  local admit_out admit_rc
-  admit_out="$(node --no-warnings --experimental-strip-types "$SCRIPT_DIR/claim-task.ts" "${admit_args[@]}")"
-  admit_rc=$?
-  # --json: claim-task.ts already wrote the admission report (one JSON line) to stdout, so no human
-  # line may follow it. This helper is the ONLY other stdout producer in that mode: one line naming
-  # what the marker publication did (the admission report and the marker outcome are separate facts).
-  marker_line() { [ "${json:-0}" -eq 1 ] && printf '{"task":"%s","marker":"%s","verdict":"%s"}\n' "$id" "$1" "$2"; }
-  # In --json mode the admission report is the FIRST line, for every exit code (the marker line
-  # below is the only thing that follows it). Non-JSON human output is emitted per branch.
-  { [ "${json:-0}" -eq 1 ] && [ -n "$admit_out" ]; } && printf '%s\n' "$admit_out"
+  node --no-warnings --experimental-strip-types "$SCRIPT_DIR/claim-task.ts" "${admit_args[@]}"
+  local admit_rc=$?
   case "$admit_rc" in
-    0) ;; # admitted (or, with --dry-run, evaluated as claimable)
-    1) [ "${json:-0}" -eq 0 ] && [ -n "$admit_out" ] && printf '%s\n' "$admit_out"; marker_line skipped refused; exit 1 ;;
-    2) marker_line skipped remote-failure; exit 2 ;; # claim-task.ts wrote the cause to stderr
+    0|1|2) exit "$admit_rc" ;;
     *) echo "claim-task: claim-state admission failed (exit ${admit_rc}) — refusing (could not evaluate)" >&2; exit 2 ;;
   esac
+}
 
-  # 2. Dry-run? the admission was evaluated; nothing was written (no ledger CAS, no marker).
-  if [ "${dry_run:-0}" -eq 1 ]; then
-    marker_line skipped would-claim
-    [ "${json:-0}" -eq 0 ] && echo "would-claim: task/$id → $remote (dry-run; no branch pushed)"
-    exit 0
-  fi
-
-  # 3. Publish the per-task marker — the durable existence signal `--status` / `--reclaim` read.
-  #    The canonical ref already admitted the candidate, so a rejection here means another machine
-  #    holds the marker: report it as such (the canonical entry goes stale and self-heals).
-  local mark
-  mark="$(marker_commit "$id")"
-  if git -C "$repo_root" push -q "$remote" "$mark:refs/heads/task/$id" 2>/dev/null; then
-    marker_line pushed claimed
-    [ "${json:-0}" -eq 0 ] && echo "claimed: task/$id → $remote"
-    exit 0
-  else
-    marker_line rejected already-claimed
-    [ "${json:-0}" -eq 0 ] && echo "already-claimed: task/$id marker push rejected on $remote (another machine claimed the marker first)"
-    exit 1
-  fi
+# ── drop mode (the canonical claim-state entry of a RELEASED task) ─────────────────────────────────
+# release-task.sh deletes the `task/<id>` marker and then drops the canonical entry through THIS
+# entry point: the canonical ref's document is maintained ONLY by claim-task.ts, so no second codec
+# (or JSON editing) is ever written in shell. Absent entry = no-op.
+do_drop() {
+  local id="$1"
+  validate_id "$id"
+  [ -n "$remote" ] || { echo "claim-task: no claim remote — set QUAY_CLAIM_REMOTE or pass --remote" >&2; exit 2; }
+  node --no-warnings --experimental-strip-types "$SCRIPT_DIR/claim-task.ts" \
+    --release-ledger --task "$id" --root "$repo_root" --remote "$remote"
+  local rc=$?
+  case "$rc" in
+    0|1|2) exit "$rc" ;;
+    *) echo "claim-task: claim-state release failed (exit ${rc})" >&2; exit 2 ;;
+  esac
 }
 
 # ── status mode ─────────────────────────────────────────────────────────────────────────────────────
@@ -271,6 +257,7 @@ while [ "$#" -gt 0 ]; do
     --dry-run) dry_run=1; shift ;;
     --json) json=1; shift ;;
     --status) mode="status"; shift ;;
+    --drop-admission) mode="drop"; shift ;;
     --reclaim) mode="reclaim"; shift ;;
     --stale-after) stale_after="$2"; shift 2 ;;
     --help|-h) sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -288,5 +275,6 @@ fi
 case "$mode" in
   claim)   do_claim "$id" ;;
   status)  do_status "$id" ;;
+  drop)    do_drop "$id" ;;
   reclaim) do_reclaim "$id" ;;
 esac

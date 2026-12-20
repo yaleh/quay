@@ -342,22 +342,15 @@ async function claimOnce(w, machine, taskId, opts = {}) {
   return parseClaim(await spawnClaim(w, machine, taskId, opts));
 }
 
-/** Split the wrapper's stdout: line 1 is the admission report, later line(s) the marker outcome. */
+/**
+ * Parse the wrapper's stdout. In `--json` mode it is exactly ONE report line (the adapter owns the
+ * marker publication too, so there is no second "marker outcome" line to reconcile).
+ */
 function parseClaim(result) {
   const lines = String(result.stdout).split("\n").map((s) => s.trim()).filter(Boolean);
-  let admission = null;
-  let marker = null;
-  for (const line of lines) {
-    let obj;
-    try {
-      obj = JSON.parse(line);
-    } catch (_) {
-      continue; // a human line (only possible without --json) is not a report
-    }
-    if (obj && typeof obj.policy === "string") admission = obj;
-    else if (obj && typeof obj.marker === "string") marker = obj;
-  }
-  return { ...result, admission, marker, lines };
+  const reportLine = lines.find((l) => l.startsWith("{"));
+  assert.ok(reportLine, `a --json claim must emit one report line (got ${JSON.stringify(result.stdout)})`);
+  return { ...result, admission: JSON.parse(reportLine), lines };
 }
 
 function countMarkers(dir, prefix) {
@@ -473,8 +466,8 @@ test("AC1 same-task: two synchronized claims of ONE task decide from the same ol
     assert.match(refused[0].admission.reason, /conc-same/, "the refusal names the task it found in-flight");
     assert.equal(refused[0].status, 1);
     assert.equal(admitted[0].status, 0);
-    assert.equal(admitted[0].marker.marker, "pushed", "the admitted claim publishes its marker");
-    assert.equal(refused[0].marker.marker, "skipped", "the refused claim publishes nothing");
+    assert.equal(admitted[0].admission.marker, "pushed", "the admitted claim publishes its marker");
+    assert.equal(refused[0].admission.marker, "skipped", "the refused claim publishes nothing");
 
     // Exactly one marker and exactly one canonical entry.
     assert.deepEqual(markerRefs(w), ["refs/heads/task/conc-same"], "exactly one claim marker exists");
@@ -521,7 +514,7 @@ test("AC1 overlapping distinct-Touches: the CAS loser re-reads the COMPLETE snap
     assert.deepEqual(entries[0].touches, ["plugin/scripts/claim-task.ts"], "the admission records the declared Touches it evaluated");
     assert.equal(loser.status, 1);
     assert.equal(winner.status, 0);
-    assert.equal(winner.marker.marker, "pushed");
+    assert.equal(winner.admission.marker, "pushed");
   });
 });
 
@@ -594,7 +587,7 @@ test("AC2 definite remote failure: a REFUSAL distinct from a verdict, canonical 
     assert.equal(verdictOf(failed), "remote-failure", "the verdict is 'could not evaluate', NOT a refusal");
     assert.equal(failed.admission.definite, true, "the report must mark it as definite");
     assert.equal(failed.admission.admitted, false);
-    assert.equal(failed.marker.marker, "skipped", "nothing may be published");
+    assert.equal(failed.admission.marker, "skipped", "nothing may be published");
     assert.match(failed.admission.reason, /ref did not move|did not move|failed definitively/i, `the reason must say the ref did not move: ${failed.admission.reason}`);
     assert.match(failed.stderr, /remote-failure:/, "the cause must reach stderr");
 
@@ -635,7 +628,7 @@ test("AC2 ambiguous CAS: an applied-but-unacknowledged write is reconciled from 
     assert.deepEqual((ledgerEntries(w) ?? []).map((e) => e.id), ["conc-amb"], "exactly one admission — the CAS was not duplicated");
     assert.equal(ledgerPushes(w).length, 1, "exactly ONE canonical-ref push was attempted");
     assert.equal(markerPushes(w, "conc-amb").length, 1, "exactly ONE marker push");
-    assert.equal(res.marker.marker, "pushed");
+    assert.equal(res.admission.marker, "pushed");
 
     // A second claimant (the other machine) now sees it and is refused: the reconciled state is real.
     const second = await claimOnce(w, "b", "conc-amb");

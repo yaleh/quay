@@ -81,11 +81,13 @@ fi
 if git -C "$repo_root" push -q "$remote" --delete "refs/heads/task/$id" 2>/dev/null; then
   # The canonical claim-state ref (`refs/heads/quay/claim-ledger`, gap-claim-atomic-admission) must
   # forget a released admission too: its entry is what serializes Touches admission, so leaving it
-  # behind would keep the task un-reclaimable after the marker is gone. A failed removal is NOT fatal
+  # behind would keep the task un-reclaimable after the marker is gone. The drop goes through
+  # claim-task.sh's own mode, so this file stays a pure-bash entry (the ledger document is only ever
+  # written by claim-task.ts — no shell-side codec). A failed removal is NOT fatal
   # — the marker is already deleted, and an entry with no marker stops being live after the
   # admission grace window — but it is REPORTED (never silent).
-  if ! ledger_out="$(node --no-warnings --experimental-strip-types "${SCRIPT_DIR}/claim-task.ts" \
-        --release-ledger --task "$id" --root "$repo_root" --remote "$remote" 2>&1)"; then
+  if ! ledger_out="$(bash "${SCRIPT_DIR}/claim-task.sh" \
+        --drop-admission "$id" --root "$repo_root" --remote "$remote" 2>&1)"; then
     echo "release-note: canonical claim-state entry for $id not removed: ${ledger_out}" >&2
   fi
   echo "released: task/$id (claim branch deleted on $remote)"

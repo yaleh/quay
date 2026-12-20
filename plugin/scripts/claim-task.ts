@@ -833,6 +833,32 @@ function makeLedgerCas({ root, remote, candidateId }) {
     });
 }
 
+// ── the per-task marker publication (the durable existence signal; status/reclaim read it) ───────
+
+/**
+ * Publish the `task/<id>` marker — an orphan commit on the EMPTY tree whose author date is the claim
+ * time, exactly what this protocol has always pushed (status/reclaim/old clients parse nothing but
+ * that ref and its author date). The canonical ref has already admitted the candidate when this
+ * runs; a rejected marker push therefore means a DIFFERENT writer took the marker first, which the
+ * canonical entry then outlives only until the admission grace window (`splitLedgerByLiveness`).
+ *
+ * @returns {"pushed"|"rejected"|"definite-failure"}
+ */
+function publishMarker({ root, remote, taskId }) {
+  const emptyTree = gitRun(root, ["hash-object", "-w", "-t", "tree", "/dev/null"]);
+  if (emptyTree.status !== 0) return "definite-failure";
+  const commit = gitRun(root, [
+    "commit-tree",
+    emptyTree.stdout.trim(),
+    "-m",
+    `quay-claim ${taskId} ${hostname()} ${new Date().toISOString().replace(/\.\d{3}Z$/, "Z")}`,
+  ]);
+  if (commit.status !== 0) return "definite-failure";
+  const push = gitRun(root, ["push", "-q", remote, `${commit.stdout.trim()}:${markerRef(taskId)}`]);
+  if (push.status === 0) return "pushed";
+  const outcome = classifyPushResult({ status: push.status, stdout: push.stdout, stderr: push.stderr });
+  return outcome === "definite-failure" ? "definite-failure" : "rejected";
+}
 // ── CLI ─────────────────────────────────────────────────────────────────────────────────────────────
 
 function usage() {
@@ -968,24 +994,48 @@ function admitMain(args) {
     return 2;
   }
 
-  const report = { ...out, task: candidateId, remote, root, dryRun, checkTouches, ledgerRef: CLAIM_LEDGER_REF, snapshotViews: readLedger.views };
-  const couldNotEvaluate = out.definite === true || out.verdict === "cas-contended";
+  // The wrapper is THIN: this adapter owns the whole claim — admission, marker publication, and
+  // the human/JSON output — so claim-task.sh only relays a verdict and exit code (the two copies of
+  // "how a claim is published" that a bash-side marker push would be are structurally gone).
+  let marker = "skipped";
+  let couldNotEvaluate = out.definite === true || out.verdict === "cas-contended";
+  if (out.admitted && !dryRun) {
+    marker = publishMarker({ root, remote, taskId: candidateId });
+    if (marker === "definite-failure") couldNotEvaluate = true;
+  }
+  const report = {
+    ...out,
+    task: candidateId,
+    remote,
+    root,
+    dryRun,
+    checkTouches,
+    marker,
+    ledgerRef: CLAIM_LEDGER_REF,
+    snapshotViews: readLedger.views,
+  };
   if (json) process.stdout.write(`${JSON.stringify(report)}\n`);
+
   if (couldNotEvaluate) {
-    // "Could not evaluate" is never a verdict, so its cause goes to stderr in every output mode
-    // (the JSON report on stdout still carries it, for a caller that only parses stdout).
-    process.stderr.write(`${out.verdict}: ${out.reason}\n`);
-  } else if (!json) {
-    if (out.admitted) {
-      process.stdout.write(`admitted: ${candidateId} (canonical ref CAS at ${out.revision ?? "absent"}${out.reconciled ? ", reconciled after an ambiguous CAS" : ""})\n`);
-    } else if (!(dryRun && out.accepted)) {
-      // A dry run writes nothing; its single `would-claim` line belongs to the wrapper.
+    // "Could not evaluate" is never a verdict: its cause goes to stderr in every output mode (the
+    // JSON report on stdout still carries it, for a caller that only parses stdout).
+    process.stderr.write(`remote-failure: ${out.reason}${marker === "definite-failure" ? ` (marker publication could not reach ${remote})` : ""}\n`);
+    return 2;
+  }
+  if (!json) {
+    if (out.admitted && marker === "pushed") {
+      process.stdout.write(`claimed: task/${candidateId} → ${remote}\n`);
+    } else if (out.admitted) {
+      process.stdout.write(`already-claimed: task/${candidateId} marker push rejected on ${remote} (another machine claimed the marker first)\n`);
+    } else if (dryRun && out.accepted) {
+      process.stdout.write(`would-claim: task/${candidateId} → ${remote} (dry-run; no branch pushed)\n`);
+    } else {
       process.stdout.write(`${out.verdict}: ${out.reason}\n`);
     }
   }
-  if (out.admitted) return 0;
-  if (dryRun && out.accepted) return 0; // evaluated as claimable; `would-claim` is the wrapper's line
-  return couldNotEvaluate ? 2 : 1;
+  if (out.admitted && marker === "pushed") return 0;
+  if (dryRun && out.accepted) return 0;
+  return 1;
 }
 
 function releaseLedgerMain(args) {
