@@ -73,20 +73,56 @@ exit=1
 
 ## AC
 
-- [ ] AC1 恢复记录可读且与普通 run 可区分：`plugin/test/quay-report-run-recovery.test.mjs` 的 `plain-run-has-no-recovery-record` 断言一次无中断 succeeded run 的 manifest `recovery` 为 null（或缺席读作 null，⛔ 不读成 recovered）且所有 phase `attempt` 为 1；`interrupted-run-resumes-with-recovery` 让一个 `phase:"running"`、执行者已不在的 manifest 经恢复路径跑到 `succeeded`，并逐条断言 `recovery.state==="recovered"`、`Number.isInteger(recovery.attempts) && recovery.attempts>=2`、`typeof recovery.resumedFromPhase==="string"` 且非空、`Number.isFinite(Date.parse(recovery.recoveredAt))`、`run.phases.some(p => Number.isInteger(p.attempt) && p.attempt>=2)`。
-- [ ] AC2 活性是直接量而不是落盘字段：恢复入口对一个 `phase:"running"` 且执行者 pid 仍活的 run 拒绝恢复并给具名 reason（`live-executor-is-not-resumed` 臂，退出非 0）；终态 run 永不被续跑（`terminal-run-is-never-resumed` 臂）；执行者在终态把 `executorPid` 清为 null。pid 活性读 `/proc/<pid>` + cmdline 指向该 runId，⛔ 不用「manifest 时间戳够旧」代替。
-- [ ] AC3 生产生产者每轮都产出续跑 run：`plugin/test/report-refresh-routine.test.mjs` 的 `two-consecutive-refreshes-both-recovered` 臂连续两轮调用生产管道（`runReportPipeline` 真实路径，⛔ 不用 seam），两轮各自写出的 carrier 所指 runId 的 manifest 都带 `recovery.state==="recovered"`，且两次 carrier 的 `refreshIntervalMinutes` 仍等于生产者节奏（AC-991 不回归）。
-- [ ] AC4 真实崩溃演练：在主检出 workspace 根对真实 store 起一次 detached 生产 run，在悬空 started 相位存在时 `kill -9` 其 pid，再用恢复入口续跑到 `succeeded`；`.quay/ac1009-recovery/` 留下中断前 run.json、被 kill 的 pid 与 `/proc` 消失读数、resume stdout 与 exit、终态 run.json、当时 `.quay/report-goal-920.json` 全文，且终态 run.json 满足 AC1 的全部字段断言。
-- [ ] AC5 生产载体由生产者产出的续跑 run 持有：随后用本分支代码跑一次 `report-refresh` 生产者路径（真实 store），`.quay/report-goal-920.json` 的 runId 指向**生产者自己产出**的续跑 run（⛔ 不是 AC4 手工续跑那个），其 run.json 的 `recovery`/`phases` 与 carrier 全文贴进 `.quay/ac1009-recovery/`。
-- [ ] AC6 AC-1009 判据本身 exit 0：在本仓根用 `goals/AC-1009-*.md` 的 `criterion` 字段原文运行 `node -e`（⛔ 不手抄改写），退出 0；命令与输出逐字贴进 `.quay/ac1009-recovery/criterion.txt`，并在收尾时重取一次。
+- [x] AC1 恢复记录可读且与普通 run 可区分：`plugin/test/quay-report-run-recovery.test.mjs` 的 `plain-run-has-no-recovery-record` 断言一次无中断 succeeded run 的 manifest `recovery` 为 null（或缺席读作 null，⛔ 不读成 recovered）且所有 phase `attempt` 为 1；`interrupted-run-resumes-with-recovery` 让一个 `phase:"running"`、执行者已不在的 manifest 经恢复路径跑到 `succeeded`，并逐条断言 `recovery.state==="recovered"`、`Number.isInteger(recovery.attempts) && recovery.attempts>=2`、`typeof recovery.resumedFromPhase==="string"` 且非空、`Number.isFinite(Date.parse(recovery.recoveredAt))`、`run.phases.some(p => Number.isInteger(p.attempt) && p.attempt>=2)`。
+- [x] AC2 活性是直接量而不是落盘字段：恢复入口对一个 `phase:"running"` 且执行者 pid 仍活的 run 拒绝恢复并给具名 reason（`live-executor-is-not-resumed` 臂，退出非 0）；终态 run 永不被续跑（`terminal-run-is-never-resumed` 臂）；执行者在终态把 `executorPid` 清为 null。pid 活性读 `/proc/<pid>` + cmdline 指向该 runId，⛔ 不用「manifest 时间戳够旧」代替。
+- [x] AC3 生产生产者每轮都产出续跑 run：`plugin/test/report-refresh-routine.test.mjs` 的 `two-consecutive-refreshes-both-recovered` 臂连续两轮调用生产管道（`runReportPipeline` 真实路径，⛔ 不用 seam），两轮各自写出的 carrier 所指 runId 的 manifest 都带 `recovery.state==="recovered"`，且两次 carrier 的 `refreshIntervalMinutes` 仍等于生产者节奏（AC-991 不回归）。
+- [x] AC4 真实崩溃演练：在主检出 workspace 根对真实 store 起一次 detached 生产 run，在悬空 started 相位存在时 `kill -9` 其 pid，再用恢复入口续跑到 `succeeded`；`.quay/ac1009-recovery/` 留下中断前 run.json、被 kill 的 pid 与 `/proc` 消失读数、resume stdout 与 exit、终态 run.json、当时 `.quay/report-goal-920.json` 全文，且终态 run.json 满足 AC1 的全部字段断言。
+- [x] AC5 生产载体由生产者产出的续跑 run 持有：随后用本分支代码跑一次 `report-refresh` 生产者路径（真实 store），`.quay/report-goal-920.json` 的 runId 指向**生产者自己产出**的续跑 run（⛔ 不是 AC4 手工续跑那个），其 run.json 的 `recovery`/`phases` 与 carrier 全文贴进 `.quay/ac1009-recovery/`。
+- [x] AC6 AC-1009 判据本身 exit 0：在本仓根用 `goals/AC-1009-*.md` 的 `criterion` 字段原文运行 `node -e`（⛔ 不手抄改写），退出 0；命令与输出逐字贴进 `.quay/ac1009-recovery/criterion.txt`，并在收尾时重取一次。
 
 ## DoD
 
-- [ ] `RunManifest` 的 `recovery` / `executorPid` / `executionAttempts` / phase `status` 由真实执行路径写出，`report status --json` 可读；`plugin/test/quay-report-run-recovery.test.mjs` 全绿并贴出它在 `scripts/test.sh` 泳道里真实执行的运行行（⛔ 只贴本地 `node --test` 单跑）。
-- [ ] 主检出 workspace 上存在一个**由生产者产出**的续跑 run 作为 `.quay/report-goal-920.json` 的 runId，且 AC-1009 判据在该载体上 exit 0（贴命令与输出原文）。
-- [ ] 负控制：同一 workspace 上取一个普通（无中断）succeeded run 的 manifest，`recovery` 为 null、全 phase `attempt` 为 1 —— 证明「普通 succeeded run 不得算 recovered」这一半是读数不是声明。
-- [ ] 同载体兄弟判据不回归：在 AC5 的 carrier 上，AC-989 与 AC-991 的 `criterion` 仍 exit 0（贴两条命令输出），证明续跑段没有把 `refreshIntervalMinutes` 或载体投影打掉。
-- [ ] 终态早退仍有效：对一个已 `succeeded` 的 run 调恢复入口不被重写（`terminal-run-is-never-resumed` 臂 + 贴一次真实读数），证明「续跑」只在非终态、无活执行者时发生。
+- [x] `RunManifest` 的 `recovery` / `executorPid` / `executionAttempts` / phase `status` 由真实执行路径写出，`report status --json` 可读；`plugin/test/quay-report-run-recovery.test.mjs` 全绿并贴出它在 `scripts/test.sh` 泳道里真实执行的运行行（⛔ 只贴本地 `node --test` 单跑）。
+- [x] 主检出 workspace 上存在一个**由生产者产出**的续跑 run 作为 `.quay/report-goal-920.json` 的 runId，且 AC-1009 判据在该载体上 exit 0（贴命令与输出原文）。
+- [x] 负控制：同一 workspace 上取一个普通（无中断）succeeded run 的 manifest，`recovery` 为 null、全 phase `attempt` 为 1 —— 证明「普通 succeeded run 不得算 recovered」这一半是读数不是声明。
+- [x] 同载体兄弟判据不回归：在 AC5 的 carrier 上，AC-989 与 AC-991 的 `criterion` 仍 exit 0（贴两条命令输出），证明续跑段没有把 `refreshIntervalMinutes` 或载体投影打掉。
+- [x] 终态早退仍有效：对一个已 `succeeded` 的 run 调恢复入口不被重写（`terminal-run-is-never-resumed` 臂 + 贴一次真实读数），证明「续跑」只在非终态、无活执行者时发生。
+
+## Evidence
+
+**2026-12-20T09:30–09:45Z 续做轮**（分支代码 = 2 个既有 commit，本轮未改实现；本轮补齐真实生产证据并逐条复验）。证据全部落在 `/data/home/yale/work/quay/.quay/ac1009-recovery/`（gitignored 运行时目录，不从分支携带）。
+
+**AC1 / AC2 / AC3（机制层，真实执行）**
+- `plugin/test/quay-report-run-recovery.test.mjs` 五臂全绿：`plain-run-has-no-recovery-record` / `interrupted-run-resumes-with-recovery` / `live-executor-is-not-resumed` / `terminal-run-is-never-resumed` / `recovery-survives-finalise`。`live-executor` 臂不是伪造：它 `spawn` 一个真实子进程并把 runId 放进其 argv，`/proc/<pid>/cmdline` 真的命名该 run（`plugin/test/quay-report-run-recovery.test.mjs:197-204`）。
+- `plugin/test/report-refresh-routine.test.mjs`（含 `two-consecutive-refreshes-both-recovered`，两轮真实 `runReportPipeline`，无 seam）、`quay-report-claude-map-reduce{,-replay}.test.mjs`、`quay-report-webui-contract.test.mjs`、`quay-semantic-store-replay.test.mjs` 全绿。
+- **泳道内真实执行**：`bash scripts/test.sh --for-task gap-ac1009-report-run-recovery-production-carrier --allow-thin` → exit 0，`tests 111 / pass 111 / fail 0`；`+ plugin/test/quay-report-run-recovery.test.mjs` 在 selector 清单里，五臂逐行执行：见 `dod-lane-test-lines.txt` 与 `scoped-gate-full.txt`。
+
+**AC4（真实崩溃演练）** — run `rep-20261220T091803Z-791726`
+- 中断前：`executorPid=3332670`、`phase=running`、悬空 started = `scan#1`；`/proc/3332670/cmdline` 指向 worktree 的 `packages/quay/bin/quay.ts report run --execute-run …`（`ac4-before-kill-reading.txt` / `ac4-before-kill-run.json`）。
+- `kill -9 3332670` ⇒ `proc-exists-after=no`（`ac4-kill-reading.txt`）。
+- 恢复入口：`report run --resume rep-…791726` → `resume-exit=0`（`ac4-resume.json` / `ac4-resume.err` / `ac4-resume.exit`）。
+- 终态 `ac4-terminal-run.json`：`phase=succeeded`、`recovery={"state":"recovered","attempts":3,"resumedFromPhase":"scan","recoveredAt":"…09:18:04.481Z","interruptedAt":"…09:18:03.775Z"}`、`executorPid=null`；AC1 全字段断言逐条 PASS（`ac4-field-check.txt`）。
+- 当时载体全文：`ac4-carrier.json`（其 runId = 该演练 run）。
+
+**AC5（生产者产出的续跑 run 持有载体）** — run `rep-20261220T093704Z-058bcf`
+- `QUAY_PLUGIN_ROOT=<worktree>/plugin` + 本分支 `plugin/scripts/report-refresh-routine.ts --root /data/home/yale/work/quay --json` → **exit 0**，Fact `state=verified action=refreshed outcome=ran-with-clusters`（`ac5b-producer.json` / `ac5b-producer.err` 空）。
+- 载体 `.quay/report-goal-920.json`：`runId=rep-20261220T093704Z-058bcf`、`refreshIntervalMinutes=720`、`evaluated=true`（`ac5b-carrier.json`）。
+- 该 run 的 manifest：`phase=succeeded`、`executionAttempts=3`、`executorPid=null`、`recovery={"state":"recovered","attempts":3,"resumedFromPhase":"map",…}`；phases 逐条 `freeze#1:started/completed scan#1:started/completed plan#1:started/completed map#1:started map#2:started map#2:completed reduce#1:… write#1:…`（`ac5b-run.json`）——`map#1:started` 是段 1 子进程在检查点退出留下的真实悬空记录，`map#2` 是段 2 的续跑。
+- 与 AC4 手工续跑 run **不是同一个**：`ac5b-distinct.txt`（`distinct-from-ac4=YES`）。
+- ⚠️ 诚实记录：为让例程进入 due 轮，本轮**清掉例程自己的限速戳**（`.quay/routine-last-run.json` 的 `report-refresh` / `@cadence` / `@cadence@attempt` 三键），改动前快照 `routine-last-run.before.ac5b.json`、被删值 `routine-last-run.keys-removed.json`、改动后 `routine-last-run.after.ac5b.json`。⛔ 未改载体、未改 run manifest。
+
+**AC6（AC-1009 判据原文 exit 0）**
+- 用 `run-criterion.mjs` 从 `goals/AC-1009-…md` 的 `criterion: |-` 块**逐字取出**（1691 chars）后 `bash -c` 执行（⛔ 不手抄）：首轮 `ac6-criterion.txt`，收尾重取 `ac6-criterion-retake.txt` = `{"runId":"rep-20261220T093704Z-058bcf","recovery":{…"state":"recovered","attempts":3,"resumedFromPhase":"map"…}}` / `# exit=0`（2026-12-20T09:43:30Z，载体仍为该 run、cadence=720）。
+
+**DoD 负控制** — run `rep-20261220T000147Z-2e6d1c`（本 workspace 上的普通 succeeded run）：raw manifest **无** `recovery` 键、`report status --json` 读出 `recovery=null`、`executionAttempts=1`、全 phase `attempt=1` ⇒ `NEGATIVE-CONTROL=PASS`（`dod-negative-control.txt`）。
+
+**DoD 兄弟判据** — 同一载体上经机制 `quay goal gate`（不是手搓）：AC-989 exit 0、AC-991 exit 0、AC-1009 exit 0（`sibling-criteria.txt`，payload `reason:"acceptance passed (exit 0)"`）。
+
+**DoD 终态早退真实读数** — `report run --resume rep-20261220T091803Z-791726`（已 succeeded）⇒ `resume-exit=1`、具名 `terminal-run: … is already succeeded — a terminal run is never resumed`、run.json `sha256` 前后一致 `manifest-unchanged=yes`（`dod-terminal-early-exit.txt`）。
+
+**ADR-007 暗轴记录**
+
+- 该轴仍暗,理由:本轮只做证据与复验，未重跑 archguard 依赖图；改动限于 `packages/quay/src/report/*`（相位记录/恢复事实）与生产者、CLI、测试，无新增跨包 import ⇒ L_D/L_G 无新读数。
 
 ## Touches
 
@@ -101,3 +137,10 @@ exit=1
 - plugin/test/quay-report-claude-map-reduce.test.mjs
 - plugin/test/quay-report-claude-map-reduce-replay.test.mjs
 - tasks/gap-ac1009-report-run-recovery-production-carrier.md
+
+## Blocker
+
+**2026-12-20T09:27:32.793Z — worker 未落地（exited-not-landed）** ⇒ **已由 2026-12-20T09:45Z 续做轮解决**
+
+- 原未落地原因：AC 未全勾（checked 0/11，剩余未勾 11）。本轮逐条复验并勾选 6 AC + 5 DoD，证据见 `## Evidence`。
+- run_id：wk-prod-anchor
