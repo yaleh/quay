@@ -23,7 +23,11 @@ import path from "node:path";
 import fs from "node:fs";
 import os from "node:os";
 
-import { runAcceptance } from "../src/gate/shared/acceptance-runner.ts";
+import {
+  runAcceptance,
+  withFailureOutput,
+  FAILURE_REASON_MAX_CHARS,
+} from "../src/gate/shared/acceptance-runner.ts";
 import { gateRegistry, listGates } from "../src/gate/registry.ts";
 import { makeTmpDir, makeTmpWorkspace } from "../../../plugin/test/helpers/tmp-workspace.mjs";
 import { QUAY_CLI, QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
@@ -657,4 +661,65 @@ test("C1 [T4-control]: MCP gate_run with NO acceptance_env configured does not i
   } finally {
     await client.close();
   }
+});
+
+// ===========================================================================
+// A3 — failure attribution: the bounded excerpt must not let a runtime-warning
+// preamble evict the criterion's own cause (gap-meta-boundedexcerpt / AC-1021).
+//
+// `withFailureOutput` is the ONE place a failed criterion's output is folded
+// into `reason`. Two arms, because either single-ended rule is wrong: the cause
+// can be stated up front (the classic `UNMET: …` first line) OR pushed back by
+// the Node runtime's own pre-criterion warnings (MODULE_TYPELESS_PACKAGE_JSON is
+// ~430 chars on its own, i.e. it can fill a 500-char reason by itself).
+// ===========================================================================
+
+const RUNTIME_WARNING =
+  "(node:4242) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///repo/plugin/scripts/x.ts " +
+  "is not specified and it does not parse as CommonJS. Reparsing as ES module because module syntax " +
+  "was detected. This incurs a performance overhead. To eliminate this warning, add type-module to package.json. ";
+
+test("A3 [AC-1021]: a TAIL-stated cause survives a warning-filled head", () => {
+  const reason = withFailureOutput("acceptance failed (exit 1)", {
+    stdout: "",
+    stderr: RUNTIME_WARNING.repeat(3) + "UNMET: CAUSE-TOKEN",
+  });
+  assert.ok(reason.includes("UNMET: CAUSE-TOKEN"), `the criterion's own cause was dropped behind the warning: ${reason}`);
+  assert.ok(reason.includes("[truncated,"), `the cut must stay MARKED, not silent: ${reason}`);
+  assert.ok(
+    reason.length <= FAILURE_REASON_MAX_CHARS,
+    `reason ${reason.length} exceeds FAILURE_REASON_MAX_CHARS ${FAILURE_REASON_MAX_CHARS}: ${reason}`
+  );
+});
+
+test("A3 [AC-1021 counter-arm]: a HEAD-stated cause is still kept (both ends, not tail-only)", () => {
+  const reason = withFailureOutput("acceptance failed (exit 1)", {
+    stdout: "",
+    stderr: "UNMET: FRONT-CAUSE " + "noise ".repeat(400),
+  });
+  assert.ok(reason.includes("UNMET: FRONT-CAUSE"), `front-stated cause lost when the tail is noise: ${reason}`);
+  assert.ok(reason.includes("[truncated,"), `the cut must stay MARKED, not silent: ${reason}`);
+});
+
+test("A3: the failure prefix is preserved verbatim and the whole reason is bounded (exit-3 regression)", () => {
+  const prefix = "FAIL — acceptance failed (exit 3)";
+  const reason = withFailureOutput(prefix, { stdout: "", stderr: "x".repeat(10000) });
+  assert.ok(reason.startsWith(`${prefix} — `), `prefix not preserved verbatim: ${reason}`);
+  assert.ok(
+    reason.length <= FAILURE_REASON_MAX_CHARS,
+    `reason ${reason.length} exceeds FAILURE_REASON_MAX_CHARS ${FAILURE_REASON_MAX_CHARS}`
+  );
+});
+
+test("A3: stdout-only output keeps its tail summary", () => {
+  const reason = withFailureOutput("acceptance failed (exit 1)", {
+    stdout: "noise ".repeat(400) + "SUMMARY: TAIL-TOKEN",
+    stderr: "",
+  });
+  assert.ok(reason.includes("SUMMARY: TAIL-TOKEN"), `stdout tail summary lost: ${reason}`);
+});
+
+test("A3 [control]: an empty output is named explicitly, not left as a bare prefix", () => {
+  const reason = withFailureOutput("acceptance failed (exit 1)", { stdout: "", stderr: "" });
+  assert.match(reason, /criterion wrote no output to stderr\/stdout/);
 });

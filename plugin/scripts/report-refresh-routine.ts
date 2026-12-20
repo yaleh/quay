@@ -207,6 +207,39 @@ export interface ReportRunSummary {
   error: string | null;
 }
 
+/** The phase at which the producer's FIRST segment stops (see `RUN_CHECKPOINT_PHASE_ENV`). `map`
+ *  is the checkpoint because it is the first phase that is real work in BOTH synthesis paths. These
+ *  two literals are pinned by `plugin/test/report-refresh-routine.test.mjs` to the service's own
+ *  constants — a second spelling would make the child stop somewhere the parent does not expect. */
+export const RUN_CHECKPOINT_PHASE = "map";
+export const RUN_CHECKPOINT_PHASE_ENV = "QUAY_REPORT_CHECKPOINT_PHASE";
+
+/** The quay CLI that the producer's SEGMENT 1 is a child process of. The layout knowledge (source
+ *  checkout `packages/quay/bin/quay.ts` vs shipped `bin/` vs the vendored bundle) is confined to
+ *  this ONE function. A source checkout ALWAYS wins — running a stale vendored bundle would execute
+ *  code that predates the recovery fields this very producer depends on. */
+export function resolveQuayCliArgv(): { argv: string[]; reason: string | null } {
+  const tried: string[] = [];
+  const codeRoot = resolveQuayCodeRoot();
+  if (codeRoot) {
+    const ts = path.join(codeRoot, "packages", "quay", "bin", "quay.ts");
+    if (fs.existsSync(ts)) return { argv: [process.execPath, "--no-warnings", "--experimental-strip-types", ts], reason: null };
+    tried.push(ts);
+    for (const js of [path.join(codeRoot, "packages", "quay", "bin", "quay.js"), path.join(codeRoot, "bin", "quay.js")]) {
+      if (fs.existsSync(js)) return { argv: [process.execPath, js], reason: null };
+      tried.push(js);
+    }
+  }
+  const vendored = path.join(resolveKernelPluginRoot(), "vendor", "quay", "dist", "quay.js");
+  if (fs.existsSync(vendored)) return { argv: [process.execPath, vendored], reason: null };
+  tried.push(vendored);
+  return { argv: [], reason: `no quay CLI entry is resolvable (tried ${tried.join(", ")})` };
+}
+
+function firstLine(text: string | null | undefined): string {
+  return String(text ?? "").trim().split("\n")[0] || "no output";
+}
+
 /** Resolve a quay-source module through the ONE layout-aware entry (`resolveQuaySrcModule`: source
  *  checkout ⇒ `packages/quay/src/…`, shipped ⇒ `src/…`), fail-closed with the paths that were tried. */
 async function importQuaySrc(rel: string): Promise<Record<string, any>> {
@@ -296,16 +329,43 @@ export async function readWorkspaceTaskStore(root: string): Promise<{
   return { tasks: parsed, malformed: [], provider, tasksDir };
 }
 
-/** Run the report pipeline ONCE. This is the production write path (the same functions the CLI, the
- *  MCP tool and the Web UI call); the AC-989 carrier is installed by `executeReportRun`'s write
- *  phase. An ambiguous extraction namespace is REFUSED here, before the run, because a report that
- *  silently mixes two contracts is worse than no report.
+/** Run the report pipeline ONCE — as TWO PROCESSES and TWO SEGMENTS (task
+ *  gap-ac1009-report-run-recovery-production-carrier).
+ *
+ *  This is the production write path (the same functions the CLI, the MCP tool and the Web UI call).
+ *  EVERY round is now 「interrupt → resume」:
+ *
+ *    ① ORPHANS FIRST — `findInterruptedRuns(root)` is resumed through the recovery entry before a
+ *       new run is prepared, so a crashed run cannot accumulate forever.
+ *    ② SEGMENT 1 — a REAL child process executes a freshly prepared run to the checkpoint phase's
+ *       START (the service persists the `started` record + the child's pid) and then EXITS. The
+ *       manifest on disk is therefore `phase:"running"` with a dangling started record and an
+ *       executor pid that is really gone.
+ *    ③ SEGMENT 2 — the recovery entry resumes THAT run to `succeeded` in this process; its write
+ *       phase installs the immutable report, moves `latest`, and projects the AC-989 carrier with
+ *       THIS mechanism's cadence.
+ *
+ *  A round that cannot observe the checkpoint is a NAMED failure — it is never retried as an
+ *  uninterrupted run (that would make 「the carrier names a resumed run」 true only by accident).
  *
  *  `refreshIntervalMinutes` is this routine's OWN cadence, handed to the write phase so the carrier
- *  declares it (`GoalReportCarrier.refreshIntervalMinutes`, read by AC-991): the carrier must be
- *  able to say 「a mechanism refreshes me every N minutes」, which a manual run cannot. */
+ *  declares it (`GoalReportCarrier.refreshIntervalMinutes`, read by AC-991).
+ */
 export async function runReportPipeline(root: string, now: () => number, refreshIntervalMinutes: number | null = null): Promise<ReportRunSummary> {
   const service = await importQuaySrc("report/report-service.ts");
+  const runStore = await importQuaySrc("report/report-run-store.ts");
+  const checkpointPhase = RUN_CHECKPOINT_PHASE;
+  const checkpointEnv = service.REPORT_CHECKPOINT_PHASE_ENV ?? RUN_CHECKPOINT_PHASE_ENV;
+
+  // ① resume every interrupted run BEFORE preparing a new one (no orphan accumulation).
+  for (const interrupted of runStore.findInterruptedRuns(root)) {
+    const resumed = await service.resumeReportRun({ root, runId: interrupted.runId, refreshIntervalMinutes, now: () => new Date(now()) });
+    if (resumed.outcome === "executor-alive") throw new Error(`executor-alive:${interrupted.runId} — ${resumed.result.error ?? "a live executor owns it"}`);
+    if (resumed.outcome !== "resumed" || resumed.result.error || resumed.result.run?.phase !== "succeeded") {
+      throw new Error(`interrupted run ${interrupted.runId} could not be resumed (${resumed.outcome}): ${resumed.result.error ?? resumed.result.run?.phase ?? "no reading"}`);
+    }
+  }
+
   const resolved = service.resolveExtractionNamespace(root);
   if (resolved.state === "ambiguous" || resolved.state === "unreadable") {
     throw new Error(`the extraction namespace is ${resolved.state} — ${resolved.reason ?? "no reason recorded"} (refusing to generate a report that would mix contracts)`);
@@ -320,12 +380,46 @@ export async function runReportPipeline(root: string, now: () => number, refresh
     execution: "inline",
     now: () => new Date(now()),
   });
-  const result = await service.executeReportRun({ root, runId: prepared.runId, refreshIntervalMinutes, now: () => new Date(now()) });
+
+  // ② SEGMENT 1 — the child executes to the checkpoint and exits (its pid is then really gone).
+  const cli = resolveQuayCliArgv();
+  if (cli.argv.length === 0) throw new Error(cli.reason ?? "the quay CLI is unresolvable");
+  const child = spawnSync(
+    cli.argv[0],
+    [...cli.argv.slice(1), "report", "run", "--execute-run", prepared.runId, "--root", root, "--json"],
+    {
+      cwd: root,
+      env: { ...process.env, [checkpointEnv]: checkpointPhase },
+      encoding: "utf8",
+      timeout: 600_000,
+      maxBuffer: 64 * 1024 * 1024,
+    },
+  );
+  if (child.error) throw new Error(`report run segment 1 could not be spawned (${(child.error as Error).message})`);
+  const afterChild = runStore.readRun(root, prepared.runId);
+  if (afterChild.state !== "ok" || !afterChild.run) {
+    throw new Error(`segment 1 left run ${prepared.runId} ${afterChild.state}: ${afterChild.reason ?? ""} (child exit ${child.status})`);
+  }
+  const dangling = runStore.danglingStartedPhase(afterChild.run);
+  if (afterChild.run.phase !== "running" || !dangling || dangling.phase !== checkpointPhase) {
+    throw new Error(
+      `checkpoint-not-observed: segment 1 (exit ${child.status}) left phase ${afterChild.run.phase}` +
+        `${dangling ? ` with ${dangling.phase}#${dangling.attempt} started` : " with no dangling started phase"}` +
+        ` — stderr: ${firstLine(child.stderr)}`,
+    );
+  }
+
+  // ③ SEGMENT 2 — the recovery entry terminalises THAT run (its write phase holds the carrier).
+  const resumed = await service.resumeReportRun({ root, runId: prepared.runId, refreshIntervalMinutes, now: () => new Date(now()) });
+  if (resumed.outcome === "executor-alive") throw new Error(`executor-alive:${prepared.runId} — ${resumed.result.error ?? "a live executor owns the run"}`);
+  if (resumed.outcome !== "resumed" || resumed.result.error || resumed.result.run?.phase !== "succeeded") {
+    throw new Error(`report run segment 2 did not succeed (${resumed.outcome}): ${resumed.result.error ?? resumed.result.run?.phase ?? "no reading"}`);
+  }
   return {
     runId: prepared.runId,
-    reportId: result.report?.reportId ?? null,
-    phase: result.run?.phase ?? "unknown",
-    error: result.error ?? null,
+    reportId: resumed.result.report?.reportId ?? null,
+    phase: resumed.result.run.phase,
+    error: null,
   };
 }
 

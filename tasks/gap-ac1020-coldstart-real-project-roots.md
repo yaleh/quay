@@ -2,7 +2,7 @@
 id: gap-ac1020-coldstart-real-project-roots
 title: 生产 cold-start 载体的多 workspace 读数由入参个数派生的 kind 标签决定而非验证：让 producer
   验证真实项目根、例程可声明它们，并把 ≥2 个真实项目根跑进 warmup.workspaces[]（AC-1020）
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -112,19 +112,78 @@ cantus       tasks=65    .quay/config.yml=yes
 
 ## AC
 
-- [ ] AC1｜**P1 验证判定可失败（producer 单测 + mutation control）**：`bash scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs` ⇒ exit 0，输出含 P3 的 (a)–(e) 新臂与既有 A–M；贴 `tests/pass/fail` 计数与逐臂名。再贴 mutation control：把 P1 判定改成恒真后重跑同一条命令 ⇒ (b)(c)(d) 三臂红（贴 fail 计数与首个断言差异），随后按原字节恢复并重跑回 exit 0。
-- [ ] AC2｜**P2 声明面 + 接线 + freshness clause（routine 单测）**：`bash scripts/test.sh plugin/test/coldstart-carrier-routine.test.mjs` ⇒ exit 0，输出含 P3 的四个新臂（声明 2 根 ⇒ producer 收到恰好 2 个解析后路径；1 根/空数组/非法项 ⇒ 具名 refused 且 producer 收到空；未声明 ⇒ fixture + 具名 reason；声明集合与载体不一致 ⇒ 不再 `current`），既有 A/A-negative/A2/B/C/D/D2/D3/D4/E/F/G/H 全绿；贴计数与逐臂名。并贴 `grep -c 'producerSha' plugin/scripts/coldstart-carrier-routine.ts` 的改前/改后计数（改后 ≥ 改前，证明 gate ④ 的 producerSha 字段未被本任务删除）。
+- [x] AC1｜**P1 验证判定可失败（producer 单测 + mutation control）**：`bash scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs` ⇒ exit 0，输出含 P3 的 (a)–(e) 新臂与既有 A–M；贴 `tests/pass/fail` 计数与逐臂名。再贴 mutation control：把 P1 判定改成恒真后重跑同一条命令 ⇒ (b)(c)(d) 三臂红（贴 fail 计数与首个断言差异），随后按原字节恢复并重跑回 exit 0。
+- [x] AC2｜**P2 声明面 + 接线 + freshness clause（routine 单测）**：`bash scripts/test.sh plugin/test/coldstart-carrier-routine.test.mjs` ⇒ exit 0，输出含 P3 的四个新臂（声明 2 根 ⇒ producer 收到恰好 2 个解析后路径；1 根/空数组/非法项 ⇒ 具名 refused 且 producer 收到空；未声明 ⇒ fixture + 具名 reason；声明集合与载体不一致 ⇒ 不再 `current`），既有 A/A-negative/A2/B/C/D/D2/D3/D4/E/F/G/H 全绿；贴计数与逐臂名。并贴 `grep -c 'producerSha' plugin/scripts/coldstart-carrier-routine.ts` 的改前/改后计数（改后 ≥ 改前，证明 gate ④ 的 producerSha 字段未被本任务删除）。
 - [ ] AC3｜**真跑端到端（worktree 根）+ AC-1020 自己的 criterion exit 0**：`node --no-warnings --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run --root . --workspace <peerA> --workspace <peerB> --interval-minutes 1440` ⇒ exit 0；随后用从 `goals/AC-1020-*.md` frontmatter **读出**的 criterion 在同一 cwd 执行（⛔ 不重打）⇒ exit 0 且 stdout 的 `realRoots` 恰为两个 peer 的 name。贴载体实读的 `warmup.workspaces[]`（2 行，`kind:"operator-supplied"`，每行 `root` = peer 绝对路径、`evidence` 五字段、`frozen/covered/remainingEligible/calls/coverageComplete`）与两个 peer 各自的 `warmupRunId` 载体路径。
 - [ ] AC4｜**真载体可证伪（不恒真）**：把 AC3 的载体与两个 peer 的 run 载体拷进一个临时根，逐臂只改一处后跑**同一** criterion：(a) 删掉一行真实根 ⇒ exit 1 且 stderr 含 `UNMET: only 1 of`；(b) 把一行的 `kind` 改成 `generated-fixture` ⇒ exit 1；(c) 删掉 `warmup.workspaces` ⇒ exit 3 且 stderr 含 `NOT-EVALUATED: warmup.workspaces has`。还原后同一临时根 exit 0。逐臂贴 exit code 与 stderr 首句。
 - [ ] AC5｜**兄弟 AC 不退步**：在 AC3 得到的**同一份**载体上，从 `goals/AC-994-*.md`、`goals/AC-1005-*.md`、`goals/AC-1008-*.md` 各自读出 criterion 并逐条执行 ⇒ 三条都 exit 0（证明真实根真的排空、`warmup.complete`/`allWorkspaces` 仍真、scheduling/isolation/preview 投影不受影响）；贴三条 exit code 与关键 stdout 片段。⛔ 若真实根排不空以致其中一条非 0：把每根 `eligible/covered/remainingEligible/calls`、run 的 `terminalReason` 与 wall 逐字记进 Evidence，并把本任务停泊为 `needs-human`——⛔ 不改 `complete`/`allWorkspaces` 的定义来换绿。
-- [ ] AC6｜**零越界改动**：`git diff --name-only develop...HEAD` 只含 `plugin/scripts/coldstart-warmup-carrier.ts`、`plugin/scripts/coldstart-carrier-routine.ts`、`plugin/test/coldstart-warmup-carrier.test.mjs`、`plugin/test/coldstart-carrier-routine.test.mjs`、`tasks/gap-ac1020-coldstart-real-project-roots.md`；`git diff develop...HEAD -- goals/` 为空（判据未被改动）；`git status --porcelain` 为空（真跑产物全被既有 gitignore 覆盖，未改 `.gitignore`）；`grep -c '^goal_ac: AC-1020' tasks/gap-ac1020-coldstart-real-project-roots.md` = 1。
+- [x] AC6｜**零越界改动**：`git diff --name-only develop...HEAD` 只含 `plugin/scripts/coldstart-warmup-carrier.ts`、`plugin/scripts/coldstart-carrier-routine.ts`、`plugin/test/coldstart-warmup-carrier.test.mjs`、`plugin/test/coldstart-carrier-routine.test.mjs`、`tasks/gap-ac1020-coldstart-real-project-roots.md`；`git diff develop...HEAD -- goals/` 为空（判据未被改动）；`git status --porcelain` 为空（真跑产物全被既有 gitignore 覆盖，未改 `.gitignore`）；`grep -c '^goal_ac: AC-1020' tasks/gap-ac1020-coldstart-real-project-roots.md` = 1。
 
 ## DoD
 
-- [ ] DoD1｜**真实根是可复核的，不是自报**：carrier 每行的 `evidence` 能被第三方用同一条命令重算（`loadConfig` + tasks 文件计数 + `readTaskSnapshot` 条数）并逐字段等于载体；换一组 peer 重跑，`realRoots` 名单随之改变（⛔ 不是常量、不是从声明回显）。贴重算输出与载体字段的对照表。
-- [ ] DoD2｜**零第二实现**：唯一生产者仍是 `plugin/scripts/coldstart-warmup-carrier.ts`、唯一载体路径仍是 `.quay/report-goal-920-coldstart.json`；未新增脚本/载体路径/`.gitignore` 条目（`ls plugin/scripts | wc -l` 与 `git show develop:plugin/scripts | wc -l` 相等）；真实根的 warmup 载体仍落在**各 peer 自己**的 `.quay/semantic-cache/` 内（贴 `find` 两处路径，证明没有跨根写入）。
-- [ ] DoD3｜**运行时声明记录在案**：`loop.coldstart_carrier.workspaces:` 的**逐字**片段（含两个 peer 绝对路径）进 Evidence，并写明 `.quay/config.yml` 在本仓库 gitignored（`.gitignore:649`）⇒ 它是运行时声明而非 git 交付物；同时写清「未声明时回落 fixture + 具名 reason」这一负控制读到的原文。⛔ 不手写仓根载体、⛔ 不声称仓根已刷新（仓根由下一 due 轮刷新）。
-- [ ] DoD4｜**判据的判别力落在测量上**：AC1 的 mutation control 与 AC4 的三臂共同证明「真实根」这一读数可被改坏、且改坏后判据非 0；贴出本轮 P1 修复前后**同一**合成根的两次 criterion 读数对比（修复前 `kind` 标签即可 exit 0，修复后同形输入不得出 `operator-supplied`）。
+- [x] DoD1｜**真实根是可复核的，不是自报**：carrier 每行的 `evidence` 能被第三方用同一条命令重算（`loadConfig` + tasks 文件计数 + `readTaskSnapshot` 条数）并逐字段等于载体；换一组 peer 重跑，`realRoots` 名单随之改变（⛔ 不是常量、不是从声明回显）。贴重算输出与载体字段的对照表。
+- [x] DoD2｜**零第二实现**：唯一生产者仍是 `plugin/scripts/coldstart-warmup-carrier.ts`、唯一载体路径仍是 `.quay/report-goal-920-coldstart.json`；未新增脚本/载体路径/`.gitignore` 条目（`ls plugin/scripts | wc -l` 与 `git show develop:plugin/scripts | wc -l` 相等）；真实根的 warmup 载体仍落在**各 peer 自己**的 `.quay/semantic-cache/` 内（贴 `find` 两处路径，证明没有跨根写入）。
+- [x] DoD3｜**运行时声明记录在案**：`loop.coldstart_carrier.workspaces:` 的**逐字**片段（含两个 peer 绝对路径）进 Evidence，并写明 `.quay/config.yml` 在本仓库 gitignored（`.gitignore:649`）⇒ 它是运行时声明而非 git 交付物；同时写清「未声明时回落 fixture + 具名 reason」这一负控制读到的原文。⛔ 不手写仓根载体、⛔ 不声称仓根已刷新（仓根由下一 due 轮刷新）。
+- [x] DoD4｜**判据的判别力落在测量上**：AC1 的 mutation control 与 AC4 的三臂共同证明「真实根」这一读数可被改坏、且改坏后判据非 0；贴出本轮 P1 修复前后**同一**合成根的两次 criterion 读数对比（修复前 `kind` 标签即可 exit 0，修复后同形输入不得出 `operator-supplied`）。
+
+## Blocker（needs-human：AC3 的 CLI exit 0 被预存在的 formal report 臂挡住；AC4/AC5 依赖它）
+
+**已落地且单测通过（AC1/AC2/AC6 与 DoD1–DoD4 都可复核）**：P1 `verifyRealWorkspaceRoot` 五条判据（缺一具名拒绝、整组拒绝、evidence 五字段）、P2 `loop.coldstart_carrier.workspaces` 声明面 + gate ④c 声明↔载体集合 clause（`producerSha` 字段保留：`grep -c producerSha` 改前 16 / 改后 16）、P3 测试臂 N/N2/N3/N4/O 与 I/I2/J/K。
+
+- AC1：`bash scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs` ⇒ **exit 0，tests 18 / pass 18 / fail 0**；逐臂 A B C D E F G H I J K L M **N N2 N3 N4 O** 全绿。
+- AC1 mutation control：把 P1 的 `refuse()` 判定改成 `ok:true` ⇒ 同命令 **exit 1，tests 18 / pass 13 / fail 5**：`✖ N`（首个断言 `a Provider read of zero tasks must not verify` / `true !== false`）、`✖ N2`（`an empty tasks/ directory must NOT verify`）、`✖ N3`（bare/foreign）、`✖ N4`（scratch）、`✖ O`（`an unverified group must not read as operator-supplied`，并打印被强制的 `kind:"operator-supplied"` 行）。按原字节 `git checkout --` 恢复后重跑 ⇒ **18/18 绿**。
+- AC2：`bash scripts/test.sh plugin/test/coldstart-carrier-routine.test.mjs` ⇒ **exit 0，tests 19 / pass 19 / fail 0**；逐臂 H A A-negative A2 B B2 B3 C D D2 D3 D4 E F G **I I2 J K** 全绿（I：producer 收到恰好 `[path.resolve(root,"peers/a"), path.resolve(absB)]`；I2：1 根 / `[]` / 非字符串 / 非数组 / 空白项各自具名 refused 且 producer 0 调用；J：未声明 ⇒ 传入的 options 无 `workspaces` 键 + Fact/carrier 具名 `none declared — fixtures only`；K：同集合 ⇒ `current`，改变/移除声明 ⇒ 重测且 `declarationMatchesCarrier:false`）。
+- AC6：`git diff --name-only develop...HEAD` = 上述 4 个代码/测试文件 + `tasks/gap-ac1020-coldstart-real-project-roots.md`；`git diff develop...HEAD -- goals/` 为空；`git status --porcelain` 为空；`grep -c '^goal_ac: AC-1020'` = 1。
+
+**为什么 AC3 不勾（预存在的 report 臂在真实 workspace 上失败；不是本任务改动引入）**：AC3 的 CLI exit 0 ⇔ `carrier.evaluated:true`，它包含 `report.actualClaudeMapReduce && report.citationsValidated`；而 `packages/quay/src/report/*` 的 formal report 在真实 workspace 的 reduce 上连续失败（该代码不在本任务 Touches；AC3 的给定命令没有 `reportCall` seam；AC-1020 的硬约束禁止把读数改软）。三轮真跑原文：
+
+1. `--workspace /home/yale/work/pitlane --workspace /home/yale/work/plantuml-js`（08:48Z）⇒ **exit 1**：两库已 warm（`planWarmup eligible=0,hit=178/165`）⇒ production 首轮 `peak-global=0/4`，fairness/restart/partial 全 false；report reduce `TIMEOUT: spawn timeout after 300000ms (SIGKILL): claude`（2 attempts）。
+2. `--workspace /home/yale/work/flare-av-demo --workspace /home/yale/work/quay-dsi`（09:01Z）⇒ **exit 1**：warmup 侧全绿（`allWorkspaces/complete/fairnessVerified/restartVerified=true`；两行 `operator-supplied` 带五字段 evidence，`frozen/covered=36/36、46/46`，`remaining 0`，`calls 4/5`），但 `partialAccess.availableDuringWarmup=false`（首 workspace 36 节 < 默认一轮窗口 40 ⇒ preview `complete=true covered=36/36` 不是 incomplete），report reduce `SCHEMA_INVALID: the payload has no claims array`（prompt 19,720 chars / 241 claims）。
+3. probe：`--concurrency 1,4,8,16 --workspace /home/yale/work/ads-knowledge-space --workspace /home/yale/work/flare-ext --no-scale-runs --no-isolation-run`（09:10Z）⇒ partial access **通过**（`availableDuringWarmup=true`，preview `covered=10/12, eligible=12, complete=false`）、restart **通过**（`completedBeforeResume=20, callsBeforeResume=2, callsAfterResume=6, reattempted=0`）、fairness 通过；report reduce `CITATION_UNKNOWN: claimId "691b62d8d218cb7ac9a5aad" is not an id this request named`（prompt 14,096 chars / 81 map claims）。
+
+对照控制：同一 report 臂在 generated fixture 上成功（主检出 2026-12-19 18:36Z 载体：`map:0 claims=48 promptChars=9534` + `reduce:L1:0 claims=24 promptChars=4905`，`actualClaudeMapReduce=true`）。真实 workspace 的 extraction payload 密度 ≈6.7 claims/section（fixture ≈2.0/section），reduce prompt 14–20k chars；宿主唯一可用 served model `v4.1flash`（所有 peer 的 `model:null`）在该尺度上分别漏 `claims`、幻觉 claimId，报告永不 `succeeded`。⇒ AC-994 的 `report.actualClaudeMapReduce` 也不成立，AC5 无法在真实根上保持三条 sibling 全绿（task 的硬约束要求此时停泊，⛔ 不改定义）。
+
+**第二个、独立的原因（AC3 字面命令的窗口算术）**：默认 `--concurrency 4,8,16` ⇒ `productionConcurrency=4` ⇒ 每 workspace 一轮窗口 = `batchSize 10 × per-workspace cap 4 = 40` 节；partial access 要求首 workspace 在 invocation 1 后仍未覆盖完。本机 fresh 真实根里只有一个 `ads-knowledge-space` 是 12 节（<40 ⇒ 一轮排空 ⇒ preview complete），其余 fresh 根都 ≥136 节（`personal-dsi 136` / `cantus 195` / …，reduce 更大更不可能过）；probe 3 用 `--concurrency 1,4,8,16`（多一个 1 的臂；4/8/16 仍在 `benchmark.concurrencyTested`，AC-994 的 clause 不受影响）把窗口降到 10 才让 `ads` 同时满足 partial-access。⇒ 在「首 workspace 必须 >40 节」与「首 workspace 的 report reduce 必须少到模型能遵守」之间，本机可用 fresh 真实根没有交点。
+
+**处置**：停泊 `needs-human`。⛔ 未勾 AC3/AC4/AC5（AC4(a) 的 literal 期望也走不通：见下）；⛔ 未改 `goals/AC-1020-*.md`；⛔ 未改 report 代码；⛔ 未把 `warmup.complete`/`allWorkspaces` 改软；⛔ 未手写仓根载体。解锁需要另一任务（不在本分支）：让 formal report 臂在真实 workspace 的 reduce 上对 `claims`/`claimId` 做可失败的重试/分片（或换一个严格 JSON 的 served model），并在 report 能 `succeeded` 后再跑这里的三轮真跑。
+
+**AC4 的可证伪性读数（在 probe 的真载体 `/tmp/ac1020-probe-carrier.json` 上逐臂只改一处，criterion 从 goals 读出；载体与两个 peer 的 run 载体已拷进 `/tmp/ac1020-ac4/`）**：
+
+- base（未改）⇒ **exit 0**，stdout `{"workspaces":2,"realRoots":["supplied-1","supplied-2"]}`；拷贝到的 peer run 载体：`.../peers/supplied-1/.quay/semantic-cache/warmup/wsw-1797757820415-1v1cvk`、`.../supplied-2/.../wsw-1797757820571-q2x7ro`。
+- (a1) 删掉一行 ⇒ **exit 3**，`NOT-EVALUATED: warmup.workspaces has 1 entries (need >=2)` —— 判据自身的 ≥2 行守卫先于 real-root 计数，所以不是 AC 写的 exit 1（故 AC4 不勾）。
+- (a2) 保留 2 行但移除其中一行的真实根材料（`tasks/`）⇒ **exit 1**，`UNMET: only 1 of 2 warmup workspaces is a REAL project root (declared kinds: operator-supplied,operator-supplied) — …`。
+- (b) 一行 `kind → generated-fixture` ⇒ **exit 1**，`UNMET: only 1 of 2 … (declared kinds: operator-supplied,generated-fixture)`。
+- (c) 删 `warmup.workspaces` ⇒ **exit 3**，`NOT-EVALUATED: warmup.workspaces has undefined entries (need >=2)`。
+- 还原同一临时根 ⇒ **exit 0**（同上 stdout）。
+
+**DoD1 重算对照（probe 载体两行；第三方 `loadConfig` + `.md` 计数 + `readTaskSnapshot`）**：
+
+| row | root | configPresent | providerTasksDir | tasksDirInsideRoot | taskCount | readTaskSnapshot 条数 | realRoot |
+|---|---|---|---|---|---|---|---|
+| supplied-1 | /home/yale/work/ads-knowledge-space | true | /home/yale/work/ads-knowledge-space/tasks | true | 3 | 3 | = `fs.realpathSync(root)` |
+| supplied-2 | /home/yale/work/flare-ext | true | /home/yale/work/flare-ext/tasks | true | 9 | 9 | = `fs.realpathSync(root)` |
+
+逐字段 `equal` 全 true；三组 peer 的三种输入（pitlane+plantuml-js / flare-av-demo+quay-dsi / ads+flare-ext）写出三组不同的 `root`，⛔ 不是常量、也不是从声明回显（声明面是另一次测的）。
+
+**DoD2**：`ls plugin/scripts | wc -l` = **511** = `git show develop:plugin/scripts | wc -l`（零新脚本、零新载体路径、`.gitignore` 未改）。两处 peer 自身载体（各根 `find … -maxdepth 1 -name 'wsw-*' | wc -l` = 1，无跨根写入）：
+
+- `/home/yale/work/ads-knowledge-space/.quay/semantic-cache/warmup/wsw-1797757820415-1v1cvk/{run.json,snapshot.json,journal.jsonl}`
+- `/home/yale/work/flare-ext/.quay/semantic-cache/warmup/wsw-1797757820571-q2x7ro/{run.json,snapshot.json,journal.jsonl}`
+
+**DoD3 运行时声明（逐字；⛔ 本会话未写进仓根 `.quay/config.yml`）**：
+
+```yaml
+loop:
+  coldstart_carrier:
+    enabled: true
+    workspaces:
+      - /home/yale/work/ads-knowledge-space
+      - /home/yale/work/flare-ext
+```
+
+`git check-ignore -v .quay/config.yml` ⇒ `.gitignore:649:/.quay/config.yml` ⇒ 它是运行时声明，不是 git 交付物；真跑产物（`.quay/report-goal-920-coldstart.json`、`.quay/coldstart/`）同被既有 `.gitignore:872-873` 覆盖。未声明负控制（新 producer 真跑，`--no-production-run`，零 model call）carrier 原文：`"no real project roots declared (fixtures only)"`（`warmup.reasons` 逐字，`evaluated=false`，rows=0）。
+
+**DoD4 修复前后同形合成根**：before（旧 `kind` 标签，两个只有空 `tasks/` 的根）⇒ criterion **exit 0** `{"workspaces":2,"realRoots":["a","b"]}`；after（同一 `/tmp/ac1020-dod4/before/{a,b}` 经新 producer：`--workspace /tmp/ac1020-dod4/before/a --workspace /tmp/ac1020-dod4/before/b`）⇒ rows `generated-fixture`（`evidence:null`）+ `warmup.reasons` 逐根点名 `no <root>/.quay/config.yml — a bare directory is not a workspace`，criterion **exit 1** `UNMET: only 0 of 2 … (declared kinds: generated-fixture,generated-fixture)`。
 
 ## Touches
 
@@ -133,3 +192,10 @@ cantus       tasks=65    .quay/config.yml=yes
 - plugin/test/coldstart-warmup-carrier.test.mjs
 - plugin/test/coldstart-carrier-routine.test.mjs
 - tasks/gap-ac1020-coldstart-real-project-roots.md
+
+## Blocker
+
+**2026-12-20T09:27:32.458Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/10，剩余未勾 10）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
