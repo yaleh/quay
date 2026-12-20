@@ -347,15 +347,22 @@ export function deriveCohort(events) {
 
     // The tail after the last accepted delivery (or the whole task when it never delivered) is
     // an OPEN episode. It is where "never landed" lives, and it must be counted, never dropped.
-    const tail = evs.slice(cursor).filter((t) => t[1] !== "done" || t[2] === ACCEPTED_DONE_ACTOR);
+    // The raw tail is used on purpose: filtering the rows would make `done-not-accepted` an
+    // unreachable bucket (hard rule 4 — a bucket that cannot be non-zero is not a measurement).
+    const tail = evs.slice(cursor);
     if (!tail.some((t) => t[1] === "ready")) continue; // no post-delivery ready work: nothing open
-    const lastState = tail.length ? tail[tail.length - 1][1] : null;
-    if (lastState === "ready") censoring["open-at-carrier-end"].push({ task, since: tail[tail.length - 1][0] });
-    else if (lastState === "todo") censoring["withdrawn-todo"].push({ task, since: tail[tail.length - 1][0] });
-    else if (lastState === "needs-human") censoring["withdrawn-needs-human"].push({ task, since: tail[tail.length - 1][0] });
-    else if (lastState === "superseded") censoring["withdrawn-superseded"].push({ task, since: tail[tail.length - 1][0] });
-    else if (lastState === "done") censoring["done-not-accepted"].push({ task, since: tail[tail.length - 1][0] });
-    else censoring.unclassified.push({ task, since: tail[tail.length - 1][0], lastState });
+    const last = tail[tail.length - 1];
+    const lastState = last[1];
+    if (lastState === "ready") censoring["open-at-carrier-end"].push({ task, since: last[0] });
+    else if (lastState === "todo") censoring["withdrawn-todo"].push({ task, since: last[0] });
+    else if (lastState === "needs-human") censoring["withdrawn-needs-human"].push({ task, since: last[0] });
+    else if (lastState === "superseded") censoring["withdrawn-superseded"].push({ task, since: last[0] });
+    else if (lastState === "done" && isAcceptedDone(last)) {
+      // By construction the cursor sits after the task's LAST accepted done, so an accepted done
+      // here means the episode walk is broken. Fail closed rather than inventing a bucket.
+      censoring.unclassified.push({ task, since: last[0], lastState: "accepted-done-in-open-tail" });
+    } else if (lastState === "done") censoring["done-not-accepted"].push({ task, since: last[0] });
+    else censoring.unclassified.push({ task, since: last[0], lastState });
   }
 
   const censoringCounts = {};

@@ -1,19 +1,19 @@
 {
  "schema": "quay.goal925-typical-delivery-measurement-contract",
  "schemaVersion": 1,
- "generatedAt": "2026-12-20T17:23:19.140Z",
+ "generatedAt": "2026-12-20T17:28:27.439Z",
  "generatedBy": "scripts/analysis/goal925-measurement-contract.mjs --measure --live-root /data/home/yale/work/quay",
  "task": "gap-goal925-typical-delivery-measurement-contract",
  "goalAc": "AC-1028",
  "goal": "GOAL-925",
  "window": {
   "start": "2026-10-08T23:30:43.072Z",
-  "end": "2026-12-20T17:15:20.042Z",
-  "days": 72.739317,
+  "end": "2026-12-20T17:24:26.414Z",
+  "days": 72.745641,
   "timezone": "UTC",
   "utc8": {
    "start": "2026-10-09T07:30:43+08:00",
-   "end": "2026-12-21T01:15:20+08:00"
+   "end": "2026-12-21T01:24:26+08:00"
   },
   "why": "the window is the FULL observed span of the event carrier: no head or tail is truncated, so no delivery is excluded by a window choice made after the data was seen"
  },
@@ -155,35 +155,35 @@
   "events": {
    "path": ".quay/task-status-events.jsonl",
    "selection": "every task-status-event row with a task id, a `to` state and an instant, EXCEPT creation rows (from=null, to=todo); projected to one tuple per transition [timestamp, to, actor(only on done), commit(only on done)]",
-   "recordCount": 2536,
-   "rowsRead": 3462,
+   "recordCount": 2537,
+   "rowsRead": 3463,
    "skippedRows": {
     "unprojectable": 926,
     "noTaskId": 0
    },
    "firstRecordAt": "2026-10-08T23:30:43.072Z",
-   "lastRecordAt": "2026-12-20T17:15:20.042Z",
-   "sha256": "8d46a9ca49677a86515e32fa56d9c70c4f7179d01a5ec2614ebe5eb34432a67d",
-   "rawSha256": "e429796fa6f1f0b11607454139c7a9845764937c7ce8ebb207c9c25f8e8c2a1c",
-   "rawBytes": 2710621,
+   "lastRecordAt": "2026-12-20T17:24:26.414Z",
+   "sha256": "9bd962bab3304228c7bcd303aa4413da02823368cbc497e5e6dc5cccd7a71c7f",
+   "rawSha256": "fb984c3e725d186f1918af98f965e861d46408e19f8ec125ade7a8b5887e001d",
+   "rawBytes": 2711399,
    "why": "the lifecycle carrier is the ONLY authoritative record of the ready entry and the accepted done-flip; the worker/fan-in carriers record attempts, not status"
   },
   "fanIn": {
    "path": ".quay/fan-in-validated-candidates.jsonl",
    "selection": "candidate-landed / validated-candidate rows carrying baseSha and candidateSha, latest per task",
-   "recordCount": 521,
+   "recordCount": 524,
    "why": "the landed candidate's own diff is the only carrier-side record of how much code a delivery changed"
   },
   "verification": {
    "path": ".quay/verification-round.jsonl",
    "selection": "rounds carrying taskId and buckets, latest per task",
-   "recordCount": 50,
+   "recordCount": 51,
    "why": "the suite bucket composition of a task's verification round is the only carrier-side record of its test tier"
   },
   "pool": {
    "path": ".quay/worker-round.jsonl",
    "selection": "worker-round rows carrying `pool`, grouped by UTC day (median/max)",
-   "recordCount": 2077,
+   "recordCount": 2079,
    "why": "pool depth is the supply context for the reading; it is a covariate and is never reported as a delivery duration"
   }
  },
@@ -10455,6 +10455,12 @@
      "ready",
      null,
      null
+    ],
+    [
+     "2026-12-20T17:24:26.414Z",
+     "done",
+     "fan-in",
+     "3516ee10046a510ccdb22bee81f3a9fc4bb81e97"
     ]
    ],
    "gap-meta-producerbindingguard": [
@@ -18018,6 +18024,7 @@
     "gap-meta-pendingadjudication": "4-8",
     "gap-meta-primitives-drift-check": "1-3",
     "gap-meta-priorreasoning": "1-3",
+    "gap-meta-producer-attempt-key": "1-3",
     "gap-meta-producerbindingguard": "4-8",
     "gap-meta-readcapacityrounds": "1-3",
     "gap-meta-readgoalnextcarrier": "1-3",
@@ -19279,6 +19286,15 @@
      "candidateSha": "7d693d6ce0e18c65155359ceaaced850fe182319",
      "source": "validated-candidate"
     },
+    "gap-meta-producer-attempt-key": {
+     "added": 141,
+     "deleted": 12,
+     "total": 153,
+     "binaryFiles": 0,
+     "baseSha": "8badd7edc03c4e30839ebd3a05532dee18a9481d",
+     "candidateSha": "0a6aa8e1377b30ab11d26801bce1f0d8e9c8eee8",
+     "source": "validated-candidate"
+    },
     "gap-meta-readcapacityrounds": {
      "added": 127,
      "deleted": 13,
@@ -19984,6 +20000,7 @@
     "gap-meta-extractrouteddispositiondecisions": "M",
     "gap-meta-goalacfromevidencekey-2": "M",
     "gap-meta-pendingadjudication": "M",
+    "gap-meta-producer-attempt-key": "M",
     "gap-meta-ready-pool-apply-overhead-ab-refresh-routine": "M",
     "gap-meta-requestedroleset": "P+M",
     "gap-meta-runcoldstartcarrierround": "M",
@@ -20089,7 +20106,7 @@
       "max": 14
      },
      "2026-12-20": {
-      "n": 310,
+      "n": 311,
       "median": 0,
       "max": 15
      }
@@ -20107,7 +20124,7 @@
    "role": "delivered-latency",
    "unit": "ms",
    "cohort": "accepted-deliveries (fan-in landed, commit-bearing)",
-   "n": 906,
+   "n": 907,
    "state": "evaluated",
    "primary": {
     "quantile": "p50",
@@ -20136,23 +20153,23 @@
   "definition": "Every fan-in accepted done-flip recorded in .quay/task-status-events.jsonl (to=done, actor.kind=fan-in, evidence.commit present) whose task has a joinable ready entry in the same delivery episode. The cohort is observational: it is formed from the tasks the production loop actually ran, in their natural arrival order.",
   "summary": {
    "tasksInRecords": 1082,
-   "acceptedDeliveries": 923,
-   "cohortDeliveries": 906,
+   "acceptedDeliveries": 924,
+   "cohortDeliveries": 907,
    "unjoinableDeliveries": 17,
    "exclusions": {
     "doneNotAccepted": 65,
     "acceptedWithoutCommit": 0
    },
    "censoring": {
-    "open-at-carrier-end": 179,
+    "open-at-carrier-end": 163,
     "withdrawn-todo": 0,
-    "withdrawn-needs-human": 6,
+    "withdrawn-needs-human": 3,
     "withdrawn-superseded": 6,
-    "done-not-accepted": 0,
+    "done-not-accepted": 18,
     "unclassified": 0
    },
    "quantiles": {
-    "n": 906,
+    "n": 907,
     "p50": 3137985,
     "p90": 24980944,
     "p95": 114514031
@@ -20322,11 +20339,11 @@
    "acceptedWithoutCommitSample": []
   },
   "censoring": {
-   "open-at-carrier-end": 179,
+   "open-at-carrier-end": 163,
    "withdrawn-todo": 0,
-   "withdrawn-needs-human": 6,
+   "withdrawn-needs-human": 3,
    "withdrawn-superseded": 6,
-   "done-not-accepted": 0,
+   "done-not-accepted": 18,
    "unclassified": 0
   },
   "censoringDetail": {
@@ -20335,7 +20352,6 @@
     "CS-F",
     "CS-G",
     "DIR-132",
-    "DIR-133",
     "EPIC-READY-ALL-DONE",
     "EPIC-READY-CHILD-TODO",
     "GAME-B",
@@ -20362,7 +20378,6 @@
     "gap-architecture-discovery-shadow-space-and-time-not-in-repo",
     "gap-architecture-evidence-store-and-decision-memory",
     "gap-architecture-hypothesis-generation-shadow-stage-not-in-repo",
-    "gap-build-dist-missing-gomemlimit-unbounded-esbuild-service",
     "gap-ci-runner-container-needs-user-systemd",
     "gap-ci-runner-container-not-recycled-state-leaks-across-jobs",
     "gap-cli-lanes-json-verb-for-gantt-consumers",
@@ -20370,7 +20385,6 @@
     "gap-cross-project-resource-gate-no-declarative-quota-or-shared-slot",
     "gap-dashboard-kernel-export-for-cross-project-reuse",
     "gap-dashboard-kernel-not-packaged-in-plugin-artifact",
-    "gap-default-suite-excludes-real-builds",
     "gap-direct-to-develop-bypass-check-git-fixture-cost",
     "gap-direct-to-develop-bypass-check-per-commit-git-subprocess-cost",
     "gap-discovery-capability-gain-same-budget-open-exploration",
@@ -20399,7 +20413,6 @@
     "gap-errorsignature-merges-different-exit-codes",
     "gap-evidence-store-cannot-record-discovery-verdicts-and-counterexamples",
     "gap-fan-in-lock-hold-pairing-two-divergent-keys",
-    "gap-fan-in-lock-recheck-worktree-absent-already-landed",
     "gap-fanin-suite-gate-no-baseline-equivalent-exception",
     "gap-full-suite-runner-dedupe-memory-envelope-to-probe",
     "gap-full-suite-runner-memory-max-host-derived-envelope",
@@ -20415,11 +20428,8 @@
     "gap-goal033-driver-control-and-vocab-to-core",
     "gap-goal033-merge-and-postmerge-verify",
     "gap-goal033-selfhost-and-archguard-evidence",
-    "gap-goal908-add-exit-conditions",
-    "gap-goal911-exit-condition3-unencapsulated-e2e-uncovered",
     "gap-goal925-stage-carrier-coverage",
     "gap-goal925-typical-delivery-measurement-contract",
-    "gap-host-doctor-agy-canonical-skill-names",
     "gap-hypgen-has-no-fingerprint-source-for-code-duplication-recall",
     "gap-hypgen-inventory-lacks-import-provenance-so-reuse-reads-as-duplication",
     "gap-hypgen-mechanical-shared-implementation-layer-false-refutes",
@@ -20434,21 +20444,13 @@
     "gap-init-summary-workspace-ready-prints-parent-dir",
     "gap-init-ts-names-both-batch-roles",
     "gap-init-worktree-root-default-written-unnormalized",
-    "gap-meta-call-ac-918-goal-911",
-    "gap-meta-call-lift-or-explicitly-park-the-20h-delibera",
-    "gap-meta-call-sync-promotion-c-quote-doc-develop-todo",
-    "gap-meta-call-unpark-gap-ci-self-hosted-runner-shares-",
-    "gap-meta-call-worker-12-ac-255",
     "gap-meta-deciderefreshdefer",
     "gap-meta-driver-admission-gates-pass-when-they-cannot-know",
     "gap-meta-driver-minimal-production-liveness-check",
     "gap-meta-driver-offline-replay-corpus-goal030-033",
     "gap-meta-driver-self-health-backtest",
     "gap-meta-driver-snapshot-tracked-changes-reference-error",
-    "gap-meta-producer-attempt-key",
     "gap-model-batch-inventory",
-    "gap-official-dist-delivery-acceptance-resource-optimization-quay-ccui-clean-host",
-    "gap-oom-classify-spec-inline-and-touches",
     "gap-open-discovery-findings-into-portfolio-experience",
     "gap-open-discovery-method-guidance-active-shadow",
     "gap-open-semantic-discovery-routine-track",
@@ -20495,7 +20497,6 @@
     "gap-self-report-vocab-audit-check-pattern-tables-diverge",
     "gap-semantic-report-plane-baseline",
     "gap-stop-terminal-reason-hardcodes-attributed-none-to-a-file",
-    "gap-suite-esbuild-lock-contention-and-closure-reuse",
     "gap-systemd-scope-probe-params-differ-from-real-scope",
     "gap-task-status-events-contract-v1-all-driver-writers",
     "gap-worker-blocker-reason-invisible-on-the-board",
@@ -20514,11 +20515,8 @@
    "withdrawn-todo": [],
    "withdrawn-needs-human": [
     "gap-ac1020-coldstart-real-project-roots",
-    "gap-ac270-master-moved-to-untagged-workflow-commits",
-    "gap-fan-in-ff-failure-touches-starvation",
     "gap-goal920-latest-promotion-model-citation-gate",
-    "gap-goal924-ac-activation-blocked-by-missing-test-carriers",
-    "gap-host-release-and-user-scope-install"
+    "gap-goal924-ac-activation-blocked-by-missing-test-carriers"
    ],
    "withdrawn-superseded": [
     "gap-ac334-standing-criterion-too-slow-after-bundle-pool-narrowed-to-2",
@@ -20528,7 +20526,26 @@
     "gap-task-status-event-create-lacks-title-and-goal-ac",
     "quay-dsi-consumer-snapshot"
    ],
-   "done-not-accepted": [],
+   "done-not-accepted": [
+    "DIR-133",
+    "gap-ac270-master-moved-to-untagged-workflow-commits",
+    "gap-build-dist-missing-gomemlimit-unbounded-esbuild-service",
+    "gap-default-suite-excludes-real-builds",
+    "gap-fan-in-ff-failure-touches-starvation",
+    "gap-fan-in-lock-recheck-worktree-absent-already-landed",
+    "gap-goal908-add-exit-conditions",
+    "gap-goal911-exit-condition3-unencapsulated-e2e-uncovered",
+    "gap-host-doctor-agy-canonical-skill-names",
+    "gap-host-release-and-user-scope-install",
+    "gap-meta-call-ac-918-goal-911",
+    "gap-meta-call-lift-or-explicitly-park-the-20h-delibera",
+    "gap-meta-call-sync-promotion-c-quote-doc-develop-todo",
+    "gap-meta-call-unpark-gap-ci-self-hosted-runner-shares-",
+    "gap-meta-call-worker-12-ac-255",
+    "gap-official-dist-delivery-acceptance-resource-optimization-quay-ccui-clean-host",
+    "gap-oom-classify-spec-inline-and-touches",
+    "gap-suite-esbuild-lock-contention-and-closure-reuse"
+   ],
    "unclassified": []
   },
   "deliveryColumns": [
@@ -25303,6 +25320,16 @@
     "7d693d6ce0e18c65155359ceaaced850fe182319"
    ],
    [
+    "gap-meta-producer-attempt-key",
+    "2026-12-20T16:41:19.368Z",
+    "2026-12-20T17:24:26.414Z",
+    2587046,
+    0,
+    0,
+    0,
+    "3516ee10046a510ccdb22bee81f3a9fc4bb81e97"
+   ],
+   [
     "gap-meta-producerbindingguard",
     "2026-12-13T17:05:10.882Z",
     "2026-12-13T18:19:04.762Z",
@@ -29609,8 +29636,8 @@
    "name": "touches",
    "state": "evaluated",
    "coverage": {
-    "available": 906,
-    "cohort": 906,
+    "available": 907,
+    "cohort": 907,
     "fraction": 1,
     "partial": false
    },
@@ -29618,9 +29645,9 @@
    "groups": [
     {
      "value": "1-3",
-     "n": 294,
+     "n": 295,
      "state": "evaluated",
-     "p50": 2545981,
+     "p50": 2553327,
      "p90": 15894227,
      "p95": 43039152,
      "cause": null
@@ -29662,9 +29689,9 @@
    "name": "changedLines",
    "state": "evaluated",
    "coverage": {
-    "available": 200,
-    "cohort": 906,
-    "fraction": 0.220751,
+    "available": 201,
+    "cohort": 907,
+    "fraction": 0.22161,
     "partial": true
    },
    "minSampleForQuantile": 5,
@@ -29680,9 +29707,9 @@
     },
     {
      "value": "51-200",
-     "n": 44,
+     "n": 45,
      "state": "evaluated",
-     "p50": 2240914,
+     "p50": 2486352,
      "p90": 7528307,
      "p95": 17387337,
      "cause": null
@@ -29715,9 +29742,9 @@
    "name": "testTier",
    "state": "evaluated",
    "coverage": {
-    "available": 39,
-    "cohort": 906,
-    "fraction": 0.043046,
+    "available": 40,
+    "cohort": 907,
+    "fraction": 0.044101,
     "partial": true
    },
    "minSampleForQuantile": 5,
@@ -29733,9 +29760,9 @@
     },
     {
      "value": "M",
-     "n": 13,
+     "n": 14,
      "state": "evaluated",
-     "p50": 4777175,
+     "p50": 4073753,
      "p90": 9669507,
      "p95": 14003777,
      "cause": null
@@ -29852,7 +29879,7 @@
       "max": 14
      },
      "2026-12-20": {
-      "n": 310,
+      "n": 311,
       "median": 0,
       "max": 15
      }
@@ -29871,11 +29898,11 @@
   },
   {
    "reading": "strata.changedLines",
-   "cause": "706 of 906 cohort deliveries carry no value for this stratum — read as NOT-EVALUATED, never as a zero-length change: no .quay/fan-in-validated-candidates.jsonl row (baseSha/candidateSha) for the task inside the carrier's retention window"
+   "cause": "706 of 907 cohort deliveries carry no value for this stratum — read as NOT-EVALUATED, never as a zero-length change: no .quay/fan-in-validated-candidates.jsonl row (baseSha/candidateSha) for the task inside the carrier's retention window"
   },
   {
    "reading": "strata.testTier",
-   "cause": "867 of 906 cohort deliveries carry no value for this stratum — read as NOT-EVALUATED, never as a zero-length change: no .quay/verification-round.jsonl round for the task inside the carrier's retention window"
+   "cause": "867 of 907 cohort deliveries carry no value for this stratum — read as NOT-EVALUATED, never as a zero-length change: no .quay/verification-round.jsonl round for the task inside the carrier's retention window"
   },
   {
    "reading": "stageDecomposition",
