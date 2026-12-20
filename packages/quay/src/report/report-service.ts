@@ -48,6 +48,7 @@ import {
 } from "../core/semantic-warmup-carriers.ts";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { diffSnapshotToTasks, freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, sha256Hex, REPORT_LAYOUT, type FrozenSnapshot, type SnapshotDiff, type SnapshotReadState } from "./report-snapshot.ts";
 import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-planner.ts";
@@ -1130,6 +1131,66 @@ export function buildGoalCarrierStates(options: GoalCarrierStatesOptions): GoalC
   return { failure, cancellation, usage, deferred };
 }
 
+/** AC-1012: the ONE source that writes the GOAL-920 carrier. Named here (not re-derived by a
+ *  reader) so 「who produced this carrier」 has a single definition. */
+export const GOAL_CARRIER_PRODUCER_REL = "packages/quay/src/report/report-service.ts";
+
+/** AC-1012: WHICH source blob wrote this carrier. Same shape as the sibling invariant on
+ *  `.quay/throughput-ab.json` (AC-977/AC-982, `plugin/scripts/throughput-ab.ts`): the block is
+ *  NEVER omitted, and `producerSha` is READ at each build (⛔ never a constant). Two states, and only
+ *  two, on the write side:
+ *    bound    ⇒ `producerSha` is a 40-hex blob id read from `<root>/report-service.ts`
+ *    unbound  ⇒ `producerSha: null` + `reason: "producer-identity-unavailable"`
+ *  ⛔ `null` never becomes 40 zeros: an unreadable identity stays unreadable, and the READER
+ *  (`readGoalCarrier`) distinguishes it from a legacy carrier that carries no block at all
+ *  (`absent` — 硬规则 3b). */
+export interface ProducerBinding {
+  producerPath: string;
+  producerSha: string | null;
+  /** `null` when bound; the named token when the identity could not be read. */
+  reason: string | null;
+  rule: string;
+}
+
+/** Read the carrier producer's identity from the carrier's own `root`. Never throws: an absent file
+ *  or an unusable reading becomes `null` + the named reason, with the block intact
+ *  （「读不到」 ≠ 「没有这个块」—— the omission is exactly the legacy shape AC-1012 forbids). */
+export function buildGoalCarrierProducerBinding(root: string): ProducerBinding {
+  let producerSha: string | null = null;
+  let reason: string | null = null;
+  try {
+    // ⛔ NOT `execFileSync("git", ["hash-object", …])`. The report layer is SPAWN-FREE by standing
+    // invariant: `plugin/test/quay-report-map-reduce-replay.test.mjs` arm F and
+    // `plugin/test/quay-report-claude-map-reduce-replay.test.mjs` arm C assert that these five
+    // modules (this one included) import no `node:child_process` and make no process-launch call —
+    // `report/` has exactly ONE gated process site, `report-model-call.ts`, and it launches the
+    // MODEL, not git.
+    // The side suite caught the earlier `execFileSync` here as a task-introduced red, and it was
+    // right: a producer identity that only a spawn can read makes the report layer depend on a
+    // process it promised not to own. But the identity does not NEED a process — a git blob id is a
+    // pure function of the bytes: `sha1("blob <len>" NUL + content)`, bit-for-bit what
+    // `git hash-object <file>` prints for an unfiltered path. So it is still READ at each build from
+    // the carrier's own root (⛔ never a constant), and the test's ORACLE stays real `git
+    // hash-object`: the arms assert strict equality against it, also after the producer's bytes
+    // change. A filter-converted checkout (CRLF) would diverge — and on such a host the honest
+    // answer is this same named `null`+reason, not a silently different id.
+    const bytes = fs.readFileSync(path.join(root, GOAL_CARRIER_PRODUCER_REL));
+    producerSha = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+  } catch {
+    reason = "producer-identity-unavailable";
+  }
+  return {
+    producerPath: GOAL_CARRIER_PRODUCER_REL,
+    producerSha,
+    reason,
+    rule:
+      `producerSha is the git blob id of <root>/` + GOAL_CARRIER_PRODUCER_REL + ` (sha1 of the on-disk bytes, the same id ` +
+      "`git hash-object` answers) read at each build; " +
+      "it is the blob identity of the source that wrote this carrier, not a constant — a carrier " +
+      "whose producer changed since it was written must not read as current",
+  };
+}
+
 export interface GoalReportCarrier {
   schema: typeof REPORT_GOAL_CARRIER_SCHEMA;
   goal: typeof REPORT_GOAL_CARRIER_GOAL;
@@ -1147,6 +1208,11 @@ export interface GoalReportCarrier {
    *  records what its caller declares — it never invents a cadence (硬规则 4: a value that cannot
    *  fail is not a measurement; a self-declared default would be exactly that). */
   refreshIntervalMinutes: number | null;
+  /** AC-1012: the identity of the source that WROTE this carrier (`report-service.ts`). Always
+   *  present in documents written from here on — a reader can therefore tell a current carrier from
+   *  one written before the writer changed (`producerSha` differs) and from a legacy carrier that
+   *  predates the block entirely (`producerBindingState: "absent"`). */
+  producerBinding: ProducerBinding;
   maintenance: GoalCarrierMaintenance;
   report: GoalCarrierReport;
   delivery: GoalCarrierDelivery;
@@ -1326,6 +1392,9 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
     refreshIntervalMinutes: typeof options.refreshIntervalMinutes === "number" && Number.isFinite(options.refreshIntervalMinutes) && options.refreshIntervalMinutes > 0
       ? options.refreshIntervalMinutes
       : null,
+    // AC-1012: read (not declared, not constant) from the producer in THIS carrier's root — the
+    // block is written unconditionally, so its absence always means 「an older writer」.
+    producerBinding: buildGoalCarrierProducerBinding(root),
     maintenance,
     report: reportBlock,
     delivery,
@@ -1343,7 +1412,7 @@ export function writeGoalCarrier(root: string, carrier: GoalReportCarrier): { pa
   return { path: file, written: true };
 }
 
-function isGoalCarrierDocument(value: unknown): boolean {
+export function isGoalCarrierDocument(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const rec = value as Record<string, unknown>;
   return (
@@ -1357,6 +1426,53 @@ function isGoalCarrierDocument(value: unknown): boolean {
 
 export type GoalCarrierReadState = "ok" | "absent" | "unreadable";
 
+/** AC-1012: the producer-binding reading. THREE values, ⛔ never a boolean (硬规则 3b):
+ *    bound    ⇒ the carrier names a 40-hex producer blob
+ *    unbound  ⇒ the carrier HAS the block but its `producerSha` is not a readable blob id
+ *    absent   ⇒ the carrier carries no block at all (written before AC-1012, or no carrier)
+ * 「block absent」 and 「identity unreadable」 are different facts about different writers, and
+ * neither is 「current」: only `bound` + a sha equal to the on-disk producer is. */
+export type ProducerBindingState = "bound" | "unbound" | "absent";
+
+/** A carrier that is absent / unreadable / not a carrier document has no producer block to read:
+ *  `absent` with the file-level reason (⛔ never silently 「bound」). */
+function absentProducerBinding(reason: string): { producerSha: null; producerBindingState: ProducerBindingState; producerBindingReason: string } {
+  return { producerSha: null, producerBindingState: "absent", producerBindingReason: reason };
+}
+
+/** Read a carrier's `producerBinding` block without trusting it blindly: a missing block is
+ *  `absent` (legacy writer), a block whose `producerSha` is not 40-hex is `unbound`, and only a
+ *  40-hex sha is `bound`. Every non-`bound` state carries a NAMED reason — a reader must be able to
+ *  say WHY the identity is unusable without re-parsing the document. */
+function readProducerBinding(
+  value: unknown,
+  where: string,
+): { producerSha: string | null; producerBindingState: ProducerBindingState; producerBindingReason: string | null } {
+  if (value === undefined || value === null) {
+    return absentProducerBinding(
+      `${where} carries no producerBinding — a carrier written by an older ${GOAL_CARRIER_PRODUCER_REL} is indistinguishable from a current one`,
+    );
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return {
+      producerSha: null,
+      producerBindingState: "unbound",
+      producerBindingReason: `${where} has producerBinding=${JSON.stringify(value)}, which is not an object`,
+    };
+  }
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.producerSha === "string" && /^[0-9a-f]{40}$/.test(rec.producerSha)) {
+    return { producerSha: rec.producerSha, producerBindingState: "bound", producerBindingReason: null };
+  }
+  const named = typeof rec.reason === "string" && rec.reason.trim() !== "" ? rec.reason : null;
+  return {
+    producerSha: null,
+    producerBindingState: "unbound",
+    producerBindingReason:
+      named ?? `${where} has producerBinding.producerSha=${JSON.stringify(rec.producerSha ?? null)} — the producer identity is unreadable`,
+  };
+}
+
 /** The carrier read, WITH its four-state block. `states` is never null: a carrier that is absent,
  *  unreadable, or written before the block existed reads as four `not-evaluated` entries with the
  *  reason — ⛔ never as four `none`s (「块缺席」 and 「四态皆正常」 must not be the same value). */
@@ -1365,6 +1481,11 @@ export interface GoalCarrierRead {
   carrier: GoalReportCarrier | null;
   reason: string | null;
   states: GoalCarrierStates;
+  /** AC-1012: the carrier's own `producerBinding.producerSha` when it is a readable blob id. */
+  producerSha: string | null;
+  producerBindingState: ProducerBindingState;
+  /** Why the binding is absent/unbound (null ⇔ bound). */
+  producerBindingReason: string | null;
 }
 
 /** Read a carrier's `states` block WITHOUT trusting it blindly: a malformed/missing block reads as
@@ -1401,28 +1522,34 @@ export function readGoalCarrier(root: string): GoalCarrierRead {
   const file = path.join(root, REPORT_LAYOUT.goalCarrierFile);
   if (!fs.existsSync(file)) {
     const reason = `no report goal carrier at ${REPORT_LAYOUT.goalCarrierFile}`;
-    return { state: "absent", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
+    return { state: "absent", carrier: null, reason, states: notEvaluatedGoalStates(reason), ...absentProducerBinding(reason) };
   }
   let raw: string;
   try {
     raw = fs.readFileSync(file, "utf8");
   } catch (e) {
     const reason = `unreadable: ${(e as Error).message}`;
-    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
+    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason), ...absentProducerBinding(reason) };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
     const reason = `unparseable JSON: ${(e as Error).message}`;
-    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
+    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason), ...absentProducerBinding(reason) };
   }
   if (!isGoalCarrierDocument(parsed)) {
     const reason = `not a ${REPORT_GOAL_CARRIER_SCHEMA} document for ${REPORT_GOAL_CARRIER_GOAL}`;
-    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
+    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason), ...absentProducerBinding(reason) };
   }
   const carrier = parsed as GoalReportCarrier;
-  return { state: "ok", carrier, reason: null, states: readStatesBlock(carrier.states, REPORT_LAYOUT.goalCarrierFile) };
+  return {
+    state: "ok",
+    carrier,
+    reason: null,
+    states: readStatesBlock(carrier.states, REPORT_LAYOUT.goalCarrierFile),
+    ...readProducerBinding(carrier.producerBinding, REPORT_LAYOUT.goalCarrierFile),
+  };
 }
 
 /**

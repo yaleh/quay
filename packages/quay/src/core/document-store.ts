@@ -28,6 +28,7 @@ import {
   makeAssertSafeStatus,
   makeAssertSafeId,
   walkCarrierStore,
+  getCarrierById,
 } from "./frontmatter-store-base.ts";
 import { commitKindFile } from "./store-commit.ts";
 
@@ -87,16 +88,13 @@ export function createDocumentStore(docDir: string) {
   }
 
   function get(id: string) {
-    assertSafeId(id);
-    const file = fileNameForId(docDir, id);
-    if (!file) return null;
-    const p = path.join(docDir, file);
-    const { frontmatter, body } = parseFrontmatter(fs.readFileSync(p, "utf8"));
-    let updatedAt: number | undefined;
-    try {
-      updatedAt = fs.statSync(p).mtimeMs;
-    } catch { /* omit */ }
-    return toViewModel(frontmatter as DocFrontmatter, body, updatedAt);
+    return getCarrierById<DocViewModel>(id, {
+      dir: docDir,
+      assertSafeId,
+      parse: parseFrontmatter,
+      toViewModel: (frontmatter, body, updatedAt) =>
+        toViewModel(frontmatter as DocFrontmatter, body, updatedAt),
+    });
   }
 
   // gap-store-list-all-or-nothing-unparseable-file-kills-whole-listing: the

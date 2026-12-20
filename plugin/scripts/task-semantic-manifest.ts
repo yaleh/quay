@@ -40,6 +40,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import type { SemanticJobProvenance } from "../../packages/quay/src/core/profile-roles.ts";
 
 export const TASK_SEMANTIC_MANIFEST_REL = path.join(".quay", "semantic-cache", "routine", "manifest.json");
 export const TASK_SEMANTIC_MANIFEST_SCHEMA = "quay-task-semantic-round-manifest/v1";
@@ -99,6 +100,14 @@ export interface RoundManifest {
   startedAt: string;
   updatedAt: string;
   state: "running" | "interrupted" | "completed" | "failed";
+  /**
+   * WHICH JOB this round is and WHICH role/model it is spending calls as (GOAL-923 S2).
+   *
+   * ⛔ `null` ⇔ the caller recorded nothing (a manifest written before this field existed). It does
+   * NOT mean 「the default role」: a round that cannot resolve its role FAILS before this document is
+   * opened, so 「provenance absent」 and 「provenance is byte-default」 never share a reading.
+   */
+  provenance: SemanticJobProvenance | null;
   pass: number;
   shard: number;
   /** THE LAST ATTEMPT of this round (phase `attempt-start`/`attempt-end`). ⛔ The round's own end
@@ -182,6 +191,10 @@ export interface OpenRoundOptions {
   root: string;
   roundId: string;
   now: () => Date;
+  /** Which job/role/model this round spends its calls as. Recorded on the round head, so a round
+   *  that is read back LATER (a resume, or an operator looking at an interrupted manifest) can say
+   *  what it was, instead of the reader having to infer it from whichever code path is running now. */
+  provenance: SemanticJobProvenance | null;
   /** Candidate sections this round intends to attempt (identity + coordinates), in selection order. */
   candidates: ReadonlyArray<{ identity: string; taskId: string; slot: string; occurrence: number; fingerprint: string }>;
   /** A previous round to resume: its COMPLETED items keep their completed state (same fingerprint
@@ -241,6 +254,7 @@ export function openRoundManifest(opts: OpenRoundOptions): {
     startedAt: nowIso,
     updatedAt: nowIso,
     state: "running",
+    provenance: opts.provenance,
     pass,
     shard: 0,
     last: { attempt: 0, pass, shard: 0, at: nowIso, phase: "round-start", taskId: null, slot: null, occurrence: null, sectionKey: null },
