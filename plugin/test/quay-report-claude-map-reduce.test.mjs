@@ -56,7 +56,7 @@ const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT
 const { buildTaskSemanticKeys, workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { createSemanticStore } = await import(mod("packages/quay/src/semantic/semantic-store.ts"));
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
-const { readRun, readLatest, readReport } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { readRun, readLatest, readReport, RUN_STEPS } = await import(mod("packages/quay/src/report/report-run-store.ts"));
 
 const createdDirs = [];
 const tmp = (prefix) => {
@@ -385,6 +385,13 @@ test("F2 the service runs the REAL adapter shape: modelCalls>0, served model + u
   assert.equal(result.report.claims.every((c) => c.source === "model"), true, "the model's claims are what the report carries");
   assert.equal(result.run.modelCalls.length >= result.run.progress.modelCalls, true, "every attempt is on the manifest");
   assert.equal(result.run.modelCalls.every((r) => r.promptChars > 0 && r.startedAt && r.endedAt), true, "prompt chars + attempt bounds recorded");
+
+  // ── the phase ledger is a STARTED/COMPLETED PAIR per phase (task gap-ac1009) ──────────────
+  const recorded = result.run.phases.map((p) => `${p.phase}#${p.attempt}:${p.status ?? "completed"}`).sort();
+  const expected = [...RUN_STEPS].flatMap((step) => [`${step}#1:started`, `${step}#1:completed`]).sort();
+  assert.deepEqual(recorded, expected, "every phase is recorded when it STARTS and when it COMPLETES, one attempt each");
+  assert.equal(result.run.recovery, null, "a plain run carries NO recovery record");
+  assert.equal(result.run.executorPid, null, "a terminal run names no executor");
 
   // ── the resume run: same snapshot ⇒ every shard is reused, ZERO launcher calls ──
   const second = okSpawn();
