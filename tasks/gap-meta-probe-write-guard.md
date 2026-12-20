@@ -2,7 +2,7 @@
 id: gap-meta-probe-write-guard
 title: probe-write-guard must not void a whole meta-driver round when another
   driver writes a tracked task file during the probe
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
