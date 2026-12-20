@@ -1,7 +1,7 @@
 ---
 id: AC-1025
 title: Concurrent shared claims preserve Touches mutual exclusion
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-924
 criterion: node --test plugin/test/claim-overlap-race.test.mjs
@@ -24,6 +24,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-20T18:28:50.384Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
