@@ -1,0 +1,10 @@
+{
+  "_comment": "LOCAL byte-baseline for packages/quay/src/primitives/*.mjs. quay is the canonical home of these four modules: they were originally copied from quay-fleet, that upstream is retired, and packages/quay/src/primitives/PROVENANCE.md keeps the copy's history as a read-only record — there is no external repo left to read and nothing here points at one. Read by plugin/scripts/primitives-drift-check.ts, which compares ONLY the files below against these sha256 values, entirely inside this repo. An in-place edit MUST re-record that file's sha256 here in the SAME commit: that is a deliberate re-baseline (state the reason in PROVENANCE.md and the commit message), whereas editing this file alone to silence the check is exactly the drift it exists to catch.",
+  "localDir": "packages/quay/src/primitives",
+  "files": {
+    "pty-frame.mjs": "0e0934cfc16d3d47f852a4e4eff8c17309b445e74787c15d847e6b9bd85f963a",
+    "delivery-audit.mjs": "5da101bc15d135a9ecd2bc8ac97382424794673feeef31f2ef59e5b7e7f4d239",
+    "session-liveness.mjs": "f2a462a963efe17225a9c32bc58b7fdc6f8a930830417b0c8df1f56cf6a8dab4",
+    "session-schema.mjs": "36350484ebf0d366b49834f0ca7d59cfa1756af39fe06de7aefc9158263cb9b5"
+  }
+}

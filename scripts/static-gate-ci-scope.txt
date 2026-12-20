@@ -1,0 +1,40 @@
+# static-gate CI-scope declarations — the DECLARATION SURFACE for "this checker cannot be evaluated on CI".
+# tasks/gap-ci-unevaluable-guarders-input-or-exemption
+#
+# WHY THIS FILE EXISTS. Two checkers printed `STATIC_CHECK_NOT_EVALUATED: <name>` on EVERY CI run
+# (runs 49217579578 :1705-1706 and 49288369795 :1299-1300) while the same commit evaluated fine on the
+# active host. A line that appears every run and is always skipped by its readers makes a checker that
+# was NEVER evaluated on CI indistinguishable from one that was evaluated and passed — 硬规则 9
+# (visibility ≠ execution). The fix has two halves, and this file is the second one:
+#   ·「补输入」——a checker whose subject IS available in a clean checkout must be made READABLE there
+#     (that is `direct-to-develop-bypass-check`'s clone/ref-creation reflog form, fixed in the checker
+#     itself, ⛔ not here);
+#   ·「具名豁免」——a checker whose subject is structurally absent from a clean checkout is declared
+#     HERE: named, with a one-line why and with the executor that DOES evaluate it.
+#
+# ⛔ THIS IS NOT A SILENCER. checker-cost-lib.sh reads this file at run time:
+#   · a DECLARED checker that exits 3 (NOT-EVALUATED) no longer prints
+#     `STATIC_CHECK_NOT_EVALUATED: <name>`; it is listed instead in this run's not-evaluated list
+#     (`STATIC_GATE_NOT_EVALUATED_THIS_RUN: …`, auditable, still in the suite log);
+#   · an UNDECLARED checker that exits 3 STILL prints `STATIC_CHECK_NOT_EVALUATED: <name>` on every
+#     occurrence — so adding a line here is the ONLY way to quiet one, and that addition is a reviewable
+#     diff with a why attached (AC3's anti-cheat negative control).
+#
+# FORMAT (one declaration per line, `|`-separated, no spaces around the separator):
+#   <checker-name>|<ciScope>|<why — one line>|<executor — who DOES evaluate it>
+# Lines starting with `#` and blank lines are ignored. `ciScope` is a closed set for now:
+#   not-applicable — the checker's subject does not exist in a clean checkout (by design), so its
+#                    NOT-EVALUATED there is a TRUE statement about the checkout, not a gate failure.
+#
+# ⛔ Adding an entry for a checker whose subject IS available on CI is the wrong fix — supplement the
+# input instead (see `direct-to-develop-bypass-check`, which is deliberately ABSENT from this file).
+
+# The subject is a HISTORY FACT read from `.quay/gate-events.jsonl` — a gitignored, main-checkout
+# runtime carrier (the gate-event ledger of landings ⇒ `complete` GateEvents). A clean `git clone`
+# structurally has no such file (it is not tracked), so on CI the checker can only answer
+# `NOT-EVALUATED: 载体读不到`. Its real reader is the ACTIVE host: run_static_checks passes
+# `--root $main_root` precisely so it reads the production carrier, and the manager tick consumes the
+# non-block ledger (`readNonBlockLedger`). ⛔ Restoring it on CI would mean committing the runtime
+# ledger — i.e. changing the checker's subject from "yesterday's production landings" to "CI's own
+# clone", which is a different question, not the same one answered.
+gate-event-coverage-check|not-applicable|载体 <main_root>/.quay/gate-events.jsonl 是 gitignored 的主检出运行时状态，干净检出里结构上不存在 ⇒ 该判据的对象（production 落地史）在 CI 上不可得，exit 3 是关于该检出的**真**陈述|ACTIVE HOST：run_static_checks 每轮以 --root $main_root --days 1 执行（full-suite 静态相位）；manager tick 读其 non-block 台账（manager-tick-readings.ts gate_event_coverage_nonblock）
