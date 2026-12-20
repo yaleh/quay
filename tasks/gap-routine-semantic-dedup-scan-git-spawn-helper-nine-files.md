@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-git-spawn-helper-nine-files
 title: "semantic-dedup-scan: plugin and core git-runner.ts are byte-identical
   spawnSync wrappers, while seven other files re-fold git with different
   contracts (throw vs exit-1, raw execFil"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
@@ -100,20 +100,36 @@ merge
 - `node plugin/scripts/archguard-runner.ts --root .` → `PASS — no dependency cycles in any scope`（六个 scope
   全 `evaluated=true`，`src` scope `entitySccCount=0 directoryCycleCount=0`）
 - `bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-git-spawn-helper-nine-files --allow-thin`
-  → `exit 0`（scoped gate 绿，见下方收尾记录）
+  → `ℹ tests 420 / ℹ pass 420 / ℹ fail 0`，`rc=0`（静态检查层全绿；`git-runner.test.mjs` 的用例在同一份日志
+  1717–1830 行实跑，含新增的三条守卫臂）
+- 收尾复跑（每次 `git merge develop` 之后）：`worker-driver.ts --verify-run` 两次均
+  `{"exitCode":0,"classification":"green","mustFix":[],"failures":[]}`
+  （`wallMs` 130172 @ develop `cc53d5e42`；`wallMs` 136178 @ develop `8acaf5155`）
+- `anti-drift-touches-check --merge-target develop` → `ANTI-DRIFT OK — 7 actual file(s), all within declared
+  Touches (13 glob(s))`
+- scoped-gate 缓存：`.quay/scoped-gate-cache.json` 的 developSha=`8acaf515562894af02a201fc9785ea38b6b7c971`
+  ＝最后一次 verify-run 实测的那棵树的 develop 侧（`HEAD^2`）。⚠️ 缓存写明的是**被实测的树**，不是写入时刻
+  develop 的 tip（此后 develop 又前进了 ⇒ 驱动按它的既有比对重跑，方向安全：⛔ 不会把没测过的树当成绿）。
 
 **finding 的复发面（诚实记录，⛔ 不是本任务的修复对象）**：探针的谓词是「同一 symbol 在 ≥2 文件被声明」，
 因此它**在收敛后仍会看到**这些文件里的 `function git` 折叠 —— 五个折叠 + 两份 runner 定义是**有意的**。
 本任务把「还有谁在自起 git」从 9 个名字里的 2 个真重复压到 0，并让下一个第 3 份**必然判红**（位置守卫＝
 可被取下的门槛，⛔ 不是「已注意到」）。
 
+## Dark axis（ADR-007）
+
+- L_G archguard: cycles=0, entitySccCount=0, directoryCycleCount=0, scopes=6（全 evaluated）
+- L_D git-invocation-sites: before=254 after=252（同一谓词：`plugin/scripts` + `packages/quay/src` 的代码位置
+  `spawnSync/execFileSync/execSync/spawn("git"`，`buildNonCodeMask` 掩掉注释；develop 侧 = `git archive develop`
+  后同一脚本实跑，worktree 侧 = 同一脚本实跑）
+
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `git-spawn-helper-nine-files`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797766620698`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `git-spawn-helper-nine-files`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797766620698`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/defect-latency-pair.ts`
