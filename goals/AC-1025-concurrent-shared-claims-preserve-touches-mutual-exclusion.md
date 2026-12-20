@@ -1,7 +1,7 @@
 ---
 id: AC-1025
 title: Concurrent shared claims preserve Touches mutual exclusion
-status: draft
+status: active
 kind: criterion
 goal: GOAL-924
 criterion: node --test plugin/test/claim-overlap-race.test.mjs
@@ -17,4 +17,15 @@ origin: User 2026-12-21 explicitly authorized a new goal and tasks for
   cross-machine shared-remote claim correctness. Scope is the untested race
   between snapshot Touches check and distinct per-task Git ref pushes; existing
   authority/sync tasks remain unchanged.
+activatedAt: 2026-12-20T18:15:51.801Z
+statusLog:
+  - at: 2026-12-20T18:15:51.801Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-20T18:15:51.801Z
 ---
