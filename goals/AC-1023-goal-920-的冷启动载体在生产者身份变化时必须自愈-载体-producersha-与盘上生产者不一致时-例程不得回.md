@@ -1,7 +1,7 @@
 ---
 id: AC-1023
 title: GOAL-920 的冷启动载体在生产者身份变化时必须自愈：载体 producerSha 与盘上生产者不一致时，例程不得回答 not-due，必须当轮重测
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node --experimental-strip-types --input-type=module -e \"import fs
@@ -50,4 +50,15 @@ origin: "Divergence AC-1002 (not-evaluated, repeatCount 9) reason: 'written by
   producerShaMatches:false in coldstart-carrier-routine.ts and then falls into
   the isDue() interval gate, so the mismatch is measured and then discarded
   until the interval elapses."
+activatedAt: 2026-12-20T11:51:41.456Z
+statusLog:
+  - at: 2026-12-20T11:51:41.456Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-20T11:51:41.455Z
 ---
