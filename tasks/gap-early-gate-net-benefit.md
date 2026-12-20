@@ -1,7 +1,7 @@
 ---
 id: gap-early-gate-net-benefit
 title: P1 EARLY-GATE-NET-BENEFIT：提前发现收益 vs 全量 gate 开销与误判
-status: ready
+status: done
 labels:
   - gap
   - investigation
@@ -31,7 +31,7 @@ EARLY-GATE 的净收益没有被单独核算：提前发现错误、避免的 su
 ## Acceptance Criteria
 
 - [x] `node scripts/analysis/goal918-early-gate.mjs --check` exit 0；JSON 含实际启用面、提前发现数、避免成本、gate 开销、误判/重试、净收益、n、单位、dist/源码判定。
-  - 实测 2026-12-20（合并 develop 后、本任务自身 scoped gate 之后）：`--check --carriers /data/home/yale/work/quay/.quay` → exit 0，`PASS — 37 reading(s) re-derived and agree, 0 not-evaluated`；裸 `--check`（AC 原命令）同样 exit 0，`PASS — 18 reading(s) re-derived and agree, 1 not-evaluated`（载体读数需显式 `--carriers`，⛔ 未评估不算通过）。
+  - 实测 2026-12-20（合并 develop 后、本任务自身 scoped gate 之后）：`--check --carriers /data/home/yale/work/quay/.quay` → exit 0，`PASS — 32 reading(s) re-derived and agree, 5 not-evaluated`；裸 `--check`（AC 原命令）同样 exit 0，`PASS — 18 reading(s) re-derived and agree, 1 not-evaluated`（载体读数需显式 `--carriers`，⛔ 未评估不算通过）。⚠️ 这正是设计取值：随 worktree 回收而消失的载体行只报 `NOT-EVALUATED`，⛔ 绝不算通过——冻结那一刻 37 条全部重算一致，此后 tick 重跑为 36 条一致 + 1 条未评估，本次合并 develop 后为 32 条一致 + 5 条未评估（5 个 worktree 载体被回收）。
   - 九项内容逐项有落点（`AC1_SURFACE` 表把它们钉到字段路径，缺一项即 `INVALID`）：实际启用面 `enablement.{callSites,skipConditions,earlySet,fanInPath,ciPath}`；提前发现数 `earlyDetections.{redsTotal,totalObserved}`；避免成本 `avoidedCost.{totalObservedMs,perEventMs,brackets}`；gate 开销 `overhead.{perInvocationMs,totalObservedMs}`；误判/重试 `misjudgmentRetries.{falseReds,abortedRoundCostMs,retriesCaused,scopedSelection}`；净收益 `netBenefit.{observedNetMs,perLayer,breakEven}`；n 见 `overhead.mainCarrier.n` / `overhead.worktreeSnapshot.n`；单位见 `meta.units.{time,rate,work,n}`；dist/源码判定 `distVsSource.{state,value,negativeControl}`。
   - 负臂 9 条，逐臂 exit 1（改完即从仓内 JSON 重生成，原件 `diff -q` 逐字节未变）：删 `netBenefit.landedPerHour` ⇒ `missing reading`；把 `avoidedCost.perEventMs` 的 unknown 塞进猜测值 ⇒ `state=unknown but value=744477 — a guess in unknown clothing`；`redsTotal` 1→0 ⇒ `re-derived 1 ≠ recorded 0`；改 `observedNetMs` +5000 ⇒ 三处账不平（总额、ΣperLayer）；把 C3 的 relation 改成 `agrees-with-doc` ⇒ `contradictions[] has 3 entries but 2 item(s) carry relation=contradicts-doc`；删 `unknowns[]` 一条 ⇒ `omits state-unknown paths`；把 L3 的 `netMsObserved` 清零 ⇒ `Σ perLayer.netMsObserved ≠ observedNetMs`；把 `skipConditionCount` 改 0 ⇒ `re-derived 2 ≠ recorded 0`；把 `distVsSource.value` 改 dist ⇒ `re-derived "source" ≠ recorded "dist"`。
 - [x] AC-960 maintain 文档 vs `scripts/test.sh` 默认调用冲突被逐项核实；无法核实的项标 `unknown`。
@@ -91,12 +91,3 @@ node scripts/analysis/goal918-early-gate.mjs --check   --carriers /data/home/yal
 - scripts/analysis/goal918-early-gate.mjs (new)
 - docs/analysis/goal918-early-gate.json (new)
 - tasks/gap-early-gate-net-benefit.md
-
-## Blocker
-
-**2026-12-20T11:31:22.334Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=merge-develop: Auto-merging tasks/gap-early-gate-net-benefit.md
-CONFLICT (content): Merge conflict in tasks/gap-early-gate-net-benefit.md
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor

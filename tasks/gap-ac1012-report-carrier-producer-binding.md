@@ -2,7 +2,7 @@
 id: gap-ac1012-report-carrier-producer-binding
 title: GOAL-920 的报告载体须绑定生产者源码身份（producerBinding.producerSha = git hash-object
   packages/quay/src/report/report-service.ts），且旧版生产者写出的载体不得被判成 current（AC-1012）
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -43,7 +43,8 @@ exit=1
 
 **P1 生产者身份块（`packages/quay/src/report/report-service.ts`）**
 - 新增 `export interface ProducerBinding { producerPath: string; producerSha: string | null; reason: string | null; rule: string }`，与 `throughput-ab.ts:3989` 同形（⛔ 不复用其类型：两包无跨层 import 关系，字段语义逐字对齐）。
-- 新增 `export function buildGoalCarrierProducerBinding(root: string): ProducerBinding`：`execFileSync("git", ["-C", root, "hash-object", "packages/quay/src/report/report-service.ts"], { encoding: "utf8", stdio: ["ignore","pipe","ignore"] })`，输出匹配 `/^[0-9a-f]{40}$/` 才作 `producerSha`；文件缺失 / git 不可用 / 输出非 blob ⇒ `producerSha: null` + `reason: "producer-identity-unavailable"`。**该块永不省略**（省略正是要被命名的「旧版生产者」形态）。
+- 新增 `export function buildGoalCarrierProducerBinding(root: string): ProducerBinding`：从 `<root>/packages/quay/src/report/report-service.ts` **读盘上的字节**，按其 git blob id 纯算 `producerSha = sha1("blob <len>\0" + bytes)`（对未过滤路径与 `git hash-object <file>` 逐字相同，本轮实测相等）；文件读不到 ⇒ `producerSha: null` + `reason: "producer-identity-unavailable"`。**该块永不省略**（省略正是要被命名的「旧版生产者」形态）。
+  ⛔ **不走 `execFileSync("git", …)`**：`report/` 是常驻的 spawn-free 层（`plugin/test/quay-report-map-reduce-replay.test.mjs` arm F / `plugin/test/quay-report-claude-map-reduce-replay.test.mjs` arm C 断言 `report-service.ts must not import child_process`、`must not spawn a process`；`report/` 只有 `report-model-call.ts` 一个受控 spawn 点，且它 spawn 的是**模型**不是 git）。上一轮用 `execFileSync` 正是因此被 side suite 判为 task-introduced red；git blob id 不需要进程即可算出，故身份仍是「每次构建现读」而非常量，判据的 oracle 仍是**真 `git hash-object`**。
 - `GoalReportCarrier` 增必选键 `producerBinding: ProducerBinding`；`buildGoalCarrier`（`:1008`）返回对象里无条件写入 `producerBinding: buildGoalCarrierProducerBinding(root)`（`root` 即 `GoalCarrierOptions.root`）。
 - 读侧：`GoalCarrierRead` 增 `producerSha: string | null` 与 `producerBindingState: "bound" | "unbound" | "absent"`（三值，⛔ 不要布尔——「块缺席」必须与「绑定成功」区分，硬规则 3b）。`readGoalCarrier` 从文档读 `producerBinding` 填入；`isGoalCarrierDocument` **不**把它设成必选键（老载体保持可读，旧文档读出 `absent`），缺席/畸形一律 `absent` + 具名 reason（复述 `readStatesBlock` 的三态手法，⛔ 不抛）。
 
@@ -76,7 +77,7 @@ exit=1
 
 ## DoD
 
-- [x] D1 `packages/quay/src/report/report-service.ts` 的 `buildGoalCarrier` 产出的载体**总是**带 `producerBinding`（`producerPath`/`producerSha`/`reason`/`rule`），`producerSha` 由 `git -C <root> hash-object` 现读；`GoalCarrierRead` 暴露 `producerSha` 与 `producerBindingState`（bound/unbound/absent 三值，⛔ 不用布尔）。
+- [x] D1 `packages/quay/src/report/report-service.ts` 的 `buildGoalCarrier` 产出的载体**总是**带 `producerBinding`（`producerPath`/`producerSha`/`reason`/`rule`），`producerSha` 由 `<root>` 下该文件的字节按其 git blob id 现算（与 `git hash-object <file>` 逐字相同，测试以真 git 为 oracle，⛔ 不是常量）；`GoalCarrierRead` 暴露 `producerSha` 与 `producerBindingState`（bound/unbound/absent 三值，⛔ 不用布尔）。
 - [x] D2 `plugin/scripts/report-refresh-routine.ts` 的 ④ `current` 判定与 ⑤ 状态变化分支都纳入生产者身份；sha 不匹配 ⇒ 本轮真跑 pipeline，Fact 里 `carrierProducerSha` 与 `onDiskProducerSha` 两个读数都在；sha 匹配 ⇒ 仍走零 run 的 `current`（不自造永远重跑）。
 - [x] D3 新臂全绿 + 逐条红控制：`node --test plugin/test/goal920-report-carrier.test.mjs plugin/test/report-refresh-routine.test.mjs` 全绿；再临时把 `producerForces` 的比较改成恒 `false` 跑 `stale-producer-carrier-is-not-current` ⇒ 该臂必须**红**（证明它测的是本改动），恢复后复跑绿；两次输出贴进 `.quay/ac1012-producer-binding/`。
 - [x] D4 生产载体落盘：worktree 根上由真实 pipeline 重写的 `.quay/report-goal-920.json` 已存在，`producerBinding.producerSha` == 该树当前 `report-service.ts` 的 sha，AC-1012 criterion 原文 exit 0；证据（载体全文、两次 sha 读数、stdout/exit、负臂读数、执行命令原文）在 `.quay/ac1012-producer-binding/`。
@@ -89,7 +90,7 @@ exit=1
 
 ## Evidence
 
-- `.quay/ac1012-producer-binding/` — 真实生产载体全文（`carrier.json`）、`carrier-readings.txt`（文件 sha256 + producer sha + producerBinding）、`routine-round.stdout.json` / `.stderr.txt` / `.exit.txt`、`commands.txt`、`run-criterion.mjs`、`criterion-positive.txt`（exit 0）、`criterion-negative.txt`（exit 1，UNMET）、`negative-arm-readings-before.txt` / `-after.txt`、`red-control-producerForces-false.txt` / `red-control-restored-green.txt`、`full-two-test-files-green.txt`。
+- `.quay/ac1012-producer-binding/` — 真实生产载体全文（`carrier.json` = 当前盘上载体）、`carrier-readings.txt`（文件 sha256 + producer sha + producerBinding + 盘上 `git hash-object`）、`routine-round.stdout.json` / `.stderr.txt` / `.exit.txt`、`commands.txt`、`run-criterion.mjs`、`criterion-positive-final.txt`（exit 0）、`criterion-negative-final.txt`（exit 1，UNMET）、`ac1-ac4-final.txt`（AC1-AC4 四个具名 test）、`negative-arm-readings-final-before.txt` / `-final-after.txt`、`red-control-producerForces-false.txt` / `red-control-restored-green.txt`、`full-two-test-files-green.txt`。
 
 ## Touches
 
