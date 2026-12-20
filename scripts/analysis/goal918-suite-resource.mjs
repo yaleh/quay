@@ -999,7 +999,10 @@ function buildAc964(root) {
         armA: arms.A.p50,
         armB: arms.B.p50,
         unit: "ms",
+        armASeconds: arms.A.p50 === null ? null : round(arms.A.p50 / 1000, 3),
+        armBSeconds: arms.B.p50 === null ? null : round(arms.B.p50 / 1000, 3),
         taskBodyQuotes: AC964_TASK_BODY.p50_ms,
+        taskBodyQuotedSeconds: "421.873 → 323.684 s",
         improvementPct: p50Improvement,
         thresholdPct: null,
       },
@@ -1008,7 +1011,10 @@ function buildAc964(root) {
         armA: arms.A.p95,
         armB: arms.B.p95,
         unit: "ms",
+        armASeconds: arms.A.p95 === null ? null : round(arms.A.p95 / 1000, 3),
+        armBSeconds: arms.B.p95 === null ? null : round(arms.B.p95 / 1000, 3),
         taskBodyQuotes: AC964_TASK_BODY.p95_ms,
+        taskBodyQuotedSeconds: "774.887 → 689.327 s",
         improvementPct: p95Improvement,
         thresholdPct: 20,
       },
@@ -1601,6 +1607,16 @@ export function validate(doc, ctx) {
       if (c.armA !== fromSource[0] || c.armB !== fromSource[1]) push(`ac964.checks.${c.metric}`, `does not match the source artifact's re-derivation ${JSON.stringify(fromSource)}`);
       const derivedImprovement = fromSource[0] ? round(((fromSource[0] - fromSource[1]) / fromSource[0]) * 100, 2) : null;
       if (c.improvementPct !== derivedImprovement) push(`ac964.checks.${c.metric}.improvementPct`, `${c.improvementPct} ≠ re-derived ${derivedImprovement}`);
+      // the AC quotes SECONDS; the artifact must render the same reading in both units
+      if (c.armASeconds !== (fromSource[0] === null ? null : round(fromSource[0] / 1000, 3))) {
+        push(`ac964.checks.${c.metric}.armASeconds`, `${c.armASeconds} ≠ ${round((fromSource[0] ?? 0) / 1000, 3)} s`);
+      }
+      if (c.armBSeconds !== (fromSource[1] === null ? null : round(fromSource[1] / 1000, 3))) {
+        push(`ac964.checks.${c.metric}.armBSeconds`, `${c.armBSeconds} ≠ ${round((fromSource[1] ?? 0) / 1000, 3)} s`);
+      }
+      if (typeof c.taskBodyQuotedSeconds !== "string" || !c.taskBodyQuotedSeconds.includes(`${c.armASeconds}`) || !c.taskBodyQuotedSeconds.includes(`${c.armBSeconds}`)) {
+        push(`ac964.checks.${c.metric}.taskBodyQuotedSeconds`, "the quoted seconds render does not carry both arms");
+      }
     }
     const ss = doc?.ac964?.smallSample;
     if (!ss) push("ac964.smallSample", "missing");

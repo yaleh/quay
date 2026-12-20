@@ -1,7 +1,7 @@
 {
   "schema": "quay.goal918-suite-resource",
   "schemaVersion": 1,
-  "generatedAt": "2026-12-20T10:01:40.761Z",
+  "generatedAt": "2026-12-20T10:04:17.739Z",
   "goal": "GOAL-918",
   "goalAc": "AC-964",
   "task": "gap-suite-resource-profile",
@@ -929,10 +929,13 @@
         "armA": 421873,
         "armB": 323684,
         "unit": "ms",
+        "armASeconds": 421.873,
+        "armBSeconds": 323.684,
         "taskBodyQuotes": {
           "A": 421873,
           "B": 323684
         },
+        "taskBodyQuotedSeconds": "421.873 → 323.684 s",
         "improvementPct": 23.27,
         "thresholdPct": null
       },
@@ -941,10 +944,13 @@
         "armA": 774887,
         "armB": 689327,
         "unit": "ms",
+        "armASeconds": 774.887,
+        "armBSeconds": 689.327,
         "taskBodyQuotes": {
           "A": 774887,
           "B": 689327
         },
+        "taskBodyQuotedSeconds": "774.887 → 689.327 s",
         "improvementPct": 11.04,
         "thresholdPct": 20
       }
@@ -1335,8 +1341,8 @@
     {
       "path": "quay/.quay/worker-round.jsonl",
       "role": "worker-level concurrency (in_flight) and dispatch actions",
-      "sha256": "39ff826b8fc8a03c321650bfa3136374b03e6ae06a67768e1940cc8e07bcb70a",
-      "rows": 2817,
+      "sha256": "13f46e7e95b8d238a488b4313888afe6dc41631c05b370917ba941f50bed4c3f",
+      "rows": 2818,
       "malformed": 1,
       "rowsInWindow": 1863
     }
