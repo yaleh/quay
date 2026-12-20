@@ -4,7 +4,7 @@ title: GOAL-920 充分性 insufficient 跨整轮未变：退出条件⑥要求�
   map/reduce ∧ citations 验证通过的 report 更新，partial/失败/未评估项不得移动它」，而在域 7 条 AC
   对整句零读数（生产 latest 今天指向一份 deterministic、modelCalls=0 的 report，AC-989 同时为绿）⇒ 提
   option (a)：新加一条 AC（候选 AC-1004）
-status: needs-human
+status: superseded
 labels:
   - gap
   - defect
