@@ -102,12 +102,14 @@ merge
 - `bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-git-spawn-helper-nine-files --allow-thin`
   → `ℹ tests 420 / ℹ pass 420 / ℹ fail 0`，`rc=0`（静态检查层全绿；`git-runner.test.mjs` 的用例在同一份日志
   1717–1830 行实跑，含新增的三条守卫臂）
-- 收尾复跑（merge develop `cc53d5e42` 之后）：`worker-driver.ts --verify-run` →
-  `{"exitCode":0,"classification":"green","mustFix":[],"baselineAvailable":true,"failures":[],"wallMs":130172}`
+- 收尾复跑（每次 `git merge develop` 之后）：`worker-driver.ts --verify-run` 两次均
+  `{"exitCode":0,"classification":"green","mustFix":[],"failures":[]}`
+  （`wallMs` 130172 @ develop `cc53d5e42`；`wallMs` 136178 @ develop `8acaf5155`）
 - `anti-drift-touches-check --merge-target develop` → `ANTI-DRIFT OK — 7 actual file(s), all within declared
   Touches (13 glob(s))`
-- scoped-gate 缓存：`.quay/scoped-gate-cache.json` @ develop `cc53d5e4226bbf66615fda9ec858a506c732cd3d`
-  （＝被 verify-run 实测的那棵树的 develop 侧，`HEAD^2`）
+- scoped-gate 缓存：`.quay/scoped-gate-cache.json` 的 developSha=`8acaf515562894af02a201fc9785ea38b6b7c971`
+  ＝最后一次 verify-run 实测的那棵树的 develop 侧（`HEAD^2`）。⚠️ 缓存写明的是**被实测的树**，不是写入时刻
+  develop 的 tip（此后 develop 又前进了 ⇒ 驱动按它的既有比对重跑，方向安全：⛔ 不会把没测过的树当成绿）。
 
 **finding 的复发面（诚实记录，⛔ 不是本任务的修复对象）**：探针的谓词是「同一 symbol 在 ≥2 文件被声明」，
 因此它**在收敛后仍会看到**这些文件里的 `function git` 折叠 —— 五个折叠 + 两份 runner 定义是**有意的**。
