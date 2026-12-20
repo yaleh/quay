@@ -299,8 +299,23 @@ linkCount (gap.taskCount) = 1
 归档目录：`TMP2=$(mktemp -d /tmp/ac1011-final-XXXXXXXX)` = `/tmp/ac1011-final-pHpsvabj`
 （`git -C <worktree> archive HEAD plugin packages | tar -x -C "$TMP2"`，再 `ln -s <worktree>/node_modules`）。
 两轮复跑（`09fdf978c` 与 `4f94d99e0`）逐字一致；两轮之间 `goals/`、`plugin/`、`packages/` 无任何差异。
-本节之后的提交（若还有）只改本任务体 `tasks/gap-ac1011-replay-mechanical-checks-carrier.md`，
-用 `git diff 4f94d99e0..HEAD -- goals/ plugin/test/ packages/` 可自查为空。
+
+**`4f94d99e0` 之后的口径（⛔ 不把 develop 合并误读成「仪器被改」）**：本任务的**自有提交**只改
+`tasks/gap-ac1011-replay-mechanical-checks-carrier.md`——`git log --name-only --format='%h %s' 4f94d99e0..HEAD`
+里的非合并提交无一触碰 `goals/`、`plugin/`、`packages/`；区间内 `packages/`、`plugin/` 的差异**全部来自 develop 合并**
+（本次是 `packages/quay/src/report/report-service.ts` 与 `plugin/test/report-state-vocabulary.test.mjs`，
+属于 `gap-report-carrier-four-states-block-and-surface-witness` 的落地，不是本任务为读数改的仪器）。
+
+**合并 develop 之后的复核**（HEAD `d0ef8c43d`，已含上述 develop 变更）：
+
+```
+$ git rev-parse HEAD
+d0ef8c43d75d66c39616bf947d2cb85d5cca6ded
+$ bash /tmp/ac1011-criterion.sh
+{"files":4,"checks":13}                      exit=0
+$ node --test --test-reporter=tap <4 files>
+# tests 30 / # pass 30 / # fail 0 / # skipped 0
+```
 
 ### ADR-007 dark-axis record
 
