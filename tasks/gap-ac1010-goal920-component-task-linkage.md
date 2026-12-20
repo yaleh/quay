@@ -159,6 +159,42 @@ AC4 exit=0
 
 该轴仍暗,理由: 本任务只向四条已完成任务的 frontmatter 补一行 `goal_ac` 关联，无源码、依赖、模块边界或 import 图改动，L_D/L_G 结构性读数为空（唯一仪器读数是上面与判据相关的 treeSha）。
 
+### 收尾复跑（全部写入落盘之后）
+
+上面 AC3 的读数取自 tick 写入之前（`treeSha=a71b7a87…`）。DoD 要求「收尾时重跑一次判据仍为 pass」，因此在**四条 goal_ac 写入与本任务 AC/DoD 勾选全部落盘之后**复跑同一命令：
+
+```
+$ MAIN="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"; node "$MAIN/packages/quay/bin/quay.js" goal gate AC-1010 --root "$MAIN" --json
+exit=0
+{
+  "id": "AC-1010",
+  "verdict": "pass",
+  "cause": null,
+  "reason": "acceptance passed (exit 0)",
+  "capabilityCode": null,
+  "capabilityBypass": null,
+  "timeoutMs": 60000,
+  "timestamp": "2026-12-20T04:32:54.289Z",
+  "dryRun": false,
+  "event": {
+    "id": "45965d16-be2e-41f6-9e66-c7a17c6e6150",
+    "item_id": "AC-1010",
+    "pipeline_id": "AC-1010",
+    "gate": "goal",
+    "actor": "goal-cli",
+    "verdict": "pass",
+    "timestamp": "2026-12-20T04:32:54.289Z",
+    "payload": {
+      "reason": "acceptance passed (exit 0)",
+      "evaluationRoot": "/data/home/yale/work/quay",
+      "treeSha": "a6c89a140056b4fae829a31c779f742e32e80a93"
+    }
+  }
+}
+```
+
+两条读数 verdict 均为 `pass`。`treeSha` 由 `a71b7a87…` 变为上面这个，只因本任务自己的 tick/Evidence 提交改变了树；判据点名的四条任务与七个产物未变。
+
 ## Touches
 
 - tasks/gap-quay-semantic-section-contract-cache.md
