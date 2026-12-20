@@ -953,6 +953,11 @@ export interface GoalCarrierReport {
   citationsInvalid: number;
   reportSchema: string;
   contract: { canonicalizationVersion: string; extractionContract: string; promptSchema: string };
+  /** AC-1007: the SINGLE extraction namespace this report was produced under, PROJECTED from the
+   *  referenced `report.json`'s own `namespace` (⛔ never re-derived from today's constants). A
+   *  reader can therefore bind the carrier to one complete namespace — and the four-field
+   *  consistency with `contract` below is a FAILED reading, not an assumption. */
+  namespace: { servedModel: string; promptSchema: string; extractionContract: string; canonicalizationVersion: string };
 }
 
 export interface GoalCarrierDelivery {
@@ -1245,6 +1250,14 @@ function sameIdList(a: readonly string[], b: readonly string[]): boolean {
   return left.every((id, index) => id === right[index]);
 }
 
+/** Read ONE namespace field as text; an absent/non-string value becomes `""`, which the caller then
+ *  NAMES as a missing reading. ⛔ Never a `current` default — that would make the carrier's
+ *  「one complete namespace」 claim unfalsifiable (硬规则 4: a value that cannot fail is not a
+ *  measurement). */
+function namespaceText(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
 /** Project a succeeded run's own readings onto the AC-989 carrier. Pure w.r.t. the clock (`now` is
  *  injected); it re-reads the frozen snapshot, the report and the `latest` pointer from disk because
  *  the values it publishes are claims about what is CARRIED, not about what was in memory. */
@@ -1347,13 +1360,32 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
       extractionContract: report.contract.extractionContract,
       promptSchema: report.contract.promptSchema,
     },
+    // AC-1007: FIELD-BY-FIELD from the referenced report document's OWN namespace. ⛔ Not `current`
+    // constants and not defaults — a projection that silently substituted today's versions would
+    // make 「this carrier declares its single namespace」 unfalsifiable (硬规则 4). An absent key is
+    // projected as the empty string and NAMED as a failed reading below, never filled in.
+    namespace: {
+      servedModel: namespaceText(report.namespace?.servedModel),
+      promptSchema: namespaceText(report.namespace?.promptSchema),
+      extractionContract: namespaceText(report.namespace?.extractionContract),
+      canonicalizationVersion: namespaceText(report.namespace?.canonicalizationVersion),
+    },
   };
+  const namespaceMissing = (Object.keys(reportBlock.namespace) as Array<keyof GoalCarrierReport["namespace"]>)
+    .filter((key) => reportBlock.namespace[key] === "");
+  // The three contract fields are the SAME SOURCE read twice (report.namespace vs report.contract):
+  // a disagreement here means the report itself was written under a mixed namespace and must not
+  // read as evaluated.
+  const namespaceContractMismatch = (["promptSchema", "extractionContract", "canonicalizationVersion"] as const)
+    .filter((key) => reportBlock.namespace[key] !== reportBlock.contract[key]);
 
   const failures: string[] = [];
   if (!allTasks) failures.push(`allTasks=false (scanned ${coverage.tasks}/${snapshot.taskCount} task(s), malformed ${snapshot.malformed.length}, sameTaskSet ${sameTaskSet})`);
   if (!incrementalDirtySections) failures.push(`incrementalDirtySections=false (sections ${coverage.sections}, classified ${classified}, rowSections ${rowSections}, dirty ${rowDirty}/${coverage.miss})`);
   if (!fullHistory) failures.push(`fullHistory=false (frozen tasks ${snapshot.taskCount}, complete ${snapshot.complete}, snapshot ${snapshotRead.state})`);
   if (!reportBlock.snapshotHash) failures.push("snapshotHash is empty");
+  if (namespaceMissing.length > 0) failures.push(`report.namespace.${namespaceMissing.join("/")} missing/empty (projected from report.json, not filled in)`);
+  if (namespaceContractMismatch.length > 0) failures.push(`report.namespace disagrees with report.contract on ${namespaceContractMismatch.map((k) => `${k} (${JSON.stringify(reportBlock.namespace[k])} != ${JSON.stringify(reportBlock.contract[k])})`).join(", ")}`);
   if (!citationsValidated) failures.push(`citationsValidated=false (evaluated ${verification.evaluated}, checked ${verification.checked}/${options.verifiedItems}, invalid ${verification.invalid.length})`);
   for (const surface of DELIVERY_SURFACE_NAMES) {
     if (!delivery[surface]) failures.push(`delivery.${surface}=false (readable ${reportReadable}, latestPointer ${latestPointer}, declared ${declared(surface)})`);
