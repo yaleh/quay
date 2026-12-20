@@ -153,9 +153,12 @@ function dropRole(carrier, role) {
 }
 
 /**
- * Remove a role's three template lines from a COPY of `src/init.ts` (the reachable-red fixture for
- * the OTHER template). Self-checking: the three lines must sit exactly where the template shape says,
- * so a template reshape makes this fixture fail loudly instead of silently mutating nothing.
+ * Remove a role's three template lines from a COPY of the carrier SEAM
+ * (`packages/quay/src/init/profiles-carrier.ts` — the shipped template's home since
+ * gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines; it used to live in
+ * `src/init.ts`). This is the reachable-red fixture for the OTHER template. Self-checking: the three
+ * lines must sit exactly where the template shape says, so a template reshape makes this fixture
+ * fail loudly instead of silently mutating nothing.
  */
 function dropInitTemplateRole(file, role) {
   const lines = fs.readFileSync(file, "utf8").split("\n");
@@ -390,7 +393,11 @@ test("GOAL-923 — dropping either batch role's declaration reds the coverage ch
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "qprc-scratch-"));
   _tmp.push(scratch);
   const fixture = path.join(scratch, "fixture");
-  const initFile = path.join(fixture, "packages", "quay", "src", "init.ts");
+  // The CARRIER SEAM holds the shipped template (moved out of `src/init.ts` by
+  // gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines; `src/init.ts` now
+  // re-exports it, so the fixture must mutate the module that DECLARES it).
+  const SEAM_REL = path.join("packages", "quay", "src", "init", "profiles-carrier.ts");
+  const initFile = path.join(fixture, SEAM_REL);
   fs.mkdirSync(path.join(fixture, "plugin", "scripts"), { recursive: true });
   fs.mkdirSync(path.join(fixture, "plugin", ".quay"), { recursive: true });
   fs.mkdirSync(path.join(fixture, "packages", "quay"), { recursive: true });
@@ -404,7 +411,7 @@ test("GOAL-923 — dropping either batch role's declaration reds the coverage ch
   // argument as the target in test-isolation-check's write detector, so naming a live `.quay/` source
   // there would be judged as a write into the live tree.)
   const shippedText = fs.readFileSync(SHIPPED_CARRIER, "utf8");
-  const pristineInit = fs.readFileSync(path.join(REPO_ROOT, "packages", "quay", "src", "init.ts"), "utf8");
+  const pristineInit = fs.readFileSync(path.join(REPO_ROOT, SEAM_REL), "utf8");
   const restore = () => {
     fs.writeFileSync(fixtureCarrier, shippedText);
     fs.writeFileSync(initFile, pristineInit);

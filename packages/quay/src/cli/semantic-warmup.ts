@@ -2490,6 +2490,11 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
       io.out(`semantic warmup ${doc.runId}: ${doc.state}${doc.terminalReason ? ` (${doc.terminalReason})` : ""}\n`);
       io.out(`  completed ${doc.completed}/${doc.total} · dirty ${doc.dirty} · failed ${doc.failed} · deferred ${doc.deferred} · retryable ${doc.retryable}\n`);
       io.out(`  calls ${doc.calls} (${doc.batches} batch request(s)) · rounds ${doc.rounds.length} · runner ${doc.runner.pid ?? "?"}${doc.runner.alive ? " (alive)" : ""}\n`);
+      // WHICH job/role/model/transport the run spends calls as (GOAL-923 S4b). ⛔ An absent
+      // provenance prints NOTHING — 「no call recorded it」 must not render as a default triple.
+      if (doc.provenance) {
+        io.out(`  job ${doc.provenance.job} · role ${doc.provenance.role} · model ${doc.provenance.declaredModel ?? "(launcher default)"} · transport ${doc.provenance.transport}\n`);
+      }
       io.out(`  coverage ${doc.coverage.complete ? "COMPLETE" : "INCOMPLETE"}${doc.coverage.complete ? "" : ` — ${doc.coverage.reasons.join("; ")}`}\n`);
     }
     return;
