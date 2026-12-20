@@ -1,7 +1,7 @@
 ---
 id: gap-meta-requestedroleset
 title: Repair the profiles role-coverage falsifiability witness (AC-1013)
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
