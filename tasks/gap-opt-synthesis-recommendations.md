@@ -48,6 +48,6 @@ T1–T8 各自只回答一个分面；本任务把它们合成为一份可执行
 
 ## Touches
 
-- scripts/analysis/goal918-synthesis.mjs
-- docs/analysis/goal918-facet-investigation.md
+- scripts/analysis/goal918-synthesis.mjs (new)
+- docs/analysis/goal918-facet-investigation.md (new)
 - tasks/gap-opt-synthesis-recommendations.md
