@@ -27,18 +27,27 @@ GOAL-923 S2：semantic extraction 目前使用 `EXTRACTION_ROLE = "meta-driver"`
 
 ## Acceptance Criteria
 
-- [ ] `node --test plugin/test/semantic-extractor-role.test.mjs` exit 0；测试断言 extraction 解析到 `semantic-extractor`、journal 记录 `job/role/declaredModel`、缺 role fail-closed、argv 不含 `meta-driver`。
-- [ ] `node --test plugin/test/semantic-warmup-drain.test.mjs` exit 0（或该文件被本任务更新后的等价 replay 套件），证明 warmup drain 仍按 batch/逐项校验工作。
+- [x] `node --test plugin/test/semantic-extractor-role.test.mjs` exit 0；测试断言 extraction 解析到 `semantic-extractor`、journal 记录 `job/role/declaredModel`、缺 role fail-closed、argv 不含 `meta-driver`。
+- [x] `node --test plugin/test/semantic-warmup-drain.test.mjs` exit 0（或该文件被本任务更新后的等价 replay 套件），证明 warmup drain 仍按 batch/逐项校验工作。
 
-## DoD
+## Definition of Done
 
-- [ ] 用 fake launcher 跑一次单 section extraction 与一次两-section warmup，round/warmup 载体都能读出 `job="semantic-extraction"`、`role="semantic-extractor"`、`declaredModel`。
-- [ ] 删掉 role 声明时启动失败并给出具名错误（不是静默回退到 `worker-default`）。
-- [ ] 既有 extraction/warmup 测试全绿；零真实模型调用；模型、prompt、schema、cache namespace 未变。
+- [x] 用 fake launcher 跑一次单 section extraction 与一次两-section warmup，round/warmup 载体都能读出 `job="semantic-extraction"`、`role="semantic-extractor"`、`declaredModel`。
+- [x] 删掉 role 声明时启动失败并给出具名错误（不是静默回退到 `worker-default`）。
+- [x] 既有 extraction/warmup 测试全绿；零真实模型调用；模型、prompt、schema、cache namespace 未变。
+
+## Evidence
+
+- L_D/L_G import-graph (evaluated=true, 2026-12-20): files=741, edges=2375, valueSccs=0, typeSccs=0, reverseEdges=0
+- `node --test plugin/test/semantic-extractor-role.test.mjs` → 5/5 pass, exit 0 (A1 role+argv / A2 round manifest / A3 warmup run+journal+status / A4 ROLE_UNDECLARED fail-closed, 0 calls, no carrier / A5 negative control).
+- `node --test plugin/test/semantic-warmup-drain.test.mjs` → 2/2 pass, exit 0 (batch + per-item verdicts unchanged).
+- Sibling replay suites also green: `task-semantic-routine{,-checkpoint,-locks}.test.mjs` (28), `semantic-warmup-{multi-workspace,coordinator-resume,global-concurrency,lifecycle,batching,priority-resume}.test.mjs` (18), `profiles-role-coverage-check.test.mjs` (14).
+- Zero real model calls: every arm drives `launchFn`/`spawnFn`/`callFn` replay seams; A1 only CONSTRUCTS an argv.
 
 ## Touches
 
 - packages/quay/src/core/profile-roles.ts
+- packages/quay/src/core/semantic-warmup-carriers.ts
 - plugin/scripts/task-semantic-routine.ts
 - plugin/scripts/task-semantic-manifest.ts
 - packages/quay/src/cli/semantic-warmup.ts
