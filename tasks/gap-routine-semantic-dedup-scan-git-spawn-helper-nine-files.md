@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-git-spawn-helper-nine-files
 title: "semantic-dedup-scan: plugin and core git-runner.ts are byte-identical
   spawnSync wrappers, while seven other files re-fold git with different
   contracts (throw vs exit-1, raw execFil"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
