@@ -40,6 +40,11 @@ import type { CliCtx } from "./context.ts";
 // read through Core's ONE carrier reader (server-state.ts) and the ONE pid-liveness probe, ⛔ never
 // a second JSON.parse of the carrier and ⛔ never a private `kill -0` (硬规则 5b).
 import { pidAlive, readServerState } from "../core/server-state.ts";
+// gap-model-batch-inventory (GOAL-923 S3): the two model-batch control planes (`semantic warmup`
+// and the report runs) are projected into `status --all` as READ-ONLY rows. ⛔ Not a driver kind and
+// ⛔ not a mechanism: the rows come from the ONE reader at src root, which in turn reuses each
+// family's own carrier reader (⛔ no second JSON.parse here — 硬规则 5b).
+import { readModelBatchInventory, type ModelBatchRow } from "../model-batch-inventory.ts";
 // The version `driver log --since` first shipped in — ONE definition point (cli/help.ts), interpolated
 // into both help surfaces rather than re-typed here (硬规则 5b). help.ts is a leaf module, so this
 // adds nothing to the per-invocation cost the way importing provider machinery would.
@@ -99,9 +104,14 @@ Usage:
              the installed version (the second drift source).
              \`--all\` (status only) aggregates EVERY kind + the serve carrier in ONE read-only
              process: {kinds: [{kind, alive, pid, carrier, last_record_ts, control: {halted,
-             halted_by, halted_at}}], serve: {state, alive, pid, carrier, …}}. A kind with no
-             reading appears as alive:false / evaluated:false (⛔ never omitted). ⛔ Mutually
-             exclusive with --kind.
+             halted_by, halted_at}}], serve: {state, alive, pid, carrier, …}, semantic: {…},
+             report: {…}}. A kind with no reading appears as alive:false / evaluated:false (⛔ never
+             omitted). ⛔ Mutually exclusive with --kind.
+             \`semantic\` / \`report\` are the two MODEL-BATCH planes, projected read-only (gap-model-
+             batch-inventory): {state, carrierState, runId, latestRunId, job, role, model,
+             completed/total, pid, alive, carrier, reasons}. ⛔ They are NOT driver kinds (nothing to
+             start/stop); a family with no carrier is \`state:"absent"\` — ⛔ never an empty object —
+             and a carrier that cannot be read is \`state:"not-evaluated"\` + \`reasons\`.
   restart    runs the shared fast activation safety check BEFORE stopping the current loop, then stops + starts.
              Reports the TRUE outcome as one of two words — never a guess:
              \`restarted-loop:\` = the kind's loop generation ended and a new one is running
@@ -409,6 +419,14 @@ export interface DriverStatusAllDoc {
   root: string;
   kinds: DriverStatusAllKind[];
   serve: DriverStatusAllServe;
+  /** gap-model-batch-inventory (GOAL-923 S3): the semantic-warmup plane, projected READ-ONLY.
+   *  ⛔ NOT a driver kind — it has no supervisor, no control state and nothing to start/stop; it is
+   *  a separate control plane whose current run is reported next to the drivers so ONE read answers
+   *  「what is this workspace running?」. `state:"absent"` (nothing frozen yet) is a real reading,
+   *  ⛔ never an empty object (硬规则 3b). */
+  semantic: ModelBatchRow;
+  /** The report plane, same contract as `semantic` (`latest.json` + the newest run manifest). */
+  report: ModelBatchRow;
 }
 
 function notEvaluatedControl(reason: string): DriverStatusAllKind["control"] {
@@ -589,7 +607,18 @@ export async function runDriverStatusAll(
       projectStatusAllItem(kind, await runDriverAsync("status", kind, ["--kind", kind, ...childRest], root)),
     ),
   );
-  const doc: DriverStatusAllDoc = { schemaVersion: 1, root, kinds: items, serve: projectStatusAllServe(root) };
+  // The two model-batch planes are read IN THIS process (⛔ no kernel delegation: neither has a
+  // supervisor, and `semantic warmup`/`report` are Core modules, not `plugin/scripts` kernels).
+  // Read-only by construction — `readModelBatchInventory` never writes and never throws.
+  const inventory = readModelBatchInventory(root);
+  const doc: DriverStatusAllDoc = {
+    schemaVersion: 1,
+    root,
+    kinds: items,
+    serve: projectStatusAllServe(root),
+    semantic: inventory.semantic,
+    report: inventory.report,
+  };
   if (json.json) return { stdout: JSON.stringify(doc, null, 2) + "\n", reason: null, exitCode: 0 };
   return { stdout: renderStatusAllText(doc), reason: null, exitCode: 0 };
 }
@@ -617,7 +646,25 @@ export function renderStatusAllText(doc: DriverStatusAllDoc): string {
     `serve: state=${s.state} alive=${s.alive === null ? "NOT-EVALUATED" : s.alive} pid=${s.pid ?? "null"} ` +
       `carrier=${s.carrier}${s.reason ? ` — ${s.reason}` : ""}`,
   );
+  // The two model-batch planes. ⛔ They are printed as `semantic:`/`report:` (not as kinds): a row
+  // that looked like a kind would invite `--kind semantic`, which does not exist and must not.
+  lines.push(renderModelBatchRow("semantic", doc.semantic));
+  lines.push(renderModelBatchRow("report", doc.report));
   return lines.join("\n") + "\n";
+}
+
+/** One model-batch row as one line. Every field that could not be measured prints `null` (with the
+ *  row's `reasons` appended) — ⛔ never `0` / `false` / a blank, which would read as a measurement
+ *  that came back empty (硬规则 3b). `absent` is printed as itself: 「nothing is here」 is a reading. */
+export function renderModelBatchRow(label: string, r: ModelBatchRow): string {
+  const coverage = r.completed === null || r.total === null ? "null" : `${r.completed}/${r.total}`;
+  const head =
+    `${label}: state=${r.state} carrier-state=${r.carrierState ?? "null"} ` +
+    `runId=${r.runId ?? "null"} latestRunId=${r.latestRunId ?? "null"} ` +
+    `job=${r.job ?? "null"} role=${r.role ?? "null"} model=${r.model ?? "null"} ` +
+    `completed=${coverage} pid=${r.pid ?? "null"} alive=${r.alive === null ? "null" : r.alive} ` +
+    `carrier=${r.carrier}`;
+  return r.reasons.length > 0 ? `${head} — ${r.reasons.join("; ")}` : head;
 }
 
 /**
