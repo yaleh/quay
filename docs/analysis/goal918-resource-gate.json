@@ -1,10 +1,10 @@
 {
   "schema": "quay.goal918-resource-gate",
   "schemaVersion": 1,
-  "generatedAt": "2026-12-20T09:59:24.734Z",
+  "generatedAt": "2026-12-20T10:05:22.027Z",
   "generatedBy": {
     "script": "scripts/analysis/goal918-resource-gate.mjs",
-    "scriptSha256": "3ea188c9531a7c524b713171815132d37b35ce00071727a0084f7bc52d001eec",
+    "scriptSha256": "32503db51d330b25e527016afc293cac2a1d30e341a7f4ce01e34bbf31977c93",
     "root": "/data/home/yale/work/quay-worktrees/gap-resource-gate-impact",
     "carriers": "/data/home/yale/work/quay/.quay"
   },
@@ -403,7 +403,7 @@
       "coverage": {
         "promotionRound": {
           "carrierFirst": "2026-11-06T09:23:41.200Z",
-          "carrierLast": "2026-12-20T09:58:33.723Z",
+          "carrierLast": "2026-12-20T10:04:36.132Z",
           "windowRows": 4862,
           "spansWindowStart": true,
           "spansWindowEnd": true,
@@ -411,7 +411,7 @@
         },
         "workerRound": {
           "carrierFirst": "2026-12-07T05:09:14.306Z",
-          "carrierLast": "2026-12-20T09:57:41.144Z",
+          "carrierLast": "2026-12-20T10:02:48.986Z",
           "windowRows": 2983,
           "spansWindowStart": true,
           "spansWindowEnd": true,
@@ -779,7 +779,7 @@
       "coverage": {
         "promotionRound": {
           "carrierFirst": "2026-11-06T09:23:41.200Z",
-          "carrierLast": "2026-12-20T09:58:33.723Z",
+          "carrierLast": "2026-12-20T10:04:36.132Z",
           "windowRows": 7358,
           "spansWindowStart": true,
           "spansWindowEnd": true,
@@ -787,7 +787,7 @@
         },
         "workerRound": {
           "carrierFirst": "2026-12-07T05:09:14.306Z",
-          "carrierLast": "2026-12-20T09:57:41.144Z",
+          "carrierLast": "2026-12-20T10:02:48.986Z",
           "windowRows": 4055,
           "spansWindowStart": true,
           "spansWindowEnd": true,
@@ -1107,7 +1107,7 @@
       "coverage": {
         "promotionRound": {
           "carrierFirst": "2026-11-06T09:23:41.200Z",
-          "carrierLast": "2026-12-20T09:58:33.723Z",
+          "carrierLast": "2026-12-20T10:04:36.132Z",
           "windowRows": 1401,
           "spansWindowStart": true,
           "spansWindowEnd": true,
@@ -1115,7 +1115,7 @@
         },
         "workerRound": {
           "carrierFirst": "2026-12-07T05:09:14.306Z",
-          "carrierLast": "2026-12-20T09:57:41.144Z",
+          "carrierLast": "2026-12-20T10:02:48.986Z",
           "windowRows": 751,
           "spansWindowStart": true,
           "spansWindowEnd": true,
@@ -1124,8 +1124,8 @@
         "verificationRound": {
           "eventDriven": true,
           "carrierFirst": "2026-12-18T03:40:50.140Z",
-          "carrierLast": "2026-12-20T09:29:23.340Z",
-          "windowRows": 61
+          "carrierLast": "2026-12-20T09:49:19.428Z",
+          "windowRows": 62
         },
         "suiteLoad": {
           "eventDriven": true,
@@ -1314,25 +1314,25 @@
       "suites": {
         "records": {
           "state": "measured",
-          "value": 61,
+          "value": 62,
           "unit": "suite-records"
         },
         "withGateReport": {
           "state": "measured",
-          "value": 61,
+          "value": 62,
           "unit": "suite-records"
         },
         "verdictCounts": {
           "state": "measured",
           "value": {
-            "GO": 61
+            "GO": 62
           },
           "unit": "suite-records"
         },
         "classificationCounts": {
           "state": "measured",
           "value": {
-            "capacity-available": 61
+            "capacity-available": 62
           },
           "unit": "suite-records"
         },
@@ -1342,41 +1342,41 @@
         },
         "oomKills": {
           "state": "measured",
-          "n": 61,
+          "n": 62,
           "sum": 0,
           "unit": "oom-killed suite processes"
         },
         "pressureDuringSuites": {
           "cpuStallAvg10": {
             "state": "measured",
-            "n": 61,
+            "n": 62,
             "min": 1.02,
-            "p50": 3.33,
-            "p95": 6.83,
+            "p50": 3.34,
+            "p95": 6.82,
             "max": 35.19,
             "unit": "PSI some avg10 (percent)"
           },
           "memAvailMb": {
             "state": "measured",
-            "n": 61,
+            "n": 62,
             "min": 124910,
-            "p50": 147853,
-            "p95": 153811,
+            "p50": 147707,
+            "p95": 153804,
             "max": 155633,
             "unit": "MB available"
           },
           "loadavg": {
             "state": "measured",
-            "n": 61,
+            "n": 62,
             "min": 13.55,
-            "p50": 23.37,
-            "p95": 99.17,
+            "p50": 23.52,
+            "p95": 97.22,
             "max": 180.9,
             "unit": "1-min loadavg"
           },
           "swapKb": {
             "state": "measured",
-            "n": 61,
+            "n": 62,
             "min": 33554428,
             "p50": 33554428,
             "p95": 33554428,

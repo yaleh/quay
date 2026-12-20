@@ -1071,6 +1071,13 @@ function validate(artifact, root, { carrierReRead } = {}) {
   if (artifact?.schemaVersion !== VERSION) bad("version-mismatch", `expected schemaVersion ${VERSION}, got ${artifact?.schemaVersion}`);
   for (const k of REQUIRED_TOP) if (!(k in (artifact ?? {}))) bad("missing-top-level", k);
 
+  // 1b. the artifact is the COMMITTED script's output — a stale artifact must not pass (硬规则 4:
+  //     'this is what the instrument produced' is only true if the instrument is the one on disk).
+  const scriptSha = sha256File(path.join(root, SCRIPT_REL));
+  if (!scriptSha) bad("script-unreadable", SCRIPT_REL);
+  else if (artifact.generatedBy?.scriptSha256 && artifact.generatedBy.scriptSha256 !== scriptSha)
+    bad("script-sha-drift", `artifact produced by ${artifact.generatedBy.scriptSha256}, on-disk ${scriptSha} — re-run --rebuild`);
+
   // 2. windows anchored on the T1 manifest (re-derived, never trusted)
   let manifest;
   try {
