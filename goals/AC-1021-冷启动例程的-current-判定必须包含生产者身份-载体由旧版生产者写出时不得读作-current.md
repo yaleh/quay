@@ -1,7 +1,7 @@
 ---
 id: AC-1021
 title: 冷启动例程的 `current` 判定必须包含生产者身份：载体由旧版生产者写出时不得读作 current
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node --experimental-strip-types --input-type=module -e \"import fs
@@ -48,4 +48,15 @@ origin: "readings: `divergences` AC-1002 and AC-994 are both 'not-evaluated
   never reads `producerBinding.producerSha`, so every producer edit blacks out
   the cold-start AC set for up to the carrier's whole interval. Complements
   (does not duplicate) AC-1002, which is the consumer-side guard."
+activatedAt: 2026-12-20T05:49:08.894Z
+statusLog:
+  - at: 2026-12-20T05:49:08.894Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-20T05:49:08.893Z
 ---
