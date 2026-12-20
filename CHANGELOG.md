@@ -1,6 +1,40 @@
 # Changelog
 
-## Unreleased — ⚠️ BREAKING: `quay init` no longer creates `<project>/.quay/plugin`
+## v0.39.0 (2026-12-20)
+
+自 v0.38.0 以来的产品面收口（192 个文件，+35,836/−3,820，不含 tasks/goals/docs/milestones/orchestration）。发布 artifact 实测 444 个文件（v0.38.0 记录 438；+6 是新增 routine/probe 及其生成的 dist bundle，shipped-set baseline 已按发布者的实测重锚，见 `plugin/shipped-set-baseline.json` 的 `_reanchorLog`）。
+
+#### Added
+
+- **全历史 report Web UI**（`feat(serve)`）：`/reports` 以 display-only 窗口交付全历史报告；
+  报告模块（`packages/quay/src/report/*`）与 `serve/view` 的表格面一并落地。
+- **task-semantic routine 默认装配**：从已跟踪的 GOAL-920 carrier demand 自动装配 routine。
+- 新 routine/probe carrier：`report-refresh`、`semantic-warmup`（协调器 + 全局并发槽）、
+  `ready-pool-apply-overhead-ab`（可复跑 A/B 载体）、`coldstart-warmup-carrier`。
+- CodeBuddy host CLI 库（`plugin/scripts/codebuddy-host-cli-lib.ts`）与 host 侧兼容探针。
+
+#### Changed
+
+- `meta-driver` 继续按依赖闭包拆出 6 个 section 域模块；goal 侧新增
+  `goal-outcome-disposition`、`goal-frozen-failing`、`goal-judge-cache`、`goal-objective-judge`、
+  `goal-sufficiency-judge`、`meta-parking-readings`、`meta-round-carrier`、`meta-timeseries-signals`
+  等单一职责模块。
+- CLI 四个 lifecycle verb 提取 `withLifecycleHandler`；plugin 的 fs-path 叶子统一为一份
+  `isRegularFile`；routine 段解析统一为 `parseDeclaredRoutineSection`（一份 interval 语法实现）。
+
+#### Fixed
+
+- ready-pool：内容寻址的 status memo + 批量依赖读取 + zero-promotion 同步短路；status 读取在
+  内容寻址入口计数（A/B 宿主探针 seam 已钉）。
+- driver-filters：文档文件脏、但字节已与 develop 一致时，不再冻结 doc→develop 同步。
+- driver-runtime：kind 自己正在推进的 round carrier 也计为 hosting 证据。
+- observation：worker `-n` 名称从工作区自己的 `profiles.yml` 解析。
+- matcher：`task/<ID>-<slug>` worktree 绑定到其任务（suffix arm）。
+- parking：两种手写 `## Needs-Human` 原因形态都能读。
+- ci：六个依赖宿主状态的检查区分「读不出」与「红」。
+- goal918：AC-987 作用域谓词按位置读 guardrail 块；`createGoalStore` 收在 900 行棘轮内。
+
+## v0.38.0 (2026-12-16) — ⚠️ BREAKING: `quay init` no longer creates `<project>/.quay/plugin`
 
 **Breaking change.** `/quay:init` no longer creates the project-internal guidance symlink
 `<project>/.quay/plugin`. An existing **symlink** left by an older version is DELETED by the next
@@ -11,9 +45,18 @@ resolve it from the **Claude Code plugin scope records** instead
 (`plugin-root.ts` resolves from its own install location), so no binding moves — but a script that
 still hard-codes the path will stop resolving.
 
-**Release ordering (blocking for the publish, not for the merge).** ⛔ Do not publish this change
-until the CloudCLI-side resolver (`claudecodeui` task
-`gap-quay-entrypoint-resolver-via-claude-plugin-scopes`) is deployed.
+**Publish status (recorded 2026-12-20).** This change **shipped in v0.38.0** — it is present in the
+published `dist-plugin` artifact and in the `--scope user` install of 0.38.0
+(`scripts/dist/quay-init-steps.js` carries `retire-plugin-link`) — although the NOTE that stood here
+before said not to publish until the CloudCLI-side resolver was deployed. That precondition is
+**still outstanding as a deployment**: the resolver is code-complete on `claudecodeui` `develop`
+(`server/modules/quay/read/quay-entrypoint-resolver.ts`, `38b7a6020`, 2026-11-09; task
+`gap-quay-entrypoint-resolver-via-claude-plugin-scopes` = done), but the latest published
+`@yalehwang/cloudcli` 1.42.0 (2026-11-02) does **not** contain it (measured: the npm tarball has no
+`quay-entrypoint-resolver` module and its `quay-process.js` never reads
+`installed_plugins.json`). A CloudCLI instance that still resolves `bin/quay` through
+`<project>/.quay/plugin` therefore cannot find quay for projects on ≥0.38.0 until it is rebuilt and
+restarted from a source tree containing that resolver (deployment is the user's step).
 
 #### Changed
 
