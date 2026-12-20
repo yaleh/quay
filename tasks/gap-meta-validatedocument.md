@@ -2,7 +2,7 @@
 id: gap-meta-validatedocument
 title: AC-1007 criterion must honour report validate's three-valued exit
   contract (exit 1 = UNMET, exit 3 = NOT-EVALUATED)
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
