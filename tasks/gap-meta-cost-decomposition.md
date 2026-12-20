@@ -46,7 +46,7 @@ AC-966 记录的是 finding 执行数 360→82，但这不是 LLM 调用次数�
 ## DoD
 
 - [x] 能回答「成本下降发生在哪一层、是否以遗漏风险为代价」；前置增量只作建议。
-  - 答案在 artifact `answer.verdict`（逐层带读数）：L0 机械读数半是 meta ring 的最大经常性成本（跳过 LLM 的轮 P50 411s，n=111；判读轮 P50 587s，n=210；中位数差 176s 只是 LLM 半的非配对估计）；goal ring 仅 criteria 相位 P50 776860ms（n=163，61–84 条判据/轮）；L0b 每 tick 固定开销已由 GOAL-921 S1 落地（ready-pool `--apply` 30310ms/7239 git spawns → 949ms/27，parity 8 keys mismatch 0）；L1 digest 闸在 111/321 次判定上跳过 LLM（34.6%）；L2 LLM attempt 219；L3 = AC-966 的 278/360 finding 执行不重跑（回放语料，生产关）。
+  - 答案在 artifact `answer.verdict`（逐层带读数）：L0 机械读数半是 meta ring 的最大经常性成本（跳过 LLM 的轮 P50 411s，n=111；判读轮 P50 587s，n=210；中位数差 176s 只是 LLM 半的非配对估计）；goal ring 仅 criteria 相位 P50 776860ms（n=163；criterionCount P50=75、max=84）；L0b 每 tick 固定开销已由 GOAL-921 S1 落地（ready-pool `--apply` 30310ms/7239 git spawns → 949ms/27，parity 8 keys mismatch 0）；L1 digest 闸在 111/321 次判定上跳过 LLM（34.6%）；L2 LLM attempt 219；L3 = AC-966 的 278/360 finding 执行不重跑（回放语料，生产关）。
   - 代价：`missedRisk` 枚举 9 个**不进摘要**的读数维度（计数/时间/推荐文本/结算结果等）与各自 riskOfMissing；judged 轮的 wake cause 未被记录（0/210 带 digest，只能由 skip 锚得到下限 changeWoken≥32、floorWoken≥1）；incremental 的四类可沿用性风险（evidence-change/reopen/collision/rebase）在代码上有独立结局。
   - 前置增量：R2 仅 `recommendation-only`、`implemented=false`，条件三条（先记录 wake cause、每维需内容寻址身份、需回放等价载体），风险两条（pre-LLM 跳过完全隐藏读数；机械半才是主成本），预期收益 `not-evaluated`（没有 wake cause 读数就没有可跳过人群的规模）。
 - [x] 不改生产配置、不改阈值、不发起高负载实验；初步发现仅作待核对假设。
