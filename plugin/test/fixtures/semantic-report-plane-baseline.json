@@ -1,0 +1,400 @@
+{
+  "schema": "quay-semantic-report-plane-baseline/v1",
+  "note": "GOAL-923 semantic/report plane identity baseline. Readings are workspace-scope normalised. Recorded after the role split landed; the pre-switch arm (A2/A4) runs the same production call path under the legacy role names, which is the only production input the switch changed in the call.",
+  "roles": {
+    "before": {
+      "extraction": "meta-driver",
+      "extractionSessionName": "quay-meta-driver",
+      "report": "task-worker"
+    },
+    "after": {
+      "extraction": "semantic-extractor",
+      "extractionSessionName": "quay-semantic-extractor",
+      "report": "report-synthesizer"
+    }
+  },
+  "provenanceOnlyAdditions": {
+    "extractionManifest": [
+      "provenance"
+    ],
+    "extractionProvenance": [
+      "declaredModel",
+      "job",
+      "role",
+      "transport"
+    ],
+    "reportRecord": [
+      "declaredModel",
+      "job",
+      "role"
+    ]
+  },
+  "extraction": {
+    "promptSchema": "quay-task-semantic-extract-prompt/v1",
+    "extractionContract": "quay-section-extraction/v1",
+    "canonicalizationVersion": "quay-section-canonicalization/v1",
+    "payloadSchema": [
+      "claims",
+      "entities",
+      "openQuestions",
+      "summary",
+      "version"
+    ],
+    "payloadVersions": [
+      "quay-task-semantic-extract/v1"
+    ],
+    "prompts": [
+      {
+        "identity": "gap-a/ac#0",
+        "chars": 885,
+        "sha256": "f12c0b66575ba60c5bb39c15a45f76690bdde7f7d19c5b9bb6478cf5b607c0ba"
+      },
+      {
+        "identity": "gap-a/dod#0",
+        "chars": 881,
+        "sha256": "0bf7c37d364fdc21f3f07546b4464a6025674d998b3d3f6b98939f36fa5156d4"
+      },
+      {
+        "identity": "gap-a/plan#0",
+        "chars": 887,
+        "sha256": "4084085dba6ceb3dad0acd5bed2f61e657827e6b8c5e96eb53570b0d12e4cb47"
+      },
+      {
+        "identity": "gap-b/ac#0",
+        "chars": 885,
+        "sha256": "107a1c47fc74e10a1485fbbc0c79afc80318a54e6ed5780d618046aabb330d32"
+      },
+      {
+        "identity": "gap-b/dod#0",
+        "chars": 881,
+        "sha256": "0490080dfc9385b5c13f010c5394ddd58512b1652ecad993c9ade6ebdc7146c3"
+      },
+      {
+        "identity": "gap-b/plan#0",
+        "chars": 887,
+        "sha256": "6b0abe052c67a8380658237a9768f654159596b777dc2bc0f6ac500ccd7ac048"
+      }
+    ],
+    "argvTemplate": [
+      "claude",
+      "--settings",
+      "<--settings>",
+      "-n",
+      "<role-session-name>",
+      "--tools",
+      "",
+      "--disable-slash-commands",
+      "--no-session-persistence",
+      "--strict-mcp-config",
+      "--max-turns",
+      "1",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "-p"
+    ],
+    "objects": [
+      {
+        "identity": "gap-a/ac#0",
+        "normalizedFingerprint": "fp1:0ca65db22753e8dfddc8b4e2ae275a87009c3e678c02ac21482fea8c85aaf625",
+        "normalizedObjectId": "sha256:26ba260ba6a3cf0e04013236210dd565752945010373a55278f74bbc95c4007d",
+        "payload": {
+          "summary": "a reading",
+          "claims": [
+            "c1"
+          ],
+          "entities": [],
+          "openQuestions": [],
+          "version": "quay-task-semantic-extract/v1"
+        },
+        "sourceHash": "sha256:4f409a44c7ae3e19848a26dc464d845175a602e3363e3fc9c3e5db24c874c88c",
+        "extractionContract": "quay-section-extraction/v1",
+        "canonicalizationVersion": "quay-section-canonicalization/v1",
+        "promptSchema": "quay-task-semantic-extract-prompt/v1",
+        "servedModel": "fixture-model-1",
+        "extractedAt": "2026-12-21T00:00:00.000Z"
+      },
+      {
+        "identity": "gap-a/dod#0",
+        "normalizedFingerprint": "fp1:242feffa93542f96494ea33e1a0b38bb7b9ffee1dee0aa8ce3d40ab007b4dd71",
+        "normalizedObjectId": "sha256:3a21a097c28c797c68574c45e76e839ca0632ae6637b4f9f6fc669f57b9ce98c",
+        "payload": {
+          "summary": "a reading",
+          "claims": [
+            "c1"
+          ],
+          "entities": [],
+          "openQuestions": [],
+          "version": "quay-task-semantic-extract/v1"
+        },
+        "sourceHash": "sha256:0ed73c2d2b2a8cf063795339f8bfea04870107c34e55571b7deb4b60dd165712",
+        "extractionContract": "quay-section-extraction/v1",
+        "canonicalizationVersion": "quay-section-canonicalization/v1",
+        "promptSchema": "quay-task-semantic-extract-prompt/v1",
+        "servedModel": "fixture-model-1",
+        "extractedAt": "2026-12-21T00:00:00.000Z"
+      },
+      {
+        "identity": "gap-a/plan#0",
+        "normalizedFingerprint": "fp1:a4419d4f5615d4a733c6701fe2b49e89d53a8059cd45b0962712a826792446fe",
+        "normalizedObjectId": "sha256:816baebe2fa5f965a8e3f3313a0864767c8840b52bb20ef5151af809934200c4",
+        "payload": {
+          "summary": "a reading",
+          "claims": [
+            "c1"
+          ],
+          "entities": [],
+          "openQuestions": [],
+          "version": "quay-task-semantic-extract/v1"
+        },
+        "sourceHash": "sha256:1927f4de5326389422f48e1918651897a0512fbabc398e13004c5a79c4b4bdd8",
+        "extractionContract": "quay-section-extraction/v1",
+        "canonicalizationVersion": "quay-section-canonicalization/v1",
+        "promptSchema": "quay-task-semantic-extract-prompt/v1",
+        "servedModel": "fixture-model-1",
+        "extractedAt": "2026-12-21T00:00:00.000Z"
+      },
+      {
+        "identity": "gap-b/ac#0",
+        "normalizedFingerprint": "fp1:be5cfc4a314e6bd25da43719603e9b63e2150487ac811ca9043027a8b7aaa908",
+        "normalizedObjectId": "sha256:0ab4081dd00ac9b48534d1442a4e21c74aec2a8cda7492f6eefdbdf4efe24854",
+        "payload": {
+          "summary": "a reading",
+          "claims": [
+            "c1"
+          ],
+          "entities": [],
+          "openQuestions": [],
+          "version": "quay-task-semantic-extract/v1"
+        },
+        "sourceHash": "sha256:4f409a44c7ae3e19848a26dc464d845175a602e3363e3fc9c3e5db24c874c88c",
+        "extractionContract": "quay-section-extraction/v1",
+        "canonicalizationVersion": "quay-section-canonicalization/v1",
+        "promptSchema": "quay-task-semantic-extract-prompt/v1",
+        "servedModel": "fixture-model-1",
+        "extractedAt": "2026-12-21T00:00:00.000Z"
+      },
+      {
+        "identity": "gap-b/dod#0",
+        "normalizedFingerprint": "fp1:5547fcc777c64eb411b8f23cc576a12d793deb8cd7f79afc237238e1bdc8d000",
+        "normalizedObjectId": "sha256:25845e0c1cd72f0da6e10b2086291a122eace4e11d4e8474f1aedaf7aa02969f",
+        "payload": {
+          "summary": "a reading",
+          "claims": [
+            "c1"
+          ],
+          "entities": [],
+          "openQuestions": [],
+          "version": "quay-task-semantic-extract/v1"
+        },
+        "sourceHash": "sha256:0ed73c2d2b2a8cf063795339f8bfea04870107c34e55571b7deb4b60dd165712",
+        "extractionContract": "quay-section-extraction/v1",
+        "canonicalizationVersion": "quay-section-canonicalization/v1",
+        "promptSchema": "quay-task-semantic-extract-prompt/v1",
+        "servedModel": "fixture-model-1",
+        "extractedAt": "2026-12-21T00:00:00.000Z"
+      },
+      {
+        "identity": "gap-b/plan#0",
+        "normalizedFingerprint": "fp1:c806bca43c5a6c73d60581044d29f12de7e7936ccb409c8db59e3b5ad1914136",
+        "normalizedObjectId": "sha256:836a502307bdcc2a14b932695a587c4a57acb4d33e434df5b7480356a0e9fe2a",
+        "payload": {
+          "summary": "a reading",
+          "claims": [
+            "c1"
+          ],
+          "entities": [],
+          "openQuestions": [],
+          "version": "quay-task-semantic-extract/v1"
+        },
+        "sourceHash": "sha256:1927f4de5326389422f48e1918651897a0512fbabc398e13004c5a79c4b4bdd8",
+        "extractionContract": "quay-section-extraction/v1",
+        "canonicalizationVersion": "quay-section-canonicalization/v1",
+        "promptSchema": "quay-task-semantic-extract-prompt/v1",
+        "servedModel": "fixture-model-1",
+        "extractedAt": "2026-12-21T00:00:00.000Z"
+      }
+    ],
+    "manifestCoreKeys": [
+      "counts",
+      "endReason",
+      "endedAt",
+      "items",
+      "last",
+      "pass",
+      "resumed",
+      "roundId",
+      "schema",
+      "shard",
+      "startedAt",
+      "state",
+      "updatedAt",
+      "usage",
+      "wallMs",
+      "workspaceRoot"
+    ]
+  },
+  "report": {
+    "mapPromptSchema": "quay-report-map-prompt/v1",
+    "reducePromptSchema": "quay-report-reduce-prompt/v1",
+    "prompts": [
+      {
+        "callId": "map:0",
+        "kind": "map",
+        "chars": 1088,
+        "sha256": "b17a45111eb2af799494912005f6bb062244a00eebb678f7baf5a62f8aacd1d0"
+      },
+      {
+        "callId": "reduce:L1:0",
+        "kind": "reduce",
+        "chars": 808,
+        "sha256": "6dc08729d3c6c133077d1eb1ffe23fe8e72ffcbb89ff300f08d9e674e84a857b"
+      }
+    ],
+    "shardInputKeys": [
+      {
+        "callId": "map:0",
+        "inputKey": "45e6f184a4ea79866bfbec954f11577a2f9aa2f5037b7489fb3bd3e895456204"
+      },
+      {
+        "callId": "reduce:L1:0",
+        "inputKey": "37b002ad50a778b12177f72cec5c8181496b23ac38646ca453dae99d3d65f486"
+      }
+    ],
+    "hostArgvTemplates": [
+      {
+        "callId": "map:0",
+        "argv": [
+          "/fake/node",
+          "/fake/report-model-host.ts",
+          "--root",
+          "<--root>",
+          "--call-id",
+          "map:0",
+          "--kind",
+          "map",
+          "--level",
+          "0",
+          "--role",
+          "<--role>",
+          "--max-turns",
+          "2",
+          "--timeout-ms",
+          "5000",
+          "--max-output-tokens",
+          "200"
+        ]
+      },
+      {
+        "callId": "reduce:L1:0",
+        "argv": [
+          "/fake/node",
+          "/fake/report-model-host.ts",
+          "--root",
+          "<--root>",
+          "--call-id",
+          "reduce:L1:0",
+          "--kind",
+          "reduce",
+          "--level",
+          "1",
+          "--role",
+          "<--role>",
+          "--max-turns",
+          "2",
+          "--timeout-ms",
+          "5000",
+          "--max-output-tokens",
+          "200"
+        ]
+      }
+    ],
+    "citationInputs": [
+      {
+        "identity": "gap-a/ac#0",
+        "taskId": "gap-a",
+        "slot": "ac",
+        "occurrence": 0,
+        "sourceHash": "sha256:4f409a44c7ae3e19848a26dc464d845175a602e3363e3fc9c3e5db24c874c88c",
+        "normalizedSectionKey": "fp1:288f808a6fee1c660eb26575fc7f47556b07441adef98db4a533c20962657edc",
+        "normalizedObjectId": "sha256:d5c6e89dc5a2c4f42462a702749f4eebdab199fa29608dc432cd6ba7f809c23e"
+      },
+      {
+        "identity": "gap-a/dod#0",
+        "taskId": "gap-a",
+        "slot": "dod",
+        "occurrence": 0,
+        "sourceHash": "sha256:0ed73c2d2b2a8cf063795339f8bfea04870107c34e55571b7deb4b60dd165712",
+        "normalizedSectionKey": "fp1:ef21f59e0d3aa210aca922ffdbb4d43829ff5ab9167f22b7dfbf94694db3bcd9",
+        "normalizedObjectId": "sha256:ebbe00571515b8f2b62b932860c2e6a19d77a0eac7cb875d3340a4b1715be6ce"
+      },
+      {
+        "identity": "gap-a/plan#0",
+        "taskId": "gap-a",
+        "slot": "plan",
+        "occurrence": 0,
+        "sourceHash": "sha256:1927f4de5326389422f48e1918651897a0512fbabc398e13004c5a79c4b4bdd8",
+        "normalizedSectionKey": "fp1:981cd72209e1dedce8f215089433f6a9407cfec7b498dcc3e86dd6318595e5bf",
+        "normalizedObjectId": "sha256:dc0a51a142a8fc8cc30e3e6090feb0ad87ac8d6f89397f30ece864254f9ea3e8"
+      },
+      {
+        "identity": "gap-b/ac#0",
+        "taskId": "gap-b",
+        "slot": "ac",
+        "occurrence": 0,
+        "sourceHash": "sha256:4f409a44c7ae3e19848a26dc464d845175a602e3363e3fc9c3e5db24c874c88c",
+        "normalizedSectionKey": "fp1:c03b5f30d3b4807c25de07dfe975d0657a43ee4250009d59ba13fd27418af1d3",
+        "normalizedObjectId": "sha256:e6c92dce6c9adf5ee0dc2220ffe84c1976c6b75f7a39594ad8ca946226c76e43"
+      },
+      {
+        "identity": "gap-b/dod#0",
+        "taskId": "gap-b",
+        "slot": "dod",
+        "occurrence": 0,
+        "sourceHash": "sha256:0ed73c2d2b2a8cf063795339f8bfea04870107c34e55571b7deb4b60dd165712",
+        "normalizedSectionKey": "fp1:eb44b89e0d252ab14333bb5c9a35d81fea3d2a81a41617e0f94aeb366e66b0df",
+        "normalizedObjectId": "sha256:3848db17e2c5f70ce1232a4fcfb23822c92c039a536db3d2e38200d35bc94723"
+      },
+      {
+        "identity": "gap-b/plan#0",
+        "taskId": "gap-b",
+        "slot": "plan",
+        "occurrence": 0,
+        "sourceHash": "sha256:1927f4de5326389422f48e1918651897a0512fbabc398e13004c5a79c4b4bdd8",
+        "normalizedSectionKey": "fp1:150f0aa2c8875ba517b8c7967cd4bb0306023f1b714ed7938bd1dd6f48b43cd0",
+        "normalizedObjectId": "sha256:f2b1f67018349f4c729a4c533c5c70415069dcc7952fd250baefe5193da6de71"
+      }
+    ],
+    "citationVerification": {
+      "evaluated": true,
+      "checked": 6,
+      "valid": 6,
+      "invalid": 0
+    },
+    "modelSynthesis": {
+      "source": "model",
+      "planCalls": 2,
+      "modelCalls": 2,
+      "reusedShards": 0
+    },
+    "recordCoreKeys": [
+      "actualTokens",
+      "attempt",
+      "callId",
+      "claims",
+      "endedAt",
+      "estimatedTokens",
+      "inputKey",
+      "kind",
+      "launcher",
+      "level",
+      "promptChars",
+      "reason",
+      "servedModel",
+      "startedAt",
+      "status",
+      "terminal",
+      "wallMs"
+    ]
+  }
+}
