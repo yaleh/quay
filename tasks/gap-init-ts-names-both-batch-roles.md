@@ -1,7 +1,7 @@
 ---
 id: gap-init-ts-names-both-batch-roles
 title: 让 packages/quay/src/init.ts 显式点名两个 batch-job role，使 AC-1013 的 init 入口存在性检查转绿
-status: ready
+status: done
 labels:
   - gap
   - defect
