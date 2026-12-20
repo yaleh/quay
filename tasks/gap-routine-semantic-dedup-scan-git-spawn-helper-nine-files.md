@@ -100,7 +100,11 @@ merge
 - `node plugin/scripts/archguard-runner.ts --root .` → `PASS — no dependency cycles in any scope`（六个 scope
   全 `evaluated=true`，`src` scope `entitySccCount=0 directoryCycleCount=0`）
 - `bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-git-spawn-helper-nine-files --allow-thin`
-  → `exit 0`（scoped gate 绿，见下方收尾记录）
+  → `ℹ tests 420 / ℹ pass 420 / ℹ fail 0`，`rc=0`（静态检查层全绿；`git-runner.test.mjs` 的用例在日志里
+  1717–1830 行实跑，含新增的三条守卫臂）
+- `anti-drift-touches-check --merge-target develop` → `ANTI-DRIFT OK — 7 actual file(s), all within declared
+  Touches (13 glob(s))`
+- scoped-gate 缓存已落：`.quay/scoped-gate-cache.json` @ develop `fb57f81a5ec189104aa561b1081c1796b6e03188`
 
 **finding 的复发面（诚实记录，⛔ 不是本任务的修复对象）**：探针的谓词是「同一 symbol 在 ≥2 文件被声明」，
 因此它**在收敛后仍会看到**这些文件里的 `function git` 折叠 —— 五个折叠 + 两份 runner 定义是**有意的**。
@@ -108,12 +112,12 @@ merge
 可被取下的门槛，⛔ 不是「已注意到」）。
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `git-spawn-helper-nine-files`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797766620698`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `git-spawn-helper-nine-files`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797766620698`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/defect-latency-pair.ts`
