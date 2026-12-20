@@ -2,7 +2,7 @@
 id: gap-semantic-report-roles-carrier
 title: 新增 llm-default profile 与 semantic-extractor / report-synthesizer role，并让
   role coverage 看见常量 role
-status: ready
+status: done
 labels:
   - gap
 parent: null
