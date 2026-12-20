@@ -2,7 +2,7 @@
 id: gap-ac1009-report-run-recovery-production-carrier
 title: GOAL-920 的可恢复运行：report run 管道须在中断后真实续跑（manifest 带 recovery 记录 + 至少一个
   phase attempt≥2），且生产载体所指 run 就是续跑 run（AC-1009）
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -137,10 +137,3 @@ exit=1
 - plugin/test/quay-report-claude-map-reduce.test.mjs
 - plugin/test/quay-report-claude-map-reduce-replay.test.mjs
 - tasks/gap-ac1009-report-run-recovery-production-carrier.md
-
-## Blocker
-
-**2026-12-20T09:27:32.793Z — worker 未落地（exited-not-landed）** ⇒ **已由 2026-12-20T09:45Z 续做轮解决**
-
-- 原未落地原因：AC 未全勾（checked 0/11，剩余未勾 11）。本轮逐条复验并勾选 6 AC + 5 DoD，证据见 `## Evidence`。
-- run_id：wk-prod-anchor
