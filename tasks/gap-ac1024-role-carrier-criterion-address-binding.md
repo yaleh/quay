@@ -56,7 +56,7 @@ AC-1024 本轮现场重跑为绿：`node --experimental-strip-types --input-type
 - [x] 地址臂的负控是**常驻测试臂**而非一次性叙述：另做一版「不读 facade、把 live home 写成字面量」的替代实现，它必须对「facade 已改、判据未改」**不红**，而交付版红 —— 红/绿两读数都进证据（硬规则 9 + 4b：派生量不能靠自述）。—— 读数: TAP ok 9 "ablation: a hard-coded live-home reader is green on the facade-rename fixture where the delivery reds" 绿（字面量替代实现对 facade 改名不红）而同 fixture 上交付版 report.violations.length=1（ok 6 地址臂红）；红/绿同轮
 - [x] 五臂本轮全绿，且每条红臂都给过 fixture 上的真实运行输出（不是只给最终绿）。—— 读数: TAP 10/10 ok；红臂 fixture 直接输出 = AC4/AC5 两条读数（init.ts-grep exit 1、facade-rename exit 1、NOT-EVALUATED exit 2）
 - [x] 兄弟收口用 git 历史取证（`git log -p -- plugin/test/profiles-role-coverage-check.test.mjs`），不是在会话里口头声明；若处置了该文件，原/现两段字节进证据。—— 读数: git log develop --oneline -- plugin/test/profiles-role-coverage-check.test.mjs ⇒ 80c69a1ca（sibling 落地）；原始字节 = develop L388-408 的 INIT_ENTRY + fs.readFileSync(INIT_ENTRY) + entry.includes(role)；现字节 = 同一位置改为 await import("../../packages/quay/src/init.ts") 取 generateProfilesContent 并对 emitted 模板断言两个 role
-- [x] 零越界：`git diff --stat develop` 只含本任务 `## Touches` 里的路径；`goals/`、`packages/quay/src/init.ts`、`packages/quay/src/init/profiles-carrier.ts` 无改动。—— 读数: anti-drift-touches-check --task … --worktree <WT> --merge-target develop ⇒ ANTI-DRIFT OK（交付提交 4 actual file(s) 均在 declared Touches 内；勾选后 tasks/<id>.md 为第 5 个声明路径）；git diff develop -- goals/ = 0 行
+- [x] 零越界：`git diff --stat develop` 只含本任务 `## Touches` 里的路径；`goals/`、`packages/quay/src/init.ts`、`packages/quay/src/init/profiles-carrier.ts` 无改动。—— 读数（续轮接线后重测）: anti-drift-touches-check --task … --worktree <WT> --merge-target develop ⇒ ANTI-DRIFT OK — 7 actual file(s), all within declared Touches (7 glob(s))（含本轮新增声明的 runner-static-gate.ts 与 checker-mutation-cases/role-carrier-criterion-address-check.sh）；registry-bare-filename-scan --check ⇒ exit 0；git diff develop -- goals/ = 0 行
 
 该轴仍暗,理由:本任务只新增一个读 goals 的判据-地址对账检查器与其测试，不改模块依赖结构（import 边、SCC、包 fan 均不变），L_D/L_G 无本任务可归因的读数。
 
@@ -66,4 +66,61 @@ AC-1024 本轮现场重跑为绿：`node --experimental-strip-types --input-type
 - plugin/test/role-carrier-criterion-address-check.test.mjs
 - plugin/scripts/capability-catalog-declarations.json
 - plugin/test/profiles-role-coverage-check.test.mjs
+- plugin/scripts/runner-static-gate.ts
+- plugin/scripts/checker-mutation-cases/role-carrier-criterion-address-check.sh
 - tasks/gap-ac1024-role-carrier-criterion-address-binding.md
+
+## Evidence
+
+### 2026-12-21 续轮 — 上次 exited-not-landed 的 true cause 与处置
+
+上一轮的交付物本身全绿（AC1–AC8 读数均在本体内），红的是**仓库级节奏判据**：新检查器在
+`plugin/scripts/capability-catalog-declarations.json` 里登记为 `按需`，而 `rhythm-consumer-check`
+判据2 要求每个 `按需` 机制声明 CONSUMER 行（「按需」=「无人」）⇒ exit 1 ⇒ `run_static_checks`
+fail-closed ⇒ suite 0/775 从未开跑（true-cause log:
+`.quay/fan-in-suite-gap-ac1024-role-carrier-criterion-address-binding~wk-prod-anchor~1797794622507-4501a2.log`，
+`STATIC_CHECK_FAILED: rhythm-consumer-check exit=1`）。
+
+修法不是补一句 CONSUMER 文字（一个真没人按的判据靠声明过闸 = 硬规则 9 的形态），而是把它做成
+**每轮**读数 —— 本任务的命题就是「常驻地址对账」，sibling `criterion-carrier-inline-check.ts` 已是这个形状：
+
+- `capability-catalog-declarations.json`：CADENCE `按需`→`每轮` + CONSUMER 行（谁按=`scripts/test.sh`
+  的 run_static_checks 每轮按，登记在 `runner-static-gate.ts`；条件=判「有没有 role-carrier 判据按路径
+  字面量读已迁走的 `init.ts`，或其 import specifier 与 facade re-export 目标脱钩」）。
+- `runner-static-gate.ts`：新增 `run_checker "role-carrier-criterion-address-check" …` + `@static-tier change` /
+  `@static-object packages/quay/src/init.ts packages/quay/src/init/profiles-carrier.ts
+  plugin/scripts/role-carrier-criterion-address-check.ts plugin/test/role-carrier-criterion-address-check.test.mjs`
+  （⛔ 刻意不登记 `goals/` —— 目录 glob 会把该面整个由 doc 翻成 CODE，同 sibling 行上方的实证坑）；
+  `@checker-count 70`→`71`。
+- `checker-mutation-cases/role-carrier-criterion-address-check.sh`：双向控制 —— baseline 绿 → 路径字面量
+  注入红 → 还原绿 → **facade 改 re-export 目标而判据不变**红 → 还原绿 → goals/ 缺席 exit 2。第三条红臂
+  正是地址臂的消融：把 live home 硬编码成字面量的实现**在这一臂保持绿**，故该红臂把「派生」与「自述」分开。
+
+本轮读数（全部在任务 worktree 根取；输出 repo-relative）：
+
+- `node --no-warnings --experimental-strip-types plugin/scripts/rhythm-consumer-check.ts --root .` ⇒ **exit 0**；
+  判据1 249 judged / 0 violation，判据2 240 judged / 0 violation（修前同一命令 exit 1，判据2 RED 点名
+  `role-carrier-criterion-address-check.ts: 按需 without a CONSUMER row — 「按需」=「无人」`）。
+- `node --no-warnings --experimental-strip-types plugin/scripts/checker-count-drift-check.ts --root .` ⇒
+  **exit 0**，`runner-static-gate.ts:run_static_checks — declared 71, measured 71`。
+- `bash plugin/scripts/checker-mutation-check.sh --check --only role-carrier-criterion-address-check` ⇒
+  **exit 0**，`MUTATION role-carrier-criterion-address-check: pass`；checkers_total 90 /
+  checkers_with_mutation 90 / uncovered 0 / stayed_green 0 / always_red 0。
+- `node --test --test-reporter=tap plugin/test/role-carrier-criterion-address-check.test.mjs` ⇒ **exit 0**，
+  `# tests 10 / # pass 10 / # fail 0`（接线后 AC3 仍绿）。
+- `node --no-warnings --experimental-strip-types plugin/scripts/role-carrier-criterion-address-check.ts --root . --json` ⇒
+  **exit 0**，`evaluated=true`、`violations=[]`、`exempt=["AC-1013"]`、
+  `liveHome=packages/quay/src/init/profiles-carrier.ts`、`criteriaRead=415`、`roleCarrier=2`（接线后 AC1 仍绿）。
+- `bash scripts/test.sh --for-task gap-ac1024-role-carrier-criterion-address-binding --allow-thin` ⇒ **exit 0**；
+  scoped 静态层列出并执行 `role-carrier-criterion-address-check`（`@static-object` 选择生效），
+  `# tests 302 / # pass 302 / # fail 0`。
+- `node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-ac1024-role-carrier-criterion-address-binding --worktree <WT> --merge-target develop` ⇒ **exit 0**，`ANTI-DRIFT OK: task gap-ac1024-role-carrier-criterion-address-binding — 7 actual file(s), all within declared Touches (7 glob(s))`。
+- `node --no-warnings --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check --root <WT>` ⇒ **exit 0**（`PASS: … none in dead set (after=15)`）。
+- `git -C <WT> merge --no-edit develop` ⇒ 唯一冲突 `tasks/<id>.md`，按 per-hunk 并集处置（保留本分支 `## Evidence` 与 develop 的 `## Blocker`）；合并后 `bash scripts/test.sh --for-task … --allow-thin` 重跑 ⇒ **exit 0**，`# tests 302 / # pass 302 / # fail 0`。
+
+## Blocker
+
+**2026-12-20T19:47:00.569Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite never started (0/775 files) — static-check red — failed checkers: rhythm-consumer-check(exit=1) (0 tests executed) — static gate failed closed on rhythm-consumer-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-ac1024-role-carrier-criterion-address-binding~wk-prod-anchor~1797794622507-4501a2.log
+- run_id：wk-prod-anchor
