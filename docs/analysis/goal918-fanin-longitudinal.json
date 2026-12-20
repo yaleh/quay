@@ -1,0 +1,3833 @@
+{
+  "schema": "quay.goal918-fanin-longitudinal",
+  "version": 1,
+  "generatedAt": "2026-12-20T08:35:02.124Z",
+  "generatedBy": {
+    "script": "scripts/analysis/goal918-fanin-longitudinal.mjs",
+    "scriptSha256": "8545f78088f69b54657beb89ef73676f029603e65c92da413bc09523978adc6e",
+    "developSha": "e232efae2f3b0c0b77ef00d37c2772f16e4c69f5",
+    "carrierRoot": "/data/home/yale/work/quay/.quay",
+    "node": "v24.21.0"
+  },
+  "method": {
+    "purpose": "pre/post longitudinal readings for the fan-in changes; associations only, never causal attribution",
+    "readOnly": true,
+    "productionChanges": [],
+    "percentile": {
+      "definition": "nearest-rank, index = ceil((p/100)*n) - 1 clamped to [0,n-1]; p is a percent",
+      "mirrors": "plugin/scripts/dist-stats.ts#nearestRankIndex (same ceil(p*n)-1 convention)",
+      "emptyPolicy": "an empty sample answers null, never 0",
+      "pinned": [
+        {
+          "sample": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "p": 90,
+          "expected": 5,
+          "note": "ceil(0.9·5)−1 = 4 ⇒ 5th; floor((n−1)·p)=3 ⇒ 4th is the divergence"
+        },
+        {
+          "sample": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "p": 50,
+          "expected": 3
+        },
+        {
+          "sample": [
+            10
+          ],
+          "p": 95,
+          "expected": 10
+        },
+        {
+          "sample": [],
+          "p": 50,
+          "expected": null,
+          "note": "an empty sample has no percentile — never 0"
+        }
+      ]
+    },
+    "allAttempts": "every carrier record in the window that could carry the metric is an entity; samples are only those with a numeric value; n + absent === entities. No landed-only filter, no zero imputation.",
+    "stateVocabulary": [
+      "measured",
+      "unknown",
+      "not-applicable"
+    ],
+    "windows": {
+      "offsets": [
+        {
+          "id": "24h",
+          "hours": 24
+        },
+        {
+          "id": "72h",
+          "hours": 72
+        },
+        {
+          "id": "7d",
+          "hours": 168
+        }
+      ],
+      "rule": "pre = [landed - offset, landed); post = [landed, landed + offset); incomplete coverage is `unknown` with covered hours, never a truncated measurement."
+    },
+    "timezone": "all instants stored in UTC; UTC+8 is rendered alongside for the anchor and each change",
+    "baselineBasis": "successful COMPLETE record = a landed attempt with a recorded suite duration (the prior snapshot's stated basis); the all-attempts basis is reported separately",
+    "causality": "no causal conclusion: overlapping landings make a delta unidentifiable"
+  },
+  "timezones": {
+    "primary": "UTC",
+    "reported": [
+      "UTC",
+      "UTC+8"
+    ],
+    "utc8OffsetHours": 8
+  },
+  "anchorRecheck": {
+    "anchor": {
+      "utc": "2026-12-14T08:50:00.000Z",
+      "utc8": "2026-12-14T16:50:00.000+08:00",
+      "claimedHoursPerArm": 24
+    },
+    "method": "recompute from .quay/worker-outcome.jsonl: landed attempts with numeric mechanical_fan_in.lockHoldSecs in the 24h arms around 2026-12-14T08:50:00Z; nearest-rank P50/P95; the all-attempts basis is primary, the prior snapshot's stated 'successful complete record' basis is reported as sensitivity",
+    "items": [
+      {
+        "item": "anchor-instant",
+        "recorded": "2026-12-14 16:50 (Beijing, UTC+8)",
+        "recomputed": "2026-12-14T16:50:00+08:00 = 2026-12-14T08:50:00.000Z (UTC)",
+        "basis": "fixed UTC+8 offset arithmetic",
+        "verdict": "confirmed",
+        "reason": "16:50 at UTC+8 is 08:50 UTC; no DST in this offset"
+      },
+      {
+        "item": "n-pre",
+        "recorded": 19,
+        "recomputed": 19,
+        "basis": "landed attempts with a numeric lockHoldSecs in [anchor-24h, anchor)",
+        "verdict": "confirmed",
+        "reason": "exact"
+      },
+      {
+        "item": "n-post",
+        "recorded": 29,
+        "recomputed": 30,
+        "basis": "landed attempts with a numeric lockHoldSecs in [anchor, anchor+24h)",
+        "verdict": "unknown",
+        "reason": "all-attempts post arm n=30; n=29 is reproducible only by excluding the boundary record at 2026-12-14T08:50:06.314Z (1148s), which is 6.3s AFTER the claimed anchor instant. Dropping it would violate the all-attempts rule."
+      },
+      {
+        "item": "lockHold-p50",
+        "recorded": {
+          "pre": 630,
+          "post": 2
+        },
+        "recomputed": {
+          "pre": 630,
+          "post": 2
+        },
+        "basis": "landed attempts, all included",
+        "verdict": "confirmed",
+        "reason": "both arms reproduce exactly"
+      },
+      {
+        "item": "lockHold-p95",
+        "recorded": {
+          "pre": 1376,
+          "post": 34
+        },
+        "recomputed": {
+          "pre": 1376,
+          "post": 697
+        },
+        "basis": "landed attempts, all included",
+        "verdict": "unknown",
+        "reason": "pre P95=1376 reproduces 1376; post all-attempts P95=697 (max 1148), NOT 34. P95=34 is reproducible only if the single boundary record (1148s at 2026-12-14T08:50:06.314Z) is excluded, i.e. not every attempt is included. Under this task's all-attempts rule the anchor's post P95 is INCONSISTENT ⇒ unknown."
+      }
+    ],
+    "sensitivity": {
+      "pre": {
+        "allLanded": {
+          "n": 19,
+          "p50": 630,
+          "p95": 1376,
+          "max": 1376,
+          "min": 33
+        },
+        "completeRecords": {
+          "n": 13,
+          "p50": 673,
+          "p95": 1376,
+          "max": 1376,
+          "min": 396
+        }
+      },
+      "post": {
+        "allLanded": {
+          "n": 30,
+          "p50": 2,
+          "p95": 697,
+          "max": 1148,
+          "min": 0
+        },
+        "completeRecords": {
+          "n": 20,
+          "p50": 2,
+          "p95": 34,
+          "max": 697,
+          "min": 1
+        }
+      },
+      "boundaryRecord": {
+        "ts": "2026-12-14T08:50:06.314Z",
+        "lockHoldSecs": 1148
+      },
+      "postWithoutBoundaryRecord": {
+        "n": 29,
+        "p50": 2,
+        "p95": 34,
+        "max": 697
+      },
+      "note": "the claimed post P95=34 and n=29 are reproduced ONLY by dropping the 08:50:06.314Z record; the all-attempts arm keeps it and reports P95=697"
+    },
+    "verdict": "partially-reproduced",
+    "causalClaim": false,
+    "note": "reproduction is arithmetic, not causal: the lock-hold drop coincides with the suite-out-of-lock change's deployment, but two listed changes landed within 1h45m and the 24h arms overlap them"
+  },
+  "windows": {
+    "offsets": [
+      {
+        "id": "24h",
+        "hours": 24
+      },
+      {
+        "id": "72h",
+        "hours": 72
+      },
+      {
+        "id": "7d",
+        "hours": 168
+      }
+    ],
+    "rolling": {
+      "definition": "daily UTC buckets for December 2026, and monthly buckets over the whole carrier span",
+      "daily": [
+        {
+          "dayUtc": "2026-12-01",
+          "lockHold": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "state": "unknown"
+          },
+          "suiteDuration": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "state": "unknown"
+          },
+          "landed": {
+            "count": 0,
+            "rate": 0,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-02",
+          "lockHold": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "state": "unknown"
+          },
+          "suiteDuration": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "state": "unknown"
+          },
+          "landed": {
+            "count": 0,
+            "rate": 0,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-03",
+          "lockHold": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "state": "unknown"
+          },
+          "suiteDuration": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "state": "unknown"
+          },
+          "landed": {
+            "count": 0,
+            "rate": 0,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-04",
+          "lockHold": {
+            "n": 8,
+            "p50": 124,
+            "p95": 5508,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 7,
+            "p50": 1159156,
+            "p95": 2727327,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 1,
+            "rate": 0.0417,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-05",
+          "lockHold": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "state": "unknown"
+          },
+          "suiteDuration": {
+            "n": 0,
+            "p50": null,
+            "p95": null,
+            "state": "unknown"
+          },
+          "landed": {
+            "count": 0,
+            "rate": 0,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-06",
+          "lockHold": {
+            "n": 51,
+            "p50": 356,
+            "p95": 523,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 47,
+            "p50": 327797,
+            "p95": 458306,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 33,
+            "rate": 1.375,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-07",
+          "lockHold": {
+            "n": 48,
+            "p50": 374,
+            "p95": 550,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 41,
+            "p50": 335055,
+            "p95": 432722,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 34,
+            "rate": 1.4167,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-08",
+          "lockHold": {
+            "n": 6,
+            "p50": 378,
+            "p95": 528,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 6,
+            "p50": 283525,
+            "p95": 395915,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 5,
+            "rate": 0.2083,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-09",
+          "lockHold": {
+            "n": 16,
+            "p50": 337,
+            "p95": 896,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 16,
+            "p50": 312035,
+            "p95": 485164,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 10,
+            "rate": 0.4167,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-10",
+          "lockHold": {
+            "n": 32,
+            "p50": 474,
+            "p95": 679,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 31,
+            "p50": 349615,
+            "p95": 413477,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 19,
+            "rate": 0.7917,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-11",
+          "lockHold": {
+            "n": 74,
+            "p50": 506,
+            "p95": 822,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 73,
+            "p50": 365163,
+            "p95": 498653,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 44,
+            "rate": 1.8333,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-12",
+          "lockHold": {
+            "n": 50,
+            "p50": 444,
+            "p95": 1022,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 44,
+            "p50": 440219,
+            "p95": 774269,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 30,
+            "rate": 1.25,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-13",
+          "lockHold": {
+            "n": 34,
+            "p50": 666,
+            "p95": 1407,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 48,
+            "p50": 451932,
+            "p95": 1087881,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 9,
+            "rate": 0.375,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-14",
+          "lockHold": {
+            "n": 57,
+            "p50": 1,
+            "p95": 1134,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 83,
+            "p50": 936135,
+            "p95": 4015889,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 27,
+            "rate": 1.125,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-15",
+          "lockHold": {
+            "n": 43,
+            "p50": 1,
+            "p95": 31,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 48,
+            "p50": 584140,
+            "p95": 1674673,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 40,
+            "rate": 1.6667,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-16",
+          "lockHold": {
+            "n": 35,
+            "p50": 2,
+            "p95": 34,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 43,
+            "p50": 698987,
+            "p95": 1012096,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 35,
+            "rate": 1.4583,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-17",
+          "lockHold": {
+            "n": 11,
+            "p50": 2,
+            "p95": 44,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 11,
+            "p50": 722369,
+            "p95": 1056043,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 11,
+            "rate": 0.4583,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-18",
+          "lockHold": {
+            "n": 15,
+            "p50": 30,
+            "p95": 42,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 20,
+            "p50": 748392,
+            "p95": 1035503,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 15,
+            "rate": 0.625,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-19",
+          "lockHold": {
+            "n": 26,
+            "p50": 28,
+            "p95": 31,
+            "state": "measured"
+          },
+          "suiteDuration": {
+            "n": 29,
+            "p50": 554140,
+            "p95": 991160,
+            "state": "measured"
+          },
+          "landed": {
+            "count": 25,
+            "rate": 1.0417,
+            "state": "measured"
+          }
+        },
+        {
+          "dayUtc": "2026-12-20",
+          "lockHold": {
+            "n": 9,
+            "p50": null,
+            "p95": null,
+            "state": "unknown"
+          },
+          "suiteDuration": {
+            "n": 12,
+            "p50": null,
+            "p95": null,
+            "state": "unknown"
+          },
+          "landed": {
+            "count": 9,
+            "rate": null,
+            "state": "unknown"
+          }
+        }
+      ],
+      "monthly": [
+        {
+          "monthUtc": "2026-08",
+          "lockHoldSecs": {
+            "n": 113,
+            "p50": 594,
+            "p95": 1107
+          },
+          "suiteDurationMs": {
+            "n": 0,
+            "p50": null,
+            "p95": null
+          },
+          "landed": 115
+        },
+        {
+          "monthUtc": "2026-09",
+          "lockHoldSecs": {
+            "n": 1360,
+            "p50": 367,
+            "p95": 797
+          },
+          "suiteDurationMs": {
+            "n": 414,
+            "p50": 190394,
+            "p95": 596752
+          },
+          "landed": 769
+        },
+        {
+          "monthUtc": "2026-10",
+          "lockHoldSecs": {
+            "n": 823,
+            "p50": 226,
+            "p95": 1408
+          },
+          "suiteDurationMs": {
+            "n": 786,
+            "p50": 175007,
+            "p95": 873391
+          },
+          "landed": 530
+        },
+        {
+          "monthUtc": "2026-11",
+          "lockHoldSecs": {
+            "n": 152,
+            "p50": 650,
+            "p95": 1830
+          },
+          "suiteDurationMs": {
+            "n": 145,
+            "p50": 545463,
+            "p95": 1123954
+          },
+          "landed": 90
+        },
+        {
+          "monthUtc": "2026-12",
+          "lockHoldSecs": {
+            "n": 515,
+            "p50": 124,
+            "p95": 859
+          },
+          "suiteDurationMs": {
+            "n": 559,
+            "p50": 470462,
+            "p95": 1842553
+          },
+          "landed": 347
+        }
+      ]
+    }
+  },
+  "changes": [
+    {
+      "id": "suite-out-of-global-lock",
+      "task": "gap-fanin-validated-candidate-outside-global-lock",
+      "landedAtUtc": "2026-12-14T08:49:26.000Z",
+      "landedAtUtc8": "2026-12-14T16:49:26.000+08:00",
+      "mechanism": "develop-target candidate is verified OUTSIDE .git/fan-in.lock; the lock is held only for the CAS fast-forward of the already-verified tree",
+      "deployment": {
+        "witnessKind": "structural: first attempt after landing whose lock hold is SHORTER than its own suite duration (a suite cannot run under a lock held for less than the suite)",
+        "firstWitnessedAt": "2026-12-14T10:34:29.279Z",
+        "firstWitnessedAtUtc8": "2026-12-14T18:34:29.279+08:00",
+        "lagHours": 1.751,
+        "evaluated": true,
+        "note": "a structural carrier reading proves the mechanism executed after landing",
+        "evidence": {
+          "task": "gap-fanin-suite-two-slot-canary",
+          "lockHoldSecs": 1,
+          "suiteSeconds": 922.91,
+          "rowTs": "2026-12-14T10:34:29.279Z"
+        }
+      },
+      "readings": {
+        "lockHoldSecs": {
+          "unit": "s",
+          "kind": "distribution",
+          "source": "worker-outcome",
+          "query": "worker-outcome rows whose mechanical_fan_in.lockHoldSecs is numeric (ALL attempts, red included)",
+          "notEvaluated": 0,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 49,
+              "n": 49,
+              "absent": 0,
+              "p50": 655,
+              "p95": 1376,
+              "max": 1439,
+              "min": 0,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-15T08:49:26.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 70,
+              "n": 57,
+              "absent": 13,
+              "p50": 1,
+              "p95": 34,
+              "max": 1148,
+              "min": 0,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 134,
+              "n": 134,
+              "absent": 0,
+              "p50": 468,
+              "p95": 1060,
+              "max": 1439,
+              "min": 0,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-17T08:49:26.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 147,
+              "n": 118,
+              "absent": 29,
+              "p50": 1,
+              "p95": 34,
+              "max": 1148,
+              "min": 0,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 248,
+              "n": 248,
+              "absent": 0,
+              "p50": 465,
+              "p95": 1003,
+              "max": 1439,
+              "min": 0,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-21T08:49:26.000Z",
+              "coveredHours": 143.76,
+              "complete": false,
+              "entities": 224,
+              "n": 178,
+              "absent": 46,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt (143.76h of 168h available)",
+              "partial": {
+                "n": 178,
+                "p50": 2,
+                "p95": 35,
+                "max": 1148,
+                "min": 0,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        },
+        "lockWaitMs": {
+          "unit": "ms",
+          "kind": "distribution",
+          "source": "worker-outcome",
+          "query": "worker-outcome rows whose fan_in_lock_wait_ms is numeric (ALL attempts)",
+          "notEvaluated": 0,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 49,
+              "n": 31,
+              "absent": 18,
+              "p50": 719398,
+              "p95": 3358064,
+              "max": 6309302,
+              "min": 9,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-15T08:49:26.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 70,
+              "n": 44,
+              "absent": 26,
+              "p50": 12,
+              "p95": 13,
+              "max": 906247,
+              "min": 8,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 134,
+              "n": 84,
+              "absent": 50,
+              "p50": 15,
+              "p95": 3228813,
+              "max": 6309302,
+              "min": 8,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-17T08:49:26.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 147,
+              "n": 87,
+              "absent": 60,
+              "p50": 12,
+              "p95": 14,
+              "max": 906247,
+              "min": 8,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 248,
+              "n": 160,
+              "absent": 88,
+              "p50": 14,
+              "p95": 2464474,
+              "max": 6309302,
+              "min": 8,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-21T08:49:26.000Z",
+              "coveredHours": 143.76,
+              "complete": false,
+              "entities": 224,
+              "n": 128,
+              "absent": 96,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt (143.76h of 168h available)",
+              "partial": {
+                "n": 128,
+                "p50": 12,
+                "p95": 14,
+                "max": 906247,
+                "min": 8,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        },
+        "suiteDurationMs": {
+          "unit": "ms",
+          "kind": "distribution",
+          "source": "fan-in-step-trace",
+          "query": "step-end rows with step=suite-end and numeric durationMs (red suites included)",
+          "notEvaluated": 0,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 71,
+              "n": 71,
+              "absent": 0,
+              "p50": 498103,
+              "p95": 1084492,
+              "max": 1240813,
+              "min": 41310,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-15T08:49:26.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 73,
+              "n": 73,
+              "absent": 0,
+              "p50": 1020431,
+              "p95": 4072701,
+              "max": 6882367,
+              "min": 38459,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 150,
+              "n": 150,
+              "absent": 0,
+              "p50": 446343,
+              "p95": 936135,
+              "max": 1240813,
+              "min": 41310,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-17T08:49:26.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 149,
+              "n": 149,
+              "absent": 0,
+              "p50": 728458,
+              "p95": 3521415,
+              "max": 6882367,
+              "min": 38459,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 260,
+              "n": 260,
+              "absent": 0,
+              "p50": 413477,
+              "p95": 835710,
+              "max": 1240813,
+              "min": 1972,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-21T08:49:26.000Z",
+              "coveredHours": 143.76,
+              "complete": false,
+              "entities": 220,
+              "n": 220,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt (143.76h of 168h available)",
+              "partial": {
+                "n": 220,
+                "p50": 720254,
+                "p95": 3097865,
+                "max": 6882367,
+                "min": 38459,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        },
+        "reverifyDurationMs": {
+          "unit": "ms",
+          "kind": "distribution",
+          "source": "fan-in-step-trace",
+          "query": "step-end rows with step=rerun, ok=true and numeric durationMs (a rerun-not-evaluated row is NOT a 0 ms sample)",
+          "notEvaluated": 429,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 12,
+              "n": 12,
+              "absent": 0,
+              "p50": 68223,
+              "p95": 82250,
+              "max": 82250,
+              "min": 51197,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-15T08:49:26.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 4,
+              "n": 4,
+              "absent": 0,
+              "p50": 60222,
+              "p95": 93261,
+              "max": 93261,
+              "min": 58215,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 14,
+              "n": 14,
+              "absent": 0,
+              "p50": 68236,
+              "p95": 101253,
+              "max": 101253,
+              "min": 51197,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-17T08:49:26.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 8,
+              "n": 8,
+              "absent": 0,
+              "p50": 58215,
+              "p95": 93261,
+              "max": 93261,
+              "min": 53216,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 15,
+              "n": 15,
+              "absent": 0,
+              "p50": 68236,
+              "p95": 101253,
+              "max": 101253,
+              "min": 51197,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-21T08:49:26.000Z",
+              "coveredHours": 143.76,
+              "complete": false,
+              "entities": 10,
+              "n": 10,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt (143.76h of 168h available)",
+              "partial": {
+                "n": 10,
+                "p50": 58215,
+                "p95": 139324,
+                "max": 139324,
+                "min": 53216,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        }
+      },
+      "counters": {
+        "landedPerHour": {
+          "unit": "count/h",
+          "kind": "count",
+          "source": "worker-outcome",
+          "query": "rows whose mechanical_fan_in.outcome=landed",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 49,
+              "n": 19,
+              "absent": 30,
+              "count": 19,
+              "rate": 0.7917,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-15T08:49:26.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 70,
+              "n": 30,
+              "absent": 40,
+              "count": 30,
+              "rate": 1.25,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 134,
+              "n": 76,
+              "absent": 58,
+              "count": 76,
+              "rate": 1.0556,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-17T08:49:26.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 147,
+              "n": 91,
+              "absent": 56,
+              "count": 91,
+              "rate": 1.2639,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T08:49:26.000Z",
+              "end": "2026-12-14T08:49:26.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 248,
+              "n": 144,
+              "absent": 104,
+              "count": 144,
+              "rate": 0.8571,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T08:49:26.000Z",
+              "end": "2026-12-21T08:49:26.000Z",
+              "coveredHours": 143.76,
+              "complete": false,
+              "entities": 224,
+              "n": 150,
+              "absent": 74,
+              "count": 150,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 143.76,
+                "n": 150,
+                "rate": 1.0434,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        }
+      },
+      "identifiability": {
+        "level": "unidentifiable",
+        "overlappingChanges": [
+          {
+            "id": "two-slot-effective-config",
+            "landedAtUtc": "2026-12-14T10:34:28.000Z"
+          },
+          {
+            "id": "bookkeeping-churn",
+            "landedAtUtc": "2026-12-14T21:50:41.000Z"
+          },
+          {
+            "id": "admission-bounded-by-slots",
+            "landedAtUtc": "2026-12-15T02:35:38.000Z"
+          }
+        ],
+        "reason": "another listed change landed inside the 24h comparison window (two-slot-effective-config, bookkeeping-churn, admission-bounded-by-slots); a pre/post delta cannot be assigned to this change",
+        "causalClaim": false
+      }
+    },
+    {
+      "id": "two-slot-effective-config",
+      "task": "gap-fanin-suite-two-slot-canary",
+      "landedAtUtc": "2026-12-14T10:34:28.000Z",
+      "landedAtUtc8": "2026-12-14T18:34:28.000+08:00",
+      "mechanism": "suite concurrency slot count has one effective-value source across bash/TS/resource gate; a process-level two-runner canary proves real overlap (production observation optional)",
+      "deployment": {
+        "witnessKind": "not-applicable in production: the task's own AC makes the production two-slot observation optional; the landed canary is process-level and production stayed S=1",
+        "firstWitnessedAt": null,
+        "firstWitnessedAtUtc8": null,
+        "lagHours": null,
+        "evaluated": true,
+        "note": "not-applicable in production: the task's own AC makes the production two-slot observation optional; the landed canary is process-level and production stayed S=1",
+        "evidence": null
+      },
+      "readings": {
+        "suiteDurationMs": {
+          "unit": "ms",
+          "kind": "distribution",
+          "source": "fan-in-step-trace",
+          "query": "step-end rows with step=suite-end and numeric durationMs (red suites included)",
+          "notEvaluated": 0,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 75,
+              "n": 75,
+              "absent": 0,
+              "p50": 514211,
+              "p95": 1084492,
+              "max": 1240813,
+              "min": 38459,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-15T10:34:28.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 74,
+              "n": 74,
+              "absent": 0,
+              "p50": 1018677,
+              "p95": 4072701,
+              "max": 6882367,
+              "min": 534842,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 143,
+              "n": 143,
+              "absent": 0,
+              "p50": 451041,
+              "p95": 969935,
+              "max": 1240813,
+              "min": 38459,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-17T10:34:28.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 145,
+              "n": 145,
+              "absent": 0,
+              "p50": 728458,
+              "p95": 3521415,
+              "max": 6882367,
+              "min": 45687,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 258,
+              "n": 258,
+              "absent": 0,
+              "p50": 416003,
+              "p95": 901066,
+              "max": 1240813,
+              "min": 1972,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-21T10:34:28.000Z",
+              "coveredHours": 142.009,
+              "complete": false,
+              "entities": 216,
+              "n": 216,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt (142.009h of 168h available)",
+              "partial": {
+                "n": 216,
+                "p50": 720254,
+                "p95": 3144852,
+                "max": 6882367,
+                "min": 45687,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        },
+        "lockHoldSecs": {
+          "unit": "s",
+          "kind": "distribution",
+          "source": "worker-outcome",
+          "query": "worker-outcome rows whose mechanical_fan_in.lockHoldSecs is numeric (ALL attempts, red included)",
+          "notEvaluated": 0,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 53,
+              "n": 51,
+              "absent": 2,
+              "p50": 666,
+              "p95": 1376,
+              "max": 1439,
+              "min": 0,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-15T10:34:28.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 69,
+              "n": 58,
+              "absent": 11,
+              "p50": 1,
+              "p95": 32,
+              "max": 34,
+              "min": 0,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 132,
+              "n": 130,
+              "absent": 2,
+              "p50": 474,
+              "p95": 1064,
+              "max": 1439,
+              "min": 0,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-17T10:34:28.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 143,
+              "n": 116,
+              "absent": 27,
+              "p50": 1,
+              "p95": 33,
+              "max": 39,
+              "min": 0,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 245,
+              "n": 243,
+              "absent": 2,
+              "p50": 468,
+              "p95": 1008,
+              "max": 1439,
+              "min": 0,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-21T10:34:28.000Z",
+              "coveredHours": 142.009,
+              "complete": false,
+              "entities": 220,
+              "n": 176,
+              "absent": 44,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt (142.009h of 168h available)",
+              "partial": {
+                "n": 176,
+                "p50": 2,
+                "p95": 34,
+                "max": 44,
+                "min": 0,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        },
+        "slotPermitWaitMs": {
+          "unit": "ms",
+          "kind": "distribution",
+          "source": "fan-in-step-trace",
+          "query": "step-end rows with step=suite-admission and numeric waited_ms",
+          "notEvaluated": 0,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 0,
+              "complete": false,
+              "entities": 0,
+              "n": 0,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (0h of 24h available)"
+            },
+            "post-24h": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-15T10:34:28.000Z",
+              "coveredHours": 2.387,
+              "complete": false,
+              "entities": 9,
+              "n": 9,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (2.387h of 24h available)",
+              "partial": {
+                "n": 9,
+                "p50": 5,
+                "p95": 552178,
+                "max": 552178,
+                "min": 4,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            },
+            "pre-72h": {
+              "start": "2026-12-11T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 0,
+              "complete": false,
+              "entities": 0,
+              "n": 0,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (0h of 72h available)"
+            },
+            "post-72h": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-17T10:34:28.000Z",
+              "coveredHours": 50.387,
+              "complete": false,
+              "entities": 88,
+              "n": 88,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (50.387h of 72h available)",
+              "partial": {
+                "n": 88,
+                "p50": 6,
+                "p95": 2091035,
+                "max": 4295023,
+                "min": 3,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            },
+            "pre-7d": {
+              "start": "2026-12-07T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 0,
+              "complete": false,
+              "entities": 0,
+              "n": 0,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (0h of 168h available)"
+            },
+            "post-7d": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-21T10:34:28.000Z",
+              "coveredHours": 120.396,
+              "complete": false,
+              "entities": 176,
+              "n": 176,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (120.396h of 168h available); window ends after generatedAt (120.396h of 168h available)",
+              "partial": {
+                "n": 176,
+                "p50": 12,
+                "p95": 2388714,
+                "max": 5260857,
+                "min": 3,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        }
+      },
+      "counters": {
+        "landedPerHour": {
+          "unit": "count/h",
+          "kind": "count",
+          "source": "worker-outcome",
+          "query": "rows whose mechanical_fan_in.outcome=landed",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 53,
+              "n": 21,
+              "absent": 32,
+              "count": 21,
+              "rate": 0.875,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-15T10:34:28.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 69,
+              "n": 31,
+              "absent": 38,
+              "count": 31,
+              "rate": 1.2917,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 132,
+              "n": 75,
+              "absent": 57,
+              "count": 75,
+              "rate": 1.0417,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-17T10:34:28.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 143,
+              "n": 89,
+              "absent": 54,
+              "count": 89,
+              "rate": 1.2361,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T10:34:28.000Z",
+              "end": "2026-12-14T10:34:28.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 245,
+              "n": 141,
+              "absent": 104,
+              "count": 141,
+              "rate": 0.8393,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T10:34:28.000Z",
+              "end": "2026-12-21T10:34:28.000Z",
+              "coveredHours": 142.009,
+              "complete": false,
+              "entities": 220,
+              "n": 148,
+              "absent": 72,
+              "count": 148,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 142.009,
+                "n": 148,
+                "rate": 1.0422,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        }
+      },
+      "identifiability": {
+        "level": "unidentifiable",
+        "overlappingChanges": [
+          {
+            "id": "suite-out-of-global-lock",
+            "landedAtUtc": "2026-12-14T08:49:26.000Z"
+          },
+          {
+            "id": "bookkeeping-churn",
+            "landedAtUtc": "2026-12-14T21:50:41.000Z"
+          },
+          {
+            "id": "admission-bounded-by-slots",
+            "landedAtUtc": "2026-12-15T02:35:38.000Z"
+          }
+        ],
+        "reason": "another listed change landed inside the 24h comparison window (suite-out-of-global-lock, bookkeeping-churn, admission-bounded-by-slots); a pre/post delta cannot be assigned to this change",
+        "causalClaim": false
+      }
+    },
+    {
+      "id": "bookkeeping-churn",
+      "task": "gap-develop-bookkeeping-churn-inflates-fan-in-base-advances",
+      "landedAtUtc": "2026-12-14T21:50:41.000Z",
+      "landedAtUtc8": "2026-12-15T05:50:41.000+08:00",
+      "mechanism": "develop bookkeeping commits are batched and promotion is throttled by available suite slots, so fewer base advances invalidate a verified candidate",
+      "deployment": {
+        "witnessKind": "unknown: no single structural marker; measured through the develop commit/base-advance rate only",
+        "firstWitnessedAt": null,
+        "firstWitnessedAtUtc8": null,
+        "lagHours": null,
+        "evaluated": true,
+        "note": "unknown: no single structural marker; measured through the develop commit/base-advance rate only",
+        "evidence": null
+      },
+      "readings": {
+        "reverifyDurationMs": {
+          "unit": "ms",
+          "kind": "distribution",
+          "source": "fan-in-step-trace",
+          "query": "step-end rows with step=rerun, ok=true and numeric durationMs (a rerun-not-evaluated row is NOT a 0 ms sample)",
+          "notEvaluated": 429,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 4,
+              "n": 4,
+              "absent": 0,
+              "p50": 72242,
+              "p95": 93261,
+              "max": 93261,
+              "min": 66212,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-15T21:50:41.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 3,
+              "n": 3,
+              "absent": 0,
+              "p50": 58215,
+              "p95": 60222,
+              "max": 60222,
+              "min": 53216,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 15,
+              "n": 15,
+              "absent": 0,
+              "p50": 69215,
+              "p95": 101253,
+              "max": 101253,
+              "min": 51197,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-17T21:50:41.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 6,
+              "n": 6,
+              "absent": 0,
+              "p50": 56238,
+              "p95": 60234,
+              "max": 60234,
+              "min": 53216,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 17,
+              "n": 17,
+              "absent": 0,
+              "p50": 69215,
+              "p95": 101253,
+              "max": 101253,
+              "min": 51197,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-21T21:50:41.000Z",
+              "coveredHours": 130.739,
+              "complete": false,
+              "entities": 8,
+              "n": 8,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt (130.739h of 168h available)",
+              "partial": {
+                "n": 8,
+                "p50": 56238,
+                "p95": 139324,
+                "max": 139324,
+                "min": 53216,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        }
+      },
+      "counters": {
+        "baseAdvancesPerHour": {
+          "unit": "count/h",
+          "kind": "count",
+          "source": "fan-in-validated-candidates",
+          "query": "validated-candidate rows (each names a baseSha) ÷ hours",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 11.27,
+              "complete": false,
+              "entities": 63,
+              "n": 63,
+              "absent": 0,
+              "count": 63,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 11.27,
+                "n": 63,
+                "rate": 5.5899,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            },
+            "post-24h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-15T21:50:41.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 117,
+              "n": 117,
+              "absent": 0,
+              "count": 117,
+              "rate": 4.875,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 11.27,
+              "complete": false,
+              "entities": 63,
+              "n": 63,
+              "absent": 0,
+              "count": 63,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 11.27,
+                "n": 63,
+                "rate": 5.5899,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            },
+            "post-72h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-17T21:50:41.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 249,
+              "n": 249,
+              "absent": 0,
+              "count": 249,
+              "rate": 3.4583,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 11.27,
+              "complete": false,
+              "entities": 63,
+              "n": 63,
+              "absent": 0,
+              "count": 63,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 11.27,
+                "n": 63,
+                "rate": 5.5899,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            },
+            "post-7d": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-21T21:50:41.000Z",
+              "coveredHours": 130.739,
+              "complete": false,
+              "entities": 388,
+              "n": 388,
+              "absent": 0,
+              "count": 388,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 130.739,
+                "n": 388,
+                "rate": 2.9677,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        },
+        "baseAdvancesPerLanding": {
+          "unit": "count",
+          "kind": "count",
+          "source": "fan-in-validated-candidates",
+          "query": "validated-candidate rows ÷ landings in the SAME arm",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 11.27,
+              "complete": false,
+              "entities": 63,
+              "n": 63,
+              "absent": 0,
+              "count": 63,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 11.27,
+                "n": 63,
+                "rate": null,
+                "note": "covered portion only — NOT the requested window reading"
+              },
+              "landings": 24
+            },
+            "post-24h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-15T21:50:41.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 117,
+              "n": 117,
+              "absent": 0,
+              "count": 117,
+              "rate": 2.925,
+              "state": "measured",
+              "reason": null,
+              "landings": 40
+            },
+            "pre-72h": {
+              "start": "2026-12-11T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 11.27,
+              "complete": false,
+              "entities": 63,
+              "n": 63,
+              "absent": 0,
+              "count": 63,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 11.27,
+                "n": 63,
+                "rate": null,
+                "note": "covered portion only — NOT the requested window reading"
+              },
+              "landings": 63
+            },
+            "post-72h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-17T21:50:41.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 249,
+              "n": 249,
+              "absent": 0,
+              "count": 249,
+              "rate": 2.7978,
+              "state": "measured",
+              "reason": null,
+              "landings": 89
+            },
+            "pre-7d": {
+              "start": "2026-12-07T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 11.27,
+              "complete": false,
+              "entities": 63,
+              "n": 63,
+              "absent": 0,
+              "count": 63,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 11.27,
+                "n": 63,
+                "rate": null,
+                "note": "covered portion only — NOT the requested window reading"
+              },
+              "landings": 142
+            },
+            "post-7d": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-21T21:50:41.000Z",
+              "coveredHours": 130.739,
+              "complete": false,
+              "entities": 388,
+              "n": 388,
+              "absent": 0,
+              "count": 388,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 130.739,
+                "n": 388,
+                "rate": null,
+                "note": "covered portion only — NOT the requested window reading"
+              },
+              "landings": 138
+            }
+          }
+        },
+        "developCommitsPerHour": {
+          "unit": "count/h",
+          "kind": "count",
+          "source": "git",
+          "query": "git log develop --format=%ct ÷ hours",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 570,
+              "n": 570,
+              "absent": 0,
+              "count": 570,
+              "rate": 23.75,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-15T21:50:41.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 447,
+              "n": 447,
+              "absent": 0,
+              "count": 447,
+              "rate": 18.625,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 1459,
+              "n": 1459,
+              "absent": 0,
+              "count": 1459,
+              "rate": 20.2639,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-17T21:50:41.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 1001,
+              "n": 1001,
+              "absent": 0,
+              "count": 1001,
+              "rate": 13.9028,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 2687,
+              "n": 2687,
+              "absent": 0,
+              "count": 2687,
+              "rate": 15.994,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-21T21:50:41.000Z",
+              "coveredHours": 130.739,
+              "complete": false,
+              "entities": 1747,
+              "n": 1747,
+              "absent": 0,
+              "count": 1747,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 130.739,
+                "n": 1747,
+                "rate": 13.3625,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        },
+        "reverifyCountPerLanding": {
+          "unit": "count",
+          "kind": "count",
+          "source": "fan-in-step-trace",
+          "query": "rerun step-end ok=true ÷ landings",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 4,
+              "n": 4,
+              "absent": 0,
+              "count": 4,
+              "rate": 0.1667,
+              "state": "measured",
+              "reason": null,
+              "landings": 24
+            },
+            "post-24h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-15T21:50:41.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 3,
+              "n": 3,
+              "absent": 0,
+              "count": 3,
+              "rate": 0.075,
+              "state": "measured",
+              "reason": null,
+              "landings": 40
+            },
+            "pre-72h": {
+              "start": "2026-12-11T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 15,
+              "n": 15,
+              "absent": 0,
+              "count": 15,
+              "rate": 0.2381,
+              "state": "measured",
+              "reason": null,
+              "landings": 63
+            },
+            "post-72h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-17T21:50:41.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 6,
+              "n": 6,
+              "absent": 0,
+              "count": 6,
+              "rate": 0.0674,
+              "state": "measured",
+              "reason": null,
+              "landings": 89
+            },
+            "pre-7d": {
+              "start": "2026-12-07T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 17,
+              "n": 17,
+              "absent": 0,
+              "count": 17,
+              "rate": 0.1197,
+              "state": "measured",
+              "reason": null,
+              "landings": 142
+            },
+            "post-7d": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-21T21:50:41.000Z",
+              "coveredHours": 130.739,
+              "complete": false,
+              "entities": 8,
+              "n": 8,
+              "absent": 0,
+              "count": 8,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 130.739,
+                "n": 8,
+                "rate": null,
+                "note": "covered portion only — NOT the requested window reading"
+              },
+              "landings": 138
+            }
+          }
+        },
+        "landedPerHour": {
+          "unit": "count/h",
+          "kind": "count",
+          "source": "worker-outcome",
+          "query": "rows whose mechanical_fan_in.outcome=landed",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-13T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 64,
+              "n": 24,
+              "absent": 40,
+              "count": 24,
+              "rate": 1,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-15T21:50:41.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 58,
+              "n": 40,
+              "absent": 18,
+              "count": 40,
+              "rate": 1.6667,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-11T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 144,
+              "n": 63,
+              "absent": 81,
+              "count": 63,
+              "rate": 0.875,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-17T21:50:41.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 116,
+              "n": 89,
+              "absent": 27,
+              "count": 89,
+              "rate": 1.2361,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-07T21:50:41.000Z",
+              "end": "2026-12-14T21:50:41.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 273,
+              "n": 142,
+              "absent": 131,
+              "count": 142,
+              "rate": 0.8452,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-14T21:50:41.000Z",
+              "end": "2026-12-21T21:50:41.000Z",
+              "coveredHours": 130.739,
+              "complete": false,
+              "entities": 182,
+              "n": 138,
+              "absent": 44,
+              "count": 138,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 130.739,
+                "n": 138,
+                "rate": 1.0555,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        }
+      },
+      "identifiability": {
+        "level": "unidentifiable",
+        "overlappingChanges": [
+          {
+            "id": "suite-out-of-global-lock",
+            "landedAtUtc": "2026-12-14T08:49:26.000Z"
+          },
+          {
+            "id": "two-slot-effective-config",
+            "landedAtUtc": "2026-12-14T10:34:28.000Z"
+          },
+          {
+            "id": "admission-bounded-by-slots",
+            "landedAtUtc": "2026-12-15T02:35:38.000Z"
+          }
+        ],
+        "reason": "another listed change landed inside the 24h comparison window (suite-out-of-global-lock, two-slot-effective-config, admission-bounded-by-slots); a pre/post delta cannot be assigned to this change",
+        "causalClaim": false
+      }
+    },
+    {
+      "id": "admission-bounded-by-slots",
+      "task": "gap-fan-in-admission-bounded-by-suite-slots",
+      "landedAtUtc": "2026-12-15T02:35:38.000Z",
+      "landedAtUtc8": "2026-12-15T10:35:38.000+08:00",
+      "mechanism": "mechanical fan-in admission is bounded by the suite slot count; candidate-base is read only after a permit, so at most one suite is queued",
+      "deployment": {
+        "witnessKind": "structural: first `suite-admission` step-end written by the driver (the new admission step executing)",
+        "firstWitnessedAt": "2026-12-15T08:11:15.365Z",
+        "firstWitnessedAtUtc8": "2026-12-15T16:11:15.365+08:00",
+        "lagHours": 5.594,
+        "evaluated": true,
+        "note": "a structural carrier reading proves the mechanism executed after landing",
+        "evidence": {
+          "task": "gap-meta-collectsynchealth-2",
+          "waited_ms": 6,
+          "slots": 1,
+          "rowTs": "2026-12-15T08:11:15.365Z"
+        }
+      },
+      "readings": {
+        "slotPermitWaitMs": {
+          "unit": "ms",
+          "kind": "distribution",
+          "source": "fan-in-step-trace",
+          "query": "step-end rows with step=suite-admission and numeric waited_ms",
+          "notEvaluated": 0,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-14T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 0,
+              "complete": false,
+              "entities": 0,
+              "n": 0,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (0h of 24h available)"
+            },
+            "post-24h": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-16T02:35:38.000Z",
+              "coveredHours": 18.406,
+              "complete": false,
+              "entities": 38,
+              "n": 38,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (18.406h of 24h available)",
+              "partial": {
+                "n": 38,
+                "p50": 5,
+                "p95": 1379808,
+                "max": 2254163,
+                "min": 3,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            },
+            "pre-72h": {
+              "start": "2026-12-12T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 0,
+              "complete": false,
+              "entities": 0,
+              "n": 0,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (0h of 72h available)"
+            },
+            "post-72h": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-18T02:35:38.000Z",
+              "coveredHours": 66.406,
+              "complete": false,
+              "entities": 103,
+              "n": 103,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (66.406h of 72h available)",
+              "partial": {
+                "n": 103,
+                "p50": 6,
+                "p95": 2091035,
+                "max": 4295023,
+                "min": 3,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            },
+            "pre-7d": {
+              "start": "2026-12-08T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 0,
+              "complete": false,
+              "entities": 0,
+              "n": 0,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (0h of 168h available)"
+            },
+            "post-7d": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-22T02:35:38.000Z",
+              "coveredHours": 120.396,
+              "complete": false,
+              "entities": 176,
+              "n": 176,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-15T08:11:15.365Z, after this window starts (120.396h of 168h available); window ends after generatedAt (120.396h of 168h available)",
+              "partial": {
+                "n": 176,
+                "p50": 12,
+                "p95": 2388714,
+                "max": 5260857,
+                "min": 3,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        },
+        "suiteDurationMs": {
+          "unit": "ms",
+          "kind": "distribution",
+          "source": "fan-in-step-trace",
+          "query": "step-end rows with step=suite-end and numeric durationMs (red suites included)",
+          "notEvaluated": 0,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-14T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 80,
+              "n": 80,
+              "absent": 0,
+              "p50": 1008182,
+              "p95": 4015889,
+              "max": 6882367,
+              "min": 38459,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-16T02:35:38.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 38,
+              "n": 38,
+              "absent": 0,
+              "p50": 575545,
+              "p95": 949967,
+              "max": 996478,
+              "min": 358197,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-12T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 185,
+              "n": 185,
+              "absent": 0,
+              "p50": 636970,
+              "p95": 3219503,
+              "max": 6882367,
+              "min": 38459,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-18T02:35:38.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 94,
+              "n": 94,
+              "absent": 0,
+              "p50": 602576,
+              "p95": 997435,
+              "max": 1056043,
+              "min": 45687,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-08T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 309,
+              "n": 309,
+              "absent": 0,
+              "p50": 444878,
+              "p95": 2464053,
+              "max": 6882367,
+              "min": 1972,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-22T02:35:38.000Z",
+              "coveredHours": 125.99,
+              "complete": false,
+              "entities": 153,
+              "n": 153,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt (125.99h of 168h available)",
+              "partial": {
+                "n": 153,
+                "p50": 619406,
+                "p95": 997435,
+                "max": 1092312,
+                "min": 45687,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        }
+      },
+      "counters": {
+        "baseAdvancesPerHour": {
+          "unit": "count/h",
+          "kind": "count",
+          "source": "fan-in-validated-candidates",
+          "query": "validated-candidate rows (each names a baseSha) ÷ hours",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-14T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 16.019,
+              "complete": false,
+              "entities": 99,
+              "n": 99,
+              "absent": 0,
+              "count": 99,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 16.019,
+                "n": 99,
+                "rate": 6.18,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            },
+            "post-24h": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-16T02:35:38.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 87,
+              "n": 87,
+              "absent": 0,
+              "count": 87,
+              "rate": 3.625,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-12T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 16.019,
+              "complete": false,
+              "entities": 99,
+              "n": 99,
+              "absent": 0,
+              "count": 99,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 16.019,
+                "n": 99,
+                "rate": 6.18,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            },
+            "post-72h": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-18T02:35:38.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 215,
+              "n": 215,
+              "absent": 0,
+              "count": 215,
+              "rate": 2.9861,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-08T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 16.019,
+              "complete": false,
+              "entities": 99,
+              "n": 99,
+              "absent": 0,
+              "count": 99,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 16.019,
+                "n": 99,
+                "rate": 6.18,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            },
+            "post-7d": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-22T02:35:38.000Z",
+              "coveredHours": 125.99,
+              "complete": false,
+              "entities": 352,
+              "n": 352,
+              "absent": 0,
+              "count": 352,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 125.99,
+                "n": 352,
+                "rate": 2.7939,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        },
+        "baseAdvancesPerLanding": {
+          "unit": "count",
+          "kind": "count",
+          "source": "fan-in-validated-candidates",
+          "query": "validated-candidate rows ÷ landings in the SAME arm",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-14T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 16.019,
+              "complete": false,
+              "entities": 99,
+              "n": 99,
+              "absent": 0,
+              "count": 99,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 16.019,
+                "n": 99,
+                "rate": null,
+                "note": "covered portion only — NOT the requested window reading"
+              },
+              "landings": 31
+            },
+            "post-24h": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-16T02:35:38.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 87,
+              "n": 87,
+              "absent": 0,
+              "count": 87,
+              "rate": 2.5588,
+              "state": "measured",
+              "reason": null,
+              "landings": 34
+            },
+            "pre-72h": {
+              "start": "2026-12-12T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 16.019,
+              "complete": false,
+              "entities": 99,
+              "n": 99,
+              "absent": 0,
+              "count": 99,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 16.019,
+                "n": 99,
+                "rate": null,
+                "note": "covered portion only — NOT the requested window reading"
+              },
+              "landings": 72
+            },
+            "post-72h": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-18T02:35:38.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 215,
+              "n": 215,
+              "absent": 0,
+              "count": 215,
+              "rate": 2.6543,
+              "state": "measured",
+              "reason": null,
+              "landings": 81
+            },
+            "pre-7d": {
+              "start": "2026-12-08T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 16.019,
+              "complete": false,
+              "entities": 99,
+              "n": 99,
+              "absent": 0,
+              "count": 99,
+              "rate": null,
+              "state": "unknown",
+              "reason": "carrier coverage starts at 2026-12-14T10:34:28.000Z, after this window starts",
+              "partial": {
+                "coveredHours": 16.019,
+                "n": 99,
+                "rate": null,
+                "note": "covered portion only — NOT the requested window reading"
+              },
+              "landings": 149
+            },
+            "post-7d": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-22T02:35:38.000Z",
+              "coveredHours": 125.99,
+              "complete": false,
+              "entities": 352,
+              "n": 352,
+              "absent": 0,
+              "count": 352,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 125.99,
+                "n": 352,
+                "rate": null,
+                "note": "covered portion only — NOT the requested window reading"
+              },
+              "landings": 129
+            }
+          }
+        },
+        "landedPerHour": {
+          "unit": "count/h",
+          "kind": "count",
+          "source": "worker-outcome",
+          "query": "rows whose mechanical_fan_in.outcome=landed",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-14T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 74,
+              "n": 31,
+              "absent": 43,
+              "count": 31,
+              "rate": 1.2917,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-16T02:35:38.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 43,
+              "n": 34,
+              "absent": 9,
+              "count": 34,
+              "rate": 1.4167,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-12T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 162,
+              "n": 72,
+              "absent": 90,
+              "count": 72,
+              "rate": 1,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-18T02:35:38.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 101,
+              "n": 81,
+              "absent": 20,
+              "count": 81,
+              "rate": 1.125,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-08T02:35:38.000Z",
+              "end": "2026-12-15T02:35:38.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 288,
+              "n": 149,
+              "absent": 139,
+              "count": 149,
+              "rate": 0.8869,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-15T02:35:38.000Z",
+              "end": "2026-12-22T02:35:38.000Z",
+              "coveredHours": 125.99,
+              "complete": false,
+              "entities": 164,
+              "n": 129,
+              "absent": 35,
+              "count": 129,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 125.99,
+                "n": 129,
+                "rate": 1.0239,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        }
+      },
+      "identifiability": {
+        "level": "unidentifiable",
+        "overlappingChanges": [
+          {
+            "id": "suite-out-of-global-lock",
+            "landedAtUtc": "2026-12-14T08:49:26.000Z"
+          },
+          {
+            "id": "two-slot-effective-config",
+            "landedAtUtc": "2026-12-14T10:34:28.000Z"
+          },
+          {
+            "id": "bookkeeping-churn",
+            "landedAtUtc": "2026-12-14T21:50:41.000Z"
+          }
+        ],
+        "reason": "another listed change landed inside the 24h comparison window (suite-out-of-global-lock, two-slot-effective-config, bookkeeping-churn); a pre/post delta cannot be assigned to this change",
+        "causalClaim": false
+      }
+    },
+    {
+      "id": "infra-abort-retry-budget",
+      "task": "gap-suite-infra-abort-retry-budget",
+      "landedAtUtc": "2026-12-16T08:24:07.000Z",
+      "landedAtUtc8": "2026-12-16T16:24:07.000+08:00",
+      "mechanism": "confirmed-infrastructure incomplete suites get a separate bounded retry budget instead of consuming the implementation retry cap",
+      "deployment": {
+        "witnessKind": "unknown: the mechanism reuses existing outcome/status-event fields and adds no positive marker that absence would not also produce",
+        "firstWitnessedAt": null,
+        "firstWitnessedAtUtc8": null,
+        "lagHours": null,
+        "evaluated": true,
+        "note": "unknown: the mechanism reuses existing outcome/status-event fields and adds no positive marker that absence would not also produce",
+        "evidence": null
+      },
+      "readings": {
+        "suiteDurationMs": {
+          "unit": "ms",
+          "kind": "distribution",
+          "source": "fan-in-step-trace",
+          "query": "step-end rows with step=suite-end and numeric durationMs (red suites included)",
+          "notEvaluated": 0,
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-15T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 34,
+              "n": 34,
+              "absent": 0,
+              "p50": 576528,
+              "p95": 949967,
+              "max": 996478,
+              "min": 358197,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-17T08:24:07.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 43,
+              "n": 43,
+              "absent": 0,
+              "p50": 698987,
+              "p95": 1012096,
+              "max": 1055979,
+              "min": 45687,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-13T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 177,
+              "n": 177,
+              "absent": 0,
+              "p50": 636970,
+              "p95": 3334122,
+              "max": 6882367,
+              "min": 38459,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-19T08:24:07.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 73,
+              "n": 73,
+              "absent": 0,
+              "p50": 713611,
+              "p95": 1035503,
+              "max": 1092312,
+              "min": 45687,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-09T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 344,
+              "n": 344,
+              "absent": 0,
+              "p50": 455180,
+              "p95": 2352085,
+              "max": 6882367,
+              "min": 1972,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-23T08:24:07.000Z",
+              "coveredHours": 96.182,
+              "complete": false,
+              "entities": 114,
+              "n": 114,
+              "absent": 0,
+              "p50": null,
+              "p95": null,
+              "max": null,
+              "min": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt (96.182h of 168h available)",
+              "partial": {
+                "n": 114,
+                "p50": 698987,
+                "p95": 1018829,
+                "max": 1092312,
+                "min": 45687,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        }
+      },
+      "counters": {
+        "retriesPerLanding": {
+          "unit": "count",
+          "kind": "count",
+          "source": "fan-in-retries",
+          "query": "fan-in-retries rows ÷ landings",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-15T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 2,
+              "n": 2,
+              "absent": 0,
+              "count": 2,
+              "rate": 0.0741,
+              "state": "measured",
+              "reason": null,
+              "landings": 27
+            },
+            "post-24h": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-17T08:24:07.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 4,
+              "n": 4,
+              "absent": 0,
+              "count": 4,
+              "rate": 0.1111,
+              "state": "measured",
+              "reason": null,
+              "landings": 36
+            },
+            "pre-72h": {
+              "start": "2026-12-13T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 4,
+              "n": 4,
+              "absent": 0,
+              "count": 4,
+              "rate": 0.0541,
+              "state": "measured",
+              "reason": null,
+              "landings": 74
+            },
+            "post-72h": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-19T08:24:07.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 4,
+              "n": 4,
+              "absent": 0,
+              "count": 4,
+              "rate": 0.0656,
+              "state": "measured",
+              "reason": null,
+              "landings": 61
+            },
+            "pre-7d": {
+              "start": "2026-12-09T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 15,
+              "n": 15,
+              "absent": 0,
+              "count": 15,
+              "rate": 0.0838,
+              "state": "measured",
+              "reason": null,
+              "landings": 179
+            },
+            "post-7d": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-23T08:24:07.000Z",
+              "coveredHours": 96.182,
+              "complete": false,
+              "entities": 8,
+              "n": 8,
+              "absent": 0,
+              "count": 8,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 96.182,
+                "n": 8,
+                "rate": null,
+                "note": "covered portion only — NOT the requested window reading"
+              },
+              "landings": 95
+            }
+          }
+        },
+        "failureShare": {
+          "unit": "ratio",
+          "kind": "count",
+          "source": "worker-outcome",
+          "query": "mechanical_fan_in.outcome=red ÷ all mechanical rows",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-15T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 35,
+              "n": 27,
+              "absent": 8,
+              "red": 8,
+              "rate": 0.2286,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-17T08:24:07.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 44,
+              "n": 36,
+              "absent": 8,
+              "red": 8,
+              "rate": 0.1818,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-13T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 152,
+              "n": 74,
+              "absent": 78,
+              "red": 75,
+              "rate": 0.4934,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-19T08:24:07.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 79,
+              "n": 61,
+              "absent": 18,
+              "red": 18,
+              "rate": 0.2278,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-09T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 327,
+              "n": 179,
+              "absent": 148,
+              "red": 145,
+              "rate": 0.4434,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-23T08:24:07.000Z",
+              "coveredHours": 96.182,
+              "complete": false,
+              "entities": 121,
+              "n": 95,
+              "absent": 26,
+              "red": 26,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 96.182,
+                "n": 26,
+                "rate": 0.2149,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        },
+        "landedPerHour": {
+          "unit": "count/h",
+          "kind": "count",
+          "source": "worker-outcome",
+          "query": "rows whose mechanical_fan_in.outcome=landed",
+          "arms": {
+            "pre-24h": {
+              "start": "2026-12-15T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 35,
+              "n": 27,
+              "absent": 8,
+              "count": 27,
+              "rate": 1.125,
+              "state": "measured",
+              "reason": null
+            },
+            "post-24h": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-17T08:24:07.000Z",
+              "coveredHours": 24,
+              "complete": true,
+              "entities": 44,
+              "n": 36,
+              "absent": 8,
+              "count": 36,
+              "rate": 1.5,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-72h": {
+              "start": "2026-12-13T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 152,
+              "n": 74,
+              "absent": 78,
+              "count": 74,
+              "rate": 1.0278,
+              "state": "measured",
+              "reason": null
+            },
+            "post-72h": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-19T08:24:07.000Z",
+              "coveredHours": 72,
+              "complete": true,
+              "entities": 79,
+              "n": 61,
+              "absent": 18,
+              "count": 61,
+              "rate": 0.8472,
+              "state": "measured",
+              "reason": null
+            },
+            "pre-7d": {
+              "start": "2026-12-09T08:24:07.000Z",
+              "end": "2026-12-16T08:24:07.000Z",
+              "coveredHours": 168,
+              "complete": true,
+              "entities": 327,
+              "n": 179,
+              "absent": 148,
+              "count": 179,
+              "rate": 1.0655,
+              "state": "measured",
+              "reason": null
+            },
+            "post-7d": {
+              "start": "2026-12-16T08:24:07.000Z",
+              "end": "2026-12-23T08:24:07.000Z",
+              "coveredHours": 96.182,
+              "complete": false,
+              "entities": 121,
+              "n": 95,
+              "absent": 26,
+              "count": 95,
+              "rate": null,
+              "state": "unknown",
+              "reason": "window ends after generatedAt",
+              "partial": {
+                "coveredHours": 96.182,
+                "n": 95,
+                "rate": 0.9877,
+                "note": "covered portion only — NOT the requested window reading"
+              }
+            }
+          }
+        }
+      },
+      "identifiability": {
+        "level": "associational",
+        "overlappingChanges": [],
+        "reason": "no other listed change landed inside the 24h comparison window; the delta is associational, still not causal",
+        "causalClaim": false
+      }
+    }
+  ],
+  "coverage": {
+    "carriers": [
+      {
+        "id": "worker-outcome",
+        "path": ".quay/worker-outcome.jsonl",
+        "evaluated": true,
+        "reason": null,
+        "rows": 4353,
+        "malformed": 0,
+        "firstTs": "2026-08-23T07:54:29.704Z",
+        "lastTs": "2026-12-20T08:17:45.122Z"
+      },
+      {
+        "id": "fan-in-step-trace",
+        "path": ".quay/fan-in-step-trace.jsonl",
+        "evaluated": true,
+        "reason": null,
+        "rows": 42028,
+        "malformed": 0,
+        "firstTs": "2026-09-16T11:43:40.972Z",
+        "lastTs": "2026-12-20T08:20:00.587Z"
+      },
+      {
+        "id": "fan-in-validated-candidates",
+        "path": ".quay/fan-in-validated-candidates.jsonl",
+        "evaluated": true,
+        "reason": null,
+        "rows": 451,
+        "malformed": 0,
+        "firstTs": "2026-12-14T10:34:28.000Z",
+        "lastTs": "2026-12-20T07:53:28.000Z"
+      },
+      {
+        "id": "fan-in-retries",
+        "path": ".quay/fan-in-retries.jsonl",
+        "evaluated": true,
+        "reason": null,
+        "rows": 378,
+        "malformed": 0,
+        "firstTs": "2026-08-14T06:38:45.000Z",
+        "lastTs": "2026-12-20T04:22:26.000Z"
+      },
+      {
+        "id": "verification-round",
+        "path": ".quay/verification-round.jsonl",
+        "evaluated": true,
+        "reason": null,
+        "rows": 77,
+        "malformed": 0,
+        "firstTs": "2026-12-16T20:02:35.413Z",
+        "lastTs": "2026-12-20T07:38:06.662Z"
+      }
+    ],
+    "metrics": {
+      "lockHoldSecs": {
+        "unit": "s",
+        "sourceId": "worker-outcome",
+        "carrierEvaluated": true,
+        "samples": 2963,
+        "firstSampleTs": "2026-08-28T08:24:32.558Z",
+        "lastSampleTs": "2026-12-20T07:53:30.342Z",
+        "notEvaluated": 0
+      },
+      "lockWaitMs": {
+        "unit": "ms",
+        "sourceId": "worker-outcome",
+        "carrierEvaluated": true,
+        "samples": 774,
+        "firstSampleTs": "2026-10-14T13:40:22.336Z",
+        "lastSampleTs": "2026-12-20T07:53:30.342Z",
+        "notEvaluated": 0
+      },
+      "slotPermitWaitMs": {
+        "unit": "ms",
+        "sourceId": "fan-in-step-trace",
+        "carrierEvaluated": true,
+        "samples": 176,
+        "firstSampleTs": "2026-12-15T08:11:15.365Z",
+        "lastSampleTs": "2026-12-20T08:17:45.471Z",
+        "notEvaluated": 0
+      },
+      "suiteDurationMs": {
+        "unit": "ms",
+        "sourceId": "fan-in-step-trace",
+        "carrierEvaluated": true,
+        "samples": 1904,
+        "firstSampleTs": "2026-09-16T11:53:48.931Z",
+        "lastSampleTs": "2026-12-20T07:53:27.723Z",
+        "notEvaluated": 0
+      },
+      "reverifyDurationMs": {
+        "unit": "ms",
+        "sourceId": "fan-in-step-trace",
+        "carrierEvaluated": true,
+        "samples": 128,
+        "firstSampleTs": "2026-10-11T14:16:05.892Z",
+        "lastSampleTs": "2026-12-19T17:46:38.034Z",
+        "notEvaluated": 429
+      },
+      "suiteCpuTimeS": {
+        "unit": "s",
+        "sourceId": "verification-round",
+        "carrierEvaluated": true,
+        "samples": 77,
+        "firstSampleTs": "2026-12-16T20:02:35.413Z",
+        "lastSampleTs": "2026-12-20T07:38:06.662Z",
+        "notEvaluated": 0
+      },
+      "landedPerHour": {
+        "unit": "count/h",
+        "sourceId": "worker-outcome",
+        "carrierEvaluated": true,
+        "samples": 1851,
+        "firstSampleTs": "2026-08-28T04:51:48.946Z",
+        "lastSampleTs": "2026-12-20T07:53:30.342Z",
+        "notEvaluated": 0
+      },
+      "attemptsPerHour": {
+        "unit": "count/h",
+        "sourceId": "worker-outcome",
+        "carrierEvaluated": true,
+        "samples": 3532,
+        "firstSampleTs": "2026-08-27T13:39:32.418Z",
+        "lastSampleTs": "2026-12-20T07:53:30.342Z",
+        "notEvaluated": 0
+      },
+      "failureShare": {
+        "unit": "ratio",
+        "sourceId": "worker-outcome",
+        "carrierEvaluated": true,
+        "samples": 1851,
+        "firstSampleTs": "2026-08-28T04:51:48.946Z",
+        "lastSampleTs": "2026-12-20T07:53:30.342Z",
+        "notEvaluated": 0
+      },
+      "retriesPerLanding": {
+        "unit": "count",
+        "sourceId": "fan-in-retries",
+        "carrierEvaluated": true,
+        "samples": 378,
+        "firstSampleTs": "2026-08-14T06:38:45.000Z",
+        "lastSampleTs": "2026-12-20T04:22:26.000Z",
+        "notEvaluated": 0
+      },
+      "reverifyCountPerLanding": {
+        "unit": "count",
+        "sourceId": "fan-in-step-trace",
+        "carrierEvaluated": true,
+        "samples": 128,
+        "firstSampleTs": "2026-10-11T14:16:05.892Z",
+        "lastSampleTs": "2026-12-19T17:46:38.034Z",
+        "notEvaluated": 0
+      },
+      "baseAdvancesPerHour": {
+        "unit": "count/h",
+        "sourceId": "fan-in-validated-candidates",
+        "carrierEvaluated": true,
+        "samples": 451,
+        "firstSampleTs": "2026-12-14T10:34:28.000Z",
+        "lastSampleTs": "2026-12-20T07:53:28.000Z",
+        "notEvaluated": 0
+      },
+      "baseAdvancesPerLanding": {
+        "unit": "count",
+        "sourceId": "fan-in-validated-candidates",
+        "carrierEvaluated": true,
+        "samples": 451,
+        "firstSampleTs": "2026-12-14T10:34:28.000Z",
+        "lastSampleTs": "2026-12-20T07:53:28.000Z",
+        "notEvaluated": 0
+      },
+      "developCommitsPerHour": {
+        "unit": "count/h",
+        "sourceId": "git",
+        "carrierEvaluated": true,
+        "samples": 40402,
+        "firstSampleTs": "2026-07-15T02:28:35.000Z",
+        "lastSampleTs": "2026-12-20T08:26:58.000Z",
+        "notEvaluated": 0
+      }
+    },
+    "missing": [
+      {
+        "metric": "slotPermitWaitMs",
+        "reason": "the suite-admission step exists only after gap-fan-in-admission-bounded-by-suite-slots landed; every pre arm is therefore unknown, not zero"
+      },
+      {
+        "metric": "suiteCpuTimeS",
+        "reason": "verification-round cpu_time_s only exists for the current ledger (2026-12-16 onward); pre arms of the 12/14-15 changes have no carrier (unknown, not 0); this metric is not used in any change's pre/post table"
+      },
+      {
+        "metric": "developCommitsPerHour",
+        "reason": "source is git; only available where the repo is readable. A missing git reading is unknown, never 0"
+      }
+    ]
+  },
+  "confounders": [
+    {
+      "id": "overlapping-changes",
+      "kind": "temporal-overlap",
+      "status": "unidentifiable",
+      "detail": "the five fan-in changes landed 2026-12-14T08:49Z .. 2026-12-16T08:24Z (2-68h apart). Every 24h and 72h window overlaps at least one other change; differences are reported as associations and never assigned to a single change."
+    },
+    {
+      "id": "deployment-lag",
+      "kind": "deployment",
+      "status": "partly-measured",
+      "detail": "the driver loads code from the main checkout at process start, so a landing's effect appears at the next restart. The structural witness instant is recorded per change where one exists (lock hold < suite duration at 2026-12-14T10:34:29Z; first suite-admission step at 2026-12-15T08:11:15Z)."
+    },
+    {
+      "id": "experiment-family",
+      "kind": "composition",
+      "status": "documented",
+      "detail": "GOAL-918 AC-957..966 landed inside the same span (see exposureCrossReference); their effects are indistinguishable from the fan-in changes in these windows."
+    },
+    {
+      "id": "attempt-basis",
+      "kind": "measurement-definition",
+      "status": "measured",
+      "detail": "P95 is sensitive to whether a single boundary attempt is included (anchor post arm: 34s without it, 697s with it). The all-attempts basis is used everywhere here; the prior snapshot's basis is stated in its recheck."
+    },
+    {
+      "id": "host-load",
+      "kind": "load",
+      "status": "not-carried",
+      "detail": "no continuous host-load carrier spans the whole window; verification-round load only starts 2026-12-16. The resource gate and scheduler changes are therefore an unmeasured confounder, not a zero."
+    }
+  ],
+  "findings": [
+    {
+      "id": "lock-hold-collapse",
+      "claim": "the global fan-in lock is no longer held across the suite: lock hold falls from a pre P50 of ~600s to ~1-2s, and the first attempt whose lock hold is shorter than its own suite duration appears at 2026-12-14T10:34:29Z",
+      "status": "hypothesis-only",
+      "attribution": "not-identifiable",
+      "evidence": {
+        "pre24": {
+          "n": 49,
+          "p50": 655,
+          "p95": 1376
+        },
+        "post24": {
+          "n": 57,
+          "p50": 1,
+          "p95": 34
+        }
+      },
+      "basis": "structural witness + pre/post distribution; the two-slot canary landed 1h45m later, so the exact attribution to the suite-out-of-lock task is not separable"
+    },
+    {
+      "id": "slot-permit-wait-unobservable-pre",
+      "claim": "slot permit wait has NO pre-change reading: the suite-admission step is created by the admission change itself",
+      "status": "hypothesis-only",
+      "attribution": "not-identifiable",
+      "evidence": {
+        "post24": {
+          "n": 38,
+          "p50": null,
+          "p95": null
+        },
+        "pre24": {
+          "n": 0,
+          "p50": null,
+          "state": "unknown"
+        }
+      },
+      "basis": "the metric's first sample is after the change; absence of a pre reading is `unknown`, never 0"
+    }
+  ],
+  "exposureCrossReference": {
+    "evaluated": true,
+    "path": "docs/analysis/goal918-exposure-manifest.json",
+    "digestSha256": "3b16fa03641f7f2af1a297c60eb96fbb08ca6fedac1b28a9a1e994fbaac0f90b",
+    "generatedAt": "2026-12-20T06:29:32.445Z",
+    "changes": [
+      {
+        "ac": "AC-957",
+        "mergedAt": "2026-12-11T00:19:00.000Z",
+        "deployedAt": "2026-12-11T00:19:53.000Z"
+      },
+      {
+        "ac": "AC-958",
+        "mergedAt": "2026-12-11T01:04:18.000Z",
+        "deployedAt": "2026-12-11T01:04:57.000Z"
+      },
+      {
+        "ac": "AC-959",
+        "mergedAt": "2026-12-11T01:14:19.000Z",
+        "deployedAt": "2026-12-11T01:16:19.000Z"
+      },
+      {
+        "ac": "AC-960",
+        "mergedAt": "2026-12-11T00:54:35.000Z",
+        "deployedAt": "2026-12-11T00:55:15.000Z"
+      },
+      {
+        "ac": "AC-961",
+        "mergedAt": "2026-12-11T06:01:11.000Z",
+        "deployedAt": "2026-12-11T06:01:57.000Z"
+      },
+      {
+        "ac": "AC-962",
+        "mergedAt": "2026-12-11T04:59:01.000Z",
+        "deployedAt": "2026-12-11T05:00:01.000Z"
+      },
+      {
+        "ac": "AC-963",
+        "mergedAt": "2026-12-11T04:05:18.000Z",
+        "deployedAt": "2026-12-11T04:05:51.000Z"
+      },
+      {
+        "ac": "AC-964",
+        "mergedAt": "2026-12-11T04:39:49.000Z",
+        "deployedAt": "2026-12-11T04:41:43.000Z"
+      },
+      {
+        "ac": "AC-965",
+        "mergedAt": "2026-12-12T05:53:10.000Z",
+        "deployedAt": "2026-12-12T05:53:51.000Z"
+      },
+      {
+        "ac": "AC-966",
+        "mergedAt": "2026-12-12T07:17:35.000Z",
+        "deployedAt": "2026-12-12T07:18:23.000Z"
+      }
+    ],
+    "note": "the same experiment family landed AC-957..966 inside this longitudinal window; they are a documented confounder, not an attribution"
+  },
+  "sources": [
+    {
+      "id": "worker-outcome",
+      "metric": "lockHoldSecs",
+      "carrier": ".quay/worker-outcome.jsonl",
+      "query": "worker-outcome rows whose mechanical_fan_in.lockHoldSecs is numeric (ALL attempts, red included)",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "worker-outcome",
+      "metric": "lockWaitMs",
+      "carrier": ".quay/worker-outcome.jsonl",
+      "query": "worker-outcome rows whose fan_in_lock_wait_ms is numeric (ALL attempts)",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "fan-in-step-trace",
+      "metric": "slotPermitWaitMs",
+      "carrier": ".quay/fan-in-step-trace.jsonl",
+      "query": "step-end rows with step=suite-admission and numeric waited_ms",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "fan-in-step-trace",
+      "metric": "suiteDurationMs",
+      "carrier": ".quay/fan-in-step-trace.jsonl",
+      "query": "step-end rows with step=suite-end and numeric durationMs (red suites included)",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "fan-in-step-trace",
+      "metric": "reverifyDurationMs",
+      "carrier": ".quay/fan-in-step-trace.jsonl",
+      "query": "step-end rows with step=rerun, ok=true and numeric durationMs (a rerun-not-evaluated row is NOT a 0 ms sample)",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "verification-round",
+      "metric": "suiteCpuTimeS",
+      "carrier": ".quay/verification-round.jsonl",
+      "query": "verification-round rows with numeric cpu_time_s",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "worker-outcome",
+      "metric": "landedPerHour",
+      "carrier": ".quay/worker-outcome.jsonl",
+      "query": "rows whose mechanical_fan_in.outcome=landed",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "worker-outcome",
+      "metric": "attemptsPerHour",
+      "carrier": ".quay/worker-outcome.jsonl",
+      "query": "every row carrying mechanical_fan_in",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "worker-outcome",
+      "metric": "failureShare",
+      "carrier": ".quay/worker-outcome.jsonl",
+      "query": "mechanical_fan_in.outcome=red ÷ all mechanical rows",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "fan-in-retries",
+      "metric": "retriesPerLanding",
+      "carrier": ".quay/fan-in-retries.jsonl",
+      "query": "fan-in-retries rows ÷ landings",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "fan-in-step-trace",
+      "metric": "reverifyCountPerLanding",
+      "carrier": ".quay/fan-in-step-trace.jsonl",
+      "query": "rerun step-end ok=true ÷ landings",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "fan-in-validated-candidates",
+      "metric": "baseAdvancesPerHour",
+      "carrier": ".quay/fan-in-validated-candidates.jsonl",
+      "query": "validated-candidate rows (each names a baseSha) ÷ hours",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "fan-in-validated-candidates",
+      "metric": "baseAdvancesPerLanding",
+      "carrier": ".quay/fan-in-validated-candidates.jsonl",
+      "query": "validated-candidate rows ÷ landings in the SAME arm",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    },
+    {
+      "id": "git",
+      "metric": "developCommitsPerHour",
+      "carrier": "git develop",
+      "query": "git log develop --format=%ct ÷ hours",
+      "window": "per-change arms: 24h/72h/7d pre and post, UTC",
+      "readOnly": true
+    }
+  ]
+}

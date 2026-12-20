@@ -1,7 +1,7 @@
 ---
 id: gap-prompt-selector-realworld
 title: P2 PROMPT-SELECTOR-REALWORLD：AC-959/961/962/963 的真实生产 exposure 与效果
-status: todo
+status: ready
 labels:
   - gap
   - investigation
@@ -41,6 +41,6 @@ AC-959/961/962 的 selector/prompt/event-dispatch 改造需要真实生产 expos
 
 ## Touches
 
-- scripts/analysis/goal918-prompt-selector.mjs
-- docs/analysis/goal918-prompt-selector.json
+- scripts/analysis/goal918-prompt-selector.mjs (new)
+- docs/analysis/goal918-prompt-selector.json (new)
 - tasks/gap-prompt-selector-realworld.md

@@ -1,7 +1,7 @@
 ---
 id: gap-early-gate-net-benefit
 title: P1 EARLY-GATE-NET-BENEFIT：提前发现收益 vs 全量 gate 开销与误判
-status: todo
+status: ready
 labels:
   - gap
   - investigation
@@ -40,6 +40,6 @@ EARLY-GATE 的净收益没有被单独核算：提前发现错误、避免的 su
 
 ## Touches
 
-- scripts/analysis/goal918-early-gate.mjs
-- docs/analysis/goal918-early-gate.json
+- scripts/analysis/goal918-early-gate.mjs (new)
+- docs/analysis/goal918-early-gate.json (new)
 - tasks/gap-early-gate-net-benefit.md
