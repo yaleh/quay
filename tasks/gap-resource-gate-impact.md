@@ -1,7 +1,7 @@
 ---
 id: gap-resource-gate-impact
 title: P1 RESOURCE-GATE-IMPACT：12/18 swap telemetry-not-veto 等变更前后影响
-status: todo
+status: ready
 labels:
   - gap
   - investigation
