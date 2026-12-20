@@ -190,6 +190,40 @@ test("the OLD axis keeps its OWN code — the new one never swallows `uncertifia
   assert.deepEqual(j.reasons.map((r) => r.rule), ["uncertifiable-executed-artifact"]);
 });
 
+test("a FILE-LIST runner (`node --test a b`) is judged on EVERY positional, in either order", () => {
+  // WHY: reading only the first positional made the verdict a function of ARGUMENT ORDER. Measured
+  // 2026-12-20 on AC-1025, whose criterion runs `node --test plugin/test/claim-overlap-race.test.mjs
+  // plugin/test/claim-protocol-concurrency.test.mjs`: that second file has never existed in git
+  // history, yet `node --test <present> <absent>` exited 0 and the criterion was flipped `achieved`,
+  // while the same two files swapped were refused. Each assertion below is a PAIR (hard rule 4): the
+  // refusal must fire on the absent artifact, and must NOT fire when all named artifacts exist.
+  const root = tmpDir("criterion-capability-list-");
+  fs.mkdirSync(path.join(root, "plugin", "test"), { recursive: true });
+  for (const f of ["present-a.test.mjs", "present-b.test.mjs"]) {
+    fs.writeFileSync(path.join(root, "plugin", "test", f), "// carrier\n");
+  }
+  const P = "plugin/test/present-a.test.mjs";
+  const Q = "plugin/test/present-b.test.mjs";
+  const A = "plugin/test/absent-probe.test.mjs";
+  const refusals = (criterion) =>
+    judgeCriterionCapability(criterion, { root, declaration: { writeCapableCommands: [], realEndpoints: [] } })
+      .reasons.filter((r) => r.rule === "uncertifiable-executed-artifact")
+      .map((r) => r.detail);
+
+  assert.deepEqual(refusals(`node --test ${P} ${A}`), [A], "absent artifact in the SECOND position");
+  assert.deepEqual(refusals(`node --test ${A} ${P}`), [A], "absent artifact in the FIRST position");
+  assert.deepEqual(refusals(`node --test ${A}`), [A], "a single absent artifact still refuses (no regression)");
+  assert.deepEqual(refusals(`node --test ${P} ${Q}`), [], "NEGATIVE arm: a fully present list must not refuse");
+
+  // ⛔ The widening is a FILE-LIST reading, never "every positional": for a single-program
+  // interpreter the second positional is an ARGUMENT (`node script.mjs data.json`), so refusing it
+  // would invent a refusal for a criterion that executes only the first file.
+  assert.deepEqual(refusals(`node ${P} ${A}`), [], "a plain program's 2nd positional is not an executed artifact");
+  // …and only the VALUE-LESS runner flag switches the mode on: `--test-reporter=tap` configures the
+  // run and names no file, so it must not turn `--test`'s file-list reading on by prefix.
+  assert.deepEqual(refusals(`node --test-reporter=tap ${P} ${A}`), [], "a `--test-*` option is not the runner flag");
+});
+
 test("both unevaluable axes fire ⇒ reasons enumerate BOTH, code names the more specific one", () => {
   const root = mkRoot({ [PROBE]: "status: todo" });
   const j = judgeCriterionCapability(`node packages/quay/src/core/gone-module.ts && quay task check ${PROBE}`, { root });
