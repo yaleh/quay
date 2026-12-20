@@ -1,0 +1,770 @@
+// @test-group engine
+// gap-claim-overlap-race-reproduction — the OVERLAP ADMISSION window of the explicit shared-remote
+// claim protocol (`plugin/scripts/claim-task.sh` + `claim-task.ts`).
+//
+// WHAT IS MEASURED (not asserted from prose): the claim protocol snapshots the shared remote's
+// `task/*` refs, runs the Touches-overlap check against THAT snapshot, and only then pushes a
+// distinct `task/<id>` marker. The push is an atomic compare-and-swap *per ref*, so two DISTINCT
+// task ids never contend with each other — the only thing that can refuse an overlapping claim is
+// the snapshot the decision was made from. Two claims that both read the same pre-push snapshot
+// therefore BOTH get admitted even though their `## Touches` overlap.
+//
+// DETERMINISM, NOT LUCK: the harness runs the REAL claim script end-to-end against disposable local
+// bare repositories, but a `git` shim on PATH holds each process at two barriers — (1) after it is
+// about to read the snapshot, released only once BOTH processes have reached it, and (2) after its
+// decision, released only once BOTH snapshot reads have completed and the parent has recorded the
+// snapshot revision. The interleaving that is a millisecond race in production is thus made
+// deterministic here, so the test is evidence rather than a flake.
+//
+// CONTROLS (DoD): a disjoint-Touches pair must both be admitted (admission is not simply broken),
+// and a same-task pair must admit exactly ONE claimant (the per-ref CAS still works). After the
+// race, a THIRD overlapping claim decided from the fresh post-race snapshot is refused with
+// `touches-overlap` — proving the window, not a missing check, is what admitted the pair.
+//
+// ISOLATION (AC2): every remote the harness uses is a bare repo the test itself created under
+// `os.tmpdir()`; the shim refuses (exit 97) any `ls-remote`/`push` whose remote resolves anywhere
+// else, and the guard test is exercised by a negative control (a real bare repo under the same temp
+// root that is NOT the allowed one). No configured production remote is ever named, and no
+// release/reclaim path is invoked.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, sep } from "node:path";
+import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const repoRoot = join(__dirname, "..", "..");
+const claimTaskSh = join(repoRoot, "plugin", "scripts", "claim-task.sh");
+const claimTaskTs = join(repoRoot, "plugin", "scripts", "claim-task.ts");
+const releaseTaskSh = join(repoRoot, "plugin", "scripts", "release-task.sh");
+
+// Real git, resolved ONCE before any shim exists on PATH (the shim must never re-enter itself).
+const REAL_GIT = spawnSync("bash", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+assert.ok(REAL_GIT.startsWith("/"), `a real git binary must resolve before the shim is installed (got '${REAL_GIT}')`);
+const TMP_REAL = realpathSync(tmpdir());
+
+// ── shared run records (asserted by the AC2 guard test and printed by the report test) ─────────────
+const guard = {
+  worlds: [],      // one entry per world: { root, shared, bare, shimLsRemote, shimPush, violations }
+  invocations: [], // one entry per claim-script process actually spawned
+  decisions: [],   // one entry per observed claim decision (the report's per-outcome record)
+};
+
+function sha256Short(text) {
+  return `sha256:${createHash("sha256").update(text).digest("hex").slice(0, 16)}`;
+}
+
+// ── world construction ──────────────────────────────────────────────────────────────────────────────
+
+function cleanup(dir) {
+  try { rmSync(dir, { recursive: true, force: true }); } catch (_) { /* best-effort */ }
+}
+
+function makeTmp(prefix) {
+  return realpathSync(mkdtempSync(join(tmpdir(), `claim-race-${prefix}-`)));
+}
+
+// Per-path HOME isolation (the two "machines" must not share a global git config, which a runner
+// can install — commit.gpgsign, core.hooksPath, url rewrites — turning them into one host).
+const homeByPath = new Map();
+
+function hostEnv(cwd, extra = {}) {
+  const home = homeByPath.get(cwd);
+  const env = { ...process.env, ...(extra) };
+  if (home) {
+    env.HOME = home;
+    env.GIT_CONFIG_GLOBAL = join(home, ".gitconfig");
+    env.GIT_CONFIG_SYSTEM = "/dev/null";
+    env.XDG_CONFIG_HOME = join(home, ".config");
+  }
+  delete env.QUAY_CLAIM_REMOTE; // the claim remote is always explicit in this harness
+  return env;
+}
+
+/** git against any path of a world (world root / shared bare / machine clone), HOME-isolated. */
+function gitAt(cwd, ...args) {
+  const res = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: hostEnv(cwd) });
+  return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+function writeTask(dir, id, touchesLines) {
+  mkdirSync(join(dir, "tasks"), { recursive: true });
+  const body = `---\nid: ${id}\nstatus: ready\n---\n\n## Touches\n\n${touchesLines.map((t) => `- ${t}`).join("\n")}\n`;
+  writeFileSync(join(dir, "tasks", `${id}.md`), body, "utf8");
+}
+
+/**
+ * Build one isolated world: a bare "shared" repo plus two clone "machines" with their own HOME.
+ * Each machine gets an isolated HOME/XDG (a runner-provided global git config — gpgsign, hooksPath,
+ * url rewrite — must not turn the two machines into one host) and the shared repo is a path the
+ * test itself created under os.tmpdir().
+ */
+function makeWorld(prefix) {
+  const root = makeTmp(prefix);
+  const shared = join(root, "shared.git");
+  const a = join(root, "machine-a");
+  const b = join(root, "machine-b");
+  const homes = { a: join(root, "home-a"), b: join(root, "home-b") };
+  for (const h of Object.values(homes)) {
+    mkdirSync(h, { recursive: true });
+    writeFileSync(join(h, ".gitconfig"), "[commit]\n\tgpgsign = false\n[init]\n\tdefaultBranch = master\n", "utf8");
+  }
+  const shimDir = join(root, "shim-bin");
+  mkdirSync(shimDir, { recursive: true });
+  const auditFile = join(root, "git-guard-audit.log");
+  writeFileSync(auditFile, "");
+  homeByPath.set(root, homes.a);
+  homeByPath.set(shared, homes.a);
+  homeByPath.set(a, homes.a);
+  homeByPath.set(b, homes.b);
+
+  assert.equal(gitAt(root, "init", "-q", "--bare", shared).status, 0, "the test must create its own bare remote");
+  assert.equal(gitAt(root, "clone", "-q", shared, a).status, 0);
+  for (const m of [a]) {
+    gitAt(m, "config", "user.name", "machine-a");
+    gitAt(m, "config", "user.email", "a@example.com");
+  }
+  const w = { root, shared, sharedReal: realpathSync(shared), a, b, homes, shimDir, auditFile };
+
+  // The git shim: remote-identity guard + the two deterministic barriers.
+  const shim = join(shimDir, "git");
+  writeFileSync(shim, shimSource(REAL_GIT, w.sharedReal, auditFile), "utf8");
+  chmodSync(shim, 0o755);
+  return w;
+}
+
+/** Seed the task board in machine A, publish it, then clone machine B (both machines see it). */
+function seedAndCloneB(w, tasks) {
+  for (const [id, touches] of Object.entries(tasks)) writeTask(w.a, id, touches);
+  assert.equal(gitAt(w.a, "add", "-A").status, 0);
+  assert.equal(gitAt(w.a, "commit", "-q", "-m", "seed task board").status, 0, "seed commit must succeed");
+  assert.equal(gitAt(w.a, "push", "-q", "origin", "HEAD:master").status, 0, "seed push must succeed");
+  assert.equal(gitAt(w.root, "clone", "-q", w.shared, w.b).status, 0, "clone machine B");
+  gitAt(w.b, "config", "user.name", "machine-b");
+  gitAt(w.b, "config", "user.email", "b@example.com");
+}
+
+// ── git invocation with per-machine HOME isolation ─────────────────────────────────────────────────
+
+/** The env handed to a claim process: the machine's HOME + the shim first on PATH + race controls. */
+function machineEnv(w, machine, extra = {}) {
+  const home = w.homes[machine];
+  return hostEnv(w[machine], {
+    PATH: `${w.shimDir}:${process.env.PATH}`,
+    QUAY_RACE_ALLOWED: w.sharedReal,
+    QUAY_RACE_AUDIT: w.auditFile,
+    QUAY_RACE_BARRIER: "",
+    ...extra,
+    HOME: home,
+  });
+}
+
+/** git inside a machine clone, with that machine's isolated HOME. */
+function gitIn(w, machine, ...args) {
+  return gitAt(w[machine], ...args);
+}
+
+function lsRemoteTaskRefs(w) {
+  const r = gitIn(w, "a", "ls-remote", "--heads", w.shared, "refs/heads/task/*");
+  assert.equal(r.status, 0, `ls-remote of the test remote must succeed: ${r.stderr}`);
+  return r.stdout.split("\n").map((s) => s.trim()).filter(Boolean);
+}
+
+function lsRemoteSharedHead(w) {
+  const r = gitIn(w, "a", "ls-remote", w.shared, "refs/heads/master");
+  assert.equal(r.status, 0, r.stderr);
+  return (r.stdout.split("\t")[0] || "").trim();
+}
+
+// ── the git shim ───────────────────────────────────────────────────────────────────────────────────
+
+function shq(p) {
+  return `'${String(p).replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Bash source of the PATH `git` shim. Two responsibilities, both mechanical:
+ *  1. GUARD: every `ls-remote` / `push` remote must resolve to the test-created bare repo; anything
+ *     else (a network URL, a production path, a *different* temp repo) is exit 97 + an audit line.
+ *  2. BARRIER: `ls-remote` is released only when the parent sees BOTH processes waiting; `push` only
+ *     when the parent has released after BOTH snapshot reads returned. That is what turns the
+ *     production race into a deterministic same-snapshot decision window.
+ */
+function shimSource(realGit, sharedReal, auditFile) {
+  return `#!/usr/bin/env bash
+set -uo pipefail
+REAL_GIT=${shq(realGit)}
+ALLOWED=${shq(sharedReal)}
+AUDIT=${shq(auditFile)}
+B="\${QUAY_RACE_BARRIER:-}"
+args=("$@")
+i=0; sub=""; subidx=-1; gitdir=""
+while [ "$i" -lt "\${#args[@]}" ]; do
+  a="\${args[$i]}"
+  if [ "$a" = "-C" ]; then gitdir="\${args[$((i+1))]:-}"; i=$((i+2)); continue; fi
+  case "$a" in
+    -*) i=$((i+1)); continue ;;
+    *) sub="$a"; subidx="$i"; break ;;
+  esac
+done
+if [ "$sub" = "ls-remote" ] || [ "$sub" = "push" ]; then
+  j=$((subidx+1)); remote=""
+  while [ "$j" -lt "\${#args[@]}" ]; do
+    a="\${args[$j]}"
+    case "$a" in
+      -*) j=$((j+1)); continue ;;
+      *) remote="$a"; break ;;
+    esac
+  done
+  case "$remote" in
+    ''|http://*|https://*|ssh://*|git://*|git@*)
+      echo "violation: non-local remote '$remote' for $sub" >> "$AUDIT"; exit 97 ;;
+  esac
+  case "$remote" in
+    /*) cand="$remote" ;;
+    *) cand="\${gitdir:-$PWD}/$remote" ;;
+  esac
+  d="$(dirname "$cand")"
+  if ! dabs="$(cd "$d" 2>/dev/null && pwd -P)"; then
+    echo "violation: unresolvable remote '$remote' for $sub" >> "$AUDIT"; exit 97
+  fi
+  cand="$dabs/$(basename "$cand")"
+  if [ "$cand" != "$ALLOWED" ]; then
+    echo "violation: $sub remote outside the test-created temp bare repo: '$remote' -> '$cand' (allowed '$ALLOWED')" >> "$AUDIT"
+    exit 97
+  fi
+  echo "shim $sub $cand" >> "$AUDIT"
+  if [ "$sub" = "ls-remote" ] && [ -n "$B" ]; then
+    touch "$B/ls-reached.$$"
+    n=0
+    while [ ! -e "$B/ls-go" ]; do n=$((n+1)); if [ "$n" -gt 1500 ]; then echo "violation: barrier timeout (ls-go)" >> "$AUDIT"; exit 98; fi; sleep 0.02; done
+    "$REAL_GIT" "$@" > "$B/ls-out.$$"
+    rc=$?
+    touch "$B/ls-done.$$"
+    cat "$B/ls-out.$$"
+    exit "$rc"
+  fi
+  if [ "$sub" = "push" ] && [ -n "$B" ]; then
+    touch "$B/push-reached.$$"
+    n=0
+    while [ ! -e "$B/push-go" ]; do n=$((n+1)); if [ "$n" -gt 1500 ]; then echo "violation: barrier timeout (push-go)" >> "$AUDIT"; exit 98; fi; sleep 0.02; done
+  fi
+fi
+exec "$REAL_GIT" "$@"
+`;
+}
+
+// ── the claim processes ───────────────────────────────────────────────────────────────────────────
+
+function spawnClaim(w, machine, taskId, { barrier = null } = {}) {
+  const argv = [claimTaskSh, taskId, "--root", w[machine], "--remote", w.shared, "--check-touches"];
+  const env = machineEnv(w, machine, { QUAY_RACE_BARRIER: barrier ?? "" });
+  // AC2: the guard must be able to FAIL, so the identity of every remote is recorded at spawn time.
+  const remoteArg = argv[argv.indexOf("--remote") + 1];
+  assert.equal(realpathSync(remoteArg), w.sharedReal, "the --remote argument must resolve to the test-created bare repo");
+  assert.ok(w.sharedReal.startsWith(w.root + sep), `the claim remote must live inside the test temp root (${w.sharedReal})`);
+  assert.ok(w.sharedReal.startsWith(TMP_REAL + sep), `the claim remote must live under os.tmpdir() (${w.sharedReal})`);
+  guard.invocations.push({
+    script: basename(claimTaskSh),
+    machine,
+    task: taskId,
+    root: w.root,
+    remote: w.sharedReal,
+    remoteArgReal: realpathSync(remoteArg),
+    argv: argv.slice(),
+    shimDir: w.shimDir,
+    pathFirst: env.PATH.split(":")[0],
+    quayClaimRemoteEnv: env.QUAY_CLAIM_REMOTE,
+  });
+  return new Promise((resolvePromise) => {
+    const child = spawn("bash", argv, { env, encoding: "utf8" });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => { stdout += d; });
+    child.stderr.on("data", (d) => { stderr += d; });
+    child.on("close", (code) => resolvePromise({ machine, task: taskId, status: code, stdout, stderr }));
+  });
+}
+
+function countMarkers(dir, prefix) {
+  if (!existsSync(dir)) return 0;
+  return readdirSync(dir).filter((f) => f.startsWith(prefix)).length;
+}
+
+async function waitFor(predicate, label, timeoutMs = 30000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`barrier timeout: ${label}`);
+}
+
+function verdictOf(r) {
+  const text = `${r.stdout}${r.stderr}`;
+  if (/already-claimed:/.test(text)) return "already-claimed";
+  if (/touches-overlap:/.test(text)) return "touches-overlap";
+  if (/claimed:/.test(text)) return "claimed";
+  return `exit-${r.status}`;
+}
+
+function reasonOf(r) {
+  const line = `${r.stdout}${r.stderr}`.split("\n").map((s) => s.trim()).filter(Boolean).pop() || "";
+  return line.replace(/^task\/[^\s:]+ /, "");
+}
+
+/**
+ * Run two claim processes whose decision windows are FORCED to overlap:
+ *   1. both reach the snapshot read (barrier 1)  → released only after BOTH are there;
+ *   2. both snapshot reads return                → the parent records the exact snapshot revision;
+ *   3. both decisions are computed from that snapshot, and only then are pushes released (barrier 2).
+ * Returns the two process results, the shared snapshot revision, and what each read saw.
+ */
+async function synchronizedClaims(w, label, aTask, bTask) {
+  const barrier = join(w.root, `barrier-${label}`);
+  mkdirSync(barrier, { recursive: true });
+  const snapshotBefore = lsRemoteTaskRefs(w);
+  const sharedHead = lsRemoteSharedHead(w);
+  const procs = [spawnClaim(w, "a", aTask, { barrier }), spawnClaim(w, "b", bTask, { barrier })];
+  try {
+    await waitFor(() => countMarkers(barrier, "ls-reached") >= 2, `${label}: both processes reach the snapshot read`);
+    writeFileSync(join(barrier, "ls-go"), "");
+    await waitFor(() => countMarkers(barrier, "ls-done") >= 2, `${label}: both snapshot reads complete`);
+    const reads = readdirSync(barrier)
+      .filter((f) => /^ls-out\.\d+$/.test(f))
+      .sort()
+      .map((f) => readFileSync(join(barrier, f), "utf8"));
+    const snapshotAfterReads = lsRemoteTaskRefs(w);
+    writeFileSync(join(barrier, "push-go"), "");
+    const results = await Promise.all(procs);
+    const refsAfter = lsRemoteTaskRefs(w);
+    return {
+      barrier,
+      snapshotRevision: sha256Short(snapshotBefore.join("\n")),
+      sharedHead,
+      snapshotBefore,
+      snapshotAfterReads,
+      reads,
+      results,
+      refsAfter,
+    };
+  } catch (err) {
+    // Never leave a child parked on a barrier when the test is already failing.
+    writeFileSync(join(barrier, "ls-go"), "");
+    writeFileSync(join(barrier, "push-go"), "");
+    await Promise.allSettled(procs);
+    throw err;
+  }
+}
+
+/** Flush the shim audit for a world into the shared guard record (before the world is deleted). */
+function flushGuard(w) {
+  const lines = readFileSync(w.auditFile, "utf8").split("\n").filter(Boolean);
+  const violations = lines.filter((l) => l.startsWith("violation:"));
+  guard.worlds.push({
+    root: w.root,
+    shared: w.sharedReal,
+    bare: spawnSync("git", ["-C", w.sharedReal, "rev-parse", "--is-bare-repository"], { encoding: "utf8" }).stdout.trim(),
+    shimLsRemote: lines.filter((l) => l.startsWith("shim ls-remote ")).length,
+    shimPush: lines.filter((l) => l.startsWith("shim push ")).length,
+    violations,
+  });
+}
+
+function recordDecisions(caseName, out) {
+  for (const r of out.results) {
+    guard.decisions.push({
+      case: caseName,
+      machine: r.machine,
+      task: r.task,
+      snapshotRevision: out.snapshotRevision,
+      verdict: verdictOf(r),
+      exit: r.status,
+      reason: reasonOf(r),
+    });
+  }
+}
+
+// ── AC1: the synchronized old-snapshot overlapping distinct-task case ─────────────────────────────
+
+/** Build, exercise, flush the audit, then delete a world — in that order, even on failure. */
+async function withWorld(prefix, fn) {
+  const w = makeWorld(prefix);
+  try {
+    await fn(w);
+  } finally {
+    try { flushGuard(w); } catch (_) { /* the audit is best-effort once the test already failed */ }
+    cleanup(w.root);
+  }
+}
+
+test("AC1: two DISTINCT tasks with overlapping ## Touches, decided from the SAME old snapshot, are BOTH admitted", async () => {
+  await withWorld("overlap", async (w) => {
+    seedAndCloneB(w, {
+      "race-alpha": ["plugin/scripts/claim-task.ts"],
+      "race-beta": ["plugin/scripts/claim-task.ts"], // same file ⇒ overlapping Touches
+    });
+
+    const o = await synchronizedClaims(w, "overlap", "race-alpha", "race-beta");
+    recordDecisions("overlap-old-snapshot", o);
+
+    // Both decisions came from the same EMPTY snapshot: prove it from what each process read.
+    assert.deepEqual(o.snapshotBefore, [], "the shared remote starts with no task/* claim refs");
+    assert.deepEqual(o.snapshotAfterReads, [], "no push happens before both snapshot reads return");
+    for (const read of o.reads) {
+      assert.equal(read.trim(), "", `each claim process read the same empty snapshot (got ${JSON.stringify(read)})`);
+    }
+    assert.equal(o.reads.length, 2, "both claim processes performed exactly one snapshot read each");
+
+    // Both overlapping claims were ADMITTED — the reproduced defect.
+    const verdicts = o.results.map(verdictOf);
+    assert.deepEqual(verdicts, ["claimed", "claimed"], `both overlapping claims must be admitted (got ${JSON.stringify(verdicts)})`);
+    assert.deepEqual(o.results.map((r) => r.status), [0, 0], "both claim scripts exit 0");
+
+    const refs = o.refsAfter.map((l) => l.split("\t")[1]);
+    assert.deepEqual(refs.sort(), ["refs/heads/task/race-alpha", "refs/heads/task/race-beta"], "both claim markers exist on the remote");
+
+    // The window, not a missing check, is what admitted them: decided from the FRESH snapshot, a
+    // third task declaring the same file as race-alpha is refused with the overlap reason.
+    writeTask(w.a, "race-gamma", ["plugin/scripts/claim-task.ts"]);
+    const late = await spawnClaim(w, "a", "race-gamma", { barrier: null });
+    guard.decisions.push({
+      case: "overlap-fresh-snapshot",
+      machine: late.machine,
+      task: late.task,
+      snapshotRevision: sha256Short(lsRemoteTaskRefs(w).join("\n")),
+      verdict: verdictOf(late),
+      exit: late.status,
+      reason: reasonOf(late),
+    });
+    assert.equal(late.status, 1, `a fresh-snapshot overlapping claim must be refused: ${late.stdout}${late.stderr}`);
+    assert.equal(verdictOf(late), "touches-overlap");
+    assert.match(`${late.stdout}${late.stderr}`, /touches overlap in-flight task race-alpha/);
+  });
+});
+
+// ── AC1 positive control: disjoint tasks are both admitted ─────────────────────────────────────────
+
+test("AC1 control: a DISJOINT-Touches pair decided from the same snapshot is also both admitted (admission is not simply broken)", async () => {
+  await withWorld("disjoint", async (w) => {
+    seedAndCloneB(w, {
+      "race-delta": ["plugin/scripts/release-task.sh"],
+      "race-epsilon": ["plugin/test/claim-overlap-race.test.mjs"],
+    });
+    const o = await synchronizedClaims(w, "disjoint", "race-delta", "race-epsilon");
+    recordDecisions("disjoint-control", o);
+    assert.deepEqual(o.reads.map((r) => r.trim()), ["", ""], "both decisions come from the same empty snapshot");
+    assert.deepEqual(o.results.map(verdictOf), ["claimed", "claimed"], `a disjoint pair must both be admitted: ${JSON.stringify(o.results.map((r) => r.stdout + r.stderr))}`);
+    assert.deepEqual(
+      o.refsAfter.map((l) => l.split("\t")[1]).sort(),
+      ["refs/heads/task/race-delta", "refs/heads/task/race-epsilon"],
+    );
+  });
+});
+
+// ── AC1 positive control: the SAME task is still admitted exactly once ────────────────────────────
+
+test("AC1 control: the SAME task claimed by both machines from the same snapshot admits exactly one (per-ref CAS survives)", async () => {
+  await withWorld("sametask", async (w) => {
+    seedAndCloneB(w, { "race-zeta": ["plugin/scripts/claim-task.ts"] });
+    const o = await synchronizedClaims(w, "sametask", "race-zeta", "race-zeta");
+    recordDecisions("same-task-control", o);
+    assert.deepEqual(o.reads.map((r) => r.trim()), ["", ""], "both decisions come from the same empty snapshot");
+    const verdicts = o.results.map(verdictOf).sort();
+    assert.deepEqual(verdicts, ["already-claimed", "claimed"], `exactly one claimant must win (got ${JSON.stringify(verdicts)})`);
+    assert.deepEqual(o.results.map((r) => r.status).sort(), [0, 1], "one process exits 0, the other 1");
+    const refs = o.refsAfter.map((l) => l.split("\t")[1]);
+    assert.deepEqual(refs, ["refs/heads/task/race-zeta"], "exactly one claim marker exists on the remote");
+    assert.match(
+      o.results.map((r) => r.stdout + r.stderr).join("\n"),
+      /already-claimed: task\/race-zeta push rejected/,
+      "the loser is refused by the ref compare-and-swap, not by the Touches check",
+    );
+  });
+});
+
+// ── AC2: the isolation guard (and its negative control) ───────────────────────────────────────────
+
+test("AC2 guard: every remote resolves to the test-created temp bare repo, all shim checks passed, no production claim/push/delete/reclaim was invoked", () => {
+  // Production remotes configured in THIS checkout (if any) must never appear in the harness audit.
+  const remoteOut = spawnSync("git", ["-C", repoRoot, "remote", "-v"], { encoding: "utf8" }).stdout ?? "";
+  const productionUrls = remoteOut.split("\n").map((l) => l.trim().split(/\s+/)[1]).filter(Boolean);
+
+  assert.ok(guard.worlds.length >= 3, `the guard must cover every world the harness built (got ${guard.worlds.length})`);
+  for (const world of guard.worlds) {
+    assert.ok(world.shared.startsWith(TMP_REAL + sep), `world remote must be under os.tmpdir(): ${world.shared}`);
+    assert.ok(world.root.startsWith(TMP_REAL + sep), `world root must be under os.tmpdir(): ${world.root}`);
+    assert.equal(world.bare, "true", `the remote must be a bare repo the test created: ${world.shared}`);
+    assert.deepEqual(world.violations, [], `the git shim must report zero remote-scope violations: ${JSON.stringify(world.violations)}`);
+    // Non-vacuity: the shim actually mediated the remote-touching commands.
+    assert.ok(world.shimLsRemote >= 2, `the shim must have mediated snapshot reads (got ${world.shimLsRemote})`);
+    assert.ok(world.shimPush >= 2, `the shim must have mediated pushes (got ${world.shimPush})`);
+  }
+
+  assert.ok(guard.invocations.length >= 7, `all claim processes must be audited (got ${guard.invocations.length})`);
+  assert.ok(existsSync(releaseTaskSh), "the release/delete path exists — so 'never invoked here' is a real property, not a missing file");
+  assert.equal(guard.invocations.some((i) => i.script === basename(releaseTaskSh)), false, "release/delete was never invoked by this harness");
+  for (const inv of guard.invocations) {
+    assert.equal(inv.script, "claim-task.sh", "only the claim path may run (never release/delete/reclaim)");
+    assert.equal(inv.argv.includes("--reclaim"), false, "no reclaim may run");
+    assert.equal(inv.argv.includes("--status"), false, "no status probe may run");
+    assert.equal(inv.quayClaimRemoteEnv, undefined, "no configured claim remote may be inherited");
+    assert.equal(inv.pathFirst, inv.shimDir, "the guarded git shim must be first on PATH for every claim process");
+    assert.ok(inv.root.startsWith(TMP_REAL + sep), `--root must be a temp machine clone (${inv.root})`);
+    assert.ok(inv.remote.startsWith(TMP_REAL + sep), `--remote must be a temp bare repo (${inv.remote})`);
+    assert.equal(inv.remoteArgReal, inv.remote, "the --remote argument must resolve to the audited temp bare repo");
+    for (const url of productionUrls) {
+      assert.equal(inv.remote.includes(url), false, `a configured production remote must never be named (${url})`);
+    }
+    assert.equal(/github\.com|ssh:\/\/|https:\/\//.test(inv.remote), false);
+  }
+
+  // NEGATIVE CONTROL (hard rule 4): the guard can FAIL. A real bare repo under the SAME temp root —
+  // but not the allowed one — must be refused with exit 97 and a recorded violation. Without this,
+  // "zero violations" above would be an untested constant.
+  const decoyRoot = makeTmp("decoy");
+  try {
+    const decoy = join(decoyRoot, "decoy.git");
+    assert.equal(gitAt(decoyRoot, "init", "-q", "--bare", decoy).status, 0);
+    const decoyAudit = join(decoyRoot, "audit.log");
+    writeFileSync(decoyAudit, "");
+    const shimDir = join(decoyRoot, "shim-bin");
+    mkdirSync(shimDir, { recursive: true });
+    const shim = join(shimDir, "git");
+    // Allowed remote = the decoy's SIBLING (a different real repo): identity, not tmp-ness, is checked.
+    const allowedElsewhere = join(decoyRoot, "allowed-elsewhere.git");
+    assert.equal(gitAt(decoyRoot, "init", "-q", "--bare", allowedElsewhere).status, 0);
+    writeFileSync(shim, shimSource(REAL_GIT, realpathSync(allowedElsewhere), decoyAudit), "utf8");
+    chmodSync(shim, 0o755);
+    const env = { ...process.env, PATH: `${shimDir}:${process.env.PATH}`, QUAY_RACE_BARRIER: "", QUAY_RACE_AUDIT: decoyAudit };
+    delete env.QUAY_CLAIM_REMOTE;
+    const refused = spawnSync("git", ["-C", decoyRoot, "ls-remote", "--heads", decoy, "refs/heads/task/*"], { encoding: "utf8", env });
+    assert.equal(refused.status, 97, `the shim must refuse a non-allowed remote (exit 97); got ${refused.status}: ${refused.stderr}`);
+    const violationLines = readFileSync(decoyAudit, "utf8").split("\n").filter((l) => l.startsWith("violation:"));
+    assert.equal(violationLines.length, 1, "the refusal must be recorded as a violation");
+    assert.match(violationLines[0], /outside the test-created temp bare repo/);
+  } finally {
+    cleanup(decoyRoot);
+  }
+});
+
+// ── AC1 report: observed policy + historical incidence (measured, or unavailable + why) ────────────
+
+const COMPLETE_CARRIER_FIELDS = [
+  "a claim-kind marker (a `kind`/`type`/`event`/`action` value or `claim*` key naming a claim attempt)",
+  "the in-flight peer task set the decision was made against",
+  "the decision snapshot revision",
+  "the verdict (claimable / touches-overlap / already-claimed) and push outcome",
+];
+
+/**
+ * A COMPLETE per-claim carrier is defined structurally, not by keyword (hard rule 2): a JSON record
+ * whose kind/claim signal names a claim attempt AND that carries the peer set, the snapshot revision
+ * and the verdict. Anything less cannot distinguish "both admitted from a stale snapshot" from
+ * "refused", so it cannot support an incidence measurement.
+ */
+function isCompleteClaimRecord(obj) {
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return false;
+  const entries = Object.entries(obj);
+  const has = (re) => entries.some(([k, v]) => re.test(k) && v !== null && v !== undefined);
+  const kind = entries.find(([k, v]) => /^(kind|type|event|action|op)$/.test(k) && typeof v === "string");
+  const claimSignal = (kind !== undefined && /claim/i.test(kind[1])) || entries.some(([k, v]) => /^claim/i.test(k) && v);
+  if (!claimSignal) return false;
+  return (
+    has(/^(peers?|peer_?tasks?|in_?flight(_tasks)?|candidates?)$/i) &&
+    has(/^snapshot/i) &&
+    has(/^(verdict|decision|outcome|result)$/i)
+  );
+}
+
+function readBoundedTail(file, maxBytes) {
+  const size = statSync(file).size;
+  if (size <= maxBytes) return { text: readFileSync(file, "utf8"), bytes: size, truncated: false };
+  // A real bounded read — never slurp a 271 MB carrier to sample its schema.
+  const buf = Buffer.alloc(maxBytes);
+  const fd = openSync(file, "r");
+  let got = 0;
+  try {
+    got = readSync(fd, buf, 0, maxBytes, size - maxBytes);
+  } finally {
+    closeSync(fd);
+  }
+  const text = buf.subarray(0, got).toString("utf8").split("\n").slice(1).join("\n"); // drop the partial first line
+  return { text, bytes: got, truncated: true };
+}
+
+/**
+ * Inspect the local task/worker/claim carriers for a measurable past incidence.
+ *
+ * SCOPE (hard rule 5): the candidate set is (a) every `.jsonl` in the two state dirs whose NAME
+ * names a claim carrier, plus (b) the fixed known state carriers a claim decision would plausibly be
+ * recorded in (worker rounds, dispatch records, gate events, per-task suite records, task status
+ * events). Each file is read as a bounded TAIL sample (schema is uniform per carrier, so the sample
+ * decides whether the carrier's schema can support the measurement). `suite-load-*.jsonl` is
+ * excluded by name: it carries a TASK ID in its filename (many contain the word "claim") but its
+ * schema is per-test resource telemetry, not claim decisions.
+ */
+function measureHistoricalIncidence(root, producerRoot) {
+  const dirs = [".quay", "orchestration"];
+  const fixed = new Set([
+    "worker-round.jsonl",
+    "dispatch-record.jsonl",
+    "gate-events.jsonl",
+    "per-task-suite-records.jsonl",
+    "task-status-events.jsonl",
+  ]);
+  const MAX_TAIL = 200 * 1024;
+  const checked = [];
+  let records = 0;
+  let complete = 0;
+  let source = null;
+  let window = null;
+  let firstTs = null;
+  let lastTs = null;
+
+  for (const dirRel of dirs) {
+    const dir = join(root, dirRel);
+    if (!existsSync(dir)) {
+      checked.push({ carrier: `${dirRel}/`, note: "absent on this host" });
+      continue;
+    }
+    for (const name of readdirSync(dir).sort()) {
+      if (!name.endsWith(".jsonl")) continue;
+      const isClaimNamed = /claim/i.test(name) && !/^suite-load-/.test(name);
+      if (!isClaimNamed && !fixed.has(name)) continue;
+      const rel = `${dirRel}/${name}`;
+      let sample;
+      try {
+        sample = readBoundedTail(join(dir, name), MAX_TAIL);
+      } catch (err) {
+        checked.push({ carrier: rel, note: `unreadable: ${err.message}` });
+        continue;
+      }
+      let fileRecords = 0;
+      let fileComplete = 0;
+      for (const line of sample.text.split("\n")) {
+        if (!line.trim()) continue;
+        fileRecords += 1;
+        let obj;
+        try { obj = JSON.parse(line); } catch { continue; }
+        if (isCompleteClaimRecord(obj)) {
+          fileComplete += 1;
+          source = rel;
+          const ts = typeof obj.ts === "string" ? obj.ts : null;
+          if (ts) { firstTs = firstTs && firstTs < ts ? firstTs : ts; lastTs = lastTs && lastTs > ts ? lastTs : ts; }
+        }
+      }
+      records += fileRecords;
+      complete += fileComplete;
+      const keys = (() => {
+        try {
+          const obj = JSON.parse(sample.text.split("\n").find((l) => l.trim()) ?? "{}");
+          return Object.keys(obj).slice(0, 8).join(",");
+        } catch { return "unparseable"; }
+      })();
+      checked.push({
+        carrier: rel,
+        note: `${fileRecords} record(s) in a ${sample.truncated ? "tail " : ""}${Math.round(sample.bytes / 1024)}KiB sample; keys: ${keys}${fileComplete ? `; COMPLETE RECORDS: ${fileComplete}` : "; no claim snapshot/verdict fields"}`,
+      });
+    }
+  }
+  if (lastTs) window = { from: firstTs, to: lastTs };
+
+  // Producer half: the claiming flow itself emits no local record at all, so no carrier can exist
+  // for claims made by this mechanism. Asserting it mechanically keeps "unavailable" honest.
+  const sh = readFileSync(join(producerRoot, "plugin", "scripts", "claim-task.sh"), "utf8");
+  const ts = readFileSync(join(producerRoot, "plugin", "scripts", "claim-task.ts"), "utf8");
+  const producerWritesRecord = /writeFileSync|appendFileSync|createWriteStream/.test(sh + ts) || />>\s*"?[^\s&]*\.(jsonl|log)/.test(sh);
+
+  return {
+    status: complete > 0 ? "measured" : "unavailable",
+    count: complete,
+    source,
+    window,
+    producerWritesRecord,
+    checked,
+    missingCarrier:
+      "no local carrier records per-claim decisions (needed: " + COMPLETE_CARRIER_FIELDS.join(" + ") + ")",
+    reason:
+      "the claiming flow emits no local record (claim-task.sh / claim-task.ts contain no write API), and none of the inspected carriers carries a decision snapshot revision or verdict — so overlapping-claim incidence cannot be measured from local history and no production incident is claimed",
+    recordsScanned: records,
+  };
+}
+
+/**
+ * The local history carriers live in the MAIN checkout, not in this (possibly partial) worktree —
+ * a worktree's `.quay/` is a PARTIAL carrier snapshot, and reading it would turn an incomplete copy
+ * into a false "unavailable". `git-common-dir` names the shared git dir; its parent is the main
+ * working tree (`repoRoot` itself for a plain clone).
+ */
+function resolveHistoryRoot() {
+  const r = spawnSync("git", ["-C", repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" });
+  const common = (r.stdout ?? "").trim();
+  if (r.status === 0 && common && basename(common) === ".git") {
+    const mainRoot = dirname(common);
+    if (existsSync(join(mainRoot, "tasks"))) return realpathSync(mainRoot);
+  }
+  return realpathSync(repoRoot);
+}
+
+test("AC1 report: states the observed policy and the historical-incidence reading (measured with source/window, or unavailable + missing carrier)", () => {
+  const historyRoot = resolveHistoryRoot();
+  const incidence = measureHistoricalIncidence(historyRoot, repoRoot);
+  const decisions = guard.decisions;
+  assert.ok(decisions.length >= 7, `the report must carry every observed decision (got ${decisions.length})`);
+
+  const byCase = (c) => decisions.filter((d) => d.case === c);
+  const fmt = (d) => `${d.machine}:${d.task}=${d.verdict}(exit ${d.exit})${d.reason ? ` [${d.reason}]` : ""}`;
+
+  const lines = [];
+  lines.push("REPORT current-policy: claim admission = a Touches-overlap check evaluated against the task/* refs visible at decision time, followed by a git ref compare-and-swap on the pushed task/<id> marker. Distinct task ids never contend on the ref, so two overlapping-Touches tasks decided from the same snapshot are BOTH admitted.");
+  lines.push(`REPORT observed-overlap-old-snapshot: snapshot=${byCase("overlap-old-snapshot")[0]?.snapshotRevision} refs-at-decision=0 decisions=[${byCase("overlap-old-snapshot").map(fmt).join(", ")}]`);
+  lines.push(`REPORT control-disjoint: decisions=[${byCase("disjoint-control").map(fmt).join(", ")}]`);
+  lines.push(`REPORT control-same-task: decisions=[${byCase("same-task-control").map(fmt).join(", ")}]`);
+  lines.push(`REPORT control-overlap-fresh-snapshot: decisions=[${byCase("overlap-fresh-snapshot").map(fmt).join(", ")}]`);
+  lines.push(`REPORT historical-incidence-root: ${historyRoot} (git-common-dir — never a worktree's partial .quay snapshot)`);
+  if (incidence.status === "measured") {
+    lines.push(`REPORT historical-incidence: measured=${incidence.count} source=${incidence.source} window=${incidence.window?.from ?? "?"}..${incidence.window?.to ?? "?"}`);
+  } else {
+    lines.push("REPORT historical-incidence: unavailable");
+    lines.push(`REPORT missing-carrier: ${incidence.missingCarrier}`);
+    lines.push(`REPORT missing-carrier-reason: ${incidence.reason}`);
+  }
+  lines.push(`REPORT carriers-checked: ${incidence.checked.map((c) => `${c.carrier} — ${c.note}`).join(" | ")}`);
+  lines.push(`REPORT no-production-incident-claim: historical evidence absent (records scanned: ${incidence.recordsScanned}; producer emits a local record: ${incidence.producerWritesRecord}) — this report claims a REPRODUCED local race, not a production incident.`);
+  for (const line of lines) console.log(line);
+
+  const text = lines.join("\n");
+  assert.match(text, /REPORT current-policy: claim admission = a Touches-overlap check/, "the report must state the observed policy");
+  assert.match(text, /REPORT observed-overlap-old-snapshot: snapshot=sha256:[0-9a-f]{16} refs-at-decision=0/, "the report must record the exact snapshot revision and the empty decision window");
+  assert.match(text, /REPORT control-disjoint: /);
+  assert.match(text, /REPORT control-same-task: /);
+  assert.match(text, /REPORT control-overlap-fresh-snapshot: decisions=\[a:race-gamma=touches-overlap/, "the fresh-snapshot overlapping claim must be refused for the overlap reason");
+  assert.match(text, /REPORT historical-incidence-root: \//, "the report must name where the history was read");
+  if (incidence.status === "measured") {
+    assert.match(text, /REPORT historical-incidence: measured=\d+ source=\S+ window=\S+\.\.\S+/, "a measured incidence must name its source and window");
+  } else {
+    assert.equal(incidence.producerWritesRecord, false, "the claiming flow must emit no local record for the 'unavailable' reading to stand");
+    assert.match(text, /REPORT historical-incidence: unavailable/);
+    assert.match(text, /REPORT missing-carrier: no local carrier records per-claim decisions/, "the report must name what a complete carrier would need");
+    assert.ok(incidence.missingCarrier.length > 60, "the missing-carrier reason must be specific, not a bare label");
+    assert.match(text, /REPORT no-production-incident-claim: historical evidence absent/);
+  }
+});
