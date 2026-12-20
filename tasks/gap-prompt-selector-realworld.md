@@ -1,7 +1,7 @@
 ---
 id: gap-prompt-selector-realworld
 title: P2 PROMPT-SELECTOR-REALWORLD：AC-959/961/962/963 的真实生产 exposure 与效果
-status: todo
+status: ready
 labels:
   - gap
   - investigation

@@ -224,13 +224,38 @@ function flattenOutput(text: string): string {
   return text.replace(/\s+/g, " ").trim();
 }
 
-/** Bound `text` to `budget` chars, MARKING the cut rather than hiding it. `head` picks which end
- *  survives: a criterion states its cause up front on stderr, but summarises at the tail on stdout. */
-function boundedExcerpt(text: string, source: string, budget: number, head: boolean): string {
+/**
+ * Which end(s) of an over-budget excerpt survive.
+ *
+ * `"both"` (stderr): a criterion states its cause up front (`UNMET: …` on the first line) — but the
+ * Node runtime writes its OWN warnings to stderr BEFORE the criterion's output, and one
+ * `MODULE_TYPELESS_PACKAGE_JSON` warning is ~430 chars, so a head-only keep can spend the whole
+ * budget on runtime noise and drop the criterion's cause entirely (gap-meta-boundedexcerpt: AC-1021
+ * read `"... Warning: Module type of … [truncated …]"`, i.e. the warning survived and the UNMET
+ * cause did not, making UNMET-vs-crash undecidable). Keeping BOTH ends does not assume where the
+ * cause sits: on short output nothing is cut, and on long output the head still carries a cause
+ * stated up front while the tail carries one pushed back by the runtime preamble.
+ *
+ * `"tail"` (stdout): a command summarises at the tail, so only the tail is kept there — unchanged.
+ */
+type ExcerptEnds = "both" | "tail";
+
+/** Bound `text` to `budget` chars, MARKING the cut rather than hiding it. */
+function boundedExcerpt(text: string, source: string, budget: number, ends: ExcerptEnds): string {
   if (text.length <= budget) return text;
   const marker = `[truncated, ${text.length} chars of ${source} omitted]`;
-  const keep = Math.max(0, budget - marker.length - 3);
-  return head ? `${text.slice(0, keep)} … ${marker}` : `… ${marker} ${text.slice(text.length - keep)}`;
+  if (ends === "tail") {
+    const keep = Math.max(0, budget - marker.length - 4); // "… " + marker + " "
+    return `… ${marker} ${text.slice(text.length - keep)}`;
+  }
+  const separators = 6; // " … " on both sides of the marker
+  const room = Math.max(0, budget - marker.length - separators);
+  // A budget too small to hold the marker plus both ends: the marker alone still says what was cut
+  // (hard rule 3b — never return an unmarked silent truncation, and never pretend a cause survived).
+  if (room === 0) return marker.slice(0, budget);
+  const tailKeep = Math.floor(room / 2);
+  const headKeep = room - tailKeep;
+  return `${text.slice(0, headKeep)} … ${marker} … ${text.slice(text.length - tailKeep)}`;
 }
 
 /**
@@ -239,6 +264,9 @@ function boundedExcerpt(text: string, source: string, budget: number, head: bool
  * stderr is preferred (that is where a criterion that fails writes its cause); stdout is the fallback
  * for criteria that report there. A criterion that wrote nothing says so explicitly — it must never be
  * silently indistinguishable from a reason that was simply never populated (hard rule 3b).
+ *
+ * stderr keeps BOTH ends (see `boundedExcerpt`): the runtime's own pre-criterion warnings can fill a
+ * head-only budget, and which one of the two is noise vs. cause is not a fact this function can read.
  *
  * The prefix is preserved verbatim: `driver-cli-ac2-regression.test.mjs:24` matches `/FAIL — acceptance failed/`.
  */
@@ -252,9 +280,9 @@ export function withFailureOutput(
   const budget = FAILURE_REASON_MAX_CHARS - prefix.length - sep.length;
   if (budget <= 0) return prefix.slice(0, FAILURE_REASON_MAX_CHARS);
   const body = errText
-    ? boundedExcerpt(errText, "stderr", budget, true)
+    ? boundedExcerpt(errText, "stderr", budget, "both")
     : outText
-      ? boundedExcerpt(outText, "stdout", budget, false)
+      ? boundedExcerpt(outText, "stdout", budget, "tail")
       : "criterion wrote no output to stderr/stdout";
   return prefix + sep + body;
 }

@@ -2,7 +2,7 @@
 id: AC-1013
 title: GOAL-923 的 role carrier 必须显式声明 semantic-extractor 与 report-synthesizer，且
   role coverage checker 对常量 role 也能取假
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: |-
@@ -33,6 +33,12 @@ origin: 用户 2026-12-20 授权创建 GOAL-923；对应 T1
   测试的 `REQUESTED_ROLES` 尚未包含两个新 role，直接运行会恒绿，故 criterion 增加显式 role 存在性检查。原
   criterion 文本与修正理由见 body。
 activatedAt: 2026-12-20T04:50:10.507Z
+statusLog:
+  - at: 2026-12-20T08:23:36.685Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
 ## 判据修正（2026-12-20，创建当轮）
 
