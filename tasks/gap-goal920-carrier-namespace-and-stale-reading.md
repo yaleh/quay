@@ -2,7 +2,7 @@
 id: gap-goal920-carrier-namespace-and-stale-reading
 title: 生产载体 `.quay/report-goal-920.json` 的 `report.namespace` 缺位：报告无法自证单一完整
   extraction 命名空间，冻结旧报告读 stale 也无 witness（AC-1007）
-status: todo
+status: ready
 labels:
   - gap
   - defect
