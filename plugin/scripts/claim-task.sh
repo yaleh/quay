@@ -1,62 +1,58 @@
 #!/usr/bin/env bash
-# claim-task.sh — claim a task on the CLAIM REMOTE by pushing an empty `task/<id>` marker branch.
-# 2026-08-06 branch-cutover (orchestration/PLAN-develop-branch-cutover-2026-08-06.md): the claim
-# remote is GitHub `origin`; the pre-cutover local A↔B bare repo target is RETIRED.
-# (origin task: gap-two-machine-collaboration-git-branch-claiming, AC1/AC2/AC4.)
+# claim-task.sh — claim a task on the CLAIM REMOTE through ONE canonical claim-state ref.
+# (gap-two-machine-collaboration-git-branch-claiming AC1/AC2/AC4; gap-claim-atomic-admission.)
 #
-# Protocol (task body "选定机制"):
-#   * push an empty marker commit to `refs/heads/task/<id>` on the shared bare repo = CLAIM
-#   * the branch already exists on the shared repo = ALREADY CLAIMED (either machine owns it)
-#   * merge the task work + delete the branch = RELEASE (see release-task.sh)
-#   * `--check-touches` runs the single-source checkTouchesPair (via claim-task.ts) against the
-#     in-flight `task/*` branches on the shared repo: a candidate whose `## Touches` overlap an
-#     in-flight peer is REFUSED (AC2) — pick a different task.
+# WHY ONE REF. The per-task marker branch (`refs/heads/task/<id>`) is an atomic compare-and-swap
+# PER REF, so two DISTINCT task ids never contend with each other: a Touches-overlap check run
+# against a snapshot and then followed by a distinct-ref push admits BOTH overlapping candidates
+# from the same stale snapshot (reproduced by plugin/test/claim-overlap-race.test.mjs). Admission
+# therefore runs through ONE canonical ref —
+#     refs/heads/quay/claim-ledger
+# whose document lists every live admission and its declared `## Touches`, written with an
+# EXPECTED-OLD-OID compare-and-swap (`claim-task.ts --admit`):
 #
-# The push is the ATOMIC claim primitive: two machines racing to claim the SAME task — one wins, the
-# other gets a non-fast-forward rejection (git's inherent compare-and-swap on ref creation; verified
-# 2026-08-06 with two clones of a shared bare repo). The claim marker is an ORPHAN COMMIT on the empty
-# tree — a pure existence marker; the actual work happens on the LOCAL `task/<id>` branch in the
-# machine's own worktree and is never pushed to the claim ref. The marker's commit message carries
-# `quay-claim <id> <hostname> <ISO>` and its author date is the claim time, so another machine can
-# inspect `--status` and — when the claim is provably stale (author date older than `--stale-after`,
-# default 6h) — take it over with `--reclaim` (guarded by `--force-with-lease` CAS so two concurrent
-# reclaims of the same stale claim cannot both win).
+#   read ledger (complete snapshot) → evaluate Touches → CAS the ledger → push the task/<id> marker
 #
-# The claim remote (GitHub `origin` in the branch-cutover model) is the ONLY cross-host state store
-# — telemetry inProgress files and worktree dirs are local; git branches are visible to both machines.
-# So the claim is built on git, not on a
-# shared-filesystem assumption (the same root cause that makes the QUAY_GLOBAL_DIR single-flight lock
-# die across hosts). FAIL-CLOSED: without an explicit `--remote` / `$QUAY_CLAIM_REMOTE` this script
-# exits 2 — a single-machine workspace does not claim (the loop skips the claim step entirely when no
-# claim remote is configured), so single-machine dispatch is byte-for-behavior unchanged.
+# A CAS conflict is not a refusal: the complete snapshot is re-read and Touches RE-EVALUATED before
+# another attempt. An AMBIGUOUS CAS result (the server may have applied it but the response was
+# lost) is reconciled by reading the canonical ref, so a client never claims success from an
+# unobserved state and never duplicates its admission. Same-task and overlapping-Touches candidates
+# cannot both be admitted; disjoint ones both can.
+#
+# The `task/<id>` marker is still pushed after admission — it stays the durable per-task existence
+# signal that `--status` / `--reclaim` (and older clients) read — and `release-task.sh` deletes it
+# and drops the canonical entry together.
+#
+# FAIL-CLOSED, UNCHANGED: without an explicit `--remote` / `$QUAY_CLAIM_REMOTE` this script exits 2
+# — a single-machine workspace does not claim at all (the loop skips the claim step), so the
+# unset-remote path is byte-for-behavior unchanged.
 #
 # Usage:
-#   claim-task.sh <task-id> [--root <repo>] [--remote <remote>] [--check-touches] [--sync] [--dry-run]
+#   claim-task.sh <task-id> [--root <repo>] [--remote <remote>] [--check-touches] [--sync] [--dry-run] [--json]
 #   claim-task.sh --status <task-id> [--root <repo>] [--remote <remote>]
 #   claim-task.sh --reclaim <task-id> [--stale-after <hours>] [--root <repo>] [--remote <remote>]
+#   claim-task.sh --drop-admission <task-id> [--root <repo>] [--remote <remote>]   (release calls this)
 #
 #   --root          repo root (default: auto-derived from this script's location)
 #   --remote        the claim remote (a git remote name or a filesystem path; GitHub origin in the
-#                   branch-cutover model). Default:
-#                   $QUAY_CLAIM_REMOTE; REQUIRED (fail-closed — no silent claim on an unstated remote).
-#   --check-touches AC2: refuse the claim if the candidate's ## Touches overlap any in-flight task/*
-#   --sync          (gap-two-peer-quay-developers-continuous-bidirectional-merge AC1/AC3) BEFORE
-#                   claiming, run the DOWNSYNC half of the bidirectional merge: pull the fork-baseline
-#                   (default develop) from the claim remote into the local branch, so this machine
-#                   "develops on latest" (the human frame: both machines continuously apply latest and
-#                   develop on latest, symmetric). Delegates to sync-lag-check.sh --pull; a TRUE
-#                   divergence (local AND remote each have commits the other lacks) FAILS CLOSED — the
-#                   claim is refused with the divergence reported, never a blind merge at claim time.
+#                   branch-cutover model). Default: $QUAY_CLAIM_REMOTE; REQUIRED (fail-closed — no
+#                   silent claim on an unstated remote).
+#   --check-touches AC2: refuse the claim if the candidate's ## Touches overlap any in-flight task
+#   --sync          BEFORE claiming, run the DOWNSYNC half of the bidirectional merge: pull the
+#                   fork-baseline (default develop) from the claim remote into the local branch.
+#                   A TRUE divergence FAILS CLOSED — the claim is refused, never a blind merge.
 #   --sync-branch   the branch to downsync with --sync (default: develop — the FORK_BASELINE).
-#   --dry-run       check everything WITHOUT pushing the claim branch
-#   --stale-after   (--reclaim only) reclaim only when the existing claim's commit is older than this
-#                   many hours (default 6)
+#   --dry-run       evaluate the admission WITHOUT writing the canonical ref or pushing the marker
+#   --json          emit the admission report (one JSON line) + a marker line (one JSON line)
+#   --stale-after   (--reclaim only) reclaim only when the existing claim's commit is older than
+#                   this many hours (default 6)
 #
 # Exit codes:
-#   0  claimed (the empty task/<id> marker is now on the claim remote) — or would be (--dry-run)
-#   1  not claimed: already-claimed / touches-overlap (--check-touches) / reclaim refused (not stale) /
-#      --sync downsync refused (true divergence — nothing moved, resolve before claiming)
-#   2  usage / no claim remote / task file missing / remote unreachable
+#   0  claimed (the ledger CAS admitted it and the task/<id> marker is on the claim remote)
+#   1  refused: already-claimed / touches-overlap / marker push rejected / reclaim not stale /
+#      --sync divergence. A refusal is a DECIDED verdict about an observed canonical state.
+#   2  could not evaluate: usage / no claim remote / task file missing / the canonical claim state
+#      could not be read or written (definite remote failure — never a refusal, never an admission)
 # ── 统一 --help（gap-scripts-sprawl：用法在前、退出 0、无业务副作用）────────────────────
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
   _gap_help_lib="$(dirname "${BASH_SOURCE[0]}")/gate-script-lib.sh"
@@ -80,12 +76,6 @@ marker_commit() {
   iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   git -C "$repo_root" commit-tree "$EMPTY_TREE" -m "quay-claim ${id} ${host} ${iso}"
 }
-
-# Fetch the raw `<sha>\trefs/heads/task/<id>` lines from the shared repo. FAIL-CLOSED on an
-# unreachable remote (the caller's `|| { ...; exit 2; }` fires — a command-substitution subshell's
-# `exit` cannot propagate, so the check MUST be inline at the call site, never inside a helper).
-# `git ls-remote --heads <remote> 'refs/heads/task/*'` exits 0 with EMPTY output when there are no
-# task branches, and non-zero on a genuinely unreachable remote.
 
 validate_id() {
   local id="$1"
@@ -125,52 +115,38 @@ do_claim() {
     fi
   fi
 
-  # One network call, fail-closed on an unreachable shared repo.
-  local heads
-  heads="$(git -C "$repo_root" ls-remote --heads "$remote" 'refs/heads/task/*' 2>&1)" || {
-    echo "claim-task: shared claim remote unreachable: $remote" >&2
-    printf '%s\n' "$heads" >&2
-    exit 2
-  }
+  # 1. THE ADMISSION BOUNDARY: one canonical claim-state ref, expected-old-OID CAS, complete
+  #    snapshot + Touches re-evaluation after every conflict, ambiguous CAS reconciled from the ref,
+  #    and the per-task marker publication — ALL of it in claim-task.ts (`--admit`). This wrapper
+  #    validates, runs the optional downsync, and relays the adapter's verdict + exit code; it holds
+  #    no second copy of the claim, which is what keeps the bash layer a thin entry.
+  local admit_args=(--admit --task "$repo_root/tasks/$id.md" --root "$repo_root" --remote "$remote")
+  [ "${check_touches:-0}" -eq 1 ] && admit_args+=(--check-touches)
+  [ "${dry_run:-0}" -eq 1 ] && admit_args+=(--dry-run)
+  [ "${json:-0}" -eq 1 ] && admit_args+=(--json)
+  node --no-warnings --experimental-strip-types "$SCRIPT_DIR/claim-task.ts" "${admit_args[@]}"
+  local admit_rc=$?
+  case "$admit_rc" in
+    0|1|2) exit "$admit_rc" ;;
+    *) echo "claim-task: claim-state admission failed (exit ${admit_rc}) — refusing (could not evaluate)" >&2; exit 2 ;;
+  esac
+}
 
-  # 1. Already claimed? (atomic existence check on the shared repo). EXACT ref match (awk $2 ==
-  # ref) — a grep substring would false-positive on a sibling task/<id-prefix> claim.
-  if printf '%s\n' "$heads" | awk -v ref="refs/heads/task/$id" '$2 == ref {found=1} END {exit !found}'; then
-    echo "already-claimed: task/$id is claimed on $remote (either machine owns it)"
-    exit 1
-  fi
-
-  # 2. AC2 touches check — refuse if the candidate overlaps an in-flight peer.
-  if [ "${check_touches:-0}" -eq 1 ]; then
-    local inflight verdict
-    inflight="$(printf '%s\n' "$heads" | sed 's#.*refs/heads/task/##' | paste -sd, -)"
-    if [ -n "$inflight" ]; then
-      verdict="$(node --no-warnings --experimental-strip-types "$SCRIPT_DIR/claim-task.ts" \
-        --task "$repo_root/tasks/$id.md" --root "$repo_root" --in-flight "$inflight" 2>&1 || true)"
-      if ! printf '%s' "$verdict" | grep -q '^claimable'; then
-        printf '%s\n' "$verdict"
-        exit 1
-      fi
-    fi
-  fi
-
-  # 3. Dry-run? report without pushing.
-  if [ "${dry_run:-0}" -eq 1 ]; then
-    echo "would-claim: task/$id → $remote (dry-run; no branch pushed)"
-    exit 0
-  fi
-
-  # 4. Push the marker — the ATOMIC claim. A concurrent claim of the same task is rejected as
-  #    non-fast-forward (the loser gets the "already-claimed" branch below).
-  local mark
-  mark="$(marker_commit "$id")"
-  if git -C "$repo_root" push -q "$remote" "$mark:refs/heads/task/$id" 2>/dev/null; then
-    echo "claimed: task/$id → $remote"
-    exit 0
-  else
-    echo "already-claimed: task/$id push rejected on $remote (another machine claimed first)"
-    exit 1
-  fi
+# ── drop mode (the canonical claim-state entry of a RELEASED task) ─────────────────────────────────
+# release-task.sh deletes the `task/<id>` marker and then drops the canonical entry through THIS
+# entry point: the canonical ref's document is maintained ONLY by claim-task.ts, so no second codec
+# (or JSON editing) is ever written in shell. Absent entry = no-op.
+do_drop() {
+  local id="$1"
+  validate_id "$id"
+  [ -n "$remote" ] || { echo "claim-task: no claim remote — set QUAY_CLAIM_REMOTE or pass --remote" >&2; exit 2; }
+  node --no-warnings --experimental-strip-types "$SCRIPT_DIR/claim-task.ts" \
+    --release-ledger --task "$id" --root "$repo_root" --remote "$remote"
+  local rc=$?
+  case "$rc" in
+    0|1|2) exit "$rc" ;;
+    *) echo "claim-task: claim-state release failed (exit ${rc})" >&2; exit 2 ;;
+  esac
 }
 
 # ── status mode ─────────────────────────────────────────────────────────────────────────────────────
@@ -268,6 +244,7 @@ dry_run=0
 sync=0
 sync_branch="develop"
 stale_after=6
+json=0
 id=""
 
 while [ "$#" -gt 0 ]; do
@@ -278,10 +255,12 @@ while [ "$#" -gt 0 ]; do
     --sync) sync=1; shift ;;
     --sync-branch) sync_branch="$2"; shift 2 ;;
     --dry-run) dry_run=1; shift ;;
+    --json) json=1; shift ;;
     --status) mode="status"; shift ;;
+    --drop-admission) mode="drop"; shift ;;
     --reclaim) mode="reclaim"; shift ;;
     --stale-after) stale_after="$2"; shift 2 ;;
-    --help|-h) sed -n '2,55p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --help|-h) sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "claim-task: unknown option: $1" >&2; exit 2 ;;
     *) id="$1"; shift ;;
   esac
@@ -289,12 +268,13 @@ done
 
 if [ -z "$id" ]; then
   echo "claim-task: missing task id" >&2
-  sed -n '2,55p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 fi
 
 case "$mode" in
   claim)   do_claim "$id" ;;
   status)  do_status "$id" ;;
+  drop)    do_drop "$id" ;;
   reclaim) do_reclaim "$id" ;;
 esac

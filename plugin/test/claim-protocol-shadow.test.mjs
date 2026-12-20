@@ -178,7 +178,7 @@ test("AC1: both policies decide a frozen revision-bound snapshot; reasons, disag
     "REPORT shadow-is-not-concurrency-proof: this comparison is a semantic decision/cost comparison over ONE frozen revision. It proves neither mutual exclusion nor atomicity; concurrent correctness is established by the isolated local races in plugin/test/claim-overlap-race.test.mjs (goal AC-1025), not by these numbers.",
   );
   lines.push(
-    "REPORT production-path: unchanged — the production claim path still runs the snapshot-only policy (decideClaim/main). The ledger entry points are reachable only from this test module.",
+    "REPORT production-path: WIRED — the ledger pair (`ledgerAdmissionCycle` + the `--admit` git adapter) now IS the shared-remote admission boundary in claim-task.ts/claim-task.sh (gap-claim-atomic-admission); the comparison below remains semantic-only, and concurrency correctness is established by plugin/test/claim-protocol-concurrency.test.mjs and plugin/test/claim-overlap-race.test.mjs, never by this file.",
   );
   lines.push("REPORT replay: decisions-identical=true report-fields-identical=true (deep-equal on the whole report)");
   for (const line of lines) console.log(line);
@@ -580,7 +580,7 @@ test("AC2: a concurrent local CAS miss re-reads the complete snapshot and re-eva
       `REPORT cas-miss: loser=${loser.taskId} misses=${loser.result.cost.casMisses} snapshot-reads=${loser.result.cost.snapshotReads} cas-attempts=${loser.result.cost.casAttempts} evaluations=[${loser.result.evaluations.map(fmtEval).join(" ")}] verdict=${loser.result.verdict} [${loser.result.reason}]`,
       `REPORT cas-winner: ${winner.taskId} verdict=${winner.result.verdict} reads=${winner.result.cost.snapshotReads} cas=${winner.result.cost.casAttempts} ledger-entries-after=[${finalState.entries.map((e) => e.id).join(", ")}]`,
       `REPORT cas-boundary-measured: one ref, one CAS per admission, a miss re-reads the COMPLETE snapshot and re-evaluates Touches — the re-evaluation is the candidate policy's cost, and the ref is its shared write point`,
-      `REPORT atomicity-scope: this arm proves the CAS boundary on an isolated local bare repo only; shared-remote atomicity remains what plugin/test/claim-overlap-race.test.mjs (AC-1025) establishes, and the production claim path is unchanged`,
+      `REPORT atomicity-scope: this arm proves the CAS boundary on an isolated local bare repo only; the shared-remote boundary itself is exercised end-to-end by plugin/test/claim-protocol-concurrency.test.mjs (gap-claim-atomic-admission) and plugin/test/claim-overlap-race.test.mjs`,
       `REPORT no-production-side-effects: pushes=${pushCount} deletes=${deleteAttempts} reclaims=${reclaimRefs} violations=${violations.length} git-invocations=${auditLines.length} (all under ${w.root}; the only spawned adapter cannot push/delete/reclaim — its source is asserted)`,
       `REPORT guard-negative-control: push-refused=exit ${push.status} delete-refused=exit ${del.status} violations-recorded=${postControl.length} ledger-ref-unchanged=true`,
     ];
@@ -589,7 +589,7 @@ test("AC2: a concurrent local CAS miss re-reads the complete snapshot and re-eva
     assert.match(text, /REPORT cas-miss: loser=shadow-race-[ab] misses=1 snapshot-reads=2 cas-attempts=1 evaluations=\[\{rev=\S+ peers=\[\] verdict=claimable expansions=0\} \{rev=\S+ peers=\[shadow-race-[ab]\] verdict=touches-overlap expansions=[2-9]\d*\}\].*verdict=touches-overlap/);
     assert.match(text, /REPORT no-production-side-effects: pushes=0 deletes=0 reclaims=0 violations=0/);
     assert.match(text, /REPORT guard-negative-control: push-refused=exit 97 delete-refused=exit 97/);
-    assert.match(text, /REPORT atomicity-scope: .*production claim path is unchanged/);
+    assert.match(text, /REPORT atomicity-scope: .*claim-protocol-concurrency.test.mjs/);
   }
   assert.ok(outcomes && outcomes.length === 2, "the concurrent arm must have run both claimants");
 });
