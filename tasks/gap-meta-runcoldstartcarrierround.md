@@ -2,7 +2,7 @@
 id: gap-meta-runcoldstartcarrierround
 title: cold-start carrier routine's `current` gate must compare the carrier's
   declared producerSha with the producer on disk
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
