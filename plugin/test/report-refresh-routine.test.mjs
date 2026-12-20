@@ -35,6 +35,11 @@
 //      against a legacy carrier (no `producerBinding`), a refresh that FAILS leaves the
 //      producer-change bypass ARMED, so the next round attempts again instead of answering `not-due`
 //      for a whole interval … and once a bound carrier lands, the bypass is still once-per-observation.
+//   K  THE SECOND DUE CLOCK (gap-meta-buildreportrefreshroutine) — `RoutineSpec.forceDue` answers a
+//      carrier UNBOUND to the producer on disk (or declaring another cadence) with `forced:true`
+//      BEFORE the driver's interval gate, a bound/correctly-declared carrier with `evaluated:true,
+//      forced:false`, and an unreadable state with `evaluated:false` (⛔ never shaped like a force).
+//      Without it the ⑤ bypasses are unreachable until the interval boundary.
 //
 // Run: scripts/test.sh plugin/test/report-refresh-routine.test.mjs
 
@@ -414,6 +419,67 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
   // now matching), so a repeatedly-failing fix can never become a per-round duty cycle.
   const next = (await entry.run())[0];
   assert.equal(next.value.action, "current", `the bypass must be once per observation; got ${next.value.action}: ${next.reason}`);
+});
+
+// ── K: the SECOND due clock (gap-meta-buildreportrefreshroutine) ────────────────────────────────
+// The two state-change bypasses above live INSIDE the round; the driver only calls `run()` when the
+// pure interval says due. So a legacy/unbound carrier was observable on disk in the very next round
+// and still waited out the whole 720m interval (AC-1007 / AC-1012 red on it). `RoutineSpec.forceDue`
+// moves the SAME reading to the round's head: a state change ⇒ invoked regardless of the interval.
+test("report-refresh forceDue forces a round when the carrier is unbound", async () => {
+  const root = makeWorkspace();
+  const first = (await table(root).entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: the first round must install a bound carrier; got ${first.state}: ${first.reason}`);
+
+  // A LEGACY carrier: the real document with its `producerBinding` block stripped — the shape a
+  // writer from before AC-1012 leaves behind (fresh, evaluated:true, declarable cadence, but nothing
+  // binds it to the producer on disk).
+  const file = path.join(root, CARRIER_REL);
+  const bound = JSON.parse(fs.readFileSync(file, "utf8"));
+  delete bound.producerBinding;
+  fs.writeFileSync(file, JSON.stringify(bound, null, 1), "utf8");
+  // The durable window was advanced by the first round, so `scheduleIsDue()` alone answers 「not
+  // due」 for the whole interval — exactly the blind spot this clock exists to close.
+  fs.writeFileSync(
+    path.join(root, ".quay", "routine-last-run.json"),
+    `${JSON.stringify({ [ROUTINE_NAME]: Date.now() }, null, 1)}\n`,
+    "utf8",
+  );
+
+  const { entry } = table(root);
+  assert.equal(typeof entry.forceDue, "function", "an ENABLED routine must carry the second due clock");
+  const reading = await entry.forceDue();
+  assert.equal(reading.evaluated, true, "a readable carrier + producer identity is a judged state, never an unevaluated one");
+  assert.equal(reading.forced, true, `an unbound carrier is a state change the next round must act on; got ${JSON.stringify(reading)}`);
+  assert.match(String(reading.reason), /producer identity absent/, "the force names WHY (the unbound identity), not just a boolean");
+
+  // …the forced round really writes a bound carrier (the clock and the round's own bypass agree).
+  const landed = (await entry.run())[0];
+  assert.equal(landed.value.action, "refreshed", `the forced round must refresh; got ${landed.value.action}: ${landed.reason}`);
+  assert.equal(readGoalCarrier(root).producerBindingState, "bound");
+
+  // NEGATIVE CONTROL: a bound carrier declaring this routine's cadence is 「judged, no force」 —
+  // a clock that always forced would prove nothing.
+  const settled = await entry.forceDue();
+  assert.equal(settled.evaluated, true);
+  assert.equal(settled.forced, false, `a bound carrier must not force; got ${JSON.stringify(settled)}`);
+  assert.equal(settled.reason, null);
+
+  // …and a cadence change under a bound carrier forces too (the OTHER state-change bypass).
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), refreshIntervalMinutes: DEFAULT_INTERVAL_MINUTES + 1 }, null, 1), "utf8");
+  const cadence = await entry.forceDue();
+  assert.equal(cadence.forced, true, `a carrier declaring another cadence must force; got ${JSON.stringify(cadence)}`);
+  assert.match(String(cadence.reason), /cadence .*m/, "the force names the cadence mismatch");
+
+  // HARD RULE 3b: an unreadable carrier is `evaluated:false`, NOT 「judged, no force」 — and it
+  // must never be shaped like a force either.
+  const blind = await table(root, {
+    readCarrier: async () => {
+      throw new Error("carrier unreadable");
+    },
+  }).entry.forceDue();
+  assert.equal(blind.evaluated, false, `an unreadable carrier must be its own state; got ${JSON.stringify(blind)}`);
+  assert.equal(blind.forced, false, "「判不了」 must not fabricate a state change");
 });
 
 // ── J: a FAILED attempt must not consume the state-change bypass (gap-meta-producer-attempt-key) ─
