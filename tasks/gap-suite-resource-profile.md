@@ -40,6 +40,6 @@ AC-964/965 的 suite 读数混在一起：suite 内分片、跨 suite slot、wor
 
 ## Touches
 
-- scripts/analysis/goal918-suite-resource.mjs
-- docs/analysis/goal918-suite-resource.json
+- scripts/analysis/goal918-suite-resource.mjs (new)
+- docs/analysis/goal918-suite-resource.json (new)
 - tasks/gap-suite-resource-profile.md

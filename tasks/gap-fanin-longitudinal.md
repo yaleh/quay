@@ -40,6 +40,6 @@ fan-in 相关变更（suite 移出全局锁、bookkeeping churn、admission boun
 
 ## Touches
 
-- scripts/analysis/goal918-fanin-longitudinal.mjs
-- docs/analysis/goal918-fanin-longitudinal.json
+- scripts/analysis/goal918-fanin-longitudinal.mjs (new)
+- docs/analysis/goal918-fanin-longitudinal.json (new)
 - tasks/gap-fanin-longitudinal.md
