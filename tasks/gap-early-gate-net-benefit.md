@@ -40,6 +40,6 @@ EARLY-GATE 的净收益没有被单独核算：提前发现错误、避免的 su
 
 ## Touches
 
-- scripts/analysis/goal918-early-gate.mjs
-- docs/analysis/goal918-early-gate.json
+- scripts/analysis/goal918-early-gate.mjs (new)
+- docs/analysis/goal918-early-gate.json (new)
 - tasks/gap-early-gate-net-benefit.md
