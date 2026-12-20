@@ -5,7 +5,7 @@ title: GOAL-924 充分性 insufficient（在域 AC 0 条）跨一整个 judge+lo
   uncertifiable-executed-artifact 拒绝激活（triage 三条全判 activate、flips 三条全 ok:false）⇒
   提 option (b)：改 GOAL-924 正文两处（删掉无人实现的「保持 draft」人工 hold、补一条「可判定性前置」子句），⛔ 不新增
   AC、⛔ 不降证据门槛
-status: ready
+status: needs-human
 labels:
   - gap
   - goal-sufficiency
