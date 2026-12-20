@@ -47,19 +47,153 @@ node --experimental-strip-types --input-type=module -e "const m=await import('$M
 
 ## AC
 
-- [ ] AC1｜四条目标任务的顶层 `goal_ac` 经 Provider ABI 写到主检出 HEAD：`MAIN="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"; for t in gap-quay-semantic-section-contract-cache gap-quay-task-semantic-maintenance-routine gap-quay-full-history-report-generation gap-quay-report-claude-map-reduce-execution; do git -C "$MAIN" show "HEAD:tasks/$t.md" | grep -qx 'goal_ac: AC-1010' || exit 1; done` ⇒ 退出 0（改动前实测在第一条即 exit 1）。
-- [ ] AC2｜同一关联已到 merge-target ref `develop`（`readTaskFacts` 的读面）：把 AC1 的 `HEAD:` 换成 `develop:` 后整条命令退出 0；传播走 Proposal 里的 `propagateDocBranchToDevelop`（或下一轮 `ready-pool-check` 的双向同步），⛔ 不手工 `git push`。
-- [ ] AC3｜AC-1010 判据本体现为 pass：`MAIN="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"; node "$MAIN/packages/quay/bin/quay.js" goal gate AC-1010 --root "$MAIN" --json | grep -q 'verdict.*pass'` ⇒ 退出 0（改动前实测 verdict 为 fail，6 条 UNMET）。
-- [ ] AC4｜只加关联、未动任务体：对四条各取 `git -C "$MAIN" log -1 --format=%H develop -- "tasks/$t.md"` 的 sha，该提交主题含 `task_write by`，且 `"$sha^:tasks/$t.md"` 与 `"develop:tasks/$t.md"` 在第二个 `---` 之后的 body 全文逐字节相等（`awk '/^---$/{n++;next} n>=2'` 取 body）；整条循环退出 0（改动前实测四条的最后提交主题都不是 `task_write` ⇒ 该臂为红）。
+- [x] AC1｜四条目标任务的顶层 `goal_ac` 经 Provider ABI 写到主检出 HEAD：`MAIN="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"; for t in gap-quay-semantic-section-contract-cache gap-quay-task-semantic-maintenance-routine gap-quay-full-history-report-generation gap-quay-report-claude-map-reduce-execution; do git -C "$MAIN" show "HEAD:tasks/$t.md" | grep -qx 'goal_ac: AC-1010' || exit 1; done` ⇒ 退出 0（改动前实测在第一条即 exit 1）。
+- [x] AC2｜同一关联已到 merge-target ref `develop`（`readTaskFacts` 的读面）：把 AC1 的 `HEAD:` 换成 `develop:` 后整条命令退出 0；传播走 Proposal 里的 `propagateDocBranchToDevelop`（或下一轮 `ready-pool-check` 的双向同步），⛔ 不手工 `git push`。
+- [x] AC3｜AC-1010 判据本体现为 pass：`MAIN="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"; node "$MAIN/packages/quay/bin/quay.js" goal gate AC-1010 --root "$MAIN" --json | grep -q 'verdict.*pass'` ⇒ 退出 0（改动前实测 verdict 为 fail，6 条 UNMET）。
+- [x] AC4｜只加关联、未动任务体：对四条各取 `git -C "$MAIN" log -1 --format=%H develop -- "tasks/$t.md"` 的 sha，该提交主题含 `task_write by`，且 `"$sha^:tasks/$t.md"` 与 `"develop:tasks/$t.md"` 在第二个 `---` 之后的 body 全文逐字节相等（`awk '/^---$/{n++;next} n>=2'` 取 body）；整条循环退出 0（改动前实测四条的最后提交主题都不是 `task_write` ⇒ 该臂为红）。
 
 ## DoD
 
-- [ ] 四条写入全部经 Provider ABI `task_write`（提交主题含 `task_write by`），没有任何对 `tasks/*.md` 的 `Edit`/`Write`/`sed`：贴四条 `git -C "$MAIN" log -1 --format=%s develop -- tasks/<id>.md`。
-- [ ] 四条 `status` 仍为 `done`、嵌套 `goal: GOAL-920` 仍在：`git -C "$MAIN" show "develop:tasks/$t.md" | grep -qx 'status: done'` 与 `grep -q 'goal: GOAL-920'` 四条全命中。
-- [ ] 未改判据与 goal 记录：四条 `task_write` 的 `git show --stat` 每条只列一个 `tasks/<id>.md`，不列 `goals/` 下任何文件（贴 stat）。
-- [ ] webUi 那条保持原样（最小面负控制）：`git -C "$MAIN" show develop:tasks/gap-quay-report-webui-delivery.md | grep -qx 'goal_ac: AC-989'` 命中，且其最后一次提交主题不含本轮 `task_write`。
-- [ ] 读数进载体：AC1–AC4 的命令与退出码、`quay goal gate AC-1010` 的完整 JSON 逐字贴进本任务 `## Evidence`；收尾时重跑一次判据仍为 pass。
-- [ ] 不是 fixture 读数：`goal gate` 输出的 `evaluationRoot` = `/data/home/yale/work/quay`、`treeSha` 为当轮 sha，判据读的是生产 `tasks/*.md` 与 `goals/`，没有注入测试数据。
+- [x] 四条写入全部经 Provider ABI `task_write`（提交主题含 `task_write by`），没有任何对 `tasks/*.md` 的 `Edit`/`Write`/`sed`：贴四条 `git -C "$MAIN" log -1 --format=%s develop -- tasks/<id>.md`。
+- [x] 四条 `status` 仍为 `done`、嵌套 `goal: GOAL-920` 仍在：`git -C "$MAIN" show "develop:tasks/$t.md" | grep -qx 'status: done'` 与 `grep -q 'goal: GOAL-920'` 四条全命中。
+- [x] 未改判据与 goal 记录：四条 `task_write` 的 `git show --stat` 每条只列一个 `tasks/<id>.md`，不列 `goals/` 下任何文件（贴 stat）。
+- [x] webUi 那条保持原样（最小面负控制）：`git -C "$MAIN" show develop:tasks/gap-quay-report-webui-delivery.md | grep -qx 'goal_ac: AC-989'` 命中，且其最后一次提交主题不含本轮 `task_write`。
+- [x] 读数进载体：AC1–AC4 的命令与退出码、`quay goal gate AC-1010` 的完整 JSON 逐字贴进本任务 `## Evidence`；收尾时重跑一次判据仍为 pass。
+- [x] 不是 fixture 读数：`goal gate` 输出的 `evaluationRoot` = `/data/home/yale/work/quay`、`treeSha` 为当轮 sha，判据读的是生产 `tasks/*.md` 与 `goals/`，没有注入测试数据。
+
+## Evidence
+
+**实测时间** 2026-12-20T04:29–04:31Z；工作区 `/data/home/yale/work/quay`（主检出，branch `author`，与 `develop` 同 tip）。
+
+**写面（四条各一次 Provider ABI `task_write`，只带 `{id, goal_ac:"AC-1010", expectedStatus:"done"}`，未传 body）**
+
+四条提交（`git -C "$MAIN" log --oneline -4`）：
+
+```
+3c3067491 tasks: gap-quay-report-claude-map-reduce-execution task_write by cli:1670894
+4945c2dfe tasks: gap-quay-full-history-report-generation task_write by cli:1670894
+599309d5d tasks: gap-quay-task-semantic-maintenance-routine task_write by cli:1670894
+3e3581702 tasks: gap-quay-semantic-section-contract-cache task_write by cli:1670894
+```
+
+分类/传播来自 store 自己的载体：`.quay/store-commit-propagation.jsonl` 最后一条为
+`{"id":"gap-quay-semantic-section-contract-cache","verb":"task_write","changeKind":"self-only","branchClass":"other","propagated":false}`
+—— 与 Proposal 的预测一致（goal_ac 属 self-only 字段，不即时 ff）。随后按 Proposal 的正本机制传播：
+`propagateDocBranchToDevelop("/data/home/yale/work/quay")` ⇒ **exit 0**；传播后
+`author=3c3067491 develop=3c3067491`（同 tip）。⛔ 全程未手工 `git push`，未 `Edit`/`Write`/`sed` 任何 `tasks/*.md`。
+
+**AC1**（主检出 HEAD）
+
+```
+$ MAIN="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"; for t in gap-quay-semantic-section-contract-cache gap-quay-task-semantic-maintenance-routine gap-quay-full-history-report-generation gap-quay-report-claude-map-reduce-execution; do git -C "$MAIN" show "HEAD:tasks/$t.md" | grep -qx 'goal_ac: AC-1010' || exit 1; done
+MAIN=/data/home/yale/work/quay
+gap-quay-semantic-section-contract-cache: OK
+gap-quay-task-semantic-maintenance-routine: OK
+gap-quay-full-history-report-generation: OK
+gap-quay-report-claude-map-reduce-execution: OK
+exit=0
+```
+
+**AC2**（merge-target ref `develop`，即将 AC1 的 `HEAD:` 换成 `develop:`）⇒ **exit 0**（四条 `grep -qx 'goal_ac: AC-1010'` 全命中）。
+
+**AC3**（判据本体的收尾读数；完整 JSON 逐字如下）
+
+```
+$ MAIN="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"; node "$MAIN/packages/quay/bin/quay.js" goal gate AC-1010 --root "$MAIN" --json
+exit=0
+{
+  "id": "AC-1010",
+  "verdict": "pass",
+  "cause": null,
+  "reason": "acceptance passed (exit 0)",
+  "capabilityCode": null,
+  "capabilityBypass": null,
+  "timeoutMs": 60000,
+  "timestamp": "2026-12-20T04:31:00.032Z",
+  "dryRun": false,
+  "event": {
+    "id": "46e8f35d-0693-4c16-9090-f87d927f6551",
+    "item_id": "AC-1010",
+    "pipeline_id": "AC-1010",
+    "gate": "goal",
+    "actor": "goal-cli",
+    "verdict": "pass",
+    "timestamp": "2026-12-20T04:31:00.032Z",
+    "payload": {
+      "reason": "acceptance passed (exit 0)",
+      "evaluationRoot": "/data/home/yale/work/quay",
+      "treeSha": "a71b7a87d4e59730fa1caa6f360b5fba6c225bd6"
+    }
+  }
+}
+```
+
+改动前同一命令为 `verdict: fail`、6 条 UNMET（见 Proposal 的缺口读数）。
+
+**AC4**（只加关联、未动任务体）
+
+```
+gap-quay-semantic-section-contract-cache sha=3e3581702 subj=tasks: gap-quay-semantic-section-contract-cache task_write by cli:1670894
+  body: byte-identical
+gap-quay-task-semantic-maintenance-routine sha=599309d5d subj=tasks: gap-quay-task-semantic-maintenance-routine task_write by cli:1670894
+  body: byte-identical
+gap-quay-full-history-report-generation sha=4945c2dfe subj=tasks: gap-quay-full-history-report-generation task_write by cli:1670894
+  body: byte-identical
+gap-quay-report-claude-map-reduce-execution sha=3c3067491 subj=tasks: gap-quay-report-claude-map-reduce-execution task_write by cli:1670894
+  body: byte-identical
+AC4 exit=0
+```
+
+比较口径：`git show "$sha^:tasks/$t.md"` 与 `git show "develop:tasks/$t.md"` 各自用
+`awk '/^---$/{n++;next} n>=2'` 取第二个 `---` 之后的 body 全文逐字节 `diff` ⇒ 四条全等。
+
+**DoD 读数**
+
+- 四条 `status` 仍为 `done`、嵌套 `goal: GOAL-920` 仍在：四条全部 `done=OK` / `goal920=OK`。
+- 未改判据与 goal 记录：四条 `git show --stat` 都只列一个 `tasks/<id>.md`，各 `1 file changed, 1 insertion(+)`，无 `goals/` 下任何文件。
+- webUi 负控制：`git show develop:tasks/gap-quay-report-webui-delivery.md | grep -qx 'goal_ac: AC-989'` 命中；其最后提交为 `9eb3bf14a tasks: 翻 gap-quay-report-webui-delivery done（driver 机械 fan-in）`，不含本轮 `task_write`。
+- 不是 fixture 读数：`goal gate` 的 `evaluationRoot=/data/home/yale/work/quay`、`treeSha=a71b7a87d4e59730fa1caa6f360b5fba6c225bd6`（当轮 develop tip `3c3067491` 的树），判据读的是生产 `tasks/*.md` 与 `goals/`，无注入数据。
+- 收尾重跑一次判据：仍为 `verdict: pass`（即上面 AC3 的读数本身）。
+
+**ADR-007 暗轴**
+
+该轴仍暗,理由: 本任务只向四条已完成任务的 frontmatter 补一行 `goal_ac` 关联，无源码、依赖、模块边界或 import 图改动，L_D/L_G 结构性读数为空（唯一仪器读数是上面与判据相关的 treeSha）。
+
+### 收尾复跑（全部写入落盘之后）
+
+上面 AC3 的读数取自 tick 写入之前（`treeSha=a71b7a87…`）。DoD 要求「收尾时重跑一次判据仍为 pass」，因此在**四条 goal_ac 写入与本任务 AC/DoD 勾选全部落盘之后**复跑同一命令：
+
+```
+$ MAIN="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"; node "$MAIN/packages/quay/bin/quay.js" goal gate AC-1010 --root "$MAIN" --json
+exit=0
+{
+  "id": "AC-1010",
+  "verdict": "pass",
+  "cause": null,
+  "reason": "acceptance passed (exit 0)",
+  "capabilityCode": null,
+  "capabilityBypass": null,
+  "timeoutMs": 60000,
+  "timestamp": "2026-12-20T04:32:54.289Z",
+  "dryRun": false,
+  "event": {
+    "id": "45965d16-be2e-41f6-9e66-c7a17c6e6150",
+    "item_id": "AC-1010",
+    "pipeline_id": "AC-1010",
+    "gate": "goal",
+    "actor": "goal-cli",
+    "verdict": "pass",
+    "timestamp": "2026-12-20T04:32:54.289Z",
+    "payload": {
+      "reason": "acceptance passed (exit 0)",
+      "evaluationRoot": "/data/home/yale/work/quay",
+      "treeSha": "a6c89a140056b4fae829a31c779f742e32e80a93"
+    }
+  }
+}
+```
+
+两条读数 verdict 均为 `pass`。`treeSha` 由 `a71b7a87…` 变为上面这个，只因本任务自己的 tick/Evidence 提交改变了树；判据点名的四条任务与七个产物未变。
 
 ## Touches
 

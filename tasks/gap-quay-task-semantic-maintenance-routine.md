@@ -11,6 +11,7 @@ extra:
   goal: GOAL-920
 depends_on:
   - gap-quay-semantic-section-contract-cache
+goal_ac: AC-1010
 ---
 ## Proposal
 

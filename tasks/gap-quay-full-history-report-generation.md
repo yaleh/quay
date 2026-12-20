@@ -12,6 +12,7 @@ extra:
 depends_on:
   - gap-quay-semantic-section-contract-cache
   - gap-quay-task-semantic-maintenance-routine
+goal_ac: AC-1010
 ---
 ## Proposal
 

@@ -113,7 +113,7 @@ control (untampered real-run carrier)   exit=0
 
 **DoD 4（零第二实现 / 真跑不脏树）。** 仓库里仍只有 `plugin/scripts/coldstart-warmup-carrier.ts` 一个生产者，未新增脚本、未新增载体路径；真跑结束后 `git status --porcelain` **无输出**（载体与 fixture 树都在根 `.gitignore` 的 `**/.quay/report-goal-920-coldstart.json` + `**/.quay/coldstart/` 下）。`scheduling` 的读数全部来自机制载体（`run.json`/`snapshot.json`/`journal.jsonl`），`attempted` 是按 identity 计数而非读 count 字段。
 
-**ADR-007 dark axis。** - L_G：该轴仍暗,理由:本任务只在既有 plugin 脚本内新增派生投影与测试（新增 import 全部是该模块的既有导出），未新增模块、依赖边或载体路径，archguard 的 L_D/L_G 读数对本 diff 无增量，故未跑 instrumentation；这是有意的范围选择，不是漏测。
+**落地序列（worktree 内，提交 `dccc314f7` / `943d441b0` 两次 develop 合并后）。** `git merge --no-edit develop` ⇒ exit 0；`registry-bare-filename-scan.ts --check --root <WT>` ⇒ `PASS … none in dead set (after=15)`（exit 0）；`bash <WT>/scripts/test.sh --for-task gap-ac1005-coldstart-carrier-scheduling-projection --allow-thin` ⇒ **exit 0**（`tests 10 / pass 10 / fail 0`，19000ms，dist 在合并后重建）；`worker-driver.ts --write-scoped-gate-cache` ⇒ 已写（`developSha=e43ad4d9…`；实测树与它的差额只是 `tasks/gap-ac1010-*.md` 的一行写入，无代码面）；`anti-drift-touches-check.ts` ⇒ `ANTI-DRIFT OK … 2 actual file(s), all within declared Touches`；`fan-in-ac-completion-gate.ts` ⇒ `剩余未勾 1 项均为（待外部）/外层验证——可翻 done`。
 
 **AC4 未勾（待外部）**：仓根 `.quay/report-goal-920-coldstart.json` 的刷新要等 `coldstart-carrier-routine` 在合入后的下一 due 轮执行；此刻仓根那份仍是 2026-12-19T18:36:32Z 的旧载体（无 `scheduling`）。
 
@@ -122,3 +122,7 @@ control (untampered real-run carrier)   exit=0
 - `plugin/scripts/coldstart-warmup-carrier.ts`
 - `plugin/test/coldstart-warmup-carrier.test.mjs`
 - `tasks/gap-ac1005-coldstart-carrier-scheduling-projection.md`
+
+## ADR-007 dark axis
+
+- L_G：该轴仍暗,理由:本任务只在既有 plugin 脚本内新增派生投影与测试（新增 import 全部是该模块的既有导出），未新增模块、依赖边或载体路径，archguard 的 L_D/L_G 读数对本 diff 无增量，故未跑 instrumentation；这是有意的范围选择，不是漏测。
