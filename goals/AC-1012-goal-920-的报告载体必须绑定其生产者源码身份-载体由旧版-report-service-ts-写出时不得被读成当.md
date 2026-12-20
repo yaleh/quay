@@ -1,7 +1,7 @@
 ---
 id: AC-1012
 title: GOAL-920 的报告载体必须绑定其生产者源码身份：载体由旧版 report-service.ts 写出时不得被读成当前读数
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs'),cp=require('child_process');const
@@ -40,4 +40,15 @@ origin: "Measured this round: .quay/report-goal-920.json was generated
   .quay/throughput-ab.json to plugin/scripts/throughput-ab.ts, AC-1002/AC-994
   bind the cold-start carrier to plugin/scripts/coldstart-warmup-carrier.ts — so
   this closes GOAL-920's own carrier against the same test."
+activatedAt: 2026-12-20T05:09:02.432Z
+statusLog:
+  - at: 2026-12-20T05:09:02.432Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-20T05:09:02.432Z
 ---
