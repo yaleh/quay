@@ -2,7 +2,7 @@
 id: gap-ac1012-report-carrier-producer-binding
 title: GOAL-920 的报告载体须绑定生产者源码身份（producerBinding.producerSha = git hash-object
   packages/quay/src/report/report-service.ts），且旧版生产者写出的载体不得被判成 current（AC-1012）
-status: ready
+status: done
 labels:
   - gap
   - defect
