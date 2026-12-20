@@ -1782,7 +1782,8 @@ function usage() {
     "",
     "  --check      validate the checked-in manifest (default)",
     "  --rebuild    regenerate the manifest from live sources",
-    "  --carriers   workspace `.quay` directory holding the production carriers",
+    "  --carriers   workspace `.quay` directory holding the production carriers (never auto-detected:",
+    "               a task worktree's `.quay` is a partial snapshot and would fake a red)",
     "  --anchor-pid pid of the live driver anchor (its /proc/<pid>/environ is the env reading)",
   ].join("\n");
 }
@@ -1806,10 +1807,10 @@ function parseArgs(argv) {
       process.exit(1);
     }
   }
-  if (!opts.carriers) {
-    const guess = path.join(opts.root, ".quay");
-    if (fs.existsSync(guess)) opts.carriers = guess;
-  }
+  // ⛔ NO auto-detection of `<root>/.quay`. A task worktree's `.quay` is a *partial* snapshot copied
+  // by the suite launcher (reproduced 2026-12-20: `checker-cost.jsonl` truncated, 1 match instead of
+  // 5), so auto-reading it turns "this copy is incomplete" into a red verdict. Re-reading production
+  // carriers is an explicit act: `--carriers <workspace>/.quay`.
   return opts;
 }
 
