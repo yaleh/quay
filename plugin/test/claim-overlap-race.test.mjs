@@ -2,12 +2,15 @@
 // gap-claim-overlap-race-reproduction — the OVERLAP ADMISSION window of the explicit shared-remote
 // claim protocol (`plugin/scripts/claim-task.sh` + `claim-task.ts`).
 //
-// WHAT IS MEASURED (not asserted from prose): the claim protocol snapshots the shared remote's
-// `task/*` refs, runs the Touches-overlap check against THAT snapshot, and only then pushes a
-// distinct `task/<id>` marker. The push is an atomic compare-and-swap *per ref*, so two DISTINCT
-// task ids never contend with each other — the only thing that can refuse an overlapping claim is
-// the snapshot the decision was made from. Two claims that both read the same pre-push snapshot
-// therefore BOTH get admitted even though their `## Touches` overlap.
+// WHAT THIS FILE PINS NOW. It originally REPRODUCED the defect: admission was "snapshot the shared
+// remote's `task/*` refs → run the Touches-overlap check against that snapshot → push a distinct
+// `task/<id>` marker", and because the marker push is an atomic compare-and-swap *per ref*, two
+// DISTINCT task ids never contended — two claims decided from the same pre-push snapshot were BOTH
+// admitted despite overlapping `## Touches`. Since gap-claim-atomic-admission the admission boundary
+// is ONE canonical ref (`refs/heads/quay/claim-ledger`) written with an expected-old-OID CAS, so the
+// same synchronized interleaving now admits exactly ONE of the pair: the other's CAS misses, it
+// re-reads the complete snapshot and refuses on the RE-EVALUATED Touches. This harness asserts the
+// closed window (the same scenario the defect was measured in), not the defect.
 //
 // DETERMINISM, NOT LUCK: the harness runs the REAL claim script end-to-end against disposable local
 // bare repositories, but a `git` shim on PATH holds each process at two barriers — (1) after it is
@@ -16,10 +19,10 @@
 // snapshot revision. The interleaving that is a millisecond race in production is thus made
 // deterministic here, so the test is evidence rather than a flake.
 //
-// CONTROLS (DoD): a disjoint-Touches pair must both be admitted (admission is not simply broken),
-// and a same-task pair must admit exactly ONE claimant (the per-ref CAS still works). After the
-// race, a THIRD overlapping claim decided from the fresh post-race snapshot is refused with
-// `touches-overlap` — proving the window, not a missing check, is what admitted the pair.
+// CONTROLS (DoD): a disjoint-Touches pair is still BOTH admitted (the boundary is not simply
+// serializing everything), and a same-task pair admits exactly ONE claimant. The precise per-attempt
+// trace (each re-read revision, each re-evaluated peer set, the CAS outcomes, the transport-failure
+// and ambiguous-response arms) lives in plugin/test/claim-protocol-concurrency.test.mjs.
 //
 // ISOLATION (AC2): every remote the harness uses is a bare repo the test itself created under
 // `os.tmpdir()`; the shim refuses (exit 97) any `ls-remote`/`push` whose remote resolves anywhere
@@ -48,6 +51,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { CLAIM_LEDGER_FILE, CLAIM_LEDGER_REF, decodeLedger } from "../scripts/claim-task.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, "..", "..");
@@ -191,6 +195,22 @@ function lsRemoteSharedHead(w) {
   const r = gitIn(w, "a", "ls-remote", w.shared, "refs/heads/master");
   assert.equal(r.status, 0, r.stderr);
   return (r.stdout.split("\t")[0] || "").trim();
+}
+
+/**
+ * Decode the canonical claim-state ref (`refs/heads/quay/claim-ledger`) from the test-created shared
+ * repo — the post-race reading of the ONE admission store. Read through machine A; the test's own git
+ * calls bypass the shim (no barrier), so this can never perturb a synchronized window.
+ */
+function readLedgerEntries(w) {
+  const ls = gitIn(w, "a", "ls-remote", "--heads", w.shared, CLAIM_LEDGER_REF);
+  assert.equal(ls.status, 0, ls.stderr);
+  const sha = (ls.stdout.split("\t")[0] || "").trim();
+  assert.match(sha, /^[0-9a-f]{40}$/, `the canonical claim-state ref must exist (got '${sha}')`);
+  assert.equal(gitIn(w, "a", "fetch", "-q", w.shared, CLAIM_LEDGER_REF).status, 0, "the canonical ref must be fetchable");
+  const shown = gitIn(w, "a", "show", `FETCH_HEAD:${CLAIM_LEDGER_FILE}`);
+  assert.equal(shown.status, 0, `the ledger document must be readable: ${shown.stderr}`);
+  return decodeLedger(shown.stdout);
 }
 
 // ── the git shim ───────────────────────────────────────────────────────────────────────────────────
@@ -415,7 +435,7 @@ async function withWorld(prefix, fn) {
   }
 }
 
-test("AC1: two DISTINCT tasks with overlapping ## Touches, decided from the SAME old snapshot, are BOTH admitted", async () => {
+test("AC1: two DISTINCT tasks with overlapping ## Touches, decided from the SAME old snapshot, admit exactly ONE (the canonical-ref CAS serializes them)", async () => {
   await withWorld("overlap", async (w) => {
     seedAndCloneB(w, {
       "race-alpha": ["plugin/scripts/claim-task.ts"],
@@ -433,16 +453,30 @@ test("AC1: two DISTINCT tasks with overlapping ## Touches, decided from the SAME
     }
     assert.equal(o.reads.length, 2, "both claim processes performed exactly one snapshot read each");
 
-    // Both overlapping claims were ADMITTED — the reproduced defect.
-    const verdicts = o.results.map(verdictOf);
-    assert.deepEqual(verdicts, ["claimed", "claimed"], `both overlapping claims must be admitted (got ${JSON.stringify(verdicts)})`);
-    assert.deepEqual(o.results.map((r) => r.status), [0, 0], "both claim scripts exit 0");
+    // THE FIXED WINDOW: the pair cannot both be admitted. One CAS on the canonical ref wins; the
+    // other misses, re-reads the COMPLETE snapshot and refuses on the RE-EVALUATED Touches.
+    const verdicts = o.results.map(verdictOf).sort();
+    const statuses = o.results.map((r) => r.status).sort();
+    assert.deepEqual(verdicts, ["claimed", "touches-overlap"], `exactly one of the overlapping pair may be admitted (got ${JSON.stringify(verdicts)})`);
+    assert.deepEqual(statuses, [0, 1], "the admitted claim exits 0, the refused one exits 1");
+    const winnerTask = o.results.find((r) => verdictOf(r) === "claimed").task;
+    const loser = o.results.find((r) => verdictOf(r) === "touches-overlap");
+    assert.match(`${loser.stdout}${loser.stderr}`, new RegExp(`touches overlap in-flight task ${winnerTask}`), "the refusal must name the admission it now overlaps");
 
+    // Exactly ONE claim marker exists, and the canonical ref holds exactly that one admission.
     const refs = o.refsAfter.map((l) => l.split("\t")[1]);
-    assert.deepEqual(refs.sort(), ["refs/heads/task/race-alpha", "refs/heads/task/race-beta"], "both claim markers exist on the remote");
+    assert.deepEqual(refs.sort(), [`refs/heads/task/${winnerTask}`], "only the admitted claim's marker exists on the remote");
+    const ledger = readLedgerEntries(w);
+    assert.deepEqual(ledger.map((e) => e.id), [winnerTask], "the canonical claim-state ref must hold exactly the admitted task");
 
-    // The window, not a missing check, is what admitted them: decided from the FRESH snapshot, a
-    // third task declaring the same file as race-alpha is refused with the overlap reason.
+    // The refusal was NOT decided from the stale snapshot: at least one process re-read it after its
+    // CAS was rejected (the precise per-attempt re-read + re-evaluation trace is asserted in
+    // plugin/test/claim-protocol-concurrency.test.mjs).
+    const shimLs = readFileSync(w.auditFile, "utf8").split("\n").filter((l) => l.startsWith("shim ls-remote "));
+    assert.ok(shimLs.length >= 3, `the CAS loser must re-read the complete snapshot (got ${shimLs.length} snapshot reads)`);
+
+    // The window, not a missing check, is what would have admitted the pair: decided from the FRESH
+    // snapshot, a third task declaring the same file as the winner is refused too.
     writeTask(w.a, "race-gamma", ["plugin/scripts/claim-task.ts"]);
     const late = await spawnClaim(w, "a", "race-gamma", { barrier: null });
     guard.decisions.push({
@@ -456,7 +490,7 @@ test("AC1: two DISTINCT tasks with overlapping ## Touches, decided from the SAME
     });
     assert.equal(late.status, 1, `a fresh-snapshot overlapping claim must be refused: ${late.stdout}${late.stderr}`);
     assert.equal(verdictOf(late), "touches-overlap");
-    assert.match(`${late.stdout}${late.stderr}`, /touches overlap in-flight task race-alpha/);
+    assert.match(`${late.stdout}${late.stderr}`, new RegExp(`touches overlap in-flight task ${winnerTask}`));
   });
 });
 
@@ -492,11 +526,14 @@ test("AC1 control: the SAME task claimed by both machines from the same snapshot
     assert.deepEqual(o.results.map((r) => r.status).sort(), [0, 1], "one process exits 0, the other 1");
     const refs = o.refsAfter.map((l) => l.split("\t")[1]);
     assert.deepEqual(refs, ["refs/heads/task/race-zeta"], "exactly one claim marker exists on the remote");
+    // The loser is refused by the CANONICAL-REF compare-and-swap (its entry is already there), not by
+    // the Touches check and not by the marker push.
     assert.match(
       o.results.map((r) => r.stdout + r.stderr).join("\n"),
-      /already-claimed: task\/race-zeta push rejected/,
-      "the loser is refused by the ref compare-and-swap, not by the Touches check",
+      /already-claimed: task\/race-zeta is already in-flight/,
+      "the loser is refused by the canonical-ref CAS, not by the Touches check",
     );
+    assert.deepEqual(readLedgerEntries(w).map((e) => e.id), ["race-zeta"], "exactly one admission in the canonical ref");
   });
 });
 
@@ -734,7 +771,7 @@ test("AC1 report: states the observed policy and the historical-incidence readin
   const fmt = (d) => `${d.machine}:${d.task}=${d.verdict}(exit ${d.exit})${d.reason ? ` [${d.reason}]` : ""}`;
 
   const lines = [];
-  lines.push("REPORT current-policy: claim admission = a Touches-overlap check evaluated against the task/* refs visible at decision time, followed by a git ref compare-and-swap on the pushed task/<id> marker. Distinct task ids never contend on the ref, so two overlapping-Touches tasks decided from the same snapshot are BOTH admitted.");
+  lines.push("REPORT current-policy: claim admission = a Touches-overlap check evaluated against the complete snapshot (the canonical ref refs/heads/quay/claim-ledger unioned with the visible task/* markers), then ONE expected-old-OID compare-and-swap on that canonical ref, then the per-task marker push. Distinct task ids now CONTEND on the same ref, so two overlapping-Touches tasks decided from the same snapshot admit exactly one — the loser's CAS misses, re-reads and re-evaluates.");
   lines.push(`REPORT observed-overlap-old-snapshot: snapshot=${byCase("overlap-old-snapshot")[0]?.snapshotRevision} refs-at-decision=0 decisions=[${byCase("overlap-old-snapshot").map(fmt).join(", ")}]`);
   lines.push(`REPORT control-disjoint: decisions=[${byCase("disjoint-control").map(fmt).join(", ")}]`);
   lines.push(`REPORT control-same-task: decisions=[${byCase("same-task-control").map(fmt).join(", ")}]`);
@@ -753,7 +790,9 @@ test("AC1 report: states the observed policy and the historical-incidence readin
 
   const text = lines.join("\n");
   assert.match(text, /REPORT current-policy: claim admission = a Touches-overlap check/, "the report must state the observed policy");
+  assert.match(text, /refs\/heads\/quay\/claim-ledger/, "the report must name the canonical ref the CAS is on");
   assert.match(text, /REPORT observed-overlap-old-snapshot: snapshot=sha256:[0-9a-f]{16} refs-at-decision=0/, "the report must record the exact snapshot revision and the empty decision window");
+  assert.match(text, /REPORT observed-overlap-old-snapshot: .*decisions=\[.*(touches-overlap).*(claimed)|decisions=\[.*(claimed).*(touches-overlap)/, "the synchronized overlapping pair admits exactly one");
   assert.match(text, /REPORT control-disjoint: /);
   assert.match(text, /REPORT control-same-task: /);
   assert.match(text, /REPORT control-overlap-fresh-snapshot: decisions=\[a:race-gamma=touches-overlap/, "the fresh-snapshot overlapping claim must be refused for the overlap reason");
