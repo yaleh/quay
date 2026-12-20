@@ -108,8 +108,11 @@ import {
 } from "./task-semantic-manifest.ts";
 import {
   SEMANTIC_EXTRACTOR_ROLE,
+  SEMANTIC_TRANSPORT_CLAUDE_CODE,
+  SEMANTIC_TRANSPORT_REPLAY,
   semanticJobProvenance,
   type SemanticJobProvenance,
+  type SemanticTransport,
 } from "../../packages/quay/src/core/profile-roles.ts";
 
 // ── names, carriers, defaults ───────────────────────────────────────────────────────────────────
@@ -350,15 +353,31 @@ export function buildExtractionArgv(
  * `declaredModel` is the `--model` VALUE (`null` ⇔ the flag was not emitted ⇒ the launcher's own
  * default applies — ⛔ never 「unknown」: an unresolvable role throws out of the launcher and is
  * reported by {@link resolveExtractionProvenance} as a NAMED failure, not as a null model).
+ *
+ * `transport` says HOW the call is carried. It is a parameter because the argv alone cannot tell a
+ * real launcher from a replay seam: the caller — which is the only party that knows whether it
+ * injected `launchFn` — declares it. ⛔ Omitting it means 「a real Claude Code CLI call」; a seam that
+ * answers from a fixture must say so, or the carrier claims an invocation that never happened.
  */
-export function extractionProvenance(argv: readonly string[]): SemanticJobProvenance {
+export function extractionProvenance(
+  argv: readonly string[],
+  transport: SemanticTransport = SEMANTIC_TRANSPORT_CLAUDE_CODE,
+): SemanticJobProvenance {
   // ⛔ The argv probe is NOT re-implemented here: `flagValue` is the repo's single
   // "give me this flag's string, or nothing" reader (already imported above), and a private
   // `indexOf("--model")` + `[i + 1]` copy is exactly the duplication
   // `gap-routine-semantic-dedup-scan-requested-model-byte-identical` pins to a single home.
   // `undefined` (flag absent, or present with no value) reads as `null`, never as "unknown".
   const declaredModel = flagValue(argv, "--model") ?? null;
-  return semanticJobProvenance(declaredModel);
+  return semanticJobProvenance(declaredModel, transport);
+}
+
+/** WHICH transport a call travels over, derived from the ONE fact that distinguishes the two: was
+ *  the launcher INJECTED (a replay seam) or is it the real `launchArgv`? A caller that injects only
+ *  the spawn primitive still runs a real launcher → `claude-code`; one that injects the launcher
+ *  itself is replaying → `replay`. */
+export function transportFor(launchFn: unknown): SemanticTransport {
+  return launchFn === undefined || launchFn === null ? SEMANTIC_TRANSPORT_CLAUDE_CODE : SEMANTIC_TRANSPORT_REPLAY;
 }
 
 /**
@@ -373,12 +392,13 @@ export function extractionProvenance(argv: readonly string[]): SemanticJobProven
 export function resolveExtractionProvenance(
   launch: typeof launchArgv,
   root: string,
+  transport: SemanticTransport = SEMANTIC_TRANSPORT_CLAUDE_CODE,
 ): { provenance: SemanticJobProvenance | null; error: string | null } {
   try {
     // The prompt is not part of the provenance reading; building with an empty one keeps this a
     // pure argv-construction call (⛔ no spawn, no model call).
     const { argv } = buildExtractionArgv(launch, "", root);
-    return { provenance: extractionProvenance(argv), error: null };
+    return { provenance: extractionProvenance(argv, transport), error: null };
   } catch (e) {
     return {
       provenance: null,
@@ -649,7 +669,9 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
   // opened — makes 「role undeclared」 a NAMED failure with ZERO model calls and ZERO writes.
   const spawnFn = opts.spawnFn ?? spawnModelCall;
   const launch = opts.launchFn ?? launchArgv;
-  const provenanceRead = resolveExtractionProvenance(launch, root);
+  // The transport is read off WHICH launcher is in use: an injected launchFn is a replay seam, the
+  // real one is a Claude Code CLI invocation. ⛔ Never assume `claude-code` for a seam.
+  const provenanceRead = resolveExtractionProvenance(launch, root, transportFor(opts.launchFn));
   if (provenanceRead.provenance === null) return fail(provenanceRead.error ?? `ROLE_UNDECLARED: role "${EXTRACTION_ROLE}" could not be resolved`);
   const provenance = provenanceRead.provenance;
 
@@ -1048,6 +1070,9 @@ export function makeWarmupDrainCallFn(
 ): WarmupCallFn {
   const spawnFn = deps.spawnFn ?? spawnModelCall;
   const launch = deps.launchFn ?? launchArgv;
+  // Same derivation as the round path: a replayed answer over a REAL launcher is still a Claude Code
+  // invocation (only the spawn is faked); an injected launcher is a replay and must say so.
+  const transport = transportFor(deps.launchFn);
   return async (prompt, ctx): Promise<WarmupCallResult> => {
     const startedMs = Date.now();
     const empty = { turns: null, durationMs: null, costUsd: null };
@@ -1063,7 +1088,7 @@ export function makeWarmupDrainCallFn(
     }
     // Read from the SAME argv that is about to be spawned — the drain records what the child
     // really runs as, not a second resolution that could disagree (see extractionProvenance).
-    const provenance = extractionProvenance(argv);
+    const provenance = extractionProvenance(argv, transport);
     const res = await spawnFn(argv, { cwd: root, timeoutMs: ctx.timeoutMs, stdinData: stdin });
     const wallMs = Date.now() - startedMs;
     if (res.error) {

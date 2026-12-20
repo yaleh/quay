@@ -5,9 +5,10 @@
 //   A1 ROLE        — extraction resolves to the `semantic-extractor` role (inheriting
 //                    `llm-default`), and the hardened argv is UNCHANGED: `-n quay-semantic-extractor`,
 //                    `--tools ""`, `--max-turns 1`, prompt over stdin. ⛔ `meta-driver` appears nowhere.
-//   A2 ROUND CARRIER — a real round writes `job`/`role`/`declaredModel` into the round manifest, and
-//                    the declared model is read off the SAME argv the call really ran with.
-//   A3 WARMUP CARRIER — a batched warmup drain writes the same triple into `run.json`, into every
+//   A2 ROUND CARRIER — a real round writes `job`/`role`/`declaredModel`/`transport` into the round
+//                    manifest, and the declared model is read off the SAME argv the call really ran
+//                    with (an injected launcher records `transport:"replay"`, ⛔ never `claude-code`).
+//   A3 WARMUP CARRIER — a batched warmup drain writes the same quadruple into `run.json`, into every
 //                    `batch` journal record and into `status`, while still validating a batch
 //                    item-by-item (two sections per call, every one ends with its own verdict).
 //   A4 FAIL-CLOSED — deleting the role declaration makes the round FAIL by name
@@ -183,7 +184,7 @@ test("A1 — extraction resolves to `semantic-extractor` and its argv is the har
   // a second resolution that could disagree with the argv.
   const declared = readRoleProvenance(loadProfiles(REPO_ROOT), EXTRACTION_ROLE).fields.model.value;
   assert.notEqual(declared, null, "the dev-tree llm-default declares a model (otherwise this arm proves nothing)");
-  assert.deepEqual(extractionProvenance(argv), { job: SEMANTIC_EXTRACTION_JOB, role: SEMANTIC_EXTRACTOR_ROLE, declaredModel: declared });
+  assert.deepEqual(extractionProvenance(argv), { job: SEMANTIC_EXTRACTION_JOB, role: SEMANTIC_EXTRACTOR_ROLE, declaredModel: declared, transport: "claude-code" });
   assert.equal(SEMANTIC_EXTRACTION_JOB, "semantic-extraction", "the job name is the batch job plane's");
 });
 
@@ -211,8 +212,8 @@ test("A2 — a single-section round records job/role/declaredModel in its manife
   const manifest = JSON.parse(fs.readFileSync(path.join(root, TASK_SEMANTIC_MANIFEST_REL), "utf8"));
   assert.deepEqual(
     manifest.provenance,
-    { job: "semantic-extraction", role: "semantic-extractor", declaredModel: FAKE_MODEL },
-    "the round manifest names the job, the role AND the declared model",
+    { job: "semantic-extraction", role: "semantic-extractor", declaredModel: FAKE_MODEL, transport: "replay" },
+    "the round manifest names the job, the role, the declared model AND the transport (an injected launcher is a replay, ⛔ not claude-code)",
   );
   // The round's own reading is unchanged (it is a provenance addition, not a shape change).
   assert.equal(manifest.state, "completed");
@@ -240,7 +241,7 @@ test("A3 — a batched warmup records job/role/declaredModel in run.json, the jo
   assert.ok(spawnFn.calls.length >= 2, `the 4 frozen sections were drained in batches — got ${spawnFn.calls.length} call(s)`);
   assert.equal(spawnFn.calls.every((c) => c.argv[c.argv.indexOf("-n") + 1] === "semantic-extractor"), true, "every call ran as the extractor");
 
-  const expected = { job: "semantic-extraction", role: "semantic-extractor", declaredModel: FAKE_MODEL };
+  const expected = { job: "semantic-extraction", role: "semantic-extractor", declaredModel: FAKE_MODEL, transport: "replay" };
 
   // (a) run.json — the run head.
   const run = readWarmupRun(root, created.runId).run;
@@ -301,5 +302,5 @@ test("A5 — the SAME workspace, with the role put back, resolves and spends its
   assert.equal(fact.state, "verified", `the role resolves when declared — reason: ${fact.reason}`);
   assert.equal(spawnFn.calls.length, 1, "…and the round really spent its call");
   const manifest = JSON.parse(fs.readFileSync(path.join(root, TASK_SEMANTIC_MANIFEST_REL), "utf8"));
-  assert.deepEqual(manifest.provenance, { job: "semantic-extraction", role: "semantic-extractor", declaredModel: "fixture-model-1" });
+  assert.deepEqual(manifest.provenance, { job: "semantic-extraction", role: "semantic-extractor", declaredModel: "fixture-model-1", transport: "claude-code" });
 });
