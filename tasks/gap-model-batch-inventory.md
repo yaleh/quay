@@ -1,7 +1,7 @@
 ---
 id: gap-model-batch-inventory
 title: driver status --all 增加 semantic/report 只读投影，并与各自 status 命令对账
-status: todo
+status: ready
 labels:
   - gap
 parent: null
