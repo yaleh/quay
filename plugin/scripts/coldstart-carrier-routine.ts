@@ -26,10 +26,21 @@
 //   ① a malformed `loop.coldstart_carrier:` section        ⇒ `failed`, zero run
 //   ② `enabled:false` (kill switch)                        ⇒ `not-evaluated:disabled`, zero run
 //   ③ halted                                               ⇒ `not-evaluated`, zero run
-//   ④ the carrier is a real measurement, YOUNGER than the interval and DECLARES THIS routine's
-//      cadence (`producerBinding.intervalMinutes`)          ⇒ `verified`, action `current`, zero run
+//   ④ the carrier is a real measurement, YOUNGER than the interval, DECLARES THIS routine's cadence
+//      (`producerBinding.intervalMinutes`), AND its `producerBinding.producerSha` IS the producer on
+//      disk (the `git hash-object` of the very module this routine would run, read AT THIS ROUND)
+//                                                           ⇒ `verified`, action `current`, zero run
 //      (somebody else's `--run` already refreshed it; a second 55s / 2-model-call protocol buys
 //       nothing)
+//      ⛔ age + cadence alone are NOT sufficient (task gap-meta-runcoldstartcarrierround): a carrier
+//      produced by OLDER code stays young, evaluated and cadence-declaring for a whole interval, so
+//      the round would answer 「the mechanism keeps this current」 while the readings every criterion
+//      evaluates were measured by code that no longer exists. The identity is read through the
+//      producer's OWN `readProducerSha` (ONE definition of the hash — ⛔ not a second `git hash-object`
+//      call site here). A carrier whose declared sha is missing, unreadable, or different from the
+//      producer on disk FALLS THROUGH to the due/run path: identity unproven is not identity
+//      confirmed (硬规则 3b), and the mismatch stays observable as `producerShaMatches:false` in the
+//      Fact.
 //   ⑤ inside the durable window                             ⇒ `not-evaluated:not-due`, zero run
 //   ⑥ invoke the producer once, then read the carrier back:
 //        · the invocation throws                             ⇒ `failed:<the error>`
@@ -147,6 +158,19 @@ export async function invokeProducer(
 export async function readProducerCarrier(root: string): Promise<ColdstartRead> {
   const producer = await producerModule();
   return producer.readColdstartCarrier(root);
+}
+
+/** The producer's identity ON DISK, read at THIS round — through the producer's OWN
+ *  `readProducerSha` (the ONE site that knows what `producerSha` means: `git hash-object` of the
+ *  producer module; ⛔ not a second hash expression here, which would drift the moment the binding
+ *  changes). The hash is of the module THIS routine imports — i.e. exactly the file a run at the end
+ *  of this round would execute — so 「same producer」 compares the CODE, not a path.
+ *
+ *  `sha:null` (git could not run / exited non-zero / printed something that is not a 40-hex blob id)
+ *  is NOT 「no producer」 and NOT 「matches」: gate ④ refuses to answer `current` on it (硬规则 3b/6). */
+export async function producerIdentityOnDisk(): Promise<{ sha: string | null; reason: string | null }> {
+  const producer = await producerModule();
+  return producer.readProducerSha();
 }
 
 // ── config: `.quay/config.yml` `loop.coldstart_carrier:` (the OPTIONAL tuning/kill-switch face) ──
@@ -278,6 +302,8 @@ export interface ColdstartCarrierRunOptions {
   /** Merged into the DEFAULT producer invocation only (a test seam; production passes none). */
   producerOptions?: Partial<ColdstartOptions>;
   readCarrier?: (root: string) => Promise<ColdstartRead>;
+  /** Seam for the producer identity on disk (default: the producer's own `readProducerSha`). */
+  readProducerSha?: () => Promise<{ sha: string | null; reason: string | null }>;
 }
 
 const fact = (state: Fact["state"], value: Record<string, unknown>, reason: string): Fact => ({ name: ROUTINE_NAME, value, state, reason });
@@ -295,6 +321,7 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
   const root = opts.root;
   const runProducer = opts.runProducer ?? ((r: string, minutes: number) => invokeProducer(r, minutes, opts.producerOptions ?? {}));
   const readCarrierFn = opts.readCarrier ?? readProducerCarrier;
+  const readProducerShaFn = opts.readProducerSha ?? producerIdentityOnDisk;
   const read = opts.read;
   const base: Record<string, unknown> = {
     enabled: read.config?.enabled === true,
@@ -321,7 +348,9 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
   const before = await readCarrierFn(root);
   const ageMs = carrierAgeMs(before, started);
   const intervalMs = read.config.intervalMinutes * MINUTE_MS;
-  const windowFact = {
+  // The identity fields are filled in ONLY when the age/cadence arm below is reached — their ABSENCE
+  // in a Fact means 「not evaluated this round」, ⛔ never 「no mismatch」 (硬规则 3b).
+  const windowFact: Record<string, unknown> = {
     ...base,
     carrierState: before.state,
     carrierAgeMinutes: ageMs === null ? null : Math.round(ageMs / MINUTE_MS),
@@ -334,12 +363,30 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
     && ageMs !== null
     && ageMs < intervalMs
   ) {
-    writeLastRun(lastRunPathOf(opts), ROUTINE_NAME, started);
-    return stampFactOutcome(
-      fact("verified", { ...windowFact, action: "current", evaluated: true, generatedAt: before.carrier.generatedAt, producerSha: before.carrier.producerBinding?.producerSha ?? null, intervalMinutesDeclared: declaredInterval(before) },
-        `current: ${CARRIER_REL} is a real measurement ${Math.round(ageMs / MINUTE_MS)}m old (< ${read.config.intervalMinutes}m) that declares this routine's own ${read.config.intervalMinutes}m cadence — zero runs (a manual --run already refreshed it)`),
-      "ran-empty",
-    );
+    // ④b THE PRODUCER'S IDENTITY, READ NOW. The carrier's `producerSha` is a claim about the past;
+    //     a carrier written by OLDER code is still young, still `evaluated:true` and still declares
+    //     this cadence, so only this comparison separates 「this mechanism measured it」 from 「the
+    //     measurements are from a producer that is no longer on disk」 (the defect: six GOAL-920
+    //     criteria read `not-evaluated` while the round kept answering `current`).
+    //     Both sides must be non-null: a missing/unreadable identity is NOT a match.
+    const declaredSha = before.carrier.producerBinding?.producerSha ?? null;
+    const onDisk = await readProducerShaFn();
+    const producerShaMatches = declaredSha !== null && onDisk.sha !== null && declaredSha === onDisk.sha;
+    windowFact.producerShaDeclared = declaredSha;
+    windowFact.producerShaOnDisk = onDisk.sha;
+    windowFact.producerShaMatches = producerShaMatches;
+    if (onDisk.sha === null) windowFact.producerShaReason = onDisk.reason;
+    if (producerShaMatches) {
+      writeLastRun(lastRunPathOf(opts), ROUTINE_NAME, started);
+      return stampFactOutcome(
+        fact("verified", { ...windowFact, action: "current", evaluated: true, generatedAt: before.carrier.generatedAt, producerSha: before.carrier.producerBinding?.producerSha ?? null, intervalMinutesDeclared: declaredInterval(before) },
+          `current: ${CARRIER_REL} is a real measurement ${Math.round(ageMs / MINUTE_MS)}m old (< ${read.config.intervalMinutes}m) that declares this routine's own ${read.config.intervalMinutes}m cadence AND was produced by the producer on disk (producerSha=${onDisk.sha}) — zero runs (a manual --run already refreshed it)`),
+        "ran-empty",
+      );
+    }
+    // Fall through to ⑤/⑥: the carrier ages out of 「current」 (the Fact keeps
+    // `producerShaMatches:false` + both shas), and the due/run path below re-measures it. ⛔ A stale
+    // producer identity is not repaired by waiting — only a run rewrites the carrier.
   }
 
   // ⑤ the durable window (the loop's own lastRun map is IN-MEMORY ⇒ a driver restart re-fires).

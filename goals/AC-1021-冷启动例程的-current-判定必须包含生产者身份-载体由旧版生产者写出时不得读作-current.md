@@ -1,7 +1,7 @@
 ---
 id: AC-1021
 title: 冷启动例程的 `current` 判定必须包含生产者身份：载体由旧版生产者写出时不得读作 current
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node --experimental-strip-types --input-type=module -e \"import fs
@@ -55,6 +55,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-20T07:27:50.654Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

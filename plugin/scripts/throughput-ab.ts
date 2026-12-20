@@ -2385,17 +2385,19 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
   }
 
   for (const spec of EXPERIMENT_SPECS) {
-    const carriers = taskFacts.filter((t) => t.goalAc === spec.ac).sort((a, b) => a.id.localeCompare(b.id));
-    // AC-967's canonical predicate is `linked.some(status === "done")`: a goal AC is anchored when AT
-    // LEAST ONE task declaring `goal_ac:` for it reached `done` — ⛔ not "whichever claimant sorts
-    // first". Taking `carriers[0]` made the whole block's evaluated state depend on a sibling task's
-    // id ordering: five of the ten experiment ACs have more than one claimant, and AC-959 sorts a
-    // `todo` task ahead of its `done` carrier (`gap-prompt-selector-realworld` before
-    // `gap-selector-fastpath-deterministic-replay`), which flipped the block to not-evaluated while
-    // the AC's real carrier was done. The done claimant is named, so `carrierTaskId` still reports
-    // the task the reading is actually anchored to.
-    const doneCarrier = carriers.find((t) => t.status === "done") ?? null;
-    const carrier = doneCarrier ?? carriers[0] ?? null;
+    // 载体选择：一个实验 AC 可以有**多条**合法载体任务（后续「真实生产 exposure」任务同样声明
+    // `goal_ac: AC-9xx`）。AC-967 的既定判据是「**至少有一条** goal_ac 关联任务到达 done」
+    // （`plugin/scripts/goal-driver.ts` 的 acCarrierGate 就是这么判的），所以 done 的那一条才是给
+    // 处置背书、且 #② 的「读数必须锚定 done 载体」能用的那一条。
+    // ⛔ 只按 id 字典序取第一条会把一条**尚未落地**的后续任务报成该实验的载体（实测 triple：
+    // AC-959 `gap-prompt-selector-realworld`(todo) < `gap-selector-fastpath-deterministic-replay`(done)、
+    // AC-960 `gap-early-gate-net-benefit`(todo) < `…-ratchet-import-boundary`(done)、
+    // AC-966 `gap-meta-cost-decomposition`(todo) < `…-finding-fingerprint`(done)）——于是
+    // `carrierStatus` 读成 `todo` 而实验其实早已由 done 载体交付。
+    // ⇒ 先取 done（仍按 id 排序 ⇒ 确定性），没有 done 载体时退回字典序第一条 —— 那条仍然是它自己的
+    //   真实 status（⛔ e8 负控的 `ready` 不被读成 done，⛔ 不伪造「有 done 载体」）。
+    const declaredCarriers = taskFacts.filter((t) => t.goalAc === spec.ac).sort((a, b) => a.id.localeCompare(b.id));
+    const carrier = declaredCarriers.find((t) => t.status === "done") ?? declaredCarriers[0] ?? null;
     const anchor = carrier
       ? `carrier task ${carrier.id} (status ${JSON.stringify(carrier.status)})`
       : `no task declares goal_ac: ${spec.ac}`;
@@ -2448,8 +2450,8 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
       Number.isFinite(effect.ciLow) &&
       effect.ciLow > EXPERIMENT_ADOPTION_BAR.ciLow;
     const reading = effect ? `pointEstimate=${effect.pointEstimate}, ciLow=${effect.ciLow}` : "no A/B effect reading";
-    // AC-967: the reading is anchored when ANY claimant reached `done` (see the selection above).
-    const carrierDone = doneCarrier !== null;
+    // AC-967: `carrier` above is the done claimant when one exists, so this is "ANY claimant done".
+    const carrierDone = carrier !== null && carrier.status === "done";
 
     // ② 读数达标 ⇒ 只能 adopted，且读数必须锚定一个 done 的载体任务（AC-976 ③）。
     if (clears) {
