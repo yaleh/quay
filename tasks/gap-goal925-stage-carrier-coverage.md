@@ -1,7 +1,7 @@
 ---
 id: gap-goal925-stage-carrier-coverage
 title: GOAL-925 真实任务阶段载体覆盖审计与 task/run 关联
-status: ready
+status: done
 labels:
   - gap
   - investigation
