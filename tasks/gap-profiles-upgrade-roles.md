@@ -1,7 +1,7 @@
 ---
 id: gap-profiles-upgrade-roles
 title: 已有 workspace 的 profiles 必须能 comment-preserving 地升级出新 role，缺 role 时 fail-closed
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -75,11 +75,3 @@ workspace 自己的 `worker-default` 的 launcher/model/auth/env）与两个 bat
 - 零真实模型调用：本次只读写 YAML 文本与 argv 解析，未 spawn 任何 launcher。
 
 - L_G：该轴仍暗,理由:本 worktree 未建 .archguard 索引（.archguard/query 不存在），L_D/L_G 协作读数本轮未取；本任务只新增 carrier 升级路径与一个零依赖叶子常量，未改变模块依赖方向
-
-## Blocker
-
-**2026-12-20T07:05:43.735Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: AC-959: its goal_ac carrier task must be done for AC-967 [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/throughput-ab.test.mjs]
-- run_id：wk-prod-anchor
-- session_id：dbcbe048-b1f7-4121-b796-b7c6dbcf94bf
