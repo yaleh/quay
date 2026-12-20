@@ -242,23 +242,32 @@ test("regression: the ONE home exports the pair, with `headExists` keeping its n
 // (`spawnSync("git", ["-C", root, …])`) with their own fold, their own `quotepath` choice and their
 // own never-ran convention. The extraction folded the INVOCATION onto two declared mirrors —
 //   plugin/scripts/git-runner.ts           (the plugin tree; vendored/standalone)
-//   packages/quay/src/core/git-runner.ts   (the Core module graph; cannot import the plugin one)
+//   packages/quay/src/kernel/git-runner.ts (the `packages/quay` graph; `core/git-runner.ts` re-exports it)
 // — and left each caller's fold in place, because the conservative direction differs per caller.
+//
+// The SECOND wave (finding `git-spawn-helper-nine-files`, runId
+// `semantic-dedup-scan-1797766620698`) found two more modules that still started git themselves:
+// `execution-throughput-profile.ts` (a raw `execFileSync` with a 1 GiB buffer, which ALSO omitted
+// `core.quotepath=false` on its path reads) and `domain/control-state.ts` (an inline `spawnSync`
+// closure). The former joined the plugin carrier list below; the latter reaches the same leaf from
+// `domain/` — the reason the implementation lives in `kernel/` (P2 of
+// `packages/quay/test/domain-layer.test.mjs` forbids `domain/ → ../core/`).
 //
 // What this guard pins (硬规则 2 — by POSITION, over the non-code mask, so the comments the
 // extraction left behind can never satisfy OR defeat it):
 //   · no carrier invokes git itself any more;
 //   · every carrier reaches the shared runner;
-//   · the Core leaf really is a mirror of the plugin runner (quotepath off, never-ran = -1).
+//   · the shared leaf really is a mirror of the plugin runner (quotepath off, never-ran = -1).
 
 const CORE_SRC = path.join(REPO_ROOT, "packages", "quay", "src");
 
-/** The ten plugin carriers the finding named (`plugin/scripts/<name>`). */
+/** The eleven plugin carriers the two findings named (`plugin/scripts/<name>`). */
 const GIT_WRAPPER_CARRIERS = [
   "conflict-resolution-rules.ts",
   "defect-latency-pair.ts",
   "dev-stats-collect.ts",
   "direct-to-develop-bypass-check.ts",
+  "execution-throughput-profile.ts",
   "freshness-producer-coverage-check.ts",
   "gate-script-base.ts",
   "goal-driver.ts",
@@ -274,6 +283,11 @@ const CORE_GIT_WRAPPER_CARRIERS = [
   "goal-merge.ts",
   "init/delivery-surface.ts",
 ];
+
+/** The `domain/` carrier (finding `git-spawn-helper-nine-files`): it may NOT reach
+ *  `../core/git-runner.ts` (domain sits below core — `domain-layer.test.mjs` P2), so it reaches the
+ *  same one implementation through the `kernel/` leaf. */
+const DOMAIN_GIT_WRAPPER_CARRIERS = ["domain/control-state.ts"];
 
 /** The ONE documented exception, counted rather than waved through: `readTaskBodies` feeds a
  *  BINARY stdin batch protocol (`git cat-file --batch`) and consumes raw Buffers indexed by BYTE
@@ -359,14 +373,43 @@ test("regression: every Core carrier reaches the Core leaf", () => {
   }
 });
 
+test("regression: the `domain/` carrier runs git through the shared leaf too (the second wave)", () => {
+  for (const rel of DOMAIN_GIT_WRAPPER_CARRIERS) {
+    const src = fs.readFileSync(path.join(CORE_SRC, rel), "utf8");
+    const offenders = codeOffences(src, GIT_INVOCATION_RES);
+    assert.deepEqual(
+      offenders,
+      [],
+      `packages/quay/src/${rel} still runs git itself (finding \`git-spawn-helper-nine-files\` is back): ` +
+        `${JSON.stringify(offenders)}. Import \`git as runGit\` from "../kernel/git-runner.ts" — NOT from ` +
+        `../core/git-runner.ts, which domain-layer.test.mjs P2 forbids (domain sits below core).`,
+    );
+    assert.match(
+      src,
+      /import \{ git as runGit \} from "\.\.\/kernel\/git-runner\.ts"/,
+      `packages/quay/src/${rel} must import \`git as runGit\` from ../kernel/git-runner.ts`,
+    );
+  }
+});
+
 test("regression: the Core leaf is a declared MIRROR of the plugin runner (quotepath off, never-ran = -1)", () => {
   const pluginLib = fs.readFileSync(path.join(SCRIPTS_DIR, "git-runner.ts"), "utf8");
-  const coreLib = fs.readFileSync(path.join(CORE_SRC, "core", "git-runner.ts"), "utf8");
-  for (const [label, lib] of [["plugin/scripts/git-runner.ts", pluginLib], ["packages/quay/src/core/git-runner.ts", coreLib]]) {
+  // The implementation of the Core-graph leaf lives in `kernel/` (the domain consumer cannot reach
+  // `core/`); `core/git-runner.ts` is a re-export shim on the path the four carriers already use.
+  const kernelLib = fs.readFileSync(path.join(CORE_SRC, "kernel", "git-runner.ts"), "utf8");
+  const coreShim = fs.readFileSync(path.join(CORE_SRC, "core", "git-runner.ts"), "utf8");
+  for (const [label, lib] of [["plugin/scripts/git-runner.ts", pluginLib], ["packages/quay/src/kernel/git-runner.ts", kernelLib]]) {
     assert.match(lib, /["']core\.quotepath=false["']/, `${label} must disable C-quoting on its one git exit`);
     assert.match(lib, /status: r\.status \?\? -1/, `${label} must keep the never-ran arm (-1), not fold it to an exit code`);
     assert.match(lib, /export function git\(/, `${label} must export the one runner`);
   }
+  assert.match(
+    coreShim,
+    /export \{[^}]*\bgit\b[^}]*\} from "\.\.\/kernel\/git-runner\.ts"/,
+    "packages/quay/src/core/git-runner.ts must RE-EXPORT the kernel leaf, not carry a second implementation",
+  );
+  // 硬规则 2 by POSITION: the shim may not start a git of its own.
+  assert.deepEqual(codeOffences(coreShim, GIT_INVOCATION_RES), [], "the core/ shim must hold no invocation");
 });
 
 test("Core git-runner: a real invocation returns status/stdout, and quotepath stays OFF", () => {
