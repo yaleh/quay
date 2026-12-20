@@ -2386,7 +2386,16 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
 
   for (const spec of EXPERIMENT_SPECS) {
     const carriers = taskFacts.filter((t) => t.goalAc === spec.ac).sort((a, b) => a.id.localeCompare(b.id));
-    const carrier = carriers[0] ?? null;
+    // AC-967's canonical predicate is `linked.some(status === "done")`: a goal AC is anchored when AT
+    // LEAST ONE task declaring `goal_ac:` for it reached `done` — ⛔ not "whichever claimant sorts
+    // first". Taking `carriers[0]` made the whole block's evaluated state depend on a sibling task's
+    // id ordering: five of the ten experiment ACs have more than one claimant, and AC-959 sorts a
+    // `todo` task ahead of its `done` carrier (`gap-prompt-selector-realworld` before
+    // `gap-selector-fastpath-deterministic-replay`), which flipped the block to not-evaluated while
+    // the AC's real carrier was done. The done claimant is named, so `carrierTaskId` still reports
+    // the task the reading is actually anchored to.
+    const doneCarrier = carriers.find((t) => t.status === "done") ?? null;
+    const carrier = doneCarrier ?? carriers[0] ?? null;
     const anchor = carrier
       ? `carrier task ${carrier.id} (status ${JSON.stringify(carrier.status)})`
       : `no task declares goal_ac: ${spec.ac}`;
@@ -2439,7 +2448,8 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
       Number.isFinite(effect.ciLow) &&
       effect.ciLow > EXPERIMENT_ADOPTION_BAR.ciLow;
     const reading = effect ? `pointEstimate=${effect.pointEstimate}, ciLow=${effect.ciLow}` : "no A/B effect reading";
-    const carrierDone = carrier !== null && carrier.status === "done";
+    // AC-967: the reading is anchored when ANY claimant reached `done` (see the selection above).
+    const carrierDone = doneCarrier !== null;
 
     // ② 读数达标 ⇒ 只能 adopted，且读数必须锚定一个 done 的载体任务（AC-976 ③）。
     if (clears) {

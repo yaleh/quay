@@ -1399,6 +1399,27 @@ test("(e9) experiments: the TEN REAL artifacts in this repo all project to a dis
   }
 });
 
+// AC-967's criterion is `linked.some(status === "done")` — AT LEAST ONE claimant reached `done`.
+// The producer used to take the alphabetically-first claimant, which made the block's evaluated
+// state depend on a sibling task's id ordering: AC-959 sorts a `todo` claimant
+// (`gap-prompt-selector-realworld`) ahead of its `done` carrier
+// (`gap-selector-fastpath-deterministic-replay`), so the real repo read not-evaluated while the AC
+// WAS anchored. This fixture pins the ordering so the regression cannot come back silently.
+test("(e9b) experiments: a goal_ac with two claimants is anchored when ANY of them is done (AC-967 some(done), ⛔ not the first-sorted claimant)", (t) => {
+  const root = mkExperimentRoot(t);
+  // Sorts BEFORE `carrier-ac-959` ⇒ the old `carriers[0]` would have picked it.
+  fs.writeFileSync(
+    path.join(root, "tasks", "aaa-second-claimant.md"),
+    `---\nid: aaa-second-claimant\nstatus: todo\ngoal_ac: AC-959\n---\n## Proposal\nfixture second claimant\n`,
+  );
+  const block = buildExperiments({ root });
+  assert.equal(block.evaluated, true, `an AC with a done claimant is anchored: ${block.detail}`);
+  const e959 = block.entries.find((e) => e.ac === "AC-959");
+  assert.equal(e959.carrierStatus, "done", "AC-967: anchored by the done claimant, not the first-sorted one");
+  assert.equal(e959.carrierTaskId, "carrier-ac-959", "the reported carrier must be the task the reading is anchored to");
+  assert.deepEqual(block.notEvaluated, [], "no experiment may be downgraded for a sibling claimant's status");
+});
+
 
 // ── AC-984: adopted evidence × the two arms' sign (WRITE-face reconciliation) ───────────────────
 //
