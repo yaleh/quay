@@ -147,17 +147,17 @@ EXIT=0
 ```
 $ node --no-warnings --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run --root .
 [production c=2] invocation 2 → state=completed terminal=projects-drained projects=2 complete=[prod-a, prod-b] … peak-global=2/2
-[production] run coldstart-production-c2-20261220051000 completed=true
-[isolation] run coldstart-isolation-c4-20261220051000 state=failed workspaces=iso-a:completed,iso-b:completed,iso-broken:failed
-[isolation] preview prev:df55dfca…dfedbe1 state=ok latest=absent→absent
-[isolation] projection workspaces=3 broken=iso-broken leaked=0 preview=prev:df55dfca…dfedbe1
+[production] run coldstart-production-… completed=true
+[isolation] run coldstart-isolation-c4-20261220052434 state=failed workspaces=iso-a:completed,iso-b:completed,iso-broken:failed
+[isolation] preview prev:0e92441d…f97c057 state=ok latest=absent→absent
+[isolation] projection workspaces=3 broken=iso-broken leaked=0 preview=prev:0e92441d…f97c057
 coldstart carrier written: <wt>/.quay/report-goal-920-coldstart.json evaluated=true
 EXIT=0
 ```
 
 载体实读（`evaluated=true`，`reason=null`）：
 
-- `isolation.runDoc` = `.quay/coldstart/isolation/host/.quay/semantic-cache/warmup-projects/coldstart-isolation-c4-20261220051000/run.json`（**相对 carrier 根**）
+- `isolation.runDoc` = `.quay/coldstart/isolation/host/.quay/semantic-cache/warmup-projects/coldstart-isolation-c4-20261220052434/run.json`（**相对 carrier 根**）
 - `isolation.leakedCarriers` = **0**（扫描结果：3 个 workspace 共 10 个真实存在的载体，全部解析在自己 root 内）
 - `isolation.workspaces[]`（3 行，`workspaceScope` / `root` 各自唯一）：
   | name | workspaceScope | state | reason | broken | coverageComplete |
@@ -165,14 +165,14 @@ EXIT=0
   | iso-a | `ws:42d11405cdf80921` | `completed` | `null` | false | true |
   | iso-b | `ws:2e77bbb92eb02598` | `completed` | `null` | false | true |
   | iso-broken | `ws:4a538ed10107c936` | `failed` | `run state is 'failed' (no-progress); 160 of 160 frozen target(s) have no cached object` | **true** | false |
-- `preview`：`revisionId=prev:df55dfca931f744a362c49c416026a9752e7d84fa924ca29b81d97ede08a39d2`，`warmupSnapshotId=warmup-snap:2fa359c8df66977c6241271d5c2b910b4aee39a3ccc4ad4185bf60c5fdfedbe1`，`workspaceScope=ws:42d11405cdf80921`（= iso-a），`provisional=true`，`movedLatest=false`，`formalPublication.requiredBeforeLatest` 长度 1（「a full `quay report run --model` over a COMPLETE snapshot …」），`coverage={eligible:160,covered:160,pending:0,deferred:0,failed:0,tombstoned:0,dangling:0,ratio:1}`（七键闭合，`ratio=covered/eligible=1`）。
-- revision 文件：`<wt>/.quay/coldstart/isolation/ws-a/.quay/reports/previews/prev:df55dfca…dfedbe1.json`
+- `preview`：`revisionId=prev:0e92441d6aad470c3ef400c9b7b1954557dd3b6bd825346c39d50f752f97c057`，`warmupSnapshotId=warmup-snap:fe7cbc665e771c11e9e3b16d4ac9eab455e1bc77d45e1f7002a73f1eaea13d9f`，`workspaceScope=ws:42d11405cdf80921`（= iso-a），`provisional=true`，`movedLatest=false`，`formalPublication.requiredBeforeLatest` 长度 1（「a full `quay report run --model` over a COMPLETE snapshot …」），`coverage={eligible:160,covered:160,pending:0,deferred:0,failed:0,tombstoned:0,dangling:0,ratio:1}`（七键闭合，`ratio=covered/eligible=1`）。
+- revision 文件：`<wt>/.quay/coldstart/isolation/ws-a/.quay/reports/previews/prev:0e92441d…f97c057.json`
 
 判据（同一 cwd，从 goal record 读出，6545 chars）：
 
 ```
 $ bash /tmp/ac1008-criterion-real.sh
-{"workspaces":3,"broken":["iso-broken"],"revisionId":"prev:df55dfca…dfedbe1"}
+{"workspaces":3,"broken":["iso-broken"],"revisionId":"prev:0e92441d…f97c057"}
 CRITERION_EXIT=0
 $ git status --porcelain          # 空 —— 真跑产物全被既有 gitignore 覆盖
 ```
@@ -181,7 +181,7 @@ $ git status --porcelain          # 空 —— 真跑产物全被既有 gitignor
 
 ### AC3 — 反例矩阵在真跑载体上可复现
 
-把 AC2 载体 + `isolation.runDoc` + revision 文件与其 workspace 载体拷进 `/tmp/ac1008-ac3-PJdgL7/tree`（一次机械路径改写，control 也承受同样的改写），逐臂只改一处后跑**同一** criterion：
+把 AC2 载体 + `isolation.runDoc` + revision 文件与其 workspace 载体拷进 `/tmp/ac1008-ac3b-8lrb1X/tree`（一次机械路径改写，control 也承受同样的改写），逐臂只改一处后跑**同一** criterion：
 
 ```
 CONTROL (relocated, no mutation): exit=0 {"workspaces":3,"broken":["iso-broken"],…}
@@ -235,7 +235,10 @@ $ npx tsc -p tsconfig.json --noEmit
 EXIT=0
 ```
 
-**首轮 scoped gate 的 `PREBUILT_DIST_MISSING`（exit 3，not-evaluated，⛔ 不是 pass）**：worktree 无 `packages/*/dist`，按脚本提示在**本 worktree** 内真实 build + `sync-vendor --sync-dist` 后重跑 ⇒ exit 0。
+**两条环境读数（硬规则 3b：not-evaluated 与 warning 都不静默）**：
+
+1. **首轮 scoped gate 的 `PREBUILT_DIST_MISSING`（exit 3，not-evaluated，⛔ 不是 pass）**：worktree 无 `packages/*/dist`，按脚本提示在**本 worktree** 内真实 build + `sync-vendor --sync-dist` 后重跑 ⇒ exit 0。
+2. **`scripts/test.sh` 会把主检出的 `.quay` 刷进 worktree**（`refresh-worktree-quay.sh`），实测**覆盖掉 worktree 里的 `.quay/report-goal-920-coldstart.json`**；同一轮该脚本还报 `SNAPSHOT OVER BOUND — 926786524 bytes > REFRESH_SNAPSHOT_MAX_BYTES=536870912`（exit 3，`scripts/test.sh` 只记 WARNING 继续）。⇒ **AC2 的真跑必须排在 suite 之后**；本 Evidence 的 AC2/AC3 读数取自 suite 之后的最后一次真跑（`coldstart-isolation-c4-20261220052434`），两次真跑除 runId/revisionId 外逐字段相同（第一次为 `…20251000` / `prev:df55dfca…dfedbe1`）。
 
 ### ADR-007 未测轴
 
