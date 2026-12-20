@@ -2,7 +2,7 @@
 id: gap-meta-doc-evaluated
 title: AC-1007 must honor report validate's tri-state instead of folding a
   definitive invalid verdict into not-evaluated
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
