@@ -1,7 +1,7 @@
 ---
 id: AC-1027
 title: A claim protocol experiment records shadow decisions without claim side effects
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-924
 criterion: node --test plugin/test/claim-protocol-shadow.test.mjs
@@ -24,6 +24,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-20T21:11:34.028Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
