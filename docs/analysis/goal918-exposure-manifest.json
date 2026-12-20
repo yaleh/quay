@@ -1,0 +1,2896 @@
+{
+  "schema": "quay.goal918-exposure-manifest",
+  "version": 1,
+  "generatedAt": "2026-12-20T06:29:32.445Z",
+  "generatedBy": {
+    "script": "scripts/analysis/goal918-exposure-audit.mjs",
+    "scriptCodeSha": "1fcb8ff31b1cb788b3cb6950e57b826f4489e913",
+    "developSha": "2521c521d11df46701f38dafafa7f1173024cc30",
+    "carrierRoot": "/data/home/yale/work/quay/.quay",
+    "anchorPid": 4004666
+  },
+  "method": {
+    "codeShaDefinition": "for a file source: `git hash-object <path>` at generation time (content identity, re-hashable); for a git query source: the commit sha the query landed on. Recorded as provenance — `--check` compares READINGS, not blobs, because a source file may legitimately change later.",
+    "unknownRule": "a field is `unknown` only when the probe could not determine it; `unknown[]` is derived from the states, so it can never disagree with them.",
+    "carrierWitnessLimit": "`.quay/*.jsonl` carriers record no root and no process tree, so an execution produced by a task worktree's own scoped gate is indistinguishable from a production execution. A `measured` first-actual value is therefore the earliest instant at which a PRODUCTION execution could have been recorded — not proof that the first such record was production.",
+    "noProductionEvidenceRule": "`no-production-evidence` requires the carrier to start at or before the change's landing; otherwise the field is `unknown` with the coverage gap named (a carrier that starts later cannot turn absence into a measurement).",
+    "stateVocabulary": [
+      "measured",
+      "no-production-evidence",
+      "not-applicable",
+      "unknown"
+    ]
+  },
+  "windows": {
+    "baselineFrozen": {
+      "start": "2026-12-09T17:00:00.000Z",
+      "end": "2026-12-12T17:00:00.000Z",
+      "hours": 72,
+      "timezone": "UTC",
+      "artifact": "docs/analysis/execution-throughput-profile-72h.json",
+      "sourceRefs": [
+        "s1"
+      ]
+    },
+    "changeAnchor": {
+      "evaluated": true,
+      "iso": "2026-12-07T02:06:01.000Z",
+      "sha": "e61f18fe985878dd5b52f6ef8e3adedb0e34c676",
+      "taskId": "gap-meta-routinewatchdogms",
+      "derivedBy": "first done-flip commit on the target branch whose tasks/<id>.md frontmatter carries goal_ac: AC-9[5-6][0-9]",
+      "predicateWarning": {
+        "taskGoalAc": "AC-951",
+        "matchesPredicate": true,
+        "inExperimentSet": false
+      },
+      "clampedCandidateStart": "2026-12-12T17:00:00.000Z",
+      "clampedByBaseline": true,
+      "precedesBaseline": true,
+      "precedesFirstExperimentLandingHours": 94.216,
+      "firstExperimentLandedAt": "2026-12-11T00:19:00.000Z",
+      "firstExperimentDeployedAt": "2026-12-11T00:19:53.000Z",
+      "precedesFirstExperimentDeployHours": 94.231,
+      "predicateNote": "the anchor's own predicate (/^goal_ac: AC-9[5-6][0-9]/) matched gap-meta-routinewatchdogms whose goal_ac is AC-951, NOT any of AC-957..966 — the recorded \"change anchor\" is 94.216h before the first of these experiments landed",
+      "sourceRefs": [
+        "s2"
+      ]
+    },
+    "overlap": {
+      "evaluated": true,
+      "fromIso": "2026-12-09T17:00:00.000Z",
+      "toIso": "2026-12-12T17:00:00.000Z",
+      "hours": 72,
+      "cause": "the change anchor precedes the baseline start, so the whole frozen 72h baseline is also inside the 'since the change' window; the carrier clamps the candidate start to the baseline end to keep the arms disjoint",
+      "landedInsideBaselineWindow": [
+        {
+          "ac": "AC-957",
+          "deployedAt": "2026-12-11T00:19:53.000Z",
+          "mergedAt": "2026-12-11T00:19:00.000Z"
+        },
+        {
+          "ac": "AC-958",
+          "deployedAt": "2026-12-11T01:04:57.000Z",
+          "mergedAt": "2026-12-11T01:04:18.000Z"
+        },
+        {
+          "ac": "AC-959",
+          "deployedAt": "2026-12-11T01:16:19.000Z",
+          "mergedAt": "2026-12-11T01:14:19.000Z"
+        },
+        {
+          "ac": "AC-960",
+          "deployedAt": "2026-12-11T00:55:15.000Z",
+          "mergedAt": "2026-12-11T00:54:35.000Z"
+        },
+        {
+          "ac": "AC-961",
+          "deployedAt": "2026-12-11T06:01:57.000Z",
+          "mergedAt": "2026-12-11T06:01:11.000Z"
+        },
+        {
+          "ac": "AC-962",
+          "deployedAt": "2026-12-11T05:00:01.000Z",
+          "mergedAt": "2026-12-11T04:59:01.000Z"
+        },
+        {
+          "ac": "AC-963",
+          "deployedAt": "2026-12-11T04:05:51.000Z",
+          "mergedAt": "2026-12-11T04:05:18.000Z"
+        },
+        {
+          "ac": "AC-964",
+          "deployedAt": "2026-12-11T04:41:43.000Z",
+          "mergedAt": "2026-12-11T04:39:49.000Z"
+        },
+        {
+          "ac": "AC-965",
+          "deployedAt": "2026-12-12T05:53:51.000Z",
+          "mergedAt": "2026-12-12T05:53:10.000Z"
+        },
+        {
+          "ac": "AC-966",
+          "deployedAt": "2026-12-12T07:18:23.000Z",
+          "mergedAt": "2026-12-12T07:17:35.000Z"
+        }
+      ],
+      "sourceRefs": [
+        "s1",
+        "s2"
+      ]
+    }
+  },
+  "headlineReading": {
+    "artifact": ".quay/throughput-ab.json",
+    "evaluated": true,
+    "generatedAt": "2026-12-20T05:57:13.403Z",
+    "verdict": "not-achieved",
+    "caliber": "relative improvement of accepted landed tasks/h over the frozen 72h baseline; bootstrap 95% CI; exit threshold +10%",
+    "recordedValues": {
+      "relativeImprovement": -0.3413943813181021,
+      "relativeCiLow": -0.5517212538737922,
+      "relativeCiHigh": -0.13413711423916636,
+      "baselineRate": 1.611111
+    },
+    "preservedAsIs": true,
+    "note": "this audit does NOT re-measure, re-threshold or rewrite the headline reading; the carrier is quoted verbatim and the proposal's -33% shorthand is left as its own record"
+  },
+  "initialFindings": [
+    {
+      "id": "F1-anchor-misses-the-experiment-set",
+      "status": "hypothesis",
+      "statement": "The A/B carrier's mechanically derived change anchor is a task whose goal_ac is AC-951, not any of AC-957..966, so the 'since the change' window starts ~94h before the first of these experiments landed.",
+      "evidence": [
+        "windows.changeAnchor",
+        "rows[].anchorDelta.mergedDeltaHours"
+      ],
+      "needsVerification": "confirm AC-951 was not itself a GOAL-918 throughput change, and whether the anchor predicate should be narrowed to the experiment AC set"
+    },
+    {
+      "id": "F2-baseline-window-contains-the-changes",
+      "status": "hypothesis",
+      "statement": "Every GOAL-918 experiment in this manifest landed inside the FROZEN baseline window (2026-12-09T17:00Z..2026-12-12T17:00Z), so the baseline arm is not change-free.",
+      "evidence": [
+        "windows.overlap.landedInsideBaselineWindow",
+        "rows[].anchorDelta.landedInsideBaselineWindow"
+      ],
+      "needsVerification": "decide whether the frozen baseline must be re-frozen at a change-free window before any before/after reading is quoted"
+    },
+    {
+      "id": "F3-merge-is-not-effective",
+      "status": "hypothesis",
+      "statement": "The gap between the change reaching the driver's checkout and its first witnessed production execution is not uniform: AC-960 shows 7.9h and AC-998 29.0h, consistent with a driver restart being required for code changes.",
+      "evidence": [
+        "rows[].deployedSha.at",
+        "rows[].firstActualExecutionAt.value"
+      ],
+      "needsVerification": "correlate those instants with driver/anchor start times recorded outside these carriers"
+    },
+    {
+      "id": "F4-landed-but-never-switched-on",
+      "status": "hypothesis",
+      "statement": "Four experiments are landed with their production switch off (AC-959, AC-961, AC-964, AC-966), and AC-962 is opt-in with no event-mode evidence, so their production exposure is zero — a before/after comparison over this window cannot attribute anything to them.",
+      "evidence": [
+        "rows[].effectiveConfig",
+        "rows[].firstActualExecutionAt",
+        "rows[].artifactCheck"
+      ],
+      "needsVerification": "confirm each decision artifact's switch value is still the value a reader would take as `off` today"
+    },
+    {
+      "id": "F5-two-mechanisms-have-no-witness",
+      "status": "hypothesis",
+      "statement": "AC-961 and AC-964 have no carrier that would record the mechanism running, so 'first actual execution' is unknown rather than zero.",
+      "evidence": [
+        "rows[AC-961].firstActualExecutionAt",
+        "rows[AC-964].firstActualExecutionAt"
+      ],
+      "needsVerification": "add a witness field to the round record (or accept the gap permanently and stop quoting these two as measurable)"
+    }
+  ],
+  "coverage": {
+    "goal918Criterion": {
+      "status": "active",
+      "achievedAt": "2026-12-11T03:53:16.985Z"
+    }
+  },
+  "rows": [
+    {
+      "ac": "AC-957",
+      "task": "gap-exec-profile-72h-critical-path",
+      "change": "frozen 72h execution-throughput baseline (read-only instrument)",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-11T00:25:43.112Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-11T00:25:43.112Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-11T00:25:43.112Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-11T00:19:00.000Z",
+        "taskDoneFlipSha": "f4f488f456d1300e8c2c89b8f0aeab5aa8966400",
+        "sourceRefs": [
+          "s3"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-11T00:19:00.000Z",
+        "sha": "f4f488f456d1300e8c2c89b8f0aeab5aa8966400",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s4"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "9ed166dc80865fa230dcfb5067ede6cdf9a0a454",
+        "at": "2026-12-11T00:19:53.000Z",
+        "previousAuthorReflogSha": "73fcea5b4007b9ebc06cdb379d54979e9f32c9d3",
+        "previousAuthorReflogAt": "2026-12-11T00:12:20.000Z",
+        "reflogEntriesScanned": 1,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s5"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "gate": null,
+          "envReads": 0,
+          "artifactOnly": false
+        },
+        "definition": "the changed code paths read no environment variable — there is no config/env gate to be effective or stale",
+        "sourceRefs": [
+          "s6"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "not-applicable",
+        "value": null,
+        "reason": "read-only analysis instrument — it has no production execution path; the artifact IS the reading",
+        "artifact": "docs/analysis/execution-throughput-profile-72h.json",
+        "artifactPresent": true,
+        "sourceRefs": [
+          "s7"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": null,
+      "sources": [
+        {
+          "id": "s3",
+          "kind": "goal-criterion",
+          "source": "goals/AC-957-exec-profile-近-72h-三项目原始日志分阶段-p50-p95-landed-tasks-h-retry-s.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-10T23:43:31.595Z)",
+          "window": {
+            "from": "2026-12-10T23:43:31.595Z",
+            "to": "2026-12-11T00:25:43.112Z",
+            "kind": "span"
+          },
+          "codeSha": "c6e87d0818e18e1991b621bcbd8309b83639a2d1",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s4",
+          "kind": "git-commit",
+          "source": "tasks/gap-exec-profile-72h-critical-path.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-exec-profile-72h-critical-path.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-11T00:19:00.000Z",
+            "kind": "span"
+          },
+          "codeSha": "f4f488f456d1300e8c2c89b8f0aeab5aa8966400",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s5",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T00:19:00.000Z whose commit contains f4f488f456d1300e8c2c89b8f0aeab5aa8966400 (scanned 1 of 8556)",
+          "window": {
+            "from": "2026-12-11T00:12:20.000Z",
+            "to": "2026-12-11T00:19:53.000Z",
+            "kind": "span"
+          },
+          "codeSha": "9ed166dc80865fa230dcfb5067ede6cdf9a0a454",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s6",
+          "kind": "code-env-gate",
+          "source": "plugin/scripts/execution-throughput-profile.ts",
+          "query": "grep -c process.env over plugin/scripts/execution-throughput-profile.ts",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "040e30f98557b23e26afe6590b794b9ec4326535",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s7",
+          "kind": "none-read-only",
+          "source": "docs/analysis/execution-throughput-profile-72h.json",
+          "query": "JSON.parse(docs/analysis/execution-throughput-profile-72h.json)",
+          "window": {
+            "from": "2026-12-11T00:19:00.000Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "88bd5d30d11949e388c736903926ad4802ba8e7f",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 94.216,
+        "deployedDeltaHours": 94.231,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": true
+      }
+    },
+    {
+      "ac": "AC-958",
+      "task": "gap-dispatch-gap-slot-to-dispatch",
+      "change": "slot-release→dispatch gap profile (read-only instrument)",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-11T01:09:04.646Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-11T01:09:04.646Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-11T01:09:04.646Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-11T01:04:18.000Z",
+        "taskDoneFlipSha": "2195fc976aa7f90dccbf4f34810defa16babe3ef",
+        "sourceRefs": [
+          "s8"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-11T01:04:18.000Z",
+        "sha": "2195fc976aa7f90dccbf4f34810defa16babe3ef",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s9"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "661f05a5d1152c6630ec09acc7cf4cb865b1220f",
+        "at": "2026-12-11T01:04:57.000Z",
+        "previousAuthorReflogSha": "bb25820ff70d1827ffb432835f52d98c93ab0823",
+        "previousAuthorReflogAt": "2026-12-11T01:02:33.000Z",
+        "reflogEntriesScanned": 1,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s10"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "gate": null,
+          "envReads": 0,
+          "artifactOnly": false
+        },
+        "definition": "the changed code paths read no environment variable — there is no config/env gate to be effective or stale",
+        "sourceRefs": [
+          "s11"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "not-applicable",
+        "value": null,
+        "reason": "read-only analysis instrument — it has no production execution path; the artifact IS the reading",
+        "artifact": "docs/analysis/dispatch-gap-72h.json",
+        "artifactPresent": true,
+        "sourceRefs": [
+          "s12"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": null,
+      "sources": [
+        {
+          "id": "s8",
+          "kind": "goal-criterion",
+          "source": "goals/AC-958-dispatch-gap-slot-释放-派发延迟-50s-轮询-分支-touches-阻塞分解.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-10T23:43:32.830Z)",
+          "window": {
+            "from": "2026-12-10T23:43:32.830Z",
+            "to": "2026-12-11T01:09:04.646Z",
+            "kind": "span"
+          },
+          "codeSha": "9afcb4ee485585edc38ca78e5d2d9b78e713977c",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s9",
+          "kind": "git-commit",
+          "source": "tasks/gap-dispatch-gap-slot-to-dispatch.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-dispatch-gap-slot-to-dispatch.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-11T01:04:18.000Z",
+            "kind": "span"
+          },
+          "codeSha": "2195fc976aa7f90dccbf4f34810defa16babe3ef",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s10",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T01:04:18.000Z whose commit contains 2195fc976aa7f90dccbf4f34810defa16babe3ef (scanned 1 of 8556)",
+          "window": {
+            "from": "2026-12-11T01:02:33.000Z",
+            "to": "2026-12-11T01:04:57.000Z",
+            "kind": "span"
+          },
+          "codeSha": "661f05a5d1152c6630ec09acc7cf4cb865b1220f",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s11",
+          "kind": "code-env-gate",
+          "source": "plugin/scripts/dispatch-gap-profile.ts",
+          "query": "grep -c process.env over plugin/scripts/dispatch-gap-profile.ts",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "b3a5b965ae24c7fd23249fdcbbe25d548ad8769e",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s12",
+          "kind": "none-read-only",
+          "source": "docs/analysis/dispatch-gap-72h.json",
+          "query": "JSON.parse(docs/analysis/dispatch-gap-72h.json)",
+          "window": {
+            "from": "2026-12-11T01:04:18.000Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "55ee8a81a540e20c874fb02f6396960b147fefba",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 94.971,
+        "deployedDeltaHours": 94.982,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": true
+      }
+    },
+    {
+      "ac": "AC-959",
+      "task": "gap-selector-fastpath-deterministic-replay",
+      "change": "deterministic selector fast path (single candidate / forced override)",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-10T23:48:04.528Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-10T23:48:04.528Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-10T23:48:04.528Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-11T01:14:19.000Z",
+        "taskDoneFlipSha": "a2d7520399f2e03a0cb408db69ff424f890b4a4e",
+        "sourceRefs": [
+          "s13"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-11T01:14:19.000Z",
+        "sha": "a2d7520399f2e03a0cb408db69ff424f890b4a4e",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s14"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "c5a9b3eaa831065a1d15327e2a140fca52c89f46",
+        "at": "2026-12-11T01:16:19.000Z",
+        "previousAuthorReflogSha": "4c28bb65c38d29ef879050212e233f66654f4ae4",
+        "previousAuthorReflogAt": "2026-12-11T01:14:48.000Z",
+        "reflogEntriesScanned": 2,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s15"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "gate": "QUAY_SELECTOR_FASTPATH",
+          "default": "off",
+          "productionValue": "unset",
+          "envReads": 20
+        },
+        "definition": "code default = off; production value read from the live driver environment at generation time",
+        "sourceRefs": [
+          "s16",
+          "s17"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "no-production-evidence",
+        "value": null,
+        "witness": "a dispatch whose selector_reason carries `fast-path/single-candidate` or `fast-path/deterministic-override`",
+        "matches": 0,
+        "coverage": {
+          "from": "2026-12-11T01:16:19.000Z",
+          "to": "2026-12-20T06:20:47.058Z",
+          "complete": true
+        },
+        "sourceRefs": [
+          "s18",
+          "s19"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": {
+        "path": "docs/analysis/selector-fastpath-replay.json",
+        "pointer": "throughput.production_default_switched",
+        "expected": false,
+        "actual": false,
+        "ok": true,
+        "sourceRef": "s19",
+        "reason": null
+      },
+      "sources": [
+        {
+          "id": "s13",
+          "kind": "goal-criterion",
+          "source": "goals/AC-959-selector-fastpath-单候选-确定性-override-快路-正确-repo-root-与-replay.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-10T23:43:34.072Z)",
+          "window": {
+            "from": "2026-12-10T23:43:34.072Z",
+            "to": "2026-12-10T23:48:04.528Z",
+            "kind": "span"
+          },
+          "codeSha": "a1cc0862a5f10a1a0b3afccd4cb05b4a0846bab0",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s14",
+          "kind": "git-commit",
+          "source": "tasks/gap-selector-fastpath-deterministic-replay.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-selector-fastpath-deterministic-replay.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-11T01:14:19.000Z",
+            "kind": "span"
+          },
+          "codeSha": "a2d7520399f2e03a0cb408db69ff424f890b4a4e",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s15",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T01:14:19.000Z whose commit contains a2d7520399f2e03a0cb408db69ff424f890b4a4e (scanned 2 of 8556)",
+          "window": {
+            "from": "2026-12-11T01:14:48.000Z",
+            "to": "2026-12-11T01:16:19.000Z",
+            "kind": "span"
+          },
+          "codeSha": "c5a9b3eaa831065a1d15327e2a140fca52c89f46",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s16",
+          "kind": "code-env-gate",
+          "source": "plugin/scripts/driver-runtime.ts",
+          "query": "grep -c process.env over plugin/scripts/driver-runtime.ts; gate token QUAY_SELECTOR_FASTPATH",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "1cf8b06b27e602dfd528f0dcb721d3d6c5400e64",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s17",
+          "kind": "process-env",
+          "source": "/proc/4004666/environ",
+          "query": "is QUAY_SELECTOR_FASTPATH present in the live driver environment?",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s18",
+          "kind": "production-carrier",
+          "source": ".quay/worker-outcome.jsonl",
+          "query": "scan worker-outcome.jsonl for predicate selector-fast-path at ts >= 2026-12-11T01:16:19.000Z",
+          "window": {
+            "from": "2026-12-11T01:16:19.000Z",
+            "to": "2026-12-20T06:20:47.058Z",
+            "kind": "span"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-08-23T07:54:29.704Z → 2026-12-20T06:20:47.058Z (0 match(es) in window)"
+        },
+        {
+          "id": "s19",
+          "kind": "decision-artifact",
+          "source": "docs/analysis/selector-fastpath-replay.json",
+          "query": "JSON pointer throughput.production_default_switched === false",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": "262215ec681ce77aa6ee4884d8b95c460e7d56c1",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 95.138,
+        "deployedDeltaHours": 95.172,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": true
+      }
+    },
+    {
+      "ac": "AC-960",
+      "task": "gap-early-gate-ratchet-import-boundary",
+      "change": "import-boundary check ratcheted ahead of the expensive suite phases",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-11T01:10:01.700Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-11T01:10:01.700Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-11T01:10:01.700Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-11T00:54:35.000Z",
+        "taskDoneFlipSha": "ea82dc2462e77fe5df7acb9981aee6a4b0d87919",
+        "sourceRefs": [
+          "s20"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-11T00:54:35.000Z",
+        "sha": "ea82dc2462e77fe5df7acb9981aee6a4b0d87919",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s21"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "ab9640a078042f8d55550b322870226234d0c4eb",
+        "at": "2026-12-11T00:55:15.000Z",
+        "previousAuthorReflogSha": "42fd40ea51c0f18b1262cb8365557bed36736bb8",
+        "previousAuthorReflogAt": "2026-12-11T00:54:28.000Z",
+        "reflogEntriesScanned": 1,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s22"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "anchor": "plugin/scripts/runner-static-gate.ts:@early-gate",
+          "hits": 4,
+          "gate": "always-on"
+        },
+        "definition": "the mechanism is on the unconditional production path (no env/flag gate) — it executes on every invocation",
+        "sourceRefs": [
+          "s23"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "measured",
+        "value": "2026-12-11T08:51:03.000Z",
+        "witness": "a recorded `early-import-graph-check` run (the ratcheted checker actually executing)",
+        "match": "{\"name\":\"early-import-graph-check\",\"ms\":701,\"n\":1,\"load\":20.91,\"at\":\"2026-12-11T08:51:03Z\",\"verdict\":\"pass\"}",
+        "coverage": {
+          "from": "2026-12-11T00:55:15.000Z",
+          "to": "2026-12-20T06:29:34.934Z",
+          "complete": true
+        },
+        "sourceRefs": [
+          "s24"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": null,
+      "sources": [
+        {
+          "id": "s20",
+          "kind": "goal-criterion",
+          "source": "goals/AC-960-early-gate-ratchet-import-边界前移并用-ac230-形态做真实历史双向复现.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-10T23:43:35.274Z)",
+          "window": {
+            "from": "2026-12-10T23:43:35.274Z",
+            "to": "2026-12-11T01:10:01.700Z",
+            "kind": "span"
+          },
+          "codeSha": "3119fa6cb8420d6d50598b3b0dcc36a56ca6dcce",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s21",
+          "kind": "git-commit",
+          "source": "tasks/gap-early-gate-ratchet-import-boundary.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-early-gate-ratchet-import-boundary.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-11T00:54:35.000Z",
+            "kind": "span"
+          },
+          "codeSha": "ea82dc2462e77fe5df7acb9981aee6a4b0d87919",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s22",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T00:54:35.000Z whose commit contains ea82dc2462e77fe5df7acb9981aee6a4b0d87919 (scanned 1 of 8556)",
+          "window": {
+            "from": "2026-12-11T00:54:28.000Z",
+            "to": "2026-12-11T00:55:15.000Z",
+            "kind": "span"
+          },
+          "codeSha": "ab9640a078042f8d55550b322870226234d0c4eb",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s23",
+          "kind": "code-anchor",
+          "source": "plugin/scripts/runner-static-gate.ts",
+          "query": "lines containing @early-gate in plugin/scripts/runner-static-gate.ts",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "8b69fe6743130947f64bab64df0a9953047fcf4c",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s24",
+          "kind": "production-carrier",
+          "source": ".quay/checker-cost.jsonl",
+          "query": "scan checker-cost.jsonl for predicate checker-early-import-graph-check at ts >= 2026-12-11T00:55:15.000Z",
+          "window": {
+            "from": "2026-12-11T00:55:15.000Z",
+            "to": "2026-12-20T06:29:34.934Z",
+            "kind": "span"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-08-11T09:30:19.000Z → 2026-12-20T06:29:34.934Z (5 match(es) in window)"
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 94.809,
+        "deployedDeltaHours": 94.821,
+        "firstActualDeltaHours": 102.751,
+        "landedInsideBaselineWindow": true
+      }
+    },
+    {
+      "ac": "AC-961",
+      "task": "gap-prompt-compact-driver-retry-packet",
+      "change": "compact worker prompt / retry packet",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-10T23:48:14.162Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-10T23:48:14.162Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-10T23:48:14.162Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-11T06:01:11.000Z",
+        "taskDoneFlipSha": "98af0d9105386db7bba353e40d026cae06fa27e9",
+        "sourceRefs": [
+          "s25"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-11T06:01:11.000Z",
+        "sha": "98af0d9105386db7bba353e40d026cae06fa27e9",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s26"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "0b411bce160b27e8ae13cd9fcec6b9adee38e40c",
+        "at": "2026-12-11T06:01:57.000Z",
+        "previousAuthorReflogSha": "6296db8e1f15cedae4d1dd2e1f696b9b34f5e294",
+        "previousAuthorReflogAt": "2026-12-11T05:53:10.000Z",
+        "reflogEntriesScanned": 1,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s27"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "gate": "QUAY_WORKER_PROMPT_PACKET",
+          "default": "off",
+          "productionValue": "unset",
+          "envReads": 8
+        },
+        "definition": "code default = off; production value read from the live driver environment at generation time",
+        "sourceRefs": [
+          "s28",
+          "s29"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "unknown",
+        "value": null,
+        "reason": "no carrier records prompt-packet rendering (worker-outcome records dispatch, not prompt shape); the gate is unset in the live driver but absence of a positive marker is NOT observable ⇒ unknown, not zero"
+      },
+      "unknown": [
+        {
+          "field": "firstActualExecutionAt",
+          "reason": "no carrier records prompt-packet rendering (worker-outcome records dispatch, not prompt shape); the gate is unset in the live driver but absence of a positive marker is NOT observable ⇒ unknown, not zero"
+        }
+      ],
+      "checks": [],
+      "artifactCheck": {
+        "path": "docs/analysis/prompt-compact-replay.json",
+        "pointer": "summary.decision",
+        "expected": "maintain",
+        "actual": "maintain",
+        "ok": true,
+        "sourceRef": "s30",
+        "reason": null
+      },
+      "sources": [
+        {
+          "id": "s25",
+          "kind": "goal-criterion",
+          "source": "goals/AC-961-prompt-compact-机械化-driver-prompt-与-retry-packet-缩短上下文但保留失败证据.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-10T23:43:36.477Z)",
+          "window": {
+            "from": "2026-12-10T23:43:36.477Z",
+            "to": "2026-12-10T23:48:14.162Z",
+            "kind": "span"
+          },
+          "codeSha": "9e65141bfb902ca7d726c84d187073e4a3320830",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s26",
+          "kind": "git-commit",
+          "source": "tasks/gap-prompt-compact-driver-retry-packet.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-prompt-compact-driver-retry-packet.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-11T06:01:11.000Z",
+            "kind": "span"
+          },
+          "codeSha": "98af0d9105386db7bba353e40d026cae06fa27e9",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s27",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T06:01:11.000Z whose commit contains 98af0d9105386db7bba353e40d026cae06fa27e9 (scanned 1 of 8556)",
+          "window": {
+            "from": "2026-12-11T05:53:10.000Z",
+            "to": "2026-12-11T06:01:57.000Z",
+            "kind": "span"
+          },
+          "codeSha": "0b411bce160b27e8ae13cd9fcec6b9adee38e40c",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s28",
+          "kind": "code-env-gate",
+          "source": "plugin/scripts/worker-driver.ts",
+          "query": "grep -c process.env over plugin/scripts/worker-driver.ts; gate token QUAY_WORKER_PROMPT_PACKET",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "029514802833e0658df10bf0c87d7a3e95f2cd65",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s29",
+          "kind": "process-env",
+          "source": "/proc/4004666/environ",
+          "query": "is QUAY_WORKER_PROMPT_PACKET present in the live driver environment?",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s30",
+          "kind": "decision-artifact",
+          "source": "docs/analysis/prompt-compact-replay.json",
+          "query": "JSON pointer summary.decision === \"maintain\"",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": "360760dd7501bb9f3caff4abc6f318381193c7b3",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 99.919,
+        "deployedDeltaHours": 99.932,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": true
+      }
+    },
+    {
+      "ac": "AC-962",
+      "task": "gap-event-dispatch-wakeup-fallback",
+      "change": "event-driven dispatch wake with bounded polling fallback",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-10T23:48:19.410Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-10T23:48:19.410Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-10T23:48:19.410Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-11T04:59:01.000Z",
+        "taskDoneFlipSha": "2cc72687edd21539d0255be1d2b34671ca80f1aa",
+        "sourceRefs": [
+          "s31"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-11T04:59:01.000Z",
+        "sha": "2cc72687edd21539d0255be1d2b34671ca80f1aa",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s32"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "680f48b849e3370d041902dafc33b4a99fbcd8e0",
+        "at": "2026-12-11T05:00:01.000Z",
+        "previousAuthorReflogSha": "09d3995a256f60fd8f4ce9de3a5a24a21f08f3d7",
+        "previousAuthorReflogAt": "2026-12-11T04:55:48.000Z",
+        "reflogEntriesScanned": 1,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s33"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "gate": "--dispatch-wake-mode",
+          "default": "polling",
+          "productionValue": "unset",
+          "envReads": 0
+        },
+        "definition": "code default = polling; production value read from the live driver environment at generation time",
+        "sourceRefs": [
+          "s34",
+          "s35"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "unknown",
+        "value": null,
+        "reason": "carrier worker-round.jsonl starts at 2026-12-15T10:38:13.152Z, AFTER the change landed (2026-12-11T05:00:01.000Z) ⇒ \"no match\" is not a measurement for the uncovered part",
+        "coverage": {
+          "from": "2026-12-11T05:00:01.000Z",
+          "to": "2026-12-20T06:25:56.454Z",
+          "complete": false
+        },
+        "sourceRefs": [
+          "s36",
+          "s37"
+        ]
+      },
+      "unknown": [
+        {
+          "field": "firstActualExecutionAt",
+          "reason": "carrier worker-round.jsonl starts at 2026-12-15T10:38:13.152Z, AFTER the change landed (2026-12-11T05:00:01.000Z) ⇒ \"no match\" is not a measurement for the uncovered part"
+        }
+      ],
+      "checks": [],
+      "artifactCheck": {
+        "path": "docs/analysis/event-dispatch-replay.json",
+        "pointer": "production_switch.eventModeEnabled",
+        "expected": false,
+        "actual": false,
+        "ok": true,
+        "sourceRef": "s37",
+        "reason": null
+      },
+      "sources": [
+        {
+          "id": "s31",
+          "kind": "goal-criterion",
+          "source": "goals/AC-962-event-dispatch-事件唤醒派发并保留有界轮询-fallback.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-10T23:43:37.724Z)",
+          "window": {
+            "from": "2026-12-10T23:43:37.724Z",
+            "to": "2026-12-10T23:48:19.410Z",
+            "kind": "span"
+          },
+          "codeSha": "b23192156877517b04aef91bce63ff0f0739a84a",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s32",
+          "kind": "git-commit",
+          "source": "tasks/gap-event-dispatch-wakeup-fallback.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-event-dispatch-wakeup-fallback.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-11T04:59:01.000Z",
+            "kind": "span"
+          },
+          "codeSha": "2cc72687edd21539d0255be1d2b34671ca80f1aa",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s33",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T04:59:01.000Z whose commit contains 2cc72687edd21539d0255be1d2b34671ca80f1aa (scanned 1 of 8556)",
+          "window": {
+            "from": "2026-12-11T04:55:48.000Z",
+            "to": "2026-12-11T05:00:01.000Z",
+            "kind": "span"
+          },
+          "codeSha": "680f48b849e3370d041902dafc33b4a99fbcd8e0",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s34",
+          "kind": "code-env-gate",
+          "source": "plugin/scripts/worker-config.ts",
+          "query": "grep -c process.env over plugin/scripts/worker-config.ts; gate token --dispatch-wake-mode",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "9d9491d59c884d6850b52b7f0bbfb6c5e98e1f0d",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s35",
+          "kind": "process-env",
+          "source": "/proc/4004666/environ",
+          "query": "is --dispatch-wake-mode present in the live driver environment?",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s36",
+          "kind": "production-carrier",
+          "source": ".quay/worker-round.jsonl",
+          "query": "scan worker-round.jsonl for predicate dispatch-wake-object at ts >= 2026-12-11T05:00:01.000Z",
+          "window": {
+            "from": "2026-12-15T10:38:13.152Z",
+            "to": "2026-12-20T06:25:56.454Z",
+            "kind": "span"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-12-15T10:38:13.152Z → 2026-12-20T06:25:56.454Z (0 match(es) in window)"
+        },
+        {
+          "id": "s37",
+          "kind": "decision-artifact",
+          "source": "docs/analysis/event-dispatch-replay.json",
+          "query": "JSON pointer production_switch.eventModeEnabled === false",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": "c4ff50e8a7dbf91aa7149cfbfbabfc79b28ad3aa",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 98.883,
+        "deployedDeltaHours": 98.9,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": true
+      }
+    },
+    {
+      "ac": "AC-963",
+      "task": "gap-shell-bench-bash-dash-direct-exec",
+      "change": "per-call-site shell direct-exec decision",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-11T04:10:34.725Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-11T04:10:34.725Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-11T04:10:34.725Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-11T04:05:18.000Z",
+        "taskDoneFlipSha": "003f0ad2755ebd5033c110e932a7f9acc62b3d0b",
+        "sourceRefs": [
+          "s38"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-11T04:05:18.000Z",
+        "sha": "003f0ad2755ebd5033c110e932a7f9acc62b3d0b",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s39"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "be8a547f3953e5c75d0acfec9ef36fc282a838b0",
+        "at": "2026-12-11T04:05:51.000Z",
+        "previousAuthorReflogSha": "1ac08188540e63f4b35b9b1b8b413c3491b8b3ea",
+        "previousAuthorReflogAt": "2026-12-11T03:59:36.000Z",
+        "reflogEntriesScanned": 1,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s40"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "gate": null,
+          "envReads": 3,
+          "artifactOnly": true
+        },
+        "definition": "the changed code paths read process.env on 3 line(s); no named gate applies here",
+        "sourceRefs": [
+          "s41"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "not-applicable",
+        "value": null,
+        "reason": "the artifact records implementedCallSiteChanges=0 / globalReplacementCount=0 and `maintain` at all 10 sites — no production call site changed, so there is nothing new to execute",
+        "artifact": "docs/analysis/shell-exec-bench.json",
+        "artifactPresent": true,
+        "sourceRefs": [
+          "s42",
+          "s43"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": {
+        "path": "docs/analysis/shell-exec-bench.json",
+        "pointer": "globalReplacementCount",
+        "expected": 0,
+        "actual": 0,
+        "ok": true,
+        "sourceRef": "s43",
+        "reason": null
+      },
+      "sources": [
+        {
+          "id": "s38",
+          "kind": "goal-criterion",
+          "source": "goals/AC-963-shell-bench-bash-dash-direct-exec-实测-按调用点决策且不做全局替换.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-10T23:43:38.915Z)",
+          "window": {
+            "from": "2026-12-10T23:43:38.915Z",
+            "to": "2026-12-11T04:10:34.725Z",
+            "kind": "span"
+          },
+          "codeSha": "93d5e66cbd01b4d69eb5cbefe4129adeb55e4847",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s39",
+          "kind": "git-commit",
+          "source": "tasks/gap-shell-bench-bash-dash-direct-exec.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-shell-bench-bash-dash-direct-exec.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-11T04:05:18.000Z",
+            "kind": "span"
+          },
+          "codeSha": "003f0ad2755ebd5033c110e932a7f9acc62b3d0b",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s40",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T04:05:18.000Z whose commit contains 003f0ad2755ebd5033c110e932a7f9acc62b3d0b (scanned 1 of 8556)",
+          "window": {
+            "from": "2026-12-11T03:59:36.000Z",
+            "to": "2026-12-11T04:05:51.000Z",
+            "kind": "span"
+          },
+          "codeSha": "be8a547f3953e5c75d0acfec9ef36fc282a838b0",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s41",
+          "kind": "code-env-gate",
+          "source": "plugin/scripts/shell-exec-bench.ts",
+          "query": "grep -c process.env over plugin/scripts/shell-exec-bench.ts; artifact-only change (no runtime gate)",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "8c173aeb41788885232ca58026863e4aafe1171b",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s42",
+          "kind": "none-read-only",
+          "source": "docs/analysis/shell-exec-bench.json",
+          "query": "JSON.parse(docs/analysis/shell-exec-bench.json)",
+          "window": {
+            "from": "2026-12-11T04:05:18.000Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "eb20af80c51e475c386a81a4f15c83f9b4ffbcd5",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s43",
+          "kind": "decision-artifact",
+          "source": "docs/analysis/shell-exec-bench.json",
+          "query": "JSON pointer globalReplacementCount === 0",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": "eb20af80c51e475c386a81a4f15c83f9b4ffbcd5",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 97.988,
+        "deployedDeltaHours": 97.997,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": true
+      }
+    },
+    {
+      "ac": "AC-964",
+      "task": "gap-suite-parallel-shard-binding",
+      "change": "parallel suite shards bound to a base/candidate certificate",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-10T23:49:00.062Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-10T23:49:00.062Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-10T23:49:00.062Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-11T04:39:49.000Z",
+        "taskDoneFlipSha": "e879b32eb32f04d5e404345becadf529230a791b",
+        "sourceRefs": [
+          "s44"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-11T04:39:49.000Z",
+        "sha": "e879b32eb32f04d5e404345becadf529230a791b",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s45"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "441d5c98d82ecc1443714a1e7942cf28b4aa89e8",
+        "at": "2026-12-11T04:41:43.000Z",
+        "previousAuthorReflogSha": "8772083ab90499d62d2fa7c1f13511769ef280d0",
+        "previousAuthorReflogAt": "2026-12-11T04:40:48.000Z",
+        "reflogEntriesScanned": 2,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s46"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "gate": "QUAY_SUITE_SHARDS",
+          "default": "off",
+          "productionValue": "unset",
+          "envReads": 18
+        },
+        "definition": "code default = off; production value read from the live driver environment at generation time",
+        "sourceRefs": [
+          "s47",
+          "s48"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "unknown",
+        "value": null,
+        "reason": "no carrier records the shard count per suite run (per-task-suite-records has no shard field); the gate is opt-in and unset, but absence is not observable ⇒ unknown"
+      },
+      "unknown": [
+        {
+          "field": "firstActualExecutionAt",
+          "reason": "no carrier records the shard count per suite run (per-task-suite-records has no shard field); the gate is opt-in and unset, but absence is not observable ⇒ unknown"
+        }
+      ],
+      "checks": [],
+      "artifactCheck": {
+        "path": "docs/analysis/suite-parallel-ab.json",
+        "pointer": "ac5_decision.wall_p95_gate.passed",
+        "expected": false,
+        "actual": false,
+        "ok": true,
+        "sourceRef": "s49",
+        "reason": null
+      },
+      "sources": [
+        {
+          "id": "s44",
+          "kind": "goal-criterion",
+          "source": "goals/AC-964-suite-parallel-shard-并行与-base-candidate-config-绑定证据.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-10T23:43:40.112Z)",
+          "window": {
+            "from": "2026-12-10T23:43:40.112Z",
+            "to": "2026-12-10T23:49:00.062Z",
+            "kind": "span"
+          },
+          "codeSha": "490f12ff6c37a76cc43816df1a1e9924eeb5e0cf",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s45",
+          "kind": "git-commit",
+          "source": "tasks/gap-suite-parallel-shard-binding.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-suite-parallel-shard-binding.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-11T04:39:49.000Z",
+            "kind": "span"
+          },
+          "codeSha": "e879b32eb32f04d5e404345becadf529230a791b",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s46",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T04:39:49.000Z whose commit contains e879b32eb32f04d5e404345becadf529230a791b (scanned 2 of 8556)",
+          "window": {
+            "from": "2026-12-11T04:40:48.000Z",
+            "to": "2026-12-11T04:41:43.000Z",
+            "kind": "span"
+          },
+          "codeSha": "441d5c98d82ecc1443714a1e7942cf28b4aa89e8",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s47",
+          "kind": "code-env-gate",
+          "source": "plugin/scripts/suite-scheduler.ts",
+          "query": "grep -c process.env over plugin/scripts/suite-scheduler.ts; gate token QUAY_SUITE_SHARDS",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "4d0a1751b3a9dc4d97726848a55594c37374c725",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s48",
+          "kind": "process-env",
+          "source": "/proc/4004666/environ",
+          "query": "is QUAY_SUITE_SHARDS present in the live driver environment?",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s49",
+          "kind": "decision-artifact",
+          "source": "docs/analysis/suite-parallel-ab.json",
+          "query": "JSON pointer ac5_decision.wall_p95_gate.passed === false",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": "32f0537caa880b7a61268f6cdce3235b16d0a6a3",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 98.563,
+        "deployedDeltaHours": 98.595,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": true
+      }
+    },
+    {
+      "ac": "AC-965",
+      "task": "gap-fleet-concurrency-resource-scan",
+      "change": "fleet concurrency / effective-capacity scan (read-only instrument)",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-12T05:58:24.558Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-10T23:49:07.347Z",
+            "from": "active",
+            "to": "achieved"
+          },
+          {
+            "at": "2026-12-11T08:09:38.780Z",
+            "from": "achieved",
+            "to": "active"
+          },
+          {
+            "at": "2026-12-12T05:58:24.558Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-10T23:49:07.347Z",
+            "from": "active",
+            "to": "achieved"
+          },
+          {
+            "at": "2026-12-11T08:09:38.780Z",
+            "from": "achieved",
+            "to": "active"
+          },
+          {
+            "at": "2026-12-12T05:58:24.558Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-12T05:53:10.000Z",
+        "taskDoneFlipSha": "1308edbe15b0334b40f2849b075a451c600cd850",
+        "sourceRefs": [
+          "s50"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-12T05:53:10.000Z",
+        "sha": "1308edbe15b0334b40f2849b075a451c600cd850",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s51"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "c31916b3acd2f21ccf2475fb9fd14d1e7564bcf7",
+        "at": "2026-12-12T05:53:51.000Z",
+        "previousAuthorReflogSha": "340600032f2eef19390a38ec62ab12cbe6bc39cb",
+        "previousAuthorReflogAt": "2026-12-12T05:53:12.000Z",
+        "reflogEntriesScanned": 2,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s52"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "gate": null,
+          "envReads": 3,
+          "artifactOnly": false
+        },
+        "definition": "the changed code paths read process.env on 3 line(s); no named gate applies here",
+        "sourceRefs": [
+          "s53"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "not-applicable",
+        "value": null,
+        "reason": "read-only scan — its only products are the scan artifacts; the ladder it loaded is the test lane, not a production mechanism",
+        "artifact": "docs/analysis/fleet-concurrency-scan.json",
+        "artifactPresent": true,
+        "sourceRefs": [
+          "s54"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": null,
+      "sources": [
+        {
+          "id": "s50",
+          "kind": "goal-criterion",
+          "source": "goals/AC-965-fleet-concurrency-多项目-worker-subagent-tool-test-逐级扫描-cpu-ram.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-10T23:43:41.314Z)",
+          "window": {
+            "from": "2026-12-10T23:43:41.314Z",
+            "to": "2026-12-12T05:58:24.558Z",
+            "kind": "span"
+          },
+          "codeSha": "1fcb5fef1e494d80d7121eca1fc524aecffdf2b0",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s51",
+          "kind": "git-commit",
+          "source": "tasks/gap-fleet-concurrency-resource-scan.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-fleet-concurrency-resource-scan.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-12T05:53:10.000Z",
+            "kind": "span"
+          },
+          "codeSha": "1308edbe15b0334b40f2849b075a451c600cd850",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s52",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-12T05:53:10.000Z whose commit contains 1308edbe15b0334b40f2849b075a451c600cd850 (scanned 2 of 8556)",
+          "window": {
+            "from": "2026-12-12T05:53:12.000Z",
+            "to": "2026-12-12T05:53:51.000Z",
+            "kind": "span"
+          },
+          "codeSha": "c31916b3acd2f21ccf2475fb9fd14d1e7564bcf7",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s53",
+          "kind": "code-env-gate",
+          "source": "plugin/scripts/effective-capacity-probe.ts",
+          "query": "grep -c process.env over plugin/scripts/effective-capacity-probe.ts",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "a33fc334c9821ebc9765de2e0ce8487945b7e157",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s54",
+          "kind": "none-read-only",
+          "source": "docs/analysis/fleet-concurrency-scan.json",
+          "query": "JSON.parse(docs/analysis/fleet-concurrency-scan.json)",
+          "window": {
+            "from": "2026-12-12T05:53:10.000Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "08e8917cfeae321b30cd104f63dca80059db0646",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 123.786,
+        "deployedDeltaHours": 123.797,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": true
+      }
+    },
+    {
+      "ac": "AC-966",
+      "task": "gap-meta-incremental-finding-fingerprint",
+      "change": "incremental finding scan + cross-round fingerprint watermark (opt-in)",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-12T07:25:32.478Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-10T23:49:13.065Z",
+            "from": "active",
+            "to": "achieved"
+          },
+          {
+            "at": "2026-12-11T08:09:42.331Z",
+            "from": "achieved",
+            "to": "active"
+          },
+          {
+            "at": "2026-12-12T07:25:32.478Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-10T23:49:13.065Z",
+            "from": "active",
+            "to": "achieved"
+          },
+          {
+            "at": "2026-12-11T08:09:42.331Z",
+            "from": "achieved",
+            "to": "active"
+          },
+          {
+            "at": "2026-12-12T07:25:32.478Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-12T07:17:35.000Z",
+        "taskDoneFlipSha": "0c168729118abb2f277d0eb3f2aa52c444881cd8",
+        "sourceRefs": [
+          "s55"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-12T07:17:35.000Z",
+        "sha": "0c168729118abb2f277d0eb3f2aa52c444881cd8",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s56"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "9a7d316a02220259d5aca22695d0dacfe3e0cc43",
+        "at": "2026-12-12T07:18:23.000Z",
+        "previousAuthorReflogSha": "16fb7df24d27bebde07054b3b58a42f3b7ead85d",
+        "previousAuthorReflogAt": "2026-12-12T07:09:56.000Z",
+        "reflogEntriesScanned": 1,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s57"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "gate": "--incremental-findings",
+          "default": "off",
+          "productionValue": "unset",
+          "envReads": 1
+        },
+        "definition": "code default = off; production value read from the live driver environment at generation time",
+        "sourceRefs": [
+          "s58",
+          "s59"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "no-production-evidence",
+        "value": null,
+        "witness": "the watermark `.quay/meta-finding-watermark.json` is written on the first `--incremental-findings` run; absent ⇒ the opt-in path never ran",
+        "coverage": {
+          "from": "2026-12-12T07:18:23.000Z",
+          "to": "2026-12-20T06:28:39.949Z",
+          "complete": true
+        },
+        "sourceRefs": [
+          "s60",
+          "s61"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": {
+        "path": "docs/analysis/meta-incremental-replay.json",
+        "pointer": "verdict",
+        "expected": "maintain",
+        "actual": "maintain",
+        "ok": true,
+        "sourceRef": "s61",
+        "reason": null
+      },
+      "sources": [
+        {
+          "id": "s55",
+          "kind": "goal-criterion",
+          "source": "goals/AC-966-meta-incremental-finding-fingerprint-增量扫描与跨轮去重.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-10T23:43:42.503Z)",
+          "window": {
+            "from": "2026-12-10T23:43:42.503Z",
+            "to": "2026-12-12T07:25:32.478Z",
+            "kind": "span"
+          },
+          "codeSha": "74b96618c9245589395716d9c427298f6a8beae9",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s56",
+          "kind": "git-commit",
+          "source": "tasks/gap-meta-incremental-finding-fingerprint.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-meta-incremental-finding-fingerprint.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-12T07:17:35.000Z",
+            "kind": "span"
+          },
+          "codeSha": "0c168729118abb2f277d0eb3f2aa52c444881cd8",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s57",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-12T07:17:35.000Z whose commit contains 0c168729118abb2f277d0eb3f2aa52c444881cd8 (scanned 1 of 8556)",
+          "window": {
+            "from": "2026-12-12T07:09:56.000Z",
+            "to": "2026-12-12T07:18:23.000Z",
+            "kind": "span"
+          },
+          "codeSha": "9a7d316a02220259d5aca22695d0dacfe3e0cc43",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s58",
+          "kind": "code-env-gate",
+          "source": "plugin/scripts/meta-driver.ts",
+          "query": "grep -c process.env over plugin/scripts/meta-driver.ts; gate token --incremental-findings",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "0c028df9feb99fca033022fd3408163aa0182bd5",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s59",
+          "kind": "process-env",
+          "source": "/proc/4004666/environ",
+          "query": "is --incremental-findings present in the live driver environment?",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s60",
+          "kind": "carrier-absent-file",
+          "source": ".quay/meta-finding-watermark.json",
+          "query": "fs.existsSync(.quay/meta-finding-watermark.json) — the file the opt-in path writes on its first run",
+          "window": {
+            "from": "2026-12-12T07:17:35.000Z",
+            "to": "2026-12-20T06:28:39.949Z",
+            "kind": "span"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "covering carrier meta-driver-round.jsonl spans 2026-12-12T02:53:56.885Z → 2026-12-20T06:28:39.949Z"
+        },
+        {
+          "id": "s61",
+          "kind": "decision-artifact",
+          "source": "docs/analysis/meta-incremental-replay.json",
+          "query": "JSON pointer verdict === \"maintain\"",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": "cc9882143b042d373b98b5643e4fa613923161fd",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 125.193,
+        "deployedDeltaHours": 125.206,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": true
+      }
+    },
+    {
+      "ac": "AC-995",
+      "task": "gap-ready-pool-apply-overhead-ab-rerunnable-carrier",
+      "change": "ready-pool-check --apply zero-promotion path short-circuits the doc sync",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-19T18:55:44.660Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-19T18:55:44.660Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-19T18:55:44.660Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-19T12:14:57.000Z",
+        "taskDoneFlipSha": "6216a91d74b05f74d8d8839508e7e9466c6cfa40",
+        "sourceRefs": [
+          "s62"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-19T12:14:57.000Z",
+        "sha": "6216a91d74b05f74d8d8839508e7e9466c6cfa40",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s63"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "d0021910840d4445e8778c66b08114be881547ee",
+        "at": "2026-12-19T12:45:45.000Z",
+        "previousAuthorReflogSha": "99d4010991b885bfa6b71212f8f4a12109bee667",
+        "previousAuthorReflogAt": "2026-12-19T12:45:07.000Z",
+        "reflogEntriesScanned": 3,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s64"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "anchor": "plugin/scripts/ready-pool-check.ts:applied_promotions",
+          "hits": 7,
+          "gate": "always-on"
+        },
+        "definition": "the mechanism is on the unconditional production path (no env/flag gate) — it executes on every invocation",
+        "sourceRefs": [
+          "s65"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "measured",
+        "value": "2026-12-19T15:36:38.673Z",
+        "witness": "a promotion round with should_apply=true and applied=[] — the only shape that reaches the zero-promotion path",
+        "match": "{\"ts\":\"2026-12-19T15:36:38.673Z\",\"round\":18,\"run_id\":\"pm-prod-anchor\",\"pid\":1626484,\"action\":\"promote\",\"pool\":4,\"should_apply\":true,\"promoted_ids\":[\"gap-meta-coldstart-warmup-carrier-2\"],\"applied\":[],\"error\":null,\"promote_path_llm_invoked\":false,\"fixes\":[],\"prose_prereq_gap\":[],\"reverify\":null,\"needs_human\":[],\"needs_human_committed\":[],\"halted\":false,\"gate\":{\"go\":true,\"reason\":\"=> GO: 内存与 host lo",
+        "coverage": {
+          "from": "2026-12-19T12:45:45.000Z",
+          "to": "2026-12-20T06:29:37.703Z",
+          "complete": true
+        },
+        "sourceRefs": [
+          "s66"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": null,
+      "sources": [
+        {
+          "id": "s62",
+          "kind": "goal-criterion",
+          "source": "goals/AC-995-ready-pool-check-apply-zero-promotion-path-pays-no-fixed-ove.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-18T04:54:03.390Z)",
+          "window": {
+            "from": "2026-12-18T04:54:03.390Z",
+            "to": "2026-12-19T18:55:44.660Z",
+            "kind": "span"
+          },
+          "codeSha": "9bbe98899a3ccea40cfc78fd602bd20da18c4f48",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s63",
+          "kind": "git-commit",
+          "source": "tasks/gap-ready-pool-apply-overhead-ab-rerunnable-carrier.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-ready-pool-apply-overhead-ab-rerunnable-carrier.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-19T12:14:57.000Z",
+            "kind": "span"
+          },
+          "codeSha": "6216a91d74b05f74d8d8839508e7e9466c6cfa40",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s64",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-19T12:14:57.000Z whose commit contains 6216a91d74b05f74d8d8839508e7e9466c6cfa40 (scanned 3 of 8556)",
+          "window": {
+            "from": "2026-12-19T12:45:07.000Z",
+            "to": "2026-12-19T12:45:45.000Z",
+            "kind": "span"
+          },
+          "codeSha": "d0021910840d4445e8778c66b08114be881547ee",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s65",
+          "kind": "code-anchor",
+          "source": "plugin/scripts/ready-pool-check.ts",
+          "query": "lines containing applied_promotions in plugin/scripts/ready-pool-check.ts",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "85523eb3f5739b302b2ab8162e12c2182eae9333",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s66",
+          "kind": "production-carrier",
+          "source": ".quay/promotion-round.jsonl",
+          "query": "scan promotion-round.jsonl for predicate zero-applied-promotion at ts >= 2026-12-19T12:45:45.000Z",
+          "window": {
+            "from": "2026-12-19T12:45:45.000Z",
+            "to": "2026-12-20T06:29:37.703Z",
+            "kind": "span"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-12-09T05:07:33.126Z → 2026-12-20T06:29:37.703Z (44 match(es) in window)"
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 298.149,
+        "deployedDeltaHours": 298.662,
+        "firstActualDeltaHours": 301.51,
+        "landedInsideBaselineWindow": false
+      }
+    },
+    {
+      "ac": "AC-996",
+      "task": "gap-ac996-mechanism-readings-independent-replay",
+      "change": "content-addressed memo + batch reader for task-file reads",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-19T18:55:47.917Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-19T18:55:47.917Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-19T18:55:47.917Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-19T12:32:57.000Z",
+        "taskDoneFlipSha": "e1c1a37f313240b42d5b133e7259d96e24b57428",
+        "sourceRefs": [
+          "s67"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-19T12:32:57.000Z",
+        "sha": "e1c1a37f313240b42d5b133e7259d96e24b57428",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s68"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "d0021910840d4445e8778c66b08114be881547ee",
+        "at": "2026-12-19T12:45:45.000Z",
+        "previousAuthorReflogSha": "99d4010991b885bfa6b71212f8f4a12109bee667",
+        "previousAuthorReflogAt": "2026-12-19T12:45:07.000Z",
+        "reflogEntriesScanned": 2,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s69"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "anchor": "plugin/scripts/driver-filters.ts:readTaskStatusAtRef",
+          "hits": 7,
+          "gate": "always-on"
+        },
+        "definition": "the mechanism is on the unconditional production path (no env/flag gate) — it executes on every invocation",
+        "sourceRefs": [
+          "s70"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "measured",
+        "value": "2026-12-19T12:45:48.253Z",
+        "witness": "a `ready-pool-check` invocation — the memo runs unconditionally inside it; the carrier witnesses INVOCATION, the cache-hit rate is not recorded (says so instead of implying more)",
+        "match": "{\"name\":\"ready-pool-check\",\"ms\":46357,\"n\":12,\"load\":13.38,\"at\":\"2026-12-19T12:45:48.253Z\"}",
+        "coverage": {
+          "from": "2026-12-19T12:45:45.000Z",
+          "to": "2026-12-20T06:29:34.934Z",
+          "complete": true
+        },
+        "sourceRefs": [
+          "s71"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": null,
+      "sources": [
+        {
+          "id": "s67",
+          "kind": "goal-criterion",
+          "source": "goals/AC-996-duplicate-task-file-reads-collapse-via-content-addressed-mem.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-18T04:54:10.838Z)",
+          "window": {
+            "from": "2026-12-18T04:54:10.838Z",
+            "to": "2026-12-19T18:55:47.917Z",
+            "kind": "span"
+          },
+          "codeSha": "f91256715fd69d36dd17c1402ad6c6df4d514315",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s68",
+          "kind": "git-commit",
+          "source": "tasks/gap-ac996-mechanism-readings-independent-replay.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-ac996-mechanism-readings-independent-replay.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-19T12:32:57.000Z",
+            "kind": "span"
+          },
+          "codeSha": "e1c1a37f313240b42d5b133e7259d96e24b57428",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s69",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-19T12:32:57.000Z whose commit contains e1c1a37f313240b42d5b133e7259d96e24b57428 (scanned 2 of 8556)",
+          "window": {
+            "from": "2026-12-19T12:45:07.000Z",
+            "to": "2026-12-19T12:45:45.000Z",
+            "kind": "span"
+          },
+          "codeSha": "d0021910840d4445e8778c66b08114be881547ee",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s70",
+          "kind": "code-anchor",
+          "source": "plugin/scripts/driver-filters.ts",
+          "query": "lines containing readTaskStatusAtRef in plugin/scripts/driver-filters.ts",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "5eb85552002a4f9813c11dc634c13275de9aa51a",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s71",
+          "kind": "production-carrier",
+          "source": ".quay/checker-cost.jsonl",
+          "query": "scan checker-cost.jsonl for predicate ready-pool-check at ts >= 2026-12-19T12:45:45.000Z",
+          "window": {
+            "from": "2026-12-19T12:45:45.000Z",
+            "to": "2026-12-20T06:29:34.934Z",
+            "kind": "span"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-08-11T09:30:19.000Z → 2026-12-20T06:29:34.934Z (4692 match(es) in window)"
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 298.449,
+        "deployedDeltaHours": 298.662,
+        "firstActualDeltaHours": 298.663,
+        "landedInsideBaselineWindow": false
+      }
+    },
+    {
+      "ac": "AC-997",
+      "task": "gap-retire-h-flag-task-object-landing-map",
+      "change": "tasks/-h.md (a pseudo-task materialised by the CLI help flag) retired after a landing map",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-18T08:46:06.279Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-18T08:46:06.279Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-18T08:46:06.279Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-18T07:53:26.000Z",
+        "taskDoneFlipSha": "c9bb26e9683941fe822f233d09d6a2abdf351372",
+        "sourceRefs": [
+          "s72"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-18T07:53:26.000Z",
+        "sha": "c9bb26e9683941fe822f233d09d6a2abdf351372",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s73"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "f9b596933c1a02b0635cec11a2c1bd8098b254ae",
+        "at": "2026-12-18T08:16:06.000Z",
+        "previousAuthorReflogSha": "c71a5ba59e8046ff205cef322b648cc696fb46cf",
+        "previousAuthorReflogAt": "2026-12-18T08:13:52.000Z",
+        "reflogEntriesScanned": 5,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s74"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "gate": null,
+          "envReads": 6,
+          "artifactOnly": true
+        },
+        "definition": "the changed code paths read process.env on 6 line(s); no named gate applies here",
+        "sourceRefs": [
+          "s75"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "not-applicable",
+        "value": null,
+        "reason": "one-time retirement — the change is a durable state (the path is absent from develop), not a recurring execution",
+        "artifact": null,
+        "artifactPresent": false,
+        "sourceRefs": [
+          "s76"
+        ]
+      },
+      "unknown": [],
+      "checks": [
+        {
+          "check": "path-absent-at-ref",
+          "ref": "develop",
+          "path": "tasks/-h.md"
+        }
+      ],
+      "artifactCheck": null,
+      "sources": [
+        {
+          "id": "s72",
+          "kind": "goal-criterion",
+          "source": "goals/AC-997-the-h-task-object-is-retired-only-after-a-complete-landing-m.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-18T04:54:18.904Z)",
+          "window": {
+            "from": "2026-12-18T04:54:18.904Z",
+            "to": "2026-12-18T08:46:06.279Z",
+            "kind": "span"
+          },
+          "codeSha": "f8ab8a5a6d1b3904624703676f2ce72e692789c6",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s73",
+          "kind": "git-commit",
+          "source": "tasks/gap-retire-h-flag-task-object-landing-map.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-retire-h-flag-task-object-landing-map.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-18T07:53:26.000Z",
+            "kind": "span"
+          },
+          "codeSha": "c9bb26e9683941fe822f233d09d6a2abdf351372",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s74",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-18T07:53:26.000Z whose commit contains c9bb26e9683941fe822f233d09d6a2abdf351372 (scanned 5 of 8556)",
+          "window": {
+            "from": "2026-12-18T08:13:52.000Z",
+            "to": "2026-12-18T08:16:06.000Z",
+            "kind": "span"
+          },
+          "codeSha": "f9b596933c1a02b0635cec11a2c1bd8098b254ae",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s75",
+          "kind": "code-env-gate",
+          "source": "plugin/scripts/ready-pool-check.ts",
+          "query": "grep -c process.env over plugin/scripts/ready-pool-check.ts; artifact-only change (no runtime gate)",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "85523eb3f5739b302b2ab8162e12c2182eae9333",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s76",
+          "kind": "none-read-only",
+          "source": "tasks/-h.md (a pseudo-task materialised by the CLI help flag) retired after a landing map",
+          "query": "row spec",
+          "window": {
+            "from": "2026-12-18T07:53:26.000Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 269.79,
+        "deployedDeltaHours": 270.168,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": false
+      }
+    },
+    {
+      "ac": "AC-998",
+      "task": "gap-ac998-criteria-parallel-ab-rerunnable-carrier",
+      "change": "goal-ring criteria parallelism (N=1 vs N=4), adopted by config",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-19T11:15:10.079Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-19T11:15:10.079Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-19T11:15:10.079Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-18T08:56:02.000Z",
+        "taskDoneFlipSha": "50cb6f3b20b66d1fc775a4e29df52c772bf3b13b",
+        "sourceRefs": [
+          "s77"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-18T08:56:02.000Z",
+        "sha": "50cb6f3b20b66d1fc775a4e29df52c772bf3b13b",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s78"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "db29709ecfb02b1a78cdfe20d9a2c471b0234c97",
+        "at": "2026-12-18T08:56:54.000Z",
+        "previousAuthorReflogSha": "a69963570fb47221822c6bb698848b5f1d1e1a74",
+        "previousAuthorReflogAt": "2026-12-18T08:53:50.000Z",
+        "reflogEntriesScanned": 1,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s79"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "kinds.goal.criteria_concurrency": 4
+        },
+        "definition": "value the driver reads in place each round (goalCriteriaConcurrency reads this field per round)",
+        "sourceRefs": [
+          "s80"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "measured",
+        "value": "2026-12-19T13:58:01.080Z",
+        "witness": "a goal round whose `criteriaAdmission.drain.completed` is true (the ordered gate pool ran) read together with the effective width=4 config",
+        "match": "{\"round\":1,\"run_id\":\"gl-prod-anchor\",\"pid\":3142049,\"ts\":\"2026-12-19T13:58:01.080Z\",\"halted\":false,\"facts\":[{\"name\":\"goal-ring\",\"value\":{\"goalCount\":3,\"criterionCount\":81,\"stop\":null,\"phases\":[{\"name\":\"criteria\",\"durationMs\":741068},{\"name\":\"sufficiency\",\"durationMs\":1},{\"name\":\"standingRecheck\",\"durationMs\":0},{\"name\":\"ciRuns\",\"durationMs\":26208},{\"name\":\"storeList\",\"durationMs\":3459},{\"name\":\"tas",
+        "coverage": {
+          "from": "2026-12-18T08:56:54.000Z",
+          "to": "2026-12-20T06:23:31.518Z",
+          "complete": true
+        },
+        "sourceRefs": [
+          "s81"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": null,
+      "sources": [
+        {
+          "id": "s77",
+          "kind": "goal-criterion",
+          "source": "goals/AC-998-goal-ring-criteria-parallelism-is-adopted-only-by-a-same-cri.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-18T04:54:26.679Z)",
+          "window": {
+            "from": "2026-12-18T04:54:26.679Z",
+            "to": "2026-12-19T11:15:10.079Z",
+            "kind": "span"
+          },
+          "codeSha": "ef810845662731da2b4a55c1aac714db8a2792ec",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s78",
+          "kind": "git-commit",
+          "source": "tasks/gap-ac998-criteria-parallel-ab-rerunnable-carrier.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-ac998-criteria-parallel-ab-rerunnable-carrier.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-18T08:56:02.000Z",
+            "kind": "span"
+          },
+          "codeSha": "50cb6f3b20b66d1fc775a4e29df52c772bf3b13b",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s79",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-18T08:56:02.000Z whose commit contains 50cb6f3b20b66d1fc775a4e29df52c772bf3b13b (scanned 1 of 8556)",
+          "window": {
+            "from": "2026-12-18T08:53:50.000Z",
+            "to": "2026-12-18T08:56:54.000Z",
+            "kind": "span"
+          },
+          "codeSha": "db29709ecfb02b1a78cdfe20d9a2c471b0234c97",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s80",
+          "kind": "config-file",
+          "source": "plugin/scripts/drivers.yml",
+          "query": "lines matching /^\\s*criteria_concurrency:\\s*(\\d+)\\s*$/ in plugin/scripts/drivers.yml (kinds.goal.criteria_concurrency)",
+          "window": {
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "point"
+          },
+          "codeSha": "e3b7fb01b8423096e98c19f3b904e9d16e77b337",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "point reading of the tracked config value at generation time"
+        },
+        {
+          "id": "s81",
+          "kind": "production-carrier",
+          "source": ".quay/goal-round.jsonl",
+          "query": "scan goal-round.jsonl for predicate criteria-admission-drain at ts >= 2026-12-18T08:56:54.000Z",
+          "window": {
+            "from": "2026-12-18T08:56:54.000Z",
+            "to": "2026-12-20T06:23:31.518Z",
+            "kind": "span"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-12-16T15:11:28.118Z → 2026-12-20T06:23:31.518Z (67 match(es) in window)"
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 270.834,
+        "deployedDeltaHours": 270.848,
+        "firstActualDeltaHours": 299.867,
+        "landedInsideBaselineWindow": false
+      }
+    },
+    {
+      "ac": "AC-1000",
+      "task": "gap-meta-ready-pool-apply-overhead-ab-refresh-routine",
+      "change": "quality driver routinely produces the ready-pool A/B carrier (producer binding + cadence)",
+      "completedAt": {
+        "state": "measured",
+        "value": "2026-12-19T18:55:41.685Z",
+        "status": "achieved",
+        "transitions": [
+          {
+            "at": "2026-12-19T13:57:24.672Z",
+            "from": "draft",
+            "to": "active"
+          },
+          {
+            "at": "2026-12-19T18:55:41.685Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "history": [
+          {
+            "at": "2026-12-19T18:55:41.685Z",
+            "from": "active",
+            "to": "achieved"
+          }
+        ],
+        "taskDoneFlipAt": "2026-12-19T16:26:40.000Z",
+        "taskDoneFlipSha": "98fc96811efb64cc543da2b6c21f85ad5b01f476",
+        "sourceRefs": [
+          "s82"
+        ]
+      },
+      "mergedAt": {
+        "state": "measured",
+        "value": "2026-12-19T16:26:40.000Z",
+        "sha": "98fc96811efb64cc543da2b6c21f85ad5b01f476",
+        "definition": "committer time of the done-flip commit on develop (the object fan-in fast-forwards)",
+        "sourceRefs": [
+          "s83"
+        ]
+      },
+      "deployedSha": {
+        "state": "measured",
+        "value": "be6613939d2611be458cd56b69d9606de69be463",
+        "at": "2026-12-19T18:16:50.000Z",
+        "previousAuthorReflogSha": "9fffd4622d0ee6b15c19bc5843af2d6afbb9dac2",
+        "previousAuthorReflogAt": "2026-12-19T18:14:43.000Z",
+        "reflogEntriesScanned": 27,
+        "definition": "first `author` tip (read from the branch reflog) that contains the change; a running driver process only picks it up at its next start, which is what firstActualExecutionAt measures",
+        "provenance": "git reflog show author (local, ~90-day cache)",
+        "sourceRefs": [
+          "s84"
+        ]
+      },
+      "effectiveConfig": {
+        "state": "measured",
+        "value": {
+          "anchor": "plugin/scripts/quality-gate-driver.ts:ready-pool-apply-overhead-ab-refresh",
+          "hits": 4,
+          "gate": "always-on"
+        },
+        "definition": "the mechanism is on the unconditional production path (no env/flag gate) — it executes on every invocation",
+        "sourceRefs": [
+          "s85"
+        ]
+      },
+      "firstActualExecutionAt": {
+        "state": "measured",
+        "value": "2026-12-19T18:40:11.069Z",
+        "witness": "a quality round whose fact is a successful refresh round (action current|refreshed)",
+        "match": {
+          "ts": "2026-12-19T18:40:11.069Z",
+          "action": "refreshed",
+          "intervalMinutes": 720
+        },
+        "coverage": {
+          "from": "2026-12-19T18:16:50.000Z",
+          "to": "2026-12-20T06:29:39.085Z",
+          "complete": true
+        },
+        "sourceRefs": [
+          "s86"
+        ]
+      },
+      "unknown": [],
+      "checks": [],
+      "artifactCheck": null,
+      "sources": [
+        {
+          "id": "s82",
+          "kind": "goal-criterion",
+          "source": "goals/AC-1000-the-ready-pool-a-b-carrier-must-be-produced-by-a-periodic-me.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=achieved, activatedAt=2026-12-19T13:57:24.672Z)",
+          "window": {
+            "from": "2026-12-19T13:57:24.672Z",
+            "to": "2026-12-19T18:55:41.685Z",
+            "kind": "span"
+          },
+          "codeSha": "eccd66ee7293ad330b6ffd1e2292c359b63ac373",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s83",
+          "kind": "git-commit",
+          "source": "tasks/gap-meta-ready-pool-apply-overhead-ab-refresh-routine.md",
+          "query": "git log --reverse --format=%H%x09%cI develop -- tasks/gap-meta-ready-pool-apply-overhead-ab-refresh-routine.md → first commit whose blob matches /^status: done$/",
+          "window": {
+            "from": null,
+            "to": "2026-12-19T16:26:40.000Z",
+            "kind": "span"
+          },
+          "codeSha": "98fc96811efb64cc543da2b6c21f85ad5b01f476",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s84",
+          "kind": "git-commit",
+          "source": "refs/heads/author (reflog)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-19T16:26:40.000Z whose commit contains 98fc96811efb64cc543da2b6c21f85ad5b01f476 (scanned 27 of 8556)",
+          "window": {
+            "from": "2026-12-19T18:14:43.000Z",
+            "to": "2026-12-19T18:16:50.000Z",
+            "kind": "span"
+          },
+          "codeSha": "be6613939d2611be458cd56b69d9606de69be463",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
+        },
+        {
+          "id": "s85",
+          "kind": "code-anchor",
+          "source": "plugin/scripts/quality-gate-driver.ts",
+          "query": "lines containing ready-pool-apply-overhead-ab-refresh in plugin/scripts/quality-gate-driver.ts",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T06:29:32.445Z",
+            "kind": "span"
+          },
+          "codeSha": "2e977ee27d9710776b16fd791cc68d247595df44",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        },
+        {
+          "id": "s86",
+          "kind": "production-carrier",
+          "source": ".quay/quality-round.jsonl",
+          "query": "scan quality-round.jsonl for fact ready-pool-apply-overhead-ab-refresh (mode=ready-pool-apply-overhead-ab-refresh-round, action ∈ [current, refreshed]) at ts >= 2026-12-19T18:16:50.000Z",
+          "window": {
+            "from": "2026-12-19T18:16:50.000Z",
+            "to": "2026-12-20T06:29:39.085Z",
+            "kind": "span"
+          },
+          "codeSha": null,
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-09-08T16:13:41.583Z → 2026-12-20T06:29:39.085Z (12 match(es) in window)"
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": 302.344,
+        "deployedDeltaHours": 304.18,
+        "firstActualDeltaHours": 304.569,
+        "landedInsideBaselineWindow": false
+      }
+    },
+    {
+      "ac": "AC-1003",
+      "task": null,
+      "change": "ready-pool A/B carrier freshness witnessed by the routine round (criterion still draft)",
+      "completedAt": {
+        "state": "unknown",
+        "value": null,
+        "reason": "criterion status is `draft` — it has never been activated or achieved",
+        "status": "draft",
+        "sourceRefs": [
+          "s87"
+        ]
+      },
+      "mergedAt": {
+        "state": "unknown",
+        "value": null,
+        "reason": "row has no task (criterion-only change)"
+      },
+      "deployedSha": {
+        "state": "unknown",
+        "value": null,
+        "reason": "no merged commit to deploy"
+      },
+      "effectiveConfig": {
+        "state": "unknown",
+        "value": null,
+        "reason": "criterion is still `draft`; nothing is landed or gated yet"
+      },
+      "firstActualExecutionAt": {
+        "state": "unknown",
+        "value": null,
+        "reason": "criterion is still `draft`; no completion, no landing and no producer is bound to it yet"
+      },
+      "unknown": [
+        {
+          "field": "completedAt",
+          "reason": "criterion status is `draft` — it has never been activated or achieved"
+        },
+        {
+          "field": "mergedAt",
+          "reason": "row has no task (criterion-only change)"
+        },
+        {
+          "field": "deployedSha",
+          "reason": "no merged commit to deploy"
+        },
+        {
+          "field": "effectiveConfig",
+          "reason": "criterion is still `draft`; nothing is landed or gated yet"
+        },
+        {
+          "field": "firstActualExecutionAt",
+          "reason": "criterion is still `draft`; no completion, no landing and no producer is bound to it yet"
+        }
+      ],
+      "checks": [],
+      "artifactCheck": null,
+      "sources": [
+        {
+          "id": "s87",
+          "kind": "goal-criterion",
+          "source": "goals/AC-1003-the-ready-pool-a-b-carrier-s-freshness-must-be-witnessed-by.md",
+          "query": "frontmatter statusLog: last entry with to=achieved (status=draft, activatedAt=null)",
+          "window": {
+            "from": null,
+            "to": null,
+            "kind": "span"
+          },
+          "codeSha": "dd23aa14da05bcfe3851d0b0efcceaa459297e1c",
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": null
+        }
+      ],
+      "anchorDelta": {
+        "anchorIso": "2026-12-07T02:06:01.000Z",
+        "anchorTaskId": "gap-meta-routinewatchdogms",
+        "mergedDeltaHours": null,
+        "deployedDeltaHours": null,
+        "firstActualDeltaHours": null,
+        "landedInsideBaselineWindow": false
+      }
+    }
+  ]
+}

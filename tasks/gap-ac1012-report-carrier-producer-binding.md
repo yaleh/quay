@@ -98,3 +98,10 @@ exit=1
 - plugin/test/goal920-report-carrier.test.mjs
 - plugin/test/report-refresh-routine.test.mjs
 - tasks/gap-ac1012-report-carrier-producer-binding.md
+
+## Blocker
+
+**2026-12-20T08:39:04.373Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: report-service.ts must not import child_process [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quay-report-claude-map-reduce-replay.test.mjs,plugin/test/quay-report-claude-map-reduce-replay.test.mjs,plugin/test/quay-report-map-reduce-replay.test.mjs,plugin/test/quay-report-map-reduce-replay.test.mjs changed=-]
+- run_id：wk-prod-anchor

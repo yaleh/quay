@@ -1,7 +1,7 @@
 ---
 id: gap-meta-cost-decomposition
 title: P1 META-COST-DECOMPOSITION：readingsDigest vs incremental Findings 的成本分解
-status: todo
+status: ready
 labels:
   - gap
   - investigation
@@ -41,6 +41,6 @@ AC-966 记录的是 finding 执行数 360→82，但这不是 LLM 调用次数�
 
 ## Touches
 
-- scripts/analysis/goal918-meta-cost.mjs
-- docs/analysis/goal918-meta-cost.json
+- scripts/analysis/goal918-meta-cost.mjs (new)
+- docs/analysis/goal918-meta-cost.json (new)
 - tasks/gap-meta-cost-decomposition.md

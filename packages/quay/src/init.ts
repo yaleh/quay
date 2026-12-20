@@ -1800,9 +1800,11 @@ function convergeDeliverySurface(
   return { added, warnings: [...host.warnings, ...gi.warnings] };
 }
 
-/** Build the `<project>-<role>` session-name prefix. Mirrored (same rule, same output) by
- * `quay-init.sh`'s `profiles_name_prefix()`; a divergence is caught by the byte-equality test in
- * `plugin/test/profiles-role-coverage-check.test.mjs`. */
+/** Build the `<project>-<role>` session-name prefix. Since GOAL-029 `quay-init.sh` is a pure shim
+ * that execs this engine, so there is no second implementation to mirror; the produced carrier's
+ * byte-equality with the source template is pinned by
+ * `plugin/test/profiles-role-coverage-check.test.mjs` (which spawns THIS module, not the vendored
+ * bundle, so the pin cannot be satisfied by a stale build artifact). */
 export function profilesNamePrefix(projectName: string): string {
   const cleaned = projectName.replace(/[^A-Za-z0-9._-]/g, "-");
   return cleaned === "" ? "quay" : cleaned;

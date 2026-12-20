@@ -1,7 +1,7 @@
 ---
 id: gap-opt-exposure-audit
 title: P0 OPT-EXPOSURE-AUDIT：AC-957..966 与同期 fan-in/资源门/GOAL-921 变更的 exposure 时间表
-status: ready
+status: done
 labels:
   - gap
   - investigation
