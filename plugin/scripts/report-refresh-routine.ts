@@ -78,7 +78,7 @@ import { isDue } from "./routine-scheduler.ts";
 import { resolveKernelPluginRoot, resolveQuayCodeRoot, resolveQuaySrcModule, stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { resolveTaskCliEntry } from "./routine-file-gate.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
-import { isDirectEntry, parseArgs as baseParseArgs, helpExit } from "./gate-script-base.ts";
+import { isDirectEntry, makeRoutineFact, runRoutineRoundCli } from "./gate-script-base.ts";
 import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
 import { parse as parseYaml } from "yaml";
 
@@ -539,7 +539,7 @@ function recordAttempt(lastRunPath: string, attemptKey: string, stampKey: string
   fs.writeFileSync(lastRunPath, JSON.stringify(map, null, 1), "utf8");
 }
 
-const fact = (state: Fact["state"], value: Record<string, unknown>, reason: string): Fact => ({ name: ROUTINE_NAME, value, state, reason });
+const fact = makeRoutineFact(ROUTINE_NAME);
 
 /** ONE due round. Order is the point: config → kill switch → halt → current → durable window →
  *  the run. Every early return names WHICH gate stopped it, so "disabled", "not due", "halted",
@@ -776,40 +776,14 @@ const USAGE = [
 ].join("\n");
 
 export async function main(argv: string[]): Promise<number> {
-  const parsed = baseParseArgs(argv, {
-    minArgs: 0,
-    usage: "[--root <dir>] [--json] [--no-run]",
-    flags: {
-      root: { type: "string" },
-      json: { type: "boolean" },
-      "no-run": { type: "boolean" },
-    },
-    help: "return",
-    errors: "return",
-    unknown: "reject",
+  return runRoutineRoundCli(argv, {
+    usage: USAGE,
+    defaultConfig: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES },
+    assemble: reportRefreshRoutineFromConfig,
+    readConfig: readReportRefreshConfig,
+    noRun: () => fact("not-evaluated", { carrier: CARRIER_REL, action: "no-run" }, "no-run: the report was not run by request"),
+    run: ({ root, read }) => runReportRefresh({ root, read }),
   });
-  if (parsed.help) return helpExit(USAGE);
-  if (parsed.error) {
-    process.stderr.write(`${parsed.error}\n`);
-    return 2;
-  }
-  const flags = parsed.flags;
-  const root = path.resolve(typeof flags.root === "string" && flags.root !== "" ? flags.root : process.cwd());
-  const assembled = reportRefreshRoutineFromConfig(root);
-  const section = readReportRefreshConfig(root);
-  const read: ReportRefreshConfigRead = section.present
-    ? section
-    : assembled.routine
-      ? { present: true, config: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: assembled.error }
-      : { present: false, config: null, error: assembled.error };
-  const round = flags["no-run"] === true
-    ? fact("not-evaluated", { carrier: CARRIER_REL, action: "no-run" }, "no-run: the report was not run by request")
-    : await runReportRefresh({ root, read });
-  if (flags.json === true) process.stdout.write(JSON.stringify(round, null, 2) + "\n");
-  else process.stdout.write(`${round.name}: ${round.state} — ${round.reason ?? ""}\n`);
-  if (round.state === "verified") return 0;
-  if (round.state === "failed") return 1;
-  return 3;
 }
 
 if (isDirectEntry(import.meta, undefined, "report-refresh-routine")) {
