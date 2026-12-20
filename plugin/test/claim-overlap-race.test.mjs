@@ -724,23 +724,31 @@ function measureHistoricalIncidence(root, producerRoot) {
   }
   if (lastTs) window = { from: firstTs, to: lastTs };
 
-  // Producer half: the claiming flow itself emits no local record at all, so no carrier can exist
-  // for claims made by this mechanism. Asserting it mechanically keeps "unavailable" honest.
+  // Producer half: the claiming flow emits no per-claim DECISION record (a carrier that could carry
+  // a snapshot revision or verdict), so no carrier can exist for claims made by this mechanism.
+  // ⚠️ It DOES write exactly one local file since gap-claim-owner-generation-fencing: the OWNER
+  // identity record `<git-common-dir>/quay-claim-owner/<id>.json` (generation + owner token +
+  // remote — no snapshot, no verdict). That file is an identifier for release fencing, not a
+  // decision log, so it cannot make this reading "measured"; the two are detected separately so the
+  // "unavailable" verdict below rests on the absence of the DECISION carrier, not on "no writes at
+  // all" (which is no longer true and must not be asserted).
   const sh = readFileSync(join(producerRoot, "plugin", "scripts", "claim-task.sh"), "utf8");
   const ts = readFileSync(join(producerRoot, "plugin", "scripts", "claim-task.ts"), "utf8");
-  const producerWritesRecord = /writeFileSync|appendFileSync|createWriteStream/.test(sh + ts) || />>\s*"?[^\s&]*\.(jsonl|log)/.test(sh);
+  const producerWritesDecisionRecord = /appendFileSync|createWriteStream/.test(sh + ts) || />>\s*"?[^\s&]*\.(jsonl|log)/.test(sh);
+  const producerWritesOwnerRecord = /quay-claim-owner/.test(sh + ts) && /writeFileSync/.test(ts);
 
   return {
     status: complete > 0 ? "measured" : "unavailable",
     count: complete,
     source,
     window,
-    producerWritesRecord,
+    producerWritesDecisionRecord,
+    producerWritesOwnerRecord,
     checked,
     missingCarrier:
       "no local carrier records per-claim decisions (needed: " + COMPLETE_CARRIER_FIELDS.join(" + ") + ")",
     reason:
-      "the claiming flow emits no local record (claim-task.sh / claim-task.ts contain no write API), and none of the inspected carriers carries a decision snapshot revision or verdict — so overlapping-claim incidence cannot be measured from local history and no production incident is claimed",
+      "the claiming flow appends no per-claim DECISION record (claim-task.sh / claim-task.ts write only the owner identity record, which carries no snapshot revision or verdict), and none of the inspected carriers carries a decision snapshot revision or verdict — so overlapping-claim incidence cannot be measured from local history and no production incident is claimed",
     recordsScanned: records,
   };
 }
@@ -785,7 +793,7 @@ test("AC1 report: states the observed policy and the historical-incidence readin
     lines.push(`REPORT missing-carrier-reason: ${incidence.reason}`);
   }
   lines.push(`REPORT carriers-checked: ${incidence.checked.map((c) => `${c.carrier} — ${c.note}`).join(" | ")}`);
-  lines.push(`REPORT no-production-incident-claim: historical evidence absent (records scanned: ${incidence.recordsScanned}; producer emits a local record: ${incidence.producerWritesRecord}) — this report claims a REPRODUCED local race, not a production incident.`);
+  lines.push(`REPORT no-production-incident-claim: historical evidence absent (records scanned: ${incidence.recordsScanned}; producer emits a per-claim decision record: ${incidence.producerWritesDecisionRecord}; producer writes the owner identity record: ${incidence.producerWritesOwnerRecord}) — this report claims a REPRODUCED local race, not a production incident.`);
   for (const line of lines) console.log(line);
 
   const text = lines.join("\n");
@@ -800,7 +808,10 @@ test("AC1 report: states the observed policy and the historical-incidence readin
   if (incidence.status === "measured") {
     assert.match(text, /REPORT historical-incidence: measured=\d+ source=\S+ window=\S+\.\.\S+/, "a measured incidence must name its source and window");
   } else {
-    assert.equal(incidence.producerWritesRecord, false, "the claiming flow must emit no local record for the 'unavailable' reading to stand");
+    // "unavailable" stands only because no per-claim DECISION carrier is emitted; the owner identity
+    // record IS written (release fencing), so asserting "no writes at all" would now be false.
+    assert.equal(incidence.producerWritesDecisionRecord, false, "the claiming flow must emit no per-claim decision record for the 'unavailable' reading to stand");
+    assert.equal(incidence.producerWritesOwnerRecord, true, "…while the owner identity record must be present, or the fencing guarantee lost its evidence");
     assert.match(text, /REPORT historical-incidence: unavailable/);
     assert.match(text, /REPORT missing-carrier: no local carrier records per-claim decisions/, "the report must name what a complete carrier would need");
     assert.ok(incidence.missingCarrier.length > 60, "the missing-carrier reason must be specific, not a bare label");

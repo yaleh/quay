@@ -27,13 +27,47 @@
 // Division of the module (the same file, two clearly separated halves):
 //   • PURE decisions — `decideClaim` and the ledger cycle (`canonicalSnapshotEntries`,
 //     `snapshotRevision`, `encode/decodeLedger`, `splitLedgerByLiveness`, `classifyPushResult`,
-//     `ledgerAdmissionCycle`, `shadowCompare`). No filesystem, no git; unit-tested directly.
-//   • The ADAPTER (`--admit` / `--release-ledger`) — the ONLY impure section, at the bottom: it
-//     supplies git-backed `readLedger` / `casLedger` callbacks to the pure cycle, publishes the
+//     `ledgerAdmissionCycle`, `shadowCompare`, plus the owner-identity half: `nextGeneration`,
+//     `identityMatches`, `parseMarkerIdentity`, `formatMarkerMessage`). No filesystem, no git;
+//     unit-tested directly.
+//   • The ADAPTER (`--admit` / `--reclaim` / `--release`) — the ONLY impure section, at the bottom:
+//     it supplies git-backed `readLedger` / `casLedger` callbacks to the pure cycle, publishes the
 //     per-task `task/<id>` marker once the canonical ref admits the candidate, and owns the
 //     human/JSON output. It writes only local objects, one transient per-process ref, the canonical
-//     claim-state ref, and that ONE marker — all on the EXPLICIT `--remote`; it never guesses a
-//     remote. `claim-task.sh` is therefore a thin entry (validate → optional --sync → relay).
+//     claim-state ref, that ONE marker, and the OWNER RECORD (below) — all on the EXPLICIT
+//     `--remote`; it never guesses a remote. `claim-task.sh` is therefore a thin entry
+//     (validate → optional --sync → relay).
+//
+// ── OWNER GENERATION / RELEASE FENCING (gap-claim-owner-generation-fencing) ────────────────────
+//
+// A claim's marker lives until somebody RELEASES it, and "release" deletes an existence signal.
+// Before this task the release path checked that `task/<id>` existed and then issued an
+// UNQUALIFIED delete: an owner whose claim had been RECLAIMED by another machine could delete the
+// replacement claim (and drop its canonical entry) if it came back late. Ownership was not an
+// identity anybody compared — it was "there is a marker".
+//
+// The canonical entry is now the OWNERSHIP RECORD. Every admission carries
+//     admissionToken  — the identity of the write that admitted it (host:pid:random), and
+//     generation      — how many admissions this canonical document has recorded for the task.
+// A RECLAIM advances the generation and rotates the token; the marker commit message records the
+// same pair (`quay-claim <id> generation=<n> owner=<token> …`).
+//
+// RELEASE is a compare-and-swap on that identity, not on existence:
+//   1. the caller must present the identity it was given (explicit `--owner`/`--generation`, else
+//      the per-clone owner record the claim wrote: `<git-common-dir>/quay-claim-owner/<id>.json`);
+//   2. that identity must match the CANONICAL entry (the authority), else `stale-owner` — and a
+//      stale owner touches NOTHING;
+//   3. the marker must carry the SAME generation/token as the entry, else the state is
+//      inconsistent and the release refuses (exit 2 — could not evaluate, never a success);
+//   4. the marker delete is itself a lease: `git push --delete --force-with-lease=<marker-ref>:<oid>`
+//      — the exact commit the check verified, so a replacement marker that appeared in the window
+//      makes the delete be REJECTED rather than deleting somebody else's claim;
+//   5. only then is the canonical entry dropped, by expected-old-OID CAS that re-checks the same
+//      identity on every attempt.
+// The identity a stale owner holds keeps pointing at the OLD generation, so after a reclaim it can
+// neither delete the new marker nor drop the new entry. Note what fences what: the random
+// `admissionToken` is the exact identity (it never repeats, including after a release drops the
+// entry and the generation counter restarts); `generation` is the readable cycle counter.
 //
 // Three decision verdicts:
 //   claimable        — `task/<id>` is not in-flight AND the candidate's `## Touches` are disjoint
@@ -61,11 +95,16 @@
 //          1 refused (a decided verdict — including a marker another writer holds first);
 //          2 the canonical state (or the marker) could not be read/written — never a refusal and
 //          never a claim presented as published.
-//   node --experimental-strip-types claim-task.ts --release-ledger --task <id> --root <repo>
-//        --remote <remote>
-//        — remove one released admission from the canonical ref by CAS (claim-task.sh
-//          `--drop-admission` relays it for release-task.sh, AFTER the marker is deleted; an absent
-//          entry is a no-op).
+//   node --experimental-strip-types claim-task.ts --reclaim --task <id> --root <repo>
+//        --remote <remote> [--stale-after <hours>] [--dry-run] [--json]
+//        — take over a STALE claim: advance the canonical entry's generation, rotate its owner
+//          identity, then republish the marker under a lease on the marker this attempt observed.
+//   node --experimental-strip-types claim-task.ts --release --task <id> --root <repo>
+//        --remote <remote> [--owner <token>] [--generation <n>] [--dry-run] [--json]
+//        — release THIS OWNER's claim: verify the presented identity against the canonical entry,
+//          verify the marker carries the same generation, delete it under an oid lease, then drop
+//          the entry by identity-checked CAS. Exit 0 released / 1 refused (stale owner, marker
+//          moved) / 2 could not evaluate (unreachable, unverifiable identity, CAS exhaustion).
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
@@ -199,11 +238,15 @@ export function markerRef(taskId) {
  * LEDGER document's meaning (see the liveness rule below). `admissionToken` (optional string) is the
  * IDENTITY of the write that admitted the entry: it is what lets an ambiguous CAS be reconciled as
  * "MY write landed" instead of the weaker "an entry with this id exists" (which a concurrent winner
- * also satisfies). An entry WITHOUT either canonicalizes to the same shape the earlier snapshot-only
- * comparison used, so that comparison is unaffected.
+ * also satisfies), and it is the exact identity release compares. `generation` (optional positive
+ * integer) is how many admissions the canonical document has recorded for that task id; a reclaim
+ * advances it and rotates the token. An entry WITHOUT either canonicalizes to the same shape the
+ * earlier snapshot-only comparison used, so that comparison is unaffected.
  *
- * @param {Array<{id: string, touches: string[], admittedAt?: number, admissionToken?: string}>} entries
- * @returns {Array<{id: string, touches: string[], admittedAt?: number, admissionToken?: string}>}
+ * @param {Array<{id: string, touches: string[], admittedAt?: number, admissionToken?: string,
+ *                generation?: number}>} entries
+ * @returns {Array<{id: string, touches: string[], admittedAt?: number, admissionToken?: string,
+ *                  generation?: number}>}
  */
 export function canonicalSnapshotEntries(entries) {
   if (!Array.isArray(entries)) throw new Error("claim snapshot: entries must be an array");
@@ -228,6 +271,12 @@ export function canonicalSnapshotEntries(entries) {
         throw new Error(`claim snapshot: entry ${e.id} has an unusable admissionToken`);
       }
       canon.admissionToken = e.admissionToken;
+    }
+    if (e.generation !== undefined) {
+      if (!Number.isInteger(e.generation) || e.generation < 1) {
+        throw new Error(`claim snapshot: entry ${e.id} has a generation that is not a positive integer`);
+      }
+      canon.generation = e.generation;
     }
     return canon;
   });
@@ -347,7 +396,71 @@ export function classifyPushResult({ status, stdout = "", stderr = "" }) {
   return "ambiguous";
 }
 
-/** Synthesize the task-body form of a snapshot entry so the ONE touch parser parses it (no re-impl). */
+// ── OWNER IDENTITY / GENERATION (gap-claim-owner-generation-fencing) ──────────────────────────
+//
+// PURE: these four functions decide "who owns this entry" and "what did this marker claim", with no
+// filesystem/git. Every one is total on malformed input (a value it cannot parse is `null`/`false`,
+// never a coercion into "matches"), because the caller's next act is deleting a remote ref.
+
+/**
+ * The generation the NEXT admission of `id` must carry: one more than the highest generation any
+ * entry for that id records in the COMPLETE canonical document (stale/liveness-filtered entries
+ * included — the counter is a document fact, not a liveness fact). Absent ⇒ 1.
+ * @param {Array<{id: string, generation?: number}>} entries
+ * @param {string} id
+ * @returns {number}
+ */
+export function nextGeneration(entries, id) {
+  let max = 0;
+  for (const e of canonicalSnapshotEntries(entries)) {
+    if (e.id === id && typeof e.generation === "number" && e.generation > max) max = e.generation;
+  }
+  return max + 1;
+}
+
+/**
+ * Does `entry` belong to `identity`? The token is REQUIRED on both sides (an entry without one is
+ * legacy/unverifiable ⇒ false, fail-closed). `identity.generation`, when supplied, must also match.
+ * @param {{id: string, admissionToken?: string, generation?: number}|null} entry
+ * @param {{owner?: string, generation?: number}|null} identity
+ * @returns {boolean}
+ */
+export function identityMatches(entry, identity) {
+  if (!entry || !identity) return false;
+  if (typeof identity.owner !== "string" || identity.owner.length < 8) return false;
+  if (typeof entry.admissionToken !== "string" || entry.admissionToken.length < 8) return false;
+  if (entry.admissionToken !== identity.owner) return false;
+  if (identity.generation !== undefined && entry.generation !== identity.generation) return false;
+  return true;
+}
+
+/**
+ * The owner identity a marker commit message records, or `null` for a legacy/unparseable message.
+ * @param {string} subject — `git log -1 --format=%s`
+ * @returns {{taskId: string, generation: number, owner: string}|null}
+ */
+export function parseMarkerIdentity(subject) {
+  const m = /^\s*quay-claim\s+(\S+)\s+generation=(\d+)\s+owner=(\S+)/.exec(String(subject ?? ""));
+  if (!m) return null;
+  const generation = Number(m[2]);
+  if (!Number.isInteger(generation) || generation < 1) return null;
+  if (m[3].length < 8) return null; // same usability floor as the canonical entry
+  return { taskId: m[1], generation, owner: m[3] };
+}
+
+/**
+ * The marker commit message this protocol publishes. Generation and owner are IN the message so the
+ * marker can be checked against the canonical entry before it is deleted.
+ * @param {{taskId: string, generation: number, owner: string, host: string, iso: string}} args
+ * @returns {string}
+ */
+export function formatMarkerMessage({ taskId, generation, owner, host, iso }) {
+  if (!Number.isInteger(generation) || generation < 1) throw new Error("formatMarkerMessage: generation must be a positive integer");
+  if (typeof owner !== "string" || owner.length < 8) throw new Error("formatMarkerMessage: owner identity required");
+  return `quay-claim ${taskId} generation=${generation} owner=${owner} ${host} ${iso}`;
+}
+
+
 function touchesBody(touches) {
   return `## Touches\n\n${touches.map((t) => `- ${t}`).join("\n")}\n`;
 }
@@ -455,6 +568,7 @@ export function ledgerAdmissionCycle({
   let casMisses = 0;
   let reconcileReads = 0;
   let lastRevision = null;
+  let admittedGeneration = null;
 
   const result = (fields) => ({
     policy: "cas-ledger",
@@ -463,6 +577,7 @@ export function ledgerAdmissionCycle({
     accepted: false,
     definite: false,
     reconciled: false,
+    generation: admittedGeneration,
     revision: lastRevision,
     evaluations,
     casOutcomes,
@@ -509,6 +624,9 @@ export function ledgerAdmissionCycle({
     if (!d.claimable) {
       return result({ verdict: d.code, reason: d.reason });
     }
+    // The generation is a fact of the COMPLETE document read for THIS attempt (never of an earlier
+    // attempt): a CAS conflict re-reads, and the retried admission takes the next number it sees.
+    const generation = nextGeneration(Array.isArray(led.allEntries) ? led.allEntries : entries, candidateId);
     casAttempts += 1;
     let outcome;
     try {
@@ -521,6 +639,7 @@ export function ledgerAdmissionCycle({
             touches: candidateTouches,
             ...(typeof now === "number" ? { admittedAt: now } : {}),
             ...(typeof admissionToken === "string" ? { admissionToken } : {}),
+            generation,
           },
         ]),
       });
@@ -539,11 +658,12 @@ export function ledgerAdmissionCycle({
     }
     casOutcomes.push({ revision, attempt, outcome });
     if (outcome === "applied") {
+      admittedGeneration = generation;
       return result({
         admitted: true,
         accepted: true,
         verdict: "admitted",
-        reason: `ledger CAS at ${revision || "(absent)"} admitted ${candidateId}`,
+        reason: `ledger CAS at ${revision || "(absent)"} admitted ${candidateId} (generation ${generation})`,
         revision: revision || null,
       });
     }
@@ -576,6 +696,7 @@ export function ledgerAdmissionCycle({
     const ours = sameId !== null && (typeof admissionToken !== "string" ? true : sameId.admissionToken === admissionToken);
     reconciliations.push({ revision: rec.revision, attempt, candidatePresent, ours });
     if (ours) {
+      admittedGeneration = generation;
       return result({
         admitted: true,
         accepted: true,
@@ -821,7 +942,7 @@ function makeLedgerReader({ root, remote, checkTouches }) {
       derivedFromMarkers: derived.map((e) => e.id),
       unresolvedMarkers: extraPeers.map((p) => p.id),
     });
-    return { revision: doc.revision, entries: [...split.live, ...derived], extraPeers };
+    return { revision: doc.revision, entries: [...split.live, ...derived], extraPeers, allEntries: doc.entries };
   };
   read.views = views;
   return read;
@@ -843,26 +964,152 @@ function makeLedgerCas({ root, remote, candidateId }) {
 /**
  * Publish the `task/<id>` marker — an orphan commit on the EMPTY tree whose author date is the claim
  * time, exactly what this protocol has always pushed (status/reclaim/old clients parse nothing but
- * that ref and its author date). The canonical ref has already admitted the candidate when this
- * runs; a rejected marker push therefore means a DIFFERENT writer took the marker first, which the
- * canonical entry then outlives only until the admission grace window (`splitLedgerByLiveness`).
+ * that ref and its author date). The message now also carries `generation=<n> owner=<token>`, which
+ * is what a later RELEASE checks against the canonical entry before it may delete the marker.
+ *
+ * `expectedOid` (reclaim) turns the push into a lease on the marker this attempt observed: a marker
+ * that moved in between makes the push be REJECTED rather than overwriting a newer claim.
  *
  * @returns {"pushed"|"rejected"|"definite-failure"}
  */
-function publishMarker({ root, remote, taskId }) {
+function publishMarker({ root, remote, taskId, generation, owner, expectedOid }) {
   const emptyTree = gitRun(root, ["hash-object", "-w", "-t", "tree", "/dev/null"]);
   if (emptyTree.status !== 0) return "definite-failure";
   const commit = gitRun(root, [
     "commit-tree",
     emptyTree.stdout.trim(),
     "-m",
-    `quay-claim ${taskId} ${hostname()} ${new Date().toISOString().replace(/\.\d{3}Z$/, "Z")}`,
+    formatMarkerMessage({
+      taskId,
+      generation,
+      owner,
+      host: hostname(),
+      iso: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+    }),
   ]);
   if (commit.status !== 0) return "definite-failure";
-  const push = gitRun(root, ["push", "-q", remote, `${commit.stdout.trim()}:${markerRef(taskId)}`]);
+  const pushArgs = ["push", "-q"];
+  if (expectedOid) pushArgs.push(`--force-with-lease=${markerRef(taskId)}:${expectedOid}`);
+  pushArgs.push(remote, `${commit.stdout.trim()}:${markerRef(taskId)}`);
+  const push = gitRun(root, pushArgs);
   if (push.status === 0) return "pushed";
   const outcome = classifyPushResult({ status: push.status, stdout: push.stdout, stderr: push.stderr });
   return outcome === "definite-failure" ? "definite-failure" : "rejected";
+}
+
+/**
+ * Delete the `task/<id>` marker IFF the remote still holds exactly `expectedOid`
+ * (`git push --delete --force-with-lease=<ref>:<oid>`). This is the destructive step of a release:
+ * the lease is what makes it a compare-and-swap on the marker the caller verified, so a replacement
+ * marker is never deleted.
+ * @returns {"applied"|"contended"|"definite-failure"|"ambiguous"}
+ */
+function deleteMarker({ root, remote, taskId, expectedOid }) {
+  const push = gitRun(root, [
+    "push",
+    "--porcelain",
+    "--delete",
+    `--force-with-lease=${markerRef(taskId)}:${expectedOid}`,
+    remote,
+    markerRef(taskId),
+  ]);
+  return classifyPushResult({ status: push.status, stdout: push.stdout, stderr: push.stderr });
+}
+
+/**
+ * Read one marker commit's subject + author date through a transient per-process ref (the same
+ * pattern as the ledger fetch, so two concurrent clients never race a shared FETCH_HEAD). The oid
+ * is compared with the inventory's: a marker that moved between the inventory and this fetch is
+ * reported as `{moved: true}` — a decision fact, never silently the fetched content.
+ * @returns {{ok: true, oid: string, subject: string, authorDate: number, identity: object|null}|{ok: false, moved?: boolean, error?: string}}
+ */
+function readMarker({ root, remote, taskId, expectedOid }) {
+  const tmpRef = `refs/quay-claim/marker-${process.pid}`;
+  try {
+    const fetched = gitRun(root, ["fetch", "-q", "--no-tags", remote, `+${markerRef(taskId)}:${tmpRef}`]);
+    if (fetched.status !== 0) {
+      const outcome = classifyPushResult({ status: fetched.status, stdout: fetched.stdout, stderr: fetched.stderr });
+      if (outcome === "contended") return { ok: false, moved: true };
+      return { ok: false, error: `marker ${markerRef(taskId)} could not be fetched: ${firstLine(fetched.stderr)}` };
+    }
+    const oid = gitRun(root, ["rev-parse", tmpRef]).stdout.trim();
+    if (expectedOid && oid !== expectedOid) return { ok: false, moved: true };
+    const shown = gitRun(root, ["log", "-1", "--format=%s%n%at", tmpRef]);
+    if (shown.status !== 0) return { ok: false, error: `marker ${oid} unreadable: ${firstLine(shown.stderr)}` };
+    const [subject, at] = shown.stdout.split("\n");
+    const authorDate = Number(at);
+    if (!Number.isFinite(authorDate)) return { ok: false, error: `marker ${oid} has no readable author date` };
+    return { ok: true, oid, subject, authorDate, identity: parseMarkerIdentity(subject) };
+  } finally {
+    gitRun(root, ["update-ref", "-d", tmpRef]);
+  }
+}
+
+// ── the per-clone OWNER RECORD (the identity a release must present) ─────────────────────────────
+//
+// The claim hands each owner an identity (generation + token). Persisting it under the clone's git
+// common dir — never the working tree, never a tracked path — is what lets `release-task.sh <id>`
+// keep its simple invocation while still fencing: a machine that reclaimed or never claimed holds a
+// DIFFERENT record, so its release is refused by the canonical comparison. An explicit
+// `--owner`/`--generation` overrides the record; with neither, a live claim is unverifiable and the
+// release refuses (exit 2) rather than deleting on existence alone.
+
+/** Write the owner record for `id` (best-effort: a claim already succeeded remotely). */
+function writeOwnerRecord({ root, remote, taskId, generation, owner }) {
+  try {
+    const dir = gitRun(root, ["rev-parse", "--git-common-dir"]);
+    if (dir.status !== 0) return false;
+    const base = path.resolve(root, dir.stdout.trim());
+    const ownerDir = path.join(base, "quay-claim-owner");
+    fs.mkdirSync(ownerDir, { recursive: true });
+    const file = path.join(ownerDir, `${taskId}.json`);
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, `${JSON.stringify({ task: taskId, generation, owner, remote, claimedAt: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600 });
+    fs.renameSync(tmp, file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Remove the owner record for `id` (after a completed release; absent is fine). */
+function clearOwnerRecord({ root, taskId }) {
+  try {
+    const dir = gitRun(root, ["rev-parse", "--git-common-dir"]);
+    if (dir.status !== 0) return;
+    fs.rmSync(path.join(path.resolve(root, dir.stdout.trim()), "quay-claim-owner", `${taskId}.json`), { force: true });
+  } catch {
+    /* best-effort */
+  }
+}
+
+/**
+ * The owner identity this clone recorded for `id`, or a reason it cannot be used.
+ * @returns {{identity?: {owner: string, generation: number}, error?: string}}
+ */
+function readOwnerRecord({ root, remote, taskId }) {
+  let base;
+  const dir = gitRun(root, ["rev-parse", "--git-common-dir"]);
+  if (dir.status !== 0) return { error: "this checkout has no readable git common dir" };
+  base = path.resolve(root, dir.stdout.trim());
+  const file = path.join(base, "quay-claim-owner", `${taskId}.json`);
+  if (!fs.existsSync(file)) return { error: `no owner record for ${taskId} in this clone (${file})` };
+  let rec;
+  try {
+    rec = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    return { error: `owner record ${file} is unreadable (${err.message})` };
+  }
+  if (!rec || rec.task !== taskId) return { error: `owner record ${file} does not describe ${taskId}` };
+  if (typeof rec.owner !== "string" || rec.owner.length < 8) return { error: `owner record ${file} carries no usable owner identity` };
+  if (!Number.isInteger(rec.generation) || rec.generation < 1) return { error: `owner record ${file} carries no usable generation` };
+  if (rec.remote !== remote) return { error: `owner record ${file} was written for remote '${rec.remote}', not '${remote}'` };
+  return { identity: { owner: rec.owner, generation: rec.generation } };
+}
+
+/** A fresh owner identity for one admission write (`host:pid:random`, ≥8 chars by construction). */
+function newOwnerToken() {
+  return `${hostname()}:${process.pid}:${randomBytes(8).toString("hex")}`;
 }
 // ── CLI ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -879,22 +1126,35 @@ Usage:
        the shared-remote ADMISSION boundary: one canonical ref (refs/heads/quay/claim-ledger),
        expected-old-OID CAS, complete snapshot + Touches re-evaluation after every conflict
 
-  node --experimental-strip-types claim-task.ts --release-ledger --task <id> --root <repo>
-       --remote <remote> [--max-attempts <n>]
-       remove ONE released admission from the canonical ref by CAS (release-task.sh calls this)
+  node --experimental-strip-types claim-task.ts --reclaim --task <id> --root <repo>
+       --remote <remote> [--stale-after <hours>] [--max-attempts <n>] [--dry-run] [--json]
+       take over a STALE claim: advance the canonical entry's generation, rotate its owner
+       identity, then republish the marker under a lease on the marker this attempt observed
 
-  --task          candidate task file / task id (required)
+  node --experimental-strip-types claim-task.ts --release --task <id> --root <repo>
+       --remote <remote> [--owner <token>] [--generation <n>] [--max-attempts <n>] [--dry-run] [--json]
+       release THIS owner's claim: the presented identity must match the canonical entry, the
+       marker must carry the same generation, and the marker delete is leased on its exact oid
+
+  --task          candidate task file (--admit) / task id (--reclaim, --release)
   --root          repo root (default for the legacy probe: auto-detected from the task file)
-  --remote        the explicit shared claim remote (required for --admit / --release-ledger)
+  --remote        the explicit shared claim remote (required for every impure mode)
   --in-flight     explicit comma-separated in-flight peer task ids (legacy AC2 seam)
   --check-touches evaluate ## Touches overlap as part of the admission decision
-  --dry-run       evaluate the admission but write neither the canonical ref nor a marker
+  --stale-after   (--reclaim) only take over a marker older than this many hours (default 6)
+  --owner         (--release) the exact identity the claim/reclaim returned (default: the owner
+                  record this clone wrote, <git-common-dir>/quay-claim-owner/<id>.json)
+  --generation    (--release) the generation the claim/reclaim returned; default: the owner record
+  --dry-run       evaluate only: write neither the canonical ref nor a marker, and delete nothing
   --max-attempts  CAS attempts before reporting cas-contended (default 4)
   --json          emit the result object as one JSON line
 
-Verdicts: claimable | already-claimed | touches-overlap | admitted | cas-contended | remote-failure.
-Exit: 0 admitted (or claimable in the legacy probe) · 1 refused / could not evaluate · 2 usage /
-missing file / the canonical claim state could not be read or written (definite remote failure).
+Verdicts: claimable | already-claimed | touches-overlap | admitted | reclaimed | released |
+          stale-owner | cas-contended | remote-failure.
+Exit: 0 admitted / reclaimed / released (or claimable in the legacy probe) · 1 refused: a DECIDED
+verdict about an observed state (already-claimed, touches-overlap, not stale, stale-owner, marker
+moved) · 2 could not evaluate: usage, unreachable remote, an unverifiable/absent owner identity, or
+a canonical state that could not be read or written (never a refusal, never an admission).
 `);
 }
 
@@ -936,7 +1196,7 @@ function evaluateOnly({ readLedger, candidateId, candidateTouches, expand, check
   };
 }
 
-/** Read the positional flags shared by the two impure modes; report the first usage error. */
+/** Read the positional flags shared by the impure modes; report the first usage error. */
 function impureArgs(args) {  const rootArg = flagValue(args, "--root");
   const remote = flagValue(args, "--remote");
   const maxRaw = flagValue(args, "--max-attempts");
@@ -945,12 +1205,12 @@ function impureArgs(args) {  const rootArg = flagValue(args, "--root");
     process.stderr.write(`claim-task: --max-attempts must be an integer >= 1 (got '${maxRaw}')\n`);
     return null;
   }
-  if (!remote) {
-    process.stderr.write("claim-task: --remote is required for --admit / --release-ledger (no implicit claim remote)\n");
+  if (!remote || remote.startsWith("-")) {
+    process.stderr.write("claim-task: --remote is required for the impure modes (no implicit claim remote)\n");
     return null;
   }
-  if (!rootArg) {
-    process.stderr.write("claim-task: --root is required for --admit / --release-ledger (no implicit working tree)\n");
+  if (!rootArg || rootArg.startsWith("-")) {
+    process.stderr.write("claim-task: --root is required for the impure modes (no implicit working tree)\n");
     return null;
   }
   return { root: path.resolve(rootArg), remote, maxAttempts, json: args.includes("--json") };
@@ -975,6 +1235,7 @@ function admitMain(args) {
   const candidateTouches = parseTouches(fs.readFileSync(taskFile, "utf8")).globs;
   const expand = (globs) => expandDeclaredTouches(globs, root);
   const readLedger = makeLedgerReader({ root, remote, checkTouches });
+  const admissionToken = newOwnerToken();
 
   let out;
   try {
@@ -989,7 +1250,7 @@ function admitMain(args) {
           maxAttempts,
           now: Date.now(),
           checkTouches,
-          admissionToken: `${hostname()}:${process.pid}:${randomBytes(8).toString("hex")}`,
+          admissionToken,
         });
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
@@ -1005,8 +1266,18 @@ function admitMain(args) {
   let marker = "skipped";
   let couldNotEvaluate = out.definite === true || out.verdict === "cas-contended";
   if (out.admitted && !dryRun) {
-    marker = publishMarker({ root, remote, taskId: candidateId });
+    marker = publishMarker({
+      root,
+      remote,
+      taskId: candidateId,
+      generation: out.generation,
+      owner: admissionToken,
+    });
     if (marker === "definite-failure") couldNotEvaluate = true;
+    if (marker === "pushed") {
+      // The identity this admission was granted is what THIS clone may later release with.
+      writeOwnerRecord({ root, remote, taskId: candidateId, generation: out.generation, owner: admissionToken });
+    }
   }
   const report = {
     ...out,
@@ -1016,6 +1287,8 @@ function admitMain(args) {
     dryRun,
     checkTouches,
     marker,
+    owner: admissionToken,
+    generation: out.generation,
     ledgerRef: CLAIM_LEDGER_REF,
     snapshotViews: readLedger.views,
   };
@@ -1029,7 +1302,7 @@ function admitMain(args) {
   }
   if (!json) {
     if (out.admitted && marker === "pushed") {
-      process.stdout.write(`claimed: task/${candidateId} → ${remote}\n`);
+      process.stdout.write(`claimed: task/${candidateId} → ${remote} (generation ${out.generation})\n`);
     } else if (out.admitted) {
       process.stdout.write(`already-claimed: task/${candidateId} marker push rejected on ${remote} (another machine claimed the marker first)\n`);
     } else if (dryRun && out.accepted) {
@@ -1043,33 +1316,294 @@ function admitMain(args) {
   return 1;
 }
 
-function releaseLedgerMain(args) {
+// ── --reclaim: take over a STALE claim by advancing its owner generation ───────────────────────
+
+/** The marker oid in an inventory, or null (a pure read of the ONE inventory call). */
+function inventoryMarkerOid(inv, taskId) {
+  return inv.refs.find((r) => r.ref === markerRef(taskId))?.sha ?? null;
+}
+
+/**
+ * `--reclaim`: a claim whose marker is older than `--stale-after` hours may be taken over. The
+ * takeover is a canonical CAS that ADVANCES the generation and ROTATES the owner token, then a
+ * leased marker push. The marker this attempt observed is the lease base, so a claim that moved
+ * (another reclaim, a release, a fresh publication) makes the push be rejected instead of
+ * overwriting it; and a CAS conflict re-reads the COMPLETE state and re-evaluates staleness — the
+ * old decision is never replayed.
+ */
+function reclaimMain(args) {
   const common = impureArgs(args);
   if (!common) return 2;
   const { root, remote, maxAttempts, json } = common;
   const id = flagValue(args, "--task");
-  if (!id) {
-    usage();
+  const dryRun = args.includes("--dry-run");
+  if (!id || typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) {
+    process.stderr.write(`claim-task: --reclaim needs one task id matching ^[A-Za-z0-9][A-Za-z0-9._-]*$ (got '${id ?? ""}')\n`);
+    return 2;
+  }
+  const staleRaw = flagValue(args, "--stale-after");
+  const staleAfter = staleRaw === undefined ? 6 : Number(staleRaw);
+  if (!Number.isFinite(staleAfter) || staleAfter < 0) {
+    process.stderr.write(`claim-task: --stale-after must be a non-negative number of hours (got '${staleRaw}')\n`);
     return 2;
   }
   const emit = (verdict, reason, extra = {}) => {
-    const report = { policy: "cas-ledger-release", task: id, verdict, reason, ledgerRef: CLAIM_LEDGER_REF, ...extra };
+    const report = { policy: "cas-ledger-reclaim", task: id, verdict, reason, ledgerRef: CLAIM_LEDGER_REF, ...extra };
     if (json) process.stdout.write(`${JSON.stringify(report)}\n`);
     else process.stdout.write(`${verdict}: ${reason}\n`);
+    // "Could not evaluate" is never a verdict: its cause goes to stderr in every output mode.
+    if (extra.definite === true || verdict === "remote-failure" || verdict === "cas-contended") {
+      process.stderr.write(`remote-failure: ${reason}\n`);
+    }
   };
+
+  const owner = newOwnerToken();
+  let observedMarkerOid = null;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     let inv;
     let doc;
+    let marker;
     try {
       inv = readInventory(root, remote);
+      const markerOid = inventoryMarkerOid(inv, id);
+      if (!markerOid) {
+        emit("unclaimed", `task/${id} has no claim marker on ${remote} (nothing to reclaim — claim it normally)`);
+        return 1;
+      }
+      // The staleness decision is bound to a marker THIS attempt observed: a marker that moved since
+      // the previous attempt is a different claim, so its staleness must be re-evaluated, not reused.
+      if (attempt > 1 && observedMarkerOid !== null && markerOid !== observedMarkerOid) {
+        emit("reclaim-refused", `task/${id} claim marker moved concurrently on ${remote} — not taking over a claim this attempt did not observe`);
+        return 1;
+      }
+      observedMarkerOid = markerOid;
       doc = inv.ledgerOid ? readLedgerDocument(root, remote, inv.ledgerOid) : { entries: [], revision: "" };
+      marker = readMarker({ root, remote, taskId: id, expectedOid: markerOid });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      emit("remote-failure", reason, { definite: true });
+      emit("remote-failure", err instanceof Error ? err.message : String(err), { definite: true });
       return 2;
     }
-    if (!doc.entries.some((e) => e.id === id)) {
-      emit("released", `no canonical entry for ${id} (nothing to remove)`);
+    if (!marker.ok) {
+      if (marker.moved) {
+        emit("reclaim-refused", `task/${id} claim marker moved concurrently on ${remote} — not taking over a claim this attempt did not observe`);
+        return 1;
+      }
+      emit("remote-failure", marker.error, { definite: true });
+      return 2;
+    }
+    const ageHours = (Date.now() / 1000 - marker.authorDate) / 3600;
+    if (ageHours < staleAfter) {
+      emit("reclaim-refused", `task/${id} claim is ${ageHours.toFixed(1)}h old (< ${staleAfter}h) — not stale`);
+      return 1;
+    }
+    const prev = doc.entries.find((e) => e.id === id) ?? null;
+    const generation = Math.max(prev?.generation ?? 0, marker.identity?.generation ?? 0) + 1;
+    let touches = prev?.touches;
+    if (!Array.isArray(touches)) {
+      const file = path.join(root, "tasks", `${id}.md`);
+      touches = fs.existsSync(file) ? parseTouches(fs.readFileSync(file, "utf8")).globs : [];
+    }
+    if (dryRun) {
+      emit("would-reclaim", `task/${id} claim is ${ageHours.toFixed(1)}h old — would take it over as generation ${generation} (dry-run; nothing written)`, { generation });
+      return 0;
+    }
+    // The write set is the LIVE canonical set with this id replaced by OUR entry: stale entries are
+    // dropped by the same liveness rule admission uses (their markers are gone / grace expired).
+    const split = splitLedgerByLiveness({ entries: doc.entries, markerIds: inv.markerIds, now: Date.now() });
+    const entries = canonicalSnapshotEntries([
+      ...split.live.filter((e) => e.id !== id),
+      { id, touches, admittedAt: Date.now(), admissionToken: owner, generation },
+    ]);
+    const outcome = casWriteLedger({
+      root,
+      remote,
+      expectedRevision: doc.revision,
+      entries,
+      message: `quay-claim-ledger reclaim ${id} generation=${generation} ${hostname()} ${new Date().toISOString()}`,
+    });
+    if (outcome === "definite-failure") {
+      emit("remote-failure", `canonical ref write failed definitively at ${doc.revision || "absent"} — the claim is NOT taken over`, { definite: true });
+      return 2;
+    }
+    if (outcome === "contended") continue; // re-read the COMPLETE state and re-evaluate
+    if (outcome === "ambiguous") {
+      // The server may have applied it: read the canonical ref before any retry.
+      let after;
+      try {
+        const inv2 = readInventory(root, remote);
+        after = inv2.ledgerOid ? readLedgerDocument(root, remote, inv2.ledgerOid) : { entries: [], revision: "" };
+      } catch (err) {
+        emit("remote-failure", `ambiguous reclaim CAS and the canonical ref could not be re-read (${err.message}) — refusing rather than claiming an unobserved takeover`, { definite: true });
+        return 2;
+      }
+      const mine = after.entries.find((e) => e.id === id) ?? null;
+      const ours = mine !== null && mine.admissionToken === owner && mine.generation === generation;
+      if (!ours) continue; // demonstrably not applied (or superseded): re-read and re-evaluate
+    }
+    // The canonical entry names us at `generation`. Republish the marker under a lease on the marker
+    // we verified; a rejected push means the claim moved, and the takeover is REPORTED incomplete.
+    const published = publishMarker({ root, remote, taskId: id, generation, owner, expectedOid: observedMarkerOid });
+    if (published === "pushed") {
+      writeOwnerRecord({ root, remote, taskId: id, generation, owner });
+      emit("reclaimed", `task/${id} (took over stale claim on ${remote}) generation=${generation}`, { generation, owner, marker: "pushed" });
+      return 0;
+    }
+    emit(
+      "reclaim-incomplete",
+      `canonical entry for task/${id} advanced to generation ${generation} but the marker push was ${published} — the claim is NOT republished (the marker still names the previous owner); re-run reclaim after the admission grace window (${CLAIM_ADMISSION_GRACE_MS}ms)`,
+      { generation, owner, marker: published, definite: published === "definite-failure" },
+    );
+    return 2;
+  }
+  emit("cas-contended", `reclaim CAS missed ${maxAttempts} time(s) — the claim is NOT taken over`, { generation: null });
+  return 2;
+}
+
+// ── --release: delete the marker and drop the entry of THIS owner, under CAS ───────────────────
+
+/**
+ * `--release`: the identity a caller presents (flags, else this clone's owner record) must match the
+ * CANONICAL entry, the marker must agree with that entry, the marker delete is leased on the exact
+ * oid the check verified, and the entry is then dropped by expected-old-OID CAS that re-checks the
+ * identity. A stale owner therefore deletes NOTHING; a transport that cannot be read/written exits 2
+ * with no success-shaped line; an ambiguous result is reconciled by reading the remote.
+ */
+function releaseMain(args) {
+  const common = impureArgs(args);
+  if (!common) return 2;
+  const { root, remote, maxAttempts, json } = common;
+  const id = flagValue(args, "--task");
+  const dryRun = args.includes("--dry-run");
+  if (!id || typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)) {
+    process.stderr.write(`claim-task: --release needs one task id matching ^[A-Za-z0-9][A-Za-z0-9._-]*$ (got '${id ?? ""}')\n`);
+    return 2;
+  }
+  const emit = (verdict, reason, extra = {}) => {
+    const report = { policy: "cas-ledger-release", task: id, verdict, reason, remote, ledgerRef: CLAIM_LEDGER_REF, ...extra };
+    if (json) process.stdout.write(`${JSON.stringify(report)}\n`);
+    else process.stdout.write(`${verdict}: ${reason}\n`);
+    // "Could not evaluate" is never a verdict: its cause goes to stderr in every output mode.
+    if (extra.definite === true || verdict === "remote-failure" || verdict === "cas-contended") {
+      process.stderr.write(`remote-failure: ${reason}\n`);
+    }
+  };
+
+  const ownerFlag = flagValue(args, "--owner");
+  const genRaw = flagValue(args, "--generation");
+  let identity = null;
+  let identityError = null;
+  if (ownerFlag !== undefined) {
+    let generation;
+    if (genRaw !== undefined) {
+      generation = Number(genRaw);
+      if (!Number.isInteger(generation) || generation < 1) {
+        process.stderr.write(`claim-task: --generation must be a positive integer (got '${genRaw}')\n`);
+        return 2;
+      }
+    }
+    identity = { owner: ownerFlag, ...(generation === undefined ? {} : { generation }) };
+  } else {
+    const rec = readOwnerRecord({ root, remote, taskId: id });
+    if (rec.identity) identity = rec.identity;
+    else identityError = rec.error;
+  }
+
+  let markerDeleted = false;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let inv;
+    let doc;
+    let markerOid;
+    try {
+      inv = readInventory(root, remote);
+      markerOid = inventoryMarkerOid(inv, id);
+      doc = inv.ledgerOid ? readLedgerDocument(root, remote, inv.ledgerOid) : { entries: [], revision: "" };
+    } catch (err) {
+      emit("remote-failure", err instanceof Error ? err.message : String(err), { definite: true });
+      return 2;
+    }
+    const entry = doc.entries.find((e) => e.id === id) ?? null;
+    if (!markerOid && !entry) {
+      clearOwnerRecord({ root, taskId: id });
+      emit("released", `task/${id} not claimed on ${remote} (nothing to release)`);
+      return 0;
+    }
+    if (!identity) {
+      // "Somebody holds a claim" is not evidence that THIS caller owns it.
+      emit(
+        "remote-failure",
+        `cannot prove ownership of task/${id} on ${remote}: ${identityError ?? "no owner identity presented"} — pass --owner/--generation, or release from the clone that claimed it (nothing deleted)`,
+        { definite: true },
+      );
+      return 2;
+    }
+    if (!entry) {
+      emit(
+        "remote-failure",
+        `task/${id} has a marker on ${remote} but no canonical entry — ownership cannot be verified, nothing deleted`,
+        { definite: true },
+      );
+      return 2;
+    }
+    if (!identityMatches(entry, identity)) {
+      emit(
+        "release-refused",
+        `stale-owner: the canonical entry for task/${id} belongs to generation ${entry.generation ?? "unrecorded"}, not to the identity presented (generation ${identity.generation ?? "unrecorded"}); the current claim was NOT touched`,
+        { staleOwner: true, markerUntouched: true, marker: "kept", generation: entry.generation ?? null },
+      );
+      return 1;
+    }
+    if (markerOid) {
+      const marker = readMarker({ root, remote, taskId: id, expectedOid: markerOid });
+      if (!marker.ok) {
+        if (marker.moved) continue; // the marker moved: re-read, re-verify, re-decide
+        emit("remote-failure", marker.error, { definite: true });
+        return 2;
+      }
+      if (!marker.identity) {
+        emit("remote-failure", `marker ${marker.oid} for task/${id} carries no generation/owner (legacy marker) — refusing to delete an unverifiable claim`, { definite: true });
+        return 2;
+      }
+      if (marker.identity.owner !== entry.admissionToken || marker.identity.generation !== entry.generation) {
+        emit(
+          "remote-failure",
+          `marker ${marker.oid} records generation ${marker.identity.generation} but the canonical entry records ${entry.generation} — state disagrees, nothing deleted`,
+          { definite: true },
+        );
+        return 2;
+      }
+      if (dryRun) {
+        emit("would-release", `task/${id} from ${remote} as generation ${entry.generation} (dry-run; nothing deleted)`);
+        return 0;
+      }
+      const deleted = deleteMarker({ root, remote, taskId: id, expectedOid: marker.oid });
+      if (deleted === "definite-failure") {
+        emit("remote-failure", `task/${id} marker delete could not reach ${remote} — nothing changed`, { definite: true });
+        return 2;
+      }
+      if (deleted !== "applied") {
+        // The lease was refused: did somebody else delete it, or did a replacement marker appear?
+        let nowOid;
+        try {
+          nowOid = inventoryMarkerOid(readInventory(root, remote), id);
+        } catch (err) {
+          emit("remote-failure", `task/${id} marker delete was ${deleted} and the remote could not be re-read (${err.message}) — release state unknown`, { definite: true });
+          return 2;
+        }
+        if (nowOid) {
+          emit(
+            "release-failed",
+            `task/${id} marker changed concurrently on ${remote} (leases differ) — the current claim was NOT released and nothing else was changed`,
+            { staleOwner: true, markerUntouched: true, marker: "kept" },
+          );
+          return 1;
+        }
+        // The marker is gone: the release did land (our delete was applied even though the response
+        // was lost, or a concurrent releaser removed it). Proceed to drop the entry.
+      }
+      markerDeleted = true;
+    }
+    if (dryRun) {
+      emit("would-release", `task/${id} from ${remote} as generation ${entry.generation} (dry-run; nothing deleted)`);
       return 0;
     }
     const outcome = casWriteLedger({
@@ -1077,34 +1611,45 @@ function releaseLedgerMain(args) {
       remote,
       expectedRevision: doc.revision,
       entries: doc.entries.filter((e) => e.id !== id),
-      message: `quay-claim-ledger release ${id} ${hostname()} ${new Date().toISOString()}`,
+      message: `quay-claim-ledger release ${id} generation=${entry.generation} ${hostname()} ${new Date().toISOString()}`,
     });
     if (outcome === "applied") {
-      emit("released", `removed ${id} from ${CLAIM_LEDGER_REF} (CAS at ${doc.revision || "absent"})`);
+      clearOwnerRecord({ root, taskId: id });
+      emit("released", `task/${id} (generation ${entry.generation}) released on ${remote}${markerDeleted ? " — marker deleted and canonical entry dropped" : " — canonical entry dropped"}`, { generation: entry.generation, marker: markerDeleted ? "deleted" : "absent" });
       return 0;
     }
     if (outcome === "definite-failure") {
-      emit("remote-failure", `canonical ref write failed definitively at ${doc.revision || "absent"} — the entry is left in place`, { definite: true });
+      emit("remote-failure", `canonical ref write failed definitively at ${doc.revision || "absent"} — the canonical entry is left in place`, { definite: true });
       return 2;
     }
     if (outcome === "ambiguous") {
-      // Reconcile: read the canonical ref; absence of the entry IS the release.
       let after;
       try {
         const inv2 = readInventory(root, remote);
         after = inv2.ledgerOid ? readLedgerDocument(root, remote, inv2.ledgerOid) : { entries: [], revision: "" };
       } catch (err) {
-        emit("remote-failure", `ambiguous release CAS and the canonical ref could not be re-read (${err.message})`, { definite: true });
+        emit("remote-failure", `ambiguous release CAS and the canonical ref could not be re-read (${err.message}) — refusing rather than claiming an unobserved release`, { definite: true });
         return 2;
       }
       if (!after.entries.some((e) => e.id === id)) {
-        emit("released", `removed ${id} (reconciled after an ambiguous CAS; canonical ref ${after.revision || "absent"})`, { reconciled: true });
+        clearOwnerRecord({ root, taskId: id });
+        emit("released", `task/${id} released (reconciled after an ambiguous CAS; canonical ref ${after.revision || "absent"})`, { reconciled: true, marker: markerDeleted ? "deleted" : "absent" });
         return 0;
       }
+      const nowEntry = after.entries.find((e) => e.id === id) ?? null;
+      if (nowEntry && !identityMatches(nowEntry, identity)) {
+        emit(
+          "release-refused",
+          `stale-owner: a concurrent writer advanced task/${id} to generation ${nowEntry.generation ?? "unrecorded"} while this release was in flight${markerDeleted ? " (this release's marker was already deleted)" : ""}; the canonical entry was left in place`,
+          { staleOwner: true, markerUntouched: !markerDeleted },
+        );
+        return 1;
+      }
+      continue; // ours and still present: our CAS demonstrably did not land; retry against the fresh revision
     }
-    // contended (or an ambiguous CAS that demonstrably did not land): re-read and retry the CAS.
+    // contended: re-read the COMPLETE state, re-verify the identity and the marker, retry
   }
-  emit("cas-contended", `release CAS missed ${maxAttempts} time(s) — the canonical entry is left in place`);
+  emit("cas-contended", `release CAS missed ${maxAttempts} time(s) — ${markerDeleted ? "the marker was deleted but the canonical entry is left in place" : "nothing was released"}`);
   return 2;
 }
 
@@ -1114,7 +1659,8 @@ function releaseLedgerMain(args) {
 export function main(argv) {
   const args = argv.slice(2);
   if (args.includes("--admit")) return admitMain(args);
-  if (args.includes("--release-ledger")) return releaseLedgerMain(args);
+  if (args.includes("--reclaim")) return reclaimMain(args);
+  if (args.includes("--release")) return releaseMain(args);
   const taskFile = flagValue(args, "--task");
   const rootArg = flagValue(args, "--root");
   const inFlightCsv = flagValue(args, "--in-flight");

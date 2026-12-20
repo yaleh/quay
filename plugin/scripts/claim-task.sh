@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # claim-task.sh — claim a task on the CLAIM REMOTE through ONE canonical claim-state ref.
-# (gap-two-machine-collaboration-git-branch-claiming AC1/AC2/AC4; gap-claim-atomic-admission.)
+# (gap-two-machine-collaboration-git-branch-claiming AC1/AC2/AC4; gap-claim-atomic-admission;
+#  gap-claim-owner-generation-fencing.)
 #
 # WHY ONE REF. The per-task marker branch (`refs/heads/task/<id>`) is an atomic compare-and-swap
 # PER REF, so two DISTINCT task ids never contend with each other: a Touches-overlap check run
@@ -16,12 +17,15 @@
 # A CAS conflict is not a refusal: the complete snapshot is re-read and Touches RE-EVALUATED before
 # another attempt. An AMBIGUOUS CAS result (the server may have applied it but the response was
 # lost) is reconciled by reading the canonical ref, so a client never claims success from an
-# unobserved state and never duplicates its admission. Same-task and overlapping-Touches candidates
-# cannot both be admitted; disjoint ones both can.
+# unobserved state and never duplicates its admission.
 #
-# The `task/<id>` marker is still pushed after admission — it stays the durable per-task existence
-# signal that `--status` / `--reclaim` (and older clients) read — and `release-task.sh` deletes it
-# and drops the canonical entry together.
+# OWNER IDENTITY / GENERATION. Every admission carries an owner token and a generation; a RECLAIM
+# (`--reclaim`) advances the generation and rotates the token, and the `task/<id>` marker commit
+# message records the same pair. RELEASE (`--release`, relayed by release-task.sh) must present the
+# identity its claim/reclaim returned (explicit --owner/--generation, else the per-clone record
+# <git-common-dir>/quay-claim-owner/<id>.json): it is compared with the canonical entry, the marker
+# is required to agree, the delete is leased on that exact marker oid, and only then is the entry
+# dropped by an identity-checked CAS. A former owner's late release therefore deletes NOTHING.
 #
 # FAIL-CLOSED, UNCHANGED: without an explicit `--remote` / `$QUAY_CLAIM_REMOTE` this script exits 2
 # — a single-machine workspace does not claim at all (the loop skips the claim step), so the
@@ -30,8 +34,8 @@
 # Usage:
 #   claim-task.sh <task-id> [--root <repo>] [--remote <remote>] [--check-touches] [--sync] [--dry-run] [--json]
 #   claim-task.sh --status <task-id> [--root <repo>] [--remote <remote>]
-#   claim-task.sh --reclaim <task-id> [--stale-after <hours>] [--root <repo>] [--remote <remote>]
-#   claim-task.sh --drop-admission <task-id> [--root <repo>] [--remote <remote>]   (release calls this)
+#   claim-task.sh --reclaim <task-id> [--stale-after <hours>] [--root <repo>] [--remote <remote>] [--dry-run] [--json]
+#   claim-task.sh --release <task-id> [--owner <token>] [--generation <n>] [--root <repo>] [--remote <remote>] [--dry-run] [--json]
 #
 #   --root          repo root (default: auto-derived from this script's location)
 #   --remote        the claim remote (a git remote name or a filesystem path; GitHub origin in the
@@ -42,15 +46,18 @@
 #                   fork-baseline (default develop) from the claim remote into the local branch.
 #                   A TRUE divergence FAILS CLOSED — the claim is refused, never a blind merge.
 #   --sync-branch   the branch to downsync with --sync (default: develop — the FORK_BASELINE).
-#   --dry-run       evaluate the admission WITHOUT writing the canonical ref or pushing the marker
-#   --json          emit the admission report (one JSON line) + a marker line (one JSON line)
-#   --stale-after   (--reclaim only) reclaim only when the existing claim's commit is older than
+#   --dry-run       evaluate WITHOUT writing the canonical ref or pushing a marker
+#   --json          emit the adapter's report (one JSON line)
+#   --stale-after   (--reclaim) reclaim only when the existing claim's commit is older than
 #                   this many hours (default 6)
+#   --owner         (--release) the exact identity the claim/reclaim returned (default: the owner
+#                   record this clone wrote for <task-id> and <remote>)
+#   --generation    (--release) the generation the claim/reclaim returned (default: owner record)
 #
 # Exit codes:
-#   0  claimed (the ledger CAS admitted it and the task/<id> marker is on the claim remote)
-#   1  refused: already-claimed / touches-overlap / marker push rejected / reclaim not stale /
-#      --sync divergence. A refusal is a DECIDED verdict about an observed canonical state.
+#   0  claimed / reclaimed / released (the marker is on the claim remote), or --dry-run evaluated
+#   1  refused: already-claimed / touches-overlap / reclaim not stale / stale-owner release /
+#      marker moved. A refusal is a DECIDED verdict about an observed canonical state.
 #   2  could not evaluate: usage / no claim remote / task file missing / the canonical claim state
 #      could not be read or written (definite remote failure — never a refusal, never an admission)
 # ── 统一 --help（gap-scripts-sprawl：用法在前、退出 0、无业务副作用）────────────────────
@@ -64,19 +71,11 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 repo_root="$(cd "$SCRIPT_DIR/../.." && pwd -P)"
 remote="${QUAY_CLAIM_REMOTE:-}"
-EMPTY_TREE="$(git hash-object -w -t tree /dev/null 2>/dev/null || git hash-object -t tree /dev/null)"
 
 # ── helpers ─────────────────────────────────────────────────────────────────────────────────────────
 
-# A branch ref must point to a commit; the claim marker is an orphan commit on the empty tree whose
-# author date == claim time. The commit message records who/what/when for --status / --reclaim.
-marker_commit() {
-  local id="$1" host iso
-  host="$(hostname 2>/dev/null || echo unknown)"
-  iso="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  git -C "$repo_root" commit-tree "$EMPTY_TREE" -m "quay-claim ${id} ${host} ${iso}"
-}
-
+# A task id is ONE path segment of the task store (no spaces, no '/'), so it can never escape
+# `tasks/` or name a different ref than the one the caller thinks.
 validate_id() {
   local id="$1"
   case "$id" in
@@ -89,7 +88,20 @@ validate_id() {
   fi
 }
 
-# ── claim mode ──────────────────────────────────────────────────────────────────────────────────────
+# relay_ts — run one claim-task.ts mode and hand its verdict + exit code through unchanged. The
+# adapter owns the whole protocol (admission, marker publication, owner fencing, output); this
+# wrapper validates, optionally downsyncs, and relays — never a second copy of the claim in shell.
+relay_ts() {
+  local rc
+  node --no-warnings --experimental-strip-types "$SCRIPT_DIR/claim-task.ts" "$@"
+  rc=$?
+  case "$rc" in
+    0|1|2) exit "$rc" ;;
+    *) echo "claim-task: claim-state operation failed (exit ${rc}) — refusing (could not evaluate)" >&2; exit 2 ;;
+  esac
+}
+
+# ── claim mode ─────────────────────────────────────────────────────────────────────────────────────
 
 do_claim() {
   local id="$1"
@@ -115,38 +127,42 @@ do_claim() {
     fi
   fi
 
-  # 1. THE ADMISSION BOUNDARY: one canonical claim-state ref, expected-old-OID CAS, complete
-  #    snapshot + Touches re-evaluation after every conflict, ambiguous CAS reconciled from the ref,
-  #    and the per-task marker publication — ALL of it in claim-task.ts (`--admit`). This wrapper
-  #    validates, runs the optional downsync, and relays the adapter's verdict + exit code; it holds
-  #    no second copy of the claim, which is what keeps the bash layer a thin entry.
+  # 1. THE ADMISSION BOUNDARY (claim-task.ts `--admit`): one canonical claim-state ref, expected-
+  #    old-OID CAS, complete snapshot + Touches re-evaluation after every conflict, ambiguous CAS
+  #    reconciled from the ref, and the marker publication carrying the owner generation.
   local admit_args=(--admit --task "$repo_root/tasks/$id.md" --root "$repo_root" --remote "$remote")
   [ "${check_touches:-0}" -eq 1 ] && admit_args+=(--check-touches)
   [ "${dry_run:-0}" -eq 1 ] && admit_args+=(--dry-run)
   [ "${json:-0}" -eq 1 ] && admit_args+=(--json)
-  node --no-warnings --experimental-strip-types "$SCRIPT_DIR/claim-task.ts" "${admit_args[@]}"
-  local admit_rc=$?
-  case "$admit_rc" in
-    0|1|2) exit "$admit_rc" ;;
-    *) echo "claim-task: claim-state admission failed (exit ${admit_rc}) — refusing (could not evaluate)" >&2; exit 2 ;;
-  esac
+  relay_ts "${admit_args[@]}"
 }
 
-# ── drop mode (the canonical claim-state entry of a RELEASED task) ─────────────────────────────────
-# release-task.sh deletes the `task/<id>` marker and then drops the canonical entry through THIS
-# entry point: the canonical ref's document is maintained ONLY by claim-task.ts, so no second codec
-# (or JSON editing) is ever written in shell. Absent entry = no-op.
-do_drop() {
+# ── reclaim mode (stale-claim recovery: advance the owner generation) ──────────────────────────────
+# The staleness read, the canonical CAS that rotates the owner identity, and the leased marker
+# republish all live in claim-task.ts (`--reclaim`). This wrapper relays.
+do_reclaim() {
   local id="$1"
   validate_id "$id"
   [ -n "$remote" ] || { echo "claim-task: no claim remote — set QUAY_CLAIM_REMOTE or pass --remote" >&2; exit 2; }
-  node --no-warnings --experimental-strip-types "$SCRIPT_DIR/claim-task.ts" \
-    --release-ledger --task "$id" --root "$repo_root" --remote "$remote"
-  local rc=$?
-  case "$rc" in
-    0|1|2) exit "$rc" ;;
-    *) echo "claim-task: claim-state release failed (exit ${rc})" >&2; exit 2 ;;
-  esac
+  local reclaim_args=(--reclaim --task "$id" --root "$repo_root" --remote "$remote" --stale-after "$stale_after")
+  [ "${dry_run:-0}" -eq 1 ] && reclaim_args+=(--dry-run)
+  [ "${json:-0}" -eq 1 ] && reclaim_args+=(--json)
+  relay_ts "${reclaim_args[@]}"
+}
+
+# ── release mode (owner-fenced: an old owner deletes nothing) ─────────────────────────────────────
+# release-task.sh relays here. The identity comparison, the marker/entry agreement check, the
+# leased delete, and the identity-checked entry drop are claim-task.ts `--release` — no shell copy.
+do_release() {
+  local id="$1"
+  validate_id "$id"
+  [ -n "$remote" ] || { echo "claim-task: no claim remote — set QUAY_CLAIM_REMOTE or pass --remote" >&2; exit 2; }
+  local release_args=(--release --task "$id" --root "$repo_root" --remote "$remote")
+  [ -n "$owner" ] && release_args+=(--owner "$owner")
+  [ -n "$generation" ] && release_args+=(--generation "$generation")
+  [ "${dry_run:-0}" -eq 1 ] && release_args+=(--dry-run)
+  [ "${json:-0}" -eq 1 ] && release_args+=(--json)
+  relay_ts "${release_args[@]}"
 }
 
 # ── status mode ─────────────────────────────────────────────────────────────────────────────────────
@@ -176,66 +192,6 @@ do_status() {
   exit 0
 }
 
-# ── reclaim mode (stale-claim recovery) ─────────────────────────────────────────────────────────────
-
-do_reclaim() {
-  local id="$1"
-  validate_id "$id"
-  [ -n "$remote" ] || { echo "claim-task: no claim remote — set QUAY_CLAIM_REMOTE or pass --remote" >&2; exit 2; }
-
-  local heads
-  heads="$(git -C "$repo_root" ls-remote --heads "$remote" 'refs/heads/task/*' 2>&1)" || {
-    echo "claim-task: shared claim remote unreachable: $remote" >&2
-    printf '%s\n' "$heads" >&2
-    exit 2
-  }
-  local cur
-  cur="$(printf '%s\n' "$heads" | awk -v ref="refs/heads/task/$id" '$2 == ref {print $1}' | head -1)"
-  if [ -z "$cur" ]; then
-    echo "unclaimed: task/$id (no claim branch to reclaim — claim it normally)"
-    exit 1
-  fi
-
-  # Staleness gate: read the existing claim commit's author date. Only a claim OLDER than
-  # --stale-after hours may be taken over (never a fresh claim — that is the other machine's live
-  # work). An unreadable claim commit is treated as stale-eligible? NO — fail-closed: refuse.
-  local authordate now_epoch stale_epoch stale_threshold
-  if ! git -C "$repo_root" fetch -q "$remote" "refs/heads/task/$id" 2>/dev/null; then
-    echo "reclaim-refused: task/$id claim unreadable on $remote (fetch failed) — do not guess" >&2
-    exit 1
-  fi
-  authordate="$(git -C "$repo_root" log -1 --format='%ai' FETCH_HEAD 2>/dev/null || true)"
-  if [ -z "$authordate" ]; then
-    echo "reclaim-refused: task/$id claim has no readable author date on $remote — do not guess" >&2
-    exit 1
-  fi
-  now_epoch="$(date +%s)"
-  stale_epoch="$(date -d "$authordate" +%s 2>/dev/null || echo '')"
-  if [ -z "$stale_epoch" ]; then
-    echo "reclaim-refused: task/$id cannot parse claim author date '$authordate' — do not guess" >&2
-    exit 1
-  fi
-  stale_threshold=$((stale_after * 3600))
-  if [ $((now_epoch - stale_epoch)) -lt "$stale_threshold" ]; then
-    local age_h
-    age_h="$(awk -v d="$((now_epoch - stale_epoch))" 'BEGIN { printf "%.1f", d/3600 }')"
-    echo "reclaim-refused: task/$id claim is ${age_h}h old (< ${stale_after}h) — not stale"
-    exit 1
-  fi
-
-  # CAS-safe takeover: --force-with-lease only wins if the remote ref is STILL what we observed.
-  # Two concurrent reclaims of the same stale claim → one wins, one is refused.
-  local mark
-  mark="$(marker_commit "$id")"
-  if git -C "$repo_root" push -q --force-with-lease="refs/heads/task/$id:$cur" "$remote" "$mark:refs/heads/task/$id" 2>/dev/null; then
-    echo "reclaimed: task/$id (took over stale claim on $remote)"
-    exit 0
-  else
-    echo "reclaim-failed: task/$id force-with-lease push refused on $remote (claim moved concurrently)"
-    exit 1
-  fi
-}
-
 # ── arg parse ────────────────────────────────────────────────────────────────────────────────────────
 
 mode="claim"
@@ -245,6 +201,8 @@ sync=0
 sync_branch="develop"
 stale_after=6
 json=0
+owner=""
+generation=""
 id=""
 
 while [ "$#" -gt 0 ]; do
@@ -257,10 +215,12 @@ while [ "$#" -gt 0 ]; do
     --dry-run) dry_run=1; shift ;;
     --json) json=1; shift ;;
     --status) mode="status"; shift ;;
-    --drop-admission) mode="drop"; shift ;;
+    --release) mode="release"; shift ;;
     --reclaim) mode="reclaim"; shift ;;
     --stale-after) stale_after="$2"; shift 2 ;;
-    --help|-h) sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --owner) owner="$2"; shift 2 ;;
+    --generation) generation="$2"; shift 2 ;;
+    --help|-h) sed -n '2,62p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "claim-task: unknown option: $1" >&2; exit 2 ;;
     *) id="$1"; shift ;;
   esac
@@ -268,13 +228,13 @@ done
 
 if [ -z "$id" ]; then
   echo "claim-task: missing task id" >&2
-  sed -n '2,54p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,62p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
   exit 2
 fi
 
 case "$mode" in
   claim)   do_claim "$id" ;;
   status)  do_status "$id" ;;
-  drop)    do_drop "$id" ;;
   reclaim) do_reclaim "$id" ;;
+  release) do_release "$id" ;;
 esac
