@@ -42,6 +42,17 @@
 //      and `PRODUCER_REPO_REL` is the producer's own `COLDSTART_PRODUCER_REL` (a second literal would
 //      drift silently); the identity gate ④ compares against is the `git hash-object` of exactly that
 //      file (position, not a second hash site).
+//   I  (AC-1020) THE DECLARED ROOTS ARE THE PRODUCER'S INPUT — `loop.coldstart_carrier.workspaces:`
+//      accepts an optional list; each entry is resolved against the workspace root and the producer
+//      receives EXACTLY that resolved list (a spy asserts the third argument, never a re-derivation).
+//   I2 (AC-1020) REFUSED BY NAME — 1 root / empty array / non-array / non-string or blank entry ⇒
+//      `failed` with the key named, zero producer calls (a refused declaration spends nothing).
+//   J  (AC-1020) NOTHING DECLARED ⇒ fixtures, and the round NAMES it (`none declared — fixtures
+//      only`); the producer is not handed a phony root list.
+//   K  (AC-1020) THE DECLARATION ↔ CARRIER SET IS A FRESHNESS CLAUSE — the same declared set ⇒
+//      `current` with zero calls (two-sided control); a CHANGED set (and a REMOVED one) ⇒ not
+//      current, the round re-measures, and `declarationMatchesCarrier:false` + both sides stay in
+//      the Fact.
 //
 // Run: scripts/test.sh plugin/test/coldstart-carrier-routine.test.mjs
 
@@ -116,7 +127,7 @@ function makeWorkspace({ demand = true, config = null } = {}) {
 /** A carrier document of the producer's OWN schema. It is fixture DATA (the producer's own protocol
  *  needs a real model host), but it is only ever READ here through the producer's reader — the round's
  *  judgement is never re-implemented in this file. */
-function carrierDocument({ evaluated = true, generatedAt = new Date().toISOString(), intervalMinutes = DEFAULT_INTERVAL_MINUTES, schema = COLDSTART_CARRIER_SCHEMA, reason = null, producerSha = PRODUCER_SHA } = {}) {
+function carrierDocument({ evaluated = true, generatedAt = new Date().toISOString(), intervalMinutes = DEFAULT_INTERVAL_MINUTES, schema = COLDSTART_CARRIER_SCHEMA, reason = null, producerSha = PRODUCER_SHA, workspaces = [] } = {}) {
   return {
     schema,
     goal: COLDSTART_CARRIER_GOAL,
@@ -131,7 +142,7 @@ function carrierDocument({ evaluated = true, generatedAt = new Date().toISOStrin
       intervalMinutes,
     },
     benchmark: { batchSize: 10, concurrencyTested: [4, 8, 16], workspacesPerRun: 2, scale: { callSource: "controlled-drain", sectionsPerWorkspace: 160 }, production: null },
-    warmup: { allWorkspaces: evaluated, complete: evaluated, fairnessVerified: evaluated, restartVerified: evaluated, reasons: [], workspaces: [], fairness: null, restart: null },
+    warmup: { allWorkspaces: evaluated, complete: evaluated, fairnessVerified: evaluated, restartVerified: evaluated, reasons: [], workspaces, fairness: null, restart: null },
     partialAccess: { availableDuringWarmup: evaluated, promotedToLatestOnlyWhenComplete: evaluated, reasons: [], preview: null, latest: null },
     report: { actualClaudeMapReduce: evaluated, citationsValidated: evaluated, reasons: [], runId: null, reportId: null, snapshotId: null, source: null, modelCalls: null, servedModel: null, coverage: null, citations: null },
     runs: [],
@@ -520,4 +531,156 @@ test("G — a second round inside the interval is not-due with zero producer cal
   const fourth = (await entry.run())[0];
   assert.equal(fourth.value.action, "not-due", `a failed attempt must still rate-limit; got ${fourth.value.action}: ${fourth.reason}`);
   assert.equal(calls, 2, "a failed attempt must not re-spend the protocol inside the interval");
+});
+
+// ── I (AC-1020): the workspace DECLARES the real roots; the producer receives them ───────────
+/** A `loop.coldstart_carrier:` section declaring the given roots (JSON scalars are valid YAML). */
+function configDeclaring(roots) {
+  return ["loop:", "  coldstart_carrier:", "    enabled: true", "    workspaces:", ...roots.map((p) => `      - ${JSON.stringify(p)}`)].join("\n") + "\n";
+}
+
+/** A carrier row of the producer's own shape, naming an operator-supplied root. */
+function operatorRow(root, index) {
+  return { name: `supplied-${index + 1}`, root, kind: "operator-supplied", evidence: null, frozen: 1, covered: 1, remainingEligible: 0, calls: 1, coverageComplete: true };
+}
+
+test("I (AC-1020) declared roots are resolved against the workspace and handed to the producer EXACTLY", async () => {
+  const absB = path.join(makeTmpDir("coldstart-peer-"), "peer-b");
+  const root = makeWorkspace({
+    config: ["loop:", "  coldstart_carrier:", "    enabled: true", "    workspaces:", '      - "peers/a"', `      - ${JSON.stringify(absB)}`].join("\n") + "\n",
+  });
+  const expected = [path.resolve(root, "peers", "a"), path.resolve(absB)];
+  const calls = [];
+  const { assembled, entry } = table(root, {
+    runProducer: async (workspaceRoot, minutes, options) => {
+      calls.push({ workspaceRoot, minutes, options });
+      seedCarrier(workspaceRoot, carrierDocument({ workspaces: expected.map(operatorRow) }));
+      return RESULT({ evaluated: true, written: true, path: path.join(workspaceRoot, CARRIER_REL) });
+    },
+  });
+  assert.ok(entry, `a declared section with roots must assemble the routine: ${assembled.error ?? ""}`);
+  assert.equal(entry.schedule.minutes, DEFAULT_INTERVAL_MINUTES, "the declaration must not change the cadence");
+
+  const fact = (await entry.run())[0];
+  assert.equal(calls.length, 1, "the declared section is a valid declaration — the producer runs once");
+  assert.deepEqual(calls[0].options.workspaces, expected,
+    "the producer must receive the DECLARED roots, resolved against the workspace root (relative resolved, absolute kept)");
+  assert.equal(calls[0].workspaceRoot, root, "the write stays on the workspace under judgement");
+  assert.deepEqual(fact.value.declaredWorkspaces, expected, "the Fact records the same resolved declaration");
+  assert.equal(fact.state, "verified", `got ${fact.state}: ${fact.reason}`);
+  assert.equal(fact.value.action, "refreshed");
+  assert.equal(fact.value.declarationMatchesCarrier, true, "the rows the producer wrote ARE the declared set");
+});
+
+test("I2 (AC-1020) a 1-root / empty / malformed workspaces declaration is REFUSED by name with zero producer calls", async () => {
+  const cases = [
+    { label: "one root", config: configDeclaring(["only/one"]), pattern: /needs >= 2 real project roots/ },
+    { label: "empty array", config: 'loop:\n  coldstart_carrier:\n    enabled: true\n    workspaces: []\n', pattern: /must be a non-empty array of paths \(got an empty array\)/ },
+    { label: "non-string entry", config: 'loop:\n  coldstart_carrier:\n    enabled: true\n    workspaces:\n      - 123\n', pattern: /'workspaces\[0\]' must be a non-empty path string/ },
+    { label: "non-array", config: 'loop:\n  coldstart_carrier:\n    enabled: true\n    workspaces:\n      a: 1\n', pattern: /'workspaces' must be a non-empty array of paths/ },
+    { label: "blank entry", config: 'loop:\n  coldstart_carrier:\n    enabled: true\n    workspaces:\n      - "  "\n', pattern: /'workspaces\[0\]' must be a non-empty path string/ },
+  ];
+  for (const c of cases) {
+    const root = makeWorkspace({ config: c.config });
+    const producer = forbiddenProducer();
+    const { assembled, entry } = table(root, { runProducer: producer.run });
+    assert.ok(entry, `${c.label}: a bad declaration still assembles the routine, so the refusal is observable`);
+
+    const fact = (await entry.run())[0];
+    assert.equal(fact.state, "failed", `${c.label}: a refused declaration must be failed, got ${fact.state}: ${fact.reason}`);
+    assert.match(fact.reason, c.pattern, `${c.label}: the refusal must NAME the key; got ${fact.reason}`);
+    assert.equal(producer.calls(), 0, `${c.label}: the producer receives nothing — no protocol spend on a refused declaration`);
+    assert.equal(fact.value.action, "failed");
+    // The assembly line exposes the same refusal (not a silently enabled routine).
+    if (c.label !== "one root") assert.match(String(assembled.error), c.pattern, `${c.label}: the assembly error must name it too`);
+  }
+});
+
+// ── J (AC-1020): NO declaration ⇒ fixtures, and the round NAMES that ─────────────────────────
+test("J (AC-1020) with no declaration the producer gets no root list (fixtures) and the round states it", async () => {
+  // (a) the current path: a fresh fixture carrier (no operator rows) is current for 「no declaration」.
+  const root = makeWorkspace();
+  seedCarrier(root);
+  const producer = forbiddenProducer();
+  const fact = (await table(root, { runProducer: producer.run }).entry.run())[0];
+  assert.equal(fact.state, "verified", `got ${fact.state}: ${fact.reason}`);
+  assert.equal(fact.value.action, "current");
+  assert.equal(fact.value.declaredWorkspaces, null, "「nothing declared」 is its own value, never an empty list pretending to be a declaration");
+  assert.equal(fact.value.declarationMatchesCarrier, true, "a fixture carrier matches an empty declaration set");
+  assert.match(fact.reason, /none declared — fixtures only/, "the fixture-only state must be NAMED");
+  assert.equal(producer.calls(), 0);
+
+  // (b) the run path: no carrier at all — the producer is NOT handed a phony root list.
+  const root2 = makeWorkspace();
+  const seen = [];
+  const entry2 = table(root2, {
+    runProducer: async (workspaceRoot, minutes, options) => {
+      seen.push(options);
+      seedCarrier(workspaceRoot, carrierDocument());
+      return RESULT({ evaluated: true, written: true, path: path.join(workspaceRoot, CARRIER_REL) });
+    },
+  }).entry;
+  const fact2 = (await entry2.run())[0];
+  assert.equal(seen.length, 1);
+  assert.equal(Object.prototype.hasOwnProperty.call(seen[0], "workspaces"), false,
+    "no declaration ⇒ the producer receives NO `workspaces` key (it falls back to its fixtures and names why)");
+  assert.equal(fact2.state, "verified", `got ${fact2.state}: ${fact2.reason}`);
+  assert.match(fact2.reason, /none declared — fixtures only/);
+  assert.equal(fact2.value.declaredWorkspaces, null);
+});
+
+// ── K (AC-1020): a carrier measured under ANOTHER declaration is not 「current」 ───────────────
+test("K (AC-1020) the declaration ↔ carrier set is a freshness clause: same ⇒ current, changed/removed ⇒ re-measure", async () => {
+  const base = makeTmpDir("coldstart-declaration-");
+  const d1 = path.join(base, "peer-1");
+  const d2 = path.join(base, "peer-2");
+  const d3 = path.join(base, "peer-3");
+  for (const d of [d1, d2, d3]) fs.mkdirSync(d, { recursive: true });
+  const rows = [d1, d2].map(operatorRow);
+
+  // CONTROL (two-sided): the SAME two roots declared ⇒ the fresh carrier IS current, zero calls.
+  const same = makeWorkspace({ config: configDeclaring([d1, d2]) });
+  seedCarrier(same, carrierDocument({ workspaces: rows }));
+  const current = (await table(same, { runProducer: forbiddenProducer().run }).entry.run())[0];
+  assert.equal(current.state, "verified", `control: got ${current.state}: ${current.reason}`);
+  assert.equal(current.value.action, "current");
+  assert.equal(current.value.declarationMatchesCarrier, true);
+  assert.deepEqual(current.value.carrierOperatorSuppliedRoots, [d1, d2]);
+
+  // CHANGED (d1,d3): the carrier still names (d1,d2) ⇒ NOT current; the round re-measures and keeps
+  // both sides named rather than silently accepting a carrier measured under the old declaration.
+  const changed = makeWorkspace({ config: configDeclaring([d1, d3]) });
+  seedCarrier(changed, carrierDocument({ workspaces: rows }));
+  let calls = 0;
+  const changedFact = (await table(changed, {
+    runProducer: async (workspaceRoot) => {
+      calls += 1;
+      seedCarrier(workspaceRoot, carrierDocument({ workspaces: rows }));
+      return RESULT({ evaluated: true, written: true, path: path.join(workspaceRoot, CARRIER_REL) });
+    },
+  }).entry.run())[0];
+  assert.equal(calls, 1, "a changed declaration must re-measure even though the carrier is young and evaluated");
+  assert.equal(changedFact.value.action, "refreshed");
+  assert.equal(changedFact.value.declarationMatchesCarrier, false, "the mismatch must stay OBSERVABLE in the Fact");
+  assert.deepEqual(changedFact.value.declaredWorkspaces, [d1, d3]);
+  assert.deepEqual(changedFact.value.carrierOperatorSuppliedRoots, [d1, d2]);
+
+  // REMOVED: no declaration now, but the carrier's rows say two real roots ⇒ also not current.
+  const removed = makeWorkspace();
+  seedCarrier(removed, carrierDocument({ workspaces: rows }));
+  let removedCalls = 0;
+  const removedFact = (await table(removed, {
+    runProducer: async (workspaceRoot) => {
+      removedCalls += 1;
+      seedCarrier(workspaceRoot, carrierDocument());
+      return RESULT({ evaluated: true, written: true, path: path.join(workspaceRoot, CARRIER_REL) });
+    },
+  }).entry.run())[0];
+  assert.equal(removedCalls, 1, "a removed declaration must re-measure (the old carrier is not current for the new state)");
+  assert.equal(removedFact.value.action, "refreshed");
+  assert.deepEqual(removedFact.value.carrierOperatorSuppliedRoots, [],
+    "the refreshed carrier is the fixture twin — it claims no operator root");
+  assert.equal(removedFact.value.declarationMatchesCarrier, true,
+    "the RUN Fact describes the REFRESHED carrier, which now matches the (empty) declaration");
+  assert.equal(removedFact.value.declaredWorkspaces, null);
 });

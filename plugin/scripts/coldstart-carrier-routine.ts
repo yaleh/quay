@@ -41,6 +41,14 @@
 //      producer on disk FALLS THROUGH to the due/run path: identity unproven is not identity
 //      confirmed (硬规则 3b), and the mismatch stays observable as `producerShaMatches:false` in the
 //      Fact.
+//   ④c the carrier's `kind:"operator-supplied"` root set IS the set declared NOW
+//      (`loop.coldstart_carrier.workspaces:`, resolved against this workspace) — AC-1020. A changed
+//      (or removed) declaration means nothing has re-measured the carrier under it yet, so the
+//      carrier is not 「current」 and the round runs; the mismatch stays observable as
+//      `declarationMatchesCarrier:false` with both sides recorded. ⛔ Two independent clauses: a
+//      producer refresh (④b) and a declaration change (④c) both force a re-measure.
+//      With NOTHING declared the routine keeps the producer's fixture twins and the Fact / the
+//      carrier's own reasons say 「no real project roots declared (fixtures only)」 — ⛔ never silent.
 //   ⑤ inside the durable window                             ⇒ `not-evaluated:not-due`, zero run
 //   ⑥ invoke the producer once, then read the carrier back:
 //        · the invocation throws                             ⇒ `failed:<the error>`
@@ -140,9 +148,10 @@ async function producerModule(): Promise<ProducerModule> {
 }
 
 /** The DEFAULT producer invocation — the real `runColdstartCarrier` with the whole protocol.
- *  `extra` is a TEST seam (the suite must not spend the producer's 2 real model calls); production
- *  passes nothing. `root`/`intervalMinutes` are applied LAST so a seam can never redirect the write
- *  away from the workspace under judgement. */
+ *  `extra` is the DECLARED input of this round (the operator's `loop.coldstart_carrier.workspaces:`
+ *  list) plus a TEST seam (the suite must not spend the producer's real model calls); production
+ *  passes the declaration, never nothing. `root`/`intervalMinutes` are applied LAST so a seam can
+ *  never redirect the write away from the workspace under judgement. */
 export async function invokeProducer(
   root: string,
   intervalMinutes: number,
@@ -178,6 +187,11 @@ export async function producerIdentityOnDisk(): Promise<{ sha: string | null; re
 export interface ColdstartCarrierConfig {
   enabled: boolean;
   intervalMinutes: number;
+  /** The DECLARED real project roots the production arm must read across (AC-1020). Paths are
+   *  ABSOLUTE here: `readColdstartCarrierConfig` resolves relative entries against the workspace
+   *  root, so the round and the producer compare one spelling. `undefined` ⇔ nothing declared (the
+   *  producer falls back to its fixture twins and NAMES that in the carrier's reasons). */
+  workspaces?: string[];
 }
 export interface ColdstartCarrierConfigRead {
   present: boolean;
@@ -197,19 +211,49 @@ export function parseColdstartCarrierSection(raw: unknown): { config: ColdstartC
     floorReason: "one run is a ~55s protocol carrying 2 real model calls, so a below-floor cadence is refused, not silently rounded",
     defaultMinutes: DEFAULT_INTERVAL_MINUTES,
     failClosed: true,
+    // `workspaces` is the OPTIONAL declaration of the REAL project roots the production arm must
+    // read across (AC-1020). Present ⇒ a NON-EMPTY array of non-empty strings; anything else is
+    // refused by NAME (与 `interval` 同族 fail-closed) — ⛔ never silently ignored, because a
+    // dropped declaration is indistinguishable from "fixtures are enough".
+    rejectShape: (rec) => {
+      if (rec.workspaces === undefined || rec.workspaces === null) return null;
+      if (!Array.isArray(rec.workspaces)) return `'workspaces' must be a non-empty array of paths (got ${typeof rec.workspaces})`;
+      if (rec.workspaces.length === 0) return "'workspaces' must be a non-empty array of paths (got an empty array)";
+      for (let i = 0; i < rec.workspaces.length; i += 1) {
+        const entry = rec.workspaces[i];
+        if (typeof entry !== "string" || entry.trim() === "") return `'workspaces[${i}]' must be a non-empty path string (got ${JSON.stringify(entry)})`;
+      }
+      return null;
+    },
   });
   if (declared.state === "refused") return { config: null, error: declared.error };
+  // The declared roots travel UNRESOLVED here (this parser sees no workspace root); the config
+  // reader below resolves them against the workspace. A disabled section still carries them so
+  // "what was declared" stays readable even with the kill switch on.
+  const workspaces = Array.isArray((raw as Record<string, unknown> | null)?.workspaces)
+    ? ((raw as Record<string, unknown>).workspaces as string[]).map((p) => p.trim())
+    : undefined;
+  const withWorkspaces = workspaces === undefined ? {} : { workspaces };
   // A DISABLED section still carries a cadence: "off" is a declaration an operator made, ⛔ not the
   // same shape as "declared but unusable" (硬规则 3b).
-  if (declared.state === "disabled") return { config: { enabled: false, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: null };
-  return { config: { enabled: true, intervalMinutes: declared.minutes }, error: null };
+  if (declared.state === "disabled") return { config: { enabled: false, intervalMinutes: DEFAULT_INTERVAL_MINUTES, ...withWorkspaces }, error: null };
+  return { config: { enabled: true, intervalMinutes: declared.minutes, ...withWorkspaces }, error: null };
 }
 
 /** Read `.quay/config.yml` `loop.coldstart_carrier:`. No config file / no `loop:` / no section ⇒
  *  `present:false` (this is NOT "off" — the demand reading below may still assemble the routine).
- *  Malformed YAML or a bad section ⇒ `present:true` + `error` (fail-closed, and OBSERVABLE). */
+ *  Malformed YAML or a bad section ⇒ `present:true` + `error` (fail-closed, and OBSERVABLE).
+ *
+ *  `workspaces` entries are resolved HERE, against the workspace root (a relative declaration in
+ *  `.quay/config.yml` means "relative to this workspace"), so the round, the comparison against the
+ *  carrier, and the producer all speak ONE spelling. */
 export function readColdstartCarrierConfig(workspaceRoot: string): ColdstartCarrierConfigRead {
-  return readLoopSectionConfig(workspaceRoot, "coldstart_carrier", parseColdstartCarrierSection);
+  const read = readLoopSectionConfig(workspaceRoot, "coldstart_carrier", parseColdstartCarrierSection);
+  if (read.config === null || read.config.workspaces === undefined) return read;
+  return {
+    ...read,
+    config: { ...read.config, workspaces: read.config.workspaces.map((entry) => path.resolve(workspaceRoot, entry)) },
+  };
 }
 
 // ── demand: a tracked goal criterion that READS the carrier ──────────────────────────────────────
@@ -286,6 +330,33 @@ function declaredInterval(read: ColdstartRead): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+/** One spelling for a workspace root: the `realpath` when it exists (the coordinator records
+ *  `realRoot`, so a symlinked declaration must compare equal), otherwise the resolved path. */
+function normalizeRoot(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+/** Set equality over roots — ORDER and DUPLICATES are not part of the claim. */
+function sameRootSet(left: string[], right: string[]): boolean {
+  const a = [...new Set(left.map(normalizeRoot))].sort();
+  const b = [...new Set(right.map(normalizeRoot))].sort();
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/** The roots a carrier claims it really read across (`kind:"operator-supplied"` rows only —
+ *  `generated-fixture` rows are the fallback, NOT the declaration's answer). */
+function carrierOperatorRoots(read: ColdstartRead): string[] {
+  const rows = read.carrier?.warmup?.workspaces;
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((w) => w !== null && typeof w === "object" && (w as { kind?: unknown }).kind === "operator-supplied")
+    .map((w) => String((w as { root?: unknown }).root ?? ""));
+}
+
 // ── the round ────────────────────────────────────────────────────────────────────────────────────
 
 export interface ColdstartCarrierRunOptions {
@@ -298,7 +369,10 @@ export interface ColdstartCarrierRunOptions {
   /** Seams: the clock, the durable-window path, the producer invocation and the carrier reader. */
   now?: () => number;
   lastRunPath?: string;
-  runProducer?: (root: string, intervalMinutes: number) => Promise<ColdstartResult>;
+  /** The producer seam receives the SAME declared input (`Partial<ColdstartOptions>`) the default
+   *  invocation would hand `runColdstartCarrier` — so a spy asserts what the producer really got
+   *  (⛔ not a re-derivation in the test). */
+  runProducer?: (root: string, intervalMinutes: number, options: Partial<ColdstartOptions>) => Promise<ColdstartResult>;
   /** Merged into the DEFAULT producer invocation only (a test seam; production passes none). */
   producerOptions?: Partial<ColdstartOptions>;
   readCarrier?: (root: string) => Promise<ColdstartRead>;
@@ -319,19 +393,40 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
   const now = opts.now ?? Date.now;
   const started = now();
   const root = opts.root;
-  const runProducer = opts.runProducer ?? ((r: string, minutes: number) => invokeProducer(r, minutes, opts.producerOptions ?? {}));
+  const read = opts.read;
+  // THE DECLARED REAL ROOTS (AC-1020): an absolute, resolved list or `null`. This is the ONLY way
+  // the production arm learns which real project roots to read across — ⛔ never a hardcoded host
+  // path (that would be a literal that is "unlimited" on one machine and a real limit on another).
+  const declaredWorkspaces = read.config?.workspaces ?? null;
+  // The ONE declared input the producer receives. `producerOptions` is a TEST seam merged UNDER the
+  // declaration (a test cannot accidentally override what the operator declared).
+  const producerInput: Partial<ColdstartOptions> = {
+    ...(opts.producerOptions ?? {}),
+    ...(declaredWorkspaces === null ? {} : { workspaces: declaredWorkspaces }),
+  };
+  const runProducer = opts.runProducer ?? ((r: string, minutes: number) => invokeProducer(r, minutes, producerInput));
   const readCarrierFn = opts.readCarrier ?? readProducerCarrier;
   const readProducerShaFn = opts.readProducerSha ?? producerIdentityOnDisk;
-  const read = opts.read;
   const base: Record<string, unknown> = {
     enabled: read.config?.enabled === true,
     intervalMinutes: read.config?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES,
     carrier: CARRIER_REL,
     producer: PRODUCER_REPO_REL,
+    declaredWorkspaces,
   };
 
   // ① a bad declaration is `failed` (fail-closed), never a silent default.
-  if (read.error) return stampFactOutcome(fact("failed", base, `config invalid — ${read.error} (nothing ran)`), "failed");
+  if (read.error) return stampFactOutcome(fact("failed", { ...base, action: "failed" }, `config invalid — ${read.error} (nothing ran)`), "failed");
+  // ①b a declaration that names FEWER THAN TWO roots cannot carry a multi-workspace reading: it is
+  //    refused BY NAME and the producer is never invoked (⛔ not silently widened to fixtures, ⛔ not
+  //    mixed with one generated twin).
+  if (declaredWorkspaces !== null && declaredWorkspaces.length < 2) {
+    return stampFactOutcome(
+      fact("failed", { ...base, action: "failed" },
+        `declared but unusable — loop.coldstart_carrier.workspaces names ${declaredWorkspaces.length} root(s); a multi-workspace reading needs >= 2 real project roots (nothing ran)`),
+      "failed",
+    );
+  }
   // ② absent/disabled section: the kill switch is OBSERVABLE (the routine was assembled).
   if (!read.present || !read.config || read.config.enabled === false) {
     return stampFactOutcome(fact("not-evaluated", { ...base, enabled: false }, "disabled: loop.coldstart_carrier is absent without a demand or says enabled:false — nothing ran"), "disabled");
@@ -376,17 +471,28 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
     windowFact.producerShaOnDisk = onDisk.sha;
     windowFact.producerShaMatches = producerShaMatches;
     if (onDisk.sha === null) windowFact.producerShaReason = onDisk.reason;
-    if (producerShaMatches) {
+    // ④c THE DECLARATION ↔ CARRIER SET (AC-1020). A carrier whose `kind:"operator-supplied"` roots
+    //     are not the roots declared NOW was measured under a DIFFERENT declaration (or before any
+    //     declaration existed), so it is not 「current」 for this round: the declaration changed and
+    //     nothing has re-measured it yet. Both sides read the SAME resolved spelling (`normalizeRoot`).
+    //     ⛔ This clause coexists with ④b: neither replaces the other (a producer refresh and a
+    //     declaration change are two different reasons to re-measure).
+    const carrierRoots = carrierOperatorRoots(before);
+    const declarationMatchesCarrier = sameRootSet(carrierRoots, declaredWorkspaces ?? []);
+    windowFact.carrierOperatorSuppliedRoots = carrierRoots;
+    windowFact.declarationMatchesCarrier = declarationMatchesCarrier;
+    if (producerShaMatches && declarationMatchesCarrier) {
       writeLastRun(lastRunPathOf(opts), ROUTINE_NAME, started);
       return stampFactOutcome(
         fact("verified", { ...windowFact, action: "current", evaluated: true, generatedAt: before.carrier.generatedAt, producerSha: before.carrier.producerBinding?.producerSha ?? null, intervalMinutesDeclared: declaredInterval(before) },
-          `current: ${CARRIER_REL} is a real measurement ${Math.round(ageMs / MINUTE_MS)}m old (< ${read.config.intervalMinutes}m) that declares this routine's own ${read.config.intervalMinutes}m cadence AND was produced by the producer on disk (producerSha=${onDisk.sha}) — zero runs (a manual --run already refreshed it)`),
+          `current: ${CARRIER_REL} is a real measurement ${Math.round(ageMs / MINUTE_MS)}m old (< ${read.config.intervalMinutes}m) that declares this routine's own ${read.config.intervalMinutes}m cadence, was produced by the producer on disk (producerSha=${onDisk.sha}), and its operator-supplied root set IS the one declared now (${declaredWorkspaces === null ? "none declared — fixtures only" : declaredWorkspaces.join(", ")}) — zero runs (a manual --run already refreshed it)`),
         "ran-empty",
       );
     }
     // Fall through to ⑤/⑥: the carrier ages out of 「current」 (the Fact keeps
-    // `producerShaMatches:false` + both shas), and the due/run path below re-measures it. ⛔ A stale
-    // producer identity is not repaired by waiting — only a run rewrites the carrier.
+    // `producerShaMatches:false` / `declarationMatchesCarrier:false` + both sides), and the due/run
+    // path below re-measures it. ⛔ A stale producer identity or a changed declaration is not
+    // repaired by waiting — only a run rewrites the carrier.
   }
 
   // ⑤ the durable window (the loop's own lastRun map is IN-MEMORY ⇒ a driver restart re-fires).
@@ -406,7 +512,7 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
   let result: ColdstartResult;
   try {
     writeLastRun(lastRunPath, ROUTINE_NAME, started);
-    result = await runProducer(root, read.config.intervalMinutes);
+    result = await runProducer(root, read.config.intervalMinutes, producerInput);
   } catch (e) {
     return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `the producer could not be invoked — ${(e as Error).message} (the attempt was recorded)`), "failed");
   }
@@ -447,9 +553,14 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
       "failed",
     );
   }
+  // The DECLARATION ↔ CARRIER reading is taken on the bytes that landed, too: the rows the producer
+  // really wrote are compared with what is declared now, so a run that silently fell back to
+  // fixtures under a real-root declaration is visible in the Fact (⛔ never "verified" by intent).
+  const refreshedRoots = carrierOperatorRoots(after);
+  const refreshedDeclarationMatches = sameRootSet(refreshedRoots, declaredWorkspaces ?? []);
   return stampFactOutcome(
-    fact("verified", value,
-      `refreshed: the producer ran the protocol and installed ${CARRIER_REL} with every reading true (producedBy=${after.carrier.producerBinding?.producedBy ?? "?"}, producerSha=${after.carrier.producerBinding?.producerSha ?? "?"})`),
+    fact("verified", { ...value, carrierOperatorSuppliedRoots: refreshedRoots, declarationMatchesCarrier: refreshedDeclarationMatches },
+      `refreshed: the producer ran the protocol and installed ${CARRIER_REL} with every reading true (producedBy=${after.carrier.producerBinding?.producedBy ?? "?"}, producerSha=${after.carrier.producerBinding?.producerSha ?? "?"}); operator-supplied roots=${refreshedRoots.length === 0 ? "none declared — fixtures only" : refreshedRoots.join(", ")} (declaration ${refreshedDeclarationMatches ? "matches" : "does NOT match"} the carrier)`),
     "ran-with-clusters",
   );
 }
