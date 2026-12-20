@@ -3,7 +3,7 @@ id: gap-coldstart-carrier-producer-identity-forces-remeasure
 title: GOAL-920 AC-1023：coldstart 载体 producerSha 与盘上生产者不一致时被 1440m 持久窗口吞成
   not-due（生产载体实测 1060m/1440m、失配已 7h、窗口还要 6h20m）——身份失配须按每个新生产者 blob
   绕过窗口一次，并强制本轮调用例程
-status: ready
+status: done
 labels:
   - gap
   - defect
