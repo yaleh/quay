@@ -74,6 +74,8 @@ No such file
 - [ ] DoD｜Witness 在两条泳道都绿且来自同一 HEAD：`node --test --test-reporter=tap plugin/test/report-state-vocabulary.test.mjs`（裸调用）与 `bash scripts/test.sh` 全量各自 exit 0，并贴 `git rev-parse HEAD` 与 `git diff --stat develop...HEAD`（裸调用泳道已绿：HEAD `df7c12fbd`，`git diff --stat develop...HEAD` = `packages/quay/src/report/report-service.ts +305/−15`、`plugin/test/report-state-vocabulary.test.mjs +402`；全量泳道由 fan-in 机械执行（待外部））。
 - [x] DoD｜交付面真的读到同一块（不是只改了类型）：AC4 的 CLI/MCP/Web 三份 `goalStates` 与载体 `.states` deepEqual 的读数，加上新测试在 `scripts/test.sh` 的命中行（select 到该文件）都在案。
 
+## Evidence
+
 ### AC1｜Witness 裸调用（无 `QUAY_TEST_SUITE`，仓库根 cwd）
 
 ```
@@ -179,4 +181,5 @@ packages/quay/src/report/report-service.ts:1129:export function writeGoalCarrier
 - plugin/test/report-state-vocabulary.test.mjs
 - plugin/test/goal920-report-carrier.test.mjs
 - tasks/gap-report-carrier-four-states-block-and-surface-witness.md
+
 
