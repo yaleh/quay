@@ -35,6 +35,30 @@
 //                     increments that counter from production host records), so
 //                     `actualClaudeMapReduce` cannot be true on a replayed run.
 //
+// ── THE SCHEDULING PROJECTION (`scheduling`, AC-1005) ───────────────────────────────────────
+// AC-1005 reads `scheduling.workspaces[]` and re-opens EACH workspace's OWN mechanism carriers
+// (`.quay/semantic-cache/warmup/<warmupRunId>/{run.json,snapshot.json,journal.jsonl}`) to recompute
+// three scheduler readings and compare them field by field:
+//   drain           rounds / idleRounds / eligible / completed / state / terminalReason
+//   recentFirst     orderLength / inversions (frozen order vs `taskUpdatedAt DESC, identity ASC`,
+//                   compared POSITION BY POSITION, -1 when the lengths differ) / distinctUpdatedAt
+//   antiStarvation  targets / attempted / unattempted / maxFirstAttemptRound (the round each
+//                   identity was FIRST attempted in, from the journal's `attempt-start.at`) /
+//                   lastOrderAttempted / deferredTotal
+// ⛔ This is NOT a second drain and NOT a second implementation: every number is read back from the
+// mechanism files the criterion itself opens, so 「declared」 and 「recomputed」 are the same reading
+// taken twice. The projection is DERIVED (two different fixture sizes give two different
+// `drain.rounds`), never a constant, and it is not a small sample of the run: `attempted` is counted
+// per identity, not from a count field.
+//
+// WHICH coordination it projects: the LOWEST-concurrency scale arm, because AC-1005 requires every
+// listed workspace to have `drain.rounds >= 2` and a higher-concurrency arm legitimately drains the
+// same frozen set in ONE round (c=16 × batch 10 = the whole 160-section fixture). That is an
+// explainable choice, ⛔ not a filter fitted after seeing a red: no arm that fails the property is
+// padded into the list, and when the arm is absent (`--no-scale-runs`) or fewer than two of its
+// workspaces can be projected, `scheduling.reasons` NAMES why and `evaluated` goes false — the
+// criterion then reads NOT-EVALUATED (3), which is honest, ⛔ never a pass.
+//
 // ── THE FOUR-STATE DISCIPLINE (硬规则 3b) ─────────────────────────────────────────────────────
 //   · `evaluated:true` + every reading true  → the criteria can pass.
 //   · `evaluated:false` + `reason` naming each false reading → the carrier is WRITTEN (the reading
@@ -80,7 +104,9 @@ import {
   readProjectsManifest,
   readProjectsRun,
   readWarmupRun,
+  readWarmupSnapshot,
   foldWarmupJournal,
+  warmupJournalFile,
   warmupStatus,
   type WarmupCallFn,
 } from "../../packages/quay/src/cli/semantic-warmup.ts";
@@ -165,6 +191,52 @@ export interface ColdstartRunReading {
   reasons: string[];
 }
 
+// ── the scheduling projection (AC-1005) — every field recomputed by the criterion ───────────
+export interface ColdstartSchedulingDrain {
+  rounds: number;
+  idleRounds: number;
+  eligible: number;
+  completed: number;
+  state: string;
+  terminalReason: string;
+}
+export interface ColdstartSchedulingRecentFirst {
+  orderLength: number;
+  /** ≤0 = the frozen order agrees POSITION BY POSITION with `taskUpdatedAt DESC, identity ASC`;
+   *  -1 also means the two lists had different lengths (an incomparable pair, never 「0」). */
+  inversions: number;
+  distinctUpdatedAt: number;
+}
+export interface ColdstartSchedulingAntiStarvation {
+  targets: number;
+  attempted: number;
+  unattempted: number;
+  /** The highest round index in which any identity was FIRST attempted; -1 ⇔ never attempted. */
+  maxFirstAttemptRound: number;
+  /** The tail of the frozen order was attempted at all (the anti-starvation witness). */
+  lastOrderAttempted: boolean;
+  deferredTotal: number;
+}
+export interface ColdstartSchedulingWorkspace {
+  name: string;
+  root: string;
+  warmupRunId: string;
+  drain: ColdstartSchedulingDrain;
+  recentFirst: ColdstartSchedulingRecentFirst;
+  antiStarvation: ColdstartSchedulingAntiStarvation;
+}
+export interface ColdstartScheduling {
+  /** Which arm the projection came from. `null` ⇔ no scale arm ran, so nothing was projected. */
+  arm: ColdstartRunReading["arm"] | null;
+  concurrency: number | null;
+  batchSize: number;
+  runId: string | null;
+  workspaces: ColdstartSchedulingWorkspace[];
+  /** Non-empty ⇔ a listed workspace's carriers could NOT be read back (硬规则 3b: an unreadable
+   *  mechanism carrier is named, never rendered as a zero reading that a criterion could pass). */
+  reasons: string[];
+}
+
 export interface ColdstartCarrier {
   schema: typeof COLDSTART_CARRIER_SCHEMA;
   goal: typeof COLDSTART_CARRIER_GOAL;
@@ -239,6 +311,11 @@ export interface ColdstartCarrier {
     citations: { checked: number; invalid: number; evaluated: boolean; reason: string | null } | null;
   };
   runs: ColdstartRunReading[];
+  /** AC-1005's readings (drain / recent-first / anti-starvation), projected from the mechanism
+   *  carriers of the LOWEST-concurrency scale arm's workspaces. Always present; `workspaces` is
+   *  empty (with `reasons`) when nothing could be projected, so a consumer can tell
+   *  「no reading」 from 「a reading that holds」. */
+  scheduling: ColdstartScheduling;
   evaluated: boolean;
   reason: string | null;
 }
@@ -318,6 +395,14 @@ function writeFixtureWorkspace(opts: {
 }): { tasks: number; sections: number } {
   const { root, sourceRoot } = opts;
   const tasks = Math.max(1, Math.round(opts.sections / FIXTURE_SECTIONS.length));
+  // Every task file's mtime is stamped from here (see the loop below): DESCENDING by index, so task
+  // 1 is the newest and the newest-first order is the fixture's own identity order — the same
+  // ordering the un-stamped fixture already had (ties broken by identity), which keeps every
+  // OTHER reading's input (report batching, extraction order) identical. ⛔ An order-flipping stamp
+  // is not a local change: measured 2026-12-20, a stagger that reversed newest-first reordered the
+  // report's reduce input and turned the production report arm into a deterministic
+  // `CITATION_UNKNOWN` red (9/10 real runs), while the un-reordered fixture passed.
+  const baseMtimeMs = Date.now() - (tasks + 1) * 1000;
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
 
@@ -371,6 +456,20 @@ function writeFixtureWorkspace(opts: {
       ].join("\n"),
       "utf8",
     );
+    // THE MTIME IS DECLARED, not left to the clock. The native provider publishes a task's
+    // `updatedAt` as its file mtime, and AC-1005's recent-first clause REQUIRES the spread:
+    // `distinctUpdatedAt >= 2`, because an ordering assertion over ONE constant timestamp cannot
+    // fail (it is unfalsifiable). The write loop above cannot promise any spread — every file lands
+    // in the same millisecond unless the filesystem happens to be slow — so the fixture declares
+    // it: task 1 is newest, each later task one second older, all in the past.
+    // The DIRECTION is not arbitrary: it makes newest-first the fixture's own identity order, i.e.
+    // the order an un-stamped fixture already had, so no other reading's input moves. ⛔ Do not
+    // reverse it to 「make the check harder」: measured 2026-12-20, reversing it reordered the
+    // report's reduce input and reddened the production report arm deterministically (9/10 runs).
+    // Every section still gets a DISTINCT key, which is all the criterion asks; a deliberate swap
+    // of two frozen positions is still a real inversion (the spread is what makes it visible).
+    const stamp = new Date(baseMtimeMs + (tasks - 1 - i) * 1000);
+    fs.utimesSync(file, stamp, stamp);
   }
   return { tasks, sections: tasks * FIXTURE_SECTIONS.length };
 }
@@ -418,6 +517,153 @@ function readRunWorkspaces(hostRoot: string, runId: string): ColdstartRunWorkspa
 
 function runCompleted(run: ColdstartRunReading): boolean {
   return run.workspaces.length > 0 && run.workspaces.every((ws) => ws.coverageComplete && ws.remainingEligible === 0);
+}
+
+// ── the scheduling projection (AC-1005): re-read EACH workspace's own mechanism carriers ─────
+// The three readers below are the mechanism's own (the same `readWarmupRun` / `readWarmupSnapshot`
+// the drain writes with); ⛔ no count field is trusted where a set can be counted, and the journal
+// is parsed for `attempt-start.at` because the round an identity was FIRST attempted in is exactly
+// what `foldWarmupJournal` does not carry (it folds counts, not timestamps). Parsing the append-only
+// ledger for its own timestamps is not a second drain.
+
+interface AttemptStartRecord {
+  identity: string;
+  at: string;
+}
+
+/** Every `attempt-start` line's (identity, at). `null` ⇔ the ledger could not be read at all —
+ *  a torn/unparseable line makes the whole ledger NOT-EVALUATED (the same reading AC-1005's
+ *  criterion takes: it `JSON.parse`s every non-empty line and abandons the fold on the first
+ *  failure), never 「no attempts」. */
+function readAttemptStarts(root: string, runId: string): { records: AttemptStartRecord[] | null; reason: string | null } {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(warmupJournalFile(root, runId), "utf8");
+  } catch (error) {
+    return { records: null, reason: `journal.jsonl unreadable: ${(error as Error).message}` };
+  }
+  const records: AttemptStartRecord[] = [];
+  for (const line of raw.split("\n")) {
+    const text = line.trim();
+    if (text === "") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      return { records: null, reason: `journal.jsonl carries a line that is not JSON: ${(error as Error).message}` };
+    }
+    const rec = (parsed ?? {}) as Record<string, unknown>;
+    if (rec.t === "attempt-start" && typeof rec.identity === "string" && typeof rec.at === "string") {
+      records.push({ identity: rec.identity, at: rec.at });
+    }
+  }
+  return { records, reason: null };
+}
+
+/** The criterion's recent-first recomputation, verbatim: sort the frozen targets by
+ *  (`Number(taskUpdatedAt)` DESC, identity ASC) and compare POSITION BY POSITION with the frozen
+ *  order. A length mismatch is -1 (incomparable), ⛔ not 0. */
+function countOrderInversions(order: readonly string[], targets: ReadonlyArray<{ identity: string; taskUpdatedAt: number | null }>): number {
+  const expected = [...targets]
+    .sort((x, y) => (Number(y.taskUpdatedAt) - Number(x.taskUpdatedAt)) || (x.identity < y.identity ? -1 : x.identity > y.identity ? 1 : 0))
+    .map((t) => t.identity);
+  if (expected.length !== order.length) return -1;
+  let inversions = 0;
+  for (let i = 0; i < expected.length; i += 1) if (expected[i] !== order[i]) inversions += 1;
+  return inversions;
+}
+
+/** ONE workspace's three scheduler readings, read from ITS OWN carriers. Exported because the
+ *  falsification test re-projects a MUTATED mechanism carrier through this same reading (so an arm
+ *  can prove the property check fires 「even when the carrier follows」). */
+export function projectSchedulingWorkspace(input: { name: string; root: string; warmupRunId: string | null }): { reading: ColdstartSchedulingWorkspace | null; reasons: string[] } {
+  const name = input.name;
+  const root = input.root;
+  const runId = input.warmupRunId;
+  if (typeof runId !== "string" || runId === "") {
+    return { reading: null, reasons: [`workspace ${name}: no warmupRunId — there is no mechanism carrier to reconcile against`] };
+  }
+  const runRead = readWarmupRun(root, runId);
+  if (!runRead.run) return { reading: null, reasons: [`workspace ${name}: run.json ${runRead.present ? `unreadable (${runRead.error ?? "unknown reason"})` : "absent"} under ${path.join(root, ".quay", "semantic-cache", "warmup", runId)}`] };
+  const snapRead = readWarmupSnapshot(root, runId);
+  if (!snapRead.snapshot) return { reading: null, reasons: [`workspace ${name}: snapshot.json ${snapRead.present ? `unreadable (${snapRead.error ?? "unknown reason"})` : "absent"} under ${path.join(root, ".quay", "semantic-cache", "warmup", runId)}`] };
+  const journal = readAttemptStarts(root, runId);
+  if (journal.records === null) return { reading: null, reasons: [`workspace ${name}: ${journal.reason ?? "journal unreadable"}`] };
+
+  const run = runRead.run;
+  const snapshot = snapRead.snapshot;
+  const rounds = Array.isArray(run.rounds) ? run.rounds : [];
+  const totals = run.totals ?? ({ completed: 0, deferred: 0 } as { completed: number; deferred: number });
+  const counts = snapshot.counts ?? ({} as Record<string, unknown>);
+  const order = Array.isArray(snapshot.order) ? snapshot.order.map((id) => String(id)) : [];
+  const targets = Array.isArray(snapshot.targets) ? snapshot.targets : [];
+
+  // The round windows, in the run's own order. A boundary timestamp belongs to the EARLIER round
+  // (`findIndex` + inclusive bounds), which is the criterion's own reading — ⛔ not 「last match」.
+  const windows: Array<readonly [number, number]> = rounds.map((round) => [Date.parse(String(round.startedAt)), Date.parse(String(round.endedAt))] as const);
+  const inOrder = new Set(order);
+  const firstRoundByIdentity = new Map<string, number>();
+  for (const record of journal.records) {
+    if (!inOrder.has(record.identity)) continue;
+    const at = Date.parse(record.at);
+    const roundIndex = windows.findIndex(([from, to]) => at >= from && at <= to);
+    if (roundIndex < 0) continue;
+    const previous = firstRoundByIdentity.get(record.identity);
+    if (previous === undefined || roundIndex < previous) firstRoundByIdentity.set(record.identity, roundIndex);
+  }
+  const attempted = firstRoundByIdentity.size;
+  const values = [...firstRoundByIdentity.values()];
+
+  const reading: ColdstartSchedulingWorkspace = {
+    name,
+    root,
+    warmupRunId: runId,
+    drain: {
+      rounds: rounds.length,
+      idleRounds: rounds.filter((round) => Number(round.completed) === 0).length,
+      eligible: Number(counts.eligible),
+      completed: Number(totals.completed) + Number((counts.completedFromManifest as number | undefined) || 0),
+      state: String(run.state ?? ""),
+      terminalReason: String(run.terminalReason || ""),
+    },
+    recentFirst: {
+      orderLength: order.length,
+      inversions: countOrderInversions(order, targets),
+      distinctUpdatedAt: new Set(targets.map((target) => String(target.taskUpdatedAt))).size,
+    },
+    antiStarvation: {
+      targets: targets.length,
+      attempted,
+      unattempted: targets.length - attempted,
+      maxFirstAttemptRound: attempted > 0 ? Math.max(...values) : -1,
+      lastOrderAttempted: order.length > 0 && firstRoundByIdentity.has(order[order.length - 1]),
+      deferredTotal: Number(totals.deferred),
+    },
+  };
+  return { reading, reasons: [] };
+}
+
+/** The scheduling projection of ONE coordinated arm. `arm === null` ⇔ no scale arm ran: the list is
+ *  empty and the reason NAMES that, ⛔ it never falls back to an arm whose readings would not hold. */
+export function projectScheduling(arm: ColdstartRunReading | null, batchSize: number): ColdstartScheduling {
+  if (arm === null) {
+    return {
+      arm: null,
+      concurrency: null,
+      batchSize,
+      runId: null,
+      workspaces: [],
+      reasons: ["no scale arm ran — the scheduling projection is read from the lowest-concurrency scale arm's own carriers"],
+    };
+  }
+  const workspaces: ColdstartSchedulingWorkspace[] = [];
+  const reasons: string[] = [];
+  for (const workspace of arm.workspaces) {
+    const projected = projectSchedulingWorkspace(workspace);
+    if (projected.reading !== null) workspaces.push(projected.reading);
+    reasons.push(...projected.reasons);
+  }
+  return { arm: arm.arm, concurrency: arm.concurrency, batchSize, runId: arm.runId, workspaces, reasons };
 }
 
 // ── the workspace task read (the production Provider ABI, as the coordinator reads it) ──────
@@ -893,6 +1139,23 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
     const producer = readProducerSha();
     if (producer.sha === null) reasons.push(`producer identity unreadable: ${producer.reason ?? "unknown"} — the carrier must read NOT-EVALUATED downstream`);
 
+    // ── the SCHEDULING projection (AC-1005) ────────────────────────────────────────────────────
+    // Read back from the LOWEST-concurrency scale arm's own workspaces: AC-1005 requires every
+    // listed workspace to show `drain.rounds >= 2`, and a higher-concurrency arm legitimately
+    // drains the same frozen set in one round. ⛔ The choice is made BEFORE any reading is judged —
+    // it is the arm whose rounds are multi-round by construction, not a filter applied to a red.
+    const scaleRuns = allRuns.filter((run) => run.arm === "scale");
+    const schedulingArm = scaleRuns.length === 0 ? null : scaleRuns.reduce((lowest, run) => (run.concurrency < lowest.concurrency ? run : lowest));
+    const scheduling = projectScheduling(schedulingArm, batchSize);
+    if (scheduling.workspaces.length < 2 || scheduling.reasons.length > 0) {
+      reasons.push(
+        `scheduling projection not established: ${
+          scheduling.reasons.join("; ")
+          || `${scheduling.workspaces.length} workspace reading(s) were projected from ${scheduling.runId ?? "no run"} — a multi-workspace scheduling reading needs 2`
+        }`,
+      );
+    }
+
     const carrier: ColdstartCarrier = {
       schema: COLDSTART_CARRIER_SCHEMA,
       goal: COLDSTART_CARRIER_GOAL,
@@ -932,6 +1195,7 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
       partialAccess,
       report: reportReading,
       runs: allRuns,
+      scheduling,
       evaluated: false,
       reason: null,
     };
@@ -944,7 +1208,11 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
       && promotedToLatestOnlyWhenComplete
       && reportReading.actualClaudeMapReduce
       && reportReading.citationsValidated
-      && producer.sha !== null;
+      && producer.sha !== null
+      // An unprojected scheduling reading makes this carrier NOT a complete reading (AC-1005 would
+      // read NOT-EVALUATED): `evaluated:true` must never travel without it.
+      && scheduling.workspaces.length >= 2
+      && scheduling.reasons.length === 0;
     carrier.reason = carrier.evaluated ? null : [...new Set(reasons)].join(" | ");
 
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
