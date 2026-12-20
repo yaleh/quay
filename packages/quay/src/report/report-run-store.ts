@@ -164,14 +164,21 @@ export const DETERMINISTIC_SYNTHESIS: SynthesisPlan = { source: "deterministic",
 
 /**
  * ONE attempt of ONE planned shard (map batch / reduce item). This is the manifest's per-call
- * ledger: attempt start/end, prompt size, estimated + actual tokens, wall, the launcher/served model
- * and the NAMED terminal. A failed shard leaves its records here AND its answer in the shard cache
- * (when it completed), which is exactly what a retry run resumes from (AC4).
+ * ledger: attempt start/end, prompt size, estimated + actual tokens, wall, the JOB/ROLE it ran as,
+ * the launcher/served model and the NAMED terminal. A failed shard leaves its records here AND its
+ * answer in the shard cache (when it completed), which is exactly what a retry run resumes from (AC4).
  */
 export interface ModelCallRecord {
   callId: string;
   kind: "map" | "reduce";
   level: number;
+  /** WHAT this attempt did (`report-map-reduce`) — the batch JOB, ⛔ not the profile role.
+   *  OPTIONAL ⇔ a LEGACY record, written before GOAL-923 S2: absent means 「not recorded」 and is
+   *  read as absent (硬规则 6), ⛔ never back-filled with a plausible job name. */
+  job?: string;
+  /** WHO was launched to do it (`report-synthesizer`) — the profile role the argv named.
+   *  OPTIONAL for the same legacy reason as {@link ModelCallRecord.job}. */
+  role?: string;
   /** 1-based attempt number; 0 for a `reused` cache hit (nothing was invoked). */
   attempt: number;
   status: "ok" | "failed" | "reused";
@@ -186,6 +193,7 @@ export interface ModelCallRecord {
   estimatedTokens: number;
   actualTokens: number | null;
   servedModel: string | null;
+  /** The `--model` value in the argv the attempt really ran with. `null` ⇔ no `--model` flag. */
   declaredModel: string | null;
   launcher: string | null;
   claims: number;
