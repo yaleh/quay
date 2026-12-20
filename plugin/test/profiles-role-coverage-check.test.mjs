@@ -385,6 +385,28 @@ test("GOAL-923 — a constant-named role is requested even though no launchArgv 
   }
 });
 
+// ── the INIT ENTRY names the two batch job roles it guarantees,
+//    gap-init-ts-names-both-batch-roles ───────────────────────────────────────────────────────────
+// AC-1013 reads `packages/quay/src/init.ts` as a LITERAL: the entry file must explicitly name the
+// two batch job roles. That reading went red after
+// gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines moved the template
+// into `src/init/profiles-carrier.ts`: the entry still GUARANTEES both roles through
+// `upgradeProfilesCarrier`, but no longer named `report-synthesizer` anywhere, so the criterion's
+// green depended on where the template happened to live. Pin the naming here so it is a standing
+// case (hard rule 4: the reading must survive the next seam move). Reachable red: delete either
+// literal from `packages/quay/src/init.ts` (its S5 carrier-upgrade comment) ⇒ this assertion fails.
+const INIT_ENTRY = path.join(REPO_ROOT, "packages", "quay", "src", "init.ts");
+
+test("GOAL-923 — the init ENTRY explicitly names both batch job roles it guarantees", () => {
+  const entry = fs.readFileSync(INIT_ENTRY, "utf8");
+  for (const role of BATCH_JOB_ROLES) {
+    assert.ok(
+      entry.includes(role),
+      `packages/quay/src/init.ts must name "${role}": the entry guarantees it via upgradeProfilesCarrier, and AC-1013 reads this file`,
+    );
+  }
+});
+
 test("GOAL-923 — dropping either batch role's declaration reds the coverage checker", () => {
   // The checker asserts on a REAL init's output, so the fixture carries a copy of the Core CLI (the
   // init template must be mutable, which a symlink to `packages/` cannot offer) beside the shipped
