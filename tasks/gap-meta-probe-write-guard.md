@@ -2,7 +2,7 @@
 id: gap-meta-probe-write-guard
 title: probe-write-guard must not void a whole meta-driver round when another
   driver writes a tracked task file during the probe
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -30,6 +30,11 @@ The FILE-ONLY guard treats any newly-dirty tracked file between its before/after
 - 判据能取假（负控制，实跑）：把 `isExternallyWrittenPath` 的实现改成 `return false`（归因失效）后重跑同一 witness ⇒ 子测①⑤变红（`actual:'failed'` vs `expected:'verified'`）；还原后 5/5 绿。
 - 实现：`probe-write-guard.ts` 新增 `EXTERNALLY_WRITTEN_PREFIXES`（`tasks/` `goals/` `adr/` `meta/` `.quay/`）、`isExternallyWrittenPath`、`attributeProbeWriteViolations`；`meta-driver.ts` 用它，并把不可读快照改成 `not-evaluated`（硬规则 3b：旧写法继续解析探针输出，等于把「读不出」当成「合格」），成功轮 fact 里新增 `probeWritesAttributedToOtherMechanisms`（归因留痕，⛔ 不静默吞掉）。`probe-routine.ts` 删掉自己的 `tasks/`-only 局部 allowlist，消费同一判定（同一缺陷的兄弟实例，硬规则 5b）。
 - 已知残留盲点（文件头已写明）：Linux 不在 inode 上记录写者，spawn 结束后 fd 已关闭 ⇒ 无法做事后进程归因；因此探针若写 `tasks/**.md` 这类 ABI 载体，本守卫看不见——那类写入归 task store 自己的写面/状态事件，⛔ 本守卫不冒充覆盖它。
+
+## Dark axis (ADR-007 per-milestone reading)
+
+- L_D code:doc — `phase-declare --ld-reading` over this branch's own diff (`git diff --numstat develop...HEAD` @ dc5b40a75): docLines=0 codeLines=258 ratio=0 verdict=PASS (flagged=false, exit 0).
+- L_G archguard — `archguard-runner` (archguard 0.1.45, /data/home/yale/work/archguard/dist/cli/index.js) on this worktree: directoryCycleCount=0 entitySccCount=0 in all 6 scopes (src, scripts, quay-native-src, quay-github-src, quay-backlog-src, experiments-scripts), directoryCyclesEvaluated=true, verdict PASS (exit 0). Counting basis: TS discovery parses `.ts` only, so the scripts scope reads sourceFiles=390 vs git ls-files=606 — this reading is the parsed import graph, not the unparsed files.
 
 ## Touches
 - `plugin/scripts/probe-write-guard.ts`
