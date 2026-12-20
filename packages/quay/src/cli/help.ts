@@ -436,6 +436,7 @@ Usage:
   quay init [--drop-incompatible] [--dry-run] [--json] [--project <name>] [--adopt-branch-model] [--root <path>]
   quay init --branch-model-only [--adopt-branch-model] [--dry-run] [--root <path>]
   quay init --branch-model-only --doc-branch-name <name> [--dry-run] [--root <path>]
+  quay init --profiles-only [--dry-run] [--project <name>] [--json] [--root <path>]
   quay init --check-doc-branch [--doc-branch-name <name>] [--json] [--root <path>]
   quay init --require-branch-model [--doc-branch-name <name>] [--json] [--root <path>]
 
@@ -476,6 +477,14 @@ Flags:
                project (an existing config is its normal input, so the
                config-exists refusal does not apply). Exits 1 when the landing
                baseline is divergent and no adoption was requested.
+  --profiles-only
+               Converge ONLY .quay/profiles.yml on this version's role set and touch nothing else
+               (no config write, no tasks/, no launch settings, no branch model). An existing
+               carrier keeps every comment, launcher, model and env value; the batch-job roles
+               (semantic-extractor / report-synthesizer) and the profile they reference are ADDED
+               only when absent, so a current carrier is not rewritten. Exits 1 when the carrier
+               cannot be extended (the reason is printed; the file is left byte-identical) — this
+               is the command a missing-role dispatch error names.
   --check-doc-branch
                READ-ONLY: judge the standing doc-branch invariant and exit. Prints one
                machine-readable line:

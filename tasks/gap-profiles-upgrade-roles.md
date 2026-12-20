@@ -1,7 +1,7 @@
 ---
 id: gap-profiles-upgrade-roles
 title: 已有 workspace 的 profiles 必须能 comment-preserving 地升级出新 role，缺 role 时 fail-closed
-status: ready
+status: done
 labels:
   - gap
 parent: null
