@@ -1,0 +1,2351 @@
+{
+  "schema": "quay.goal918-ready-supply",
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-20T08:55:32.409Z",
+  "generatedBy": {
+    "script": "scripts/analysis/goal918-ready-supply.mjs",
+    "scriptSha256": "49627e8c349e8b81abe55cdba98c437cff027b66d43f026e36a3c295950ec648",
+    "instrument": "plugin/scripts/dispatch-gap-profile.ts",
+    "instrumentExports": [
+      "buildProjectProfile",
+      "scanJsonl",
+      "GAP_CLASSES"
+    ],
+    "root": "/data/home/yale/work/quay-worktrees/gap-ready-supply-profile"
+  },
+  "task": {
+    "id": "gap-ready-supply-profile",
+    "goal": "GOAL-918",
+    "goalAc": "AC-958",
+    "windowAnchorFrom": "gap-opt-exposure-audit (T1 manifest)"
+  },
+  "definitions": {
+    "slotHours": "worker-slot-hours = Σ over worker-round intervals of (cap − in_flight) × dt, where dt = next round − this round capped at 10 minutes; a longer gap is driver downtime, excluded and recorded as `downtimeHoursExcluded`",
+    "nAndPercentiles": "n / P50 / P95 in `byClass` are over DISPATCH samples (the AC-958 attribution samples); `idleRounds` is the number of worker-round intervals the slot-hours view integrates over. The two views are never mixed",
+    "classVocabulary": [
+      "poll-wait",
+      "selector",
+      "touches",
+      "depends-on",
+      "wrong-root",
+      "no-ready-candidate",
+      "pool-ineligible",
+      "task-not-ready",
+      "unknown"
+    ],
+    "windowAnchor": "windows.anchor is copied from the T1 manifest (`goal918-exposure-manifest.json#windows.baselineFrozen`); windows.measured is a literal closed 72h window (see its `why`); windows.legacyAc958 is copied from `dispatch-gap-72h.json#window`",
+    "reproducedRule": "a legacy reading is `reproduced` only when the same instrument re-derives the same number (|Δ| ≤ 0.005 slot-hours) from a carrier that still covers the legacy window; a carrier that starts later makes it `unknown`, never 0",
+    "poolDepth": "`poolDepth` reads the driver's own per-round `pool` (dispatchable candidates AFTER the eligibility predicates) against `cap − in_flight`: `idleWithNoSupply` = capacity free and pool empty (supply starvation); `idleWithSupply` = capacity free and candidates dispatchable (a scheduling/eligibility/poll question); `fullWithSupply` = candidates queued behind a full capacity. The status-event carrier is NOT used: 143 currently-`done` tasks have no `to: done` event in it, so an event-derived ready count reads ~173 against the store's 18–21"
+  },
+  "units": {
+    "slotHours": "worker-slot-hours (one idle worker slot × one hour)",
+    "seconds": "seconds",
+    "hours": "hours",
+    "share": "fraction of the project's total idle slot-hours (0..1)",
+    "rate": "dispatches per hour"
+  },
+  "denominators": {
+    "perProject": "maxSlotHours = cap × coveredHours, where coveredHours = windowHours − downtimeHoursExcluded",
+    "windowHours": 72,
+    "definition": "every `share` divides by the TOTAL IDLE SLOT-HOURS of the same project and window; every concurrency ratio divides by cap × coveredHours; the denominator is recorded next to each reading"
+  },
+  "windows": {
+    "anchor": {
+      "start": "2026-12-09T17:00:00.000Z",
+      "end": "2026-12-12T17:00:00.000Z",
+      "hours": 72,
+      "utc": {
+        "start": "2026-12-09T17:00:00.000Z",
+        "end": "2026-12-12T17:00:00.000Z"
+      },
+      "utc8": {
+        "start": "2026-12-10T01:00:00+08:00",
+        "end": "2026-12-13T01:00:00+08:00"
+      },
+      "timezone": "UTC",
+      "timezoneLabel": "UTC+8",
+      "sourceRefs": [
+        "docs/analysis/goal918-exposure-manifest.json#windows.baselineFrozen"
+      ],
+      "measurement": "coverage re-read for every project; the idle reading is re-derived only where the carrier fully covers the window",
+      "byProject": [
+        {
+          "project": "quay",
+          "root": "/data/home/yale/work/quay",
+          "carrier": ".quay/worker-round.jsonl",
+          "firstRecordAt": "2026-12-15T10:38:13.152Z",
+          "lastRecordAt": "2026-12-20T08:49:29.028Z",
+          "coversWindowStart": false,
+          "coversWindowEnd": true,
+          "missingHeadHours": 137.637,
+          "missingTailHours": 0,
+          "state": "head-missing",
+          "measured": false,
+          "idleSlotHours": null,
+          "byClassSlotHours": null,
+          "cap": null,
+          "reason": ".quay/worker-round.jsonl does not cover the anchor window (head-missing: first record 2026-12-15T10:38:13.152Z, last record 2026-12-20T08:49:29.028Z) ⇒ the anchor window's idle slot-hours cannot be re-derived; the recorded legacy reading is kept, not back-filled"
+        },
+        {
+          "project": "claudecodeui",
+          "root": "/data/home/yale/work/claudecodeui",
+          "carrier": ".quay/worker-round.jsonl",
+          "firstRecordAt": "2026-09-20T02:28:52.498Z",
+          "lastRecordAt": "2026-12-20T08:55:24.708Z",
+          "coversWindowStart": true,
+          "coversWindowEnd": true,
+          "missingHeadHours": 0,
+          "missingTailHours": 0,
+          "state": "full",
+          "measured": true,
+          "idleSlotHours": 235.606,
+          "byClassSlotHours": {
+            "poll-wait": 0,
+            "selector": 0.079,
+            "touches": 41.29,
+            "depends-on": 140.434,
+            "wrong-root": 0,
+            "no-ready-candidate": 50.511,
+            "pool-ineligible": 0,
+            "task-not-ready": 0,
+            "unknown": 3.293
+          },
+          "cap": 5,
+          "reason": null
+        },
+        {
+          "project": "meta-cc",
+          "root": "/data/home/yale/work/meta-cc",
+          "carrier": ".quay/worker-round.jsonl",
+          "firstRecordAt": "2026-11-20T02:43:58.694Z",
+          "lastRecordAt": "2026-12-20T08:55:05.389Z",
+          "coversWindowStart": true,
+          "coversWindowEnd": true,
+          "missingHeadHours": 0,
+          "missingTailHours": 0,
+          "state": "full",
+          "measured": true,
+          "idleSlotHours": 357.62,
+          "byClassSlotHours": {
+            "poll-wait": 0,
+            "selector": 0,
+            "touches": 0.618,
+            "depends-on": 0,
+            "wrong-root": 0,
+            "no-ready-candidate": 310.958,
+            "pool-ineligible": 0,
+            "task-not-ready": 0,
+            "unknown": 46.044
+          },
+          "cap": 5,
+          "reason": null
+        }
+      ]
+    },
+    "measured": {
+      "start": "2026-12-15T12:00:00.000Z",
+      "end": "2026-12-18T12:00:00.000Z",
+      "hours": 72,
+      "utc": {
+        "start": "2026-12-15T12:00:00.000Z",
+        "end": "2026-12-18T12:00:00.000Z"
+      },
+      "utc8": {
+        "start": "2026-12-15T20:00:00+08:00",
+        "end": "2026-12-18T20:00:00+08:00"
+      },
+      "timezone": "UTC",
+      "timezoneLabel": "UTC+8",
+      "why": "the T1 anchor window (2026-12-09T17:00Z..2026-12-12T17:00Z) is no longer covered by quay's worker-round carrier (first record 2026-12-15T10:38Z — the carrier was rotated), so measuring on it would leave quay not-evaluated; this closed 72h window begins after every project's carrier starts and ends after every project's carrier has records, so all three projects are measured on the same window",
+      "sourceRefs": [
+        "plugin/scripts/dispatch-gap-profile.ts (buildProjectProfile over each project root)"
+      ],
+      "closed": true
+    },
+    "legacyAc958": {
+      "start": "2026-12-08T00:30:00.000Z",
+      "end": "2026-12-11T00:30:00.000Z",
+      "hours": 72,
+      "utc": {
+        "start": "2026-12-08T00:30:00.000Z",
+        "end": "2026-12-11T00:30:00.000Z"
+      },
+      "utc8": {
+        "start": "2026-12-08T08:30:00+08:00",
+        "end": "2026-12-11T08:30:00+08:00"
+      },
+      "timezone": "UTC",
+      "timezoneLabel": "UTC+8",
+      "sourceRefs": [
+        "docs/analysis/dispatch-gap-72h.json#window"
+      ],
+      "projects": [
+        "quay",
+        "claudecodeui",
+        "meta-cc"
+      ],
+      "measurement": "re-derived over the same closed window; per-metric outcome in legacyAc958Reverification"
+    }
+  },
+  "supply": {
+    "window": "measured",
+    "evaluated": true,
+    "byProject": [
+      {
+        "project": "quay",
+        "root": "/data/home/yale/work/quay",
+        "evaluated": true,
+        "reason": null,
+        "window": {
+          "start": "2026-12-15T12:00:00.000Z",
+          "end": "2026-12-18T12:00:00.000Z",
+          "hours": 72
+        },
+        "capacity": {
+          "cap": 5,
+          "capSource": "/data/home/yale/work/quay/plugin/scripts/drivers.yml#kinds.worker.cap",
+          "pollIntervalMs": 30000,
+          "pollSource": "/data/home/yale/work/quay/plugin/scripts/drivers.yml#kinds.worker.interval_ms"
+        },
+        "concurrency": {
+          "windowHours": 72,
+          "downtimeHoursExcluded": 14.953,
+          "coveredHours": 57.047,
+          "maxSlotHours": 285.235,
+          "idleSlotHours": 209.737,
+          "idleShareOfCap": 0.735,
+          "idleRounds": 2070,
+          "dispatches": 63,
+          "dispatchRatePerHour": 0.875,
+          "meanOccupancy": 1.323,
+          "definition": "maxSlotHours = cap × coveredHours; idleShareOfCap = idleSlotHours / maxSlotHours; meanOccupancy = cap − idleSlotHours / coveredHours. `coveredHours` excludes driver-silent intervals > 10 min (the instrument's downtime rule)"
+        },
+        "coverage": {
+          "carrier": ".quay/worker-round.jsonl",
+          "firstRecordAt": "2026-12-15T10:38:13.152Z",
+          "lastRecordAt": "2026-12-20T08:49:29.028Z",
+          "coversWindowStart": true,
+          "coversWindowEnd": true,
+          "missingHeadHours": 0,
+          "missingTailHours": 0,
+          "state": "full"
+        },
+        "byClass": {
+          "poll-wait": {
+            "slotHours": 0.484,
+            "share": 0.002,
+            "dispatchN": 46,
+            "p50Seconds": 60.696,
+            "p95Seconds": 190.54,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.poll-wait"
+            ]
+          },
+          "selector": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 0,
+            "p50Seconds": null,
+            "p95Seconds": null,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.selector"
+            ]
+          },
+          "touches": {
+            "slotHours": 26.15,
+            "share": 0.125,
+            "dispatchN": 13,
+            "p50Seconds": 1458.214,
+            "p95Seconds": 6699.436,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.touches"
+            ]
+          },
+          "depends-on": {
+            "slotHours": 121.517,
+            "share": 0.579,
+            "dispatchN": 6,
+            "p50Seconds": 2857.981,
+            "p95Seconds": 4802.589,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.depends-on"
+            ]
+          },
+          "wrong-root": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 0,
+            "p50Seconds": null,
+            "p95Seconds": null,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.wrong-root"
+            ]
+          },
+          "no-ready-candidate": {
+            "slotHours": 53.827,
+            "share": 0.257,
+            "dispatchN": 1,
+            "p50Seconds": 63.55,
+            "p95Seconds": 63.55,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.classNoReadyCandidate"
+            ]
+          },
+          "pool-ineligible": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 9,
+            "p50Seconds": 22888.118,
+            "p95Seconds": 55718.799,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.pool-ineligible"
+            ]
+          },
+          "task-not-ready": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 24,
+            "p50Seconds": 8195.828,
+            "p95Seconds": 42308.57,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.task-not-ready"
+            ]
+          },
+          "unknown": {
+            "slotHours": 7.759,
+            "share": 0.037,
+            "dispatchN": 9,
+            "p50Seconds": 1791.99,
+            "p95Seconds": 5305.739,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.unknown"
+            ]
+          }
+        },
+        "byClassDefinition": "slotHours/share are the time-weighted idle-slot reading over worker-round intervals; dispatchN/p50Seconds/p95Seconds are over DISPATCH samples whose gap carries that class (the AC-958 attribution samples). Both are reported; neither substitutes for the other.",
+        "strata": {
+          "evaluated": true,
+          "samples": 63,
+          "samplesDetailCapped": false,
+          "taskMeta": null,
+          "byTaskType": [
+            {
+              "key": "gap",
+              "n": 19,
+              "share": 0.302,
+              "p50GapSeconds": 3316.278,
+              "p95GapSeconds": 28099.612,
+              "p50SupplySeconds": 2928.103,
+              "p95SupplySeconds": 23260.954,
+              "p50SpineSeconds": 72.529,
+              "p95SpineSeconds": 6699.436
+            },
+            {
+              "key": "driver-candidate+meta-driver",
+              "n": 16,
+              "share": 0.254,
+              "p50GapSeconds": 9483.87,
+              "p95GapSeconds": 53834.589,
+              "p50SupplySeconds": 8479.222,
+              "p95SupplySeconds": 53655.62,
+              "p50SpineSeconds": 72.925,
+              "p95SpineSeconds": 1004.648
+            },
+            {
+              "key": "defect+gap",
+              "n": 8,
+              "share": 0.127,
+              "p50GapSeconds": 3683.073,
+              "p95GapSeconds": 45884.531,
+              "p50SupplySeconds": 3610.816,
+              "p95SupplySeconds": 44819.667,
+              "p50SpineSeconds": 61.549,
+              "p95SpineSeconds": 3575.961
+            },
+            {
+              "key": "gap+routine-filed+semantic-dedup-scan",
+              "n": 6,
+              "share": 0.095,
+              "p50GapSeconds": 1028.916,
+              "p95GapSeconds": 16054.564,
+              "p50SupplySeconds": 960.866,
+              "p95SupplySeconds": 15923.836,
+              "p50SpineSeconds": 68.05,
+              "p95SpineSeconds": 130.728
+            },
+            {
+              "key": "defect+gap+meta",
+              "n": 3,
+              "share": 0.048,
+              "p50GapSeconds": 2043.59,
+              "p95GapSeconds": 15539.58,
+              "p50SupplySeconds": 1918.269,
+              "p95SupplySeconds": 15480.828,
+              "p50SpineSeconds": 59.875,
+              "p95SpineSeconds": 125.321
+            },
+            {
+              "key": "freshness-refresh+gap+routine-filed",
+              "n": 3,
+              "share": 0.048,
+              "p50GapSeconds": 1101.568,
+              "p95GapSeconds": 55744.319,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 55718.799,
+              "p50SpineSeconds": 56.022,
+              "p95SpineSeconds": 1101.568
+            },
+            {
+              "key": "architecture-analysis+gap+routine-filed",
+              "n": 2,
+              "share": 0.032,
+              "p50GapSeconds": 51.133,
+              "p95GapSeconds": 1531.596,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 1134.812,
+              "p50SpineSeconds": 51.133,
+              "p95SpineSeconds": 396.784
+            },
+            {
+              "key": "defect+driver+gap",
+              "n": 2,
+              "share": 0.032,
+              "p50GapSeconds": 1550.994,
+              "p95GapSeconds": 7543.601,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 7480.673,
+              "p50SpineSeconds": 62.928,
+              "p95SpineSeconds": 1550.994
+            },
+            {
+              "key": "gap+priority:p1",
+              "n": 2,
+              "share": 0.032,
+              "p50GapSeconds": 77.032,
+              "p95GapSeconds": 1902.301,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 1088.452,
+              "p50SpineSeconds": 77.032,
+              "p95SpineSeconds": 813.849
+            },
+            {
+              "key": "defect+gap+throughput",
+              "n": 1,
+              "share": 0.016,
+              "p50GapSeconds": 756.147,
+              "p95GapSeconds": 756.147,
+              "p50SupplySeconds": 692.597,
+              "p95SupplySeconds": 692.597,
+              "p50SpineSeconds": 63.55,
+              "p95SpineSeconds": 63.55
+            },
+            {
+              "key": "gap+throughput",
+              "n": 1,
+              "share": 0.016,
+              "p50GapSeconds": 3268.498,
+              "p95GapSeconds": 3268.498,
+              "p50SupplySeconds": 3155.51,
+              "p95SupplySeconds": 3155.51,
+              "p50SpineSeconds": 112.988,
+              "p95SpineSeconds": 112.988
+            }
+          ],
+          "byComplexity": [
+            {
+              "key": "4-8",
+              "n": 25,
+              "share": 0.397,
+              "p50GapSeconds": 3683.073,
+              "p95GapSeconds": 45884.531,
+              "p50SupplySeconds": 3610.816,
+              "p95SupplySeconds": 44819.667,
+              "p50SpineSeconds": 73.205,
+              "p95SpineSeconds": 1550.994
+            },
+            {
+              "key": ">8",
+              "n": 19,
+              "share": 0.302,
+              "p50GapSeconds": 3219.907,
+              "p95GapSeconds": 42475.75,
+              "p50SupplySeconds": 2857.981,
+              "p95SupplySeconds": 42414.201,
+              "p50SpineSeconds": 72.529,
+              "p95SpineSeconds": 6699.436
+            },
+            {
+              "key": "1-3",
+              "n": 19,
+              "share": 0.302,
+              "p50GapSeconds": 5397.907,
+              "p95GapSeconds": 55744.319,
+              "p50SupplySeconds": 5305.739,
+              "p95SupplySeconds": 55718.799,
+              "p50SpineSeconds": 63.55,
+              "p95SpineSeconds": 1101.568
+            }
+          ],
+          "byPrimaryClass": [
+            {
+              "key": "task-not-ready",
+              "n": 24,
+              "share": 0.381,
+              "p50GapSeconds": 8253.408,
+              "p95GapSeconds": 42475.75,
+              "p50SupplySeconds": 8195.828,
+              "p95SupplySeconds": 42308.57,
+              "p50SpineSeconds": 63.55,
+              "p95SpineSeconds": 3575.961
+            },
+            {
+              "key": "poll-wait",
+              "n": 10,
+              "share": 0.159,
+              "p50GapSeconds": 59.954,
+              "p95GapSeconds": 77.032,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 0,
+              "p50SpineSeconds": 59.954,
+              "p95SpineSeconds": 77.032
+            },
+            {
+              "key": "pool-ineligible",
+              "n": 9,
+              "share": 0.143,
+              "p50GapSeconds": 27617.704,
+              "p95GapSeconds": 55744.319,
+              "p50SupplySeconds": 22888.118,
+              "p95SupplySeconds": 55718.799,
+              "p50SpineSeconds": 178.969,
+              "p95SpineSeconds": 4729.586
+            },
+            {
+              "key": "unknown",
+              "n": 9,
+              "share": 0.143,
+              "p50GapSeconds": 1791.99,
+              "p95GapSeconds": 5397.907,
+              "p50SupplySeconds": 1134.812,
+              "p95SupplySeconds": 5305.739,
+              "p50SpineSeconds": 237.93,
+              "p95SpineSeconds": 1791.99
+            },
+            {
+              "key": "depends-on",
+              "n": 6,
+              "share": 0.095,
+              "p50GapSeconds": 2920.532,
+              "p95GapSeconds": 4853.894,
+              "p50SupplySeconds": 2857.981,
+              "p95SupplySeconds": 4802.589,
+              "p50SpineSeconds": 51.305,
+              "p95SpineSeconds": 95.853
+            },
+            {
+              "key": "touches",
+              "n": 5,
+              "share": 0.079,
+              "p50GapSeconds": 1458.214,
+              "p95GapSeconds": 5705.044,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 0,
+              "p50SpineSeconds": 1458.214,
+              "p95SpineSeconds": 5705.044
+            }
+          ],
+          "definitions": {
+            "taskType": "the dispatched task's declared frontmatter `labels`, sorted and joined by `+`",
+            "complexity": "declared `## Touches` entry count in AC-958's buckets none / 1-3 / 4-8 / >8 / unreadable"
+          }
+        },
+        "poolDepth": {
+          "evaluated": true,
+          "rounds": 1991,
+          "firstRoundAt": "2026-12-15T12:04:14.692Z",
+          "lastRoundAt": "2026-12-18T09:02:25.805Z",
+          "firstRecordAt": "2026-12-15T10:38:13.152Z",
+          "lastRecordAt": "2026-12-20T08:49:29.028Z",
+          "malformed": 1,
+          "roundsInWindow": 2070,
+          "roundsSkippedMissingPoolOrInFlight": 79,
+          "cap": 5,
+          "pool": {
+            "p50": 0,
+            "p95": 3,
+            "max": 8,
+            "mean": 0.406,
+            "zeroRounds": 1652,
+            "zeroShare": 0.83
+          },
+          "occupancy": {
+            "p50": 0,
+            "p95": 2,
+            "max": 5,
+            "mean": 0.337
+          },
+          "idleSlots": {
+            "p50": 5,
+            "p95": 5,
+            "max": 5,
+            "mean": 4.663
+          },
+          "crossTab": {
+            "idleWithNoSupply": {
+              "rounds": 1652,
+              "share": 0.83
+            },
+            "idleWithSupply": {
+              "rounds": 322,
+              "share": 0.162
+            },
+            "fullWithSupply": {
+              "rounds": 17,
+              "share": 0.009
+            },
+            "fullWithNoSupply": {
+              "rounds": 0,
+              "share": 0
+            }
+          },
+          "reading": "`idleWithNoSupply` = capacity was free and the dispatchable pool was empty (supply starvation); `idleWithSupply` = capacity was free AND candidates were dispatchable (a scheduling/eligibility/poll question); `fullWithSupply` = candidates queued behind a full capacity (concurrency binding for those rounds)",
+          "note": "pool and in_flight are the DRIVER'S OWN per-round readings; nothing is reconstructed from the status-event carrier (see the source comment for the measured reason)"
+        },
+        "attribution": {
+          "n": 63,
+          "byMsShare": {
+            "poll-wait": 0.006,
+            "selector": 0,
+            "touches": 0.051,
+            "depends-on": 0.024,
+            "wrong-root": 0,
+            "no-ready-candidate": 0,
+            "pool-ineligible": 0.407,
+            "task-not-ready": 0.479,
+            "unknown": 0.032
+          },
+          "byCountShare": {
+            "poll-wait": 0.159,
+            "selector": 0,
+            "touches": 0.079,
+            "depends-on": 0.095,
+            "wrong-root": 0,
+            "no-ready-candidate": 0,
+            "pool-ineligible": 0.143,
+            "task-not-ready": 0.381,
+            "unknown": 0.143
+          },
+          "coverageByMs": 0.968,
+          "coverageByCount": 0.857,
+          "unknownSamples": [
+            {
+              "task": "gap-routine-semantic-dedup-scan-main-checkout-root-two-algorithms",
+              "dispatchAt": "2026-12-15T15:50:09.237Z",
+              "slotIdleAt": "2026-12-15T15:33:00.321Z",
+              "gapSeconds": 1028.916,
+              "refs": [
+                "worker-outcome.jsonl:4209 (dispatch)",
+                "task=gap-routine-semantic-dedup-scan-main-checkout-root-two-algorithms",
+                "dispAt=2026-12-15T15:50:09.237Z",
+                "slotReleaseAt=2026-12-15T15:33:00.321Z (worker-outcome.jsonl:4204)",
+                "occupancyBefore=3/5",
+                "supply: no round in the span (2026-12-15T15:33:00.321Z → 2026-12-15T15:49:01.187Z) records a pool size ⇒ not attributable",
+                "candidateReadyAt=2026-12-15T15:49:01.187Z",
+                "spine: 68s ≤ poll budget 353s (observed round cadence p95 + round work)"
+              ]
+            },
+            {
+              "task": "gap-meta-goal-outcome-disposition",
+              "dispatchAt": "2026-12-15T18:00:41.262Z",
+              "slotIdleAt": "2026-12-15T17:11:30.597Z",
+              "gapSeconds": 2950.665,
+              "refs": [
+                "worker-outcome.jsonl:4216 (dispatch)",
+                "task=gap-meta-goal-outcome-disposition",
+                "dispAt=2026-12-15T18:00:41.262Z",
+                "slotReleaseAt=2026-12-15T17:11:30.597Z (worker-outcome.jsonl:4211)",
+                "occupancyBefore=1/5",
+                "supply: no round in the span (2026-12-15T17:11:30.597Z → 2026-12-15T17:53:59.786Z) records a pool size ⇒ not attributable",
+                "candidateReadyAt=2026-12-15T17:53:59.786Z",
+                "spine: 401s > poll budget 353s with no touches/selector/root witness"
+              ]
+            },
+            {
+              "task": "gap-goal918-carrier-remeasure-invocation-interval-gate",
+              "dispatchAt": "2026-12-16T13:23:01.815Z",
+              "slotIdleAt": "2026-12-16T12:28:33.317Z",
+              "gapSeconds": 3268.498,
+              "refs": [
+                "worker-outcome.jsonl:4242 (dispatch)",
+                "task=gap-goal918-carrier-remeasure-invocation-interval-gate",
+                "dispAt=2026-12-16T13:23:01.815Z",
+                "slotReleaseAt=2026-12-16T12:28:33.317Z (worker-outcome.jsonl:4237)",
+                "occupancyBefore=1/5",
+                "supply: no round in the span (2026-12-16T12:28:33.317Z → 2026-12-16T13:21:08.827Z) records a pool size ⇒ not attributable",
+                "candidateReadyAt=2026-12-16T13:21:08.827Z",
+                "spine: 113s ≤ poll budget 353s (observed round cadence p95 + round work)"
+              ]
+            },
+            {
+              "task": "gap-webui-long-range-timeline-window-24h-7d-30d",
+              "dispatchAt": "2026-12-16T15:17:08.145Z",
+              "slotIdleAt": "2026-12-16T14:23:28.238Z",
+              "gapSeconds": 3219.907,
+              "refs": [
+                "worker-outcome.jsonl:4249 (dispatch)",
+                "task=gap-webui-long-range-timeline-window-24h-7d-30d",
+                "dispAt=2026-12-16T15:17:08.145Z",
+                "slotReleaseAt=2026-12-16T14:23:28.238Z (worker-outcome.jsonl:4243)",
+                "occupancyBefore=3/5",
+                "supply: no round in the span (2026-12-16T14:23:28.238Z → 2026-12-16T15:12:16.341Z) records a pool size ⇒ not attributable",
+                "candidateReadyAt=2026-12-16T15:12:16.341Z",
+                "spine: 292s ≤ poll budget 353s (observed round cadence p95 + round work)"
+              ]
+            },
+            {
+              "task": "gap-routine-architecture-analysis-god-module-goal-driver-7643-lines",
+              "dispatchAt": "2026-12-16T16:28:22.619Z",
+              "slotIdleAt": "2026-12-16T16:02:51.023Z",
+              "gapSeconds": 1531.596,
+              "refs": [
+                "worker-outcome.jsonl:4252 (dispatch)",
+                "task=gap-routine-architecture-analysis-god-module-goal-driver-7643-lines",
+                "dispAt=2026-12-16T16:28:22.619Z",
+                "slotReleaseAt=2026-12-16T16:02:51.023Z (worker-outcome.jsonl:4248)",
+                "occupancyBefore=4/5",
+                "supply: no round in the span (2026-12-16T16:02:51.023Z → 2026-12-16T16:21:45.835Z) records a pool size ⇒ not attributable",
+                "candidateReadyAt=2026-12-16T16:21:45.835Z",
+                "spine: 397s > poll budget 353s with no touches/selector/root witness"
+              ]
+            },
+            {
+              "task": "gap-ac991-report-refresh-producer-not-on-production-surface",
+              "dispatchAt": "2026-12-16T20:16:28.127Z",
+              "slotIdleAt": "2026-12-16T18:46:30.220Z",
+              "gapSeconds": 5397.907,
+              "refs": [
+                "worker-outcome.jsonl:4261 (dispatch)",
+                "task=gap-ac991-report-refresh-producer-not-on-production-surface",
+                "dispAt=2026-12-16T20:16:28.127Z",
+                "slotReleaseAt=2026-12-16T18:46:30.220Z (worker-outcome.jsonl:4256)",
+                "occupancyBefore=0/5",
+                "supply: no round in the span (2026-12-16T18:46:30.220Z → 2026-12-16T20:14:55.959Z) records a pool size ⇒ not attributable",
+                "candidateReadyAt=2026-12-16T20:14:55.959Z",
+                "spine: 92s ≤ poll budget 353s (observed round cadence p95 + round work)"
+              ]
+            },
+            {
+              "task": "gap-meta-deciderefreshdefer",
+              "dispatchAt": "2026-12-17T18:29:42.567Z",
+              "slotIdleAt": "2026-12-17T18:08:13.858Z",
+              "gapSeconds": 1288.709,
+              "refs": [
+                "worker-outcome.jsonl:4283 (dispatch)",
+                "task=gap-meta-deciderefreshdefer",
+                "dispAt=2026-12-17T18:29:42.567Z",
+                "slotReleaseAt=2026-12-17T18:08:13.858Z (worker-outcome.jsonl:4278)",
+                "occupancyBefore=1/5",
+                "supply: no round in the span (2026-12-17T18:08:13.858Z → 2026-12-17T18:25:44.637Z) records a pool size ⇒ not attributable",
+                "candidateReadyAt=2026-12-17T18:25:44.637Z",
+                "spine: 238s ≤ poll budget 353s (observed round cadence p95 + round work)"
+              ]
+            },
+            {
+              "task": "gap-quay-semantic-warmup-continuous-drain",
+              "dispatchAt": "2026-12-18T02:57:16.704Z",
+              "slotIdleAt": "2026-12-18T02:27:24.714Z",
+              "gapSeconds": 1791.99,
+              "refs": [
+                "worker-outcome.jsonl:4289 (dispatch)",
+                "task=gap-quay-semantic-warmup-continuous-drain",
+                "dispAt=2026-12-18T02:57:16.704Z",
+                "slotReleaseAt=2026-12-18T02:27:24.714Z (worker-outcome.jsonl:4286)",
+                "occupancyBefore=3/5",
+                "spine: 1792s > poll budget 353s with no touches/selector/root witness"
+              ]
+            },
+            {
+              "task": "gap-quay-multi-workspace-warmup-coordinator",
+              "dispatchAt": "2026-12-18T03:37:16.122Z",
+              "slotIdleAt": "2026-12-18T03:33:57.570Z",
+              "gapSeconds": 198.552,
+              "refs": [
+                "worker-outcome.jsonl:4294 (dispatch)",
+                "task=gap-quay-multi-workspace-warmup-coordinator",
+                "dispAt=2026-12-18T03:37:16.122Z",
+                "slotReleaseAt=2026-12-18T03:33:57.570Z (worker-outcome.jsonl:4289)",
+                "occupancyBefore=4/5",
+                "supply: no round in the span (2026-12-18T03:33:57.570Z → 2026-12-18T03:36:56.965Z) records a pool size ⇒ not attributable",
+                "candidateReadyAt=2026-12-18T03:36:56.965Z",
+                "spine: 19s ≤ poll budget 353s (observed round cadence p95 + round work)"
+              ]
+            }
+          ]
+        },
+        "spine": {
+          "evaluated": true,
+          "n": 63,
+          "p50Ms": 72529,
+          "p95Ms": 3575961,
+          "insufficientSample": false
+        },
+        "sources": [
+          {
+            "relPath": ".quay/task-status-events.jsonl",
+            "exists": true,
+            "lineCount": 3405,
+            "malformed": 0,
+            "firstRecordAt": "2026-10-08T23:30:43.072Z",
+            "lastRecordAt": "2026-12-20T08:53:36.447Z",
+            "coversWindowStart": true
+          },
+          {
+            "relPath": ".quay/worker-outcome.jsonl",
+            "exists": true,
+            "lineCount": 4355,
+            "malformed": 0,
+            "firstRecordAt": "2026-08-23T07:54:29.704Z",
+            "lastRecordAt": "2026-12-20T08:55:05.545Z",
+            "coversWindowStart": true
+          },
+          {
+            "relPath": ".quay/worker-round.jsonl",
+            "exists": true,
+            "lineCount": 2807,
+            "malformed": 1,
+            "firstRecordAt": "2026-12-15T10:38:13.152Z",
+            "lastRecordAt": "2026-12-20T08:49:29.028Z",
+            "coversWindowStart": true
+          },
+          {
+            "relPath": "orchestration/dispatch-record.jsonl",
+            "exists": true,
+            "lineCount": 304,
+            "malformed": 0,
+            "firstRecordAt": "2026-08-14T02:50:37.569Z",
+            "lastRecordAt": "2026-10-07T08:33:02.972Z",
+            "coversWindowStart": true
+          }
+        ]
+      },
+      {
+        "project": "claudecodeui",
+        "root": "/data/home/yale/work/claudecodeui",
+        "evaluated": true,
+        "reason": null,
+        "window": {
+          "start": "2026-12-15T12:00:00.000Z",
+          "end": "2026-12-18T12:00:00.000Z",
+          "hours": 72
+        },
+        "capacity": {
+          "cap": 5,
+          "capSource": "/data/home/yale/.claude/plugins/cache/quay/quay/0.35.0/scripts/drivers.yml#kinds.worker.cap",
+          "pollIntervalMs": 30000,
+          "pollSource": "/data/home/yale/.claude/plugins/cache/quay/quay/0.35.0/scripts/drivers.yml#kinds.worker.interval_ms"
+        },
+        "concurrency": {
+          "windowHours": 72,
+          "downtimeHoursExcluded": 2.751,
+          "coveredHours": 69.249,
+          "maxSlotHours": 346.245,
+          "idleSlotHours": 287.849,
+          "idleShareOfCap": 0.831,
+          "idleRounds": 3056,
+          "dispatches": 134,
+          "dispatchRatePerHour": 1.861,
+          "meanOccupancy": 0.843,
+          "definition": "maxSlotHours = cap × coveredHours; idleShareOfCap = idleSlotHours / maxSlotHours; meanOccupancy = cap − idleSlotHours / coveredHours. `coveredHours` excludes driver-silent intervals > 10 min (the instrument's downtime rule)"
+        },
+        "coverage": {
+          "carrier": ".quay/worker-round.jsonl",
+          "firstRecordAt": "2026-09-20T02:28:52.498Z",
+          "lastRecordAt": "2026-12-20T08:55:24.708Z",
+          "coversWindowStart": true,
+          "coversWindowEnd": true,
+          "missingHeadHours": 0,
+          "missingTailHours": 0,
+          "state": "full"
+        },
+        "byClass": {
+          "poll-wait": {
+            "slotHours": 0.052,
+            "share": 0,
+            "dispatchN": 57,
+            "p50Seconds": 64.42,
+            "p95Seconds": 263.798,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.poll-wait"
+            ]
+          },
+          "selector": {
+            "slotHours": 0.356,
+            "share": 0.001,
+            "dispatchN": 4,
+            "p50Seconds": 514.914,
+            "p95Seconds": 14238.252,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.selector"
+            ]
+          },
+          "touches": {
+            "slotHours": 29.567,
+            "share": 0.103,
+            "dispatchN": 41,
+            "p50Seconds": 1262.456,
+            "p95Seconds": 3890.582,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.touches"
+            ]
+          },
+          "depends-on": {
+            "slotHours": 168.619,
+            "share": 0.586,
+            "dispatchN": 28,
+            "p50Seconds": 4485.042,
+            "p95Seconds": 17610.175,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.depends-on"
+            ]
+          },
+          "wrong-root": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 0,
+            "p50Seconds": null,
+            "p95Seconds": null,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.wrong-root"
+            ]
+          },
+          "no-ready-candidate": {
+            "slotHours": 66.56,
+            "share": 0.231,
+            "dispatchN": 29,
+            "p50Seconds": 758.851,
+            "p95Seconds": 3501.456,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.classNoReadyCandidate"
+            ]
+          },
+          "pool-ineligible": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 13,
+            "p50Seconds": 20330.635,
+            "p95Seconds": 35360.119,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.pool-ineligible"
+            ]
+          },
+          "task-not-ready": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 47,
+            "p50Seconds": 2390.525,
+            "p95Seconds": 17209.548,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.task-not-ready"
+            ]
+          },
+          "unknown": {
+            "slotHours": 22.694,
+            "share": 0.079,
+            "dispatchN": 3,
+            "p50Seconds": 2330.531,
+            "p95Seconds": 13617.986,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.unknown"
+            ]
+          }
+        },
+        "byClassDefinition": "slotHours/share are the time-weighted idle-slot reading over worker-round intervals; dispatchN/p50Seconds/p95Seconds are over DISPATCH samples whose gap carries that class (the AC-958 attribution samples). Both are reported; neither substitutes for the other.",
+        "strata": {
+          "evaluated": true,
+          "samples": 134,
+          "samplesDetailCapped": false,
+          "taskMeta": null,
+          "byTaskType": [
+            {
+              "key": "architecture-analysis+gap+routine-filed",
+              "n": 24,
+              "share": 0.179,
+              "p50GapSeconds": 3145.718,
+              "p95GapSeconds": 11831.506,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 4803.643,
+              "p50SpineSeconds": 986.748,
+              "p95SpineSeconds": 11831.506
+            },
+            {
+              "key": "connector+m2",
+              "n": 19,
+              "share": 0.142,
+              "p50GapSeconds": 1089.606,
+              "p95GapSeconds": 35396.902,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 35360.119,
+              "p50SpineSeconds": 514.914,
+              "p95SpineSeconds": 13617.986
+            },
+            {
+              "key": "gap",
+              "n": 15,
+              "share": 0.112,
+              "p50GapSeconds": 1080.201,
+              "p95GapSeconds": 29619.266,
+              "p50SupplySeconds": 605.917,
+              "p95SupplySeconds": 29569.292,
+              "p50SpineSeconds": 64.708,
+              "p95SpineSeconds": 776.816
+            },
+            {
+              "key": "P0+defect+gap",
+              "n": 11,
+              "share": 0.082,
+              "p50GapSeconds": 3683.272,
+              "p95GapSeconds": 9162.957,
+              "p50SupplySeconds": 2167.69,
+              "p95SupplySeconds": 9076.053,
+              "p50SpineSeconds": 1439.334,
+              "p95SpineSeconds": 3683.272
+            },
+            {
+              "key": "defect+gap",
+              "n": 10,
+              "share": 0.075,
+              "p50GapSeconds": 13575.196,
+              "p95GapSeconds": 26076.035,
+              "p50SupplySeconds": 13551.024,
+              "p95SupplySeconds": 26048.442,
+              "p50SpineSeconds": 240.291,
+              "p95SpineSeconds": 1381.391
+            },
+            {
+              "key": "docs+feature",
+              "n": 9,
+              "share": 0.067,
+              "p50GapSeconds": 2007.555,
+              "p95GapSeconds": 17827.53,
+              "p50SupplySeconds": 1765.908,
+              "p95SupplySeconds": 17808.345,
+              "p50SpineSeconds": 291.972,
+              "p95SpineSeconds": 1441.09
+            },
+            {
+              "key": "gap+observation+voice",
+              "n": 6,
+              "share": 0.045,
+              "p50GapSeconds": 667.079,
+              "p95GapSeconds": 13900.617,
+              "p50SupplySeconds": 127.647,
+              "p95SupplySeconds": 677.866,
+              "p50SpineSeconds": 159.576,
+              "p95SpineSeconds": 13900.617
+            },
+            {
+              "key": "auth+multi-user+security+shared-instance",
+              "n": 5,
+              "share": 0.037,
+              "p50GapSeconds": 4883.108,
+              "p95GapSeconds": 15886.19,
+              "p50SupplySeconds": 3107.177,
+              "p95SupplySeconds": 15506.251,
+              "p50SpineSeconds": 481.412,
+              "p95SpineSeconds": 2538.104
+            },
+            {
+              "key": "docs+feature+i18n",
+              "n": 5,
+              "share": 0.037,
+              "p50GapSeconds": 1086.392,
+              "p95GapSeconds": 1310.355,
+              "p50SupplySeconds": 884.725,
+              "p95SupplySeconds": 1173.773,
+              "p50SpineSeconds": 103.976,
+              "p95SpineSeconds": 1285.844
+            },
+            {
+              "key": "gap+goal-branch-unmerged",
+              "n": 5,
+              "share": 0.037,
+              "p50GapSeconds": 758.851,
+              "p95GapSeconds": 13834.934,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 13720.308,
+              "p50SpineSeconds": 701.324,
+              "p95SpineSeconds": 1474.366
+            },
+            {
+              "key": "docs+feature+ui",
+              "n": 3,
+              "share": 0.022,
+              "p50GapSeconds": 9331.539,
+              "p95GapSeconds": 10168.942,
+              "p50SupplySeconds": 6667.486,
+              "p95SupplySeconds": 6978.4,
+              "p50SpineSeconds": 3501.456,
+              "p95SpineSeconds": 4139.126
+            },
+            {
+              "key": "P1+architecture+gap",
+              "n": 3,
+              "share": 0.022,
+              "p50GapSeconds": 7268.844,
+              "p95GapSeconds": 8570.625,
+              "p50SupplySeconds": 7220.141,
+              "p95SupplySeconds": 8545.344,
+              "p50SpineSeconds": 48.703,
+              "p95SpineSeconds": 1457.429
+            },
+            {
+              "key": "ci+docs+feature",
+              "n": 2,
+              "share": 0.015,
+              "p50GapSeconds": 1325.615,
+              "p95GapSeconds": 1884.476,
+              "p50SupplySeconds": 953.877,
+              "p95SupplySeconds": 1267.48,
+              "p50SpineSeconds": 58.135,
+              "p95SpineSeconds": 930.599
+            },
+            {
+              "key": "ci+ops+release",
+              "n": 2,
+              "share": 0.015,
+              "p50GapSeconds": 11722.218,
+              "p95GapSeconds": 17322.93,
+              "p50SupplySeconds": 10797.729,
+              "p95SupplySeconds": 17209.548,
+              "p50SpineSeconds": 113.382,
+              "p95SpineSeconds": 924.489
+            },
+            {
+              "key": "gap+prereg+voxt",
+              "n": 2,
+              "share": 0.015,
+              "p50GapSeconds": 4939.742,
+              "p95GapSeconds": 4987.011,
+              "p50SupplySeconds": 4167.392,
+              "p95SupplySeconds": 4812.504,
+              "p50SpineSeconds": 174.507,
+              "p95SpineSeconds": 772.35
+            },
+            {
+              "key": "gap+priority:p1",
+              "n": 2,
+              "share": 0.015,
+              "p50GapSeconds": 390.381,
+              "p95GapSeconds": 1025.146,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 325.117,
+              "p50SpineSeconds": 65.264,
+              "p95SpineSeconds": 1025.146
+            },
+            {
+              "key": "gap+release",
+              "n": 2,
+              "share": 0.015,
+              "p50GapSeconds": 9876.038,
+              "p95GapSeconds": 30545.438,
+              "p50SupplySeconds": 9857.47,
+              "p95SupplySeconds": 30515.204,
+              "p50SpineSeconds": 18.568,
+              "p95SpineSeconds": 30.234
+            },
+            {
+              "key": "architecture+feature",
+              "n": 1,
+              "share": 0.007,
+              "p50GapSeconds": 9173.26,
+              "p95GapSeconds": 9173.26,
+              "p50SupplySeconds": 6902.48,
+              "p95SupplySeconds": 6902.48,
+              "p50SpineSeconds": 2270.78,
+              "p95SpineSeconds": 2270.78
+            },
+            {
+              "key": "auth+gap+multi-user+security+shared-instance",
+              "n": 1,
+              "share": 0.007,
+              "p50GapSeconds": 19271.735,
+              "p95GapSeconds": 19271.735,
+              "p50SupplySeconds": 19224.827,
+              "p95SupplySeconds": 19224.827,
+              "p50SpineSeconds": 46.908,
+              "p95SpineSeconds": 46.908
+            },
+            {
+              "key": "ci+docs+gap",
+              "n": 1,
+              "share": 0.007,
+              "p50GapSeconds": 15432.501,
+              "p95GapSeconds": 15432.501,
+              "p50SupplySeconds": 15411.083,
+              "p95SupplySeconds": 15411.083,
+              "p50SpineSeconds": 21.418,
+              "p95SpineSeconds": 21.418
+            },
+            {
+              "key": "cockpit+feature+ui",
+              "n": 1,
+              "share": 0.007,
+              "p50GapSeconds": 2997.605,
+              "p95GapSeconds": 2997.605,
+              "p50SupplySeconds": 2690.606,
+              "p95SupplySeconds": 2690.606,
+              "p50SpineSeconds": 306.999,
+              "p95SpineSeconds": 306.999
+            },
+            {
+              "key": "defect+gap+ui",
+              "n": 1,
+              "share": 0.007,
+              "p50GapSeconds": 8295.21,
+              "p95GapSeconds": 8295.21,
+              "p50SupplySeconds": 5964.679,
+              "p95SupplySeconds": 5964.679,
+              "p50SpineSeconds": 2330.531,
+              "p95SpineSeconds": 2330.531
+            },
+            {
+              "key": "docs+feature+ops",
+              "n": 1,
+              "share": 0.007,
+              "p50GapSeconds": 17656.971,
+              "p95GapSeconds": 17656.971,
+              "p50SupplySeconds": 17610.175,
+              "p95SupplySeconds": 17610.175,
+              "p50SpineSeconds": 46.796,
+              "p95SpineSeconds": 46.796
+            },
+            {
+              "key": "docs+gap",
+              "n": 1,
+              "share": 0.007,
+              "p50GapSeconds": 863.965,
+              "p95GapSeconds": 863.965,
+              "p50SupplySeconds": 600.167,
+              "p95SupplySeconds": 600.167,
+              "p50SpineSeconds": 263.798,
+              "p95SpineSeconds": 263.798
+            },
+            {
+              "key": "execution+gap+voxt",
+              "n": 1,
+              "share": 0.007,
+              "p50GapSeconds": 1256.752,
+              "p95GapSeconds": 1256.752,
+              "p50SupplySeconds": 1036.295,
+              "p95SupplySeconds": 1036.295,
+              "p50SpineSeconds": 220.457,
+              "p95SpineSeconds": 220.457
+            },
+            {
+              "key": "gap+suite+test-infra",
+              "n": 1,
+              "share": 0.007,
+              "p50GapSeconds": 846.879,
+              "p95GapSeconds": 846.879,
+              "p50SupplySeconds": 598.019,
+              "p95SupplySeconds": 598.019,
+              "p50SpineSeconds": 248.86,
+              "p95SpineSeconds": 248.86
+            }
+          ],
+          "byComplexity": [
+            {
+              "key": ">8",
+              "n": 93,
+              "share": 0.694,
+              "p50GapSeconds": 2808.808,
+              "p95GapSeconds": 26076.035,
+              "p50SupplySeconds": 953.877,
+              "p95SupplySeconds": 26048.442,
+              "p50SpineSeconds": 514.914,
+              "p95SpineSeconds": 3890.582
+            },
+            {
+              "key": "4-8",
+              "n": 35,
+              "share": 0.261,
+              "p50GapSeconds": 1357.915,
+              "p95GapSeconds": 20570.926,
+              "p50SupplySeconds": 605.917,
+              "p95SupplySeconds": 20330.635,
+              "p50SpineSeconds": 275.605,
+              "p95SpineSeconds": 13617.986
+            },
+            {
+              "key": "1-3",
+              "n": 6,
+              "share": 0.045,
+              "p50GapSeconds": 8703.707,
+              "p95GapSeconds": 21642.795,
+              "p50SupplySeconds": 8091.652,
+              "p95SupplySeconds": 21619.722,
+              "p50SpineSeconds": 220.457,
+              "p95SpineSeconds": 1381.391
+            }
+          ],
+          "byPrimaryClass": [
+            {
+              "key": "task-not-ready",
+              "n": 45,
+              "share": 0.336,
+              "p50GapSeconds": 3145.718,
+              "p95GapSeconds": 17322.93,
+              "p50SupplySeconds": 2755.891,
+              "p95SupplySeconds": 17209.548,
+              "p50SpineSeconds": 74.347,
+              "p95SpineSeconds": 1219.011
+            },
+            {
+              "key": "touches",
+              "n": 29,
+              "share": 0.216,
+              "p50GapSeconds": 1439.334,
+              "p95GapSeconds": 4259.917,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 0,
+              "p50SpineSeconds": 1439.334,
+              "p95SpineSeconds": 4259.917
+            },
+            {
+              "key": "depends-on",
+              "n": 26,
+              "share": 0.194,
+              "p50GapSeconds": 5111.297,
+              "p95GapSeconds": 17656.971,
+              "p50SupplySeconds": 4587.604,
+              "p95SupplySeconds": 17610.175,
+              "p50SpineSeconds": 220.457,
+              "p95SpineSeconds": 3501.456
+            },
+            {
+              "key": "no-ready-candidate",
+              "n": 14,
+              "share": 0.104,
+              "p50GapSeconds": 551.216,
+              "p95GapSeconds": 1474.366,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 605.917,
+              "p50SpineSeconds": 551.216,
+              "p95SpineSeconds": 1474.366
+            },
+            {
+              "key": "pool-ineligible",
+              "n": 12,
+              "share": 0.09,
+              "p50GapSeconds": 20570.926,
+              "p95GapSeconds": 35396.902,
+              "p50SupplySeconds": 20330.635,
+              "p95SupplySeconds": 35360.119,
+              "p50SpineSeconds": 244.588,
+              "p95SpineSeconds": 1381.391
+            },
+            {
+              "key": "poll-wait",
+              "n": 4,
+              "share": 0.03,
+              "p50GapSeconds": 48.574,
+              "p95GapSeconds": 403.252,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 127.647,
+              "p50SpineSeconds": 48.574,
+              "p95SpineSeconds": 275.605
+            },
+            {
+              "key": "selector",
+              "n": 3,
+              "share": 0.022,
+              "p50GapSeconds": 13900.617,
+              "p95GapSeconds": 14238.252,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 233.184,
+              "p50SpineSeconds": 13900.617,
+              "p95SpineSeconds": 14238.252
+            },
+            {
+              "key": "unknown",
+              "n": 1,
+              "share": 0.007,
+              "p50GapSeconds": 13617.986,
+              "p95GapSeconds": 13617.986,
+              "p50SupplySeconds": 0,
+              "p95SupplySeconds": 0,
+              "p50SpineSeconds": 13617.986,
+              "p95SpineSeconds": 13617.986
+            }
+          ],
+          "definitions": {
+            "taskType": "the dispatched task's declared frontmatter `labels`, sorted and joined by `+`",
+            "complexity": "declared `## Touches` entry count in AC-958's buckets none / 1-3 / 4-8 / >8 / unreadable"
+          }
+        },
+        "poolDepth": {
+          "evaluated": true,
+          "rounds": 2859,
+          "firstRoundAt": "2026-12-15T12:03:31.009Z",
+          "lastRoundAt": "2026-12-18T11:59:12.376Z",
+          "firstRecordAt": "2026-09-20T02:28:52.498Z",
+          "lastRecordAt": "2026-12-20T08:55:24.708Z",
+          "malformed": 2,
+          "roundsInWindow": 3056,
+          "roundsSkippedMissingPoolOrInFlight": 197,
+          "cap": 5,
+          "pool": {
+            "p50": 0,
+            "p95": 3,
+            "max": 8,
+            "mean": 0.367,
+            "zeroRounds": 2450,
+            "zeroShare": 0.857
+          },
+          "occupancy": {
+            "p50": 0,
+            "p95": 2,
+            "max": 5,
+            "mean": 0.273
+          },
+          "idleSlots": {
+            "p50": 5,
+            "p95": 5,
+            "max": 5,
+            "mean": 4.727
+          },
+          "crossTab": {
+            "idleWithNoSupply": {
+              "rounds": 2450,
+              "share": 0.857
+            },
+            "idleWithSupply": {
+              "rounds": 404,
+              "share": 0.141
+            },
+            "fullWithSupply": {
+              "rounds": 5,
+              "share": 0.002
+            },
+            "fullWithNoSupply": {
+              "rounds": 0,
+              "share": 0
+            }
+          },
+          "reading": "`idleWithNoSupply` = capacity was free and the dispatchable pool was empty (supply starvation); `idleWithSupply` = capacity was free AND candidates were dispatchable (a scheduling/eligibility/poll question); `fullWithSupply` = candidates queued behind a full capacity (concurrency binding for those rounds)",
+          "note": "pool and in_flight are the DRIVER'S OWN per-round readings; nothing is reconstructed from the status-event carrier (see the source comment for the measured reason)"
+        },
+        "attribution": {
+          "n": 134,
+          "byMsShare": {
+            "poll-wait": 0.007,
+            "selector": 0.036,
+            "touches": 0.093,
+            "depends-on": 0.18,
+            "wrong-root": 0,
+            "no-ready-candidate": 0.037,
+            "pool-ineligible": 0.331,
+            "task-not-ready": 0.295,
+            "unknown": 0.02
+          },
+          "byCountShare": {
+            "poll-wait": 0.03,
+            "selector": 0.022,
+            "touches": 0.216,
+            "depends-on": 0.194,
+            "wrong-root": 0,
+            "no-ready-candidate": 0.104,
+            "pool-ineligible": 0.09,
+            "task-not-ready": 0.336,
+            "unknown": 0.007
+          },
+          "coverageByMs": 0.98,
+          "coverageByCount": 0.993,
+          "unknownSamples": [
+            {
+              "task": "gap-m2-4-heartbeat-lifecycle",
+              "dispatchAt": "2026-12-17T06:51:39.441Z",
+              "slotIdleAt": "2026-12-17T03:04:41.455Z",
+              "gapSeconds": 13617.986,
+              "refs": [
+                "worker-outcome.jsonl:3144 (dispatch)",
+                "task=gap-m2-4-heartbeat-lifecycle",
+                "dispAt=2026-12-17T06:51:39.441Z",
+                "slotReleaseAt=2026-12-17T03:04:41.455Z (worker-outcome.jsonl:3141)",
+                "occupancyBefore=3/5",
+                "spine: 13618s > poll budget 327s with no touches/selector/root witness"
+              ]
+            }
+          ]
+        },
+        "spine": {
+          "evaluated": true,
+          "n": 134,
+          "p50Ms": 306999,
+          "p95Ms": 3890582,
+          "insufficientSample": false
+        },
+        "sources": [
+          {
+            "relPath": ".quay/task-status-events.jsonl",
+            "exists": true,
+            "lineCount": 4696,
+            "malformed": 0,
+            "firstRecordAt": "2026-10-10T10:48:19.311Z",
+            "lastRecordAt": "2026-12-20T08:51:02.278Z",
+            "coversWindowStart": true
+          },
+          {
+            "relPath": ".quay/worker-outcome.jsonl",
+            "exists": true,
+            "lineCount": 3260,
+            "malformed": 1,
+            "firstRecordAt": "2026-09-20T03:05:31.215Z",
+            "lastRecordAt": "2026-12-20T08:51:02.803Z",
+            "coversWindowStart": true
+          },
+          {
+            "relPath": ".quay/worker-round.jsonl",
+            "exists": true,
+            "lineCount": 132920,
+            "malformed": 2,
+            "firstRecordAt": "2026-09-20T02:28:52.498Z",
+            "lastRecordAt": "2026-12-20T08:55:24.708Z",
+            "coversWindowStart": true
+          },
+          {
+            "relPath": "orchestration/dispatch-record.jsonl",
+            "exists": false,
+            "lineCount": 0,
+            "malformed": 0,
+            "firstRecordAt": null,
+            "lastRecordAt": null,
+            "coversWindowStart": null
+          }
+        ]
+      },
+      {
+        "project": "meta-cc",
+        "root": "/data/home/yale/work/meta-cc",
+        "evaluated": true,
+        "reason": null,
+        "window": {
+          "start": "2026-12-15T12:00:00.000Z",
+          "end": "2026-12-18T12:00:00.000Z",
+          "hours": 72
+        },
+        "capacity": {
+          "cap": 5,
+          "capSource": "/data/home/yale/.claude/plugins/cache/quay/quay/0.36.0/scripts/drivers.yml#kinds.worker.cap",
+          "pollIntervalMs": 30000,
+          "pollSource": "/data/home/yale/.claude/plugins/cache/quay/quay/0.36.0/scripts/drivers.yml#kinds.worker.interval_ms"
+        },
+        "concurrency": {
+          "windowHours": 72,
+          "downtimeHoursExcluded": 9.939,
+          "coveredHours": 62.061,
+          "maxSlotHours": 310.305,
+          "idleSlotHours": 309.566,
+          "idleShareOfCap": 0.998,
+          "idleRounds": 6290,
+          "dispatches": 4,
+          "dispatchRatePerHour": 0.056,
+          "meanOccupancy": 0.012,
+          "definition": "maxSlotHours = cap × coveredHours; idleShareOfCap = idleSlotHours / maxSlotHours; meanOccupancy = cap − idleSlotHours / coveredHours. `coveredHours` excludes driver-silent intervals > 10 min (the instrument's downtime rule)"
+        },
+        "coverage": {
+          "carrier": ".quay/worker-round.jsonl",
+          "firstRecordAt": "2026-11-20T02:43:58.694Z",
+          "lastRecordAt": "2026-12-20T08:55:40.671Z",
+          "coversWindowStart": true,
+          "coversWindowEnd": true,
+          "missingHeadHours": 0,
+          "missingTailHours": 0,
+          "state": "full"
+        },
+        "byClass": {
+          "poll-wait": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 2,
+            "p50Seconds": 17.549,
+            "p95Seconds": 40.374,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.poll-wait"
+            ]
+          },
+          "selector": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 0,
+            "p50Seconds": null,
+            "p95Seconds": null,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.selector"
+            ]
+          },
+          "touches": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 0,
+            "p50Seconds": null,
+            "p95Seconds": null,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.touches"
+            ]
+          },
+          "depends-on": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 0,
+            "p50Seconds": null,
+            "p95Seconds": null,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.depends-on"
+            ]
+          },
+          "wrong-root": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 0,
+            "p50Seconds": null,
+            "p95Seconds": null,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.wrong-root"
+            ]
+          },
+          "no-ready-candidate": {
+            "slotHours": 309.566,
+            "share": 1,
+            "dispatchN": 3,
+            "p50Seconds": 147751.305,
+            "p95Seconds": 172766.257,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.classNoReadyCandidate"
+            ]
+          },
+          "pool-ineligible": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 0,
+            "p50Seconds": null,
+            "p95Seconds": null,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.pool-ineligible"
+            ]
+          },
+          "task-not-ready": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 2,
+            "p50Seconds": 85917.545,
+            "p95Seconds": 85937.173,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.task-not-ready"
+            ]
+          },
+          "unknown": {
+            "slotHours": 0,
+            "share": 0,
+            "dispatchN": 1,
+            "p50Seconds": 57.53,
+            "p95Seconds": 57.53,
+            "sourceRefs": [
+              "plugin/scripts/dispatch-gap-profile.ts#classifyIdleRound (slot-hours) / #samplesDetail (dispatchN, percentiles)",
+              "docs/analysis/dispatch-gap-72h.json#definitions.unknown"
+            ]
+          }
+        },
+        "byClassDefinition": "slotHours/share are the time-weighted idle-slot reading over worker-round intervals; dispatchN/p50Seconds/p95Seconds are over DISPATCH samples whose gap carries that class (the AC-958 attribution samples). Both are reported; neither substitutes for the other.",
+        "strata": {
+          "evaluated": true,
+          "samples": 4,
+          "samplesDetailCapped": false,
+          "taskMeta": null,
+          "byTaskType": [
+            {
+              "key": "architecture-analysis+gap+routine-filed",
+              "n": 4,
+              "share": 1,
+              "p50GapSeconds": 86119.488,
+              "p95GapSeconds": 172783.806,
+              "p50SupplySeconds": 85937.173,
+              "p95SupplySeconds": 172766.257,
+              "p50SpineSeconds": 40.374,
+              "p95SpineSeconds": 201.943
+            }
+          ],
+          "byComplexity": [
+            {
+              "key": "4-8",
+              "n": 3,
+              "share": 0.75,
+              "p50GapSeconds": 86119.488,
+              "p95GapSeconds": 172783.806,
+              "p50SupplySeconds": 85937.173,
+              "p95SupplySeconds": 172766.257,
+              "p50SpineSeconds": 57.53,
+              "p95SpineSeconds": 201.943
+            },
+            {
+              "key": "1-3",
+              "n": 1,
+              "share": 0.25,
+              "p50GapSeconds": 147791.679,
+              "p95GapSeconds": 147791.679,
+              "p50SupplySeconds": 147751.305,
+              "p95SupplySeconds": 147751.305,
+              "p50SpineSeconds": 40.374,
+              "p95SpineSeconds": 40.374
+            }
+          ],
+          "byPrimaryClass": [
+            {
+              "key": "no-ready-candidate",
+              "n": 2,
+              "share": 0.5,
+              "p50GapSeconds": 147791.679,
+              "p95GapSeconds": 172783.806,
+              "p50SupplySeconds": 147751.305,
+              "p95SupplySeconds": 172766.257,
+              "p50SpineSeconds": 17.549,
+              "p95SpineSeconds": 40.374
+            },
+            {
+              "key": "task-not-ready",
+              "n": 2,
+              "share": 0.5,
+              "p50GapSeconds": 85994.703,
+              "p95GapSeconds": 86119.488,
+              "p50SupplySeconds": 85917.545,
+              "p95SupplySeconds": 85937.173,
+              "p50SpineSeconds": 57.53,
+              "p95SpineSeconds": 201.943
+            }
+          ],
+          "definitions": {
+            "taskType": "the dispatched task's declared frontmatter `labels`, sorted and joined by `+`",
+            "complexity": "declared `## Touches` entry count in AC-958's buckets none / 1-3 / 4-8 / >8 / unreadable"
+          }
+        },
+        "poolDepth": {
+          "evaluated": true,
+          "rounds": 6290,
+          "firstRoundAt": "2026-12-15T12:00:35.454Z",
+          "lastRoundAt": "2026-12-18T11:59:26.276Z",
+          "firstRecordAt": "2026-11-20T02:43:58.694Z",
+          "lastRecordAt": "2026-12-20T08:55:40.671Z",
+          "malformed": 1,
+          "roundsInWindow": 6290,
+          "roundsSkippedMissingPoolOrInFlight": 0,
+          "cap": 5,
+          "pool": {
+            "p50": 0,
+            "p95": 0,
+            "max": 3,
+            "mean": 0.003,
+            "zeroRounds": 6278,
+            "zeroShare": 0.998
+          },
+          "occupancy": {
+            "p50": 0,
+            "p95": 0,
+            "max": 3,
+            "mean": 0.003
+          },
+          "idleSlots": {
+            "p50": 5,
+            "p95": 5,
+            "max": 5,
+            "mean": 4.997
+          },
+          "crossTab": {
+            "idleWithNoSupply": {
+              "rounds": 6278,
+              "share": 0.998
+            },
+            "idleWithSupply": {
+              "rounds": 12,
+              "share": 0.002
+            },
+            "fullWithSupply": {
+              "rounds": 0,
+              "share": 0
+            },
+            "fullWithNoSupply": {
+              "rounds": 0,
+              "share": 0
+            }
+          },
+          "reading": "`idleWithNoSupply` = capacity was free and the dispatchable pool was empty (supply starvation); `idleWithSupply` = capacity was free AND candidates were dispatchable (a scheduling/eligibility/poll question); `fullWithSupply` = candidates queued behind a full capacity (concurrency binding for those rounds)",
+          "note": "pool and in_flight are the DRIVER'S OWN per-round readings; nothing is reconstructed from the status-event carrier (see the source comment for the measured reason)"
+        },
+        "attribution": {
+          "n": 4,
+          "byMsShare": {
+            "poll-wait": 0,
+            "selector": 0,
+            "touches": 0,
+            "depends-on": 0,
+            "wrong-root": 0,
+            "no-ready-candidate": 0.651,
+            "pool-ineligible": 0,
+            "task-not-ready": 0.349,
+            "unknown": 0
+          },
+          "byCountShare": {
+            "poll-wait": 0,
+            "selector": 0,
+            "touches": 0,
+            "depends-on": 0,
+            "wrong-root": 0,
+            "no-ready-candidate": 0.5,
+            "pool-ineligible": 0,
+            "task-not-ready": 0.5,
+            "unknown": 0
+          },
+          "coverageByMs": 1,
+          "coverageByCount": 1,
+          "unknownSamples": []
+        },
+        "spine": {
+          "evaluated": true,
+          "n": 4,
+          "p50Ms": 40374,
+          "p95Ms": 201943,
+          "insufficientSample": true
+        },
+        "sources": [
+          {
+            "relPath": ".quay/task-status-events.jsonl",
+            "exists": true,
+            "lineCount": 391,
+            "malformed": 0,
+            "firstRecordAt": "2026-10-26T08:40:18.773Z",
+            "lastRecordAt": "2026-12-19T10:02:43.007Z",
+            "coversWindowStart": true
+          },
+          {
+            "relPath": ".quay/worker-outcome.jsonl",
+            "exists": true,
+            "lineCount": 159,
+            "malformed": 0,
+            "firstRecordAt": "2026-09-17T08:23:24.195Z",
+            "lastRecordAt": "2026-12-19T10:02:43.194Z",
+            "coversWindowStart": true
+          },
+          {
+            "relPath": ".quay/worker-round.jsonl",
+            "exists": true,
+            "lineCount": 56061,
+            "malformed": 1,
+            "firstRecordAt": "2026-11-20T02:43:58.694Z",
+            "lastRecordAt": "2026-12-20T08:55:40.671Z",
+            "coversWindowStart": true
+          },
+          {
+            "relPath": "orchestration/dispatch-record.jsonl",
+            "exists": false,
+            "lineCount": 0,
+            "malformed": 0,
+            "firstRecordAt": null,
+            "lastRecordAt": null,
+            "coversWindowStart": null
+          }
+        ]
+      }
+    ],
+    "totals": {
+      "projects": 3,
+      "measuredProjects": 3,
+      "idleSlotHours": 807.152,
+      "byClassSlotHours": {
+        "poll-wait": 0.536,
+        "selector": 0.356,
+        "touches": 55.717,
+        "depends-on": 290.136,
+        "wrong-root": 0,
+        "no-ready-candidate": 429.953,
+        "pool-ineligible": 0,
+        "task-not-ready": 0,
+        "unknown": 30.453
+      },
+      "rankedClasses": [
+        {
+          "cls": "no-ready-candidate",
+          "slotHours": 429.953
+        },
+        {
+          "cls": "depends-on",
+          "slotHours": 290.136
+        },
+        {
+          "cls": "touches",
+          "slotHours": 55.717
+        },
+        {
+          "cls": "unknown",
+          "slotHours": 30.453
+        },
+        {
+          "cls": "poll-wait",
+          "slotHours": 0.536
+        },
+        {
+          "cls": "selector",
+          "slotHours": 0.356
+        },
+        {
+          "cls": "wrong-root",
+          "slotHours": 0
+        },
+        {
+          "cls": "pool-ineligible",
+          "slotHours": 0
+        },
+        {
+          "cls": "task-not-ready",
+          "slotHours": 0
+        }
+      ],
+      "topClass": "no-ready-candidate",
+      "topClassShare": 0.533
+    },
+    "unknown": [],
+    "findings": [
+      {
+        "id": "F1-anchor-window-not-reproducible-for-quay",
+        "status": "hypothesis",
+        "statement": "quay's worker-round carrier was rotated (first record 2026-12-15T10:38Z), so the T1 anchor window and the AC-958 legacy window cannot be re-derived for quay; the recorded 187.56 slot-hours is preserved but unverifiable, and only the measured window carries a live quay reading.",
+        "evidence": [
+          "windows.anchor.byProject",
+          "legacyAc958Reverification.byProject"
+        ],
+        "needsVerification": "confirm with whoever rotates `.quay/worker-round.jsonl` that rotation is intentional and that no archival copy is retained; if a copy exists, point the rebuild at it"
+      },
+      {
+        "id": "F2-depends-on-and-no-ready-dominate",
+        "status": "hypothesis",
+        "statement": "on the measured window, depends-on plus no-ready-candidate account for the large majority of idle slot-hours in every measured project, while poll-wait is a fraction of one percent — the ~50s poll is not the binding layer.",
+        "evidence": [
+          "supply.byProject[].byClass",
+          "supply.totals.rankedClasses"
+        ],
+        "needsVerification": "re-measure after any change to promotion cadence; the `unknown` residue must be resolved before attributing the remainder"
+      },
+      {
+        "id": "F3-capacity-is-not-the-binding-constraint",
+        "status": "hypothesis",
+        "statement": "every project runs at cap 5 yet spends the majority of its covered slot-hours below it; dispatch rates are far below cap × window, so concurrency is not what limits landed throughput — ready supply is.",
+        "evidence": [
+          "supply.byProject[].concurrency",
+          "supply.byProject[].poolDepth.crossTab"
+        ],
+        "needsVerification": "read the pool/capacity cross-tab: `idleWithNoSupply` dominating is supply starvation; `idleWithSupply` dominating would instead indicate a scheduling/predicate block"
+      }
+    ]
+  },
+  "legacyAc958Reverification": {
+    "window": "legacyAc958",
+    "summary": {
+      "metrics": 30,
+      "reproduced": 20,
+      "unknown": 10,
+      "diverged": 0,
+      "rule": "`reproduced` requires the same instrument to re-derive the same number; `unknown` keeps the legacy value and names why; `diverged` carries both numbers"
+    },
+    "byProject": [
+      {
+        "project": "quay",
+        "supplied": true,
+        "root": "/data/home/yale/work/quay",
+        "legacyIdleEvaluated": true,
+        "legacyTotalSlotHours": 187.558,
+        "reDerivedIdleEvaluated": false,
+        "reDerivedTotalSlotHours": null,
+        "coverage": {
+          "carrier": ".quay/worker-round.jsonl",
+          "firstRecordAt": "2026-12-15T10:38:13.152Z",
+          "lastRecordAt": "2026-12-20T08:49:29.028Z",
+          "coversWindowStart": false,
+          "coversWindowEnd": true,
+          "missingHeadHours": 178.137,
+          "missingTailHours": 0,
+          "state": "head-missing"
+        },
+        "metrics": [
+          {
+            "metric": "totalSlotHours",
+            "legacyValue": 187.558,
+            "reDerivedValue": null,
+            "state": "unknown",
+            "reason": "re-derivation not evaluated: not-evaluated: no worker-round records in the window",
+            "difference": null
+          },
+          {
+            "metric": "depends-on",
+            "legacyValue": 148.151,
+            "reDerivedValue": null,
+            "state": "unknown",
+            "reason": "re-derivation not evaluated: not-evaluated: no worker-round records in the window",
+            "difference": null
+          },
+          {
+            "metric": "no-ready-candidate",
+            "legacyValue": 20.422,
+            "reDerivedValue": null,
+            "state": "unknown",
+            "reason": "re-derivation not evaluated: not-evaluated: no worker-round records in the window",
+            "difference": null
+          },
+          {
+            "metric": "touches",
+            "legacyValue": 18.261,
+            "reDerivedValue": null,
+            "state": "unknown",
+            "reason": "re-derivation not evaluated: not-evaluated: no worker-round records in the window",
+            "difference": null
+          },
+          {
+            "metric": "selector",
+            "legacyValue": 0.411,
+            "reDerivedValue": null,
+            "state": "unknown",
+            "reason": "re-derivation not evaluated: not-evaluated: no worker-round records in the window",
+            "difference": null
+          },
+          {
+            "metric": "poll-wait",
+            "legacyValue": 0.133,
+            "reDerivedValue": null,
+            "state": "unknown",
+            "reason": "re-derivation not evaluated: not-evaluated: no worker-round records in the window",
+            "difference": null
+          },
+          {
+            "metric": "wrong-root",
+            "legacyValue": 0,
+            "reDerivedValue": null,
+            "state": "unknown",
+            "reason": "re-derivation not evaluated: not-evaluated: no worker-round records in the window",
+            "difference": null
+          },
+          {
+            "metric": "pool-ineligible",
+            "legacyValue": 0,
+            "reDerivedValue": null,
+            "state": "unknown",
+            "reason": "re-derivation not evaluated: not-evaluated: no worker-round records in the window",
+            "difference": null
+          },
+          {
+            "metric": "task-not-ready",
+            "legacyValue": 0,
+            "reDerivedValue": null,
+            "state": "unknown",
+            "reason": "re-derivation not evaluated: not-evaluated: no worker-round records in the window",
+            "difference": null
+          },
+          {
+            "metric": "unknown",
+            "legacyValue": 0.181,
+            "reDerivedValue": null,
+            "state": "unknown",
+            "reason": "re-derivation not evaluated: not-evaluated: no worker-round records in the window",
+            "difference": null
+          }
+        ],
+        "taskBodyQuoted": [
+          {
+            "metric": "totalSlotHours",
+            "taskBodyValue": 187.56,
+            "legacyArtifactValue": 187.558,
+            "renderedFromLegacy": 187.56,
+            "agrees": true
+          },
+          {
+            "metric": "depends-on",
+            "taskBodyValue": 148.15,
+            "legacyArtifactValue": 148.151,
+            "renderedFromLegacy": 148.15,
+            "agrees": true
+          },
+          {
+            "metric": "no-ready-candidate",
+            "taskBodyValue": 20.42,
+            "legacyArtifactValue": 20.422,
+            "renderedFromLegacy": 20.42,
+            "agrees": true
+          },
+          {
+            "metric": "touches",
+            "taskBodyValue": 18.26,
+            "legacyArtifactValue": 18.261,
+            "renderedFromLegacy": 18.26,
+            "agrees": true
+          },
+          {
+            "metric": "poll-wait",
+            "taskBodyValue": 0.13,
+            "legacyArtifactValue": 0.133,
+            "renderedFromLegacy": 0.13,
+            "agrees": true
+          }
+        ]
+      },
+      {
+        "project": "claudecodeui",
+        "supplied": true,
+        "root": "/data/home/yale/work/claudecodeui",
+        "legacyIdleEvaluated": true,
+        "legacyTotalSlotHours": 309.43,
+        "reDerivedIdleEvaluated": true,
+        "reDerivedTotalSlotHours": 309.43,
+        "coverage": {
+          "carrier": ".quay/worker-round.jsonl",
+          "firstRecordAt": "2026-09-20T02:28:52.498Z",
+          "lastRecordAt": "2026-12-20T08:55:24.708Z",
+          "coversWindowStart": true,
+          "coversWindowEnd": true,
+          "missingHeadHours": 0,
+          "missingTailHours": 0,
+          "state": "full"
+        },
+        "metrics": [
+          {
+            "metric": "totalSlotHours",
+            "legacyValue": 309.43,
+            "reDerivedValue": 309.43,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "depends-on",
+            "legacyValue": 207.917,
+            "reDerivedValue": 207.917,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "no-ready-candidate",
+            "legacyValue": 78.585,
+            "reDerivedValue": 78.585,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "touches",
+            "legacyValue": 22.775,
+            "reDerivedValue": 22.775,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "selector",
+            "legacyValue": 0.079,
+            "reDerivedValue": 0.079,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "poll-wait",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "wrong-root",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "pool-ineligible",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "task-not-ready",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "unknown",
+            "legacyValue": 0.074,
+            "reDerivedValue": 0.074,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          }
+        ],
+        "taskBodyQuoted": []
+      },
+      {
+        "project": "meta-cc",
+        "supplied": true,
+        "root": "/data/home/yale/work/meta-cc",
+        "legacyIdleEvaluated": true,
+        "legacyTotalSlotHours": 358.852,
+        "reDerivedIdleEvaluated": true,
+        "reDerivedTotalSlotHours": 358.852,
+        "coverage": {
+          "carrier": ".quay/worker-round.jsonl",
+          "firstRecordAt": "2026-11-20T02:43:58.694Z",
+          "lastRecordAt": "2026-12-20T08:55:40.671Z",
+          "coversWindowStart": true,
+          "coversWindowEnd": true,
+          "missingHeadHours": 0,
+          "missingTailHours": 0,
+          "state": "full"
+        },
+        "metrics": [
+          {
+            "metric": "totalSlotHours",
+            "legacyValue": 358.852,
+            "reDerivedValue": 358.852,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "depends-on",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "no-ready-candidate",
+            "legacyValue": 358.797,
+            "reDerivedValue": 358.797,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "touches",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "selector",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "poll-wait",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "wrong-root",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "pool-ineligible",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "task-not-ready",
+            "legacyValue": 0,
+            "reDerivedValue": 0,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          },
+          {
+            "metric": "unknown",
+            "legacyValue": 0.054,
+            "reDerivedValue": 0.054,
+            "state": "reproduced",
+            "reason": null,
+            "difference": null
+          }
+        ],
+        "taskBodyQuoted": []
+      }
+    ],
+    "taskBodyQuoted": {
+      "quay": {
+        "totalSlotHours": 187.56,
+        "depends-on": 148.15,
+        "no-ready-candidate": 20.42,
+        "touches": 18.26,
+        "poll-wait": 0.13
+      }
+    }
+  },
+  "methodLimits": [
+    "`.quay/*.jsonl` records no root and no process tree: an execution produced by a task worktree's own scoped gate is indistinguishable from a production execution in these carriers.",
+    "the idle-slot view is time-weighted over worker-round intervals only: a driver-silent gap > 10 minutes is excluded from slot-hours and recorded as downtime, so the concurrency denominator is covered time, not wall time.",
+    "Touches/dependency classification re-judges against the CURRENT task store; a task file edited after the window can change a legacy class attribution. That is exactly what the `diverged` state exposes instead of hiding.",
+    "the supply side of the pool/capacity cross-tab uses the driver's own per-round `pool`, which is read AFTER the eligibility predicates — it measures what the dispatcher was offered, not how many tasks were in `ready` status. The status-event carrier cannot answer the latter: measured 2026-12-20, 143 currently-`done` tasks have no `to: done` event (an event-derived ready count reads 173 against the store's 18–21), so it is deliberately not used.",
+    "`idleWithSupply` rounds are NOT attributable to a single cause from this tab alone: the byClass decomposition says whether they were touches / dependencies / poll / unknown for the dispatch samples, but a round that never produced a dispatch has no sample in that view.",
+    "this instrument reads and reports; it changes no config, threshold, driver state or task status (the task's explicit DO-NOT list)."
+  ],
+  "adr007": {
+    "darkAxis": "该轴仍暗,理由: this task adds one read-only leaf instrument (.mjs) plus one JSON artifact and imports the existing dispatch-gap-profile.ts / task-schema.ts / touches-orthogonality-check.ts modules; nothing imports it, so it adds no dependency edge and no cycle, and no numeric L_D/L_G reading was taken this round.",
+    "note": "recorded because the task has no numeric L_D/L_G reading of its own; see the task body's ADR-007 section."
+  },
+  "replayCommand": "node --experimental-strip-types scripts/analysis/goal918-ready-supply.mjs --rebuild --project quay=/data/home/yale/work/quay --project claudecodeui=/data/home/yale/work/claudecodeui --project meta-cc=/data/home/yale/work/meta-cc --out docs/analysis/goal918-ready-supply.json",
+  "checkCommand": "node scripts/analysis/goal918-ready-supply.mjs --check"
+}
