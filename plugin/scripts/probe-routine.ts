@@ -137,13 +137,13 @@ export type RoutineDeclarationSource = "loop.routines" | "default-assembly";
  *  declaration, read by the schedule-conformance check, ⛔ never a value this module invents. */
 export type ProbeTriggerState = "fired" | "not-due" | "blocked";
 
-/** FILE-ONLY 违约扫描里**豁免**的路径前缀。旧 routines 契约（plugin/skills/routines/SKILL.md）
- *  就允许例程新增 tasksDir 文件；共享检出里 tasks/*.md 也正被别的 driver 持续改写
- *  ⇒ 不豁免它会让每一次真实运行都因**别人的**写入而违约（假阳性）。
- *  ⚠️ 2026-12-21（gap-meta-probe-write-guard）：这份 allowlist 是本文件的**旧补丁**——同一缺陷在
- *  meta-driver 上同样成立（`tasks/*.md` 之外还有 `.quay/` 载体）。单一真源已上移到
- *  `probe-write-guard.ts` 的 `EXTERNALLY_WRITTEN_PREFIXES`（tasks/goals/adr/meta/.quay），
- *  下面这段豁免逻辑已改由 `attributeProbeWriteViolations` 承担，⛔ 不再各带一份。 */
+// FILE-ONLY 违约扫描的路径豁免曾是本文件的局部 allowlist（只有 `tasks/`）。旧 routines 契约
+// （plugin/skills/routines/SKILL.md）允许例程新增 tasksDir 文件，共享检出里 `tasks/*.md` 也正被
+// 别的 driver 持续改写 ⇒ 不豁免它会让每一次真实运行都因**别人的**写入而违约（假阳性）。
+// gap-meta-probe-write-guard 退役了这份局部副本：同一豁免在 meta-driver 上同样成立（`tasks/*.md`
+// 之外还有 `.quay/` 载体），单一真源现在是 `probe-write-guard.ts` 的
+// `EXTERNALLY_WRITTEN_PREFIXES`（tasks/goals/adr/meta/.quay），由
+// `attributeProbeWriteViolations` 统一判定，⛔ 不再各带一份。
 
 // ── 配置读取（kernel 侧；形状与 suite-params.ts 同族）────────────────────────────────────────────
 // 为什么在这里读 YAML 而不是 import packages/quay/src/loop-params.ts：kernel（plugin/scripts）在
