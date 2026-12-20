@@ -39,6 +39,6 @@ GOAL-923 的 Phase 1 只做身份、provenance、控制面与行为一致性，�
 
 ## Touches
 
-- plugin/test/semantic-report-plane-baseline.test.mjs
-- plugin/test/fixtures/semantic-report-plane-baseline.json
+- plugin/test/semantic-report-plane-baseline.test.mjs (new)
+- plugin/test/fixtures/semantic-report-plane-baseline.json (new)
 - tasks/gap-semantic-report-plane-baseline.md
