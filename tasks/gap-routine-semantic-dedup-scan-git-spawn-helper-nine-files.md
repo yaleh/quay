@@ -100,7 +100,7 @@ merge
 - `node plugin/scripts/archguard-runner.ts --root .` → `PASS — no dependency cycles in any scope`（六个 scope
   全 `evaluated=true`，`src` scope `entitySccCount=0 directoryCycleCount=0`）
 - `bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-git-spawn-helper-nine-files --allow-thin`
-  → `ℹ tests 420 / ℹ pass 420 / ℹ fail 0`，`rc=0`（静态检查层全绿；`git-runner.test.mjs` 的用例在日志里
+  → `ℹ tests 420 / ℹ pass 420 / ℹ fail 0`，`rc=0`（静态检查层全绿；`git-runner.test.mjs` 的用例在同一份日志
   1717–1830 行实跑，含新增的三条守卫臂）
 - `anti-drift-touches-check --merge-target develop` → `ANTI-DRIFT OK — 7 actual file(s), all within declared
   Touches (13 glob(s))`
@@ -110,6 +110,13 @@ merge
 因此它**在收敛后仍会看到**这些文件里的 `function git` 折叠 —— 五个折叠 + 两份 runner 定义是**有意的**。
 本任务把「还有谁在自起 git」从 9 个名字里的 2 个真重复压到 0，并让下一个第 3 份**必然判红**（位置守卫＝
 可被取下的门槛，⛔ 不是「已注意到」）。
+
+## Dark axis（ADR-007）
+
+- L_G archguard: cycles=0, entitySccCount=0, directoryCycleCount=0, scopes=6（全 evaluated）
+- L_D git-invocation-sites: before=254 after=252（同一谓词：`plugin/scripts` + `packages/quay/src` 的代码位置
+  `spawnSync/execFileSync/execSync/spawn("git"`，`buildNonCodeMask` 掩掉注释；develop 侧 = `git archive develop`
+  后同一脚本实跑，worktree 侧 = 同一脚本实跑）
 
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `git-spawn-helper-nine-files`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797766620698`）所描述的问题被复核并处置
