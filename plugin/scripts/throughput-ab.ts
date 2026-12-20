@@ -2385,8 +2385,19 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
   }
 
   for (const spec of EXPERIMENT_SPECS) {
-    const carriers = taskFacts.filter((t) => t.goalAc === spec.ac).sort((a, b) => a.id.localeCompare(b.id));
-    const carrier = carriers[0] ?? null;
+    // 载体选择：一个实验 AC 可以有**多条**合法载体任务（后续「真实生产 exposure」任务同样声明
+    // `goal_ac: AC-9xx`）。AC-967 的既定判据是「**至少有一条** goal_ac 关联任务到达 done」
+    // （`plugin/scripts/goal-driver.ts` 的 acCarrierGate 就是这么判的），所以 done 的那一条才是给
+    // 处置背书、且 #② 的「读数必须锚定 done 载体」能用的那一条。
+    // ⛔ 只按 id 字典序取第一条会把一条**尚未落地**的后续任务报成该实验的载体（实测 triple：
+    // AC-959 `gap-prompt-selector-realworld`(todo) < `gap-selector-fastpath-deterministic-replay`(done)、
+    // AC-960 `gap-early-gate-net-benefit`(todo) < `…-ratchet-import-boundary`(done)、
+    // AC-966 `gap-meta-cost-decomposition`(todo) < `…-finding-fingerprint`(done)）——于是
+    // `carrierStatus` 读成 `todo` 而实验其实早已由 done 载体交付。
+    // ⇒ 先取 done（仍按 id 排序 ⇒ 确定性），没有 done 载体时退回字典序第一条 —— 那条仍然是它自己的
+    //   真实 status（⛔ e8 负控的 `ready` 不被读成 done，⛔ 不伪造「有 done 载体」）。
+    const declaredCarriers = taskFacts.filter((t) => t.goalAc === spec.ac).sort((a, b) => a.id.localeCompare(b.id));
+    const carrier = declaredCarriers.find((t) => t.status === "done") ?? declaredCarriers[0] ?? null;
     const anchor = carrier
       ? `carrier task ${carrier.id} (status ${JSON.stringify(carrier.status)})`
       : `no task declares goal_ac: ${spec.ac}`;
