@@ -1,7 +1,7 @@
 ---
 id: AC-1020
 title: 冷启动多 workspace 的读数必须至少落在 2 个真实项目根上，生成 fixture 不得独自满足「多 workspace」
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs');let
@@ -32,4 +32,15 @@ origin: reading `criteria` AC-994 (achieved, `goal:AC-994:verdict` unchanged 46
   fixture-shaped, which is hard rule 4 推论三's 'can produce' rather than
   'produced'. Does not retire AC-994 (that stays a person's call); it takes over
   the ground AC-994 holds too weakly.
+activatedAt: 2026-12-20T05:48:26.778Z
+statusLog:
+  - at: 2026-12-20T05:48:26.778Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-20T05:48:26.778Z
 ---

@@ -22,3 +22,7 @@ P0：EXEC-PROFILE、DISPATCH-GAP、SELECTOR-FASTPATH、EARLY-GATE。P1：PROMPT-
 ## 统一指标与退出条件
 
 主指标只计完整验收后 landed task/h，并按 changed-lines、Touches 数和 test tier 匹配复杂度。行为变更须点估计至少 +10%、bootstrap 95% CI 下界 >0；首次落地率下降不超过 2 个百分点，worker rounds/task P50/P95 不增加超过 5%，回归和人工干预每 landed task 均不增加超过 1 个百分点。AC-957..AC-966 全部由各自 runnable criterion 达成；没有证据支持的实验以 maintain 结束，不通过降低验收换绿。
+
+## 分面调查（2026-12-20 用户裁定）
+
+用户明确决策：不整体回退 GOAL-918；不 retire、不 re-scope、不改阈值；保持 active。先对既有证据做分面调查，调查完成后形成具体调整建议；建议须经用户后续授权才实施，不切换生产配置、不整体回退、不停其他 goals/drivers。调查任务 T1–T9（`gap-opt-exposure-audit`、`gap-fanin-longitudinal`、`gap-ready-supply-profile`、`gap-suite-resource-profile`、`gap-early-gate-net-benefit`、`gap-meta-cost-decomposition`、`gap-resource-gate-impact`、`gap-prompt-selector-realworld`、`gap-opt-synthesis-recommendations`）只做分析，不改平台生产行为；最终汇总报告由 AC-1022 读取。既有主指标与 AC-968/973/974/975 的状态和读数一律不变；负结果不得改写为成功。GOAL-922（draft）记录本裁定与仍需分面调查的事实。
