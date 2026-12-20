@@ -275,6 +275,48 @@ linkCount (gap.taskCount) = 1
 变为 `in-progress`/`not-done`）。剩余一半——`.quay/goal-filing.jsonl` 里 AC-1011 的**下一轮**行不再
 是 `reason:"no-task"`——由下一轮 goal-driver 产生，本任务不可自行制造（见 DoD1 尾部注解）。
 
+### DoD2｜同一 HEAD 复现（`4f94d99e08cbe1d0d09782df409bdc4f52a301ac`，任务体首个提交）
+
+`git diff 09fdf978c..4f94d99e0 -- goals/ plugin/test/ packages/` 为空（该区间只含本任务的任务体提交），
+故下表与上面 AC1–AC5 的读数是**同一份生产载体**测出来的。六组读数在 `4f94d99e0` 上逐条复跑：
+
+| 读数 | 命令（cwd = 任务 worktree；AC3/AC4/AC5 在归档目录） | exit | 关键输出 |
+|---|---|---|---|
+| AC1 | `bash /tmp/ac1011-criterion.sh` | 0 | `{"files":4,"checks":13}` |
+| AC1 TAP | `node --test --test-reporter=tap <4 files>` | 0 | `1..30` / `# tests 30` / `# pass 30` / `# fail 0` / `# skipped 0` |
+| AC2 | 同一 TAP 的 13 条 `# Subtest:` 前缀全部命中（行与上表同） | 0 | 四份 `grep -c '^test('` = 6/12/3/9 |
+| AC3(a) | 前缀改名 ⇒ criterion | 1 | stderr `UNMET: missing mechanical subtest: C2 the tombstone SURVIVES` |
+| AC3(b) | 移走 map-reduce 测试 ⇒ criterion | 3 | stderr `NOT-EVALUATED: replay test absent: plugin/test/quay-report-claude-map-reduce-replay.test.mjs` |
+| AC3(c) | 插 `assert.equal(1,2)` ⇒ criterion | 1 | stderr `UNMET: replay tests red (exit 1)` |
+| AC3 还原 | criterion | 0 | `{"files":4,"checks":13}` |
+| AC4 | 后缀 `SURVIVES-LATER` ⇒ criterion | 0 | `{"files":4,"checks":13}` |
+| AC5 无依赖 | criterion / 直接 `node --test` | 1 | stderr `UNMET: replay tests red (exit 1)`；`not ok 20` / `not ok 21`；`# tests 30` / `# pass 28` / `# fail 2` / `# skipped 0` |
+| AC5 链依赖 | criterion / 直接 `node --test` | 0 | `{"files":4,"checks":13}`；`# tests 30` / `# pass 30` / `# fail 0` / `# skipped 0` |
+| AC6 | `git diff develop...HEAD -- goals/ plugin/test/ packages/ \| wc -l` | — | `0` |
+| AC6 | `grep -c '^goal_ac: AC-1011' tasks/gap-ac1011-replay-mechanical-checks-carrier.md` | — | `1` |
+| AC6 | `git show HEAD:tasks/gap-ac1011-….md \| grep -c '^## Proposal'` / `'^## Evidence'` / `'^## Touches'` | — | `1` / `1` / `1` |
+
+归档目录：`TMP2=$(mktemp -d /tmp/ac1011-final-XXXXXXXX)` = `/tmp/ac1011-final-pHpsvabj`
+（`git -C <worktree> archive HEAD plugin packages | tar -x -C "$TMP2"`，再 `ln -s <worktree>/node_modules`）。
+两轮复跑（`09fdf978c` 与 `4f94d99e0`）逐字一致；两轮之间 `goals/`、`plugin/`、`packages/` 无任何差异。
+
+**`4f94d99e0` 之后的口径（⛔ 不把 develop 合并误读成「仪器被改」）**：本任务的**自有提交**只改
+`tasks/gap-ac1011-replay-mechanical-checks-carrier.md`——`git log --name-only --format='%h %s' 4f94d99e0..HEAD`
+里的非合并提交无一触碰 `goals/`、`plugin/`、`packages/`；区间内 `packages/`、`plugin/` 的差异**全部来自 develop 合并**
+（本次是 `packages/quay/src/report/report-service.ts` 与 `plugin/test/report-state-vocabulary.test.mjs`，
+属于 `gap-report-carrier-four-states-block-and-surface-witness` 的落地，不是本任务为读数改的仪器）。
+
+**合并 develop 之后的复核**（HEAD `d0ef8c43d`，已含上述 develop 变更）：
+
+```
+$ git rev-parse HEAD
+d0ef8c43d75d66c39616bf947d2cb85d5cca6ded
+$ bash /tmp/ac1011-criterion.sh
+{"files":4,"checks":13}                      exit=0
+$ node --test --test-reporter=tap <4 files>
+# tests 30 / # pass 30 / # fail 0 / # skipped 0
+```
+
 ### ADR-007 dark-axis record
 
 该轴仍暗,理由:本任务交付物是任务体证据，diff 只含 tasks/gap-ac1011-replay-mechanical-checks-carrier.md，零代码/依赖边变更，L_D/L_G 无新增结构可读。
