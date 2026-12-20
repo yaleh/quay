@@ -16,8 +16,12 @@
 //   this checker runs a real init into a temp dir and reads the file THAT produced.
 //
 // WHAT IT COMPARES (four assertions, each with a reachable red):
-//   A1  roles(init output)            ⊇ roles requested by `launchArgv("…")` in plugin/scripts/**
-//   A2  roles(shipped carrier)        ⊇ roles requested          — the OTHER template, same bar
+//   A0  requested roles = the `launchArgv("…")` literals in plugin/scripts/** ∪ the role-name
+//       constants in packages/quay/src/core/profile-roles.ts. A role whose call site spells a
+//       CONSTANT is requested even though no literal names it — the literal scan alone cannot see
+//       it, which is why the union (not the scan) is the requested set.
+//   A1  roles(init output)            ⊇ requested roles
+//   A2  roles(shipped carrier)        ⊇ requested roles  — the OTHER template, same bar
 //   A3  roles(init output)            == roles(shipped carrier)  — a one-sided edit to either
 //       template goes RED here; this is the control for "fixed one copy, production uses the other"
 //   R   reverse redundancy (reported)  roles present in the output that NO driver requests
@@ -39,6 +43,7 @@ import { readProfilesConfig, resolveRole, type ProfilesConfig } from "./profile-
 import { repoRoot } from "./repo-root.ts";
 import { walkFiles } from "./fs-walk.ts";
 import { parse as parseYaml } from "yaml";
+import { REQUESTED_PROFILE_ROLES } from "../../packages/quay/src/core/profile-roles.ts";
 
 /** Directories under plugin/scripts/ that are NOT driver sources (fixtures / archived copies). */
 const CORPUS_EXCLUDES = ["checker-mutation-cases", "archive", "node_modules", "dist"];
@@ -177,6 +182,42 @@ function maskComments(src: string): string {
     .replace(/[ \t]\/\/[^\n]*/g, (m) => " ".repeat(m.length));
 }
 
+/**
+ * The requested-role set: the literal scan UNION the role-name constants exported by
+ * packages/quay/src/core/profile-roles.ts (semantic-extractor / report-synthesizer).
+ *
+ * The union is the point. A batch job role is spelled as a CONSTANT at its call site, so it yields no
+ * `launchArgv("…")` literal for the scan above to find; taking the scan alone would leave such a role
+ * requested-but-invisible and its carrier declaration unguarded. ⛔ The constants are imported, never
+ * re-spelled here — a second copy of the name is exactly the drift this file exists to catch.
+ */
+export function requestedRoleSet(pluginRoot: string): Set<string> {
+  return withConstantRoles(scanLiteralRoles(driverSources(pluginRoot)));
+}
+
+/**
+ * The literal arm ALONE (no constants). Exported as the negative control for `requestedRoleSet`: the
+ * test asserts a constant-only role is ABSENT here and PRESENT there, so "the union sees it" cannot
+ * be a statement the literal scan already made.
+ */
+export function literalRequestedRoleSet(pluginRoot: string): Set<string> {
+  return scanLiteralRoles(driverSources(pluginRoot));
+}
+
+function scanLiteralRoles(files: string[]): Set<string> {
+  const out = new Set<string>();
+  for (const f of files) {
+    for (const r of requestedRoles(fs.readFileSync(f, "utf8"))) out.add(r);
+  }
+  return out;
+}
+
+function withConstantRoles(literal: Set<string>): Set<string> {
+  const out = new Set(literal);
+  for (const role of REQUESTED_PROFILE_ROLES) out.add(role);
+  return out;
+}
+
 /** Recursively collect *.ts under <pluginRoot>/scripts, minus the excluded subtrees.
  *
  *  Traversal is fs-walk.ts#walkFiles; the skip-set and extension policy stay here
@@ -221,10 +262,7 @@ interface Result {
 function evaluate(root: string, extraCarriers: string[] = []): Result {
   const pluginRoot = path.join(root, "plugin");
   const files = driverSources(pluginRoot);
-  const requestedSet = new Set<string>();
-  for (const f of files) {
-    for (const r of requestedRoles(fs.readFileSync(f, "utf8"))) requestedSet.add(r);
-  }
+  const requestedSet = withConstantRoles(scanLiteralRoles(files));
 
   const res: Result = {
     pluginRoot,

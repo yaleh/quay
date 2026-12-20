@@ -231,7 +231,14 @@ const PINNED = {
       // survives (d41750ea… vs d82c5a3f…); the hash below is the MERGED template's fresh-install
       // output. The other FIVE surface files hash UNCHANGED, the same targeted cross-check as the
       // re-anchors above.
-      ".quay/profiles.yml  8ec2d6c5bd2192fe32c226742af771bc567c22fc67641a05dc54d0f05e53622a",
+      // RE-ANCHORED 2026-12-20 (gap-semantic-report-roles-carrier, GOAL-923 S1): the shipped
+      // template (`generateProfilesContent`, packages/quay/src/init.ts) gained the `llm-default`
+      // profile and the `semantic-extractor` / `report-synthesizer` roles — an INTENTIONAL change to
+      // the very file this row pins, not a regression. The hash below is the fresh-install output of
+      // the CURRENT template; the other FIVE surface files hash UNCHANGED (verified by running the
+      // real `plugin/scripts/quay-init.sh` on the test's own fixture and recomputing each row), the
+      // same targeted cross-check as the re-anchors above. `quay init`'s exit code is unchanged.
+      ".quay/profiles.yml  c993dd46df92b49d6f85c2bc2e2deb665f8351c9edc556a9369f8e4e235d3909",
       // RE-ANCHORED 2026-10-13 (gap-goal-driver-hardcoded-120s-spawn-kill-preempts-record-timeout-and-
       // orphans-goal-locks Plan item 3c): the single-source runtime-artifact manifest gained FOUR
       // frontmatter-store lockfile patterns (`goals/*.lock`, `adr/*.lock`, `docs-managed/*.lock`,
