@@ -53,6 +53,8 @@ const {
   latestReport,
   validateReport,
   readGoalCarrier,
+  isGoalCarrierDocument,
+  GOAL_CARRIER_PRODUCER_REL,
   REPORT_DELIVERY_SURFACES,
   REPORT_GOAL_CARRIER_GOAL,
 } = await import(mod("packages/quay/src/report/report-service.ts"));
@@ -108,6 +110,23 @@ function workspace(tag) {
   const root = makeTmpDir(`${tag}-ws-`);
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   return root;
+}
+
+/** A workspace whose PRODUCER SOURCE exists at the bound relative path. `git hash-object` needs the
+ *  FILE, not a repository: it answers outside a repo and fails (128) only when the path is missing —
+ *  so this fixture is exactly 「the producer on disk」, with no fabricated sha. */
+function producerWorkspace(tag, content = "// fixture producer v1\n") {
+  const root = workspace(tag);
+  fs.mkdirSync(path.dirname(path.join(root, GOAL_CARRIER_PRODUCER_REL)), { recursive: true });
+  fs.writeFileSync(path.join(root, GOAL_CARRIER_PRODUCER_REL), content, "utf8");
+  return root;
+}
+
+/** The workspace's producer identity, read the way the service reads it. */
+function onDiskProducerSha(root) {
+  const res = spawnSync("git", ["-C", root, "hash-object", GOAL_CARRIER_PRODUCER_REL], { encoding: "utf8" });
+  assert.equal(res.status, 0, `git hash-object must answer for the fixture producer: ${res.stderr ?? ""}`);
+  return res.stdout.trim();
 }
 
 async function runReport(root, tasks, extra = {}) {
@@ -293,4 +312,89 @@ test("F delivery is pinned to reality: each declared surface calls the shared re
   const carrier = readGoalCarrier(root).carrier;
   assert.equal(carrier.delivery.carrier, path.posix.join(".quay/reports/runs", prepared.runId, "report.json"));
   assert.equal(carrier.delivery.readPath, "report-service.showReport");
+});
+
+// ── AC-1012: the carrier is BOUND to the source that writes it ────────────────────────────────
+test("carrier-binds-the-producer-source-identity", async () => {
+  const root = producerWorkspace("goal920-carrier-producer");
+  const tasks = [task("gap-a", CONTRACT_BODY)];
+  await runReport(root, tasks, { runId: "rep-20261220T000001Z-producer" });
+
+  const first = readGoalCarrier(root).carrier;
+  assert.ok(first.producerBinding && typeof first.producerBinding === "object", "every carrier carries the binding block");
+  assert.equal(first.producerBinding.producerPath, GOAL_CARRIER_PRODUCER_REL, "the binding names the producer by its repo-relative path");
+  assert.equal(first.producerBinding.producerSha, onDiskProducerSha(root), "producerSha is the on-disk blob id, read at write time");
+  assert.equal(first.producerBinding.reason, null, "a readable identity is bound, so there is no reason token");
+  assert.equal(typeof first.producerBinding.rule, "string");
+  assert.ok(first.producerBinding.rule.trim() !== "", "the binding states its own rule");
+
+  // NOT A CONSTANT: different producer bytes ⇒ a different sha (⛔ no 40-hex literal is asserted).
+  fs.writeFileSync(path.join(root, GOAL_CARRIER_PRODUCER_REL), "// fixture producer v2 — different bytes\n", "utf8");
+  await runReport(root, tasks, { runId: "rep-20261220T000002Z-producer" });
+  const second = readGoalCarrier(root).carrier;
+  assert.equal(second.producerBinding.producerSha, onDiskProducerSha(root));
+  assert.notEqual(second.producerBinding.producerSha, first.producerBinding.producerSha, "the sha must follow the source, not a constant");
+});
+
+test("unreadable-producer-identity-is-named-not-omitted", async () => {
+  // ⛔ No producer source in this workspace ⇒ `git hash-object` cannot read it.
+  const root = workspace("goal920-carrier-unreadable");
+  await runReport(root, [task("gap-a", CONTRACT_BODY)], { runId: "rep-20261220T000003Z-nosrc" });
+
+  const read = readGoalCarrier(root);
+  assert.equal(read.state, "ok");
+  const carrier = read.carrier;
+  assert.ok(Object.prototype.hasOwnProperty.call(carrier, "producerBinding"), "the block is NEVER omitted — omission is the legacy shape");
+  assert.equal(carrier.producerBinding.producerSha, null, "an unreadable identity is null, ⛔ never 40 zeros");
+  assert.notEqual(carrier.producerBinding.producerSha, "0".repeat(40), "null must not be fabricated into a legal-looking sha");
+  assert.equal(typeof carrier.producerBinding.reason, "string");
+  assert.ok(carrier.producerBinding.reason.trim().length > 0, "the unreadable state is NAMED");
+  assert.equal(read.producerBindingState, "unbound", "a present-but-unreadable binding is `unbound`, not `absent`");
+
+  // …and the document is still a legal carrier (the block is not a required key of the shape).
+  assert.equal(isGoalCarrierDocument(JSON.parse(fs.readFileSync(carrierPath(root), "utf8"))), true);
+});
+
+test("legacy-carrier-reads-as-absent-binding", async () => {
+  const root = workspace("goal920-carrier-legacy");
+  await runReport(root, [task("gap-a", CONTRACT_BODY)], { runId: "rep-20261220T000004Z-legacy" });
+  const pristine = JSON.parse(fs.readFileSync(carrierPath(root), "utf8"));
+
+  // A carrier written BEFORE the block existed: otherwise intact, no producerBinding.
+  const legacy = { ...pristine };
+  delete legacy.producerBinding;
+  fs.writeFileSync(carrierPath(root), JSON.stringify(legacy), "utf8");
+  const absent = readGoalCarrier(root);
+  assert.equal(absent.state, "ok", "a legacy carrier stays readable — the missing block is stated, not condemned");
+  assert.equal(absent.producerBindingState, "absent");
+  assert.equal(absent.producerSha, null);
+  assert.equal(typeof absent.producerBindingReason, "string");
+  assert.ok(absent.producerBindingReason.trim().length > 0, "「block absent」 is a NAMED reading");
+
+  // A 40-hex sha is bound.
+  fs.writeFileSync(
+    carrierPath(root),
+    JSON.stringify({ ...pristine, producerBinding: { ...pristine.producerBinding, producerSha: "a".repeat(40), reason: null } }),
+    "utf8",
+  );
+  const bound = readGoalCarrier(root);
+  assert.equal(bound.state, "ok");
+  assert.equal(bound.producerBindingState, "bound");
+  assert.equal(bound.producerSha, "a".repeat(40));
+  assert.equal(bound.producerBindingReason, null);
+
+  // A non-string producerSha is unbound (present but not a readable identity).
+  fs.writeFileSync(
+    carrierPath(root),
+    JSON.stringify({ ...pristine, producerBinding: { ...pristine.producerBinding, producerSha: 12345 } }),
+    "utf8",
+  );
+  const unbound = readGoalCarrier(root);
+  assert.equal(unbound.state, "ok");
+  assert.equal(unbound.producerBindingState, "unbound");
+  assert.equal(unbound.producerSha, null);
+  assert.equal(typeof unbound.producerBindingReason, "string");
+
+  // The three states are three DISTINCT values, not a boolean in disguise (硬规则 3b).
+  assert.equal(new Set([absent.producerBindingState, bound.producerBindingState, unbound.producerBindingState]).size, 3);
 });

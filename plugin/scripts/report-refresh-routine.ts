@@ -426,6 +426,9 @@ export async function runReportPipeline(root: string, now: () => number, refresh
 // ── the carrier reading (three states + the freshness the gate needs) ────────────────────────────
 
 export type CarrierState = "ok" | "absent" | "unreadable";
+/** AC-1012: the producer-binding reading, in the service's own three values (⛔ never a boolean —
+ *  「块缺席」, 「身份读不懂」 and 「绑定成功」 are three different facts). */
+export type CarrierProducerBindingState = "bound" | "unbound" | "absent";
 export interface CarrierReading {
   state: CarrierState;
   /** The document's own `evaluated` (⛔ `null` = absent/unreadable, never `false` by default). */
@@ -440,6 +443,12 @@ export interface CarrierReading {
   /** The cadence the carrier DECLARES (AC-991). `null` = the document declares none — a one-shot
    *  carrier, not a live one. */
   refreshIntervalMinutes: number | null;
+  /** AC-1012: the 40-hex blob id of the source that wrote this carrier, or `null` when the carrier
+   *  declares none / an unreadable one. */
+  producerSha: string | null;
+  producerBindingState: CarrierProducerBindingState;
+  /** Why the binding is absent/unbound (null ⇔ bound). */
+  producerBindingReason: string | null;
 }
 
 /** Read the carrier through the SERVICE's own reader (so this module never decides what a valid
@@ -449,7 +458,21 @@ export async function readCarrier(root: string): Promise<CarrierReading> {
   const service = await importQuaySrc("report/report-service.ts");
   const read = service.readGoalCarrier(root);
   if (read.state !== "ok" || !read.carrier) {
-    return { state: read.state === "absent" ? "absent" : "unreadable", evaluated: null, reason: read.reason, generatedAt: null, runId: null, reportId: null, tasksScanned: null, sections: null, snapshotHash: null, refreshIntervalMinutes: null };
+    return {
+      state: read.state === "absent" ? "absent" : "unreadable",
+      evaluated: null,
+      reason: read.reason,
+      generatedAt: null,
+      runId: null,
+      reportId: null,
+      tasksScanned: null,
+      sections: null,
+      snapshotHash: null,
+      refreshIntervalMinutes: null,
+      producerSha: null,
+      producerBindingState: "absent",
+      producerBindingReason: read.producerBindingReason ?? read.reason,
+    };
   }
   const c = read.carrier;
   return {
@@ -463,6 +486,9 @@ export async function readCarrier(root: string): Promise<CarrierReading> {
     sections: c.maintenance?.sections ?? null,
     snapshotHash: c.report?.snapshotHash ?? null,
     refreshIntervalMinutes: typeof c.refreshIntervalMinutes === "number" ? c.refreshIntervalMinutes : null,
+    producerSha: read.producerSha ?? null,
+    producerBindingState: read.producerBindingState,
+    producerBindingReason: read.producerBindingReason ?? null,
   };
 }
 
@@ -499,11 +525,16 @@ const MINUTE_MS = 60_000;
  *  `@producer_identity@attempt` discipline: the signature is what makes the bypass once-per-observation. */
 export const CADENCE_ATTEMPT_KEY = `${ROUTINE_NAME}@cadence@attempt`;
 
-/** Record the cadence reading this round is about to act on (one read-modify-write, both keys). */
-function recordCadenceAttempt(lastRunPath: string, signature: string, ts: number): void {
+/** AC-1012: the same once-per-observation discipline, keyed on the PRODUCER identity instead of the
+ *  cadence. A carrier that names a producer the disk no longer has is a state change this round must
+ *  act on; the signature makes that bypass happen once per distinct observation (⛔ never per round). */
+export const PRODUCER_ATTEMPT_KEY = `${ROUTINE_NAME}@producer_identity@attempt`;
+
+/** Record the observation this round is about to act on (one read-modify-write, both keys). */
+function recordAttempt(lastRunPath: string, attemptKey: string, stampKey: string, signature: string, ts: number): void {
   const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
-  map[CADENCE_ATTEMPT_KEY] = signature;
-  map[`${ROUTINE_NAME}@cadence`] = ts;
+  map[attemptKey] = signature;
+  map[stampKey] = ts;
   fs.mkdirSync(path.dirname(lastRunPath), { recursive: true });
   fs.writeFileSync(lastRunPath, JSON.stringify(map, null, 1), "utf8");
 }
@@ -544,11 +575,36 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   //    current」 — that is the one-shot-vs-live confusion AC-991 exists to forbid. Such a carrier is
   //    a STATE CHANGE, not an interval (see ⑤), so it is acted on in the same round.
   const before = await readCarrierFn(root);
+  const service = await importQuaySrc("report/report-service.ts");
+  const onDiskProducer = service.buildGoalCarrierProducerBinding(root);
   const ageMs = carrierAgeMs(before, started);
   const intervalMs = read.config.intervalMinutes * MINUTE_MS;
-  const windowFact = { ...base, carrierState: before.state, carrierAgeMinutes: ageMs === null ? null : Math.round(ageMs / MINUTE_MS) };
+  const windowFact = {
+    ...base,
+    carrierState: before.state,
+    carrierAgeMinutes: ageMs === null ? null : Math.round(ageMs / MINUTE_MS),
+    // AC-1012: BOTH sides of the identity comparison are readings (12-hex prefixes), so a round that
+    // re-ran because the producer moved says so in its own Fact (⛔ not folded into `current`, ⛔ not
+    // a sentence inside `reason` in place of a field).
+    carrierProducerSha: before.producerSha === null ? null : before.producerSha.slice(0, 12),
+    onDiskProducerSha: onDiskProducer.producerSha === null ? null : onDiskProducer.producerSha.slice(0, 12),
+  };
+  // AC-1012: 「读不到生产者身份」 is a NAMED failure — ⛔ not `not-evaluated`, and ⛔ not a successful
+  // `refreshed`. Without an on-disk identity no carrier can be bound to its writer; a round that
+  // reported success anyway would BE the 「旧版生产者」 shape this AC exists to name (硬规则 3b).
+  if (onDiskProducer.producerSha === null) {
+    return stampFactOutcome(
+      fact("failed", { ...windowFact, action: "failed", producerBindingReason: onDiskProducer.reason },
+        `producer-identity-unavailable: ${onDiskProducer.producerPath} under ${root} cannot be read as a blob (${onDiskProducer.reason ?? "no reason recorded"}) — no carrier can be bound to its writer, so nothing ran`),
+      "failed",
+    );
+  }
   const cadenceForces = before.state === "ok" && before.evaluated === true && before.refreshIntervalMinutes !== read.config.intervalMinutes;
-  if (before.state === "ok" && before.evaluated === true && !cadenceForces && ageMs !== null && ageMs < intervalMs) {
+  // AC-1012: a carrier written by a DIFFERENT producer is a STATE CHANGE, not an interval — it must
+  // not read as `current` (the whole defect: the source moved, the carrier did not).
+  const producerForces =
+    before.state === "ok" && (before.producerBindingState !== "bound" || before.producerSha !== onDiskProducer.producerSha);
+  if (before.state === "ok" && before.evaluated === true && !cadenceForces && !producerForces && ageMs !== null && ageMs < intervalMs) {
     writeLastRun(lastRunPathOf(opts), ROUTINE_NAME, started);
     return stampFactOutcome(
       fact("verified", { ...windowFact, action: "current", runId: before.runId, reportId: before.reportId, snapshotHash: before.snapshotHash, tasksScanned: before.tasksScanned, sections: before.sections, refreshIntervalMinutes: before.refreshIntervalMinutes },
@@ -570,9 +626,16 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   const cadenceSignature = cadenceForces ? String(before.refreshIntervalMinutes) : null;
   const cadenceBypassesWindow =
     cadenceSignature !== null && String(lastMap[CADENCE_ATTEMPT_KEY] ?? "") !== cadenceSignature;
+  // AC-1012: the producer identity is the SECOND state-change bypass (same once-per-observation
+  // discipline). Waiting out the interval would leave a carrier written by an older producer
+  // published as live for up to the whole interval — the exact window AC-1012 closes.
+  const producerSignature = producerForces ? String(before.producerSha) : null;
+  const producerBypassesWindow =
+    producerSignature !== null && String(lastMap[PRODUCER_ATTEMPT_KEY] ?? "") !== producerSignature;
   if (
     !isDue({ kind: "interval", minutes: read.config.intervalMinutes }, { now: started, lastRun: last }) &&
-    !cadenceBypassesWindow
+    !cadenceBypassesWindow &&
+    !producerBypassesWindow
   ) {
     const agoMin = Number.isFinite(last) && last > 0 ? Math.round((started - last) / MINUTE_MS) : null;
     return stampFactOutcome(
@@ -587,7 +650,8 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   let summary: ReportRunSummary;
   try {
     writeLastRun(lastRunPath, ROUTINE_NAME, started);
-    if (cadenceSignature !== null) recordCadenceAttempt(lastRunPath, cadenceSignature, started);
+    if (cadenceSignature !== null) recordAttempt(lastRunPath, CADENCE_ATTEMPT_KEY, `${ROUTINE_NAME}@cadence`, cadenceSignature, started);
+    if (producerSignature !== null) recordAttempt(lastRunPath, PRODUCER_ATTEMPT_KEY, `${ROUTINE_NAME}@producer_identity`, producerSignature, started);
     summary = await runReport(root, now, read.config.intervalMinutes);
   } catch (e) {
     return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `report run failed — ${(e as Error).message} (the carrier was not touched; the attempt was recorded)`), "failed");
