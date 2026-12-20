@@ -2,7 +2,7 @@
 id: gap-ac1011-replay-mechanical-checks-carrier
 title: AC-1011 证据载体：四份既有 replay/lock 测试的 13 个具名 subtest 在生产根 exit
   0，并补记缺失/红/文件缺席三臂与依赖前提（criterion 已绿，缺的是带 goal_ac 的任务与可失败证据）
-status: todo
+status: ready
 labels:
   - gap
   - defect
