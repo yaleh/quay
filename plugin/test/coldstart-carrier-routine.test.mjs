@@ -18,8 +18,14 @@
 //      the path in prose is not a reader (position, not keyword).
 //   A2 THREE-STATE DEMAND — a goals/ record whose frontmatter cannot be parsed is `unreadable`, and
 //      the round records `failed` with zero producer calls (⛔ "could not read it" ≠ "nobody needs it").
-//   B  CURRENT — a fresh, evaluated, cadence-declaring carrier is read through the PRODUCER's reader
-//      and reported `current` with ZERO producer calls (a 55s / 2-model-call protocol is not re-paid).
+//   B  CURRENT — a fresh, evaluated, cadence-declaring carrier whose `producerSha` IS the producer on
+//      disk is read through the PRODUCER's reader and reported `current` with ZERO producer calls (a
+//      55s / 2-model-call protocol is not re-paid).
+//   B2 PRODUCER-STALE IS NOT CURRENT (task gap-meta-runcoldstartcarrierround) — the SAME carrier with
+//      a `producerSha` that is not the producer on disk (stale, or absent) is NOT `current`: the round
+//      falls through and RE-MEASURES, and the Fact carries `producerShaMatches:false` plus both shas.
+//      An unreadable identity (`sha:null`) is likewise not a match (identity unproven ≠ confirmed).
+//      Arms B + B2 together are the two-sided reading: the gate is not "always decline".
 //   C  REFRESHED — a round invokes the (seam) producer, then reads the bytes back through the
 //      producer's own reader and records `verified` only because THAT reader says evaluated:true.
 //   D  PRODUCER FAILS ⇒ `failed`, ⛔ never `verified` — three named failure shapes: the REAL producer's
@@ -34,7 +40,8 @@
 //      rate limiter: a persistent failure must not become a per-round 55s duty cycle).
 //   H  ONE CARRIER, ONE PATH — this module's `CARRIER_REL` is the producer's own `COLDSTART_CARRIER_FILE`,
 //      and `PRODUCER_REPO_REL` is the producer's own `COLDSTART_PRODUCER_REL` (a second literal would
-//      drift silently).
+//      drift silently); the identity gate ④ compares against is the `git hash-object` of exactly that
+//      file (position, not a second hash site).
 //
 // Run: scripts/test.sh plugin/test/coldstart-carrier-routine.test.mjs
 
@@ -42,6 +49,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
@@ -52,6 +60,7 @@ import {
   PRODUCER_REPO_REL,
   ROUTINE_NAME,
   coldstartCarrierRoutineFromConfig,
+  producerIdentityOnDisk,
   readColdstartCarrierDemand,
 } from "../scripts/coldstart-carrier-routine.ts";
 import {
@@ -60,10 +69,18 @@ import {
   COLDSTART_CARRIER_SCHEMA,
   COLDSTART_PRODUCER_REL,
   readColdstartCarrier,
+  readProducerSha,
 } from "../scripts/coldstart-warmup-carrier.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PERSISTED = Date.now;
+
+/** The producer's identity ON DISK, read through the PRODUCER'S OWN function. The fixture must
+ *  declare the producer that actually exists — gate ④ now REFUSES `current` otherwise, so a
+ *  hard-coded sha here would make arm B assert the defect instead of the fix. */
+const PRODUCER_SHA = readProducerSha().sha;
+/** A 40-hex blob id that is NOT the producer on disk (the AC's own construction). */
+const STALE_SHA = PRODUCER_SHA === "0".repeat(40) ? "1".repeat(40) : "0".repeat(40);
 
 // ── fixtures ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -99,14 +116,14 @@ function makeWorkspace({ demand = true, config = null } = {}) {
 /** A carrier document of the producer's OWN schema. It is fixture DATA (the producer's own protocol
  *  needs a real model host), but it is only ever READ here through the producer's reader — the round's
  *  judgement is never re-implemented in this file. */
-function carrierDocument({ evaluated = true, generatedAt = new Date().toISOString(), intervalMinutes = DEFAULT_INTERVAL_MINUTES, schema = COLDSTART_CARRIER_SCHEMA, reason = null } = {}) {
+function carrierDocument({ evaluated = true, generatedAt = new Date().toISOString(), intervalMinutes = DEFAULT_INTERVAL_MINUTES, schema = COLDSTART_CARRIER_SCHEMA, reason = null, producerSha = PRODUCER_SHA } = {}) {
   return {
     schema,
     goal: COLDSTART_CARRIER_GOAL,
     generatedAt,
     producerBinding: {
       script: PRODUCER_REPO_REL,
-      producerSha: "0123456789abcdef0123456789abcdef01234567",
+      producerSha,
       shaReason: null,
       hashedAt: generatedAt,
       producedBy: "coldstart-warmup-carrier",
@@ -167,13 +184,21 @@ function forbiddenProducer() {
 const RESULT = (fields) => ({ evaluated: false, written: false, path: "", carrier: null, error: null, ...fields });
 
 // ── H: one carrier, one path ────────────────────────────────────────────────────────────────────
-test("H — the routine's carrier path and producer path are the producer's OWN constants", () => {
+test("H — the routine's carrier path and producer path are the producer's OWN constants", async () => {
   assert.equal(CARRIER_REL, COLDSTART_CARRIER_FILE.split(path.sep).join("/"),
     "the routine must name the producer's carrier, not a second literal");
   assert.equal(PRODUCER_REPO_REL, COLDSTART_PRODUCER_REL,
     "the routine must name the producer module the producer itself declares");
   assert.ok(fs.existsSync(path.join(REPO_ROOT, PRODUCER_REPO_REL)), `the named producer must exist: ${PRODUCER_REPO_REL}`);
   assert.ok(fs.existsSync(path.join(REPO_ROOT, "plugin", "scripts", "coldstart-carrier-routine.ts")), "this module is a real tracked file");
+
+  // The identity gate ④ compares against is `git hash-object` of the file PRODUCER_REPO_REL names —
+  // read independently here, so a drifted literal (40 hex from another file) cannot pass as a match.
+  const identity = await producerIdentityOnDisk();
+  assert.match(String(identity.sha), /^[0-9a-f]{40}$/, `the producer identity must be a blob id; got ${JSON.stringify(identity)}`);
+  const fromLiteral = execFileSync("git", ["hash-object", path.join(REPO_ROOT, PRODUCER_REPO_REL)], { encoding: "utf8" }).trim();
+  assert.equal(identity.sha, fromLiteral,
+    "producerIdentityOnDisk must hash the module PRODUCER_REPO_REL names (one literal, one file)");
 });
 
 // ── A: assembly, and the negative control ───────────────────────────────────────────────────────
@@ -262,6 +287,57 @@ test("B — a fresh evaluated carrier that declares this cadence is reported cur
   const other = (await entry.run())[0];
   assert.notEqual(other.value.action, "current", `a carrier declaring another cadence must not read as current; got ${other.value.action}`);
   assert.equal(producer.calls(), 0, "the durable window (arm G) still holds the spender");
+});
+
+// ── B2: PRODUCER IDENTITY — the readings must come from the producer that is on disk NOW ─────────
+test("B2 — a fresh carrier whose producerSha is NOT the producer on disk is not current: the round re-measures", async () => {
+  // The defect (task gap-meta-runcoldstartcarrierround): age + cadence alone let a carrier written by
+  // OLDER code answer `current` forever, so the mechanism claimed to keep the readings fresh while
+  // every criterion reading them stayed not-evaluated.
+  for (const [label, declaredSha] of [["a stale 40-hex sha", STALE_SHA], ["no declared sha (null)", null]]) {
+    const root = makeWorkspace();
+    seedCarrier(root, carrierDocument({ producerSha: declaredSha }));
+    assert.equal(readColdstartCarrier(root).state, "ok", `${label}: precondition — the producer's reader accepts the fixture`);
+
+    let calls = 0;
+    const { entry } = table(root, {
+      runProducer: async (workspaceRoot) => {
+        calls += 1;
+        seedCarrier(workspaceRoot, carrierDocument()); // the real producer would write ITS OWN identity
+        return RESULT({ evaluated: true, written: true, path: path.join(workspaceRoot, CARRIER_REL) });
+      },
+    });
+    const fact = (await entry.run())[0];
+
+    assert.equal(calls, 1, `${label}: a producer-stale carrier must NOT suppress the protocol — got ${fact.value.action}: ${fact.reason}`);
+    assert.notEqual(fact.value.action, "current", `${label}: freshness decided without the producer identity is the defect`);
+    assert.equal(fact.value.action, "refreshed", `${label}: the round must fall through to the run path; got ${fact.reason}`);
+    assert.equal(fact.value.producerShaMatches, false, `${label}: the mismatch must stay observable in the Fact`);
+    assert.equal(fact.value.producerShaDeclared, declaredSha, `${label}: the carrier's own claim must be recorded`);
+    assert.equal(fact.value.producerShaOnDisk, PRODUCER_SHA, `${label}: the ON-DISK identity must be recorded`);
+  }
+});
+
+test("B3 — an UNREADABLE producer identity is not a match (identity unproven ≠ identity confirmed)", async () => {
+  const root = makeWorkspace();
+  seedCarrier(root); // declares the real producer sha, fresh, cadence-correct
+  let calls = 0;
+  const reason = "git hash-object exited 128: fatal: not a git repository";
+  const { entry } = table(root, {
+    readProducerSha: async () => ({ sha: null, reason }),
+    runProducer: async (workspaceRoot) => {
+      calls += 1;
+      seedCarrier(workspaceRoot, carrierDocument());
+      return RESULT({ evaluated: true, written: true, path: path.join(workspaceRoot, CARRIER_REL) });
+    },
+  });
+  const fact = (await entry.run())[0];
+
+  assert.equal(calls, 1, `an unreadable identity must not be folded into 「current」; got ${fact.value.action}: ${fact.reason}`);
+  assert.notEqual(fact.value.action, "current");
+  assert.equal(fact.value.producerShaMatches, false, "both sides must be non-null for a match");
+  assert.equal(fact.value.producerShaOnDisk, null);
+  assert.equal(fact.value.producerShaReason, reason, "WHY the identity could not be read must not be swallowed (硬规则 3b)");
 });
 
 // ── C: the round invokes the producer and judges the BYTES IT WROTE BACK ────────────────────────
