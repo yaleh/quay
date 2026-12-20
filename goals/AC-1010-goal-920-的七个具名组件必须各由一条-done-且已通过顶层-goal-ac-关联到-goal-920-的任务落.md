@@ -1,7 +1,7 @@
 ---
 id: AC-1010
 title: GOAL-920 的七个具名组件必须各由一条 done 且已通过顶层 goal_ac 关联到 GOAL-920 的任务落地，并有非空生产产物
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: >-
@@ -63,4 +63,10 @@ origin: "用户 2026-12-20 明确授权「按你的建议处理」；按建议 #
   个组件任务现在全部 done，但除 webui（goal_ac=AC-989）外 5 个任务无顶层 goal_ac；因此本 criterion 当前读
   exit 1，是诚实的关联缺口。"
 activatedAt: 2026-12-20T03:15:34.999Z
+statusLog:
+  - at: 2026-12-20T04:47:31.170Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
