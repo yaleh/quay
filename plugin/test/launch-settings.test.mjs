@@ -93,7 +93,18 @@ test("AC1 — profiles.yml carries profiles/roles + flag-only params (AC154 prof
   assert.equal(p.promptSuggestions, false, "promptSuggestions must be false (REQUIRED, not optional)");
   assert.ok(p.profiles, "profiles section must exist");
   assert.ok(p.roles, "roles section must exist");
-  for (const role of ["manager", "outer", "task-worker", "selector", "fix-worker", "pool-judge", "meta-driver"]) {
+  // GOAL-923 S1 (gap-semantic-report-roles-carrier): +semantic-extractor / +report-synthesizer.
+  for (const role of [
+    "manager",
+    "outer",
+    "task-worker",
+    "selector",
+    "fix-worker",
+    "pool-judge",
+    "meta-driver",
+    "semantic-extractor",
+    "report-synthesizer",
+  ]) {
     const r = p.roles?.[role];
     assert.ok(r, `role "${role}" must be defined in roles`);
     assert.ok(r.name, `role "${role}" must carry a session display name (-n)`);
@@ -103,8 +114,12 @@ test("AC1 — profiles.yml carries profiles/roles + flag-only params (AC154 prof
     assert.ok(prof.launcher, `profile "${r.profile}" must carry a launcher`);
   }
   // distinct, stable names for session-liveness "whose session is this"
+  // GOAL-923 S1 re-pin: the carrier declared 7 roles before; semantic-extractor + report-synthesizer
+  // make 9. The count stays pinned so adding/removing a role is an explicit edit here, and the
+  // distinctness assertion below is what the error message actually claims.
   const names = Object.values(p.roles).map((r) => r.name);
-  assert.equal(new Set(names).size, 7, "role names must be distinct");
+  assert.equal(names.length, 9, "the carrier must declare exactly nine roles (re-pin when a role is added/removed)");
+  assert.equal(new Set(names).size, names.length, "role names must be distinct");
 });
 
 test("AC1 — bare lives ONLY in profiles (AC154 取假①: no top-level or role-level bare)", () => {
