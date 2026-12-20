@@ -1,7 +1,7 @@
 ---
 id: gap-report-synthesizer-role
 title: report map/reduce 切到 report-synthesizer role，并记录 job/role/model provenance
-status: ready
+status: done
 labels:
   - gap
 parent: null
