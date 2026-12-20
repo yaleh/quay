@@ -45,6 +45,8 @@ GOAL-923 S1：新增 `llm-default` profile 与 `semantic-extractor` / `report-sy
 - .quay/profiles.yml
 - plugin/scripts/profiles-role-coverage-check.ts
 - plugin/test/profiles-role-coverage-check.test.mjs
+- plugin/test/launch-settings.test.mjs
+- plugin/test/quay-init-characterization.test.mjs
 - tasks/gap-semantic-report-roles-carrier.md
 
 ## Evidence
@@ -61,6 +63,17 @@ GOAL-923 S1：新增 `llm-default` profile 与 `semantic-extractor` / `report-sy
 - 首轮 scoped 门读数（真实失败，已修）：`STATIC_CHECK_FAILED: test-isolation-check exit=1`，两条新违规 `plugin/test/profiles-role-coverage-check.test.mjs:live-data-dir-write`（copyFileSync 的**第一个实参**在检测器里是写入目标，而本次它其实是 live `.quay/` 源）与 `shared-root-mkdtemp`（scratch 曾 mkdtemp 在检出旁）。修复：scratch 改回本文件既有的 `mkdtemp(os.tmpdir())` 约定，fixture carrier 用 `writeFileSync(target, readFileSync(source))` 还原、两份原始文本各读一次。复跑 `test-isolation-check.sh <wt>` → `PASS: all 16 violation(s) are baselined`（基线只减不增，未新增条目）。
 - Plan 偏差（1 处，已核）：Plan 第 2 条只点名 `plugin/.quay/profiles.yml` 与 init 模板；但 `plugin/test/profile-policy.test.mjs` 已有可执行不变量「shipped role 键集 == dev-tree role 键集」，只改 shipped 会红 ⇒ 同步写入 dev-tree 根 `.quay/profiles.yml`（已进 `## Touches`），两份 carrier 仍只差 launcher/model 取值。
 - 构建前置（踩坑记录）：本 worktree 的 `dist` 由 dispatch-worktree-setup 从主检出复制，内容落后于源码 ⇒ 必须先跑真实构建（`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`）再跑测试；否则 `quay-init.sh` 走 vendored dist，init 输出仍是旧 role 集（本轮实测：未重建时测试红在「init-produced carrier 缺 semantic-extractor」）。
+- **suite 红的真因与修复（2026-12-20 续做轮，本任务 delta 的连带 pin，不是环境噪声）**：上一轮 fan-in 全量 suite 报 2 个失败，两个都直接由本任务的预期 delta 引起，delta-relatedness 的 one-hop import 判「UNRELATED」在本例是**假阴性**（两个测试都读本任务改写的 `.quay/profiles.yml`/init 模板）：
+  - `plugin/test/launch-settings.test.mjs:107` `AssertionError: role names must be distinct`（`9 !== 7`）：该测试把「role 名互不相同」与「恰好 7 个 role」混写在一个 `new Set(names).size === 7` 里；新增两个 role 后 names = 9。修复：两个新 role 进必查 role 列表，并把计数 pin 拆成 `names.length === 9`（加/删 role 必须显式改这里）+ `new Set(names).size === names.length`（消息声称的互异）。读数：`node --test plugin/test/launch-settings.test.mjs` → `# tests 15 / # pass 15 / # fail 0`。
+  - `plugin/test/quay-init-characterization.test.mjs:264` `.quay/profiles.yml moved`（`8ec2d6c5…` → `c993dd46…`）：该测试按 SHA 钉死 fresh init 的封闭集表面；本任务**故意**改了 `generateProfilesContent` 的输出。修复：只重锚这一行并写明原因。独立复现：在测试同一 fixture 上真跑 `quay-init.sh`（`--repo-root <base>/ws --test-command "bash scripts/test.sh" --worktree-root <base>/wt --auto-commit-skip`）→ exit 0，产出 carrier 第 29/93/96 行含 `llm-default`/`semantic-extractor`/`report-synthesizer`，重算五个非 DIR 行：**只有 `.quay/profiles.yml` 变**（`c993dd46…`），其余四份 hash 与 pin 逐字相同。读数：`node --test plugin/test/quay-init-characterization.test.mjs` → `# tests 4 / # pass 4 / # fail 0`。
 - 已知后续（不在本任务范围）：`gap-semantic-extractor-role` 把 `EXTRACTION_ROLE` 切到常量后，dev-tree 运行时从根 `.quay/profiles.yml` 解析 role；本任务已把该 profile 与两个 role 写进根 carrier，故 T2/T3 在本 workspace 可直接 resolve。
 
 该轴仍暗,理由:本任务只新增一个零 import 的常量模块与三份 carrier 的声明/模板行，未改变任何 import 边、包结构或模块职责，L_D/L_G 无可测变化（本轮未运行 archguard）。
+
+## Blocker
+
+**2026-12-20T05:34:29.755Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: role names must be distinct [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/launch-settings.test.mjs,plugin/test/launch-settings.test.mjs,plugin/test/quay-init-characterization.test.mjs,plugin/test/quay-init-characterization.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：9104e0de-558b-433d-baf2-c41339c10528
