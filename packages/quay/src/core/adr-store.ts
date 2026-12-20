@@ -31,6 +31,7 @@ import {
   makeAssertSafeStatus,
   makeAssertSafeId,
   walkCarrierStore,
+  getCarrierById,
 } from "./frontmatter-store-base.ts";
 import { commitKindFile } from "./store-commit.ts";
 
@@ -144,16 +145,13 @@ export function createAdrStore(adrDir: string) {
   }
 
   function get(id: string) {
-    assertSafeId(id);
-    const file = fileNameForId(id);
-    if (!file) return null;
-    const p = path.join(adrDir, file);
-    const { frontmatter, body } = parse(fs.readFileSync(p, "utf8"));
-    let updatedAt: number | undefined;
-    try {
-      updatedAt = fs.statSync(p).mtimeMs;
-    } catch { /* omit */ }
-    return toViewModel(frontmatter as AdrFrontmatter, body, updatedAt);
+    return getCarrierById<AdrViewModel>(id, {
+      dir: adrDir,
+      assertSafeId,
+      parse,
+      toViewModel: (frontmatter, body, updatedAt) =>
+        toViewModel(frontmatter as AdrFrontmatter, body, updatedAt),
+    });
   }
 
   // gap-store-list-all-or-nothing-unparseable-file-kills-whole-listing: the
