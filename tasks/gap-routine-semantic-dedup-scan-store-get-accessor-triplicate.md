@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-store-get-accessor-triplicate
 title: "semantic-dedup-scan: Three identical get(id) accessors (assertSafeId,
   fileNameForId, null on missing, read+parse, stat mtime, toViewModel); adr
   already uses its local parse while t"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
