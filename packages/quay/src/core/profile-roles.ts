@@ -32,3 +32,15 @@ export const REQUESTED_PROFILE_ROLES: readonly string[] = [
   SEMANTIC_EXTRACTOR_ROLE,
   REPORT_SYNTHESIZER_ROLE,
 ];
+
+/**
+ * The PROFILE the batch job roles above resolve to (GOAL-923 Phase 1: an identity clone of
+ * `worker-default` — launcher/model/auth unchanged, only provenance differs).
+ *
+ * ⛔ Exported rather than spelled at each consumer for the same reason as the role names: the
+ * carrier UPGRADE (`init.ts#upgradeProfilesContent`, what an already-initialized workspace runs to
+ * gain the new roles) must add the profile these roles actually reference. A third spelling is how
+ * "the upgrade added a profile no role points at" (or a role pointing at a profile the upgrade never
+ * writes) becomes possible — a carrier that parses but cannot resolve.
+ */
+export const BATCH_JOB_PROFILE = "llm-default";
