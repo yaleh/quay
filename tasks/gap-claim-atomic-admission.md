@@ -1,7 +1,7 @@
 ---
 id: gap-claim-atomic-admission
 title: Serialize shared-remote claim admission with a CAS ledger
-status: todo
+status: ready
 labels:
   - gap
   - defect
