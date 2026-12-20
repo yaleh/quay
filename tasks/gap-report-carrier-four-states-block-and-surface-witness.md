@@ -2,7 +2,7 @@
 id: gap-report-carrier-four-states-block-and-surface-witness
 title: GOAL-920 退出条件③后半句无载体读数：`.quay/report-goal-920.json` 缺 `states` 块 ⇒
   失败/取消/未评估 usage/deferred 四态被空值伪装成功（AC-1006 判据在生产载体上必 exit 1）
-status: todo
+status: ready
 labels:
   - gap
   - defect
