@@ -32,6 +32,19 @@
 //   G  THE RUN LEAVES NO UNTRACKED PATH — both things a real run writes (the carrier and the fixture
 //      tree) are gitignored, and the check that says so can also say NO. Without this, taking the
 //      production measurement dirties the checkout and fan-in's clean-tree `ff` refuses every task.
+//   H  THE SCHEDULING PROJECTION IS PRESENT AND RECONCILES (AC-1005) — a real run's carrier declares
+//      `scheduling.workspaces[]` (drain / recentFirst / antiStarvation) for two workspaces, every
+//      block EQUALS an independent recomputation from that workspace's own run.json/snapshot.json/
+//      journal.jsonl, and AC-1005's OWN criterion — read out of the goal record, never retyped —
+//      exits 0 on that carrier.
+//   I  THE PROJECTION IS DERIVED, NOT A CONSTANT — two fixture sizes (80 / 120 sections at c=4) give
+//      `drain.rounds` = 2 / 3, each equal to its own mechanism `run.json` `rounds.length`; both pass
+//      AC-1005's criterion. A hard-coded projection cannot satisfy both.
+//   J  THE SCHEDULING CLAUSES ARE FALSIFIABLE — on ONE real run: a mutated declaration (mechanism
+//      untouched) reds; and with the mechanism mutated AND the declaration re-projected from it (so
+//      「declared」 and 「recomputed」 AGREE), an idle round, a swapped frozen-order position and a
+//      missing tail `attempt-start` each red the criterion; a deleted `scheduling` block is
+//      NOT-EVALUATED (3), never a pass.
 //
 // Run: scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs
 
@@ -55,6 +68,7 @@ const {
   readColdstartCarrier,
   readProducerSha,
   controlledDrainCallFn,
+  projectSchedulingWorkspace,
   COLDSTART_CARRIER_FILE,
   COLDSTART_CARRIER_SCHEMA,
   COLDSTART_PRODUCER_REL,
@@ -82,6 +96,21 @@ function ac994Criterion() {
 function runCriterion(command, cwd) {
   const res = spawnSync(command, { cwd, shell: true, encoding: "utf8", timeout: 120_000 });
   return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+/** AC-1005's criterion from ITS goal record — the judge that reads `scheduling.workspaces[]` and
+ *  re-opens each listed workspace's own mechanism carriers. ⛔ Never retyped here: the record is the
+ *  single source of truth, so a change to the judge cannot leave this file judging something else. */
+function ac1005Criterion() {
+  const dir = path.join(REPO_ROOT, "goals");
+  const name = fs.readdirSync(dir).find((n) => n.startsWith("AC-1005-"));
+  assert.ok(name, "goals/ must carry the AC-1005 record");
+  const src = fs.readFileSync(path.join(dir, name), "utf8");
+  assert.ok(src.startsWith("---"), "the AC-1005 goal record must carry frontmatter");
+  const raw = parseYaml(src.slice(3, src.indexOf("\n---", 3)));
+  assert.equal(raw.id, "AC-1005");
+  assert.equal(typeof raw.criterion, "string");
+  return raw.criterion;
 }
 
 // ── the replayed model seam (map + reduce), the arm-B discriminator's other half ─────────────
@@ -379,3 +408,238 @@ test("G a real run writes nothing untracked: the carrier and the fixture tree ar
   const control = path.posix.join("tasks", `${TASK_ID}.md`);
   assert.equal(ignoreVerdict(control), 1, `control ${control} must NOT be ignored — the check cannot distinguish "ignored" from "always 0"`);
 });
+
+// ── H / I / J: AC-1005's scheduling projection ───────────────────────────────────────────────
+// The producer projects `scheduling.workspaces[]` from the LOWEST-concurrency scale arm's own
+// mechanism carriers. Every arm below reads the mechanism files directly (never the projection's own
+// output) so the assertion is 「declared = the mechanism file」, not 「declared = declared」.
+
+/** One run shaped for AC-1005: c=4 over a fixture big enough that the drain takes ≥2 rounds. */
+async function schedulingCarrier({ scaleSections, concurrencies = [4], full = false }) {
+  const tmp = makeTmpDir("coldstart-scheduling-");
+  const tree = path.join(tmp, "tree");
+  fs.mkdirSync(path.join(tree, ".quay"), { recursive: true });
+  const carrierFile = path.join(tree, COLDSTART_CARRIER_FILE);
+  const result = await runColdstartCarrier({
+    root: REPO_ROOT,
+    workDir: path.join(tmp, "run"),
+    outFile: carrierFile,
+    concurrencies,
+    scaleSectionsPerWorkspace: scaleSections,
+    // `full` = the production-shaped protocol (the one the routine runs); otherwise scale-only. Both
+    // answer every model call from the controlled drain: zero model cost either way.
+    ...(full ? { productionCallFn: () => controlledDrainCallFn(), reportCall } : { runProduction: false }),
+    log: () => {},
+  });
+  return { tmp, tree, carrierFile, result };
+}
+
+function mechanismDir(ws) {
+  return path.join(ws.root, ".quay", "semantic-cache", "warmup", ws.warmupRunId);
+}
+
+function readJsonFile(file) {
+  return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+function writeJsonFile(file, value) {
+  fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\n");
+}
+
+/** The readings the TEST takes from the mechanism carriers — written here, not imported, so it is
+ *  an independent recomputation rather than a call to the producer's own projection. */
+function readMechanism(ws) {
+  const dir = mechanismDir(ws);
+  return {
+    dir,
+    run: readJsonFile(path.join(dir, "run.json")),
+    snapshot: readJsonFile(path.join(dir, "snapshot.json")),
+    journal: fs.readFileSync(path.join(dir, "journal.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)),
+  };
+}
+
+/** identity → the index of the round its FIRST `attempt-start` falls inside (the criterion's own
+ *  window rule: inclusive bounds, and a boundary timestamp belongs to the EARLIER round). */
+function firstAttemptRounds(snapshot, run, journal) {
+  const ids = new Set(snapshot.order);
+  const windows = run.rounds.map((round) => [Date.parse(round.startedAt), Date.parse(round.endedAt)]);
+  const first = new Map();
+  for (const record of journal) {
+    if (record.t !== "attempt-start" || !ids.has(record.identity)) continue;
+    const at = Date.parse(record.at);
+    const index = windows.findIndex(([from, to]) => at >= from && at <= to);
+    if (index < 0) continue;
+    if (!first.has(record.identity) || index < first.get(record.identity)) first.set(record.identity, index);
+  }
+  return first;
+}
+
+test("H (AC-1005) the scheduling projection reconciles with each workspace's own mechanism carriers and its criterion passes", async () => {
+  const { tree, carrierFile, result } = await schedulingCarrier({ scaleSections: 160, full: true });
+  assert.equal(result.error, null, `the protocol must run to the end (${result.error ?? ""})`);
+  assert.equal(result.written, true);
+  const carrier = result.carrier;
+  const scheduling = carrier.scheduling;
+  assert.ok(scheduling && typeof scheduling === "object" && !Array.isArray(scheduling), "the carrier must declare a scheduling block");
+
+  // WHICH coordination: the lowest-concurrency scale arm — the one whose drain is multi-round by
+  // construction (a higher-concurrency arm legitimately drains the same fixture in one round, which
+  // AC-1005 rejects; ⛔ that arm is never padded into the list to reach the count of 2).
+  assert.equal(scheduling.arm, "scale");
+  assert.equal(scheduling.concurrency, 4, "the projected arm is the lowest-concurrency scale arm");
+  assert.equal(scheduling.batchSize, carrier.benchmark.batchSize);
+  assert.equal(scheduling.batchSize, 10);
+  assert.deepEqual(scheduling.reasons, [], `the projection must be fully evaluated: ${scheduling.reasons.join("; ")}`);
+  assert.equal(scheduling.workspaces.length, 2, "a multi-workspace reading needs two workspaces");
+
+  for (const ws of scheduling.workspaces) {
+    const { run, snapshot, journal } = readMechanism(ws);
+    // ① drain — every field against the mechanism carrier itself.
+    assert.equal(ws.drain.rounds, run.rounds.length, `${ws.name}: declared rounds must equal run.json rounds`);
+    assert.equal(ws.drain.rounds, 4, `${ws.name}: 160 sections / (batch 10 × concurrency 4) must take 4 rounds`);
+    assert.equal(ws.drain.idleRounds, run.rounds.filter((round) => Number(round.completed) === 0).length);
+    assert.equal(ws.drain.idleRounds, 0, `${ws.name}: a continuous drain has no idle round`);
+    assert.equal(ws.drain.eligible, snapshot.counts.eligible);
+    assert.equal(ws.drain.completed, run.totals.completed + (snapshot.counts.completedFromManifest || 0));
+    assert.ok(ws.drain.completed >= ws.drain.eligible, `${ws.name}: completed ${ws.drain.completed} < eligible ${ws.drain.eligible}`);
+    assert.equal(ws.drain.state, run.state);
+    assert.equal(ws.drain.terminalReason, run.terminalReason);
+    // ② recent-first — the frozen order against `taskUpdatedAt DESC, identity ASC`, POSITION BY POSITION.
+    assert.equal(ws.recentFirst.orderLength, snapshot.order.length);
+    assert.equal(ws.recentFirst.distinctUpdatedAt, new Set(snapshot.targets.map((target) => String(target.taskUpdatedAt))).size);
+    assert.ok(ws.recentFirst.distinctUpdatedAt >= 2, `${ws.name}: the fixture must declare ≥2 distinct taskUpdatedAt values (an order check over one constant cannot fail)`);
+    const expected = [...snapshot.targets]
+      .sort((x, y) => (Number(y.taskUpdatedAt) - Number(x.taskUpdatedAt)) || (x.identity < y.identity ? -1 : x.identity > y.identity ? 1 : 0))
+      .map((target) => target.identity);
+    assert.equal(expected.length, snapshot.order.length);
+    let inversions = 0;
+    for (let i = 0; i < expected.length; i += 1) if (expected[i] !== snapshot.order[i]) inversions += 1;
+    assert.equal(ws.recentFirst.inversions, inversions, `${ws.name}: declared inversions must equal the recomputed count`);
+    assert.equal(ws.recentFirst.inversions, 0, `${ws.name}: the frozen order IS newest-first`);
+    // ③ anti-starvation — per-identity attempts located inside a round window.
+    const first = firstAttemptRounds(snapshot, run, journal);
+    assert.equal(ws.antiStarvation.targets, snapshot.targets.length);
+    assert.equal(ws.antiStarvation.attempted, first.size, `${ws.name}: attempted must be a per-identity count`);
+    assert.equal(ws.antiStarvation.unattempted, snapshot.targets.length - first.size);
+    assert.equal(ws.antiStarvation.unattempted, 0, `${ws.name}: every frozen target was attempted`);
+    assert.equal(ws.antiStarvation.maxFirstAttemptRound, first.size > 0 ? Math.max(...first.values()) : -1);
+    assert.equal(ws.antiStarvation.lastOrderAttempted, first.has(snapshot.order[snapshot.order.length - 1]));
+    assert.equal(ws.antiStarvation.lastOrderAttempted, true, `${ws.name}: the tail of the frozen order was attempted`);
+    assert.equal(ws.antiStarvation.deferredTotal, run.totals.deferred);
+    assert.equal(ws.antiStarvation.deferredTotal, 0);
+  }
+
+  // …and AC-1005's OWN criterion — read out of the goal record, ⛔ never retyped — passes here.
+  const verdict = runCriterion(ac1005Criterion(), tree);
+  assert.equal(verdict.status, 0, `AC-1005's criterion must pass on the produced carrier:\n${verdict.stderr}\n${verdict.stdout}`);
+  assert.match(verdict.stdout, /"workspaces":2/, `the criterion must report the two reconciled workspaces, got: ${verdict.stdout}`);
+  assert.equal(fs.existsSync(carrierFile), true, "the carrier the criterion read is the one the producer wrote");
+});
+
+test("I (AC-1005) the projection is DERIVED: two fixture sizes give two different drain.rounds", async () => {
+  const readings = [];
+  for (const [scaleSections, expectedRounds] of [[80, 2], [120, 3]]) {
+    const { tree, result } = await schedulingCarrier({ scaleSections });
+    assert.equal(result.error, null, `the ${scaleSections}-section run must complete (${result.error ?? ""})`);
+    const scheduling = result.carrier.scheduling;
+    assert.equal(scheduling.workspaces.length, 2, `${scaleSections} sections: two workspaces are projected`);
+    for (const ws of scheduling.workspaces) {
+      const { run } = readMechanism(ws);
+      assert.equal(ws.drain.rounds, expectedRounds, `${scaleSections} sections at c=4 must take ${expectedRounds} rounds (got ${ws.drain.rounds})`);
+      assert.equal(ws.drain.rounds, run.rounds.length, `${scaleSections} sections: ${ws.name}'s block must equal its OWN run.json`);
+    }
+    const verdict = runCriterion(ac1005Criterion(), tree);
+    assert.equal(verdict.status, 0, `the ${scaleSections}-section carrier must still satisfy AC-1005:\n${verdict.stderr}`);
+    readings.push(scheduling.workspaces[0].drain.rounds);
+  }
+  // The two runs differ ONLY in the fixture size, so a projection that hard-codes (or rounds to a
+  // constant) cannot produce both readings — this is the 「派生而非常量」 half of the DoD.
+  assert.deepEqual(readings, [2, 3], "the same producer must report two different round counts for two different fixtures");
+});
+
+test("J (AC-1005) every scheduling clause is falsifiable: one mutation, one named non-zero exit", async () => {
+  const base = await schedulingCarrier({ scaleSections: 80 });
+  const carrier = base.result.carrier;
+  const control = runCriterion(ac1005Criterion(), base.tree);
+  assert.equal(control.status, 0, `the control carrier must pass before any mutation:\n${control.stderr}`);
+
+  // ① THE DECLARATION ALONE MOVED, the mechanism untouched ⇒ the reconciliation is what fails.
+  const declared = structuredClone(carrier);
+  declared.scheduling.workspaces[0].drain.rounds += 1;
+  const declaredTree = path.join(base.tmp, "declaration-only", "tree");
+  writeCarrier(path.join(declaredTree, COLDSTART_CARRIER_FILE), declared);
+  const mismatch = runCriterion(ac1005Criterion(), declaredTree);
+  assert.equal(mismatch.status, 1, `a declaration that disagrees with its mechanism carrier must exit 1:\n${mismatch.stderr}`);
+  assert.match(mismatch.stderr, /drain\.rounds/, `the disagreement must be NAMED, got: ${mismatch.stderr}`);
+
+  // ②③④ THE MECHANISM MOVED and the declaration FOLLOWS it (re-projected through the producer's own
+  // reading), so the reconciliation AGREES in every arm below: what fails is the scheduling property,
+  // not the comparison. Each workspace's carriers are copied first — the control run stays intact.
+  const mutateMechanism = (label, mutate) => {
+    const scratch = path.join(base.tmp, "mutations", label);
+    const copy = structuredClone(carrier);
+    copy.scheduling.workspaces = copy.scheduling.workspaces.map((ws) => {
+      const wsRoot = path.join(scratch, "ws", ws.name);
+      fs.cpSync(ws.root, wsRoot, { recursive: true });
+      mutate({ root: wsRoot, warmupRunId: ws.warmupRunId });
+      const projected = projectSchedulingWorkspace({ name: ws.name, root: wsRoot, warmupRunId: ws.warmupRunId });
+      assert.notEqual(projected.reading, null, `${label}: the mutated carriers must stay READABLE (${projected.reasons.join("; ")})`);
+      assert.deepEqual(projected.reasons, [], `${label}: a red must come from the property, never from an unreadable carrier`);
+      return projected.reading;
+    });
+    const tree = path.join(scratch, "tree");
+    writeCarrier(path.join(tree, COLDSTART_CARRIER_FILE), copy);
+    return { tree, carrier: copy };
+  };
+
+  // ② an idle round (one round completed nothing) — 「continuous drain」 is not merely 「it ended」.
+  const idle = mutateMechanism("idle-round", ({ root, warmupRunId }) => {
+    const file = path.join(root, ".quay", "semantic-cache", "warmup", warmupRunId, "run.json");
+    const run = readJsonFile(file);
+    run.rounds[0].completed = 0;
+    writeJsonFile(file, run);
+  });
+  assert.equal(idle.carrier.scheduling.workspaces[0].drain.idleRounds, 1, "the declaration must FOLLOW the mutated mechanism");
+  const idleVerdict = runCriterion(ac1005Criterion(), idle.tree);
+  assert.equal(idleVerdict.status, 1, `an idle round with a FOLLOWING declaration must still exit 1:\n${idleVerdict.stderr}`);
+  assert.match(idleVerdict.stderr, /idle round/, `the idle round must be NAMED, got: ${idleVerdict.stderr}`);
+
+  // ③ two frozen-order positions swapped — 「newest-first」 becomes falsifiable because the fixture
+  // declares ≥2 distinct taskUpdatedAt values (P3).
+  const swapped = mutateMechanism("swapped-order", ({ root, warmupRunId }) => {
+    const file = path.join(root, ".quay", "semantic-cache", "warmup", warmupRunId, "snapshot.json");
+    const snapshot = readJsonFile(file);
+    [snapshot.order[0], snapshot.order[1]] = [snapshot.order[1], snapshot.order[0]];
+    writeJsonFile(file, snapshot);
+  });
+  assert.ok(swapped.carrier.scheduling.workspaces[0].recentFirst.inversions > 0, "a swap must show up as inversions in the declaration");
+  const swapVerdict = runCriterion(ac1005Criterion(), swapped.tree);
+  assert.equal(swapVerdict.status, 1, `a swapped frozen order must exit 1:\n${swapVerdict.stderr}`);
+  assert.match(swapVerdict.stderr, /newest-first/, `the recent-first violation must be NAMED, got: ${swapVerdict.stderr}`);
+
+  // ④ the tail of the frozen order never attempted — 「anti-starvation」 is about the LAST identity,
+  // not about the attempt total (which stays one line shorter and is enough to hide it from a count).
+  const starved = mutateMechanism("starved-tail", ({ root, warmupRunId }) => {
+    const dir = path.join(root, ".quay", "semantic-cache", "warmup", warmupRunId);
+    const tail = readJsonFile(path.join(dir, "snapshot.json")).order.at(-1);
+    const kept = fs.readFileSync(path.join(dir, "journal.jsonl"), "utf8").trim().split("\n").filter(Boolean)
+      .map((line) => JSON.parse(line))
+      .filter((record) => !(record.t === "attempt-start" && record.identity === tail));
+    fs.writeFileSync(path.join(dir, "journal.jsonl"), kept.map((record) => JSON.stringify(record)).join("\n") + "\n");
+  });
+  assert.equal(starved.carrier.scheduling.workspaces[0].antiStarvation.unattempted, 1, "the declaration must FOLLOW the missing attempt");
+  assert.equal(starved.carrier.scheduling.workspaces[0].antiStarvation.lastOrderAttempted, false);
+  const starvedVerdict = runCriterion(ac1005Criterion(), starved.tree);
+  assert.equal(starvedVerdict.status, 1, `a never-attempted tail must exit 1:\n${starvedVerdict.stderr}`);
+  assert.match(starvedVerdict.stderr, /never attempted|tail of the frozen order/, `the starvation must be NAMED, got: ${starvedVerdict.stderr}`);
+
+  // ⑤ no scheduling block at all ⇒ NOT-EVALUATED (3): 「nothing was read」 is never 「it passed」.
+  const missing = structuredClone(carrier);
+  delete missing.scheduling;
+  const missingTree = path.join(base.tmp, "no-scheduling", "tree");
+  writeCarrier(path.join(missingTree, COLDSTART_CARRIER_FILE), missing);
+  const missingVerdict = runCriterion(ac1005Criterion(), missingTree);
+  assert.equal(missingVerdict.status, 3, `an absent scheduling block must be exit 3, never a pass:\n${missingVerdict.stderr}`);
+  assert.match(missingVerdict.stderr, /no scheduling block/, `the not-evaluated state must be NAMED, got: ${missingVerdict.stderr}`);
+});
+

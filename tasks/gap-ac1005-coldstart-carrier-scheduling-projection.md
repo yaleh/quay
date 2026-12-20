@@ -2,7 +2,7 @@
 id: gap-ac1005-coldstart-carrier-scheduling-projection
 title: 生产载体没有 scheduling 块：在既有 cold-start 生产者里投影每个 workspace 自己的 drain /
   recentFirst / antiStarvation 读数，并与机制载体逐字段对账（AC-1005）
-status: ready
+status: done
 labels:
   - gap
   - defect
