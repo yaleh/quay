@@ -38,7 +38,10 @@
 //   packages/quay/   core/branch-model.ts · fan-in/ff-merge.ts · goal-merge.ts · init/delivery-surface.ts
 // The Core four CANNOT import this file (same reason `ancestry` has a Core twin — this module is
 // vendored/run standalone and never imports the `packages/quay` graph), so they converge on the
-// Core-layer leaf `packages/quay/src/core/git-runner.ts`, a documented mirror of this runner.
+// Core-graph leaf `packages/quay/src/kernel/git-runner.ts` (re-exported on the old path
+// `packages/quay/src/core/git-runner.ts`), a documented mirror of this runner. The implementation
+// sits in `kernel/` because `domain/control-state.ts` is a consumer too and may not import
+// `../core/…` (finding `git-spawn-helper-nine-files`).
 //
 // ⛔ What this module deliberately does NOT do: fold "could not look" into a value. Every helper
 // whose outcome can be NOT-DETERMINABLE returns `null` — never an empty string / empty array

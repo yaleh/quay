@@ -71,6 +71,7 @@ import {
   readColdstartCarrier,
   readProducerSha,
 } from "../scripts/coldstart-warmup-carrier.ts";
+import { ROUTINE_LAST_RUN_REL, writeLastRun } from "../scripts/probe-routine.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PERSISTED = Date.now;
@@ -338,6 +339,109 @@ test("B3 — an UNREADABLE producer identity is not a match (identity unproven �
   assert.equal(fact.value.producerShaMatches, false, "both sides must be non-null for a match");
   assert.equal(fact.value.producerShaOnDisk, null);
   assert.equal(fact.value.producerShaReason, reason, "WHY the identity could not be read must not be swallowed (硬规则 3b)");
+});
+
+// ── B4: the identity STATE CHANGE bypasses the durable window ONCE (AC-1023) ───────────────────
+// The production reading this arm encodes (2026-12-20): carrier declares `1f5687…`, the producer on
+// disk is `cad127…`, the last attempt was 1060m ago and 1440m still to wait ⇒ the old round answered
+// `not-due` and the stale carrier stayed unjudgeable for ~13.5h. A new producer blob is a STATE
+// CHANGE, not a clock: it must re-measure now, and the SAME observation must stay rate-limited.
+test("producer-identity mismatch bypasses the durable window once, and the same blob is rate-limited", async () => {
+  const root = makeWorkspace();
+  let clock = 1_800_000_000_000;
+  const lastRunPath = path.join(root, ROUTINE_LAST_RUN_REL);
+  const DECLARED = "a".repeat(40); // what the carrier claims — not the producer on disk
+  const BLOB_1 = "b".repeat(40);
+  const BLOB_2 = "c".repeat(40);
+  let onDisk = BLOB_1;
+  let calls = 0;
+  // The protocol itself is a seam (55s + 2 real model calls). It writes nothing, so ⑥ judges the
+  // BYTES ALREADY ON DISK through the producer's own reader — identity stays the only variable.
+  const runProducer = async () => {
+    calls += 1;
+    return RESULT({ evaluated: true, written: true });
+  };
+  seedCarrier(root, carrierDocument({ generatedAt: new Date(clock).toISOString(), producerSha: DECLARED }));
+  // The last attempt was 60s ago — deep inside the 1440m durable window, i.e. the interval alone
+  // would answer `not-due` (this is the AC's exact construction).
+  writeLastRun(lastRunPath, ROUTINE_NAME, clock - 60_000);
+
+  const { entry } = table(root, { now: () => clock, runProducer, readProducerSha: async () => ({ sha: onDisk, reason: null }) });
+
+  // ① a NEW mismatch bypasses the window ONCE and the producer runs exactly once
+  const first = (await entry.run())[0];
+  assert.equal(calls, 1, `a producer-identity mismatch must not be swallowed by the interval; got ${first.value.action}: ${first.reason}`);
+  assert.equal(first.value.action, "refreshed");
+  assert.equal(first.value.windowBypass, "producer-identity", "a state-change bypass must not share a shape with 「the interval elapsed」");
+  assert.equal(first.value.producerShaMatches, false);
+  assert.equal(first.value.producerShaDeclared, DECLARED);
+  assert.equal(first.value.producerShaOnDisk, BLOB_1);
+
+  // ② the SAME reading is rate-limited: inside the window, nothing spawns again
+  clock += 60_000;
+  const second = (await entry.run())[0];
+  assert.equal(second.value.action, "not-due", `the same blob must stay rate-limited; got ${second.value.action}: ${second.reason}`);
+  assert.equal(second.value.windowBypass, null);
+  assert.equal(calls, 1, "the SAME producer blob must not bypass the window twice");
+
+  // ③ a THIRD blob on disk is a NEW observation ⇒ bypasses again (cumulative spawn 2)
+  onDisk = BLOB_2;
+  clock += 60_000;
+  const third = (await entry.run())[0];
+  assert.equal(third.value.action, "refreshed", `a new producer blob must re-measure; got ${third.value.action}: ${third.reason}`);
+  assert.equal(third.value.windowBypass, "producer-identity");
+  assert.equal(third.value.producerShaOnDisk, BLOB_2);
+  assert.equal(calls, 2);
+
+  // ④ positive control — a carrier that BINDS the producer on disk is `current`, zero spawn: the
+  //    bypass is not 「always run」.
+  seedCarrier(root, carrierDocument({ generatedAt: new Date(clock).toISOString(), producerSha: BLOB_2 }));
+  clock += 60_000;
+  const fourth = (await entry.run())[0];
+  assert.equal(fourth.value.action, "current", `a matching carrier must stay free; got ${fourth.value.action}: ${fourth.reason}`);
+  assert.equal(fourth.value.producerShaMatches, true);
+  assert.equal(calls, 2, "`current` must spend nothing");
+});
+
+// ── B5: the SECOND due clock (forceDue) — the same reading, before the driver invokes the round ──
+// Without it the bypass lives only INSIDE a round the driver may not call for a whole interval (the
+// measured 8.5h zero-re-measure shape), i.e. it is unreachable in production.
+test("forceDue — a producer-identity mismatch forces, a match does not, unreadable is unevaluated, and off/bad sections carry no predicate", async () => {
+  // ① mismatch ⇒ forced + evaluated, with a named reason
+  const mismatchRoot = makeWorkspace();
+  seedCarrier(mismatchRoot, carrierDocument({ producerSha: "a".repeat(40) }));
+  const mismatchEntry = table(mismatchRoot).entry;
+  assert.equal(typeof mismatchEntry.forceDue, "function", "an ENABLED routine must carry the second due clock");
+  const mismatch = await mismatchEntry.forceDue();
+  assert.equal(mismatch.forced, true);
+  assert.equal(mismatch.evaluated, true);
+  assert.match(String(mismatch.reason), /producer identity mismatch/, "a forced reading must NAME why");
+
+  // ② match ⇒ evaluated, NOT forced
+  const matchRoot = makeWorkspace();
+  seedCarrier(matchRoot, carrierDocument({ producerSha: PRODUCER_SHA }));
+  const match = await table(matchRoot).entry.forceDue();
+  assert.equal(match.forced, false);
+  assert.equal(match.evaluated, true);
+  assert.equal(match.reason, null, "「judged, no force」 names no reason");
+
+  // ③ identity unreadable (sha:null) ⇒ NOT 「judged, no force」 (硬规则 3b)
+  const reason = "git hash-object exited 128: fatal: not a git repository";
+  const unreadable = await table(matchRoot, { readProducerSha: async () => ({ sha: null, reason }) }).entry.forceDue();
+  assert.equal(unreadable.forced, false);
+  assert.equal(unreadable.evaluated, false, "an unreadable identity must not read as a judged non-forcing predicate");
+  assert.equal(unreadable.reason, reason);
+
+  // ④ no carrier at all ⇒ the same 「could not judge」 value
+  const none = await table(makeWorkspace()).entry.forceDue();
+  assert.equal(none.forced, false);
+  assert.equal(none.evaluated, false, "a round with no carrier to judge is not a round with nothing to force");
+
+  // ⑤ the kill switch and a bad section are OBSERVABLE states, not state changes: no predicate
+  const offRoot = makeWorkspace({ config: "loop:\n  coldstart_carrier:\n    enabled: false\n" });
+  assert.equal(table(offRoot).entry.forceDue, undefined, "enabled:false must not carry a force-due predicate");
+  const badRoot = makeWorkspace({ config: "loop:\n  coldstart_carrier:\n    enabled: true\n    interval: 1m\n" });
+  assert.equal(table(badRoot).entry.forceDue, undefined, "a refused section must not carry a force-due predicate");
 });
 
 // ── C: the round invokes the producer and judges the BYTES IT WROTE BACK ────────────────────────

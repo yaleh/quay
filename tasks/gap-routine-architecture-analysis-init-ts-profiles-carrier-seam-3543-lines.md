@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines
 title: "architecture-analysis: init.ts measures 3543 lines / 55 exports on HEAD
   01dbb7147 — +578 (+19.5%) over the 2965/50 the 2026-11-02 DIR-133 disposition
   cut it to; commit ad5902565 (G"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed

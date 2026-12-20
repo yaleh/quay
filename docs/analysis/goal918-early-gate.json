@@ -1,0 +1,1490 @@
+{
+ "$schema": "goal918-early-gate/1",
+ "meta": {
+  "task": "gap-early-gate-net-benefit",
+  "goal": "GOAL-918",
+  "goalAc": "AC-960",
+  "generatedAt": "2026-12-20T10:27:01Z",
+  "root": "/data/home/yale/work/quay-worktrees/gap-early-gate-net-benefit",
+  "window": {
+   "from": "2026-12-11T00:34:27Z",
+   "to": "2026-12-20T10:27:01Z",
+   "fromBasis": "committer time of 6cd92512838079612396cbf21057cb27e8966f23 (earliest commit carrying '# @early-gate'), converted to UTC",
+   "toBasis": "freeze instant of this artifact: every carrier reading is re-derived INSIDE [from, to], so later carrier growth cannot change (or red) a frozen reading"
+  },
+  "units": {
+   "time": "ms of wall clock",
+   "rate": "per invocation",
+   "work": "wall-clock ms on the worker/fan-in critical path",
+   "n": "carrier rows counted inside [window.from, window.to]"
+  }
+ },
+ "enablement": {
+  "runtime": {
+   "state": "measured",
+   "value": "source",
+   "unit": "artifact kind",
+   "n": 4,
+   "readers": [
+    {
+     "id": "run_early_gate.registry",
+     "hit": true,
+     "text": "local _reg=\"${repo_root}/plugin/scripts/runner-static-gate.ts\""
+    },
+    {
+     "id": "test.sh.sources",
+     "hit": true,
+     "text": "source \"${repo_root}/plugin/scripts/runner-static-gate.ts\""
+    }
+   ],
+   "sourceSha256": {
+    "scripts/test.sh": "f6700c6216c1739969efc97f96b97a5cff0e65bb5181ae52a78df7d9ba534596",
+    "plugin/scripts/runner-static-gate.ts": "abba9c1189f4ec7dab8e9580db5ec57a2e6091075da8d3b9cb07fc0887e7f3d6",
+    "plugin/scripts/checker-cost-lib.sh": "774a6586ce597b6a6d43fca1f009cd1af7e19ceab7f4f6485a7062b36e5c0bcb"
+   },
+   "negativeControl": {
+    "vendoredBundle": "plugin/vendor/quay/dist/quay.js",
+    "vendoredBundleSha256": "85b13524c9069ed311ae76ad925c3f74a559dbf6e65b6a310676eb3d5231880e",
+    "vendoredBundleContainsRunEarlyGate": false,
+    "vendoredNativeContainsRunEarlyGate": false,
+    "pluginScriptsDistPresent": false,
+    "why": "if the early gate were executed from a built bundle, run_early_gate would appear in one of the vendored dist files, or plugin/scripts/dist would hold a compiled runner; neither is true, so the runtime is the checked-in source"
+   },
+   "sourceRefs": [
+    {
+     "kind": "code",
+     "source": "scripts/test.sh",
+     "query": "source … runner-static-gate.ts",
+     "observedAt": "2026-12-20T10:27:01Z"
+    },
+    {
+     "kind": "code",
+     "source": "plugin/scripts/runner-static-gate.ts",
+     "query": "_reg=\"${repo_root}/plugin/scripts/runner-static-gate.ts\"",
+     "observedAt": "2026-12-20T10:27:01Z"
+    },
+    {
+     "kind": "dist",
+     "source": "plugin/vendor/quay/dist/quay.js",
+     "query": "/run_early_gate/ (must be absent)",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ]
+  },
+  "callSites": [
+   {
+    "id": "full-suite-entry",
+    "file": "scripts/test.sh",
+    "mode": "default full suite / --group <g> (no explicit files)",
+    "precedes": "suite single-flight lock queue, resource gate, build, run_static_checks, node --test",
+    "layer": "L3",
+    "occurrences": 1,
+    "observedAt": [
+     1140
+    ],
+    "lines": [
+     "check_group_declarations; run_early_gate"
+    ],
+    "state": "measured",
+    "value": 1,
+    "unit": "call sites",
+    "n": 1,
+    "sourceRefs": [
+     {
+      "kind": "code",
+      "source": "scripts/test.sh",
+      "query": "match /^\\s*check_group_declarations;\\s*run_early_gate\\s*$/",
+      "observedAt": "2026-12-20T10:27:01Z"
+     }
+    ]
+   },
+   {
+    "id": "for-task-scoped",
+    "file": "scripts/test.sh",
+    "mode": "--for-task <id> / --scoped <id> (worker pre-merge AND fan-in scoped gate)",
+    "precedes": "run_scoped_static_checks, the selected test run",
+    "layer": "L1+L2",
+    "occurrences": 1,
+    "observedAt": [
+     1699
+    ],
+    "lines": [
+     "run_early_gate; run_scoped_static_checks \"${task_id}\""
+    ],
+    "state": "measured",
+    "value": 1,
+    "unit": "call sites",
+    "n": 1,
+    "sourceRefs": [
+     {
+      "kind": "code",
+      "source": "scripts/test.sh",
+      "query": "match /^\\s*run_early_gate;\\s*run_scoped_static_checks\\s+\"\\$\\{task_id\\}\"/",
+      "observedAt": "2026-12-20T10:27:01Z"
+     }
+    ]
+   }
+  ],
+  "callSiteTotal": {
+   "state": "measured",
+   "value": 2,
+   "unit": "call sites",
+   "n": 2,
+   "sourceRefs": [
+    {
+     "kind": "code",
+     "source": "scripts/test.sh",
+     "query": "count of run_early_gate call sites",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ]
+  },
+  "skipConditions": [
+   {
+    "id": "nested-same-root",
+    "text": "QUAY_TEST_NESTED=1 with QUAY_TEST_NESTED_ROOT == repo_root",
+    "state": "measured",
+    "value": 1,
+    "unit": "skip conditions",
+    "n": 1,
+    "sourceRefs": [
+     {
+      "kind": "code",
+      "source": "plugin/scripts/runner-static-gate.ts",
+      "query": "run_early_gate body matches /QUAY_TEST_NESTED\\b/",
+      "observedAt": "2026-12-20T10:27:01Z"
+     }
+    ]
+   },
+   {
+    "id": "skip-static-checks",
+    "text": "QUAY_TEST_SKIP_STATIC_CHECKS=1",
+    "state": "measured",
+    "value": 1,
+    "unit": "skip conditions",
+    "n": 1,
+    "sourceRefs": [
+     {
+      "kind": "code",
+      "source": "plugin/scripts/runner-static-gate.ts",
+      "query": "run_early_gate body matches /QUAY_TEST_SKIP_STATIC_CHECKS\\b/",
+      "observedAt": "2026-12-20T10:27:01Z"
+     }
+    ]
+   }
+  ],
+  "skipConditionCount": {
+   "state": "measured",
+   "value": 2,
+   "unit": "skip conditions",
+   "n": 2,
+   "sourceRefs": [
+    {
+     "kind": "code",
+     "source": "plugin/scripts/runner-static-gate.ts",
+     "query": "run_early_gate early-return branches",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ]
+  },
+  "earlySet": {
+   "state": "measured",
+   "value": [
+    "import-graph-check"
+   ],
+   "unit": "checker names",
+   "n": 1,
+   "sourceRefs": [
+    {
+     "kind": "code",
+     "source": "plugin/scripts/runner-static-gate.ts",
+     "query": "awk '/^[ \\t]*# @early-gate([ \\t]|$)/ { want = 1; next } /^[ \\t]*run_checker[ \\t]+\"/ { if (want) { print; want = 0 } }' /data/home/yale/work/quay-worktrees/gap-early-gate-net-benefit/plugin/scripts/runner-static-gate.ts",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ]
+  },
+  "emptySetIsNotPass": {
+   "state": "measured",
+   "value": 1,
+   "unit": "fail-closed branches",
+   "n": 1,
+   "sourceRefs": [
+    {
+     "kind": "code",
+     "source": "plugin/scripts/runner-static-gate.ts",
+     "query": "EARLY_GATE_FAILED empty-set branch",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ]
+  },
+  "bypassModes": {
+   "state": "measured",
+   "value": [
+    "scripts/test.sh:1586 run_static_checks reached without passing run_early_gate",
+    "scripts/test.sh:1607 run_static_checks reached without passing run_early_gate",
+    "scripts/test.sh:1798 run_static_checks reached without passing run_early_gate",
+    "scripts/test.sh:1926 run_static_checks reached without passing run_early_gate"
+   ],
+   "unit": "dispatch branches",
+   "n": 4,
+   "sourceRefs": [
+    {
+     "kind": "code",
+     "source": "scripts/test.sh",
+     "query": "^\\s*run_static_checks\\s*$ outside run_selected()",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ]
+  },
+  "fullGateInsideRunSelected": {
+   "state": "measured",
+   "value": 1,
+   "unit": "call sites",
+   "n": 5,
+   "sourceRefs": [
+    {
+     "kind": "code",
+     "source": "scripts/test.sh",
+     "query": "^\\s*run_static_checks\\s*$ inside run_selected()",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ]
+  },
+  "configKnob": {
+   "state": "no-production-evidence",
+   "value": 0,
+   "unit": "keys",
+   "n": 1,
+   "sourceRefs": [
+    {
+     "kind": "config",
+     "source": ".quay/config.yml",
+     "query": "non-comment line matching /early/i",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ],
+   "coverage": "the whole .quay/config.yml was scanned; a key naming the early gate would have matched"
+  },
+  "configKnobDetail": {
+   "state": "measured",
+   "value": 0,
+   "unit": "matching keys",
+   "n": 1,
+   "sourceRefs": [
+    {
+     "kind": "config",
+     "source": ".quay/config.yml",
+     "query": "non-comment /early/i lines",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ]
+  },
+  "fanInPath": {
+   "state": "measured",
+   "value": {
+    "scopedCommand": "[\"bash\", \"{worktree}/scripts/test.sh\", \"--for-task\", \"{task}\", \"--allow-thin\"]",
+    "suiteRunner": "quay-buckets",
+    "note": "the fan-in scoped gate is the SAME argv as the worker pre-merge gate; {worktree} makes it run IN the task worktree, so its early-* cost rows land in <worktree>/.quay, not the main carrier"
+   },
+   "unit": null,
+   "n": 1,
+   "sourceRefs": [
+    {
+     "kind": "config",
+     "source": ".quay/config.yml",
+     "query": "loop.scoped_command / loop.suite_runner",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ]
+  },
+  "ciPath": {
+   "state": "measured",
+   "value": "exec bash scripts/test.sh --test-concurrency=16",
+   "unit": null,
+   "n": 1,
+   "sourceRefs": [
+    {
+     "kind": "code",
+     "source": ".github/workflows/ci.yml",
+     "query": "non-comment line matching /bash scripts\\/test\\.sh/",
+     "observedAt": "2026-12-20T10:27:01Z"
+    }
+   ]
+  }
+ },
+ "earlyDetections": {
+  "mainCarrierInvocations": {
+   "state": "measured",
+   "value": 5,
+   "unit": "invocations",
+   "n": 5,
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
+     "query": "name=/^early-/ AND at ∈ [2026-12-11T00:34:27Z, 2026-12-20T10:27:01Z]",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "rows": [
+    {
+     "name": "early-import-graph-check",
+     "ms": 701,
+     "at": "2026-12-11T08:51:03Z",
+     "verdict": "pass"
+    },
+    {
+     "name": "early-import-graph-check",
+     "ms": 727,
+     "at": "2026-12-14T05:41:59Z",
+     "verdict": "pass"
+    },
+    {
+     "name": "early-import-graph-check",
+     "ms": 712,
+     "at": "2026-12-14T05:42:34Z",
+     "verdict": "pass"
+    },
+    {
+     "name": "early-import-graph-check",
+     "ms": 710,
+     "at": "2026-12-14T16:21:01Z",
+     "verdict": "pass"
+    },
+    {
+     "name": "early-import-graph-check",
+     "ms": 816,
+     "at": "2026-12-19T03:42:31Z",
+     "verdict": "pass"
+    }
+   ],
+   "verdicts": {
+    "pass": 5
+   }
+  },
+  "worktreeSnapshotInvocations": {
+   "state": "measured",
+   "value": 10,
+   "unit": "invocations",
+   "n": 10,
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay-worktrees",
+     "query": "*/​.quay/checker-cost.jsonl name=/^early-/",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "rows": [
+    {
+     "task": "manual-task-check-self-touch",
+     "name": "early-import-graph-check",
+     "ms": 814,
+     "at": "2026-12-12T13:41:11Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-fan-in-ff-failure-touches-starvation",
+     "name": "early-import-graph-check",
+     "ms": 42,
+     "at": "2026-12-14T02:45:28Z",
+     "verdict": "fail"
+    },
+    {
+     "task": "gap-ci-suite-host-parity-root-container",
+     "name": "early-import-graph-check",
+     "ms": 748,
+     "at": "2026-12-14T04:25:10Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-ci-suite-host-parity-root-container",
+     "name": "early-import-graph-check",
+     "ms": 756,
+     "at": "2026-12-14T04:28:51Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-ac1020-coldstart-real-project-roots",
+     "name": "early-import-graph-check",
+     "ms": 748,
+     "at": "2026-12-20T09:23:49Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-resource-gate-impact",
+     "name": "early-import-graph-check",
+     "ms": 795,
+     "at": "2026-12-20T10:09:46Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-meta-cost-decomposition",
+     "name": "early-import-graph-check",
+     "ms": 779,
+     "at": "2026-12-20T10:11:36Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-suite-resource-profile",
+     "name": "early-import-graph-check",
+     "ms": 746,
+     "at": "2026-12-20T10:25:52Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-early-gate-net-benefit",
+     "name": "early-import-graph-check",
+     "ms": 785,
+     "at": "2026-12-20T10:25:57Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-suite-resource-profile",
+     "name": "early-import-graph-check",
+     "ms": 765,
+     "at": "2026-12-20T10:26:18Z",
+     "verdict": "pass"
+    }
+   ],
+   "scanned": {
+    "dirs": 28,
+    "carriers": 21
+   },
+   "coverage": "partial"
+  },
+  "totalObserved": {
+   "state": "measured",
+   "value": 15,
+   "unit": "invocations",
+   "n": 15,
+   "sourceRefs": [
+    {
+     "kind": "derived",
+     "source": "this artifact",
+     "query": "main + worktree snapshot",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ]
+  },
+  "redsTotal": {
+   "state": "measured",
+   "value": 1,
+   "unit": "reds",
+   "n": 15,
+   "sourceRefs": [
+    {
+     "kind": "derived",
+     "source": "this artifact",
+     "query": "early rows with verdict=fail",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "rows": [
+    {
+     "task": "gap-fan-in-ff-failure-touches-starvation",
+     "name": "early-import-graph-check",
+     "ms": 42,
+     "at": "2026-12-14T02:45:28Z",
+     "verdict": "fail",
+     "layer": "L2",
+     "round": {
+      "task": "gap-fan-in-ff-failure-touches-starvation",
+      "begin": "2026-12-14T02:44:34.438Z"
+     }
+    }
+   ]
+  },
+  "genuineReds": {
+   "state": "unknown",
+   "value": null,
+   "unit": null,
+   "n": null,
+   "reason": "the single red's cause is not carrier-witnessed (see misjudgmentRetries.falseReds): checker-cost.jsonl records verdict + ms only — no exit code, no stderr ⇒ a ratchet violation and an unreadable-tree error are the same row shape",
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
+     "query": "no exit-code/stderr field on checker-cost rows",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ]
+  },
+  "layerAttribution": {
+   "L3": 5,
+   "L2": 1,
+   "L1-or-L2": 9,
+   "rule": "main-checkout row ⇒ L3; worktree row whose `at` coincides (±2 s) with a fan-in scoped-gate step-end for the same task ⇒ L2; any other worktree row ⇒ L1-or-L2 (⛔ not split by guess)"
+  },
+  "coverage": {
+   "mainCarrier": "complete for main-checkout invocations (durable carrier)",
+   "worktreeLayer": "partial — task worktrees keep their own .quay and it is deleted with the worktree; only SURVIVING worktrees could be counted"
+  }
+ },
+ "overhead": {
+  "mainCarrier": {
+   "state": "measured",
+   "value": 3666,
+   "unit": "ms",
+   "n": 5,
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
+     "query": "name^=early- AND at ∈ [2026-12-11T00:34:27Z, 2026-12-20T10:27:01Z]",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "layer": "L3",
+   "rows": [
+    {
+     "name": "early-import-graph-check",
+     "ms": 701,
+     "at": "2026-12-11T08:51:03Z",
+     "verdict": "pass"
+    },
+    {
+     "name": "early-import-graph-check",
+     "ms": 727,
+     "at": "2026-12-14T05:41:59Z",
+     "verdict": "pass"
+    },
+    {
+     "name": "early-import-graph-check",
+     "ms": 712,
+     "at": "2026-12-14T05:42:34Z",
+     "verdict": "pass"
+    },
+    {
+     "name": "early-import-graph-check",
+     "ms": 710,
+     "at": "2026-12-14T16:21:01Z",
+     "verdict": "pass"
+    },
+    {
+     "name": "early-import-graph-check",
+     "ms": 816,
+     "at": "2026-12-19T03:42:31Z",
+     "verdict": "pass"
+    }
+   ],
+   "perRowMs": [
+    701,
+    727,
+    712,
+    710,
+    816
+   ]
+  },
+  "worktreeSnapshot": {
+   "state": "measured",
+   "value": 6978,
+   "unit": "ms",
+   "n": 10,
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay-worktrees",
+     "query": "*/​.quay/checker-cost.jsonl name^=early- AND at ∈ [2026-12-11T00:34:27Z, 2026-12-20T10:27:01Z]",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "rows": [
+    {
+     "task": "manual-task-check-self-touch",
+     "name": "early-import-graph-check",
+     "ms": 814,
+     "at": "2026-12-12T13:41:11Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-fan-in-ff-failure-touches-starvation",
+     "name": "early-import-graph-check",
+     "ms": 42,
+     "at": "2026-12-14T02:45:28Z",
+     "verdict": "fail"
+    },
+    {
+     "task": "gap-ci-suite-host-parity-root-container",
+     "name": "early-import-graph-check",
+     "ms": 748,
+     "at": "2026-12-14T04:25:10Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-ci-suite-host-parity-root-container",
+     "name": "early-import-graph-check",
+     "ms": 756,
+     "at": "2026-12-14T04:28:51Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-ac1020-coldstart-real-project-roots",
+     "name": "early-import-graph-check",
+     "ms": 748,
+     "at": "2026-12-20T09:23:49Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-resource-gate-impact",
+     "name": "early-import-graph-check",
+     "ms": 795,
+     "at": "2026-12-20T10:09:46Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-meta-cost-decomposition",
+     "name": "early-import-graph-check",
+     "ms": 779,
+     "at": "2026-12-20T10:11:36Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-suite-resource-profile",
+     "name": "early-import-graph-check",
+     "ms": 746,
+     "at": "2026-12-20T10:25:52Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-early-gate-net-benefit",
+     "name": "early-import-graph-check",
+     "ms": 785,
+     "at": "2026-12-20T10:25:57Z",
+     "verdict": "pass"
+    },
+    {
+     "task": "gap-suite-resource-profile",
+     "name": "early-import-graph-check",
+     "ms": 765,
+     "at": "2026-12-20T10:26:18Z",
+     "verdict": "pass"
+    }
+   ],
+   "perRowMs": [
+    814,
+    42,
+    748,
+    756,
+    748,
+    795,
+    779,
+    746,
+    785,
+    765
+   ],
+   "attribution": {
+    "L2": 1,
+    "L1-or-L2": 9
+   },
+   "coverage": "partial — a task worktree's .quay vanishes with the worktree; only surviving carriers are counted",
+   "scanned": {
+    "dirs": 28,
+    "carriers": 21
+   }
+  },
+  "totalObservedMs": {
+   "state": "measured",
+   "value": 10644,
+   "unit": "ms",
+   "n": 15,
+   "sourceRefs": [
+    {
+     "kind": "derived",
+     "source": "this artifact",
+     "query": "mainCarrier + worktreeSnapshot",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ]
+  },
+  "perInvocationMs": {
+   "state": "measured",
+   "value": 748,
+   "unit": "ms per invocation",
+   "n": 15,
+   "sourceRefs": [
+    {
+     "kind": "derived",
+     "source": "this artifact",
+     "query": "median over every early-* row in window",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "p75": 785,
+   "min": 42,
+   "max": 816
+  },
+  "runsAlsoInFullGate": {
+   "state": "measured",
+   "value": 1,
+   "unit": "checker",
+   "n": 1,
+   "sourceRefs": [
+    {
+     "kind": "code",
+     "source": "plugin/scripts/runner-static-gate.ts",
+     "query": "the '# @early-gate' marker precedes the KEPT run_checker line inside run_static_checks",
+     "observedAt": "2026-12-20T10:27:02Z"
+    },
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
+     "query": "same-run pairs early-import-graph-check → import-graph-check",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "interpretation": "the early checker is still registered in the full gate, so on a GREEN tree the early run is an ADDITION (the full gate pays its own run seconds later), not a replacement"
+  }
+ },
+ "avoidedCost": {
+  "totalObservedMs": {
+   "state": "no-production-evidence",
+   "value": 0,
+   "unit": "ms",
+   "n": 15,
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
+     "query": "early-* rows with verdict=fail in window",
+     "observedAt": "2026-12-20T10:27:02Z"
+    },
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay-worktrees",
+     "query": "*/​.quay/checker-cost.jsonl early-* rows with verdict=fail",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "coverage": "every early-* row in the window was read and NONE produced a witnessed saving: the single red aborted work the scoped tier would not have run (see misjudgmentRetries.scopedSelection), so no work was avoided — ⛔ if that red was genuine, avoided work exists but is unmeasurable ⇒ perEventMs=unknown, not this 0"
+  },
+  "perEventMs": {
+   "state": "unknown",
+   "value": null,
+   "unit": null,
+   "n": null,
+   "reason": "no genuine early-caught red exists in the window ⇒ the per-event avoided cost has no production witness. ⛔ It is NOT substituted by the brackets below: a bracket is a bound, and using one as the value would be exactly the inflation this task is auditing.",
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
+     "query": "verdict=fail early rows",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ]
+  },
+  "brackets": {
+   "l3_sameRunPairGapMs": {
+    "state": "measured",
+    "value": 1000,
+    "unit": "ms",
+    "n": 5,
+    "sourceRefs": [
+     {
+      "kind": "derived",
+      "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
+      "query": "final import-graph-check row minus early row, same invocation",
+      "observedAt": "2026-12-20T10:27:02Z"
+     }
+    ],
+    "samples": [
+     {
+      "checker": "import-graph-check",
+      "earlyAt": "2026-12-11T08:51:03Z",
+      "finalAt": "2026-12-11T08:51:04Z",
+      "gapMs": 1000,
+      "earlyMs": 701,
+      "finalMs": 749
+     },
+     {
+      "checker": "import-graph-check",
+      "earlyAt": "2026-12-14T05:41:59Z",
+      "finalAt": "2026-12-14T05:42:00Z",
+      "gapMs": 1000,
+      "earlyMs": 727,
+      "finalMs": 743
+     },
+     {
+      "checker": "import-graph-check",
+      "earlyAt": "2026-12-14T05:42:34Z",
+      "finalAt": "2026-12-14T05:42:35Z",
+      "gapMs": 1000,
+      "earlyMs": 712,
+      "finalMs": 731
+     },
+     {
+      "checker": "import-graph-check",
+      "earlyAt": "2026-12-14T16:21:01Z",
+      "finalAt": "2026-12-14T16:21:07Z",
+      "gapMs": 6000,
+      "earlyMs": 710,
+      "finalMs": 776
+     },
+     {
+      "checker": "import-graph-check",
+      "earlyAt": "2026-12-19T03:42:31Z",
+      "finalAt": "2026-12-19T03:42:36Z",
+      "gapMs": 5000,
+      "earlyMs": 816,
+      "finalMs": 724
+     }
+    ],
+    "resolutionMs": 1000,
+    "interpretation": "L3: what the early verdict bought is the gap to the SAME checker's run_static_checks verdict in the SAME invocation — a reordering, not avoided work. ⚠️ checker-cost timestamps are whole seconds, so every gap is quantised to 1 s"
+   },
+   "l2_suitePortionMs": {
+    "state": "measured",
+    "value": 523354,
+    "unit": "ms",
+    "n": 189,
+    "sourceRefs": [
+     {
+      "kind": "carrier",
+      "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
+      "query": "suite-end duration inside a red round (total ≥ 1s)",
+      "observedAt": "2026-12-20T10:27:02Z"
+     }
+    ],
+    "interpretation": "L2: a genuine red caught at the fan-in scoped gate prevents the round's SUITE (the scoped tier already ran / was not going to red), but not the merge/doc-check/build already paid"
+   },
+   "l1_wholeRoundMs": {
+    "state": "measured",
+    "value": 744477,
+    "unit": "ms",
+    "n": 192,
+    "sourceRefs": [
+     {
+      "kind": "carrier",
+      "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
+      "query": "sum of step durations in a red round (total ≥ 1s)",
+      "observedAt": "2026-12-20T10:27:02Z"
+     }
+    ],
+    "p75": 1258135,
+    "rounds": 511,
+    "red": 238,
+    "redAbortedBeforeWork": 46,
+    "interpretation": "L1 upper bracket: a red caught in the worker's PRE-MERGE scoped gate means the whole fan-in round never starts"
+   }
+  }
+ },
+ "misjudgmentRetries": {
+  "redsBelowGenuineFloor": {
+   "state": "measured",
+   "value": 1,
+   "unit": "events",
+   "n": 1,
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay-worktrees",
+     "query": "early-* rows verdict=fail with ms below the minimum observed PASS duration",
+     "observedAt": "2026-12-20T10:27:02Z"
+    },
+    {
+     "kind": "control",
+     "source": "method.controls[no-git-tree]",
+     "query": "import-graph-check against a tree with no .git",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "detail": [
+    {
+     "task": "gap-fan-in-ff-failure-touches-starvation",
+     "name": "early-import-graph-check",
+     "ms": 42,
+     "at": "2026-12-14T02:45:28Z",
+     "verdict": "fail",
+     "layer": "L2",
+     "round": {
+      "task": "gap-fan-in-ff-failure-touches-starvation",
+      "begin": "2026-12-14T02:44:34.438Z"
+     }
+    }
+   ],
+   "genuineFloorMs": 701,
+   "genuineFloorBasis": "the smallest PASS duration of the same checker in the same window — a genuine run has to parse the graph, so it cannot be an order of magnitude faster"
+  },
+  "falseReds": {
+   "state": "unknown",
+   "value": null,
+   "unit": null,
+   "n": null,
+   "reason": "the cause of the single red is not witnessed by any carrier: checker-cost.jsonl records no exit code and no stderr. The tree it ran in has no .git NOW, and a no-.git control reproduces an exit-2 red in ~90 ms, but the tree may have had .git at run time ⇒ the CAUSE stays unknown (hard rule 4 corollary: an explanation is not a tested conclusion).",
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay-worktrees",
+     "query": "git rev-parse in the same directory",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "hypothesis": "environment error (git unreadable) rather than an import-graph violation",
+   "falsifiableBy": "a carrier that records the checker's exit code / stderr per row (none exists: checker-cost.jsonl records verdict + ms only)"
+  },
+  "scopedSelection": {
+   "state": "measured",
+   "value": "not-selected",
+   "unit": null,
+   "n": 1,
+   "task": "gap-fan-in-ff-failure-touches-starvation",
+   "at": "2026-12-14T02:45:28Z",
+   "checker": "import-graph-check",
+   "checkersBeforeEarlyIfSelected": 0,
+   "selected": [
+    "it0-split-or-commit-check",
+    "task-contract-check",
+    "malformed-task-check",
+    "touches-one-entry-one-path-check",
+    "capability-catalog",
+    "landing-target-check",
+    "host-parity-check"
+   ],
+   "touches": [
+    "tasks/gap-fan-in-ff-failure-touches-starvation.md"
+   ],
+   "touchesSource": {
+    "commit": "7ec0d980f",
+    "ref": "7ec0d980f:tasks/gap-fan-in-ff-failure-touches-starvation.md",
+    "when": "as of the red"
+   },
+   "command": "node --experimental-strip-types plugin/scripts/select-static-checks-for-touches.ts --root . --touches \"tasks/gap-fan-in-ff-failure-touches-starvation.md\" --names",
+   "why": "if the scoped tier does NOT select the early checker for this task, the early red aborted a scoped gate that would otherwise have PASSED ⇒ the round is a misjudgement cost, not a re-ordering. ⚠️ the selection is re-derived from the task body AS OF THE RED (the walking tree's body was edited after it) against TODAY's registry",
+   "sourceRefs": [
+    {
+     "kind": "instrument",
+     "source": "plugin/scripts/select-static-checks-for-touches.ts",
+     "query": "--touches <the body's ## Touches at 2026-12-14T02:45:28Z> --names",
+     "observedAt": "2026-12-20T10:27:02Z"
+    },
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
+     "query": "scoped-gate step-end at 2026-12-14T02:45:28Z",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ]
+  },
+  "abortedRoundCostMs": {
+   "state": "measured",
+   "value": 54046,
+   "unit": "ms",
+   "n": 1,
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
+     "query": "steps of the round terminating at the 2026-12-14T02:45:28Z red",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "round": {
+    "task": "gap-fan-in-ff-failure-touches-starvation",
+    "begin": "2026-12-14T02:44:34.438Z",
+    "totalMs": 54046,
+    "failedSteps": [
+     "scoped-gate"
+    ]
+   },
+   "what": "the fan-in round the red aborted: merge-develop + anti-drift + delta + typecheck + doc-check + build-dist + scoped-gate",
+   "attribution": "charged to the layer that produced the red (the fan-in scoped gate = L2) because the avoided-work question is decided there"
+  },
+  "retriesCaused": {
+   "state": "measured",
+   "value": 0,
+   "unit": "events",
+   "n": 1,
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
+     "query": "rounds for gap-fan-in-ff-failure-touches-starvation in the window",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "roundsForTask": 1
+  }
+ },
+ "netBenefit": {
+  "observedNetMs": {
+   "state": "measured",
+   "value": -64690,
+   "unit": "ms",
+   "n": 15,
+   "sourceRefs": [
+    {
+     "kind": "derived",
+     "source": "this artifact",
+     "query": "Σ perLayer.netMsObserved",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "ledger": {
+    "avoided": 0,
+    "overhead": 10644,
+    "abortedRound": 54046
+   },
+   "identity": "observedNetMs = avoided.totalObservedMs − overhead.totalObservedMs − misjudgmentRetries.abortedRoundCostMs, and it is ALSO Σ perLayer.netMsObserved"
+  },
+  "perLayer": [
+   {
+    "layer": "L1",
+    "name": "worker pre-merge scoped gate (--for-task in the task worktree, before the worker exits)",
+    "sign": "positive only on a genuine red (a red here means the round never starts)",
+    "why": "the worker fixes in-session instead of exiting and handing a red branch to the fan-in",
+    "perEventMs": 744477,
+    "perEventBasis": "L1 whole-round bracket (the round that never starts)",
+    "eventsObserved": {
+     "state": "measured",
+     "value": 0,
+     "unit": "genuine early-caught reds",
+     "n": 15,
+     "sourceRefs": [
+      {
+       "kind": "carrier",
+       "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
+       "query": "verdict=fail early rows",
+       "observedAt": "2026-12-20T10:27:02Z"
+      }
+     ]
+    },
+    "overheadAttributedMs": 0,
+    "overheadBasis": "no worktree row could be tied to a worker pre-merge run (the carrier carries no run identity) — those rows are in the L1-or-L2 bucket",
+    "avoidedMs": 0,
+    "abortedRoundMs": 0,
+    "netMsObserved": 0
+   },
+   {
+    "layer": "L2",
+    "name": "fan-in scoped gate (same argv, spawned by the mechanical fan-in after merge/doc-check/build)",
+    "sign": "positive only on a genuine red; ⛔ 0 or negative when the early checker is outside the scoped selection",
+    "why": "the early gate runs AFTER test selection inside the scoped gate, so what it can prevent is (a) the scoped static PHASE when the early checker is in the selection — a parallel phase, so its wall time is the slowest checker, not the sum — or (b) the round's SUITE when it is not. The observed event is case (b), and its red was not witnessed as genuine",
+    "perEventMs": 523354,
+    "perEventBasis": "L2 suite-portion bracket (the suite the genuine red prevents)",
+    "eventsObserved": {
+     "state": "measured",
+     "value": 1,
+     "unit": "reds (cause unknown)",
+     "n": 15,
+     "sourceRefs": [
+      {
+       "kind": "carrier",
+       "source": "/data/home/yale/work/quay/.quay/fan-in-step-trace.jsonl",
+       "query": "scoped-gate step-end coincident with an early-* row",
+       "observedAt": "2026-12-20T10:27:02Z"
+      }
+     ],
+     "rows": [
+      {
+       "task": "gap-fan-in-ff-failure-touches-starvation",
+       "name": "early-import-graph-check",
+       "ms": 42,
+       "at": "2026-12-14T02:45:28Z",
+       "verdict": "fail",
+       "layer": "L2",
+       "round": {
+        "task": "gap-fan-in-ff-failure-touches-starvation",
+        "begin": "2026-12-14T02:44:34.438Z"
+       }
+      }
+     ]
+    },
+    "overheadAttributedMs": 42,
+    "overheadBasis": "worktree rows whose timestamp coincides with a fan-in scoped-gate step-end for the same task",
+    "avoidedMs": 0,
+    "abortedRoundMs": 54046,
+    "netMsObserved": -54088
+   },
+   {
+    "layer": "L3",
+    "name": "full suite (local / CI / fan-in suite)",
+    "sign": "≈ 0 / slightly negative on green; the bracket is a sub-second-to-few-second reordering",
+    "why": "run_static_checks runs the SAME checker in the SAME invocation, seconds later",
+    "perEventMs": 1000,
+    "perEventBasis": "L3 same-run pair gap (a reordering, not avoided work)",
+    "eventsObserved": {
+     "state": "measured",
+     "value": 0,
+     "unit": "reds",
+     "n": 15,
+     "sourceRefs": [
+      {
+       "kind": "carrier",
+       "source": "/data/home/yale/work/quay/.quay/checker-cost.jsonl",
+       "query": "verdict=fail early rows",
+       "observedAt": "2026-12-20T10:27:02Z"
+      }
+     ]
+    },
+    "overheadAttributedMs": 3666,
+    "overheadBasis": "main-checkout carrier rows (the fan-in scoped gate runs in the worktree, so these are main-checkout invocations)",
+    "avoidedMs": 0,
+    "abortedRoundMs": 0,
+    "netMsObserved": -3666
+   },
+   {
+    "layer": "L1-or-L2",
+    "name": "worktree rows that cannot be tied to a specific step",
+    "sign": "unknown attribution; carried whole so the ledger closes",
+    "why": "checker-cost.jsonl has no run identity; a worktree row with no coincident fan-in step-end could be either layer",
+    "perEventMs": null,
+    "perEventBasis": null,
+    "eventsObserved": {
+     "state": "measured",
+     "value": 9,
+     "unit": "invocations",
+     "n": 9,
+     "sourceRefs": [
+      {
+       "kind": "carrier",
+       "source": "/data/home/yale/work/quay-worktrees",
+       "query": "worktree early-* rows with no coincident scoped-gate step-end",
+       "observedAt": "2026-12-20T10:27:02Z"
+      }
+     ]
+    },
+    "overheadAttributedMs": 6936,
+    "overheadBasis": "worktree rows with no coincident fan-in step",
+    "avoidedMs": 0,
+    "abortedRoundMs": 0,
+    "netMsObserved": -6936
+   }
+  ],
+  "breakEven": {
+   "state": "measured",
+   "value": 996,
+   "unit": "invocations per genuine catch",
+   "n": 15,
+   "basis": "L1 whole-round bracket ÷ median per-invocation overhead: how many invocations one genuine early catch has to pay for",
+   "numeratorMs": 744477,
+   "denominatorMsPerInvocation": 748,
+   "sourceRefs": [
+    {
+     "kind": "derived",
+     "source": "this artifact",
+     "query": "l1_wholeRoundMs / perInvocationMs",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ]
+  },
+  "landedPerHour": {
+   "state": "unknown",
+   "value": null,
+   "unit": null,
+   "n": null,
+   "reason": "the early gate's effect on landed tasks/h is NOT measured, and ⛔ a faster gate is not evidence of it: the window carries 0 genuine early-caught reds, so no before/after landed/h contrast exists. The ms ledger above is critical-path time, not throughput.",
+   "sourceRefs": [
+    {
+     "kind": "carrier",
+     "source": ".quay/fan-in-step-trace.jsonl|.quay/per-task-suite-records.jsonl",
+     "query": "no carrier pairs the early gate with a landed/h reading",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "substitutedBy": null,
+   "warning": "do not read netBenefit.observedNetMs as a throughput claim"
+  }
+ },
+ "distVsSource": {
+  "state": "measured",
+  "value": "source",
+  "unit": "artifact kind",
+  "n": 4,
+  "readers": [
+   {
+    "id": "run_early_gate.registry",
+    "hit": true,
+    "text": "local _reg=\"${repo_root}/plugin/scripts/runner-static-gate.ts\""
+   },
+   {
+    "id": "test.sh.sources",
+    "hit": true,
+    "text": "source \"${repo_root}/plugin/scripts/runner-static-gate.ts\""
+   }
+  ],
+  "sourceSha256": {
+   "scripts/test.sh": "f6700c6216c1739969efc97f96b97a5cff0e65bb5181ae52a78df7d9ba534596",
+   "plugin/scripts/runner-static-gate.ts": "abba9c1189f4ec7dab8e9580db5ec57a2e6091075da8d3b9cb07fc0887e7f3d6",
+   "plugin/scripts/checker-cost-lib.sh": "774a6586ce597b6a6d43fca1f009cd1af7e19ceab7f4f6485a7062b36e5c0bcb"
+  },
+  "negativeControl": {
+   "vendoredBundle": "plugin/vendor/quay/dist/quay.js",
+   "vendoredBundleSha256": "85b13524c9069ed311ae76ad925c3f74a559dbf6e65b6a310676eb3d5231880e",
+   "vendoredBundleContainsRunEarlyGate": false,
+   "vendoredNativeContainsRunEarlyGate": false,
+   "pluginScriptsDistPresent": false,
+   "why": "if the early gate were executed from a built bundle, run_early_gate would appear in one of the vendored dist files, or plugin/scripts/dist would hold a compiled runner; neither is true, so the runtime is the checked-in source"
+  },
+  "sourceRefs": [
+   {
+    "kind": "code",
+    "source": "scripts/test.sh",
+    "query": "source … runner-static-gate.ts",
+    "observedAt": "2026-12-20T10:27:01Z"
+   },
+   {
+    "kind": "code",
+    "source": "plugin/scripts/runner-static-gate.ts",
+    "query": "_reg=\"${repo_root}/plugin/scripts/runner-static-gate.ts\"",
+    "observedAt": "2026-12-20T10:27:01Z"
+   },
+   {
+    "kind": "dist",
+    "source": "plugin/vendor/quay/dist/quay.js",
+    "query": "/run_early_gate/ (must be absent)",
+    "observedAt": "2026-12-20T10:27:01Z"
+   }
+  ]
+ },
+ "ac960Conflict": {
+  "items": [
+   {
+    "id": "C1-doc-conclusion",
+    "claim": "AC-960's artifact records conclusion=maintain",
+    "source": "docs/analysis/early-gate-replay.json",
+    "predicate": "failureDetection.conclusion === 'maintain'",
+    "reading": "maintain",
+    "status": "confirmed",
+    "relation": "agrees-with-doc",
+    "sourceRefs": [
+     {
+      "kind": "artifact",
+      "source": "docs/analysis/early-gate-replay.json",
+      "query": ".failureDetection.conclusion",
+      "observedAt": "2026-12-20T10:27:02Z"
+     }
+    ]
+   },
+   {
+    "id": "C2-doc-reason",
+    "claim": "the disposition names 'the mechanism lands, the default does not change'",
+    "source": "docs/analysis/early-gate-replay.json",
+    "predicate": "conclusionReason contains /the default does not change/",
+    "reading": "AC4's P50/P95 drop (≥50%) is met on these readings, but the production-default switch is held: the ratchet-case sample (n=4 real rounds, one task) and the import-case sample (n=1 historical case) are below the n≥5 the task body asks for before a throughput claim is CUT OVER. ⇒ conclusion=maintain; the mechanism lands, the default does not change on this evidence.",
+    "status": "confirmed",
+    "relation": "agrees-with-doc",
+    "sourceRefs": [
+     {
+      "kind": "artifact",
+      "source": "docs/analysis/early-gate-replay.json",
+      "query": ".failureDetection.conclusionReason",
+      "observedAt": "2026-12-20T10:27:02Z"
+     }
+    ]
+   },
+   {
+    "id": "C3-code-default-path",
+    "claim": "run_early_gate is entered unconditionally on the default full-suite path",
+    "source": "scripts/test.sh",
+    "predicate": "run_selected's entry calls run_early_gate with no condition",
+    "reading": "run_early_gate called at check_group_declarations; run_early_gate",
+    "status": "confirmed",
+    "relation": "contradicts-doc",
+    "sourceRefs": [
+     {
+      "kind": "code",
+      "source": "scripts/test.sh",
+      "query": "^\\s*check_group_declarations;\\s*run_early_gate",
+      "observedAt": "2026-12-20T10:27:02Z"
+     }
+    ]
+   },
+   {
+    "id": "C4-no-switch",
+    "claim": "a configuration switch exists that could have left the default 'unchanged'",
+    "source": ".quay/config.yml",
+    "predicate": "a non-comment key matching /early/i exists",
+    "reading": "0 config keys; the only in-code bypasses are QUAY_TEST_NESTED=1 with QUAY_TEST_NESTED_ROOT == repo_root and QUAY_TEST_SKIP_STATIC_CHECKS=1",
+    "status": "confirmed",
+    "relation": "contradicts-doc",
+    "sourceRefs": [
+     {
+      "kind": "config",
+      "source": ".quay/config.yml",
+      "query": "non-comment /early/i",
+      "observedAt": "2026-12-20T10:27:02Z"
+     },
+     {
+      "kind": "code",
+      "source": "plugin/scripts/runner-static-gate.ts",
+      "query": "run_early_gate early-return branches",
+      "observedAt": "2026-12-20T10:27:02Z"
+     }
+    ]
+   },
+   {
+    "id": "C5-same-commit",
+    "claim": "the SAME commit that recorded maintain also wired the default",
+    "source": "6cd92512838079612396cbf21057cb27e8966f23",
+    "predicate": "git show --name-only 6cd92512838079612396cbf21057cb27e8966f23 lists scripts/test.sh",
+    "reading": "scripts/test.sh is in that commit",
+    "status": "confirmed",
+    "relation": "contradicts-doc",
+    "sourceRefs": [
+     {
+      "kind": "git",
+      "source": "6cd92512838079612396cbf21057cb27e8966f23",
+      "query": "git show --name-only",
+      "observedAt": "2026-12-20T10:27:02Z"
+     }
+    ]
+   },
+   {
+    "id": "C6-ac960-clause",
+    "claim": "AC-960's own text forbids switching the production default under maintain",
+    "source": "tasks/gap-early-gate-ratchet-import-boundary.md",
+    "predicate": "body contains '未达到则结论必须为 maintain 且不得切换生产默认'",
+    "reading": "clause present",
+    "status": "confirmed",
+    "relation": "n-a",
+    "sourceRefs": [
+     {
+      "kind": "task",
+      "source": "tasks/gap-early-gate-ratchet-import-boundary.md",
+      "query": "verbatim clause",
+      "observedAt": "2026-12-20T10:27:02Z"
+     }
+    ]
+   },
+   {
+    "id": "C7-sample-floor",
+    "claim": "the maintain disposition rests on the task body's 'no enough samples ⇒ maintain' rule",
+    "source": "tasks/gap-early-gate-ratchet-import-boundary.md",
+    "predicate": "body contains '无足够样本则 maintain'",
+    "reading": "clause present",
+    "status": "confirmed",
+    "relation": "n-a",
+    "sourceRefs": [
+     {
+      "kind": "task",
+      "source": "tasks/gap-early-gate-ratchet-import-boundary.md",
+      "query": "verbatim clause",
+      "observedAt": "2026-12-20T10:27:02Z"
+     }
+    ]
+   },
+   {
+    "id": "C8-intent",
+    "claim": "whether 'maintain' was MEANT to cover the wiring decision (as opposed to only the metric claim)",
+    "source": "no carrier",
+    "predicate": "a recorded decision by a human/manager about the default",
+    "reading": null,
+    "status": "unknown",
+    "relation": "unknown",
+    "reason": "no carrier records who decided the default; the commit message and the artifact state contradictory things, and neither is a decision record",
+    "sourceRefs": []
+   }
+  ],
+  "contradictionCount": {
+   "state": "measured",
+   "value": 3,
+   "unit": "items that contradict the doc claim",
+   "n": 8,
+   "sourceRefs": [
+    {
+     "kind": "derived",
+     "source": "this artifact",
+     "query": "items with relation=contradicts-doc",
+     "observedAt": "2026-12-20T10:27:02Z"
+    }
+   ],
+   "contradicts": [
+    "C3-code-default-path",
+    "C4-no-switch",
+    "C5-same-commit"
+   ],
+   "agrees": [
+    "C1-doc-conclusion",
+    "C2-doc-reason"
+   ]
+  },
+  "contradictions": [
+   "C3-code-default-path",
+   "C4-no-switch",
+   "C5-same-commit"
+  ],
+  "agrees": [
+   "C1-doc-conclusion",
+   "C2-doc-reason"
+  ],
+  "landing": {
+   "commit": "6cd92512838079612396cbf21057cb27e8966f23",
+   "committedAt": "2026-12-11T08:34:27+08:00",
+   "followupCommit": "6c798e16e",
+   "wiredDefaultInSameCommit": true
+  },
+  "verdict": "CONFLICT CONFIRMED — the artifact records 'the mechanism lands, the default does not change', while the default DID change: run_early_gate is entered unconditionally on the default full-suite path, there is no config switch, and scripts/test.sh is in the very commit that recorded that sentence"
+ },
+ "initialFindings": [
+  {
+   "id": "F1",
+   "status": "hypothesis",
+   "finding": "The early gate's real benefit layer is L1 (worker pre-merge) — it has almost nothing to buy in L2/L3, where the same checker's verdict exists in the same invocation seconds later.",
+   "needsVerification": "a window containing at least one genuine import-graph red caught pre-merge"
+  },
+  {
+   "id": "F2",
+   "status": "hypothesis",
+   "finding": "The only red the early gate caught in 9 days (2026-12-14T02:45:28Z, 42ms) was most likely an environment error, not a ratchet violation — so the gate's production record is 'no genuine catches' rather than 'one catch'.",
+   "needsVerification": "checker-cost rows carry no exit code; the .git-less control reproduces an exit-2 red in ~90ms but the tree's state at run time is not recorded"
+  },
+  {
+   "id": "F3",
+   "status": "hypothesis",
+   "finding": "AC-960's 'the default does not change' sentence and the code disagree: the same commit wired run_early_gate into the default full-suite path, and no config switch exists.",
+   "needsVerification": "whether 'maintain' was meant to cover only the metric claim (no decision record exists)"
+  }
+ ],
+ "unknowns": [
+  {
+   "path": "earlyDetections.genuineReds",
+   "state": "unknown",
+   "reason": "the single red's cause is not carrier-witnessed (see misjudgmentRetries.falseReds): checker-cost.jsonl records verdict + ms only — no exit code, no stderr ⇒ a ratchet violation and an unreadable-tree error are the same row shape"
+  },
+  {
+   "path": "avoidedCost.perEventMs",
+   "state": "unknown",
+   "reason": "no genuine early-caught red exists in the window ⇒ the per-event avoided cost has no production witness. ⛔ It is NOT substituted by the brackets below: a bracket is a bound, and using one as the value would be exactly the inflation this task is auditing."
+  },
+  {
+   "path": "misjudgmentRetries.falseReds",
+   "state": "unknown",
+   "reason": "the cause of the single red is not witnessed by any carrier: checker-cost.jsonl records no exit code and no stderr. The tree it ran in has no .git NOW, and a no-.git control reproduces an exit-2 red in ~90 ms, but the tree may have had .git at run time ⇒ the CAUSE stays unknown (hard rule 4 corollary: an explanation is not a tested conclusion)."
+  },
+  {
+   "path": "netBenefit.landedPerHour",
+   "state": "unknown",
+   "reason": "the early gate's effect on landed tasks/h is NOT measured, and ⛔ a faster gate is not evidence of it: the window carries 0 genuine early-caught reds, so no before/after landed/h contrast exists. The ms ledger above is critical-path time, not throughput."
+  }
+ ],
+ "method": {
+  "definitions": {
+   "earlyRow": ".quay/checker-cost.jsonl row whose name starts with 'early-' (the recorder's DISTINCT name for an early-gate attempt — hard rule 3b: an early pass must not be readable as a full-gate pass)",
+   "sameRunPair": "an early-<checker> row and a <checker> row adjacent in time; the carrier has no run id, so pairing is by proximity and is used only as the L3 bracket",
+   "redRound": "a fan-in round (fan-in-step-trace, starting at step-begin merge-develop) containing at least one step-end ok=false"
+  },
+  "controls": [
+   {
+    "id": "no-git-tree",
+    "what": "run import-graph-check against an empty non-git directory",
+    "why": "tests the hypothesis behind the only observed early red: an unreadable tree produces exit 2 in ~90ms, vs 700–840ms for a genuine pass",
+    "rerun": "D=$(mktemp -d); node --experimental-strip-types plugin/scripts/import-graph-check.ts --root \"$D\"; echo $?"
+   },
+   {
+    "id": "vendored-dist-negative",
+    "what": "grep the vendored CLI bundles for run_early_gate",
+    "why": "if the early gate were executed from dist, it would be in a bundle; it is not ⇒ the runtime is the checked-in source"
+   }
+  ],
+  "limits": [
+   "task worktrees keep their own .quay/checker-cost.jsonl ⇒ worktree-layer readings are a SNAPSHOT and vanish with the worktree",
+   "checker-cost.jsonl has no run id and no exit code ⇒ early/final pairing is by time proximity, and a red's CAUSE cannot be read from the carrier",
+   "fan-in-step-trace.jsonl has no verdict content ⇒ a red round cannot be attributed to a specific checker from that carrier alone",
+   "the ms ledger is critical-path time; ⛔ it is not landed tasks/h"
+  ],
+  "reproduce": {
+   "rebuild": "node scripts/analysis/goal918-early-gate.mjs --rebuild --carriers <workspace>/.quay",
+   "check": "node scripts/analysis/goal918-early-gate.mjs --check --carriers <workspace>/.quay"
+  }
+ }
+}
