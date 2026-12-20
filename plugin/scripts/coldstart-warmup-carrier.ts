@@ -59,6 +59,28 @@
 // workspaces can be projected, `scheduling.reasons` NAMES why and `evaluated` goes false — the
 // criterion then reads NOT-EVALUATED (3), which is honest, ⛔ never a pass.
 //
+// ── THE ISOLATION + PREVIEW PROJECTIONS (`isolation` / `preview`, AC-1008) ───────────────────
+// AC-1008 reads TWO more blocks, each projected from a carrier that already exists:
+//
+//   isolation  ONE HOST-LEVEL coordinator run (`<hostRoot>/.quay/semantic-cache/warmup-projects/
+//              <runId>/run.json`) over three fixture workspaces, two of which drain normally and one
+//              whose extraction launcher fails every call. The coordinator records the failure on
+//              that workspace ONLY (`state` + a named `reason`) — the projection copies the row
+//              verbatim and the criterion reconciles it field by field. ⛔ `broken` is DERIVED
+//              (`state !== "completed"` AND a named reason); nothing here writes a failure into the
+//              run. `leakedCarriers` is a SCAN over the carrier files that really exist (symlinks
+//              followed), never a literal 0 — a value that cannot fail is not a measurement.
+//              ⛔ The isolation arm gets its OWN runId: a failed row inside the scale/production run
+//              would move AC-994's and AC-1005's readings, which are other criteria's business.
+//
+//   preview    A healthy workspace's own `quay-report-preview/v1` revision
+//              (`<ws>/.quay/reports/previews/<revisionId>.json`), BUILT through the production path
+//              (`buildReportPreview`, which by construction never touches `latest.json`) and read
+//              back through `latestPreview`. ⛔ `partialAccess.preview` is not a substitute: it has
+//              no `warmupSnapshotId`, no seven-key coverage partition and no `formalPublication`.
+//              `workspaceScope` is REQUIRED (the criterion locates the owner root through it) and the
+//              producer NAMES its absence rather than trusting the criterion's silent skip.
+//
 // ── THE FOUR-STATE DISCIPLINE (硬规则 3b) ─────────────────────────────────────────────────────
 //   · `evaluated:true` + every reading true  → the criteria can pass.
 //   · `evaluated:false` + `reason` naming each false reading → the carrier is WRITTEN (the reading
@@ -85,7 +107,8 @@
 //        [--workspace <root> ...]                      (production arm roots; default = fixtures)
 //        [--batch-size 10] [--concurrency 4,8,16] \
 //        [--scale-sections 160] [--production-sections 24] [--interval-minutes <N>] \
-//        [--no-scale-runs] [--no-production-run] [--json]
+//        [--isolation-sections <N>] [--isolation-concurrency <N>] \
+//        [--no-scale-runs] [--no-production-run] [--no-isolation-run] [--json]
 //   node --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --read [--root <dir>] [--json]
 //
 // Exit: 0 = carrier written and every reading holds; 1 = carrier written with FALSE readings (each
@@ -101,6 +124,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import {
   createProjectsRun,
   canonicalizeProjectsManifest,
+  projectsRunFile,
   readProjectsManifest,
   readProjectsRun,
   readWarmupRun,
@@ -116,7 +140,7 @@ import {
   executeReportRun,
   resolveExtractionNamespace,
 } from "../../packages/quay/src/report/report-service.ts";
-import { readLatest, readReport } from "../../packages/quay/src/report/report-run-store.ts";
+import { latestPreview, readLatest, readReport, type CarrierState } from "../../packages/quay/src/report/report-run-store.ts";
 import { readFrozenSnapshot } from "../../packages/quay/src/report/report-snapshot.ts";
 import { verifyClaims, type ModelCall } from "../../packages/quay/src/report/report-map-reduce.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE } from "../../packages/quay/src/report/report-model-call.ts";
@@ -237,6 +261,79 @@ export interface ColdstartScheduling {
   reasons: string[];
 }
 
+// ── the ISOLATION projection (AC-1008, the task/cache/failure half) ─────────────────────────
+// AC-1008 re-opens `isolation.runDoc` — the HOST-LEVEL coordinator run document — and reconciles
+// every listed workspace's `state` / `reason` against it, then re-checks the isolation PROPERTIES:
+// distinct scopes and roots, ≥1 workspace really recorded as broken, healthy rows complete, no
+// carrier recorded under another workspace's root, and a leak count that is a SCANNED integer.
+//
+// ⛔ Every field below is read back out of the coordinator's own run document — the carrier does
+// not invent a state, and it never re-spells a reason the coordinator wrote. A workspace whose
+// reading is absent is `null`, never a placeholder: an absent `workspaceScope` makes the criterion
+// exit 3 (NOT-EVALUATED), which is the honest state and ⛔ never a pass.
+export interface ColdstartIsolationWorkspace {
+  name: string;
+  /** The coordinator's `realRoot` — symlink aliases already collapsed, so 「same root」 is decidable. */
+  root: string;
+  /** `row.snapshot.workspaceScope`; `null` ⇔ the coordinator froze no snapshot for this workspace. */
+  workspaceScope: string | null;
+  /** `row.state`, verbatim. */
+  state: string;
+  /** `row.reason`, verbatim (`null` for a healthy workspace). ⛔ never re-worded here. */
+  reason: string | null;
+  /** Derived: a non-completed state WITH a named reason — 「broken」 is not a field the coordinator has. */
+  broken: boolean;
+  /** `row.progress.coverageComplete === true`. */
+  coverageComplete: boolean;
+  /** Carrier files that REALLY exist under this workspace's own root (previews + this warmup run's
+   *  run.json / snapshot.json / journal.jsonl). */
+  carrierRoots: string[];
+}
+
+export interface ColdstartIsolation {
+  /** Path of the coordinator run document, RELATIVE to the carrier root (the criterion reads it from
+   *  its own cwd). `null` ⇔ the run document was never written — NOT-EVALUATED downstream. */
+  runDoc: string | null;
+  workspaces: ColdstartIsolationWorkspace[];
+  /** How many of the carriers above RESOLVE (symlinks followed) under ANOTHER workspace's root.
+   *  `null` ⇔ the scan could not be taken. ⛔ This is a scan result, never a written-down `0`:
+   *  a value that cannot fail is not a measurement (硬规则 4). */
+  leakedCarriers: number | null;
+  reasons: string[];
+}
+
+// ── the PREVIEW projection (AC-1008, the warmup-preview binding half) ───────────────────────
+// AC-1008 opens `<owner.root>/.quay/reports/previews/<revisionId>.json` and compares this block to
+// it field by field. ⛔ `partialAccess.preview` is NOT a substitute: it carries no
+// `warmupSnapshotId`, no seven-key coverage partition and no `formalPublication`.
+export interface ColdstartPreviewCoverage {
+  eligible: number;
+  covered: number;
+  pending: number;
+  deferred: number;
+  failed: number;
+  tombstoned: number;
+  dangling: number;
+  ratio: number;
+}
+
+export interface ColdstartPreview {
+  /** `prev:<64 hex>` — the revision's content address. */
+  revisionId: string | null;
+  /** `warmup-snap:<64 hex>` — the frozen snapshot the revision is bound to. */
+  warmupSnapshotId: string | null;
+  /** The workspace scope that LOCATES the owner root. The criterion silently skips the cross-file
+   *  reconciliation when this is absent, so the producer names the absence instead of relying on it. */
+  workspaceScope: string | null;
+  provisional: boolean | null;
+  /** Did building the preview move the FORMAL `latest` pointer? Derived from the pointer state
+   *  before/after (see `previewMovedLatest`), ⛔ never a written-down `false`. */
+  movedLatest: boolean | null;
+  formalPublication: { requiredBeforeLatest: string[] } | null;
+  coverage: ColdstartPreviewCoverage | null;
+  reasons: string[];
+}
+
 export interface ColdstartCarrier {
   schema: typeof COLDSTART_CARRIER_SCHEMA;
   goal: typeof COLDSTART_CARRIER_GOAL;
@@ -316,6 +413,15 @@ export interface ColdstartCarrier {
    *  empty (with `reasons`) when nothing could be projected, so a consumer can tell
    *  「no reading」 from 「a reading that holds」. */
   scheduling: ColdstartScheduling;
+  /** AC-1008's task/cache/FAILURE isolation reading, projected from ONE host-level coordinator run
+   *  whose workspaces fail independently. Always present; `workspaces` is empty (with `reasons`)
+   *  when nothing could be projected, so a consumer can tell 「no reading」 from 「a reading that
+   *  holds」. */
+  isolation: ColdstartIsolation;
+  /** AC-1008's warmup-preview binding, projected from a healthy workspace's own
+   *  `quay-report-preview/v1` revision file. `null` ⇔ no revision could be read, which the
+   *  criterion reads as NOT-EVALUATED (3) — ⛔ never a half-filled block. */
+  preview: ColdstartPreview | null;
   evaluated: boolean;
   reason: string | null;
 }
@@ -347,6 +453,15 @@ export interface ColdstartOptions {
   productionConcurrency?: number;
   runScale?: boolean;
   runProduction?: boolean;
+  /** Run the AC-1008 ISOLATION arm (a second, INDEPENDENT coordinated run over three workspaces
+   *  where one really fails). Default true. */
+  runIsolation?: boolean;
+  /** Sections per fixture workspace in the isolation arm (default = `scaleSectionsPerWorkspace`, so
+   *  the two readings move together and the projection is demonstrably derived from the fixture). */
+  isolationSectionsPerWorkspace?: number;
+  /** The isolation arm's declared concurrency (default 4: the drain's round window is
+   *  `batchSize × C`, so the healthy workspaces still take several rounds). */
+  isolationConcurrency?: number;
   /** THE PRODUCTION MODEL SEAM. Default = the real launcher (`makeWarmupDrainCallFn`). A test
    *  passes the controlled drain and the carrier then records `callSource` accordingly. */
   productionCallFn?: (ws: { name: string; realRoot: string }) => WarmupCallFn;
@@ -666,6 +781,254 @@ export function projectScheduling(arm: ColdstartRunReading | null, batchSize: nu
   return { arm: arm.arm, concurrency: arm.concurrency, batchSize, runId: arm.runId, workspaces, reasons };
 }
 
+// ── the ISOLATION + PREVIEW projections (AC-1008) ───────────────────────────────────────────
+/** The one fixture workspace in the isolation arm whose extraction launcher fails. Named once. */
+export const ISOLATION_BROKEN_WORKSPACE = "iso-broken";
+
+/** A launcher whose every call fails, with a NAMED reason. This is how a real project breaks — an
+ *  unauthorised / crashed Claude profile: its own extraction never lands, while the other projects
+ *  in the same coordinated run are untouched. ⛔ The carrier never writes `broken:true` itself; the
+ *  coordinator records the state and the reason from its own drain, and the projection copies them. */
+export function failingIsolationCallFn(reason: string): WarmupCallFn {
+  return async () => ({
+    ok: false,
+    body: null,
+    reason,
+    status: null,
+    usage: { turns: null, durationMs: null, costUsd: null },
+    argv: null,
+    wallMs: 0,
+  });
+}
+
+/** Every carrier file that REALLY exists under one workspace's own root: its preview revisions plus
+ *  the run.json / snapshot.json / journal.jsonl of the warmup run the coordinator recorded. */
+function workspaceCarrierPaths(wsRoot: string, warmupRunId: string | null): string[] {
+  const out: string[] = [];
+  const previews = path.join(wsRoot, ".quay", "reports", "previews");
+  try {
+    for (const name of fs.readdirSync(previews).sort()) if (name.endsWith(".json")) out.push(path.join(previews, name));
+  } catch {
+    /* a workspace with no preview tree simply has no preview carriers */
+  }
+  if (typeof warmupRunId === "string" && warmupRunId.trim() !== "") {
+    const dir = path.join(wsRoot, ".quay", "semantic-cache", "warmup", warmupRunId);
+    for (const name of ["run.json", "snapshot.json", "journal.jsonl"]) {
+      const file = path.join(dir, name);
+      if (fs.existsSync(file)) out.push(file);
+    }
+  }
+  return out;
+}
+
+/** Did building a preview move the FORMAL `latest` pointer? `PreviewLatestReading.movedByPreview` is
+ *  a constant `false` (a value that cannot be true is not a measurement — 硬规则 4), so the reading
+ *  is the pointer STATE taken before and after the build. ONE derivation, used by both the
+ *  production arm's `partialAccess.preview` and AC-1008's `preview` block. */
+export function previewMovedLatest(before: CarrierState, after: CarrierState): boolean {
+  return before !== after;
+}
+
+/** Project ONE host-level coordinator run into AC-1008's `isolation` block. Every field is read back
+ *  out of the run document the criterion itself re-opens; the leak count is a SCAN over the carrier
+ *  files that really exist (symlinks followed), ⛔ never a written-down 0. */
+export function projectIsolation(input: { carrierRoot: string; hostRoot: string; runId: string }): ColdstartIsolation {
+  const reasons: string[] = [];
+  const runDocAbs = projectsRunFile(input.hostRoot, input.runId);
+  // RELATIVE to the carrier root, because the criterion opens it from its own cwd (the carrier's
+  // root). An absolute path baked at produce time points into the wrong tree the moment the carrier
+  // is read from a worktree / a copy.
+  const runDoc = path.relative(input.carrierRoot, runDocAbs) || runDocAbs;
+  const read = readProjectsRun(input.hostRoot, input.runId);
+  const run = read.run;
+  if (!run) {
+    reasons.push(`the isolation coordinator run document is ${read.present ? `unreadable (${read.error ?? "unknown reason"})` : "absent"} at ${runDoc}`);
+    return { runDoc: null, workspaces: [], leakedCarriers: null, reasons };
+  }
+  const rows = Array.isArray(run.workspaces) ? run.workspaces : [];
+  if (rows.length < 2) reasons.push(`the isolation run carries ${rows.length} workspace row(s) — a multi-workspace isolation reading needs at least 2`);
+
+  const workspaces: ColdstartIsolationWorkspace[] = rows.map((row) => {
+    const scope = row.snapshot?.workspaceScope;
+    const hasScope = typeof scope === "string" && scope.trim() !== "";
+    if (!hasScope) {
+      // ⛔ NOT-EVALUATED, never a placeholder: the criterion locates the owner root THROUGH this
+      // value, so a made-up scope would make an unprojectable run read as a pass.
+      reasons.push(`workspace ${String(row.name)}: the coordinator run froze no workspaceScope — the preview cannot be matched to an owner root (⛔ not filled with a placeholder)`);
+    }
+    const state = String(row.state ?? "");
+    const reason = row.reason === undefined || row.reason === null ? null : String(row.reason);
+    return {
+      name: String(row.name),
+      root: String(row.realRoot),
+      workspaceScope: hasScope ? String(scope) : null,
+      state,
+      reason,
+      broken: state !== "completed" && reason !== null && reason.trim() !== "",
+      coverageComplete: row.progress?.coverageComplete === true,
+      carrierRoots: workspaceCarrierPaths(String(row.realRoot), row.warmupRunId),
+    };
+  });
+
+  // ── THE LEAK SCAN ──────────────────────────────────────────────────────────────────────────
+  // Every carrier these workspaces really have on disk, RESOLVED (symlinks followed), must land
+  // inside its OWN workspace root. A healthy run scans to 0; a workspace root symlinked into another
+  // run's tree scans to a positive count. ⛔ `leakedCarriers: 0` is this scan's result, never a
+  // literal — a constant 0 would satisfy the criterion without measuring anything (硬规则 4).
+  let leakedCarriers = 0;
+  let scanEvaluated = true;
+  const roots = workspaces.map((ws) => path.resolve(ws.root));
+  for (const [index, ws] of workspaces.entries()) {
+    for (const carrier of ws.carrierRoots) {
+      let resolved: string;
+      try {
+        resolved = fs.realpathSync(carrier);
+      } catch (error) {
+        scanEvaluated = false;
+        reasons.push(`workspace ${ws.name}: carrier ${carrier} could not be resolved (${(error as Error).message})`);
+        continue;
+      }
+      for (const [other, otherRoot] of roots.entries()) {
+        if (other === index) continue;
+        if (resolved === otherRoot || resolved.startsWith(otherRoot + path.sep)) leakedCarriers += 1;
+      }
+    }
+  }
+
+  return { runDoc, workspaces, leakedCarriers: scanEvaluated ? leakedCarriers : null, reasons };
+}
+
+/** Project ONE healthy workspace's preview revision into AC-1008's `preview` block. The revision is
+ *  BUILT through the production path (`buildReportPreview`, which never touches `latest.json`) and
+ *  then read back through `latestPreview`, so 「declared」 and 「stored」 are the same reading taken
+ *  twice. ⛔ Nothing here is derived from `partialAccess.preview`, which carries neither the frozen
+ *  snapshot id nor the seven-key coverage partition. */
+export function projectPreview(input: { name: string; root: string; warmupRunId: string; log?: (line: string) => void }): { preview: ColdstartPreview | null; reasons: string[] } {
+  const reasons: string[] = [];
+  const latestBefore = readLatest(input.root).state;
+  const built = buildReportPreview({ root: input.root, warmupRunId: input.warmupRunId, write: true });
+  const latestAfter = readLatest(input.root).state;
+  input.log?.(`[isolation] preview ${built.revisionId ?? "none"} state=${built.state} latest=${latestBefore}→${latestAfter}`);
+  if (built.preview === null || built.revisionId === null) {
+    reasons.push(`workspace ${input.name}: no provisional preview revision could be built from warmup run ${input.warmupRunId} (state=${built.state}${built.reason ? `: ${built.reason}` : ""})`);
+    return { preview: null, reasons };
+  }
+  const readBack = latestPreview(input.root, { warmupRunId: input.warmupRunId });
+  const rev = readBack.preview;
+  if (rev === null) {
+    reasons.push(`workspace ${input.name}: preview revision ${built.revisionId} is not readable back (${readBack.state}${readBack.reason ? `: ${readBack.reason}` : ""})`);
+    return { preview: null, reasons };
+  }
+
+  // The criterion SILENTLY SKIPS the cross-file reconciliation when `workspaceScope` is absent, so
+  // the producer must name the absence rather than let the judge's weakness read as a pass.
+  const scope = typeof rev.workspaceScope === "string" && rev.workspaceScope.trim() !== "" ? rev.workspaceScope : null;
+  if (scope === null) reasons.push(`workspace ${input.name}: the preview revision carries no workspaceScope — the owner root cannot be located (the criterion would silently skip the reconciliation)`);
+  if (!/^warmup-snap:[0-9a-f]{64}$/.test(String(rev.warmupSnapshotId))) reasons.push(`workspace ${input.name}: the preview revision's warmupSnapshotId ${JSON.stringify(rev.warmupSnapshotId)} is not a frozen snapshot id`);
+
+  const coverage: ColdstartPreviewCoverage = {
+    eligible: rev.coverage.eligible,
+    covered: rev.coverage.covered,
+    pending: rev.coverage.pending,
+    deferred: rev.coverage.deferred,
+    failed: rev.coverage.failed,
+    tombstoned: rev.coverage.tombstoned,
+    dangling: rev.coverage.dangling,
+    ratio: rev.coverage.ratio,
+  };
+  // The producer re-checks the partition it is about to publish: the criterion checks it too, but a
+  // reading that only the JUDGE knows is broken must not be written as if it held.
+  const sum = coverage.covered + coverage.pending + coverage.deferred + coverage.failed + coverage.tombstoned + coverage.dangling;
+  if (sum !== coverage.eligible) reasons.push(`workspace ${input.name}: the preview coverage does not close — ${sum} != ${coverage.eligible}`);
+  const ratio = coverage.eligible === 0 ? 1 : coverage.covered / coverage.eligible;
+  if (Math.abs(coverage.ratio - ratio) > 1e-9) reasons.push(`workspace ${input.name}: the preview ratio ${coverage.ratio} disagrees with covered/eligible ${ratio}`);
+
+  return {
+    preview: {
+      revisionId: rev.revisionId,
+      warmupSnapshotId: rev.warmupSnapshotId,
+      workspaceScope: scope,
+      provisional: rev.provisional === true,
+      // ⛔ `built.latest.movedByPreview` is a constant; the POINTER state is the measurement.
+      movedLatest: previewMovedLatest(latestBefore, latestAfter),
+      formalPublication: { requiredBeforeLatest: [...(rev.formalPublication?.requiredBeforeLatest ?? [])] },
+      coverage,
+      reasons,
+    },
+    reasons,
+  };
+}
+
+/** Run AC-1008's isolation arm: ONE independent host-level coordinated run over three fixture
+ *  workspaces, two of which drain normally and one whose extraction launcher fails every call. The
+ *  coordinator records the failure on that workspace ONLY (its own `state` + named `reason`); the
+ *  other two complete — which is the property being measured, not assumed.
+ *
+ *  ⛔ This is a SEPARATE runId from `warmup` / `scheduling`: a `failed` row inside the scale or
+ *  production run would change AC-994's and AC-1005's readings, which are other criteria's
+ *  business. The isolation arm only feeds `isolation` + `preview`. */
+async function runIsolationArm(opts: {
+  carrierRoot: string;
+  armDir: string;
+  sourceRoot: string;
+  sections: number;
+  concurrency: number;
+  batchSize: number;
+  runId: string;
+  now: () => Date;
+  log: (line: string) => void;
+}): Promise<{ isolation: ColdstartIsolation; preview: ColdstartPreview | null; reasons: string[] }> {
+  const reasons: string[] = [];
+  const workspaces = [
+    { name: "iso-a", root: path.join(opts.armDir, "ws-a") },
+    { name: "iso-b", root: path.join(opts.armDir, "ws-b") },
+    { name: ISOLATION_BROKEN_WORKSPACE, root: path.join(opts.armDir, "ws-broken") },
+  ];
+  for (const ws of workspaces) {
+    writeFixtureWorkspace({ root: ws.root, sourceRoot: opts.sourceRoot, sections: opts.sections, label: ws.name.replace(/^iso-/, ""), maxConcurrency: opts.concurrency });
+  }
+  const hostRoot = path.join(opts.armDir, "host");
+  const manifestPath = path.join(opts.armDir, "manifest.json");
+  const empty = (why: string): { isolation: ColdstartIsolation; preview: ColdstartPreview | null; reasons: string[] } => {
+    reasons.push(why);
+    return { isolation: { runDoc: null, workspaces: [], leakedCarriers: null, reasons }, preview: null, reasons };
+  };
+  writeManifest(manifestPath, { workspaces, concurrency: opts.concurrency, batchSize: opts.batchSize });
+  const manifestRead = await readProjectsManifest(manifestPath);
+  if (!manifestRead.present || manifestRead.document === null) return empty(`the isolation manifest could not be read: ${manifestRead.error ?? "absent"}`);
+  const canonical = await canonicalizeProjectsManifest(manifestRead.document, { manifestPath });
+  if (!canonical.evaluated) return empty(`the isolation manifest is not usable: ${canonical.reason ?? "not evaluated"}`);
+
+  const created = createProjectsRun({ hostRoot, manifest: canonical, manifestPath, runId: opts.runId, batchSize: opts.batchSize, now: opts.now });
+  const outcome = await runWarmupCoordinator(hostRoot, created.runId, {
+    makeCallFn: (ws: { name: string }) =>
+      ws.name === ISOLATION_BROKEN_WORKSPACE
+        ? failingIsolationCallFn(`the extraction launcher for workspace ${ws.name} failed (isolation arm)`)
+        : controlledDrainCallFn(),
+    now: opts.now,
+  });
+  opts.log(`[isolation] run ${created.runId} state=${outcome.state} workspaces=${outcome.workspaces.map((w) => `${w.name}:${w.state}`).join(",")}`);
+
+  // The preview is bound to a workspace that COMPLETED — a broken workspace has no frozen set worth
+  // previewing, and binding the preview to it would make the owner lookup vacuous.
+  const run = readProjectsRun(hostRoot, created.runId).run;
+  const healthy = run?.workspaces.find((w) => w.state === "completed" && typeof w.warmupRunId === "string" && w.warmupRunId !== "") ?? null;
+  let preview: ColdstartPreview | null = null;
+  if (healthy === null) {
+    reasons.push(`the isolation run recorded no COMPLETED workspace with a warmup run — there is no owner to bind the preview to (states: ${(run?.workspaces ?? []).map((w) => `${w.name}:${w.state}`).join(", ") || "none"})`);
+  } else {
+    const projected = projectPreview({ name: healthy.name, root: healthy.realRoot, warmupRunId: String(healthy.warmupRunId), log: opts.log });
+    preview = projected.preview;
+    reasons.push(...projected.reasons);
+  }
+
+  // Projected AFTER the preview is written, so `carrierRoots` names the revision file that really
+  // exists at write time (a scan over a tree that predates its own write is not a reading).
+  const isolation = projectIsolation({ carrierRoot: opts.carrierRoot, hostRoot, runId: created.runId });
+  reasons.push(...isolation.reasons);
+  return { isolation, preview, reasons };
+}
+
 // ── the workspace task read (the production Provider ABI, as the coordinator reads it) ──────
 async function readWorkspaceTasksThroughProvider(root: string): Promise<TaskLike[]> {
   const { loadConfig } = await import("../../packages/quay/src/config.ts");
@@ -792,6 +1155,11 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
   // The production fixture is sized so ONE ROUND (batchSize × effective per-workspace concurrency)
   // cannot drain it: the interruption must leave real work, otherwise the resume proves nothing.
   const productionSections = Math.max(FIXTURE_SECTIONS.length * 2, Math.trunc(options.productionSectionsPerWorkspace ?? batchSize * 2 + FIXTURE_SECTIONS.length));
+  // The isolation arm reuses the SCALE fixture size by default: AC-1008's projection must be a
+  // DERIVED reading, so the two arms move together unless an operator sizes them apart.
+  const isolationSections = Math.max(FIXTURE_SECTIONS.length, Math.trunc(options.isolationSectionsPerWorkspace ?? scaleSections));
+  const isolationConcurrency = Math.max(1, Math.trunc(options.isolationConcurrency ?? 4));
+  const runIsolation = options.runIsolation !== false;
   const readTasks = options.readWorkspaceTasks ?? readWorkspaceTasksThroughProvider;
 
   const reasons: string[] = [];
@@ -922,7 +1290,7 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
             eligible: built.preview?.coverage.eligible ?? null,
             covered: built.preview?.coverage.covered ?? null,
             omitted: built.preview?.omissions.length ?? null,
-            movedLatest: built.latest.movedByPreview === false ? (latestAfterPreview.state === latestBefore.state ? false : true) : true,
+            movedLatest: previewMovedLatest(latestBefore.state, latestAfterPreview.state),
           };
           log(`[production] preview ${built.revisionId ?? "none"} state=${built.preview?.state ?? "none"} complete=${String(built.preview?.complete ?? null)} latest=${latestDuring}`);
         },
@@ -1047,6 +1415,39 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
       }
       log(`[production] formal report ${formal.runId}: phase=${executed.run.phase} modelCalls=${String(formal.modelCalls)} citationsValidated=${formal.citationsValidated}`);
     }
+
+    // ── ISOLATION ARM (AC-1008): one INDEPENDENT coordinated run, one workspace really failing ──
+    // ⛔ Its own runId: adding a `failed` row to the scale or production run would move AC-994's
+    // and AC-1005's readings, which are other criteria's business. This run feeds `isolation` +
+    // `preview` only, and is NOT listed under `runs[]` (every entry there must be complete).
+    let isolation: ColdstartIsolation = {
+      runDoc: null,
+      workspaces: [],
+      leakedCarriers: null,
+      reasons: runIsolation ? [] : ["the isolation arm was disabled (--no-isolation-run) — task/cache/failure isolation has no production reading"],
+    };
+    let previewBlock: ColdstartPreview | null = null;
+    if (runIsolation) {
+      const isolationArmDir = path.join(workDir, "isolation");
+      fs.rmSync(isolationArmDir, { recursive: true, force: true });
+      const projected = await runIsolationArm({
+        carrierRoot: path.dirname(path.dirname(outFile)),
+        armDir: isolationArmDir,
+        sourceRoot: root,
+        sections: isolationSections,
+        concurrency: isolationConcurrency,
+        batchSize,
+        runId: `coldstart-isolation-c${isolationConcurrency}-${stamp}`,
+        now,
+        log,
+      });
+      isolation = projected.isolation;
+      previewBlock = projected.preview;
+      log(`[isolation] projection workspaces=${isolation.workspaces.length} broken=${isolation.workspaces.filter((w) => w.broken).map((w) => w.name).join(",") || "none"} leaked=${String(isolation.leakedCarriers)} preview=${previewBlock?.revisionId ?? "none"}`);
+    }
+    reasons.push(...isolation.reasons.map((r) => `isolation: ${r}`));
+    if (previewBlock === null) reasons.push("isolation: no provisional preview revision could be read back — warmup preview binding has no production reading");
+    else reasons.push(...previewBlock.reasons.map((r) => `isolation: ${r}`));
 
     // ── the carrier (every reading derived; false ones NAMED) ─────────────────────────────────
     const allRuns = [...runs, ...(productionRun ? [productionRun] : [])];
@@ -1196,6 +1597,8 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
       report: reportReading,
       runs: allRuns,
       scheduling,
+      isolation,
+      preview: previewBlock,
       evaluated: false,
       reason: null,
     };
@@ -1212,7 +1615,14 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
       // An unprojected scheduling reading makes this carrier NOT a complete reading (AC-1005 would
       // read NOT-EVALUATED): `evaluated:true` must never travel without it.
       && scheduling.workspaces.length >= 2
-      && scheduling.reasons.length === 0;
+      && scheduling.reasons.length === 0
+      // Same discipline for AC-1008's two blocks: a projected workspace list of 2+ with no named
+      // false reading, and a preview revision that was really read back.
+      && isolation.workspaces.length >= 2
+      && isolation.reasons.length === 0
+      && isolation.leakedCarriers !== null
+      && previewBlock !== null
+      && previewBlock.reasons.length === 0;
     carrier.reason = carrier.evaluated ? null : [...new Set(reasons)].join(" | ");
 
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
@@ -1254,6 +1664,7 @@ function usage(): void {
     "Usage: coldstart-warmup-carrier.ts --run [--root <workspace>] [--out <path>] [--work-dir <dir>]\n" +
       "         [--workspace <root> ...] [--batch-size 10] [--concurrency 4,8,16]\n" +
       "         [--scale-sections N] [--production-sections N] [--interval-minutes N] [--no-scale-runs] [--no-production-run] [--json]\n" +
+      "         [--isolation-sections N] [--isolation-concurrency N] [--no-isolation-run]\n" +
       "       coldstart-warmup-carrier.ts --read [--root <dir>] [--out <path>] [--json]\n",
   );
 }
@@ -1299,6 +1710,9 @@ export async function main(argv: string[]): Promise<number> {
     ...(flagValue(args, "--interval-minutes") === undefined ? {} : { intervalMinutes: Number(flagValue(args, "--interval-minutes")) }),
     ...(args.includes("--no-scale-runs") ? { runScale: false } : {}),
     ...(args.includes("--no-production-run") ? { runProduction: false } : {}),
+    ...(args.includes("--no-isolation-run") ? { runIsolation: false } : {}),
+    ...(flagValue(args, "--isolation-sections") === undefined ? {} : { isolationSectionsPerWorkspace: Number(flagValue(args, "--isolation-sections")) }),
+    ...(flagValue(args, "--isolation-concurrency") === undefined ? {} : { isolationConcurrency: Number(flagValue(args, "--isolation-concurrency")) }),
   });
   if (json) {
     process.stdout.write(JSON.stringify({ command: "coldstart carrier run", evaluated: result.evaluated, written: result.written, path: result.path, error: result.error, carrier: result.carrier, reason: result.carrier?.reason ?? null }, null, 2) + "\n");
