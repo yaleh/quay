@@ -1970,6 +1970,13 @@ export interface ProfilesUpgradeResult {
   addedRoles: string[];
   /** Why nothing could be added — present iff `state === "refused"`. */
   reason: string | null;
+  /**
+   * The prefix ACTUALLY used for the added session names, or `null` when nothing was added (so
+   * "no name was needed" is never reported as some name, 硬规则 3b). ⛔ Not the caller's fallback:
+   * an existing carrier's own role names win over the workspace directory name, and a reading that
+   * echoed the fallback would misstate which rule produced the names on disk.
+   */
+  projectName: string | null;
 }
 
 function isPlainMapping(v: unknown): v is Record<string, unknown> {
@@ -1977,7 +1984,7 @@ function isPlainMapping(v: unknown): v is Record<string, unknown> {
 }
 
 function profilesUpgradeRefused(raw: string, reason: string): ProfilesUpgradeResult {
-  return { state: "refused", content: raw, addedProfiles: [], addedRoles: [], reason };
+  return { state: "refused", content: raw, addedProfiles: [], addedRoles: [], reason, projectName: null };
 }
 
 /**
@@ -2007,10 +2014,12 @@ export function deriveProfilesProjectName(roles: Record<string, unknown>): strin
  * Insert `block` (a YAML mapping body, already indented by two spaces) at the END of the top-level
  * mapping named `key`, preserving every existing byte.
  *
- * The block's end is found STRUCTURALLY, not by matching the next key's name: a top-level line is any
- * non-blank line whose first character is not whitespace (comments included — a `#` line is skipped
- * as content but does not end the mapping). Returns `null` when the mapping is absent or is written
- * inline (`key: {…}`), which the caller reports as a refusal rather than rewriting the user's line.
+ * The block's end is found STRUCTURALLY, not by matching the next key's name: any non-blank line
+ * whose first character is not whitespace ends the mapping — INCLUDING a column-0 `#` comment,
+ * which is the usual introducer of the NEXT top-level key (inserting before it keeps that comment
+ * attached to what it documents). Indented comment/blank lines are part of this mapping's tail.
+ * Returns `null` when the mapping is absent or is written inline (`key: {…}`), which the caller
+ * reports as a refusal rather than rewriting the user's line.
  */
 function insertAtEndOfTopLevelMapping(text: string, key: string, block: string): string | null {
   const lines = text.split("\n");
@@ -2097,7 +2106,7 @@ export function upgradeProfilesContent(
   }
   const missingRoles = REQUESTED_PROFILE_ROLES.filter((r) => !has(roles, r));
   if (missingRoles.length === 0) {
-    return { state: "unchanged", content: raw, addedProfiles: [], addedRoles: [], reason: null };
+    return { state: "unchanged", content: raw, addedProfiles: [], addedRoles: [], reason: null, projectName: null };
   }
 
   // The profile a new role points at. Phase 1 is an IDENTITY clone: `llm-default` inherits the
@@ -2193,7 +2202,7 @@ export function upgradeProfilesContent(
     );
   }
 
-  return { state: "upgraded", content, addedProfiles, addedRoles: [...missingRoles], reason: null };
+  return { state: "upgraded", content, addedProfiles, addedRoles: [...missingRoles], reason: null, projectName: project };
 }
 
 /** The same upgrade against a REAL workspace file — the only place that reads/writes disk. */
@@ -2202,7 +2211,6 @@ export interface ProfilesUpgradeReading extends Omit<ProfilesUpgradeResult, "sta
    *  otherwise. Every value is a distinct fact (硬规则 3), never a boolean. */
   state: ProfilesUpgradeState | "created";
   path: string;
-  projectName: string;
   /** True when a NON-dry run changed the file (created or upgraded). */
   wrote: boolean;
 }
@@ -2250,7 +2258,6 @@ export function upgradeProfilesCarrier(
     ...result,
     state: result.state,
     path: carrierPath,
-    projectName,
     wrote,
   };
 }
@@ -3091,11 +3098,20 @@ export interface InitReport {
   /**
    * What the comment-preserving `.quay/profiles.yml` carrier upgrade did (GOAL-923 S5) — absent on
    * outcomes that never reach the carrier step, and `null` is not a stand-in for "unchanged"
-   * (the reading carries its own four states).
+   * (the reading carries its own four states). ⛔ `content` is dropped here for the same reason the
+   * config text is: `--json` carries one document, and the full carrier is only useful under
+   * `--dry-run` (where `content` is supplied at the top level).
    */
-  profilesUpgrade?: ProfilesUpgradeReading;
+  profilesUpgrade?: Omit<ProfilesUpgradeReading, "content">;
   /** The generated config text — present only in a dry run (nothing else has a use for the bytes). */
   content?: string;
+}
+
+/** Drop the carrier text from the JSON report (the reading's facts are the answer; the bytes are
+ *  only useful in a dry run, where the generated config text rides `content` at the top level). */
+function profilesUpgradeWithoutContent(p: ProfilesUpgradeReading): Omit<ProfilesUpgradeReading, "content"> {
+  const { content: _carrierText, ...rest } = p;
+  return rest;
 }
 
 /**
@@ -3134,7 +3150,7 @@ export function buildInitReport(result: InitResult, o: { dryRun: boolean }): Ini
     deliverySurfaceAdded: result.deliverySurfaceAdded ?? [],
     pluginLink: result.pluginLink,
     docBranchInvariant: result.docBranchInvariant,
-    ...(result.profilesUpgrade !== undefined ? { profilesUpgrade: result.profilesUpgrade } : {}),
+    ...(result.profilesUpgrade !== undefined ? { profilesUpgrade: profilesUpgradeWithoutContent(result.profilesUpgrade) } : {}),
     ...(o.dryRun ? { content: result.content } : {}),
   };
 }
