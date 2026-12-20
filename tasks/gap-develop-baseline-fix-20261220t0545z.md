@@ -27,13 +27,52 @@ develop 基线已经连续 **3** 次求值非 clean（起点 `2026-12-20T05:45:3
 修掉 develop 基线：要么让上面列出的红测试在 develop 上变绿（改代码 / 改成正确断言），要么修好基线评估本身（`not-evaluated` 的成因见上方）。修好之后的下一次真实求值会把 `.quay/develop-red-set.json` 写成`state: "clean"` 且 `consecutiveNonClean: 0`，本优先信号随之消失。
 ⛔ 不要为同一连续段再立第二条任务：载体在 `prioritySignal.taskId` 里记住这一条，重复的轮次只会写 `already-filed`。
 
+## 根因与修复（worker 落地记录）
+红**不是** artifact 缺失、也不是实验读数变了，而是 **carrier 解析口径与 AC-967 的判据分叉**（硬规则 3b：一个「读错对象」的判定，其红与「真的没锚定」同形）。
+
+根因链（每一环都有本轮读数）：
+1. `(e9)` 断言每条实验 AC 的 `carrierStatus === "done"`；它读到的是 `buildExperiments()` 的输出。
+2. `buildExperiments()` 原来按 `taskFacts.filter(goalAc === ac).sort(id)` 取 **`carriers[0]`**（字母序第一个），再要求**它**是 `done`。
+3. 但 `goal_ac` 是**多任务共享**的：实测十条实验 AC 里 **5 条**有 ≥2 个声明者（AC-958/959/960/964/966）。AC-959 的字母序第一个是 `gap-prompt-selector-realworld`（`todo`），其真实载体 `gap-selector-fastpath-deterministic-replay` 是 `done` ⇒ 整块 `experiments.evaluated` 被翻成 false ⇒ `(e9)` 红。
+4. **判据正本不是排序**：AC-967 的 criterion 写的是 `linked.some(t => field(t,'status') === 'done')`（「至少一个 done 载体」）；`plugin/scripts/goal-driver.ts` 的 `acCarrierGate()` 同样用 `linked.some(t => t.status === DONE)`。只有 `throughput-ab.ts` 这一处把「锚定」实现成了「首个声明者 done」。
+
+修法（任务体允许的「改代码 / 改成正确断言」）：让 producer 与 AC-967 / `acCarrierGate` 同口径——
+- 载体选 **done 的声明者**优先（`doneCarrier ?? carriers[0]`），`carrierTaskId` 因此指向真正锚定读数的那个任务；
+- `carrierDone` 取自**声明者集合**（`doneCarrier !== null`），不再是「第一个」的状态。
+
+**兄弟实例（硬规则 5b）**：`carriers[0]` 这种「取第一个」在 `throughput-ab.ts` 里只此一处（`grep -n 'carriers\[0\]'` 命中 1 处，即被改的这行）；同文件其余 `goalAc` 使用点只有 `readTaskFactsSync()` 的字段读取（`:2076`）与 reason token（`:329`），不含载体选择。仓库内其它 `goalAc` 消费者（`goal-driver.ts` 的 `acCarrierGate` / `goal-filing-chain-audit.ts`）**本来就**是 `some(done)` / 「任一 done 即 backed」口径，无需改。
+
 ## Touches
 - tasks/gap-develop-baseline-fix-20261220t0545z.md
 - plugin/test/throughput-ab.test.mjs
+- plugin/scripts/throughput-ab.ts
 
 ## AC（draft）
-- [ ] `node --test <上面列出的红文件>` 在 develop 上全绿（待本任务）
+- [x] `node --test <上面列出的红文件>` 在 develop 上全绿（待本任务）
 - [ ] `.quay/develop-red-set.json` 的下一次真实求值写出 `state: "clean"` 且 `consecutiveNonClean: 0`（待外部）
 
 ## DoD（draft）
 - [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线（待外部）
+
+## Evidence
+本轮读数（worktree `gap-develop-baseline-fix-20261220t0545z`，fork point = develop `a7487bced`）：
+
+- **A（修复前，负控）**：`git stash push -- plugin/scripts/throughput-ab.ts` 后
+  `node --test --test-name-pattern="e9" plugin/test/throughput-ab.test.mjs` ⇒
+  `✖ (e9) … AC-959: its goal_ac carrier task must be done for AC-967 / 'todo' !== 'done'`，与 develop 红集记录的失败逐字一致。
+- **B（修复后）**：同一命令 ⇒ `✔ (e9)`；`node --test plugin/test/throughput-ab.test.mjs` ⇒
+  `ℹ tests 71 / ℹ pass 71 / ℹ fail 0`。
+- **新增回归（同测试内对照，硬规则 4 推论三）**：`(e9b)` 在 fixture 里插一个**字母序更靠前**的 `todo` 声明者
+  （`aaa-second-claimant` < `carrier-ac-959`），断言块仍 `evaluated:true`、`carrierTaskId === "carrier-ac-959"`、
+  `notEvaluated` 为空。负控下 `(e9b)` 同样红（`'todo' !== 'done'`）⇒ 该断言不是恒真。
+- **判据正本对照**：AC-967 criterion 的 `linked.some(status==='done')`、`goal-driver.ts:608-617` `acCarrierGate()`
+  的 `linked.some(...DONE)` —— 本次修法把 producer 对齐到既有正本，不是新造口径。
+- **红集成因分解**：`buildExperiments({root: REPO_ROOT})` 对 AC-959 选的载体由
+  `gap-prompt-selector-realworld(todo)` 改为 `gap-selector-fastpath-deterministic-replay(done)`；
+  其余 9 条 AC 的选择不变（它们本来就排到 done 的声明者，属于「字母序运气」，`(e9b)` 把这份运气钉成断言）。
+
+未取读数：`.quay/develop-red-set.json` 的下一次真实求值由 fan-in 之后的 `worker-driver.ts --mechanical-fan-in` 写；
+per-task worker 结构上不产生该读数（见 AC2 / DoD 的 `（待外部）`）。
+
+## ADR-007 暗轴
+- 该轴仍暗,理由:本任务只改 `throughput-ab.ts` 里一个载体**选择谓词**（首个声明者 → 任一 done 声明者）并补一条同测试内回归，未新增/删除模块、未改 import 图或包边界，因此没有可测的 L_D/L_G 增量。
