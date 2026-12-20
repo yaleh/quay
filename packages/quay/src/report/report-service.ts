@@ -48,7 +48,7 @@ import {
 } from "../core/semantic-warmup-carriers.ts";
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { diffSnapshotToTasks, freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, sha256Hex, REPORT_LAYOUT, type FrozenSnapshot, type SnapshotDiff, type SnapshotReadState } from "./report-snapshot.ts";
 import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-planner.ts";
@@ -944,21 +944,30 @@ export interface ProducerBinding {
   rule: string;
 }
 
-/** Read the carrier producer's identity from the carrier's own `root`. Never throws: an absent file,
- *  an unusable git, or a non-blob answer all become `null` + the named reason, with the block intact
+/** Read the carrier producer's identity from the carrier's own `root`. Never throws: an absent file
+ *  or an unusable reading becomes `null` + the named reason, with the block intact
  *  （「读不到」 ≠ 「没有这个块」—— the omission is exactly the legacy shape AC-1012 forbids). */
 export function buildGoalCarrierProducerBinding(root: string): ProducerBinding {
   let producerSha: string | null = null;
   let reason: string | null = null;
   try {
-    const out = execFileSync("git", ["-C", root, "hash-object", GOAL_CARRIER_PRODUCER_REL], {
-      encoding: "utf8",
-      // git's fatal message for a missing path is noise here: the unreadable state is carried by
-      // `producerSha:null + reason`, not by a stderr line a caller may not be reading.
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (/^[0-9a-f]{40}$/.test(out)) producerSha = out;
-    else reason = "producer-identity-unavailable";
+    // ⛔ NOT `execFileSync("git", ["hash-object", …])`. The report layer is SPAWN-FREE by standing
+    // invariant: `plugin/test/quay-report-map-reduce-replay.test.mjs` arm F and
+    // `plugin/test/quay-report-claude-map-reduce-replay.test.mjs` arm C assert that these five
+    // modules (this one included) import no `node:child_process` and make no process-launch call —
+    // `report/` has exactly ONE gated process site, `report-model-call.ts`, and it launches the
+    // MODEL, not git.
+    // The side suite caught the earlier `execFileSync` here as a task-introduced red, and it was
+    // right: a producer identity that only a spawn can read makes the report layer depend on a
+    // process it promised not to own. But the identity does not NEED a process — a git blob id is a
+    // pure function of the bytes: `sha1("blob <len>" NUL + content)`, bit-for-bit what
+    // `git hash-object <file>` prints for an unfiltered path. So it is still READ at each build from
+    // the carrier's own root (⛔ never a constant), and the test's ORACLE stays real `git
+    // hash-object`: the arms assert strict equality against it, also after the producer's bytes
+    // change. A filter-converted checkout (CRLF) would diverge — and on such a host the honest
+    // answer is this same named `null`+reason, not a silently different id.
+    const bytes = fs.readFileSync(path.join(root, GOAL_CARRIER_PRODUCER_REL));
+    producerSha = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
   } catch {
     reason = "producer-identity-unavailable";
   }
@@ -967,7 +976,8 @@ export function buildGoalCarrierProducerBinding(root: string): ProducerBinding {
     producerSha,
     reason,
     rule:
-      `producerSha is read from <root>/` + GOAL_CARRIER_PRODUCER_REL + ` by \`git hash-object\` at each build; ` +
+      `producerSha is the git blob id of <root>/` + GOAL_CARRIER_PRODUCER_REL + ` (sha1 of the on-disk bytes, the same id ` +
+      "`git hash-object` answers) read at each build; " +
       "it is the blob identity of the source that wrote this carrier, not a constant — a carrier " +
       "whose producer changed since it was written must not read as current",
   };
