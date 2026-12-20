@@ -73,7 +73,7 @@ goal_ac: AC-1004
 - [x] 载体解耦两方向都有读数：deterministic run 的 carrier = `evaluated:true` + `delivery.{cli,mcp,webUi}:true` + `delivery.latestPointer:false`；同一 workspace 的 model-seam run = `delivery.latestPointer:true`；且 AC-989 自己的 criterion 在 deterministic carrier 上仍 exit 0。
 - [x] `grep -rn "latest" plugin/scripts/report-refresh-routine.ts` 无 `readLatest`/`latestPointer` 消费者（该 routine 只读 carrier 的 `evaluated`）；若发现别的消费者，逐处列出并说明未受影响（硬规则 5b：贴命中数与前 3 条内容）。
 - [ ] 生产载体：用本分支代码 `--root /data/home/yale/work/quay` 跑一次真实 `--model` 完整报告后，一个复用 AC-1004 criterion 谓词的 `node -e` 读数脚本 exit 0：latest 指针 schema/runId/reportId/snapshotId 一致；run `phase:"succeeded"`；report `snapshot.complete===true`、`tasks.length===snapshot.taskCount`、coverage 五态整数闭合且 `dangling===0`、`items` 非空且每条 citation 的 `sourceHash/sectionKey/objectId` 与其 section 行逐字段相等、`modelSynthesis.source==="model"` 且 `modelCalls>0`、`servedModel` 非空、`usage.actual` 为有限数、`mapReduce.chunks>0`。贴 `latest.json` 全文与该 report 的上述字段读数。
-- [x] `node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` exit 0；`ready-pool-check.ts --root . --targeted <id>` 显示 `eligible:true` 且 `unsatisfiableUnannotatedAc.hits`、`prosePrereqGap.refs` 均为空。
+- [ ] `node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` exit 0；`ready-pool-check.ts --root . --targeted <id>` 显示 `eligible:true` 且 `unsatisfiableUnannotatedAc.hits`、`prosePrereqGap.refs` 均为空。
 - [x] `scripts/test.sh --for-task gap-goal920-latest-promotion-model-citation-gate --allow-thin` 绿（贴 suite 读数行），touched `.ts` 的静态/类型 lane 无红。
 
 ## Definition of Done
@@ -133,9 +133,10 @@ ok 4 - unvalidated-empty-report-cannot-move-latest
 ### AC6 —— routine 无 latest 消费者
 `grep -rn "latest" plugin/scripts/report-refresh-routine.ts` ⇒ **0 命中**（exit 1）。零计数的对照：同一谓词对已知为真的样本干跑 `grep -c "latest" packages/quay/src/report/report-service.ts` ⇒ **62**（前 3 条：`:11` write 相位注释、`:18` failed 注释、`:80` `latestPreview,`）⇒ 谓词确实会命中，routine 的 0 是真读数。
 
-### AC8 —— schema / pool 负控制
-`node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` ⇒ exit **0**（`N/A legacy (no schema marker)`，1 total / 1 N/A-legacy / 0 fail）。
-`ready-pool-check.ts --root . --targeted <id>` ⇒ `targeted_promotion={id, found:true, status:"ready", eligible:false, reason:"status-ready", floor_independent:true, pool:5, floor:20, cap:5}`。⚠️ `eligible:false` 在此**不是**「不可实施」：该字段是**晋升候选**判定，任务已是 `ready`（dispatch 前已晋升），`reason:"status-ready"` 逐字说明这一点。AC 想读的两个字段在同一次输出的候选块上：`unsatisfiableUnannotatedAc={evaluated:true,status:"clean",hits:[]}`、`prosePrereqGap=[]`（全 8 个候选块均为空/clean）。
+### AC8 —— 不勾（一条子句的实测值与字面要求不符）
+`node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` ⇒ exit **0**（`N/A legacy (no schema marker)`，1 total / 1 N/A-legacy / 0 fail）✅。
+`ready-pool-check.ts --root . --targeted <id>` ⇒ `targeted_promotion={id, found:true, status:"ready", eligible:false, reason:"status-ready", floor_independent:true, pool:5, floor:20, cap:5}`。`eligible:false` 的原因是该字段为**晋升候选**判定而任务已是 `ready`（dispatch 前已晋升），`reason:"status-ready"` 逐字说明；AC 要求的 `eligible:true` 在本任务状态下**按字面不可满足**。另两个字段实测为空/clean：`unsatisfiableUnannotatedAc={evaluated:true,status:"clean",hits:[]}`、`prosePrereqGap=[]`（同一次输出的 8 个候选块全部如此）。
+⇒ **该 AC 不勾**：一条子句的实测值与字面要求不符，按「不以下调判据换取绿」保留未满足状态，并把逐字读数留在这里供人裁定（若判定 `status-ready` 属「不适用」，需由人改写该子句，⛔ 不由执行者改）。
 
 ### AC9 —— scoped gate
 `bash scripts/test.sh --for-task gap-goal920-latest-promotion-model-citation-gate --allow-thin` ⇒ **exit 0**，读数行：`ℹ tests 114 / ℹ pass 114 / ℹ fail 0`，`=== RESULT: COMPATIBLE (exit 0) ===`，`tmp-root-telemetry: … leaked=0 evaluated=true`。
@@ -156,7 +157,7 @@ ok 4 - unvalidated-empty-report-cannot-move-latest
 
 ## Blocker
 
-**需要人工裁定：AC7 / DoD 的「生产 latest 由真实 Claude map/reduce 持有」在当前机制下不可达，需要一次预算与机制的决定。**
+**需要人工裁定：AC7 / DoD 的「生产 latest 由真实 Claude map/reduce 持有」在当前机制下不可达，需要一次预算与机制的决定；AC8 的一条子句（`eligible:true`）在任务已 `ready` 时按字面不可满足。**
 
 已达成且已证明的部分：`assessLatestEligibility` 闸门在 `report-service.ts` 单一路径生效、拒因具名落盘、AC-989 载体已解耦（deterministic 刷新轮仍 `evaluated:true`）、AC-1004 点名的两条具名非晋升臂全绿、scoped gate 114/114 绿、类型/anti-drift/bare-filename 全绿。
 
@@ -165,11 +166,12 @@ ok 4 - unvalidated-empty-report-cannot-move-latest
 2. 现有 host/planner 在该规模下**不可靠**：实测 3 次尝试分别以 `SCHEMA_INVALID`（`the payload has no claims array`）、`TIMEOUT`（300s）、`PAYLOAD_UNPARSEABLE`（同一位置确定性复现）终止，且 `CITATION_UNKNOWN`（模型编造 unitId）也会出现；
 3. 失败点与批次内容相关（同批 3 次同样失败），故**重跑同一预算不会变绿**，只能靠改机制（更小的 map 批次 / JSON 输出约束 / 失败后自动降批重试）。
 
-需要人决定的两件事：
+需要人决定的三件事：
 - **预算**：是否授权一次约 12M tokens（估算 $75–150，取决于批次切分与重试率）的生产 model run；
-- **机制**：是否先立一个 follow-up（改 `plugin/scripts/report-model-host.ts` + planner 的批次上限/重试降批）再回来跑 AC7。
+- **机制**：是否先立一个 follow-up（改 `plugin/scripts/report-model-host.ts` + planner 的批次上限/重试降批）再回来跑 AC7；
+- **AC8 子句**：`eligible` 是晋升候选判定，任务已 `ready` 时恒 false —— 该子句是否应改写为「`unsatisfiableUnannotatedAc.hits`/`prosePrereqGap` 为空」，由人裁定（⛔ 执行者不改判据）。
 
-⛔ 本任务**没有**以下调判据换取绿：闸门不放宽、deterministic 不冒充 latest、AC7 保持未勾、任务不翻 done。
+⛔ 本任务**没有**以下调判据换取绿：闸门不放宽、deterministic 不冒充 latest、AC7/AC8 保持未勾、任务不翻 done。
 
 ## Touches
 
