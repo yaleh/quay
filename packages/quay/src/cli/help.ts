@@ -1215,6 +1215,9 @@ Usage:
   status   Reports snapshot counts, completed/total, dirty, failed (attempts exhausted), deferred,
            retryable, interrupted attempts, calls and the launcher's usage readings. Coverage is
            COMPLETE only when the run completed AND every frozen target has a cached object.
+           Also reports the run's PROVENANCE — job/role/declaredModel/transport, read from the same
+           run.json + journal the drain writes (\`null\` ⇔ no call has recorded it yet; that is not a
+           default triple).
   pause    Idempotent. The drain stops between batches; in-flight sections finish and their
            attempts are recorded.
   resume   Continues a paused/interrupted run from its journal (completed objects are skipped, not

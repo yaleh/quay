@@ -32,7 +32,28 @@ export const SEMANTIC_EXTRACTOR_ROLE = "semantic-extractor";
 export const SEMANTIC_EXTRACTION_JOB = "semantic-extraction";
 
 /**
- * The provenance triple a carrier writes when it spends — or is about to spend — extraction calls.
+ * The TRANSPORT a batch job's calls travel over (GOAL-923 S4b).
+ *
+ * ⛔ The transport is NOT the model and NOT the role: the model says WHICH weights answered, the
+ * role says WHO was launched, and the transport says HOW the call was carried — the Claude Code CLI,
+ * prompt on stdin, stream-json answers (`claude-code`). Naming it explicitly is what makes 「this
+ * carrier was produced by a real launcher」 distinguishable from 「a fixture answered」 after the
+ * fact; without it a replay seam and a production call write byte-identical provenance.
+ *
+ * ⛔ There is no `unknown`: a caller that cannot say how its calls travel must FAIL CLOSED (or write
+ * a `null` provenance, the honest 「nothing recorded」) rather than invent a fourth value that reads
+ * like a reading (硬规则 3b — 「could not tell」 must not share a shape with 「told」).
+ */
+export const SEMANTIC_TRANSPORT_CLAUDE_CODE = "claude-code";
+
+/** The transport a REPLAY seam reports: the launcher argv is real, the answer came from a fixture. */
+export const SEMANTIC_TRANSPORT_REPLAY = "replay";
+
+/** The closed set of transports a carrier may record today. */
+export type SemanticTransport = typeof SEMANTIC_TRANSPORT_CLAUDE_CODE | typeof SEMANTIC_TRANSPORT_REPLAY;
+
+/**
+ * The provenance record a carrier writes when it spends — or is about to spend — extraction calls.
  *
  * ⛔ `declaredModel: null` means **the launcher was given no `--model` flag** (the launcher's own
  * default applies). It does NOT mean "unknown": a caller that could not resolve the role at all must
@@ -46,11 +67,19 @@ export interface SemanticJobProvenance {
   role: string;
   /** The model the profile plane declared for that role (`null` ⇔ no `--model` flag was emitted). */
   declaredModel: string | null;
+  /** How the call was carried ({@link SemanticTransport}). */
+  transport: SemanticTransport;
 }
 
-/** Build the one provenance record both the round manifest and the warmup run/journal write. */
-export function semanticJobProvenance(declaredModel: string | null): SemanticJobProvenance {
-  return { job: SEMANTIC_EXTRACTION_JOB, role: SEMANTIC_EXTRACTOR_ROLE, declaredModel };
+/** Build the one provenance record both the round manifest and the warmup run/journal write.
+ *
+ *  `transport` is a parameter rather than a constant so a REPLAY seam reports `replay` instead of
+ *  claiming a Claude Code invocation that never happened; the production callers omit it. */
+export function semanticJobProvenance(
+  declaredModel: string | null,
+  transport: SemanticTransport = SEMANTIC_TRANSPORT_CLAUDE_CODE,
+): SemanticJobProvenance {
+  return { job: SEMANTIC_EXTRACTION_JOB, role: SEMANTIC_EXTRACTOR_ROLE, declaredModel, transport };
 }
 
 /** The role a report map/reduce synthesis LLM call runs as. */
