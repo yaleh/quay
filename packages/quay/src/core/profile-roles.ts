@@ -86,6 +86,38 @@ export function semanticJobProvenance(
 export const REPORT_SYNTHESIZER_ROLE = "report-synthesizer";
 
 /**
+ * The JOB name every report map/reduce attempt records (GOAL-923 S2).
+ *
+ * ⛔ The same distinction the extraction job draws: the JOB says WHAT is being done
+ * ("report-map-reduce"), the role says WHO is launched to do it ("report-synthesizer" → a profile →
+ * a launcher + a model). The report used to borrow the task-execution role (`task-worker`), so a
+ * ledger reader could not tell a report synthesis call from a dispatched worker — that is exactly
+ * the provenance this job name restores.
+ */
+export const REPORT_MAP_REDUCE_JOB = "report-map-reduce";
+
+/**
+ * The provenance record a report map/reduce ATTEMPT writes (GOAL-923 S2).
+ *
+ * ⛔ Same contract as {@link SemanticJobProvenance}: `declaredModel: null` means **the launcher was
+ * given no `--model` flag** (the launcher's own default applies), never 「unknown」. A caller that
+ * could not resolve the role must fail closed BEFORE writing a record, not write an empty one.
+ */
+export interface ReportJobProvenance {
+  /** Always {@link REPORT_MAP_REDUCE_JOB} today — a field so the carrier is self-describing. */
+  job: string;
+  /** The role the launcher was invoked with ({@link REPORT_SYNTHESIZER_ROLE}). */
+  role: string;
+  /** The `--model` value in the argv the call really ran with (`null` ⇔ the flag was not emitted). */
+  declaredModel: string | null;
+}
+
+/** Build the one provenance record a report map/reduce attempt writes to the run manifest. */
+export function reportJobProvenance(declaredModel: string | null, role: string = REPORT_SYNTHESIZER_ROLE): ReportJobProvenance {
+  return { job: REPORT_MAP_REDUCE_JOB, role, declaredModel };
+}
+
+/**
  * Roles that must be DECLARED in every profile carrier even though their call sites name them by
  * constant rather than by a `launchArgv("…")` literal. `profiles-role-coverage-check.ts` unions this
  * list with its literal scan — without it the two roles above would be requested-but-invisible.
