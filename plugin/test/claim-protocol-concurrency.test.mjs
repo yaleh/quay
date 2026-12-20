@@ -646,13 +646,33 @@ test("AC2 ambiguous CAS: an applied-but-unacknowledged write is reconciled from 
 
 // ── AC3: the conformance harness uses ONLY test-created temporary bare remotes ───────────────────
 
-test("AC3 isolation: every remote touched is a bare repo this test created under os.tmpdir(); the guard can fail", () => {
+test("AC3 isolation: every remote touched is a bare repo this test created under os.tmpdir(); the guard can fail", async () => {
+  // SELF-CONTAINED (not order-dependent): this criterion builds its OWN world and runs a real claim
+  // against it, so a name-pattern run that reaches only this test measures the same thing the full
+  // file run does. The assertions then cover that world directly AND the union this file recorded.
+  await withWorld("isolate", async (w) => {
+    seedAndCloneB(w, { "conc-iso": ["plugin/scripts/claim-task.ts"] });
+    const claim = await claimOnce(w, "a", "conc-iso");
+    assert.equal(claim.status, 0, `the isolated claim must succeed: ${claim.stdout}${claim.stderr}`);
+    assert.equal(claim.remoteArgReal, w.sharedReal, "the claim's --remote must resolve to THIS test-created bare repo");
+    assert.ok(claim.remoteArgReal.startsWith(TMP_REAL + sep), "and it must live under os.tmpdir()");
+    assert.ok(claim.remoteArgReal.startsWith(w.root + sep), "and inside this test's own world");
+    assert.equal(spawnSync("git", ["-C", w.sharedReal, "rev-parse", "--is-bare-repository"], { encoding: "utf8" }).stdout.trim(), "true");
+    const lines = readFileSync(w.auditFile, "utf8").split("\n").filter(Boolean);
+    assert.deepEqual(lines.filter((l) => l.startsWith("violation:")), [], "zero remote-scope violations in this world");
+    assert.ok(
+      lines.filter((l) => /^git (ls-remote|fetch|push) /.test(l)).length >= 2,
+      "the shim must have mediated this world's remote commands (non-vacuity)",
+    );
+    assert.deepEqual(markerRefs(w), ["refs/heads/task/conc-iso"], "the only ref written is this world's own claim marker");
+  });
+
   // Production remotes configured in THIS checkout, if any, must never be named by any claim run.
   const remoteOut = spawnSync("git", ["-C", repoRoot, "remote", "-v"], { encoding: "utf8" }).stdout ?? "";
   const productionUrls = remoteOut.split("\n").map((l) => l.trim().split(/\s+/)[1]).filter(Boolean);
 
-  assert.ok(guard.worlds.length >= 6, `the guard must cover every world this file built (got ${guard.worlds.length})`);
-  assert.ok(guard.claims.length >= 8, `every claim process must be recorded (got ${guard.claims.length})`);
+  assert.ok(guard.worlds.length >= 1, `the guard must cover every world this file built (got ${guard.worlds.length})`);
+  assert.ok(guard.claims.length >= 1, `every claim process must be recorded (got ${guard.claims.length})`);
   for (const world of guard.worlds) {
     assert.ok(world.shared.startsWith(TMP_REAL + sep), `the remote must live under os.tmpdir(): ${world.shared}`);
     assert.ok(world.root.startsWith(TMP_REAL + sep), `the world root must live under os.tmpdir(): ${world.root}`);
