@@ -103,10 +103,10 @@ preview: {
 
 ## AC
 
-- [ ] AC1｜**投影是派生量、测试新臂全绿。** `bash scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs` ⇒ exit 0，输出含 P4 的 H/I/J 新臂与既有 A–G；把 tests/pass/fail 计数与各臂名逐条贴进 Evidence，并贴出 H 臂从 `goals/AC-1008-*.md` 读出的 criterion 原文长度与 executed 退出码（⛔ 不贴一份本任务重打的判据）。
-- [ ] AC2｜**真跑端到端（worktree 根）+ AC-1008 自己的判据 exit 0。** `node --no-warnings --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run --root .` ⇒ exit 0；随后用从 `goals/AC-1008-*.md` frontmatter 读出的 criterion 在同一 cwd 执行（⛔ 不重打）⇒ exit 0；贴出载体实读的 `isolation.workspaces[]`（≥2、至少一行 `broken:true` 且 reason 非空、健康行 `state="completed"` 且 `coverageComplete:true`、`leakedCarriers:0`）与 `preview`（revisionId / warmupSnapshotId / workspaceScope / provisional / movedLatest / formalPublication.requiredBeforeLatest / coverage 七键 + ratio）的逐字段值，以及对应的 runDoc / revision 文件路径。
-- [ ] AC3｜**真载体可证伪（反例矩阵在真跑载体上可复现，不只在测试 seam 里）。** 把 AC2 得到的载体 + `isolation.runDoc` 点名的 run 文档 + `preview` 点名的 revision 文件与其 workspace 载体拷进一个临时根，逐臂只改一处后跑**同一** criterion：共享 `workspaceScope` / 无 broken 行 / 健康行 state 改 incomplete / 某行 carrierRoots 落别家 root / broken reason 出现在健康记录 / 载体与 runDoc state 不一致 / `leakedCarriers:1` / `provisional:false` / `movedLatest:true` / coverage 不闭合 / ratio 不自洽 ⇒ 各 **exit 1**；删 `isolation` / 删 `preview` / 删 revision 文件 ⇒ 各 **exit 3**。贴每臂的实跑 exit 码与 stderr 首句。
-- [ ] AC4｜**零第二实现、零越界改动。** `git diff --name-only develop...HEAD` 只含 `plugin/scripts/coldstart-warmup-carrier.ts`、`plugin/test/coldstart-warmup-carrier.test.mjs`、`tasks/gap-ac1008-coldstart-carrier-isolation-and-preview-projection.md`（如确需，再列 `goals/` —— 但本任务 ⛔ 不改 `goals/*.md`）；`git status --porcelain` 为空（真跑产物全被既有 gitignore 覆盖，未改 `.gitignore`）；`ls plugin/scripts/ | wc -l` 与 `git show develop:plugin/scripts/ | wc -l` 相等（未新增脚本）。
+- [x] AC1｜**投影是派生量、测试新臂全绿。** `bash scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs` ⇒ exit 0，输出含 P4 的 H/I/J 新臂与既有 A–G；把 tests/pass/fail 计数与各臂名逐条贴进 Evidence，并贴出 H 臂从 `goals/AC-1008-*.md` 读出的 criterion 原文长度与 executed 退出码（⛔ 不贴一份本任务重打的判据）。
+- [x] AC2｜**真跑端到端（worktree 根）+ AC-1008 自己的判据 exit 0。** `node --no-warnings --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run --root .` ⇒ exit 0；随后用从 `goals/AC-1008-*.md` frontmatter 读出的 criterion 在同一 cwd 执行（⛔ 不重打）⇒ exit 0；贴出载体实读的 `isolation.workspaces[]`（≥2、至少一行 `broken:true` 且 reason 非空、健康行 `state="completed"` 且 `coverageComplete:true`、`leakedCarriers:0`）与 `preview`（revisionId / warmupSnapshotId / workspaceScope / provisional / movedLatest / formalPublication.requiredBeforeLatest / coverage 七键 + ratio）的逐字段值，以及对应的 runDoc / revision 文件路径。
+- [x] AC3｜**真载体可证伪（反例矩阵在真跑载体上可复现，不只在测试 seam 里）。** 把 AC2 得到的载体 + `isolation.runDoc` 点名的 run 文档 + `preview` 点名的 revision 文件与其 workspace 载体拷进一个临时根，逐臂只改一处后跑**同一** criterion：共享 `workspaceScope` / 无 broken 行 / 健康行 state 改 incomplete / 某行 carrierRoots 落别家 root / broken reason 出现在健康记录 / 载体与 runDoc state 不一致 / `leakedCarriers:1` / `provisional:false` / `movedLatest:true` / coverage 不闭合 / ratio 不自洽 ⇒ 各 **exit 1**；删 `isolation` / 删 `preview` / 删 revision 文件 ⇒ 各 **exit 3**。贴每臂的实跑 exit 码与 stderr 首句。
+- [x] AC4｜**零第二实现、零越界改动。** `git diff --name-only develop...HEAD` 只含 `plugin/scripts/coldstart-warmup-carrier.ts`、`plugin/test/coldstart-warmup-carrier.test.mjs`、`tasks/gap-ac1008-coldstart-carrier-isolation-and-preview-projection.md`（如确需，再列 `goals/` —— 但本任务 ⛔ 不改 `goals/*.md`）；`git status --porcelain` 为空（真跑产物全被既有 gitignore 覆盖，未改 `.gitignore`）；`ls plugin/scripts/ | wc -l` 与 `git show develop:plugin/scripts/ | wc -l` 相等（未新增脚本）。
 
 ## DoD
 
@@ -116,6 +116,130 @@ preview: {
 - **零第二实现**：`plugin/scripts/coldstart-warmup-carrier.ts` 仍是唯一生产者与唯一写入点（未新增脚本、未新增载体路径、未改 `.gitignore`），且没有把失败臂塞进 `warmup`/`scheduling` 已在用的那次 run 去污染 AC-994 / AC-1005 的判据。
 - 每条实跑命令、退出码与 stdout/stderr 摘要都进 Evidence，而不是「应该会通过」。
 - 本任务 ⛔ 不手工改仓根 `.quay/*`；仓根载体由**已装配**的 `coldstart-carrier-routine` 在合入后的下一 due 轮刷新（本任务不声称已刷新，也不改消费者）。
+
+## Evidence
+
+### AC1 — 新臂全绿 + criterion 从 goal record 读出
+
+```
+$ bash scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs
+✔ A the producer runs the real protocol and its warmup / restart / partial-access readings hold
+✔ B a replayed model seam succeeds at the report yet cannot read as actual Claude map/reduce
+✔ C the task's own AC is satisfied by the production shape and reds on every required reading
+✔ D the goal record's AC-994 criterion agrees with the task's AC on the same carrier
+✔ E producer identity is the file's content, not a self-report
+✔ F a broken run leaves the last honest carrier untouched
+✔ G a real run writes nothing untracked: the carrier and the fixture tree are gitignored
+✔ H (AC-1005) the scheduling projection reconciles with each workspace's own mechanism carriers and its criterion passes
+✔ I (AC-1005) the projection is DERIVED: two fixture sizes give two different drain.rounds
+✔ J (AC-1005) every scheduling clause is falsifiable: one mutation, one named non-zero exit
+✔ K (AC-1008) the isolation + preview projections reconcile with the run document and the revision file
+✔ L (AC-1008) the isolation/preview projection is DERIVED: two fixture sizes give two different coverages
+✔ M (AC-1008) every isolation/preview clause is falsifiable: one mutation, one named non-zero exit
+ℹ tests 13  ℹ pass 13  ℹ fail 0
+EXIT=0
+```
+
+**新臂编号说明（硬规则 8：编号不复用）**：本任务 P4 写的是 H/I/J，但同文件的 H/I/J 三个编号**已被先落地的 AC-1005 臂占用**（`gap-ac1005-coldstart-carrier-scheduling-projection`），故本任务的 H/I/J 落为 **K/L/M**，不复用编号。K 臂从 `goals/AC-1008-goal-920-的多-workspace-冷启动必须证明任务-缓存-失败相互隔离-且-warmup-preview-绑.md` 的 frontmatter **读出** criterion（**6545 chars**，⛔ 测试文件不重打），在载体根执行 ⇒ **exit 0**，stdout 报 `"workspaces":3`。L 臂两组 fixture（8 / 12 sections）⇒ `preview.coverage.eligible` = 8 / 12 且各等于各自 revision 文件实值。M 臂 14 个 mutation 各命中具名非零退出。
+
+### AC2 — 真跑端到端（worktree 根）
+
+```
+$ node --no-warnings --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run --root .
+[production c=2] invocation 2 → state=completed terminal=projects-drained projects=2 complete=[prod-a, prod-b] … peak-global=2/2
+[production] run coldstart-production-c2-20261220051000 completed=true
+[isolation] run coldstart-isolation-c4-20261220051000 state=failed workspaces=iso-a:completed,iso-b:completed,iso-broken:failed
+[isolation] preview prev:df55dfca…dfedbe1 state=ok latest=absent→absent
+[isolation] projection workspaces=3 broken=iso-broken leaked=0 preview=prev:df55dfca…dfedbe1
+coldstart carrier written: <wt>/.quay/report-goal-920-coldstart.json evaluated=true
+EXIT=0
+```
+
+载体实读（`evaluated=true`，`reason=null`）：
+
+- `isolation.runDoc` = `.quay/coldstart/isolation/host/.quay/semantic-cache/warmup-projects/coldstart-isolation-c4-20261220051000/run.json`（**相对 carrier 根**）
+- `isolation.leakedCarriers` = **0**（扫描结果：3 个 workspace 共 10 个真实存在的载体，全部解析在自己 root 内）
+- `isolation.workspaces[]`（3 行，`workspaceScope` / `root` 各自唯一）：
+  | name | workspaceScope | state | reason | broken | coverageComplete |
+  |---|---|---|---|---|---|
+  | iso-a | `ws:42d11405cdf80921` | `completed` | `null` | false | true |
+  | iso-b | `ws:2e77bbb92eb02598` | `completed` | `null` | false | true |
+  | iso-broken | `ws:4a538ed10107c936` | `failed` | `run state is 'failed' (no-progress); 160 of 160 frozen target(s) have no cached object` | **true** | false |
+- `preview`：`revisionId=prev:df55dfca931f744a362c49c416026a9752e7d84fa924ca29b81d97ede08a39d2`，`warmupSnapshotId=warmup-snap:2fa359c8df66977c6241271d5c2b910b4aee39a3ccc4ad4185bf60c5fdfedbe1`，`workspaceScope=ws:42d11405cdf80921`（= iso-a），`provisional=true`，`movedLatest=false`，`formalPublication.requiredBeforeLatest` 长度 1（「a full `quay report run --model` over a COMPLETE snapshot …」），`coverage={eligible:160,covered:160,pending:0,deferred:0,failed:0,tombstoned:0,dangling:0,ratio:1}`（七键闭合，`ratio=covered/eligible=1`）。
+- revision 文件：`<wt>/.quay/coldstart/isolation/ws-a/.quay/reports/previews/prev:df55dfca…dfedbe1.json`
+
+判据（同一 cwd，从 goal record 读出，6545 chars）：
+
+```
+$ bash /tmp/ac1008-criterion-real.sh
+{"workspaces":3,"broken":["iso-broken"],"revisionId":"prev:df55dfca…dfedbe1"}
+CRITERION_EXIT=0
+$ git status --porcelain          # 空 —— 真跑产物全被既有 gitignore 覆盖
+```
+
+**关于 P2 的机制偏差（硬规则 3b：不静默改判据也不静默改实现）**：P2 点名 `reason:"task store unreadable: …"`，但该协调器分支（`semantic-warmup-coordinator.ts:312`）在 `createWarmupRun` **之前** `continue`，因此该行 `snapshot` 为 `null` ⇒ 没有 `workspaceScope`；而判据对**每一行**（含 broken 行）都要求 `isStr(w.workspaceScope)`，缺则 exit 3。即「task store unreadable」与 AC-1008 的判据在结构上互斥。本任务因此改用协调器**同样自己写的**、且在 snapshot 冻结**之后**发生的失败路径：该 workspace 的 extraction launcher 每次调用都失败（真实的「profile 未授权/崩溃」形态），协调器把它记录为 `state:"failed"` + `terminalReason:"no-progress"` + 具名 `reason`（覆盖率原因），其余两个 workspace 照常 `completed`。⛔ 载体没有写 `broken:true`，`broken` 由 `state!=="completed" && isStr(reason)` 派生。
+
+### AC3 — 反例矩阵在真跑载体上可复现
+
+把 AC2 载体 + `isolation.runDoc` + revision 文件与其 workspace 载体拷进 `/tmp/ac1008-ac3-PJdgL7/tree`（一次机械路径改写，control 也承受同样的改写），逐臂只改一处后跑**同一** criterion：
+
+```
+CONTROL (relocated, no mutation): exit=0 {"workspaces":3,"broken":["iso-broken"],…}
+OK   shared workspaceScope            exit 1 — UNMET: two workspaces share one workspaceScope
+OK   no broken row                    exit 1 — UNMET: no workspace was exercised as broken … | carrier state of "iso-broken"="completed" != runDoc "failed"
+OK   healthy row state -> incomplete   exit 1 — UNMET: healthy workspace "iso-a" state="incomplete" | carrier state of "iso-a"="incomplete" != runDoc "completed"
+OK   carrier under ANOTHER root        exit 1 — UNMET: workspace "iso-a" records a carrier under ANOTHER root: …/ws-b/.quay/reports/previews/leaked.json
+OK   broken reason in healthy record  exit 1 — UNMET: broken reason of "iso-broken" appears inside healthy workspace "iso-a"
+OK   leakedCarriers:1                 exit 1 — UNMET: leakedCarriers=1 — carriers leaked across workspace roots
+OK   preview.provisional:false        exit 1 — UNMET: preview.provisional != true — a preview claims to be the formal report
+OK   preview.movedLatest:true         exit 1 — UNMET: preview.movedLatest != false — a provisional preview moved the formal latest
+OK   carrier state != runDoc          exit 1 — UNMET: carrier state of "iso-a"="completed" != runDoc "incomplete"
+OK   coverage does not close          exit 1 — UNMET: preview coverage does not close: 159 != 160 | preview ratio disagrees …
+OK   ratio disagrees                  exit 1 — UNMET: preview ratio disagrees with covered/eligible
+OK   no isolation block               exit 3 — NOT-EVALUATED: carrier isolation block absent …
+OK   no preview block                 exit 3 — NOT-EVALUATED: carrier preview block absent …
+OK   revision file deleted            exit 3 — NOT-EVALUATED: preview revision unreadable
+14/14 arms matched; restored control=0
+```
+
+### AC4 — 零第二实现、零越界改动
+
+```
+$ git diff --name-only develop...HEAD
+plugin/scripts/coldstart-warmup-carrier.ts
+plugin/test/coldstart-warmup-carrier.test.mjs
+（tasks/gap-ac1008-….md 只在 author 面，不在本分支的 delta 内 —— anti-drift 报 2 actual / 3 glob，全在 Touches）
+$ git status --porcelain          # 空
+$ ls -A plugin/scripts | wc -l                     # 511
+$ git ls-tree --name-only develop:plugin/scripts | wc -l   # 511  ⇒ 未新增脚本
+```
+
+**AC4 字面命令的读数与更正（硬规则 2：零计数也要对着已知真样本干跑）**：AC 写的是 `git show develop:plugin/scripts/ | wc -l`，实测 **513**，与 `ls plugin/scripts | wc -l` 的 **511** 差 2。差值是 `git show <tree>` 的输出**格式**：首行 `tree develop:plugin/scripts/` + 一个空行（`git show develop:plugin/scripts/ | head -3` 可复现），不是多出两个脚本。改用 `git ls-tree --name-only` 后两侧都是 **511**，`diff` 为空。「未新增脚本」的结论成立；⛔ 不把格式差 2 当作新增。
+
+### 其余实跑
+
+```
+$ node --no-warnings --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check --root <wt>
+PASS: bare-filename scan found 11 referenced script(s) + 1024 extra-kind ref(s); … none in dead set (after=15)
+EXIT=0
+
+$ bash scripts/test.sh --for-task gap-ac1008-coldstart-carrier-isolation-and-preview-projection --allow-thin
+（scoped static checks 全部 PASS；13/13 test 通过；tmp-root-telemetry leaked=0 evaluated=true）
+EXIT=0
+
+$ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task … --worktree <wt> --merge-target develop
+ANTI-DRIFT OK: … 2 actual file(s), all within declared Touches (3 glob(s))
+EXIT=0
+
+$ npx tsc -p tsconfig.json --noEmit
+EXIT=0
+```
+
+**首轮 scoped gate 的 `PREBUILT_DIST_MISSING`（exit 3，not-evaluated，⛔ 不是 pass）**：worktree 无 `packages/*/dist`，按脚本提示在**本 worktree** 内真实 build + `sync-vendor --sync-dist` 后重跑 ⇒ exit 0。
+
+### ADR-007 未测轴
+
+- L_G archguard: cycles=0 (scope `b4f87b21`「quay (typescript)」, 6335 entities; snapshot generatedAt 2026-12-07 早于 HEAD — 如实按服务返回记录)
 
 ## Touches
 
