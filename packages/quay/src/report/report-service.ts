@@ -107,7 +107,8 @@ import {
   type SynthesisPlan,
   type TokenReading,
 } from "./report-run-store.ts";
-import { createReportModelCall, resolveReportModelHostArgv, REPORT_MODEL_ROLE } from "./report-model-call.ts";
+import { createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
+import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 
 export const REPORT_HISTORY_COMMAND = "report run";
 
@@ -522,6 +523,18 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     // passed one, so every real report was `modelCalls=0`.
     const synthesisPlan: SynthesisPlan = run.synthesis ?? DETERMINISTIC_SYNTHESIS;
     const wantModel = Boolean(options.call) || synthesisPlan.source === "model";
+    // ── A MODEL RUN THAT CANNOT NAME ITS ROLE FAILS CLOSED, BY NAME (GOAL-923 S2) ──────────────
+    // The role is WHO the launcher is invoked as. Before this guard the adapter filled a missing
+    // role with `task-worker` — silently borrowing the TASK-EXECUTION profile for a synthesis job,
+    // which is exactly the provenance the report could not state. Now: a `source:"model"` plan must
+    // carry the role it wants, and a plan that lost it stops the run with a named error instead of
+    // running under someone else's identity. An INJECTED seam (`options.call`) resolves no profile
+    // at all, so it neither needs nor is judged by this guard.
+    if (!options.call && synthesisPlan.source === "model" && (synthesisPlan.role === null || String(synthesisPlan.role).trim() === "")) {
+      throw new Error(
+        `ROLE_UNDECLARED: the report map/reduce job "${REPORT_MAP_REDUCE_JOB}" has no profile role declared on its synthesis plan (role=${JSON.stringify(synthesisPlan.role ?? null)}) — refusing to fall back to a shared default profile; name the role (e.g. "${REPORT_SYNTHESIZER_ROLE}") when the model run is prepared`,
+      );
+    }
     let modelCall: ModelCall | null = options.call ?? null;
     if (!modelCall) {
       const host = options.hostArgv !== undefined ? { argv: options.hostArgv, reason: options.hostArgv === null ? "the report model host is not available (explicit null)" : null } : resolveReportModelHostArgv();
@@ -534,7 +547,9 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
         snapshotId: snapshot.snapshotId,
         hostArgv: host.argv,
         hostUnavailableReason: host.reason,
-        role: synthesisPlan.role ?? REPORT_MODEL_ROLE,
+        // The plan's OWN declaration is passed through unchanged (⛔ no `?? default` here: that is
+        // the substitution the guard above exists to reject). `null` is impossible past the guard.
+        role: synthesisPlan.role ?? REPORT_SYNTHESIZER_ROLE,
         ...(synthesisPlan.limits ? { limits: synthesisPlan.limits } : {}),
         ...(options.spawn !== undefined ? { spawn: options.spawn } : {}),
         ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),

@@ -31,6 +31,10 @@
 //      cycle (a ~7s whole-store scan on every driver round).
 //   G  NO SECOND SCAN — a round that finds a fresh `evaluated:true` carrier reports `current` and
 //      leaves the carrier's bytes untouched (the wall-clock gate is real, not decorative).
+//   J  A FAILED ATTEMPT DOES NOT CONSUME THE STATE-CHANGE BYPASS (gap-meta-producer-attempt-key) —
+//      against a legacy carrier (no `producerBinding`), a refresh that FAILS leaves the
+//      producer-change bypass ARMED, so the next round attempts again instead of answering `not-due`
+//      for a whole interval … and once a bound carrier lands, the bypass is still once-per-observation.
 //
 // Run: scripts/test.sh plugin/test/report-refresh-routine.test.mjs
 
@@ -410,6 +414,59 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
   // now matching), so a repeatedly-failing fix can never become a per-round duty cycle.
   const next = (await entry.run())[0];
   assert.equal(next.value.action, "current", `the bypass must be once per observation; got ${next.value.action}: ${next.reason}`);
+});
+
+// ── J: a FAILED attempt must not consume the state-change bypass (gap-meta-producer-attempt-key) ─
+test("J — a failed refresh does not consume the producer-change bypass", async () => {
+  const root = makeWorkspace();
+  // A LEGACY carrier: produced by the real pipeline, then stripped of its `producerBinding` block —
+  // exactly the document a writer from before AC-1012 leaves behind (fresh, evaluated:true, declares
+  // this routine's cadence, and distinguishable from a current one only by its ABSENT binding).
+  const first = (await table(root).entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: the first run must install a carrier; got ${first.state}: ${first.reason}`);
+  const file = path.join(root, CARRIER_REL);
+  const bound = JSON.parse(fs.readFileSync(file, "utf8"));
+  delete bound.producerBinding;
+  fs.writeFileSync(file, JSON.stringify(bound, null, 1), "utf8");
+  assert.equal(readGoalCarrier(root).producerBindingState, "absent", "precondition: a pre-binding carrier");
+  // The durable window is stamped by that first run, so ONLY the producer bypass can make a round due.
+
+  let fail = true;
+  const calls = [];
+  const { entry } = table(root, {
+    runReport: async (...args) => {
+      calls.push(fail ? "fail" : "run");
+      return fail
+        ? { runId: "rep-failed", reportId: null, phase: "failed", error: "injected failure" }
+        : runReportPipeline(...args);
+    },
+  });
+
+  // Round 1: the bypass makes the round due; the refresh FAILS and installs nothing.
+  const round1 = (await entry.run())[0];
+  assert.equal(round1.state, "failed", `precondition: the round must attempt and fail; got ${round1.state}: ${round1.reason}`);
+  assert.equal(calls.length, 1);
+
+  // Round 2 — the observed state is UNCHANGED (still no binding). If the failed attempt had consumed
+  // the bypass, this round would answer `not-due` and the legacy carrier would remain published as
+  // current for the whole 720m interval (the AC-1012 / AC-1007 readings waiting it out).
+  const round2 = (await entry.run())[0];
+  assert.equal(calls.length, 2, `a failed refresh must leave the producer-change bypass ARMED; got ${calls.length} run(s) — ${round2.reason}`);
+  assert.notEqual(round2.value.action, "not-due", `the round after a FAILED refresh must attempt again, got action=${round2.value.action}: ${round2.reason}`);
+  assert.equal(round2.state, "failed");
+
+  // …and the bypass is still once-per-OBSERVATION: once a BOUND carrier actually lands, the reading
+  // is addressed and the next round is `current` with zero runs (⛔ no per-round duty cycle).
+  fail = false;
+  const round3 = (await entry.run())[0];
+  assert.equal(round3.state, "verified", `the run that lands a bound carrier must verify; got ${round3.state}: ${round3.reason}`);
+  assert.equal(round3.value.action, "refreshed");
+  assert.equal(calls.length, 3);
+  assert.equal(readGoalCarrier(root).producerBindingState, "bound", "the landed carrier is bound to the producer on disk");
+
+  const round4 = (await entry.run())[0];
+  assert.equal(round4.value.action, "current", `a bound carrier must end the bypass (once per observation); got ${round4.value.action}: ${round4.reason}`);
+  assert.equal(calls.length, 3, "the settled observation must not run the pipeline again");
 });
 
 // ── AC-1012: the carrier is bound to its PRODUCER; a stale binding is not `current` ───────────

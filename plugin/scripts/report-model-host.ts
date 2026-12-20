@@ -53,11 +53,19 @@ import { isDirectEntrySafe, flagValue } from "./gate-script-base.ts";
 // `requestedModelFromArgv`, pinned by gap-routine-semantic-dedup-scan-requested-model-byte-identical).
 // ⛔ A private copy here is the byte-identical-duplication defect that test exists to stop.
 import { requestedModelFromArgv } from "./routine-engine-module-loader.ts";
+// The role name has ONE home (GOAL-923 S1/S2): the module `profiles-role-coverage-check.ts` unions
+// into its REQUESTED set, so a carrier that does not declare it goes RED instead of letting the
+// report silently dispatch under another job's identity. ⛔ A second string literal here is the
+// drift the coverage checker cannot see. (Static literal — `coreSrcAliasPlugin` inlines it into the
+// shipped bundle, the same way `task-semantic-routine.ts` acquires it.)
+import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../../packages/quay/src/core/profile-roles.ts";
 
 export const REPORT_MODEL_CALL_SCHEMA = "quay-report-model-call/v1";
-/** The profile KIND this call resolves through. The report is a worker-shaped model call: no tools,
- *  no session persistence, one shot — so it uses the worker profile rather than inventing one. */
-export const REPORT_MODEL_ROLE = "task-worker";
+/** The profile ROLE this call resolves through: `report-synthesizer` (GOAL-923 S2), inheriting
+ *  `llm-default`. The report is a batch synthesis job — one shot, no tools, no session persistence —
+ *  so it has its OWN role rather than borrowing the task-execution one (`task-worker`), which made
+ *  the run ledger unable to tell a report call from a dispatched worker. */
+export const REPORT_MODEL_ROLE: string = REPORT_SYNTHESIZER_ROLE;
 /** One turn: `--tools ""` leaves the model nothing to call. A second turn is allowed for a model that
  *  emits a thinking block first; beyond that the call is `MAX_TURNS`. */
 export const REPORT_MODEL_MAX_TURNS = 2;
@@ -414,6 +422,26 @@ function tail(s: unknown, max: number): { tail: string; truncated: boolean; char
     : { tail: text.slice(text.length - max), truncated: true, chars: text.length };
 }
 
+/**
+ * WHY a call produced no argv — with the role-undeclared case NAMED.
+ *
+ * `launchArgv` fails for two different reasons that an operator must be able to tell apart:
+ *   ① the carrier does not declare this role (`role not found: "report-synthesizer" — …`) — a
+ *      CONFIGURATION fact, fixed by declaring the role (or by `quay init --profiles-only`);
+ *   ② the launcher shape is unusable (no `-p`, empty launcher/name) — a BUG in the argv contract.
+ * Both are `LAUNCHER_UNAVAILABLE`, but only ① is the GOAL-923 S2 failure the report must name
+ * (`ROLE_UNDECLARED`), so a reader can never mistake it for 「the model answered nothing」.
+ */
+function launcherUnavailableReason(
+  e: unknown,
+  request: Pick<ReportModelHostRequest, "role">,
+  launchRoot: string | null,
+): string {
+  const message = e instanceof Error ? e.message : String(e);
+  if (!/role not found/i.test(message)) return message;
+  return `ROLE_UNDECLARED: role "${request.role}" (job "${REPORT_MAP_REDUCE_JOB}") could not be resolved from ${launchRoot ? path.join(launchRoot, ".quay", "profiles.yml") : "the workspace's .quay/profiles.yml"} — ${message}; ⛔ no fallback role is tried`;
+}
+
 export interface RunReportModelHostOptions {
   root: string;
   request: ReportModelHostRequest;
@@ -465,7 +493,11 @@ export async function runReportModelHost(options: RunReportModelHostOptions): Pr
     built = buildReportModelArgv(launch, request, launchRoot);
   } catch (e) {
     // No argv ⇒ no call was made. `LAUNCHER_UNAVAILABLE` is NOT 「the model failed」 (硬规则 3b).
-    return { ...base, ok: false, terminal: "LAUNCHER_UNAVAILABLE", reason: (e as Error).message, wallMs: now() - started };
+    // ⛔ A role the carrier does not declare is a NAMED, distinguishable failure: `launchArgv`/
+    // `resolveRole` throw `role not found: "<role>"`, and without this prefix the run's error reads
+    // like a generic launcher problem — the operator could not tell 「the carrier lost the role」
+    // from 「the launcher is missing」. ⛔ The prefix is NOT a fallback: no other role is tried.
+    return { ...base, ok: false, terminal: "LAUNCHER_UNAVAILABLE", reason: launcherUnavailableReason(e, request, launchRootUsed), wallMs: now() - started };
   }
   const run = options.run ?? (runAsync as unknown as ReportModelRunner);
   const r = await run(built.argv, { timeoutMs: request.timeoutMs, collectStderr: true, stdinData: built.stdin });
