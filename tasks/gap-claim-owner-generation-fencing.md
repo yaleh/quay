@@ -1,7 +1,7 @@
 ---
 id: gap-claim-owner-generation-fencing
 title: Fence remote claim release by owner generation
-status: todo
+status: ready
 labels:
   - gap
   - defect
