@@ -2,7 +2,7 @@
 id: gap-meta-interpreters
 title: executedArtifacts certifies only the FIRST interpreter argument, so a
   criterion naming several artifacts is judged on one of them
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
