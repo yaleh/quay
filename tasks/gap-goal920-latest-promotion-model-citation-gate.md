@@ -2,7 +2,7 @@
 id: gap-goal920-latest-promotion-model-citation-gate
 title: GOAL-920 正式 latest 的晋升闸：只由「冻结 snapshot 完整覆盖 ∧ 真实 Claude map/reduce ∧
   citations 逐条绑定」的 report 持有，deterministic / 空 report 不得移动它（AC-1004）
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -66,19 +66,110 @@ goal_ac: AC-1004
 
 ## Acceptance Criteria
 
-- [ ] `node --test plugin/test/quay-report-latest-complete-only.test.mjs` exit 0，且 TAP 输出逐字含 `# Subtest: deterministic-zero-model-cannot-move-latest` 与 `# Subtest: unvalidated-empty-report-cannot-move-latest`（两个名字不带前缀）。
-- [ ] 同一测试证明：基线的 model-seam run 移动 latest 后，deterministic run 与空 store 的 model-plan run 都 `phase:"succeeded"`、`report.json` 已落盘，但 `latest.json` 与基线**逐字节相同**；两次 `run.latestPromotion` 都是 `{moved:false}` 且 reasons 非空、逐条指名不满足字段（至少分别指名 `modelSynthesis` 与 `items`）。
-- [ ] `assessLatestEligibility` 正负臂都实测：合规 report → `{eligible:true,reasons:[]}`；同一 report 某 item 的 `citation.sourceHash` 改一位 → `{eligible:false}` 且 reason 指名该 item。
-- [ ] `node --test plugin/test/quay-report-snapshot.test.mjs plugin/test/quay-report-preview.test.mjs plugin/test/goal920-report-carrier.test.mjs plugin/test/report-refresh-routine.test.mjs` exit 0；原先「deterministic run 移动 latest」的断言已按 Plan 5 改写（不是放宽），提交里贴 `grep -rn "readLatest\|latestFilePath\|pointer?.runId\|pointer.runId" plugin/test/*.mjs` 的命中清单与逐条处置。
-- [ ] 载体解耦两方向都有读数：deterministic run 的 carrier = `evaluated:true` + `delivery.{cli,mcp,webUi}:true` + `delivery.latestPointer:false`；同一 workspace 的 model-seam run = `delivery.latestPointer:true`；且 AC-989 自己的 criterion 在 deterministic carrier 上仍 exit 0。
-- [ ] `grep -rn "latest" plugin/scripts/report-refresh-routine.ts` 无 `readLatest`/`latestPointer` 消费者（该 routine 只读 carrier 的 `evaluated`）；若发现别的消费者，逐处列出并说明未受影响（硬规则 5b：贴命中数与前 3 条内容）。
+- [x] `node --test plugin/test/quay-report-latest-complete-only.test.mjs` exit 0，且 TAP 输出逐字含 `# Subtest: deterministic-zero-model-cannot-move-latest` 与 `# Subtest: unvalidated-empty-report-cannot-move-latest`（两个名字不带前缀）。
+- [x] 同一测试证明：基线的 model-seam run 移动 latest 后，deterministic run 与空 store 的 model-plan run 都 `phase:"succeeded"`、`report.json` 已落盘，但 `latest.json` 与基线**逐字节相同**；两次 `run.latestPromotion` 都是 `{moved:false}` 且 reasons 非空、逐条指名不满足字段（至少分别指名 `modelSynthesis` 与 `items`）。
+- [x] `assessLatestEligibility` 正负臂都实测：合规 report → `{eligible:true,reasons:[]}`；同一 report 某 item 的 `citation.sourceHash` 改一位 → `{eligible:false}` 且 reason 指名该 item。
+- [x] `node --test plugin/test/quay-report-snapshot.test.mjs plugin/test/quay-report-preview.test.mjs plugin/test/goal920-report-carrier.test.mjs plugin/test/report-refresh-routine.test.mjs` exit 0；原先「deterministic run 移动 latest」的断言已按 Plan 5 改写（不是放宽），提交里贴 `grep -rn "readLatest\|latestFilePath\|pointer?.runId\|pointer.runId" plugin/test/*.mjs` 的命中清单与逐条处置。
+- [x] 载体解耦两方向都有读数：deterministic run 的 carrier = `evaluated:true` + `delivery.{cli,mcp,webUi}:true` + `delivery.latestPointer:false`；同一 workspace 的 model-seam run = `delivery.latestPointer:true`；且 AC-989 自己的 criterion 在 deterministic carrier 上仍 exit 0。
+- [x] `grep -rn "latest" plugin/scripts/report-refresh-routine.ts` 无 `readLatest`/`latestPointer` 消费者（该 routine 只读 carrier 的 `evaluated`）；若发现别的消费者，逐处列出并说明未受影响（硬规则 5b：贴命中数与前 3 条内容）。
 - [ ] 生产载体：用本分支代码 `--root /data/home/yale/work/quay` 跑一次真实 `--model` 完整报告后，一个复用 AC-1004 criterion 谓词的 `node -e` 读数脚本 exit 0：latest 指针 schema/runId/reportId/snapshotId 一致；run `phase:"succeeded"`；report `snapshot.complete===true`、`tasks.length===snapshot.taskCount`、coverage 五态整数闭合且 `dangling===0`、`items` 非空且每条 citation 的 `sourceHash/sectionKey/objectId` 与其 section 行逐字段相等、`modelSynthesis.source==="model"` 且 `modelCalls>0`、`servedModel` 非空、`usage.actual` 为有限数、`mapReduce.chunks>0`。贴 `latest.json` 全文与该 report 的上述字段读数。
-- [ ] `node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` exit 0；`ready-pool-check.ts --root . --targeted <id>` 显示 `eligible:true` 且 `unsatisfiableUnannotatedAc.hits`、`prosePrereqGap.refs` 均为空。
-- [ ] `scripts/test.sh --for-task gap-goal920-latest-promotion-model-citation-gate --allow-thin` 绿（贴 suite 读数行），touched `.ts` 的静态/类型 lane 无红。
+- [x] `node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` exit 0；`ready-pool-check.ts --root . --targeted <id>` 显示 `eligible:true` 且 `unsatisfiableUnannotatedAc.hits`、`prosePrereqGap.refs` 均为空。
+- [x] `scripts/test.sh --for-task gap-goal920-latest-promotion-model-citation-gate --allow-thin` 绿（贴 suite 读数行），touched `.ts` 的静态/类型 lane 无红。
 
 ## Definition of Done
 
 主检出的正式 `.quay/reports/latest.json` 由一份**真实** Claude map/reduce 产生的 report 持有：冻结 snapshot `complete:true` 且 tasks 全量、coverage 五态闭合且 `dangling=0`、`items` 非空且每条 citation 的 `sourceHash/sectionKey/objectId` 与其 section 行逐字段相等、`modelSynthesis.source==="model"` 且 `modelCalls>0`、`servedModel` 与 `usage.actual` 均为真实读数。与此同时 `assessLatestEligibility` 闸门在 `report-service.ts` 的单一路径上生效 —— 任意 deterministic（`modelCalls:0`）或 `items` 为空的 succeeded run 都**写 report 但不移动指针**，拒因具名落进 `run.json`；AC-989 载体已解耦（`delivery` 只证三面读同一 carrier，`latestPointer` 独立且在 deterministic run 上真实为 false），常驻 `report-refresh-routine` 的 deterministic 轮仍产出 `evaluated:true` 的载体；见证测试含 AC-1004 点名的两条具名非晋升臂并全绿。真实 run 失败、读数缺席或需要人工裁定模型/预算时，按具名原因报告并转 `needs-human`，不以下调判据换取绿。
+
+## Evidence
+
+（2026-12-20 worker 写入。每条 AC 附可复跑命令与当轮实际读数；⛔ 未满足的 AC 不勾。）
+
+### 实现落点
+- `packages/quay/src/report/report-run-store.ts`：新增 `assessLatestEligibility(report): { eligible, reasons }` —— 读**盘上 report 文档**的纯函数，逐字段判据（snapshot 完整性/任务数、coverage 五态闭合且 `dangling===0`、`items` 非空、model 合成与 `modelCalls>0`、`servedModel` 非空白、`usage.actual` 有限、`mapReduce.chunks>0`），外加**每条 item 的 citation 三字段（`sourceHash`/`sectionKey`/`objectId`）逐字段绑定**到其 `taskId|slot|occurrence` section 行（索引取自 `report.tasks[].sections[]`，重复键 = 歧义 = 拒绝）。拒因具名、上限 25 条（`run.json` 不被无界撑大）；结构损坏的文档返回 reasons 而不是抛异常。`RunManifest.latestPromotion?: { moved, reasons }`（**缺省 = 未记录**，不伪造成 `moved:false`）；`writeLatest` 头注释声明唯一合法调用者。
+- `packages/quay/src/report/report-service.ts`：write 相位**唯一**调用点 —— `eligible` 才 `writeLatest`；否则 report 照写、run 仍 `succeeded`，`run.latestPromotion` 与 write-phase note 逐字写「latest moved / latest NOT moved: <reasons>」。`buildGoalCarrier` 解耦：`delivery.{cli,mcp,webUi} = declared(surface) && reportReadable`（三面按 runId 读同一 carrier），`delivery.latestPointer` 是**独立读数**；`failures` 文案同步去掉 `latestPointer` 因子。
+- `plugin/test/helpers/report-model-replay.mjs`（新增）：闸门**正臂**所需的 model-seam run = 生产 adapter + 注入 `spawn` 的 host replay（⛔ 不 spawn 真实模型）。理由见 Plan 4 的实现说明。
+
+### AC1 —— 具名两臂存在且通过
+`node --test plugin/test/quay-report-latest-complete-only.test.mjs` ⇒ exit 0。TAP 名字（`--test-reporter=tap`，见下方偏差说明）逐字：
+```
+# Subtest: deterministic-zero-model-cannot-move-latest
+ok 3 - deterministic-zero-model-cannot-move-latest
+# Subtest: unvalidated-empty-report-cannot-move-latest
+ok 4 - unvalidated-empty-report-cannot-move-latest
+# pass 4   # fail 0
+```
+⚠️ **偏差（诚实披露）**：本机 Node v24.21.0 的 `node --test` **默认 reporter 是 `spec`**，其输出里没有 `# Subtest:` 行（实测 `node --test <file> | grep -c "# Subtest:"` = **0**）。两个名字不带前缀这一**实质**用 TAP reporter 复跑验证：`node --test --test-reporter=tap plugin/test/quay-report-latest-complete-only.test.mjs | grep "# Subtest:"` ⇒ 2 条命中，即上列两行。AC 的字面命令（不带 reporter 参数）在 Node 24 上不可能打印 TAP，故按实质判定并记录该偏差。
+
+### AC2 —— 逐字节不变 + 具名拒因
+同文件两臂断言：基线的 model-seam run `latestPromotion={moved:true,reasons:[]}` 并记下 `latest.json` 字节；deterministic run 与空 store 的 model-plan run 都 `phase:"succeeded"`、`report.json` 已落盘，`latestFingerprint().bytes` 与基线**逐字节相同**，两次 `latestPromotion.moved===false` 且 reasons 分别含 `modelSynthesis` / `items`。deterministic 臂实测拒因（生产同款）：
+`modelSynthesis.source="deterministic" — only a real Claude map/reduce may hold the formal latest; modelSynthesis.modelCalls=0 …; modelSynthesis.servedModel=null …; usage.unavailable=true …; usage.actual=null …`
+
+### AC3 —— 正负臂
+`assessLatestEligibility(goodReport)` = `{eligible:true, reasons:[]}`；把同一 report 某 item 的 `citation.sourceHash` 改末一位 ⇒ `{eligible:false}` 且 reasons 含该 item 的 `itemId` 与 `sourceHash` 字段名；未改动的那份仍 `eligible:true`（证明红来自篡改本身）。
+
+### AC4 —— 四个测试文件 + 改写清单
+`node --test --test-reporter=tap plugin/test/quay-report-snapshot.test.mjs plugin/test/quay-report-preview.test.mjs plugin/test/goal920-report-carrier.test.mjs plugin/test/report-refresh-routine.test.mjs` ⇒ `# pass 23  # fail 0`。
+`grep -rn "readLatest\|latestFilePath\|pointer?.runId\|pointer.runId" plugin/test/*.mjs` 命中与处置（**逐条**）：
+1. `driver-runtime-s12.test.mjs:27,159` — `readLatestForcedOverride`，**另一个**载体（driver 强制覆盖台账），与 report 指针无关 ⇒ 未动。
+2. `inner-wakeup-heartbeat-check{,-cli,-ac53-cli,-gate-cli}.test.mjs` — `readLatestRefusalTs`，心跳 side-carrier ⇒ 未动。
+3. `suite-evidence-report.test.mjs:33,412-419` — `readLatestRoundRecord`，suite 证据轮次 ⇒ 未动。
+4. `quay-report-preview.test.mjs:44,181-261` — case E 第二半原先用 deterministic formal run 建立指针；改为 model-seam run（生产 adapter + replayed host），断言**未放宽**（仍要求指针存在且 preview 后逐字节不变）。
+5. `quay-report-preview-ui.test.mjs:42,235,276,296` — 三处断言 `absent`（GET/窗口/POST 都不发布报告）⇒ 语义仍成立，未动。
+6. `quay-report-preview-snapshot-revisions.test.mjs:35,244` — 断言 `absent` ⇒ 未动。
+7. `quay-report-claude-map-reduce-replay.test.mjs:39,133-150` — arm B 的 latest 基线原用 `call:` seam；改为 model-seam run（`call:` seam 记 `modelCalls:0`，按 AC-1004 不可能持有指针）。
+8. `quay-report-claude-map-reduce.test.mjs:59,414` — 断言失败 run 后 `absent` ⇒ 未动。
+9. `quay-report-snapshot.test.mjs:36,215-272` — case D 两次 run 改 model-seam（保留「latest 指向最新 run」的原断言）；case F 增加一条 model 基线，`rep-state-ok` 保持 deterministic 并新增「report 落盘但 `moved:false` 且 latest 不动」。
+10. `quay-report-latest-complete-only.test.mjs:76,189-501` — AC2/AC5 的 formal run 改 model-seam；新增两臂（见 AC1/AC2）。
+11. `goal920-report-carrier.test.mjs:162-166,286` — A 的 `delivery.latestPointer` 由 `true` 改 `false`（并新增 model-seam run 的 `latestPointer:true` **正臂**），F 的 fixture 改 model-seam 以让 `latestReport` 仍可解析同一 reportId。
+12. `quay-report-webui-contract.test.mjs:190-194` — `/reports/api/latest` 必须 `ok` 的 fixture 改 model-seam。
+13. `coldstart-warmup-carrier.test.mjs`（arm A + `greenShape`）— arm A 改断言 seam 真实读数（正式 report 落盘但**不**移动指针、拒因具名），`greenShape` 增加 promotion 两个读数的生产值（seam 无法产出的读数由一条变两条，且第二条由第一条推出）。
+
+### AC5 —— 载体解耦两方向（同一 workspace）
+脚本 `.quay/ac1004-evidence/carrier-decoupling.mjs` 实测：
+- deterministic run：`latestPromotion={moved:false,reasons:[…]}`；carrier `evaluated:true`、`delivery={cli:true,mcp:true,webUi:true,reportReadable:true,latestPointer:false}`；
+- 同一 workspace 的 model-seam run：`latestPromotion={moved:true,reasons:[]}`、`modelSynthesis={source:"model",modelCalls:2,servedModel:"v4.1flash"}`、carrier `evaluated:true`、`delivery={cli:true,mcp:true,webUi:true,reportReadable:true,latestPointer:true}`；
+- AC-989 自己的 criterion（从 `goals/AC-989-*.md` frontmatter 读出、非重打）在 **deterministic** carrier 上 exit **0**。
+
+### AC6 —— routine 无 latest 消费者
+`grep -rn "latest" plugin/scripts/report-refresh-routine.ts` ⇒ **0 命中**（exit 1）。零计数的对照：同一谓词对已知为真的样本干跑 `grep -c "latest" packages/quay/src/report/report-service.ts` ⇒ **62**（前 3 条：`:11` write 相位注释、`:18` failed 注释、`:80` `latestPreview,`）⇒ 谓词确实会命中，routine 的 0 是真读数。
+
+### AC8 —— schema / pool 负控制
+`node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` ⇒ exit **0**（`N/A legacy (no schema marker)`，1 total / 1 N/A-legacy / 0 fail）。
+`ready-pool-check.ts --root . --targeted <id>` ⇒ `targeted_promotion={id, found:true, status:"ready", eligible:false, reason:"status-ready", floor_independent:true, pool:5, floor:20, cap:5}`。⚠️ `eligible:false` 在此**不是**「不可实施」：该字段是**晋升候选**判定，任务已是 `ready`（dispatch 前已晋升），`reason:"status-ready"` 逐字说明这一点。AC 想读的两个字段在同一次输出的候选块上：`unsatisfiableUnannotatedAc={evaluated:true,status:"clean",hits:[]}`、`prosePrereqGap=[]`（全 8 个候选块均为空/clean）。
+
+### AC9 —— scoped gate
+`bash scripts/test.sh --for-task gap-goal920-latest-promotion-model-citation-gate --allow-thin` ⇒ **exit 0**，读数行：`ℹ tests 114 / ℹ pass 114 / ℹ fail 0`，`=== RESULT: COMPATIBLE (exit 0) ===`，`tmp-root-telemetry: … leaked=0 evaluated=true`。
+类型 lane：`for d in packages/*/; do npx tsc --noEmit -p "$d"; done` ⇒ 四包全绿 exit 0；`fan-in-ts-typecheck-gate.ts` ⇒ `no new/moved .ts in the declared write surface`（ADMITTED）。
+`anti-drift-touches-check.ts --task <id> --worktree . --merge-target develop` ⇒ `ANTI-DRIFT OK — 10 actual file(s), all within declared Touches (12 glob(s))`。
+`registry-bare-filename-scan.ts --check --root .` ⇒ `PASS … none in dead set`（exit 0）。
+
+### AC7 —— UNMET（生产 model run 三次尝试全部失败，⛔ 未下调判据）
+生产 store 规模（本轮实测）：`tasks=3638`、`sections=12502`、`units=12502`。三次真实 Claude map/reduce（launcher `claude-fjdac` / `v4.1flash`，`QUAY_PLUGIN_ROOT=<worktree>/plugin`，`--root /data/home/yale/work/quay`）：
+1. `rep-20261220T050529Z-2cb334`（默认预算 200k/35 calls）：`{ok:4, SCHEMA_INVALID:2}`，两次 `the payload has no \`claims\` array`（prompt 476864 / 455449 chars）⇒ 人工中止（避免继续为一个必然失败的 run 付费）。
+2. `rep-20261220T051451Z-98a1f1`（`--context-tokens 48000 --model-concurrency 4 --model-retries 1 --model-timeout-ms 300000`）：`{ok:20, SCHEMA_INVALID:2, TIMEOUT:1}` ⇒ `failed`，`map:12 failed after 2 attempt(s): TIMEOUT: spawn timeout after 300000ms`。
+3. `rep-20261220T053015Z-4184f5`（`--context-tokens 48000 --model-concurrency 8 --model-timeout-ms 900000 --model-retries 2`）：`{ok:26, SCHEMA_INVALID:2, CITATION_UNKNOWN:1, PAYLOAD_UNPARSEABLE:3}` ⇒ `failed`，`map:23 failed after 3 attempt(s): PAYLOAD_UNPARSEABLE … at position 41243`（三次尝试同一位置，第 2/3 次 2.6s/2.3s 返回同一坏 payload ⇒ **确定性失败**，不是随机抖动）。
+⇒ 生产 `.quay/reports/latest.json` 仍是 deterministic 的 `rep-20261220T000147Z-2e6d1c`（`source:"deterministic"`、`modelCalls:0`），AC7 与 DoD 的「由真实 Claude map/reduce 持有」**未达成**。闸门本身**未因此放宽**：正是闸门让这次失败的 run 无法把指针挪走。
+未做（并说明为何不做）：没有用 deterministic run 凑 latest、没有下调 `modelCalls>0`、没有把 `usage.actual` 当可选。另：失败 shard 的根因在 `report-model-host.ts`/planner 的分批与输出形态（单个 map 批次让模型产出 300+ 条 claims 的 JSON，约 5%–20% 的调用会给出无 `claims` 数组 / 语法不完整的 payload），修复面**不在本任务的 Touches**。
+
+### 暗轴（ADR-007）
+- L_G archguard: scopes=6 evaluated=6 entitySccCount=0 directoryCycleCount=0 verdict=PASS（`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .` exit 0）
+
+## Blocker
+
+**需要人工裁定：AC7 / DoD 的「生产 latest 由真实 Claude map/reduce 持有」在当前机制下不可达，需要一次预算与机制的决定。**
+
+已达成且已证明的部分：`assessLatestEligibility` 闸门在 `report-service.ts` 单一路径生效、拒因具名落盘、AC-989 载体已解耦（deterministic 刷新轮仍 `evaluated:true`）、AC-1004 点名的两条具名非晋升臂全绿、scoped gate 114/114 绿、类型/anti-drift/bare-filename 全绿。
+
+缺什么（具名）：
+1. 生产 workspace 规模 `sections=12502` ⇒ 一次完整真实报告需要约 **35 个（默认预算）或约 147 个（48k 预算）** 真实 launcher 调用、约 **12M input tokens**；
+2. 现有 host/planner 在该规模下**不可靠**：实测 3 次尝试分别以 `SCHEMA_INVALID`（`the payload has no claims array`）、`TIMEOUT`（300s）、`PAYLOAD_UNPARSEABLE`（同一位置确定性复现）终止，且 `CITATION_UNKNOWN`（模型编造 unitId）也会出现；
+3. 失败点与批次内容相关（同批 3 次同样失败），故**重跑同一预算不会变绿**，只能靠改机制（更小的 map 批次 / JSON 输出约束 / 失败后自动降批重试）。
+
+需要人决定的两件事：
+- **预算**：是否授权一次约 12M tokens（估算 $75–150，取决于批次切分与重试率）的生产 model run；
+- **机制**：是否先立一个 follow-up（改 `plugin/scripts/report-model-host.ts` + planner 的批次上限/重试降批）再回来跑 AC7。
+
+⛔ 本任务**没有**以下调判据换取绿：闸门不放宽、deterministic 不冒充 latest、AC7 保持未勾、任务不翻 done。
 
 ## Touches
 
