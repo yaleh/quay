@@ -26,7 +26,7 @@ false
 
 **缺的不是能力，是投影。** 机制侧今天就产出这三块，且在真实机制载体上本来就是绿的（`.quay/coldstart/scale-c4/ws-a` 与 `ws-b`，2026-12-19 的实测）：
 
-- `run.json`：`rounds=4`、每轮 `completed=40`（⇒ `idleRounds=0`）、`totals.completed=160 = snapshot.counts.eligible`、`state=\"completed\"`、`terminalReason=\"snapshot-drained\"`、`totals.deferred=0`；
+- `run.json`：`rounds=4`、每轮 `completed=40`（⇒ `idleRounds=0`）、`totals.completed=160 = snapshot.counts.eligible`、`state=completed`、`terminalReason=snapshot-drained`、`totals.deferred=0`；
 - `snapshot.json`：`order` 160 项，与 `taskUpdatedAt desc, identity asc` 重排逐位相等（`inversions=0`）；`targets` 160 项，`String(taskUpdatedAt)` 去重 = 2（ws-a：`1797705392314.7224`×14 / `1797705392313.7224`×26；ws-b：…324×22 / …323×18）；
 - `journal.jsonl`：160/160 个 target 都有 `attempt-start`（`unattempted=0`），且冻结顺序末位被尝试。
 
@@ -54,7 +54,7 @@ scheduling: {
 
 **轮次归属要读 journal 的 `attempt-start` 记录本身**（判据就是这么算的）。⚠️ `foldWarmupJournal` 只给每 identity 的计数、不给 `at`，所以不要用 `foldWarmupJournal` 推 `maxFirstAttemptRound`；直接解析 `journal.jsonl` 的 `attempt-start` 行即可（这不是第二个 drain 实现，只是同一账本的读取）。
 
-**P2 投影哪一次 coordination —— 可解释的选择，不是拼凑。** 判据对**列表里每一个** workspace 都要求 `drain.rounds >= 2`；默认一次全量 run 里 c=16 的 scale 臂（160 sections / 160 窗口）**一轮就抽干**，列进去必红。已实测满足的是**最低并发 scale 臂**（c=4 ⇔ 4 轮 × 40 项），即 `scheduling.arm = \"scale\"`、`concurrency = 该臂并发`、2 个 workspace（`ws-a`、`ws-b`）。若该臂没有运行（如 `--no-scale-runs`）或可用 workspace < 2，**如实少报并让 `evaluated:false` 具名**（判据会读 not-evaluated）；⛔ 不把不满足性质的 workspace 拼进列表来凑数。
+**P2 投影哪一次 coordination —— 可解释的选择，不是拼凑。** 判据对**列表里每一个** workspace 都要求 `drain.rounds >= 2`；默认一次全量 run 里 c=16 的 scale 臂（160 sections / 160 窗口）**一轮就抽干**，列进去必红。已实测满足的是**最低并发 scale 臂**（c=4 ⇔ 4 轮 × 40 项），即 `scheduling.arm = scale`、`concurrency = 该臂并发`、2 个 workspace（`ws-a`、`ws-b`）。若该臂没有运行（如 `--no-scale-runs`）或可用 workspace < 2，**如实少报并让 `evaluated:false` 具名**（判据会读 not-evaluated）；⛔ 不把不满足性质的 workspace 拼进列表来凑数。
 
 **P3 让顺序检查可证伪（修 fixture，⛔ 不修判据）。** `distinctUpdatedAt >= 2` 是对账的一部分；fixture 的 task 文件若落在同一毫秒就会塌成 1 个值，使「newest-first 排序检查」恒真。在 `writeFixtureWorkspace` 里给 task 文件**显式错开 mtime**（`fs.utimesSync`，或按批错开），让 `distinctUpdatedAt >= 2` 由 fixture 保证。⛔ 不把 `distinctUpdatedAt` 写死成常量、⛔ 不改判据。
 
