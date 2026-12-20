@@ -53,12 +53,13 @@ import {
   ROUTINE_NAME,
   readCarrierDemand,
   reportRefreshRoutineFromConfig,
+  runReportPipeline,
 } from "../scripts/report-refresh-routine.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 const { REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
-const { readGoalCarrier } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { GOAL_CARRIER_PRODUCER_REL, readGoalCarrier } = await import(mod("packages/quay/src/report/report-service.ts"));
 
 /** The AC-989 goal record — a SPECIFIC tracked path (⛔ no directory scan: the criterion text is
  *  READ from the store, never retyped here, or this file would pass against a command the driver
@@ -90,6 +91,11 @@ function makeWorkspace({ tasks = true, demand = true, config = null } = {}) {
   fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
   fs.mkdirSync(path.join(root, "goals"), { recursive: true });
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  // AC-1012: the carrier is bound to the source that writes it, read from THIS workspace's
+  // `<GOAL_CARRIER_PRODUCER_REL>`. A fixture workspace therefore has to carry one — the sha is
+  // never fabricated, it is `git hash-object` of these bytes.
+  fs.mkdirSync(path.dirname(path.join(root, GOAL_CARRIER_PRODUCER_REL)), { recursive: true });
+  fs.writeFileSync(path.join(root, GOAL_CARRIER_PRODUCER_REL), `// fixture producer for ${path.basename(root)}\n`, "utf8");
   if (tasks) {
     writeTask(root, "fix-one", taskBody());
     writeTask(root, "fix-two", taskBody());
@@ -132,12 +138,20 @@ function baseOpts() {
 
 /** Build the driver's routine table the way `main()` does: assemble from the workspace, then inject
  *  (see quality-gate-driver.ts's `reportRefreshRoutine: reportRefresh.routine`). */
-function table(root) {
-  const assembled = reportRefreshRoutineFromConfig(root);
+function table(root, opts = {}) {
+  const assembled = reportRefreshRoutineFromConfig(root, opts);
   const routines = qualityGateRoutines(root, assembled.routine
     ? { ...baseOpts(), reportRefreshRoutine: assembled.routine }
     : baseOpts());
   return { assembled, routines, entry: routines.find((r) => r.name === ROUTINE_NAME) ?? null };
+}
+
+/** The workspace's own producer identity, read the way the service reads it (a real `git
+ *  hash-object`, never a constant). */
+function onDiskProducerSha(root) {
+  const res = spawnSync("git", ["-C", root, "hash-object", GOAL_CARRIER_PRODUCER_REL], { encoding: "utf8" });
+  assert.equal(res.status, 0, `git hash-object must answer for the fixture producer: ${res.stderr ?? ""}`);
+  return res.stdout.trim();
 }
 
 /** AC-989's criterion, READ from its goal record, run the way the goal store runs it (a shell
@@ -395,4 +409,68 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
   // now matching), so a repeatedly-failing fix can never become a per-round duty cycle.
   const next = (await entry.run())[0];
   assert.equal(next.value.action, "current", `the bypass must be once per observation; got ${next.value.action}: ${next.reason}`);
+});
+
+// ── AC-1012: the carrier is bound to its PRODUCER; a stale binding is not `current` ───────────
+test("stale-producer-carrier-is-not-current", async () => {
+  const root = makeWorkspace();
+  const first = (await table(root).entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: the first round must write a bound carrier; got ${first.state}: ${first.reason}`);
+  const file = path.join(root, CARRIER_REL);
+  const pristine = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(pristine.producerBinding.producerSha, onDiskProducerSha(root), "precondition: the carrier is bound to the on-disk producer");
+
+  // A carrier written by an OLDER report-service.ts: same document, different producer sha. The
+  // durable window was stamped by the first round, so the interval alone answers `not-due` — only
+  // the producer state change can make this round run.
+  const staleSha = "b".repeat(40);
+  assert.notEqual(staleSha, pristine.producerBinding.producerSha);
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ ...pristine, producerBinding: { ...pristine.producerBinding, producerSha: staleSha } }, null, 1),
+    "utf8",
+  );
+
+  const calls = [];
+  const { entry } = table(root, {
+    runReport: async (...args) => {
+      calls.push(args);
+      return runReportPipeline(...args);
+    },
+  });
+  const fact = (await entry.run())[0];
+
+  assert.equal(calls.length, 1, `a stale producer must make THIS round run the pipeline; got ${calls.length} run(s) — ${fact.reason}`);
+  assert.equal(fact.value.action, "refreshed", `the round must re-write the carrier, not report current/not-due; got ${fact.value.action}: ${fact.reason}`);
+  // Both sides of the identity comparison are READINGS in the Fact — no need to infer them.
+  assert.equal(fact.value.carrierProducerSha, staleSha.slice(0, 12));
+  assert.equal(fact.value.onDiskProducerSha, onDiskProducerSha(root).slice(0, 12));
+  assert.notEqual(fact.value.carrierProducerSha, fact.value.onDiskProducerSha);
+  // …and the bytes on disk are bound to the on-disk producer again.
+  assert.equal(readGoalCarrier(root).carrier.producerBinding.producerSha, onDiskProducerSha(root));
+});
+
+test("matching-producer-carrier-stays-current", async () => {
+  const root = makeWorkspace();
+  await table(root).entry.run();
+  const file = path.join(root, CARRIER_REL);
+  const before = fs.readFileSync(file, "utf8");
+
+  // NEGATIVE CONTROL: a matching producer must still take the zero-run `current` path — otherwise
+  // `producerForces` would be 「always re-run」 and the new condition would prove nothing.
+  const calls = [];
+  const { entry } = table(root, {
+    runReport: async () => {
+      calls.push("run");
+      throw new Error("runReport must not be called for a matching producer");
+    },
+  });
+  const fact = (await entry.run())[0];
+
+  assert.equal(fact.state, "verified");
+  assert.equal(fact.value.action, "current", `a matching producer must stay current; got ${fact.value.action}: ${fact.reason}`);
+  assert.equal(calls.length, 0, "runReport must NOT be called when the producer matches");
+  assert.equal(fs.readFileSync(file, "utf8"), before, "the carrier bytes must be untouched (no second report run)");
+  assert.equal(fact.value.carrierProducerSha, onDiskProducerSha(root).slice(0, 12));
+  assert.equal(fact.value.onDiskProducerSha, fact.value.carrierProducerSha);
 });
