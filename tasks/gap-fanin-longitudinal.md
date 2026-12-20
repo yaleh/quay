@@ -1,7 +1,7 @@
 ---
 id: gap-fanin-longitudinal
 title: P0 FANIN-LONGITUDINAL：fan-in 变更的 pre/post 24h/72h/7d 纵向对照
-status: ready
+status: done
 labels:
   - gap
   - investigation
