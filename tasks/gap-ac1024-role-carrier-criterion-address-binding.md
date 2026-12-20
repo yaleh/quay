@@ -56,7 +56,7 @@ AC-1024 本轮现场重跑为绿：`node --experimental-strip-types --input-type
 - [x] 地址臂的负控是**常驻测试臂**而非一次性叙述：另做一版「不读 facade、把 live home 写成字面量」的替代实现，它必须对「facade 已改、判据未改」**不红**，而交付版红 —— 红/绿两读数都进证据（硬规则 9 + 4b：派生量不能靠自述）。—— 读数: TAP ok 9 "ablation: a hard-coded live-home reader is green on the facade-rename fixture where the delivery reds" 绿（字面量替代实现对 facade 改名不红）而同 fixture 上交付版 report.violations.length=1（ok 6 地址臂红）；红/绿同轮
 - [x] 五臂本轮全绿，且每条红臂都给过 fixture 上的真实运行输出（不是只给最终绿）。—— 读数: TAP 10/10 ok；红臂 fixture 直接输出 = AC4/AC5 两条读数（init.ts-grep exit 1、facade-rename exit 1、NOT-EVALUATED exit 2）
 - [x] 兄弟收口用 git 历史取证（`git log -p -- plugin/test/profiles-role-coverage-check.test.mjs`），不是在会话里口头声明；若处置了该文件，原/现两段字节进证据。—— 读数: git log develop --oneline -- plugin/test/profiles-role-coverage-check.test.mjs ⇒ 80c69a1ca（sibling 落地）；原始字节 = develop L388-408 的 INIT_ENTRY + fs.readFileSync(INIT_ENTRY) + entry.includes(role)；现字节 = 同一位置改为 await import("../../packages/quay/src/init.ts") 取 generateProfilesContent 并对 emitted 模板断言两个 role
-- [x] 零越界：`git diff --stat develop` 只含本任务 `## Touches` 里的路径；`goals/`、`packages/quay/src/init.ts`、`packages/quay/src/init/profiles-carrier.ts` 无改动。—— 读数: anti-drift-touches-check --task … --worktree <WT> --merge-target develop ⇒ ANTI-DRIFT OK（交付提交 4 actual file(s) 均在 declared Touches 内；勾选后 tasks/<id>.md 为第 5 个声明路径）；git diff develop -- goals/ = 0 行
+- [x] 零越界：`git diff --stat develop` 只含本任务 `## Touches` 里的路径；`goals/`、`packages/quay/src/init.ts`、`packages/quay/src/init/profiles-carrier.ts` 无改动。—— 读数（续轮接线后重测）: anti-drift-touches-check --task … --worktree <WT> --merge-target develop ⇒ ANTI-DRIFT OK — 7 actual file(s), all within declared Touches (7 glob(s))（含本轮新增声明的 runner-static-gate.ts 与 checker-mutation-cases/role-carrier-criterion-address-check.sh）；registry-bare-filename-scan --check ⇒ exit 0；git diff develop -- goals/ = 0 行
 
 该轴仍暗,理由:本任务只新增一个读 goals 的判据-地址对账检查器与其测试，不改模块依赖结构（import 边、SCC、包 fan 均不变），L_D/L_G 无本任务可归因的读数。
 
@@ -114,6 +114,9 @@ fail-closed ⇒ suite 0/775 从未开跑（true-cause log:
 - `bash scripts/test.sh --for-task gap-ac1024-role-carrier-criterion-address-binding --allow-thin` ⇒ **exit 0**；
   scoped 静态层列出并执行 `role-carrier-criterion-address-check`（`@static-object` 选择生效），
   `# tests 302 / # pass 302 / # fail 0`。
+- `node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-ac1024-role-carrier-criterion-address-binding --worktree <WT> --merge-target develop` ⇒ **exit 0**，`ANTI-DRIFT OK: task gap-ac1024-role-carrier-criterion-address-binding — 7 actual file(s), all within declared Touches (7 glob(s))`。
+- `node --no-warnings --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check --root <WT>` ⇒ **exit 0**（`PASS: … none in dead set (after=15)`）。
+- `git -C <WT> merge --no-edit develop` ⇒ 唯一冲突 `tasks/<id>.md`，按 per-hunk 并集处置（保留本分支 `## Evidence` 与 develop 的 `## Blocker`）；合并后 `bash scripts/test.sh --for-task … --allow-thin` 重跑 ⇒ **exit 0**，`# tests 302 / # pass 302 / # fail 0`。
 
 ## Blocker
 
