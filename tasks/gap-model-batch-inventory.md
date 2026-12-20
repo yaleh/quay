@@ -56,4 +56,5 @@ GOAL-923 S3：`quay driver status --all` 目前只列六个 resident kind；`sem
   (`grep -rl 'from "../report/' packages/quay/src/core/ | wc -l` = 0；`grep -rh 'from "../[A-Za-z0-9_-]*\.ts"' packages/quay/src/report/ | wc -l` = 0；
    `grep -rl 'from "./report/' packages/quay/src/*.ts | wc -l` = 2 —— 第 1 条是既有的 mcp-handlers.ts、第 2 条是本任务新增的 model-batch-inventory.ts；
    `report/` 的非本地 import 只有 core|kernel|semantic ⇒ 新增这条边不闭合成环)
-- L_G 该轴仍暗,理由: 本分支未跑 archguard analyze（`.archguard/query/*` 是主检出的旧读数、不对应本 diff），故 L_G 的 cycles/god-packages 读数本轮取不到；上面的 L_D 是我自跑的 import-graph 边数，不是 archguard 输出。
+- L_D import-graph-check（本分支 scoped gate 的 early gate，`plugin/scripts/import-graph-check.ts`，packages/ 全节点集）：files=754 edges=2392（value 2177 / type 215）valueSccs=0 typeSccs=0 reverseEdges=0，PASS（与 headBaseline 相同）—— 新增的 src 根 → report 边没有制造强连通分量，也没有 packages→plugin 反向边；上面那行 grep 是同一事实的局部读数。
+- L_G 该轴仍暗,理由: 本分支未跑 archguard analyze（`.archguard/query/*` 是主检出的旧读数、不对应本 diff），故 L_G 的 cycles/god-packages 读数本轮取不到；上面的 L_D 是 import-graph（我自跑的边数 + import-graph-check 的 SCC/反向边读数），不是 archguard 输出。
