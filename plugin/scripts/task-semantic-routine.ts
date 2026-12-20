@@ -352,8 +352,12 @@ export function buildExtractionArgv(
  * reported by {@link resolveExtractionProvenance} as a NAMED failure, not as a null model).
  */
 export function extractionProvenance(argv: readonly string[]): SemanticJobProvenance {
-  const flag = argv.indexOf("--model");
-  const declaredModel = flag >= 0 && flag + 1 < argv.length ? String(argv[flag + 1]) : null;
+  // ⛔ The argv probe is NOT re-implemented here: `flagValue` is the repo's single
+  // "give me this flag's string, or nothing" reader (already imported above), and a private
+  // `indexOf("--model")` + `[i + 1]` copy is exactly the duplication
+  // `gap-routine-semantic-dedup-scan-requested-model-byte-identical` pins to a single home.
+  // `undefined` (flag absent, or present with no value) reads as `null`, never as "unknown".
+  const declaredModel = flagValue(argv, "--model") ?? null;
   return semanticJobProvenance(declaredModel);
 }
 
