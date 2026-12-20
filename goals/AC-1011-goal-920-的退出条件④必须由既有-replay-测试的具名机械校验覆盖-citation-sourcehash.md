@@ -2,7 +2,7 @@
 id: AC-1011
 title: GOAL-920 的退出条件④必须由既有 replay 测试的具名机械校验覆盖
   citation/sourceHash/snapshot/tombstone/锁回收/增量命中，而不是只读生产方自报布尔
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: |-
@@ -38,4 +38,10 @@ origin: "用户 2026-12-20 明确授权「按你的建议处理」；按建议 #
   port-claude-map-reduce-replay（A/B/C）、task-semantic-routine-locks（L3/L5/L7）覆盖。新
   AC 只补 goal 级读数，不重造仪器。"
 activatedAt: 2026-12-20T03:15:50.955Z
+statusLog:
+  - at: 2026-12-20T04:58:08.829Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
