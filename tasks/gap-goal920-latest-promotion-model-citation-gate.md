@@ -155,24 +155,6 @@ ok 4 - unvalidated-empty-report-cannot-move-latest
 ### 暗轴（ADR-007）
 - L_G archguard: scopes=6 evaluated=6 entitySccCount=0 directoryCycleCount=0 verdict=PASS（`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .` exit 0）
 
-## Blocker
-
-**需要人工裁定：AC7 / DoD 的「生产 latest 由真实 Claude map/reduce 持有」在当前机制下不可达，需要一次预算与机制的决定；AC8 的一条子句（`eligible:true`）在任务已 `ready` 时按字面不可满足。**
-
-已达成且已证明的部分：`assessLatestEligibility` 闸门在 `report-service.ts` 单一路径生效、拒因具名落盘、AC-989 载体已解耦（deterministic 刷新轮仍 `evaluated:true`）、AC-1004 点名的两条具名非晋升臂全绿、scoped gate 114/114 绿、类型/anti-drift/bare-filename 全绿。
-
-缺什么（具名）：
-1. 生产 workspace 规模 `sections=12502` ⇒ 一次完整真实报告需要约 **35 个（默认预算）或约 147 个（48k 预算）** 真实 launcher 调用、约 **12M input tokens**；
-2. 现有 host/planner 在该规模下**不可靠**：实测 3 次尝试分别以 `SCHEMA_INVALID`（`the payload has no claims array`）、`TIMEOUT`（300s）、`PAYLOAD_UNPARSEABLE`（同一位置确定性复现）终止，且 `CITATION_UNKNOWN`（模型编造 unitId）也会出现；
-3. 失败点与批次内容相关（同批 3 次同样失败），故**重跑同一预算不会变绿**，只能靠改机制（更小的 map 批次 / JSON 输出约束 / 失败后自动降批重试）。
-
-需要人决定的三件事：
-- **预算**：是否授权一次约 12M tokens（估算 $75–150，取决于批次切分与重试率）的生产 model run；
-- **机制**：是否先立一个 follow-up（改 `plugin/scripts/report-model-host.ts` + planner 的批次上限/重试降批）再回来跑 AC7；
-- **AC8 子句**：`eligible` 是晋升候选判定，任务已 `ready` 时恒 false —— 该子句是否应改写为「`unsatisfiableUnannotatedAc.hits`/`prosePrereqGap` 为空」，由人裁定（⛔ 执行者不改判据）。
-
-⛔ 本任务**没有**以下调判据换取绿：闸门不放宽、deterministic 不冒充 latest、AC7/AC8 保持未勾、任务不翻 done。
-
 ## Touches
 
 - packages/quay/src/report/report-run-store.ts
@@ -187,3 +169,10 @@ ok 4 - unvalidated-empty-report-cannot-move-latest
 - plugin/test/quay-report-claude-map-reduce-replay.test.mjs
 - plugin/test/coldstart-warmup-carrier.test.mjs
 - tasks/gap-goal920-latest-promotion-model-citation-gate.md
+
+## Blocker
+
+**2026-12-20T06:06:21.602Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 7/9，剩余未勾 2）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor

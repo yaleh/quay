@@ -56,6 +56,6 @@ origin: >-
 
 ## 用户裁定（2026-12-20）
 
-用户明确：**不整体回退 GOAL-918**。不选 (a) retire/re-scope，不选 (b) 判定测量无效重测，也不选 (c) 改阈值；保持 GOAL-918 active，先做分面调查（GOAL-918 下的 T1–T9：`gap-opt-exposure-audit`、`gap-fanin-longitudinal`、`gap-ready-supply-profile`、`gap-suite-resource-profile`、`gap-ear-early-gate-net-benefit`、`gap-meta-cost-decomposition`、`gap-resource-gate-impact`、`gap-prompt-selector-realworld`、`gap-opt-synthesis-recommendations`），调查完成后形成具体调整建议。建议实施需用户后续授权；不切换生产配置、不整体回退、不停其他 goals/drivers。
+用户明确：**不整体回退 GOAL-918**。不选 (a) retire/re-scope，不选 (b) 判定测量无效重测，也不选 (c) 改阈值；保持 GOAL-918 active，先做分面调查（GOAL-918 下的 T1–T9：`gap-opt-exposure-audit`、`gap-fanin-longitudinal`、`gap-ready-supply-profile`、`gap-suite-resource-profile`、`gap-early-gate-net-benefit`、`gap-meta-cost-decomposition`、`gap-resource-gate-impact`、`gap-prompt-selector-realworld`、`gap-opt-synthesis-recommendations`），调查完成后形成具体调整建议。建议实施需用户后续授权；不切换生产配置、不整体回退、不停其他 goals/drivers。
 
 GOAL-922 仍为 **draft**：本裁定不是对原三选项的接受，而是新增的 **(d) 分面调查路径**；AC-999 仍按 GOAL-922 离开 draft 才为真。既有 AC-968/973/974/975 的状态、阈值和读数一律不变；负结果不得改写为成功。
