@@ -30,7 +30,8 @@ The harness has operated the current claim flow against disposable local remotes
 - Report: the test prints `REPORT current-policy: ...` (claim admission = Touches check against the decision-time snapshot + per-ref CAS), every decision with its snapshot revision, and `REPORT historical-incidence: unavailable` plus the missing-carrier definition. Carriers inspected in the main checkout (via `git-common-dir`, never a worktree's partial `.quay`): `.quay/gate-events.jsonl`, `.quay/worker-round.jsonl`, `.quay/task-status-events.jsonl`, `.quay/per-task-suite-records.jsonl`, `orchestration/dispatch-record.jsonl` — none carries a decision snapshot revision or verdict, and `claim-task.sh`/`claim-task.ts` emit no local record, so no production-incident count is claimed.
 - Isolation guard: the shim refuses (exit 97) any `ls-remote`/`push` whose remote is not the test-created bare repo; a negative control proves the guard can fail (a different real bare repo under the same temp root is refused). Audit: 0 violations, every claim process had the shim first on PATH, `QUAY_CLAIM_REMOTE` never inherited, `release-task.sh` never invoked.
 - Determinism: 5 consecutive runs of `node --test plugin/test/claim-overlap-race.test.mjs` exit 0 (5/5 tests each).
-- ADR-007 dark axis: `- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0` (`evaluated=true`, files=753, edges=2384; this slice adds one hermetic test file and changes no product dependency structure).
+- ADR-007 dark axis (this slice adds one hermetic test file; no product dependency structure changes):
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 (evaluated=true, files=753, edges=2384)
 - L_G: 该轴仍暗,理由:本任务只新增一个 hermetic 测试文件，不改变 packages/ 的分层结构，archguard 的 L_G 判据在本切片没有可评对象。
 
 ## Touches
