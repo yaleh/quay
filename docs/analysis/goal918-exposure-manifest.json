@@ -1,10 +1,10 @@
 {
   "schema": "quay.goal918-exposure-manifest",
   "version": 1,
-  "generatedAt": "2026-12-20T06:27:23.385Z",
+  "generatedAt": "2026-12-20T06:29:32.445Z",
   "generatedBy": {
     "script": "scripts/analysis/goal918-exposure-audit.mjs",
-    "scriptCodeSha": "8f730b904ebf087a428766c59b4cb3e4fafd872f",
+    "scriptCodeSha": "1fcb8ff31b1cb788b3cb6950e57b826f4489e913",
     "developSha": "2521c521d11df46701f38dafafa7f1173024cc30",
     "carrierRoot": "/data/home/yale/work/quay/.quay",
     "anchorPid": 4004666
@@ -57,8 +57,8 @@
     },
     "overlap": {
       "evaluated": true,
-      "fromIso": null,
-      "toIso": null,
+      "fromIso": "2026-12-09T17:00:00.000Z",
+      "toIso": "2026-12-12T17:00:00.000Z",
       "hours": 72,
       "cause": "the change anchor precedes the baseline start, so the whole frozen 72h baseline is also inside the 'since the change' window; the carrier clamps the candidate start to the baseline end to keep the arms disjoint",
       "landedInsideBaselineWindow": [
@@ -281,7 +281,7 @@
             "kind": "span"
           },
           "codeSha": "c6e87d0818e18e1991b621bcbd8309b83639a2d1",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -295,21 +295,21 @@
             "kind": "span"
           },
           "codeSha": "f4f488f456d1300e8c2c89b8f0aeab5aa8966400",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s5",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T00:19:00.000Z whose commit contains f4f488f456d1300e8c2c89b8f0aeab5aa8966400 (scanned 1 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T00:19:00.000Z whose commit contains f4f488f456d1300e8c2c89b8f0aeab5aa8966400 (scanned 1 of 8556)",
           "window": {
             "from": "2026-12-11T00:12:20.000Z",
             "to": "2026-12-11T00:19:53.000Z",
             "kind": "span"
           },
           "codeSha": "9ed166dc80865fa230dcfb5067ede6cdf9a0a454",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -319,11 +319,11 @@
           "query": "grep -c process.env over plugin/scripts/execution-throughput-profile.ts",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "040e30f98557b23e26afe6590b794b9ec4326535",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -333,11 +333,11 @@
           "query": "JSON.parse(docs/analysis/execution-throughput-profile-72h.json)",
           "window": {
             "from": "2026-12-11T00:19:00.000Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "88bd5d30d11949e388c736903926ad4802ba8e7f",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],
@@ -437,7 +437,7 @@
             "kind": "span"
           },
           "codeSha": "9afcb4ee485585edc38ca78e5d2d9b78e713977c",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -451,21 +451,21 @@
             "kind": "span"
           },
           "codeSha": "2195fc976aa7f90dccbf4f34810defa16babe3ef",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s10",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T01:04:18.000Z whose commit contains 2195fc976aa7f90dccbf4f34810defa16babe3ef (scanned 1 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T01:04:18.000Z whose commit contains 2195fc976aa7f90dccbf4f34810defa16babe3ef (scanned 1 of 8556)",
           "window": {
             "from": "2026-12-11T01:02:33.000Z",
             "to": "2026-12-11T01:04:57.000Z",
             "kind": "span"
           },
           "codeSha": "661f05a5d1152c6630ec09acc7cf4cb865b1220f",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -475,11 +475,11 @@
           "query": "grep -c process.env over plugin/scripts/dispatch-gap-profile.ts",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "b3a5b965ae24c7fd23249fdcbbe25d548ad8769e",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -489,11 +489,11 @@
           "query": "JSON.parse(docs/analysis/dispatch-gap-72h.json)",
           "window": {
             "from": "2026-12-11T01:04:18.000Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "55ee8a81a540e20c874fb02f6396960b147fefba",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],
@@ -608,7 +608,7 @@
             "kind": "span"
           },
           "codeSha": "a1cc0862a5f10a1a0b3afccd4cb05b4a0846bab0",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -622,21 +622,21 @@
             "kind": "span"
           },
           "codeSha": "a2d7520399f2e03a0cb408db69ff424f890b4a4e",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s15",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T01:14:19.000Z whose commit contains a2d7520399f2e03a0cb408db69ff424f890b4a4e (scanned 2 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T01:14:19.000Z whose commit contains a2d7520399f2e03a0cb408db69ff424f890b4a4e (scanned 2 of 8556)",
           "window": {
             "from": "2026-12-11T01:14:48.000Z",
             "to": "2026-12-11T01:16:19.000Z",
             "kind": "span"
           },
           "codeSha": "c5a9b3eaa831065a1d15327e2a140fca52c89f46",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -646,11 +646,11 @@
           "query": "grep -c process.env over plugin/scripts/driver-runtime.ts; gate token QUAY_SELECTOR_FASTPATH",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "1cf8b06b27e602dfd528f0dcb721d3d6c5400e64",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -659,12 +659,12 @@
           "source": "/proc/4004666/environ",
           "query": "is QUAY_SELECTOR_FASTPATH present in the live driver environment?",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -678,7 +678,7 @@
             "kind": "span"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "carrier spans 2026-08-23T07:54:29.704Z → 2026-12-20T06:20:47.058Z (0 match(es) in window)"
         },
         {
@@ -687,12 +687,12 @@
           "source": "docs/analysis/selector-fastpath-replay.json",
           "query": "JSON pointer throughput.production_default_switched === false",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": "262215ec681ce77aa6ee4884d8b95c460e7d56c1",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],
@@ -774,7 +774,7 @@
         "match": "{\"name\":\"early-import-graph-check\",\"ms\":701,\"n\":1,\"load\":20.91,\"at\":\"2026-12-11T08:51:03Z\",\"verdict\":\"pass\"}",
         "coverage": {
           "from": "2026-12-11T00:55:15.000Z",
-          "to": "2026-12-20T06:27:28.608Z",
+          "to": "2026-12-20T06:29:34.934Z",
           "complete": true
         },
         "sourceRefs": [
@@ -796,7 +796,7 @@
             "kind": "span"
           },
           "codeSha": "3119fa6cb8420d6d50598b3b0dcc36a56ca6dcce",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -810,21 +810,21 @@
             "kind": "span"
           },
           "codeSha": "ea82dc2462e77fe5df7acb9981aee6a4b0d87919",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s22",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T00:54:35.000Z whose commit contains ea82dc2462e77fe5df7acb9981aee6a4b0d87919 (scanned 1 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T00:54:35.000Z whose commit contains ea82dc2462e77fe5df7acb9981aee6a4b0d87919 (scanned 1 of 8556)",
           "window": {
             "from": "2026-12-11T00:54:28.000Z",
             "to": "2026-12-11T00:55:15.000Z",
             "kind": "span"
           },
           "codeSha": "ab9640a078042f8d55550b322870226234d0c4eb",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -834,11 +834,11 @@
           "query": "lines containing @early-gate in plugin/scripts/runner-static-gate.ts",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "8b69fe6743130947f64bab64df0a9953047fcf4c",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -848,12 +848,12 @@
           "query": "scan checker-cost.jsonl for predicate checker-early-import-graph-check at ts >= 2026-12-11T00:55:15.000Z",
           "window": {
             "from": "2026-12-11T00:55:15.000Z",
-            "to": "2026-12-20T06:27:28.608Z",
+            "to": "2026-12-20T06:29:34.934Z",
             "kind": "span"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
-          "note": "carrier spans 2026-08-11T09:30:19.000Z → 2026-12-20T06:27:28.608Z (5 match(es) in window)"
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-08-11T09:30:19.000Z → 2026-12-20T06:29:34.934Z (5 match(es) in window)"
         }
       ],
       "anchorDelta": {
@@ -962,7 +962,7 @@
             "kind": "span"
           },
           "codeSha": "9e65141bfb902ca7d726c84d187073e4a3320830",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -976,21 +976,21 @@
             "kind": "span"
           },
           "codeSha": "98af0d9105386db7bba353e40d026cae06fa27e9",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s27",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T06:01:11.000Z whose commit contains 98af0d9105386db7bba353e40d026cae06fa27e9 (scanned 1 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T06:01:11.000Z whose commit contains 98af0d9105386db7bba353e40d026cae06fa27e9 (scanned 1 of 8556)",
           "window": {
             "from": "2026-12-11T05:53:10.000Z",
             "to": "2026-12-11T06:01:57.000Z",
             "kind": "span"
           },
           "codeSha": "0b411bce160b27e8ae13cd9fcec6b9adee38e40c",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -1000,11 +1000,11 @@
           "query": "grep -c process.env over plugin/scripts/worker-driver.ts; gate token QUAY_WORKER_PROMPT_PACKET",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "029514802833e0658df10bf0c87d7a3e95f2cd65",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1013,12 +1013,12 @@
           "source": "/proc/4004666/environ",
           "query": "is QUAY_WORKER_PROMPT_PACKET present in the live driver environment?",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1027,12 +1027,12 @@
           "source": "docs/analysis/prompt-compact-replay.json",
           "query": "JSON pointer summary.decision === \"maintain\"",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": "360760dd7501bb9f3caff4abc6f318381193c7b3",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],
@@ -1151,7 +1151,7 @@
             "kind": "span"
           },
           "codeSha": "b23192156877517b04aef91bce63ff0f0739a84a",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1165,21 +1165,21 @@
             "kind": "span"
           },
           "codeSha": "2cc72687edd21539d0255be1d2b34671ca80f1aa",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s33",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T04:59:01.000Z whose commit contains 2cc72687edd21539d0255be1d2b34671ca80f1aa (scanned 1 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T04:59:01.000Z whose commit contains 2cc72687edd21539d0255be1d2b34671ca80f1aa (scanned 1 of 8556)",
           "window": {
             "from": "2026-12-11T04:55:48.000Z",
             "to": "2026-12-11T05:00:01.000Z",
             "kind": "span"
           },
           "codeSha": "680f48b849e3370d041902dafc33b4a99fbcd8e0",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -1189,11 +1189,11 @@
           "query": "grep -c process.env over plugin/scripts/worker-config.ts; gate token --dispatch-wake-mode",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "9d9491d59c884d6850b52b7f0bbfb6c5e98e1f0d",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1202,12 +1202,12 @@
           "source": "/proc/4004666/environ",
           "query": "is --dispatch-wake-mode present in the live driver environment?",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1221,7 +1221,7 @@
             "kind": "span"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "carrier spans 2026-12-15T10:38:13.152Z → 2026-12-20T06:25:56.454Z (0 match(es) in window)"
         },
         {
@@ -1230,12 +1230,12 @@
           "source": "docs/analysis/event-dispatch-replay.json",
           "query": "JSON pointer production_switch.eventModeEnabled === false",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": "c4ff50e8a7dbf91aa7149cfbfbabfc79b28ad3aa",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],
@@ -1344,7 +1344,7 @@
             "kind": "span"
           },
           "codeSha": "93d5e66cbd01b4d69eb5cbefe4129adeb55e4847",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1358,21 +1358,21 @@
             "kind": "span"
           },
           "codeSha": "003f0ad2755ebd5033c110e932a7f9acc62b3d0b",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s40",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T04:05:18.000Z whose commit contains 003f0ad2755ebd5033c110e932a7f9acc62b3d0b (scanned 1 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T04:05:18.000Z whose commit contains 003f0ad2755ebd5033c110e932a7f9acc62b3d0b (scanned 1 of 8556)",
           "window": {
             "from": "2026-12-11T03:59:36.000Z",
             "to": "2026-12-11T04:05:51.000Z",
             "kind": "span"
           },
           "codeSha": "be8a547f3953e5c75d0acfec9ef36fc282a838b0",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -1382,11 +1382,11 @@
           "query": "grep -c process.env over plugin/scripts/shell-exec-bench.ts; artifact-only change (no runtime gate)",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "8c173aeb41788885232ca58026863e4aafe1171b",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1396,11 +1396,11 @@
           "query": "JSON.parse(docs/analysis/shell-exec-bench.json)",
           "window": {
             "from": "2026-12-11T04:05:18.000Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "eb20af80c51e475c386a81a4f15c83f9b4ffbcd5",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1409,12 +1409,12 @@
           "source": "docs/analysis/shell-exec-bench.json",
           "query": "JSON pointer globalReplacementCount === 0",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": "eb20af80c51e475c386a81a4f15c83f9b4ffbcd5",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],
@@ -1524,7 +1524,7 @@
             "kind": "span"
           },
           "codeSha": "490f12ff6c37a76cc43816df1a1e9924eeb5e0cf",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1538,21 +1538,21 @@
             "kind": "span"
           },
           "codeSha": "e879b32eb32f04d5e404345becadf529230a791b",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s46",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T04:39:49.000Z whose commit contains e879b32eb32f04d5e404345becadf529230a791b (scanned 2 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-11T04:39:49.000Z whose commit contains e879b32eb32f04d5e404345becadf529230a791b (scanned 2 of 8556)",
           "window": {
             "from": "2026-12-11T04:40:48.000Z",
             "to": "2026-12-11T04:41:43.000Z",
             "kind": "span"
           },
           "codeSha": "441d5c98d82ecc1443714a1e7942cf28b4aa89e8",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -1562,11 +1562,11 @@
           "query": "grep -c process.env over plugin/scripts/suite-scheduler.ts; gate token QUAY_SUITE_SHARDS",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "4d0a1751b3a9dc4d97726848a55594c37374c725",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1575,12 +1575,12 @@
           "source": "/proc/4004666/environ",
           "query": "is QUAY_SUITE_SHARDS present in the live driver environment?",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1589,12 +1589,12 @@
           "source": "docs/analysis/suite-parallel-ab.json",
           "query": "JSON pointer ac5_decision.wall_p95_gate.passed === false",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": "32f0537caa880b7a61268f6cdce3235b16d0a6a3",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],
@@ -1714,7 +1714,7 @@
             "kind": "span"
           },
           "codeSha": "1fcb5fef1e494d80d7121eca1fc524aecffdf2b0",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1728,21 +1728,21 @@
             "kind": "span"
           },
           "codeSha": "1308edbe15b0334b40f2849b075a451c600cd850",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s52",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-12T05:53:10.000Z whose commit contains 1308edbe15b0334b40f2849b075a451c600cd850 (scanned 2 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-12T05:53:10.000Z whose commit contains 1308edbe15b0334b40f2849b075a451c600cd850 (scanned 2 of 8556)",
           "window": {
             "from": "2026-12-12T05:53:12.000Z",
             "to": "2026-12-12T05:53:51.000Z",
             "kind": "span"
           },
           "codeSha": "c31916b3acd2f21ccf2475fb9fd14d1e7564bcf7",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -1752,11 +1752,11 @@
           "query": "grep -c process.env over plugin/scripts/effective-capacity-probe.ts",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "a33fc334c9821ebc9765de2e0ce8487945b7e157",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1766,11 +1766,11 @@
           "query": "JSON.parse(docs/analysis/fleet-concurrency-scan.json)",
           "window": {
             "from": "2026-12-12T05:53:10.000Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "08e8917cfeae321b30cd104f63dca80059db0646",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],
@@ -1873,7 +1873,7 @@
         "witness": "the watermark `.quay/meta-finding-watermark.json` is written on the first `--incremental-findings` run; absent ⇒ the opt-in path never ran",
         "coverage": {
           "from": "2026-12-12T07:18:23.000Z",
-          "to": "2026-12-20T05:58:24.929Z",
+          "to": "2026-12-20T06:28:39.949Z",
           "complete": true
         },
         "sourceRefs": [
@@ -1904,7 +1904,7 @@
             "kind": "span"
           },
           "codeSha": "74b96618c9245589395716d9c427298f6a8beae9",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1918,21 +1918,21 @@
             "kind": "span"
           },
           "codeSha": "0c168729118abb2f277d0eb3f2aa52c444881cd8",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s57",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-12T07:17:35.000Z whose commit contains 0c168729118abb2f277d0eb3f2aa52c444881cd8 (scanned 1 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-12T07:17:35.000Z whose commit contains 0c168729118abb2f277d0eb3f2aa52c444881cd8 (scanned 1 of 8556)",
           "window": {
             "from": "2026-12-12T07:09:56.000Z",
             "to": "2026-12-12T07:18:23.000Z",
             "kind": "span"
           },
           "codeSha": "9a7d316a02220259d5aca22695d0dacfe3e0cc43",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -1942,11 +1942,11 @@
           "query": "grep -c process.env over plugin/scripts/meta-driver.ts; gate token --incremental-findings",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "0c028df9feb99fca033022fd3408163aa0182bd5",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1955,12 +1955,12 @@
           "source": "/proc/4004666/environ",
           "query": "is --incremental-findings present in the live driver environment?",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -1970,12 +1970,12 @@
           "query": "fs.existsSync(.quay/meta-finding-watermark.json) — the file the opt-in path writes on its first run",
           "window": {
             "from": "2026-12-12T07:17:35.000Z",
-            "to": "2026-12-20T05:58:24.929Z",
+            "to": "2026-12-20T06:28:39.949Z",
             "kind": "span"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
-          "note": "covering carrier meta-driver-round.jsonl spans 2026-12-12T02:53:56.885Z → 2026-12-20T05:58:24.929Z"
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "covering carrier meta-driver-round.jsonl spans 2026-12-12T02:53:56.885Z → 2026-12-20T06:28:39.949Z"
         },
         {
           "id": "s61",
@@ -1983,12 +1983,12 @@
           "source": "docs/analysis/meta-incremental-replay.json",
           "query": "JSON pointer verdict === \"maintain\"",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": "cc9882143b042d373b98b5643e4fa613923161fd",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],
@@ -2070,7 +2070,7 @@
         "match": "{\"ts\":\"2026-12-19T15:36:38.673Z\",\"round\":18,\"run_id\":\"pm-prod-anchor\",\"pid\":1626484,\"action\":\"promote\",\"pool\":4,\"should_apply\":true,\"promoted_ids\":[\"gap-meta-coldstart-warmup-carrier-2\"],\"applied\":[],\"error\":null,\"promote_path_llm_invoked\":false,\"fixes\":[],\"prose_prereq_gap\":[],\"reverify\":null,\"needs_human\":[],\"needs_human_committed\":[],\"halted\":false,\"gate\":{\"go\":true,\"reason\":\"=> GO: 内存与 host lo",
         "coverage": {
           "from": "2026-12-19T12:45:45.000Z",
-          "to": "2026-12-20T06:27:40.064Z",
+          "to": "2026-12-20T06:29:37.703Z",
           "complete": true
         },
         "sourceRefs": [
@@ -2092,7 +2092,7 @@
             "kind": "span"
           },
           "codeSha": "9bbe98899a3ccea40cfc78fd602bd20da18c4f48",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -2106,21 +2106,21 @@
             "kind": "span"
           },
           "codeSha": "6216a91d74b05f74d8d8839508e7e9466c6cfa40",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s64",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-19T12:14:57.000Z whose commit contains 6216a91d74b05f74d8d8839508e7e9466c6cfa40 (scanned 3 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-19T12:14:57.000Z whose commit contains 6216a91d74b05f74d8d8839508e7e9466c6cfa40 (scanned 3 of 8556)",
           "window": {
             "from": "2026-12-19T12:45:07.000Z",
             "to": "2026-12-19T12:45:45.000Z",
             "kind": "span"
           },
           "codeSha": "d0021910840d4445e8778c66b08114be881547ee",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -2130,11 +2130,11 @@
           "query": "lines containing applied_promotions in plugin/scripts/ready-pool-check.ts",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "85523eb3f5739b302b2ab8162e12c2182eae9333",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -2144,12 +2144,12 @@
           "query": "scan promotion-round.jsonl for predicate zero-applied-promotion at ts >= 2026-12-19T12:45:45.000Z",
           "window": {
             "from": "2026-12-19T12:45:45.000Z",
-            "to": "2026-12-20T06:27:40.064Z",
+            "to": "2026-12-20T06:29:37.703Z",
             "kind": "span"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
-          "note": "carrier spans 2026-12-09T05:07:33.126Z → 2026-12-20T06:27:40.064Z (44 match(es) in window)"
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-12-09T05:07:33.126Z → 2026-12-20T06:29:37.703Z (44 match(es) in window)"
         }
       ],
       "anchorDelta": {
@@ -2230,7 +2230,7 @@
         "match": "{\"name\":\"ready-pool-check\",\"ms\":46357,\"n\":12,\"load\":13.38,\"at\":\"2026-12-19T12:45:48.253Z\"}",
         "coverage": {
           "from": "2026-12-19T12:45:45.000Z",
-          "to": "2026-12-20T06:27:37.026Z",
+          "to": "2026-12-20T06:29:34.934Z",
           "complete": true
         },
         "sourceRefs": [
@@ -2252,7 +2252,7 @@
             "kind": "span"
           },
           "codeSha": "f91256715fd69d36dd17c1402ad6c6df4d514315",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -2266,21 +2266,21 @@
             "kind": "span"
           },
           "codeSha": "e1c1a37f313240b42d5b133e7259d96e24b57428",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s69",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-19T12:32:57.000Z whose commit contains e1c1a37f313240b42d5b133e7259d96e24b57428 (scanned 2 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-19T12:32:57.000Z whose commit contains e1c1a37f313240b42d5b133e7259d96e24b57428 (scanned 2 of 8556)",
           "window": {
             "from": "2026-12-19T12:45:07.000Z",
             "to": "2026-12-19T12:45:45.000Z",
             "kind": "span"
           },
           "codeSha": "d0021910840d4445e8778c66b08114be881547ee",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -2290,11 +2290,11 @@
           "query": "lines containing readTaskStatusAtRef in plugin/scripts/driver-filters.ts",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "5eb85552002a4f9813c11dc634c13275de9aa51a",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -2304,12 +2304,12 @@
           "query": "scan checker-cost.jsonl for predicate ready-pool-check at ts >= 2026-12-19T12:45:45.000Z",
           "window": {
             "from": "2026-12-19T12:45:45.000Z",
-            "to": "2026-12-20T06:27:37.026Z",
+            "to": "2026-12-20T06:29:34.934Z",
             "kind": "span"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
-          "note": "carrier spans 2026-08-11T09:30:19.000Z → 2026-12-20T06:27:37.026Z (4684 match(es) in window)"
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-08-11T09:30:19.000Z → 2026-12-20T06:29:34.934Z (4692 match(es) in window)"
         }
       ],
       "anchorDelta": {
@@ -2414,7 +2414,7 @@
             "kind": "span"
           },
           "codeSha": "f8ab8a5a6d1b3904624703676f2ce72e692789c6",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -2428,21 +2428,21 @@
             "kind": "span"
           },
           "codeSha": "c9bb26e9683941fe822f233d09d6a2abdf351372",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s74",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-18T07:53:26.000Z whose commit contains c9bb26e9683941fe822f233d09d6a2abdf351372 (scanned 5 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-18T07:53:26.000Z whose commit contains c9bb26e9683941fe822f233d09d6a2abdf351372 (scanned 5 of 8556)",
           "window": {
             "from": "2026-12-18T08:13:52.000Z",
             "to": "2026-12-18T08:16:06.000Z",
             "kind": "span"
           },
           "codeSha": "f9b596933c1a02b0635cec11a2c1bd8098b254ae",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -2452,11 +2452,11 @@
           "query": "grep -c process.env over plugin/scripts/ready-pool-check.ts; artifact-only change (no runtime gate)",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "85523eb3f5739b302b2ab8162e12c2182eae9333",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -2466,11 +2466,11 @@
           "query": "row spec",
           "window": {
             "from": "2026-12-18T07:53:26.000Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],
@@ -2572,7 +2572,7 @@
             "kind": "span"
           },
           "codeSha": "ef810845662731da2b4a55c1aac714db8a2792ec",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -2586,21 +2586,21 @@
             "kind": "span"
           },
           "codeSha": "50cb6f3b20b66d1fc775a4e29df52c772bf3b13b",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s79",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-18T08:56:02.000Z whose commit contains 50cb6f3b20b66d1fc775a4e29df52c772bf3b13b (scanned 1 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-18T08:56:02.000Z whose commit contains 50cb6f3b20b66d1fc775a4e29df52c772bf3b13b (scanned 1 of 8556)",
           "window": {
             "from": "2026-12-18T08:53:50.000Z",
             "to": "2026-12-18T08:56:54.000Z",
             "kind": "span"
           },
           "codeSha": "db29709ecfb02b1a78cdfe20d9a2c471b0234c97",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -2609,12 +2609,12 @@
           "source": "plugin/scripts/drivers.yml",
           "query": "lines matching /^\\s*criteria_concurrency:\\s*(\\d+)\\s*$/ in plugin/scripts/drivers.yml (kinds.goal.criteria_concurrency)",
           "window": {
-            "from": "2026-12-20T06:27:23.385Z",
-            "to": "2026-12-20T06:27:23.385Z",
+            "from": "2026-12-20T06:29:32.445Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "point"
           },
           "codeSha": "e3b7fb01b8423096e98c19f3b904e9d16e77b337",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "point reading of the tracked config value at generation time"
         },
         {
@@ -2628,7 +2628,7 @@
             "kind": "span"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "carrier spans 2026-12-16T15:11:28.118Z → 2026-12-20T06:23:31.518Z (67 match(es) in window)"
         }
       ],
@@ -2719,7 +2719,7 @@
         },
         "coverage": {
           "from": "2026-12-19T18:16:50.000Z",
-          "to": "2026-12-20T06:27:41.496Z",
+          "to": "2026-12-20T06:29:39.085Z",
           "complete": true
         },
         "sourceRefs": [
@@ -2741,7 +2741,7 @@
             "kind": "span"
           },
           "codeSha": "eccd66ee7293ad330b6ffd1e2292c359b63ac373",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -2755,21 +2755,21 @@
             "kind": "span"
           },
           "codeSha": "98fc96811efb64cc543da2b6c21f85ad5b01f476",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
           "id": "s84",
           "kind": "git-commit",
           "source": "refs/heads/author (reflog)",
-          "query": "git reflog show --date=iso author → first entry at/after 2026-12-19T16:26:40.000Z whose commit contains 98fc96811efb64cc543da2b6c21f85ad5b01f476 (scanned 27 of 8599)",
+          "query": "git reflog show --date=iso author → first entry at/after 2026-12-19T16:26:40.000Z whose commit contains 98fc96811efb64cc543da2b6c21f85ad5b01f476 (scanned 27 of 8556)",
           "window": {
             "from": "2026-12-19T18:14:43.000Z",
             "to": "2026-12-19T18:16:50.000Z",
             "kind": "span"
           },
           "codeSha": "be6613939d2611be458cd56b69d9606de69be463",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": "git reflog is a ~90-day local cache: this reading is reproducible only while the entry survives"
         },
         {
@@ -2779,11 +2779,11 @@
           "query": "lines containing ready-pool-apply-overhead-ab-refresh in plugin/scripts/quality-gate-driver.ts",
           "window": {
             "from": null,
-            "to": "2026-12-20T06:27:23.385Z",
+            "to": "2026-12-20T06:29:32.445Z",
             "kind": "span"
           },
           "codeSha": "2e977ee27d9710776b16fd791cc68d247595df44",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         },
         {
@@ -2793,12 +2793,12 @@
           "query": "scan quality-round.jsonl for fact ready-pool-apply-overhead-ab-refresh (mode=ready-pool-apply-overhead-ab-refresh-round, action ∈ [current, refreshed]) at ts >= 2026-12-19T18:16:50.000Z",
           "window": {
             "from": "2026-12-19T18:16:50.000Z",
-            "to": "2026-12-20T06:27:41.496Z",
+            "to": "2026-12-20T06:29:39.085Z",
             "kind": "span"
           },
           "codeSha": null,
-          "observedAt": "2026-12-20T06:27:23.385Z",
-          "note": "carrier spans 2026-09-08T16:13:41.583Z → 2026-12-20T06:27:41.496Z (12 match(es) in window)"
+          "observedAt": "2026-12-20T06:29:32.445Z",
+          "note": "carrier spans 2026-09-08T16:13:41.583Z → 2026-12-20T06:29:39.085Z (12 match(es) in window)"
         }
       ],
       "anchorDelta": {
@@ -2879,7 +2879,7 @@
             "kind": "span"
           },
           "codeSha": "dd23aa14da05bcfe3851d0b0efcceaa459297e1c",
-          "observedAt": "2026-12-20T06:27:23.385Z",
+          "observedAt": "2026-12-20T06:29:32.445Z",
           "note": null
         }
       ],

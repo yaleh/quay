@@ -1365,11 +1365,12 @@ export function deriveManifest({ root, carriersDir, now = new Date().toISOString
         }
         const from = Math.max(Date.parse(anchorIso), Date.parse(baselineWindow.start));
         const to = Math.min(Date.parse(baselineWindow.end), Date.parse(now));
-        if (!(from < to)) return { evaluated: true, hours: 0, fromIso: iso(from), toIso: iso(to) };
+        const asIso = (ms) => new Date(ms).toISOString();
+        if (!(from < to)) return { evaluated: true, hours: 0, fromIso: asIso(from), toIso: asIso(to) };
         return {
           evaluated: true,
-          fromIso: iso(from),
-          toIso: iso(to),
+          fromIso: asIso(from),
+          toIso: asIso(to),
           hours: Math.round(((to - from) / 3600000) * 1000) / 1000,
           cause:
             "the change anchor precedes the baseline start, so the whole frozen 72h baseline is also inside the 'since the change' window; the carrier clamps the candidate start to the baseline end to keep the arms disjoint",
