@@ -196,7 +196,8 @@ test("AC1: both policies decide a frozen revision-bound snapshot; reasons, disag
 // ── AC2: the concurrent temporary-local CAS arm + the side-effect guard ──────────────────────────
 
 function makeRoot(prefix) {
-  return realpathSync(mkdtempSync(join(tmpdir(), `claim-shadow-${prefix}-`)));
+  const dir = mkdtempSync(join(tmpdir(), `claim-shadow-${prefix}-`));
+  return realpathSync(dir);
 }
 
 function cleanup(dir) {
@@ -271,9 +272,9 @@ function shq(p) {
   return `'${String(p).replace(/'/g, `'\\''`)}'`;
 }
 
-/** One isolated world: a test-created root, an isolated HOME, the git shim, and a bare ledger repo. */
-function makeWorld(prefix) {
-  const root = makeRoot(prefix);
+/** One isolated world: a test-created root, an isolated HOME, the git shim, and a bare ledger repo.
+ *  The ROOT is created (and cleaned) at the test's call site — `t.after` owns the removal. */
+function makeWorld(root) {
   const home = join(root, "home");
   mkdirSync(home, { recursive: true });
   writeFileSync(join(home, ".gitconfig"), "[init]\n\tdefaultBranch = master\n", "utf8");
@@ -454,13 +455,23 @@ async function waitFor(predicate, label, timeoutMs = 30000) {
   throw new Error(`barrier timeout: ${label}`);
 }
 
-test("AC2: a concurrent local CAS miss re-reads the complete snapshot and re-evaluates Touches; no production push/delete/reclaim happens", async () => {
-  const w = makeWorld("race");
-  const barrierDir = join(w.root, "barrier");
+test("AC2: a concurrent local CAS miss re-reads the complete snapshot and re-evaluates Touches; no production push/delete/reclaim happens", async (t) => {
+  const root = makeRoot("race");
+  const barrierDir = join(root, "barrier");
+  // One cleanup owner: release any child still parked on the barrier, then remove the whole root.
+  t.after(() => {
+    try {
+      writeFileSync(join(barrierDir, "go"), "");
+    } catch (_) {
+      /* the root may already be gone */
+    }
+    cleanup(root);
+  });
+  const w = makeWorld(root);
   mkdirSync(barrierDir, { recursive: true });
   const touches = ["plugin/scripts/claim-task.ts"]; // same declaration ⇒ the two claimants overlap
   let outcomes;
-  try {
+  {
     const baseCommit = writeLedgerCommit(w, []);
     const base = gitAt(w, w.ledger, "update-ref", "refs/heads/claim-ledger", baseCommit);
     assert.equal(base.status, 0, `the ledger ref must be created: ${base.stderr}`);
@@ -579,14 +590,6 @@ test("AC2: a concurrent local CAS miss re-reads the complete snapshot and re-eva
     assert.match(text, /REPORT no-production-side-effects: pushes=0 deletes=0 reclaims=0 violations=0/);
     assert.match(text, /REPORT guard-negative-control: push-refused=exit 97 delete-refused=exit 97/);
     assert.match(text, /REPORT atomicity-scope: .*production claim path is unchanged/);
-  } finally {
-    // Never leave children parked on the barrier when the test is already failing.
-    try {
-      writeFileSync(join(barrierDir, "go"), "");
-    } catch (_) {
-      /* the root may already be gone */
-    }
-    cleanup(w.root);
   }
   assert.ok(outcomes && outcomes.length === 2, "the concurrent arm must have run both claimants");
 });
