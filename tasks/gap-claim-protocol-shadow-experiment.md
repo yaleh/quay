@@ -1,7 +1,7 @@
 ---
 id: gap-claim-protocol-shadow-experiment
 title: Compare snapshot-only and CAS-ledger claim admission in shadow mode
-status: todo
+status: ready
 labels:
   - gap
 parent: null
