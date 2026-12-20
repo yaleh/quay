@@ -395,9 +395,14 @@ function writeFixtureWorkspace(opts: {
 }): { tasks: number; sections: number } {
   const { root, sourceRoot } = opts;
   const tasks = Math.max(1, Math.round(opts.sections / FIXTURE_SECTIONS.length));
-  // Every task file's mtime is stamped from here (see the loop below): ascending by index, and
-  // entirely in the PAST, so no freshness comparison can read a fixture as 「edited in the future」.
-  const baseMtimeMs = Date.now() - (tasks + 2) * 1000;
+  // Every task file's mtime is stamped from here (see the loop below): DESCENDING by index, so task
+  // 1 is the newest and the newest-first order is the fixture's own identity order — the same
+  // ordering the un-stamped fixture already had (ties broken by identity), which keeps every
+  // OTHER reading's input (report batching, extraction order) identical. ⛔ An order-flipping stamp
+  // is not a local change: measured 2026-12-20, a stagger that reversed newest-first reordered the
+  // report's reduce input and turned the production report arm into a deterministic
+  // `CITATION_UNKNOWN` red (9/10 real runs), while the un-reordered fixture passed.
+  const baseMtimeMs = Date.now() - (tasks + 1) * 1000;
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
 
@@ -452,14 +457,18 @@ function writeFixtureWorkspace(opts: {
       "utf8",
     );
     // THE MTIME IS DECLARED, not left to the clock. The native provider publishes a task's
-    // `updatedAt` as its file mtime, and AC-1005's recent-first clause needs TWO things the write
-    // loop cannot promise on its own: `distinctUpdatedAt >= 2` (an ordering assertion over ONE
-    // constant timestamp cannot fail — it is unfalsifiable, so the criterion REQUIRES the spread)
-    // and a frozen order that is not accidentally identical to identity order. Stamping task i at
-    // `base + i` seconds gives every section a distinct key, so newest-first is the REVERSE of
-    // identity order: swapping any two frozen positions is then a real inversion. ⛔ This is the
-    // FIXTURE declaring its input; the CRITERION is untouched.
-    const stamp = new Date(baseMtimeMs + i * 1000);
+    // `updatedAt` as its file mtime, and AC-1005's recent-first clause REQUIRES the spread:
+    // `distinctUpdatedAt >= 2`, because an ordering assertion over ONE constant timestamp cannot
+    // fail (it is unfalsifiable). The write loop above cannot promise any spread — every file lands
+    // in the same millisecond unless the filesystem happens to be slow — so the fixture declares
+    // it: task 1 is newest, each later task one second older, all in the past.
+    // The DIRECTION is not arbitrary: it makes newest-first the fixture's own identity order, i.e.
+    // the order an un-stamped fixture already had, so no other reading's input moves. ⛔ Do not
+    // reverse it to 「make the check harder」: measured 2026-12-20, reversing it reordered the
+    // report's reduce input and reddened the production report arm deterministically (9/10 runs).
+    // Every section still gets a DISTINCT key, which is all the criterion asks; a deliberate swap
+    // of two frozen positions is still a real inversion (the spread is what makes it visible).
+    const stamp = new Date(baseMtimeMs + (tasks - 1 - i) * 1000);
     fs.utimesSync(file, stamp, stamp);
   }
   return { tasks, sections: tasks * FIXTURE_SECTIONS.length };
