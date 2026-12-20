@@ -69,9 +69,9 @@ scheduling: {
 
 ## AC
 
-- [ ] `bash scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs` ⇒ exit 0；输出须含 P4 新增的各臂（判据从 goal 记录读出、两组规模的 `drain.rounds` 分别为 2/3、四条反例臂各非 0、删 `scheduling` ⇒ 3），并把 tests/pass/fail 计数与臂名贴进 Evidence
-- [ ] 真跑端到端（worktree 根）：`node --no-warnings --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run --root . --interval-minutes 60` ⇒ exit 0；随后**用 AC-1005 自己的判据**（从 `goals/AC-1005-*.md` frontmatter 读出执行，⛔ 不重打）在同一 cwd 上 ⇒ exit 0：`node -e 'const fs=require("fs"),cp=require("child_process"),yaml=require("yaml");const f=fs.readdirSync("goals").find(n=>n.startsWith("AC-1005-"));if(!f){console.error("no AC-1005 record in goals/");process.exit(3)}const src=fs.readFileSync("goals/"+f,"utf8");const fm=yaml.parse(src.slice(3,src.indexOf("---",3)));if(typeof fm.criterion!=="string"){console.error("AC-1005 carries no criterion");process.exit(3)}const r=cp.spawnSync(fm.criterion,{cwd:process.cwd(),shell:true,encoding:"utf8"});process.stdout.write(r.stdout||"");process.stderr.write(r.stderr||"");process.exit(r.status===null?1:r.status)'`
-- [ ] 反例矩阵可复现（对同一真跑载体）：把载体与它点名的机制载体拷进临时根，逐臂变异后判据分别 exit 1 / exit 3 —— ① 只改载体声明的 `drain.rounds`（机制不动）⇒ 1；② 机制 `run.json` 注入 `completed=0` 的轮 ⇒ 1；③ 互换 `snapshot.order` 两个位置 ⇒ 1；④ 去掉 `order` 末位的 `attempt-start` ⇒ 1；⑤ 删掉 `scheduling` ⇒ 3；贴每臂的 exit 与 stderr 首句
+- [x] `bash scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs` ⇒ exit 0；输出须含 P4 新增的各臂（判据从 goal 记录读出、两组规模的 `drain.rounds` 分别为 2/3、四条反例臂各非 0、删 `scheduling` ⇒ 3），并把 tests/pass/fail 计数与臂名贴进 Evidence
+- [x] 真跑端到端（worktree 根）：`node --no-warnings --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run --root . --interval-minutes 60` ⇒ exit 0；随后**用 AC-1005 自己的判据**（从 `goals/AC-1005-*.md` frontmatter 读出执行，⛔ 不重打）在同一 cwd 上 ⇒ exit 0：`node -e 'const fs=require("fs"),cp=require("child_process"),yaml=require("yaml");const f=fs.readdirSync("goals").find(n=>n.startsWith("AC-1005-"));if(!f){console.error("no AC-1005 record in goals/");process.exit(3)}const src=fs.readFileSync("goals/"+f,"utf8");const fm=yaml.parse(src.slice(3,src.indexOf("---",3)));if(typeof fm.criterion!=="string"){console.error("AC-1005 carries no criterion");process.exit(3)}const r=cp.spawnSync(fm.criterion,{cwd:process.cwd(),shell:true,encoding:"utf8"});process.stdout.write(r.stdout||"");process.stderr.write(r.stderr||"");process.exit(r.status===null?1:r.status)'`
+- [x] 反例矩阵可复现（对同一真跑载体）：把载体与它点名的机制载体拷进临时根，逐臂变异后判据分别 exit 1 / exit 3 —— ① 只改载体声明的 `drain.rounds`（机制不动）⇒ 1；② 机制 `run.json` 注入 `completed=0` 的轮 ⇒ 1；③ 互换 `snapshot.order` 两个位置 ⇒ 1；④ 去掉 `order` 末位的 `attempt-start` ⇒ 1；⑤ 删掉 `scheduling` ⇒ 3；贴每臂的 exit 与 stderr 首句
 - [ ] 生产载体在合入后的下一 due 轮由 `coldstart-carrier-routine` 刷新后，仓根 `.quay/report-goal-920-coldstart.json` 含 `scheduling.workspaces[]`（≥2 个 workspace，每个带 root + warmupRunId 与三块读数）且同一判据在仓根 exit 0（待外部）
 
 ## DoD
@@ -81,6 +81,41 @@ scheduling: {
 - 顺序检查**可证伪**：fixture 的 `distinctUpdatedAt >= 2`，因此互换 `snapshot.order` 两个位置必然使它红。
 - **零第二实现**：`plugin/scripts/coldstart-warmup-carrier.ts` 仍是唯一生产者，未新增脚本、未新增载体路径；真跑后 `git status --porcelain` 为空（现有 arm G 钉死）。
 - 每条实跑命令、退出码与 stdout/stderr 摘要贴进 Evidence，而不是「应该会通过」。
+
+## Evidence
+
+代码分支 `task/gap-ac1005-coldstart-carrier-scheduling-projection`（worktree `/data/home/yale/work/quay-worktrees/gap-ac1005-coldstart-carrier-scheduling-projection`），提交 `4033e3a61`（投影 + 测试）+ `f6bfaceb8`（fixture 顺序修正）。全部命令在该 worktree 根执行。
+
+**AC1 — 套件入口。** `bash scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs` ⇒ **exit 0**；`ℹ tests 10 / ℹ pass 10 / ℹ fail 0`（`duration_ms` 16910）。臂名逐条：A 真协议读数成立；B replayed seam 无法读成 actual Claude map/reduce；C 任务自身 AC 由生产形状满足且每个必需读数取假必红；D AC-994 判据同载体一致 + 生产者新鲜度守卫；E 生产者身份=文件内容；F 坏 run 不覆盖上一份诚实载体；G 真跑不留下未跟踪路径；**H (AC-1005)** 投影与每个 workspace 自己的机制载体逐字段对账且其判据 exit 0；**I (AC-1005)** 派生而非常量（80/120 sections ⇒ `drain.rounds` 2/3，各自等于本 workspace `run.json` 的 `rounds.length`）；**J (AC-1005)** 四条反例臂各 exit 1（声明偏移 / 空转轮 / 位置互换 / 尾部未尝试）+ 删 `scheduling` ⇒ exit 3。
+（首次运行 exit 3 是 `PREBUILT_DIST_MISSING`：新 worktree 无 `packages/*/dist`；按 `scripts/test.sh` 提示跑 `node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist` 后重跑 ⇒ 0。）
+
+**AC2 — 真跑端到端（worktree 根）+ AC-1005 自己的判据。**
+`node --no-warnings --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run --root . --interval-minutes 60` ⇒ **exit 0**，stdout `coldstart carrier evaluated: …/.quay/report-goal-920-coldstart.json`。
+载体读数（`.quay/report-goal-920-coldstart.json`，`evaluated:true`）：`scheduling.arm=scale`、`concurrency=4`、`workspaces.length=2`、`reasons=[]`；`c4-a`/`c4-b` 各 `drain.rounds=4,idleRounds=0,eligible=160,completed=160,state=completed,terminalReason=snapshot-drained`、`recentFirst.orderLength=160,inversions=0,distinctUpdatedAt=40`、`antiStarvation.targets=160,attempted=160,unattempted=0,maxFirstAttemptRound=3,lastOrderAttempted=true,deferredTotal=0`；`report.modelCalls=2,actualClaudeMapReduce=true,citationsValidated=true`。
+随后**从 `goals/AC-1005-*.md` frontmatter 读出 criterion 原样执行**（同一 cwd）⇒ stdout `{"workspaces":2}`，**exit 0**。
+
+**AC2 的失败史与归因（如实记录，不当作运气）。** 修 fixture 顺序之前，同一命令 10 次里 9 次 exit 1，唯一一次 report 臂通过的是并发 `refresh-worktree-quay` 把 `prod-b` 的 store 覆盖掉（`remainingEligible=24`）⇒ 仍 exit 1；其余全部 `report model call reduce:L1:0 failed … CITATION_UNKNOWN: claimId "30776ddd5dd06bd37490d4"`（稳定复现）。A/B 归因（同 worktree、同命令，`git show develop:plugin/scripts/coldstart-warmup-carrier.ts` 落临时文件 + 显式 `main()` 调用）⇒ **develop 版本 exit 0**；两者唯一行为差异是 fixture 的 mtime 顺序：我原先把 newest-first 反成 identity 逆序，改了 report reduce 的输入顺序，模型稳定回一个截断 claimId。改为「新→旧按 identity 正序」后 ⇒ exit 0。该方向约束已写进 `writeFixtureWorkspace` 的注释（⛔ 不许再反转）。
+
+**AC3 — 反例矩阵（同一真跑载体）。** 载体 + 它点名的机制载体拷进 `/tmp` 后逐臂变异（②③④ 用生产者自己的 `projectSchedulingWorkspace` 从**变异后的机制载体**重算声明，使「声明」与「重算」一致 ⇒ 红只能来自性质本身）：
+```
+control (untampered real-run carrier)   exit=0
+① carrier drain.rounds +1 (mechanism untouched)
+   exit=1  UNMET: c4-a: carrier drain.rounds=5 disagrees with mechanism 4
+② mechanism run.rounds[0].completed=0 (declaration follows)
+   exit=1  UNMET: c4-a: 1 idle round(s) — that is a stall, not a continuous drain | c4-b: 1 idle round(s) — …
+③ mechanism snapshot.order[0]<->[1] (declaration follows)
+   exit=1  UNMET: c4-a: 2 position(s) disagree with newest-first — recent-first is violated | c4-b: 2 position(s) …
+④ mechanism journal: tail identity's attempt-start removed (declaration follows)
+   exit=1  UNMET: c4-a: 1 target(s) never attempted — starved | c4-a: the tail of the frozen order was never attempted — anti-starvation is not proven | c4-b: …
+⑤ carrier carries no scheduling block
+   exit=3  NOT-EVALUATED: carrier declares no scheduling block — drain/order/starvation readings are unmeasured
+```
+
+**DoD 4（零第二实现 / 真跑不脏树）。** 仓库里仍只有 `plugin/scripts/coldstart-warmup-carrier.ts` 一个生产者，未新增脚本、未新增载体路径；真跑结束后 `git status --porcelain` **无输出**（载体与 fixture 树都在根 `.gitignore` 的 `**/.quay/report-goal-920-coldstart.json` + `**/.quay/coldstart/` 下）。`scheduling` 的读数全部来自机制载体（`run.json`/`snapshot.json`/`journal.jsonl`），`attempted` 是按 identity 计数而非读 count 字段。
+
+**ADR-007 dark axis。** - L_G：该轴仍暗,理由:本任务只在既有 plugin 脚本内新增派生投影与测试（新增 import 全部是该模块的既有导出），未新增模块、依赖边或载体路径，archguard 的 L_D/L_G 读数对本 diff 无增量，故未跑 instrumentation；这是有意的范围选择，不是漏测。
+
+**AC4 未勾（待外部）**：仓根 `.quay/report-goal-920-coldstart.json` 的刷新要等 `coldstart-carrier-routine` 在合入后的下一 due 轮执行；此刻仓根那份仍是 2026-12-19T18:36:32Z 的旧载体（无 `scheduling`）。
 
 ## Touches
 
