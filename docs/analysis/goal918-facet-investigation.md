@@ -32,7 +32,7 @@
 - **九份产物，逐份可重跑**：`docs/analysis/goal918-exposure-manifest.json`（T1）、
   `goal918-fanin-longitudinal.json`（T2）、`goal918-ready-supply.json`（T3）、
   `goal918-suite-resource.json`（T4）、`goal918-early-gate.json`（T5）、`goal918-meta-cost.json`（T6）、
-  `goal918-resource-gate.json`（T7）、`goal918-prompt-selector.json`（T8）；本文件是第就份汇总（T9）。
+  `goal918-resource-gate.json`（T7）、`goal918-prompt-selector.json`（T8）；本文件是第九份汇总（T9）。
 - **每个分面的每个数字都是一个 JSON 指针**：报告里写成 `` - reading: `artifact.json#/a/b` = 值 ``，
   由 `scripts/analysis/goal918-synthesis.mjs --check` 对着 artifact 重新解析比对。读数与 artifact 不一致
   ⇒ exit 1；artifact 读不到 ⇒ exit 3（未评估，不是通过）。
@@ -270,7 +270,7 @@
 ### 3.2 当前载体与记录值（都给，不改写）
 
 - **AC-974 记录的点估计**：**-37.62%**（GOAL-922 立案时引用的读数）——本报告**逐字保留**，不重测、不改阈值。
-- **T1 manifest 在 `2026-12-20T05:57:13Z` 引用的同一载体**：`relativeImprovement = -0.3413943813181021`
+- **T1 manifest 引用的同一载体**（该载体自身的 `generatedAt` = `2026-12-20T05:57:13Z`）：`relativeImprovement = -0.3413943813181021`
   （-34.14%），`relativeCiHigh = -0.13413711423916636`（CI 上界 < 0），verdict 仍是 **not-achieved**。
 - **live 载体在 `2026-12-20T11:54:03Z` 的读数**（滚动候选窗口随落地继续变化）：相对提升约 -31.92%，
   CI 约 [-53.35%, -11.82%]，`goalOutcome.verdict = not-achieved`，`capacityConfounded=false`。
