@@ -63,13 +63,15 @@
 //
 //   N  (AC-1020) A REAL PROJECT ROOT IS VERIFIED — `kind` is never derived from the argument count:
 //      two real workspaces verify with the five evidence fields (configPresent / providerTasksDir /
-//      tasksDirInsideRoot / taskCount / realRoot), each recomputable by a third party; an empty
-//      `tasks/` directory, a bare directory, a store OUTSIDE the root, a root inside the carrier's
-//      own `.quay/coldstart` scratch, and a Provider read of zero tasks each FAIL with a named
-//      reason (the mutation control turns this arm red).
+//      tasksDirInsideRoot / taskCount / realRoot), each recomputable by a third party; a Provider
+//      read of zero tasks fails.
+//   N2 (AC-1020) an EMPTY `tasks/` store (the task's measured hole) fails by name.
+//   N3 (AC-1020) a bare directory and a store pointing OUTSIDE the root fail by name.
+//   N4 (AC-1020) a root inside the carrier's own `.quay/coldstart` scratch fails by name.
 //   O  (AC-1020) THE PRODUCTION ARM WIRES IT — verified roots give `operator-supplied` rows whose
 //      evidence equals a fresh verification; an empty / half-real / scratch group is refused AS A
 //      WHOLE and falls back to the fixture twins with every bad root NAMED in `warmup.reasons`.
+//      (The mutation control — forcing the P1 verdict true — turns N2/N3/N4 and O red.)
 //
 // Run: scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs
 
@@ -938,7 +940,7 @@ function writeForeignStoreRoot(root) {
   return root;
 }
 
-test("N (AC-1020) a real project root is VERIFIED (five measured fields), and every failing clause is named", async () => {
+test("N (AC-1020) a real project root is VERIFIED: five measured fields a third party can recompute", async () => {
   const tmp = makeTmpDir("coldstart-verify-");
   const wsA = path.join(tmp, "ws-a");
   const wsB = path.join(tmp, "ws-b");
@@ -969,44 +971,6 @@ test("N (AC-1020) a real project root is VERIFIED (five measured fields), and ev
     assert.equal(verdict.evidence.taskCount, fs.readdirSync(tasksDir).filter((n) => n.endsWith(".md")).length, `${label}: taskCount must be the counted files`);
     assert.equal(verdict.evidence.taskCount, built.tasks, `${label}: the store really holds the fixture's task files`);
   }
-  // (a') The half-and-half group is REFUSED as a whole by the caller (arm O(c)); the pair here shows
-  //      one verifies and one does not, so the group verdict is not an all-true reading.
-  const emptyWs = writeEmptyStoreRoot(path.join(tmp, "empty"), wsA);
-  assert.equal((await verifyRealWorkspaceRoot(emptyWs)).ok, false, "an empty store must not verify");
-  assert.equal((await verifyRealWorkspaceRoot(wsA)).ok, true);
-
-  // (b) the EXACT hole from the task's proposal: a directory with `.quay/config.yml` and an EMPTY
-  //     `tasks/` — previously labelled `operator-supplied` because two such paths were passed.
-  const empty = await verifyRealWorkspaceRoot(emptyWs);
-  assert.equal(empty.ok, false, "an empty tasks/ directory must NOT verify");
-  assert.equal(empty.kind, "generated-fixture", "a refused root never receives the passing kind");
-  assert.match(empty.reason, /holds no task files/, `the refusal must name the empty store: ${empty.reason}`);
-  assert.equal(empty.evidence.taskCount, 0, "the zero count is the evidence, not an absent field");
-
-  // (c) a bare directory is not a workspace, and a root that borrows a parent's config is refused.
-  const bare = path.join(tmp, "bare");
-  fs.mkdirSync(bare, { recursive: true });
-  const bareVerdict = await verifyRealWorkspaceRoot(bare);
-  assert.equal(bareVerdict.ok, false);
-  assert.match(bareVerdict.reason, /bare directory is not a workspace/, `bare: ${bareVerdict.reason}`);
-
-  // a store pointing OUTSIDE the root is another project's material, not this root's.
-  const foreign = writeForeignStoreRoot(path.join(tmp, "foreign"));
-  const foreignVerdict = await verifyRealWorkspaceRoot(foreign);
-  assert.equal(foreignVerdict.ok, false, "a store outside the root must not verify");
-  assert.match(foreignVerdict.reason, /OUTSIDE the root/, `foreign: ${foreignVerdict.reason}`);
-  assert.equal(foreignVerdict.evidence.tasksDirInsideRoot, false);
-
-  // (d) a root inside the carrier's OWN scratch is a fixture this producer wrote.
-  const carrierRoot = path.join(tmp, "carrier-root");
-  const scratchWorkDir = path.join(carrierRoot, ".quay", "coldstart");
-  const scratchWs = path.join(scratchWorkDir, "production", "ws-a");
-  writeFixtureWorkspace({ root: scratchWs, sourceRoot: REPO_ROOT, sections: 24, label: "sc", maxConcurrency: 4 });
-  const scratchVerdict = await verifyRealWorkspaceRoot(scratchWs, { workDir: scratchWorkDir });
-  assert.equal(scratchVerdict.ok, false, "a root under the carrier's own .quay/coldstart scratch must not verify");
-  assert.match(scratchVerdict.reason, /own \.quay\/coldstart scratch/, `scratch: ${scratchVerdict.reason}`);
-  // Positive control for the same clause: the SAME shape outside the scratch verifies.
-  assert.equal((await verifyRealWorkspaceRoot(wsA, { workDir: scratchWorkDir })).ok, true);
 
   // (e) the Provider ABI clause is itself falsifiable: a store the Provider reads ZERO tasks from
   //     is only shaped like one (the seam returns the empty read the real ABI would).
@@ -1014,6 +978,58 @@ test("N (AC-1020) a real project root is VERIFIED (five measured fields), and ev
   assert.equal(zeroRead.ok, false, "a Provider read of zero tasks must not verify");
   assert.match(zeroRead.reason, /Provider ABI read returned no tasks/, `zero read: ${zeroRead.reason}`);
   assert.equal(zeroRead.evidence.configPresent, true, "the earlier clauses really held — only the read failed");
+});
+
+// (b) THE EXACT HOLE from the task's proposal: a directory with `.quay/config.yml` and an EMPTY
+//     `tasks/` — previously labelled `operator-supplied` because two such paths were passed.
+test("N2 (AC-1020) an EMPTY tasks/ store does not verify (the argument-count label's exact hole)", async () => {
+  const tmp = makeTmpDir("coldstart-verify-empty-");
+  const wsA = path.join(tmp, "ws-a");
+  writeFixtureWorkspace({ root: wsA, sourceRoot: REPO_ROOT, sections: 24, label: "ve", maxConcurrency: 4 });
+  const emptyWs = writeEmptyStoreRoot(path.join(tmp, "empty"), wsA);
+
+  const empty = await verifyRealWorkspaceRoot(emptyWs);
+  assert.equal(empty.ok, false, "an empty tasks/ directory must NOT verify");
+  assert.equal(empty.kind, "generated-fixture", "a refused root never receives the passing kind");
+  assert.match(empty.reason, /holds no task files/, `the refusal must name the empty store: ${empty.reason}`);
+  assert.equal(empty.evidence.taskCount, 0, "the zero count is the evidence, not an absent field");
+
+  // The two-sided pair the caller uses: one verifies, one does not ⇒ the GROUP is not all-true.
+  assert.equal((await verifyRealWorkspaceRoot(wsA)).ok, true);
+});
+
+// (c) a bare directory is not a workspace, and a store pointing OUTSIDE the root is another
+//     project's material.
+test("N3 (AC-1020) a bare directory or a store outside the root does not verify", async () => {
+  const tmp = makeTmpDir("coldstart-verify-foreign-");
+  const bare = path.join(tmp, "bare");
+  fs.mkdirSync(bare, { recursive: true });
+  const bareVerdict = await verifyRealWorkspaceRoot(bare);
+  assert.equal(bareVerdict.ok, false);
+  assert.match(bareVerdict.reason, /bare directory is not a workspace/, `bare: ${bareVerdict.reason}`);
+
+  const foreign = writeForeignStoreRoot(path.join(tmp, "foreign"));
+  const foreignVerdict = await verifyRealWorkspaceRoot(foreign);
+  assert.equal(foreignVerdict.ok, false, "a store outside the root must not verify");
+  assert.match(foreignVerdict.reason, /OUTSIDE the root/, `foreign: ${foreignVerdict.reason}`);
+  assert.equal(foreignVerdict.evidence.tasksDirInsideRoot, false);
+});
+
+// (d) a root inside the carrier's OWN scratch is a fixture this producer wrote.
+test("N4 (AC-1020) a root under the carrier's own .quay/coldstart scratch does not verify", async () => {
+  const tmp = makeTmpDir("coldstart-verify-scratch-");
+  const wsA = path.join(tmp, "ws-a");
+  writeFixtureWorkspace({ root: wsA, sourceRoot: REPO_ROOT, sections: 24, label: "vs", maxConcurrency: 4 });
+  const carrierRoot = path.join(tmp, "carrier-root");
+  const scratchWorkDir = path.join(carrierRoot, ".quay", "coldstart");
+  const scratchWs = path.join(scratchWorkDir, "production", "ws-a");
+  writeFixtureWorkspace({ root: scratchWs, sourceRoot: REPO_ROOT, sections: 24, label: "sc", maxConcurrency: 4 });
+
+  const scratchVerdict = await verifyRealWorkspaceRoot(scratchWs, { workDir: scratchWorkDir });
+  assert.equal(scratchVerdict.ok, false, "a root under the carrier's own .quay/coldstart scratch must not verify");
+  assert.match(scratchVerdict.reason, /own \.quay\/coldstart scratch/, `scratch: ${scratchVerdict.reason}`);
+  // Positive control for the same clause: the SAME shape outside the scratch verifies.
+  assert.equal((await verifyRealWorkspaceRoot(wsA, { workDir: scratchWorkDir })).ok, true);
 });
 
 // ── O (AC-1020) ────────────────────────────────────────────────────────────────────────────
