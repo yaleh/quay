@@ -2,7 +2,7 @@
 id: gap-ac1008-coldstart-carrier-isolation-and-preview-projection
 title: 生产载体没有 isolation/preview 块：在既有 cold-start 生产者里投影「失败隔离」与「warmup preview
   绑定唯一 snapshot + 覆盖率闭合」，并与 coordinator run 文档 + revision 文件逐字段对账（AC-1008）
-status: ready
+status: done
 labels:
   - gap
   - defect
