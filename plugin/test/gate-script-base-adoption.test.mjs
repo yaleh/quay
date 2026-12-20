@@ -35,6 +35,13 @@
 // predicate about where a string sits. The property is unchanged: these modules parse through the
 // shared parser, and none of them keeps a spec or a token loop of its own.
 //
+// A FOURTH PROPERTY (finding `routine-cli-main-triplicate`, runId
+// `semantic-dedup-scan-1797766620698`): the three `*-routine.ts` round carriers shared a
+// byte-identical `main()` — the `--root` / `--json` / `--no-run` spec, the cwd fallback, the
+// assemble-then-section fallback, the JSON-vs-line output and the 0/1/3 exit map — and that glue now
+// lives in `runRoutineRoundCli` (gate-script-base.ts). The family-wide scan at the bottom reds a
+// FOURTH private `--no-run` spec, with the removed shape as its negative control.
+//
 // ⛔ WHY THE NEGATIVE HALF MATTERS (硬规则 2 / 3b): "the shared parser is called" is trivially true of
 // a file that calls it AND still keeps its own loop for some flags — a reading that only ever says
 // "delegated" is an echo, not a measurement. So the predicate is TWO-sided and BOTH directions are
@@ -527,6 +534,52 @@ test("every reported line points AT a baseParseArgs( call in the raw plugin/scri
   }
   assert.ok(checked >= 20, `expected plugin/scripts to hold many baseParseArgs calls, saw ${checked}`);
   assert.deepEqual(wrong, [], `these reported lines do NOT point at a baseParseArgs( call in the raw source: ${wrong.join(" | ")}`);
+});
+
+// ── the routine-round CLI face (finding `routine-cli-main-triplicate`) ───────────────────────────
+// A FOURTH property joined this ratchet: three `*-routine.ts` carriers (coldstart-carrier /
+// ready-pool-apply-overhead-ab-refresh / report-refresh) each owned a byte-identical `main()` — the
+// `--root` / `--json` / `--no-run` flag spec, the cwd fallback, the assemble-then-section fallback,
+// the JSON-vs-line output and the 0/1/3 exit map. It now lives ONCE as `runRoutineRoundCli`
+// (gate-script-base.ts). A FOURTH copy would re-inherit the drift the first three had already
+// accumulated (ready-pool carried one extra config field and one extra Fact key), so it reds here
+// without anyone updating a list — the same family-wide shape as the parseArgs ratchet above.
+const ROUTINE_CLI_PRIVATE_SPEC = /"no-run"\s*:\s*\{\s*type\s*:\s*"boolean"/;
+const ROUTINE_CLI_DELEGATED = /\brunRoutineRoundCli\s*\(/;
+
+test("routine-round CLI: a private `--no-run` flag spec reds — the skeleton is the shared template (family-wide)", () => {
+  const names = fs.readdirSync(SCRIPTS).filter((f) => /\.(ts|mjs|js)$/.test(f)).sort();
+  // The BASE is the definition site: it declares the flag spec AND defines the runner, so it is the
+  // one file the predicate must read as a declaration rather than a copy (the same carve-out the
+  // parseArgs ratchet above makes for its canonical owner).
+  const base = fs.readFileSync(path.join(SCRIPTS, BASE), "utf8");
+  assert.equal(
+    ROUTINE_CLI_PRIVATE_SPEC.test(base),
+    true,
+    "the shared template must declare the --no-run spec — an absent one would make this scan vacuous (硬规则 4)",
+  );
+  const offenders = [];
+  for (const name of names) {
+    if (name === BASE) continue;
+    const src = fs.readFileSync(path.join(SCRIPTS, name), "utf8");
+    if (!ROUTINE_CLI_PRIVATE_SPEC.test(src)) continue;
+    if (!ROUTINE_CLI_DELEGATED.test(src)) offenders.push(name);
+  }
+  assert.ok(names.length > 100, `expected plugin/scripts to hold many sources, saw ${names.length}`);
+  assert.deepEqual(offenders, [], `these modules keep a private routine-round CLI spec instead of calling runRoutineRoundCli: ${offenders.join(", ")}`);
+  // Negative control — the REMOVED shape. A predicate that only ever reads the fixed tree would prove
+  // nothing about it (硬规则 2), so the pre-extraction body is exercised here: it matches the private
+  // spec and does NOT read as delegating.
+  const preExtraction = `export async function main(argv) {
+  const parsed = baseParseArgs(argv, {
+    minArgs: 0,
+    usage: "[--root <dir>] [--json] [--no-run]",
+    flags: { root: { type: "string" }, json: { type: "boolean" }, "no-run": { type: "boolean" } },
+    help: "return", errors: "return", unknown: "reject",
+  });
+}`;
+  assert.equal(ROUTINE_CLI_PRIVATE_SPEC.test(preExtraction), true, "the private spec predicate must MATCH the removed shape");
+  assert.equal(ROUTINE_CLI_DELEGATED.test(preExtraction), false, "the removed shape must read as NOT delegating");
 });
 
 // Exported so a task's acceptance run can call the predicate DIRECTLY (one arm per call), instead of

@@ -1652,3 +1652,105 @@ export function runReportCli<R extends { ok: boolean; reason: string }>(argv: st
   }
   return report.ok ? 0 : 1;
 }
+
+// ── the ROUTINE-ROUND CLI face (finding `routine-cli-main-triplicate`) ─────────────────────────────
+// `plugin/scripts/*-routine.ts` carriers (coldstart-carrier / ready-pool-apply-overhead-ab-refresh /
+// report-refresh) each owned a byte-identical ~303-token `main()`: the `--root` / `--json` /
+// `--no-run` spec, the cwd fallback, the assemble-then-section config fallback, the JSON-vs-line
+// output, and the 0/1/3 exit map. Only five VALUES differed per carrier (usage text, default config,
+// the two config readers, the no-run Fact, the round runner) — so the skeleton lives HERE once and
+// each carrier supplies those five. A semantic-dedup-scan pass (routine `semantic-dedup-scan`,
+// runId `semantic-dedup-scan-1797766620698`, finding `routine-cli-main-triplicate`) measured the
+// triplicate; ready-pool had already drifted by one extra config field and one extra Fact key, which
+// is exactly the drift a copied skeleton produces.
+//
+// ⛔ THE EXIT MAP IS THREE-VALUED, NOT A BOOLEAN (硬规则 3b): 0 = the carrier is a verified
+// measurement, 1 = the round RAN and failed (named reason), 3 = NOT-EVALUATED (disabled / halted /
+// not due / stopped-mid-round). Folding 3 into 0 would make 「didn't run」 indistinguishable from
+// 「ran and passed」; folding it into 1 would make a refusal look like a defect.
+
+/** The `{present, config, error}` reading every routine's `loop.<section>:` reader returns. */
+export interface RoutineRoundConfigRead<C> {
+  present: boolean;
+  config: C | null;
+  error: string | null;
+}
+
+/** A round Fact's READ face, declared STRUCTURALLY on purpose: this base must not import
+ *  `driver-runtime.ts` (which imports THIS module — a type-only import would still close an
+ *  import-graph cycle). `driver-runtime.ts`'s `Fact` is assignable to this shape. */
+export interface RoutineRoundFact {
+  name: string;
+  value: unknown;
+  state: "verified" | "not-evaluated" | "failed" | "instrument-dark";
+  reason: string | null;
+}
+
+/** Build a routine carrier's `fact(state, value, reason)` writer around its OWN routine name (the
+ *  name is a `.quay/routine-last-run.json` key, so it must stay a per-carrier value). */
+export function makeRoutineFact(name: string): (state: RoutineRoundFact["state"], value: unknown, reason: string) => RoutineRoundFact {
+  return (state, value, reason) => ({ name, value, state, reason });
+}
+
+export interface RoutineRoundCliSpec<C, R extends RoutineRoundFact> {
+  /** Full `--help` text (a trailing newline is appended when absent). */
+  usage: string;
+  /** The config an ASSEMBLED-but-undeclared routine runs at (no `loop.<section>:` declared, but a
+   *  tracked demand assembled the routine). */
+  defaultConfig: C;
+  /** Read `loop.<section>:` — `{present, config, error}` (fail-closed and OBSERVABLE). */
+  readConfig: (root: string) => RoutineRoundConfigRead<C>;
+  /** Assemble the routine from the workspace: `routine` is non-null iff a declaration or a tracked
+   *  demand exists. */
+  assemble: (root: string) => { routine: unknown | null; error: string | null };
+  /** The Fact recorded when `--no-run` suppressed the producer — the SAME shape a real round writes,
+   *  carrying its own `action: "no-run"`, so 「asked not to run」 never shares a shape with 「ran」. */
+  noRun: () => R;
+  /** Run the round through the carrier's own producer. */
+  run: (ctx: { root: string; read: RoutineRoundConfigRead<C> }) => R | Promise<R>;
+}
+
+/** Run a routine-round carrier's CLI. `--help` is answered BEFORE parsing (usage first, exit 0, no
+ *  business side effect — the shared help contract). Returns the process exit code. */
+export async function runRoutineRoundCli<C, R extends RoutineRoundFact>(
+  argv: string[],
+  spec: RoutineRoundCliSpec<C, R>,
+): Promise<number> {
+  const parsed = parseArgs(argv, {
+    minArgs: 0,
+    usage: "[--root <dir>] [--json] [--no-run]",
+    flags: {
+      root: { type: "string" },
+      json: { type: "boolean" },
+      "no-run": { type: "boolean" },
+    },
+    help: "return",
+    errors: "return",
+    unknown: "reject",
+  });
+  if (parsed.help) return helpExit(spec.usage);
+  if (parsed.error) {
+    process.stderr.write(`${parsed.error}\n`);
+    return 2;
+  }
+  const flags = parsed.flags;
+  // An EMPTY `--root=` is the same "not supplied" as an absent flag: the cwd fallback is part of
+  // the input language this template absorbed (⛔ a resolved "" would be the process cwd by luck).
+  const root = path.resolve(typeof flags.root === "string" && flags.root !== "" ? flags.root : process.cwd());
+  const assembled = spec.assemble(root);
+  const section = spec.readConfig(root);
+  // An explicit section wins. With no section: a tracked demand assembles the routine at the declared
+  // default cadence; an UNREADABLE demand also assembles it (recording `failed`) so the outage is
+  // visible (硬规则 3b/9). ⛔ `present:false` is a real third value — the routine is not assembled.
+  const read: RoutineRoundConfigRead<C> = section.present
+    ? section
+    : assembled.routine
+      ? { present: true, config: spec.defaultConfig, error: assembled.error }
+      : { present: false, config: null, error: assembled.error };
+  const round = flags["no-run"] === true ? spec.noRun() : await spec.run({ root, read });
+  if (flags.json === true) process.stdout.write(`${JSON.stringify(round, null, 2)}\n`);
+  else process.stdout.write(`${round.name}: ${round.state} — ${round.reason ?? ""}\n`);
+  if (round.state === "verified") return 0;
+  if (round.state === "failed") return 1;
+  return 3;
+}
