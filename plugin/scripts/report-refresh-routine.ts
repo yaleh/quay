@@ -44,6 +44,15 @@
 //      a ~7s whole-store scan on every driver round. The Fact's `state`/`action` is what keeps
 //      「attempted and failed」 apart from 「did not attempt」 (硬规则 3b); the window does not.
 //
+//      ⚠️ The two STATE-CHANGE BYPASSES (a carrier declaring another/absent cadence ⑤, a carrier
+//      written by another producer ⑦) are NOT the window. They are stamped only when the carrier
+//      that LANDED shows the observation was addressed (bound to the producer on disk; declaring
+//      this routine's interval). Stamping them with the attempt was the defect
+//      `tasks/gap-meta-producer-attempt-key.md` names: ONE failed refresh consumed the
+//      producer-change bypass, and the pre-fix carrier then read `current` for the whole interval
+//      (AC-1012 failing / AC-1007 not-evaluated while AC-991 passed on the stale document). A failed
+//      attempt installs nothing ⇒ the bypass stays armed and the next round attempts again.
+//
 // WHY "THE CARRIER IS ABSENT" IS THE DEFAULT-ON DECLARATION. The sibling `throughput-ab-refresh`
 // is default-on when its carrier exists — the carrier's presence is the declaration. That trigger
 // CANNOT work here: the carrier's absence IS the defect. So this routine's assembly input is the
@@ -530,13 +539,61 @@ export const CADENCE_ATTEMPT_KEY = `${ROUTINE_NAME}@cadence@attempt`;
  *  act on; the signature makes that bypass happen once per distinct observation (⛔ never per round). */
 export const PRODUCER_ATTEMPT_KEY = `${ROUTINE_NAME}@producer_identity@attempt`;
 
-/** Record the observation this round is about to act on (one read-modify-write, both keys). */
+/** Record the observation this routine ACTED ON (one read-modify-write, both keys).
+ *  ⛔ Only ever called with a carrier that LANDED (see `recordSettledBypasses`): the signature claims
+ *  「this state change was addressed」, and an attempt that installed nothing addressed nothing. */
 function recordAttempt(lastRunPath: string, attemptKey: string, stampKey: string, signature: string, ts: number): void {
   const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
   map[attemptKey] = signature;
   map[stampKey] = ts;
   fs.mkdirSync(path.dirname(lastRunPath), { recursive: true });
   fs.writeFileSync(lastRunPath, JSON.stringify(map, null, 1), "utf8");
+}
+
+/** ⑦ Consume the state-change bypasses — stamped by the CARRIER THAT LANDED, ⛔ never by the attempt.
+ *
+ *  Each signature says 「this observation was addressed」, and it was only addressed when the bytes on
+ *  disk show it: a carrier BOUND to the producer on disk (the producer bypass) that declares THIS
+ *  routine's own interval (the cadence bypass). Stamping them with the attempt was the defect
+ *  (`gap-meta-producer-attempt-key`): ONE failed refresh consumed the producer-change bypass for a
+ *  legacy/unbound carrier, and the pre-fix carrier then read as `current` for the whole interval —
+ *  AC-991 passing on it while AC-1012 failed and AC-1007 was not-evaluated.
+ *
+ *  A failed run / an unbound carrier leaves the signature UNSTAMPED ⇒ the bypass re-arms and the next
+ *  round attempts again until a bound carrier is actually installed; the AC-1012 reading never waits
+ *  out a full interval after a transient failure. The once-per-observation bound survives unchanged:
+ *  once the carrier carries the observation's answer, the next round's `producerForces` /
+ *  `cadenceForces` are false, so no `current`-bypassing re-run happens even though the stamp is only
+ *  ever written on success. ⛔ The durable WINDOW (`writeLastRun` above) is a DIFFERENT reading and
+ *  still advances on every attempt — it is a rate limiter, not a success ledger. A stamp we cannot
+ *  persist degrades to 「every round is due」; it must never make this round's reading disappear. */
+function recordSettledBypasses(args: {
+  lastRunPath: string;
+  started: number;
+  cadenceSignature: string | null;
+  producerSignature: string | null;
+  after: CarrierReading;
+  onDiskProducerSha: string | null;
+  expectedIntervalMinutes: number;
+}): void {
+  const producerAddressed =
+    args.producerSignature !== null &&
+    args.after.state === "ok" &&
+    args.after.producerBindingState === "bound" &&
+    args.after.producerSha === args.onDiskProducerSha;
+  const cadenceAddressed =
+    args.cadenceSignature !== null && args.after.state === "ok" && args.after.refreshIntervalMinutes === args.expectedIntervalMinutes;
+  if (!producerAddressed && !cadenceAddressed) return;
+  try {
+    if (cadenceAddressed && args.cadenceSignature !== null) {
+      recordAttempt(args.lastRunPath, CADENCE_ATTEMPT_KEY, `${ROUTINE_NAME}@cadence`, args.cadenceSignature, args.started);
+    }
+    if (producerAddressed && args.producerSignature !== null) {
+      recordAttempt(args.lastRunPath, PRODUCER_ATTEMPT_KEY, `${ROUTINE_NAME}@producer_identity`, args.producerSignature, args.started);
+    }
+  } catch {
+    /* unpersisted ⇒ the bypass stays armed (the safe direction), reported by the next round's Fact. */
+  }
 }
 
 const fact = makeRoutineFact(ROUTINE_NAME);
@@ -617,9 +674,10 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   //    ONE exception, and it is a STATE CHANGE rather than an override: a carrier that declares the
   //    WRONG cadence (or none) bypasses the window ONCE per observed signature — waiting out the
   //    interval would leave a 「not refreshed by this mechanism」 carrier published as live for up to
-  //    that whole interval. The signature is stamped next to the attempt (the same discipline as
-  //    `throughput-ab-refresh`'s `@producer_identity@attempt`), so a producer that keeps FAILING to
-  //    fix the declaration costs at most one run per distinct observation — never one per round.
+  //    that whole interval. The signature is stamped next to the carrier that ADDRESSED it (⑦ — ⛔
+  //    never with the attempt), so a round that fails to install a carrier declaring this cadence
+  //    keeps the bypass armed and is retried, instead of one transient failure buying a whole
+  //    interval of a stale carrier.
   const lastRunPath = lastRunPathOf(opts);
   const lastMap = readLastRunMap(lastRunPath);
   const last = Number(lastMap[ROUTINE_NAME]);
@@ -645,20 +703,22 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
     );
   }
 
-  // ⑥ the run. The durable window is stamped FIRST (the attempt happens either way — see the header:
+  // ⑥ the run. The durable WINDOW is stamped FIRST (the attempt happens either way — see the header:
   //    the window is a rate limiter, and the Fact's state/action is what carries success vs failure).
+  //    ⛔ The two state-change bypasses are NOT stamped here: one failed refresh would consume them
+  //    and leave the carrier it could not replace published as `current` for the whole interval
+  //    (`tasks/gap-meta-producer-attempt-key.md`, AC-1012). They are stamped in ⑦ on the bytes that
+  //    landed — see `recordSettledBypasses`.
   let summary: ReportRunSummary;
   try {
     writeLastRun(lastRunPath, ROUTINE_NAME, started);
-    if (cadenceSignature !== null) recordAttempt(lastRunPath, CADENCE_ATTEMPT_KEY, `${ROUTINE_NAME}@cadence`, cadenceSignature, started);
-    if (producerSignature !== null) recordAttempt(lastRunPath, PRODUCER_ATTEMPT_KEY, `${ROUTINE_NAME}@producer_identity`, producerSignature, started);
     summary = await runReport(root, now, read.config.intervalMinutes);
   } catch (e) {
-    return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `report run failed — ${(e as Error).message} (the carrier was not touched; the attempt was recorded)`), "failed");
+    return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `report run failed — ${(e as Error).message} (the carrier was not touched; the durable window was advanced, the state-change bypass stays ARMED — the next round attempts again)`), "failed");
   }
   if (summary.error || summary.phase !== "succeeded") {
     return stampFactOutcome(
-      fact("failed", { ...windowFact, action: "failed", runId: summary.runId, phase: summary.phase }, `report run ${summary.phase} — ${summary.error ?? "no reason recorded"} (the carrier was not touched; the attempt was recorded)`),
+      fact("failed", { ...windowFact, action: "failed", runId: summary.runId, phase: summary.phase }, `report run ${summary.phase} — ${summary.error ?? "no reason recorded"} (the carrier was not touched; the durable window was advanced, the state-change bypass stays ARMED — the next round attempts again)`),
       "failed",
     );
   }
@@ -677,11 +737,23 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
     sections: after.sections,
     refreshIntervalMinutes: after.refreshIntervalMinutes,
   };
+  // ⑦ the state-change bypasses are consumed by the BYTES THAT LANDED, ⛔ never by the attempt (see
+  //    `recordSettledBypasses`). A run that installed no bound carrier leaves them armed, so the
+  //    reading they exist to protect never waits out a whole interval after a transient failure.
+  recordSettledBypasses({
+    lastRunPath,
+    started,
+    cadenceSignature,
+    producerSignature,
+    after,
+    onDiskProducerSha: onDiskProducer.producerSha,
+    expectedIntervalMinutes: read.config.intervalMinutes,
+  });
   if (after.state !== "ok") {
-    return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the report run succeeded but ${CARRIER_REL} is ${after.state} — ${after.reason ?? "no reason recorded"} (the attempt was recorded)`), "failed");
+    return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the report run succeeded but ${CARRIER_REL} is ${after.state} — ${after.reason ?? "no reason recorded"} (the window was advanced, the state-change bypass stays ARMED — no carrier landed)`), "failed");
   }
   if (after.evaluated !== true) {
-    return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the carrier was written with FALSE readings — ${after.reason ?? "the document names no reason"} (the criterion reads this as a failure, never as a pass; the attempt was recorded)`), "failed");
+    return stampFactOutcome(fact("failed", { ...value, action: "failed" }, `the carrier was written with FALSE readings — ${after.reason ?? "the document names no reason"} (the criterion reads this as a failure, never as a pass; the window was advanced and the addressed bypass consumed)`), "failed");
   }
   return stampFactOutcome(
     fact("verified", { ...value, action: "refreshed" },
