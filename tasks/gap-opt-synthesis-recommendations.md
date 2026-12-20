@@ -1,7 +1,7 @@
 ---
 id: gap-opt-synthesis-recommendations
 title: P0 SYNTHESIS-RECOMMENDATIONS：GOAL-918 分面调查的逐项建议与证据汇总
-status: ready
+status: done
 labels:
   - gap
   - investigation
