@@ -43,6 +43,7 @@ GOAL-923 S2：semantic extraction 目前使用 `EXTRACTION_ROLE = "meta-driver"`
 - `node --test plugin/test/semantic-warmup-drain.test.mjs` → 2/2 pass, exit 0 (batch + per-item verdicts unchanged).
 - Sibling replay suites also green: `task-semantic-routine{,-checkpoint,-locks}.test.mjs` (28), `semantic-warmup-{multi-workspace,coordinator-resume,global-concurrency,lifecycle,batching,priority-resume}.test.mjs` (18), `profiles-role-coverage-check.test.mjs` (14).
 - Zero real model calls: every arm drives `launchFn`/`spawnFn`/`callFn` replay seams; A1 only CONSTRUCTS an argv.
+- 2026-12-20 (post-merge re-verify, merge `bffbb33d1`): AC1 5/5、AC2 2/2 pass. `plugin/test/gap-routine-semantic-dedup-scan-requested-model-byte-identical.test.mjs` → 7/7 pass: `extractionProvenance` 的 `--model` 读取改走已有的 `gate-script-base.flagValue`，`plugin/scripts` 下不再有私有 requested-model 探针（上一轮 suite 红的成因）。`plugin/test/throughput-ab.test.mjs` → 71/71 pass；上一轮的 AC-959 载体红是 stale develop（develop 的「优先选 done 载体」修复随 130 提交的 develop 合并进来）。
 
 ## Touches
 
