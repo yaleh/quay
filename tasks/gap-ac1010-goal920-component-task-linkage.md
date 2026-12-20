@@ -1,7 +1,7 @@
 ---
 id: gap-ac1010-goal920-component-task-linkage
 title: GOAL-920 七组件对应的四条 done 任务缺顶层 goal_ac：补 AC-1010 关联使判据可复核
-status: todo
+status: ready
 labels:
   - gap
   - defect
