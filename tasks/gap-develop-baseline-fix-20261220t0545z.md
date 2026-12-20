@@ -59,7 +59,7 @@ develop 基线已经连续 **3** 次求值非 clean（起点 `2026-12-20T05:45:3
 - [ ] 真实落地：上面那次真实求值发生在修复提交之后，且本任务的优先信号不再越线（待外部）
 
 ## Evidence
-本轮读数（worktree `gap-develop-baseline-fix-20261220t0545z`，fork point = develop `a7487bced`，收尾前 merge develop `bd88917eb`）：
+本轮读数（worktree `gap-develop-baseline-fix-20261220t0545z`，fork point = develop `a7487bced`；收尾时 HEAD 已 merge develop 到 `f4813f7c`，其间依次 merge 过 `54a8b4dc4` / `82a21cc5b`）：
 
 - **A（修复前，负控）**：`git stash push -- plugin/scripts/throughput-ab.ts` 后
   `node --test --test-name-pattern="e9" plugin/test/throughput-ab.test.mjs` ⇒
@@ -69,10 +69,10 @@ develop 基线已经连续 **3** 次求值非 clean（起点 `2026-12-20T05:45:3
 - **新增回归（同测试内对照，硬规则 4 推论三）**：`(e9b)` 在 fixture 里插一个**字母序更靠前**的 `todo` 声明者
   （`aaa-second-claimant` < `carrier-ac-959`），断言块仍 `evaluated:true`、`carrierTaskId === "carrier-ac-959"`、
   `notEvaluated` 为空。负控下 `(e9b)` 同样红（`'todo' !== 'done'`）⇒ 该断言不是恒真。
-- **merge develop 后（最终树）**：`node --test --test-name-pattern="e8|e9"` ⇒ `✔ e8 / ✔ e9 / ✔ e9b`（3/3）；
+- **merge develop 后（最终树，含 `f4813f7c`）**：`node --test --test-name-pattern="e8|e9"` ⇒ `✔ e8 / ✔ e9 / ✔ e9b`（3/3）；
   最终树上 `git diff develop -- plugin/scripts/throughput-ab.ts` 只剩一行注释（实现 = develop 的 `ce47d83e4`）。
-- **scoped 门（与 fan-in 逐字相同）**：`scripts/test.sh --for-task gap-develop-baseline-fix-20261220t0545z --allow-thin`
-  ⇒ `EXIT=0`，`ℹ tests 71 / ℹ pass 71 / ℹ fail 0`；`worker-driver.ts --verify-run` ⇒
+- **scoped 门（与 fan-in 逐字相同，跑在最终树上）**：`scripts/test.sh --for-task gap-develop-baseline-fix-20261220t0545z --allow-thin`
+  ⇒ `EXIT=0`，`ℹ tests 71 / ℹ pass 71 / ℹ fail 0`；同树早一轮 `worker-driver.ts --verify-run` ⇒
   `{"exitCode":0,"classification":"green","mustFix":[],"baselineRed":[]}`。
   （首轮 `--verify-run` 读到 `not-evaluated / no-failing-lines-in-suite-log`，成因是 worktree 缺预构建 dist（`PREBUILT_DIST_MISSING`, exit 3）——
   这是**仪器缺件**不是红；按 `scripts/test.sh` 自报的三条命令在 worktree 内构建后重跑，才得到上面的 green。）
