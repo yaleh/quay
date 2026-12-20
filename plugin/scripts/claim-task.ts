@@ -201,8 +201,9 @@ function peerViews(entries) {
  * @param {{candidateId: string, candidateTouches: string[],
  *          readSnapshot: () => {revision: string, entries: Array<{id: string, touches: string[]}>},
  *          expand: (globs: string[]) => Set<string>}} args
- * @returns {{policy: string, candidateId: string, claimable: boolean, verdict: string, reason: string,
- *            revision: string, cost: {snapshotReads: number, expansions: number, casAttempts: number, casMisses: number}}}
+ * @returns {{policy: string, candidateId: string, claimable: boolean, accepted: boolean,
+ *            verdict: string, reason: string, revision: string,
+ *            cost: {snapshotReads: number, expansions: number, casAttempts: number, casMisses: number}}}
  */
 export function decideSnapshotOnly({ candidateId, candidateTouches, readSnapshot, expand }) {
   const snap = readSnapshot(); // the policy's ONLY read of shared state
@@ -240,8 +241,9 @@ export function decideSnapshotOnly({ candidateId, candidateTouches, readSnapshot
  *          readLedger: () => {revision: string, entries: Array<{id: string, touches: string[]}>},
  *          casLedger: (args: {expectedRevision: string, entries: Array<{id: string, touches: string[]}>}) => boolean,
  *          expand: (globs: string[]) => Set<string>, maxAttempts?: number}} args
- * @returns {{policy: string, candidateId: string, admitted: boolean, verdict: string, reason: string,
- *            revision: string|null, evaluations: Array<{revision: string, attempt: number, peerIds: string[],
+ * @returns {{policy: string, candidateId: string, admitted: boolean, accepted: boolean, verdict: string,
+ *            reason: string, revision: string|null,
+ *            evaluations: Array<{revision: string, attempt: number, peerIds: string[],
  *            verdict: string, expansions: number}>, cost: {snapshotReads: number, expansions: number,
  *            casAttempts: number, casMisses: number}}}
  */
