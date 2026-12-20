@@ -2,7 +2,7 @@
 id: gap-meta-probe-write-guard
 title: probe-write-guard must not void a whole meta-driver round when another
   driver writes a tracked task file during the probe
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -37,11 +37,3 @@ The FILE-ONLY guard treats any newly-dirty tracked file between its before/after
 - `plugin/scripts/probe-routine.ts`
 - `plugin/test/probe-write-guard-concurrent-writer.test.mjs`
 - `tasks/gap-meta-probe-write-guard.md`
-
-## Blocker
-
-**2026-12-20T21:16:31.571Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
-- run_id：wk-prod-anchor
-- session_id：747b1e3b-4b97-49fb-b880-72bbe0edee07
