@@ -1,7 +1,7 @@
 ---
 id: gap-init-ts-names-both-batch-roles
 title: 让 packages/quay/src/init.ts 显式点名两个 batch-job role，使 AC-1013 的 init 入口存在性检查转绿
-status: todo
+status: ready
 labels:
   - gap
   - defect
@@ -32,17 +32,21 @@ AC-1013 是仍活跃的 GOAL-923 的一条已 `achieved` 判据。本轮 driver 
 
 ## Acceptance Criteria
 
-- [ ] `node -e "const fs=require('fs');const i=fs.readFileSync('packages/quay/src/init.ts','utf8');for(const r of ['semantic-extractor','report-synthesizer'])if(!i.includes(r)){console.error('missing '+r);process.exit(1)}"` exit 0。
-- [ ] `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1013 --json` exit 0（criterion 全链路：init 入口角色存在性 + shipped carrier 存在性 + witness 绿）。
-- [ ] `node --test --test-reporter=tap plugin/test/profiles-role-coverage-check.test.mjs` exit 0，且该测试新增一条读取 `packages/quay/src/init.ts` 的断言，对 `semantic-extractor` 与 `report-synthesizer` 都断言存在。
-- [ ] `grep -n "report-synthesizer" packages/quay/src/init.ts` 至少命中一行，且该行属于 S5 carrier-upgrade 契约注释（不是孤立装饰）。
+- [x] `node -e "const fs=require('fs');const i=fs.readFileSync('packages/quay/src/init.ts','utf8');for(const r of ['semantic-extractor','report-synthesizer'])if(!i.includes(r)){console.error('missing '+r);process.exit(1)}"` exit 0。
+- [x] `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1013 --json` exit 0（criterion 全链路：init 入口角色存在性 + shipped carrier 存在性 + witness 绿）。
+- [x] `node --test --test-reporter=tap plugin/test/profiles-role-coverage-check.test.mjs` exit 0，且该测试新增一条读取 `packages/quay/src/init.ts` 的断言，对 `semantic-extractor` 与 `report-synthesizer` 都断言存在。
+- [x] `grep -n "report-synthesizer" packages/quay/src/init.ts` 至少命中一行，且该行属于 S5 carrier-upgrade 契约注释（不是孤立装饰）。
 
 ## DoD
 
-- [ ] 真跑 `quay goal gate AC-1013` 读到 exit 0：本轮实际取到绿，而不是断言它「应当」绿。
-- [ ] 负臂可复现：删掉 `init.ts` 中任一 role 字面量后，新增的 witness 断言失败（证明绿由本次修复造成，而非测试本来就不看它）。
-- [ ] 生产面不变：`quay init` 的 profiles 输出与 `profiles-carrier.ts` 均未改动；变化的只有 init 入口注释与 witness 断言。
-- [ ] 不修改 AC-1013 的 criterion 文本、`expect` 或状态；不新增 driver kind、不改模型/权限/并发。
+- [x] 真跑 `quay goal gate AC-1013` 读到 exit 0：本轮实际取到绿，而不是断言它「应当」绿。
+- [x] 负臂可复现：删掉 `init.ts` 中任一 role 字面量后，新增的 witness 断言失败（证明绿由本次修复造成，而非测试本来就不看它）。
+- [x] 生产面不变：`quay init` 的 profiles 输出与 `profiles-carrier.ts` 均未改动；变化的只有 init 入口注释与 witness 断言。
+- [x] 不修改 AC-1013 的 criterion 文本、`expect` 或状态；不新增 driver kind、不改模型/权限/并发。
+
+## ADR-007 dark-axis record
+
+该轴仍暗,理由:本任务只改 init 入口注释与 witness 断言，未新增/删除模块或依赖边，L_D/L_G 无新读数可取。
 
 ## Touches
 
