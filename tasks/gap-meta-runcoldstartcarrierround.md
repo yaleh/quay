@@ -2,7 +2,7 @@
 id: gap-meta-runcoldstartcarrierround
 title: cold-start carrier routine's `current` gate must compare the carrier's
   declared producerSha with the producer on disk
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -52,10 +52,3 @@ now pins the identity read to the file `PRODUCER_REPO_REL` names.
 - `plugin/scripts/coldstart-carrier-routine.ts`
 - `plugin/test/coldstart-carrier-routine.test.mjs`
 - `tasks/gap-meta-runcoldstartcarrierround.md`
-
-## Blocker
-
-**2026-12-20T06:20:47.058Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: AC-959: its goal_ac carrier task must be done for AC-967 [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/throughput-ab.test.mjs]
-- run_id：wk-prod-anchor
