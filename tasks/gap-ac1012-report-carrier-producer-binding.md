@@ -2,7 +2,7 @@
 id: gap-ac1012-report-carrier-producer-binding
 title: GOAL-920 的报告载体须绑定生产者源码身份（producerBinding.producerSha = git hash-object
   packages/quay/src/report/report-service.ts），且旧版生产者写出的载体不得被判成 current（AC-1012）
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -98,10 +98,3 @@ exit=1
 - plugin/test/goal920-report-carrier.test.mjs
 - plugin/test/report-refresh-routine.test.mjs
 - tasks/gap-ac1012-report-carrier-producer-binding.md
-
-## Blocker
-
-**2026-12-20T08:39:04.373Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: report-service.ts must not import child_process [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quay-report-claude-map-reduce-replay.test.mjs,plugin/test/quay-report-claude-map-reduce-replay.test.mjs,plugin/test/quay-report-map-reduce-replay.test.mjs,plugin/test/quay-report-map-reduce-replay.test.mjs changed=-]
-- run_id：wk-prod-anchor
