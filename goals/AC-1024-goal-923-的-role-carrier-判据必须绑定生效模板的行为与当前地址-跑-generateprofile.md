@@ -2,7 +2,7 @@
 id: AC-1024
 title: GOAL-923 的 role carrier 判据必须绑定生效模板的行为与当前地址：跑 generateProfilesContent +
   role-coverage checker，而不是 grep 已迁空的 packages/quay/src/init.ts
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: node --experimental-strip-types --input-type=module -e 'import
@@ -32,6 +32,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-20T20:50:30.240Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 supersedes:
   - AC-1013
 fidelity:
