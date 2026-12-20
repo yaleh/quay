@@ -45,6 +45,21 @@
 //      「declared」 and 「recomputed」 AGREE), an idle round, a swapped frozen-order position and a
 //      missing tail `attempt-start` each red the criterion; a deleted `scheduling` block is
 //      NOT-EVALUATED (3), never a pass.
+//   K  THE ISOLATION + PREVIEW PROJECTIONS RECONCILE (AC-1008) — a real run's carrier declares
+//      `isolation.workspaces[]` (≥2, distinct scopes/roots, exactly one really broken with a named
+//      reason, healthy rows completed+complete, `leakedCarriers` a scanned integer) and a `preview`
+//      block that EQUALS the workspace's own `quay-report-preview/v1` revision file field by field;
+//      AC-1008's OWN criterion — read out of the goal record, never retyped — exits 0 on it.
+//   L  THE ISOLATION/PREVIEW PROJECTION IS DERIVED, NOT A CONSTANT — two fixture sizes give two
+//      different `preview.coverage.eligible` / `covered`, each equal to its own revision file.
+//   M  THE ISOLATION/PREVIEW CLAUSES ARE FALSIFIABLE — one mutation per arm, one named non-zero
+//      exit: shared scope, no broken row, a healthy row that is not completed, a carrier under
+//      another root, a broken reason inside a healthy record, a carrier/runDoc state mismatch,
+//      `leakedCarriers:1`, `provisional:false`, `movedLatest:true`, a coverage that does not close
+//      and a ratio that disagrees all exit 1; a deleted `isolation` / `preview` / revision file is
+//      NOT-EVALUATED (3), never a pass.
+//
+// (K/L/M are AC-1008's arms; H/I/J above are AC-1005's — the two tasks share this producer.)
 //
 // Run: scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs
 
@@ -109,6 +124,20 @@ function ac1005Criterion() {
   assert.ok(src.startsWith("---"), "the AC-1005 goal record must carry frontmatter");
   const raw = parseYaml(src.slice(3, src.indexOf("\n---", 3)));
   assert.equal(raw.id, "AC-1005");
+  assert.equal(typeof raw.criterion, "string");
+  return raw.criterion;
+}
+
+/** AC-1008's criterion from ITS goal record — the judge that reads `isolation` + `preview` and
+ *  re-opens the coordinator run document and the preview revision file. ⛔ Never retyped here. */
+function ac1008Criterion() {
+  const dir = path.join(REPO_ROOT, "goals");
+  const name = fs.readdirSync(dir).find((n) => n.startsWith("AC-1008-"));
+  assert.ok(name, "goals/ must carry the AC-1008 record");
+  const src = fs.readFileSync(path.join(dir, name), "utf8");
+  assert.ok(src.startsWith("---"), "the AC-1008 goal record must carry frontmatter");
+  const raw = parseYaml(src.slice(3, src.indexOf("\n---", 3)));
+  assert.equal(raw.id, "AC-1008");
   assert.equal(typeof raw.criterion, "string");
   return raw.criterion;
 }
@@ -643,3 +672,224 @@ test("J (AC-1005) every scheduling clause is falsifiable: one mutation, one name
   assert.match(missingVerdict.stderr, /no scheduling block/, `the not-evaluated state must be NAMED, got: ${missingVerdict.stderr}`);
 });
 
+
+// ── K / L / M: AC-1008's isolation + preview projections ────────────────────────────────────
+// The producer projects `isolation` from ONE host-level coordinator run (two workspaces drain, one
+// really fails) and `preview` from a healthy workspace's own `quay-report-preview/v1` revision.
+// Every arm below re-opens those mechanism carriers DIRECTLY, so the assertion is
+// 「declared = the mechanism file」, not 「declared = declared」.
+
+/** One run shaped for AC-1008: scale arm only (so the run is cheap) with the isolation arm at the
+ *  same fixture size. `scaleSectionsPerWorkspace` drives BOTH, which is what makes arm L a
+ *  derivation rather than a constant. */
+async function isolationCarrier({ scaleSections }) {
+  const tmp = makeTmpDir("coldstart-isolation-");
+  const tree = path.join(tmp, "tree");
+  // The criterion re-hashes nothing here, but keeping the producer bytes identical to the repo's
+  // means this tree can also be judged by AC-994/AC-1005 without a second copy.
+  fs.mkdirSync(path.join(tree, "plugin", "scripts"), { recursive: true });
+  fs.copyFileSync(path.join(REPO_ROOT, COLDSTART_PRODUCER_REL), path.join(tree, COLDSTART_PRODUCER_REL));
+  const carrierFile = path.join(tree, COLDSTART_CARRIER_FILE);
+  const result = await runColdstartCarrier({
+    root: REPO_ROOT,
+    workDir: path.join(tmp, "run"),
+    outFile: carrierFile,
+    concurrencies: [4],
+    scaleSectionsPerWorkspace: scaleSections,
+    runProduction: false,
+    log: () => {},
+  });
+  return { tmp, tree, carrierFile, result };
+}
+
+/** The preview revision file the CARRIER's own `workspaceScope` locates — re-opened from disk. */
+function previewRevisionOf(carrier) {
+  const pv = carrier.preview;
+  const owner = carrier.isolation.workspaces.find((ws) => ws.workspaceScope === pv.workspaceScope);
+  assert.ok(owner, `preview.workspaceScope ${JSON.stringify(pv.workspaceScope)} must locate an owner workspace`);
+  return { owner, file: path.join(owner.root, ".quay", "reports", "previews", `${pv.revisionId}.json`) };
+}
+
+const PREVIEW_COVERAGE_KEYS = ["eligible", "covered", "pending", "deferred", "failed", "tombstoned", "dangling", "ratio"];
+
+test("K (AC-1008) the isolation + preview projections reconcile with the run document and the revision file", async () => {
+  const { tree, carrierFile, result } = await produced();
+  // Start from the PRISTINE carrier: arms C/D restore a mutated copy for their own reads.
+  writeCarrier(carrierFile, result.carrier);
+  const carrier = result.carrier;
+
+  // ── isolation: the task/cache/FAILURE property, read back out of the coordinator run document ──
+  const isolation = carrier.isolation;
+  assert.ok(isolation && typeof isolation === "object" && !Array.isArray(isolation), "the carrier must declare an isolation block");
+  assert.equal(typeof isolation.runDoc, "string", "the isolation reading must point at the coordinator run document");
+  assert.deepEqual(isolation.reasons, [], `the isolation projection must be fully evaluated: ${isolation.reasons.join("; ")}`);
+  assert.ok(isolation.workspaces.length >= 2, `a multi-workspace isolation reading needs ≥2 workspaces (got ${isolation.workspaces.length})`);
+  assert.equal(new Set(isolation.workspaces.map((ws) => ws.workspaceScope)).size, isolation.workspaces.length, "no two workspaces may share one workspaceScope");
+  assert.equal(new Set(isolation.workspaces.map((ws) => path.resolve(ws.root))).size, isolation.workspaces.length, "no two workspaces may share one root");
+
+  const broken = isolation.workspaces.filter((ws) => ws.broken === true);
+  assert.equal(broken.length, 1, "exactly one workspace must have been EXERCISED as broken — failure isolation is measured, never assumed");
+  assert.ok(broken[0].reason && broken[0].reason.trim() !== "", "the broken workspace must carry the coordinator's own named reason");
+  assert.notEqual(broken[0].state, "completed", "a broken workspace is not completed");
+  for (const ws of isolation.workspaces.filter((w) => w.broken !== true)) {
+    assert.equal(ws.state, "completed", `healthy workspace ${ws.name} must be completed`);
+    assert.equal(ws.coverageComplete, true, `healthy workspace ${ws.name} must have completed its coverage`);
+  }
+  // ⛔ leakedCarriers is a SCAN result: the same predicate must be able to answer non-zero, so the
+  // control below asserts the scan really saw carriers (an empty scan would make 0 vacuous).
+  assert.equal(isolation.leakedCarriers, 0, "no carrier may resolve under another workspace's root");
+  assert.ok(isolation.workspaces.every((ws) => Array.isArray(ws.carrierRoots) && ws.carrierRoots.length > 0), "every workspace must list the carriers that really exist under its own root");
+
+  // …reconciled field by field against the run document the criterion itself re-opens.
+  const runDocPath = path.join(tree, isolation.runDoc);
+  const runDoc = readJsonFile(runDocPath);
+  for (const ws of isolation.workspaces) {
+    const row = runDoc.workspaces.find((r) => r.name === ws.name);
+    assert.ok(row, `the run document must name workspace ${ws.name}`);
+    assert.equal(ws.state, row.state, `${ws.name}: carrier state must equal the run document's`);
+    assert.equal(String(ws.reason ?? null), String(row.reason ?? null), `${ws.name}: carrier reason must be the coordinator's own`);
+    assert.equal(ws.workspaceScope, row.snapshot.workspaceScope, `${ws.name}: the scope must be the frozen snapshot's`);
+    assert.equal(ws.coverageComplete, row.progress?.coverageComplete === true, `${ws.name}: coverageComplete must be the run document's reading`);
+  }
+
+  // ── preview: the warmup preview binding, read back out of the revision file ────────────────────
+  const pv = carrier.preview;
+  assert.ok(pv && typeof pv === "object" && !Array.isArray(pv), "the carrier must declare a preview block");
+  assert.deepEqual(pv.reasons, [], `the preview projection must be fully evaluated: ${pv.reasons.join("; ")}`);
+  assert.match(String(pv.revisionId), /^prev:[0-9a-f]{64}$/, "revisionId is a content address");
+  assert.match(String(pv.warmupSnapshotId), /^warmup-snap:[0-9a-f]{64}$/, "warmupSnapshotId is a frozen snapshot id");
+  assert.equal(pv.provisional, true, "a preview is provisional");
+  assert.equal(pv.movedLatest, false, "building a preview must not move the formal latest pointer");
+  assert.ok(Array.isArray(pv.formalPublication.requiredBeforeLatest) && pv.formalPublication.requiredBeforeLatest.length > 0, "formalPublication.requiredBeforeLatest must be non-empty");
+
+  const { owner, file: revisionFile } = previewRevisionOf(carrier);
+  const revision = readJsonFile(revisionFile);
+  assert.equal(revision.schema, "quay-report-preview/v1");
+  assert.equal(revision.revisionId, pv.revisionId, "the carrier names the revision the file holds");
+  assert.equal(revision.warmupSnapshotId, pv.warmupSnapshotId, "the carrier binds the revision's own snapshot");
+  assert.equal(revision.provisional, true);
+  assert.equal(pv.workspaceScope, revision.workspaceScope, "the carrier's scope must be the revision's scope");
+  for (const key of PREVIEW_COVERAGE_KEYS) assert.equal(pv.coverage[key], revision.coverage[key], `carrier coverage.${key} must equal the revision's`);
+  const sum = ["covered", "pending", "deferred", "failed", "tombstoned", "dangling"].reduce((n, k) => n + revision.coverage[k], 0);
+  assert.equal(sum, revision.coverage.eligible, "the seven-key coverage partition must close on the revision itself");
+  assert.ok(fs.existsSync(revisionFile), `the revision file the criterion opens must exist: ${revisionFile}`);
+
+  // …and AC-1008's OWN criterion — read out of the goal record, ⛔ never retyped — passes here.
+  const verdict = runCriterion(ac1008Criterion(), tree);
+  assert.equal(verdict.status, 0, `AC-1008's criterion must pass on the produced carrier:\n${verdict.stderr}\n${verdict.stdout}`);
+  assert.match(verdict.stdout, new RegExp(`"workspaces":${isolation.workspaces.length}`), `the criterion must report the reconciled workspaces, got: ${verdict.stdout}`);
+  assert.equal(fs.existsSync(carrierFile), true, "the carrier the criterion read is the one the producer wrote");
+});
+
+test("L (AC-1008) the isolation/preview projection is DERIVED: two fixture sizes give two different coverages", async () => {
+  const readings = [];
+  for (const [scaleSections, expectedEligible] of [[8, 8], [12, 12]]) {
+    const { tree, result } = await isolationCarrier({ scaleSections });
+    assert.equal(result.error, null, `the ${scaleSections}-section run must complete (${result.error ?? ""})`);
+    assert.equal(result.written, true);
+    const pv = result.carrier.preview;
+    assert.ok(pv, `the ${scaleSections}-section run must project a preview block`);
+    const { file } = previewRevisionOf(result.carrier);
+    const revision = readJsonFile(file);
+    // 「declared = the mechanism file」, per size.
+    assert.equal(pv.coverage.eligible, revision.coverage.eligible, `${scaleSections} sections: eligible must equal the revision's own reading`);
+    assert.equal(pv.coverage.covered, revision.coverage.covered, `${scaleSections} sections: covered must equal the revision's own reading`);
+    assert.equal(pv.coverage.eligible, expectedEligible, `${scaleSections} sections: the frozen eligible set is the fixture size`);
+    const verdict = runCriterion(ac1008Criterion(), tree);
+    assert.equal(verdict.status, 0, `the ${scaleSections}-section carrier must still satisfy AC-1008:\n${verdict.stderr}`);
+    readings.push([pv.coverage.eligible, pv.coverage.covered]);
+  }
+  // The two runs differ ONLY in the fixture size, so a projection that hard-codes (or rounds to a
+  // constant) cannot produce both readings — this is the 「派生而非常量」 half of the DoD.
+  assert.deepEqual(readings.map((r) => r[0]), [8, 12], "the same producer must report two different eligible sets for two different fixtures");
+  assert.notDeepEqual(readings[0], readings[1], "the coverage reading must move with the fixture");
+});
+
+test("M (AC-1008) every isolation/preview clause is falsifiable: one mutation, one named non-zero exit", async () => {
+  const base = await isolationCarrier({ scaleSections: 8 });
+  assert.equal(base.result.error, null, `the control run must complete (${base.result.error ?? ""})`);
+  const carrier = base.result.carrier;
+  writeCarrier(base.carrierFile, carrier);
+  const control = runCriterion(ac1008Criterion(), base.tree);
+  assert.equal(control.status, 0, `the control carrier must pass before any mutation:\n${control.stderr}`);
+
+  const healthy = carrier.isolation.workspaces.find((ws) => ws.broken !== true);
+  const brokenRow = carrier.isolation.workspaces.find((ws) => ws.broken === true);
+  const otherHealthy = carrier.isolation.workspaces.find((ws) => ws !== healthy && ws.broken !== true);
+  assert.ok(healthy && otherHealthy && brokenRow, "the control carrier must carry two healthy workspaces and one broken one");
+
+  // ①–⑨ THE DECLARATION ALONE MOVED, the mechanism untouched ⇒ the property is what fails.
+  for (const [label, mutate, pattern] of [
+    ["shared workspaceScope", (c) => { c.isolation.workspaces[1].workspaceScope = c.isolation.workspaces[0].workspaceScope; }, /share one workspaceScope/],
+    ["no broken workspace", (c) => { for (const ws of c.isolation.workspaces) { ws.broken = false; ws.state = "completed"; ws.reason = null; } }, /no workspace was exercised as broken/],
+    ["a healthy workspace that is not completed", (c) => { c.isolation.workspaces.find((ws) => ws.broken !== true).state = "incomplete"; }, /state=/],
+    ["a carrier recorded under ANOTHER workspace root", (c) => { const w = c.isolation.workspaces.find((x) => x.broken !== true); const o = c.isolation.workspaces.find((x) => x !== w); w.carrierRoots = [path.join(o.root, ".quay", "reports", "previews", "leaked.json")]; }, /under ANOTHER root/],
+    ["the broken reason inside a healthy record", (c) => { const b = c.isolation.workspaces.find((x) => x.broken === true); const h = c.isolation.workspaces.find((x) => x.broken !== true); h.reason = b.reason; }, /appears inside healthy workspace/],
+    ["leakedCarriers:1", (c) => { c.isolation.leakedCarriers = 1; }, /leakedCarriers=1/],
+    ["preview.provisional:false", (c) => { c.preview.provisional = false; }, /provisional != true/],
+    ["preview.movedLatest:true", (c) => { c.preview.movedLatest = true; }, /movedLatest != false/],
+    ["carrier coverage disagrees with the revision", (c) => { c.preview.coverage.covered = c.preview.coverage.covered - 1 < 0 ? c.preview.coverage.covered + 1 : c.preview.coverage.covered - 1; }, /carrier coverage\./],
+  ]) {
+    const mutated = structuredClone(carrier);
+    mutate(mutated);
+    writeCarrier(base.carrierFile, mutated);
+    const verdict = runCriterion(ac1008Criterion(), base.tree);
+    assert.equal(verdict.status, 1, `「${label}」 must FAIL AC-1008 (got ${verdict.status}):\n${verdict.stderr}`);
+    assert.match(verdict.stderr, pattern, `「${label}」 must be NAMED, got: ${verdict.stderr}`);
+  }
+
+  // ⑩ the carrier's state disagrees with the RUN DOCUMENT it points at (only the run document moves).
+  const runDocAbs = path.join(base.tree, carrier.isolation.runDoc);
+  const runDocRaw = fs.readFileSync(runDocAbs, "utf8");
+  try {
+    const runDoc = JSON.parse(runDocRaw);
+    const row = runDoc.workspaces.find((r) => r.name === healthy.name);
+    row.state = "incomplete";
+    writeJsonFile(runDocAbs, runDoc);
+    writeCarrier(base.carrierFile, carrier);
+    const verdict = runCriterion(ac1008Criterion(), base.tree);
+    assert.equal(verdict.status, 1, `a carrier state that disagrees with its run document must exit 1:\n${verdict.stderr}`);
+    assert.match(verdict.stderr, /!= runDoc/, `the disagreement must be NAMED, got: ${verdict.stderr}`);
+  } finally {
+    fs.writeFileSync(runDocAbs, runDocRaw);
+  }
+
+  // ⑪⑫ the REVISION FILE itself moves: the partition no longer closes, and the ratio disagrees.
+  const { file: revisionFile } = previewRevisionOf(carrier);
+  const revisionRaw = fs.readFileSync(revisionFile, "utf8");
+  try {
+    for (const [label, mutate, pattern] of [
+      ["coverage that does not close", (rev) => { rev.coverage.covered = Math.max(0, rev.coverage.covered - 1); }, /does not close/],
+      ["a ratio that disagrees with covered/eligible", (rev) => { rev.coverage.ratio = 0.5; }, /ratio disagrees/],
+    ]) {
+      fs.writeFileSync(revisionFile, revisionRaw);
+      const rev = JSON.parse(revisionRaw);
+      mutate(rev);
+      writeJsonFile(revisionFile, rev);
+      writeCarrier(base.carrierFile, carrier);
+      const verdict = runCriterion(ac1008Criterion(), base.tree);
+      assert.equal(verdict.status, 1, `「${label}」 must exit 1 (got ${verdict.status}):\n${verdict.stderr}`);
+      assert.match(verdict.stderr, pattern, `「${label}」 must be NAMED, got: ${verdict.stderr}`);
+    }
+  } finally {
+    fs.writeFileSync(revisionFile, revisionRaw);
+  }
+
+  // ⑬⑭⑮ NOTHING WAS READ ⇒ NOT-EVALUATED (3): 「no reading」 is never 「it passed」.
+  for (const [label, mutate, pattern] of [
+    ["no isolation block", (c) => { delete c.isolation; }, /carrier isolation block absent/],
+    ["no preview block", (c) => { delete c.preview; }, /carrier preview block absent/],
+  ]) {
+    const mutated = structuredClone(carrier);
+    mutate(mutated);
+    writeCarrier(base.carrierFile, mutated);
+    const verdict = runCriterion(ac1008Criterion(), base.tree);
+    assert.equal(verdict.status, 3, `「${label}」 must be exit 3, never a pass (got ${verdict.status}):\n${verdict.stderr}`);
+    assert.match(verdict.stderr, pattern, `「${label}」 must be NAMED, got: ${verdict.stderr}`);
+  }
+  fs.rmSync(revisionFile, { force: true });
+  writeCarrier(base.carrierFile, carrier);
+  const missingRevision = runCriterion(ac1008Criterion(), base.tree);
+  assert.equal(missingRevision.status, 3, `an absent revision file must be exit 3, never a pass:\n${missingRevision.stderr}`);
+  assert.match(missingRevision.stderr, /preview revision unreadable/, `the unreadable carrier must be NAMED, got: ${missingRevision.stderr}`);
+});
