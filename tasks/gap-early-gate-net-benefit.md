@@ -1,7 +1,7 @@
 ---
 id: gap-early-gate-net-benefit
 title: P1 EARLY-GATE-NET-BENEFIT：提前发现收益 vs 全量 gate 开销与误判
-status: ready
+status: done
 labels:
   - gap
   - investigation
@@ -91,12 +91,3 @@ node scripts/analysis/goal918-early-gate.mjs --check   --carriers /data/home/yal
 - scripts/analysis/goal918-early-gate.mjs (new)
 - docs/analysis/goal918-early-gate.json (new)
 - tasks/gap-early-gate-net-benefit.md
-
-## Blocker
-
-**2026-12-20T11:31:22.334Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=merge-develop: Auto-merging tasks/gap-early-gate-net-benefit.md
-CONFLICT (content): Merge conflict in tasks/gap-early-gate-net-benefit.md
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor
