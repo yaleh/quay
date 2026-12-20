@@ -955,7 +955,7 @@ function rebuild({ root, carriers, worktreesDir, to }) {
       layer: "L2",
       name: "fan-in scoped gate (same argv, spawned by the mechanical fan-in after merge/doc-check/build)",
       sign: "positive only on a genuine red; ⛔ 0 or negative when the early checker is outside the scoped selection",
-      why: "the early gate runs AFTER test selection inside the scoped gate; what it can prevent is the round's SUITE, and only if its red is genuine",
+      why: "the early gate runs AFTER test selection inside the scoped gate, so what it can prevent is (a) the scoped static PHASE when the early checker is in the selection — a parallel phase, so its wall time is the slowest checker, not the sum — or (b) the round's SUITE when it is not. The observed event is case (b), and its red was not witnessed as genuine",
       perEventMs: avoided.brackets.l2_suitePortionMs.state === "measured" ? avoided.brackets.l2_suitePortionMs.value : null,
       perEventBasis: "L2 suite-portion bracket (the suite the genuine red prevents)",
       eventsObserved: measured(redsTotal, "reds (cause unknown)", allMs.length, [
