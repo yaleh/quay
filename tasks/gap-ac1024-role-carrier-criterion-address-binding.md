@@ -2,7 +2,7 @@
 id: gap-ac1024-role-carrier-criterion-address-binding
 title: AC-1024 的 role-carrier 绑定落成常驻地址对账：从 packages/quay/src/init.ts facade 派生模板
   live home，未 superseded 的 role-carrier 判据不得按路径字面量读已迁走的 init.ts
-status: ready
+status: done
 labels:
   - gap
   - defect
