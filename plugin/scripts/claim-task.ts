@@ -32,6 +32,7 @@
 //   stdout: `claimable` | `already-claimed` | `touches-overlap` (+ reason). Exit 0 iff claimable.
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 // getArgValue now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
@@ -96,6 +97,311 @@ export function decideClaim(candidate, candidateId, peers, expand) {
     }
   }
   return { claimable: true, code: "claimable", reason: "disjoint from every in-flight task on the shared repo" };
+}
+
+// ── SHADOW EXPERIMENT: snapshot-only vs single-CAS-ledger admission ──────────────────────────────
+// (gap-claim-protocol-shadow-experiment, goal criterion AC-1027.)
+//
+// WHY: `decideClaim` above reads the shared repo's `task/*` refs ONCE and the claim push is an
+// atomic compare-and-swap PER REF — so two DISTINCT task ids never contend with each other, and two
+// candidates whose `## Touches` overlap can BOTH be admitted from the same stale snapshot. That
+// window is reproduced by plugin/test/claim-overlap-race.test.mjs (goal AC-1025). The CANDIDATE
+// policy below instead puts the whole in-flight set behind ONE ledger ref: read the ledger, evaluate
+// Touches, then compare-and-swap the ledger ref from the read revision to the revision that includes
+// the candidate. A CAS miss means another writer moved the ledger, so the candidate must re-read the
+// COMPLETE snapshot and re-evaluate Touches — serializable admission, paid for with a shared write
+// point plus retry cost.
+//
+// WHAT THIS IS NOT: a concurrency proof. `shadowCompare` is a PURE comparison of the two policies
+// over ONE frozen, revision-bound snapshot: it shows WHAT each policy decides and what each costs,
+// not that the ledger is atomic. Atomicity is established by the isolated local races
+// (plugin/test/claim-overlap-race.test.mjs, AC-1025) and by the temporary-local CAS arm in
+// plugin/test/claim-protocol-shadow.test.mjs — never by this comparison.
+//
+// NOT WIRED INTO PRODUCTION: `main` / `decideClaim` are untouched; the production claim path still
+// runs the snapshot-only policy (DoD: the experiment does not switch it), and the ledger entry
+// points below are reachable only from the shadow test.
+
+/**
+ * Canonical form of a claim snapshot: entries sorted by id, each entry's Touches deduplicated and
+ * sorted. Same claims ⇒ same revision, no matter how the caller ordered them. Fail-closed: a
+ * malformed entry (no id, no touches[] of strings, duplicate id) throws rather than being coerced
+ * into a comparable shape.
+ *
+ * @param {Array<{id: string, touches: string[]}>} entries
+ * @returns {Array<{id: string, touches: string[]}>}
+ */
+export function canonicalSnapshotEntries(entries) {
+  if (!Array.isArray(entries)) throw new Error("claim snapshot: entries must be an array");
+  const seen = new Set();
+  const out = entries.map((e, i) => {
+    if (!e || typeof e !== "object") throw new Error(`claim snapshot: entry #${i} is not an object`);
+    if (typeof e.id !== "string" || !e.id) throw new Error(`claim snapshot: entry #${i} has no id`);
+    if (!Array.isArray(e.touches) || e.touches.some((t) => typeof t !== "string")) {
+      throw new Error(`claim snapshot: entry ${e.id} has no touches[] array of strings`);
+    }
+    if (seen.has(e.id)) throw new Error(`claim snapshot: duplicate entry id ${e.id}`);
+    seen.add(e.id);
+    return { id: e.id, touches: [...new Set(e.touches)].sort() };
+  });
+  return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/**
+ * The revision a decision is BOUND to: sha256 over the canonical snapshot. Content-addressed, so
+ * "same revision" and "same claim set" are the same statement.
+ *
+ * @param {Array<{id: string, touches: string[]}>} entries
+ * @returns {string} `sha256:<16 hex>`
+ */
+export function snapshotRevision(entries) {
+  const canon = canonicalSnapshotEntries(entries);
+  return `sha256:${createHash("sha256").update(JSON.stringify(canon)).digest("hex").slice(0, 16)}`;
+}
+
+/**
+ * Ledger serialization (the complete admitted set, one document) + its strict inverse.
+ * @param {Array<{id: string, touches: string[]}>} entries
+ * @returns {string}
+ */
+export function encodeLedger(entries) {
+  return `${JSON.stringify({ entries: canonicalSnapshotEntries(entries) }, null, 2)}\n`;
+}
+
+/**
+ * @param {string} text — ledger document (JSON)
+ * @returns {Array<{id: string, touches: string[]}>}
+ */
+export function decodeLedger(text) {
+  let doc;
+  try {
+    doc = JSON.parse(String(text));
+  } catch (err) {
+    throw new Error(`claim ledger: not JSON (${err.message})`);
+  }
+  if (!doc || !Array.isArray(doc.entries)) throw new Error("claim ledger: no entries[] array");
+  return canonicalSnapshotEntries(doc.entries);
+}
+
+/** Synthesize the task-body form of a snapshot entry so the ONE touch parser parses it (no re-impl). */
+function touchesBody(touches) {
+  return `## Touches\n\n${touches.map((t) => `- ${t}`).join("\n")}\n`;
+}
+
+/** Peer views for `decideClaim`: each entry parsed by the single-source `parseTouches`. */
+function peerViews(entries) {
+  return entries.map((e) => ({ id: e.id, parsed: parseTouches(touchesBody(e.touches)) }));
+}
+
+/**
+ * CURRENT policy, as one decision bound to one revision: read the snapshot ONCE, evaluate Touches
+ * against exactly that snapshot, decide. This calls the production `decideClaim` — the shadow's
+ * "current policy" arm IS the production decision function, not a re-implementation of it.
+ *
+ * @param {{candidateId: string, candidateTouches: string[],
+ *          readSnapshot: () => {revision: string, entries: Array<{id: string, touches: string[]}>},
+ *          expand: (globs: string[]) => Set<string>}} args
+ * @returns {{policy: string, candidateId: string, claimable: boolean, verdict: string, reason: string,
+ *            revision: string, cost: {snapshotReads: number, expansions: number, casAttempts: number, casMisses: number}}}
+ */
+export function decideSnapshotOnly({ candidateId, candidateTouches, readSnapshot, expand }) {
+  const snap = readSnapshot(); // the policy's ONLY read of shared state
+  const entries = canonicalSnapshotEntries(snap.entries);
+  let expansions = 0;
+  const counted = (globs) => {
+    expansions += 1; // one declared-path expansion = one Touches-adjacency unit of work
+    return expand(globs);
+  };
+  const d = decideClaim(parseTouches(touchesBody(candidateTouches)), candidateId, peerViews(entries), counted);
+  return {
+    policy: "snapshot-only",
+    candidateId,
+    claimable: d.claimable,
+    accepted: d.claimable, // policy-neutral acceptance bit: the shadow's disagreement key
+    verdict: d.code,
+    reason: d.reason,
+    revision: snap.revision,
+    cost: { snapshotReads: 1, expansions, casAttempts: 0, casMisses: 0 },
+  };
+}
+
+/**
+ * CANDIDATE policy: check-plus-admission behind ONE ledger ref.
+ *
+ *   read ledger (complete snapshot) → evaluate Touches → CAS the ledger ref from the read revision
+ *   to the revision including the candidate.
+ *
+ * A CAS miss is NOT a refusal: another writer moved the ledger, so the complete snapshot is re-read
+ * and Touches is RE-EVALUATED against it (that re-read/re-evaluation is the candidate policy's cost).
+ * Exhausting `maxAttempts` is reported as `cas-contended` — a distinct "could not evaluate" verdict,
+ * never a refusal and never an admission (fail-closed).
+ *
+ * @param {{candidateId: string, candidateTouches: string[],
+ *          readLedger: () => {revision: string, entries: Array<{id: string, touches: string[]}>},
+ *          casLedger: (args: {expectedRevision: string, entries: Array<{id: string, touches: string[]}>}) => boolean,
+ *          expand: (globs: string[]) => Set<string>, maxAttempts?: number}} args
+ * @returns {{policy: string, candidateId: string, admitted: boolean, verdict: string, reason: string,
+ *            revision: string|null, evaluations: Array<{revision: string, attempt: number, peerIds: string[],
+ *            verdict: string, expansions: number}>, cost: {snapshotReads: number, expansions: number,
+ *            casAttempts: number, casMisses: number}}}
+ */
+export function ledgerAdmissionCycle({ candidateId, candidateTouches, readLedger, casLedger, expand, maxAttempts = 4 }) {
+  if (!Number.isInteger(maxAttempts) || maxAttempts < 1) throw new Error("ledgerAdmissionCycle: maxAttempts must be an integer >= 1");
+  const candidate = parseTouches(touchesBody(candidateTouches));
+  const evaluations = [];
+  let snapshotReads = 0;
+  let expansions = 0;
+  let casAttempts = 0;
+  let casMisses = 0;
+  let lastRevision = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const led = readLedger(); // ONE complete snapshot read per attempt
+    snapshotReads += 1;
+    lastRevision = led.revision;
+    const entries = canonicalSnapshotEntries(led.entries);
+    const before = expansions;
+    const d = decideClaim(candidate, candidateId, peerViews(entries), (globs) => {
+      expansions += 1;
+      return expand(globs);
+    });
+    evaluations.push({
+      revision: led.revision,
+      attempt,
+      peerIds: entries.map((e) => e.id),
+      verdict: d.code,
+      expansions: expansions - before,
+    });
+    if (!d.claimable) {
+      return {
+        policy: "cas-ledger",
+        candidateId,
+        admitted: false,
+        accepted: false,
+        verdict: d.code,
+        reason: d.reason,
+        revision: led.revision,
+        evaluations,
+        cost: { snapshotReads, expansions, casAttempts, casMisses },
+      };
+    }
+    casAttempts += 1;
+    const ok = casLedger({
+      expectedRevision: led.revision,
+      entries: canonicalSnapshotEntries([...entries, { id: candidateId, touches: candidateTouches }]),
+    });
+    if (ok) {
+      return {
+        policy: "cas-ledger",
+        candidateId,
+        admitted: true,
+        accepted: true,
+        verdict: "admitted",
+        reason: `ledger CAS at ${led.revision} admitted ${candidateId}`,
+        revision: led.revision,
+        evaluations,
+        cost: { snapshotReads, expansions, casAttempts, casMisses },
+      };
+    }
+    casMisses += 1;
+  }
+  return {
+    policy: "cas-ledger",
+    candidateId,
+    admitted: false,
+    accepted: false,
+    verdict: "cas-contended",
+    reason: `ledger CAS missed ${casMisses} time(s) over ${maxAttempts} attempt(s) — admission NOT evaluated`,
+    revision: lastRevision,
+    evaluations,
+    cost: { snapshotReads, expansions, casAttempts, casMisses },
+  };
+}
+
+/**
+ * The shadow comparison: both policies over ONE frozen, revision-bound snapshot.
+ *
+ * The snapshot-only arm decides every candidate INDEPENDENTLY against the frozen revision (exactly
+ * what today's claimants do). The CAS-ledger arm admits candidates in the given order into a single
+ * in-memory ledger whose revision is content-addressed (`snapshotRevision`), so a CAS compares the
+ * full content revision; a rejected CAS re-reads and re-evaluates (see `ledgerAdmissionCycle`).
+ *
+ * Pure: no filesystem, no git, no remote. Two calls with equal inputs return deep-equal results —
+ * that equality is the experiment's replay property, not an assumption.
+ *
+ * @param {{snapshot: Array<{id: string, touches: string[]}>,
+ *          candidates: Array<{id: string, touches: string[]}>,
+ *          expand: (globs: string[]) => Set<string>}} args
+ * @returns {{revision: string, candidates: string[],
+ *            snapshotOnly: Array<object>, casLedger: Array<object>,
+ *            disagreements: Array<{candidate: string, snapshotOnly: {verdict: string, reason: string},
+ *                                  casLedger: {verdict: string, reason: string}}>,
+ *            cost: {snapshotOnly: object, casLedger: object},
+ *            casLog: Array<{candidate: string, expectedRevision: string, ok: boolean}>}}
+ */
+export function shadowCompare({ snapshot, candidates, expand }) {
+  const base = canonicalSnapshotEntries(snapshot);
+  const revision = snapshotRevision(base);
+  if (!Array.isArray(candidates)) throw new Error("shadowCompare: candidates must be an array");
+  const ids = candidates.map((c) => c.id);
+  if (new Set(ids).size !== ids.length) throw new Error(`shadowCompare: duplicate candidate id in ${JSON.stringify(ids)}`);
+
+  const frozen = { revision, entries: base };
+  const snapshotOnly = candidates.map((c) =>
+    decideSnapshotOnly({ candidateId: c.id, candidateTouches: c.touches, readSnapshot: () => frozen, expand }),
+  );
+
+  // One in-memory ledger, seeded with the SAME frozen revision; its revision is content-addressed,
+  // so `casLedger` really compare-and-swaps on content (in production the ref's commit sha plays
+  // this role — see the concurrent local arm in the shadow test).
+  let ledger = { revision, entries: base };
+  const casLog = [];
+  const casLedger = ({ expectedRevision, entries }) => {
+    const ok = expectedRevision === ledger.revision;
+    if (ok) ledger = { revision: snapshotRevision(entries), entries };
+    casLog.push({ candidate: entries[entries.length - 1].id, expectedRevision, ok });
+    return ok;
+  };
+  const casLedgerDecisions = candidates.map((c) =>
+    ledgerAdmissionCycle({ candidateId: c.id, candidateTouches: c.touches, readLedger: () => ledger, casLedger, expand }),
+  );
+
+  const disagreements = [];
+  for (let i = 0; i < candidates.length; i += 1) {
+    const a = snapshotOnly[i];
+    const b = casLedgerDecisions[i];
+    // The two policies use different verdict words for the same outcome ("claimable" vs "admitted"),
+    // so the disagreement key is the policy-neutral `accepted` bit — comparing vocabularies would
+    // report every admitted candidate as a disagreement.
+    if (a.accepted !== b.accepted) {
+      disagreements.push({
+        candidate: candidates[i].id,
+        snapshotOnly: { verdict: a.verdict, reason: a.reason },
+        casLedger: { verdict: b.verdict, reason: b.reason },
+      });
+    }
+  }
+
+  const total = (decisions) =>
+    decisions.reduce(
+      (acc, d) => ({
+        snapshotReads: acc.snapshotReads + d.cost.snapshotReads,
+        expansions: acc.expansions + d.cost.expansions,
+        casAttempts: acc.casAttempts + d.cost.casAttempts,
+        casMisses: acc.casMisses + d.cost.casMisses,
+      }),
+      { snapshotReads: 0, expansions: 0, casAttempts: 0, casMisses: 0 },
+    );
+
+  return {
+    revision,
+    candidates: ids,
+    snapshotOnly,
+    casLedger: casLedgerDecisions,
+    disagreements,
+    cost: { snapshotOnly: total(snapshotOnly), casLedger: total(casLedgerDecisions) },
+    casLog,
+  };
 }
 
 // ── CLI ─────────────────────────────────────────────────────────────────────────────────────────────
