@@ -376,7 +376,7 @@ export function extractionProvenance(
  *  the launcher INJECTED (a replay seam) or is it the real `launchArgv`? A caller that injects only
  *  the spawn primitive still runs a real launcher → `claude-code`; one that injects the launcher
  *  itself is replaying → `replay`. */
-export function transportFor(launchFn: unknown): SemanticTransport {
+export function transportFor(launchFn: typeof launchArgv | null | undefined): SemanticTransport {
   return launchFn === undefined || launchFn === null ? SEMANTIC_TRANSPORT_CLAUDE_CODE : SEMANTIC_TRANSPORT_REPLAY;
 }
 
