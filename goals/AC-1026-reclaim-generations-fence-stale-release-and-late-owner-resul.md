@@ -1,7 +1,7 @@
 ---
 id: AC-1026
 title: Reclaim generations fence stale release and late owner results
-status: draft
+status: active
 kind: criterion
 goal: GOAL-924
 criterion: node --test plugin/test/claim-protocol-owner-fencing.test.mjs
@@ -17,4 +17,15 @@ origin: User 2026-12-21 explicitly authorized a new goal and tasks for
   cross-machine shared-remote claim correctness. Existing stale-claim recovery
   is already present; this AC targets only the owner-generation race not covered
   by the completed two-machine claim tasks.
+activatedAt: 2026-12-20T23:39:04.552Z
+statusLog:
+  - at: 2026-12-20T23:39:04.552Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-20T23:39:04.552Z
 ---
