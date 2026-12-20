@@ -1,7 +1,7 @@
 ---
 id: gap-early-gate-net-benefit
 title: P1 EARLY-GATE-NET-BENEFIT：提前发现收益 vs 全量 gate 开销与误判
-status: todo
+status: ready
 labels:
   - gap
   - investigation
