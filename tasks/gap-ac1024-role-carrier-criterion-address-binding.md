@@ -32,12 +32,12 @@ AC-1024 本轮现场重跑为绿：`node --experimental-strip-types --input-type
    - (b) **路径字面量**：role-carrier 判据的可执行块里以路径字面量读 `packages/quay/src/init.ts`（`readFileSync` / `includes` / `grep` 等）而没有走 accessor ⇒ violation。**superseded** 的 AC 走显式豁免并**逐个具名**输出（AC-1013 是豁免项，不是漏判 —— 退役/修订 AC-1013 是人的裁定，AC-1024 origin 已写明；⛔ 本任务不改其记录）。
    - role-carrier 判据的判定用位置谓词：可执行块 **import `generateProfilesContent`** 或 **同时出现 `semantic-extractor` 与 `report-synthesizer`** 两个 role 名（取并集）。判据集内 0 条 role-carrier ⇒ `evaluated: true, violations: []`；`goals` 目录不可读 ⇒ exit 2 且输出 `NOT-EVALUATED`，⛔ 不与 0 同形（硬规则 3b）。
 2. 新增 `plugin/test/role-carrier-criterion-address-check.test.mjs`：fixture 一律 `mkdtemp` 造 goals 目录（⛔ 不碰真实 `goals/`），至少五臂 —— unmutated 正控绿；未 superseded 的 `init.ts`-grep 判据红；superseded 同名判据被豁免且具名；facade 改了 re-export 目标而判据未改 ⇒ 地址臂红且消息点名两个 specifier；goals 目录不可读 ⇒ exit 2。
-3. **兄弟任务收口（条件臂）**：查 `gap-init-ts-names-both-batch-roles` 落地后 `plugin/test/profiles-role-coverage-check.test.mjs` 是否新增了「`packages/quay/src/init.ts` 必须含两个 role 字面量」的断言。加了 ⇒ 换成经 facade 调 `generateProfilesContent` 的行为臂（或删除，并在证据里记原因与原/现字节）；没加 ⇒ 不碰该文件，逐字记录该读数。
+3. **兄弟任务收口（条件臂）**：查 `gap-init-ts-names-both-batch-roles` 落地后在 `plugin/test/profiles-role-coverage-check.test.mjs` 是否新增了「`packages/quay/src/init.ts` 必须含两个 role 字面量」的断言。加了 ⇒ 换成经 facade 调 `generateProfilesContent` 的行为臂（或删除，并在证据里记原因与原/现字节）；没加 ⇒ 不碰该文件，逐字记录该读数。
 
 ⛔ 不改 `goals/AC-1013-*.md`（含状态与判据文本）；⛔ 不把模板搬回 `init.ts`（seam 抽取是有意的）；⛔ 不对全库 271 条 criterion 做「路径可解析」普查（AC-170 已实测 68 条陈旧路径字面量 / 38+ AC，那是另一个人裁定面），本检查器只覆盖 role-carrier 一类。
 
 <!-- dedup-ref -->
-粒度决定：**separate**。开放任务 `gap-init-ts-names-both-batch-roles`（ready，本轮在飞）做的是「让 init.ts 显式点名两个 role」——方向与 AC-1024 相反（AC-1024 明确取代的就是这种路径字面量读数），不是同一交付物；它一旦落地会新增本任务收口臂要处置的那条断言，故本任务 `depends_on` 它（frontmatter），Touches 也声明同一测试文件，由调度器串行。查重读数：`grep -l '^goal_ac: *AC-1024' tasks/*.md` 命中 0；`grep -l '^goal_ac: *AC-1013'` 仅命中两个 done 任务与本任务依赖的 ready 任务。
+粒度决定：**separate**。开放任务 `gap-init-ts-names-both-batch-roles`（ready，本轮在飞）做的是「让 init.ts 显式点名两个 role」——方向与 AC-1024 相反（AC-1024 明确取代的就是这种路径字面量读数），不是同一交付物；它一旦完成会新增本任务收口臂要处置的那条断言，故本任务 `depends_on` 它（frontmatter），Touches 也声明同一测试文件，由调度器串行。查重读数：`grep -l '^goal_ac: *AC-1024' tasks/*.md` 命中 0；`grep -l '^goal_ac: *AC-1013'` 仅命中两个 done 任务与本任务依赖的 ready 任务。
 
 ## Acceptance Criteria
 
@@ -46,9 +46,9 @@ AC-1024 本轮现场重跑为绿：`node --experimental-strip-types --input-type
 - [ ] `node --test --test-reporter=tap plugin/test/role-carrier-criterion-address-check.test.mjs` exit 0，TAP 输出可读到五条具名 case：正控 / `init.ts`-grep 红臂 / superseded 豁免臂 / 地址过期红臂 / goals 目录不可读 exit 2 臂（五条都在 `ok` 行里出现）。
 - [ ] 负控按位置取假：把正控 fixture 的 criterion 换成 AC-1013 形态（读 `packages/quay/src/init.ts`）并去掉 supersedes 关系 ⇒ 同一入口 exit 1，输出点名该 AC id 与 `packages/quay/src/init.ts`；把 fixture 的 facade re-export 目标改成 `./init/renamed-carrier.ts`（判据不变）⇒ 地址臂 exit 1，输出同时点名 `./init/profiles-carrier.ts` 与 `./init/renamed-carrier.ts`。
 - [ ] 三态可区分：只有一条无关判据的空 fixture ⇒ exit 0 且 `"violations":[]`、`"evaluated":true`；`--root` 指向不存在目录 ⇒ exit 2 且输出 `NOT-EVALUATED`；`goals/` 里 role-carrier 判据按路径字面量读 `init.ts` 且未被 supersede ⇒ exit 1。
-- [ ] 兄弟收口有 git 历史读数：`git log develop --oneline -- plugin/test/profiles-role-coverage-check.test.mjs` 找到 `gap-init-ts-names-both-batch-roles` 的落地提交后，`git show develop:plugin/test/profiles-role-coverage-check.test.mjs | grep -n "init.ts"` 的输出按条件臂处置并粘进证据（命中 ⇒ 已换成 accessor 行为臂；未命中 ⇒ 逐字记录「该断言未落地」+ 该命令 exit 与输出）。
+- [ ] 兄弟收口有 git 历史读数：`git log develop --oneline -- plugin/test/profiles-role-coverage-check.test.mjs` 找到 `gap-init-ts-names-both-batch-roles` 的对应提交后，`git show develop:plugin/test/profiles-role-coverage-check.test.mjs | grep -n "init.ts"` 的输出按条件臂处置并粘进证据（命中 ⇒ 已换成 accessor 行为臂；未命中 ⇒ 逐字记录「该断言未落地」+ 该命令 exit 与输出）。
 - [ ] 新脚本按仓库纪律登记：`bash plugin/scripts/capability-catalog.sh | tail -1` 自报 `unclassified 0`；`node --test plugin/test/capability-catalog.test.mjs plugin/test/archive-exclusion-wiring.test.mjs` exit 0。
-- [ ] `node --no-warnings --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1024 --json` exit 0（落地后判据仍绿），且 `git diff develop -- goals/` 为空。
+- [ ] `node --no-warnings --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1024 --json` exit 0（判据在本轮实现上仍绿；读数里粘 `evaluationRoot` 与 `treeSha`），且 `git diff develop -- goals/` 为空（本任务没有改写判据记录）。
 
 ## Definition of Done
 
