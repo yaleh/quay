@@ -1,7 +1,7 @@
 ---
 id: AC-1016
 title: GOAL-923 的 semantic/report 运行必须进入只读控制面清单，并与各自 status 命令对账
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: |-
@@ -22,4 +22,10 @@ origin: 用户 2026-12-20 授权创建 GOAL-923；对应 T4 `gap-model-batch-inv
   driver status --all` 目前只列六个 resident kind；`semantic warmup status` 与 report
   run manifest 是另外两套控制面，没有统一清单。
 activatedAt: 2026-12-20T04:50:26.743Z
+statusLog:
+  - at: 2026-12-20T19:33:29.407Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
