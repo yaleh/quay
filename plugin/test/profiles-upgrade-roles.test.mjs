@@ -259,9 +259,14 @@ test("AC2 — the coverage checker's --carrier arm goes RED on a carrier that pr
   const root = makeTmp();
   fs.mkdirSync(path.join(root, "plugin", ".quay"), { recursive: true });
   fs.mkdirSync(path.join(root, "plugin", "scripts"), { recursive: true });
-  fs.copyFileSync(
-    path.join(PLUGIN_ROOT, ".quay", "profiles.yml"),
+  // ⛔ READ the shipped carrier and WRITE the copy into this test's own tmp root. `copyFileSync` with
+  // the live carrier as its first argument is reported by test-isolation R7 (it treats a copy's
+  // source as a write target) — and rightly so as a class: a test must never route a live `.quay/`
+  // path into a write call. A read + a tmp-dest write states the same fixture unambiguously.
+  fs.writeFileSync(
     path.join(root, "plugin", ".quay", "profiles.yml"),
+    fs.readFileSync(path.join(PLUGIN_ROOT, ".quay", "profiles.yml"), "utf8"),
+    "utf8",
   );
   const old = path.join(makeTmp(), "old-profiles.yml");
   fs.writeFileSync(old, OLD_CARRIER, "utf8");

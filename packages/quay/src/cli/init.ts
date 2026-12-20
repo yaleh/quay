@@ -355,6 +355,21 @@ Description:
     return;
   }
 
+  // ── The two CONFIG-FREE entries are mutually exclusive too ─────────────────────────────────────
+  // `--branch-model-only` and `--profiles-only` each promise "touch ONLY X", and they name DIFFERENT
+  // Xs. Letting the earlier arm silently win would report the other entry's contract as satisfied —
+  // an operator asking for the carrier would get a branch model (or vice versa) with exit 0. Refused
+  // by name, before either runs, nothing written (硬规则 3b).
+  if (initFlags["branch-model-only"] === true && initFlags["profiles-only"] === true) {
+    console.error(
+      "quay init: --branch-model-only and --profiles-only are two different \"touch only ONE thing\" " +
+        "entries (branch model vs .quay/profiles.yml);\n" +
+        "pass ONE per run — they can both be run, in separate invocations. Nothing was written.",
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   // ── The STANDING doc-branch invariant check (`--check-doc-branch`) ──────────────────────────────
   // (gap-quay-init-declined-auto-commit-leaves-doc-branch-unenforced)
   //
