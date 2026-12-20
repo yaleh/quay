@@ -2373,7 +2373,8 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     // ⛔ CREATE-IF-ABSENT, never overwrite (AC-330) — but "the user's own file" is not the same fact
     // as "a file from an OLDER quay". An existing carrier is the user's wiring AND may predate this
     // version's role set (GOAL-923 S5): the drivers then ask `launchArgv("semantic-extractor", …)`
-    // for a role it never declares and that dispatch dies with a throw. `upgradeProfilesCarrier`
+    // or `launchArgv("report-synthesizer", …)` for a batch-job role it never declares, and that
+    // dispatch dies with a throw. `upgradeProfilesCarrier`
     // resolves the two: it ADDS only the missing batch-job profile/roles, byte-preserving every
     // existing line (comments included), and reports `unchanged` when there is nothing to add — so a
     // current carrier is still never rewritten. A REFUSED upgrade leaves the file byte-identical and

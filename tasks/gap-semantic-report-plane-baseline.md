@@ -1,7 +1,7 @@
 ---
 id: gap-semantic-report-plane-baseline
 title: 记录角色分离前后的 no-behavior-change 基线（prompt/schema/cache 身份）
-status: todo
+status: ready
 labels:
   - gap
 parent: null
@@ -39,6 +39,6 @@ GOAL-923 的 Phase 1 只做身份、provenance、控制面与行为一致性，�
 
 ## Touches
 
-- plugin/test/semantic-report-plane-baseline.test.mjs
-- plugin/test/fixtures/semantic-report-plane-baseline.json
+- plugin/test/semantic-report-plane-baseline.test.mjs (new)
+- plugin/test/fixtures/semantic-report-plane-baseline.json (new)
 - tasks/gap-semantic-report-plane-baseline.md
