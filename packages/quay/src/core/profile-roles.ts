@@ -20,6 +20,39 @@
 /** The role a semantic-extraction LLM call runs as (one section per invocation). */
 export const SEMANTIC_EXTRACTOR_ROLE = "semantic-extractor";
 
+/**
+ * The JOB name every carrier of an extraction round records (GOAL-923 S2).
+ *
+ * ⛔ The JOB is not the ROLE and neither stands in for the other: the job says WHAT is being done
+ * ("semantic-extraction"), the role says WHO is launched to do it ("semantic-extractor" → a profile →
+ * a launcher + a model). Recording only the role would make the two jobs that used to share one role
+ * (`meta-driver` served BOTH meta review and extraction) unreadable after the fact — which is exactly
+ * the provenance this task restores. Recording only the model would lose the role→profile link.
+ */
+export const SEMANTIC_EXTRACTION_JOB = "semantic-extraction";
+
+/**
+ * The provenance triple a carrier writes when it spends — or is about to spend — extraction calls.
+ *
+ * ⛔ `declaredModel: null` means **the launcher was given no `--model` flag** (the launcher's own
+ * default applies). It does NOT mean "unknown": a caller that could not resolve the role at all must
+ * fail closed *before* writing this record, never write a record with an empty/absent model.
+ */
+export interface SemanticJobProvenance {
+  /** Always {@link SEMANTIC_EXTRACTION_JOB} today — a field (not an implied constant) so a carrier
+   *  is self-describing to a reader that does not know which code path wrote it. */
+  job: string;
+  /** The role the launcher was invoked with ({@link SEMANTIC_EXTRACTOR_ROLE}). */
+  role: string;
+  /** The model the profile plane declared for that role (`null` ⇔ no `--model` flag was emitted). */
+  declaredModel: string | null;
+}
+
+/** Build the one provenance record both the round manifest and the warmup run/journal write. */
+export function semanticJobProvenance(declaredModel: string | null): SemanticJobProvenance {
+  return { job: SEMANTIC_EXTRACTION_JOB, role: SEMANTIC_EXTRACTOR_ROLE, declaredModel };
+}
+
 /** The role a report map/reduce synthesis LLM call runs as. */
 export const REPORT_SYNTHESIZER_ROLE = "report-synthesizer";
 

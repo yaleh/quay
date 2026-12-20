@@ -62,6 +62,7 @@ import {
   EXTRACTION_CONTRACT_VERSION,
 } from "../semantic/section-contract.ts";
 import { MODEL_NAMESPACE_UNASSIGNED, type TaskLike } from "../semantic/semantic-fingerprint.ts";
+import type { SemanticJobProvenance } from "../core/profile-roles.ts";
 import {
   applyExtraction,
   batchSectionId,
@@ -258,6 +259,9 @@ export interface CreateWarmupRunOptions extends WarmupPlanOptions {
   roundWallMs?: number;
   maxAttempts?: number;
   runId?: string;
+  /** Freeze the job/role/model this run is created for (GOAL-923 S2). Omitted ⇒ `null`, i.e.
+   *  「no caller recorded it」 — the drain fills it from the argv the first call really runs with. */
+  provenance?: SemanticJobProvenance | null;
 }
 
 export interface CreatedWarmupRun {
@@ -317,6 +321,7 @@ export function createWarmupRun(opts: CreateWarmupRunOptions): CreatedWarmupRun 
       maxAttempts: Math.max(1, Math.trunc(opts.maxAttempts ?? DEFAULT_WARMUP_MAX_ATTEMPTS)),
     },
     contract,
+    provenance: opts.provenance ?? null,
     cursor: null,
     rounds: [],
     totals: { calls: 0, completed: 0, failed: 0, deferred: 0 },
@@ -347,6 +352,10 @@ export interface WarmupCallResult {
   usage: WarmupCallUsage;
   argv?: string[] | null;
   wallMs?: number | null;
+  /** The job/role/model THIS call was launched as, read off the argv the runner really spawned
+   *  (GOAL-923 S2). `null`/absent ⇔ the call never got as far as resolving a launcher (⛔ it does
+   *  not mean 「the default role」 — the failure reason says what went wrong). */
+  provenance?: SemanticJobProvenance | null;
 }
 export type WarmupCallFn = (prompt: string, ctx: { root: string; timeoutMs: number; runId: string; items: number }) => Promise<WarmupCallResult>;
 
@@ -484,6 +493,10 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
   //    (another process) folds it from disk, and a resumed run starts from the same fold.
   const at = (): string => now().toISOString();
   let journalCount = 0;
+  /** The provenance of the last call this drain really spent (GOAL-923 S2). Kept here so the run
+   *  head records it even though the CALL SEAM — the only party that can resolve a launcher —
+   *  reports it per call. `null` until a call reports one. */
+  let observedProvenance: SemanticJobProvenance | null = null;
   const attemptsByIdentity = new Map<string, number>();
   const completedSet = new Set<string>();
   const lastFailure = new Map<string, string>();
@@ -540,7 +553,11 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
       ok: result.ok,
       reason: result.reason,
       at: at(),
+      // ⛔ Recorded on the LEDGER, not only on `run.json`: a `batch` line is the record that a call
+      // was spent, and 「what did we spend it as」 must survive the run head being rewritten.
+      provenance: result.provenance ?? null,
     });
+    if (result.provenance) observedProvenance = result.provenance;
     if (!result.ok) {
       const reason = result.reason ?? "CALL_FAILED";
       endAttempts(items.map((item) => ({ identity: item.identity, callId, outcome: "failed" as const, reason, objectId: null })));
@@ -703,6 +720,9 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
     journal({ t: "lifecycle", state: "round-end", reason: null, at: summary.endedAt });
     mutateWarmupRun(root, runId, (r) => {
       r.rounds.push(summary);
+      // ⛔ `??` and not `=`: a frozen value (written at creation) is the run's own declaration and
+      // outranks a later observation; an absent one is filled by the first call that reports it.
+      r.provenance = r.provenance ?? observedProvenance;
       r.cursor = window[window.length - 1] ?? r.cursor;
       r.totals.calls += summary.calls;
       r.totals.completed += summary.completed;
@@ -726,6 +746,7 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
   } else if (terminal !== null) {
     const state: WarmupRunDocument["state"] = terminal === "snapshot-drained" ? "completed" : "failed";
     finalRun = mutateWarmupRun(root, runId, (r) => {
+      r.provenance = r.provenance ?? observedProvenance;
       if (r.state !== "running") return; // a lifecycle command that landed last wins
       r.state = state;
       r.terminalReason = terminal;
@@ -825,6 +846,10 @@ export interface WarmupStatusDocument {
   updatedAt: string;
   snapshot: WarmupSnapshotCounts & { frozenAt: string; order: number; snapshotSource: string };
   contract: WarmupContract;
+  /** WHICH job/role/model this run spends calls as (`null` ⇔ never recorded — ⛔ not 「default」).
+   *  Read from the run head, falling back to the journal's last `batch` record so a run whose head
+   *  was written before the field existed still reports what its calls really ran as. */
+  provenance: SemanticJobProvenance | null;
   /** completed / total: the coverage reading. */
   completed: number;
   total: number;
@@ -892,6 +917,8 @@ export function warmupStatus(root: string, runId: string, opts: { now?: () => Da
       updatedAt: run.updatedAt,
       snapshot: { ...snapshot.counts, frozenAt: snapshot.frozenAt, order: total, snapshotSource: snapshot.snapshotSource },
       contract: run.contract,
+      // The head's frozen declaration first, else what the ledger says the calls really ran as.
+      provenance: run.provenance ?? fold.provenance,
       completed,
       total,
       dirty: total - completed,
