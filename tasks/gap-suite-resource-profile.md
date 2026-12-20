@@ -1,7 +1,7 @@
 ---
 id: gap-suite-resource-profile
 title: P1 SUITE-RESOURCE-PROFILE：suite 内分片/跨 suite slot/多级并发的资源画像
-status: todo
+status: ready
 labels:
   - gap
   - investigation
