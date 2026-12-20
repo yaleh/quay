@@ -385,24 +385,23 @@ test("GOAL-923 — a constant-named role is requested even though no launchArgv 
   }
 });
 
-// ── the INIT ENTRY names the two batch job roles it guarantees,
-//    gap-init-ts-names-both-batch-roles ───────────────────────────────────────────────────────────
-// AC-1013 reads `packages/quay/src/init.ts` as a LITERAL: the entry file must explicitly name the
-// two batch job roles. That reading went red after
-// gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines moved the template
-// into `src/init/profiles-carrier.ts`: the entry still GUARANTEES both roles through
-// `upgradeProfilesCarrier`, but no longer named `report-synthesizer` anywhere, so the criterion's
-// green depended on where the template happened to live. Pin the naming here so it is a standing
-// case (hard rule 4: the reading must survive the next seam move). Reachable red: delete either
-// literal from `packages/quay/src/init.ts` (its S5 carrier-upgrade comment) ⇒ this assertion fails.
-const INIT_ENTRY = path.join(REPO_ROOT, "packages", "quay", "src", "init.ts");
-
-test("GOAL-923 — the init ENTRY explicitly names both batch job roles it guarantees", () => {
-  const entry = fs.readFileSync(INIT_ENTRY, "utf8");
+// ── the INIT ENTRY's BEHAVIOR names the two batch job roles it guarantees,
+//    gap-init-ts-names-both-batch-roles / gap-ac1024-role-carrier-criterion-address-binding ───────
+// ORIGINAL (gap-init-ts-names-both-batch-roles): `const INIT_ENTRY = path.join(REPO_ROOT, …,
+// "init.ts"); const entry = fs.readFileSync(INIT_ENTRY, "utf8"); entry.includes(role)` — a
+// PATH-LITERAL read of the template's old home, which is precisely the form AC-1024 supersedes and
+// `role-carrier-criterion-address-check.ts` reports. This arm now calls the ACCESSOR
+// (`generateProfilesContent`) through the FACADE and asserts on its emitted template: the seam's
+// location is no longer part of the reading, so moving the template again cannot red this arm while
+// the capability holds (hard rule 4: the reading must survive the next seam move). Reachable red:
+// delete either role from the template `generateProfilesContent` emits.
+test("GOAL-923 — the init entry's emitted template names both batch job roles it guarantees", async () => {
+  const { generateProfilesContent } = await import("../../packages/quay/src/init.ts");
+  const emitted = generateProfilesContent("acme");
   for (const role of BATCH_JOB_ROLES) {
     assert.ok(
-      entry.includes(role),
-      `packages/quay/src/init.ts must name "${role}": the entry guarantees it via upgradeProfilesCarrier, and AC-1013 reads this file`,
+      emitted.includes(role),
+      `the template generateProfilesContent emits must name "${role}": the entry guarantees it via upgradeProfilesCarrier`,
     );
   }
 });

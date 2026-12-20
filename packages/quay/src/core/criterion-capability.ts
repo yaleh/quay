@@ -317,6 +317,12 @@ const INTERPRETERS = new Set(["node", "nodejs", "python", "python3", "bash", "sh
  *  next word is never an artifact. */
 const INLINE_PROGRAM_FLAGS = new Set(["-e", "-c", "--eval", "-p", "--print", "-m"]);
 
+/** Interpreter flags that turn the interpreter into a FILE-LIST RUNNER: every positional word
+ *  after them is a program the runner EXECUTES (`node --test a.test.mjs b.test.mjs`), not one
+ *  program plus its arguments. ⛔ Exactly the flags that take NO value — a `--test-*` option
+ *  (`--test-reporter=tap`, `--test-concurrency=2`) configures the run and names no file. */
+const FILE_LIST_RUNNER_FLAGS = new Set(["--test"]);
+
 const SCRIPT_EXT = /\.(mjs|cjs|js|jsx|mts|cts|ts|tsx|sh|bash|py|rb|pl|zsh)$/;
 
 /** Characters that make a token a NON-literal: a variable reference, a glob, a regex, a
@@ -347,6 +353,10 @@ export interface ExecutedArtifact {
  * program POSITION counts — `node <path>`, `python3 <path>`, `bash <path>`, `--test <path>`, or a
  * directly-executed `./x` / `x.sh`. A path mentioned inside an inline program (`node -e "…import(
  * './x.ts')…"`), inside a grep pattern, or as a data file argument is NOT an execution.
+ *
+ * A FILE-LIST runner (`node --test a b`) contributes EVERY positional, because each one is
+ * executed; a single-program interpreter contributes ONLY the first, because its later positionals
+ * are that program's arguments. ⛔ The count is not the reading — the runner flag is.
  *
  * ⛔ This function produces CANDIDATES for the `uncertifiable` axis only. It never decides
  * "dangerous" — a name is not a capability.
@@ -383,8 +393,14 @@ export function executedArtifacts(criterion: string): ExecutedArtifact[] {
       }
       continue;
     }
-    // the interpreter's own program argument: the first non-flag word
+    // The interpreter's own program argument — and, for a FILE-LIST runner (`node --test a b`),
+    // EVERY positional the runner will execute. ⛔ Reading only the first one made the verdict a
+    // function of ARGUMENT ORDER: `node --test <present> <absent>` certified nothing, while
+    // `<absent> <present>` was refused (measured 2026-12-20 on AC-1025, whose criterion names
+    // `plugin/test/claim-protocol-concurrency.test.mjs` — a file that never existed in git history,
+    // yet the criterion was flipped `achieved` on a run that resolved the other argument).
     let skipNext = false;
+    let fileList = false;
     for (let k = i + 1; k < words.length; k++) {
       const w = words[k];
       if (skipNext) {
@@ -395,10 +411,14 @@ export function executedArtifacts(criterion: string): ExecutedArtifact[] {
       if (w.text.startsWith("-")) {
         const flag = w.text.split("=")[0];
         if (INLINE_PROGRAM_FLAGS.has(flag) && !w.text.includes("=")) skipNext = true;
+        else if (FILE_LIST_RUNNER_FLAGS.has(w.text)) fileList = true;
         continue;
       }
       if (isLiteralPathToken(w.text, w.quoted)) out.push({ path: w.text, via: "interpreter" });
-      break;
+      // ⛔ A single-program interpreter stops here: its second positional is an ARGUMENT
+      // (`node script.mjs data.json`), so reading it as an executed artifact would invent a
+      // refusal. The file-list reading is switched on by the runner flag, never by the count.
+      if (!fileList) break;
     }
   }
   return out;

@@ -1,7 +1,7 @@
 ---
 id: gap-semantic-report-plane-baseline
 title: 记录角色分离前后的 no-behavior-change 基线（prompt/schema/cache 身份）
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -47,6 +47,12 @@ GOAL-923 的 Phase 1 只做身份、provenance、控制面与行为一致性，�
 - 「切换前」的取得方式（T2/T3 已落地，不能回放旧树）：before 臂跑同一个生产调用路径、只把旧 role 名传给 launcher（本 fixture 的 profiles.yml 同时声明两组 role，且 `llm-default` 逐字镜像 `worker-default`），A2/A4 证明行为读数相等；carrier 侧新增由 A3/A5 的键集差单独钉住。若切换动过 prompt/schema/cache 身份/citation 输入，A2/A4 会红。
 - AC2 负臂实测（把同一个测试跑红）：把基线 `extraction.prompts[0].chars` 改 1（885→886）⇒ exit=1，A2 失败并具名 `prompts.0.chars`；把 `report.citationInputs[0].normalizedObjectId` 改 1 个 hex 位 ⇒ 同一次 exit=1，A4 失败并具名 `citationInputs.0.normalizedObjectId`。恢复基线后 7/7 绿。另有端到端负臂 A6：把某个 section 正文改 1 个字符 ⇒ 同一比较器具名 `prompts.*` 与 `objects.*.normalizedObjectId`（读数是输入的函数，不是常量；硬规则 2/4）。
 - DoD 实测：基线 fixture 与测试在包含 T1–T3 的 `task/gap-semantic-report-plane-baseline` 分支落地、角色切换后仍绿；零真实模型调用；`git diff develop --stat` 只有 2 个新增文件（生产代码零改动），模型/prompt/schema/cache namespace 未改。
+- scoped gate 实测（merge develop 后在本 worktree）：`scripts/test.sh --for-task gap-semantic-report-plane-baseline --allow-thin` → exit 0（本文件 7/7）；`registry-bare-filename-scan --check` → PASS；`anti-drift-touches-check --merge-target develop` → OK（2 actual files，均在 Touches 内）。
+
+## Dark axis (ADR-007)
+
+- L_D import-graph-check: files=756, edges=2392, valueSccs=0, typeSccs=0, reverseEdges=0, kernelChecked=true, retiredShimHits=0, gateLayerViolations=0
+- L_G archguard-runner: scopes=6, entitySccCount=0, directoryCycleCount=0, verdict=PASS
 
 ## Touches
 
