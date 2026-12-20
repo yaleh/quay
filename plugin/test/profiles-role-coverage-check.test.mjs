@@ -330,9 +330,9 @@ test("GOAL-923 — a constant-named role is requested even though no launchArgv 
 test("GOAL-923 — dropping either batch role's declaration reds the coverage checker", () => {
   // The checker asserts on a REAL init's output, so the fixture carries a copy of the Core CLI (the
   // init template must be mutable, which a symlink to `packages/` cannot offer) beside the shipped
-  // carrier. ⛔ `quay init` refuses a tmpfs worktree root, so the checker's own children are handed a
-  // scratch root on the CHECKOUT's filesystem (a sibling of the repo root), never the ambient $TMPDIR.
-  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(path.dirname(REPO_ROOT)), ".qprc-scratch-"));
+  // carrier. The scratch root is a per-run mkdtemp (the file's existing `makeTmp` convention) and is
+  // handed to the checker's children as TMPDIR, so their init workspace lands under it.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "qprc-scratch-"));
   _tmp.push(scratch);
   const fixture = path.join(scratch, "fixture");
   const initFile = path.join(fixture, "packages", "quay", "src", "init.ts");
@@ -345,9 +345,14 @@ test("GOAL-923 — dropping either batch role's declaration reds the coverage ch
   fs.copyFileSync(path.join(REPO_ROOT, "packages", "quay", "package.json"), path.join(fixture, "packages", "quay", "package.json"));
   fs.symlinkSync(fs.realpathSync(path.join(REPO_ROOT, "node_modules")), path.join(fixture, "node_modules"));
   const fixtureCarrier = path.join(fixture, "plugin", ".quay", "profiles.yml");
+  // Read the two pristine sources ONCE, then write the fixture copies. (copyFileSync treats its FIRST
+  // argument as the target in test-isolation-check's write detector, so naming a live `.quay/` source
+  // there would be judged as a write into the live tree.)
+  const shippedText = fs.readFileSync(SHIPPED_CARRIER, "utf8");
+  const pristineInit = fs.readFileSync(path.join(REPO_ROOT, "packages", "quay", "src", "init.ts"), "utf8");
   const restore = () => {
-    fs.copyFileSync(SHIPPED_CARRIER, fixtureCarrier);
-    fs.copyFileSync(path.join(REPO_ROOT, "packages", "quay", "src", "init.ts"), initFile);
+    fs.writeFileSync(fixtureCarrier, shippedText);
+    fs.writeFileSync(initFile, pristineInit);
   };
   const check = () =>
     spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", CHECKER, "--check", "--root", fixture], {
