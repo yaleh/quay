@@ -1,10 +1,10 @@
 {
   "schema": "quay.goal918-resource-gate",
   "schemaVersion": 1,
-  "generatedAt": "2026-12-20T10:06:40.392Z",
+  "generatedAt": "2026-12-20T10:07:43.073Z",
   "generatedBy": {
     "script": "scripts/analysis/goal918-resource-gate.mjs",
-    "scriptSha256": "0cb53f20ab1f6f16d3f9c042cc7b70fa30cd49ca51b9bf575c0639856672dfe9",
+    "scriptSha256": "693fbbfa913710f5106b3475b9837b6a8bff72de04fe9f16403c4688a8fe35e8",
     "root": "/data/home/yale/work/quay-worktrees/gap-resource-gate-impact",
     "carriers": "/data/home/yale/work/quay/.quay"
   },
@@ -423,7 +423,7 @@
       "coverage": {
         "promotionRound": {
           "carrierFirst": "2026-11-06T09:23:41.200Z",
-          "carrierLast": "2026-12-20T10:05:43.828Z",
+          "carrierLast": "2026-12-20T10:06:57.633Z",
           "windowRows": 4862,
           "spansWindowStart": true,
           "spansWindowEnd": true,
@@ -799,7 +799,7 @@
       "coverage": {
         "promotionRound": {
           "carrierFirst": "2026-11-06T09:23:41.200Z",
-          "carrierLast": "2026-12-20T10:05:43.828Z",
+          "carrierLast": "2026-12-20T10:06:57.633Z",
           "windowRows": 7358,
           "spansWindowStart": true,
           "spansWindowEnd": true,
@@ -1127,7 +1127,7 @@
       "coverage": {
         "promotionRound": {
           "carrierFirst": "2026-11-06T09:23:41.200Z",
-          "carrierLast": "2026-12-20T10:05:43.828Z",
+          "carrierLast": "2026-12-20T10:06:57.633Z",
           "windowRows": 1401,
           "spansWindowStart": true,
           "spansWindowEnd": true,

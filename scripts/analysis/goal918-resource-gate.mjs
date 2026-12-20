@@ -168,9 +168,9 @@ const POLL_CEILING_MS = 10 * 60 * 1000;
 
 /** Why a veto-instant reading can be absent — one sentence, used verbatim so it cannot drift. */
 const VETO_READ_REASON =
-  "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts";
+  `no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in ${DRIVER_SHARED_REL}`;
 const RUNQ_READ_REASON =
-  "the run-queue fields sit past the 200-char WAIT truncation in plugin/scripts/driver-shared.ts — they are recorded but not readable from the driver carriers";
+  `the run-queue fields sit past the 200-char WAIT truncation in ${DRIVER_SHARED_REL} — they are recorded but not readable from the driver carriers`;
 const SUITE_READ_REASON = "no verification-round record with a resourceGate report in this window";
 const LOAD_SAMPLER_READ_REASON = "no suite-load sample in this window (the sampler runs only during a suite)";
 
@@ -339,7 +339,7 @@ const inWindow = (ts, w) => typeof ts === "string" && ts >= w.start && ts < w.en
  * Consecutive-veto-run accounting. Returns both the round count and the blocked slot-hours, because
  * "34 vetoes" and "34 blocked slot-hours" are different claims and only one of them is a duration.
  */
-function vetoRuns(rounds, isVeto, windowEnd) {
+function vetoRuns(rounds, isVeto) {
   const sorted = rounds.filter((x) => x.ts).sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
   const runs = [];
   let current = null;
@@ -369,7 +369,6 @@ function vetoRuns(rounds, isVeto, windowEnd) {
   if (current) runs.push(current);
   const blockedHours = runs.reduce((a, x) => a + x.blockedMs, 0) / 3_600_000;
   const downtimeHours = runs.reduce((a, x) => a + x.downtimeMs, 0) / 3_600_000;
-  void windowEnd;
   return { runs, blockedHours, downtimeHours };
 }
 
@@ -427,7 +426,7 @@ function gitBlob(root, rev, rel) {
 function measureDriver(rows, window, isVeto, readOf, dispatchPred, unit) {
   const inWin = rows.filter((x) => inWindow(x.ts, window));
   const vetoes = inWin.filter(isVeto);
-  const { runs, blockedHours, downtimeHours } = vetoRuns(inWin, isVeto, window.end);
+  const { runs, blockedHours, downtimeHours } = vetoRuns(inWin, isVeto);
   const dispatches = inWin.filter(dispatchPred).length;
   const coveredHours = hoursBetween(window.start, window.end);
 
