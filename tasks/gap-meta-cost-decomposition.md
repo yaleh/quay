@@ -1,7 +1,7 @@
 ---
 id: gap-meta-cost-decomposition
 title: P1 META-COST-DECOMPOSITION：readingsDigest vs incremental Findings 的成本分解
-status: ready
+status: done
 labels:
   - gap
   - investigation
