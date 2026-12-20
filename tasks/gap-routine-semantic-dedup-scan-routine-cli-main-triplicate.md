@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-routine-cli-main-triplicate
 title: "semantic-dedup-scan: Same ~303-token CLI skeleton (baseParseArgs
   root/json/no-run, cwd fallback, assemble-then-section fallback, JSON vs line
   output, exit 0/1/3); ready-pool alread"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
