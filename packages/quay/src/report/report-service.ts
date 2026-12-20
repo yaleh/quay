@@ -73,7 +73,9 @@ import {
   createRunManifest,
   computeReportId,
   DETERMINISTIC_SYNTHESIS,
+  danglingStartedPhase,
   emptyProgress,
+  executorAlive,
   isCancelRequested,
   latestPreview,
   latestRunId,
@@ -84,6 +86,8 @@ import {
   readReport,
   readRun,
   REPORT_PREVIEW_SCHEMA,
+  resumedFromPhaseOf,
+  RUN_STEPS,
   tokenReading,
   writeLatest,
   writePreview,
@@ -97,6 +101,7 @@ import {
   type ReportPreviewDocument,
   type RunManifest,
   type RunProgress,
+  type RunRecovery,
   type RunStep,
   type SynthesisPlan,
   type TokenReading,
@@ -283,6 +288,33 @@ export interface ExecuteRunResult {
 /** Thrown internally when a cancel fact is observed; the run is then finalised as cancelled. */
 class ReportCancelled extends Error {}
 
+/**
+ * THE PRODUCER'S CHECKPOINT SEAM (task gap-ac1009-report-run-recovery-production-carrier).
+ *
+ * The standing producer must execute every round as TWO processes: a first segment that reaches a
+ * named phase's START, persists the `started` record + the executor pid, and EXITS; then the
+ * recovery entry resumes the run to `succeeded`. `map` is the documented checkpoint because it is
+ * the first phase that is expensive in BOTH synthesis paths (deterministic aggregation and the
+ * model map/reduce), so the interrupted shape is the same for either.
+ *
+ * A helper process that EXITS at a checkpoint models the interruption structurally (its pid is
+ * really gone), and a drill can instead hold the checkpoint open and be `kill -9`'d. ⛔ This is not
+ * a test-only branch that production never takes: the producer below sets it on every round.
+ */
+export const REPORT_CHECKPOINT_PHASE_ENV = "QUAY_REPORT_CHECKPOINT_PHASE";
+export const REPORT_CHECKPOINT_PAUSE_ENV = "QUAY_REPORT_CHECKPOINT_PAUSE_MS";
+export const DEFAULT_REPORT_CHECKPOINT_PHASE: RunStep = "map";
+
+class ReportCheckpointStop extends Error {
+  readonly step: RunStep;
+  constructor(step: RunStep) {
+    super(`checkpoint: stopped at the ${step} phase start (the run is left running; the recovery entry is the next step)`);
+    this.step = step;
+  }
+}
+
+const TERMINAL_PHASES = new Set<RunManifest["phase"]>(["succeeded", "failed", "cancelled"]);
+
 function phaseTokens(kind: "none" | "estimate" | "model", estimated: number | null, actual: number | null, reason: string): TokenReading {
   if (kind === "model") return tokenReading({ actual, estimated, reason });
   return tokenReading({ actual: null, estimated: kind === "estimate" ? estimated : null, reason });
@@ -311,10 +343,49 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     };
   }
   const run = read.run;
-  if (run.phase === "succeeded" || run.phase === "failed" || run.phase === "cancelled") {
+  if (TERMINAL_PHASES.has(run.phase)) {
     const existing = readReport(root, run.runId);
     return { run, report: existing.report, error: run.error, cancelled: run.phase === "cancelled" };
   }
+  // A RUNNING run whose executor is still alive is OWNED by that executor: a second writer would
+  // race the manifest (one would erase the other's phase records). Refuse by name — ⛔ never return
+  // a shape that could be read as 「this run succeeded」.
+  if (run.phase === "running") {
+    const liveness = executorAlive(run.executorPid, run.runId);
+    if (liveness.alive && liveness.pid !== process.pid) {
+      return {
+        run,
+        report: readReport(root, run.runId).report,
+        error: `executor-alive: pid ${liveness.pid} still owns run ${run.runId} (${liveness.reason ?? "a live executor"})`,
+        cancelled: false,
+      };
+    }
+  }
+  // ── THE EXECUTION START ────────────────────────────────────────────────────────────────────
+  // A run entering as `phase:"running"` was interrupted (its session is not terminal). The recovery
+  // fact is derived from the manifest that is ON DISK (the dangling started record names the phase
+  // it died in); ⛔ never from this process's intent. `executionAttempts` and the executor pid are
+  // persisted BEFORE any phase runs, so a kill at any later point leaves a resolvable state.
+  const resuming = run.phase === "running";
+  const resumedFromPhase: RunStep | null = resuming ? resumedFromPhaseOf(run) : null;
+  const resumeIndex = resumedFromPhase ? RUN_STEPS.indexOf(resumedFromPhase) : -1;
+  run.executionAttempts = (run.executionAttempts ?? 1) + 1;
+  run.executorPid = process.pid;
+  if (typeof options.refreshIntervalMinutes === "number" && Number.isFinite(options.refreshIntervalMinutes)) {
+    run.refreshIntervalMinutes = options.refreshIntervalMinutes;
+  }
+  if (resuming && resumedFromPhase) {
+    run.recovery = {
+      state: "recovered",
+      attempts: run.executionAttempts,
+      resumedFromPhase,
+      recoveredAt: now().toISOString(),
+      interruptedAt: danglingStartedPhase(run)?.at ?? null,
+    };
+  }
+  run.phase = "running";
+  run.updatedAt = now().toISOString();
+  writeRun(root, run);
   const snapshotRead = readFrozenSnapshot(root, run.snapshotId);
   if (snapshotRead.state !== "ok" || !snapshotRead.snapshot) {
     return finalise(root, run, "failed", { now, error: `frozen snapshot ${run.snapshotId} is ${snapshotRead.state}: ${snapshotRead.reason ?? ""}`, report: null, cancelled: false });
@@ -322,36 +393,83 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
   const snapshot = snapshotRead.snapshot;
   const cancelCheck = options.cancelCheck ?? (() => isCancelRequested(root, run.runId));
   const startedAll = Date.now();
-  let stepStarted = startedAll;
-  const markRunning = (): void => {
-    if (run.phase === "queued") {
-      run.phase = "running";
-      writeRun(root, run);
-    }
+  const versions: ContractVersions = {
+    canonicalizationVersion: run.namespace.canonicalizationVersion,
+    extractionContract: run.namespace.extractionContract,
+    promptSchema: run.namespace.promptSchema,
   };
-  const record = (step: RunStep, tokens: TokenReading, note: string | null): void => {
+  // A phase is RECORDED (as a started/completed pair) when it is at or after the resumed phase.
+  // Phases before it were already completed by the interrupted execution and are recomputed only as
+  // in-memory prerequisites (freeze/scan/plan). `map`/`reduce` are the exception: resuming at a
+  // LATER phase still needs their outputs, so re-executing them records an attempt+1 with the reason.
+  const recordsPhase = (step: RunStep): boolean => {
+    if (!resuming) return true;
+    if (RUN_STEPS.indexOf(step) >= resumeIndex) return true;
+    return step === "map" || step === "reduce";
+  };
+  const isRedoPrerequisite = (step: RunStep): boolean =>
+    resuming && RUN_STEPS.indexOf(step) < resumeIndex && (step === "map" || step === "reduce");
+  let recordedStart = startedAll;
+  const begin = (step: RunStep): number | null => {
+    if (!recordsPhase(step)) return null;
     const at = now();
-    run.phases.push({ phase: step, attempt: run.phases.filter((p) => p.phase === step).length + 1, at: at.toISOString(), wallMs: Date.now() - stepStarted, tokens, versions: { canonicalizationVersion: run.namespace.canonicalizationVersion, extractionContract: run.namespace.extractionContract, promptSchema: run.namespace.promptSchema }, note });
-    stepStarted = Date.now();
+    // DISTINCT attempts already recorded for this phase (a started+completed pair is ONE attempt).
+    const attempt = new Set(run.phases.filter((p) => p.phase === step).map((p) => p.attempt)).size + 1;
+    const why = isRedoPrerequisite(step) ? ` (re-executed as an in-memory prerequisite for resuming at ${resumedFromPhase ?? "?"})` : "";
+    run.phases.push({
+      phase: step,
+      attempt,
+      at: at.toISOString(),
+      wallMs: 0,
+      tokens: tokenReading({ actual: null, reason: `${step} phase started${why}; no reading yet` }),
+      versions,
+      note: `${step} phase started${why}`,
+      status: "started",
+    });
     run.updatedAt = at.toISOString();
     writeRun(root, run);
+    recordedStart = Date.now();
+    return attempt;
+  };
+  const finish = (step: RunStep, attempt: number | null, tokens: TokenReading, note: string | null): void => {
+    if (attempt === null) return;
+    const at = now();
+    const why = isRedoPrerequisite(step) ? ` — re-executed as an in-memory prerequisite for resuming at ${resumedFromPhase ?? "?"}` : "";
+    run.phases.push({
+      phase: step,
+      attempt,
+      at: at.toISOString(),
+      wallMs: Date.now() - recordedStart,
+      tokens,
+      versions,
+      note: note === null ? null : `${note}${why}`,
+      status: "completed",
+    });
+    run.updatedAt = at.toISOString();
+    writeRun(root, run);
+  };
+  const checkpoint = (step: RunStep): void => {
+    if (process.env[REPORT_CHECKPOINT_PHASE_ENV] !== step) return;
+    const pause = Number(process.env[REPORT_CHECKPOINT_PAUSE_ENV] ?? "");
+    if (Number.isFinite(pause) && pause > 0) {
+      // Hold the started record open with the executor genuinely alive (a drill can kill -9 it).
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+      return;
+    }
+    throw new ReportCheckpointStop(step);
   };
   const checkCancel = (): void => {
     if (cancelCheck()) throw new ReportCancelled("a cancellation request was observed at a phase boundary");
   };
 
   try {
-    markRunning();
-    const versions: ContractVersions = {
-      canonicalizationVersion: run.namespace.canonicalizationVersion,
-      extractionContract: run.namespace.extractionContract,
-      promptSchema: run.namespace.promptSchema,
-    };
     checkCancel();
-    record("freeze", phaseTokens("none", null, null, "a store read and an immutable snapshot write; no model call"), `snapshot ${snapshot.snapshotId} froze ${snapshot.taskCount} task(s)`);
+    const freezeAttempt = begin("freeze");
+    finish("freeze", freezeAttempt, phaseTokens("none", null, null, "a store read and an immutable snapshot write; no model call"), `snapshot ${snapshot.snapshotId} froze ${snapshot.taskCount} task(s)`);
     if (options.failAt === "freeze") throw new Error("injected failure at freeze (test seam)");
 
     checkCancel();
+    const scanAttempt = begin("scan");
     const built: BuiltUnits = buildReportUnits({
       root,
       snapshot,
@@ -361,22 +479,26 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       canonicalizationVersion: run.namespace.canonicalizationVersion,
       ...(options.store ? { store: options.store } : {}),
     });
+    // Preserve the accumulated ledger on a RESUMED execution: the interrupted attempt's model calls
+    // and reuse count are history, not scratch state (overwriting them would make a recovered run
+    // read as if it had done no work). Fresh runs start from the empty reading.
     run.progress = {
-      ...emptyProgress(),
+      ...(resuming ? run.progress : emptyProgress()),
       tasks: built.coverage.tasks,
       sections: built.coverage.sections,
       units: built.units.length,
       sectionsCovered: built.coverage.sections,
     };
-    record("scan", phaseTokens("none", null, null, "a cache lookup per canonical section; no model call"), `${built.coverage.sections} section(s): hit=${built.coverage.hit} miss=${built.coverage.miss} deferred=${built.coverage.deferred} tombstoned=${built.coverage.tombstoned} dangling=${built.coverage.dangling}`);
+    finish("scan", scanAttempt, phaseTokens("none", null, null, "a cache lookup per canonical section; no model call"), `${built.coverage.sections} section(s): hit=${built.coverage.hit} miss=${built.coverage.miss} deferred=${built.coverage.deferred} tombstoned=${built.coverage.tombstoned} dangling=${built.coverage.dangling}`);
     if (options.failAt === "scan") throw new Error("injected failure at scan (test seam)");
 
     checkCancel();
+    const planAttempt = begin("plan");
     const plan = planMapReduce(built.units, options.budget);
     const estimated = estimatedTokensOf(plan);
     run.progress.mapBatches = plan.batches.length;
     run.progress.reduceLevels = plan.reduce.levels.length;
-    record("plan", phaseTokens("estimate", estimated, null, "the planner's reservation; no model call"), `units=${plan.units} chunks=${plan.chunks.length} splits=${plan.splits.length} batches=${plan.batches.length} reduceDepth=${plan.reduce.depth} fits=${plan.evaluated}`);
+    finish("plan", planAttempt, phaseTokens("estimate", estimated, null, "the planner's reservation; no model call"), `units=${plan.units} chunks=${plan.chunks.length} splits=${plan.splits.length} batches=${plan.batches.length} reduceDepth=${plan.reduce.depth} fits=${plan.evaluated}`);
     if (options.failAt === "plan") throw new Error("injected failure at plan (test seam)");
     if (!plan.evaluated) {
       // A plan that cannot fit is NOT a report with a silently cut tail: the run fails by name.
@@ -445,6 +567,11 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       wallMs: 0,
       planCalls: plan.totals.modelCalls,
     };
+    const mapAttempt = begin("map");
+    // The producer's checkpoint is the MAP phase start: the started record + the executor pid are
+    // already on disk, so a process that stops/dies HERE leaves the exact interrupted shape the
+    // recovery entry resumes (see `REPORT_CHECKPOINT_PHASE_ENV`).
+    checkpoint("map");
     if (wantModel) {
       const concurrency = options.concurrency ?? synthesisPlan.limits?.concurrency;
       const result = await executeWithModel(plan, unitById, modelCall!, {
@@ -467,14 +594,17 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       reduceLevels = result.reduceLevels;
       rejected = result.rejected.length;
       usage = tokenReading({ actual: result.usage.actualTokens, estimated, reason: result.usage.unavailable ? "the launcher reported no actual token usage for at least one call" : null });
-      record(
+      finish(
         "map",
+        mapAttempt,
         phaseTokens("model", estimated, result.usage.actualTokens, "the injected model seam answered the map/reduce plan"),
         `${result.mapBatches} map batch(es), ${execution.launcherCalls} launcher call(s), ${execution.reusedShards} reused shard(s), ${result.rejected.length} rejected claim(s)`,
       );
       if (options.failAt === "map") throw new Error("injected failure at map (test seam)");
-      record(
+      const reduceAttempt = begin("reduce");
+      finish(
         "reduce",
+        reduceAttempt,
         phaseTokens("model", estimated, result.usage.actualTokens, "the model seam ran the planned reduce levels"),
         `${result.reduceLevels.length} reduce call(s) across ${plan.reduce.levels.length} level(s), served by ${execution.servedModel ?? "(unreported model)"}`,
       );
@@ -489,13 +619,15 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
         estimated,
         reason: "deterministic map/reduce (no model was called); no actual token reading exists",
       });
-      record("map", phaseTokens("estimate", estimated, null, "deterministic map: the extraction cache's own claims, no model call"), `${result.mapBatches} map batch(es), ${result.stats.claims} claim(s)`);
+      finish("map", mapAttempt, phaseTokens("estimate", estimated, null, "deterministic map: the extraction cache's own claims, no model call"), `${result.mapBatches} map batch(es), ${result.stats.claims} claim(s)`);
       if (options.failAt === "map") throw new Error("injected failure at map (test seam)");
-      record("reduce", phaseTokens("estimate", estimated, null, "deterministic reduce: provenance-preserving union, no model call"), `${result.reduceLevels.length} reduce level item(s), ${result.claims.length} final claim(s)`);
+      const reduceAttempt = begin("reduce");
+      finish("reduce", reduceAttempt, phaseTokens("estimate", estimated, null, "deterministic reduce: provenance-preserving union, no model call"), `${result.reduceLevels.length} reduce level item(s), ${result.claims.length} final claim(s)`);
       if (options.failAt === "reduce") throw new Error("injected failure at reduce (test seam)");
     }
 
     checkCancel();
+    const verifyAttempt = begin("verify");
     const allItems: ReportItem[] = [...claims, ...sections.map((s) => ({
       schema: "quay-report-item/v1" as const,
       itemId: s.itemId,
@@ -515,7 +647,7 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       canonicalizationVersion: run.namespace.canonicalizationVersion,
       ...(options.store ? { store: options.store } : {}),
     });
-    record("verify", phaseTokens("none", estimated, null, "citation verification re-derives identities from the frozen snapshot; no model call"), `${verification.valid}/${verification.checked} citation(s) valid`);
+    finish("verify", verifyAttempt, phaseTokens("none", estimated, null, "citation verification re-derives identities from the frozen snapshot; no model call"), `${verification.valid}/${verification.checked} citation(s) valid`);
     if (options.failAt === "verify") throw new Error("injected failure at verify (test seam)");
     if (!verification.evaluated) throw new Error(`citation verification could not be taken: ${verification.reason ?? "unknown"}`);
     if (verification.invalid.length > 0) {
@@ -576,6 +708,7 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       reason: null,
     };
     const report: ReportDocument = { ...document, reportId: computeReportId(document) };
+    const writeAttempt = begin("write");
     const written = writeReport(root, report);
     run.progress.sectionsCovered = built.coverage.sections;
     writeLatest(root, { runId: run.runId, reportId: report.reportId, snapshotId: snapshot.snapshotId }, now);
@@ -596,7 +729,10 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     const terminal = finalise(root, run, "succeeded", { now, error: null, report, cancelled: false, usage, startedAll, reportId: report.reportId });
     let carrierNote: string;
     try {
-      const carrier = buildGoalCarrier({ root, snapshot, report, coverage: built.coverage, verification, verifiedItems: allItems.length, refreshIntervalMinutes: options.refreshIntervalMinutes ?? null, now });
+      // The cadence is the CALLER's (persisted on the manifest at execution start): a resumed
+      // execution in another process still projects a non-null interval (AC-991 — a report nobody
+      // scheduled must not read as a live mechanism).
+      const carrier = buildGoalCarrier({ root, snapshot, report, coverage: built.coverage, verification, verifiedItems: allItems.length, refreshIntervalMinutes: options.refreshIntervalMinutes ?? run.refreshIntervalMinutes ?? null, now });
       writeGoalCarrier(root, carrier);
       carrierNote = carrier.evaluated
         ? `goal carrier ${REPORT_LAYOUT.goalCarrierFile} written (all AC-989 readings hold)`
@@ -604,14 +740,21 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     } catch (err) {
       carrierNote = `goal carrier ${REPORT_LAYOUT.goalCarrierFile} NOT written: ${(err as Error).message}`;
     }
-    record(
+    finish(
       "write",
+      writeAttempt,
       phaseTokens("none", estimated, null, "the immutable report + the latest pointer + the AC-989 carrier; no model call"),
       `report ${report.reportId} (${written.created ? "created" : "already present"}); ${carrierNote}`,
     );
     return terminal;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof ReportCheckpointStop) {
+      // NOT a failure and NOT a finalise: the manifest is left `phase:"running"` with a dangling
+      // started record and the executor pid on it — the exact interrupted shape the recovery entry
+      // reads. The caller (the producer's segment 1) is about to exit.
+      return { run, report: null, error: err.message, cancelled: false };
+    }
     if (err instanceof ReportCancelled || message === REPORT_CANCELLED_MESSAGE) {
       return finalise(root, run, "cancelled", { now, error: null, report: null, cancelled: true, usage: run.usage, startedAll, note: err instanceof ReportCancelled ? message : "cancellation was observed between model calls" });
     }
@@ -637,6 +780,9 @@ function finalise(
   const at = options.now().toISOString();
   run.phase = phase;
   run.updatedAt = at;
+  // A terminal run has no executor: clearing the pid is what makes 「still running」 falsifiable
+  // (a resumed manifest keeps `recovery`, so a SUCCEEDED run can still show it was recovered).
+  run.executorPid = null;
   run.error = options.error;
   run.durationMs = options.startedAll === undefined ? run.durationMs : Date.now() - options.startedAll;
   if (options.reportId) run.reportId = options.reportId;
@@ -651,6 +797,7 @@ function finalise(
       tokens: tokenReading({ actual: null, reason: "the run was cancelled before a report was written" }),
       versions: { canonicalizationVersion: run.namespace.canonicalizationVersion, extractionContract: run.namespace.extractionContract, promptSchema: run.namespace.promptSchema },
       note: options.note ?? "cancelled",
+      status: "completed",
     });
   }
   writeRun(root, run);
@@ -665,6 +812,67 @@ export async function runReportInline(
   const prepared = prepareReportRun(prepare);
   const result = await executeReportRun({ ...execute, root: prepare.root, runId: prepared.runId });
   return { ...result, snapshot: prepared.snapshot };
+}
+
+// ── THE RECOVERY ENTRY (task gap-ac1009-report-run-recovery-production-carrier) ───────────────
+//
+// The one way a NON-TERMINAL run is continued. Its four refusals are NAMED and independent (硬规则
+// 3b) — 「no such run」, 「unreadable」, 「already terminal」 and 「a LIVE executor owns it」 must never
+// share a shape with 「resumed」:
+//    absent           → exit 3 downstream (not-evaluated: nothing to resume)
+//    unreadable       → exit 1 (a corrupt manifest is NOT 「no run」)
+//    terminal         → exit 1 (a terminal run is NEVER resumed; ⛔ 「already succeeded」 is not a
+//                       green resume reading — the entry's success means THIS call terminalised it)
+//    executor-alive   → exit 1, with the pid + why (never a second writer on one manifest)
+export interface ResumeRunResult {
+  outcome: "resumed" | "terminal" | "absent" | "unreadable" | "executor-alive";
+  result: ExecuteRunResult;
+}
+
+export async function resumeReportRun(options: ExecuteRunOptions): Promise<ResumeRunResult> {
+  const now = options.now ?? (() => new Date());
+  const read = readRun(options.root, options.runId);
+  if (read.state !== "ok" || !read.run) {
+    const empty = createRunManifest({
+      runId: options.runId,
+      snapshotId: "",
+      provider: null,
+      namespace: resolveExtractionNamespace(options.root).namespace,
+      execution: "inline",
+      now,
+    });
+    return {
+      outcome: read.state === "unreadable" ? "unreadable" : "absent",
+      result: { run: empty, report: null, error: `run ${options.runId} is ${read.state}: ${read.reason ?? ""}`, cancelled: false },
+    };
+  }
+  const run = read.run;
+  if (TERMINAL_PHASES.has(run.phase)) {
+    return {
+      outcome: "terminal",
+      result: {
+        run,
+        report: readReport(options.root, run.runId).report,
+        error: `terminal-run: run ${run.runId} is already ${run.phase} — a terminal run is never resumed`,
+        cancelled: run.phase === "cancelled",
+      },
+    };
+  }
+  if (run.phase === "running") {
+    const liveness = executorAlive(run.executorPid, run.runId);
+    if (liveness.alive) {
+      return {
+        outcome: "executor-alive",
+        result: {
+          run,
+          report: null,
+          error: `executor-alive: pid ${liveness.pid} still owns run ${run.runId} (${liveness.reason ?? "a live executor"})`,
+          cancelled: false,
+        },
+      };
+    }
+  }
+  return { outcome: "resumed", result: await executeReportRun(options) };
 }
 
 // ── THE GOAL-920 PRODUCTION CARRIER (AC-989) ─────────────────────────────────────────────────

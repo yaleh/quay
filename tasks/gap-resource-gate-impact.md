@@ -58,7 +58,7 @@ GOAL-918 期间资源门经历了 12/18 swap telemetry-not-veto 等变更；但�
 | gap | 2026-12-12T17:00Z .. 2026-12-18T03:19:47Z | 130.33 | 0 | 0 | 343 |
 | after（12/18 部署后） | 2026-12-18T03:19:47Z .. 2026-12-20T09:51:41Z | 54.53 | 0 | 0 | 186 |
 
-before 窗口的 52 个 veto 全部落在 2026-12-11T12:55:42Z 之前；该时刻之后三个窗口合计 184.86 小时覆盖内 0 个 veto。
+before 窗口的 52 个 veto 全部落在 2026-12-11T12:55:42Z 之前；该时刻之后（capacity-available 判据期，regimes[1]）合计 212.93 小时覆盖内 0 个 veto —— 两个 driver 在整个区间内持续轮询（`regimes[1].rounds` = promotion 10,668 轮 / worker 5,993 轮），不是「没人跑所以没 veto」。
 
 **AC2** — 8 个变更逐条列出（`changes[]`，含 `sha` / `kind` / `committedAt` / `deployedSha` / `deployedAt` / `exposureHours.{before,gap,after}`）：`9dbc45309` verdict-path、`8c04cc776` telemetry-only、`032e9611c` verdict-path、`a86d6aa1f` test-only、`4d4db9ebe` ratchet-only、`51c9e0b83` verdict-path、`afdb6778d`（本任务锚）telemetry-only、`4964b1852` ratchet-only。不可识别处进 `unknowns[]`（4 条，各带 reason）：driver 载体把 gate report 截断在 200 字符（`plugin/scripts/driver-shared.ts` `stdout.slice(0,200)`）⇒ veto 自身的 classification/verdict/cpu_wait/mem_wait/load_wait/swap_* 为 `unknown` 而非推断；swap 无生产边界穿越读数；`own_idle`/`own_psi` 被截断；suite 载体结构上不存在 WAIT 行。
 

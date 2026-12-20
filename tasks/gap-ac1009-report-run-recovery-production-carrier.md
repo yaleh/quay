@@ -2,7 +2,7 @@
 id: gap-ac1009-report-run-recovery-production-carrier
 title: GOAL-920 的可恢复运行：report run 管道须在中断后真实续跑（manifest 带 recovery 记录 + 至少一个
   phase attempt≥2），且生产载体所指 run 就是续跑 run（AC-1009）
-status: ready
+status: done
 labels:
   - gap
   - defect
