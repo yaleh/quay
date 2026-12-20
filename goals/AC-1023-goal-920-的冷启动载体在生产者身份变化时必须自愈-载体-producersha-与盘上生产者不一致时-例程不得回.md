@@ -1,7 +1,7 @@
 ---
 id: AC-1023
 title: GOAL-920 的冷启动载体在生产者身份变化时必须自愈：载体 producerSha 与盘上生产者不一致时，例程不得回答 not-due，必须当轮重测
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node --experimental-strip-types --input-type=module -e \"import fs
@@ -57,6 +57,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-20T13:40:03.319Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
