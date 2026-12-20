@@ -30,7 +30,7 @@ GOAL-918 的 A/B 主指标已被完整评估且读数为负（AC-968/974/975）�
 ## Acceptance Criteria
 
 - [x] `node scripts/analysis/goal918-exposure-audit.mjs --check` exit 0；manifest 覆盖 AC-957..966 与 GOAL-921 相关变更；每行有 source/query/window/code SHA；unknown 显式。
-  - 实测 2026-12-20（worktree + 主检出载体）：exit 0，`PASS — 16 rows, every re-derivable reading agrees`；16 行 = AC-957..966 + GOAL-921 的 AC-995/996/997/998/1000 + 仍为 `draft` 的 AC-1003（全 `unknown` 行，是「unknown 必须显式」的负控）。每行五字段各带 `state/value/sourceRefs`，每个 source 带 `kind/source/query/window/codeSha/observedAt`；`unknown[]` 由字段状态派生，结构上不可能与状态不一致。无载体时同一命令仍 exit 0，但把 9 条读不到的读数逐条打成 `NOT-EVALUATED`（⛔ 不冒充通过）。
+  - 实测 2026-12-20：exit 0，`PASS — 16 rows, every re-derivable reading agrees`（带 `--carriers /data/home/yale/work/quay/.quay`，即重读生产载体那一档）；不带 `--carriers` 时同一命令 exit 0，但把 9 条读不到的读数逐条打成 `NOT-EVALUATED`（⛔ 不冒充通过）。16 行 = AC-957..966 + GOAL-921 的 AC-995/996/997/998/1000 + 仍为 `draft` 的 AC-1003（全 `unknown` 行，是「unknown 必须显式」的负控）。每行五字段各带 `state/value/sourceRefs`，每个 source 带 `kind/source/query/window/codeSha/observedAt`；`unknown[]` 由字段状态派生，结构上不可能与状态不一致。
 - [x] 负臂：删一行/一个字段或把 `unknown` 改成猜测值 ⇒ 同一脚本 exit 1。
   - 实测五臂，逐臂 exit 1，每臂后 manifest 逐字节还原（`diff -q` identical）：删 AC-960 行 ⇒ `missing required row AC-960`；删 `AC-957.deployedSha` ⇒ `missing key deployedSha`；AC-961 的 unknown→猜测值且保留 `unknown[]` ⇒ `listed in unknown[] but state=measured — contradictory` + `no sourceRefs`；unknown→猜测值 + 清 `unknown[]` + 给不匹配 kind 的 sourceRef ⇒ `sourceRef s1 does not resolve`；篡改 `AC-957.mergedAt` ⇒ `manifest at=… ≠ re-derived=2026-12-11T00:19:00.000Z`。
 
@@ -56,7 +56,7 @@ GOAL-918 的 A/B 主指标已被完整评估且读数为负（AC-968/974/975）�
 
 **方法（可被独立重跑的部分）：**
 
-- `completedAt`：`goals/<AC>-*.md` frontmatter 的 statusLog 里最后一条 `to: achieved`；同时记录任务自身 done-flip 时刻与它不同（driver 的判据通过晚于 flip）。
+- `completedAt`：`goals/<AC>-*.md` frontmatter 的 statusLog 里最后一条 `to: achieved`；同时记录任务自身 done-flip 时刻（它与判据通过时刻不同）。
 - `mergedAt`：`git log --reverse develop -- tasks/<id>.md` 中第一个 blob 满足 `/^status: done$/` 的提交（即 fan-in fast-forward 的那个对象）的 committer 时间。
 - `deployedSha`：`git reflog show author` 里**第一个**包含该提交的 `author` tip（并记录前一个 tip 以便复证「不是它」）。⛔ 不从 commit graph 推：`author` 会接收在任务分支上创建的提交，`--first-parent` 上的 committer 时间**不单调**（实测 `git rev-list -1 --first-parent --before=2026-12-11T08:43Z author` 返回 2026-11-06 的提交）⇒ 改用 reflog（本地 ~90 天缓存，source 条目已写明该前提）。
 - `effectiveConfig`：`drivers.yml` 就地读的配置值（AC-998）、代码锚点是否无条件在产路径上、env/flag 门的 code default + live driver `/proc/<pid>/environ` 直接读。
@@ -69,7 +69,11 @@ GOAL-918 的 A/B 主指标已被完整评估且读数为负（AC-968/974/975）�
 - merge→deploy：0.6m..30.8m（AC-1000 110.2m）；deploy→首次生产执行：AC-960 **7.9h**、AC-998 **29.0h**、AC-995 2.8h、AC-996 0.0h、AC-1000 0.4h。
 - 生产暴露：`no-production-evidence` 且覆盖完整 = AC-959、AC-966；`unknown` = AC-961（无载体记录 prompt packet 渲染）、AC-962（`worker-round` 覆盖起点晚于落地）、AC-964（无载体记录 shard 数）；`not-applicable` = AC-957/958/965（只读仪器）、AC-963（artifact `implementedCallSiteChanges=0`、`globalReplacementCount=0`）、AC-997（一次性退役，另有 `path-absent-at-ref develop:tasks/-h.md` 断言）。
 
-**已知测量边界（写进 `method.carrierWitnessLimit`）：** `.quay/*.jsonl` 不记录 root 也不记录进程树，任务 worktree 自己 scoped 门里的执行与生产执行**无法区分** ⇒ `measured` 的首次执行时刻是「生产执行最早可能被记录到的时刻」，不是「第一条记录确为生产」。`git reflog` 是 ~90 天缓存 ⇒ deploy 读数的可复现期有限。两者都写在 source/method 里，而不是藏起来。
+**已知测量边界（都写进 `method`，不藏起来）：**
+
+- `.quay/*.jsonl` 不记录 root 也不记录进程树 ⇒ 任务 worktree 自己 scoped 门里的执行与生产执行**无法区分**；`measured` 的首次执行时刻是「生产执行最早可能被记录到的时刻」，不是「第一条记录确为生产」。
+- `git reflog` 是 ~90 天缓存 ⇒ deploy 读数的可复现期有限。
+- 任务 worktree 的 `.quay` 是 suite launcher 复制的**部分快照**（2026-12-20 实测 `checker-cost.jsonl` 被截断：同一谓词只命中 1 条而非 5 条）⇒ 脚本**不自动**读取 `<root>/.quay`，重读生产载体必须显式 `--carriers <workspace>/.quay`，否则「这份拷贝不完整」会伪造成红判。
 
 ## ADR-007 dark axis
 
