@@ -42,6 +42,8 @@ Carrier: commit `2e73b4524` on `task/gap-claim-owner-generation-fencing` (worktr
 - `plugin/scripts/claim-task.ts`: the canonical entry carries `admissionToken` + `generation`; `--reclaim` advances the generation and rotates the token (moved out of bash), republishing the marker under a lease on the observed marker oid; `--release` (replacing `--release-ledger`) compares the presented identity (flags, else `<git-common-dir>/quay-claim-owner/<id>.json`) with the canonical entry, requires the marker message to agree, deletes under `git push --delete --force-with-lease=<ref>:<oid>` (verified against git 2.43.0: a stale lease is rejected `[rejected] (stale info)` and the ref survives), then drops the entry by expected-old-OID CAS re-checking the identity on every attempt; every ambiguous CAS/delete is reconciled by reading the canonical ref/remote before any success is reported, and every "could not evaluate" arm writes its cause to stderr.
 - `plugin/scripts/claim-task.sh` / `release-task.sh` are thin relays (the shell reclaim body, `marker_commit`/`EMPTY_TREE` and the `--drop-admission` mode are gone); census re-anchored DOWNWARD 6948 → 6908 (`claim-task.sh` 177 → 137 code lines, `embedded: [node]` on both sides; `release-task.sh` 63 → 51 lines but `embedded: []` so the axis does not charge it) with a `_reanchorLog` entry naming the attribution; `sh-census-check` gate verdict green.
 
+- Static-gate repair required by this round (pre-existing red, NOT introduced by this task's delta): `plugin/scripts/criterion-failure-attribution-check.ts` exited 1 on develop at `cde10d36d` with `bareAcs=1 > baseline 0` naming `AC-1007`; a cause-message string literal in that criterion carried the token `exit 1` in call-argument position, which the predicate deliberately does not mask (strings are executable in shell criteria — `bash -c "exit 1"`). Repair is wording-only: the message now reads `returned status=1` (the criterion's judgment, its exit mapping and every real `process.exit` arm are unchanged). Reading after the fix, in this worktree: `criterion-failure-attribution-check --root <wt> --json` → `{"inDomain":320,"bareAcs":0,"baseline":0,"status":"pass"}`, exit 0; its own suite `node --test plugin/test/criterion-failure-attribution-check.test.mjs` → 39/39 pass. Negative control: the same command on the unmodified main checkout reds on `AC-1007` (same message), so the repair, not the environment, is what moved the reading.
+
 ## ADR-007 axis record
 - L_G archguard: cycles=0 maxScc=1 evaluated=true scope=plugin/scripts(typescript,package) scopeKey=fe6a5b54 tree=19cf9cc4a4 entities=6198 relations=15243 (analyze 2026-12-21 on the committed worktree tree)
 - L_D archguard: classCycles=0 evaluated=true scope=plugin/scripts(typescript,class) scopeKey=fe6a5b54 tree=19cf9cc4a4 entities=6198 relations=15243 (this task added NO module edge — `claim-task.ts` reuses its existing fs/path/crypto/child_process/os imports; the new carrier is a `.mjs` test, invisible to the TS plugin)
@@ -56,3 +58,12 @@ Carrier: commit `2e73b4524` on `task/gap-claim-owner-generation-fencing` (worktr
 - `plugin/test/claim-task.test.mjs`
 - `plugin/test/claim-overlap-race.test.mjs`
 - `tasks/gap-claim-owner-generation-fencing.md`
+- `goals/AC-1007-goal-920-冻结后的旧报告必须保留并读为-stale-且一份报告只能使用单一完整-extraction-命名空间.md`
+
+## Blocker
+
+**2026-12-20T22:57:24.624Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite never started (0/780 files) — static-check red — failed checkers: criterion-failure-attribution-check(exit=1) (0 tests executed) — static gate failed closed on criterion-failure-attribution-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-claim-owner-generation-fencing~wk-prod-anchor~1797807124647-a9589d.log
+- run_id：wk-prod-anchor
+- session_id：3473d543-b357-492b-a7b6-3f16d18efd37
