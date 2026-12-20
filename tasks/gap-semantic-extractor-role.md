@@ -1,7 +1,7 @@
 ---
 id: gap-semantic-extractor-role
 title: semantic extraction 切到 semantic-extractor role，并记录 job/role/model provenance
-status: ready
+status: done
 labels:
   - gap
 parent: null
