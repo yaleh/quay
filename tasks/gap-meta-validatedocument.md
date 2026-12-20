@@ -41,7 +41,8 @@ reason「the report was built under a different contract version than this code�
 被点名的 done 任务 `gap-report-carrier-four-states-block-and-surface-witness` 管的是退出条件③的 `states` 块（另一条子句），
 不是这条退出码映射，故不冲突。
 
-ADR-007 暗轴：`- L_D 该轴仍暗,理由:本次改动只重写 goals/AC-1007 判据的退出码映射（文档载体），不改变 packages/ 任何依赖边`
+## ADR-007 暗轴
+- L_D 该轴仍暗,理由:本次改动只重写 goals/AC-1007 判据的退出码映射（文档载体），不改变 packages/ 任何依赖边
 
 ## Touches
 - `goals/AC-1007-goal-920-冻结后的旧报告必须保留并读为-stale-且一份报告只能使用单一完整-extraction-命名空间.md`
