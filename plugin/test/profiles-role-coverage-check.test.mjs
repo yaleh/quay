@@ -223,7 +223,12 @@ test("AC4 — two differently-named projects get different, project-derived sess
   }
 });
 
-test("skip semantics — a carrier the user already had is never overwritten", () => {
+test("carrier upgrade — a carrier the user already had keeps every byte and only GAINS the missing roles", () => {
+  // GOAL-923 S5 changed this contract deliberately: an existing carrier is still never REPLACED by
+  // the template (the user's launcher/model/env/comments are theirs), but it IS extended in place
+  // with the batch-job profile + roles this quay version dispatches — create-if-absent alone left
+  // every pre-GOAL-923 workspace unable to run those jobs. Both halves are asserted here: every
+  // original line survives, AND the missing declarations appear with the project's own prefix.
   const root = makeWorkspace("user-owned");
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   const carrier = path.join(root, ".quay", "profiles.yml");
@@ -231,7 +236,17 @@ test("skip semantics — a carrier the user already had is never overwritten", (
   fs.writeFileSync(carrier, mine);
   const r = runInit(root);
   assert.equal(r.status, 0, `quay-init must succeed\n${r.stdout}\n${r.stderr}`);
-  assert.equal(fs.readFileSync(carrier, "utf8"), mine, "a PRE-EXISTING carrier belongs to the user and must survive init byte-for-byte");
+  const after = fs.readFileSync(carrier, "utf8");
+  let cursor = 0;
+  for (const line of mine.split("\n")) {
+    const at = after.split("\n").indexOf(line, cursor);
+    assert.notEqual(at, -1, `a PRE-EXISTING carrier belongs to the user — this line must survive: ${JSON.stringify(line)}`);
+    cursor = at;
+  }
+  const roles = readCarrier(carrier);
+  assert.equal(roles.manager, "my-own-manager", "the user's own role must be byte-identical");
+  assert.equal(roles["semantic-extractor"], "my-own-semantic-extractor", "the added role derives its prefix from the carrier's own role names");
+  assert.equal(roles["report-synthesizer"], "my-own-report-synthesizer");
 });
 
 test("the produced carrier is the shipped template, differing only by the role-name prefix", () => {
