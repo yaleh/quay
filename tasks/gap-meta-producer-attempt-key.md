@@ -1,7 +1,7 @@
 ---
 id: gap-meta-producer-attempt-key
 title: "report-refresh: a failed attempt must not consume the producer-change bypass"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
