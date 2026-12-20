@@ -32,7 +32,7 @@ goal_ac: AC-1021
 - 修的是 `boundedExcerpt` 本身（`withFailureOutput` 的唯一裁剪点），未新建并行 filter；stdout 仍 tail-only 不变。两端保留的理由：`flattenOutput` 在裁剪前已把换行压平，按行剔除 Node 警告已不可能，而按正则维护警告词表会随 Node 新警告漂移。
 
 ## 暗轴（ADR-007）
-- L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, files=742, edges=2371, kernelChecked=true（PASS；本改动只改函数体内的工期选择，未新增/删除 import 边，L_D 结构不变）
+- L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, files=742, edges=2371, kernelChecked=true（PASS；本改动只改函数体内的两端选择，未新增/删除 import 边，L_D 结构不变）
 
 ## Touches
 - `packages/quay/src/core/acceptance-runner.ts`
