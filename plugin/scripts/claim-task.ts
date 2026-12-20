@@ -29,9 +29,11 @@
 //     `snapshotRevision`, `encode/decodeLedger`, `splitLedgerByLiveness`, `classifyPushResult`,
 //     `ledgerAdmissionCycle`, `shadowCompare`). No filesystem, no git; unit-tested directly.
 //   • The ADAPTER (`--admit` / `--release-ledger`) — the ONLY impure section, at the bottom: it
-//     supplies git-backed `readLedger` / `casLedger` callbacks to the pure cycle. It writes only
-//     local objects, one transient per-process ref, and the canonical claim-state ref on the
-//     EXPLICIT `--remote`; it never guesses a remote.
+//     supplies git-backed `readLedger` / `casLedger` callbacks to the pure cycle, publishes the
+//     per-task `task/<id>` marker once the canonical ref admits the candidate, and owns the
+//     human/JSON output. It writes only local objects, one transient per-process ref, the canonical
+//     claim-state ref, and that ONE marker — all on the EXPLICIT `--remote`; it never guesses a
+//     remote. `claim-task.sh` is therefore a thin entry (validate → optional --sync → relay).
 //
 // Three decision verdicts:
 //   claimable        — `task/<id>` is not in-flight AND the candidate's `## Touches` are disjoint
@@ -54,13 +56,16 @@
 //        — the legacy pure decision probe (`--in-flight`: explicit peer ids; exit 0 iff claimable).
 //   node --experimental-strip-types claim-task.ts --admit --task tasks/<id>.md --root <repo>
 //        --remote <remote> [--check-touches] [--dry-run] [--json]
-//        — the shared-remote ADMISSION boundary above. Exit 0 admitted, 1 refused (a decision),
-//          2 the canonical state could not be read/written (definite remote failure — never a
-//          refusal and never an admission).
+//        — the shared-remote ADMISSION boundary above, including the marker publication.
+//          Exit 0 admitted + marker published (or --dry-run evaluated as claimable);
+//          1 refused (a decided verdict — including a marker another writer holds first);
+//          2 the canonical state (or the marker) could not be read/written — never a refusal and
+//          never a claim presented as published.
 //   node --experimental-strip-types claim-task.ts --release-ledger --task <id> --root <repo>
 //        --remote <remote>
-//        — remove one released admission from the canonical ref by CAS (release-task.sh calls this
-//          AFTER deleting the marker; an absent entry is a no-op).
+//        — remove one released admission from the canonical ref by CAS (claim-task.sh
+//          `--drop-admission` relays it for release-task.sh, AFTER the marker is deleted; an absent
+//          entry is a no-op).
 import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
