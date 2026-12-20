@@ -579,11 +579,21 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     const written = writeReport(root, report);
     run.progress.sectionsCovered = built.coverage.sections;
     writeLatest(root, { runId: run.runId, reportId: report.reportId, snapshotId: snapshot.snapshotId }, now);
+    // ── THE RUN IS FINALISED BEFORE THE CARRIER IS PROJECTED FROM IT ───────────────────────────
+    // The carrier's `states` block (AC-1006) is a CROSS-READ against THIS run's manifest: its
+    // `failure` must agree with `phase`, its `cancellation` with `cancelRequestedAt`, its `usage`
+    // with `usage`/`progress.modelCalls`. `buildGoalCarrier` reads that manifest BACK FROM DISK, so
+    // the manifest must already carry its TERMINAL phase — projecting it first would publish
+    // `not-evaluated` for a run that is about to succeed, i.e. a false reading (硬规则 3b). Only the
+    // ORDER of the terminal manifest write and the carrier projection is swapped; the report, its
+    // `latest` pointer, the write-phase record and the returned manifest are unchanged.
+    //
     // The GOAL-920 production carrier (AC-989) is projected from THIS run's readings, AFTER the
     // report and its `latest` pointer are installed (delivery resolves the pointer). A carrier write
     // that fails does NOT un-succeed a report that was produced — but it is RECORDED in the write
     // phase's note, never swallowed (硬规则 3b): an absent carrier then reads not-evaluated (exit 3)
     // downstream, which is the honest state, while this run manifest names why it is absent.
+    const terminal = finalise(root, run, "succeeded", { now, error: null, report, cancelled: false, usage, startedAll, reportId: report.reportId });
     let carrierNote: string;
     try {
       const carrier = buildGoalCarrier({ root, snapshot, report, coverage: built.coverage, verification, verifiedItems: allItems.length, refreshIntervalMinutes: options.refreshIntervalMinutes ?? null, now });
@@ -599,7 +609,7 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       phaseTokens("none", estimated, null, "the immutable report + the latest pointer + the AC-989 carrier; no model call"),
       `report ${report.reportId} (${written.created ? "created" : "already present"}); ${carrierNote}`,
     );
-    return finalise(root, run, "succeeded", { now, error: null, report, cancelled: false, usage, startedAll, reportId: report.reportId });
+    return terminal;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (err instanceof ReportCancelled || message === REPORT_CANCELLED_MESSAGE) {
@@ -748,6 +758,170 @@ export interface GoalCarrierDelivery {
   surfaces: typeof REPORT_DELIVERY_SURFACES;
 }
 
+// ── THE FOUR RUN STATES (GOAL-920 exit condition ③, AC-1006) ────────────────────────────────
+// A carrier that publishes ONLY counts cannot express four facts a reader must be able to check:
+// the run FAILED, a cancellation was REQUESTED, the token usage was never actually measured, and
+// WHICH sections are dirty-but-deferred. Each is a separate ENUMERATED reading here (硬规则 3), and
+// every one of them has a `not-evaluated` value DISTINCT from its 「fine」 value (硬规则 3b): a
+// reading that could not be taken must never render as `none`.
+export type GoalFailureState = "none" | "failed" | "not-evaluated";
+export type GoalCancellationState = "none" | "requested" | "observed" | "not-evaluated";
+export type GoalUsageState = "actual" | "estimate-only" | "not-evaluated";
+export type GoalDeferredState = "none" | "listed" | "not-evaluated";
+
+/** The closed vocabulary of each state (the criterion re-states it; this is the producer's copy). */
+export const GOAL_STATE_VOCABULARY: Readonly<Record<keyof GoalCarrierStates, readonly string[]>> = {
+  failure: ["none", "failed", "not-evaluated"],
+  cancellation: ["none", "requested", "observed", "not-evaluated"],
+  usage: ["actual", "estimate-only", "not-evaluated"],
+  deferred: ["none", "listed", "not-evaluated"],
+};
+
+export interface GoalFailureReading {
+  state: GoalFailureState;
+  /** The manifest phase this reading was taken from (`null` ⇔ the manifest could not be read). */
+  phase: string | null;
+  reason: string | null;
+}
+
+export interface GoalCancellationReading {
+  state: GoalCancellationState;
+  requestedAt: string | null;
+  phase: string | null;
+  reason: string | null;
+}
+
+export interface GoalUsageReading {
+  state: GoalUsageState;
+  /** The measured token count, or `null`. NEVER 0 as a stand-in for 「not measured」. */
+  actual: number | null;
+  estimated: number | null;
+  modelCalls: number | null;
+  reason: string | null;
+}
+
+/** One dirty-but-deferred section: the report row it came from, named — not a placeholder. */
+export interface GoalDeferredSection {
+  taskId: string;
+  slot: string;
+  occurrence: number;
+}
+
+export interface GoalDeferredReading {
+  state: GoalDeferredState;
+  count: number | null;
+  sections: GoalDeferredSection[];
+  reason: string | null;
+}
+
+export interface GoalCarrierStates {
+  failure: GoalFailureReading;
+  cancellation: GoalCancellationReading;
+  usage: GoalUsageReading;
+  deferred: GoalDeferredReading;
+}
+
+/** A four-state block that asserts NOTHING: every entry is `not-evaluated` and names why. This is
+ *  what an absent/mismatched/states-less carrier reads as — ⛔ never four `none`s. */
+export function notEvaluatedGoalStates(reason: string): GoalCarrierStates {
+  return {
+    failure: { state: "not-evaluated", phase: null, reason },
+    cancellation: { state: "not-evaluated", requestedAt: null, phase: null, reason },
+    usage: { state: "not-evaluated", actual: null, estimated: null, modelCalls: null, reason },
+    deferred: { state: "not-evaluated", count: null, sections: [], reason },
+  };
+}
+
+export interface GoalCarrierStatesOptions {
+  runId: string;
+  /** The run manifest as READ BACK from disk, or null when it could not be read. */
+  run: RunManifest | null;
+  runState: "ok" | "absent" | "unreadable";
+  runReason: string | null;
+  /** The report's own task rows — the deferred list is enumerated from these, never from a count. */
+  tasks: readonly ReportTaskRow[];
+  /** `maintenance.deferred` — the count the enumerated list is checked AGAINST. */
+  deferredCount: number;
+}
+
+/**
+ * Derive the four run states from the run manifest + the report's own section rows.
+ *
+ * Every branch that cannot take its reading returns `not-evaluated` WITH a reason; none of them
+ * falls back to the 「fine」 value. The one cross-check that can invalidate an otherwise complete
+ * reading is the deferred list: a count with no matching enumeration is EXACTLY the defect this
+ * block exists to expose (「15 dirty sections」 with no names), so a mismatch reads not-evaluated.
+ */
+export function buildGoalCarrierStates(options: GoalCarrierStatesOptions): GoalCarrierStates {
+  const run = options.run;
+  const unavailable = (why: string): string => `run ${options.runId}: ${why}`;
+
+  let failure: GoalFailureReading;
+  let cancellation: GoalCancellationReading;
+  let usage: GoalUsageReading;
+  if (!run) {
+    const why = unavailable(`the run manifest is ${options.runState}${options.runReason ? ` (${options.runReason})` : ""}; its phase, cancellation and usage could not be read`);
+    failure = { state: "not-evaluated", phase: null, reason: why };
+    cancellation = { state: "not-evaluated", requestedAt: null, phase: null, reason: why };
+    usage = { state: "not-evaluated", actual: null, estimated: null, modelCalls: null, reason: why };
+  } else {
+    const phase = typeof run.phase === "string" ? run.phase : null;
+    if (phase === "failed") failure = { state: "failed", phase, reason: null };
+    else if (phase === "succeeded" || phase === "cancelled") failure = { state: "none", phase, reason: null };
+    else failure = { state: "not-evaluated", phase, reason: unavailable(`the run has not reached a terminal phase (phase=${String(phase)}), so 「did it fail」 has no reading yet`) };
+
+    const requestedAt = run.cancelRequestedAt ?? null;
+    if (requestedAt === null) cancellation = { state: "none", requestedAt: null, phase, reason: null };
+    else if (phase === "cancelled") cancellation = { state: "observed", requestedAt, phase, reason: null };
+    else cancellation = { state: "requested", requestedAt, phase, reason: null };
+
+    const tokenReading = run.usage ?? null;
+    const modelCalls = typeof run.progress?.modelCalls === "number" ? run.progress.modelCalls : null;
+    const estimated = typeof tokenReading?.estimated === "number" && Number.isFinite(tokenReading.estimated) ? tokenReading.estimated : null;
+    if (tokenReading && tokenReading.unavailable === true) {
+      // A run that made no model call (or whose launcher reported nothing) has NO actual reading.
+      // `actual` is null — 0 would be a fabricated measurement.
+      usage = { state: "estimate-only", actual: null, estimated, modelCalls, reason: tokenReading.reason ?? null };
+    } else if (tokenReading && tokenReading.unavailable === false && typeof tokenReading.actual === "number" && Number.isFinite(tokenReading.actual) && tokenReading.actual > 0 && modelCalls !== null && modelCalls > 0) {
+      usage = { state: "actual", actual: tokenReading.actual, estimated, modelCalls, reason: null };
+    } else {
+      usage = {
+        state: "not-evaluated",
+        actual: null,
+        estimated,
+        modelCalls,
+        reason: unavailable(`usage.actual=${JSON.stringify(tokenReading?.actual ?? null)} with usage.unavailable=${JSON.stringify(tokenReading?.unavailable ?? null)} and progress.modelCalls=${JSON.stringify(modelCalls)} is neither a measured count nor a declared estimate-only run`),
+      };
+    }
+  }
+
+  const listed: GoalDeferredSection[] = [];
+  for (const row of options.tasks) {
+    for (const section of row.sections) {
+      if (section.state !== "deferred") continue;
+      listed.push({ taskId: row.taskId, slot: section.slot, occurrence: section.occurrence });
+    }
+  }
+  const count = typeof options.deferredCount === "number" && Number.isFinite(options.deferredCount) ? options.deferredCount : null;
+  let deferred: GoalDeferredReading;
+  if (count === null) {
+    deferred = { state: "not-evaluated", count: null, sections: listed, reason: `maintenance.deferred is ${JSON.stringify(options.deferredCount)}, so the deferred list cannot be checked against it` };
+  } else if (count === 0 && listed.length === 0) {
+    deferred = { state: "none", count: 0, sections: [], reason: null };
+  } else if (listed.length === count) {
+    deferred = { state: "listed", count, sections: listed, reason: null };
+  } else {
+    deferred = {
+      state: "not-evaluated",
+      count,
+      sections: listed,
+      reason: `maintenance.deferred=${count} but the report's own rows name ${listed.length} deferred section(s) — a count with no matching list is not a reading`,
+    };
+  }
+
+  return { failure, cancellation, usage, deferred };
+}
+
 export interface GoalReportCarrier {
   schema: typeof REPORT_GOAL_CARRIER_SCHEMA;
   goal: typeof REPORT_GOAL_CARRIER_GOAL;
@@ -768,6 +942,13 @@ export interface GoalReportCarrier {
   maintenance: GoalCarrierMaintenance;
   report: GoalCarrierReport;
   delivery: GoalCarrierDelivery;
+  /** GOAL-920 exit condition ③ (AC-1006): failure / cancellation / usage / deferred, each with its
+   *  own closed vocabulary and its own `not-evaluated` value. A carrier written before this block
+   *  existed is read as `not-evaluated` (see `readGoalCarrier`) — the block's ABSENCE must never
+   *  render as 「all four are fine」. It is deliberately NOT a required key of
+   *  `isGoalCarrierDocument`: a legacy carrier that is otherwise intact stays readable, and the
+   *  missing block is stated by the four-state reading instead of by condemning the document. */
+  states: GoalCarrierStates;
 }
 
 export interface GoalCarrierOptions {
@@ -904,6 +1085,26 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
     if (!delivery[surface]) failures.push(`delivery.${surface}=false (readable ${reportReadable}, latestPointer ${latestPointer}, declared ${declared(surface)})`);
   }
 
+  // ── THE FOUR RUN STATES, READ BACK FROM THE TERMINAL MANIFEST ────────────────────────────────
+  // `readRun` (not the in-memory `run`) is the source: the carrier's claim is about what is CARRIED,
+  // and the criterion cross-reads `phase`/`cancelRequestedAt`/`usage` from that same file. When the
+  // manifest cannot be read, every entry reads `not-evaluated` with the reason — never `none`.
+  const runRead = readRun(root, report.runId);
+  const states = buildGoalCarrierStates({
+    runId: report.runId,
+    run: runRead.state === "ok" ? runRead.run : null,
+    runState: runRead.state,
+    runReason: runRead.reason,
+    tasks: report.tasks,
+    deferredCount: maintenance.deferred,
+  });
+  // A state that could not be read is a FAILED READING of this carrier, exactly like a false
+  // boolean above: without this, 「四态缺席」 and 「四态合格」 would be the same document (硬规则 3b).
+  for (const key of Object.keys(GOAL_STATE_VOCABULARY) as Array<keyof GoalCarrierStates>) {
+    const entry = states[key];
+    if (entry.state === "not-evaluated") failures.push(`states.${key}=not-evaluated (${entry.reason ?? "no reason recorded"})`);
+  }
+
   return {
     schema: REPORT_GOAL_CARRIER_SCHEMA,
     goal: REPORT_GOAL_CARRIER_GOAL,
@@ -920,6 +1121,7 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
     maintenance,
     report: reportBlock,
     delivery,
+    states,
   };
 }
 
@@ -947,28 +1149,88 @@ function isGoalCarrierDocument(value: unknown): boolean {
 
 export type GoalCarrierReadState = "ok" | "absent" | "unreadable";
 
+/** The carrier read, WITH its four-state block. `states` is never null: a carrier that is absent,
+ *  unreadable, or written before the block existed reads as four `not-evaluated` entries with the
+ *  reason — ⛔ never as four `none`s (「块缺席」 and 「四态皆正常」 must not be the same value). */
+export interface GoalCarrierRead {
+  state: GoalCarrierReadState;
+  carrier: GoalReportCarrier | null;
+  reason: string | null;
+  states: GoalCarrierStates;
+}
+
+/** Read a carrier's `states` block WITHOUT trusting it blindly: a malformed/missing block reads as
+ *  four `not-evaluated`. A well-formed block is returned AS STORED (so a reader and the file agree
+ *  byte-for-byte — the three delivery surfaces deep-equal this object against the carrier's own). */
+function readStatesBlock(value: unknown, where: string): GoalCarrierStates {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return notEvaluatedGoalStates(`${where} carries no states block — failed / cancelled / not-evaluated usage / deferred sections cannot be read from it`);
+  }
+  const rec = value as Record<string, unknown>;
+  for (const [key, vocabulary] of Object.entries(GOAL_STATE_VOCABULARY)) {
+    const entry = rec[key];
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return notEvaluatedGoalStates(`${where} has no states.${key}`);
+    }
+    const state = (entry as Record<string, unknown>).state;
+    if (typeof state !== "string" || !vocabulary.includes(state)) {
+      return notEvaluatedGoalStates(`${where} has states.${key}.state=${JSON.stringify(state ?? null)}, which is not one of ${vocabulary.join("|")}`);
+    }
+    if (state === "not-evaluated") {
+      const reason = (entry as Record<string, unknown>).reason;
+      if (typeof reason !== "string" || reason.trim() === "") {
+        return notEvaluatedGoalStates(`${where} has states.${key}=not-evaluated with no reason`);
+      }
+    }
+  }
+  return value as GoalCarrierStates;
+}
+
 /** Read the carrier. Three states, never conflated (硬规则 3b): a malformed document is
  *  `unreadable`, NOT `absent` — 「no carrier yet」 and 「a carrier nothing can parse」 are different
  *  facts, and only the first one is the honest not-evaluated state. */
-export function readGoalCarrier(root: string): { state: GoalCarrierReadState; carrier: GoalReportCarrier | null; reason: string | null } {
+export function readGoalCarrier(root: string): GoalCarrierRead {
   const file = path.join(root, REPORT_LAYOUT.goalCarrierFile);
-  if (!fs.existsSync(file)) return { state: "absent", carrier: null, reason: `no report goal carrier at ${REPORT_LAYOUT.goalCarrierFile}` };
+  if (!fs.existsSync(file)) {
+    const reason = `no report goal carrier at ${REPORT_LAYOUT.goalCarrierFile}`;
+    return { state: "absent", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
+  }
   let raw: string;
   try {
     raw = fs.readFileSync(file, "utf8");
   } catch (e) {
-    return { state: "unreadable", carrier: null, reason: `unreadable: ${(e as Error).message}` };
+    const reason = `unreadable: ${(e as Error).message}`;
+    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
-    return { state: "unreadable", carrier: null, reason: `unparseable JSON: ${(e as Error).message}` };
+    const reason = `unparseable JSON: ${(e as Error).message}`;
+    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
   }
   if (!isGoalCarrierDocument(parsed)) {
-    return { state: "unreadable", carrier: null, reason: `not a ${REPORT_GOAL_CARRIER_SCHEMA} document for ${REPORT_GOAL_CARRIER_GOAL}` };
+    const reason = `not a ${REPORT_GOAL_CARRIER_SCHEMA} document for ${REPORT_GOAL_CARRIER_GOAL}`;
+    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
   }
-  return { state: "ok", carrier: parsed as GoalReportCarrier, reason: null };
+  const carrier = parsed as GoalReportCarrier;
+  return { state: "ok", carrier, reason: null, states: readStatesBlock(carrier.states, REPORT_LAYOUT.goalCarrierFile) };
+}
+
+/**
+ * The four states a delivery surface publishes for ONE report run: the carrier's own block, when
+ * that carrier describes the same run. Any other situation (no carrier, unreadable carrier, a
+ * carrier for a DIFFERENT run, a carrier with no states block) reads as four `not-evaluated`
+ * entries — the surfaces never fall back to a report-derived guess, because the whole point of the
+ * block is that it is the carrier's claim about its own run.
+ */
+export function readGoalStates(root: string, docRunId: string): GoalCarrierStates {
+  const read = readGoalCarrier(root);
+  if (read.state !== "ok" || !read.carrier) return read.states;
+  if (read.carrier.runId !== docRunId) {
+    return notEvaluatedGoalStates(`the carrier at ${REPORT_LAYOUT.goalCarrierFile} describes run ${read.carrier.runId}, not ${docRunId || "(no run)"}`);
+  }
+  return read.states;
 }
 
 // ── readings: status / show / latest / validate ──────────────────────────────────────────────
@@ -981,6 +1243,8 @@ export interface ShowDocument {
   runId: string;
   report: ReportDocument | null;
   runPhase: string | null;
+  /** The carrier's four run states for THIS run (AC-1006), read from the carrier itself. */
+  goalStates: GoalCarrierStates;
   reason: string | null;
 }
 
@@ -988,20 +1252,21 @@ export interface ShowDocument {
  *  run failed / is still queued」 from 「no such run」. */
 export function showReport(root: string, runId: string | null): ShowDocument {
   const id = runId ?? readLatest(root).pointer?.runId ?? latestRunId(root);
-  if (!id) return { command: "report show", schema: "quay-report-show/v1", state: "absent", evaluated: false, runId: "", report: null, runPhase: null, reason: "no report run exists in this workspace" };
+  if (!id) return { command: "report show", schema: "quay-report-show/v1", state: "absent", evaluated: false, runId: "", report: null, runPhase: null, goalStates: readGoalStates(root, ""), reason: "no report run exists in this workspace" };
   const run = readRun(root, id);
   const report = readReport(root, id);
+  const goalStates = readGoalStates(root, id);
   if (report.state === "ok" && report.report) {
-    return { command: "report show", schema: "quay-report-show/v1", state: "ok", evaluated: true, runId: id, report: report.report, runPhase: run.state === "ok" ? run.run?.phase ?? null : null, reason: null };
+    return { command: "report show", schema: "quay-report-show/v1", state: "ok", evaluated: true, runId: id, report: report.report, runPhase: run.state === "ok" ? run.run?.phase ?? null : null, goalStates, reason: null };
   }
   if (report.state === "unreadable") {
-    return { command: "report show", schema: "quay-report-show/v1", state: "unreadable", evaluated: false, runId: id, report: null, runPhase: run.state === "ok" ? run.run?.phase ?? null : null, reason: report.reason };
+    return { command: "report show", schema: "quay-report-show/v1", state: "unreadable", evaluated: false, runId: id, report: null, runPhase: run.state === "ok" ? run.run?.phase ?? null : null, goalStates, reason: report.reason };
   }
   if (run.state === "absent") {
-    return { command: "report show", schema: "quay-report-show/v1", state: "absent", evaluated: false, runId: id, report: null, runPhase: null, reason: `no run ${id}` };
+    return { command: "report show", schema: "quay-report-show/v1", state: "absent", evaluated: false, runId: id, report: null, runPhase: null, goalStates, reason: `no run ${id}` };
   }
   if (run.state === "unreadable") {
-    return { command: "report show", schema: "quay-report-show/v1", state: "unreadable", evaluated: false, runId: id, report: null, runPhase: null, reason: run.reason };
+    return { command: "report show", schema: "quay-report-show/v1", state: "unreadable", evaluated: false, runId: id, report: null, runPhase: null, goalStates, reason: run.reason };
   }
   return {
     command: "report show",
@@ -1011,6 +1276,7 @@ export function showReport(root: string, runId: string | null): ShowDocument {
     runId: id,
     report: null,
     runPhase: run.run?.phase ?? null,
+    goalStates,
     reason: run.run?.phase === "failed" ? `run failed: ${run.run.error ?? "unknown"}` : `run is ${run.run?.phase ?? "unknown"}; no report has been written`,
   };
 }
@@ -1043,6 +1309,8 @@ export interface LatestDocument {
     added: number;
     removed: number;
   } | null;
+  /** The carrier's four run states for the run this document resolves (AC-1006). */
+  goalStates: GoalCarrierStates;
   reason: string | null;
 }
 
@@ -1050,14 +1318,15 @@ export interface LatestDocument {
 export function latestReport(root: string, currentTasks?: readonly TaskLike[] | null): LatestDocument {
   const latest = readLatest(root);
   if (latest.state === "absent") {
-    return { command: "report latest", schema: "quay-report-latest/v1", state: "absent", evaluated: false, pointer: null, summary: null, reason: latest.reason };
+    return { command: "report latest", schema: "quay-report-latest/v1", state: "absent", evaluated: false, pointer: null, summary: null, goalStates: readGoalStates(root, ""), reason: latest.reason };
   }
   if (latest.state === "unreadable" || !latest.pointer) {
-    return { command: "report latest", schema: "quay-report-latest/v1", state: "unreadable", evaluated: false, pointer: null, summary: null, reason: latest.reason };
+    return { command: "report latest", schema: "quay-report-latest/v1", state: "unreadable", evaluated: false, pointer: null, summary: null, goalStates: readGoalStates(root, ""), reason: latest.reason };
   }
+  const goalStates = readGoalStates(root, latest.pointer.runId);
   const report = readReport(root, latest.pointer.runId);
   if (report.state !== "ok" || !report.report) {
-    return { command: "report latest", schema: "quay-report-latest/v1", state: "unreadable", evaluated: false, pointer: latest.pointer, summary: null, reason: `latest names run ${latest.pointer.runId}, whose report is ${report.state}: ${report.reason ?? ""}` };
+    return { command: "report latest", schema: "quay-report-latest/v1", state: "unreadable", evaluated: false, pointer: latest.pointer, summary: null, goalStates, reason: `latest names run ${latest.pointer.runId}, whose report is ${report.state}: ${report.reason ?? ""}` };
   }
   const doc = report.report;
   let freshness: "current" | "stale" | "unknown" = "unknown";
@@ -1099,6 +1368,7 @@ export function latestReport(root: string, currentTasks?: readonly TaskLike[] | 
       added,
       removed,
     },
+    goalStates,
     reason: freshness === "unknown" ? "the live store was not supplied, so freshness could not be evaluated" : null,
   };
 }
@@ -1119,6 +1389,8 @@ export interface ValidateDocument {
   /** The report's own synthesis reading, re-read from the immutable document. `null` ⇔ the report
    *  predates the field (⛔ not 「deterministic」 — that would be an invented reading). */
   synthesis: ReportDocument["modelSynthesis"] | null;
+  /** The carrier's four run states for this run (AC-1006). */
+  goalStates: GoalCarrierStates;
   reason: string | null;
 }
 
@@ -1145,6 +1417,7 @@ export function validateReport(root: string, options: { runId?: string | null; c
       versions: { report: null, current, consistent: false },
       freshness: { state: "unknown", diff: null },
       synthesis: null,
+      goalStates: readGoalStates(root, ""),
       reason: "no report run exists in this workspace",
     };
   }
@@ -1163,6 +1436,7 @@ export function validateReport(root: string, options: { runId?: string | null; c
       versions: { report: null, current, consistent: false },
       freshness: { state: "unknown", diff: null },
       synthesis: null,
+      goalStates: readGoalStates(root, id),
       reason: read.reason,
     };
   }
@@ -1232,6 +1506,7 @@ export function validateReport(root: string, options: { runId?: string | null; c
     versions: { report: report.contract, current, consistent: versionsConsistent },
     freshness: { state: freshness, diff },
     synthesis: report.modelSynthesis ?? null,
+    goalStates: readGoalStates(root, id),
     reason,
   };
 }
