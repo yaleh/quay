@@ -46,14 +46,16 @@ goal_ac: AC-1004
    验证 AC-989 不回归：`report-refresh-routine.ts` 划线**不需改代码**（它只读 carrier 的 `evaluated`），用它的测试证明。
 
 4. **见证两臂（具名，逐字）** — `plugin/test/quay-report-latest-complete-only.test.mjs` 增加两个 **top-level** `test()`，名字**不带任何前缀**（TAP 才会打印 `# Subtest: <name>`）：
-   - `deterministic-zero-model-cannot-move-latest`：先用既有 `reportCallSeam()`（`synthesis:{source:"model"}`；该 seam 返回 `servedModel:"replay-model"`、`usage.actualTokens:5`）跑一次合规 run 建立 latest 基线并记下 `latest.json` 字节；再跑 deterministic run（`prepareReportRun` 不传 `synthesis` 且 `executeReportRun` 不传 `call`，store 已 seedCache）⇒ `phase:"succeeded"`、`report.json` 已落盘、`latest.json` **逐字节不变**、`run.latestPromotion.moved===false` 且 reasons 指名 `modelSynthesis`。
-   - `unvalidated-empty-report-cannot-move-latest`：空 store（零 eligible section）上 `synthesis:{source:"model"}` + `call:reportCallSeam()` 的 run ⇒ `phase:"succeeded"`、`items:[]`、`modelCalls:0`、`latest.json` **逐字节不变**、reasons 指名空 items/零调用；并在同一臂里对 `assessLatestEligibility` 做**篡改报告**单测：把一份合规 report 的某个 item `citation.sourceHash` 改一位 ⇒ `eligible:false` 且 reason 指名该 item（证明「未校验」这一半由闸门本身读，不是只靠 runner 抛错）。
-   同文件既有 AC2/AC5 的 model-seam 正臂保持通过，不得改动其语义。
+   - `deterministic-zero-model-cannot-move-latest`：先用合规 model run 建立 latest 基线并记下 `latest.json` 字节；再跑 deterministic run（`prepareReportRun` 不传 `synthesis` 且 `executeReportRun` 不传 `call`）⇒ `phase:"succeeded"`、`report.json` 已落盘、`latest.json` **逐字节不变**、`run.latestPromotion.moved===false` 且 reasons 指名 `modelSynthesis`。
+   - `unvalidated-empty-report-cannot-move-latest`：空 store（零 eligible section）上 `synthesis:{source:"model"}` 的 run ⇒ `phase:"succeeded"`、`items:[]`、`modelCalls:0`、`latest.json` **逐字节不变**、reasons 指名空 items/零调用；并在同一臂里对 `assessLatestEligibility` 做**篡改报告**单测：把一份合规 report 的某个 item `citation.sourceHash` 改一位 ⇒ `eligible:false` 且 reason 指名该 item（证明「未校验」这一半由闸门本身读，不是只靠 runner 抛错）。
+   同文件既有 AC2/AC5 的正臂保持通过，不得改动其语义。
+   **实现说明（实测，2026-12-20）**：`call:` 注入的 seam 让 `modelSynthesis.modelCalls` 记 0 —— 这是本仓既有的「replay 不是真实调用」判别量（`coldstart-warmup-carrier.ts` 明确依赖它，且 `onRecord` 只在生产 adapter 里递增）。因此闸门**正臂**必须走「生产 adapter + 注入 `spawn` 的 replay」（`plugin/test/helpers/report-model-replay.mjs`，仍不 spawn 真实模型），⛔ 不改 `modelCalls` 语义去迁就测试。
 
 5. **同载体的兄弟断言（硬规则 5b，不是只修被点名的那个）** — 先 `grep -rn "readLatest\|latestFilePath\|pointer?.runId\|pointer.runId" plugin/test/*.mjs` 列全「期望 deterministic/无 seam run 移动 latest」的位置，再逐处改到与 AC-1004 一致（给期望成为 latest 的 run 注入 model seam，或把断言改成「succeeded 且 report 落盘、latest 不动 + reasons 具名」；⛔ 不放宽断言换绿）。已知至少：
    - `plugin/test/quay-report-snapshot.test.mjs`（case D 期望 `rep-retain-2` 移动 latest；case F 期望 `rep-state-ok` 留在 latest）
    - `plugin/test/quay-report-preview.test.mjs`（case E 第二半用 deterministic formal run 移动 latest）
    - `plugin/test/goal920-report-carrier.test.mjs`（test A/F 的 fixture 是 deterministic run：A 的 `delivery.latestPointer` 应改为 false，F 的 `latestReport(...).summary.reportId` 需由 model-seam run 承担或改读 `showReport`；另加一条 model-seam run 的 `latestPointer:true` 正臂）
+   - **实测追加的三处**（同一 grep 之外，跑测试才发现）：`plugin/test/quay-report-webui-contract.test.mjs`（`/reports/api/latest` 必须 ok）、`plugin/test/quay-report-claude-map-reduce-replay.test.mjs`（arm B 的 latest 基线）、`plugin/test/coldstart-warmup-carrier.test.mjs`（arm A 的 `partialAccess.promotedToLatestOnlyWhenComplete` 与 `greenShape`）。
 
 6. **生产载体（真实模型 latest）** — 闸门落地后用本分支代码对主检出真实 store 跑一次真实 Claude map/reduce（launcher 来自本 workspace `.quay/profiles.yml`：`worker-default` → `claude-fjdac` / `v4.1flash`；从 worktree 执行时显式钉 `QUAY_PLUGIN_ROOT=<worktree>/plugin`，因为 worktree 里新/改的 plugin 脚本经 `resolvePluginRoot` 可能不可见）：
    `QUAY_PLUGIN_ROOT=$PWD/plugin node --experimental-strip-types packages/quay/bin/quay.ts report run --root /data/home/yale/work/quay --model v4.1flash --json`
@@ -82,9 +84,13 @@ goal_ac: AC-1004
 
 - packages/quay/src/report/report-run-store.ts
 - packages/quay/src/report/report-service.ts
+- plugin/test/helpers/report-model-replay.mjs
 - plugin/test/quay-report-latest-complete-only.test.mjs
 - plugin/test/quay-report-snapshot.test.mjs
 - plugin/test/quay-report-preview.test.mjs
 - plugin/test/goal920-report-carrier.test.mjs
 - plugin/test/report-refresh-routine.test.mjs
+- plugin/test/quay-report-webui-contract.test.mjs
+- plugin/test/quay-report-claude-map-reduce-replay.test.mjs
+- plugin/test/coldstart-warmup-carrier.test.mjs
 - tasks/gap-goal920-latest-promotion-model-citation-gate.md
