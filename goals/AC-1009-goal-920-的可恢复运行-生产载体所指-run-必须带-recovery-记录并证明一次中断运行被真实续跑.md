@@ -1,7 +1,7 @@
 ---
 id: AC-1009
 title: GOAL-920 的可恢复运行：生产载体所指 run 必须带 recovery 记录并证明一次中断运行被真实续跑
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: |-
@@ -40,4 +40,10 @@ origin: "用户 2026-12-20 明确授权「按你的建议处理」；按建议 #
   0；`executeReportRun` 对终态 run 直接早退（report-service.ts:266-269）；run.json 无
   recovery 字段。本 AC 的 criterion 因此当前读 exit 1（UNMET），是诚实的缺口读数。"
 activatedAt: 2026-12-20T03:15:20.876Z
+statusLog:
+  - at: 2026-12-20T10:59:32.536Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
