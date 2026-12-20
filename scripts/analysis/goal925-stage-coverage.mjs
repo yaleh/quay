@@ -1158,8 +1158,9 @@ export function check(root) {
             join: x.join ? { toTask: x.join.toTask, toRun: x.join.toRun, withTask: x.join.withTask, withRun: x.join.withRun } : null,
             overlaps: x.overlaps,
             duplicates: x.duplicates,
-            exclusions: x.exclusions?.length ?? 0,
-            notEvaluated: (x.notEvaluated ?? []).map((n) => n.reading),
+            exclusions: x.exclusions ?? [],
+            notEvaluated: (x.notEvaluated ?? []).map((n) => ({ reading: n.reading, reason: n.reason })),
+            byComplexity: x.byComplexity ?? null,
           },
         ];
       }),
@@ -1266,10 +1267,12 @@ function main(argv) {
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
+  // ⛔ Never `process.exit()` right after a large console.log: exit() truncates a piped stdout at
+  // the pipe buffer (~64 KiB). Set exitCode and let the event loop drain the write.
   try {
-    process.exit(main(process.argv.slice(2)));
+    process.exitCode = main(process.argv.slice(2));
   } catch (e) {
     console.error(`NOT-EVALUATED: ${e && e.stack ? e.stack : e}`);
-    process.exit(3);
+    process.exitCode = 3;
   }
 }
