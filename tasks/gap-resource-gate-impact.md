@@ -40,6 +40,6 @@ GOAL-918 期间资源门经历了 12/18 swap telemetry-not-veto 等变更；但�
 
 ## Touches
 
-- scripts/analysis/goal918-resource-gate.mjs
-- docs/analysis/goal918-resource-gate.json
+- scripts/analysis/goal918-resource-gate.mjs (new)
+- docs/analysis/goal918-resource-gate.json (new)
 - tasks/gap-resource-gate-impact.md
