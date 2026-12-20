@@ -57,6 +57,7 @@ import {
   listPreviewRuns,
   prepareReportRun,
   previewStaleness,
+  resumeReportRun,
   resolveExtractionNamespace,
   resolvePreviewWorkspace,
   showReport,
@@ -169,6 +170,22 @@ function resolvedRoot(flags: Record<string, any>): string {
   return loadConfig().workspaceRoot;
 }
 
+/** The root an EXECUTION entry (`--execute-run` / `--resume`) writes its run under.
+ *
+ *  Execution needs only the workspace root path (the frozen snapshot and the run directory are both
+ *  rooted there) — it resolves NO provider and reads NO store. A fixture workspace (a bare
+ *  `.quay/reports/` tree) therefore executes without a `.quay/config.yml`, which is what lets the
+ *  producer's two segments be real child processes in tests. When a config DOES exist, its declared
+ *  workspace root still wins (⛔ not the subdirectory a caller happened to pass). */
+function executionRoot(flags: Record<string, any>): string {
+  const rootArg = str(flags, "root");
+  if (rootArg !== null) {
+    const absolute = path.resolve(rootArg);
+    if (!fs.existsSync(path.join(absolute, ".quay", "config.yml"))) return absolute;
+  }
+  return resolvedRoot(flags);
+}
+
 /**
  * The synthesis plan a `report run` is queued with.
  *
@@ -234,17 +251,50 @@ export async function executeDetachedRun(root: string, runId: string, budget: Pa
 
 async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOutcome> {
   const executeRun = str(flags, "execute-run");
+  const resumeRun = str(flags, "resume");
   const budgetParsed = parseBudgetFlags(flags);
   if (budgetParsed.error) {
-    return { runId: executeRun ?? "", phase: "usage", reportId: null, error: budgetParsed.error, cancelled: false, stdout: "", exitCode: 2 };
+    return { runId: executeRun ?? resumeRun ?? "", phase: "usage", reportId: null, error: budgetParsed.error, cancelled: false, stdout: "", exitCode: 2 };
   }
   const synthesisParsed = parseSynthesisFlags(flags);
   if (synthesisParsed.error) {
-    return { runId: executeRun ?? "", phase: "usage", reportId: null, error: synthesisParsed.error, cancelled: false, stdout: "", exitCode: 2 };
+    return { runId: executeRun ?? resumeRun ?? "", phase: "usage", reportId: null, error: synthesisParsed.error, cancelled: false, stdout: "", exitCode: 2 };
+  }
+  if (executeRun !== null && resumeRun !== null) {
+    return { runId: resumeRun, phase: "usage", reportId: null, error: "--resume and --execute-run are two execution entries; pass ONE", cancelled: false, stdout: "", exitCode: 2 };
+  }
+  const refreshParsed = intFlag(flags, "refresh-interval-minutes");
+  if (refreshParsed.error) {
+    return { runId: resumeRun ?? executeRun ?? "", phase: "usage", reportId: null, error: refreshParsed.error, cancelled: false, stdout: "", exitCode: 2 };
   }
   const wantJson = flags.json === true || flags.format === "json";
+  // ── THE RECOVERY ENTRY (`report run --resume <runId>`) ────────────────────────────────────
+  // Its success semantics: THIS call resumed the run and terminalised it. ⛔ 「already succeeded」
+  // is NOT exit 0 — a terminal run is never resumed, and a green reading there would make the
+  // entry untestable (the arm that must be able to fail would always pass).
+  if (resumeRun !== null) {
+    const root = executionRoot(flags);
+    const resumed = await resumeReportRun({
+      root,
+      runId: resumeRun,
+      budget: budgetParsed.budget,
+      ...(refreshParsed.value !== null ? { refreshIntervalMinutes: refreshParsed.value } : {}),
+    });
+    const status = buildRunStatus(root, resumeRun);
+    const phase = resumed.result.run?.phase ?? "unknown";
+    const stdout = wantJson
+      ? JSON.stringify({ command: "report run", schema: "quay-report-run-resume/v1", runId: resumeRun, outcome: resumed.outcome, resumed: resumed.outcome === "resumed", status }, null, 2) + "\n"
+      : `report run --resume ${resumeRun}: ${phase} (${resumed.outcome})${resumed.result.error ? ` — ${resumed.result.error}` : ""}\n`;
+    const exitCode =
+      resumed.outcome === "absent" || resumed.outcome === "unreadable" ? 3
+        : resumed.outcome !== "resumed" ? 1
+          : phase === "succeeded" ? 0
+            : phase === "cancelled" ? 3
+              : 1;
+    return { runId: resumeRun, phase, reportId: resumed.result.report?.reportId ?? null, error: resumed.result.error, cancelled: resumed.result.cancelled, stdout, exitCode };
+  }
   if (executeRun) {
-    const root = resolvedRoot(flags);
+    const root = executionRoot(flags);
     const result = await executeDetachedRun(root, executeRun, budgetParsed.budget);
     const status = buildRunStatus(root, executeRun);
     const stdout = wantJson ? JSON.stringify({ command: "report run", executed: true, status }, null, 2) + "\n" : `report run ${executeRun}: ${result.run?.phase ?? "unknown"}\n`;
@@ -500,6 +550,14 @@ export async function handleReport({ sub, flags }: CliCtx) {
     else {
       process.stdout.write(`run ${doc.runId}: ${doc.phase}${doc.error ? ` (${doc.error})` : ""}\n`);
       process.stdout.write(`  snapshot ${doc.snapshotId}\n  report ${doc.reportId ?? "(none)"}\n  tokens: actual=${doc.usage.actual ?? "unavailable"} estimated=${doc.usage.estimated ?? "none"}\n`);
+      // The execution/recovery ledger is its own line: a phase that only STARTED is not printed as
+      // finished, and a resumed run is visible as resumed (⛔ never folded into `phase`).
+      process.stdout.write(
+        `  execution: attempts=${doc.executionAttempts} pid=${doc.executorPid ?? "(none)"} recovery=${doc.recovery ? `${doc.recovery.state} from ${doc.recovery.resumedFromPhase} attempt ${doc.recovery.attempts}` : "(none)"}\n`,
+      );
+      const pending = doc.pendingPhases.map((p) => `${p.phase}#${p.attempt}`).join(", ") || "(none)";
+      const completed = doc.completedPhases.map((p) => `${p.phase}#${p.attempt}`).join(", ") || "(none)";
+      process.stdout.write(`  phases: started-not-completed=${pending} · completed=${completed}\n`);
       if (doc.reportReady) process.stdout.write("  report ready: run `quay report show --run " + doc.runId + "`\n");
     }
     process.exitCode = 0;
@@ -599,6 +657,7 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "            [--context-tokens N] [--output-reserve-tokens N] [--detach] [--json]\n" +
       "            [--no-model-synthesis] [--model-timeout-ms N] [--model-max-wall-ms N]\n" +
       "            [--model-concurrency N] [--model-retries N] [--model-max-turns N]\n" +
+      "            [--resume <runId>] [--refresh-interval-minutes N]   (resume a non-terminal run)\n" +
       "  status    [--root <ws>] [--run <runId>] [--json]\n" +
       "  cancel    [--root <ws>] [--run <runId>] [--reason <text>] [--json]\n" +
       "  show      [--root <ws>] [--run <runId>] [--json]\n" +
