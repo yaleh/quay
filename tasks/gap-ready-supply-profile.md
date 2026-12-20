@@ -40,6 +40,6 @@ AC-958 只给出了 slot 释放→派发的分解；缺少把 idle slot-hours �
 
 ## Touches
 
-- scripts/analysis/goal918-ready-supply.mjs
-- docs/analysis/goal918-ready-supply.json
+- scripts/analysis/goal918-ready-supply.mjs (new)
+- docs/analysis/goal918-ready-supply.json (new)
 - tasks/gap-ready-supply-profile.md
