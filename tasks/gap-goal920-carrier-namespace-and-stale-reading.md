@@ -116,6 +116,10 @@ exit code: 0
 
 上述 AC1 TAP 与 AC5 三臂全部在 HEAD `68dba9df9178631f4e9ed42195e3ee8e75de3b5a` 上实跑（命令见 AC1／AC5 两节），witness 与判据同源。
 
+### ADR-007 dark-axis record
+
+- 该轴仍暗,理由:本任务只在既有 `packages/quay/src/report/report-service.ts` 的 carrier 投影里新增 `report.namespace` 四字段并新增一个 witness，无新增模块/依赖边/载体路径，L_D/L_G 对该 diff 无增量读数可支付。
+
 ## Touches
 
 - packages/quay/src/report/report-service.ts
