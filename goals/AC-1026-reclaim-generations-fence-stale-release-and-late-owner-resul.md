@@ -1,7 +1,7 @@
 ---
 id: AC-1026
 title: Reclaim generations fence stale release and late owner results
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-924
 criterion: node --test plugin/test/claim-protocol-owner-fencing.test.mjs
@@ -24,6 +24,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-20T23:47:18.700Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
