@@ -2,7 +2,7 @@
 id: AC-1015
 title: GOAL-923 的 report map/reduce 必须使用 report-synthesizer role 并记录
   job/role/model provenance
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: |-
@@ -24,4 +24,10 @@ origin: 用户 2026-12-20 授权创建 GOAL-923；对应 T3
   `REPORT_MODEL_ROLE='task-worker'`，report 借用任务执行 role；run manifest 目前只记录
   role，不记录 job。
 activatedAt: 2026-12-20T04:50:23.986Z
+statusLog:
+  - at: 2026-12-20T18:02:29.728Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

@@ -2,7 +2,7 @@
 id: gap-meta-buildreportrefreshroutine
 title: report-refresh RoutineSpec must declare a forceDue second due clock so a
   producer change is acted on in the next driver round
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
