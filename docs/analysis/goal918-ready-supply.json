@@ -1,10 +1,10 @@
 {
   "schema": "quay.goal918-ready-supply",
   "schemaVersion": 1,
-  "generatedAt": "2026-12-20T08:55:32.409Z",
+  "generatedAt": "2026-12-20T08:58:11.233Z",
   "generatedBy": {
     "script": "scripts/analysis/goal918-ready-supply.mjs",
-    "scriptSha256": "49627e8c349e8b81abe55cdba98c437cff027b66d43f026e36a3c295950ec648",
+    "scriptSha256": "a579e0c9f416f39e2cd3dc2eec40c12a567cb59e18b2d0dc98577fb30b2ada3b",
     "instrument": "plugin/scripts/dispatch-gap-profile.ts",
     "instrumentExports": [
       "buildProjectProfile",
@@ -33,6 +33,7 @@
       "task-not-ready",
       "unknown"
     ],
+    "classViews": "a class with `slotHours=0` and `dispatchN>0` is NOT a contradiction: the idle-slot classifier can only emit poll-wait / selector / touches / depends-on / no-ready-candidate / wrong-root / unknown for a worker-round interval, while `task-not-ready` and `pool-ineligible` are SUPPLY-gap classes observed over dispatch samples (the dispatched task itself was not ready / the pool's eligibility predicates rejected candidates). Both numbers are recorded so neither zero is read as 'nothing there'.",
     "windowAnchor": "windows.anchor is copied from the T1 manifest (`goal918-exposure-manifest.json#windows.baselineFrozen`); windows.measured is a literal closed 72h window (see its `why`); windows.legacyAc958 is copied from `dispatch-gap-72h.json#window`",
     "reproducedRule": "a legacy reading is `reproduced` only when the same instrument re-derives the same number (|Δ| ≤ 0.005 slot-hours) from a carrier that still covers the legacy window; a carrier that starts later makes it `unknown`, never 0",
     "poolDepth": "`poolDepth` reads the driver's own per-round `pool` (dispatchable candidates AFTER the eligibility predicates) against `cap − in_flight`: `idleWithNoSupply` = capacity free and pool empty (supply starvation); `idleWithSupply` = capacity free and candidates dispatchable (a scheduling/eligibility/poll question); `fullWithSupply` = candidates queued behind a full capacity. The status-event carrier is NOT used: 143 currently-`done` tasks have no `to: done` event in it, so an event-derived ready count reads ~173 against the store's 18–21"
@@ -74,7 +75,7 @@
           "root": "/data/home/yale/work/quay",
           "carrier": ".quay/worker-round.jsonl",
           "firstRecordAt": "2026-12-15T10:38:13.152Z",
-          "lastRecordAt": "2026-12-20T08:49:29.028Z",
+          "lastRecordAt": "2026-12-20T08:56:27.898Z",
           "coversWindowStart": false,
           "coversWindowEnd": true,
           "missingHeadHours": 137.637,
@@ -84,14 +85,14 @@
           "idleSlotHours": null,
           "byClassSlotHours": null,
           "cap": null,
-          "reason": ".quay/worker-round.jsonl does not cover the anchor window (head-missing: first record 2026-12-15T10:38:13.152Z, last record 2026-12-20T08:49:29.028Z) ⇒ the anchor window's idle slot-hours cannot be re-derived; the recorded legacy reading is kept, not back-filled"
+          "reason": ".quay/worker-round.jsonl does not cover the anchor window (head-missing: first record 2026-12-15T10:38:13.152Z, last record 2026-12-20T08:56:27.898Z) ⇒ the anchor window's idle slot-hours cannot be re-derived; the recorded legacy reading is kept, not back-filled"
         },
         {
           "project": "claudecodeui",
           "root": "/data/home/yale/work/claudecodeui",
           "carrier": ".quay/worker-round.jsonl",
           "firstRecordAt": "2026-09-20T02:28:52.498Z",
-          "lastRecordAt": "2026-12-20T08:55:24.708Z",
+          "lastRecordAt": "2026-12-20T08:57:36.879Z",
           "coversWindowStart": true,
           "coversWindowEnd": true,
           "missingHeadHours": 0,
@@ -118,7 +119,7 @@
           "root": "/data/home/yale/work/meta-cc",
           "carrier": ".quay/worker-round.jsonl",
           "firstRecordAt": "2026-11-20T02:43:58.694Z",
-          "lastRecordAt": "2026-12-20T08:55:05.389Z",
+          "lastRecordAt": "2026-12-20T08:58:03.281Z",
           "coversWindowStart": true,
           "coversWindowEnd": true,
           "missingHeadHours": 0,
@@ -223,7 +224,7 @@
         "coverage": {
           "carrier": ".quay/worker-round.jsonl",
           "firstRecordAt": "2026-12-15T10:38:13.152Z",
-          "lastRecordAt": "2026-12-20T08:49:29.028Z",
+          "lastRecordAt": "2026-12-20T08:56:27.898Z",
           "coversWindowStart": true,
           "coversWindowEnd": true,
           "missingHeadHours": 0,
@@ -574,7 +575,7 @@
           "firstRoundAt": "2026-12-15T12:04:14.692Z",
           "lastRoundAt": "2026-12-18T09:02:25.805Z",
           "firstRecordAt": "2026-12-15T10:38:13.152Z",
-          "lastRecordAt": "2026-12-20T08:49:29.028Z",
+          "lastRecordAt": "2026-12-20T08:56:27.898Z",
           "malformed": 1,
           "roundsInWindow": 2070,
           "roundsSkippedMissingPoolOrInFlight": 79,
@@ -820,10 +821,10 @@
           {
             "relPath": ".quay/worker-round.jsonl",
             "exists": true,
-            "lineCount": 2807,
+            "lineCount": 2808,
             "malformed": 1,
             "firstRecordAt": "2026-12-15T10:38:13.152Z",
-            "lastRecordAt": "2026-12-20T08:49:29.028Z",
+            "lastRecordAt": "2026-12-20T08:56:27.898Z",
             "coversWindowStart": true
           },
           {
@@ -869,7 +870,7 @@
         "coverage": {
           "carrier": ".quay/worker-round.jsonl",
           "firstRecordAt": "2026-09-20T02:28:52.498Z",
-          "lastRecordAt": "2026-12-20T08:55:24.708Z",
+          "lastRecordAt": "2026-12-20T08:58:20.257Z",
           "coversWindowStart": true,
           "coversWindowEnd": true,
           "missingHeadHours": 0,
@@ -1407,7 +1408,7 @@
           "firstRoundAt": "2026-12-15T12:03:31.009Z",
           "lastRoundAt": "2026-12-18T11:59:12.376Z",
           "firstRecordAt": "2026-09-20T02:28:52.498Z",
-          "lastRecordAt": "2026-12-20T08:55:24.708Z",
+          "lastRecordAt": "2026-12-20T08:58:20.257Z",
           "malformed": 2,
           "roundsInWindow": 3056,
           "roundsSkippedMissingPoolOrInFlight": 197,
@@ -1525,10 +1526,10 @@
           {
             "relPath": ".quay/worker-round.jsonl",
             "exists": true,
-            "lineCount": 132920,
+            "lineCount": 132924,
             "malformed": 2,
             "firstRecordAt": "2026-09-20T02:28:52.498Z",
-            "lastRecordAt": "2026-12-20T08:55:24.708Z",
+            "lastRecordAt": "2026-12-20T08:58:20.257Z",
             "coversWindowStart": true
           },
           {
@@ -1574,7 +1575,7 @@
         "coverage": {
           "carrier": ".quay/worker-round.jsonl",
           "firstRecordAt": "2026-11-20T02:43:58.694Z",
-          "lastRecordAt": "2026-12-20T08:55:40.671Z",
+          "lastRecordAt": "2026-12-20T08:58:03.281Z",
           "coversWindowStart": true,
           "coversWindowEnd": true,
           "missingHeadHours": 0,
@@ -1760,7 +1761,7 @@
           "firstRoundAt": "2026-12-15T12:00:35.454Z",
           "lastRoundAt": "2026-12-18T11:59:26.276Z",
           "firstRecordAt": "2026-11-20T02:43:58.694Z",
-          "lastRecordAt": "2026-12-20T08:55:40.671Z",
+          "lastRecordAt": "2026-12-20T08:58:03.281Z",
           "malformed": 1,
           "roundsInWindow": 6290,
           "roundsSkippedMissingPoolOrInFlight": 0,
@@ -1863,10 +1864,10 @@
           {
             "relPath": ".quay/worker-round.jsonl",
             "exists": true,
-            "lineCount": 56061,
+            "lineCount": 56065,
             "malformed": 1,
             "firstRecordAt": "2026-11-20T02:43:58.694Z",
-            "lastRecordAt": "2026-12-20T08:55:40.671Z",
+            "lastRecordAt": "2026-12-20T08:58:03.281Z",
             "coversWindowStart": true
           },
           {
@@ -1992,7 +1993,7 @@
         "coverage": {
           "carrier": ".quay/worker-round.jsonl",
           "firstRecordAt": "2026-12-15T10:38:13.152Z",
-          "lastRecordAt": "2026-12-20T08:49:29.028Z",
+          "lastRecordAt": "2026-12-20T08:56:27.898Z",
           "coversWindowStart": false,
           "coversWindowEnd": true,
           "missingHeadHours": 178.137,
@@ -2130,7 +2131,7 @@
         "coverage": {
           "carrier": ".quay/worker-round.jsonl",
           "firstRecordAt": "2026-09-20T02:28:52.498Z",
-          "lastRecordAt": "2026-12-20T08:55:24.708Z",
+          "lastRecordAt": "2026-12-20T08:58:20.257Z",
           "coversWindowStart": true,
           "coversWindowEnd": true,
           "missingHeadHours": 0,
@@ -2232,7 +2233,7 @@
         "coverage": {
           "carrier": ".quay/worker-round.jsonl",
           "firstRecordAt": "2026-11-20T02:43:58.694Z",
-          "lastRecordAt": "2026-12-20T08:55:40.671Z",
+          "lastRecordAt": "2026-12-20T08:58:03.281Z",
           "coversWindowStart": true,
           "coversWindowEnd": true,
           "missingHeadHours": 0,

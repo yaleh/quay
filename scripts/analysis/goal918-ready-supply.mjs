@@ -847,6 +847,8 @@ async function rebuild(opts) {
       nAndPercentiles:
         "n / P50 / P95 in `byClass` are over DISPATCH samples (the AC-958 attribution samples); `idleRounds` is the number of worker-round intervals the slot-hours view integrates over. The two views are never mixed",
       classVocabulary: classes,
+      classViews:
+        "a class with `slotHours=0` and `dispatchN>0` is NOT a contradiction: the idle-slot classifier can only emit poll-wait / selector / touches / depends-on / no-ready-candidate / wrong-root / unknown for a worker-round interval, while `task-not-ready` and `pool-ineligible` are SUPPLY-gap classes observed over dispatch samples (the dispatched task itself was not ready / the pool's eligibility predicates rejected candidates). Both numbers are recorded so neither zero is read as 'nothing there'.",
       windowAnchor:
         "windows.anchor is copied from the T1 manifest (`goal918-exposure-manifest.json#windows.baselineFrozen`); windows.measured is a literal closed 72h window (see its `why`); windows.legacyAc958 is copied from `dispatch-gap-72h.json#window`",
       reproducedRule:
@@ -1003,7 +1005,7 @@ export function validate(doc, ctx) {
     push("task.id", `expected gap-ready-supply-profile, got ${JSON.stringify(doc.task?.id)}`);
   }
   if (!doc.definitions || typeof doc.definitions !== "object") return { errors, notEvaluated };
-  for (const k of ["slotHours", "nAndPercentiles", "windowAnchor", "reproducedRule", "poolDepth"]) {
+  for (const k of ["slotHours", "nAndPercentiles", "windowAnchor", "reproducedRule", "poolDepth", "classViews"]) {
     if (typeof doc.definitions?.[k] !== "string" || !doc.definitions[k].trim()) {
       push("definitions", `missing/empty \`${k}\``);
     }
