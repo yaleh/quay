@@ -1,7 +1,7 @@
 ---
 id: gap-goal925-typical-delivery-measurement-contract
 title: GOAL-925 典型交付时长测量契约（真实任务，不冻结、不做同任务 A/B）
-status: todo
+status: ready
 labels:
   - gap
   - investigation
