@@ -51,8 +51,11 @@ import {
   PRODUCER_REPO_REL,
   PROBE_SPEC_NAME,
   ROUTINE_NAME,
+  RUN_CHECKPOINT_PHASE,
+  RUN_CHECKPOINT_PHASE_ENV,
   readCarrierDemand,
   reportRefreshRoutineFromConfig,
+  runReportPipeline,
 } from "../scripts/report-refresh-routine.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -362,8 +365,7 @@ test("G — a fresh evaluated:true carrier reports current and leaves its bytes 
 });
 
 // ── H: a carrier that does not declare THIS cadence is a STATE CHANGE, not an interval ───────
-test("H — a fresh carrier that declares no cadence is refreshed in the SAME round (≠ read as current)", async () => {
-  const root = makeWorkspace();
+test("H — a fresh carrier that declares no cadence is refreshed in the SAME round (≠ read as current)", async () => {  const root = makeWorkspace();
   const { entry } = table(root);
 
   // A carrier produced by something that is NOT this standing producer: fresh, evaluated:true, and
@@ -396,3 +398,49 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
   const next = (await entry.run())[0];
   assert.equal(next.value.action, "current", `the bypass must be once per observation; got ${next.value.action}: ${next.reason}`);
 });
+
+// ── I: AC-1009 — the producer makes EVERY round an 「interrupt → resume」 pair ─────────────────
+test("two-consecutive-refreshes-both-recovered", async () => {
+  const service = await import(mod("packages/quay/src/report/report-service.ts"));
+  const runStore = await import(mod("packages/quay/src/report/report-run-store.ts"));
+
+  // The checkpoint is ONE named constant shared with the service (⛔ no second spelling that could
+  // stop the child somewhere the producer does not expect).
+  assert.equal(RUN_CHECKPOINT_PHASE, service.DEFAULT_REPORT_CHECKPOINT_PHASE,
+    "the producer's checkpoint phase must be the service's own constant");
+  assert.equal(RUN_CHECKPOINT_PHASE_ENV, service.REPORT_CHECKPOINT_PHASE_ENV,
+    "the producer's checkpoint env name must be the service's own constant");
+
+  const root = makeWorkspace();
+  const first = await runReportPipeline(root, Date.now, DEFAULT_INTERVAL_MINUTES);
+  assert.equal(first.phase, "succeeded", first.error);
+  const firstCarrier = readGoalCarrier(root);
+  assert.equal(firstCarrier.state, "ok", `${firstCarrier.state}: ${firstCarrier.reason ?? ""}`);
+  assert.equal(firstCarrier.carrier.runId, first.runId, "the carrier must name the run the producer just produced");
+  assert.equal(firstCarrier.carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "the resumed run's write phase must still project the producer's cadence (AC-991)");
+  const firstRun = runStore.readRun(root, first.runId).run;
+  assert.equal(firstRun.phase, "succeeded");
+  assert.equal(firstRun.recovery?.state, "recovered",
+    `round 1's run must carry a recovery record — got ${JSON.stringify(firstRun.recovery)}`);
+  assert.equal(firstRun.phases.some((p) => Number.isInteger(p.attempt) && p.attempt >= 2), true,
+    "round 1 must show the resumed phase as attempt ≥ 2");
+
+  // A SECOND round: a brand-new run, again interrupted at the checkpoint and resumed.
+  const second = await runReportPipeline(root, Date.now, DEFAULT_INTERVAL_MINUTES);
+  assert.equal(second.phase, "succeeded", second.error);
+  assert.notEqual(second.runId, first.runId, "each round is a NEW run (the carrier moves)");
+  const secondCarrier = readGoalCarrier(root);
+  assert.equal(secondCarrier.carrier.runId, second.runId);
+  assert.equal(secondCarrier.carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "AC-991 does not regress in the second round");
+  const secondRun = runStore.readRun(root, second.runId).run;
+  assert.equal(secondRun.recovery?.state, "recovered",
+    `round 2's carrier names a run with NO recovery record — got ${JSON.stringify(secondRun.recovery)}`);
+  assert.equal(secondRun.phases.some((p) => Number.isInteger(p.attempt) && p.attempt >= 2), true);
+  // The interrupted first attempt of the checkpoint phase is on the manifest: its started record was
+  // written by the (dead) segment-1 process, and the resumed execution wrote attempt ≥ 2.
+  assert.equal(secondRun.phases.some((p) => p.phase === RUN_CHECKPOINT_PHASE && p.status === "started"), true,
+    "the interrupted attempt's started record must survive on the resumed manifest");
+});
+

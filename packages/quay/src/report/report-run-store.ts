@@ -82,6 +82,19 @@ export interface ContractVersions {
   promptSchema: string;
 }
 
+/** The canonical phase order — ONE definition (the resume computation reads it, never a second list). */
+export const RUN_STEPS: readonly RunStep[] = ["freeze", "scan", "plan", "map", "reduce", "verify", "write"];
+
+/**
+ * ONE persisted phase record.
+ *
+ * `status` is what makes 「this phase started」 falsifiable separately from 「this phase completed」:
+ * a record is written when the phase STARTS and another when it COMPLETES (same `attempt`). Without
+ * the two records a run killed mid-phase leaves NO trace that the phase was running — which is
+ * exactly the manifest shape AC-1009 refuses to read as recoverable. A LEGACY record (written
+ * before this field existed) carries no `status`; `readRun` normalises it to `"completed"` in
+ * memory (⛔ it never rewrites the old file).
+ */
 export interface RunPhaseRecord {
   phase: RunStep;
   attempt: number;
@@ -90,6 +103,23 @@ export interface RunPhaseRecord {
   tokens: TokenReading;
   versions: ContractVersions | null;
   note: string | null;
+  status?: "started" | "completed";
+}
+
+/**
+ * The RECOVERY FACT of an execution that was interrupted and resumed. It is written by the RESUME
+ * execution itself (from the interrupted manifest + the dangling started record), never invented:
+ * `attempts` is the run-level execution count at recovery time (≥2 by construction — the first
+ * execution plus this one), `resumedFromPhase` is the dangling started phase (or the next phase when
+ * none was recorded), and `interruptedAt` is that dangling record's own timestamp (null when the
+ * interruption was never recorded at a phase boundary).
+ */
+export interface RunRecovery {
+  state: "recovered";
+  attempts: number;
+  resumedFromPhase: RunStep;
+  recoveredAt: string;
+  interruptedAt: string | null;
 }
 
 export interface RunProgress {
@@ -200,6 +230,18 @@ export interface RunManifest {
   synthesis: SynthesisPlan;
   /** Every model-call attempt this run made (empty for a deterministic run). */
   modelCalls: ModelCallRecord[];
+  /** How many times an executor has STARTED this run (1 at creation, bumped by every execution
+   *  start — including a resume). A resumed run therefore has executionAttempts ≥ 2. */
+  executionAttempts: number;
+  /** The pid of the executor CURRENTLY driving the run (`null` once terminal / before it starts).
+   *  Liveness is read from `/proc/<pid>`, ⛔ never inferred from `updatedAt` age. */
+  executorPid: number | null;
+  /** The recovery fact when this run was interrupted and resumed; `null` for a plain run. Kept
+   *  after the terminal transition (a succeeded resumed run still shows it was resumed). */
+  recovery: RunRecovery | null;
+  /** The cadence the producer that triggered this run declared (AC-991). Persisted so a resumed
+   *  execution's write phase still projects a non-null cadence; `null` for a hand-run report. */
+  refreshIntervalMinutes: number | null;
 }
 
 export interface ReportDocument {
@@ -340,6 +382,10 @@ export function createRunManifest(input: {
     durationMs: null,
     synthesis: input.synthesis ?? DETERMINISTIC_SYNTHESIS,
     modelCalls: [],
+    executionAttempts: 1,
+    executorPid: null,
+    recovery: null,
+    refreshIntervalMinutes: null,
   };
 }
 
@@ -386,6 +432,17 @@ export function readRun(root: string, runId: string): RunRead {
   if (!Array.isArray(parsed.modelCalls)) parsed.modelCalls = [];
   if (!parsed.progress || typeof parsed.progress !== "object") parsed.progress = emptyProgress();
   if (typeof parsed.progress.reusedShards !== "number") parsed.progress.reusedShards = 0;
+  // Same discipline for the execution/recovery fields (硬规则 3b): a manifest written before they
+  // existed is a run nobody resumed — `executionAttempts:1`, `executorPid:null`, `recovery:null`.
+  // A phase record with no `status` was a COMPLETED phase (the pre-pair writer only appended on
+  // completion), never a pending one.
+  if (!Number.isInteger(parsed.executionAttempts) || parsed.executionAttempts < 1) parsed.executionAttempts = 1;
+  parsed.executorPid = Number.isInteger(parsed.executorPid) ? parsed.executorPid : null;
+  if (!parsed.recovery || typeof parsed.recovery !== "object" || Array.isArray(parsed.recovery)) parsed.recovery = null;
+  parsed.refreshIntervalMinutes = typeof parsed.refreshIntervalMinutes === "number" && Number.isFinite(parsed.refreshIntervalMinutes) ? parsed.refreshIntervalMinutes : null;
+  for (const phase of parsed.phases) {
+    if (phase && typeof phase === "object" && phase.status !== "started") phase.status = "completed";
+  }
   return { state: "ok", run: parsed, reason: null };
 }
 
@@ -410,6 +467,108 @@ export function listRunIds(root: string): string[] {
 
 export function latestRunId(root: string): string | null {
   return listRunIds(root)[0] ?? null;
+}
+
+// ── executor liveness + interruption detection ─────────────────────────────────────────────
+//
+// 「Is this run still being executed?」 is a DIRECT reading: the manifest names the executor pid and
+// we read `/proc/<pid>` + its cmdline. ⛔ `updatedAt` age is NOT used — a slow phase and a dead
+// executor look identical in a timestamp, and resuming under a LIVE executor would give one run two
+// writers racing on `run.json` (the exact lost-update shape the cancel-fact design avoids).
+//
+// The three outcomes stay distinguishable (硬规则 3b): `alive:true` (do NOT resume), `alive:false`
+// with a named reason (safe to resume), and `alive:true` with a reason saying liveness could not be
+// READ — an unreadable probe must never masquerade as 「the executor is gone」.
+
+export interface ExecutorLiveness {
+  alive: boolean;
+  /** The pid the manifest carries (null ⇒ no executor was recorded). */
+  pid: number | null;
+  reason: string | null;
+}
+
+/** Read one pid's cmdline from `/proc` (NUL-separated argv) as a single joined string, or null when
+ *  it cannot be read. Exported for the recovery decision's own tests. */
+export function readProcCmdline(pid: number): string | null {
+  try {
+    const raw = fs.readFileSync(`/proc/${pid}/cmdline`, "utf8");
+    return raw.split("\u0000").filter((part) => part !== "").join(" ");
+  } catch {
+    return null;
+  }
+}
+
+/** Is `pid` a live executor OF `runId`? The cmdline must name the run id — a recycled pid is not the
+ *  executor (a pid that exists but belongs to another process is the OTHER way this could lie). */
+export function executorAlive(pid: number | null | undefined, runId: string): ExecutorLiveness {
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
+    return { alive: false, pid: null, reason: "no executor pid was recorded on the manifest" };
+  }
+  if (!fs.existsSync("/proc/self/cmdline")) {
+    // No /proc on this host: liveness cannot be read. Fail CLOSED against a second executor.
+    return { alive: true, pid, reason: `/proc is not readable on this host — executor liveness of pid ${pid} cannot be established` };
+  }
+  if (!fs.existsSync(`/proc/${pid}`)) return { alive: false, pid, reason: `/proc/${pid} no longer exists (the executor process is gone)` };
+  const cmdline = readProcCmdline(pid);
+  if (cmdline === null) {
+    return { alive: true, pid, reason: `/proc/${pid}/cmdline is unreadable — liveness cannot be established (refusing to resume under a possibly-live executor)` };
+  }
+  if (!cmdline.includes(runId)) {
+    return { alive: false, pid, reason: `pid ${pid} is alive but its cmdline does not name run ${runId} (a reused pid)` };
+  }
+  return { alive: true, pid, reason: `pid ${pid} is executing run ${runId}` };
+}
+
+/** The dangling `started` record of a phase whose attempt never COMPLETED (the phase the process
+ *  died in), or null. A record pair is identified by (phase, attempt) — never by count arithmetic. */
+export function danglingStartedPhase(run: RunManifest): RunPhaseRecord | null {
+  const completed = new Set(
+    run.phases.filter((p) => p && p.status !== "started").map((p) => `${p.phase}:${p.attempt}`),
+  );
+  for (let i = run.phases.length - 1; i >= 0; i -= 1) {
+    const p = run.phases[i];
+    if (p && p.status === "started" && !completed.has(`${p.phase}:${p.attempt}`)) return p;
+  }
+  return null;
+}
+
+/** The phase a resume must continue from: the dangling started phase, else the phase after the last
+ *  COMPLETED step in canonical order (a run killed between phases has no dangling record at all). */
+export function resumedFromPhaseOf(run: RunManifest): RunStep {
+  const dangling = danglingStartedPhase(run);
+  if (dangling) return dangling.phase;
+  let last = -1;
+  for (const p of run.phases) {
+    if (!p || p.status === "started") continue;
+    const idx = RUN_STEPS.indexOf(p.phase);
+    if (idx > last) last = idx;
+  }
+  return RUN_STEPS[Math.min(last + 1, RUN_STEPS.length - 1)];
+}
+
+export interface InterruptedRun {
+  runId: string;
+  run: RunManifest;
+  /** WHY it is judged interrupted (named: no pid / /proc gone / reused pid). */
+  reason: string;
+  /** The phase a resume continues from. */
+  resumedFromPhase: RunStep;
+}
+
+/** Every run in this workspace that is `phase:"running"` with NO live executor of that run. A
+ *  running run whose executor is alive is NOT returned (it is still in progress, not interrupted). */
+export function findInterruptedRuns(root: string): InterruptedRun[] {
+  const interrupted: InterruptedRun[] = [];
+  for (const runId of listRunIds(root)) {
+    const read = readRun(root, runId);
+    if (read.state !== "ok" || !read.run) continue;
+    const run = read.run;
+    if (run.phase !== "running") continue;
+    const liveness = executorAlive(run.executorPid, run.runId);
+    if (liveness.alive) continue;
+    interrupted.push({ runId: run.runId, run, reason: liveness.reason ?? "no live executor", resumedFromPhase: resumedFromPhaseOf(run) });
+  }
+  return interrupted;
 }
 
 // ── cancellation (a write-once FACT) ──────────────────────────────────────────────────────────
@@ -611,7 +770,21 @@ export interface RunStatusDocument {
   error: string | null;
   progress: RunProgress;
   usage: TokenReading;
+  /** The raw phase ledger (started and completed records, in write order). */
   phases: RunPhaseRecord[];
+  /** STARTED records whose attempt never completed — in-progress phases. Kept APART from the
+   *  completed set so a status reader can never print a merely-started phase as finished. */
+  pendingPhases: RunPhaseRecord[];
+  /** COMPLETED phases (legacy status-less records normalised to completed on read). */
+  completedPhases: RunPhaseRecord[];
+  /** Run-level execution count (≥2 ⇔ this manifest has been executed more than once). */
+  executionAttempts: number;
+  /** The live executor pid, or null (terminal / not started). */
+  executorPid: number | null;
+  /** The recovery fact iff this run was interrupted and resumed; null for a plain run. */
+  recovery: RunRecovery | null;
+  /** The cadence the producing mechanism declared on the manifest (AC-991); null for a hand run. */
+  refreshIntervalMinutes: number | null;
   /** The synthesis plan this run was queued with (carried so a detached child and a status reader
    *  see the same intent as the caller). */
   synthesis: SynthesisPlan;
@@ -638,6 +811,9 @@ export function buildRunStatus(root: string, runId: string): RunStatusDocument |
   const cancel = readCancel(root, runId);
   const latest = readLatest(root);
   const reportReady = run.phase === "succeeded" && report.state === "ok" && report.intact;
+  // A started record is PENDING only when its own attempt never completed (the pair is identified
+  // by phase+attempt, ⛔ not by counting records).
+  const completedPairs = new Set(run.phases.filter((p) => p.status !== "started").map((p) => `${p.phase}:${p.attempt}`));
   return {
     command: "report status",
     schema: "quay-report-status/v1",
@@ -654,6 +830,12 @@ export function buildRunStatus(root: string, runId: string): RunStatusDocument |
     progress: run.progress,
     usage: run.usage,
     phases: run.phases,
+    pendingPhases: run.phases.filter((p) => p.status === "started" && !completedPairs.has(`${p.phase}:${p.attempt}`)),
+    completedPhases: run.phases.filter((p) => p.status !== "started"),
+    executionAttempts: run.executionAttempts,
+    executorPid: run.executorPid,
+    recovery: run.recovery,
+    refreshIntervalMinutes: run.refreshIntervalMinutes,
     synthesis: run.synthesis,
     modelCalls: run.modelCalls,
     carriers: { run: read.state, report: report.state, cancel: cancel.state, latest: latest.state },
