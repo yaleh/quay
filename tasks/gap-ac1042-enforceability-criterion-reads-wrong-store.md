@@ -81,11 +81,11 @@ GOAL-926: 0 of 12 AC(s) are active/achieved        EXIT=1
 
 ## AC
 
-- [ ] `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1042 --json` 返回 `verdict: "fail"`，`reason` 含 `GOAL-926` 与「0 of 9」（⛔ 不得是 `pass`；⛔ 不得是 `not-evaluated`）——即判据在它真实的评价根上不再空转
-- [ ] 取证范围与 cwd 无关：新增 `packages/quay/test/goal-ac-enforceability-criterion.test.mjs`，用例①在 mkdtemp 的**非 git** 目录跑 criterion ⇒ exit 3（⛔ 不是 0）；用例②在含完整 store 的 git 仓库夹具跑 ⇒ 读到该 store 的读数；`node --experimental-strip-types --test packages/quay/test/goal-ac-enforceability-criterion.test.mjs` 退出码 0
-- [ ] 区间展开有独立断言：同一测试文件把 GOAL-926 正文的 `AC-1033..AC-1041` 解析为 **9 个 id**；负臂把区间写成 `AC-9001..AC-9002` ⇒ 展开数为 2 且判据对这些 id 读作「0 active」（⛔ 不得静默回落到「任何 naming AC」），退出码 0
-- [ ] 元 AC 不能充当 enforcement：hermetic 夹具中 goal 正文声明 `AC-9001..AC-9002`、store 里只有该 goal 自己的元 AC（`AC-9003`）为 active ⇒ criterion exit 1（红臂）；同夹具把 `AC-9001` 置 active ⇒ exit 0（正臂）；两臂同落该测试文件，退出码 0
-- [ ] `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1043 --json` 返回 `verdict` ∈ {`pass`,`fail`}（⛔ 不再是 `not-evaluated`）——它读 AC-1042 记录时走同一套权威根解析
+- [x] `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1042 --json` 返回 `verdict: "fail"`，`reason` 含 `GOAL-926` 与「0 of 9」（⛔ 不得是 `pass`；⛔ 不得是 `not-evaluated`）——即判据在它真实的评价根上不再空转
+- [x] 取证范围与 cwd 无关：新增 `packages/quay/test/goal-ac-enforceability-criterion.test.mjs`，用例①在 mkdtemp 的**非 git** 目录跑 criterion ⇒ exit 3（⛔ 不是 0）；用例②在含完整 store 的 git 仓库夹具跑 ⇒ 读到该 store 的读数；`node --experimental-strip-types --test packages/quay/test/goal-ac-enforceability-criterion.test.mjs` 退出码 0
+- [x] 区间展开有独立断言：同一测试文件把 GOAL-926 正文的 `AC-1033..AC-1041` 解析为 **9 个 id**；负臂把区间写成 `AC-9001..AC-9002` ⇒ 展开数为 2 且判据对这些 id 读作「0 active」（⛔ 不得静默回落到「任何 naming AC」），退出码 0
+- [x] 元 AC 不能充当 enforcement：hermetic 夹具中 goal 正文声明 `AC-9001..AC-9002`、store 里只有该 goal 自己的元 AC（`AC-9003`）为 active ⇒ criterion exit 1（红臂）；同夹具把 `AC-9001` 置 active ⇒ exit 0（正臂）；两臂同落该测试文件，退出码 0
+- [x] `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1043 --json` 返回 `verdict` ∈ {`pass`,`fail`}（⛔ 不再是 `not-evaluated`）——它读 AC-1042 记录时走同一套权威根解析
 
 ## DoD
 
@@ -93,6 +93,8 @@ GOAL-926: 0 of 12 AC(s) are active/achieved        EXIT=1
 - `git show develop:goals/AC-1042-an-active-goal-must-carry-at-least-one-enforceable-ac-every.md` 含新的根解析与「声明退出条件优先」规则；`git show develop:goals/AC-1043-ac-1042-s-active-goal-enforceability-rule-must-have-a-measur.md` 含同一根解析。
 - `git show develop:packages/quay/test/goal-ac-enforceability-criterion.test.mjs` 存在，且覆盖上面四条机械臂；对应测试泳道绿。
 - ⛔ 不得以任何方式把 AC-1042 弄绿：不 `--force` 激活 AC、不新增元 AC、不放宽 `expect`。GOAL-926 转绿只能来自 `AC-1033..AC-1041` 各自载体真实落地（各自任务承接，本任务不代写）。
+
+- 该轴仍暗,理由: 本任务只改两条 goal 记录的 criterion/expect 文本并新增一个测试文件（只 import 既有模块，无新增生产模块或依赖边），因此 L_D/L_G 不因本改动而移动、也无从由它测量。
 
 ## Touches
 
