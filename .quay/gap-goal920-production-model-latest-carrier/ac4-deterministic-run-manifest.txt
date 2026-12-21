@@ -1,0 +1,28 @@
+{
+  "runId": "rep-20261221T174022Z-1e449d",
+  "phase": "succeeded",
+  "synthesis": {
+    "source": "deterministic",
+    "role": null,
+    "limits": null
+  },
+  "usage": {
+    "actual": null,
+    "estimated": 6502028,
+    "unavailable": true,
+    "reason": "deterministic map/reduce (no model was called); no actual token reading exists",
+    "source": "estimate"
+  },
+  "latestPromotion": {
+    "moved": false,
+    "reasons": [
+      "modelSynthesis.source=\"deterministic\" — only a real Claude map/reduce may hold the formal latest",
+      "modelSynthesis.modelCalls=0 — zero launcher calls is a deterministic report",
+      "modelSynthesis.servedModel=null — the launcher reported no served model",
+      "usage.unavailable=true — an unmeasured run cannot be the formal latest",
+      "usage.actual=null is not a finite number — no actual token reading exists"
+    ]
+  },
+  "modelCalls": 0,
+  "durationMs": 3555
+}
