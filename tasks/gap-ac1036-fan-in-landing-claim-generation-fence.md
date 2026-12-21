@@ -3,7 +3,7 @@ id: gap-ac1036-fan-in-landing-claim-generation-fence
 title: fan-in 的 flip/ff 落地不以 Claim generation 为线性化点：stale/superseded generation
   仍可改 status、可进 develop；把落地授权做成 ledger CAS 一个原子域，并把测试的 inventory
   零臂改成真实交错测量（AC-1036）
-status: ready
+status: done
 labels:
   - gap
   - defect
