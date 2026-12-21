@@ -2,7 +2,7 @@
 id: gap-meta-fallbackrow
 title: goal-next fallback row must distinguish 'active goal with zero committed
   ACs' from 'the gap reading lost the goal'
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
