@@ -1,7 +1,7 @@
 ---
 id: gap-report-promotion-single-rule
 title: 周期 report-refresh 与手动 report run 必须遵守同一条 latest 晋升规则
-status: todo
+status: ready
 labels:
   - gap
 parent: null

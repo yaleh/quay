@@ -58,7 +58,8 @@ const REPO = path.resolve(HERE, "..", "..");
 
 const KERNEL_REL = "packages/quay/src/kernel/write-json-atomic.ts";
 
-/** The five `writeState` helpers named by the finding. Each must funnel through the kernel. */
+/** Every helper that writes a JSON state file, from the two findings this table pins. Each must
+ *  funnel through the kernel — there is no second implementation of the tmp+rename idiom. */
 const WRITERS = Object.freeze([
   {
     rel: "plugin/scripts/ci-runs-collect.ts",
@@ -81,6 +82,20 @@ const WRITERS = Object.freeze([
     renameAllowance: 0,
   },
   { rel: "plugin/scripts/runner-state-write.ts", renameAllowance: 0 },
+  // ── finding `semantic-dedup-scan|packages-writejsonatomic-x3` (runId
+  //    `semantic-dedup-scan-1797853071560`, verdict `real-duplication`) ─────────────────────────
+  // The kernel called itself "the ONE atomic write" while three `packages/quay` writers still
+  // re-implemented it, with DIVERGENT cleanup semantics (two left a `.tmp-…` file behind on
+  // failure, one unlinked it). All three now delegate; the kernel keeps the cleanup. `writeFileAtomic`
+  // (init/atomic-write.ts) is deliberately NOT listed: it writes raw TEXT, which a value-serializing
+  // `writeJsonAtomic` cannot express (same reasoning as ci-runs-collect's JSONL allowance above).
+  {
+    rel: "packages/quay/src/core/semantic-warmup-carriers.ts",
+    renameAllowance: 0,
+    allowWhy: "re-exports the kernel's writeJsonAtomic; its snapshot/run documents ARE JSON state",
+  },
+  { rel: "packages/quay/src/semantic/semantic-store.ts", renameAllowance: 0 },
+  { rel: "packages/quay/src/semantic/task-semantic-service.ts", renameAllowance: 0 },
 ]);
 
 /** Read a repo-relative file as CODE positions (comments blanked by the shared primitive). */
