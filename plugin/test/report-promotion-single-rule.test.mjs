@@ -45,11 +45,15 @@ import { MODEL_SYNTHESIS, replayExecuteOptions } from "./helpers/report-model-re
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 
-const {
-  executeReportRun,
-  prepareReportRun,
-  resolveExtractionNamespace,
-} = await import(mod("packages/quay/src/report/report-service.ts"));
+const { executeReportRun, prepareReportRun } = await import(
+  mod("packages/quay/src/report/report-service.ts")
+);
+// `resolveExtractionNamespace` moved out of the run-orchestration module when `report-service.ts`
+// was split (routine finding `god-package-report-entity-dense-god-file`) — read it from its own
+// sibling, the same surface every other report test uses.
+const { resolveExtractionNamespace } = await import(
+  mod("packages/quay/src/report/report-namespace.ts")
+);
 const { latestFilePath, readReport, readRun, requestCancel } = await import(
   mod("packages/quay/src/report/report-run-store.ts")
 );

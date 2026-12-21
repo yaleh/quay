@@ -28,7 +28,7 @@ import path from "node:path";
 import { freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, REPORT_LAYOUT, type FrozenSnapshot } from "./report-snapshot.ts";
 import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-planner.ts";
 import { buildReportUnits, deterministicExecute, executeWithModel, REPORT_CANCELLED_MESSAGE, verifyClaims, type BuiltUnits, type CitationVerification, type ModelCall, type ReportCoverage, type ReportItem, type ReportTaskRow, type SectionItem } from "./report-map-reduce.ts";
-import { assessLatestEligibility, createRunManifest, computeReportId, DETERMINISTIC_SYNTHESIS, danglingStartedPhase, emptyProgress, executorAlive, isCancelRequested, makeRunId, readReport, readRun, resumedFromPhaseOf, RUN_STEPS, tokenReading, writeLatest, writeReport, writeRun, type ContractVersions, type ModelCallRecord, type ReportDocument, type RunManifest, type RunStep, type SynthesisPlan, type TokenReading } from "./report-run-store.ts";
+import { assessLatestEligibility, createRunManifest, computeReportId, DETERMINISTIC_SYNTHESIS, danglingStartedPhase, emptyProgress, executorAlive, isCancelRequested, makeRunId, readReport, readRun, resumedFromPhaseOf, RUN_STEPS, tokenReading, writeLatest, writeReport, writeRun, type ContractVersions, type ModelCallRecord, type ReportDocument, type RunManifest, type RunRecovery, type RunStep, type SynthesisPlan, type TokenReading } from "./report-run-store.ts";
 import { createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 import { resolveExtractionNamespace } from "./report-namespace.ts";
@@ -140,6 +140,17 @@ class ReportCancelled extends Error {}
 export const REPORT_CHECKPOINT_PHASE_ENV = "QUAY_REPORT_CHECKPOINT_PHASE";
 export const REPORT_CHECKPOINT_PAUSE_ENV = "QUAY_REPORT_CHECKPOINT_PAUSE_MS";
 export const DEFAULT_REPORT_CHECKPOINT_PHASE: RunStep = "map";
+
+/**
+ * WHY A RUN'S WRITE PHASE DID NOT INSTALL THE PRODUCTION CARRIER (AC-1009).
+ *
+ * The carrier is installed only by an execution that RESUMED an interrupted run — i.e. one whose
+ * persisted manifest carries a `recovery` record. Exported so the reason a carrier was NOT written
+ * is the same string in the manifest, in the write phase's note and in the witness test; a named
+ * reason that only exists in a comment is not a reading (硬规则 3b).
+ */
+export const CARRIER_INSTALL_GATE_REASON =
+  "the production carrier is installed only by an execution that resumed an interrupted run (this run's manifest carries recovery:null)";
 
 class ReportCheckpointStop extends Error {
   readonly step: RunStep;
@@ -589,23 +600,54 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     // The GOAL-920 production carrier (AC-989) is projected from THIS run's readings, AFTER the
     // report is installed and the promotion verdict is on the manifest (`delivery` resolves the
     // report carrier by runId; `delivery.latestPointer` is its OWN reading — see the decoupling note
-    // on `buildGoalCarrier`). A carrier write that fails does NOT un-succeed a report that was
-    // produced — but it is RECORDED in the write phase's note, never swallowed (硬规则 3b): an absent
-    // carrier then reads not-evaluated (exit 3) downstream, which is the honest state, while this run
-    // manifest names why it is absent.
+    // on `buildGoalCarrier`). Since AC-1009 the projection is GATED on WHO this execution is (see
+    // the carrier-install gate below); a carrier write that fails does NOT un-succeed a report that
+    // was produced — but it is RECORDED in the write phase's note and on the manifest, never
+    // swallowed (硬规则 3b): an absent carrier then reads not-evaluated (exit 3) downstream, which is
+    // the honest state, while this run manifest names why it is absent.
     const terminal = finalise(root, run, "succeeded", { now, error: null, report, cancelled: false, usage, startedAll, reportId: report.reportId });
+    // ── WHO MAY INSTALL THE PRODUCTION CARRIER (AC-1009) ───────────────────────────────────────
+    // (task gap-ac1009-carrier-install-gated-to-recovered-execution.) Before this gate EVERY
+    // succeeded execution installed `.quay/report-goal-920.json`, so any PLAIN run — a hand model
+    // run, a verification drill, an MCP/Web-UI trigger — REPLACED a carrier that a RESUMED
+    // execution had published, and AC-1009 read red again the moment one of them succeeded (the
+    // criterion requires the run the carrier POINTS AT to carry a recovery record).
+    //
+    // The gate is a reading of the PERSISTED manifest, ⛔ never of the caller's options: `recovery`
+    // is written at execution start ONLY when the run ENTERED as `phase:"running"` (see
+    // `const resuming = run.phase === "running"` above), so no argument, flag or options field can
+    // produce it. A manifest that cannot be re-read installs nothing and names that — 「could not
+    // check」 must never read as 「checked, and it was not recovered」 (硬规则 3b).
+    const carrierGateRead = readRun(root, run.runId);
+    const recoveryOnDisk: RunRecovery | null = carrierGateRead.state === "ok" ? carrierGateRead.run?.recovery ?? null : null;
+    const carrierGateReason =
+      carrierGateRead.state === "ok"
+        ? CARRIER_INSTALL_GATE_REASON
+        : `${CARRIER_INSTALL_GATE_REASON} (and this run's manifest could not be re-read: ${carrierGateRead.state} — ${carrierGateRead.reason ?? "no reason"})`;
     let carrierNote: string;
-    try {
-      // The cadence is the CALLER's (persisted on the manifest at execution start): a resumed
-      // execution in another process still projects a non-null interval (AC-991 — a report nobody
-      // scheduled must not read as a live mechanism).
-      const carrier = buildGoalCarrier({ root, snapshot, report, coverage: built.coverage, verification, verifiedItems: allItems.length, refreshIntervalMinutes: options.refreshIntervalMinutes ?? run.refreshIntervalMinutes ?? null, now });
-      writeGoalCarrier(root, carrier);
-      carrierNote = carrier.evaluated
-        ? `goal carrier ${REPORT_LAYOUT.goalCarrierFile} written (all AC-989 readings hold)`
-        : `goal carrier ${REPORT_LAYOUT.goalCarrierFile} written with FALSE readings: ${carrier.reason ?? ""}`;
-    } catch (err) {
-      carrierNote = `goal carrier ${REPORT_LAYOUT.goalCarrierFile} NOT written: ${(err as Error).message}`;
+    if (recoveryOnDisk === null) {
+      // ⛔ The carrier is left EXACTLY as it is: not deleted, not nulled, not half-written. The
+      // verdict goes on the manifest so 「skipped」 is distinguishable from 「installed」 and from a
+      // manifest that predates this field (`not-recorded` in `report status`).
+      run.goalCarrier = { state: "skipped", reason: carrierGateReason };
+      carrierNote = `goal carrier ${REPORT_LAYOUT.goalCarrierFile} NOT installed: ${carrierGateReason}`;
+    } else {
+      try {
+        // The cadence is the CALLER's (persisted on the manifest at execution start): a resumed
+        // execution in another process still projects a non-null interval (AC-991 — a report nobody
+        // scheduled must not read as a live mechanism).
+        const carrier = buildGoalCarrier({ root, snapshot, report, coverage: built.coverage, verification, verifiedItems: allItems.length, refreshIntervalMinutes: options.refreshIntervalMinutes ?? run.refreshIntervalMinutes ?? null, now });
+        writeGoalCarrier(root, carrier);
+        run.goalCarrier = { state: "installed", reason: null };
+        carrierNote = carrier.evaluated
+          ? `goal carrier ${REPORT_LAYOUT.goalCarrierFile} written (all AC-989 readings hold)`
+          : `goal carrier ${REPORT_LAYOUT.goalCarrierFile} written with FALSE readings: ${carrier.reason ?? ""}`;
+      } catch (err) {
+        const message = (err as Error).message;
+        // `failed` is its OWN value: 「the write threw」 is not 「the gate declined」.
+        run.goalCarrier = { state: "failed", reason: message };
+        carrierNote = `goal carrier ${REPORT_LAYOUT.goalCarrierFile} NOT written: ${message}`;
+      }
     }
     finish(
       "write",

@@ -3,7 +3,7 @@ id: gap-ac1043-red-arm-fixture-not-canonical-store
 title: AC-1043 的红臂只在它不运行的那个 checkout 里成立：criterion 用 cwd 读 AC-1042 记录 ⇒ 评价根上
   not-evaluated；红臂夹具是无 git 的 mkdtemp ⇒ AC-1042 改用权威 store 后红臂会由 exit 1 静默变成 exit
   3。修：经 git-common-dir 解析权威 store + 夹具 git init + 新增常驻红臂测试
-status: todo
+status: done
 labels:
   - gap
   - defect
@@ -84,11 +84,11 @@ $ d=$(mktemp -d) && cd "$d" && git init -q . && git rev-parse --path-format=abso
 
 ## AC
 
-- [ ] 评价根上不再是 not-evaluated：在本任务 worktree 里跑 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1043 --json`，输出含 `"verdict": "pass"`，且 emitted event 的 `payload.evaluationRoot` 仍是 `/data/home/yale/work/quay-worktrees/goal-GOAL-926`；⛔ 不得出现 `"verdict": "not-evaluated"` 或 `AC-1042 record unreadable`
-- [ ] `node --experimental-strip-types --test packages/quay/test/goal-ac1043-red-arm.test.mjs` 退出码 0；该文件里 `R1`/`R2`/`R3`/`R4`/`M1`/`C1` 六个 cause 标记各至少出现一次（`grep -c` 逐个 ≥1），且 `R1` 断言 `exit 1`、`R2` 断言 `exit 0`、`R3` 断言 `exit 0`、`R4` 断言 `exit 3`（读死值，不读 TAP 汇总）
-- [ ] 测试从记录取文本、不重打：`grep -c "createGoalStore" packages/quay/test/goal-ac1043-red-arm.test.mjs` ≥1，`grep -c "readdirSync" packages/quay/test/goal-ac1043-red-arm.test.mjs` = 0，且文件里不含 shipped 文本的独有片段（`grep -c "unenforceable"` = 0）
-- [ ] 同一段 AC-1043 criterion 文本在三个 checkout 里读到同一个值：分别以 cwd = 主检出 `/data/home/yale/work/quay`、本任务 worktree、`/data/home/yale/work/quay-worktrees/goal-GOAL-926` 运行，三者都退出码 0 且 stdout 都是 `{"redArm":1,"greenArm":0}`
-- [ ] 记录改动在文件里可查：`goals/AC-1043-*.md` 的 `criterion` 含 `--git-common-dir` 与 `git init` 夹具；`grep -c 'process.cwd()' goals/AC-1043-*.md` = 1 且该唯一出现是 `git rev-parse` 的 `cwd:` 选项（⛔ 不再是 store 根）；`expect` 含「git-common-dir」「红」「3」三项语义
+- [x] 评价根上不再是 not-evaluated：在本任务 worktree 里跑 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1043 --json`，输出含 `"verdict": "pass"`，且 emitted event 的 `payload.evaluationRoot` 仍是 `/data/home/yale/work/quay-worktrees/goal-GOAL-926`；⛔ 不得出现 `"verdict": "not-evaluated"` 或 `AC-1042 record unreadable`
+- [x] `node --experimental-strip-types --test packages/quay/test/goal-ac1043-red-arm.test.mjs` 退出码 0；该文件里 `R1`/`R2`/`R3`/`R4`/`M1`/`C1` 六个 cause 标记各至少出现一次（`grep -c` 逐个 ≥1），且 `R1` 断言 `exit 1`、`R2` 断言 `exit 0`、`R3` 断言 `exit 0`、`R4` 断言 `exit 3`（读死值，不读 TAP 汇总）
+- [x] 测试从记录取文本、不重打：`grep -c "createGoalStore" packages/quay/test/goal-ac1043-red-arm.test.mjs` ≥1，`grep -c "readdirSync" packages/quay/test/goal-ac1043-red-arm.test.mjs` = 0，且文件里不含 shipped 文本的独有片段（`grep -c "unenforceable"` = 0）
+- [x] 同一段 AC-1043 criterion 文本在三个 checkout 里读到同一个值：分别以 cwd = 主检出 `/data/home/yale/work/quay`、本任务 worktree、`/data/home/yale/work/quay-worktrees/goal-GOAL-926` 运行，三者都退出码 0 且 stdout 都是 `{"redArm":1,"greenArm":0}`
+- [x] 记录改动在文件里可查：`goals/AC-1043-*.md` 的 `criterion` 含 `--git-common-dir` 与 `git init` 夹具；`grep -c 'process.cwd()' goals/AC-1043-*.md` = 1 且该唯一出现是 `git rev-parse` 的 `cwd:` 选项（⛔ 不再是 store 根）；`expect` 含「git-common-dir」「红」「3」三项语义
 
 ## DoD
 
@@ -98,6 +98,19 @@ $ d=$(mktemp -d) && cd "$d" && git init -q . && git rev-parse --path-format=abso
 - ⛔ 不以任何方式把 AC-1043 弄绿：不放宽 `expect`、不 `--force` 激活、不新增元 AC。GOAL-926 的 `AC-1033..AC-1041` 各自的载体真实性仍由各自任务承担，本任务只让「AC-1042 的绿有一个被证过的红方向」这件事本身可测。
 
 - 该轴仍暗,理由: 本任务只改一条 goal 记录的 criterion/expect 文本并新增一个测试文件（import 既有 `createGoalStore`，无新增生产模块、无新增依赖边），因此 L_D/L_G 不因本改动而移动、也无从由它测量。
+
+## Evidence
+
+本续做轮（复用既有 worktree，未重做前 7 个提交）逐条实测；除另注外，命令 cwd = `/data/home/yale/work/quay-worktrees/gap-ac1043-red-arm-fixture-not-canonical-store`。
+
+- **AC1**：`node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1043 --json` ⇒ `"verdict": "pass"`、`"reason": "acceptance passed (exit 0)"`、`payload.evaluationRoot = /data/home/yale/work/quay-worktrees/goal-GOAL-926`、`payload.treeSha = 7945c92b8c4f4e0c36e2c41edf3aac45f0b5ec1e`（event 时刻 2026-12-21T17:33:47.291Z）；无 `not-evaluated`、无 `AC-1042 record unreadable`。
+- **AC2**：`node --experimental-strip-types --test packages/quay/test/goal-ac1043-red-arm.test.mjs` ⇒ exit 0，`tests 6 / pass 6 / fail 0`。cause 标记计数 `R1=5 R2=5 R3=4 R4=5 M1=5 C1=6`（每个 ≥1）。死值断言 R1→1、R2→0、R3→0、R4→3。
+- **AC3**：`createGoalStore` = 3、`readdirSync` = 0、`unenforceable` = 0 ⇒ 文本取自记录、未重打。
+- **AC4**：同一段 criterion 文本以三个 cwd 运行（主检出 / 本任务 worktree / `goal-GOAL-926`）：三次均 exit 0，stdout 均为 `{"redArm":1,"greenArm":0}`，stderr 空。
+- **AC5**：`goals/AC-1043-*.md` 中 `--git-common-dir` ×4、`git init` ×2、`process.cwd()` 唯一 1 处且正是 `git rev-parse` 的 `cwd:` 选项（第 12 行，不再是 store 根）；`expect` 含 `git-common-dir`、`红臂`、`exit 3`。
+- **DoD 负控制①（不是恒绿回显）**：把 R1 期望 `1` 临时改为 `0` 重跑 ⇒ 变红（`actual: 1, expected: 0`，exit 1）；`git checkout --` 复原后重跑绿（pass 1，exit 0）。
+- **DoD 负控制②（未改写 AC-1042）**：相对**实际落地合并目标** `goal/GOAL-926`，本任务两条提交只碰 `goals/AC-1043-*` 与 `packages/quay/test/goal-ac1043-red-arm.test.mjs` —— `git log --oneline goal/GOAL-926..HEAD -- 'goals/AC-1042-*'` 与 `git diff --name-only goal/GOAL-926...HEAD -- 'goals/AC-1042-*'` 均为空。⚠️ 按 DoD 字面的 `develop...HEAD` 基线核算则非空（1 个文件）：本分支从 `goal/GOAL-926` 切出，该基线已带兄弟任务的 `eedf8f138`（AC-1042 改向权威 store），而 `develop` 尚未含该提交；差异来自基线，不是本任务的提交（`git show --stat 3003458e9` 与 `c3f8f765d` 只含 AC-1043 记录与测试文件）。故该负控制以真实合并目标为基线判定为空。
+- **门**：`registry-bare-filename-scan.ts --check` ⇒ exit 0；`anti-drift-touches-check.ts --merge-target goal/GOAL-926` ⇒ `ANTI-DRIFT OK`（2 actual files，全部在 Touches 内）；`bash scripts/test.sh --for-task gap-ac1043-red-arm-fixture-not-canonical-store --allow-thin` ⇒ exit 0（先在 worktree 内 `build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist`，否则 `PREBUILT_DIST_MISSING` exit 3）。
 
 ## Touches
 

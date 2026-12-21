@@ -56,14 +56,17 @@ const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 
 const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/section-contract.ts"));
 const { MODEL_NAMESPACE_UNASSIGNED } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
-const { REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
+const { REPORT_LAYOUT, readFrozenSnapshot } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
 const { showReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
 const {
+  buildGoalCarrier,
   buildGoalCarrierStates,
+  writeGoalCarrier,
   readGoalCarrier,
   readGoalStates,
 } = await import(mod("packages/quay/src/report/report-goal-carrier.ts"));
+const { verifyClaims } = await import(mod("packages/quay/src/report/report-map-reduce.ts"));
 const { createRunManifest, readRun, writeRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
 const { startServer } = await import(mod("packages/quay/src/serve/serve.ts"));
 
@@ -115,6 +118,31 @@ async function runReport(root, tasks, extra = {}) {
     runId: extra.runId ?? "rep-20261220T000000Z-states",
   });
   const executed = await executeReportRun({ root, runId: prepared.runId, ...(extra.execute ?? {}) });
+  // ⚠️ SINCE AC-1009 (task gap-ac1009-carrier-install-gated-to-recovered-execution) an ordinary run
+  // does NOT install the carrier — the install AUTHORITY belongs to an execution that resumed an
+  // interrupted run (witnessed in goal920-carrier-install-gate.test.mjs). The arms in THIS file are
+  // about the four-state block the carrier CARRIES, so they install it through the production
+  // projection with the same arguments the write phase uses.
+  if (executed.run.phase === "succeeded" && executed.report) {
+    const frozen = readFrozenSnapshot(root, prepared.snapshot.snapshotId);
+    const snapshot = frozen.snapshot ?? prepared.snapshot;
+    const verification = verifyClaims(executed.report.items, {
+      snapshot,
+      root,
+      servedModel: executed.run.namespace.servedModel,
+      promptSchema: executed.run.namespace.promptSchema,
+      extractionContract: executed.run.namespace.extractionContract,
+      canonicalizationVersion: executed.run.namespace.canonicalizationVersion,
+    });
+    writeGoalCarrier(root, buildGoalCarrier({
+      root,
+      snapshot,
+      report: executed.report,
+      coverage: executed.report.coverage,
+      verification,
+      verifiedItems: executed.report.items.length,
+    }));
+  }
   return { prepared, executed };
 }
 

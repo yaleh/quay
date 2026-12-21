@@ -597,7 +597,11 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
   };
 }
 
-/** Install the carrier atomically. ONE writer: the report service's write phase. */
+/** Install the carrier atomically. ONE writer: the report service's write phase — and SINCE AC-1009
+ *  only for a run that resumed an interrupted one (see the install gate in `executeReportRun`). This
+ *  function itself is gate-free on purpose: it is the primitive, and callers that are not an
+ *  execution (tests, a projection drill) must be able to install a carrier without pretending to be
+ *  a recovered run. */
 export function writeGoalCarrier(root: string, carrier: GoalReportCarrier): { path: string; written: boolean } {
   if (carrier.schema !== REPORT_GOAL_CARRIER_SCHEMA || carrier.goal !== REPORT_GOAL_CARRIER_GOAL) {
     throw new Error(`report goal carrier: refusing to write a ${String(carrier.schema)} document for goal ${String(carrier.goal)}`);

@@ -294,23 +294,20 @@ test("C — one round of the table's entry installs the carrier in a workspace t
 test("C2 — a manual report run (no schedule behind it) installs a carrier that declares NO cadence", async () => {
   const root = makeWorkspace();
   // The CLI/MCP/Web-UI path: the run is triggered by a person, so nothing declares an interval.
-  const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
-  const { resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-namespace.ts"));
-  const ns = resolveExtractionNamespace(root);
-  // The same two tasks `makeWorkspace` wrote — named, not enumerated (no directory scan here).
-  const tasks = ["fix-one", "fix-two"].map((id) => ({
-    id,
-    title: `fixture ${id}`,
-    status: "ready",
-    labels: ["gap"],
-    body: fs.readFileSync(path.join(root, "tasks", `${id}.md`), "utf8"),
-  }));
-  const prepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns.namespace, execution: "inline" });
-  await executeReportRun({ root, runId: prepared.runId });
+  // ⚠️ SINCE AC-1009 (task gap-ac1009-carrier-install-gated-to-recovered-execution) a PLAIN run does
+  // NOT install the carrier at all — the install authority belongs to an execution that resumed an
+  // interrupted run (witnessed in goal920-carrier-install-gate.test.mjs). The manual shape that
+  // installs one is the recovery entry (`--execute-run` + `--resume`) with no cadence declared, so
+  // this arm now exercises THAT path — and still asserts the interval is null, not fabricated.
+  const shot = await installOneShotCarrier(root);
   const carrier = readGoalCarrier(root);
   assert.equal(carrier.state, "ok");
+  assert.equal(carrier.carrier.runId, shot.runId, "the manual run installs its OWN carrier");
   assert.equal(carrier.carrier.refreshIntervalMinutes, null,
     "an on-demand run must not fabricate a cadence — AC-991 reads null as 「no usable interval」");
+  const manifest = (await import(mod("packages/quay/src/report/report-run-store.ts"))).readRun(root, shot.runId).run;
+  assert.equal(manifest.recovery?.state, "recovered", "AC-1009: the install authority is a resumed execution, read from the persisted manifest");
+  assert.equal(manifest.goalCarrier?.state, "installed", `the run must record the install — got ${JSON.stringify(manifest.goalCarrier)}`);
 });
 
 // ── D: NEGATIVE CONTROL — remove the assembly input, the same assertions go red ────────────────
@@ -392,17 +389,10 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
   const { entry } = table(root);
 
   // A carrier produced by something that is NOT this standing producer: fresh, evaluated:true, and
-  // declaring no cadence (exactly what a manual `quay report run` leaves behind). Its own durable
+  // declaring no cadence (exactly what a MANUAL recovered run — `--execute-run` + `--resume` —
+  // leaves behind; since AC-1009 a plain run installs nothing at all). Its own durable
   // window is deliberately already stamped, so the interval alone would answer `not-due`.
-  const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
-  const { resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-namespace.ts"));
-  const ns = resolveExtractionNamespace(root);
-  const tasks = ["fix-one", "fix-two"].map((id) => ({
-    id, title: `fixture ${id}`, status: "ready", labels: ["gap"],
-    body: fs.readFileSync(path.join(root, "tasks", `${id}.md`), "utf8"),
-  }));
-  const prepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns.namespace, execution: "inline" });
-  await executeReportRun({ root, runId: prepared.runId });
+  await installOneShotCarrier(root);
   assert.equal(readGoalCarrier(root).carrier.refreshIntervalMinutes, null, "precondition: a one-shot carrier");
   fs.writeFileSync(
     path.join(root, ".quay", "routine-last-run.json"),
@@ -421,6 +411,142 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
   // now matching), so a repeatedly-failing fix can never become a per-round duty cycle.
   const next = (await entry.run())[0];
   assert.equal(next.value.action, "current", `the bypass must be once per observation; got ${next.value.action}: ${next.reason}`);
+});
+
+// ── H2/H3: the bypass signature is an EVENT, not a VALUE (gap-ac991-cadence-bypass-consumed-by-value)
+//
+// THE DEFECT these arms exist for (measured 2026-12-21): `cadenceSignature`/`producerSignature` were
+// `String(<value>)`, so the signature could not tell 「this carrier declares no cadence」 from 「the
+// Nth one-shot run just rewrote it the same way」. The FIRST one-shot overwrite consumed the bypass
+// (`.quay/routine-last-run.json` held `"report-refresh@cadence@attempt": "null"` since
+// 2026-12-20T09:36:59Z), every later one-shot was invisible to the reader, and the producer kept
+// evaluating — `forceDueRoutines:["report-refresh"]` in its own Fact — while the undeclared carrier
+// stayed published for the whole 720m window. ⇒ the signature must include WHICH WRITE was observed
+// (the carrier's own `runId`), so each distinct overwrite arms the bypass exactly once.
+
+/** Install a ONE-SHOT carrier through a REAL execution — the shape a manual `quay report run`
+ *  leaves behind: `evaluated:true`, a real `runId`, and NO declared cadence
+ *  (`refreshIntervalMinutes:null`, AC-991's 「not a standing producer」 reading).
+ *
+ *  ⚠️ SINCE AC-1009 (task gap-ac1009-carrier-install-gated-to-recovered-execution) a PLAIN run does
+ *  NOT install the carrier: the install authority belongs to an execution that RESUMED an
+ *  interrupted run, read from the persisted manifest (witnessed arm-by-arm in
+ *  goal920-carrier-install-gate.test.mjs). So the manual shape used here is the real two-segment
+ *  one — `--execute-run` to the production checkpoint in a CHILD process, then the recovery entry in
+ *  this process with NO cadence declared. Returns the bytes it wrote, so a test can re-materialise
+ *  the SAME event and prove it does not re-arm. */
+async function installOneShotCarrier(root) {
+  const service = await import(mod("packages/quay/src/report/report-service.ts"));
+  const { readRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+  // `resolveExtractionNamespace` lives in its own sibling since `report-service.ts` was split
+  // (routine finding `god-package-report-entity-dense-god-file`) — the orchestration module only
+  // re-imports it for its own use, so read it from the namespace module directly.
+  const { resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-namespace.ts"));
+  const ns = resolveExtractionNamespace(root);
+  const prepared = service.prepareReportRun({
+    root,
+    tasks: fixtureTasks(root),
+    provider: "native",
+    namespace: ns.namespace,
+    execution: "inline",
+  });
+  const child = spawnSync(
+    process.execPath,
+    ["--no-warnings", "--experimental-strip-types", path.join(REPO_ROOT, "packages", "quay", "bin", "quay.ts"), "report", "run", "--execute-run", prepared.runId, "--root", root, "--json"],
+    { cwd: root, env: { ...process.env, [RUN_CHECKPOINT_PHASE_ENV]: RUN_CHECKPOINT_PHASE }, encoding: "utf8", timeout: 120_000, maxBuffer: 32 * 1024 * 1024 },
+  );
+  const interrupted = readRun(root, prepared.runId).run;
+  assert.equal(interrupted?.phase, "running", `checkpoint-observed: segment 1 must leave the run running (exit ${child.status}): ${child.stderr ?? ""}`);
+  const resumed = await service.resumeReportRun({ root, runId: prepared.runId });
+  assert.equal(resumed.outcome, "resumed", `${resumed.outcome}: ${resumed.result.error}`);
+  assert.equal(resumed.result.run.phase, "succeeded", resumed.result.error);
+  const read = readGoalCarrier(root);
+  assert.equal(read.state, "ok", `precondition: the one-shot carrier must be readable; got ${read.state}: ${read.reason ?? ""}`);
+  assert.equal(read.carrier.refreshIntervalMinutes, null, "precondition: a one-shot run declares no cadence");
+  assert.equal(read.carrier.runId, prepared.runId, "precondition: the carrier names the one-shot run that wrote it");
+  return { runId: prepared.runId, bytes: fs.readFileSync(path.join(root, CARRIER_REL), "utf8") };
+}
+
+test("H2 — each DIFFERENT one-shot overwrite re-arms the cadence bypass; the SAME write does not", async () => {
+  const root = makeWorkspace();
+  const { entry } = table(root);
+
+  // Round 1 — the routine installs its OWN carrier (declares 720). Read the run it names: that is
+  // the event identity the next observations must be told apart from.
+  const first = (await entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: ${first.reason}`);
+  assert.equal(first.value.action, "refreshed", `precondition: ${first.reason}`);
+  const routineRunId = readGoalCarrier(root).carrier.runId;
+  assert.equal(readGoalCarrier(root).carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES);
+
+  // …then a one-shot run overwrites it with the production defect's exact shape (null cadence).
+  const shot1 = await installOneShotCarrier(root);
+  assert.notEqual(shot1.runId, routineRunId, "a one-shot run must be a DIFFERENT event from the routine's own run");
+
+  const second = (await entry.run())[0];
+  assert.equal(second.value.action, "refreshed",
+    `a one-shot overwrite (runId ${shot1.runId}) must arm the cadence bypass; got ${second.value.action}: ${second.reason}`);
+  assert.equal(readGoalCarrier(root).carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "the round that ran is what writes the mechanism's cadence back");
+
+  // A SECOND one-shot overwrite — a different event, the SAME value (`null`). Pre-fix the signature
+  // was `"null"` for both, the first overwrite consumed it, and this round answered `not-due` for
+  // the rest of the 720m window (the measured production symptom).
+  const shot2 = await installOneShotCarrier(root);
+  assert.notEqual(shot2.runId, shot1.runId, "precondition: two distinct one-shot runs");
+  const third = (await entry.run())[0];
+  assert.equal(third.value.action, "refreshed",
+    `a SECOND distinct one-shot overwrite (runId ${shot2.runId}) must re-arm the bypass — a value-only signature lets the first write consume the whole window; got ${third.value.action}: ${third.reason}`);
+
+  // …and the SAME write does not re-arm it: re-materialise the exact bytes shot2 left (same runId,
+  // same null cadence) and the round is `not-due` (the durable window is fresh) — no self-excited
+  // per-round duty cycle, which is the bound the once-per-observation signature exists for.
+  fs.writeFileSync(path.join(root, CARRIER_REL), shot2.bytes, "utf8");
+  const repeat = (await entry.run())[0];
+  assert.equal(repeat.value.action, "not-due",
+    `the SAME write (runId ${shot2.runId}) must not re-arm the bypass; got ${repeat.value.action}: ${repeat.reason}`);
+});
+
+test("H3 — the producer-identity bypass is per WRITE too: a repeatedly-declared stale sha re-arms on a new run", async () => {
+  const root = makeWorkspace();
+  const { entry } = table(root);
+  const first = (await entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: ${first.reason}`);
+  const file = path.join(root, CARRIER_REL);
+  const pristine = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(pristine.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES, "precondition: the routine's own cadence, so ONLY the producer bypass can make a round due");
+
+  // An OLDER producer wrote this carrier: the same stale sha, but WHICH write it is differs.
+  const staleSha = "c".repeat(40);
+  assert.notEqual(staleSha, onDiskProducerSha(root));
+  const writeStale = (runId) => {
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...pristine, runId, producerBinding: { ...pristine.producerBinding, producerSha: staleSha } }, null, 1),
+      "utf8",
+    );
+    return { runId, bytes: fs.readFileSync(file, "utf8") };
+  };
+
+  const event1 = writeStale("rep-stale-event-1");
+  const roundAfter1 = (await entry.run())[0];
+  assert.equal(roundAfter1.value.action, "refreshed",
+    `the stale producer (runId ${event1.runId}) must bypass the window; got ${roundAfter1.value.action}: ${roundAfter1.reason}`);
+  assert.equal(readGoalCarrier(root).producerBindingState, "bound");
+
+  // The SAME stale sha, written again by a DIFFERENT run: pre-fix `producerSignature` was the sha
+  // alone, so the first observation consumed the bypass for a whole interval.
+  const event2 = writeStale("rep-stale-event-2");
+  const roundAfter2 = (await entry.run())[0];
+  assert.equal(roundAfter2.value.action, "refreshed",
+    `a SECOND write declaring the same stale sha (runId ${event2.runId}) must re-arm the producer bypass; got ${roundAfter2.value.action}: ${roundAfter2.reason}`);
+
+  // …and re-materialising the SAME write a third time does not re-arm it (the once-per-observation
+  // bound survives): the interval gate answers `not-due`.
+  fs.writeFileSync(file, event2.bytes, "utf8");
+  const repeat = (await entry.run())[0];
+  assert.equal(repeat.value.action, "not-due",
+    `the SAME producer observation (runId ${event2.runId}) must not re-arm the bypass; got ${repeat.value.action}: ${repeat.reason}`);
 });
 
 // ── K: the SECOND due clock (gap-meta-buildreportrefreshroutine) ────────────────────────────────

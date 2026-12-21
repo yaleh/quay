@@ -1,0 +1,13 @@
+{
+  "runId": "rep-20261221T174022Z-1e449d",
+  "evaluated": true,
+  "reason": null,
+  "generatedAt": "2026-12-21T17:40:27.930Z",
+  "delivery": {
+    "cli": true,
+    "mcp": true,
+    "webUi": true,
+    "latestPointer": false,
+    "carrier": ".quay/reports/runs/rep-20261221T174022Z-1e449d/report.json"
+  }
+}

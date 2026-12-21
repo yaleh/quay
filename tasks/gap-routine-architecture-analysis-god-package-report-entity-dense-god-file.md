@@ -54,6 +54,7 @@ extract — split report-service.ts by responsibility (run orchestration vs goal
 - 目录 scc 仍为 []：`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .` ⇒ `src — evaluated=true entitySccCount=0 directoryCycleCount=0 directoryCyclesEvaluated=true entities=1702 relations=5485`，六 scope 全 PASS；`packages/quay/test/directory-cycle.test.mjs` 13/13 绿。
 - L_G archguard: directoryCycleCount=0（六 scope 全 PASS，src entitySccCount=0）
 - 连带重锚（同一次 landing，⛔ 不留给后续轮次）：`GOAL_CARRIER_PRODUCER_REL` → `packages/quay/src/report/report-goal-carrier.ts`（写 `.quay/report-goal-920.json` 的函数搬了；绑定不跟着搬，载体 schema 变更就不再让旧载体读成 stale —— 那正是 AC-1012 存在的理由），AC-1012 的 criterion 字面量同批重锚；`carrier.delivery.readPath` → `report-readings.showReport`（含其测试断言）；两处「report/ 不能 spawn」臂的具名模块清单由 5 个扩到 9 个，新增四个模块受同一不变量覆盖。
+- 导入面回归（漏迁的一个消费者，本轮补齐）：`plugin/test/report-promotion-single-rule.test.mjs` 仍从 `report-service.ts` 取 `resolveExtractionNamespace`，而它已搬到 `report-namespace.ts` ⇒ 上一轮 fan-in suite 红（`resolveExtractionNamespace is not a function`，7 个测试全挂）。本轮改为从兄弟模块导入（与其余 16 个测试同形），该文件实跑 7/7 绿 —— 这条红是本任务的 delta 造成的，不是无关的 develop 基线红。
 
 **未清除的部分（写明失败在哪一步，⛔ 不以「已注意到」结案）** — 目录级 `tooManyEntities` 读数不会因包内拆文件而下降。archguard 的 TS god-package 判定按目录桶取值（`buildTypeScriptGodPackageMetrics` → `getPackageStats()`，entityCount 只数直接声明在该目录的文件），阈值 `minEntities=50`；`report/` 拆分前后都是 193 entities ⇒ 下一次采样仍会命中 `tooManyEntities`。清除它的唯一路径是把实体搬出该目录桶（子目录重组，且 `report-run-store.ts` 74 exports / `report-map-reduce.ts` 44 exports 等也必须一并搬，每个桶 < 50）——那是独立的重组程序、不是本 finding 的 extract，本任务的范围按 suggested action 只覆盖 extract 这一半。⇒ 本任务关闭的是「god-FILE」，不是「god-PACKAGE」。
 
@@ -62,7 +63,7 @@ extract — split report-service.ts by responsibility (run orchestration vs goal
 - [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案 —— 修掉的部分给读数（2471→725 行、73→14 exports、`entitySccCount=0 directoryCycleCount=0`）；未修掉的部分点名失败步骤（目录桶 entityCount=193 ≥ 阈值 50，包内拆文件不改变该桶计数，需子目录重组）。
 
 ## DoD
-- [x] 上面的判据实跑通过 —— 19 个 report/GOAL-920 测试文件逐个跑绿（`goal920-report-carrier` 9/9、`report-refresh-routine` 14/14、`directory-cycle` 13/13、`quay-report-webui-contract`、`quay-report-preview-ui`、`quay-report-run-recovery` 等），`npx tsc --noEmit -p packages/quay` 0 错误，`archguard-runner.ts --root .` PASS。
+- [x] 上面的判据实跑通过 —— 19 个 report/GOAL-920 测试文件逐个跑绿（`goal920-report-carrier` 9/9、`report-refresh-routine` 14/14、`directory-cycle` 13/13、`quay-report-webui-contract`、`quay-report-preview-ui`、`quay-report-run-recovery` 等），`npx tsc --noEmit -p packages/quay` 0 错误，`archguard-runner.ts --root .` PASS。第 20 个消费者 `report-promotion-single-rule` 的导入在本轮补齐后 7/7 绿。
 - [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑 —— 实现由本 worker 会话（派发链）执行；例程只产出 `.quay/routine-findings.jsonl` 的 finding 记录。
 
 ## Touches
@@ -91,6 +92,7 @@ extract — split report-service.ts by responsibility (run orchestration vs goal
 - `plugin/test/quay-report-preview.test.mjs`
 - `plugin/test/quay-report-snapshot.test.mjs`
 - `plugin/test/quay-report-webui-contract.test.mjs`
+- `plugin/test/report-promotion-single-rule.test.mjs`
 - `plugin/test/report-refresh-routine.test.mjs`
 - `plugin/test/report-state-vocabulary.test.mjs`
 - `plugin/test/semantic-report-plane-baseline.test.mjs`
@@ -100,9 +102,8 @@ extract — split report-service.ts by responsibility (run orchestration vs goal
 
 ## Blocker
 
-**2026-12-21T12:41:21.047Z — worker 未落地（exited-not-landed）**
+**2026-12-21T17:23:56.392Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=merge-develop: error: Your local changes to the following files would be overwritten by merge:
-  tasks/gap-routine-architecture-analysis-god-package-report-entity-dense-god-file.md
-Merge with strategy ort failed.
+- 未落地原因：step=suite: __PERFILE__ duration_ms=1309 plugin/test/report-promotion-single-rule.test.mjs passed=false end_ms=1797873521764 cpu_ms=1531.574 mem_peak_kb=91664 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs changed=-]
 - run_id：wk-prod-anchor
+- session_id：a71a0879-489a-4a4f-8a2f-d591a28e688a
