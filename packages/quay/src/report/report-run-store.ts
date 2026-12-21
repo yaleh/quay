@@ -571,7 +571,9 @@ export interface InterruptedRun {
 }
 
 /** Every run in this workspace that is `phase:"running"` with NO live executor of that run. A
- *  running run whose executor is alive is NOT returned (it is still in progress, not interrupted). */
+ *  running run whose executor is alive is NOT returned (it is still in progress, not interrupted).
+ *  A QUARANTINED run is never returned either — see the quarantine block below: it was already
+ *  abandoned by name, and re-returning it is exactly the permanent wedge this module removes. */
 export function findInterruptedRuns(root: string): InterruptedRun[] {
   const interrupted: InterruptedRun[] = [];
   for (const runId of listRunIds(root)) {
@@ -579,11 +581,157 @@ export function findInterruptedRuns(root: string): InterruptedRun[] {
     if (read.state !== "ok" || !read.run) continue;
     const run = read.run;
     if (run.phase !== "running") continue;
+    if (isQuarantined(root, run.runId)) continue;
     const liveness = executorAlive(run.executorPid, run.runId);
     if (liveness.alive) continue;
     interrupted.push({ runId: run.runId, run, reason: liveness.reason ?? "no live executor", resumedFromPhase: resumedFromPhaseOf(run) });
   }
   return interrupted;
+}
+
+// ── QUARANTINE: an interrupted run the producer ABANDONED (write-once FACT) ──────────────────
+//
+// `findInterruptedRuns` returns every `phase:"running"` run with no live executor. Such a run can be
+// un-resumable for a NAMED reason (its frozen snapshot is gone, its last map call is a persistent
+// `CITATION_UNKNOWN`, …). Before this block existed the standing producer's ① step threw on the
+// FIRST such run, so ONE permanently un-resumable orphan aborted EVERY round before its write phase
+// and the AC-989/AC-1012 carrier was never refreshed again
+// (`tasks/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh`).
+//
+// The quarantine is a WRITE-ONCE FACT beside the run it abandons (`quarantine.json`, the same
+// discipline as `cancel.json`) PLUS the terminal transition on the manifest. The record is NAMED —
+// reason + time + which side's resume failed + the phase it was continuing from — never a boolean
+// and never a silent delete (硬规则 3/3b): 「abandoned, for this reason」 must stay readable after
+// the fact, and 「no run」 must never be how a run stops being attempted.
+//
+// ⛔ The quarantine is NOT a judgement that the run is worthless: it is the producer saying 「I
+// tried, here is the named reason I stopped」. The carrier's own readings stay the criterion's
+// question; this only bounds the producer's recovery loop.
+
+export const REPORT_QUARANTINE_SCHEMA = "quay-report-quarantine/v1";
+
+export interface QuarantineRecord {
+  schema: typeof REPORT_QUARANTINE_SCHEMA;
+  runId: string;
+  /** WHEN the producer stopped trying to resume it (the caller's clock, ISO-8601). */
+  quarantinedAt: string;
+  /** WHICH resume attempt abandoned it. The standing producer's ① step is `orphan-resume`; the
+   *  value is an enum so a second side (a CLI `report run --resume` giving up) stays distinguishable
+   *  instead of collapsing into the same string. */
+  side: "orphan-resume";
+  /** The phase the abandoned resume was continuing from (the manifest's dangling started phase), or
+   *  `null` when the manifest recorded none. */
+  resumedFromPhase: RunStep | null;
+  /** The run's phase AT the moment of abandonment — what the resume left behind. */
+  phaseAtQuarantine: RunPhase;
+  /** WHY it was abandoned, named. ⛔ Never empty: a record without a reason is a silent delete. */
+  reason: string;
+  /** The terminal phase this record installs on the manifest. A quarantined run is never left
+   *  `running`, so `findInterruptedRuns` cannot return it again. */
+  terminalPhase: "failed";
+}
+
+/** The terminal phases of a run — ONE definition for this module. `report-service.ts` has the same
+ *  set, but importing it here would invert the dependency (the service is this store's consumer). */
+const TERMINAL_RUN_PHASES: ReadonlySet<RunPhase> = new Set<RunPhase>(["succeeded", "failed", "cancelled"]);
+
+export function quarantineFilePath(root: string, runId: string): string {
+  return path.join(runDir(root, runId), "quarantine.json");
+}
+
+export interface QuarantineRead {
+  state: CarrierState;
+  record: QuarantineRecord | null;
+  reason: string | null;
+}
+
+/** Read the write-once quarantine fact. Three states (硬规则 3b): an unparseable record is NOT
+ *  「not quarantined」 — it stays visible instead of silently re-arming a permanent wedge. */
+export function readQuarantine(root: string, runId: string): QuarantineRead {
+  const file = quarantineFilePath(root, runId);
+  if (!fs.existsSync(file)) return { state: "absent", record: null, reason: null };
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { state: "unreadable", record: null, reason: `unreadable: ${(e as Error).message}` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { state: "unreadable", record: null, reason: `unparseable JSON: ${(e as Error).message}` };
+  }
+  const rec = parsed as QuarantineRecord | null;
+  if (!rec || rec.schema !== REPORT_QUARANTINE_SCHEMA || typeof rec.runId !== "string" || typeof rec.reason !== "string" || rec.reason.trim() === "") {
+    return { state: "unreadable", record: null, reason: "not a quay-report-quarantine/v1 document carrying a named reason" };
+  }
+  return { state: "ok", record: rec, reason: null };
+}
+
+/** Is this run quarantined? A record we cannot parse counts as quarantined too: the alternative
+ *  (re-attempting it every round forever) is the permanent wedge this block exists to remove. */
+export function isQuarantined(root: string, runId: string): boolean {
+  return readQuarantine(root, runId).state !== "absent";
+}
+
+export interface QuarantineResult {
+  state: "quarantined" | "already-quarantined" | "absent" | "unreadable";
+  record: QuarantineRecord | null;
+  reason: string | null;
+  /** Did THIS call terminalise the manifest? (false ⇔ it was already terminal, or absent.) */
+  terminalised: boolean;
+}
+
+/** Abandon ONE interrupted run: persist the named fact, then terminalise the manifest.
+ *
+ *  ORDER MATTERS. The RECORD is written FIRST because it is what `findInterruptedRuns` reads to
+ *  stop returning the run — if the manifest write then fails, the run is still not re-attempted
+ *  (the safe direction: a run we gave up on must not come back as a fresh duty every round). A run
+ *  already terminal on disk keeps its phase (the resume may have finalised it as `failed` /
+ *  `cancelled`) and only gains the record.
+ *
+ *  ⛔ Never throws for an absent/unreadable run: the caller is a producer that must be able to
+ *  report 「nothing to abandon」 in its own Fact instead of dying. A blank reason DOES throw — a
+ *  quarantine with no reason is the silent delete this record exists to forbid. */
+export function quarantineInterruptedRun(
+  root: string,
+  runId: string,
+  input: { reason: string; side?: QuarantineRecord["side"]; now?: () => Date },
+): QuarantineResult {
+  const reason = String(input.reason ?? "").trim();
+  if (reason === "") throw new Error("quarantine: a NAMED reason is required (⛔ a boolean is not a record)");
+  const existing = readQuarantine(root, runId);
+  if (existing.state === "ok" && existing.record) {
+    return { state: "already-quarantined", record: existing.record, reason: null, terminalised: false };
+  }
+  const read = readRun(root, runId);
+  if (read.state !== "ok" || !read.run) {
+    return { state: read.state === "unreadable" ? "unreadable" : "absent", record: null, reason: read.reason, terminalised: false };
+  }
+  const run = read.run;
+  const now = input.now ?? (() => new Date());
+  const record: QuarantineRecord = {
+    schema: REPORT_QUARANTINE_SCHEMA,
+    runId,
+    quarantinedAt: now().toISOString(),
+    side: input.side ?? "orphan-resume",
+    resumedFromPhase: danglingStartedPhase(run)?.phase ?? null,
+    phaseAtQuarantine: run.phase,
+    reason,
+    terminalPhase: "failed",
+  };
+  writeJsonAtomic(quarantineFilePath(root, runId), record);
+  let terminalised = false;
+  if (!TERMINAL_RUN_PHASES.has(run.phase)) {
+    run.phase = "failed";
+    run.error = `quarantined: ${reason}`;
+    run.executorPid = null;
+    run.updatedAt = record.quarantinedAt;
+    writeRun(root, run);
+    terminalised = true;
+  }
+  return { state: "quarantined", record, reason: null, terminalised };
 }
 
 // ── cancellation (a write-once FACT) ──────────────────────────────────────────────────────────

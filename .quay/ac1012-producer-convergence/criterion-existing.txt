@@ -1,0 +1,35 @@
+# AC-1012 —— 判据原文 + 修复前/后两次执行（⛔ 判据未重打，逐字取自 goals/AC-1012-*.md 的 criterion 字段）
+# 采集时刻: 2026-12-21T22:19:40+08:00
+
+goal record: goals/AC-1012-goal-920-的报告载体必须绑定其生产者源码身份-载体由旧版-report-service-ts-写出时不得被读成当.md
+criterion (verbatim):
+node -e "const fs=require('fs'),cp=require('child_process');const C='.quay/report-goal-920.json';let d;try{d=JSON.parse(fs.readFileSync(C,'utf8'))}catch(e){console.error('NOT-EVALUATED: report carrier unreadable: '+e.message);process.exit(3)}const b=d.producerBinding;if(!b||typeof b!=='object'){console.error('UNMET: report carrier declares no producerBinding — a carrier written before packages/quay/src/report/report-service.ts changed is indistinguishable from a current one');process.exit(1)}let disk=null;try{disk=cp.execFileSync('git',['hash-object','packages/quay/src/report/report-service.ts'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim()}catch(e){}if(typeof b.producerSha!=='string'||!/^[0-9a-f]{40}$/.test(b.producerSha)||disk===null){console.error('NOT-EVALUATED: producer identity unreadable: producerSha='+JSON.stringify(b.producerSha)+', on-disk='+JSON.stringify(disk));process.exit(3)}if(b.producerSha!==disk){console.error('UNMET: carrier was written by report-service.ts@'+b.producerSha.slice(0,12)+' but the producer on disk is '+disk.slice(0,12)+' — re-run the refresh routine before judging any AC against it');process.exit(1)}console.log(JSON.stringify({producerSha:disk.slice(0,12),bound:true}))"
+
+$ cd /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh && <criterion>
+--- stdout ---
+{"producerSha":"d1eb12e53b57","bound":true}
+--- stderr ---
+--- exit=0 ---
+
+############ 修复前（主检出 /data/home/yale/work/quay，载体仍由旧 producer 写出）############
+
+goal record: goals/AC-1012-goal-920-的报告载体必须绑定其生产者源码身份-载体由旧版-report-service-ts-写出时不得被读成当.md
+criterion (verbatim):
+node -e "const fs=require('fs'),cp=require('child_process');const C='.quay/report-goal-920.json';let d;try{d=JSON.parse(fs.readFileSync(C,'utf8'))}catch(e){console.error('NOT-EVALUATED: report carrier unreadable: '+e.message);process.exit(3)}const b=d.producerBinding;if(!b||typeof b!=='object'){console.error('UNMET: report carrier declares no producerBinding — a carrier written before packages/quay/src/report/report-service.ts changed is indistinguishable from a current one');process.exit(1)}let disk=null;try{disk=cp.execFileSync('git',['hash-object','packages/quay/src/report/report-service.ts'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim()}catch(e){}if(typeof b.producerSha!=='string'||!/^[0-9a-f]{40}$/.test(b.producerSha)||disk===null){console.error('NOT-EVALUATED: producer identity unreadable: producerSha='+JSON.stringify(b.producerSha)+', on-disk='+JSON.stringify(disk));process.exit(3)}if(b.producerSha!==disk){console.error('UNMET: carrier was written by report-service.ts@'+b.producerSha.slice(0,12)+' but the producer on disk is '+disk.slice(0,12)+' — re-run the refresh routine before judging any AC against it');process.exit(1)}console.log(JSON.stringify({producerSha:disk.slice(0,12),bound:true}))"
+
+$ cd /data/home/yale/work/quay && <criterion>
+--- stdout ---
+--- stderr ---
+UNMET: carrier was written by report-service.ts@a269c17344f3 but the producer on disk is d1eb12e53b57 — re-run the refresh routine before judging any AC against it
+--- exit=1 ---
+
+############ 修复后（同一判据，workspace root = 本 worktree，载体由修复后的 pipeline 写出）############
+goal record: goals/AC-1012-goal-920-的报告载体必须绑定其生产者源码身份-载体由旧版-report-service-ts-写出时不得被读成当.md
+criterion (verbatim):
+node -e "const fs=require('fs'),cp=require('child_process');const C='.quay/report-goal-920.json';let d;try{d=JSON.parse(fs.readFileSync(C,'utf8'))}catch(e){console.error('NOT-EVALUATED: report carrier unreadable: '+e.message);process.exit(3)}const b=d.producerBinding;if(!b||typeof b!=='object'){console.error('UNMET: report carrier declares no producerBinding — a carrier written before packages/quay/src/report/report-service.ts changed is indistinguishable from a current one');process.exit(1)}let disk=null;try{disk=cp.execFileSync('git',['hash-object','packages/quay/src/report/report-service.ts'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim()}catch(e){}if(typeof b.producerSha!=='string'||!/^[0-9a-f]{40}$/.test(b.producerSha)||disk===null){console.error('NOT-EVALUATED: producer identity unreadable: producerSha='+JSON.stringify(b.producerSha)+', on-disk='+JSON.stringify(disk));process.exit(3)}if(b.producerSha!==disk){console.error('UNMET: carrier was written by report-service.ts@'+b.producerSha.slice(0,12)+' but the producer on disk is '+disk.slice(0,12)+' — re-run the refresh routine before judging any AC against it');process.exit(1)}console.log(JSON.stringify({producerSha:disk.slice(0,12),bound:true}))"
+
+$ cd /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh && <criterion>
+--- stdout ---
+{"producerSha":"d1eb12e53b57","bound":true}
+--- stderr ---
+--- exit=0 ---

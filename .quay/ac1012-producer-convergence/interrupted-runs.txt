@@ -1,0 +1,22 @@
+=== AC2: fixture /tmp/ac1012-evidence-DyW8z3 — 3 rounds, each leaving ONE un-resumable orphan ===
+round 1: orphan=rep-20261221T141007Z-a9fc00 newRun=rep-20261221T141007Z-03faa9 phase=succeeded
+  findInterruptedRuns BEFORE = ["rep-20261221T141007Z-a9fc00"] (count=1)
+  findInterruptedRuns AFTER  = [] (count=0)
+  quarantine record = {"schema":"quay-report-quarantine/v1","runId":"rep-20261221T141007Z-a9fc00","quarantinedAt":"2026-12-21T14:10:07.070Z","side":"orphan-resume","resumedFromPhase":"map","phaseAtQuarantine":"failed","reason":"interrupted run rep-20261221T141007Z-a9fc00 could not be resumed (resumed): frozen snapshot snap:8cb1a14f7cd99b62f76a6d3828625bbf28a191bb7854b1a2d9aa19cec5c4fc9e is absent: no frozen snapshot snap:8cb1a14f7cd99b62f76a6d3828625bbf28a191bb7854b1a2d9aa19cec5c4fc9e in this workspace","terminalPhase":"failed"}
+round 2: orphan=rep-20261221T141007Z-2c1834 newRun=rep-20261221T141007Z-b4f4cd phase=succeeded
+  findInterruptedRuns BEFORE = ["rep-20261221T141007Z-2c1834"] (count=1)
+  findInterruptedRuns AFTER  = [] (count=0)
+  quarantine record = {"schema":"quay-report-quarantine/v1","runId":"rep-20261221T141007Z-2c1834","quarantinedAt":"2026-12-21T14:10:07.603Z","side":"orphan-resume","resumedFromPhase":"map","phaseAtQuarantine":"failed","reason":"interrupted run rep-20261221T141007Z-2c1834 could not be resumed (resumed): frozen snapshot snap:8cb1a14f7cd99b62f76a6d3828625bbf28a191bb7854b1a2d9aa19cec5c4fc9e is absent: no frozen snapshot snap:8cb1a14f7cd99b62f76a6d3828625bbf28a191bb7854b1a2d9aa19cec5c4fc9e in this workspace","terminalPhase":"failed"}
+round 3: orphan=rep-20261221T141008Z-cf070d newRun=rep-20261221T141008Z-0957ab phase=succeeded
+  findInterruptedRuns BEFORE = ["rep-20261221T141008Z-cf070d"] (count=1)
+  findInterruptedRuns AFTER  = [] (count=0)
+  quarantine record = {"schema":"quay-report-quarantine/v1","runId":"rep-20261221T141008Z-cf070d","quarantinedAt":"2026-12-21T14:10:08.125Z","side":"orphan-resume","resumedFromPhase":"map","phaseAtQuarantine":"failed","reason":"interrupted run rep-20261221T141008Z-cf070d could not be resumed (resumed): frozen snapshot snap:8cb1a14f7cd99b62f76a6d3828625bbf28a191bb7854b1a2d9aa19cec5c4fc9e is absent: no frozen snapshot snap:8cb1a14f7cd99b62f76a6d3828625bbf28a191bb7854b1a2d9aa19cec5c4fc9e in this workspace","terminalPhase":"failed"}
+
+=== AC3: fixture /tmp/ac1012-evidence-PIMDn2 — call 1 abandoned by the caller-side stop grace ===
+call 1 manifest phase = running
+call 1 findInterruptedRuns = [{"runId":"rep-20261221T141009Z-5b3e5a","reason":"/proc/859646 no longer exists (the executor process is gone)"}] (count=1)
+call 2 summary phase = succeeded newRun=rep-20261221T141009Z-321b0d
+call 2 interruptedRuns = [{"runId":"rep-20261221T141009Z-5b3e5a","disposition":"resumed","reason":null,"quarantinePath":null}]
+call 2 orphan manifest phase = succeeded
+call 2 findInterruptedRuns = [] (count=0)
+carrier.runId after call 2 = rep-20261221T141009Z-321b0d
