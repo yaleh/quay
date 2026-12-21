@@ -2,7 +2,7 @@
 id: gap-meta-meta-parking-readings
 title: "meta parking reading: parkedTotal must reconcile with the four-state
   counts (terminal-marker residue is invisible)"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
