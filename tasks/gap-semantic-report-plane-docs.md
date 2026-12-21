@@ -33,14 +33,14 @@ GOAL-923 S6：角色分离后需要一份可读的文档面，让 operator 知�
 
 ## Acceptance Criteria
 
-- [ ] `node -e "const fs=require('fs');const h=fs.readFileSync('packages/quay/src/cli/help.ts','utf8');for(const s of ['semantic status','report status','semantic-extractor','report-synthesizer'])if(!h.includes(s)){console.error('missing '+s);process.exit(1)}"` exit 0。
-- [ ] `node -e "const fs=require('fs');const d=fs.readFileSync('docs/references/semantic-report-planes.md','utf8');for(const s of ['semantic-extractor','report-synthesizer','semantic status','report status'])if(!d.includes(s)){console.error('missing '+s);process.exit(1)}"` exit 0。
+- [x] `node -e "const fs=require('fs');const h=fs.readFileSync('packages/quay/src/cli/help.ts','utf8');for(const s of ['semantic status','report status','semantic-extractor','report-synthesizer'])if(!h.includes(s)){console.error('missing '+s);process.exit(1)}"` exit 0。
+- [x] `node -e "const fs=require('fs');const d=fs.readFileSync('docs/references/semantic-report-planes.md','utf8');for(const s of ['semantic-extractor','report-synthesizer','semantic status','report status'])if(!d.includes(s)){console.error('missing '+s);process.exit(1)}"` exit 0。
 
 ## DoD
 
-- [ ] help、profiles 注释、`docs/references/semantic-report-planes.md` 三处都说明两个 job role 与控制面；没有把清单复制进 CLAUDE.md。
-- [ ] 文档中的路径/命令都能在仓库里解析；没有与代码矛盾的 role 名。
-- [ ] 不改变生产行为；不新增 driver kind；不引入 raw LLM。
+- [x] help、profiles 注释、`docs/references/semantic-report-planes.md` 三处都说明两个 job role 与控制面；没有把清单复制进 CLAUDE.md。
+- [x] 文档中的路径/命令都能在仓库里解析；没有与代码矛盾的 role 名。
+- [x] 不改变生产行为；不新增 driver kind；不引入 raw LLM。
 
 ## Touches
 
@@ -50,3 +50,25 @@ GOAL-923 S6：角色分离后需要一份可读的文档面，让 operator 知�
 - docs/references/semantic-report-planes.md
 - plugin/scripts/capability-catalog-declarations.json
 - tasks/gap-semantic-report-plane-docs.md
+
+## Evidence
+
+- AC1 → exit 0（工作树内实跑）：`node -e "...help.ts..."` 对 `packages/quay/src/cli/help.ts` 的四个词条
+  （`semantic status` / `report status` / `semantic-extractor` / `report-synthesizer`）全部命中，
+  落点 = 本任务提交 bb8f48219 的 `help.ts` 两段 `── JOB / ROLE / CONTROL PLANE ──` 小节（:1135 / :1268）。
+- AC2 → exit 0（工作树内实跑）：`docs/references/semantic-report-planes.md` 四个词条全部命中；
+  该文件 146 行，仅引用路径与命令，不复制命令清单。
+- DoD1 → `plugin/.quay/profiles.yml` 的 `llm-default:` 头注释与 `roles:` 段各加一段身份说明并指向
+  `docs/references/semantic-report-planes.md`；`packages/quay/src/init.ts` 的 `upgradeProfilesCarrier`
+  注释同语义。`git diff develop...HEAD --stat -- CLAUDE.md` 为空 ⇒ 未把清单复制进 CLAUDE.md。
+- DoD2 → 文档引用的全部路径逐个 `[ -e ]` 实测存在（12/12），含 `profile-roles.ts` /
+  `semantic-warmup-carriers.ts` / `report-run-store.ts` / `model-batch-inventory.ts` / `report/` /
+  `semantic/`；命令 `quay semantic warmup status` / `quay report status` / `quay report latest` /
+  `quay driver status --all` 均在 `help.ts` 与 `cli/*.ts` 内可解析。role 名对照
+  `packages/quay/src/core/profile-roles.ts:21/86`（`semantic-extractor` / `report-synthesizer`），
+  无矛盾。
+- DoD3 → 本任务 diff 只含注释与文档（`help.ts` 字符串、`init.ts`/`profiles.yml` 注释、新增
+  `docs/references/semantic-report-planes.md`），无控制流改动；`driver-kinds.ts` 键集仍为
+  `promotion/worker/outer/quality/meta/goal`（未新增 kind）；未引入 raw LLM / HTTP completion provider。
+- L_G：该轴仍暗,理由:纯文档/注释任务，未改动模块依赖图（`packages/**` 只加帮助文本与注释），
+  L_D/L_G 无增量可读；本任务的验证据点是文档可解析性与角色名一致性，不是架构读数。
