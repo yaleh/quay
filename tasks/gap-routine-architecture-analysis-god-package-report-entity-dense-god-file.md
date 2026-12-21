@@ -97,3 +97,12 @@ extract — split report-service.ts by responsibility (run orchestration vs goal
 - `plugin/test/task-semantic-demand-assembly.test.mjs`
 - `goals/AC-1012-goal-920-的报告载体必须绑定其生产者源码身份-载体由旧版-report-service-ts-写出时不得被读成当.md`
 - `tasks/gap-routine-architecture-analysis-god-package-report-entity-dense-god-file.md`
+
+## Blocker
+
+**2026-12-21T12:41:21.047Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=merge-develop: error: Your local changes to the following files would be overwritten by merge:
+  tasks/gap-routine-architecture-analysis-god-package-report-entity-dense-god-file.md
+Merge with strategy ort failed.
+- run_id：wk-prod-anchor
