@@ -42,7 +42,7 @@ import { realpathOrResolve } from "./fs-path.ts";
 // read face: without the cache it re-read every task blob on every query (3,639 ms for 3,698 tasks
 // to return 3,371 bytes), because a ref read is content-addressed and the same blob OID always has
 // byte-identical content.
-import { loadBlobParseCache, listRefTaskBlobs, parseCatFileBatch } from "./git-blob-parse-cache.ts";
+import { loadBlobParseCache, listRefTaskBlobs, parseCatFileBatch, noteBlobCacheInProcessHit } from "./git-blob-parse-cache.ts";
 
 /** 声明 merge target 的配置键（同一个 `loop:` 段里，前者优先）。 */
 export const MERGE_TARGET_CONFIG_KEYS = ["merge_target", "fork_baseline"] as const;
@@ -294,6 +294,25 @@ export function readTaskFileAtRef(authority: ReadAuthority, taskId: string): Tas
 const TASK_READ_CACHE_FILE = "task-read-cache.json";
 const TASK_READ_CACHE_VERSION = 1;
 
+// ── 进程内 memo：**按 ref 的 commit OID 键**，不是按时间/不是按 store ───────────────────────────
+// 持久缓存文件把「整店读」的代价从 3,570 ms 的 `cat-file` 降到一次读文件 + 一次 JSON.parse；在
+// 3,699 个任务的真实库上那仍是 ~200 ms（29.5 M 字符 / 39 MB）。长驻的 MCP server 每轮查询都重复
+// 这一次 parse，纯属把同一份内容重新解一遍——而 ref 的 OID 就是内容身份：**同一个 OID ⇒ 逐字节相同
+// 的 blob ⇒ 同一个 Map**。所以进程内 memo 的键是 `resolveRefSha()` 每轮重新解析出的 sha：
+//   · ref 前进 ⇒ sha 变 ⇒ 未命中 ⇒ 重新读（**无 TTL、无 mtime 窗口**，新状态立即可见）；
+//   · 同一个 OID ⇒ 命中（内容寻址使「命中」不可能给出别的内容的答案）。
+// ⛔ 只做**读**：返回的 Map 由 `readingsForStore` 逐条投影成新的 TaskRefReading，⛔ 不原地改它。
+// ⛔ WeakMap 按 authority 对象分桶：两个不同 workspace 的 authority 各自一份，sha 相同也不会串味。
+let _filesMemo = new WeakMap<ReadAuthority, { sha: string; files: Map<string, string> }>();
+
+/** Drop the in-process ref-read memo (tests: the persistent cache's failure arms are only reachable
+ *  when the process re-reads the file — the memo is content-addressed, so it can never serve a
+ *  WRONG answer, only hide a cache-file state that a fresh process would see). */
+export function resetTaskReadFilesMemo(): void {
+  // `WeakMap` has no `clear()`; a fresh instance drops every prior entry.
+  _filesMemo = new WeakMap();
+}
+
 /** 读面缓存的 kill-switch（测试/实验缝，不是生产旋钮）。**每次调用读**，不在 import 时冻结。 */
 export function taskReadCacheEnabled(): boolean {
   return process.env.QUAY_TASK_READ_CACHE !== "0";
@@ -323,6 +342,17 @@ export function readTaskFilesAtRef(
   if (authority.gitRoot === null || authority.relTasksDir === null) {
     return { kind: "not-evaluated", reason: "tasks-dir-not-in-ref", refSha: null };
   }
+  // 进程内 memo（见上）：同一个 commit OID ⇒ 同一份内容 ⇒ 同一个 Map。⛔ 在 `ls-tree` 之前命中——
+  // sha 不变时树也不可能变，再列一次只是重复同一次内容身份查询。
+  // ⛔ memo 与持久缓存共用一个 kill-switch（`QUAY_TASK_READ_CACHE=0`）：负控制要还原的是**整个
+  // 缓存层**（每次整店重读），只关掉文件而留着 memo，会让「缓存回退」这条判据取不到假。
+  const enabled = taskReadCacheEnabled();
+  const memo = enabled ? _filesMemo.get(authority) : undefined;
+  if (memo !== undefined && memo.sha === sha) {
+    // Report the hit, so a memoized poll is distinguishable from a cold one (硬规则 3b).
+    noteBlobCacheInProcessHit(memo.files.size);
+    return { kind: "ok", files: memo.files, refSha: sha };
+  }
   const blobs = listRefTaskBlobs(authority.gitRoot, authority.relTasksDir, sha);
   if (blobs === null) return { kind: "not-evaluated", reason: "ref-read-failed", refSha: null };
   const files = loadBlobParseCache<string>(
@@ -333,7 +363,7 @@ export function readTaskFilesAtRef(
       ids: "all",
       cacheFileName: TASK_READ_CACHE_FILE,
       version: TASK_READ_CACHE_VERSION,
-      enabled: taskReadCacheEnabled(),
+      enabled,
       maxBytes: taskReadCacheMaxBytes(),
       // 这一层的缓存值是**原始文本**（投影由 store 的 parse()/toViewModel() 做，插件层用自己的
       // frontmatterStatus）。⛔ 不在这里 parse：两个消费方的投影不同，缓存原始字节才能同时服务。
@@ -341,5 +371,6 @@ export function readTaskFilesAtRef(
     },
     blobs,
   );
+  if (enabled) _filesMemo.set(authority, { sha, files });
   return { kind: "ok", files, refSha: sha };
 }

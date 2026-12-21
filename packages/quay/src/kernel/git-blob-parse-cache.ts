@@ -190,6 +190,14 @@ export function resetBlobCacheReadings(): void {
   _lastReading = null;
 }
 
+/** Record a hit served WITHOUT touching the cache file — a caller that memoizes the ref read in
+ *  process (keyed by commit OID) still has to report what the read was, or "no file read" would be
+ *  the only distinguishable state and a memoized poll would be indistinguishable from a cold one
+ *  (硬规则 3b). */
+export function noteBlobCacheInProcessHit(entries: number): void {
+  noteReading("hit", null, entries, "in-process-memo");
+}
+
 function noteReading(state: BlobCacheState, file: string | null, entries = 0, detail: string | null = null): void {
   _lastReading = { state, file, entries, detail };
 }
