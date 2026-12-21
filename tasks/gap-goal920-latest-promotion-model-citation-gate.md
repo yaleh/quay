@@ -73,8 +73,9 @@ goal_ac: AC-1004
 - [x] 载体解耦两方向都有读数：deterministic run 的 carrier = `evaluated:true` + `delivery.{cli,mcp,webUi}:true` + `delivery.latestPointer:false`；同一 workspace 的 model-seam run = `delivery.latestPointer:true`；且 AC-989 自己的 criterion 在 deterministic carrier 上仍 exit 0。
 - [x] `grep -rn "latest" plugin/scripts/report-refresh-routine.ts` 无 `readLatest`/`latestPointer` 消费者（该 routine 只读 carrier 的 `evaluated`）；若发现别的消费者，逐处列出并说明未受影响（硬规则 5b：贴命中数与前 3 条内容）。
 - [ ] （**已拆出**：生产载体半边归 `gap-goal920-production-model-latest-carrier`，`depends_on: gap-report-map-call-output-reliability`。⛔ 本任务不再判它。）
-- [ ] `node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` exit 0；`node --experimental-strip-types plugin/scripts/ready-pool-check.ts --root . --targeted gap-goal920-latest-promotion-model-citation-gate` 的 `targeted_promotion` **被评估**（`found:true`）且 `reason` 具名（`status-<x>`，`<x>` 为当时真实状态）；`unsatisfiableUnannotatedAc.hits`、`prosePrereqGap.refs` 均为空。贴逐字输出。
+- [ ] `node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` exit 0；`node --experimental-strip-types plugin/scripts/ready-pool-check.ts --root . --targeted gap-goal920-latest-promotion-model-citation-gate` 的 `targeted_promotion` **被评估**（`found:true`）且 `reason` 具名（`status-<x>`，`<x>` 为当时真实状态）。贴逐字输出。
   **为什么不再要求 `eligible:true`**（人 2026-12-21 裁定）：`buildTargetedPromotion`（`ready-pool-check.ts:2984`）对任何 `status !== "todo"` 的任务**第一件事就返回** `eligible:false, reason:"status-<x>"`。执行本任务时它必然已是 `ready`/`needs-human` ⇒ `eligible:true` 在原理上取不到真值，是**恒假判据**（硬规则 4c 的「恒假」失败形态）。改写后的判据要求「字段被评估且拒因具名」，两个方向都可取假。
+  ⛔ 本 AC **不再**判 `unsatisfiableUnannotatedAc` / `prosePrereqGap`（人 2026-12-21 裁定，沿用同一条理由）：这两个字段**只存在于 `candidates[]`**，而 `needs-human` 任务不在候选集里（实测 `--targeted` 输出的 `targeted_promotion` 只有 `id/found/status/eligible/floor_independent/reason/pool/floor/cap` 九个键、`excluded:[]`）⇒ 它们对本任务是 **not-evaluated**。写成「均为空」是假读数（硬规则 3b：读不懂 ≠ 合格）。
 - [x] `scripts/test.sh --for-task gap-goal920-latest-promotion-model-citation-gate --allow-thin` 绿（贴 suite 读数行），touched `.ts` 的静态/类型 lane 无红。
 
 ## Definition of Done
@@ -157,6 +158,22 @@ ok 4 - unvalidated-empty-report-cannot-move-latest
 
 ### 暗轴（ADR-007）
 - L_G archguard: scopes=6 evaluated=6 entitySccCount=0 directoryCycleCount=0 verdict=PASS（`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root .` exit 0）
+
+### 2026-12-21 合并 `develop` 后复验（AC1–AC6 + AC9）
+
+**合并**：`git merge develop` ⇒ `ecd3b3044`。两处冲突都是**加法**，两侧全保留：`report-run-store.ts` 的 `RunManifest`（HEAD 的 `latestPromotion?` + develop 的 `executionAttempts`/`executorPid`/`recovery`/`refreshIntervalMinutes`）、`report-service.ts` 的 `finish("write", …)`（develop 的 `writeAttempt` 第 2 参 + HEAD 的 `promotionNote` 并入 note）。合并后 `npx tsc --noEmit -p packages/quay/` ⇒ **exit 0**。
+
+**AC1/AC2/AC3**：`node --test --test-reporter=tap plugin/test/quay-report-latest-complete-only.test.mjs` ⇒ **exit 0**，`# pass 4  # fail 0`，逐字含 `# Subtest: deterministic-zero-model-cannot-move-latest` 与 `# Subtest: unvalidated-empty-report-cannot-move-latest`。
+
+**AC4**：`node --test --test-reporter=tap plugin/test/quay-report-snapshot.test.mjs plugin/test/quay-report-preview.test.mjs plugin/test/goal920-report-carrier.test.mjs plugin/test/report-refresh-routine.test.mjs` ⇒ **exit 0**，`# pass 31  # fail 0`（合并前为 23，develop 带入了 8 条新用例）。
+
+**AC5**：`.quay/ac1004-evidence/carrier-decoupling.mjs` ⇒ exit 0。deterministic run：`latestPromotion={"moved":false,"reasons":[5 条具名]}`、carrier `evaluated:true`、`delivery={"cli":true,"mcp":true,"webUi":true,"reportReadable":true,"latestPointer":false}`，AC-989 criterion 在该 carrier 上 exit 0；model-seam run：`latestPromotion={"moved":true,"reasons":[]}`、`modelSynthesis={"source":"model","modelCalls":2,"servedModel":"v4.1flash"}`、`delivery.latestPointer:true`。
+
+**AC6**：`grep -rn "latest" plugin/scripts/report-refresh-routine.ts` ⇒ **1 命中**（合并前 0）。逐字：`plugin/scripts/report-refresh-routine.ts:354: *       phase installs the immutable report, moves `latest`, and projects the AC-989 carrier with` —— 是**注释**，不是消费者（该 routine 仍只读 carrier 的 `evaluated`）。零计数对照：同一谓词打在 `packages/quay/src/report/report-service.ts` 上 ⇒ **62** 命中（前 3 条：`:11` write 相位注释、`:18` failed 注释、`:83` `latestPreview,`）⇒ 谓词确实会命中，1 是真读数。
+
+**AC9**：`bash scripts/test.sh --for-task gap-goal920-latest-promotion-model-citation-gate --allow-thin` ⇒ **exit 0**，读数行 `ℹ tests 125 / ℹ pass 125 / ℹ fail 0 / ℹ duration_ms 28580.904948`，`tmp-root-telemetry: … leaked=0 evaluated=true`。
+
+**AC8 实测**：`task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` ⇒ exit 0（`N/A legacy (no schema marker)`，1 total / 1 N/A-legacy / 0 fail）；`ready-pool-check.ts --root . --targeted gap-goal920-latest-promotion-model-citation-gate` ⇒ `targeted_promotion={"id":"gap-goal920-latest-promotion-model-citation-gate","found":true,"status":"needs-human","eligible":false,"floor_independent":true,"reason":"status-needs-human","pool":0,"floor":20,"cap":5}`。**AC8 按新写法已满足，但未勾** —— 留给人裁定是否随本任务一起收口。
 
 ## Touches
 
