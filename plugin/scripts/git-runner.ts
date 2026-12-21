@@ -131,12 +131,28 @@ export function headExists(root: string): boolean | null {
   return false;
 }
 
+/** The largest committed blob {@link showFile} will read. ONE policy, deliberately NOT a per-caller
+ *  knob: four HEAD-file baseline readers (`checker-mechanical-spine-check` / `import-graph-check` /
+ *  `sh-census-check` / `shipped-set-rules`) each carried their own `git show HEAD:<rel>` with
+ *  mutually inconsistent maxBuffer/stdio (semantic-dedup-scan finding `plugin-readheadbaseline-x4`,
+ *  runId `semantic-dedup-scan-1797853071560`; the newest of them raised no buffer at all and let
+ *  git's `fatal: path … does not exist in 'HEAD'` reach stderr of every scoped-gate log). The
+ *  ceiling stays above the spawnSync default on purpose: an over-buffer read is `status: -1`, which
+ *  folds into "no committed baseline yet" — i.e. a silently-raised bootstrap, not a visible failure. */
+const SHOW_FILE_MAX_BUFFER = 16 * 1024 * 1024;
+
 /** The committed text of `rel` at `ref` (`git show <ref>:<rel>`). `null` = the blob is not there
  *  OR the read could not be performed — the same fold as `revParseSha`, and the ratchet checkers
  *  treat it identically ("no committed baseline yet" ⇒ bootstrap), which is only reachable after
- *  `headExists` already returned true. */
+ *  `headExists` already returned true.
+ *
+ *  Both streams are PIPED (the runner's `spawnSync` captures them), never inherited: for the
+ *  bootstrap state git prints a `fatal:` line that says exactly what this function is allowed to
+ *  return as `null`, so printing it would put a scary, indistinguishable-from-error line in every
+ *  gate log for an explicitly allowed state. Callers parse the returned text; each keeps its own
+ *  schema validation — that is schema, not this seam. */
 export function showFile(root: string, ref: string, rel: string): string | null {
-  const r = git(root, ['show', `${ref}:${rel}`]);
+  const r = git(root, ['show', `${ref}:${rel}`], { maxBuffer: SHOW_FILE_MAX_BUFFER });
   return r.status === 0 ? r.stdout : null;
 }
 
