@@ -1,7 +1,7 @@
 ---
 id: AC-1017
 title: GOAL-923 的周期与手动 report 路径必须遵守同一条 latest 晋升规则
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: |-
@@ -23,4 +23,10 @@ origin: 用户 2026-12-20 授权创建 GOAL-923；对应 T5
   `runReportPipeline` 调 `executeReportRun` 不传 model seam，周期刷新是 deterministic
   且会移动 latest；手动 `report run --model` 才走模型。
 activatedAt: 2026-12-20T04:50:29.409Z
+statusLog:
+  - at: 2026-12-21T13:21:30.314Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
