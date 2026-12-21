@@ -102,3 +102,11 @@ GOAL-926: 0 of 12 AC(s) are active/achieved        EXIT=1
 - `goals/AC-1043-ac-1042-s-active-goal-enforceability-rule-must-have-a-measur.md`
 - `packages/quay/test/goal-ac-enforceability-criterion.test.mjs`
 - `tasks/gap-ac1042-enforceability-criterion-reads-wrong-store.md`
+
+## Blocker
+
+**2026-12-21T16:55:49.185Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=doc-face-done-sync: propagateDocBranchToDevelop failed (doc→develop ff-only ∧ semantic fallback both failed)
+- run_id：wk-prod-anchor
+- session_id：7ee2ee8d-1596-45c6-bb69-7542a8b43150
