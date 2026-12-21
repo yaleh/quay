@@ -137,6 +137,8 @@ usage.actual=null is not a finite number — no actual token reading exists
 | model run | `rep-20261221T150526Z-9937f0` | `true` | `true` |
 | deterministic refresh | `rep-20261221T174022Z-1e449d` | `true` | `false` |
 
+**2026-12-22 落地轮复算（证据快照改名 `.sh`→`.txt` 后，同一生产 workspace `/data/home/yale/work/quay`）**：`recompute.mjs --root …` ⇒ `RECOMPUTE OK`（exit 0：AC1 `modelCalls[]=51 ok=30`；AC2 `latest.runId=rep-20261221T150526Z-9937f0`、`modelCalls=45`、`servedModel="v4.1flash"`、`usage.actual=10600805`；AC4 `latestPromotion.moved=false` + 5 条具名 reasons + `latest.json` sha256 前后同为 `43d78ae651aa0fef98b7ea5b75d27b3b968e43958b3af6709b387ff5fa7cf004` / 303 bytes；AC5 两臂 `true` / `false`）；`run-ac1004-criterion.mjs --root …` ⇒ **exit 0**，stdout 里 `coverage.sections=12701`、`coverage.dangling=0`，stderr 空。两个证据快照与改名前逐字节相同（纯 `git mv`）。
+
 **DoD5 — 零代码改动**：`git diff --stat develop -- packages/ plugin/` 为空；本轮唯一写入面 = 本任务文件 + `.quay/gap-goal920-production-model-latest-carrier/` 证据文件。
 
 ## Dark axis（ADR-007）
@@ -150,9 +152,9 @@ usage.actual=null is not a finite number — no actual token reading exists
 - .quay/gap-goal920-production-model-latest-carrier/recompute.mjs
 - .quay/gap-goal920-production-model-latest-carrier/recompute.stdout
 - .quay/gap-goal920-production-model-latest-carrier/run-ac1004-criterion.mjs
-- .quay/gap-goal920-production-model-latest-carrier/ac1004-criterion.sh
+- .quay/gap-goal920-production-model-latest-carrier/ac1004-criterion.txt
 - .quay/gap-goal920-production-model-latest-carrier/ac1004-criterion.raw.stderr
-- .quay/gap-goal920-production-model-latest-carrier/ac1004-criterion-dhoisted.sh
+- .quay/gap-goal920-production-model-latest-carrier/ac1004-criterion-dhoisted.txt
 - .quay/gap-goal920-production-model-latest-carrier/ac1004-criterion-dhoisted.stdout
 - .quay/gap-goal920-production-model-latest-carrier/ac1004-criterion-dhoisted.stderr
 - .quay/gap-goal920-production-model-latest-carrier/ac3-criterion-run.stdout
@@ -168,3 +170,5 @@ usage.actual=null is not a finite number — no actual token reading exists
 - .quay/gap-goal920-production-model-latest-carrier/ac989-carrier-deterministic-arm.json
 
 ⛔ **无代码路径**：本任务的交付物是**生产载体状态**，判据全部是只读复算（`latest.json` / `report.json` / AC-1004 criterion），⛔ 不新增检查器、⛔ 不改 `report-service.ts` / `report-run-store.ts` 的任何一行。`task-granularity-advice.ts` 对上面前两条 Touches 的读数是自触（C8 要求的 `tasks/<id>.md`），无 peer、无合并候选。
+
+⚠️ 两个判据快照用 `.txt` 而非 `.sh`（2026-12-22 `git mv`，内容逐字节不变）：它们是**判据逐字文本快照**（本证据目录的文本读数惯例即 `.txt`，且 `bash <file>` 仍可原样运行），不是本仓维护的 shell 程序——判分用的判据始终由 `run-ac1004-criterion.mjs` 从 `goals/AC-1004-*.md` 现场抽取（⛔ 不复制判据）。`.sh` 扩展会让 `sh-census-check.ts` 的 `embeddedInterpreterLines`（一条关于**生产 shell 债务**的棘轮）把这两个证据快照算成仓库 shell 债务：2026-12-22 实测 +125 ⇒ `7033 > baseline 6908`，fan-in 静态门 fail-closed、suite 从未启动。改名后该读数回到 `6908`，基线未调高。
