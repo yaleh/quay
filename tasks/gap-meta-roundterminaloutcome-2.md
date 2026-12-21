@@ -2,7 +2,7 @@
 id: gap-meta-roundterminaloutcome-2
 title: A quality-driver round whose only non-verified fact is a routine's
   not-due reading must not read as a failed round
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
