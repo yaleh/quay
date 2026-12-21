@@ -8,7 +8,8 @@
 //   map      deterministic aggregation, or the injected model seam, per planned batch
 //   reduce   the planned reduce levels (each consumes the PREVIOUS level's output only)
 //   verify   re-derive every citation from the frozen snapshot + store
-//   write    persist the immutable report, then the `latest` pointer, then the run's terminal state
+//   write    persist the immutable report, THEN move the `latest` pointer only if the report
+//            passes `assessLatestEligibility` (AC-1004), then the run's terminal state
 //
 // No phase after `freeze` reads the live store. That is the mechanical guarantee behind 「task
 // changes during generation cannot produce a mixed-instant report」: the store is read exactly once.
@@ -70,6 +71,7 @@ import {
   type SectionItem,
 } from "./report-map-reduce.ts";
 import {
+  assessLatestEligibility,
   computePreviewRevisionId,
   createRunManifest,
   computeReportId,
@@ -727,7 +729,22 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     const writeAttempt = begin("write");
     const written = writeReport(root, report);
     run.progress.sectionsCovered = built.coverage.sections;
-    writeLatest(root, { runId: run.runId, reportId: report.reportId, snapshotId: snapshot.snapshotId }, now);
+    // ── THE FORMAL POINTER IS GATED ON THE REPORT DOCUMENT (AC-1004) ────────────────────────────
+    // `assessLatestEligibility` reads the PERSISTED report (the very document `writeReport` just
+    // installed), never `wantModel`/`synthesisPlan`: the criterion is about what the report CARRIES,
+    // and an in-memory intention does not survive into the carrier a reader opens. A report that
+    // fails the gate is still a LEGAL PRODUCT — the run stays `succeeded` and its `report.json` is on
+    // disk — it simply is not the formal latest. The verdict (and every named reason) is recorded on
+    // the manifest so 「the pointer did not move」 is distinguishable from 「this run never ran」
+    // (硬规则 3b): `latestPromotion.moved:false` + named reasons, not a silent no-op.
+    const promotion = assessLatestEligibility(report);
+    if (promotion.eligible) {
+      writeLatest(root, { runId: run.runId, reportId: report.reportId, snapshotId: snapshot.snapshotId }, now);
+    }
+    run.latestPromotion = { moved: promotion.eligible, reasons: promotion.reasons };
+    const promotionNote = promotion.eligible
+      ? "latest moved"
+      : `latest NOT moved: ${promotion.reasons.join("; ")}`;
     // ── THE RUN IS FINALISED BEFORE THE CARRIER IS PROJECTED FROM IT ───────────────────────────
     // The carrier's `states` block (AC-1006) is a CROSS-READ against THIS run's manifest: its
     // `failure` must agree with `phase`, its `cancellation` with `cancelRequestedAt`, its `usage`
@@ -738,10 +755,12 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     // `latest` pointer, the write-phase record and the returned manifest are unchanged.
     //
     // The GOAL-920 production carrier (AC-989) is projected from THIS run's readings, AFTER the
-    // report and its `latest` pointer are installed (delivery resolves the pointer). A carrier write
-    // that fails does NOT un-succeed a report that was produced — but it is RECORDED in the write
-    // phase's note, never swallowed (硬规则 3b): an absent carrier then reads not-evaluated (exit 3)
-    // downstream, which is the honest state, while this run manifest names why it is absent.
+    // report is installed and the promotion verdict is on the manifest (`delivery` resolves the
+    // report carrier by runId; `delivery.latestPointer` is its OWN reading — see the decoupling note
+    // on `buildGoalCarrier`). A carrier write that fails does NOT un-succeed a report that was
+    // produced — but it is RECORDED in the write phase's note, never swallowed (硬规则 3b): an absent
+    // carrier then reads not-evaluated (exit 3) downstream, which is the honest state, while this run
+    // manifest names why it is absent.
     const terminal = finalise(root, run, "succeeded", { now, error: null, report, cancelled: false, usage, startedAll, reportId: report.reportId });
     let carrierNote: string;
     try {
@@ -759,8 +778,8 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     finish(
       "write",
       writeAttempt,
-      phaseTokens("none", estimated, null, "the immutable report + the latest pointer + the AC-989 carrier; no model call"),
-      `report ${report.reportId} (${written.created ? "created" : "already present"}); ${carrierNote}`,
+      phaseTokens("none", estimated, null, "the immutable report + the gated latest pointer + the AC-989 carrier; no model call"),
+      `report ${report.reportId} (${written.created ? "created" : "already present"}); ${promotionNote}; ${carrierNote}`,
     );
     return terminal;
   } catch (err) {
@@ -920,6 +939,15 @@ export async function resumeReportRun(options: ExecuteRunOptions): Promise<Resum
 // the same reportId for the same workspace; its runtime half (`reportReadable`, `latestPointer`) is
 // measured here. A surface that stops reading the shared carrier reds that test instead of silently
 // flipping a boolean (硬规则 4 — a value that cannot fail is not a measurement).
+//
+// ⚠️ `delivery.{cli,mcp,webUi}` and `delivery.latestPointer` are TWO readings and must stay apart
+// (AC-1004). The first three say 「the three surfaces resolve this run's report carrier」 (by runId);
+// `latestPointer` says 「this report is the FORMAL latest」. They used to be folded together, which
+// worked only while every succeeded run moved the pointer. Once the promotion gate stopped
+// deterministic runs from moving it, that fold would have made every refresh-run carrier read
+// `delivery.*=false` — i.e. the standing `report-refresh-routine` would have reported `failed`
+// forever for doing exactly the right thing. The delivery criterion was never 「it holds the
+// pointer」; it was 「CLI, MCP and Web UI read the same carrier」.
 
 export const REPORT_GOAL_CARRIER_SCHEMA = "quay-report-goal-carrier/v1";
 export const REPORT_GOAL_CARRIER_GOAL = "GOAL-920";
@@ -1335,9 +1363,19 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
     return Boolean(entry) && typeof entry.module === "string" && entry.module !== "" && entry.readers.includes("showReport");
   };
   const delivery: GoalCarrierDelivery = {
-    cli: declared("cli") && reportReadable && latestPointer,
-    mcp: declared("mcp") && reportReadable && latestPointer,
-    webUi: declared("webUi") && reportReadable && latestPointer,
+    // ── TWO INDEPENDENT READINGS, DELIBERATELY NOT FOLDED INTO ONE (AC-1004 decoupling) ────────
+    // `delivery.{cli,mcp,webUi}` answers AC-989's question: do the three surfaces read the SAME
+    // report carrier (by runId, through the shared readers)? That is true for ANY readable report —
+    // including a deterministic refresh run, whose carrier must stay `evaluated:true` so the
+    // standing `report-refresh-routine` keeps reporting a live carrier.
+    // `delivery.latestPointer` answers a DIFFERENT question: does this report hold the FORMAL
+    // pointer? Since the promotion gate (AC-1004) a deterministic run writes its report WITHOUT
+    // moving `latest`, so this reading is genuinely `false` on such a run — folding it back into the
+    // three surfaces would make the refresh chain read `failed` forever. Neither reading is loosened:
+    // `reportReadable` still fails on a missing/hash-mismatched report.
+    cli: declared("cli") && reportReadable,
+    mcp: declared("mcp") && reportReadable,
+    webUi: declared("webUi") && reportReadable,
     carrier: reportReadable ? `${REPORT_LAYOUT.runsDir.split(path.sep).join("/")}/${report.runId}/report.json` : "",
     readPath: "report-service.showReport",
     reportReadable,
@@ -1403,7 +1441,7 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
   if (namespaceContractMismatch.length > 0) failures.push(`report.namespace disagrees with report.contract on ${namespaceContractMismatch.map((k) => `${k} (${JSON.stringify(reportBlock.namespace[k])} != ${JSON.stringify(reportBlock.contract[k])})`).join(", ")}`);
   if (!citationsValidated) failures.push(`citationsValidated=false (evaluated ${verification.evaluated}, checked ${verification.checked}/${options.verifiedItems}, invalid ${verification.invalid.length})`);
   for (const surface of DELIVERY_SURFACE_NAMES) {
-    if (!delivery[surface]) failures.push(`delivery.${surface}=false (readable ${reportReadable}, latestPointer ${latestPointer}, declared ${declared(surface)})`);
+    if (!delivery[surface]) failures.push(`delivery.${surface}=false (reportReadable ${reportReadable}, declared ${declared(surface)}) — the surface cannot resolve this run's report carrier`);
   }
 
   // ── THE FOUR RUN STATES, READ BACK FROM THE TERMINAL MANIFEST ────────────────────────────────
