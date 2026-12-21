@@ -2,7 +2,7 @@
 id: gap-meta-handlerstatefor
 title: goal_ac 载体为 needs-human 时 handler 必须点名该载体，而不是报 absent（AC-1004 已重复 44
   轮、AC-1020 已 38 轮）
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate

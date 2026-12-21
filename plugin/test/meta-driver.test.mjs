@@ -3110,10 +3110,12 @@ test('attachDivergenceHandlers(goal_ac): 在办任务 ⇒ worker/healthy|stalled
     attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-OTHER', 't-other', 'ready')])[0].handler,
     { kind: 'none', state: 'absent' },
   );
-  // ⑥ needs-human 是停放（处理者是人，不是在办）⇒ 不构成 worker 流水线的处理者。
+  // ⑥ needs-human 是停放（处理者是人，不是在办）⇒ ⛔ 不构成 worker 流水线的处理者；
+  //    但⛔ 也不得报 none/absent =「没人管」：handler 必须点名那条 needs-human 载体
+  //    （gap-meta-handlerstatefor：state=parked + carrier={taskId,status}）。
   assert.deepEqual(
     attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-T', 't-park', 'needs-human')])[0].handler,
-    { kind: 'none', state: 'absent' },
+    { kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } },
   );
   // ⑦ 链接读数读不懂（null）⇒ 独立取值 unreadable（⛔ 不与 absent =「确实没人管」同形）。
   assert.deepEqual(attachDivergenceHandlers(activeFailing(), on, null)[0].handler, { kind: 'none', state: 'unreadable' });
@@ -3122,6 +3124,74 @@ test('attachDivergenceHandlers(goal_ac): 在办任务 ⇒ worker/healthy|stalled
     attachDivergenceHandlers([hDiv('AC-T', 'pass-but-unflipped')], on, [liveLink('AC-T', 't-live', 'ready')])[0].handler.kind,
     'goal',
   );
+});
+
+// ── needs-human 载体必须被点名（gap-meta-handlerstatefor）──────────────────────────────────────────
+// 缺陷原样：AC-1004 / AC-1020 的 `goal_ac` 载体分别是 status:needs-human 的既有任务，而 handler 仍报
+// {kind:'none',state:'absent'}（=「没人管」）⇒ probe 每轮只能重复同一条「由人裁定」建议（44 / 38 轮），
+// 且说不出对象是谁。⛔ 修法不是把 needs-human 说成 worker（它不派发），而是给它独立取值 parked +
+// 具名 carrier：同一谓词的两个方向都要能取假（needs-human ⇒ 点名；done / 无链接 / 读不懂 ⇒ 不点名）。
+test('handler(needs-human 载体): 点名该载体（parked + carrier）；done/无链接/读不懂不跟着变', () => {
+  const activeFailing = (id = 'AC-T') => computeDivergences([
+    { id, title: null, goal: 'GOAL-T', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+  ]);
+  const on = [{ kind: 'worker', running: true, staleSecs: 5 }];
+  const link = (ac, taskId, status) => ({ ac, taskId, status });
+  const handlerOf = (links, divs = activeFailing()) => attachDivergenceHandlers(divs, on, links)[0].handler;
+
+  // ① 正臂：needs-human ⇒ 独立取值 parked + 具名 carrier（⛔ 不是 absent，⛔ 不是 worker）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-park', 'needs-human')]), {
+    kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' },
+  });
+  // ② 取假臂（同一谓词、只换载体状态）：done ⇒ 仍是 absent，且⛔ 不带 carrier（「已结束的载体」不是在等人）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-done', 'done')]), { kind: 'none', state: 'absent' });
+  // ③ 无链接 ⇒ absent（既有语义不变）。
+  assert.deepEqual(handlerOf([]), { kind: 'none', state: 'absent' });
+  // ④ 负控制：在办载体仍是 worker/healthy + taskId，⛔ 不得被贴成 parked（防「一律 parked」的过度修复）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-live', 'ready')]), { kind: 'worker', state: 'healthy', taskId: 't-live' });
+  // ⑤ 读不懂（null）⇒ unreadable，⛔ 不冒充 parked（「没读成」与「停在人手上」处置相反）。
+  assert.deepEqual(attachDivergenceHandlers(activeFailing(), on, null)[0].handler, { kind: 'none', state: 'unreadable' });
+  // ⑥ 同一 AC 同时有在办载体与 needs-human 载体 ⇒ 在办者优先（正在被落地才是正确的处理者）。
+  assert.deepEqual(
+    handlerOf([link('AC-T', 't-park', 'needs-human'), link('AC-T', 't-live', 'todo')]),
+    { kind: 'worker', state: 'healthy', taskId: 't-live' },
+  );
+  // ⑦ 换一条 AC 的 needs-human 载体不得给本 AC 认领（按位置判定，⛔ 不按「有 needs-human 就 parked」）。
+  assert.deepEqual(handlerOf([link('AC-OTHER', 't-park', 'needs-human')]), { kind: 'none', state: 'absent' });
+  // ⑧ 摘要必须随取值变：absent 与 parked 是不同结论（不进摘要 ⇒ 结论变化不会被唤醒）。
+  const base = mkReadings('pass', 'n1');
+  const withState = (handler) => ({ ...base, divergences: [{ ...base.divergences[0], handler }] });
+  assert.notEqual(
+    readingsDigest(withState({ kind: 'none', state: 'absent' })),
+    readingsDigest(withState({ kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } })),
+    'absent 与 parked 必须产出不同摘要',
+  );
+});
+
+// 端到端同 AC 判据：链接不是手工构造的，而是从真实 `tasks/*.md` 的 `goal_ac` 读出来的。
+test('collectGoalAcTasks + handler: 真实 needs-human 任务的链接 ⇒ parked carrier；在办载体照旧 worker', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-human-held-handler-'));
+  fs.mkdirSync(path.join(root, 'tasks'));
+  const write = (name, text) => fs.writeFileSync(path.join(root, 'tasks', name), text, 'utf8');
+  write('t-needs-human.md', '---\nid: t-needs-human\nstatus: needs-human\ngoal_ac: AC-H\n---\n## 背景\nwaiting on a ruling\n');
+  write('t-live.md', '---\nid: t-live\nstatus: ready\ngoal_ac: AC-L\n---\n## 背景\nordinary\n');
+  try {
+    const r = collectGoalAcTasks(root);
+    assert.equal(r.evaluated, true, '任务目录可读 ⇒ evaluated:true');
+    const routed = attachDivergenceHandlers(
+      computeDivergences([
+        { id: 'AC-H', title: null, goal: 'GOAL-H', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+        { id: 'AC-L', title: null, goal: 'GOAL-L', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+      ]),
+      [{ kind: 'worker', running: true, staleSecs: 5 }],
+      r.links,
+    );
+    assert.deepEqual(routed[0].handler,
+      { kind: 'none', state: 'parked', carrier: { taskId: 't-needs-human', status: 'needs-human' } },
+      '真实任务读出的 needs-human 链接必须被 handler 点名（AC-1004/AC-1020 的形态）');
+    assert.deepEqual(routed[1].handler, { kind: 'worker', state: 'healthy', taskId: 't-live' },
+      '负控制：同一份读数里的在办载体仍派生 worker（⛔ 不得整体变成 parked）');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('collectGoalAcTasks: 读顶层 goal_ac + status；读不出是独立取值（⛔ 不与「没有链接」同形）', () => {
