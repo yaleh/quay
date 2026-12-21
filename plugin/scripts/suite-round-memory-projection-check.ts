@@ -473,7 +473,7 @@ interface CliOptions {
   json: boolean;
 }
 
-function parseCli(argv: string[]): CliOptions {
+function parseCli(argv: string[]): CliOptions | null {
   let root = process.cwd();
   let window: number | "all" = "all";
   let ledgerPath: string | undefined;
@@ -485,9 +485,11 @@ function parseCli(argv: string[]): CliOptions {
     switch (a) {
       case "--help":
       case "-h":
+        // ⛔ Do NOT terminate the process from in here: this file writes its verdict to stdout, and a
+        // same-tick exit truncates pipe writes (gap-ac305-sh-census-json-pipe-exit-truncation). Return
+        // `null` = "help was served"; `main` then sets `process.exitCode` and lets Node flush + end.
         process.stdout.write(usage() + "\n");
-        process.exit(EXIT_PASS);
-        break;
+        return null;
       case "--check":
         break; // documented check mode; the command is always read-only
       case "--root":
@@ -534,13 +536,14 @@ function formatRow(c: RowCheck): string {
 }
 
 export function main(argv: string[]): number {
-  let opts: CliOptions;
+  let opts: CliOptions | null = null;
   try {
     opts = parseCli(argv);
   } catch (e) {
     process.stderr.write(`suite-round-memory-projection-check: ${e instanceof Error ? e.message : String(e)}\n${usage()}\n`);
     return EXIT_USAGE;
   }
+  if (opts === null) return EXIT_PASS; // --help: usage already written
   const result = runCheck({
     root: opts.root,
     window: opts.window,
@@ -577,5 +580,7 @@ export function main(argv: string[]): number {
 }
 
 if (isDirectEntry(import.meta, undefined, "suite-round-memory-projection-check")) {
-  process.exit(main(process.argv.slice(2)));
+  // `process.exitCode` + natural exit (⛔ not an in-tick `process.exit`): the JSON verdict above goes
+  // to stdout, which is a PIPE for real consumers — exiting in the same tick truncates it.
+  process.exitCode = main(process.argv.slice(2));
 }
