@@ -27,6 +27,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import type { WarmupTarget } from "../semantic/task-semantic-service.ts";
 import type { SemanticJobProvenance } from "./profile-roles.ts";
 
@@ -189,14 +190,12 @@ export function warmupJournalFile(root: string, runId: string): string {
   return path.join(warmupRunDir(root, runId), "journal.jsonl");
 }
 
-/** The ONE atomic-rewrite helper for this carrier family (snapshot/run documents are rewritten at
- *  a phase boundary; a torn file must never be observable). */
-export function writeJsonAtomic(file: string, value: unknown): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
-  fs.renameSync(tmp, file);
-}
+/** Snapshot/run documents are rewritten at a phase boundary, so a torn file must never be
+ *  observable — they go through the kernel's ONE atomic JSON write (hard rule 5b; finding
+ *  `semantic-dedup-scan|packages-writejsonatomic-x3`). Re-exported, not re-implemented: this
+ *  module's import surface (and `cli/semantic-warmup.ts`'s `export *`) stays unchanged, while the
+ *  body — including the temp-file cleanup on failure — has exactly one home. */
+export { writeJsonAtomic };
 
 export function appendWarmupJournal(root: string, runId: string, record: WarmupJournalRecord): void {
   const file = warmupJournalFile(root, runId);

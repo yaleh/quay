@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-proposal-convergence-record-readers
 title: "semantic-dedup-scan: 102-token bodies are byte-identical (ENOENT ->
   exists:false, JSON.parse success/corrupt handling) apart from which path
   accessor they call."
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
