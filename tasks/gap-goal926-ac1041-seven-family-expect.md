@@ -32,4 +32,5 @@ AC-1041 的 `expect` 只说 "all required positive/negative cases"，不可判�
 
 ## Touches
 
+- tasks/gap-goal926-ac1041-seven-family-expect.md
 - goals/AC-1041-complete-real-project-multi-checkout-pre-merge-validation.md
