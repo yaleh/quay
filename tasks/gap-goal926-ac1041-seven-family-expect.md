@@ -2,7 +2,7 @@
 id: gap-goal926-ac1041-seven-family-expect
 title: AC-1041 的 expect 必须逐族定义「all required positive/negative cases」的七族读数（不写
   GOAL-926 正文）
-status: todo
+status: ready
 labels:
   - gap
   - test
