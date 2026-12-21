@@ -1,9 +1,9 @@
 ---
 id: gap-goal926-exit-conditions-effectiveness-prerequisite
-title: GOAL-926 充分性 insufficient 未变（语义判官在在域 3 条仪表 AC 上实跑 158948ms 的确定判决）：退出条件点名的
-  AC-1033..AC-1041 九条全为 draft、九个载体全缺席且六条无任何生产任务，AC-1041 的七族定义只落在 goal/GOAL-926
-  上、对权威 store 不可见 ⇒ 提 option (b)：退出条件追加「生效面与可判定性前置」子句，⛔ 不新增 AC、⛔ 不翻任何状态、⛔ 不写
-  goal store
+title: GOAL-926 充分性 insufficient 未变：退出条件点名的九条判据里仍有六条
+  draft（AC-1033/1037/1038/1039/1040/1041）因载体缺席进不了在域集合，且这六条载体无任何开放任务承接，AC-1041
+  的七族定义只落在 goal/GOAL-926 上、对权威 store 不可见 ⇒ 提 option (b)：退出条件追加「生效面与可判定性前置」子句，⛔
+  不新增 AC、⛔ 不翻任何状态、⛔ 不写 goal store
 status: needs-human
 labels:
   - gap
