@@ -1,7 +1,7 @@
 ---
 id: gap-goal925-worker-and-fanin-attempt-join-audit
 title: GOAL-925 worker 退出边界与 fan-in attempt 关联语义审计
-status: ready
+status: done
 labels:
   - gap
   - investigation
