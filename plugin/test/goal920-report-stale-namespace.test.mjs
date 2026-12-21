@@ -128,6 +128,14 @@ function seed(root, tasks, namespace) {
 async function runReport(root, tasks, namespace, runId) {
   const prepared = prepareReportRun({ root, tasks, provider: "native", namespace, runId });
   const executed = await executeReportRun({ root, runId: prepared.runId });
+  // ⚠️ SINCE AC-1009 (task gap-ac1009-carrier-install-gated-to-recovered-execution) an ordinary run
+  // does NOT install the carrier — the install AUTHORITY belongs to an execution that resumed an
+  // interrupted run (witnessed in goal920-carrier-install-gate.test.mjs). The arms in THIS file are
+  // about the CONTENT of the projection (the namespace it publishes, the objects it agrees with), so
+  // they install it through the production projection below, with the run's own report document.
+  if (executed.run.phase === "succeeded" && executed.report) {
+    writeGoalCarrier(root, reprojectCarrier(root, executed.report));
+  }
   return { prepared, executed };
 }
 

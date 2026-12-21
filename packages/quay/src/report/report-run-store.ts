@@ -257,7 +257,20 @@ export interface RunManifest {
    *  existed says nothing about the pointer, and reading its absence as 「not moved」 would be a
    *  fabricated reading (硬规则 3b). */
   latestPromotion?: { moved: boolean; reasons: string[] };
+  /** WHAT HAPPENED TO THE GOAL-920 PRODUCTION CARRIER IN THIS RUN'S WRITE PHASE (AC-1009). The
+   *  carrier may be installed ONLY by an execution that resumed an interrupted run, so a plain
+   *  succeeded run records `skipped` + a NAMED reason instead of silently leaving the old carrier
+   *  in place (硬规则 3b: 「skipped」 must not look like 「installed」). `failed` is kept APART from
+   *  `skipped`: 「the gate declined」 and 「the write threw」 are different facts about different
+   *  writers. ⛔ ABSENT is not `skipped`: a manifest written before this field existed says nothing
+   *  about the carrier, and folding that absence into `skipped` would fabricate a verdict. */
+  goalCarrier?: { state: GoalCarrierInstallState; reason: string | null };
 }
+
+/** The three states a run's own write phase can record for the production carrier (see
+ *  `RunManifest.goalCarrier`). Reading a manifest that carries none of them is 「not recorded」 —
+ *  a fourth value, never folded into `skipped` (硬规则 3b). */
+export type GoalCarrierInstallState = "installed" | "skipped" | "failed";
 
 export interface ReportDocument {
   schema: typeof REPORT_DOC_SCHEMA;
@@ -1142,6 +1155,10 @@ export interface RunStatusDocument {
   recovery: RunRecovery | null;
   /** The cadence the producing mechanism declared on the manifest (AC-991); null for a hand run. */
   refreshIntervalMinutes: number | null;
+  /** The production-carrier verdict this run's write phase recorded (AC-1009), read from the
+   *  manifest. `not-recorded` is its OWN value: a manifest written before the install gate existed
+   *  carries no verdict, and reading that absence as `skipped` would fabricate one (硬规则 3b). */
+  goalCarrier: { state: GoalCarrierInstallState | "not-recorded"; reason: string | null };
   /** The synthesis plan this run was queued with (carried so a detached child and a status reader
    *  see the same intent as the caller). */
   synthesis: SynthesisPlan;
@@ -1193,6 +1210,12 @@ export function buildRunStatus(root: string, runId: string): RunStatusDocument |
     executorPid: run.executorPid,
     recovery: run.recovery,
     refreshIntervalMinutes: run.refreshIntervalMinutes,
+    // A legacy manifest (written before AC-1009's gate) carries no verdict: say so by name instead
+    // of reusing one of the three recorded states.
+    goalCarrier: run.goalCarrier ?? {
+      state: "not-recorded",
+      reason: `this manifest carries no goalCarrier verdict (it was written before the install gate existed): nothing here says whether ${REPORT_LAYOUT.goalCarrierFile} was installed`,
+    },
     synthesis: run.synthesis,
     modelCalls: run.modelCalls,
     carriers: { run: read.state, report: report.state, cancel: cancel.state, latest: latest.state },

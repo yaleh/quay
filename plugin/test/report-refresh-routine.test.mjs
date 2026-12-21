@@ -294,22 +294,20 @@ test("C — one round of the table's entry installs the carrier in a workspace t
 test("C2 — a manual report run (no schedule behind it) installs a carrier that declares NO cadence", async () => {
   const root = makeWorkspace();
   // The CLI/MCP/Web-UI path: the run is triggered by a person, so nothing declares an interval.
-  const { prepareReportRun, executeReportRun, resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-service.ts"));
-  const ns = resolveExtractionNamespace(root);
-  // The same two tasks `makeWorkspace` wrote — named, not enumerated (no directory scan here).
-  const tasks = ["fix-one", "fix-two"].map((id) => ({
-    id,
-    title: `fixture ${id}`,
-    status: "ready",
-    labels: ["gap"],
-    body: fs.readFileSync(path.join(root, "tasks", `${id}.md`), "utf8"),
-  }));
-  const prepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns.namespace, execution: "inline" });
-  await executeReportRun({ root, runId: prepared.runId });
+  // ⚠️ SINCE AC-1009 (task gap-ac1009-carrier-install-gated-to-recovered-execution) a PLAIN run does
+  // NOT install the carrier at all — the install authority belongs to an execution that resumed an
+  // interrupted run (witnessed in goal920-carrier-install-gate.test.mjs). The manual shape that
+  // installs one is the recovery entry (`--execute-run` + `--resume`) with no cadence declared, so
+  // this arm now exercises THAT path — and still asserts the interval is null, not fabricated.
+  const shot = await installOneShotCarrier(root);
   const carrier = readGoalCarrier(root);
   assert.equal(carrier.state, "ok");
+  assert.equal(carrier.carrier.runId, shot.runId, "the manual run installs its OWN carrier");
   assert.equal(carrier.carrier.refreshIntervalMinutes, null,
     "an on-demand run must not fabricate a cadence — AC-991 reads null as 「no usable interval」");
+  const manifest = (await import(mod("packages/quay/src/report/report-run-store.ts"))).readRun(root, shot.runId).run;
+  assert.equal(manifest.recovery?.state, "recovered", "AC-1009: the install authority is a resumed execution, read from the persisted manifest");
+  assert.equal(manifest.goalCarrier?.state, "installed", `the run must record the install — got ${JSON.stringify(manifest.goalCarrier)}`);
 });
 
 // ── D: NEGATIVE CONTROL — remove the assembly input, the same assertions go red ────────────────
@@ -391,16 +389,10 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
   const { entry } = table(root);
 
   // A carrier produced by something that is NOT this standing producer: fresh, evaluated:true, and
-  // declaring no cadence (exactly what a manual `quay report run` leaves behind). Its own durable
+  // declaring no cadence (exactly what a MANUAL recovered run — `--execute-run` + `--resume` —
+  // leaves behind; since AC-1009 a plain run installs nothing at all). Its own durable
   // window is deliberately already stamped, so the interval alone would answer `not-due`.
-  const { prepareReportRun, executeReportRun, resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-service.ts"));
-  const ns = resolveExtractionNamespace(root);
-  const tasks = ["fix-one", "fix-two"].map((id) => ({
-    id, title: `fixture ${id}`, status: "ready", labels: ["gap"],
-    body: fs.readFileSync(path.join(root, "tasks", `${id}.md`), "utf8"),
-  }));
-  const prepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns.namespace, execution: "inline" });
-  await executeReportRun({ root, runId: prepared.runId });
+  await installOneShotCarrier(root);
   assert.equal(readGoalCarrier(root).carrier.refreshIntervalMinutes, null, "precondition: a one-shot carrier");
   fs.writeFileSync(
     path.join(root, ".quay", "routine-last-run.json"),
@@ -432,21 +424,38 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
 // stayed published for the whole 720m window. ⇒ the signature must include WHICH WRITE was observed
 // (the carrier's own `runId`), so each distinct overwrite arms the bypass exactly once.
 
-/** Install a ONE-SHOT carrier through the real prepare+execute path — the shape a manual
- *  `quay report run` leaves behind: `evaluated:true`, a real `runId`, and NO declared cadence
- *  (`refreshIntervalMinutes:null`, AC-991's 「not a standing producer」 reading). Returns the bytes
- *  it wrote, so a test can re-materialise the SAME event and prove it does not re-arm. */
+/** Install a ONE-SHOT carrier through a REAL execution — the shape a manual `quay report run`
+ *  leaves behind: `evaluated:true`, a real `runId`, and NO declared cadence
+ *  (`refreshIntervalMinutes:null`, AC-991's 「not a standing producer」 reading).
+ *
+ *  ⚠️ SINCE AC-1009 (task gap-ac1009-carrier-install-gated-to-recovered-execution) a PLAIN run does
+ *  NOT install the carrier: the install authority belongs to an execution that RESUMED an
+ *  interrupted run, read from the persisted manifest (witnessed arm-by-arm in
+ *  goal920-carrier-install-gate.test.mjs). So the manual shape used here is the real two-segment
+ *  one — `--execute-run` to the production checkpoint in a CHILD process, then the recovery entry in
+ *  this process with NO cadence declared. Returns the bytes it wrote, so a test can re-materialise
+ *  the SAME event and prove it does not re-arm. */
 async function installOneShotCarrier(root) {
-  const { prepareReportRun, executeReportRun, resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-service.ts"));
-  const ns = resolveExtractionNamespace(root);
-  const prepared = prepareReportRun({
+  const service = await import(mod("packages/quay/src/report/report-service.ts"));
+  const { readRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+  const ns = service.resolveExtractionNamespace(root);
+  const prepared = service.prepareReportRun({
     root,
     tasks: fixtureTasks(root),
     provider: "native",
     namespace: ns.namespace,
     execution: "inline",
   });
-  await executeReportRun({ root, runId: prepared.runId });
+  const child = spawnSync(
+    process.execPath,
+    ["--no-warnings", "--experimental-strip-types", path.join(REPO_ROOT, "packages", "quay", "bin", "quay.ts"), "report", "run", "--execute-run", prepared.runId, "--root", root, "--json"],
+    { cwd: root, env: { ...process.env, [RUN_CHECKPOINT_PHASE_ENV]: RUN_CHECKPOINT_PHASE }, encoding: "utf8", timeout: 120_000, maxBuffer: 32 * 1024 * 1024 },
+  );
+  const interrupted = readRun(root, prepared.runId).run;
+  assert.equal(interrupted?.phase, "running", `checkpoint-observed: segment 1 must leave the run running (exit ${child.status}): ${child.stderr ?? ""}`);
+  const resumed = await service.resumeReportRun({ root, runId: prepared.runId });
+  assert.equal(resumed.outcome, "resumed", `${resumed.outcome}: ${resumed.result.error}`);
+  assert.equal(resumed.result.run.phase, "succeeded", resumed.result.error);
   const read = readGoalCarrier(root);
   assert.equal(read.state, "ok", `precondition: the one-shot carrier must be readable; got ${read.state}: ${read.reason ?? ""}`);
   assert.equal(read.carrier.refreshIntervalMinutes, null, "precondition: a one-shot run declares no cadence");

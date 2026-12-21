@@ -8,9 +8,17 @@
 // (not-evaluated) every round no matter what landed. The carrier is now a projection of a real
 // report run's own readings, written by the SAME write phase that publishes the report.
 //
+// ⚠️ SINCE AC-1009 (task gap-ac1009-carrier-install-gated-to-recovered-execution) that write phase
+// installs it ONLY for a run that resumed an interrupted one — the install AUTHORITY is a reading of
+// the persisted manifest, and `goal920-carrier-install-gate.test.mjs` witnesses it. The arms below
+// are about the carrier's CONTENT, so they install it through the service's exported projection
+// primitives (`buildGoalCarrier` + `writeGoalCarrier`) with the same arguments the write phase uses;
+// ⛔ no arm here is evidence that an ordinary run installs the carrier.
+//
 // THE ARMS (each names the claim it settles):
-//   A  PRODUCTION WRITE + CRITERION PASS — a real report run over a two-task workspace installs
-//      `.quay/report-goal-920.json`; its `report.snapshotHash` IS the frozen snapshot's id (verified
+//   A  PRODUCTION WRITE + CRITERION PASS — a real report run over a two-task workspace projects
+//      `.quay/report-goal-920.json` (via the service's own primitives, see the AC-1009 note above);
+//      its `report.snapshotHash` IS the frozen snapshot's id (verified
 //      against the snapshot file on disk), and the AC-989 criterion EXTRACTED FROM THE GOAL RECORD
 //      (not retyped here) exits 0 in that workspace.
 //   B  EMPTY WORKSPACE ⇒ NOT-EVALUATED — with no report run there is no carrier, and the same
@@ -55,10 +63,13 @@ const {
   validateReport,
   readGoalCarrier,
   isGoalCarrierDocument,
+  buildGoalCarrier,
+  writeGoalCarrier,
   GOAL_CARRIER_PRODUCER_REL,
   REPORT_DELIVERY_SURFACES,
   REPORT_GOAL_CARRIER_GOAL,
 } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { verifyClaims } = await import(mod("packages/quay/src/report/report-map-reduce.ts"));
 
 const AC989_REL = "goals/AC-989-quay-task-extraction-and-full-history-report-production-carr.md";
 
@@ -130,6 +141,40 @@ function onDiskProducerSha(root) {
   return res.stdout.trim();
 }
 
+/** Project a finished run onto the GOAL-920 carrier through the SERVICE'S EXPORTED PRIMITIVES —
+ *  exactly the arguments its write phase uses — because SINCE AC-1009 an ordinary run does NOT
+ *  install the carrier: the install AUTHORITY belongs to an execution that resumed an interrupted
+ *  run (task gap-ac1009-carrier-install-gated-to-recovered-execution, witnessed arm-by-arm in
+ *  `goal920-carrier-install-gate.test.mjs`). The arms in THIS file are about the carrier's CONTENT
+ *  (AC-989's readings, AC-1004's pointer decoupling, AC-1012's producer binding), so they must be
+ *  able to install one without pretending to be a recovered execution. */
+function installCarrier(root, prepared, executed, refreshIntervalMinutes = null) {
+  assert.ok(executed.report, "installCarrier needs a succeeded run's report");
+  // The frozen snapshot is read BACK FROM DISK, exactly as the write phase does: frozen snapshots
+  // are immutable and keyed by id, so a second `prepareReportRun` over the SAME tasks yields the
+  // same id while its in-memory copy carries a NEWER `frozenAt` than the file the run read.
+  const snapshot = readFrozenSnapshot(root, prepared.snapshot.snapshotId).snapshot ?? prepared.snapshot;
+  const verification = verifyClaims(executed.report.items, {
+    snapshot,
+    root,
+    servedModel: executed.run.namespace.servedModel,
+    promptSchema: executed.run.namespace.promptSchema,
+    extractionContract: executed.run.namespace.extractionContract,
+    canonicalizationVersion: executed.run.namespace.canonicalizationVersion,
+  });
+  const carrier = buildGoalCarrier({
+    root,
+    snapshot,
+    report: executed.report,
+    coverage: executed.report.coverage,
+    verification,
+    verifiedItems: executed.report.items.length,
+    refreshIntervalMinutes,
+  });
+  writeGoalCarrier(root, carrier);
+  return carrier;
+}
+
 async function runReport(root, tasks, extra = {}) {
   const prepared = prepareReportRun({
     root,
@@ -141,6 +186,11 @@ async function runReport(root, tasks, extra = {}) {
     ...(extra.synthesis ? { synthesis: extra.synthesis } : {}),
   });
   const executed = await executeReportRun({ root, runId: prepared.runId, ...(extra.execute ?? {}) });
+  // A succeeded run's readings are what the carrier projects; the install itself is done by the
+  // primitive above (see its comment — AC-1009 moved the AUTHORITY, not the projection).
+  if (executed.run.phase === "succeeded" && executed.report) {
+    installCarrier(root, prepared, executed, extra.refreshIntervalMinutes ?? null);
+  }
   return { prepared, executed };
 }
 
