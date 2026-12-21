@@ -100,9 +100,8 @@ extract — split report-service.ts by responsibility (run orchestration vs goal
 
 ## Blocker
 
-**2026-12-21T12:41:21.047Z — worker 未落地（exited-not-landed）**
+**2026-12-21T17:23:56.392Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=merge-develop: error: Your local changes to the following files would be overwritten by merge:
-  tasks/gap-routine-architecture-analysis-god-package-report-entity-dense-god-file.md
-Merge with strategy ort failed.
+- 未落地原因：step=suite: __PERFILE__ duration_ms=1309 plugin/test/report-promotion-single-rule.test.mjs passed=false end_ms=1797873521764 cpu_ms=1531.574 mem_peak_kb=91664 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs,plugin/test/report-promotion-single-rule.test.mjs changed=-]
 - run_id：wk-prod-anchor
+- session_id：a71a0879-489a-4a4f-8a2f-d591a28e688a
