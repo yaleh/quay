@@ -37,13 +37,15 @@ AC-1004 criterion 当场 **exit 1**，5 条 UNMET：2 条属闸门（witness 缺
 
 `depends_on: gap-report-map-call-output-reliability`——那份任务的 AC7 正是「真实 model run 成功」，与本任务共用同一次生产 run。⛔ 不在它之前跑：会重复付模型费且必然失败。
 
-**本轮新增依赖（2026-12-22，实测后加）**：`depends_on: gap-meta-ac-1004-goal-920`——AC3 要求「AC-1004 criterion 整体 exit 0」，而该 criterion 在**成功路径**上抛 `ReferenceError: D is not defined`（`const D` 声明在 `else{}` 块内，末尾汇总 `console.log` 在块外引用它）⇒ 判据结构上不可能 exit 0。该 goal 记录的自有修复任务就是 `gap-meta-ac-1004-goal-920`（`ready`，Touches 含 `goals/AC-1004-*.md`）。⛔ 本任务不代改它（Touches 不含该文件，且「不在同一个面重复修」）。**缺的就是那一条修复；它落地后本任务的 AC3 即可复算为 exit 0。**
+**本轮新增依赖（2026-12-22，实测后加）**：`depends_on: gap-meta-ac-1004-goal-920`——AC3 要求「AC-1004 criterion 整体 exit 0」，而该 criterion 在**成功路径**上抛 `ReferenceError: D is not defined`（`const D` 声明在 `else{}` 块内，末尾汇总 `console.log` 在块外引用它）⇒ 判据结构上不可能 exit 0。该 goal 记录的自有修复任务就是 `gap-meta-ac-1004-goal-920`（Touches 含 `goals/AC-1004-*.md`）。⛔ 本任务不代改它（Touches 不含该文件，且「不在同一个面重复修」）。
+
+**2026-12-22 更新：`gap-meta-ac-1004-goal-920` 已 done，goal record 的 criterion 已把 `let D=null;` 提到块外（断言一字未改）；本任务 AC3 现场复算 ⇒ exit 0，见 Evidence AC3。**
 
 ## AC
 
 - [x] AC1｜**前置读数在场。** 贴 `depends_on` 任务 AC7 的读数：那份 run 的 `run.json` 中 `phase === "succeeded"`、`modelSynthesis.source === "model"`、`modelCalls > 0`。前置未达成 ⇒ 本任务保持未勾并逐字写明缺什么（⛔ 不以「前置任务已 done」代替该读数）。——**已达成**，见 Evidence AC1（附字段名纠偏：`run.json` 的键是 `synthesis` + `modelCalls[]` + `progress.modelCalls`；`modelSynthesis` 是 `report.json` 的键）。
 - [x] AC2｜**生产 latest 由该 run 持有。** `.quay/reports/latest.json` 的 `runId` 等于 AC1 那份 run；其 `report.json` 的 `modelSynthesis.source === "model"`、`modelCalls > 0`、`servedModel` 为非空白字符串、`usage.actual` 为有限数。贴 `latest.json` 全文与该 report 的上述字段逐字读数。——**已达成**，见 Evidence AC2。
-- [ ] AC3｜**AC-1004 criterion 整体 exit 0。** 贴 criterion 的逐字命令与 stdout（⛔ 不以「AC2 的两条子断言绿」代替整体判据）。——**⛔ 未达成，被 Touches 外的判据缺陷扣住**：`run-ac1004-criterion.mjs` 从 `goals/AC-1004-*.md` 现场抽取 criterion 运行 ⇒ **exit 1**，stdout 空，stderr `ReferenceError: D is not defined`（`[eval]:60`）。只把 `const D` 提出块外、断言一字未改的诊断副本 ⇒ **exit 0** 且打印全部实质读数（`coverage.sections=12701, dangling=0, modelSynthesis.source=model, modelCalls=45, servedModel=v4.1flash`）⇒ **实质判据成立，失败在汇总打印语句**。修复归 `gap-meta-ac-1004-goal-920`（另行立案、`ready`），本任务不加 `Touches`、不改该记录。缺口逐字：**那一条 `const D` 的作用域修复尚未落地。**
+- [x] AC3｜**AC-1004 criterion 整体 exit 0。** 贴 criterion 的逐字命令与 stdout（⛔ 不以「AC2 的两条子断言绿」代替整体判据）。——**已达成（2026-12-22）**：`run-ac1004-criterion.mjs` 从 `goals/AC-1004-*.md` 现场抽取 criterion 运行 ⇒ **exit 0**，stdout 打印全部实质读数（`coverage.sections=12701, dangling=0, modelSynthesis.source=model, modelCalls=45, servedModel=v4.1flash`），stderr 空（见 Evidence AC3）。前置缺陷（`const D` 作用域）由 `gap-meta-ac-1004-goal-920`（已 done）修复；本任务未改该记录、未加其 `Touches`。
 - [x] AC4｜**负控制：闸门仍在生效。** 在同一个 workspace 上再跑一次 deterministic refresh，断言 `latest.json` **逐字节不变**（贴改前/改后 sha256 与字节数）、`run.latestPromotion.moved === false` 且 `reasons` 非空且具名。⛔ 这一条存在是为了证明闸门没有为了让 AC3 变绿而被放宽。——**已达成**，见 Evidence AC4（`43d78ae6…cf004` / 303 bytes 两边全等；`moved=false` + 5 条具名 reasons）。
 - [x] AC5｜**AC-989 载体不回归。** 该 deterministic refresh 轮仍产出 `evaluated:true` 的 `.quay/report-goal-920.json` 载体，且 `delivery.latestPointer` 在该轮上为 `false`；同一 workspace 的 model run 上为 `true`（两方向读数都要）。——**已达成**，见 Evidence AC5（两臂逐字）。
 
@@ -52,9 +54,9 @@ AC-1004 criterion 当场 **exit 1**，5 条 UNMET：2 条属闸门（witness 缺
 **真实落地 = 生产主检出的正式 `.quay/reports/latest.json` 由一份真实 Claude map/reduce 的 report 持有，且在同一 workspace 上 deterministic refresh 仍然逐字节移不动它。**
 
 1. **落地对象**：AC2 的全部字段在**生产** `.quay/reports/latest.json` 与它点名的 `report.json` 上同时成立，贴逐字读数。——**在场**（Evidence AC2）。
-2. **判据不空转**：AC3 的 criterion 是**整体** exit 0，不是它的子断言全绿；AC4 的负控制字节读数在（⛔ 恒真读数不算）。——AC4 在场；**AC3 目前只到「实质判据全绿但判据自身崩溃」**，故整体 DoD 未满足。
+2. **判据不空转**：AC3 的 criterion 是**整体** exit 0，不是它的子断言全绿；AC4 的负控制字节读数在（⛔ 恒真读数不算）。——**两者都在场**：AC3 整体 exit 0（stdout 非空、stderr 空），AC4 before/after sha256 逐字节相等。
 3. **可被打红**：AC4 的 deterministic refresh 若移动了指针，本 DoD 即不成立——两个方向都能证明。——**两方向都有读数**（before/after sha256 相等 ⇒ 未移动；`reasons` 具名 ⇒ 拒绝面是具名判据而非空）。
-4. **证据留痕**：读数落成 `.quay/gap-goal920-production-model-latest-carrier/` 下的证据文件，可被下一轮独立复算。——**在场**，`recompute.mjs` / `run-ac1004-criterion.mjs` 当场退出 0 / 1。
+4. **证据留痕**：读数落成 `.quay/gap-goal920-production-model-latest-carrier/` 下的证据文件，可被下一轮独立复算。——**在场**，`recompute.mjs` / `run-ac1004-criterion.mjs` 当场退出 0 / 0。
 5. **⛔ 本任务不改闸门实现**：`assessLatestEligibility` 的语义若需改动，另立任务；本任务只验收生产状态。——**遵守**：本轮零代码改动，`packages/` 与 `plugin/` 一个字节未动。
 
 ## Evidence
@@ -65,6 +67,8 @@ AC-1004 criterion 当场 **exit 1**，5 条 UNMET：2 条属闸门（witness 缺
 node --experimental-strip-types recompute.mjs --root /data/home/yale/work/quay
 node --experimental-strip-types run-ac1004-criterion.mjs --root /data/home/yale/work/quay
 ```
+
+**2026-12-22 追加（AC3 收口轮）**：`gap-meta-ac-1004-goal-920` 落地后，在同一 workspace 上现场复算：`recompute.mjs` ⇒ `RECOMPUTE OK`（exit 0，AC1/AC2/AC4/AC5 全部仍成立）；`run-ac1004-criterion.mjs` ⇒ exit 0。下面 AC3 已更新为 exit 0 的逐字输出。
 
 **AC1 — 前置 run 读数**（`ac1-dependency-run-reading.txt`，carrier `runs/rep-20261221T150526Z-9937f0/run.json`）：
 
@@ -89,25 +93,20 @@ report.usage.actual = 10600805   usage.unavailable = false   mapReduce.chunks = 
 report.snapshot.complete = true   snapshot.taskCount = 3698   tasks = 3698   items = 12869
 ```
 
-**AC3 — criterion 整体 = exit 1（未达成，判据自身崩溃）**：
+**AC3 — criterion 整体 = exit 0（已达成，2026-12-22）**：
+
+逐字命令：`node --experimental-strip-types run-ac1004-criterion.mjs --root /data/home/yale/work/quay`（该脚本从 `goals/AC-1004-*.md` 现场抽取 `criterion: |-` 块，以 bash 在 root 下运行，⛔ 不复制判据）。`ac3-criterion-run.stdout` / `.stderr`：
 
 ```
 # goal record: goals/AC-1004-goal-920-的正式-latest-只由-冻结-snapshot-完整覆盖-实际-claude-map-reduce.md
-# exit: 1
---- stdout --- (empty)
---- stderr ---
-[eval]:60
- console.log(JSON.stringify({runId:L.runId,reportId:L.reportId,modelSynthesis:D.modelSynthesis,coverage:{sections:D.coverage.sections,dangling:D.coverage.dangling}}));
-ReferenceError: D is not defined
-```
-
-诊断副本 `ac1004-criterion-dhoisted.sh`（**只**把 `const D` 提到块外，断言一字未改）⇒ **exit 0**：
-
-```
+# root: /data/home/yale/work/quay
+# exit: 0
+--- stdout ---
 {"runId":"rep-20261221T150526Z-9937f0","reportId":"report:6da8d0d6cf70b96fe19fff3560cbace7b44276eb7c280f7a3507688711e64fea","modelSynthesis":{"source":"model","modelCalls":45,"reusedShards":6,"planCalls":36,"servedModel":"v4.1flash","servedModels":["v4.1flash"],"actualTokens":10600805,"limits":{"timeoutMs":900000,"maxTurns":4,"concurrency":4,"retries":2,"maxWallMs":7200000,"retryBackoffMs":1500}},"coverage":{"sections":12701,"dangling":0}}
+--- stderr --- (empty)
 ```
 
-⇒ 全部实质断言成立；失败点唯一 = 汇总 `console.log` 的作用域。`stderr` 与 `[eval]:60` 的行号可复算（`ac3-criterion-run.stdout` / `.stderr`）。
+前置修复：`gap-meta-ac-1004-goal-920`（done）只把 `const D` 提为 `let D=null;` 到块外、断言一字未改；因此本轴由「判据自身崩溃（`ReferenceError: D is not defined` @ `[eval]:60`）」变为「整体 exit 0」。⛔ 本任务未改 `goals/AC-1004-*.md`。
 
 **AC4 — deterministic refresh 负控制**（`ac45-deterministic-refresh.stdout`）：
 
@@ -169,11 +168,3 @@ usage.actual=null is not a finite number — no actual token reading exists
 - .quay/gap-goal920-production-model-latest-carrier/ac989-carrier-deterministic-arm.json
 
 ⛔ **无代码路径**：本任务的交付物是**生产载体状态**，判据全部是只读复算（`latest.json` / `report.json` / AC-1004 criterion），⛔ 不新增检查器、⛔ 不改 `report-service.ts` / `report-run-store.ts` 的任何一行。`task-granularity-advice.ts` 对上面前两条 Touches 的读数是自触（C8 要求的 `tasks/<id>.md`），无 peer、无合并候选。
-
-## Blocker
-
-**2026-12-21T17:51:15.637Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 4/5，剩余未勾 1）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：2ed5868b-3101-415c-8ebf-5f87bd5012db
