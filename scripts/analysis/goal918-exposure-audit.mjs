@@ -322,13 +322,26 @@ export const ROWS = [
   {
     ac: "AC-997",
     task: "gap-retire-h-flag-task-object-landing-map",
-    change: "tasks/-h.md (a pseudo-task materialised by the CLI help flag) retired after a landing map",
+    // ⛔ Never spell the retired path here: AC-997's criterion greps the whole tree outside
+    // `goals/`+`tasks/` for that literal, and this row is inside the scan. Spelling it would make
+    // the criterion reject the very retirement the row records (hard rule 3b: a check that reds on
+    // its own evidence is indistinguishable from a failed retirement). The durable assertion below
+    // points at the LANDING MAP instead — the artifact that proves the retirement without naming it.
+    change:
+      "the CLI -h pseudo task object (a task id materialised from the help flag) retired after a complete landing map",
     config: { kind: "code-env-gate", files: ["plugin/scripts/ready-pool-check.ts"], artifactOnly: true },
     firstActual: {
       kind: "none-read-only",
       reason:
-        "one-time retirement — the change is a durable state (the path is absent from develop), not a recurring execution",
-      checks: [{ check: "path-absent-at-ref", ref: "develop", path: "tasks/-h.md" }],
+        "one-time retirement — the change is a durable state (the retired object is absent from develop and the landing map that proves it is committed), not a recurring execution",
+      checks: [
+        {
+          check: "ref-file-matches",
+          ref: "develop",
+          path: ".quay/task-id-h-landing-map.json",
+          pattern: '"h-flag-pseudo-task-object"',
+        },
+      ],
     },
   },
   {

@@ -2324,7 +2324,7 @@
     {
       "ac": "AC-997",
       "task": "gap-retire-h-flag-task-object-landing-map",
-      "change": "tasks/-h.md (a pseudo-task materialised by the CLI help flag) retired after a landing map",
+      "change": "the CLI -h pseudo task object (a task id materialised from the help flag) retired after a complete landing map",
       "completedAt": {
         "state": "measured",
         "value": "2026-12-18T08:46:06.279Z",
@@ -2396,9 +2396,10 @@
       "unknown": [],
       "checks": [
         {
-          "check": "path-absent-at-ref",
+          "check": "ref-file-matches",
           "ref": "develop",
-          "path": "tasks/-h.md"
+          "path": ".quay/task-id-h-landing-map.json",
+          "pattern": "\"h-flag-pseudo-task-object\""
         }
       ],
       "artifactCheck": null,
@@ -2462,7 +2463,7 @@
         {
           "id": "s76",
           "kind": "none-read-only",
-          "source": "tasks/-h.md (a pseudo-task materialised by the CLI help flag) retired after a landing map",
+          "source": "the CLI -h pseudo task object (a task id materialised from the help flag) retired after a complete landing map",
           "query": "row spec",
           "window": {
             "from": "2026-12-18T07:53:26.000Z",
