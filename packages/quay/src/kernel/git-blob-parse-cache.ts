@@ -202,9 +202,16 @@ function noteReading(state: BlobCacheState, file: string | null, entries = 0, de
   _lastReading = { state, file, entries, detail };
 }
 
-/** One cache-file read, with the failure modes KEPT APART.
+/** One VERSIONED-JSON cache-file read, with the failure modes KEPT APART, GENERIC over the payload
+ *  shape. ⛔ It deliberately does NOT require `entries`: `<git-common-dir>/quay-ready-pool-cache/`
+ *  holds three payloads side by side, and only ONE of them (the blob cache) is keyed by blob OID.
+ *  `ready-pool-check.ts`'s backoff state (`{v,key,streak,at,report}`) and history index
+ *  (`{v,refOid,commits,byPath}`) are versioned JSON too — requiring `entries` here read them as
+ *  `corrupt` (a real regression: every tick became a full derivation, `backoff.mode` never
+ *  `cache-hit`; `plugin/test/ready-pool-check-git-exec-count.test.mjs` AC2/AC3/AC5 went red).
+ *  The entries-shape requirement lives in `readBlobCacheJson` (below), where it belongs.
  *  缺值 = 未查 (硬规则 6): anything doubtful is a miss, never a partially-believed structure. */
-export function readBlobCacheJson(file: string, version: number): {
+export function readVersionedCacheJson(file: string, version: number): {
   value: { v: number; sig?: string; entries?: Record<string, unknown>; _bytes?: number } | null;
   state: BlobCacheState;
   detail: string | null;
@@ -225,12 +232,9 @@ export function readBlobCacheJson(file: string, version: number): {
   if (typeof parsed !== "object" || parsed === null) {
     return { value: null, state: "corrupt", detail: "not-an-object" };
   }
-  const record = parsed as { v?: unknown; entries?: unknown };
+  const record = parsed as { v?: unknown };
   if (record.v !== version) {
     return { value: null, state: "version-drift", detail: `want=${version} got=${String(record.v)}` };
-  }
-  if (!record.entries || typeof record.entries !== "object") {
-    return { value: null, state: "corrupt", detail: "entries-not-an-object" };
   }
   // The ON-DISK size, for the self-healing cap check (never re-serialized to measure).
   return {
@@ -238,6 +242,24 @@ export function readBlobCacheJson(file: string, version: number): {
     state: "hit",
     detail: null,
   };
+}
+
+/** The BLOB-cache reader: `readVersionedCacheJson` PLUS the payload-shape check only this cache can
+ *  make (its entries are keyed by blob OID, so `entries` must be an object). A file that carries a
+ *  version but no entries is `corrupt` HERE — ⛔ not in the generic reader, which the backoff/history
+ *  payloads also use. */
+export function readBlobCacheJson(file: string, version: number): {
+  value: { v: number; sig?: string; entries?: Record<string, unknown>; _bytes?: number } | null;
+  state: BlobCacheState;
+  detail: string | null;
+} {
+  const reading = readVersionedCacheJson(file, version);
+  if (reading.value === null) return reading;
+  const entries = reading.value.entries;
+  if (!entries || typeof entries !== "object") {
+    return { value: null, state: "corrupt", detail: "entries-not-an-object" };
+  }
+  return reading;
 }
 
 /** Write a cache file atomically (tmp + rename) so a concurrent reader never sees a half-written

@@ -366,7 +366,12 @@ import {
   blobCacheFile,
   loadBlobParseCache,
   writeBlobCacheJson,
-  readBlobCacheJson,
+  // ⛔ `readVersionedCacheJson`, NOT `readBlobCacheJson`: this cache dir holds three payloads and
+  // only the store cache is `entries`-shaped. The backoff state (`{v,key,streak,at,report}`) and the
+  // history index (`{v,refOid,commits,byPath}`) are versioned JSON with their OWN shapes — reading
+  // them through the blob-cache reader made every one of them `corrupt`, so `backoff.mode` was
+  // always `full` (plugin/test/ready-pool-check-git-exec-count.test.mjs AC2/AC3/AC5 red).
+  readVersionedCacheJson,
   listRefTaskBlobs as listRefTaskBlobsShared,
   resolveCommitOid,
 } from "../../packages/quay/src/kernel/git-blob-parse-cache.ts";
@@ -3495,9 +3500,12 @@ const rpcCacheFile = blobCacheFile;
 /** Read a cache file, returning null on ANY doubt (absent / unreadable / corrupt / version drift).
  *  缺值 = 未查 (硬规则 6): a miss must be a miss, never a partially-believed structure.
  *  ⛔ The DISTINCT failure state is kept by the kernel implementation (`lastBlobCacheReading()`);
- *  this legacy wrapper folds it to null because its callers' contract is "miss or value". */
+ *  this legacy wrapper folds it to null because its callers' contract is "miss or value".
+ *  ⛔ GENERIC reader: this function serves the backoff state and the history index as well as the
+ *  store cache — only the store cache is `entries`-shaped, so the `entries` requirement must NOT be
+ *  applied here (a distinct payload shape read as `corrupt` silently disables the backoff). */
 function readCacheJson(file) {
-  return readBlobCacheJson(file, RPC_CACHE_VERSION).value;
+  return readVersionedCacheJson(file, RPC_CACHE_VERSION).value;
 }
 
 /** Write a cache file atomically (tmp + rename) so a concurrent reader never sees a half-written
