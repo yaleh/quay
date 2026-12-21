@@ -2,7 +2,7 @@
 id: AC-1043
 title: "AC-1042's active-goal-enforceability rule must have a measured red arm:
   an ACTIVE goal carrying only draft ACs must turn it non-zero"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"const
@@ -46,4 +46,15 @@ origin: "The readings contradict themselves on AC-1042: `goals` lists GOAL-926
   either way a rule meant to guard goal activation needs a measured red arm
   (hard rule 4/3b) before it can guard anything. Additive: it does not retire or
   supersede AC-1042."
+activatedAt: 2026-12-21T16:14:37.798Z
+statusLog:
+  - at: 2026-12-21T16:14:37.798Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-21T16:14:37.798Z
 ---
