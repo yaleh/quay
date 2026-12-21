@@ -316,8 +316,8 @@
         "slot": "ac",
         "occurrence": 0,
         "sourceHash": "sha256:4f409a44c7ae3e19848a26dc464d845175a602e3363e3fc9c3e5db24c874c88c",
-        "normalizedSectionKey": "fp1:288f808a6fee1c660eb26575fc7f47556b07441adef98db4a533c20962657edc",
-        "normalizedObjectId": "sha256:d5c6e89dc5a2c4f42462a702749f4eebdab199fa29608dc432cd6ba7f809c23e"
+        "normalizedSectionKey": "fp1:3e92f4095255b12e3d274e3b6466834665469c5fb48434803df6f040014bc600",
+        "normalizedObjectId": "sha256:19b6fd5502b87eea2f4a6ab84cc3c85c1949dfaa487541acd3aa6def9c1e1144"
       },
       {
         "identity": "gap-a/dod#0",
@@ -325,8 +325,8 @@
         "slot": "dod",
         "occurrence": 0,
         "sourceHash": "sha256:0ed73c2d2b2a8cf063795339f8bfea04870107c34e55571b7deb4b60dd165712",
-        "normalizedSectionKey": "fp1:ef21f59e0d3aa210aca922ffdbb4d43829ff5ab9167f22b7dfbf94694db3bcd9",
-        "normalizedObjectId": "sha256:ebbe00571515b8f2b62b932860c2e6a19d77a0eac7cb875d3340a4b1715be6ce"
+        "normalizedSectionKey": "fp1:ace39db380d905ea7ff0cc31450319fdd358c5530344d7b60fbbdf6e011ddae6",
+        "normalizedObjectId": "sha256:6f68d5a08b6451bf262df3d50dca92890fe69c19d5124bb54843c04db6c2dfc8"
       },
       {
         "identity": "gap-a/plan#0",
@@ -334,8 +334,8 @@
         "slot": "plan",
         "occurrence": 0,
         "sourceHash": "sha256:1927f4de5326389422f48e1918651897a0512fbabc398e13004c5a79c4b4bdd8",
-        "normalizedSectionKey": "fp1:981cd72209e1dedce8f215089433f6a9407cfec7b498dcc3e86dd6318595e5bf",
-        "normalizedObjectId": "sha256:dc0a51a142a8fc8cc30e3e6090feb0ad87ac8d6f89397f30ece864254f9ea3e8"
+        "normalizedSectionKey": "fp1:1ef39cda8cf27062928f9106d759926e48e302efb388456e028211c6bc31485a",
+        "normalizedObjectId": "sha256:d093604cb906ca9eacd243ed106facfb8970bec289996143793375318f68f74e"
       },
       {
         "identity": "gap-b/ac#0",
@@ -343,8 +343,8 @@
         "slot": "ac",
         "occurrence": 0,
         "sourceHash": "sha256:4f409a44c7ae3e19848a26dc464d845175a602e3363e3fc9c3e5db24c874c88c",
-        "normalizedSectionKey": "fp1:c03b5f30d3b4807c25de07dfe975d0657a43ee4250009d59ba13fd27418af1d3",
-        "normalizedObjectId": "sha256:e6c92dce6c9adf5ee0dc2220ffe84c1976c6b75f7a39594ad8ca946226c76e43"
+        "normalizedSectionKey": "fp1:f02d75716fc3358234f5b381e73ae5099784c7d46e3cad506698821b79014d84",
+        "normalizedObjectId": "sha256:18098fefd88d63b00daa1f7002a4fe21998e2b48edf04955de9d8521bbc1fca2"
       },
       {
         "identity": "gap-b/dod#0",
@@ -352,8 +352,8 @@
         "slot": "dod",
         "occurrence": 0,
         "sourceHash": "sha256:0ed73c2d2b2a8cf063795339f8bfea04870107c34e55571b7deb4b60dd165712",
-        "normalizedSectionKey": "fp1:eb44b89e0d252ab14333bb5c9a35d81fea3d2a81a41617e0f94aeb366e66b0df",
-        "normalizedObjectId": "sha256:3848db17e2c5f70ce1232a4fcfb23822c92c039a536db3d2e38200d35bc94723"
+        "normalizedSectionKey": "fp1:c1556b659294cc0a68b12b815e54ddd134b85be3023a00fe07dca11d9c6747fa",
+        "normalizedObjectId": "sha256:f7f7560e2f5887caec5374057e242585029a75869468ee4e7d65ae591f5b5311"
       },
       {
         "identity": "gap-b/plan#0",
@@ -361,8 +361,8 @@
         "slot": "plan",
         "occurrence": 0,
         "sourceHash": "sha256:1927f4de5326389422f48e1918651897a0512fbabc398e13004c5a79c4b4bdd8",
-        "normalizedSectionKey": "fp1:150f0aa2c8875ba517b8c7967cd4bb0306023f1b714ed7938bd1dd6f48b43cd0",
-        "normalizedObjectId": "sha256:f2b1f67018349f4c729a4c533c5c70415069dcc7952fd250baefe5193da6de71"
+        "normalizedSectionKey": "fp1:29bcd7fbe2ef948643db9d854cde61c246e5af885271db720d7ce48474fb3a38",
+        "normalizedObjectId": "sha256:81381cddc517bee7d8578b7d2f6d9d7b46a839f8c24f9a1a65403811963e8a46"
       }
     ],
     "citationVerification": {

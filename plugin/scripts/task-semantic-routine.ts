@@ -71,10 +71,7 @@ import {
   type RoundSelection,
   type SemanticWorkItem,
 } from "../../packages/quay/src/semantic/task-semantic-service.ts";
-import {
-  EXTRACTION_CONTRACT_VERSION,
-  EXTRACTION_PROMPT_SCHEMA,
-} from "../../packages/quay/src/semantic/section-contract.ts";
+import { EXTRACTION_CONTRACT_VERSION } from "../../packages/quay/src/semantic/section-contract.ts";
 import {
   MODEL_NAMESPACE_UNASSIGNED,
   stableStringify,
@@ -120,14 +117,13 @@ import {
  *  value of the `routine:` action key. ONE literal, imported everywhere it is needed. */
 export const TASK_SEMANTIC_ROUTINE_NAME = "task-semantic";
 
-/** The prompt/schema namespace this routine's extractions are produced under. It is deliberately a
- *  DIFFERENT literal from S1's `EXTRACTION_PROMPT_SCHEMA`: S1 fixed the contract, S2 owns the first
- *  real prompt. Both are versioned; a prompt change must bump this one.
+/** The prompt/schema namespace this routine's extractions are produced under.
  *
- *  ⛔ ONE definition point (硬规则 5b): the constant lives in `task-semantic-service.ts` because the
- *  continuous warmup drain (packages/quay/src/cli/semantic-warmup.ts) writes the SAME extraction
- *  objects from BATCHED calls, and a second literal would split the cache into two namespaces the
- *  first time either copy changed. Re-exported here so this module's public surface is unchanged. */
+ *  ⛔ ONE definition point (硬规则 5b, task gap-meta-extraction-prompt-schema): the constant IS
+ *  `EXTRACTION_PROMPT_SCHEMA` from `section-contract.ts`, re-exported (via `task-semantic-service.ts`)
+ *  so this module's public surface is unchanged. It is NOT a separate literal from the contract's:
+ *  the production cache, the fingerprint default and `validateReport`'s current-versions arm all read
+ *  the one value, so a report can actually validate against the extractions it cites. */
 export { TASK_SEMANTIC_PROMPT_SCHEMA };
 
 /** Max model turns per extraction. The child has NO tools (`--tools ""`), so one turn is the whole

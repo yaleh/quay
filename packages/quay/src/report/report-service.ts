@@ -1780,6 +1780,11 @@ export interface ValidateDocument {
  *  store. An old report is never rewritten — it is reported `stale`, which is a reading. */
 export function validateReport(root: string, options: { runId?: string | null; currentTasks?: readonly TaskLike[] | null; store?: ReturnType<typeof createSemanticStore> }): ValidateDocument {
   const id = options.runId ?? readLatest(root).pointer?.runId ?? latestRunId(root);
+  // `promptSchema` here is the extraction plane's OWN namespace constant (task
+  // gap-meta-extraction-prompt-schema): the extraction service / routine / warmup cache objects under
+  // `EXTRACTION_PROMPT_SCHEMA` (re-exported as `TASK_SEMANTIC_PROMPT_SCHEMA`), so a report built from
+  // the production cache satisfies this arm. While two literals named the same schema,
+  // `versionsConsistent` was permanently false for every real report.
   const current: ContractVersions = {
     canonicalizationVersion: CANONICALIZATION_VERSION,
     extractionContract: EXTRACTION_CONTRACT_VERSION,
