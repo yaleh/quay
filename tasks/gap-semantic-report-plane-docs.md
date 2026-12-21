@@ -1,7 +1,7 @@
 ---
 id: gap-semantic-report-plane-docs
 title: 补齐 semantic/report 两平面的 help、profiles 注释与 docs 正本指针
-status: todo
+status: ready
 labels:
   - gap
 parent: null
