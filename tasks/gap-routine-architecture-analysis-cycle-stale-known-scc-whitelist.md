@@ -38,14 +38,18 @@ extract/shrink — set KNOWN_DIRECTORY_SCCS to [] and add an arm asserting it de
 - recorded_at: 2026-12-21T11:48:01.626Z
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `cycle-stale-known-scc-whitelist`（routine `architecture-analysis`，runId `architecture-analysis-1797853681626`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `cycle-stale-known-scc-whitelist`（routine `architecture-analysis`，runId `architecture-analysis-1797853681626`）所描述的问题被复核并处置 —— 复核：live `analyzeDirectoryCycles(REPO_ROOT)` = `{evaluated:true, instrumentFailure:false, edges:471, dirs:23, multiLineEdges:58, sccs:[]}`，11-dir SCC 确已不在树上；处置：`KNOWN_DIRECTORY_SCCS` 由该 11-dir 集合改为 `[]`，实现 commit 184542e33。
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案 —— 修掉：arm 1 改为经具名谓词 `unknownCycles()` 判定；新增 arm 5（`KNOWN_DIRECTORY_SCCS` deep-equals `analyzeDirectoryCycles(REPO_ROOT).sccs`）与 arm 5b（把旧 11-dir SCC 以 fixture 环经真实 analyzer 重注入，要求 arm 1 的同一谓词报出）。
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过 —— ①`node --test packages/quay/test/directory-cycle.test.mjs`（worktree `/home/yale/work/quay-worktrees/gap-routine-architecture-analysis-cycle-stale-known-scc-whitelist`）：tests 13 / pass 13 / fail 0；②负控制两个方向实测：还原旧白名单 ⇒ arm 5 + 5b 红（复现 finding 的静默通过），向 `packages/quay/src` 注入真实 2-dir 环 ⇒ arm 1 + 5 红，清理后恢复 13/13；③scoped 门 `bash scripts/test.sh --for-task gap-routine-architecture-analysis-cycle-stale-known-scc-whitelist --allow-thin`（该 worktree 已 merge develop 0a6d0d7e、并在 worktree 内先跑了 `node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist` 以消除 `PREBUILT_DIST_MISSING`(exit 3)）：tests 86 / pass 86 / fail 0。
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑 —— 修复由本 worker 会话执行；`.quay/routine-findings.jsonl` 中该 runId 只有 finding / filing-round 记录，无例程代跑的修复产物。
 
 ## Touches
 - `packages/quay/test/directory-cycle.test.mjs`
 - `packages/quay/src/report/report-service.ts`
 - `tasks/gap-routine-architecture-analysis-cycle-stale-known-scc-whitelist.md`
+
+## Dark axis (ADR-007)
+- L_G guard: cycles=0
+- L_D 该轴仍暗,理由:本次只收紧测试守卫的已知集合并新增两条断言臂，未改动任何模块依赖边，模块结构读数不因本次变更移动

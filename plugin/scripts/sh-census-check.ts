@@ -55,6 +55,10 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { helpExit, isDirectEntry, flagValue, createSelftest } from "./gate-script-base.ts";
+// The `git show <ref>:<rel>` / HEAD-existence seam is git-runner.ts's (`plugin-readheadbaseline-x4`):
+// the private `execFileSync("git", …)` pair that stood here kept its own maxBuffer/stdio policy, and
+// the HEAD probe duplicated `headExists`. Only the sh-census baseline SCHEMA is local now.
+import { headExists, showFile } from "./git-runner.ts";
 // `lineAt` was this file's own copy of the 1-based newline counter (semantic-dedup-scan
 // `lineof-lineat`); the family lives once in source-text-lib.ts under ONE name.
 import { lineOf } from "./source-text-lib.ts";
@@ -906,17 +910,14 @@ export function readBaselineFile(abs: string, root?: string): Baseline | null {
   }
 }
 
-/** 读 git HEAD 携带的基线；HEAD 无该文件（或 git 不可用）⇒ null（= bootstrap，由调用方先确认 HEAD 可解析）。 */
+/** 读 git HEAD 携带的基线；HEAD 无该文件（或 git 不可用）⇒ null（= bootstrap，由调用方先确认 HEAD 可解析）。
+ *  末端读走 `showFile`（git-runner.ts）：stderr 由 runner 捕获、不再继承，所以 bootstrap 态下 git 的
+ *  `fatal: path … does not exist in 'HEAD'` 不会漏进 scoped-gate 日志；maxBuffer/stdio 也只有那一份策略。
+ *  本函数只拥有 sh-census 基线的 **schema**（两个 numerics），不再声明 HEAD 读取。 */
 export function readHeadBaseline(root: string, relPath: string): Baseline | null {
+  const out = showFile(root, "HEAD", relPath);
+  if (out === null) return null;
   try {
-    // stderr captured, never inherited: the bootstrap state (HEAD carries no baseline yet) makes git
-    // print `fatal: path … exists on disk, but not in 'HEAD'` — leaking it would put a scary line in
-    // every scoped-gate log for a state that is explicitly allowed.
-    const out = execFileSync("git", ["-C", root, "show", `HEAD:${relPath}`], {
-      encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
     const raw = JSON.parse(out) as Partial<Baseline>;
     if (typeof raw.embeddedInterpreterLines !== "number" || typeof raw.duplicateCopies !== "number") return null;
     return { embeddedInterpreterLines: raw.embeddedInterpreterLines, duplicateCopies: raw.duplicateCopies };
@@ -943,14 +944,9 @@ export function decide(root: string, opts: CensusOptions & { baselineAbs?: strin
   const relForHead = path.relative(root, baselineAbs).split(path.sep).join("/");
   const inRepo = relForHead.length > 0 && !relForHead.startsWith("../") && !path.isAbsolute(relForHead);
   let headBaseline: Baseline | null = null;
-  if (inRepo) {
-    try {
-      execFileSync("git", ["-C", root, "rev-parse", "--verify", "HEAD"], { stdio: "pipe" });
-      headBaseline = readHeadBaseline(root, relForHead);
-    } catch {
-      headBaseline = null; // 无 HEAD（全新 fixture 仓）⇒ bootstrap
-    }
-  }
+  // 与原来同一 fold：无 HEAD（全新 fixture 仓）或 git 不可问 ⇒ 保持 bootstrap。私有
+  // `rev-parse --verify HEAD` 换成 git-runner 的三态 `headExists`。
+  if (inRepo && headExists(root) === true) headBaseline = readHeadBaseline(root, relForHead);
   const verdict = judge(measuredOf(reading), baseline, baseline, headBaseline);
   return { reading, baseline, verdict, code: verdict.ok ? 0 : 1, relForHead };
 }

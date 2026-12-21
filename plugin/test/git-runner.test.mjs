@@ -236,6 +236,68 @@ test("regression: the ONE home exports the pair, with `headExists` keeping its n
   assert.match(lib, /export function showFile\(root: string, ref: string, rel: string\): string \| null/);
 });
 
+// ── regression: the `plugin-readheadbaseline-x4` convergence (HEAD-file baseline readers) ──────
+//
+// FOUR checkers each carried the same `git -C root show HEAD:<rel>` + try/catch→null bootstrap seam,
+// under divergent plumbing: `checker-mechanical-spine-check` (stderr ignored, no buffer),
+// `import-graph-check` (stderr INHERITED, so git's bootstrap `fatal:` leaked into the log),
+// `sh-census-check` and `shipped-set-rules` (16 MiB + piped stderr). The invocation is now
+// git-runner.ts's `showFile`; each caller keeps only its own baseline SCHEMA.
+//
+// What this guard pins (硬规则 2 — by POSITION over the non-code mask, so the convergence's own
+// comments cannot satisfy it and a real re-declaration always trips it):
+//   · no reader invokes `git show HEAD:<rel>` / `rev-parse --verify HEAD` itself;
+//   · every reader reaches `showFile` from ./git-runner.ts.
+
+/** The four HEAD-file baseline readers the finding named (they are NOT the `headExists` carriers). */
+const HEAD_BASELINE_READERS = [
+  "checker-mechanical-spine-check.ts",
+  "import-graph-check.ts",
+  "sh-census-check.ts",
+  "shipped-set-rules.ts",
+];
+
+test("regression: no HEAD-baseline reader declares its own HEAD-file read", () => {
+  // Same needle/mask shape as the `git-showfile-headexists` guard above: a needle in code position
+  // is a declaration/invocation; the same words in the convergence's comments are masked out.
+  const needles = ['`HEAD:', '"rev-parse", "--verify", "HEAD"', '"show",'];
+  for (const name of HEAD_BASELINE_READERS) {
+    const src = fs.readFileSync(path.join(SCRIPTS_DIR, name), "utf8");
+    const mask = buildNonCodeMask(src);
+    const offenders = [];
+    for (const needle of needles) {
+      for (const m of src.matchAll(new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "g"))) {
+        if (mask[m.index] === 0) offenders.push(src.slice(m.index, m.index + 40).split("\n")[0]);
+      }
+    }
+    assert.deepEqual(
+      offenders,
+      [],
+      `${name} still declares/invokes a HEAD-file read of its own (finding \`plugin-readheadbaseline-x4\` ` +
+        `is back). Import \`showFile\` / \`headExists\` from ./git-runner.ts instead.`,
+    );
+  }
+});
+
+test("regression: every HEAD-baseline reader reaches `showFile` from the shared module", () => {
+  for (const name of HEAD_BASELINE_READERS) {
+    const src = fs.readFileSync(path.join(SCRIPTS_DIR, name), "utf8");
+    assert.match(
+      src,
+      /import \{[^}]*\bshowFile\b[^}]*\} from "\.\/git-runner\.ts"/,
+      `${name} must import showFile from ./git-runner.ts`,
+    );
+  }
+});
+
+test("regression: the shared reader applies ONE maxBuffer policy, not the spawnSync default", () => {
+  const lib = fs.readFileSync(path.join(SCRIPTS_DIR, "git-runner.ts"), "utf8");
+  // A default-buffer read would fold an oversized baseline into `status: -1` ⇒ null ⇒ a silently
+  // raised bootstrap, indistinguishable from "HEAD has no baseline yet" (硬规则 3b).
+  assert.match(lib, /const SHOW_FILE_MAX_BUFFER = \d+ \* 1024 \* 1024;/);
+  assert.match(lib, /function showFile\([\s\S]*?maxBuffer: SHOW_FILE_MAX_BUFFER/);
+});
+
 // ── regression: the `git-wrapper-eight-contracts` convergence (the runner itself, both layers) ──
 //
 // FOURTEEN modules each reached git through a private wrapper around the SAME invocation
