@@ -3,7 +3,7 @@ id: gap-instrument-decay-catch-up-develop-condition-expired
 title: "instrument-decay: catch-up-develop 的 conditional-on-input
   条件失效（goal/GOAL-926 存在）而真实触发仍为 0 —— 条件读分支存在性（必要非充分），须改读「任务解析到 goal 分支且已开始
   fan-in」"
-status: ready
+status: done
 labels:
   - gap
   - defect
