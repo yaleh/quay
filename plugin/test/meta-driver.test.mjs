@@ -4355,10 +4355,11 @@ const parkedEntry = (id, state = 'unpark-passed') => ({
   state, note: 'fixture',
 });
 
-/** 生产载体的夹具（形状逐字对齐 `scanParkingBoard` 的落盘：两臂 + 四态 counts + entries/stale）。 */
+/** 生产载体的夹具（形状逐字对齐 `scanParkingBoard` 的落盘：两臂 + 四态 counts + entries/stale +
+ *  terminal_markers——残留人群是 `parked_total` 的组成部分，缺了它载体就不对账，消费侧会判未评估）。 */
 function carrierFixture(root, {
   counts = { 'unpark-passed': 1, 'unpark-still-blocked': 0, 'no-unpark-check': 0, 'not-evaluated': 0 },
-  entries = null, tasks = null, stale = [], nhTasks = [],
+  entries = null, tasks = null, stale = [], nhTasks = [], terminalMarkers = [],
   parkedOverrides = {}, topOverrides = {},
 } = {}) {
   const pEntries = entries ?? [parkedEntry('gap-fixture-parked-passed')];
@@ -4374,8 +4375,8 @@ function carrierFixture(root, {
   };
   const parked = {
     at: PARKING_AT, root, evaluated: true, reason: null,
-    parked_total: pTasks.length, reported_passed: pEntries.length, timeout_ms: 10000,
-    counts, entries: pEntries, tasks: pTasks, ...parkedOverrides,
+    parked_total: pTasks.length + terminalMarkers.length, reported_passed: pEntries.length, timeout_ms: 10000,
+    counts, entries: pEntries, tasks: pTasks, terminal_markers: terminalMarkers, ...parkedOverrides,
   };
   return { ...nh, parked, ...topOverrides };
 }
@@ -4404,7 +4405,7 @@ test('parking 正臂: 读数取自生产载体（计数与载体逐字一致；�
   // 前提：这个根**没有 tasks/**。现扫必然 evaluated:false（no-tasks-dir）⇒ 若实现自作主张重扫，
   // 下面的 evaluated:true 就不可能成立（负控制内建在夹具里，⛔ 不是另加一条断言就能伪装）。
   assert.equal(fs.existsSync(path.join(root, 'tasks')), false, '前提：夹具根没有 tasks/');
-  const counts = { 'unpark-passed': 2, 'unpark-still-blocked': 5, 'no-unpark-check': 0, 'not-evaluated': 0 };
+  const counts = { 'unpark-passed': 2, 'unpark-still-blocked': 2, 'no-unpark-check': 0, 'not-evaluated': 0 };
   const entries = [parkedEntry('gap-a'), parkedEntry('gap-b')];
   const tasks = [...entries, parkedEntry('gap-c', 'unpark-still-blocked'), parkedEntry('gap-d', 'unpark-still-blocked')];
   writeParkingCarrier(root, carrierFixture(root, { counts, entries, tasks }));

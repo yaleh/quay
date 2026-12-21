@@ -1,0 +1,23 @@
+# AC4 —— 两棵树的 report-service.ts blob 读数（断言相等）
+# 采集时刻: 2026-12-21T22:19:41+08:00
+# workspace root (= worktree): /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh
+
+$ git -C "$WT" hash-object packages/quay/src/report/report-service.ts
+d1eb12e53b570095c141664eb7c64e87ad254b49
+
+$ git -C "$WT" rev-parse HEAD:packages/quay/src/report/report-service.ts
+d1eb12e53b570095c141664eb7c64e87ad254b49
+
+$ git -C "$WT" status --porcelain -- packages/quay/src/report/report-service.ts
+(空 ⇔ 工作树字节 = HEAD blob)
+
+$ git -C /data/home/yale/work/quay hash-object packages/quay/src/report/report-service.ts   # 主检出（author），对照
+d1eb12e53b570095c141664eb7c64e87ad254b49
+
+$ python3 -c "import json;print(json.load(open(\".quay/report-goal-920.json\"))[\"producerBinding\"][\"producerSha\"])"
+d1eb12e53b570095c141664eb7c64e87ad254b49
+
+EQUAL=true
+
+$ git -C "$WT" log -1 --format="%H %ci"
+a88c02d4c15636ed9546c75f15585b5fe51acf0e 2026-12-21 22:08:18 +0800

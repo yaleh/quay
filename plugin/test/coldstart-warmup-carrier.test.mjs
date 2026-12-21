@@ -179,13 +179,29 @@ function produced() {
   return producedPromise;
 }
 
-/** The SAME carrier with the one reading a seam cannot produce switched to the production value —
- *  the shape the criteria judge when the production host really answered. */
+/** The SAME carrier with the readings a REPLAYED SEAM cannot produce switched to their production
+ *  values — the shape the criteria judge when the production host really answered.
+ *
+ *  Since AC-1004 (the latest-promotion gate) there are TWO such readings, and the second FOLLOWS
+ *  from the first: the injected `call:` seam records `modelSynthesis.modelCalls:0`, so
+ *  `actualClaudeMapReduce` is false AND the formal report is therefore not allowed to hold
+ *  `latest.json` (a zero-call report never moves the pointer). Flipping only the first would leave
+ *  the carrier in a state no production run can produce (a real map/reduce that did not promote),
+ *  so both are flipped here — and both are asserted as FALSE on the seam-produced carrier in arms A
+ *  and B. */
 function greenShape(carrier) {
   const copy = structuredClone(carrier);
   copy.report.actualClaudeMapReduce = true;
   copy.report.modelCalls = 2;
   copy.report.reasons = [];
+  copy.partialAccess.promotedToLatestOnlyWhenComplete = true;
+  copy.partialAccess.reasons = [];
+  copy.partialAccess.latest = {
+    duringWarmup: "absent",
+    afterFormalReport: "ok",
+    reportId: copy.report.reportId,
+    runId: copy.report.runId,
+  };
   copy.reason = null;
   copy.evaluated = true;
   return copy;
@@ -242,14 +258,22 @@ test("A the producer runs the real protocol and its warmup / restart / partial-a
   assert.ok(carrier.partialAccess.preview.covered < carrier.partialAccess.preview.eligible, "the preview covered strictly less than the frozen set");
   assert.equal(carrier.partialAccess.preview.movedLatest, false, "a preview never moves the formal latest pointer");
   assert.equal(carrier.partialAccess.latest.duringWarmup, "absent", "no formal report existed while warming");
-  assert.equal(carrier.partialAccess.promotedToLatestOnlyWhenComplete, true);
-  assert.equal(carrier.partialAccess.latest.afterFormalReport, "ok", "the formal report did move latest once coverage was complete");
-  assert.equal(carrier.partialAccess.latest.reportId, carrier.report.reportId, "latest names THAT report");
+  // ── the FORMAL POINTER is a SECOND reading a replayed seam cannot produce (AC-1004) ─────────
+  // The formal report in this protocol is produced through the injected `call:` seam, whose report
+  // carries `modelSynthesis.modelCalls:0`. The promotion gate therefore WRITES the report but does
+  // not repoint `latest` — and the carrier states that by name, instead of reading as 「promoted」.
+  assert.equal(carrier.partialAccess.promotedToLatestOnlyWhenComplete, false, "a seam-produced (zero-model-call) formal report cannot hold the pointer (AC-1004)");
+  assert.equal(carrier.partialAccess.latest.afterFormalReport, "absent", "no formal latest exists after a seam run");
+  assert.equal(carrier.partialAccess.latest.reportId, null, "…so there is no report id to name");
+  assert.ok(
+    carrier.partialAccess.reasons.some((r) => /latest promotion not established/.test(r)),
+    `the missing promotion is NAMED: ${JSON.stringify(carrier.partialAccess.reasons)}`,
+  );
 
   // the reads come from the carriers on disk, not from memory: the preview revision and the report
-  // really exist under the workspace's runtime tree.
+  // really exist under the workspace's runtime tree, while the pointer (correctly) does not.
   const previewRoot = carrier.warmup.workspaces[0].root;
-  assert.ok(fs.existsSync(path.join(previewRoot, ".quay", "reports", "latest.json")), "the workspace carries the formal latest pointer on disk");
+  assert.equal(fs.existsSync(path.join(previewRoot, ".quay", "reports", "latest.json")), false, "the seam run wrote no formal latest pointer (AC-1004)");
   assert.ok(fs.existsSync(path.join(previewRoot, ".quay", "reports", "runs", carrier.report.runId, "report.json")), "the formal report is published on disk");
 });
 

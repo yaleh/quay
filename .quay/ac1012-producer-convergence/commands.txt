@@ -1,0 +1,48 @@
+# tasks/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh — 本轮可复算的命令清单
+# 采集时刻: 2026-12-21T22:1x+08:00
+# 所有命令都在 workspace root（worktree）下执行：
+#   WT=/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh
+
+# ── 0. 隔离 worktree ────────────────────────────────────────────────────────────────────────
+git -C /data/home/yale/work/quay worktree add -b task/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh "$WT" develop
+bash /data/home/yale/work/quay/plugin/scripts/dispatch-worktree-setup.sh "$WT"
+
+# ── 1. 实现 + 单测（AC1/AC2/AC3 的臂）───────────────────────────────────────────────────────
+cd "$WT"
+node --no-warnings --experimental-strip-types --test plugin/test/report-refresh-routine.test.mjs
+node --no-warnings --experimental-strip-types --test plugin/test/quay-report-run-recovery.test.mjs
+node --no-warnings --experimental-strip-types --test plugin/test/report-promotion-single-rule.test.mjs plugin/test/goal920-report-carrier.test.mjs
+
+# ── 2. DoD 1 —— 把 ① 的 quarantine 改回 throw（修复前形状）必须变红 ─────────────────────────
+# 变异：把 report-refresh-routine.ts 的 ① 循环换回 pre-fix 的 throw；然后
+node --no-warnings --experimental-strip-types --test --test-name-pattern="AC1|AC2|AC3" plugin/test/report-refresh-routine.test.mjs
+#   ⇒ mutation-red-reading.txt   （5/5 红）
+git checkout -- plugin/scripts/report-refresh-routine.ts
+node --no-warnings --experimental-strip-types --test --test-name-pattern="AC1|AC2|AC3" plugin/test/report-refresh-routine.test.mjs
+#   ⇒ mutation-green-reading.txt （5/5 绿）
+
+# ── 3. AC2/AC3 的读数（每轮 before/after runId 列表 + quarantine 记录）───────────────────────
+node --no-warnings --experimental-strip-types /tmp/ac1012-evidence.mjs
+#   ⇒ interrupted-runs.txt
+
+# ── 4. AC4 —— 生产载体（⛔ 不手写、⛔ 不用 fixture 代替）──────────────────────────────────────
+# 4a. 两棵树的 report-service.ts blob 读数（断言相等）
+git hash-object packages/quay/src/report/report-service.ts
+git rev-parse HEAD:packages/quay/src/report/report-service.ts
+#   ⇒ sha-readings.txt
+
+# 4b. 用修复后的 pipeline 在 REAL workspace root 上跑一轮（deterministic，零模型调用）
+node --no-warnings --experimental-strip-types /tmp/run-ac4.mjs
+#   ⇒ run 的 manifest 在 .quay/reports/runs/<runId>/run.json（phase 必须 "succeeded"）
+
+# 4c. 载体全文 + 两个 sha 读数 + AC-1012 判据原文执行
+node -e "console.log(require('fs').readFileSync('.quay/report-goal-920.json','utf8'))"
+#   ⇒ carrier.json
+CRIT_ROOT="$WT" node --no-warnings --experimental-strip-types --input-type=module -e "$(cat /tmp/crit-body.mjs)"
+#   ⇒ criterion-existing.txt（末段：修复后 exit 0 + {"producerSha":"…","bound":true}）
+
+# ── 5. AC5 —— 回归 ──────────────────────────────────────────────────────────────────────────
+node --test plugin/test/report-refresh-routine.test.mjs plugin/test/quay-report-run-recovery.test.mjs
+#   ⇒ ac5-regression.txt
+bash scripts/test.sh --for-task gap-ac1012-unresumable-interrupted-run-wedges-report-refresh --allow-thin
+#   ⇒ ac5-scoped-gate.txt

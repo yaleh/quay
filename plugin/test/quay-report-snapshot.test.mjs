@@ -35,6 +35,7 @@ const { freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, snapshotFile
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
 const { validateReport, latestReport, showReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
 const { readReport, readLatest, buildRunStatus, readRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { MODEL_SYNTHESIS, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 
 const createdDirs = [];
 const tmp = (prefix) => {
@@ -188,16 +189,20 @@ test("D old reports are retained: a second run over v2 is current, the first sta
   const ns = namespaceOf(root);
   const v1 = [task("gap-a", CONTRACT_BODY)];
   seedCache(root, v1, ns);
+  // Both runs are MODEL runs (production adapter, replayed host): since AC-1004 only a report with
+  // `modelSynthesis.modelCalls > 0` may move `latest`, so this arm's 「latest names the newest run」
+  // assertion is exercised on runs that are genuinely eligible — not by weakening the assertion.
   const first = await (async () => {
-    const prepared = prepareReportRun({ root, tasks: v1, provider: "native", namespace: ns, runId: "rep-retain-1" });
-    return executeReportRun({ root, runId: prepared.runId });
+    const prepared = prepareReportRun({ root, tasks: v1, provider: "native", namespace: ns, runId: "rep-retain-1", synthesis: MODEL_SYNTHESIS });
+    return executeReportRun({ root, runId: prepared.runId, ...replayExecuteOptions() });
   })();
   assert.equal(first.run.phase, "succeeded", first.error);
+  assert.equal(first.run.latestPromotion?.moved, true, `the first model run holds latest: ${JSON.stringify(first.run.latestPromotion?.reasons)}`);
 
   const v2 = [task("gap-a", CONTRACT_BODY.replace("contract:", "contract, second version:"))];
   const second = await (async () => {
-    const prepared = prepareReportRun({ root, tasks: v2, provider: "native", namespace: ns, runId: "rep-retain-2" });
-    return executeReportRun({ root, runId: prepared.runId });
+    const prepared = prepareReportRun({ root, tasks: v2, provider: "native", namespace: ns, runId: "rep-retain-2", synthesis: MODEL_SYNTHESIS });
+    return executeReportRun({ root, runId: prepared.runId, ...replayExecuteOptions() });
   })();
   assert.equal(second.run.phase, "succeeded", second.error);
   assert.notEqual(second.report.reportId, first.report.reportId);
@@ -210,7 +215,7 @@ test("D old reports are retained: a second run over v2 is current, the first sta
 
   const latest = readLatest(root);
   assert.equal(latest.state, "ok");
-  assert.equal(latest.pointer.runId, "rep-retain-2", "latest must point at the newest SUCCEEDED report");
+  assert.equal(latest.pointer.runId, "rep-retain-2", "latest must point at the newest ELIGIBLE report");
   const latestDoc = latestReport(root, v2);
   assert.equal(latestDoc.summary.freshness, "current");
 });
@@ -236,6 +241,13 @@ test("F failure / cancellation / unavailable tokens are independent states", asy
   const tasks = [task("gap-a", CONTRACT_BODY)];
   seedCache(root, tasks, ns);
 
+  // A MODEL run first, so 「a failed run must not move latest」 has a pointer to leave alone
+  // (AC-1004: a deterministic run is never eligible, so it could not provide that baseline).
+  const modelPrepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns, runId: "rep-state-model", synthesis: MODEL_SYNTHESIS });
+  const modelRun = await executeReportRun({ root, runId: modelPrepared.runId, ...replayExecuteOptions() });
+  assert.equal(modelRun.run.phase, "succeeded", modelRun.error);
+  assert.equal(readLatest(root).pointer.runId, "rep-state-model", "a model run holds the formal pointer");
+
   const okPrepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns, runId: "rep-state-ok" });
   const ok = await executeReportRun({ root, runId: okPrepared.runId });
   assert.equal(ok.run.phase, "succeeded", ok.error);
@@ -243,6 +255,14 @@ test("F failure / cancellation / unavailable tokens are independent states", asy
   assert.equal(ok.report.usage.unavailable, true, "unavailable usage is its own state");
   assert.equal(ok.report.usage.source, "estimate");
   assert.equal(ok.report.usage.estimated > 0, true, "the planner's estimate is still published");
+  // …and, since AC-1004, it writes its report WITHOUT taking the pointer.
+  assert.equal(readReport(root, "rep-state-ok").state, "ok", "the deterministic report is still written");
+  assert.equal(ok.run.latestPromotion?.moved, false, "a deterministic run does not move the formal pointer");
+  assert.ok(
+    ok.run.latestPromotion.reasons.some((r) => r.includes("modelSynthesis")),
+    `the refusal is named: ${JSON.stringify(ok.run.latestPromotion.reasons)}`,
+  );
+  assert.equal(readLatest(root).pointer.runId, "rep-state-model", "the pointer still names the model run");
 
   // FAILURE: a real injected phase failure — no report, latest untouched.
   const failPrepared = prepareReportRun({ root, tasks, provider: "native", namespace: ns, runId: "rep-state-fail" });
@@ -250,7 +270,8 @@ test("F failure / cancellation / unavailable tokens are independent states", asy
   assert.equal(failed.run.phase, "failed");
   assert.match(failed.run.error, /injected failure at map/);
   assert.equal(readReport(root, "rep-state-fail").state, "absent", "a failed run must write NO report");
-  assert.equal(readLatest(root).pointer.runId, "rep-state-ok", "a failed run must not move latest");
+  assert.equal(readLatest(root).pointer.runId, "rep-state-model", "a failed run must not move latest");
+  assert.equal(failed.run.latestPromotion, undefined, "a run that wrote no report took no promotion verdict");
   const failedShow = showReport(root, "rep-state-fail");
   assert.equal(failedShow.state, "not-ready", "a failed run is NOT 「absent」 — the run exists");
   assert.equal(failedShow.runPhase, "failed");

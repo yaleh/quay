@@ -48,6 +48,7 @@ const {
   RUN_STEPS,
   writeRun,
 } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { MODEL_SYNTHESIS, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 
 const nativeProviderDir = path.join(REPO_ROOT, "packages", "quay-native", "bin");
 
@@ -182,9 +183,13 @@ test("AC1: Web UI/API returns the same status/show/latest/validate documents for
     namespace: ns,
     execution: "inline",
     runId: "rep-20200101T000000Z-succ01",
+    synthesis: MODEL_SYNTHESIS,
   });
-  const executed = await executeReportRun({ root: workspaceRoot, runId: prepared.runId });
+  // A MODEL run (production adapter, replayed host): `/reports/api/latest` must resolve the formal
+  // pointer, and since AC-1004 only a report with real map/reduce calls may hold it.
+  const executed = await executeReportRun({ root: workspaceRoot, runId: prepared.runId, ...replayExecuteOptions() });
   assert.equal(executed.run.phase, "succeeded", "fixture report run must succeed");
+  assert.equal(executed.run.latestPromotion?.moved, true, `the fixture run must hold the formal pointer: ${JSON.stringify(executed.run.latestPromotion?.reasons)}`);
   const succeededId = prepared.runId;
 
   // Fixture run manifests for the remaining shared phases.

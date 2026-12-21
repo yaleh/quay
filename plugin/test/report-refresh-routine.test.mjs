@@ -47,7 +47,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse as parseYaml } from "yaml";
 
@@ -643,5 +643,246 @@ test("two-consecutive-refreshes-both-recovered", async () => {
   // written by the (dead) segment-1 process, and the resumed execution wrote attempt ≥ 2.
   assert.equal(secondRun.phases.some((p) => p.phase === RUN_CHECKPOINT_PHASE && p.status === "started"), true,
     "the interrupted attempt's started record must survive on the resumed manifest");
+});
+
+// ── AC1/AC2/AC3: the ① recovery is BOUNDED — an un-resumable orphan cannot wedge the producer ──
+//
+// Task gap-ac1012-unresumable-interrupted-run-wedges-report-refresh. The pre-fix shape: ① resumed
+// every interrupted run and THREW on the first one that did not reach `succeeded`, so ONE
+// permanently un-resumable orphan aborted every round before the write phase — the AC-989/AC-1012
+// carrier was never rewritten again while the round Facts kept saying `report run failed —
+// interrupted run … could not be resumed`. The fix is a bounded abandonment: the orphan is
+// QUARANTINED by name (write-once record + terminal manifest) and the SAME call still prepares and
+// executes a new run.
+
+const storeUrl = mod("packages/quay/src/report/report-run-store.ts");
+const serviceUrl = mod("packages/quay/src/report/report-service.ts");
+
+/** The workspace's two fixture tasks, read the way the pipeline's own prepare step reads them. */
+function fixtureTasks(root) {
+  return ["fix-one", "fix-two"].map((id) => ({
+    id,
+    title: `fixture ${id}`,
+    status: "ready",
+    labels: ["gap"],
+    body: fs.readFileSync(path.join(root, "tasks", `${id}.md`), "utf8"),
+  }));
+}
+
+/** Produce a GENUINELY interrupted run through the production checkpoint seam
+ *  (`QUAY_REPORT_CHECKPOINT_PHASE`): the manifest on disk is `phase:"running"` with a dangling
+ *  `started` record and an executor pid whose cmdline does not name the run (this process). */
+async function interruptedRun(root) {
+  const service = await import(serviceUrl);
+  const prepared = service.prepareReportRun({
+    root,
+    tasks: fixtureTasks(root),
+    provider: "native",
+    namespace: service.resolveExtractionNamespace(root).namespace,
+    execution: "inline",
+  });
+  const previous = process.env[service.REPORT_CHECKPOINT_PHASE_ENV];
+  process.env[service.REPORT_CHECKPOINT_PHASE_ENV] = service.DEFAULT_REPORT_CHECKPOINT_PHASE;
+  try {
+    const stopped = await service.executeReportRun({ root, runId: prepared.runId });
+    assert.equal(stopped.run.phase, "running", `precondition: the checkpoint must leave the run running — ${stopped.error}`);
+  } finally {
+    if (previous === undefined) delete process.env[service.REPORT_CHECKPOINT_PHASE_ENV];
+    else process.env[service.REPORT_CHECKPOINT_PHASE_ENV] = previous;
+  }
+  const store = await import(storeUrl);
+  assert.equal(store.findInterruptedRuns(root).some((r) => r.runId === prepared.runId), true,
+    "precondition: the checkpoint run is returned as interrupted");
+  return prepared.runId;
+}
+
+/** Make every resume in this workspace fail for a REAL, named reason: the frozen snapshot the run
+ *  would continue from is gone (`frozen snapshot … is absent`). ⛔ Not a mocked failure. */
+function dropFrozenSnapshots(root) {
+  fs.rmSync(path.join(root, REPORT_LAYOUT.snapshotsDir), { recursive: true, force: true });
+}
+
+test("AC1 — an un-resumable orphan is quarantined by name and the SAME call still writes a run", async () => {
+  const root = makeWorkspace();
+  const store = await import(storeUrl);
+  const orphanId = await interruptedRun(root);
+  dropFrozenSnapshots(root);
+
+  const summary = await runReportPipeline(root, Date.now, DEFAULT_INTERVAL_MINUTES);
+
+  // ① The round reached `prepareReportRun` and executed a NEW run (the pre-fix throw never got here).
+  assert.notEqual(summary.runId, orphanId, "the round must prepare a NEW run, not reuse the orphan");
+  assert.equal(summary.phase, "succeeded", summary.error ?? "");
+  // ② …and it NAMES the orphan it abandoned, with the resume's own reason.
+  assert.equal(summary.interruptedRuns.length, 1, JSON.stringify(summary.interruptedRuns));
+  const [abandoned] = summary.interruptedRuns;
+  assert.equal(abandoned.runId, orphanId);
+  assert.equal(abandoned.disposition, "quarantined");
+  assert.match(String(abandoned.reason), /could not be resumed \(resumed\)/);
+  assert.match(String(abandoned.reason), /frozen snapshot .* is absent/);
+
+  // ③ The abandonment is PERSISTED (硬规则 3b: a return value is not a record).
+  const quarantine = store.readQuarantine(root, orphanId);
+  assert.equal(quarantine.state, "ok", `the quarantine record must be readable: ${quarantine.reason ?? ""}`);
+  assert.equal(quarantine.record.schema, "quay-report-quarantine/v1");
+  assert.equal(quarantine.record.runId, orphanId);
+  assert.equal(quarantine.record.side, "orphan-resume");
+  assert.equal(quarantine.record.resumedFromPhase, RUN_CHECKPOINT_PHASE);
+  assert.ok(quarantine.record.reason.trim().length > 0, "the record must carry a NAMED reason, never a boolean");
+  assert.match(quarantine.record.reason, /frozen snapshot .* is absent/);
+  assert.equal(Number.isFinite(Date.parse(quarantine.record.quarantinedAt)), true,
+    `quarantinedAt=${JSON.stringify(quarantine.record.quarantinedAt)}`);
+  assert.equal(quarantine.record.terminalPhase, "failed");
+
+  // ④ …the manifest is TERMINAL, so the run cannot come back as a fresh duty.
+  assert.equal(store.readRun(root, orphanId).run.phase, "failed");
+  assert.equal(store.readRun(root, orphanId).run.executorPid, null);
+  assert.deepEqual(store.findInterruptedRuns(root).map((r) => r.runId), []);
+
+  // ⑤ The carrier the producer exists for DID land, and it names the new run.
+  assert.equal(readGoalCarrier(root).carrier.runId, summary.runId);
+});
+
+test("AC1-negative — when the NEW run also fails, the Fact names BOTH failures", async () => {
+  const root = makeWorkspace();
+  const store = await import(storeUrl);
+  const orphanId = await interruptedRun(root);
+  dropFrozenSnapshots(root);
+  // The new run's FIRST step is the store read; a malformed task file makes it a NAMED failure.
+  fs.writeFileSync(path.join(root, "tasks", "broken.md"), "---\nid: broken\ntitle: [unclosed\n---\n\nbody\n", "utf8");
+
+  const fact = (await table(root).entry.run())[0];
+
+  assert.equal(fact.state, "failed", `the round must be failed, got ${fact.state}: ${fact.reason}`);
+  assert.match(fact.reason, /report run failed/, "the NEW run's failure must be named");
+  assert.match(fact.reason, new RegExp(orphanId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+    "the abandoned orphan must be named too — ⛔ never silently dropped behind the new run's failure");
+  assert.match(fact.reason, /could not be resumed/);
+  // The orphan was abandoned EXACTLY once: the record is on disk and it is no longer interrupted.
+  assert.equal(store.readQuarantine(root, orphanId).state, "ok");
+  assert.deepEqual(store.findInterruptedRuns(root).map((r) => r.runId), []);
+  // The Fact's structured reading agrees with the record (⛔ not just a sentence in `reason`).
+  assert.equal(Array.isArray(fact.value.interruptedRuns), true, JSON.stringify(fact.value));
+});
+
+test("AC2 — three rounds, three un-resumable orphans: the interrupted set does NOT grow", async () => {
+  const root = makeWorkspace();
+  const store = await import(storeUrl);
+  const rounds = [];
+  for (let round = 1; round <= 3; round += 1) {
+    const orphanId = await interruptedRun(root);
+    dropFrozenSnapshots(root);
+    const before = store.findInterruptedRuns(root).map((r) => r.runId);
+    assert.deepEqual(before, [orphanId], `round ${round}: the new orphan is the only interrupted run before the round`);
+
+    const summary = await runReportPipeline(root, Date.now, DEFAULT_INTERVAL_MINUTES);
+    assert.equal(summary.phase, "succeeded", `round ${round}: ${summary.error ?? ""}`);
+    assert.equal(summary.interruptedRuns.some((r) => r.runId === orphanId && r.disposition === "quarantined"), true,
+      `round ${round} must quarantine ${orphanId}: ${JSON.stringify(summary.interruptedRuns)}`);
+
+    const after = store.findInterruptedRuns(root).map((r) => r.runId);
+    const quarantine = store.readQuarantine(root, orphanId);
+    rounds.push({ round, orphanId, newRunId: summary.runId, before, after, reason: quarantine.record?.reason ?? null });
+    assert.deepEqual(after, [], `round ${round}: a quarantined run must not be returned again (count=${after.length})`);
+    assert.equal(quarantine.state, "ok", `round ${round}: the abandoned run must have a record`);
+    assert.ok(quarantine.record.reason.trim().length > 0, `round ${round}: every abandoned run names WHY`);
+  }
+  // The COUNT never grows, and every abandoned run has its own named record.
+  assert.deepEqual(rounds.map((r) => r.after.length), [0, 0, 0]);
+  assert.equal(new Set(rounds.map((r) => r.orphanId)).size, 3);
+  console.log(`AC2 readings: ${JSON.stringify(rounds)}`);
+});
+
+test("AC2-throwing-resume — a resume that THROWS is still terminalised (no permanent orphan)", async () => {
+  const root = makeWorkspace();
+  const store = await import(storeUrl);
+  const orphanId = await interruptedRun(root);
+  assert.deepEqual(store.findInterruptedRuns(root).map((r) => r.runId), [orphanId]);
+
+  // A resume that dies before it can finalise leaves the run `running` — the accumulation shape.
+  const summary = await runReportPipeline(root, Date.now, DEFAULT_INTERVAL_MINUTES, {
+    resumeRun: async () => {
+      throw new Error("injected: the recovery entry died mid-resume");
+    },
+  });
+
+  assert.equal(summary.phase, "succeeded", summary.error ?? "");
+  const [abandoned] = summary.interruptedRuns;
+  assert.equal(abandoned.runId, orphanId);
+  assert.equal(abandoned.disposition, "quarantined");
+  assert.match(String(abandoned.reason), /the recovery entry threw: injected/);
+
+  // The manifest was LEFT `running` by the throwing resume ⇒ the quarantine must terminalise it,
+  // otherwise the next round finds the same orphan and the set grows without bound.
+  const run = store.readRun(root, orphanId).run;
+  assert.equal(run.phase, "failed", "a quarantined run must be terminalised, not left running");
+  assert.equal(run.executorPid, null, "a terminal run has no executor");
+  assert.match(String(run.error), /^quarantined: /);
+  assert.equal(store.readQuarantine(root, orphanId).state, "ok");
+  assert.deepEqual(store.findInterruptedRuns(root).map((r) => r.runId), []);
+});
+
+test("AC3 — a round abandoned by the caller-side stop grace leaves NO permanent orphan", async () => {
+  const root = makeWorkspace();
+  const service = await import(serviceUrl);
+  const store = await import(storeUrl);
+
+  // CALL 1 — the pipeline runs in a CHILD process and is ABANDONED mid-round: the caller gives up
+  // after the stop grace (STOP_GRACE_MS_DEFAULT) and kills the round, and the segment-1 executor
+  // (held open at the checkpoint by QUAY_REPORT_CHECKPOINT_PAUSE_MS) dies with it. That is the
+  // 2026-12-21T13:26:48Z shape: `stopped-mid-round`, a `running` manifest, a dead executor.
+  const script = [
+    `const m = await import(${JSON.stringify(pathToFileURL(path.join(REPO_ROOT, "plugin/scripts/report-refresh-routine.ts")).href)});`,
+    `await m.runReportPipeline(${JSON.stringify(root)}, Date.now, ${DEFAULT_INTERVAL_MINUTES});`,
+  ].join("\n");
+  const child = spawn(process.execPath, ["--no-warnings", "--experimental-strip-types", "--input-type=module", "-e", script], {
+    cwd: REPO_ROOT,
+    env: { ...process.env, [service.REPORT_CHECKPOINT_PAUSE_ENV]: "60000" },
+    stdio: "ignore",
+  });
+  const runsDir = path.join(root, REPORT_LAYOUT.runsDir);
+  let abandonedRun = null;
+  const deadline = Date.now() + 180_000;
+  while (abandonedRun === null && Date.now() < deadline) {
+    for (const name of fs.existsSync(runsDir) ? fs.readdirSync(runsDir) : []) {
+      const read = store.readRun(root, name);
+      if (read.state === "ok" && read.run && read.run.phase === "running" && store.danglingStartedPhase(read.run)) {
+        abandonedRun = read.run;
+        break;
+      }
+    }
+    if (abandonedRun === null) await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  assert.ok(abandonedRun, "the abandoned round must leave a running manifest with a dangling started phase");
+  try { if (typeof abandonedRun.executorPid === "number") process.kill(abandonedRun.executorPid, "SIGKILL"); } catch { /* already gone */ }
+  child.kill("SIGKILL");
+  await new Promise((resolve) => child.once("exit", resolve));
+  // Wait until the executor pid is really gone (`/proc` miss), so the liveness reading is a fact.
+  const executorGone = () => {
+    try { process.kill(abandonedRun.executorPid, 0); return false; } catch { return true; }
+  };
+  while (!executorGone() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+
+  const before = store.findInterruptedRuns(root);
+  const phaseAfterAbandon = store.readRun(root, abandonedRun.runId).run.phase;
+  assert.equal(phaseAfterAbandon, "running", "precondition: the abandoned round left the run non-terminal");
+  assert.deepEqual(before.map((r) => r.runId), [abandonedRun.runId], `precondition: ${JSON.stringify(before.map((r) => r.runId))}`);
+
+  // CALL 2 — the next round must make progress: resume it, or quarantine it and continue.
+  const summary = await runReportPipeline(root, Date.now, DEFAULT_INTERVAL_MINUTES);
+  assert.equal(summary.phase, "succeeded", summary.error ?? "");
+  const disposition = summary.interruptedRuns.find((r) => r.runId === abandonedRun.runId);
+  assert.ok(disposition, `the next round must report the orphan: ${JSON.stringify(summary.interruptedRuns)}`);
+  assert.ok(["resumed", "quarantined"].includes(disposition.disposition), JSON.stringify(disposition));
+  if (disposition.disposition === "resumed") {
+    assert.equal(store.readRun(root, abandonedRun.runId).run.phase, "succeeded",
+      "a resumed orphan must be TERMINAL at succeeded, not left running");
+  }
+  const afterCount = store.findInterruptedRuns(root).length;
+  assert.equal(afterCount, 0, `one stop must not buy a permanently wedged run; got ${afterCount}`);
+  console.log(`AC3 readings: ${JSON.stringify({
+    call1: { runId: abandonedRun.runId, phase: phaseAfterAbandon, interrupted: before.length },
+    call2: { disposition, phase: store.readRun(root, abandonedRun.runId).run.phase, interrupted: afterCount, newRunId: summary.runId },
+  })}`);
 });
 

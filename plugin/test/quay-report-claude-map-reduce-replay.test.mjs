@@ -37,6 +37,7 @@ const { buildReportUnits, executeWithModel, verifyClaims } = await import(mod("p
 const { freezeTaskReading } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
 const { readReport, readRun, readLatest } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { MODEL_SYNTHESIS, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 
 const createdDirs = [];
 const tmp = (prefix) => {
@@ -122,9 +123,13 @@ test("B one failing shard publishes no report, leaves `latest` alone and preserv
     request.kind === "map"
       ? { claims: request.units.map((u) => ({ text: `ok ${u.unitId}`, unitId: u.unitId })) }
       : { claims: request.claims.map((c) => ({ text: `ok ${c.claimId}`, claimId: c.claimId })) };
-  const prepared1 = prepareReportRun({ root, tasks, provider: "native", namespace: ns, runId: "rep-replay-good" });
-  const first = await executeReportRun({ root, runId: prepared1.runId, call: good });
+  // The baseline run must be one the promotion gate (AC-1004) ACCEPTS: `call:`-injected seams record
+  // `modelSynthesis.modelCalls:0`, so it runs the production adapter with a REPLAYED host instead
+  // (still no model process — see plugin/test/helpers/report-model-replay.mjs).
+  const prepared1 = prepareReportRun({ root, tasks, provider: "native", namespace: ns, runId: "rep-replay-good", synthesis: MODEL_SYNTHESIS });
+  const first = await executeReportRun({ root, runId: prepared1.runId, ...replayExecuteOptions() });
   assert.equal(first.run.phase, "succeeded", first.error);
+  assert.equal(first.run.latestPromotion?.moved, true, `the baseline model run holds the pointer: ${JSON.stringify(first.run.latestPromotion?.reasons)}`);
   const pointer = readLatest(root);
   assert.equal(pointer.state, "ok");
   assert.equal(pointer.pointer.runId, "rep-replay-good");

@@ -8,7 +8,8 @@
 //   .quay/reports/runs/<runId>/report.json       ← the report (IMMUTABLE once written)
 //   .quay/reports/runs/<runId>/cancel.json       ← a cancellation FACT (write-once, append-only)
 //   .quay/reports/model-shards/<snapshotId>/<key>.json ← answered map/reduce shards (resume cache)
-//   .quay/reports/latest.json                    ← pointer to the most recent SUCCEEDED report
+//   .quay/reports/latest.json                    ← pointer to the most recent SUCCEEDED report that
+//                                                   ALSO passed `assessLatestEligibility` (AC-1004)
 //
 // ── WHY CANCELLATION IS A SEPARATE FILE ───────────────────────────────────────────────────────
 // The executor rewrites `run.json` at every phase boundary; `report cancel` may run in another
@@ -250,6 +251,12 @@ export interface RunManifest {
   /** The cadence the producer that triggered this run declared (AC-991). Persisted so a resumed
    *  execution's write phase still projects a non-null cadence; `null` for a hand-run report. */
   refreshIntervalMinutes: number | null;
+  /** WHAT HAPPENED TO THE FORMAL POINTER IN THIS RUN'S WRITE PHASE (AC-1004). `moved:false` means
+   *  the report was written but `latest.json` was NOT repointed, and `reasons` names every field the
+   *  report failed to satisfy. ⛔ ABSENT is not `moved:false`: a manifest written before this field
+   *  existed says nothing about the pointer, and reading its absence as 「not moved」 would be a
+   *  fabricated reading (硬规则 3b). */
+  latestPromotion?: { moved: boolean; reasons: string[] };
 }
 
 export interface ReportDocument {
@@ -564,7 +571,9 @@ export interface InterruptedRun {
 }
 
 /** Every run in this workspace that is `phase:"running"` with NO live executor of that run. A
- *  running run whose executor is alive is NOT returned (it is still in progress, not interrupted). */
+ *  running run whose executor is alive is NOT returned (it is still in progress, not interrupted).
+ *  A QUARANTINED run is never returned either — see the quarantine block below: it was already
+ *  abandoned by name, and re-returning it is exactly the permanent wedge this module removes. */
 export function findInterruptedRuns(root: string): InterruptedRun[] {
   const interrupted: InterruptedRun[] = [];
   for (const runId of listRunIds(root)) {
@@ -572,11 +581,157 @@ export function findInterruptedRuns(root: string): InterruptedRun[] {
     if (read.state !== "ok" || !read.run) continue;
     const run = read.run;
     if (run.phase !== "running") continue;
+    if (isQuarantined(root, run.runId)) continue;
     const liveness = executorAlive(run.executorPid, run.runId);
     if (liveness.alive) continue;
     interrupted.push({ runId: run.runId, run, reason: liveness.reason ?? "no live executor", resumedFromPhase: resumedFromPhaseOf(run) });
   }
   return interrupted;
+}
+
+// ── QUARANTINE: an interrupted run the producer ABANDONED (write-once FACT) ──────────────────
+//
+// `findInterruptedRuns` returns every `phase:"running"` run with no live executor. Such a run can be
+// un-resumable for a NAMED reason (its frozen snapshot is gone, its last map call is a persistent
+// `CITATION_UNKNOWN`, …). Before this block existed the standing producer's ① step threw on the
+// FIRST such run, so ONE permanently un-resumable orphan aborted EVERY round before its write phase
+// and the AC-989/AC-1012 carrier was never refreshed again
+// (`tasks/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh`).
+//
+// The quarantine is a WRITE-ONCE FACT beside the run it abandons (`quarantine.json`, the same
+// discipline as `cancel.json`) PLUS the terminal transition on the manifest. The record is NAMED —
+// reason + time + which side's resume failed + the phase it was continuing from — never a boolean
+// and never a silent delete (硬规则 3/3b): 「abandoned, for this reason」 must stay readable after
+// the fact, and 「no run」 must never be how a run stops being attempted.
+//
+// ⛔ The quarantine is NOT a judgement that the run is worthless: it is the producer saying 「I
+// tried, here is the named reason I stopped」. The carrier's own readings stay the criterion's
+// question; this only bounds the producer's recovery loop.
+
+export const REPORT_QUARANTINE_SCHEMA = "quay-report-quarantine/v1";
+
+export interface QuarantineRecord {
+  schema: typeof REPORT_QUARANTINE_SCHEMA;
+  runId: string;
+  /** WHEN the producer stopped trying to resume it (the caller's clock, ISO-8601). */
+  quarantinedAt: string;
+  /** WHICH resume attempt abandoned it. The standing producer's ① step is `orphan-resume`; the
+   *  value is an enum so a second side (a CLI `report run --resume` giving up) stays distinguishable
+   *  instead of collapsing into the same string. */
+  side: "orphan-resume";
+  /** The phase the abandoned resume was continuing from (the manifest's dangling started phase), or
+   *  `null` when the manifest recorded none. */
+  resumedFromPhase: RunStep | null;
+  /** The run's phase AT the moment of abandonment — what the resume left behind. */
+  phaseAtQuarantine: RunPhase;
+  /** WHY it was abandoned, named. ⛔ Never empty: a record without a reason is a silent delete. */
+  reason: string;
+  /** The terminal phase this record installs on the manifest. A quarantined run is never left
+   *  `running`, so `findInterruptedRuns` cannot return it again. */
+  terminalPhase: "failed";
+}
+
+/** The terminal phases of a run — ONE definition for this module. `report-service.ts` has the same
+ *  set, but importing it here would invert the dependency (the service is this store's consumer). */
+const TERMINAL_RUN_PHASES: ReadonlySet<RunPhase> = new Set<RunPhase>(["succeeded", "failed", "cancelled"]);
+
+export function quarantineFilePath(root: string, runId: string): string {
+  return path.join(runDir(root, runId), "quarantine.json");
+}
+
+export interface QuarantineRead {
+  state: CarrierState;
+  record: QuarantineRecord | null;
+  reason: string | null;
+}
+
+/** Read the write-once quarantine fact. Three states (硬规则 3b): an unparseable record is NOT
+ *  「not quarantined」 — it stays visible instead of silently re-arming a permanent wedge. */
+export function readQuarantine(root: string, runId: string): QuarantineRead {
+  const file = quarantineFilePath(root, runId);
+  if (!fs.existsSync(file)) return { state: "absent", record: null, reason: null };
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { state: "unreadable", record: null, reason: `unreadable: ${(e as Error).message}` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { state: "unreadable", record: null, reason: `unparseable JSON: ${(e as Error).message}` };
+  }
+  const rec = parsed as QuarantineRecord | null;
+  if (!rec || rec.schema !== REPORT_QUARANTINE_SCHEMA || typeof rec.runId !== "string" || typeof rec.reason !== "string" || rec.reason.trim() === "") {
+    return { state: "unreadable", record: null, reason: "not a quay-report-quarantine/v1 document carrying a named reason" };
+  }
+  return { state: "ok", record: rec, reason: null };
+}
+
+/** Is this run quarantined? A record we cannot parse counts as quarantined too: the alternative
+ *  (re-attempting it every round forever) is the permanent wedge this block exists to remove. */
+export function isQuarantined(root: string, runId: string): boolean {
+  return readQuarantine(root, runId).state !== "absent";
+}
+
+export interface QuarantineResult {
+  state: "quarantined" | "already-quarantined" | "absent" | "unreadable";
+  record: QuarantineRecord | null;
+  reason: string | null;
+  /** Did THIS call terminalise the manifest? (false ⇔ it was already terminal, or absent.) */
+  terminalised: boolean;
+}
+
+/** Abandon ONE interrupted run: persist the named fact, then terminalise the manifest.
+ *
+ *  ORDER MATTERS. The RECORD is written FIRST because it is what `findInterruptedRuns` reads to
+ *  stop returning the run — if the manifest write then fails, the run is still not re-attempted
+ *  (the safe direction: a run we gave up on must not come back as a fresh duty every round). A run
+ *  already terminal on disk keeps its phase (the resume may have finalised it as `failed` /
+ *  `cancelled`) and only gains the record.
+ *
+ *  ⛔ Never throws for an absent/unreadable run: the caller is a producer that must be able to
+ *  report 「nothing to abandon」 in its own Fact instead of dying. A blank reason DOES throw — a
+ *  quarantine with no reason is the silent delete this record exists to forbid. */
+export function quarantineInterruptedRun(
+  root: string,
+  runId: string,
+  input: { reason: string; side?: QuarantineRecord["side"]; now?: () => Date },
+): QuarantineResult {
+  const reason = String(input.reason ?? "").trim();
+  if (reason === "") throw new Error("quarantine: a NAMED reason is required (⛔ a boolean is not a record)");
+  const existing = readQuarantine(root, runId);
+  if (existing.state === "ok" && existing.record) {
+    return { state: "already-quarantined", record: existing.record, reason: null, terminalised: false };
+  }
+  const read = readRun(root, runId);
+  if (read.state !== "ok" || !read.run) {
+    return { state: read.state === "unreadable" ? "unreadable" : "absent", record: null, reason: read.reason, terminalised: false };
+  }
+  const run = read.run;
+  const now = input.now ?? (() => new Date());
+  const record: QuarantineRecord = {
+    schema: REPORT_QUARANTINE_SCHEMA,
+    runId,
+    quarantinedAt: now().toISOString(),
+    side: input.side ?? "orphan-resume",
+    resumedFromPhase: danglingStartedPhase(run)?.phase ?? null,
+    phaseAtQuarantine: run.phase,
+    reason,
+    terminalPhase: "failed",
+  };
+  writeJsonAtomic(quarantineFilePath(root, runId), record);
+  let terminalised = false;
+  if (!TERMINAL_RUN_PHASES.has(run.phase)) {
+    run.phase = "failed";
+    run.error = `quarantined: ${reason}`;
+    run.executorPid = null;
+    run.updatedAt = record.quarantinedAt;
+    writeRun(root, run);
+    terminalised = true;
+  }
+  return { state: "quarantined", record, reason: null, terminalised };
 }
 
 // ── cancellation (a write-once FACT) ──────────────────────────────────────────────────────────
@@ -734,7 +889,12 @@ export function readReport(root: string, runId: string): ReportRead {
   return { state: "ok", report: parsed, intact: true, reason: null };
 }
 
-// ── latest (a pointer to the most recent SUCCEEDED report, never to a failure) ──────────────
+// ── latest (a pointer to the most recent ELIGIBLE succeeded report, never to a failure) ─────
+//
+// ⛔ `writeLatest` is a LOW-LEVEL pointer write. Its ONLY permitted caller is the report service's
+// write phase, and only after `assessLatestEligibility(report).eligible` is true (AC-1004). The gate
+// is not re-implemented here on purpose: one definition, read by the writer AND by the criteria that
+// judge it (硬规则 4c — the writing judgement and the judging judgement must be the same function).
 
 export function latestFilePath(root: string): string {
   return path.join(root, REPORT_LAYOUT.latestFile);
@@ -745,6 +905,195 @@ export function writeLatest(root: string, pointer: Omit<LatestPointer, "schema" 
   const file = latestFilePath(root);
   writeJsonAtomic(file, value);
   return { path: file };
+}
+
+// ── THE LATEST-PROMOTION GATE (AC-1004, task gap-goal920-latest-promotion-model-citation-gate) ──
+//
+// WHO MAY MOVE `latest.json` is a judgement about a report DOCUMENT — not about the run that
+// produced it, and not about what the caller asked for. Before this function existed the write phase
+// called `writeLatest` unconditionally for every `succeeded` run, so a deterministic report
+// (`modelSynthesis.source:"deterministic"`, `modelCalls:0`) or a report over an EMPTY store silently
+// replaced the pointer to a real Claude map/reduce report. `.quay/reports/latest.json` in this
+// workspace was exactly that: `source:"deterministic"`, `modelCalls:0`, `usage.actual:null`.
+//
+// ── IT READS THE PERSISTED DOCUMENT, NOT THE RUN'S INTENT ────────────────────────────────────
+// The input is the report document (the same shape `writeReport` persists and `readReport` returns),
+// so the call site must run AFTER the report is written. ⛔ Never evaluate `wantModel` /
+// `synthesisPlan` / a CLI flag here: those are in-memory intentions, while the criterion this
+// function implements is about what the report CARRIES (硬规则 4c — a quantity must survive every
+// intermediate layer between its producer and its reader; a caller flag does not survive the write).
+//
+// ── EVERY CHECK NAMES ITS FIELD (硬规则 3b) ──────────────────────────────────────────────────
+// A refusal returns NAMED reasons, one per unmet field, so 「this report is not the formal latest」
+// is never the same reading as 「no judgement was taken」. The reasons are capped: a report with
+// thousands of unbound items must not turn the run manifest into an unbounded document.
+
+/** The verdict `assessLatestEligibility` returns. `reasons` is empty ⇔ `eligible`. */
+export interface LatestEligibility {
+  eligible: boolean;
+  reasons: string[];
+}
+
+/** How many named reasons a refusal carries before it is summarised (keeps `run.json` bounded). */
+const LATEST_ELIGIBILITY_REASON_CAP = 25;
+
+/** The section-row identity a citation binds to: `taskId|slot|occurrence`. */
+function citationIdentity(citation: { taskId: string; slot: string; occurrence: number }): string {
+  return `${citation.taskId}|${citation.slot}|${citation.occurrence}`;
+}
+
+/**
+ * May THIS report document hold the formal `latest.json` pointer? (AC-1004.)
+ *
+ * The checks, each aligned with one clause of the acceptance criterion:
+ *   · `snapshot.complete === true`, an integer `snapshot.taskCount`, and a non-empty `tasks` list
+ *     whose length IS that count — the report covers the whole frozen store, not a prefix of it;
+ *   · `coverage`: a positive `sections`, five integer states whose sum IS `sections`, `dangling === 0`;
+ *   · `items` non-empty — a report with nothing cited has nothing to publish;
+ *   · `modelSynthesis`: `source:"model"`, `modelCalls > 0`, a non-blank `servedModel` — it really was
+ *     a Claude map/reduce, not the extraction cache replayed with zero launcher calls;
+ *   · `usage.unavailable !== true` and a finite `usage.actual` — the run was measured, not estimated;
+ *   · `mapReduce.chunks > 0` — a plan actually ran;
+ *   · EVERY item's citation binds field-by-field (`sourceHash`, `sectionKey`, `objectId`) to the
+ *     section row named by its `taskId|slot|occurrence` — an item citing a section this report does
+ *     not carry, or a citation whose hash/key/object disagrees with that row, is unvalidated.
+ */
+export function assessLatestEligibility(report: ReportDocument): LatestEligibility {
+  const reasons: string[] = [];
+  const note = (reason: string): void => {
+    if (reasons.length < LATEST_ELIGIBILITY_REASON_CAP) reasons.push(reason);
+  };
+
+  // ── the frozen snapshot, and the task rows it must be reproduced by ──────────────────────────
+  const snapshot = report.snapshot;
+  if (!snapshot || snapshot.complete !== true) {
+    note(`snapshot.complete=${JSON.stringify(snapshot?.complete ?? null)} — an incomplete frozen reading cannot be the formal latest`);
+  }
+  const taskCount = snapshot?.taskCount;
+  if (!Number.isInteger(taskCount)) {
+    note(`snapshot.taskCount=${JSON.stringify(taskCount ?? null)} is not an integer`);
+  }
+  const taskRows = Array.isArray(report.tasks) ? report.tasks : [];
+  if (taskRows.length === 0) {
+    note("tasks is empty — a report over no task cannot be the formal latest");
+  } else if (Number.isInteger(taskCount) && taskRows.length !== taskCount) {
+    note(`tasks.length=${taskRows.length} ≠ snapshot.taskCount=${String(taskCount)} — the report does not carry every frozen task`);
+  }
+
+  // ── coverage: a closed five-state partition with nothing dangling ────────────────────────────
+  const coverage = report.coverage;
+  const coverageFields = ["sections", "hit", "miss", "deferred", "tombstoned", "dangling"] as const;
+  const coverageValues: Record<(typeof coverageFields)[number], unknown> = {
+    sections: coverage?.sections,
+    hit: coverage?.hit,
+    miss: coverage?.miss,
+    deferred: coverage?.deferred,
+    tombstoned: coverage?.tombstoned,
+    dangling: coverage?.dangling,
+  };
+  let coverageIntegers = true;
+  for (const field of coverageFields) {
+    if (!Number.isInteger(coverageValues[field])) {
+      coverageIntegers = false;
+      note(`coverage.${field}=${JSON.stringify(coverageValues[field] ?? null)} is not an integer`);
+    }
+  }
+  const sections = coverageValues.sections;
+  if (Number.isInteger(sections) && (sections as number) <= 0) {
+    note(`coverage.sections=${String(sections)} — a report with no canonical section cannot be the formal latest`);
+  }
+  if (coverageIntegers) {
+    const classified =
+      (coverageValues.hit as number) +
+      (coverageValues.miss as number) +
+      (coverageValues.deferred as number) +
+      (coverageValues.tombstoned as number) +
+      (coverageValues.dangling as number);
+    if (classified !== (sections as number)) {
+      note(`coverage.hit+miss+deferred+tombstoned+dangling=${classified} ≠ coverage.sections=${String(sections)} — the coverage partition is not closed`);
+    }
+  }
+  if (coverageValues.dangling !== 0) {
+    note(`coverage.dangling=${JSON.stringify(coverageValues.dangling ?? null)} — a dangling section means the report's own index could not be read`);
+  }
+
+  // ── the cited body ──────────────────────────────────────────────────────────────────────────
+  const items = Array.isArray(report.items) ? report.items : [];
+  if (items.length === 0) {
+    note("items is empty — a report with no cited item cannot be the formal latest");
+  }
+
+  // ── the synthesis that produced it ──────────────────────────────────────────────────────────
+  const synthesis = report.modelSynthesis;
+  if (!synthesis || synthesis.source !== "model") {
+    note(`modelSynthesis.source=${JSON.stringify(synthesis?.source ?? null)} — only a real Claude map/reduce may hold the formal latest`);
+  }
+  if (!synthesis || !Number.isInteger(synthesis.modelCalls) || synthesis.modelCalls <= 0) {
+    note(`modelSynthesis.modelCalls=${JSON.stringify(synthesis?.modelCalls ?? null)} — zero launcher calls is a deterministic report`);
+  }
+  if (!synthesis || typeof synthesis.servedModel !== "string" || synthesis.servedModel.trim() === "") {
+    note(`modelSynthesis.servedModel=${JSON.stringify(synthesis?.servedModel ?? null)} — the launcher reported no served model`);
+  }
+
+  // ── the measured cost ──────────────────────────────────────────────────────────────────────
+  const usage = report.usage;
+  if (!usage || usage.unavailable === true) {
+    note(`usage.unavailable=${JSON.stringify(usage?.unavailable ?? null)} — an unmeasured run cannot be the formal latest`);
+  }
+  if (!usage || typeof usage.actual !== "number" || !Number.isFinite(usage.actual)) {
+    note(`usage.actual=${JSON.stringify(usage?.actual ?? null)} is not a finite number — no actual token reading exists`);
+  }
+
+  // ── the plan that ran ──────────────────────────────────────────────────────────────────────
+  const chunks = report.mapReduce?.chunks;
+  if (!Number.isInteger(chunks) || (chunks as number) <= 0) {
+    note(`mapReduce.chunks=${JSON.stringify(chunks ?? null)} — no planned chunk ran`);
+  }
+
+  // ── every item's citation binds to ITS section row ─────────────────────────────────────────
+  // The index is built from the report's OWN task rows, so a citation can only bind to a section
+  // this document carries. A key that appears twice is AMBIGUOUS (null): two rows for one identity
+  // means the binding cannot be decided, which is a refusal, not a pass.
+  const rowsByIdentity = new Map<string, ReportSectionRow | null>();
+  for (const task of taskRows) {
+    const sectionsOfTask = Array.isArray(task.sections) ? task.sections : [];
+    for (const section of sectionsOfTask) {
+      const identity = citationIdentity({ taskId: task.taskId, slot: section.slot, occurrence: section.occurrence });
+      rowsByIdentity.set(identity, rowsByIdentity.has(identity) ? null : section);
+    }
+  }
+  for (const item of items) {
+    const where = `item ${item.itemId}`;
+    const citation = item.citation;
+    if (!citation || typeof citation !== "object") {
+      note(`${where} carries no citation — an uncited item is unvalidated`);
+      continue;
+    }
+    const identity = citationIdentity(citation);
+    if (!rowsByIdentity.has(identity)) {
+      note(`${where} cites ${identity}, which is not a section row of this report`);
+      continue;
+    }
+    const row = rowsByIdentity.get(identity);
+    if (row === null || row === undefined) {
+      note(`${where} cites ${identity}, which appears more than once in tasks[].sections — the binding is ambiguous`);
+      continue;
+    }
+    if (citation.sourceHash !== row.sourceHash) {
+      note(`${where} citation.sourceHash=${JSON.stringify(citation.sourceHash)} ≠ the section row's ${JSON.stringify(row.sourceHash)}`);
+    }
+    if (citation.sectionKey !== row.sectionKey) {
+      note(`${where} citation.sectionKey=${JSON.stringify(citation.sectionKey)} ≠ the section row's ${JSON.stringify(row.sectionKey)}`);
+    }
+    if ((citation.objectId ?? null) !== (row.objectId ?? null)) {
+      note(`${where} citation.objectId=${JSON.stringify(citation.objectId ?? null)} ≠ the section row's ${JSON.stringify(row.objectId ?? null)}`);
+    }
+  }
+
+  if (reasons.length === LATEST_ELIGIBILITY_REASON_CAP) {
+    reasons.push(`… and further reasons were not enumerated (capped at ${LATEST_ELIGIBILITY_REASON_CAP})`);
+  }
+  return { eligible: reasons.length === 0, reasons };
 }
 
 export function readLatest(root: string): { state: CarrierState; pointer: LatestPointer | null; reason: string | null } {

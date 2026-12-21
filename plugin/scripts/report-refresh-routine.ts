@@ -37,6 +37,16 @@
 //        · carrier present but `evaluated:false`                ⇒ `failed:<the carrier's own reason>`
 //          (the report ran; the AC-989 readings do not hold. ⛔ never 「written ⇒ done」)
 //        · carrier present and `evaluated:true`                 ⇒ `verified`, action `refreshed`
+//
+//      S4 — WHO MAY MOVE THE FORMAL `latest` IS ONE RULE, NOT TWO. This routine's runs are
+//      deterministic BY POLICY (`REFRESH_SYNTHESIS_POLICY` below: the standing refresh is a
+//      provisional reading), and a manual `report run --model` is the only writer that synthesises
+//      with Claude. Neither path carries a promotion rule of its own: both end in the report
+//      service's single write-phase gate, which judges the PERSISTED report document. So the
+//      periodic round always reads `latestPromotion.moved:false` — because a deterministic report
+//      is ineligible for the same reason a manual deterministic run is, not because someone
+//      remembered to skip the pointer here. The Fact carries the verdict so the round states it.
+//
 //      The durable window is advanced on EVERY ATTEMPT, success or failure (the sibling
 //      `throughput-ab-refresh` policy, same reason): the window is a RATE LIMITER, not a success
 //      ledger. A round that fails (unreadable store, `evaluated:false` carrier) is retried once per
@@ -112,6 +122,29 @@ export const CARRIER_REL = path.posix.join(".quay", "report-goal-920.json");
  *  `interval:1m` from rescanning the store on every driver tick. */
 export const DEFAULT_INTERVAL_MINUTES = 720;
 export const INTERVAL_FLOOR_MINUTES = 60;
+
+/** THE PERIODIC PATH'S SYNTHESIS POLICY — the S4 choice (task gap-report-promotion-single-rule,
+ *  GOAL-923), made ONCE here and never re-decided per run.
+ *
+ *  S4 was open on one question: when the standing producer was first wired (AC-990) its run was
+ *  deterministic only because it happened not to pass a model seam, while a manual `report run
+ *  --model` DID synthesise with Claude — so the two writers of a report were governed by an
+ *  accident, not by a rule. The choice is **B**: the periodic refresh is a PROVISIONAL,
+ *  deterministic reading of the store. It keeps the AC-989 carrier live and it never holds the
+ *  formal `latest`; only `report run --model` (a real Claude map/reduce whose citations bind)
+ *  promotes that pointer.
+ *
+ *  ⛔ THIS CONSTANT IS A RECORD OF THE CHOICE, NOT A JUDGE. This module adds NO promotion rule:
+ *  it never imports or calls `writeLatest`, never runs `assessLatestEligibility` and never asks
+ *  "was this the periodic path?". Both writers reach the SAME single judgement — the report
+ *  service's write phase, which reads the PERSISTED report document. A second `if` here (「if
+ *  periodic then skip」) is exactly the drift this task forbids: it would make the periodic path's
+ *  outcome depend on who called it rather than on what the report carries, and the two paths could
+ *  silently disagree. The gate already refuses a deterministic report BY THE DOCUMENT IT CARRIES —
+ *  this path is ineligible *because it synthesises deterministically*, which is the same sentence
+ *  for both paths. `plugin/test/report-promotion-single-rule.test.mjs` pins that: the periodic
+ *  round and a manual deterministic round produce the SAME named reasons. */
+export const REFRESH_SYNTHESIS_POLICY = "deterministic-provisional";
 
 // ── config: `.quay/config.yml` `loop.report_refresh:` (the OPTIONAL tuning/kill-switch face) ─────
 
@@ -208,12 +241,38 @@ export function readCarrierDemand(root: string): CarrierDemandRead {
 
 // ── the producer: the report service's OWN pipeline (⛔ no second generator) ──────────────────────
 
+/** What the ① step did with ONE pre-existing interrupted run. `resumed` ⇔ it reached `succeeded`
+ *  in this call; the other two are the two ways it did NOT, and they are different facts (硬规则 3b):
+ *  `quarantined` = the producer gave up on it by name (a write-once record now sits beside the run),
+ *  `executor-alive` = a live executor owns it, so this round must not abandon it. */
+export type InterruptedRunDisposition = "resumed" | "quarantined" | "executor-alive";
+
+export interface InterruptedRunReading {
+  runId: string;
+  disposition: InterruptedRunDisposition;
+  /** The NAMED reason the resume did not land (null ⇔ resumed to `succeeded`). */
+  reason: string | null;
+  /** The write-once quarantine record's path, when this call abandoned the run. */
+  quarantinePath: string | null;
+}
+
 export interface ReportRunSummary {
   runId: string;
   reportId: string | null;
   phase: string;
   /** Non-null when the run could not produce a report (the carrier is then untouched). */
   error: string | null;
+  /** What ① did with the interrupted runs it found BEFORE preparing this run (empty ⇔ there were
+   *  none). It is a reading, so a round that abandoned an orphan can say so in its own Fact and
+   *  a round that both abandoned an orphan AND failed names BOTH failures (AC1's negative control). */
+  interruptedRuns: InterruptedRunReading[];
+  /** The report service's OWN promotion verdict for this run, read back from the run manifest on
+   *  disk (⛔ never re-derived here — `assessLatestEligibility` has exactly one caller). It makes
+   *  the periodic path's policy a READING instead of an untested belief: a round can state「this
+   *  refresh did not move the formal pointer, and here is the gate's reason」. `null` ⇔ the manifest
+   *  carries no verdict (a legacy run), which is NOT the same fact as `moved:false` (硬规则 3b).
+   *  See `REFRESH_SYNTHESIS_POLICY` for why the periodic path always reads `moved:false`. */
+  latestPromotion: { moved: boolean; reasons: string[] } | null;
 }
 
 /** The phase at which the producer's FIRST segment stops (see `RUN_CHECKPOINT_PHASE_ENV`). `map`
@@ -345,7 +404,13 @@ export async function readWorkspaceTaskStore(root: string): Promise<{
  *  EVERY round is now 「interrupt → resume」:
  *
  *    ① ORPHANS FIRST — `findInterruptedRuns(root)` is resumed through the recovery entry before a
- *       new run is prepared, so a crashed run cannot accumulate forever.
+ *       new run is prepared, so a crashed run cannot accumulate forever. **The recovery is
+ *       BOUNDED**: an orphan whose resume does not reach `succeeded` is QUARANTINED by name (a
+ *       write-once `quarantine.json` beside it + a terminal phase on its manifest) and this same
+ *       call still prepares and executes a new run. ⛔ Throwing here — the pre-fix shape — let ONE
+ *       permanently un-resumable orphan abort every round before its write phase, i.e. the
+ *       producer's liveness was hostage to its own garbage
+ *       (`tasks/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh`).
  *    ② SEGMENT 1 — a REAL child process executes a freshly prepared run to the checkpoint phase's
  *       START (the service persists the `started` record + the child's pid) and then EXITS. The
  *       manifest on disk is therefore `phase:"running"` with a dangling started record and an
@@ -360,77 +425,165 @@ export async function readWorkspaceTaskStore(root: string): Promise<{
  *  `refreshIntervalMinutes` is this routine's OWN cadence, handed to the write phase so the carrier
  *  declares it (`GoalReportCarrier.refreshIntervalMinutes`, read by AC-991).
  */
-export async function runReportPipeline(root: string, now: () => number, refreshIntervalMinutes: number | null = null): Promise<ReportRunSummary> {
+export interface ReportPipelineOptions {
+  /** Test seam for the RECOVERY ENTRY (production default: the service's own `resumeReportRun`).
+   *  The wedge this task removes is a resume that cannot succeed; a drill needs to make ONE orphan's
+   *  resume return a named failure deterministically. ⛔ It is a seam, not a second recovery
+   *  implementation — the default IS the service's entry, so a round that injects nothing exercises
+   *  the production path. */
+  resumeRun?: (args: { root: string; runId: string; refreshIntervalMinutes: number | null; now: () => Date }) => Promise<{
+    outcome: string;
+    result: { run: { phase: string } | null; error: string | null };
+  }>;
+}
+
+/** The pipeline's NAMED failure, carrying ① 's readings so the ROUND's Fact can state both facts
+ *  (「the new run failed」 AND 「this round abandoned these interrupted runs」) instead of folding the
+ *  abandonment into a sentence. ⛔ The message still names both — a structured field is additional,
+ *  never a replacement for the operator-readable reason. */
+export class ReportPipelineFailure extends Error {
+  readonly interruptedRuns: InterruptedRunReading[];
+  constructor(message: string, interruptedRuns: InterruptedRunReading[]) {
+    super(message);
+    this.name = "ReportPipelineFailure";
+    this.interruptedRuns = interruptedRuns;
+  }
+}
+
+export async function runReportPipeline(
+  root: string,
+  now: () => number,
+  refreshIntervalMinutes: number | null = null,
+  opts: ReportPipelineOptions = {},
+): Promise<ReportRunSummary> {
   const service = await importQuaySrc("report/report-service.ts");
   const namespace = await importQuaySrc("report/report-namespace.ts");
   const runStore = await importQuaySrc("report/report-run-store.ts");
+  const resumeRun: NonNullable<ReportPipelineOptions["resumeRun"]> = opts.resumeRun ?? ((args) => service.resumeReportRun(args));
   const checkpointPhase = RUN_CHECKPOINT_PHASE;
   const checkpointEnv = service.REPORT_CHECKPOINT_PHASE_ENV ?? RUN_CHECKPOINT_PHASE_ENV;
 
-  // ① resume every interrupted run BEFORE preparing a new one (no orphan accumulation).
+  // ① resume every interrupted run BEFORE preparing a new one (no orphan accumulation) — but
+  //    BOUNDED. An orphan whose resume does not reach `succeeded` is ABANDONED BY NAME (a
+  //    write-once `quarantine.json` beside it + a terminal phase on its manifest) and the round
+  //    CONTINUES to the write phase. Throwing here was the defect
+  //    (`tasks/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh`): ONE permanently
+  //    un-resumable orphan aborted EVERY round before its write phase, so the carrier this producer
+  //    exists to refresh was never rewritten again — the producer's liveness was hostage to its own
+  //    garbage. ⛔ A LIVE executor is the one disposition that is NOT abandoned (quarantining a run
+  //    someone is still writing would create a second writer); it is skipped and NAMED.
+  const interruptedRuns: InterruptedRunReading[] = [];
+  const abandon = (interrupted: { runId: string }, reason: string): InterruptedRunReading => {
+    const quarantined = runStore.quarantineInterruptedRun(root, interrupted.runId, { reason, side: "orphan-resume", now: () => new Date(now()) });
+    return {
+      runId: interrupted.runId,
+      disposition: "quarantined",
+      reason,
+      quarantinePath: quarantined.state === "quarantined" ? runStore.quarantineFilePath(root, interrupted.runId) : null,
+    };
+  };
   for (const interrupted of runStore.findInterruptedRuns(root)) {
-    const resumed = await service.resumeReportRun({ root, runId: interrupted.runId, refreshIntervalMinutes, now: () => new Date(now()) });
-    if (resumed.outcome === "executor-alive") throw new Error(`executor-alive:${interrupted.runId} — ${resumed.result.error ?? "a live executor owns it"}`);
-    if (resumed.outcome !== "resumed" || resumed.result.error || resumed.result.run?.phase !== "succeeded") {
-      throw new Error(`interrupted run ${interrupted.runId} could not be resumed (${resumed.outcome}): ${resumed.result.error ?? resumed.result.run?.phase ?? "no reading"}`);
+    let resumed: Awaited<ReturnType<NonNullable<ReportPipelineOptions["resumeRun"]>>>;
+    try {
+      resumed = await resumeRun({ root, runId: interrupted.runId, refreshIntervalMinutes, now: () => new Date(now()) });
+    } catch (e) {
+      interruptedRuns.push(abandon(interrupted, `the recovery entry threw: ${(e as Error)?.message ?? String(e)}`));
+      continue;
     }
-  }
-
-  const resolved = namespace.resolveExtractionNamespace(root);
-  if (resolved.state === "ambiguous" || resolved.state === "unreadable") {
-    throw new Error(`the extraction namespace is ${resolved.state} — ${resolved.reason ?? "no reason recorded"} (refusing to generate a report that would mix contracts)`);
-  }
-  const store = await readWorkspaceTaskStore(root);
-  const prepared = service.prepareReportRun({
-    root,
-    tasks: store.tasks,
-    malformed: store.malformed,
-    provider: store.provider,
-    namespace: resolved.namespace,
-    execution: "inline",
-    now: () => new Date(now()),
-  });
-
-  // ② SEGMENT 1 — the child executes to the checkpoint and exits (its pid is then really gone).
-  const cli = resolveQuayCliArgv();
-  if (cli.argv.length === 0) throw new Error(cli.reason ?? "the quay CLI is unresolvable");
-  const child = spawnSync(
-    cli.argv[0],
-    [...cli.argv.slice(1), "report", "run", "--execute-run", prepared.runId, "--root", root, "--json"],
-    {
-      cwd: root,
-      env: { ...process.env, [checkpointEnv]: checkpointPhase },
-      encoding: "utf8",
-      timeout: 600_000,
-      maxBuffer: 64 * 1024 * 1024,
-    },
-  );
-  if (child.error) throw new Error(`report run segment 1 could not be spawned (${(child.error as Error).message})`);
-  const afterChild = runStore.readRun(root, prepared.runId);
-  if (afterChild.state !== "ok" || !afterChild.run) {
-    throw new Error(`segment 1 left run ${prepared.runId} ${afterChild.state}: ${afterChild.reason ?? ""} (child exit ${child.status})`);
-  }
-  const dangling = runStore.danglingStartedPhase(afterChild.run);
-  if (afterChild.run.phase !== "running" || !dangling || dangling.phase !== checkpointPhase) {
-    throw new Error(
-      `checkpoint-not-observed: segment 1 (exit ${child.status}) left phase ${afterChild.run.phase}` +
-        `${dangling ? ` with ${dangling.phase}#${dangling.attempt} started` : " with no dangling started phase"}` +
-        ` — stderr: ${firstLine(child.stderr)}`,
+    if (resumed.outcome === "executor-alive") {
+      interruptedRuns.push({
+        runId: interrupted.runId,
+        disposition: "executor-alive",
+        reason: `executor-alive: ${resumed.result.error ?? "a live executor owns it"}`,
+        quarantinePath: null,
+      });
+      continue;
+    }
+    if (resumed.outcome === "resumed" && !resumed.result.error && resumed.result.run?.phase === "succeeded") {
+      interruptedRuns.push({ runId: interrupted.runId, disposition: "resumed", reason: null, quarantinePath: null });
+      continue;
+    }
+    interruptedRuns.push(
+      abandon(interrupted, `interrupted run ${interrupted.runId} could not be resumed (${resumed.outcome}): ${resumed.result.error ?? resumed.result.run?.phase ?? "no reading"}`),
     );
   }
+  // A round that abandons an orphan AND then fails must name BOTH failures (AC1 negative control):
+  // the suffix is attached to every later throw, so the Fact's `report run failed — …` reason carries
+  // the abandoned run's own named reason instead of hiding it behind the new run's failure.
+  const quarantinedThisRound = interruptedRuns.filter((r) => r.disposition === "quarantined");
+  const abandonedSuffix =
+    quarantinedThisRound.length === 0
+      ? ""
+      : ` [abandoned ${quarantinedThisRound.length} un-resumable interrupted run(s): ${quarantinedThisRound.map((r) => `${r.runId} — ${r.reason}`).join("; ")}]`;
 
-  // ③ SEGMENT 2 — the recovery entry terminalises THAT run (its write phase holds the carrier).
-  const resumed = await service.resumeReportRun({ root, runId: prepared.runId, refreshIntervalMinutes, now: () => new Date(now()) });
-  if (resumed.outcome === "executor-alive") throw new Error(`executor-alive:${prepared.runId} — ${resumed.result.error ?? "a live executor owns the run"}`);
-  if (resumed.outcome !== "resumed" || resumed.result.error || resumed.result.run?.phase !== "succeeded") {
-    throw new Error(`report run segment 2 did not succeed (${resumed.outcome}): ${resumed.result.error ?? resumed.result.run?.phase ?? "no reading"}`);
+  // EVERY remaining failure is wrapped so the abandoned orphans stay named in the Fact's reason
+  // (AC1 negative control): 「the new run failed」 must never be the whole story when this round
+  // also gave up on an interrupted run.
+  try {
+    const resolved = namespace.resolveExtractionNamespace(root);
+    if (resolved.state === "ambiguous" || resolved.state === "unreadable") {
+      throw new Error(`the extraction namespace is ${resolved.state} — ${resolved.reason ?? "no reason recorded"} (refusing to generate a report that would mix contracts)`);
+    }
+    const store = await readWorkspaceTaskStore(root);
+    const prepared = service.prepareReportRun({
+      root,
+      tasks: store.tasks,
+      malformed: store.malformed,
+      provider: store.provider,
+      namespace: resolved.namespace,
+      execution: "inline",
+      now: () => new Date(now()),
+    });
+
+    // ② SEGMENT 1 — the child executes to the checkpoint and exits (its pid is then really gone).
+    const cli = resolveQuayCliArgv();
+    if (cli.argv.length === 0) throw new Error(cli.reason ?? "the quay CLI is unresolvable");
+    const child = spawnSync(
+      cli.argv[0],
+      [...cli.argv.slice(1), "report", "run", "--execute-run", prepared.runId, "--root", root, "--json"],
+      {
+        cwd: root,
+        env: { ...process.env, [checkpointEnv]: checkpointPhase },
+        encoding: "utf8",
+        timeout: 600_000,
+        maxBuffer: 64 * 1024 * 1024,
+      },
+    );
+    if (child.error) throw new Error(`report run segment 1 could not be spawned (${(child.error as Error).message})`);
+    const afterChild = runStore.readRun(root, prepared.runId);
+    if (afterChild.state !== "ok" || !afterChild.run) {
+      throw new Error(`segment 1 left run ${prepared.runId} ${afterChild.state}: ${afterChild.reason ?? ""} (child exit ${child.status})`);
+    }
+    const dangling = runStore.danglingStartedPhase(afterChild.run);
+    if (afterChild.run.phase !== "running" || !dangling || dangling.phase !== checkpointPhase) {
+      throw new Error(
+        `checkpoint-not-observed: segment 1 (exit ${child.status}) left phase ${afterChild.run.phase}` +
+          `${dangling ? ` with ${dangling.phase}#${dangling.attempt} started` : " with no dangling started phase"}` +
+          ` — stderr: ${firstLine(child.stderr)}`,
+      );
+    }
+
+    // ③ SEGMENT 2 — the recovery entry terminalises THAT run (its write phase holds the carrier).
+    const resumed = await service.resumeReportRun({ root, runId: prepared.runId, refreshIntervalMinutes, now: () => new Date(now()) });
+    if (resumed.outcome === "executor-alive") throw new Error(`executor-alive:${prepared.runId} — ${resumed.result.error ?? "a live executor owns the run"}`);
+    if (resumed.outcome !== "resumed" || resumed.result.error || resumed.result.run?.phase !== "succeeded") {
+      throw new Error(`report run segment 2 did not succeed (${resumed.outcome}): ${resumed.result.error ?? resumed.result.run?.phase ?? "no reading"}`);
+    }
+    return {
+      runId: prepared.runId,
+      reportId: resumed.result.report?.reportId ?? null,
+      phase: resumed.result.run.phase,
+      error: null,
+      // ① 's readings, so the round can state which orphans it abandoned and why (AC1/AC2).
+      interruptedRuns,
+      // The verdict is READ off the persisted manifest, not derived here: the gate ran inside the
+      // service's write phase, and this module must not hold a second opinion about it.
+      latestPromotion: resumed.result.run.latestPromotion ?? null,
+    };
+  } catch (e) {
+    const message = (e as Error)?.message ?? String(e);
+    throw new ReportPipelineFailure(abandonedSuffix === "" ? message : `${message}${abandonedSuffix}`, interruptedRuns);
   }
-  return {
-    runId: prepared.runId,
-    reportId: resumed.result.report?.reportId ?? null,
-    phase: resumed.result.run.phase,
-    error: null,
-  };
 }
 
 // ── the carrier reading (three states + the freshness the gate needs) ────────────────────────────
@@ -715,11 +868,18 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
     writeLastRun(lastRunPath, ROUTINE_NAME, started);
     summary = await runReport(root, now, read.config.intervalMinutes);
   } catch (e) {
-    return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `report run failed — ${(e as Error).message} (the carrier was not touched; the durable window was advanced, the state-change bypass stays ARMED — the next round attempts again)`), "failed");
+    // ① 's readings survive the failure as a FIELD (硬规则 3): a round that abandoned an orphan and
+    // then failed names BOTH — the abandoned run's own reason is never hidden behind the new run's.
+    const abandonedReadings = e instanceof ReportPipelineFailure ? e.interruptedRuns : [];
+    return stampFactOutcome(
+      fact("failed", { ...windowFact, action: "failed", interruptedRuns: abandonedReadings.map((r) => ({ runId: r.runId, disposition: r.disposition, reason: r.reason })) },
+        `report run failed — ${(e as Error).message} (the carrier was not touched; the durable window was advanced, the state-change bypass stays ARMED — the next round attempts again)`),
+      "failed",
+    );
   }
   if (summary.error || summary.phase !== "succeeded") {
     return stampFactOutcome(
-      fact("failed", { ...windowFact, action: "failed", runId: summary.runId, phase: summary.phase }, `report run ${summary.phase} — ${summary.error ?? "no reason recorded"} (the carrier was not touched; the durable window was advanced, the state-change bypass stays ARMED — the next round attempts again)`),
+      fact("failed", { ...windowFact, action: "failed", runId: summary.runId, phase: summary.phase, interruptedRuns: (summary.interruptedRuns ?? []).map((r) => ({ runId: r.runId, disposition: r.disposition, reason: r.reason })) }, `report run ${summary.phase} — ${summary.error ?? "no reason recorded"} (the carrier was not touched; the durable window was advanced, the state-change bypass stays ARMED — the next round attempts again)`),
       "failed",
     );
   }
@@ -727,6 +887,11 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   // The reading is taken on the BYTES THAT LANDED, after the run (硬规则 4c) — never on the run's
   // own intent.
   const after = await readCarrierFn(root);
+  // ① 's readings: WHICH interrupted runs this round abandoned (and why) and which it resumed. A
+  // round that quarantined an orphan is not the same fact as a round that found none (硬规则 3b), so
+  // it is a field, not a sentence buried in the reason.
+  const interrupted = summary.interruptedRuns ?? [];
+  const quarantined = interrupted.filter((r) => r.disposition === "quarantined");
   const value = {
     ...windowFact,
     runId: summary.runId,
@@ -737,6 +902,13 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
     tasksScanned: after.tasksScanned,
     sections: after.sections,
     refreshIntervalMinutes: after.refreshIntervalMinutes,
+    interruptedRuns: interrupted.map((r) => ({ runId: r.runId, disposition: r.disposition, reason: r.reason })),
+    // S4: the round STATES which synthesis policy it ran under and what the service's one gate
+    // decided. Without this a periodic round's non-promotion is invisible (the carrier does not
+    // carry it) and 「latest did not move」 would be indistinguishable from 「nobody looked」.
+    // `null` ⇔ the manifest recorded no verdict (legacy run) — never coerced to `moved:false`.
+    synthesisPolicy: REFRESH_SYNTHESIS_POLICY,
+    latestPromotion: summary.latestPromotion,
   };
   // ⑦ the state-change bypasses are consumed by the BYTES THAT LANDED, ⛔ never by the attempt (see
   //    `recordSettledBypasses`). A run that installed no bound carrier leaves them armed, so the
@@ -758,7 +930,11 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   }
   return stampFactOutcome(
     fact("verified", { ...value, action: "refreshed" },
-      `refreshed: a report run produced ${String(summary.reportId)} and installed ${CARRIER_REL} with every AC-989 reading true (${after.tasksScanned ?? "?"} task(s), snapshot ${after.snapshotHash ?? "?"})`),
+      `refreshed: a report run produced ${String(summary.reportId)} and installed ${CARRIER_REL} with every AC-989 reading true (${after.tasksScanned ?? "?"} task(s), snapshot ${after.snapshotHash ?? "?"})` +
+        // The abandoned orphans are a READING of this round: a refresh that only happened because
+        // the producer gave up on a run must say so, or 「went around a quarantined orphan」 and
+        // 「there was nothing to go around」 would look identical.
+        (quarantined.length === 0 ? "" : ` — abandoned ${quarantined.length} un-resumable interrupted run(s): ${quarantined.map((r) => `${r.runId} (${r.reason})`).join("; ")}`)),
     "ran-with-clusters",
   );
 }

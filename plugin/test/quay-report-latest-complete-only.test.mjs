@@ -1,6 +1,7 @@
 // @test-group engine
 // quay-report-latest-complete-only.test.mjs — AC2 and AC5 of task
-// gap-quay-partial-report-during-warmup.
+// gap-quay-partial-report-during-warmup, and AC-1004 of task
+// gap-goal920-latest-promotion-model-citation-gate.
 //
 // AC2 (test 1): the formal `latest.json` pointer is moved by ONE thing only — a complete formal
 // report run whose citation validation passed. Six preview states are built over real warmup
@@ -19,8 +20,23 @@
 // workspaces' formal latest unchanged, and publishes a formal latest only for the workspace whose
 // complete snapshot then goes through model synthesis + citation validation.
 //
-// The model is a replay seam in both tests (a `callFn` for the warmup, a `ModelCall` for the report):
-// no test spawns a launcher.
+// ── AC-1004 (tests 3 and 4): WHO MAY MOVE `latest` AT ALL ────────────────────────────────────
+// The write phase no longer repoints `latest.json` unconditionally: `assessLatestEligibility` reads
+// the PERSISTED report and refuses a deterministic one (`modelSynthesis.modelCalls:0`) or one with
+// no cited item. The two named arms below are the readings AC-1004 asks for by name:
+//   deterministic-zero-model-cannot-move-latest — a model run installs the pointer, then a
+//     deterministic run over the same store writes its report and leaves `latest.json` BYTE-IDENTICAL;
+//   unvalidated-empty-report-cannot-move-latest — an empty store (zero eligible section) with a
+//     `model` plan still records zero launcher calls and no item, so it cannot move the pointer
+//     either — and a TAMPERED citation on an otherwise compliant report is refused by the gate
+//     itself, with the offending item named (「unvalidated」 is read by the gate, not merely by the
+//     runner that would have thrown earlier).
+//
+// ── WHY THE POSITIVE ARMS RUN THE PRODUCTION ADAPTER WITH A REPLAYED HOST ────────────────────
+// `modelSynthesis.modelCalls` is incremented only by the adapter's own ledger, so a `call:`-injected
+// seam records `modelCalls:0` — and a zero-call report is (correctly) never the formal latest. The
+// positive arms therefore use `plugin/test/helpers/report-model-replay.mjs`, which runs the real
+// adapter with its host process replayed. ⛔ No test spawns a model.
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
@@ -56,7 +72,8 @@ const {
 const { MODEL_NAMESPACE_UNASSIGNED } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { executeReportRun, prepareReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
 const { buildReportPreview, resolvePreviewWorkspace } = await import(mod("packages/quay/src/report/report-preview.ts"));
-const { latestFilePath, readLatest } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { latestFilePath, readLatest, readReport, readRun, assessLatestEligibility } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { MODEL_SYNTHESIS, REPLAY_SERVED_MODEL, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 
 const nativeProviderDir = path.join(REPO_ROOT, "packages", "quay-native", "bin");
 const created = [];
@@ -272,6 +289,8 @@ test("AC2: queued/running/partial/complete/failed/cancelled previews cannot move
   assert.equal(latestFingerprint(workspaceRoot).state, "absent", "a formal run that failed verification publishes nothing");
 
   // ── the complete, validated formal run IS the pointer's mover ──────────────────────────
+  // It runs the PRODUCTION adapter with a replayed host: `modelCalls` must be > 0 for the promotion
+  // gate (AC-1004) to accept it, and only the adapter's own ledger increments that counter.
   const formalRunId = "rep-20260301T000001Z-formal";
   prepareReportRun({
     root: workspaceRoot,
@@ -280,13 +299,14 @@ test("AC2: queued/running/partial/complete/failed/cancelled previews cannot move
     namespace: warmupNamespace,
     execution: "inline",
     runId: formalRunId,
-    synthesis: { source: "model", role: "meta-driver", limits: null },
+    synthesis: MODEL_SYNTHESIS,
   });
-  const formal = await executeReportRun({ root: workspaceRoot, runId: formalRunId, call: reportCallSeam() });
+  const formal = await executeReportRun({ root: workspaceRoot, runId: formalRunId, ...replayExecuteOptions() });
   assert.equal(formal.run.phase, "succeeded", `the formal run succeeded: ${formal.error ?? ""}`);
   assert.equal(formal.report?.modelSynthesis.source, "model", "the formal report records actual Claude synthesis");
-  assert.equal(formal.report?.modelSynthesis.servedModel, "replay-model", "the model the launcher reported serving is recorded from the seam");
+  assert.equal(formal.report?.modelSynthesis.servedModel, REPLAY_SERVED_MODEL, "the model the launcher reported serving is recorded from the seam");
   assert.ok((formal.report?.modelSynthesis.planCalls ?? 0) > 0, "the formal run planned real map/reduce calls");
+  assert.equal(formal.run.latestPromotion?.moved, true, `a model run holds the formal pointer: ${JSON.stringify(formal.run.latestPromotion?.reasons)}`);
   assert.equal(formal.report?.coverage.miss, 0, "the formal report covers every section");
   const pointer = readLatest(workspaceRoot);
   assert.equal(pointer.state, "ok");
@@ -419,11 +439,111 @@ test("AC5: a real two-workspace warmup previews the incomplete project and publi
     },
     execution: "inline",
     runId: formalRunId,
-    synthesis: { source: "model", role: "meta-driver", limits: null },
+    synthesis: MODEL_SYNTHESIS,
   });
-  const formal = await executeReportRun({ root: alpha.workspaceRoot, runId: formalRunId, call: reportCallSeam() });
+  const formal = await executeReportRun({ root: alpha.workspaceRoot, runId: formalRunId, ...replayExecuteOptions() });
   assert.equal(formal.run.phase, "succeeded", `alpha's formal run succeeded: ${formal.error ?? ""}`);
   assert.equal(formal.report?.modelSynthesis.source, "model");
+  assert.equal(formal.run.latestPromotion?.moved, true, `alpha's model run holds the formal pointer: ${JSON.stringify(formal.run.latestPromotion?.reasons)}`);
   assert.equal(readLatest(alpha.workspaceRoot).pointer?.runId, formalRunId, "alpha publishes a formal latest");
   assert.equal(latestFingerprint(beta.workspaceRoot).state, "absent", "beta publishes NO formal latest (its snapshot is incomplete)");
 });
+
+// ── AC-1004: the two promotion arms the criterion names ────────────────────────────────────────
+// (Top-level, unprefixed names: the TAP reporter prints them as `# Subtest: <name>`, which is how
+// the acceptance criterion names them.)
+
+test("deterministic-zero-model-cannot-move-latest", async () => {
+  const { workspaceRoot, tasksDir } = makeWorkspace("rep-latest-det-");
+  const store = createStore(tasksDir);
+  store.write("gap-a", { title: "Task A", status: "ready", labels: ["gap"], body: contractBody("a") }, { commit: false });
+  const tasks = taskLikesFromStore(tasksDir);
+
+  // ── the baseline: a MODEL run (production adapter, replayed host) holds the formal pointer ──
+  const modelRunId = "rep-20261220T000000Z-model0";
+  prepareReportRun({
+    root: workspaceRoot,
+    tasks,
+    provider: "native",
+    namespace: namespace(),
+    execution: "inline",
+    runId: modelRunId,
+    synthesis: MODEL_SYNTHESIS,
+  });
+  const model = await executeReportRun({ root: workspaceRoot, runId: modelRunId, ...replayExecuteOptions() });
+  assert.equal(model.run.phase, "succeeded", `the model baseline must succeed: ${model.error ?? ""}`);
+  assert.ok((model.report?.modelSynthesis.modelCalls ?? 0) > 0, "the baseline made real (replayed) launcher calls");
+  assert.deepEqual(model.run.latestPromotion, { moved: true, reasons: [] }, "a model report IS the formal latest");
+  const baseline = latestFingerprint(workspaceRoot);
+  assert.equal(baseline.state, "ok", "the baseline installed latest.json");
+  assert.equal(readLatest(workspaceRoot).pointer?.runId, modelRunId);
+
+  // ── the arm: a deterministic run over the SAME store — zero model calls, no seam, no plan ────
+  const detRunId = "rep-20261220T000001Z-det000";
+  prepareReportRun({ root: workspaceRoot, tasks, provider: "native", namespace: namespace(), execution: "inline", runId: detRunId });
+  const det = await executeReportRun({ root: workspaceRoot, runId: detRunId });
+  assert.equal(det.run.phase, "succeeded", `a deterministic report is a legal product: ${det.error ?? ""}`);
+  assert.ok(det.report, "the deterministic run still produced a report");
+  assert.equal(det.report.modelSynthesis.source, "deterministic");
+  assert.equal(det.report.modelSynthesis.modelCalls, 0, "a deterministic run makes zero launcher calls");
+  assert.equal(readReport(workspaceRoot, detRunId).state, "ok", "report.json IS on disk — the run succeeded, only the pointer stayed");
+
+  // ── the pointer did not move, and the refusal is NAMED on the manifest ──────────────────────
+  assert.equal(det.run.latestPromotion?.moved, false, "a zero-model run must not move the formal pointer");
+  assert.ok(det.run.latestPromotion.reasons.length > 0, "a refusal names its reasons");
+  assert.ok(
+    det.run.latestPromotion.reasons.some((r) => r.includes("modelSynthesis")),
+    `the refusal names modelSynthesis: ${JSON.stringify(det.run.latestPromotion.reasons)}`,
+  );
+  assert.equal(latestFingerprint(workspaceRoot).bytes, baseline.bytes, "latest.json is BYTE-IDENTICAL after the deterministic run");
+  assert.equal(readLatest(workspaceRoot).pointer?.runId, modelRunId, "the pointer still names the model run");
+  assert.equal(readLatest(workspaceRoot).pointer?.reportId, model.report.reportId);
+  // The verdict survives on disk: 「the pointer did not move」 is readable from the run manifest,
+  // and is distinguishable from 「this run never ran」 (which carries no `latestPromotion` at all).
+  assert.deepEqual(readRun(workspaceRoot, detRunId).run.latestPromotion, det.run.latestPromotion);
+  const writePhase = readRun(workspaceRoot, detRunId).run.phases.filter((p) => p.phase === "write").pop();
+  assert.match(String(writePhase?.note ?? ""), /latest NOT moved: .*modelSynthesis/, "the write phase's note states the refusal verbatim");
+});
+
+test("unvalidated-empty-report-cannot-move-latest", async () => {
+  const { workspaceRoot } = makeWorkspace("rep-latest-empty-");
+
+  // A `model` PLAN over an EMPTY store: nothing to map, so nothing is called and nothing is cited.
+  const emptyRunId = "rep-20261220T000002Z-empty0";
+  prepareReportRun({ root: workspaceRoot, tasks: [], provider: "native", namespace: namespace(), execution: "inline", runId: emptyRunId, synthesis: MODEL_SYNTHESIS });
+  const empty = await executeReportRun({ root: workspaceRoot, runId: emptyRunId, ...replayExecuteOptions() });
+  assert.equal(empty.run.phase, "succeeded", `an empty store is still a legal run: ${empty.error ?? ""}`);
+  assert.ok(empty.report, "the empty report is written");
+  assert.deepEqual(empty.report.items, [], "no item exists to cite");
+  assert.equal(empty.report.modelSynthesis.modelCalls, 0, "no shard was planned, so no launcher ran");
+  assert.equal(latestFingerprint(workspaceRoot).state, "absent", "the empty report cannot create a formal latest");
+  assert.equal(empty.run.latestPromotion?.moved, false);
+  assert.ok(empty.run.latestPromotion.reasons.some((r) => r.includes("items")), `the refusal names items: ${JSON.stringify(empty.run.latestPromotion.reasons)}`);
+  assert.ok(empty.run.latestPromotion.reasons.some((r) => r.includes("modelCalls")), "the refusal names the zero launcher calls");
+
+  // ── 「unvalidated」 is read by the GATE, not merely by the runner that would have thrown ─────
+  // A compliant model report is eligible; one flipped character in one item's citation hash is not,
+  // and the refusal names THAT item.
+  const { tasksDir } = makeWorkspace("rep-latest-tamper-");
+  const store = createStore(tasksDir);
+  store.write("gap-a", { title: "Task A", status: "ready", labels: ["gap"], body: contractBody("a") }, { commit: false });
+  const tasks = taskLikesFromStore(tasksDir);
+  const goodRunId = "rep-20261220T000003Z-good00";
+  prepareReportRun({ root: workspaceRoot, tasks, provider: "native", namespace: namespace(), execution: "inline", runId: goodRunId, synthesis: MODEL_SYNTHESIS });
+  const good = await executeReportRun({ root: workspaceRoot, runId: goodRunId, ...replayExecuteOptions() });
+  assert.equal(good.run.phase, "succeeded", `the compliant run must succeed: ${good.error ?? ""}`);
+  assert.deepEqual(assessLatestEligibility(good.report), { eligible: true, reasons: [] }, "a compliant report is eligible with no reason");
+
+  const tampered = JSON.parse(JSON.stringify(good.report));
+  const victim = tampered.items[0];
+  const originalHash = victim.citation.sourceHash;
+  victim.citation.sourceHash = originalHash.slice(0, -1) + (originalHash.endsWith("0") ? "1" : "0");
+  const verdict = assessLatestEligibility(tampered);
+  assert.equal(verdict.eligible, false, "a report whose citation no longer matches its section row is NOT eligible");
+  assert.ok(
+    verdict.reasons.some((r) => r.includes(victim.itemId) && r.includes("sourceHash")),
+    `the refusal names the offending item and field: ${JSON.stringify(verdict.reasons)}`,
+  );
+  assert.equal(assessLatestEligibility(good.report).eligible, true, "the untouched report is still eligible (the mutation is what reds it)");
+});
+

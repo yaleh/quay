@@ -8,7 +8,8 @@
 //   map      deterministic aggregation, or the injected model seam, per planned batch
 //   reduce   the planned reduce levels (each consumes the PREVIOUS level's output only)
 //   verify   re-derive every citation from the frozen snapshot + store
-//   write    persist the immutable report, then the `latest` pointer, then the run's terminal state
+//   write    persist the immutable report, THEN move the `latest` pointer only if the report
+//            passes `assessLatestEligibility` (AC-1004), then the run's terminal state
 //
 // No phase after `freeze` reads the live store. That is the mechanical guarantee behind 「task
 // changes during generation cannot produce a mixed-instant report」: the store is read exactly once.
@@ -27,7 +28,7 @@ import path from "node:path";
 import { freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, REPORT_LAYOUT, type FrozenSnapshot } from "./report-snapshot.ts";
 import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-planner.ts";
 import { buildReportUnits, deterministicExecute, executeWithModel, REPORT_CANCELLED_MESSAGE, verifyClaims, type BuiltUnits, type CitationVerification, type ModelCall, type ReportCoverage, type ReportItem, type ReportTaskRow, type SectionItem } from "./report-map-reduce.ts";
-import { createRunManifest, computeReportId, DETERMINISTIC_SYNTHESIS, danglingStartedPhase, emptyProgress, executorAlive, isCancelRequested, makeRunId, readReport, readRun, resumedFromPhaseOf, RUN_STEPS, tokenReading, writeLatest, writeReport, writeRun, type ContractVersions, type ModelCallRecord, type ReportDocument, type RunManifest, type RunStep, type SynthesisPlan, type TokenReading } from "./report-run-store.ts";
+import { assessLatestEligibility, createRunManifest, computeReportId, DETERMINISTIC_SYNTHESIS, danglingStartedPhase, emptyProgress, executorAlive, isCancelRequested, makeRunId, readReport, readRun, resumedFromPhaseOf, RUN_STEPS, tokenReading, writeLatest, writeReport, writeRun, type ContractVersions, type ModelCallRecord, type ReportDocument, type RunManifest, type RunStep, type SynthesisPlan, type TokenReading } from "./report-run-store.ts";
 import { createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 import { resolveExtractionNamespace } from "./report-namespace.ts";
@@ -561,6 +562,22 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     const written = writeReport(root, report);
     run.progress.sectionsCovered = built.coverage.sections;
     writeLatest(root, { runId: run.runId, reportId: report.reportId, snapshotId: snapshot.snapshotId }, now);
+    // ── THE FORMAL POINTER IS GATED ON THE REPORT DOCUMENT (AC-1004) ────────────────────────────
+    // `assessLatestEligibility` reads the PERSISTED report (the very document `writeReport` just
+    // installed), never `wantModel`/`synthesisPlan`: the criterion is about what the report CARRIES,
+    // and an in-memory intention does not survive into the carrier a reader opens. A report that
+    // fails the gate is still a LEGAL PRODUCT — the run stays `succeeded` and its `report.json` is on
+    // disk — it simply is not the formal latest. The verdict (and every named reason) is recorded on
+    // the manifest so 「the pointer did not move」 is distinguishable from 「this run never ran」
+    // (硬规则 3b): `latestPromotion.moved:false` + named reasons, not a silent no-op.
+    const promotion = assessLatestEligibility(report);
+    if (promotion.eligible) {
+      writeLatest(root, { runId: run.runId, reportId: report.reportId, snapshotId: snapshot.snapshotId }, now);
+    }
+    run.latestPromotion = { moved: promotion.eligible, reasons: promotion.reasons };
+    const promotionNote = promotion.eligible
+      ? "latest moved"
+      : `latest NOT moved: ${promotion.reasons.join("; ")}`;
     // ── THE RUN IS FINALISED BEFORE THE CARRIER IS PROJECTED FROM IT ───────────────────────────
     // The carrier's `states` block (AC-1006) is a CROSS-READ against THIS run's manifest: its
     // `failure` must agree with `phase`, its `cancellation` with `cancelRequestedAt`, its `usage`
@@ -571,10 +588,12 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     // `latest` pointer, the write-phase record and the returned manifest are unchanged.
     //
     // The GOAL-920 production carrier (AC-989) is projected from THIS run's readings, AFTER the
-    // report and its `latest` pointer are installed (delivery resolves the pointer). A carrier write
-    // that fails does NOT un-succeed a report that was produced — but it is RECORDED in the write
-    // phase's note, never swallowed (硬规则 3b): an absent carrier then reads not-evaluated (exit 3)
-    // downstream, which is the honest state, while this run manifest names why it is absent.
+    // report is installed and the promotion verdict is on the manifest (`delivery` resolves the
+    // report carrier by runId; `delivery.latestPointer` is its OWN reading — see the decoupling note
+    // on `buildGoalCarrier`). A carrier write that fails does NOT un-succeed a report that was
+    // produced — but it is RECORDED in the write phase's note, never swallowed (硬规则 3b): an absent
+    // carrier then reads not-evaluated (exit 3) downstream, which is the honest state, while this run
+    // manifest names why it is absent.
     const terminal = finalise(root, run, "succeeded", { now, error: null, report, cancelled: false, usage, startedAll, reportId: report.reportId });
     let carrierNote: string;
     try {
@@ -592,8 +611,8 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     finish(
       "write",
       writeAttempt,
-      phaseTokens("none", estimated, null, "the immutable report + the latest pointer + the AC-989 carrier; no model call"),
-      `report ${report.reportId} (${written.created ? "created" : "already present"}); ${carrierNote}`,
+      phaseTokens("none", estimated, null, "the immutable report + the gated latest pointer + the AC-989 carrier; no model call"),
+      `report ${report.reportId} (${written.created ? "created" : "already present"}); ${promotionNote}; ${carrierNote}`,
     );
     return terminal;
   } catch (err) {
