@@ -214,12 +214,3 @@ tasks/gap-goal926-attempt-identity-propagation.md
 **遗留（不冒充完成）**
 
 本任务只做 AC-1034：identity 的铸造与三载体传播。AC-1035（spawn 前 admission 闸）与 AC-1036（fan-in generation fence）**都已由兄弟任务落地到 `goal/GOAL-926`**（本任务只消费它们的既有部件，不声称完成它们）；AC-1037/1038（续租 / 结算恢复）、AC-1039..1041（shadow 对照 / 多 checkout 验证）各自仍是独立判据。
-
-## Blocker
-
-**2026-12-21T21:03:21.102Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=catch-up-develop: Auto-merging tasks/gap-goal926-worker-driver-spawn-claim-admission.md
-CONFLICT (content): Merge conflict in tasks/gap-goal926-worker-driver-spawn-claim-admission.md
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor
