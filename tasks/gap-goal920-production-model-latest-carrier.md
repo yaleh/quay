@@ -1,7 +1,7 @@
 ---
 id: gap-goal920-production-model-latest-carrier
 title: 生产 latest 由一份真实 Claude map/reduce 的 report 持有——AC-1004 的「状态半边」，与晋升闸门（机制半边）解耦
-status: ready
+status: done
 labels:
   - gap
   - defect
