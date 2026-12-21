@@ -194,12 +194,14 @@ null: SHOT1_CARRIER {"runId":"rep-20261221T181301Z-a439db","refreshIntervalMinut
 
 ```
 $ bash <WT>/scripts/test.sh --for-task gap-ac991-cadence-bypass-consumed-by-value --allow-thin
-EXIT=0   日志 /tmp/ac991-scoped-gate.log
-432:  + plugin/test/report-refresh-routine.test.mjs
-493:✔ H2 — each DIFFERENT one-shot overwrite re-arms the cadence bypass; the SAME write does not
-494:✔ H3 — the producer-identity bypass is per WRITE too: a repeatedly-declared stale sha re-arms on a new run
+EXIT=0        （最终树：/tmp/ac991-scoped-gate-final2.log）
+$ grep "report-refresh-routine.test.mjs" <log>   ⇒   + plugin/test/report-refresh-routine.test.mjs
+$ grep "H2 —\|H3 —" <log>                      ⇒   ✔ H2 — each DIFFERENT one-shot overwrite re-arms the cadence bypass; the SAME write does not
+                                                   ✔ H3 — the producer-identity bypass is per WRITE too: a repeatedly-declared stale sha re-arms on a new run
 ℹ tests 21 / pass 21 / fail 0
 ```
+
+（行号不引：它随 develop 合进来的 task-store 体量移动 —— 上一棵树上是 432/493/494，合并后同一批命中在 1473/1534/1535，故按 grep 命中内容引用，⛔ 不把会滑动的行号当读数。）
 
 同一命令由 `worker-driver.ts --verify-run` 再跑一次（补建 prebuilt dist 后）：`{"exitCode":0,"classification":"green","mustFix":[],"baselineAvailable":true}`。
 
