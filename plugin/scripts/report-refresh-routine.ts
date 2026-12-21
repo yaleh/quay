@@ -37,6 +37,16 @@
 //        · carrier present but `evaluated:false`                ⇒ `failed:<the carrier's own reason>`
 //          (the report ran; the AC-989 readings do not hold. ⛔ never 「written ⇒ done」)
 //        · carrier present and `evaluated:true`                 ⇒ `verified`, action `refreshed`
+//
+//      S4 — WHO MAY MOVE THE FORMAL `latest` IS ONE RULE, NOT TWO. This routine's runs are
+//      deterministic BY POLICY (`REFRESH_SYNTHESIS_POLICY` below: the standing refresh is a
+//      provisional reading), and a manual `report run --model` is the only writer that synthesises
+//      with Claude. Neither path carries a promotion rule of its own: both end in the report
+//      service's single write-phase gate, which judges the PERSISTED report document. So the
+//      periodic round always reads `latestPromotion.moved:false` — because a deterministic report
+//      is ineligible for the same reason a manual deterministic run is, not because someone
+//      remembered to skip the pointer here. The Fact carries the verdict so the round states it.
+//
 //      The durable window is advanced on EVERY ATTEMPT, success or failure (the sibling
 //      `throughput-ab-refresh` policy, same reason): the window is a RATE LIMITER, not a success
 //      ledger. A round that fails (unreadable store, `evaluated:false` carrier) is retried once per
@@ -112,6 +122,29 @@ export const CARRIER_REL = path.posix.join(".quay", "report-goal-920.json");
  *  `interval:1m` from rescanning the store on every driver tick. */
 export const DEFAULT_INTERVAL_MINUTES = 720;
 export const INTERVAL_FLOOR_MINUTES = 60;
+
+/** THE PERIODIC PATH'S SYNTHESIS POLICY — the S4 choice (task gap-report-promotion-single-rule,
+ *  GOAL-923), made ONCE here and never re-decided per run.
+ *
+ *  S4 was open on one question: when the standing producer was first wired (AC-990) its run was
+ *  deterministic only because it happened not to pass a model seam, while a manual `report run
+ *  --model` DID synthesise with Claude — so the two writers of a report were governed by an
+ *  accident, not by a rule. The choice is **B**: the periodic refresh is a PROVISIONAL,
+ *  deterministic reading of the store. It keeps the AC-989 carrier live and it never holds the
+ *  formal `latest`; only `report run --model` (a real Claude map/reduce whose citations bind)
+ *  promotes that pointer.
+ *
+ *  ⛔ THIS CONSTANT IS A RECORD OF THE CHOICE, NOT A JUDGE. This module adds NO promotion rule:
+ *  it never imports or calls `writeLatest`, never runs `assessLatestEligibility` and never asks
+ *  "was this the periodic path?". Both writers reach the SAME single judgement — the report
+ *  service's write phase, which reads the PERSISTED report document. A second `if` here (「if
+ *  periodic then skip」) is exactly the drift this task forbids: it would make the periodic path's
+ *  outcome depend on who called it rather than on what the report carries, and the two paths could
+ *  silently disagree. The gate already refuses a deterministic report BY THE DOCUMENT IT CARRIES —
+ *  this path is ineligible *because it synthesises deterministically*, which is the same sentence
+ *  for both paths. `plugin/test/report-promotion-single-rule.test.mjs` pins that: the periodic
+ *  round and a manual deterministic round produce the SAME named reasons. */
+export const REFRESH_SYNTHESIS_POLICY = "deterministic-provisional";
 
 // ── config: `.quay/config.yml` `loop.report_refresh:` (the OPTIONAL tuning/kill-switch face) ─────
 
@@ -214,6 +247,13 @@ export interface ReportRunSummary {
   phase: string;
   /** Non-null when the run could not produce a report (the carrier is then untouched). */
   error: string | null;
+  /** The report service's OWN promotion verdict for this run, read back from the run manifest on
+   *  disk (⛔ never re-derived here — `assessLatestEligibility` has exactly one caller). It makes
+   *  the periodic path's policy a READING instead of an untested belief: a round can state「this
+   *  refresh did not move the formal pointer, and here is the gate's reason」. `null` ⇔ the manifest
+   *  carries no verdict (a legacy run), which is NOT the same fact as `moved:false` (硬规则 3b).
+   *  See `REFRESH_SYNTHESIS_POLICY` for why the periodic path always reads `moved:false`. */
+  latestPromotion: { moved: boolean; reasons: string[] } | null;
 }
 
 /** The phase at which the producer's FIRST segment stops (see `RUN_CHECKPOINT_PHASE_ENV`). `map`
@@ -429,6 +469,9 @@ export async function runReportPipeline(root: string, now: () => number, refresh
     reportId: resumed.result.report?.reportId ?? null,
     phase: resumed.result.run.phase,
     error: null,
+    // The verdict is READ off the persisted manifest, not derived here: the gate ran inside the
+    // service's write phase, and this module must not hold a second opinion about it.
+    latestPromotion: resumed.result.run.latestPromotion ?? null,
   };
 }
 
@@ -736,6 +779,12 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
     tasksScanned: after.tasksScanned,
     sections: after.sections,
     refreshIntervalMinutes: after.refreshIntervalMinutes,
+    // S4: the round STATES which synthesis policy it ran under and what the service's one gate
+    // decided. Without this a periodic round's non-promotion is invisible (the carrier does not
+    // carry it) and 「latest did not move」 would be indistinguishable from 「nobody looked」.
+    // `null` ⇔ the manifest recorded no verdict (legacy run) — never coerced to `moved:false`.
+    synthesisPolicy: REFRESH_SYNTHESIS_POLICY,
+    latestPromotion: summary.latestPromotion,
   };
   // ⑦ the state-change bypasses are consumed by the BYTES THAT LANDED, ⛔ never by the attempt (see
   //    `recordSettledBypasses`). A run that installed no bound carrier leaves them armed, so the
