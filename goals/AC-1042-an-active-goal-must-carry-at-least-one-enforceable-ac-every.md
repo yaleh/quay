@@ -3,7 +3,7 @@ id: AC-1042
 title: "An ACTIVE goal must carry at least one ENFORCEABLE AC: every active GOAL
   needs an AC at status active/achieved, so activation cannot leave a goal
   measured only by draft criteria"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"const fs=require('fs');const
@@ -39,4 +39,15 @@ origin: "`criteria` shows GOAL-926 (activatedAt 2026-12-21T04:26, `status:
   write GOAL-N as active: 0 AC records name it' in `actionRecordFailures` —
   which 9 draft ACs satisfy while the goal has no measurable exit condition,
   making 'being measured' and 'has nothing measurable' the same reading."
+activatedAt: 2026-12-21T15:53:23.205Z
+statusLog:
+  - at: 2026-12-21T15:53:23.205Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-21T15:53:23.204Z
 ---
