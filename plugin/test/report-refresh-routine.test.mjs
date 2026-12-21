@@ -657,6 +657,7 @@ test("two-consecutive-refreshes-both-recovered", async () => {
 
 const storeUrl = mod("packages/quay/src/report/report-run-store.ts");
 const serviceUrl = mod("packages/quay/src/report/report-service.ts");
+const namespaceUrl = mod("packages/quay/src/report/report-namespace.ts");
 
 /** The workspace's two fixture tasks, read the way the pipeline's own prepare step reads them. */
 function fixtureTasks(root) {
@@ -674,11 +675,12 @@ function fixtureTasks(root) {
  *  `started` record and an executor pid whose cmdline does not name the run (this process). */
 async function interruptedRun(root) {
   const service = await import(serviceUrl);
+  const namespace = await import(namespaceUrl);
   const prepared = service.prepareReportRun({
     root,
     tasks: fixtureTasks(root),
     provider: "native",
-    namespace: service.resolveExtractionNamespace(root).namespace,
+    namespace: namespace.resolveExtractionNamespace(root).namespace,
     execution: "inline",
   });
   const previous = process.env[service.REPORT_CHECKPOINT_PHASE_ENV];

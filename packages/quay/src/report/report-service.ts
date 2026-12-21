@@ -561,7 +561,6 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     const writeAttempt = begin("write");
     const written = writeReport(root, report);
     run.progress.sectionsCovered = built.coverage.sections;
-    writeLatest(root, { runId: run.runId, reportId: report.reportId, snapshotId: snapshot.snapshotId }, now);
     // ── THE FORMAL POINTER IS GATED ON THE REPORT DOCUMENT (AC-1004) ────────────────────────────
     // `assessLatestEligibility` reads the PERSISTED report (the very document `writeReport` just
     // installed), never `wantModel`/`synthesisPlan`: the criterion is about what the report CARRIES,

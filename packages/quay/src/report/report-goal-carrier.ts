@@ -43,6 +43,15 @@ import { readLatest, readReport, readRun, tokenReading, type ReportDocument, typ
 // the same reportId for the same workspace; its runtime half (`reportReadable`, `latestPointer`) is
 // measured here. A surface that stops reading the shared carrier reds that test instead of silently
 // flipping a boolean (硬规则 4 — a value that cannot fail is not a measurement).
+//
+// ⚠️ `delivery.{cli,mcp,webUi}` and `delivery.latestPointer` are TWO readings and must stay apart
+// (AC-1004). The first three say 「the three surfaces resolve this run's report carrier」 (by runId);
+// `latestPointer` says 「this report is the FORMAL latest」. They used to be folded together, which
+// worked only while every succeeded run moved the pointer. Once the promotion gate stopped
+// deterministic runs from moving it, that fold would have made every refresh-run carrier read
+// `delivery.*=false` — i.e. the standing `report-refresh-routine` would have reported `failed`
+// forever for doing exactly the right thing. The delivery criterion was never 「it holds the
+// pointer」; it was 「CLI, MCP and Web UI read the same carrier」.
 
 export const REPORT_GOAL_CARRIER_SCHEMA = "quay-report-goal-carrier/v1";
 export const REPORT_GOAL_CARRIER_GOAL = "GOAL-920";
@@ -464,9 +473,19 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
     return Boolean(entry) && typeof entry.module === "string" && entry.module !== "" && entry.readers.includes("showReport");
   };
   const delivery: GoalCarrierDelivery = {
-    cli: declared("cli") && reportReadable && latestPointer,
-    mcp: declared("mcp") && reportReadable && latestPointer,
-    webUi: declared("webUi") && reportReadable && latestPointer,
+    // ── TWO INDEPENDENT READINGS, DELIBERATELY NOT FOLDED INTO ONE (AC-1004 decoupling) ────────
+    // `delivery.{cli,mcp,webUi}` answers AC-989's question: do the three surfaces read the SAME
+    // report carrier (by runId, through the shared readers)? That is true for ANY readable report —
+    // including a deterministic refresh run, whose carrier must stay `evaluated:true` so the
+    // standing `report-refresh-routine` keeps reporting a live carrier.
+    // `delivery.latestPointer` answers a DIFFERENT question: does this report hold the FORMAL
+    // pointer? Since the promotion gate (AC-1004) a deterministic run writes its report WITHOUT
+    // moving `latest`, so this reading is genuinely `false` on such a run — folding it back into the
+    // three surfaces would make the refresh chain read `failed` forever. Neither reading is loosened:
+    // `reportReadable` still fails on a missing/hash-mismatched report.
+    cli: declared("cli") && reportReadable,
+    mcp: declared("mcp") && reportReadable,
+    webUi: declared("webUi") && reportReadable,
     carrier: reportReadable ? `${REPORT_LAYOUT.runsDir.split(path.sep).join("/")}/${report.runId}/report.json` : "",
     readPath: "report-readings.showReport",
     reportReadable,
@@ -532,7 +551,7 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
   if (namespaceContractMismatch.length > 0) failures.push(`report.namespace disagrees with report.contract on ${namespaceContractMismatch.map((k) => `${k} (${JSON.stringify(reportBlock.namespace[k])} != ${JSON.stringify(reportBlock.contract[k])})`).join(", ")}`);
   if (!citationsValidated) failures.push(`citationsValidated=false (evaluated ${verification.evaluated}, checked ${verification.checked}/${options.verifiedItems}, invalid ${verification.invalid.length})`);
   for (const surface of DELIVERY_SURFACE_NAMES) {
-    if (!delivery[surface]) failures.push(`delivery.${surface}=false (readable ${reportReadable}, latestPointer ${latestPointer}, declared ${declared(surface)})`);
+    if (!delivery[surface]) failures.push(`delivery.${surface}=false (reportReadable ${reportReadable}, declared ${declared(surface)}) — the surface cannot resolve this run's report carrier`);
   }
 
   // ── THE FOUR RUN STATES, READ BACK FROM THE TERMINAL MANIFEST ────────────────────────────────
