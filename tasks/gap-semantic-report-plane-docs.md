@@ -89,11 +89,3 @@ GOAL-923 S6：角色分离后需要一份可读的文档面，让 operator 知�
   去掉注释行后为空 ⇒ 只移动了注释行、YAML 键值零变化；其余五个 surface 文件哈希不变。
 - L_G：该轴仍暗,理由:纯文档/注释任务，未改动模块依赖图（`packages/**` 只加帮助文本与注释），
   L_D/L_G 无增量可读；本任务的验证据点是文档可解析性与角色名一致性，不是架构读数。
-
-## Blocker
-
-**2026-12-21T13:56:26.791Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: .quay/profiles.yml moved. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quay-init-characterization.test.mjs,plugin/test/quay-init-characterization.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：0e311576-bc95-45da-94d5-b203e7909a25
