@@ -53,6 +53,10 @@ const {
 const {
   danglingStartedPhase,
   executorAlive,
+  findInterruptedRuns,
+  isQuarantined,
+  quarantineInterruptedRun,
+  readQuarantine,
   readRun,
   runFilePath,
   writeRun,
@@ -252,4 +256,60 @@ test("recovery-survives-finalise", async () => {
   assert.ok(run.recovery, "the terminal transition must KEEP the recovery record (a succeeded resumed run still says it was resumed)");
   assert.equal(run.recovery.state, "recovered");
   assert.equal(resumed.result.report?.runId, runId);
+});
+
+// ── 6: QUARANTINE is a NAMED write-once fact, not a delete ─────────────────────────────────
+// Task gap-ac1012-unresumable-interrupted-run-wedges-report-refresh. A run that cannot be resumed
+// must be ABANDONED BY NAME — never silently dropped (硬规则 3) and never left `running` (or the
+// producer re-attempts it forever, which is the permanent wedge this record removes).
+test("quarantine-is-a-named-write-once-fact", async () => {
+  const t = fixture();
+  const { runId } = await interruptedRun(t);
+  assert.deepEqual(findInterruptedRuns(t.root).map((r) => r.runId), [runId], "precondition: the run is interrupted");
+  const before = fs.readFileSync(runFilePath(t.root, runId), "utf8");
+
+  const first = quarantineInterruptedRun(t.root, runId, { reason: "resume failed: frozen snapshot snap:… is absent" });
+  assert.equal(first.state, "quarantined");
+  assert.equal(first.terminalised, true, "a `running` run must be terminalised by the quarantine");
+
+  const record = readQuarantine(t.root, runId);
+  assert.equal(record.state, "ok", record.reason ?? "");
+  assert.equal(record.record.schema, "quay-report-quarantine/v1");
+  assert.equal(record.record.runId, runId);
+  assert.equal(record.record.side, "orphan-resume");
+  assert.equal(record.record.resumedFromPhase, "map", "the record names the phase the abandoned resume was continuing from");
+  assert.equal(record.record.phaseAtQuarantine, "running");
+  assert.match(record.record.reason, /frozen snapshot/);
+  assert.equal(Number.isFinite(Date.parse(record.record.quarantinedAt)), true);
+
+  // The manifest is TERMINAL and its own error names the abandonment.
+  const run = readRun(t.root, runId).run;
+  assert.equal(run.phase, "failed");
+  assert.equal(run.executorPid, null);
+  assert.match(String(run.error), /^quarantined: resume failed/);
+  assert.notEqual(fs.readFileSync(runFilePath(t.root, runId), "utf8"), before, "the manifest really was rewritten");
+
+  // WRITE-ONCE: a second abandonment keeps the first record verbatim (the fact is when it was
+  // FIRST given up on, not the latest retry) — and it never re-terminalises.
+  const second = quarantineInterruptedRun(t.root, runId, { reason: "a later attempt" });
+  assert.equal(second.state, "already-quarantined");
+  assert.equal(second.terminalised, false);
+  assert.equal(readQuarantine(t.root, runId).record.reason, record.record.reason);
+
+  // …and a quarantined run is no longer returned as interrupted ⇒ the set cannot grow.
+  assert.equal(isQuarantined(t.root, runId), true);
+  assert.deepEqual(findInterruptedRuns(t.root), []);
+});
+
+test("quarantine-requires-a-named-reason", async () => {
+  const t = fixture();
+  const { runId } = await interruptedRun(t);
+  // 硬规则 3: a boolean/blank reason is the silent delete this record exists to forbid.
+  assert.throws(() => quarantineInterruptedRun(t.root, runId, { reason: "   " }), /NAMED reason/);
+  assert.equal(readQuarantine(t.root, runId).state, "absent", "a refused quarantine writes nothing");
+  assert.deepEqual(findInterruptedRuns(t.root).map((r) => r.runId), [runId], "the run is still interrupted (not silently dropped)");
+  // An unknown run is a reading, not a throw: the producer must be able to say 「nothing to abandon」.
+  const absent = quarantineInterruptedRun(t.root, "rep-19700101T000000Z-000000", { reason: "x" });
+  assert.equal(absent.state, "absent");
+  assert.equal(absent.record, null);
 });
