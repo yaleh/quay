@@ -172,12 +172,3 @@ usage.actual=null is not a finite number — no actual token reading exists
 ⛔ **无代码路径**：本任务的交付物是**生产载体状态**，判据全部是只读复算（`latest.json` / `report.json` / AC-1004 criterion），⛔ 不新增检查器、⛔ 不改 `report-service.ts` / `report-run-store.ts` 的任何一行。`task-granularity-advice.ts` 对上面前两条 Touches 的读数是自触（C8 要求的 `tasks/<id>.md`），无 peer、无合并候选。
 
 ⚠️ 两个判据快照用 `.txt` 而非 `.sh`（2026-12-22 `git mv`，内容逐字节不变）：它们是**判据逐字文本快照**（本证据目录的文本读数惯例即 `.txt`，且 `bash <file>` 仍可原样运行），不是本仓维护的 shell 程序——判分用的判据始终由 `run-ac1004-criterion.mjs` 从 `goals/AC-1004-*.md` 现场抽取（⛔ 不复制判据）。`.sh` 扩展会让 `sh-census-check.ts` 的 `embeddedInterpreterLines`（一条关于**生产 shell 债务**的棘轮）把这两个证据快照算成仓库 shell 债务：2026-12-22 实测 +125 ⇒ `7033 > baseline 6908`，fan-in 静态门 fail-closed、suite 从未启动。改名后该读数回到 `6908`，基线未调高。
-
-## Blocker
-
-**2026-12-21T18:58:45.225Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=merge-develop: Auto-merging tasks/gap-goal920-production-model-latest-carrier.md
-CONFLICT (content): Merge conflict in tasks/gap-goal920-production-model-latest-carrier.md
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor
