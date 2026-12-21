@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-packages-writejsonatomic-x3
 title: "semantic-dedup-scan: The kernel file declares itself 'the ONE atomic
   write', yet both in-package siblings re-implement the tmp-in-same-dir +
   renameSync idiom with slightly differen"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
