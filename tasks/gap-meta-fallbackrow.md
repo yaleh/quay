@@ -10,6 +10,7 @@ parent: null
 children: []
 extra: {}
 ---
+
 ## Finding
 goal-analysis.ts's fallbackRow emits one row — fix-artifacts / 'the gap reading produced no entry for this active goal; restore the reading' — for two different causes: an active GOAL whose AC records are ALL draft (GOAL-926: AC-1033..AC-1041, every one status draft and capability-refused because its named artifact does not exist) and a goal the gap reading genuinely failed to reach (the reading's population is 'every active AC'). The draft-only case therefore tells the driver to restore an instrument that is not broken, and the row cannot be told apart from a real instrument loss (hard rule 3b); the current goal-round record for GOAL-926 carries exactly that row against AC-1033.
 
@@ -17,11 +18,23 @@ goal-analysis.ts's fallbackRow emits one row — fix-artifacts / 'the gap readin
 涉及机制关键词：`fallbackRow`（立案前已搜既有任务，无人认领）。
 
 ## AC（draft）
-- [ ] `node --experimental-strip-types --input-type=module -e "import {goalNextProjection} from './packages/quay/src/core/goal-analysis.ts';const pad=(id,acs)=>[{id,status:'active'},...acs];const A=pad('GOAL-901',[{id:'AC-901',goal:'GOAL-901',status:'draft'}]);const B=pad('GOAL-902',[{id:'AC-902',goal:'GOAL-902',status:'active'}]);const a=goalNextProjection(A,[],null,[]);const b=goalNextProjection(B,[],null,[]);const k=r=>String(r&&r.action&&r.action.kind);const why=r=>String(r&&r.action&&r.action.reason);if(a.length!==1||b.length!==1){console.error('projection did not produce one row per active goal');process.exit(1)}if(k(a[0])===k(b[0])&&why(a[0])===why(b[0])){console.error('a goal with only DRAFT ACs and a goal whose committed AC the gap reading lost produce the SAME row ('+k(a[0])+': '+why(a[0])+')');process.exit(1)}if(/restore the reading/.test(why(a[0]))){console.error('the draft-only row still tells the driver to restore the reading');process.exit(1)}console.log('ok: draft-only and reading-lost rows are distinguishable')"` ⇒ The two rows a draft-only active goal and a committed-AC goal missing from the gap reading receive differ in action.kind and/or action.reason, and the draft-only row no longer says 'restore the reading'.
+- [x] `node --experimental-strip-types --input-type=module -e "import {goalNextProjection} from './packages/quay/src/core/goal-analysis.ts';const pad=(id,acs)=>[{id,status:'active'},...acs];const A=pad('GOAL-901',[{id:'AC-901',goal:'GOAL-901',status:'draft'}]);const B=pad('GOAL-902',[{id:'AC-902',goal:'GOAL-902',status:'active'}]);const a=goalNextProjection(A,[],null,[]);const b=goalNextProjection(B,[],null,[]);const k=r=>String(r&&r.action&&r.action.kind);const why=r=>String(r&&r.action&&r.action.reason);if(a.length!==1||b.length!==1){console.error('projection did not produce one row per active goal');process.exit(1)}if(k(a[0])===k(b[0])&&why(a[0])===why(b[0])){console.error('a goal with only DRAFT ACs and a goal whose committed AC the gap reading lost produce the SAME row ('+k(a[0])+': '+why(a[0])+')');process.exit(1)}if(/restore the reading/.test(why(a[0]))){console.error('the draft-only row still tells the driver to restore the reading');process.exit(1)}console.log('ok: draft-only and reading-lost rows are distinguishable')"` ⇒ The two rows a draft-only active goal and a committed-AC goal missing from the gap reading receive differ in action.kind and/or action.reason, and the draft-only row no longer says 'restore the reading'.
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+
+## Evidence
+
+- **AC 判据实跑（绿）**：`node --experimental-strip-types --input-type=module -e "…import {goalNextProjection} from './packages/quay/src/core/goal-analysis.ts'…"`（判据原文见上）→ `ok: draft-only and reading-lost rows are distinguishable`，**exit 0**（本 worktree，2026-12-21）。
+- **判据可性假 / 负控制（修复前同一命令）**：`a goal with only DRAFT ACs and a goal whose committed AC the gap reading lost produce the SAME row (fix-artifacts: the gap reading produced no entry for this active goal; restore the reading)`，**exit 1** —— 证明该判据会因实现改坏而红，不是恒真回声。
+- **单测**：`node --experimental-strip-types --test packages/quay/test/goal-analysis.test.mjs` → **28/28 pass**；新增 2 条：①all-draft ⇒ `uncommitted-acs` + 负控制（同 GOAL 换一条 active AC ⇒ `not-evaluated` / restore the reading），②`superseded`/`retired` 枚举 + 缺失 status 不冒充 uncommitted（硬规则 6）。
+- **实现面**：`fallbackRow` 按该 GOAL 名下 AC 记录的 status 分派；`uncommitted-acs` 取值进 `GapState` / `GAP_STATES` / `GoalNextRank` / `GOAL_NEXT_PRIORITY` / `STATE_PLAN`（owner/action 只此一处，硬规则 5b）；证据逐条命名 AC 与其真实 status。
+- **实跑生产形态**：修复前 `.quay/goal-round.jsonl` 最近一轮 GOAL-926 行为 `{"goal":"GOAL-926","ac":"AC-1033","gapState":"not-evaluated","action":{"kind":"fix-artifacts","reason":"the gap reading produced no entry for this active goal; restore the reading"},"streakKey":"AC-1033|not-evaluated|not-evaluated|driver|fix-artifacts","unchangedRounds":12}`（9 条 AC 全 draft ⇒ 新实现为 `uncommitted-acs`）。
+- **不新建并行机制**：下一步指向既有 draft-AC 分诊（`triageDraftAc`，driver 的 activate 步已在消费），本次只修 `fallbackRow` 本身。
+- **类型检查**：`npx tsc --noEmit` → **exit 0**。
+- 该轴仍暗,理由:本改动只在 core/goal-analysis.ts 内新增一个枚举取值与 fallbackRow 分派分支，未增删任何 import/依赖边，L_D/L_G 结构面不受影响；本轮未重测该轴
+
 
 ## Touches
 - `packages/quay/src/core/goal-analysis.ts`
