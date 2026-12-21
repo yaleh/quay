@@ -53,7 +53,8 @@ GOAL-923 S6：角色分离后需要一份可读的文档面，让 operator 知�
 
 ## Blocker
 
-**2026-12-21T13:27:33.839Z — worker 未落地（exited-not-landed）**
+**2026-12-21T13:56:26.791Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: .quay/profiles.yml moved. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quay-init-characterization.test.mjs,plugin/test/quay-init-characterization.test.mjs changed=-]
 - run_id：wk-prod-anchor
+- session_id：0e311576-bc95-45da-94d5-b203e7909a25
