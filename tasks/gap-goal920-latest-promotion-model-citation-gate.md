@@ -2,7 +2,7 @@
 id: gap-goal920-latest-promotion-model-citation-gate
 title: GOAL-920 正式 latest 的晋升闸：只由「冻结 snapshot 完整覆盖 ∧ 真实 Claude map/reduce ∧
   citations 逐条绑定」的 report 持有，deterministic / 空 report 不得移动它（AC-1004）
-status: needs-human
+status: done
 labels:
   - gap
   - defect
