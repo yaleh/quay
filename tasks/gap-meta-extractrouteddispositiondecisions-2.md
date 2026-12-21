@@ -2,7 +2,7 @@
 id: gap-meta-extractrouteddispositiondecisions-2
 title: meta-driver 的 pendingAdjudication 必须能从 pre-fix 路由记录重建回链：writer
   回填之前立案的、仍待裁的 draft GOAL 现在永远读成『无待裁』
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
