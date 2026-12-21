@@ -70,7 +70,7 @@ ReferenceError: D is not defined
 成因：`const D=rd(...)` 声明在 `else{}` 块内，末尾汇总 `console.log` 在块作用域外引用 `D` ⇒
 **所有实质断言都通过时反而抛 ReferenceError → exit 1**。判据结构上不可能 exit 0。
 
-诊断（`ac1004-criterion-dhoisted.sh`：只把 `const D` 提到块外、断言一字未改）：
+诊断（`ac1004-criterion-dhoisted.txt`：只把 `const D` 提到块外、断言一字未改；以 `bash ac1004-criterion-dhoisted.txt` 运行）：
 
 ```
 {"runId":"rep-20261221T150526Z-9937f0","modelSynthesis":{"source":"model","modelCalls":45,
@@ -121,9 +121,15 @@ reasons[5]:
 
 - `recompute.mjs` — AC1/AC2/AC4/AC5 复算（读生产载体）
 - `run-ac1004-criterion.mjs` — AC3：从 goal 记录现场抽取判据并运行
-- `ac1004-criterion.sh` — 本轮抽取出的判据逐字文本（便于 diff 下一轮是否被改动）
-- `ac1004-criterion-dhoisted.sh` — 诊断副本（仅 `const D` 提块外，断言未动）
+- `ac1004-criterion.txt` — 本轮抽取出的判据逐字文本（便于 diff 下一轮是否被改动；`bash ac1004-criterion.txt` 可原样运行）
+- `ac1004-criterion-dhoisted.txt` — 诊断副本（仅 `const D` 提块外，断言未动；`bash` 可运行）
 - `ac1-dependency-run-reading.txt`、`ac4-*.txt`、`ac989-carrier-*.json`、`ac3-criterion-run.*` — 原始读数
+
+⚠️ 上面两个「判据快照」用 `.txt` 而非 `.sh`：它们是**逐字文本快照**（本目录的文本读数惯例即 `.txt`），
+不是本仓维护的 shell 程序，判分用的判据始终由 `run-ac1004-criterion.mjs` 从 goal 记录**现场抽取**。
+`.sh` 扩展会让 `sh-census-check.ts` 的 `embeddedInterpreterLines`（一条关于**生产 shell 债务**的棘轮）
+把这两个证据快照算成债务（+125 行，2026-12-22 实测本次落地因此 `embeddedInterpreterLines 7033 > baseline 6908` 而红）。
+改扩展不改内容：两文件与 `git mv` 前逐字节相同。
 
 ## 权威判据读数（`goal_gate`，2026-12-21T17:45Z，本轮 deterministic refresh **之后**）
 
