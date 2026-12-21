@@ -2,7 +2,7 @@
 id: gap-suite-round-mem-peak-mb-projects-journal-not-cgroup
 title: verification-round 的 mem_peak_mb 是 journal "Consumed" 二次派生读数，与同一轮 cgroup
   memory.peak 相差约 100×（仪器故障，不是低内存）
-status: todo
+status: needs-human
 labels:
   - gap
 parent: null
@@ -53,3 +53,8 @@ extra:
 - plugin/test/suite-round-memory-projection-check.test.mjs (new)
 - tasks/gap-suite-round-mem-peak-mb-projects-journal-not-cgroup.md
 - plugin/scripts/capability-catalog-declarations.json
+## Needs-Human
+
+**执行 2026-12-21T08:00:19.057Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[生产载体判据（⛔ 不是 fixture）：修复落地后**新产生**的 ≥5 轮里，`.quay/verification-round.jsonl` 的 `mem_peak_mb` 与 `.quay/suite-memory-evidence-*.json` 的 `peakBytes` 在容差内；N 只计落地时间之后的记录。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
