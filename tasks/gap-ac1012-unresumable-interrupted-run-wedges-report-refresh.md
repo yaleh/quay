@@ -55,7 +55,7 @@ rep-20261221T123443Z-bb3ad2 | pid 2744759 is alive but its cmdline does not name
 - [ ] AC2｜**不累积**：同一 workspace 连跑 N≥3 轮、每轮都留一个不可 resume 的孤儿，`findInterruptedRuns(root)` 的输出**不随轮次增长**（被 quarantine 的 run 不再被返回），且每个被放弃的 run 记录里有非空具名 `reason`。贴每轮前后的 runId 列表与计数。
 - [ ] AC3｜**stop-grace 不再制造永久孤儿**：复现 `13:26:48Z` 的条件（例程跑到一半被调用方以 5000ms 宽限中止），下一轮要么把该 run resume 到 `succeeded`，要么 quarantine 它并继续准备新 run；把两次调用的 run manifest `phase` 与 `findInterruptedRuns` 计数逐条贴出，证明「一次 stop 不再换来一个永久挡住生产者的 run」。
 - [ ] AC4｜**AC-1012 判据真的转绿（终态读数，⛔ 不手写载体、⛔ 不用 fixture 代替生产载体）**：在一棵 `packages/quay/src/report/report-service.ts` 的 blob 与 workspace 根**同一份字节**的树上（先对两棵树各自 `git hash-object` 该文件，断言相等并贴出两个读数），用修复后的 pipeline 产出一轮**成功**的真实 report run（该 run 的 `run.json` 中 `phase === "succeeded"`）；随后 `.quay/report-goal-920.json` 的 `producerBinding.producerSha` **逐字等于** workspace 根上 `git hash-object packages/quay/src/report/report-service.ts`，且把 `goals/AC-1012-*.md` 的 `criterion` 字段**原文取出**、以 workspace 根为 cwd 执行 ⇒ exit 0 且 stdout 为 `{"producerSha":"<12 位>","bound":true}`。证据：载体全文、两个 sha 读数、criterion stdout/exit、`run.json` 关键字段、执行命令原文。若真实 map 调用此刻仍失败，按具名原因如实报出并**停在未勾**（⛔ 退回 deterministic 凑绿）。
-- [ ] AC5｜**回归**：`bash scripts/test.sh --for-task <本任务 id>` 全绿；手工再跑 `node --test plugin/test/report-refresh-routine.test.mjs plugin/test/quay-report-run-recovery.test.mjs`，把输出贴进证据。
+- [ ] AC5｜**回归**：`bash scripts/test.sh --for-task gap-ac1012-unresumable-interrupted-run-wedges-report-refresh` 全绿；手工再跑 `node --test plugin/test/report-refresh-routine.test.mjs plugin/test/quay-report-run-recovery.test.mjs`，把输出贴进证据。
 
 ## DoD
 
@@ -65,7 +65,7 @@ rep-20261221T123443Z-bb3ad2 | pid 2744759 is alive but its cmdline does not name
 2. 终态读数来自生产载体：`run.json` 的 `phase` 与 modelCalls 计数、载体全文、两个 `git hash-object` 读数、AC-1012 判据 stdout/exit；⛔ 不手写载体 JSON、⛔ 不把 fixture 结果当生产读数。
 3. 孤儿的 quarantine 记录是**具名**的（原因 + 时刻 + 哪一侧的 resume 失败），⛔ 不是布尔，⛔ 不是静默删除。
 4. 零未测量阈值：不新引入任何未经测量的超时/重试/宽度字面量；若复用 `STOP_GRACE_MS_DEFAULT`，说明它测的是什么量。
-5. 证据落 `.quay/ac1012-producer-convergence/`，可被下一轮独立复算；`tasks/<本任务 id>.md` 与本轮证据一起提交。
+5. 证据落 `.quay/ac1012-producer-convergence/`，可被下一轮独立复算；`tasks/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh.md` 与本轮证据一起提交。
 
 ## Evidence
 
@@ -97,7 +97,7 @@ for (const r of findInterruptedRuns(process.cwd())) console.log(r.runId, "|", r.
 - packages/quay/src/report/report-run-store.ts
 - plugin/test/report-refresh-routine.test.mjs
 - plugin/test/quay-report-run-recovery.test.mjs
-- tasks/<本任务 id>.md
+- tasks/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh.md
 - .quay/ac1012-producer-convergence/README.md
 - .quay/ac1012-producer-convergence/commands.txt
 - .quay/ac1012-producer-convergence/interrupted-runs.txt
