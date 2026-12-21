@@ -2,7 +2,7 @@
 id: gap-report-map-call-output-reliability
 title: report 的 map 调用输出不可靠：65 次真实 map 尝试中 14 次（21.5%）以四种形态失败，且 prompt
   长度不是分隔面——生产 latest 因此永远等不到一份合格的真实 Claude report
-status: ready
+status: done
 labels:
   - gap
   - defect
