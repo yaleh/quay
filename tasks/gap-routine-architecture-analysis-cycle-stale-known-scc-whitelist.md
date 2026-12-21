@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-cycle-stale-known-scc-whitelist
 title: "architecture-analysis: The guard's statement-based reader now returns
   live sccs=[] (edges=471, dirs=23, multiLineEdges=58) on packages/quay/src —
   the 11-dir SCC {.,cli,fan-in,repor"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
