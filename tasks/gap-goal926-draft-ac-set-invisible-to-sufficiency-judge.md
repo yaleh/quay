@@ -4,7 +4,7 @@ title: GOAL-926 充分性 insufficient（在域 AC 0 条）跨 judge+look 周期
   AC-1033..AC-1041 全为 draft 且九条 criterion 载体今日树中全不解析（判据能力闸
   uncertifiable-executed-artifact）⇒ 提 option (b)：改 GOAL-926 正文两处（退出条件追加「可判定性前置」+
   AC-1041 报告七族机械定义），⛔ 不新增 AC、⛔ 不降证据门槛
-status: todo
+status: needs-human
 labels:
   - gap
   - goal-sufficiency
