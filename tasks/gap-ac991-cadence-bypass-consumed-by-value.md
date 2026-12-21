@@ -228,6 +228,18 @@ tasks/gap-ac991-cadence-bypass-consumed-by-value.md        （本品）
 
 逐条落在 `## Touches` 内。
 
+另两条读数（同一状态，两个判据，都点名 AC5 是唯一未勾项）：
+
+```
+$ quay task check gap-ac991-cadence-bypass-consumed-by-value --root <WT> --json
+{"gate":"execute->done","ok":false,"acTotal":5,"acChecked":4,"dodTotal":4,"dodChecked":4,"reason":"4/5 AC checkboxes checked"}   EXIT=1
+
+$ fan-in-ac-completion-gate.ts --task gap-ac991-cadence-bypass-consumed-by-value --worktree <WT> --json
+{"ok":true,"status":"pass-external","total":9,"checked":8,"unchecked":1,"message":"剩余未勾 1 项均为（待外部）/外层验证——可翻 done"}   EXIT=0
+```
+
+⇒ 严格 gate 拒绝翻 done（AC5 未取到），fan-in 的 AC-completion gate 认它是（待外部）。本 worker 不把 AC5 勾上；是否落 done 由收尾/裁定面按（待外部）语义决定。
+
 ## Dark axis (ADR-007)
 
 该轴仍暗,理由:本任务只改 `report-refresh-routine.ts` 内的两个旁路签名的观测身份与其测试，未新增或移动模块与依赖边，L_D/L_G 对本 diff 无增量读数。
