@@ -2,7 +2,7 @@
 id: gap-ac1007-r1-retire-runid-identity-clause
 title: R1 落点：AC-1007 criterion 撤掉 validate runId == carrier.runId，保留
   namespace/intact/stale/witness
-status: todo
+status: ready
 labels:
   - gap
   - defect
