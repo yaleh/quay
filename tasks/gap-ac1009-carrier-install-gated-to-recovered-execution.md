@@ -1,7 +1,7 @@
 ---
 id: gap-ac1009-carrier-install-gated-to-recovered-execution
 title: 生产载体只能由「续跑执行」安装：普通 run 不得覆盖 .quay/report-goal-920.json（AC-1009 载体安装权）
-status: todo
+status: ready
 labels:
   - gap
   - defect
