@@ -2,7 +2,7 @@
 id: gap-suite-round-mem-peak-mb-projects-journal-not-cgroup
 title: verification-round 的 mem_peak_mb 是 journal "Consumed" 二次派生读数，与同一轮 cgroup
   memory.peak 相差约 100×（仪器故障，不是低内存）
-status: needs-human
+status: todo
 labels:
   - gap
 parent: null
