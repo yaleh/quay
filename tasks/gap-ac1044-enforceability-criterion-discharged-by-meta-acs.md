@@ -84,12 +84,12 @@ GOAL-926 正文 `## 退出条件`（逐字）：`AC-1033..AC-1041 全部 achieve
 
 ## AC
 
-- [ ] `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1044 --json` 返回 `"verdict": "fail"`，`reason` 含 `GOAL-926` 与 `0 of 9`（⛔ 不得是 `pass`；⛔ 不得是 `not-evaluated`）；同一段 criterion 以 cwd = 主检出 `/data/home/yale/work/quay` 与 cwd = `/data/home/yale/work/quay-worktrees/goal-GOAL-926` 各跑一次，读到的 `store` 都是 `/data/home/yale/work/quay` 且都 exit 1
-- [ ] store 无法定位 ⇒ exit **3**（⛔ 不是 1、⛔ 不是 0）：在 `mktemp -d` 的**非 git** 目录里跑 AC-1044 的 criterion，退出码为 3 且 stderr 含 `NOT-EVALUATED`；不得出现 Node 未捕获异常栈
-- [ ] 区间展开有独立断言：新增 `packages/quay/test/goal-ac1044-canonical-store.test.mjs`（首行 `// @test-group product`），把 GOAL-926 正文 `## 退出条件` **逐字**复制进 fixture 后，判据报 `0 of 9`（9 = `AC-1033..AC-1041` 展开数）；负臂把区间写成 `AC-9001..AC-9002` ⇒ 报 `0 of 2`（⛔ 不得静默回落到「任何 naming AC」）；`node --experimental-strip-types --test packages/quay/test/goal-ac1044-canonical-store.test.mjs` 退出码 0
-- [ ] 元 AC 不能充当 enforcement：hermetic git 夹具中 goal 正文声明 `AC-9001..AC-9002`、store 里只有该 goal 自己的元 AC（`AC-9003`）为 active ⇒ criterion exit 1（红臂）；同夹具把 `AC-9001` 置 active ⇒ exit 0（正臂）；两臂同落该测试文件，退出码 0
-- [ ] 判据文本取自记录、不重打：测试用 `readGoalRecord(REPO_ROOT, "AC-1044")`（`packages/quay/src/goal-merge.ts`）取 criterion 并**执行**它（⛔ 不在测试里重抄一份 criterion 实现）；`grep -c 'readGoalRecord' packages/quay/test/goal-ac1044-canonical-store.test.mjs` ≥1，且该文件不含 shipped 文本的独有片段（`grep -c 'unenforceable' packages/quay/test/goal-ac1044-canonical-store.test.mjs` = 0）
-- [ ] 记录改动在文件里可查：`goals/AC-1044-*.md` 的 `criterion` 含 `## 退出条件` 段抽取与区间展开（`grep -c '退出条件' goals/AC-1044-*.md` ≥1）、含 try/catch 的 not-evaluated 守卫（`grep -c 'NOT-EVALUATED' goals/AC-1044-*.md` ≥1），`expect` 含 `declared` 与 `exit 3` 两项语义
+- [x] `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1044 --json` 返回 `"verdict": "fail"`，`reason` 含 `GOAL-926` 与 `0 of 9`（⛔ 不得是 `pass`；⛔ 不得是 `not-evaluated`）；同一段 criterion 以 cwd = 主检出 `/data/home/yale/work/quay` 与 cwd = `/data/home/yale/work/quay-worktrees/goal-GOAL-926` 各跑一次，读到的 `store` 都是 `/data/home/yale/work/quay` 且都 exit 1
+- [x] store 无法定位 ⇒ exit **3**（⛔ 不是 1、⛔ 不是 0）：在 `mktemp -d` 的**非 git** 目录里跑 AC-1044 的 criterion，退出码为 3 且 stderr 含 `NOT-EVALUATED`；不得出现 Node 未捕获异常栈
+- [x] 区间展开有独立断言：新增 `packages/quay/test/goal-ac1044-canonical-store.test.mjs`（首行 `// @test-group product`），把 GOAL-926 正文 `## 退出条件` **逐字**复制进 fixture 后，判据报 `0 of 9`（9 = `AC-1033..AC-1041` 展开数）；负臂把区间写成 `AC-9001..AC-9002` ⇒ 报 `0 of 2`（⛔ 不得静默回落到「任何 naming AC」）；`node --experimental-strip-types --test packages/quay/test/goal-ac1044-canonical-store.test.mjs` 退出码 0
+- [x] 元 AC 不能充当 enforcement：hermetic git 夹具中 goal 正文声明 `AC-9001..AC-9002`、store 里只有该 goal 自己的元 AC（`AC-9003`）为 active ⇒ criterion exit 1（红臂）；同夹具把 `AC-9001` 置 active ⇒ exit 0（正臂）；两臂同落该测试文件，退出码 0
+- [x] 判据文本取自记录、不重打：测试用 `readGoalRecord(REPO_ROOT, "AC-1044")`（`packages/quay/src/goal-merge.ts`）取 criterion 并**执行**它（⛔ 不在测试里重抄一份 criterion 实现）；`grep -c 'readGoalRecord' packages/quay/test/goal-ac1044-canonical-store.test.mjs` ≥1，且该文件不含 shipped 文本的独有片段（`grep -c 'unenforceable' packages/quay/test/goal-ac1044-canonical-store.test.mjs` = 0）
+- [x] 记录改动在文件里可查：`goals/AC-1044-*.md` 的 `criterion` 含 `## 退出条件` 段抽取与区间展开（`grep -c '退出条件' goals/AC-1044-*.md` ≥1）、含 try/catch 的 not-evaluated 守卫（`grep -c 'NOT-EVALUATED' goals/AC-1044-*.md` ≥1），`expect` 含 `declared` 与 `exit 3` 两项语义
 
 ## DoD
 
