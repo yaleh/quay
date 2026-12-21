@@ -2,7 +2,7 @@
 id: gap-goal926-worker-driver-spawn-claim-admission
 title: Worker Driver 真实 spawn 路径在派发前执行 Claim admission：enforce 强制 Touches /
   shadow 只读不改选择 / 缺省 off 逐字保持旧行为 / 不确定 fail closed，并让 AC-1035 载体量到该路径
-status: todo
+status: ready
 labels:
   - gap
   - test
