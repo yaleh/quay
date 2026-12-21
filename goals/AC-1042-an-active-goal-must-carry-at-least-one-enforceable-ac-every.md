@@ -3,7 +3,7 @@ id: AC-1042
 title: "An ACTIVE goal must carry at least one ENFORCEABLE AC: every active GOAL
   needs an AC at status active/achieved, so activation cannot leave a goal
   measured only by draft criteria"
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"const fs=require('fs');const
@@ -46,6 +46,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-21T17:36:55.042Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
