@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-report-entity-dense-god-file
 title: "architecture-analysis: packages/quay/src/report/ is 6 files / 5863 lines
   / 193 entities / 94 functions (archguard tooManyEntities+tooManyFunctions) and
   is NOT a hub (fanIn 3 / fanO"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
