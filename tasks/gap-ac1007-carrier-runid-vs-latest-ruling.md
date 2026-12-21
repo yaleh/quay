@@ -11,6 +11,7 @@ children: []
 extra:
   schema: execution
   goal: GOAL-920
+  actorKind: mcp
 goal_ac: AC-1007
 ---
 ## Finding
@@ -83,6 +84,16 @@ exit 1
 2. 落点标识在场，且其 `goal_ac` 指向正确对象；本任务不改 `goals/AC-1007-*.md` 的 criterion；
 3. 若走 R2，AC-1004 任务的 AC5 必须**在实现之前**改掉，否则实现任务会被同一个互斥再打红一次（两方向都可证伪：改前跑该臂必须红）；
 4. 证据落成 `.quay/ac1007-carrier-runid-ruling/` 下的文件，可被下一轮复算。
+
+## Needs-Human
+
+- 阻碍原因：AC-1007 的 `validate runId == carrier.runId` 与 AC-1004 的 deterministic 非晋升 / AC-1006 的 carrier↔run 交叉读互斥；需人裁定 R1（撤掉该句，保留 namespace+stale）或 R2（改产品语义并改 AC-1004 AC5）。当前 9937f0 的绿是模型晋升造成的偶然重合，deterministic 轮会再次打红。
+
+## Evidence
+
+- 2026-12-22 人（yale）逐字：「按你的建议处理。」
+- 所指建议 = 本轮建议第 5 项 R1：撤掉 AC-1007 criterion 的 `validate runId == carrier.runId`，保留 namespace/intact/stale 与 witness；R2 不采纳。落点 = `gap-ac1007-r1-retire-runid-identity-clause`（本批已立案）。
+- 当前读数：`.quay/report-goal-920.json` 与 `.quay/reports/latest.json` 的 runId 同为 `rep-20261221T150526Z-9937f0`（16:27Z，moved:true）；前一载体 `rep-20261221T161101Z-dec332` 是 deterministic，moved:false，refreshIntervalMinutes=720。
 
 ## Touches
 

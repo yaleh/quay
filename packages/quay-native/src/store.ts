@@ -1120,44 +1120,33 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
     return readTaskFileAtRef(a, id);
   }
 
-  /** 整店读数（list 面）：**一次**批量读（三次 git spawn），不是每任务一次。 */
-  function readingsForStore(): Map<string, TaskRefReading> | null {
+  /** 整店读数的**快照**（list / queryPage 面共用）：**一次**批量读（`ls-tree` + 未命中 blob 的
+   *  一次 `cat-file`），不是每任务一次。
+   *
+   *  ⛔ 它**不**为盘上每个 id 预先构造一条读数。曾经如此，那让「只返回 1 条」的分页请求也付出
+   *  O(库大小) 的 Map 构造——正是 tasks/gap-task-read-authority-ref-batch-reread-per-page AC6
+   *  要消灭的规模相关性（blob 读取已经消掉，这一层是纯 CPU 的剩余部分）。投影改在
+   *  `readingFromBatch()` 里**按需**做：调用方只读它真要返回的那几条。 */
+  function refBatch(): ReturnType<typeof readTaskFilesAtRef> | null {
     const a = readAuthority();
     if (!a.active) return null;
-    const batch = readTaskFilesAtRef(a);
-    const out = new Map<string, TaskRefReading>();
-    if (batch.kind === "not-evaluated") {
-      // 整个 ref 读不成 ⇒ 每条盘上任务都是同一个 not-evaluated（⛔ 不是「ref 上什么都没有」）：
-      // 空 Map 会让每个 id 落成 absent-on-merge-target，那是把「读不到」伪装成「确实没有」。
-      for (const id of listIds()) {
-        out.set(id, {
-          kind: "not-evaluated",
-          text: null,
-          ref: a.ref,
-          refSha: null,
-          reason: batch.reason,
-        });
-      }
-      return out;
-    }
-    for (const id of listIds()) {
-      const text = batch.files.get(id);
-      out.set(
-        id,
-        text === undefined
-          ? { kind: "absent", text: null, ref: a.ref, refSha: batch.refSha, reason: null }
-          : { kind: "present", text, ref: a.ref, refSha: batch.refSha, reason: null },
-      );
-    }
-    return out;
+    return readTaskFilesAtRef(a);
   }
 
-  /** 批量读数里取一条；批量快照没有这个 id（并发新建）时退回单条读。 */
-  function readingFromBatch(readings: Map<string, TaskRefReading> | null, id: string): TaskRefReading | null {
-    if (readings === null) return null;
-    const hit = readings.get(id);
-    if (hit !== undefined) return hit;
-    return readingFor(id);
+  /** 快照里取一条（按需投影）。ref 是**完整**的（快照本身就是 ref 上的全集），所以「不在快照里」
+   *  就是 `absent`——不是「并发新建，退回单条读」：那会为同一个问题再 spawn 一次 git。
+   *  ⛔ 四态不折叠（硬规则 3b）：ref 读不成时每条都是 `not-evaluated`，⛔ 不是「ref 上什么都没有」。 */
+  function readingFromBatch(batch: ReturnType<typeof readTaskFilesAtRef> | null, id: string): TaskRefReading | null {
+    if (batch === null) return null;
+    const a = readAuthority();
+    if (batch.kind === "not-evaluated") {
+      return { kind: "not-evaluated", text: null, ref: a.ref, refSha: null, reason: batch.reason };
+    }
+    const text = batch.files.get(id);
+    if (text === undefined) {
+      return { kind: "absent", text: null, ref: a.ref, refSha: batch.refSha, reason: null };
+    }
+    return { kind: "present", text, ref: a.ref, refSha: batch.refSha, reason: null };
   }
 
   /**
@@ -1263,9 +1252,10 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
     onError: (id: string, err: unknown) => void,
   ): TaskRead[] {
     const tasks: TaskRead[] = [];
-    // 读面权威：整店 ref 读数**一次**批量取（readingsForStore —— 三次 git spawn），再逐条投影；
+    // 读面权威：整店 ref 读数**一次**批量取（refBatch —— `ls-tree` + 未命中 blob 的一次批量
+    // `cat-file`），再逐条按需投影；
     // ⛔ 不在这里调 get()——那是每任务两次 git spawn，2000 条任务就是 4000 次。
-    const readings = readingsForStore();
+    const refReadings = refBatch();
     // gap-serve-search-timeout-all-body-fetch: precompute the lowercased search
     // needle once per walk (not once per task). The search matches title + body
     // (with heading lines stripped), case-insensitively — the same predicate the
@@ -1281,7 +1271,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         continue;
       }
       if (t === null) continue;
-      const view = applyReadAuthority(t, readingFromBatch(readings, id));
+      const view = applyReadAuthority(t, readingFromBatch(refReadings, id));
       if (!matchesListFilter(view, filter, sq)) continue;
       tasks.push(view);
     }
@@ -1397,7 +1387,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
     ensurePersistentCacheLoaded();
     // 读面权威：整店 ref 读数一次批量取（三次 git spawn），下面两个阶段共用同一份快照——
     // ⛔ 不逐任务 get()（那是每任务两次 git spawn）。
-    const readings = readingsForStore();
+    const refReadings = refBatch();
     const sq = filter.search ? filter.search.toLowerCase() : null;
     const hasIndexFilter =
       Boolean(filter.status) || filter.label !== undefined || Boolean(filter.prefix);
@@ -1421,7 +1411,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
           continue;
         }
         if (t === null) continue;
-        if (!matchesListFilter(applyReadAuthority(t, readingFromBatch(readings, id)), filter, sq)) continue;
+        if (!matchesListFilter(applyReadAuthority(t, readingFromBatch(refReadings, id)), filter, sq)) continue;
         matchedIds.push(id);
       }
     } else if (!hasIndexFilter && isPaged) {
@@ -1459,7 +1449,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         // (this branch runs only when `sq === null`, so the body clause is dead).
         if (
           !matchesListFilter(
-            applyReadAuthority(toViewModel(frontmatter, "", undefined, id), readingFromBatch(readings, id)),
+            applyReadAuthority(toViewModel(frontmatter, "", undefined, id), readingFromBatch(refReadings, id)),
             filter,
             null,
           )
@@ -1490,7 +1480,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
           malformed.push({ file: `${id}.md`, error: (err as Error).message });
           continue;
         }
-        tasks.push(applyReadAuthority(toViewModel(fm, "", updatedAt, id), readingFromBatch(readings, id)));
+        tasks.push(applyReadAuthority(toViewModel(fm, "", updatedAt, id), readingFromBatch(refReadings, id)));
         continue;
       }
       let t: (Task & { updatedAt?: number }) | null;
@@ -1501,7 +1491,7 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         continue;
       }
       if (t === null) continue;
-      tasks.push(applyReadAuthority(t, readingFromBatch(readings, id)));
+      tasks.push(applyReadAuthority(t, readingFromBatch(refReadings, id)));
     }
     flushPersistentCache();
     return {

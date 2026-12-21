@@ -2,7 +2,7 @@
 id: gap-ac1020-coldstart-real-project-roots
 title: 生产 cold-start 载体的多 workspace 读数由入参个数派生的 kind 标签决定而非验证：让 producer
   验证真实项目根、例程可声明它们，并把 ≥2 个真实项目根跑进 warmup.workspaces[]（AC-1020）
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
