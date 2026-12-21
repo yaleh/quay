@@ -42,7 +42,8 @@ const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT
 const { TASK_SEMANTIC_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/task-semantic-service.ts"));
 const { MODEL_NAMESPACE_UNASSIGNED, buildTaskSemanticKeys, workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { createSemanticStore } = await import(mod("packages/quay/src/semantic/semantic-store.ts"));
-const { prepareReportRun, executeReportRun, validateReport } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { validateReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
 
 /** The literal the removed second declaration wrote. Kept as a NEGATIVE-CONTROL value only: no
  *  production path may produce it again, and a report carrying it must stay rejected (arm C). */

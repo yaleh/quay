@@ -57,14 +57,13 @@ const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/section-contract.ts"));
 const { MODEL_NAMESPACE_UNASSIGNED } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
+const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { showReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
 const {
-  prepareReportRun,
-  executeReportRun,
   buildGoalCarrierStates,
   readGoalCarrier,
   readGoalStates,
-  showReport,
-} = await import(mod("packages/quay/src/report/report-service.ts"));
+} = await import(mod("packages/quay/src/report/report-goal-carrier.ts"));
 const { createRunManifest, readRun, writeRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
 const { startServer } = await import(mod("packages/quay/src/serve/serve.ts"));
 

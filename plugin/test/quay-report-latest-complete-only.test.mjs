@@ -54,9 +54,8 @@ const {
   EXTRACTION_PROMPT_SCHEMA,
 } = await import(mod("packages/quay/src/semantic/section-contract.ts"));
 const { MODEL_NAMESPACE_UNASSIGNED } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
-const { buildReportPreview, resolvePreviewWorkspace, executeReportRun, prepareReportRun } = await import(
-  mod("packages/quay/src/report/report-service.ts")
-);
+const { executeReportRun, prepareReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { buildReportPreview, resolvePreviewWorkspace } = await import(mod("packages/quay/src/report/report-preview.ts"));
 const { latestFilePath, readLatest } = await import(mod("packages/quay/src/report/report-run-store.ts"));
 
 const nativeProviderDir = path.join(REPO_ROOT, "packages", "quay-native", "bin");

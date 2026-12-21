@@ -30,18 +30,10 @@ import { buildReportPlanViaProvider, readTaskSnapshot } from "./semantic/report-
 import { MODEL_NAMESPACE_UNASSIGNED } from "./semantic/semantic-fingerprint.ts";
 // gap-quay-full-history-report-generation (GOAL-920 S3): the report RUN face — the SAME service the
 // CLI verb drives (`report/*`), so the two surfaces cannot answer differently.
-import {
-  buildReportPreview,
-  executeReportRun,
-  latestReport,
-  prepareReportRun,
-  resolveExtractionNamespace,
-  resolvePreviewWorkspace,
-  showReport,
-  showReportPreview,
-  validateReport,
-  type ExtractionNamespace,
-} from "./report/report-service.ts";
+import { executeReportRun, prepareReportRun } from "./report/report-service.ts";
+import { resolveExtractionNamespace, type ExtractionNamespace } from "./report/report-namespace.ts";
+import { latestReport, showReport, validateReport } from "./report/report-readings.ts";
+import { buildReportPreview, resolvePreviewWorkspace, showReportPreview } from "./report/report-preview.ts";
 import { buildRunStatus, DETERMINISTIC_SYNTHESIS, latestRunId, requestCancel, type SynthesisPlan } from "./report/report-run-store.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE } from "./report/report-model-call.ts";
 

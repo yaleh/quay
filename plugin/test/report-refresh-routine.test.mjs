@@ -70,7 +70,7 @@ import {
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 const { REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
-const { GOAL_CARRIER_PRODUCER_REL, readGoalCarrier } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { GOAL_CARRIER_PRODUCER_REL, readGoalCarrier } = await import(mod("packages/quay/src/report/report-goal-carrier.ts"));
 
 /** The AC-989 goal record — a SPECIFIC tracked path (⛔ no directory scan: the criterion text is
  *  READ from the store, never retyped here, or this file would pass against a command the driver
@@ -294,7 +294,8 @@ test("C — one round of the table's entry installs the carrier in a workspace t
 test("C2 — a manual report run (no schedule behind it) installs a carrier that declares NO cadence", async () => {
   const root = makeWorkspace();
   // The CLI/MCP/Web-UI path: the run is triggered by a person, so nothing declares an interval.
-  const { prepareReportRun, executeReportRun, resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-service.ts"));
+  const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+  const { resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-namespace.ts"));
   const ns = resolveExtractionNamespace(root);
   // The same two tasks `makeWorkspace` wrote — named, not enumerated (no directory scan here).
   const tasks = ["fix-one", "fix-two"].map((id) => ({
@@ -393,7 +394,8 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
   // A carrier produced by something that is NOT this standing producer: fresh, evaluated:true, and
   // declaring no cadence (exactly what a manual `quay report run` leaves behind). Its own durable
   // window is deliberately already stamped, so the interval alone would answer `not-due`.
-  const { prepareReportRun, executeReportRun, resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-service.ts"));
+  const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+  const { resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-namespace.ts"));
   const ns = resolveExtractionNamespace(root);
   const tasks = ["fix-one", "fix-two"].map((id) => ({
     id, title: `fixture ${id}`, status: "ready", labels: ["gap"],

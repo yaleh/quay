@@ -134,12 +134,9 @@ import {
   warmupStatus,
   type WarmupCallFn,
 } from "../../packages/quay/src/cli/semantic-warmup.ts";
-import {
-  buildReportPreview,
-  prepareReportRun,
-  executeReportRun,
-  resolveExtractionNamespace,
-} from "../../packages/quay/src/report/report-service.ts";
+import { prepareReportRun, executeReportRun } from "../../packages/quay/src/report/report-service.ts";
+import { resolveExtractionNamespace } from "../../packages/quay/src/report/report-namespace.ts";
+import { buildReportPreview } from "../../packages/quay/src/report/report-preview.ts";
 import { latestPreview, readLatest, readReport, type CarrierState } from "../../packages/quay/src/report/report-run-store.ts";
 import { readFrozenSnapshot } from "../../packages/quay/src/report/report-snapshot.ts";
 import { verifyClaims, type ModelCall } from "../../packages/quay/src/report/report-map-reduce.ts";

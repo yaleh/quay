@@ -32,7 +32,8 @@ const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT
 const { buildTaskSemanticKeys, workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { createSemanticStore } = await import(mod("packages/quay/src/semantic/semantic-store.ts"));
 const { freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, snapshotFilePath } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
-const { prepareReportRun, executeReportRun, validateReport, latestReport, showReport } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { validateReport, latestReport, showReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
 const { readReport, readLatest, buildRunStatus, readRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
 
 const createdDirs = [];

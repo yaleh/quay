@@ -38,13 +38,8 @@ const {
   EXTRACTION_PROMPT_SCHEMA,
 } = await import(mod("packages/quay/src/semantic/section-contract.ts"));
 const { MODEL_NAMESPACE_UNASSIGNED } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
-const {
-  prepareReportRun,
-  executeReportRun,
-  showReport,
-  latestReport,
-  validateReport,
-} = await import(mod("packages/quay/src/report/report-service.ts"));
+const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { showReport, latestReport, validateReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
 const {
   buildRunStatus,
   createRunManifest,

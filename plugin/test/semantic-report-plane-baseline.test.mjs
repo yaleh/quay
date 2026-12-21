@@ -66,7 +66,8 @@ const { TASK_SEMANTIC_PROMPT_SCHEMA } = await import(mod("packages/quay/src/sema
 const { buildTaskSemanticKeys, workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { createSemanticStore, objectContentAddress } = await import(mod("packages/quay/src/semantic/semantic-store.ts"));
 const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/section-contract.ts"));
-const { prepareReportRun, executeReportRun, validateReport } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { validateReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
 const { readReport } = await import(mod("packages/quay/src/report/report-run-store.ts"));
 const { MAP_PROMPT_SCHEMA, REDUCE_PROMPT_SCHEMA } = await import(mod("packages/quay/src/report/report-map-reduce.ts"));
 

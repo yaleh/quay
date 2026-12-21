@@ -46,18 +46,15 @@ const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/section-contract.ts"));
 const { MODEL_NAMESPACE_UNASSIGNED } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { readFrozenSnapshot, REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
+const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { showReport, latestReport, validateReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
 const {
-  prepareReportRun,
-  executeReportRun,
-  showReport,
-  latestReport,
-  validateReport,
   readGoalCarrier,
   isGoalCarrierDocument,
   GOAL_CARRIER_PRODUCER_REL,
   REPORT_DELIVERY_SURFACES,
   REPORT_GOAL_CARRIER_GOAL,
-} = await import(mod("packages/quay/src/report/report-service.ts"));
+} = await import(mod("packages/quay/src/report/report-goal-carrier.ts"));
 
 const AC989_REL = "goals/AC-989-quay-task-extraction-and-full-history-report-production-carr.md";
 
@@ -311,7 +308,7 @@ test("F delivery is pinned to reality: each declared surface calls the shared re
   // And the carrier says which carrier that is.
   const carrier = readGoalCarrier(root).carrier;
   assert.equal(carrier.delivery.carrier, path.posix.join(".quay/reports/runs", prepared.runId, "report.json"));
-  assert.equal(carrier.delivery.readPath, "report-service.showReport");
+  assert.equal(carrier.delivery.readPath, "report-readings.showReport", "the delivery readPath names the module the readers now live in");
 });
 
 // ── AC-1012: the carrier is BOUND to the source that writes it ────────────────────────────────

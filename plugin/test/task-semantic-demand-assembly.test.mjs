@@ -57,8 +57,12 @@ import {
 import { CARRIER_REL, readCarrierDemand } from "../scripts/report-refresh-routine.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const { prepareReportRun, executeReportRun, resolveExtractionNamespace, readGoalCarrier } =
+const { prepareReportRun, executeReportRun } =
   await import(pathToFileURL(path.join(REPO_ROOT, "packages", "quay", "src", "report", "report-service.ts")).href);
+const { resolveExtractionNamespace } =
+  await import(pathToFileURL(path.join(REPO_ROOT, "packages", "quay", "src", "report", "report-namespace.ts")).href);
+const { readGoalCarrier } =
+  await import(pathToFileURL(path.join(REPO_ROOT, "packages", "quay", "src", "report", "report-goal-carrier.ts")).href);
 
 // ── fixtures ────────────────────────────────────────────────────────────────────────────────────
 const long = (label) => `${label}: this sentence states a real commitment and is comfortably above the extraction floor for a canonical section.`;

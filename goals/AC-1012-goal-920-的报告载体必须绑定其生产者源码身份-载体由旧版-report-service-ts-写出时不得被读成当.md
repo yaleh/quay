@@ -10,17 +10,18 @@ criterion: "node -e \"const fs=require('fs'),cp=require('child_process');const
   LUATED: report carrier unreadable: '+e.message);process.exit(3)}const
   b=d.producerBinding;if(!b||typeof b!=='object'){console.error('UNMET: report
   carrier declares no producerBinding — a carrier written before
-  packages/quay/src/report/report-service.ts changed is indistinguishable from a
+  packages/quay/src/report/report-goal-carrier.ts changed is indistinguishable
+  from a
   current one');process.exit(1)}let
   disk=null;try{disk=cp.execFileSync('git',['hash-object','packages/quay/src/re\
-  port/report-service.ts'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).\
+  port/report-goal-carrier.ts'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}).\
   trim()}catch(e){}if(typeof
   b.producerSha!=='string'||!/^[0-9a-f]{40}$/.test(b.producerSha)||disk===null)\
   {console.error('NOT-EVALUATED: producer identity unreadable:
   producerSha='+JSON.stringify(b.producerSha)+',
   on-disk='+JSON.stringify(disk));process.exit(3)}if(b.producerSha!==disk){cons\
   ole.error('UNMET: carrier was written by
-  report-service.ts@'+b.producerSha.slice(0,12)+' but the producer on disk is
+  report-goal-carrier.ts@'+b.producerSha.slice(0,12)+' but the producer on disk is
   '+disk.slice(0,12)+' — re-run the refresh routine before judging any AC
   against
   it');process.exit(1)}console.log(JSON.stringify({producerSha:disk.slice(0,12)\

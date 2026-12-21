@@ -167,7 +167,7 @@ test("C no real model is called: every seam here is injected, and report/ has ON
   // The module set is NAMED, not discovered: a test that scans a repo directory is an undeclared
   // scan-type test under the scoped gate's scan-scope audit.
   const dir = path.join(REPO_ROOT, "packages", "quay", "src", "report");
-  const pure = ["report-snapshot.ts", "report-planner.ts", "report-map-reduce.ts", "report-run-store.ts", "report-service.ts"];
+  const pure = ["report-snapshot.ts", "report-planner.ts", "report-map-reduce.ts", "report-run-store.ts", "report-service.ts", "report-namespace.ts", "report-goal-carrier.ts", "report-readings.ts", "report-preview.ts"];
   for (const file of pure) {
     const src = fs.readFileSync(path.join(dir, file), "utf8");
     assert.equal(/from\s+["']node:child_process["']/.test(src), false, `${file} must not import child_process`);

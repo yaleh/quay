@@ -362,6 +362,7 @@ export async function readWorkspaceTaskStore(root: string): Promise<{
  */
 export async function runReportPipeline(root: string, now: () => number, refreshIntervalMinutes: number | null = null): Promise<ReportRunSummary> {
   const service = await importQuaySrc("report/report-service.ts");
+  const namespace = await importQuaySrc("report/report-namespace.ts");
   const runStore = await importQuaySrc("report/report-run-store.ts");
   const checkpointPhase = RUN_CHECKPOINT_PHASE;
   const checkpointEnv = service.REPORT_CHECKPOINT_PHASE_ENV ?? RUN_CHECKPOINT_PHASE_ENV;
@@ -375,7 +376,7 @@ export async function runReportPipeline(root: string, now: () => number, refresh
     }
   }
 
-  const resolved = service.resolveExtractionNamespace(root);
+  const resolved = namespace.resolveExtractionNamespace(root);
   if (resolved.state === "ambiguous" || resolved.state === "unreadable") {
     throw new Error(`the extraction namespace is ${resolved.state} — ${resolved.reason ?? "no reason recorded"} (refusing to generate a report that would mix contracts)`);
   }
@@ -464,8 +465,8 @@ export interface CarrierReading {
  *  carrier document is). Three states stay apart: `absent` ("no carrier yet") is NOT `unreadable`
  *  ("a carrier nothing can parse"). */
 export async function readCarrier(root: string): Promise<CarrierReading> {
-  const service = await importQuaySrc("report/report-service.ts");
-  const read = service.readGoalCarrier(root);
+  const carrier = await importQuaySrc("report/report-goal-carrier.ts");
+  const read = carrier.readGoalCarrier(root);
   if (read.state !== "ok" || !read.carrier) {
     return {
       state: read.state === "absent" ? "absent" : "unreadable",
@@ -632,8 +633,8 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   //    current」 — that is the one-shot-vs-live confusion AC-991 exists to forbid. Such a carrier is
   //    a STATE CHANGE, not an interval (see ⑤), so it is acted on in the same round.
   const before = await readCarrierFn(root);
-  const service = await importQuaySrc("report/report-service.ts");
-  const onDiskProducer = service.buildGoalCarrierProducerBinding(root);
+  const carrier = await importQuaySrc("report/report-goal-carrier.ts");
+  const onDiskProducer = carrier.buildGoalCarrierProducerBinding(root);
   const ageMs = carrierAgeMs(before, started);
   const intervalMs = read.config.intervalMinutes * MINUTE_MS;
   const windowFact = {
@@ -803,8 +804,8 @@ export async function evaluateReportRefreshForceDue(
   let onDiskReason: string | null;
   try {
     before = await (opts.readCarrier ?? readCarrier)(root);
-    const service = await importQuaySrc("report/report-service.ts");
-    const onDisk = service.buildGoalCarrierProducerBinding(root);
+    const carrier = await importQuaySrc("report/report-goal-carrier.ts");
+    const onDisk = carrier.buildGoalCarrierProducerBinding(root);
     onDiskProducerSha = onDisk.producerSha ?? null;
     onDiskProducerPath = onDisk.producerPath;
     onDiskReason = onDisk.reason ?? null;
