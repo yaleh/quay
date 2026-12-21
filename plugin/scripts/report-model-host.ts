@@ -101,6 +101,17 @@ export interface ReportModelClaim {
   text: string;
   unitId?: string;
   claimId?: string;
+  /** ── THE REPAIR SHAPE (task gap-report-map-call-output-reliability AC4) ────────────────────
+   *  The 0-based POSITION of the unit/claim in the request's own list. A model that cites by
+   *  position cannot FABRICATE an id: the id is resolved by the adapter against the request IT
+   *  built, so an in-range index names exactly one real unit by construction, and an out-of-range
+   *  index is a NAMED terminal rather than a re-pointed claim.
+   *
+   *  ⛔ This is not a second provenance authority. The id a claim ends up carrying is always one
+   *  the request named; the index is only a way to say WHICH. Id-shaped answers (`unitId`/
+   *  `claimId`) remain accepted — they are the original shape, and the shard cache replays them. */
+  unitIndex?: number;
+  claimIndex?: number;
 }
 
 export interface ReportModelUsage {
@@ -370,6 +381,7 @@ export function parseReportModelStream(stdout: string, request: Pick<ReportModel
     return { ...base, terminal: "SCHEMA_INVALID", reason: 'the payload has no `claims` array' };
   }
   const idField = request.kind === "map" ? "unitId" : "claimId";
+  const indexField = request.kind === "map" ? "unitIndex" : "claimIndex";
   const claims: ReportModelClaim[] = [];
   for (const raw of rawClaims) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -378,9 +390,21 @@ export function parseReportModelStream(stdout: string, request: Pick<ReportModel
     const rec = raw as Record<string, unknown>;
     const text = typeof rec.text === "string" ? rec.text.trim() : "";
     const id = rec[idField];
-    if (text === "") return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has no text (${idField}=${JSON.stringify(id ?? null)})` };
+    const index = rec[indexField];
+    if (text === "") return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has no text (${idField}=${JSON.stringify(id ?? null)} ${indexField}=${JSON.stringify(index ?? null)})` };
+    // ── TWO CITATION SHAPES, EACH VALIDATED BY TYPE (硬规则 3b) ─────────────────────────────
+    // The POSITION shape is checked here only for TYPE (`0`, `1`, …): its RANGE is the adapter's,
+    // because only the adapter holds the request's list. Handing the host a range check would mean
+    // passing it a copy of the list — a second source of truth for 「which ids exist」.
+    if (index !== undefined && index !== null) {
+      if (typeof index !== "number" || !Number.isInteger(index) || index < 0) {
+        return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has a ${indexField} that is not a 0-based integer (${indexField}=${JSON.stringify(index)})` };
+      }
+      claims.push({ text, [indexField]: index } as ReportModelClaim);
+      continue;
+    }
     if (typeof id !== "string" || id.trim() === "") {
-      return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has no ${idField}` };
+      return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has neither an ${indexField} nor a ${idField}` };
     }
     claims.push({ text, [idField]: id.trim() } as ReportModelClaim);
   }

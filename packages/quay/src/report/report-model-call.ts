@@ -68,21 +68,46 @@ export const DEFAULT_MODEL_RETRIES = 1;
 export const DEFAULT_MODEL_MAX_WALL_MS = 1_800_000;
 export const DEFAULT_MODEL_RETRY_BACKOFF_MS = 1_500;
 
-/** Terminals worth a second attempt: transport/shape failures that a fresh call can fix. A
- *  `MAX_TURNS`/`TRUNCATED` answer or an unavailable launcher cannot be fixed by retrying the same
- *  prompt, so those are NOT retried (a retry there only multiplies cost for the same result). */
-const RETRYABLE_TERMINALS = new Set([
+// ── THREE FAILURE FAMILIES, THREE INDEPENDENT CODE PATHS (硬规则 3b; AC5) ────────────────────
+// A failed attempt is one of three DIFFERENT things, and the difference decides what a retry may do:
+//
+//   PARSE       the launcher produced a `result` event, but its payload is not a usable answer
+//               (`PAYLOAD_NOT_JSON` / `PAYLOAD_UNPARSEABLE` / `SCHEMA_INVALID`). The model obeyed
+//               neither the schema nor the JSON grammar, so a byte-identical re-ask reproduces the
+//               SAME defect (measured on production run `rep-20261220T053015Z-4184f5`: `map:23`
+//               failed three times at the SAME payload offset 41243, the last two in ~2.5s). A
+//               repair retry therefore changes the INPUT: `buildRepairPrompt` names the failure and
+//               demands the POSITION citation shape.
+//   PROVENANCE  the payload parsed, but a citation does not resolve to anything the request named
+//               (`CITATION_UNKNOWN`). Repaired the same way — the position shape cannot name an id
+//               the request did not list.
+//   TRANSPORT   no answer document at all (`TIMEOUT` / `SPAWN_ERROR` / `HOST_UNREADABLE`), or the
+//               launcher itself refused the job (`EXIT_NONZERO` / `NO_RESULT_EVENT` /
+//               `RESULT_IS_ERROR`). ⛔ These are NOT repaired: the same prompt is retried, because
+//               the defect is not in the prompt. A wall-clock timeout is a LOAD fact, and pretending
+//               a repair prompt fixes it would hide it. (Measured separation, AC5: the three
+//               production timeouts all read `wallMs ≈ 300_000` with `actualTokens: null`, while
+//               every parse failure read `wallMs < 300_000` with a real token count.)
+const PARSE_TERMINALS = new Set(["PAYLOAD_NOT_JSON", "PAYLOAD_UNPARSEABLE", "SCHEMA_INVALID"]);
+const PROVENANCE_TERMINALS = new Set(["CITATION_UNKNOWN"]);
+const TRANSPORT_TERMINALS = new Set([
   "TIMEOUT",
   "SPAWN_ERROR",
+  "HOST_UNREADABLE",
   "EXIT_NONZERO",
   "NO_RESULT_EVENT",
   "RESULT_IS_ERROR",
-  "PAYLOAD_NOT_JSON",
-  "PAYLOAD_UNPARSEABLE",
-  "SCHEMA_INVALID",
-  "CITATION_UNKNOWN",
-  "HOST_UNREADABLE",
 ]);
+/** Terminals worth a second attempt. `MAX_TURNS`/`TRUNCATED` are absent on purpose: a budget cut
+ *  is a real reading about the ANSWER SIZE, and re-asking the same prompt only multiplies cost for
+ *  the same cut (a caller that wants more room raises `--model-max-turns`/the reserve). */
+const RETRYABLE_TERMINALS = new Set([...PARSE_TERMINALS, ...PROVENANCE_TERMINALS, ...TRANSPORT_TERMINALS]);
+
+/** true ⇔ the next attempt must re-ask in the POSITION citation shape (AC3/AC4). Transport
+ *  terminals retry the SAME prompt: their defect is not in the prompt. */
+export function needsRepairPrompt(terminal: string): boolean {
+  return PARSE_TERMINALS.has(terminal) || PROVENANCE_TERMINALS.has(terminal);
+}
 
 /** The spawn seam. Its shape is deliberately the kernel's `runAsync` shape (status/stdout/stderr/
  *  error) so production passes the real spawn and a test passes a canned one — ⛔ no test spawns. */
@@ -128,7 +153,9 @@ export interface ReportModelHostAnswer {
   callId: string;
   kind: "map" | "reduce";
   level: number;
-  claims: Array<{ text: string; unitId?: string; claimId?: string }>;
+  /** A claim cites the thing it read by ID (the original shape) or by 0-based POSITION (the repair
+   *  shape — see `canonicalizeClaims`). */
+  claims: Array<{ text: string; unitId?: string; claimId?: string; unitIndex?: number; claimIndex?: number }>;
   servedModel: string | null;
   declaredModel: string | null;
   usage: {
@@ -176,10 +203,22 @@ export function modelShardInputKey(snapshotId: string, request: ModelMapRequest 
     .digest("hex");
 }
 
-/** The ids an answer is allowed to cite, per the request it answered. */
-function citableIds(request: ModelMapRequest | ModelReduceRequest): { ids: Set<string>; prefix: string; field: "unitId" | "claimId" } {
-  if (request.kind === "map") return { ids: new Set(request.units.map((u) => u.unitId)), prefix: "", field: "unitId" };
-  return { ids: new Set(request.claims.map((c) => c.claimId)), prefix: "item:", field: "claimId" };
+/** The citation vocabulary of one request: the ids it named, IN THE ORDER the prompt listed them
+ *  (the repair shape cites a position in this list), and the field names both shapes travel under. */
+function citableIds(request: ModelMapRequest | ModelReduceRequest): {
+  ids: Set<string>;
+  /** Same ids, index-aligned with the prompt's `[ … ]` blocks. */
+  ordered: string[];
+  idField: "unitId" | "claimId";
+  indexField: "unitIndex" | "claimIndex";
+  prefix: string;
+} {
+  if (request.kind === "map") {
+    const ordered = request.units.map((u) => u.unitId);
+    return { ids: new Set(ordered), ordered, idField: "unitId", indexField: "unitIndex", prefix: "" };
+  }
+  const ordered = request.claims.map((c) => c.claimId);
+  return { ids: new Set(ordered), ordered, idField: "claimId", indexField: "claimIndex", prefix: "item:" };
 }
 
 /**
@@ -194,23 +233,74 @@ function citableIds(request: ModelMapRequest | ModelReduceRequest): { ids: Set<s
  * which maps back to exactly one id). ⛔ Never a prefix match, never a nearest neighbour — that
  * would fabricate provenance, which is the one thing this layer must not do.
  *
+ * ── THE SECOND SHAPE: POSITION, NOT ID (task gap-report-map-call-output-reliability AC4) ──────
+ * Measured on production (2026-12-20, three real Claude runs): 65 map attempts, 14 failed, and two
+ * of them were `unitId "<id>" is not an id this request named` — the model FABRICATED a citation.
+ * Rejecting it is correct but not sufficient: the run still failed. So an answer may now cite a
+ * claim by its 0-BASED POSITION in the request's own list (`unitIndex`/`claimIndex`), and this
+ * function resolves it. That makes fabrication STRUCTURALLY impossible on the repair path — the
+ * model never names an id, so there is no id to invent; an in-range index denotes exactly one
+ * unit the request named, and an out-of-range index is a NAMED rejection, never a clamped or
+ * nearest-neighbour guess (which would be the very provenance fabrication `verifyClaims` exists to
+ * refuse).
+ *
  * `executeWithModel` still performs its own check (a synthetic seam bypasses this one entirely).
  */
 export function canonicalizeClaims(
-  claims: ReadonlyArray<{ text: string; unitId?: string; claimId?: string }>,
+  claims: ReadonlyArray<{ text: string; unitId?: string; claimId?: string; unitIndex?: number; claimIndex?: number }>,
   request: ModelMapRequest | ModelReduceRequest,
 ): { claims: Array<{ text: string; unitId?: string; claimId?: string }>; reason: string | null } {
-  const { ids, prefix, field } = citableIds(request);
+  const { ids, ordered, idField, indexField, prefix } = citableIds(request);
   const out: Array<{ text: string; unitId?: string; claimId?: string }> = [];
   for (const claim of claims) {
-    const raw = field === "unitId" ? claim.unitId : claim.claimId;
-    if (typeof raw !== "string" || raw.trim() === "") return { claims: [], reason: `a claim has no ${field}` };
-    const value = raw.trim();
+    const rawId = idField === "unitId" ? claim.unitId : claim.claimId;
+    const rawIndex = indexField === "unitIndex" ? claim.unitIndex : claim.claimIndex;
+    if (typeof rawIndex === "number") {
+      // POSITION shape. Range is checked HERE (the host cannot — it never receives the list), and
+      // an out-of-range position is named rather than repaired into a nearby unit.
+      if (!Number.isInteger(rawIndex) || rawIndex < 0 || rawIndex >= ordered.length) {
+        return {
+          claims: [],
+          reason: `${indexField} ${rawIndex} is outside 0..${Math.max(0, ordered.length - 1)} (the ${ordered.length} ${idField === "unitId" ? "unit" : "claim"}(s) this request named)`,
+        };
+      }
+      out.push({ text: claim.text, [idField]: ordered[rawIndex] } as { text: string; unitId?: string; claimId?: string });
+      continue;
+    }
+    if (typeof rawId !== "string" || rawId.trim() === "") return { claims: [], reason: `a claim has no ${idField} and no ${indexField}` };
+    const value = rawId.trim();
     const resolved = ids.has(value) ? value : prefix !== "" && !value.startsWith(prefix) && ids.has(prefix + value) ? prefix + value : null;
-    if (resolved === null) return { claims: [], reason: `${field} ${JSON.stringify(value)} is not an id this request named` };
-    out.push({ text: claim.text, [field]: resolved } as { text: string; unitId?: string; claimId?: string });
+    if (resolved === null) return { claims: [], reason: `${idField} ${JSON.stringify(value)} is not an id this request named` };
+    out.push({ text: claim.text, [idField]: resolved } as { text: string; unitId?: string; claimId?: string });
   }
   return { claims: out, reason: null };
+}
+
+/**
+ * The REPAIR prompt: the original prompt, the named failure, and the POSITION citation shape.
+ *
+ * ⛔ The original prompt is carried VERBATIM (not summarised): the repair must answer the same
+ * units. Only the citation contract changes — the model is asked for `unitIndex`/`claimIndex`
+ * instead of an id, which is what makes a fabricated citation impossible to express.
+ */
+export function buildRepairPrompt(
+  request: ModelMapRequest | ModelReduceRequest,
+  failure: { attempt: number; terminal: string; reason: string | null },
+): string {
+  const { ordered, idField, indexField } = citableIds(request);
+  const noun = idField === "unitId" ? "unit" : "claim";
+  const last = Math.max(0, ordered.length - 1);
+  return [
+    request.prompt,
+    "",
+    "---",
+    `REPAIR REQUEST (attempt ${failure.attempt}). Your previous answer to the ${noun}s above was REJECTED: ${failure.terminal}: ${failure.reason ?? "no reason reported"}.`,
+    `Answer the SAME ${noun}s again. Do not repeat the rejected answer.`,
+    `This time cite each ${noun} by its ZERO-BASED POSITION in the list above — the number N of the Nth [ ... ] block, counting from 0 — instead of by its id:`,
+    `{"claims":[{"text":string,"${indexField}":number}]}`,
+    `- ${indexField} MUST be an integer in 0..${last}; a value outside that range is rejected.`,
+    `- Every claim must restate one of the ${noun}s above; do not invent content.`,
+  ].join("\n");
 }
 
 /** The production spawn: one host process, prompt on stdin, bounded wall, stderr captured. */
@@ -251,6 +341,44 @@ export function spawnReportModelHost(argv: string[], opts: { cwd: string; timeou
     child.on("error", (e) => finish(null, e));
     child.on("close", (code) => finish(code, null));
   });
+}
+
+/**
+ * ── TRANSPORT PATH (AC5) ──────────────────────────────────────────────────────────────────────
+ * The spawn produced no answer document at all: the child never finished (the parent's SIGKILL
+ * after `timeoutMs + HOST_PARENT_MARGIN_MS`) or could not be started. This is a fact about the
+ * LAUNCHER and the MACHINE, not about the model's payload — which is why a timed-out attempt reads
+ * `wallMs ≈ timeoutMs` with `actualTokens: null` (production, 2026-12-20: 300_319 / 300_365 /
+ * 300_362 ms, all null), while every parse failure read a real token count.
+ *
+ * `null` ⇔ the transport succeeded (an answer document was produced) — the caller then reads the
+ * PARSE path. Keeping the two as separate functions is deliberate: one `catch` that decides
+ * 「timeout or payload」 by regex cannot tell a load fact from a model fact.
+ */
+export function classifyTransportFailure(error: Error | null): { terminal: "TIMEOUT" | "SPAWN_ERROR"; reason: string } | null {
+  if (!error) return null;
+  // Both wall bounds name themselves: `runAsync`'s child-side "spawn timeout after Nms (SIGKILL)"
+  // and this adapter's own parent-side "exceeded Nms (SIGKILL)". ⛔ A timeout is never folded into
+  // a generic spawn error — that would hide a load fact behind a launcher-bug reading.
+  return { terminal: /timeout|SIGKILL/i.test(error.message) ? "TIMEOUT" : "SPAWN_ERROR", reason: error.message };
+}
+
+/**
+ * ── PARSE PATH (AC5) ─────────────────────────────────────────────────────────────────────────
+ * An answer document exists, so the call RAN: the terminal is what its payload is worth. A silent
+ * host is `HOST_UNREADABLE` — never an empty answer (a caller could cache an empty answer as a
+ * real one; it cannot cache a named terminal).
+ */
+export function classifyAnswerDocument(
+  answer: ReportModelHostAnswer | null,
+  stdoutBytes: number,
+  stderrBytes: number,
+): { terminal: string; reason: string | null } {
+  if (!answer) {
+    return { terminal: "HOST_UNREADABLE", reason: `the host printed no ${REPORT_MODEL_CALL_SCHEMA} document (stdout ${stdoutBytes} bytes, stderr ${stderrBytes} bytes)` };
+  }
+  if (answer.terminal !== "ok") return { terminal: answer.terminal, reason: answer.reason };
+  return { terminal: "ok", reason: null };
 }
 
 export interface ReportModelCallOptions {
@@ -452,6 +580,15 @@ export function createReportModelCall(
         });
         throw new Error(`report model call ${request.id}: ${reason}`);
       }
+      // ── WHICH PROMPT THIS ATTEMPT SENDS IS THE FAMILY'S DECISION (AC3/AC5) ──────────────────
+      // A PARSE/PROVENANCE failure retries with `buildRepairPrompt` (the input changes, because a
+      // byte-identical re-ask reproduces the same payload — measured three times at the same
+      // offset). A TRANSPORT failure retries the SAME prompt (the defect is the machine, not the
+      // text), and a terminal that is not retryable never reaches this line twice.
+      const attemptPrompt =
+        attempt === 1 || !needsRepairPrompt(lastTerminal)
+          ? request.prompt
+          : buildRepairPrompt(request, { attempt, terminal: lastTerminal, reason: lastReason });
       const argv = [
         ...options.hostArgv,
         "--root", options.root,
@@ -466,40 +603,33 @@ export function createReportModelCall(
       const attemptStart = now();
       ledger.invocations += 1;
       ledger.attempts += 1;
-      ledger.prompted += request.prompt.length;
+      // The ACTUAL prompt sent (a repair attempt is longer by the repair block): recording the
+      // original length here would make attempt 2's reading indistinguishable from attempt 1's.
+      ledger.prompted += attemptPrompt.length;
       const r = await spawnFn(argv, {
         cwd: options.root,
         timeoutMs: limits.timeoutMs + HOST_PARENT_MARGIN_MS,
-        stdinData: request.prompt,
+        stdinData: attemptPrompt,
       });
       const attemptEnd = now();
       const wallMs = Math.max(0, attemptEnd.getTime() - attemptStart.getTime());
       ledger.wallMs += wallMs;
-      const answer = r.error ? null : parseHostAnswer(r.stdout);
-      const rawReason = r.error
-        ? r.error.message
-        : answer
-          ? answer.reason
-          : `the host printed no ${REPORT_MODEL_CALL_SCHEMA} document (stdout ${r.stdout.length} bytes, stderr ${r.stderr.length} bytes)`;
+      // ── TWO INDEPENDENT PATHS, ONE PER FAMILY (AC5) ────────────────────────────────────────
+      // ⛔ NOT one `catch` that decides 「timeout or parse」 by regex: a transport failure never
+      // produced a document to parse, and a parse failure always did. Each classifier reads only
+      // its own input, so a change to one cannot silently reclassify the other's readings.
+      const transport = classifyTransportFailure(r.error);
+      const answer = transport ? null : parseHostAnswer(r.stdout);
+      const answerReading = transport ?? classifyAnswerDocument(answer, r.stdout.length, r.stderr.length);
       // A schema-valid answer whose citations do not resolve is STILL a failed shard: it must not
       // be cached and must not be handed to the report (see `canonicalizeClaims`).
-      const canonical = !r.error && answer !== null && answer.ok === true && answer.terminal === "ok"
+      const canonical = !transport && answer !== null && answer.ok === true && answerReading.terminal === "ok"
         ? canonicalizeClaims(answer.claims, request)
         : { claims: [] as Array<{ text: string; unitId?: string; claimId?: string }>, reason: null as string | null };
       const citationOk = canonical.reason === null;
-      const terminal = r.error
-        ? /timeout/i.test(r.error.message)
-          ? "TIMEOUT"
-          : "SPAWN_ERROR"
-        : !answer
-          ? "HOST_UNREADABLE"
-          : answer.terminal !== "ok"
-            ? answer.terminal
-            : citationOk
-              ? "ok"
-              : "CITATION_UNKNOWN";
-      const reason = citationOk ? rawReason : canonical.reason;
-      const okShard = !r.error && answer !== null && answer.ok === true && answer.terminal === "ok" && citationOk;
+      const terminal = citationOk ? answerReading.terminal : "CITATION_UNKNOWN";
+      const reason = citationOk ? answerReading.reason : canonical.reason;
+      const okShard = !transport && answer !== null && answer.ok === true && answerReading.terminal === "ok" && citationOk;
       lastTerminal = terminal;
       lastReason = reason;
       record({
@@ -513,7 +643,7 @@ export function createReportModelCall(
         startedAt: attemptStart.toISOString(),
         endedAt: attemptEnd.toISOString(),
         wallMs,
-        promptChars: request.prompt.length,
+        promptChars: attemptPrompt.length,
         estimatedTokens: estimated,
         actualTokens: answer?.usage?.actualTokens ?? null,
         servedModel: answer?.servedModel ?? null,
