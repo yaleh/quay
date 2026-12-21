@@ -3,7 +3,7 @@ id: gap-ac1043-red-arm-fixture-not-canonical-store
 title: AC-1043 的红臂只在它不运行的那个 checkout 里成立：criterion 用 cwd 读 AC-1042 记录 ⇒ 评价根上
   not-evaluated；红臂夹具是无 git 的 mkdtemp ⇒ AC-1042 改用权威 store 后红臂会由 exit 1 静默变成 exit
   3。修：经 git-common-dir 解析权威 store + 夹具 git init + 新增常驻红臂测试
-status: ready
+status: done
 labels:
   - gap
   - defect

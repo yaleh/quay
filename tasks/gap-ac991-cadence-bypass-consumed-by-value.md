@@ -47,7 +47,7 @@ EXIT=1
 - `:838` `cadenceBypassesWindow = cadenceSignature !== null && String(lastMap[CADENCE_ATTEMPT_KEY] ?? "") !== cadenceSignature`；
 - `.quay/routine-last-run.json` 实测 `"report-refresh@cadence@attempt": "null"`（同键族 `"report-refresh@cadence": 1797759419120` = **2026-12-20T09:36:59.120Z**）。
 
-⇒ 两侧逐字相等 ⇒ 旁路未武装；`isDue(720m)` 对着 `report-refresh=1797867249665`（15:34:09.665Z）也判未到 ⇒ 落到 `:844-853` 的 `not-evaluated / action:"not-due"`。
+⇒ 两侧逐字相等 ⇒ 旁路未武装；`isDue(720m)` 对着 `report-refresh=1797867249665`（15:34:09.665Z）也判未到 ⇒ 落到 `:846-857` 的 `not-evaluated / action:"not-due"`。
 
 同一刻生产面 Fact 逐字印证（`.quay/quality-round.jsonl`，17:43–17:47Z 连续四轮 round 10–14）：`carrierState:"ok"`、`carrierAgeMinutes:3..7`、`carrierProducerSha == onDiskProducerSha == d1eb12e53b57`、**`forceDueRoutines:["report-refresh"]`**、`action:"not-due"`、`minutesSinceLastRun:129..134`。⇒ 这一轮**知道**载体没声明节奏、**知道**自己被判 forced，然后什么也没跑。
 
@@ -65,7 +65,7 @@ EXIT=1
 
 ### 5｜兄弟实例（硬规则 5b：修的不是一处）
 
-同一函数里第二个旁路的签名也是值：`:844` `producerSignature = producerForces ? String(before.producerSha) : null`，印记键 `@producer_identity@attempt`（实测 `"report-refresh@producer_identity@attempt": "a269c17344f3f4ec0125c79feead3fd3d937683b"`）。⇒ 同形的「第一个观察吃掉整个窗口」缺陷：载体一直声明同一个旧 sha 时，第二次同形覆写不可见。**本任务的范围包含这一处**，且落点前要按 5b 在同一文件里 grep 同类签名并把命中数与前 3 条贴进证据（`grep -n "Signature =" plugin/scripts/report-refresh-routine.ts`）。
+同一函数里第二个旁路的签名也是值：`:843` `producerSignature = producerForces ? String(before.producerSha) : null`，印记键 `@producer_identity@attempt`（实测 `"report-refresh@producer_identity@attempt": "a269c17344f3f4ec0125c79feead3fd3d937683b"`）。⇒ 同形的「第一个观察吃掉整个窗口」缺陷：载体一直声明同一个旧 sha 时，第二次同形覆写不可见。**本任务的范围包含这一处**，且落点前要按 5b 在同一文件里 grep 同类签名并把命中数与前 3 条贴进证据（`grep -n "Signature =" plugin/scripts/report-refresh-routine.ts`）。
 
 ### 6｜与另一条在飞裁定的边界
 
