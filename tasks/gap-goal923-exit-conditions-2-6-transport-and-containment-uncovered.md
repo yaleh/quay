@@ -5,7 +5,7 @@ title: GOAL-923 充分性 insufficient 跨整轮未变：退出条件②要求 e
   role`/`servedModel` 零命中、`transport` 只落在冷启动一条（生产语义 round manifest 12 次真实调用零
   provenance，报告 run 仍以 `synthesis.role="task-worker"` 借用身份）⇒ 提 option (a)：新加一条
   AC（候选 AC-1022）
-status: needs-human
+status: superseded
 labels:
   - gap
   - defect
@@ -14,6 +14,15 @@ parent: null
 children: []
 extra:
   schema: execution
+  superseded: true
+  superseded_at: 2026-12-22
+  superseded_reason: 旧提案按原文已不可采纳：候选 id AC-1022 已被 GOAL-918 占用（achieved
+    2026-12-20T23:00Z），当前最大 AC-1044；在域 AC 已从 7 条增至 8 条（AC-1013..AC-1019 +
+    AC-1024 全 achieved）；生产 role 已修为 report-synthesizer / semantic-extractor（run
+    9937f0）。
+  superseded_by:
+    - gap-goal923-transport-provenance-enforceable-ac
+  actorKind: mcp
 ---
 **type:** proposal
 
