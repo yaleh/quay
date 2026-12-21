@@ -168,3 +168,11 @@ usage.actual=null is not a finite number — no actual token reading exists
 - .quay/gap-goal920-production-model-latest-carrier/ac989-carrier-deterministic-arm.json
 
 ⛔ **无代码路径**：本任务的交付物是**生产载体状态**，判据全部是只读复算（`latest.json` / `report.json` / AC-1004 criterion），⛔ 不新增检查器、⛔ 不改 `report-service.ts` / `report-run-store.ts` 的任何一行。`task-granularity-advice.ts` 对上面前两条 Touches 的读数是自触（C8 要求的 `tasks/<id>.md`），无 peer、无合并候选。
+
+## Blocker
+
+**2026-12-21T18:48:15.961Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite never started (0/1249 files) — static-check red — failed checkers: sh-census-check(exit=1) (0 tests executed) — static gate failed closed on sh-census-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-goal920-production-model-latest-carrier~wk-prod-anchor~1797878309535-bef901.log
+- run_id：wk-prod-anchor
+- session_id：a814703b-7cbf-49ac-8ea8-b56b953f05f4
