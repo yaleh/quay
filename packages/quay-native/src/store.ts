@@ -54,14 +54,19 @@ import { commitStoreWrite, resolveCommitActor } from "../../quay/src/core/store-
 //   · `edgeKindFor` is the ONE lookup from a (from,to) pair to its declared role — never a guessed
 //     role; a pair the table does not declare yields `null`, which the contract allows.
 import { appendTaskStatusEvent, edgeKindFor, gitBlobSha, type TaskStatusEventActorKind } from "../../quay/src/domain/task-transition.ts";
-// AC-190 write face (gap-ac190-write-face-rule-unreachable-under-no-verify): the judgment that a NEW
-// `delivery-critical` task must declare a top-level `goal_ac`. It lives in the product layer next to
-// store-commit.ts because the PREVIOUS home — the git `pre-commit` hook (precommit-guard.ts ③) — is
+// AC-190 + AC-1001 write faces: both judgments live in the Core module next to store-commit.ts
+// because the PREVIOUS home for such rules — the git `pre-commit` hook (precommit-guard.ts ③) — is
 // structurally unreachable for this store: `commitStoreWrite` commits with `--no-verify` by design
 // (store-commit.ts:13-15), and 370/400 of the last 400 `tasks/` commits are store-commit-shaped. The
-// writer's own path is here, so the rule is enforced here (硬规则 4 推论三: a judgment only the hand
+// writer's own path is here, so the rules are enforced here (硬规则 4 推论三: a judgment only the hand
 // path can reach proves nothing about the writer path).
-import { GOAL_CARRIER_DIR_NAME, writeFaceRejectionOnCreate } from "../../quay/src/goal-ac-write-face.ts";
+import {
+  GOAL_CARRIER_DIR_NAME,
+  activeAcIds,
+  goalCarrierHasRecords,
+  judgeGoalAcOnCreate,
+  writeFaceRejectionOnCreate,
+} from "../../quay/src/goal-ac-write-face.ts";
 // The ONE heading-stripped search index (the native store's former private
 // `stripHeadingsForSearch`). gap-stripheadings-quadruple-duplication-cli-task-
 // list-client-filter collapsed the four independent copies into the product-
@@ -2053,6 +2058,53 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         }
       }
       const finalBody = body !== undefined ? body : existingBody;
+      // ── AC-1001 write face (gap-goal-ac-title-link-unguarded-at-write-face) ──────────────────────
+      // A queued (`todo`/`ready`, unparked) task whose TITLE names an ACTIVE goal AC must declare that
+      // AC's `goal_ac`: `collectGoalAcTasks` reads AC→task ownership ONLY from that field, so the empty
+      // link makes the reading say "no producer exists" while the work is queued. The first fix derived
+      // the field on ONE producer's path (meta-driver autoDrive); this is the point every producer
+      // (task_write / CLI / driver filing) passes.
+      //   ⛔ ORDER IS THE POINT: this judgment must sit BEFORE `serialize` below, because a `derive`
+      //   verdict has to put the field INTO the bytes. AC-190's refusal further down deliberately sits
+      //   AFTER the file write — it can only refuse. Copying that position here would report a
+      //   derivation the record never carries.
+      //   SCOPE = CREATION ONLY (`existingRaw === null`), the same grandfather semantics as AC-190:
+      //   flipping the status of an existing queued task must never be blocked (this store holds 115
+      //   stock tasks of exactly that shape).
+      //   ENABLE CONDITION = the workspace actually HAS a goal layer (`goalCarrierHasRecords`); a
+      //   third-party workspace has no ACTIVE AC to point at, so the rule's premise does not hold
+      //   (硬规则 12's mirror). An unreadable ACTIVE set allows + logs — ⛔ never silently "no ACs".
+      const goalDir = path.join(path.dirname(tasksDir), GOAL_CARRIER_DIR_NAME);
+      if (existingRaw === null) {
+        const goalLayerInUse = goalCarrierHasRecords(goalDir);
+        const reading = goalLayerInUse ? activeAcIds(goalDir) : { evaluated: true, ids: [], unreadable: [] };
+        const verdict = judgeGoalAcOnCreate({
+          title: frontmatter.title,
+          status: frontmatter.status,
+          body: finalBody,
+          goal_ac: frontmatter.goal_ac,
+          activeAcs: reading.evaluated ? reading.ids : null,
+        });
+        if (verdict.action === "reject") {
+          // Nothing has been written yet (serialize / writeFileSync are below), so this refusal has the
+          // same zero-write property as the duplicate-id create guard above: no file, no commit, no
+          // status event.
+          throw new Error(`refusing to create task "${id}": ${verdict.why}`);
+        }
+        if (verdict.action === "derive" && verdict.goal_ac !== undefined) {
+          frontmatter.goal_ac = verdict.goal_ac;
+          // Derivation is self-service, but never SILENT: the author's record is being amended on the
+          // way in, so the amendment is reported (stderr — the write itself succeeds).
+          console.error(
+            `quay-native store: task "${id}" names ACTIVE goal AC ${verdict.goal_ac} in its title but declared no \`goal_ac\` — DERIVED \`goal_ac: ${verdict.goal_ac}\` into the written record (AC-1001; declare it explicitly to make the link the author's own)`
+          );
+        }
+        if (!reading.evaluated) {
+          console.error(
+            `quay-native store: task "${id}" — the workspace's ACTIVE goal-AC set could not be read, so the AC-1001 title→goal_ac judgment was NOT evaluated for this write (⛔ not the same as "no active AC")`
+          );
+        }
+      }
       const raw = serialize(frontmatter, finalBody);
       written = raw;
       afterStatus = frontmatter.status === undefined || frontmatter.status === null ? null : String(frontmatter.status);
@@ -2092,7 +2144,9 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
             id,
             rel: path.join("tasks", `${id}.md`), // the store's own rel convention (see commitTaskWrite)
             content: raw,
-            goalDir: path.join(path.dirname(tasksDir), GOAL_CARRIER_DIR_NAME),
+            // The SAME carrier dir the AC-1001 judgment above resolved (hoisted, ⛔ not a second
+            // `path.join` that could drift from it).
+            goalDir,
           });
           if (rejection !== null) throw new Error(rejection);
         }

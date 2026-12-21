@@ -83,8 +83,10 @@ import { anchorRefreshDeferMaxMs } from "./driver-config.ts";
 import {
   dispatchStoreFile,
   readDispatchStoreClassified,
+  readRoutineInflightClassified,
   resolveWorkerProcessName,
   type DispatchStoreReading,
+  type RoutineInflightReading,
 } from "./driver-shared.ts";
 
 /** 一个 kind 循环的运行记录。 */
@@ -231,7 +233,9 @@ function startSilenceWatch(
 //      读方能判读这是哪一种（⛔ 不折成一个数）。
 //   ④ **不碰 takeover / SIGTERM**：本机制只改 `canRefresh` 这一个判定，停机与接管路径逐字未动。
 
-/** 自刷新推迟的**结局**。五态互不同形（⛔ 不与「无在飞」共用输出）。 */
+/** 自刷新推迟的**结局**。七态互不同形（⛔ 不与「无在飞」共用输出）。
+ *  `deferred-routine` / `routine-not-evaluated` 是 gap-meta-deciderefreshdefer 加的**例程轮**半边：
+ *  例程轮（quality / goal / meta 的 `run()`）不留 dispatch 记录，旧判据结构上看不见它们。 */
 export type AnchorRefreshDeferState =
   /** 本趟没有刷新诉求（`canRefresh === false`）⇒ 推迟不适用。 */
   | "no-refresh-requested"
@@ -239,10 +243,14 @@ export type AnchorRefreshDeferState =
   | "no-inflight"
   /** store 非空且预算未尽 ⇒ **本趟不刷新**。 */
   | "deferred"
+  /** 有**在飞例程轮**且预算未尽 ⇒ **本趟不刷新**（读数点名该例程：`<kind>:<routine>`）。 */
+  | "deferred-routine"
   /** store 非空但预算已尽（含 cap=0 关闭推迟）⇒ 放行，走既有刷新（接管兜底）。 */
   | "released-budget"
   /** store 缺失/不可读/不可解析 ⇒ 无法判断是否有在飞；**不当作空**，继续刷新并留读数。 */
-  | "store-not-evaluated";
+  | "store-not-evaluated"
+  /** 例程在飞载体不可读/不可解析 ⇒ 那一轴无法判断；**不当作空**，继续刷新并留读数（与 store 同口径）。 */
+  | "routine-not-evaluated";
 
 /** `.quay/anchor.json` 的 `refreshDeferred` 读数（每个 reconcile pass 重写）。 */
 export interface AnchorRefreshDeferReading {
@@ -253,6 +261,14 @@ export interface AnchorRefreshDeferReading {
   entries: number | null;
   live: number | null;
   residue: number | null;
+  /** 例程在飞载体（`.quay/routine-round-inflight.json`）的文件级判定；`not-read` = 本趟没读。
+   *  ⚠️ `missing` = **本工作区没有这个生产者**（not-applicable），⛔ 不当作「查过且确无」。 */
+  routineFileState: "not-read" | "ok" | "missing" | "unreadable" | "malformed";
+  /** 在飞例程的点名清单（`<kind>:<routine>`）。`null` = 那一轴没有可用的评估（⛔ 不与「评估过、确无」
+   *  的 `[]` 共用取值）。 */
+  routines: string[] | null;
+  /** 残留声明数（pid 已死）：**不**推迟，但计数照发。`null` = 那一轴没有可用的评估。 */
+  routineStale: number | null;
   /** 本 anchor 生效的推迟上限（ms；0 = 推迟关闭，见 drivers.yml `anchor.refresh_defer_max_ms`）。 */
   capMs: number;
   /** 本轮推迟窗口的起点（ISO）；不在推迟窗口 ⇒ null。 */
@@ -262,36 +278,64 @@ export interface AnchorRefreshDeferReading {
   at: string;
 }
 
-/** 推迟判定（纯函数，⛔ 不做 IO）。入参 `reading` 必须来自 `readDispatchStoreClassified`（唯一判定）。 */
+/** 推迟判定（纯函数，⛔ 不做 IO）。入参 `reading` 必须来自 `readDispatchStoreClassified`（唯一判定）；
+ *  `routine` 必须来自 `readRoutineInflightClassified`（唯一判定）——两份输入**共用**同一个预算窗口
+ *  （`capMs` + `deferSinceMs`），⛔ 没有第二个字面量。
+ *
+ *  ⚠️ `routine` 缺席 = 调用方本趟没有读那一轴（与 `routineFileState: "not-read"` 同义），不是「确无」。
+ *  它缺席时判定逐字退回 dispatch-store 单轴（既有单元用例因此不受影响）。 */
 export function decideRefreshDefer(input: {
   reading: DispatchStoreReading;
+  routine?: RoutineInflightReading;
   capMs: number;
   deferSinceMs: number | null;
   nowMs: number;
 }): { defer: boolean; state: AnchorRefreshDeferState; deferSinceMs: number | null; remainingMs: number | null } {
   const proceed = (state: AnchorRefreshDeferState) => ({ defer: false, state, deferSinceMs: null, remainingMs: null });
-  // 文件级「读不懂」：⛔ 不得折成 entries=[]（那正是硬规则 3b 禁止的同形）。
-  if (input.reading.status !== "ok") return proceed("store-not-evaluated");
-  const entries = input.reading.entries;
-  // 读到了、确无在飞 ⇒ 现有行为（同一趟立即刷新）。窗口重置，下一次派发从零开始计预算。
-  if (entries.length === 0) return proceed("no-inflight");
+  // ── 两条输入轴各自先判「能不能评」（硬规则 3b：读不懂 ⛔ 不得折成「没有在飞」）──────────────
+  const storeOk = input.reading.status === "ok";
+  const routine = input.routine;
+  const routineOk = routine !== undefined && routine.status === "ok";
+  // 例程轴的**读不懂**只算 unreadable/malformed：`missing` = 本工作区没有这个生产者（not-applicable），
+  // 把它报成 not-evaluated 会让每个没有例程型 driver 的工作区常驻一条假告警。
+  const routineNotEvaluated =
+    routine !== undefined && !routineOk && routine.fileState !== "missing" && routine.fileState !== "not-read";
+  const liveRoutines = routineOk ? routine.liveNames : [];
+  const storeInFlight = storeOk && input.reading.entries.length > 0;
+  const routineInFlight = liveRoutines.length > 0;
+  if (!storeInFlight && !routineInFlight) {
+    // 两轴都确无在飞 ⇒ 现有行为（同一趟立即刷新）。窗口重置，下一次派发从零开始计预算。
+    // ⛔ 只在**两轴都评过或明确 not-applicable** 时才敢说 no-inflight。
+    if (!storeOk) return proceed("store-not-evaluated");
+    if (routineNotEvaluated) return proceed("routine-not-evaluated");
+    return proceed("no-inflight");
+  }
   // 推迟被关闭（未配置 / 显式 0）：如实报「有条目而不等」，⛔ 不报成 no-inflight（没有在飞是假话）。
   if (!(input.capMs > 0)) return proceed("released-budget");
   const since = input.deferSinceMs ?? input.nowMs;
   // 两个上界取更小者：全局 cap 的剩余 vs 派发记录自身的超时截止（记录无截止 ⇒ 用 cap）。
+  // 例程声明**不**自带截止（例程的界是看门狗，属于 kind 循环，不在本载体的契约里）⇒ 例程轴只受 cap。
   const capRemaining = input.capMs - (input.nowMs - since);
   let deadlineRemaining = input.capMs;
-  for (const e of entries) {
-    const dl = e.record?.timeoutDeadlineMs;
-    if (typeof dl === "number" && Number.isFinite(dl) && dl > 0) {
-      deadlineRemaining = Math.min(deadlineRemaining, dl - input.nowMs);
+  if (storeOk) {
+    for (const e of input.reading.entries) {
+      const dl = e.record?.timeoutDeadlineMs;
+      if (typeof dl === "number" && Number.isFinite(dl) && dl > 0) {
+        deadlineRemaining = Math.min(deadlineRemaining, dl - input.nowMs);
+      }
     }
   }
   const remainingMs = Math.min(capRemaining, deadlineRemaining);
   // ⚠️ `remainingMs <= 0` ⇒ 放行（接管兜底）。`deferSinceMs` 保留：读方仍能看到「这次推迟从何时开始」。
-  return remainingMs > 0
-    ? { defer: true, state: "deferred", deferSinceMs: since, remainingMs }
-    : { defer: false, state: "released-budget", deferSinceMs: since, remainingMs };
+  if (remainingMs <= 0) return { defer: false, state: "released-budget", deferSinceMs: since, remainingMs };
+  // 两轴同时在飞 ⇒ 报 `deferred-routine`（**点名**例程的那一态）：store 的条目数/分类计数仍在读数里
+  // 单列，⛔ 不折成一个数。
+  return {
+    defer: true,
+    state: routineInFlight ? "deferred-routine" : "deferred",
+    deferSinceMs: since,
+    remainingMs,
+  };
 }
 
 // ── 停机等待的上界 = 派发记录自己声明的截止（gap-anchor-refresh-loses-inflight-worker-round）──────
@@ -1194,6 +1238,7 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
   let refreshDeferSinceMs: number | null = null;
   let refreshDeferredReading: AnchorRefreshDeferReading = {
     state: "no-refresh-requested", fileState: "not-read", entries: null, live: null, residue: null,
+    routineFileState: "not-read", routines: null, routineStale: null,
     capMs: refreshDeferMaxMs, deferSince: null, remainingMs: null, at: new Date().toISOString(),
   };
   // 推迟读数只在**结局变化**时打一行（同 `staleBundleLogged`/`lastUndeclaredLogged` 的手法，⛔ 不刷屏）。
@@ -1621,9 +1666,21 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
       const reading: DispatchStoreReading | null = canRefresh
         ? readDispatchStoreClassified(dispatchStoreFile(opts.root), undefined, resolveWorkerProcessName(opts.root))
         : null;
+      // 例程轮那一轴（gap-meta-deciderefreshdefer）：例程轮的 `run()` 不留 dispatch 记录，旧判据结构上
+      // 看不见它们 ⇒ 一次刷新会把 quality/goal/meta 的在飞轮记成 abandon。载体 = 与 dispatch store
+      // **并列**的第二份输入，预算窗口仍是同一个 `refreshDeferMaxMs`（⛔ 没有第二个字面量）。
+      const routineReading: RoutineInflightReading | null = canRefresh
+        ? readRoutineInflightClassified(opts.root)
+        : null;
       const prevState: AnchorRefreshDeferState = refreshDeferredReading.state;
       if (reading) {
-        const d = decideRefreshDefer({ reading, capMs: refreshDeferMaxMs, deferSinceMs: refreshDeferSinceMs, nowMs });
+        const d = decideRefreshDefer({
+          reading,
+          routine: routineReading ?? undefined,
+          capMs: refreshDeferMaxMs,
+          deferSinceMs: refreshDeferSinceMs,
+          nowMs,
+        });
         refreshDeferSinceMs = d.deferSinceMs;
         refreshDeferredReading = {
           state: d.state,
@@ -1633,18 +1690,33 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
           entries: reading.status === "ok" ? reading.entries.length : null,
           live: reading.status === "ok" ? reading.live : null,
           residue: reading.status === "ok" ? reading.residue : null,
+          // 例程轴同口径：`missing`（本工作区没有这个生产者）与读不懂都不发布成 `[]`（硬规则 3b）。
+          routineFileState: routineReading ? routineReading.fileState : "not-read",
+          routines: routineReading && routineReading.status === "ok" ? routineReading.liveNames : null,
+          routineStale: routineReading && routineReading.status === "ok" ? routineReading.residue : null,
           capMs: refreshDeferMaxMs,
           deferSince: d.deferSinceMs !== null ? new Date(d.deferSinceMs).toISOString() : null,
           remainingMs: d.remainingMs,
           at: new Date(nowMs).toISOString(),
         };
         if (d.defer) canRefresh = false;
-        const logKey = `${d.state}/${reading.fileState}`;
+        const logKey = `${d.state}/${reading.fileState}/routines:${refreshDeferredReading.routineFileState}`;
         if (d.state !== "no-inflight" && logKey !== lastRefreshDeferLogged) {
           lastRefreshDeferLogged = logKey;
           const budget =
             d.remainingMs !== null ? `remaining=${d.remainingMs}ms of cap=${refreshDeferMaxMs}ms` : `cap=${refreshDeferMaxMs}ms`;
-          if (d.state === "deferred") {
+          if (d.state === "deferred-routine") {
+            // 点名：哪一 kind 的哪一条例程在飞（`<kind>:<routine>`）。这就是旧判据结构上看不见的那一批。
+            const names = refreshDeferredReading.routines ?? [];
+            log(
+              `${ts()} anchor: AC-184 self-refresh DEFERRED — ${names.length} routine round(s) in flight ` +
+              `[${names.join(",")}] (carrier=${refreshDeferredReading.routineFileState}, ` +
+              `stale=${refreshDeferredReading.routineStale ?? "not-evaluated"}` +
+              `${reading.status === "ok" ? `; dispatch store: entries=${reading.entries.length}, live=${reading.live}, residue=${reading.residue}` : ""}; ` +
+              `${budget}, since ${new Date(d.deferSinceMs ?? nowMs).toISOString()}) — this pass does NOT restart the anchor ` +
+              `(state=deferred-routine, see .quay/anchor.json refreshDeferred)`,
+            );
+          } else if (d.state === "deferred") {
             log(
               `${ts()} anchor: AC-184 self-refresh DEFERRED — ${reading.entries.length} dispatch record(s) in flight ` +
               `(store=${reading.fileState}, live=${reading.live}, residue=${reading.residue}; ${budget}, ` +
@@ -1655,8 +1727,17 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
             log(
               `${ts()} anchor: AC-184 refresh deferral RELEASED — budget exhausted (${budget}) with ` +
               `${reading.entries.length} dispatch record(s) still in the store (live=${reading.live}, ` +
-              `residue=${reading.residue}); proceeding with the refresh (adoption reconciles the remnant; ` +
+              `residue=${reading.residue})` +
+              `${refreshDeferredReading.routines && refreshDeferredReading.routines.length > 0
+                ? ` and routine round(s) in flight [${refreshDeferredReading.routines.join(",")}]`
+                : ""}; proceeding with the refresh (adoption reconciles the remnant; ` +
               `state=released-budget, see .quay/anchor.json refreshDeferred)`,
+            );
+          } else if (d.state === "routine-not-evaluated") {
+            log(
+              `${ts()} anchor: routine-round in-flight carrier NOT EVALUATED (fileState=${refreshDeferredReading.routineFileState}) — ` +
+              `cannot tell whether a routine round is in flight, so this is NOT treated as an empty carrier; ` +
+              `proceeding with the AC-184 refresh (state=routine-not-evaluated, see .quay/anchor.json refreshDeferred)`,
             );
           } else {
             log(
@@ -1669,6 +1750,7 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
       } else {
         refreshDeferredReading = {
           state: "no-refresh-requested", fileState: "not-read", entries: null, live: null, residue: null,
+          routineFileState: "not-read", routines: null, routineStale: null,
           capMs: refreshDeferMaxMs, deferSince: null, remainingMs: null, at: new Date(nowMs).toISOString(),
         };
         lastRefreshDeferLogged = null;

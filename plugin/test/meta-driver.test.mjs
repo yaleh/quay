@@ -1753,11 +1753,14 @@ test('collectSyncHealth: take-develop-failed 必须单独计数（⛔ 与「无�
   }
 });
 
-// gap-meta-synchealth-doc-to-develop-outcome-invisible — doc→develop 的【结局】必须三态可读：
+// gap-meta-synchealth-doc-to-develop-outcome-invisible — doc→develop 的【结局】必须可读：
 // 拒绝态藏在 bidirectional 事件的字段里，而 lastEvent 只取事件名 ⇒ 阻塞与健康同形 ⇒ 摘要不变 ⇒
 // 语义半永不被唤醒（2026-10-31 冻结 30+ 分钟全程静默）。⛔ 不用布尔：布尔的 false 会把
 // 「被拒」与「读不懂」压成同一个值（硬规则 3b/6）。
-test('collectSyncHealth: lastDocToDevelop 三态派生 —— ok / refused / unknown（三条同时断言）', () => {
+// gap-meta-skipped-nothing-to-propagate — 写侧还有**第三值** `skipped-nothing-to-propagate`（零晋升
+// 短路：调用方已测出 doc 分支没有 develop 缺的提交 ⇒ doc→develop 那一半故意没跑）。旧读侧把它当
+// unknown ⇒ 每个良性短路轮都读成「未评估」（生产 2026-12-21T01:48:48Z）。四态：ok/skipped/refused/unknown。
+test('collectSyncHealth: lastDocToDevelop 四态派生 —— ok / skipped / refused / unknown（逐条断言）', () => {
   const mk = (name, rows) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), `meta-driver-d2d-${name}-`));
     fs.mkdirSync(path.join(dir, '.quay'), { recursive: true });
@@ -1783,6 +1786,14 @@ test('collectSyncHealth: lastDocToDevelop 三态派生 —— ok / refused / unk
     assert.equal(hOk.lastDocToDevelop, 'ok', 'docToDevelop:"true" ⇒ ok');
     assert.equal(hRefused.lastDocToDevelop, 'refused', 'docToDevelop:"false" ⇒ refused（阻塞中必须可从读数看出）');
     assert.equal(hNone.lastDocToDevelop, 'unknown', '窗口内无该事件 ⇒ unknown（⛔ 不得与 ok 同形）');
+    // 写侧的第三值（零晋升短路）：必须与 unknown 分开读出——旧读侧把它当 unknown，于是「测出无需推」
+    // 在读数里与「未评估」同形（硬规则 3b 的反方向）。
+    const dSkipped = mk('skipped', [{ ts: '2026-12-21T01:56:10.038Z', event: 'doc-develop-sync-bidirectional', docToDevelop: 'skipped-nothing-to-propagate' }]);
+    dirs.push(dSkipped);
+    const hSkipped = collectSyncHealth(dSkipped);
+    assert.equal(hSkipped.lastDocToDevelop, 'skipped', '写侧短路值 ⇒ skipped（⛔ unknown、⛔ ok）');
+    assert.equal(hSkipped.docToDevelopEvents, 1, '短路也是一条逐轮结局（进分母）');
+    assert.equal(hSkipped.docToDevelopFailed, 0, '短路 ⛔ 不算失败（那一半根本没跑）');
     // 前提：拒绝态的 lastEvent 与健康态的事件名同形——正是这个性质让本字段必须存在。
     assert.equal(hRefused.lastEvent, 'doc-develop-sync-bidirectional');
     // 原生布尔（旧/手工事件）两种形态都认。
@@ -1838,6 +1849,25 @@ test('readingsDigest 正臂: lastDocToDevelop ok vs refused ⇒ 摘要不同（�
   delete missing.syncHealth.lastDocToDevelop;
   assert.equal(readingsDigest(missing), readingsDigest(withD2D('unknown')), '缺字段 ⇒ 与 unknown 同形，不与 ok 同形');
   assert.notEqual(readingsDigest(missing), readingsDigest(ok), '缺字段 ⛔ 不得与 ok 同形');
+});
+
+// gap-meta-skipped-nothing-to-propagate：摘要这一格问的是「最近是否在失败」，`skipped`（零晋升短路）
+// ⛔ 不是失败 ⇒ 与 ok 同投 healthy token，否则每一轮「这轮有没有东西可推」的交替都会改变摘要、把语义半
+// 每轮叫醒一次（硬规则 4 推论一）。读数本身仍区分两者（上一条测试钉死）。
+test('readingsDigest: lastDocToDevelop skipped 与 ok 同投 healthy token（短路不唤醒），refused 仍改变摘要', () => {
+  const withD2D = (v) => {
+    const r = mkReadings('pass', 'same');
+    r.syncHealth = { ...r.syncHealth, lastDocToDevelop: v };
+    return r;
+  };
+  // 正臂（同一 fixture 上这是真的会变的那一格）：ok→refused 必须改变摘要，否则下面的「相同」可能
+  // 只是摘要根本不看这一格（⛔ 空转的对照，硬规则 4c）。
+  assert.notEqual(readingsDigest(withD2D('ok')), readingsDigest(withD2D('refused')),
+    '前提：摘要确实读这一格（ok→refused 必变）');
+  assert.equal(readingsDigest(withD2D('skipped')), readingsDigest(withD2D('ok')),
+    'ok↔skipped 只是「这轮有没有东西可推」⇒ ⛔ 不得改变摘要（否则每轮短路都唤醒语义半）');
+  assert.notEqual(readingsDigest(withD2D('skipped')), readingsDigest(withD2D('refused')),
+    'skipped→refused 是阻塞开始 ⇒ 必须改变摘要');
 });
 
 // 负臂（消抖）：阻塞持续期间摘要不得变——否则每轮一条同因拒绝都会把语义半叫醒一次（成本事故）。
@@ -3080,10 +3110,12 @@ test('attachDivergenceHandlers(goal_ac): 在办任务 ⇒ worker/healthy|stalled
     attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-OTHER', 't-other', 'ready')])[0].handler,
     { kind: 'none', state: 'absent' },
   );
-  // ⑥ needs-human 是停放（处理者是人，不是在办）⇒ 不构成 worker 流水线的处理者。
+  // ⑥ needs-human 是停放（处理者是人，不是在办）⇒ ⛔ 不构成 worker 流水线的处理者；
+  //    但⛔ 也不得报 none/absent =「没人管」：handler 必须点名那条 needs-human 载体
+  //    （gap-meta-handlerstatefor：state=parked + carrier={taskId,status}）。
   assert.deepEqual(
     attachDivergenceHandlers(activeFailing(), on, [liveLink('AC-T', 't-park', 'needs-human')])[0].handler,
-    { kind: 'none', state: 'absent' },
+    { kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } },
   );
   // ⑦ 链接读数读不懂（null）⇒ 独立取值 unreadable（⛔ 不与 absent =「确实没人管」同形）。
   assert.deepEqual(attachDivergenceHandlers(activeFailing(), on, null)[0].handler, { kind: 'none', state: 'unreadable' });
@@ -3092,6 +3124,74 @@ test('attachDivergenceHandlers(goal_ac): 在办任务 ⇒ worker/healthy|stalled
     attachDivergenceHandlers([hDiv('AC-T', 'pass-but-unflipped')], on, [liveLink('AC-T', 't-live', 'ready')])[0].handler.kind,
     'goal',
   );
+});
+
+// ── needs-human 载体必须被点名（gap-meta-handlerstatefor）──────────────────────────────────────────
+// 缺陷原样：AC-1004 / AC-1020 的 `goal_ac` 载体分别是 status:needs-human 的既有任务，而 handler 仍报
+// {kind:'none',state:'absent'}（=「没人管」）⇒ probe 每轮只能重复同一条「由人裁定」建议（44 / 38 轮），
+// 且说不出对象是谁。⛔ 修法不是把 needs-human 说成 worker（它不派发），而是给它独立取值 parked +
+// 具名 carrier：同一谓词的两个方向都要能取假（needs-human ⇒ 点名；done / 无链接 / 读不懂 ⇒ 不点名）。
+test('handler(needs-human 载体): 点名该载体（parked + carrier）；done/无链接/读不懂不跟着变', () => {
+  const activeFailing = (id = 'AC-T') => computeDivergences([
+    { id, title: null, goal: 'GOAL-T', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+  ]);
+  const on = [{ kind: 'worker', running: true, staleSecs: 5 }];
+  const link = (ac, taskId, status) => ({ ac, taskId, status });
+  const handlerOf = (links, divs = activeFailing()) => attachDivergenceHandlers(divs, on, links)[0].handler;
+
+  // ① 正臂：needs-human ⇒ 独立取值 parked + 具名 carrier（⛔ 不是 absent，⛔ 不是 worker）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-park', 'needs-human')]), {
+    kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' },
+  });
+  // ② 取假臂（同一谓词、只换载体状态）：done ⇒ 仍是 absent，且⛔ 不带 carrier（「已结束的载体」不是在等人）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-done', 'done')]), { kind: 'none', state: 'absent' });
+  // ③ 无链接 ⇒ absent（既有语义不变）。
+  assert.deepEqual(handlerOf([]), { kind: 'none', state: 'absent' });
+  // ④ 负控制：在办载体仍是 worker/healthy + taskId，⛔ 不得被贴成 parked（防「一律 parked」的过度修复）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-live', 'ready')]), { kind: 'worker', state: 'healthy', taskId: 't-live' });
+  // ⑤ 读不懂（null）⇒ unreadable，⛔ 不冒充 parked（「没读成」与「停在人手上」处置相反）。
+  assert.deepEqual(attachDivergenceHandlers(activeFailing(), on, null)[0].handler, { kind: 'none', state: 'unreadable' });
+  // ⑥ 同一 AC 同时有在办载体与 needs-human 载体 ⇒ 在办者优先（正在被落地才是正确的处理者）。
+  assert.deepEqual(
+    handlerOf([link('AC-T', 't-park', 'needs-human'), link('AC-T', 't-live', 'todo')]),
+    { kind: 'worker', state: 'healthy', taskId: 't-live' },
+  );
+  // ⑦ 换一条 AC 的 needs-human 载体不得给本 AC 认领（按位置判定，⛔ 不按「有 needs-human 就 parked」）。
+  assert.deepEqual(handlerOf([link('AC-OTHER', 't-park', 'needs-human')]), { kind: 'none', state: 'absent' });
+  // ⑧ 摘要必须随取值变：absent 与 parked 是不同结论（不进摘要 ⇒ 结论变化不会被唤醒）。
+  const base = mkReadings('pass', 'n1');
+  const withState = (handler) => ({ ...base, divergences: [{ ...base.divergences[0], handler }] });
+  assert.notEqual(
+    readingsDigest(withState({ kind: 'none', state: 'absent' })),
+    readingsDigest(withState({ kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } })),
+    'absent 与 parked 必须产出不同摘要',
+  );
+});
+
+// 端到端同 AC 判据：链接不是手工构造的，而是从真实 `tasks/*.md` 的 `goal_ac` 读出来的。
+test('collectGoalAcTasks + handler: 真实 needs-human 任务的链接 ⇒ parked carrier；在办载体照旧 worker', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-human-held-handler-'));
+  fs.mkdirSync(path.join(root, 'tasks'));
+  const write = (name, text) => fs.writeFileSync(path.join(root, 'tasks', name), text, 'utf8');
+  write('t-needs-human.md', '---\nid: t-needs-human\nstatus: needs-human\ngoal_ac: AC-H\n---\n## 背景\nwaiting on a ruling\n');
+  write('t-live.md', '---\nid: t-live\nstatus: ready\ngoal_ac: AC-L\n---\n## 背景\nordinary\n');
+  try {
+    const r = collectGoalAcTasks(root);
+    assert.equal(r.evaluated, true, '任务目录可读 ⇒ evaluated:true');
+    const routed = attachDivergenceHandlers(
+      computeDivergences([
+        { id: 'AC-H', title: null, goal: 'GOAL-H', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+        { id: 'AC-L', title: null, goal: 'GOAL-L', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+      ]),
+      [{ kind: 'worker', running: true, staleSecs: 5 }],
+      r.links,
+    );
+    assert.deepEqual(routed[0].handler,
+      { kind: 'none', state: 'parked', carrier: { taskId: 't-needs-human', status: 'needs-human' } },
+      '真实任务读出的 needs-human 链接必须被 handler 点名（AC-1004/AC-1020 的形态）');
+    assert.deepEqual(routed[1].handler, { kind: 'worker', state: 'healthy', taskId: 't-live' },
+      '负控制：同一份读数里的在办载体仍派生 worker（⛔ 不得整体变成 parked）');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
 test('collectGoalAcTasks: 读顶层 goal_ac + status；读不出是独立取值（⛔ 不与「没有链接」同形）', () => {

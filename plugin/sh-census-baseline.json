@@ -775,8 +775,41 @@
         "duplicateCopies": "0 -> 0: no new same-basename copy (symlinkedCopies stays 61, orphanCandidates 0)"
       },
       "structural": "plugin/scripts/resource-gate.sh 425 -> 424 code lines, embedded [python3] on both sides."
+    },
+    {
+      "when": "2026-12-21 (gap-claim-atomic-admission)",
+      "from": {
+        "embeddedInterpreterLines": 6957,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6948,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-9) — this task moved the admission protocol out of shell and into plugin/scripts/claim-task.ts (`--admit` / `--drop-admission`, expected-old-OID CAS on the canonical claim-ledger ref), so plugin/scripts/claim-task.sh became a thinner wrapper around its .ts twin. The live reading (6948) sits nine lines BELOW the committed baseline (6957), so AC6's EQUALITY assertion — not the gate's shrink-only verdict, which stays green — reds as the counterintuitive `actual(live) 6948 / expected(baseline) 6957`. Lowering is the intended direction of the ratchet; it still has to be a committed act, so the baseline is re-anchored to the checker's own reading on the merged tree.",
+      "attribution": {
+        "embeddedInterpreterLines": "-9 = plugin/scripts/claim-task.sh 186 -> 177 code lines, embedded [node] on both sides; the checker --json files[] reports {path: plugin/scripts/claim-task.sh, codeLines: 177, embedded: [node], exception: false}. `git diff --name-status develop...HEAD -- *.sh` names exactly two files: claim-task.sh (the -9) and plugin/scripts/release-task.sh 59 -> 63 (+4) which the axis does NOT charge because its own files[] entry reports embedded: [] (release-task.sh delegates to claim-task.sh --drop-admission). Residual = 0.",
+        "duplicateCopies": "0 -> 0: no new same-basename copy (symlinkedCopies stays 61, orphanCandidates 0, scripts stays 149, exceptionLines stays 7493)"
+      },
+      "structural": "plugin/scripts/claim-task.sh 186 -> 177 code lines, embedded [node] on both sides; the dropped shell logic now lives in the .ts sibling (not charged by this axis)."
+    },
+    {
+      "when": "2026-12-21 (gap-claim-owner-generation-fencing)",
+      "from": {
+        "embeddedInterpreterLines": 6948,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6908,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-40) — this task moved the RECLAIM protocol out of shell into plugin/scripts/claim-task.ts (`--reclaim` / `--release`), so plugin/scripts/claim-task.sh lost the bash reclaim implementation (marker_commit + staleness/CAS body) and the `--drop-admission` relay, and gained one thin relay helper (do_reclaim/do_release). The live reading (6908) sits forty lines BELOW the committed baseline (6948), so AC6's EQUALITY assertion — not the gate's shrink-only verdict, which stays green — reds as `actual(live) 6908 / expected(baseline) 6948`. Lowering is the intended direction of the ratchet and is recorded here because the file change must be committed.",
+      "attribution": {
+        "embeddedInterpreterLines": "-40 = plugin/scripts/claim-task.sh 177 -> 137 code lines, embedded [node] on both sides; the checker --json files[] reports {path: plugin/scripts/claim-task.sh, codeLines: 137, embedded: [node], exception: false}. plugin/scripts/release-task.sh 63 -> 51 code lines carries embedded: [], so this axis does not charge it (it relays through claim-task.sh and never invokes node). Residual = 0.",
+        "structural": "plugin/scripts/claim-task.sh 177 -> 137 code lines, embedded [node] on both sides; the dropped shell reclaim/ledger logic now lives in the .ts sibling (reclaimMain/releaseMain)."
+      }
     }
   ],
-  "embeddedInterpreterLines": 6957,
+  "embeddedInterpreterLines": 6908,
   "duplicateCopies": 0
 }

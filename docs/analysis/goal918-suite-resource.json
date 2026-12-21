@@ -1,0 +1,1353 @@
+{
+  "schema": "quay.goal918-suite-resource",
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-20T10:04:17.739Z",
+  "goal": "GOAL-918",
+  "goalAc": "AC-964",
+  "task": "gap-suite-resource-profile",
+  "kind": "read-only layered resource profile + re-check of AC-964/AC-965; no A/B, no config change, no load",
+  "windows": {
+    "measured": {
+      "start": "2026-12-17T00:00:00.000Z",
+      "end": "2026-12-20T00:00:00.000Z",
+      "hours": 72,
+      "utc8": {
+        "start": "2026-12-17T08:00:00.000Z",
+        "end": "2026-12-20T08:00:00.000Z"
+      },
+      "why": "the quay verification-round carrier spans 2026-12-16T20:02Z..2026-12-20T09:29Z; this closed 72h window sits inside that span and contains complete rounds for every project measured (quay 60, claudecodeui 209, pitlane 46, meta-cc 9, plantuml-js 6, before dedupe/stratum filters), so all layers are measured on the SAME window"
+    },
+    "ac964": {
+      "source": "docs/analysis/suite-parallel-ab.json",
+      "roundsPerArm": 5
+    },
+    "ac965": {
+      "source": "docs/analysis/fleet-concurrency-scan.json",
+      "startIso": "2026-12-11T01:22:52.096Z",
+      "endIso": "2026-12-11T02:28:48.089Z",
+      "seconds": 3955.993
+    }
+  },
+  "host": {
+    "nproc": 128,
+    "cgroup": "v2",
+    "shared": true,
+    "note": "128 vCPU / ~246 GiB, shared with other projects and users; the suite's own cgroup is capped by the declared suite: memory_max (32 GiB) and bounded by suite.max_oversubscription (0.1875)",
+    "strata": {
+      "nproc128Rounds": 307,
+      "nproc64Rounds": 20,
+      "nprocMissingRounds": 3,
+      "note": "nproc=64 rounds are a DIFFERENT HOST stratum and are excluded from host-level readings; missing nproc is reported separately, never assumed"
+    },
+    "dedup": {
+      "rawDirsScanned": 18,
+      "distinctCarrierHashes": 14,
+      "duplicateCopiesCollapsed": 4,
+      "note": "an env-free/voice-capture fixture copies claudecodeui's carrier verbatim; naive directory counting inflates project concurrency 25×"
+    }
+  },
+  "definitions": {
+    "layers": {
+      "suiteInternal": {
+        "scope": "project cgroup",
+        "question": "How much wall / CPU / IO / memory does ONE suite round consume, and with how many lanes?"
+      },
+      "crossSuite": {
+        "scope": "host",
+        "question": "How many OTHER suite runners share the host with a quay round, and how does the round's wall move?"
+      },
+      "multiLevel": {
+        "scope": "host",
+        "question": "How many projects / worker tasks / LLM sessions are concurrent above the suite?"
+      }
+    },
+    "metrics": {
+      "suiteInternal": {
+        "wall": "s",
+        "cpuSeconds": "CPU-s",
+        "effectiveParallelism": "cores",
+        "ioPsi": "% of round wall",
+        "cpuPsi": "% of round wall",
+        "memoryCgroupPeak": "MB",
+        "memoryPerFilePeak": "MB",
+        "memoryRoundField": "MB",
+        "oomCgroup": "rounds with oom_kill>0",
+        "oomHost": "OOM kills (host, windowed)",
+        "passRate": "fraction",
+        "flakeFileRounds": "file-rounds",
+        "infraAbort": "rounds",
+        "completion": "rounds"
+      },
+      "crossSuite": {
+        "concurrentSuitesRunning": "runner processes",
+        "suiteSlots": "slots",
+        "wallByConcurrency": "s",
+        "crossProjectOverlap": "fraction of round wall",
+        "hostCpuPsiAtAdmission": "% (host, PSI some avg10)",
+        "hostMemAvailableAtAdmission": "MB",
+        "hostProcessCountAtAdmission": "node processes",
+        "swapUsedAtAdmission": "MB"
+      },
+      "multiLevel": {
+        "projectRoots": "project roots",
+        "workerInFlight": "worker tasks in flight",
+        "llmConcurrency": "concurrent LLM sessions/subagents"
+      }
+    },
+    "quantile": "nearest rank (⌈p·n⌉-th smallest), no interpolation; at n=5 P95 = the maximum",
+    "timezone": "all windows are UTC; `utc8` is a pure +08:00 render, never a second reading",
+    "windows": "half-open [start, end)"
+  },
+  "layers": {
+    "suiteInternal": {
+      "question": "How much wall / CPU / IO / memory does ONE suite round consume, and with how many lanes?",
+      "scope": "the round's own cgroup (systemd-run --user --scope)",
+      "workspace": "quay",
+      "windowRounds": 60,
+      "metrics": {
+        "wall": {
+          "state": "measured",
+          "unit": "s",
+          "n": 60,
+          "denominator": "one suite round (60 rounds whose startedAt falls inside the measured window)",
+          "value": {
+            "n": 60,
+            "unit": "s",
+            "min": 473.957,
+            "p50": 663.033,
+            "p95": 998.751,
+            "max": 1072.49,
+            "mean": 711.576,
+            "sum": 42694.562
+          },
+          "source": "verification-round.jsonl#durationMs"
+        },
+        "cpuSeconds": {
+          "state": "measured",
+          "unit": "CPU-s",
+          "n": 60,
+          "denominator": "one suite round; kernel-accumulated systemd `Consumed … CPU time`",
+          "value": {
+            "n": 60,
+            "unit": "CPU-s",
+            "min": 2780.216,
+            "p50": 3213.736,
+            "p95": 4840.301,
+            "max": 4959.718,
+            "mean": 3598.324,
+            "sum": 215899.429
+          },
+          "source": "verification-round.jsonl#cpu_time_s"
+        },
+        "effectiveParallelism": {
+          "state": "measured",
+          "unit": "cores",
+          "n": 60,
+          "denominator": "CPU-seconds ÷ round wall-seconds = average cores actually driven",
+          "value": {
+            "n": 60,
+            "unit": "cores",
+            "min": 3.88,
+            "p50": 5.189,
+            "p95": 6.323,
+            "max": 8.316,
+            "mean": 5.214,
+            "sum": 312.865
+          },
+          "source": "derived: verification-round.jsonl#cpu_time_s / #durationMs"
+        },
+        "ioPsi": {
+          "state": "measured",
+          "unit": "% of round wall",
+          "n": 60,
+          "denominator": "Σ phases[].psi_io_total (µs) ÷ Σ phases[].wall_ms (ms) — the round cgroup's some-stall share",
+          "value": {
+            "n": 60,
+            "unit": "% of round wall",
+            "min": 0.008,
+            "p50": 0.048,
+            "p95": 0.092,
+            "max": 0.123,
+            "mean": 0.051,
+            "sum": 3.053
+          },
+          "source": "verification-round.jsonl#phases[].psi_io_total"
+        },
+        "cpuPsi": {
+          "state": "measured",
+          "unit": "% of round wall",
+          "n": 60,
+          "denominator": "Σ phases[].psi_cpu_total (µs) ÷ Σ phases[].wall_ms (ms) — the round cgroup's some-stall share",
+          "value": {
+            "n": 60,
+            "unit": "% of round wall",
+            "min": 0.022,
+            "p50": 0.051,
+            "p95": 1.411,
+            "max": 2.818,
+            "mean": 0.225,
+            "sum": 13.47
+          },
+          "source": "verification-round.jsonl#phases[].psi_cpu_total"
+        },
+        "memoryCgroupPeak": {
+          "state": "measured",
+          "unit": "MB",
+          "n": 60,
+          "denominator": "one suite round's cgroup `memory.peak`; limit = the declared suite: memory_max",
+          "value": {
+            "peak": {
+              "n": 60,
+              "unit": "MB",
+              "min": 2785.121,
+              "p50": 4424.625,
+              "p95": 5034.871,
+              "max": 5608.098,
+              "mean": 4237.294,
+              "sum": 254237.668
+            },
+            "memoryLimitMB": [
+              32768
+            ],
+            "memoryPsiSomeAvg10Max": {
+              "n": 60,
+              "unit": "%",
+              "min": 0,
+              "p50": 0,
+              "p95": 0,
+              "max": 0,
+              "mean": 0,
+              "sum": 0
+            },
+            "join": {
+              "rounds": 60,
+              "joined": 60,
+              "missing": 0
+            }
+          },
+          "source": ".quay/suite-memory-evidence-<runId>.json#memory.peakBytes (joined by runId 60/60)"
+        },
+        "memoryPerFilePeak": {
+          "state": "measured",
+          "unit": "MB",
+          "n": 52545,
+          "denominator": "one executed test file in one round (perFile[].memPeakKb)",
+          "value": {
+            "n": 52545,
+            "unit": "MB",
+            "min": 46.02,
+            "p50": 73.055,
+            "p95": 291.238,
+            "max": 1417.621,
+            "mean": 105.694,
+            "sum": 5553711.563,
+            "note": "PROXY: a file's sampler peak, not the descendant tree; documented ≈7× undercount for esbuild grandchildren"
+          },
+          "source": "verification-round.jsonl#perFile[].memPeakKb"
+        },
+        "memoryRoundField": {
+          "state": "not-evaluated",
+          "unit": "MB",
+          "n": 60,
+          "denominator": "one suite round (verification-round.mem_peak_mb)",
+          "value": {
+            "n": 60,
+            "unit": "MB",
+            "min": 26.3,
+            "p50": 38.9,
+            "p95": 41.8,
+            "max": 3379.2,
+            "mean": 93.597,
+            "sum": 5615.8,
+            "whyUnusable": "the journal `Consumed … memory peak` reading does not cross the scope→suite layers: it is smaller than a SINGLE per-file peak in the same rounds and ~2 orders of magnitude below the cgroup peak",
+            "contradiction": {
+              "roundFieldP50MB": 38.9,
+              "cgroupPeakP50MB": 4424.625,
+              "perFilePeakP50MB": 73.055,
+              "cgroupOverRoundField": 113.74,
+              "holds": true
+            }
+          },
+          "source": "verification-round.jsonl#mem_peak_mb",
+          "reason": "the field reads 26–42 MB per round while the same rounds' cgroup memory.peak is 2,785–5,608 MB and per-file peaks alone reach 73 MB (p50) — recorded, but NOT used as the suite's memory"
+        },
+        "oomCgroup": {
+          "state": "measured",
+          "unit": "rounds with oom_kill>0",
+          "n": 60,
+          "denominator": "one suite round; the round field `oomKill` and the cgroup `eventsDelta.oomKill` agree",
+          "value": {
+            "roundsRecorded": 60,
+            "roundsWithOomKill": 0,
+            "memoryEvidenceRounds": 60,
+            "memoryEvidenceRoundsWithOomKill": 0,
+            "observedValues": [
+              0
+            ]
+          },
+          "source": "verification-round.jsonl#oomKill + suite-memory-evidence#memoryTelemetry.eventsDelta.oomKill"
+        },
+        "oomHost": {
+          "state": "not-evaluated",
+          "unit": "OOM kills (host, windowed)",
+          "n": 0,
+          "denominator": null,
+          "value": null,
+          "source": "absent in-window (see ac965.recheck.safety)",
+          "reason": "no in-window host OOM carrier exists: /proc/vmstat is a cumulative since-boot counter (not windowable after the fact) and the only host OOM readings are AC-965's 66-minute scan (2026-12-11, outside this window) — recorded in ac965, never folded into this layer"
+        },
+        "passRate": {
+          "state": "measured",
+          "unit": "fraction",
+          "n": 60,
+          "denominator": "Σ pass ÷ Σ tests over the window's rounds; redRound share uses rounds as denominator",
+          "value": {
+            "tests": 666494,
+            "pass": 666484,
+            "fail": 10,
+            "rate": 0.999985,
+            "redRounds": 8,
+            "greenRounds": 52
+          },
+          "source": "verification-round.jsonl#pass/#fail/#tests/#state"
+        },
+        "flakeFileRounds": {
+          "state": "measured",
+          "unit": "file-rounds",
+          "n": 52545,
+          "denominator": "file-rounds = (file, round) pairs executed; flaky file = verdict not constant across rounds",
+          "value": {
+            "distinctFiles": 1224,
+            "fileRounds": 52545,
+            "failedFileRounds": 9,
+            "failedFileRoundRate": 0.000171,
+            "flakyFiles": 8,
+            "flakyFileNames": [
+              "packages/quay/test/gap-webui-tests-page-unpaginated-tables.test.mjs",
+              "plugin/test/carrier-registry-completeness.test.mjs",
+              "plugin/test/quay-semantic-store-replay.test.mjs",
+              "plugin/test/resource-gate-s02.test.mjs",
+              "plugin/test/sh-census-check.test.mjs",
+              "plugin/test/stdout-pipe-exit-guard.test.mjs",
+              "plugin/test/suite-two-slot-canary.test.mjs",
+              "plugin/test/worker-driver-resident-s07.test.mjs"
+            ]
+          },
+          "source": "verification-round.jsonl#perFile[]"
+        },
+        "infraAbort": {
+          "state": "measured",
+          "unit": "rounds",
+          "n": 60,
+          "denominator": "rounds whose reason ∈ {aborted, infra-error} OR cancelled>0 OR completeness≠complete",
+          "value": {
+            "rounds": 60,
+            "abortedOrInfraError": 0,
+            "reasonVocabulary": {
+              "null": 52,
+              "failed": 8
+            },
+            "stateVocabulary": {
+              "green": 52,
+              "red": 8
+            },
+            "note": "the vocabulary is enumerated, not boolean: a zero here means those reasons were ABSENT, not that they were unreadable"
+          },
+          "source": "verification-round.jsonl#reason/#cancelled/#completeness"
+        },
+        "completion": {
+          "state": "measured",
+          "unit": "rounds",
+          "n": 60,
+          "denominator": "rounds with completeness=complete ÷ rounds; planned=terminal counted separately",
+          "value": {
+            "rounds": 60,
+            "complete": 60,
+            "plannedEqualsTerminal": 60,
+            "rate": 1,
+            "plannedFiles": 52545,
+            "terminalFiles": 52545
+          },
+          "source": "verification-round.jsonl#completeness/#plannedFiles/#terminalFiles"
+        }
+      },
+      "laneReading": {
+        "state": "measured",
+        "unit": "lanes",
+        "n": 60,
+        "value": {
+          "roundLaneCount": {
+            "n": 60,
+            "unit": "lanes",
+            "min": 16,
+            "p50": 23,
+            "p95": 24,
+            "max": 24,
+            "mean": 22.45,
+            "sum": 1347
+          },
+          "phaseLanes": {
+            "n": 180,
+            "unit": "lanes",
+            "min": 1,
+            "p50": 1,
+            "p95": 24,
+            "max": 24,
+            "mean": 8.15,
+            "sum": 1467
+          }
+        },
+        "source": "verification-round.jsonl#laneCount + #phases[].lanes",
+        "note": "lanes are the suite-internal concurrency; they are bounded by the workspace's declared share (suite.max_oversubscription=0.1875 ⇒ ≈24 of 128 cores at idle), so a lane count is NOT a host-wide concurrency reading"
+      }
+    },
+    "crossSuite": {
+      "question": "How many OTHER suite runners share the host with a quay round, and how does the round's wall move?",
+      "scope": "the host (runner processes + admission readings), NOT the round's cgroup",
+      "metrics": {
+        "concurrentSuitesRunning": {
+          "state": "measured",
+          "unit": "runner processes",
+          "n": 60,
+          "denominator": "one suite round; measured at the round's start instant",
+          "value": {
+            "n": 60,
+            "unit": "runner processes",
+            "min": 1,
+            "p50": 1,
+            "p95": 5,
+            "max": 5,
+            "mean": 1.417,
+            "sum": 85,
+            "histogram": {
+              "1": 47,
+              "2": 9,
+              "5": 4
+            },
+            "definition": "the ACTUAL number of live full-suite-runner processes host-wide at round START (direct pgrep count, gap-verification-round-observability-holes AC3) — not the lock-slot probe, and not capped at S"
+          },
+          "source": "verification-round.jsonl#concurrentSuitesRunning"
+        },
+        "suiteSlots": {
+          "state": "measured",
+          "unit": "slots",
+          "n": 60,
+          "denominator": "one suite round's admission record",
+          "value": {
+            "configured": [
+              1
+            ],
+            "probeTally": {
+              "held=0 own=1 free=0 verdict=GO": 60
+            },
+            "gateClassificationTally": {
+              "capacity-available": 60
+            },
+            "definition": "concurrentSuiteSlots = the configured S (QUAY_MAX_CONCURRENT_SUITES). The gate's suite_slots block shows OTHER holders (held) and THIS round's own slot (own) at admission"
+          },
+          "source": "verification-round.jsonl#concurrentSuiteSlots + #resourceGate.suite_slots"
+        },
+        "wallByConcurrency": {
+          "state": "measured",
+          "unit": "s",
+          "n": 60,
+          "denominator": "round wall in seconds, bucketed by concurrentSuitesRunning at round start; each bucket carries its own n",
+          "value": {
+            "1": {
+              "n": 47,
+              "unit": "s",
+              "min": 473.957,
+              "p50": 663.033,
+              "p95": 978.787,
+              "max": 1072.49,
+              "mean": 699.268,
+              "sum": 32865.586
+            },
+            "2": {
+              "n": 9,
+              "unit": "s",
+              "min": 492.447,
+              "p50": 700.698,
+              "p95": 1015.299,
+              "max": 1015.299,
+              "mean": 748.061,
+              "sum": 6732.549
+            },
+            "5": {
+              "n": 4,
+              "unit": "s",
+              "min": 482.985,
+              "p50": 637.148,
+              "p95": 998.751,
+              "max": 998.751,
+              "mean": 774.107,
+              "sum": 3096.427
+            }
+          },
+          "source": "verification-round.jsonl#durationMs × #concurrentSuitesRunning"
+        },
+        "crossProjectOverlap": {
+          "state": "measured",
+          "unit": "fraction of round wall",
+          "n": 60,
+          "denominator": "one quay round's wall time; distinct project roots only (carrier copies deduped, nproc=128 stratum)",
+          "value": {
+            "n": 60,
+            "fracOfRoundWallWithOtherRoot": {
+              "n": 60,
+              "unit": "fraction of round wall",
+              "min": 0,
+              "p50": 0,
+              "p95": 0.877,
+              "max": 0.964,
+              "mean": 0.313,
+              "sum": 18.798
+            },
+            "meanOtherRoots": {
+              "n": 60,
+              "unit": "roots",
+              "min": 0,
+              "p50": 0,
+              "p95": 0.877,
+              "max": 0.964,
+              "mean": 0.314,
+              "sum": 18.859
+            },
+            "zeroOverlapRounds": 28,
+            "byOverlapBucket": {
+              "zero": {
+                "n": 28,
+                "wall": {
+                  "n": 28,
+                  "unit": "s",
+                  "min": 473.957,
+                  "p50": 560.498,
+                  "p95": 970.777,
+                  "max": 998.751,
+                  "mean": 666.244,
+                  "sum": 18654.819
+                },
+                "cpuSeconds": {
+                  "n": 28,
+                  "unit": "CPU-s",
+                  "min": 2780.216,
+                  "p50": 3021.288,
+                  "p95": 4854.123,
+                  "max": 4959.718,
+                  "mean": 3572.563,
+                  "sum": 100031.753
+                }
+              },
+              "some (<0.5)": {
+                "n": 13,
+                "wall": {
+                  "n": 13,
+                  "unit": "s",
+                  "min": 533.834,
+                  "p50": 700.698,
+                  "p95": 1072.49,
+                  "max": 1072.49,
+                  "mean": 764.216,
+                  "sum": 9934.802
+                },
+                "cpuSeconds": {
+                  "n": 13,
+                  "unit": "CPU-s",
+                  "min": 2818.809,
+                  "p50": 3138.519,
+                  "p95": 4849.957,
+                  "max": 4849.957,
+                  "mean": 3655.57,
+                  "sum": 47522.413
+                }
+              },
+              "heavy (≥0.5)": {
+                "n": 19,
+                "wall": {
+                  "n": 19,
+                  "unit": "s",
+                  "min": 511.257,
+                  "p50": 715.699,
+                  "p95": 1036.009,
+                  "max": 1036.009,
+                  "mean": 742.365,
+                  "sum": 14104.941
+                },
+                "cpuSeconds": {
+                  "n": 19,
+                  "unit": "CPU-s",
+                  "min": 2844.739,
+                  "p50": 3338.364,
+                  "p95": 4746.734,
+                  "max": 4746.734,
+                  "mean": 3597.119,
+                  "sum": 68345.263
+                }
+              }
+            },
+            "method": "interval sweep: a quay round's wall is split at every other root's round boundary; a sub-interval counts as exposed when ≥1 round from a different project root is in flight",
+            "rootsUsed": [
+              "claudecodeui",
+              "meta-cc",
+              "pitlane",
+              "plantuml-js",
+              "quay"
+            ]
+          },
+          "source": "verification-round.jsonl#startedAt+#durationMs across deduped roots"
+        },
+        "hostCpuPsiAtAdmission": {
+          "state": "measured",
+          "unit": "% (host, PSI some avg10)",
+          "n": 60,
+          "denominator": "one suite round's pre-start resource-gate reading (HOST scope, not the round cgroup)",
+          "value": {
+            "n": 60,
+            "unit": "%",
+            "min": 1.02,
+            "p50": 3.37,
+            "p95": 6.95,
+            "max": 35.19,
+            "mean": 4.813,
+            "sum": 288.79
+          },
+          "source": "verification-round.jsonl#resourceGate.cpu_stall_avg10"
+        },
+        "hostMemAvailableAtAdmission": {
+          "state": "measured",
+          "unit": "MB",
+          "n": 60,
+          "denominator": "one suite round's pre-start resource-gate reading (host MemAvailable)",
+          "value": {
+            "n": 60,
+            "unit": "MB",
+            "min": 124910,
+            "p50": 147561,
+            "p95": 153811,
+            "max": 155633,
+            "mean": 145037.783,
+            "sum": 8702267
+          },
+          "source": "verification-round.jsonl#resourceGate.mem_avail_mb"
+        },
+        "hostProcessCountAtAdmission": {
+          "state": "measured",
+          "unit": "node processes",
+          "n": 60,
+          "denominator": "one suite round's pre-start resource-gate reading (host-wide cmdline match; a proxy, not a scheduler quantity)",
+          "value": {
+            "n": 60,
+            "unit": "node processes",
+            "min": 195,
+            "p50": 241,
+            "p95": 336,
+            "max": 387,
+            "mean": 256.783,
+            "sum": 15407
+          },
+          "source": "verification-round.jsonl#resourceGate.node_procs"
+        },
+        "swapUsedAtAdmission": {
+          "state": "measured",
+          "unit": "MB",
+          "n": 38,
+          "denominator": "one suite round's pre-start resource-gate reading (host swap used); 22 of 60 rounds carry no swap field",
+          "value": {
+            "usedMB": {
+              "n": 38,
+              "unit": "MB",
+              "min": 30925.531,
+              "p50": 32745.738,
+              "p95": 32767.441,
+              "max": 32767.691,
+              "mean": 32660.618,
+              "sum": 1241103.492
+            },
+            "totalMB": [
+              32767.996
+            ],
+            "usedFractionOfTotal": 0.9967
+          },
+          "source": "verification-round.jsonl#resourceGate.swap_used_kb",
+          "coverage": {
+            "state": "partial",
+            "observed": 38,
+            "denominatorRounds": 60,
+            "reason": "older round records predate the swap field; the missing rounds are reported, never back-filled"
+          }
+        }
+      }
+    },
+    "multiLevel": {
+      "question": "How many projects / worker tasks / LLM sessions are concurrent above the suite?",
+      "scope": "the host",
+      "metrics": {
+        "projectRoots": {
+          "state": "measured",
+          "unit": "project roots",
+          "n": 5,
+          "denominator": "distinct project roots (deduped carrier sha256) with ≥1 nproc=128 round starting in the window",
+          "value": {
+            "distinctRootsWithRounds": 5,
+            "distinctRootsInNproc128Stratum": 5,
+            "roots": [
+              {
+                "root": "ads-knowledge-space",
+                "rounds": 0,
+                "nproc128": 0,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "archguard",
+                "rounds": 0,
+                "nproc128": 0,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "cantus",
+                "rounds": 0,
+                "nproc128": 0,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "claudecodeui",
+                "rounds": 209,
+                "nproc128": 186,
+                "nproc64": 20,
+                "nprocMissing": 3
+              },
+              {
+                "root": "falcon",
+                "rounds": 0,
+                "nproc128": 0,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "flare-av-demo",
+                "rounds": 0,
+                "nproc128": 0,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "flare-ext",
+                "rounds": 0,
+                "nproc128": 0,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "meta-cc",
+                "rounds": 9,
+                "nproc128": 9,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "personal-dsi",
+                "rounds": 0,
+                "nproc128": 0,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "pitlane",
+                "rounds": 46,
+                "nproc128": 46,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "plantuml-js",
+                "rounds": 6,
+                "nproc128": 6,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "quay",
+                "rounds": 60,
+                "nproc128": 60,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "quay-dsi",
+                "rounds": 0,
+                "nproc128": 0,
+                "nproc64": 0,
+                "nprocMissing": 0
+              },
+              {
+                "root": "quay-fleet",
+                "rounds": 0,
+                "nproc128": 0,
+                "nproc64": 0,
+                "nprocMissing": 0
+              }
+            ],
+            "stratum": {
+              "nproc128Rounds": 307,
+              "nproc64Rounds": 20,
+              "nprocMissingRounds": 3,
+              "note": "nproc=64 rounds are a DIFFERENT HOST stratum and are excluded from host-level readings; missing nproc is reported separately, never assumed"
+            },
+            "dedup": {
+              "rawDirsScanned": 18,
+              "distinctCarrierHashes": 14,
+              "duplicateCopiesCollapsed": 4,
+              "note": "an env-free/voice-capture fixture copies claudecodeui's carrier verbatim; naive directory counting inflates project concurrency 25×"
+            }
+          },
+          "source": "*/verification-round.jsonl"
+        },
+        "workerInFlight": {
+          "state": "measured",
+          "unit": "worker tasks in flight",
+          "n": 1863,
+          "denominator": "one worker-round record (a tick); in_flight is the driver's own count of dispatched tasks",
+          "value": {
+            "n": 1863,
+            "unit": "worker tasks in flight",
+            "min": 0,
+            "p50": 0,
+            "p95": 3,
+            "max": 5,
+            "mean": 0.344,
+            "sum": 640,
+            "records": 1863,
+            "malformed": 1,
+            "actionTally": {
+              "wait": 1782,
+              "dispatch": 18,
+              "idle": 63
+            },
+            "pool": {
+              "n": 1800,
+              "unit": "ready-pool tasks",
+              "min": 0,
+              "p50": 0,
+              "p95": 2,
+              "max": 14,
+              "mean": 0.291,
+              "sum": 523
+            },
+            "parseCoverage": 0.999645
+          },
+          "source": "quay/.quay/worker-round.jsonl#in_flight"
+        },
+        "llmConcurrency": {
+          "state": "not-evaluated",
+          "unit": "concurrent LLM sessions/subagents",
+          "n": 2104,
+          "denominator": null,
+          "value": {
+            "qualityRoundInspection": {
+              "rows": 2104,
+              "resourceKeys": []
+            }
+          },
+          "source": "absent in-window (see ac965.recheck.controlledLayers)",
+          "reason": "no in-window carrier records subagent/tool concurrency: quality-round carries no resource keys (records inspected, see qualityRoundInspection), and the only carrier that ever observed subagent/tool counts is AC-965's scan — a DIFFERENT 66-minute window (2026-12-11) in which those layers were explicitly uncontrolled"
+        }
+      }
+    }
+  },
+  "ac964": {
+    "kind": "re-check of the recorded A/B (not a re-run)",
+    "source": "docs/analysis/suite-parallel-ab.json",
+    "sourceSha256": "2d53154d2ad125b9cc8db49798975a05ecb8bcdb648455173e6161edd57aa330",
+    "quoted": {
+      "p50_ms": {
+        "A": 421873,
+        "B": 323684
+      },
+      "p95_ms": {
+        "A": 774887,
+        "B": 689327
+      },
+      "source": "tasks/gap-suite-parallel-shard-binding.md#AC3 Evidence"
+    },
+    "recomputed": {
+      "A": {
+        "n": 5,
+        "wallMs": [
+          279802,
+          421873,
+          411886,
+          774887,
+          757331
+        ],
+        "p50": 421873,
+        "p95": 774887,
+        "max": 774887,
+        "mean": 529155.8,
+        "recorded": {
+          "p50": 421873,
+          "p95": 774887,
+          "mean": 529155.8
+        },
+        "byRunnerCount": {
+          "1": 2,
+          "3": 3
+        }
+      },
+      "B": {
+        "n": 5,
+        "wallMs": [
+          313281,
+          317502,
+          323684,
+          689327,
+          686654
+        ],
+        "p50": 323684,
+        "p95": 689327,
+        "max": 689327,
+        "mean": 466089.6,
+        "recorded": {
+          "p50": 323684,
+          "p95": 689327,
+          "mean": 466089.6
+        },
+        "byRunnerCount": {
+          "1": 3,
+          "2": 2
+        }
+      },
+      "p50ImprovementPct": 23.27,
+      "p95ImprovementPct": 11.04,
+      "note": "P50/P95 recomputed from the recorded per-round arrays with nearest rank: at n=5 the P95 IS the maximum, not an estimated 95th percentile"
+    },
+    "checks": [
+      {
+        "metric": "wall_p50_ms",
+        "armA": 421873,
+        "armB": 323684,
+        "unit": "ms",
+        "armASeconds": 421.873,
+        "armBSeconds": 323.684,
+        "taskBodyQuotes": {
+          "A": 421873,
+          "B": 323684
+        },
+        "taskBodyQuotedSeconds": "421.873 → 323.684 s",
+        "improvementPct": 23.27,
+        "thresholdPct": null
+      },
+      {
+        "metric": "wall_p95_ms",
+        "armA": 774887,
+        "armB": 689327,
+        "unit": "ms",
+        "armASeconds": 774.887,
+        "armBSeconds": 689.327,
+        "taskBodyQuotes": {
+          "A": 774887,
+          "B": 689327
+        },
+        "taskBodyQuotedSeconds": "774.887 → 689.327 s",
+        "improvementPct": 11.04,
+        "thresholdPct": 20
+      }
+    ],
+    "smallSample": {
+      "nPerArm": 5,
+      "armsEqualN": true,
+      "p95IsMax": true,
+      "p95RankOfN": 5,
+      "ci": null,
+      "ciReason": "no confidence interval is recorded in the artifact; the AC's own threshold (point estimate ≥ +10% with bootstrap 95% CI lower bound > 0) is therefore NOT evaluable from this A/B",
+      "interleaved": true,
+      "roundsPerArm": 5,
+      "limits": [
+        "n=5 per arm: P95 = the maximum (nearest rank); no CI; a single slow round moves both P50 and P95",
+        "every round exited 1 with 4–5 failing files, so this is a WALL-TIME A/B of the same workload, not a green-gate A/B",
+        "the arms are NOT matched on cross-suite concurrency: A ran 3/5 rounds with concurrentSuitesRunning=3, B ran 2/5 with 2",
+        "the two slowest rounds in each arm are exactly the rounds with the highest cross-suite concurrency",
+        "the A/B window has its own host conditions (PSI io 4.7% vs 5.6% arm means); the A/B carries no host-concurrency control"
+      ]
+    },
+    "concurrencyComposition": {
+      "A": {
+        "n": 5,
+        "byRunnerCount": {
+          "1": 2,
+          "3": 3
+        }
+      },
+      "B": {
+        "n": 5,
+        "byRunnerCount": {
+          "1": 3,
+          "2": 2
+        }
+      },
+      "matchedCells": [
+        {
+          "concurrentSuitesRunning": 1,
+          "A": {
+            "n": 2,
+            "meanWallMs": 345844
+          },
+          "B": {
+            "n": 3,
+            "meanWallMs": 318155.7
+          }
+        },
+        {
+          "concurrentSuitesRunning": 2,
+          "A": null,
+          "B": {
+            "n": 2,
+            "meanWallMs": 687990.5
+          }
+        },
+        {
+          "concurrentSuitesRunning": 3,
+          "A": {
+            "n": 3,
+            "meanWallMs": 651363.7
+          },
+          "B": null
+        }
+      ],
+      "reading": "the pooled P50/P95 gap is not reproduced inside either matched cell: at concurrentSuitesRunning=1 arm A is SLOWER than B, and at the high-concurrency rounds arm B is slower than A — the pooled difference is dominated by WHICH rounds landed in each arm, not by the shard treatment",
+      "limits": "cells hold 2–3 rounds and the high cells are not the same concurrency (A=3 vs B=2), so this is a confound DEMONSTRATION, not a matched comparison"
+    },
+    "equivalence": {
+      "filesPerRound": [
+        1123
+      ],
+      "setDifferences": [],
+      "identical": true,
+      "note": "same 1,123 files in all 10 rounds; the A/B compares the same workload"
+    },
+    "verdict": {
+      "status": "reproduced-with-limits",
+      "conclusion": "maintain",
+      "defaultChanged": false,
+      "p95Gate": {
+        "required": "≥ 20% improvement",
+        "improvement_pct": 11,
+        "passed": false
+      },
+      "why": "the quoted P50/P95 are exactly re-derived from the artifact's own arrays; what they do NOT support is a matched shard effect or a landed-throughput claim — the sample is n=5 with P95=max and the arms differ in cross-suite concurrency"
+    }
+  },
+  "ac965": {
+    "kind": "re-check of the recorded scan (not a re-scan)",
+    "source": "docs/analysis/fleet-concurrency-scan.json",
+    "sourceSha256": "ecfdd8a72efbbfe5e6049358d7099a9c0f5ed419c5054efd43fe03ea715991c2",
+    "window": {
+      "startIso": "2026-12-11T01:22:52.096Z",
+      "endIso": "2026-12-11T02:28:48.089Z",
+      "seconds": 3955.993,
+      "minutes": 65.93
+    },
+    "ladder": {
+      "levels": 3,
+      "steadyCoverageMs": [
+        1202069,
+        1202837,
+        1199794
+      ],
+      "steadyMsNominal": 1200000,
+      "steadyCoverageDeltaMs": [
+        2069,
+        2837,
+        -206
+      ],
+      "samplesPerLevel": [
+        227,
+        227,
+        226
+      ],
+      "partialLevels": 0,
+      "warmupMs": 120000,
+      "note": "the measured steady coverage is span + median sampling interval, so it differs from the nominal 20 min by one interval: levels 1/2 exceed it (+2,069 / +2,837 ms) and level 3 is 206 ms BELOW it (1,199,794 ms). The source marks all three non-partial; the sub-nominal reading is recorded, not rounded up"
+    },
+    "controlledLayers": [
+      "test"
+    ],
+    "uncontrolledLayers": [
+      "project",
+      "worker",
+      "subagent",
+      "tool"
+    ],
+    "acceptedPerLevel": [
+      {
+        "index": 1,
+        "raisedLayer": null,
+        "testConcurrency": 8,
+        "acceptedTasks": 1,
+        "hours": 0.3662,
+        "perHour": 2.7307,
+        "steadyCoverageMs": 1202069,
+        "samples": 227,
+        "partial": false,
+        "safety": "unsafe",
+        "oomKillDelta": 56,
+        "ioPsiAvg60": 0.3826
+      },
+      {
+        "index": 2,
+        "raisedLayer": "test",
+        "testConcurrency": 16,
+        "acceptedTasks": 0,
+        "hours": 0.3664,
+        "perHour": 0,
+        "steadyCoverageMs": 1202837,
+        "samples": 227,
+        "partial": false,
+        "safety": "unsafe",
+        "oomKillDelta": 66,
+        "ioPsiAvg60": 9.6544
+      },
+      {
+        "index": 3,
+        "raisedLayer": "test",
+        "testConcurrency": 32,
+        "acceptedTasks": 1,
+        "hours": 0.3656,
+        "perHour": 2.7356,
+        "steadyCoverageMs": 1199794,
+        "samples": 226,
+        "partial": false,
+        "safety": "unsafe",
+        "oomKillDelta": 68,
+        "ioPsiAvg60": 0.3161
+      }
+    ],
+    "throughput": {
+      "inferable": false,
+      "zh": "不可推断吞吐",
+      "en": "cannot infer throughput",
+      "reason": "66 minutes of scan with 20-minute steady steps cannot support a throughput reading: accepted landed tasks per level is {0,1} (a count of 0–1 per 20 min has ~100% Poisson noise), there is no confidence interval, only the test layer was controlled (project/worker/subagent/tool were 1 fixed value each), and the host was already OOM-killing 56–68 times per level (every level judged unsafe). The per-level perHour numbers are recorded as arithmetic on that window, NOT as a throughput estimate",
+      "n": {
+        "levels": 3,
+        "steadySecondsPerLevel": 1202.1,
+        "acceptedTasksPerLevelMax": 1,
+        "hoursPerLevel": 0.3662
+      },
+      "limits": [
+        "66-minute wall window; the loop's landing cadence is measured over days, not 20-minute steps",
+        "accepted tasks per level ∈ {0,1}; the difference between 2.73 and 2.74 tasks/h is one event",
+        "4 of 5 concurrency layers were NOT controlled (1 distinct value each)",
+        "every level unsafe (host OOM 56/66/68; level 2 io PSI avg60 9.65%)",
+        "provider queue depth not observed (null + reason) — not 0",
+        "level 3's measured steady coverage is 1,199,794 ms — 206 ms BELOW the 1,200,000 ms nominal (the source still marks it non-partial); it is recorded, not rounded up"
+      ]
+    },
+    "safety": {
+      "allLevelsUnsafe": true,
+      "oomKillDelta": [
+        56,
+        66,
+        68
+      ],
+      "ioPsiAvg60": [
+        0.3826,
+        9.6544,
+        0.3161
+      ],
+      "recommendation": {
+        "action": "maintain",
+        "recommendedMaxLevel": null,
+        "reasons": [
+          "no level has a complete, safe steady window"
+        ]
+      },
+      "saturation": {
+        "firstSaturationIndex": 1,
+        "firstSaturationLayer": null,
+        "firstSaturationValue": null,
+        "reasons": [
+          "OOM kills=56 (limit 0)"
+        ]
+      }
+    },
+    "verdict": {
+      "status": "reproduced-with-limits",
+      "note": "the scan is a valid RESOURCE observation (PSI/OOM/CPU/RSS per controlled test level) and an explicitly non-controlled scan for the other four layers; it is NOT a throughput experiment"
+    }
+  },
+  "claims": {
+    "landedThroughput": {
+      "evaluated": false,
+      "reason": "accepted landed tasks/h is a per-landed-task loop quantity over a multi-day window. A suite window (and the AC-964 A/B, which landed no tasks) cannot establish it; it is recorded as NOT-EVALUATED, never as 0 or 'unchanged'",
+      "requiredThreshold": "point estimate ≥ +10% vs the matched-complexity baseline; bootstrap 95% CI lower bound > 0"
+    },
+    "suiteFasterIsNotLandedFaster": "a shorter suite round is one stage of the loop; it does not by itself change accepted landed tasks/h, and this profile makes no such claim"
+  },
+  "findings": [
+    {
+      "id": "F1",
+      "statement": "Suite wall time rises when another project's suite overlaps, while CPU-seconds stay flat: zero-overlap rounds mean 666 s, partial-overlap 764 s, heavy-overlap 742 s, with CPU-seconds 3573/3656/3597 per round",
+      "n": {
+        "rounds": 60,
+        "zero": 28,
+        "partial": 13,
+        "heavy": 19
+      },
+      "unit": "seconds per suite round; CPU-seconds per round",
+      "limits": "observational, not randomized: workload/file count drifts over the window and overlap correlates with time of day; overlap is inferred from round intervals (start+duration), not sampled",
+      "status": "hypothesis",
+      "evidence": [
+        "layers.crossSuite.metrics.crossProjectOverlap",
+        "layers.suiteInternal.metrics.cpuSeconds"
+      ]
+    },
+    {
+      "id": "F2",
+      "statement": "AC-964's pooled P50/P95 gap is dominated by cross-suite concurrency composition, not by the shard treatment: at concurrentSuitesRunning=1 arm A is slower (345,844 ms mean over n=2) than B (318,156 ms over n=3), while in the high-concurrency rounds B is slower (687,991 ms over n=2) than A (651,364 ms over n=3)",
+      "n": {
+        "A": 5,
+        "B": 5,
+        "matchedCells": 2
+      },
+      "unit": "ms per full-suite round",
+      "limits": "2–3 rounds per cell; the high-concurrency cells are A=3 vs B=2, not the same value; a confound demonstration, not a matched estimate",
+      "status": "hypothesis",
+      "evidence": [
+        "ac964.concurrencyComposition"
+      ]
+    },
+    {
+      "id": "F3",
+      "statement": "Suite-internal concurrency is ~13–19% of the host, not nproc: lane counts are 16–24 on a 128-core host because this workspace declares suite.max_oversubscription=0.1875; the average cores actually driven is only 5.2 (p50 effective parallelism)",
+      "n": {
+        "rounds": 60
+      },
+      "unit": "lanes; cores",
+      "limits": "single workspace and a single declared share; lane count is derived from (nproc − in_use) × share, not measured concurrency; effective parallelism is a ratio of kernel CPU time to wall",
+      "status": "hypothesis",
+      "evidence": [
+        "layers.suiteInternal.laneReading",
+        "layers.suiteInternal.metrics.effectiveParallelism"
+      ]
+    },
+    {
+      "id": "F4",
+      "statement": "verification-round.mem_peak_mb cannot be used as the suite's memory: it reads 38.9 MB (p50) while the same rounds' cgroup memory.peak is 4,424.6 MB (p50) — a factor of 113.7 — and a single per-file peak is 73.1 MB (p50); the direct cgroup reading is the usable one",
+      "n": {
+        "rounds": 60,
+        "perFileRounds": 52545
+      },
+      "unit": "MB",
+      "limits": "the cgroup peak is the suite scope's own memory.peak (host memory pressure is out of scope in this window); per-file peaks are a documented ≈7× undercount of descendant trees",
+      "status": "hypothesis",
+      "evidence": [
+        "layers.suiteInternal.metrics.memoryCgroupPeak",
+        "layers.suiteInternal.metrics.memoryRoundField"
+      ]
+    },
+    {
+      "id": "F5",
+      "statement": "In this window the suite is compute-bound, not IO- or memory-pressure-bound: cgroup io PSI p50 0.048% / max 0.123%, cpu PSI p50 0.051% / p95 1.411%, memory PSI 0, cgroup OOM 0/60 — while HOST cpu PSI at admission was p50 3.37% / max 35.19% and host swap was 99.7% used (32,745.7 MB of 32,768.0 MB, p50 over 38 rounds)",
+      "n": {
+        "rounds": 60,
+        "swapReadings": 38
+      },
+      "unit": "percent of wall; MB; rounds",
+      "limits": "cgroup PSI and host PSI are different scopes and are reported separately; the swap field exists in only 38/60 rounds; a zero-PSI cgroup does not mean the host is idle",
+      "status": "hypothesis",
+      "evidence": [
+        "layers.suiteInternal.metrics.ioPsi",
+        "layers.crossSuite.metrics.hostCpuPsiAtAdmission"
+      ]
+    },
+    {
+      "id": "F6",
+      "statement": "The multi-level stack is measured only down to worker level: p95 in_flight 3 (max 5) over 1,863 worker ticks and 5 distinct project roots at nproc=128, but LLM/subagent concurrency has no in-window carrier, so no conclusion about the top of the stack is possible",
+      "n": {
+        "workerTicks": 1863,
+        "projectRoots": 5
+      },
+      "unit": "tasks in flight; project roots",
+      "limits": "LLM layer NOT-EVALUATED in this window; the only subagent/tool observation is AC-965's different 66-minute window, where those layers were uncontrolled",
+      "status": "hypothesis",
+      "evidence": [
+        "layers.multiLevel.metrics.workerInFlight",
+        "layers.multiLevel.metrics.llmConcurrency"
+      ]
+    }
+  ],
+  "notEvaluated": [
+    {
+      "dimension": "host OOM inside the measured window",
+      "reason": "no in-window host OOM carrier: /proc/vmstat is cumulative since boot and the only windowed host OOM readings are AC-965's 2026-12-11 scan — a different window",
+      "source": "absent"
+    },
+    {
+      "dimension": "LLM / subagent / tool concurrency inside the window",
+      "reason": "no in-window carrier records those dimensions; quality-round's fields were enumerated and none is a resource key",
+      "source": "quality-round.jsonl (inspected, no resource keys)"
+    },
+    {
+      "dimension": "raw suite tee log as a resource carrier",
+      "reason": "the tee log is stale (last write 2026-12-06, outside the window); the per-round structured record is the in-window suite carrier",
+      "source": ".quay/full-suite.log"
+    },
+    {
+      "dimension": "verification-round.mem_peak_mb as the suite's memory",
+      "reason": "contradicted by the cgroup reading and by per-file peaks in the same rounds (see memoryRoundField)",
+      "source": "verification-round.jsonl#mem_peak_mb"
+    },
+    {
+      "dimension": "carrier re-read under a plain `--check`",
+      "reason": "without --carriers the carrier-derived readings are NOT recomputed from the live carriers; 14 deduped roots and 4 duplicate copies are recorded in the artifact, so the counts can be re-derived but the live values cannot be verified here",
+      "source": "n/a (use --check --carriers <dir>)"
+    }
+  ],
+  "methodLimits": [
+    "Observational only: no A/B was run for this task, no threshold or config was changed, and no load was generated. All readings come from carriers already on disk.",
+    "The measured window is closed and literal; a carrier that does not reach it is reported as missing coverage, never back-filled.",
+    "Nearest-rank quantiles only: at n=5 P95 is the maximum; the artifact says so wherever a P95 is quoted.",
+    "A suite round's cgroup PSI is not the host's PSI; the two are recorded in different layers and are never combined into one number.",
+    "Project roots are deduped by carrier sha256 and stratified by nproc: copied `.quay` directories and 64-core records are excluded from host-level readings, with counts recorded.",
+    "Landing throughput (accepted landed tasks/h) is NOT measurable in a suite window: the artifact records that claim as not-evaluated rather than 0 or 'unchanged'.",
+    "Carrier-derived numbers cannot be re-verified by `--check` alone; the live arm (`--check --carriers`) is required and is not part of the AC's single-command pass."
+  ],
+  "sources": [
+    {
+      "path": "quay/.quay/verification-round.jsonl",
+      "role": "suite rounds (wall, CPU-seconds, phase PSI, lanes, pass/fail, per-file verdicts)",
+      "sha256": "fa7fb37317b68fff4c9e07aa0458de0c0a7f39e8d7cde8bc67ce656078afeddb",
+      "malformed": 0,
+      "rowsInWindow": 60
+    },
+    {
+      "path": "quay/.quay/suite-memory-evidence-<runId>.json",
+      "role": "suite cgroup memory.peak / memory PSI / oom events (one file per round)",
+      "sha256": null,
+      "rows": 60,
+      "malformed": 0,
+      "rowsInWindow": 60
+    },
+    {
+      "path": "quay/.quay/verification-round.jsonl",
+      "role": "cross-suite concurrency + host admission readings (concurrentSuitesRunning, suite_slots, resourceGate)",
+      "sha256": null,
+      "rows": 60,
+      "malformed": null,
+      "rowsInWindow": 60
+    },
+    {
+      "path": "quay/.quay/worker-round.jsonl",
+      "role": "worker-level concurrency (in_flight) and dispatch actions",
+      "sha256": "13f46e7e95b8d238a488b4313888afe6dc41631c05b370917ba941f50bed4c3f",
+      "rows": 2818,
+      "malformed": 1,
+      "rowsInWindow": 1863
+    }
+  ],
+  "adr007": {
+    "darkAxis": "该轴仍暗,理由:本任务只新增一个只读分析脚本与一份 JSON 产物，不新增包/模块间依赖边（只读 fs/path/crypto 内建），L_D/L_G 无可测变化。"
+  }
+}

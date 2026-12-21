@@ -16,10 +16,20 @@
 //   this checker runs a real init into a temp dir and reads the file THAT produced.
 //
 // WHAT IT COMPARES (four assertions, each with a reachable red):
-//   A1  roles(init output)            ⊇ roles requested by `launchArgv("…")` in plugin/scripts/**
-//   A2  roles(shipped carrier)        ⊇ roles requested          — the OTHER template, same bar
+//   A0  requested roles = the `launchArgv("…")` literals in plugin/scripts/** ∪ the role-name
+//       constants in packages/quay/src/core/profile-roles.ts. A role whose call site spells a
+//       CONSTANT is requested even though no literal names it — the literal scan alone cannot see
+//       it, which is why the union (not the scan) is the requested set.
+//   A1  roles(init output)            ⊇ requested roles
+//   A2  roles(shipped carrier)        ⊇ requested roles  — the OTHER template, same bar
 //   A3  roles(init output)            == roles(shipped carrier)  — a one-sided edit to either
 //       template goes RED here; this is the control for "fixed one copy, production uses the other"
+//   A4  roles(each `--carrier <file>`) ⊇ requested roles  — the carrier of an ALREADY-INITIALIZED
+//       CONSUMER workspace (quay's own dev-tree root, plantuml-js, meta-cc, …). This is the arm that
+//       makes the checker usable on an existing workspace at all: such a workspace has no init
+//       output to read, but it DOES have the carrier its drivers actually dispatch from, and a
+//       carrier that predates a requested role means those drivers can never start there
+//       (GOAL-923 S5 — `quay init --profiles-only` is the upgrade that fixes it).
 //   R   reverse redundancy (reported)  roles present in the output that NO driver requests
 //
 // ⛔ NOT-EVALUATED is a first-class outcome (exit 3), never conflated with PASS: when the Core CLI
@@ -39,6 +49,7 @@ import { readProfilesConfig, resolveRole, type ProfilesConfig } from "./profile-
 import { repoRoot } from "./repo-root.ts";
 import { walkFiles } from "./fs-walk.ts";
 import { parse as parseYaml } from "yaml";
+import { REQUESTED_PROFILE_ROLES } from "../../packages/quay/src/core/profile-roles.ts";
 
 /** Directories under plugin/scripts/ that are NOT driver sources (fixtures / archived copies). */
 const CORPUS_EXCLUDES = ["checker-mutation-cases", "archive", "node_modules", "dist"];
@@ -177,6 +188,42 @@ function maskComments(src: string): string {
     .replace(/[ \t]\/\/[^\n]*/g, (m) => " ".repeat(m.length));
 }
 
+/**
+ * The requested-role set: the literal scan UNION the role-name constants exported by
+ * packages/quay/src/core/profile-roles.ts (semantic-extractor / report-synthesizer).
+ *
+ * The union is the point. A batch job role is spelled as a CONSTANT at its call site, so it yields no
+ * `launchArgv("…")` literal for the scan above to find; taking the scan alone would leave such a role
+ * requested-but-invisible and its carrier declaration unguarded. ⛔ The constants are imported, never
+ * re-spelled here — a second copy of the name is exactly the drift this file exists to catch.
+ */
+export function requestedRoleSet(pluginRoot: string): Set<string> {
+  return withConstantRoles(scanLiteralRoles(driverSources(pluginRoot)));
+}
+
+/**
+ * The literal arm ALONE (no constants). Exported as the negative control for `requestedRoleSet`: the
+ * test asserts a constant-only role is ABSENT here and PRESENT there, so "the union sees it" cannot
+ * be a statement the literal scan already made.
+ */
+export function literalRequestedRoleSet(pluginRoot: string): Set<string> {
+  return scanLiteralRoles(driverSources(pluginRoot));
+}
+
+function scanLiteralRoles(files: string[]): Set<string> {
+  const out = new Set<string>();
+  for (const f of files) {
+    for (const r of requestedRoles(fs.readFileSync(f, "utf8"))) out.add(r);
+  }
+  return out;
+}
+
+function withConstantRoles(literal: Set<string>): Set<string> {
+  const out = new Set(literal);
+  for (const role of REQUESTED_PROFILE_ROLES) out.add(role);
+  return out;
+}
+
 /** Recursively collect *.ts under <pluginRoot>/scripts, minus the excluded subtrees.
  *
  *  Traversal is fs-walk.ts#walkFiles; the skip-set and extension policy stay here
@@ -216,15 +263,14 @@ interface Result {
   unknownRoles: string[];
   modelInvariantViolations: string[];
   modelInvariantCarriers: string[];
+  /** A4 — each explicit `--carrier <file>` and the requested roles it does NOT declare. */
+  carrierRoleCoverage: { file: string; missing: string[] }[];
 }
 
 function evaluate(root: string, extraCarriers: string[] = []): Result {
   const pluginRoot = path.join(root, "plugin");
   const files = driverSources(pluginRoot);
-  const requestedSet = new Set<string>();
-  for (const f of files) {
-    for (const r of requestedRoles(fs.readFileSync(f, "utf8"))) requestedSet.add(r);
-  }
+  const requestedSet = withConstantRoles(scanLiteralRoles(files));
 
   const res: Result = {
     pluginRoot,
@@ -238,6 +284,7 @@ function evaluate(root: string, extraCarriers: string[] = []): Result {
     unknownRoles: [],
     modelInvariantViolations: [],
     modelInvariantCarriers: [],
+    carrierRoleCoverage: [],
   };
 
   // ── The OTHER template (the one `quay-init.sh` copies into a project) ───────────────────────────
@@ -251,6 +298,28 @@ function evaluate(root: string, extraCarriers: string[] = []): Result {
   } catch (e) {
     res.notEvaluatedReason = `shipped carrier unreadable (${pluginRoot}/.quay/profiles.yml): ${e instanceof Error ? e.message : String(e)}`;
     return res;
+  }
+
+  // ── A4: the EXPLICIT `--carrier <file>` inputs (a consumer workspace's own carrier) ─────────────
+  // Evaluated BEFORE the init artifact, and independently of it: an existing consumer workspace has
+  // no `packages/quay` tree, so gating this arm on one would make the precise case the arm exists for
+  // unreportable. Each carrier is judged against the SAME requested set (computed from the quay
+  // plugin root this checker runs from) and its model invariant.
+  for (const carrierFile of extraCarriers) {
+    try {
+      const carrierConfig = readProfilesFile(carrierFile);
+      res.modelInvariantViolations.push(...carrierModelInvariantViolations(carrierConfig, `carrier:${carrierFile}`));
+      res.modelInvariantCarriers.push(carrierFile);
+      const present = roleSet(carrierConfig);
+      res.carrierRoleCoverage.push({
+        file: carrierFile,
+        missing: sorted(new Set([...requestedSet].filter((r) => !present.has(r)))),
+      });
+    } catch (e) {
+      // An unreadable carrier is a FAIL for its own arm (the caller named a file and it did not
+      // read), not a NOT-EVALUATED for the whole run: the input exists, it just is not usable.
+      res.carrierRoleCoverage.push({ file: carrierFile, missing: [`<carrier unreadable: ${e instanceof Error ? e.message : String(e)}>`] });
+    }
   }
 
   // ── The REAL init output (A1/A3's object) ──────────────────────────────────────────────────────
@@ -322,18 +391,8 @@ function evaluate(root: string, extraCarriers: string[] = []): Result {
       }
     }
 
-    // ── Explicit `--carrier <file>` inputs (cross-project evidence, e.g. claudecodeui's carrier).
-    for (const carrierFile of extraCarriers) {
-      try {
-        res.modelInvariantViolations.push(...carrierModelInvariantViolations(readProfilesFile(carrierFile), `carrier:${carrierFile}`));
-        res.modelInvariantCarriers.push(carrierFile);
-      } catch (e) {
-        res.modelInvariantViolations.push(
-          `carrier unreadable (${carrierFile}): ${e instanceof Error ? e.message : String(e)}`,
-        );
-        res.modelInvariantCarriers.push(carrierFile);
-      }
-    }
+    // (`--carrier` inputs were evaluated before the init artifact — A4 — so a consumer workspace is
+    // judged even where no Core CLI exists.)
 
     return res;
   } finally {
@@ -378,6 +437,17 @@ function main(argv: string[]): number {
 
   const res = evaluate(root, extraCarriers);
 
+  // ── A4 first: an explicit carrier's missing roles are a FAIL of a named input, never softened by
+  // a NOT-EVALUATED on the init artifact (a consumer workspace that lacks the Core CLI still has a
+  // real, judgeable carrier — that is the whole point of the arm).
+  const carriersMissing = res.carrierRoleCoverage.filter((c) => c.missing.length > 0);
+  if (carriersMissing.length > 0) {
+    const parts = carriersMissing.map((c) => `${c.file} lacks requested role(s): ${c.missing.join(", ")}`);
+    const model = res.modelInvariantViolations.length
+      ? [`single-session-single-model invariant violated: ${res.modelInvariantViolations.join(" | ")}`]
+      : [];
+    return emitFail([...parts, ...model].join("; "), res, { json: asJson });
+  }
   if (res.notEvaluatedReason) {
     return emitNotEvaluated(res.notEvaluatedReason, res, { json: asJson });
   }
@@ -405,6 +475,9 @@ function main(argv: string[]): number {
   if (res.unknownRoles.length) notes.push(`unconsumed by any known consumer: ${res.unknownRoles.join(", ")}`);
   if (res.modelInvariantCarriers.length) {
     notes.push(`single-model invariant green on ${res.modelInvariantCarriers.length} carrier(s)`);
+  }
+  if (res.carrierRoleCoverage.length) {
+    notes.push(`${res.carrierRoleCoverage.length} explicit carrier(s) cover every requested role`);
   }
   return emitPass(
     `init output covers all ${res.requested.length} requested role(s) and matches the shipped carrier` +

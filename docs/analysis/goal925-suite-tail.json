@@ -1,0 +1,2428 @@
+{
+ "schema": "quay.goal925-suite-tail",
+ "schemaVersion": 1,
+ "generatedAt": "2026-12-21T03:53:35.592Z",
+ "generatedBy": "scripts/analysis/goal925-suite-tail.mjs --measure",
+ "task": "gap-goal925-suite-main-tail-accounting",
+ "goalAc": "AC-1031",
+ "window": {
+  "name": "2026-12-20 (UTC+8 calendar day — one complete natural production day)",
+  "start": "2026-12-19T16:00:00.000Z",
+  "end": "2026-12-20T16:00:00.000Z",
+  "localStart": "2026-12-20T00:00:00+08:00",
+  "localEnd": "2026-12-21T00:00:00+08:00",
+  "timezone": "UTC+8",
+  "selection": "round.startedAt ∈ [start, end) — the round is attributed to the day it STARTED in",
+  "why": "a calendar day is a natural production window (not an arbitrary slice of the carrier), and the AC's origin readings reproduce exactly on it; the half-open bound keeps a round starting exactly at midnight in exactly one day"
+ },
+ "definitions": {
+  "percentile": "nearest-rank, index = ceil(p/100*n)−1 clamped to [0,n−1]; an empty sample answers null, never 0",
+  "measured": "a reading is `measured` only when every carrier field it needs is present and the interval arithmetic closes; otherwise it is `not-evaluated` with a NAMED cause and a NULL value",
+  "endSplit": "`end` is partitioned at max(perFile[].endedAtMs) — the last dispatched test-file finish, emitted by the scheduler as `__PERFILE__ … end_ms=<epoch>` — which lies inside the interval because phases[main].end_ms === phases[end].start_ms",
+  "neverFromName": "the phase name `end` and the round's configuration (`buckets`, knobs) are NOT inputs to the classification; only interval arithmetic + the scheduler's per-file evidence are",
+  "schedulerClose": "the scheduler's own total-wall marker (`__OVERHEAD__ scheduler_ms=`) is NOT persisted in the round record, so the sub-second close tick cannot be separated from the test.sh tail and rolls into tail_cleanup_ms (reported, never attributed to either side)"
+ },
+ "semantics": {
+  "anchors": [
+   {
+    "id": "scheduler-main-group-close",
+    "file": "plugin/scripts/suite-scheduler.ts",
+    "pattern": "__OVERHEAD__ ${group}_phase_ms=",
+    "claim": "each group (serial/lowconc/main/heavy) emits its own wall at close; `main_phase_ms` in the round record is this marker's value for the main group — a GROUP wall, not the suite wall"
+   },
+   {
+    "id": "scheduler-total-wall",
+    "file": "plugin/scripts/suite-scheduler.ts",
+    "pattern": "__OVERHEAD__ scheduler_ms=",
+    "claim": "the scheduler's total wall is emitted when every queue has drained — in the tick right after the last finishFile. This marker is NOT persisted in the round record, which is why the scheduler's exact close instant is reported not-evaluated"
+   },
+   {
+    "id": "per-file-end-instant",
+    "file": "plugin/scripts/suite-scheduler.ts",
+    "pattern": "__PERFILE__ duration_ms=",
+    "claim": "every dispatched file (heavy tail included) emits `__PERFILE__ … end_ms=<epoch>` at its finish; the runner projects it into perFile[].endedAtMs — THE boundary the `end` split uses"
+   },
+   {
+    "id": "runner-scheduler-start-boundary",
+    "file": "plugin/scripts/full-suite-runner.ts",
+    "pattern": "schedulerStartRe",
+    "claim": "the runner opens the `main` phase at test.sh's `scheduler: unified group-budget scheduler` marker — so phases[main].start_ms is the scheduler window start"
+   },
+   {
+    "id": "runner-main-end-boundary",
+    "file": "plugin/scripts/full-suite-runner.ts",
+    "pattern": "schedulerMainDoneRe",
+    "claim": "the runner closes `main` and opens `end` at `__OVERHEAD__ main_phase_ms=` (falling back to `scheduler_ms` when main never ran) — so phases[main].end_ms === phases[end].start_ms"
+   },
+   {
+    "id": "runner-phase-finalize",
+    "file": "plugin/scripts/full-suite-runner.ts",
+    "pattern": "phaseAccount?.finalize()",
+    "claim": "the `end` record is closed at suite exit, BEFORE the post-suite journal poll — so end.wall_ms is the real exit-spanning wall of the suite child, not a poll tail"
+   },
+   {
+    "id": "runner-round-main-phase-ms",
+    "file": "plugin/scripts/full-suite-runner.ts",
+    "pattern": "main_phase_ms: phaseMs.main_phase",
+    "claim": "the round record's main_phase_ms is the scheduler's main-group marker value"
+   },
+   {
+    "id": "runner-round-phases",
+    "file": "plugin/scripts/full-suite-runner.ts",
+    "pattern": "phases: phaseAccount.records",
+    "claim": "the round record's phases[] is the accumulator's record sequence (static → main → end)"
+   },
+   {
+    "id": "test-sh-post-scheduler-tail",
+    "file": "scripts/test.sh",
+    "pattern": "full_suite_lock_release",
+    "claim": "after the scheduler child exits test.sh runs the suite tail (namespace sweep, tmux leak scan, slot release) and exits — this is what `tail_cleanup_ms` covers, and it is the ONLY thing after the last test file finishes"
+   }
+  ],
+  "intervalDefinitions": [
+   "main_group_ms = record.main_phase_ms — the scheduler's own main GROUP wall (not the suite wall)",
+   "main_phase_wall_ms = phases[main].wall_ms — scheduler start marker → main-group close",
+   "scheduler_pre_main_ms = main_phase_wall_ms − main_group_ms — scheduler start-up up to the first main dispatch",
+   "end_phase_ms = phases[end].wall_ms — main-group close → suite exit (phaseAccount.finalize())",
+   "tail_execution_ms = max(perFile.end_ms) − phases[main].end_ms — test execution INSIDE `end`",
+   "tail_cleanup_ms = phases[end].end_ms − max(perFile.end_ms) — everything after the last test file finished",
+   "test_execution_ms = max(perFile.end_ms) − min(perFile.start_ms) — the whole scheduler execution span"
+  ]
+ },
+ "sources": {
+  "carrier": ".quay/verification-round.jsonl",
+  "selection": "round.startedAt ∈ [start, end) — the round is attributed to the day it STARTED in",
+  "recordCountInCarrier": 73,
+  "selectedCount": 47,
+  "firstRecordAt": "2026-12-19T16:18:19.120Z",
+  "lastRecordAt": "2026-12-21T02:28:05.661Z",
+  "carrierFile": {
+   "path": ".quay/verification-round.jsonl",
+   "bytes": 12824827,
+   "sha256AtMeasure": "4b14ddfb81c6fbd02e2653e7b830cd35be2e75d5a8e32ac94193d5c8cfea9958"
+  },
+  "extractSha256": "29a6d2b2dea3cd397cec06c3ae7ce8e71b089e15eff539a83d475fba68c392c0",
+  "provenanceNote": "the frozen `rounds` are REAL carrier rows projected to the fields this instrument reads (segments still project perFile to a summary: count / withEndMs / first start / last end / files started|finished after main close). That the projection was extracted without tampering is a human-audited claim — a check without `.quay/` cannot re-read the live carrier."
+ },
+ "rounds": [
+  {
+   "taskId": "gap-meta-ready-pool-apply-overhead-ab-refresh-routine",
+   "runId": "mfi-gap-meta-ready-pool-apply-overhead-ab-refresh-routine-1797696978282-71a9c9",
+   "startedAt": "2026-12-19T16:18:19.120Z",
+   "durationMs": 482985,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 764,
+   "main_phase_ms": 136305,
+   "serial_phase_ms": 54933,
+   "lowconc_phase_ms": 89861,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 23604,
+     "start_ms": 1797697101826,
+     "end_ms": 1797697125430
+    },
+    {
+     "phase": "main",
+     "wall_ms": 174943,
+     "start_ms": 1797697125430,
+     "end_ms": 1797697300373
+    },
+    {
+     "phase": "end",
+     "wall_ms": 281739,
+     "start_ms": 1797697300373,
+     "end_ms": 1797697582112
+    }
+   ],
+   "perFile": {
+    "count": 764,
+    "withEndMs": 764,
+    "firstStartAtMs": 1797697125723,
+    "lastEndAtMs": 1797697575987,
+    "startedAfterMainClose": 28,
+    "finishedAfterMainClose": 28
+   }
+  },
+  {
+   "taskId": "gap-meta-ready-pool-apply-overhead-ab-refresh-routine",
+   "runId": "mfi-gap-meta-ready-pool-apply-overhead-ab-refresh-routine-1797697640641-d9093c",
+   "startedAt": "2026-12-19T16:28:52.172Z",
+   "durationMs": 473957,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 764,
+   "main_phase_ms": 135047,
+   "serial_phase_ms": 54444,
+   "lowconc_phase_ms": 88818,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 22781,
+     "start_ms": 1797697734908,
+     "end_ms": 1797697757689
+    },
+    {
+     "phase": "main",
+     "wall_ms": 173032,
+     "start_ms": 1797697757689,
+     "end_ms": 1797697930721
+    },
+    {
+     "phase": "end",
+     "wall_ms": 275411,
+     "start_ms": 1797697930721,
+     "end_ms": 1797698206132
+    }
+   ],
+   "perFile": {
+    "count": 764,
+    "withEndMs": 764,
+    "firstStartAtMs": 1797697757930,
+    "lastEndAtMs": 1797698203375,
+    "startedAfterMainClose": 28,
+    "finishedAfterMainClose": 28
+   }
+  },
+  {
+   "taskId": "gap-develop-baseline-fix-20261218t0855z",
+   "runId": "mfi-gap-develop-baseline-fix-20261218t0855z-1797698071074-afb43d",
+   "startedAt": "2026-12-19T16:39:25.008Z",
+   "durationMs": 917194,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1220,
+   "main_phase_ms": 156401,
+   "serial_phase_ms": 54908,
+   "lowconc_phase_ms": 88965,
+   "static_phase_ms": 22257,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 32711,
+     "start_ms": 1797698373773,
+     "end_ms": 1797698406484
+    },
+    {
+     "phase": "main",
+     "wall_ms": 218039,
+     "start_ms": 1797698406484,
+     "end_ms": 1797698624523
+    },
+    {
+     "phase": "end",
+     "wall_ms": 657683,
+     "start_ms": 1797698624523,
+     "end_ms": 1797699282206
+    }
+   ],
+   "perFile": {
+    "count": 1220,
+    "withEndMs": 1220,
+    "firstStartAtMs": 1797698406763,
+    "lastEndAtMs": 1797699281065,
+    "startedAfterMainClose": 109,
+    "finishedAfterMainClose": 109
+   }
+  },
+  {
+   "taskId": "gap-routine-architecture-analysis-first-json-object-byte-identical-in-3-files",
+   "runId": "mfi-gap-routine-architecture-analysis-first-json-object-byte-identical-in-3-files-1797698185326-e855ce",
+   "startedAt": "2026-12-19T16:57:07.952Z",
+   "durationMs": 874403,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1144,
+   "main_phase_ms": 147381,
+   "serial_phase_ms": 54498,
+   "lowconc_phase_ms": 89126,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24666,
+     "start_ms": 1797699430726,
+     "end_ms": 1797699455392
+    },
+    {
+     "phase": "main",
+     "wall_ms": 189309,
+     "start_ms": 1797699455392,
+     "end_ms": 1797699644701
+    },
+    {
+     "phase": "end",
+     "wall_ms": 657658,
+     "start_ms": 1797699644701,
+     "end_ms": 1797700302359
+    }
+   ],
+   "perFile": {
+    "count": 1144,
+    "withEndMs": 1144,
+    "firstStartAtMs": 1797699455643,
+    "lastEndAtMs": 1797700299573,
+    "startedAfterMainClose": 109,
+    "finishedAfterMainClose": 109
+   }
+  },
+  {
+   "taskId": "gap-meta-coldstart-warmup-carrier-2",
+   "runId": "mfi-gap-meta-coldstart-warmup-carrier-2-1797699325631-280dc8",
+   "startedAt": "2026-12-19T17:14:31.084Z",
+   "durationMs": 490030,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 764,
+   "main_phase_ms": 137573,
+   "serial_phase_ms": 54972,
+   "lowconc_phase_ms": 88804,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 23962,
+     "start_ms": 1797700473830,
+     "end_ms": 1797700497792
+    },
+    {
+     "phase": "main",
+     "wall_ms": 177042,
+     "start_ms": 1797700497792,
+     "end_ms": 1797700674834
+    },
+    {
+     "phase": "end",
+     "wall_ms": 286283,
+     "start_ms": 1797700674834,
+     "end_ms": 1797700961117
+    }
+   ],
+   "perFile": {
+    "count": 764,
+    "withEndMs": 764,
+    "firstStartAtMs": 1797700498057,
+    "lastEndAtMs": 1797700955357,
+    "startedAfterMainClose": 29,
+    "finishedAfterMainClose": 29
+   }
+  },
+  {
+   "taskId": "gap-meta-goalacfromevidencekey-2",
+   "runId": "mfi-gap-meta-goalacfromevidencekey-2-1797701704485-bc824b",
+   "startedAt": "2026-12-19T17:35:39.960Z",
+   "durationMs": 503270,
+   "state": "red",
+   "reason": "failed",
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 764,
+   "main_phase_ms": 137200,
+   "serial_phase_ms": 54792,
+   "lowconc_phase_ms": 88685,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 23235,
+     "start_ms": 1797701742705,
+     "end_ms": 1797701765940
+    },
+    {
+     "phase": "main",
+     "wall_ms": 175274,
+     "start_ms": 1797701765940,
+     "end_ms": 1797701941214
+    },
+    {
+     "phase": "end",
+     "wall_ms": 302019,
+     "start_ms": 1797701941214,
+     "end_ms": 1797702243233
+    }
+   ],
+   "perFile": {
+    "count": 764,
+    "withEndMs": 764,
+    "firstStartAtMs": 1797701766207,
+    "lastEndAtMs": 1797702237479,
+    "startedAfterMainClose": 30,
+    "finishedAfterMainClose": 30
+   }
+  },
+  {
+   "taskId": "gap-meta-coldstart-carrier-standby-routine-missing",
+   "runId": "mfi-gap-meta-coldstart-carrier-standby-routine-missing-1797701823013-dc77cc",
+   "startedAt": "2026-12-19T17:48:40.186Z",
+   "durationMs": 492447,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 765,
+   "main_phase_ms": 130880,
+   "serial_phase_ms": 54017,
+   "lowconc_phase_ms": 88341,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 23065,
+     "start_ms": 1797702522944,
+     "end_ms": 1797702546009
+    },
+    {
+     "phase": "main",
+     "wall_ms": 168250,
+     "start_ms": 1797702546009,
+     "end_ms": 1797702714259
+    },
+    {
+     "phase": "end",
+     "wall_ms": 298377,
+     "start_ms": 1797702714259,
+     "end_ms": 1797703012636
+    }
+   ],
+   "perFile": {
+    "count": 765,
+    "withEndMs": 765,
+    "firstStartAtMs": 1797702546294,
+    "lastEndAtMs": 1797703006948,
+    "startedAfterMainClose": 29,
+    "finishedAfterMainClose": 29
+   }
+  },
+  {
+   "taskId": "gap-meta-ready-pool-apply-overhead-ab-refresh-routine",
+   "runId": "mfi-gap-meta-ready-pool-apply-overhead-ab-refresh-routine-1797703603101-79b5a1",
+   "startedAt": "2026-12-19T18:07:18.300Z",
+   "durationMs": 496152,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 766,
+   "main_phase_ms": 129872,
+   "serial_phase_ms": 53140,
+   "lowconc_phase_ms": 88256,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 22565,
+     "start_ms": 1797703641073,
+     "end_ms": 1797703663638
+    },
+    {
+     "phase": "main",
+     "wall_ms": 166804,
+     "start_ms": 1797703663638,
+     "end_ms": 1797703830442
+    },
+    {
+     "phase": "end",
+     "wall_ms": 304013,
+     "start_ms": 1797703830442,
+     "end_ms": 1797704134455
+    }
+   ],
+   "perFile": {
+    "count": 766,
+    "withEndMs": 766,
+    "firstStartAtMs": 1797703663876,
+    "lastEndAtMs": 1797704120537,
+    "startedAfterMainClose": 29,
+    "finishedAfterMainClose": 29
+   }
+  },
+  {
+   "taskId": "gap-ac1002-coldstart-carrier-consumer-freshness-guard",
+   "runId": "mfi-gap-ac1002-coldstart-carrier-consumer-freshness-guard-1797707581395-66eb58",
+   "startedAt": "2026-12-19T19:13:38.885Z",
+   "durationMs": 936163,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1223,
+   "main_phase_ms": 156137,
+   "serial_phase_ms": 54290,
+   "lowconc_phase_ms": 88189,
+   "static_phase_ms": 19937,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 30195,
+     "start_ms": 1797707628011,
+     "end_ms": 1797707658206
+    },
+    {
+     "phase": "main",
+     "wall_ms": 216745,
+     "start_ms": 1797707658206,
+     "end_ms": 1797707874951
+    },
+    {
+     "phase": "end",
+     "wall_ms": 680101,
+     "start_ms": 1797707874951,
+     "end_ms": 1797708555052
+    }
+   ],
+   "perFile": {
+    "count": 1223,
+    "withEndMs": 1223,
+    "firstStartAtMs": 1797707658493,
+    "lastEndAtMs": 1797708553870,
+    "startedAfterMainClose": 111,
+    "finishedAfterMainClose": 111
+   }
+  },
+  {
+   "taskId": "gap-meta-pendingadjudication",
+   "runId": "mfi-gap-meta-pendingadjudication-1797707671474-a12a9f",
+   "startedAt": "2026-12-19T19:31:25.412Z",
+   "durationMs": 500381,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 767,
+   "main_phase_ms": 135173,
+   "serial_phase_ms": 53551,
+   "lowconc_phase_ms": 88560,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 23170,
+     "start_ms": 1797708688146,
+     "end_ms": 1797708711316
+    },
+    {
+     "phase": "main",
+     "wall_ms": 172481,
+     "start_ms": 1797708711316,
+     "end_ms": 1797708883797
+    },
+    {
+     "phase": "end",
+     "wall_ms": 301999,
+     "start_ms": 1797708883797,
+     "end_ms": 1797709185796
+    }
+   ],
+   "perFile": {
+    "count": 767,
+    "withEndMs": 767,
+    "firstStartAtMs": 1797708711584,
+    "lastEndAtMs": 1797709180056,
+    "startedAfterMainClose": 30,
+    "finishedAfterMainClose": 30
+   }
+  },
+  {
+   "taskId": "gap-meta-extractrouteddispositiondecisions",
+   "runId": "mfi-gap-meta-extractrouteddispositiondecisions-1797712048957-dba0e1",
+   "startedAt": "2026-12-19T20:28:07.033Z",
+   "durationMs": 511257,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 767,
+   "main_phase_ms": 134407,
+   "serial_phase_ms": 54671,
+   "lowconc_phase_ms": 88925,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24247,
+     "start_ms": 1797712089700,
+     "end_ms": 1797712113947
+    },
+    {
+     "phase": "main",
+     "wall_ms": 171914,
+     "start_ms": 1797712113947,
+     "end_ms": 1797712285861
+    },
+    {
+     "phase": "end",
+     "wall_ms": 312432,
+     "start_ms": 1797712285861,
+     "end_ms": 1797712598293
+    }
+   ],
+   "perFile": {
+    "count": 767,
+    "withEndMs": 767,
+    "firstStartAtMs": 1797712114219,
+    "lastEndAtMs": 1797712592423,
+    "startedAfterMainClose": 31,
+    "finishedAfterMainClose": 31
+   }
+  },
+  {
+   "taskId": "gap-report-carrier-four-states-block-and-surface-witness",
+   "runId": "mfi-gap-report-carrier-four-states-block-and-surface-witness-1797739770822-fee3ab",
+   "startedAt": "2026-12-20T04:10:06.664Z",
+   "durationMs": 688317,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P",
+   "plannedFiles": 681,
+   "main_phase_ms": 100029,
+   "serial_phase_ms": 31039,
+   "lowconc_phase_ms": 89566,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24558,
+     "start_ms": 1797739809412,
+     "end_ms": 1797739833970
+    },
+    {
+     "phase": "main",
+     "wall_ms": 118220,
+     "start_ms": 1797739833970,
+     "end_ms": 1797739952190
+    },
+    {
+     "phase": "end",
+     "wall_ms": 542794,
+     "start_ms": 1797739952190,
+     "end_ms": 1797740494984
+    }
+   ],
+   "perFile": {
+    "count": 681,
+    "withEndMs": 681,
+    "firstStartAtMs": 1797739834253,
+    "lastEndAtMs": 1797740489065,
+    "startedAfterMainClose": 99,
+    "finishedAfterMainClose": 99
+   }
+  },
+  {
+   "taskId": "gap-report-carrier-four-states-block-and-surface-witness",
+   "runId": "mfi-gap-report-carrier-four-states-block-and-surface-witness-1797740546528-209a4a",
+   "startedAt": "2026-12-20T04:24:20.174Z",
+   "durationMs": 679824,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P",
+   "plannedFiles": 681,
+   "main_phase_ms": 96833,
+   "serial_phase_ms": 30396,
+   "lowconc_phase_ms": 89481,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 22611,
+     "start_ms": 1797740662929,
+     "end_ms": 1797740685540
+    },
+    {
+     "phase": "main",
+     "wall_ms": 114427,
+     "start_ms": 1797740685540,
+     "end_ms": 1797740799967
+    },
+    {
+     "phase": "end",
+     "wall_ms": 540034,
+     "start_ms": 1797740799967,
+     "end_ms": 1797741340001
+    }
+   ],
+   "perFile": {
+    "count": 681,
+    "withEndMs": 681,
+    "firstStartAtMs": 1797740685783,
+    "lastEndAtMs": 1797741336946,
+    "startedAfterMainClose": 100,
+    "finishedAfterMainClose": 100
+   }
+  },
+  {
+   "taskId": "gap-ac1005-coldstart-carrier-scheduling-projection",
+   "runId": "mfi-gap-ac1005-coldstart-carrier-scheduling-projection-1797740619010-3c9f90",
+   "startedAt": "2026-12-20T04:38:52.522Z",
+   "durationMs": 506671,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 767,
+   "main_phase_ms": 138917,
+   "serial_phase_ms": 54745,
+   "lowconc_phase_ms": 89039,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 21629,
+     "start_ms": 1797741535287,
+     "end_ms": 1797741556916
+    },
+    {
+     "phase": "main",
+     "wall_ms": 177059,
+     "start_ms": 1797741556916,
+     "end_ms": 1797741733975
+    },
+    {
+     "phase": "end",
+     "wall_ms": 305221,
+     "start_ms": 1797741733975,
+     "end_ms": 1797742039196
+    }
+   ],
+   "perFile": {
+    "count": 767,
+    "withEndMs": 767,
+    "firstStartAtMs": 1797741557193,
+    "lastEndAtMs": 1797742033327,
+    "startedAfterMainClose": 31,
+    "finishedAfterMainClose": 31
+   }
+  },
+  {
+   "taskId": "gap-semantic-report-roles-carrier",
+   "runId": "mfi-gap-semantic-report-roles-carrier-1797743710561-338e24",
+   "startedAt": "2026-12-20T05:16:51.963Z",
+   "durationMs": 920520,
+   "state": "red",
+   "reason": "failed",
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1148,
+   "main_phase_ms": 152249,
+   "serial_phase_ms": 55623,
+   "lowconc_phase_ms": 89868,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 23743,
+     "start_ms": 1797743814681,
+     "end_ms": 1797743838424
+    },
+    {
+     "phase": "main",
+     "wall_ms": 193703,
+     "start_ms": 1797743838424,
+     "end_ms": 1797744032127
+    },
+    {
+     "phase": "end",
+     "wall_ms": 700360,
+     "start_ms": 1797744032127,
+     "end_ms": 1797744732487
+    }
+   ],
+   "perFile": {
+    "count": 1148,
+    "withEndMs": 1148,
+    "firstStartAtMs": 1797743838714,
+    "lastEndAtMs": 1797744726708,
+    "startedAfterMainClose": 113,
+    "finishedAfterMainClose": 113
+   }
+  },
+  {
+   "taskId": "gap-ac1008-coldstart-carrier-isolation-and-preview-projection",
+   "runId": "mfi-gap-ac1008-coldstart-carrier-isolation-and-preview-projection-1797744637877-053507",
+   "startedAt": "2026-12-20T05:37:18.032Z",
+   "durationMs": 484824,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 767,
+   "main_phase_ms": 132326,
+   "serial_phase_ms": 54819,
+   "lowconc_phase_ms": 88864,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 23405,
+     "start_ms": 1797745040774,
+     "end_ms": 1797745064179
+    },
+    {
+     "phase": "main",
+     "wall_ms": 171295,
+     "start_ms": 1797745064179,
+     "end_ms": 1797745235474
+    },
+    {
+     "phase": "end",
+     "wall_ms": 287385,
+     "start_ms": 1797745235474,
+     "end_ms": 1797745522859
+    }
+   ],
+   "perFile": {
+    "count": 767,
+    "withEndMs": 767,
+    "firstStartAtMs": 1797745064456,
+    "lastEndAtMs": 1797745516615,
+    "startedAfterMainClose": 30,
+    "finishedAfterMainClose": 30
+   }
+  },
+  {
+   "taskId": "gap-semantic-report-roles-carrier",
+   "runId": "mfi-gap-semantic-report-roles-carrier-1797745561656-9ebf60",
+   "startedAt": "2026-12-20T05:48:28.016Z",
+   "durationMs": 888906,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1148,
+   "main_phase_ms": 147818,
+   "serial_phase_ms": 55308,
+   "lowconc_phase_ms": 89061,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 22170,
+     "start_ms": 1797745710813,
+     "end_ms": 1797745732983
+    },
+    {
+     "phase": "main",
+     "wall_ms": 189836,
+     "start_ms": 1797745732983,
+     "end_ms": 1797745922819
+    },
+    {
+     "phase": "end",
+     "wall_ms": 674107,
+     "start_ms": 1797745922819,
+     "end_ms": 1797746596926
+    }
+   ],
+   "perFile": {
+    "count": 1148,
+    "withEndMs": 1148,
+    "firstStartAtMs": 1797745733244,
+    "lastEndAtMs": 1797746594178,
+    "startedAfterMainClose": 110,
+    "finishedAfterMainClose": 111
+   }
+  },
+  {
+   "taskId": "gap-meta-runcoldstartcarrierround",
+   "runId": "mfi-gap-meta-runcoldstartcarrierround-1797746782337-977bb7",
+   "startedAt": "2026-12-20T06:08:19.360Z",
+   "durationMs": 488631,
+   "state": "red",
+   "reason": "failed",
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 767,
+   "main_phase_ms": 136446,
+   "serial_phase_ms": 55212,
+   "lowconc_phase_ms": 89538,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24882,
+     "start_ms": 1797746902088,
+     "end_ms": 1797746926970
+    },
+    {
+     "phase": "main",
+     "wall_ms": 175416,
+     "start_ms": 1797746926970,
+     "end_ms": 1797747102386
+    },
+    {
+     "phase": "end",
+     "wall_ms": 285608,
+     "start_ms": 1797747102386,
+     "end_ms": 1797747387994
+    }
+   ],
+   "perFile": {
+    "count": 767,
+    "withEndMs": 767,
+    "firstStartAtMs": 1797746927246,
+    "lastEndAtMs": 1797747382101,
+    "startedAfterMainClose": 29,
+    "finishedAfterMainClose": 29
+   }
+  },
+  {
+   "taskId": "gap-semantic-extractor-role",
+   "runId": "mfi-gap-semantic-extractor-role-1797747721694-5ee2db",
+   "startedAt": "2026-12-20T06:23:57.600Z",
+   "durationMs": 919197,
+   "state": "red",
+   "reason": "failed",
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1149,
+   "main_phase_ms": 156685,
+   "serial_phase_ms": 56419,
+   "lowconc_phase_ms": 90747,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 23544,
+     "start_ms": 1797747840367,
+     "end_ms": 1797747863911
+    },
+    {
+     "phase": "main",
+     "wall_ms": 198754,
+     "start_ms": 1797747863911,
+     "end_ms": 1797748062665
+    },
+    {
+     "phase": "end",
+     "wall_ms": 694136,
+     "start_ms": 1797748062665,
+     "end_ms": 1797748756801
+    }
+   ],
+   "perFile": {
+    "count": 1149,
+    "withEndMs": 1149,
+    "firstStartAtMs": 1797747864213,
+    "lastEndAtMs": 1797748751052,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-profiles-upgrade-roles",
+   "runId": "mfi-gap-profiles-upgrade-roles-1797748493723-7df6d2",
+   "startedAt": "2026-12-20T06:45:47.965Z",
+   "durationMs": 932938,
+   "state": "red",
+   "reason": "failed",
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1149,
+   "main_phase_ms": 154539,
+   "serial_phase_ms": 56033,
+   "lowconc_phase_ms": 89698,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24312,
+     "start_ms": 1797749150778,
+     "end_ms": 1797749175090
+    },
+    {
+     "phase": "main",
+     "wall_ms": 196343,
+     "start_ms": 1797749175090,
+     "end_ms": 1797749371433
+    },
+    {
+     "phase": "end",
+     "wall_ms": 709474,
+     "start_ms": 1797749371433,
+     "end_ms": 1797750080907
+    }
+   ],
+   "perFile": {
+    "count": 1149,
+    "withEndMs": 1149,
+    "firstStartAtMs": 1797749175373,
+    "lastEndAtMs": 1797750075063,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-meta-runcoldstartcarrierround",
+   "runId": "mfi-gap-meta-runcoldstartcarrierround-1797748635177-578470",
+   "startedAt": "2026-12-20T07:08:48.444Z",
+   "durationMs": 524724,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 767,
+   "main_phase_ms": 155724,
+   "serial_phase_ms": 60810,
+   "lowconc_phase_ms": 90398,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24957,
+     "start_ms": 1797750531377,
+     "end_ms": 1797750556334
+    },
+    {
+     "phase": "main",
+     "wall_ms": 197749,
+     "start_ms": 1797750556334,
+     "end_ms": 1797750754083
+    },
+    {
+     "phase": "end",
+     "wall_ms": 299088,
+     "start_ms": 1797750754083,
+     "end_ms": 1797751053171
+    }
+   ],
+   "perFile": {
+    "count": 767,
+    "withEndMs": 767,
+    "firstStartAtMs": 1797750556597,
+    "lastEndAtMs": 1797751050317,
+    "startedAfterMainClose": 30,
+    "finishedAfterMainClose": 30
+   }
+  },
+  {
+   "taskId": "gap-opt-exposure-audit",
+   "runId": "mfi-gap-opt-exposure-audit-1797748803524-c132e0",
+   "startedAt": "2026-12-20T07:19:44.277Z",
+   "durationMs": 948642,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1225,
+   "main_phase_ms": 155117,
+   "serial_phase_ms": 55329,
+   "lowconc_phase_ms": 89660,
+   "static_phase_ms": 23311,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 34144,
+     "start_ms": 1797751193074,
+     "end_ms": 1797751227218
+    },
+    {
+     "phase": "main",
+     "wall_ms": 216299,
+     "start_ms": 1797751227218,
+     "end_ms": 1797751443517
+    },
+    {
+     "phase": "end",
+     "wall_ms": 689405,
+     "start_ms": 1797751443517,
+     "end_ms": 1797752132922
+    }
+   ],
+   "perFile": {
+    "count": 1225,
+    "withEndMs": 1225,
+    "firstStartAtMs": 1797751227516,
+    "lastEndAtMs": 1797752131766,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-meta-requestedroleset",
+   "runId": "mfi-gap-meta-requestedroleset-1797751356783-c26670",
+   "startedAt": "2026-12-20T07:38:06.662Z",
+   "durationMs": 905678,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1148,
+   "main_phase_ms": 155374,
+   "serial_phase_ms": 54031,
+   "lowconc_phase_ms": 89286,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 22512,
+     "start_ms": 1797752289414,
+     "end_ms": 1797752311926
+    },
+    {
+     "phase": "main",
+     "wall_ms": 196161,
+     "start_ms": 1797752311926,
+     "end_ms": 1797752508087
+    },
+    {
+     "phase": "end",
+     "wall_ms": 684257,
+     "start_ms": 1797752508087,
+     "end_ms": 1797753192344
+    }
+   ],
+   "perFile": {
+    "count": 1148,
+    "withEndMs": 1148,
+    "firstStartAtMs": 1797752312209,
+    "lastEndAtMs": 1797753186663,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-ac1012-report-carrier-producer-binding",
+   "runId": "mfi-gap-ac1012-report-carrier-producer-binding-1797754665460-f88868",
+   "startedAt": "2026-12-20T08:20:05.158Z",
+   "durationMs": 907729,
+   "state": "red",
+   "reason": "failed",
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1148,
+   "main_phase_ms": 154686,
+   "serial_phase_ms": 54883,
+   "lowconc_phase_ms": 89458,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 23892,
+     "start_ms": 1797754808014,
+     "end_ms": 1797754831906
+    },
+    {
+     "phase": "main",
+     "wall_ms": 196510,
+     "start_ms": 1797754831906,
+     "end_ms": 1797755028416
+    },
+    {
+     "phase": "end",
+     "wall_ms": 684475,
+     "start_ms": 1797755028416,
+     "end_ms": 1797755712891
+    }
+   ],
+   "perFile": {
+    "count": 1148,
+    "withEndMs": 1148,
+    "firstStartAtMs": 1797754832169,
+    "lastEndAtMs": 1797755709649,
+    "startedAfterMainClose": 111,
+    "finishedAfterMainClose": 111
+   }
+  },
+  {
+   "taskId": "gap-meta-boundedexcerpt",
+   "runId": "mfi-gap-meta-boundedexcerpt-1797755463223-065928",
+   "startedAt": "2026-12-20T08:40:51.103Z",
+   "durationMs": 709018,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P",
+   "plannedFiles": 682,
+   "main_phase_ms": 104207,
+   "serial_phase_ms": 31979,
+   "lowconc_phase_ms": 93123,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24787,
+     "start_ms": 1797756053831,
+     "end_ms": 1797756078618
+    },
+    {
+     "phase": "main",
+     "wall_ms": 123115,
+     "start_ms": 1797756078618,
+     "end_ms": 1797756201733
+    },
+    {
+     "phase": "end",
+     "wall_ms": 558392,
+     "start_ms": 1797756201733,
+     "end_ms": 1797756760125
+    }
+   ],
+   "perFile": {
+    "count": 682,
+    "withEndMs": 682,
+    "firstStartAtMs": 1797756078900,
+    "lastEndAtMs": 1797756754213,
+    "startedAfterMainClose": 100,
+    "finishedAfterMainClose": 100
+   }
+  },
+  {
+   "taskId": "gap-fanin-longitudinal",
+   "runId": "mfi-gap-fanin-longitudinal-1797756220002-1f948f",
+   "startedAt": "2026-12-20T08:55:20.509Z",
+   "durationMs": 945941,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1225,
+   "main_phase_ms": 155925,
+   "serial_phase_ms": 56630,
+   "lowconc_phase_ms": 89471,
+   "static_phase_ms": 23167,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 33780,
+     "start_ms": 1797756929389,
+     "end_ms": 1797756963169
+    },
+    {
+     "phase": "main",
+     "wall_ms": 217633,
+     "start_ms": 1797756963169,
+     "end_ms": 1797757180802
+    },
+    {
+     "phase": "end",
+     "wall_ms": 685652,
+     "start_ms": 1797757180802,
+     "end_ms": 1797757866454
+    }
+   ],
+   "perFile": {
+    "count": 1225,
+    "withEndMs": 1225,
+    "firstStartAtMs": 1797756963468,
+    "lastEndAtMs": 1797757865311,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-develop-baseline-fix-20261220t0545z",
+   "runId": "mfi-gap-develop-baseline-fix-20261220t0545z-1797754665515-d66f4b",
+   "startedAt": "2026-12-20T09:15:51.680Z",
+   "durationMs": 537568,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 768,
+   "main_phase_ms": 130271,
+   "serial_phase_ms": 53650,
+   "lowconc_phase_ms": 88414,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 63998,
+     "start_ms": 1797758154503,
+     "end_ms": 1797758218501
+    },
+    {
+     "phase": "main",
+     "wall_ms": 167639,
+     "start_ms": 1797758218501,
+     "end_ms": 1797758386140
+    },
+    {
+     "phase": "end",
+     "wall_ms": 303111,
+     "start_ms": 1797758386140,
+     "end_ms": 1797758689251
+    }
+   ],
+   "perFile": {
+    "count": 768,
+    "withEndMs": 768,
+    "firstStartAtMs": 1797758218796,
+    "lastEndAtMs": 1797758683493,
+    "startedAfterMainClose": 31,
+    "finishedAfterMainClose": 31
+   }
+  },
+  {
+   "taskId": "gap-ready-supply-profile",
+   "runId": "mfi-gap-ready-supply-profile-1797758853153-7faad2",
+   "startedAt": "2026-12-20T09:29:23.340Z",
+   "durationMs": 945134,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1225,
+   "main_phase_ms": 155023,
+   "serial_phase_ms": 54127,
+   "lowconc_phase_ms": 89199,
+   "static_phase_ms": 23186,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 33662,
+     "start_ms": 1797758972250,
+     "end_ms": 1797759005912
+    },
+    {
+     "phase": "main",
+     "wall_ms": 215524,
+     "start_ms": 1797759005912,
+     "end_ms": 1797759221436
+    },
+    {
+     "phase": "end",
+     "wall_ms": 687042,
+     "start_ms": 1797759221436,
+     "end_ms": 1797759908478
+    }
+   ],
+   "perFile": {
+    "count": 1225,
+    "withEndMs": 1225,
+    "firstStartAtMs": 1797759006215,
+    "lastEndAtMs": 1797759907345,
+    "startedAfterMainClose": 113,
+    "finishedAfterMainClose": 113
+   }
+  },
+  {
+   "taskId": "gap-profiles-upgrade-roles",
+   "runId": "mfi-gap-profiles-upgrade-roles-1797760022555-5ffb72",
+   "startedAt": "2026-12-20T09:49:19.428Z",
+   "durationMs": 930322,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1149,
+   "main_phase_ms": 155418,
+   "serial_phase_ms": 55674,
+   "lowconc_phase_ms": 89453,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24018,
+     "start_ms": 1797760162407,
+     "end_ms": 1797760186425
+    },
+    {
+     "phase": "main",
+     "wall_ms": 196690,
+     "start_ms": 1797760186425,
+     "end_ms": 1797760383115
+    },
+    {
+     "phase": "end",
+     "wall_ms": 706639,
+     "start_ms": 1797760383115,
+     "end_ms": 1797761089754
+    }
+   ],
+   "perFile": {
+    "count": 1149,
+    "withEndMs": 1149,
+    "firstStartAtMs": 1797760186694,
+    "lastEndAtMs": 1797761083992,
+    "startedAfterMainClose": 113,
+    "finishedAfterMainClose": 113
+   }
+  },
+  {
+   "taskId": "gap-ac1009-report-run-recovery-production-carrier",
+   "runId": "mfi-gap-ac1009-report-run-recovery-production-carrier-1797760022634-ee3d99",
+   "startedAt": "2026-12-20T10:07:55.942Z",
+   "durationMs": 920219,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1150,
+   "main_phase_ms": 150424,
+   "serial_phase_ms": 57087,
+   "lowconc_phase_ms": 89883,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24678,
+     "start_ms": 1797761278889,
+     "end_ms": 1797761303567
+    },
+    {
+     "phase": "main",
+     "wall_ms": 193054,
+     "start_ms": 1797761303567,
+     "end_ms": 1797761496621
+    },
+    {
+     "phase": "end",
+     "wall_ms": 699544,
+     "start_ms": 1797761496621,
+     "end_ms": 1797762196165
+    }
+   ],
+   "perFile": {
+    "count": 1150,
+    "withEndMs": 1150,
+    "firstStartAtMs": 1797761303871,
+    "lastEndAtMs": 1797762190184,
+    "startedAfterMainClose": 113,
+    "finishedAfterMainClose": 113
+   }
+  },
+  {
+   "taskId": "gap-suite-resource-profile",
+   "runId": "mfi-gap-suite-resource-profile-1797761580551-d64a4f",
+   "startedAt": "2026-12-20T10:26:02.118Z",
+   "durationMs": 946009,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1227,
+   "main_phase_ms": 154043,
+   "serial_phase_ms": 54659,
+   "lowconc_phase_ms": 88744,
+   "static_phase_ms": 23243,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 32614,
+     "start_ms": 1797762371102,
+     "end_ms": 1797762403716
+    },
+    {
+     "phase": "main",
+     "wall_ms": 214417,
+     "start_ms": 1797762403716,
+     "end_ms": 1797762618133
+    },
+    {
+     "phase": "end",
+     "wall_ms": 689998,
+     "start_ms": 1797762618133,
+     "end_ms": 1797763308131
+    }
+   ],
+   "perFile": {
+    "count": 1227,
+    "withEndMs": 1227,
+    "firstStartAtMs": 1797762404023,
+    "lastEndAtMs": 1797763307002,
+    "startedAfterMainClose": 113,
+    "finishedAfterMainClose": 113
+   }
+  },
+  {
+   "taskId": "gap-resource-gate-impact",
+   "runId": "mfi-gap-resource-gate-impact-1797764096997-d6de1e",
+   "startedAt": "2026-12-20T10:56:28.920Z",
+   "durationMs": 953962,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1227,
+   "main_phase_ms": 156868,
+   "serial_phase_ms": 54848,
+   "lowconc_phase_ms": 89048,
+   "static_phase_ms": 21374,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 31924,
+     "start_ms": 1797764197909,
+     "end_ms": 1797764229833
+    },
+    {
+     "phase": "main",
+     "wall_ms": 217125,
+     "start_ms": 1797764229833,
+     "end_ms": 1797764446958
+    },
+    {
+     "phase": "end",
+     "wall_ms": 695929,
+     "start_ms": 1797764446958,
+     "end_ms": 1797765142887
+    }
+   ],
+   "perFile": {
+    "count": 1227,
+    "withEndMs": 1227,
+    "firstStartAtMs": 1797764230102,
+    "lastEndAtMs": 1797765141054,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-meta-cost-decomposition",
+   "runId": "mfi-gap-meta-cost-decomposition-1797764097093-86113b",
+   "startedAt": "2026-12-20T11:15:04.818Z",
+   "durationMs": 957755,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1227,
+   "main_phase_ms": 166912,
+   "serial_phase_ms": 54382,
+   "lowconc_phase_ms": 88855,
+   "static_phase_ms": 23271,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 34077,
+     "start_ms": 1797765313864,
+     "end_ms": 1797765347941
+    },
+    {
+     "phase": "main",
+     "wall_ms": 227172,
+     "start_ms": 1797765347941,
+     "end_ms": 1797765575113
+    },
+    {
+     "phase": "end",
+     "wall_ms": 687464,
+     "start_ms": 1797765575113,
+     "end_ms": 1797766262577
+    }
+   ],
+   "perFile": {
+    "count": 1227,
+    "withEndMs": 1227,
+    "firstStartAtMs": 1797765348257,
+    "lastEndAtMs": 1797766261321,
+    "startedAfterMainClose": 111,
+    "finishedAfterMainClose": 111
+   }
+  },
+  {
+   "taskId": "gap-ac1012-report-carrier-producer-binding",
+   "runId": "mfi-gap-ac1012-report-carrier-producer-binding-1797766418811-c9e094",
+   "startedAt": "2026-12-20T11:35:47.858Z",
+   "durationMs": 950469,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1150,
+   "main_phase_ms": 168615,
+   "serial_phase_ms": 55484,
+   "lowconc_phase_ms": 91768,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24353,
+     "start_ms": 1797766550776,
+     "end_ms": 1797766575129
+    },
+    {
+     "phase": "main",
+     "wall_ms": 209966,
+     "start_ms": 1797766575129,
+     "end_ms": 1797766785095
+    },
+    {
+     "phase": "end",
+     "wall_ms": 713236,
+     "start_ms": 1797766785095,
+     "end_ms": 1797767498331
+    }
+   ],
+   "perFile": {
+    "count": 1150,
+    "withEndMs": 1150,
+    "firstStartAtMs": 1797766575391,
+    "lastEndAtMs": 1797767483499,
+    "startedAfterMainClose": 111,
+    "finishedAfterMainClose": 111
+   }
+  },
+  {
+   "taskId": "gap-early-gate-net-benefit",
+   "runId": "mfi-gap-early-gate-net-benefit-1797766869732-b99166",
+   "startedAt": "2026-12-20T11:54:50.114Z",
+   "durationMs": 960767,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1227,
+   "main_phase_ms": 165395,
+   "serial_phase_ms": 56213,
+   "lowconc_phase_ms": 88997,
+   "static_phase_ms": 23099,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 33570,
+     "start_ms": 1797767699249,
+     "end_ms": 1797767732819
+    },
+    {
+     "phase": "main",
+     "wall_ms": 226862,
+     "start_ms": 1797767732819,
+     "end_ms": 1797767959681
+    },
+    {
+     "phase": "end",
+     "wall_ms": 691205,
+     "start_ms": 1797767959681,
+     "end_ms": 1797768650886
+    }
+   ],
+   "perFile": {
+    "count": 1227,
+    "withEndMs": 1227,
+    "firstStartAtMs": 1797767733136,
+    "lastEndAtMs": 1797768649662,
+    "startedAfterMainClose": 111,
+    "finishedAfterMainClose": 111
+   }
+  },
+  {
+   "taskId": "gap-prompt-selector-realworld",
+   "runId": "mfi-gap-prompt-selector-realworld-1797768138531-c9d95b",
+   "startedAt": "2026-12-20T12:13:41.503Z",
+   "durationMs": 951947,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1227,
+   "main_phase_ms": 158430,
+   "serial_phase_ms": 54776,
+   "lowconc_phase_ms": 88965,
+   "static_phase_ms": 22136,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 32866,
+     "start_ms": 1797768830419,
+     "end_ms": 1797768863285
+    },
+    {
+     "phase": "main",
+     "wall_ms": 219221,
+     "start_ms": 1797768863285,
+     "end_ms": 1797769082506
+    },
+    {
+     "phase": "end",
+     "wall_ms": 690948,
+     "start_ms": 1797769082506,
+     "end_ms": 1797769773454
+    }
+   ],
+   "perFile": {
+    "count": 1227,
+    "withEndMs": 1227,
+    "firstStartAtMs": 1797768863632,
+    "lastEndAtMs": 1797769772296,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-routine-semantic-dedup-scan-git-spawn-helper-nine-files",
+   "runId": "mfi-gap-routine-semantic-dedup-scan-git-spawn-helper-nine-files-1797769445461-8202c5",
+   "startedAt": "2026-12-20T12:33:58.041Z",
+   "durationMs": 947468,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1150,
+   "main_phase_ms": 159158,
+   "serial_phase_ms": 54453,
+   "lowconc_phase_ms": 88945,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 48324,
+     "start_ms": 1797770040879,
+     "end_ms": 1797770089203
+    },
+    {
+     "phase": "main",
+     "wall_ms": 200283,
+     "start_ms": 1797770089203,
+     "end_ms": 1797770289486
+    },
+    {
+     "phase": "end",
+     "wall_ms": 696026,
+     "start_ms": 1797770289486,
+     "end_ms": 1797770985512
+    }
+   ],
+   "perFile": {
+    "count": 1150,
+    "withEndMs": 1150,
+    "firstStartAtMs": 1797770089549,
+    "lastEndAtMs": 1797770979681,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-early-gate-net-benefit",
+   "runId": "mfi-gap-early-gate-net-benefit-1797768706152-008547",
+   "startedAt": "2026-12-20T12:52:41.498Z",
+   "durationMs": 956392,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1227,
+   "main_phase_ms": 158099,
+   "serial_phase_ms": 54848,
+   "lowconc_phase_ms": 88596,
+   "static_phase_ms": 21603,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 32140,
+     "start_ms": 1797771170360,
+     "end_ms": 1797771202500
+    },
+    {
+     "phase": "main",
+     "wall_ms": 219607,
+     "start_ms": 1797771202500,
+     "end_ms": 1797771422107
+    },
+    {
+     "phase": "end",
+     "wall_ms": 695788,
+     "start_ms": 1797771422107,
+     "end_ms": 1797772117895
+    }
+   ],
+   "perFile": {
+    "count": 1227,
+    "withEndMs": 1227,
+    "firstStartAtMs": 1797771202779,
+    "lastEndAtMs": 1797772116670,
+    "startedAfterMainClose": 111,
+    "finishedAfterMainClose": 111
+   }
+  },
+  {
+   "taskId": "gap-coldstart-carrier-producer-identity-forces-remeasure",
+   "runId": "mfi-gap-coldstart-carrier-producer-identity-forces-remeasure-1797771314809-cf91e5",
+   "startedAt": "2026-12-20T13:11:46.894Z",
+   "durationMs": 506549,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 769,
+   "main_phase_ms": 136922,
+   "serial_phase_ms": 55002,
+   "lowconc_phase_ms": 88966,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24034,
+     "start_ms": 1797772309619,
+     "end_ms": 1797772333653
+    },
+    {
+     "phase": "main",
+     "wall_ms": 175212,
+     "start_ms": 1797772333653,
+     "end_ms": 1797772508865
+    },
+    {
+     "phase": "end",
+     "wall_ms": 304581,
+     "start_ms": 1797772508865,
+     "end_ms": 1797772813446
+    }
+   ],
+   "perFile": {
+    "count": 769,
+    "withEndMs": 769,
+    "firstStartAtMs": 1797772333957,
+    "lastEndAtMs": 1797772807603,
+    "startedAfterMainClose": 30,
+    "finishedAfterMainClose": 30
+   }
+  },
+  {
+   "taskId": "gap-ac1012-report-carrier-producer-binding",
+   "runId": "mfi-gap-ac1012-report-carrier-producer-binding-1797773713305-a92b7b",
+   "startedAt": "2026-12-20T13:37:48.375Z",
+   "durationMs": 937813,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1150,
+   "main_phase_ms": 152357,
+   "serial_phase_ms": 55465,
+   "lowconc_phase_ms": 89245,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24078,
+     "start_ms": 1797773871294,
+     "end_ms": 1797773895372
+    },
+    {
+     "phase": "main",
+     "wall_ms": 193326,
+     "start_ms": 1797773895372,
+     "end_ms": 1797774088698
+    },
+    {
+     "phase": "end",
+     "wall_ms": 717495,
+     "start_ms": 1797774088698,
+     "end_ms": 1797774806193
+    }
+   ],
+   "perFile": {
+    "count": 1150,
+    "withEndMs": 1150,
+    "firstStartAtMs": 1797773895651,
+    "lastEndAtMs": 1797774794609,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-semantic-extractor-role",
+   "runId": "mfi-gap-semantic-extractor-role-1797773713366-63cdc7",
+   "startedAt": "2026-12-20T13:57:08.438Z",
+   "durationMs": 913276,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1151,
+   "main_phase_ms": 154084,
+   "serial_phase_ms": 55295,
+   "lowconc_phase_ms": 89032,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 22861,
+     "start_ms": 1797775031227,
+     "end_ms": 1797775054088
+    },
+    {
+     "phase": "main",
+     "wall_ms": 195406,
+     "start_ms": 1797775054088,
+     "end_ms": 1797775249494
+    },
+    {
+     "phase": "end",
+     "wall_ms": 692224,
+     "start_ms": 1797775249494,
+     "end_ms": 1797775941718
+    }
+   ],
+   "perFile": {
+    "count": 1151,
+    "withEndMs": 1151,
+    "firstStartAtMs": 1797775054374,
+    "lastEndAtMs": 1797775938986,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-routine-semantic-dedup-scan-store-get-accessor-triplicate",
+   "runId": "mfi-gap-routine-semantic-dedup-scan-store-get-accessor-triplicate-1797776243635-609afd",
+   "startedAt": "2026-12-20T14:19:01.895Z",
+   "durationMs": 743875,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P",
+   "plannedFiles": 685,
+   "main_phase_ms": 111023,
+   "serial_phase_ms": 39954,
+   "lowconc_phase_ms": 93894,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 27525,
+     "start_ms": 1797776344820,
+     "end_ms": 1797776372345
+    },
+    {
+     "phase": "main",
+     "wall_ms": 134745,
+     "start_ms": 1797776372345,
+     "end_ms": 1797776507090
+    },
+    {
+     "phase": "end",
+     "wall_ms": 578683,
+     "start_ms": 1797776507090,
+     "end_ms": 1797777085773
+    }
+   ],
+   "perFile": {
+    "count": 685,
+    "withEndMs": 685,
+    "firstStartAtMs": 1797776372902,
+    "lastEndAtMs": 1797777081125,
+    "startedAfterMainClose": 99,
+    "finishedAfterMainClose": 100
+   }
+  },
+  {
+   "taskId": "gap-opt-synthesis-recommendations",
+   "runId": "mfi-gap-opt-synthesis-recommendations-1797776243723-e1f5d4",
+   "startedAt": "2026-12-20T14:34:24.212Z",
+   "durationMs": 1010382,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "full",
+   "plannedFiles": 1228,
+   "main_phase_ms": 185722,
+   "serial_phase_ms": 61599,
+   "lowconc_phase_ms": 90182,
+   "static_phase_ms": 24642,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 35741,
+     "start_ms": 1797777273571,
+     "end_ms": 1797777309312
+    },
+    {
+     "phase": "main",
+     "wall_ms": 252130,
+     "start_ms": 1797777309312,
+     "end_ms": 1797777561442
+    },
+    {
+     "phase": "end",
+     "wall_ms": 713156,
+     "start_ms": 1797777561442,
+     "end_ms": 1797778274598
+    }
+   ],
+   "perFile": {
+    "count": 1228,
+    "withEndMs": 1228,
+    "firstStartAtMs": 1797777309633,
+    "lastEndAtMs": 1797778273411,
+    "startedAfterMainClose": 112,
+    "finishedAfterMainClose": 112
+   }
+  },
+  {
+   "taskId": "gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines",
+   "runId": "mfi-gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines-1797778769958-d18b27",
+   "startedAt": "2026-12-20T15:01:36.727Z",
+   "durationMs": 709077,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P",
+   "plannedFiles": 686,
+   "main_phase_ms": 99981,
+   "serial_phase_ms": 30865,
+   "lowconc_phase_ms": 90316,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24350,
+     "start_ms": 1797778899495,
+     "end_ms": 1797778923845
+    },
+    {
+     "phase": "main",
+     "wall_ms": 118282,
+     "start_ms": 1797778923845,
+     "end_ms": 1797779042127
+    },
+    {
+     "phase": "end",
+     "wall_ms": 563680,
+     "start_ms": 1797779042127,
+     "end_ms": 1797779605807
+    }
+   ],
+   "perFile": {
+    "count": 686,
+    "withEndMs": 686,
+    "firstStartAtMs": 1797778924124,
+    "lastEndAtMs": 1797779599448,
+    "startedAfterMainClose": 100,
+    "finishedAfterMainClose": 100
+   }
+  },
+  {
+   "taskId": "gap-semantic-coldstart-plane-provenance",
+   "runId": "mfi-gap-semantic-coldstart-plane-provenance-1797778770020-f3d30c",
+   "startedAt": "2026-12-20T15:16:32.599Z",
+   "durationMs": 953069,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P+M",
+   "plannedFiles": 1153,
+   "main_phase_ms": 169928,
+   "serial_phase_ms": 60596,
+   "lowconc_phase_ms": 94451,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 25301,
+     "start_ms": 1797779795420,
+     "end_ms": 1797779820721
+    },
+    {
+     "phase": "main",
+     "wall_ms": 216293,
+     "start_ms": 1797779820721,
+     "end_ms": 1797780037014
+    },
+    {
+     "phase": "end",
+     "wall_ms": 708658,
+     "start_ms": 1797780037014,
+     "end_ms": 1797780745672
+    }
+   ],
+   "perFile": {
+    "count": 1153,
+    "withEndMs": 1153,
+    "firstStartAtMs": 1797779821054,
+    "lastEndAtMs": 1797780739646,
+    "startedAfterMainClose": 113,
+    "finishedAfterMainClose": 113
+   }
+  },
+  {
+   "taskId": "gap-goal920-carrier-namespace-and-stale-reading",
+   "runId": "mfi-gap-goal920-carrier-namespace-and-stale-reading-1797781182792-0b88cd",
+   "startedAt": "2026-12-20T15:40:50.109Z",
+   "durationMs": 714669,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "P",
+   "plannedFiles": 688,
+   "main_phase_ms": 106652,
+   "serial_phase_ms": 32822,
+   "lowconc_phase_ms": 91309,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 25070,
+     "start_ms": 1797781252935,
+     "end_ms": 1797781278005
+    },
+    {
+     "phase": "main",
+     "wall_ms": 125629,
+     "start_ms": 1797781278005,
+     "end_ms": 1797781403634
+    },
+    {
+     "phase": "end",
+     "wall_ms": 561147,
+     "start_ms": 1797781403634,
+     "end_ms": 1797781964781
+    }
+   ],
+   "perFile": {
+    "count": 688,
+    "withEndMs": 688,
+    "firstStartAtMs": 1797781278299,
+    "lastEndAtMs": 1797781957603,
+    "startedAfterMainClose": 101,
+    "finishedAfterMainClose": 101
+   }
+  },
+  {
+   "taskId": "gap-routine-semantic-dedup-scan-routine-cli-main-triplicate",
+   "runId": "mfi-gap-routine-semantic-dedup-scan-routine-cli-main-triplicate-1797781182810-32d3c8",
+   "startedAt": "2026-12-20T15:55:47.607Z",
+   "durationMs": 537781,
+   "state": "green",
+   "reason": null,
+   "scope": "worktree",
+   "buckets": "M",
+   "plannedFiles": 772,
+   "main_phase_ms": 144400,
+   "serial_phase_ms": 56277,
+   "lowconc_phase_ms": 89265,
+   "static_phase_ms": null,
+   "phases": [
+    {
+     "phase": "static",
+     "wall_ms": 24827,
+     "start_ms": 1797782150527,
+     "end_ms": 1797782175354
+    },
+    {
+     "phase": "main",
+     "wall_ms": 184128,
+     "start_ms": 1797782175354,
+     "end_ms": 1797782359482
+    },
+    {
+     "phase": "end",
+     "wall_ms": 325909,
+     "start_ms": 1797782359482,
+     "end_ms": 1797782685391
+    }
+   ],
+   "perFile": {
+    "count": 772,
+    "withEndMs": 772,
+    "firstStartAtMs": 1797782175675,
+    "lastEndAtMs": 1797782679504,
+    "startedAfterMainClose": 32,
+    "finishedAfterMainClose": 32
+   }
+  }
+ ],
+ "report": {
+  "coverage": {
+   "carrier": ".quay/verification-round.jsonl",
+   "carrierFirstRecordAt": "2026-12-19T16:18:19.120Z",
+   "carrierLastRecordAt": "2026-12-21T02:28:05.661Z",
+   "coversStart": false,
+   "coversEnd": true,
+   "missingHeadMs": 1099120,
+   "missingTailMs": 0,
+   "roundsInWindow": 47,
+   "roundsIncluded": 47,
+   "roundsSplitMeasured": 47,
+   "roundsExcludedPhase": 0,
+   "roundsExcludedSplit": 0,
+   "state": "measured-partial"
+  },
+  "window": {
+   "name": "2026-12-20 (UTC+8 calendar day — one complete natural production day)",
+   "start": "2026-12-19T16:00:00.000Z",
+   "end": "2026-12-20T16:00:00.000Z",
+   "timezone": "UTC+8",
+   "selection": "round.startedAt ∈ [start, end) — the round is attributed to the day it STARTED in"
+  },
+  "n": 47,
+  "nSplit": 47,
+  "roundsFrozen": 47,
+  "readings": {
+   "total_ms": {
+    "n": 47,
+    "p50": 905678,
+    "p90": 953962,
+    "p95": 957755
+   },
+   "static_phase_wall_ms": {
+    "n": 47,
+    "p50": 24558,
+    "p90": 34077,
+    "p95": 35741
+   },
+   "static_checks_ms": {
+    "n": 12,
+    "p50": 23099,
+    "p90": 23311,
+    "p95": 24642
+   },
+   "static_pre_check_wall_ms": {
+    "n": 12,
+    "p50": 10537,
+    "p90": 10833,
+    "p95": 11099
+   },
+   "main_phase_wall_ms": {
+    "n": 47,
+    "p50": 193326,
+    "p90": 219221,
+    "p95": 226862
+   },
+   "main_group_ms": {
+    "n": 47,
+    "p50": 152249,
+    "p90": 165395,
+    "p95": 168615
+   },
+   "scheduler_pre_main_ms": {
+    "n": 47,
+    "p50": 41272,
+    "p90": 61467,
+    "p95": 61638
+   },
+   "serial_group_ms": {
+    "n": 47,
+    "p50": 54848,
+    "p90": 56630,
+    "p95": 60596
+   },
+   "lowconc_group_ms": {
+    "n": 47,
+    "p50": 89199,
+    "p90": 91309,
+    "p95": 93123
+   },
+   "end_phase_ms": {
+    "n": 47,
+    "p50": 674107,
+    "p90": 708658,
+    "p95": 713156
+   },
+   "tail_execution_ms": {
+    "n": 47,
+    "p50": 671359,
+    "p90": 700877,
+    "p95": 703630
+   },
+   "tail_cleanup_ms": {
+    "n": 47,
+    "p50": 5749,
+    "p90": 6359,
+    "p95": 11584
+   },
+   "test_execution_ms": {
+    "n": 47,
+    "p50": 874302,
+    "p90": 913064,
+    "p95": 916526
+   },
+   "outside_phase_accumulator_ms": {
+    "n": 47,
+    "p50": 2817,
+    "p90": 8984,
+    "p95": 9122
+   }
+  },
+  "endClass": {
+   "scheduler-execution-tail": 47,
+   "scheduler-drain-tail": 0,
+   "post-scheduler-tail-only": 0,
+   "not-evaluated": 0
+  },
+  "shareOfEnd": {
+   "tailExecution": {
+    "n": 47,
+    "p50": 0.991622439391632,
+    "p90": 0.9983240417513329,
+    "p95": 0.9983355675336112
+   },
+   "note": "tail_execution_ms ÷ end_phase_ms per round (nearest-rank quantiles). 1.0 would mean the whole `end` interval is scheduler test execution; 0.0 means none of it is."
+  },
+  "findings": {
+   "state": "measured",
+   "dominantComponentOfEnd": "scheduler-execution",
+   "tailExecutionShareOfEndP50": 0.9959234958248468,
+   "statement": "on 2026-12-20 (UTC+8 calendar day — one complete natural production day), the p50 `end` interval (674107 ms) is 99.6% scheduler test execution (671359 ms, files still being dispatched/finishing after the main group closed) and 0.4% post-scheduler tail (5749 ms, namespace sweep + leak scan + slot release + exit). The phase NAME alone would have attributed the whole interval to cleanup"
+  },
+  "byBucket": {
+   "M": {
+    "n": 15,
+    "nSplit": 15,
+    "total_ms": {
+     "n": 15,
+     "p50": 500381,
+     "p90": 537568,
+     "p95": 537781
+    },
+    "main_group_ms": {
+     "n": 15,
+     "p50": 136305,
+     "p90": 144400,
+     "p95": 155724
+    },
+    "end_phase_ms": {
+     "n": 15,
+     "p50": 301999,
+     "p90": 312432,
+     "p95": 325909
+    },
+    "tail_execution_ms": {
+     "n": 15,
+     "p50": 296234,
+     "p90": 306562,
+     "p95": 320022
+    },
+    "tail_cleanup_ms": {
+     "n": 15,
+     "p50": 5843,
+     "p90": 6244,
+     "p95": 13918
+    }
+   },
+   "P": {
+    "n": 6,
+    "nSplit": 6,
+    "total_ms": {
+     "n": 6,
+     "p50": 709018,
+     "p90": 743875,
+     "p95": 743875
+    },
+    "main_group_ms": {
+     "n": 6,
+     "p50": 100029,
+     "p90": 111023,
+     "p95": 111023
+    },
+    "end_phase_ms": {
+     "n": 6,
+     "p50": 558392,
+     "p90": 578683,
+     "p95": 578683
+    },
+    "tail_execution_ms": {
+     "n": 6,
+     "p50": 552480,
+     "p90": 574035,
+     "p95": 574035
+    },
+    "tail_cleanup_ms": {
+     "n": 6,
+     "p50": 5912,
+     "p90": 7178,
+     "p95": 7178
+    }
+   },
+   "P+M": {
+    "n": 14,
+    "nSplit": 14,
+    "total_ms": {
+     "n": 14,
+     "p50": 920219,
+     "p90": 950469,
+     "p95": 953069
+    },
+    "main_group_ms": {
+     "n": 14,
+     "p50": 154539,
+     "p90": 168615,
+     "p95": 169928
+    },
+    "end_phase_ms": {
+     "n": 14,
+     "p50": 696026,
+     "p90": 713236,
+     "p95": 717495
+    },
+    "tail_execution_ms": {
+     "n": 14,
+     "p50": 690195,
+     "p90": 703630,
+     "p95": 705911
+    },
+    "tail_cleanup_ms": {
+     "n": 14,
+     "p50": 5762,
+     "p90": 11584,
+     "p95": 14832
+    }
+   },
+   "full": {
+    "n": 12,
+    "nSplit": 12,
+    "total_ms": {
+     "n": 12,
+     "p50": 948642,
+     "p90": 960767,
+     "p95": 1010382
+    },
+    "main_group_ms": {
+     "n": 12,
+     "p50": 156401,
+     "p90": 166912,
+     "p95": 185722
+    },
+    "end_phase_ms": {
+     "n": 12,
+     "p50": 689405,
+     "p90": 695929,
+     "p95": 713156
+    },
+    "tail_execution_ms": {
+     "n": 12,
+     "p50": 688249,
+     "p90": 694563,
+     "p95": 711969
+    },
+    "tail_cleanup_ms": {
+     "n": 12,
+     "p50": 1158,
+     "p90": 1256,
+     "p95": 1833
+    }
+   }
+  },
+  "exclusions": {
+   "phase": [],
+   "split": []
+  },
+  "notEvaluated": [
+   {
+    "reading": "scheduler_close_tick_ms",
+    "value": null,
+    "reason": "the scheduler's own total-wall marker (`__OVERHEAD__ scheduler_ms=`) is consumed by the runner but NOT persisted in the round record, so the tick between the last file finish and the scheduler process exit cannot be separated — it lies inside tail_cleanup_ms and is not attributed to cleanup"
+   },
+   {
+    "reading": "namespace_sweep_ms",
+    "value": null,
+    "reason": "test.sh's post-scheduler steps (run-namespace-sweep-kill.mjs, tmux-leak-scan.sh --check, full_suite_lock_release) emit no per-step timing into the round record; their SUM is bounded by tail_cleanup_ms, their split is not-evaluated"
+   },
+   {
+    "reading": "leak_scan_ms",
+    "value": null,
+    "reason": "the tmux leak scan's bounded reap-wait is not instrumented in any carrier the round record carries; it is part of tail_cleanup_ms only as a bound"
+   },
+   {
+    "reading": "lock_release_ms",
+    "value": null,
+    "reason": "slot release emits no duration into the round record; it is inside tail_cleanup_ms, not separately readable"
+   }
+  ]
+ }
+}

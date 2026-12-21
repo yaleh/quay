@@ -581,8 +581,8 @@ const runQueueFields = (): Partial<Pick<SuiteRoundRecord, "procs_running" | "pro
 // SuiteRoundRecord; readScopeConsumedLoad + ScopeConsumedLoadRead at the round-end load capture) and
 // re-exported so the runner's public API surface — and every importer (e.g. full-suite-runner.test.mjs)
 // — is byte-for-byte unchanged.
-import { PhaseDifferentialAccounting, readScopeConsumedLoad, effectiveParallelism, parseSystemdBytesToMb, resolveCgroupV2Dir } from "./suite-accounting.ts";
-import type { PhaseDiffRecord, ScopeConsumedLoadRead } from "./suite-accounting.ts";
+import { PhaseDifferentialAccounting, readScopeConsumedLoad, effectiveParallelism, parseSystemdBytesToMb, resolveCgroupV2Dir, projectRoundMemPeak } from "./suite-accounting.ts";
+import type { PhaseDiffRecord, RoundMemPeakProjection, ScopeConsumedLoadRead } from "./suite-accounting.ts";
 // The suite's host-derived memory envelope reuses THE shared page-aligned `floor(totalmem × fraction)`
 // pure function (⛔ not a second copy — 硬规则 5b). `packages/quay/src/systemd-scope.ts` is a
 // node-builtin-only leaf (the same shared module `driver-runtime.ts` imports for the anchor/serve
@@ -6274,6 +6274,30 @@ export async function run(argv: string[]): Promise<number> {
     ...(plannedResolution.error !== null ? { plannedManifestError: plannedResolution.error.slice(0, 500) } : {}),
     ...(telemetryAttempted ? { oomKill: oomKillReading, telemetry: telemetryUnreadable ? "unknown" : "ok" } : {}),
   };
+  // ── gap-suite-round-mem-peak-mb-projects-journal-not-cgroup ────────────────────────────────────
+  // ONE measurement, ONE projection. The round's memory dimension has exactly one direct reading:
+  // the suite scope cgroup's kernel `memory.peak` (sampled above, landed as `peakBytes` in
+  // suite-memory-evidence-<runId>.json). The journal `Consumed … memory peak` line is a SECOND
+  // derivation of the same quantity, and it was the one this record projected — measured
+  // 2026-12-21: journal 40.7 MB vs the same round's cgroup peak 3,900 MB (96×), 81/81 rounds in a
+  // 27–48 MB band. `projectRoundMemPeak` now takes the cgroup counter; when it is unreadable the
+  // record carries `mem_peak_mb: null` + a NAMED reason and ⛔ never the journal's plausible-looking
+  // number. `mem_peak_source` makes the provenance a VALUE (scope-peak / journal-consumed /
+  // unavailable), so a reader — and the projection checker — can tell a post-fix row from a pre-fix
+  // one instead of replaying old rows through today's contract.
+  const roundMemPeak: RoundMemPeakProjection = projectRoundMemPeak({
+    scopePeakBytes: memoryEvidenceForAugment ? memoryEvidenceForAugment.peakBytes : null,
+    journalMemPeakMb: scopeConsumedLoad?.mem_peak_mb ?? null,
+    scopePeakReason: memoryEvidenceForAugment
+      ? typeof memoryEvidenceForAugment.peakBytes === "number"
+        ? null
+        : memoryEvidenceForAugment.memoryTelemetry?.unavailable?.["memory.peakBytes"] ??
+          (memoryEvidenceForAugment.adapter?.reason ??
+            `the sampler's ${memoryEvidenceForAugment.samples} sample(s) never read the scope cgroup's memory.peak`)
+      : samplerDisabled
+        ? "the suite-memory sampler is disabled on this round (QUAY_TEST_SUITE_MEMORY_SAMPLER=off) — no cgroup peak was measured"
+        : "the suite-memory sampler landed no evidence for this round (it was never stopped, or the run aborted before its reading)",
+  });
   // gap-phase-boundary-differential-accounting — the final phase was CLOSED at suite exit (before
   // the journal poll) and its cpu backfilled from the Consumed total right after the poll (see the
   // `finalize()` / `backfillFinalCpu()` calls above). `phaseAccount.records` below is the finished
@@ -6427,7 +6451,11 @@ export async function run(argv: string[]): Promise<number> {
     ...(scopeConsumedLoad
       ? {
           cpu_time_s: scopeConsumedLoad.cpu_time_s,
-          mem_peak_mb: scopeConsumedLoad.mem_peak_mb,
+          // gap-suite-round-mem-peak-mb-projects-journal-not-cgroup — mem_peak_mb now comes from the
+          // ONE cgroup measurement (see `roundMemPeak` above), NOT from the journal line: the spread
+          // carries {mem_peak_mb, mem_peak_source, mem_peak_reason} together so a value can never be
+          // written without its provenance. The journal's own `mem_peak_mb` is deliberately dropped.
+          ...roundMemPeak,
           swap_peak_mb: scopeConsumedLoad.swap_peak_mb,
           load_read_error: scopeConsumedLoad.load_read_error,
           // gap-verification-round-observability-holes AC4 — the round's effective parallelism

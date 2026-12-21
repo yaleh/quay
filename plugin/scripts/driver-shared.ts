@@ -35,6 +35,11 @@ import { fileURLToPath } from "node:url";
 import { loadProfiles, resolveRole } from "./profile-policy.ts";
 import { readProcCmdlineText } from "../../packages/quay/src/kernel/proc-identity.ts";
 import { escapeRegExp } from "./regex-escape.ts";
+// 例程轮在飞影子（`.quay/routine-round-inflight.json`，gap-meta-deciderefreshdefer）的两个 kernel 叶子：
+// pid 判定只有一份（kernel `pidAlive`），原子写也只有一份（kernel `writeJsonAtomic`）。⛔ 不在这里另写
+// tmp+rename 或第二套 `kill(pid,0)`——本文件对 kernel 的依赖方向恒为 plugin → kernel。
+import { pidAlive } from "../../packages/quay/src/kernel/pid-alive.ts";
+import { writeJsonAtomic } from "../../packages/quay/src/kernel/write-json-atomic.ts";
 
 // ── 控制态 + 身份闸 + MCP 控制面：kernel 侧实现，本文件原样转出 ─────────────────────────────────
 // `export *`（不是逐条列举）是刻意的：逐条列举会在 kernel 新增导出时静默漏掉一个，而调用方拿到的
@@ -513,5 +518,214 @@ export function readDispatchStoreClassified(
     entries,
     live: entries.filter((e) => e.state === "live").length,
     residue: entries.filter((e) => e.state === "residue").length,
+  };
+}
+
+// ── 例程轮的**在飞影子**（.quay/routine-round-inflight.json）─────────────────────────────────────
+//
+// tasks/gap-meta-deciderefreshdefer。缺陷（AC-184 自刷新推迟，gap-anchor-self-refresh-defer-while-
+// inflight，已修好 worker-round 那一半）：推迟判据只读 `.quay/worker-dispatch.json`，而**例程轮**
+// （quality / goal / meta 三个例程型 kind 的 `run()`）**结构上不留** dispatch 记录 ⇒ 一次自刷新会
+// stop 掉全部六个 kind loop，把在飞的例程轮记成 abandon（`drivers.goal.consecutiveFailedRounds=4`、
+// `drivers.meta.lastRoundOutcome=stopped-mid-round`）。硬规则 5b：同一条原则的兄弟实例仍在机制之外。
+//
+// ⛔ 这不是【第二套推迟】：推迟判定仍然只有 `driver-anchor.ts#decideRefreshDefer` 一份，本文件只提供
+// 它的**第二份并列输入**（与 dispatch store 共用同一个预算窗口 `anchor.refresh_defer_max_ms`）。
+//
+// 载体形状（gitignored 运行时状态，与 worker-dispatch.json 同族）：
+//   { schema: "routine-round-inflight/v1", entries: [{kind, routine, pid, startedAtMs}] }
+//   · 写者：`quality-gate-driver.ts#runRoutineWithWatchdog`——三个例程型 kind **共用**的那一处；
+//   · 清除者：**例程自己结算**时（`runP` settle），⛔ 不在「调用方放弃等待」时清：被看门狗放弃的
+//     例程可能还在跑，它正是自刷新会孤儿化的那个东西。
+//   · 读者：`driver-anchor.ts` 的 reconcile（推迟判定）。
+//
+// 三态纪律（硬规则 3b）：文件 `missing` = 本工作区根本没有这个生产者（**not-applicable**，⛔ 不当作
+// 「查过且确无」）；`unreadable` / `malformed` = 读不懂，调用方必须给它一个**独立取值**
+// （`routine-not-evaluated`），⛔ 折成「没有在飞」。`residue`（pid 已死）= 承载者就是这个进程，
+// pid 已死是可证明的「它不在了」⇒ **不**推迟，但计数照发。
+
+/** 载体仓库相对路径。 */
+export const ROUTINE_ROUND_INFLIGHT_REL = ".quay/routine-round-inflight.json";
+
+/** 载体的稳定版本标记（同 worker-dispatch-record/v1 的手法：⛔ 不用字段形状猜版本）。 */
+export const ROUTINE_ROUND_INFLIGHT_SCHEMA = "routine-round-inflight/v1";
+
+/** 一条在飞声明：哪一 kind 的哪一条例程、由哪个进程承载、何时开始。 */
+export interface RoutineRoundInflightRecord {
+  kind: string;
+  routine: string;
+  pid: number;
+  startedAtMs: number;
+}
+
+/** 一条声明的只读判定。`not-evaluated` 只出现在**记录本身结构不可读**时（缺 kind/routine/pid）。 */
+export type RoutineInflightEntryState = "live" | "residue" | "not-evaluated";
+
+export interface RoutineInflightEntry {
+  /** `<kind>:<routine>`——判据点名用的那个值（⛔ 不用数组下标当身份）。 */
+  key: string;
+  record: RoutineRoundInflightRecord | null;
+  state: RoutineInflightEntryState;
+}
+
+export interface RoutineInflightReading {
+  /** 文件级判定：ok = 读到了并逐条判过；not-evaluated = 缺失/不可读/解析失败（⛔ 不是「无在飞」）。 */
+  status: "ok" | "not-evaluated";
+  /** 未评估的成因（status === "ok" 时为 "ok"）——枚举，⛔ 不与 status 共用一个布尔。 */
+  fileState: "ok" | "missing" | "unreadable" | "malformed";
+  file: string;
+  entries: RoutineInflightEntry[];
+  /** 便捷计数（从 entries 派生，⛔ 不另存第二份判定）。 */
+  live: number;
+  residue: number;
+  /** 在飞例程的点名清单（`<kind>:<routine>`，去重排序）。空数组 = **评估过**、确无在飞。 */
+  liveNames: string[];
+}
+
+/** 载体的绝对路径。 */
+export function routineRoundInflightFile(root: string): string {
+  return path.join(root, ROUTINE_ROUND_INFLIGHT_REL);
+}
+
+/** 读载体的原始 entries；`null` = 读不懂（缺失 / 不可读 / 解析失败 / 形状不对）。内部用，公开读者走
+ *  `readRoutineInflightClassified`（三态）。 */
+function readRoutineInflightRaw(file: string): RoutineRoundInflightRecord[] | null {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const raw = (parsed as { entries?: unknown }).entries;
+  if (!Array.isArray(raw)) return null;
+  const out: RoutineRoundInflightRecord[] = [];
+  for (const e of raw) {
+    if (!e || typeof e !== "object" || Array.isArray(e)) continue;
+    const v = e as Partial<RoutineRoundInflightRecord>;
+    // 结构不可读的条目在读侧单独判 `not-evaluated`（写侧不制造这种条目）。
+    out.push({
+      kind: typeof v.kind === "string" ? v.kind : "",
+      routine: typeof v.routine === "string" ? v.routine : "",
+      pid: typeof v.pid === "number" && Number.isFinite(v.pid) ? v.pid : 0,
+      startedAtMs: typeof v.startedAtMs === "number" && Number.isFinite(v.startedAtMs) ? v.startedAtMs : 0,
+    });
+  }
+  return out;
+}
+
+/** 声明一条在飞例程（写侧唯一入口之一）。同 (kind, routine, pid) 的旧声明被替换 ⇒ 幂等。
+ *  写失败 fail-soft（与 dispatch store 同口径）：载体是**观测/推迟输入**，写不进去不该炸掉例程本身；
+ *  代价（一次自刷新可能看不见它）由调用方预算封顶。 */
+export function markRoutineRoundInflight(
+  root: string,
+  input: { kind: string; routine: string; pid?: number; startedAtMs?: number },
+): void {
+  const file = routineRoundInflightFile(root);
+  const pid = typeof input.pid === "number" && Number.isFinite(input.pid) ? input.pid : process.pid;
+  const startedAtMs =
+    typeof input.startedAtMs === "number" && Number.isFinite(input.startedAtMs) ? input.startedAtMs : Date.now();
+  const existing = readRoutineInflightRaw(file) ?? [];
+  const next = existing.filter((e) => !(e.kind === input.kind && e.routine === input.routine && e.pid === pid));
+  next.push({ kind: input.kind, routine: input.routine, pid, startedAtMs });
+  try {
+    writeJsonAtomic(file, { schema: ROUTINE_ROUND_INFLIGHT_SCHEMA, entries: next });
+  } catch {
+    /* see the fail-soft note above */
+  }
+}
+
+/** 清掉**自己**那条在飞声明（例程结算时由承载它的进程调用）。`pid` 参与匹配：别的进程写的同
+ *  (kind, routine) 声明不是我们的，⛔ 不清。文件缺失/读不懂 ⇒ no-op（不制造 spurious 空文件）。 */
+export function clearRoutineRoundInflight(
+  root: string,
+  input: { kind: string; routine: string; pid?: number },
+): void {
+  const file = routineRoundInflightFile(root);
+  const existing = readRoutineInflightRaw(file);
+  if (existing === null) return;
+  const pid = typeof input.pid === "number" && Number.isFinite(input.pid) ? input.pid : process.pid;
+  const next = existing.filter((e) => !(e.kind === input.kind && e.routine === input.routine && e.pid === pid));
+  if (next.length === existing.length) return;
+  try {
+    writeJsonAtomic(file, { schema: ROUTINE_ROUND_INFLIGHT_SCHEMA, entries: next });
+  } catch {
+    /* see markRoutineRoundInflight */
+  }
+}
+
+/** 只读地把载体判成三态（anchor 推迟判定的【唯一入口】）。缺失 / 不可读 / 解析失败 ⇒ status
+ *  "not-evaluated"（entries 为 []，⛔ 不与「读到空表」同形——后者 status "ok" 且 entries []）。 */
+export function readRoutineInflightClassified(root: string): RoutineInflightReading {
+  const file = routineRoundInflightFile(root);
+  const unreadable = (fileState: "missing" | "unreadable" | "malformed"): RoutineInflightReading => ({
+    status: "not-evaluated",
+    fileState,
+    file,
+    entries: [],
+    live: 0,
+    residue: 0,
+    liveNames: [],
+  });
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    const code = e && typeof e === "object" && "code" in e ? String((e as { code?: unknown }).code) : "";
+    return unreadable(code === "ENOENT" ? "missing" : "unreadable");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return unreadable("malformed");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return unreadable("malformed");
+  const raw = (parsed as { entries?: unknown }).entries;
+  if (!Array.isArray(raw)) return unreadable("malformed");
+  const entries: RoutineInflightEntry[] = [];
+  for (const e of raw) {
+    if (!e || typeof e !== "object" || Array.isArray(e)) {
+      entries.push({ key: "<malformed>", record: null, state: "not-evaluated" });
+      continue;
+    }
+    const v = e as Partial<RoutineRoundInflightRecord>;
+    const kind = typeof v.kind === "string" && v.kind.length > 0 ? v.kind : null;
+    const routine = typeof v.routine === "string" && v.routine.length > 0 ? v.routine : null;
+    const pid = typeof v.pid === "number" && Number.isFinite(v.pid) && v.pid > 0 ? v.pid : null;
+    if (kind === null || routine === null || pid === null) {
+      entries.push({
+        key: `${kind ?? "<unknown>"}:${routine ?? "<unknown>"}`,
+        record: null,
+        state: "not-evaluated",
+      });
+      continue;
+    }
+    entries.push({
+      key: `${kind}:${routine}`,
+      record: {
+        kind,
+        routine,
+        pid,
+        startedAtMs: typeof v.startedAtMs === "number" && Number.isFinite(v.startedAtMs) ? v.startedAtMs : 0,
+      },
+      state: pidAlive(pid) ? "live" : "residue",
+    });
+  }
+  const live = entries.filter((e) => e.state === "live");
+  return {
+    status: "ok",
+    fileState: "ok",
+    file,
+    entries,
+    live: live.length,
+    residue: entries.filter((e) => e.state === "residue").length,
+    liveNames: [...new Set(live.map((e) => e.key))].sort(),
   };
 }

@@ -700,6 +700,9 @@ test("JUDGE2(e) — `（待外部）` / 外层验证 leftovers read CLEAN (the f
 //   AC2(l) a bare shell ASSIGNMENT is structurally exit 0 (硬规则 4) ⇒ `not-evaluated`, never
 //          `unpark-passed`; and a genuine check still reads `unpark-still-blocked` in the SAME run,
 //          so the repair cannot be faked by never reporting a pass.
+//   AC2(m) a marker on a TERMINAL task (done/superseded) is RESIDUE: counted in `parked_total`, named
+//          in `terminal_markers`, never evaluated, never an actionable entry — while a live task with
+//          the SAME passing check is still reported (tasks/gap-meta-parkedunparkstate).
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 
 /** Write a fixture task carrying a LINE-START `**PARKED` marker plus an optional declaration block. */
@@ -1027,14 +1030,77 @@ test("AC2(l) — a bare shell ASSIGNMENT exits 0 by construction (硬规则 4): 
   }
 });
 
+test("AC2(m) — a TERMINAL task's stale marker is COUNTED but never evaluated or reported (tasks/gap-meta-parkedunparkstate)", () => {
+  // THE DEFECT THIS PINS: the population is selected by the line-start marker alone, which says nothing
+  // about status. A `done` task whose marker was never deleted therefore sat in `entries` forever as an
+  // actionable `unpark-passed`, and the only remedy the reading offered was 「a person should delete
+  // that marker」. Measured 2026-12-21T04:44:07Z (parking.parked.entries):
+  // `gap-ac255-worker-kind-explicit-stop-never-resumed` — status `done`, state `unpark-passed` — every
+  // round. A terminal task can never be dispatched again, so its park cannot be cleared by anybody.
+  const root = makeRoot("unpark-terminal");
+  try {
+    // Both carry the byte-identical declaration, and `true` PASSES in both cases: the ONLY difference
+    // is the status. A detector that keyed on the command could not separate them (the split must come
+    // from the status layer, not from the declaration).
+    const declaration = "- **unpark 检查（只读、可直接跑）**：`true`";
+    writeParkedTask(root, "gap-fixture-done-parked", { status: "done", declaration });
+    writeParkedTask(root, "gap-fixture-superseded-parked", { status: "superseded", declaration });
+    writeParkedTask(root, "gap-fixture-live-parked", { status: "todo", declaration });
+    const out = readBoard(root).parked;
+
+    // ① Nothing is silently dropped: every marker-carrying task is still counted, and the terminal ones
+    //    are NAMED (枚举，不布尔 — a bare count nobody can act on is not a reading).
+    assert.equal(out.parked_total, 3, `every PARKED task stays counted: ${JSON.stringify(out)}`);
+    assert.deepEqual(
+      out.terminal_markers.map((t) => `${t.id}:${t.status}`),
+      ["gap-fixture-done-parked:done", "gap-fixture-superseded-parked:superseded"],
+      `terminal markers are named with their status: ${JSON.stringify(out.terminal_markers)}`,
+    );
+    assert.equal(
+      out.tasks.length + out.terminal_markers.length,
+      out.parked_total,
+      "the evaluated population + the terminal residue partition parked_total",
+    );
+    // ② ⛔ Neither terminal task gets a VERDICT — the check was never run for them.
+    for (const id of ["gap-fixture-done-parked", "gap-fixture-superseded-parked"]) {
+      assert.equal(out.tasks.find((x) => x.id === id), undefined, `${id} must not be evaluated at all`);
+      assert.ok(!out.entries.some((e) => e.id === id), `${id} must never be an actionable entry`);
+    }
+    // ③ The negative control IN THE SAME RUN: the live task with the SAME passing check IS reported —
+    //    so the repair cannot be faked by blanket suppression (硬规则 4: the arm must still be able to
+    //    fire, or its silence proves nothing).
+    assert.deepEqual(out.entries.map((e) => e.id), ["gap-fixture-live-parked"], `only the live task is actionable: ${JSON.stringify(out.entries)}`);
+    assert.equal(out.entries[0].status, "todo");
+    assert.equal(out.counts["unpark-passed"], 1, "counts bucket the EVALUATED population only");
+    assert.equal(
+      Object.values(out.counts).reduce((a, b) => a + b, 0),
+      out.tasks.length,
+      "the four states partition the evaluated population",
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("AC2(j) — the REAL store: the PARKED arm partitions the population and reports only re-run-green checks", (t) => {
   const out = readBoard(REPO_ROOT).parked;
   assert.equal(out.evaluated, true, "the real repo has a tasks/ dir");
+  // The population is partitioned by the EVALUATED tasks (four states) PLUS the terminal residue —
+  // ⛔ parked_total alone, which would let a terminal task vanish from the counts unnoticed.
+  assert.equal(
+    Object.values(out.counts).reduce((a, b) => a + b, 0) + out.terminal_markers.length,
+    out.parked_total,
+    `counts + terminal_markers must partition the PARKED store: ${JSON.stringify(out.counts)} + ${out.terminal_markers.length} vs ${out.parked_total}`,
+  );
   assert.equal(
     Object.values(out.counts).reduce((a, b) => a + b, 0),
-    out.parked_total,
-    `the four states partition the PARKED store: ${JSON.stringify(out.counts)} vs ${out.parked_total}`,
+    out.tasks.length,
+    "the four states partition the evaluated population",
   );
+  for (const m of out.terminal_markers) {
+    assert.ok(m.status === "done" || m.status === "superseded", `only a terminal status may be parked as residue: ${JSON.stringify(m)}`);
+    assert.ok(!out.entries.some((e) => e.id === m.id), `a terminal task is never an actionable entry: ${m.id}`);
+  }
   assert.equal(out.entries.length, out.counts["unpark-passed"]);
   for (const e of out.entries) {
     assert.ok(e.command, `a reported PARKED task must carry the command that passed: ${JSON.stringify(e)}`);

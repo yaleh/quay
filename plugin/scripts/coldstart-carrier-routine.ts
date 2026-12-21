@@ -26,11 +26,37 @@
 //   ① a malformed `loop.coldstart_carrier:` section        ⇒ `failed`, zero run
 //   ② `enabled:false` (kill switch)                        ⇒ `not-evaluated:disabled`, zero run
 //   ③ halted                                               ⇒ `not-evaluated`, zero run
-//   ④ the carrier is a real measurement, YOUNGER than the interval and DECLARES THIS routine's
-//      cadence (`producerBinding.intervalMinutes`)          ⇒ `verified`, action `current`, zero run
+//   ④ the carrier is a real measurement, YOUNGER than the interval, DECLARES THIS routine's cadence
+//      (`producerBinding.intervalMinutes`), AND its `producerBinding.producerSha` IS the producer on
+//      disk (the `git hash-object` of the very module this routine would run, read AT THIS ROUND)
+//                                                           ⇒ `verified`, action `current`, zero run
 //      (somebody else's `--run` already refreshed it; a second 55s / 2-model-call protocol buys
 //       nothing)
-//   ⑤ inside the durable window                             ⇒ `not-evaluated:not-due`, zero run
+//      ⛔ age + cadence alone are NOT sufficient (task gap-meta-runcoldstartcarrierround): a carrier
+//      produced by OLDER code stays young, evaluated and cadence-declaring for a whole interval, so
+//      the round would answer 「the mechanism keeps this current」 while the readings every criterion
+//      evaluates were measured by code that no longer exists. The identity is read through the
+//      producer's OWN `readProducerSha` (ONE definition of the hash — ⛔ not a second `git hash-object`
+//      call site here). A carrier whose declared sha is missing, unreadable, or different from the
+//      producer on disk FALLS THROUGH to the due/run path: identity unproven is not identity
+//      confirmed (硬规则 3b), and the mismatch stays observable as `producerShaMatches:false` in the
+//      Fact.
+//   ⑤ inside the durable window, UNLESS the producer identity is a NEW observation
+//                                                           ⇒ `not-evaluated:not-due`, zero run
+//      THE STATE-CHANGE BYPASS (AC-1023, task gap-coldstart-carrier-producer-identity-forces-
+//      remeasure): a `mismatch` / `carrier-unbound` identity reading is a STATE CHANGE, so the FIRST
+//      time a given reading (state + declared sha + on-disk sha) is seen it bypasses ⑤ ONCE and the
+//      round re-measures. Without it the mismatch ④b just measured is discarded by a pure interval
+//      gate — measured 2026-12-20 on the production carrier: `producerSha` `1f5687…` vs on-disk
+//      `cad127…` (mismatch since 05:09Z), last attempt 1060m earlier, 1440m still to wait ⇒ every
+//      round answers `not-due` and the stale carrier stays unjudgeable for ~13.5h. The signature is
+//      stamped next to the attempt, so the SAME reading never bypasses twice: a persistently failing
+//      producer still costs at most ONE extra spawn per new producer blob (the AC-977 discipline).
+//      The SAME identity reading also feeds the routine's SECOND due clock (`RoutineSpec.forceDue`):
+//      the driver invokes a routine only when its interval says so, so a bypass living only inside
+//      the round body is UNREACHABLE in production (the measured 8.5h zero-re-measure defect, task
+//      gap-goal918-carrier-remeasure-invocation-interval-gate). The predicate spawns no producer and
+//      writes nothing.
 //   ⑥ invoke the producer once, then read the carrier back:
 //        · the invocation throws                             ⇒ `failed:<the error>`
 //        · the producer wrote nothing (its own NOT-EVALUATED arm — CLI exit 3)
@@ -87,10 +113,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { isDue } from "./routine-scheduler.ts";
-import { stampFactOutcome, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+import { stampFactOutcome, type Fact, type RoutineForceDueReading, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
-import { isDirectEntry, parseArgs as baseParseArgs, helpExit } from "./gate-script-base.ts";
+import { isDirectEntry, makeRoutineFact, runRoutineRoundCli } from "./gate-script-base.ts";
 import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
+// The durable window's producer-identity state-change helpers (task gap-goal918-producer-identity-
+// bypasses-durable-window, AC-977). IMPORTED, ⛔ never copied: the read-modify-write of the two
+// `@producer_identity` keys has ONE implementation, and each routine passes its OWN name explicitly
+// (their defaults bind to the sibling's name at definition time).
+import {
+  producerIdentityBypassesWindow,
+  readProducerIdentityAttempt,
+  recordProducerIdentityAttempt,
+} from "./throughput-ab-refresh-routine.ts";
 import type { ColdstartOptions, ColdstartRead, ColdstartResult } from "./coldstart-warmup-carrier.ts";
 
 /** The routine's name — ONE key in `.quay/routine-last-run.json` (a shared map; names never collide). */
@@ -147,6 +182,19 @@ export async function invokeProducer(
 export async function readProducerCarrier(root: string): Promise<ColdstartRead> {
   const producer = await producerModule();
   return producer.readColdstartCarrier(root);
+}
+
+/** The producer's identity ON DISK, read at THIS round — through the producer's OWN
+ *  `readProducerSha` (the ONE site that knows what `producerSha` means: `git hash-object` of the
+ *  producer module; ⛔ not a second hash expression here, which would drift the moment the binding
+ *  changes). The hash is of the module THIS routine imports — i.e. exactly the file a run at the end
+ *  of this round would execute — so 「same producer」 compares the CODE, not a path.
+ *
+ *  `sha:null` (git could not run / exited non-zero / printed something that is not a 40-hex blob id)
+ *  is NOT 「no producer」 and NOT 「matches」: gate ④ refuses to answer `current` on it (硬规则 3b/6). */
+export async function producerIdentityOnDisk(): Promise<{ sha: string | null; reason: string | null }> {
+  const producer = await producerModule();
+  return producer.readProducerSha();
 }
 
 // ── config: `.quay/config.yml` `loop.coldstart_carrier:` (the OPTIONAL tuning/kill-switch face) ──
@@ -262,6 +310,88 @@ function declaredInterval(read: ColdstartRead): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+// ── THE PRODUCER IDENTITY — ONE READING, THREE GATES ────────────────────────────────────────────
+// `producerBinding.producerSha` is a claim about the PAST. The carrier is still young,
+// `evaluated:true` and cadence-declaring for a whole interval AFTER the producer source changes, so
+// this is the only reading that separates 「this mechanism measured it」 from 「the readings were
+// measured by a producer that is no longer on disk」. ONE function answers it, and all THREE gates
+// that must agree read it: ④b's `current` verdict, ⑤'s durable-window bypass, and the driver's
+// `forceDue` second clock. A second copy would let 「forced」 and 「the round's own verdict」 disagree
+// (硬规则 5b); a second `git hash-object` site would drift the moment the binding changed.
+//
+// FOUR values, never a boolean (硬规则 3): `unavailable` (the carrier cannot be read, or the
+// producer on disk cannot be hashed) is NEITHER a match NOR a mismatch — it must never fabricate a
+// due-ness, and 「could not judge」 must stay readable as its own shape (硬规则 3b).
+export type ColdstartProducerIdentityState = "match" | "mismatch" | "carrier-unbound" | "unavailable";
+
+export interface ColdstartProducerIdentityReading {
+  state: ColdstartProducerIdentityState;
+  /** The sha the carrier CLAIMS; `null` unless the document declares a string. */
+  declaredSha: string | null;
+  /** The sha of the producer on disk AT THIS ROUND; `null` = it could not be read. */
+  onDiskSha: string | null;
+  /** WHY this is not a match — `null` ONLY for `match`. */
+  reason: string | null;
+}
+
+/** THE ONE identity reading. `known` is the carrier this round ALREADY read (⛔ never a second disk
+ *  read per gate); the on-disk side comes through the producer's OWN `readProducerSha` (default
+ *  `producerIdentityOnDisk`) — ⛔ no second `git hash-object` call site here. Never throws: an
+ *  unreadable carrier or an unhashable producer is the `unavailable` VALUE. */
+export async function readColdstartProducerIdentity(
+  root: string,
+  readCarrierFn: (root: string) => Promise<ColdstartRead>,
+  readProducerShaFn: () => Promise<{ sha: string | null; reason: string | null }>,
+  known?: ColdstartRead,
+): Promise<ColdstartProducerIdentityReading> {
+  let carrier: ColdstartRead;
+  try {
+    carrier = known ?? (await readCarrierFn(root));
+  } catch (e) {
+    return { state: "unavailable", declaredSha: null, onDiskSha: null, reason: `the carrier could not be read — ${(e as Error).message}` };
+  }
+  if (carrier.state !== "ok" || carrier.carrier === null) {
+    return {
+      state: "unavailable", declaredSha: null, onDiskSha: null,
+      reason: `the carrier is ${carrier.state} — its producer binding cannot be read (${carrier.reason ?? "no reason recorded"})`,
+    };
+  }
+  const declaredRaw = carrier.carrier.producerBinding?.producerSha;
+  const declared = typeof declaredRaw === "string" ? declaredRaw : null;
+  let onDisk: { sha: string | null; reason: string | null };
+  try {
+    onDisk = await readProducerShaFn();
+  } catch (e) {
+    return { state: "unavailable", declaredSha: declared, onDiskSha: null, reason: `the producer identity could not be read — ${(e as Error).message}` };
+  }
+  // Identity unproven is not identity confirmed: an unreadable producer hash is UNAVAILABLE even
+  // when the carrier claims nothing (硬规则 3b).
+  if (onDisk.sha === null) {
+    return { state: "unavailable", declaredSha: declared, onDiskSha: null, reason: onDisk.reason ?? "the producer on disk could not be hashed" };
+  }
+  if (declared === null) {
+    return { state: "carrier-unbound", declaredSha: null, onDiskSha: onDisk.sha, reason: `the carrier declares no producerBinding.producerSha (the producer on disk is ${onDisk.sha})` };
+  }
+  if (declared === onDisk.sha) return { state: "match", declaredSha: declared, onDiskSha: onDisk.sha, reason: null };
+  return { state: "mismatch", declaredSha: declared, onDiskSha: onDisk.sha, reason: `the carrier declares producerSha=${declared} but the producer on disk is ${onDisk.sha}` };
+}
+
+/** Does this identity reading force a re-measure? ⛔ `unavailable` does NOT: 「could not judge」 is
+ *  never 「the producer changed」 (硬规则 3b), so it falls back to the interval exactly as before. */
+export function coldstartProducerIdentityForcesRemeasure(state: ColdstartProducerIdentityState): boolean {
+  return state === "mismatch" || state === "carrier-unbound";
+}
+
+/** The signature of an identity reading that FORCES a re-measure: the state plus BOTH shas.
+ *  `null` ⇔ it does not force (so there is no bypass to stamp). Either side moving — a new producer
+ *  blob on disk, or a carrier re-declaring a different sha — is a NEW observation and bypasses ⑤
+ *  once. ⛔ NOT one key per blob: the value is stored in the two BOUNDED keys owned by
+ *  `recordProducerIdentityAttempt` (shared with the sibling, one implementation). */
+export function coldstartProducerIdentitySignature(reading: ColdstartProducerIdentityReading): string | null {
+  if (!coldstartProducerIdentityForcesRemeasure(reading.state)) return null;
+  return `producerIdentity=${reading.state} declared=${String(reading.declaredSha)} onDisk=${String(reading.onDiskSha)}`;
+}
+
 // ── the round ────────────────────────────────────────────────────────────────────────────────────
 
 export interface ColdstartCarrierRunOptions {
@@ -278,9 +408,11 @@ export interface ColdstartCarrierRunOptions {
   /** Merged into the DEFAULT producer invocation only (a test seam; production passes none). */
   producerOptions?: Partial<ColdstartOptions>;
   readCarrier?: (root: string) => Promise<ColdstartRead>;
+  /** Seam for the producer identity on disk (default: the producer's own `readProducerSha`). */
+  readProducerSha?: () => Promise<{ sha: string | null; reason: string | null }>;
 }
 
-const fact = (state: Fact["state"], value: Record<string, unknown>, reason: string): Fact => ({ name: ROUTINE_NAME, value, state, reason });
+const fact = makeRoutineFact(ROUTINE_NAME);
 
 function lastRunPathOf(opts: ColdstartCarrierRunOptions): string {
   return opts.lastRunPath ?? path.join(opts.root, ROUTINE_LAST_RUN_REL);
@@ -295,6 +427,7 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
   const root = opts.root;
   const runProducer = opts.runProducer ?? ((r: string, minutes: number) => invokeProducer(r, minutes, opts.producerOptions ?? {}));
   const readCarrierFn = opts.readCarrier ?? readProducerCarrier;
+  const readProducerShaFn = opts.readProducerSha ?? producerIdentityOnDisk;
   const read = opts.read;
   const base: Record<string, unknown> = {
     enabled: read.config?.enabled === true,
@@ -321,11 +454,25 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
   const before = await readCarrierFn(root);
   const ageMs = carrierAgeMs(before, started);
   const intervalMs = read.config.intervalMinutes * MINUTE_MS;
-  const windowFact = {
+  // ④b THE PRODUCER'S IDENTITY, READ NOW — ONCE. Every gate below reads THIS one reading, so ④b's
+  //     verdict, ⑤'s bypass and the driver's `forceDue` predicate can never disagree. The carrier's
+  //     `producerSha` is a claim about the past; a carrier written by OLDER code is still young,
+  //     still `evaluated:true` and still declares this cadence, so only this comparison separates
+  //     「this mechanism measured it」 from 「the measurements are from a producer that is no longer
+  //     on disk」 (the defect: six GOAL-920 criteria read `not-evaluated` while the round kept
+  //     answering `current`).
+  const identity = await readColdstartProducerIdentity(root, readCarrierFn, readProducerShaFn, before);
+  const windowFact: Record<string, unknown> = {
     ...base,
     carrierState: before.state,
     carrierAgeMinutes: ageMs === null ? null : Math.round(ageMs / MINUTE_MS),
     producedBy: before.carrier?.producerBinding?.producedBy ?? null,
+    // ALWAYS present: the enum state (⛔ never a boolean), both sides, and why it is not a match.
+    producerIdentity: identity.state,
+    producerShaDeclared: identity.declaredSha,
+    producerShaOnDisk: identity.onDiskSha,
+    producerShaMatches: identity.state === "match",
+    ...(identity.reason !== null ? { producerShaReason: identity.reason } : {}),
   };
   if (
     before.state === "ok"
@@ -333,39 +480,60 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
     && declaredInterval(before) === read.config.intervalMinutes
     && ageMs !== null
     && ageMs < intervalMs
+    && identity.state === "match"
   ) {
     writeLastRun(lastRunPathOf(opts), ROUTINE_NAME, started);
     return stampFactOutcome(
-      fact("verified", { ...windowFact, action: "current", evaluated: true, generatedAt: before.carrier.generatedAt, producerSha: before.carrier.producerBinding?.producerSha ?? null, intervalMinutesDeclared: declaredInterval(before) },
-        `current: ${CARRIER_REL} is a real measurement ${Math.round(ageMs / MINUTE_MS)}m old (< ${read.config.intervalMinutes}m) that declares this routine's own ${read.config.intervalMinutes}m cadence — zero runs (a manual --run already refreshed it)`),
+      fact("verified", { ...windowFact, action: "current", evaluated: true, generatedAt: before.carrier?.generatedAt, producerSha: identity.declaredSha, intervalMinutesDeclared: declaredInterval(before) },
+        `current: ${CARRIER_REL} is a real measurement ${Math.round(ageMs / MINUTE_MS)}m old (< ${read.config.intervalMinutes}m) that declares this routine's own ${read.config.intervalMinutes}m cadence AND was produced by the producer on disk (producerSha=${identity.onDiskSha}) — zero runs (a manual --run already refreshed it)`),
       "ran-empty",
     );
   }
+  // Fall through to ⑤/⑥: the carrier ages out of 「current」 (the Fact keeps `producerShaMatches:false`
+  // + both shas), and the due/run path below re-measures it. ⛔ A stale producer identity is not
+  // repaired by waiting — only a run rewrites the carrier.
 
-  // ⑤ the durable window (the loop's own lastRun map is IN-MEMORY ⇒ a driver restart re-fires).
+  // ⑤ the durable window (the loop's own lastRun map is IN-MEMORY ⇒ a driver restart re-fires),
+  //    with ONE exception: a NEW producer-identity observation is a STATE CHANGE, not a clock. The
+  //    signature (state + declared sha + on-disk sha) is what was last ATTEMPTED — the same reading
+  //    is rate-limited, a different one bypasses the window once (see the header).
   const lastRunPath = lastRunPathOf(opts);
   const last = Number(readLastRunMap(lastRunPath)[ROUTINE_NAME]);
-  if (!isDue({ kind: "interval", minutes: read.config.intervalMinutes }, { now: started, lastRun: last })) {
+  const identitySignature = coldstartProducerIdentitySignature(identity);
+  const identityBypassesWindow =
+    identitySignature !== null
+    && producerIdentityBypassesWindow(readProducerIdentityAttempt(lastRunPath, ROUTINE_NAME), identitySignature);
+  if (
+    !isDue({ kind: "interval", minutes: read.config.intervalMinutes }, { now: started, lastRun: last })
+    && !identityBypassesWindow
+  ) {
     const agoMin = Number.isFinite(last) && last > 0 ? Math.round((started - last) / MINUTE_MS) : null;
     return stampFactOutcome(
-      fact("not-evaluated", { ...windowFact, minutesSinceLastRun: agoMin, action: "not-due" },
+      fact("not-evaluated", { ...windowFact, minutesSinceLastRun: agoMin, action: "not-due", windowBypass: null },
         `not due: ${agoMin === null ? "never ran (should be due — check the clock)" : `ran ${agoMin}m ago`} within the ${read.config.intervalMinutes}m interval — nothing ran`),
       "not-due",
     );
   }
+  // 「interval elapsed」 and 「a state change bypassed the interval」 must not share a shape in the
+  // round record (硬规则 3b): only a bypassed round carries this token.
+  const attemptFact: Record<string, unknown> = identityBypassesWindow ? { windowBypass: "producer-identity" } : {};
 
   // ⑥ the run. The durable window is stamped FIRST (the attempt happens either way — see the header:
   //    the window is a rate limiter, and the Fact's state/action is what carries success vs failure).
+  //    The identity ATTEMPT is stamped in the SAME place, before the producer: ⛔ a not-due / halted /
+  //    disabled round must leave the previous stamp alone, or 「didn't run」 would share a shape with
+  //    「ran and observed this」.
   let result: ColdstartResult;
   try {
     writeLastRun(lastRunPath, ROUTINE_NAME, started);
+    if (identitySignature !== null) recordProducerIdentityAttempt(lastRunPath, identitySignature, started, ROUTINE_NAME);
     result = await runProducer(root, read.config.intervalMinutes);
   } catch (e) {
-    return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `the producer could not be invoked — ${(e as Error).message} (the attempt was recorded)`), "failed");
+    return stampFactOutcome(fact("failed", { ...windowFact, ...attemptFact, action: "failed" }, `the producer could not be invoked — ${(e as Error).message} (the attempt was recorded)`), "failed");
   }
   if (result.error !== null || !result.written) {
     return stampFactOutcome(
-      fact("failed", { ...windowFact, action: "failed", producerEvaluated: result.evaluated, written: result.written },
+      fact("failed", { ...windowFact, ...attemptFact, action: "failed", producerEvaluated: result.evaluated, written: result.written },
         `the producer did not produce a carrier — ${result.error ?? "it wrote nothing (its own NOT-EVALUATED arm)"} (the attempt was recorded; ⛔ nothing written is not 「nothing to report」)`),
       "failed",
     );
@@ -377,10 +545,11 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
   try {
     after = await readCarrierFn(root);
   } catch (e) {
-    return stampFactOutcome(fact("failed", { ...windowFact, action: "failed" }, `the carrier could not be read back — ${(e as Error).message} (the attempt was recorded)`), "failed");
+    return stampFactOutcome(fact("failed", { ...windowFact, ...attemptFact, action: "failed" }, `the carrier could not be read back — ${(e as Error).message} (the attempt was recorded)`), "failed");
   }
   const value = {
     ...windowFact,
+    ...attemptFact,
     action: "refreshed",
     carrierState: after.state,
     evaluated: after.carrier?.evaluated ?? null,
@@ -411,13 +580,59 @@ export async function runColdstartCarrierRound(opts: ColdstartCarrierRunOptions)
 
 export interface ColdstartCarrierRoutineOptions extends Omit<ColdstartCarrierRunOptions, "root" | "read"> {}
 
+/** THE SECOND DUE CLOCK (`RoutineSpec.forceDue`) — the identity reading evaluated BEFORE the driver
+ *  decides whether to invoke this routine at all. Cheap (one carrier read + one `git hash-object`,
+ *  ZERO producer spawn), WRITES NOTHING, never throws.
+ *
+ *  Why it must exist (measured 2026-12-16T08:10Z, task gap-goal918-carrier-remeasure-invocation-
+ *  interval-gate): every gate in the round body lives INSIDE `runColdstartCarrierRound`, and the
+ *  driver invokes a routine only when `scheduleIsDue(r.schedule, …)` says yes — a pure interval. So a
+ *  bypass that only exists in ⑤ is UNREACHABLE in production: the producer source changes, ④b
+ *  correctly reads `mismatch`, and nothing calls the round for up to a whole interval (the sibling's
+ *  measured shape was 8.5h with zero re-measures). This predicate is the same reading, moved to the
+ *  round's head. ⛔ It decides WHETHER the routine runs, never whether the producer is spawned: the
+ *  spawn stays capped by ⑤ + the per-reading signature stamp.
+ *
+ *  Three shapes, never two (硬规则 3b): `mismatch` / `carrier-unbound` ⇒ forced; `match` ⇒ evaluated
+ *  and not forced; the identity (or the carrier) cannot be read ⇒ `evaluated:false` — which is NOT
+ *  「judged, no force」 and must never fabricate a state change. */
+export async function evaluateColdstartCarrierForceDue(
+  root: string,
+  opts: Pick<ColdstartCarrierRunOptions, "readCarrier" | "readProducerSha"> = {},
+): Promise<RoutineForceDueReading> {
+  const identity = await readColdstartProducerIdentity(
+    root,
+    opts.readCarrier ?? readProducerCarrier,
+    opts.readProducerSha ?? producerIdentityOnDisk,
+  );
+  if (identity.state === "unavailable") {
+    return { forced: false, evaluated: false, reason: identity.reason ?? "the producer identity could not be read" };
+  }
+  const forced = coldstartProducerIdentityForcesRemeasure(identity.state);
+  return {
+    forced,
+    evaluated: true,
+    reason: forced
+      ? `producer identity ${identity.state} — declared producerSha=${String(identity.declaredSha)}, producer on disk ${String(identity.onDiskSha)}`
+      : null,
+  };
+}
+
 /** Build the Layer-1b routine from an ALREADY-PARSED config read (the injection discipline: the
  *  driver's routine table must not read workspace state itself). */
 export function buildColdstartCarrierRoutine(root: string, read: ColdstartCarrierConfigRead, opts: ColdstartCarrierRoutineOptions = {}): RoutineSpec {
   const minutes = read.config?.intervalMinutes ?? DEFAULT_INTERVAL_MINUTES;
+  // The SECOND due clock (see `evaluateColdstartCarrierForceDue`). ⛔ Absent when the routine is not
+  // actually ON: `enabled:false` and a malformed section are OBSERVABLE states (the routine still
+  // runs on its interval and records `disabled` / `failed`), but they are not state changes that
+  // force a re-measure — forcing them would emit a Fact per round for a routine that is off.
+  const forceDue = read.error !== null || read.config?.enabled === false
+    ? undefined
+    : () => evaluateColdstartCarrierForceDue(root, opts);
   return {
     name: ROUTINE_NAME,
     schedule: { kind: "interval", minutes },
+    ...(forceDue ? { forceDue } : {}),
     run: async (ctx) => [await runColdstartCarrierRound({ ...opts, root, read, halted: ctx?.halted === true })],
   };
 }
@@ -489,40 +704,14 @@ const USAGE = [
 ].join("\n");
 
 export async function main(argv: string[]): Promise<number> {
-  const parsed = baseParseArgs(argv, {
-    minArgs: 0,
-    usage: "[--root <dir>] [--json] [--no-run]",
-    flags: {
-      root: { type: "string" },
-      json: { type: "boolean" },
-      "no-run": { type: "boolean" },
-    },
-    help: "return",
-    errors: "return",
-    unknown: "reject",
+  return runRoutineRoundCli(argv, {
+    usage: USAGE,
+    defaultConfig: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES },
+    assemble: coldstartCarrierRoutineFromConfig,
+    readConfig: readColdstartCarrierConfig,
+    noRun: () => fact("not-evaluated", { carrier: CARRIER_REL, action: "no-run" }, "no-run: the producer was not invoked by request"),
+    run: ({ root, read }) => runColdstartCarrierRound({ root, read }),
   });
-  if (parsed.help) return helpExit(USAGE);
-  if (parsed.error) {
-    process.stderr.write(`${parsed.error}\n`);
-    return 2;
-  }
-  const flags = parsed.flags;
-  const root = path.resolve(typeof flags.root === "string" && flags.root !== "" ? flags.root : process.cwd());
-  const assembled = coldstartCarrierRoutineFromConfig(root);
-  const section = readColdstartCarrierConfig(root);
-  const read: ColdstartCarrierConfigRead = section.present
-    ? section
-    : assembled.routine
-      ? { present: true, config: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES }, error: assembled.error }
-      : { present: false, config: null, error: assembled.error };
-  const round = flags["no-run"] === true
-    ? fact("not-evaluated", { carrier: CARRIER_REL, action: "no-run" }, "no-run: the producer was not invoked by request")
-    : await runColdstartCarrierRound({ root, read });
-  if (flags.json === true) process.stdout.write(JSON.stringify(round, null, 2) + "\n");
-  else process.stdout.write(`${round.name}: ${round.state} — ${round.reason ?? ""}\n`);
-  if (round.state === "verified") return 0;
-  if (round.state === "failed") return 1;
-  return 3;
 }
 
 if (isDirectEntry(import.meta, undefined, "coldstart-carrier-routine")) {

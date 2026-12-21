@@ -211,6 +211,55 @@ test("AC3 negative control: a goal with NO gap reading is `not-evaluated`, ⛔ n
   assert.equal(withReading[0].gapState, "gap", "control: a real reading projects its real state");
 });
 
+// ── gap-meta-fallbackrow: the two causes of "no gap entry" must NOT wear one row ──────────────────
+//
+// THE DEFECT: an ACTIVE goal whose ACs are ALL draft (GOAL-926: AC-1033..AC-1041) and a goal whose
+// COMMITTED AC the gap reading lost both projected to `not-evaluated` /
+// "restore the reading" — so the driver was told to repair an instrument that was fine, and a real
+// instrument loss could not be told apart from a legitimately empty population (hard rule 3b).
+test("gap-meta-fallbackrow: a goal whose ACs are ALL draft is `uncommitted-acs`, ⛔ not an instrument failure", () => {
+  const records = [
+    goalRec("GOAL-001"),
+    acRec("AC-002", "GOAL-001", "draft"),
+    acRec("AC-001", "GOAL-001", "draft"), // deliberately out of id order: the row sorts
+  ];
+  const [row] = goalNextProjection(records, [], null);
+
+  assert.equal(row.gapState, "uncommitted-acs", "an all-draft AC population is its OWN state");
+  assert.equal(row.rank, "uncommitted-acs", "the state is its own rank (⛔ flattened into not-evaluated)");
+  assert.ok(GAP_STATES.includes(row.gapState), "the new value is part of the declared vocabulary");
+  assert.equal(row.owner, "driver", "the driver's draft-AC triage is who moves it");
+  assert.equal(row.action.kind, "fix-artifacts", "what is missing is the ACs, not an instrument");
+  assert.doesNotMatch(row.action.reason, /restore the reading/, "⛔ must NOT tell the driver to restore a healthy instrument");
+  assert.equal(row.ac, "AC-001", "`ac` is the first criterion in NUMERIC id order");
+  assert.deepEqual(
+    row.evidenceRefs,
+    ["ac:AC-001:draft", "ac:AC-002:draft"],
+    "the evidence NAMES each uncommitted AC (with its status), sorted — not a bare absence token",
+  );
+  assert.equal(row.blocker, null, "not a blocked reading — `null`, ⛔ not an empty blocker");
+
+  // NEGATIVE CONTROL (the other cause): the SAME goal with a COMMITTED AC and no reading entry is a
+  // genuine instrument gap — `not-evaluated` / restore the reading.
+  const lost = goalNextProjection([goalRec("GOAL-001"), acRec("AC-001", "GOAL-001", "active")], [], null);
+  assert.equal(lost[0].gapState, "not-evaluated", "a committed AC the reading lost IS the instrument case");
+  assert.match(lost[0].action.reason, /restore the reading/, "and THAT row keeps the restore-the-reading action");
+  assert.notEqual(lost[0].gapState, row.gapState, "the two causes never share a gapState");
+});
+
+test("gap-meta-fallbackrow: the abandoned statuses are enumerated too, and an UNKNOWN status is not claimed", () => {
+  // `superseded` / `retired` are equally outside the reading's population — same cause, same row.
+  for (const status of ["superseded", "retired"]) {
+    const [row] = goalNextProjection([goalRec("GOAL-001"), acRec("AC-001", "GOAL-001", status)], [], null);
+    assert.equal(row.gapState, "uncommitted-acs", `${status} is out of the reading's population`);
+    assert.deepEqual(row.evidenceRefs, [`ac:AC-001:${status}`], `the evidence carries the ACTUAL ${status} status`);
+  }
+  // Hard rule 6: an UNREADABLE status is "not checked", ⛔ never "not committed" — so it must NOT be
+  // claimed as `uncommitted-acs`; it falls through to the instrument row instead.
+  const [unknown] = goalNextProjection([goalRec("GOAL-001"), { id: "AC-001", goal: "GOAL-001" }], [], null);
+  assert.equal(unknown.gapState, "not-evaluated", "a missing status is not evidence of an uncommitted AC");
+});
+
 test("AC3: an unreadable task snapshot never INVENTS a needs-human escalation", () => {
   const records = [goalRec("GOAL-001")];
   const gaps = [gap("GOAL-001", "AC-001", "stalled", 1)];

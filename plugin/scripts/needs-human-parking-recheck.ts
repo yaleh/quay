@@ -109,6 +109,20 @@
 // ⛔ `not-evaluated` never shares a value with `unpark-passed` NOR with `unpark-still-blocked`: an
 // instrument that reports "still blocked" when it could not read the check is the exact inversion
 // this repository's hard rule 3b forbids (a false 「一切正常」).
+//
+// ⛔ A TERMINAL TASK IS NOT AN UN-PARK SUBJECT (tasks/gap-meta-parkedunparkstate): the population is
+//   selected by the line-start `**PARKED` marker alone, which says nothing about status — so a `done`
+//   (or `superseded`) task whose marker was never deleted stayed in `entries` forever, and the only
+//   remedy the reading offered was 「a person should delete that marker」. Measured 2026-12-21T04:44:07Z
+//   (parking.parked.entries): `gap-ac255-worker-kind-explicit-stop-never-resumed` — status `done`,
+//   state `unpark-passed` — re-reported every round. A terminal task can never be dispatched, so its
+//   park cannot be cleared by anybody: the entry is not an action item, it is marker RESIDUE.
+//   ⇒ the marker is still COUNTED (nothing is silently dropped: `parked_total` covers it) but it is
+//   NOT evaluated and NOT reported: `terminal_markers` names every such task so a human can delete the
+//   stale marker deliberately. ⛔ The fix is here, in the READER's actionable population — never a
+//   status write, never a deleted marker (both stay the human/manager's act), never a re-admission to
+//   dispatch. ⛔ And a task whose status CANNOT be read is not assumed terminal (hard rule 6: 缺值 =
+//   未查 ⇒ it keeps being evaluated, so 「读不懂」 cannot silently vacate the arm).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -134,6 +148,11 @@ import { judgeUnsatisfiableUnannotatedAc, isParked } from "./ready-pool-check.ts
 // the worker path parks tasks, and a consumer that re-spells `## Blocker` / `未落地原因` on its own is a
 // second vocabulary that silently drifts from the writer. ⛔ Not re-implemented here.
 import { blockerRecordInBody } from "./worker-driver.ts";
+// 「这个任务还能不能被派发」= the status layer's OWN partition (`done`/`superseded` = terminal), imported
+// from its canonical home (tasks/gap-meta-parkedunparkstate). ⛔ Not re-spelled as a local literal list:
+// a fourth copy of the terminal words is exactly the drift `TERMINAL_TASK_STATUSES` exists to prevent.
+// (No new import cost — `ready-pool-check.ts` above already pulls this module in.)
+import { isTerminalTaskStatus } from "./driver-filters.ts";
 // The TWO mechanisms ARM 2 borrows instead of re-inventing:
 //   * `runAcceptanceCapture` — THIS repo's single "run a shell command under a hard deadline" runner
 //     (SIGKILL on expiry, ETIMEDOUT mapped before anything else). ⛔ No hand-rolled spawnSync here.
@@ -607,6 +626,16 @@ export interface ParkedUnparkEntry {
   note: string | null;
 }
 
+/** A body-PARKED task at a TERMINAL status (`done` / `superseded`, the partition `driver-filters.ts`
+ *  owns). It carries the marker, so it is COUNTED in `parked_total`, but it has NO verdict: nothing can
+ *  un-park a task that can never be dispatched again, so running its declared check would only mint a
+ *  false action item. Named (not just counted) so the residue markers are enumerable — hard rule 3
+ *  (枚举，不布尔): 「N terminal markers」 with no ids is a number nobody can act on. */
+export interface TerminalMarker {
+  id: string;
+  status: string;
+}
+
 /** The parked arm's collective reading. `evaluated:false` = the task store itself could not be read,
  *  so an EMPTY `entries` must not read as 「没有一条 PARKED 的解停条件成立」 (硬规则 3b). */
 export interface ParkedUnparkReading {
@@ -614,12 +643,19 @@ export interface ParkedUnparkReading {
   root: string;
   evaluated: boolean;
   reason: string | null;
+  /** EVERY task carrying the line-start marker: the evaluated population (`tasks`) plus the terminal
+   *  ones (`terminal_markers`). ⛔ `parked_total === tasks.length + terminal_markers.length` — a marker
+   *  is never dropped because its task happens to be terminal (硬规则 3: the count is a partition). */
   parked_total: number;
   reported_passed: number;
   timeout_ms: number;
   counts: Record<ParkedUnparkState, number>;
+  /** the ACTIONABLE population: unpark-passed ⊆ entries */
   entries: ParkedUnparkEntry[];
+  /** every evaluated PARKED task (the four states partition this list, ⛔ not `parked_total`) */
   tasks: ParkedUnparkEntry[];
+  /** marker-carrying tasks whose status is terminal — counted, never evaluated, never reported */
+  terminal_markers: TerminalMarker[];
 }
 
 /** The command outcome the arm needs (a structural subset of `AcceptanceCaptureResult`). */
@@ -896,7 +932,12 @@ export function checkParkedOne(
 
 /** Scan `tasks/*.md` for the line-start `**PARKED` marker and re-run each one's declared un-park
  *  check. Read-only: the marker and the status are NEVER touched (deleting the marker is the human/
- *  manager's act). */
+ *  manager's act).
+ *
+ *  ⛔ A marker on a TERMINAL task (`done`/`superseded`) is residue, not an action item: it is counted in
+ *  `parked_total` and named in `terminal_markers`, but it is NOT evaluated and NOT reported (see the
+ *  ARM 2 header). Terminality is read from the status LAYER (`isTerminalTaskStatus`), never re-spelled
+ *  here; a status that cannot be read is NOT terminal (hard rule 6 ⇒ keep evaluating it). */
 export function scanParkedUnpark(root: string, opts: ParkedUnparkOptions = {}): ParkedUnparkReading {
   const now = opts.now ?? new Date();
   const timeoutMs = opts.timeoutMs ?? DEFAULT_UNPARK_TIMEOUT_MS;
@@ -917,6 +958,7 @@ export function scanParkedUnpark(root: string, opts: ParkedUnparkOptions = {}): 
     counts,
     entries: [],
     tasks: [],
+    terminal_markers: [],
   };
   const tasksDir = path.join(root, "tasks");
   if (!fs.existsSync(tasksDir)) {
@@ -924,6 +966,7 @@ export function scanParkedUnpark(root: string, opts: ParkedUnparkOptions = {}): 
     return { ...base, evaluated: false, reason: "no-tasks-dir" };
   }
   const tasks: ParkedUnparkEntry[] = [];
+  const terminalMarkers: TerminalMarker[] = [];
   for (const file of fs.readdirSync(tasksDir).sort()) {
     if (!file.endsWith(".md")) continue;
     const abs = path.join(tasksDir, file);
@@ -948,13 +991,30 @@ export function scanParkedUnpark(root: string, opts: ParkedUnparkOptions = {}): 
       continue;
     }
     if (!isParked({ body })) continue;
-    tasks.push(
-      checkParkedOne(String(fm.id || fallbackId), (fm.status as string) ?? null, body, { ...opts, cwd: root, timeoutMs }),
-    );
+    const id = String(fm.id || fallbackId);
+    const status = (fm.status as string) ?? null;
+    // ⛔ The marker says 「paused」; the STATUS says whether anybody can still un-pause it. A terminal
+    // task is never dispatched again, so its un-park check has no action behind it — evaluating it
+    // would mint an action item no one can act on (the defect this arm was reporting, tasks/
+    // gap-meta-parkedunparkstate). Counted, named, ⛔ not evaluated and ⛔ not reported.
+    // `isTerminalTaskStatus(null|unknown)` = false ⇒ an unreadable status is still evaluated.
+    if (isTerminalTaskStatus(status)) {
+      terminalMarkers.push({ id, status: status as string });
+      continue;
+    }
+    tasks.push(checkParkedOne(id, status, body, { ...opts, cwd: root, timeoutMs }));
   }
   for (const t of tasks) counts[t.state] += 1;
   const entries = tasks.filter((t) => t.state === "unpark-passed");
-  return { ...base, parked_total: tasks.length, reported_passed: entries.length, counts, entries, tasks };
+  return {
+    ...base,
+    parked_total: tasks.length + terminalMarkers.length,
+    reported_passed: entries.length,
+    counts,
+    entries,
+    tasks,
+    terminal_markers: terminalMarkers,
+  };
 }
 
 /** BOTH arms in ONE reading: the needs-human arm (parking reason expired) and the body-PARKED arm
@@ -982,6 +1042,8 @@ const HELP = [
   "   body-PARKED: for every task carrying a line-start **PARKED marker, re-runs the un-park command",
   "                the body itself declares (timeout-bounded, capability-gated, read-only) and reports",
   "                ONLY the ones whose declared check ALREADY passes while the task is still parked.",
+  "                A marker on a TERMINAL task (done/superseded) is residue: counted + named in",
+  "                terminal_markers, never evaluated and never reported as an action item.",
   "  --unpark-timeout-ms <n>  per-command deadline for a declared un-park check (default 10000).",
   "  ⛔ Never writes status and never deletes a marker (un-parking stays human/manager). Exit 0 = ran; 2 = usage.",
 ].join("\n");
@@ -1039,10 +1101,14 @@ export function main(argv: string[]): number {
   console.log(
     `  body-PARKED — ${parked.parked_total} task(s); ` +
       `unpark-passed=${parked.counts["unpark-passed"]}; still-blocked=${parked.counts["unpark-still-blocked"]}; ` +
-      `no-unpark-check=${parked.counts["no-unpark-check"]}; not-evaluated=${parked.counts["not-evaluated"]}`,
+      `no-unpark-check=${parked.counts["no-unpark-check"]}; not-evaluated=${parked.counts["not-evaluated"]}; ` +
+      `terminal-marker(residue)=${parked.terminal_markers.length}`,
   );
   for (const t of parked.entries) {
     console.log(`  [UNPARK-PASSED] ${t.id}  ${t.note}`);
+  }
+  for (const t of parked.terminal_markers) {
+    console.log(`  [TERMINAL-MARKER] ${t.id}  status=${t.status} — the PARKED marker is residue on a terminal task (no un-park action exists)`);
   }
   return 0;
 }

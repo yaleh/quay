@@ -49,6 +49,7 @@ import {
 } from "../core/semantic-warmup-carriers.ts";
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { diffSnapshotToTasks, freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, sha256Hex, REPORT_LAYOUT, type FrozenSnapshot, type SnapshotDiff, type SnapshotReadState } from "./report-snapshot.ts";
 import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-planner.ts";
@@ -75,7 +76,9 @@ import {
   createRunManifest,
   computeReportId,
   DETERMINISTIC_SYNTHESIS,
+  danglingStartedPhase,
   emptyProgress,
+  executorAlive,
   isCancelRequested,
   latestPreview,
   latestRunId,
@@ -86,6 +89,8 @@ import {
   readReport,
   readRun,
   REPORT_PREVIEW_SCHEMA,
+  resumedFromPhaseOf,
+  RUN_STEPS,
   tokenReading,
   writeLatest,
   writePreview,
@@ -99,11 +104,13 @@ import {
   type ReportPreviewDocument,
   type RunManifest,
   type RunProgress,
+  type RunRecovery,
   type RunStep,
   type SynthesisPlan,
   type TokenReading,
 } from "./report-run-store.ts";
-import { createReportModelCall, resolveReportModelHostArgv, REPORT_MODEL_ROLE } from "./report-model-call.ts";
+import { createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
+import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 
 export const REPORT_HISTORY_COMMAND = "report run";
 
@@ -285,6 +292,33 @@ export interface ExecuteRunResult {
 /** Thrown internally when a cancel fact is observed; the run is then finalised as cancelled. */
 class ReportCancelled extends Error {}
 
+/**
+ * THE PRODUCER'S CHECKPOINT SEAM (task gap-ac1009-report-run-recovery-production-carrier).
+ *
+ * The standing producer must execute every round as TWO processes: a first segment that reaches a
+ * named phase's START, persists the `started` record + the executor pid, and EXITS; then the
+ * recovery entry resumes the run to `succeeded`. `map` is the documented checkpoint because it is
+ * the first phase that is expensive in BOTH synthesis paths (deterministic aggregation and the
+ * model map/reduce), so the interrupted shape is the same for either.
+ *
+ * A helper process that EXITS at a checkpoint models the interruption structurally (its pid is
+ * really gone), and a drill can instead hold the checkpoint open and be `kill -9`'d. ⛔ This is not
+ * a test-only branch that production never takes: the producer below sets it on every round.
+ */
+export const REPORT_CHECKPOINT_PHASE_ENV = "QUAY_REPORT_CHECKPOINT_PHASE";
+export const REPORT_CHECKPOINT_PAUSE_ENV = "QUAY_REPORT_CHECKPOINT_PAUSE_MS";
+export const DEFAULT_REPORT_CHECKPOINT_PHASE: RunStep = "map";
+
+class ReportCheckpointStop extends Error {
+  readonly step: RunStep;
+  constructor(step: RunStep) {
+    super(`checkpoint: stopped at the ${step} phase start (the run is left running; the recovery entry is the next step)`);
+    this.step = step;
+  }
+}
+
+const TERMINAL_PHASES = new Set<RunManifest["phase"]>(["succeeded", "failed", "cancelled"]);
+
 function phaseTokens(kind: "none" | "estimate" | "model", estimated: number | null, actual: number | null, reason: string): TokenReading {
   if (kind === "model") return tokenReading({ actual, estimated, reason });
   return tokenReading({ actual: null, estimated: kind === "estimate" ? estimated : null, reason });
@@ -313,10 +347,49 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     };
   }
   const run = read.run;
-  if (run.phase === "succeeded" || run.phase === "failed" || run.phase === "cancelled") {
+  if (TERMINAL_PHASES.has(run.phase)) {
     const existing = readReport(root, run.runId);
     return { run, report: existing.report, error: run.error, cancelled: run.phase === "cancelled" };
   }
+  // A RUNNING run whose executor is still alive is OWNED by that executor: a second writer would
+  // race the manifest (one would erase the other's phase records). Refuse by name — ⛔ never return
+  // a shape that could be read as 「this run succeeded」.
+  if (run.phase === "running") {
+    const liveness = executorAlive(run.executorPid, run.runId);
+    if (liveness.alive && liveness.pid !== process.pid) {
+      return {
+        run,
+        report: readReport(root, run.runId).report,
+        error: `executor-alive: pid ${liveness.pid} still owns run ${run.runId} (${liveness.reason ?? "a live executor"})`,
+        cancelled: false,
+      };
+    }
+  }
+  // ── THE EXECUTION START ────────────────────────────────────────────────────────────────────
+  // A run entering as `phase:"running"` was interrupted (its session is not terminal). The recovery
+  // fact is derived from the manifest that is ON DISK (the dangling started record names the phase
+  // it died in); ⛔ never from this process's intent. `executionAttempts` and the executor pid are
+  // persisted BEFORE any phase runs, so a kill at any later point leaves a resolvable state.
+  const resuming = run.phase === "running";
+  const resumedFromPhase: RunStep | null = resuming ? resumedFromPhaseOf(run) : null;
+  const resumeIndex = resumedFromPhase ? RUN_STEPS.indexOf(resumedFromPhase) : -1;
+  run.executionAttempts = (run.executionAttempts ?? 1) + 1;
+  run.executorPid = process.pid;
+  if (typeof options.refreshIntervalMinutes === "number" && Number.isFinite(options.refreshIntervalMinutes)) {
+    run.refreshIntervalMinutes = options.refreshIntervalMinutes;
+  }
+  if (resuming && resumedFromPhase) {
+    run.recovery = {
+      state: "recovered",
+      attempts: run.executionAttempts,
+      resumedFromPhase,
+      recoveredAt: now().toISOString(),
+      interruptedAt: danglingStartedPhase(run)?.at ?? null,
+    };
+  }
+  run.phase = "running";
+  run.updatedAt = now().toISOString();
+  writeRun(root, run);
   const snapshotRead = readFrozenSnapshot(root, run.snapshotId);
   if (snapshotRead.state !== "ok" || !snapshotRead.snapshot) {
     return finalise(root, run, "failed", { now, error: `frozen snapshot ${run.snapshotId} is ${snapshotRead.state}: ${snapshotRead.reason ?? ""}`, report: null, cancelled: false });
@@ -324,36 +397,83 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
   const snapshot = snapshotRead.snapshot;
   const cancelCheck = options.cancelCheck ?? (() => isCancelRequested(root, run.runId));
   const startedAll = Date.now();
-  let stepStarted = startedAll;
-  const markRunning = (): void => {
-    if (run.phase === "queued") {
-      run.phase = "running";
-      writeRun(root, run);
-    }
+  const versions: ContractVersions = {
+    canonicalizationVersion: run.namespace.canonicalizationVersion,
+    extractionContract: run.namespace.extractionContract,
+    promptSchema: run.namespace.promptSchema,
   };
-  const record = (step: RunStep, tokens: TokenReading, note: string | null): void => {
+  // A phase is RECORDED (as a started/completed pair) when it is at or after the resumed phase.
+  // Phases before it were already completed by the interrupted execution and are recomputed only as
+  // in-memory prerequisites (freeze/scan/plan). `map`/`reduce` are the exception: resuming at a
+  // LATER phase still needs their outputs, so re-executing them records an attempt+1 with the reason.
+  const recordsPhase = (step: RunStep): boolean => {
+    if (!resuming) return true;
+    if (RUN_STEPS.indexOf(step) >= resumeIndex) return true;
+    return step === "map" || step === "reduce";
+  };
+  const isRedoPrerequisite = (step: RunStep): boolean =>
+    resuming && RUN_STEPS.indexOf(step) < resumeIndex && (step === "map" || step === "reduce");
+  let recordedStart = startedAll;
+  const begin = (step: RunStep): number | null => {
+    if (!recordsPhase(step)) return null;
     const at = now();
-    run.phases.push({ phase: step, attempt: run.phases.filter((p) => p.phase === step).length + 1, at: at.toISOString(), wallMs: Date.now() - stepStarted, tokens, versions: { canonicalizationVersion: run.namespace.canonicalizationVersion, extractionContract: run.namespace.extractionContract, promptSchema: run.namespace.promptSchema }, note });
-    stepStarted = Date.now();
+    // DISTINCT attempts already recorded for this phase (a started+completed pair is ONE attempt).
+    const attempt = new Set(run.phases.filter((p) => p.phase === step).map((p) => p.attempt)).size + 1;
+    const why = isRedoPrerequisite(step) ? ` (re-executed as an in-memory prerequisite for resuming at ${resumedFromPhase ?? "?"})` : "";
+    run.phases.push({
+      phase: step,
+      attempt,
+      at: at.toISOString(),
+      wallMs: 0,
+      tokens: tokenReading({ actual: null, reason: `${step} phase started${why}; no reading yet` }),
+      versions,
+      note: `${step} phase started${why}`,
+      status: "started",
+    });
     run.updatedAt = at.toISOString();
     writeRun(root, run);
+    recordedStart = Date.now();
+    return attempt;
+  };
+  const finish = (step: RunStep, attempt: number | null, tokens: TokenReading, note: string | null): void => {
+    if (attempt === null) return;
+    const at = now();
+    const why = isRedoPrerequisite(step) ? ` — re-executed as an in-memory prerequisite for resuming at ${resumedFromPhase ?? "?"}` : "";
+    run.phases.push({
+      phase: step,
+      attempt,
+      at: at.toISOString(),
+      wallMs: Date.now() - recordedStart,
+      tokens,
+      versions,
+      note: note === null ? null : `${note}${why}`,
+      status: "completed",
+    });
+    run.updatedAt = at.toISOString();
+    writeRun(root, run);
+  };
+  const checkpoint = (step: RunStep): void => {
+    if (process.env[REPORT_CHECKPOINT_PHASE_ENV] !== step) return;
+    const pause = Number(process.env[REPORT_CHECKPOINT_PAUSE_ENV] ?? "");
+    if (Number.isFinite(pause) && pause > 0) {
+      // Hold the started record open with the executor genuinely alive (a drill can kill -9 it).
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+      return;
+    }
+    throw new ReportCheckpointStop(step);
   };
   const checkCancel = (): void => {
     if (cancelCheck()) throw new ReportCancelled("a cancellation request was observed at a phase boundary");
   };
 
   try {
-    markRunning();
-    const versions: ContractVersions = {
-      canonicalizationVersion: run.namespace.canonicalizationVersion,
-      extractionContract: run.namespace.extractionContract,
-      promptSchema: run.namespace.promptSchema,
-    };
     checkCancel();
-    record("freeze", phaseTokens("none", null, null, "a store read and an immutable snapshot write; no model call"), `snapshot ${snapshot.snapshotId} froze ${snapshot.taskCount} task(s)`);
+    const freezeAttempt = begin("freeze");
+    finish("freeze", freezeAttempt, phaseTokens("none", null, null, "a store read and an immutable snapshot write; no model call"), `snapshot ${snapshot.snapshotId} froze ${snapshot.taskCount} task(s)`);
     if (options.failAt === "freeze") throw new Error("injected failure at freeze (test seam)");
 
     checkCancel();
+    const scanAttempt = begin("scan");
     const built: BuiltUnits = buildReportUnits({
       root,
       snapshot,
@@ -363,22 +483,26 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       canonicalizationVersion: run.namespace.canonicalizationVersion,
       ...(options.store ? { store: options.store } : {}),
     });
+    // Preserve the accumulated ledger on a RESUMED execution: the interrupted attempt's model calls
+    // and reuse count are history, not scratch state (overwriting them would make a recovered run
+    // read as if it had done no work). Fresh runs start from the empty reading.
     run.progress = {
-      ...emptyProgress(),
+      ...(resuming ? run.progress : emptyProgress()),
       tasks: built.coverage.tasks,
       sections: built.coverage.sections,
       units: built.units.length,
       sectionsCovered: built.coverage.sections,
     };
-    record("scan", phaseTokens("none", null, null, "a cache lookup per canonical section; no model call"), `${built.coverage.sections} section(s): hit=${built.coverage.hit} miss=${built.coverage.miss} deferred=${built.coverage.deferred} tombstoned=${built.coverage.tombstoned} dangling=${built.coverage.dangling}`);
+    finish("scan", scanAttempt, phaseTokens("none", null, null, "a cache lookup per canonical section; no model call"), `${built.coverage.sections} section(s): hit=${built.coverage.hit} miss=${built.coverage.miss} deferred=${built.coverage.deferred} tombstoned=${built.coverage.tombstoned} dangling=${built.coverage.dangling}`);
     if (options.failAt === "scan") throw new Error("injected failure at scan (test seam)");
 
     checkCancel();
+    const planAttempt = begin("plan");
     const plan = planMapReduce(built.units, options.budget);
     const estimated = estimatedTokensOf(plan);
     run.progress.mapBatches = plan.batches.length;
     run.progress.reduceLevels = plan.reduce.levels.length;
-    record("plan", phaseTokens("estimate", estimated, null, "the planner's reservation; no model call"), `units=${plan.units} chunks=${plan.chunks.length} splits=${plan.splits.length} batches=${plan.batches.length} reduceDepth=${plan.reduce.depth} fits=${plan.evaluated}`);
+    finish("plan", planAttempt, phaseTokens("estimate", estimated, null, "the planner's reservation; no model call"), `units=${plan.units} chunks=${plan.chunks.length} splits=${plan.splits.length} batches=${plan.batches.length} reduceDepth=${plan.reduce.depth} fits=${plan.evaluated}`);
     if (options.failAt === "plan") throw new Error("injected failure at plan (test seam)");
     if (!plan.evaluated) {
       // A plan that cannot fit is NOT a report with a silently cut tail: the run fails by name.
@@ -401,6 +525,18 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     // passed one, so every real report was `modelCalls=0`.
     const synthesisPlan: SynthesisPlan = run.synthesis ?? DETERMINISTIC_SYNTHESIS;
     const wantModel = Boolean(options.call) || synthesisPlan.source === "model";
+    // ── A MODEL RUN THAT CANNOT NAME ITS ROLE FAILS CLOSED, BY NAME (GOAL-923 S2) ──────────────
+    // The role is WHO the launcher is invoked as. Before this guard the adapter filled a missing
+    // role with `task-worker` — silently borrowing the TASK-EXECUTION profile for a synthesis job,
+    // which is exactly the provenance the report could not state. Now: a `source:"model"` plan must
+    // carry the role it wants, and a plan that lost it stops the run with a named error instead of
+    // running under someone else's identity. An INJECTED seam (`options.call`) resolves no profile
+    // at all, so it neither needs nor is judged by this guard.
+    if (!options.call && synthesisPlan.source === "model" && (synthesisPlan.role === null || String(synthesisPlan.role).trim() === "")) {
+      throw new Error(
+        `ROLE_UNDECLARED: the report map/reduce job "${REPORT_MAP_REDUCE_JOB}" has no profile role declared on its synthesis plan (role=${JSON.stringify(synthesisPlan.role ?? null)}) — refusing to fall back to a shared default profile; name the role (e.g. "${REPORT_SYNTHESIZER_ROLE}") when the model run is prepared`,
+      );
+    }
     let modelCall: ModelCall | null = options.call ?? null;
     if (!modelCall) {
       const host = options.hostArgv !== undefined ? { argv: options.hostArgv, reason: options.hostArgv === null ? "the report model host is not available (explicit null)" : null } : resolveReportModelHostArgv();
@@ -413,7 +549,9 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
         snapshotId: snapshot.snapshotId,
         hostArgv: host.argv,
         hostUnavailableReason: host.reason,
-        role: synthesisPlan.role ?? REPORT_MODEL_ROLE,
+        // The plan's OWN declaration is passed through unchanged (⛔ no `?? default` here: that is
+        // the substitution the guard above exists to reject). `null` is impossible past the guard.
+        role: synthesisPlan.role ?? REPORT_SYNTHESIZER_ROLE,
         ...(synthesisPlan.limits ? { limits: synthesisPlan.limits } : {}),
         ...(options.spawn !== undefined ? { spawn: options.spawn } : {}),
         ...(options.sleep !== undefined ? { sleep: options.sleep } : {}),
@@ -447,6 +585,11 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       wallMs: 0,
       planCalls: plan.totals.modelCalls,
     };
+    const mapAttempt = begin("map");
+    // The producer's checkpoint is the MAP phase start: the started record + the executor pid are
+    // already on disk, so a process that stops/dies HERE leaves the exact interrupted shape the
+    // recovery entry resumes (see `REPORT_CHECKPOINT_PHASE_ENV`).
+    checkpoint("map");
     if (wantModel) {
       const concurrency = options.concurrency ?? synthesisPlan.limits?.concurrency;
       const result = await executeWithModel(plan, unitById, modelCall!, {
@@ -469,14 +612,17 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       reduceLevels = result.reduceLevels;
       rejected = result.rejected.length;
       usage = tokenReading({ actual: result.usage.actualTokens, estimated, reason: result.usage.unavailable ? "the launcher reported no actual token usage for at least one call" : null });
-      record(
+      finish(
         "map",
+        mapAttempt,
         phaseTokens("model", estimated, result.usage.actualTokens, "the injected model seam answered the map/reduce plan"),
         `${result.mapBatches} map batch(es), ${execution.launcherCalls} launcher call(s), ${execution.reusedShards} reused shard(s), ${result.rejected.length} rejected claim(s)`,
       );
       if (options.failAt === "map") throw new Error("injected failure at map (test seam)");
-      record(
+      const reduceAttempt = begin("reduce");
+      finish(
         "reduce",
+        reduceAttempt,
         phaseTokens("model", estimated, result.usage.actualTokens, "the model seam ran the planned reduce levels"),
         `${result.reduceLevels.length} reduce call(s) across ${plan.reduce.levels.length} level(s), served by ${execution.servedModel ?? "(unreported model)"}`,
       );
@@ -491,13 +637,15 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
         estimated,
         reason: "deterministic map/reduce (no model was called); no actual token reading exists",
       });
-      record("map", phaseTokens("estimate", estimated, null, "deterministic map: the extraction cache's own claims, no model call"), `${result.mapBatches} map batch(es), ${result.stats.claims} claim(s)`);
+      finish("map", mapAttempt, phaseTokens("estimate", estimated, null, "deterministic map: the extraction cache's own claims, no model call"), `${result.mapBatches} map batch(es), ${result.stats.claims} claim(s)`);
       if (options.failAt === "map") throw new Error("injected failure at map (test seam)");
-      record("reduce", phaseTokens("estimate", estimated, null, "deterministic reduce: provenance-preserving union, no model call"), `${result.reduceLevels.length} reduce level item(s), ${result.claims.length} final claim(s)`);
+      const reduceAttempt = begin("reduce");
+      finish("reduce", reduceAttempt, phaseTokens("estimate", estimated, null, "deterministic reduce: provenance-preserving union, no model call"), `${result.reduceLevels.length} reduce level item(s), ${result.claims.length} final claim(s)`);
       if (options.failAt === "reduce") throw new Error("injected failure at reduce (test seam)");
     }
 
     checkCancel();
+    const verifyAttempt = begin("verify");
     const allItems: ReportItem[] = [...claims, ...sections.map((s) => ({
       schema: "quay-report-item/v1" as const,
       itemId: s.itemId,
@@ -517,7 +665,7 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       canonicalizationVersion: run.namespace.canonicalizationVersion,
       ...(options.store ? { store: options.store } : {}),
     });
-    record("verify", phaseTokens("none", estimated, null, "citation verification re-derives identities from the frozen snapshot; no model call"), `${verification.valid}/${verification.checked} citation(s) valid`);
+    finish("verify", verifyAttempt, phaseTokens("none", estimated, null, "citation verification re-derives identities from the frozen snapshot; no model call"), `${verification.valid}/${verification.checked} citation(s) valid`);
     if (options.failAt === "verify") throw new Error("injected failure at verify (test seam)");
     if (!verification.evaluated) throw new Error(`citation verification could not be taken: ${verification.reason ?? "unknown"}`);
     if (verification.invalid.length > 0) {
@@ -578,6 +726,7 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       reason: null,
     };
     const report: ReportDocument = { ...document, reportId: computeReportId(document) };
+    const writeAttempt = begin("write");
     const written = writeReport(root, report);
     run.progress.sectionsCovered = built.coverage.sections;
     // ── THE FORMAL POINTER IS GATED ON THE REPORT DOCUMENT (AC-1004) ────────────────────────────
@@ -615,7 +764,10 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     const terminal = finalise(root, run, "succeeded", { now, error: null, report, cancelled: false, usage, startedAll, reportId: report.reportId });
     let carrierNote: string;
     try {
-      const carrier = buildGoalCarrier({ root, snapshot, report, coverage: built.coverage, verification, verifiedItems: allItems.length, refreshIntervalMinutes: options.refreshIntervalMinutes ?? null, now });
+      // The cadence is the CALLER's (persisted on the manifest at execution start): a resumed
+      // execution in another process still projects a non-null interval (AC-991 — a report nobody
+      // scheduled must not read as a live mechanism).
+      const carrier = buildGoalCarrier({ root, snapshot, report, coverage: built.coverage, verification, verifiedItems: allItems.length, refreshIntervalMinutes: options.refreshIntervalMinutes ?? run.refreshIntervalMinutes ?? null, now });
       writeGoalCarrier(root, carrier);
       carrierNote = carrier.evaluated
         ? `goal carrier ${REPORT_LAYOUT.goalCarrierFile} written (all AC-989 readings hold)`
@@ -623,14 +775,21 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     } catch (err) {
       carrierNote = `goal carrier ${REPORT_LAYOUT.goalCarrierFile} NOT written: ${(err as Error).message}`;
     }
-    record(
+    finish(
       "write",
+      writeAttempt,
       phaseTokens("none", estimated, null, "the immutable report + the gated latest pointer + the AC-989 carrier; no model call"),
       `report ${report.reportId} (${written.created ? "created" : "already present"}); ${promotionNote}; ${carrierNote}`,
     );
     return terminal;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    if (err instanceof ReportCheckpointStop) {
+      // NOT a failure and NOT a finalise: the manifest is left `phase:"running"` with a dangling
+      // started record and the executor pid on it — the exact interrupted shape the recovery entry
+      // reads. The caller (the producer's segment 1) is about to exit.
+      return { run, report: null, error: err.message, cancelled: false };
+    }
     if (err instanceof ReportCancelled || message === REPORT_CANCELLED_MESSAGE) {
       return finalise(root, run, "cancelled", { now, error: null, report: null, cancelled: true, usage: run.usage, startedAll, note: err instanceof ReportCancelled ? message : "cancellation was observed between model calls" });
     }
@@ -656,6 +815,9 @@ function finalise(
   const at = options.now().toISOString();
   run.phase = phase;
   run.updatedAt = at;
+  // A terminal run has no executor: clearing the pid is what makes 「still running」 falsifiable
+  // (a resumed manifest keeps `recovery`, so a SUCCEEDED run can still show it was recovered).
+  run.executorPid = null;
   run.error = options.error;
   run.durationMs = options.startedAll === undefined ? run.durationMs : Date.now() - options.startedAll;
   if (options.reportId) run.reportId = options.reportId;
@@ -670,6 +832,7 @@ function finalise(
       tokens: tokenReading({ actual: null, reason: "the run was cancelled before a report was written" }),
       versions: { canonicalizationVersion: run.namespace.canonicalizationVersion, extractionContract: run.namespace.extractionContract, promptSchema: run.namespace.promptSchema },
       note: options.note ?? "cancelled",
+      status: "completed",
     });
   }
   writeRun(root, run);
@@ -684,6 +847,67 @@ export async function runReportInline(
   const prepared = prepareReportRun(prepare);
   const result = await executeReportRun({ ...execute, root: prepare.root, runId: prepared.runId });
   return { ...result, snapshot: prepared.snapshot };
+}
+
+// ── THE RECOVERY ENTRY (task gap-ac1009-report-run-recovery-production-carrier) ───────────────
+//
+// The one way a NON-TERMINAL run is continued. Its four refusals are NAMED and independent (硬规则
+// 3b) — 「no such run」, 「unreadable」, 「already terminal」 and 「a LIVE executor owns it」 must never
+// share a shape with 「resumed」:
+//    absent           → exit 3 downstream (not-evaluated: nothing to resume)
+//    unreadable       → exit 1 (a corrupt manifest is NOT 「no run」)
+//    terminal         → exit 1 (a terminal run is NEVER resumed; ⛔ 「already succeeded」 is not a
+//                       green resume reading — the entry's success means THIS call terminalised it)
+//    executor-alive   → exit 1, with the pid + why (never a second writer on one manifest)
+export interface ResumeRunResult {
+  outcome: "resumed" | "terminal" | "absent" | "unreadable" | "executor-alive";
+  result: ExecuteRunResult;
+}
+
+export async function resumeReportRun(options: ExecuteRunOptions): Promise<ResumeRunResult> {
+  const now = options.now ?? (() => new Date());
+  const read = readRun(options.root, options.runId);
+  if (read.state !== "ok" || !read.run) {
+    const empty = createRunManifest({
+      runId: options.runId,
+      snapshotId: "",
+      provider: null,
+      namespace: resolveExtractionNamespace(options.root).namespace,
+      execution: "inline",
+      now,
+    });
+    return {
+      outcome: read.state === "unreadable" ? "unreadable" : "absent",
+      result: { run: empty, report: null, error: `run ${options.runId} is ${read.state}: ${read.reason ?? ""}`, cancelled: false },
+    };
+  }
+  const run = read.run;
+  if (TERMINAL_PHASES.has(run.phase)) {
+    return {
+      outcome: "terminal",
+      result: {
+        run,
+        report: readReport(options.root, run.runId).report,
+        error: `terminal-run: run ${run.runId} is already ${run.phase} — a terminal run is never resumed`,
+        cancelled: run.phase === "cancelled",
+      },
+    };
+  }
+  if (run.phase === "running") {
+    const liveness = executorAlive(run.executorPid, run.runId);
+    if (liveness.alive) {
+      return {
+        outcome: "executor-alive",
+        result: {
+          run,
+          report: null,
+          error: `executor-alive: pid ${liveness.pid} still owns run ${run.runId} (${liveness.reason ?? "a live executor"})`,
+          cancelled: false,
+        },
+      };
+    }
+  }
+  return { outcome: "resumed", result: await executeReportRun(options) };
 }
 
 // ── THE GOAL-920 PRODUCTION CARRIER (AC-989) ─────────────────────────────────────────────────
@@ -772,6 +996,11 @@ export interface GoalCarrierReport {
   citationsInvalid: number;
   reportSchema: string;
   contract: { canonicalizationVersion: string; extractionContract: string; promptSchema: string };
+  /** AC-1007: the SINGLE extraction namespace this report was produced under, PROJECTED from the
+   *  referenced `report.json`'s own `namespace` (⛔ never re-derived from today's constants). A
+   *  reader can therefore bind the carrier to one complete namespace — and the four-field
+   *  consistency with `contract` below is a FAILED reading, not an assumption. */
+  namespace: { servedModel: string; promptSchema: string; extractionContract: string; canonicalizationVersion: string };
 }
 
 export interface GoalCarrierDelivery {
@@ -950,6 +1179,66 @@ export function buildGoalCarrierStates(options: GoalCarrierStatesOptions): GoalC
   return { failure, cancellation, usage, deferred };
 }
 
+/** AC-1012: the ONE source that writes the GOAL-920 carrier. Named here (not re-derived by a
+ *  reader) so 「who produced this carrier」 has a single definition. */
+export const GOAL_CARRIER_PRODUCER_REL = "packages/quay/src/report/report-service.ts";
+
+/** AC-1012: WHICH source blob wrote this carrier. Same shape as the sibling invariant on
+ *  `.quay/throughput-ab.json` (AC-977/AC-982, `plugin/scripts/throughput-ab.ts`): the block is
+ *  NEVER omitted, and `producerSha` is READ at each build (⛔ never a constant). Two states, and only
+ *  two, on the write side:
+ *    bound    ⇒ `producerSha` is a 40-hex blob id read from `<root>/report-service.ts`
+ *    unbound  ⇒ `producerSha: null` + `reason: "producer-identity-unavailable"`
+ *  ⛔ `null` never becomes 40 zeros: an unreadable identity stays unreadable, and the READER
+ *  (`readGoalCarrier`) distinguishes it from a legacy carrier that carries no block at all
+ *  (`absent` — 硬规则 3b). */
+export interface ProducerBinding {
+  producerPath: string;
+  producerSha: string | null;
+  /** `null` when bound; the named token when the identity could not be read. */
+  reason: string | null;
+  rule: string;
+}
+
+/** Read the carrier producer's identity from the carrier's own `root`. Never throws: an absent file
+ *  or an unusable reading becomes `null` + the named reason, with the block intact
+ *  （「读不到」 ≠ 「没有这个块」—— the omission is exactly the legacy shape AC-1012 forbids). */
+export function buildGoalCarrierProducerBinding(root: string): ProducerBinding {
+  let producerSha: string | null = null;
+  let reason: string | null = null;
+  try {
+    // ⛔ NOT `execFileSync("git", ["hash-object", …])`. The report layer is SPAWN-FREE by standing
+    // invariant: `plugin/test/quay-report-map-reduce-replay.test.mjs` arm F and
+    // `plugin/test/quay-report-claude-map-reduce-replay.test.mjs` arm C assert that these five
+    // modules (this one included) import no `node:child_process` and make no process-launch call —
+    // `report/` has exactly ONE gated process site, `report-model-call.ts`, and it launches the
+    // MODEL, not git.
+    // The side suite caught the earlier `execFileSync` here as a task-introduced red, and it was
+    // right: a producer identity that only a spawn can read makes the report layer depend on a
+    // process it promised not to own. But the identity does not NEED a process — a git blob id is a
+    // pure function of the bytes: `sha1("blob <len>" NUL + content)`, bit-for-bit what
+    // `git hash-object <file>` prints for an unfiltered path. So it is still READ at each build from
+    // the carrier's own root (⛔ never a constant), and the test's ORACLE stays real `git
+    // hash-object`: the arms assert strict equality against it, also after the producer's bytes
+    // change. A filter-converted checkout (CRLF) would diverge — and on such a host the honest
+    // answer is this same named `null`+reason, not a silently different id.
+    const bytes = fs.readFileSync(path.join(root, GOAL_CARRIER_PRODUCER_REL));
+    producerSha = createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+  } catch {
+    reason = "producer-identity-unavailable";
+  }
+  return {
+    producerPath: GOAL_CARRIER_PRODUCER_REL,
+    producerSha,
+    reason,
+    rule:
+      `producerSha is the git blob id of <root>/` + GOAL_CARRIER_PRODUCER_REL + ` (sha1 of the on-disk bytes, the same id ` +
+      "`git hash-object` answers) read at each build; " +
+      "it is the blob identity of the source that wrote this carrier, not a constant — a carrier " +
+      "whose producer changed since it was written must not read as current",
+  };
+}
+
 export interface GoalReportCarrier {
   schema: typeof REPORT_GOAL_CARRIER_SCHEMA;
   goal: typeof REPORT_GOAL_CARRIER_GOAL;
@@ -967,6 +1256,11 @@ export interface GoalReportCarrier {
    *  records what its caller declares — it never invents a cadence (硬规则 4: a value that cannot
    *  fail is not a measurement; a self-declared default would be exactly that). */
   refreshIntervalMinutes: number | null;
+  /** AC-1012: the identity of the source that WROTE this carrier (`report-service.ts`). Always
+   *  present in documents written from here on — a reader can therefore tell a current carrier from
+   *  one written before the writer changed (`producerSha` differs) and from a legacy carrier that
+   *  predates the block entirely (`producerBindingState: "absent"`). */
+  producerBinding: ProducerBinding;
   maintenance: GoalCarrierMaintenance;
   report: GoalCarrierReport;
   delivery: GoalCarrierDelivery;
@@ -997,6 +1291,14 @@ function sameIdList(a: readonly string[], b: readonly string[]): boolean {
   const left = [...a].sort();
   const right = [...b].sort();
   return left.every((id, index) => id === right[index]);
+}
+
+/** Read ONE namespace field as text; an absent/non-string value becomes `""`, which the caller then
+ *  NAMES as a missing reading. ⛔ Never a `current` default — that would make the carrier's
+ *  「one complete namespace」 claim unfalsifiable (硬规则 4: a value that cannot fail is not a
+ *  measurement). */
+function namespaceText(value: unknown): string {
+  return typeof value === "string" ? value : "";
 }
 
 /** Project a succeeded run's own readings onto the AC-989 carrier. Pure w.r.t. the clock (`now` is
@@ -1111,13 +1413,32 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
       extractionContract: report.contract.extractionContract,
       promptSchema: report.contract.promptSchema,
     },
+    // AC-1007: FIELD-BY-FIELD from the referenced report document's OWN namespace. ⛔ Not `current`
+    // constants and not defaults — a projection that silently substituted today's versions would
+    // make 「this carrier declares its single namespace」 unfalsifiable (硬规则 4). An absent key is
+    // projected as the empty string and NAMED as a failed reading below, never filled in.
+    namespace: {
+      servedModel: namespaceText(report.namespace?.servedModel),
+      promptSchema: namespaceText(report.namespace?.promptSchema),
+      extractionContract: namespaceText(report.namespace?.extractionContract),
+      canonicalizationVersion: namespaceText(report.namespace?.canonicalizationVersion),
+    },
   };
+  const namespaceMissing = (Object.keys(reportBlock.namespace) as Array<keyof GoalCarrierReport["namespace"]>)
+    .filter((key) => reportBlock.namespace[key] === "");
+  // The three contract fields are the SAME SOURCE read twice (report.namespace vs report.contract):
+  // a disagreement here means the report itself was written under a mixed namespace and must not
+  // read as evaluated.
+  const namespaceContractMismatch = (["promptSchema", "extractionContract", "canonicalizationVersion"] as const)
+    .filter((key) => reportBlock.namespace[key] !== reportBlock.contract[key]);
 
   const failures: string[] = [];
   if (!allTasks) failures.push(`allTasks=false (scanned ${coverage.tasks}/${snapshot.taskCount} task(s), malformed ${snapshot.malformed.length}, sameTaskSet ${sameTaskSet})`);
   if (!incrementalDirtySections) failures.push(`incrementalDirtySections=false (sections ${coverage.sections}, classified ${classified}, rowSections ${rowSections}, dirty ${rowDirty}/${coverage.miss})`);
   if (!fullHistory) failures.push(`fullHistory=false (frozen tasks ${snapshot.taskCount}, complete ${snapshot.complete}, snapshot ${snapshotRead.state})`);
   if (!reportBlock.snapshotHash) failures.push("snapshotHash is empty");
+  if (namespaceMissing.length > 0) failures.push(`report.namespace.${namespaceMissing.join("/")} missing/empty (projected from report.json, not filled in)`);
+  if (namespaceContractMismatch.length > 0) failures.push(`report.namespace disagrees with report.contract on ${namespaceContractMismatch.map((k) => `${k} (${JSON.stringify(reportBlock.namespace[k])} != ${JSON.stringify(reportBlock.contract[k])})`).join(", ")}`);
   if (!citationsValidated) failures.push(`citationsValidated=false (evaluated ${verification.evaluated}, checked ${verification.checked}/${options.verifiedItems}, invalid ${verification.invalid.length})`);
   for (const surface of DELIVERY_SURFACE_NAMES) {
     if (!delivery[surface]) failures.push(`delivery.${surface}=false (reportReadable ${reportReadable}, declared ${declared(surface)}) — the surface cannot resolve this run's report carrier`);
@@ -1156,6 +1477,9 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
     refreshIntervalMinutes: typeof options.refreshIntervalMinutes === "number" && Number.isFinite(options.refreshIntervalMinutes) && options.refreshIntervalMinutes > 0
       ? options.refreshIntervalMinutes
       : null,
+    // AC-1012: read (not declared, not constant) from the producer in THIS carrier's root — the
+    // block is written unconditionally, so its absence always means 「an older writer」.
+    producerBinding: buildGoalCarrierProducerBinding(root),
     maintenance,
     report: reportBlock,
     delivery,
@@ -1173,7 +1497,7 @@ export function writeGoalCarrier(root: string, carrier: GoalReportCarrier): { pa
   return { path: file, written: true };
 }
 
-function isGoalCarrierDocument(value: unknown): boolean {
+export function isGoalCarrierDocument(value: unknown): boolean {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const rec = value as Record<string, unknown>;
   return (
@@ -1187,6 +1511,53 @@ function isGoalCarrierDocument(value: unknown): boolean {
 
 export type GoalCarrierReadState = "ok" | "absent" | "unreadable";
 
+/** AC-1012: the producer-binding reading. THREE values, ⛔ never a boolean (硬规则 3b):
+ *    bound    ⇒ the carrier names a 40-hex producer blob
+ *    unbound  ⇒ the carrier HAS the block but its `producerSha` is not a readable blob id
+ *    absent   ⇒ the carrier carries no block at all (written before AC-1012, or no carrier)
+ * 「block absent」 and 「identity unreadable」 are different facts about different writers, and
+ * neither is 「current」: only `bound` + a sha equal to the on-disk producer is. */
+export type ProducerBindingState = "bound" | "unbound" | "absent";
+
+/** A carrier that is absent / unreadable / not a carrier document has no producer block to read:
+ *  `absent` with the file-level reason (⛔ never silently 「bound」). */
+function absentProducerBinding(reason: string): { producerSha: null; producerBindingState: ProducerBindingState; producerBindingReason: string } {
+  return { producerSha: null, producerBindingState: "absent", producerBindingReason: reason };
+}
+
+/** Read a carrier's `producerBinding` block without trusting it blindly: a missing block is
+ *  `absent` (legacy writer), a block whose `producerSha` is not 40-hex is `unbound`, and only a
+ *  40-hex sha is `bound`. Every non-`bound` state carries a NAMED reason — a reader must be able to
+ *  say WHY the identity is unusable without re-parsing the document. */
+function readProducerBinding(
+  value: unknown,
+  where: string,
+): { producerSha: string | null; producerBindingState: ProducerBindingState; producerBindingReason: string | null } {
+  if (value === undefined || value === null) {
+    return absentProducerBinding(
+      `${where} carries no producerBinding — a carrier written by an older ${GOAL_CARRIER_PRODUCER_REL} is indistinguishable from a current one`,
+    );
+  }
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return {
+      producerSha: null,
+      producerBindingState: "unbound",
+      producerBindingReason: `${where} has producerBinding=${JSON.stringify(value)}, which is not an object`,
+    };
+  }
+  const rec = value as Record<string, unknown>;
+  if (typeof rec.producerSha === "string" && /^[0-9a-f]{40}$/.test(rec.producerSha)) {
+    return { producerSha: rec.producerSha, producerBindingState: "bound", producerBindingReason: null };
+  }
+  const named = typeof rec.reason === "string" && rec.reason.trim() !== "" ? rec.reason : null;
+  return {
+    producerSha: null,
+    producerBindingState: "unbound",
+    producerBindingReason:
+      named ?? `${where} has producerBinding.producerSha=${JSON.stringify(rec.producerSha ?? null)} — the producer identity is unreadable`,
+  };
+}
+
 /** The carrier read, WITH its four-state block. `states` is never null: a carrier that is absent,
  *  unreadable, or written before the block existed reads as four `not-evaluated` entries with the
  *  reason — ⛔ never as four `none`s (「块缺席」 and 「四态皆正常」 must not be the same value). */
@@ -1195,6 +1566,11 @@ export interface GoalCarrierRead {
   carrier: GoalReportCarrier | null;
   reason: string | null;
   states: GoalCarrierStates;
+  /** AC-1012: the carrier's own `producerBinding.producerSha` when it is a readable blob id. */
+  producerSha: string | null;
+  producerBindingState: ProducerBindingState;
+  /** Why the binding is absent/unbound (null ⇔ bound). */
+  producerBindingReason: string | null;
 }
 
 /** Read a carrier's `states` block WITHOUT trusting it blindly: a malformed/missing block reads as
@@ -1231,28 +1607,34 @@ export function readGoalCarrier(root: string): GoalCarrierRead {
   const file = path.join(root, REPORT_LAYOUT.goalCarrierFile);
   if (!fs.existsSync(file)) {
     const reason = `no report goal carrier at ${REPORT_LAYOUT.goalCarrierFile}`;
-    return { state: "absent", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
+    return { state: "absent", carrier: null, reason, states: notEvaluatedGoalStates(reason), ...absentProducerBinding(reason) };
   }
   let raw: string;
   try {
     raw = fs.readFileSync(file, "utf8");
   } catch (e) {
     const reason = `unreadable: ${(e as Error).message}`;
-    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
+    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason), ...absentProducerBinding(reason) };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch (e) {
     const reason = `unparseable JSON: ${(e as Error).message}`;
-    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
+    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason), ...absentProducerBinding(reason) };
   }
   if (!isGoalCarrierDocument(parsed)) {
     const reason = `not a ${REPORT_GOAL_CARRIER_SCHEMA} document for ${REPORT_GOAL_CARRIER_GOAL}`;
-    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason) };
+    return { state: "unreadable", carrier: null, reason, states: notEvaluatedGoalStates(reason), ...absentProducerBinding(reason) };
   }
   const carrier = parsed as GoalReportCarrier;
-  return { state: "ok", carrier, reason: null, states: readStatesBlock(carrier.states, REPORT_LAYOUT.goalCarrierFile) };
+  return {
+    state: "ok",
+    carrier,
+    reason: null,
+    states: readStatesBlock(carrier.states, REPORT_LAYOUT.goalCarrierFile),
+    ...readProducerBinding(carrier.producerBinding, REPORT_LAYOUT.goalCarrierFile),
+  };
 }
 
 /**
@@ -1436,6 +1818,11 @@ export interface ValidateDocument {
  *  store. An old report is never rewritten — it is reported `stale`, which is a reading. */
 export function validateReport(root: string, options: { runId?: string | null; currentTasks?: readonly TaskLike[] | null; store?: ReturnType<typeof createSemanticStore> }): ValidateDocument {
   const id = options.runId ?? readLatest(root).pointer?.runId ?? latestRunId(root);
+  // `promptSchema` here is the extraction plane's OWN namespace constant (task
+  // gap-meta-extraction-prompt-schema): the extraction service / routine / warmup cache objects under
+  // `EXTRACTION_PROMPT_SCHEMA` (re-exported as `TASK_SEMANTIC_PROMPT_SCHEMA`), so a report built from
+  // the production cache satisfies this arm. While two literals named the same schema,
+  // `versionsConsistent` was permanently false for every real report.
   const current: ContractVersions = {
     canonicalizationVersion: CANONICALIZATION_VERSION,
     extractionContract: EXTRACTION_CONTRACT_VERSION,

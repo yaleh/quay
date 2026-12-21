@@ -31,6 +31,15 @@
 //      cycle (a ~7s whole-store scan on every driver round).
 //   G  NO SECOND SCAN — a round that finds a fresh `evaluated:true` carrier reports `current` and
 //      leaves the carrier's bytes untouched (the wall-clock gate is real, not decorative).
+//   J  A FAILED ATTEMPT DOES NOT CONSUME THE STATE-CHANGE BYPASS (gap-meta-producer-attempt-key) —
+//      against a legacy carrier (no `producerBinding`), a refresh that FAILS leaves the
+//      producer-change bypass ARMED, so the next round attempts again instead of answering `not-due`
+//      for a whole interval … and once a bound carrier lands, the bypass is still once-per-observation.
+//   K  THE SECOND DUE CLOCK (gap-meta-buildreportrefreshroutine) — `RoutineSpec.forceDue` answers a
+//      carrier UNBOUND to the producer on disk (or declaring another cadence) with `forced:true`
+//      BEFORE the driver's interval gate, a bound/correctly-declared carrier with `evaluated:true,
+//      forced:false`, and an unreadable state with `evaluated:false` (⛔ never shaped like a force).
+//      Without it the ⑤ bypasses are unreachable until the interval boundary.
 //
 // Run: scripts/test.sh plugin/test/report-refresh-routine.test.mjs
 
@@ -51,14 +60,17 @@ import {
   PRODUCER_REPO_REL,
   PROBE_SPEC_NAME,
   ROUTINE_NAME,
+  RUN_CHECKPOINT_PHASE,
+  RUN_CHECKPOINT_PHASE_ENV,
   readCarrierDemand,
   reportRefreshRoutineFromConfig,
+  runReportPipeline,
 } from "../scripts/report-refresh-routine.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 const { REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
-const { readGoalCarrier } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { GOAL_CARRIER_PRODUCER_REL, readGoalCarrier } = await import(mod("packages/quay/src/report/report-service.ts"));
 
 /** The AC-989 goal record — a SPECIFIC tracked path (⛔ no directory scan: the criterion text is
  *  READ from the store, never retyped here, or this file would pass against a command the driver
@@ -90,6 +102,11 @@ function makeWorkspace({ tasks = true, demand = true, config = null } = {}) {
   fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
   fs.mkdirSync(path.join(root, "goals"), { recursive: true });
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  // AC-1012: the carrier is bound to the source that writes it, read from THIS workspace's
+  // `<GOAL_CARRIER_PRODUCER_REL>`. A fixture workspace therefore has to carry one — the sha is
+  // never fabricated, it is `git hash-object` of these bytes.
+  fs.mkdirSync(path.dirname(path.join(root, GOAL_CARRIER_PRODUCER_REL)), { recursive: true });
+  fs.writeFileSync(path.join(root, GOAL_CARRIER_PRODUCER_REL), `// fixture producer for ${path.basename(root)}\n`, "utf8");
   if (tasks) {
     writeTask(root, "fix-one", taskBody());
     writeTask(root, "fix-two", taskBody());
@@ -132,12 +149,20 @@ function baseOpts() {
 
 /** Build the driver's routine table the way `main()` does: assemble from the workspace, then inject
  *  (see quality-gate-driver.ts's `reportRefreshRoutine: reportRefresh.routine`). */
-function table(root) {
-  const assembled = reportRefreshRoutineFromConfig(root);
+function table(root, opts = {}) {
+  const assembled = reportRefreshRoutineFromConfig(root, opts);
   const routines = qualityGateRoutines(root, assembled.routine
     ? { ...baseOpts(), reportRefreshRoutine: assembled.routine }
     : baseOpts());
   return { assembled, routines, entry: routines.find((r) => r.name === ROUTINE_NAME) ?? null };
+}
+
+/** The workspace's own producer identity, read the way the service reads it (a real `git
+ *  hash-object`, never a constant). */
+function onDiskProducerSha(root) {
+  const res = spawnSync("git", ["-C", root, "hash-object", GOAL_CARRIER_PRODUCER_REL], { encoding: "utf8" });
+  assert.equal(res.status, 0, `git hash-object must answer for the fixture producer: ${res.stderr ?? ""}`);
+  return res.stdout.trim();
 }
 
 /** AC-989's criterion, READ from its goal record, run the way the goal store runs it (a shell
@@ -362,8 +387,7 @@ test("G — a fresh evaluated:true carrier reports current and leaves its bytes 
 });
 
 // ── H: a carrier that does not declare THIS cadence is a STATE CHANGE, not an interval ───────
-test("H — a fresh carrier that declares no cadence is refreshed in the SAME round (≠ read as current)", async () => {
-  const root = makeWorkspace();
+test("H — a fresh carrier that declares no cadence is refreshed in the SAME round (≠ read as current)", async () => {  const root = makeWorkspace();
   const { entry } = table(root);
 
   // A carrier produced by something that is NOT this standing producer: fresh, evaluated:true, and
@@ -396,3 +420,226 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
   const next = (await entry.run())[0];
   assert.equal(next.value.action, "current", `the bypass must be once per observation; got ${next.value.action}: ${next.reason}`);
 });
+
+// ── K: the SECOND due clock (gap-meta-buildreportrefreshroutine) ────────────────────────────────
+// The two state-change bypasses above live INSIDE the round; the driver only calls `run()` when the
+// pure interval says due. So a legacy/unbound carrier was observable on disk in the very next round
+// and still waited out the whole 720m interval (AC-1007 / AC-1012 red on it). `RoutineSpec.forceDue`
+// moves the SAME reading to the round's head: a state change ⇒ invoked regardless of the interval.
+test("report-refresh forceDue forces a round when the carrier is unbound", async () => {
+  const root = makeWorkspace();
+  const first = (await table(root).entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: the first round must install a bound carrier; got ${first.state}: ${first.reason}`);
+
+  // A LEGACY carrier: the real document with its `producerBinding` block stripped — the shape a
+  // writer from before AC-1012 leaves behind (fresh, evaluated:true, declarable cadence, but nothing
+  // binds it to the producer on disk).
+  const file = path.join(root, CARRIER_REL);
+  const bound = JSON.parse(fs.readFileSync(file, "utf8"));
+  delete bound.producerBinding;
+  fs.writeFileSync(file, JSON.stringify(bound, null, 1), "utf8");
+  // The durable window was advanced by the first round, so `scheduleIsDue()` alone answers 「not
+  // due」 for the whole interval — exactly the blind spot this clock exists to close.
+  fs.writeFileSync(
+    path.join(root, ".quay", "routine-last-run.json"),
+    `${JSON.stringify({ [ROUTINE_NAME]: Date.now() }, null, 1)}\n`,
+    "utf8",
+  );
+
+  const { entry } = table(root);
+  assert.equal(typeof entry.forceDue, "function", "an ENABLED routine must carry the second due clock");
+  const reading = await entry.forceDue();
+  assert.equal(reading.evaluated, true, "a readable carrier + producer identity is a judged state, never an unevaluated one");
+  assert.equal(reading.forced, true, `an unbound carrier is a state change the next round must act on; got ${JSON.stringify(reading)}`);
+  assert.match(String(reading.reason), /producer identity absent/, "the force names WHY (the unbound identity), not just a boolean");
+
+  // …the forced round really writes a bound carrier (the clock and the round's own bypass agree).
+  const landed = (await entry.run())[0];
+  assert.equal(landed.value.action, "refreshed", `the forced round must refresh; got ${landed.value.action}: ${landed.reason}`);
+  assert.equal(readGoalCarrier(root).producerBindingState, "bound");
+
+  // NEGATIVE CONTROL: a bound carrier declaring this routine's cadence is 「judged, no force」 —
+  // a clock that always forced would prove nothing.
+  const settled = await entry.forceDue();
+  assert.equal(settled.evaluated, true);
+  assert.equal(settled.forced, false, `a bound carrier must not force; got ${JSON.stringify(settled)}`);
+  assert.equal(settled.reason, null);
+
+  // …and a cadence change under a bound carrier forces too (the OTHER state-change bypass).
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, "utf8")), refreshIntervalMinutes: DEFAULT_INTERVAL_MINUTES + 1 }, null, 1), "utf8");
+  const cadence = await entry.forceDue();
+  assert.equal(cadence.forced, true, `a carrier declaring another cadence must force; got ${JSON.stringify(cadence)}`);
+  assert.match(String(cadence.reason), /cadence .*m/, "the force names the cadence mismatch");
+
+  // HARD RULE 3b: an unreadable carrier is `evaluated:false`, NOT 「judged, no force」 — and it
+  // must never be shaped like a force either.
+  const blind = await table(root, {
+    readCarrier: async () => {
+      throw new Error("carrier unreadable");
+    },
+  }).entry.forceDue();
+  assert.equal(blind.evaluated, false, `an unreadable carrier must be its own state; got ${JSON.stringify(blind)}`);
+  assert.equal(blind.forced, false, "「判不了」 must not fabricate a state change");
+});
+
+// ── J: a FAILED attempt must not consume the state-change bypass (gap-meta-producer-attempt-key) ─
+test("J — a failed refresh does not consume the producer-change bypass", async () => {
+  const root = makeWorkspace();
+  // A LEGACY carrier: produced by the real pipeline, then stripped of its `producerBinding` block —
+  // exactly the document a writer from before AC-1012 leaves behind (fresh, evaluated:true, declares
+  // this routine's cadence, and distinguishable from a current one only by its ABSENT binding).
+  const first = (await table(root).entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: the first run must install a carrier; got ${first.state}: ${first.reason}`);
+  const file = path.join(root, CARRIER_REL);
+  const bound = JSON.parse(fs.readFileSync(file, "utf8"));
+  delete bound.producerBinding;
+  fs.writeFileSync(file, JSON.stringify(bound, null, 1), "utf8");
+  assert.equal(readGoalCarrier(root).producerBindingState, "absent", "precondition: a pre-binding carrier");
+  // The durable window is stamped by that first run, so ONLY the producer bypass can make a round due.
+
+  let fail = true;
+  const calls = [];
+  const { entry } = table(root, {
+    runReport: async (...args) => {
+      calls.push(fail ? "fail" : "run");
+      return fail
+        ? { runId: "rep-failed", reportId: null, phase: "failed", error: "injected failure" }
+        : runReportPipeline(...args);
+    },
+  });
+
+  // Round 1: the bypass makes the round due; the refresh FAILS and installs nothing.
+  const round1 = (await entry.run())[0];
+  assert.equal(round1.state, "failed", `precondition: the round must attempt and fail; got ${round1.state}: ${round1.reason}`);
+  assert.equal(calls.length, 1);
+
+  // Round 2 — the observed state is UNCHANGED (still no binding). If the failed attempt had consumed
+  // the bypass, this round would answer `not-due` and the legacy carrier would remain published as
+  // current for the whole 720m interval (the AC-1012 / AC-1007 readings waiting it out).
+  const round2 = (await entry.run())[0];
+  assert.equal(calls.length, 2, `a failed refresh must leave the producer-change bypass ARMED; got ${calls.length} run(s) — ${round2.reason}`);
+  assert.notEqual(round2.value.action, "not-due", `the round after a FAILED refresh must attempt again, got action=${round2.value.action}: ${round2.reason}`);
+  assert.equal(round2.state, "failed");
+
+  // …and the bypass is still once-per-OBSERVATION: once a BOUND carrier actually lands, the reading
+  // is addressed and the next round is `current` with zero runs (⛔ no per-round duty cycle).
+  fail = false;
+  const round3 = (await entry.run())[0];
+  assert.equal(round3.state, "verified", `the run that lands a bound carrier must verify; got ${round3.state}: ${round3.reason}`);
+  assert.equal(round3.value.action, "refreshed");
+  assert.equal(calls.length, 3);
+  assert.equal(readGoalCarrier(root).producerBindingState, "bound", "the landed carrier is bound to the producer on disk");
+
+  const round4 = (await entry.run())[0];
+  assert.equal(round4.value.action, "current", `a bound carrier must end the bypass (once per observation); got ${round4.value.action}: ${round4.reason}`);
+  assert.equal(calls.length, 3, "the settled observation must not run the pipeline again");
+});
+
+// ── AC-1012: the carrier is bound to its PRODUCER; a stale binding is not `current` ───────────
+test("stale-producer-carrier-is-not-current", async () => {
+  const root = makeWorkspace();
+  const first = (await table(root).entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: the first round must write a bound carrier; got ${first.state}: ${first.reason}`);
+  const file = path.join(root, CARRIER_REL);
+  const pristine = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(pristine.producerBinding.producerSha, onDiskProducerSha(root), "precondition: the carrier is bound to the on-disk producer");
+
+  // A carrier written by an OLDER report-service.ts: same document, different producer sha. The
+  // durable window was stamped by the first round, so the interval alone answers `not-due` — only
+  // the producer state change can make this round run.
+  const staleSha = "b".repeat(40);
+  assert.notEqual(staleSha, pristine.producerBinding.producerSha);
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ ...pristine, producerBinding: { ...pristine.producerBinding, producerSha: staleSha } }, null, 1),
+    "utf8",
+  );
+
+  const calls = [];
+  const { entry } = table(root, {
+    runReport: async (...args) => {
+      calls.push(args);
+      return runReportPipeline(...args);
+    },
+  });
+  const fact = (await entry.run())[0];
+
+  assert.equal(calls.length, 1, `a stale producer must make THIS round run the pipeline; got ${calls.length} run(s) — ${fact.reason}`);
+  assert.equal(fact.value.action, "refreshed", `the round must re-write the carrier, not report current/not-due; got ${fact.value.action}: ${fact.reason}`);
+  // Both sides of the identity comparison are READINGS in the Fact — no need to infer them.
+  assert.equal(fact.value.carrierProducerSha, staleSha.slice(0, 12));
+  assert.equal(fact.value.onDiskProducerSha, onDiskProducerSha(root).slice(0, 12));
+  assert.notEqual(fact.value.carrierProducerSha, fact.value.onDiskProducerSha);
+  // …and the bytes on disk are bound to the on-disk producer again.
+  assert.equal(readGoalCarrier(root).carrier.producerBinding.producerSha, onDiskProducerSha(root));
+});
+
+test("matching-producer-carrier-stays-current", async () => {
+  const root = makeWorkspace();
+  await table(root).entry.run();
+  const file = path.join(root, CARRIER_REL);
+  const before = fs.readFileSync(file, "utf8");
+
+  // NEGATIVE CONTROL: a matching producer must still take the zero-run `current` path — otherwise
+  // `producerForces` would be 「always re-run」 and the new condition would prove nothing.
+  const calls = [];
+  const { entry } = table(root, {
+    runReport: async () => {
+      calls.push("run");
+      throw new Error("runReport must not be called for a matching producer");
+    },
+  });
+  const fact = (await entry.run())[0];
+
+  assert.equal(fact.state, "verified");
+  assert.equal(fact.value.action, "current", `a matching producer must stay current; got ${fact.value.action}: ${fact.reason}`);
+  assert.equal(calls.length, 0, "runReport must NOT be called when the producer matches");
+  assert.equal(fs.readFileSync(file, "utf8"), before, "the carrier bytes must be untouched (no second report run)");
+  assert.equal(fact.value.carrierProducerSha, onDiskProducerSha(root).slice(0, 12));
+  assert.equal(fact.value.onDiskProducerSha, fact.value.carrierProducerSha);
+});
+// ── I: AC-1009 — the producer makes EVERY round an 「interrupt → resume」 pair ─────────────────
+test("two-consecutive-refreshes-both-recovered", async () => {
+  const service = await import(mod("packages/quay/src/report/report-service.ts"));
+  const runStore = await import(mod("packages/quay/src/report/report-run-store.ts"));
+
+  // The checkpoint is ONE named constant shared with the service (⛔ no second spelling that could
+  // stop the child somewhere the producer does not expect).
+  assert.equal(RUN_CHECKPOINT_PHASE, service.DEFAULT_REPORT_CHECKPOINT_PHASE,
+    "the producer's checkpoint phase must be the service's own constant");
+  assert.equal(RUN_CHECKPOINT_PHASE_ENV, service.REPORT_CHECKPOINT_PHASE_ENV,
+    "the producer's checkpoint env name must be the service's own constant");
+
+  const root = makeWorkspace();
+  const first = await runReportPipeline(root, Date.now, DEFAULT_INTERVAL_MINUTES);
+  assert.equal(first.phase, "succeeded", first.error);
+  const firstCarrier = readGoalCarrier(root);
+  assert.equal(firstCarrier.state, "ok", `${firstCarrier.state}: ${firstCarrier.reason ?? ""}`);
+  assert.equal(firstCarrier.carrier.runId, first.runId, "the carrier must name the run the producer just produced");
+  assert.equal(firstCarrier.carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "the resumed run's write phase must still project the producer's cadence (AC-991)");
+  const firstRun = runStore.readRun(root, first.runId).run;
+  assert.equal(firstRun.phase, "succeeded");
+  assert.equal(firstRun.recovery?.state, "recovered",
+    `round 1's run must carry a recovery record — got ${JSON.stringify(firstRun.recovery)}`);
+  assert.equal(firstRun.phases.some((p) => Number.isInteger(p.attempt) && p.attempt >= 2), true,
+    "round 1 must show the resumed phase as attempt ≥ 2");
+
+  // A SECOND round: a brand-new run, again interrupted at the checkpoint and resumed.
+  const second = await runReportPipeline(root, Date.now, DEFAULT_INTERVAL_MINUTES);
+  assert.equal(second.phase, "succeeded", second.error);
+  assert.notEqual(second.runId, first.runId, "each round is a NEW run (the carrier moves)");
+  const secondCarrier = readGoalCarrier(root);
+  assert.equal(secondCarrier.carrier.runId, second.runId);
+  assert.equal(secondCarrier.carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "AC-991 does not regress in the second round");
+  const secondRun = runStore.readRun(root, second.runId).run;
+  assert.equal(secondRun.recovery?.state, "recovered",
+    `round 2's carrier names a run with NO recovery record — got ${JSON.stringify(secondRun.recovery)}`);
+  assert.equal(secondRun.phases.some((p) => Number.isInteger(p.attempt) && p.attempt >= 2), true);
+  // The interrupted first attempt of the checkpoint phase is on the manifest: its started record was
+  // written by the (dead) segment-1 process, and the resumed execution wrote attempt ≥ 2.
+  assert.equal(secondRun.phases.some((p) => p.phase === RUN_CHECKPOINT_PHASE && p.status === "started"), true,
+    "the interrupted attempt's started record must survive on the resumed manifest");
+});
+

@@ -2,7 +2,7 @@
 id: gap-semantic-report-roles-carrier
 title: 新增 llm-default profile 与 semantic-extractor / report-synthesizer role，并让
   role coverage 看见常量 role
-status: ready
+status: done
 labels:
   - gap
 parent: null
@@ -69,11 +69,3 @@ GOAL-923 S1：新增 `llm-default` profile 与 `semantic-extractor` / `report-sy
 - 已知后续（不在本任务范围）：`gap-semantic-extractor-role` 把 `EXTRACTION_ROLE` 切到常量后，dev-tree 运行时从根 `.quay/profiles.yml` 解析 role；本任务已把该 profile 与两个 role 写进根 carrier，故 T2/T3 在本 workspace 可直接 resolve。
 
 该轴仍暗,理由:本任务只新增一个零 import 的常量模块与三份 carrier 的声明/模板行，未改变任何 import 边、包结构或模块职责，L_D/L_G 无可测变化（本轮未运行 archguard）。
-
-## Blocker
-
-**2026-12-20T05:34:29.755Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: role names must be distinct [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/launch-settings.test.mjs,plugin/test/launch-settings.test.mjs,plugin/test/quay-init-characterization.test.mjs,plugin/test/quay-init-characterization.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：9104e0de-558b-433d-baf2-c41339c10528

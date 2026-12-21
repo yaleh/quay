@@ -39,9 +39,11 @@ import {
   GOAL_CARRIER_DIR_NAME,
   INJECTED_UNBACKED_ID,
   activationLineMs,
+  activeAcIds,
   goalCarrierHasRecords,
   hasGoalAc,
   isDeliveryCritical,
+  judgeGoalAcOnCreate,
   judgeStagedDeliveryCritical,
   writeFaceRejectionOnCreate,
 } from "../../quay/src/goal-ac-write-face.ts";
@@ -400,3 +402,141 @@ test("AC2 — --inject-unbacked-fixture STILL exits non-zero (the criterion was 
   assert.notEqual(res.status, 0, "the injected unbacked fixture must stay RED");
   assert.match(res.stdout, new RegExp(INJECTED_UNBACKED_ID));
 });
+
+// ── AC-1001 写入面：queued 任务的标题点名 ACTIVE AC ⇒ 必须带 goal_ac ────────────────────────────
+// (tasks/gap-goal-ac-title-link-unguarded-at-write-face). The defect: `collectGoalAcTasks` reads
+// AC→task ownership ONLY from `goal_ac`, and the previous fix derived it on ONE producer's path
+// (meta-driver autoDrive). Every other producer (task_write / CLI / a driver filing directly) still
+// created the empty link. These cases go through the REAL write path (`store.write()`), because a
+// bare call of the pure function proves "can derive", not "did derive" (硬规则 4 推论三).
+
+/** A workspace whose goal layer carries the given ACTIVE ACs, on top of makeWorkspace's own goal layer
+ *  (goalCarrierHasRecords must be TRUE for the judgment's enable condition to hold). */
+function makeWorkspaceWithAcs(acs) {
+  const ws = makeWorkspace("records");
+  for (const [id, status] of acs) {
+    fs.writeFileSync(
+      path.join(ws.goalDir, `${id}-fixture.md`),
+      `---\nid: ${id}\ntitle: fixture ${id}\nstatus: ${status}\nkind: criterion\ngoal: GOAL-1\n---\nbody\n`,
+    );
+  }
+  return ws;
+}
+
+const taskFile = (ws, id) => path.join(ws.tasksDir, `${id}.md`);
+
+test("AC-1001-1 — creating a queued task whose title names ONE ACTIVE AC DERIVES goal_ac into the bytes on disk", () => {
+  const ws = makeWorkspaceWithAcs([["AC-1004", "active"]]);
+  const written = ws.store.write("gap-names-active", { title: "AC-1004 fix the linker", status: "todo" }, { create: true });
+  assert.equal(written?.goal_ac, "AC-1004", "the write face derives the ONE unambiguous ACTIVE AC");
+  // ⛔ the real assertion: the DERIVED field is in the BORN RECORD, not only in the return value.
+  const raw = fs.readFileSync(taskFile(ws, "gap-names-active"), "utf8");
+  assert.match(raw, /^goal_ac: AC-1004$/m, "the derived field must be in the written bytes (the judgment sits before serialize)");
+  // …and in the committed blob (the store's post-write commit ran).
+  assert.match(git(ws.root, "show", "HEAD:tasks/gap-names-active.md"), /^goal_ac: AC-1004$/m, "the commit carries the field too");
+});
+
+test("AC-1001-2 — a title naming TWO ACTIVE ACs is REFUSED (never guessed), names both ids, and leaves nothing on disk", () => {
+  const ws = makeWorkspaceWithAcs([
+    ["AC-1004", "active"],
+    ["AC-1020", "active"],
+  ]);
+  let threw = null;
+  try {
+    ws.store.write("gap-two-acs", { title: "AC-1004 vs AC-1020 ownership", status: "ready" }, { create: true });
+  } catch (e) {
+    threw = e;
+  }
+  assert.ok(threw, "≥2 ACTIVE ACs in the title with no goal_ac must be refused, not guessed");
+  assert.match(threw.message, /AC-1004/, "the refusal names the first AC");
+  assert.match(threw.message, /AC-1020/, "the refusal names the second AC");
+  assert.match(threw.message, /goal_ac/, "the refusal names the missing field");
+  assert.match(threw.message, /Fix:/, "the refusal says how to fix it");
+  assert.equal(fs.existsSync(taskFile(ws, "gap-two-acs")), false, "the refused task must NOT be on disk");
+  assert.equal(git(ws.root, "log", "--oneline", "--", "tasks/gap-two-acs.md").trim(), "", "no commit may exist either");
+
+  // the reverse direction on the SAME fixture: the same title WITH an explicit goal_ac goes through.
+  const explicit = ws.store.write(
+    "gap-two-acs-explicit",
+    { title: "AC-1004 vs AC-1020 ownership", status: "ready", goal_ac: "AC-1020" },
+    { create: true },
+  );
+  assert.equal(explicit?.goal_ac, "AC-1020", "an explicit goal_ac resolves the ambiguity — the judgment never overwrites it");
+});
+
+test("AC-1001-3 — flipping an EXISTING queued task with no goal_ac is never blocked (grandfather at the write face)", () => {
+  const ws = makeWorkspaceWithAcs([["AC-1004", "active"]]);
+  const file = taskFile(ws, "gap-stock-queued");
+  fs.writeFileSync(file, "---\nid: gap-stock-queued\ntitle: AC-1004 stock work\nstatus: todo\n---\n\n## Proposal\n\ntext\n");
+  const flipped = ws.store.write("gap-stock-queued", { status: "ready" });
+  assert.equal(flipped?.status, "ready", "a stock status flip must be allowed (creation-only scope)");
+  assert.ok(!flipped?.goal_ac, "a flip must not invent a goal_ac for an existing record");
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /^goal_ac:/m, "the existing bytes gain no field");
+});
+
+test("AC-1001-4 — a workspace with NO goal layer is never blocked (both shapes: no goals/, empty goals/)", () => {
+  for (const shape of ["absent", "empty"]) {
+    const ws = makeWorkspace(shape);
+    const written = ws.store.write(`gap-3p-ac1001-${shape}`, { title: "AC-1004 x", status: "todo" }, { create: true });
+    assert.ok(written, `goal layer "${shape}" ⇒ the rule's premise does not hold and creating must succeed`);
+    assert.equal(fs.existsSync(taskFile(ws, `gap-3p-ac1001-${shape}`)), true);
+    assert.ok(!written?.goal_ac, "a third-party workspace gains no goal_ac it could not have meant");
+  }
+});
+
+test("AC-1001-5 — the remaining axes take BOTH values through the same write path (status / PARKED / active / id count / declared)", () => {
+  const ws = makeWorkspaceWithAcs([["AC-1004", "active"]]);
+
+  // status: queued (todo) derives — already covered — non-queued (done) does NOT.
+  const done = ws.store.write("gap-done-names", { title: "AC-1004 x", status: "done" }, { create: true });
+  assert.ok(!done?.goal_ac, "status done ⇒ not queued ⇒ allow, no derivation");
+  assert.doesNotMatch(fs.readFileSync(taskFile(ws, "gap-done-names"), "utf8"), /^goal_ac:/m);
+
+  // PARKED body: the same title/status that would otherwise derive is allowed untouched.
+  const parked = ws.store.write(
+    "gap-parked-names",
+    { title: "AC-1004 x", status: "todo", body: "**PARKED** — 等人\r\n" },
+    { create: true },
+  );
+  assert.ok(!parked?.goal_ac, "PARKED ⇒ allow, no derivation");
+  assert.doesNotMatch(fs.readFileSync(taskFile(ws, "gap-parked-names"), "utf8"), /^goal_ac:/m);
+
+  // id count 0: the title names only a NON-active (absent ⇒ not active) AC.
+  const none = ws.store.write("gap-no-active-named", { title: "AC-998 old debt", status: "todo" }, { create: true });
+  assert.ok(!none?.goal_ac, "a title naming no ACTIVE AC ⇒ allow, no derivation");
+
+  // declared already: never overwritten.
+  const declared = ws.store.write("gap-declared", { title: "AC-1004 x", status: "todo", goal_ac: "AC-1" }, { create: true });
+  assert.equal(declared?.goal_ac, "AC-1", "an explicitly declared goal_ac is left exactly as the author wrote it");
+});
+
+test("AC-1001 — the ACTIVE-set reading keeps 'could not evaluate' distinguishable from 'no active AC' (硬规则 3b)", () => {
+  const ws = makeWorkspaceWithAcs([
+    ["AC-1004", "active"],
+    ["AC-1005", "achieved"],
+  ]);
+  const reading = activeAcIds(ws.goalDir);
+  assert.equal(reading.evaluated, true);
+  assert.deepEqual(reading.ids, ["AC-1004"], "achieved ACs are not in the ACTIVE set; the active one is");
+  assert.deepEqual(reading.unreadable, []);
+
+  // a carrier file that cannot yield an id is REPORTED, never silently dropped as "not active"
+  fs.writeFileSync(path.join(ws.goalDir, "AC-broken-fixture.md"), "---\nstatus: active\n---\n");
+  const withBroken = activeAcIds(ws.goalDir);
+  assert.deepEqual(withBroken.unreadable, ["AC-broken-fixture.md"]);
+  assert.deepEqual(withBroken.ids, ["AC-1004"], "the readable part of the set is still a real reading");
+
+  // missing directory ⇒ evaluated:false — ⛔ NOT the same value as "zero active ACs"
+  const missing = activeAcIds(path.join(ws.root, "no-goals-here"));
+  assert.equal(missing.evaluated, false);
+  assert.deepEqual(missing.ids, []);
+
+  // …and the judge distinguishes them in its verdict, not just in a field nobody reads
+  const notEvaluated = judgeGoalAcOnCreate({ title: "AC-1004 x", status: "todo", body: "", goal_ac: null, activeAcs: null });
+  const emptySet = judgeGoalAcOnCreate({ title: "AC-1004 x", status: "todo", body: "", goal_ac: null, activeAcs: [] });
+  assert.equal(notEvaluated.action, "allow");
+  assert.match(notEvaluated.why, /not-evaluable/, "an unreadable ACTIVE set says so");
+  assert.equal(emptySet.action, "allow");
+  assert.doesNotMatch(emptySet.why, /not-evaluable/, "an empty ACTIVE set must NOT borrow the not-evaluable wording");
+});
+

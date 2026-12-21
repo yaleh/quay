@@ -41,15 +41,22 @@ import {
   type TokenReading,
 } from "./report-run-store.ts";
 import { resolvePluginScriptExec } from "../core/plugin-root.ts";
+import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 
 /** The host script (plugin layer) this adapter spawns — plugin-root-relative, the form
  *  `resolvePluginScriptExec` takes. */
 export const REPORT_MODEL_HOST_SCRIPT = "scripts/report-model-host.ts";
 export const REPORT_MODEL_CALL_SCHEMA = "quay-report-model-call/v1";
-/** The profile KIND a report call resolves through: the worker profile (one shot, no tools, no
- *  session persistence). The host has the same default; the run manifest records this value so a
- *  reader can tell WHICH profile produced the readings. */
-export const REPORT_MODEL_ROLE = "task-worker";
+/** The profile ROLE a report call resolves through: `report-synthesizer` (GOAL-923 S2), which
+ *  inherits the `llm-default` profile — one shot, no tools, no session persistence.
+ *
+ *  ⛔ It is NOT the task-execution role any more: borrowing `task-worker` made the run manifest
+ *  unable to say 「a report synthesis call ran」 vs 「a dispatched worker ran」. The name itself is
+ *  owned by `packages/quay/src/core/profile-roles.ts` (the module the coverage checker reads, so
+ *  the carrier and this call site cannot drift). Kept under this old export name because the three
+ *  synthesis-plan builders (`cli/report.ts`, `mcp-handlers.ts`, `coldstart-warmup-carrier.ts`)
+ *  import it; they now resolve the report-synthesizer role through the same single definition. */
+export const REPORT_MODEL_ROLE: string = REPORT_SYNTHESIZER_ROLE;
 /** The parent's timeout is the child's own bound plus this slack, so the child's NAMED terminal
  *  (`TIMEOUT`, with the launcher's stderr) wins over the parent's blunter SIGKILL. */
 export const HOST_PARENT_MARGIN_MS = 30_000;
@@ -254,7 +261,10 @@ export interface ReportModelCallOptions {
   hostArgv: string[] | null;
   /** Why `hostArgv` is null, when it is. */
   hostUnavailableReason?: string | null;
-  /** The profile KIND to launch through. Defaults to `REPORT_MODEL_ROLE`. */
+  /** The profile ROLE to launch through. `null`/omitted ⇒ this job's OWN role
+   *  (`REPORT_MODEL_ROLE` = `report-synthesizer`). A caller that means 「no role at all」 must
+   *  fail closed BEFORE calling (see `executeReportRun`'s `ROLE_UNDECLARED` guard) — this seam has
+   *  no third state between 「a declared role」 and 「the report's own role」. */
   role?: string | null;
   limits?: Partial<ReportModelLimits>;
   /** Test seam: defaults to `spawnReportModelHost`. */
@@ -298,9 +308,19 @@ export function createReportModelCall(
   const startedAt = Date.now();
   const ledger: ReportModelCallLedger = { invocations: 0, reusedShards: 0, attempts: 0, prompted: 0, wallMs: 0 };
   const useCache = options.shardCache !== false;
+  // The role EVERY attempt of this call runs as. Resolved ONCE, here, so the argv and the manifest
+  // record cannot disagree; `options.role` is the synthesis plan's own declaration, and the fallback
+  // is this job's OWN role — ⛔ never another job's (that silent substitution is what the report
+  // borrowed `task-worker` for until GOAL-923 S2).
+  const role: string = options.role ?? REPORT_MODEL_ROLE;
 
-  const record = (input: Omit<ModelCallRecord, "startedAt" | "endedAt" | "wallMs"> & { startedAt: string; endedAt: string; wallMs: number }): void => {
-    options.onRecord?.(input);
+  // ⛔ `job`/`role` are injected HERE, not at each call site: a per-attempt ledger written by five
+  // different `record({…})` calls is five chances to forget the provenance the manifest exists to
+  // carry (硬规则 9 — a rule enforced by remembering is not enforced).
+  const record = (
+    input: Omit<ModelCallRecord, "startedAt" | "endedAt" | "wallMs" | "job" | "role"> & { startedAt: string; endedAt: string; wallMs: number },
+  ): void => {
+    options.onRecord?.({ job: REPORT_MAP_REDUCE_JOB, role, ...input });
   };
 
   const call: ModelCall = async (request) => {
@@ -438,7 +458,7 @@ export function createReportModelCall(
         "--call-id", request.id,
         "--kind", request.kind,
         "--level", String(request.kind === "reduce" ? (request as ModelReduceRequest).level : 0),
-        "--role", options.role ?? REPORT_MODEL_ROLE,
+        "--role", role,
         "--max-turns", String(limits.maxTurns),
         "--timeout-ms", String(limits.timeoutMs),
         "--max-output-tokens", String(request.maxOutputTokens),

@@ -56,7 +56,11 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { CANONICALIZATION_VERSION, SECTION_EXTRACTION_MIN_CHARS } from "./section-contract.ts";
+import {
+  CANONICALIZATION_VERSION,
+  EXTRACTION_PROMPT_SCHEMA,
+  SECTION_EXTRACTION_MIN_CHARS,
+} from "./section-contract.ts";
 import {
   buildTaskSemanticKeys,
   MODEL_NAMESPACE_UNASSIGNED,
@@ -83,11 +87,16 @@ export const DEFAULT_MAX_SECTIONS_PER_ROUND = 12;
  *  hit for a later single-section round, and vice versa. It is versioned: a prompt change must bump
  *  it, and every cached key then misses by construction.
  *
+ *  ⛔ NOT a second literal (硬规则 5b, task gap-meta-extraction-prompt-schema): the value IS
+ *  `EXTRACTION_PROMPT_SCHEMA` from `section-contract.ts`, so the extraction plane's namespace, the
+ *  fingerprint default and `validateReport`'s current-contract arm are ONE value. The former second
+ *  literal here (`quay-task-semantic-extract-prompt/v1` vs the contract's
+ *  `quay-section-extract-prompt/v1`) made a report built from the production cache permanently
+ *  inconsistent with the validator. This alias keeps the name the routine/warmup importers use.
+ *
  *  ⛔ ONE definition point (硬规则 5b): the routine (`plugin/scripts/task-semantic-routine.ts`)
- *  re-exports this constant rather than spelling the literal a second time. It previously lived in
- *  the routine; the batched path needs it too, and two literals would drift the first time either
- *  changed — silently splitting the cache into two namespaces. */
-export const TASK_SEMANTIC_PROMPT_SCHEMA = "quay-task-semantic-extract-prompt/v1";
+ *  re-exports this constant rather than spelling a literal a second time. */
+export const TASK_SEMANTIC_PROMPT_SCHEMA = EXTRACTION_PROMPT_SCHEMA;
 
 /** The per-item payload version every extraction answer must carry (the store caches it verbatim). */
 export const EXTRACTION_PAYLOAD_VERSION = "quay-task-semantic-extract/v1";

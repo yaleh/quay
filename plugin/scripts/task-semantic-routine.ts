@@ -71,10 +71,7 @@ import {
   type RoundSelection,
   type SemanticWorkItem,
 } from "../../packages/quay/src/semantic/task-semantic-service.ts";
-import {
-  EXTRACTION_CONTRACT_VERSION,
-  EXTRACTION_PROMPT_SCHEMA,
-} from "../../packages/quay/src/semantic/section-contract.ts";
+import { EXTRACTION_CONTRACT_VERSION } from "../../packages/quay/src/semantic/section-contract.ts";
 import {
   MODEL_NAMESPACE_UNASSIGNED,
   stableStringify,
@@ -106,20 +103,27 @@ import {
   TASK_SEMANTIC_MANIFEST_REL,
   type RoundManifest,
 } from "./task-semantic-manifest.ts";
+import {
+  SEMANTIC_EXTRACTOR_ROLE,
+  SEMANTIC_TRANSPORT_CLAUDE_CODE,
+  SEMANTIC_TRANSPORT_REPLAY,
+  semanticJobProvenance,
+  type SemanticJobProvenance,
+  type SemanticTransport,
+} from "../../packages/quay/src/core/profile-roles.ts";
 
 // ── names, carriers, defaults ───────────────────────────────────────────────────────────────────
 /** The routine name — the key in `loop.routines`, the Fact name in `quality-round.jsonl`, and the
  *  value of the `routine:` action key. ONE literal, imported everywhere it is needed. */
 export const TASK_SEMANTIC_ROUTINE_NAME = "task-semantic";
 
-/** The prompt/schema namespace this routine's extractions are produced under. It is deliberately a
- *  DIFFERENT literal from S1's `EXTRACTION_PROMPT_SCHEMA`: S1 fixed the contract, S2 owns the first
- *  real prompt. Both are versioned; a prompt change must bump this one.
+/** The prompt/schema namespace this routine's extractions are produced under.
  *
- *  ⛔ ONE definition point (硬规则 5b): the constant lives in `task-semantic-service.ts` because the
- *  continuous warmup drain (packages/quay/src/cli/semantic-warmup.ts) writes the SAME extraction
- *  objects from BATCHED calls, and a second literal would split the cache into two namespaces the
- *  first time either copy changed. Re-exported here so this module's public surface is unchanged. */
+ *  ⛔ ONE definition point (硬规则 5b, task gap-meta-extraction-prompt-schema): the constant IS
+ *  `EXTRACTION_PROMPT_SCHEMA` from `section-contract.ts`, re-exported (via `task-semantic-service.ts`)
+ *  so this module's public surface is unchanged. It is NOT a separate literal from the contract's:
+ *  the production cache, the fingerprint default and `validateReport`'s current-versions arm all read
+ *  the one value, so a report can actually validate against the extractions it cites. */
 export { TASK_SEMANTIC_PROMPT_SCHEMA };
 
 /** Max model turns per extraction. The child has NO tools (`--tools ""`), so one turn is the whole
@@ -146,10 +150,15 @@ export const MIN_INTERVAL_MINUTES = 60;
  *  it with an explicit declaration. */
 export const DEFAULT_INTERVAL_MINUTES = MIN_INTERVAL_MINUTES;
 
-/** The role `launchArgv` resolves for extraction calls. `meta-driver` is the established "short-lived
- *  claude -p, fresh context, no tools" role in this repo (probe-routine.ts's PROBE_ROLE_DEFAULT
- *  comment records why a NEW role would break the profiles-template coverage check). */
-export const EXTRACTION_ROLE = "meta-driver";
+/** The role `launchArgv` resolves for extraction calls. GOAL-923 S2 moved this OFF `meta-driver`:
+ *  that role means 「meta review / probe」 and sharing it made 「what is this model call for」 — the
+ *  one question a paid call must be able to answer afterwards — unreadable in the carriers. The
+ *  name itself lives in `packages/quay/src/core/profile-roles.ts` (the module the coverage checker
+ *  and the profile carrier are pinned to), and `semantic-extractor` inherits `llm-default` (Phase 1
+ *  is an IDENTITY change: same launcher/model, different provenance).
+ *  ⛔ Deleting the role from `.quay/profiles.yml` is a named failure at round start
+ *  (`ROLE_UNDECLARED: …`), never a silent fall back to a shared default profile. */
+export const EXTRACTION_ROLE = SEMANTIC_EXTRACTOR_ROLE;
 
 // ── the declaration (`.quay/config.yml` `loop.routines:` entry with `routine: task-semantic`) ────
 export interface TaskSemanticConfig {
@@ -326,6 +335,72 @@ export function buildExtractionArgv(
   // The prompt must stay OUT of argv: insert the flags before the trailing `-p`.
   argv.splice(argv.length - 1, 0, ...extra);
   return { argv, stdin: prompt };
+}
+
+/**
+ * Read the job/role/model provenance OFF THE ARGV THE CALL WILL RUN WITH.
+ *
+ * ⛔ Why the argv and not a second `loadProfiles` → `resolveRole` walk: that walk is already the
+ * launcher's own (`launchArgv` performs it), and a second reading is a second thing that can
+ * disagree with what is actually spawned — 硬规则 5b. Reading the built argv makes
+ * 「what the carrier records」 and 「what the child is launched as」 the SAME object, so no
+ * configuration change can make them drift apart.
+ *
+ * `declaredModel` is the `--model` VALUE (`null` ⇔ the flag was not emitted ⇒ the launcher's own
+ * default applies — ⛔ never 「unknown」: an unresolvable role throws out of the launcher and is
+ * reported by {@link resolveExtractionProvenance} as a NAMED failure, not as a null model).
+ *
+ * `transport` says HOW the call is carried. It is a parameter because the argv alone cannot tell a
+ * real launcher from a replay seam: the caller — which is the only party that knows whether it
+ * injected `launchFn` — declares it. ⛔ Omitting it means 「a real Claude Code CLI call」; a seam that
+ * answers from a fixture must say so, or the carrier claims an invocation that never happened.
+ */
+export function extractionProvenance(
+  argv: readonly string[],
+  transport: SemanticTransport = SEMANTIC_TRANSPORT_CLAUDE_CODE,
+): SemanticJobProvenance {
+  // ⛔ The argv probe is NOT re-implemented here: `flagValue` is the repo's single
+  // "give me this flag's string, or nothing" reader (already imported above), and a private
+  // `indexOf("--model")` + `[i + 1]` copy is exactly the duplication
+  // `gap-routine-semantic-dedup-scan-requested-model-byte-identical` pins to a single home.
+  // `undefined` (flag absent, or present with no value) reads as `null`, never as "unknown".
+  const declaredModel = flagValue(argv, "--model") ?? null;
+  return semanticJobProvenance(declaredModel, transport);
+}
+
+/** WHICH transport a call travels over, derived from the ONE fact that distinguishes the two: was
+ *  the launcher INJECTED (a replay seam) or is it the real `launchArgv`? A caller that injects only
+ *  the spawn primitive still runs a real launcher → `claude-code`; one that injects the launcher
+ *  itself is replaying → `replay`. */
+export function transportFor(launchFn: typeof launchArgv | null | undefined): SemanticTransport {
+  return launchFn === undefined || launchFn === null ? SEMANTIC_TRANSPORT_CLAUDE_CODE : SEMANTIC_TRANSPORT_REPLAY;
+}
+
+/**
+ * Resolve this round's provenance, fail-closed: a role that is not DECLARED in the workspace's
+ * `.quay/profiles.yml` (or a profiles file that is missing/invalid) is a NAMED error, ⛔ never a
+ * silent fall back to a shared default profile.
+ *
+ * The caller must stop BEFORE writing any carrier or spending any call when `provenance === null`:
+ * a round that cannot say what job it is must not run, and must not leave a manifest that reads
+ * like a round that did.
+ */
+export function resolveExtractionProvenance(
+  launch: typeof launchArgv,
+  root: string,
+  transport: SemanticTransport = SEMANTIC_TRANSPORT_CLAUDE_CODE,
+): { provenance: SemanticJobProvenance | null; error: string | null } {
+  try {
+    // The prompt is not part of the provenance reading; building with an empty one keeps this a
+    // pure argv-construction call (⛔ no spawn, no model call).
+    const { argv } = buildExtractionArgv(launch, "", root);
+    return { provenance: extractionProvenance(argv, transport), error: null };
+  } catch (e) {
+    return {
+      provenance: null,
+      error: `ROLE_UNDECLARED: role "${EXTRACTION_ROLE}" (job "${semanticJobProvenance(null).job}") could not be resolved from .quay/profiles.yml — ${(e as Error).message}`,
+    };
+  }
 }
 
 /** The first balanced `{…}` slice of a text is NOT re-implemented here: its plugin home is
@@ -583,6 +658,19 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
     return notEvaluated(`not-evaluated:halted — driver is halted: the scan and the dirty backlog were read (${selection.dirty.length} dirty, ${selection.selected.length} would be attempted) but ZERO extraction calls were made and the backlog was not advanced`, "unknown", value);
   }
 
+  // ── PROVENANCE, FAIL-CLOSED, BEFORE ANY CARRIER OR CALL ─────────────────────────────────────
+  // A round that cannot resolve its role must not run: it would either spend calls as some other
+  // profile (the silent fallback this task forbids) or leave a manifest that reads like a round
+  // that did the work. Resolving here — after the halted/disabled returns, before the manifest is
+  // opened — makes 「role undeclared」 a NAMED failure with ZERO model calls and ZERO writes.
+  const spawnFn = opts.spawnFn ?? spawnModelCall;
+  const launch = opts.launchFn ?? launchArgv;
+  // The transport is read off WHICH launcher is in use: an injected launchFn is a replay seam, the
+  // real one is a Claude Code CLI invocation. ⛔ Never assume `claude-code` for a seam.
+  const provenanceRead = resolveExtractionProvenance(launch, root, transportFor(opts.launchFn));
+  if (provenanceRead.provenance === null) return fail(provenanceRead.error ?? `ROLE_UNDECLARED: role "${EXTRACTION_ROLE}" could not be resolved`);
+  const provenance = provenanceRead.provenance;
+
   // Which identities a PREVIOUS round completed and this round does not attempt at all. Derived
   // from the previous manifest ∩ the current snapshot (a task that no longer exists is not
   // 「skipped」 — it is gone), minus whatever this round DID attempt (an edited section carries a new
@@ -596,6 +684,7 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
     root,
     roundId,
     now,
+    provenance,
     candidates: selection.selected.map((item) => ({ identity: item.identity, taskId: item.taskId, slot: item.slot, occurrence: item.occurrence, fingerprint: item.fingerprint })),
     resumeFrom: previousManifest.manifest,
     resumeSkippedIdentities,
@@ -613,8 +702,6 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
   let aborted = false;
   let wallExhausted = false;
 
-  const spawnFn = opts.spawnFn ?? spawnModelCall;
-  const launch = opts.launchFn ?? launchArgv;
 
   /** ONE section: lock → attempt-start → call → object → attempt-end → release. */
   const attemptOne = async (item: SemanticWorkItem, shard: number): Promise<void> => {
@@ -979,6 +1066,9 @@ export function makeWarmupDrainCallFn(
 ): WarmupCallFn {
   const spawnFn = deps.spawnFn ?? spawnModelCall;
   const launch = deps.launchFn ?? launchArgv;
+  // Same derivation as the round path: a replayed answer over a REAL launcher is still a Claude Code
+  // invocation (only the spawn is faked); an injected launcher is a replay and must say so.
+  const transport = transportFor(deps.launchFn);
   return async (prompt, ctx): Promise<WarmupCallResult> => {
     const startedMs = Date.now();
     const empty = { turns: null, durationMs: null, costUsd: null };
@@ -988,26 +1078,31 @@ export function makeWarmupDrainCallFn(
       ({ argv, stdin } = buildExtractionArgv(launch, prompt, root));
     } catch (e) {
       // A launcher that cannot be resolved is a CONFIGURATION fact, never 「the model said nothing」.
-      return { ok: false, body: null, reason: `LAUNCHER_UNRESOLVED: ${(e as Error).message}`, status: null, usage: empty, argv: null, wallMs: Date.now() - startedMs };
+      // ⛔ `provenance: null` here is the honest reading: the role did not resolve, so there is no
+      // job/role/model to record — the named reason carries what the carrier cannot.
+      return { ok: false, body: null, reason: `LAUNCHER_UNRESOLVED: ${(e as Error).message}`, status: null, usage: empty, argv: null, wallMs: Date.now() - startedMs, provenance: null };
     }
+    // Read from the SAME argv that is about to be spawned — the drain records what the child
+    // really runs as, not a second resolution that could disagree (see extractionProvenance).
+    const provenance = extractionProvenance(argv, transport);
     const res = await spawnFn(argv, { cwd: root, timeoutMs: ctx.timeoutMs, stdinData: stdin });
     const wallMs = Date.now() - startedMs;
     if (res.error) {
-      return { ok: false, body: null, reason: `CALL_FAILED: ${res.error.message}`, status: res.status, usage: empty, argv, wallMs };
+      return { ok: false, body: null, reason: `CALL_FAILED: ${res.error.message}`, status: res.status, usage: empty, argv, wallMs, provenance };
     }
     if (res.status !== 0) {
       const tail = firstLine(res.stderr).slice(0, 200);
-      return { ok: false, body: null, reason: `EXIT_${String(res.status)}: ${tail || "no stderr"}`, status: res.status, usage: empty, argv, wallMs };
+      return { ok: false, body: null, reason: `EXIT_${String(res.status)}: ${tail || "no stderr"}`, status: res.status, usage: empty, argv, wallMs, provenance };
     }
     const stream = readModelStream(res.stdout);
     const usage = { turns: stream.usage.turns, durationMs: stream.usage.durationMs, costUsd: stream.usage.costUsd };
     if (stream.body === null) {
-      return { ok: false, body: null, reason: stream.reason, status: res.status, usage, argv, wallMs };
+      return { ok: false, body: null, reason: stream.reason, status: res.status, usage, argv, wallMs, provenance };
     }
     if (stream.usage.isError) {
-      return { ok: false, body: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, status: res.status, usage, argv, wallMs };
+      return { ok: false, body: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, status: res.status, usage, argv, wallMs, provenance };
     }
-    return { ok: true, body: stream.body, reason: null, status: res.status, usage, argv, wallMs };
+    return { ok: true, body: stream.body, reason: null, status: res.status, usage, argv, wallMs, provenance };
   };
 }
 

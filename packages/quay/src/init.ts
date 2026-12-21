@@ -25,11 +25,6 @@ import {
   type DocBranchInvariantReport,
   type DocBranchReport,
 } from "./core/branch-model.ts";
-// The ONE regex-literal escaper (kernel leaf). This file used to inline the escape body at the
-// `key`-literal site — one of the spelling variants invisible to the previous sweep's byte needle
-// (finding `escaperegexp-sweep-missed-two`, routine `semantic-dedup-scan`; see
-// packages/quay/test/kernel-regex-escape.test.mjs ④).
-import { escapeRegExp } from "./kernel/regex-escape.ts";
 // The ONE binding judge (gap-config-validate-requires-mcp-entry-contradicts-native-default-resolver):
 // `verify_provider_runtime_existence`'s reader resolves the native provider's runtime file through
 // the SAME function the runtime and the validator use, so an omitted binding is verified (from the
@@ -64,13 +59,15 @@ import {
 export { mcpEntryForProvider } from "./init-provider-registry.ts";
 
 // ── PHASE MODULES — the god-module split (gap-routine-architecture-analysis-core-src-flat-root-god-modules)
-// This file was 4,157 lines / 79 exports with no phase boundary. Three phases now live in `init/`,
+// This file was 4,157 lines / 79 exports with no phase boundary. Four phases now live in `init/`,
 // VERBATIM; this file keeps the orchestration (runInit / runInitImpl) and the shared config text
 // engine, and re-exports every moved symbol so the 74 existing `from "./init.ts"` import sites (and
 // the package's published surface) resolve unchanged.
 //
-// ⛔ Dependency direction is one-way: init.ts → delivery-surface → provider-maintenance → carrier-env.
+// ⛔ Dependency direction is one-way: init.ts → delivery-surface → provider-maintenance → carrier-env;
+// init.ts → profiles-carrier → {atomic-write, kernel/, core/} (a SEPARATE leaf-built phase).
 // ⛔ A phase module must never import `../init.ts` — that would close a directory cycle.
+import { writeFileAtomic } from "./init/atomic-write.ts";
 import { ensureProviderCarrierEnvText } from "./init/carrier-env.ts";
 import {
   migrateStaleMcpEntry,
@@ -94,8 +91,23 @@ import {
   type ClosedSetStateEntry,
   type CodexUserLevelReading,
 } from "./init/delivery-surface.ts";
+import {
+  generateProfilesContent,
+  upgradeProfilesCarrier,
+  type ProfilesUpgradeReading,
+} from "./init/profiles-carrier.ts";
 
 // ── Barrel: the public surface the moved phases used to declare here ──────────────────────────────
+export {
+  deriveProfilesProjectName,
+  generateProfilesContent,
+  profilesNamePrefix,
+  upgradeProfilesCarrier,
+  upgradeProfilesContent,
+  type ProfilesUpgradeReading,
+  type ProfilesUpgradeResult,
+  type ProfilesUpgradeState,
+} from "./init/profiles-carrier.ts";
 export {
   ensureProviderCarrierEnv,
   ensureProviderCarrierEnvText,
@@ -690,15 +702,6 @@ export function corruptBackupPathFor(configPath: string, stamp: number): string 
   return `${base}-${n}`;
 }
 
-/** Write `content` to `filePath` atomically: a sibling temp file then a rename, so a reader never
- *  observes a half-written config (GOAL-029: 通过才原子写). */
-function writeFileAtomic(filePath: string, content: string): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  const tmp = `${filePath}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, content, "utf8");
-  fs.renameSync(tmp, filePath);
-}
-
 /**
  * Result of an init operation.
  */
@@ -781,6 +784,14 @@ export interface InitResult {
   profilesPath: string;
   /** The full generated .quay/profiles.yml content (for dry-run printing). */
   profilesContent: string;
+  /**
+   * What the COMMENT-PRESERVING carrier upgrade did (GOAL-923 S5): `created` (no carrier existed →
+   * the full template), `upgraded` (missing batch-job profile/roles added, every existing byte
+   * kept), `unchanged` (already current — not rewritten) or `refused` (the carrier is not a shape
+   * this upgrade can extend; the file is byte-identical and `reason` names why). Absent on outcome
+   * paths that never reach the carrier step.
+   */
+  profilesUpgrade?: ProfilesUpgradeReading;
   /**
    * The quay branch model this init established (or would establish). See branch-model.ts: the
    * landing baseline (`develop`) the fan-in/anti-drift path reads is ESTABLISHED here, never
@@ -986,6 +997,19 @@ export interface InitOptions {
    * projects).
    */
   branchModelOnly?: boolean;
+  /**
+   * The CARRIER-ONLY entry (`quay init --profiles-only`, GOAL-923 S5): converge `.quay/profiles.yml`
+   * on this version's role set and touch NOTHING else — no `.quay/config.yml` write, no `tasks/`
+   * mkdir, no launch settings, no branch-model establishment, no `.quay/plugin` step.
+   *
+   * ⛔ Why it is its own entry instead of riding the full `quay init`: the consumers that need it are
+   * LIVE workspaces (their drivers, their own config edits) whose carriers predate the batch-job
+   * roles. Making them re-run a full init to gain two additive roles would also re-run the config
+   * upgrade and the branch-model steps on those projects — a far wider mutation than "add two role
+   * declarations". This is the narrow command `profile-policy.ts#resolveRole` names when a role is
+   * missing at dispatch time.
+   */
+  profilesOnly?: boolean;
   /**
    * The four PROJECT-DERIVED `loop:` values, explicit (the CLI's `--repo-root` / `--test-command` /
    * `--tmux-session` / `--worktree-root`). Each is OPTIONAL: absent ⇒ the target's existing config
@@ -1775,121 +1799,6 @@ function convergeDeliverySurface(
   return { added, warnings: [...host.warnings, ...gi.warnings] };
 }
 
-/** Build the `<project>-<role>` session-name prefix. Mirrored (same rule, same output) by
- * `quay-init.sh`'s `profiles_name_prefix()`; a divergence is caught by the byte-equality test in
- * `plugin/test/profiles-role-coverage-check.test.mjs`. */
-export function profilesNamePrefix(projectName: string): string {
-  const cleaned = projectName.replace(/[^A-Za-z0-9._-]/g, "-");
-  return cleaned === "" ? "quay" : cleaned;
-}
-
-/**
- * The SHIPPED `.quay/profiles.yml` template — the ONE authored copy of the profile carrier.
- * Byte-identical to the checked-in `plugin/.quay/profiles.yml` (the file `quay-init.sh` copies
- * into a target workspace and `quay-launch.sh` falls back to), with the role session names
- * parameterised on the project.
- *
- * ⛔ Why the template is duplicated here instead of read from disk (packaging, not preference):
- * this function must work from `src/init.ts` AND from the bundled `dist/quay.js` in every layout
- * the package ships in — repo source tree, the `quay` npm package, the plugin's vendored mirror
- * (`plugin/vendor/quay/dist/`). The shipped file's path relative to this module differs across
- * all three, so no single path is correct in all of them. The duplication is therefore bound by
- * an EXECUTABLE invariant rather than by discipline: `packages/quay/test/init.test.mjs` asserts
- * `generateProfilesContent("quay") === readFileSync(plugin/.quay/profiles.yml)` byte-for-byte, so
- * a one-sided edit cannot land (hard rule 9 — give the rule a product, not a reminder).
- *
- * ⛔ Role session names are `<project>-<role>`, NOT a hardcoded `quay-` prefix. A third-party
- * project that copied quay's literal names collided with quay's OWN sessions, and cross-session
- * delivery addresses peers BY NAME ⇒ misrouting (`sendmessage-shared-worker-name-misroutes`).
- */
-export function generateProfilesContent(projectName: string = "quay"): string {
-  return SHIPPED_PROFILES_TEMPLATE.replace(/^(\s*name:\s*)quay-/gm, `$1${profilesNamePrefix(projectName)}-`);
-}
-
-const SHIPPED_PROFILES_TEMPLATE = [
-  "# plugin/.quay/profiles.yml — shipped fallback profile carrier (AC154 profile 抽层）。",
-  "# 裸机 / 未迁移目标没有 dev-tree 根 .quay/profiles.yml 时，quay-launch.sh 回退到本文件（同 settings 的",
-  "# plugin/.claude/launch.settings.json 回退手法，见 gap-manager-layer-no-verified-install-vector）。",
-  "# 通用默认：launcher=claude、model=null——消费者按自己的栈编辑（dev-tree 用 claude-fjdac +",
-  "# deepseek-v4-pro-anthropic，见根 .quay/profiles.yml；两份 profiles 结构一致，只差 launcher/model 取值）。",
-  "version: 1",
-  "",
-  "# flag-only 启动参数（对全部 role 生效；与 dev-tree 根 profiles.yml 一致）。",
-  "excludeDynamicSystemPromptSections: true",
-  "promptSuggestions: false",
-  "",
-  "profiles:",
-  "  worker-default:",
-  "    launcher: claude",
-  "    model: null",
-  "    bare: false",
-  "    auth: key              # 原生 claude 读 ANTHROPIC_API_KEY",
-  "  manager-local:",
-  "    launcher: claude",
-  "    model: null",
-  "    bare: false",
-  "    auth: key",
-  "    # 无 unset：出厂 settings（plugin/.claude/launch.settings.json）的 env 本就没有 917k 三件套",
-  "    # （裸机通用模板），manager 直接继承文件逐字。dev-tree 根的 manager-local 才需要 unset 917k",
-  "    # （dev settings env 含 917k）。",
-  "",
-  "roles:",
-  "  manager:",
-  "    profile: manager-local",
-  "    name: quay-manager",
-  "  outer:",
-  "    profile: worker-default",
-  "    name: quay-outer",
-  "  # 三个 worker role + pool-judge/meta-driver 与 dev-tree 根 profiles.yml 同构：共享 worker-default，",
-  "  # 只声明 name 差异（launcher/model 从 profile 继承）。role 键集一致是 DoD——worker-driver 派发",
-  "  # `launchArgv(\"task-worker\", …)` 经 profile-policy.ts resolveRole，缺失 role 抛 `role not found`",
-  "  # （fail-closed，无回退）⇒ 第三方项目永不派发（gap-shipped-profiles-missing-worker-roles）。",
-  "  # ⚠️ mcpBlacklist 同样必须在【两份 carrier】上都落地（gap-worker-mcp-blacklist-strict-config）：",
-  "  #   本文件是 quay-init 逐字铺进消费者 .quay/ 的那一份；只改 dev-tree 根 ⇒ 第三方项目功能静默失效",
-  "  #   ——这正是 profiles-role-coverage-check.ts 存在的那个「修了一份、init 铺的是另一份」缺陷形状。",
-  "  task-worker:",
-  "    profile: worker-default",
-  "    name: quay-task-worker",
-  "    env:",
-  "      CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: \"0\"    # 驱动的外部超时是唯一兜底（无此键 claude -p 有 600s end_turn 后台任务宽限）",
-  "    # 角色层（⛔ 非 profile 层）：outer 与它们共享 worker-default，挂 profile 会连坐 outer。",
-  "    # 三个 role 各写一份（⛔ 不用 YAML 锚点——本文件被 quay-launch.sh 的 python3+yaml 与 TS 的",
-  "    # profile-policy.ts 两条路径读，保持与两份 carrier 既有写法一致的朴素形状）。",
-  "    mcpBlacklist:",
-  "      - chrome-devtools",
-  "      - playwright",
-  "      - plantuml",
-  "  selector:",
-  "    profile: worker-default",
-  "    name: quay-selector",
-  "    effort: low           # 窄判定 role 降档（role 层，不动共享 worker-default 的高 effort）",
-  "    mcpBlacklist:",
-  "      - chrome-devtools",
-  "      - playwright",
-  "      - meta-cc",
-  "      - archguard",
-  "      - plantuml",
-  "  fix-worker:",
-  "    profile: worker-default",
-  "    name: quay-fix-worker",
-  "    env:",
-  "      CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: \"0\"    # 同 task-worker",
-  "    mcpBlacklist:",
-  "      - chrome-devtools",
-  "      - playwright",
-  "      - meta-cc",
-  "      - archguard",
-  "      - plantuml",
-  "  pool-judge:",
-  "    profile: worker-default",
-  "    name: quay-pool-judge",
-  "    effort: low",
-  "  meta-driver:",
-  "    profile: worker-default",
-  "    name: quay-meta-driver",
-  "    effort: low",
-  "",
-].join("\n");
 
 /**
  * The operator-facing WARNING for a project-scope version cross-check `mismatch` — the sentence
@@ -1999,6 +1908,36 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
       branchModel,
       branchModelReport: formatBranchModelReport(branchModel),
       pluginLink: { state: "not-run", reason: "the config-free branch-model entry touches no config" },
+      validated: "not-evaluated",
+    };
+  }
+
+  // ── The CARRIER-ONLY entry (quay init --profiles-only, GOAL-923 S5) ────────────────────────────
+  // Second config-free entry, same placement as the one above and for the same reason: an existing
+  // `.quay/config.yml` is this entry's normal input, and NOTHING past this point may run — the whole
+  // contract is "converge `.quay/profiles.yml`, leave every other path alone" (no config write, no
+  // tasks/ mkdir, no launch settings, no branch-model establishment). The branch model is still
+  // JUDGED with `dryRun: true` (classify-and-report, mutate nothing) only because the result type
+  // carries that reading on every outcome — the CLI does not print it for this entry.
+  if (opts.profilesOnly === true) {
+    const branchModel = ensureBranchModel(root, { dryRun: true });
+    return {
+      outcome: "profiles-only",
+      configState: classifyConfig(configPath).state,
+      configPath,
+      tasksDir,
+      content: "",
+      launchSettingsPath,
+      launchSettingsContent: "",
+      profilesPath,
+      profilesContent: "",
+      profilesUpgrade: upgradeProfilesCarrier(root, {
+        ...(opts.project !== undefined ? { projectName: opts.project } : {}),
+        dryRun: opts.dryRun === true,
+      }),
+      branchModel,
+      branchModelReport: formatBranchModelReport(branchModel),
+      pluginLink: { state: "not-run", reason: "the carrier-only entry touches only .quay/profiles.yml" },
       validated: "not-evaluated",
     };
   }
@@ -2390,6 +2329,10 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
       launchSettingsContent,
       profilesPath,
       profilesContent,
+      profilesUpgrade: upgradeProfilesCarrier(root, {
+        ...(opts.project !== undefined ? { projectName: opts.project } : {}),
+        dryRun: true,
+      }),
       branchModel,
       branchModelReport,
       ...docBranchFields,
@@ -2409,6 +2352,9 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
   const installStepsText = printInstallSteps({ homeDir: opts.homeDir ?? process.env.HOME ?? os.homedir() });
   let autoCommit: AutoCommitReading | undefined;
   let pluginLink: PluginLinkOutcome = { state: "not-run", reason: "the run aborted before the link step" };
+  // The carrier upgrade's reading. Declared out here because the write happens inside the try and the
+  // result is assembled after it; `undefined` = the run never reached the carrier step.
+  let profilesUpgrade: ProfilesUpgradeReading | undefined;
   // The unborn-repository re-judgment's own failure channel (see the block after this try). `null`
   // while nothing has gone wrong — including on every path that never reaches that block.
   let postWriteBranchModelFailure: string | null = null;
@@ -2420,13 +2366,27 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     fs.mkdirSync(quayDir, { recursive: true });
     writeFileAtomic(configPath, content);
 
-    // .quay/profiles.yml (the profile carrier, AC154) — create-if-absent discipline. Written BEFORE
-    // the `.claude/*` files, in the shipped shell entry's order, so a `.claude` that cannot be
-    // created aborts AFTER the config surface is complete (the partial-state report must be truthful
-    // about WHICH items landed).
-    if (!fs.existsSync(profilesPath)) {
-      fs.mkdirSync(path.dirname(profilesPath), { recursive: true });
-      fs.writeFileSync(profilesPath, profilesContent, "utf8");
+    // .quay/profiles.yml (the profile carrier, AC154). Written BEFORE the `.claude/*` files, in the
+    // shipped shell entry's order, so a `.claude` that cannot be created aborts AFTER the config
+    // surface is complete (the partial-state report must be truthful about WHICH items landed).
+    //
+    // ⛔ CREATE-IF-ABSENT, never overwrite (AC-330) — but "the user's own file" is not the same fact
+    // as "a file from an OLDER quay". An existing carrier is the user's wiring AND may predate this
+    // version's role set (GOAL-923 S5): the drivers then ask `launchArgv("semantic-extractor", …)`
+    // or `launchArgv("report-synthesizer", …)` for a batch-job role it never declares, and that
+    // dispatch dies with a throw. `upgradeProfilesCarrier`
+    // resolves the two: it ADDS only the missing batch-job profile/roles, byte-preserving every
+    // existing line (comments included), and reports `unchanged` when there is nothing to add — so a
+    // current carrier is still never rewritten. A REFUSED upgrade leaves the file byte-identical and
+    // is carried on `profilesUpgrade.reason`; it is a warning here (config init is not what failed),
+    // while the runtime half fails closed at dispatch with the same named remedy.
+    profilesUpgrade = upgradeProfilesCarrier(root, {
+      ...(opts.project !== undefined ? { projectName: opts.project } : {}),
+    });
+    if (profilesUpgrade.state === "refused") {
+      process.stderr.write(
+        `quay init: WARNING — .quay/profiles.yml was left unchanged: ${profilesUpgrade.reason}\n`,
+      );
     }
 
     // tasks/ + goals/ — the dual carrier the native provider's goal store needs.
@@ -2597,6 +2557,7 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     launchSettingsContent,
     profilesPath,
     profilesContent,
+    ...(profilesUpgrade !== undefined ? { profilesUpgrade } : {}),
     branchModel,
     branchModelReport,
     ...docBranchFields,
@@ -2673,8 +2634,23 @@ export interface InitReport {
    * a caller never has to parse prose to tell `pending` from `satisfied`.
    */
   docBranchInvariant: DocBranchInvariantReport;
+  /**
+   * What the comment-preserving `.quay/profiles.yml` carrier upgrade did (GOAL-923 S5) — absent on
+   * outcomes that never reach the carrier step, and `null` is not a stand-in for "unchanged"
+   * (the reading carries its own four states). ⛔ `content` is dropped here for the same reason the
+   * config text is: `--json` carries one document, and the full carrier is only useful under
+   * `--dry-run` (where `content` is supplied at the top level).
+   */
+  profilesUpgrade?: Omit<ProfilesUpgradeReading, "content">;
   /** The generated config text — present only in a dry run (nothing else has a use for the bytes). */
   content?: string;
+}
+
+/** Drop the carrier text from the JSON report (the reading's facts are the answer; the bytes are
+ *  only useful in a dry run, where the generated config text rides `content` at the top level). */
+function profilesUpgradeWithoutContent(p: ProfilesUpgradeReading): Omit<ProfilesUpgradeReading, "content"> {
+  const { content: _carrierText, ...rest } = p;
+  return rest;
 }
 
 /**
@@ -2713,6 +2689,7 @@ export function buildInitReport(result: InitResult, o: { dryRun: boolean }): Ini
     deliverySurfaceAdded: result.deliverySurfaceAdded ?? [],
     pluginLink: result.pluginLink,
     docBranchInvariant: result.docBranchInvariant,
+    ...(result.profilesUpgrade !== undefined ? { profilesUpgrade: profilesUpgradeWithoutContent(result.profilesUpgrade) } : {}),
     ...(o.dryRun ? { content: result.content } : {}),
   };
 }

@@ -2,7 +2,7 @@
 id: gap-ac1012-report-carrier-producer-binding
 title: GOAL-920 的报告载体须绑定生产者源码身份（producerBinding.producerSha = git hash-object
   packages/quay/src/report/report-service.ts），且旧版生产者写出的载体不得被判成 current（AC-1012）
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -43,7 +43,8 @@ exit=1
 
 **P1 生产者身份块（`packages/quay/src/report/report-service.ts`）**
 - 新增 `export interface ProducerBinding { producerPath: string; producerSha: string | null; reason: string | null; rule: string }`，与 `throughput-ab.ts:3989` 同形（⛔ 不复用其类型：两包无跨层 import 关系，字段语义逐字对齐）。
-- 新增 `export function buildGoalCarrierProducerBinding(root: string): ProducerBinding`：`execFileSync("git", ["-C", root, "hash-object", "packages/quay/src/report/report-service.ts"], { encoding: "utf8", stdio: ["ignore","pipe","ignore"] })`，输出匹配 `/^[0-9a-f]{40}$/` 才作 `producerSha`；文件缺失 / git 不可用 / 输出非 blob ⇒ `producerSha: null` + `reason: "producer-identity-unavailable"`。**该块永不省略**（省略正是要被命名的「旧版生产者」形态）。
+- 新增 `export function buildGoalCarrierProducerBinding(root: string): ProducerBinding`：从 `<root>/packages/quay/src/report/report-service.ts` **读盘上的字节**，按其 git blob id 纯算 `producerSha = sha1("blob <len>\0" + bytes)`（对未过滤路径与 `git hash-object <file>` 逐字相同，本轮实测相等）；文件读不到 ⇒ `producerSha: null` + `reason: "producer-identity-unavailable"`。**该块永不省略**（省略正是要被命名的「旧版生产者」形态）。
+  ⛔ **不走 `execFileSync("git", …)`**：`report/` 是常驻的 spawn-free 层（`plugin/test/quay-report-map-reduce-replay.test.mjs` arm F / `plugin/test/quay-report-claude-map-reduce-replay.test.mjs` arm C 断言 `report-service.ts must not import child_process`、`must not spawn a process`；`report/` 只有 `report-model-call.ts` 一个受控 spawn 点，且它 spawn 的是**模型**不是 git）。上一轮用 `execFileSync` 正是因此被 side suite 判为 task-introduced red；git blob id 不需要进程即可算出，故身份仍是「每次构建现读」而非常量，判据的 oracle 仍是**真 `git hash-object`**。
 - `GoalReportCarrier` 增必选键 `producerBinding: ProducerBinding`；`buildGoalCarrier`（`:1008`）返回对象里无条件写入 `producerBinding: buildGoalCarrierProducerBinding(root)`（`root` 即 `GoalCarrierOptions.root`）。
 - 读侧：`GoalCarrierRead` 增 `producerSha: string | null` 与 `producerBindingState: "bound" | "unbound" | "absent"`（三值，⛔ 不要布尔——「块缺席」必须与「绑定成功」区分，硬规则 3b）。`readGoalCarrier` 从文档读 `producerBinding` 填入；`isGoalCarrierDocument` **不**把它设成必选键（老载体保持可读，旧文档读出 `absent`），缺席/畸形一律 `absent` + 具名 reason（复述 `readStatesBlock` 的三态手法，⛔ 不抛）。
 
@@ -67,20 +68,29 @@ exit=1
 
 ## AC
 
-- [ ] AC1 写侧绑定是现读量而非常量：`node --test --test-name-pattern '^carrier-binds-the-producer-source-identity$' plugin/test/goal920-report-carrier.test.mjs` exit 0，且该 test 断言真实 git fixture 中 `buildGoalCarrier(...).producerBinding.producerSha` 严格等于 fixture 内现算的 `git hash-object packages/quay/src/report/report-service.ts`、`producerPath` 逐字为 `packages/quay/src/report/report-service.ts`、`reason === null`；同一 test 另断言之「换一份内容不同的 `report-service.ts` ⇒ sha 随之变化」（⛔ 不写死任何 40-hex 常量）。
-- [ ] AC2 身份读不到时仍然留块且可区分：`node --test --test-name-pattern '^unreadable-producer-identity-is-named-not-omitted$' plugin/test/goal920-report-carrier.test.mjs` exit 0；该 test 在非 git 根上调用 `buildGoalCarrier`，断言 `producerBinding` 键存在、`producerSha === null`、`typeof reason === "string" && reason.trim().length > 0`，且 `isGoalCarrierDocument` 仍判该文档有效（⛔ 断言省略该键，⛔ 把 null 变造为 40 个 0）。
-- [ ] AC3 老载体读出第三态而不是伪装：`node --test --test-name-pattern '^legacy-carrier-reads-as-absent-binding$' plugin/test/goal920-report-carrier.test.mjs` exit 0；该 test 对一份无 `producerBinding` 但其余字段完整的载体断言 `readGoalCarrier(root).state === "ok"`、`producerBindingState === "absent"`、`producerSha === null` 并带具名 reason，对 40-hex 载体断言 `"bound"`、对非字符串 `producerSha` 断言 `"unbound"`（三值互不相同）。
-- [ ] AC4 读侧不再把旧版生产者写出的载体判成 current：`node --test --test-name-pattern '^(stale-producer-carrier-is-not-current|matching-producer-carrier-stays-current)$' plugin/test/report-refresh-routine.test.mjs` exit 0；前臂断言 sha 不匹配时本轮**调用了** `runReport` seam 且 Fact `value.action !== "current"`，后臂断言 sha 匹配时仍 `action === "current"` 且 `runReport` 未被调用（负控制：新条件不是恒真）。
-- [ ] AC5 真跑出来的载体绑上了真实生产者身份：worktree 根上跑过 `report-refresh-routine.ts --root <worktree>` 之后，`.quay/report-goal-920.json` 的 `producerBinding.producerSha` 等于当时 `git hash-object packages/quay/src/report/report-service.ts`，且从 `goals/AC-1012-*.md` 的 `criterion` 字段取原文、以 worktree 为 cwd 执行的退出码为 0、stdout 为 `{"producerSha":"<12 位>","bound":true}`；`.quay/ac1012-producer-binding/` 留下载体全文 + sha 读数 + 判据 stdout/exit + 执行命令原文。
-- [ ] AC6 判据能被证伪（负臂）：对载体副本把 `producerBinding.producerSha` 改成另一合法 40-hex 后执行同一判据，退出码为 1 且 stderr 同时含 `UNMET` 与盘上 sha 的 12 位前缀；盘上载体在该负臂前后的 `producerSha` 与文件 sha 逐字不变（两次读数贴进证据目录）。
+- [x] AC1 写侧绑定是现读量而非常量：`node --test --test-name-pattern '^carrier-binds-the-producer-source-identity$' plugin/test/goal920-report-carrier.test.mjs` exit 0，且该 test 断言真实 git fixture 中 `buildGoalCarrier(...).producerBinding.producerSha` 严格等于 fixture 内现算的 `git hash-object packages/quay/src/report/report-service.ts`、`producerPath` 逐字为 `packages/quay/src/report/report-service.ts`、`reason === null`；同一 test 另断言之「换一份内容不同的 `report-service.ts` ⇒ sha 随之变化」（⛔ 不写死任何 40-hex 常量）。
+- [x] AC2 身份读不到时仍然留块且可区分：`node --test --test-name-pattern '^unreadable-producer-identity-is-named-not-omitted$' plugin/test/goal920-report-carrier.test.mjs` exit 0；该 test 在非 git 根上调用 `buildGoalCarrier`，断言 `producerBinding` 键存在、`producerSha === null`、`typeof reason === "string" && reason.trim().length > 0`，且 `isGoalCarrierDocument` 仍判该文档有效（⛔ 断言省略该键，⛔ 把 null 变造为 40 个 0）。
+- [x] AC3 老载体读出第三态而不是伪装：`node --test --test-name-pattern '^legacy-carrier-reads-as-absent-binding$' plugin/test/goal920-report-carrier.test.mjs` exit 0；该 test 对一份无 `producerBinding` 但其余字段完整的载体断言 `readGoalCarrier(root).state === "ok"`、`producerBindingState === "absent"`、`producerSha === null` 并带具名 reason，对 40-hex 载体断言 `"bound"`、对非字符串 `producerSha` 断言 `"unbound"`（三值互不相同）。
+- [x] AC4 读侧不再把旧版生产者写出的载体判成 current：`node --test --test-name-pattern '^(stale-producer-carrier-is-not-current|matching-producer-carrier-stays-current)$' plugin/test/report-refresh-routine.test.mjs` exit 0；前臂断言 sha 不匹配时本轮**调用了** `runReport` seam 且 Fact `value.action !== "current"`，后臂断言 sha 匹配时仍 `action === "current"` 且 `runReport` 未被调用（负控制：新条件不是恒真）。
+- [x] AC5 真跑出来的载体绑上了真实生产者身份：worktree 根上跑过 `report-refresh-routine.ts --root <worktree>` 之后，`.quay/report-goal-920.json` 的 `producerBinding.producerSha` 等于当时 `git hash-object packages/quay/src/report/report-service.ts`，且从 `goals/AC-1012-*.md` 的 `criterion` 字段取原文、以 worktree 为 cwd 执行的退出码为 0、stdout 为 `{"producerSha":"<12 位>","bound":true}`；`.quay/ac1012-producer-binding/` 留下载体全文 + sha 读数 + 判据 stdout/exit + 执行命令原文。
+- [x] AC6 判据能被证伪（负臂）：对载体副本把 `producerBinding.producerSha` 改成另一合法 40-hex 后执行同一判据，退出码为 1 且 stderr 同时含 `UNMET` 与盘上 sha 的 12 位前缀；盘上载体在该负臂前后的 `producerSha` 与文件 sha 逐字不变（两次读数贴进证据目录）。
 
 ## DoD
 
-- [ ] D1 `packages/quay/src/report/report-service.ts` 的 `buildGoalCarrier` 产出的载体**总是**带 `producerBinding`（`producerPath`/`producerSha`/`reason`/`rule`），`producerSha` 由 `git -C <root> hash-object` 现读；`GoalCarrierRead` 暴露 `producerSha` 与 `producerBindingState`（bound/unbound/absent 三值，⛔ 不用布尔）。
-- [ ] D2 `plugin/scripts/report-refresh-routine.ts` 的 ④ `current` 判定与 ⑤ 状态变化分支都纳入生产者身份；sha 不匹配 ⇒ 本轮真跑 pipeline，Fact 里 `carrierProducerSha` 与 `onDiskProducerSha` 两个读数都在；sha 匹配 ⇒ 仍走零 run 的 `current`（不自造永远重跑）。
-- [ ] D3 新臂全绿 + 逐条红控制：`node --test plugin/test/goal920-report-carrier.test.mjs plugin/test/report-refresh-routine.test.mjs` 全绿；再临时把 `producerForces` 的比较改成恒 `false` 跑 `stale-producer-carrier-is-not-current` ⇒ 该臂必须**红**（证明它测的是本改动），恢复后复跑绿；两次输出贴进 `.quay/ac1012-producer-binding/`。
-- [ ] D4 生产载体落盘：worktree 根上由真实 pipeline 重写的 `.quay/report-goal-920.json` 已存在，`producerBinding.producerSha` == 该树当前 `report-service.ts` 的 sha，AC-1012 criterion 原文 exit 0；证据（载体全文、两次 sha 读数、stdout/exit、负臂读数、执行命令原文）在 `.quay/ac1012-producer-binding/`。
-- [ ] D5 回归：`scripts/test.sh --for-task gap-ac1012-report-carrier-producer-binding` 全绿（scoped 静态检查 + 相关泳道），并额外手工跑一次 `plugin/test/goal920-report-carrier.test.mjs` 与 `plugin/test/report-refresh-routine.test.mjs`；若某既有臂因载体新键而红，修测试的**判定**而不是放宽它（⛔ 删断言、⛔ 跳过）。
+- [x] D1 `packages/quay/src/report/report-service.ts` 的 `buildGoalCarrier` 产出的载体**总是**带 `producerBinding`（`producerPath`/`producerSha`/`reason`/`rule`），`producerSha` 由 `<root>` 下该文件的字节按其 git blob id 现算（与 `git hash-object <file>` 逐字相同，测试以真 git 为 oracle，⛔ 不是常量）；`GoalCarrierRead` 暴露 `producerSha` 与 `producerBindingState`（bound/unbound/absent 三值，⛔ 不用布尔）。
+- [x] D2 `plugin/scripts/report-refresh-routine.ts` 的 ④ `current` 判定与 ⑤ 状态变化分支都纳入生产者身份；sha 不匹配 ⇒ 本轮真跑 pipeline，Fact 里 `carrierProducerSha` 与 `onDiskProducerSha` 两个读数都在；sha 匹配 ⇒ 仍走零 run 的 `current`（不自造永远重跑）。
+- [x] D3 新臂全绿 + 逐条红控制：`node --test plugin/test/goal920-report-carrier.test.mjs plugin/test/report-refresh-routine.test.mjs` 全绿；再临时把 `producerForces` 的比较改成恒 `false` 跑 `stale-producer-carrier-is-not-current` ⇒ 该臂必须**红**（证明它测的是本改动），恢复后复跑绿；两次输出贴进 `.quay/ac1012-producer-binding/`。
+- [x] D4 生产载体落盘：worktree 根上由真实 pipeline 重写的 `.quay/report-goal-920.json` 已存在，`producerBinding.producerSha` == 该树当前 `report-service.ts` 的 sha，AC-1012 criterion 原文 exit 0；证据（载体全文、两次 sha 读数、stdout/exit、负臂读数、执行命令原文）在 `.quay/ac1012-producer-binding/`。
+- [x] D5 回归：`scripts/test.sh --for-task gap-ac1012-report-carrier-producer-binding` 全绿（scoped 静态检查 + 相关泳道），并额外手工跑一次 `plugin/test/goal920-report-carrier.test.mjs` 与 `plugin/test/report-refresh-routine.test.mjs`；若某既有臂因载体新键而红，修测试的**判定**而不是放宽它（⛔ 删断言、⛔ 跳过）。
+
+## Dark axes (ADR-007)
+
+- L_D import-graph-check: files=741 edges=2371 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ PASS / exit 0，2026-12-20 本任务 worktree 实测）
+- L_G 该轴仍暗,理由:本任务只在既有 report service / routine 上新增生产者身份块与一个读侧状态变化判定，未新增或移动模块、依赖边与载体路径，L_G 图对本 diff 无增量。
+
+## Evidence
+
+- `.quay/ac1012-producer-binding/` — 真实生产载体全文（`carrier.json` = 当前盘上载体）、`carrier-readings.txt`（文件 sha256 + producer sha + producerBinding + 盘上 `git hash-object`）、`routine-round.stdout.json` / `.stderr.txt` / `.exit.txt`、`commands.txt`、`run-criterion.mjs`、`criterion-positive-final.txt`（exit 0）、`criterion-negative-final.txt`（exit 1，UNMET）、`ac1-ac4-final.txt`（AC1-AC4 四个具名 test）、`negative-arm-readings-final-before.txt` / `-final-after.txt`、`red-control-producerForces-false.txt` / `red-control-restored-green.txt`、`full-two-test-files-green.txt`。
 
 ## Touches
 

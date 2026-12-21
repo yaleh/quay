@@ -1,0 +1,1363 @@
+{
+  "schema": "quay.goal918-meta-cost",
+  "version": 1,
+  "generatedAt": "2026-12-20T10:00:13.124Z",
+  "task": "gap-meta-cost-decomposition",
+  "goal": "GOAL-918",
+  "goalAc": "AC-966",
+  "producer": {
+    "script": "scripts/analysis/goal918-meta-cost.mjs",
+    "command": "node scripts/analysis/goal918-meta-cost.mjs --rebuild",
+    "node": "v24.21.0",
+    "carriersDir": "/data/home/yale/work/quay/.quay"
+  },
+  "windows": {
+    "measured": {
+      "id": "measured",
+      "start": "2026-12-13T00:00:00.000Z",
+      "end": "2026-12-20T00:00:00.000Z",
+      "hours": 168,
+      "utc": {
+        "start": "2026-12-13T00:00:00.000Z",
+        "end": "2026-12-20T00:00:00.000Z"
+      },
+      "utc8": {
+        "start": "2026-12-13T08:00:00.000+08:00",
+        "end": "2026-12-20T08:00:00.000+08:00"
+      },
+      "why": "7 closed days after every ring carrier starts (meta starts 2026-12-12T02:53Z) and before the artifact is written; the goal-round carrier's first record is 2026-12-16T15:11Z, so its reading is recorded with head coverage missing rather than being back-filled or dropped"
+    }
+  },
+  "units": {
+    "durationMs": {
+      "unit": "milliseconds",
+      "statistic": "n / P50 / P95 (nearest-rank) over the RECORDED samples of that group",
+      "denominator": "the group's own recorded samples — a group's n is printed beside it; ⛔ never the round count of another group"
+    },
+    "call": {
+      "unit": "LLM probe spawns",
+      "statistic": "count over the closed window",
+      "denominator": "coveredHours of the source carrier (perDay = calls / coveredHours × 24)"
+    },
+    "skipRate": {
+      "unit": "ratio",
+      "statistic": "skippedByDigest / (judged + skippedByDigest)",
+      "denominator": "EXCLUDES failed-before-LLM rounds: those never reached the gate's decision, so counting them in the denominator would understate the gate"
+    },
+    "token": {
+      "unit": "tokens (input/output as the carrier records them)",
+      "statistic": "n / P50 / P95 / sum over the recorded samples",
+      "denominator": "the recorded samples of the one routine that records usage; ⛔ not extrapolated to other rings"
+    },
+    "findingInstance": {
+      "unit": "finding instances",
+      "statistic": "count",
+      "denominator": "one replay corpus instance (AC-966) or one appended finding record (production); it is NOT an LLM call"
+    },
+    "round": {
+      "unit": "routine executions",
+      "statistic": "count",
+      "denominator": "Fact-bearing records only; no-op driver ticks are excluded"
+    }
+  },
+  "layers": {
+    "definition": [
+      {
+        "id": "L0",
+        "cost": "mechanical readings + criterion gates, paid on every execution",
+        "measuredBy": "rings.meta.durations.skippedByDigest"
+      },
+      {
+        "id": "L0b",
+        "cost": "per-invocation fixed overhead outside the meta ring",
+        "measuredBy": "goal921.carriers.readyPoolApplyOverhead"
+      },
+      {
+        "id": "L1",
+        "cost": "the digest comparison that decides whether the LLM runs",
+        "measuredBy": "rings.meta.digestGate"
+      },
+      {
+        "id": "L2",
+        "cost": "the semantic probe spawn",
+        "measuredBy": "rings.meta.llm + rings.meta.durations.judged"
+      },
+      {
+        "id": "L3",
+        "cost": "re-executing a finding through the full filing chain",
+        "measuredBy": "duplicates"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "id": "meta-round",
+      "rel": ".quay/meta-driver-round.jsonl",
+      "ring": "meta",
+      "state": "read",
+      "sha256": "80004d9c3e47ecdaad0b84771211c86bf771a1541b8283e0b03c27d92ead6656",
+      "bytes": 9845997,
+      "records": 5084,
+      "parseErrors": 0,
+      "coverage": {
+        "state": "full",
+        "firstRecord": "2026-12-12T02:53:56.885Z",
+        "lastRecord": "2026-12-20T09:37:04.486Z",
+        "coveredHours": 168,
+        "missingHeadHours": 0,
+        "missingTailHours": 0,
+        "reason": "the carrier covers the closed window end to end"
+      }
+    },
+    {
+      "id": "goal-round",
+      "rel": ".quay/goal-round.jsonl",
+      "ring": "goal",
+      "state": "read",
+      "sha256": "ade990c5cbcfe9166cde79831ceb7b716fb0628be2d129b51bcbddd1231e0876",
+      "bytes": 13972223,
+      "records": 202,
+      "parseErrors": 0,
+      "coverage": {
+        "state": "partial",
+        "firstRecord": "2026-12-16T15:11:28.118Z",
+        "lastRecord": "2026-12-20T09:36:55.155Z",
+        "coveredHours": 80.81,
+        "missingHeadHours": 87.19,
+        "missingTailHours": 0,
+        "reason": "the carrier does not cover the whole closed window (87.19h head, 0h tail missing) ⇒ readings are taken over its covered hours only"
+      }
+    },
+    {
+      "id": "quality-round",
+      "rel": ".quay/quality-round.jsonl",
+      "ring": "quality",
+      "state": "read",
+      "sha256": "64e063ba6e8d88e51c298d9067a237e07229353d5ffb9efb4484cec40f1bf111",
+      "bytes": 48828797,
+      "records": 103708,
+      "parseErrors": 0,
+      "coverage": {
+        "state": "full",
+        "firstRecord": "2026-09-08T16:13:41.583Z",
+        "lastRecord": "2026-12-20T09:59:24.405Z",
+        "coveredHours": 168,
+        "missingHeadHours": 0,
+        "missingTailHours": 0,
+        "reason": "the carrier covers the closed window end to end"
+      }
+    },
+    {
+      "id": "routine-findings",
+      "rel": ".quay/routine-findings.jsonl",
+      "ring": "findings",
+      "state": "read",
+      "sha256": "ca6103afd268bf1b38437e1af31e0bff2a6e98cb2ce8a8f59b2887196f30f4ea",
+      "bytes": 5354905,
+      "records": 4972,
+      "parseErrors": 0,
+      "coverage": {
+        "state": "full",
+        "firstRecord": "2026-09-13T18:03:58.156Z",
+        "lastRecord": "2026-12-20T08:21:23.246Z",
+        "coveredHours": 168,
+        "missingHeadHours": 0,
+        "missingTailHours": 0,
+        "reason": "the carrier covers the closed window end to end"
+      }
+    },
+    {
+      "id": "ready-pool-overhead-ab",
+      "rel": ".quay/ready-pool-apply-overhead-ab.json",
+      "ring": "goal921",
+      "state": "read",
+      "sha256": "2850d082d645fb984410da6aae1440107b3df1cd91ed4171f51808ec52348a5a",
+      "bytes": 5337,
+      "pointReadingAt": "2026-12-20T06:51:16.495Z",
+      "note": "point reading (a carrier snapshot), not a time series — it is not windowed"
+    },
+    {
+      "id": "goal-criteria-parallel-ab",
+      "rel": ".quay/goal-criteria-parallel-ab.json",
+      "ring": "goal921",
+      "state": "read",
+      "sha256": "8294488d2f7123f2be569996247b67706cffadca77d36c5b6127f75fb2d44539",
+      "bytes": 16925,
+      "pointReadingAt": null,
+      "note": "point reading (a carrier snapshot), not a time series — it is not windowed"
+    }
+  ],
+  "rings": {
+    "meta": {
+      "window": "measured",
+      "recordsInWindow": 4003,
+      "recordsUndated": 0,
+      "coverage": {
+        "state": "full",
+        "firstRecord": "2026-12-12T02:53:56.885Z",
+        "lastRecord": "2026-12-20T09:37:04.486Z",
+        "coveredHours": 168,
+        "missingHeadHours": 0,
+        "missingTailHours": 0,
+        "reason": "the carrier covers the closed window end to end"
+      },
+      "executions": {
+        "total": 334,
+        "byOutcome": {
+          "judged": 210,
+          "skippedByDigest": 111,
+          "mechanicalOnly": 0,
+          "failedBeforeLlm": 4,
+          "failedAfterSpawn": 9
+        },
+        "identity": {
+          "holds": true,
+          "formula": "executions = judged + skippedByDigest + mechanicalOnly + failedBeforeLlm + failedAfterSpawn",
+          "left": 334,
+          "right": 334
+        }
+      },
+      "llm": {
+        "attempted": 219,
+        "verified": 210,
+        "failedAfterSpawn": 9,
+        "failedBeforeLlm": 4,
+        "perDay": 31.29,
+        "denominator": "coveredHours=168 of the meta-round carrier in the closed window"
+      },
+      "digestGate": {
+        "evaluated": 321,
+        "skipped": 111,
+        "skipRate": 0.3458,
+        "uniqueDigestsRecorded": 39,
+        "digestRecordedOnJudgedRounds": 0,
+        "wakeCause": {
+          "state": "not-evaluated",
+          "reason": "the meta-driver carrier records `digest` on the SKIPPED rounds (and on failures) but not on a successful judged round — `runMetaRoundInner` returns `value` built from `base`, which has no `digest` field. So for the rounds that actually spent an LLM call, whether the gate was woken by a CHANGED digest or by the 24h judge floor is not recorded. It cannot be reconstructed from the carrier.",
+          "lowerBounds": {
+            "changeWokenAtLeast": 32,
+            "floorWokenAtLeast": 1,
+            "segments": 33,
+            "pendingAtEnd": 0,
+            "exactSegments": 9,
+            "basis": "skip-anchor segments; see digestWakeBounds()"
+          }
+        }
+      },
+      "durations": {
+        "unit": "durationMs",
+        "judged": {
+          "n": 210,
+          "p50": 587142,
+          "p95": 1112149,
+          "min": 321121,
+          "max": 1797353,
+          "sum": 136029669,
+          "note": "whole round = mechanical readings + the LLM half"
+        },
+        "skippedByDigest": {
+          "n": 111,
+          "p50": 411057,
+          "p95": 521821,
+          "min": 223116,
+          "max": 1561918,
+          "sum": 43672668,
+          "note": "mechanical readings only (the LLM half was skipped)"
+        },
+        "failed": {
+          "n": 13,
+          "p50": 593572,
+          "p95": 820146,
+          "min": 243239,
+          "max": 1031171,
+          "sum": 7251800,
+          "note": "mixed pre/post-spawn failures"
+        },
+        "deltaMedianMs": {
+          "value": 176085,
+          "boundary": "difference of group medians, NOT a paired per-round measurement — the same round is never measured both ways"
+        }
+      },
+      "incrementalFindingsFlag": {
+        "readings": 210,
+        "enabled": 0,
+        "disabled": 210,
+        "disabledReason": "flag off: production default stays off until AC5's tasks/h window passes",
+        "state": "off-in-production"
+      }
+    },
+    "goal": {
+      "window": "measured",
+      "recordsInWindow": 167,
+      "coverage": {
+        "state": "partial",
+        "firstRecord": "2026-12-16T15:11:28.118Z",
+        "lastRecord": "2026-12-20T09:36:55.155Z",
+        "coveredHours": 80.81,
+        "missingHeadHours": 87.19,
+        "missingTailHours": 0,
+        "reason": "the carrier does not cover the whole closed window (87.19h head, 0h tail missing) ⇒ readings are taken over its covered hours only"
+      },
+      "facts": {
+        "goal-ring": 167,
+        "goal-sufficiency": 322,
+        "goal-objective": 322,
+        "goal-gaps": 163,
+        "goal-next": 163,
+        "goal-target-health": 135
+      },
+      "ringFacts": 167,
+      "criterionCount": {
+        "n": 163,
+        "p50": 75,
+        "p95": 82,
+        "min": 0,
+        "max": 84,
+        "sum": 11191
+      },
+      "phases": {
+        "unit": "durationMs",
+        "byName": [
+          {
+            "name": "criteria",
+            "n": 163,
+            "p50": 776860,
+            "p95": 1004163,
+            "min": 0,
+            "max": 2328073,
+            "sum": 122806381
+          },
+          {
+            "name": "achievedFailing",
+            "n": 136,
+            "p50": 240853,
+            "p95": 275119,
+            "min": 5942,
+            "max": 429090,
+            "sum": 26214197
+          },
+          {
+            "name": "ciRuns",
+            "n": 163,
+            "p50": 21936,
+            "p95": 35130,
+            "min": 0,
+            "max": 42822,
+            "sum": 3332711
+          },
+          {
+            "name": "staleness",
+            "n": 136,
+            "p50": 7013,
+            "p95": 43859,
+            "min": 5543,
+            "max": 71904,
+            "sum": 2743509
+          },
+          {
+            "name": "frozenSweep",
+            "n": 136,
+            "p50": 10603,
+            "p95": 12816,
+            "min": 6780,
+            "max": 61591,
+            "sum": 1483391
+          },
+          {
+            "name": "storeList",
+            "n": 163,
+            "p50": 3373,
+            "p95": 11906,
+            "min": 1630,
+            "max": 79525,
+            "sum": 901788
+          },
+          {
+            "name": "standingRecheck",
+            "n": 163,
+            "p50": 3010,
+            "p95": 30887,
+            "min": 0,
+            "max": 57443,
+            "sum": 880702
+          },
+          {
+            "name": "flips",
+            "n": 19,
+            "p50": 36132,
+            "p95": 116059,
+            "min": 245,
+            "max": 129287,
+            "sum": 816923
+          },
+          {
+            "name": "frozenFailing",
+            "n": 136,
+            "p50": 4321,
+            "p95": 7519,
+            "min": 4167,
+            "max": 78738,
+            "sum": 788951
+          },
+          {
+            "name": "sufficiency",
+            "n": 163,
+            "p50": 1,
+            "p95": 38752,
+            "min": 0,
+            "max": 118248,
+            "sum": 710122
+          },
+          {
+            "name": "taskFacts",
+            "n": 163,
+            "p50": 4077,
+            "p95": 4293,
+            "min": 3892,
+            "max": 5737,
+            "sum": 669439
+          },
+          {
+            "name": "readyPool",
+            "n": 135,
+            "p50": 418,
+            "p95": 6057,
+            "min": 383,
+            "max": 54041,
+            "sum": 292381
+          },
+          {
+            "name": "criterionWorktrees",
+            "n": 163,
+            "p50": 306,
+            "p95": 359,
+            "min": 234,
+            "max": 581,
+            "sum": 50156
+          },
+          {
+            "name": "gapSpawn",
+            "n": 135,
+            "p50": 2,
+            "p95": 2756,
+            "min": 1,
+            "max": 3673,
+            "sum": 40866
+          },
+          {
+            "name": "sufficiencyStall",
+            "n": 135,
+            "p50": 2,
+            "p95": 1252,
+            "min": 1,
+            "max": 3058,
+            "sum": 21713
+          },
+          {
+            "name": "targetHealth",
+            "n": 135,
+            "p50": 14,
+            "p95": 17,
+            "min": 10,
+            "max": 27,
+            "sum": 1960
+          },
+          {
+            "name": "gaps",
+            "n": 163,
+            "p50": 2,
+            "p95": 2,
+            "min": 1,
+            "max": 6,
+            "sum": 280
+          },
+          {
+            "name": "next",
+            "n": 163,
+            "p50": 2,
+            "p95": 2,
+            "min": 1,
+            "max": 9,
+            "sum": 256
+          },
+          {
+            "name": "goalOutcome",
+            "n": 160,
+            "p50": 1,
+            "p95": 2,
+            "min": 0,
+            "max": 2,
+            "sum": 193
+          },
+          {
+            "name": "filing",
+            "n": 163,
+            "p50": 1,
+            "p95": 2,
+            "min": 0,
+            "max": 9,
+            "sum": 140
+          },
+          {
+            "name": "objective",
+            "n": 148,
+            "p50": 0,
+            "p95": 2,
+            "min": 0,
+            "max": 2,
+            "sum": 81
+          },
+          {
+            "name": "requests",
+            "n": 163,
+            "p50": 0,
+            "p95": 1,
+            "min": 0,
+            "max": 2,
+            "sum": 70
+          },
+          {
+            "name": "triage",
+            "n": 163,
+            "p50": 0,
+            "p95": 1,
+            "min": 0,
+            "max": 1,
+            "sum": 23
+          },
+          {
+            "name": "frozenRecheck",
+            "n": 136,
+            "p50": 0,
+            "p95": 0,
+            "min": 0,
+            "max": 1,
+            "sum": 5
+          }
+        ],
+        "total": {
+          "n": 167,
+          "p50": 1075374,
+          "p95": 1340664,
+          "min": 0,
+          "max": 2740360,
+          "sum": 161756238,
+          "note": "sum of the phases the carrier recorded for one ring round"
+        }
+      },
+      "llm": {
+        "state": "not-evaluated",
+        "reason": "the goal-round carrier prices PHASES, not model invocations: the criteria phase runs shell gate commands (`gateCriterion`), and no goal-round Fact records a model-call count, a token count or a probe spawn. Its cost is therefore reported as mechanical phase duration, and LLM calls for this ring are not evaluable from this carrier."
+      }
+    },
+    "quality": {
+      "window": "measured",
+      "recordsInWindow": 6174,
+      "coverage": {
+        "state": "full",
+        "firstRecord": "2026-09-08T16:13:41.583Z",
+        "lastRecord": "2026-12-20T09:59:24.405Z",
+        "coveredHours": 168,
+        "missingHeadHours": 0,
+        "missingTailHours": 0,
+        "reason": "the carrier covers the closed window end to end"
+      },
+      "facts": {
+        "pool-quality-judge": 678,
+        "judgment-consumer-check": 276,
+        "architecture-review": 168,
+        "packaging-hygiene": 167,
+        "freshness-refresh": 104,
+        "arch-discovery": 72,
+        "cross-project-dogfood": 74,
+        "arch-coverage-report": 89,
+        "arch-cycle-report": 89,
+        "design-evolution-readings": 89,
+        "instrument-decay": 89,
+        "discovery-method": 161,
+        "open-semantic-discovery": 161,
+        "throughput-ab-refresh": 108,
+        "semantic-dedup-scan": 62,
+        "architecture-analysis": 62,
+        "adr-enforcement-report": 84,
+        "goal-outcome-disposition": 65,
+        "task-semantic": 45,
+        "report-refresh": 4,
+        "coldstart-carrier": 1,
+        "ready-pool-apply-overhead-ab-refresh": 6
+      },
+      "durationGroups": {
+        "unit": "durationMs",
+        "byRoutine": [
+          {
+            "name": "freshness-refresh",
+            "n": 55,
+            "p50": 365120,
+            "p95": 805644,
+            "min": 8518,
+            "max": 1257341,
+            "sum": 20440549
+          },
+          {
+            "name": "semantic-dedup-scan",
+            "n": 6,
+            "p50": 440604,
+            "p95": 470113,
+            "min": 391306,
+            "max": 511330,
+            "sum": 2679296
+          },
+          {
+            "name": "architecture-analysis",
+            "n": 5,
+            "p50": 220202,
+            "p95": 247287,
+            "min": 159704,
+            "max": 323337,
+            "sum": 1111877
+          }
+        ]
+      },
+      "llmBearing": [
+        {
+          "routine": "open-semantic-discovery",
+          "state": "measured",
+          "what": "model_calls + tokens{cache-read aware input, output} + cost_usd are recorded per round",
+          "facts": 161
+        },
+        {
+          "routine": "pool-quality-judge",
+          "state": "count-only",
+          "what": "the carrier records `fired` (a judge was invoked) but no model-call count, no tokens and no duration",
+          "fired": 2,
+          "skipped": 676
+        },
+        {
+          "routine": "task-semantic",
+          "state": "count-only",
+          "what": "the carrier records how many task sections were extracted this round; no call/token count",
+          "selected": 540,
+          "completed": 526
+        }
+      ],
+      "openSemanticDiscovery": {
+        "facts": 161,
+        "modelCalls": {
+          "n": 23,
+          "p50": 8,
+          "p95": 11,
+          "min": 2,
+          "max": 18,
+          "sum": 201
+        },
+        "inputTokens": {
+          "n": 22,
+          "p50": 644457,
+          "p95": 884294,
+          "min": 351148,
+          "max": 1002064,
+          "sum": 14243839
+        },
+        "outputTokens": {
+          "n": 22,
+          "p50": 50743,
+          "p95": 87049,
+          "min": 21310,
+          "max": 99098,
+          "sum": 1243882
+        },
+        "costUsd": {
+          "n": 23,
+          "p50": 5.477886,
+          "p95": 7.562794,
+          "min": 1.351249,
+          "max": 9.890538,
+          "sum": 122.00393899999997
+        },
+        "wallMs": {
+          "n": 23,
+          "p50": 629959,
+          "p95": 1042968,
+          "min": 201570,
+          "max": 1125284,
+          "sum": 16057433
+        },
+        "zeroUsageRounds": 1,
+        "note": "zero-usage rounds are counted separately and never mixed into the token percentiles (a round that reported {input:0,output:0} is not a cheap round, it is one whose usage was not reported)"
+      }
+    },
+    "findings": {
+      "window": "measured",
+      "recordsInWindow": 377,
+      "coverage": {
+        "state": "full",
+        "firstRecord": "2026-09-13T18:03:58.156Z",
+        "lastRecord": "2026-12-20T08:21:23.246Z",
+        "coveredHours": 168,
+        "missingHeadHours": 0,
+        "missingTailHours": 0,
+        "reason": "the carrier covers the closed window end to end"
+      },
+      "byKind": {
+        "scan-round": 69,
+        "filing-round": 69,
+        "finding": 239
+      },
+      "findingExecutions": {
+        "total": 239,
+        "byRoutine": {
+          "semantic-dedup-scan": 194,
+          "architecture-analysis": 12,
+          "design-evolution-readings": 23,
+          "freshness-refresh": 10
+        },
+        "unit": "findingInstance"
+      },
+      "filing": {
+        "rounds": 69,
+        "filed": 34,
+        "rejected": 182
+      },
+      "duplicateMarking": {
+        "recordsWithDedupState": 14,
+        "state": "present",
+        "reason": "the routine-findings carrier records dedup STATE per filing round, not a count of duplicates that were skipped; the only layer that skips duplicates is the meta-driver incremental scan, whose production flag is off (see rings.meta.incrementalFindingsFlag)"
+      }
+    }
+  },
+  "tokens": {
+    "openSemanticDiscovery": {
+      "state": "measured",
+      "window": "measured",
+      "source": ".quay/quality-round.jsonl (open-semantic-discovery facts)",
+      "n": 22,
+      "modelCallSamples": 23,
+      "modelCalls": 201,
+      "inputTokens": {
+        "n": 22,
+        "p50": 644457,
+        "p95": 884294,
+        "sum": 14243839
+      },
+      "outputTokens": {
+        "n": 22,
+        "p50": 50743,
+        "p95": 87049,
+        "sum": 1243882
+      },
+      "costUsd": 122.00393899999997,
+      "zeroUsageRounds": 1
+    },
+    "meta": {
+      "state": "not-evaluated",
+      "reason": "the meta-driver carrier records the round's wall duration and outcome, never a usage block; the semantic probe's tokens are not persisted anywhere in this workspace's carriers"
+    },
+    "goal": {
+      "state": "not-evaluated",
+      "reason": "the goal-round carrier records phase durations only; no goal-ring Fact carries a usage block"
+    },
+    "qualityOtherRoutines": {
+      "state": "not-evaluated",
+      "reason": "only open-semantic-discovery persists its usage; pool-quality-judge and task-semantic record counts, not tokens"
+    }
+  },
+  "duplicates": {
+    "replay": {
+      "instances": 360,
+      "fullExecutions": 360,
+      "incrementalExecutions": 82,
+      "duplicate": 278,
+      "reduction": 0.7722,
+      "roundsWithExecution": {
+        "full": 128,
+        "incremental": 41
+      },
+      "semanticRoundsReduction": 0.6797,
+      "wallP95Reduction": -0.0054,
+      "verdict": "maintain",
+      "unit": "findingInstance"
+    },
+    "production": {
+      "incrementalEnabledRounds": 0,
+      "incrementalDisabledRounds": 210,
+      "duplicatedFindingExecutionsAvoided": 0,
+      "note": "with the flag off, production executes every finding it finds; the 278 skipped instances exist only in the replay. Reporting 0 avoided executions here is a MEASURED zero (no round enabled the scan), not a missing reading."
+    }
+  },
+  "goal921": {
+    "state": "read",
+    "carriers": {
+      "readyPoolApplyOverhead": {
+        "state": "read",
+        "path": ".quay/ready-pool-apply-overhead-ab.json",
+        "sha256": "2850d082d645fb984410da6aae1440107b3df1cd91ed4171f51808ec52348a5a",
+        "at": "2026-12-20T06:51:16.495Z",
+        "producedAt": "2026-12-20T06:51:16.495Z",
+        "input": {
+          "task_files": 3582,
+          "digest": "sha256:e09a35730705ceddcf0d51a644906a65ad48a51992cf1ebc99a34c4d9b8987e2",
+          "statuses": {
+            "done": 3481,
+            "ready": 60,
+            "todo": 41,
+            "total": 3582
+          }
+        },
+        "before": {
+          "wall_ms": 30310,
+          "git_spawns": 7239,
+          "git_show_calls": 7204,
+          "promotions_applied": 0
+        },
+        "after": {
+          "wall_ms": 949,
+          "git_spawns": 27,
+          "git_show_calls": 0,
+          "max_dup_git_show_per_path": 0,
+          "cat_file_batch_used": true,
+          "promotions_applied": 0
+        },
+        "parity": {
+          "keys_compared": 8,
+          "mismatches": 0
+        },
+        "direction": {
+          "wallReduced": true,
+          "spawnsReduced": true
+        }
+      },
+      "goalCriteriaParallel": {
+        "state": "read",
+        "path": ".quay/goal-criteria-parallel-ab.json",
+        "sha256": "8294488d2f7123f2be569996247b67706cffadca77d36c5b6127f75fb2d44539",
+        "verdict": "adopt",
+        "reason": null,
+        "arms": [
+          {
+            "n": 1,
+            "criteria_count": 40,
+            "criteria_phase_ms": 137978,
+            "timeout_count": 0
+          },
+          {
+            "n": 4,
+            "criteria_count": 40,
+            "criteria_phase_ms": 60671,
+            "timeout_count": 0
+          }
+        ]
+      }
+    }
+  },
+  "productionSource": {
+    "state": "read",
+    "files": [
+      "plugin/scripts/meta-driver.ts",
+      "plugin/scripts/meta-parking-readings.ts",
+      "plugin/scripts/meta-goal-outcome-disposition.ts"
+    ],
+    "sha256": {
+      "plugin/scripts/meta-driver.ts": "967cb0addfd3d62e7c68be5778dbc43af6967cb7e191544df2cdc8b0356fa814",
+      "plugin/scripts/meta-parking-readings.ts": "2a5b586502b38f88639d54d352f574068712792c4ef5a4ffbcce9d22cfd625cc",
+      "plugin/scripts/meta-goal-outcome-disposition.ts": "68b5b38e3abebe19ccb20aa544ac0005d522b011f517888cec0991aa4b47981e"
+    },
+    "missingFiles": [],
+    "missingSymbols": [],
+    "missingDigestAnchors": []
+  },
+  "missedRisk": {
+    "digestExclusions": [
+      {
+        "field": "timeSeries[].count",
+        "inDigest": false,
+        "why": "it increments on most rounds; putting it in the digest would make the change test always-unequal and the gate would never skip (hard rule 4 推论一)",
+        "riskOfMissing": "an increase that has not crossed a threshold is not re-judged by the LLM until it crosses; by design, but it means 'creeping' growth is invisible to the semantic half"
+      },
+      {
+        "field": "timeSeries[].skippedAbortedRounds / .value",
+        "inDigest": false,
+        "why": "the streak counter moves with every aborted round while crossed/value already carries the decision-relevant bit",
+        "riskOfMissing": "a metric drifting through aborted rounds without crossing is not re-analysed"
+      },
+      {
+        "field": "drivers[].carrierRecords / .staleSecs / .consecutiveFailedRounds",
+        "inDigest": false,
+        "why": "all three move every round; only running/carrierUnreadable/lastRoundOutcome carry a conclusion",
+        "riskOfMissing": "a carrier growing while healthy never wakes the LLM (intended); a driver degrading SLOWLY is only visible when its terminal state flips"
+      },
+      {
+        "field": "draftGoals[].ageDays",
+        "inDigest": false,
+        "why": "it changes every day; the id set already enters, so appearance/adjudication is covered",
+        "riskOfMissing": "a draft goal growing arbitrarily old is not re-judged (the age itself never wakes the half)"
+      },
+      {
+        "field": "divergences[].repeatCount / .lastRecommendation",
+        "inDigest": false,
+        "why": "repeatCount increments every round; the recommendation text is derived guidance, not the reading",
+        "riskOfMissing": "a divergence repeating more often, or its recommendation text changing, does not wake the LLM — only kind/handler.state/recurrenceEvaluated do"
+      },
+      {
+        "field": "actionRecordFailures.recordsScanned / .sessions / .count / .scannedAt",
+        "inDigest": false,
+        "why": "scan metadata changes every round; only the crossed aggregates' signatures enter",
+        "riskOfMissing": "an aggregate approaching its threshold but not crossing it is not re-judged"
+      },
+      {
+        "field": "parking.parked.counts / .needsHuman.counts",
+        "inDigest": false,
+        "why": "counts move with the pool; the NAMED ids enter instead",
+        "riskOfMissing": "a parked set whose membership does not change but whose counts move is not re-judged"
+      },
+      {
+        "field": "evidenceRestored / evidenceKept / evidenceSkipped (settlement)",
+        "inDigest": false,
+        "why": "settlement results are a per-round side effect of reading, not a reading that changes the disposition",
+        "riskOfMissing": "a large evidence settlement is not re-analysed; only its effect on the readings above can wake the half"
+      },
+      {
+        "field": "goalCount / criterionCount / divergenceCount",
+        "inDigest": false,
+        "why": "cardinalities are already implied by the enumerated parts",
+        "riskOfMissing": "count-only changes are invisible — but the enumeration covers every counted object's identity/verdict"
+      }
+    ],
+    "digestParts": [
+      {
+        "id": "criteria",
+        "field": "<AC id>:<status>:<verdict>:<cause>",
+        "anchor": "${c.id}:${c.status}:${c.verdict}:${c.cause ?? \"-\"}",
+        "inDigest": true,
+        "why": "an AC verdict/status change is the conclusion itself"
+      },
+      {
+        "id": "divergences",
+        "field": "<id>:<kind>:<handler.state>:<recurrenceEvaluated>",
+        "anchor": "${d.id}:${d.kind}:${d.handler?.state ?? \"no-handler\"}:${d.recurrenceEvaluated === false ? \"u\" : \"e\"}",
+        "inDigest": true,
+        "why": "a divergence changing kind or handler state changes what must be done"
+      },
+      {
+        "id": "draft",
+        "field": "draft goal id set / draft:none / draft:not-evaluated",
+        "anchor": "draft:${r.id}",
+        "inDigest": true,
+        "why": "a draft goal appearing or being adjudicated is a conclusion change"
+      },
+      {
+        "id": "drv",
+        "field": "<kind>:<running>:<carrierUnreadable>:<lastRoundOutcome>",
+        "anchor": "drv:${d.kind}:${run}:${unread}:${outcome}",
+        "inDigest": true,
+        "why": "a driver going down/up or a round ending failed changes the disposition"
+      },
+      {
+        "id": "sync",
+        "field": "<lastEvent>:<lastDocToDevelop>",
+        "anchor": "sync:${readings.syncHealth.lastEvent ?? \"none\"}:${readings.syncHealth.lastDocToDevelop ?? \"unknown\"}",
+        "inDigest": true,
+        "why": "the sync half failing is the blocking fact"
+      },
+      {
+        "id": "sync-refusal",
+        "field": "<state>:<cause.reason>",
+        "anchor": "sync-refusal:${state}:${reason}",
+        "inDigest": true,
+        "why": "a sustained take-develop refusal is a blocking fact that the two fields above do not show"
+      },
+      {
+        "id": "meta",
+        "field": "<meta record id>:<status>",
+        "anchor": "meta:${m.id}:${m.status}",
+        "inDigest": true,
+        "why": "a new message from the human must wake the semantic half"
+      },
+      {
+        "id": "inert",
+        "field": "inert checker names / inert:not-evaluated:<cause>",
+        "anchor": "inert:${n}",
+        "inDigest": true,
+        "why": "a guard appearing/disappearing is a conclusion change"
+      },
+      {
+        "id": "sig",
+        "field": "<key>:<crossed 0|1|u>",
+        "anchor": "sig:${s.key}",
+        "inDigest": true,
+        "why": "only crossing a threshold changes what the round should do"
+      },
+      {
+        "id": "focus",
+        "field": "the human focus text or `none`",
+        "anchor": "focus:${readings.focus ?? \"none\"}",
+        "inDigest": true,
+        "why": "the human steering text is the one input that changes only when a human edits it"
+      },
+      {
+        "id": "actfail-state",
+        "field": "u | unt | none | crossed-empty",
+        "anchor": "actfail-state:",
+        "inDigest": true,
+        "why": "an unreadable/absent aggregate must not look like a healthy one"
+      },
+      {
+        "id": "actfail-x",
+        "field": "<aggregate signature>",
+        "anchor": "actfail-x:${s}",
+        "inDigest": true,
+        "why": "a newly crossed action-failure aggregate is a conclusion change"
+      },
+      {
+        "id": "parked",
+        "field": "parked-passed ids / parked:none / parked:u",
+        "anchor": "parked-passed:${id}",
+        "inDigest": true,
+        "why": "which parked tasks are ready to unpark is the action"
+      },
+      {
+        "id": "nhparking",
+        "field": "needs-human stale ids / nhparking:none / nhparking:u",
+        "anchor": "\"nhparking:u\"",
+        "inDigest": true,
+        "why": "a needs-human hold going stale is the action"
+      },
+      {
+        "id": "goaloutcome",
+        "field": "<action>[:<goal id>][:pending:<draftGoalId>] / goaloutcome:u:<cause>",
+        "anchor": "goaloutcome:${",
+        "inDigest": true,
+        "why": "an escalation reaching (or leaving) the human is a conclusion change"
+      }
+    ],
+    "wakeCauseUnrecorded": {
+      "state": "not-evaluated",
+      "judgedWithoutDigest": 0,
+      "judged": 210,
+      "lowerBounds": {
+        "changeWokenAtLeast": 32,
+        "floorWokenAtLeast": 1,
+        "segments": 33,
+        "pendingAtEnd": 0,
+        "exactSegments": 9,
+        "basis": "skip-anchor segments; see digestWakeBounds()"
+      }
+    },
+    "incrementalScan": {
+      "evidenceChange": {
+        "state": "handled",
+        "why": "a new revision of the same fingerprint is executed, not skipped (scanFindingsIncremental ⇒ evidence-change)"
+      },
+      "reopen": {
+        "state": "handled",
+        "why": "a prior outcome whose landing target is closed/unreadable is re-executed, not skipped (⇒ reopen)"
+      },
+      "collision": {
+        "state": "handled",
+        "why": "a short-fingerprint collision keeps both digests and processes both"
+      },
+      "ruleVersionRebase": {
+        "state": "handled",
+        "why": "a fingerprint-version change clears dispositions and re-scans (never silently reuses the old outcome)"
+      },
+      "productionOff": {
+        "state": "measured",
+        "why": "no production round enabled the scan in the window ⇒ no production risk is being taken, and no production saving is being earned"
+      }
+    },
+    "notEvaluatedRisks": [
+      {
+        "risk": "a conclusion-relevant change that does not move any digest part",
+        "state": "not-evaluated",
+        "why": "the digest's exclusion table is declared from the production composition path; whether some reading outside it could have changed a conclusion is not measurable without a replay of the readings against the judge"
+      },
+      {
+        "risk": "a duplicate finding whose evidence changed in a way the fingerprint does not capture",
+        "state": "not-evaluated",
+        "why": "requires a corpus where the same fingerprint carries changed evidence; the replay's equivalence.equal proves the corpus it had, not all corpora"
+      }
+    ]
+  },
+  "ac966Reading": {
+    "metric": "finding-executions",
+    "notMetric": "llm-invocations",
+    "statement": "AC-966's 360 → 82 is a FINDING-EXECUTION count on a frozen replay corpus: of 360 finding instances, 278 were duplicate (same fingerprint+revision) and were not executed; 82 were executed. It is not a reduction of LLM calls, and it is not a production reading — the production flag is off.",
+    "full": 360,
+    "incremental": 82,
+    "duplicate": 278,
+    "corpus": {
+      "rounds": 128,
+      "findings": 360,
+      "instancesByKind": {
+        "interpretation": 336,
+        "proposal": 0,
+        "auto-drive": 24,
+        "decision": 0
+      }
+    },
+    "equivalence": {
+      "equal": true,
+      "mismatches": [],
+      "unionFindings": 59
+    },
+    "verdict": "maintain",
+    "source": "docs/analysis/meta-incremental-replay.json",
+    "carrierTask": {
+      "path": "tasks/gap-meta-incremental-finding-fingerprint.md",
+      "instances": 360,
+      "duplicate": 278,
+      "executed": 82
+    },
+    "production": {
+      "readings": 210,
+      "enabled": 0,
+      "disabled": 210,
+      "disabledReason": "flag off: production default stays off until AC5's tasks/h window passes",
+      "state": "off-in-production"
+    }
+  },
+  "answer": {
+    "question": "成本下降发生在哪一层、是否以遗漏风险为代价",
+    "verdict": "L0: a meta round that SKIPPED the LLM still cost a median 411s (n=111) of mechanical readings — that is the largest recurring cost of the meta ring, and no \"LLM call reduction\" touches it. L2: a judged round's median was 587s (n=210); the median difference against the skipped group is 176s — an unpaired estimate of the LLM half. L1: the digest gate skipped the LLM on 111/321 gate decisions (34.6%); the wake cause of the judged rounds is not recorded, so the change-vs-floor split is a lower bound. goal ring: the criteria phase alone costs a median 777s per round (n=163) — mechanical gate execution, not model time. L3: AC-966's 360 → 82 is 278 finding instances not re-executed on a REPLAY corpus (semantic rounds −68.0%, wall P95 -0.54%); the production flag is off (210 rounds disabled), so the saving is not realised and no production risk is taken. 遗漏风险: the digest's excluded dimensions are enumerated (missedRisk.digestExclusions), the wake cause is unrecorded, and the incremental scan's duplicate skip is priced only on a corpus whose equivalence was proven — the two risks that remain unmeasurable are listed as not-evaluated, not as zero.",
+    "layers": [
+      {
+        "id": "L0",
+        "name": "mechanical readings (meta round)",
+        "reading": {
+          "n": 111,
+          "p50": 411057,
+          "p95": 521821,
+          "min": 223116,
+          "max": 1561918,
+          "sum": 43672668,
+          "note": "mechanical readings only (the LLM half was skipped)"
+        },
+        "state": "measured"
+      },
+      {
+        "id": "L0b",
+        "name": "per-tick fixed cost (ready-pool --apply, GOAL-921 S1)",
+        "reading": {
+          "state": "read",
+          "path": ".quay/ready-pool-apply-overhead-ab.json",
+          "sha256": "2850d082d645fb984410da6aae1440107b3df1cd91ed4171f51808ec52348a5a",
+          "at": "2026-12-20T06:51:16.495Z",
+          "producedAt": "2026-12-20T06:51:16.495Z",
+          "input": {
+            "task_files": 3582,
+            "digest": "sha256:e09a35730705ceddcf0d51a644906a65ad48a51992cf1ebc99a34c4d9b8987e2",
+            "statuses": {
+              "done": 3481,
+              "ready": 60,
+              "todo": 41,
+              "total": 3582
+            }
+          },
+          "before": {
+            "wall_ms": 30310,
+            "git_spawns": 7239,
+            "git_show_calls": 7204,
+            "promotions_applied": 0
+          },
+          "after": {
+            "wall_ms": 949,
+            "git_spawns": 27,
+            "git_show_calls": 0,
+            "max_dup_git_show_per_path": 0,
+            "cat_file_batch_used": true,
+            "promotions_applied": 0
+          },
+          "parity": {
+            "keys_compared": 8,
+            "mismatches": 0
+          },
+          "direction": {
+            "wallReduced": true,
+            "spawnsReduced": true
+          }
+        },
+        "state": "read"
+      },
+      {
+        "id": "L1",
+        "name": "pre-LLM digest gate",
+        "reading": {
+          "evaluated": 321,
+          "skipped": 111,
+          "skipRate": 0.3458,
+          "uniqueDigestsRecorded": 39,
+          "digestRecordedOnJudgedRounds": 0,
+          "wakeCause": {
+            "state": "not-evaluated",
+            "reason": "the meta-driver carrier records `digest` on the SKIPPED rounds (and on failures) but not on a successful judged round — `runMetaRoundInner` returns `value` built from `base`, which has no `digest` field. So for the rounds that actually spent an LLM call, whether the gate was woken by a CHANGED digest or by the 24h judge floor is not recorded. It cannot be reconstructed from the carrier.",
+            "lowerBounds": {
+              "changeWokenAtLeast": 32,
+              "floorWokenAtLeast": 1,
+              "segments": 33,
+              "pendingAtEnd": 0,
+              "exactSegments": 9,
+              "basis": "skip-anchor segments; see digestWakeBounds()"
+            }
+          }
+        },
+        "state": "measured"
+      },
+      {
+        "id": "L2",
+        "name": "LLM semantic half",
+        "reading": {
+          "attempted": 219,
+          "durations": {
+            "n": 210,
+            "p50": 587142,
+            "p95": 1112149,
+            "min": 321121,
+            "max": 1797353,
+            "sum": 136029669,
+            "note": "whole round = mechanical readings + the LLM half"
+          },
+          "tokens": {
+            "state": "not-evaluated",
+            "reason": "the meta-driver carrier records the round's wall duration and outcome, never a usage block; the semantic probe's tokens are not persisted anywhere in this workspace's carriers"
+          }
+        },
+        "state": "measured"
+      },
+      {
+        "id": "L3",
+        "name": "post-LLM incremental finding scan",
+        "reading": {
+          "replay": {
+            "instances": 360,
+            "fullExecutions": 360,
+            "incrementalExecutions": 82,
+            "duplicate": 278,
+            "reduction": 0.7722,
+            "roundsWithExecution": {
+              "full": 128,
+              "incremental": 41
+            },
+            "semanticRoundsReduction": 0.6797,
+            "wallP95Reduction": -0.0054,
+            "verdict": "maintain",
+            "unit": "findingInstance"
+          },
+          "production": {
+            "incrementalEnabledRounds": 0,
+            "incrementalDisabledRounds": 210,
+            "duplicatedFindingExecutionsAvoided": 0,
+            "note": "with the flag off, production executes every finding it finds; the 278 skipped instances exist only in the replay. Reporting 0 avoided executions here is a MEASURED zero (no round enabled the scan), not a missing reading."
+          }
+        },
+        "state": "measured-replay-only"
+      }
+    ]
+  },
+  "recommendations": [
+    {
+      "id": "R1-enable-incremental-in-production",
+      "status": "recommendation-only",
+      "implemented": false,
+      "what": "Enable `--incremental-findings` on the resident meta driver so duplicate findings stop re-running the filing chain.",
+      "conditions": [
+        "the AC-966 启用路径's own precondition: a tasks/h window plus all four guardrails (first-landing rate, rework, regression, human intervention) at matched complexity",
+        "the replay verdict must be re-read after the flag is on: the current verdict is `maintain` (execution reduction passes, wall P95 does not)"
+      ],
+      "risks": [
+        "a skipped duplicate is skipped on (fingerprint + revision); if the thing that changed is not in the fingerprint, the change is missed — the scan's own `reopen`/`evidence-change` states are the mitigation",
+        "the wall cost is not reduced by this layer (replay wall P95 −0.54%): the saving is executed-work, not time"
+      ],
+      "expectedBenefit": "278/360 finding instances not re-executed (77.2%), rounds-with-execution 128 → 41",
+      "boundary": "pre-LLM incremental filtering is NOT what this recommendation enables; it is a post-LLM filter and is priced from a replay corpus, not from production"
+    },
+    {
+      "id": "R2-pre-llm-incremental-filter",
+      "status": "recommendation-only",
+      "implemented": false,
+      "what": "A pre-LLM incremental filter (do not even re-collect/re-digest dimensions whose content-addressed identity is unchanged) — the task's '前置增量是否可行' question, answered as a suggestion only.",
+      "conditions": [
+        "the wake cause must first be recorded on judged rounds (R3) — without it the upper bound of any pre-LLM filter is unmeasurable",
+        "each reading dimension needs a content-addressed identity whose revision changes exactly when the conclusion changes; today only `readingsDigest` (one hash over all parts) exists, so a per-dimension skip cannot be built on it",
+        "a replay carrier must prove the per-dimension equivalence exactly as the AC-966 replay does for findings"
+      ],
+      "risks": [
+        "a pre-LLM skip hides the reading from the model entirely; a missed conclusion-relevant change is silent (hard rule 3b) — much sharper than the post-LLM duplicate skip, which at least keeps the finding in the ledger",
+        "the mechanical half is the dominant cost (median ~408s vs ~164s of LLM), so a pre-LLM filter that does not cut READING collection would save little"
+      ],
+      "expectedBenefit": {
+        "state": "not-evaluated",
+        "reason": "the share of rounds woken by a CHANGED digest is not recorded (wakeCause is not-evaluated), so the population a pre-LLM filter could skip has no measured size"
+      },
+      "boundary": "suggestion only — this task implements nothing here (its Proposal says so); no production default, threshold or config is touched"
+    },
+    {
+      "id": "R3-record-the-wake-cause",
+      "status": "recommendation-only",
+      "implemented": false,
+      "what": "Record `digest` and the gate's decision reason on SUCCESSFUL judged rounds too (the failure and skip paths already carry `digest`).",
+      "conditions": [
+        "a one-line change in the success path's `value` (not done here)"
+      ],
+      "risks": [
+        "none to correctness — the digest is already computed before the gate; this only persists it"
+      ],
+      "expectedBenefit": {
+        "state": "measured",
+        "reading": "0 of the judged rounds in the window carry `digest`; the wake cause of every one of them is currently unobservable"
+      },
+      "boundary": "observability, not a cost reduction; it is what makes R2 measurable"
+    }
+  ],
+  "findings": [
+    {
+      "id": "F1-mechanical-half-dominates-meta-round",
+      "claim": "the meta round's dominant cost is the mechanical readings half, not the LLM: the skipped group's median round (LLM absent) is ~7 min, and the judged group's median is only ~2.7 min longer",
+      "status": "hypothesis",
+      "evidence": {
+        "skippedMedianMs": 411057,
+        "judgedMedianMs": 587142,
+        "deltaMedianMs": 176085,
+        "n": {
+          "skipped": 111,
+          "judged": 210
+        }
+      },
+      "needsVerification": "the two groups are different rounds, not one round measured with and without the LLM; a paired `--no-llm` run on the same readings is the controlled measurement, and it was NOT run here"
+    },
+    {
+      "id": "F2-finding-executions-are-not-llm-calls",
+      "claim": "the 360 → 82 reduction is finding-level, and its LLM saving is indirect: the replay's semantic-round count falls 68.0% while wall P95 falls only 0.54%",
+      "status": "hypothesis",
+      "evidence": {
+        "fullExecutions": 360,
+        "incrementalExecutions": 82,
+        "semanticRoundsReduction": 0.6797,
+        "wallP95Reduction": -0.0054
+      },
+      "needsVerification": "the wall tail is measured on a replay instrument (docs/analysis/meta-incremental-replay.json), not on the production driver"
+    },
+    {
+      "id": "F3-production-does-not-pay-the-L3-saving",
+      "claim": "the incremental finding scan was never enabled in production, so no production round realised the L3 saving",
+      "status": "hypothesis",
+      "evidence": {
+        "enabled": 0,
+        "disabled": 210,
+        "disabledReason": "flag off: production default stays off until AC5's tasks/h window passes"
+      },
+      "needsVerification": "a production window with the flag ON is required; this artifact only proves the flag's state on the carrier, not what enabling it would cost"
+    }
+  ],
+  "methodLimits": [
+    "TOKENS: only `open-semantic-discovery` persists usage; the meta and goal rings record wall time and outcomes, so their tokens are `not-evaluated` (⛔ not 0).",
+    "LLM TIME: `durationMs` wraps the WHOLE round (mechanical readings + LLM half). The delta of group medians is not a paired measurement; no paired `--no-llm` run was made (the task forbids high-load experiments).",
+    "WAKE CAUSE: `digest` is absent on successful judged rounds, so change-woken vs floor-woken is a LOWER BOUND derived from skip anchors (see digestGate.wakeCause.lowerBounds).",
+    "WINDOW ROTATION: `.quay/*.jsonl` carriers are rotated/restarted (the meta carrier's run was restarted many times; the goal carrier begins 2026-12-16T15:11Z). Coverage is recorded per source and no reading is back-filled.",
+    "PRODUCTION ≠ REPLAY: the 360/82 reading comes from a frozen 128-round replay corpus; the production incremental flag is off. The replay verdict is `maintain`, and its wall P95 is not improved.",
+    "A/B CARRIERS ARE POINT READINGS: `ready-pool-apply-overhead-ab.json` and `goal-criteria-parallel-ab.json` are snapshots produced by their own producers; this artifact reads their direction and parity, it does not re-run them.",
+    "NO-OP TICKS: the meta carrier contains 4,592 driver ticks with no Fact. They are excluded from every execution count (an appended tick is not a routine execution)."
+  ],
+  "adr007": {
+    "dark": true,
+    "note": "该轴仍暗,理由:本任务只新增一个只读叶子仪器（scripts/analysis/goal918-meta-cost.mjs）与其 JSON 产物——它不 import 任何生产模块、没有被任何生产模块 import（不入 plugin/scripts 的 L_D 闭包）、不改生产路径；本轮未取 archguard 的 L_D/L_G 数值读数。"
+  }
+}

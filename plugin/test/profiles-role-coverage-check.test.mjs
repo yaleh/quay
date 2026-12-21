@@ -5,14 +5,25 @@
 // The carrier `.quay/profiles.yml` is what `launchArgv(role, …)` resolves a driver's sub-session
 // from, and a role it cannot resolve is a hard throw (profile-policy.ts resolveRole, fail-closed,
 // no fallback) — so a carrier missing a requested role means that driver can NEVER dispatch. This
-// file asserts on what a REAL `quay-init.sh` run produces into a real temp workspace, never on a
-// template file: the defect this closes was a "fixed" carrier the init path never used.
+// file asserts on what a REAL init run produces into a real temp workspace, never on a template
+// file: the defect this closes was a "fixed" carrier the init path never used.
+//
+// THE ENGINE IS THE WORKING-TREE SOURCE, NOT THE VENDORED BUNDLE (gap-meta-requestedroleset,
+// 2026-12-20). `plugin/scripts/quay-init.sh` → `plugin/bin/quay` → `plugin/vendor/quay/dist/quay.js`,
+// a GENERATED mirror that only the real build step refreshes; a test that spawns it measures the
+// last build, not the tree (hard rule 4b — read the direct quantity). Measured: the authoritative
+// checkout carried a Dec-16 bundle while `packages/quay/src/init.ts` gained the GOAL-923 batch
+// roles on Dec 20 ⇒ this file reported FOUR role-coverage failures that existed only in the stale
+// artifact, and AC-1013 could never clear there. The checker this file guards already runs
+// `packages/quay/bin/quay.ts` (source) for exactly this reason; the witness now does the same.
+// The shim chain keeps its own coverage (plugin/test/cold-start-skill.test.mjs,
+// plugin/test/worktree-root-fs-check.test.mjs) — it is not dropped, only not measured twice.
 //
 // Every assertion carries a reachable red — case 2 deletes a role from the produced carrier and
 // proves `launchArgv` then throws, so case 1's green cannot be constant.
 //
 // KNOWN-LOAD-SENSITIVE (same family as plugin/test/quay-init.test.mjs): each case spawns a real
-// quay-init.sh subprocess tree, so the file is pinned to the concurrency-1 serial phase
+// init subprocess tree, so the file is pinned to the concurrency-1 serial phase
 // (gap-install-family-tests-rotate-flakes-under-full-suite).
 //
 // Run: scripts/test.sh plugin/test/profiles-role-coverage-check.test.mjs
@@ -26,15 +37,28 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { launchArgv } from "../scripts/driver-runtime.ts";
-import { singleModelInvariantViolations } from "../scripts/profiles-role-coverage-check.ts";
+import {
+  singleModelInvariantViolations,
+  literalRequestedRoleSet,
+  requestedRoleSet,
+} from "../scripts/profiles-role-coverage-check.ts";
+import { readProfilesConfig } from "../scripts/profile-policy.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PLUGIN_ROOT = path.resolve(__dirname, "..");
-const QUAY_INIT = path.join(PLUGIN_ROOT, "scripts", "quay-init.sh");
+const REPO_ROOT = path.resolve(PLUGIN_ROOT, "..");
+const QUAY_CLI = path.join(REPO_ROOT, "packages", "quay", "bin", "quay.ts");
+const CHECKER = path.join(PLUGIN_ROOT, "scripts", "profiles-role-coverage-check.ts");
 const SHIPPED_CARRIER = path.join(PLUGIN_ROOT, ".quay", "profiles.yml");
 
-/** The profile roles the drivers ask for through launchArgv (grep -rn 'launchArgv("' plugin/scripts). */
-const REQUESTED_ROLES = ["fix-worker", "task-worker", "pool-judge", "selector", "meta-driver"];
+/** The profile roles the drivers ask for through `launchArgv` (grep -rn 'launchArgv("' plugin/scripts),
+ *  PLUS the batch job roles whose call sites name a CONSTANT (packages/quay/src/core/profile-roles.ts)
+ *  — GOAL-923 S1. The constant arm is what makes the last two visible to coverage at all. */
+const REQUESTED_ROLES = ["fix-worker", "task-worker", "pool-judge", "selector", "meta-driver", "semantic-extractor", "report-synthesizer"];
+
+/** GOAL-923 S1: the two batch job roles, and the profile they both inherit. */
+const BATCH_JOB_ROLES = ["semantic-extractor", "report-synthesizer"];
+const BATCH_PROFILE = "llm-default";
 
 const _tmp = [];
 function makeTmp() {
@@ -64,10 +88,21 @@ function makeWorkspace(base) {
   return root;
 }
 
+/** Run the init ENGINE the working tree carries (`packages/quay/bin/quay.ts`, source) — the same
+ *  entry plugin/bin/quay bundles for release, and the same one the checker spawns. Spawning the
+ *  shell shim instead would measure `plugin/vendor/quay/dist` (a generated mirror), see the header. */
 function runInit(root) {
   return spawnSync(
-    "bash",
-    [QUAY_INIT, "--root", root, "--plugin-root", PLUGIN_ROOT, "--test-command", "true"],
+    process.execPath,
+    [
+      "--no-warnings",
+      "--experimental-strip-types",
+      QUAY_CLI,
+      "init",
+      "--root", root,
+      "--plugin-root", PLUGIN_ROOT,
+      "--test-command", "true",
+    ],
     { encoding: "utf8", timeout: 180_000 },
   );
 }
@@ -115,6 +150,25 @@ function dropRole(carrier, role) {
     out.push(line);
   }
   fs.writeFileSync(carrier, out.join("\n"));
+}
+
+/**
+ * Remove a role's three template lines from a COPY of the carrier SEAM
+ * (`packages/quay/src/init/profiles-carrier.ts` — the shipped template's home since
+ * gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines; it used to live in
+ * `src/init.ts`). This is the reachable-red fixture for the OTHER template. Self-checking: the three
+ * lines must sit exactly where the template shape says, so a template reshape makes this fixture
+ * fail loudly instead of silently mutating nothing.
+ */
+function dropInitTemplateRole(file, role) {
+  const lines = fs.readFileSync(file, "utf8").split("\n");
+  const key = `  "  ${role}:",`;
+  const i = lines.indexOf(key);
+  assert.ok(i > 0, `fixture precondition: the init template must declare "${role}"`);
+  assert.equal(lines[i + 1], `  "    profile: ${BATCH_PROFILE}",`, `fixture: ${role}'s template line 2`);
+  assert.equal(lines[i + 2], `  "    name: quay-${role}",`, `fixture: ${role}'s template line 3`);
+  lines.splice(i, 3);
+  fs.writeFileSync(file, lines.join("\n"));
 }
 
 test("AC1 — a real quay-init covers every requested role, and launchArgv resolves each one", () => {
@@ -172,7 +226,12 @@ test("AC4 — two differently-named projects get different, project-derived sess
   }
 });
 
-test("skip semantics — a carrier the user already had is never overwritten", () => {
+test("carrier upgrade — a carrier the user already had keeps every byte and only GAINS the missing roles", () => {
+  // GOAL-923 S5 changed this contract deliberately: an existing carrier is still never REPLACED by
+  // the template (the user's launcher/model/env/comments are theirs), but it IS extended in place
+  // with the batch-job profile + roles this quay version dispatches — create-if-absent alone left
+  // every pre-GOAL-923 workspace unable to run those jobs. Both halves are asserted here: every
+  // original line survives, AND the missing declarations appear with the project's own prefix.
   const root = makeWorkspace("user-owned");
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   const carrier = path.join(root, ".quay", "profiles.yml");
@@ -180,7 +239,17 @@ test("skip semantics — a carrier the user already had is never overwritten", (
   fs.writeFileSync(carrier, mine);
   const r = runInit(root);
   assert.equal(r.status, 0, `quay-init must succeed\n${r.stdout}\n${r.stderr}`);
-  assert.equal(fs.readFileSync(carrier, "utf8"), mine, "a PRE-EXISTING carrier belongs to the user and must survive init byte-for-byte");
+  const after = fs.readFileSync(carrier, "utf8");
+  let cursor = 0;
+  for (const line of mine.split("\n")) {
+    const at = after.split("\n").indexOf(line, cursor);
+    assert.notEqual(at, -1, `a PRE-EXISTING carrier belongs to the user — this line must survive: ${JSON.stringify(line)}`);
+    cursor = at;
+  }
+  const roles = readCarrier(carrier);
+  assert.equal(roles.manager, "my-own-manager", "the user's own role must be byte-identical");
+  assert.equal(roles["semantic-extractor"], "my-own-semantic-extractor", "the added role derives its prefix from the carrier's own role names");
+  assert.equal(roles["report-synthesizer"], "my-own-report-synthesizer");
 });
 
 test("the produced carrier is the shipped template, differing only by the role-name prefix", () => {
@@ -188,7 +257,25 @@ test("the produced carrier is the shipped template, differing only by the role-n
   const shipped = fs.readFileSync(SHIPPED_CARRIER, "utf8");
   const produced = fs.readFileSync(carrier, "utf8");
   const swap = (text, prefix) => text.replace(/^(\s*name:\s*)quay-/gm, `$1${prefix}-`);
-  assert.equal(produced, swap(shipped, "prefix-swap"), "the shell entry must lay the shipped carrier down verbatim, with the project-derived names");
+  assert.equal(produced, swap(shipped, "prefix-swap"), "init must lay the shipped carrier down verbatim, with the project-derived names");
+});
+
+// ── the witness measures the working tree (gap-meta-requestedroleset) ─────────────────────────────
+// The arm above is only as good as the engine that produced it. Spawning the retired shell shim
+// reaches `plugin/vendor/quay/dist/quay.js`, a generated mirror refreshed only by the real build, so
+// in any checkout whose bundle lags the source this file reports role-coverage failures that live in
+// the ARTIFACT — and AC-1013 pins this file, so that red is un-clearable code-independently.
+// Reachable red: mutate the source template (init.ts) without rebuilding ⇒ this arm goes red while
+// the stale engine still satisfies the assertions above.
+test("the witness measures the working tree — a real init's output equals what the SOURCE template generates now", async () => {
+  const { generateProfilesContent } = await import("../../packages/quay/src/init.ts");
+  const { carrier } = initialised("source-pin");
+  const produced = fs.readFileSync(carrier, "utf8");
+  assert.equal(
+    produced,
+    generateProfilesContent("source-pin"),
+    "the carrier a real init produced must equal the SOURCE template's output — a mismatch means this witness is measuring a stale artifact (e.g. plugin/vendor/quay/dist), not the tree",
+  );
 });
 
 // ── gap-single-session-single-model-invariant ──────────────────────────────────────────────────────
@@ -229,5 +316,147 @@ test("single-model invariant — negative control: a partial declaration (only O
   });
   assert.ok(v.length > 0, "declaring some but not all three must be a violation");
   assert.match(v.join("\n"), /partial ANTHROPIC_DEFAULT_\*_MODEL declaration/, "the partial state must be named as such");
+});
+
+// ── GOAL-923 S1 — the batch job roles (semantic-extractor / report-synthesizer) ────────────────────
+// Their call sites spell a CONSTANT (packages/quay/src/core/profile-roles.ts), not a `launchArgv("…")`
+// literal, so the checker's literal scan cannot see them. The requested set is the scan UNION that
+// constant list. Every arm below has a reachable red: the positive arms fail if either carrier loses a
+// role, and the constant-visibility arm fails if the union stops consulting the constants.
+
+test("GOAL-923 — a real init lays down both batch job roles, in BOTH carriers", () => {
+  const { root, carrier } = initialised("batch-roles");
+  const produced = readCarrier(carrier);
+  const shipped = readCarrier(SHIPPED_CARRIER);
+  for (const role of BATCH_JOB_ROLES) {
+    assert.ok(
+      produced[role] !== undefined,
+      `the init-produced carrier must declare "${role}" (has: ${Object.keys(produced).join(", ")})`,
+    );
+    assert.equal(produced[role], `batch-roles-${role}`, `the produced session name must derive from the project, not a literal quay- prefix`);
+    assert.ok(
+      shipped[role] !== undefined,
+      `the shipped carrier must declare "${role}" (has: ${Object.keys(shipped).join(", ")})`,
+    );
+  }
+  // The produced carrier's role BODIES declare profile+name only — Phase 1 separates identity, it does
+  // not widen what a batch job may do (no env / permissionMode / mcpBlacklist of its own).
+  const cfg = readProfilesConfig(root);
+  for (const role of BATCH_JOB_ROLES) {
+    assert.deepEqual(Object.keys(cfg.roles[role]).sort(), ["name", "profile"], `role "${role}" must declare ONLY profile/name`);
+    assert.equal(cfg.roles[role].profile, BATCH_PROFILE, `role "${role}" must inherit ${BATCH_PROFILE}`);
+  }
+  assert.ok(cfg.profiles[BATCH_PROFILE] !== undefined, `the produced carrier must define the ${BATCH_PROFILE} profile`);
+});
+
+test("GOAL-923 — llm-default mirrors worker-default in all three carriers (Phase 1 changes identity, not behaviour)", () => {
+  // Phase 1's whole claim is "the model does not change". The three carriers a session can resolve
+  // from are: the shipped template, the dev-tree root carrier (this workspace's runtime one), and a
+  // real init's output. Pin the mirror in each — when the batch lane deliberately gets its own model,
+  // update this assertion in the same commit, so the divergence is a decision rather than a drift.
+  const carriers = [
+    ["shipped", PLUGIN_ROOT],
+    ["dev-tree", REPO_ROOT],
+    ["init", null], // filled from a real init below
+  ];
+  const initRoot = initialised("batch-mirror").root;
+  for (const [label, root] of carriers) {
+    const cfg = readProfilesConfig(root ?? initRoot);
+    assert.ok(cfg.profiles[BATCH_PROFILE] !== undefined, `${label}: carrier must define the ${BATCH_PROFILE} profile`);
+    assert.ok(cfg.profiles["worker-default"] !== undefined, `${label}: carrier must define worker-default`);
+    assert.deepEqual(
+      cfg.profiles[BATCH_PROFILE],
+      cfg.profiles["worker-default"],
+      `${label}: ${BATCH_PROFILE} must mirror worker-default verbatim in Phase 1 (launcher/model/auth/env)`,
+    );
+  }
+});
+
+test("GOAL-923 — a constant-named role is requested even though no launchArgv literal names it", () => {
+  const pluginRoot = path.join(makeTmp(), "constant-only-plugin");
+  fs.mkdirSync(path.join(pluginRoot, "scripts"), { recursive: true });
+  fs.writeFileSync(path.join(pluginRoot, "scripts", "no-launch-site.ts"), "export const noop = 1;\n");
+  const literal = literalRequestedRoleSet(pluginRoot);
+  const union = requestedRoleSet(pluginRoot);
+  for (const role of BATCH_JOB_ROLES) {
+    // Negative control: if the literal scan already saw it, the union arm below would prove nothing.
+    assert.equal(literal.has(role), false, `the literal scan alone must NOT see "${role}" (no launchArgv literal names it)`);
+    assert.equal(union.has(role), true, `"${role}" must be in the requested set via packages/quay/src/core/profile-roles.ts`);
+  }
+});
+
+// ── the INIT ENTRY's BEHAVIOR names the two batch job roles it guarantees,
+//    gap-init-ts-names-both-batch-roles / gap-ac1024-role-carrier-criterion-address-binding ───────
+// ORIGINAL (gap-init-ts-names-both-batch-roles): `const INIT_ENTRY = path.join(REPO_ROOT, …,
+// "init.ts"); const entry = fs.readFileSync(INIT_ENTRY, "utf8"); entry.includes(role)` — a
+// PATH-LITERAL read of the template's old home, which is precisely the form AC-1024 supersedes and
+// `role-carrier-criterion-address-check.ts` reports. This arm now calls the ACCESSOR
+// (`generateProfilesContent`) through the FACADE and asserts on its emitted template: the seam's
+// location is no longer part of the reading, so moving the template again cannot red this arm while
+// the capability holds (hard rule 4: the reading must survive the next seam move). Reachable red:
+// delete either role from the template `generateProfilesContent` emits.
+test("GOAL-923 — the init entry's emitted template names both batch job roles it guarantees", async () => {
+  const { generateProfilesContent } = await import("../../packages/quay/src/init.ts");
+  const emitted = generateProfilesContent("acme");
+  for (const role of BATCH_JOB_ROLES) {
+    assert.ok(
+      emitted.includes(role),
+      `the template generateProfilesContent emits must name "${role}": the entry guarantees it via upgradeProfilesCarrier`,
+    );
+  }
+});
+
+test("GOAL-923 — dropping either batch role's declaration reds the coverage checker", () => {
+  // The checker asserts on a REAL init's output, so the fixture carries a copy of the Core CLI (the
+  // init template must be mutable, which a symlink to `packages/` cannot offer) beside the shipped
+  // carrier. The scratch root is a per-run mkdtemp (the file's existing `makeTmp` convention) and is
+  // handed to the checker's children as TMPDIR, so their init workspace lands under it.
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "qprc-scratch-"));
+  _tmp.push(scratch);
+  const fixture = path.join(scratch, "fixture");
+  // The CARRIER SEAM holds the shipped template (moved out of `src/init.ts` by
+  // gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines; `src/init.ts` now
+  // re-exports it, so the fixture must mutate the module that DECLARES it).
+  const SEAM_REL = path.join("packages", "quay", "src", "init", "profiles-carrier.ts");
+  const initFile = path.join(fixture, SEAM_REL);
+  fs.mkdirSync(path.join(fixture, "plugin", "scripts"), { recursive: true });
+  fs.mkdirSync(path.join(fixture, "plugin", ".quay"), { recursive: true });
+  fs.mkdirSync(path.join(fixture, "packages", "quay"), { recursive: true });
+  for (const part of ["src", "bin"]) {
+    fs.cpSync(path.join(REPO_ROOT, "packages", "quay", part), path.join(fixture, "packages", "quay", part), { recursive: true });
+  }
+  fs.copyFileSync(path.join(REPO_ROOT, "packages", "quay", "package.json"), path.join(fixture, "packages", "quay", "package.json"));
+  fs.symlinkSync(fs.realpathSync(path.join(REPO_ROOT, "node_modules")), path.join(fixture, "node_modules"));
+  const fixtureCarrier = path.join(fixture, "plugin", ".quay", "profiles.yml");
+  // Read the two pristine sources ONCE, then write the fixture copies. (copyFileSync treats its FIRST
+  // argument as the target in test-isolation-check's write detector, so naming a live `.quay/` source
+  // there would be judged as a write into the live tree.)
+  const shippedText = fs.readFileSync(SHIPPED_CARRIER, "utf8");
+  const pristineInit = fs.readFileSync(path.join(REPO_ROOT, SEAM_REL), "utf8");
+  const restore = () => {
+    fs.writeFileSync(fixtureCarrier, shippedText);
+    fs.writeFileSync(initFile, pristineInit);
+  };
+  const check = () =>
+    spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", CHECKER, "--check", "--root", fixture], {
+      encoding: "utf8",
+      timeout: 300_000,
+      env: { ...process.env, TMPDIR: scratch },
+    }).status;
+
+  restore();
+  assert.equal(check(), 0, "positive control: the unmutated fixture must be GREEN, or the red arms below prove nothing");
+
+  // arm 1 — the INIT TEMPLATE loses `semantic-extractor`: a real init no longer produces it.
+  dropInitTemplateRole(initFile, "semantic-extractor");
+  assert.equal(check(), 1, "an init template without semantic-extractor must go RED (the role is requested via the constant)");
+  restore();
+
+  // arm 2 — the SHIPPED CARRIER loses `report-synthesizer`: the two templates now disagree.
+  dropRole(fixtureCarrier, "report-synthesizer");
+  assert.equal(check(), 1, "a shipped carrier without report-synthesizer must go RED");
+  restore();
+
+  assert.equal(check(), 0, "restored fixture must be GREEN again — the reds above are caused by the mutation");
 });
 

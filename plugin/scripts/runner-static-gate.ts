@@ -166,7 +166,7 @@ emit_tests_not_run() {
   echo "TESTS_NOT_RUN: ${_gate} — the static gate exited ${_rc}, so scripts/test.sh aborted before the node --test phase; this run has NO test result" >&2
 }
 
-# @checker-count 70 — the number of run_checker entries in the FUNCTION BELOW (counted by
+# @checker-count 71 — the number of run_checker entries in the FUNCTION BELOW (counted by
 # plugin/scripts/checker-count-drift-check.ts). Adding/removing a checker means updating this line,
 # and the check is what tells you; do not restate the number in prose.
 #
@@ -466,6 +466,21 @@ run_static_checks() {
   # @static-tier change
   # @static-object plugin/scripts/live-web-address.ts plugin/scripts/criterion-carrier-inline-check.ts plugin/test/criterion-carrier-inline-check.test.mjs
   run_checker "criterion-carrier-inline-check" node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/criterion-carrier-inline-check.ts" --root "${repo_root}"
+  echo "== role-carrier criterion address check (gap-ac1024-role-carrier-criterion-address-binding, AC-1024) =="
+  # role-carrier 判据必须绑定模板的 LIVE HOME（facade re-export 的那个模块），⛔ 不是模板旧家的路径字面量。
+  # AC-1013 用 `packages/quay/src/init.ts` 字面量；seam 抽取 69c3bb1e9 把模板搬进 init/profiles-carrier.ts 后
+  # 它立刻转红（能力完好、只有地址过期），AC-1024 换成经 facade 调 generateProfilesContent —— 但那条绑定当时
+  # 只活在一条 criterion 字符串里，模板下次搬家没有任何常驻读数会指出地址已过期。本检查器就是那个每轮读数：
+  # live home 只从 facade 派生一处（⛔ 不在检查器里再写一份），facade 改了 re-export 目标而未 re-anchor 的判据
+  # 按 `criterion address stale: <AC> imports <A> but the facade re-exports <B>` 点名。按位置判定：只读
+  # goals/*.md 的 criterion 可执行块，⛔ 不扫 origin/expect 散文；superseded 判据（AC-1013）显式豁免且具名。
+  # goals/ 或 facade 读不到 ⇒ exit 2 NOT-EVALUATED，⛔ 不是空 violations 冒充通过（硬规则 3b）。
+  # ⛔ `goals/` 刻意【不】登记为 @static-object（同上方 criterion-carrier-inline-check 的实证坑：登记目录
+  # glob 会把 goals/ 整个面由 doc 翻成 CODE）；改为登记 facade 与模板现任 home 两个文件 —— 模板搬家正是
+  # 本检查器要判的那一刻，所以那条 delta 必须选中它。
+  # @static-tier change
+  # @static-object packages/quay/src/init.ts packages/quay/src/init/profiles-carrier.ts plugin/scripts/role-carrier-criterion-address-check.ts plugin/test/role-carrier-criterion-address-check.test.mjs
+  run_checker "role-carrier-criterion-address-check" node --no-warnings --experimental-strip-types "${repo_root}/plugin/scripts/role-carrier-criterion-address-check.ts" --root "${repo_root}"
   echo "== registry-path literal check (gap-registry-path-second-copy-five-checker-sites, AC5) =="
   # 检查器注册表 runner-static-gate.ts 的【路径】只有单一正本（select-static-checks-for-touches.ts 的
   # REGISTRY_BASENAME / REGISTRY_REL_CANDIDATES）；把它拼成三段相邻字符串字面量的第二份副本 = 声明

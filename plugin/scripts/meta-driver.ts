@@ -80,7 +80,7 @@ import { isDirectEntry } from "./gate-script-base.ts";
 import { writeJsonAtomic } from "./write-json-atomic.ts";
 // ⛔ 必须 import，不能只靠下面的 re-export：`export { x } from "..."` 只绑定导出表、不在本模块作用域
 // 绑定 x，本文件内裸调用会 ReferenceError（gap-meta-driver-snapshot-tracked-changes-reference-error）。
-import { snapshotTrackedChanges, probeWriteViolations } from "./probe-write-guard.ts";
+import { snapshotTrackedChanges, attributeProbeWriteViolations } from "./probe-write-guard.ts";
 // AC155（gap-drivers-yml-interval-not-honored-for-routine-kinds）：轮询间隔的单一真相源——
 // drivers.yml 经 driver-config 加载，⛔ 不在本文件另写一份字面量（goal/quality/outer 同款接法）。
 // routineGlobalCeiling 同属该配置面：driveItems 的真实全局天花板从这里读（本任务新增）。
@@ -254,19 +254,32 @@ export type DivergenceKind =
    *  硬规则 3b：两者不同形，混用会把「量出来了、没兑现」伪装成「量不出来」。 */
   | "active-but-failing";
 
-/** 处理者的三态 + 「读不出」。⛔ 读不出 ≠ 不存在：读不懂不得与「合格」或其反面同形
- *  （硬规则 3b）。「不存在」是【确实没有处理者】，「读不出」是【读了但没读到】——两者处置相反
- *  （前者 escalate，后者不得 escalate）。 */
-export type DivergenceHandlerState = "healthy" | "stalled" | "absent" | "unreadable";
+/** 处理者的三态 + 「读不出」+「停在人手上」。⛔ 读不懂 ≠ 不存在 ≠ 停在人手上：三者处置相反
+ *  （硬规则 3b）。「不存在」是【确实没有处理者】（escalate），「读不出」是【读了但没读到】
+ *  （不得 escalate），「停在人手上」是【处理者是人、对象是一条具名的 needs-human 载体】
+ *  （不得报成「没人管」，也不得重复立一条同样的任务）。 */
+export type DivergenceHandlerState = "healthy" | "stalled" | "absent" | "unreadable" | "parked";
 
 /** 一条偏离的处理者信息（机械可算，由 drivers 读数派生，⛔ 非语义判断）。
- *  kind = 处理者标识（driver kind，或 "none"）；state = 三态 + unreadable。
+ *  kind = 处理者标识（driver kind，或 "none"）；state = 三态 + unreadable + parked。
  *  `taskId`：当处理者是 worker 流水线、且**由 `goal_ac` 链接**证实（不是猜）时，带上那条在办任务
- *  ——stalled 时 probe 需要点名的是它（⛔ 不是「AC 没人管」这种无对象结论）。 */
+ *  ——stalled 时 probe 需要点名的是它（⛔ 不是「AC 没人管」这种无对象结论）。
+ *  `carrier`：当该 AC 的 `goal_ac` 载体**停在 `needs-human`**（处理者是人，不是 driver）时，点名
+ *  那条载体（gap-meta-handlerstatefor）。⛔ 不写 `taskId`：那是 worker 流水线的对象，写成它会把
+ *  「人在等裁定」说成「worker 在办」（硬规则 3b 的同一类误读，换了个方向）。 */
 export interface DivergenceHandler {
   kind: string;
   state: DivergenceHandlerState;
   taskId?: string;
+  carrier?: DivergenceHandlerCarrier;
+}
+
+/** 把一条 AC 停在人手上的那条任务（`status: needs-human`），由 `goal_ac` 链接机械派生。
+ *  它是 probe 该点名的对象：重复报「这条 AC 没人管」而同一轮读数里就有这条载体，是本任务要消除的
+ *  第 44 轮空转（AC-1004 44 轮 / AC-1020 38 轮）。 */
+export interface DivergenceHandlerCarrier {
+  taskId: string;
+  status: string;
 }
 
 export interface Divergence {
@@ -743,6 +756,11 @@ export type GoalAcTasksReading =
  *  `GoalAcTaskLink.parked` 判定（gap-meta-handlerkindfor）。 */
 export const GOAL_AC_LIVE_TASK_STATUSES: readonly string[] = ["todo", "ready"];
 
+/** 「这条 AC 停在人手上」的载体状态（gap-meta-handlerstatefor）：`needs-human` 是 task schema 里
+ *  把工作**交给人**的那个终态 —— 它不是「在办」（处理者不是 worker 流水线），但也⛔ 不是
+ *  「没人管」（处理者是人，对象就是这条具名任务）。两者处置相反 ⇒ 必须在读数里分开取值。 */
+export const GOAL_AC_HUMAN_HELD_TASK_STATUS = "needs-human";
+
 /** 从 `tasks/*.md` 机械收集 AC→任务链接（顶层 `goal_ac`）+ 任务 status + **依赖阻塞读数**。
  *  解析走 task-schema 的 canonical parser（⛔ 本文件不写第二份 frontmatter 正则）。
  *  ⛔ 单个文件读不出/解析不了 ⇒ **整份读数标 evaluated:false**（部分缺席会把链接藏起来，
@@ -870,6 +888,9 @@ export const DIVERGENCE_HANDLER_KIND: Record<DivergenceKind, string> = {
   //   per-divergence routing in `attachDivergenceHandlers` upgrades it to "worker" only when a task
   //   with `goal_ac: <this AC>` is actually in a live status. ⛔ Keep this default at "none":
   //   assuming worker ownership without a link is exactly the "could not tell → it exists" failure.
+  //   ⚠️ 2026-12-21 (gap-meta-handlerstatefor): a link whose carrier is `needs-human` is neither
+  //   "worker" (it will not be dispatched) nor "absent" (a person IS on it) ⇒ that case is routed to
+  //   `state: "parked"` + `handler.carrier` by `handlerKindFor`. The default here stays "none".
   "active-but-failing": "none",
 };
 
@@ -893,23 +914,35 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
  *  **「在办」= status 在流动区间 ∧ 载体未被 body `**PARKED**` 标记**（gap-meta-handlerkindfor）：
  *  停放不改 frontmatter 的 status，但该载体已被派发池排除（`ready-pool-check.isParked`），
  *  它不是一条会落地的在办任务 ⇒ 报 `worker/healthy` 会把「没人会来落地」伪装成瞬态窗口。
+ *  **第三个取值 `carrier`**（gap-meta-handlerstatefor）：链接载体的 status 是 `needs-human` ⇒
+ *  处理者是人、对象是那条具名任务 ⇒ 返回 `carrier`（⛔ 既不落成 `none/absent`=「没人管」，
+ *  也不升级成 `worker`=「在办」——两者都是把「人还没裁定」读成别的处置）。
  *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。 */
 export function handlerKindFor(
   d: Divergence,
   goalAcTasks: GoalAcTaskLink[] | null | undefined,
-): { kind: string; taskId: string | null } {
+): { kind: string; taskId: string | null; carrier?: DivergenceHandlerCarrier } {
   const staticKind = DIVERGENCE_HANDLER_KIND[d.kind];
   if (d.kind !== "active-but-failing" || !Array.isArray(goalAcTasks)) return { kind: staticKind, taskId: null };
-  const live = goalAcTasks.find((l) =>
-    l && l.ac === d.id && GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true);
-  return live ? { kind: "worker", taskId: live.taskId } : { kind: "none", taskId: null };
+  const onAc = goalAcTasks.filter((l) => l && l.ac === d.id);
+  const live = onAc.find((l) => GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true);
+  if (live) return { kind: "worker", taskId: live.taskId };
+  // 载体停在 `needs-human` ⇒ 处理者是人，对象是这条具名任务（gap-meta-handlerstatefor）。
+  // ⛔ 不得落回 `none/absent`：那段读数是「确实没人管」⇒ probe 只能每轮重述「由人裁定」而说不出
+  // 对象是谁（AC-1004 已 44 轮、AC-1020 已 38 轮）——与本任务同一份读数里就有的载体同形被抹掉。
+  // ⛔ 也不得升级成 `worker`：needs-human 的载体不派发，说成 worker 会把「人还没裁定」伪装成在办。
+  const humanHeld = onAc.find((l) => l.status === GOAL_AC_HUMAN_HELD_TASK_STATUS);
+  return humanHeld
+    ? { kind: "none", taskId: null, carrier: { taskId: humanHeld.taskId, status: humanHeld.status } }
+    : { kind: "none", taskId: null };
 }
 
-/** 给每条偏离附上机械可算的处理者信息 handler = {kind, state}（纯函数，不改输入）。
+/** 给每条偏离附上机械可算的处理者信息 handler = {kind, state, [taskId], [carrier]}（纯函数，不改输入）。
  *  第三参数是 AC→任务链接读数（`collectGoalAcTasks` 的结果）：
- *   · 数组（可空）= 已读全 ⇒ 按链接升级 active-but-failing 的处理者；
+ *   · 数组（可空）= 已读全 ⇒ 按链接升级 active-but-failing 的处理者（在办 ⇒ worker；停在
+ *     `needs-human` ⇒ `state:"parked"` + 具名 `carrier`）；
  *   · `null` = 读不懂 ⇒ active-but-failing 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
- *     ⛔ 不冒充 absent =「确实没人管」）；
+ *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）；
  *   · `undefined` = 调用方未提供该维度（旧签名 / 不判链接的调用点）⇒ 静态映射，行为不变。 */
 export function attachDivergenceHandlers(
   divergences: Divergence[],
@@ -920,8 +953,12 @@ export function attachDivergenceHandlers(
     if (d.kind === "active-but-failing" && goalAcTasks === null) {
       return { ...d, handler: { kind: "none", state: "unreadable" as const } };
     }
-    const { kind, taskId } = handlerKindFor(d, goalAcTasks);
-    const handler: DivergenceHandler = { kind, state: handlerStateFor(kind, drivers) };
+    const { kind, taskId, carrier } = handlerKindFor(d, goalAcTasks);
+    // `parked` 不是 driver 活性的读数（处理者是人）⇒ ⛔ 不经过 handlerStateFor：那条函数回答
+    // 「这个 driver kind 在不在跑」，对「人在等裁定」只能答 absent，正是本任务要消除的误读。
+    const handler: DivergenceHandler = carrier
+      ? { kind, state: "parked", carrier }
+      : { kind, state: handlerStateFor(kind, drivers) };
     if (taskId !== null) handler.taskId = taskId;
     return { ...d, handler };
   });
@@ -2068,6 +2105,23 @@ export function readingsDigestPartForOngoingTakeDevelopRefusal(
   return `sync-refusal:${state}:${reason}`;
 }
 
+/** `lastDocToDevelop` 在摘要里的投影（gap-meta-skipped-nothing-to-propagate）。
+ *
+ *  摘要这一格问的是**「最近是否在失败」**（不是逐字回放读数的词表）：
+ *   - `"refused"` 原样保留 ⇒ 阻塞开始/清除时摘要各变一次、阻塞持续期间不变；
+ *   - `"ok"` 与 `"skipped"` **同投 healthy token `"ok"`**。`"skipped"` 是写侧的零晋升短路
+ *     （`skipped-nothing-to-propagate`：调用方已测出 doc 分支没有 develop 缺的提交 ⇒ 推过去只可能
+ *     失败，故**故意没跑**那一半）——它不是失败。若给 `"skipped"` 单列 token，ok↔skipped 的交替
+ *     （生产载体：4910 条 "true" / 25 条短路）仅因「这一轮有没有东西可推」就改变摘要 ⇒ 语义半被
+ *     无谓唤醒（硬规则 4 推论一：每轮都可能变的量不进摘要）。**读数本身仍区分两者**：摘要只是唤醒闸，
+ *     语义半被唤醒后照旧读得到 `lastDocToDevelop==="skipped"`；
+ *   - 结构缺失 / 其它任何取值 ⇒ `"unknown"`（⛔ 不与 healthy 同形，硬规则 3b）。 */
+export function docToDevelopDigestToken(v: SyncHealth["lastDocToDevelop"] | undefined | null): string {
+  if (v === "refused") return "refused";
+  if (v === "ok" || v === "skipped") return "ok";
+  return "unknown";
+}
+
 /** 读数的稳定摘要：只含【会改变判读结论】的量（每条 AC 的 verdict/status + 偏离类别），
  *  ⛔ 不含时间戳/reason 文本（那些每轮都变，会让摘要恒不相等 ⇒ 变化检测恒为真 ⇒ 闸失效）。 */
 export function readingsDigest(readings: MetaRoundReadings): string {
@@ -2107,10 +2161,13 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     // 同步只取【最近是否在失败】这个位，⛔ 不取计数。
     // gap-meta-synchealth-doc-to-develop-outcome-invisible：仅取 lastEvent 时，「doc→develop 被拒」
     // 与「健康」同形（拒绝态藏在 bidirectional 事件的字段里）⇒ 摘要不变 ⇒ 语义半永不被唤醒。
-    // 补三态 `lastDocToDevelop`（ok/refused/unknown）：阻塞**开始**与**结束**时摘要各变一次、阻塞
-    // 持续期间不变 ⇒ 语义半至多各判读一次，天然消抖。⛔ 不引入计数/时间阈值（硬规则 4 推论一：
-    // 成本结构未实测前不设阈值）。字段结构性缺失 ⇒ "unknown"（不与 "ok" 同形，硬规则 3b）。
-    `sync:${readings.syncHealth.lastEvent ?? "none"}:${readings.syncHealth.lastDocToDevelop ?? "unknown"}`,
+    // 补 `lastDocToDevelop`（ok/skipped/refused/unknown；四态里 skipped 与 ok 同投 healthy）：
+    // 阻塞**开始**与**结束**时摘要各变一次、阻塞持续期间不变 ⇒ 语义半至多各判读一次，天然消抖。
+    // ⛔ 不引入计数/时间阈值（硬规则 4 推论一：成本结构未实测前不设阈值）。
+    // 字段结构性缺失 ⇒ "unknown"（不与 "ok" 同形，硬规则 3b）。
+    // gap-meta-skipped-nothing-to-propagate：最后一格不再直接回放读数词表——`"skipped"`（写侧
+    // 零晋升短路，⛔ 非失败）与 `"ok"` 同投 healthy token，见 `docToDevelopDigestToken`。
+    `sync:${readings.syncHealth.lastEvent ?? "none"}:${docToDevelopDigestToken(readings.syncHealth.lastDocToDevelop)}`,
     // gap-meta-collectsynchealth-2：上面两格在「take-develop 一直被拒绝」时**都不变**（拒绝事件被
     // 消抖成一条后滚出窗口，lastEvent 是其后那些 begin/conflict，lastDocToDevelop 仍读到最后一次
     // 双向汇总的 "ok"）⇒ 摘要看起来健康 ⇒ 语义半永不被唤醒。持续态单列一个 token（成因见函数注释）。
@@ -4832,11 +4889,18 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     const reason = `probe spawn error: ${r.error.message}`;
     return { fact: { name: "meta-driver", value: { ...base, digest }, state: "not-evaluated", reason } };
   }
-  // FILE-ONLY 守卫的后照 + 判定。违约 ⇒ fail-closed：不解析、不落任何东西。
-  const violations = probeWriteViolations(beforeChanges, snapshotTrackedChanges(root));
-  if (violations !== null && violations.length > 0) {
-    const reason = `probe 违约：spawn 期间改动了 ${violations.length} 个 tracked 文件（${violations.slice(0, 5).join(", ")}）⇒ 本轮不落任何提案/决策/任务`;
-    return { fact: { name: "meta-driver", value: { ...base, digest, probeWroteFiles: violations }, state: "failed", reason } };
+  // FILE-ONLY 守卫的后照 + 归因（gap-meta-probe-write-guard）：只有**未被其它写面解释**的新增改动
+  // 才归咎于探针；落在 ABI/.quay 载体里的并发写入（常驻 driver 翻状态、routine 落 findings）留痕、
+  // ⛔ 不再 void 整轮（实测 5 次误杀，最常见的违约"文件"就是别的机制刚写的任务）。
+  const attribution = attributeProbeWriteViolations(beforeChanges, snapshotTrackedChanges(root));
+  if (attribution === null) {
+    // 硬规则 3b：读不出 ≠ 没违约。旧写法在这里继续解析探针输出，等于把「无法评估」当成「合格」。
+    const reason = "probe write guard could not read the tree (git unavailable) — probe output NOT trusted, nothing recorded";
+    return { fact: { name: "meta-driver", value: { ...base, digest }, state: "not-evaluated", reason } };
+  }
+  if (attribution.violations.length > 0) {
+    const reason = `probe 违约：spawn 期间改动了 ${attribution.violations.length} 个 tracked 文件（${attribution.violations.slice(0, 5).join(", ")}）⇒ 本轮不落任何提案/决策/任务`;
+    return { fact: { name: "meta-driver", value: { ...base, digest, probeWroteFiles: attribution.violations }, state: "failed", reason } };
   }
 
   const parsed = parseProbeOutput(r.stdout);
@@ -4937,6 +5001,10 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
     // 增量 finding 扫描读数（gap-meta-incremental-finding-fingerprint）：关闭时也落一条
     // `enabled:false`（⛔ 不与「扫过、零重复」同形），启用时逐条枚举被跳过的重复项。
     incrementalFindings: incrementalReading,
+    // 归因留痕：spawn 期间被其它写面（ABI/常驻 driver/routine）写过的 tracked 载体。空数组 =
+    // 查过且没有；字段缺席 = 守卫没跑到（no-llm/skip 路径）。⛔ 不静默吞掉，否则「本轮有别的
+    // 机制在写任务」在载体上就不可见（硬规则 3b）。
+    probeWritesAttributedToOtherMechanisms: attribution.externallyWritten,
   };
   return {
     fact: { name: "meta-driver", value, state: "verified", reason: `${readings.divergences.length} divergences, ${acceptedIds.length}/${effective.proposals.length} proposals, ${drivenIds.length}/${effective.autoDrive.length} auto-driven, ${decidedIds.length}/${effective.decisions.length} decisions routed${scan ? `, incremental ${incrementalReading.processed}/${incrementalReading.total} processed` : ""}` },
