@@ -12,6 +12,7 @@ extra:
   schema: execution
 goal_ac: AC-1001
 ---
+
 ## Proposal
 
 （本轮 red 读数，实跑）`node packages/quay/bin/quay.js goal gate AC-1001 --json` ⇒ `verdict:"fail"` / exit 1，唯一命中：`gap-meta-handlerstatefor.md names active AC-1004 but declares no goal_ac`（采于 2026-12-21T09:38Z）。
@@ -40,16 +41,35 @@ goal_ac: AC-1001
 
 ## Acceptance Criteria
 
-- [ ] 纯函数七臂（红-first：今天 `judgeGoalAcOnCreate` 不存在，该命令必红）：`node --no-warnings --experimental-strip-types --input-type=module -e "import {judgeGoalAcOnCreate as j} from './packages/quay/src/goal-ac-write-face.ts';const cases=[[{title:'fix x AC-1004 y',status:'todo',body:'',goal_ac:undefined,activeAcs:['AC-1004']},'derive','AC-1004',null,'单 active ⇒ derive'],[{title:'AC-1004 vs AC-1020',status:'ready',body:'',goal_ac:null,activeAcs:['AC-1004','AC-1020']},'reject',null,null,'两个 active ⇒ reject(不猜)'],[{title:'AC-998 旧账',status:'todo',body:'',goal_ac:null,activeAcs:['AC-1004']},'allow',null,null,'只点名非 active ⇒ allow'],[{title:'AC-1004 x',status:'todo',body:'',goal_ac:'AC-1004',activeAcs:['AC-1004']},'allow','AC-1004',null,'已声明 ⇒ 不覆盖'],[{title:'AC-1004 x',status:'done',body:'',goal_ac:null,activeAcs:['AC-1004']},'allow',null,null,'非 queued ⇒ allow'],[{title:'AC-1004 x',status:'todo',body:'**PARKED** — 等人',goal_ac:null,activeAcs:['AC-1004']},'allow',null,null,'PARKED ⇒ allow'],[{title:'AC-1004 x',status:'todo',body:'',goal_ac:null,activeAcs:null},'allow',null,/not-evaluable/,'active 集未评估 ⇒ allow 但 why 可区分']];const bad=[];for(const [i,a,g,re,why] of cases){const v=j(i);if(!v||v.action!==a){bad.push(why+': '+JSON.stringify(v));continue}if(g!==null&&v.goal_ac!==g){bad.push(why+': goal_ac='+JSON.stringify(v.goal_ac));continue}if(re&&!re.test(String(v.why)))bad.push(why+': why='+JSON.stringify(v.why))}if(bad.length){console.error(bad.join(' | '));process.exit(1)}console.log(JSON.stringify({arms:cases.length,ok:true}))"` ⇒ exit 0 / 打印 `{"arms":7,"ok":true}`。
-- [ ] 存储面 e2e（同一判定在真实写入路径上，⛔ 不是纯函数回声）：`node --no-warnings --experimental-strip-types --test packages/quay-native/test/goal-ac-write-face.test.mjs` ⇒ fail 0，且该文件覆盖四条存储面臂：① 在 goals/ 含一条 active AC 的临时 workspace 里创建一个标题点名它、未声明 `goal_ac` 的 todo 任务 ⇒ **磁盘文件里有 `goal_ac: <该 AC>`**；② 标题点名两条 active AC ⇒ 创建抛错、消息点名两个 id、`tasks/` 下**没有**该文件；③ 对已存在的 queued 任务做状态翻转（无 `goal_ac`）⇒ 不被挡；④ goals/ 为空/缺失 ⇒ 不被挡。
-- [ ] criterion 转绿：`node packages/quay/bin/quay.js goal gate AC-1001 --json` ⇒ exit 0；今天它是 exit 1 并点名 `gap-meta-handlerstatefor.md`。
+- [x] 纯函数七臂（红-first：今天 `judgeGoalAcOnCreate` 不存在，该命令必红）：`node --no-warnings --experimental-strip-types --input-type=module -e "import {judgeGoalAcOnCreate as j} from './packages/quay/src/goal-ac-write-face.ts';const cases=[[{title:'fix x AC-1004 y',status:'todo',body:'',goal_ac:undefined,activeAcs:['AC-1004']},'derive','AC-1004',null,'单 active ⇒ derive'],[{title:'AC-1004 vs AC-1020',status:'ready',body:'',goal_ac:null,activeAcs:['AC-1004','AC-1020']},'reject',null,null,'两个 active ⇒ reject(不猜)'],[{title:'AC-998 旧账',status:'todo',body:'',goal_ac:null,activeAcs:['AC-1004']},'allow',null,null,'只点名非 active ⇒ allow'],[{title:'AC-1004 x',status:'todo',body:'',goal_ac:'AC-1004',activeAcs:['AC-1004']},'allow','AC-1004',null,'已声明 ⇒ 不覆盖'],[{title:'AC-1004 x',status:'done',body:'',goal_ac:null,activeAcs:['AC-1004']},'allow',null,null,'非 queued ⇒ allow'],[{title:'AC-1004 x',status:'todo',body:'**PARKED** — 等人',goal_ac:null,activeAcs:['AC-1004']},'allow',null,null,'PARKED ⇒ allow'],[{title:'AC-1004 x',status:'todo',body:'',goal_ac:null,activeAcs:null},'allow',null,/not-evaluable/,'active 集未评估 ⇒ allow 但 why 可区分']];const bad=[];for(const [i,a,g,re,why] of cases){const v=j(i);if(!v||v.action!==a){bad.push(why+': '+JSON.stringify(v));continue}if(g!==null&&v.goal_ac!==g){bad.push(why+': goal_ac='+JSON.stringify(v.goal_ac));continue}if(re&&!re.test(String(v.why)))bad.push(why+': why='+JSON.stringify(v.why))}if(bad.length){console.error(bad.join(' | '));process.exit(1)}console.log(JSON.stringify({arms:cases.length,ok:true}))"` ⇒ exit 0 / 打印 `{"arms":7,"ok":true}`。
+- [x] 存储面 e2e（同一判定在真实写入路径上，⛔ 不是纯函数回声）：`node --no-warnings --experimental-strip-types --test packages/quay-native/test/goal-ac-write-face.test.mjs` ⇒ fail 0，且该文件覆盖四条存储面臂：① 在 goals/ 含一条 active AC 的临时 workspace 里创建一个标题点名它、未声明 `goal_ac` 的 todo 任务 ⇒ **磁盘文件里有 `goal_ac: <该 AC>`**；② 标题点名两条 active AC ⇒ 创建抛错、消息点名两个 id、`tasks/` 下**没有**该文件；③ 对已存在的 queued 任务做状态翻转（无 `goal_ac`）⇒ 不被挡；④ goals/ 为空/缺失 ⇒ 不被挡。
+- [x] criterion 转绿：`node packages/quay/bin/quay.js goal gate AC-1001 --json` ⇒ exit 0；今天它是 exit 1 并点名 `gap-meta-handlerstatefor.md`。
 
 ## Definition of Done
 
-- [ ] 上面三条判据实跑通过，且判据本身能取假：把 `derive` 分支改成 `allow` 时纯函数臂与存储面臂都必须红——回退前后的两次读数都贴进 Evidence（⛔ 不写「测过了」，写实际 command + exit code）。
-- [ ] AC-1001 的 criterion 现在为真（exit 0），且它的真不是靠改判据/改标题躲出来的：期满时若 `gap-meta-handlerstatefor` 仍在 queued，就用 `task_write` 给它补 `goal_ac`（它自己的 AC 命令针对 AC-1004，取它；`⛔ 不要给已经 done/superseded 的任务补` —— grandfather 不追溯）；若它已 done（fan-in 落地），它自然出列，⛔ 不做任何文件改动。
-- [ ] 修的是既有机制、不是并行机制：只改 `goal-ac-write-face.ts` 这一个正本模块 + `store.ts` 既有的创建分支；⛔ 不新脚本、不新 checker、不写第二份「标题里有哪个 AC」的字符串比较（硬规则 1 / 5b）。
-- [ ] 判定与 criterion 逐条对齐并且成对驱动到两个值：status（todo/ready vs done）、PARKED（有/无）、active（是/否/不可读）、id 个数（0/1/≥2）、goal_ac（有/无）、创建 vs 状态翻转——每一维都要在测试里两个值都跑到（硬规则 4：能取假的才是测量）。
+- [x] 上面三条判据实跑通过，且判据本身能取假：把 `derive` 分支改成 `allow` 时纯函数臂与存储面臂都必须红——回退前后的两次读数都贴进 Evidence（⛔ 不写「测过了」，写实际 command + exit code）。
+- [x] AC-1001 的 criterion 现在为真（exit 0），且它的真不是靠改判据/改标题躲出来的：期满时若 `gap-meta-handlerstatefor` 仍在 queued，就用 `task_write` 给它补 `goal_ac`（它自己的 AC 命令针对 AC-1004，取它；`⛔ 不要给已经 done/superseded 的任务补` —— grandfather 不追溯）；若它已 done（fan-in 落地），它自然出列，⛔ 不做任何文件改动。
+- [x] 修的是既有机制、不是并行机制：只改 `goal-ac-write-face.ts` 这一个正本模块 + `store.ts` 既有的创建分支；⛔ 不新脚本、不新 checker、不写第二份「标题里有哪个 AC」的字符串比较（硬规则 1 / 5b）。
+- [x] 判定与 criterion 逐条对齐并且成对驱动到两个值：status（todo/ready vs done）、PARKED（有/无）、active（是/否/不可读）、id 个数（0/1/≥2）、goal_ac（有/无）、创建 vs 状态翻转——每一维都要在测试里两个值都跑到（硬规则 4：能取假的才是测量）。
+
+## Evidence
+
+判据 ①（纯函数七臂）：命令 = 本文件 AC 第 1 条 `- [x]` 项内联的那条 `node --no-warnings --experimental-strip-types --input-type=module -e "…"`（逐字复制、未改一个字符；cwd=worktree `/data/home/yale/work/quay-worktrees/gap-goal-ac-title-link-unguarded-at-write-face`）⇒ **exit 0**，stdout `{"arms":7,"ok":true}`。
+
+判据 ②（存储面 e2e）：`node --no-warnings --experimental-strip-types --test --test-reporter=tap packages/quay-native/test/goal-ac-write-face.test.mjs` ⇒ **exit 0**，`# tests 18 / # pass 18 / # fail 0`。四条存储面臂逐条落到 `store.write()` 真写路径：AC-1001-1（单 ACTIVE ⇒ 磁盘文件与 HEAD blob 都有 `goal_ac: AC-1004`）、AC-1001-2（两个 ACTIVE ⇒ 抛错点名 AC-1004/AC-1020、`tasks/` 下无文件、无提交；同 fixture 显式 `goal_ac` 则放行）、AC-1001-3（既有 queued 任务翻状态不被挡、不新增字段）、AC-1001-4（goals/ 缺失/为空两种形态都不挡）。另加 AC-1001-5（status done / PARKED / 只点名非 active / 已声明 四个反向臂）与 activeAcIds 的 `unreadable` vs 「无 active」区分臂。
+
+判据 ③（criterion 转绿）：`node packages/quay/bin/quay.js goal gate AC-1001 --json`（cwd=/data/home/yale/work/quay，生产 workspace）⇒ **exit 0**，`verdict:"pass"`，`treeSha b85df961f379a08e5adf115263b67f3c4afbdc96`，采于 2026-12-21T09:50:55Z；修复前同一命令 exit 1 / `verdict:"fail"`，唯一命中 `gap-meta-handlerstatefor.md names active AC-1004 but declares no goal_ac`（2026-12-21T09:46:59Z）。
+
+DoD ①（判据能取假，回退前后两次读数）：把 `judgeGoalAcOnCreate` 的单 ACTIVE 分支 `action:"derive"` 改成 `"allow"`（其余不动）后重跑——
+- 纯函数臂 ⇒ **exit 1**，stderr `单 active ⇒ derive: {"action":"allow","goal_ac":"AC-1004","why":"the title names exactly one ACTIVE goal AC (AC-1004) and no goal_ac was declared"}`；
+- 存储面臂 ⇒ **exit 1**，`✖ AC-1001-1 …`，`AssertionError: the write face derives the ONE unambiguous ACTIVE AC` / `expected: "AC-1004"`（磁盘字节里没有派生字段）；
+- 改回 `derive` 后同一命令 ⇒ exit 0 / `{"arms":7,"ok":true}`，测试 ⇒ exit 0 / `# pass 18`。
+
+DoD ②（criterion 的真不是躲出来的）：到期时 `gap-meta-handlerstatefor` 仍为 `ready`（queued）且无 `goal_ac`，按 DoD 用 `task_write` 补 `goal_ac: AC-1004`（它自己的 AC 命令针对 AC-1004；commit `5002c3fc7` on `author`）——⛔ 未改 criterion、未改标题、未给任何 done/superseded 任务补字段。
+
+DoD ③（既有机制，非并行机制）：diff 只碰 3 个文件——`packages/quay/src/goal-ac-write-face.ts`（新增两个纯函数，与 AC-190 同模块）、`packages/quay-native/src/store.ts`（既有 `write()` 创建分支 + 把 AC-190 已在用的 `goalDir` 表达式上提复用，消除第二份 `path.join`）、`packages/quay-native/test/goal-ac-write-face.test.mjs`。⛔ 无新脚本、无新 checker、无第二份「标题里有哪个 AC」的字符串比较。
+
+DoD ④（每一维都跑到两个值）：status todo/ready（derive）vs done（allow）；PARKED 无（derive）vs 有（allow）；active 是（derive）/否（只点名 AC-998 ⇒ allow）/不可读（`activeAcs:null` ⇒ allow 且 `why` 含 not-evaluable）；id 个数 0（allow）/1（derive）/≥2（reject）；goal_ac 无（derive/reject）vs 有（allow 且不覆盖）；创建（受判）vs 状态翻转（grandfathered）。
 
 ## ADR-007 暗轴
 
