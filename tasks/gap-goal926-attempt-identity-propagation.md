@@ -28,7 +28,7 @@ AC-1034 的 expect 要求的正是被明写留出来的那一步：「unique per
 **立案当轮三处读数**（仓库根 `/data/home/yale/work/quay`，实测，非读注释推测）：
 
 1. Worker Driver 零消费：`grep -cE 'admissionToken|claimGeneration|claimOwner' plugin/scripts/worker-driver.ts` = **0**（同谓词对 `plugin/scripts/claim-task.ts` 命中 > 0 ⇒ 谓词非恒零，零是真读数）。
-2. **dispatch 记录载体没有 identity**：`DispatchRecord`（`plugin/scripts/driver-shared.ts:352` 起；契约正本 `docs/references/worker-dispatch-carrier.md`）字段 = `schema/taskId/runId/workerPid/selectorReason/startedAtMs/timeoutDeadlineMs/cmdlineFingerprint`——`attemptId` / owner token / generation 一个都没有。
+2. **dispatch 记录载体没有 identity**：`DispatchRecord`（`plugin/scripts/driver-shared.ts:346` 起；契约正本 `docs/references/worker-dispatch-carrier.md`）字段 = `schema/taskId/runId/workerPid/selectorReason/startedAtMs/timeoutDeadlineMs/cmdlineFingerprint`——`attemptId` / owner token / generation 一个都没有。
 3. **worker result 与 fan-in 只有 runId**：`computeOutcome`（`plugin/scripts/worker-driver.ts:1014`）落 `run_id`；`appendFanInStepTrace`（`plugin/scripts/worker-fan-in.ts:765`）的记录 = `event/step/task/runId/ts/epoch`。⇒ 三处**只能按 runId 关联**，而 runId 是驱动过程身份、不是执行身份：GOAL-925 审计已实测「33 次尝试共享 1 个 `run_id`；4 对 task+runId 各含 2 次尝试」（`tasks/gap-goal925-worker-and-fanin-attempt-join-audit.md` Verification 段），该任务因此把「逐尝试 join」记为 `NOT-EVALUATED`。⇒ 今日「这条 fan-in 记录是哪一次执行产生的」**结构上不可回答**。
 
 **要做的**：让 `(attemptId, admissionToken, generation)` 在**同一次执行**的链路上逐点落盘、且可 join —— admission 处铸唯一 attemptId、与 ledger 里的 (token, generation) 绑成一条 identity → 写进 dispatch 记录 → 同一 identity 进 worker result → 同一 identity 进 fan-in trace 的**每一条**记录；`run_id` 保留为**另一个**字段，⛔ 任何一处都不得拿它顶替 attemptId。
