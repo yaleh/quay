@@ -4,7 +4,7 @@ title: GOAL-926 充分性 insufficient 未变（语义判官在在域 3 条仪�
   AC-1033..AC-1041 九条全为 draft、九个载体全缺席且六条无任何生产任务，AC-1041 的七族定义只落在 goal/GOAL-926
   上、对权威 store 不可见 ⇒ 提 option (b)：退出条件追加「生效面与可判定性前置」子句，⛔ 不新增 AC、⛔ 不翻任何状态、⛔ 不写
   goal store
-status: todo
+status: needs-human
 labels:
   - gap
   - goal-sufficiency
