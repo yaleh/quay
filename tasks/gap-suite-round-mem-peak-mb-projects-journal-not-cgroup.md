@@ -176,3 +176,10 @@ EXIT=3
 - 阻碍原因：unsatisfiableUnannotatedAc=[生产载体判据（⛔ 不是 fixture）：修复落地后**新产生**的 ≥5 轮里，`.quay/verification-round.jsonl` 的 `mem_peak_mb` 与 `.quay/suite-memory-evidence-*.json` 的 `peakBytes` 在容差内；N 只计落地时间之后的记录。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
 
 **2026-12-21T16:20+08:00 — 作者改写，阻碍已消除**：原 AC-5 把一个需要等待新轮次的判据写进了 AC，`ready-pool-check.ts` 的 `unsatisfiableUnannotatedAc` 按声明式位置判定命中，单轮内结构上不可满足。现已改写为两条可在本轮验收的判据（投影来源判据 + 真实载体重放判据），并补 `mem_peak_source` 三态字段作为 pre-fix / post-fix 的区分依据。判据本身未改，改的是作者自己的 AC 写法。
+
+## Blocker
+
+**2026-12-21T08:55:05.106Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 109 sites > baseline 108 — fix the new one (process.exitCode), do NOT raise the baseline: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs changed=-]
+- run_id：wk-prod-anchor
