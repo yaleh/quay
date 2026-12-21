@@ -86,3 +86,12 @@ AC-1034 的 expect 要求的正是被明写留出来的那一步：「unique per
 - plugin/test/claim-fenced-landing.test.mjs
 - docs/references/worker-dispatch-carrier.md
 - plugin/test/worker-driver.test.mjs (仅当既有断言 pin 住 dispatch 记录形状而需同步时)
+
+## Blocker
+
+**2026-12-21T21:03:21.102Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=catch-up-develop: Auto-merging tasks/gap-goal926-worker-driver-spawn-claim-admission.md
+CONFLICT (content): Merge conflict in tasks/gap-goal926-worker-driver-spawn-claim-admission.md
+Automatic merge failed; fix conflicts and then commit the result.
+- run_id：wk-prod-anchor
