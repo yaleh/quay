@@ -4,7 +4,7 @@ title: AC-1044 的 enforceable-AC 判据被它自己的元 AC 满足（GOAL-926 
   exit 0，与 expect 的 exit 1 相反），且 store 无法定位时抛栈退出 1 而不是 3。修：enforcement 只取 GOAL
   正文 `## 退出条件` 点名的 AC（区间 AC-1033..AC-1041 展开为 9）+ 根解析 try/catch 落 exit 3（⛔ 不用
   process.cwd() 当 store 根），并新增常驻测试钉住红/绿/未评估三臂
-status: todo
+status: ready
 labels:
   - gap
   - defect
