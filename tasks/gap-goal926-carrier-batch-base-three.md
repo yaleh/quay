@@ -35,6 +35,6 @@ GOAL-926 的九条判据 AC-1033..AC-1041 仍是 draft，九个 criterion 载体
 - plugin/test/worker-claim-identity.test.mjs (new)
 - plugin/test/worker-claim-admission.test.mjs (new)
 - plugin/test/claim-fenced-landing.test.mjs (new)
-- goals/AC-1034-*.md
-- goals/AC-1035-*.md
-- goals/AC-1036-*.md
+- goals/AC-1034-propagate-unique-attempt-and-claim-identity.md
+- goals/AC-1035-gate-worker-driver-spawn-on-claim-admission.md
+- goals/AC-1036-fence-fan-in-by-claim-generation.md
