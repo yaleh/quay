@@ -21,11 +21,12 @@ criterion: |-
    }
   }
   const L=rd('.quay/reports/latest.json');
+  let D=null;
   if(!L)ne.push('formal latest pointer unreadable/absent');
   else{
    if(L.schema!=='quay-report-latest/v1')ne.push('latest schema='+JSON.stringify(L.schema));
    const R=rd('.quay/reports/runs/'+L.runId+'/run.json');
-   const D=rd('.quay/reports/runs/'+L.runId+'/report.json');
+   D=rd('.quay/reports/runs/'+L.runId+'/report.json');
    if(!R)ne.push('latest run manifest unreadable');
    if(!D)ne.push('latest report unreadable');
    if(R&&D){
