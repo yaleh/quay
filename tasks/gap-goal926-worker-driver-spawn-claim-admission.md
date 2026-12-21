@@ -70,3 +70,11 @@ goal_ac: AC-1035
 - plugin/test/worker-claim-admission.test.mjs
 - plugin/test/claim-fenced-landing.test.mjs
 - plugin/test/loop-section-config.test.mjs
+
+## Blocker
+
+**2026-12-21T20:07:45.594Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: …and none of those are the canonical claim identity [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/claim-protocol-owner-fencing.test.mjs,plugin/test/claim-protocol-owner-fencing.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：251a7b40-78ce-4a99-9bcc-d2b0c7724ad1
