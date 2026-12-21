@@ -72,13 +72,16 @@ goal_ac: AC-1004
 - [x] `node --test plugin/test/quay-report-snapshot.test.mjs plugin/test/quay-report-preview.test.mjs plugin/test/goal920-report-carrier.test.mjs plugin/test/report-refresh-routine.test.mjs` exit 0；原先「deterministic run 移动 latest」的断言已按 Plan 5 改写（不是放宽），提交里贴 `grep -rn "readLatest\|latestFilePath\|pointer?.runId\|pointer.runId" plugin/test/*.mjs` 的命中清单与逐条处置。
 - [x] 载体解耦两方向都有读数：deterministic run 的 carrier = `evaluated:true` + `delivery.{cli,mcp,webUi}:true` + `delivery.latestPointer:false`；同一 workspace 的 model-seam run = `delivery.latestPointer:true`；且 AC-989 自己的 criterion 在 deterministic carrier 上仍 exit 0。
 - [x] `grep -rn "latest" plugin/scripts/report-refresh-routine.ts` 无 `readLatest`/`latestPointer` 消费者（该 routine 只读 carrier 的 `evaluated`）；若发现别的消费者，逐处列出并说明未受影响（硬规则 5b：贴命中数与前 3 条内容）。
-- [ ] 生产载体：用本分支代码 `--root /data/home/yale/work/quay` 跑一次真实 `--model` 完整报告后，一个复用 AC-1004 criterion 谓词的 `node -e` 读数脚本 exit 0：latest 指针 schema/runId/reportId/snapshotId 一致；run `phase:"succeeded"`；report `snapshot.complete===true`、`tasks.length===snapshot.taskCount`、coverage 五态整数闭合且 `dangling===0`、`items` 非空且每条 citation 的 `sourceHash/sectionKey/objectId` 与其 section 行逐字段相等、`modelSynthesis.source==="model"` 且 `modelCalls>0`、`servedModel` 非空、`usage.actual` 为有限数、`mapReduce.chunks>0`。贴 `latest.json` 全文与该 report 的上述字段读数。
-- [ ] `node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` exit 0；`ready-pool-check.ts --root . --targeted <id>` 显示 `eligible:true` 且 `unsatisfiableUnannotatedAc.hits`、`prosePrereqGap.refs` 均为空。
+- [ ] （**已拆出**：生产载体半边归 `gap-goal920-production-model-latest-carrier`，`depends_on: gap-report-map-call-output-reliability`。⛔ 本任务不再判它。）
+- [ ] `node plugin/scripts/task-schema-check.ts tasks/gap-goal920-latest-promotion-model-citation-gate.md` exit 0；`node --experimental-strip-types plugin/scripts/ready-pool-check.ts --root . --targeted gap-goal920-latest-promotion-model-citation-gate` 的 `targeted_promotion` **被评估**（`found:true`）且 `reason` 具名（`status-<x>`，`<x>` 为当时真实状态）；`unsatisfiableUnannotatedAc.hits`、`prosePrereqGap.refs` 均为空。贴逐字输出。
+  **为什么不再要求 `eligible:true`**（人 2026-12-21 裁定）：`buildTargetedPromotion`（`ready-pool-check.ts:2984`）对任何 `status !== "todo"` 的任务**第一件事就返回** `eligible:false, reason:"status-<x>"`。执行本任务时它必然已是 `ready`/`needs-human` ⇒ `eligible:true` 在原理上取不到真值，是**恒假判据**（硬规则 4c 的「恒假」失败形态）。改写后的判据要求「字段被评估且拒因具名」，两个方向都可取假。
 - [x] `scripts/test.sh --for-task gap-goal920-latest-promotion-model-citation-gate --allow-thin` 绿（贴 suite 读数行），touched `.ts` 的静态/类型 lane 无红。
 
 ## Definition of Done
 
-主检出的正式 `.quay/reports/latest.json` 由一份**真实** Claude map/reduce 产生的 report 持有：冻结 snapshot `complete:true` 且 tasks 全量、coverage 五态闭合且 `dangling=0`、`items` 非空且每条 citation 的 `sourceHash/sectionKey/objectId` 与其 section 行逐字段相等、`modelSynthesis.source==="model"` 且 `modelCalls>0`、`servedModel` 与 `usage.actual` 均为真实读数。与此同时 `assessLatestEligibility` 闸门在 `report-service.ts` 的单一路径上生效 —— 任意 deterministic（`modelCalls:0`）或 `items` 为空的 succeeded run 都**写 report 但不移动指针**，拒因具名落进 `run.json`；AC-989 载体已解耦（`delivery` 只证三面读同一 carrier，`latestPointer` 独立且在 deterministic run 上真实为 false），常驻 `report-refresh-routine` 的 deterministic 轮仍产出 `evaluated:true` 的载体；见证测试含 AC-1004 点名的两条具名非晋升臂并全绿。真实 run 失败、读数缺席或需要人工裁定模型/预算时，按具名原因报告并转 `needs-human`，不以下调判据换取绿。
+> **生产载体半边已拆出**：`gap-goal920-production-model-latest-carrier`（`depends_on: gap-report-map-call-output-reliability`）承接「生产 latest 由真实 Claude map/reduce 的 report 持有」。本任务的 DoD 只判**闸门**半边 —— 但 AC-1004 作为目标判据在拆分落地前仍然整体红，这是正确读数，⛔ 不得用「本任务 done」冒充它。
+
+与此同时 `assessLatestEligibility` 闸门在 `report-service.ts` 的单一路径上生效 —— 任意 deterministic（`modelCalls:0`）或 `items` 为空的 succeeded run 都**写 report 但不移动指针**，拒因具名落进 `run.json`；AC-989 载体已解耦（`delivery` 只证三面读同一 carrier，`latestPointer` 独立且在 deterministic run 上真实为 false），常驻 `report-refresh-routine` 的 deterministic 轮仍产出 `evaluated:true` 的载体；见证测试含 AC-1004 点名的两条具名非晋升臂并全绿。真实 run 失败、读数缺席或需要人工裁定模型/预算时，按具名原因报告并转 `needs-human`，不以下调判据换取绿。
 
 ## Evidence
 
@@ -176,3 +179,10 @@ ok 4 - unvalidated-empty-report-cannot-move-latest
 
 - 未落地原因：AC 未全勾（checked 7/9，剩余未勾 2）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
+
+**2026-12-21T11:3xZ — 人裁定拆分（AC7 拆出、AC8 改写）**
+
+- AC7（生产载体）拆为 `gap-goal920-production-model-latest-carrier`，`depends_on: gap-report-map-call-output-reliability`（map 输出不可靠，65 次真实 map 尝试 14 次失败 = 21.5%，四种形态）。
+- AC8 改为「`targeted_promotion` 被评估且 `reason` 具名（`status-<x>`）」：旧写法 `eligible:true` 对非 `todo` 状态恒假，原理上取不到。
+- 剩余未勾 AC：AC7 → 已拆出；AC8 → 待按新写法实测。
+- 闸门分支已把 `develop` 语义合入（`ecd3b3044`），两处冲突（`report-run-store.ts` 的 `RunManifest` 字段、`report-service.ts` 的 `finish(...)` 参数与 note）均为**加法**，两侧都保留；`tsc --noEmit -p packages/quay` exit 0；`scripts/test.sh --for-task gap-goal920-latest-promotion-model-citation-gate --allow-thin` exit 0。
