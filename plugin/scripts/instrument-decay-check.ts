@@ -529,39 +529,84 @@ export function suiteRedGoesToRecoveryConditionCmd(group: string): string {
   );
 }
 
-/** catch-up-develop 的条件读数（gap-cross-project-dogfood-quay-self-usage-c1-naaczr）。
+/** `resolveTaskMergeTargetDetail` 的绝对模块 URL——条件命令 import 它，把「任务落点」这一问交回
+ *  **单一解析函数**（worker-driver.ts），⛔ 不在本文件里重写 `goal_ac → AC → GOAL → ref` 的任何一环：
+ *  第二份实现必然与派发侧漂移（本任务修的正是「用代理量代替那一问」的缺陷，用复制品代替同一个函数同形）。
+ *  路径按**本检测器自身所在目录**解析，理由同 `CARRIER_RETENTION_MODULE_PATH`：条件命令由 `sh -c` 在载体
+ *  root 下执行，相对 specifier 会去找调用方的树。 */
+const MERGE_TARGET_RESOLVER_MODULE_URL = new URL("./worker-driver.ts", import.meta.url).href;
+
+/** catch-up-develop 的条件读数（gap-cross-project-dogfood-quay-self-usage-c1-naaczr；
+ *  2026-12-21 由「goal/* ref 存在性」改为**真实可达性**：gap-instrument-decay-catch-up-develop-
+ *  condition-expired）。
  *
  *  写手 worker-fan-in.ts 只在 `mergeTarget !== "develop"`（任务落回 `goal/<GOAL>`）时进入这一步。
- *  `mergeTarget` 是 goal 分支当且仅当 `resolveTaskMergeTargetDetail`（worker-driver.ts）的整条链成立，
- *  其**最后一环是 `goal/<GOAL>` ref 的存在性**（`goalBranchRefExists`；缺它一律 fail-safe 落 develop）。
- *  所以「零个 `goal/*` ref」⇒ 每条任务都解析为 develop ⇒ 本步结构上不可达——这是一个**活的直接量**
- *  （git ref，不是谁自报的 flag，也不是载体里「本组多久没写」的二次包装）。
+ *  `mergeTarget` 是 goal 分支当且仅当 `resolveTaskMergeTargetDetail` 的**整条链**成立：
+ *      `tasks/<id>.md` 的 `goal_ac:` → `goals/<AC>.md` 的 `goal:` → `goals/<GOAL>.md` 的
+ *      `status === "active"` ∧ `branch === true` → `goal/<GOAL>` ref 存在。
+ *  任一环不成立 ⇒ 落 develop ⇒ 本步不可达。
  *
- *  条件（三项同时成立才 exit 0 = 缺席已解释）：
- *    ① 窗口 = 本组末次写入之后，窗口内 ≥1 条 `merge-develop`（loop 真在落地；⛔ 零尝试 = loop 死，
- *       空转真值不是测量，硬规则 4）；
- *    ② `git branch --list 'goal/*'` 成功执行（读不懂 ≠ 零个 goal 分支，硬规则 3b/6 ⇒ 执行失败 exit 1）；
- *    ③ 本地 `goal/*` ref 恰好 0 个。出现任一 goal 分支 ⇒ 输入可能出现 ⇒ 本组若无新写入就不再有解释。
+ *  🔴 **分支存在是必要非充分**——这正是本任务修掉的缺陷形态：`goal/*` ref 只是链的**最后一环**。
+ *     2026-12-21T04:26:42Z GOAL-926 建出 `goal/GOAL-926` 之后，旧条件的第三条子句（本地 `goal/*` ref
+ *     恰 0 个）当场为假 ⇒ 本组被报成 `rate-stopped`（腐烂），而当时**没有任何任务**能解析到那条分支
+ *     （GOAL-926 的判据全 draft、`tasks/` 里 `goal_ac:` 指过去的 0 条）——「结构上不可达」的证明被换成了
+ *     「有个 ref 在」这个代理量。反向的改法同样坏（「有分支就绿」会把写手腐烂弄瞎）。所以条件读的是
+ *     **可达性本身**：窗口内是否有任务**解析到 goal 分支并已开始 fan-in**。
  *
- *  ⛔ 旧写法把「最后一次 goal 落地 … 之后 goal-merge 执行 0 次」冻结进 reason：该读数在写下时就已回答错了
- *     问题（`kind:"goal-merge"` 是 goal→develop 并入，**不是**本步的输入——任务落回 goal 分支不写 goal-merge），
- *     且写死之后随载体增长变成假证据（读数为 N 而载体实际记录数早已远超 N）。冻结读数归 task 的 Evidence，
- *     不归常驻检测器：这里只放可重算的条件。
+ *  条件（全部成立才 exit 0 = 缺席已解释），读的都是活的、可重算的量：
+ *    ① 载体可读 ∧ 本组有历史写入（`last`）——没有窗口就没有可解释的缺席；
+ *    ② 窗口 = `last` 之后，窗口内 ≥1 条 `merge-develop`（loop 真在落地；⛔ 零尝试 = 空转真值，硬规则 4）；
+ *    ③ 存储可读：`tasks/` 可列、`git rev-parse --git-dir` 成功，解析链需要时 `goals/` 可列
+ *       （读不到 ≠ 零个候选，硬规则 3b/6 ⇒ exit 1）；
+ *    ④ 窗口内每条 `merge-develop` 的 task 都用**同一个解析函数**判定；若有 task 解析为 `goal-branch`
+ *       （= 该 task 已开始 fan-in 且落点是 goal 分支），它必须也有 `catch-up-develop` 记录（不早于它
+ *       自己那条 `merge-develop`），否则 exit 1。**零个这样的 task ⇒ exit 0**。
+ *
+ *  ⛔ 旧第三条子句（`git branch --list 'goal/*'` 必须为空）已退役：它是可达性的代理量，且必要非充分。
+ *  ⛔ 旧 reason 把「最后一次 goal 落地 … 之后 goal-merge 执行 0 次」冻结进文字：那个量不是本步的输入
+ *     （`kind:"goal-merge"` 是 goal→develop 并入，任务落回 goal 分支不写它），且随载体增长变成假证据。
+ *     冻结读数归 task 的 Evidence，不归常驻检测器：这里只放可重算的条件。
  *  ⛔ 与检测器同口径排除 kind=goal-merge。 */
 export const CATCH_UP_DEVELOP_CONDITION_CMD =
-  `node -e 'const fs=require("fs"),cp=require("child_process");const R=[];` +
-  `for(const l of fs.readFileSync(".quay/fan-in-step-trace.jsonl","utf8").split("\\n")){` +
-  `if(!l.trim())continue;let r;try{r=JSON.parse(l)}catch{continue}` +
+  `node --no-warnings --experimental-strip-types --input-type=module -e '` +
+  `import fs from "node:fs";import path from "node:path";import cp from "node:child_process";` +
+  `import {resolveTaskMergeTargetDetail as resolve} from ${JSON.stringify(MERGE_TARGET_RESOLVER_MODULE_URL)};` +
+  `const root=process.cwd();` +
+  `const die=m=>{console.error(m);process.exit(1)};` +
+  `let raw;try{raw=fs.readFileSync(path.join(root,".quay","fan-in-step-trace.jsonl"),"utf8")}` +
+  `catch(e){die("carrier unreadable: "+e.message)}` +
+  `const R=[];` +
+  `for(const l of raw.split("\\n")){if(!l.trim())continue;let r;try{r=JSON.parse(l)}catch{continue}` +
   `if(r.kind==="goal-merge")continue;R.push(r)}` +
   `let last=null;` +
   `for(const r of R)if(r.step==="catch-up-develop"&&r.ts&&(!last||r.ts>last))last=r.ts;` +
-  `if(!last)process.exit(1);` +
+  `if(!last)die("no catch-up-develop write: the window to explain does not exist");` +
   `const after=R.filter(r=>r.ts&&r.ts>last);` +
-  `if(!after.some(r=>r.step==="merge-develop"))process.exit(1);` +
-  `const b=cp.spawnSync("git",["branch","--list","goal/*"],{encoding:"utf8"});` +
-  `if(b.status!==0)process.exit(1);` +
-  `if(String(b.stdout||"").trim()!=="")process.exit(1);` +
-  `process.exit(0)'`;
+  `const md=after.filter(r=>r.step==="merge-develop"&&r.task);` +
+  `if(md.length===0)die("no landing attempt in the window: an air-spinning window is not a measurement");` +
+  `try{fs.readdirSync(path.join(root,"tasks"))}catch(e){die("task store unreadable: "+e.message)}` +
+  `const g=cp.spawnSync("git",["rev-parse","--git-dir"],{cwd:root,encoding:"utf8"});` +
+  `if(g.error||g.status!==0)die("git unreadable: "+String((g.error&&g.error.message)||g.stderr||"").trim());` +
+  `let goalsReadable=null;` +
+  `const needGoals=()=>{if(goalsReadable===null){try{fs.readdirSync(path.join(root,"goals"));` +
+  `goalsReadable=true}catch(e){die("goal store unreadable: "+e.message)}}};` +
+  `const started=[...new Set(md.map(r=>r.task))].sort();` +
+  `const cands=[];` +
+  `for(const t of started){const res=resolve(t,root);` +
+  `if(res.reason==="goal-branch"){cands.push(t);continue}` +
+  `if(res.reason==="task-unreadable"){` +
+  `try{fs.statSync(path.join(root,"tasks",t+".md"))}` +
+  `catch(e){if(e.code==="ENOENT")continue;die("task record unreadable: "+t+": "+e.message)}` +
+  `die("task record exists but cannot be read: "+t)}` +
+  `if(res.reason==="ac-unreadable"||res.reason==="goal-unreadable")needGoals()}` +
+  `if(cands.length===0)process.exit(0);` +
+  `let bad=0;` +
+  `for(const t of cands){` +
+  `const first=Math.min(...md.filter(r=>r.task===t).map(r=>Date.parse(r.ts)).filter(n=>Number.isFinite(n)));` +
+  `const wrote=Number.isFinite(first)&&` +
+  `R.some(r=>r.step==="catch-up-develop"&&r.task===t&&r.ts&&Date.parse(r.ts)>=first);` +
+  `if(!wrote){bad++;console.error("goal-branch fan-in without its catch-up-develop write: task="+t)}}` +
+  `process.exit(bad===0?0:1)'`;
 
 export const MANIFEST: CarrierSpec[] = [
   {
@@ -593,8 +638,9 @@ export const MANIFEST: CarrierSpec[] = [
     // 起 task-introduced 红（full-suite-runner-cgroup）把每一轮 fan-in 挡死在 suite 闸，五个落地步骤与 rerun
     // 的结构性触发没有再发生。
     // catch-up-develop 由 rare-by-design 改为 conditional-on-input（gap-cross-project-dogfood-quay-self-usage-c1-naaczr）：
-    // 旧 reason 冻结了一句会过期的读数（「goal-merge 执行 0 次」），且读的是与本步输入无关的量；现在改读
-    // 【活的 goal/* ref 存在性】——输入不可达由直接量证明，不再由散文断言。
+    // 旧 reason 冻结了一句会过期的读数（「goal-merge 执行 0 次」），且读的是与本步输入无关的量。
+    // 2026-12-21 再改（gap-instrument-decay-catch-up-develop-condition-expired）：条件从「goal/* ref 存在性」
+    // （可达性的**必要非充分**代理量）改为**真实可达性**——「有 task 解析到 goal 分支且已开始 fan-in」。
     // ⚠️ reviewAfter 一律是**必须重看的日期**，不是「永久白名单」——过期即回到 decayed[]。
     // ⚠️ conditional-on-input 的条件命令读的都是【载体里的触发输入】，不是「本组多久没写」：
     //    「原因仍然缺席」与「写手还活着」是两个量，条件只对前者负责；写手腐烂由 Shape B 本身暴露。
@@ -617,14 +663,21 @@ export const MANIFEST: CarrierSpec[] = [
         group: "catch-up-develop",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts 只在 mergeTarget !== \"develop\"（任务落回 goal 分支）时进入；mergeTarget 是 " +
-          "goal/<GOAL> 当且仅当 resolveTaskMergeTargetDetail（worker-driver.ts）的整条链成立，最后一环是该 ref " +
-          "存在（缺它一律 fail-safe 落 develop）。条件命令读【活的 ref 存在性】：窗口内载体仍在落地 ∧ 本地 " +
-          "goal/* ref 数为 0 ⇒ 每条任务都解析为 develop ⇒ 本步结构上不可达；出现任一 goal/* ref ⇒ 条件失效、" +
-          "本组回到 decayed[]。⛔ 本裁定不携带任何冻结读数：旧文把一句「此后 goal-merge 一次也没执行」的计数 " +
-          "写进 reason，而那个量本来就不是本步的输入（goal-merge 是 goal→develop 并入，任务落回 goal 分支不写 " +
-          "它），冻结之后又随载体增长变成假证据（gap-cross-project-dogfood-quay-self-usage-c1-naaczr）。",
+          "写手 worker-fan-in.ts 只在 mergeTarget !== \"develop\"（任务落回 goal/<GOAL>）时进入；而 mergeTarget " +
+          "是 goal 分支当且仅当 resolveTaskMergeTargetDetail（worker-driver.ts，单一解析函数）的整条链成立：" +
+          "任务的 goal_ac → AC 记录的 goal → GOAL 为 active ∧ branch:true → goal/<GOAL> ref 存在。" +
+          "条件命令读的是这条链的**可达性**（2026-12-21 起）：窗口内每条 merge-develop 的 task 都用同一解析" +
+          "函数判定；有 task 解析为 goal-branch（已开始 fan-in 且落点就是 goal 分支）却没有本组写入 ⇒ 条件" +
+          "失效、本组回到 decayed[]；零个这样的 task ⇒ 本步结构上不可达。⛔ 分支存在是**必要非充分**：" +
+          "旧条件的第三条子句（本地 goal/* ref 恰 0 个）读的是可达性的代理量——一条 ref 建出来而没有任何任务" +
+          "指过去时，它把健康写手报成腐烂（gap-instrument-decay-catch-up-develop-condition-expired 2026-12-21 " +
+          "的实测缺陷）；反向也坏（有 ref 即绿会把写手腐烂弄瞎）。⛔ 解析链任一环的**存储**读不到（tasks/、" +
+          "goals/、git）⇒ exit 1，不得与「零个候选」同值（硬规则 3b/6）。⛔ 本裁定不携带任何冻结读数：" +
+          "旧文把一句「此后 goal-merge 一次也没执行」的计数写进 reason，而那个量本来就不是本步的输入" +
+          "（goal-merge 是 goal→develop 并入，任务落回 goal 分支不写它），冻结之后又随载体增长变成假证据" +
+          "（gap-cross-project-dogfood-quay-self-usage-c1-naaczr）。",
         conditionCmd: CATCH_UP_DEVELOP_CONDITION_CMD,
+        // 分支 A（AC2 实读：goal-branch 解析数 = 0 ⇒ 真实触发仍为 0）的续期窗口：14–30 天后必须重看。
         reviewAfter: "2027-01-08T00:00:00.000Z",
       },
       {
