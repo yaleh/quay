@@ -94,7 +94,7 @@ exit=1
 - 判据红读数（2026-12-22，仓库根，criterion 原文）：`UNMET: run rep-20261221T174022Z-1e449d has no recovery record — a plain succeeded run does not show a run can be recovered` / `exit=1`。
 - 载体与被指 run：`.quay/report-goal-920.json` `runId=rep-20261221T174022Z-1e449d`、`generatedAt=2026-12-21T17:40:27.930Z`、`refreshIntervalMinutes=null`；其 `run.json` `phase=succeeded`、`execution=inline`、`recovery=null`、`executionAttempts=2`、`executorPid=null`、`phases` 七相 × `attempt=1` 且 `started/completed` 成对。
 - run 普查：`succeeded=15`（带 recovery 6 / 普通 9），最新两个普通 succeeded run = `rep-20261221T174022Z-1e449d`（17:40）与 `rep-20261221T150526Z-9937f0`（15:05）。
-- 上一次绿：`rep-20261221T161101Z-dec111`（`recovery={state:"recovered",attempts:3,resumedFromPhase:"map"}`、`refreshIntervalMinutes=720`）。
+- 上一次绿：`rep-20261221T161101Z-dec332`（`recovery={state:"recovered",attempts:3,resumedFromPhase:"map"}`、`refreshIntervalMinutes=720`）。
 - 写点：`packages/quay/src/report/report-service.ts:770`（`buildGoalCarrier(`）、`:771`（`writeGoalCarrier(root, carrier)`）、`:1491`（`writeGoalCarrier` 定义，注释 `ONE writer: the report service's write phase`）。
 - AC-991 同源红：`gap-meta-ac-1004-goal-920` 记录的 2026-12-21T16:31:32Z divergences 原文 `{"id":"AC-991","status":"achieved","verdict":"fail","reason":"… report carrier declares no usable refreshIntervalMinutes (null): a one-shot carrier is indistinguishable from a live one"}`；同一份 divergences 也记录了 AC-1009 对 `9937f0` 的红。
 - 漂移来源（位置证据）：`rep-20261221T174022Z-1e449d` 是 `.quay/anchor.log` 里 `gap-goal920-production-model-latest-carrier` 验证轮的 AC4 deterministic refresh（「deterministic refresh `rep-20261221T174022Z-1e449d` left `latest.json` byte-identical」）；`9937f0` 是该任务的 model 生产 run。
