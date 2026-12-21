@@ -2,7 +2,7 @@
 id: gap-meta-skipped-nothing-to-propagate
 title: syncHealth.lastDocToDevelop cannot express the producer's third value
   `skipped-nothing-to-propagate`
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
