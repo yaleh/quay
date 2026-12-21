@@ -1,12 +1,18 @@
 ---
 id: GOAL-924
 title: 跨机器 Claim 的 Touches 原子准入与 owner generation fencing
-status: active
+status: achieved
 kind: goal
 origin: User 2026-12-21 explicitly authorized creating and activating a new
   goal, plus tasks, for correctness of the existing shared-remote cross-machine
   claim protocol. This goal does not modify GOAL-918 or its related tasks.
 activatedAt: 2026-12-20T16:08:16.912Z
+statusLog:
+  - at: 2026-12-20T23:57:11.166Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: all ACs achieved + sufficiency covered"
 ---
 ## 命题
 
