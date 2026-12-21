@@ -50,6 +50,7 @@ GOAL-923 S6：角色分离后需要一份可读的文档面，让 operator 知�
 - plugin/.quay/profiles.yml
 - docs/references/semantic-report-planes.md
 - plugin/scripts/capability-catalog-declarations.json
+- plugin/test/quay-init-characterization.test.mjs
 - tasks/gap-semantic-report-plane-docs.md
 
 ## Evidence
@@ -72,18 +73,27 @@ GOAL-923 S6：角色分离后需要一份可读的文档面，让 operator 知�
   `profiles.yml` 注释、新增 `docs/references/semantic-report-planes.md`），无控制流改动；
   `driver-kinds.ts` 键集仍为 `promotion/worker/outer/quality/meta/goal`（未新增 kind）；未引入 raw LLM /
   HTTP completion provider。
-- 红→绿（本轮续做实测）：scoped 门首跑红在 `packages/quay/test/init.test.mjs`
+- 红→绿①（上一轮）：scoped 门首跑红在 `packages/quay/test/init.test.mjs`
   「profiles carrier: the inline template IS the shipped carrier byte-for-byte」——`profiles.yml` 的两处
   注释改动没有同步进 `packages/quay/src/init/profiles-carrier.ts` 的 `SHIPPED_PROFILES_TEMPLATE`
   （单一正本 + 可执行不变量，正是该测试存在的理由）。已同步两处注释；实测
   `generateProfilesContent("quay") === readFileSync(plugin/.quay/profiles.yml)` **equal: true**
   （两侧均 3846 字节）。
+- 红→绿②（本轮，真因）：suite 红在 `plugin/test/quay-init-characterization.test.mjs` 的
+  `.quay/profiles.yml moved.`——该文件按设计**哈希钉住** init 的 closed-set 输出，而本任务改的正是被
+  发射的 `profiles.yml`（模板 + 镜像同步），所以那一行必须随改动一起重锚。实测复现：
+  `node --test plugin/test/quay-init-characterization.test.mjs` → actual `90250ad7…` vs pinned
+  `c993dd46…`。按文件自己的约定（"Re-anchoring after an INTENTIONAL change is a one-line, reviewable
+  edit to the table below"）把该行重锚为 `90250ad7…` 并写清理由；重跑 4/4 pass。
+  **交叉核对（"定向重锚"而非"整表刷新"的判据）**：`git diff develop...HEAD -- plugin/.quay/profiles.yml`
+  去掉注释行后为空 ⇒ 只移动了注释行、YAML 键值零变化；其余五个 surface 文件哈希不变。
 - L_G：该轴仍暗,理由:纯文档/注释任务，未改动模块依赖图（`packages/**` 只加帮助文本与注释），
   L_D/L_G 无增量可读；本任务的验证据点是文档可解析性与角色名一致性，不是架构读数。
 
 ## Blocker
 
-**2026-12-21T13:27:33.839Z — worker 未落地（exited-not-landed）**
+**2026-12-21T13:56:26.791Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: .quay/profiles.yml moved. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quay-init-characterization.test.mjs,plugin/test/quay-init-characterization.test.mjs changed=-]
 - run_id：wk-prod-anchor
+- session_id：0e311576-bc95-45da-94d5-b203e7909a25
