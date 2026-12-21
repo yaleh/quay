@@ -82,12 +82,13 @@ tasks/gap-abi-task-list-times-out-at-2000-tasks-head-of-line-blocks-mcp.md
 
 - packages/quay-native/src/store.ts
 - packages/quay/src/kernel/task-read-authority.ts
-- packages/quay/src/kernel/git-blob-parse-cache.ts
+- packages/quay/src/kernel/git-blob-parse-cache.ts (new)
 - plugin/scripts/ready-pool-check.ts
 - packages/quay-native/test/store.test.mjs
-- plugin/test/ready-pool-check.test.mjs
+- plugin/test/ready-pool-check-s21.test.mjs
+- plugin/test/ready-pool-check-s22.test.mjs
 - tasks/gap-task-read-authority-ref-batch-reread-per-page.md
-- .quay/task-read-authority-ref-batch-reread-per-page/README.md
-- .quay/task-read-authority-ref-batch-reread-per-page/before.txt
-- .quay/task-read-authority-ref-batch-reread-per-page/after.txt
-- .quay/task-read-authority-ref-batch-reread-per-page/commands.txt
+- .quay/task-read-authority-ref-batch-reread-per-page/README.md (new)
+- .quay/task-read-authority-ref-batch-reread-per-page/before.txt (new)
+- .quay/task-read-authority-ref-batch-reread-per-page/after.txt (new)
+- .quay/task-read-authority-ref-batch-reread-per-page/commands.txt (new)
