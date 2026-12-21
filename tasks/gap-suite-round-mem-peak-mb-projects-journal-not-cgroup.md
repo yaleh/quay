@@ -52,3 +52,4 @@ extra:
 - plugin/scripts/suite-round-memory-projection-check.ts (new)
 - plugin/test/suite-round-memory-projection-check.test.mjs (new)
 - tasks/gap-suite-round-mem-peak-mb-projects-journal-not-cgroup.md
+- plugin/scripts/capability-catalog-declarations.json
