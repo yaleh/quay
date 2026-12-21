@@ -2450,6 +2450,7 @@ export function buildExperiments(opts: ExperimentsOptions): ExperimentsBlock {
       Number.isFinite(effect.ciLow) &&
       effect.ciLow > EXPERIMENT_ADOPTION_BAR.ciLow;
     const reading = effect ? `pointEstimate=${effect.pointEstimate}, ciLow=${effect.ciLow}` : "no A/B effect reading";
+    // AC-967: `carrier` above is the done claimant when one exists, so this is "ANY claimant done".
     const carrierDone = carrier !== null && carrier.status === "done";
 
     // ② 读数达标 ⇒ 只能 adopted，且读数必须锚定一个 done 的载体任务（AC-976 ③）。

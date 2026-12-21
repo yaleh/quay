@@ -238,7 +238,16 @@ const PINNED = {
       // the CURRENT template; the other FIVE surface files hash UNCHANGED (verified by running the
       // real `plugin/scripts/quay-init.sh` on the test's own fixture and recomputing each row), the
       // same targeted cross-check as the re-anchors above. `quay init`'s exit code is unchanged.
-      ".quay/profiles.yml  c993dd46df92b49d6f85c2bc2e2deb665f8351c9edc556a9369f8e4e235d3909",
+      // RE-ANCHORED 2026-12-21 (gap-semantic-report-plane-docs, GOAL-923 S6): the shipped template's
+      // comments now also say `llm-default` is a BATCH JOB profile (not a task-execution one — that is
+      // `worker-default`), state the Phase-1 boundaries (⛔ merged roles / ⛔ raw LLM / ⛔ new driver
+      // kind) and point at `docs/references/semantic-report-planes.md`. The move is COMMENT-ONLY inside
+      // the very file this row pins: `git diff develop...HEAD -- plugin/.quay/profiles.yml` filtered to
+      // non-comment lines is EMPTY, and `plugin/.quay/profiles.yml` was synced to
+      // `SHIPPED_PROFILES_TEMPLATE` in the same change (the emitted bytes are what moved, so neither a
+      // prose-only nor a template-only edit would have been enough). The other FIVE surface files hash
+      // UNCHANGED — the same targeted cross-check as the re-anchors above. `quay init`'s rc is unchanged.
+      ".quay/profiles.yml  90250ad7e07105bb15f662cc8d08cfa60396fcaab11d09efb781f998a1e98839",
       // RE-ANCHORED 2026-10-13 (gap-goal-driver-hardcoded-120s-spawn-kill-preempts-record-timeout-and-
       // orphans-goal-locks Plan item 3c): the single-source runtime-artifact manifest gained FOUR
       // frontmatter-store lockfile patterns (`goals/*.lock`, `adr/*.lock`, `docs-managed/*.lock`,

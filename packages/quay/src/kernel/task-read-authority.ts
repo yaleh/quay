@@ -37,6 +37,12 @@ import { execFileSync } from "node:child_process";
 // 「realpath 成功则取之，否则 path.resolve」只有一份实现（plugin/test/fs-path.test.mjs 的位置判据
 // 恰好只允许每个交付面一处）。⛔ 本文件不重写它的函数体（硬规则 5b）。
 import { realpathOrResolve } from "./fs-path.ts";
+// The blob-OID persistent cache — ONE implementation, shared with `plugin/scripts/ready-pool-check.ts`
+// (tasks/gap-task-read-authority-ref-batch-reread-per-page AC4). The ref read below is the store's
+// read face: without the cache it re-read every task blob on every query (3,639 ms for 3,698 tasks
+// to return 3,371 bytes), because a ref read is content-addressed and the same blob OID always has
+// byte-identical content.
+import { loadBlobParseCache, listRefTaskBlobs, parseCatFileBatch, noteBlobCacheInProcessHit } from "./git-blob-parse-cache.ts";
 
 /** 声明 merge target 的配置键（同一个 `loop:` 段里，前者优先）。 */
 export const MERGE_TARGET_CONFIG_KEYS = ["merge_target", "fork_baseline"] as const;
@@ -243,44 +249,6 @@ function resolveRefSha(authority: ReadAuthority): { sha: string | null; reason: 
   return { sha, reason: null };
 }
 
-const SEP = Buffer.from("\n", "utf8");
-
-/**
- * 读 `git cat-file --batch` 的多条输出。每条目的形态是
- *   `<oid> <type> <size>\n<content>\n`      — 对象存在
- *   `<name> missing\n`                       — 对象/路径不存在
- * 返回 `<name> → content | null`（null = missing）。按**字节**切片（size 是字节数，UTF-8 内容
- * 不能用字符偏移）。
- */
-function parseCatFileBatch(buf: Buffer, names: string[]): Map<string, string | null> {
-  const out = new Map<string, string | null>();
-  let pos = 0;
-  for (const name of names) {
-    const nl = buf.indexOf(SEP, pos);
-    if (nl < 0) {
-      out.set(name, null);
-      break;
-    }
-    const header = buf.subarray(pos, nl).toString("utf8");
-    if (header.endsWith(" missing")) {
-      out.set(name, null);
-      pos = nl + 1;
-      continue;
-    }
-    const parts = header.split(" ");
-    const size = Number.parseInt(parts[parts.length - 1] ?? "", 10);
-    if (!Number.isFinite(size) || size < 0) {
-      out.set(name, null);
-      pos = nl + 1;
-      continue;
-    }
-    const start = nl + 1;
-    out.set(name, buf.subarray(start, start + size).toString("utf8"));
-    pos = start + size + 1; // skip the trailing newline after the object body
-  }
-  return out;
-}
-
 /** 单个任务文件在 merge-target ref 上的读数（见文件头的四态）。 */
 export function readTaskFileAtRef(authority: ReadAuthority, taskId: string): TaskRefReading {
   const { sha, reason } = resolveRefSha(authority);
@@ -317,10 +285,54 @@ export function readTaskFileAtRef(authority: ReadAuthority, taskId: string): Tas
   }
 }
 
+// ── 整店读数的 blob-OID 缓存（tasks/gap-task-read-authority-ref-batch-reread-per-page）──────────
+// 缓存文件落在 `<git-common-dir>/quay-ready-pool-cache/`（与 ready-pool-check 同一个目录、同一份
+// 实现）——⛔ 不在 `.quay/`（那会弄脏工作树），⛔ 不在工作树（worktree 共享 common dir，对象寻址
+// 的缓存本来就该跟着对象库走）。
+// `QUAY_TASK_READ_CACHE=0` 是负控制：关掉后走修复前的原路径（每次整店 `cat-file`），结果逐字相同，
+// 只有代价不同——这正是「缓存只可能花时间、不可能改答案」的可取假点。
+const TASK_READ_CACHE_FILE = "task-read-cache.json";
+const TASK_READ_CACHE_VERSION = 1;
+
+// ── 进程内 memo：**按 ref 的 commit OID 键**，不是按时间/不是按 store ───────────────────────────
+// 持久缓存文件把「整店读」的代价从 3,570 ms 的 `cat-file` 降到一次读文件 + 一次 JSON.parse；在
+// 3,699 个任务的真实库上那仍是 ~200 ms（29.5 M 字符 / 39 MB）。长驻的 MCP server 每轮查询都重复
+// 这一次 parse，纯属把同一份内容重新解一遍——而 ref 的 OID 就是内容身份：**同一个 OID ⇒ 逐字节相同
+// 的 blob ⇒ 同一个 Map**。所以进程内 memo 的键是 `resolveRefSha()` 每轮重新解析出的 sha：
+//   · ref 前进 ⇒ sha 变 ⇒ 未命中 ⇒ 重新读（**无 TTL、无 mtime 窗口**，新状态立即可见）；
+//   · 同一个 OID ⇒ 命中（内容寻址使「命中」不可能给出别的内容的答案）。
+// ⛔ 只做**读**：返回的 Map 由 `readingsForStore` 逐条投影成新的 TaskRefReading，⛔ 不原地改它。
+// ⛔ WeakMap 按 authority 对象分桶：两个不同 workspace 的 authority 各自一份，sha 相同也不会串味。
+let _filesMemo = new WeakMap<ReadAuthority, { sha: string; files: Map<string, string> }>();
+
+/** Drop the in-process ref-read memo (tests: the persistent cache's failure arms are only reachable
+ *  when the process re-reads the file — the memo is content-addressed, so it can never serve a
+ *  WRONG answer, only hide a cache-file state that a fresh process would see). */
+export function resetTaskReadFilesMemo(): void {
+  // `WeakMap` has no `clear()`; a fresh instance drops every prior entry.
+  _filesMemo = new WeakMap();
+}
+
+/** 读面缓存的 kill-switch（测试/实验缝，不是生产旋钮）。**每次调用读**，不在 import 时冻结。 */
+export function taskReadCacheEnabled(): boolean {
+  return process.env.QUAY_TASK_READ_CACHE !== "0";
+}
+
+/** 缓存文件的字节上限（每次调用读——模块级 const 会在 import 时冻结，测不动淘汰路径）。
+ *  默认 64 MiB 与 ready-pool 的既有上限同值（不是新阈值）：本仓 3,698 个任务的原始文本共
+ *  36.5 MB，缓存的编码体积同量级，正常轮询永不触顶，而无限增长仍被兜住。 */
+export function taskReadCacheMaxBytes(): number {
+  return Number(process.env.QUAY_TASK_READ_CACHE_MAX_BYTES) || 64 * 1024 * 1024;
+}
+
 /**
- * 整店的 ref 读数（list 面用）：**三次 git spawn 读完全部任务文件**，不是每任务一次。
- * 返回的 Map 只含 ref 上**存在**的 `<taskId> → 原始内容`；盘上存在而 ref 缺失的 id 由调用方按
- * `absent` 处理。
+ * 整店的 ref 读数（list 面用）：`ls-tree` 命名内容（数十 ms），只有缓存未命中的 blob OID 才走一次
+ * 批量 `cat-file`。返回的 Map 只含 ref 上**存在**的 `<taskId> → 原始内容`；盘上存在而 ref 缺失的 id
+ * 由调用方按 `absent` 处理。
+ *
+ * ⛔ 四态不折叠（硬规则 3b）：`ls-tree` 读不成 ⇒ `not-evaluated`（⛔ 不是「ref 上什么都没有」）。
+ * 缓存文件本身坏了 / 版本不符 / 不可读 ⇒ fail-soft 回退原路径，读数**逐字相同**，只有
+ * `lastBlobCacheReading()` 里的诊断态不同（见 kernel/git-blob-parse-cache.ts 的 BlobCacheState）。
  */
 export function readTaskFilesAtRef(
   authority: ReadAuthority,
@@ -330,53 +342,35 @@ export function readTaskFilesAtRef(
   if (authority.gitRoot === null || authority.relTasksDir === null) {
     return { kind: "not-evaluated", reason: "tasks-dir-not-in-ref", refSha: null };
   }
-  const dir = authority.relTasksDir;
-  let lsOut: string;
-  try {
-    lsOut = execFileSync(
-      "git",
-      ["-C", authority.gitRoot, "ls-tree", "-r", "-z", "--full-tree", sha, "--", dir === "" ? "." : dir],
-      { timeout: 30_000, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] },
-    ).toString("utf8");
-  } catch {
-    return { kind: "not-evaluated", reason: "ref-read-failed", refSha: null };
+  // 进程内 memo（见上）：同一个 commit OID ⇒ 同一份内容 ⇒ 同一个 Map。⛔ 在 `ls-tree` 之前命中——
+  // sha 不变时树也不可能变，再列一次只是重复同一次内容身份查询。
+  // ⛔ memo 与持久缓存共用一个 kill-switch（`QUAY_TASK_READ_CACHE=0`）：负控制要还原的是**整个
+  // 缓存层**（每次整店重读），只关掉文件而留着 memo，会让「缓存回退」这条判据取不到假。
+  const enabled = taskReadCacheEnabled();
+  const memo = enabled ? _filesMemo.get(authority) : undefined;
+  if (memo !== undefined && memo.sha === sha) {
+    // Report the hit, so a memoized poll is distinguishable from a cold one (硬规则 3b).
+    noteBlobCacheInProcessHit(memo.files.size);
+    return { kind: "ok", files: memo.files, refSha: sha };
   }
-  const prefix = dir === "" ? "" : `${dir}/`;
-  const names: string[] = [];
-  const ids: string[] = [];
-  for (const entry of lsOut.split("\0")) {
-    if (entry === "") continue;
-    // `<mode> SP <type> SP <object> TAB <path>`
-    const tab = entry.indexOf("\t");
-    if (tab < 0) continue;
-    const meta = entry.slice(0, tab).split(" ");
-    if (meta[1] !== "blob") continue;
-    const filePath = entry.slice(tab + 1);
-    if (!filePath.startsWith(prefix)) continue;
-    const rest = filePath.slice(prefix.length);
-    if (rest.includes("/") || !rest.endsWith(".md")) continue;
-    const id = rest.slice(0, -".md".length);
-    if (id === "") continue;
-    names.push(`${sha}:${filePath}`);
-    ids.push(id);
-  }
-  if (names.length === 0) return { kind: "ok", files: new Map(), refSha: sha };
-  let buf: Buffer;
-  try {
-    buf = execFileSync("git", ["-C", authority.gitRoot, "cat-file", "--batch"], {
-      timeout: 60_000,
-      maxBuffer: 64 * 1024 * 1024,
-      input: `${names.join("\n")}\n`,
-      stdio: ["pipe", "pipe", "ignore"],
-    });
-  } catch {
-    return { kind: "not-evaluated", reason: "ref-read-failed", refSha: null };
-  }
-  const parsed = parseCatFileBatch(buf, names);
-  const files = new Map<string, string>();
-  for (let i = 0; i < names.length; i += 1) {
-    const text = parsed.get(names[i]);
-    if (typeof text === "string") files.set(ids[i], text);
-  }
+  const blobs = listRefTaskBlobs(authority.gitRoot, authority.relTasksDir, sha);
+  if (blobs === null) return { kind: "not-evaluated", reason: "ref-read-failed", refSha: null };
+  const files = loadBlobParseCache<string>(
+    {
+      gitRoot: authority.gitRoot,
+      relTasksDir: authority.relTasksDir,
+      ref: sha,
+      ids: "all",
+      cacheFileName: TASK_READ_CACHE_FILE,
+      version: TASK_READ_CACHE_VERSION,
+      enabled,
+      maxBytes: taskReadCacheMaxBytes(),
+      // 这一层的缓存值是**原始文本**（投影由 store 的 parse()/toViewModel() 做，插件层用自己的
+      // frontmatterStatus）。⛔ 不在这里 parse：两个消费方的投影不同，缓存原始字节才能同时服务。
+      parse: (text) => text,
+    },
+    blobs,
+  );
+  if (enabled) _filesMemo.set(authority, { sha, files });
   return { kind: "ok", files, refSha: sha };
 }

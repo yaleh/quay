@@ -2,7 +2,7 @@
 id: AC-1014
 title: GOAL-923 的 semantic extraction 必须使用 semantic-extractor role 并记录
   job/role/model provenance
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: |-
@@ -24,4 +24,10 @@ origin: 用户 2026-12-20 授权创建 GOAL-923；对应 T2
   `EXTRACTION_ROLE='meta-driver'`，抽取值借用 meta 复核/探针的 role；run journal 目前不记录
   job/role。
 activatedAt: 2026-12-20T04:50:21.211Z
+statusLog:
+  - at: 2026-12-20T14:25:18.523Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

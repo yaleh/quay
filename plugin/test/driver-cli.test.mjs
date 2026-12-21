@@ -101,6 +101,11 @@ const KERNEL_DEPS_REPO_REL = [
   "packages/quay/src/core/branch-model.ts",
   "packages/quay/src/core/branch-model-types.ts",
   "packages/quay/src/core/ancestry.ts",
+  // gap-routine-semantic-dedup-scan-git-spawn-helper-nine-files: the Core git leaf's implementation
+  // moved to `kernel/git-runner.ts` (domain/control-state.ts may not import `../core/…`), so
+  // core/git-runner.ts is now a re-export — the hermetic temp root needs BOTH files or the copied
+  // branch-model.ts's import chain dies with ERR_MODULE_NOT_FOUND.
+  "packages/quay/src/kernel/git-runner.ts",
   "packages/quay/src/core/git-runner.ts",
 ];
 

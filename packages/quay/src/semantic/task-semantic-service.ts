@@ -56,7 +56,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { CANONICALIZATION_VERSION, SECTION_EXTRACTION_MIN_CHARS } from "./section-contract.ts";
+import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
+import {
+  CANONICALIZATION_VERSION,
+  EXTRACTION_PROMPT_SCHEMA,
+  SECTION_EXTRACTION_MIN_CHARS,
+} from "./section-contract.ts";
 import {
   buildTaskSemanticKeys,
   MODEL_NAMESPACE_UNASSIGNED,
@@ -83,11 +88,16 @@ export const DEFAULT_MAX_SECTIONS_PER_ROUND = 12;
  *  hit for a later single-section round, and vice versa. It is versioned: a prompt change must bump
  *  it, and every cached key then misses by construction.
  *
+ *  ⛔ NOT a second literal (硬规则 5b, task gap-meta-extraction-prompt-schema): the value IS
+ *  `EXTRACTION_PROMPT_SCHEMA` from `section-contract.ts`, so the extraction plane's namespace, the
+ *  fingerprint default and `validateReport`'s current-contract arm are ONE value. The former second
+ *  literal here (`quay-task-semantic-extract-prompt/v1` vs the contract's
+ *  `quay-section-extract-prompt/v1`) made a report built from the production cache permanently
+ *  inconsistent with the validator. This alias keeps the name the routine/warmup importers use.
+ *
  *  ⛔ ONE definition point (硬规则 5b): the routine (`plugin/scripts/task-semantic-routine.ts`)
- *  re-exports this constant rather than spelling the literal a second time. It previously lived in
- *  the routine; the batched path needs it too, and two literals would drift the first time either
- *  changed — silently splitting the cache into two namespaces. */
-export const TASK_SEMANTIC_PROMPT_SCHEMA = "quay-task-semantic-extract-prompt/v1";
+ *  re-exports this constant rather than spelling a literal a second time. */
+export const TASK_SEMANTIC_PROMPT_SCHEMA = EXTRACTION_PROMPT_SCHEMA;
 
 /** The per-item payload version every extraction answer must carry (the store caches it verbatim). */
 export const EXTRACTION_PAYLOAD_VERSION = "quay-task-semantic-extract/v1";
@@ -190,13 +200,13 @@ export function readBacklog(root: string): BacklogRead {
   };
 }
 
-/** Atomic write (temp + rename in the same directory): a reader never sees half a backlog. */
+/** Write the round's backlog state through the kernel's ONE atomic JSON write (temp + rename in the
+ *  same directory), so a reader never sees half a backlog. Hard rule 5b: this was the third copy of
+ *  the idiom in `packages/quay` (finding `semantic-dedup-scan|packages-writejsonatomic-x3`), which
+ *  is why it delegates instead of serializing its own temp file. */
 export function writeBacklog(root: string, state: BacklogState): { path: string } {
   const file = path.join(root, TASK_SEMANTIC_BACKLOG_REL);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", "utf8");
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(file, state);
   return { path: file };
 }
 

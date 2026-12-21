@@ -1,0 +1,22 @@
+# DoD 4 — every promptChars hit and why it is not a threshold (run at 2026-12-21T12:37:29Z)
+
+packages/quay/src/report/report-map-reduce.ts:565:  promptChars?: number;
+packages/quay/src/report/report-map-reduce.ts:639:  promptChars: number;
+packages/quay/src/report/report-map-reduce.ts:706:    promptChars: 0,
+packages/quay/src/report/report-map-reduce.ts:719:    execution.promptChars += typeof answer?.promptChars === "number" && Number.isFinite(answer.promptChars) ? answer.promptChars : promptFallback;
+plugin/scripts/report-model-host.ts:161:  promptChars: number;
+plugin/scripts/report-model-host.ts:506:    promptChars: request.prompt.length,
+packages/quay/src/report/report-model-call.ts:176:  promptChars: number;
+packages/quay/src/report/report-model-call.ts:484:            promptChars: request.prompt.length,
+packages/quay/src/report/report-model-call.ts:503:            promptChars: request.prompt.length,
+packages/quay/src/report/report-model-call.ts:517:          promptChars: request.prompt.length,
+packages/quay/src/report/report-model-call.ts:541:          promptChars: request.prompt.length,
+packages/quay/src/report/report-model-call.ts:572:          promptChars: request.prompt.length,
+packages/quay/src/report/report-model-call.ts:646:        promptChars: attemptPrompt.length,
+packages/quay/src/report/report-model-call.ts:684:          promptChars: request.prompt.length,
+packages/quay/src/report/report-service.ts:575:    let execution: { seamCalls: number; launcherCalls: number; reusedShards: number; attempts: number; servedModel: string | null; servedModels: string[]; promptChars: number; wallMs: number; planCalls: number } = {
+packages/quay/src/report/report-service.ts:582:      promptChars: 0,
+packages/quay/src/report/report-run-store.ts:192:  promptChars: number;
+
+# comparison-shaped hits (promptChars followed/preceded by a relational operator + 4+ digit literal):
+(none)

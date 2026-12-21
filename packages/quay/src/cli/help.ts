@@ -436,6 +436,7 @@ Usage:
   quay init [--drop-incompatible] [--dry-run] [--json] [--project <name>] [--adopt-branch-model] [--root <path>]
   quay init --branch-model-only [--adopt-branch-model] [--dry-run] [--root <path>]
   quay init --branch-model-only --doc-branch-name <name> [--dry-run] [--root <path>]
+  quay init --profiles-only [--dry-run] [--project <name>] [--json] [--root <path>]
   quay init --check-doc-branch [--doc-branch-name <name>] [--json] [--root <path>]
   quay init --require-branch-model [--doc-branch-name <name>] [--json] [--root <path>]
 
@@ -476,6 +477,14 @@ Flags:
                project (an existing config is its normal input, so the
                config-exists refusal does not apply). Exits 1 when the landing
                baseline is divergent and no adoption was requested.
+  --profiles-only
+               Converge ONLY .quay/profiles.yml on this version's role set and touch nothing else
+               (no config write, no tasks/, no launch settings, no branch model). An existing
+               carrier keeps every comment, launcher, model and env value; the batch-job roles
+               (semantic-extractor / report-synthesizer) and the profile they reference are ADDED
+               only when absent, so a current carrier is not rewritten. Exits 1 when the carrier
+               cannot be extended (the reason is printed; the file is left byte-identical) — this
+               is the command a missing-role dispatch error names.
   --check-doc-branch
                READ-ONLY: judge the standing doc-branch invariant and exit. Prints one
                machine-readable line:
@@ -1123,6 +1132,31 @@ Usage:
   how many the content-addressed extraction cache already answers. It generates no report, calls no
   model, and writes no task.
 
+  ── JOB / ROLE / CONTROL PLANE (GOAL-923 S2/S3) ────────────────────────────────────────────────
+
+  A report run's model calls are a batch JOB, not a task execution: the job is \`report-map-reduce\`
+  ("what is being done") and the profile role it is launched as is \`report-synthesizer\` ("who is
+  launched"), declared in .quay/profiles.yml (Phase 1: profile \`llm-default\`, an identity mirror of
+  \`worker-default\` — the job's provenance changes; its behaviour, prompt and result do not). ⛔ The
+  job is declared by the CALLER and never inferred from the role name, and both are recorded in the
+  run manifest (\`job\`/\`role\`/\`declaredModel\`) so a ledger reader can tell a report synthesis call
+  from a dispatched task worker.
+
+  Control plane: \`report status\` is the AUTHORITATIVE reading for one run (runId, phase, provenance);
+  \`report latest\` names the report that holds \`latest.json\`; \`driver status --all\` projects the SAME
+  carrier READ-ONLY as its \`report\` row (⛔ not a driver kind — there is no supervisor and nothing
+  to start/stop). The projection keeps five states apart — absent | not-evaluated | active |
+  completed | failed — with \`carrierState\` preserving the carrier's own word (queued|running|
+  succeeded|failed|cancelled), and a field it could not read is \`null\` WITH a reason, never 0/false.
+
+  \`latest.json\` is promoted under ONE rule (AC-1004/AC-1017): only a report with a complete frozen
+  snapshot, a real Claude map/reduce (source:"model", modelCalls>0, a served model) and every
+  citation bound to a section row it carries may hold the pointer. A deterministic
+  (\`--no-model-synthesis\`), partial, empty, failed or cancelled report writes its report WITHOUT
+  moving latest — \`run.json\`'s \`latestPromotion\` names why. Phase 1 boundary: ⛔ no raw LLM / HTTP
+  completion provider, ⛔ no new driver kind, ⛔ the two batch roles are NOT merged. Full reference:
+  docs/references/semantic-report-planes.md.
+
   Output (always JSON; \`--json\` is accepted and is a no-op):
     { command, schema, generatedAt, root, workspaceScope, model, contract,
       snapshot, shapeStates, sections, cache, tasks, evaluated, reason }
@@ -1206,6 +1240,9 @@ Usage:
   status   Reports snapshot counts, completed/total, dirty, failed (attempts exhausted), deferred,
            retryable, interrupted attempts, calls and the launcher's usage readings. Coverage is
            COMPLETE only when the run completed AND every frozen target has a cached object.
+           Also reports the run's PROVENANCE — job/role/declaredModel/transport, read from the same
+           run.json + journal the drain writes (\`null\` ⇔ no call has recorded it yet; that is not a
+           default triple).
   pause    Idempotent. The drain stops between batches; in-flight sections finish and their
            attempts are recorded.
   resume   Continues a paused/interrupted run from its journal (completed objects are skipped, not
@@ -1227,6 +1264,26 @@ Usage:
     snapshot.json  frozen inputs (write-once)
     run.json       lifecycle + counters + round summaries (atomic rewrite)
     journal.jsonl  append-only attempt ledger (attempt-start BEFORE the call, attempt-end after)
+
+  ── JOB / ROLE / CONTROL PLANE (GOAL-923 S2/S3/S4b) ───────────────────────────────────────────
+
+  A warmup run's model calls are a batch JOB, not a task session: the job is
+  \`semantic-extraction\` ("what is being done") and the profile role it is launched as is
+  \`semantic-extractor\` ("who is launched"), declared in .quay/profiles.yml (Phase 1: profile
+  \`llm-default\`, an identity mirror of \`worker-default\` — the job's provenance changes; its
+  behaviour, prompt and result do not). The run head and every batch journal record carry
+  {job, role, declaredModel, transport}; a call whose role is missing from the carrier FAILS CLOSED
+  (it never falls back to a shared profile), and the cold start stays an operator batch.
+
+  Control plane: \`semantic status\` — i.e. \`quay semantic warmup status <runId>\` — is the
+  AUTHORITATIVE reading, including the provenance quadruple (null ⇔ no call has recorded it yet,
+  ⛔ never a default triple). \`driver status --all\` projects the SAME carrier READ-ONLY as its
+  \`semantic\` row (⛔ not a driver kind — no supervisor, nothing to start/stop) and keeps five
+  states apart: absent | not-evaluated | active | completed | failed, with \`carrierState\`
+  preserving the carrier's own word (running|paused|completed|failed|cancelled) and a field it
+  could not read as \`null\` WITH a reason, never 0/false. Phase 1 boundary: ⛔ no role merge, ⛔ no
+  raw LLM / HTTP completion provider, ⛔ no new driver kind. Full reference:
+  docs/references/semantic-report-planes.md.
 
   ── MULTI-WORKSPACE COORDINATION (task gap-quay-multi-workspace-warmup-coordinator) ──────────
 

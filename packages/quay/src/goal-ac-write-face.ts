@@ -1,6 +1,11 @@
-// quay Core: goal-ac-write-face — the ONE implementation of AC-190's write-face rule
-// (goals/AC-190-task-ac.md): a NEW `delivery-critical` task must declare a non-empty top-level
-// `goal_ac`, because the label asserts a LONG-TERM guarantee that only the goal layer can back.
+// quay Core: goal-ac-write-face — the ONE implementation of the `goal_ac` WRITE-FACE rules.
+// It carries two of them, both read by `store.ts write()` on its creation branch:
+//   · AC-190 (goals/AC-190-task-ac.md): a NEW `delivery-critical` task must declare a non-empty
+//     top-level `goal_ac`, because the label asserts a LONG-TERM guarantee only the goal layer backs.
+//   · AC-1001 (goals/AC-1001-…): a queued (todo/ready, unparked) task whose TITLE names an ACTIVE
+//     goal AC must declare that AC — derived when unambiguous, refused when the title names ≥2 (the
+//     AC→task ownership reading must never say "absent" while the work is queued).
+// See each rule's own section below for its defect history.
 //
 // WHY THIS MODULE EXISTS (tasks/gap-ac190-write-face-rule-unreachable-under-no-verify, 2026-09-14 —
 // the rule's SECOND recurrence): the first fix (gap-ac190-goal-ac-rule-not-enforced-at-filing,
@@ -233,3 +238,146 @@ export function writeFaceRejectionOnCreate(args: {
     `\`${DELIVERY_CRITICAL_LABEL}\` label if this task carries no long-term guarantee.`
   );
 }
+
+// ── AC-1001 write face: a QUEUED task whose TITLE names an ACTIVE goal AC must declare it ──────────
+//
+// (tasks/gap-goal-ac-title-link-unguarded-at-write-face — AC-1001's SECOND recurrence.) `collectGoalAcTasks`
+// (plugin/scripts/meta-driver.ts) reads AC→task OWNERSHIP from the top-level `goal_ac` and from nothing
+// else, so a queued (todo/ready, unparked) task whose TITLE names an ACTIVE AC while omitting `goal_ac`
+// makes that reading say "absent — no producer exists" while the work is in fact queued, and the driver
+// can call the AC ownerless. The FIRST fix (tasks/gap-meta-goalacfromevidencekey-2, status done) derived
+// the field only on the meta-driver's autoDrive evidenceKey path, so any OTHER producer (`task_write`,
+// the CLI, a driver filing directly) re-created the same empty link — done ≠ the defect is gone from
+// the source. This judgment sits at the ONE point every producer passes: `store.ts write()`'s CREATION
+// branch.
+//
+// The predicate is AC-1001's OWN criterion, read the way that criterion reads it (its title / id /
+// status / PARKED readings are reproduced here verbatim). The criterion is a shell one-liner embedded
+// in the goal record with no importable implementation, so this module is where the two readings can
+// converge; if the criterion's shape changes (goals/AC-1001-…), this section must follow.
+
+/** The goal-layer carriers the ACTIVE-set reading walks — the criterion's own `/^AC-.*[.]md/`. */
+const AC_CARRIER_FILE_RE = /^AC-.*[.]md$/;
+
+/** The criterion's `active` membership reading: `^id:[ \t]*(AC-[0-9]+)` ∧ `^status:[ \t]*([a-z-]+)`. */
+const AC_ID_LINE_RE = /^id:[ \t]*(AC-[0-9]+)/m;
+const AC_STATUS_LINE_RE = /^status:[ \t]*([a-z-]+)/m;
+
+/** The criterion's title reading: every distinct `AC-<n>` token in the title. */
+const AC_ID_TOKEN_RE = /AC-[0-9]+/g;
+
+/** The statuses the criterion judges — "queued": still in the pool, no worker serving it. */
+const QUEUED_STATUSES: ReadonlySet<string> = new Set(["todo", "ready"]);
+
+/**
+ * The ACTIVE goal-AC set of a workspace's goal layer, read exactly as `goal gate AC-1001` reads it.
+ *
+ * `evaluated:false` means the carrier DIRECTORY could not be read (missing / unreadable) — ⛔ NOT the
+ * same value as "there are no active ACs" (硬规则 3b: a judge that cannot read its input must not
+ * return a value shaped like PASS). A single carrier file that cannot be read or carries no `id`
+ * line is enumerated in `unreadable` instead: the rest of the set is still a real reading, and the
+ * unreadable file is reported rather than silently treated as "not active".
+ */
+export function activeAcIds(goalDir: string | null | undefined): {
+  evaluated: boolean;
+  ids: string[];
+  unreadable: string[];
+} {
+  if (!goalDir) return { evaluated: false, ids: [], unreadable: [] };
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(goalDir);
+  } catch {
+    return { evaluated: false, ids: [], unreadable: [] };
+  }
+  const ids = new Set<string>();
+  const unreadable: string[] = [];
+  // Sorted so the reading (and the id list a refusal names) is deterministic across filesystems.
+  for (const f of entries.filter((e) => AC_CARRIER_FILE_RE.test(e)).sort()) {
+    let text: string;
+    try {
+      text = fs.readFileSync(path.join(goalDir, f), "utf8");
+    } catch {
+      unreadable.push(f);
+      continue;
+    }
+    const id = (text.match(AC_ID_LINE_RE) || [])[1];
+    if (!id) {
+      unreadable.push(f);
+      continue;
+    }
+    const status = (text.match(AC_STATUS_LINE_RE) || [])[1];
+    if (status === "active") ids.add(id);
+  }
+  return { evaluated: true, ids: [...ids], unreadable };
+}
+
+/** A task candidate at the AC-1001 write face: the content a CREATION is about to serialize. */
+export interface GoalAcCreateCandidate {
+  title?: unknown;
+  status?: unknown;
+  body?: unknown;
+  goal_ac?: unknown;
+  /** the workspace's ACTIVE goal-AC ids; `null` = the ACTIVE set could not be evaluated. */
+  activeAcs: readonly string[] | null;
+}
+
+export interface GoalAcOnCreateVerdict {
+  action: "allow" | "derive" | "reject";
+  /** the `goal_ac` the writer must persist — only set on `derive` (and echoed on a declared allow). */
+  goal_ac?: string;
+  /** attributable: says WHICH arm produced the verdict (the criterion's own predicate, no extra). */
+  why: string;
+}
+
+/**
+ * AC-1001 at the write face — the criterion's predicate and nothing more (⛔ neither stricter nor
+ * looser). Pure: every axis is supplied by the caller, so both values of each are directly testable.
+ *
+ *  1. queued (`todo`/`ready`) ∧ body has no `**PARKED**` line ∧ title names ACTIVE AC(s) ∧ no `goal_ac`:
+ *       exactly ONE distinct ACTIVE id ⇒ `derive` (self-service, but never silent — the caller logs);
+ *       TWO OR MORE                ⇒ `reject` (never guess — the same "0 or ≥2 is not a derivation"
+ *                                     rule `goalAcFromEvidenceKey` already follows).
+ *  2. everything else ⇒ `allow`, no field touched: title names only achieved/superseded ACs; status
+ *     is not queued; body is PARKED; `goal_ac` already declared (never overwritten); the ACTIVE set
+ *     was not evaluated (`null` — allowed with a distinguishable `why`, ⛔ not "no active AC").
+ */
+export function judgeGoalAcOnCreate(candidate: GoalAcCreateCandidate): GoalAcOnCreateVerdict {
+  if (hasGoalAc(candidate)) {
+    return { action: "allow", goal_ac: String(candidate.goal_ac).trim(), why: "goal_ac is already declared — the write never overwrites what the author put there" };
+  }
+  const status = typeof candidate.status === "string" ? candidate.status : String(candidate.status ?? "");
+  if (!QUEUED_STATUSES.has(status)) {
+    return { action: "allow", why: `status "${status}" is not queued (todo/ready) — the ownership reading only asks this of work still in the pool` };
+  }
+  const body = typeof candidate.body === "string" ? candidate.body : "";
+  if (body.split("\n").some((l) => l.trim().startsWith("**PARKED**"))) {
+    return { action: "allow", why: "the body is PARKED — a parked task is not being served, so it cannot be read as its AC's live owner" };
+  }
+  if (candidate.activeAcs === null) {
+    return { action: "allow", why: "not-evaluable: the ACTIVE goal-AC set could not be read, so nothing is asserted about this title (⛔ not the same as \"no active AC\")" };
+  }
+  const active = new Set(candidate.activeAcs.map(String));
+  const title = typeof candidate.title === "string" ? candidate.title : "";
+  const named = [...new Set(title.match(AC_ID_TOKEN_RE) ?? [])].filter((id) => active.has(id));
+  if (named.length === 0) {
+    return { action: "allow", why: "the title names no ACTIVE goal AC" };
+  }
+  if (named.length === 1) {
+    return {
+      action: "derive",
+      goal_ac: named[0],
+      why: `the title names exactly one ACTIVE goal AC (${named[0]}) and no goal_ac was declared`,
+    };
+  }
+  return {
+    action: "reject",
+    why:
+      `its title names ${named.length} different ACTIVE goal ACs (${named.join(", ")}) but declares no ` +
+      `top-level \`goal_ac\`. AC ownership must be unambiguous: a task may claim exactly ONE AC, and ` +
+      `this judgment never guesses between them (0 or ≥2 is not a derivation). Fix: pass an explicit ` +
+      `\`goal_ac: AC-<n>\` naming the ONE AC this task serves (via \`task_write\`'s goal_ac field or ` +
+      `\`task edit --goal-ac\`), then file again — or retitle so only that AC is named.`,
+  };
+}
+

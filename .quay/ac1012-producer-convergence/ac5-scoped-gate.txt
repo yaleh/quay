@@ -1,0 +1,617 @@
+# AC5 —— scoped gate（2026-12-21T22:27:09+08:00）
+$ bash scripts/test.sh --for-task gap-ac1012-unresumable-interrupted-run-wedges-report-refresh --allow-thin
+
+refresh-worktree-quay: copied 11044 file(s) (6 excluded by snapshot policy, 1 stale pruned) from /data/home/yale/work/quay/.quay into /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/.quay
+refresh-worktree-quay: SNAPSHOT OVER BOUND — 1777152458 bytes > REFRESH_SNAPSHOT_MAX_BYTES=536870912
+refresh-worktree-quay: a carrier that is NOT in REFRESH_SNAPSHOT_EXCLUDE is inflating this snapshot — declare it (or shrink it) in the policy block at the top of this script
+scripts/test.sh: WARNING — refresh-worktree-quay.sh failed (exit 3); the suite may be environmentally red in this worktree
+warning: test-selection-thin: task gap-ac1012-unresumable-interrupted-run-wedges-report-refresh resolved tests for 3/16 Touches entries (0.19) < 0.5; pass --allow-thin to run anyway
+EARLY_GATE_BEGIN: early-import-graph-check
+import-graph-check: files=761 edges=2408 (value 2193 / type 215)
+  valueSccs=0 typeSccs=0 reverseEdges=0
+  kernelChecked=true (violations=0)
+  notAnalyzed (tracked non-test, outside the node set — .js only now that .mjs is a node): js=10
+  retiredShimsChecked=true retiredShimHits=0
+  gateLayerChecked=true gateLayerViolations=0
+  baseline: {"valueSccs":0,"typeSccs":0,"reverseEdges":0}
+  headBaseline: {"valueSccs":0,"typeSccs":0,"reverseEdges":0}
+PASS — valueSccs=0 ≤ 0, typeSccs=0 ≤ 0, reverseEdges=0 ≤ 0 (headBaseline {"valueSccs":0,"typeSccs":0,"reverseEdges":0})
+EARLY_GATE_END: early-import-graph-check verdict=pass
+== scoped static checks (change-relevant tier; the complete set still runs in the full-suite gate) ==
+  scoped check: run_checker "it0-split-or-commit-check-changed" bash "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/it0-split-or-commit-check.sh" --changed "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "test-framework-policy-check" bash "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/test-framework-policy-check.sh" "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "test-group-downgrade-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/test-group-downgrade-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "test-isolation-check" bash "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/test-isolation-check.sh" "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "tmp-leak-pairing-check" bash "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/tmp-leak-pairing-check.sh" "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "test-impl-census-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/test-impl-census-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "checked-in-write-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/checked-in-write-check.ts" --changed --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "task-contract-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/task-contract-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh" --no-block --strict-subset '/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/tasks/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh.md'
+  scoped check: run_checker "malformed-task-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/malformed-task-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh" --strict-subset '/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/tasks/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh.md'
+  scoped check: run_checker "touches-one-entry-one-path-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/touches-one-entry-one-path-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh" --strict-subset '/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/tasks/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh.md'
+  scoped check: run_checker "superseded-capability-check" bash "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/capability-catalog.sh" --superseded-check
+  scoped check: run_checker "concurrency-literal-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/concurrency-literal-check.ts" --gate --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "target-identity-literal-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/target-identity-literal-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "worktree-namespace-literal-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/worktree-namespace-literal-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "serve-binding-literal-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/serve-binding-literal-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "registry-path-literal-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/registry-path-literal-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "task-file-bypass-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/task-file-bypass-check.ts" --gate --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "suite-slot-ssot-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/suite-slot-ssot-check.ts" --gate --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "suite-bucket-reattr-ratchet-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/suite-bucket-reattr-ratchet-check.ts" --gate --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "landing-target-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/landing-target-check.ts" --gate --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "registry-bare-filename-scan" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/registry-bare-filename-scan.ts" --check-delta --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "mirror-pair-drift-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/mirror-pair-drift-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "test-file-snapshot-check" bash "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/test-file-snapshot.sh" --repo-relative check "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/docs/analysis/test-file-baseline.txt"
+  scoped check: run_checker "import-graph-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/import-graph-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "sh-census-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/sh-census-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "repo-root-derivation-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/repo-root-derivation-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+  scoped check: run_checker "host-parity-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/host-parity-check.ts" --root "/data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh"
+(node:754161) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/test-framework-policy-check.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:754203) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/test-isolation-check.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:754225) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/tmp-leak-pairing-check.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:754331) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/capability-catalog.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+task-contract-check: no violations.
+
+violations: 0 unique across 0 task(s); info findings (non-ratchet, pre-opt-in baseline): 2 — see --json for details
+subset scan (<task-file> args) — ratchet comparison skipped (it is only meaningful over the full store)
+strict-subset mode (scoped static-check tier) — task-file violations REPORTED + ledgered, NOT blocking; unrelated tasks are not scanned
+superseded-capability check: PASS — every superseded capability is removed from the executable layer and not taught (5 superseded)
+mirror-pair-drift-check: 0 pairs, 0 consistent / 0 drifted (0 allowed)
+mirror-pair-drift-check: PASS — every mirror pair matches or is allow-listed with an unchanged signature.
+(node:754145) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/it0-split-or-commit-check.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+worktree-namespace-literal-check: PASS — 1 double-quoted "quay-worktrees", at packages/quay/src/core/worktree-namespace.ts:46
+  advisory (unquoted, non-failing): 56 occurrence(s)
+    packages/quay/src/cli/driver.ts:164
+    packages/quay/src/cli/help.ts:892
+    packages/quay/src/core/goal-store-criterion-address.ts:77
+    packages/quay/src/core/worktree-namespace.ts:3
+    packages/quay/src/core/worktree-namespace.ts:6
+    packages/quay/src/core/worktree-namespace.ts:14
+    packages/quay/src/core/worktree-namespace.ts:17
+    packages/quay/src/core/worktree-namespace.ts:25
+    packages/quay/src/core/worktree-namespace.ts:40
+    packages/quay/src/driver-control.ts:48
+    packages/quay/src/driver-control.ts:50
+    packages/quay/src/driver-control.ts:51
+    packages/quay/src/observation.ts:873
+    packages/quay/src/observation.ts:1654
+    packages/quay/src/observation.ts:1657
+    packages/quay/src/observation.ts:1659
+    packages/quay/src/observation/liveness.ts:140
+    packages/quay/src/observation/liveness.ts:352
+    packages/quay/src/serve/feat/serve-task.ts:578
+    plugin/scripts/canonical-test-files.ts:49
+    plugin/scripts/canonical-test-files.ts:50
+    plugin/scripts/capability-catalog-declarations.json:62
+    plugin/scripts/capability-catalog-declarations.json:2573
+    plugin/scripts/checker-mutation-cases/fan-in-materialize-check.sh:28
+    plugin/scripts/checker-mutation-cases/worktree-namespace-literal-check.sh:3
+    plugin/scripts/checker-mutation-cases/worktree-namespace-literal-check.sh:10
+    plugin/scripts/design-evolution-readings.ts:236
+    plugin/scripts/design-evolution-readings.ts:240
+    plugin/scripts/design-evolution-readings.ts:246
+    plugin/scripts/design-evolution-readings.ts:248
+    plugin/scripts/design-evolution-readings.ts:312
+    plugin/scripts/fast-mode-telemetry.ts:110
+    plugin/scripts/fast-mode-telemetry.ts:112
+    plugin/scripts/fast-mode-telemetry.ts:269
+    plugin/scripts/fast-mode-telemetry.ts:295
+    plugin/scripts/fast-mode-telemetry.ts:538
+    plugin/scripts/fast-mode-telemetry.ts:729
+    plugin/scripts/fast-mode-telemetry.ts:750
+    plugin/scripts/fast-mode-telemetry.ts:754
+    plugin/scripts/fast-mode-telemetry.ts:755
+    plugin/scripts/fast-mode-telemetry.ts:788
+    plugin/scripts/fast-mode-telemetry.ts:2660
+    plugin/scripts/goal-driver.ts:3371
+    plugin/scripts/loop-shipping-exclusion-data.mjs:85
+    plugin/scripts/measure-trend-check.ts:129
+    plugin/scripts/ready-pool-check.ts:1585
+    plugin/scripts/resource-gate.sh:396
+    plugin/scripts/runner-static-gate.ts:428
+    plugin/scripts/suite-evidence-report.ts:953
+    plugin/scripts/suite-lpt-order.ts:54
+    plugin/scripts/worker-driver.ts:2107
+    plugin/scripts/worktree-namespace-literal-check.ts:2
+    plugin/scripts/worktree-namespace-literal-check.ts:10
+    plugin/scripts/worktree-namespace-literal-check.ts:13
+    plugin/scripts/worktree-namespace-literal-check.ts:21
+    plugin/scripts/worktree-process-reaper.ts:102
+PASS: delta bare-filename scan base=develop@8c3e2b81 changed=13(committed=13 untracked=0) scanned=3 refs=0 extra=0 ms=61 — no delta reference is in the dead set (after=15)
+NOT-EVALUATED: it0-split-or-commit-check --changed — no task file in this delta (base develop); nothing for the delta-scoped judgment to attribute (⛔ NOT conflated with PASS). The full-tier whole-store registration still runs at the full-suite gate.
+serve-binding-literal-check: PASS — 1 quoted bind default, at packages/quay/src/serve/view/serve-binding.ts:43 (SERVE_BINDING_FALLBACK); plugin/skills/drivers/SKILL.md carries the fallback host
+  advisory (allowlisted, non-failing): 6 occurrence(s)
+    packages/quay/src/core/config.ts:279
+    packages/quay/src/core/server-state.ts:216
+    packages/quay/src/domain/control-plane-http.ts:48
+    plugin/scripts/channel-probe-server.ts:236
+    plugin/scripts/develop-deliver-tgz.sh:608
+    plugin/scripts/server-partial-stop-verify.ts:423
+  advisory (unquoted, non-failing): 33 occurrence(s)
+registry-path-literal-check: PASS — 0 second copies of the registry path in plugin/scripts or packages/quay/src (pattern "plugin"\s*,\s*"scripts"\s*,\s*"runner-static-gate\.ts") — the only owner is REGISTRY_BASENAME/REGISTRY_REL_CANDIDATES in select-static-checks-for-touches.ts
+  advisory (data/prose mentions, non-failing): 103 occurrence(s)
+    packages/quay/src/core/goal-store.ts:1061
+    plugin/scripts/arch-coverage-report.ts:28
+    plugin/scripts/axis-generator.ts:212
+    plugin/scripts/capability-catalog-declarations.json:332
+    plugin/scripts/capability-catalog-declarations.json:417
+    plugin/scripts/capability-catalog-declarations.json:832
+    plugin/scripts/capability-catalog-declarations.json:1105
+    plugin/scripts/capability-catalog-declarations.json:1331
+    … 95 more (full list via --json)
+PASS: 无手搓「向上两级」仓根（扫了 497 个文件，均用 repoRoot() 或另有显式根通道）。
+test-impl-census: checked 1246 test files · clean 1246 · impl-deleted 0
+TOUCHES-ONE-ENTRY-ONE-PATH: 0 multi-path bullet(s) — every Touches bullet is single-path
+PASS — reattribution ratchet: 0 pure-S un-attributed test(s) (layer 1, blocking); 0 zombie entr(y|ies) (layer 3, blocking); 81 S-signal-multi un-attributed (layer 2, report-only)
+test-framework-policy-check — 1246 glob file(s), 33 exemption(s)
+PASS: every test file uses node:test or is a listed legacy exemption; exemption list is at/below the ratchet ceiling and did not grow; new files declare @test-group.
+host-parity-check — root: /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh
+  PASS           hostsJson.readable: 12 portable + 3 host-only skills declared
+  PASS           hosts.allDeclared: declared hosts: claude, codex, agy, codebuddy
+  PASS           skills.canonicalSource: 12/12 portable SKILL.md present under plugin/skills/
+  PASS           claude.packageFiles: manifest=true, .mcp.json=true
+  PASS           claude.skillsDelivered: 15/15 skills present
+  PASS           codex.skillsDeclaration: hosts.json hosts.codex.skills set="portable" packageRoot="skills"; include=12 portable package names; canonical plugin/skills partition 15/15
+  PASS           codex.exclusionsCarryReason: 3 host-only exclusions, each with a reason
+  PASS           codex.packageFiles: manifest=true, .mcp.json=true
+  PASS           codex.packageSkillsField: .codex-plugin/plugin.json skills="./skills/" (must be "./skills/" — hosts.codex.skills.packageRoot)
+  PASS           agy.packageFiles: manifest=true, mcp_config.json=true
+  PASS           agy.skillsDelivered: 12/12 skills in plugin/agy/skills/
+  PASS           codebuddy.packageFiles: plugin/codebuddy/mcp_config.json: strictJson=true, args=["~/.local/share/quay/quay.js","mcp"], portable stable dist=true, mcp subcommand=true, machine-absolute path=false; manifest .codebuddy-plugin/plugin.json: explicit ./skills/<name> array=true, entries=12 (declared 12); package-root .mcp.json same mcpServers.quay=true
+  PASS           codebuddy.skillsDelivered: hosts.codebuddy.skills={"set":"portable","delivery":"package","packageRoot":"skills"}; plugin/codebuddy/skills/ carries 12/12 declared skill(s)
+  PASS           codebuddy.roleInteractive: hosts.codebuddy.role="interactive" (must stay "interactive" — the skills run their serial fallbacks; no driver, no cross-session delivery)
+  PASS           skills.hostMappingCoversAllHosts: 12/12 portable skills map all 4 skill-delivering hosts (claude code, codex, agy, codebuddy)
+  PASS           agy.skillBodyLimit: all portable skills <= 24000 B
+  PASS           codex.runtimeClosure: portable skills (canonical source): 29 runtime reference(s) in 7 file(s) of 12 skill(s) resolve (0 published-form + 16 source-form)
+  PASS           agy.runtimeClosure: agy package skill entries: 29 runtime reference(s) in 7 file(s) of 12 skill(s) resolve (0 published-form + 16 source-form)
+  PASS           core.noAgyBranch: 0 agy/antigravity/codebuddy branch hits in Core (code positions + host-literal branch shapes)
+  PASS           docs.agentsMd: CLAUDE.md=true, AGENTS.md mentions Codex=true, agy=true, CodeBuddy=true
+  PASS           hosts.verifyEntryPoints: 4/4 verify entry points exist
+  PASS           cli.startDriversResolves: start-drivers resolves to /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/packages/quay/bin/quay.ts (exists=true, source source-tree)
+  PASS           cli.startDriversRejectsMissingEntry: fixture --cli /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/.quay/definitely-no-such-quay-cli.js ⇒ exit 3, report not-evaluated, named entry exists=false
+  PASS           docs.supportedHostPointers: 3/3 docs point at docs/references/host-onboarding-new-coding-agent.md, which is readable
+
+=== RESULT: COMPATIBLE (exit 0) ===
+  [HINT] tasks/exp5-M-ARCH-AUDIT-M155-EXPLORE.md: ## Touches 含目录级 tasks glob（gap-directory-level-tasks-touch-global-lock AC3 提示）：tasks/ —— 目录级条目在在飞期间与任何任务的 self-touch（C8 强制 tasks/<id>.md）相交 ⇒ 全局派发锁（实证 doc-lint 3h40m，发生率 45）。请枚举具体文件清单，或显式标注（已知全局锁）确认知晓。
+TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
+WARN: allowlisted plugin/scripts/driver-filters.ts: expected 2 hit(s), got 3 — review the allowlist (shrink it deliberately, never silently)
+PASS: no new task-file bypass — 45 hit(s), all within the allowlist
+tmp-leak-pairing-check — 1246 file(s), 0 unpaired mkdtemp result(s). PASS.
+  [PASS] I1: packages/quay/src/fan-in/ff-merge.ts code contains no 'full-suite.lock' read (ff 闸只读本任务 capture)
+  [PASS] I2: no full-suite.lock.<digit> literal nor FULL_SUITE_LOCK_<digit> variable in code across the surface (0 violations)
+  [PASS] I3: scripts/test.sh sources suite-slot-lib.sh; full-suite-runner.ts + worktree-process-reaper.ts import suite-lock-slots.ts (packages/quay/src/fan-in/ff-merge.ts covered by I1)
+  [PASS] I4: bash canonical suite_slot_count=1 == TS canonical suiteLockSlotCount=1 (file full-suite.lock.concurrency=1; env QUAY_MAX_CONCURRENT_SUITES=1)
+  [PASS] I5: 1/3 concurrent acquirers held a slot on the hermetic temp base (the probe's own S+2 acquirers only — external production holders are isolated and cannot be counted) — ≤ S=1 — slot exclusivity holds
+PASS — every suite-slot SSoT invariant holds (0 RED)
+target-identity-literal-check: PASS — 627 kernel file(s) scanned, 0 override-less identity literal(s)
+landing-target-check --gate — 3698 task(s) scanned; forward branch = develop (integration retired (AC48) — single-line develop-forward)
+  [匹配] tasks/gap-a1-freeze-unlanded-content-preserve.md:3 target=develop forward=develop title: c1c0aa41 A1 freeze 未落地修复——合入 develop 保内容（load-flake 任务缺失的最后一块）
+  [匹配] tasks/gap-ac194-bracket-filter-drops-offspine-landing-tip.md:39 target=develop forward=develop 4. `:746-749` 给这条过滤写的理由是「一次 ref-level 落地到 develop 必然让 T 成为 develop tip（spine 成员）」。**该前提被实测证伪，且不是边角情形**：develop reflog 最近
+  [排除-temporal] tasks/gap-ac194-bracket-filter-drops-offspine-landing-tip.md:57 target=develop forward=develop 6. 走 fan-in 落地 develop；落地后重跑判据并读台账尾。
+  [排除-negation] tasks/gap-ac259-reanchor-two-host-reverification-at-develop-version.md:57 target=develop forward=develop $ git show develop:plugin/VERSION              → 0.7.0            （并集尚未合入 develop）
+  [匹配] tasks/gap-ac281-develop-ci-test-job-wallclock-under-30s.md:126 target=develop forward=develop 3. ⇒ 也定下**验证顺序**：先在任务分支上把拆分/压实的改动验证到位，再一次性落地 develop 触发 CI，
+  [匹配] tasks/gap-ac322-goal-branch-catchup-landing-real-reading.md:25 target=develop forward=develop 判据（`goals/AC-322-追平-每次-goal-分支落地都包含其追平时刻的-develop.md`）要求**至少一个** `branch: true` 的 goal 有 ≥1 次「落地」——一个 `goal_ac` 指向该 goal
+  [排除-past] tasks/gap-ac349-forwarding-clause-survived-shim-deletion.md:57 target=develop forward=develop <!-- dedup-ref --> 已 ready 的 `gap-ac188-criterion-exec-paths-dead-and-carriers-frozen` 的 AC (e)/Touches 也点名 AC-349（它清扫 1
+  [排除-past] tasks/gap-ac903-retired-goal-active-ac-phantom-workable-spawn.md:57 target=develop forward=develop ② **收尾 AC-903（instance）**：其判据 exit 0 ⇒ 经 **goal store CLI** 写为终态 `achieved`（即驱动 pass 1 本会写下的那个值）：`quay goal write AC-903
+  [匹配] tasks/gap-bootstrap-land-ff-merge-executor-first.md:18 target=develop forward=develop 本任务落**执行器半边**（executor-first）：把 ff-merge.ts + worker-driver.ts 的 ff 步 import 改动落地 develop，**⛔ 不删 fan-in-ff-merge.sh**（ba
+  [排除-past] tasks/gap-dashboard-fanin-timestamp-timeline-anchor.md:51 target=develop forward=develop **追加发现（2026-09-06，AC7 自查后人复核发现——本任务的实现已合入 develop 且 AC1-AC7 曾全部勾选，
+  [排除-negation] tasks/gap-drift-check-only-looks-at-the-harmless-direction.md:29 target=master forward=develop 一度是 **`status: done`、8 条 AC 全未勾、分支未合入 master、worktree 已被移除**——
+  [排除-temporal] tasks/gap-executor-unsatisfiable-ac-unannotated-burns-rounds.md:15 target=develop forward=develop **机制**：fan-in 的 AC 完成闸（`plugin/scripts/fan-in-ac-completion-gate.ts`，与 worker-driver 的 AC 未全勾短路同源）规定：未勾项若全部带 `（待外部）` 标注则
+  [匹配] tasks/gap-executor-unsatisfiable-ac-unannotated-burns-rounds.md:19 target=develop forward=develop - 落地后才能满足：3 轮。逐字样本：`AC6 真实落地（合入 develop 并推送 yaleh 之后）：触发 Desktop Release…`；`落地后实测复查：sqlite3 … 里 agent 档不再增长`
+  [排除-temporal] tasks/gap-fan-in-delta-scope-doc-only-skip.md:21 target=develop forward=develop **问题**：`fan-in-execute.js` step2 的 delta 判定（`:86-89`）用 `git diff --name-only "$fork" $mergeTarget` 只看**本轮 fan-in 合并引入的 d
+  [匹配] tasks/gap-fan-in-merge-develop-derived-recompute-and-reason.md:19 target=develop forward=develop - **A（driver 对 derived 文件机械重算）——已退役**：step 2 冲突时，若全部冲突文件是 derived（`docs/proposals/quay-product-outline.md` §6 DELIVERY-I
+  [匹配] tasks/gap-fan-in-suite-skip-quoted-nonascii-doc-path.md:45 target=develop forward=develop **为什么不是 `gap-doc-surfaces-missing-meta-prefix` 的余波**：该任务（`9b12db8d0`，2026-10-23T18:38:40Z 落到 develop）刚把 `meta/` 加进 `DOC_
+  [排除-temporal] tasks/gap-frozen-violated-files-on-stale-verdict.md:52 target=develop forward=develop 5. 走 fan-in 落地 develop；落地后核 `git merge-base --is-ancestor <commit> develop` 为真。
+  [排除-past] tasks/gap-full-suite-runner-dedupe-memory-envelope-to-probe.md:15 target=develop forward=develop **本任务是人 2026-10-09 架构裁定（DIR-132）低算力优先链条的核实后发现**：`gap-effective-capacity-cgroup-cpu-memory-probe`（done）与 `gap-full-suite-
+  [排除-past] tasks/gap-full-suite-runner-dedupe-memory-envelope-to-probe.md:25 target=develop forward=develop 这条注释写在 `gap-full-suite-runner-memory-max-host-derived-envelope` 自己的实现里，承认自己是"临时内联实现"，并且**明确要求探测任务落地后必须替换**。探测任务（`gap-eff
+  [匹配] tasks/gap-goal-branch-catch-up-develop-at-landing.md:19 target=develop forward=develop **修法（方向，实现者可调）**：`plugin/scripts/worker-fan-in.ts` 的 fan-in 步骤 2（现为单个 `git merge <mergeTarget>`，约 `:1795`）在 `mergeTarget
+  [匹配] tasks/gap-goal-branch-unmerged-goal-912.md:3 target=develop forward=develop title: "goal-branch-unmerged GOAL-912: merge into develop went red — fix the
+  [匹配] tasks/gap-goal-filing-ledger-landing.md:38 target=develop forward=develop b. 机械路径再失败：用语义兜底 `Workflow({scriptPath: "<plugin>/workflows/fan-in-execute.js"})`（⛔ 不用 `name:`，M176），在 worktree 内完成 merg
+  [匹配] tasks/gap-goal918-throughput-ab-producer-binding.md:34 target=develop forward=develop - 主检出的生产载体（AC6）：只有在合入 develop、主检出追上 develop、AC-971 例程下一轮 due 之后才会带绑定，执行者不得替它提前声称，故标 `（待外部）`。
+  [排除-past] tasks/gap-inner-wakeup-heartbeat-refusal-shard-ci-red.md:61 target=develop forward=develop ⛔ 不要重开或重做那条任务的拆分工作——它已经落到 develop 了。
+  [排除-temporal] tasks/gap-instrument-decay-postlanding-two-rounds.md:18 target=develop forward=develop 主任务 `gap-instrument-decay-dedup-reader-round-log-path` 的实现已落地（提交 `d9610e05a`），但它的「真实落地」复查本质上是 **post-landing 观察**：合入后至少两
+  [排除-past] tasks/gap-instrument-decay-postlanding-two-rounds.md:22 target=develop forward=develop 1. 确认主任务已合入 develop（记录提交 sha 与时间）。
+  [排除-temporal] tasks/gap-osd-usd-cap-configurable-disable.md:50 target=develop forward=develop ——配置改动等代码合入 develop 后再做，避免「配置写了但代码不认」的在场≠在跑。
+  [排除-past] tasks/gap-ready-pool-taskworklanded-underdetects-prose-ac-merged-tasks.md:18 target=master forward=develop **证据（2026-08-05 17:0xZ 实测）**：web-board 任务实现已落地 master（`0950b0b6`/`fb1fd520`，12:0xZ merge，
+  [排除-temporal] tasks/gap-release-cut-test-clone-local-cross-device.md:20 target=develop forward=develop - 该测试 2026-09-24 17:04 由 `39df7b2ee`（release-cut: provision the worktree, tests, catalog declaration, SPEC pointer）落到 de
+  [排除-past] tasks/gap-slot-refill-clique-ignores-landed-touches.md:22 target=develop forward=develop 实现已合入 develop（ab689582）、round 157 全量绿验证，但其任务状态仍是 `ready`（未翻 done，
+  [匹配] tasks/gap-spec11-stage2-retest-with-concurrency.md:39 target=develop forward=develop 单位时间合入 develop 的任务数 vs **紧邻的前一个同长度窗口**。**「同窗重算」作废（manager 2026-08-13：
+  [匹配] tasks/gap-store-commit-propagation-log.md:16 target=develop forward=develop **本条是一条【追溯性记录】，工作已于 2026-09-09/10 完成并落地 develop，创建它是为了补上缺失的证据链，而非安排新工作。**
+  [匹配] tasks/gap-task-store-read-authority-develop-ref.md:3 target=develop forward=develop title: 读面权威落到 develop ref：task_get/task_list/goal 从 merge-target 读并带来源标记（人裁定 C=a）
+  [排除-temporal] tasks/gap-unchecked-item-multiline-annotation.md:27 target=develop forward=develop - `gap-adopted-orphan-reason-carries-fan-in-attribution`（创建提交 `c266bcad8`）的 DoD item 首行 `（待外部）合入 develop 后…`，注解落在续行；
+  [排除-temporal] tasks/gap-unchecked-item-multiline-annotation.md:34 target=develop forward=develop hit ["（待外部）合入 develop 后，下一次 anchor 自刷新/接管产生的 adopted-orphan 记录，`failure_reason`"]
+  [排除-temporal] tasks/gap-unchecked-item-multiline-annotation.md:60 target=develop forward=develop - 多行 item，首行有 after-landing 短语（“落地后/合入 develop 后”），**全条无注解** ⇒ 仍 `hit`（fail-closed 不放松）。
+  [匹配] tasks/gap-worker-prompt-fan-in-call-signature-placeholder.md:18 target=develop forward=develop (4) ff-merge to develop via the fan-in-execute workflow
+  [排除-temporal] tasks/gap-worktree-quay-snapshot-copies-multi-gb-ledgers.md:34 target=develop forward=develop 5. 若实现新增了 `plugin/scripts/*` 文件或需要改刷新调用点 `scripts/test.sh`，**在合入 develop 之前**先用 task_write 把该文件补进 `## Touches`（anti-drif
+  [排除-past] tasks/goal-035-merge-and-postmerge-verify.md:45 target=develop forward=develop 9. 生产生效面（读数，非结论）：记 `ps -eo pid,etimes,args` 里的 `serve` 与 driver anchor 行。本 goal 改的是**常驻 worker-driver** 的 `onWorkerFinis
+  [排除-past] tasks/goal-036-merge-and-postmerge-verify.md:45 target=develop forward=develop 9. 生产生效面（读数，非结论）：记 `ps -eo pid,etimes,args` 里的 `serve` 与 driver anchor 行。本 goal 改的是**常驻 worker-driver** 的派发环（`runResiden
+PASS — every declared landing target == forward branch 'develop' (0 violations)
+import-graph-check: files=761 edges=2408 (value 2193 / type 215)
+  valueSccs=0 typeSccs=0 reverseEdges=0
+  kernelChecked=true (violations=0)
+  notAnalyzed (tracked non-test, outside the node set — .js only now that .mjs is a node): js=10
+  retiredShimsChecked=true retiredShimHits=0
+  gateLayerChecked=true gateLayerViolations=0
+  baseline: {"valueSccs":0,"typeSccs":0,"reverseEdges":0}
+  headBaseline: {"valueSccs":0,"typeSccs":0,"reverseEdges":0}
+PASS — valueSccs=0 ≤ 0, typeSccs=0 ≤ 0, reverseEdges=0 ≤ 0 (headBaseline {"valueSccs":0,"typeSccs":0,"reverseEdges":0})
+sh-census-check: 149 tracked .sh · 21537 code lines · 57 with an embedded interpreter (6908 lines) · 7493 exception lines
+  duplicateCopies=0 symlinkedCopies=61 orphanCandidates=0 (static-basename-match)
+  embedded node+python3: 6141 lines  plugin/scripts/verify-deliver-coldstart.sh  [exception]
+  embedded node: 2115 lines  plugin/scripts/develop-deliver-tgz.sh
+  embedded node: 687 lines  scripts/test.sh
+  embedded python3: 424 lines  plugin/scripts/resource-gate.sh
+  embedded python3: 352 lines  plugin/scripts/process-budget.sh  [exception]
+  embedded node: 330 lines  plugin/scripts/sync-vendor.sh
+  embedded python3: 297 lines  plugin/scripts/supervisor-observe.sh  [exception]
+  embedded node: 290 lines  plugin/scripts/agy-stage1-selfcheck.sh
+  embedded node: 244 lines  plugin/scripts/closure-lag-check.sh
+  embedded python3: 233 lines  plugin/scripts/outer-tick-log-check.sh
+  embedded python3: 226 lines  plugin/scripts/observer-registry.sh
+  embedded node: 194 lines  plugin/scripts/send-keys-reliable.sh  [exception]
+  embedded node: 192 lines  plugin/scripts/supervisor-deliver.sh  [exception]
+  embedded node: 187 lines  test/cold-start-oneliner-e2e.sh
+  embedded node+python3: 179 lines  plugin/scripts/laydown-set-check.sh
+  baseline: {"embeddedInterpreterLines":6908,"duplicateCopies":0}
+  headBaseline: {"embeddedInterpreterLines":6908,"duplicateCopies":0}
+PASS — embeddedInterpreterLines=6908 ≤ 6908, duplicateCopies=0 ≤ 0 (headBaseline {"embeddedInterpreterLines":6908,"duplicateCopies":0})
+concurrency-literal-check --gate — 502 file(s) scanned, 22 concurrency literal(s)
+  [已声明例外] plugin/scripts/cross-project-dogfood-routine.ts:1207 (P4) maxClusters: cfg.maxClustersVerified, concurrency: 1, maxMs: cfg.maxWallMs, // concurrency-default-fallback: ONE verifie
+  [已声明例外] plugin/scripts/cross-project-dogfood-routine.ts:1251 (P4) maxClusters: 1, concurrency: 1, maxMs: cfg.maxWallMs, // concurrency-default-fallback: ONE refuter call at a time — the 
+  [已声明例外] plugin/scripts/driver-config.ts:21 (P1) export const DEFAULT_DRIVER_CAP = 5;
+  [已声明例外] plugin/scripts/driver-config.ts:261 (P1) export const DEFAULT_ROUTINE_QUOTA_WINDOW_MS = 24 * 60 * 60 * 1000;
+  [已声明例外] plugin/scripts/driver-config.ts:264 (P1) export const DEFAULT_ROUTINE_QUOTA_K = 3;
+  [已声明例外] plugin/scripts/driver-config.ts:268 (P1) export const DEFAULT_ROUTINE_QUOTA_GLOBAL_CEILING = 12;
+  [已声明例外] plugin/scripts/driver-filters.ts:644 (P1) export const RETRY_CAP_DEFAULT = 3;
+  [已声明例外] plugin/scripts/fast-mode-telemetry.ts:2020 (P1) export const SLOT_STATUS_CAP_DEFAULT = 3;
+  [已声明例外] plugin/scripts/goal-driver.ts:169 (P1) export const GOAL_SPAWN_CAP_DEFAULT = 3;
+  [已声明例外] plugin/scripts/laydown-set-check.sh:213 (P2) ( cd "$ROOT" && env -u NODE_TEST_CONTEXT node --test --test-concurrency=1 "${TESTS[@]}" ) >"$log" 2>&1
+  [已声明例外] plugin/scripts/meta-driver.ts:4940 (P4) const driven = await driveItems(root, effective.autoDrive, readings, { cap: 1, dryRun, at });
+  [已声明例外] plugin/scripts/meta-driver.ts:4944 (P4) const decided = await fileDecisions(root, effective.decisions, readings, records, { cap: 2, dryRun, at });
+  [已声明例外] plugin/scripts/open-semantic-discovery-routine.ts:4463 (P4) maxClusters: config.maxClustersVerified, concurrency: 1, maxMs: config.maxWallMs, // concurrency-default-fallback: ONE v
+  [已声明例外] plugin/scripts/open-semantic-discovery-routine.ts:4573 (P4) maxClusters: 1, concurrency: 1, maxMs: config.maxWallMs, strategy: "default", onlyCluster: 1, // concurrency-default-fal
+  [已声明例外] plugin/scripts/open-semantic-discovery-routine.ts:4665 (P4) maxClusters: 1, concurrency: 1, maxMs: config.maxWallMs, strategy: "default", onlyCluster: 1, // concurrency-default-fal
+  [已声明例外] plugin/scripts/outer-driver.ts:104 (P4) effectiveCap: typeof j.effective_cap === "number" ? j.effective_cap : (typeof j.cap === "number" ? j.cap : 0), // concur
+  [已声明例外] plugin/scripts/outer-driver.ts:107 (P4) occupiedSlots: typeof j.occupied_slots === "number" ? j.occupied_slots : 0, // concurrency-default-fallback: parse fallb
+  [已声明例外] plugin/scripts/pool-quality-judge.ts:376 (P4) const analysis = analyzeTasks({ tasksDir: path.join(root, "tasks"), root, cap: 5 });
+  [已声明例外] plugin/scripts/slot-refill.ts:180 (P1) export const RED_BACKLOG_CAP_DEFAULT = 2; // concurrency-default-fallback: red-window throttle (narrows the dispatch cap
+  [已声明例外] plugin/scripts/slot-refill.ts:194 (P1) export const FF_STARVATION_CAP_DEFAULT = 1; // concurrency-default-fallback: ff-starvation relief throttle (k≥3 → no com
+  [已声明例外] plugin/scripts/slot-refill.ts:195 (P1) export const FF_STARVATION_CAP_K2 = 2; // concurrency-default-fallback: ff-starvation relief throttle (k=2 → mild, not a
+  [已声明例外] plugin/scripts/task-semantic-routine.ts:140 (P1) export const DEFAULT_MAX_CONCURRENCY = 2;
+PASS — every concurrency literal is at a QUAY_MAX_* definition point or a declared fallback (0 violations)
+test-isolation-check — 1246 glob file(s), 16 current violation(s) [fixed-path-write=7 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
+  experiments/quay-perpetual-stream/test/vmeta-lag-check.test.mjs:fixed-path-write  (line 229) const tmp = path.join(__dirname, "..", "fixtures", "vmeta", ".tmp-empty-na.md");
+  packages/quay-native/test/adversarial-eval.test.mjs:fixed-path-write  (line 26) const tasksDir = path.join(__dirname, ".tmp-adversarial-eval-test");
+  packages/quay-native/test/adversarial-eval.test.mjs:process-exit-1  (line 194) process.exit(1);
+  packages/quay-native/test/cas-write.test.mjs:process-exit-1  (line 222) process.exit(1);
+  packages/quay-native/test/compound-gate-recursive.test.mjs:fixed-path-write  (line 22) const tasksDir = path.join(__dirname, ".tmp-compound-gate-recursive-test");
+  packages/quay-native/test/compound-gate.test.mjs:fixed-path-write  (line 19) const tasksDir = path.join(__dirname, ".tmp-compound-gate-test");
+  packages/quay-native/test/edit-validation.test.mjs:fixed-path-write  (line 21) const tasksDir = path.join(__dirname, ".tmp-edit-validation-test");
+  packages/quay-native/test/edit-validation.test.mjs:process-exit-1  (line 83) process.exit(1);
+  packages/quay-native/test/lock.test.mjs:fixed-path-write  (line 16) const tasksDir = path.join(__dirname, ".tmp-lock-test");
+  packages/quay-native/test/lock.test.mjs:process-exit-1  (line 98) process.exit(1);
+  packages/quay-native/test/yaml-frontmatter-colon.test.mjs:fixed-path-write  (line 23) const tasksDir = path.join(__dirname, ".tmp-yaml-colon-test");
+  packages/quay-native/test/yaml-frontmatter-colon.test.mjs:process-exit-1  (line 232) process.exit(1);
+  plugin/test/runner-grouping-flags-only.test.mjs:spawns-test-sh  (line 55) const r = spawnSync("bash", [testSh, ...args], { cwd: repoRoot, encoding: "ut...
+  plugin/test/runner-grouping-serial-anti-stomp.test.mjs:spawns-test-sh  (line 57) const r = spawnSync("bash", [testSh, ...args], { cwd: repoRoot, encoding: "ut...
+  plugin/test/select-tests-for-touches.test.mjs:spawns-test-sh  (line 99) return spawnSync("bash", [TEST_SH, ...args], {
+  plugin/test/test-coverage-check.test.mjs:spawns-test-sh  (line 124) const listOut = spawnSync("bash", ["scripts/test.sh", "--group", "product,eng...
+PASS: all 16 violation(s) are baselined in plugin/test-isolation-violations.txt; the list can only get SHORTER (no additions, no growth, no stale entries).
+test-group-downgrade-check — @test-group downgrade guard (baseline 8ea050c7, 1246 glob file(s))
+PASS: no test file was moved out of the default {product,engine} set without a commit-message reason.
+test-group-downgrade-check — @test-group downgrade guard (baseline 8ea050c7, 1246 glob file(s))
+PASS: no test file was moved out of the default {product,engine} set without a commit-message reason.
+test-file-snapshot: OK — baseline intact; 158 addition(s) since baseline
+test-file-snapshot: additions:
+  + packages/quay-native/test/gate-self-touch.test.mjs
+  + packages/quay-native/test/task-dedup-preflight.test.mjs
+  + packages/quay/test/build-entry-guard.test.mjs
+  + packages/quay/test/cli-run-result-emitter.test.mjs
+  + packages/quay/test/criterion-capability.test.mjs
+  + packages/quay/test/domain-layer.test.mjs
+  + packages/quay/test/gap-webui-long-range-timeline-window.test.mjs
+  + packages/quay/test/goal-policy.test.mjs
+  + packages/quay/test/kernel-json-escape.test.mjs
+  + packages/quay/test/mcp-server-bootstrap.test.mjs
+  + packages/quay/test/mcp-stdout-purity.test.mjs
+  + packages/quay/test/profiles-carrier.test.mjs
+  + packages/quay/test/serve-live-format-hhmm-single-source.test.mjs
+  + packages/quay/test/serve-sessions-spawn.test.mjs
+  + plugin/test/ac350-criterion-paths.test.mjs
+  + plugin/test/ac978-throughput-round-immediate-visibility.test.mjs
+  + plugin/test/ac978-throughput-round-witness.test.mjs
+  + plugin/test/ac979-carrier-measurement-witness.test.mjs
+  + plugin/test/agy-recover-dispatch-live.test.mjs
+  + plugin/test/agy-stage1-adapter.test.mjs
+  + plugin/test/anchor-refresh-routine-inflight.test.mjs
+  + plugin/test/argv-record-lib.test.mjs
+  + plugin/test/bookkeeping-queue-strand-recovery.test.mjs
+  + plugin/test/build-memory-scope-contract.test.mjs
+  + plugin/test/c-quote-path-emitters.test.mjs
+  + plugin/test/canonical-json-lib.test.mjs
+  + plugin/test/ci-bounded-concurrency.test.mjs
+  + plugin/test/claim-overlap-race.test.mjs
+  + plugin/test/claim-protocol-concurrency.test.mjs
+  + plugin/test/claim-protocol-owner-fencing.test.mjs
+  + plugin/test/claim-protocol-shadow.test.mjs
+  + plugin/test/codebuddy-host-cli-lib.test.mjs
+  + plugin/test/codebuddy-plugin-package.test.mjs
+  + plugin/test/codebuddy-skill-delivery-probe.test.mjs
+  + plugin/test/codebuddy-stage1-adapter.test.mjs
+  + plugin/test/codex-plugin-package.test.mjs
+  + plugin/test/codex-recover-dispatch-live.test.mjs
+  + plugin/test/coldstart-carrier-routine.test.mjs
+  + plugin/test/coldstart-warmup-carrier.test.mjs
+  + plugin/test/dispatch-gap-profile.test.mjs
+  + plugin/test/driver-anchor-kind-heartbeat.test.mjs
+  + plugin/test/driver-anchor-restart-policy.test.mjs
+  + plugin/test/driver-filters-retry-cap.test.mjs
+  + plugin/test/driver-watch-scope.test.mjs
+  + plugin/test/early-gate-boundary.test.mjs
+  + plugin/test/execute-skill-size.test.mjs
+  + plugin/test/execution-throughput-profile.test.mjs
+  + plugin/test/fan-in-admission-bounded-by-suite-slots.test.mjs
+  + plugin/test/fan-in-critical-path.test.mjs
+  + plugin/test/fan-in-validated-candidate.test.mjs
+  + plugin/test/first-json-object-mirror.test.mjs
+  + plugin/test/full-suite-runner-help.test.mjs
+  + plugin/test/full-suite-runner-provider-home-isolation.test.mjs
+  + plugin/test/full-suite-runner-terminal-inert-dimension.test.mjs
+  + plugin/test/gap-routine-semantic-dedup-scan-fmtnum-sentinel-formatter-pair.test.mjs
+  + plugin/test/gap-routine-semantic-dedup-scan-nonempty-string-or-null.test.mjs
+  + plugin/test/goal-ac-carrier-gate-postrule.test.mjs
+  + plugin/test/goal-ac-carrier-gate.test.mjs
+  + plugin/test/goal-criteria-parallel-ab.test.mjs
+  + plugin/test/goal-driver-achieved-failing-scope-fact.test.mjs
+  + plugin/test/goal-driver-achieved-in-scope-no-owner.test.mjs
+  + plugin/test/goal-driver-s20.test.mjs
+  + plugin/test/goal-driver-s21.test.mjs
+  + plugin/test/goal-gap-filing-dedup-deadend.test.mjs
+  + plugin/test/goal-outcome-continue-budget-escalation.test.mjs
+  + plugin/test/goal-outcome-contradicted-achieved.test.mjs
+  + plugin/test/goal-outcome-disposition-consumer.test.mjs
+  + plugin/test/goal-ring-stop-cooperation.test.mjs
+  + plugin/test/goal-store-declaim-activation-gate.test.mjs
+  + plugin/test/goal918-carrier-criteria-three-state.test.mjs
+  + plugin/test/goal920-prompt-schema-single-definition.test.mjs
+  + plugin/test/goal920-report-carrier.test.mjs
+  + plugin/test/goal920-report-stale-namespace.test.mjs
+  + plugin/test/host-doctor.test.mjs
+  + plugin/test/host-parity-check.test.mjs
+  + plugin/test/host-readiness-probe.test.mjs
+  + plugin/test/host-skill-mapping.test.mjs
+  + plugin/test/init-skill-size.test.mjs
+  + plugin/test/literal-checker-main-template.test.mjs
+  + plugin/test/long-term-guarantee-goal-store-coverage-check.test.mjs
+  + plugin/test/loop-section-config.test.mjs
+  + plugin/test/meta-driver-autodrive-goal-ac.test.mjs
+  + plugin/test/meta-driver-goal-outcome-disposition-reading.test.mjs
+  + plugin/test/meta-driver-pending-adjudication-reading.test.mjs
+  + plugin/test/meta-parking-readings.test.mjs
+  + plugin/test/model-batch-inventory.test.mjs
+  + plugin/test/oom-classify.test.mjs
+  + plugin/test/probe-primitives.test.mjs
+  + plugin/test/probe-write-guard-concurrent-writer.test.mjs
+  + plugin/test/profiles-upgrade-roles.test.mjs
+  + plugin/test/publish-dist-branch.test.mjs
+  + plugin/test/quality-gate-driver-force-due.test.mjs
+  + plugin/test/quay-recover-dispatch-contract.test.mjs
+  + plugin/test/quay-report-claude-map-reduce-replay.test.mjs
+  + plugin/test/quay-report-claude-map-reduce.test.mjs
+  + plugin/test/quay-report-incremental.test.mjs
+  + plugin/test/quay-report-latest-complete-only.test.mjs
+  + plugin/test/quay-report-map-reduce-replay.test.mjs
+  + plugin/test/quay-report-preview-snapshot-revisions.test.mjs
+  + plugin/test/quay-report-preview-ui.test.mjs
+  + plugin/test/quay-report-preview.test.mjs
+  + plugin/test/quay-report-run-recovery.test.mjs
+  + plugin/test/quay-report-snapshot.test.mjs
+  + plugin/test/quay-report-webui-citations.test.mjs
+  + plugin/test/quay-report-webui-contract.test.mjs
+  + plugin/test/quay-report-webui-window.test.mjs
+  + plugin/test/quay-semantic-fingerprint.test.mjs
+  + plugin/test/quay-semantic-section-contract.test.mjs
+  + plugin/test/quay-semantic-store-replay.test.mjs
+  + plugin/test/quay-state-paths.test.mjs
+  + plugin/test/ready-pool-apply-memo.test.mjs
+  + plugin/test/ready-pool-apply-overhead-ab-refresh-routine.test.mjs
+  + plugin/test/ready-pool-apply-overhead-ab.test.mjs
+  + plugin/test/ready-pool-starvation.test.mjs
+  + plugin/test/report-promotion-single-rule.test.mjs
+  + plugin/test/report-refresh-routine.test.mjs
+  + plugin/test/report-state-vocabulary.test.mjs
+  + plugin/test/report-synthesizer-role.test.mjs
+  + plugin/test/resource-gate-hermeticity.test.mjs
+  + plugin/test/resource-gate-suite-admission.test.mjs
+  + plugin/test/role-carrier-criterion-address-check.test.mjs
+  + plugin/test/routine-driver-consistency.test.mjs
+  + plugin/test/routine-round-cli.test.mjs
+  + plugin/test/seeded-rng-single-source.test.mjs
+  + plugin/test/semantic-coldstart-plane.test.mjs
+  + plugin/test/semantic-extractor-role.test.mjs
+  + plugin/test/semantic-report-plane-baseline.test.mjs
+  + plugin/test/semantic-warmup-batching.test.mjs
+  + plugin/test/semantic-warmup-coordinator-resume.test.mjs
+  + plugin/test/semantic-warmup-drain.test.mjs
+  + plugin/test/semantic-warmup-global-concurrency.test.mjs
+  + plugin/test/semantic-warmup-lifecycle.test.mjs
+  + plugin/test/semantic-warmup-multi-workspace.test.mjs
+  + plugin/test/semantic-warmup-priority-resume.test.mjs
+  + plugin/test/shell-exec-bench.test.mjs
+  + plugin/test/shipped-set.test.mjs
+  + plugin/test/shipped-shell-reachability.test.mjs
+  + plugin/test/start-drivers-cli-tiers.test.mjs
+  + plugin/test/static-gate-ci-scope.test.mjs
+  + plugin/test/stdout-pipe-exit-guard.test.mjs
+  + plugin/test/suite-default-host-share.test.mjs
+  + plugin/test/suite-evidence-report.test.mjs
+  + plugin/test/suite-round-memory-projection-check.test.mjs
+  + plugin/test/suite-two-slot-canary.test.mjs
+  + plugin/test/task-body-by-id.test.mjs
+  + plugin/test/task-semantic-demand-assembly.test.mjs
+  + plugin/test/task-semantic-routine-checkpoint.test.mjs
+  + plugin/test/task-semantic-routine-locks.test.mjs
+  + plugin/test/task-semantic-routine.test.mjs
+  + plugin/test/task-store-read-authority.test.mjs
+  + plugin/test/throughput-ab-carrier-invalidation-on-ac-status.test.mjs
+  + plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs
+  + plugin/test/throughput-ab-probe-routine.test.mjs
+  + plugin/test/throughput-ab-refresh-routine-goal-outcome-staleness.test.mjs
+  + plugin/test/throughput-ab-refresh-routine.test.mjs
+  + plugin/test/throughput-ab-refresh-stop-observance.test.mjs
+  + plugin/test/throughput-ab.test.mjs
+  + plugin/test/workspace-driver-reconciliation.test.mjs
+PASS: no checked-in-tree writes: 1802 write-verb call(s) across 2 executed input(s), 0 inside the tree — delta against develop (2 of 13 delta path(s) judged; unchanged test files are NOT judged by --changed)
+scripts/test.sh: prebuilt-dist source=unknown fresh
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/quay-e3-cli-adr001-tasks-oD39py, ADRs from /tmp/quay-suite-602197-BdEwjC/adr, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/quay-e3-cli-adr001-tasks-oD39py, ADRs from /tmp/quay-suite-602197-BdEwjC/adr, meta from /tmp/quay-suite-602197-BdEwjC/meta
+✔ E3: listGates() includes 'adr-001' (15.957358ms)
+✔ E3: adr-001 gate fails-closed when the ADR does not exist (27.021841ms)
+✔ E3: adr-001 gate fails-closed when the real ADR-001 is not accepted (simulated via a fixture dir) (1.652482ms)
+✔ E3: adr-001 gate fails-closed when the real ADR-001 has no enforcement command (simulated via fixture) (0.777562ms)
+✔ E3 A2: the REAL ADR-001 gate PASSes against the real repo's own scripts/ (conforming, B7's own domain) (99.783774ms)
+✔ E3 A2: a violating load-bearing-scripts tree makes the gate FAIL (fixture-pinned, both directions) (38.932673ms)
+✔ E3 A2: a conforming fixture tree makes the SAME mechanism PASS (fixture-pinned, both directions) (37.479837ms)
+✔ E3 A3: 'quay gate --list' includes adr-001 (114.299006ms)
+✔ E3 A1/A3: 'quay gate <task> --gate adr-001' end-to-end PASSes against the real ADR-001/B7 and appends a real GateEvent (525.778956ms)
+✔ E3 A4: 'quay-native adr list --applies-to <path>' surfaces ADR-001 for an in-scope path (72.123109ms)
+✔ E3 A4: 'quay-native adr list --applies-to <path>' excludes ADR-001 for an out-of-scope path (68.446605ms)
+✔ ADR-007: enforcement runs a live instrument — exit 2 ⇒ gate does not pass, reason names NOT-EVALUATED (222.932125ms)
+✔ VALID_ADR_STATUSES is the decision lifecycle (no 'done') (1.321309ms)
+✔ write rejects an id not matching ^ADR-NNN (0.827861ms)
+✔ write rejects status:'done' and any non-ADR status (0.343012ms)
+✔ write accepts each valid decision status and round-trips (25.181843ms)
+✔ get returns a decision view-model with NO parent/children/role (anti-conflation) (6.368621ms)
+✔ get returns null for a missing id (2.487642ms)
+✔ supersedes / superseded-by / tags round-trip (8.258957ms)
+✔ list filters by status and by tag; empty dir → [] (15.787141ms)
+✔ reserved future fields (applies-to, enforcement) round-trip verbatim (forward-compat) (8.083021ms)
+✔ a title/slug change keeps the same id file (no orphan) (7.556744ms)
+✔ get()/list() surface appliesTo/enforcement from frontmatter (E3, view-model extension) (3.730793ms)
+✔ get()/list() default appliesTo/enforcement safely when absent (6.673785ms)
+✔ list({ appliesTo }) filters to ADRs whose applies-to glob-matches the given path (9.89785ms)
+✔ AC1: list() returns the remaining ADRs when one matched file has no frontmatter (0.992586ms)
+✔ AC2: listWithMalformed() enumerates the bad file with the parser's own error (0.577186ms)
+✔ AC3: bidirectional negative control — inject ⇒ N-1 good + 1 malformed; remove ⇒ N-1 good + 0 (1.549734ms)
+✔ AC4: a real READ failure still throws — never an empty listing / all-malformed (0.427ms)
+✔ AC4: an unreadable carrier FILE still throws (a read failure is not a parse failure) (1.092594ms)
+quay adr new: --title <title> is required
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-req-tasks-wa7hfK, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-req-adr-64aQcm, meta from /tmp/quay-suite-602197-BdEwjC/meta
+Error: invalid ADR id "DEC-1": must match ADR-NNN (>=3 digits)
+    at Object.adrWrite (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/packages/quay/dist/quay.js:36589:26)
+    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+    at async withProvider.providerId (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/packages/quay/dist/quay.js:36849:17)
+    at async withProvider (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/packages/quay/dist/quay.js:36770:12)
+    at async Object.handleAdr (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/packages/quay/dist/quay.js:36843:5)
+    at async run (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/packages/quay/dist/quay.js:74296:5)
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-tasks-VHcxQF, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-adr-V5BoMM, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-tasks-VHcxQF, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-adr-V5BoMM, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-tasks-VHcxQF, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-adr-V5BoMM, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-tasks-VHcxQF, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-adr-V5BoMM, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-tasks-VHcxQF, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-adr-V5BoMM, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-tasks-VHcxQF, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-adr-V5BoMM, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-tasks-VHcxQF, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-adr-V5BoMM, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-tasks-VHcxQF, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-adr-V5BoMM, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-tasks-VHcxQF, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-flow-adr-V5BoMM, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-sep-tasks-OP1X9t, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-sep-adr-9dbl6r, meta from /tmp/quay-suite-602197-BdEwjC/meta
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-cli-sep-tasks-OP1X9t, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-cli-sep-adr-9dbl6r, meta from /tmp/quay-suite-602197-BdEwjC/meta
+✔ adr new requires a valid id and a --title (384.977718ms)
+✔ adr new → show → list; accept flips status; supersede links both (2066.599835ms)
+✔ ADRs never pollute `quay task list` (board separation) (453.96146ms)
+quay mcp: aggregating enabled providers [native] (default: native)
+quay-native mcp: serving tasks from /tmp/quay-suite-602197-BdEwjC/adr-mcp-tasks-jeITzQ, ADRs from /tmp/quay-suite-602197-BdEwjC/adr-mcp-adr-QoNPPJ, meta from /tmp/quay-suite-602197-BdEwjC/meta
+✔ adr_write → adr_get → adr_list through Core MCP (278.763232ms)
+✔ adr_write invalid status → isError through Core MCP (1.726479ms)
+✔ adr_get unknown → isError (1.404017ms)
+✔ M172 (DIR-108): marketplace.json is valid JSON and lists the quay plugin pointing at the built dist-plugin branch (1.100564ms)
+✔ neither marketplace entry carries a `version` — the field is read by nothing, so it must not come back (0.261264ms)
+✔ plugin.json is valid JSON; skills auto-discover (no commands[]); the 15 bundled skill directories exist on disk (1.629852ms)
+✔ M143: plugin.json declares agents[] with quay-task (0.194546ms)
+✔ gap-quay-task-consolidated-subagent: tools[] is exactly the 9 MCP verbs + Read, no Bash/Write/Edit/Grep/Glob (0.39592ms)
+✔ gap-quay-task-consolidated-subagent: description carries the explicit background-invocation instruction (0.304413ms)
+✔ gap-quay-task-consolidated-subagent: body is a substantive operating procedure, not a stub (0.148226ms)
+✔ .mcp.json declares the quay MCP server via ${CLAUDE_PLUGIN_ROOT}-relative args (0.117337ms)
+✔ execute skill is single-sourced: byte-identical to packages/quay-native's own shipped copy (0.240155ms)
+✔ shipped schema-check modules are byte-identical to their exp5 canonical source, modulo attribution-only sanitization (0.678144ms)
+✔ no shipped/foreign-workspace-facing file leaks this repo's own experiments/quay-perpetual-stream path or "exp5" label (1.498785ms)
+✔ M136 (DIR-070-A): sync-vendor.sh --check dynamic scanning verifies all managed files with no hardcoded lists (106.051908ms)
+✔ routines skill (M140) has zero experiment-layer references (0.273523ms)
+✔ loop-driver skill (DIR-042-B) has zero research-layer references (VT/value-ledger/checkpoints/experiments/**) (0.297523ms)
+✔ DIR-070-B: all 8 new gate scripts + wrappers present in plugin/scripts/ (0.160537ms)
+✔ DIR-070-B: all .sh wrappers are executable (0.099358ms)
+✔ DIR-070-B: .sh wrappers runnable (exit 2 for missing args, not ENOTFOUND) (6.275774ms)
+✔ DIR-070-B: all 5 gates runnable via quay gate --gate <name> (resolution check) (3.756812ms)
+✔ DIR-070-B: universal-gate plugin files (4 of 5) have zero exp5/experiment-path references (0.618045ms)
+✔ DIR-070-C: all 9 new gate scripts + wrappers present in plugin/scripts/ (0.165517ms)
+✔ DIR-070-C: all .sh wrappers are executable (0.109458ms)
+✔ DIR-070-C: .sh wrappers runnable (exit 2 for missing args, not ENOTFOUND) (9.062139ms)
+✔ DIR-070-C: Tier-B gates registered in .quay/config.yml (0.381071ms)
+✔ DIR-070-C: Tier-B plugin copies have zero exp5/experiment-path references (0.43024ms)
+✔ M143: plugin/workflows/ exists with the surviving JS workflow files (0.108678ms)
+✔ M143: plugin/gate-scripts/ is RETIRED and ARCHIVED — not in the tree, not laid down by quay-init (0.238814ms)
+✔ M143: plugin/sync.sh exists and is executable (0.160947ms)
+✔ M143: init skill has zero research-layer references (VT/value-ledger/checkpoints/experiments/**) (0.154866ms)
+✔ M143: the surviving workflow files live ONLY in plugin/workflows/ — the .claude/workflows/ second copy is retired (0.099377ms)
+✔ M179 (DIR-070-F): quay-native-methodology plugin skill exists with its 4 named reference files (single source after .claude/skills/ retirement) (0.075888ms)
+✔ M179 (DIR-070-F): quay-webui-bootstrap-methodology plugin skill exists with its 2 named reference files (single source after .claude/skills/ retirement) (0.076328ms)
+✔ M179 (DIR-070-F): the .claude/skills/ second copies are retired (archived, not deleted) (0.092598ms)
+✔ M179 (DIR-070-F): quay-core-bootstrap-methodology is explicitly out of scope — no plugin/skills/ mirror exists (0.047249ms)
+✔ M120: .mcp.json invokes the bundled vendor/quay/dist/quay.js, never a .ts entrypoint (0.131457ms)
+✔ M172 (DIR-108): the vendored dist bundle is a gitignored local build artifact (not git-tracked), and carries the createRequire banner (15.351952ms)
+✔ M120: the stale raw bin/ + src/ vendor copies are gone (replaced by the bundle) (0.198315ms)
+✔ M120: package-lock.json is gone and package.json is slimmed (no runtime dependencies) (0.189536ms)
+✔ plain-run-has-no-recovery-record (26.108951ms)
+✔ interrupted-run-resumes-with-recovery (49.683332ms)
+✔ live-executor-is-not-resumed (149.062996ms)
+✔ terminal-run-is-never-resumed (165.202819ms)
+✔ recovery-survives-finalise (49.180954ms)
+✔ quarantine-is-a-named-write-once-fact (35.920103ms)
+✔ quarantine-requires-a-named-reason (35.63329ms)
+(node:801515) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/read-probe-spec.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+AC2 readings: [{"round":1,"orphanId":"rep-20261221T142530Z-44989e","newRunId":"rep-20261221T142530Z-29eb1e","before":["rep-20261221T142530Z-44989e"],"after":[],"reason":"interrupted run rep-20261221T142530Z-44989e could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace"},{"round":2,"orphanId":"rep-20261221T142530Z-79d3ae","newRunId":"rep-20261221T142530Z-8fb79a","before":["rep-20261221T142530Z-79d3ae"],"after":[],"reason":"interrupted run rep-20261221T142530Z-79d3ae could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace"},{"round":3,"orphanId":"rep-20261221T142530Z-238a6c","newRunId":"rep-20261221T142530Z-e5533e","before":["rep-20261221T142530Z-238a6c"],"after":[],"reason":"interrupted run rep-20261221T142530Z-238a6c could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace"}]
+✔ A — plugin/probes/report-refresh.md is TRACKED, parses, and names the standing producer + carrier (12.0022ms)
+✔ B — the production assembly puts report-refresh into the driver's table, resolving the SAME producer (30.189776ms)
+✔ C — one round of the table's entry installs the carrier in a workspace that never ran a report (323.920691ms)
+✔ C2 — a manual report run (no schedule behind it) installs a carrier that declares NO cadence (20.454453ms)
+✔ D — negative control: with no tracked demand the routine is absent from the table and no carrier appears (1.28281ms)
+✔ E — enabled:false records not-evaluated:disabled and writes no carrier (1.663651ms)
+✔ F — an empty task store yields a carrier with FALSE readings ⇒ the round is failed (the attempt is recorded) (237.69746ms)
+✔ G — a fresh evaluated:true carrier reports current and leaves its bytes untouched (252.482066ms)
+✔ H — a fresh carrier that declares no cadence is refreshed in the SAME round (≠ read as current) (288.693181ms)
+✔ report-refresh forceDue forces a round when the carrier is unbound (487.126487ms)
+✔ J — a failed refresh does not consume the producer-change bypass (495.393365ms)
+✔ stale-producer-carrier-is-not-current (501.439753ms)
+✔ matching-producer-carrier-stays-current (250.098321ms)
+✔ two-consecutive-refreshes-both-recovered (479.166342ms)
+✔ AC1 — an un-resumable orphan is quarantined by name and the SAME call still writes a run (245.39874ms)
+✔ AC1-negative — when the NEW run also fails, the Fact names BOTH failures (95.586353ms)
+✔ AC2 — three rounds, three un-resumable orphans: the interrupted set does NOT grow (788.009015ms)
+✔ AC2-throwing-resume — a resume that THROWS is still terminalised (no permanent orphan) (270.795629ms)
+AC3 readings: {"call1":{"runId":"rep-20261221T142531Z-1f0752","phase":"running","interrupted":1},"call2":{"disposition":{"runId":"rep-20261221T142531Z-1f0752","disposition":"resumed","reason":null,"quarantinePath":null},"phase":"succeeded","interrupted":0,"newRunId":"rep-20261221T142531Z-b267e2"}}
+✔ AC3 — a round abandoned by the caller-side stop grace leaves NO permanent orphan (658.18387ms)
+ℹ tests 99
+ℹ suites 0
+ℹ pass 99
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5762.809009
+tmp-root-telemetry: root=/tmp/quay-suite-602197-BdEwjC created=3 reaped=3 leaked=0 evaluated=true

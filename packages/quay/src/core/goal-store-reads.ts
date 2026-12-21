@@ -10,9 +10,7 @@
 // own id-safety gate (the same one `write` uses) — passing both explicitly keeps the ONE
 // definition instead of re-deriving either.
 
-import fs from "node:fs";
-import path from "node:path";
-import { parseFrontmatter, fileNameForId, walkCarrierStore } from "./frontmatter-store-base.ts";
+import { parseFrontmatter, fileNameForId, walkCarrierStore, getCarrierById } from "./frontmatter-store-base.ts";
 import { isGoalId, type GoalFilter, type GoalFrontmatter, type GoalViewModel } from "./goal-store-types.ts";
 import { ledgerEvidenceMap, type LedgerEvidence } from "./goal-store-ledger.ts";
 import { readGoalStalenessIndex } from "./goal-staleness.ts";
@@ -148,19 +146,18 @@ function annotateGoalStaleness(all: GoalViewModel[], goalDir: string): void {
   }
 
   function get(id: string): GoalViewModel | null {
-    assertSafeId(id);
-    const file = fileNameForId(goalDir, id);
-    if (!file) return null;
-    const p = path.join(goalDir, file);
-    const { frontmatter, body } = parseFrontmatter(fs.readFileSync(p, "utf8"));
-    let updatedAt: number | undefined;
-    try {
-      updatedAt = fs.statSync(p).mtimeMs;
-    } catch { /* omit */ }
-    const vm = toViewModel(frontmatter as GoalFrontmatter, body, ledgerEvidenceMap(goalDir), updatedAt);
-    // Same derived judgment `list()` attaches, for the single-record reader (goal_get / `goal show`
-    // / write()'s own return) — ⛔ no second implementation, `annotateGoalStaleness` is the ONE.
-    annotateGoalStaleness([vm], goalDir);
+    const vm = getCarrierById<GoalViewModel>(id, {
+      dir: goalDir,
+      assertSafeId,
+      parse: parseFrontmatter,
+      toViewModel: (frontmatter, body, updatedAt) =>
+        toViewModel(frontmatter as GoalFrontmatter, body, ledgerEvidenceMap(goalDir), updatedAt),
+    });
+    if (vm) {
+      // Same derived judgment `list()` attaches, for the single-record reader (goal_get / `goal show`
+      // / write()'s own return) — ⛔ no second implementation, `annotateGoalStaleness` is the ONE.
+      annotateGoalStaleness([vm], goalDir);
+    }
     return vm;
   }
 

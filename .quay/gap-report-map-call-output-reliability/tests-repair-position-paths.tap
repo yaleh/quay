@@ -1,0 +1,82 @@
+TAP version 13
+# Subtest: A the default production adapter resolves launchArgv and sends the prompt on stdin
+ok 1 - A the default production adapter resolves launchArgv and sends the prompt on stdin
+  ---
+  duration_ms: 17.739186
+  type: 'test'
+  ...
+# Subtest: B/C the served model comes off the stream (not the argv alias) and usage is a real reading or null
+ok 2 - B/C the served model comes off the stream (not the argv alias) and usage is a real reading or null
+  ---
+  duration_ms: 9.949488
+  type: 'test'
+  ...
+# Subtest: D five distinct rejections — missing result, is_error, max-turns, truncated, schema-invalid
+ok 3 - D five distinct rejections — missing result, is_error, max-turns, truncated, schema-invalid
+  ---
+  duration_ms: 0.623325
+  type: 'test'
+  ...
+# Subtest: E the adapter spawns the host with the prompt on stdin, retries a failed shard, and names the terminal
+ok 4 - E the adapter spawns the host with the prompt on stdin, retries a failed shard, and names the terminal
+  ---
+  duration_ms: 2.515641
+  type: 'test'
+  ...
+# Subtest: H a PARSE failure is repaired by a prompt that NAMES it, and the repaired answer is cached under the SAME inputKey
+ok 5 - H a PARSE failure is repaired by a prompt that NAMES it, and the repaired answer is cached under the SAME inputKey
+  ---
+  duration_ms: 1.541634
+  type: 'test'
+  ...
+# Subtest: H2 a repair that never converges stays a NAMED failure — never an empty claims array
+ok 6 - H2 a repair that never converges stays a NAMED failure — never an empty claims array
+  ---
+  duration_ms: 0.515008
+  type: 'test'
+  ...
+# Subtest: J a claim cites its 0-based POSITION; an out-of-range position is a NAMED rejection, never a clamp
+ok 7 - J a claim cites its 0-based POSITION; an out-of-range position is a NAMED rejection, never a clamp
+  ---
+  duration_ms: 0.281244
+  type: 'test'
+  ...
+# Subtest: J2 a FABRICATED unitId is corrected by the repair arm, and the fabricated attempt stays on the ledger
+ok 8 - J2 a FABRICATED unitId is corrected by the repair arm, and the fabricated attempt stays on the ledger
+  ---
+  duration_ms: 0.404571
+  type: 'test'
+  ...
+# Subtest: K TIMEOUT and parseability are TWO independent paths — a timeout retries the SAME prompt, a parse failure the repair prompt
+ok 9 - K TIMEOUT and parseability are TWO independent paths — a timeout retries the SAME prompt, a parse failure the repair prompt
+  ---
+  duration_ms: 0.82953
+  type: 'test'
+  ...
+# Subtest: F the shard cache is the resume key: same snapshot reuses, a different snapshot reuses nothing
+ok 10 - F the shard cache is the resume key: same snapshot reuses, a different snapshot reuses nothing
+  ---
+  duration_ms: 0.971787
+  type: 'test'
+  ...
+# Subtest: F2 the service runs the REAL adapter shape: modelCalls>0, served model + usage recorded, then a resume run reuses every shard
+ok 11 - F2 the service runs the REAL adapter shape: modelCalls>0, served model + usage recorded, then a resume run reuses every shard
+  ---
+  duration_ms: 34.35703
+  type: 'test'
+  ...
+# Subtest: G a model run whose launcher host is unavailable FAILS by name (never a silent deterministic report)
+ok 12 - G a model run whose launcher host is unavailable FAILS by name (never a silent deterministic report)
+  ---
+  duration_ms: 2.950752
+  type: 'test'
+  ...
+1..12
+# tests 12
+# suites 0
+# pass 12
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 370.723144

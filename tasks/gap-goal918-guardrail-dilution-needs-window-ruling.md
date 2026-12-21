@@ -2,7 +2,7 @@
 id: gap-goal918-guardrail-dilution-needs-window-ruling
 title: AC-973 四条护栏的分子已无可修来源：转绿只剩固定候选臂窗口里的稀释（回归护栏需 landed ≥167 / +65），需要人裁定「等稀释 /
   重锚窗口 / 修正回归口径 / supersede」
-status: needs-human
+status: superseded
 labels:
   - gap
   - throughput
@@ -10,6 +10,14 @@ parent: null
 children: []
 extra:
   schema: execution
+  superseded: true
+  superseded_at: 2026-12-22
+  superseded_reason: GOAL-918 AC-973 已由稀释转绿：.quay/throughput-ab.json generatedAt
+    2026-12-21T13:38:54Z，guardrails.satisfied=true（firstLandingRate -0.63pp /
+    P95 0% / regression -2.35pp / human +0.24pp），AC-973 criterion
+    2026-12-21T16:47Z exit 0；任务 AC1 要求复现 exit 1 已不可满足。处置：等稀释（option
+    1）已实现；不改窗口/阈值/读侧口径。
+  actorKind: mcp
 goal_ac: AC-973
 ---
 ## Finding

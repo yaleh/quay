@@ -355,6 +355,26 @@ import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
 // touches-parser single source, so a `(delete)`-tagged touch (whose absence from the landing ref is
 // the DESIRED end state) is excluded from the veto below.
 import { parseTouchEntriesWithTags } from "./touches-parser.ts";
+// THE blob-OID persistent cache — ONE implementation, now in the kernel
+// (tasks/gap-task-read-authority-ref-batch-reread-per-page AC4): the task store's read face
+// re-derived the same blobs on every query because this cache was not reachable from `packages/**`.
+// Both read faces now import it forward (`plugin/` → `packages/`). ⛔ The wrappers in the cache
+// section below are DELEGATIONS, not copies: grep that section for `renameSync` /
+// `execFileSync("git"` and you find none.
+import {
+  blobCacheDir,
+  blobCacheFile,
+  loadBlobParseCache,
+  writeBlobCacheJson,
+  // ⛔ `readVersionedCacheJson`, NOT `readBlobCacheJson`: this cache dir holds three payloads and
+  // only the store cache is `entries`-shaped. The backoff state (`{v,key,streak,at,report}`) and the
+  // history index (`{v,refOid,commits,byPath}`) are versioned JSON with their OWN shapes — reading
+  // them through the blob-cache reader made every one of them `corrupt`, so `backoff.mode` was
+  // always `full` (plugin/test/ready-pool-check-git-exec-count.test.mjs AC2/AC3/AC5 red).
+  readVersionedCacheJson,
+  listRefTaskBlobs as listRefTaskBlobsShared,
+  resolveCommitOid,
+} from "../../packages/quay/src/kernel/git-blob-parse-cache.ts";
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 // GIT SUBPROCESS ACCOUNTING (tasks/gap-anchor-polling-git-fork-storm)
@@ -3440,6 +3460,11 @@ export function judgeBodyFreshness({ root, id, ref, lastRecords, headOid = undef
 // changed").
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 
+// ── THE cache primitives now live in the kernel (tasks/gap-task-read-authority-ref-batch-reread-per-page)
+// ⛔ Unchanged on purpose: the cache DIRECTORY (`<git-common-dir>/quay-ready-pool-cache/`, see the
+// kernel module's header for the two load-bearing reasons), the file names, and the payload version —
+// renaming any of them would orphan the cache that already exists on every machine.
+
 const RPC_CACHE_VERSION = 1;
 const RPC_STORE_CACHE_FILE = "ready-pool-store-cache.json";
 const RPC_HISTORY_CACHE_FILE = "ready-pool-history-cache.json";
@@ -3460,73 +3485,33 @@ export function rpcCacheEnabled() {
 }
 
 // The cache lives in the repo's GIT DIR (`<git-common-dir>/quay-ready-pool-cache/`), not in `.quay/`.
-// Two reasons, both load-bearing:
-//   1. It keeps the WORKING TREE CLEAN. `.quay/` files are gitignored ONE BY ONE, so a new carrier
-//      there shows up as an untracked `?? .quay/` until someone edits .gitignore — which is a real
-//      behaviour change for every consumer that reads `git status --porcelain` (two existing tests
-//      assert the fixture tree is clean after a promotion, and both went red on exactly this).
+// Two reasons, both load-bearing (the full argument is in the kernel module's header — the cache
+// location is ONE decision, not two):
+//   1. It keeps the WORKING TREE CLEAN (a new `.quay/` carrier shows up as `?? .quay/` until
+//      someone edits .gitignore, which is a real behaviour change for every `git status --porcelain`
+//      consumer).
 //   2. It is the right home semantically: the cache is keyed by GIT OBJECT IDENTITY, which lives in
 //      that same git dir. Worktrees share the common dir, so a worktree cache-hits on the entries the
-//      main checkout parsed (the object store is shared) — which is what object-addressed caching means.
+//      main checkout parsed — which is what object-addressed caching means.
 // Non-git root (or no common dir) ⇒ null ⇒ every caller takes the uncached path.
-const _gitCacheDirs = new Map(); // root -> dir | null (memoized; one `rev-parse` per process at most)
-function rpcCacheDir(root) {
-  if (_gitCacheDirs.has(root)) return _gitCacheDirs.get(root);
-  let dir = null;
-  try {
-    const out = gitExec("common-dir", ["-C", root, "rev-parse", "--git-common-dir"], {
-      encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    if (out) {
-      dir = path.join(path.resolve(root, out), "quay-ready-pool-cache");
-      fs.mkdirSync(dir, { recursive: true });
-    }
-  } catch { dir = null; }
-  _gitCacheDirs.set(root, dir);
-  return dir;
-}
-
-/** Cache file path under the git dir, or null when the root is not a git work tree (uncached). */
-function rpcCacheFile(root, name) {
-  const dir = rpcCacheDir(root);
-  return dir ? path.join(dir, name) : null;
-}
+const rpcCacheDir = blobCacheDir;
+const rpcCacheFile = blobCacheFile;
 
 /** Read a cache file, returning null on ANY doubt (absent / unreadable / corrupt / version drift).
- *  缺值 = 未查 (硬规则 6): a miss must be a miss, never a partially-believed structure. */
+ *  缺值 = 未查 (硬规则 6): a miss must be a miss, never a partially-believed structure.
+ *  ⛔ The DISTINCT failure state is kept by the kernel implementation (`lastBlobCacheReading()`);
+ *  this legacy wrapper folds it to null because its callers' contract is "miss or value".
+ *  ⛔ GENERIC reader: this function serves the backoff state and the history index as well as the
+ *  store cache — only the store cache is `entries`-shaped, so the `entries` requirement must NOT be
+ *  applied here (a distinct payload shape read as `corrupt` silently disables the backoff). */
 function readCacheJson(file) {
-  try {
-    const text = fs.readFileSync(file, "utf8");
-    const parsed = JSON.parse(text);
-    if (!parsed || parsed.v !== RPC_CACHE_VERSION) return null;
-    parsed._bytes = text.length; // the ON-DISK size, for the self-healing cap check (never re-serialized to measure)
-    return parsed;
-  } catch {
-    return null;
-  }
+  return readVersionedCacheJson(file, RPC_CACHE_VERSION).value;
 }
 
 /** Write a cache file atomically (tmp + rename) so a concurrent reader never sees a half-written
  *  file; every failure is swallowed — losing the cache costs time, never correctness. */
 function writeCacheJson(file, obj) {
-  writeCacheJsonSerialized(file, JSON.stringify(obj));
-}
-
-/** As `writeCacheJson`, for a payload already serialized (the store cache measures its own encoded
- *  size against the cap, so it must not be stringified twice). */
-function writeCacheJsonSerialized(file, text) {
-  try {
-    const dir = path.dirname(file);
-    // The cache dir is `<git-common-dir>/quay-ready-pool-cache/` (see rpcCacheDir — NOT `.quay/`,
-    // which is gitignored file-by-file and would dirty the working tree). rpcCacheDir already created
-    // it, so this is the belt-and-braces path for a caller that ever passes a cache file directly.
-    // Created only when missing (never `recursive` blindly: a recursive mkdir under a /proc-style path
-    // hangs), and a failure here just means no cache, never a wrong answer.
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${file}.tmp.${process.pid}`;
-    fs.writeFileSync(tmp, text);
-    fs.renameSync(tmp, file);
-  } catch { /* fail-soft: the uncached path is always available */ }
+  writeBlobCacheJson(file, obj);
 }
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -3681,6 +3666,19 @@ export function computeChangeKey(root, { develop = "develop", integration = "int
   return { key, probes };
 }
 
+/** A cheap signature of a key SET (not its values) — used to skip rewriting a multi-MB cache file
+ *  whose entry set did not change, and as the fail-soft fallback for the backoff change key.
+ *  Order-independent (keys are sorted) so a readdir ordering change is not mistaken for a content
+ *  change. (The blob-cache store cache has its own copy of this hash inside the kernel module — it
+ *  is not importable from here without also exporting the cache's private shape; this one's only
+ *  remaining caller is the backoff key.) */
+function keySetSignature(keys) {
+  const sorted = [...keys].sort();
+  let h = 0;
+  for (const k of sorted) for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) | 0;
+  return `${sorted.length}:${h}`;
+}
+
 /** Read the persisted backoff state (absent/corrupt ⇒ null — 缺值 = 未查). */
 export function readBackoffState(root) {
   const file = rpcCacheFile(root, RPC_BACKOFF_FILE);
@@ -3706,54 +3704,20 @@ export function refreshClockFields(report, root, { develop = "develop", integrat
   return report;
 }
 
-/** A cheap signature of a key SET (not its values) — used to skip rewriting a multi-MB cache file
- *  whose entry set did not change. Order-independent (keys are sorted) so a readdir ordering change
- *  is not mistaken for a content change. */
-function keySetSignature(keys) {
-  const sorted = [...keys].sort();
-  let h = 0;
-  for (const k of sorted) for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) | 0;
-  return `${sorted.length}:${h}`;
-}
-
 /** `{ id -> blobOid }` for `tasks/*.md` at `ref`, in ONE `git ls-tree -r` pass. This is the CHEAP half
  *  of the ref read: it NAMES the content (measured 28 ms for 2,141 files) without reading a single
  *  blob (5,100 ms), which is what lets the store cache be keyed by blob OID instead of by ref tip —
  *  so a develop advance only invalidates the blobs that commit actually changed. Returns null on any
- *  git failure (caller falls back to the uncached batched read). */
+ *  git failure (caller falls back to the uncached batched read).
+ *  ⛔ DELEGATION: the implementation is the kernel's (shared with the task store's read face). The
+ *  `tasks/` relative dir is this caller's workspace convention, so it stays named here. */
 export function listRefTaskBlobs(root, ref) {
-  try {
-    const out = gitExec("ls-tree-tasks", ["-C", root, "ls-tree", "-r", ref, "tasks/"], {
-      encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
-    });
-    const map = new Map();
-    for (const line of out.split("\n")) {
-      // Default ls-tree line: `<mode> blob <oid>\t<path>`.
-      const tab = line.indexOf("\t");
-      if (tab === -1) continue;
-      const meta = line.slice(0, tab).split(/\s+/);
-      if (meta[1] !== "blob") continue;
-      const p = line.slice(tab + 1);
-      if (!p.startsWith("tasks/") || !p.endsWith(".md")) continue;
-      map.set(p.slice("tasks/".length, -".md".length), meta[2]);
-    }
-    return map;
-  } catch {
-    return null;
-  }
+  return listRefTaskBlobsShared(root, "tasks", ref);
 }
 
-/** `git rev-parse --verify <ref>^{commit}` → OID, or null. */
-function resolveCommitOid(root, ref) {
-  try {
-    const out = gitExec("resolve-oid", ["-C", root, "rev-parse", "--verify", "-q", `${ref}^{commit}`], {
-      encoding: "utf8", timeout: 30_000, stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return out || null;
-  } catch {
-    return null;
-  }
-}
+/** `git rev-parse --verify <ref>^{commit}` → OID, or null. ⛔ DELEGATION (kernel implementation —
+ *  the history cache's tip resolver and the blob cache's ref resolver are the same git question). */
+// `resolveCommitOid` is imported from the kernel at the top of this file.
 
 /** Is `a` an ancestor of (or equal to) `b`? Guards the incremental history merge: a `A..B` range only
  *  yields a correct SUPERSET-union when everything A contributed is still reachable from B. A rewritten
@@ -3780,7 +3744,13 @@ function isAncestorCommit(root, a, b) {
  *  Aliasing guard: two ids whose files are byte-identical share one blob OID and therefore one parsed
  *  object. `analyzeTasks` stamps `id`/`status`/`parent` onto the objects it is handed, so a shared
  *  object would make the last id win — the first holder keeps the object, every later one gets a clone.
- *  (Measured on the real store: 0 such pairs; the guard is there so a future one cannot corrupt.) */
+ *  (Measured on the real store: 0 such pairs; the guard is there so a future one cannot corrupt.)
+ *
+ *  ⛔ DELEGATION (tasks/gap-task-read-authority-ref-batch-reread-per-page AC4): the cache mechanism
+ *  (OID listing, batched read, union policy, byte cap, eviction, atomic write) lives ONCE in
+ *  `packages/quay/src/kernel/git-blob-parse-cache.ts`, shared with the task store's read face. What
+ *  stays here is the only thing that is this caller's: its file name, its kill-switch/cap knobs, and
+ *  its `parseTask` projection. */
 export function loadParsedTaskStoreAtRef(root, ref, ids) {
   const uncached = () => {
     const out = new Map();
@@ -3790,78 +3760,24 @@ export function loadParsedTaskStoreAtRef(root, ref, ids) {
   if (!rpcCacheEnabled() || ids.length === 0) return uncached();
   const blobs = listRefTaskBlobs(root, ref);
   if (!blobs) return uncached();
-
   const file = rpcCacheFile(root, RPC_STORE_CACHE_FILE);
   if (!file) return uncached();
-  const prev = readCacheJson(file);
-  const prevEntries = (prev && prev.entries) || {};
-
-  const out = new Map();
-  const keep = {};                 // oid -> parseTask output (what gets written back)
-  const oidOf = new Map();         // id -> oid, for the ids the ref carries
-  const missing = [];              // ids whose blob content is not in the cache yet
-  for (const id of ids) {
-    const oid = blobs.get(id);
-    if (!oid) continue;            // not at the ref ⇒ caller falls back to the working tree
-    oidOf.set(id, oid);
-    const hit = prevEntries[oid];
-    if (hit) { out.set(id, hit); keep[oid] = hit; } else { missing.push(id); }
-  }
-
-  if (missing.length > 0) {
-    for (const [id, text] of readTaskFilesAtRefBatch(root, ref, missing)) {
-      const parsed = parseTask(text);
-      out.set(id, parsed);
-      keep[oidOf.get(id)] = parsed;
-    }
-  }
-
-  // De-alias shared blobs (see the doc comment).
-  const firstHolder = new Map();   // oid -> id
-  for (const id of [...out.keys()]) {
-    const oid = oidOf.get(id);
-    if (firstHolder.has(oid)) out.set(id, structuredClone(out.get(id)));
-    else firstHolder.set(oid, id);
-  }
-
-  // KEEP THE UNION, not just this poll's ids. Pruning to this poll's ids is only equivalent when the
-  // caller always names the whole store — a caller that names a SUBSET (a scoped analysis, a test, an
-  // experiment) would then evict the other entries and force the next full poll to re-read them all.
-  // The union also makes the cache monotone in the useful direction: the blobs a store has ever had
-  // stay parsed. Growth is bounded by BYTES instead (see below), so an unbounded-entry-set cache
-  // cannot accumulate — and a normal poll, which re-keeps everything it reads, never trips the cap.
-  const union = { ...prevEntries, ...keep };
-  const entries = Object.keys(union);
-  const maxBytes = rpcStoreCacheMaxBytes();
-  // Write when the entry set changed, OR when the file is already over the cap and something is
-  // droppable. The second arm makes the cap SELF-HEALING: without it a file that grew past the cap
-  // would stay there until the next unrelated write, and every poll in between would keep re-reading
-  // it. Read off the recorded size, so the check costs nothing.
-  const overCap = (prev?._bytes ?? 0) > maxBytes;
-  if (missing.length > 0 || keySetSignature(entries) !== prev?.sig || (overCap && entries.length > Object.keys(keep).length)) {
-    const payload = { v: RPC_CACHE_VERSION, sig: keySetSignature(entries), entries: union };
-    // SIZE CAP: over the cap, drop the entries this poll did NOT use (oldest insertion first — JSON
-    // preserves insertion order for string keys). Never drops an entry this poll asked for: a poll
-    // whose own set exceeds the cap leaves the file over the cap, which is the correct trade (a
-    // slightly fat cache beats a poll that cannot answer). Dropped in CHUNKS sized from the measured
-    // average entry — deleting one entry per re-stringify would be O(n²) on a multi-MB file.
-    let serialized = JSON.stringify(payload);
-    if (serialized.length > maxBytes) {
-      const dropped = Object.keys(union).filter((oid) => !keep[oid]);
-      let taken = 0;
-      while (serialized.length > maxBytes && taken < dropped.length) {
-        const avg = Math.max(1, Math.ceil(serialized.length / Math.max(1, Object.keys(union).length)));
-        const need = Math.ceil((serialized.length - maxBytes) / avg);
-        const chunk = Math.max(1, Math.min(need, dropped.length - taken));
-        for (let i = 0; i < chunk; i++) delete union[dropped[taken++]];
-        serialized = JSON.stringify({ v: RPC_CACHE_VERSION, sig: payload.sig, entries: union });
-      }
-      payload.sig = keySetSignature(Object.keys(union));
-      serialized = JSON.stringify({ v: RPC_CACHE_VERSION, sig: payload.sig, entries: union });
-    }
-    writeCacheJsonSerialized(file, serialized);
-  }
-  return out;
+  return loadBlobParseCache(
+    {
+      gitRoot: root,
+      relTasksDir: "tasks",
+      ref,
+      ids,
+      cacheFileName: RPC_STORE_CACHE_FILE,
+      version: RPC_CACHE_VERSION,
+      enabled: rpcCacheEnabled(),
+      maxBytes: rpcStoreCacheMaxBytes(),
+      parse: parseTask,
+      // `analyzeTasks` stamps fields onto the objects it is handed (see the aliasing guard above).
+      clone: structuredClone,
+    },
+    blobs,
+  );
 }
 
 /** History index (`{commits: Map<hash,{hash,parents,subject,paths:Set}>, byPath: Map<path,Set<hash>>}`,

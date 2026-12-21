@@ -17,6 +17,7 @@ import {
   type ParkedUnparkState,
   type ParkingRecheck,
   type ParkingState,
+  type TerminalMarker,
 } from "./needs-human-parking-recheck.ts";
 
 // ── 停放读数（gap-meta-scanparkingboard）─────────────────────────────────────────────────────────
@@ -52,6 +53,14 @@ export interface ParkedUnparkArm extends ParkingArmBase {
   parkedTotal: number | null;
   reportedPassed: number | null;
   entries: ParkedUnparkEntry[] | null;
+  /** PARKED 标记残留在 **terminal** 任务（`done`/`superseded`）上的人群。生产方把它**计入
+   *  `parked_total`** 但⛔ 不给判定（没有人能再解停一个永远不会被派发的任务，见
+   *  `needs-human-parking-recheck.ts` 的 ARM 2 头注释）。本层必须原样带出这一维：
+   *  ① 丢掉它 ⇒ `parkedTotal` 与四态计数之和对不上账（本任务缺陷：parkedTotal=9、四态和=2、
+   *     7 条残留不可见）；② `counts["not-evaluated"]===0` 于是读作「9 条全判过了」，而实际有 7 条
+   *     从未被判定。`evaluated:false` 时该字段为 **null**（⛔ 不填 `[]`：空数组与「没有残留」同形，
+   *     硬规则 3b）。 */
+  terminalMarkers: TerminalMarker[] | null;
 }
 
 /** needs-human 人群（ARM 1，同一个载体的另一半）。两臂一起消费：只接一臂就是把「读数没人读」这个
@@ -113,6 +122,17 @@ function readParkedEntry(raw: unknown): ParkedUnparkEntry | null {
     output: strOrNull(r.output),
     note: strOrNull(r.note),
   };
+}
+
+/** 载体里一条 terminal marker（PARKED 残留在 done/superseded 任务上）→ 本层形状。缺 `id` 或缺
+ *  非空 `status` ⇒ null（该臂整臂不可信：一条点不出名字的残留与「没有残留」同形，硬规则 3b）。 */
+function readTerminalMarker(raw: unknown): TerminalMarker | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.id === "string" ? r.id.trim() : "";
+  const status = typeof r.status === "string" ? r.status.trim() : "";
+  if (id === "" || status === "") return null;
+  return { id, status };
 }
 
 /** 载体里一条 needs-human 条目 → 本层形状。`currentHits` 逐条保留（判定要能被人复查，⛔ 只留计数）。 */
@@ -179,22 +199,45 @@ function parkingFromCarrier(root: string, nowMs: number):
     const counts = readFourStateCounts(pw.counts, PARKED_COUNT_KEYS);
     if (counts === null) return { ok: false, problem: "carrier parked arm lacks the four-state counts" };
     if (!Array.isArray(pw.entries) || !Array.isArray(pw.tasks)) return { ok: false, problem: "carrier parked arm lacks entries/tasks arrays" };
+    // ⛔ 残留人群**不是可选维**：生产方的 `parked_total = 四态分区 + terminal_markers`，所以一个
+    // 不点名残留的载体**无法对账**。缺这一维 ⇒ 整臂「读不懂」，⛔ 不默认成 `[]`——那会把「载体
+    // 没带这一维」伪装成「没有残留」（硬规则 3b/6；正是本任务要消灭的缺陷形态）。
+    if (!Array.isArray(pw.terminal_markers)) return { ok: false, problem: "carrier parked arm lacks the terminal_markers population" };
     const entries: ParkedUnparkEntry[] = [];
     for (const e of pw.entries) { const one = readParkedEntry(e); if (one === null) return { ok: false, problem: "carrier parked arm has an unreadable entry" }; entries.push(one); }
     for (const e of pw.tasks) { if (readParkedEntry(e) === null) return { ok: false, problem: "carrier parked arm has an unreadable task entry" }; }
+    const terminalMarkers: TerminalMarker[] = [];
+    for (const e of pw.terminal_markers) {
+      const one = readTerminalMarker(e);
+      if (one === null) return { ok: false, problem: "carrier parked arm has an unreadable terminal marker" };
+      terminalMarkers.push(one);
+    }
     // 计数必须与上报清单自洽：`reported_passed` 与 entries 长度不一致 ⇒ 载体不是这一版写出来的。
     const reported = numOrNull(pw.reported_passed);
     if (reported !== null && reported !== entries.length) {
       return { ok: false, problem: `carrier parked arm is self-inconsistent (reported_passed=${reported} but entries=${entries.length})` };
     }
+    // 对账（本任务的判据）：`parked_total` 必须 = 四态计数之和 + 残留条数。二者不等 ⇒ 载体自相矛盾
+    // （有人把残留从总数里抹掉，或把未判定折进四态），整臂不可信；⛔ 不让一个对不上账的读数冒充合格。
+    const parkedTotal = numOrNull(pw.parked_total);
+    if (parkedTotal === null) return { ok: false, problem: "carrier parked arm lacks a numeric parked_total" };
+    const judged = Object.values(counts).reduce((a, b) => a + b, 0);
+    if (parkedTotal !== judged + terminalMarkers.length) {
+      return {
+        ok: false,
+        problem:
+          `carrier parked arm is not reconcilable (parked_total=${parkedTotal} but four-state counts sum to ${judged}` +
+          ` + ${terminalMarkers.length} terminal marker(s))`,
+      };
+    }
     parked = {
       evaluated: true, reason: null, source: "carrier", carrierProblem: null, ...time,
-      counts, parkedTotal: numOrNull(pw.parked_total), reportedPassed: reported, entries,
+      counts, parkedTotal, reportedPassed: reported, entries, terminalMarkers,
     };
   } else {
     parked = {
       evaluated: false, reason: strOrNull(pw.reason) ?? "carrier parked arm is not evaluated", source: "carrier", carrierProblem: null,
-      ...time, counts: null, parkedTotal: null, reportedPassed: null, entries: null,
+      ...time, counts: null, parkedTotal: null, reportedPassed: null, entries: null, terminalMarkers: null,
     };
   }
 
@@ -241,6 +284,8 @@ function parkingFromLiveScan(root: string, nowMs: number, carrierProblem: string
       parkedTotal: scan.parked.evaluated === true ? scan.parked.parked_total : null,
       reportedPassed: scan.parked.evaluated === true ? scan.parked.reported_passed : null,
       entries: scan.parked.evaluated === true ? scan.parked.entries : null,
+      // 回退路径同样带出残留人群（硬规则 5b：⛔ 只修载体那一臂等于把兄弟实例留在原地）。
+      terminalMarkers: scan.parked.evaluated === true ? scan.parked.terminal_markers : null,
     },
     needsHuman: {
       evaluated: scan.evaluated === true,
@@ -270,13 +315,13 @@ export function collectParkingReadings(
     } catch (e) {
       const reason = `${fromCarrier.problem}; live scan failed (${(e as Error).message})`;
       return {
-        parked: { ...unevaluatedArm(reason, fromCarrier.problem), counts: null, parkedTotal: null, reportedPassed: null, entries: null },
+        parked: { ...unevaluatedArm(reason, fromCarrier.problem), counts: null, parkedTotal: null, reportedPassed: null, entries: null, terminalMarkers: null },
         needsHuman: { ...unevaluatedArm(reason, fromCarrier.problem), counts: null, needsHumanTotal: null, reportedStale: null, stale: null },
       };
     }
   }
   return {
-    parked: { ...unevaluatedArm(fromCarrier.problem, fromCarrier.problem), counts: null, parkedTotal: null, reportedPassed: null, entries: null },
+    parked: { ...unevaluatedArm(fromCarrier.problem, fromCarrier.problem), counts: null, parkedTotal: null, reportedPassed: null, entries: null, terminalMarkers: null },
     needsHuman: { ...unevaluatedArm(fromCarrier.problem, fromCarrier.problem), counts: null, needsHumanTotal: null, reportedStale: null, stale: null },
   };
 }

@@ -1,7 +1,7 @@
 ---
 id: gap-ready-supply-profile
 title: P0 READY-SUPPLY-PROFILE：idle slot-hours 分解与 ready 供给/并发匹配
-status: ready
+status: done
 labels:
   - gap
   - investigation

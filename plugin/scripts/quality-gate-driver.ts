@@ -74,6 +74,10 @@ import {
   type RoutineRunContext,
   type RoutineSpec,
 } from "./driver-runtime.ts";
+// 例程轮的在飞影子（gap-meta-deciderefreshdefer）：例程轮的 `run()` 不留 dispatch 记录 ⇒ anchor 的
+// AC-184 自刷新看不到它们。本文件是 quality / goal / meta **三个例程型 kind 共用**的常驻循环，因此在
+// `runRoutineWithWatchdog` 这一处接线即可覆盖三者（⛔ 不在每个 kind 里各写一份）。
+import { clearRoutineRoundInflight, markRoutineRoundInflight } from "./driver-shared.ts";
 // B15 判词聚合的单一实现（ADR-033：判定用 agent、聚合用 JS 算术）。⛔ 不复制一份平行版本——
 // should-remove → remove-or-rescope 的路由表只有一个（pool-quality-judge.ts actionFor）。
 // 判词载体的写端也在此单一真相源（appendQualityRound / buildQualityRoundRecord）——driver 与
@@ -4178,14 +4182,37 @@ async function runRoutineWithWatchdog(
   ctx: { halted: boolean },
   watchdogMs: number,
   stop?: RoutineStopCooperation,
+  inflight?: { root: string; kind: string },
 ): Promise<RoutineRunOutcome> {
   const ac = new AbortController();
   const runCtx: RoutineRunContext = stop ? { ...ctx, signal: ac.signal } : ctx;
+  // ── 例程轮的**在飞声明**（gap-meta-deciderefreshdefer）────────────────────────────────────────
+  //
+  // 为什么必须在这里：这是三个例程型 kind（quality / goal / meta）共用的**唯一**一处例程调用点。
+  // anchor 的 AC-184 自刷新过去只读 `.quay/worker-dispatch.json`，而例程轮不留 dispatch 记录 ⇒ 一次
+  // 刷新会 stop 掉全部 kind loop 并把在飞轮记成 abandon（硬规则 5b：worker-round 那一半早修好了，这一
+  // 群兄弟仍在机制之外）。
+  //
+  // 清除**只**发生在「例程自己结算」时（`runP` settle），⛔ 不在调用方放弃等待时清：被看门狗/停机宽限
+  // 放弃的例程可能还在跑，它正是自刷新会孤儿化的那个东西；它若真的还在跑，声明必须继续在盘上。
+  const settleOwnInflight = (): void => {
+    if (inflight) clearRoutineRoundInflight(inflight.root, { kind: inflight.kind, routine: r.name });
+  };
+  if (inflight) markRoutineRoundInflight(inflight.root, { kind: inflight.kind, routine: r.name });
   // 例程自己的 Facts ⇒ 调用方**没有**放弃等待（abandonedMidRound:false）。放弃的两条调用方通道
   // （看门狗超界 / 停机宽限到期）在下面各自交 `abandonedMidRound:true` 的 outcome。
   const runP: Promise<RoutineRunOutcome> = Promise.resolve()
     .then(() => r.run(runCtx))
-    .then((facts) => ({ facts, abandonedMidRound: false }));
+    .then(
+      (facts) => {
+        settleOwnInflight();
+        return { facts, abandonedMidRound: false };
+      },
+      (e) => {
+        settleOwnInflight();
+        throw e;
+      },
+    );
   if (!Number.isFinite(watchdogMs) || watchdogMs <= 0) {
     // ⛔ 无看门狗那一支仍接停机：看门狗与停机是两条独立的通道（负控制测的是**看门狗缺席**）。
     if (!stop) return await runP;
@@ -4438,7 +4465,7 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
           isStopRequested: () => stopCtl.isStopRequested(),
           pollMs: stopPollMs,
           graceMs: stopGraceMs,
-        });
+        }, { root, kind: kindOfLoop });
         // ② 这一轮「没跑完」有两条来源，⛔ 都不许与「跑完」同形（硬规则 3b）：
         //    ① **调用方放弃**（看门狗 wall-clock 超界 / 停机宽限到期）——由 `runRoutineWithWatchdog` 的
         //       结构化字段 `abandonedMidRound` 承载（⛔ 不嗅 reason 文本，硬规则 2）；

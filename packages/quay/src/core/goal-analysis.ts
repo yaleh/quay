@@ -20,7 +20,10 @@
 //
 // ⛔ THREE-VALUED WHERE THE INPUT IS MISSING (hard rule 3b). A goal the gap reading produced NO row
 // for is reported as `not-evaluated` — ⛔ never as "nothing to do": "no reading" and "nothing left"
-// are different worlds and must not share an output shape.
+// are different worlds and must not share an output shape. And "no reading because the instrument
+// failed" is itself kept apart from "no reading because every AC of the goal is uncommitted"
+// (`uncommitted-acs`, produced by `fallbackRow`) — those two used to wear ONE row and told the
+// driver to repair a healthy instrument (tasks/gap-meta-fallbackrow).
 
 // ── the gap vocabulary (MOVED here from plugin/scripts/goal-driver.ts) ────────────────────────────
 //
@@ -64,7 +67,14 @@
  *                    worktree (owner `worker`, action `fix-dispatch`).
  *  not-evaluated     the tasks input is unreadable (taskFacts == null), or the I5 reading for the
  *                    AC-216 re-verify domain is unreadable (standings == null)
- *  standing-ok       AC-216 re-verify domain only: the standing invariant (achieved ∧ long-term ∧
+ *  uncommitted-acs   GOAL level, produced by `fallbackRow` only: the active GOAL HAS AC records but
+ *                    NONE of them is in a committed status (`active` / `achieved` / `needs-human`) —
+ *                    every one is still `draft` (or superseded/retired). The gap reading's population
+ *                    is the committed ACs, so its emptiness is CORRECT here; ⛔ an instrument is not
+ *                    missing. The next step is the draft-AC triage (activate / re-anchor / needs-human),
+ *                    ⛔ NOT "restore the reading" (that was the defect this value closes: the same row
+ *                    wore `not-evaluated` for both causes — hard rule 3b).
+ *  standing-ok      AC-216 re-verify domain only: the standing invariant (achieved ∧ long-term ∧
  *                    GOAL not active) HOLDS right now ⇒ no work to file, ⛔ no spawn
  *  standing-violated AC-216 re-verify domain only: the standing invariant is VIOLATED right now and
  *                    no in-flight task is handling it ⇒ file a task. ⛔ Unlike `workable`, a task that
@@ -103,6 +113,7 @@ export type GapState =
   | "blocked-promotion"
   | "blocked-dispatch"
   | "not-evaluated"
+  | "uncommitted-acs"
   | "standing-ok"
   | "standing-violated"
   | "active-goal-violated"
@@ -122,6 +133,7 @@ export const GAP_STATES: readonly GapState[] = [
   "blocked-promotion",
   "blocked-dispatch",
   "not-evaluated",
+  "uncommitted-acs",
   "standing-ok",
   "standing-violated",
   "active-goal-violated",
@@ -241,6 +253,7 @@ export type GoalNextRank =
   | "gap"
   | "world-gated"
   | "not-evaluated"
+  | "uncommitted-acs"
   | "standing-violated"
   | "active-goal-violated"
   | "frozen-violated"
@@ -265,6 +278,9 @@ export const GOAL_NEXT_PRIORITY: readonly GoalNextRank[] = [
   "gap",
   "world-gated",
   "not-evaluated",
+  // The second "the goal has no reading" rank, one notch BELOW `not-evaluated`: an instrument that
+  // cannot be read outranks a goal that simply has nothing committed to read yet.
+  "uncommitted-acs",
   "standing-violated",
   "active-goal-violated",
   "frozen-violated",
@@ -476,6 +492,12 @@ const STATE_PLAN: Record<GapState, { owner: GoalNextOwner; kind: GoalNextActionK
   "blocked-dispatch": { owner: "worker", kind: "fix-dispatch", reason: "linked ready tasks are excluded from the dispatch pool; check their dependencies and worktree" },
   // The reading itself could not be taken — an instrument failure, not "nothing to do".
   "not-evaluated": { owner: "driver", kind: "fix-artifacts", reason: "the gap reading could not be taken; restore the reading" },
+  // Every AC of this active GOAL is still uncommitted (draft / superseded / retired) ⇒ the gap
+  // reading — whose population is the COMMITTED ACs — correctly produced no entry. ⛔ Not "restore
+  // the reading": no instrument is missing. What needs moving is the ACs, and the draft-AC triage
+  // (`triageDraftAc`, consumed by the driver's activate step) is the existing mechanism that moves
+  // them. This entry is the ONE source for the row's owner/action (hard rule 5b).
+  "uncommitted-acs": { owner: "driver", kind: "fix-artifacts", reason: "every AC of this active goal is still uncommitted (draft/superseded/retired); the gap reading only reads committed ACs — activate or re-anchor the draft ACs" },
   // A red standing invariant with no in-flight owner ⇒ file.
   "standing-violated": { owner: "driver", kind: "file-task", reason: "standing invariant is violated and no task is in flight; file a task" },
   // A red achieved criterion under a still-active GOAL with no in-flight owner ⇒ file. (Same family as
@@ -566,20 +588,70 @@ function rowFor(gap: GoalGap, taskFacts: GoalTaskFact[] | null): Omit<GoalNextRo
   };
 }
 
-/** The fallback row for an active GOAL the gap reading produced NO entry for.
+/** The AC statuses DELIBERATELY outside the gap reading's population (the complement of the driver's
+ *  `inScopeAcsOf` set {active, achieved, needs-human}): `draft` (proposed, not activated yet),
+ *  `superseded` / `retired` (abandoned). A goal whose AC records ALL sit here correctly has no
+ *  reading entry — there is nothing committed to evaluate.
  *
- *  ⛔ `not-evaluated`, NOT an empty/omitted row: `gaps` is the population "every active AC, every
- *  re-verify AC, every false frozen AC" — a goal absent from it means the reading did not reach it
- *  (e.g. all of its ACs were already achieved and outside every re-verify population this round).
- *  Reporting "nothing to do" there would be the false green hard rule 3b forbids; reporting
- *  "not-evaluated" with the instrument's owner is the honest shape.
+ *  ⛔ A ONE-LINE MIRROR of the driver's set, not a second mechanism: this module is PURE `core/` and
+ *  the driver imports IT (not the other way round), so the vocabulary is restated as a VALUE to keep
+ *  the two sides from disagreeing by accident. If a status is added to either side, change BOTH this
+ *  line and `inScopeAcsOf` in `plugin/scripts/goal-driver.ts`.
+ *
+ *  ⛔ An UNKNOWN/EMPTY status is NOT in this set (hard rule 6: a missing value is "not checked",
+ *  never "not committed") — such a record falls through to the `not-evaluated` row rather than being
+ *  claimed as merely uncommitted. */
+const UNCOMMITTED_AC_STATUSES: ReadonlySet<string> = new Set(["draft", "superseded", "retired"]);
+
+/** One AC record of a goal, reduced to the two fields this projection reads. */
+interface GoalAcRecord {
+  id: string;
+  status: string;
+}
+
+/** The fallback row for an active GOAL the gap reading produced NO entry for — TWO causes, TWO
+ *  distinguishable shapes (hard rule 3b; this row used to answer `not-evaluated` /
+ *  "restore the reading" for both, which told the driver to repair an instrument that was fine).
+ *
+ *  · `uncommitted-acs` — the goal HAS AC records but none is in a committed status. The reading's
+ *    population is the committed ACs, so its emptiness is CORRECT: there is nothing committed to
+ *    evaluate yet. The next step is the draft-AC triage (activate / re-anchor / needs-human), NOT
+ *    restoring the reading. The evidence NAMES each uncommitted AC (with its status), so the cause
+ *    is readable without re-deriving it from the records.
+ *  · `not-evaluated` — the goal has at least one COMMITTED AC (or no AC record at all) yet the
+ *    reading produced no entry. Then something the reading should have reached is missing and
+ *    "restore the reading" is the honest next step. (`gaps`' population is "every active AC, every
+ *    re-verify AC, every false frozen AC"; a committed AC the reading skipped is an instrument gap.)
+ *
+ *  ⛔ NEITHER cause is reported as an empty/omitted row or as "nothing to do": a goal with no row
+ *  would read as a false green, which hard rule 3b forbids.
  *
  *  `ac` names a real criterion of that goal (the first one, numeric order) so the row is actionable
  *  and its `ac` is never empty — a GOAL cannot be active without at least one AC record (the store's
  *  activation gate enforces AC-first), and if that invariant were ever broken the row still carries
  *  the goal id, with `ac: ""` as the visible symptom. */
-function fallbackRow(goalId: string, acsOfGoal: string[]): Omit<GoalNextRow, "streakKey" | "unchangedRounds" | "unchangedRoundsEvaluated" | "escalated"> {
-  const ac = acsOfGoal.length > 0 ? [...acsOfGoal].sort(compareIds)[0] : "";
+function fallbackRow(goalId: string, acsOfGoal: GoalAcRecord[]): Omit<GoalNextRow, "streakKey" | "unchangedRounds" | "unchangedRoundsEvaluated" | "escalated"> {
+  // Sorted by id so the chosen `ac` and the evidence order never depend on record order.
+  const acs = [...acsOfGoal].sort((a, b) => compareIds(a.id, b.id));
+  const ac = acs.length > 0 ? acs[0].id : "";
+  if (acs.length > 0 && acs.every((r) => UNCOMMITTED_AC_STATUSES.has(r.status))) {
+    const plan = STATE_PLAN["uncommitted-acs"];
+    return {
+      goal: goalId,
+      ac,
+      gapState: "uncommitted-acs",
+      rank: "uncommitted-acs",
+      owner: plan.owner,
+      action: { kind: plan.kind, reason: plan.reason },
+      // One token per uncommitted AC, carrying its ACTUAL status (draft / superseded / retired) —
+      // ⛔ not a flattened `draft`: the row must say which abandonment shape each AC has.
+      evidenceRefs: acs.map((r) => `ac:${r.id}:${r.status}`),
+      // ⛔ `null`, not an empty blocker: this row is not a blocked reading at all (its `gapState`
+      // says `uncommitted-acs`). An empty `{cause, tasks: []}` would wear the shape of a measured
+      // blocker.
+      blocker: null,
+    };
+  }
   return {
     goal: goalId,
     ac,
@@ -634,9 +706,9 @@ export function goalNextProjection(
   for (const goalId of activeGoalIds) {
     const candidates = gaps.filter((g) => g.goal === goalId);
     if (candidates.length === 0) {
-      const acsOfGoal = records
+      const acsOfGoal: GoalAcRecord[] = records
         .filter((r) => String(r.id ?? "").startsWith("AC-") && String(r.goal ?? "") === goalId)
-        .map((r) => String(r.id ?? ""));
+        .map((r) => ({ id: String(r.id ?? ""), status: String(r.status ?? "") }));
       rows.push(withPersistence(fallbackRow(goalId, acsOfGoal), history));
       continue;
     }

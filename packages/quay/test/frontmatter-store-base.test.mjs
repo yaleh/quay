@@ -16,6 +16,7 @@ import {
   slugify,
   makeAssertSafeId,
   walkCarrierStore,
+  getCarrierById,
 } from "../src/core/frontmatter-store-base.ts";
 
 // Every tmp dir is removed once at the end of this file (the carrier-array + after() pattern) — a
@@ -259,4 +260,67 @@ test("walkCarrierStore sorts by id (not readdir order)", () => {
     toViewModel: (frontmatter) => ({ id: frontmatter.id }),
   });
   assert.deepEqual(items.map((i) => i.id), ["X-001", "X-002", "X-010"]);
+});
+
+// gap-routine-semantic-dedup-scan-store-get-accessor-triplicate: the four Core
+// stores' single-record `get(id)` accessor now lives once in `getCarrierById`.
+// These pin the mechanics all four depend on, plus the ONE difference from the
+// tolerant walk: an unparseable/unreadable carrier is NOT "absent".
+
+function getOptions(dir) {
+  return {
+    dir,
+    assertSafeId: makeAssertSafeId("X", /^X-\d{3,}$/, "X-NNN (>=3 digits)"),
+    parse: parseFrontmatter,
+    toViewModel: (frontmatter, body, updatedAt) => ({
+      id: frontmatter.id,
+      title: frontmatter.title,
+      body,
+      updatedAt,
+    }),
+  };
+}
+
+test("getCarrierById returns the caller's projection + the stat mtime", () => {
+  const dir = tmpDir();
+  seedCarrier(dir, "X-001-a.md", "---\nid: X-001\ntitle: one\n---\n## Body\n");
+  const vm = getCarrierById("X-001", getOptions(dir));
+  assert.deepEqual([vm.id, vm.title, vm.body], ["X-001", "one", "## Body\n"]);
+  assert.equal(typeof vm.updatedAt, "number", "stat mtime rides along");
+});
+
+test("getCarrierById returns null for an absent id (absent is not an error)", () => {
+  const dir = tmpDir();
+  seedCarrier(dir, "X-002-b.md", "---\nid: X-002\n---\nbody\n");
+  assert.equal(getCarrierById("X-001", getOptions(dir)), null);
+});
+
+test("getCarrierById resolves the <id>-<slug>.md prefix but never a longer id", () => {
+  const dir = tmpDir();
+  seedCarrier(dir, "X-001-a.md", "---\nid: X-001\n---\nbody\n");
+  seedCarrier(dir, "X-0011-longer.md", "---\nid: X-0011\n---\nbody\n");
+  assert.equal(getCarrierById("X-001", getOptions(dir)).id, "X-001");
+});
+
+test("getCarrierById runs the store's OWN id gate before touching disk", () => {
+  const missing = path.join(os.tmpdir(), `frontmatter-store-base-missing-${process.pid}-${Date.now()}`);
+  assert.throws(
+    () => getCarrierById("nope", getOptions(missing)),
+    /^Error: invalid X id "nope": must match X-NNN \(>=3 digits\)$/,
+  );
+});
+
+test("getCarrierById propagates a malformed carrier's parse error (exists ≠ absent)", () => {
+  const dir = tmpDir();
+  seedCarrier(dir, "X-001-bad.md", "no frontmatter here\n");
+  assert.throws(
+    () => getCarrierById("X-001", getOptions(dir)),
+    /missing YAML frontmatter block/,
+  );
+});
+
+test("getCarrierById keeps an unreadable FILE loud (only the optional mtime is best-effort)", () => {
+  const dir = tmpDir();
+  fs.mkdirSync(path.join(dir, "X-001-dir.md")); // readdirSync lists it; readFileSync throws EISDIR
+  assert.throws(() => getCarrierById("X-001", getOptions(dir)), /EISDIR|EACCES/);
 });

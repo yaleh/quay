@@ -1,7 +1,7 @@
 ---
 id: AC-1018
 title: GOAL-923 的已有 workspace 必须能 comment-preserving 地升级 profiles 并 fail-closed
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: |-
@@ -22,4 +22,10 @@ origin: 用户 2026-12-20 授权创建 GOAL-923；对应 T6
   create-if-absent（`init.ts:1977`），已有 workspace 不会自动获得新 role；`launchArgv` 缺 role
   会抛错。
 activatedAt: 2026-12-20T04:50:32.115Z
+statusLog:
+  - at: 2026-12-20T11:01:38.779Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

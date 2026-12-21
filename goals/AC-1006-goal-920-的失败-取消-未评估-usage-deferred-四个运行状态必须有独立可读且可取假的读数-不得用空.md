@@ -1,7 +1,7 @@
 ---
 id: AC-1006
 title: GOAL-920 的失败 / 取消 / 未评估 usage / deferred 四个运行状态必须有独立可读且可取假的读数，不得用空值伪装成功
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: |-
@@ -72,4 +72,10 @@ origin: "用户 2026-12-20 明确授权「按你的建议处理」；采纳 prop
   failed + cancel 已请求」的 fixture 上仍 exit 0；carrier 无 states 块；report 当前有 15 条
   deferred section 行。采纳时把 criterion 收窄为单条 `node -e`。"
 activatedAt: 2026-12-20T03:14:23.884Z
+statusLog:
+  - at: 2026-12-20T09:33:25.608Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

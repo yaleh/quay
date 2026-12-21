@@ -1,7 +1,7 @@
 ---
 id: AC-1019
 title: GOAL-923 的冷启动必须记录 job/role/model/transport provenance 并由 semantic status 读取
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: |-
@@ -22,4 +22,10 @@ origin: 用户 2026-12-20 授权创建 GOAL-923；对应 T7
   detached runner；warmup run manifest 目前没有 job/role/transport 字段，控制面依赖 `semantic
   status`。
 activatedAt: 2026-12-20T04:50:34.817Z
+statusLog:
+  - at: 2026-12-20T15:44:50.606Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

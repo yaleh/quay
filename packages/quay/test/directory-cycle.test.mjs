@@ -48,6 +48,13 @@
 // otherwise turn this guard permanently green while measuring nothing. The same distinction lives in
 // the goal criterion (exit 2 vs exit 0).
 //
+// ⛔ THE WHITELIST IS A RATCHET, NOT A PERMISSION (routine finding
+// `architecture-analysis|cycle-stale-known-scc-whitelist`, 2026-12-21): `KNOWN_DIRECTORY_SCCS` is
+// now `[]` — the 11-directory SCC it used to name was genuinely closed, but the entry was never
+// shrunk, so a re-introduction of that exact SCC would have read as "known" and arm 1 would have
+// passed silently. Arm 5 pins the whitelist EQUAL to the live reading; arm 5b re-injects the old
+// 11-directory SCC through the real analyzer and requires arm 1's own predicate to report it.
+//
 // Run:
 //   node --test packages/quay/test/directory-cycle.test.mjs
 //   scripts/test.sh packages/quay/test/directory-cycle.test.mjs
@@ -211,36 +218,35 @@ export function analyzeDirectoryCycles(root, srcRel = SRC_REL) {
 }
 
 /**
- * The live tree's KNOWN directory SCC — a SHRINK-ONLY ratchet, not a permission.
+ * The live tree's KNOWN directory SCC — a SHRINK-ONLY ratchet, and it is now PAID: `[]`.
  *
- * The corrected parser (this task) makes the guard see the 11-directory SCC that the line-wise
- * regex could not; it is closed by `report/report-service.ts` importing the warmup carriers OWNED
- * by `cli/semantic-warmup.ts` (introduced 2026-12-18 by 757814969). AC-916's guarantee is ZERO
- * cycles, and the AC-916 goal criterion stays STRICT (its corrected parser exits 1 on this tree):
- * this guard's job is to NAME and FAIL ON ANY NEW cycle, so a widening of the violation is red
- * here even while the known set is being paid down.
+ * The 11-directory SCC `{".", "cli", "fan-in", "report", "serve", "serve/*"}` this set once
+ * whitelisted was genuinely closed by
+ * `tasks/gap-routine-architecture-analysis-directory-cycle-src-root-report-cli-11-dirs`
+ * (`report/report-service.ts` now reads the warmup carriers from the shared leaf
+ * `core/semantic-warmup-carriers.ts` instead of importing `cli/semantic-warmup.ts`), so
+ * `analyzeDirectoryCycles(REPO_ROOT).sccs` reads `[]`. But the whitelist was never shrunk
+ * (routine finding `architecture-analysis|cycle-stale-known-scc-whitelist`, 2026-12-21).
  *
- * ⛔ Adding an entry is the false green this file exists to prevent. The set shrinks when
- * `tasks/gap-routine-architecture-analysis-directory-cycle-src-root-report-cli-11-dirs` lands; the
- * reading becoming `[]` is a PASS (arm 1 is monotone in the fixing direction).
+ * ⛔ A whitelist naming a set the tree does NOT have is not inert: arm 1 only reds on SCCs NOT in
+ * it, so re-introducing the very cycle the entry was meant to watch would have passed SILENTLY —
+ * the shrink-only ratchet was un-paid. Arm 5 holds this value EQUAL to the live reading and re-injects
+ * the old 11-directory SCC through the analyzer, so a re-introduction reds arm 1 without anyone
+ * having to remember to shrink this list.
+ *
+ * ⛔ Adding an entry is the false green this file exists to prevent.
  */
-export const KNOWN_DIRECTORY_SCCS = [
-  [
-    ".",
-    "cli",
-    "fan-in",
-    "report",
-    "serve",
-    "serve/docs",
-    "serve/feat",
-    "serve/io",
-    "serve/pages",
-    "serve/store",
-    "serve/view",
-  ],
-];
+export const KNOWN_DIRECTORY_SCCS = [];
 
 const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
+
+/**
+ * Arm 1's judgment as a named function, so the ratchet's negative control (arm 5b) drives the SAME
+ * predicate arm 1 runs rather than a copy of it (硬规则 5b).
+ */
+export function unknownCycles(sccs, known = KNOWN_DIRECTORY_SCCS) {
+  return sccs.filter((scc) => !known.some((k) => sameSet(k, scc)));
+}
 
 /** Build a throwaway `<root>/packages/quay/src/...` fixture from `{ relPath: content }`. */
 function makeFixture(t, files) {
@@ -256,12 +262,12 @@ function makeFixture(t, files) {
 
 // ── arm 1: the real tree ───────────────────────────────────────────────────────────────────────────
 
-test("arm 1 — the real packages/quay/src reports NO UNKNOWN directory cycle (known SCC tracked by gap-routine-…-11-dirs)", () => {
+test("arm 1 — the real packages/quay/src reports NO directory cycle at all (the known set is paid, `[]` ⇒ any SCC is unknown)", () => {
   const r = analyzeDirectoryCycles(REPO_ROOT);
   assert.equal(r.instrumentFailure, false, "the parser read no cross-directory edges — instrument failure, not 0 cycles");
   assert.equal(r.evaluated, true);
   assert.ok(r.edges > 0, "a measured tree must have edges");
-  const unknown = r.sccs.filter((scc) => !KNOWN_DIRECTORY_SCCS.some((known) => sameSet(known, scc)));
+  const unknown = unknownCycles(r.sccs);
   assert.deepEqual(
     unknown,
     [],
@@ -414,7 +420,7 @@ test("arm 4 — the AC-916 goal criterion reads the SAME tree (zero cycles ⇔ e
   // criterion from `goals/AC-916-*.md` (through the product's own frontmatter parser) and requires
   // it to agree with this guard on the SAME tree: exit 0 ⇔ no SCC, exit 1 ⇔ an SCC, exit 2 ⇔ the
   // criterion could not read the tree. ⛔ It never asserts a particular cycle count — the criterion
-  // stays strict (0) while this guard tolerates the declared known set; they agree on "is there any".
+  // stays strict (0) and this guard's known set is now empty (arm 5), so they agree on "is there any".
   const goalsDir = path.join(REPO_ROOT, "goals");
   const records = fs.readdirSync(goalsDir).filter((f) => /^AC-916-.*\.md$/.test(f));
   assert.equal(records.length, 1, `expected exactly one AC-916 goal record; got ${JSON.stringify(records)}`);
@@ -437,5 +443,65 @@ test("arm 4 — the AC-916 goal criterion reads the SAME tree (zero cycles ⇔ e
     r.sccs.length === 0,
     `guard and criterion disagree on ${SRC_REL}: criterion exit ${run.status} ` +
       `(stderr: ${(run.stderr ?? "").trim()}), guard sccs ${JSON.stringify(r.sccs)}`,
+  );
+});
+
+// ── arm 5: the shrink-only ratchet is PAID, in BOTH directions ────────────────────────────────────
+
+test("arm 5 — KNOWN_DIRECTORY_SCCS deep-equals the LIVE reading (a stale whitelist may not name an absent SCC)", () => {
+  // Routine finding `architecture-analysis|cycle-stale-known-scc-whitelist` (2026-12-21): the 11-dir
+  // SCC was fixed, the live reading became `[]`, and the whitelist kept naming it — so the entry
+  // silently permitted exactly that SCC to come back. This arm pins the whitelist to what the tree
+  // actually reads: a leftover entry reds here, and so does any new cycle (while the set stays `[]`).
+  const r = analyzeDirectoryCycles(REPO_ROOT);
+  assert.equal(r.evaluated, true);
+  assert.equal(r.instrumentFailure, false, "an instrument failure must not be read as an equal (empty) set");
+  assert.deepEqual(
+    KNOWN_DIRECTORY_SCCS,
+    r.sccs,
+    `the shrink-only whitelist drifted from the live reading: known=${JSON.stringify(KNOWN_DIRECTORY_SCCS)} ` +
+      `live=${JSON.stringify(r.sccs)} — a set the tree does not have may not stay whitelisted`,
+  );
+});
+
+test("arm 5b — a RE-INJECTED 11-directory SCC is reported by arm 1's predicate (the paid ratchet cannot absorb it)", (t) => {
+  // Negative control, run through the REAL analyzer: the 11-directory set the whitelist used to name,
+  // rebuilt as a ring of import statements, must come back as ONE SCC and be UNKNOWN to arm 1's own
+  // predicate. With the stale entry in place this fixture read as known (arm 1 green on the very
+  // violation the guard exists for); it now reds. The fixture is the analyzer's input, not the value
+  // asserted — the assertion is the analyzer's output (硬规则 4 推论三: the production reader runs).
+  const root = makeFixture(t, {
+    [`${SRC_REL}/index.ts`]: 'import { a } from "./cli/index.ts";\nexport const root = a;\n',
+    [`${SRC_REL}/cli/index.ts`]: 'import { a } from "../fan-in/index.ts";\nexport const cli = a;\n',
+    [`${SRC_REL}/fan-in/index.ts`]: 'import { a } from "../report/index.ts";\nexport const fanIn = a;\n',
+    [`${SRC_REL}/report/index.ts`]: 'import { a } from "../serve/index.ts";\nexport const report = a;\n',
+    [`${SRC_REL}/serve/index.ts`]: 'import { a } from "./docs/index.ts";\nexport const serve = a;\n',
+    [`${SRC_REL}/serve/docs/index.ts`]: 'import { a } from "../feat/index.ts";\nexport const docs = a;\n',
+    [`${SRC_REL}/serve/feat/index.ts`]: 'import { a } from "../io/index.ts";\nexport const feat = a;\n',
+    [`${SRC_REL}/serve/io/index.ts`]: 'import { a } from "../pages/index.ts";\nexport const io = a;\n',
+    [`${SRC_REL}/serve/pages/index.ts`]: 'import { a } from "../store/index.ts";\nexport const pages = a;\n',
+    [`${SRC_REL}/serve/store/index.ts`]: 'import { a } from "../view/index.ts";\nexport const store = a;\n',
+    [`${SRC_REL}/serve/view/index.ts`]: 'import { a } from "../../index.ts";\nexport const view = a;\n',
+  });
+  const r = analyzeDirectoryCycles(root);
+  const eleven = [
+    ".",
+    "cli",
+    "fan-in",
+    "report",
+    "serve",
+    "serve/docs",
+    "serve/feat",
+    "serve/io",
+    "serve/pages",
+    "serve/store",
+    "serve/view",
+  ];
+  assert.equal(r.instrumentFailure, false);
+  assert.deepEqual(r.sccs, [eleven], `the ring must read as ONE 11-directory SCC; got ${JSON.stringify(r.sccs)}`);
+  assert.deepEqual(
+    unknownCycles(r.sccs),
+    [eleven],
+    "the 11-directory SCC the whitelist used to name is NOT unknown — arm 1 would pass on its re-introduction",
   );
 });

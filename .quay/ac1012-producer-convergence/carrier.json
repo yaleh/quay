@@ -1,0 +1,189 @@
+{
+  "schema": "quay-report-goal-carrier/v1",
+  "goal": "GOAL-920",
+  "generatedAt": "2026-12-21T14:19:21.959Z",
+  "runId": "rep-20261221T141918Z-5a3775",
+  "reportId": "report:c47f2be70cf821549f938e68cc8ea112da2dca2a6e56efa5ddb102d650361fc9",
+  "evaluated": true,
+  "reason": null,
+  "refreshIntervalMinutes": 720,
+  "producerBinding": {
+    "producerPath": "packages/quay/src/report/report-service.ts",
+    "producerSha": "d1eb12e53b570095c141664eb7c64e87ad254b49",
+    "reason": null,
+    "rule": "producerSha is the git blob id of <root>/packages/quay/src/report/report-service.ts (sha1 of the on-disk bytes, the same id `git hash-object` answers) read at each build; it is the blob identity of the source that wrote this carrier, not a constant — a carrier whose producer changed since it was written must not read as current"
+  },
+  "maintenance": {
+    "allTasks": true,
+    "tasksScanned": 3698,
+    "tasksMalformed": 0,
+    "tasksWithoutShape": 63,
+    "incrementalDirtySections": true,
+    "sections": 12701,
+    "miss": 12686,
+    "hit": 0,
+    "deferred": 15,
+    "tombstoned": 0,
+    "dangling": 0,
+    "semanticCoverage": 0
+  },
+  "report": {
+    "fullHistory": true,
+    "snapshotHash": "snap:423fee769af7e7ac22e3c4c10beead9291cd322ae491a10afee8db24c37bed45",
+    "snapshotRead": "ok",
+    "frozenAt": "2026-12-21T14:19:17.795Z",
+    "citationsValidated": true,
+    "citationsEvaluated": true,
+    "citationsChecked": 12701,
+    "citationsInvalid": 0,
+    "reportSchema": "quay-report/v1",
+    "contract": {
+      "canonicalizationVersion": "quay-section-canonicalization/v1",
+      "extractionContract": "quay-section-extraction/v1",
+      "promptSchema": "quay-task-semantic-extract-prompt/v1"
+    },
+    "namespace": {
+      "servedModel": "unassigned",
+      "promptSchema": "quay-task-semantic-extract-prompt/v1",
+      "extractionContract": "quay-section-extraction/v1",
+      "canonicalizationVersion": "quay-section-canonicalization/v1"
+    }
+  },
+  "delivery": {
+    "cli": true,
+    "mcp": true,
+    "webUi": true,
+    "carrier": ".quay/reports/runs/rep-20261221T141918Z-5a3775/report.json",
+    "readPath": "report-service.showReport",
+    "reportReadable": true,
+    "latestPointer": false,
+    "surfaces": {
+      "cli": {
+        "module": "packages/quay/src/cli/report.ts",
+        "readers": [
+          "showReport",
+          "latestReport",
+          "validateReport"
+        ]
+      },
+      "mcp": {
+        "module": "packages/quay/src/mcp-handlers.ts",
+        "readers": [
+          "showReport",
+          "latestReport",
+          "validateReport"
+        ]
+      },
+      "webUi": {
+        "module": "packages/quay/src/serve/report-routes.ts",
+        "readers": [
+          "showReport",
+          "latestReport",
+          "validateReport"
+        ]
+      }
+    }
+  },
+  "states": {
+    "failure": {
+      "state": "none",
+      "phase": "succeeded",
+      "reason": null
+    },
+    "cancellation": {
+      "state": "none",
+      "requestedAt": null,
+      "phase": "succeeded",
+      "reason": null
+    },
+    "usage": {
+      "state": "estimate-only",
+      "actual": null,
+      "estimated": 6311399,
+      "modelCalls": 0,
+      "reason": "deterministic map/reduce (no model was called); no actual token reading exists"
+    },
+    "deferred": {
+      "state": "listed",
+      "count": 15,
+      "sections": [
+        {
+          "taskId": "DIR-124-A3a",
+          "slot": "dod",
+          "occurrence": 0
+        },
+        {
+          "taskId": "DIR-124-A3b",
+          "slot": "dod",
+          "occurrence": 0
+        },
+        {
+          "taskId": "DIR-124-A4",
+          "slot": "plan",
+          "occurrence": 0
+        },
+        {
+          "taskId": "exp5-DEFECT-GATE-HASH-CHECK-STALE-PINNED-SOURCE",
+          "slot": "dod",
+          "occurrence": 0
+        },
+        {
+          "taskId": "exp5-M-ARCH-AUDIT-M133-EXPLORE",
+          "slot": "plan",
+          "occurrence": 0
+        },
+        {
+          "taskId": "gap-build-evidence-manifest-missing",
+          "slot": "proposal",
+          "occurrence": 0
+        },
+        {
+          "taskId": "gap-dispatch-gate-has-no-checklist-and-no-trace",
+          "slot": "plan",
+          "occurrence": 1
+        },
+        {
+          "taskId": "gap-no-explicit-blocked-signal-from-inner-layer",
+          "slot": "plan",
+          "occurrence": 0
+        },
+        {
+          "taskId": "gap-prepare-milestone-no-worktree-isolation",
+          "slot": "dod",
+          "occurrence": 0
+        },
+        {
+          "taskId": "gap-suite-concurrency-4-vs-8-measurement",
+          "slot": "plan",
+          "occurrence": 0
+        },
+        {
+          "taskId": "gap-suite-lane-budget-structural-guarantee-broken-buckets-no-lock",
+          "slot": "dod",
+          "occurrence": 0
+        },
+        {
+          "taskId": "gap-suite-longtail-single-file-floor",
+          "slot": "dod",
+          "occurrence": 0
+        },
+        {
+          "taskId": "gap-sync-vendor-drift-mislabelled-as-task-schema",
+          "slot": "plan",
+          "occurrence": 0
+        },
+        {
+          "taskId": "gap-touches-bare-dir-reject-outright",
+          "slot": "dod",
+          "occurrence": 0
+        },
+        {
+          "taskId": "gap-worker-driver-periodic-exit-resident",
+          "slot": "dod",
+          "occurrence": 0
+        }
+      ],
+      "reason": null
+    }
+  }
+}

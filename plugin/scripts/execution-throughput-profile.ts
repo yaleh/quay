@@ -63,8 +63,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+// The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-spawn-helper-nine-files`,
+// runId `semantic-dedup-scan-1797766620698`); what stays local is this instrument's fold — every
+// non-zero read THROWS into the caller's not-evaluated reason, so a git that cannot answer is never
+// rendered as an empty landed set.
+import { git as runGit } from "./git-runner.ts";
 import { readGitObjectsAt } from "./git-object-batch.ts";
 // ONE percentile convention (ceil(p·n)−1, empty ⇒ null). ⛔ Do not re-derive it here.
 import { quantile } from "./dist-stats.ts";
@@ -471,12 +475,18 @@ export interface GitExtract {
   taskFiles: Record<string, string | null>;
 }
 
+/** The fold this instrument keeps: a non-zero status (or `-1` — the process never ran / overflowed
+ *  the budget) THROWS, and the callers above turn that into a named not-evaluated reason. The output
+ *  budget is this caller's own declared policy (a 72h window over a large history); `quotepath` is
+ *  the shared runner's, applied to every read here — including `log --name-only` / `diff --numstat`,
+ *  whose path cells must arrive raw UTF-8 (gap-c-quote-sibling-path-emitters-unswept). */
 function git(root: string, args: string[]): string {
-  return execFileSync("git", ["-C", root, ...args], {
-    encoding: "utf8",
-    maxBuffer: 1 << 30,
-    stdio: ["ignore", "pipe", "ignore"],
-  });
+  const r = runGit(root, args, { maxBuffer: 1 << 30 });
+  if (r.status !== 0) {
+    const stderr = r.stderr.trim() || (r.status === -1 ? "git could not be invoked" : "");
+    throw new Error(`git ${args.join(" ")} failed (exit ${r.status}): ${stderr.slice(0, 240)}`);
+  }
+  return r.stdout;
 }
 
 function resolveTargetBranch(root: string): string | null {
@@ -570,7 +580,11 @@ export function readGitExtract(root: string, startMs: number, endMs: number): Gi
       const { sha, parents } = firstFor[id];
       if (parents.length < 2) continue;
       try {
-        const ns = git(root, ["-c", "core.quotepath=false", "diff", "--numstat", `${sha}^2`, sha]);
+        // `core.quotepath=false` is no longer passed here: the shared runner applies it to EVERY
+        // read in this file (it used to be a local patch on this one call, which left `log
+        // --format`/path reads quoting non-ASCII names — semantic-dedup-scan finding
+        // `git-spawn-helper-nine-files`).
+        const ns = git(root, ["diff", "--numstat", `${sha}^2`, sha]);
         const rows: [string, number, number][] = [];
         for (const l of ns.split("\n")) {
           if (!l.trim()) continue;

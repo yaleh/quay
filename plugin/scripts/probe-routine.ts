@@ -46,7 +46,7 @@ import { readProbeSpec } from "./read-probe-spec.ts";
 // 「跑过、没发现问题」（硬规则 3b）。判定只此一份实现，本模块只调用它。
 import { checkProbeFallbacks } from "./probe-fallback-path-check.ts";
 import { launchArgv, resolveKernelPluginRoot, runAsync } from "./driver-runtime.ts";
-import { probeWriteViolations, snapshotTrackedChanges } from "./probe-write-guard.ts";
+import { attributeProbeWriteViolations, snapshotTrackedChanges } from "./probe-write-guard.ts";
 // 载体批量追加的函数体是共享的，不在此重写（semantic-dedup-scan finding `jsonl-batch-appenders`，
 // 硬规则 5b）。gate-script-base 只 import node 内建模块，⛔ 不会引入下面注释里那条环。
 import { appendJsonlRecords } from "./gate-script-base.ts";
@@ -137,10 +137,13 @@ export type RoutineDeclarationSource = "loop.routines" | "default-assembly";
  *  declaration, read by the schedule-conformance check, ⛔ never a value this module invents. */
 export type ProbeTriggerState = "fired" | "not-due" | "blocked";
 
-/** FILE-ONLY 违约扫描里**豁免**的路径前缀。旧 routines 契约（plugin/skills/routines/SKILL.md）
- *  就允许例程新增 tasksDir 文件；共享检出里 tasks/*.md 也正被别的 driver 持续改写
- *  ⇒ 不豁免它会让每一次真实运行都因**别人的**写入而违约（假阳性）。 */
-const FILE_ONLY_ALLOWED_PREFIXES = ["tasks/"];
+// FILE-ONLY 违约扫描的路径豁免曾是本文件的局部 allowlist（只有 `tasks/`）。旧 routines 契约
+// （plugin/skills/routines/SKILL.md）允许例程新增 tasksDir 文件，共享检出里 `tasks/*.md` 也正被
+// 别的 driver 持续改写 ⇒ 不豁免它会让每一次真实运行都因**别人的**写入而违约（假阳性）。
+// gap-meta-probe-write-guard 退役了这份局部副本：同一豁免在 meta-driver 上同样成立（`tasks/*.md`
+// 之外还有 `.quay/` 载体），单一真源现在是 `probe-write-guard.ts` 的
+// `EXTERNALLY_WRITTEN_PREFIXES`（tasks/goals/adr/meta/.quay），由
+// `attributeProbeWriteViolations` 统一判定，⛔ 不再各带一份。
 
 // ── 配置读取（kernel 侧；形状与 suite-params.ts 同族）────────────────────────────────────────────
 // 为什么在这里读 YAML 而不是 import packages/quay/src/loop-params.ts：kernel（plugin/scripts）在
@@ -1155,18 +1158,19 @@ export function llmProbeRoutine(decl: RoutineDecl, opts: ProbeRoutineOptions): R
         return fact("failed", "failed", base, `probe spawn error: ${r.error.message}`);
       }
 
-      // ⑤ FILE-ONLY 守卫：探针运行期间不得改动 tracked 文件（除 tasksDir——旧 routines 契约允许的落点）。
-      const violations = probeWriteViolations(
+      // ⑤ FILE-ONLY 守卫：探针运行期间不得改动 tracked 文件。归因见 probe-write-guard.ts 文件头：
+      //    ABI/routine 载体（tasks/goals/adr/meta/.quay）上的并发写入不归咎于探针，但必须留痕；
+      //    其余路径新增改动 = 违约（fail-closed）。
+      const attribution = attributeProbeWriteViolations(
         before,
         snapshotTrackedChanges(opts.root),
       );
-      if (violations === null) {
+      if (attribution === null) {
         return fact("not-evaluated", "unknown", base, "FILE-ONLY guard could not read the tree (git unavailable) — probe output NOT trusted, nothing recorded");
       }
-      const real = violations.filter((f) => !FILE_ONLY_ALLOWED_PREFIXES.some((p) => f.startsWith(p)));
-      if (real.length > 0) {
-        return fact("failed", "failed", { ...base, writeViolations: real.slice(0, 10) },
-          `probe violated FILE-ONLY: ${real.length} tracked file(s) changed during the spawn (${real.slice(0, 3).join(", ")}) ⇒ nothing recorded`);
+      if (attribution.violations.length > 0) {
+        return fact("failed", "failed", { ...base, writeViolations: attribution.violations.slice(0, 10) },
+          `probe violated FILE-ONLY: ${attribution.violations.length} tracked file(s) changed during the spawn (${attribution.violations.slice(0, 3).join(", ")}) ⇒ nothing recorded`);
       }
 
       // ⑥ 结构化产出 → 载体。读不懂 ⇒ failed（⛔ 不猜、不落半条）。

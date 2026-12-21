@@ -163,10 +163,27 @@ const GOAL_ID_RE = /^GOAL-[0-9]+$/;
 /** 决策通道里一条 accepted 记录的结构（`fileDecisions` 的 `DecisionResult` 原样落进轮载体）。 */
 const isGoalId = (v: unknown): v is string => typeof v === "string" && GOAL_ID_RE.test(v);
 
+/** 同一 fact 里那条读数的 `goalOutcomeDisposition.goal`——它是这条决策**结构上的**「被裁的 goal」
+ *  （读数按构造只讲一个目标）。`null` ⇔ 该 fact 没发布 `goalOutcomeDisposition` / `goal` 不是
+ *  GOAL-id 字面形状（⛔ 读不懂的输入不得凑成一条看起来合格的回链，硬规则 3b）。
+ *
+ *  为什么读取侧必须有这条：`item.subjectGoal` 的回填是 **2026-12-19T20:20Z（7e3ef2b24）修在写入侧的**
+ *  规则；在那之前立案的轮记录（实测 GOAL-922 写于 11:50Z，早 8.5 小时）没有该字段，却**同一条 fact
+ *  带着** `goalOutcomeDisposition.goal`。与 `meta-driver.ts` 的 `backfillDecisionSubjectGoal` 同一条
+ *  规则、改在读取侧，使「回填修复之前立案的待裁项」不再被静默读成「从未立案」（两种状态同形）。 */
+const readingGoalOf = (value: Record<string, unknown>): string | null => {
+  const d = value.goalOutcomeDisposition;
+  if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+  const g = (d as Record<string, unknown>).goal;
+  return isGoalId(g) ? g : null;
+};
+
 /** 从**同一份** meta 轮载体记录里抽出「从目标级处置读数路由出去的、已接受的决策」。
  *
- *  身份两半都必须是**记录下来的字段**：`id`（draft GOAL，accepted 才有）+ `item.subjectGoal`（被裁的
- *  goal）——⛔ 不解析标题/散文（那会把「换个措辞重述」当成新事实，正是本任务要消灭的重复）。
+ *  身份两半都必须是**记录下来的字段**：`id`（draft GOAL，accepted 才有）+ 被裁的 goal——它优先取
+ *  `item.subjectGoal`（条目自己记录的，权威）；缺失或形状不合格时取**同一 fact 里那条读数的
+ *  `goalOutcomeDisposition.goal`**（见 `readingGoalOf`）。⛔ 两条路都不解析标题/散文（那会把
+ *  「换个措辞重述」当成新事实，正是本任务要消灭的重复）。
  *  `item.evidenceKey` 必须落在本读数上（`goalOutcomeDisposition...`）：一条决策即使误填了
  *  `subjectGoal`，只要它不是从本读数路由的，就不算本读数的待裁项。
  *  ⛔ 不接受 `accepted:false` / `id:null`（没落地的建议不是「已立案」）。 */
@@ -186,6 +203,7 @@ export function extractRoutedDispositionDecisions(
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const decisions = (value as Record<string, unknown>).decisions;
       if (!Array.isArray(decisions)) continue;
+      const readingGoal = readingGoalOf(value as Record<string, unknown>);
       for (const raw of decisions) {
         if (!raw || typeof raw !== "object") continue;
         const d = raw as Record<string, unknown>;
@@ -194,14 +212,16 @@ export function extractRoutedDispositionDecisions(
         const item = d.item;
         if (!item || typeof item !== "object" || Array.isArray(item)) continue;
         const it = item as Record<string, unknown>;
-        if (!isGoalId(it.subjectGoal)) continue;
+        // 条目自己记录的 subjectGoal 权威；缺失（回填修复之前写下）⇒ 用同一条读数的 goal 重建。
+        const subjectGoal = isGoalId(it.subjectGoal) ? it.subjectGoal : readingGoal;
+        if (subjectGoal === null) continue;
         const key = nonEmptyStr(it.evidenceKey);
         if (key === null || !key.startsWith("goalOutcomeDisposition")) continue;
         // 同一 (draftGoalId, subjectGoal) 只留一条（载体理论上每条只出现一次；重复时以最后一次为准）。
-        const id = `${d.id}\u0000${it.subjectGoal}`;
+        const id = `${d.id}\u0000${subjectGoal}`;
         if (seen.has(id)) continue;
         seen.add(id);
-        out.push({ draftGoalId: d.id, subjectGoal: it.subjectGoal, routedAt });
+        out.push({ draftGoalId: d.id, subjectGoal, routedAt });
       }
     }
   }

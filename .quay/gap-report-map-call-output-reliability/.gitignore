@@ -1,0 +1,3 @@
+# Per-mode replay scratch (ac6-replay.mjs writes a shard cache per mode, cleared on entry).
+# Runtime scratch, not evidence: the READINGS are the modes' printed output in the task body.
+replay-scratch-*/

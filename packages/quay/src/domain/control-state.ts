@@ -51,7 +51,13 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+// The INVOCATION is `kernel/git-runner.ts`'s (semantic-dedup-scan finding
+// `git-spawn-helper-nine-files`, runId `semantic-dedup-scan-1797766620698`); what stays here is this
+// module's fold — a non-zero status (or a process that never ran, `status: -1`) is a BLOCKED
+// activation with git's own diagnostic, never a pass. The shared runner is a `kernel/` leaf rather
+// than `core/git-runner.ts` because P2 of `packages/quay/test/domain-layer.test.mjs` forbids this
+// directory from importing `../core/…` (domain sits below core).
+import { git as runGit } from "../kernel/git-runner.ts";
 import { realpathOrResolve } from "../kernel/fs-path.ts";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 
@@ -164,14 +170,14 @@ export function checkFastActivationSafety(root: string): FastActivationSafety {
   if (!hasGitMetadata) {
     return { ok: true, state: "not-applicable", reasons: ["no Git metadata in workspace ancestry; Git safety checks do not apply"] };
   }
-  const git = (args: string[]) => spawnSync("git", ["-C", root, ...args], {
-    encoding: "utf8", timeout: 5_000, maxBuffer: 1024 * 1024, stdio: ["ignore", "pipe", "pipe"],
-  });
   const run = (args: string[]): { ok: true; stdout: string } | { ok: false; reason: string } => {
-    const r = git(args);
-    if (r.error || r.status !== 0) {
-      const detail = String(r.stderr ?? r.error?.message ?? `exit ${r.status}`).trim().slice(0, 240);
-      return { ok: false, reason: `git ${args.join(" ")} could not be evaluated: ${detail || "no diagnostic"}` };
+    // `timeout` / `maxBuffer` are this caller's own policy (a 5s liveness probe, 1 MiB of output);
+    // a killed or un-spawnable git is `status: -1` (NOT-ASKED) and folds into the same BLOCKED arm
+    // as a measured non-zero exit here, because for activation safety "could not look" is not a pass.
+    const r = runGit(root, args, { timeout: 5_000, maxBuffer: 1024 * 1024 });
+    if (r.status !== 0) {
+      const detail = String(r.stderr ?? "").trim() || (r.status === -1 ? "git could not be invoked" : "");
+      return { ok: false, reason: `git ${args.join(" ")} could not be evaluated: ${detail.slice(0, 240) || "no diagnostic"}` };
     }
     return { ok: true, stdout: String(r.stdout ?? "") };
   };

@@ -23,9 +23,13 @@ profiles:
     # 无 unset：出厂 settings（plugin/.claude/launch.settings.json）的 env 本就没有 917k 三件套
     # （裸机通用模板），manager 直接继承文件逐字。dev-tree 根的 manager-local 才需要 unset 917k
     # （dev settings env 含 917k）。
-  # GOAL-923 S1：batch job profile —— 一次 job 一次 `claude -p`，不是任务执行会话。Phase 1 逐字镜像
-  # worker-default 的 launcher/model/auth ⇒ 把 job 切到它只改 provenance，行为不变；批量车道要独立
-  # 模型时改这里（role 名见 packages/quay/src/core/profile-roles.ts）。
+  # GOAL-923 S1：batch job profile —— 一次 job 一次 `claude -p`，不是任务执行会话（任务执行 profile
+  # 是 worker-default；fix-worker/selector 等也共享它）。Phase 1 逐字镜像 worker-default 的
+  # launcher/model/auth ⇒ 把 job 切到它只改 provenance，行为不变。Phase 1 的边界：⛔ 不合并
+  # semantic-extractor / report-synthesizer、⛔ 不引入 raw LLM（无 HTTP completion provider）、
+  # ⛔ 不新增 driver kind；两平面的 job/role/载体/控制面/晋升规则见
+  # docs/references/semantic-report-planes.md。批量车道要独立模型时改这里（role 名见
+  # packages/quay/src/core/profile-roles.ts）。
   llm-default:
     launcher: claude
     model: null
@@ -90,6 +94,7 @@ roles:
   # GOAL-923 S1：两个 batch job role。只声明 profile/name（⛔ 不新增 env/权限）——Phase 1 是身份分离，
   # 不是能力扩张。名字的单一来源是 packages/quay/src/core/profile-roles.ts；coverage checker 读同一
   # 常量，因此删掉这里任一 role 会让它 RED（profiles-role-coverage-check.test.mjs 两臂都测）。
+  # 两平面的 job/role/载体/控制面/晋升规则 → docs/references/semantic-report-planes.md。
   semantic-extractor:
     profile: llm-default
     name: quay-semantic-extractor

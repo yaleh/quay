@@ -1,7 +1,7 @@
 ---
 id: AC-1008
 title: GOAL-920 的多 workspace 冷启动必须证明任务/缓存/失败相互隔离，且 warmup preview 绑定唯一 snapshot 且覆盖率闭合
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: |-
@@ -100,4 +100,10 @@ origin: "用户 2026-12-20 明确授权「按你的建议处理」；采纳 prop
   块；coordinator run 文档与 `quay-report-preview/v1` revision 已存在。采纳时把 criterion
   收窄为单条 `node -e`。"
 activatedAt: 2026-12-20T03:15:08.901Z
+statusLog:
+  - at: 2026-12-20T14:22:10.973Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

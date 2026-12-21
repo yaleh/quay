@@ -27,7 +27,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import type { WarmupTarget } from "../semantic/task-semantic-service.ts";
+import type { SemanticJobProvenance } from "./profile-roles.ts";
 
 // ── names, carriers ───────────────────────────────────────────────────────────────────────────
 export const SEMANTIC_WARMUP_RUN_SCHEMA = "quay-semantic-warmup-run/v1";
@@ -119,6 +121,15 @@ export interface WarmupRunDocument {
   terminalReason: string | null;
   config: WarmupRunConfig;
   contract: WarmupContract;
+  /**
+   * WHICH JOB this drain is and WHICH role/model it spends its calls as (GOAL-923 S2).
+   *
+   * `null` ⇔ no drain has recorded it yet (a run created but never drained, or one written before
+   * the field existed). ⛔ It is NOT 「the default role」: the value is written from the ARGV a call
+   * really ran with, so a run that spent calls always carries it, and a run that could not resolve
+   * its role records the named `LAUNCHER_UNRESOLVED` reason instead of a fabricated triple.
+   */
+  provenance: SemanticJobProvenance | null;
   /** The identity the last started batch stopped after (the frozen order's cursor). */
   cursor: string | null;
   rounds: WarmupRoundSummary[];
@@ -141,7 +152,7 @@ export interface WarmupRunRead {
 export type WarmupJournalRecord =
   | { t: "attempt-start"; identity: string; kind: "batch" | "single"; callId: string; at: string }
   | { t: "attempt-end"; identity: string; callId: string; outcome: "completed" | "failed"; reason: string | null; objectId: string | null; at: string }
-  | { t: "batch"; callId: string; kind: "batch" | "single"; items: string[]; ok: boolean; reason: string | null; at: string }
+  | { t: "batch"; callId: string; kind: "batch" | "single"; items: string[]; ok: boolean; reason: string | null; at: string; provenance: SemanticJobProvenance | null }
   | { t: "deferred"; identities: string[]; reason: string; at: string }
   | { t: "lifecycle"; state: string; reason: string | null; at: string };
 
@@ -160,6 +171,10 @@ export interface WarmupJournalFold {
   batchCalls: number;
   singleCalls: number;
   callIds: string[];
+  /** The provenance of the LAST `batch` record that carried one (`null` ⇔ no call recorded it —
+   *  ⛔ not 「the default role」). Read off the ledger, so 「what job did this run spend calls as」
+   *  is answerable from the journal alone, without trusting `run.json`. */
+  provenance: SemanticJobProvenance | null;
 }
 
 export function warmupRunDir(root: string, runId: string): string {
@@ -175,14 +190,12 @@ export function warmupJournalFile(root: string, runId: string): string {
   return path.join(warmupRunDir(root, runId), "journal.jsonl");
 }
 
-/** The ONE atomic-rewrite helper for this carrier family (snapshot/run documents are rewritten at
- *  a phase boundary; a torn file must never be observable). */
-export function writeJsonAtomic(file: string, value: unknown): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
-  fs.renameSync(tmp, file);
-}
+/** Snapshot/run documents are rewritten at a phase boundary, so a torn file must never be
+ *  observable — they go through the kernel's ONE atomic JSON write (hard rule 5b; finding
+ *  `semantic-dedup-scan|packages-writejsonatomic-x3`). Re-exported, not re-implemented: this
+ *  module's import surface (and `cli/semantic-warmup.ts`'s `export *`) stays unchanged, while the
+ *  body — including the temp-file cleanup on failure — has exactly one home. */
+export { writeJsonAtomic };
 
 export function appendWarmupJournal(root: string, runId: string, record: WarmupJournalRecord): void {
   const file = warmupJournalFile(root, runId);
@@ -206,6 +219,7 @@ export function foldWarmupJournal(root: string, runId: string): WarmupJournalFol
     batchCalls: 0,
     singleCalls: 0,
     callIds: [],
+    provenance: null,
   };
   const file = warmupJournalFile(root, runId);
   let raw = "";
@@ -243,6 +257,9 @@ export function foldWarmupJournal(root: string, runId: string): WarmupJournalFol
       if (rec.kind === "single") fold.singleCalls += 1;
       else fold.batchCalls += 1;
       fold.callIds.push(rec.callId);
+      // A record written before this field existed carries `undefined` — keep the LAST recorded
+      // triple rather than letting an older line erase a newer reading.
+      if (rec.provenance) fold.provenance = rec.provenance;
     } else if (rec.t === "deferred") {
       for (const id of rec.identities) fold.deferred.set(id, rec.reason);
     }

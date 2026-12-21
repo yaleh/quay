@@ -1,0 +1,15 @@
+AC2 readings: [{"round":1,"orphanId":"rep-20261221T140916Z-48cde0","newRunId":"rep-20261221T140916Z-1f197b","before":["rep-20261221T140916Z-48cde0"],"after":[],"reason":"interrupted run rep-20261221T140916Z-48cde0 could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace"},{"round":2,"orphanId":"rep-20261221T140917Z-29cccd","newRunId":"rep-20261221T140917Z-e7f973","before":["rep-20261221T140917Z-29cccd"],"after":[],"reason":"interrupted run rep-20261221T140917Z-29cccd could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace"},{"round":3,"orphanId":"rep-20261221T140917Z-d501b3","newRunId":"rep-20261221T140917Z-e34280","before":["rep-20261221T140917Z-d501b3"],"after":[],"reason":"interrupted run rep-20261221T140917Z-d501b3 could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace"}]
+✔ AC1 — an un-resumable orphan is quarantined by name and the SAME call still writes a run (641.178426ms)
+✔ AC1-negative — when the NEW run also fails, the Fact names BOTH failures (230.019224ms)
+✔ AC2 — three rounds, three un-resumable orphans: the interrupted set does NOT grow (1509.813945ms)
+✔ AC2-throwing-resume — a resume that THROWS is still terminalised (no permanent orphan) (507.444487ms)
+AC3 readings: {"call1":{"runId":"rep-20261221T140919Z-18b532","phase":"running","interrupted":1},"call2":{"disposition":{"runId":"rep-20261221T140919Z-18b532","disposition":"resumed","reason":null,"quarantinePath":null},"phase":"succeeded","interrupted":0,"newRunId":"rep-20261221T140919Z-35e864"}}
+✔ AC3 — a round abandoned by the caller-side stop grace leaves NO permanent orphan (1303.451758ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5233.241185

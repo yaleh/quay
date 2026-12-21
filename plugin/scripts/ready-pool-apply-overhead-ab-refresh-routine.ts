@@ -80,7 +80,7 @@ import { spawnSync } from "node:child_process";
 import { isDue } from "./routine-scheduler.ts";
 import { stampFactOutcome, STOPPED_MID_ROUND, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
-import { isDirectEntry, parseArgs as baseParseArgs, helpExit } from "./gate-script-base.ts";
+import { isDirectEntry, makeRoutineFact, runRoutineRoundCli } from "./gate-script-base.ts";
 import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
 import { parse as parseYaml } from "yaml";
 
@@ -427,7 +427,7 @@ export interface ReadyPoolApplyOverheadAbRefreshRunOptions {
  *  questions (see the two-clocks note). */
 export const ATTEMPT_KEY = `${ROUTINE_NAME}@attempt`;
 
-const fact = (state: Fact["state"], value: Record<string, unknown>, reason: string): Fact => ({ name: ROUTINE_NAME, value, state, reason });
+const fact = makeRoutineFact(ROUTINE_NAME);
 
 function recordAttempt(lastRunPath: string, ts: number): void {
   const map = readLastRunMap(lastRunPath) as Record<string, unknown>;
@@ -802,40 +802,14 @@ const USAGE = [
 ].join("\n");
 
 export async function main(argv: string[]): Promise<number> {
-  const parsed = baseParseArgs(argv, {
-    minArgs: 0,
-    usage: "[--root <dir>] [--json] [--no-run]",
-    flags: {
-      root: { type: "string" },
-      json: { type: "boolean" },
-      "no-run": { type: "boolean" },
-    },
-    help: "return",
-    errors: "return",
-    unknown: "reject",
+  return runRoutineRoundCli(argv, {
+    usage: USAGE,
+    defaultConfig: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES, beforeRev: DEFAULT_BEFORE_REV },
+    assemble: readyPoolApplyOverheadAbRefreshRoutineFromConfig,
+    readConfig: readReadyPoolApplyOverheadAbRefreshConfig,
+    noRun: () => fact("not-evaluated", { mode: "ready-pool-apply-overhead-ab-refresh-round", carrier: CARRIER_REL, action: "no-run" }, "no-run: the producer was not spawned by request"),
+    run: ({ root, read }) => runReadyPoolApplyOverheadAbRefresh({ root, read }),
   });
-  if (parsed.help) return helpExit(USAGE);
-  if (parsed.error) {
-    process.stderr.write(`${parsed.error}\n`);
-    return 2;
-  }
-  const flags = parsed.flags;
-  const root = path.resolve(typeof flags.root === "string" && flags.root !== "" ? flags.root : process.cwd());
-  const assembled = readyPoolApplyOverheadAbRefreshRoutineFromConfig(root);
-  const section = readReadyPoolApplyOverheadAbRefreshConfig(root);
-  const read: ReadyPoolApplyOverheadAbRefreshConfigRead = section.present
-    ? section
-    : assembled.routine
-      ? { present: true, config: { enabled: true, intervalMinutes: DEFAULT_INTERVAL_MINUTES, beforeRev: DEFAULT_BEFORE_REV }, error: assembled.error }
-      : { present: false, config: null, error: assembled.error };
-  const round = flags["no-run"] === true
-    ? fact("not-evaluated", { mode: "ready-pool-apply-overhead-ab-refresh-round", carrier: CARRIER_REL, action: "no-run" }, "no-run: the producer was not spawned by request")
-    : await runReadyPoolApplyOverheadAbRefresh({ root, read });
-  if (flags.json === true) process.stdout.write(JSON.stringify(round, null, 2) + "\n");
-  else process.stdout.write(`${round.name}: ${round.state} — ${round.reason ?? ""}\n`);
-  if (round.state === "verified") return 0;
-  if (round.state === "failed") return 1;
-  return 3;
 }
 
 if (isDirectEntry(import.meta, undefined, "ready-pool-apply-overhead-ab-refresh-routine")) {

@@ -1,0 +1,43 @@
+# AC5 —— 手工回归（2026-12-21T22:19:59+08:00）
+$ node --test plugin/test/report-refresh-routine.test.mjs plugin/test/quay-report-run-recovery.test.mjs
+
+✔ plain-run-has-no-recovery-record (28.415856ms)
+✔ interrupted-run-resumes-with-recovery (57.997205ms)
+✔ live-executor-is-not-resumed (243.730947ms)
+✔ terminal-run-is-never-resumed (263.328649ms)
+✔ recovery-survives-finalise (53.178938ms)
+✔ quarantine-is-a-named-write-once-fact (39.645244ms)
+✔ quarantine-requires-a-named-reason (39.200874ms)
+(node:3728046) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/read-probe-spec.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to /data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+AC2 readings: [{"round":1,"orphanId":"rep-20261221T142007Z-1429e5","newRunId":"rep-20261221T142007Z-8434ee","before":["rep-20261221T142007Z-1429e5"],"after":[],"reason":"interrupted run rep-20261221T142007Z-1429e5 could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace"},{"round":2,"orphanId":"rep-20261221T142008Z-2de44e","newRunId":"rep-20261221T142008Z-a44066","before":["rep-20261221T142008Z-2de44e"],"after":[],"reason":"interrupted run rep-20261221T142008Z-2de44e could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace"},{"round":3,"orphanId":"rep-20261221T142008Z-7375ad","newRunId":"rep-20261221T142008Z-82a8af","before":["rep-20261221T142008Z-7375ad"],"after":[],"reason":"interrupted run rep-20261221T142008Z-7375ad could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace"}]
+✔ A — plugin/probes/report-refresh.md is TRACKED, parses, and names the standing producer + carrier (11.026453ms)
+✔ B — the production assembly puts report-refresh into the driver's table, resolving the SAME producer (31.102114ms)
+✔ C — one round of the table's entry installs the carrier in a workspace that never ran a report (593.82695ms)
+✔ C2 — a manual report run (no schedule behind it) installs a carrier that declares NO cadence (95.294934ms)
+✔ D — negative control: with no tracked demand the routine is absent from the table and no carrier appears (1.534564ms)
+✔ E — enabled:false records not-evaluated:disabled and writes no carrier (1.795668ms)
+✔ F — an empty task store yields a carrier with FALSE readings ⇒ the round is failed (the attempt is recorded) (481.552042ms)
+✔ G — a fresh evaluated:true carrier reports current and leaves its bytes untouched (477.411999ms)
+✔ H — a fresh carrier that declares no cadence is refreshed in the SAME round (≠ read as current) (498.251012ms)
+✔ report-refresh forceDue forces a round when the carrier is unbound (978.615982ms)
+✔ J — a failed refresh does not consume the producer-change bypass (967.359754ms)
+✔ stale-producer-carrier-is-not-current (959.177755ms)
+✔ matching-producer-carrier-stays-current (537.113674ms)
+✔ two-consecutive-refreshes-both-recovered (1023.842075ms)
+✔ AC1 — an un-resumable orphan is quarantined by name and the SAME call still writes a run (512.331773ms)
+✔ AC1-negative — when the NEW run also fails, the Fact names BOTH failures (188.018809ms)
+✔ AC2 — three rounds, three un-resumable orphans: the interrupted set does NOT grow (1484.940255ms)
+✔ AC2-throwing-resume — a resume that THROWS is still terminalised (no permanent orphan) (528.339589ms)
+AC3 readings: {"call1":{"runId":"rep-20261221T142010Z-2d2ad8","phase":"running","interrupted":1},"call2":{"disposition":{"runId":"rep-20261221T142010Z-2d2ad8","disposition":"resumed","reason":null,"quarantinePath":null},"phase":"succeeded","interrupted":0,"newRunId":"rep-20261221T142010Z-af6525"}}
+✔ AC3 — a round abandoned by the caller-side stop grace leaves NO permanent orphan (1409.632683ms)
+ℹ tests 26
+ℹ suites 0
+ℹ pass 26
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11509.773483

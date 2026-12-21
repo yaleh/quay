@@ -1,0 +1,902 @@
+{
+  "schema": "quay.goal918-prompt-selector",
+  "version": 1,
+  "generatedAt": "2026-12-20T11:46:17.227Z",
+  "generatedBy": "scripts/analysis/goal918-prompt-selector.mjs --rebuild",
+  "goal": "GOAL-918",
+  "question": "AC-959/961/962/963 的 selector/prompt/event-dispatch/shell 改造，在生产里是否真的被 opt-in，效果读数是多少；未启用的必须明确「无生产证据」",
+  "inputs": {
+    "root": "/home/yale/work/quay-worktrees/gap-prompt-selector-realworld",
+    "carriers": "/data/home/yale/work/quay/.quay",
+    "driverPid": 4128772,
+    "driverGenerationStartedAt": "2026-12-20T11:05:03.220Z",
+    "driverGeneration": {
+      "pid": 4128772,
+      "processStart": "2026-12-20T11:05:03.220Z",
+      "processStartReading": {
+        "startTicks": 261672122,
+        "btime": 1795147982,
+        "hertz": 100
+      },
+      "processStartUnreadable": null,
+      "anchorStateStartedAt": "2026-12-20T11:32:48.025Z"
+    },
+    "codeSha": "96acc682ef3a1dfd962b09139ab8cbe6da99ae9c"
+  },
+  "controls": {
+    "flagsActivatedByThisTask": [],
+    "productionConfigChanged": false,
+    "thresholdsChanged": false,
+    "shellBenchRerun": false,
+    "highLoadExperimentStarted": false,
+    "note": "本任务只读载体并生成一份 JSON；⛔ 不开启任何 flag、不改生产配置/阈值、不重跑 AC-963 的 benchmark、不发起高负载实验。"
+  },
+  "method": {
+    "exposure": "每个特性一个 exposure 探针：生产载体上的发生次数（AC-959/962）、驱动进程 env 门（AC-961）、决策 artifact 的已改调用点（AC-963）。⛔ 代码存在、单测通过、离线 replay 都不是 exposure。",
+    "effect": "每个 effect metric 都带 value/n/unit/state/provenance/coverage；provenance ∈ production-carrier | driver-process-env | decision-artifact | offline-replay | controlled-measurement | git。",
+    "unknown": "unknown[] 由 state 派生（measured 以外的条目 + 覆盖缺口 + 矛盾读数），不手工维护；hard rule 3/3b：读不到 ≠ 0。",
+    "conclusion": "conclusion 由 exposure 派生：0 ⇒ no-production-evidence；>0 ⇒ production-exposure-observed；读不到 ⇒ not-evaluated。",
+    "windows": "所有窗口为 UTC，逐字记录起止；post-landing 窗口起点 = 该任务在 develop 上 done-flip 的提交时刻。",
+    "limits": [
+      "worker-round.jsonl 会被轮转：AC-962 的覆盖从 2026-12-15T10:38Z 起，晚于落地，之前那段 post-landing 窗口无覆盖 ⇒ unknown。",
+      "prompt 形状没有任何载体记录：AC-961 的 0 只覆盖【当前驱动代】，更早的代无法重建 ⇒ unknown。",
+      "活进程 env/argv 是【点读数】：只说明当前驱动代的状态，不说明历史。",
+      "/proc/<pid>/environ 含密钥：本探针只记录指定门变量的 set/unset，从不记录值，也从不记录其它变量。"
+    ]
+  },
+  "features": [
+    {
+      "ac": "AC-959",
+      "feature": "SELECTOR-FASTPATH",
+      "task": "gap-selector-fastpath-deterministic-replay",
+      "effectKind": "runtime-behavior-change",
+      "change": "deterministic selector fast path (single candidate / forced override, 0 selector LLM calls)",
+      "question": "生产派发里是否真的走过单候选/确定性 override 快路？selector eligibility、决策时延与 LLM 调用各是多少？",
+      "landedOnDevelopAt": {
+        "state": "measured",
+        "value": "2026-12-11T01:14:19.000Z",
+        "sha": "a2d7520399f2e03a0cb408db69ff424f890b4a4e",
+        "source": "git log --reverse develop -- tasks/gap-selector-fastpath-deterministic-replay.md",
+        "provenance": "git"
+      },
+      "gate": {
+        "kind": "env-flag",
+        "names": [
+          "QUAY_SELECTOR_FASTPATH"
+        ],
+        "codeDefault": "off",
+        "codeAnchor": "plugin/scripts/driver-runtime.ts — selectorFastPathEnabled() (1/on/true only)",
+        "semantics": "runSelectorWorker() takes the fast path only when selectorFastPathEnabled() is true AND no --selector-cmd is configured; otherwise the semantic selector (one LLM call) runs",
+        "corroboration": "no --selector-cmd is configured for this workspace's driver (worker-driver argv)",
+        "productionValue": {
+          "state": "measured",
+          "value": {
+            "QUAY_SELECTOR_FASTPATH": "unset"
+          },
+          "source": "/proc/4128772/environ",
+          "observedAt": "2026-12-20T11:46:17.227Z"
+        },
+        "enabledInProduction": {
+          "state": "measured",
+          "value": false
+        }
+      },
+      "exposure": {
+        "state": "measured",
+        "value": 0,
+        "n": 449,
+        "unit": "dispatch decisions that took the fast path",
+        "window": {
+          "from": "2026-12-11T01:14:19.000Z",
+          "to": "2026-12-20T11:33:49.317Z",
+          "kind": "span"
+        },
+        "coverage": "worker-outcome.jsonl: 4366 records carry selector_reason (2026-08-23T07:54:29.704Z..2026-12-20T11:33:49.317Z); 449 of them fall in [2026-12-11T01:14:19.000Z..2026-12-20T11:33:49.317Z]; the carrier predates the change's landing, so the whole post-landing window is covered",
+        "provenance": "production-carrier",
+        "reason": null,
+        "note": null,
+        "samples": [],
+        "history": null,
+        "sources": [
+          {
+            "kind": "production-carrier",
+            "source": "worker-outcome.jsonl",
+            "query": "records in [landedAt..now] whose selector_reason matches /^fast-path\\//",
+            "window": {
+              "from": "2026-12-11T01:14:19.000Z",
+              "to": "2026-12-20T11:33:49.317Z",
+              "kind": "span"
+            },
+            "codeSha": null,
+            "observedAt": "2026-12-20T11:46:17.227Z"
+          }
+        ]
+      },
+      "conclusion": "no-production-evidence",
+      "benefitClaimed": false,
+      "contradiction": null,
+      "metrics": [
+        {
+          "metric": "p.selector.eligibility",
+          "state": "unknown",
+          "value": null,
+          "n": 0,
+          "unit": "selector decisions with exactly one candidate",
+          "provenance": "production-carrier",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T11:46:17.227Z",
+            "kind": "span"
+          },
+          "coverage": null,
+          "attribution": "none",
+          "reason": "no production carrier records the selector's candidate set. `worker-round.pool` is the ready pool WITH in-flight tasks (an upper bound, not the post-filter candidate set) — deriving eligibility from it would be exactly the proxy reading this probe refuses",
+          "note": null,
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": [
+            {
+              "kind": "production-carrier",
+              "source": "worker-outcome.jsonl, worker-round.jsonl",
+              "query": "any record key matching /candidate|eligib|pool_size/",
+              "window": {
+                "from": null,
+                "to": "2026-12-20T11:46:17.227Z",
+                "kind": "span"
+              },
+              "codeSha": null,
+              "observedAt": "2026-12-20T11:46:17.227Z"
+            }
+          ]
+        },
+        {
+          "metric": "p.selector.decision_latency",
+          "state": "unknown",
+          "value": null,
+          "n": 0,
+          "unit": "milliseconds (selector decision)",
+          "provenance": "production-carrier",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T11:46:17.227Z",
+            "kind": "span"
+          },
+          "coverage": null,
+          "attribution": "none",
+          "reason": "no carrier records how long the selector decision took: worker-outcome records dispatch → end, not the select step; worker-round records round boundaries only",
+          "note": null,
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": []
+        },
+        {
+          "metric": "p.fastpath.selector_calls",
+          "state": "measured",
+          "value": 449,
+          "n": 449,
+          "unit": "selector LLM calls (one semantic selector invocation per dispatched decision)",
+          "provenance": "production-carrier",
+          "window": {
+            "from": "2026-12-11T01:14:19.000Z",
+            "to": "2026-12-20T11:33:49.317Z",
+            "kind": "span"
+          },
+          "coverage": "every dispatched decision in the window carries a semantic select reason (449/449); fast path would have recorded none",
+          "attribution": "direct",
+          "reason": null,
+          "note": "a dispatch whose selector_reason is semantic implies exactly one selector LLM call; the fast path records `fast-path/...` and costs 0",
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": [
+            {
+              "kind": "production-carrier",
+              "source": "worker-outcome.jsonl",
+              "query": "records in [landedAt..now] with a non-`fast-path/` selector_reason",
+              "window": {
+                "from": "2026-12-11T01:14:19.000Z",
+                "to": "2026-12-20T11:33:49.317Z",
+                "kind": "span"
+              },
+              "codeSha": null,
+              "observedAt": "2026-12-20T11:46:17.227Z"
+            }
+          ]
+        },
+        {
+          "metric": "p.fastpath.replay",
+          "state": "measured",
+          "value": 11,
+          "n": 52,
+          "unit": "eligible decisions in the frozen 72h replay (offline — not a production reading)",
+          "provenance": "offline-replay",
+          "window": {
+            "from": "2026-12-08T00:25:35.662Z",
+            "to": "2026-12-11T00:25:35.662Z",
+            "kind": "span"
+          },
+          "coverage": "frozen replay window 2026-12-08T00:25:35.662Z..2026-12-11T00:25:35.662Z (72h requested); round carrier covered 42.346h of it (rotation)",
+          "attribution": "none",
+          "reason": null,
+          "note": "the replay re-runs the pure decision function over FROZEN production records; it bounds the upside but it is not a production execution",
+          "detail": {
+            "not_evaluable_decisions": 41,
+            "agreements": 11,
+            "mismatches": 0,
+            "llm_calls_saved": 11,
+            "eligible_fraction": 0.21153846153846154,
+            "production_default_switched": false
+          },
+          "boundary": null,
+          "samples": null,
+          "sources": [
+            {
+              "kind": "decision-artifact",
+              "source": "docs/analysis/selector-fastpath-replay.json",
+              "query": "replay.eligible_decisions / replay.inputs.dispatchEvents / throughput.production_default_switched",
+              "window": {
+                "from": "2026-12-08T00:25:35.662Z",
+                "to": "2026-12-11T00:25:35.662Z",
+                "kind": "span"
+              },
+              "codeSha": "262215ec681ce77aa6ee4884d8b95c460e7d56c1",
+              "observedAt": "2026-12-20T11:46:17.227Z"
+            }
+          ]
+        }
+      ],
+      "unknown": [
+        {
+          "id": "p.selector.eligibility",
+          "reason": "no production carrier records the selector's candidate set. `worker-round.pool` is the ready pool WITH in-flight tasks (an upper bound, not the post-filter candidate set) — deriving eligibility from it would be exactly the proxy reading this probe refuses"
+        },
+        {
+          "id": "p.selector.decision_latency",
+          "reason": "no carrier records how long the selector decision took: worker-outcome records dispatch → end, not the select step; worker-round records round boundaries only"
+        }
+      ],
+      "artifact": "docs/analysis/selector-fastpath-replay.json"
+    },
+    {
+      "ac": "AC-961",
+      "feature": "PROMPT-COMPACT",
+      "task": "gap-prompt-compact-driver-retry-packet",
+      "effectKind": "prompt-render-change",
+      "change": "compact worker prompt / retry packet (deterministic minimal packet)",
+      "question": "生产 worker prompt 是否真的用 compact packet 渲染？真实 prompt token、worker time、retry、首轮落地率各是多少？",
+      "landedOnDevelopAt": {
+        "state": "measured",
+        "value": "2026-12-11T06:01:11.000Z",
+        "sha": "98af0d9105386db7bba353e40d026cae06fa27e9",
+        "source": "git log --reverse develop -- tasks/gap-prompt-compact-driver-retry-packet.md",
+        "provenance": "git"
+      },
+      "gate": {
+        "kind": "env-flag",
+        "names": [
+          "QUAY_WORKER_PROMPT_PACKET",
+          "QUAY_WORKER_PROMPT_PACKET_TASKS"
+        ],
+        "codeDefault": "off",
+        "codeAnchor": "plugin/scripts/worker-driver.ts — workerPacketEnabled(task)",
+        "semantics": "workerPacketEnabled() returns false for EVERY task when neither gate is set (global `compact`, or a per-task id list) — so an unset gate is a structural zero, not a sample of it",
+        "corroboration": null,
+        "productionValue": {
+          "state": "measured",
+          "value": {
+            "QUAY_WORKER_PROMPT_PACKET": "unset",
+            "QUAY_WORKER_PROMPT_PACKET_TASKS": "unset"
+          },
+          "source": "/proc/4128772/environ",
+          "observedAt": "2026-12-20T11:46:17.227Z"
+        },
+        "enabledInProduction": {
+          "state": "measured",
+          "value": false
+        }
+      },
+      "exposure": {
+        "state": "measured",
+        "value": 0,
+        "n": 4,
+        "unit": "worker prompts rendered with the compact packet",
+        "window": {
+          "from": "2026-12-20T11:05:03.220Z",
+          "to": "2026-12-20T11:46:17.227Z",
+          "kind": "span"
+        },
+        "coverage": "live driver generation (pid 4128772, started 2026-12-20T11:05:03.220Z): gate presence {\"QUAY_WORKER_PROMPT_PACKET\":false,\"QUAY_WORKER_PROMPT_PACKET_TASKS\":false}",
+        "provenance": "driver-process-env",
+        "reason": "workerPacketEnabled() returns false for every task when neither gate is set ⇒ 0 packets rendered by this driver generation (structural, not sampled)",
+        "note": null,
+        "samples": null,
+        "history": {
+          "state": "unknown",
+          "reason": "prompt SHAPE is not recorded by any carrier (worker-outcome records the dispatch, not the rendered prompt), so a packet rendered by an EARLIER driver generation would leave no trace; the pilot artifact docs/analysis/prompt-compact-pilot.json does not exist, so there is no historical witness either",
+          "pilotArtifact": {
+            "rel": "docs/analysis/prompt-compact-pilot.json",
+            "exists": false
+          }
+        },
+        "sources": [
+          {
+            "kind": "process-env",
+            "source": "/proc/4128772/environ (presence only — values never recorded)",
+            "query": "presence of QUAY_WORKER_PROMPT_PACKET / QUAY_WORKER_PROMPT_PACKET_TASKS",
+            "window": {
+              "from": "2026-12-20T11:05:03.220Z",
+              "to": "2026-12-20T11:46:17.227Z",
+              "kind": "span"
+            },
+            "codeSha": "029514802833e0658df10bf0c87d7a3e95f2cd65",
+            "observedAt": "2026-12-20T11:46:17.227Z"
+          }
+        ]
+      },
+      "conclusion": "no-production-evidence",
+      "benefitClaimed": false,
+      "contradiction": null,
+      "metrics": [
+        {
+          "metric": "p.prompt.tokens",
+          "state": "unknown",
+          "value": null,
+          "n": 0,
+          "unit": "tokens per worker prompt",
+          "provenance": "production-carrier",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T11:46:17.227Z",
+            "kind": "span"
+          },
+          "coverage": null,
+          "attribution": "none",
+          "reason": "no production carrier records prompt tokens (worker-outcome/worker-round record timing and state, not prompt size); the replay artifact's numbers come from an ESTIMATOR over sampled text, not from a real tokenizer on real prompts",
+          "note": null,
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": []
+        },
+        {
+          "metric": "p.prompt.worker_time",
+          "state": "measured",
+          "value": {
+            "p50": 2088066,
+            "p95": 6039938
+          },
+          "n": 425,
+          "unit": "milliseconds per dispatch (wall clock)",
+          "provenance": "production-carrier",
+          "window": {
+            "from": "2026-12-11T06:01:11.000Z",
+            "to": "2026-12-20T11:33:49.317Z",
+            "kind": "span"
+          },
+          "coverage": "all post-landing dispatch records with a positive wall_clock_ms",
+          "attribution": "none",
+          "reason": null,
+          "note": "BASELINE ONLY. Exposure is 0, so none of these dispatches used the packet; this number is the un-compacted baseline and measures no effect. It is reported because the task asks for the reading, not because it attributes one.",
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": [
+            {
+              "kind": "production-carrier",
+              "source": "worker-outcome.jsonl",
+              "query": "wall_clock_ms percentiles over records in [landedAt..now]",
+              "window": {
+                "from": "2026-12-11T06:01:11.000Z",
+                "to": "2026-12-20T11:46:17.227Z",
+                "kind": "span"
+              },
+              "codeSha": null,
+              "observedAt": "2026-12-20T11:46:17.227Z"
+            }
+          ]
+        },
+        {
+          "metric": "p.prompt.retry",
+          "state": "measured",
+          "value": {
+            "p50": 1,
+            "p95": 3,
+            "max": 10
+          },
+          "n": 289,
+          "unit": "dispatches per task (retry = attempts beyond the first)",
+          "provenance": "production-carrier",
+          "window": {
+            "from": "2026-12-11T06:01:11.000Z",
+            "to": "2026-12-20T11:46:17.227Z",
+            "kind": "span"
+          },
+          "coverage": "tasks with ≥1 dispatch record in the post-landing window",
+          "attribution": "none",
+          "reason": null,
+          "note": "BASELINE ONLY — no dispatch in this window used the retry packet (exposure 0).",
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": [
+            {
+              "kind": "production-carrier",
+              "source": "worker-outcome.jsonl",
+              "query": "dispatch records grouped by task in [landedAt..now]",
+              "window": {
+                "from": "2026-12-11T06:01:11.000Z",
+                "to": "2026-12-20T11:46:17.227Z",
+                "kind": "span"
+              },
+              "codeSha": null,
+              "observedAt": "2026-12-20T11:46:17.227Z"
+            }
+          ]
+        },
+        {
+          "metric": "p.prompt.quality",
+          "state": "measured",
+          "value": {
+            "firstLandingTasks": 184,
+            "tasks": 289,
+            "rate": 0.6367
+          },
+          "n": 289,
+          "unit": "tasks whose only dispatch ended completed/landed",
+          "provenance": "production-carrier",
+          "window": {
+            "from": "2026-12-11T06:01:11.000Z",
+            "to": "2026-12-20T11:46:17.227Z",
+            "kind": "span"
+          },
+          "coverage": "tasks whose FULL dispatch history falls inside the window (a task dispatched again after the window would be miscounted as single-attempt)",
+          "attribution": "none",
+          "reason": null,
+          "note": "BASELINE ONLY — exposure is 0, so this is not a packet quality reading.",
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": [
+            {
+              "kind": "production-carrier",
+              "source": "worker-outcome.jsonl",
+              "query": "tasks with exactly one dispatch in [landedAt..now] whose final_state ∈ {completed, landed}",
+              "window": {
+                "from": "2026-12-11T06:01:11.000Z",
+                "to": "2026-12-20T11:46:17.227Z",
+                "kind": "span"
+              },
+              "codeSha": null,
+              "observedAt": "2026-12-20T11:46:17.227Z"
+            }
+          ]
+        },
+        {
+          "metric": "p.packet.replay",
+          "state": "measured",
+          "value": {
+            "oldP50": 1221,
+            "newP50": 902,
+            "oldP95": 2099,
+            "newP95": 1527,
+            "p50ReductionPct": 26.13,
+            "p95ReductionPct": 27.25
+          },
+          "n": 80,
+          "unit": "tokens per rendered prompt (ESTIMATOR, not a real tokenizer on real prompts)",
+          "provenance": "offline-replay",
+          "window": {
+            "from": "2026-12-11T01:42:11.622Z",
+            "to": "2026-12-11T01:42:11.622Z",
+            "kind": "point"
+          },
+          "coverage": "estimator=ceil(utf8Bytes / 4) — deterministic approximation; char counts are recorded alongside; samples 40 first-turn + 40 retry; decision=maintain",
+          "attribution": "none",
+          "reason": null,
+          "note": "a prompt-text replay, not a production execution and not a measured tokenizer count",
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": [
+            {
+              "kind": "decision-artifact",
+              "source": "docs/analysis/prompt-compact-replay.json",
+              "query": "summary.tokens.* / summary.samples.* / summary.decision",
+              "window": {
+                "from": "2026-12-11T01:42:11.622Z",
+                "to": "2026-12-11T01:42:11.622Z",
+                "kind": "point"
+              },
+              "codeSha": "360760dd7501bb9f3caff4abc6f318381193c7b3",
+              "observedAt": "2026-12-20T11:46:17.227Z"
+            }
+          ]
+        }
+      ],
+      "unknown": [
+        {
+          "id": "p.prompt.tokens",
+          "reason": "no production carrier records prompt tokens (worker-outcome/worker-round record timing and state, not prompt size); the replay artifact's numbers come from an ESTIMATOR over sampled text, not from a real tokenizer on real prompts"
+        },
+        {
+          "id": "exposure.history",
+          "reason": "prompt SHAPE is not recorded by any carrier (worker-outcome records the dispatch, not the rendered prompt), so a packet rendered by an EARLIER driver generation would leave no trace; the pilot artifact docs/analysis/prompt-compact-pilot.json does not exist, so there is no historical witness either"
+        }
+      ],
+      "artifact": "docs/analysis/prompt-compact-replay.json"
+    },
+    {
+      "ac": "AC-962",
+      "feature": "EVENT-DISPATCH",
+      "task": "gap-event-dispatch-wakeup-fallback",
+      "effectKind": "runtime-behavior-change",
+      "change": "event-driven dispatch wake with bounded polling fallback",
+      "question": "生产派发是否跑在 event 模式？event→dispatch 时延与 fallback 次数是多少？",
+      "landedOnDevelopAt": {
+        "state": "measured",
+        "value": "2026-12-11T04:59:01.000Z",
+        "sha": "2cc72687edd21539d0255be1d2b34671ca80f1aa",
+        "source": "git log --reverse develop -- tasks/gap-event-dispatch-wakeup-fallback.md",
+        "provenance": "git"
+      },
+      "gate": {
+        "kind": "cli-flag",
+        "names": [
+          "--dispatch-wake-mode"
+        ],
+        "codeDefault": "polling",
+        "codeAnchor": "plugin/scripts/worker-config.ts — parseDispatchWakeMode() (anything but `event` ⇒ polling)",
+        "semantics": "the mode is a per-process constant fixed at driver start; polling rounds record `dispatch_wake: null` in worker-round.jsonl (three-state: null ≠ event-mode-with-zero-events)",
+        "corroboration": "the live driver anchor argv carries no --dispatch-wake-mode",
+        "productionValue": {
+          "state": "measured",
+          "value": "polling",
+          "argvHasFlag": false,
+          "source": "/proc/4128772/cmdline",
+          "observedAt": "2026-12-20T11:46:17.227Z"
+        },
+        "enabledInProduction": {
+          "state": "measured",
+          "value": false
+        }
+      },
+      "exposure": {
+        "state": "measured",
+        "value": 0,
+        "n": 2830,
+        "unit": "dispatch rounds run in event mode",
+        "window": {
+          "from": "2026-12-15T10:38:13.152Z",
+          "to": "2026-12-20T11:42:41.233Z",
+          "kind": "span"
+        },
+        "coverage": "worker-round.jsonl writes dispatch_wake on EVERY round (null = polling, object = event mode): 2830 rounds in [2026-12-15T10:38:13.152Z..2026-12-20T11:42:41.233Z], 0 non-null. ⚠️ coverage starts 2026-12-15T10:38:13.152Z, AFTER the change landed 2026-12-11T04:59:01.000Z (carrier rotation) — the earlier part of the post-landing window is NOT covered and is listed as unknown",
+        "provenance": "production-carrier",
+        "reason": null,
+        "note": null,
+        "samples": null,
+        "history": null,
+        "sources": [
+          {
+            "kind": "production-carrier",
+            "source": "worker-round.jsonl",
+            "query": "rounds in [max(landedAt, carrierStart)..now] whose dispatch_wake is a non-null object",
+            "window": {
+              "from": "2026-12-15T10:38:13.152Z",
+              "to": "2026-12-20T11:42:41.233Z",
+              "kind": "span"
+            },
+            "codeSha": null,
+            "observedAt": "2026-12-20T11:46:17.227Z"
+          }
+        ]
+      },
+      "conclusion": "no-production-evidence",
+      "benefitClaimed": false,
+      "contradiction": null,
+      "metrics": [
+        {
+          "metric": "p.wake.latency",
+          "state": "unknown",
+          "value": null,
+          "n": 0,
+          "unit": "milliseconds (event → dispatch)",
+          "provenance": "production-carrier",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T11:46:17.227Z",
+            "kind": "span"
+          },
+          "coverage": null,
+          "attribution": "none",
+          "reason": "no production round has run in event mode, so no event→dispatch latency exists in production; the only numbers are the controlled measurement in event-dispatch-replay.json",
+          "note": null,
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": []
+        },
+        {
+          "metric": "p.wake.fallback",
+          "state": "unknown",
+          "value": null,
+          "n": 0,
+          "unit": "polling-fallback activations",
+          "provenance": "production-carrier",
+          "window": {
+            "from": null,
+            "to": "2026-12-20T11:46:17.227Z",
+            "kind": "span"
+          },
+          "coverage": null,
+          "attribution": "none",
+          "reason": "polling mode does not record fallbacks (the counter only exists inside an event-mode round record) — 0 fallbacks would be a different reading from 'no event-mode round'",
+          "note": null,
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": []
+        },
+        {
+          "metric": "p.wake.controlled",
+          "state": "measured",
+          "value": {
+            "p50": 197,
+            "p95": 207,
+            "eventTsToSpawnP50": 546,
+            "eventTsToSpawnP95": 554
+          },
+          "n": 3,
+          "unit": "milliseconds (controlled e2e measurement, not production)",
+          "provenance": "controlled-measurement",
+          "window": {
+            "from": "2026-12-08T00:30:00.000Z",
+            "to": "2026-12-11T00:30:00.000Z",
+            "kind": "span"
+          },
+          "coverage": "controlled e2e (real resident driver subprocess + real tasks/*.md writes); the artifact itself records that event mode has had NO production window; event classes with carrier gaps: 3",
+          "attribution": "none",
+          "reason": null,
+          "note": "controlled measurement — must never be reported as a production reading",
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": [
+            {
+              "kind": "decision-artifact",
+              "source": "docs/analysis/event-dispatch-replay.json",
+              "query": "wake_latency.n / p50_ms / p95_ms / event_ts_to_spawn_*",
+              "window": {
+                "from": "2026-12-08T00:30:00.000Z",
+                "to": "2026-12-11T00:30:00.000Z",
+                "kind": "span"
+              },
+              "codeSha": "c4ff50e8a7dbf91aa7149cfbfbabfc79b28ad3aa",
+              "observedAt": "2026-12-20T11:46:17.227Z"
+            }
+          ]
+        }
+      ],
+      "unknown": [
+        {
+          "id": "p.wake.latency",
+          "reason": "no production round has run in event mode, so no event→dispatch latency exists in production; the only numbers are the controlled measurement in event-dispatch-replay.json"
+        },
+        {
+          "id": "p.wake.fallback",
+          "reason": "polling mode does not record fallbacks (the counter only exists inside an event-mode round record) — 0 fallbacks would be a different reading from 'no event-mode round'"
+        },
+        {
+          "id": "exposure.coverage-gap",
+          "reason": "exposure 的覆盖起点晚于该变更落地：中间那段 post-landing 窗口没有任何载体覆盖，⛔ 不能把「未覆盖」读成 0"
+        }
+      ],
+      "artifact": "docs/analysis/event-dispatch-replay.json"
+    },
+    {
+      "ac": "AC-963",
+      "feature": "SHELL-BENCH",
+      "task": "gap-shell-bench-bash-dash-direct-exec",
+      "effectKind": "measurement-only",
+      "change": "per-call-site bash/dash/direct-exec decision (no global replacement)",
+      "question": "是否真的按调用点改了 shell 执行形态？排除性结论的证据与适用边界是什么？",
+      "landedOnDevelopAt": {
+        "state": "measured",
+        "value": "2026-12-11T04:05:18.000Z",
+        "sha": "003f0ad2755ebd5033c110e932a7f9acc62b3d0b",
+        "source": "git log --reverse develop -- tasks/gap-shell-bench-bash-dash-direct-exec.md",
+        "provenance": "git"
+      },
+      "gate": {
+        "kind": "decision-artifact",
+        "names": [
+          "implementedCallSiteChanges",
+          "globalReplacementCount"
+        ],
+        "codeDefault": "n/a (measurement-only task; the artifact IS the decision)",
+        "codeAnchor": "docs/analysis/shell-exec-bench.json",
+        "semantics": "the benchmark's own decision record: 0 implemented call-site changes and 0 global replacements means no production execution path changed at all",
+        "corroboration": null,
+        "productionValue": {
+          "state": "measured",
+          "value": {
+            "implementedCallSiteChanges": 0,
+            "globalReplacementCount": 0
+          },
+          "source": "docs/analysis/shell-exec-bench.json",
+          "codeSha": "eb20af80c51e475c386a81a4f15c83f9b4ffbcd5",
+          "observedAt": "2026-12-20T11:46:17.227Z"
+        },
+        "enabledInProduction": {
+          "state": "measured",
+          "value": false
+        }
+      },
+      "exposure": {
+        "state": "measured",
+        "value": 0,
+        "n": 10,
+        "unit": "production shell call sites switched to a different runner",
+        "window": {
+          "from": "2026-12-11T01:59:13.624Z",
+          "to": "2026-12-11T01:59:13.624Z",
+          "kind": "point"
+        },
+        "coverage": "decision artifact records 10 measured call sites; summary: measured=10, candidates=0, maintain=10, ineligible=0, notEvaluated=0, globalReplacementCount=0",
+        "provenance": "decision-artifact",
+        "reason": null,
+        "note": "the task is measurement-only: its product is the per-call-site decision, and 0 implemented changes means no production execution path changed",
+        "samples": null,
+        "history": null,
+        "sources": [
+          {
+            "kind": "decision-artifact",
+            "source": "docs/analysis/shell-exec-bench.json",
+            "query": "implementedCallSiteChanges / globalReplacementCount / summary.*",
+            "window": {
+              "from": "2026-12-11T01:59:13.624Z",
+              "to": "2026-12-11T01:59:13.624Z",
+              "kind": "point"
+            },
+            "codeSha": "eb20af80c51e475c386a81a4f15c83f9b4ffbcd5",
+            "observedAt": "2026-12-20T11:46:17.227Z"
+          }
+        ]
+      },
+      "conclusion": "no-production-evidence",
+      "benefitClaimed": false,
+      "contradiction": null,
+      "metrics": [
+        {
+          "metric": "p.shell.decision",
+          "state": "measured",
+          "value": {
+            "measured": 10,
+            "candidates": 0,
+            "maintain": 10,
+            "ineligible": 0,
+            "notEvaluated": 0,
+            "globalReplacementCount": 0,
+            "implementedCallSiteChanges": 0
+          },
+          "n": 10,
+          "unit": "call sites decided",
+          "provenance": "decision-artifact",
+          "window": {
+            "from": "2026-12-11T01:59:13.624Z",
+            "to": "2026-12-11T01:59:13.624Z",
+            "kind": "point"
+          },
+          "coverage": "exclusion verdicts are re-checked from the artifact only (task DoD: no re-run of the benchmark). no site met the candidate bar (candidates=0), and the artifact's schema forbids a global recommendation",
+          "attribution": "none",
+          "reason": null,
+          "note": "evidence re-check only — this probe does NOT re-run the benchmark",
+          "detail": null,
+          "boundary": {
+            "host": {
+              "platform": "linux",
+              "arch": "x64",
+              "kernel": "6.8.0-124-generic",
+              "nodeVersion": "v24.21.0",
+              "nproc": 128,
+              "cpuModel": "AMD EPYC 9K65 192-Core Processor",
+              "bashVersion": "GNU bash, version 5.2.21(1)-release (x86_64-pc-linux-gnu)",
+              "binSh": "/usr/bin/dash",
+              "captureLoad": {
+                "loadavg1": 71.81,
+                "loadavg5": 63.32,
+                "psiCpu10": "3.90"
+              }
+            },
+            "sample": {
+              "warmup": 10,
+              "measure": 100,
+              "order": "interleaved round-robin, order rotated each cycle"
+            },
+            "decisionRule": "candidate ⇔ baseline P95 improvement ≥ 15% ∧ paired bootstrap 95% CI lower > 0 (seed 20261211, 2000 resamples) ∧ production-weighted improvement ≥ 15%",
+            "workloadBounding": "Fixtures whose real child is unbounded are bounded (--help / deterministic exit path). A bounded fixture isolates the SHELL LAYER, whose cost does not depend on the child's runtime; the production-weighted gate above prevents a bounded fixture from manufacturing a candidate. Top-ranked sites whose 100× sampling is impossible are recorded under selection.excluded with a semantic probe.",
+            "scope": "per-call-site decision only; the artifact's schema forbids `recommendation.scope = global`",
+            "appliesTo": "this host + these bounded fixtures. The fixtures isolate the SHELL LAYER (bounded child), and the numbers were taken on a loaded 128-core host — a different host, a different bash/dash build, or a real (unbounded) child moves the absolute values. The deliverable is the per-site verdict (10/10 maintain, 0 candidates), not a global claim."
+          },
+          "samples": null,
+          "sources": [
+            {
+              "kind": "decision-artifact",
+              "source": "docs/analysis/shell-exec-bench.json",
+              "query": "summary / globalReplacementCount / implementedCallSiteChanges / host / method.decisionRule",
+              "window": {
+                "from": "2026-12-11T01:59:13.624Z",
+                "to": "2026-12-11T01:59:13.624Z",
+                "kind": "point"
+              },
+              "codeSha": "eb20af80c51e475c386a81a4f15c83f9b4ffbcd5",
+              "observedAt": "2026-12-20T11:46:17.227Z"
+            }
+          ]
+        },
+        {
+          "metric": "p.shell.bench_rerun",
+          "state": "measured",
+          "value": false,
+          "n": 0,
+          "unit": "benchmark runs performed by this task",
+          "provenance": "decision-artifact",
+          "window": {
+            "from": null,
+            "to": null,
+            "kind": "control"
+          },
+          "coverage": "control: this artifact is produced by reading the decision artifact only; the probe spawns no benchmark process",
+          "attribution": "none",
+          "reason": null,
+          "note": "hard control demanded by the task's AC-2 / DoD: AC-963's performance test is NOT repeated here",
+          "detail": null,
+          "boundary": null,
+          "samples": null,
+          "sources": []
+        }
+      ],
+      "unknown": [],
+      "artifact": "docs/analysis/shell-exec-bench.json"
+    }
+  ],
+  "summary": {
+    "features": 4,
+    "byConclusion": {
+      "no-production-evidence": 4
+    },
+    "exposure": {
+      "AC-959": {
+        "feature": "SELECTOR-FASTPATH",
+        "value": 0,
+        "n": 449,
+        "unit": "dispatch decisions that took the fast path",
+        "conclusion": "no-production-evidence"
+      },
+      "AC-961": {
+        "feature": "PROMPT-COMPACT",
+        "value": 0,
+        "n": 4,
+        "unit": "worker prompts rendered with the compact packet",
+        "conclusion": "no-production-evidence"
+      },
+      "AC-962": {
+        "feature": "EVENT-DISPATCH",
+        "value": 0,
+        "n": 2830,
+        "unit": "dispatch rounds run in event mode",
+        "conclusion": "no-production-evidence"
+      },
+      "AC-963": {
+        "feature": "SHELL-BENCH",
+        "value": 0,
+        "n": 10,
+        "unit": "production shell call sites switched to a different runner",
+        "conclusion": "no-production-evidence"
+      }
+    },
+    "unknownCount": 7
+  }
+}

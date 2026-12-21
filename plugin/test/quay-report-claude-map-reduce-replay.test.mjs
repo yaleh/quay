@@ -37,6 +37,7 @@ const { buildReportUnits, executeWithModel, verifyClaims } = await import(mod("p
 const { freezeTaskReading } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
 const { readReport, readRun, readLatest } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { MODEL_SYNTHESIS, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 
 const createdDirs = [];
 const tmp = (prefix) => {
@@ -122,9 +123,13 @@ test("B one failing shard publishes no report, leaves `latest` alone and preserv
     request.kind === "map"
       ? { claims: request.units.map((u) => ({ text: `ok ${u.unitId}`, unitId: u.unitId })) }
       : { claims: request.claims.map((c) => ({ text: `ok ${c.claimId}`, claimId: c.claimId })) };
-  const prepared1 = prepareReportRun({ root, tasks, provider: "native", namespace: ns, runId: "rep-replay-good" });
-  const first = await executeReportRun({ root, runId: prepared1.runId, call: good });
+  // The baseline run must be one the promotion gate (AC-1004) ACCEPTS: `call:`-injected seams record
+  // `modelSynthesis.modelCalls:0`, so it runs the production adapter with a REPLAYED host instead
+  // (still no model process — see plugin/test/helpers/report-model-replay.mjs).
+  const prepared1 = prepareReportRun({ root, tasks, provider: "native", namespace: ns, runId: "rep-replay-good", synthesis: MODEL_SYNTHESIS });
+  const first = await executeReportRun({ root, runId: prepared1.runId, ...replayExecuteOptions() });
   assert.equal(first.run.phase, "succeeded", first.error);
+  assert.equal(first.run.latestPromotion?.moved, true, `the baseline model run holds the pointer: ${JSON.stringify(first.run.latestPromotion?.reasons)}`);
   const pointer = readLatest(root);
   assert.equal(pointer.state, "ok");
   assert.equal(pointer.pointer.runId, "rep-replay-good");
@@ -144,10 +149,17 @@ test("B one failing shard publishes no report, leaves `latest` alone and preserv
   assert.equal(readLatest(root).pointer.runId, "rep-replay-good", "the formal latest pointer did not move");
   assert.equal(readLatest(root).pointer.reportId, pointer.pointer.reportId, "nor did its reportId");
 
-  // The completed phase attempts survive for resume.
+  // The phase ledger survives for resume — and it is a STARTED/COMPLETED PAIR per phase: the phase
+  // the model call died in is recorded as started but NOT completed (that dangling record is exactly
+  // what a resume continues from), while every phase before it is complete.
   const failedRun = readRun(root, prepared2.runId).run;
   assert.equal(failedRun.phase, "failed");
-  assert.deepEqual(failedRun.phases.map((p) => p.phase), ["freeze", "scan", "plan"]);
+  assert.deepEqual(
+    failedRun.phases.map((p) => `${p.phase}:${p.status ?? "completed"}`),
+    ["freeze:started", "freeze:completed", "scan:started", "scan:completed", "plan:started", "plan:completed", "map:started"],
+    "each phase is a started/completed pair; the phase the run died in has no completed record",
+  );
+  assert.equal(failedRun.phases.every((p) => p.attempt === 1), true, "a first (never resumed) execution is attempt 1 throughout");
   assert.equal(failedRun.phases.every((p) => p.attempt >= 1 && typeof p.at === "string" && typeof p.wallMs === "number"), true);
 
   // …and so do the frozen snapshot and every extraction object the run read.

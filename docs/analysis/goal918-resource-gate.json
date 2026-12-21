@@ -1,0 +1,1511 @@
+{
+  "schema": "quay.goal918-resource-gate",
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-20T10:07:43.073Z",
+  "generatedBy": {
+    "script": "scripts/analysis/goal918-resource-gate.mjs",
+    "scriptSha256": "693fbbfa913710f5106b3475b9837b6a8bff72de04fe9f16403c4688a8fe35e8",
+    "root": "/data/home/yale/work/quay-worktrees/gap-resource-gate-impact",
+    "carriers": "/data/home/yale/work/quay/.quay"
+  },
+  "task": {
+    "id": "gap-resource-gate-impact",
+    "goal": "GOAL-918",
+    "goalAc": "AC-968",
+    "priority": "P1",
+    "windowAnchorFrom": "gap-opt-exposure-audit (T1 manifest windows.baselineFrozen)",
+    "anchorChange": "afdb6778d",
+    "regimeFlipChange": "032e9611c"
+  },
+  "definitions": {
+    "vetoRounds": "one driver round in which the gate returned WAIT (promotion gate.go===false, worker stop_reason^=resource-gate-wait)",
+    "episodes": "a maximal run of consecutive veto rounds",
+    "blockedSlotHours": "Σ over consecutive veto runs of (1 slot × dt), dt = interval to the next round, capped at 10 min; a longer gap is driver downtime, excluded and recorded",
+    "dispatchRate": "dispatches / coveredHours, coveredHours = the whole window",
+    "windowBefore": "the T1 frozen baseline, re-derived from goal918-exposure-manifest.json#windows.baselineFrozen",
+    "windowAfter": "from the deploy instant of afdb6778d on 'author' (first commit containing it) to the pinned measuredThrough literal",
+    "windowGap": "reported so the contrast is not read as monotone — it is where the CPU-PSI criterion flipped",
+    "regimeSplit": "the before-window split at the deploy instant of 032e9611c (the CPU PSI veto → band change)",
+    "states": [
+      "measured",
+      "no-production-evidence",
+      "not-applicable",
+      "unknown"
+    ]
+  },
+  "units": {
+    "driverRounds": "driver-rounds",
+    "slotHours": "slot-hours (one blocked driver decision point × one hour)",
+    "psi": "PSI some avg10 (percent)",
+    "loadavg": "1-min load average",
+    "mb": "megabytes",
+    "kb": "kilobytes",
+    "hours": "hours",
+    "rate": "events per hour"
+  },
+  "windows": {
+    "before": {
+      "name": "before",
+      "utc": {
+        "start": "2026-12-09T17:00:00.000Z",
+        "end": "2026-12-12T17:00:00.000Z",
+        "hours": 72
+      },
+      "utc8": {
+        "start": "2026-12-10T01:00:00.000+08:00",
+        "end": "2026-12-13T01:00:00.000+08:00"
+      },
+      "basis": "T1 manifest windows.baselineFrozen"
+    },
+    "gap": {
+      "name": "gap",
+      "utc": {
+        "start": "2026-12-12T17:00:00.000Z",
+        "end": "2026-12-18T03:19:47.000Z",
+        "hours": 130.3297
+      },
+      "utc8": {
+        "start": "2026-12-13T01:00:00.000+08:00",
+        "end": "2026-12-18T11:19:47.000+08:00"
+      },
+      "basis": "baseline end → afdb6778d deploy instant"
+    },
+    "after": {
+      "name": "after",
+      "utc": {
+        "start": "2026-12-18T03:19:47.000Z",
+        "end": "2026-12-20T09:51:41.668Z",
+        "hours": 54.5319
+      },
+      "utc8": {
+        "start": "2026-12-18T11:19:47.000+08:00",
+        "end": "2026-12-20T17:51:41.668+08:00"
+      },
+      "basis": "afdb6778d deploy instant → pinned measuredThrough literal"
+    },
+    "measuredThrough": {
+      "value": "2026-12-20T09:51:41.668Z",
+      "why": "pinned literal: recomputing it from live carriers would move the artifact's own window"
+    }
+  },
+  "regimes": [
+    {
+      "name": "psi-veto",
+      "note": "CPU PSI above CPU_LIMIT was an admission veto",
+      "utc": {
+        "start": "2026-12-09T17:00:00.000Z",
+        "end": "2026-12-11T12:55:42.000Z",
+        "hours": 43.9283
+      },
+      "utc8": {
+        "start": "2026-12-10T01:00:00.000+08:00",
+        "end": "2026-12-11T20:55:42.000+08:00"
+      },
+      "rounds": {
+        "promotion": 2953,
+        "worker": 1796,
+        "total": 4749
+      },
+      "vetoRounds": {
+        "promotion": 34,
+        "worker": 18,
+        "total": 52
+      },
+      "blockedSlotHours": {
+        "promotion": 0.5491,
+        "worker": 0.5113,
+        "total": 1.0604
+      },
+      "dispatch": {
+        "promotion": 46,
+        "worker": 45,
+        "total": 91
+      }
+    },
+    {
+      "name": "capacity-available",
+      "note": "CPU PSI is a band; only memory, load-overload, unreadable-signal and (opt-in) suite slots veto",
+      "utc": {
+        "start": "2026-12-11T12:55:42.000Z",
+        "end": "2026-12-20T09:51:41.668Z",
+        "hours": 212.9332
+      },
+      "utc8": {
+        "start": "2026-12-11T20:55:42.000+08:00",
+        "end": "2026-12-20T17:51:41.668+08:00"
+      },
+      "rounds": {
+        "promotion": 10668,
+        "worker": 5993,
+        "total": 16661
+      },
+      "vetoRounds": {
+        "promotion": 0,
+        "worker": 0,
+        "total": 0
+      },
+      "blockedSlotHours": {
+        "promotion": 0,
+        "worker": 0,
+        "total": 0
+      },
+      "dispatch": {
+        "promotion": 453,
+        "worker": 120,
+        "total": 573
+      }
+    }
+  ],
+  "changes": [
+    {
+      "sha": "9dbc45309",
+      "shortSha": "9dbc45309",
+      "subject": "resource-gate: read own cgroup PSI beside the host aggregate (own-cgroup-idle GO)",
+      "kind": "verdict-path",
+      "why": "adds the own-cgroup-idle GO path (a cpu_wait can be turned green)",
+      "committedAt": "2026-12-11T07:18:51.000Z",
+      "deployedSha": "cfdc0c0fbad747ad7a36f7bbaaf85dbe37219f61",
+      "deployedAt": "2026-12-11T07:21:03.000Z",
+      "exposureHours": {
+        "before": 33.6492,
+        "gap": 130.3297,
+        "after": 54.5319,
+        "state": "measured",
+        "unit": "hours of the window during which the change was live"
+      }
+    },
+    {
+      "sha": "8c04cc776",
+      "shortSha": "8c04cc776",
+      "subject": "resource-gate: record caller cgroup evidence",
+      "kind": "telemetry-only",
+      "why": "records own_cgroup / own_cpu_max / envelope_isolated; no verdict path reads them",
+      "committedAt": "2026-12-11T09:47:43.000Z",
+      "deployedSha": "18ba30cd9cf9309c677d3ff1239e2dd9cba1fd80",
+      "deployedAt": "2026-12-11T09:51:01.000Z",
+      "exposureHours": {
+        "before": 31.1497,
+        "gap": 130.3297,
+        "after": 54.5319,
+        "state": "measured",
+        "unit": "hours of the window during which the change was live"
+      }
+    },
+    {
+      "sha": "032e9611c",
+      "shortSha": "032e9611c",
+      "subject": "resource-gate: admit suites by host capacity",
+      "kind": "verdict-path",
+      "why": "CPU PSI stops being an admission veto — high PSI + memory/load headroom becomes GO",
+      "committedAt": "2026-12-11T12:54:08.000Z",
+      "deployedSha": "791f96f7aa02dee591febe170630914f7e2efb7c",
+      "deployedAt": "2026-12-11T12:55:42.000Z",
+      "exposureHours": {
+        "before": 28.0717,
+        "gap": 130.3297,
+        "after": 54.5319,
+        "state": "measured",
+        "unit": "hours of the window during which the change was live"
+      }
+    },
+    {
+      "sha": "a86d6aa1f",
+      "shortSha": "a86d6aa1f",
+      "subject": "test: make the suite host-portable (root + cgroup envelope)",
+      "kind": "test-only",
+      "why": "plugin/test only",
+      "committedAt": "2026-12-14T03:09:48.000Z",
+      "deployedSha": "791a9c4c7c9b1c1754f65d2104a8b5d122143470",
+      "deployedAt": "2026-12-14T03:11:04.000Z",
+      "exposureHours": {
+        "before": 0,
+        "gap": 96.1453,
+        "after": 54.5319,
+        "state": "measured",
+        "unit": "hours of the window during which the change was live"
+      }
+    },
+    {
+      "sha": "4d4db9ebe",
+      "shortSha": "4d4db9ebe",
+      "subject": "resource-gate: pay for the envelope arm inside the sh-census ratchet",
+      "kind": "ratchet-only",
+      "why": "census budget line only",
+      "committedAt": "2026-12-14T03:17:46.000Z",
+      "deployedSha": "25bcb61ffdc32efb9a8831fac986e140808e5471",
+      "deployedAt": "2026-12-14T03:26:42.000Z",
+      "exposureHours": {
+        "before": 0,
+        "gap": 95.8847,
+        "after": 54.5319,
+        "state": "measured",
+        "unit": "hours of the window during which the change was live"
+      }
+    },
+    {
+      "sha": "51c9e0b83",
+      "shortSha": "51c9e0b83",
+      "subject": "suite slots: one S reading with its source; gate admission; two-slot process canary",
+      "kind": "verdict-path",
+      "why": "adds the opt-in --suite-admission WAIT branch (suite-slots-exhausted)",
+      "committedAt": "2026-12-14T09:21:15.000Z",
+      "deployedSha": "c970d322dc20d50ec339394b23fa51b1de8533f2",
+      "deployedAt": "2026-12-14T09:21:55.000Z",
+      "exposureHours": {
+        "before": 0,
+        "gap": 89.9644,
+        "after": 54.5319,
+        "state": "measured",
+        "unit": "hours of the window during which the change was live"
+      }
+    },
+    {
+      "sha": "afdb6778d",
+      "shortSha": "afdb6778d",
+      "subject": "resource-gate: host swap stays telemetry — record capacity+usage, pin the no-veto invariant",
+      "kind": "telemetry-only",
+      "why": "swap capacity+usage recorded in label/JSON; the commit's own contract line says no verdict path reads them",
+      "committedAt": "2026-12-18T03:03:38.000Z",
+      "deployedSha": "e23062adbad80ca6f93f186e2ffa5dcff0bffa10",
+      "deployedAt": "2026-12-18T03:19:47.000Z",
+      "exposureHours": {
+        "before": 0,
+        "gap": 0,
+        "after": 54.5319,
+        "state": "measured",
+        "unit": "hours of the window during which the change was live"
+      }
+    },
+    {
+      "sha": "4964b1852",
+      "shortSha": "4964b1852",
+      "subject": "sh-census: re-anchor embeddedInterpreterLines 6958 -> 6957 (downward, resource-gate.sh 425 -> 424 code lines)",
+      "kind": "ratchet-only",
+      "why": "census budget line only (consequence of afdb6778d)",
+      "committedAt": "2026-12-18T03:58:17.000Z",
+      "deployedSha": "4e7d2627ae710bce9b7c11873ba87a2b5d5e6ef2",
+      "deployedAt": "2026-12-18T04:01:42.000Z",
+      "exposureHours": {
+        "before": 0,
+        "gap": 0,
+        "after": 53.8332,
+        "state": "measured",
+        "unit": "hours of the window during which the change was live"
+      }
+    }
+  ],
+  "criteria": [
+    {
+      "signal": "cpu-psi",
+      "declared": {
+        "form": "cpu_stall >= CPU_LIMIT marks the band",
+        "source": "plugin/scripts/resource-gate.sh (cpu_wait)",
+        "default": 60
+      },
+      "verdictRole": {
+        "before": "veto (the 2026-12-11T12:54:08Z flip precedes the after-window)",
+        "after": "band-only (cpu_wait=1 ⇒ GO, classification host-psi-high-capacity-available)"
+      },
+      "observed": {
+        "state": "measured",
+        "agreement": "consistent",
+        "declared": 60,
+        "observed": [
+          60
+        ]
+      },
+      "difference": "the same reading (PSI some avg10 ≈ 80 ≥ 60) was a WAIT before 2026-12-11T12:54:08Z and a GO after — the CPU-PSI criterion changed meaning inside the before-window"
+    },
+    {
+      "signal": "mem-available",
+      "declared": {
+        "form": "mem_avail < MEM_LIMIT_MB ⇒ WAIT",
+        "source": "plugin/scripts/resource-gate.sh (mem_wait)",
+        "default": 2048
+      },
+      "verdictRole": {
+        "before": "veto",
+        "after": "veto"
+      },
+      "observed": {
+        "state": "measured",
+        "agreement": "consistent",
+        "declared": 2048,
+        "observed": [
+          2048
+        ]
+      },
+      "difference": "none observed — the memory stop is unchanged across every window"
+    },
+    {
+      "signal": "load-overload",
+      "declared": {
+        "form": "loadavg >= nproc × LOAD_OVER_FACTOR ⇒ WAIT",
+        "source": "plugin/scripts/resource-gate.sh (load_wait)",
+        "default": 2
+      },
+      "verdictRole": {
+        "before": "veto",
+        "after": "veto"
+      },
+      "observed": {
+        "state": "measured",
+        "agreement": "consistent",
+        "declared": 2,
+        "observed": [
+          2
+        ]
+      },
+      "difference": "none observed — the load stop never fired in any window (loadavg P95 50.98, max 77.55, against load_threshold 256 in every veto). ⚠️ `load_threshold` is `nproc × LOAD_OVER_FACTOR` and `nproc` is the caller's AFFINITY count, so the stop's absolute height moves with the caller's cpuset; no cpuset change is observed inside these windows, so that dependence is a structural property of the criterion, not a reading here"
+    },
+    {
+      "signal": "swap",
+      "declared": {
+        "form": "swap_total_kb / swap_used_kb are telemetry only",
+        "source": "plugin/scripts/resource-gate.sh (contract block, afdb6778d)",
+        "default": null
+      },
+      "verdictRole": {
+        "before": "not-applicable (telemetry fields did not exist before 2026-12-18)",
+        "after": "telemetry-only"
+      },
+      "observed": {
+        "state": "unknown",
+        "reason": "no production carrier witnesses a swap-boundary crossing: swap never approached a threshold in any window, so the no-veto invariant is pinned by plugin/test/resource-gate-s02.test.mjs (a capability proof), not by a production reading (硬规则 4 推论三)"
+      },
+      "difference": "none — the change is additive telemetry by its own contract, and no verdict path reads either field"
+    },
+    {
+      "signal": "own-cgroup-idle",
+      "declared": {
+        "form": "host cpu_wait=1 + own cgroup PSI < OWN_PSI_LIMIT + runq < nproc + not throttling ⇒ GO",
+        "source": "plugin/scripts/resource-gate.sh (own_idle)",
+        "default": 1
+      },
+      "verdictRole": {
+        "before": "not-applicable (landed 2026-12-11T07:18:51Z, inside the before-window)",
+        "after": "GO-path"
+      },
+      "observed": {
+        "state": "unknown",
+        "reason": "own_idle / own_psi fall past the 200-char WAIT truncation in the driver carriers; the opt-in path needs a caller that sets --main-repo-priority"
+      },
+      "difference": "unknown — cannot be attributed from production carriers"
+    }
+  ],
+  "sourceRules": {
+    "file": "plugin/scripts/resource-gate.sh",
+    "basis": "predicate over the gate source text (positional, never a keyword in a comment), re-derived by --check from the worktree file and `git show <sha>^:<file>`",
+    "current": {
+      "rev": "worktree",
+      "rule": "band-only (cpu_wait=1 ⇒ GO, classification=host-psi-high-capacity-available)"
+    },
+    "atRegimeFlipParent": {
+      "rev": "032e9611c^",
+      "rule": "veto (cpu_wait=1 ⇒ WAIT, CPU-starvation reason)",
+      "sha": "032e9611c"
+    },
+    "flipped": true,
+    "signal": "cpu-psi"
+  },
+  "readings": {
+    "before": {
+      "window": "before",
+      "utc": {
+        "start": "2026-12-09T17:00:00.000Z",
+        "end": "2026-12-12T17:00:00.000Z",
+        "hours": 72
+      },
+      "utc8": {
+        "start": "2026-12-10T01:00:00.000+08:00",
+        "end": "2026-12-13T01:00:00.000+08:00"
+      },
+      "coverage": {
+        "promotionRound": {
+          "carrierFirst": "2026-11-06T09:23:41.200Z",
+          "carrierLast": "2026-12-20T10:06:57.633Z",
+          "windowRows": 4862,
+          "spansWindowStart": true,
+          "spansWindowEnd": true,
+          "spansWindow": true
+        },
+        "workerRound": {
+          "carrierFirst": "2026-12-07T05:09:14.306Z",
+          "carrierLast": "2026-12-20T10:02:48.986Z",
+          "windowRows": 2983,
+          "spansWindowStart": true,
+          "spansWindowEnd": true,
+          "spansWindow": true
+        },
+        "verificationRound": {
+          "eventDriven": true,
+          "carrierFirst": "2026-12-09T17:30:06.825Z",
+          "carrierLast": "2026-12-12T16:46:40.381Z",
+          "windowRows": 153
+        },
+        "suiteLoad": {
+          "eventDriven": true,
+          "carrierFirst": "2026-12-09T17:00:01.387Z",
+          "carrierLast": "2026-12-12T16:53:32.417Z",
+          "windowRows": 10560
+        }
+      },
+      "vetoes": {
+        "promotion": {
+          "rounds": {
+            "state": "measured",
+            "value": 4862,
+            "unit": "driver-rounds"
+          },
+          "vetoRounds": {
+            "state": "measured",
+            "value": 34,
+            "unit": "driver-rounds (promotion)"
+          },
+          "episodes": {
+            "state": "measured",
+            "value": 4,
+            "unit": "consecutive-veto-runs"
+          },
+          "blockedSlotHours": {
+            "state": "measured",
+            "value": 0.5491,
+            "unit": "slot-hours",
+            "basis": "Σ over consecutive veto runs of (1 slot × dt); dt = interval to the next round, capped at 10 min",
+            "downtimeHoursExcluded": 0
+          },
+          "dispatch": {
+            "state": "measured",
+            "n": 80,
+            "unit": "dispatches (promotion)",
+            "ratePerHour": 1.111,
+            "coveredHours": 72,
+            "denominator": "dispatches / coveredHours, coveredHours = the whole window (the driver polled throughout)"
+          },
+          "pressureAtVeto": {
+            "cpuStallAvg10": {
+              "state": "measured",
+              "n": 34,
+              "min": 69.29,
+              "p50": 80.73,
+              "p95": 85.06,
+              "max": 87.99,
+              "unit": "PSI some avg10 (percent)"
+            },
+            "loadavg": {
+              "state": "measured",
+              "n": 32,
+              "min": 13.85,
+              "p50": 19.91,
+              "p95": 50.98,
+              "max": 77.55,
+              "unit": "1-min loadavg"
+            },
+            "runq": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "procs_running (instantaneous)",
+              "reason": "the run-queue fields sit past the 200-char WAIT truncation in plugin/scripts/driver-shared.ts — they are recorded but not readable from the driver carriers"
+            }
+          },
+          "memoryAtVeto": {
+            "memAvailMb": {
+              "state": "measured",
+              "n": 34,
+              "min": 135148,
+              "p50": 153080,
+              "p95": 155241,
+              "max": 155317,
+              "unit": "MB available"
+            }
+          },
+          "bandsObservedAtVeto": {
+            "cpuLimit": [
+              60
+            ],
+            "memLimitMb": [
+              2048
+            ],
+            "loadOverFactor": [
+              2
+            ],
+            "loadThreshold": [
+              256
+            ],
+            "nproc": []
+          },
+          "bandAttribution": {
+            "state": "measured",
+            "cpuPsiOnly": 34,
+            "memOnly": 0,
+            "loadOnly": 0,
+            "multiple": 0,
+            "noneInRange": 0,
+            "unreadable": 0,
+            "n": 34,
+            "basis": "cpu: cpu_stall_avg10 >= cpu_limit · mem: mem_avail_mb < mem_limit_mb · load: loadavg >= load_threshold"
+          },
+          "verdictFields": {
+            "state": "unknown",
+            "reason": "driver-shared.ts resourceGateCheck truncates the gate report to 200 chars (stdout.slice(0,200)); classification/verdict/cpu_wait/mem_wait/load_wait/swap_* fall past the cut in every WAIT row"
+          }
+        },
+        "worker": {
+          "rounds": {
+            "state": "measured",
+            "value": 2983,
+            "unit": "driver-rounds"
+          },
+          "vetoRounds": {
+            "state": "measured",
+            "value": 18,
+            "unit": "driver-rounds (worker)"
+          },
+          "episodes": {
+            "state": "measured",
+            "value": 2,
+            "unit": "consecutive-veto-runs"
+          },
+          "blockedSlotHours": {
+            "state": "measured",
+            "value": 0.5113,
+            "unit": "slot-hours",
+            "basis": "Σ over consecutive veto runs of (1 slot × dt); dt = interval to the next round, capped at 10 min",
+            "downtimeHoursExcluded": 0
+          },
+          "dispatch": {
+            "state": "measured",
+            "n": 55,
+            "unit": "dispatches (worker)",
+            "ratePerHour": 0.764,
+            "coveredHours": 72,
+            "denominator": "dispatches / coveredHours, coveredHours = the whole window (the driver polled throughout)"
+          },
+          "pressureAtVeto": {
+            "cpuStallAvg10": {
+              "state": "measured",
+              "n": 18,
+              "min": 66.83,
+              "p50": 80.99,
+              "p95": 83.53,
+              "max": 84.74,
+              "unit": "PSI some avg10 (percent)"
+            },
+            "loadavg": {
+              "state": "measured",
+              "n": 18,
+              "min": 13.46,
+              "p50": 17.84,
+              "p95": 43.09,
+              "max": 54.99,
+              "unit": "1-min loadavg"
+            },
+            "runq": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "procs_running (instantaneous)",
+              "reason": "the run-queue fields sit past the 200-char WAIT truncation in plugin/scripts/driver-shared.ts — they are recorded but not readable from the driver carriers"
+            }
+          },
+          "memoryAtVeto": {
+            "memAvailMb": {
+              "state": "measured",
+              "n": 18,
+              "min": 146868,
+              "p50": 151894,
+              "p95": 153184,
+              "max": 154451,
+              "unit": "MB available"
+            }
+          },
+          "bandsObservedAtVeto": {
+            "cpuLimit": [
+              60
+            ],
+            "memLimitMb": [
+              2048
+            ],
+            "loadOverFactor": [
+              2
+            ],
+            "loadThreshold": [
+              256
+            ],
+            "nproc": []
+          },
+          "bandAttribution": {
+            "state": "measured",
+            "cpuPsiOnly": 18,
+            "memOnly": 0,
+            "loadOnly": 0,
+            "multiple": 0,
+            "noneInRange": 0,
+            "unreadable": 0,
+            "n": 18,
+            "basis": "cpu: cpu_stall_avg10 >= cpu_limit · mem: mem_avail_mb < mem_limit_mb · load: loadavg >= load_threshold"
+          },
+          "verdictFields": {
+            "state": "unknown",
+            "reason": "driver-shared.ts resourceGateCheck truncates the gate report to 200 chars (stdout.slice(0,200)); classification/verdict/cpu_wait/mem_wait/load_wait/swap_* fall past the cut in every WAIT row"
+          }
+        },
+        "total": {
+          "vetoRounds": {
+            "state": "measured",
+            "value": 52,
+            "unit": "driver-rounds"
+          },
+          "episodes": {
+            "state": "measured",
+            "value": 6,
+            "unit": "consecutive-veto-runs"
+          },
+          "blockedSlotHours": {
+            "state": "measured",
+            "value": 1.0604,
+            "unit": "slot-hours"
+          },
+          "dispatch": {
+            "state": "measured",
+            "n": 135,
+            "unit": "dispatches",
+            "ratePerHour": 1.875,
+            "coveredHours": 72,
+            "denominator": "dispatches / coveredHours across BOTH drivers"
+          }
+        }
+      },
+      "suites": {
+        "records": {
+          "state": "measured",
+          "value": 153,
+          "unit": "suite-records"
+        },
+        "withGateReport": {
+          "state": "measured",
+          "value": 52,
+          "unit": "suite-records"
+        },
+        "verdictCounts": {
+          "state": "measured",
+          "value": {
+            "GO": 52
+          },
+          "unit": "suite-records"
+        },
+        "classificationCounts": {
+          "state": "measured",
+          "value": {
+            "host-psi-high-capacity-available": 27,
+            "capacity-available": 25
+          },
+          "unit": "suite-records"
+        },
+        "waitPathCovered": {
+          "state": "not-applicable",
+          "reason": "full-suite-runner writes SUITE-NOT-RUN and returns before the verification-round record on a gate WAIT — this carrier structurally cannot hold a WAIT row"
+        },
+        "oomKills": {
+          "state": "measured",
+          "n": 153,
+          "sum": 0,
+          "unit": "oom-killed suite processes"
+        },
+        "pressureDuringSuites": {
+          "cpuStallAvg10": {
+            "state": "measured",
+            "n": 52,
+            "min": 1.71,
+            "p50": 60.87,
+            "p95": 80.06,
+            "max": 85.09,
+            "unit": "PSI some avg10 (percent)"
+          },
+          "memAvailMb": {
+            "state": "measured",
+            "n": 52,
+            "min": 136027,
+            "p50": 147663,
+            "p95": 153202,
+            "max": 156068,
+            "unit": "MB available"
+          },
+          "loadavg": {
+            "state": "measured",
+            "n": 52,
+            "min": 14.27,
+            "p50": 28.05,
+            "p95": 57.42,
+            "max": 74,
+            "unit": "1-min loadavg"
+          },
+          "swapKb": {
+            "state": "measured",
+            "n": 52,
+            "min": 33554428,
+            "p50": 33554428,
+            "p95": 33554428,
+            "max": 33554428,
+            "unit": "kB swap capacity (telemetry)"
+          }
+        }
+      },
+      "suiteLoad": {
+        "samples": {
+          "state": "measured",
+          "value": 10560,
+          "unit": "samples"
+        },
+        "cpuStall": {
+          "state": "measured",
+          "n": 10560,
+          "min": 0,
+          "p50": 20.1,
+          "p95": 79.31,
+          "max": 87.39,
+          "unit": "PSI some avg10 (percent)"
+        },
+        "loadavg": {
+          "state": "measured",
+          "n": 10560,
+          "min": 12.81,
+          "p50": 39.2,
+          "p95": 72.11,
+          "max": 220.05,
+          "unit": "1-min loadavg"
+        },
+        "memAvailMb": {
+          "state": "measured",
+          "n": 10560,
+          "min": 123430,
+          "p50": 148208,
+          "p95": 157038,
+          "max": 163429,
+          "unit": "MB available"
+        }
+      }
+    },
+    "gap": {
+      "window": "gap",
+      "utc": {
+        "start": "2026-12-12T17:00:00.000Z",
+        "end": "2026-12-18T03:19:47.000Z",
+        "hours": 130.3297
+      },
+      "utc8": {
+        "start": "2026-12-13T01:00:00.000+08:00",
+        "end": "2026-12-18T11:19:47.000+08:00"
+      },
+      "coverage": {
+        "promotionRound": {
+          "carrierFirst": "2026-11-06T09:23:41.200Z",
+          "carrierLast": "2026-12-20T10:06:57.633Z",
+          "windowRows": 7358,
+          "spansWindowStart": true,
+          "spansWindowEnd": true,
+          "spansWindow": true
+        },
+        "workerRound": {
+          "carrierFirst": "2026-12-07T05:09:14.306Z",
+          "carrierLast": "2026-12-20T10:02:48.986Z",
+          "windowRows": 4055,
+          "spansWindowStart": true,
+          "spansWindowEnd": true,
+          "spansWindow": true
+        },
+        "verificationRound": {
+          "eventDriven": true,
+          "carrierFirst": "2026-12-12T17:07:38.940Z",
+          "carrierLast": "2026-12-18T03:16:12.805Z",
+          "windowRows": 255
+        },
+        "suiteLoad": {
+          "eventDriven": true,
+          "carrierFirst": "2026-12-12T17:07:40.754Z",
+          "carrierLast": "2026-12-18T03:19:45.079Z",
+          "windowRows": 29991
+        }
+      },
+      "vetoes": {
+        "promotion": {
+          "rounds": {
+            "state": "measured",
+            "value": 7358,
+            "unit": "driver-rounds"
+          },
+          "vetoRounds": {
+            "state": "measured",
+            "value": 0,
+            "unit": "driver-rounds (promotion)"
+          },
+          "episodes": {
+            "state": "measured",
+            "value": 0,
+            "unit": "consecutive-veto-runs"
+          },
+          "blockedSlotHours": {
+            "state": "measured",
+            "value": 0,
+            "unit": "slot-hours",
+            "basis": "Σ over consecutive veto runs of (1 slot × dt); dt = interval to the next round, capped at 10 min",
+            "downtimeHoursExcluded": 0
+          },
+          "dispatch": {
+            "state": "measured",
+            "n": 260,
+            "unit": "dispatches (promotion)",
+            "ratePerHour": 1.995,
+            "coveredHours": 130.33,
+            "denominator": "dispatches / coveredHours, coveredHours = the whole window (the driver polled throughout)"
+          },
+          "pressureAtVeto": {
+            "cpuStallAvg10": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "PSI some avg10 (percent)",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            },
+            "loadavg": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "1-min loadavg",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            },
+            "runq": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "procs_running (instantaneous)",
+              "reason": "the run-queue fields sit past the 200-char WAIT truncation in plugin/scripts/driver-shared.ts — they are recorded but not readable from the driver carriers"
+            }
+          },
+          "memoryAtVeto": {
+            "memAvailMb": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "MB available",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            }
+          },
+          "bandsObservedAtVeto": {
+            "cpuLimit": [],
+            "memLimitMb": [],
+            "loadOverFactor": [],
+            "loadThreshold": [],
+            "nproc": []
+          },
+          "bandAttribution": {
+            "state": "unknown",
+            "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+          },
+          "verdictFields": {
+            "state": "unknown",
+            "reason": "driver-shared.ts resourceGateCheck truncates the gate report to 200 chars (stdout.slice(0,200)); classification/verdict/cpu_wait/mem_wait/load_wait/swap_* fall past the cut in every WAIT row"
+          }
+        },
+        "worker": {
+          "rounds": {
+            "state": "measured",
+            "value": 4055,
+            "unit": "driver-rounds"
+          },
+          "vetoRounds": {
+            "state": "measured",
+            "value": 0,
+            "unit": "driver-rounds (worker)"
+          },
+          "episodes": {
+            "state": "measured",
+            "value": 0,
+            "unit": "consecutive-veto-runs"
+          },
+          "blockedSlotHours": {
+            "state": "measured",
+            "value": 0,
+            "unit": "slot-hours",
+            "basis": "Σ over consecutive veto runs of (1 slot × dt); dt = interval to the next round, capped at 10 min",
+            "downtimeHoursExcluded": 0
+          },
+          "dispatch": {
+            "state": "measured",
+            "n": 83,
+            "unit": "dispatches (worker)",
+            "ratePerHour": 0.637,
+            "coveredHours": 130.33,
+            "denominator": "dispatches / coveredHours, coveredHours = the whole window (the driver polled throughout)"
+          },
+          "pressureAtVeto": {
+            "cpuStallAvg10": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "PSI some avg10 (percent)",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            },
+            "loadavg": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "1-min loadavg",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            },
+            "runq": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "procs_running (instantaneous)",
+              "reason": "the run-queue fields sit past the 200-char WAIT truncation in plugin/scripts/driver-shared.ts — they are recorded but not readable from the driver carriers"
+            }
+          },
+          "memoryAtVeto": {
+            "memAvailMb": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "MB available",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            }
+          },
+          "bandsObservedAtVeto": {
+            "cpuLimit": [],
+            "memLimitMb": [],
+            "loadOverFactor": [],
+            "loadThreshold": [],
+            "nproc": []
+          },
+          "bandAttribution": {
+            "state": "unknown",
+            "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+          },
+          "verdictFields": {
+            "state": "unknown",
+            "reason": "driver-shared.ts resourceGateCheck truncates the gate report to 200 chars (stdout.slice(0,200)); classification/verdict/cpu_wait/mem_wait/load_wait/swap_* fall past the cut in every WAIT row"
+          }
+        },
+        "total": {
+          "vetoRounds": {
+            "state": "measured",
+            "value": 0,
+            "unit": "driver-rounds"
+          },
+          "episodes": {
+            "state": "measured",
+            "value": 0,
+            "unit": "consecutive-veto-runs"
+          },
+          "blockedSlotHours": {
+            "state": "measured",
+            "value": 0,
+            "unit": "slot-hours"
+          },
+          "dispatch": {
+            "state": "measured",
+            "n": 343,
+            "unit": "dispatches",
+            "ratePerHour": 2.632,
+            "coveredHours": 130.33,
+            "denominator": "dispatches / coveredHours across BOTH drivers"
+          }
+        }
+      },
+      "suites": {
+        "records": {
+          "state": "measured",
+          "value": 255,
+          "unit": "suite-records"
+        },
+        "withGateReport": {
+          "state": "measured",
+          "value": 249,
+          "unit": "suite-records"
+        },
+        "verdictCounts": {
+          "state": "measured",
+          "value": {
+            "GO": 249
+          },
+          "unit": "suite-records"
+        },
+        "classificationCounts": {
+          "state": "measured",
+          "value": {
+            "capacity-available": 215,
+            "host-psi-high-capacity-available": 34
+          },
+          "unit": "suite-records"
+        },
+        "waitPathCovered": {
+          "state": "not-applicable",
+          "reason": "full-suite-runner writes SUITE-NOT-RUN and returns before the verification-round record on a gate WAIT — this carrier structurally cannot hold a WAIT row"
+        },
+        "oomKills": {
+          "state": "measured",
+          "n": 249,
+          "sum": 0,
+          "unit": "oom-killed suite processes"
+        },
+        "pressureDuringSuites": {
+          "cpuStallAvg10": {
+            "state": "measured",
+            "n": 249,
+            "min": 1.66,
+            "p50": 3.67,
+            "p95": 77.1,
+            "max": 83.5,
+            "unit": "PSI some avg10 (percent)"
+          },
+          "memAvailMb": {
+            "state": "measured",
+            "n": 249,
+            "min": 125662,
+            "p50": 140571,
+            "p95": 152805,
+            "max": 156787,
+            "unit": "MB available"
+          },
+          "loadavg": {
+            "state": "measured",
+            "n": 249,
+            "min": 12.34,
+            "p50": 23.33,
+            "p95": 43.76,
+            "max": 129.98,
+            "unit": "1-min loadavg"
+          },
+          "swapKb": {
+            "state": "measured",
+            "n": 249,
+            "min": 33554428,
+            "p50": 33554428,
+            "p95": 33554428,
+            "max": 33554428,
+            "unit": "kB swap capacity (telemetry)"
+          }
+        }
+      },
+      "suiteLoad": {
+        "samples": {
+          "state": "measured",
+          "value": 29991,
+          "unit": "samples"
+        },
+        "cpuStall": {
+          "state": "measured",
+          "n": 29991,
+          "min": 0.6,
+          "p50": 3.47,
+          "p95": 77.14,
+          "max": 91.34,
+          "unit": "PSI some avg10 (percent)"
+        },
+        "loadavg": {
+          "state": "measured",
+          "n": 29991,
+          "min": 11.41,
+          "p50": 26.92,
+          "p95": 52.8,
+          "max": 176.09,
+          "unit": "1-min loadavg"
+        },
+        "memAvailMb": {
+          "state": "measured",
+          "n": 29991,
+          "min": 39131,
+          "p50": 140618,
+          "p95": 153753,
+          "max": 161400,
+          "unit": "MB available"
+        }
+      }
+    },
+    "after": {
+      "window": "after",
+      "utc": {
+        "start": "2026-12-18T03:19:47.000Z",
+        "end": "2026-12-20T09:51:41.668Z",
+        "hours": 54.5319
+      },
+      "utc8": {
+        "start": "2026-12-18T11:19:47.000+08:00",
+        "end": "2026-12-20T17:51:41.668+08:00"
+      },
+      "coverage": {
+        "promotionRound": {
+          "carrierFirst": "2026-11-06T09:23:41.200Z",
+          "carrierLast": "2026-12-20T10:06:57.633Z",
+          "windowRows": 1401,
+          "spansWindowStart": true,
+          "spansWindowEnd": true,
+          "spansWindow": true
+        },
+        "workerRound": {
+          "carrierFirst": "2026-12-07T05:09:14.306Z",
+          "carrierLast": "2026-12-20T10:02:48.986Z",
+          "windowRows": 751,
+          "spansWindowStart": true,
+          "spansWindowEnd": true,
+          "spansWindow": true
+        },
+        "verificationRound": {
+          "eventDriven": true,
+          "carrierFirst": "2026-12-18T03:40:50.140Z",
+          "carrierLast": "2026-12-20T09:49:19.428Z",
+          "windowRows": 62
+        },
+        "suiteLoad": {
+          "eventDriven": true,
+          "carrierFirst": "2026-12-18T03:19:50.084Z",
+          "carrierLast": "2026-12-20T09:51:36.666Z",
+          "windowRows": 9569
+        }
+      },
+      "vetoes": {
+        "promotion": {
+          "rounds": {
+            "state": "measured",
+            "value": 1401,
+            "unit": "driver-rounds"
+          },
+          "vetoRounds": {
+            "state": "measured",
+            "value": 0,
+            "unit": "driver-rounds (promotion)"
+          },
+          "episodes": {
+            "state": "measured",
+            "value": 0,
+            "unit": "consecutive-veto-runs"
+          },
+          "blockedSlotHours": {
+            "state": "measured",
+            "value": 0,
+            "unit": "slot-hours",
+            "basis": "Σ over consecutive veto runs of (1 slot × dt); dt = interval to the next round, capped at 10 min",
+            "downtimeHoursExcluded": 0
+          },
+          "dispatch": {
+            "state": "measured",
+            "n": 159,
+            "unit": "dispatches (promotion)",
+            "ratePerHour": 2.916,
+            "coveredHours": 54.532,
+            "denominator": "dispatches / coveredHours, coveredHours = the whole window (the driver polled throughout)"
+          },
+          "pressureAtVeto": {
+            "cpuStallAvg10": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "PSI some avg10 (percent)",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            },
+            "loadavg": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "1-min loadavg",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            },
+            "runq": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "procs_running (instantaneous)",
+              "reason": "the run-queue fields sit past the 200-char WAIT truncation in plugin/scripts/driver-shared.ts — they are recorded but not readable from the driver carriers"
+            }
+          },
+          "memoryAtVeto": {
+            "memAvailMb": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "MB available",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            }
+          },
+          "bandsObservedAtVeto": {
+            "cpuLimit": [],
+            "memLimitMb": [],
+            "loadOverFactor": [],
+            "loadThreshold": [],
+            "nproc": []
+          },
+          "bandAttribution": {
+            "state": "unknown",
+            "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+          },
+          "verdictFields": {
+            "state": "unknown",
+            "reason": "driver-shared.ts resourceGateCheck truncates the gate report to 200 chars (stdout.slice(0,200)); classification/verdict/cpu_wait/mem_wait/load_wait/swap_* fall past the cut in every WAIT row"
+          }
+        },
+        "worker": {
+          "rounds": {
+            "state": "measured",
+            "value": 751,
+            "unit": "driver-rounds"
+          },
+          "vetoRounds": {
+            "state": "measured",
+            "value": 0,
+            "unit": "driver-rounds (worker)"
+          },
+          "episodes": {
+            "state": "measured",
+            "value": 0,
+            "unit": "consecutive-veto-runs"
+          },
+          "blockedSlotHours": {
+            "state": "measured",
+            "value": 0,
+            "unit": "slot-hours",
+            "basis": "Σ over consecutive veto runs of (1 slot × dt); dt = interval to the next round, capped at 10 min",
+            "downtimeHoursExcluded": 0
+          },
+          "dispatch": {
+            "state": "measured",
+            "n": 27,
+            "unit": "dispatches (worker)",
+            "ratePerHour": 0.495,
+            "coveredHours": 54.532,
+            "denominator": "dispatches / coveredHours, coveredHours = the whole window (the driver polled throughout)"
+          },
+          "pressureAtVeto": {
+            "cpuStallAvg10": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "PSI some avg10 (percent)",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            },
+            "loadavg": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "1-min loadavg",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            },
+            "runq": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "procs_running (instantaneous)",
+              "reason": "the run-queue fields sit past the 200-char WAIT truncation in plugin/scripts/driver-shared.ts — they are recorded but not readable from the driver carriers"
+            }
+          },
+          "memoryAtVeto": {
+            "memAvailMb": {
+              "state": "unknown",
+              "n": 0,
+              "unit": "MB available",
+              "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+            }
+          },
+          "bandsObservedAtVeto": {
+            "cpuLimit": [],
+            "memLimitMb": [],
+            "loadOverFactor": [],
+            "loadThreshold": [],
+            "nproc": []
+          },
+          "bandAttribution": {
+            "state": "unknown",
+            "reason": "no veto round in this window, so there is no veto-instant reading; in a window that HAS vetoes the field must also survive the 200-char WAIT truncation in plugin/scripts/driver-shared.ts"
+          },
+          "verdictFields": {
+            "state": "unknown",
+            "reason": "driver-shared.ts resourceGateCheck truncates the gate report to 200 chars (stdout.slice(0,200)); classification/verdict/cpu_wait/mem_wait/load_wait/swap_* fall past the cut in every WAIT row"
+          }
+        },
+        "total": {
+          "vetoRounds": {
+            "state": "measured",
+            "value": 0,
+            "unit": "driver-rounds"
+          },
+          "episodes": {
+            "state": "measured",
+            "value": 0,
+            "unit": "consecutive-veto-runs"
+          },
+          "blockedSlotHours": {
+            "state": "measured",
+            "value": 0,
+            "unit": "slot-hours"
+          },
+          "dispatch": {
+            "state": "measured",
+            "n": 186,
+            "unit": "dispatches",
+            "ratePerHour": 3.411,
+            "coveredHours": 54.532,
+            "denominator": "dispatches / coveredHours across BOTH drivers"
+          }
+        }
+      },
+      "suites": {
+        "records": {
+          "state": "measured",
+          "value": 62,
+          "unit": "suite-records"
+        },
+        "withGateReport": {
+          "state": "measured",
+          "value": 62,
+          "unit": "suite-records"
+        },
+        "verdictCounts": {
+          "state": "measured",
+          "value": {
+            "GO": 62
+          },
+          "unit": "suite-records"
+        },
+        "classificationCounts": {
+          "state": "measured",
+          "value": {
+            "capacity-available": 62
+          },
+          "unit": "suite-records"
+        },
+        "waitPathCovered": {
+          "state": "not-applicable",
+          "reason": "full-suite-runner writes SUITE-NOT-RUN and returns before the verification-round record on a gate WAIT — this carrier structurally cannot hold a WAIT row"
+        },
+        "oomKills": {
+          "state": "measured",
+          "n": 62,
+          "sum": 0,
+          "unit": "oom-killed suite processes"
+        },
+        "pressureDuringSuites": {
+          "cpuStallAvg10": {
+            "state": "measured",
+            "n": 62,
+            "min": 1.02,
+            "p50": 3.34,
+            "p95": 6.82,
+            "max": 35.19,
+            "unit": "PSI some avg10 (percent)"
+          },
+          "memAvailMb": {
+            "state": "measured",
+            "n": 62,
+            "min": 124910,
+            "p50": 147707,
+            "p95": 153804,
+            "max": 155633,
+            "unit": "MB available"
+          },
+          "loadavg": {
+            "state": "measured",
+            "n": 62,
+            "min": 13.55,
+            "p50": 23.52,
+            "p95": 97.22,
+            "max": 180.9,
+            "unit": "1-min loadavg"
+          },
+          "swapKb": {
+            "state": "measured",
+            "n": 62,
+            "min": 33554428,
+            "p50": 33554428,
+            "p95": 33554428,
+            "max": 33554428,
+            "unit": "kB swap capacity (telemetry)"
+          }
+        }
+      },
+      "suiteLoad": {
+        "samples": {
+          "state": "measured",
+          "value": 9569,
+          "unit": "samples"
+        },
+        "cpuStall": {
+          "state": "measured",
+          "n": 9569,
+          "min": 0.88,
+          "p50": 3.16,
+          "p95": 7.23,
+          "max": 42.13,
+          "unit": "PSI some avg10 (percent)"
+        },
+        "loadavg": {
+          "state": "measured",
+          "n": 9569,
+          "min": 12.13,
+          "p50": 30.06,
+          "p95": 97.63,
+          "max": 210.26,
+          "unit": "1-min loadavg"
+        },
+        "memAvailMb": {
+          "state": "measured",
+          "n": 9569,
+          "min": 118986,
+          "p50": 147237,
+          "p95": 154188,
+          "max": 162337,
+          "unit": "MB available"
+        }
+      }
+    }
+  },
+  "unknowns": [
+    {
+      "field": "vetoes.*.verdictFields",
+      "reason": "driver-shared.ts truncates the gate report to 200 chars; the verdict word is not recorded in production"
+    },
+    {
+      "field": "criteria[swap].observed",
+      "reason": "no production swap-boundary crossing exists; the invariant is pinned by test, not by a reading"
+    },
+    {
+      "field": "criteria[own-cgroup-idle].observed",
+      "reason": "own_idle / own_psi are truncated away and the path is opt-in"
+    },
+    {
+      "field": "suites.waitPathCovered",
+      "reason": "full-suite-runner returns before writing a verification-round record on a gate WAIT"
+    }
+  ],
+  "methodLimits": [
+    "Carrier readings are re-verified only with `--check --carriers <dir>`; without it they are reported not-evaluated, never passed.",
+    "The driver round record truncates the gate report at 200 chars (plugin/scripts/driver-shared.ts), so the veto's own classification/verdict word is unreadable; only the leading band readings survive.",
+    "`blockedSlotHours` charges ONE slot per veto round (the driver's decision point). It is not `cap × dt` — the driver carrier does not record a trustworthy per-round capacity, and inventing one would be a fabricated denominator.",
+    "`oomKills` covers suite-spawned processes only (verification-round.jsonl#oomKill). OOM kills of processes outside a suite are not covered by any in-repo carrier.",
+    "The after-window ends at a pinned literal (`measuredThrough`); a carrier that stops earlier is reported as a coverage gap, never back-filled.",
+    "Before/after is a CONTRAST, not an experiment: no threshold was changed, no load was injected, and the two arms differ in far more than the 2026-12-18 change (calendar, task mix, host state).",
+    "The 2026-12-18 change is `telemetry-only` by its own diff; the absence of vetoes after it is therefore evidence about the CPU-PSI criterion that flipped a week earlier, not about swap."
+  ],
+  "findings": [
+    {
+      "kind": "hypothesis",
+      "id": "F1",
+      "claim": "Every recorded resource-gate veto in the before-window is attributable to the CPU-PSI band alone: 52/52 veto rounds (promotion 34, worker 18) have cpu_stall_avg10 >= cpu_limit=60 while memory (mem_avail_mb >= 135148 vs limit 2048) and load (loadavg <= 77.55 vs load_threshold 256) are both in band. Zero veto rounds were recorded after 2026-12-11T12:55:42Z in any window.",
+      "evidence": "readings.before.vetoes.{promotion,worker}.bandAttribution = {cpuPsiOnly:34|18, memOnly:0, loadOnly:0, multiple:0, noneInRange:0, unreadable:0}; readings.{gap,after}.vetoes.total.vetoRounds = 0 over 130.33h + 54.53h of covered driver polling",
+      "falsifier": "a WAIT round after 2026-12-11T12:55:42Z, or a before-window WAIT whose bands show mem_avail_mb < 2048 / loadavg >= load_threshold with cpu_stall_avg10 < cpu_limit",
+      "confidence": "high"
+    },
+    {
+      "kind": "hypothesis",
+      "id": "F2",
+      "claim": "The 2026-12-18 swap change (`afdb6778d`) did not change the gate's verdict behaviour and cannot explain the before/after contrast: the CPU-PSI rule it would have to move had already flipped from `veto` to `band-only` seven days earlier (`032e9611c`, deployed 2026-12-11T12:55:42Z), and the swap change is telemetry-only by its own diff.",
+      "evidence": "sourceRules = {atRegimeFlipParent: 'veto (cpu_wait=1 ⇒ WAIT, CPU-starvation reason)', current: 'band-only (cpu_wait=1 ⇒ GO, …)', flipped: true}; changes[afdb6778d].kind = telemetry-only; regimes[0] holds 52/52 vetoes",
+      "falsifier": "a swap-dependent VERDICT/CLASSIFICATION assignment in the gate source, a post-2026-12-18 veto, or a before-window veto that does not sit entirely before the regime flip",
+      "confidence": "high"
+    },
+    {
+      "kind": "hypothesis",
+      "id": "F3",
+      "claim": "The load-overload stop's absolute height is not a host property: `load_threshold = nproc × LOAD_OVER_FACTOR` and `nproc` is the caller's affinity count, so the same absolute load is a WAIT inside a narrow cpuset and a GO on the bare host. This stop never fired in any window, so the reading is a property of the criterion, not an observed event.",
+      "evidence": "plugin/scripts/resource-gate.sh load_wait branch (nproc_before × LOAD_OVER_FACTOR); readings.*.vetoes.*.bandsObservedAtVeto.loadThreshold = [256] with nproc unreadable (truncated)",
+      "falsifier": "load_threshold re-derived from a host-fixed CPU count rather than the caller's affinity, or a veto whose loadavg >= load_threshold",
+      "confidence": "low"
+    },
+    {
+      "kind": "hypothesis",
+      "id": "F4",
+      "claim": "Blocked supply was never a throughput constraint in any of these windows: 1.06 blocked slot-hours out of 257 covered hours (0.41%), while dispatch continued at 1.3/h across the whole period (promotion 1.997/h in the gap window, 2.916/h after).",
+      "evidence": "readings.before.vetoes.total.blockedSlotHours = 1.0604 over 72h; readings.gap/after blockedSlotHours = 0 over 130.33h/54.53h; dispatch totals 135/343/186",
+      "falsifier": "blockedSlotHours / coveredHours materially above the dispatch rate, or a window where vetoes track dispatch collapse",
+      "confidence": "medium"
+    }
+  ],
+  "adr007": {
+    "darkAxis": "该轴仍暗,理由: this task adds one read-only .mjs instrument plus one JSON artifact and changes no production code path; L_D/L_G (dependency structure, cycles, god-packages) are properties of the codebase, and a new leaf analysis script is reachable from no production entry point, so its addition cannot move either reading. The candidate axis measured here is L_T (behavioural telemetry), which is not one of the four ADR-007 axes."
+  },
+  "replayCommand": "node scripts/analysis/goal918-resource-gate.mjs --rebuild --carriers /data/home/yale/work/quay/.quay",
+  "checkCommand": "node scripts/analysis/goal918-resource-gate.mjs --check --carriers /data/home/yale/work/quay/.quay",
+  "checkCommandNoCarriers": "node scripts/analysis/goal918-resource-gate.mjs --check"
+}

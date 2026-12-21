@@ -21,14 +21,17 @@
 //     object after the section was tombstoned. Old reports are never made unreadable by new work.
 //
 // ── ATOMIC WRITES ──────────────────────────────────────────────────────────────────────────────
-// Every write is `<path>.tmp-<pid>-<rand>` + `renameSync` inside the SAME directory (rename is atomic
-// only within a filesystem), so a reader never observes half a JSON document. A crashed writer
+// Every write goes through the kernel's `writeJsonAtomic` (`<path>.tmp-<pid>-<rand>` + `renameSync`
+// inside the SAME directory — rename is atomic only within a filesystem), so a reader never observes
+// half a JSON document. ⛔ This file used to carry its own private copy of that idiom; there is ONE
+// implementation (finding `semantic-dedup-scan|packages-writejsonatomic-x3`). A crashed writer
 // leaves a `.tmp-…` file behind; `rebuildIndex()` IGNORES those by name and reports how many it saw,
 // so the debris is visible (`ignoredTemporary`) rather than mistaken for an object.
 
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import {
   CANONICALIZATION_VERSION,
   SEMANTIC_INDEX_SCHEMA,
@@ -209,19 +212,6 @@ function readJsonFile(file: string): { value: unknown; error: string | null } {
     return { value: JSON.parse(raw), error: null };
   } catch (err) {
     return { value: null, error: `unparseable JSON: ${(err as Error)?.message ?? String(err)}` };
-  }
-}
-
-/** Atomic JSON write: temp file in the SAME directory, then rename. */
-function writeJsonAtomic(file: string, value: unknown): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
-    fs.renameSync(tmp, file);
-  } catch (err) {
-    try { fs.unlinkSync(tmp); } catch { /* debris may already be gone */ }
-    throw err;
   }
 }
 

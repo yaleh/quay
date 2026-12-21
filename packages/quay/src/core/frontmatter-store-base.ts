@@ -245,6 +245,64 @@ export function walkCarrierStore<TViewModel extends { id?: unknown }>(
   };
 }
 
+/**
+ * Inputs to {@link getCarrierById}. Only the per-kind SCHEMA stays with the
+ * caller: the id gate (the store's own, the same one its write path uses), the
+ * parser (so each kind keeps its own error wording) and the view-model
+ * projection.
+ */
+export interface CarrierGetOptions<TViewModel> {
+  /** Directory holding the `<id>[-<slug>].md` carriers. */
+  dir: string;
+  /** The store's own id gate — the SAME one its `write` path uses. */
+  assertSafeId: (id: string) => void;
+  /** The kind's own parser. A throw from HERE propagates (see below). */
+  parse: (raw: string) => { frontmatter: any; body: string };
+  /** Project a parsed carrier into the kind's view model. */
+  toViewModel: (frontmatter: any, body: string, updatedAt?: number) => TViewModel;
+}
+
+/**
+ * The ONE single-record read shared by the four Core stores (ADR / document /
+ * goal / meta). Each store's `get(id)` used to carry a copy of this accessor —
+ * assertSafeId → resolve filename → null-on-absent → read → parse → stat mtime
+ * → toViewModel (routine finding `store-get-accessor-triplicate`,
+ * semantic-dedup-scan). The ADR store differed only in passing its local
+ * (kind-worded) `parse` wrapper; the goal store only in a projection that rides
+ * its ledger evidence, then annotates staleness AFTER the read.
+ *
+ * Absent-vs-unreadable is decided by TYPE of failure, never by convenience
+ * (hard rule 3b — "not evaluated" must never look like "not found"):
+ *   - an id with NO matching carrier file → `null` — the caller's "not found";
+ *   - an UNREADABLE file (`readFileSync` EACCES/ENOENT/EISDIR) → throws;
+ *   - a MALFORMED carrier (the kind's own `parse` throws) → that error
+ *     propagates. A file that exists but cannot be parsed is NOT absent.
+ *   - ONLY the optional mtime is best-effort (`undefined` when stat fails) —
+ *     the same tolerant shape `walkCarrierStore` rides along.
+ *
+ * @param {string} id
+ * @param {CarrierGetOptions<TViewModel>} options
+ * @returns {TViewModel|null}
+ */
+export function getCarrierById<TViewModel>(
+  id: string,
+  options: CarrierGetOptions<TViewModel>,
+): TViewModel | null {
+  const { dir, assertSafeId, parse, toViewModel } = options;
+  assertSafeId(id);
+  const file = fileNameForId(dir, id);
+  if (!file) return null;
+  const p = path.join(dir, file);
+  const { frontmatter, body } = parse(fs.readFileSync(p, "utf8"));
+  let updatedAt: number | undefined;
+  try {
+    updatedAt = fs.statSync(p).mtimeMs;
+  } catch {
+    /* optional mtime, same as the sibling walk */
+  }
+  return toViewModel(frontmatter, body, updatedAt);
+}
+
 const STALE_LOCK_MS = 5000;
 const LOCK_TIMEOUT_MS = 3000;
 

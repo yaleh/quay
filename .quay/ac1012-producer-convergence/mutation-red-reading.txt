@@ -1,0 +1,74 @@
+✖ AC1 — an un-resumable orphan is quarantined by name and the SAME call still writes a run (57.916044ms)
+✖ AC1-negative — when the NEW run also fails, the Fact names BOTH failures (25.939873ms)
+✖ AC2 — three rounds, three un-resumable orphans: the interrupted set does NOT grow (20.175387ms)
+✖ AC2-throwing-resume — a resume that THROWS is still terminalised (no permanent orphan) (550.613617ms)
+✖ AC3 — a round abandoned by the caller-side stop grace leaves NO permanent orphan (1415.816935ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 0
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2780.766022
+
+✖ failing tests:
+
+test at plugin/test/report-refresh-routine.test.mjs:703:1
+✖ AC1 — an un-resumable orphan is quarantined by name and the SAME call still writes a run (57.916044ms)
+  Error: interrupted run rep-20261221T140909Z-c2889f could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace
+      at runReportPipeline (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/report-refresh-routine.ts:480:13)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/test/report-refresh-routine.test.mjs:709:19)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3)
+
+test at plugin/test/report-refresh-routine.test.mjs:744:1
+✖ AC1-negative — when the NEW run also fails, the Fact names BOTH failures (25.939873ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  'absent' !== 'ok'
+  
+      at TestContext.<anonymous> (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/test/report-refresh-routine.test.mjs:760:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'absent',
+    expected: 'ok',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at plugin/test/report-refresh-routine.test.mjs:766:1
+✖ AC2 — three rounds, three un-resumable orphans: the interrupted set does NOT grow (20.175387ms)
+  Error: interrupted run rep-20261221T140909Z-b0f0b6 could not be resumed (resumed): frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a is absent: no frozen snapshot snap:fcf73bcb8022de987f8e4b8384eaf2e06a1f44b90becbc07ba546f5be942ef8a in this workspace
+      at runReportPipeline (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/scripts/report-refresh-routine.ts:480:13)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async TestContext.<anonymous> (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/test/report-refresh-routine.test.mjs:776:21)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at plugin/test/report-refresh-routine.test.mjs:794:1
+✖ AC2-throwing-resume — a resume that THROWS is still terminalised (no permanent orphan) (550.613617ms)
+  TypeError: Cannot read properties of undefined (reading 'runId')
+      at TestContext.<anonymous> (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/test/report-refresh-routine.test.mjs:809:26)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at plugin/test/report-refresh-routine.test.mjs:823:1
+✖ AC3 — a round abandoned by the caller-side stop grace leaves NO permanent orphan (1415.816935ms)
+  AssertionError [ERR_ASSERTION]: the next round must report the orphan: []
+      at TestContext.<anonymous> (file:///data/home/yale/work/quay-worktrees/gap-ac1012-unresumable-interrupted-run-wedges-report-refresh/plugin/test/report-refresh-routine.test.mjs:873:10)
+      at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

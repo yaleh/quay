@@ -53,11 +53,19 @@ import { isDirectEntrySafe, flagValue } from "./gate-script-base.ts";
 // `requestedModelFromArgv`, pinned by gap-routine-semantic-dedup-scan-requested-model-byte-identical).
 // ⛔ A private copy here is the byte-identical-duplication defect that test exists to stop.
 import { requestedModelFromArgv } from "./routine-engine-module-loader.ts";
+// The role name has ONE home (GOAL-923 S1/S2): the module `profiles-role-coverage-check.ts` unions
+// into its REQUESTED set, so a carrier that does not declare it goes RED instead of letting the
+// report silently dispatch under another job's identity. ⛔ A second string literal here is the
+// drift the coverage checker cannot see. (Static literal — `coreSrcAliasPlugin` inlines it into the
+// shipped bundle, the same way `task-semantic-routine.ts` acquires it.)
+import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../../packages/quay/src/core/profile-roles.ts";
 
 export const REPORT_MODEL_CALL_SCHEMA = "quay-report-model-call/v1";
-/** The profile KIND this call resolves through. The report is a worker-shaped model call: no tools,
- *  no session persistence, one shot — so it uses the worker profile rather than inventing one. */
-export const REPORT_MODEL_ROLE = "task-worker";
+/** The profile ROLE this call resolves through: `report-synthesizer` (GOAL-923 S2), inheriting
+ *  `llm-default`. The report is a batch synthesis job — one shot, no tools, no session persistence —
+ *  so it has its OWN role rather than borrowing the task-execution one (`task-worker`), which made
+ *  the run ledger unable to tell a report call from a dispatched worker. */
+export const REPORT_MODEL_ROLE: string = REPORT_SYNTHESIZER_ROLE;
 /** One turn: `--tools ""` leaves the model nothing to call. A second turn is allowed for a model that
  *  emits a thinking block first; beyond that the call is `MAX_TURNS`. */
 export const REPORT_MODEL_MAX_TURNS = 2;
@@ -93,6 +101,17 @@ export interface ReportModelClaim {
   text: string;
   unitId?: string;
   claimId?: string;
+  /** ── THE REPAIR SHAPE (task gap-report-map-call-output-reliability AC4) ────────────────────
+   *  The 0-based POSITION of the unit/claim in the request's own list. A model that cites by
+   *  position cannot FABRICATE an id: the id is resolved by the adapter against the request IT
+   *  built, so an in-range index names exactly one real unit by construction, and an out-of-range
+   *  index is a NAMED terminal rather than a re-pointed claim.
+   *
+   *  ⛔ This is not a second provenance authority. The id a claim ends up carrying is always one
+   *  the request named; the index is only a way to say WHICH. Id-shaped answers (`unitId`/
+   *  `claimId`) remain accepted — they are the original shape, and the shard cache replays them. */
+  unitIndex?: number;
+  claimIndex?: number;
 }
 
 export interface ReportModelUsage {
@@ -362,6 +381,7 @@ export function parseReportModelStream(stdout: string, request: Pick<ReportModel
     return { ...base, terminal: "SCHEMA_INVALID", reason: 'the payload has no `claims` array' };
   }
   const idField = request.kind === "map" ? "unitId" : "claimId";
+  const indexField = request.kind === "map" ? "unitIndex" : "claimIndex";
   const claims: ReportModelClaim[] = [];
   for (const raw of rawClaims) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
@@ -370,9 +390,21 @@ export function parseReportModelStream(stdout: string, request: Pick<ReportModel
     const rec = raw as Record<string, unknown>;
     const text = typeof rec.text === "string" ? rec.text.trim() : "";
     const id = rec[idField];
-    if (text === "") return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has no text (${idField}=${JSON.stringify(id ?? null)})` };
+    const index = rec[indexField];
+    if (text === "") return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has no text (${idField}=${JSON.stringify(id ?? null)} ${indexField}=${JSON.stringify(index ?? null)})` };
+    // ── TWO CITATION SHAPES, EACH VALIDATED BY TYPE (硬规则 3b) ─────────────────────────────
+    // The POSITION shape is checked here only for TYPE (`0`, `1`, …): its RANGE is the adapter's,
+    // because only the adapter holds the request's list. Handing the host a range check would mean
+    // passing it a copy of the list — a second source of truth for 「which ids exist」.
+    if (index !== undefined && index !== null) {
+      if (typeof index !== "number" || !Number.isInteger(index) || index < 0) {
+        return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has a ${indexField} that is not a 0-based integer (${indexField}=${JSON.stringify(index)})` };
+      }
+      claims.push({ text, [indexField]: index } as ReportModelClaim);
+      continue;
+    }
     if (typeof id !== "string" || id.trim() === "") {
-      return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has no ${idField}` };
+      return { ...base, terminal: "SCHEMA_INVALID", reason: `a claim entry has neither an ${indexField} nor a ${idField}` };
     }
     claims.push({ text, [idField]: id.trim() } as ReportModelClaim);
   }
@@ -412,6 +444,26 @@ function tail(s: unknown, max: number): { tail: string; truncated: boolean; char
   return text.length <= max
     ? { tail: text, truncated: false, chars: text.length }
     : { tail: text.slice(text.length - max), truncated: true, chars: text.length };
+}
+
+/**
+ * WHY a call produced no argv — with the role-undeclared case NAMED.
+ *
+ * `launchArgv` fails for two different reasons that an operator must be able to tell apart:
+ *   ① the carrier does not declare this role (`role not found: "report-synthesizer" — …`) — a
+ *      CONFIGURATION fact, fixed by declaring the role (or by `quay init --profiles-only`);
+ *   ② the launcher shape is unusable (no `-p`, empty launcher/name) — a BUG in the argv contract.
+ * Both are `LAUNCHER_UNAVAILABLE`, but only ① is the GOAL-923 S2 failure the report must name
+ * (`ROLE_UNDECLARED`), so a reader can never mistake it for 「the model answered nothing」.
+ */
+function launcherUnavailableReason(
+  e: unknown,
+  request: Pick<ReportModelHostRequest, "role">,
+  launchRoot: string | null,
+): string {
+  const message = e instanceof Error ? e.message : String(e);
+  if (!/role not found/i.test(message)) return message;
+  return `ROLE_UNDECLARED: role "${request.role}" (job "${REPORT_MAP_REDUCE_JOB}") could not be resolved from ${launchRoot ? path.join(launchRoot, ".quay", "profiles.yml") : "the workspace's .quay/profiles.yml"} — ${message}; ⛔ no fallback role is tried`;
 }
 
 export interface RunReportModelHostOptions {
@@ -465,7 +517,11 @@ export async function runReportModelHost(options: RunReportModelHostOptions): Pr
     built = buildReportModelArgv(launch, request, launchRoot);
   } catch (e) {
     // No argv ⇒ no call was made. `LAUNCHER_UNAVAILABLE` is NOT 「the model failed」 (硬规则 3b).
-    return { ...base, ok: false, terminal: "LAUNCHER_UNAVAILABLE", reason: (e as Error).message, wallMs: now() - started };
+    // ⛔ A role the carrier does not declare is a NAMED, distinguishable failure: `launchArgv`/
+    // `resolveRole` throw `role not found: "<role>"`, and without this prefix the run's error reads
+    // like a generic launcher problem — the operator could not tell 「the carrier lost the role」
+    // from 「the launcher is missing」. ⛔ The prefix is NOT a fallback: no other role is tried.
+    return { ...base, ok: false, terminal: "LAUNCHER_UNAVAILABLE", reason: launcherUnavailableReason(e, request, launchRootUsed), wallMs: now() - started };
   }
   const run = options.run ?? (runAsync as unknown as ReportModelRunner);
   const r = await run(built.argv, { timeoutMs: request.timeoutMs, collectStderr: true, stdinData: built.stdin });

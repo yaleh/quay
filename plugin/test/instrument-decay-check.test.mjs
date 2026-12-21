@@ -38,6 +38,8 @@ import {
   SUITE_RERUN_GREEN_CONDITION_CMD,
   CATCH_UP_DEVELOP_CONDITION_CMD,
 } from "../scripts/instrument-decay-check.ts";
+// 条件命令内部 import 的**同一个**函数（AC4 的等价性判据必须问生产实现，⛔ 不是测试里重写一份解析链）。
+import { resolveTaskMergeTargetDetail } from "../scripts/worker-driver.ts";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const CHECKER = path.join(REPO_ROOT, "plugin", "scripts", "instrument-decay-check.ts");
@@ -46,10 +48,13 @@ const _tmpDirs = [];
 function tmpDir(prefix) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   _tmpDirs.push(dir);
-  // 生产描述符的条件命令以 cwd = --root 运行，其中一条（catch-up-develop）读【活的 git ref 存在性】。
-  // 每个 fixture 都是一个合法 workspace-root 形状的目录：初始化成空仓库，使 `git branch --list 'goal/*'`
-  // 真的能执行并返回「0 个 goal 分支」，而不是把「不是仓库」误读成裁定失效（硬规则 3b：读不懂 ≠ 合格）。
+  // 生产描述符的条件命令以 cwd = --root 运行，其中一条（catch-up-develop）读【任务落点可达性】：
+  // `resolveTaskMergeTargetDetail` 要读 `tasks/` 与 `goals/`，且最后一环是活的 git ref 存在性。
+  // 每个 fixture 都是一个合法 workspace-root 形状的目录：初始化成空仓库（`git rev-parse --git-dir`
+  // 必须成功，⛔ 不是把「不是仓库」误读成裁定失效），并存一个**空的任务店** `tasks/`——解析链的存储
+  // 可读是条件的一部分（读不到 ⇒ exit 1，硬规则 3b：读不懂 ≠ 零个候选）。
   spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" });
+  fs.mkdirSync(path.join(dir, "tasks"), { recursive: true });
   return dir;
 }
 after(() => {
@@ -752,55 +757,149 @@ test("生产 MANIFEST — 8 个 rate-stopped 分组全部被裁定（3 rare-by-d
   assert.doesNotMatch(res.adjudicated.find((a) => a.group === "suite-rerun-green").condition.cmd, /task-granularity-advice\.test\.mjs/);
 });
 
-// ── catch-up-develop 裁定改为条件式（gap-cross-project-dogfood-quay-self-usage-c1-naaczr）─────────────
-// 旧裁定是 rare-by-design + 一句冻结读数（「最后一次 goal 落地 … 之后 goal-merge 执行 0 次」）。该读数
-// 有两处坏：① 量的选择错——`kind:"goal-merge"` 是 goal→develop 并入，**不是**本步（任务落回 goal 分支）
-// 的输入；② 冻结的文字随载体增长变成假证据（同一载体已有 845 条 goal-merge、末条 2026-10-30，而 reason
-// 仍说 0 次）。现在缺席由【活的 goal/* ref 存在性】证明。下面四条钉住修法，而不只是钉住这次的数据：
-//   ① reason 不再携带冻结计数（生产者的话里不得出现那类读数）；
-//   ② 正控制：无 goal 分支 + 窗口内仍在落地 ⇒ 条件 exit 0 ⇒ explained-absent；
-//   ③ 负控制：出现任一 goal/* ref ⇒ 条件 exit 1（输入可能出现，缺席不再有解释）；
-//   ④ 负控制：窗口内零次落地尝试（loop 死）⇒ exit 1（空转真值不是测量，硬规则 4）。
+// ── catch-up-develop 裁定为条件式（gap-cross-project-dogfood-quay-self-usage-c1-naaczr），
+//    2026-12-21 由「goal/* ref 存在性」改为【真实可达性】
+//    （gap-instrument-decay-catch-up-develop-condition-expired）────────────────────────────────
+// 旧条件（`git branch --list 'goal/*'` 必须为空）是「本步不可达」的**必要非充分**代理量：
+// 2026-12-21T04:26:42Z GOAL-926 建出 `goal/GOAL-926` 之后它当场为假，而当天 `tasks/` 里没有任何任务的
+// `goal_ac:` 链能落到 goal 分支（实测 592 个带 `goal_ac:` 的任务：goal-not-active 478 / not-branch-mode
+// 113 / no-goal-ac 1 / goal-branch 0）——健康写手被报成腐烂。新条件读【可达性本身】：窗口内每条
+// `merge-develop` 的 task 都交给同一个解析函数 `resolveTaskMergeTargetDetail` 判定；有 task 解析到 goal
+// 分支（= 已开始 fan-in）却没有本组写入 ⇒ exit 1；零个这样的 task ⇒ exit 0。⛔ 反向（有 ref 即绿）同样坏：
+// 那会把写手腐烂弄瞎。所以下面的臂钉的是**谓词的两个方向 + 存储读不懂的三态**，不是这一次的数据：
+//   ① reason 不携带冻结计数；条件命令委托给单一解析函数，⛔ 不重写解析链；
+//   ② 正控制：窗口内落地的任务都解析为 develop ⇒ exit 0（逐条与解析函数同判）；
+//   ③ 负控制：**只有 ref、没有任务指过去** ⇒ 仍 exit 0（旧条件在这一臂上是红的 —— 本任务修的正是它）；
+//   ④ 负控制：任务解析到 goal 分支、已开始 fan-in、但没有本组写入 ⇒ exit 1 且回到 decayed[]；
+//   ⑤ 三态：任务解析到 goal 分支但**尚未开始** fan-in ⇒ exit 0（存在 ≠ 已尝试）；
+//   ⑥ 三态：`tasks/` / `goals/` 不可读、或任务记录存在却读不出 ⇒ exit 1（⛔ 不得与 ② 的 exit 0 同值）。
 
-test("catch-up-develop — reason 不再携带冻结计数（claim 的回归口径）", () => {
+/** 任务店 writer：只造**数据**（tasks/*.md / goals/*.md），判定一律交给生产解析函数与条件命令。 */
+function writeTaskStore(dir, { tasks = {}, acs = {}, goals = {} } = {}) {
+  const td = path.join(dir, "tasks");
+  const gd = path.join(dir, "goals");
+  fs.mkdirSync(td, { recursive: true });
+  fs.mkdirSync(gd, { recursive: true });
+  for (const [id, fm] of Object.entries(tasks)) fs.writeFileSync(path.join(td, `${id}.md`), `---\n${fm}\n---\n\n## Body\n`, "utf8");
+  for (const [id, fm] of Object.entries(acs)) fs.writeFileSync(path.join(gd, `${id}.md`), `---\n${fm}\n---\n`, "utf8");
+  for (const [id, fm] of Object.entries(goals)) fs.writeFileSync(path.join(gd, `${id}.md`), `---\n${fm}\n---\n`, "utf8");
+}
+
+/** 造一条活的 `goal/<GOAL>` ref（分支要建在某个 commit 上 ⇒ 先做一次空提交）。 */
+function createGoalBranchRef(dir, goalId) {
+  const c = spawnSync("git", ["-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "--allow-empty", "-qm", "seed"], { cwd: dir, encoding: "utf8" });
+  assert.equal(c.status, 0, `seed commit must succeed: ${c.stderr}`);
+  const b = spawnSync("git", ["branch", `goal/${goalId}`], { cwd: dir, encoding: "utf8" });
+  assert.equal(b.status, 0, `branch creation must succeed: ${b.stderr}`);
+}
+
+/** 造一条**完整解析到 goal 分支**的任务链：`tasks/<task>.md` → `goals/<ac>.md` → `goals/<goal>.md` → ref。 */
+function goalBranchTask(dir, { task = "gap-cu", ac = "AC-500", goal = "GOAL-500" } = {}) {
+  writeTaskStore(dir, {
+    tasks: { [task]: `id: ${task}\ngoal_ac: ${ac}` },
+    acs: { [ac]: `id: ${ac}\ngoal: ${goal}` },
+    goals: { [goal]: `id: ${goal}\nstatus: active\nbranch: true` },
+  });
+  createGoalBranchRef(dir, goal);
+}
+
+/** 一条任务的 `merge-develop` 在窗口内（窗口 = 本组末次写入之后）。 */
+function windowLanding(task) {
+  return [{ ...stepRec("catch-up-develop", OLD) }, { ...stepRec("merge-develop", RECENT), task }];
+}
+
+test("catch-up-develop — reason 不再携带冻结计数，且条件委托给单一解析函数（claim 的回归口径）", () => {
   const decl = MANIFEST[0].adjudicated.find((a) => a.group === "catch-up-develop");
-  assert.ok(decl, "the group must stay adjudicated (its absence is genuinely by design while no goal branch exists)");
+  assert.ok(decl, "the group must stay adjudicated (its absence is genuinely by design while no task resolves to a goal branch)");
   assert.equal(decl.kind, "conditional-on-input", "a frozen prose reading must be replaced by an executable condition");
   assert.doesNotMatch(decl.reason, /goal-merge 执行 0 次|执行 0 次/, "the frozen 'executed 0 times' reading is the defect itself");
   assert.doesNotMatch(decl.reason, /845|goal-merge 记录/, "numbers belong to the task's Evidence, not to the standing detector");
-  // 条件读的是【本步自己的输入】而不是 goal-merge 条数：ref 存在性 + 窗口内仍在落地。
-  assert.match(decl.conditionCmd, /goal\/\*/, "the condition must read the live goal/* ref set");
+  // ⚠️ 旧断言把 `/goal\/*/`（列出 ref 的旧代理量）钉进条件命令。它随修法退役：新条件**不列举 ref**，
+  //    最后一环（ref 存在性）由解析函数自己读 ⇒ 继续要求那个字面量等于要求保留被修掉的代理量。
+  assert.doesNotMatch(decl.conditionCmd, /branch","--list"/, "the retired proxy (listing goal/* refs) must not come back");
+  assert.match(decl.conditionCmd, /resolveTaskMergeTargetDetail/,
+    "the condition must ask the SINGLE resolver instead of re-implementing the goal_ac → AC → GOAL → ref chain");
   assert.match(decl.conditionCmd, /merge-develop/, "the condition must require the loop to still be landing (no air-spinning truth)");
+  assert.match(decl.conditionCmd, /tasks/, "the condition must read the task store (reachability, not ref existence)");
   assert.equal(decl.conditionCmd, CATCH_UP_DEVELOP_CONDITION_CMD);
+  assert.equal(decl.reviewAfter, "2027-01-08T00:00:00.000Z", "a 14–30 day re-review, never a permanent waiver");
 });
 
-test("catch-up-develop — 条件正控制：零个 goal/* ref 且窗口内仍在落地 ⇒ exit 0", () => {
+test("catch-up-develop — 条件正控制：窗口内落地的任务都解析为 develop ⇒ exit 0（逐条与解析函数同判）", () => {
   const dir = tmpDir("idc-catchup-hold-");
   writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
+  // 空任务店（tmpDir 已建）⇒ 窗口里的 gap-x 解析为 task-unreadable ⇒ develop（该 task 已不在店里）。
   assert.deepEqual(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir), { status: 0, stderr: "" });
 
   // 同一条条件在描述符层面真的把它送进 adjudicated[]（不是只跑通过一条 shell 命令）。
   const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
   const a = res.adjudicated.find((x) => x.group === "catch-up-develop");
-  assert.ok(a, "catch-up-develop must be adjudicated while the input is structurally unreachable");
+  assert.ok(a, "catch-up-develop must be adjudicated while no task can resolve to a goal branch");
   assert.equal(a.state, "explained-absent");
   assert.equal(a.condition.exitCode, 0);
 });
 
-test("catch-up-develop — 条件负控制：出现任一 goal/* ref ⇒ exit 1，分组回到 decayed[]", () => {
+test("catch-up-develop — 负控制 ③：只有 goal/* ref、没有任何任务指过去 ⇒ 仍 exit 0（必要非充分的代理量已退役）", () => {
+  // ⚠️ 旧断言在这里断言 exit 1 —— 那正是本任务修掉的假阳面：`goal/<GOAL>` 存在只满足解析链的最后一环。
+  const dir = tmpDir("idc-catchup-refonly-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
+  createGoalBranchRef(dir, "GOAL-999"); // 分支在，但 tasks/ 里没有一条 goal_ac 链指过去
+  assert.equal(resolveTaskMergeTargetDetail("gap-x", dir).reason, "task-unreadable",
+    "the resolver must agree: the window task has no goal_ac chain to that ref");
+  assert.deepEqual(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir), { status: 0, stderr: "" },
+    "a live ref alone is NOT reachability — it is the necessary half of it");
+
+  const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
+  assert.deepEqual(res.decayed.filter((d) => d.kind === "rate-stopped"), [], "a lone ref must not re-expose a healthy writer");
+  assert.equal(res.adjudicated.find((a) => a.group === "catch-up-develop").condition.exitCode, 0);
+});
+
+test("catch-up-develop — 负控制 ④：任务解析到 goal 分支且已开始 fan-in、但没有本组写入 ⇒ exit 1，回到 decayed[]", () => {
   const dir = tmpDir("idc-catchup-goalbranch-");
   writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
-  // 造一条活的 goal/<GOAL> ref（空提交即可：分支存在性正是 resolveTaskMergeTargetDetail 的最后一环）。
-  const c = spawnSync("git", ["-c", "user.email=t@example.invalid", "-c", "user.name=t", "commit", "--allow-empty", "-qm", "seed"], { cwd: dir, encoding: "utf8" });
-  assert.equal(c.status, 0, `seed commit must succeed: ${c.stderr}`);
-  const b = spawnSync("git", ["branch", "goal/GOAL-999"], { cwd: dir, encoding: "utf8" });
-  assert.equal(b.status, 0, `branch creation must succeed: ${b.stderr}`);
-  assert.equal(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir).status, 1, "a live goal branch means the input can exist ⇒ no exemption");
+  // 窗口里的 merge-develop（task gap-x）现在**真的**解析到 goal 分支 ⇒ 写手该写本组却没写。
+  goalBranchTask(dir, { task: "gap-x" });
+  assert.equal(resolveTaskMergeTargetDetail("gap-x", dir).reason, "goal-branch", "the fixture must resolve to a goal branch");
+  const cond = runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir);
+  assert.equal(cond.status, 1, "a goal-branch task that started fan-in means the absence is no longer explained");
+  assert.match(cond.stderr, /goal-branch fan-in without its catch-up-develop write: task=gap-x/);
 
   const res = analyzeCarrier(dir, MANIFEST[0], DEFAULT_STALE_SECONDS, NOW_MS);
   const stopped = res.decayed.filter((d) => d.kind === "rate-stopped").map((d) => d.group);
-  assert.deepEqual(stopped, ["catch-up-develop"], "the absence is no longer explained once a goal branch exists");
+  assert.deepEqual(stopped, ["catch-up-develop"], "only this group is re-exposed");
   assert.match(res.decayed.find((d) => d.group === "catch-up-develop").detail, /condition command did not hold \(exit 1\)/);
+});
+
+test("catch-up-develop — 三态 ⑤：任务解析到 goal 分支但**尚未开始** fan-in ⇒ exit 0（存在 ≠ 已尝试）", () => {
+  const dir = tmpDir("idc-catchup-notstarted-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl", manifestFixtureRows());
+  goalBranchTask(dir, { task: "gap-cu-not-started" }); // 解析到 goal 分支，但载体里没有它的 merge-develop
+  assert.equal(resolveTaskMergeTargetDetail("gap-cu-not-started", dir).reason, "goal-branch");
+  assert.deepEqual(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir), { status: 0, stderr: "" },
+    "a task that could land on a goal branch but has not started fan-in is not a missing write");
+});
+
+test("catch-up-develop — 三态 ⑥：解析链的存储读不到 ⇒ exit 1（⛔ 不得与「零个候选」同值）", () => {
+  // 同 ④ 的正数据，只破坏存储：三种读不到都必须 fail-closed 到 exit 1。
+  const noTasks = tmpDir("idc-catchup-notasks-");
+  writeCarrier(noTasks, "fan-in-step-trace.jsonl", manifestFixtureRows());
+  goalBranchTask(noTasks, { task: "gap-x" });
+  fs.rmSync(path.join(noTasks, "tasks"), { recursive: true, force: true });
+  assert.equal(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, noTasks).status, 1, "tasks/ unreadable ⇒ the chain cannot be read");
+
+  const noGoals = tmpDir("idc-catchup-nogoals-");
+  writeCarrier(noGoals, "fan-in-step-trace.jsonl", manifestFixtureRows());
+  goalBranchTask(noGoals, { task: "gap-x" });
+  fs.rmSync(path.join(noGoals, "goals"), { recursive: true, force: true });
+  assert.equal(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, noGoals).status, 1, "goals/ unreadable ⇒ the chain cannot be read");
+
+  const badRecord = tmpDir("idc-catchup-badrecord-");
+  writeCarrier(badRecord, "fan-in-step-trace.jsonl", manifestFixtureRows());
+  goalBranchTask(badRecord, { task: "gap-x" });
+  fs.rmSync(path.join(badRecord, "tasks", "gap-x.md"), { force: true });
+  fs.mkdirSync(path.join(badRecord, "tasks", "gap-x.md")); // 存在但读不出（readFileSync EISDIR）
+  assert.equal(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, badRecord).status, 1,
+    "a task record that exists but cannot be read is NOT 'the task is gone'");
 });
 
 test("catch-up-develop — 条件负控制：窗口内零次落地尝试（loop 死）⇒ exit 1", () => {
@@ -811,6 +910,65 @@ test("catch-up-develop — 条件负控制：窗口内零次落地尝试（loop 
     stepRec("typecheck", RECENT),
   ]);
   assert.equal(runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir).status, 1, "an air-spinning window is not a measurement");
+});
+
+// ── AC4：条件判据 ≡ 单一解析函数（逐 reason 的等价表）──────────────────────────────────────────────
+// 「条件只在 goal-branch 时 exit 1」是一句散文；这里对**同一组 fixture** 同时问两边：
+//   `resolveTaskMergeTargetDetail(task, dir).reason` 与生产条件命令的 exit code。
+// 任一 reason 两边不一致、或某 reason 造不出来 ⇒ 本条不通过。⛔ 判定一致是**构造性**的（条件 import 同一个
+// 函数），这张表的价值在于证明「七种 reason 都真的能被造出来、且映射到正确的 exit code」——不是回声。
+const CATCH_UP_REASON_CASES = [
+  {
+    reason: "no-goal-ac", // 任务没有 goal_ac ⇒ opt-in 缺省 ⇒ develop
+    store: { tasks: { "gap-cu": "id: gap-cu" } },
+  },
+  {
+    reason: "not-branch-mode", // GOAL 活跃但未声明 branch: true
+    store: { tasks: { "gap-cu": "id: gap-cu\ngoal_ac: AC-501" }, acs: { "AC-501": "id: AC-501\ngoal: GOAL-501" }, goals: { "GOAL-501": "id: GOAL-501\nstatus: active\nbranch: false" } },
+  },
+  {
+    reason: "goal-not-active", // GOAL 还是 draft
+    store: { tasks: { "gap-cu": "id: gap-cu\ngoal_ac: AC-502" }, acs: { "AC-502": "id: AC-502\ngoal: GOAL-502" }, goals: { "GOAL-502": "id: GOAL-502\nstatus: draft\nbranch: true" } },
+  },
+  {
+    reason: "branch-absent", // 活跃 branch-mode，但 ref 不存在
+    store: { tasks: { "gap-cu": "id: gap-cu\ngoal_ac: AC-503" }, acs: { "AC-503": "id: AC-503\ngoal: GOAL-503" }, goals: { "GOAL-503": "id: GOAL-503\nstatus: active\nbranch: true" } },
+  },
+  {
+    reason: "ac-unreadable", // goal_ac 有值但 AC 记录不在（goals/ 本身可读 ⇒ 查过且不在）
+    store: { tasks: { "gap-cu": "id: gap-cu\ngoal_ac: AC-504" }, goals: { "GOAL-504": "id: GOAL-504\nstatus: active\nbranch: true" } },
+  },
+  {
+    reason: "goal-unreadable", // AC 指向的 GOAL 记录不在（goals/ 可读）
+    store: { tasks: { "gap-cu": "id: gap-cu\ngoal_ac: AC-505" }, acs: { "AC-505": "id: AC-505\ngoal: GOAL-505" } },
+  },
+  {
+    reason: "goal-branch", // 整条链成立 + 已开始 fan-in ⇒ 本组必须写过
+    store: { tasks: { "gap-cu": "id: gap-cu\ngoal_ac: AC-506" }, acs: { "AC-506": "id: AC-506\ngoal: GOAL-506" }, goals: { "GOAL-506": "id: GOAL-506\nstatus: active\nbranch: true" } },
+    ref: "GOAL-506",
+  },
+];
+
+test("AC4 — 条件命令 ≡ resolveTaskMergeTargetDetail：7 种 reason 逐条同判", () => {
+  const rows = [];
+  for (const c of CATCH_UP_REASON_CASES) {
+    const dir = tmpDir(`idc-catchup-reason-${c.reason}-`);
+    writeCarrier(dir, "fan-in-step-trace.jsonl", windowLanding("gap-cu"));
+    writeTaskStore(dir, c.store);
+    if (c.ref) createGoalBranchRef(dir, c.ref);
+    const resolved = resolveTaskMergeTargetDetail("gap-cu", dir);
+    const exit = runCondition(CATCH_UP_DEVELOP_CONDITION_CMD, dir).status;
+    // 判定一致：条件只在解析为 goal-branch 时取假（写入缺席无解释），其余一律 exit 0（本步不可达）。
+    const expectedExit = resolved.reason === "goal-branch" ? 1 : 0;
+    assert.equal(resolved.reason, c.reason, `${c.reason}: the fixture must actually produce this reason`);
+    assert.equal(exit, expectedExit, `${c.reason}: the condition must agree with the single resolver`);
+    rows.push({ reason: resolved.reason, conditionVerdict: exit === 0 ? "explained-absent" : "unexplained-absent" });
+  }
+  assert.deepEqual(rows, CATCH_UP_REASON_CASES.map((c) => ({
+    reason: c.reason,
+    conditionVerdict: c.reason === "goal-branch" ? "unexplained-absent" : "explained-absent",
+  })), `per-reason readings: ${JSON.stringify(rows)}`);
+  console.log(`catch-up-develop AC4 equivalence: ${JSON.stringify(rows)}`);
 });
 
 test("生产 MANIFEST 负控制 ① — 把 suite-skip 的 reviewAfter 改到过去 ⇒ 它回到 decayed[]，detail 点名过期", () => {

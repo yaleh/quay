@@ -66,6 +66,11 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildNonCodeMask } from "./checker-lib.ts";
+// The `git show <ref>:<rel>` seam is git-runner.ts's `showFile` (semantic-dedup-scan finding
+// `plugin-readheadbaseline-x4`): this file used to open its own `execFileSync("git", …)` here with
+// the parent's stderr inherited, so the BOOTSTRAP state git reports as `fatal: path … does not
+// exist in 'HEAD'` leaked into every reading. Only the import-graph baseline SCHEMA remains here.
+import { headExists, showFile } from "./git-runner.ts";
 import { helpExit, isDirectEntry, flagValue } from "./gate-script-base.ts";
 // `lineAt` was this file's own copy of the 1-based newline counter — same body as eleven others
 // (semantic-dedup-scan `lineof-lineat`); the family lives once in source-text-lib.ts under ONE name.
@@ -790,11 +795,13 @@ export function readBaselineFile(abs: string): Baseline | null {
   }
 }
 
-/** Read the baseline that git HEAD carries (`git show HEAD:<rel>`). Returns null when HEAD has no such
- *  file (bootstrap) — the caller distinguishes that from a git failure by first checking HEAD resolves. */
+/** Read the baseline that git HEAD carries. Returns null when HEAD has no such file (bootstrap) —
+ *  the HEAD probe is `headExists` and the `<ref>:<path>` read is `showFile`, both from git-runner.ts,
+ *  so the `git show HEAD:<rel>` + try/catch→null seam is declared once for all its readers. */
 export function readHeadBaseline(root: string, relPath: string): Baseline | null {
+  const out = showFile(root, "HEAD", relPath);
+  if (out === null) return null;
   try {
-    const out = execFileSync("git", ["-C", root, "show", `HEAD:${relPath}`], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
     const raw = JSON.parse(out) as Partial<Baseline>;
     if (typeof raw.valueSccs !== "number" || typeof raw.typeSccs !== "number" || typeof raw.reverseEdges !== "number") return null;
     return { valueSccs: raw.valueSccs, typeSccs: raw.typeSccs, reverseEdges: raw.reverseEdges };
@@ -1299,14 +1306,11 @@ export function decide(root: string, baselineAbs: string = baselinePath(root, BA
   const relForHead = path.relative(root, baselineAbs).split(path.sep).join("/");
   const inRepo = !relForHead.startsWith("../") && !path.isAbsolute(relForHead);
   let headBaseline: Baseline | null = null;
-  if (inRepo) {
-    try {
-      execFileSync("git", ["-C", root, "rev-parse", "--verify", "HEAD"], { stdio: "pipe" });
-      headBaseline = readHeadBaseline(root, relForHead);
-    } catch {
-      headBaseline = null; // no HEAD (a fresh fixture repo) ⇒ bootstrap
-    }
-  }
+  // Same fold as before, through the shared three-state HEAD probe instead of a private
+  // `rev-parse --verify HEAD` throw: no HEAD (a fresh fixture repo) or "git could not be asked"
+  // both leave the bootstrap reading (`headExists` keeps the two states distinct for callers that
+  // need them; this one does not).
+  if (inRepo && headExists(root) === true) headBaseline = readHeadBaseline(root, relForHead);
   const verdict = judge(reading, baseline, baseline, headBaseline);
   return { reading, baseline, verdict, code: verdict.ok ? 0 : 1, relForHead };
 }

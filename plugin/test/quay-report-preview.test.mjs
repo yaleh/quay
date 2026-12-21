@@ -42,6 +42,7 @@ const {
 const { MODEL_NAMESPACE_UNASSIGNED } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { buildReportPreview, executeReportRun, prepareReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
 const { PREVIEW_LAYOUT, latestFilePath, readLatest } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { MODEL_SYNTHESIS, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 
 const nativeProviderDir = path.join(REPO_ROOT, "packages", "quay-native", "bin");
 const created = [];
@@ -242,10 +243,14 @@ test("AC1: a preview over a partially drained warmup covers only verified extrac
   assert.equal(fs.readFileSync(previewFile, "utf8"), bytesBefore, "the stored revision is unchanged");
 
   // ── E (second half): once a formal report publishes latest, a preview leaves it untouched ─
+  // The formal run is a MODEL run (production adapter, replayed host): since AC-1004 a report may
+  // only hold the pointer when it carries real map/reduce calls, so a deterministic run could not
+  // establish the baseline this arm needs.
   const formalRunId = "rep-20260201T000000Z-form1";
-  prepareReportRun({ root: workspaceRoot, tasks, provider: "native", namespace: namespace(), execution: "inline", runId: formalRunId });
-  const formal = await executeReportRun({ root: workspaceRoot, runId: formalRunId });
+  prepareReportRun({ root: workspaceRoot, tasks, provider: "native", namespace: namespace(), execution: "inline", runId: formalRunId, synthesis: MODEL_SYNTHESIS });
+  const formal = await executeReportRun({ root: workspaceRoot, runId: formalRunId, ...replayExecuteOptions() });
   assert.equal(formal.run.phase, "succeeded", `the formal fixture run must succeed: ${formal.error ?? ""}`);
+  assert.equal(formal.run.latestPromotion?.moved, true, `the formal model run holds the pointer: ${JSON.stringify(formal.run.latestPromotion?.reasons)}`);
   const latestBefore = fs.readFileSync(latestFilePath(workspaceRoot), "utf8");
   const latestPointer = readLatest(workspaceRoot);
   assert.equal(latestPointer.pointer?.runId, formalRunId);

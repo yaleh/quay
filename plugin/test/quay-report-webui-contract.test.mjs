@@ -50,8 +50,10 @@ const {
   createRunManifest,
   listRunIds,
   requestCancel,
+  RUN_STEPS,
   writeRun,
 } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { MODEL_SYNTHESIS, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 
 const nativeProviderDir = path.join(REPO_ROOT, "packages", "quay-native", "bin");
 
@@ -186,9 +188,13 @@ test("AC1: Web UI/API returns the same status/show/latest/validate documents for
     namespace: ns,
     execution: "inline",
     runId: "rep-20200101T000000Z-succ01",
+    synthesis: MODEL_SYNTHESIS,
   });
-  const executed = await executeReportRun({ root: workspaceRoot, runId: prepared.runId });
+  // A MODEL run (production adapter, replayed host): `/reports/api/latest` must resolve the formal
+  // pointer, and since AC-1004 only a report with real map/reduce calls may hold it.
+  const executed = await executeReportRun({ root: workspaceRoot, runId: prepared.runId, ...replayExecuteOptions() });
   assert.equal(executed.run.phase, "succeeded", "fixture report run must succeed");
+  assert.equal(executed.run.latestPromotion?.moved, true, `the fixture run must hold the formal pointer: ${JSON.stringify(executed.run.latestPromotion?.reasons)}`);
   const succeededId = prepared.runId;
 
   // Fixture run manifests for the remaining shared phases.
@@ -256,6 +262,21 @@ test("AC1: Web UI/API returns the same status/show/latest/validate documents for
     const phases = new Set();
     for (const id of allRunIds) phases.add((await getJson(port, `/reports/api/status?runId=${encodeURIComponent(id)}`)).json.phase);
     for (const p of ["queued", "running", "succeeded", "failed", "cancelled"]) assert.ok(phases.has(p), `phase ${p} is covered`);
+
+    // The EXECUTION ledger is carried on the same status document (task gap-ac1009): the API must
+    // distinguish a phase that only STARTED from one that COMPLETED, and must publish the run-level
+    // execution/recovery readings — ⛔ a merely-started phase must not print as completed.
+    const succeededStatus = expectedStatus(succeededId);
+    assert.equal(succeededStatus.executorPid, null, "a terminal run names no executor");
+    assert.equal(succeededStatus.recovery, null, "a plain run carries no recovery record");
+    assert.deepEqual(succeededStatus.pendingPhases, [], "a succeeded run has no phase left started-not-completed");
+    assert.equal(succeededStatus.completedPhases.length, RUN_STEPS.length,
+      "every phase appears once as completed (the write phase included)");
+    assert.equal(succeededStatus.phases.length, RUN_STEPS.length * 2,
+      "every phase is a started + completed pair on a run that did not die");
+    assert.equal(succeededStatus.completedPhases.every((p) => p.status === "completed" && p.attempt === 1), true);
+    assert.equal(Number.isInteger(succeededStatus.executionAttempts) && succeededStatus.executionAttempts >= 1, true);
+    assert.equal(succeededStatus.refreshIntervalMinutes, null, "a hand-run report declares no cadence");
 
     // ── B/C: latest + stale freshness via the same schema ────────────────────────────────────
     const latestRes = await getJson(port, "/reports/api/latest");

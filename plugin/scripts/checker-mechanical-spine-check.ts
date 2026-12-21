@@ -28,9 +28,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { buildNonCodeMask } from "./checker-lib.ts";
+import { showFile } from "./git-runner.ts";
 // argValue now lives in gate-script-base.ts as `flagValue` (it was one of the byte-identical
 // copies of the indexOf+next-arg idiom in plugin/scripts; .quay/routine-findings.jsonl finding
 // `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
@@ -292,17 +292,17 @@ function usage(): never {
   process.exit(0);
 }
 
-/** Read the committed (git HEAD) form of the exemptions file; null on bootstrap (not yet committed). */
+/** Read the committed (git HEAD) form of the exemptions file; null on bootstrap (not yet committed).
+ *  The HEAD-file read itself is `showFile` (git-runner.ts) — this function owns only the exemptions
+ *  SCHEMA; the `git show HEAD:<rel>` invocation is not re-declared here (finding
+ *  `plugin-readheadbaseline-x4`). */
 function readHeadBaseline(root: string): Exemptions | null {
+  const text = showFile(root, "HEAD", EXEMPTIONS_REL);
+  if (text === null) return null; // not committed at HEAD (this mechanism's own first commit) — bootstrap
   try {
-    return parseExemptions(
-      execFileSync("git", ["-C", root, "show", `HEAD:${EXEMPTIONS_REL}`], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }),
-    );
+    return parseExemptions(text);
   } catch {
-    return null; // not committed at HEAD (this mechanism's own first commit) — bootstrap
+    return null; // committed but unparseable ⇒ no exemptions, same as bootstrap (fail-closed elsewhere)
   }
 }
 

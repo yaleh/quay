@@ -153,9 +153,12 @@ function dropRole(carrier, role) {
 }
 
 /**
- * Remove a role's three template lines from a COPY of `src/init.ts` (the reachable-red fixture for
- * the OTHER template). Self-checking: the three lines must sit exactly where the template shape says,
- * so a template reshape makes this fixture fail loudly instead of silently mutating nothing.
+ * Remove a role's three template lines from a COPY of the carrier SEAM
+ * (`packages/quay/src/init/profiles-carrier.ts` — the shipped template's home since
+ * gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines; it used to live in
+ * `src/init.ts`). This is the reachable-red fixture for the OTHER template. Self-checking: the three
+ * lines must sit exactly where the template shape says, so a template reshape makes this fixture
+ * fail loudly instead of silently mutating nothing.
  */
 function dropInitTemplateRole(file, role) {
   const lines = fs.readFileSync(file, "utf8").split("\n");
@@ -223,7 +226,12 @@ test("AC4 — two differently-named projects get different, project-derived sess
   }
 });
 
-test("skip semantics — a carrier the user already had is never overwritten", () => {
+test("carrier upgrade — a carrier the user already had keeps every byte and only GAINS the missing roles", () => {
+  // GOAL-923 S5 changed this contract deliberately: an existing carrier is still never REPLACED by
+  // the template (the user's launcher/model/env/comments are theirs), but it IS extended in place
+  // with the batch-job profile + roles this quay version dispatches — create-if-absent alone left
+  // every pre-GOAL-923 workspace unable to run those jobs. Both halves are asserted here: every
+  // original line survives, AND the missing declarations appear with the project's own prefix.
   const root = makeWorkspace("user-owned");
   fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
   const carrier = path.join(root, ".quay", "profiles.yml");
@@ -231,7 +239,17 @@ test("skip semantics — a carrier the user already had is never overwritten", (
   fs.writeFileSync(carrier, mine);
   const r = runInit(root);
   assert.equal(r.status, 0, `quay-init must succeed\n${r.stdout}\n${r.stderr}`);
-  assert.equal(fs.readFileSync(carrier, "utf8"), mine, "a PRE-EXISTING carrier belongs to the user and must survive init byte-for-byte");
+  const after = fs.readFileSync(carrier, "utf8");
+  let cursor = 0;
+  for (const line of mine.split("\n")) {
+    const at = after.split("\n").indexOf(line, cursor);
+    assert.notEqual(at, -1, `a PRE-EXISTING carrier belongs to the user — this line must survive: ${JSON.stringify(line)}`);
+    cursor = at;
+  }
+  const roles = readCarrier(carrier);
+  assert.equal(roles.manager, "my-own-manager", "the user's own role must be byte-identical");
+  assert.equal(roles["semantic-extractor"], "my-own-semantic-extractor", "the added role derives its prefix from the carrier's own role names");
+  assert.equal(roles["report-synthesizer"], "my-own-report-synthesizer");
 });
 
 test("the produced carrier is the shipped template, differing only by the role-name prefix", () => {
@@ -367,6 +385,27 @@ test("GOAL-923 — a constant-named role is requested even though no launchArgv 
   }
 });
 
+// ── the INIT ENTRY's BEHAVIOR names the two batch job roles it guarantees,
+//    gap-init-ts-names-both-batch-roles / gap-ac1024-role-carrier-criterion-address-binding ───────
+// ORIGINAL (gap-init-ts-names-both-batch-roles): `const INIT_ENTRY = path.join(REPO_ROOT, …,
+// "init.ts"); const entry = fs.readFileSync(INIT_ENTRY, "utf8"); entry.includes(role)` — a
+// PATH-LITERAL read of the template's old home, which is precisely the form AC-1024 supersedes and
+// `role-carrier-criterion-address-check.ts` reports. This arm now calls the ACCESSOR
+// (`generateProfilesContent`) through the FACADE and asserts on its emitted template: the seam's
+// location is no longer part of the reading, so moving the template again cannot red this arm while
+// the capability holds (hard rule 4: the reading must survive the next seam move). Reachable red:
+// delete either role from the template `generateProfilesContent` emits.
+test("GOAL-923 — the init entry's emitted template names both batch job roles it guarantees", async () => {
+  const { generateProfilesContent } = await import("../../packages/quay/src/init.ts");
+  const emitted = generateProfilesContent("acme");
+  for (const role of BATCH_JOB_ROLES) {
+    assert.ok(
+      emitted.includes(role),
+      `the template generateProfilesContent emits must name "${role}": the entry guarantees it via upgradeProfilesCarrier`,
+    );
+  }
+});
+
 test("GOAL-923 — dropping either batch role's declaration reds the coverage checker", () => {
   // The checker asserts on a REAL init's output, so the fixture carries a copy of the Core CLI (the
   // init template must be mutable, which a symlink to `packages/` cannot offer) beside the shipped
@@ -375,7 +414,11 @@ test("GOAL-923 — dropping either batch role's declaration reds the coverage ch
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "qprc-scratch-"));
   _tmp.push(scratch);
   const fixture = path.join(scratch, "fixture");
-  const initFile = path.join(fixture, "packages", "quay", "src", "init.ts");
+  // The CARRIER SEAM holds the shipped template (moved out of `src/init.ts` by
+  // gap-routine-architecture-analysis-init-ts-profiles-carrier-seam-3543-lines; `src/init.ts` now
+  // re-exports it, so the fixture must mutate the module that DECLARES it).
+  const SEAM_REL = path.join("packages", "quay", "src", "init", "profiles-carrier.ts");
+  const initFile = path.join(fixture, SEAM_REL);
   fs.mkdirSync(path.join(fixture, "plugin", "scripts"), { recursive: true });
   fs.mkdirSync(path.join(fixture, "plugin", ".quay"), { recursive: true });
   fs.mkdirSync(path.join(fixture, "packages", "quay"), { recursive: true });
@@ -389,7 +432,7 @@ test("GOAL-923 — dropping either batch role's declaration reds the coverage ch
   // argument as the target in test-isolation-check's write detector, so naming a live `.quay/` source
   // there would be judged as a write into the live tree.)
   const shippedText = fs.readFileSync(SHIPPED_CARRIER, "utf8");
-  const pristineInit = fs.readFileSync(path.join(REPO_ROOT, "packages", "quay", "src", "init.ts"), "utf8");
+  const pristineInit = fs.readFileSync(path.join(REPO_ROOT, SEAM_REL), "utf8");
   const restore = () => {
     fs.writeFileSync(fixtureCarrier, shippedText);
     fs.writeFileSync(initFile, pristineInit);

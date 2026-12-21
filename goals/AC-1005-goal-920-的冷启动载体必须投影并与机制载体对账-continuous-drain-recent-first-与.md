@@ -2,7 +2,7 @@
 id: AC-1005
 title: GOAL-920 的冷启动载体必须投影并与机制载体对账 continuous drain、recent-first 与
   anti-starvation 三项调度读数
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: |-
@@ -78,4 +78,10 @@ origin: "用户 2026-12-20 明确授权「按你的建议处理」；采纳 prop
   attempt、state=completed、terminalReason=snapshot-drained。采纳时把 criterion 收窄为单条
   `node -e`。"
 activatedAt: 2026-12-20T03:14:06.928Z
+statusLog:
+  - at: 2026-12-20T14:22:03.118Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

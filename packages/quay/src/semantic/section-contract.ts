@@ -52,8 +52,18 @@ export const CANONICALIZATION_VERSION = "quay-section-canonicalization/v1";
 export const EXTRACTION_CONTRACT_VERSION = "quay-section-extraction/v1";
 
 /** The prompt/schema namespace an extraction was produced under. Part of the fingerprint (a prompt
- *  change must not reuse an old object), versioned here so a caller never invents one ad hoc. */
-export const EXTRACTION_PROMPT_SCHEMA = "quay-section-extract-prompt/v1";
+ *  change must not reuse an old object), versioned here so a caller never invents one ad hoc.
+ *
+ *  ⛔ ONE definition point (硬规则 5b, task gap-meta-extraction-prompt-schema): the extraction plane
+ *  (`task-semantic-service.ts`, the routine and the batched warmup drain) writes every cached
+ *  extraction under THIS namespace, the fingerprint defaults to it, and `validateReport` requires a
+ *  report's contract to carry it. It used to be declared a SECOND time in `task-semantic-service.ts`
+ *  as `TASK_SEMANTIC_PROMPT_SCHEMA` with a different literal, so `versionsConsistent` could never
+ *  hold for a report built from the production cache — every real report read 「built under a
+ *  different contract version than this code」. That name is now an alias of this constant. The
+ *  value is the literal the production cache is ALREADY written under, so unifying the two
+ *  declarations invalidates no cached object and needs no re-extraction. */
+export const EXTRACTION_PROMPT_SCHEMA = "quay-task-semantic-extract-prompt/v1";
 
 /** The document/object schema versions this module writes. */
 export const SEMANTIC_OBJECT_SCHEMA = "quay-extraction-object/v1";

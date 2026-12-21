@@ -12,6 +12,7 @@ import {
   runInit,
   printNextSteps,
   buildInitReport,
+  type ProfilesUpgradeReading,
   printInstallSteps,
   providerRuntimeExistenceReport,
   deliverySurfaceL1Report,
@@ -43,6 +44,10 @@ const KNOWN_INIT_FLAGS: ReadonlySet<string> = new Set([
   "drop-incompatible",
   "adopt-branch-model",
   "branch-model-only",
+  // GOAL-923 S5 — the CARRIER-ONLY entry: converge `.quay/profiles.yml` on this version's role set
+  // (comment-preserving; existing profiles untouched) and touch nothing else. The narrow command a
+  // missing-role dispatch names.
+  "profiles-only",
   "doc-branch-name",
   // The READ-ONLY standing doc-branch invariant check (gap-quay-init-declined-auto-commit-leaves-
   // doc-branch-unenforced): runs the same judgment `ensureDocBranch` acts on, mutates nothing.
@@ -85,6 +90,7 @@ Usage:
   quay init [--drop-incompatible] [--dry-run] [--json] [--project <name>] [--root <path>]
   quay init --branch-model-only [--adopt-branch-model] [--dry-run] [--root <path>]
   quay init --branch-model-only --doc-branch-name <name> [--dry-run] [--root <path>]
+  quay init --profiles-only [--dry-run] [--project <name>] [--json] [--root <path>]
   quay init --check-doc-branch [--doc-branch-name <name>] [--json] [--root <path>]
   quay init --require-branch-model [--doc-branch-name <name>] [--json] [--root <path>]
 
@@ -153,6 +159,14 @@ Flags:
                project (an existing config is its normal input, so the
                config-exists refusal does not apply). Exits 1 when the landing
                baseline is divergent and no adoption was requested.
+  --profiles-only
+               Converge ONLY .quay/profiles.yml on this version's role set and touch nothing else
+               (no config write, no tasks/, no launch settings, no branch model). An existing
+               carrier keeps every comment, launcher, model and env value; the batch-job roles
+               (semantic-extractor / report-synthesizer) and the profile they reference are ADDED
+               only when absent, so a current carrier is not rewritten. Exits 1 when the carrier
+               cannot be extended (the reason is printed; the file is left byte-identical) — this
+               is the command a missing-role dispatch error names.
   --root <path>  Scaffold at <path> instead of the current working directory.
   --repo-root <path>
                The repo root the loop's fan-in operates on (loop.repo_root). Default: the target
@@ -285,9 +299,27 @@ Description:
 
   const targetRoot = typeof initFlags.root === "string" ? initFlags.root : process.cwd();
   const dryRun = initFlags["dry-run"] === true;
+  // The carrier upgrade MUTATES a file the operator owns, so the full init reports it on the human
+  // channel too — an upgrade nobody is told about is indistinguishable from one that never ran
+  // (硬规则 9). `created` is already covered by the "Created <path>" lines and `unchanged` is a
+  // genuine no-op; `upgraded` and `refused` are the two facts an operator must see.
+  const sayProfilesUpgrade = (p: ProfilesUpgradeReading | undefined): void => {
+    if (p === undefined) return;
+    if (p.state === "upgraded") {
+      say(
+        `  ${dryRun ? "would add" : "added"} ${p.path}: ` +
+          `profile(s) ${p.addedProfiles.length > 0 ? p.addedProfiles.join(", ") : "(none)"}, ` +
+          `role(s) ${p.addedRoles.join(", ")} (every existing comment/value preserved)`,
+      );
+    } else if (p.state === "refused") {
+      console.error(`  warning: ${p.path} was left unchanged — ${p.reason ?? "(no reason reported)"}`);
+      console.error(`           the drivers cannot dispatch the missing role(s) until it is fixed.`);
+    }
+  };
   const dropIncompatible = initFlags["drop-incompatible"] === true;
   const adoptBranchModel = initFlags["adopt-branch-model"] === true;
   const branchModelOnly = initFlags["branch-model-only"] === true;
+  const profilesOnly = initFlags["profiles-only"] === true;
   const project = typeof initFlags.project === "string" ? initFlags.project : undefined;
   // The plugin root THIS run executes from — threaded so the upgrade can resolve the native binding
   // and read the version carriers. ⛔ It has nothing to do with `<root>/.quay/plugin`: that guidance
@@ -318,6 +350,21 @@ Description:
         "pass ONE — `--check-doc-branch` to report (exit 0 when the verdict is withheld), " +
         "`--require-branch-model` to require the branch model\n" +
         "(exit 1 on pending/violated/behind, 2 on not-evaluated). Nothing was written."
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  // ── The two CONFIG-FREE entries are mutually exclusive too ─────────────────────────────────────
+  // `--branch-model-only` and `--profiles-only` each promise "touch ONLY X", and they name DIFFERENT
+  // Xs. Letting the earlier arm silently win would report the other entry's contract as satisfied —
+  // an operator asking for the carrier would get a branch model (or vice versa) with exit 0. Refused
+  // by name, before either runs, nothing written (硬规则 3b).
+  if (initFlags["branch-model-only"] === true && initFlags["profiles-only"] === true) {
+    console.error(
+      "quay init: --branch-model-only and --profiles-only are two different \"touch only ONE thing\" " +
+        "entries (branch model vs .quay/profiles.yml);\n" +
+        "pass ONE per run — they can both be run, in separate invocations. Nothing was written.",
     );
     process.exitCode = 1;
     return;
@@ -411,7 +458,7 @@ Description:
     // The closed set this run is responsible for — printed up front so the report's own lines have a
     // referent (the shipped shell entry's banner). Derived from CLOSED_SET_ITEMS (single source), so
     // the banner cannot drift from the set the engine actually writes (硬规则 5b).
-    if (!json && !branchModelOnly) {
+    if (!json && !branchModelOnly && !profilesOnly) {
       say(`  closed set: ${closedSetBanner()}`);
     }
     const result = runInit({
@@ -421,6 +468,7 @@ Description:
       pluginRoot,
       adoptBranchModel,
       branchModelOnly,
+      profilesOnly,
       project,
       log: say,
       repoRoot,
@@ -439,6 +487,42 @@ Description:
     // two surfaces the same document rather than two renderings that must be kept in step by hand.
     if (json) {
       process.stdout.write(JSON.stringify(buildInitReport(result, { dryRun }), null, 2) + "\n");
+    }
+
+    // ── The CARRIER-ONLY entry (GOAL-923 S5) ──────────────────────────────────────────────────────
+    // Reports ONLY the carrier reading and exits: this entry touched (or would touch) nothing else,
+    // so printing the branch-model verdict here would describe a step this run deliberately did not
+    // perform. Its four states stay distinct (硬规则 3b): `created` is a first carrier, `upgraded`
+    // added what was missing, `unchanged` is a genuine no-op, and `refused` names its reason and
+    // FAILS — a carrier this upgrade cannot extend means the drivers still cannot dispatch, and
+    // reporting that as success is exactly the silent-degradation shape the fail-closed dispatch
+    // error exists to prevent.
+    if (result.outcome === "profiles-only") {
+      const p = result.profilesUpgrade;
+      if (p === undefined) {
+        console.error("quay init --profiles-only: no carrier reading was produced — nothing can be reported as converged.");
+        process.exitCode = 1;
+        return;
+      }
+      if (p.state === "refused") {
+        console.error(`quay init --profiles-only: REFUSED — ${p.reason ?? "(no reason reported)"}`);
+        console.error(`  ${p.path} was left byte-identical.`);
+        process.exitCode = 1;
+        return;
+      }
+      if (p.state === "created") {
+        say(`${dryRun ? "would create" : "created"} ${p.path} (${p.addedRoles.length} role(s), ${p.addedProfiles.length} profile(s))`);
+      } else if (p.state === "upgraded") {
+        say(
+          `${dryRun ? "would upgrade" : "upgraded"} ${p.path}: ` +
+            `added profile(s) ${p.addedProfiles.length > 0 ? p.addedProfiles.join(", ") : "(none)"}; ` +
+            `added role(s) ${p.addedRoles.join(", ")}`,
+        );
+        say("  comments and every existing profile/role were preserved; the new profile inherits worker-default");
+      } else {
+        say(`${p.path}: already declares this version's batch-job roles — unchanged (not rewritten)`);
+      }
+      return;
     }
 
     // The BRANCH MODEL and the DOC-branch bootstrap are the FIRST step of every shipped init — the
@@ -664,6 +748,7 @@ Description:
         console.error(`  warning: unrecognized top-level config key "${k}" — kept as-is (not deleted)`);
       }
       if (dryRun && result.outcome === "reconciled") say("# Dry run — nothing written to disk.");
+      sayProfilesUpgrade(result.profilesUpgrade);
       verifyRuntime(result.configPath);
       if (result.autoCommit) {
         const sink = json || result.autoCommit.state === "declined" ? process.stderr : process.stdout;
@@ -720,6 +805,7 @@ Description:
       say(`# Would create: ${result.tasksDir}/`);
       say(`# Would create: ${result.launchSettingsPath}`);
       say(`# Would create: ${result.profilesPath}`);
+      sayProfilesUpgrade(result.profilesUpgrade);
       verifyRuntime(result.configPath);
       say(`  auto-commit: SKIP (--dry-run — nothing was written)`);
       if (!json) say(printInstallSteps());
@@ -745,7 +831,19 @@ Description:
     }
     say(`Created ${result.tasksDir}/ (or already existed)`);
     say(`Created ${result.launchSettingsPath}`);
-    say(`Created ${result.profilesPath}`);
+    // The carrier line must state what actually happened to a file the operator owns: "Created" for
+    // a first install, "Kept" for an existing carrier (extended in place or already current), and
+    // "Left unchanged" for a refusal — three facts, never one sentence for all three (硬规则 3b).
+    {
+      const pu = result.profilesUpgrade;
+      const verb = pu === undefined || pu.state === "created"
+        ? "Created"
+        : pu.state === "refused"
+          ? "Left unchanged"
+          : "Kept";
+      say(`${verb} ${result.profilesPath}`);
+      sayProfilesUpgrade(pu);
+    }
     verifyRuntime(result.configPath);
     // ── AC-331: the fresh install's own reporting ───────────────────────────────────────────────
     // The auto-commit reading is enumerated (committed / skipped / declined / not-a-repo) and its

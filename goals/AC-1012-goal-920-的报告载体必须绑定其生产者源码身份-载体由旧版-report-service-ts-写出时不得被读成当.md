@@ -1,7 +1,7 @@
 ---
 id: AC-1012
 title: GOAL-920 的报告载体必须绑定其生产者源码身份：载体由旧版 report-service.ts 写出时不得被读成当前读数
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs'),cp=require('child_process');const
@@ -47,6 +47,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-20T19:52:23.194Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

@@ -35,6 +35,12 @@
 //       forgets the field still lands a link the NEXT round can read; another reading's decision gets no
 //       link, an explicitly recorded one is not overwritten, and an unevaluated reading defaults to NOTHING
 //       (⛔ no fabricated GOAL id).
+//   (h) READER SIDE (gap-meta-extractrouteddispositiondecisions-2): the backfill in (g) only fixes rounds
+//       written AFTER it. A routing record written BEFORE it has no `item.subjectGoal` but the SAME fact
+//       carries its own `goalOutcomeDisposition.goal` ⇒ the extractor reconstructs the link from that
+//       recorded reading (so a draft GOAL filed pre-fix reads as pending, not as "never filed"). A record
+//       whose fact carries no such goal is STILL not attributed (the negative control — ⛔ not "everything
+//       pending"), and an explicitly recorded `subjectGoal` is never overwritten by it.
 //
 // Run: node --test plugin/test/meta-driver-pending-adjudication-reading.test.mjs plugin/test/meta-driver-goal-outcome-disposition-reading.test.mjs
 
@@ -109,8 +115,10 @@ function decisionEntry({
   return { item, id, accepted, reason: accepted ? `routed as draft ${id}` : 'refused' };
 }
 
-/** A meta round carrier with ONE round whose `meta-driver` fact carries the given decisions. */
-function writeMetaRound(root, decisions, { ts = ROUTED_AT } = {}) {
+/** A meta round carrier with ONE round whose `meta-driver` fact carries the given decisions.
+ *  `goal` (optional) = the disposition goal that fact publishes ALONGSIDE them — the recorded reading a
+ *  pre-backfill round actually carried (arm h). Omitted ⇒ the fact carries no reading goal at all. */
+function writeMetaRound(root, decisions, { ts = ROUTED_AT, goal = null } = {}) {
   fs.mkdirSync(path.join(root, '.quay'), { recursive: true });
   fs.writeFileSync(
     path.join(root, ROUND_CARRIER_REL),
@@ -120,7 +128,12 @@ function writeMetaRound(root, decisions, { ts = ROUTED_AT } = {}) {
       pid: process.pid,
       ts,
       halted: false,
-      facts: [{ name: 'meta-driver', state: 'verified', reason: 'fixture round', value: { decisions } }],
+      facts: [{
+        name: 'meta-driver',
+        state: 'verified',
+        reason: 'fixture round',
+        value: { ...(goal === null ? {} : { goalOutcomeDisposition: { goal } }), decisions },
+      }],
     })}\n`,
     'utf8',
   );
@@ -142,7 +155,7 @@ function writeGoal(root, { id, title, status }) {
  *  whose title is controllable (for the title-prose arm). */
 function workspace(tag, {
   goalStatus = 'active', disposition, decisions, draftStatus = 'draft',
-  draftTitle = `${SUBJECT_GOAL} 的主指标已被完整评估且读数为负`,
+  draftTitle = `${SUBJECT_GOAL} 的主指标已被完整评估且读数为负`, decisionGoal = null,
 } = {}) {
   const root = tmpdir(tag);
   fs.mkdirSync(path.join(root, 'goals'), { recursive: true });
@@ -166,7 +179,7 @@ function workspace(tag, {
       'utf8',
     );
   }
-  if (decisions !== undefined) writeMetaRound(root, decisions);
+  if (decisions !== undefined) writeMetaRound(root, decisions, { goal: decisionGoal });
   return root;
 }
 
@@ -207,8 +220,9 @@ test('(b) 负控制: draft GOAL 已离开 draft ⇒ pendingAdjudication null（�
 // ── (c) not disposition-routed ⇒ null ───────────────────────────────────────────────────────────
 
 test('(c) 非本读数路由的 accepted 决策不算待裁: 无 subjectGoal / 别的 evidenceKey / 未接受', async () => {
-  // The REAL GOAL-922 shape: an accepted decision with NO subjectGoal. Its title names GOAL-918, but
-  // title prose is exactly what the AC forbids matching on.
+  // An accepted decision with NO subjectGoal in a round whose fact publishes NO reading goal either.
+  // Its title names GOAL-918, but title prose is exactly what the AC forbids matching on. (The REAL
+  // pre-fix GOAL-922 record carried its reading goal in the same fact — that is arm (h), not this.)
   const noSubject = workspace('no-subject', {
     disposition: negativeDisposition(),
     decisions: [decisionEntry({ subjectGoal: null })],
@@ -216,7 +230,7 @@ test('(c) 非本读数路由的 accepted 决策不算待裁: 无 subjectGoal / �
   assert.equal(
     (await collectReadings(noSubject, null)).goalOutcomeDisposition.pendingAdjudication,
     null,
-    '没有记录的 subjectGoal ⇒ 不是本读数的待裁项（⛔ 从标题里的 GOAL-918 猜）',
+    '没有记录的 subjectGoal、同一条 fact 也没有读数 goal ⇒ 不是本读数的待裁项（⛔ 从标题里的 GOAL-918 猜）',
   );
 
   const otherReading = workspace('other-reading', {
@@ -399,4 +413,77 @@ test('(g) 回链不可省: 从本读数路由的决策缺 subjectGoal ⇒ fileDe
     goalOutcomeDisposition: reading({ goal: 'not-a-goal-id' }),
   });
   assert.equal('subjectGoal' in garbageGoal[0].item, false, '读数的 goal 不是 GOAL-id 字面形状 ⇒ 同样不补（⛔ 把读不懂的输入凑成合格输出）');
+});
+
+// ── (h) reader-side backlink: rounds written BEFORE the (g) backfill are still linked ──────────
+
+test('(h) 读取侧回链: 回填修复之前的立案记录（item 无 subjectGoal，同一条 fact 带读数 goal）读成待裁', async () => {
+  // The real GOAL-922 record (written 2026-12-19T11:50:53Z, 8.5h BEFORE the writer-side backfill
+  // 7e3ef2b24): accepted, draft GOAL id recorded, no `item.subjectGoal` — but its own round fact
+  // carried `goalOutcomeDisposition.goal`. Without the reader-side rebuild this reads exactly like
+  // "never filed" and the same recommendation is re-issued every round.
+  const preFix = workspace('pre-fix', {
+    disposition: negativeDisposition(),
+    decisions: [decisionEntry({ subjectGoal: null })],
+    decisionGoal: SUBJECT_GOAL,
+  });
+  const d = (await collectReadings(preFix, null)).goalOutcomeDisposition;
+  assert.equal(d.action, 'escalate-needs-human', '前提：处置仍要人（pending 不让升级消失）');
+  assert.deepEqual(
+    d.pendingAdjudication,
+    { subjectGoal: SUBJECT_GOAL, draftGoalId: DRAFT_GOAL, routedAt: ROUTED_AT },
+    '回填修复之前立案的记录必须按它自己的读数重建回链（⛔ 把「已立案」读成「从未立案」= 两态同形）',
+  );
+  assert.equal(d.pendingAdjudicationCause, null, '决策通道读到了 ⇒ 无未评估拒因');
+
+  // NEGATIVE CONTROL: the identical decision in a round whose fact publishes NO reading goal ⇒
+  // still not attributed (the rebuild must not degenerate into "everything is pending").
+  const noReadingGoal = workspace('pre-fix-no-goal', {
+    disposition: negativeDisposition(),
+    decisions: [decisionEntry({ subjectGoal: null })],
+  });
+  assert.equal(
+    (await collectReadings(noReadingGoal, null)).goalOutcomeDisposition.pendingAdjudication,
+    null,
+    '同一条 fact 没有读数 goal ⇒ ⛔ 不得归属（防「什么都算待裁」）',
+  );
+});
+
+test('(h) 判器单独取假: 回链只从【同一 fact】的读数重建；已记录的 subjectGoal 权威；非 GOAL-id 不凑数', () => {
+  const round = (value) => [{ ts: ROUTED_AT, facts: [{ name: 'meta-driver', value }] }];
+  const withReadingGoal = (goal) => ({ goalOutcomeDisposition: { goal } });
+
+  assert.deepEqual(
+    extractRoutedDispositionDecisions(round({
+      ...withReadingGoal(SUBJECT_GOAL), decisions: [decisionEntry({ subjectGoal: null })],
+    })),
+    [{ draftGoalId: DRAFT_GOAL, subjectGoal: SUBJECT_GOAL, routedAt: ROUTED_AT }],
+    '缺 subjectGoal + 同一 fact 带读数 goal ⇒ 重建（这正是 pre-fix 记录的形状）',
+  );
+  assert.deepEqual(
+    extractRoutedDispositionDecisions(round({ decisions: [decisionEntry({ subjectGoal: null })] })),
+    [],
+    '没有读数 goal ⇒ 不归属（负臂：⛔ 不是「凡 accepted 都算待裁」）',
+  );
+  assert.deepEqual(
+    extractRoutedDispositionDecisions(round({
+      ...withReadingGoal('not-a-goal-id'), decisions: [decisionEntry({ subjectGoal: null })],
+    })),
+    [],
+    '读数的 goal 不是 GOAL-id 字面形状 ⇒ 不归属（⛔ 把读不懂的输入凑成合格回链）',
+  );
+  assert.deepEqual(
+    extractRoutedDispositionDecisions(round({
+      ...withReadingGoal('GOAL-999'), decisions: [decisionEntry({ subjectGoal: 'GOAL-777' })],
+    })),
+    [{ draftGoalId: DRAFT_GOAL, subjectGoal: 'GOAL-777', routedAt: ROUTED_AT }],
+    '已记录的 subjectGoal 权威，⛔ 不被读数 goal 覆盖',
+  );
+  assert.deepEqual(
+    extractRoutedDispositionDecisions(round({
+      ...withReadingGoal(SUBJECT_GOAL), decisions: [decisionEntry({ subjectGoal: null, accepted: false, id: null })],
+    })),
+    [],
+    '读数 goal 不得让一条未接受的建议变成「已立案」',
+  );
 });

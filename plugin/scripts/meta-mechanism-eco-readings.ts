@@ -126,15 +126,23 @@ export interface SyncHealth {
    *  生产实测：35 次 conflict 只有 1 次 resolved，其余结局里这一态此前完全不可见。 */
   semanticTakeDevelopFailed: number;
   /** ⚠️ 2026-11-06 补（gap-meta-synchealth-doc-to-develop-outcome-invisible）：doc→develop 的
-   *  **最近结局**，三态（⛔ 不用布尔——布尔的 false 会把「拒绝」与「读不懂」压成同一个值，硬规则 3b/6）：
+   *  **最近结局**，四态（⛔ 不用布尔——布尔的 false 会把「拒绝」与「读不懂」压成同一个值，硬规则 3b/6）：
    *    - `"ok"`      — 窗口内最后一条 `doc-develop-sync-bidirectional` 的 `docToDevelop` 为真；
+   *    - `"skipped"` — 该值为 `"skipped-nothing-to-propagate"` ⇒ 写侧**故意没执行** doc→develop
+   *                    那一半（零晋升短路：调用方已测出 doc 分支没有 develop 缺的提交，推过去只可能
+   *                    失败），⛔ 不是失败、也⛔ 不是「同步跑过且成功」。写侧早就落这个第三值
+   *                    （driver-filters.ts `syncDocDevelopBidirectional`），旧读侧只认 true/false ⇒
+   *                    每一个良性短路轮都把这一格读成 `"unknown"`（生产 2026-12-21T01:48:48Z 实测）
+   *                    ⇒ 摘要 ok↔unknown 抖动、语义半被无谓唤醒（gap-meta-skipped-nothing-to-propagate）。
+   *                    单列一值而不是并进 `"ok"`：硬规则 3「枚举，不布尔」——「跑过且成功」与「测出
+   *                    无需跑」是两种结局，并掉就再也分不开；
    *    - `"refused"` — 该值为假 ⇒ doc→develop 被拒/失败（**阻塞中**，成因在共享检出的脏工作树，
    *                    属人的领地）；此前它只在 `doc-develop-sync-bidirectional` 事件的字段里，而
    *                    `lastEvent` 只取事件名 ⇒ 「阻塞中」与「健康」在聚合读数里同形 ⇒ 摘要不变 ⇒
    *                    语义半永不被唤醒（2026-10-31 那次 30+ 分钟冻结全程静默就是这么来的）；
-   *    - `"unknown"` — 窗口内无该事件 / 值非布尔 / 其后有坏行 / 载体读不出 ⇒ **未评估**，⛔ 不与
-   *                    `"ok"` 同形（硬规则 6：缺值 = 未查，不是为假）。 */
-  lastDocToDevelop: "ok" | "refused" | "unknown";
+   *    - `"unknown"` — 窗口内无该事件 / 值是写侧不产出、读侧不认识的其它取值 / 其后有坏行 / 载体
+   *                    读不出 ⇒ **未评估**，⛔ 不与 `"ok"` 同形（硬规则 6：缺值 = 未查，不是为假）。 */
+  lastDocToDevelop: "ok" | "skipped" | "refused" | "unknown";
   /** 窗口内 `doc-develop-sync-bidirectional` 事件的**总数**（下面 `docToDevelopFailed` 的分母）。
    *  ⚠️ 2026-12-15 补（gap-meta-collectsynchealth-2）：`lastDocToDevelop` 只读**最后一条**，而窗口里
    *  每轮失败**各自**留下一条 `bidirectional`（`docToDevelop:"false"`）—— 生产实测同一窗口
@@ -232,15 +240,21 @@ export function collectSyncHealth(root: string, window = 200): SyncHealth {
     else if (e === "doc-develop-sync-semantic-take-develop-refused") h.semanticTakeDevelopRefused++;
     else if (e === "doc-develop-sync-semantic-take-develop-failed") h.semanticTakeDevelopFailed++;
     else if (e === "doc-develop-sync-bidirectional") {
-      // doc→develop 的三态派生：写侧落 `String(docToDevelop)`（"true"/"false"），旧/手工事件可能是
-      // 原生布尔 ⇒ 两种形态都认；**其余任何值（缺键/数字/其它串）一律 "unknown"**，⛔ 不猜。
+      // doc→develop 的派生：写侧落 `String(docToDevelop)`（"true"/"false"），零晋升短路时落
+      // `"skipped-nothing-to-propagate"`（见 SyncHealth.lastDocToDevelop 的 `"skipped"` 一格），
+      // 旧/手工事件可能是原生布尔 ⇒ 这些形态都认；**其余任何值（缺键/数字/其它串）一律 "unknown"**，
+      // ⛔ 不猜。识别写侧的第三值是本任务（gap-meta-skipped-nothing-to-propagate）：它此前落进
+      // "unknown"，把所有良性短路轮读成「未评估」（硬规则 3b 的反方向——「未评估」被当成了实况）。
       const v = r.docToDevelop;
       h.lastDocToDevelop = v === true || v === "true" ? "ok"
+        : v === "skipped-nothing-to-propagate" ? "skipped"
         : v === false || v === "false" ? "refused"
         : "unknown";
       // 逐轮结局的**计数**（gap-meta-collectsynchealth-2）：`lastDocToDevelop` 只留最后一条，而窗口内
       // 每一轮失败的痕迹都在这里。⛔ 不把无法识别的取值算进任何一边（缺值 = 未查，硬规则 6）——
       // 它们只留在 `lastDocToDevelop==="unknown"` 那一格里。
+      // `"skipped"` 进分母（它确实是一条逐轮结局）但 ⛔ 不进失败分子：写侧短路时那一半**没有跑**，
+      // 把它算成失败会让「测出无需推」与「推失败」同形（同 `lastDocToDevelop` 单列一值的理由）。
       h.docToDevelopEvents++;
       if (v === false || v === "false") h.docToDevelopFailed++;
     }

@@ -285,7 +285,22 @@ interface TrackedRole {
 function resolveRoleTracked(config: ProfilesConfig, roleName: string, opts: ResolveOptions = {}): TrackedRole {
   const roles = config.roles ?? {};
   const role = roles[roleName];
-  if (!role) throw new Error(`role not found: "${roleName}"`);
+  // Fail-closed with the REMEDY in the message (GOAL-923 S5). A missing role has two very different
+  // causes and the caller cannot repair either one from the error's bare name: a typo, or a carrier
+  // written by an OLDER quay that predates the batch-job roles the current drivers dispatch
+  // (`semantic-extractor` / `report-synthesizer`, GOAL-923). The second is the common case on an
+  // already-initialized workspace — `quay init` lays the carrier down CREATE-IF-ABSENT, so nothing
+  // ever added them — and it has a one-command, comment-preserving remedy. ⛔ Naming it here is the
+  // point: the alternative is a worker that dies with "role not found" and an operator who has to
+  // reverse-engineer that an `init` upgrade flag exists. Resolution still never falls back to
+  // `worker-default` — a silent fallback would run batch jobs as task workers.
+  if (!role) {
+    throw new Error(
+      `role not found: "${roleName}" — .quay/profiles.yml does not declare it. ` +
+        `If this workspace predates the role, run \`quay init --profiles-only\` in the workspace root: ` +
+        `it adds the missing roles while preserving every existing comment, launcher, model and env value.`,
+    );
+  }
   const p = resolveProfileTracked(config, role.profile);
 
   const env = applyUnset(mergeEnv(p.resolved.env, role.env ?? {}), role.unset ?? []);

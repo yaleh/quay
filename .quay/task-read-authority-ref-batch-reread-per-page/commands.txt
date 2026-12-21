@@ -1,0 +1,147 @@
+# commands.txt — the exact commands behind before.txt / after.txt
+#
+# ⛔ The probe scripts are INLINED here on purpose: a checked-in probe file would be a stray
+#    `## Touches` entry (the task's Touches names only the evidence files). Write them to /tmp.
+# ⛔ Nothing here writes into the main checkout: the probes are read-only; the only write is the
+#    runtime cache under <git-common-dir>/quay-ready-pool-cache/ (gitignored, shared by worktrees).
+
+## 1. The MCP probe — 5 warm samples of task_list({pageSize:1}) + REAL blob-read count
+#    $1 workspace root, $2 label, $3 absolute path to the Core MCP server entry
+cat > /tmp/trar-probe/probe.mjs <<'PROBE'
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+import { Client } from "/data/home/yale/work/quay/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js";
+import { StdioClientTransport } from "/data/home/yale/work/quay/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js";
+
+const root = process.argv[2];
+const label = process.argv[3] || "arm";
+const server = process.argv[4] || "packages/quay/bin/quay.ts";
+const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+
+// PATH shim: count the task-blob ids the provider asks `cat-file --batch` for (stdin lines).
+const shimDir = fs.mkdtempSync(path.join(os.tmpdir(), "trar-shim-"));
+const log = path.join(shimDir, "reads.log");
+fs.writeFileSync(log, "");
+const shim = path.join(shimDir, "git");
+fs.writeFileSync(shim, [
+  "#!/bin/sh",
+  'case " $* " in',
+  '  *" cat-file --batch "*)',
+  `    _t=${JSON.stringify(shimDir)}/stdin.$$`,
+  '    cat > "$_t"',
+  `    wc -l < "$_t" | tr -d ' ' >> ${JSON.stringify(log)}`,
+  `    exec ${JSON.stringify(realGit)} "$@" < "$_t"`,
+  "    ;;",
+  "esac",
+  `exec ${JSON.stringify(realGit)} "$@"`,
+  "",
+].join("\n"));
+fs.chmodSync(shim, 0o755);
+const blobReads = () => { const t = fs.readFileSync(log, "utf8").trim(); return t ? t.split("\n").reduce((s, x) => s + Number(x), 0) : 0; };
+const resetReads = () => fs.writeFileSync(log, "");
+process.env.PATH = `${shimDir}:${process.env.PATH}`;
+
+const t = new StdioClientTransport({
+  command: "node",
+  args: ["--experimental-strip-types", server, "mcp"],
+  cwd: root,
+  // The MCP SDK's stdio transport defaults to a SAFE ENV ALLOWLIST; the kill-switch must be
+  // inherited (production Core spreads process.env in provider-client.ts).
+  env: { ...process.env },
+  stderr: "pipe",
+});
+t.stderr?.on("data", () => {});
+const c = new Client({ name: "probe", version: "0" });
+await c.connect(t);
+await c.callTool({ name: "task_list", arguments: { pageSize: 1 } }); // WARM-UP (outside the window)
+resetReads();
+const samples = [];
+let bytes = 0, total = 0;
+for (let i = 0; i < 5; i += 1) {
+  const s = performance.now();
+  const r = await c.callTool({ name: "task_list", arguments: { pageSize: 1 } });
+  samples.push(Number((performance.now() - s).toFixed(1)));
+  bytes = JSON.stringify(r.structuredContent).length;
+  total = r.structuredContent.total;
+}
+const reads = blobReads();
+await c.close();
+fs.rmSync(shimDir, { recursive: true, force: true });
+const sorted = [...samples].sort((a, b) => a - b);
+console.log(JSON.stringify({ label, root, total, bytes, samples, median: sorted[2], blobReads: reads }));
+PROBE
+
+WT=/home/yale/work/quay-worktrees/gap-task-read-authority-ref-batch-reread-per-page
+node --no-warnings /tmp/trar-probe/probe.mjs /data/home/yale/work/quay before            # BEFORE (old code)
+node --no-warnings /tmp/trar-probe/probe.mjs "$WT" after-cached "$WT/packages/quay/bin/quay.ts"          # AFTER (new code)
+QUAY_TASK_READ_CACHE=0 node --no-warnings /tmp/trar-probe/probe.mjs "$WT" after-killswitch "$WT/packages/quay/bin/quay.ts"  # negative control
+
+## 2. AC1 byte-identity — SAME workspace, cached vs kill-switched (see after.txt §2)
+cat > /tmp/trar-probe/dump.mjs <<'DUMP'
+import fs from "node:fs";
+import { Client } from "/data/home/yale/work/quay/node_modules/@modelcontextprotocol/sdk/dist/esm/client/index.js";
+import { StdioClientTransport } from "/data/home/yale/work/quay/node_modules/@modelcontextprotocol/sdk/dist/esm/client/stdio.js";
+const [root, out, server] = process.argv.slice(2);
+const t = new StdioClientTransport({ command: "node", args: ["--experimental-strip-types", server, "mcp"], cwd: root, env: { ...process.env }, stderr: "pipe" });
+t.stderr?.on("data", () => {});
+const c = new Client({ name: "probe", version: "0" });
+await c.connect(t);
+const r = await c.callTool({ name: "task_list", arguments: { pageSize: 1 } });
+fs.writeFileSync(out, JSON.stringify(r.structuredContent, null, 2));
+await c.close();
+DUMP
+node --no-warnings /tmp/trar-probe/dump.mjs "$WT" /tmp/trar-probe/cached.json "$WT/packages/quay/bin/quay.ts"
+QUAY_TASK_READ_CACHE=0 node --no-warnings /tmp/trar-probe/dump.mjs "$WT" /tmp/trar-probe/killswitch.json "$WT/packages/quay/bin/quay.ts"
+diff /tmp/trar-probe/cached.json /tmp/trar-probe/killswitch.json   # empty ⇒ byte-identical
+
+## 3. Cost attribution (before.txt §3)
+node --no-warnings --input-type=module -e '
+import { execFileSync } from "node:child_process";
+const root = process.argv[1];
+const sha = execFileSync("git", ["-C", root, "rev-parse", "develop"], { encoding: "utf8" }).trim();
+const ls = execFileSync("git", ["-C", root, "ls-tree", "-r", "-z", "--full-tree", sha, "--", "tasks"], { encoding: "utf8", maxBuffer: 1 << 28 });
+const oids = [], names = [];
+for (const e of ls.split("\0")) { if (!e) continue; const tab = e.indexOf("\t"); if (tab < 0) continue; const meta = e.slice(0, tab).split(" "); if (meta[1] !== "blob") continue; const p = e.slice(tab + 1); if (!p.endsWith(".md")) continue; oids.push(meta[2]); names.push(`${sha}:${p}`); }
+const run = (input) => { const s = performance.now(); const b = execFileSync("git", ["-C", root, "cat-file", "--batch"], { input: input.join("\n") + "\n", maxBuffer: 1 << 28, stdio: ["pipe", "pipe", "ignore"] }); return { ms: Number((performance.now() - s).toFixed(1)), bytes: b.length }; };
+const med = (a) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+const oidS = [], pathS = [];
+for (let i = 0; i < 5; i += 1) { oidS.push(run(oids).ms); pathS.push(run(names).ms); }
+console.log(JSON.stringify({ blobs: oids.length, oidAddressedSamples: oidS, oidMedian: med(oidS), pathAddressedSamples: pathS, pathMedian: med(pathS) }));
+' /data/home/yale/work/quay
+
+## 4. AC6 — interleaved A/B, full store vs a 200-task REAL subset (after.txt §3)
+#    The subset is the first 200 real task files in their own git repo whose config points the
+#    provider at THIS worktree's quay-native (new code), so only the STORE SIZE changes.
+SUB=/tmp/trar-subset200
+rm -rf "$SUB"; mkdir -p "$SUB/tasks" "$SUB/.quay" "$SUB/adr"
+cd /data/home/yale/work/quay && ls tasks/*.md | head -200 | while read -r f; do cp "$f" "$SUB/tasks/"; done
+cat > "$SUB/.quay/config.yml" <<YML
+providers:
+  native:
+    enabled: true
+    path: "$WT/packages/quay-native"
+    tasks_dir: "$SUB/tasks"
+    mcp_entry: ["node", "--experimental-strip-types", "./bin/quay-native.ts", "mcp"]
+    env:
+      QUAY_NATIVE_TASKS_DIR: "$SUB/tasks"
+      QUAY_NATIVE_ADR_DIR: "$SUB/adr"
+loop:
+  merge_target: develop
+YML
+cd "$SUB" && git init -q && git config user.email sub@example.invalid && git config user.name sub \
+  && git -c core.hooksPath=/dev/null symbolic-ref HEAD refs/heads/develop \
+  && git add -A && git commit -qm "real store: first 200 tasks" && git branch author
+# probe_ab.mjs = the same two MCP servers, alternating arms, 20 samples each (AB_N=20).
+node --no-warnings /tmp/trar-probe/probe_ab.mjs "$WT" "$WT/packages/quay/bin/quay.ts" "$SUB" "$WT/packages/quay/bin/quay.ts"
+
+## 5. AC5 — cache size / peak memory / clean working tree (after.txt §4)
+ls -l /data/home/yale/work/quay/.git/quay-ready-pool-cache/task-read-cache.json
+cd "$WT" && git status --porcelain | grep -c quay-ready-pool-cache    # 0
+
+## 6. Unit/regression level (the ACs whose proof is a test, not a wall clock)
+node --no-warnings --experimental-strip-types --test packages/quay-native/test/store.test.mjs
+node --no-warnings --experimental-strip-types --test plugin/test/ready-pool-check-s21.test.mjs
+node --no-warnings --experimental-strip-types --test plugin/test/ready-pool-check-s22.test.mjs
+node --no-warnings --experimental-strip-types --test plugin/test/task-store-read-authority.test.mjs

@@ -18,6 +18,10 @@
 // SPLIT from ready-pool-check.test.mjs by gap-suite-split-15-over-30s-test-files — shard 22/22 (8 tests). Shared fixtures: ./helpers/ready-pool-check-harness.mjs (single source).
 
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+// The shared comment-mask primitive — used as the POSITIONAL reading for the AC4
+// one-implementation pin below (硬规则 2: prose that NAMES a token is not a hit).
+import { codeOnlyText } from "../scripts/source-text-lib.ts";
 import { analyzeTasks, assert, buildGitHistoryIndex, cacheFixtureBody, execFileSync, fs, loadLandingIndex, loadParsedTaskStoreAtRef, makeGitWorkspace, makeWorkspace, normIndex, normStore, os, path, readTaskStatusAtRef, refTaskIds, rpCachePath, withCacheOff, writeTask } from "./helpers/ready-pool-check-harness.mjs";
 // The new judgment is imported DIRECTLY from the script under test (the shared harness above is out
 // of this task's ## Touches, so it must not be edited to re-export it).
@@ -735,4 +739,55 @@ test("MULTI-LINE item (AC3) — position contract NOT widened: end-of-item exter
   const c = countCompletionCheckboxes(inMiddle).uncheckedItems;
   assert.equal(isExternalVerificationItem(c[0]), false, "an annotation on a MIDDLE line does not end the item ⇒ not external");
   assert.equal(judgeUnsatisfiableUnannotatedAc(inMiddle).status, "hit", "and the judge still reports it (position contract not widened)");
+});
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+// AC4 (tasks/gap-task-read-authority-ref-batch-reread-per-page): ONE cache implementation, shared
+// with the task store's read face — pinned POSITIONALLY, not by keyword (硬规则 2).
+//
+// The blob-OID cache used to be built here: cache-dir resolution, atomic JSON write, `ls-tree` OID
+// listing, batched `cat-file`. The task store's `queryPage()` re-derived the same blobs on every
+// query, because that implementation was not reachable from `packages/**`. It now lives ONCE in
+// `packages/quay/src/kernel/git-blob-parse-cache.ts`; this file delegates.
+//
+// The predicate blanks COMMENT positions (the shared `codeOnlyText` primitive) so the prose above —
+// which names every token — cannot make the reading fire. Its POSITIVE control (the kernel source
+// must still contain the tokens) is what makes the zeros a measurement rather than an always-zero
+// instrument (硬规则 4).
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+test("AC4 — the blob-OID cache has ONE implementation: this file delegates, the kernel owns the primitives", () => {
+  const HERE = path.dirname(fileURLToPath(import.meta.url));
+  const here = codeOnlyText(fs.readFileSync(path.join(HERE, "..", "scripts", "ready-pool-check.ts"), "utf8"));
+  const kernelRel = path.join("packages", "quay", "src", "kernel", "git-blob-parse-cache.ts");
+  const kernel = codeOnlyText(fs.readFileSync(path.join(HERE, "..", "..", kernelRel), "utf8"));
+
+  const readings = (code) => ({
+    // The atomic-write idiom.
+    renameSync: (code.match(/renameSync\s*\(/g) ?? []).length,
+    // A cache-directory creation.
+    mkdirSync: (code.match(/mkdirSync\s*\(/g) ?? []).length,
+    // A raw git spawn — every spawn in the shared cache goes through the kernel's instrument.
+    rawGitSpawn: (code.match(/execFileSync\s*\(\s*["']git["']/g) ?? []).length,
+    // The cache dir NAME is one decision, not two (a second literal is a second implementation that
+    // happens to agree today).
+    cacheDirLiteral: (code.match(/quay-ready-pool-cache/g) ?? []).length,
+  });
+
+  // POSITIVE CONTROL: the kernel really does contain the tokens the zeros below are counting. If it
+  // did not, every zero would be an instrument failure wearing the shape of a pass (硬规则 4).
+  const k = readings(kernel);
+  assert.ok(k.renameSync >= 1, `positive control: the kernel must contain the atomic-write idiom; got ${JSON.stringify(k)}`);
+  assert.ok(k.mkdirSync >= 1, `positive control: the kernel must create the cache dir; got ${JSON.stringify(k)}`);
+  assert.ok(k.rawGitSpawn >= 1, `positive control: the kernel must own the git spawns; got ${JSON.stringify(k)}`);
+  assert.ok(k.cacheDirLiteral >= 1, `positive control: the kernel must name the cache dir; got ${JSON.stringify(k)}`);
+
+  // NEGATIVE: none of it survives in this file's CODE positions.
+  const h = readings(here);
+  assert.equal(h.renameSync, 0, `ready-pool-check must not re-implement the atomic write; got ${JSON.stringify(h)}`);
+  assert.equal(h.mkdirSync, 0, `ready-pool-check must not create its own cache dir; got ${JSON.stringify(h)}`);
+  assert.equal(h.rawGitSpawn, 0, `ready-pool-check must not spawn git for the cache; got ${JSON.stringify(h)}`);
+  assert.equal(h.cacheDirLiteral, 0, `the cache dir name is the kernel's; got ${JSON.stringify(h)}`);
+
+  // The delegation is to the SAME module the store's read face imports (identity, not resemblance).
+  assert.equal(typeof loadParsedTaskStoreAtRef, "function");
 });

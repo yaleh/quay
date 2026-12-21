@@ -747,6 +747,11 @@ meta/*.lock
 **/.quay/task-create-dedup.jsonl
 **/.quay/store-commit-propagation.jsonl
 **/.quay/worker-dispatch.json
+# 例程轮的在飞影子 (gap-meta-deciderefreshdefer): `quality-gate-driver.ts#runRoutineWithWatchdog` 声明
+# 一条 `{kind, routine, pid, startedAtMs}`、例程自己结算时清除；anchor 的 AC-184 推迟判定读它（与
+# worker-dispatch.json 并列的第二份输入、共用同一个预算窗口）。运行时状态，永不入库——与
+# worker-dispatch.json 同族（它是「此刻谁在跑」的持久影子，提交它只会制造无意义的 dirty 树）。
+**/.quay/routine-round-inflight.json
 # 簿记合批队列 (gap-meta-flushbookkeepingcommits): 每行 `{rel,message}` = 一个【已写盘、还欠一条提交】
 # 的任务文件。**必须跨进程存活**——驱动在写盘之后、flush 之前死掉时，它是「那个 task 文件还没有
 # 提交者」的唯一记录；只在内存里就等于没有（那个文件会永久 tracked-dirty，doc→develop 被每轮拒绝）。
