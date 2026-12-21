@@ -15,6 +15,17 @@
 //   E  ADAPTER           — the report-side adapter spawns the host with the prompt on stdin, parses
 //                          its document, retries a failed shard (bounded), names the terminal when
 //                          the retries are exhausted, and reports an unreadable host BY NAME.
+//   H  REPAIR (AC3)      — a PARSE failure retries with a REPAIR prompt that names the failure and
+//                          demands the position citation shape; the repaired answer is cached under
+//                          the SAME inputKey; a repair that never converges stays a NAMED failure
+//                          (never an empty claims array).
+//   J  POSITION (AC4)    — a claim may cite its 0-based position instead of an id; an in-range
+//                          position resolves to exactly the id the request named, an out-of-range
+//                          position is a named CITATION_UNKNOWN (never clamped), and a FABRICATED
+//                          id is corrected by the repair arm with the attempt on the ledger.
+//   K  TWO PATHS (AC5)   — a transport failure (TIMEOUT) and a parse failure are classified by two
+//                          independent functions; the timeout retries the SAME prompt, the parse
+//                          failure retries the REPAIR prompt.
 //   F  RESUME            — the shard cache is keyed by (snapshotId, kind, callId, prompt): a second
 //                          run over the same snapshot REUSES every completed shard (`modelCalls:0`,
 //                          `reusedShards:N`), a run over a DIFFERENT snapshot reuses nothing.
@@ -51,12 +62,17 @@ const {
   parseHostAnswer,
   modelShardInputKey,
   REPORT_MODEL_HOST_SCRIPT,
+  buildRepairPrompt,
+  canonicalizeClaims,
+  classifyTransportFailure,
+  classifyAnswerDocument,
+  needsRepairPrompt,
 } = adapter;
 const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/section-contract.ts"));
 const { buildTaskSemanticKeys, workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { createSemanticStore } = await import(mod("packages/quay/src/semantic/semantic-store.ts"));
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
-const { readRun, readLatest, readReport, RUN_STEPS } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { readRun, readLatest, readReport, RUN_STEPS, modelShardPath, readModelShard } = await import(mod("packages/quay/src/report/report-run-store.ts"));
 
 const createdDirs = [];
 const tmp = (prefix) => {
@@ -251,6 +267,175 @@ test("E the adapter spawns the host with the prompt on stdin, retries a failed s
   const { call: noHost } = createReportModelCall({ root, snapshotId: "snap:aaa", hostArgv: null, hostUnavailableReason: "host not found (test)", spawn, shardCache: false });
   await assert.rejects(() => noHost(mapRequest("b", "P")), /host not found/);
 });
+
+/** A host answer document, in exactly the shape `report-model-host.ts` prints (one per process). */
+function hostAnswer(callId, overrides = {}) {
+  return {
+    schema: REPORT_MODEL_CALL_SCHEMA, ok: true, callId, kind: "map", level: 0,
+    claims: [], servedModel: "v4.1flash", declaredModel: "v4.1flash",
+    usage: { actualTokens: 7, inputTokens: 5, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUsd: 0, source: "launcher" },
+    turns: 1, stopReason: "end_turn", terminal: "ok", reason: null, launcher: "claude-fjdac",
+    argv: ["claude-fjdac", "-p"], promptChars: 1, promptViaStdin: true, wallMs: 1, stdoutBytes: 1, stderrTail: null,
+    ...overrides,
+  };
+}
+
+test("H a PARSE failure is repaired by a prompt that NAMES it, and the repaired answer is cached under the SAME inputKey", async () => {
+  const root = tmp("rep-claude-repair-");
+  const request = mapRequest("batch-7", "P-ORIGINAL");
+  // The production failure this arm reproduces, verbatim (run rep-20261220T053015Z-4184f5).
+  const rejected = hostAnswer("batch-7", { ok: false, terminal: "SCHEMA_INVALID", reason: "the payload has no `claims` array" });
+  const repaired = hostAnswer("batch-7", { claims: [{ text: "repaired claim", unitIndex: 0 }] });
+  const sent = [];
+  const spawn = async (_argv, opts) => {
+    sent.push(opts.stdinData);
+    return { status: 0, stdout: JSON.stringify(sent.length === 1 ? rejected : repaired), stderr: "", error: null };
+  };
+  const records = [];
+  const { call } = createReportModelCall({
+    root, snapshotId: "snap:repair", hostArgv: ["/fake/node", "/fake/host.ts"], spawn,
+    onRecord: (r) => records.push(r), limits: { retries: 1, retryBackoffMs: 1 }, sleep: async () => {},
+  });
+  const answer = await call(request);
+
+  // ── ① the repair changes the INPUT and names the failure ──
+  assert.equal(sent[0], "P-ORIGINAL", "attempt 1 sends the planned prompt verbatim");
+  assert.notEqual(sent[1], sent[0], "the repair attempt MUST change the input — a byte-identical re-ask reproduces the same payload (measured three times at offset 41243)");
+  assert.match(sent[1], /^P-ORIGINAL\n\n---\nREPAIR REQUEST \(attempt 2\)/);
+  assert.match(sent[1], /SCHEMA_INVALID: the payload has no `claims` array/, "the failure is carried into the repair BY NAME");
+  assert.match(sent[1], /"unitIndex":number/, "the repair demands the POSITION citation shape");
+
+  // ── ② the position shape resolved to the id the REQUEST named (not a neighbour, not a guess) ──
+  assert.deepEqual(answer.claims, [{ text: "repaired claim", unitId: "u1" }]);
+
+  // ── ③ every attempt is on the ledger, and the repair attempt records what it actually sent ──
+  assert.equal(answer.attempts, 2);
+  assert.deepEqual(records.map((r) => `${r.attempt}:${r.terminal}`), ["1:SCHEMA_INVALID", "2:ok"]);
+  assert.equal(records[1].promptChars, sent[1].length, "the repair attempt records the prompt it really sent");
+  assert.equal(records[1].promptChars > records[0].promptChars, true, "the repair block is visible in the reading");
+
+  // ── ④ the RESUME KEY is the REQUEST's prompt ⇒ the repaired answer is reusable next run ──
+  const inputKey = modelShardInputKey("snap:repair", request);
+  assert.equal(fs.existsSync(modelShardPath(root, "snap:repair", inputKey)), true, "the repaired answer is cached under the request's own inputKey");
+  assert.deepEqual(readModelShard(root, "snap:repair", inputKey).record.claims, [{ text: "repaired claim", unitId: "u1" }]);
+  const second = createReportModelCall({ root, snapshotId: "snap:repair", hostArgv: ["/fake/node", "/fake/host.ts"], spawn, sleep: async () => {} });
+  const resumed = await second.call(request);
+  assert.equal(resumed.reused, true, "a second run over the same snapshot reuses the repaired shard");
+  assert.equal(second.ledger.invocations, 0, "⛔ no launcher call is spent re-deriving a repaired answer");
+});
+
+test("H2 a repair that never converges stays a NAMED failure — never an empty claims array", async () => {
+  const root = tmp("rep-claude-repair-fail-");
+  let n = 0;
+  const spawn = async () => {
+    n += 1;
+    return {
+      status: 0,
+      stdout: JSON.stringify(hostAnswer("batch-8", { ok: false, terminal: "PAYLOAD_UNPARSEABLE", reason: "the JSON object does not parse: Expected ',' or '}' after property value in JSON at position 41243" })),
+      stderr: "", error: null,
+    };
+  };
+  const { call } = createReportModelCall({
+    root, snapshotId: "snap:bad", hostArgv: ["/fake/node", "/fake/h.ts"], spawn,
+    shardCache: false, limits: { retries: 2, retryBackoffMs: 1 }, sleep: async () => {},
+  });
+  await assert.rejects(
+    () => call(mapRequest("batch-8", "P")),
+    (e) => {
+      // The terminal AND the reason survive: a caller can attribute the failure without reading a log.
+      assert.match(e.message, /failed after 3 attempt\(s\): PAYLOAD_UNPARSEABLE: the JSON object does not parse/);
+      return true;
+    },
+  );
+  assert.equal(n, 3, "bounded: retries=2 ⇒ 3 attempts, then it stops");
+});
+
+test("J a claim cites its 0-based POSITION; an out-of-range position is a NAMED rejection, never a clamp", async () => {
+  const request = mapRequest("batch-pos", "P");
+  // positive arm: every in-range position resolves to exactly the id the request named
+  const legal = canonicalizeClaims(
+    [{ text: "a", unitIndex: 0 }, { text: "b", unitIndex: 1 }],
+    { ...request, units: [...request.units, { unitId: "u2", citation: {}, state: "hit", text: "t2" }] },
+  );
+  assert.equal(legal.reason, null);
+  assert.deepEqual(legal.claims.map((c) => c.unitId), ["u1", "u2"]);
+  // negative arm: out of range ⇒ NAMED, and NOT clamped onto the nearest unit
+  const outOfRange = canonicalizeClaims([{ text: "a", unitIndex: 9 }], request);
+  assert.deepEqual(outOfRange.claims, []);
+  assert.match(outOfRange.reason, /unitIndex 9 is outside 0\.\.0 \(the 1 unit\(s\) this request named\)/);
+  // an answer with neither shape is named, never an empty claim
+  assert.match(canonicalizeClaims([{ text: "a" }], request).reason, /no unitId and no unitIndex/);
+  // the legacy ID shape still resolves (the shard cache replays ids)
+  assert.deepEqual(canonicalizeClaims([{ text: "a", unitId: "u1" }], request).claims, [{ text: "a", unitId: "u1" }]);
+  // reduce claims cite claimId/claimIndex with the prompt's own `item:` prefix
+  const reduce = reduceRequest("reduce-1", "P");
+  assert.equal(canonicalizeClaims([{ text: "a", claimIndex: 0 }], reduce).claims[0].claimId, "item:abc");
+  assert.match(canonicalizeClaims([{ text: "a", claimIndex: 3 }], reduce).reason, /claimIndex 3 is outside 0\.\.0/);
+});
+
+test("J2 a FABRICATED unitId is corrected by the repair arm, and the fabricated attempt stays on the ledger", async () => {
+  const root = tmp("rep-claude-fabricated-");
+  const request = mapRequest("batch-fab", "P");
+  // The production failure, verbatim (2 of 14 in the 2026-12-20 corpus): the model invented an id.
+  const fabricated = hostAnswer("batch-fab", { claims: [{ text: "made up", unitId: "codex-stage1-live-proof-check|ac#4" }] });
+  const corrected = hostAnswer("batch-fab", { claims: [{ text: "made up", unitIndex: 0 }] });
+  const sent = [];
+  const records = [];
+  const spawn = async (_argv, opts) => {
+    sent.push(opts.stdinData);
+    return { status: 0, stdout: JSON.stringify(sent.length === 1 ? fabricated : corrected), stderr: "", error: null };
+  };
+  const { call } = createReportModelCall({ root, snapshotId: "snap:fab", hostArgv: ["/fake/node", "/h.ts"], spawn, shardCache: false, onRecord: (r) => records.push(r), limits: { retries: 1, retryBackoffMs: 1 }, sleep: async () => {} });
+  const answer = await call(request);
+  // The fabricated id is CORRECTED to an id this request named — by POSITION, which cannot invent one.
+  assert.deepEqual(answer.claims, [{ text: "made up", unitId: "u1" }]);
+  // The reading is kept: attempt 1 is a failed CITATION_UNKNOWN naming the fabricated id.
+  assert.equal(records[0].status, "failed");
+  assert.equal(records[0].terminal, "CITATION_UNKNOWN");
+  assert.match(records[0].reason, /unitId "codex-stage1-live-proof-check\|ac#4" is not an id this request named/);
+  assert.equal(records[1].status, "ok");
+});
+
+test("K TIMEOUT and parseability are TWO independent paths — a timeout retries the SAME prompt, a parse failure the repair prompt", async () => {
+  // ── transport path: the child never produced a document ──
+  const timeoutRoot = tmp("rep-claude-timeout-");
+  const timeoutRecords = [];
+  const timeoutPrompts = [];
+  const timeoutSpawn = async (_argv, opts) => {
+    timeoutPrompts.push(opts.stdinData);
+    return { status: null, stdout: "", stderr: "", error: new Error("the report model host exceeded 300000ms (SIGKILL)") };
+  };
+  const { call: timeoutCall } = createReportModelCall({ root: timeoutRoot, snapshotId: "snap:t", hostArgv: ["/fake/node", "/h.ts"], spawn: timeoutSpawn, shardCache: false, onRecord: (r) => timeoutRecords.push(r), limits: { retries: 1, retryBackoffMs: 1 }, sleep: async () => {} });
+  await assert.rejects(() => timeoutCall(mapRequest("batch-t", "P-TIMEOUT")), /TIMEOUT/);
+  assert.equal(timeoutPrompts[0], "P-TIMEOUT");
+  assert.equal(timeoutPrompts[1], "P-TIMEOUT", "⛔ a TIMEOUT is NOT a payload defect: the SAME prompt is retried (repairing the text would hide a load fact)");
+  assert.equal(timeoutRecords.every((r) => r.terminal === "TIMEOUT"), true);
+  assert.equal(timeoutRecords.every((r) => r.actualTokens === null), true, "a timed-out attempt reports NO token usage (the launcher never answered)");
+
+  // ── parse path: a document exists and its payload is unusable ──
+  const parsePrompts = [];
+  const parseSpawn = async (_argv, opts) => {
+    parsePrompts.push(opts.stdinData);
+    return { status: 0, stdout: JSON.stringify(hostAnswer("batch-p", { ok: false, terminal: "SCHEMA_INVALID", reason: "the payload has no `claims` array" })), stderr: "", error: null };
+  };
+  const { call: parseCall } = createReportModelCall({ root: tmp("rep-claude-parse-"), snapshotId: "snap:p", hostArgv: ["/fake/node", "/h.ts"], spawn: parseSpawn, shardCache: false, limits: { retries: 1, retryBackoffMs: 1 }, sleep: async () => {} });
+  await assert.rejects(() => parseCall(mapRequest("batch-p", "P-PARSE")), /SCHEMA_INVALID/);
+  assert.equal(parsePrompts[1] !== "P-PARSE", true, "a parse failure retries a REPAIRED prompt");
+  assert.match(parsePrompts[1], /REPAIR REQUEST/);
+
+  // ── the classifiers themselves are the two paths, and neither masks the other ──
+  assert.deepEqual(classifyTransportFailure(null), null, "a produced document is NOT a transport failure");
+  assert.equal(classifyTransportFailure(new Error("spawn timeout after 300000ms (SIGKILL)")).terminal, "TIMEOUT");
+  assert.equal(classifyTransportFailure(new Error("spawn ENOENT")).terminal, "SPAWN_ERROR");
+  assert.deepEqual(classifyAnswerDocument(hostAnswer("c"), 1, 0), { terminal: "ok", reason: null });
+  assert.equal(classifyAnswerDocument(hostAnswer("c", { terminal: "SCHEMA_INVALID", reason: "r" }), 1, 0).terminal, "SCHEMA_INVALID");
+  assert.match(classifyAnswerDocument(null, 0, 3).reason, /printed no quay-report-model-call\/v1 document/);
+  assert.equal(needsRepairPrompt("TIMEOUT"), false);
+  assert.equal(needsRepairPrompt("SCHEMA_INVALID"), true);
+  // ⛔ the repair prompt carries the ORIGINAL prompt verbatim (the same units are being answered)
+  assert.equal(buildRepairPrompt(mapRequest("b", "ORIGINAL"), { attempt: 2, terminal: "SCHEMA_INVALID", reason: "r" }).startsWith("ORIGINAL\n\n---\n"), true);
+});
+
 
 test("F the shard cache is the resume key: same snapshot reuses, a different snapshot reuses nothing", async () => {
   const root = tmp("rep-claude-resume-");
