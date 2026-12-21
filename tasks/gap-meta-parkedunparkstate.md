@@ -2,7 +2,7 @@
 id: gap-meta-parkedunparkstate
 title: body-PARKED arm must not report a status=done task as an actionable
   unpark-passed entry
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
