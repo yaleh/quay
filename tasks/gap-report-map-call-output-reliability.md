@@ -137,6 +137,10 @@ snapshot.tasks=3698  report.items=12869  report.claims=168  durationMs=4897469
 
 **证据脚本修正（本轮发现并修）**：`ac7-production-reading.mjs` 原先按 `<root>/.quay/reports/reports/<reportId>.json` 找 report，该路径不存在（真实落点 = `reportFilePath(root, runId)` = `<root>/.quay/reports/runs/<runId>/report.json`，`report-run-store.ts:352`）⇒ 会把 succeeded 的 run 读成 `modelSynthesis=null` 假红。已改；本行读数即改后脚本输出。
 
+
+## Dark axis（ADR-007）
+
+- L_G：该轴仍暗,理由:本任务只修 report map/reduce 的调用输出路径（report-model-call.ts / report-model-host.ts），不改变包依赖结构；本轮未运行 archguard 的 L_D/L_G 读数，故不以该轴判本任务。
 ## Touches
 
 - plugin/scripts/report-model-host.ts
