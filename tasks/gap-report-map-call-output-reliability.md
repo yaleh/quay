@@ -88,3 +88,10 @@ AC-1004 要求正式 latest 由「真实 Claude map/reduce + citations 逐条绑
 - plugin/test/quay-report-map-reduce-replay.test.mjs
 - plugin/test/quay-report-claude-map-reduce.test.mjs
 - tasks/gap-report-map-call-output-reliability.md
+
+## Blocker
+
+**2026-12-21T12:30:11.367Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/7，剩余未勾 7）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
