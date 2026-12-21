@@ -321,6 +321,11 @@ function emptyReadings() {
  *   splitState  the `end` interval can be partitioned at the last test-file finish
  */
 export function deriveRound(round) {
+  // `integrity` = the record CONTRADICTS ITSELF (arithmetic that cannot hold). That is different
+  // from a legitimately incomplete carrier: an incomplete round is excluded from the sample, but a
+  // self-contradictory one is a CORRUPT frozen record and the check treats it as a violation — a
+  // tampered record must not be able to shrink the sample silently by "earn-ing" a reason.
+  const integrity = [];
   const phaseReasons = [];
   const splitReasons = [];
   const r = round ?? {};
@@ -340,13 +345,13 @@ export function deriveRound(round) {
         continue;
       }
       if (p.wall_ms !== p.end_ms - p.start_ms) {
-        phaseReasons.push(`phase ${p.phase}: wall_ms=${p.wall_ms} ≠ end_ms−start_ms=${p.end_ms - p.start_ms}`);
+        integrity.push(`phase ${p.phase}: wall_ms=${p.wall_ms} ≠ end_ms−start_ms=${p.end_ms - p.start_ms}`);
       }
-      if (p.end_ms < p.start_ms) phaseReasons.push(`phase ${p.phase}: end_ms=${p.end_ms} < start_ms=${p.start_ms}`);
+      if (p.end_ms < p.start_ms) integrity.push(`phase ${p.phase}: end_ms=${p.end_ms} < start_ms=${p.start_ms}`);
     }
-    const [staticP, mainP, endP] = phases;
+    const [, mainP, endP] = phases;
     if (finite(mainP.end_ms) && finite(endP.start_ms) && mainP.end_ms !== endP.start_ms) {
-      phaseReasons.push(
+      integrity.push(
         `main.end_ms=${mainP.end_ms} ≠ end.start_ms=${endP.start_ms} — the phase boundary is not contiguous, ` +
           `so the two records do not partition one interval`,
       );
@@ -354,7 +359,7 @@ export function deriveRound(round) {
     if (!finite(r.main_phase_ms)) {
       phaseReasons.push("the round carries no numeric main_phase_ms (the scheduler's main-group wall)");
     } else if (finite(mainP.wall_ms) && mainP.wall_ms - r.main_phase_ms < 0) {
-      phaseReasons.push(
+      integrity.push(
         `the scheduler's main-group wall (main_phase_ms=${r.main_phase_ms}) EXCEEDS the runner's main phase ` +
           `window (${mainP.wall_ms}) that contains it — the two carriers disagree about the same interval`,
       );
@@ -362,13 +367,11 @@ export function deriveRound(round) {
     if (!finite(r.durationMs) || r.durationMs <= 0) {
       phaseReasons.push("the round carries no positive durationMs (the runner's total wall)");
     }
-    void staticP;
   }
+  phaseReasons.push(...integrity);
 
-  const phaseState = phaseReasons.length ? "not-evaluated" : "measured";
-
-  const readings = emptyReadings();
-  if (phaseState === "measured") {
+  let readings = emptyReadings();
+  if (phaseReasons.length === 0) {
     const [staticP, mainP, endP] = phases;
     const phaseSum = phases.reduce((s, p) => s + p.wall_ms, 0);
     readings.total_ms = r.durationMs;
@@ -384,12 +387,18 @@ export function deriveRound(round) {
     readings.end_phase_ms = endP.wall_ms;
     readings.outside_phase_accumulator_ms = r.durationMs - phaseSum;
     if (readings.outside_phase_accumulator_ms < 0) {
-      phaseReasons.push(
+      integrity.push(
         `Σ phases (${phaseSum} ms) EXCEEDS durationMs (${r.durationMs} ms) — the phase records cannot fit ` +
           `inside the round that produced them`,
       );
+      phaseReasons.push(integrity[integrity.length - 1]);
     }
   }
+
+  // A reading derived from a record that does not close is NOT published: if ANY reason fired, the
+  // whole reading block goes back to null (never a partially-trusted number — hard rule 3b).
+  const phaseState = phaseReasons.length ? "not-evaluated" : "measured";
+  if (phaseState !== "measured") readings = emptyReadings();
 
   // ── the split boundary: the last dispatched test file's finish, from the scheduler's own emitter.
   const pf = r.perFile && typeof r.perFile === "object" ? r.perFile : null;
@@ -472,6 +481,7 @@ export function deriveRound(round) {
     fileEvidence,
     phaseReasons,
     splitReasons,
+    integrity,
   };
   derived.endClass = classifyEnd(derived);
   return derived;
@@ -927,8 +937,8 @@ export function negativeArms(doc, root) {
       const d = deriveRound(mutated[i]);
       push(
         "tampered-phase-record",
-        d.phaseState === "not-evaluated" && d.phaseReasons.some((r) => /wall_ms/.test(r)),
-        `state=${d.phaseState} cause=${d.phaseReasons[0] ?? "(none)"}`,
+        d.phaseState === "not-evaluated" && d.integrity.length > 0 && d.phaseReasons.some((r) => /wall_ms/.test(r)),
+        `state=${d.phaseState} integrity=${d.integrity.length} cause=${d.phaseReasons[0] ?? "(none)"}`,
       );
     }
   }
@@ -1081,7 +1091,15 @@ export function check(root) {
   }
   const semantics = checkSourceSemantics(root, anchors);
   if (semantics.unreadable.length) {
-    for (const u of semantics.unreadable) violations.push(`SOURCE-UNREADABLE ${u}`);
+    // Hard rule 3b: "the source could not be read" is NOT "the semantics failed" — it is an
+    // independent, honest NOT-EVALUATED (exit 3), distinguishable from a green verdict.
+    return {
+      code: 3,
+      evaluated: false,
+      reason: `source file(s) unreadable — the phase semantics cannot be re-derived from source: ${semantics.unreadable.join("; ")}`,
+      violations: [],
+      arms: [],
+    };
   }
   for (const m of semantics.missing) violations.push(`SOURCE-SEMANTICS-DRIFT ${m}`);
 
@@ -1099,6 +1117,10 @@ export function check(root) {
   for (const round of rounds) {
     const d = deriveRound(round);
     const id = round.taskId ?? round.runId ?? "(unknown round)";
+    // A record that CONTRADICTS ITSELF is a corrupt frozen artifact, not an incomplete carrier: it
+    // is a violation even though the round is also dropped from the sample (otherwise a tampered
+    // record could silently shrink n by "earning" an exclusion reason).
+    for (const x of d.integrity) violations.push(`round ${id}: PHASE-INTEGRITY ${x}`);
     if (d.phaseState !== "measured") {
       if (!d.phaseReasons.length) violations.push(`round ${id}: not-evaluated phase records with no named cause`);
       continue;
@@ -1368,10 +1390,19 @@ function main(argv) {
 
   const result = check(root);
   if (mode === "selfcheck") {
+    if (!result.evaluated) {
+      // An absent/unreadable artifact yields no arms at all — say so instead of reporting "no arms".
+      console.error(`NOT-EVALUATED: ${result.reason}`);
+      return 3;
+    }
     const armsOk = result.arms.length > 0 && result.arms.every((a) => a.ok);
-    if (json) console.log(JSON.stringify({ ok: armsOk, arms: result.arms }, null, 1));
-    else if (!armsOk) for (const a of result.arms) if (!a.ok) console.error(`NEGATIVE-ARM-FAILED ${a.name}: ${a.detail}`);
-    else console.log(JSON.stringify({ negativeArms: result.arms.length, ok: true }));
+    if (json) {
+      console.log(JSON.stringify({ ok: armsOk, arms: result.arms }, null, 1));
+    } else if (!armsOk) {
+      for (const a of result.arms) if (!a.ok) console.error(`NEGATIVE-ARM-FAILED ${a.name}: ${a.detail}`);
+    } else {
+      console.log(JSON.stringify({ negativeArms: result.arms.length, ok: true }));
+    }
     return armsOk ? 0 : 1;
   }
 
@@ -1400,6 +1431,8 @@ function main(argv) {
         },
         endClass: result.endClass,
         shareOfEnd: result.shareOfEnd,
+        findings: result.findings,
+        notEvaluated: (result.notEvaluated ?? []).map((x) => x.reading),
         negativeArms: result.arms.length,
       }),
     );

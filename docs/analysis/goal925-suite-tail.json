@@ -1,7 +1,7 @@
 {
  "schema": "quay.goal925-suite-tail",
  "schemaVersion": 1,
- "generatedAt": "2026-12-21T03:49:38.852Z",
+ "generatedAt": "2026-12-21T03:53:35.592Z",
  "generatedBy": "scripts/analysis/goal925-suite-tail.mjs --measure",
  "task": "gap-goal925-suite-main-tail-accounting",
  "goalAc": "AC-1031",
