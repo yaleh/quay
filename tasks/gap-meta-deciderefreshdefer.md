@@ -16,11 +16,11 @@ AC-184 self-refresh 的推迟判据（decideRefreshDefer）只读 .quay/worker-d
 涉及机制关键词：`decideRefreshDefer`（立案前已搜既有任务，无人认领）。
 
 ## Acceptance Criteria
-- [ ] `node --test plugin/test/driver-anchor.test.mjs plugin/test/anchor-refresh-routine-inflight.test.mjs` ⇒ 新用例证明「存在一条在飞例程轮时，自刷新判定返回 defer（不重启 anchor）且读数点名该例程」，同时既有 dispatch-store 推迟用例保持绿——两条一起 exit 0 才算修好；缺失该用例时命令非零。
+- [x] `node --test plugin/test/driver-anchor.test.mjs plugin/test/anchor-refresh-routine-inflight.test.mjs` ⇒ 新用例证明「存在一条在飞例程轮时，自刷新判定返回 defer（不重启 anchor）且读数点名该例程」，同时既有 dispatch-store 推迟用例保持绿——两条一起 exit 0 才算修好；缺失该用例时命令非零。
 
 ## Definition of Done
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
 ## Plan（落地形状）
 1. **新增一份在飞影子**（不是第二套推迟）：`.quay/routine-round-inflight.json`，`driver-shared.ts` 里唯一一份读写实现
@@ -54,6 +54,24 @@ AC-184 self-refresh 的推迟判据（decideRefreshDefer）只读 .quay/worker-d
   （`.quay` 的 excluded 记录 `reasons:["not-yet-flipped"]`, `ac_open:0`），于是它既不在派发池里、又没有 worktree/分支可被机械 fan-in 翻 done。
 
 ⛔ 纪律：任务体里的完成声明不是代码证据（硬规则 4c）。重新派发后由 worker 真正实现、真跑测试，再按证据勾选。
+
+### 2026-12-21 worker 轮：真实现（取代上面那份撤回声明）
+
+- **实现**（worktree `/data/home/yale/work/quay-worktrees/gap-meta-deciderefreshdefer`，分支 `task/gap-meta-deciderefreshdefer`）：
+  - `plugin/scripts/driver-shared.ts`：载体 `.quay/routine-round-inflight.json` 的**唯一**读写实现——
+    `markRoutineRoundInflight` / `clearRoutineRoundInflight` / `readRoutineInflightClassified`（三态：
+    `ok` / `not-evaluated{missing|unreadable|malformed}`），pid 判定用 kernel `pidAlive`、原子写用 kernel `writeJsonAtomic`。
+  - `plugin/scripts/quality-gate-driver.ts`：`runRoutineWithWatchdog`（quality / goal / meta 共用调用点）在例程 `run()` 前
+    声明、在**例程自己结算**（`runP` settle，含 reject）时清除；调用方放弃（看门狗 / 停机宽限）**不**清。
+  - `plugin/scripts/driver-anchor.ts`：`decideRefreshDefer` 加并列输入 `routine`（同一个 `capMs` / `deferSinceMs` 窗口）⇒
+    `deferred-routine`（日志与读数都点名 `<kind>:<routine>`）/ `routine-not-evaluated`；`anchor.json refreshDeferred` 单列
+    `routineFileState` / `routines`（`null` = 没评估，`[]` = 评估过确无）/ `routineStale`。`missing` = not-applicable（不推迟、不报未评估）。
+  - `.gitignore`：`**/.quay/routine-round-inflight.json`。
+- **判据实跑**（本 worktree）：`node --test plugin/test/driver-anchor.test.mjs plugin/test/anchor-refresh-routine-inflight.test.mjs`
+  ⇒ `tests 19 / pass 19 / fail 0`，exit 0（新文件 6 个用例：纯函数 / 载体三态 / 生产者 / 放弃负臂 / 真 anchor reconcile 正负臂）。
+- **判据取假**（两处变异，各自红后已还原；`diff` 确认与变异前逐字相同）：① `const routineInFlight = false;` ⇒
+  AC1① 与 AC1④ 红（deferred-routine 与点名消失）；② 在 `runRoutineWithWatchdog` 的 `finally` 里加 `settleOwnInflight()`（= 调用方
+  放弃时也清）⇒ AC1③负臂 红。
 
 ## ADR-007 暗轴
 - L_D import-graph: valueSccs=0 typeSccs=0 reverseEdges=0（`plugin/scripts/import-graph-check.ts --check --root .`，本 worktree 实跑 exit 0）
