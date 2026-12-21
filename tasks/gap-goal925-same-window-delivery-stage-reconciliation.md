@@ -1,7 +1,7 @@
 ---
 id: gap-goal925-same-window-delivery-stage-reconciliation
 title: GOAL-925 同一自然窗口的交付 cohort 与阶段读数复算对账
-status: todo
+status: ready
 labels:
   - gap
   - investigation
