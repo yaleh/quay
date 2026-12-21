@@ -36,12 +36,12 @@ extra: {}
 
 ## AC
 
-- [ ] AC1｜**稳态零重读（可取假）**：在同一真实库（写作时 3,698 任务）上预热后，连续 5 次 MCP `task_list({pageSize:1})`：`cat-file --batch` 的**批次计数 = 0**（贴计数实现与原始输出）；5 次 wall time 中位数 ≤ 修复前中位数 − 同轮实测的 `cat-file` 中位数 + 同臂重复噪声（贴两组各 5 个样本），且修复前后响应字节数逐字相等。
-- [ ] AC2｜**ref 仍是唯一状态源**：fixture 里盘上 `status: ready`、develop ref 上 `status: done`，冷缓存与热缓存都返回 `done` 且带 `readFrom`/`readFromRef`；ref 前进并改动其中一个 blob 后，**只有变更的 blob** 重新读取（计数），其余任务不重读，新状态**立即**可见（无 TTL）。负控制：`QUAY_TASK_READ_CACHE=0` 时同一 fixture 仍返回 `done`（走原路径）。
-- [ ] AC3｜**四态不被折叠**：`absent`（ref 上没有该 id）与 `not-evaluated`（ref 不可读）保持各自取值，且都不被缓存成 `present`；缓存文件损坏 / 不可读 / 版本不符全部 fail-soft 回退原路径，并留下可区分的读数（硬规则 3b）。贴三类 fixture 输出。
-- [ ] AC4｜**只有一份缓存实现**：把 `plugin/scripts/ready-pool-check.ts:3462+` 的 blob-OID 缓存抽到共享模块（落在 `packages/quay/src/kernel/`），ready-pool-check 与 store 读面都经它；grep 证明没有第二份实现；ready-pool-check 既有缓存测试与读数保持（贴测试名与结果）。目录沿用 `<git-common-dir>/quay-ready-pool-cache/`（改名会孤立现有缓存；若改，贴重建成本）。
-- [ ] AC5｜**有界、可重置、不弄脏工作树**：缓存有显式条目/字节上限与淘汰；提供测试用 reset 导出；缓存落在 git common dir（非 `.quay/`、非工作树），查询后 `git status --porcelain` 无新增 tracked/untracked 条目；贴缓存体积与峰值内存读数。
-- [ ] AC6｜**规模无关性（成本结构已知后的对照）**：固定返回 1 条、只让库大小变（真实库全集 vs 前 200 条子集）两臂 `total` 分别为 3,698 / 200；两臂各 5 次样本的耗时范围重叠（差异不超过同臂重复的散布），贴原始样本与 `total`。
+- [x] AC1｜**稳态零重读（可取假）**：在同一真实库（写作时 3,698 任务）上预热后，连续 5 次 MCP `task_list({pageSize:1})`：`cat-file --batch` 的**批次计数 = 0**（贴计数实现与原始输出）；5 次 wall time 中位数 ≤ 修复前中位数 − 同轮实测的 `cat-file` 中位数 + 同臂重复噪声（贴两组各 5 个样本），且修复前后响应字节数逐字相等。
+- [x] AC2｜**ref 仍是唯一状态源**：fixture 里盘上 `status: ready`、develop ref 上 `status: done`，冷缓存与热缓存都返回 `done` 且带 `readFrom`/`readFromRef`；ref 前进并改动其中一个 blob 后，**只有变更的 blob** 重新读取（计数），其余任务不重读，新状态**立即**可见（无 TTL）。负控制：`QUAY_TASK_READ_CACHE=0` 时同一 fixture 仍返回 `done`（走原路径）。
+- [x] AC3｜**四态不被折叠**：`absent`（ref 上没有该 id）与 `not-evaluated`（ref 不可读）保持各自取值，且都不被缓存成 `present`；缓存文件损坏 / 不可读 / 版本不符全部 fail-soft 回退原路径，并留下可区分的读数（硬规则 3b）。贴三类 fixture 输出。
+- [x] AC4｜**只有一份缓存实现**：把 `plugin/scripts/ready-pool-check.ts:3462+` 的 blob-OID 缓存抽到共享模块（落在 `packages/quay/src/kernel/`），ready-pool-check 与 store 读面都经它；grep 证明没有第二份实现；ready-pool-check 既有缓存测试与读数保持（贴测试名与结果）。目录沿用 `<git-common-dir>/quay-ready-pool-cache/`（改名会孤立现有缓存；若改，贴重建成本）。
+- [x] AC5｜**有界、可重置、不弄脏工作树**：缓存有显式条目/字节上限与淘汰；提供测试用 reset 导出；缓存落在 git common dir（非 `.quay/`、非工作树），查询后 `git status --porcelain` 无新增 tracked/untracked 条目；贴缓存体积与峰值内存读数。
+- [x] AC6｜**规模无关性（成本结构已知后的对照）**：固定返回 1 条、只让库大小变（真实库全集 vs 前 200 条子集）两臂 `total` 分别为 3,698 / 200；两臂各 5 次样本的耗时范围重叠（差异不超过同臂重复的散布），贴原始样本与 `total`。
 
 ## DoD
 
@@ -73,6 +73,10 @@ git cat-file --batch <3698 个 develop:tasks/*.md>   # 3,570 ms
 tasks/gap-abi-task-list-times-out-at-2000-tasks-head-of-line-blocks-mcp.md
 # ⇒ 2,136 任务时 pageSize:1 = 13 ms / 3,220 B
 ```
+
+落地后的真实库读数与逐字命令：`.quay/task-read-authority-ref-batch-reread-per-page/{before,after,commands}.txt`
+（warm `task_list({pageSize:1})` 3,634.2 ms → 10.0 ms、blob 读取 0、响应与 kill-switch 臂逐字相同；
+全集 3,699 vs 200 子集两臂范围重叠；缓存 39,018,283 B / 3,699 条）。
 
 ## ADR-007 暗轴记录
 
