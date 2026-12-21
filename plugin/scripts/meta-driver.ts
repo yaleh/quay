@@ -2124,9 +2124,10 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     // 同步只取【最近是否在失败】这个位，⛔ 不取计数。
     // gap-meta-synchealth-doc-to-develop-outcome-invisible：仅取 lastEvent 时，「doc→develop 被拒」
     // 与「健康」同形（拒绝态藏在 bidirectional 事件的字段里）⇒ 摘要不变 ⇒ 语义半永不被唤醒。
-    // 补 `lastDocToDevelop`（ok/skipped/refused/unknown，后三态里 skipped 与 ok 同投 healthy）：
-    // 阻塞**开始**与**结束**时摘要各变一次、阻塞持续期间不变 ⇒ 语义半至多各判读一次，天然消抖。⛔ 不引入计数/时间阈值（硬规则 4 推论一：
-    // 成本结构未实测前不设阈值）。字段结构性缺失 ⇒ "unknown"（不与 "ok" 同形，硬规则 3b）。
+    // 补 `lastDocToDevelop`（ok/skipped/refused/unknown；四态里 skipped 与 ok 同投 healthy）：
+    // 阻塞**开始**与**结束**时摘要各变一次、阻塞持续期间不变 ⇒ 语义半至多各判读一次，天然消抖。
+    // ⛔ 不引入计数/时间阈值（硬规则 4 推论一：成本结构未实测前不设阈值）。
+    // 字段结构性缺失 ⇒ "unknown"（不与 "ok" 同形，硬规则 3b）。
     // gap-meta-skipped-nothing-to-propagate：最后一格不再直接回放读数词表——`"skipped"`（写侧
     // 零晋升短路，⛔ 非失败）与 `"ok"` 同投 healthy token，见 `docToDevelopDigestToken`。
     `sync:${readings.syncHealth.lastEvent ?? "none"}:${docToDevelopDigestToken(readings.syncHealth.lastDocToDevelop)}`,

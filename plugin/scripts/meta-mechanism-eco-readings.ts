@@ -126,7 +126,7 @@ export interface SyncHealth {
    *  生产实测：35 次 conflict 只有 1 次 resolved，其余结局里这一态此前完全不可见。 */
   semanticTakeDevelopFailed: number;
   /** ⚠️ 2026-11-06 补（gap-meta-synchealth-doc-to-develop-outcome-invisible）：doc→develop 的
-   *  **最近结局**，三态（⛔ 不用布尔——布尔的 false 会把「拒绝」与「读不懂」压成同一个值，硬规则 3b/6）：
+   *  **最近结局**，四态（⛔ 不用布尔——布尔的 false 会把「拒绝」与「读不懂」压成同一个值，硬规则 3b/6）：
    *    - `"ok"`      — 窗口内最后一条 `doc-develop-sync-bidirectional` 的 `docToDevelop` 为真；
    *    - `"skipped"` — 该值为 `"skipped-nothing-to-propagate"` ⇒ 写侧**故意没执行** doc→develop
    *                    那一半（零晋升短路：调用方已测出 doc 分支没有 develop 缺的提交，推过去只可能
