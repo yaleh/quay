@@ -5,7 +5,7 @@ title: GOAL-924 充分性 insufficient（在域 AC 0 条）跨一整个 judge+lo
   uncertifiable-executed-artifact 拒绝激活（triage 三条全判 activate、flips 三条全 ok:false）⇒
   提 option (b)：改 GOAL-924 正文两处（删掉无人实现的「保持 draft」人工 hold、补一条「可判定性前置」子句），⛔ 不新增
   AC、⛔ 不降证据门槛
-status: needs-human
+status: superseded
 labels:
   - gap
   - goal-sufficiency
@@ -14,6 +14,13 @@ parent: null
 children: []
 extra:
   schema: execution
+  superseded: true
+  superseded_at: 2026-12-22
+  superseded_reason: GOAL-924 已 achieved（2026-12-20T23:57:11Z，all ACs achieved +
+    sufficiency covered），AC-1025..AC-1027 均 achieved，goal-sufficiency-followup
+    已无 GOAL-924 条目；本任务 AC/DoD 假定 GOAL-924 保持 active、三条 AC 保持 draft，前提消失。可判定性规则由
+    AC-1042..AC-1044 承接。
+  actorKind: mcp
 ---
 **type:** proposal
 

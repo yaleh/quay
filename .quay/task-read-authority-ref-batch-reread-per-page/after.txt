@@ -1,0 +1,52 @@
+# AFTER — the fixed read face (this worktree, new code, same real store)
+#
+# Same host, same round as before.txt. Store: 3,699 task files, develop = 7bcc8b15…
+# ⛔ The worktree checks out the SAME develop tree as the main checkout, so the two arms read the
+#    same blobs; the only difference is the code.
+
+## 1. MCP task_list({pageSize:1}), warm — 5 samples (the cache is warm; steady state)
+{"label":"after-cached","root":"/home/yale/work/quay-worktrees/gap-task-read-authority-ref-batch-reread-per-page","total":3699,"bytes":3373,"samples":[10.6,10.6,8.9,10,9.7],"median":10,"blobReads":0,"warmupBytes":3373}
+# blobReads = 0 ⇒ NO `cat-file --batch` at all: the ref read is answered by the sha-keyed in-process
+# memo (the persistent blob-OID cache is what fills it).
+#
+# AC1 arithmetic (all numbers from THIS round):
+#   after median 10.0 ms  ≤  before median 3634.2 ms − cat-file median 3601.0 ms + same-arm spread 1.7 ms
+#                         =  34.9 ms                                             ✓ (24.9 ms of headroom)
+
+## 2. The negative control — `QUAY_TASK_READ_CACHE=0` on the SAME workspace (pre-fix path)
+{"label":"after-killswitch","root":"/home/yale/work/quay-worktrees/gap-task-read-authority-ref-batch-reread-per-page","total":3699,"bytes":3373,"samples":[310.3,284,291.9,275.6,262.3],"median":284,"blobReads":18495,"warmupBytes":3373}
+# blobReads = 18495 = 5 × 3699 ⇒ the kill-switch restores the whole-store read, so AC1's zero is
+# the cache's doing (a predicate that cannot take the false value would be an instrument failure).
+# It is 284 ms rather than 3.6 s because the uncached path now reads by OID (see before.txt §3).
+#
+# The response is BYTE-IDENTICAL to §1 on the same workspace (same file mtimes, same ref):
+$ diff cached.json killswitch.json
+BYTE-IDENTICAL
+
+## 3. AC6 — scale invariance: full store (3,699) vs a 200-task REAL subset, interleaved 20×2
+{"full":[9.96,8.15,7.35,8.84,8.36,7.95,10.1,8.99,8.87,8.3,8.49,7.38,8.13,8.04,8.24,7.42,7.31,7.07,6.6,5.93],
+ "subset":[8,6.16,6.97,6.9,5.9,6.91,7.24,6.93,6.71,6.81,6.91,6.49,5.9,6.67,5.45,6.34,5.28,4.77,4.42,4.05],
+ "stats":{"full":{"min":5.93,"median":8.15,"max":10.1},"subset":{"min":4.05,"median":6.67,"max":8}},
+ "metas":{"full":{"total":3699,"bytes":3373},"subset":{"total":200,"bytes":3371}}}
+# Fixed return = 1 row; only the store size changes (18.5×). Ranges overlap: [5.93..10.10] ∩ [4.05..8.00]
+# = [5.93..8.00]. Median gap 1.48 ms < full spread 4.17 ms and < subset spread 3.95 ms.
+# The residual size dependence is one `readdirSync`+sort of the task dir (`listIds()`): 0.84 ms median
+# for 3,699 files vs 0.06 ms for 200.
+
+## 4. Cache size, hit distribution, peak memory (AC5)
+$ ls -l <git-common-dir>/quay-ready-pool-cache/task-read-cache.json
+-rw-rw-r-- 1 yale yale 39018283 … task-read-cache.json
+{"fileBytes":39018283,"fileChars":29524692,"entries":3699,"version":1,
+ "heapBeforeMb":"4.5","heapAfterReadMb":"60.8","heapAfterParseMb":"117.0","rssAfterMb":"173.8",
+ "deltaReadMb":"56.3","deltaParseMb":"56.2"}
+# 39.0 MB on disk (< the 64 MiB cap, which is inherited from the ready-pool cache — not a new
+# threshold). Peak cost is a once-per-process read+parse: 4.5 → 117.0 MB heap, 173.8 MB RSS.
+#
+# Hit distribution (from lastBlobCacheReading(), the same reading the tests assert):
+#   cold  → {"state":"cold-miss","entries":3699,"detail":"read=3699"}
+#   warm  → {"state":"hit","entries":3699,"detail":"in-process-memo"}
+#   ref advance (1 changed blob) → {"state":"cold-miss","entries":3699,"detail":"read=1"}
+#
+# The cache lives in the GIT COMMON DIR — never `.quay/`, never the working tree:
+$ git status --porcelain | grep -c quay-ready-pool-cache
+0

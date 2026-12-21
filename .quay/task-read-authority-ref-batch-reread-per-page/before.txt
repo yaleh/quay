@@ -1,0 +1,32 @@
+# BEFORE — the pre-fix read face (main checkout `/data/home/yale/work/quay`, old code, `author`)
+#
+# Same host, same round as after.txt. The store is the REAL workspace store: 3,699 task files,
+# develop = 7bcc8b159879aeda330386de39a4b3c8fee22624.
+# Instrument: the probe spawns the real Core MCP server over stdio; a `git` PATH shim counts the
+# task-blob ids handed to `cat-file --batch` (stdin lines). No wall-clock inference, no monkey-patch.
+
+## 1. MCP task_list({pageSize:1}), warm — 5 samples
+{"label":"before","root":"/data/home/yale/work/quay","total":3699,"bytes":3371,"samples":[3663.1,3634.1,3580.2,3669.3,3634.2],"median":3634.2,"blobReads":18495,"warmupBytes":3371}
+# blobReads = 18495 = 5 × 3699 ⇒ EVERY page request reads the WHOLE store at the ref.
+# bytes = 3371 for ONE returned task (total = 3699) ⇒ the response is not the cost.
+
+## 2. The response's only field that differs from the worktree arm
+$ diff before.json after.json
+21c21
+<       "updatedAt": 1786439928515.85,
+---
+>       "updatedAt": 1797866683317.4011,
+# updatedAt is the task file's mtime — a property of the CHECKOUT, not of the read face.
+# (The same-workspace byte-identity claim is in after.txt §2.)
+
+## 3. Cost attribution on the same store (5 samples each, this round)
+{"blobs":3699,"oidAddressedSamples":[226.8,229.8,225.3,223,213.6],"oidMedian":225.3,"pathAddressedSamples":[3620,3609.9,3601,3565.4,3593.1],"pathMedian":3601}
+{"lsTreeSamples":[13.3,7,8.2,8.1,5.8],"median":8.1}
+# Reading the SAME 3,699 blobs:
+#   · path-addressed  (<sha>:tasks/<id>.md)  median 3601.0 ms   ← what the pre-fix read face does:
+#       each specifier is resolved by a walk from the commit, 3,699 times.
+#   · OID-addressed   (<oid>)                median  225.3 ms   ← what the fix does on a cache miss:
+#       a direct object read, no tree walk.
+#   · ls-tree naming the OIDs                median    8.1 ms
+# ⇒ the pre-fix cost is NOT byte transfer; it is 3,699 path resolutions. The fix removes both the
+#   resolution (OID input) and the read (cache hit).

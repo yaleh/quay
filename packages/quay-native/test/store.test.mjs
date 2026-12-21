@@ -44,6 +44,22 @@ import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import YAML from "yaml";
 import { createStore } from "../src/store.ts";
+// The blob-OID read-face cache and its instrument. The tests below count REAL git spawns through the
+// kernel module's own `QUAY_GIT_EXEC_LOG`-shaped instrument — never a wall-clock inference, never a
+// monkey-patched `child_process` (tasks/gap-task-read-authority-ref-batch-reread-per-page AC1/AC2).
+import {
+  lastBlobCacheReading,
+  blobCacheGitExecTags,
+  resetBlobCacheGitExec,
+  resetBlobCacheReadings,
+  resetBlobCacheMemo,
+  listRefTaskBlobs,
+  loadBlobParseCache,
+} from "../../quay/src/kernel/git-blob-parse-cache.ts";
+// The in-process ref-read memo (keyed by commit OID) — reset so a test can reach the persistent
+// cache's failure arms, which a memo hit would correctly hide.
+import { resetTaskReadFilesMemo } from "../../quay/src/kernel/task-read-authority.ts";
+
 // The carrier READER is the kernel's single classifier (v1 / v0 / corrupt) — the same one every
 // consumer uses, so a test that read the JSONL by hand could agree with itself while disagreeing
 // with production (gap-task-status-events-contract-v1-all-driver-writers).
@@ -964,4 +980,345 @@ test("deps AC4: the store and the plugin layer call the SAME function objects (s
     kernelJudgeDeps(["a", "b", "c"], (d) => ({ a: "done", b: "superseded", c: "ready" })[d] ?? null),
     { ready: false, doneDeps: ["a"], supersededDeps: ["b"], blockingDeps: ["c"] },
   );
+});
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+// READ-FACE BLOB CACHE (tasks/gap-task-read-authority-ref-batch-reread-per-page)
+//
+// THE DEFECT THESE PIN: `queryPage()` (the `task_list` ABI read) re-read every task blob at the
+// merge-target ref on EVERY call — 3,639 ms on the 3,698-task real store to return 3,371 bytes.
+// The fix is the blob-OID cache the ready-pool checker already had, extracted to the kernel
+// (`packages/quay/src/kernel/git-blob-parse-cache.ts`) and shared by both read faces.
+//
+// ⛔ WHAT MUST NOT CHANGE — the invariant the cache must not break (硬规则 4b): the status still
+// comes from the REF, never from the working tree. Every assertion below is paired with a
+// kill-switched (`QUAY_TASK_READ_CACHE=0`) twin that must agree byte-for-byte, so "the cache is what
+// changed" is separable from "the code changed".
+// ═════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** A REAL git workspace with a diverged `author` (disk) / `develop` (merge target) topology: the
+ *  disk says every task is `ready`, `develop` says `done` — so a read that leaks the disk value is
+ *  observable, not inferred. `developOnly` ids exist ONLY on develop (absent-on-disk is a different
+ *  state); `authorOnly` ids exist only on the disk (absent-on-merge-target). */
+function makeRefCacheWorkspace(tag, { ids = ["RC-1", "RC-2", "RC-3"], developOnly = [], authorOnly = [], mergeTarget = "develop" } = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `quay-store-refcache-${tag}-`));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
+  const loop = mergeTarget === null ? [] : ["loop:", `  merge_target: ${mergeTarget}`];
+  fs.writeFileSync(
+    path.join(root, ".quay", "config.yml"),
+    ["providers:", "  native:", "    enabled: true", '    tasks_dir: "./tasks"', ...loop, ""].join("\n"),
+    "utf8",
+  );
+  const git = (...args) =>
+    execFileSync("git", ["-C", root, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  git("init", "-q");
+  git("config", "user.email", "store-refcache@example.invalid");
+  git("config", "user.name", "store-refcache");
+  git("-c", "core.hooksPath=/dev/null", "symbolic-ref", "HEAD", "refs/heads/author");
+  const write = (id, status) => fs.writeFileSync(path.join(root, "tasks", `${id}.md`), refCacheBody(id, status), "utf8");
+  for (const id of [...ids, ...authorOnly]) write(id, "ready");
+  git("add", "-A");
+  git("commit", "-qm", "author: every task ready");
+  git("checkout", "-q", "-b", "develop");
+  for (const id of [...ids, ...developOnly]) write(id, "done");
+  // `authorOnly` ids are NEWLY FILED on the doc branch — they must not exist on the merge target,
+  // which is the whole point of the `absent-on-merge-target` state.
+  for (const id of authorOnly) git("rm", "-q", `tasks/${id}.md`);
+  git("add", "-A");
+  git("commit", "-qm", "develop: every task done");
+  git("checkout", "-q", "author");
+  const store = createStore(path.join(root, "tasks"));
+  return {
+    root,
+    tasksDir: path.join(root, "tasks"),
+    git,
+    store,
+    cleanup: () => fs.rmSync(root, { recursive: true, force: true }),
+    cacheFile: path.join(root, ".git", "quay-ready-pool-cache", "task-read-cache.json"),
+    statuses: (page = { page: 1, pageSize: 100 }) =>
+      Object.fromEntries(store.queryPage({}, page).tasks.map((t) => [t.id, t.status])),
+  };
+}
+
+function refCacheBody(id, status) {
+  return `---\nid: ${id}\ntitle: ${id}\nstatus: ${status}\nlabels:\n  - gap\nparent: null\nchildren: []\n---\n## Proposal\n\n${id} — a body long enough to parse (more than forty non-whitespace chars).\n`;
+}
+
+/** Count REAL task blobs read (`git cat-file --batch` input lines) around `fn` — the same
+ *  PATH-shim instrument `plugin/test/ready-pool-check-s22.test.mjs` uses, so both read faces are
+ *  measured by the SAME reading (a wall clock would move with host load; this cannot). */
+function countTaskBlobReads(fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "quay-store-blobreads-"));
+  const log = path.join(dir, "reads.log");
+  fs.writeFileSync(log, "");
+  const realGit = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const shim = path.join(dir, "git");
+  fs.writeFileSync(
+    shim,
+    [
+      "#!/bin/sh",
+      'case " $* " in',
+      '  *" cat-file --batch "*)',
+      `    _t=${JSON.stringify(dir)}/stdin.$$`,
+      '    cat > "$_t"',
+      `    wc -l < "$_t" | tr -d ' ' >> ${JSON.stringify(log)}`,
+      `    exec ${JSON.stringify(realGit)} "$@" < "$_t"`,
+      "    ;;",
+      "esac",
+      `exec ${JSON.stringify(realGit)} "$@"`,
+      "",
+    ].join("\n"),
+  );
+  fs.chmodSync(shim, 0o755);
+  const prevPath = process.env.PATH;
+  process.env.PATH = `${dir}:${prevPath}`;
+  try {
+    fn();
+  } finally {
+    process.env.PATH = prevPath;
+  }
+  const txt = fs.readFileSync(log, "utf8").trim();
+  fs.rmSync(dir, { recursive: true, force: true });
+  return txt ? txt.split("\n").reduce((s, x) => s + Number(x), 0) : 0;
+}
+
+test("read-face cache AC1: a WARM queryPage reads ZERO task blobs and returns byte-identical content", (t) => {
+  const w = makeRefCacheWorkspace("ac1", { ids: Array.from({ length: 6 }, (_, i) => `RC-${i}`) });
+  t.after(w.cleanup);
+  resetBlobCacheReadings();
+  resetBlobCacheGitExec();
+
+  const cold = w.store.queryPage({}, { page: 1, pageSize: 2 });
+  assert.ok(fs.existsSync(w.cacheFile), "the cold call must WRITE the cache (otherwise there is nothing to be warm)");
+  const coldReading = lastBlobCacheReading();
+  assert.equal(coldReading.state, "cold-miss", `cold read is a miss: ${JSON.stringify(coldReading)}`);
+  assert.equal(coldReading.entries, 6, "every task the ref carries is cached");
+
+  resetBlobCacheGitExec();
+  const warm = w.store.queryPage({}, { page: 1, pageSize: 2 });
+  assert.equal(blobCacheGitExecTags()["cat-file-blobs"] ?? 0, 0, "steady state must spawn NO cat-file (the whole-store blob read is gone)");
+  assert.equal(blobCacheGitExecTags()["ls-tree-tasks"] ?? 0, 0, "the unchanged ref is answered by the sha-keyed in-process memo — not even ls-tree runs");
+  assert.equal(lastBlobCacheReading().state, "hit", `warm read is a hit: ${JSON.stringify(lastBlobCacheReading())}`);
+  assert.equal(JSON.stringify(warm), JSON.stringify(cold), "the cache must not change ONE response byte");
+
+  // 5 consecutive warm reads: the count is 0 on every one, not just the first (the AC's steady state).
+  const samples = [];
+  for (let i = 0; i < 5; i += 1) {
+    resetBlobCacheGitExec();
+    const s = performance.now();
+    w.store.queryPage({}, { page: 1, pageSize: 1 });
+    samples.push(Number((performance.now() - s).toFixed(1)));
+    assert.equal(blobCacheGitExecTags()["cat-file-blobs"] ?? 0, 0, `sample ${i}: warm read spawned cat-file`);
+  }
+  t.diagnostic(`AC1 warm pageSize:1 samples (ms, 6-task fixture): ${samples.join(", ")}; cache bytes=${fs.statSync(w.cacheFile).size}`);
+
+  // THE NEGATIVE CONTROL: with the kill-switch on, the whole-store blob read is back — so the zero
+  // above is the cache's doing and not a predicate that cannot take the false value.
+  const prev = process.env.QUAY_TASK_READ_CACHE;
+  process.env.QUAY_TASK_READ_CACHE = "0";
+  try {
+    const reads = countTaskBlobReads(() => w.store.queryPage({}, { page: 1, pageSize: 2 }));
+    assert.equal(reads, 6, "kill-switch ⇒ the pre-fix path reads every task blob (the zero above is real)");
+    assert.equal(lastBlobCacheReading().state, "disabled", "the kill-switch says so in its own state");
+  } finally {
+    if (prev === undefined) delete process.env.QUAY_TASK_READ_CACHE;
+    else process.env.QUAY_TASK_READ_CACHE = prev;
+  }
+});
+
+test("read-face cache AC2: ref stays the ONLY status source; a ref advance re-reads ONLY the changed blob", (t) => {
+  const w = makeRefCacheWorkspace("ac2", { ids: ["RC-A", "RC-B", "RC-C"], authorOnly: ["RC-AUTHOR-ONLY"] });
+  t.after(w.cleanup);
+
+  // Precondition: the two carriers really disagree.
+  assert.match(fs.readFileSync(path.join(w.tasksDir, "RC-A.md"), "utf8"), /^status:\s*ready$/m, "disk says ready");
+  assert.match(w.git("show", "develop:tasks/RC-A.md"), /^status:\s*done$/m, "develop says done");
+
+  // COLD and WARM both serve the REF, and both carry the provenance of the carrier they read.
+  for (const [label, fn] of [
+    ["cold", () => w.store.get("RC-A")],
+    ["warm", () => { w.store.get("RC-B"); return w.store.get("RC-A"); }],
+  ]) {
+    const read = fn();
+    assert.equal(read.status, "done", `${label}: the ref wins over the disk's ready`);
+    assert.equal(read.readFrom, "merge-target:develop", `${label}: the reading names its carrier`);
+    assert.equal(read.readFromRef.ref, "develop");
+    assert.equal(read.readFromRef.sha, w.git("rev-parse", "develop").trim(), `${label}: the marker pins the exact commit`);
+  }
+
+  // An id on disk but NOT at the ref is `absent-on-merge-target` — never the disk's ready/todo —
+  // and the cache does not launder it into `present` on the warm path.
+  w.store.queryPage({}, { page: 1, pageSize: 100 }); // prime
+  const absent = w.store.get("RC-AUTHOR-ONLY");
+  assert.equal(absent.readFrom, "absent-on-merge-target");
+  assert.equal(absent.status, null, "absent is its own value, not a guessed status");
+
+  // Advance the ref, changing EXACTLY ONE task. Only that blob may be re-read, and the new status
+  // must be visible on the very next call (no TTL, no mtime window).
+  w.git("checkout", "-q", "develop");
+  fs.writeFileSync(path.join(w.tasksDir, "RC-B.md"), refCacheBody("RC-B", "ready"), "utf8");
+  w.git("add", "-A");
+  w.git("commit", "-qm", "develop: RC-B is ready again");
+  // Leave the working tree on `develop` for the read below? No — the ref must be the source even
+  // when the disk disagrees, so go back to `author`, whose RC-B is still `ready` on disk.
+  w.git("checkout", "-q", "author");
+
+  resetBlobCacheReadings();
+  resetBlobCacheGitExec();
+  const reads = countTaskBlobReads(() => w.store.queryPage({}, { page: 1, pageSize: 100 }));
+  assert.equal(reads, 1, "a ref advance re-reads EXACTLY the changed blob (content-addressed, not ref-tip-addressed)");
+  assert.equal(lastBlobCacheReading().detail, "read=1", `the cache reports the same count: ${JSON.stringify(lastBlobCacheReading())}`);
+  // The memo is keyed by the COMMIT OID, not by a TTL: an advanced ref must re-list the tree, so a
+  // memo hit can never be "the same content" for a different tree.
+  assert.equal(blobCacheGitExecTags()["ls-tree-tasks"] ?? 0, 1, "an advanced ref re-lists the tree (the memo is sha-keyed, not time-keyed)");
+  assert.equal(w.statuses()["RC-B"], "ready", "the new ref status is immediately visible");
+  assert.equal(w.statuses()["RC-A"], "done", "unchanged tasks are unchanged");
+
+  // Negative control: the kill-switch still serves the REF (correctness is not the cache's).
+  const prev = process.env.QUAY_TASK_READ_CACHE;
+  process.env.QUAY_TASK_READ_CACHE = "0";
+  try {
+    const read = w.store.get("RC-A");
+    assert.equal(read.status, "done", "kill-switch: the ref is still the source");
+    assert.equal(read.readFrom, "merge-target:develop");
+  } finally {
+    if (prev === undefined) delete process.env.QUAY_TASK_READ_CACHE;
+    else process.env.QUAY_TASK_READ_CACHE = prev;
+  }
+});
+
+test("read-face cache AC3: absent / not-evaluated / corrupt / version-drift are DISTINCT and never collapsed", (t) => {
+  const w = makeRefCacheWorkspace("ac3", { ids: ["RC-1", "RC-2"], authorOnly: ["RC-NEW"] });
+  t.after(w.cleanup);
+  const baseline = JSON.stringify(w.store.queryPage({}, { page: 1, pageSize: 100 }));
+
+  // `absent` — an id the ref does not carry — is NOT the same value as `not-evaluated`.
+  w.store.queryPage({}, { page: 1, pageSize: 100 });
+  assert.equal(w.store.get("RC-NEW").readFrom, "absent-on-merge-target");
+
+  // `not-evaluated` — a declared-but-unresolvable ref — is its own value, and the DISK status never
+  // leaks into it (硬规则 3b). The cache is never consulted for this (there is no content to key on).
+  const w2 = makeRefCacheWorkspace("ac3-unresolvable", { ids: ["RC-1"], mergeTarget: "no-such-line" });
+  t.after(w2.cleanup);
+  const notEvaluated = w2.store.get("RC-1");
+  assert.equal(notEvaluated.readFrom, "not-evaluated");
+  assert.equal(notEvaluated.status, null);
+  assert.equal(notEvaluated.readFromRef.reason, "ref-unresolvable:no-such-line");
+  assert.ok(!/"status":"ready"/.test(JSON.stringify(notEvaluated)), "the disk status appears nowhere in the reading");
+
+  // A cache that EXISTS but cannot be trusted falls back to the uncached path — and says which
+  // failure it was (a single "miss" would make first-run, damage and version drift identical).
+  const states = [];
+  const arms = [
+    ["corrupt", "{ this is not json"],
+    ["version-drift", JSON.stringify({ v: 999, entries: {} })],
+  ];
+  for (const [label, text] of arms) {
+    fs.writeFileSync(w.cacheFile, text);
+    resetTaskReadFilesMemo(); // a fresh process would re-read the file; the memo (correctly) would not
+    resetBlobCacheReadings();
+    assert.equal(JSON.stringify(w.store.queryPage({}, { page: 1, pageSize: 100 })), baseline, `${label}: fail-soft ⇒ identical result`);
+    states.push([label, lastBlobCacheReading().state]);
+  }
+  // "Unreadable" must be its own state too — a directory at the cache path makes readFileSync throw
+  // EISDIR (chmod 000 is not an option: the suite may run as root, where it does not block).
+  fs.rmSync(w.cacheFile, { force: true });
+  fs.mkdirSync(w.cacheFile);
+  resetTaskReadFilesMemo();
+  resetBlobCacheReadings();
+  assert.equal(JSON.stringify(w.store.queryPage({}, { page: 1, pageSize: 100 })), baseline, "unreadable: fail-soft ⇒ identical result");
+  states.push(["unreadable", lastBlobCacheReading().state]);
+  fs.rmSync(w.cacheFile, { recursive: true, force: true });
+
+  // A MISSING cache is the first run — a state of its own, and it must POPULATE rather than bypass.
+  resetTaskReadFilesMemo();
+  resetBlobCacheReadings();
+  w.store.queryPage({}, { page: 1, pageSize: 100 });
+  states.push(["absent", lastBlobCacheReading().state]);
+  assert.ok(fs.existsSync(w.cacheFile), "an absent cache is written, not bypassed");
+
+  const seen = states.map(([, s]) => s);
+  assert.equal(new Set(seen).size, seen.length, `every failure state is DISTINCT: ${JSON.stringify(states)}`);
+  assert.ok(!seen.includes("hit"), `no failure state is reported as a hit: ${JSON.stringify(states)}`);
+  t.diagnostic(`AC3 cache readings: ${states.map(([k, v]) => `${k}=${v}`).join(", ")} · absent-task=${w.store.get("RC-NEW").readFrom} · not-evaluated=${notEvaluated.readFrom}`);
+});
+
+test("read-face cache AC5: bounded by BYTES, resettable, and it never dirties the working tree", (t) => {
+  const w = makeRefCacheWorkspace("ac5", { ids: Array.from({ length: 12 }, (_, i) => `RC-${i}`) });
+  t.after(w.cleanup);
+  const entryCount = () => Object.keys(JSON.parse(fs.readFileSync(w.cacheFile, "utf8")).entries).length;
+
+  w.store.queryPage({}, { page: 1, pageSize: 100 }); // fill uncapped
+  assert.equal(entryCount(), 12, "fixture precondition: 12 entries cached");
+  const fullBytes = fs.statSync(w.cacheFile).size;
+
+  // The cap is read PER CALL (a module-level const would freeze at import and be untestable).
+  const prevCap = process.env.QUAY_TASK_READ_CACHE_MAX_BYTES;
+  process.env.QUAY_TASK_READ_CACHE_MAX_BYTES = "1200";
+  try {
+    // The STORE read face always names the whole ref, so its own poll makes every entry
+    // un-droppable: the documented trade is "a slightly fat cache beats a poll that cannot answer".
+    // Pin BOTH halves — the answer is never truncated, and the file stays over the cap rather than
+    // evicting an entry the poll needed.
+    assert.equal(w.store.queryPage({}, { page: 1, pageSize: 100 }).total, 12, "over cap: the poll still answers in full");
+    assert.ok(fs.statSync(w.cacheFile).size > 1200, "over cap: the file is left fat on purpose (never evict a polled entry)");
+
+    // A SUBSET poll (the ready-pool checker's shape) makes the other entries evictable, and then
+    // the cap must actually shed them — while keeping every id the poll asked for.
+    const blobs = listRefTaskBlobs(w.root, "tasks", w.git("rev-parse", "develop").trim());
+    assert.ok(blobs && blobs.size === 12, "fixture precondition: the ref names 12 blobs");
+    const subsetIds = ["RC-0", "RC-1"];
+    loadBlobParseCache(
+      {
+        gitRoot: w.root,
+        relTasksDir: "tasks",
+        ref: w.git("rev-parse", "develop").trim(),
+        ids: subsetIds,
+        cacheFileName: "task-read-cache.json",
+        version: 1,
+        enabled: true,
+        maxBytes: 1200,
+        parse: (text) => text,
+      },
+      blobs,
+    );
+    const capped = JSON.parse(fs.readFileSync(w.cacheFile, "utf8")).entries;
+    assert.ok(Object.keys(capped).length < 12, `the cap must bound the entry set: 12 -> ${Object.keys(capped).length}`);
+    for (const id of subsetIds) {
+      assert.ok(Object.hasOwn(capped, blobs.get(id)), `polled id ${id} (blob ${blobs.get(id)}) must survive the cap`);
+    }
+  } finally {
+    if (prevCap === undefined) delete process.env.QUAY_TASK_READ_CACHE_MAX_BYTES;
+    else process.env.QUAY_TASK_READ_CACHE_MAX_BYTES = prevCap;
+  }
+  // Uncapped again: the full poll is served and re-populates every entry (the cache is monotone —
+  // a capped poll only ever costs a later re-read, never a missing answer). The memo is reset first
+  // so the assertion is about the FILE, not about the in-process answer.
+  assert.equal(w.store.queryPage({}, { page: 1, pageSize: 100 }).total, 12);
+  resetTaskReadFilesMemo();
+  assert.equal(w.store.queryPage({}, { page: 1, pageSize: 100 }).total, 12);
+  assert.equal(entryCount(), 12, "uncapped: the full poll re-populates every entry");
+
+  // The cache lives in the GIT COMMON DIR — never `.quay/`, never the working tree — so
+  // `git status --porcelain` gains nothing. (`.quay-parse-cache.json` is the store's PRE-EXISTING
+  // carrier and is gitignored by the repo; it is not this cache's doing.)
+  const commonDir = w.git("rev-parse", "--git-common-dir").trim();
+  assert.ok(w.cacheFile.startsWith(path.resolve(w.root, commonDir)), `cache is under the git common dir: ${w.cacheFile}`);
+  assert.ok(!w.cacheFile.includes(`${path.sep}.quay${path.sep}`), "cache is NOT in .quay/");
+  const porcelain = w.git("status", "--porcelain");
+  assert.ok(!porcelain.includes("quay-ready-pool-cache"), `the cache must not appear in git status: ${porcelain}`);
+
+  // The test-only reset exports exist and actually clear their memo (a reset that does nothing is
+  // indistinguishable from one that works, so prove the memo is repopulated afterwards).
+  resetBlobCacheMemo();
+  resetTaskReadFilesMemo();
+  resetBlobCacheReadings();
+  resetBlobCacheGitExec();
+  assert.equal(lastBlobCacheReading(), null, "readings reset");
+  assert.deepEqual(blobCacheGitExecTags(), {}, "spawn counters reset");
+  w.store.queryPage({}, { page: 1, pageSize: 1 });
+  assert.ok(lastBlobCacheReading() !== null, "the memo really was dropped (the next call re-resolves the cache dir and re-reads)");
+
+  t.diagnostic(`AC5 cache file bytes (12 tasks)=${fullBytes} · heap_used_mb=${(process.memoryUsage().heapUsed / 1048576).toFixed(1)}`);
 });

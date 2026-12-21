@@ -4,7 +4,7 @@ title: AC-1042 的 enforceable-AC 判据在它自己的评价根上恒真：goal
   GOAL-926（activeGoals:3 ⇒ exit 0），在权威 store 里则由 AC-1042/AC-1043 两条元 AC 自满足 ⇒
   判据把「目标被测量」与「目标只被仪表自己测量」读成同值。修：显式解析权威 goal store（⛔ 不读 process.cwd()）+
   enforcement 只取 GOAL 正文 `## 退出条件` 点名的 AC（区间 AC-1033..AC-1041 必须展开）
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -102,3 +102,11 @@ GOAL-926: 0 of 12 AC(s) are active/achieved        EXIT=1
 - `goals/AC-1043-ac-1042-s-active-goal-enforceability-rule-must-have-a-measur.md`
 - `packages/quay/test/goal-ac-enforceability-criterion.test.mjs`
 - `tasks/gap-ac1042-enforceability-criterion-reads-wrong-store.md`
+
+## Blocker
+
+**2026-12-21T16:55:49.185Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=doc-face-done-sync: propagateDocBranchToDevelop failed (doc→develop ff-only ∧ semantic fallback both failed)
+- run_id：wk-prod-anchor
+- session_id：7ee2ee8d-1596-45c6-bb69-7542a8b43150
