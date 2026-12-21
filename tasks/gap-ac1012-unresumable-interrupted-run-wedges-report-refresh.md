@@ -111,3 +111,11 @@ for (const r of findInterruptedRuns(process.cwd())) console.log(r.runId, "|", r.
 - .quay/ac1012-producer-convergence/mutation-green-reading.txt
 - .quay/ac1012-producer-convergence/ac5-regression.txt
 - .quay/ac1012-producer-convergence/ac5-scoped-gate.txt
+
+## Blocker
+
+**2026-12-21T14:38:19.505Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- run_id：wk-prod-anchor
+- session_id：e22d4eac-cce7-4dfe-8787-a9a9dbf9563d
