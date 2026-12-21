@@ -169,3 +169,11 @@ usage.actual=null is not a finite number — no actual token reading exists
 - .quay/gap-goal920-production-model-latest-carrier/ac989-carrier-deterministic-arm.json
 
 ⛔ **无代码路径**：本任务的交付物是**生产载体状态**，判据全部是只读复算（`latest.json` / `report.json` / AC-1004 criterion），⛔ 不新增检查器、⛔ 不改 `report-service.ts` / `report-run-store.ts` 的任何一行。`task-granularity-advice.ts` 对上面前两条 Touches 的读数是自触（C8 要求的 `tasks/<id>.md`），无 peer、无合并候选。
+
+## Blocker
+
+**2026-12-21T17:51:15.637Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 4/5，剩余未勾 1）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：2ed5868b-3101-415c-8ebf-5f87bd5012db

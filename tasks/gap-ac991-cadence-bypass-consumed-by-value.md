@@ -2,7 +2,7 @@
 id: gap-ac991-cadence-bypass-consumed-by-value
 title: AC-991 红因：一次性 run（含其迟到恢复）把生产载体 refreshIntervalMinutes 覆写为 null，而 cadence
   bypass 的签名只是区间值、"null" 已于 12-20 被消费 ⇒ 例程 not-due 到整个 720m 窗口
-status: todo
+status: ready
 labels:
   - gap
   - defect

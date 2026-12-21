@@ -1,7 +1,7 @@
 ---
 id: gap-goal926-carrier-batch-base-three
 title: GOAL-926 的三条基础载体（AC-1034 identity / AC-1035 admission / AC-1036 fence）先落地并逐条激活
-status: ready
+status: done
 labels:
   - gap
   - test
