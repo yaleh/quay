@@ -682,15 +682,40 @@ export interface ReportRefreshRunOptions {
 
 const MINUTE_MS = 60_000;
 
-/** The durable key carrying the last cadence signature this routine ACTED on (a string, so it can
- *  say 「the carrier declared no interval」 as `"null"`). One key pair, the sibling's
- *  `@producer_identity@attempt` discipline: the signature is what makes the bypass once-per-observation. */
+/** The durable key carrying the last cadence signature this routine ACTED on — `<declared cadence>@
+ *  <the write that declared it>`, so it says 「the carrier declared no interval」 AND 「on WHICH
+ *  overwrite」 (a value-only signature could not tell two successive one-shot writes apart; see
+ *  `carrierEventIdentity`). One key pair, the sibling's `@producer_identity@attempt` discipline: the
+ *  signature is what makes the bypass once-per-observation — ⛔ never once-per-value, and ⛔ never
+ *  once-per-round. */
 export const CADENCE_ATTEMPT_KEY = `${ROUTINE_NAME}@cadence@attempt`;
 
 /** AC-1012: the same once-per-observation discipline, keyed on the PRODUCER identity instead of the
  *  cadence. A carrier that names a producer the disk no longer has is a state change this round must
  *  act on; the signature makes that bypass happen once per distinct observation (⛔ never per round). */
 export const PRODUCER_ATTEMPT_KEY = `${ROUTINE_NAME}@producer_identity@attempt`;
+
+/** WHICH WRITE produced the carrier we are reading — the EVENT identity a bypass signature needs.
+ *
+ *  A state-change bypass exists to act ONCE PER OBSERVATION (「this carrier declares another cadence」
+ *  / 「this carrier names another producer」), so the signature has to name the OBSERVATION. Keyed on
+ *  the VALUE alone it named only the state, and the state repeats: every one-shot run writes
+ *  `refreshIntervalMinutes:null`, so `String(null)` was the signature of the FIRST such overwrite and
+ *  of every later one. The first consumed the bypass for the whole durable window and every later
+ *  one-shot was invisible to this reader — measured 2026-12-21: the stamp held `"null"` (written
+ *  2026-12-20T09:36:59Z), the producer kept evaluating with `forceDueRoutines:["report-refresh"]` in
+ *  its own Fact, and the undeclared carrier stayed published for the full 720m
+ *  (`tasks/gap-ac991-cadence-bypass-consumed-by-value.md`). The same shape applied to the producer
+ *  bypass: a repeatedly-declared stale sha was one signature.
+ *
+ *  The event is the carrier's own `runId` — WHICH run wrote these bytes. ⛔ This does not bind the
+ *  carrier's `runId` to anything (that is AC-1007's ruling space: this module only READS it, exactly
+ *  as the freshness reading reads `generatedAt`). `<generatedAt>` is the fallback for a carrier that
+ *  names no run, and `""` for one that names neither: an unidentifiable observation then degrades to
+ *  the OLD once-per-window bound (safe — no per-round duty cycle) and never to 「never armed」. */
+function carrierEventIdentity(before: CarrierReading): string {
+  return before.runId ?? before.generatedAt ?? "";
+}
 
 /** Record the observation this routine ACTED ON (one read-modify-write, both keys).
  *  ⛔ Only ever called with a carrier that LANDED (see `recordSettledBypasses`): the signature claims
@@ -834,13 +859,23 @@ export async function runReportRefresh(opts: ReportRefreshRunOptions): Promise<F
   const lastRunPath = lastRunPathOf(opts);
   const lastMap = readLastRunMap(lastRunPath);
   const last = Number(lastMap[ROUTINE_NAME]);
-  const cadenceSignature = cadenceForces ? String(before.refreshIntervalMinutes) : null;
+  //    ⚠️ The signature is `value@EVENT`, ⛔ NOT the value alone: the value repeats (every one-shot
+  //    run writes `null`), so a value-only signature let the FIRST overwrite consume the bypass for
+  //    the whole window and every later one-shot was invisible to this reader — the 720m window in
+  //    `tasks/gap-ac991-cadence-bypass-consumed-by-value.md`. See `carrierEventIdentity`.
+  const cadenceSignature = cadenceForces
+    ? `${String(before.refreshIntervalMinutes)}@${carrierEventIdentity(before)}`
+    : null;
   const cadenceBypassesWindow =
     cadenceSignature !== null && String(lastMap[CADENCE_ATTEMPT_KEY] ?? "") !== cadenceSignature;
   // AC-1012: the producer identity is the SECOND state-change bypass (same once-per-observation
   // discipline). Waiting out the interval would leave a carrier written by an older producer
   // published as live for up to the whole interval — the exact window AC-1012 closes.
-  const producerSignature = producerForces ? String(before.producerSha) : null;
+  //    Same event-identity rule as the cadence bypass: a stale producer sha can be declared again
+  //    and again by a newer write, and the VALUE alone would let the first observation eat the window.
+  const producerSignature = producerForces
+    ? `${String(before.producerSha)}@${carrierEventIdentity(before)}`
+    : null;
   const producerBypassesWindow =
     producerSignature !== null && String(lastMap[PRODUCER_ATTEMPT_KEY] ?? "") !== producerSignature;
   if (

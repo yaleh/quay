@@ -421,6 +421,121 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
   assert.equal(next.value.action, "current", `the bypass must be once per observation; got ${next.value.action}: ${next.reason}`);
 });
 
+// ── H2/H3: the bypass signature is an EVENT, not a VALUE (gap-ac991-cadence-bypass-consumed-by-value)
+//
+// THE DEFECT these arms exist for (measured 2026-12-21): `cadenceSignature`/`producerSignature` were
+// `String(<value>)`, so the signature could not tell 「this carrier declares no cadence」 from 「the
+// Nth one-shot run just rewrote it the same way」. The FIRST one-shot overwrite consumed the bypass
+// (`.quay/routine-last-run.json` held `"report-refresh@cadence@attempt": "null"` since
+// 2026-12-20T09:36:59Z), every later one-shot was invisible to the reader, and the producer kept
+// evaluating — `forceDueRoutines:["report-refresh"]` in its own Fact — while the undeclared carrier
+// stayed published for the whole 720m window. ⇒ the signature must include WHICH WRITE was observed
+// (the carrier's own `runId`), so each distinct overwrite arms the bypass exactly once.
+
+/** Install a ONE-SHOT carrier through the real prepare+execute path — the shape a manual
+ *  `quay report run` leaves behind: `evaluated:true`, a real `runId`, and NO declared cadence
+ *  (`refreshIntervalMinutes:null`, AC-991's 「not a standing producer」 reading). Returns the bytes
+ *  it wrote, so a test can re-materialise the SAME event and prove it does not re-arm. */
+async function installOneShotCarrier(root) {
+  const { prepareReportRun, executeReportRun, resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-service.ts"));
+  const ns = resolveExtractionNamespace(root);
+  const prepared = prepareReportRun({
+    root,
+    tasks: fixtureTasks(root),
+    provider: "native",
+    namespace: ns.namespace,
+    execution: "inline",
+  });
+  await executeReportRun({ root, runId: prepared.runId });
+  const read = readGoalCarrier(root);
+  assert.equal(read.state, "ok", `precondition: the one-shot carrier must be readable; got ${read.state}: ${read.reason ?? ""}`);
+  assert.equal(read.carrier.refreshIntervalMinutes, null, "precondition: a one-shot run declares no cadence");
+  assert.equal(read.carrier.runId, prepared.runId, "precondition: the carrier names the one-shot run that wrote it");
+  return { runId: prepared.runId, bytes: fs.readFileSync(path.join(root, CARRIER_REL), "utf8") };
+}
+
+test("H2 — each DIFFERENT one-shot overwrite re-arms the cadence bypass; the SAME write does not", async () => {
+  const root = makeWorkspace();
+  const { entry } = table(root);
+
+  // Round 1 — the routine installs its OWN carrier (declares 720). Read the run it names: that is
+  // the event identity the next observations must be told apart from.
+  const first = (await entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: ${first.reason}`);
+  assert.equal(first.value.action, "refreshed", `precondition: ${first.reason}`);
+  const routineRunId = readGoalCarrier(root).carrier.runId;
+  assert.equal(readGoalCarrier(root).carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES);
+
+  // …then a one-shot run overwrites it with the production defect's exact shape (null cadence).
+  const shot1 = await installOneShotCarrier(root);
+  assert.notEqual(shot1.runId, routineRunId, "a one-shot run must be a DIFFERENT event from the routine's own run");
+
+  const second = (await entry.run())[0];
+  assert.equal(second.value.action, "refreshed",
+    `a one-shot overwrite (runId ${shot1.runId}) must arm the cadence bypass; got ${second.value.action}: ${second.reason}`);
+  assert.equal(readGoalCarrier(root).carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "the round that ran is what writes the mechanism's cadence back");
+
+  // A SECOND one-shot overwrite — a different event, the SAME value (`null`). Pre-fix the signature
+  // was `"null"` for both, the first overwrite consumed it, and this round answered `not-due` for
+  // the rest of the 720m window (the measured production symptom).
+  const shot2 = await installOneShotCarrier(root);
+  assert.notEqual(shot2.runId, shot1.runId, "precondition: two distinct one-shot runs");
+  const third = (await entry.run())[0];
+  assert.equal(third.value.action, "refreshed",
+    `a SECOND distinct one-shot overwrite (runId ${shot2.runId}) must re-arm the bypass — a value-only signature lets the first write consume the whole window; got ${third.value.action}: ${third.reason}`);
+
+  // …and the SAME write does not re-arm it: re-materialise the exact bytes shot2 left (same runId,
+  // same null cadence) and the round is `not-due` (the durable window is fresh) — no self-excited
+  // per-round duty cycle, which is the bound the once-per-observation signature exists for.
+  fs.writeFileSync(path.join(root, CARRIER_REL), shot2.bytes, "utf8");
+  const repeat = (await entry.run())[0];
+  assert.equal(repeat.value.action, "not-due",
+    `the SAME write (runId ${shot2.runId}) must not re-arm the bypass; got ${repeat.value.action}: ${repeat.reason}`);
+});
+
+test("H3 — the producer-identity bypass is per WRITE too: a repeatedly-declared stale sha re-arms on a new run", async () => {
+  const root = makeWorkspace();
+  const { entry } = table(root);
+  const first = (await entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: ${first.reason}`);
+  const file = path.join(root, CARRIER_REL);
+  const pristine = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(pristine.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES, "precondition: the routine's own cadence, so ONLY the producer bypass can make a round due");
+
+  // An OLDER producer wrote this carrier: the same stale sha, but WHICH write it is differs.
+  const staleSha = "c".repeat(40);
+  assert.notEqual(staleSha, onDiskProducerSha(root));
+  const writeStale = (runId) => {
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...pristine, runId, producerBinding: { ...pristine.producerBinding, producerSha: staleSha } }, null, 1),
+      "utf8",
+    );
+    return { runId, bytes: fs.readFileSync(file, "utf8") };
+  };
+
+  const event1 = writeStale("rep-stale-event-1");
+  const roundAfter1 = (await entry.run())[0];
+  assert.equal(roundAfter1.value.action, "refreshed",
+    `the stale producer (runId ${event1.runId}) must bypass the window; got ${roundAfter1.value.action}: ${roundAfter1.reason}`);
+  assert.equal(readGoalCarrier(root).producerBindingState, "bound");
+
+  // The SAME stale sha, written again by a DIFFERENT run: pre-fix `producerSignature` was the sha
+  // alone, so the first observation consumed the bypass for a whole interval.
+  const event2 = writeStale("rep-stale-event-2");
+  const roundAfter2 = (await entry.run())[0];
+  assert.equal(roundAfter2.value.action, "refreshed",
+    `a SECOND write declaring the same stale sha (runId ${event2.runId}) must re-arm the producer bypass; got ${roundAfter2.value.action}: ${roundAfter2.reason}`);
+
+  // …and re-materialising the SAME write a third time does not re-arm it (the once-per-observation
+  // bound survives): the interval gate answers `not-due`.
+  fs.writeFileSync(file, event2.bytes, "utf8");
+  const repeat = (await entry.run())[0];
+  assert.equal(repeat.value.action, "not-due",
+    `the SAME producer observation (runId ${event2.runId}) must not re-arm the bypass; got ${repeat.value.action}: ${repeat.reason}`);
+});
+
 // ── K: the SECOND due clock (gap-meta-buildreportrefreshroutine) ────────────────────────────────
 // The two state-change bypasses above live INSIDE the round; the driver only calls `run()` when the
 // pure interval says due. So a legacy/unbound carrier was observable on disk in the very next round
