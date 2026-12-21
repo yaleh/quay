@@ -3,7 +3,7 @@ id: gap-goal926-attempt-identity-propagation
 title: GOAL-926 AC-1034｜把每次执行的 attempt identity（attemptId + Claim admissionToken
   + generation）从 admission 贯穿 dispatch 记录 / worker result / fan-in，且不让 Driver
   runId 顶替它
-status: todo
+status: ready
 labels:
   - gap
   - test
