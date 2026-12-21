@@ -171,8 +171,9 @@ usage.actual=null is not a finite number — no actual token reading exists
 
 ## Blocker
 
-**2026-12-21T18:48:15.961Z — worker 未落地（exited-not-landed）**
+**2026-12-21T18:58:45.225Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: suite never started (0/1249 files) — static-check red — failed checkers: sh-census-check(exit=1) (0 tests executed) — static gate failed closed on sh-census-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-goal920-production-model-latest-carrier~wk-prod-anchor~1797878309535-bef901.log
+- 未落地原因：step=merge-develop: Auto-merging tasks/gap-goal920-production-model-latest-carrier.md
+CONFLICT (content): Merge conflict in tasks/gap-goal920-production-model-latest-carrier.md
+Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
-- session_id：a814703b-7cbf-49ac-8ea8-b56b953f05f4
