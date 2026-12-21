@@ -124,3 +124,15 @@ reasons[5]:
 - `ac1004-criterion.sh` — 本轮抽取出的判据逐字文本（便于 diff 下一轮是否被改动）
 - `ac1004-criterion-dhoisted.sh` — 诊断副本（仅 `const D` 提块外，断言未动）
 - `ac1-dependency-run-reading.txt`、`ac4-*.txt`、`ac989-carrier-*.json`、`ac3-criterion-run.*` — 原始读数
+
+## 权威判据读数（`goal_gate`，2026-12-21T17:45Z，本轮 deterministic refresh **之后**）
+
+| AC | verdict | 逐字 reason |
+|---|---|---|
+| `AC-989` | `pass` | `acceptance passed (exit 0)` |
+| `AC-1004` | `fail` | `acceptance failed (exit 1) — [eval]:60 … ReferenceError: D is not defined` |
+
+⚠️ 这两条是本轮**改动了生产 `.quay/report-goal-920.json`**（deterministic refresh 重写了载体）之后的读数：
+AC-989 仍 `pass` ⇒ 该重写没有回归 AC-989（它的判据读 `maintenance/report/delivery.cli|mcp|webUi`，
+**不读** `delivery.latestPointer`）；AC-1004 仍 `fail` 且 reason 就是本文档 AC3 那一节的作用域缺陷，
+⇒ **不是本轮刷新造成的红**，刷新前后同一条 `ReferenceError`。
