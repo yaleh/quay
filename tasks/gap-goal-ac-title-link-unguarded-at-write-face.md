@@ -1,7 +1,7 @@
 ---
 id: gap-goal-ac-title-link-unguarded-at-write-face
 title: AC-1001 二次复发：标题点名 ACTIVE AC 的新任务在写入创建时无人判定 goal_ac（判定没落在每个生产者必经的那一点上）
-status: todo
+status: ready
 labels:
   - gap
   - defect
