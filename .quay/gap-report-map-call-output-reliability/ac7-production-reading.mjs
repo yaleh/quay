@@ -27,9 +27,17 @@ if (!runId) {
   process.exit(2);
 }
 const manifest = JSON.parse(fs.readFileSync(path.join(runsDir, runId, "run.json"), "utf8"));
-const reportId = manifest.reportId;
-const reportPath = reportId ? path.join(ROOT, ".quay", "reports", "reports", `${reportId.replace(/^report:/, "")}.json`) : null;
-const report = reportPath && fs.existsSync(reportPath) ? JSON.parse(fs.readFileSync(reportPath, "utf8")) : null;
+// The IMMUTABLE report lives beside its run manifest: `reportFilePath(root, runId)` =
+// `<runsDir>/<runId>/report.json` (packages/quay/src/report/report-run-store.ts:352) — NOT a
+// content-addressed file under a separate `reports/` dir. Reading the wrong path made this script
+// report `modelSynthesis=null` for a succeeded run (a false red on the very reading it exists for).
+const reportPath = path.join(runsDir, runId, "report.json");
+const report = fs.existsSync(reportPath) ? JSON.parse(fs.readFileSync(reportPath, "utf8")) : null;
+const reportId = manifest.reportId ?? report?.reportId ?? null;
+if (reportId !== null && report !== null && report.reportId !== reportId) {
+  process.stderr.write(`ac7: ${reportPath} is report ${report.reportId}, but the run manifest points at ${reportId}\n`);
+  process.exit(2);
+}
 
 const mapAttention = (manifest.modelCalls ?? []).filter((c) => c.kind === "map" && c.status !== "ok");
 const ms = report?.modelSynthesis ?? null;
