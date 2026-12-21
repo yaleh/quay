@@ -123,7 +123,7 @@ AC1 OK: 65 / 14 / 21.5% and shapes 6 / 3 / 3 / 2 recomputed from the production 
 
 ## Blocker
 
-**2026-12-21T12:30:11.367Z — worker 未落地（exited-not-landed）**
+**2026-12-21T13:27:33.657Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（checked 0/7，剩余未勾 7）——续做只需验证并勾选 AC
+- 未落地原因：AC 未全勾（checked 6/7，剩余未勾 1）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
