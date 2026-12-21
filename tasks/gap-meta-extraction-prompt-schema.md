@@ -2,7 +2,7 @@
 id: gap-meta-extraction-prompt-schema
 title: Extraction prompt-schema constant is declared twice, so report validate
   can never evaluate a real report
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
