@@ -1,0 +1,403 @@
+// anchor-refresh-routine-inflight.test.mjs — tasks/gap-meta-deciderefreshdefer.
+//
+// WHY（本文件存在的理由）：AC-184 的自刷新推迟判据（`decideRefreshDefer`）过去只读
+// `.quay/worker-dispatch.json`。**例程轮**（quality / goal / meta 三个例程型 kind 的 `run()`）结构上
+// 不留 dispatch 记录 ⇒ 一次刷新会 stop 掉全部六个 kind loop，把在飞例程轮记成 abandon
+// （`drivers.goal.consecutiveFailedRounds=4`、`drivers.meta.lastRoundOutcome=stopped-mid-round`）。
+// 同类的 worker-round 半边早已被这条推迟修好；例程轮这一群仍在它之外（硬规则 5b）。
+//
+// 本文件的判据（逐条取假）：
+//   ① 纯函数：存在一条**在飞例程轮** ⇒ `state=deferred-routine`、`defer=true`，且读数**点名**
+//      `<kind>:<routine>`；同一条输入换成 residue（pid 已死）⇒ **不**推迟但计数照发；载体
+//      unreadable/malformed ⇒ 独立取值 `routine-not-evaluated`；missing ⇒ not-applicable（不是
+//      「查过且确无」）；预算仍与 dispatch store **共用**同一个 `capMs` 窗口（⛔ 没有第二个字面量）。
+//   ② 载体：mark → read（live）→ clear → read（空）；别人的 pid 声明不被自己清掉。
+//   ③ 生产者：`runRoutineWithWatchdog`（三个 kind 共用的那一处）在例程 `run()` 期间留下声明、
+//      **例程自己结算**时清除；被调用方放弃的例程**不**清（它可能还在跑 —— 那正是会被孤儿化的东西）。
+//   ④ 集成：真 anchor reconcile —— 有在飞例程轮时**不**重启 anchor、日志点名该例程、`anchor.json` 的
+//      `refreshDeferred` 单列 `routineFileState` / `routines` / `routineStale`；负臂（pid 已死）⇒ 照旧刷新。
+//
+// ⚠️ 走**子进程 harness 直接 import 本 worktree 的 driver-anchor.ts**（与 driver-anchor.test.mjs 同法）：
+// `preferredAnchorKernel()` 优先主检出 ⇒ 经 `quay driver` 起的那条路结构上验不到本 worktree 对
+// driver-anchor.ts 的改动。
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { decideRefreshDefer, runAnchor } from "../scripts/driver-anchor.ts";
+import {
+  clearRoutineRoundInflight,
+  markRoutineRoundInflight,
+  readRoutineInflightClassified,
+  routineRoundInflightFile,
+} from "../scripts/driver-shared.ts";
+import { runResidentQualityGateLoop } from "../scripts/quality-gate-driver.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..", "..");
+const ANCHOR_SCRIPT = path.join(REPO_ROOT, "plugin", "scripts", "driver-anchor.ts");
+
+/** 一个结构上不存在的 pid（`pidAlive` ⇒ false ⇒ residue）。⛔ 不依赖 /proc 里恰好没有这个号。 */
+const DEAD_PID = Number.MAX_SAFE_INTEGER;
+
+// ── ① 纯函数 ──────────────────────────────────────────────────────────────────────────────────
+
+/** dispatch store 形状的读数（status ok，n 条 residue）。 */
+const storeReading = (n, deadline = 0) => ({
+  status: "ok",
+  fileState: "ok",
+  file: "/fixture/.quay/worker-dispatch.json",
+  entries: Array.from({ length: n }, (_, i) => ({
+    taskId: `t${i}`,
+    record: { timeoutDeadlineMs: deadline },
+    state: "residue",
+    schema: null,
+  })),
+  live: 0,
+  residue: n,
+});
+
+/** 例程在飞载体形状的读数。`liveNames` 非空 = 有在飞例程。 */
+const routineReading = (liveNames, { residue = 0, fileState = "ok" } = {}) => ({
+  status: "ok",
+  fileState,
+  file: "/fixture/.quay/routine-round-inflight.json",
+  entries: liveNames.map((key) => ({ key, record: null, state: "live" })),
+  live: liveNames.length,
+  residue,
+  liveNames,
+});
+
+test("AC1① — 在飞例程轮 ⇒ deferred-routine（点名该例程），dispatch store 单轴语义逐字不变", () => {
+  const now = 1_000_000;
+  // 正臂：store 空（即旧判据「无在飞 ⇒ 立即刷新」的输入），但有一条在飞例程轮。
+  const d = decideRefreshDefer({
+    reading: storeReading(0),
+    routine: routineReading(["quality:pool-quality-judge"]),
+    capMs: 5_000,
+    deferSinceMs: null,
+    nowMs: now,
+  });
+  assert.equal(d.defer, true, "有在飞例程轮 ⇒ **本趟不刷新**（正是本任务的修法）");
+  assert.equal(d.state, "deferred-routine", "结局是一个**独立取值**（⛔ 折成 deferred / no-inflight）");
+  assert.equal(d.deferSinceMs, now, "推迟窗口起点 = 第一次观察到在飞的那一趟");
+  assert.equal(d.remainingMs, 5_000, "预算来自 capMs（与 store 共用同一个窗口）");
+
+  // 负臂：同一份输入，pid 已死（residue）⇒ ⛔ 不推迟（承载者就是这个进程，pid 已死 = 它不在了）。
+  const residueOnly = decideRefreshDefer({
+    reading: storeReading(0),
+    routine: routineReading([], { residue: 3 }),
+    capMs: 5_000,
+    deferSinceMs: null,
+    nowMs: now,
+  });
+  assert.equal(residueOnly.defer, false, "residue ⛔ 不推迟");
+  assert.equal(residueOnly.state, "no-inflight", "两轴都评估过、确无在飞");
+
+  // 负臂：载体 missing = 本工作区没有这个生产者（not-applicable）⇒ 仍然按 store 单轴判定，但
+  // ⛔ 不得被读成「例程轴查过且确无」（那是 `routines: []` 的形状，见 ④ 的读数断言）。
+  const missing = decideRefreshDefer({
+    reading: storeReading(0),
+    routine: { ...routineReading([]), status: "not-evaluated", fileState: "missing" },
+    capMs: 5_000,
+    deferSinceMs: null,
+    nowMs: now,
+  });
+  assert.equal(missing.state, "no-inflight", "missing ≠ 读不懂：没有生产者不等于无法评估");
+  assert.equal(missing.defer, false);
+
+  // 读不懂 ⇒ 独立取值，且处置 = 继续刷新（与 store-not-evaluated 同口径）。
+  for (const fileState of ["unreadable", "malformed"]) {
+    const r = decideRefreshDefer({
+      reading: storeReading(0),
+      routine: { ...routineReading([]), status: "not-evaluated", fileState },
+      capMs: 5_000,
+      deferSinceMs: null,
+      nowMs: now,
+    });
+    assert.equal(r.state, "routine-not-evaluated", `${fileState}: 读不懂必须是一个独立取值（硬规则 3b）`);
+    assert.equal(r.defer, false, `${fileState}: 处置 = 继续刷新`);
+  }
+
+  // 共用预算窗口：窗口起点不重置 ⇒ 剩余随墙钟递减；到期放行（接管兜底）——与 store 轴同一条算术。
+  assert.equal(
+    decideRefreshDefer({
+      reading: storeReading(0),
+      routine: routineReading(["meta:meta-round"]),
+      capMs: 5_000,
+      deferSinceMs: now,
+      nowMs: now + 1_200,
+    }).remainingMs,
+    3_800,
+    "例程轴与 store 轴共用同一个 cap 窗口（⛔ 每趟回满）",
+  );
+  const released = decideRefreshDefer({
+    reading: storeReading(0),
+    routine: routineReading(["meta:meta-round"]),
+    capMs: 5_000,
+    deferSinceMs: now,
+    nowMs: now + 5_000,
+  });
+  assert.equal(released.state, "released-budget", "预算到期 ⇒ 放行（接管兜底）");
+  assert.equal(released.defer, false);
+  // cap=0（或配置缺席）= 关闭推迟：⛔ 不报成 no-inflight（「没有在飞」是假话）。
+  assert.equal(
+    decideRefreshDefer({
+      reading: storeReading(0),
+      routine: routineReading(["goal:goal-round"]),
+      capMs: 0,
+      deferSinceMs: null,
+      nowMs: now,
+    }).state,
+    "released-budget",
+  );
+
+  // 既有 dispatch-store 单轴用例逐字保持：不给 `routine` ⇒ 旧语义（既有用例的调用形状）。
+  assert.equal(decideRefreshDefer({ reading: storeReading(0), capMs: 5_000, deferSinceMs: null, nowMs: now }).state, "no-inflight");
+  assert.equal(decideRefreshDefer({ reading: storeReading(1), capMs: 5_000, deferSinceMs: null, nowMs: now }).state, "deferred");
+
+  // store 读不懂 + 例程在飞 ⇒ 仍然推迟（在飞是一个**正**信号，⛔ 不因另一轴读不懂而放弃它）。
+  const storeMissing = decideRefreshDefer({
+    reading: { status: "not-evaluated", fileState: "missing", file: "/fixture/.quay/worker-dispatch.json", entries: [], live: 0, residue: 0 },
+    routine: routineReading(["quality:arch-review"]),
+    capMs: 5_000,
+    deferSinceMs: null,
+    nowMs: now,
+  });
+  assert.equal(storeMissing.state, "deferred-routine");
+  assert.equal(storeMissing.defer, true);
+});
+
+// ── ② 载体读写 ────────────────────────────────────────────────────────────────────────────────
+
+test("AC1② — 载体三态：mark→read(live)→clear→read(空)；missing/malformed 各自具名，别人的 pid 不被清", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "routine-inflight-carrier-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  // missing（从未写过）⇒ not-evaluated + fileState missing（⛔ 不是空表）。
+  const absent = readRoutineInflightClassified(root);
+  assert.equal(absent.status, "not-evaluated");
+  assert.equal(absent.fileState, "missing");
+  assert.deepEqual(absent.liveNames, []);
+
+  // mark ⇒ read：pid 是本测试进程（活着）⇒ live，且点名 `<kind>:<routine>`。
+  markRoutineRoundInflight(root, { kind: "quality", routine: "pool-quality-judge" });
+  const live = readRoutineInflightClassified(root);
+  assert.equal(live.status, "ok");
+  assert.equal(live.fileState, "ok");
+  assert.equal(live.live, 1);
+  assert.equal(live.residue, 0);
+  assert.deepEqual(live.liveNames, ["quality:pool-quality-judge"], "点名清单是判据的一部分（读数必须说出是哪条）");
+
+  // 幂等：同 (kind, routine, pid) 再 mark 一次 ⇒ 仍然只有 1 条（⛔ 每次调用都追加）。
+  markRoutineRoundInflight(root, { kind: "quality", routine: "pool-quality-judge" });
+  assert.equal(readRoutineInflightClassified(root).entries.length, 1, "同一声明重复写入必须幂等");
+
+  // 另一个进程的声明（不同 pid，已死）：⛔ 不被本进程的 clear 清掉。
+  markRoutineRoundInflight(root, { kind: "goal", routine: "goal-round", pid: DEAD_PID, startedAtMs: 1 });
+  const withStranger = readRoutineInflightClassified(root);
+  assert.equal(withStranger.live, 1, "活的那条仍活着");
+  assert.equal(withStranger.residue, 1, "别的进程（pid 已死）那条 = residue");
+
+  // clear 只清自己那条。
+  clearRoutineRoundInflight(root, { kind: "quality", routine: "pool-quality-judge" });
+  const afterClear = readRoutineInflightClassified(root);
+  assert.deepEqual(afterClear.liveNames, [], "自己的声明被清掉");
+  assert.equal(afterClear.residue, 1, "别人的声明仍在（⛔ 不误清）");
+
+  // malformed ⇒ not-evaluated + 具名成因（⛔ 折成空表）。
+  fs.writeFileSync(routineRoundInflightFile(root), "{ not json", "utf8");
+  const malformed = readRoutineInflightClassified(root);
+  assert.equal(malformed.status, "not-evaluated");
+  assert.equal(malformed.fileState, "malformed");
+});
+
+// ── ③ 生产者（三个例程型 kind 共用的那一处）────────────────────────────────────────────────────
+
+test("AC1③ — 例程 `run()` 期间载体有声明；例程自己结算后被清除（循环体内实测）", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "routine-inflight-producer-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const roundLog = path.join(root, "quality-round.jsonl");
+  const during = [];
+  const code = await runResidentQualityGateLoop({
+    root, intervalMs: 1, once: true, maxRounds: null, roundLogFile: roundLog,
+    runId: "routine-inflight-producer", json: false, kind: "goal",
+    routines: [{
+      name: "fixture-routine",
+      schedule: { kind: "interval", minutes: 0 },
+      run: async () => {
+        const r = readRoutineInflightClassified(root);
+        during.push({ status: r.status, liveNames: r.liveNames });
+        return [{ name: "fixture-routine", value: { ok: true }, state: "verified" }];
+      },
+    }],
+    routineWatchdogMs: 60_000,
+  });
+  assert.equal(code, 0, "一轮跑完正常退出");
+  assert.equal(during.length, 1);
+  assert.equal(during[0].status, "ok", "例程体内就能读到载体（声明在 `run()` **之前**写下）");
+  assert.deepEqual(during[0].liveNames, ["goal:fixture-routine"], "声明点名 kind 与 routine（生产路径实测）");
+  assert.deepEqual(readRoutineInflightClassified(root).liveNames, [], "例程自己结算后 ⇒ 声明被清除");
+});
+
+test("AC1③负臂 — 被调用方放弃的例程**不**清声明（它可能还在跑，正是会被孤儿化的那个）", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "routine-inflight-abandoned-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const roundLog = path.join(root, "quality-round.jsonl");
+  // 永不 settle 的例程 + 小看门狗 ⇒ 调用方放弃这一条例程（例程本身仍在飞）。
+  const code = await runResidentQualityGateLoop({
+    root, intervalMs: 1, once: true, maxRounds: null, roundLogFile: roundLog,
+    runId: "routine-inflight-abandoned", json: false, kind: "meta",
+    routines: [{
+      name: "never-returns",
+      schedule: { kind: "interval", minutes: 0 },
+      run: () => new Promise(() => {}),
+    }],
+    routineWatchdogMs: 50,
+    stopGraceMs: 0,
+  });
+  assert.equal(code, 0, "看门狗兜底后循环应退出 0");
+  const after = readRoutineInflightClassified(root);
+  assert.deepEqual(
+    after.liveNames, ["meta:never-returns"],
+    "被放弃的例程可能还在跑 ⇒ 声明必须继续在盘上（⛔ 在「调用方放弃」时清 —— 那会让自刷新又看不见它）",
+  );
+});
+
+// ── ④ 集成：真 anchor reconcile ───────────────────────────────────────────────────────────────
+
+/** 夹具根：`.quay/` + 只有 drivers.yml 的假 `plugin/scripts`（QUAY_PLUGIN_ROOT 指过去 ⇒ 自刷新的真实
+ *  两条支路都不成立，判定只来自注入的 selfRefresh 缝）。 */
+function makeFixtureRoot(tag, capMs) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `anchor-routine-${tag}-`));
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.mkdirSync(path.join(root, "plugin", "scripts"), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, "plugin", "scripts", "drivers.yml"),
+    `version: 1\nanchor:\n  refresh_defer_max_ms: ${capMs}\n`,
+    "utf8",
+  );
+  return root;
+}
+
+function writeHarness(root) {
+  const file = path.join(root, "defer-harness.mjs");
+  fs.writeFileSync(
+    file,
+    `import fs from "node:fs";
+import path from "node:path";
+import { runAnchor } from ${JSON.stringify(ANCHOR_SCRIPT)};
+
+const root = process.argv[2];
+const stateFile = path.join(root, ".quay", "anchor.json");
+const snapshot = () => {
+  try { fs.copyFileSync(stateFile, path.join(root, ".quay", "refresh-state-at-spawn.json")); } catch {}
+};
+const code = await runAnchor({
+  root,
+  kinds: ["outer"],
+  reconcileMs: 30,
+  restartDelaySecs: 1,
+  maxReconcilePasses: 20,
+  logFile: path.join(root, ".quay", "anchor.log"),
+  invokeKind: async () => 0,
+  selfRefresh: {
+    stale: () => true,
+    spawnReplacement: () => {
+      snapshot();
+      fs.writeFileSync(path.join(root, ".quay", "replacement-called"), String(Date.now()), "utf8");
+      return { pid: process.pid, error: null };
+    },
+  },
+});
+process.exit(code);
+`,
+    "utf8",
+  );
+  return file;
+}
+
+function runHarness(root, harnessFile) {
+  return new Promise((resolve) => {
+    const seen = new Map();
+    const timer = setInterval(() => {
+      try {
+        const j = JSON.parse(fs.readFileSync(path.join(root, ".quay", "anchor.json"), "utf8"));
+        const r = j.refreshDeferred;
+        if (r && typeof r.state === "string" && !seen.has(r.state)) seen.set(r.state, r);
+      } catch { /* 尚未写出 / 已删除 */ }
+    }, 15);
+    const child = spawn(process.execPath, ["--no-warnings", "--experimental-strip-types", harnessFile, root], {
+      stdio: ["ignore", "ignore", "pipe"],
+      env: { ...process.env, QUAY_PLUGIN_ROOT: path.join(root, "plugin"), QUAY_ANCHOR_SHUTDOWN_GRACE_MS: "300" },
+    });
+    let stderr = "";
+    child.stderr.on("data", (d) => { stderr += String(d); });
+    child.once("exit", (code) => {
+      clearInterval(timer);
+      const logFile = path.join(root, ".quay", "anchor.log");
+      const log = fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "";
+      resolve({ code, stderr, log, seen });
+    });
+  });
+}
+
+const replacementCalled = (root) => fs.existsSync(path.join(root, ".quay", "replacement-called"));
+
+test("AC1④ — 在飞例程轮 ⇒ 本趟不重启 anchor、日志点名该例程、anchor.json 单列 routine 读数", async (t) => {
+  const root = makeFixtureRoot("deferred", 60_000);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // 声明由**本测试进程**承载（活着）⇒ 分类为 live。⛔ 不依赖 /proc 里恰好有某个 worker。
+  fs.writeFileSync(
+    routineRoundInflightFile(root),
+    JSON.stringify({
+      schema: "routine-round-inflight/v1",
+      entries: [{ kind: "quality", routine: "fixture-routine", pid: process.pid, startedAtMs: Date.now() }],
+    }, null, 2),
+    "utf8",
+  );
+  const r = await runHarness(root, writeHarness(root));
+  assert.equal(r.code, 0, `anchor exits cleanly (stderr: ${r.stderr})`);
+  assert.ok(!replacementCalled(root), "有在飞例程轮 ⇒ 本趟⛔ 不刷新（正是本任务的修法）");
+  assert.doesNotMatch(r.log, /restarting anchor/, "推迟的趟⛔ 不得出现 `restarting anchor`");
+  assert.match(
+    r.log,
+    /AC-184 self-refresh DEFERRED — 1 routine round\(s\) in flight \[quality:fixture-routine\]/,
+    `日志必须**点名**该例程——实得: ${r.log.split("\n").filter((l) => /DEFERRED/.test(l)).join(" | ")}`,
+  );
+  const reading = r.seen.get("deferred-routine");
+  assert.ok(reading, `anchor.json 必须发布 refreshDeferred=deferred-routine（实得 ${[...r.seen.keys()].join(",")}）`);
+  assert.deepEqual(reading.routines, ["quality:fixture-routine"], "读数点名在飞的例程（⛔ 只给一个计数）");
+  assert.equal(reading.routineFileState, "ok", "载体被评估过（⛔ 与 missing / not-evaluated 同形）");
+  assert.equal(reading.routineStale, 0, "没有残留声明");
+  assert.equal(reading.capMs, 60_000, "预算来自 drivers.yml（⛔ 代码里没有第二个字面量）");
+  assert.ok(reading.remainingMs > 0, `推迟窗内剩余预算 > 0（实得 ${reading.remainingMs}）`);
+});
+
+test("AC1④负臂 — 声明是 residue（pid 已死）⇒ 照旧刷新，但计数照发（判据能取假）", async (t) => {
+  const root = makeFixtureRoot("residue", 60_000);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(
+    routineRoundInflightFile(root),
+    JSON.stringify({
+      schema: "routine-round-inflight/v1",
+      entries: [{ kind: "quality", routine: "fixture-routine", pid: DEAD_PID, startedAtMs: 1 }],
+    }, null, 2),
+    "utf8",
+  );
+  // dispatch store 显式写成空表 ⇒ 两轴都**评估过**，读数的「无在飞」才不是靠缺文件推出来的。
+  fs.writeFileSync(path.join(root, ".quay", "worker-dispatch.json"), "{}\n", "utf8");
+  const r = await runHarness(root, writeHarness(root));
+  assert.equal(r.code, 0, `anchor exits cleanly (stderr: ${r.stderr})`);
+  assert.ok(replacementCalled(root), "pid 已死 = 承载者不在了 ⇒ 刷新照常发生（⛔ 把残留当成在飞）");
+  assert.match(r.log, /restarting anchor \(AC-184 self-refresh/, "既有刷新路径逐字仍在");
+  assert.doesNotMatch(r.log, /routine round\(s\) in flight/, "residue ⛔ 不得被报成在飞");
+  const reading = r.seen.get("no-inflight");
+  assert.ok(reading, `读数应为 no-inflight（实得 ${[...r.seen.keys()].join(",")}）`);
+  assert.deepEqual(reading.routines, [], "评估过、确无在飞 ⇒ 空数组（⛔ null：null 是「没评估」）");
+  assert.equal(reading.routineStale, 1, "残留计数照发（readers 能区分「没有」与「有残骸」）");
+});
