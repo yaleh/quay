@@ -121,9 +121,12 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
       **and is not body-PARKED** (`parked:false` — a line-start `**PARKED**` marker excludes it from
       the dispatch pool while leaving its frontmatter `status` untouched, so a status-only reader
       would call a carrier that will never be dispatched a live worker), i.e. the task→worker
-      pipeline really is on it — `handler.taskId` then names that task. With no
-      such live task (none declares this AC, or the linked one is `done`/`superseded`/`needs-human`,
-      or it is body-PARKED), it stays `none` — the real escapes are landing the work that makes the
+      pipeline really is on it — `handler.taskId` then names that task. When the linked task is
+      `needs-human` instead, the handler is a PERSON and `handler.state` is `parked`, with
+      `handler.carrier` naming that task (⛔ this is NOT `absent`: "nobody owns this AC" and "an
+      adjudication is waiting on a named task" are opposite dispositions). With no linked task
+      (none declares this AC, or the linked one is `done`/`superseded`, or it is body-PARKED), it
+      stays `none` — the real escapes are landing the work that makes the
       criterion pass, or a PERSON re-scoping / retiring the AC (for a PARKED carrier: unparking it). ⛔
       `achieved-but-superseder-unmet` is `none` for the same
       kind of reason: re-gating the superseder does not LAND it — the goal-driver cannot do that.
@@ -131,12 +134,17 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
       person retiring the old AC. Do not read `handler.kind: none` as "nobody cares".
     - `handler.state` — one of: `healthy` (the handler is present AND running), `stalled` (present
       but NOT running — driver process dead / carrier stale), `absent` (no such handler exists),
-      `unreadable` (the driver aliveness — or, for `active-but-failing`, the AC→task link reading —
-      could not be read). ⛔ `absent` ≠ `unreadable`: "there is none" and "I could not tell" are
-      different, and call for different responses.
+      `parked` (the handler is a PERSON, and the task named by `handler.carrier` is `needs-human` —
+      a ruling is waiting on that task), `unreadable` (the driver aliveness — or, for
+      `active-but-failing`, the AC→task link reading — could not be read). ⛔ `absent` ≠
+      `unreadable` ≠ `parked`: "there is none", "I could not tell" and "someone must rule on the
+      named carrier" are different, and call for different responses.
     - `handler.taskId` — present ONLY when the handler was proven by the `goalAcTasks` reading (a
       task with `goal_ac: <this AC>` in `todo`/`ready`). It names the task the worker pipeline is
       executing, so a `stalled` conclusion can name it instead of concluding "nobody owns this AC".
+    - `handler.carrier` — `{taskId, status}` present ONLY when `handler.state` is `parked`: it names
+      the `needs-human` task that this AC is parked on. That task is who to point at — ⛔ not "the
+      AC has no owner", and ⛔ not a candidate for refiling (the same task already exists).
 - `goalAcTasks` — the AC→task links read from `tasks/*.md`'s top-level `goal_ac`: each row is
   `{ac, taskId, status, blockingDeps, parked}` (`status` is the task's own flow state, not the AC's;
   `parked` is the same body-marker judgment the dispatch pool excludes carriers by — a line-start
@@ -149,9 +157,11 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   the task store could NOT be read — in that case no conclusion about ownership may be drawn from a
   *missing* row, because absence of a reading is not evidence of absence. This reading is what makes
   `active-but-failing`'s `handler.kind` decidable: a linked task in `todo`/`ready` with
-  `parked:false` ⇒ `worker`; a linked task in `done`/`superseded`/`needs-human`, or `parked:true`
+  `parked:false` ⇒ `worker`; a linked task in `needs-human` ⇒ `handler.state: parked` +
+  `handler.carrier` naming it (the handler is a PERSON — ⛔ not `absent` and ⛔ not `worker`); a
+  linked task in `done`/`superseded`, or `parked:true`
   (a parking marker does NOT change `status`, but it does keep the carrier out of the dispatch pool,
-  so it will not land work), or no link at all ⇒ `none`; an unreadable link
+  so it will not land work), or no link at all ⇒ `none`/`absent`; an unreadable link
   store ⇒ `handler.state: unreadable` (⛔ never `absent`). `blockingDeps` is the answer to "why is a
   goal-linked carrier still sitting in `todo`/`ready`?" — a non-empty list NAMES the unmet
   prerequisite(s), so never write "cannot determine why it was not selected" when this list is
@@ -393,6 +403,13 @@ YOUR TWO OUTPUTS:
    - `handler.state === "absent"` → NO mechanism owns this divergence. THIS is the true divergence
      (its etymology) — escalate it (`proposals` / `autoDrive` / `decisions` as the reading
      warrants), because nobody is going to come fix it.
+   - `handler.state === "parked"` → the handler is a PERSON, and the task is already named:
+     `handler.carrier.taskId` (a `needs-human` task carrying `goal_ac: <this AC>`). ⛔ Do NOT say
+     "nobody owns this AC" — that is `absent`, the opposite disposition. ⛔ Do NOT re-file a task for
+     it (the carrier IS that task; a second one adds nothing). The only thing to report — if you
+     report at all — is the outstanding RULING on that carrier, naming it by id, and only when this
+     round's readings actually change what a person would decide; a repeat (`repeatCount ≥ 1`) with
+     no new reading is exactly the loop this state exists to stop (AC-1004: 44 rounds, AC-1020: 38).
    - `handler.state === "unreadable"` → you cannot tell whether a handler exists. Say THAT
      ("drivers reading unreadable", or for `active-but-failing` "`goalAcTasks` unreadable — the task
      store could not be read"), ⛔ do NOT treat it as `absent` — do not escalate on a reading
@@ -403,7 +420,8 @@ YOUR TWO OUTPUTS:
    work the criterion waits for, so a healthy worker pipeline is a real transient window — ⛔ do NOT
    emit a per-AC symptom and ⛔ do NOT re-file a task for an AC that already has one. If it is
    `stalled`, report the HANDLER (the worker driver being down), naming `handler.taskId`, ⛔ not each
-   AC. If there is no live linked task the kind is `none`/`absent` — escalate as usual.
+   AC. If there is no live linked task: `parked` when a `needs-human` carrier exists (name it),
+   `absent` only when there is no carrier at all — escalate that.
    EXCEPTION — `no-criterion`: its handler (`worker` — the task→worker pipeline) exists and may be
    healthy, but the fix needs an EXPLICIT trigger: a task must be filed to add the criterion. So
    `no-criterion` → file ONE task via `autoDrive` (the task that adds the criterion), ⛔ do NOT

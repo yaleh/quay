@@ -254,19 +254,32 @@ export type DivergenceKind =
    *  硬规则 3b：两者不同形，混用会把「量出来了、没兑现」伪装成「量不出来」。 */
   | "active-but-failing";
 
-/** 处理者的三态 + 「读不出」。⛔ 读不出 ≠ 不存在：读不懂不得与「合格」或其反面同形
- *  （硬规则 3b）。「不存在」是【确实没有处理者】，「读不出」是【读了但没读到】——两者处置相反
- *  （前者 escalate，后者不得 escalate）。 */
-export type DivergenceHandlerState = "healthy" | "stalled" | "absent" | "unreadable";
+/** 处理者的三态 + 「读不出」+「停在人手上」。⛔ 读不懂 ≠ 不存在 ≠ 停在人手上：三者处置相反
+ *  （硬规则 3b）。「不存在」是【确实没有处理者】（escalate），「读不出」是【读了但没读到】
+ *  （不得 escalate），「停在人手上」是【处理者是人、对象是一条具名的 needs-human 载体】
+ *  （不得报成「没人管」，也不得重复立一条同样的任务）。 */
+export type DivergenceHandlerState = "healthy" | "stalled" | "absent" | "unreadable" | "parked";
 
 /** 一条偏离的处理者信息（机械可算，由 drivers 读数派生，⛔ 非语义判断）。
- *  kind = 处理者标识（driver kind，或 "none"）；state = 三态 + unreadable。
+ *  kind = 处理者标识（driver kind，或 "none"）；state = 三态 + unreadable + parked。
  *  `taskId`：当处理者是 worker 流水线、且**由 `goal_ac` 链接**证实（不是猜）时，带上那条在办任务
- *  ——stalled 时 probe 需要点名的是它（⛔ 不是「AC 没人管」这种无对象结论）。 */
+ *  ——stalled 时 probe 需要点名的是它（⛔ 不是「AC 没人管」这种无对象结论）。
+ *  `carrier`：当该 AC 的 `goal_ac` 载体**停在 `needs-human`**（处理者是人，不是 driver）时，点名
+ *  那条载体（gap-meta-handlerstatefor）。⛔ 不写 `taskId`：那是 worker 流水线的对象，写成它会把
+ *  「人在等裁定」说成「worker 在办」（硬规则 3b 的同一类误读，换了个方向）。 */
 export interface DivergenceHandler {
   kind: string;
   state: DivergenceHandlerState;
   taskId?: string;
+  carrier?: DivergenceHandlerCarrier;
+}
+
+/** 把一条 AC 停在人手上的那条任务（`status: needs-human`），由 `goal_ac` 链接机械派生。
+ *  它是 probe 该点名的对象：重复报「这条 AC 没人管」而同一轮读数里就有这条载体，是本任务要消除的
+ *  第 44 轮空转（AC-1004 44 轮 / AC-1020 38 轮）。 */
+export interface DivergenceHandlerCarrier {
+  taskId: string;
+  status: string;
 }
 
 export interface Divergence {
@@ -743,6 +756,11 @@ export type GoalAcTasksReading =
  *  `GoalAcTaskLink.parked` 判定（gap-meta-handlerkindfor）。 */
 export const GOAL_AC_LIVE_TASK_STATUSES: readonly string[] = ["todo", "ready"];
 
+/** 「这条 AC 停在人手上」的载体状态（gap-meta-handlerstatefor）：`needs-human` 是 task schema 里
+ *  把工作**交给人**的那个终态 —— 它不是「在办」（处理者不是 worker 流水线），但也⛔ 不是
+ *  「没人管」（处理者是人，对象就是这条具名任务）。两者处置相反 ⇒ 必须在读数里分开取值。 */
+export const GOAL_AC_HUMAN_HELD_TASK_STATUS = "needs-human";
+
 /** 从 `tasks/*.md` 机械收集 AC→任务链接（顶层 `goal_ac`）+ 任务 status + **依赖阻塞读数**。
  *  解析走 task-schema 的 canonical parser（⛔ 本文件不写第二份 frontmatter 正则）。
  *  ⛔ 单个文件读不出/解析不了 ⇒ **整份读数标 evaluated:false**（部分缺席会把链接藏起来，
@@ -870,6 +888,9 @@ export const DIVERGENCE_HANDLER_KIND: Record<DivergenceKind, string> = {
   //   per-divergence routing in `attachDivergenceHandlers` upgrades it to "worker" only when a task
   //   with `goal_ac: <this AC>` is actually in a live status. ⛔ Keep this default at "none":
   //   assuming worker ownership without a link is exactly the "could not tell → it exists" failure.
+  //   ⚠️ 2026-12-21 (gap-meta-handlerstatefor): a link whose carrier is `needs-human` is neither
+  //   "worker" (it will not be dispatched) nor "absent" (a person IS on it) ⇒ that case is routed to
+  //   `state: "parked"` + `handler.carrier` by `handlerKindFor`. The default here stays "none".
   "active-but-failing": "none",
 };
 
@@ -893,23 +914,35 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
  *  **「在办」= status 在流动区间 ∧ 载体未被 body `**PARKED**` 标记**（gap-meta-handlerkindfor）：
  *  停放不改 frontmatter 的 status，但该载体已被派发池排除（`ready-pool-check.isParked`），
  *  它不是一条会落地的在办任务 ⇒ 报 `worker/healthy` 会把「没人会来落地」伪装成瞬态窗口。
+ *  **第三个取值 `carrier`**（gap-meta-handlerstatefor）：链接载体的 status 是 `needs-human` ⇒
+ *  处理者是人、对象是那条具名任务 ⇒ 返回 `carrier`（⛔ 既不落成 `none/absent`=「没人管」，
+ *  也不升级成 `worker`=「在办」——两者都是把「人还没裁定」读成别的处置）。
  *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。 */
 export function handlerKindFor(
   d: Divergence,
   goalAcTasks: GoalAcTaskLink[] | null | undefined,
-): { kind: string; taskId: string | null } {
+): { kind: string; taskId: string | null; carrier?: DivergenceHandlerCarrier } {
   const staticKind = DIVERGENCE_HANDLER_KIND[d.kind];
   if (d.kind !== "active-but-failing" || !Array.isArray(goalAcTasks)) return { kind: staticKind, taskId: null };
-  const live = goalAcTasks.find((l) =>
-    l && l.ac === d.id && GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true);
-  return live ? { kind: "worker", taskId: live.taskId } : { kind: "none", taskId: null };
+  const onAc = goalAcTasks.filter((l) => l && l.ac === d.id);
+  const live = onAc.find((l) => GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true);
+  if (live) return { kind: "worker", taskId: live.taskId };
+  // 载体停在 `needs-human` ⇒ 处理者是人，对象是这条具名任务（gap-meta-handlerstatefor）。
+  // ⛔ 不得落回 `none/absent`：那段读数是「确实没人管」⇒ probe 只能每轮重述「由人裁定」而说不出
+  // 对象是谁（AC-1004 已 44 轮、AC-1020 已 38 轮）——与本任务同一份读数里就有的载体同形被抹掉。
+  // ⛔ 也不得升级成 `worker`：needs-human 的载体不派发，说成 worker 会把「人还没裁定」伪装成在办。
+  const humanHeld = onAc.find((l) => l.status === GOAL_AC_HUMAN_HELD_TASK_STATUS);
+  return humanHeld
+    ? { kind: "none", taskId: null, carrier: { taskId: humanHeld.taskId, status: humanHeld.status } }
+    : { kind: "none", taskId: null };
 }
 
-/** 给每条偏离附上机械可算的处理者信息 handler = {kind, state}（纯函数，不改输入）。
+/** 给每条偏离附上机械可算的处理者信息 handler = {kind, state, [taskId], [carrier]}（纯函数，不改输入）。
  *  第三参数是 AC→任务链接读数（`collectGoalAcTasks` 的结果）：
- *   · 数组（可空）= 已读全 ⇒ 按链接升级 active-but-failing 的处理者；
+ *   · 数组（可空）= 已读全 ⇒ 按链接升级 active-but-failing 的处理者（在办 ⇒ worker；停在
+ *     `needs-human` ⇒ `state:"parked"` + 具名 `carrier`）；
  *   · `null` = 读不懂 ⇒ active-but-failing 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
- *     ⛔ 不冒充 absent =「确实没人管」）；
+ *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）；
  *   · `undefined` = 调用方未提供该维度（旧签名 / 不判链接的调用点）⇒ 静态映射，行为不变。 */
 export function attachDivergenceHandlers(
   divergences: Divergence[],
@@ -920,8 +953,12 @@ export function attachDivergenceHandlers(
     if (d.kind === "active-but-failing" && goalAcTasks === null) {
       return { ...d, handler: { kind: "none", state: "unreadable" as const } };
     }
-    const { kind, taskId } = handlerKindFor(d, goalAcTasks);
-    const handler: DivergenceHandler = { kind, state: handlerStateFor(kind, drivers) };
+    const { kind, taskId, carrier } = handlerKindFor(d, goalAcTasks);
+    // `parked` 不是 driver 活性的读数（处理者是人）⇒ ⛔ 不经过 handlerStateFor：那条函数回答
+    // 「这个 driver kind 在不在跑」，对「人在等裁定」只能答 absent，正是本任务要消除的误读。
+    const handler: DivergenceHandler = carrier
+      ? { kind, state: "parked", carrier }
+      : { kind, state: handlerStateFor(kind, drivers) };
     if (taskId !== null) handler.taskId = taskId;
     return { ...d, handler };
   });
