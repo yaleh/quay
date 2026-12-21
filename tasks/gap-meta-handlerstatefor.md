@@ -9,6 +9,7 @@ labels:
 parent: null
 children: []
 extra: {}
+goal_ac: AC-1004
 ---
 ## Finding
 本轮 readings 自相矛盾：divergences 里 AC-1004 / AC-1020 的 handler 是 {kind:'none',state:'absent'}（读作『没人管』），而同一份 goalAcTasks 给出它们的载体分别是 status: needs-human 的 gap-goal920-latest-promotion-model-citation-gate 与 gap-ac1020-coldstart-real-project-roots；handlerKindFor 只把 todo/ready 升级为 worker，needs-human 落回静态 none，于是 probe 每轮只能重复同一条『由人裁定』建议。
