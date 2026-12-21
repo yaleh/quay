@@ -1,7 +1,7 @@
 ---
 id: gap-goal925-suite-main-tail-accounting
 title: GOAL-925 suite main 之后的 scheduler tail 与 cleanup 分段审计
-status: ready
+status: done
 labels:
   - gap
   - investigation
