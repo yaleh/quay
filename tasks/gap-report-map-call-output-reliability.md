@@ -103,7 +103,7 @@ AC1 OK: 65 / 14 / 21.5% and shapes 6 / 3 / 3 / 2 recomputed from the production 
 
 **DoD4 — 零未测量阈值**：`dod4-promptchars-no-threshold.txt` 逐条列出 `promptChars` 的每一处命中，comparison-shaped（关系运算符 + 4 位以上字面量）命中数 = 0。
 
-**AC7 — 生产读数（真实模型，2026-12-22T00:27Z）**：run `rep-20261221T150526Z-9937f0`（生产 root `/data/home/yale/work/quay` 的 `.quay/reports/runs/rep-20261221T150526Z-9937f0/{run.json,report.json}`）。`node .quay/gap-report-map-call-output-reliability/ac7-production-reading.mjs --run rep-20261221T150526Z-9937f0` 退出 0 并打印 `AC7 OK`：
+**AC7 — 生产读数（真实模型，2026-12-21T16:27:05Z｜本地 2026-12-22 00:27）**：run `rep-20261221T150526Z-9937f0`（生产 root `/data/home/yale/work/quay` 的 `.quay/reports/runs/rep-20261221T150526Z-9937f0/{run.json,report.json}`）。`node .quay/gap-report-map-call-output-reliability/ac7-production-reading.mjs --run rep-20261221T150526Z-9937f0` 退出 0 并打印 `AC7 OK`：
 
 ```
 phase=succeeded  reportId=report:6da8d0d6cf70b96fe19fff3560cbace7b44276eb7c280f7a3507688711e64fea
@@ -114,7 +114,7 @@ snapshot.tasks=3698  report.items=12869  report.claims=168  durationMs=4897469
 
 **执行面（必须逐字记录）**：本次 run 由**修复后的代码**执行——任务 worktree 的 `packages/quay/bin/quay.ts`，且 `QUAY_PLUGIN_ROOT=<worktree>/plugin`。⚠️ 不设该 env 时 `core/plugin-root.ts` 的 worktree 重定位（constraint ①）会把 host 解析回主检出的**旧** `report-model-host.ts`：`rep-20261221T133316Z-79c39b` 的 `map:11` a2/a3 两次 `a claim entry has no unitId` 就是「新 adapter + 旧 host」偏移（旧 host 不认 `unitIndex`），读成产品缺陷会误诊。run 参数为预算而非长度阈值：`timeoutMs=900000, maxTurns=4, concurrency=4, retries=2, maxWallMs=7200000`。
 
-**失败→修复的逐条读数**（`run.json` 的 `modelCalls[]`，15 次非 ok 尝试；14 条被位置修复救回，0 条残留；`a2 promptChars` 恒比 a1 大 ≈500–720 字符 ⇒ 确实换了修复 prompt）：
+**失败→修复的逐条读数**（`run.json` 的 `modelCalls[]`：15 次非 ok 尝试分布在 14 个调用上，这 14 个调用最终全部 ok、0 条残留；除 `reduce:L2:1` 的超时重试外，每个失败调用的 a2 `promptChars` 都比 a1 大 ≈500–720 字符 ⇒ 确实换了修复 prompt）：
 
 | callId | a1 terminal | a1 promptChars | a2 status | a2 promptChars | a2 wallMs |
 |---|---|---|---|---|---|
