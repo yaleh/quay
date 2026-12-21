@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-93e10a2b
 title: "freshness-refresh: AC-239 shares the AC-238 evidence timestamp
   (2026-12-16T08:03:31Z, 112.65h old, d=178 of K=200) and has NO separate
   command — it is produced only by the same upg"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
