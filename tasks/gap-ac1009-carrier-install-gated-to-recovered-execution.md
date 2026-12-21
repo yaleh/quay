@@ -158,6 +158,11 @@ packages/quay/src/report/report-run-store.ts:1216      state: "not-recorded",
 **DoD 4 — 不碰判据**
 - `git diff --name-only HEAD -- goals/` ⇒ 0 行（worktree 内）；本任务未 tick 任何 goal/AC 状态，未改任一 criterion/expect；兄弟判据复跑读数见 AC5。
 
+**补记 — 硬规则 5b 的第四个同族面（2026-12-22，本轮 suite 红→绿）**
+- suite 红读数（fan-in 全量日志 `fan-in-suite-gap-ac1009-carrier-install-gated-to-recovered-execution~wk-prod-anchor~1797881063645-3e5f1c.log:11844-11862`）：`plugin/test/task-semantic-demand-assembly.test.mjs:308` 的 arm I —— `AssertionError [ERR_ASSERTION]: carrier must be readable — no report goal carrier at .quay/report-goal-920.json`（`actual: 'absent' !== expected: 'ok'`）。该臂在**普通 inline run** 之后直接读载体，正是本任务收紧的安装权所拒绝的形状（P3 已按同一改法处理的三个兄弟面之外的第四个）。
+- 改法（与 P3 完全一致，⛔ 未放宽任何闸门）：arm I 断言的是载体承载的 **serving 读数**（hit/miss/semanticCoverage/sections），不是「谁有权写载体」；改为在报告 run 成功之后用服务导出的**无闸原语** `buildGoalCarrier`+`writeGoalCarrier` 投影本次 run（参数与写相一致，快照按写相的方式从盘上回读），并在文件头与 `installCarrier()` 注释里点名「本臂不是普通 run 可安装载体的证据」——该负臂由 `goal920-carrier-install-gate.test.mjs` arm 1 承担。
+- 改后读数：`node --no-warnings --experimental-strip-types --test plugin/test/task-semantic-demand-assembly.test.mjs` ⇒ `ℹ tests 9 / ℹ pass 9 / ℹ fail 0`，含 `✔ I — after one demand-assembled round, a report run serves every section from the extraction cache`。
+
 ## Touches
 
 - packages/quay/src/report/report-service.ts
@@ -167,4 +172,13 @@ packages/quay/src/report/report-run-store.ts:1216      state: "not-recorded",
 - plugin/test/goal920-report-stale-namespace.test.mjs
 - plugin/test/report-refresh-routine.test.mjs
 - plugin/test/report-state-vocabulary.test.mjs
+- plugin/test/task-semantic-demand-assembly.test.mjs
 - tasks/gap-ac1009-carrier-install-gated-to-recovered-execution.md
+
+## Blocker
+
+**2026-12-21T19:33:46.780Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: carrier must be readable — no report goal carrier at .quay/report-goal-920.json [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/task-semantic-demand-assembly.test.mjs,plugin/test/task-semantic-demand-assembly.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：c1ebc63d-c655-46ad-9d96-b2af39285a09
