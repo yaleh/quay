@@ -2,7 +2,7 @@
 id: gap-task-read-authority-ref-batch-reread-per-page
 title: task_list 分页每页重读整店 develop blob（3698 任务实测 3.64s）：读面权威撤销了已 done
   的分页「与库大小无关」AC，且 blob-OID 缓存先例已存在
-status: todo
+status: ready
 labels:
   - gap
   - defect
