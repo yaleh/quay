@@ -49,15 +49,20 @@ const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT
 const { workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const {
   CARRIER_INSTALL_GATE_REASON,
-  GOAL_CARRIER_PRODUCER_REL,
   REPORT_CHECKPOINT_PHASE_ENV,
-  REPORT_GOAL_CARRIER_GOAL,
-  REPORT_GOAL_CARRIER_SCHEMA,
   executeReportRun,
   prepareReportRun,
-  readGoalCarrier,
   resumeReportRun,
 } = await import(mod("packages/quay/src/report/report-service.ts"));
+// The carrier schema + its producer binding live in the sibling module since `report-service.ts`
+// was split (GOAL-920 carrier half). Importing them from the service would be `undefined`, not a
+// load error — the arm would then fail with ERR_INVALID_ARG_TYPE instead of asserting its claim.
+const {
+  GOAL_CARRIER_PRODUCER_REL,
+  REPORT_GOAL_CARRIER_GOAL,
+  REPORT_GOAL_CARRIER_SCHEMA,
+  readGoalCarrier,
+} = await import(mod("packages/quay/src/report/report-goal-carrier.ts"));
 const { REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
 const { buildRunStatus, danglingStartedPhase, executorAlive, readRun, writeRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
 
