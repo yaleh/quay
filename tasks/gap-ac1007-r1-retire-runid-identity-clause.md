@@ -34,3 +34,4 @@ R1 裁定已记录在 `gap-ac1007-carrier-runid-vs-latest-ruling` 的 Evidence�
 ## Touches
 
 - goals/AC-1007-goal-920-冻结后的旧报告必须保留并读为-stale-且一份报告只能使用单一完整-extraction-命名空间.md
+- tasks/gap-ac1007-r1-retire-runid-identity-clause.md
