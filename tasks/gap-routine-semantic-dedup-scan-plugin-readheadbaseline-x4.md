@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-plugin-readheadbaseline-x4
 title: "semantic-dedup-scan: Four copies of the same `git -C root show
   HEAD:<rel>` + try/catch->null bootstrap seam re-declared with inconsistent
   maxBuffer/stdio (import-graph-check omits "
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
