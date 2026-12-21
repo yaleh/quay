@@ -4,7 +4,7 @@ title: AC-1042 的 enforceable-AC 判据在它自己的评价根上恒真：goal
   GOAL-926（activeGoals:3 ⇒ exit 0），在权威 store 里则由 AC-1042/AC-1043 两条元 AC 自满足 ⇒
   判据把「目标被测量」与「目标只被仪表自己测量」读成同值。修：显式解析权威 goal store（⛔ 不读 process.cwd()）+
   enforcement 只取 GOAL 正文 `## 退出条件` 点名的 AC（区间 AC-1033..AC-1041 必须展开）
-status: todo
+status: ready
 labels:
   - gap
   - defect
