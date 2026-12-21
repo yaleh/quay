@@ -46,7 +46,7 @@ The report and checker reproduce real complete-round readings, identify their ca
 
 ## ADR-007 dark-axis record
 
-- L_D/L_G：该轴仍暗,理由: this task adds one read-only analysis script plus one frozen JSON artifact; the script imports only node builtins, is imported by nobody, and touches no production module, so its addition adds no dependency edge and cannot move the L_D (dependency structure/cycles) or L_G (god-packages) readings — no numeric L_D/L_G reading was taken this round.
+- L_D：该轴仍暗,理由: this task adds one read-only analysis script plus one frozen JSON artifact; the script imports only node builtins, is imported by nobody, and touches no production module, so it adds no dependency edge and cannot move the L_D (dependency structure/cycles) or L_G (god-packages) readings — no numeric L_D/L_G reading was taken this round.
 
 ## Touches
 
