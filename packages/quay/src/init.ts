@@ -2377,7 +2377,12 @@ function runInitImpl(opts: InitOptions): Omit<InitResult, "workspaceRoot" | "doc
     // dispatch dies with a throw. `upgradeProfilesCarrier`
     // resolves the two: it ADDS only the missing batch-job profile/roles, byte-preserving every
     // existing line (comments included), and reports `unchanged` when there is nothing to add — so a
-    // current carrier is still never rewritten. A REFUSED upgrade leaves the file byte-identical and
+    // current carrier is still never rewritten. The profile those roles point at (`llm-default`) is a
+    // BATCH JOB profile — one `claude -p` per job — NOT a task-execution profile (that is
+    // `worker-default`); Phase 1 mirrors it verbatim, so the two planes' only difference is
+    // provenance. ⛔ Phase 1 does not merge the roles, does not add a raw LLM / HTTP completion
+    // provider and does not add a driver kind (the reference for the whole plane:
+    // docs/references/semantic-report-planes.md). A REFUSED upgrade leaves the file byte-identical and
     // is carried on `profilesUpgrade.reason`; it is a warning here (config init is not what failed),
     // while the runtime half fails closed at dispatch with the same named remedy.
     profilesUpgrade = upgradeProfilesCarrier(root, {

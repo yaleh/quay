@@ -51,11 +51,13 @@ rep-20261221T123443Z-bb3ad2 | pid 2744759 is alive but its cmdline does not name
 
 ## AC
 
-- [ ] AC1｜**步骤 ① 的恢复是有界的，且失败具名**：在 fixture workspace 里造一个 `phase:"running"`、executor pid 已死的 run，并让它的 resume 返回一个**具名失败**（不是 clean success）；调 `runReportPipeline` 之后，该 run 被**持久化地** terminalise 或 quarantine（盘上有具名记录说明被放弃的来由），且**同一次调用**仍到达 `prepareReportRun` 并执行新 run。负控制：若新 run 也失败，Fact 必须**同时**点名两个失败（被放弃孤儿的具名原因 + 新 run 的失败），⛔ 不得静默丢弃孤儿，⛔ 不得伪造成功。贴两臂的输出。
-- [ ] AC2｜**不累积**：同一 workspace 连跑 N≥3 轮、每轮都留一个不可 resume 的孤儿，`findInterruptedRuns(root)` 的输出**不随轮次增长**（被 quarantine 的 run 不再被返回），且每个被放弃的 run 记录里有非空具名 `reason`。贴每轮前后的 runId 列表与计数。
-- [ ] AC3｜**stop-grace 不再制造永久孤儿**：复现 `13:26:48Z` 的条件（例程跑到一半被调用方以 5000ms 宽限中止），下一轮要么把该 run resume 到 `succeeded`，要么 quarantine 它并继续准备新 run；把两次调用的 run manifest `phase` 与 `findInterruptedRuns` 计数逐条贴出，证明「一次 stop 不再换来一个永久挡住生产者的 run」。
-- [ ] AC4｜**AC-1012 判据真的转绿（终态读数，⛔ 不手写载体、⛔ 不用 fixture 代替生产载体）**：在一棵 `packages/quay/src/report/report-service.ts` 的 blob 与 workspace 根**同一份字节**的树上（先对两棵树各自 `git hash-object` 该文件，断言相等并贴出两个读数），用修复后的 pipeline 产出一轮**成功**的真实 report run（该 run 的 `run.json` 中 `phase === "succeeded"`）；随后 `.quay/report-goal-920.json` 的 `producerBinding.producerSha` **逐字等于** workspace 根上 `git hash-object packages/quay/src/report/report-service.ts`，且把 `goals/AC-1012-*.md` 的 `criterion` 字段**原文取出**、以 workspace 根为 cwd 执行 ⇒ exit 0 且 stdout 为 `{"producerSha":"<12 位>","bound":true}`。证据：载体全文、两个 sha 读数、criterion stdout/exit、`run.json` 关键字段、执行命令原文。若真实 map 调用此刻仍失败，按具名原因如实报出并**停在未勾**（⛔ 退回 deterministic 凑绿）。
-- [ ] AC5｜**回归**：`bash scripts/test.sh --for-task gap-ac1012-unresumable-interrupted-run-wedges-report-refresh` 全绿；手工再跑 `node --test plugin/test/report-refresh-routine.test.mjs plugin/test/quay-report-run-recovery.test.mjs`，把输出贴进证据。
+- [x] AC1｜**步骤 ① 的恢复是有界的，且失败具名**：在 fixture workspace 里造一个 `phase:"running"`、executor pid 已死的 run，并让它的 resume 返回一个**具名失败**（不是 clean success）；调 `runReportPipeline` 之后，该 run 被**持久化地** terminalise 或 quarantine（盘上有具名记录说明被放弃的来由），且**同一次调用**仍到达 `prepareReportRun` 并执行新 run。负控制：若新 run 也失败，Fact 必须**同时**点名两个失败（被放弃孤儿的具名原因 + 新 run 的失败），⛔ 不得静默丢弃孤儿，⛔ 不得伪造成功。贴两臂的输出。
+- [x] AC2｜**不累积**：同一 workspace 连跑 N≥3 轮、每轮都留一个不可 resume 的孤儿，`findInterruptedRuns(root)` 的输出**不随轮次增长**（被 quarantine 的 run 不再被返回），且每个被放弃的 run 记录里有非空具名 `reason`。贴每轮前后的 runId 列表与计数。
+- [x] AC3｜**stop-grace 不再制造永久孤儿**：复现 `13:26:48Z` 的条件（例程跑到一半被调用方以 5000ms 宽限中止），下一轮要么把该 run resume 到 `succeeded`，要么 quarantine 它并继续准备新 run；把两次调用的 run manifest `phase` 与 `findInterruptedRuns` 计数逐条贴出，证明「一次 stop 不再换来一个永久挡住生产者的 run」。
+- [x] AC4｜**AC-1012 判据真的转绿（终态读数，⛔ 不手写载体、⛔ 不用 fixture 代替生产载体）**：在一棵 `packages/quay/src/report/report-service.ts` 的 blob 与 workspace 根**同一份字节**的树上（先对两棵树各自 `git hash-object` 该文件，断言相等并贴出两个读数），用修复后的 pipeline 产出一轮**成功**的真实 report run（该 run 的 `run.json` 中 `phase === "succeeded"`）；随后 `.quay/report-goal-920.json` 的 `producerBinding.producerSha` **逐字等于** workspace 根上 `git hash-object packages/quay/src/report/report-service.ts`，且把 `goals/AC-1012-*.md` 的 `criterion` 字段**原文取出**、以 workspace 根为 cwd 执行 ⇒ exit 0 且 stdout 为 `{"producerSha":"<12 位>","bound":true}`。证据：载体全文、两个 sha 读数、criterion stdout/exit、`run.json` 关键字段、执行命令原文。若真实 map 调用此刻仍失败，按具名原因如实报出并**停在未勾**（⛔ 退回 deterministic 凑绿）。
+- [x] AC5｜**回归**：`bash scripts/test.sh --for-task gap-ac1012-unresumable-interrupted-run-wedges-report-refresh` 全绿；手工再跑 `node --test plugin/test/report-refresh-routine.test.mjs plugin/test/quay-report-run-recovery.test.mjs`，把输出贴进证据。
+
+**ADR-007 暗轴记录**：`- 该轴仍暗,理由: 本次只改 report-run-store 的 quarantine 事实与 report-refresh-routine ① 的有界边界，未新增跨包依赖边、未移动模块，L_D/L_G 静态读数本轮未重跑，故不作声明。`
 
 ## DoD
 
@@ -103,3 +105,9 @@ for (const r of findInterruptedRuns(process.cwd())) console.log(r.runId, "|", r.
 - .quay/ac1012-producer-convergence/interrupted-runs.txt
 - .quay/ac1012-producer-convergence/sha-readings.txt
 - .quay/ac1012-producer-convergence/criterion-existing.txt
+- .quay/ac1012-producer-convergence/carrier.json
+- .quay/ac1012-producer-convergence/quality-round-report-refresh-facts.jsonl
+- .quay/ac1012-producer-convergence/mutation-red-reading.txt
+- .quay/ac1012-producer-convergence/mutation-green-reading.txt
+- .quay/ac1012-producer-convergence/ac5-regression.txt
+- .quay/ac1012-producer-convergence/ac5-scoped-gate.txt
