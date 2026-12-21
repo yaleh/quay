@@ -580,6 +580,11 @@ export function main(argv: string[]): number {
 }
 
 if (isDirectEntry(import.meta, undefined, "suite-round-memory-projection-check")) {
+  // A consumer that stops reading early (`… | head -4`) closes the pipe under our write; without this
+  // handler that EPIPE surfaces as an unhandled 'error' and the process dies with status 1 — which is
+  // this checker's DEFINITE-FAIL value, i.e. a crash spelled as a verdict. Same fix (and reason) as
+  // gate-dispatch-coverage.ts's AC8 handler.
+  process.stdout.on("error", () => {});
   // `process.exitCode` + natural exit (⛔ not an in-tick `process.exit`): the JSON verdict above goes
   // to stdout, which is a PIPE for real consumers — exiting in the same tick truncates it.
   process.exitCode = main(process.argv.slice(2));
