@@ -2,7 +2,7 @@
 id: gap-task-read-authority-ref-batch-reread-per-page
 title: task_list 分页每页重读整店 develop blob（3698 任务实测 3.64s）：读面权威撤销了已 done
   的分页「与库大小无关」AC，且 blob-OID 缓存先例已存在
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -96,11 +96,3 @@ tasks/gap-abi-task-list-times-out-at-2000-tasks-head-of-line-blocks-mcp.md
 - .quay/task-read-authority-ref-batch-reread-per-page/before.txt (new)
 - .quay/task-read-authority-ref-batch-reread-per-page/after.txt (new)
 - .quay/task-read-authority-ref-batch-reread-per-page/commands.txt (new)
-
-## Blocker
-
-**2026-12-21T16:17:27.954Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the second unchanged tick is a cache hit [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/ready-pool-check-git-exec-count.test.mjs,plugin/test/ready-pool-check-git-exec-count.test.mjs,plugin/test/ready-pool-check-git-exec-count.test.mjs,plugin/test/ready-pool-check-git-exec-count.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：2445bde4-e503-4c8c-aebe-46950ff8a8c0

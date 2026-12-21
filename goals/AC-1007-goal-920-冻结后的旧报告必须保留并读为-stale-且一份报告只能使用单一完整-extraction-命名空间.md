@@ -42,7 +42,6 @@ criterion: |-
   if(V){
    if(V.state!=='ok'||V.present!==true)bad.push('validate state='+JSON.stringify(V.state)+' present='+JSON.stringify(V.present));
    if(V.intact!==true)bad.push('validate intact='+JSON.stringify(V.intact)+' — the retained report no longer hashes to its reportId');
-   if(V.runId!==d.runId)bad.push('validate runId != carrier.runId');
    const f=V.freshness||{},x=f.diff||{},n=((x.changed||[]).length)+((x.addedTaskIds||[]).length)+((x.removedTaskIds||[]).length);
    if(['current','stale','unknown'].indexOf(f.state)<0)bad.push('freshness.state='+JSON.stringify(f.state)+' is not explicit');
    if(f.state==='stale'&&!(n>0))bad.push('freshness.state=stale but diff names zero changed/added/removed tasks');
@@ -60,10 +59,11 @@ expect: 退出 0 意味着：生产载体 `.quay/report-goal-920.json` 的 `repo
   servedModel）；它与被指 `report.json` 的 `namespace`、`report.contract` 三字段、以及每个被 item
   引用的 extraction 对象（`.quay/semantic-cache/objects/<sha256>.json`）四字段逐一相等；每个
   state='hit' 的 item 都引用一个可读对象；`quay report validate --json` 读为
-  state='ok'、present=true、intact=true、runId 一致，且 freshness.state ∈
-  {current,stale,unknown} 与 diff 自洽（stale ⇔ diff ≥1，current ⇔ diff 空；unknown ⇒
-  exit 3）。载体缺 namespace ⇒ exit 3；字段不符/对象不可读/witness 红 ⇒ exit 1。本 AC
-  只收退出条件②后半句，不退休 AC-989/991/993。 `quay report validate --json`
+  state='ok'、present=true、intact=true（原「runId 一致」一条已按人 2026-12-22 裁定 R1
+  退休：稳态下该恒等式由设计为假，见 task `gap-ac1007-r1-retire-runid-identity-clause`），且
+  freshness.state ∈ {current,stale,unknown} 与 diff 自洽（stale ⇔ diff ≥1，current ⇔
+  diff 空；unknown ⇒ exit 3）。载体缺 namespace ⇒ exit 3；字段不符/对象不可读/witness 红 ⇒ exit
+  1。本 AC 只收退出条件②后半句，不退休 AC-989/991/993。 `quay report validate --json`
   的退出码是三值的（`packages/quay/src/cli/report.ts`： evaluated ⇒ 0；state='ok' 且
   evaluated=false ⇒ 1，即一份【可读的】报告被确定性判负； state≠'ok' ⇒
   3，即没有可读的报告）。本判据照此映射——validate 的 exit 1 ⇒ 本判据 UNMET （exit 1，并把 validate 的

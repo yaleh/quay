@@ -4,7 +4,7 @@ title: GOAL-926 充分性 insufficient（在域 AC 0 条）跨 judge+look 周期
   AC-1033..AC-1041 全为 draft 且九条 criterion 载体今日树中全不解析（判据能力闸
   uncertifiable-executed-artifact）⇒ 提 option (b)：改 GOAL-926 正文两处（退出条件追加「可判定性前置」+
   AC-1041 报告七族机械定义），⛔ 不新增 AC、⛔ 不降证据门槛
-status: needs-human
+status: superseded
 labels:
   - gap
   - goal-sufficiency
@@ -13,6 +13,15 @@ parent: null
 children: []
 extra:
   schema: execution
+  superseded: true
+  superseded_at: 2026-12-22
+  superseded_reason: 按原文已不可采纳：HUNK 1 的「在域 AC 集合为空」已不成立（AC-1042/1043/1044 于
+    15:53/16:14/16:36 激活；round 5 sufficiency 相位 72.5s，此前 1–2ms）；九个载体仍全
+    absent、AC-1033..1041 仍 draft。HUNK 2 移入 AC-1041 expect；载体分批另立。
+  superseded_by:
+    - gap-goal926-carrier-batch-base-three
+    - gap-goal926-ac1041-seven-family-expect
+  actorKind: mcp
 ---
 **type:** proposal
 

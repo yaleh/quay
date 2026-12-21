@@ -3,7 +3,7 @@ id: gap-ac1043-red-arm-fixture-not-canonical-store
 title: AC-1043 的红臂只在它不运行的那个 checkout 里成立：criterion 用 cwd 读 AC-1042 记录 ⇒ 评价根上
   not-evaluated；红臂夹具是无 git 的 mkdtemp ⇒ AC-1042 改用权威 store 后红臂会由 exit 1 静默变成 exit
   3。修：经 git-common-dir 解析权威 store + 夹具 git init + 新增常驻红臂测试
-status: todo
+status: ready
 labels:
   - gap
   - defect
@@ -104,3 +104,10 @@ $ d=$(mktemp -d) && cd "$d" && git init -q . && git rev-parse --path-format=abso
 - `goals/AC-1043-ac-1042-s-active-goal-enforceability-rule-must-have-a-measur.md`
 - `packages/quay/test/goal-ac1043-red-arm.test.mjs`
 - `tasks/gap-ac1043-red-arm-fixture-not-canonical-store.md`
+
+## Blocker
+
+**2026-12-21T17:24:49.445Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
