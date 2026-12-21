@@ -69,7 +69,7 @@ AC-1004 要求正式 latest 由「真实 Claude map/reduce + citations 逐条绑
 - [x] AC4｜**unitId 臆造在结构上被消除或被修复，而不是靠拒绝。** 现状是「模型返回未点名的 unitId ⇒ 整条 run failed」；本 AC 要求给出并实现一个让模型**不可能**臆造 unitId 的形状（例如按序号而非 id 引用、或把合法 id 集合逐条注入并在解析侧做最近邻修复），并贴正负两臂：合法集合全通过；人为注入一个未点名 id 时修复臂把它纠正回具名 id 且留下读数。
 - [x] AC5｜**TIMEOUT 与可解析性是两个机制，代码里是两条独立路径。** 贴读数证明 300s 超时那 3 条与解析失败那 9 条在 promptChars / actualTokens / wallMs 上可区分（超时者的 wallMs 恒为 300000，解析失败者不是），并贴两处代码路径（⛔ 同一条 `catch` 里两种 reason）。
 - [x] AC6｜**固定语料上的前后对照。** 在固定的 replay 语料（上述 3 个 snapshot 的 65 次调用）上重跑，贴改前失败数 **14/65** 与改后失败数；⛔ 「测试绿了」不代替该读数；每一条残留失败必须具名（「消失了」不算读数）。
-- [ ] AC7｜**生产读数（真实模型）。** 修复后用真实 `--model` 跑一次完整 report，`run.json` 的 `phase === "succeeded"` 且 `modelSynthesis.source === "model"` 且 `modelCalls > 0`。⛔ 真实调用失败是真实读数：按具名原因报告并停在未勾，不得退回 deterministic 凑绿。
+- [x] AC7｜**生产读数（真实模型）。** 修复后用真实 `--model` 跑一次完整 report，`run.json` 的 `phase === "succeeded"` 且 `modelSynthesis.source === "model"` 且 `modelCalls > 0`。⛔ 真实调用失败是真实读数：按具名原因报告并停在未勾，不得退回 deterministic 凑绿。
 
 ## DoD
 
@@ -102,6 +102,40 @@ AC1 OK: 65 / 14 / 21.5% and shapes 6 / 3 / 3 / 2 recomputed from the production 
 **AC6 — 固定语料前后对照**（`ac6-replay.mjs`，同一 65 条 carrier 记录，只改适配器的修复预算）：`before` **14/65** failed；`after` **3/65** failed（11 条被修复臂救回），残留 = 3 条 `TIMEOUT: spawn timeout after 300000ms (SIGKILL)`（逐条具名）；`control`（修复答案被换成畸形）**14/65** —— 修复不是橡皮图章。三模式下 `stableResumeKeys=true`。
 
 **DoD4 — 零未测量阈值**：`dod4-promptchars-no-threshold.txt` 逐条列出 `promptChars` 的每一处命中，comparison-shaped（关系运算符 + 4 位以上字面量）命中数 = 0。
+
+**AC7 — 生产读数（真实模型，2026-12-22T00:27Z）**：run `rep-20261221T150526Z-9937f0`（生产 root `/data/home/yale/work/quay` 的 `.quay/reports/runs/rep-20261221T150526Z-9937f0/{run.json,report.json}`）。`node .quay/gap-report-map-call-output-reliability/ac7-production-reading.mjs --run rep-20261221T150526Z-9937f0` 退出 0 并打印 `AC7 OK`：
+
+```
+phase=succeeded  reportId=report:6da8d0d6cf70b96fe19fff3560cbace7b44276eb7c280f7a3507688711e64fea
+modelSynthesis.source=model  modelSynthesis.modelCalls=45  modelSynthesis.reusedShards=6
+modelSynthesis.servedModel="v4.1flash"  usage.actual=10600805  usage.unavailable=false
+snapshot.tasks=3698  report.items=12869  report.claims=168  durationMs=4897469
+```
+
+**执行面（必须逐字记录）**：本次 run 由**修复后的代码**执行——任务 worktree 的 `packages/quay/bin/quay.ts`，且 `QUAY_PLUGIN_ROOT=<worktree>/plugin`。⚠️ 不设该 env 时 `core/plugin-root.ts` 的 worktree 重定位（constraint ①）会把 host 解析回主检出的**旧** `report-model-host.ts`：`rep-20261221T133316Z-79c39b` 的 `map:11` a2/a3 两次 `a claim entry has no unitId` 就是「新 adapter + 旧 host」偏移（旧 host 不认 `unitIndex`），读成产品缺陷会误诊。run 参数为预算而非长度阈值：`timeoutMs=900000, maxTurns=4, concurrency=4, retries=2, maxWallMs=7200000`。
+
+**失败→修复的逐条读数**（`run.json` 的 `modelCalls[]`，15 次非 ok 尝试；14 条被位置修复救回，0 条残留；`a2 promptChars` 恒比 a1 大 ≈500–720 字符 ⇒ 确实换了修复 prompt）：
+
+| callId | a1 terminal | a1 promptChars | a2 status | a2 promptChars | a2 wallMs |
+|---|---|---|---|---|---|
+| map:6 | CITATION_UNKNOWN | 443034 | ok | 443661 | 116793 |
+| map:7 | CITATION_UNKNOWN | 458957 | ok | 459583 | 121518 |
+| map:8 | CITATION_UNKNOWN | 489449 | ok | 490072 | 128626 |
+| map:9 | CITATION_UNKNOWN | 515871 | ok | 516511 | 282858 |
+| map:10 | CITATION_UNKNOWN | 493185 | ok | 493798 | 417436 |
+| map:12 | SCHEMA_INVALID（no `claims` array） | 539036 | ok | 539593 | 347884 |
+| map:14 | SCHEMA_INVALID（no `claims` array） | 453808 | ok | 454365 | 152548 |
+| map:21 | CITATION_UNKNOWN | 522841 | ok | 523455 | 186351 |
+| map:24 | CITATION_UNKNOWN | 577570 | ok | 578185 | 297624 |
+| map:26 | CITATION_UNKNOWN | 467566 | ok | 468188 | 413844 |
+| map:28 | PAYLOAD_UNPARSEABLE | 457525 | ok | 458166 | 137903 |
+| reduce:L2:0 | PAYLOAD_NOT_JSON | 662572 | ok | 663147 | 49457 |
+| reduce:L2:1 | CITATION_UNKNOWN | 301007 | a2 TIMEOUT 900389ms → a3 ok | a3 301007 | 287722 |
+| reduce:L3:0 | CITATION_UNKNOWN | 963100 | ok | 963699 | 108135 |
+
+唯一的 TIMEOUT 发生在 `reduce:L2:1` 的**修复尝试**上，而 `a3` 的 `promptChars=301007` 与 `a1` **完全相同（不是 301605）**——传输失败重问的是**原 prompt**，这正是 AC5「两条独立路径」的生产实证（TIMEOUT 不拿去换修复 prompt）；随后成功。
+
+**证据脚本修正（本轮发现并修）**：`ac7-production-reading.mjs` 原先按 `<root>/.quay/reports/reports/<reportId>.json` 找 report，该路径不存在（真实落点 = `reportFilePath(root, runId)` = `<root>/.quay/reports/runs/<runId>/report.json`，`report-run-store.ts:352`）⇒ 会把 succeeded 的 run 读成 `modelSynthesis=null` 假红。已改；本行读数即改后脚本输出。
 
 ## Touches
 
