@@ -46,8 +46,6 @@ GOAL-923 S4：周期 `report-refresh` 与手动 `report run` 目前不遵守同�
 - packages/quay/src/report/report-run-store.ts
 - plugin/test/report-promotion-single-rule.test.mjs
 - tasks/gap-report-promotion-single-rule.md
-- packages/quay/src/report/report-run-store.ts
-- packages/quay/src/report/report-service.ts
 - plugin/test/helpers/report-model-replay.mjs
 - plugin/test/quay-report-latest-complete-only.test.mjs
 - plugin/test/quay-report-snapshot.test.mjs
@@ -127,7 +125,7 @@ not ok 6 - empty-store-cannot-move-latest
 
 ### 6 · Touches 追加的 10 个文件（依赖分支携带，逐条）
 
-`packages/quay/src/report/report-run-store.ts`、`packages/quay/src/report/report-service.ts`（本任务本来就声明了）、`plugin/test/helpers/report-model-replay.mjs`、`plugin/test/quay-report-latest-complete-only.test.mjs`、`plugin/test/quay-report-snapshot.test.mjs`、`plugin/test/quay-report-preview.test.mjs`、`plugin/test/goal920-report-carrier.test.mjs`、`plugin/test/report-refresh-routine.test.mjs`、`plugin/test/quay-report-webui-contract.test.mjs`、`plugin/test/quay-report-claude-map-reduce-replay.test.mjs`、`plugin/test/coldstart-warmup-carrier.test.mjs`。原因见 §0：它们不是本任务的改动，而是**未落地的依赖分支**；不声明就会出现「改了 Touches 之外的文件」的假红，声明后 anti-drift 的读数是「本分支实际携带 16 个文件，全部在声明面内」。⛔ 未放宽任何断言换绿。
+`plugin/test/helpers/report-model-replay.mjs`、`plugin/test/quay-report-latest-complete-only.test.mjs`、`plugin/test/quay-report-snapshot.test.mjs`、`plugin/test/quay-report-preview.test.mjs`、`plugin/test/goal920-report-carrier.test.mjs`、`plugin/test/report-refresh-routine.test.mjs`、`plugin/test/quay-report-webui-contract.test.mjs`、`plugin/test/quay-report-claude-map-reduce-replay.test.mjs`、`plugin/test/coldstart-warmup-carrier.test.mjs`，以及两个原本就声明的 `packages/quay/src/report/{report-service,report-run-store}.ts`。原因见 §0：它们不是本任务的改动，而是**未落地的依赖分支**；不声明就会出现「改了 Touches 之外的文件」的假红。⛔ 未放宽任何断言换绿。
 
 ### 暗轴（ADR-007）
 
