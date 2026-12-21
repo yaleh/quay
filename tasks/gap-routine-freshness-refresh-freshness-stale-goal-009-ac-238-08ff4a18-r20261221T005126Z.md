@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-238-08ff4a18-r2026
 title: "freshness-refresh: newest AC-238 evidence is 2026-12-16T08:03:31Z
   (112.65h old) at d=178 of K=200; a burst hour advances the delivery face 12
   commits, so the remaining 22 commits a"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
