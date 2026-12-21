@@ -2,7 +2,7 @@
 id: AC-1044
 title: An ACTIVE goal's enforceability must be decided against the canonical
   goal store, not against whichever checkout the criterion happens to run in
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node --experimental-strip-types --input-type=module -e 'import fs
@@ -46,6 +46,17 @@ origin: "Same round, same store read: `goals` has GOAL-926 status=active while
   purest form: a guard whose green is produced by the same mechanism it is
   supposed to measure. `supersedes` declares the replacement only; retiring or
   re-anchoring AC-1042 remains a human decision and this writes nothing to it."
+activatedAt: 2026-12-21T16:36:18.373Z
+statusLog:
+  - at: 2026-12-21T16:36:18.373Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-1042
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-21T16:36:18.373Z
 ---
