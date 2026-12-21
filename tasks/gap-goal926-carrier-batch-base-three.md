@@ -31,6 +31,7 @@ GOAL-926 的九条判据 AC-1033..AC-1041 仍是 draft，九个 criterion 载体
 
 ## Touches
 
+- tasks/gap-goal926-carrier-batch-base-three.md
 - plugin/test/worker-claim-identity.test.mjs (new)
 - plugin/test/worker-claim-admission.test.mjs (new)
 - plugin/test/claim-fenced-landing.test.mjs (new)
