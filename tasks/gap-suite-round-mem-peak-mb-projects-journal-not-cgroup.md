@@ -35,12 +35,12 @@ extra:
 
 ## Acceptance Criteria
 
-- [ ] 新 checker `plugin/scripts/suite-round-memory-projection-check.ts --root <root> --check` 仅在以下条件 exit 0：窗口内每个同时具备轮记录与 evidence 文件的 runId，`mem_peak_mb * 1 MiB` 与 `peakBytes` 的偏差 ≤ 声明容差；输出条数、n、容差，以及每轮的 `mem_peak_mb` / `peakBytes` / 偏差。
-- [ ] 同一 checker 在「轮记录有值、evidence 也有值但两者不一致」时 exit 1；在「轮记录缺值而 evidence 有值」时 exit 1（缺值 ≠ 合格）；在 evidence 也不可得时输出 `NOT-EVALUATED`（独立取值、exit 3），⛔ 不与合格同形。
-- [ ] 负控制（fixture，逐条可复跑）：(a) journal=40 MB / sampler=4000 MB ⇒ exit 1；(b) sampler 不可用 ⇒ 轮记录必须 `mem_peak_mb: null` + 命名原因，且 checker 判 `NOT-EVALUATED` 而不是合格；(c) 轮记录缺键 ⇒ exit 1。
-- [ ] 正控制：两条读数一致的 fixture ⇒ exit 0。
-- [ ] 投影来源判据（⛔ 不是恒等式）：给投影路径同时喂「journal `mem_peak_mb=40.7`」与「evidence `peakBytes=4089491456`」两份输入，输出必须是 evidence 侧的值（≈3900 MB），⛔ 不是 40.7；evidence 缺失时输出 `null` + 命名原因。把实现改回读 journal ⇒ 该测试必须变红（贴两次运行的 exit code 作为反例证据）。
-- [ ] 真实载体判据（⛔ 不是 fixture）：对真实 `.quay/verification-round.jsonl` 与其同 runId 的 `.quay/suite-memory-evidence-*.json` 跑 checker，必须把**修复前**写出的行判为 `NOT-EVALUATED (pre-fix)` 并报出实测偏差（样本：40.7 MB vs ≈3900 MB）；把这些旧行判成合格 ⇒ exit 1。贴出被检 runId、两个读数、条数与命令。
+- [x] 新 checker `plugin/scripts/suite-round-memory-projection-check.ts --root <root> --check` 仅在以下条件 exit 0：窗口内每个同时具备轮记录与 evidence 文件的 runId，`mem_peak_mb * 1 MiB` 与 `peakBytes` 的偏差 ≤ 声明容差；输出条数、n、容差，以及每轮的 `mem_peak_mb` / `peakBytes` / 偏差。
+- [x] 同一 checker 在「轮记录有值、evidence 也有值但两者不一致」时 exit 1；在「轮记录缺值而 evidence 有值」时 exit 1（缺值 ≠ 合格）；在 evidence 也不可得时输出 `NOT-EVALUATED`（独立取值、exit 3），⛔ 不与合格同形。
+- [x] 负控制（fixture，逐条可复跑）：(a) journal=40 MB / sampler=4000 MB ⇒ exit 1；(b) sampler 不可用 ⇒ 轮记录必须 `mem_peak_mb: null` + 命名原因，且 checker 判 `NOT-EVALUATED` 而不是合格；(c) 轮记录缺键 ⇒ exit 1。
+- [x] 正控制：两条读数一致的 fixture ⇒ exit 0。
+- [x] 投影来源判据（⛔ 不是恒等式）：给投影路径同时喂「journal `mem_peak_mb=40.7`」与「evidence `peakBytes=4089491456`」两份输入，输出必须是 evidence 侧的值（≈3900 MB），⛔ 不是 40.7；evidence 缺失时输出 `null` + 命名原因。把实现改回读 journal ⇒ 该测试必须变红（贴两次运行的 exit code 作为反例证据）。
+- [x] 真实载体判据（⛔ 不是 fixture）：对真实 `.quay/verification-round.jsonl` 与其同 runId 的 `.quay/suite-memory-evidence-*.json` 跑 checker，必须把**修复前**写出的行判为 `NOT-EVALUATED (pre-fix)` 并报出实测偏差（样本：40.7 MB vs ≈3900 MB）；把这些旧行判成合格 ⇒ exit 1。贴出被检 runId、两个读数、条数与命令。
 
 ## Definition of Done
 
@@ -52,12 +52,122 @@ extra:
 - plugin/scripts/suite-accounting.ts
 - plugin/scripts/suite-round-memory-projection-check.ts (new)
 - plugin/test/suite-round-memory-projection-check.test.mjs (new)
+- plugin/test/full-suite-runner-cgroup.test.mjs
 - tasks/gap-suite-round-mem-peak-mb-projects-journal-not-cgroup.md
 - plugin/scripts/capability-catalog-declarations.json
 
 ## ADR-007 dark-axis record
 
 - L_D 该轴仍暗,理由:本任务只在既有 runner 内改一处投影、给 suite-accounting 增一个来源判定分支，并新增一个只读 checker 与其测试；不新增或搬迁模块、不新增包间或目录间 import 边，因此无法移动 L_D（依赖结构/环）与 L_G（god-package）读数——本任务不取数值读数。
+
+## Evidence
+
+### Plan 步骤 1 — 定向取证（真实载体，≥5 轮同 runId 并排）
+
+`python3` 读 `.quay/verification-round.jsonl` + 同 runId 的 `suite-memory-evidence-*.json`，并对每个 `scope_unit` 跑 `journalctl --user -u <unit>`：
+
+```
+runId=…-1797825815543-9ff34c  scope_unit=run-u533962.scope
+  round.mem_peak_mb=43.1  evidence.peakBytes=4614438912  processTree.maxRssBytes=5342437376  ratio=102.1x
+  journal: run-u533962.scope: Consumed 54min 46.441s CPU time, 43.1M memory peak, 0B memory swap peak.
+runId=…-1797829355728-0a897e  scope_unit=run-u535399.scope
+  round.mem_peak_mb=41.5  evidence.peakBytes=4629286912  processTree.maxRssBytes=6847774720  ratio=106.4x
+  journal: run-u535399.scope: Consumed 1h 27min 6.812s CPU time, 41.5M memory peak, 0B memory swap peak.
+runId=…-1797829991529-c36710  scope_unit=run-u537800.scope
+  round.mem_peak_mb=41.8  evidence.peakBytes=3242835968  processTree.maxRssBytes=5511299072  ratio=74.0x
+  journal: run-u537800.scope: Consumed 54min 35.181s CPU time, 41.8M memory peak, 0B memory swap peak.
+runId=…-1797831192452-45f211  scope_unit=run-u539098.scope
+  round.mem_peak_mb=41.8  evidence.peakBytes=4288688128  processTree.maxRssBytes=5782134784  ratio=97.8x
+  journal: run-u539098.scope: Consumed 55min 7.600s CPU time, 41.8M memory peak, 0B memory swap peak.
+runId=mfi-gap-instrument-decay-catch-up-develop-condition-expired-1797835418762-f5dcaa  scope_unit=run-u543430.scope
+  round.mem_peak_mb=40.7  evidence.peakBytes=4089491456  processTree.maxRssBytes=5251182592  ratio=95.8x
+  journal: run-u543430.scope: Consumed 58min 32.720s CPU time, 40.7M memory peak, 0B memory swap peak.
+```
+
+根因（一句话）：轮记录把 systemd `Consumed … memory peak`（systemd 自己的 per-unit 记账值）当成这一轮的内存读数，而同一 runner 早已从 **suite scope cgroup 的 kernel `memory.peak`** 直接量出 evidence `peakBytes`；同一 unit、同一轮两者相差 74–114×。cgroup 侧佐证：同轮 evidence 的 `memory.stat` 峰值为 anon 2.83 GB + 1.24 GB page cache（`memory.current` 峰值 3.81 GB），进程树 RSS 峰值 5.25 GB，21 车道 40 MB 不成立；journal 的 CPU/swap 维与轮记录逐字自洽 ⇒ **作用域没读错，坏的是 memory 这一维**。
+
+⚠️ 未评估的输入（如实记录）：本机受控 `systemd-run --scope` 实验（分配 600 MiB，cgroup `memory.peak`=635 MB）在 journal 里**不产生 `Consumed` 行**（只有 `Started`），因此「systemd 哪条记账规则产出 40.7M」无法在受控 scope 内隔离复现；上面的结论只依赖「同一 unit 的两个读数相差 74–114×，且 cgroup 侧有 memory.stat / 进程树佐证」。
+
+### AC1 / AC4 — 正控制（两条一致行 ⇒ exit 0；输出条数 / n / 容差 / 每行两读数与偏差）
+
+```
+$ node --no-warnings --experimental-strip-types plugin/scripts/suite-round-memory-projection-check.ts \
+    --root /tmp/memproj-pos --check
+suite-round-memory-projection-check: PASS — all 2 joined row(s) project the cgroup peak within 1%
+  ledger=/tmp/memproj-pos/.quay/verification-round.jsonl
+  rows=2 judged=2 (pass=2 fail=0 not-evaluated=0) skipped=0 duplicates=0
+  window=all tolerance=1% (mem_peak_mb × 1 MiB vs evidence peakBytes)
+  runId=pos-a round=1 verdict=pass mem_peak_mb=4000 peakBytes=4194304000 deviation=0.0000% source=scope-peak state=consistent
+  runId=pos-b round=2 verdict=pass mem_peak_mb=512.5 peakBytes=537395200 deviation=0.0000% source=scope-peak state=consistent
+EXIT=0
+```
+
+容差声明 = **1%**，理由写在 checker 头注释：记录以 1 位小数的 MB 存值（量化 0.05 MiB，100 MiB 峰值时 ≤0.05%），1% 给未来取整改动留 20× 余量（即使改成整数 MB，100 MiB 峰值也才 0.5%）；要被检出的缺陷是 ~9600%（96×），不可能被 1% 掩盖。
+
+### AC2 / AC3 — 负控制（逐条可复跑）
+
+(a) journal=40 MB / sampler=4000 MB ⇒ exit 1：
+```
+runId=bad-a round=1 verdict=fail mem_peak_mb=40 peakBytes=4194304000 deviation=99.0000% source=scope-peak state=inconsistent
+EXIT=1
+```
+evidence 有值而轮记录缺值（null）⇒ exit 1：
+```
+runId=null-a round=1 verdict=fail mem_peak_mb=null peakBytes=4194304000 deviation=n/a source=unavailable state=round-value-missing
+EXIT=1
+```
+(c) 轮记录缺键而 evidence 有值 ⇒ exit 1：
+```
+runId=nokey-a round=1 verdict=fail mem_peak_mb=null peakBytes=4194304000 deviation=n/a source=(none:pre-fix) state=round-key-missing
+EXIT=1
+```
+(b) evidence 也不可得（`peakBytes: "unknown"`）⇒ 独立取值 exit 3，⛔ 不与合格同形：
+```
+suite-round-memory-projection-check: NOT-EVALUATED — 1 joined row(s) are NOT-EVALUATED and none could be judged
+runId=blind-a round=1 verdict=not-evaluated mem_peak_mb=null peakBytes=null deviation=n/a source=unavailable state=evidence-unavailable
+EXIT=3
+```
+
+### AC3(b) 端到端 — sampler 不可用时**轮记录**的形状
+
+`node --no-warnings --experimental-strip-types --test --test-name-pattern="AC3b end-to-end" plugin/test/suite-round-memory-projection-check.test.mjs`
+⇒ 1 pass（15/15 whole file）。该用例用真实 `full-suite-runner.ts` + fake suite 跑一轮（`QUAY_TEST_SCOPE_UNIT` + `QUAY_TEST_JOURNALCTL_OUTPUT` 的 journal 行含 `1.5G memory peak`，`QUAY_TEST_SUITE_MEMORY_SAMPLER=off`），断言：
+`rec.mem_peak_mb === null`（⛔ 不是 journal 的 1536 MB）、`rec.mem_peak_source === "unavailable"`、`rec.mem_peak_reason` 命名缺失仪器**并点名被拒绝的 1536**、`cpu_time_s`/`swap_peak_mb` 仍来自 journal；随后同一 checker 对该 root 判 `NOT-EVALUATED`（exit 3）。
+既有 `plugin/test/full-suite-runner-cgroup.test.mjs` 的 seam 轮用例同步改为新契约（同一断言点，新增 source/reason 断言，未删弱任何用例）。
+
+### AC5 — 投影来源判据（⛔ 不是恒等式）+ 变异反例
+
+```
+both-inputs      ⇒ {"mem_peak_mb":3900,"mem_peak_source":"scope-peak","mem_peak_reason":null}
+evidence-missing ⇒ {"mem_peak_mb":null,"mem_peak_source":"unavailable",
+                    "mem_peak_reason":"the sampler never read the scope cgroup memory.peak (the journal Consumed reading 40.7 MB is a systemd accounting value, NOT the scope cgroup's memory.peak — refused)"}
+```
+变异控制（把 `projectRoundMemPeak` 改回 journal 优先，其余不动）：
+```
+MUTANT_EXIT=1   （✖ AC5 ×2、✖ 0-byte 读数、✖ AC3b 端到端 —— 4 fail）
+RESTORED_EXIT=0 （15/15 pass）
+```
+⇒ 「实现改回读 journal ⇒ 该测试必须变红」已被实测，两次 exit code 即反例证据。
+
+### AC6 — 真实载体（⛔ fixture）
+
+```
+$ node --no-warnings --experimental-strip-types plugin/scripts/suite-round-memory-projection-check.ts \
+    --root /data/home/yale/work/quay --check --window all
+suite-round-memory-projection-check: NOT-EVALUATED — 82 joined row(s) are NOT-EVALUATED and none could be judged
+  rows=82 judged=82 (pass=0 fail=0 not-evaluated=82) skipped=0 duplicates=0
+  window=all tolerance=1% (mem_peak_mb × 1 MiB vs evidence peakBytes)
+  runId=mfi-gap-instrument-decay-catch-up-develop-condition-expired-1797835418762-f5dcaa round=81 verdict=not-evaluated \
+      mem_peak_mb=40.7 peakBytes=4089491456 deviation=98.9564% source=(none:pre-fix) state=pre-fix
+  runId=mfi-gap-meta-fallbackrow-1797840194353-2c89eb round=82 verdict=not-evaluated \
+      mem_peak_mb=42 peakBytes=4585566208 deviation=99.0396% source=(none:pre-fix) state=pre-fix
+EXIT=3
+```
+被检 runId / 两读数 / 条数：82 条全部 `NOT-EVALUATED (pre-fix)`；样本 40.7 MB vs 4,089,491,456 B（98.9564%）。若把这些旧行判成合格，checker 必须 exit 0 —— 实际 exit 3（且 `pre-fix` 行永远 `verdict=not-evaluated`，测试 `AC6 (rule)` 钉住）。
+
+### 消费侧回归（Plan 步骤 5）
+
+`node --test plugin/test/suite-evidence-report.test.mjs` ⇒ 16/16 pass（消费侧未改：`suite-evidence-report.ts` 仍读 `round.mem_peak_mb`，修复后它拿到的是 cgroup 值；evidence 缺失时它拿到 null ⇒ NOT-EVALUATED，而不是错数）。`scripts/analysis/goal918-suite-resource.mjs` 是**冻结分析产物**，未改：F4 是在 pre-fix 行上算出的，对那批历史行仍成立；post-fix 行出现后需重跑该分析才能重判 F4 —— 本任务不改冻结产物，也不声称 F4 已失效。
 
 ## Needs-Human
 
