@@ -1,7 +1,7 @@
 ---
 id: AC-1035
 title: Gate Worker Driver spawn on Claim admission
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: node --test plugin/test/worker-claim-admission.test.mjs
@@ -18,6 +18,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-21T20:54:15.668Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: not-evaluated
   reason: no judge configured
