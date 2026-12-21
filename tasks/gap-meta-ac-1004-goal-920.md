@@ -1,7 +1,7 @@
 ---
 id: gap-meta-ac-1004-goal-920
 title: AC-1004 的判据永远无法 exit 0：成功路径引用块作用域外的 D，ReferenceError 被当作实质失败
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
