@@ -1753,11 +1753,14 @@ test('collectSyncHealth: take-develop-failed 必须单独计数（⛔ 与「无�
   }
 });
 
-// gap-meta-synchealth-doc-to-develop-outcome-invisible — doc→develop 的【结局】必须三态可读：
+// gap-meta-synchealth-doc-to-develop-outcome-invisible — doc→develop 的【结局】必须可读：
 // 拒绝态藏在 bidirectional 事件的字段里，而 lastEvent 只取事件名 ⇒ 阻塞与健康同形 ⇒ 摘要不变 ⇒
 // 语义半永不被唤醒（2026-10-31 冻结 30+ 分钟全程静默）。⛔ 不用布尔：布尔的 false 会把
 // 「被拒」与「读不懂」压成同一个值（硬规则 3b/6）。
-test('collectSyncHealth: lastDocToDevelop 三态派生 —— ok / refused / unknown（三条同时断言）', () => {
+// gap-meta-skipped-nothing-to-propagate — 写侧还有**第三值** `skipped-nothing-to-propagate`（零晋升
+// 短路：调用方已测出 doc 分支没有 develop 缺的提交 ⇒ doc→develop 那一半故意没跑）。旧读侧把它当
+// unknown ⇒ 每个良性短路轮都读成「未评估」（生产 2026-12-21T01:48:48Z）。四态：ok/skipped/refused/unknown。
+test('collectSyncHealth: lastDocToDevelop 四态派生 —— ok / skipped / refused / unknown（逐条断言）', () => {
   const mk = (name, rows) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), `meta-driver-d2d-${name}-`));
     fs.mkdirSync(path.join(dir, '.quay'), { recursive: true });
@@ -1783,6 +1786,14 @@ test('collectSyncHealth: lastDocToDevelop 三态派生 —— ok / refused / unk
     assert.equal(hOk.lastDocToDevelop, 'ok', 'docToDevelop:"true" ⇒ ok');
     assert.equal(hRefused.lastDocToDevelop, 'refused', 'docToDevelop:"false" ⇒ refused（阻塞中必须可从读数看出）');
     assert.equal(hNone.lastDocToDevelop, 'unknown', '窗口内无该事件 ⇒ unknown（⛔ 不得与 ok 同形）');
+    // 写侧的第三值（零晋升短路）：必须与 unknown 分开读出——旧读侧把它当 unknown，于是「测出无需推」
+    // 在读数里与「未评估」同形（硬规则 3b 的反方向）。
+    const dSkipped = mk('skipped', [{ ts: '2026-12-21T01:56:10.038Z', event: 'doc-develop-sync-bidirectional', docToDevelop: 'skipped-nothing-to-propagate' }]);
+    dirs.push(dSkipped);
+    const hSkipped = collectSyncHealth(dSkipped);
+    assert.equal(hSkipped.lastDocToDevelop, 'skipped', '写侧短路值 ⇒ skipped（⛔ unknown、⛔ ok）');
+    assert.equal(hSkipped.docToDevelopEvents, 1, '短路也是一条逐轮结局（进分母）');
+    assert.equal(hSkipped.docToDevelopFailed, 0, '短路 ⛔ 不算失败（那一半根本没跑）');
     // 前提：拒绝态的 lastEvent 与健康态的事件名同形——正是这个性质让本字段必须存在。
     assert.equal(hRefused.lastEvent, 'doc-develop-sync-bidirectional');
     // 原生布尔（旧/手工事件）两种形态都认。
@@ -1838,6 +1849,25 @@ test('readingsDigest 正臂: lastDocToDevelop ok vs refused ⇒ 摘要不同（�
   delete missing.syncHealth.lastDocToDevelop;
   assert.equal(readingsDigest(missing), readingsDigest(withD2D('unknown')), '缺字段 ⇒ 与 unknown 同形，不与 ok 同形');
   assert.notEqual(readingsDigest(missing), readingsDigest(ok), '缺字段 ⛔ 不得与 ok 同形');
+});
+
+// gap-meta-skipped-nothing-to-propagate：摘要这一格问的是「最近是否在失败」，`skipped`（零晋升短路）
+// ⛔ 不是失败 ⇒ 与 ok 同投 healthy token，否则每一轮「这轮有没有东西可推」的交替都会改变摘要、把语义半
+// 每轮叫醒一次（硬规则 4 推论一）。读数本身仍区分两者（上一条测试钉死）。
+test('readingsDigest: lastDocToDevelop skipped 与 ok 同投 healthy token（短路不唤醒），refused 仍改变摘要', () => {
+  const withD2D = (v) => {
+    const r = mkReadings('pass', 'same');
+    r.syncHealth = { ...r.syncHealth, lastDocToDevelop: v };
+    return r;
+  };
+  // 正臂（同一 fixture 上这是真的会变的那一格）：ok→refused 必须改变摘要，否则下面的「相同」可能
+  // 只是摘要根本不看这一格（⛔ 空转的对照，硬规则 4c）。
+  assert.notEqual(readingsDigest(withD2D('ok')), readingsDigest(withD2D('refused')),
+    '前提：摘要确实读这一格（ok→refused 必变）');
+  assert.equal(readingsDigest(withD2D('skipped')), readingsDigest(withD2D('ok')),
+    'ok↔skipped 只是「这轮有没有东西可推」⇒ ⛔ 不得改变摘要（否则每轮短路都唤醒语义半）');
+  assert.notEqual(readingsDigest(withD2D('skipped')), readingsDigest(withD2D('refused')),
+    'skipped→refused 是阻塞开始 ⇒ 必须改变摘要');
 });
 
 // 负臂（消抖）：阻塞持续期间摘要不得变——否则每轮一条同因拒绝都会把语义半叫醒一次（成本事故）。

@@ -2068,6 +2068,23 @@ export function readingsDigestPartForOngoingTakeDevelopRefusal(
   return `sync-refusal:${state}:${reason}`;
 }
 
+/** `lastDocToDevelop` 在摘要里的投影（gap-meta-skipped-nothing-to-propagate）。
+ *
+ *  摘要这一格问的是**「最近是否在失败」**（不是逐字回放读数的词表）：
+ *   - `"refused"` 原样保留 ⇒ 阻塞开始/清除时摘要各变一次、阻塞持续期间不变；
+ *   - `"ok"` 与 `"skipped"` **同投 healthy token `"ok"`**。`"skipped"` 是写侧的零晋升短路
+ *     （`skipped-nothing-to-propagate`：调用方已测出 doc 分支没有 develop 缺的提交 ⇒ 推过去只可能
+ *     失败，故**故意没跑**那一半）——它不是失败。若给 `"skipped"` 单列 token，ok↔skipped 的交替
+ *     （生产载体：4910 条 "true" / 25 条短路）仅因「这一轮有没有东西可推」就改变摘要 ⇒ 语义半被
+ *     无谓唤醒（硬规则 4 推论一：每轮都可能变的量不进摘要）。**读数本身仍区分两者**：摘要只是唤醒闸，
+ *     语义半被唤醒后照旧读得到 `lastDocToDevelop==="skipped"`；
+ *   - 结构缺失 / 其它任何取值 ⇒ `"unknown"`（⛔ 不与 healthy 同形，硬规则 3b）。 */
+export function docToDevelopDigestToken(v: SyncHealth["lastDocToDevelop"] | undefined | null): string {
+  if (v === "refused") return "refused";
+  if (v === "ok" || v === "skipped") return "ok";
+  return "unknown";
+}
+
 /** 读数的稳定摘要：只含【会改变判读结论】的量（每条 AC 的 verdict/status + 偏离类别），
  *  ⛔ 不含时间戳/reason 文本（那些每轮都变，会让摘要恒不相等 ⇒ 变化检测恒为真 ⇒ 闸失效）。 */
 export function readingsDigest(readings: MetaRoundReadings): string {
@@ -2107,10 +2124,12 @@ export function readingsDigest(readings: MetaRoundReadings): string {
     // 同步只取【最近是否在失败】这个位，⛔ 不取计数。
     // gap-meta-synchealth-doc-to-develop-outcome-invisible：仅取 lastEvent 时，「doc→develop 被拒」
     // 与「健康」同形（拒绝态藏在 bidirectional 事件的字段里）⇒ 摘要不变 ⇒ 语义半永不被唤醒。
-    // 补三态 `lastDocToDevelop`（ok/refused/unknown）：阻塞**开始**与**结束**时摘要各变一次、阻塞
-    // 持续期间不变 ⇒ 语义半至多各判读一次，天然消抖。⛔ 不引入计数/时间阈值（硬规则 4 推论一：
+    // 补 `lastDocToDevelop`（ok/skipped/refused/unknown，后三态里 skipped 与 ok 同投 healthy）：
+    // 阻塞**开始**与**结束**时摘要各变一次、阻塞持续期间不变 ⇒ 语义半至多各判读一次，天然消抖。⛔ 不引入计数/时间阈值（硬规则 4 推论一：
     // 成本结构未实测前不设阈值）。字段结构性缺失 ⇒ "unknown"（不与 "ok" 同形，硬规则 3b）。
-    `sync:${readings.syncHealth.lastEvent ?? "none"}:${readings.syncHealth.lastDocToDevelop ?? "unknown"}`,
+    // gap-meta-skipped-nothing-to-propagate：最后一格不再直接回放读数词表——`"skipped"`（写侧
+    // 零晋升短路，⛔ 非失败）与 `"ok"` 同投 healthy token，见 `docToDevelopDigestToken`。
+    `sync:${readings.syncHealth.lastEvent ?? "none"}:${docToDevelopDigestToken(readings.syncHealth.lastDocToDevelop)}`,
     // gap-meta-collectsynchealth-2：上面两格在「take-develop 一直被拒绝」时**都不变**（拒绝事件被
     // 消抖成一条后滚出窗口，lastEvent 是其后那些 begin/conflict，lastDocToDevelop 仍读到最后一次
     // 双向汇总的 "ok"）⇒ 摘要看起来健康 ⇒ 语义半永不被唤醒。持续态单列一个 token（成因见函数注释）。

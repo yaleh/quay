@@ -250,6 +250,34 @@ test("AC-187 空作用域 — 载体缺失 ⇒ 全零（可区分：不是 notFf
   assert.equal(h.notFfBehind, 0);
 });
 
+// ── gap-meta-skipped-nothing-to-propagate：写侧词表 ⊆ 读侧词表（常设不变式）────────────────────
+// `doc-develop-sync-bidirectional.docToDevelop` 的取值由【写侧】决定（driver-filters.ts
+// `syncDocDevelopBidirectional`）：`String(propagateDocBranchToDevelop(...))` ⇒ "true"/"false"，
+// 零晋升短路 ⇒ "skipped-nothing-to-propagate"。读侧 collectSyncHealth 必须认识写侧产出的**每一个**
+// 取值，否则那一轮被读成 "unknown"（未评估）、良性短路与「读不懂」同形（硬规则 3b）。
+// 为什么下沉为常设不变式：写侧加一个新取值时，读侧漏跟是静默的（本轮 25 条短路事件已经这样躺了
+// 若干轮）；单靠「顺手补一条 assert」在退化后无人跑。此文件每轮随套件重跑。
+test("常设 — 写侧 docToDevelop 的每个取值都被 collectSyncHealth 识别（⛔ 落 unknown）", () => {
+  const WRITER_VALUES = [
+    ["true", "ok"],
+    ["false", "refused"],
+    ["skipped-nothing-to-propagate", "skipped"],
+  ];
+  for (const [written, expected] of WRITER_VALUES) {
+    const dir = tmpDir("gi-d2d-vocab-");
+    writeSyncCarrier(dir, [{ ts: "2026-12-21T00:00:00.000Z", event: "doc-develop-sync-bidirectional", docToDevelop: written }]);
+    assert.equal(collectSyncHealth(dir).lastDocToDevelop, expected,
+      `写侧 "docToDevelop":"${written}" ⇒ 读侧 "${expected}"（⛔ 落 unknown）`);
+  }
+  // 反臂：读侧不是「什么都收」——写侧不产出的取值仍必须落 unknown，否则上表可以靠放宽 unknown 全绿。
+  for (const bogus of ["", "true ", "skipped", "SUCCESS", 1, null]) {
+    const dir = tmpDir("gi-d2d-bogus-");
+    writeSyncCarrier(dir, [{ ts: "2026-12-21T00:00:00.000Z", event: "doc-develop-sync-bidirectional", docToDevelop: bogus }]);
+    assert.equal(collectSyncHealth(dir).lastDocToDevelop, "unknown",
+      `写侧不产出的 ${JSON.stringify(bogus)} ⇒ unknown（⛔ 放宽反臂会让上表假通过）`);
+  }
+});
+
 // ── gap-goal-store-write-surface-semantics：AC2 / AC3 两条常设不变式 ────────────────────────────
 // 与 AC-182/183/187 同源（gap-standing-invariants-not-reevaluated-move-to-suite）：本任务第 1/2/3
 // 步的「别再退化」那半是 hermetic 常设不变式——goal 层做不到「定期重跑」（goal-driver 只评估

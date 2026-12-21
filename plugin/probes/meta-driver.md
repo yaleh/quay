@@ -171,10 +171,10 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   once hid the dominant failure (23 entries, 2 resolved, 21 stuck at conflict) and made the fallback
   look like it barely ran. `notFf` carries `ahead`/`behind` at its source, so "ahead only" (benign —
   the doc branch just committed, nothing to pull) is distinguishable from a real divergence.
-  `lastDocToDevelop` is a **tri-state** (`"ok"` / `"refused"` / `"unknown"`) describing the *outcome* of
-  the most recent doc→develop sync in the window — `lastEvent` alone only names the event, so a refused
-  doc→develop (which lands as a field on a `doc-develop-sync-bidirectional` event that otherwise looks
-  exactly like a healthy one) used to be indistinguishable from health. Disposition:
+  `lastDocToDevelop` is a **four-state** (`"ok"` / `"skipped"` / `"refused"` / `"unknown"`) describing
+  the *outcome* of the most recent doc→develop sync in the window — `lastEvent` alone only names the
+  event, so a refused doc→develop (which lands as a field on a `doc-develop-sync-bidirectional` event
+  that otherwise looks exactly like a healthy one) used to be indistinguishable from health. Disposition:
   - `"refused"` — doc→develop is **blocked right now**. The cause lives in the shared checkout's
     uncommitted / would-be-overwritten working-tree state (`takeDevelopDiscardingDoc` refuses rather
     than destroy non-discardable commits), which is **the human's territory**: name the offending paths
@@ -183,8 +183,15 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
     judged once when the block starts and once when it clears, because the digest (below) only changes
     on those two transitions. The order for deciding "which mechanism owns it" is unchanged.
   - `"ok"` — the last doc→develop in the window succeeded (ff or semantic fallback).
-  - `"unknown"` — **not evaluated**: no such event in the window, an unrecognizable value, a malformed
-    line after it, or an unreadable carrier. ⛔ Never read `"unknown"` as `"ok"`.
+  - `"skipped"` — the writer's zero-promotion short circuit (`skipped-nothing-to-propagate`): the
+    caller had already measured that the doc branch carries no commit develop lacks, so the
+    doc→develop half was **deliberately not attempted** and could only have failed if it had run.
+    This is **not a failure and not a missing reading** — do not treat it as either, and do not
+    "fix" it. It is distinct from `"ok"` on purpose (a successful push vs. a measured no-op); the
+    digest folds both into the same healthy token so a round that had nothing to push does not wake
+    the semantic half.
+  - `"unknown"` — **not evaluated**: no such event in the window, a value the writer does not produce,
+    a malformed line after it, or an unreadable carrier. ⛔ Never read `"unknown"` as `"ok"`.
   `ongoingTakeDevelopRefusal` is a **tri-state** (`"none"` / `"ongoing"` / `"unknown"`) describing a
   take-develop refusal that is **still in force** — the last such marker in the WHOLE carrier, with no
   clearing event (a successful ff / a `semantic-resolved` / a `bidirectional` with `docToDevelop: true`)
