@@ -43,7 +43,7 @@ EXIT=1
 
 **（三）修复已成立，四条里没有一条还有「可修的来源」**
 
-写侧修复 `26fb820ee05cc5e8b8f0089a065be3acf2d1808f`（`fix(fan-in): one landing emits ONE ready→done — drop the reset→flip rewind`，committer time `2026-12-15T14:30:25Z`）落地后，窗口内 `from===\"done\" && to!==\"done\"` **0 条**（全窗口 34 条**全部**在修复前；先打印前 3 条实际记录再引用计数，硬规则 2：`2026-12-12T17:18:59.233Z worker-fan-in flipTaskDone reset gap-meta-runthroughputabrefreshround` / `2026-12-13T17:03:43.636Z cli:3855530 gap-fan-in-lock-recheck-worktree-absent-already-landed` / `2026-12-14T00:10:10.659Z worker-fan-in flipTaskDone reset gap-develop-baseline-fix-20261213t1307z`）。按 actor：`worker-fan-in flipTaskDone reset` 32、`cli:3855530` 1、`cli:1136262` 1；最后一条 `2026-12-15T10:53:44.776Z`。
+写侧修复 `26fb820ee05cc5e8b8f0089a065be3acf2d1808f`（`fix(fan-in): one landing emits ONE ready→done — drop the reset→flip rewind`，committer time `2026-12-15T14:30:25Z`）落地后，窗口内 `from==="done" && to!=="done"` **0 条**（全窗口 34 条**全部**在修复前；先打印前 3 条实际记录再引用计数，硬规则 2：`2026-12-12T17:18:59.233Z worker-fan-in flipTaskDone reset gap-meta-runthroughputabrefreshround` / `2026-12-13T17:03:43.636Z cli:3855530 gap-fan-in-lock-recheck-worktree-absent-already-landed` / `2026-12-14T00:10:10.659Z worker-fan-in flipTaskDone reset gap-develop-baseline-fix-20261213t1307z`）。按 actor：`worker-fan-in flipTaskDone reset` 32、`cli:3855530` 1、`cli:1136262` 1；最后一条 `2026-12-15T10:53:44.776Z`。
 
 - **回归分子结构上已不可增长**：窗口内 17 个任务带 done→non-done 事件，carrier 的 landed 集命中 16 个（= `candidateRegressedLanded=16`，15 个 reset + 1 个 `cli:3855530`）；剩下 1 个是合成 id `GRANDCHILD-REVERTED`（无任务文件，不可能落地）。该分子自 `2026-12-15T13:28Z` 载体以来**未变**（16→16）。
 - **人工分子仍可能 +1，但只由人对 parked 任务的动作触发**：窗口内 14 个任务带 `→needs-human` 事件，当前仍有 2 个 parked 在 `needs-human`（`gap-instrument-decay-rate-stopped-baseline-red-exempt-expired-and-suite-never-started-unregistered` @ `11:36:55.071Z`；`gap-goal918-carrier-invalidation-on-ac-status-write` @ `14:36:51.900Z`，是修复后唯一的新事件）。carrier 分子 10，比 `13:28Z` 载体的 9 多 1 —— 来自 `gap-checker-mutation-precondition-three-state`（其 needs-human 事件在修复前 `07:43:36Z`，但它**之后**才进入 landed 集）。⇒ 该分子不是结构冻结，但自动恢复被 GOAL-918 的非目标明确禁止（「不自动恢复需要人裁定的旧 needs-human 任务」）。
@@ -74,7 +74,7 @@ EXIT=1
 
 1. **等稀释**：不改任何东西，约 56h（下限、无上界）后自绿；期间 AC-973 每轮被 goal driver 判红并再立案。需要人决定是否让 driver 在本 AC 上停止逐轮再立案。
 2. **重锚候选臂窗口 / `changeAnchor`** 到修复落地日（`2026-12-15T14:30:25Z` 之后）：把 15 条 reset 与修复前 needs-human 移出候选臂。这是 A/B 口径变更，不是修 bug。
-3. **修正回归口径**：按载体自己的定义（\"rolled back **after landing**\"）在读侧排除「70ms 内被同一次落地翻回的 reset→flip 对」，分子 16→1。这会**反转** `gap-goal918-flipreset-emits-done-ready-per-landing` 任务体 §5「只在写侧修、不许读侧过滤」的决定，并触及人 2026-12-12「不按原因拆分护栏」裁定的边界。
+3. **修正回归口径**：按载体自己的定义（"rolled back **after landing**"）在读侧排除「70ms 内被同一次落地翻回的 reset→flip 对」，分子 16→1。这会**反转** `gap-goal918-flipreset-emits-done-ready-per-landing` 任务体 §5「只在写侧修、不许读侧过滤」的决定，并触及人 2026-12-12「不按原因拆分护栏」裁定的边界。
 4. **supersede AC-973**：若护栏半不再视为仓库意图。⛔ 目前 GOAL-918 body 仍逐字写着这四个界，本任务不主张它过期。
 
 ⛔ 本任务**不改**阈值（2pp / 5% / 1pp）、**不改**窗口、**不改** criterion、**不读侧过滤** —— 以上任一都只能由人裁。
@@ -90,7 +90,7 @@ EXIT=1
 ## AC
 
 - [ ] AC1（判据实跑，可复跑且区分 exit 3）逐字复跑 AC-973 的 criterion，贴 stderr 原文与 exit code（期望 exit 1 且含四条越线），并贴载体 `generatedAt` + `producerBinding.producerSha` 与磁盘 `git hash-object plugin/scripts/throughput-ab.ts` 相等的读数（证明是被判读，不是「未评估」）。
-- [ ] AC2（分子无可修来源，枚举且先打印前 3 条）用一条可复跑脚本枚举窗口内全部 `from===\"done\" && to!==\"done\"` 与 `→needs-human` 事件：贴条数、actor 分布、最后一条时刻、以及修复落地时刻 `2026-12-15T14:30:25Z` 之后的条数（期望 done→non-done = 0；needs-human = 1，且该任务仍 parked 未进 landed 集），并证明回归分子唯一的未落地承载者是合成 id `GRANDCHILD-REVERTED`。
+- [ ] AC2（分子无可修来源，枚举且先打印前 3 条）用一条可复跑脚本枚举窗口内全部 `from==="done" && to!=="done"` 与 `→needs-human` 事件：贴条数、actor 分布、最后一条时刻、以及修复落地时刻 `2026-12-15T14:30:25Z` 之后的条数（期望 done→non-done = 0；needs-human = 1，且该任务仍 parked 未进 landed 集），并证明回归分子唯一的未落地承载者是合成 id `GRANDCHILD-REVERTED`。
 - [ ] AC3（稀释算术可复算）用载体读数复算第（四）节的四个所需量（回归 N≥167、人工 N≥143、首轮 k≥28、P95 n≥160），每项给出算式与代入值；若读取时窗口已推进，贴新读数与差值，⛔ 不把立案读数写死当判据。
 - [ ] AC4（人的裁定，四选一）由人在第（六）节四选一（等稀释 / 重锚窗口 / 修正回归口径 / supersede AC-973）并写明理由；该行只能由人写入（待外部）。
 
