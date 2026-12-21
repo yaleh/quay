@@ -41,6 +41,7 @@ R1 裁定已记录在 `gap-ac1007-carrier-runid-vs-latest-ruling` 的 Evidence�
 **AC1**——把 goal record 的 criterion 逐字抽出，按 `acceptance-runner.ts` 的同一执行形态（`spawnSync(command,{cwd,shell:true})`）在**主检出**（生产 carrier 所在树，`/data/home/yale/work/quay`）执行：
 - `grep -c "validate runId != carrier.runId" goals/AC-1007-*.md` = **0**；同一谓词对已知为真样本 `git show 13479055e:goals/AC-1007-*.md` = **1**（非零控制：0 不是谓词失效造成的）。
 - 同 criterion 执行 **exit 0**，stdout = `{"namespace":{"servedModel":"v4.1flash","promptSchema":"quay-task-semantic-extract-prompt/v1","extractionContract":"quay-section-extraction/v1","canonicalizationVersion":"quay-section-canonicalization/v1"},"refObjects":0,"validator":"stale"}` —— namespace / refObjects / validator 三字段都在。
+- 活体重跑（17:40:27Z carrier 被生产 routine 重写后，见 AC3 末条）：同一 criterion **exit 0**，stdout = `{"namespace":{"servedModel":"unassigned",...},"refObjects":27513,"validator":"stale"}`。
 - 附注（不是通过项）：把同一 criterion 放在任务 worktree 里跑不能作为读数——carrier 被写死为 `.quay/report-goal-920.json`，而 `report validate` 按 `workspaceScopeFor(realpath(root))` 解析 citation；worktree 是另一路径 ⇒ 实测 exit 3 `freshness unknown — live store was not read` / 补齐快照后 exit 1 `12869 citation(s) do not resolve`。这是复制树的地址不匹配，不是判据红。
 
 **AC2**——其余半边未丢（同一 goal 文件，count + 首个命中行）：
@@ -53,8 +54,14 @@ R1 裁定已记录在 `gap-ac1007-carrier-runid-vs-latest-ruling` 的 Evidence�
 **AC3**——可证伪，两臂 + 负控制：
 - 负臂：把 carrier 的 `report.namespace.servedModel` 由 `"v4.1flash"` 改为 `"ac1007-r1-negative-arm"`（`diff` 只报 46 行一处）；同一 criterion **exit 1**，stderr = `UNMET: carrier namespace.servedModel="ac1007-r1-negative-arm" != report namespace.servedModel="v4.1flash"`。
 - 恢复臂：同一执行路径指向与生产 carrier **字节相同**的副本 ⇒ **exit 0**，stdout 与 AC1 相同（该臂同时是负控制：exit 1 来自 servedModel，不来自重定向手法）。
-- 生产 carrier 未被改：`.quay/report-goal-920.json` sha256 = `a2b20b91e68f49045285e79a27de9fbea76344aaaaba7dac56c0fab1f9399757`（两臂前后同读法）。
-- 手法与理由：criterion 写死 carrier 相对路径、validate 又按生产 realpath 解析 citation（见 AC1 附注），所以这一臂只能在生产路径求值，否则「改一个字段」与「换了一棵树」不可区分；实测用 `NODE_OPTIONS=--require=<只把该一个绝对路径的 fs 读重定向到单字段副本的 shim>`，生产字节零改动。
+- 两臂窗口内生产 carrier 未被本任务改：`.quay/report-goal-920.json` sha256 = `a2b20b91e68f49045285e79a27de9fbea76344aaaaba7dac56c0fab1f9399757`（两臂前后同读法，窗口约 17:37–17:39）。
+- ⚠️ 窗口之后 2026-12-21T17:40:27Z，生产 routine 的 deterministic 轮 `rep-20261221T174022Z-1e449d` **自己重写了 carrier**（现 sha256 `df846b7320a5192a98fe96fe4688672fca93337cecc54afd8cf03e2f8e77352b`，generatedAt `2026-12-21T17:40:27.930Z`）——**不是本任务写的**，见下条「活体复现」。
+- 手法与理由：criterion 写死 carrier 相对路径、validate 又按生产 realpath 解析 citation（见 AC1 附注），所以这一臂只能在生产路径求值，否则「改一个字段」与「换了一棵树」不可区分；实测用 `NODE_OPTIONS=--require=<只把该一个绝对路径的 fs 读重定向到单字段副本的 shim>`，生产字节零改动（窗口内 sha256 不变）。
+
+**活体复现（2026-12-21T17:40:27Z，本任务运行期间的真实生产轮）**：
+- `rep-20261221T174022Z-1e449d` 的 `latestPromotion` 原文 = `{ "moved": false, "reasons": [ "modelSynthesis.source=\"deterministic\" — only a real Claude map/reduce may hold the formal latest", "modelSynthesis.modelCalls=0 — zero launcher calls is a deterministic report", "modelSynthesis.servedModel=null — the launcher reported no served model", "usage.unavailable=true — an unmeasured run cannot be the formal latest", "usage.actual=null is not a finite number — no actual token reading exists" ] }`，它**仍然重写了** `.quay/report-goal-920.json` —— 正是 Proposal 预言的那个稳态。
+- 此刻 `quay report validate --json` 读回 `runId = rep-20261221T150526Z-9937f0`（正式 latest），carrier `runId = rep-20261221T174022Z-1e449d` ⇒ **`runId_equal=false`**（同时 state=ok、evaluated=true、present=true、intact=true、freshness=stale）。被退休的 `V.runId!==d.runId` 在这份真实 steady-state 上就是假的：留着它，判据会长期红，与报告本身是否合格无关。
+- 退休后同一 criterion 在这份**新的** carrier 上仍然 **exit 0**（`refObjects=27513`、`validator=stale`，见 AC1 活体重跑）：namespace 一致、intact、stale、witness 这半边仍在真实载体上被测到。
 
 **AC4**——run.json 字段原文与 statusLog（只读，⛔ 均未改）：
 - `rep-20261221T150526Z-9937f0`（`updatedAt: 2026-12-21T16:27:05.779Z`）：`"latestPromotion": { "moved": true, "reasons": [] }`
