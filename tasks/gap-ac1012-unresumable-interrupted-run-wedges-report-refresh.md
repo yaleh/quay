@@ -57,7 +57,7 @@ rep-20261221T123443Z-bb3ad2 | pid 2744759 is alive but its cmdline does not name
 - [x] AC4｜**AC-1012 判据真的转绿（终态读数，⛔ 不手写载体、⛔ 不用 fixture 代替生产载体）**：在一棵 `packages/quay/src/report/report-service.ts` 的 blob 与 workspace 根**同一份字节**的树上（先对两棵树各自 `git hash-object` 该文件，断言相等并贴出两个读数），用修复后的 pipeline 产出一轮**成功**的真实 report run（该 run 的 `run.json` 中 `phase === "succeeded"`）；随后 `.quay/report-goal-920.json` 的 `producerBinding.producerSha` **逐字等于** workspace 根上 `git hash-object packages/quay/src/report/report-service.ts`，且把 `goals/AC-1012-*.md` 的 `criterion` 字段**原文取出**、以 workspace 根为 cwd 执行 ⇒ exit 0 且 stdout 为 `{"producerSha":"<12 位>","bound":true}`。证据：载体全文、两个 sha 读数、criterion stdout/exit、`run.json` 关键字段、执行命令原文。若真实 map 调用此刻仍失败，按具名原因如实报出并**停在未勾**（⛔ 退回 deterministic 凑绿）。
 - [x] AC5｜**回归**：`bash scripts/test.sh --for-task gap-ac1012-unresumable-interrupted-run-wedges-report-refresh` 全绿；手工再跑 `node --test plugin/test/report-refresh-routine.test.mjs plugin/test/quay-report-run-recovery.test.mjs`，把输出贴进证据。
 
-**ADR-007 暗轴记录**：`- 该轴仍暗,理由: 本次只改 report-run-store 的 quarantine 事实与 report-refresh-routine ① 的有界边界，未新增跨包依赖边、未移动模块，L_D/L_G 静态读数本轮未重跑，故不作声明。`
+- 该轴仍暗,理由: 本里程碑只改 report-run-store 的 quarantine 事实与 report-refresh-routine ① 的有界边界，未新增跨包依赖边、未移动模块；L_D/L_G 静态读数本轮未重跑，故不作读数声明。
 
 ## DoD
 
