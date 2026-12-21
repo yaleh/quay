@@ -64,7 +64,7 @@ $ d=$(mktemp -d) && cd "$d" && git init -q . && git rev-parse --path-format=abso
 ### 三、设计（四点，不新增 shipped 脚本）
 
 1. **AC-1043 记录的 criterion 换根解析**（照抄 AC-1044 记录里已经 ship 的写法，⛔ 不发明新协议）：`root = path.dirname(execFileSync('git',['rev-parse','--path-format=absolute','--git-common-dir'],{cwd:process.cwd()}))`；解析失败或 `<root>/goals` 不存在 ⇒ **`exit 3` + `NOT-EVALUATED`**（⛔ 不得以 0 冒充「没有违反」）；CLI 走 `<root>/packages/quay/bin/quay.ts`，⛔ 不再用相对 cwd 的 `packages/quay/bin/quay.ts`。
-2. **夹具改成 git 仓库，并把 golem 形状收敛成单 AC**：`mk()` 里 `mkdir goals` 之后 `execFileSync('git',['init','-q','.'],{cwd:dir,stdio:'ignore'})`；`GOAL-900.md` 正文带 `## 退出条件` 并**只点名 `AC-900`**；红臂 = `AC-900 status: draft` ⇒ exit 1，绿臂 = **同一个 `AC-900`** `status: active` ⇒ exit 0。⛔ 不要把绿臂换成另一个 id（`AC-901`）：一旦 enforcement 身份按 GOAL 正文声明的 id 收窄，声明 `AC-900` 而激活 `AC-901` 的臂会正确地读成「声明的退出条件 0/1 可执行」，绿臂就不能再代表「规则满足」。声明退出条件的另一个作用是：**现行文本**（不看 GOAL 正文）与**改后文本**（声明 id 优先）对该夹具给出同一读数 ⇒ 本任务与兄弟任务的落地顺序无关。
+2. **夹具改成 git 仓库，并把夹具形状收敛成单 AC**：`mk()` 里 `mkdir goals` 之后 `execFileSync('git',['init','-q','.'],{cwd:dir,stdio:'ignore'})`；`GOAL-900.md` 正文带 `## 退出条件` 并**只点名 `AC-900`**；红臂 = `AC-900 status: draft` ⇒ exit 1，绿臂 = **同一个 `AC-900`** `status: active` ⇒ exit 0。⛔ 不要把绿臂换成另一个 id（`AC-901`）：一旦 enforcement 身份按 GOAL 正文声明的 id 收窄，声明 `AC-900` 而激活 `AC-901` 的臂会正确地读成「声明的退出条件 0/1 可执行」，绿臂就不能再代表「规则满足」。声明退出条件的另一个作用是：**现行文本**（不看 GOAL 正文）与**改后文本**（声明 id 优先）对该夹具给出同一读数 ⇒ 本任务与兄弟任务的落地顺序无关。
 3. **新增常驻测试 `packages/quay/test/goal-ac1043-red-arm.test.mjs`**（`// @test-group product`，照 `packages/quay/test/ac198-criterion-rev-parse-root.test.mjs` 的「提取 shipped 文本、不重打一份」纪律）：
    - 被测文本**从记录读**：`createGoalStore(path.join(REPO,'goals')).get('AC-1042').criterion`（⛔ 不在测试里重打/复制 criterion 文本；⛔ 不用 `fs.readdirSync(<repo 目录>)`——那会被 `select-tests-for-touches.ts --scan-scope-audit` 判成未声明的 scan-type 测试）。
    - `R1` shipped 文本红臂（active goal + 单条 draft AC ⇒ exit **1**）、`R2` 绿臂（同 id active ⇒ **0**）、`R3` 反空真（goal `draft` + draft AC ⇒ **0**，证明规则只约束 ACTIVE goal，不是一个恒红的判据）、`R4` 读不到 ≠ 通过（git 夹具里 `goals/` 空 ⇒ **3**，⛔ 不是 0）。
@@ -84,15 +84,15 @@ $ d=$(mktemp -d) && cd "$d" && git init -q . && git rev-parse --path-format=abso
 
 ## AC
 
-- [ ] 评价根上不再是 not-evaluated：在本任务 worktree 里跑 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1043 --json`，输出含 `"verdict": "pass"`，且 emitted event 的 `payload.evaluationRoot` 仍是 `/home/yale/work/quay-worktrees/goal-GOAL-926`；⛔ 不得出现 `"verdict": "not-evaluated"` 或 `AC-1042 record unreadable`
+- [ ] 评价根上不再是 not-evaluated：在本任务 worktree 里跑 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1043 --json`，输出含 `"verdict": "pass"`，且 emitted event 的 `payload.evaluationRoot` 仍是 `/data/home/yale/work/quay-worktrees/goal-GOAL-926`；⛔ 不得出现 `"verdict": "not-evaluated"` 或 `AC-1042 record unreadable`
 - [ ] `node --experimental-strip-types --test packages/quay/test/goal-ac1043-red-arm.test.mjs` 退出码 0；该文件里 `R1`/`R2`/`R3`/`R4`/`M1`/`C1` 六个 cause 标记各至少出现一次（`grep -c` 逐个 ≥1），且 `R1` 断言 `exit 1`、`R2` 断言 `exit 0`、`R3` 断言 `exit 0`、`R4` 断言 `exit 3`（读死值，不读 TAP 汇总）
-- [ ] 测试从记录取文本、不重打：`grep -c "createGoalStore" packages/quay/test/goal-ac1043-red-arm.test.mjs` ≥1，`grep -c "readdirSync" packages/quay/test/goal-ac1043-red-arm.test.mjs` = 0，且文件里不含 shipped 文本的独有片段（`grep -c "unenforceable" ` = 0）
-- [ ] 同一段 AC-1043 criterion 文本在三个 checkout 里读到同一个值：分别以 cwd = 主检出 `/data/home/yale/work/quay`、本任务 worktree、`/home/yale/work/quay-worktrees/goal-GOAL-926` 运行，三者都退出码 0 且 stdout 都是 `{"redArm":1,"greenArm":0}`
-- [ ] 记录改动在文件里可查：`goals/AC-1043-*.md` 的 `criterion` 含 `--git-common-dir` 与 `git`, `init`，其 `expect` 含「git-common-dir」/「红」/「3」三项语义；`grep -c 'process.cwd()' ` 只出现在 `git rev-parse` 的 `cwd` 选项里（⛔ 不再是 store 根）
+- [ ] 测试从记录取文本、不重打：`grep -c "createGoalStore" packages/quay/test/goal-ac1043-red-arm.test.mjs` ≥1，`grep -c "readdirSync" packages/quay/test/goal-ac1043-red-arm.test.mjs` = 0，且文件里不含 shipped 文本的独有片段（`grep -c "unenforceable"` = 0）
+- [ ] 同一段 AC-1043 criterion 文本在三个 checkout 里读到同一个值：分别以 cwd = 主检出 `/data/home/yale/work/quay`、本任务 worktree、`/data/home/yale/work/quay-worktrees/goal-GOAL-926` 运行，三者都退出码 0 且 stdout 都是 `{"redArm":1,"greenArm":0}`
+- [ ] 记录改动在文件里可查：`goals/AC-1043-*.md` 的 `criterion` 含 `--git-common-dir` 与 `git init` 夹具；`grep -c 'process.cwd()' goals/AC-1043-*.md` = 1 且该唯一出现是 `git rev-parse` 的 `cwd:` 选项（⛔ 不再是 store 根）；`expect` 含「git-common-dir」「红」「3」三项语义
 
 ## DoD
 
-- **生产实测（真实载体，非夹具）**：`quay goal gate AC-1043 --json` 在 `evaluationRoot = /home/yale/work/quay-worktrees/goal-GOAL-926` 下返回 `verdict: "pass"`；同一段 criterion 文本从该 goal worktree 的 cwd 运行打印 `{"redArm":1,"greenArm":0}`。改动前的两处读数（`not-evaluated` / 只在主检出成立）已留在 §一，作为前后对照。
+- **生产实测（真实载体，非夹具）**：`quay goal gate AC-1043 --json` 在 `evaluationRoot = /data/home/yale/work/quay-worktrees/goal-GOAL-926` 下返回 `verdict: "pass"`；同一段 criterion 文本从该 goal worktree 的 cwd 运行打印 `{"redArm":1,"greenArm":0}`。改动前的两处读数（`not-evaluated` / 只在主检出成立）已留在 §一，作为前后对照。
 - `git show develop:goals/AC-1043-*.md` 含新的 `git-common-dir` 根解析、`git init` 夹具与 not-evaluated 守卫；`git show develop:packages/quay/test/goal-ac1043-red-arm.test.mjs` 存在，六个 cause 臂齐；scoped 门 `bash scripts/test.sh --for-task gap-ac1043-red-arm-fixture-not-canonical-store` 退出码 0。
 - **负控制**：`git diff --name-only develop...HEAD -- 'goals/AC-1042-*'` 为空（兄弟任务的对象未被本任务改写）；把测试文件里 `R1` 的期望从 1 暂时改成 0 重跑，测试必须变红（证明它不是恒绿的回显），改动复原后重跑绿。
 - ⛔ 不以任何方式把 AC-1043 弄绿：不放宽 `expect`、不 `--force` 激活、不新增元 AC。GOAL-926 的 `AC-1033..AC-1041` 各自的载体真实性仍由各自任务承担，本任务只让「AC-1042 的绿有一个被证过的红方向」这件事本身可测。
