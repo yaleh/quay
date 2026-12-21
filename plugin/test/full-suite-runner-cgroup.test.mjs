@@ -1564,7 +1564,7 @@ test("load-fields unit — readScopeConsumedLoad seam: no Consumed line → expl
   }
 });
 
-test("load-fields — a round record carries scope_unit + the three load fields (seam), load_read_error null", async () => {
+test("load-fields — a round record carries scope_unit + the journal CPU/swap, and mem_peak from the CGROUP (unavailable ⇒ null + source)", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "fsr-load-ok-"));
   const { f, dir } = fakeSuite(GREEN_SUITE);
   try {
@@ -1583,7 +1583,15 @@ test("load-fields — a round record carries scope_unit + the three load fields 
     const rec = lastRoundRecord(root);
     assert.equal(rec.scope_unit, "run-seam-ok.scope", "the record carries THIS round's captured scope_unit (trap 1 — round-captured, not shared-file)");
     assert.ok(Math.abs(rec.cpu_time_s - 2957.234) < 1e-6, "cpu_time_s landed in the record");
-    assert.ok(Math.abs(rec.mem_peak_mb - 1.5 * 1024) < 0.01, "mem_peak_mb landed in the record");
+    // gap-suite-round-mem-peak-mb-projects-journal-not-cgroup — this hermetic round has NO real cgroup
+    // scope for the sampler, so the memory dimension is UNAVAILABLE: explicit null + a named reason +
+    // the provenance state. ⛔ The journal's 1.5G (1536 MB) must NOT be projected as the value (that
+    // projection is the 96× defect this task closes); it may only be NAMED in the reason.
+    assert.equal(rec.mem_peak_mb, null, "no cgroup peak ⇒ null, ⛔ not the journal's 1536 MB");
+    assert.equal(rec.mem_peak_source, "unavailable", "the record carries the three-valued provenance");
+    assert.equal(typeof rec.mem_peak_reason, "string", "and a named reason (never a bare null)");
+    assert.match(rec.mem_peak_reason, /UN-ENVELOPED|scope|sampler/, "the reason names why no cgroup peak exists");
+    assert.match(rec.mem_peak_reason, /1536/, "the journal reading it REFUSED is named for diagnosis");
     assert.equal(rec.swap_peak_mb, 0, "swap_peak_mb landed in the record");
     assert.equal(rec.load_read_error, null, "a full read has load_read_error null");
   } finally {

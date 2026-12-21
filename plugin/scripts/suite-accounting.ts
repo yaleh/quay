@@ -535,3 +535,81 @@ export function effectiveParallelism(cpuTimeS: number | null | undefined, durati
   if (!Number.isFinite(wallS) || wallS <= 0) return null;
   return Number((cpuTimeS / wallS).toFixed(3));
 }
+
+// ── gap-suite-round-mem-peak-mb-projects-journal-not-cgroup ───────────────────────────────────────
+// ONE measurement, ONE projection. The round's `mem_peak_mb` used to be projected from the systemd
+// `Consumed` journal line (`parseSystemdConsumedLine` above), while the SAME runner already sampled
+// the suite scope's kernel `memory.peak` and landed it as `peakBytes` in
+// `suite-memory-evidence-<runId>.json`. Two derivations of one quantity, and the secondary one
+// (journal text) is the one the round record carried — measured 2026-12-21: journal 40.7 MB vs the
+// same round's cgroup `peakBytes` 3,900 MB (96×), for all 81/81 rounds in the 27–48 MB band. A
+// second derivation is a second silently-diverging answer (the same lesson as
+// suite-scheduler.ts:661-664). This function is the single projection point: the round record takes
+// the cgroup counter (the kernel's direct量) and NEVER the journal value, even when the journal IS
+// readable — the two are not interchangeable readings of one quantity.
+//
+// Three-valued provenance (硬规则 3b): `mem_peak_source` distinguishes WHERE the value came from, and
+// "unavailable" is its own state (⛔ not a plausible-looking number derived from something else). When
+// the scope peak is unreadable the value is explicit `null` + a NAMED reason — the journal's number is
+// named in the reason for diagnosis but is ⛔ never projected as the value.
+//
+// `journal-consumed` stays in the closed set because pre-fix round rows (written before this
+// projection existed) have no `mem_peak_source` and their value provably came from that journal line;
+// the checker labels those rows `journal-consumed` when reporting. THIS producer never emits it.
+
+/** WHERE a round record's `mem_peak_mb` came from (closed set — a reader must not infer provenance). */
+export type RoundMemPeakSource = "scope-peak" | "journal-consumed" | "unavailable";
+
+/** The projection of a round's memory peak (the round record's `mem_peak_mb` family). */
+export interface RoundMemPeakProjection {
+  /** The cgroup scope peak in MB (1 decimal), or explicit null when it was not readable. */
+  mem_peak_mb: number | null;
+  mem_peak_source: RoundMemPeakSource;
+  /** Why the value is null (`null` when the projection succeeded). */
+  mem_peak_reason: string | null;
+}
+
+/** MB per MiB — the record's unit is MB, the cgroup counter's unit is bytes. */
+const MIB = 1024 * 1024;
+
+/**
+ * Project the round record's `mem_peak_mb` from the ONE measurement: the suite scope cgroup's
+ * `memory.peak` (bytes) as landed in the per-run memory evidence.
+ *
+ * - finite `scopePeakBytes` ⇒ value = bytes / MiB rounded to 1 decimal, source `scope-peak`.
+ * - otherwise ⇒ value `null`, source `unavailable`, reason names the missing reading (and, when the
+ *   journal DID produce a `mem_peak_mb`, says it was deliberately not used).
+ *
+ * `journalMemPeakMb` is accepted ONLY so the reason can name the rejected secondary reading — it can
+ * never become the value (gap-…-projects-journal-not-cgroup AC5: feeding journal=40.7 with
+ * evidence=4089491456 must yield ≈3900 MB, and evidence missing must yield null, not 40.7).
+ */
+export function projectRoundMemPeak(input: {
+  scopePeakBytes: number | string | null | undefined;
+  journalMemPeakMb?: number | null;
+  /** Why the scope peak was not readable (the sampler's own named reason, when it has one). */
+  scopePeakReason?: string | null;
+}): RoundMemPeakProjection {
+  const peak = input.scopePeakBytes;
+  if (typeof peak === "number" && Number.isFinite(peak) && peak >= 0) {
+    return {
+      mem_peak_mb: Math.round((peak / MIB) * 10) / 10,
+      mem_peak_source: "scope-peak",
+      mem_peak_reason: null,
+    };
+  }
+  const journal = input.journalMemPeakMb;
+  const journalNote =
+    typeof journal === "number" && Number.isFinite(journal)
+      ? ` (the journal Consumed reading ${journal} MB is a systemd accounting value, NOT the scope cgroup's memory.peak — refused)`
+      : "";
+  const why =
+    typeof peak === "string"
+      ? `the sampler landed peakBytes=${JSON.stringify(peak)} (no sample read the scope's memory.peak)`
+      : "the round carries no numeric cgroup scope peak (no evidence reading)";
+  return {
+    mem_peak_mb: null,
+    mem_peak_source: "unavailable",
+    mem_peak_reason: `${input.scopePeakReason ?? why}${journalNote}`,
+  };
+}
