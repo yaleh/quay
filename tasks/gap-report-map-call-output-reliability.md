@@ -63,12 +63,12 @@ AC-1004 要求正式 latest 由「真实 Claude map/reduce + citations 逐条绑
 
 ## AC
 
-- [ ] AC1｜**四个失败形态各自可复算，且读数来自生产载体。** 贴一条可复跑脚本，从 `.quay/reports/runs/*/run.json` 的 `modelCalls[]` 复算出「65 / 14 / 21.5%」与四形态计数「6 / 3 / 3 / 2」，逐字贴输出。⛔ 不以 fixture 满足此条（硬规则 4 推论三：判据必须读生产载体）。
-- [ ] AC2｜**「长度不是分隔面」这一条本身是判据，且能取假。** 贴分桶表与 <100k 桶内 ok/fail 的具体 callId + promptChars，证明任何单一长度阈值都同时误伤两端；负控制：把同一分桶谓词打在一份**已知可分**的合成样本上必须显示出分隔（证明分桶函数本身会报告分隔，不是恒报「不可分」）。
-- [ ] AC3｜**结构失败可重试/可修复。** 对 `the payload has no \`claims\` array` 与 `the JSON object does not parse` 两类，实现「解析失败 ⇒ 带具名错误的修复重试（或缩小 batch 重切）」。正面臂：同一 inputKey 在重试后成功；负控制：重试耗尽后仍失败且 reason 具名（⛔ 不静默降级为空 claims）。
-- [ ] AC4｜**unitId 臆造在结构上被消除或被修复，而不是靠拒绝。** 现状是「模型返回未点名的 unitId ⇒ 整条 run failed」；本 AC 要求给出并实现一个让模型**不可能**臆造 unitId 的形状（例如按序号而非 id 引用、或把合法 id 集合逐条注入并在解析侧做最近邻修复），并贴正负两臂：合法集合全通过；人为注入一个未点名 id 时修复臂把它纠正回具名 id 且留下读数。
-- [ ] AC5｜**TIMEOUT 与可解析性是两个机制，代码里是两条独立路径。** 贴读数证明 300s 超时那 3 条与解析失败那 9 条在 promptChars / actualTokens / wallMs 上可区分（超时者的 wallMs 恒为 300000，解析失败者不是），并贴两处代码路径（⛔ 同一条 `catch` 里两种 reason）。
-- [ ] AC6｜**固定语料上的前后对照。** 在固定的 replay 语料（上述 3 个 snapshot 的 65 次调用）上重跑，贴改前失败数 **14/65** 与改后失败数；⛔ 「测试绿了」不代替该读数；每一条残留失败必须具名（「消失了」不算读数）。
+- [x] AC1｜**四个失败形态各自可复算，且读数来自生产载体。** 贴一条可复跑脚本，从 `.quay/reports/runs/*/run.json` 的 `modelCalls[]` 复算出「65 / 14 / 21.5%」与四形态计数「6 / 3 / 3 / 2」，逐字贴输出。⛔ 不以 fixture 满足此条（硬规则 4 推论三：判据必须读生产载体）。
+- [x] AC2｜**「长度不是分隔面」这一条本身是判据，且能取假。** 贴分桶表与 <100k 桶内 ok/fail 的具体 callId + promptChars，证明任何单一长度阈值都同时误伤两端；负控制：把同一分桶谓词打在一份**已知可分**的合成样本上必须显示出分隔（证明分桶函数本身会报告分隔，不是恒报「不可分」）。
+- [x] AC3｜**结构失败可重试/可修复。** 对 `the payload has no \`claims\` array` 与 `the JSON object does not parse` 两类，实现「解析失败 ⇒ 带具名错误的修复重试（或缩小 batch 重切）」。正面臂：同一 inputKey 在重试后成功；负控制：重试耗尽后仍失败且 reason 具名（⛔ 不静默降级为空 claims）。
+- [x] AC4｜**unitId 臆造在结构上被消除或被修复，而不是靠拒绝。** 现状是「模型返回未点名的 unitId ⇒ 整条 run failed」；本 AC 要求给出并实现一个让模型**不可能**臆造 unitId 的形状（例如按序号而非 id 引用、或把合法 id 集合逐条注入并在解析侧做最近邻修复），并贴正负两臂：合法集合全通过；人为注入一个未点名 id 时修复臂把它纠正回具名 id 且留下读数。
+- [x] AC5｜**TIMEOUT 与可解析性是两个机制，代码里是两条独立路径。** 贴读数证明 300s 超时那 3 条与解析失败那 9 条在 promptChars / actualTokens / wallMs 上可区分（超时者的 wallMs 恒为 300000，解析失败者不是），并贴两处代码路径（⛔ 同一条 `catch` 里两种 reason）。
+- [x] AC6｜**固定语料上的前后对照。** 在固定的 replay 语料（上述 3 个 snapshot 的 65 次调用）上重跑，贴改前失败数 **14/65** 与改后失败数；⛔ 「测试绿了」不代替该读数；每一条残留失败必须具名（「消失了」不算读数）。
 - [ ] AC7｜**生产读数（真实模型）。** 修复后用真实 `--model` 跑一次完整 report，`run.json` 的 `phase === "succeeded"` 且 `modelSynthesis.source === "model"` 且 `modelCalls > 0`。⛔ 真实调用失败是真实读数：按具名原因报告并停在未勾，不得退回 deterministic 凑绿。
 
 ## DoD
@@ -81,6 +81,28 @@ AC-1004 要求正式 latest 由「真实 Claude map/reduce + citations 逐条绑
 4. **⛔ 零未测量阈值**：`grep -rn "promptChars" packages/quay/src/report/ plugin/scripts/report-model-host.ts` 的每一处命中逐条说明它不做阈值判断；若出现任何 `promptChars > <4位数>` 形式的比较，本 DoD 不成立。
 5. **证据留痕**：上述读数落成 `.quay/gap-report-map-call-output-reliability/` 下的证据文件，可被下一轮独立复算。
 
+## Evidence
+
+**AC1 — 四形态从生产载体复算**（`node .quay/gap-report-map-call-output-reliability/recompute-ac1.mjs`，2026-12-21T12:46Z，任务 worktree）：
+
+```
+TOTAL: 65 map attempts, 14 failed, 21.5% failure rate
+shape counts: 6 / 3 / 3 / 2  (sum 14; unmatched 0)
+AC1 OK: 65 / 14 / 21.5% and shapes 6 / 3 / 3 / 2 recomputed from the production carrier.
+```
+
+**AC2 — 长度不是分隔面，且分桶函数能取真**（`ac2-separability.mjs`）：`<100k` n=19 ok=15 fail=4（21%）；`<130k` n=4 fail=0；`<160k` n=32 fail=5（16%）；`>=400k` n=10 fail=5（50%）⇒ `SEPARATES? false`；<100k 桶内 ok `map:16@96011 … map:24@83130`（15 条）与 fail `map:23@89566 ×3, map:22@95929`（4 条）同住。负控制（合成样本 `fail ⇔ promptChars >= 130000`）分桶全纯 ⇒ `SEPARATES? true`。
+
+**AC3 — 解析失败按具名原因修复且缓存键不变**（`node --test plugin/test/quay-report-claude-map-reduce.test.mjs` 12/12 pass）：`#H` 解析失败被一条**点名该失败**的修复 prompt 重试成功，且修复结果缓存在**原请求**的 inputKey 下；`#H2` 修复永不收敛时保持 `failed after 3 attempt(s): PAYLOAD_UNPARSEABLE: …`——⛔ 不是空 `claims` 数组、⛔ 不写 shard。
+
+**AC4 — 位置引用让臆造不可表达**（同测试 `#J` / `#J2`）：`#J` claim 以 0-based POSITION 引用，越界位置是具名 `CITATION_UNKNOWN`（⛔ 不 clamp）；`#J2` 臆造的 `unitId "codex-stage1-live-proof-check|ac#4"`（逐字来自 `…4184f5:map:12`）被纠正回请求点名的 id，且那次臆造尝试仍留在 ledger 上。
+
+**AC5 — TIMEOUT 与解析是两条独立路径**（`ac5-two-paths.mjs`）：生产 carrier 中 transport 失败 `wallMs` = 300319 / 300365 / 300362 且 `actualTokens: null ×3`；parse 失败 `wallMs` = 2311–244794 且有真实 token 数；`report-model-call.ts` 在调用点分别调 `classifyTransportFailure(r.error)` 与 `classifyAnswerDocument(answer, …)`，旧的单表达式 `r.error ? /timeout/…` 分类已不存在（`#K`）。
+
+**AC6 — 固定语料前后对照**（`ac6-replay.mjs`，同一 65 条 carrier 记录，只改适配器的修复预算）：`before` **14/65** failed；`after` **3/65** failed（11 条被修复臂救回），残留 = 3 条 `TIMEOUT: spawn timeout after 300000ms (SIGKILL)`（逐条具名）；`control`（修复答案被换成畸形）**14/65** —— 修复不是橡皮图章。三模式下 `stableResumeKeys=true`。
+
+**DoD4 — 零未测量阈值**：`dod4-promptchars-no-threshold.txt` 逐条列出 `promptChars` 的每一处命中，comparison-shaped（关系运算符 + 4 位以上字面量）命中数 = 0。
+
 ## Touches
 
 - plugin/scripts/report-model-host.ts
@@ -88,6 +110,16 @@ AC-1004 要求正式 latest 由「真实 Claude map/reduce + citations 逐条绑
 - plugin/test/quay-report-map-reduce-replay.test.mjs
 - plugin/test/quay-report-claude-map-reduce.test.mjs
 - tasks/gap-report-map-call-output-reliability.md
+- .quay/gap-report-map-call-output-reliability/README.md
+- .quay/gap-report-map-call-output-reliability/.gitignore
+- .quay/gap-report-map-call-output-reliability/corpus.mjs
+- .quay/gap-report-map-call-output-reliability/recompute-ac1.mjs
+- .quay/gap-report-map-call-output-reliability/ac2-separability.mjs
+- .quay/gap-report-map-call-output-reliability/ac5-two-paths.mjs
+- .quay/gap-report-map-call-output-reliability/ac6-replay.mjs
+- .quay/gap-report-map-call-output-reliability/ac7-production-reading.mjs
+- .quay/gap-report-map-call-output-reliability/dod4-promptchars-no-threshold.txt
+- .quay/gap-report-map-call-output-reliability/tests-repair-position-paths.tap
 
 ## Blocker
 
