@@ -1,11 +1,19 @@
 ---
 id: GOAL-926
 title: Cross-machine Claim safety in Worker Driver and fan-in
-status: draft
+status: active
 kind: goal
 origin: User-approved follow-up to the achieved Claim protocol in GOAL-924;
   independent scope for Worker Driver admission, generation-safe landing,
   lifecycle recovery, and pre-merge multi-checkout validation.
+activatedAt: 2026-12-21T04:26:40.826Z
+statusLog:
+  - at: 2026-12-21T04:26:40.827Z
+    from: draft
+    to: active
+    actor: goal-cli
+    reason: ""
+branch: true
 ---
 ## 范围
 把已经存在的跨机器 Claim 协议真正接入 Worker Driver 和 fan-in，并在本 Goal 独立分支上验证端到端安全。覆盖共享 remote 兼容性审计、每次 task attempt 的唯一 identity、Worker Driver spawn 前 admission、generation-fenced landing、续租与 owner 活性、终态释放/崩溃恢复，以及只读 shadow 对照。`off` 必须保持单机旧行为；`shadow` 只读、不做第二次 Claim、不影响选择或阻塞 spawn；`enforce` 必须强制 Touches 互斥，并在不确定/remote 不可用时 fail closed。不能把“检查 owner 后本地 FF”当成无竞态的 landing fence；需明确并测试真实线性化边界。
