@@ -86,6 +86,7 @@ AC-1034 的 expect 要求的正是被明写留出来的那一步：「unique per
 - plugin/test/claim-fenced-landing.test.mjs
 - docs/references/worker-dispatch-carrier.md
 - plugin/test/worker-driver.test.mjs (仅当既有断言 pin 住 dispatch 记录形状而需同步时)
+- tasks/gap-goal926-worker-driver-spawn-claim-admission.md (仅限：合并 `goal/GOAL-926` 时该文件带进一段过期的 `## Blocker`，本轮把它回退到已落地的真值；⛔ 不改该任务的状态/AC)
 
 ## Verification
 
@@ -197,7 +198,7 @@ tasks/gap-goal926-attempt-identity-propagation.md
 ```
 逐项 ⊆ `## Touches`。
   ⚠️ 诚实边界①：`git diff --name-only develop...HEAD` 在本分支上**还会**列出先于本任务落在 `goal/GOAL-926` 的兄弟任务提交（AC-1035 的 `loop-section-config.ts` / `worker-claim-admission.test.mjs` / `claim-protocol-owner-fencing.test.mjs`；AC-1036 的 `packages/quay/src/fan-in/claim-landing-fence.ts` / `ff-merge.ts`；以及 `goals/AC-1041..1044` + `packages/quay/test/*` 共 15 个文件）——那是分支基线（goal 分支，develop 尚未收）带来的，不是本任务的改动面；本任务的增量以上表为准。
-  ⚠️ 诚实边界②：`tasks/gap-goal926-worker-driver-spawn-claim-admission.md`（兄弟任务文件）在合并 goal 时曾被本分支带上一段过期 `## Blocker`，本轮已 `git checkout goal/GOAL-926 --` 回退到落地真值（该任务已 done），因此不出现在上表。
+  ⚠️ 诚实边界②：`tasks/gap-goal926-worker-driver-spawn-claim-admission.md`（兄弟任务文件）在合并 goal 时曾被本分支带上一段过期 `## Blocker`，本轮已 `git checkout goal/GOAL-926 --` 回退到落地真值（该任务已 done）。该回退在 anti-drift 的两行基线（fork 点）上仍显示为「本任务的写入」，故**已在 `## Touches` 显式声明**（⛔ 不改该任务的状态/AC，只去掉过期 Blocker）。
 - `git diff goal/GOAL-926 HEAD -- plugin/test/worker-claim-admission.test.mjs` = **空**（⛔ 未改 spawn 前 admission 决策）。
 - `git diff goal/GOAL-926 HEAD -- plugin/scripts/fan-in-ff-protocol-check.ts plugin/scripts/integration-batch-merge.ts` = **空**（⛔ 未动 fence 判定）。
 - `git diff -U0 goal/GOAL-926 HEAD -- plugin/scripts/claim-task.ts | grep -E '^[+-].*(CLAIM_LEDGER_REF|encodeLedger|decodeLedger)'` 命中 **0 行**（⛔ 未触 ledger wire format；develop 侧那个 `CLAIM_LEDGER_REF` 命中属 AC-1036 的 `captureClaimLanding`，在 goal 基线里、不在本任务增量内）。
