@@ -46,6 +46,7 @@ GOAL-923 S6：角色分离后需要一份可读的文档面，让 operator 知�
 
 - packages/quay/src/cli/help.ts
 - packages/quay/src/init.ts
+- packages/quay/src/init/profiles-carrier.ts
 - plugin/.quay/profiles.yml
 - docs/references/semantic-report-planes.md
 - plugin/scripts/capability-catalog-declarations.json
@@ -67,8 +68,15 @@ GOAL-923 S6：角色分离后需要一份可读的文档面，让 operator 知�
   `quay driver status --all` 均在 `help.ts` 与 `cli/*.ts` 内可解析。role 名对照
   `packages/quay/src/core/profile-roles.ts:21/86`（`semantic-extractor` / `report-synthesizer`），
   无矛盾。
-- DoD3 → 本任务 diff 只含注释与文档（`help.ts` 字符串、`init.ts`/`profiles.yml` 注释、新增
-  `docs/references/semantic-report-planes.md`），无控制流改动；`driver-kinds.ts` 键集仍为
-  `promotion/worker/outer/quality/meta/goal`（未新增 kind）；未引入 raw LLM / HTTP completion provider。
+- DoD3 → 本任务 diff 只含注释与文档（`help.ts` 字符串、`init.ts` / `init/profiles-carrier.ts` /
+  `profiles.yml` 注释、新增 `docs/references/semantic-report-planes.md`），无控制流改动；
+  `driver-kinds.ts` 键集仍为 `promotion/worker/outer/quality/meta/goal`（未新增 kind）；未引入 raw LLM /
+  HTTP completion provider。
+- 红→绿（本轮续做实测）：scoped 门首跑红在 `packages/quay/test/init.test.mjs`
+  「profiles carrier: the inline template IS the shipped carrier byte-for-byte」——`profiles.yml` 的两处
+  注释改动没有同步进 `packages/quay/src/init/profiles-carrier.ts` 的 `SHIPPED_PROFILES_TEMPLATE`
+  （单一正本 + 可执行不变量，正是该测试存在的理由）。已同步两处注释；实测
+  `generateProfilesContent("quay") === readFileSync(plugin/.quay/profiles.yml)` **equal: true**
+  （两侧均 3846 字节）。
 - L_G：该轴仍暗,理由:纯文档/注释任务，未改动模块依赖图（`packages/**` 只加帮助文本与注释），
   L_D/L_G 无增量可读；本任务的验证据点是文档可解析性与角色名一致性，不是架构读数。
