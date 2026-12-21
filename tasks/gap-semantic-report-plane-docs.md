@@ -50,3 +50,10 @@ GOAL-923 S6：角色分离后需要一份可读的文档面，让 operator 知�
 - docs/references/semantic-report-planes.md
 - plugin/scripts/capability-catalog-declarations.json
 - tasks/gap-semantic-report-plane-docs.md
+
+## Blocker
+
+**2026-12-21T13:27:33.839Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
