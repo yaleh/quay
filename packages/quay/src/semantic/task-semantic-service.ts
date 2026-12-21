@@ -56,6 +56,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import {
   CANONICALIZATION_VERSION,
   EXTRACTION_PROMPT_SCHEMA,
@@ -199,13 +200,13 @@ export function readBacklog(root: string): BacklogRead {
   };
 }
 
-/** Atomic write (temp + rename in the same directory): a reader never sees half a backlog. */
+/** Write the round's backlog state through the kernel's ONE atomic JSON write (temp + rename in the
+ *  same directory), so a reader never sees half a backlog. Hard rule 5b: this was the third copy of
+ *  the idiom in `packages/quay` (finding `semantic-dedup-scan|packages-writejsonatomic-x3`), which
+ *  is why it delegates instead of serializing its own temp file. */
 export function writeBacklog(root: string, state: BacklogState): { path: string } {
   const file = path.join(root, TASK_SEMANTIC_BACKLOG_REL);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", "utf8");
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(file, state);
   return { path: file };
 }
 

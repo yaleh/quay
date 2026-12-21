@@ -54,9 +54,12 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { helpExit, isDirectEntry, flagValue, compileGlobPattern, GLOB_DIALECTS } from "./gate-script-base.ts";
+// The `git show <ref>:<rel>` seam is git-runner.ts's `showFile` (semantic-dedup-scan finding
+// `plugin-readheadbaseline-x4`) — the invocation is not re-declared here, only the shipped-set
+// baseline SCHEMA is.
+import { showFile } from "./git-runner.ts";
 import { countCodeLines } from "./sh-census-check.ts";
 import { checkBaselineShrinkOnly as checkBaselineShrinkOnlyShared } from "./ratchet-baseline.ts";
 
@@ -434,18 +437,12 @@ export function readBaselineFile(abs: string): ShippedSetBaseline | null {
 }
 
 /** The baseline git HEAD carries. A missing file at HEAD is BOOTSTRAP (null + the caller's flag),
- *  not "no ceiling" — callers must not conflate the two. */
+ *  not "no ceiling" — callers must not conflate the two. The HEAD read is git-runner.ts's `showFile`;
+ *  this function owns only the shipped-set baseline schema. */
 export function readHeadBaseline(repoRoot: string, rel: string): ShippedSetBaseline | null {
-  try {
-    const out = execFileSync("git", ["-C", repoRoot, "show", `HEAD:${rel}`], {
-      encoding: "utf8",
-      maxBuffer: 16 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    return readBaselineText(out);
-  } catch {
-    return null;
-  }
+  const text = showFile(repoRoot, "HEAD", rel);
+  if (text === null) return null;
+  return readBaselineText(text);
 }
 
 /** Shrink-only guard on the BASELINE FILE itself: a working-tree baseline above git HEAD's means

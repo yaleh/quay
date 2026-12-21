@@ -1590,11 +1590,15 @@ export function classifyProposalDiff({ oldProposalText, newProposalText, ledger 
   return { classification: "wording-only", code: "no-new-claims-paths-or-mechanism-removal-detected", noveltyScan: scan };
 }
 
-function _readCheckpointRecord(workspace, taskId) {
-  const p = checkpointPath(workspace, taskId);
+// _readJsonRecord — the ONE read side of every state record this module persists through
+// `writeJsonAtomic` (checkpoint, epoch). Three distinct states, never collapsed into a boolean:
+// ENOENT → `exists:false`, unparseable JSON → `exists:true, corrupt:true`, and only a readable
+// parse → `record`. Non-ENOENT read errors are NOT absorbed (a permission/EISDIR fault must not
+// masquerade as "no record yet").
+function _readJsonRecord(filePath) {
   let raw;
   try {
-    raw = fs.readFileSync(p, "utf8");
+    raw = fs.readFileSync(filePath, "utf8");
   } catch (err) {
     if (err.code === "ENOENT") return { exists: false, record: null, corrupt: false };
     throw err;
@@ -1604,6 +1608,10 @@ function _readCheckpointRecord(workspace, taskId) {
   } catch {
     return { exists: true, record: null, corrupt: true };
   }
+}
+
+function _readCheckpointRecord(workspace, taskId) {
+  return _readJsonRecord(checkpointPath(workspace, taskId));
 }
 
 // (The private atomic-write helper this module once carried was absorbed into the shared
@@ -2058,19 +2066,7 @@ function _epochIdentityMatches(record, { taskId, charterHash, reviewPolicyHash }
 }
 
 function _readEpochRecord(workspace, taskId) {
-  const p = epochPath(workspace, taskId);
-  let raw;
-  try {
-    raw = fs.readFileSync(p, "utf8");
-  } catch (err) {
-    if (err.code === "ENOENT") return { exists: false, record: null, corrupt: false };
-    throw err;
-  }
-  try {
-    return { exists: true, record: JSON.parse(raw), corrupt: false };
-  } catch {
-    return { exists: true, record: null, corrupt: true };
-  }
+  return _readJsonRecord(epochPath(workspace, taskId));
 }
 
 // _currentEpochIdentity — reuses the SAME charter-sha256/`_currentReviewPolicyHash()` idiom
