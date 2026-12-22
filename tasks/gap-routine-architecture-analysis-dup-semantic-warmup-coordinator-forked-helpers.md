@@ -69,6 +69,7 @@ extract — move the workspace reader and the pid check into product-layer leaf 
   - 前（主检出 = develop 内容）：`scannedFiles=694 scannedFunctions=16081 totalGroups=26`，两个 group 都在（命中 `9041fed74236cd90`、`2e2c71ede5a9fbf5`）。
   - 后（本任务分支）：`scannedFiles=695 scannedFunctions=16078 totalGroups=24`，命中数 **0**。
   - ⇒ 不是「检测器扫空了」（仍有 24 组），而是这两组消失了；文件数 +1、函数数 -3 也与「删掉两份副本、新增一个 leaf body」一致。
+  - 合并 develop 后的**最终树**再扫一次：`scannedFiles=695 scannedFunctions=16077 totalGroups=24`，两个 hash 命中仍为 0（函数数相对上一次 -1，来自同期落地的另一任务 `ci-runs-collect` 的抽取，与本任务无关——读数会随树动，所以这里记的是最终值）。
 
 ### 两面测试
 `node --experimental-strip-types --test plugin/test/semantic-warmup-*.test.mjs` ⇒ `tests 20 / pass 20 / fail 0`（含 product drain 与 coordinator 的 multi-workspace / resume / global-concurrency 三面）。`tsc --noEmit`（root tsconfig，covers `packages/**`）exit 0。
