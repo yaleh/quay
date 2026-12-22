@@ -2,7 +2,7 @@
 id: AC-1013
 title: GOAL-923 的 role carrier 必须显式声明 semantic-extractor 与 report-synthesizer，且
   role coverage checker 对常量 role 也能取假
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-923
 criterion: |-
@@ -39,6 +39,13 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-22T15:58:47.214Z
+    from: achieved
+    to: superseded
+    actor: goal-cli
+    reason: ""
+superseded-by:
+  - AC-1024
 ---
 ## 判据修正（2026-12-20，创建当轮）
 
