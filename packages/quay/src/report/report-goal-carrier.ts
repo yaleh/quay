@@ -787,14 +787,20 @@ export function readGoalCarrier(root: string): GoalCarrierRead {
  * `reportDoc` lets a caller hand over a report it has ALREADY read (a 37 MB document — re-parsing it
  * per reader would be a silent cost, and `report latest` reads it anyway).
  */
-function goalStatesForRun(root: string, runId: string, reportDoc?: ReportDocument | null): GoalCarrierStates {
+function goalStatesForRun(
+  root: string,
+  runId: string,
+  reportDoc?: ReportDocument | null,
+): { states: GoalCarrierStates; resolved: boolean } {
   const runRead = readRun(root, runId);
-  let report = reportDoc ?? null;
+  // ⛔ A handed-over document is used ONLY when it is the requested run's: a caller's report for a
+  // different run would otherwise silently answer a question nobody asked.
+  let report = reportDoc && reportDoc.runId === runId ? reportDoc : null;
   if (!report) {
     const reportRead = readReport(root, runId);
     report = reportRead.state === "ok" ? reportRead.report : null;
   }
-  return buildGoalCarrierStates({
+  const states = buildGoalCarrierStates({
     runId,
     run: runRead.state === "ok" ? runRead.run : null,
     runState: runRead.state,
@@ -805,6 +811,10 @@ function goalStatesForRun(root: string, runId: string, reportDoc?: ReportDocumen
     deferredCount: report ? (report.coverage?.deferred ?? null) : null,
     deferredCountLabel: `run ${runId}'s own report.coverage.deferred`,
   });
+  // 「did ANY artifact for this run answer」 — the reading is resolved when either carrier exists;
+  // ⛔ NOT inferred from a state VALUE (a run that is `running` legitimately has failure=not-evaluated
+  // while its cancellation IS a real reading).
+  return { states, resolved: runRead.state === "ok" || report !== null };
 }
 
 /**
@@ -835,7 +845,7 @@ export function readGoalStates(root: string, docRunId: string, reportDoc?: Repor
   if (describes === docRunId) return read.states;
   const latestRunId = typeof carrier.latestRunId === "string" ? carrier.latestRunId : null;
   if (latestRunId !== null) {
-    if (latestRunId === docRunId) return goalStatesForRun(root, docRunId, reportDoc);
+    if (latestRunId === docRunId) return goalStatesForRun(root, docRunId, reportDoc).states;
     return notEvaluatedGoalStates(
       `run-identity-mismatch: the carrier at ${REPORT_LAYOUT.goalCarrierFile} describes run ${describes || "(none)"} ` +
         `and records latestRunId=${latestRunId}, so it says nothing about ${docRunId || "(no run)"}`,
@@ -845,11 +855,10 @@ export function readGoalStates(root: string, docRunId: string, reportDoc?: Repor
   // artifacts; if they are absent too, name BOTH facts so the reader can tell a stale carrier from
   // a missing run.
   const derived = goalStatesForRun(root, docRunId, reportDoc);
-  const resolvable = derived.failure.state !== "not-evaluated" || derived.deferred.state !== "not-evaluated";
-  if (resolvable) return derived;
+  if (derived.resolved) return derived.states;
   return notEvaluatedGoalStates(
     `run-identity-mismatch: the legacy carrier at ${REPORT_LAYOUT.goalCarrierFile} describes run ${describes || "(none)"} ` +
       `and records no latestRunId, and run ${docRunId || "(no run)"} has no readable manifest/report of its own ` +
-      `(${derived.failure.reason ?? "no reason recorded"})`,
+      `(${derived.states.failure.reason ?? "no reason recorded"})`,
   );
 }
