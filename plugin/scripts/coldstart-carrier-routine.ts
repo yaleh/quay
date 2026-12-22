@@ -111,8 +111,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { parse as parseYaml } from "yaml";
 import { isDue } from "./routine-scheduler.ts";
+import { readGoalCarrierDemand, type CarrierDemandState } from "./goal-carrier-demand.ts";
 import { stampFactOutcome, type Fact, type RoutineForceDueReading, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 import { isDirectEntry, makeRoutineFact, runRoutineRoundCli } from "./gate-script-base.ts";
@@ -238,57 +238,13 @@ export function readColdstartCarrierConfig(workspaceRoot: string): ColdstartCarr
 
 // ── demand: a tracked goal criterion that READS the carrier ──────────────────────────────────────
 
-export type CarrierDemandState = "present" | "absent" | "unreadable";
-export interface ColdstartCarrierDemandRead {
-  state: CarrierDemandState;
-  /** The goal records whose criterion names the carrier (file names under `goals/`). */
-  files: string[];
-  reason: string | null;
-}
-
-/** Does any TRACKED goal criterion evaluate the carrier this routine produces?
- *
- *  Three states, ⛔ never collapsed: a `goals/` directory that could not be read must not read as
- *  "nobody needs the carrier" (硬规则 3b) — it records `unreadable` with the errno. A goal file
- *  whose frontmatter cannot be parsed is ALSO unreadable (an unreadable declaration is not an absent
- *  one). A `goals/` directory that does not exist at all is `absent`: a workspace with no goal layer
- *  has no criterion to make stale. */
-export function readColdstartCarrierDemand(root: string): ColdstartCarrierDemandRead {
-  const goalsDir = path.join(root, "goals");
-  let names: string[];
-  try {
-    names = fs.readdirSync(goalsDir).filter((n) => n.endsWith(".md")).sort();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { state: "absent", files: [], reason: `no goals/ directory under ${root}` };
-    return { state: "unreadable", files: [], reason: `goals/ could not be read — ${(e as Error).message}` };
-  }
-  if (names.length === 0) return { state: "absent", files: [], reason: "goals/ holds no .md records" };
-  const hits: string[] = [];
-  for (const name of names) {
-    let text: string;
-    try {
-      text = fs.readFileSync(path.join(goalsDir, name), "utf8");
-    } catch (e) {
-      return { state: "unreadable", files: [], reason: `${name} could not be read — ${(e as Error).message}` };
-    }
-    if (!text.includes(CARRIER_REL)) continue;
-    // The path must be in the CRITERION the goal store runs, not in an origin/expect paragraph: a
-    // prose mention is not a reader (硬规则 2 — position, not keyword).
-    let criterion: unknown;
-    try {
-      if (!text.startsWith("---")) continue;
-      const end = text.indexOf("\n---", 3);
-      if (end < 0) continue;
-      criterion = (parseYaml(text.slice(3, end)) as Record<string, unknown> | null)?.criterion;
-    } catch (e) {
-      return { state: "unreadable", files: [], reason: `${name}: frontmatter is unparseable — ${(e as Error).message}` };
-    }
-    if (typeof criterion === "string" && criterion.includes(CARRIER_REL)) hits.push(name);
-  }
-  if (hits.length === 0) return { state: "absent", files: [], reason: `no goals/*.md criterion reads ${CARRIER_REL}` };
-  return { state: "present", files: hits, reason: null };
-}
+// ── demand: a tracked goal criterion that READS the carrier ─────────────────────────────────────
+//
+// NO local reader any more (semantic-dedup-scan finding `carrier-demand-reader-triplicate`): the
+// three-state judgement lives ONCE in `goal-carrier-demand.ts#readGoalCarrierDemand(root, carrierRel)`
+// and the assembly below passes THIS routine's `CARRIER_REL`. ⛔ Not a one-argument binder either —
+// a per-module binding would keep the symbol declared in N files, which is exactly what the routine
+// keeps re-finding (same reading, one owner).
 
 // ── the carrier reading (three states + the freshness the round needs) ──────────────────────────
 
@@ -658,7 +614,7 @@ export function coldstartCarrierRoutineFromConfig(
   opts: ColdstartCarrierRoutineOptions = {},
 ): { routine: RoutineSpec | null; error: string | null; present: boolean; enabled: boolean; demand: CarrierDemandState; demandFiles: string[] } {
   const read = readColdstartCarrierConfig(root);
-  const demand = readColdstartCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   // An explicit section wins. With no section: a tracked demand assembles the routine at the default
   // cadence; an UNREADABLE demand also assembles it (recording `failed`) so the outage is visible.
   let effective: ColdstartCarrierConfigRead = read;
