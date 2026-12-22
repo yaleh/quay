@@ -2,7 +2,7 @@
 id: gap-semantic-report-namespace-alignment
 title: semantic extraction 与 report run 必须共享同一个 canonical namespace，使 model 报告
   coverage.hit>0
-status: ready
+status: done
 labels:
   - gap
 parent: null
