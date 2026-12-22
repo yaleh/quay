@@ -58,7 +58,8 @@ import { launchArgv, resolveKernelPluginRoot, stampFactOutcome, type Fact, type 
 import { resolveTaskCliEntry } from "./routine-file-gate.ts";
 import { parseTrigger } from "./routine-scheduler.ts";
 import { readRoutinesConfig, type RoutineDecl, type RoutineDeclarationSource } from "./probe-routine.ts";
-import { CARRIER_REL, readCarrierDemand, type CarrierDemandState } from "./report-refresh-routine.ts";
+import { CARRIER_REL, type CarrierDemandState } from "./report-refresh-routine.ts";
+import { readGoalCarrierDemand } from "./goal-carrier-demand.ts";
 import {
   DEFAULT_MAX_SECTIONS_PER_ROUND,
   TASK_SEMANTIC_BACKLOG_REL,
@@ -920,7 +921,7 @@ export function taskSemanticRoutineFromRoutines(
   source: RoutineDeclarationSource | null;
 } {
   // Read the tracked demand FIRST: an unreadable `goals/` is a reading of its own (硬规则 3b).
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   let decls: RoutineDecl[];
   try {
     decls = readRoutinesConfig(root);

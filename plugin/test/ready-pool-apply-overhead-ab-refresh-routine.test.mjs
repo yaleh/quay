@@ -62,12 +62,15 @@ import {
   STAGING_REL,
   judgeCarrier,
   readCarrier,
-  readCarrierDemand,
   readProducerBinding,
   readyPoolApplyOverheadAbRefreshRoutineFromConfig,
   parseReadyPoolApplyOverheadAbRefreshSection,
   runReadyPoolApplyOverheadAbRefresh,
 } from "../scripts/ready-pool-apply-overhead-ab-refresh-routine.ts";
+// The demand judgement is the SHARED reader (goal-carrier-demand.ts), bound here to this routine's
+// carrier exactly as the routine itself binds it — semantic-dedup-scan finding
+// `carrier-demand-reader-triplicate` (⛔ no per-module copy of the three-state judgement).
+import { readGoalCarrierDemand } from "../scripts/goal-carrier-demand.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const GENERATOR_REL = "scripts/ready-pool-apply-overhead-ab.mjs";
@@ -212,7 +215,7 @@ test("B — the generator's producerBinding carries the identity/cadence/schema 
 // ── C / D: assembly, and its negative control ───────────────────────────────────────────────────
 test("C — a tracked demand assembles the routine and the driver's table carries it", () => {
   const root = makeWorkspace();
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   assert.equal(demand.state, "present", `the fixture's tracked criterion must be the assembly input, got ${JSON.stringify(demand)}`);
   assert.deepEqual(demand.files, ["AC-900-fixture.md"]);
 
@@ -243,7 +246,7 @@ test("C — a tracked demand assembles the routine and the driver's table carrie
 
 test("D — NEGATIVE CONTROL: without a tracked demand nothing is assembled (C is not unconditional)", () => {
   const root = makeWorkspace({ demand: false });
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   assert.equal(demand.state, "absent");
   const assembled = readyPoolApplyOverheadAbRefreshRoutineFromConfig(root);
   assert.equal(assembled.routine, null);
@@ -266,7 +269,7 @@ test("D2 — a prose mention of the carrier is NOT a reader; a disabled section 
     ["---", "id: AC-901", "status: active", "kind: criterion", "goal: GOAL-921", 'criterion: "true"', "---", "", `See ${CARRIER_REL} for context.`, ""].join("\n"),
     "utf8",
   );
-  assert.equal(readCarrierDemand(proseOnly).state, "absent", "a mention outside the criterion is not a reader (硬规则 2)");
+  assert.equal(readGoalCarrierDemand(proseOnly, CARRIER_REL).state, "absent", "a mention outside the criterion is not a reader (硬规则 2)");
 
   const disabled = makeWorkspace({ demand: false, config: "loop:\n  ready_pool_apply_overhead_ab_refresh:\n    enabled: false\n" });
   const assembled = readyPoolApplyOverheadAbRefreshRoutineFromConfig(disabled);

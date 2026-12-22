@@ -522,7 +522,8 @@
     "meta-goal-outcome-disposition.ts": "把 goal driver 每轮写进 .quay/goal-round.jsonl 的 goalOutcomeDisposition 读进 meta 层、并用本轮 store 的状态重新核准它的收件人 —— 这一臂是否可整体搬出（它的两个跨簇依赖都已是兄弟模块：轮载体三态读取与 goal-ring 取值），从而只在 meta-driver.ts 留再导出，且动作词表（META_GOAL_OUTCOME_ACTIONS）仍只有一处声明？",
     "report-model-host.ts": "全历史报告的每一个 map/reduce 分片，能不能在【不把 prompt 塞进 argv】的前提下真的跑一次本工作区的 Claude launcher，并把 served model、usage 与具名终态（NO_RESULT_EVENT / RESULT_IS_ERROR / MAX_TURNS / TRUNCATED / SCHEMA_INVALID / TIMEOUT）如实带回，而不是把「没答出来」伪装成一份空答案？(tasks/gap-quay-report-claude-map-reduce-execution)",
     "coldstart-warmup-carrier.ts": "Is there a RE-RUNNABLE producer of the GOAL-920 cold-start carrier .quay/report-goal-920-coldstart.json — does one invocation run the landed S5 mechanisms together (batch 10 over concurrency 4/8/16 through the host-level slot coordinator; an interrupted round resumed with ZERO re-attempts of the sections it had completed; an INCOMPLETE provisional preview readable while the warmup is incomplete with the formal latest pointer provably absent until a fully covered frozen set is followed by the formal Claude map/reduce and citation validation), and does it record each reading as DATA with its own call source (controlled-drain vs claude-launcher) instead of a hand-written JSON — so AC-994 can be EVALUATED instead of exiting 3 (task gap-meta-coldstart-warmup-carrier)?",
-    "coldstart-carrier-routine.ts": "AC-994 每轮读的 GOAL-920 冷启动载体 .quay/report-goal-920-coldstart.json 今天有没有一个【常驻调用者】—— 质量驱动的 coldstart-carrier 例程是否每 due 轮调用【已存在的】生产者 plugin/scripts/coldstart-warmup-carrier.ts（实测 ~55s + 2 次真模型调用）一次，然后用生产者自己的 readColdstartCarrier 回读盘上字节判定：evaluated:true 记 verified/refreshed 并推进持久窗口；载体缺失/不可读/evaluated:false/生产者没写 一律 failed:<具名 reason>（⛔「写过了」不等于「满足了」，硬规则 3b）；载体已是 interval 内的一次真实测量且声明本 cadence 则记 current 零重跑；段缺席时以 tracked 判据（goals/*.md 的 criterion 读该载体路径）为 DEFAULT-ON 装配输入，且⛔ 不是第二个生产者（不重写协议、不构造载体文档）？(tasks/gap-meta-coldstart-carrier-standby-routine-missing)"
+    "coldstart-carrier-routine.ts": "AC-994 每轮读的 GOAL-920 冷启动载体 .quay/report-goal-920-coldstart.json 今天有没有一个【常驻调用者】—— 质量驱动的 coldstart-carrier 例程是否每 due 轮调用【已存在的】生产者 plugin/scripts/coldstart-warmup-carrier.ts（实测 ~55s + 2 次真模型调用）一次，然后用生产者自己的 readColdstartCarrier 回读盘上字节判定：evaluated:true 记 verified/refreshed 并推进持久窗口；载体缺失/不可读/evaluated:false/生产者没写 一律 failed:<具名 reason>（⛔「写过了」不等于「满足了」，硬规则 3b）；载体已是 interval 内的一次真实测量且声明本 cadence 则记 current 零重跑；段缺席时以 tracked 判据（goals/*.md 的 criterion 读该载体路径）为 DEFAULT-ON 装配输入，且⛔ 不是第二个生产者（不重写协议、不构造载体文档）？(tasks/gap-meta-coldstart-carrier-standby-routine-missing)",
+    "goal-carrier-demand.ts": "例程的装配输入「有没有任何 TRACKED goal 判据在读我这个载体？」是不是只有【一处】三态判定 —— 具体说：absent（无 goals/ 目录的 ENOENT / goals/ 空 / 无任何 criterion 读该路径）、unreadable（goals/ 读不动、某条记录读不动、或前沿不可解析 —— ⛔ 绝不折成 absent，硬规则 3b）、present（criterion 里真的读了该路径，正文提及不算，硬规则 2），且载体路径是【参数】而不是模块内常量？本次任务之前这一问要对三份字节相同的 371-token 抄本（coldstart-carrier-routine / ready-pool-apply-overhead-ab-refresh-routine / report-refresh-routine；第四处 task-semantic-routine 直接 import 了 report 那份，让副本成了事实上的家）逐份比对才答得出；现在由 readGoalCarrierDemand(root, carrierRel) 一处判定，四个消费者各自只贡献自己的载体路径，position 判据（plugin/test/goal-carrier-demand.test.mjs）枚举指纹命中的文件集合，第四份手抄即红（routine semantic-dedup-scan finding carrier-demand-reader-triplicate，runId semantic-dedup-scan-1797939510011）？"
   },
   "GUARD_OBJECT": {
     "manager-tick-log-check.sh": "runtime:orchestration/manager-tick-log.md",
@@ -1031,7 +1032,8 @@
     "meta-goal-outcome-disposition.ts": "按需",
     "report-model-host.ts": "按需",
     "coldstart-warmup-carrier.ts": "按需",
-    "coldstart-carrier-routine.ts": "按需"
+    "coldstart-carrier-routine.ts": "按需",
+    "goal-carrier-demand.ts": "按需"
   },
   "INVALIDATION": {
     "agy-compat-probe.ts": "失效前提：① agy still records skill expansion in its --log-file as the printmode.go line 'expanded slash command \"NAME\" (skill)' — that line IS the instrument (agy 1.5.22/1.5.23, measured 2026-12-04); a future agy that stops logging it makes the probe report not-evaluated, not compatible; ② agy still resolves .agents/skills from the workspace root (the enclosing git root), so a nested cwd sees the skill; ③ a symlinked workspace skill is still accepted exactly like a real directory.",
@@ -1530,7 +1532,8 @@
     "meta-goal-outcome-disposition.ts": "失效前提：goal driver 仍把 goalOutcomeDisposition 写进轮记录、且 meta-driver.ts 仍再导出 deriveGoalOutcomeDisposition / readingsDigestPartsForGoalOutcomeDisposition；若 goal driver 自己把升级直接投递给人、或该字段从轮记录移除，本条退休",
     "report-model-host.ts": "失效前提：① report/ 层仍经【进程边界】调本脚本（packages/** 不 import plugin/**，import-graph reverseEdges 基线 0 ⇒ 本脚本是那条边的对侧）；② launchArgv 仍是 kind→profile→argv 的单一构造点、且 -p 仍是 argv 最后元素（prompt 走 stdin，避开 MAX_ARG_STRLEN）；③ 报告仍按 stream-json 解析（type:result 事件 + modelUsage/assistant.message.model + usage）；④ report-service 仍把每次调用的 attempt/servedModel/usage 落到 run.json 的 modelCalls。任一发生 ⇒ 条目需重核，而不是继续引用本模块。",
     "coldstart-warmup-carrier.ts": "失效前提：① AC-994 不再读 .quay/report-goal-920-coldstart.json（改读别的载体 ⇒ 本条判据失去对象）；② 多 workspace warmup 不再以 .quay/semantic-cache/warmup-projects/<runId>/run.json + 各 workspace 自己的 journal.jsonl 为进度正本（改成内存态 ⇒ restart 读数不再是直接量）；③ warmup 期报告预览不再是 workspace 本地 provisional 修订、或不再保证不移动 latest（⇒ partialAccess 两条读数同时消失）；④ 正式报告不再以 modelSynthesis.modelCalls>0 区分真实 Claude host 与回放 seam（改成 seam 也计数 ⇒ actualClaudeMapReduce 恒真）。任一发生 ⇒ 判据需重写，而不是继续引用本脚本。",
-    "coldstart-carrier-routine.ts": "失效前提：① AC-994 不再读 .quay/report-goal-920-coldstart.json（改读别的载体 ⇒ 本条判据失去对象）；② 载体仍由 plugin/scripts/coldstart-warmup-carrier.ts 的 runColdstartCarrier 写出、并由其 readColdstartCarrier读回（换生产者/换读者 ⇒ 本轨「只消费既有生产者」的前提消失）；③ default-on 判据仍是「某个 tracked goals/*.md 的 criterion 读该载体路径」（判据改名/改读别的载体 ⇒ 本轨的装配输入消失）；④ .quay/routine-last-run.json 仍是持久窗口、quality driver 仍是跑例程轨的常驻 kind。任一发生 ⇒ 判据需重写，而不是继续引用本模块。"
+    "coldstart-carrier-routine.ts": "失效前提：① AC-994 不再读 .quay/report-goal-920-coldstart.json（改读别的载体 ⇒ 本条判据失去对象）；② 载体仍由 plugin/scripts/coldstart-warmup-carrier.ts 的 runColdstartCarrier 写出、并由其 readColdstartCarrier读回（换生产者/换读者 ⇒ 本轨「只消费既有生产者」的前提消失）；③ default-on 判据仍是「某个 tracked goals/*.md 的 criterion 读该载体路径」（判据改名/改读别的载体 ⇒ 本轨的装配输入消失）；④ .quay/routine-last-run.json 仍是持久窗口、quality driver 仍是跑例程轨的常驻 kind。任一发生 ⇒ 判据需重写，而不是继续引用本模块。",
+    "goal-carrier-demand.ts": "失效前提：① 例程装配输入仍是「某个 tracked goals/*.md 的 criterion 读该例程的载体路径」（换成别的装配信号 ⇒ 本读取器失去对象）；② 三态语义仍是模块头注释所写（ENOENT / 空目录 / 无 criterion 命中 ⇒ absent；其余 errno、记录读不动、前沿不可解析 ⇒ unreadable；criterion 命中 ⇒ present），任一臂折成与「合格」同形的取值 ⇒ 硬规则 3b 的判据源消失；③ 载体路径仍是调用点传入的参数、而不是回到模块内常量（否则重新长出「每份一个 CARRIER_REL 的副本」）；④ plugin/test/goal-carrier-demand.test.mjs 的位置判据仍按「指纹命中的文件集合精确相等」枚举（改成关键词存在性检查 ⇒ 判据失去取假能力）。任一发生 ⇒ 判据需重写，而不是继续引用本模块。"
   },
   "LAST_REAFFIRMED": {
     "agy-compat-probe.ts": "2026-12-04",
@@ -2029,7 +2032,8 @@
     "meta-goal-outcome-disposition.ts": "2026-12-18",
     "report-model-host.ts": "2026-12-18",
     "coldstart-warmup-carrier.ts": "2026-12-19",
-    "coldstart-carrier-routine.ts": "2026-12-20"
+    "coldstart-carrier-routine.ts": "2026-12-20",
+    "goal-carrier-demand.ts": "2026-12-23"
   },
   "MATCHING": {
     "agy-compat-probe.ts": "enumerative",
@@ -2528,7 +2532,8 @@
     "meta-goal-outcome-disposition.ts": "n/a",
     "report-model-host.ts": "position",
     "coldstart-warmup-carrier.ts": "position",
-    "coldstart-carrier-routine.ts": "position"
+    "coldstart-carrier-routine.ts": "position",
+    "goal-carrier-demand.ts": "position"
   },
   "CONSUMER": {
     "ready-pool-starvation.ts": "谁按：轮次里要回答「为什么没任务可派」的人与会话 —— node --experimental-strip-types plugin/scripts/ready-pool-starvation.ts --root <workspace> [--tasks-dir <dir>] [--develop <ref>] [--top <N>] [--json]；退出码 0=已评估（计数是读数，⛔ 不是通过/失败）/ 2=用法 / 3=NOT-EVALUATED（输入不可读或分区不成立，reasons=null，⛔ 不与「全零」同形）。测试面 = plugin/test/ready-pool-starvation.test.mjs。⛔ 只读：不写 tasks/**、不翻转状态、不改调度、不进 fan-in / scoped-gate / 任何每轮热路径。",
@@ -2824,7 +2829,8 @@
     "meta-goal-outcome-disposition.ts": "谁按：meta-driver.ts（静态 import + 原样再导出；collectReadings 填 readings.goalOutcomeDisposition，readingsDigest 取 readingsDigestPartsForGoalOutcomeDisposition）。",
     "report-model-host.ts": "packages/quay/src/report/report-model-call.ts（report/ 内唯一 spawn 点，经 resolvePluginScriptExec 定位本脚本）",
     "coldstart-warmup-carrier.ts": "谁按：AC-994 的每轮判据读 .quay/report-goal-920-coldstart.json；本脚本是它的生产者（--run 跑全协议并写载体，--read 只读回 evaluated/state）。手动复跑 = node --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run --root <workspace> [--work-dir <dir>] [--workspace <root> …] [--json]；默认 fixture 落在 <root>/.quay/coldstart/ 并整棵重建（可重跑），⛔ 不写 tasks/**、不翻转任务状态、不进 fan-in / scoped-gate。",
-    "coldstart-carrier-routine.ts": "谁按：AC-994 的每轮判据（goal-driver 读 .quay/report-goal-920-coldstart.json，缺文件即 exit 3 = not-evaluated）；条件=quality driver 每 due 轮自动调用既有生产者（interval 缺省 1440m、下限 60m；成本推导见模块头注释：一次 run ~55s + 2 次真模型调用），无需人敲 --run —— 这正是本轨要消灭的「靠人记得跑一次」形态。⛔ 它不裁决 AC-994 是否达成，只保证载体存在且是生产者自己读回的一次真实测量；⛔ 不重写协议、不新增第二个生产者。"
+    "coldstart-carrier-routine.ts": "谁按：AC-994 的每轮判据（goal-driver 读 .quay/report-goal-920-coldstart.json，缺文件即 exit 3 = not-evaluated）；条件=quality driver 每 due 轮自动调用既有生产者（interval 缺省 1440m、下限 60m；成本推导见模块头注释：一次 run ~55s + 2 次真模型调用），无需人敲 --run —— 这正是本轨要消灭的「靠人记得跑一次」形态。⛔ 它不裁决 AC-994 是否达成，只保证载体存在且是生产者自己读回的一次真实测量；⛔ 不重写协议、不新增第二个生产者。",
+    "goal-carrier-demand.ts": "谁按：① 四个消费者传入【自己的】载体路径 —— plugin/scripts/coldstart-carrier-routine.ts（.quay/report-goal-920-coldstart.json）、plugin/scripts/ready-pool-apply-overhead-ab-refresh-routine.ts（.quay/ready-pool-apply-overhead-ab.json）、plugin/scripts/report-refresh-routine.ts（.quay/report-goal-920.json）、plugin/scripts/task-semantic-routine.ts（组装自 report 的载体）；② 机械消费者是 plugin/test/goal-carrier-demand.test.mjs（三态契约 + 载体是参数 + position 判据）。条件=回答「这条例程该不该被装配」「读不出来与没人读是不是两件事」。⛔ 本模块不读 .quay/config.yml、不提供缺省装配、不裁决任何例程是否 due。"
   },
   "SUPERSEDED": {
     "send-keys-verified.sh": "REMOVED 2026-08-10 (gap-retired-script-still-callable, human ruling) — superseded by send-keys-reliable.sh under outer ruling F (2026-08-04); its md5 pane-hash criterion is ADR-016-forbidden. Deleted with its test (send-keys-verified.test.mjs) and leak doc (send-keys-verified-test-leaks-tmux-servers.md). Crystallization residue poisons context — the implementation must NOT exist.",
