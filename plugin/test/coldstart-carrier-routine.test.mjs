@@ -61,8 +61,11 @@ import {
   ROUTINE_NAME,
   coldstartCarrierRoutineFromConfig,
   producerIdentityOnDisk,
-  readColdstartCarrierDemand,
 } from "../scripts/coldstart-carrier-routine.ts";
+// The demand judgement is the SHARED reader (goal-carrier-demand.ts), bound here to this routine's
+// carrier exactly as the routine itself binds it — semantic-dedup-scan finding
+// `carrier-demand-reader-triplicate` (⛔ no per-module copy of the three-state judgement).
+import { readGoalCarrierDemand } from "../scripts/goal-carrier-demand.ts";
 import {
   COLDSTART_CARRIER_FILE,
   COLDSTART_CARRIER_GOAL,
@@ -205,7 +208,7 @@ test("H — the routine's carrier path and producer path are the producer's OWN 
 // ── A: assembly, and the negative control ───────────────────────────────────────────────────────
 test("A — the tracked demand puts coldstart-carrier into the driver's table; no demand puts nothing", () => {
   const root = makeWorkspace();
-  const demand = readColdstartCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   assert.equal(demand.state, "present", `the fixture's tracked criterion must be the assembly input, got ${JSON.stringify(demand)}`);
   assert.deepEqual(demand.files, ["AC-994-fixture.md"]);
 
@@ -234,7 +237,7 @@ test("A-negative — without the tracked demand neither the routine nor a table 
       'criterion: "node -e \\"process.exit(0)\\""', "---", "", `origin: someone once read ${CARRIER_REL} by hand`, ""].join("\n"),
     "utf8",
   );
-  assert.equal(readColdstartCarrierDemand(root).state, "absent",
+  assert.equal(readGoalCarrierDemand(root, CARRIER_REL).state, "absent",
     "a path in the origin paragraph is not a criterion that reads it — position, not keyword");
 });
 
@@ -248,7 +251,7 @@ test("A2 — an unparseable goals/ record reads as unreadable ⇒ assembled, and
     "utf8",
   );
 
-  assert.equal(readColdstartCarrierDemand(root).state, "unreadable",
+  assert.equal(readGoalCarrierDemand(root, CARRIER_REL).state, "unreadable",
     "an unparseable declaration is not an absent one (硬规则 3b)");
   const producer = forbiddenProducer();
   const { assembled, entry } = table(root, { runProducer: producer.run });

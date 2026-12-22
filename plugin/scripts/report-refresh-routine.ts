@@ -99,7 +99,11 @@ import { resolveTaskCliEntry } from "./routine-file-gate.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 import { isDirectEntry, makeRoutineFact, runRoutineRoundCli } from "./gate-script-base.ts";
 import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
-import { parse as parseYaml } from "yaml";
+import { readGoalCarrierDemand, type CarrierDemandRead, type CarrierDemandState } from "./goal-carrier-demand.ts";
+
+/** The demand-read types keep their historical import surface here (task-semantic-routine.ts and its
+ *  test import them from THIS module) — the values themselves live in goal-carrier-demand.ts. */
+export type { CarrierDemandRead, CarrierDemandState };
 
 /** The routine's name — ONE key in `.quay/routine-last-run.json` (a shared map; names never collide). */
 export const ROUTINE_NAME = "report-refresh";
@@ -185,59 +189,14 @@ export function readReportRefreshConfig(workspaceRoot: string): ReportRefreshCon
   return readLoopSectionConfig(workspaceRoot, "report_refresh", parseReportRefreshSection);
 }
 
-// ── demand: a tracked goal criterion that READS the carrier ──────────────────────────────────────
-
-export type CarrierDemandState = "present" | "absent" | "unreadable";
-export interface CarrierDemandRead {
-  state: CarrierDemandState;
-  /** The goal records whose criterion names the carrier (repo/workspace-relative file names). */
-  files: string[];
-  reason: string | null;
-}
-
-/** Does any TRACKED goal criterion evaluate the carrier this routine produces?
- *
- *  This is the routine's assembly input (see the header). Three states, ⛔ never collapsed: a
- *  `goals/` directory that could not be read must not read as "nobody needs the carrier" (硬规则
- *  3b) — it records `unreadable` with the errno. A goal file whose frontmatter cannot be parsed is
- *  ALSO unreadable (an unreadable declaration is not an absent one). A `goals/` directory that does
- *  not exist at all is `absent`: a workspace with no goal layer has no criterion to make stale. */
-export function readCarrierDemand(root: string): CarrierDemandRead {
-  const goalsDir = path.join(root, "goals");
-  let names: string[];
-  try {
-    names = fs.readdirSync(goalsDir).filter((n) => n.endsWith(".md")).sort();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { state: "absent", files: [], reason: `no goals/ directory under ${root}` };
-    return { state: "unreadable", files: [], reason: `goals/ could not be read — ${(e as Error).message}` };
-  }
-  if (names.length === 0) return { state: "absent", files: [], reason: "goals/ holds no .md records" };
-  const hits: string[] = [];
-  for (const name of names) {
-    let text: string;
-    try {
-      text = fs.readFileSync(path.join(goalsDir, name), "utf8");
-    } catch (e) {
-      return { state: "unreadable", files: [], reason: `${name} could not be read — ${(e as Error).message}` };
-    }
-    if (!text.includes(CARRIER_REL)) continue;
-    // The path must be in the CRITERION the goal store runs, not in an origin/expect paragraph: a
-    // prose mention is not a reader (硬规则 2 — position, not keyword).
-    let criterion: unknown;
-    try {
-      if (!text.startsWith("---")) continue;
-      const end = text.indexOf("\n---", 3);
-      if (end < 0) continue;
-      criterion = (parseYaml(text.slice(3, end)) as Record<string, unknown> | null)?.criterion;
-    } catch (e) {
-      return { state: "unreadable", files: [], reason: `${name}: frontmatter is unparseable — ${(e as Error).message}` };
-    }
-    if (typeof criterion === "string" && criterion.includes(CARRIER_REL)) hits.push(name);
-  }
-  if (hits.length === 0) return { state: "absent", files: [], reason: `no goals/*.md criterion reads ${CARRIER_REL}` };
-  return { state: "present", files: hits, reason: null };
-}
+// ── demand: a tracked goal criterion that READS the carrier ─────────────────────────────────────
+//
+// NO local reader any more (semantic-dedup-scan finding `carrier-demand-reader-triplicate`): the
+// three-state judgement lives ONCE in `goal-carrier-demand.ts#readGoalCarrierDemand(root, carrierRel)`
+// and the assembly below (and task-semantic-routine.ts, which is assembled FROM this routine's
+// carrier) passes the carrier path it actually evaluates. ⛔ Not a one-argument binder either — a
+// per-module binding would keep the symbol declared in N files, which is exactly what the routine
+// keeps re-finding (same reading, one owner).
 
 // ── the producer: the report service's OWN pipeline (⛔ no second generator) ──────────────────────
 
@@ -1089,7 +1048,7 @@ export function reportRefreshRoutineFromConfig(
   opts: ReportRefreshRoutineOptions = {},
 ): { routine: RoutineSpec | null; error: string | null; present: boolean; enabled: boolean; demand: CarrierDemandState; demandFiles: string[] } {
   const read = readReportRefreshConfig(root);
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   // An explicit section wins. With no section: a tracked demand assembles the routine at the default
   // cadence; an UNREADABLE demand also assembles it (recording `failed`) so the outage is visible.
   let effective: ReportRefreshConfigRead = read;

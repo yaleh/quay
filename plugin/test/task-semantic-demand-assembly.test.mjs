@@ -62,7 +62,11 @@ import {
   formatTaskSemanticAssembly,
   taskSemanticRoutineFromRoutines,
 } from "../scripts/task-semantic-routine.ts";
-import { CARRIER_REL, readCarrierDemand } from "../scripts/report-refresh-routine.ts";
+import { CARRIER_REL } from "../scripts/report-refresh-routine.ts";
+// The demand judgement is the SHARED reader (goal-carrier-demand.ts) — this routine is assembled
+// FROM the report carrier, so it passes that carrier exactly as report-refresh does
+// (semantic-dedup-scan finding `carrier-demand-reader-triplicate`).
+import { readGoalCarrierDemand } from "../scripts/goal-carrier-demand.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const { prepareReportRun, executeReportRun } =
@@ -267,7 +271,7 @@ test("A — a goals criterion reading the carrier mounts task-semantic with NO c
   const root = makeWorkspace({ config: "__absent__" });
   assert.equal(fs.existsSync(path.join(root, ".quay", "config.yml")), false, "precondition: no config declared the routine");
 
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   assert.equal(demand.state, "present", `the fixture's tracked criterion must be the assembly input: ${JSON.stringify(demand)}`);
   assert.deepEqual(demand.files, ["AC-900-fixture.md"]);
 
@@ -399,7 +403,7 @@ test("I — after one demand-assembled round, a report run serves every section 
 test("E — with no tracked demand (missing/empty/unrelated/prose-only goals) nothing is mounted", () => {
   for (const goals of ["__absent__", "empty-dir", "unrelated", "prose"]) {
     const root = makeWorkspace({ goals });
-    const demand = readCarrierDemand(root);
+    const demand = readGoalCarrierDemand(root, CARRIER_REL);
     assert.equal(demand.state, "absent", `goals=${goals} must read as absent demand — got ${JSON.stringify(demand)}`);
     const assembled = taskSemanticRoutineFromRoutines(root);
     assert.equal(assembled.routine, null, `goals=${goals} ⇒ nothing assembled (off by default)`);
@@ -417,7 +421,7 @@ test("E — with no tracked demand (missing/empty/unrelated/prose-only goals) no
 // ── F: unreadable demand is observable (never「absent」) ──────────────────────────────────────────
 test("F — an unreadable demand assembles the routine with an error (every round records failed)", async () => {
   const root = makeWorkspace({ goals: "broken" });
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   assert.equal(demand.state, "unreadable", `a broken goal record naming the carrier is unreadable — got ${JSON.stringify(demand)}`);
 
   const assembled = taskSemanticRoutineFromRoutines(root);

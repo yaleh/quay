@@ -62,10 +62,13 @@ import {
   ROUTINE_NAME,
   RUN_CHECKPOINT_PHASE,
   RUN_CHECKPOINT_PHASE_ENV,
-  readCarrierDemand,
   reportRefreshRoutineFromConfig,
   runReportPipeline,
 } from "../scripts/report-refresh-routine.ts";
+// The demand judgement is the SHARED reader (goal-carrier-demand.ts), bound here to this routine's
+// carrier exactly as the routine itself binds it — semantic-dedup-scan finding
+// `carrier-demand-reader-triplicate` (⛔ no per-module copy of the three-state judgement).
+import { readGoalCarrierDemand } from "../scripts/goal-carrier-demand.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
@@ -234,7 +237,7 @@ test("B — the production assembly puts report-refresh into the driver's table,
   const root = makeWorkspace();
   const { assembled, entry } = table(root);
 
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   assert.equal(demand.state, "present", `the fixture's tracked criterion must be the assembly input, got ${JSON.stringify(demand)}`);
   assert.deepEqual(demand.files, ["AC-900-fixture.md"]);
 
@@ -318,7 +321,7 @@ test("D — negative control: with no tracked demand the routine is absent from 
   assert.equal(assembled.routine, null, "no demand and no section ⇒ nothing is assembled (off by default)");
   assert.equal(entry, null, `the table must not carry "${ROUTINE_NAME}" — got ${JSON.stringify(entry && entry.name)}`);
   assert.equal(assembled.demand, "absent");
-  assert.equal(readCarrierDemand(root).state, "absent");
+  assert.equal(readGoalCarrierDemand(root, CARRIER_REL).state, "absent");
   assert.equal(fs.existsSync(path.join(root, CARRIER_REL)), false,
     "with nothing assembled, the carrier stays absent — so arm C's write is attributable to the routine");
 
@@ -329,7 +332,7 @@ test("D — negative control: with no tracked demand the routine is absent from 
       `criterion: "node -e \\"process.exit(0)\\""`, "---", "", `origin: someone once read ${CARRIER_REL} by hand`, ""].join("\n"),
     "utf8",
   );
-  assert.equal(readCarrierDemand(root).state, "absent",
+  assert.equal(readGoalCarrierDemand(root, CARRIER_REL).state, "absent",
     "a path in the origin paragraph is not a criterion that reads it — position, not keyword");
 });
 
