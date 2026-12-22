@@ -2,7 +2,7 @@
 id: gap-ac1036-landing-carrier-ambiguous-cas-third-state
 title: AC-1036 载体把 CAS 传输未知（ambiguous）当围栏失败：同一 treeSha 既绿又红；给 ambiguous
   留可核对的第三态（读回 canonical ref）+ 注入式确定臂，负臂仍须能红
-status: todo
+status: ready
 labels:
   - gap
   - defect
