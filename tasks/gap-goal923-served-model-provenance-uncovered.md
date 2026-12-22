@@ -3,7 +3,7 @@ id: gap-goal923-served-model-provenance-uncovered
 title: GOAL-923 充分性 insufficient 跨整轮未变：退出条件②的 `model` 半边（范围 S2 逐字点名的
   `servedModel`）在域 8 条 AC 零命中，语义 round manifest 全文 0 次记录、报告只有逐 call 读数而顶层
   provenance 无此字段 ⇒ 提 option (a)：新加一条 AC（候选 AC-1046）
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
