@@ -201,8 +201,13 @@ export interface GoalCarrierStatesOptions {
   runReason: string | null;
   /** The report's own task rows — the deferred list is enumerated from these, never from a count. */
   tasks: readonly ReportTaskRow[];
-  /** `maintenance.deferred` — the count the enumerated list is checked AGAINST. */
-  deferredCount: number;
+  /** `maintenance.deferred` — the count the enumerated list is checked AGAINST. `null` ⇔ no count
+   *  could be read (the reader then publishes not-evaluated, ⛔ never the list alone as a pass). */
+  deferredCount: number | null;
+  /** What `deferredCount` IS, for the not-evaluated reason: this block is fed both from the
+   *  carrier's own `maintenance.deferred` and from a foreign run's `report.coverage.deferred`
+   *  (`goalStatesForRun`), and naming the wrong one would be a false reading of where it came from. */
+  deferredCountLabel?: string;
 }
 
 /**
@@ -266,7 +271,7 @@ export function buildGoalCarrierStates(options: GoalCarrierStatesOptions): GoalC
   const count = typeof options.deferredCount === "number" && Number.isFinite(options.deferredCount) ? options.deferredCount : null;
   let deferred: GoalDeferredReading;
   if (count === null) {
-    deferred = { state: "not-evaluated", count: null, sections: listed, reason: `maintenance.deferred is ${JSON.stringify(options.deferredCount)}, so the deferred list cannot be checked against it` };
+    deferred = { state: "not-evaluated", count: null, sections: listed, reason: `${options.deferredCountLabel ?? "maintenance.deferred"} is ${JSON.stringify(options.deferredCount)}, so the deferred list cannot be checked against it` };
   } else if (count === 0 && listed.length === 0) {
     deferred = { state: "none", count: 0, sections: [], reason: null };
   } else if (listed.length === count) {
@@ -353,7 +358,21 @@ export interface GoalReportCarrier {
   schema: typeof REPORT_GOAL_CARRIER_SCHEMA;
   goal: typeof REPORT_GOAL_CARRIER_GOAL;
   generatedAt: string;
+  /** ⚠️ LEGACY single identity, retained verbatim so every reader that predates the split keeps
+   *  working. It is the run the carrier DESCRIBES (`= refreshRunId`). A consumer that needs to know
+   *  「which run is this carrier ABOUT」 vs 「which run did `latest` name」 must read the two fields
+   *  below, never this one alone (see `readGoalStates`). */
   runId: string;
+  /** The run that WROTE this carrier — the run whose report/manifest its `states` block was derived
+   *  from. Written unconditionally from here on; a deterministic refresh run is the common case
+   *  (task gap-report-latest-carrier-run-identity). */
+  refreshRunId: string;
+  /** The run the `latest.json` pointer named WHEN THIS CARRIER WAS WRITTEN. The two identities are
+   *  DIFFERENT facts: a deterministic refresh run writes a carrier without moving the pointer, so
+   *  its own `refreshRunId` is NOT the run `report latest` resolves. Recording both lets a reader
+   *  tell 「this carrier is about the refresh run, and it knew latest was run R」 from 「the carrier
+   *  and the pointer disagree」. `null` ⇔ no pointer existed at write time (⚠️ not "same run"). */
+  latestRunId: string | null;
   reportId: string;
   /** true ⇔ every boolean AC-989 requires is true. The criterion does not read this field — it is
    *  the honest single verdict beside the enumerated readings (硬规则 3). */
@@ -579,6 +598,14 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
     goal: REPORT_GOAL_CARRIER_GOAL,
     generatedAt: now().toISOString(),
     runId: report.runId,
+    // The two identities (task gap-report-latest-carrier-run-identity). `latest` was read back from
+    // disk AFTER the promotion verdict was applied, so `latestRunId` is the pointer that will be
+    // observed by a consumer — on a deterministic refresh run this is a DIFFERENT run from
+    // `refreshRunId`, and saying so is the whole point. `null` ⇔ no pointer (no run has ever moved
+    // it) — never coerced to this run's id, which would re-create the identity confusion this field
+    // exists to end.
+    refreshRunId: report.runId,
+    latestRunId: latest.pointer?.runId ?? null,
     reportId: report.reportId,
     evaluated: failures.length === 0,
     reason: failures.length === 0 ? null : `not evaluated: ${failures.join("; ")}`,
@@ -752,17 +779,77 @@ export function readGoalCarrier(root: string): GoalCarrierRead {
 }
 
 /**
- * The four states a delivery surface publishes for ONE report run: the carrier's own block, when
- * that carrier describes the same run. Any other situation (no carrier, unreadable carrier, a
- * carrier for a DIFFERENT run, a carrier with no states block) reads as four `not-evaluated`
- * entries — the surfaces never fall back to a report-derived guess, because the whole point of the
- * block is that it is the carrier's claim about its own run.
+ * The four states of ONE run, derived from THAT RUN's own persisted artifacts — the direct
+ * measurement, used when the carrier does not describe the run a consumer asked about. The deferred
+ * count is the run's OWN report coverage (the same independent cross-check `buildGoalCarrier` does
+ * against `maintenance.deferred`), so a count with no matching list still reads not-evaluated.
+ *
+ * `reportDoc` lets a caller hand over a report it has ALREADY read (a 37 MB document — re-parsing it
+ * per reader would be a silent cost, and `report latest` reads it anyway).
  */
-export function readGoalStates(root: string, docRunId: string): GoalCarrierStates {
+function goalStatesForRun(root: string, runId: string, reportDoc?: ReportDocument | null): GoalCarrierStates {
+  const runRead = readRun(root, runId);
+  let report = reportDoc ?? null;
+  if (!report) {
+    const reportRead = readReport(root, runId);
+    report = reportRead.state === "ok" ? reportRead.report : null;
+  }
+  return buildGoalCarrierStates({
+    runId,
+    run: runRead.state === "ok" ? runRead.run : null,
+    runState: runRead.state,
+    runReason: runRead.reason,
+    // An unreadable report contributes NO rows and NO count: `deferred` then reads not-evaluated
+    // with its own reason while failure/cancellation/usage stay real readings of the manifest.
+    tasks: report?.tasks ?? [],
+    deferredCount: report ? (report.coverage?.deferred ?? null) : null,
+    deferredCountLabel: `run ${runId}'s own report.coverage.deferred`,
+  });
+}
+
+/**
+ * The four states a delivery surface publishes for ONE report run.
+ *
+ * THE RULE (task gap-report-latest-carrier-run-identity): the carrier's own `states` block answers
+ * ONLY for the run the carrier DESCRIBES. Asking about any other run used to collapse into one
+ * generic 「not-evaluated」 — which is the same shape as 「nothing was evaluated」 and hid the real
+ * fact that the carrier and the `latest` pointer name DIFFERENT runs. Three outcomes now, and each
+ * one is named:
+ *
+ *   carrier describes the run      ⇒ its own block, verbatim (the carrier is authoritative for it)
+ *   the carrier names it as latest ⇒ derive that run's states from ITS OWN manifest + report
+ *                                    (`goalStatesForRun`) — a real reading, not a fallback guess
+ *   neither                        ⇒ `run-identity-mismatch`, naming both ids the carrier holds
+ *
+ * A LEGACY carrier (written before `latestRunId` existed) has no second identity to compare, so it
+ * takes the derivation path: the run the caller asked about still has its own manifest/report on
+ * disk, and reading them is strictly better than publishing 「not evaluated」 over a fact that is
+ * right there. That path degrades to `run-identity-mismatch` naturally when those artifacts are
+ * absent — `goalStatesForRun` then names the run and the missing carrier it is not described by.
+ */
+export function readGoalStates(root: string, docRunId: string, reportDoc?: ReportDocument | null): GoalCarrierStates {
   const read = readGoalCarrier(root);
   if (read.state !== "ok" || !read.carrier) return read.states;
-  if (read.carrier.runId !== docRunId) {
-    return notEvaluatedGoalStates(`the carrier at ${REPORT_LAYOUT.goalCarrierFile} describes run ${read.carrier.runId}, not ${docRunId || "(no run)"}`);
+  const carrier = read.carrier;
+  const describes = typeof carrier.runId === "string" ? carrier.runId : "";
+  if (describes === docRunId) return read.states;
+  const latestRunId = typeof carrier.latestRunId === "string" ? carrier.latestRunId : null;
+  if (latestRunId !== null) {
+    if (latestRunId === docRunId) return goalStatesForRun(root, docRunId, reportDoc);
+    return notEvaluatedGoalStates(
+      `run-identity-mismatch: the carrier at ${REPORT_LAYOUT.goalCarrierFile} describes run ${describes || "(none)"} ` +
+        `and records latestRunId=${latestRunId}, so it says nothing about ${docRunId || "(no run)"}`,
+    );
   }
-  return read.states;
+  // Legacy carrier: no `latestRunId` to check against. Derive the requested run from its own
+  // artifacts; if they are absent too, name BOTH facts so the reader can tell a stale carrier from
+  // a missing run.
+  const derived = goalStatesForRun(root, docRunId, reportDoc);
+  const resolvable = derived.failure.state !== "not-evaluated" || derived.deferred.state !== "not-evaluated";
+  if (resolvable) return derived;
+  return notEvaluatedGoalStates(
+    `run-identity-mismatch: the legacy carrier at ${REPORT_LAYOUT.goalCarrierFile} describes run ${describes || "(none)"} ` +
+      `and records no latestRunId, and run ${docRunId || "(no run)"} has no readable manifest/report of its own ` +
+      `(${derived.failure.reason ?? "no reason recorded"})`,
+  );
 }
