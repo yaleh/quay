@@ -35,6 +35,8 @@ import {
   readStaticCheckRegistry,
   readMutationCases,
   readCostRows,
+  readGateEvents,
+  readPromotionOutcomes,
 } from "../scripts/verification-marginal-return.ts";
 // 共享读取者（semantic-dedup-scan finding `duplicate-readcheckercost` 的单一来源一侧）。
 import { readCheckerCost as readCheckerCostShared } from "../scripts/checker-cost.ts";
@@ -615,3 +617,97 @@ test("duplicate-readcheckercost: 谓词是真谓词（负控制——非数值 m
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── 三读者合一（semantic-dedup-scan finding `jsonl-reader-predicate-trio`）──────────────────────
+// readGateEvents / readPromotionOutcomes / readCheckerCost 曾是三个逐字相同的
+// existsSync-else-empty + blank-line-skip + parse-catch-skip 循环，唯一的变量是「哪些行算记录」。
+// 现在循环只有一份（gate-script-base.ts 的 readJsonLines），三个入口都只传谓词。
+// 与上面 `duplicate-readcheckercost` 的 ratchet 同形：单一来源 + 负控制 + 语义对照。
+
+test("jsonl-reader-predicate-trio: 两个闸载体读取者不再私有实现循环，改为 import 共享 readJsonLines 并传谓词", () => {
+  const src = srcOfScript("verification-marginal-return.ts");
+  // 按【位置】判：旧形态的函数体第一句是 `if (!fs.existsSync(file)) return [];` + 逐行 JSON.parse；
+  // 新形态的第一句是 `return readJsonLines<...>(`。只取该函数体本身（不是全文关键词扫描 ——
+  // 本文件另有一处合法的 `line.split("\n")[0]`，那不是 JSONL 载体循环）。
+  for (const [fn, type] of [
+    ["readGateEvents", "GateEvent"],
+    ["readPromotionOutcomes", "PromotionOutcome"],
+  ]) {
+    const m = src.match(new RegExp(`export function ${fn}\\(file: string\\): ${type}\\[\\] \\{([\\s\\S]*?)\\n\\}`));
+    assert.ok(m, `${fn} 必须存在`);
+    assert.doesNotMatch(m[1], /JSON\.parse|fs\.existsSync|for \(/, `${fn} 不得自带逐行解析循环`);
+    assert.match(m[1], new RegExp(`return readJsonLines<${type}>\\(`), `${fn} 必须是共享读取者 + 谓词`);
+  }
+  // 删了私有循环却没 import 共享的那个仍会过上面几行 —— 这一半才是「提取了」与「只是删了」的判别。
+  assert.match(
+    src,
+    /import \{[^}]*\breadJsonLines\b[^}]*\} from "\.\/gate-script-base\.ts"/,
+    "vmr 必须从 gate-script-base.ts import 共享的 readJsonLines",
+  );
+});
+
+test("jsonl-reader-predicate-trio: readCheckerCost 也委托给共享循环，而不是第四次手写它", () => {
+  const src = srcOfScript("checker-cost.ts");
+  const m = src.match(/export function readCheckerCost\([\s\S]*?\): CheckerCostRecord\[\] \{([\s\S]*?)\n\}/);
+  assert.ok(m, "readCheckerCost 必须存在");
+  assert.doesNotMatch(m[1], /JSON\.parse|fs\.existsSync|for \(/, "readCheckerCost 不得再自带逐行解析循环");
+  assert.match(m[1], /return readJsonLines<CheckerCostRecord>\(/, "readCheckerCost 必须是共享读取者 + 成本谓词");
+  assert.match(
+    src,
+    /import \{[^}]*\breadJsonLines\b[^}]*\} from "\.\/gate-script-base\.ts"/,
+    "checker-cost 必须从 gate-script-base.ts import 共享的 readJsonLines",
+  );
+});
+
+test("jsonl-reader-predicate-trio: 三个谓词是真谓词（负控制——不合形状的行被排除，好行仍在）", () => {
+  const dir = tmpRoot("trio");
+  try {
+    const gates = path.join(dir, "gate-events.jsonl");
+    fs.writeFileSync(
+      gates,
+      [
+        JSON.stringify({ gate: "acceptance", verdict: "pass" }),
+        JSON.stringify({ gate: "acceptance" }), // 缺 verdict ⇒ 不是 gate 事件
+        JSON.stringify({ verdict: "fail" }), // 缺 gate ⇒ 不是 gate 事件
+        JSON.stringify({ gate: 7, verdict: "fail" }), // gate 非字符串
+        "42", // 非对象（共享读取者的 always-on 守卫）
+        "[1,2]", // 数组不是记录
+        "{torn", // 坏行 fail-open
+        "",
+        JSON.stringify({ gate: "goal", verdict: "fail" }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    assert.deepEqual(readGateEvents(gates).map((r) => r.gate), ["acceptance", "goal"]);
+
+    const promos = path.join(dir, "promotion-outcome.jsonl");
+    fs.writeFileSync(
+      promos,
+      [
+        JSON.stringify({ task_id: "T-1", action: "promote" }),
+        JSON.stringify({ task_id: 5 }), // task_id 非字符串
+        JSON.stringify({ action: "promote" }), // 缺 task_id
+        "null",
+        JSON.stringify({ task_id: "T-2" }),
+      ].join("\n") + "\n",
+      "utf8",
+    );
+    assert.deepEqual(readPromotionOutcomes(promos).map((r) => r.task_id), ["T-1", "T-2"]);
+
+    const costs = path.join(dir, "checker-cost.jsonl");
+    fs.writeFileSync(
+      costs,
+      [JSON.stringify({ name: "good", ms: 5 }), JSON.stringify({ name: "no-ms" }), JSON.stringify({ ms: 5 })].join("\n") + "\n",
+      "utf8",
+    );
+    assert.deepEqual(
+      readCheckerCostShared(costs).map((r) => r.name),
+      ["good", "no-ms"],
+      "共享成本读取者保留有 name 的行（其余字段 fail-open）",
+    );
+    assert.deepEqual(readCostRows(costs).map((r) => r.name), ["good"], "vmr 的 ms 谓词进一步收窄");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
