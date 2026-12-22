@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-carrier-demand-reader-triplicate
 title: "semantic-dedup-scan: Three byte-identical 371-token bodies (same
   ENOENT-vs-other-errno split, same criterion-only matching); only the name and
   the module-local CARRIER_REL differ, "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
