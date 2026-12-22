@@ -133,8 +133,8 @@ export * from "../core/semantic-warmup-carriers.ts";
 //    (`plugin/scripts/semantic-warmup-coordinator.ts`) reads workspaces through the SAME body, so
 //    the ONE definition must sit in the product layer both surfaces import. The types are
 //    re-exported so this module's import surface is unchanged.
-import { readWorkspaceViaProvider, type ProjectsWorkspaceRead, type ProjectsWorkspaceReader } from "../semantic/workspace-read.ts";
-export type { ProjectsWorkspaceRead, ProjectsWorkspaceReader } from "../semantic/workspace-read.ts";
+import { readWorkspaceViaProvider, type ProjectsWorkspaceRead, type ProjectsWorkspaceReader } from "../workspace-read.ts";
+export type { ProjectsWorkspaceRead, ProjectsWorkspaceReader } from "../workspace-read.ts";
 
 // ── names, carriers, defaults ───────────────────────────────────────────────────────────────────
 
@@ -1458,7 +1458,7 @@ export async function canonicalizeProjectsManifest(
 
 // ── the plan (ZERO model calls, ZERO writes) ─────────────────────────────────────────────────
 // `ProjectsWorkspaceRead` / `ProjectsWorkspaceReader` / `readWorkspaceViaProvider` are imported
-// above from `../semantic/workspace-read.ts` (ONE body, shared with the host-level coordinator).
+// above from `../workspace-read.ts` (ONE body, shared with the host-level coordinator).
 
 export interface ProjectsPlanWorkspaceRow {
   index: number;

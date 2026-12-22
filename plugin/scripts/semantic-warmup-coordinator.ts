@@ -67,7 +67,7 @@ import {
 //    `dup-semantic-warmup-coordinator-forked-helpers`): this file used to carry a forked copy of
 //    each — the reader differing only in its dynamic-import specifiers, the probe only in its type
 //    annotation. The product owns both bodies; the coordinator only calls them.
-import { readWorkspaceViaProvider } from "../../packages/quay/src/semantic/workspace-read.ts";
+import { readWorkspaceViaProvider } from "../../packages/quay/src/workspace-read.ts";
 import { pidAlive } from "../../packages/quay/src/kernel/pid-alive.ts";
 import { createGlobalSlotScheduler, withGlobalSlot, type GlobalSlotScheduler } from "./semantic-warmup-global-slot.ts";
 import { EXTRACTION_ROLE, makeWarmupDrainCallFn } from "./task-semantic-routine.ts";
@@ -99,7 +99,7 @@ export function resolveWorkspaceLauncher(root: string): WorkspaceLauncherReading
 }
 
 // ── per-workspace task reading (the provider ABI of THAT workspace) ───────────────────────────
-// The body is `packages/quay/src/semantic/workspace-read.ts`'s `readWorkspaceViaProvider` (imported
+// The body is `packages/quay/src/workspace-read.ts`'s `readWorkspaceViaProvider` (imported
 // above) — the coordinator no longer owns a second copy. ⛔ Never read another workspace's
 // `tasks/*.md` directly: a GitHub-backed project would read as 「zero sections」 (硬规则 3b).
 
