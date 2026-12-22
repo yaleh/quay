@@ -2,7 +2,7 @@
 id: AC-1043
 title: "AC-1042's active-goal-enforceability rule must have a measured red arm:
   an ACTIVE goal carrying only draft ACs must turn it non-zero"
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"/*git init fixture; root via --git-common-dir*/const
@@ -68,6 +68,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-22T16:41:41.252Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
