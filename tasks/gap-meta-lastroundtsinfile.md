@@ -1,7 +1,7 @@
 ---
 id: gap-meta-lastroundtsinfile
 title: Kind heartbeat must read a round record that is larger than its tail window
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
