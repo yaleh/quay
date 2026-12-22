@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-dup-key-set-signature-kernel-vs-ready-pool
 title: "architecture-analysis: The same live root-scope scan returns group
   532399141ffa0258 — 106 tokens / 6 statements / 6 lines — over these two
   members: both bodies sort the key set, fo"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
