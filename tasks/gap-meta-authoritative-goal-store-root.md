@@ -2,7 +2,7 @@
 id: gap-meta-authoritative-goal-store-root
 title: Make AC-1043's red/green fixture a resolvable goal store so its red arm
   can return 1 instead of not-evaluated
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
