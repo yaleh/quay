@@ -35,7 +35,10 @@ export function showReport(root: string, runId: string | null): ShowDocument {
   if (!id) return { command: "report show", schema: "quay-report-show/v1", state: "absent", evaluated: false, runId: "", report: null, runPhase: null, goalStates: readGoalStates(root, ""), reason: "no report run exists in this workspace" };
   const run = readRun(root, id);
   const report = readReport(root, id);
-  const goalStates = readGoalStates(root, id);
+  // The ALREADY-READ report document is handed over: when the carrier does not describe this run,
+  // `readGoalStates` derives the four states from this run's own artifacts and would otherwise
+  // re-parse the same multi-MB report (task gap-report-latest-carrier-run-identity).
+  const goalStates = readGoalStates(root, id, report.state === "ok" ? report.report : null);
   if (report.state === "ok" && report.report) {
     return { command: "report show", schema: "quay-report-show/v1", state: "ok", evaluated: true, runId: id, report: report.report, runPhase: run.state === "ok" ? run.run?.phase ?? null : null, goalStates, reason: null };
   }
@@ -103,8 +106,10 @@ export function latestReport(root: string, currentTasks?: readonly TaskLike[] | 
   if (latest.state === "unreadable" || !latest.pointer) {
     return { command: "report latest", schema: "quay-report-latest/v1", state: "unreadable", evaluated: false, pointer: null, summary: null, goalStates: readGoalStates(root, ""), reason: latest.reason };
   }
-  const goalStates = readGoalStates(root, latest.pointer.runId);
   const report = readReport(root, latest.pointer.runId);
+  // Read FIRST, then derive: the four states of the run the POINTER names are read from that run's
+  // own manifest + this very document when the carrier describes another (refresh) run.
+  const goalStates = readGoalStates(root, latest.pointer.runId, report.state === "ok" ? report.report : null);
   if (report.state !== "ok" || !report.report) {
     return { command: "report latest", schema: "quay-report-latest/v1", state: "unreadable", evaluated: false, pointer: latest.pointer, summary: null, goalStates, reason: `latest names run ${latest.pointer.runId}, whose report is ${report.state}: ${report.reason ?? ""}` };
   }
@@ -291,7 +296,7 @@ export function validateReport(root: string, options: { runId?: string | null; c
     versions: { report: report.contract, current, consistent: versionsConsistent },
     freshness: { state: freshness, diff },
     synthesis: report.modelSynthesis ?? null,
-    goalStates: readGoalStates(root, id),
+    goalStates: readGoalStates(root, id, read.report),
     reason,
   };
 }
