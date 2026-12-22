@@ -931,11 +931,19 @@ export function knownTestFilesFromCarrier(carrierPath: string): Record<string, n
 }
 
 /**
- * 载体现有记录里**已经派生过 `prereqProvision`** 的 runId（任一条 job 读数带该键即算）。
- * 喂给 `collect(knownPrereqRuns:)` ⇒ 已派生过的 run 不重复下载日志。
- * ⛔ 缺 ≠ 0（硬规则 6）：没有该键的 run 不参与，否则「缺失」会被当成「已知」，从此永不补拉。
+ * 「这条 job 读数**已经带了**某个派生字段」的判定形状（`hasPrereqProvision` / `hasSchedulerMs` 都符合）。
+ * 载体的**读面**（`knownRunsFromCarrier`）与**补全面**（`patchField`）共用它：两处问的是同一个问题
+ * ——「这个字段算不算已经在」——⛔ 各自内联一份，就是让同一个边界有两个可能漂移的定义。
  */
-export function knownPrereqRunsFromCarrier(carrierPath: string): Set<string> {
+type FieldProbe = (reading: JobReading | Partial<Record<string, unknown>>) => boolean;
+
+/**
+ * 载体现有记录里**已经派生出 `has` 判真的读数**的 runId（任一条 job 读数命中即算）。
+ * 喂给 `collect(knownPrereqRuns: / knownSchedulerRuns:)` ⇒ 已派生过的 run 不重复下载日志。
+ * ⛔ 缺 ≠ 0（硬规则 6）：没有该键的 run 不参与，否则「缺失」会被当成「已知」，从此永不补拉。
+ * 读不懂的行 / `runId` 缺失的行都不参与（⛔ 写面只追加，从不重写别人的行）。
+ */
+export function knownRunsFromCarrier(carrierPath: string, has: FieldProbe): Set<string> {
   const out = new Set<string>();
   let text: string;
   try {
@@ -951,7 +959,7 @@ export function knownPrereqRunsFromCarrier(carrierPath: string): Set<string> {
       const id = r.runId === undefined || r.runId === null ? "" : String(r.runId);
       if (id === "") continue;
       const jobs = Array.isArray(r.jobs) ? r.jobs : [];
-      if (jobs.some((j) => hasPrereqProvision(j))) out.add(id);
+      if (jobs.some((j) => has(j))) out.add(id);
     } catch {
       // 读不懂的行跳过（写面只追加，⛔ 从不重写别人的行）
     }
@@ -960,33 +968,20 @@ export function knownPrereqRunsFromCarrier(carrierPath: string): Set<string> {
 }
 
 /**
+ * 载体现有记录里**已经派生过 `prereqProvision`** 的 runId（任一条 job 读数带该键即算）。
+ * 见 `knownRunsFromCarrier` —— 这里只剩「哪个字段算已经派生」这一个差异。
+ */
+export function knownPrereqRunsFromCarrier(carrierPath: string): Set<string> {
+  return knownRunsFromCarrier(carrierPath, hasPrereqProvision);
+}
+
+/**
  * 载体现有记录里**已经派生过 `schedulerMs`** 的 runId（任一条 job 读数带该键即算）。
- * 喂给 `collect(knownSchedulerRuns:)` ⇒ 已派生过的 run 不重复下载日志。
- * ⛔ 缺 ≠ 0（硬规则 6）：没有该键的 run 不参与，否则「缺失」会被当成「已知」，从此永不补拉
- * —— 而 AC-281 读的正是**最新**那条记录，它可能恰好在飞窗口里。
+ * 见 `knownRunsFromCarrier`；⛔ 缺 ≠ 0 对这条尤其要紧 —— AC-281 读的正是**最新**那条记录，
+ * 它可能恰好在飞窗口里。
  */
 export function knownSchedulerRunsFromCarrier(carrierPath: string): Set<string> {
-  const out = new Set<string>();
-  let text: string;
-  try {
-    text = fs.readFileSync(carrierPath, "utf8");
-  } catch {
-    return out;
-  }
-  for (const line of text.split("\n")) {
-    const t = line.trim();
-    if (t === "") continue;
-    try {
-      const r = JSON.parse(t) as RunRecord;
-      const id = r.runId === undefined || r.runId === null ? "" : String(r.runId);
-      if (id === "") continue;
-      const jobs = Array.isArray(r.jobs) ? r.jobs : [];
-      if (jobs.some((j) => hasSchedulerMs(j))) out.add(id);
-    } catch {
-      // 读不懂的行跳过（写面只追加，⛔ 从不重写别人的行）
-    }
-  }
-  return out;
+  return knownRunsFromCarrier(carrierPath, hasSchedulerMs);
 }
 
 export interface WriteResult {
@@ -1001,42 +996,34 @@ export interface WriteResult {
   enrichedScheduler: number;
 }
 
-/** 一条既有记录的 job 列表里，哪些 job 需要被 `incoming` 补上 `prereqProvision`（其余字段逐字保留）。 */
-function prereqPatch(existingJobs: unknown, incomingJobs: unknown): RunRecord["jobs"] | null {
+/**
+ * 一条既有记录的 job 列表里，哪些 job 需要被 `incoming` 补上 `key` 这个派生字段（其余字段逐字保留）。
+ * 返回 `null` = **一个 job 都没动**（调用方据此报「本次没补」，⛔ 不把这些条数进补全计数）。
+ *
+ * `key` 只能是**后派生**的 job 级字段（`prereqProvision` / `schedulerMs`），且边界与 `has` 是同一个：
+ * 「既有 job 没有该字段 ∧ `incoming` 的同名 job 有」才补 —— ⛔ 两者用不同的判定就会一边认为「缺」、
+ * 另一边认为「已有」，那条记录从此永远补不上（同 `knownRunsFromCarrier` 的缺 ≠ 0，硬规则 6）。
+ */
+function patchField(
+  existingJobs: unknown,
+  incomingJobs: unknown,
+  has: FieldProbe,
+  key: string,
+): RunRecord["jobs"] | null {
   if (!Array.isArray(existingJobs) || !Array.isArray(incomingJobs)) return null;
   const byName = new Map<string, Record<string, unknown>>();
   for (const j of incomingJobs) {
     const rec = j !== null && typeof j === "object" && !Array.isArray(j) ? (j as Record<string, unknown>) : null;
-    if (rec && hasPrereqProvision(rec)) byName.set(String(rec.name ?? ""), rec);
+    if (rec && has(rec)) byName.set(String(rec.name ?? ""), rec);
   }
   let changed = false;
   const out = existingJobs.map((j) => {
     const rec = j !== null && typeof j === "object" && !Array.isArray(j) ? (j as Record<string, unknown>) : null;
-    if (!rec || hasPrereqProvision(rec)) return j;
+    if (!rec || has(rec)) return j;
     const src = byName.get(String(rec.name ?? ""));
     if (!src) return j;
     changed = true;
-    return { ...rec, prereqProvision: src.prereqProvision };
-  });
-  return changed ? (out as RunRecord["jobs"]) : null;
-}
-
-/** 既有记录的 job 列表里，哪些 job 需要被 `incoming` 补上 `schedulerMs`（其余字段逐字保留）。 */
-function schedulerPatch(existingJobs: unknown, incomingJobs: unknown): RunRecord["jobs"] | null {
-  if (!Array.isArray(existingJobs) || !Array.isArray(incomingJobs)) return null;
-  const byName = new Map<string, Record<string, unknown>>();
-  for (const j of incomingJobs) {
-    const rec = j !== null && typeof j === "object" && !Array.isArray(j) ? (j as Record<string, unknown>) : null;
-    if (rec && hasSchedulerMs(rec)) byName.set(String(rec.name ?? ""), rec);
-  }
-  let changed = false;
-  const out = existingJobs.map((j) => {
-    const rec = j !== null && typeof j === "object" && !Array.isArray(j) ? (j as Record<string, unknown>) : null;
-    if (!rec || hasSchedulerMs(rec)) return j;
-    const src = byName.get(String(rec.name ?? ""));
-    if (!src) return j;
-    changed = true;
-    return { ...rec, schedulerMs: src.schedulerMs };
+    return { ...rec, [key]: src[key] };
   });
   return changed ? (out as RunRecord["jobs"]) : null;
 }
@@ -1076,10 +1063,10 @@ function enrichable(existing: RunRecord, incoming: RunRecord): Enrichment | null
       patch.testFiles = incoming.testFiles;
     }
   }
-  const prereqJobs = prereqPatch(existing.jobs, incoming.jobs);
+  const prereqJobs = patchField(existing.jobs, incoming.jobs, hasPrereqProvision, "prereqProvision");
   const prereqPatched = prereqJobs !== null;
   const baseJobs = prereqJobs ?? existing.jobs;
-  const schedJobs = schedulerPatch(baseJobs, incoming.jobs);
+  const schedJobs = patchField(baseJobs, incoming.jobs, hasSchedulerMs, "schedulerMs");
   const schedulerPatched = schedJobs !== null;
   const jobs = schedJobs ?? prereqJobs;
   if (jobs !== null) patch.jobs = jobs;

@@ -2,7 +2,7 @@
 id: gap-report-latest-carrier-run-identity
 title: goal carrier 必须同时记录 latest/refresh run 身份，report latest 的 goalStates 必须对
   latest run 求值
-status: ready
+status: done
 labels:
   - gap
 parent: null
