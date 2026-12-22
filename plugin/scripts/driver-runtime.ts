@@ -1458,8 +1458,12 @@ export function kindSilenceMs(env: NodeJS.ProcessEnv = process.env): number {
  *  的循环停摆了」与「quality 的循环健康」在 mtime 上同形（生产实测：末条 round `ts` = 12:05:53Z，
  *  而文件 mtime = 19:56Z）。`ts` 是**该 kind 自己的**循环留下的直接量。
  *
- *  代价有界：只读文件**尾部**（16 KiB，找不到再扩到 256 KiB），⛔ 不像 `carrierStats` 那样把整份载体
- *  （生产上 meta 实测 2.2 GB）扫一遍。尾部里第一条被截断的行解析失败 ⇒ 跳过它，继续往前找。 */
+ *  代价有界：只读文件**尾部**，⛔ 不像 `carrierStats` 那样把整份载体（生产上 meta 实测 2.2 GB）扫一遍。
+ *  ⚠️ **尾部窗口不是固定字节数**（gap-meta-lastroundtsinfile）：`goal` 的末条 round 记录带上
+ *  criterion-worktree/criteria/gaps 载荷，生产实测**单行 6.7 MB** ⇒ 旧实现的 16/256 KiB 尾窗里没有任何
+ *  一整行能解析，`lastTsMs` 恒 null，一个刚刚写过载体的活 driver 与死 driver 同形。⇒ 现在从 EOF
+ *  **按换行边界**反向定位末条记录并**整条**读出来（一条记录多长就多长）；只有「再往前的记录」受
+ *  `HEARTBEAT_TAIL_BYTES_MAX` 成本上界约束。解析不了的行（写入中途被截断）⇒ 跳过，继续往前找。 */
 export interface RoundHeartbeatProbe {
   /** 末条带 `ts` 的 round 记录的 ts（ms epoch）；没有 ⇒ null。 */
   lastTsMs: number | null;
@@ -1471,41 +1475,73 @@ export interface RoundHeartbeatProbe {
   unreadable: string[];
 }
 
-/** 尾部读取的初始窗口 / 上限（字节）。 */
-const HEARTBEAT_TAIL_BYTES = 16 * 1024;
+/** 反向找记录边界时每次读的块大小（字节）。⛔ **不是记录长度上限**——用固定字节窗口截断记录
+ *  正是本任务修的缺陷（8 MiB 的单行 round 记录整条落在窗外 ⇒ 读数把活 driver 报成死的）。 */
+const HEARTBEAT_BACKSCAN_CHUNK = 64 * 1024;
+
+/** 从上一次记录继续往前的成本上界（字节）。⛔ 不含**末条记录本身**：那条无论多长都必须整条读，
+ *  否则「末条记录带 ts」这个量在结构上就取不到（旧实现的失败形态）。它只约束「末条不带 ts /
+ *  被截断 ⇒ 再往前找」这一段，防止为一条记录把 2.2 GB 的载体扫穿。 */
 const HEARTBEAT_TAIL_BYTES_MAX = 256 * 1024;
 
-/** 从文件尾部找**最后一条**带可解析 `ts` 的 JSON 行。返回 null = 找到了文件但尾部没有这种记录
+/** 读满 `buf`（`readSync` 可能短读）；读不满 ⇒ 抛（调用方按 `unreadable` 处理）。 */
+function readExactAt(fd: number, buf: Buffer, position: number): void {
+  let filled = 0;
+  while (filled < buf.length) {
+    const n = fs.readSync(fd, buf, filled, buf.length - filled, position + filled);
+    if (n <= 0) break;
+    filled += n;
+  }
+  if (filled !== buf.length) throw new Error(`short read at ${position}`);
+}
+
+/** 在 `endExclusive` 之前反向找该行的起点（上一个 `\n` 之后，或文件头）。向后逐块扫描，
+ *  ⛔ 不设字节上限：一行的长度由写者决定，截断它就是伪造「没有这条记录」（硬规则 3b）。 */
+function findLineStart(fd: number, endExclusive: number): number {
+  let pos = endExclusive;
+  while (pos > 0) {
+    const start = Math.max(0, pos - HEARTBEAT_BACKSCAN_CHUNK);
+    const buf = Buffer.alloc(pos - start);
+    readExactAt(fd, buf, start);
+    const nl = buf.lastIndexOf(0x0a);
+    if (nl >= 0) return start + nl + 1;
+    pos = start;
+  }
+  return 0;
+}
+
+/** 从文件尾部找**最后一条**带可解析 `ts` 的 JSON 记录。返回 null = 找到了文件但没有这种记录
  *  （`state: "none"`）；`unreadable` = 连读都读不了（⛔ 二者不同形，硬规则 3b）。 */
 function lastRoundTsInFile(file: string): { tsMs: number | null; state: "read" | "none" | "unreadable" } {
   let fd: number | null = null;
   try {
     fd = fs.openSync(file, "r");
-    const size = fs.fstatSync(fd).size;
-    for (const window of [HEARTBEAT_TAIL_BYTES, HEARTBEAT_TAIL_BYTES_MAX]) {
-      if (fd === null) break;
-      const want = Math.min(Math.max(window, 1), size);
-      if (want <= 0) return { tsMs: null, state: "none" };
-      const buf = Buffer.alloc(want);
-      let filled = 0;
-      while (filled < want) {
-        const n = fs.readSync(fd, buf, filled, want - filled, size - want + filled);
-        if (n <= 0) break;
-        filled += n;
-      }
-      const lines = buf.subarray(0, filled).toString("utf8").split("\n");
-      for (let i = lines.length - 1; i >= 0; i--) {
-        const line = lines[i].trim();
-        if (line === "") continue;
+    let end = fs.fstatSync(fd).size;
+    // 写者每条记录追一个 "\n"；先跳过文件末尾的换行/回车（空行不是记录）。
+    while (end > 0) {
+      const one = Buffer.alloc(1);
+      readExactAt(fd, one, end - 1);
+      if (one[0] === 0x0a || one[0] === 0x0d) end -= 1; else break;
+    }
+    let backscanned = 0;
+    let firstRecord = true;
+    while (end > 0) {
+      const start = findLineStart(fd, end);
+      const buf = Buffer.alloc(end - start);
+      readExactAt(fd, buf, start);
+      const line = buf.toString("utf8").trim();
+      if (line !== "") {
         let obj: { ts?: unknown } | null = null;
-        try { obj = JSON.parse(line) as { ts?: unknown }; } catch { continue; /* 尾部被截断的那一行 */ }
+        try { obj = JSON.parse(line) as { ts?: unknown }; } catch { /* 写入中途被截断的记录 */ }
         if (obj && typeof obj.ts === "string") {
           const ms = Date.parse(obj.ts);
           if (Number.isFinite(ms)) return { tsMs: ms, state: "read" };
         }
       }
-      // 窗口已经是整个文件 ⇒ 不必再扩。
-      if (want >= size) break;
+      if (!firstRecord) backscanned += end - start + 1;
+      firstRecord = false;
+      if (backscanned > HEARTBEAT_TAIL_BYTES_MAX) break;
+      end = start > 0 ? start - 1 : 0;
     }
     return { tsMs: null, state: "none" };
   } catch {
