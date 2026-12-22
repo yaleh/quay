@@ -769,7 +769,34 @@ test("CONTROL: the CRLF axis does NOT change the row set — the finding's CRLF 
   assert.deepEqual(readJsonLines(fileOf(crlf)), [{ a: 1 }, { b: 2 }]);
 });
 
-// ── readJsonlLines — the SENTINEL-PRESERVING sibling, also extracted ────────────────────────────────
+// ── readJsonLines(file, accept) — the record-admission predicate ────────────────────────────────────
+// semantic-dedup-scan finding `jsonl-reader-predicate-trio` (runId
+// `semantic-dedup-scan-1797939510011`): the ONLY variable among three per-carrier readers was the
+// admission predicate, so it is a parameter of this one reader. The two arms below pin both directions
+// — default keeps every object (no accidental narrowing of the 7 existing callers ⇒ `R`) and a
+// predicate genuinely filters (⇒ `¬R`, so the parameter is not a decorative no-op).
+
+test("readJsonLines(file, accept): default predicate keeps every object row (caller-compat, no narrowing)", () => {
+  const file = fileOf('{"a":1}\n{"b":2}\n42\n{oops\n');
+  assert.deepEqual(readJsonLines(file), [{ a: 1 }, { b: 2 }]);
+  assert.deepEqual(readJsonLines(file, () => true), [{ a: 1 }, { b: 2 }]);
+});
+
+test("readJsonLines(file, accept): the predicate is a REAL filter (negative control — dropping it changes the row set)", () => {
+  const file = fileOf('{"kind":"keep","n":1}\n{"kind":"drop","n":2}\n{"n":3}\n');
+  assert.deepEqual(
+    readJsonLines(file, (r) => r.kind === "keep").map((r) => r.n),
+    [1],
+  );
+  // Without the predicate the same carrier yields 3 rows — so the assertion above is not vacuous.
+  assert.equal(readJsonLines(file).length, 3);
+  // The always-on non-object guard runs BEFORE the predicate: a predicate that would accept a
+  // primitive can never make one a row.
+  const prim = fileOf("42\n");
+  assert.deepEqual(readJsonLines(prim, () => true), []);
+});
+
+
 // The SAME routine run that filed the finding behind the block above also emitted
 // `readjsonllines-load-bearing-unparseable-sentinel` (runId semantic-dedup-scan-1790118332027) for a
 // DIFFERENT symbol — `readJsonlLines` (note the extra `l`) — and then
