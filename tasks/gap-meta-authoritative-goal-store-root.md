@@ -29,13 +29,14 @@ AC-1043 runs AC-1042's criterion in a bare mkdtemp dir; that criterion now resol
 
 病灶确认（本回合实测，逐字）：AC-1043 的 criterion 此前只存在于 `goal/GOAL-926`（提交 `3003458e9`，兄弟任务 `gap-ac1043-red-arm-fixture-not-canonical-store` 的产出），而**权威 goal store = 主检出**（`git rev-parse --git-common-dir` 的 dirname；meta-driver 的 `dataRoot`）。`goal show AC-1043 --root /data/home/yale/work/quay` 改前 `git init`=false，`--root /data/home/yale/work/quay-worktrees/goal-GOAL-926` =true ⇒ 生产读到的仍是坏记录，`.quay/meta-driver-readings.json` 的 `divergences` 因此连续 8 轮报 `red arm … exit 3 instead of 1`。所以「land the goal-branch copy」落空不是推荐写错，而是**记录从未进入权威 store**。
 
-修的是既有机制（⛔ 无新机制）：把已 ship 的 AC-1043 criterion/expect 经 **goal ABI（`goal_write`，goal store 自己的 commit-after-write）** 写进权威 store。记录提交 `be0604103 goals: AC-1043 field:criterion,expect by cli:140577`；`origin`/`title`/`status` 未动（patch 语义）。三棵树（主检出 / `goal-GOAL-926` / 本任务 worktree）的 `criterion`（2507 字符）与 `expect`（783 字符）逐字节相同。
+修的是既有机制（⛔ 无新机制）：把已 ship 的 AC-1043 criterion/expect 经 **goal ABI（`goal_write`，goal store 自己的 commit-after-write）** 写进权威 store。记录提交 `be0604103 goals: AC-1043 field:criterion,expect by cli:140577`；`origin`/`title`/`status` 未动（patch 语义）。三棵树（主检出 / `goal-GOAL-926` / 本任务 worktree）的 `criterion`（2507 字符）与 `expect`（783 字符）逐字节相同（`diff` 三对全空）。
 
 - AC（本任务判据，cwd = 本任务 worktree）：exit **0**，stdout `{"gate":"AC-1043","pass":true}`。
-- 生产形状（criterion 取自权威 store、cwd = 真实评价根 `/data/home/yale/work/quay-worktrees/goal-GOAL-926`）：exit **0**，stdout `{"redArm":1,"greenArm":0}`。
+- **生产路径实测**：`node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1043 --json --root /data/home/yale/work/quay --dry-run` ⇒ `verdict: "pass"`、`reason: "acceptance passed (exit 0)"`、`payload.evaluationRoot = /data/home/yale/work/quay-worktrees/goal-GOAL-926`、`payload.treeSha = 61f4081d7bcca78ae9a0a9899e7cb55463cfaa2e`（`dryRun:true`，⛔ 未追加 ledger 事件）。生产形状（criterion 取自权威 store、cwd = 真实评价根）独立重跑同一段文本 ⇒ exit **0**、`{"redArm":1,"greenArm":0}`。
 - 过渡兼容（兄弟任务的 AC-1042 新文本若先落地也不失效）：把 `goals/AC-1042`（`worktree list --porcelain` 版）放进一个 `git init` 的模拟 store（`/tmp/ac1043probe2/evidence/canon-sim`，含 `.quay/config.yml`），以该 cwd 跑同一段 AC-1043 criterion ⇒ exit **0**、`{"redArm":1,"greenArm":0}`。
 - 判据能取假（DoD 第 1 条）：在**同一个**模拟 store 上，把夹具的 `git init` 去掉（夹具不再是可解析的 store）⇒ exit **1**，并逐字报 `red arm … returned exit 3 instead of 1 … NOT-EVALUATED: authoritative goal store root unresolvable (git worktree list --porcelain named no main worktree from cwd /tmp/ac1043-arm-…)`。
 - 前后对照（DoD 第 1 条的另一半）：改前的 AC-1043 criterion（`git show be0604103^:goals/AC-1043-…md` 的前置记录，仓内自有 frontmatter 解析器取出原文）在生产形状下 exit **1**，报错与任务 Finding 及 meta 读数逐字一致 ⇒ 变绿来自这次改动，不是环境巧合。
+- 收尾门：`registry-bare-filename-scan.ts --check` ⇒ PASS（exit 0）；`bash scripts/test.sh --for-task gap-meta-authoritative-goal-store-root --allow-thin` ⇒ exit **0**（32 tests pass；worktree 内先 `build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist` 解除 `PREBUILT_DIST_MISSING`）；`anti-drift-touches-check.ts --merge-target goal/GOAL-926` ⇒ `ANTI-DRIFT OK … 0 actual file(s)`（本任务自身提交为零文件 diff —— 交付面是 goal ABI 与 task ABI 的写，已在 develop 上）；scoped-gate cache 已写（developSha `59faeacbfb0926f713d59736f953a118b8a95e90`）。`develop` 已合入本分支（39 提交；唯一冲突 `tasks/gap-goal926-attempt-identity-propagation.md` 的陈旧 Blocker 段按 develop 语义消解）。
 
 ## Touches
 - `goals/AC-1043-ac-1042-s-active-goal-enforceability-rule-must-have-a-measur.md`
