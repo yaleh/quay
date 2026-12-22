@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-dup-semantic-warmup-coordinator-forked-hel
 title: "architecture-analysis: archguard detect_duplicates on the live root TS
   scope b4f87b21 (scan 2026-12-22T11:53:05Z, 694 files / 16081 functions)
   returns group 9041fed74236cd90 (237 n"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
