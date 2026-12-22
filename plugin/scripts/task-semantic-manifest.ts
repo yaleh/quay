@@ -108,6 +108,21 @@ export interface RoundManifest {
    * opened, so 「provenance absent」 and 「provenance is byte-default」 never share a reading.
    */
   provenance: SemanticJobProvenance | null;
+  /**
+   * THE EXTRACTION NAMESPACE this round's objects are produced under (GOAL-923 S2 alignment,
+   * task gap-semantic-report-namespace-alignment). It is the canonical four-field namespace — the
+   * same shape a report run records — so an after-the-fact reader can compare the two carriers
+   * field-by-field instead of inferring a namespace from whichever code path happens to run now.
+   *
+   * ⛔ Optional on READ: a manifest written before this field existed is still a valid manifest
+   * (`isManifest` deliberately does not tighten). A round written by this version always carries it.
+   */
+  namespace?: {
+    servedModel: string;
+    promptSchema: string;
+    extractionContract: string;
+    canonicalizationVersion: string;
+  };
   pass: number;
   shard: number;
   /** THE LAST ATTEMPT of this round (phase `attempt-start`/`attempt-end`). ⛔ The round's own end
@@ -195,6 +210,14 @@ export interface OpenRoundOptions {
    *  that is read back LATER (a resume, or an operator looking at an interrupted manifest) can say
    *  what it was, instead of the reader having to infer it from whichever code path is running now. */
   provenance: SemanticJobProvenance | null;
+  /** The canonical extraction namespace this round writes its objects under. Recorded on the round
+   *  head so 「which namespace produced these objects」 is a reading, not an inference. */
+  namespace: {
+    servedModel: string;
+    promptSchema: string;
+    extractionContract: string;
+    canonicalizationVersion: string;
+  };
   /** Candidate sections this round intends to attempt (identity + coordinates), in selection order. */
   candidates: ReadonlyArray<{ identity: string; taskId: string; slot: string; occurrence: number; fingerprint: string }>;
   /** A previous round to resume: its COMPLETED items keep their completed state (same fingerprint
@@ -255,6 +278,7 @@ export function openRoundManifest(opts: OpenRoundOptions): {
     updatedAt: nowIso,
     state: "running",
     provenance: opts.provenance,
+    namespace: opts.namespace,
     pass,
     shard: 0,
     last: { attempt: 0, pass, shard: 0, at: nowIso, phase: "round-start", taskId: null, slot: null, occurrence: null, sectionKey: null },

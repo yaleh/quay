@@ -8,7 +8,8 @@
 // `ambiguous` when the cache holds more than one namespace and the caller did not choose one.
 
 import { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } from "../semantic/section-contract.ts";
-import { MODEL_NAMESPACE_UNASSIGNED, workspaceScopeFor } from "../semantic/semantic-fingerprint.ts";
+import { DEFAULT_CANONICAL_SERVED_MODEL } from "../semantic/canonical-namespace.ts";
+import { workspaceScopeFor } from "../semantic/semantic-fingerprint.ts";
 import { createSemanticStore } from "../semantic/semantic-store.ts";
 
 /** The extraction namespace a report run reads the cache under. */
@@ -45,7 +46,7 @@ export function resolveExtractionNamespace(
 ): NamespaceResolution {
   const scope = workspaceScopeFor(root);
   const defaults: ExtractionNamespace = {
-    servedModel: MODEL_NAMESPACE_UNASSIGNED,
+    servedModel: DEFAULT_CANONICAL_SERVED_MODEL,
     promptSchema: EXTRACTION_PROMPT_SCHEMA,
     extractionContract: EXTRACTION_CONTRACT_VERSION,
     canonicalizationVersion: CANONICALIZATION_VERSION,

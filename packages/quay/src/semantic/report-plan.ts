@@ -37,11 +37,11 @@ import {
 import {
   buildTaskSemanticKeys,
   mechanicalFacts,
-  MODEL_NAMESPACE_UNASSIGNED,
   workspaceScopeFor,
   type MechanicalFacts,
   type TaskLike,
 } from "./semantic-fingerprint.ts";
+import { DEFAULT_CANONICAL_SERVED_MODEL } from "./canonical-namespace.ts";
 import { createSemanticStore, SEMANTIC_CACHE_LAYOUT, type SemanticIndex } from "./semantic-store.ts";
 
 /** The published document's schema id — bump on a breaking shape change. */
@@ -218,7 +218,7 @@ export function buildReportPlanDocument(
 ): ReportPlanDocument {
   const now = options.now ?? (() => new Date());
   const scope = workspaceScopeFor(options.root);
-  const model = options.servedModel ?? MODEL_NAMESPACE_UNASSIGNED;
+  const model = options.servedModel ?? DEFAULT_CANONICAL_SERVED_MODEL;
   const store = createSemanticStore({ root: options.root, scope, now });
   const indexReading = store.readIndex();
   // A DRY rebuild: it parses and integrity-checks every fact file (real work — that is what proves

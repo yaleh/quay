@@ -62,7 +62,11 @@ import {
   CANONICALIZATION_VERSION,
   EXTRACTION_CONTRACT_VERSION,
 } from "../semantic/section-contract.ts";
-import { MODEL_NAMESPACE_UNASSIGNED, type TaskLike } from "../semantic/semantic-fingerprint.ts";
+import {
+  DEFAULT_CANONICAL_SERVED_MODEL,
+  parseCanonicalServedModel,
+} from "../semantic/canonical-namespace.ts";
+import { type TaskLike } from "../semantic/semantic-fingerprint.ts";
 import type { SemanticJobProvenance } from "../core/profile-roles.ts";
 import {
   applyExtraction,
@@ -216,7 +220,7 @@ function scanCountsOf(scan: ScanCounts, eligible: number): WarmupSnapshotCounts 
 export function planWarmup(opts: WarmupPlanOptions): WarmupPlanDocument {
   const now = opts.now ?? (() => new Date());
   const contract: WarmupContract = {
-    servedModel: opts.servedModel ?? MODEL_NAMESPACE_UNASSIGNED,
+    servedModel: opts.servedModel ?? DEFAULT_CANONICAL_SERVED_MODEL,
     extractionContract: EXTRACTION_CONTRACT_VERSION,
     promptSchema: TASK_SEMANTIC_PROMPT_SCHEMA,
     canonicalizationVersion: CANONICALIZATION_VERSION,
@@ -283,7 +287,7 @@ export function createWarmupRun(opts: CreateWarmupRunOptions): CreatedWarmupRun 
   const createdAt = now().toISOString();
   const runId = opts.runId ?? `wsw-${now().getTime()}-${Math.random().toString(36).slice(2, 8)}`;
   const contract: WarmupContract = {
-    servedModel: opts.servedModel ?? MODEL_NAMESPACE_UNASSIGNED,
+    servedModel: opts.servedModel ?? DEFAULT_CANONICAL_SERVED_MODEL,
     extractionContract: EXTRACTION_CONTRACT_VERSION,
     promptSchema: TASK_SEMANTIC_PROMPT_SCHEMA,
     canonicalizationVersion: CANONICALIZATION_VERSION,
@@ -1267,12 +1271,18 @@ interface WorkspaceWarmupDeclaration {
 
 async function readWorkspaceDeclaration(root: string): Promise<WorkspaceWarmupDeclaration> {
   const { loadConfig } = await import("../config.ts");
-  let cfg: { config: Record<string, unknown> };
+  let cfg: { config: Record<string, unknown>; configPath?: string };
   try {
-    cfg = loadConfig(root) as unknown as { config: Record<string, unknown> };
+    cfg = loadConfig(root) as unknown as { config: Record<string, unknown>; configPath?: string };
   } catch (e) {
     return { servedModel: null, maxConcurrency: null, error: (e as Error).message };
   }
+  // The served model is read by the ONE canonical reader (task gap-semantic-report-namespace-
+  // alignment) — this module must not spell the key/default a second time. A present-but-invalid
+  // value keeps its named error, which `canonicalizeProjects` turns into an `invalid-workspace-
+  // config` row rather than silently defaulting.
+  const canonical = parseCanonicalServedModel(cfg.config, cfg.configPath);
+  if (canonical.error !== null) return { servedModel: null, maxConcurrency: null, error: canonical.error };
   const loop = (cfg.config as Record<string, unknown>)["loop"];
   const section = loop && typeof loop === "object" ? (loop as Record<string, unknown>)["semantic_warmup"] : undefined;
   if (section === undefined || section === null) return { servedModel: null, maxConcurrency: null, error: null };
@@ -1280,13 +1290,13 @@ async function readWorkspaceDeclaration(root: string): Promise<WorkspaceWarmupDe
     return { servedModel: null, maxConcurrency: null, error: "`loop.semantic_warmup` must be a mapping" };
   }
   const rec = section as Record<string, unknown>;
-  const model = rec["served_model"];
-  if (model !== undefined && (typeof model !== "string" || model.trim() === "")) {
-    return { servedModel: null, maxConcurrency: null, error: "`loop.semantic_warmup.served_model` must be a non-empty string" };
-  }
   const concurrency = positiveIntField(rec["max_concurrency"], "loop.semantic_warmup.max_concurrency");
   if (concurrency.error) return { servedModel: null, maxConcurrency: null, error: concurrency.error };
-  return { servedModel: typeof model === "string" ? model.trim() : null, maxConcurrency: concurrency.value, error: null };
+  return {
+    servedModel: canonical.source === "declared" ? canonical.servedModel : null,
+    maxConcurrency: concurrency.value,
+    error: null,
+  };
 }
 
 /**
@@ -1386,7 +1396,7 @@ export async function canonicalizeProjectsManifest(
       continue;
     }
     const manifestEntry = document.entries.find((e) => e.index === rec.index);
-    const servedModel = manifestEntry?.servedModel ?? decl.servedModel ?? MODEL_NAMESPACE_UNASSIGNED;
+    const servedModel = manifestEntry?.servedModel ?? decl.servedModel ?? DEFAULT_CANONICAL_SERVED_MODEL;
     const modelSource: CanonicalProjectsWorkspace["modelSource"] = manifestEntry?.servedModel ? "manifest" : decl.servedModel ? "workspace-config" : "unassigned";
     const requested = manifestEntry?.maxConcurrency ?? decl.maxConcurrency ?? DEFAULT_WARMUP_MAX_CONCURRENCY;
     const concurrencySource: CanonicalProjectsWorkspace["concurrencySource"] = manifestEntry?.maxConcurrency ? "manifest" : decl.maxConcurrency ? "workspace-config" : "default";
@@ -2353,7 +2363,7 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
   if (batch.error) { io.err(`quay semantic warmup: ${batch.error}\n`); process.exitCode = 2; return; }
   const concurrency = positiveInt(flags["max-concurrency"], "max-concurrency");
   if (concurrency.error) { io.err(`quay semantic warmup: ${concurrency.error}\n`); process.exitCode = 2; return; }
-  const servedModel = typeof flags["served-model"] === "string" && flags["served-model"].trim() !== "" ? flags["served-model"].trim() : undefined;
+  const explicitServedModel = typeof flags["served-model"] === "string" && flags["served-model"].trim() !== "" ? flags["served-model"].trim() : undefined;
 
   if (verb === "plan" || verb === "start") {
     // The task read goes through the ONE Provider ABI path (`report plan` uses the same reader),
@@ -2368,6 +2378,14 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
         const snapshot = await readTaskSnapshot(client);
         const root = cfg.workspaceRoot;
         if (!root) { failed = "the resolved workspace has no root path"; return; }
+        // `--served-model` absent ⇒ the workspace's ONE canonical declaration (not a private
+        // literal): the warmup drain must write the namespace the routine and report run read.
+        const canonical = parseCanonicalServedModel(cfg.config, cfg.configPath);
+        if (canonical.error !== null && explicitServedModel === undefined) {
+          failed = canonical.error;
+          return;
+        }
+        const servedModel = explicitServedModel ?? canonical.servedModel;
         if (verb === "plan") {
           document = planWarmup({ root, tasks: snapshot.tasks, servedModel, batchSize: batch.value ?? undefined, snapshotSource: provider?.id ?? undefined });
           return;

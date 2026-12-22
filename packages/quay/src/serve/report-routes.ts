@@ -29,6 +29,7 @@ import type { Manifest, ServePageCfg } from "./view/serve-render.ts";
 import { readTaskSnapshot } from "../semantic/report-plan.ts";
 import { executeReportRun, prepareReportRun } from "../report/report-service.ts";
 import { resolveExtractionNamespace } from "../report/report-namespace.ts";
+import { readCanonicalServedModel } from "../semantic/canonical-namespace.ts";
 import { latestReport, showReport, validateReport } from "../report/report-readings.ts";
 import {
   buildReportPreview,
@@ -215,7 +216,17 @@ async function handleGenerate(
 
   let resolution: ReturnType<typeof resolveExtractionNamespace>;
   try {
-    resolution = resolveExtractionNamespace(root);
+    // The Web UI takes no namespace flag: the workspace's canonical declaration wins (one
+    // declaration point — task gap-semantic-report-namespace-alignment). Absent ⇒ the resolver's
+    // own detection, which reads the namespace the extraction objects were actually written under.
+    const canonical = readCanonicalServedModel(root);
+    if (canonical.error !== null) {
+      const doc = { command: "report run", schema: "quay-report-run-start/v1", evaluated: false, runId: null, reason: `report run: ${canonical.error}`, namespace: [] };
+      if (json) sendJson(res, 500, doc);
+      else sendHtmlError(res, 500, "Report generation failed", doc.reason);
+      return;
+    }
+    resolution = resolveExtractionNamespace(root, canonical.source === "declared" ? { servedModel: canonical.servedModel } : undefined);
   } catch (err) {
     const reason = (err as Error)?.message ?? String(err);
     const doc = { command: "report run", schema: "quay-report-run-start/v1", evaluated: false, runId: null, reason, namespace: [] };

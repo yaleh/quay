@@ -567,7 +567,7 @@ if (RECORD) {
   const observed = await afterArms();
   const document = {
     schema: BASELINE_SCHEMA,
-    note: "GOAL-923 semantic/report plane identity baseline. Readings are workspace-scope normalised. Recorded after the role split landed; the pre-switch arm (A2/A4) runs the same production call path under the legacy role names, which is the only production input the switch changed in the call.",
+    note: "GOAL-923 semantic/report plane identity baseline. Readings are workspace-scope normalised. Recorded after the role split landed; the pre-switch arm (A2/A4) runs the same production call path under the legacy role names, which is the only production input the switch changed in the call. Re-recorded for gap-semantic-report-namespace-alignment: the extraction round manifest now carries its `namespace` (a named S2 addition); it is part of the recorded core keys, so the provenance delta this file settles is unchanged.",
     roles: ROLES,
     provenanceOnlyAdditions: {
       extractionManifest: ["provenance"],
