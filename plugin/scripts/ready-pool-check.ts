@@ -374,6 +374,7 @@ import {
   readVersionedCacheJson,
   listRefTaskBlobs as listRefTaskBlobsShared,
   resolveCommitOid,
+  keySetSignature,
 } from "../../packages/quay/src/kernel/git-blob-parse-cache.ts";
 
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
@@ -3666,18 +3667,11 @@ export function computeChangeKey(root, { develop = "develop", integration = "int
   return { key, probes };
 }
 
-/** A cheap signature of a key SET (not its values) — used to skip rewriting a multi-MB cache file
- *  whose entry set did not change, and as the fail-soft fallback for the backoff change key.
- *  Order-independent (keys are sorted) so a readdir ordering change is not mistaken for a content
- *  change. (The blob-cache store cache has its own copy of this hash inside the kernel module — it
- *  is not importable from here without also exporting the cache's private shape; this one's only
- *  remaining caller is the backoff key.) */
-function keySetSignature(keys) {
-  const sorted = [...keys].sort();
-  let h = 0;
-  for (const k of sorted) for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) | 0;
-  return `${sorted.length}:${h}`;
-}
+/** Key-set signature: the ONE implementation lives in
+ *  `packages/quay/src/kernel/git-blob-parse-cache.ts` (`keySetSignature`, imported above) — the same
+ *  helper the blob-cache store entry-set skip uses. This file consumes it for the backoff change
+ *  key (a second copy here was the `architecture-analysis` duplication finding
+ *  `dup-key-set-signature-kernel-vs-ready-pool`). */
 
 /** Read the persisted backoff state (absent/corrupt ⇒ null — 缺值 = 未查). */
 export function readBackoffState(root) {

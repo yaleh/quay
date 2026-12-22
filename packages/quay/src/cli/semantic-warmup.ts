@@ -57,6 +57,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import type { CliCtx } from "./context.ts";
 import { resolvePluginScriptExec } from "../core/plugin-root.ts";
+import { pidAlive } from "../kernel/pid-alive.ts";
 import {
   CANONICALIZATION_VERSION,
   EXTRACTION_CONTRACT_VERSION,
@@ -127,6 +128,13 @@ import {
   type WarmupUsage,
 } from "../core/semantic-warmup-carriers.ts";
 export * from "../core/semantic-warmup-carriers.ts";
+// ── the provider-ABI workspace reader lives in `semantic/` (routine `architecture-analysis`
+//    finding `dup-semantic-warmup-coordinator-forked-helpers`): the host-level coordinator
+//    (`plugin/scripts/semantic-warmup-coordinator.ts`) reads workspaces through the SAME body, so
+//    the ONE definition must sit in the product layer both surfaces import. The types are
+//    re-exported so this module's import surface is unchanged.
+import { readWorkspaceViaProvider, type ProjectsWorkspaceRead, type ProjectsWorkspaceReader } from "../workspace-read.ts";
+export type { ProjectsWorkspaceRead, ProjectsWorkspaceReader } from "../workspace-read.ts";
 
 // ── names, carriers, defaults ───────────────────────────────────────────────────────────────────
 
@@ -390,15 +398,9 @@ function addUsage(target: WarmupUsage, add: WarmupCallUsage): void {
   target.costUsd = sum(target.costUsd, add.costUsd);
 }
 
-function isPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
+// The pid liveness probe is the kernel leaf (routine `architecture-analysis` finding
+// `dup-semantic-warmup-coordinator-forked-helpers`): this module's local `isPidAlive` was a forked
+// copy of it (EPERM must read as ALIVE — see `kernel/pid-alive.ts`).
 
 /** The next batch window in the FROZEN order: start AFTER the cursor, wrap, skip settled, take at
  *  most `batchSize × maxConcurrency` identities. Because the cursor advances and the order is
@@ -452,7 +454,7 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
 
   // ── the single-drain guard: a LIVE runner for this run is a refusal, reported by name ────────
   const priorPid = read.run.runner?.pid ?? null;
-  if (priorPid !== null && priorPid !== process.pid && isPidAlive(priorPid)) {
+  if (priorPid !== null && priorPid !== process.pid && pidAlive(priorPid)) {
     return {
       evaluated: true,
       state: "running",
@@ -936,7 +938,7 @@ export function warmupStatus(root: string, runId: string, opts: { now?: () => Da
       batchSize: run.config.batchSize,
       maxConcurrency: run.config.maxConcurrency,
       cursor: run.cursor,
-      runner: { ...run.runner, alive: run.runner.pid !== null && isPidAlive(run.runner.pid) },
+      runner: { ...run.runner, alive: run.runner.pid !== null && pidAlive(run.runner.pid) },
       coverage: { complete: run.state === "completed" && completed === total && failedItems.length === 0, reasons },
       evaluated: true,
       reason: null,
@@ -1455,38 +1457,8 @@ export async function canonicalizeProjectsManifest(
 }
 
 // ── the plan (ZERO model calls, ZERO writes) ─────────────────────────────────────────────────
-export interface ProjectsWorkspaceRead {
-  ok: boolean;
-  tasks: TaskLike[];
-  provider: string | null;
-  reason: string | null;
-}
-
-export type ProjectsWorkspaceReader = (ws: { name: string; rootGiven: string; realRoot: string }) => Promise<ProjectsWorkspaceRead>;
-
-/**
- * The PRODUCTION reader: each workspace's OWN provider, through the Provider ABI this product is
- * written against. ⛔ The coordinator never reads another workspace's `tasks/*.md` directly —
- * a GitHub-backed project would then read as 「zero sections」 (硬规则 3b: a read failure must not
- * look like an empty backlog).
- */
-async function readWorkspaceViaProvider(ws: { name: string; rootGiven: string; realRoot: string }): Promise<ProjectsWorkspaceRead> {
-  const { loadConfig } = await import("../config.ts");
-  const { connectResolvedProvider } = await import("../provider-connect.ts");
-  const { readTaskSnapshot } = await import("../semantic/report-plan.ts");
-  let client: { close: () => Promise<void> } | null = null;
-  try {
-    const cfg = loadConfig(ws.realRoot);
-    const conn = await connectResolvedProvider(cfg, undefined);
-    client = conn.client as unknown as { close: () => Promise<void> };
-    const snapshot = await readTaskSnapshot(conn.client);
-    return { ok: true, tasks: snapshot.tasks as TaskLike[], provider: (conn.provider as { id?: string } | null)?.id ?? null, reason: null };
-  } catch (e) {
-    return { ok: false, tasks: [], provider: null, reason: (e as Error).message };
-  } finally {
-    try { await client?.close(); } catch { /* already closed / never opened */ }
-  }
-}
+// `ProjectsWorkspaceRead` / `ProjectsWorkspaceReader` / `readWorkspaceViaProvider` are imported
+// above from `../workspace-read.ts` (ONE body, shared with the host-level coordinator).
 
 export interface ProjectsPlanWorkspaceRow {
   index: number;
@@ -1966,7 +1938,7 @@ export function warmupProjectsStatus(hostRoot: string, runId: string, opts: { no
       refusals: run.refusals,
       verdict: { complete, incomplete, failed, notEvaluated: notEvaluatedNames },
       coordinatorSummary: run.summary,
-      runner: { ...run.runner, alive: run.runner.pid !== null && isPidAlive(run.runner.pid) },
+      runner: { ...run.runner, alive: run.runner.pid !== null && pidAlive(run.runner.pid) },
       complete: allComplete,
       evaluated: true,
       reason: null,

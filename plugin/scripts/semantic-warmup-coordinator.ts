@@ -58,12 +58,17 @@ import {
   type CanonicalProjectsManifest,
   type ProjectsRunDocument,
   type ProjectsRunWorkspace,
-  type ProjectsWorkspaceRead,
   type ProjectsWorkspaceReader,
   type WarmupCallFn,
   type WarmupCallResult,
 } from "../../packages/quay/src/cli/semantic-warmup.ts";
-import type { TaskLike } from "../../packages/quay/src/semantic/semantic-fingerprint.ts";
+// ── the provider-ABI workspace reader and the pid liveness probe are the PRODUCT layer's ONE
+//    definitions (routine `architecture-analysis` finding
+//    `dup-semantic-warmup-coordinator-forked-helpers`): this file used to carry a forked copy of
+//    each — the reader differing only in its dynamic-import specifiers, the probe only in its type
+//    annotation. The product owns both bodies; the coordinator only calls them.
+import { readWorkspaceViaProvider } from "../../packages/quay/src/workspace-read.ts";
+import { pidAlive } from "../../packages/quay/src/kernel/pid-alive.ts";
 import { createGlobalSlotScheduler, withGlobalSlot, type GlobalSlotScheduler } from "./semantic-warmup-global-slot.ts";
 import { EXTRACTION_ROLE, makeWarmupDrainCallFn } from "./task-semantic-routine.ts";
 import { isDirectEntrySafe } from "./gate-script-base.ts";
@@ -94,23 +99,9 @@ export function resolveWorkspaceLauncher(root: string): WorkspaceLauncherReading
 }
 
 // ── per-workspace task reading (the provider ABI of THAT workspace) ───────────────────────────
-async function readWorkspaceTasks(ws: { name: string; rootGiven: string; realRoot: string }): Promise<ProjectsWorkspaceRead> {
-  const { loadConfig } = await import("../../packages/quay/src/config.ts");
-  const { connectResolvedProvider } = await import("../../packages/quay/src/provider-connect.ts");
-  const { readTaskSnapshot } = await import("../../packages/quay/src/semantic/report-plan.ts");
-  let client: { close: () => Promise<void> } | null = null;
-  try {
-    const cfg = loadConfig(ws.realRoot);
-    const conn = await connectResolvedProvider(cfg, undefined);
-    client = conn.client as unknown as { close: () => Promise<void> };
-    const snapshot = await readTaskSnapshot(conn.client);
-    return { ok: true, tasks: snapshot.tasks as TaskLike[], provider: (conn.provider as { id?: string } | null)?.id ?? null, reason: null };
-  } catch (e) {
-    return { ok: false, tasks: [], provider: null, reason: (e as Error).message };
-  } finally {
-    try { await client?.close(); } catch { /* already closed / never opened */ }
-  }
-}
+// The body is `packages/quay/src/workspace-read.ts`'s `readWorkspaceViaProvider` (imported
+// above) — the coordinator no longer owns a second copy. ⛔ Never read another workspace's
+// `tasks/*.md` directly: a GitHub-backed project would read as 「zero sections」 (硬规则 3b).
 
 // ── the coordinator ──────────────────────────────────────────────────────────────────────────
 export interface CoordinatorDeps {
@@ -186,15 +177,8 @@ function slotBoundCallFn(base: WarmupCallFn, scheduler: GlobalSlotScheduler, wor
   };
 }
 
-function pidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
+// The pid liveness probe is the kernel leaf's `pidAlive` (imported above) — this file's local copy
+// was forked out of it and, unlike the kernel, read EPERM as DEAD.
 
 function emptyReadings(): ProjectsRunDocument["readings"] {
   return { peakGlobalInFlight: 0, peakPerWorkspace: {}, admissions: 0, maxWaitAdmissions: 0, globalMaxConcurrency: 0, workspaceMaxConcurrency: 0 };
@@ -241,7 +225,7 @@ interface PreparedWorkspace {
  */
 export async function runWarmupCoordinator(hostRoot: string, runId: string, deps: CoordinatorDeps = {}): Promise<CoordinatorOutcome> {
   const now = deps.now ?? (() => new Date());
-  const readWorkspace = deps.readWorkspace ?? readWorkspaceTasks;
+  const readWorkspace = deps.readWorkspace ?? readWorkspaceViaProvider;
   const resolveLauncher = deps.resolveLauncher ?? ((ws: ProjectsRunWorkspace) => resolveWorkspaceLauncher(ws.realRoot));
   const read = readProjectsRun(hostRoot, runId);
   if (!read.present) return { runId, evaluated: false, state: "failed", terminalReason: "run-missing", reason: `no coordinated run '${runId}' under ${hostRoot}`, workspaces: [], readings: emptyReadings(), summary: null };
