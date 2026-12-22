@@ -40,12 +40,42 @@ extract knownRunsFromCarrier(path, has) and patchField(existing, incoming, has, 
 - recorded_at: 2026-12-22T11:38:30.011Z
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `ci-runs-collect-carrier-and-patcher-twins`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797939510011`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `ci-runs-collect-carrier-and-patcher-twins`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1797939510011`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+
+## Disposition（处置：已修掉 —— 抽取，非「已注意到」）
+
+finding 的两处 `byte-identical-body` 已按 `suggestedAction` 抽取，公共行为不变：
+
+| 抽取物 | 原先的两份 | 现在 |
+|---|---|---|
+| `knownRunsFromCarrier(carrierPath, has)` | `knownPrereqRunsFromCarrier` / `knownSchedulerRunsFromCarrier` 各自一份同一读面 | 一个读面 + 两个一行 wrapper（导出名不变） |
+| `patchField(existingJobs, incomingJobs, has, key)` | `prereqPatch` / `schedulerPatch` 各自一份同一补全面 | 一个补全面 + `enrichable` 里两次调用 |
+| `FieldProbe`（判定形状） | 两处各自内联「该字段算不算已经在」 | 同一个谓词类型 —— 读面与补全面不再可能对同一件事有两种定义（缺 ≠ 0，硬规则 6） |
+
+复核读数（同一文件、develop vs 本分支，`grep -Fc` 可复算）：
+
+- `const jobs = Array.isArray(r.jobs) ? r.jobs : [];` → develop 2 / 本分支 1
+- `const byName = new Map<string, Record<string, unknown>>();` → develop 2 / 本分支 1
+- `if (!Array.isArray(existingJobs) || !Array.isArray(incomingJobs)) return null;` → develop 2 / 本分支 1
+
+行为不变的正臂：`node --experimental-strip-types --test plugin/test/ci-runs-collect.test.mjs`
+→ 60 pass / 0 fail（含两条读面的「缺 ≠ 已知」臂、两条 `writeCarrier 就地补全` 臂、以及
+两个 job 级补全在同一行上串联的臂）。类型面：
+`tsc --ignoreConfig --noEmit --target ES2022 --module esnext --moduleResolution bundler
+--allowImportingTsExtensions --skipLibCheck --types node plugin/scripts/ci-runs-collect.ts` → exit 0。
+
+「复发」这半边的口径：`concept_recurs_after_merge` 的读数是 routine `semantic-dedup-scan`
+**合并后**下一轮重扫给出的「同 concept_key 记录数」，本任务⛔ 不提前把它记为 0（那是未来一轮的读数，
+不是本轮的观测）。
+
+## Dark axis（ADR-007）
+
+- L_G archguard-runner: entitySccCount=0, directoryCycleCount=0（六个 scope 全部 evaluated=true，本 worktree 上实跑 `plugin/scripts/archguard-runner.ts --root .`，exit 0）
 
 ## Touches
 - `plugin/scripts/ci-runs-collect.ts`
