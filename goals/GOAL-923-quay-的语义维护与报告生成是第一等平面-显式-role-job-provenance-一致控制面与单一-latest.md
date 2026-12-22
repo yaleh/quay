@@ -3,8 +3,7 @@ id: GOAL-923
 title: Quay 的语义维护与报告生成是第一等平面：显式 role、job provenance、一致控制面与单一 latest 晋升规则
 status: active
 kind: goal
-origin: 用户 2026-12-20 明确授权：先基于现有平面把 task
-  语义维护和报告生成两件事做干净，再基于整体架构分析讨论合并/复用；按当轮讨论方案创建并激活 GOAL-923。
+origin: 用户 2026-12-20 创建并激活；2026-12-22 人裁定采纳 AC-1045、退役 AC-1013，并接受 latest 可以 stale。
 activatedAt: 2026-12-20T04:50:47.089Z
 ---
 ## 命题
@@ -30,6 +29,13 @@ S6：自动化测试零真实模型调用；负臂覆盖缺 role、错 role、de
 ## 非目标
 
 不合并 `semantic-extractor` / `report-synthesizer`；不引入 raw LLM / HTTP completion provider；不新增 driver kind；不改任务执行语义（`task-worker` / `fix-worker` 保持原职责）；Phase 1 不改模型（两个新 role 继承现有模型）；不改 GOAL-920 的产品验收。
+
+## 决策（2026-12-22 人裁定）
+
+- 接受 `latest` 可以 stale：`latest` 只由完整覆盖、实际 Claude map/reduce、citations 校验通过的 report 持有；deterministic / partial / failed / cancelled / empty / 未校验的 report **不移动 latest**。freshness 由 `quay report validate` 单独读出，⛔ 不为 stale latest 立 AC/任务。
+- 已采纳 **AC-1045**（transport/provenance/错 role）；已退役 **AC-1013**（`supersededBy: ["AC-1024"]`）。
+- 四步验证路径：`quay report latest --json`、`quay report validate --json`、`quay report plan --model unassigned --json` 与 `--model v4.1flash --json`、`jq` 读 `run.json` 的 `synthesis`/`latestPromotion`/`namespace`/`provenance`/`transport`，并核对 `report latest --json` 的 `goalStates` 与 `.quay/report-goal-920.json` 的 `runId` 是否同一个。
+- 已另立两条任务覆盖：semantic/report namespace 对齐、goal carrier 与 latest 身份对齐。
 
 ## 退出条件
 
