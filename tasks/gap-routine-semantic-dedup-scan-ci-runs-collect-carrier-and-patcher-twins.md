@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-ci-runs-collect-carrier-and-patcher-twins
 title: "semantic-dedup-scan: J=0.93 and J=0.80 pairs whose only delta is the
   predicate and the field literal (prereqProvision vs schedulerMs); every other
   line — ENOENT-to-empty, blank ski"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
