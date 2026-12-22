@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-jsonl-reader-predicate-trio
 title: "semantic-dedup-scan: Identical existsSync-else-empty, blank-line skip
   and parse-catch skip; the only variable part is the record-admission
   predicate, and readCheckerCost is already"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
