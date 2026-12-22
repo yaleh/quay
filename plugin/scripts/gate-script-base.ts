@@ -552,19 +552,41 @@ export function readRootRel(root: string, rel: string): string {
 // is absent" (硬规则 3b) rather than PASS for "the carrier is empty" must stat the file itself —
 // freshness-producer-coverage-check.ts does exactly that with `fs.existsSync` before calling, and
 // reports the two states with different `reason` strings.
-export function readJsonLines(file: string): Record<string, unknown>[] {
+//
+// RECORD-ADMISSION PREDICATE (`accept`, optional): a caller whose carrier has a STRICTER row shape
+// passes the predicate HERE instead of carrying a private copy of this loop. That is the merge
+// mandated by semantic-dedup-scan finding `jsonl-reader-predicate-trio`
+// (.quay/routine-findings.jsonl, runId `semantic-dedup-scan-1797939510011`, verdict
+// `real-duplication`), which found `readGateEvents` / `readPromotionOutcomes` /
+// `readCheckerCost` to be byte-identical `existsSync`-else-empty + blank-line-skip + parse-catch-skip
+// loops whose ONLY variable part is this predicate. The earlier `duplicate-readcheckercost` fix
+// (runId `semantic-dedup-scan-1796952100026`) extracted one call site; this parameter is the base the
+// other two route through, so the ledger's line-splitting and non-object guard exist in ONE place.
+// ⛔ Do NOT add a per-carrier copy of the loop again: two copies drift on exactly those axes and the
+// same carrier then yields different row sets per caller.
+//
+// The predicate runs AFTER the always-on non-array object guard (a caller can only NARROW the rows,
+// never admit a non-object). `T` is the caller's row type — it is a pure typing convenience (the
+// runtime returns whatever parsed objects the predicate admitted), so callers that declare no type
+// argument keep the original `Record<string, unknown>[]` contract.
+export function readJsonLines<T = Record<string, unknown>>(
+  file: string,
+  accept: (row: Record<string, unknown>) => boolean = () => true,
+): T[] {
   let text: string;
   try {
     text = fs.readFileSync(file, "utf8");
   } catch {
     return []; // absent / unreadable carrier = no history (see the fail-open note above)
   }
-  const rows: Record<string, unknown>[] = [];
+  const rows: T[] = [];
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     try {
       const v = JSON.parse(line);
-      if (typeof v === "object" && v !== null && !Array.isArray(v)) rows.push(v as Record<string, unknown>);
+      if (typeof v === "object" && v !== null && !Array.isArray(v) && accept(v as Record<string, unknown>)) {
+        rows.push(v as T);
+      }
     } catch {
       // A malformed line is skipped rather than fatal — these carriers are append-only across many
       // writers, and one torn line must not blind the whole judgement.

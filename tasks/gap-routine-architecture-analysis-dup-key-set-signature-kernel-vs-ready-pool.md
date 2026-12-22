@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-dup-key-set-signature-kernel-vs-ready-pool
 title: "architecture-analysis: The same live root-scope scan returns group
   532399141ffa0258 — 106 tokens / 6 statements / 6 lines — over these two
   members: both bodies sort the key set, fo"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
@@ -31,6 +31,11 @@ The same live root-scope scan returns group 532399141ffa0258 — 106 tokens / 6 
 ## Requested action
 extract — keep one keySetSignature in packages/quay/src/kernel (git-blob-parse-cache.ts is where the blob-parse cache key already lives) and import it from plugin/scripts/ready-pool-check.ts; AC: a re-scan no longer lists 532399141ffa0258 and ready-pool-check's cache-key behaviour is unchanged (same signature strings for the same key sets).
 
+## Plan
+1. `packages/quay/src/kernel/git-blob-parse-cache.ts`: `export` the one `keySetSignature` (unchanged body; it already lives beside the blob-parse cache key that uses it) and record in its doc comment that the plugin consumer imports it.
+2. `plugin/scripts/ready-pool-check.ts`: add `keySetSignature` to the existing `../../packages/quay/src/kernel/git-blob-parse-cache.ts` import block and DELETE the local copy (`function keySetSignature(keys) {…}`, the second member of the finding) — one implementation, imported, never re-copied.
+3. Verify with the instrument that produced the finding (archguard `detectDuplicates`, same root-scope scan) and with a pre/post signature-equivalence reading.
+
 ## Effect Prediction
 - metric: concept_recurs_after_merge
 - expected: false
@@ -38,12 +43,24 @@ extract — keep one keySetSignature in packages/quay/src/kernel (git-blob-parse
 - recorded_at: 2026-12-22T11:50:43.705Z
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `dup-key-set-signature-kernel-vs-ready-pool`（routine `architecture-analysis`，runId `architecture-analysis-1797940243705`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `dup-key-set-signature-kernel-vs-ready-pool`（routine `architecture-analysis`，runId `architecture-analysis-1797940243705`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+
+## Evidence
+处置 = **修掉**（extract 到 kernel，第二份删除、改为 import）。以下读数均由本轮 worker 在本任务 worktree 上实跑：
+
+- 产出者复核（archguard `detectDuplicates`，root-scope `sources=["."]`，minStatements=6 / minTokens=50，与 finding 同一仪器）：
+  - 修复前树（develop tip，主检出只读扫描）：`groupCount=26`，目标组存在 —— hash `532399141ffa0258`，tokenCount=106 / statementCount=6 / lineCount=6，members = `packages/quay/src/kernel/git-blob-parse-cache.ts:417-422` + `plugin/scripts/ready-pool-check.ts:3675-3680`（与 finding 逐字一致）。
+  - 修复后树（本 worktree）：`groupCount=25`，`targetGroupPresent=false`。
+  - hash 集合差分：`pre \ post = ["532399141ffa0258"]`，`post \ pre = []` —— 唯一的组变化就是这个被修的组，修复没有引入新的重复组。
+- 行为不变（`keySetSignature` 逐串等价）：kernel 导出的函数 vs 被删除的本地副本，在空集 / 单元素 / 乱序 / 重复键 / Unicode 键 5 类 key set 上输出完全相同（`ALL-MATCH`，例：`["a"]→1:97`、`["b","a"]→2:3105`、`["λ","é"]→2:8178`）。
+- 组消失的同一性：`pre∖post` 恰为 finding 点名的那个 hash（两棵树同源：task 分支 = develop + 本实现提交，扫描参数相同），不是扫描范围漂移造成的「碰巧少了」。
+- 轴读数（ADR-007）：
+- L_D archguard: duplicateGroups=25 targetGroup=absent membersTotal=55
 
 ## Touches
 - `packages/quay/src/kernel/git-blob-parse-cache.ts`
