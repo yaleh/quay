@@ -12,6 +12,7 @@ extra:
   schema: execution
   goal: GOAL-923
   actorKind: mcp
+goal_ac: AC-1045
 ---
 **type:** proposal
 
