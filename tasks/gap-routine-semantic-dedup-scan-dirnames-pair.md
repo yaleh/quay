@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-dirnames-pair
 title: "semantic-dedup-scan: Byte-identical readdirSync-withFileTypes / filter
   isDirectory-or-isSymbolicLink / map name / sort / catch-[] body differing only
   in the parameter name; both fi"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
