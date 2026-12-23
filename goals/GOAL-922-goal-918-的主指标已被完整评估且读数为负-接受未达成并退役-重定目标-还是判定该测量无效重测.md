@@ -35,6 +35,7 @@ origin: >-
 
   【怎么关闭】认可某个选项 ⇒ goal-store write <id> --status active；否决 ⇒ 保持 draft 或标
   superseded。
+subjectGoal: GOAL-918
 ---
 ## 背景
 

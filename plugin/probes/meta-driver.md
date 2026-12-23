@@ -340,11 +340,19 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   the same carrier or silently flip the goal.
   ⚠️ `pendingAdjudication` closes the loop on your OWN routings: it is `{subjectGoal, draftGoalId,
   routedAt}` when an accepted `decisions` entry you routed **from this reading** is still a
-  `status: draft` GOAL, and `null` otherwise (the draft was adjudicated, or nothing was routed).
+  `status: draft` GOAL, **or** when a `status: draft` GOAL record itself carries
+  `subjectGoal: <this goal id>` in its frontmatter (the durable link the writer persists on the
+  record — it survives the rotation of `.quay/meta-driver-round.jsonl`, which is why a draft filed
+  before the retained window can still be named; `routedAt` is `null` on that path because no
+  readable carrier holds the routing instant). It is `null` otherwise (the draft was adjudicated, or
+  nothing was ever routed).
   `pendingAdjudicationCause` is `null` when the decisions channel was actually read; a non-null cause
-  means it could NOT be read — that `null` is NOT "nothing pending". ⛔ WHILE `pendingAdjudication`
+  means it could NOT be read — that `null` is NOT "nothing pending" (the cause describes the
+  CHANNEL, so it can be non-null while `pendingAdjudication` is non-null via the record's own link).
+  ⛔ WHILE `pendingAdjudication`
   is non-null, do NOT file another decision for that goal: it is already in front of the human, and a
-  second draft GOAL is the measured defect (43 identical recommendations across 43 rounds). Say in the
+  second draft GOAL is the measured defect (107 consecutive rounds for GOAL-918, 43 identical
+  recommendations across 43 rounds for AC-973/974/975). Say in the
   divergence `interpretation` that it is awaiting adjudication instead.
 - `focus` (optional): the **覆盖段** of `orchestration/meta-driver-focus.md`, read mechanically EVERY
   round (NOT a one-shot CLI argument — `--focus` exists only for manual `--once` runs). It is the
@@ -516,10 +524,11 @@ RESTRAINT — this is the point of the mechanism, not an afterthought:
    Every item needs: `title`, `question`, `options` (alternatives AND their costs — a decision with
    one option is not a decision), `evidenceKey` (dotted path, resolved mechanically), `origin`.
    ⚠️ EVERY decision routed from `goalOutcomeDisposition` MUST also carry `subjectGoal` = that
-   reading's `goal` id. It is the ONLY structural link from the draft GOAL back to the goal it
-   decides — the next round's `pendingAdjudication` is matched by it (⛔ never by title prose), so
-   omitting it makes the escalation look "never raised" and it will be re-filed. Do not set it on a
-   decision that came from any other reading.
+   reading's `goal` id. It is the ONLY structured link from the draft GOAL back to the goal it
+   decides: the writer persists it as the draft GOAL record's OWN `subjectGoal` frontmatter field
+   (durable, git-visible) and the next round's `pendingAdjudication` is matched by it (⛔ never by
+   title prose), so omitting it makes the escalation look "never raised" and it will be re-filed.
+   Do not set it on a decision that came from any other reading.
 
    ⚠️ YOU MUST ALSO CHOOSE THE CARRIER — `"carrier"` is required, and each carrier has its own
    mechanical gate. Needing a human's judgment does NOT mean the thing is goal-sized; those two were

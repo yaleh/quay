@@ -129,6 +129,10 @@ function annotateGoalStaleness(all: GoalViewModel[], goalDir: string): void {
       // also projects as `pre-merge` — never as an `undefined` a driver would have to guess at.
       phase: frontmatter.phase === "post-merge" ? "post-merge" : "pre-merge",
       fidelity: frontmatter.fidelity,
+      // gap-meta-derivependingadjudication — the durable decision link, verbatim (⛔ not normalized
+      // here: the write path already refused anything but the GOAL-id literal shape, and the reader
+      // matches by exact id — a "helpful" trim/normalize would be a second, silent interpretation).
+      subjectGoal: frontmatter.subjectGoal,
       evidence,
       // Own-record time (a criterion): lastProgressAt = its LAST gate=goal event, firstEvidenceAt =
       // its FIRST. A GOAL's own fields are undefined here (GOALs carry no criterion and are never
