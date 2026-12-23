@@ -3,7 +3,7 @@ id: gap-goal923-latest-model-cadence-producer
 title: GOAL-923 AC-1048｜正式 latest 必须由周期生产推进：report-refresh 增加 model
   合成窗口（succeeded ∧ synthesis.source=model ∧ provenance.transport），冻结的 latest
   不得与「新鲜」同形
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -112,11 +112,3 @@ treeSha: 7243fef6d44894b8bd84a0afae627f6ef7141faa   (2026-12-23T13:05:49Z)
 1. 模型窗口按 Proposal 使用 `DEFAULT_MODEL_LIMITS` 作为**基线**，但本 workspace 的模型轮墙钟实测（12-21 run：p50=253s、p90=414s、max=766s，均高于默认 `timeoutMs=300000`）证明基线不足以跑完；因此 `.quay/config.yml`（gitignored 工作区状态，操作者声明，不是代码里的数字）声明了 `model_timeout_ms: 900000 / model_max_turns: 4 / model_retries: 2 / model_concurrency: 4 / model_max_wall_ms: 7200000`，与 12-21 成功的真实 run 逐项一致。代码里 ⛔ 未硬编码任何数值。
 2. 同一份 config 声明了 `loop.semantic_warmup.served_model: v4.1flash`（模型窗口对未声明的 namespace 按名拒绝，⛔ 不填默认值）。
 3. 运行环境提示：live quality driver 读的是主检出**合并前**的代码；本分支落地 + 主检出同步 develop 后，driver 才会自动按周期跑 model 窗口（本任务的 AC3 是由 routine 自己的 CLI 入口驱动的真实轮，不是 driver 轮）。
-
-## Blocker
-
-**2026-12-23T15:29:42.690Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: quality-gate-driver.ts must exit 0 (declared interval_ms=1 must not be replaced by a 30s literal); stderr tail: dence-producer/plugin/scripts/quality-gate-driver.ts:4950:41) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/driver-config.test.mjs,plugin/test/driver-config.test.mjs,plugin/test/probe-routine.test.mjs,plugin/test/probe-routine.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：baa13664-aa0e-4eb5-9b7d-f3b2d05df9c3

@@ -117,3 +117,11 @@ EXIT=0
 
 ### ⑦ ADR-007 暗轴
 - L_D import-graph-check: files=794 edges=2557 valueSccs=0 typeSccs=0 reverseEdges=0（本任务 worktree tip 上实跑 `node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --json` ⇒ `verdict.ok=true`；本任务无代码 delta，只刷新 gitignored 运行载体）
+
+## Blocker
+
+**2026-12-23T16:16:16.003Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：4fe2c569-5228-43f1-b1ed-6c408f6e39c4
