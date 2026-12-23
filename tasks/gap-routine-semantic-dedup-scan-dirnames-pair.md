@@ -13,7 +13,7 @@ children: []
 extra: {}
 ---
 ## Finding
-Byte-identical readdirSync-withFileTypes / filter isDirectory-or-isSymbolicLink / map name / sort / catch-[] body differing only in the parameter name; both files already import fs-walk.ts, which has no directory-name lister.
+Byte-identical readdirSync-withFileTypes / filter isDirectory-or-symbolicLink / map name / sort / catch-[] body differing only in the parameter name; both files already import fs-walk.ts, which has no directory-name lister.
 
 载体记录（逐字来源）：`.quay/routine-findings.jsonl` · routine `semantic-dedup-scan` · probe `semantic-dedup-scan` · runId `semantic-dedup-scan-1798025933549` · ts `2026-12-23T11:38:53.549Z`。
 
@@ -37,6 +37,9 @@ extract dirNames into fs-walk.ts and import it in both
 - statement: 修复后 `semantic-dedup-scan|dirnames-pair` 不再以同一 concept_key 复发（同 routine + concept_key 的后续记录数应为 0）
 - recorded_at: 2026-12-23T11:38:53.549Z
 
+### 复核更正（执行轮，2026-12-23）
+finding 的前提有一处不实：两个调用方当时**都没有** import `fs-walk.ts`（`grep -n "fs-walk" host-doctor.ts host-parity-check.ts` 命中 0）。所以本轮的动作是「提取 + 新增两处 import」，不是「把已有 import 用起来」——结论不变，路径多一步。
+
 ## AC
 - [ ] `.quay/routine-findings.jsonl` 中 finding `dirnames-pair`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798025933549`）所描述的问题被复核并处置
 - [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
@@ -48,4 +51,6 @@ extract dirNames into fs-walk.ts and import it in both
 ## Touches
 - `plugin/scripts/host-doctor.ts`
 - `plugin/scripts/host-parity-check.ts`
+- `plugin/scripts/fs-walk.ts`
+- `plugin/test/fs-walk.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-dirnames-pair.md`

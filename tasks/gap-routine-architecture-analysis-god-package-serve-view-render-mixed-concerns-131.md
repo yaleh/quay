@@ -81,11 +81,14 @@ finding 记录（suggestedAction = 本任务 `## Requested action`、symbols 8 �
 | `serve-ac102-modernist-views` + `serve-ac96-responsive-two-form` | 10/10 pass |
 | `import-graph-check.ts . --json` | valueSccs=0 typeSccs=0 reverseEdges=0 files=778 edges=2469 verdict ok |
 | `archguard-runner.ts --root .` | PASS — 全 scope entitySccCount=0 directoryCycleCount=0 |
+| scoped 门（driver fan-in 的同一条 argv，merge develop 后实跑） | `scripts/test.sh --for-task … --allow-thin` exit 0，108 tests / 0 fail |
+| 预构建 dist（该门的真实前置） | `worker-fan-in.ts ensurePrebuiltDist` → `fresh-build`（buildDistMs=638），⛔ 不手搓 build 命令 |
+| anti-drift Touches（fan-in 的硬前置） | PASS — 7 actual file(s)，全部在 8 条 declared Touches 内 |
 
 ### 4. 包级读数（archguard get_package_metrics，before/after 同仪器）
 
 ⚠️ finding 点名的 `26b300e9` **不在本仓库对象库**（`git cat-file -t 26b300e9` → Not a valid object name），
-故以同一 src scope 在本轮基线 `567452eee`（工作树 `b3eb08bd`，1741 entities）与修复后 `b373ad52b`
+故以同一 src scope 在本轮基线 `567452eee`（scope `b3eb08bd`，1741 entities）与修复后 `b373ad52b`
 （scope `54939547`，1741 entities）各测一次：
 
 | 读数 | before | after |
@@ -108,13 +111,18 @@ finding 记录（suggestedAction = 本任务 `## Requested action`、symbols 8 �
 fanIn/fanOut 为判据，则读数与 finding 时相同（573/198），由 rate 闸兜底——这与前序任务的结论一致，
 不是「已注意到」：本轮落了一个逐字可 diff 的文件级修复 + 上述两组暗轴读数。
 
+### 6. ADR-007 暗轴读数（本轮 worktree 实测，非引用）
+
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 files=780 edges=2472
+- L_G archguard-runner: entitySccCount=0 directoryCycleCount=0 scopes=6 entities=1741 relations=5574
+
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `god-package-serve-view-render-mixed-concerns-1310-lines`（routine `architecture-analysis`，runId `architecture-analysis-1798026681094`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `god-package-serve-view-render-mixed-concerns-1310-lines`（routine `architecture-analysis`，runId `architecture-analysis-1798026681094`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `packages/quay/src/serve/view/serve-render.ts`
