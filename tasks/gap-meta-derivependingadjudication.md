@@ -2,7 +2,7 @@
 id: gap-meta-derivependingadjudication
 title: "A draft adjudication older than the meta round carrier is re-escalated
   forever: persist its subject goal on the GOAL record"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -68,11 +68,3 @@ AFTER  (worktree goals，回填后) action=escalate-needs-human goal=GOAL-918
 - `goals/GOAL-919-goal-918-的主指标窗口连续-18-轮无法评估-候选臂只有-2-次完整验收落地-下限-10-时-是延长窗口-重冻基.md`
 - `goals/GOAL-922-goal-918-的主指标已被完整评估且读数为负-接受未达成并退役-重定目标-还是判定该测量无效重测.md`
 - `tasks/gap-meta-derivependingadjudication.md`
-
-## Blocker
-
-**2026-12-23T19:39:05.382Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 922 lines (lines 623-1544); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：77a569f2-2332-4a1e-8805-7fad48651a9c
