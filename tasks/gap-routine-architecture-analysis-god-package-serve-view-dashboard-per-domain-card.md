@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domai
 title: "architecture-analysis: serve/view is the repo-max fanIn package at 573
   (516 when gap-routine-architecture-analysis-god-package-serve-view-fanin-516
   was filed, 515 in its own dispos"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
