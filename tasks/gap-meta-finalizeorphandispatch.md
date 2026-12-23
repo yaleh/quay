@@ -17,14 +17,44 @@ gap-goal923-served-model-provenance-enforceable-ac is ready/unparked/blockingDep
 ⚠️ 机制词 `finalizeOrphanDispatch` 命中【已完成】任务：gap-adopted-live-orphan-exits-without-fan-in-so-adopted-work-never-lands.md[done]、gap-driver-restart-anytime-busy-e2e-on-dist-kernel.md[done]、gap-goal926-attempt-identity-propagation.md[done]、gap-orphan-already-landed-third-state-and-outcome-timestamps.md[done]、gap-reconcile-books-exited-orphan-with-commits-as-failed-instead-of-adopting-its-fan-in.md[done]——问题仍在而任务已 done ⇒ 先查那些任务为何没解决它，⛔ 不要在它们旁边新造一个并行机制。
 
 ## AC（draft）
-- [ ] `node --test --test-reporter=tap plugin/test/orphan-attempt-does-not-strand-ready-task.test.mjs` ⇒ The new witness passes only when a ready task whose single attempt was orphan-finalized with zero commits (all body boxes checked, no worktree/branch/commit trace) stays in the dispatchable pool, while a genuinely landed done-flip candidate is still excluded and the nyf_backlog/甲 census stays truthful.
+- [x] `node --test --test-reporter=tap plugin/test/orphan-attempt-does-not-strand-ready-task.test.mjs` ⇒ The new witness passes only when a ready task whose single attempt was orphan-finalized with zero commits (all body boxes checked, no worktree/branch/commit trace) stays in the dispatchable pool, while a genuinely landed done-flip candidate is still excluded and the nyf_backlog/甲 census stays truthful. — 读数（2026-12-23，本 worktree `/home/yale/work/quay-worktrees/gap-meta-finalizeorphandispatch`，实测四条全绿）：`node --test --test-reporter=tap plugin/test/orphan-attempt-does-not-strand-ready-task.test.mjs` ⇒ `# tests 4` / `# pass 4` / `# fail 0` / `# cancelled 0`。四条：①零提交孤儿 finalize 判据只认【测得】字段（`orphan_pid_liveness:"exited"` ∧ `worktree_cleanup_has_commits:false` ∧ `final_state:"failed"`；`alive`/`unknown`/`null`/`true`/`completed` 五臂逐个 false，缺键 false）；②reader 按最新一行判并区分「后来 completed 覆盖孤儿」与「后来孤儿覆盖 completed」，台账缺失 ⇒ 空集；③END-TO-END `analyzeTasks`：零提交孤儿 finalize 的 ready 任务留在 dispatchable 池（`ready` 含它、`excluded` 不含），同形体但最新 attempt 为 `completed` 的 commit-trace 候选仍按 `not-yet-flipped` 排除，无任何 attempt 记录的全勾任务仍按 arm(3) 排除（2026-08-08 信号保留），`nyf_backlog=2` / `nyf_contradiction=0`；④`notYetFlipped` 自身（自带台账读取）对孤儿任务 false、对同形无 attempt 任务 true、对 commit-trace 任务 true。
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红） — 读数：**正臂绿**同 AC 读数（4/4 pass）。**反臂（判据能取假）**：把 `notYetFlipped` 的 veto 临时改成无条件触发（PRE-FIX 形态，改坏实现在本 worktree 内、未提交），同一命令 ⇒ `# pass 2` / `# fail 2`，`not ok 3` 原文 `error: 'the stranded ready task must be back in the dispatchable pool'`（`name: 'AssertionError'`）、`not ok 4` 同样 `AssertionError`；恢复实现后 4/4 绿 ⇒ 判据对实现敏感，不是恒真。
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制 — 读数：既有机制 `ready-pool-check.notYetFlipped` 的 arm(3)（`allChecked` 自报）被**修正**，⛔ 未新建并行判据：新增的只是它缺失的那一半输入——driver 已有载体 `.quay/worker-outcome.jsonl` 的**最新一行**（`readWorkerOutcomes` / `readZeroCommitOrphanFinalizedTasks`，路径常量复用 `driver-filters.WORKER_OUTCOME_REL`，JSONL 解析复用 `gate-script-base.readJsonLines`）。`worker-driver.ts` 在 `## Touches` 内但**零改动**（`finalizeOrphanDispatch` 已在写 `orphan_pid_liveness` + `worktree_cleanup_has_commits`，本缺陷缺的是读侧）。相邻五个已 done 任务（`gap-adopted-live-orphan-exits-without-fan-in-…` 等）修的都是 driver 收尾/记账，均未触及本 arm ⇒ 非重复机制。
 
 ## Touches
 - `plugin/scripts/worker-driver.ts`
 - `plugin/scripts/ready-pool-check.ts`
 - `plugin/test/orphan-attempt-does-not-strand-ready-task.test.mjs`
 - `tasks/gap-meta-finalizeorphandispatch.md`
+
+## Evidence
+
+### 实现（本 worktree，commit `3d0133f44`，分支 `task/gap-meta-finalizeorphandispatch`）
+
+- `plugin/scripts/ready-pool-check.ts`：新增 `readWorkerOutcomes` / `readZeroCommitOrphanFinalizedTasks` / `isZeroCommitOrphanFinalizedOutcome`；`notYetFlipped` 在 **arm(3) 单独触发时**应用 veto（`doneFlipReady` 或 `!allChecked` 早退的分支逐字不变）；`analyzeTasksInner` 每次全池扫描**一次**读台账并注入（与 `worktrees` / `commitTraceSubjects` / `taskIdSet` 同款）；`computeChangeKey` 的 `ledgerSig` 加入该台账的 `fileSignature`（否则新孤儿行不会使池缓存失效）。
+- `plugin/test/orphan-attempt-does-not-strand-ready-task.test.mjs`（新增，`@test-group engine`）：4 测，见 AC 读数。
+- `plugin/scripts/worker-driver.ts`：**未改**（理由见 DoD 第 2 条读数）。`tasks/gap-meta-finalizeorphandispatch.md`：经 Provider ABI 写回（本条）。
+
+### 生产读数（真实 store，`root=/data/home/yale/work/quay`，只读 `analyzeTasks`，未写主检出）
+
+- 修复后：`pool=9 ready=9 excluded=0 nyf_backlog=0`；`gap-goal923-served-model-provenance-enforceable-ac` ∈ `ready`（`stranded in ready? true`），`excluded` 中无该 id（`[]`）。
+- 同一任务上 `notYetFlipped`：**带台账读取 ⇒ false**（可派发）；**注入空集（PRE-FIX 形态）⇒ true** ⇒ 差异确由这条 veto 造成，而不是别的臂变化。
+- 台账扫描成本：`.quay/worker-outcome.jsonl` = 17,216,049 bytes / 4489 行 ⇒ 一次全扫 **76.7 ms**，得到 4 个「最新一次为零提交孤儿 finalize」的任务 id（含上述 stranded 任务）；仅在池缓存 miss 的那次 `analyzeTasks` 上付费（`fileSignature` 只做 stat）。
+
+### 空指/边界（如实）
+
+- 判据**不**读 `failure_reason` 文本（硬规则 2）：三键全部结构化；`worktree_cleanup_has_commits:null` = 分支读不懂（`cleanupOrphanWorktree` 的原样语义），**不**当零提交 ⇒ 不豁免（fail-closed 向「保持今日行为」）。
+- `orphan_pid_liveness` 必须是 `exited`（实测到死亡）；`alive` / `unknown` 两态不豁免。
+- 台账缺失/不可读 ⇒ 空集 ⇒ 无 veto（既有行为不变）：这是唯一能把任务**放回**池的方向，失败朝向可自愈。
+- 本条不改任何 landing-evidence 臂：有 commit-trace / workLanded 证据的全勾任务照旧排除（测试 ③ 的 LANDED 臂），也**不**删除 2026-08-08 的 completion-complete 信号（测试 ③ 的 UNTOUCHED 臂）。
+
+### ADR-007 暗轴记录（本轮实跑）
+
+- L_D import-graph-check: files=777 edges=2466 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ PASS / exit 0，2026-12-23 本任务 worktree 实测）
+- L_G：该轴仍暗,理由:本次只改一个既有判据的读取面 + 新增一条单测，未新增/移动模块、未新增 import 边（上面 L_D 读数即 import-graph-check 对同一棵树的实测，valueSccs/typeSccs/reverseEdges 全 0），未对重复/再造抽象做新的 archguard 测量。
+
+### AC 状态写回的前门（如实记录）
+
+本会话的 quay MCP server 锚在**主检出**（`QUAY_NATIVE_TASKS_DIR=/data/home/yale/work/quay/tasks`，`/proc/973860/environ` 实读），而 fan-in 的 ac-precheck 读的是 **worktree 内** `tasks/<id>.md`。因此本次勾选走的是**同一 Provider ABI 的另一前门**：`quay-native task edit <id> --body-file <body>`，cwd = 本任务 worktree ⇒ `store.write` → `commitTaskWrite` 判 `branchClass:"task-branch"`，提交落在 `task/gap-meta-finalizeorphandispatch`（store-commit-propagation 的 task-branch 分支，⛔ 不 ff 到 develop——由本任务 fan-in 随分支带过去）。MCP `task_write` 的 store 写路径与此逐字同源（`store.write`），差别只有 git root / 前门。
