@@ -39,7 +39,9 @@ const {
   runWarmupDrain,
 } = await import(mod("packages/quay/src/cli/semantic-warmup.ts"));
 const { buildReportPreview } = await import(mod("packages/quay/src/report/report-preview.ts"));
-const { PREVIEW_LAYOUT, latestFilePath, readLatest } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { PREVIEW_LAYOUT } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { latestFilePath } = await import(mod("packages/quay/src/report/run-store/layout.ts"));
+const { readLatest } = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
 
 const nativeProviderDir = path.join(REPO_ROOT, "packages", "quay-native", "bin");
 const created = [];

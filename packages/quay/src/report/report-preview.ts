@@ -19,7 +19,8 @@ import path from "node:path";
 import { sha256Hex, REPORT_LAYOUT } from "./report-snapshot.ts";
 import { planMapReduce } from "./report-planner.ts";
 import { buildPreviewUnits, deterministicExecute, verifyClaims, type PreviewCause, type PreviewCoverage, type ReportItem } from "./report-map-reduce.ts";
-import { computePreviewRevisionId, latestPreview, listPreviewRevisionIds, readLatest, readPreview, REPORT_PREVIEW_SCHEMA, writeLatest, writePreview, writeReport, type PreviewCitationReading, type PreviewState, type ReportPreviewDocument } from "./report-run-store.ts";
+import { computePreviewRevisionId, latestPreview, listPreviewRevisionIds, readPreview, REPORT_PREVIEW_SCHEMA, writePreview, writeReport, type PreviewCitationReading, type PreviewState, type ReportPreviewDocument } from "./report-run-store.ts";
+import { readLatest, writeLatest } from "./run-store/latest-pointer.ts";
 
 // ── PROVISIONAL PREVIEWS OVER A WARMUP SNAPSHOT ──────────────────────────────────────────────
 //

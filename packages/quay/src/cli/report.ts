@@ -49,7 +49,7 @@ import {
 } from "../report/report-snapshot.ts";
 import type { PlannerBudget } from "../report/report-planner.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE, type ReportModelLimits } from "../report/report-model-call.ts";
-import type { SynthesisPlan } from "../report/report-run-store.ts";
+import type { SynthesisPlan } from "../report/run-store/types.ts";
 import { executeReportRun, prepareReportRun, resumeReportRun, type ExecuteRunResult } from "../report/report-service.ts";
 import { resolveExtractionNamespace, type NamespaceResolution } from "../report/report-namespace.ts";
 import { latestReport, showReport, validateReport, type LatestDocument, type ShowDocument, type ValidateDocument } from "../report/report-readings.ts";
@@ -63,15 +63,9 @@ import {
   type PreviewShowDocument,
 } from "../report/report-preview.ts";
 import { listWarmupRunIds } from "./semantic-warmup.ts";
-import {
-  buildRunStatus,
-  latestRunId,
-  listRunIds,
-  readCancel,
-  readRun,
-  requestCancel,
-  type RunStatusDocument,
-} from "../report/report-run-store.ts";
+import { buildRunStatus, type RunStatusDocument } from "../report/report-run-store.ts";
+import { latestRunId, listRunIds, readRun } from "../report/run-store/run-manifest.ts";
+import { readCancel, requestCancel } from "../report/run-store/cancel-fact.ts";
 
 export type {
   ReportPlanDocument,

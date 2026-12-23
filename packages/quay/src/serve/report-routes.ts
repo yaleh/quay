@@ -39,13 +39,9 @@ import {
   showReportPreview,
 } from "../report/report-preview.ts";
 import { listPreviewRevisionIds, readPreview } from "../report/report-run-store.ts";
-import {
-  buildRunStatus,
-  latestRunId,
-  listRunIds,
-  readRun,
-  requestCancel,
-} from "../report/report-run-store.ts";
+import { buildRunStatus } from "../report/report-run-store.ts";
+import { latestRunId, listRunIds, readRun } from "../report/run-store/run-manifest.ts";
+import { requestCancel } from "../report/run-store/cancel-fact.ts";
 import type { TaskLike } from "../semantic/semantic-fingerprint.ts";
 import {
   buildPreviewView,

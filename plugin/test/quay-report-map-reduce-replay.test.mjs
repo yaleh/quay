@@ -244,7 +244,7 @@ test("F the report layer cannot spawn a model: the only seam is the injected fun
   // test that scans a repo directory is an undeclared scan-type test under the scoped gate's
   // scan-scope audit, and this arm does not need discovery to make its claim.
   const dir = path.join(REPO_ROOT, "packages", "quay", "src", "report");
-  const files = ["report-snapshot.ts", "report-planner.ts", "report-map-reduce.ts", "report-run-store.ts", "report-service.ts", "report-namespace.ts", "report-goal-carrier.ts", "report-readings.ts", "report-preview.ts"];
+  const files = ["report-snapshot.ts", "report-planner.ts", "report-map-reduce.ts", "report-run-store.ts", "report-service.ts", "report-namespace.ts", "report-goal-carrier.ts", "report-readings.ts", "report-preview.ts", "run-store/layout.ts", "run-store/types.ts", "run-store/run-manifest.ts", "run-store/run-recovery.ts", "run-store/model-shards.ts", "run-store/latest-pointer.ts", "run-store/cancel-fact.ts"];
   for (const file of files) {
     const src = fs.readFileSync(path.join(dir, file), "utf8");
     assert.equal(/from\s+["']node:child_process["']/.test(src), false, `${file} must not import child_process`);

@@ -50,6 +50,8 @@ const {
   prepareReportRun,
   resumeReportRun,
 } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { runFilePath } = await import(mod("packages/quay/src/report/run-store/layout.ts"));
+const { readRun, writeRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
 const {
   danglingStartedPhase,
   executorAlive,
@@ -57,10 +59,7 @@ const {
   isQuarantined,
   quarantineInterruptedRun,
   readQuarantine,
-  readRun,
-  runFilePath,
-  writeRun,
-} = await import(mod("packages/quay/src/report/report-run-store.ts"));
+} = await import(mod("packages/quay/src/report/run-store/run-recovery.ts"));
 
 const createdDirs = [];
 const tmp = (prefix) => {

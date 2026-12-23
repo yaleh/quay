@@ -47,7 +47,7 @@ const { parseCanonicalServedModel, readCanonicalServedModel, canonicalExtraction
   await import(mod("packages/quay/src/semantic/canonical-namespace.ts"));
 const { buildReportPlanDocument } = await import(mod("packages/quay/src/semantic/report-plan.ts"));
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
-const { readRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { readRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
 const { EXTRACTION_PROMPT_SCHEMA, EXTRACTION_CONTRACT_VERSION, CANONICALIZATION_VERSION } =
   await import(mod("packages/quay/src/semantic/section-contract.ts"));
 

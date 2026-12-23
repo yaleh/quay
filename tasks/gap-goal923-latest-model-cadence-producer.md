@@ -59,10 +59,10 @@ treeSha: 7243fef6d44894b8bd84a0afae627f6ef7141faa   (2026-12-23T13:05:49Z)
 
 ## AC
 
-- [ ] AC1｜**model 窗口真的用模型计划准备（断言实参，不以「spawn 过」代证）**：`node --test plugin/test/report-refresh-routine.test.mjs` exit 0（`fail 0`、`tests>0`），新增具名用例至少覆盖：①model 窗口 due ⇒ 传给准备路径的 `synthesis` 满足 `source==="model"` ∧ `role==="report-synthesizer"` ∧ `limits` 非空（用注入 seam 断言实参，贴用例名）；②盘上 model run 仍是 `running` 且执行者存活 ⇒ 该轮**再准备一条新 run 的次数为 0**，并记具名 `not-evaluated:running`（贴用例名与该轮读数）；③同一轮里确定性窗口不受影响：AC-989 载体照旧落盘且 `evaluated:true`（贴该轮 Fact 的 `state`/`value.action`）。
-- [ ] AC2｜**负臂可打红（≥2 条独立注入，各自 exit 1、首句可归因、默认路径 exit 0）**：①model 轮结果被写成「晋升了」而盘上 `latest.json` 未变 ⇒ exit 1，首句点名读数来自 `latest.json` 回读；②model 窗口的合成计划被改回 deterministic ⇒ exit 1，首句点名「model window prepared a deterministic plan」；③（可选第三臂）`run.json` 的 `provenance.transport` 缺失/为空 ⇒ 该 run 不被计为新鲜 latest，具名 reason 进 Fact。贴三条注入的环境变量名、exit code 与 stderr 首句。
-- [ ] AC3｜**生产读数：正式 latest 由周期产出者自己推进（不是手写指针），AC-1048 criterion 逐字 exit 0**：从任务 worktree 用 routine 自己的 CLI 入口对权威 root 驱动一轮 model 窗口（`node --experimental-strip-types plugin/scripts/report-refresh-routine.ts --root <主检出> --json`，同一条代码路径，⛔ 不是另写一个脚本），贴：①`latest.json` 的 `runId`（须 ≠ `rep-20261221T150526Z-9937f0`）与 `updatedAt`；②该 run `run.json` 的 `phase`、`synthesis.source`、`modelCalls`（>0）、`provenance.transport`（非空原文）、`provenance.servedModel`；③`stat -c %y` 的 mtime；④`node packages/quay/bin/quay.js goal gate AC-1048 --json` ⇒ `verdict:"pass"`，且其 stdout/读数显示 `ageMinutes <= 2×intervalMinutes`。⛔ 测试里的假 run、手写 `latest.json` 都不算（硬规则 4 推论三：AC 必须读生产载体）。
-- [ ] AC4｜**冻结与新鲜取值可区分 + 仍是单产出者**：①失败/无调用的轮与成功轮的读数**不同形**：贴两条 Fact 原文片段（一条 `moved:true` + age，一条 `moved:false` + 具名 reasons + age/阈值），并指出判「冻结」用的是哪个字段；②装配点数量与改动前一致（`grep -c 'reportRefreshRoutineFromConfig' …` 贴改动前后两个数）⇒ 未新增 routine / driver kind；③`bash scripts/test.sh --for-task gap-goal923-latest-model-cadence-producer --allow-thin` exit 0。
+- [x] AC1｜**model 窗口真的用模型计划准备（断言实参，不以「spawn 过」代证）**：`node --test plugin/test/report-refresh-routine.test.mjs` exit 0（`fail 0`、`tests>0`），新增具名用例至少覆盖：①model 窗口 due ⇒ 传给准备路径的 `synthesis` 满足 `source==="model"` ∧ `role==="report-synthesizer"` ∧ `limits` 非空（用注入 seam 断言实参，贴用例名）；②盘上 model run 仍是 `running` 且执行者存活 ⇒ 该轮**再准备一条新 run 的次数为 0**，并记具名 `not-evaluated:running`（贴用例名与该轮读数）；③同一轮里确定性窗口不受影响：AC-989 载体照旧落盘且 `evaluated:true`（贴该轮 Fact 的 `state`/`value.action`）。
+- [x] AC2｜**负臂可打红（≥2 条独立注入，各自 exit 1、首句可归因、默认路径 exit 0）**：①model 轮结果被写成「晋升了」而盘上 `latest.json` 未变 ⇒ exit 1，首句点名读数来自 `latest.json` 回读；②model 窗口的合成计划被改回 deterministic ⇒ exit 1，首句点名「model window prepared a deterministic plan」；③（可选第三臂）`run.json` 的 `provenance.transport` 缺失/为空 ⇒ 该 run 不被计为新鲜 latest，具名 reason 进 Fact。贴三条注入的环境变量名、exit code 与 stderr 首句。
+- [x] AC3｜**生产读数：正式 latest 由周期产出者自己推进（不是手写指针），AC-1048 criterion 逐字 exit 0**：从任务 worktree 用 routine 自己的 CLI 入口对权威 root 驱动一轮 model 窗口（`node --experimental-strip-types plugin/scripts/report-refresh-routine.ts --root <主检出> --json`，同一条代码路径，⛔ 不是另写一个脚本），贴：①`latest.json` 的 `runId`（须 ≠ `rep-20261221T150526Z-9937f0`）与 `updatedAt`；②该 run `run.json` 的 `phase`、`synthesis.source`、`modelCalls`（>0）、`provenance.transport`（非空原文）、`provenance.servedModel`；③`stat -c %y` 的 mtime；④`node packages/quay/bin/quay.js goal gate AC-1048 --json` ⇒ `verdict:"pass"`，且其 stdout/读数显示 `ageMinutes <= 2×intervalMinutes`。⛔ 测试里的假 run、手写 `latest.json` 都不算（硬规则 4 推论三：AC 必须读生产载体）。
+- [x] AC4｜**冻结与新鲜取值可区分 + 仍是单产出者**：①失败/无调用的轮与成功轮的读数**不同形**：贴两条 Fact 原文片段（一条 `moved:true` + age，一条 `moved:false` + 具名 reasons + age/阈值），并指出判「冻结」用的是哪个字段；②装配点数量与改动前一致（`grep -c 'reportRefreshRoutineFromConfig' …` 贴改动前后两个数）⇒ 未新增 routine / driver kind；③`bash scripts/test.sh --for-task gap-goal923-latest-model-cadence-producer --allow-thin` exit 0。
 
 ## DoD
 
@@ -78,3 +78,37 @@ treeSha: 7243fef6d44894b8bd84a0afae627f6ef7141faa   (2026-12-23T13:05:49Z)
 - plugin/scripts/report-refresh-routine.ts
 - plugin/test/report-refresh-routine.test.mjs
 - plugin/probes/report-refresh.md
+
+## Evidence（2026-12-23；任务分支 + 权威 root `/data/home/yale/work/quay`）
+
+**AC1** — `node --test plugin/test/report-refresh-routine.test.mjs` ⇒ `tests 31 / pass 31 / fail 0`。具名用例与读数（测试日志原文）：
+- `AC1-① — the model window prepares a MODEL plan: source=model, role=report-synthesizer, limits non-empty` ⇒ `synthesis={"source":"model","role":"report-synthesizer","limits":{"timeoutMs":300000,"maxTurns":2,"concurrency":4,"retries":1,"maxWallMs":1800000,"retryBackoffMs":1500}}`，`servedModel="v4.1flash"`，`action="started"`（断言的是 prepare seam 的**实参**，⛔ 不是「spawn 过」）。
+- `AC1-② — an in-flight model run with a live executor prepares ZERO new runs and records not-evaluated:running` ⇒ `{"prepares":0,"action":"running","reason":"not-evaluated:running — rep-20261223T134224Z-7ff98b is running and its executor is ALIVE (pid 894481: pid 894481 is executing run rep-20261223T134224Z-7ff98b); zero new runs prepared this round"}`（执行者存活是真实 `/proc/<pid>/cmdline` 读数，子进程 argv 内含 runId）。
+- `AC1-③ — in the same round the deterministic window still lands the AC-989 carrier (evaluated:true)` ⇒ `fact.state="verified"`、`fact.value.action="refreshed"`、`fact.value.evaluated=true`、同一轮 `value.modelWindow.action="started"`；`.quay/report-goal-920.json` `evaluated:true`。
+
+**AC2** — 三条独立注入（drill-only env；生产从不设置；默认路径 exit 0）。证据：`AC2-①/②/③` 三用例 + 日志原文：
+- `QUAY_REPORT_REFRESH_DRILL_CLAIM_MOVED=1` ⇒ exit **1**，stderr 首句：`latest.json readback names "rep-other-run", not rep-20261223T134225Z-8caa76 — a promotion claim the pointer does not carry is not fresh (⛔ the pointer is the authority, never this round's claim)`；同一健康 fixture 无该 env ⇒ exit **0**。
+- `QUAY_REPORT_REFRESH_DRILL_DETERMINISTIC_PLAN=1` ⇒ exit **1**，stderr 首句：`model window prepared a deterministic plan (synthesis.source="deterministic") — refusing to prepare a run that the promotion gate can never accept as the formal latest`。
+- `QUAY_REPORT_REFRESH_DRILL_NO_TRANSPORT=1` ⇒ exit **3**（not-evaluated，⛔ 不是新鲜），Fact reason：`frozen: the formally promoted latest is NOT this run — provenance.transport is missing/empty (declared "replay") — the serving identity is invisible`。
+
+**AC3** — 生产读数（任务 worktree 的 routine 自己的 CLI 入口，`--root /data/home/yale/work/quay`）：
+- 轮 1 启动：`rep-20261223T134457Z-9f4de4`，`synthesis.source=model role=report-synthesizer limits=6 key(s)`，detached executor pid `1595955`（`execute.log`），本轮立即返回（⛔ map/reduce 未跑在轮内）。
+- `latest.json` ⇒ `runId="rep-20261223T134457Z-9f4de4"`（≠ `rep-20261221T150526Z-9937f0`），`updatedAt="2026-12-23T14:53:13.947Z"`，`reportId="report:389aa07e3ee5cfff4fbb193a4e912acdaa6855a84e4c1ce186643b0401dd9bbc"`。
+- 该 run `run.json` ⇒ `phase="succeeded"`、`synthesis.source="model"`、`progress.modelCalls=52`（>0）、`provenance.transport="claude-code"`（非空原文）、`provenance.servedModel="v4.1flash"`、`provenance.declaredModel="v4.1flash"`、`latestPromotion={"moved":true,"reasons":[]}`、`usage={"actual":11176077,"unavailable":false,...}`；wall 21:44:57→22:55:55（≈71 分钟，37 ok / 15 failed，失败由 repair 重试收敛）。
+- `stat -c %y .quay/reports/runs/rep-20261223T134457Z-9f4de4/run.json` ⇒ `2026-12-23 22:53:13.948744805 +0800`。
+- `node packages/quay/bin/quay.js goal gate AC-1048 --json` ⇒ `verdict:"pass"`、`reason:"acceptance passed (exit 0)"`、`evaluationRoot="/data/home/yale/work/quay"`；criterion 原文 stdout：`{"runId":"rep-20261223T134457Z-9f4de4","transport":"claude-code","ageMinutes":3,"intervalMinutes":720}`（3 ≤ 2×720）。**基线**（同一 root，跑之前）：`verdict:"fail"`，`…2720min, beyond 2x the declared 720min interval…`。
+- 该 run 是**真实 Claude map/reduce**（`transport:"claude-code"`、`usage.actual=11,176,077` tokens、52 条 launcher 记录），由 routine 自己的入口驱动；`latest.json` 由 report service 的**同一条写入期单闸**推进，routine 从未写指针。
+
+**AC4** — 冻结与新鲜不同形 + 仍是单产出者：
+- **fresh**（生产 Fact，run 完成后的下一轮）：`value.modelWindow = {"state":"verified","action":"fresh","runId":"rep-20261223T134457Z-9f4de4","phase":"succeeded","synthesisSource":"model","modelCalls":52,"servedModel":"v4.1flash","transport":"claude-code","latestRunId":"rep-20261223T134457Z-9f4de4","latestUpdatedAt":"2026-12-23T14:53:13.947Z","moved":true,"reasons":[],"ageMinutes":3.068204252115885,"thresholdMinutes":1440,"thresholdMet":true,"fresh":true,"superseded":false,"intervalMinutes":720}`，reason `fresh: latest.json names rep-…-9f4de4; transport="claude-code"; manifest age 3m <= 1440m (2×720m); modelCalls=52`。
+- **frozen**（fixture run，指针由 report service 自己的晋升闸按名拒绝）：`{"action":"stale","moved":false,"reasons":["modelSynthesis.servedModel=null — the launcher reported no served model"],"ageMinutes":…,"thresholdMinutes":1440,"thresholdMet":true,"fresh":false,...}`，reason 以 `frozen:` 开头。
+- **判「冻结」用的是 `value.modelWindow.fresh`**（true ⇔ `latest.json` 点名该 run ∧ `provenance.transport` 非空 ∧ age ≤ `thresholdMinutes`）；`moved`/`reasons`/`ageMinutes`/`thresholdMinutes` 是它背后的读数，⛔ 不是判词本身；`stale`/`frozen` 与 `fresh` 从不共用形状。
+- 装配点：`grep -c 'reportRefreshRoutineFromConfig' plugin/scripts/quality-gate-driver.ts` ⇒ 改动前 **2** / 改动后 **2**（import + 调用）；`buildReportRefreshRoutine` 定义数 = **1**；未新增 routine、未新增 driver kind、未新增晋升规则、未改 `assessLatestEligibility`。
+- `bash scripts/test.sh --for-task gap-goal923-latest-model-cadence-producer --allow-thin` ⇒ exit **0**（31/31，`--verify-run` 亦 `classification:"green"`、`mustFix:[]`）。
+
+**DoD** — 真实落地：一次真实 Claude map/reduce run 跑到 `succeeded`，`latest.json` 推进到它，`provenance.transport` 非空，权威 root 上 AC-1048 criterion exit 0（见 AC3）。冻结态可判：`fresh` 字段 + 具名 reasons + age/阈值（见 AC4）。单产出者：确定性窗未改（`REFRESH_SYNTHESIS_POLICY`），model 窗只回读指针、不写指针。
+
+**声明与偏离（诚实记录）**：
+1. 模型窗口按 Proposal 使用 `DEFAULT_MODEL_LIMITS` 作为**基线**，但本 workspace 的模型轮墙钟实测（12-21 run：p50=253s、p90=414s、max=766s，均高于默认 `timeoutMs=300000`）证明基线不足以跑完；因此 `.quay/config.yml`（gitignored 工作区状态，操作者声明，不是代码里的数字）声明了 `model_timeout_ms: 900000 / model_max_turns: 4 / model_retries: 2 / model_concurrency: 4 / model_max_wall_ms: 7200000`，与 12-21 成功的真实 run 逐项一致。代码里 ⛔ 未硬编码任何数值。
+2. 同一份 config 声明了 `loop.semantic_warmup.served_model: v4.1flash`（模型窗口对未声明的 namespace 按名拒绝，⛔ 不填默认值）。
+3. 运行环境提示：live quality driver 读的是主检出**合并前**的代码；本分支落地 + 主检出同步 develop 后，driver 才会自动按周期跑 model 窗口（本任务的 AC3 是由 routine 自己的 CLI 入口驱动的真实轮，不是 driver 轮）。

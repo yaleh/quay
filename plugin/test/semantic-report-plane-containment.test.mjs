@@ -45,7 +45,8 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..
 const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
-const { readRun, runFilePath } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { runFilePath } = await import(mod("packages/quay/src/report/run-store/layout.ts"));
+const { readRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
 const { reportProvenanceVerdict, reportJobProvenance, REPORT_SYNTHESIZER_ROLE, REPORT_TRANSPORTS } = await import(
   mod("packages/quay/src/core/profile-roles.ts")
 );

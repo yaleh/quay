@@ -72,7 +72,10 @@ const {
 const { MODEL_NAMESPACE_UNASSIGNED } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { executeReportRun, prepareReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
 const { buildReportPreview, resolvePreviewWorkspace } = await import(mod("packages/quay/src/report/report-preview.ts"));
-const { latestFilePath, readLatest, readReport, readRun, assessLatestEligibility } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { readReport, assessLatestEligibility } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { latestFilePath } = await import(mod("packages/quay/src/report/run-store/layout.ts"));
+const { readRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const { readLatest } = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
 const { MODEL_SYNTHESIS, REPLAY_SERVED_MODEL, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 
 const nativeProviderDir = path.join(REPO_ROOT, "packages", "quay-native", "bin");

@@ -12,7 +12,10 @@ import { createHash } from "node:crypto";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { readFrozenSnapshot, REPORT_LAYOUT, type FrozenSnapshot, type SnapshotReadState } from "./report-snapshot.ts";
 import { type CitationVerification, type ReportCoverage, type ReportTaskRow } from "./report-map-reduce.ts";
-import { readLatest, readReport, readRun, tokenReading, type ReportDocument, type RunManifest } from "./report-run-store.ts";
+import { readReport, type ReportDocument } from "./report-run-store.ts";
+import { readRun } from "./run-store/run-manifest.ts";
+import { readLatest } from "./run-store/latest-pointer.ts";
+import { tokenReading, type RunManifest } from "./run-store/types.ts";
 
 // ── THE GOAL-920 PRODUCTION CARRIER (AC-989) ─────────────────────────────────────────────────
 // AC-989 (`goals/AC-989-quay-task-extraction-and-full-history-report-production-carr.md`) evaluates
