@@ -116,7 +116,8 @@ bash <AC207-worktree>/plugin/scripts/develop-deliver-tgz.sh --verify-coldstart -
 
 - **`--driving-profiles` 的三元组当场核**：`launcher=claude-fjdac` / `model=deepseek-v4-pro-anthropic` /
   `auth=token` —— 正是登记面 `coldstart-face.preconditions` 要求的目标机网关认得的 profile。
-- **墙钟**：`15:49:48Z` 起 → `16:08Z` 收（≈18m），与登记面 `wallclock_hours=0.34`（20m36s）同量级。
+- **墙钟**：脚本自报 `build_date=2026-12-23T23:47:54+08:00`（= `15:47:54Z`）起，`PRODUCER-EXIT=0` 落于 `16:08Z`
+  前后 ⇒ ≈20m，与登记面 `wallclock_hours=0.34`（20m36s）同量级。
 - **产出者日志逐字**（`<AC207-worktree>/.quay/ac207-367acbe9/producer.log`）：
   `remote verify rc=0 evidence_lines=10` · `evidence-completeness COMPLETE present=6` ·
   `e2e-pairing E2E-PAIR OK host=orangevps roots=/home/yale/quay-verify-coldstart-25890cf8-root` ·
