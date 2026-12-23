@@ -4,7 +4,7 @@
 // were in serve-i18n.ts; serve-i18n.ts is now only a barrel re-exporting this module.
 
 import { DEFAULT_LANG, type Lang } from "./lang.ts";
-import { fillLabel } from "./fill.ts";
+import { makeLabelAccessor } from "./accessor.ts";
 
 // ── ROW 16: the /manager BODY copy (gap-webui-manager-body-copy-en-zh) ───────────────────────────
 //
@@ -155,16 +155,6 @@ export function managerLabelsFor(lang: Lang = DEFAULT_LANG): Record<ManagerKey, 
   return out;
 }
 
-/** One ROW 16 label by key. Unknown key ⇒ THROW (ROW 8's rule, same reason as `navLabel`). */
-export function managerLabel(
-  key: ManagerKey,
-  lang: Lang = DEFAULT_LANG,
-  params?: Record<string, string | number>,
-): string {
-  const entry: { en: string; zh: string } | undefined =
-    Object.prototype.hasOwnProperty.call(MANAGER_LABELS, key) ? MANAGER_LABELS[key] : undefined;
-  if (entry === undefined) {
-    throw new Error(`serve-i18n: unknown manager key ${JSON.stringify(key)} — the dictionary has no label for it`);
-  }
-  return fillLabel(entry[lang], params ?? {});
-}
+/** One ROW 16 label by key — `MANAGER_LABELS` + this page's noun, bound to the shared
+ *  `makeLabelAccessor` (unknown key ⇒ THROW, ROW 8; `{name}` filled, ROW 6). */
+export const managerLabel = makeLabelAccessor(MANAGER_LABELS, "manager");

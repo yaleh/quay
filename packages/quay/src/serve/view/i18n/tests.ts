@@ -4,7 +4,7 @@
 // were in serve-i18n.ts; serve-i18n.ts is now only a barrel re-exporting this module.
 
 import { DEFAULT_LANG, type Lang } from "./lang.ts";
-import { fillLabel } from "./fill.ts";
+import { makeLabelAccessor } from "./accessor.ts";
 
 // ROW 20 — /tests. ROW 5 opened the body-copy series for /dashboard; ROW 19 did /live; this row does
 // the next page and obeys ROW 2 / ROW 6 / ROW 7 / ROW 8 unchanged: the roster is CLOSED, the zh
@@ -219,17 +219,6 @@ export function testsLabelsFor(lang: Lang = DEFAULT_LANG): Record<TestsKey, stri
   return out;
 }
 
-/** One /tests label, interpolated. Unknown key ⇒ THROW; missing parameter ⇒ THROW (both via ROW 8's /
- *  ROW 6's rule — see `dashboardLabel`, whose body this mirrors exactly). */
-export function testsLabel(
-  key: TestsKey,
-  lang: Lang = DEFAULT_LANG,
-  params?: Record<string, string | number>,
-): string {
-  const entry: { en: string; zh: string } | undefined =
-    Object.prototype.hasOwnProperty.call(TESTS_LABELS, key) ? TESTS_LABELS[key] : undefined;
-  if (entry === undefined) {
-    throw new Error(`serve-i18n: unknown tests key ${JSON.stringify(key)} — the dictionary has no label for it`);
-  }
-  return fillLabel(entry[lang], params ?? {});
-}
+/** One /tests label, interpolated — `TESTS_LABELS` + this page's noun, bound to the shared
+ *  `makeLabelAccessor` (unknown key ⇒ THROW, ROW 8; missing parameter ⇒ THROW, ROW 6). */
+export const testsLabel = makeLabelAccessor(TESTS_LABELS, "tests");

@@ -4,7 +4,7 @@
 // were in serve-i18n.ts; serve-i18n.ts is now only a barrel re-exporting this module.
 
 import { DEFAULT_LANG, type Lang } from "./lang.ts";
-import { fillLabel } from "./fill.ts";
+import { makeLabelAccessor } from "./accessor.ts";
 
 // ── ROW 5: the /dashboard BODY copy (gap-webui-dashboard-body-copy-en-zh) ────────────────────
 //
@@ -228,24 +228,9 @@ export function dashboardLabelsFor(lang: Lang = DEFAULT_LANG): Record<DashboardK
   return out;
 }
 
-/** Fill `{name}` placeholders in an ALREADY-RESOLVED label (ROW 6).
- *
- *  Unknown key ⇒ THROW (ROW 8), same reason as `navLabel`: a silently-English body label is
- *  indistinguishable from a card that was never wired to the dictionary.
- *
- *  Missing parameter ⇒ THROW. This is the half of the rule that is easy to leave out: a caller that
- *  forgets `{cap}` gets a page rendering its own template syntax, and every automated check that
- *  only asks "does the page contain the value it should" stays green while it happens. The
- *  throw makes the omission immediately visible in the first render that hits it. */
-export function dashboardLabel(
-  key: DashboardKey,
-  lang: Lang = DEFAULT_LANG,
-  params?: Record<string, string | number>,
-): string {
-  const entry: { en: string; zh: string } | undefined =
-    Object.prototype.hasOwnProperty.call(DASHBOARD_LABELS, key) ? DASHBOARD_LABELS[key] : undefined;
-  if (entry === undefined) {
-    throw new Error(`serve-i18n: unknown dashboard key ${JSON.stringify(key)} — the dictionary has no label for it`);
-  }
-  return fillLabel(entry[lang], params ?? {});
-}
+/** One /dashboard label by key, interpolated — `DASHBOARD_LABELS` + this page's noun, bound to the
+ *  shared `makeLabelAccessor`. Unknown key ⇒ THROW (ROW 8): a silently-English body label is
+ *  indistinguishable from a card that was never wired to the dictionary. Missing `{name}` parameter
+ *  ⇒ THROW (ROW 6): a caller that forgets `{cap}` must not ship a page rendering its own template
+ *  syntax while every check that only asks "does the page contain the value it should" stays green. */
+export const dashboardLabel = makeLabelAccessor(DASHBOARD_LABELS, "dashboard");

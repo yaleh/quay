@@ -4,7 +4,7 @@
 // were in serve-i18n.ts; serve-i18n.ts is now only a barrel re-exporting this module.
 
 import { DEFAULT_LANG, type Lang } from "./lang.ts";
-import { fillLabel } from "./fill.ts";
+import { makeLabelAccessor } from "./accessor.ts";
 
 // ── ROW 21: the /goal BODY copy (gap-webui-goal-body-copy-en-zh) ────────────────────────────────
 //
@@ -207,17 +207,6 @@ export function goalLabelsFor(lang: Lang = DEFAULT_LANG): Record<GoalKey, string
   return out;
 }
 
-/** One /goal label, interpolated. Unknown key ⇒ THROW; missing parameter ⇒ THROW (both via ROW 8's /
- *  ROW 6's rule — see `dashboardLabel`, whose body this mirrors exactly). */
-export function goalLabel(
-  key: GoalKey,
-  lang: Lang = DEFAULT_LANG,
-  params?: Record<string, string | number>,
-): string {
-  const entry: { en: string; zh: string } | undefined =
-    Object.prototype.hasOwnProperty.call(GOAL_LABELS, key) ? GOAL_LABELS[key] : undefined;
-  if (entry === undefined) {
-    throw new Error(`serve-i18n: unknown goal key ${JSON.stringify(key)} — the dictionary has no label for it`);
-  }
-  return fillLabel(entry[lang], params ?? {});
-}
+/** One /goal label, interpolated — `GOAL_LABELS` + this page's noun, bound to the shared
+ *  `makeLabelAccessor` (unknown key ⇒ THROW, ROW 8; missing parameter ⇒ THROW, ROW 6). */
+export const goalLabel = makeLabelAccessor(GOAL_LABELS, "goal");

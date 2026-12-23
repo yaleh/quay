@@ -4,7 +4,7 @@
 // were in serve-i18n.ts; serve-i18n.ts is now only a barrel re-exporting this module.
 
 import { DEFAULT_LANG, type Lang } from "./lang.ts";
-import { fillLabel } from "./fill.ts";
+import { makeLabelAccessor } from "./accessor.ts";
 
 // ── ROW 12: the /architecture BODY copy (gap-webui-architecture-body-copy-en-zh) ────────────────
 //
@@ -131,18 +131,8 @@ export function architectureLabelsFor(lang: Lang = DEFAULT_LANG): Record<Archite
   return out;
 }
 
-/** One /architecture label by key. Unknown key ⇒ THROW (ROW 8's rule, same reason as `navLabel`);
- *  a sub-`Record<…>` roster makes the unknown-key arm unreachable from typed code, which is why the
- *  black-box test reads the roster directly and the throw is asserted through it. */
-export function architectureLabel(
-  key: ArchitectureKey,
-  lang: Lang = DEFAULT_LANG,
-  params?: Record<string, string | number>,
-): string {
-  const entry: { en: string; zh: string } | undefined =
-    Object.prototype.hasOwnProperty.call(ARCHITECTURE_LABELS, key) ? ARCHITECTURE_LABELS[key] : undefined;
-  if (entry === undefined) {
-    throw new Error(`serve-i18n: unknown architecture key ${JSON.stringify(key)} — the dictionary has no label for it`);
-  }
-  return fillLabel(entry[lang], params ?? {});
-}
+/** One /architecture label by key — `ARCHITECTURE_LABELS` + this page's noun, bound to the shared
+ *  `makeLabelAccessor` (unknown key ⇒ THROW, ROW 8; `{name}` filled, ROW 6). The unknown-key arm is
+ *  unreachable from typed code because the roster is a sub-`Record<…>`, which is why the black-box
+ *  test reads the roster directly and asserts the throw through it. */
+export const architectureLabel = makeLabelAccessor(ARCHITECTURE_LABELS, "architecture");

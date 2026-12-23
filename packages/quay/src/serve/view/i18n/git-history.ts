@@ -4,7 +4,7 @@
 // were in serve-i18n.ts; serve-i18n.ts is now only a barrel re-exporting this module.
 
 import { DEFAULT_LANG, type Lang } from "./lang.ts";
-import { fillLabel } from "./fill.ts";
+import { makeLabelAccessor } from "./accessor.ts";
 
 // ── ROW 17: the /git-history BODY copy (gap-webui-git-history-body-copy-en-zh) ──────────────────
 //
@@ -163,20 +163,9 @@ export function gitHistoryLabelsFor(lang: Lang = DEFAULT_LANG): Record<GitHistor
   return out;
 }
 
-/** One /git-history label, interpolated. Unknown key ⇒ THROW; missing parameter ⇒ THROW (both via
- *  ROW 8's / ROW 6's rule — see `dashboardLabel`, whose body this mirrors exactly). */
-export function gitHistoryLabel(
-  key: GitHistoryKey,
-  lang: Lang = DEFAULT_LANG,
-  params?: Record<string, string | number>,
-): string {
-  const entry: { en: string; zh: string } | undefined =
-    Object.prototype.hasOwnProperty.call(GIT_HISTORY_LABELS, key) ? GIT_HISTORY_LABELS[key] : undefined;
-  if (entry === undefined) {
-    throw new Error(`serve-i18n: unknown git-history key ${JSON.stringify(key)} — the dictionary has no label for it`);
-  }
-  return fillLabel(entry[lang], params ?? {});
-}
+/** One /git-history label, interpolated — `GIT_HISTORY_LABELS` + this page's noun, bound to the
+ *  shared `makeLabelAccessor` (unknown key ⇒ THROW, ROW 8; missing parameter ⇒ THROW, ROW 6). */
+export const gitHistoryLabel = makeLabelAccessor(GIT_HISTORY_LABELS, "git-history");
 
 /** The four strings the inlined client script needs (ROW 17b). Resolved SERVER-side: the browser has
  *  no dictionary, so the words must arrive as constants in the script the server writes. */
