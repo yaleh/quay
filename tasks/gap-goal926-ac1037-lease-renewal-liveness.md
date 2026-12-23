@@ -3,7 +3,7 @@ id: gap-goal926-ac1037-lease-renewal-liveness
 title: GOAL-926 AC-1037｜落地续租与 owner liveness 载体
   `plugin/test/claim-lease-liveness.test.mjs`：正确 owner/generation
   续租、续租竞争围栏、reclaim 双条件、缺遥测≠活着
-status: todo
+status: ready
 labels:
   - gap
   - test
