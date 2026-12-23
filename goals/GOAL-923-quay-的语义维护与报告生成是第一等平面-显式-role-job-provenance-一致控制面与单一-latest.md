@@ -1,10 +1,16 @@
 ---
 id: GOAL-923
 title: Quay 的语义维护与报告生成是第一等平面：显式 role、job provenance、一致控制面与单一 latest 晋升规则
-status: active
+status: achieved
 kind: goal
 origin: 用户 2026-12-20 创建并激活；2026-12-22 人裁定采纳 AC-1045、退役 AC-1013，并接受 latest 可以 stale。
 activatedAt: 2026-12-20T04:50:47.089Z
+statusLog:
+  - at: 2026-12-23T16:57:59.070Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: all ACs achieved + sufficiency covered"
 ---
 ## 命题
 
