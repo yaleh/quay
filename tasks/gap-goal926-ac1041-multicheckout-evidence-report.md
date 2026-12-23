@@ -2,7 +2,7 @@
 id: gap-goal926-ac1041-multicheckout-evidence-report
 title: GOAL-926 AC-1041｜落地多 checkout 证据报告校验载体
   `scripts/analysis/goal926-multicheckout-evidence-check.mjs`：三态读报告、四臂可打红、不冒充验证已发生
-status: ready
+status: done
 labels:
   - gap
 parent: null
