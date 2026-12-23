@@ -37,6 +37,11 @@ import { QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVE_DASHBOARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-dashboard.ts");
 const SERVE_LIVE_CELL_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-live-cell.ts");
+// gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domain-card: the two
+// renderTimelineBarSvg call sites (G = testsCard, H = fan-in card) now live in their per-domain card
+// modules (serve-dashboard.ts re-exports the name for the unchanged public surface).
+const SERVE_TESTS_CARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-tests-card.ts");
+const SERVE_FAN_IN_CARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-fan-in-card.ts");
 const FIXED_NOW_MS = 1_700_000_000_000; // deterministic wall-clock anchor for window math
 
 /** The git PRIMARY checkout root — where the drivers write the REAL `.quay/*.jsonl` runtime data.
@@ -112,13 +117,15 @@ test("AC1 (F): recentRuns row renders a relativeTime string + raw buckets; absen
 
 test("AC2: renderTimelineBarSvg is defined once and called from both G and H", () => {
   // gap-routine-architecture-analysis-god-package-serve-view-fanin-516: the definition now lives in
-  // serve-live-cell.ts (the extracted per-cell module); serve-dashboard.ts keeps the two call sites
-  // (G = testsCard, H = fan-in card) and re-exports the name for the unchanged public surface.
+  // serve-live-cell.ts (the extracted per-cell module). gap-routine-architecture-analysis-god-package-
+  // serve-view-dashboard-per-domain-card then moved the two call sites into their per-domain card
+  // modules (G = serve-tests-card.ts, H = serve-fan-in-card.ts); serve-dashboard.ts still re-exports
+  // the name for the unchanged public surface.
   const cell = fs.readFileSync(SERVE_LIVE_CELL_SRC, "utf8");
   const defs = cell.split("function renderTimelineBarSvg").length - 1;
   assert.equal(defs, 1, "exactly one `function renderTimelineBarSvg` definition");
-  const src = fs.readFileSync(SERVE_DASHBOARD_SRC, "utf8");
-  const calls = src.split("renderTimelineBarSvg(").length - 1;
+  const callSites = fs.readFileSync(SERVE_TESTS_CARD_SRC, "utf8") + fs.readFileSync(SERVE_FAN_IN_CARD_SRC, "utf8");
+  const calls = callSites.split("renderTimelineBarSvg(").length - 1;
   assert.ok(calls >= 2, `renderTimelineBarSvg( appears ≥2 times (G + H calls), got ${calls}`);
 });
 

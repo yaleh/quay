@@ -25,6 +25,11 @@ import { QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVE_DASHBOARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-dashboard.ts");
+// gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domain-card: the taskCard's
+// miniList moved to serve-task-card.ts and the sysCard + sparklineSvg (incl. the `id="sys-sparkline"`
+// placeholder) moved to serve-sys-card.ts; the redraw script stays in serve-dashboard.ts.
+const SERVE_TASK_CARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-task-card.ts");
+const SERVE_SYS_CARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-sys-card.ts");
 
 /** Minimal-but-shape-valid dashboard args (the same benign shape the sibling dashboard tests use). */
 function makeDashboardArgs(tasks = []) {
@@ -90,7 +95,7 @@ function miniListBody(src) {
 }
 
 test("AC3: miniList group heading font-weight ≥600 and strictly greater than the task-id anchor's", () => {
-  const body = miniListBody(fs.readFileSync(SERVE_DASHBOARD_SRC, "utf8"));
+  const body = miniListBody(fs.readFileSync(SERVE_TASK_CARD_SRC, "utf8"));
   const weights = [...body.matchAll(/font-weight:(\d+)/g)].map((m) => Number(m[1]));
   assert.ok(weights.length >= 2, `miniList body carries heading + anchor font-weights (got ${weights.length})`);
   const headingW = weights[0];
@@ -126,9 +131,11 @@ test("AC5: renderDashboardPage carries the three new auto-refresh container ids"
 
 test("AC6②③: sys-sparkline appears ≥2 places (placeholder + script redraw), and no fs write/append", () => {
   const src = fs.readFileSync(SERVE_DASHBOARD_SRC, "utf8");
-  const spark = src.split("sys-sparkline").length - 1;
+  const sysSrc = fs.readFileSync(SERVE_SYS_CARD_SRC, "utf8");
+  const spark = (src + sysSrc).split("sys-sparkline").length - 1;
   assert.ok(spark >= 2, `sys-sparkline appears ≥2 times (render placeholder + client redraw), got ${spark}`);
   assert.ok(!/fs\.(write|append)File/.test(src), "serve-dashboard.ts carries no fs.writeFile/fs.appendFile");
+  assert.ok(!/fs\.(write|append)File/.test(sysSrc), "serve-sys-card.ts carries no fs.writeFile/fs.appendFile");
 });
 
 // ── Integration: /dashboard/cards returns the five card fragments + sysRaw ────────────────────────

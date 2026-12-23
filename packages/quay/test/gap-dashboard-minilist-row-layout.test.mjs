@@ -28,6 +28,9 @@ import { renderDashboardPage } from "../src/serve/view/serve-dashboard.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVE_DASHBOARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-dashboard.ts");
+// gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domain-card: the taskCard
+// (MINI_LIST_N + miniList) moved to its own per-domain module; the page render stays in the parent.
+const SERVE_TASK_CARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-task-card.ts");
 
 /** Minimal-but-shape-valid dashboard args — the same shape the sibling multistatus-minitable test uses.
  *  `live.inFlight` and `tests.runs` are BOTH empty so the live-card mini list and tests-card recent strip
@@ -60,10 +63,10 @@ function daysAgo(n) {
  *  test (serve-dashboard.test.mjs: 12 ready ⇒ exactly 10 rows). */
 function readMiniListN(src) {
   const m = /const\s+MINI_LIST_N\s*=\s*(\d+)\s*;/.exec(src);
-  assert.ok(m, "MINI_LIST_N declaration found in serve-dashboard.ts");
+  assert.ok(m, "MINI_LIST_N declaration found in serve-task-card.ts");
   return Number(m[1]);
 }
-const MINI_LIST_N = readMiniListN(fs.readFileSync(SERVE_DASHBOARD_SRC, "utf8"));
+const MINI_LIST_N = readMiniListN(fs.readFileSync(SERVE_TASK_CARD_SRC, "utf8"));
 
 /** Extract the `const miniList = (…) => { … }` arrow-function body from the source file (balanced braces). */
 function miniListBody(src) {
@@ -145,7 +148,7 @@ test("AC4: entry separator on the 2nd+ row, none on a single row, and 0-task sta
 });
 
 test("AC3: miniList function body no longer carries the four dead-ellipsis tokens", () => {
-  const body = miniListBody(fs.readFileSync(SERVE_DASHBOARD_SRC, "utf8"));
+  const body = miniListBody(fs.readFileSync(SERVE_TASK_CARD_SRC, "utf8"));
   for (const token of ["flex:none", "overflow:hidden", "text-overflow:ellipsis", "white-space:nowrap"]) {
     assert.ok(!body.includes(token), `miniList body must not contain ${token}`);
   }
