@@ -37,3 +37,13 @@ gap-goal923-transport-provenance-enforceable-ac (ready, goal_ac: AC-1045) is the
 ## Touches
 - `tasks/gap-goal923-transport-provenance-enforceable-ac.md`
 - `tasks/gap-meta-anti-drift-touches-check.md`
+
+## Blocker
+
+**2026-12-23T01:24:36.540Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=merge-develop: Auto-merging tasks/gap-goal923-transport-provenance-enforceable-ac.md
+CONFLICT (content): Merge conflict in tasks/gap-goal923-transport-provenance-enforceable-ac.md
+Automatic merge failed; fix conflicts and then commit the result.
+- run_id：wk-prod-anchor
+- session_id：113863c3-0f9c-47d1-a02a-ca2e163b7552
