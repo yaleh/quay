@@ -231,7 +231,10 @@ import { decideTransition, patchStatusField as applyKernelStatusPatch, appendTas
 // hardcoded "author" (gap-doc-branch-hardcoded-author-breaks-third-party-develop-sync). The C1
 // short-circuit below measures `develop..<docBranch>` through THIS, so the reading and the sync it
 // guards name the same branch by construction.
-import { judgeDeps, syncDocDevelopBidirectional, revParseHeadOf, resolveDocBranch } from "./driver-filters.ts";
+// `WORKER_OUTCOME_REL` — the worker driver's attempt ledger path (a gitignored runtime carrier).
+// Imported, ⛔ not re-typed: the zero-commit-orphan veto below reads the ledger the driver writes,
+// and a second literal for its path is exactly the drift gap-meta-finalizeorphandispatch removes.
+import { judgeDeps, syncDocDevelopBidirectional, revParseHeadOf, resolveDocBranch, WORKER_OUTCOME_REL } from "./driver-filters.ts";
 // criterion-cost self-record (gap-no-criterion-records-its-own-cost-checker-cost-jsonl): this
 // criterion KNOWS its input size n (the ready pool count) — the ONLY field that splits "the
 // criterion got slower" into "n got bigger" vs "the machine got busier" (the 35.8→91.2→157.0
@@ -1548,8 +1551,13 @@ function hasTouchAbsentFromRef(taskBody, repoRoot, opts) {
  *       landed but shows no resolvable symbols / `(new)` touches / git-history reference is invisible
  *       to (1) yet IS a closure candidate — this second signal surfaces it. Complements, never
  *       replaces, taskWorkLanded (the union, not an either/or).
+ *       ONE VETO applies to (3) alone: when the task's LATEST driver-recorded attempt was an orphan
+ *       finalized on a MEASURED dead worker whose task branch carried MEASURED ZERO commits
+ *       (`isZeroCommitOrphanFinalizedOutcome`), the boxes it wrote are the writeback of an attempt
+ *       that landed nothing — they are not a done-flip, and excluding the task would strand it
+ *       outside the pool with no fan-in to flip it (gap-meta-finalizeorphandispatch).
  *  A task is excluded from the dispatchable pool when ANY of the three fires (a legal done-flip
- *  candidate). `taskId` is passed through so the git-history signal
+ *  candidate) — except arm (3) under that veto. `taskId` is passed through so the git-history signal
  *  (gap-ready-pool-taskworklanded-underdetects-prose-ac-merged-tasks) can anchor on the task's own
  *  id without depending on the self-touch Touches entry. `opts` is either the analyzeTasks-built
  *  commit-subject index (ONE `git log --all` per pool scan; null/empty ⇒ the commit-trace signal is
@@ -1578,6 +1586,11 @@ export function notYetFlipped(task, repoRoot, gitIndex, opts = null) {
   // `undefined` means "not supplied, compute your own"; a `null` tree is a MEANINGFUL input
   // ("the ref's tree could not be read") and must survive the copy, so the check is `!== undefined`.
   if (opts && !Array.isArray(opts) && opts.refTree !== undefined) o.refTree = opts.refTree;
+  // The once-per-scan set of tasks whose LATEST driver-recorded attempt was orphan-finalized with
+  // ZERO commits (see readZeroCommitOrphanFinalizedTasks). Copied by PRESENCE like the three above:
+  // an EMPTY set is a meaningful input ("this scan measured no such attempt"), different from "not
+  // supplied" (read the ledger here — the legacy direct-call form).
+  if (opts && !Array.isArray(opts) && opts.zeroCommitOrphanFinalizedTasks) o.zeroCommitOrphanFinalizedTasks = opts.zeroCommitOrphanFinalizedTasks;
   // LEFTOVER-WORKTREE EXEMPTION — HOISTED ABOVE EVERY ARM
   // (gap-nyf-doneflipready-arm-bypasses-leftover-worktree-exemption): an OPEN `task/<id>` worktree is
   // the DIRECT "fan-in not yet complete" quantity (ff-merge success is what deletes it) — while it
@@ -1673,7 +1686,24 @@ export function notYetFlipped(task, repoRoot, gitIndex, opts = null) {
   // fail-soft: an unreadable ref (non-git root) does NOT veto — a false veto (keep dispatching) is
   // self-healing, while a false non-veto is the exact "disappear from the pool FOREVER" catastrophe.
   const doneFlipReady = !hasTouchAbsentFromRef(task.body, repoRoot, o) && (workLandedReady || commitTraceReady);
-  return doneFlipReady || allChecked;
+  if (doneFlipReady) return true;
+  if (!allChecked) return false;
+  // ZERO-COMMIT-ORPHAN VETO on the standalone `allChecked` arm (gap-meta-finalizeorphandispatch).
+  // Arm (3) is the ONLY arm that fires with no work-landed evidence — it reads the task body's own
+  // completion boxes ("the COMPLETION state as written by the checkboxes"). That self-report is not
+  // evidence of a LANDING, and the driver can MEASURE that the attempt which wrote it produced
+  // nothing: an orphan finalize whose task branch carried zero commits (see
+  // isZeroCommitOrphanFinalizedOutcome). Treating those boxes as a done-flip excluded the task from
+  // the dispatchable pool while no fan-in existed to flip it — structurally stranded at both ends
+  // (measured 2026-12-23: gap-goal923-served-model-provenance-enforceable-ac, 6/6 boxes, one
+  // zero-commit orphan attempt, pool empty). ⛔ The veto is scoped to arm (3): ANY landing signal
+  // (workLanded / commit-trace, the arms above) still excludes the task, and a genuinely
+  // landed-but-invisible pair of boxes (no such measured attempt) is still a done-flip candidate —
+  // the 2026-08-08 completion-complete signal is preserved, not replaced.
+  const zeroCommitOrphanFinalizedTasks =
+    o.zeroCommitOrphanFinalizedTasks ??
+    (repoRoot ? readZeroCommitOrphanFinalizedTasks(repoRoot) : new Set());
+  return !zeroCommitOrphanFinalizedTasks.has(task.id);
 }
 
 export function isFixture(task) {
@@ -2306,6 +2336,59 @@ export function readVerificationRounds(root) {
  *  failedFiles/fullSuiteRan/skipReason/startedAt/finishedAt). Absent ⇒ []. */
 export function readPerTaskSuiteRecords(root) {
   return readJsonLines(path.join(root, ".quay", "per-task-suite-records.jsonl"));
+}
+
+// ── ZERO-COMMIT ORPHAN-FINALIZED ATTEMPTS (gap-meta-finalizeorphandispatch) ────────────────────────
+// The driver's attempt ledger is the ONLY carrier that holds the driver's OWN MEASUREMENT of an
+// attempt's output. `notYetFlipped`'s standalone `allChecked` arm is a SELF-REPORT (the task body's
+// boxes); every other arm is work-landed evidence. An attempt the reconcile finalized as an orphan
+// AFTER measuring (a) the worker's death and (b) a task branch with ZERO commits produced nothing —
+// so the `- [x]` boxes the task body carries at that moment are a writeback of an attempt that
+// landed no work. Measured 2026-12-23: `gap-goal923-served-model-provenance-enforceable-ac` ready +
+// 6/6 boxes + zero-commit orphan finalize ⇒ `allChecked` alone excluded it as a done-flip and no
+// fan-in existed to flip it (AC-1045/AC-1046 stayed not-evaluated, pool empty).
+//
+// ⛔ This is NOT a second "did the work land?" judge (the arms in notYetFlipped are); it is the
+// NEGATIVE half — the driver proved THIS attempt produced nothing. Strictly fail-closed:
+// `orphan_pid_liveness` must be the MEASURED "exited" (never "alive"/"unknown" — 硬规则 3b) and
+// `worktree_cleanup_has_commits` must be the MEASURED `false` (cleanupOrphanWorktree writes `null`
+// when it could not read the branch, and `null` is NOT zero commits). Absent/unreadable ledger ⇒
+// empty set ⇒ no veto ⇒ today's behavior (the only direction that can un-exclude a task).
+
+/** Read `<root>/.quay/worker-outcome.jsonl` — one row per attempt (driver runtime state, gitignored).
+ *  Absent ⇒ [] (same fail-open family as the other `.quay` ledger readers above). */
+export function readWorkerOutcomes(root) {
+  return readJsonLines(path.join(root, WORKER_OUTCOME_REL));
+}
+
+/** The task ids whose **latest** outcome row is a zero-commit orphan finalize. Line order = time
+ *  order (the file is append-only), so the last row for an id is its current attempt state — a LATER
+ *  attempt supersedes the orphan (the same "the ledger's latest row is the present state" reading
+ *  driver-filters' latestWorkerOutcome uses for ff-retry eligibility). ONE pass over the ledger for
+ *  the whole pool scan (⛔ never a per-task re-read). */
+export function readZeroCommitOrphanFinalizedTasks(root) {
+  const latestById = new Map();
+  for (const rec of readWorkerOutcomes(root)) {
+    if (!rec || typeof rec.task !== "string") continue;
+    latestById.set(rec.task, rec);
+  }
+  const out = new Set();
+  for (const [id, rec] of latestById) {
+    if (isZeroCommitOrphanFinalizedOutcome(rec)) out.add(id);
+  }
+  return out;
+}
+
+/** A record produced by `finalizeOrphanDispatch` on a **measured dead** worker whose task branch
+ *  carried **measured zero** commits. Both facts are structured fields the driver writes (the
+ *  failure_reason prose is never parsed — 硬规则 2). */
+export function isZeroCommitOrphanFinalizedOutcome(rec) {
+  if (!rec || typeof rec !== "object" || Array.isArray(rec)) return false;
+  return (
+    rec.final_state === "failed" &&
+    rec.orphan_pid_liveness === "exited" &&
+    rec.worktree_cleanup_has_commits === false
+  );
 }
 
 /** Classify one suite-result row as RED (suite not green). Canonical rows carry `state`
@@ -3651,6 +3734,11 @@ export function computeChangeKey(root, { develop = "develop", integration = "int
     fileSignature(path.join(root, ".quay", "verification-round.jsonl")),
     fileSignature(path.join(root, ".quay", "worker-control.json")),
     fileSignature(path.join(root, ".quay", "promotion-control.json")),
+    // The driver's attempt ledger is an INPUT of the analysis (the zero-commit-orphan veto reads
+    // its latest row per task), so a new outcome row MUST invalidate a replayed report — omitting
+    // it would let the cache serve "not-yet-flipped" for a task whose latest attempt was just
+    // orphan-finalized with zero commits (the exclusion this task exists to stop).
+    fileSignature(path.join(root, WORKER_OUTCOME_REL)),
   ].join(",");
   const wtSig = worktreeSignature(root);
   // ⛔ The ANALYSIS OPTIONS are part of the key: `--targeted <id>`, `--top N`, `--in-flight <ids>`,
@@ -3985,6 +4073,10 @@ function analyzeTasksInner({ tasksDir, root, cap = CONCURRENCY_CAP_DEFAULT, floo
   const commitTraceSubjects = readyCount > 0 ? buildCommitTraceIndex(root) : [];
   // ONE open-worktree enumeration for the whole ready scan (see notYetFlipped's `o.worktrees`).
   const worktrees = readyCount > 0 ? listWorktrees(root) : [];
+  // ONE pass over the driver's attempt ledger for the whole ready scan (the zero-commit-orphan veto
+  // on notYetFlipped's completion arm — see readZeroCommitOrphanFinalizedTasks). Enumerated once,
+  // like the indexes above: never a per-task re-read. Empty (absent ledger) ⇒ no veto.
+  const zeroCommitOrphanFinalizedTasks = readyCount > 0 ? readZeroCommitOrphanFinalizedTasks(root) : new Set();
   // The real task-id set the truncated-name resolution grounds against — ONE set for the whole scan
   // (the sibling of the batched git index / commit-trace index above: never a per-task store read).
   const taskIdSet = new Set(allTasks.keys());
@@ -4010,7 +4102,7 @@ function analyzeTasksInner({ tasksDir, root, cap = CONCURRENCY_CAP_DEFAULT, floo
     if (isAcRecord(t)) reasons.push("ac-record");
     let acOpen = -1; // sentinel: not a not-yet-flipped exclusion (no ac_open field on the entry)
     let pendingVerification = false;
-    const nyf = notYetFlipped(t, root, gitIndex, { ref: landRef, commitTraceSubjects, worktrees, taskIds: taskIdSet, refTree: refTreeForVeto });
+    const nyf = notYetFlipped(t, root, gitIndex, { ref: landRef, commitTraceSubjects, worktrees, taskIds: taskIdSet, refTree: refTreeForVeto, zeroCommitOrphanFinalizedTasks });
     if (nyf) {
       reasons.push("not-yet-flipped");
       // gap-ready-pool-nyf-split-backlog-vs-contradiction (A9 population split): a not-yet-flipped
