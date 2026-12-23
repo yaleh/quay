@@ -2,7 +2,7 @@
 id: gap-goal923-transport-provenance-enforceable-ac
 title: GOAL-923 的 report/round 载体必须带 provenance 与 transport，并让错 role
   fail-closed（替代已 supersede 的 AC-1022 提案）
-status: todo
+status: ready
 labels:
   - gap
   - delivery
@@ -35,7 +35,7 @@ GOAL-923 的退出条件②（transport）与⑥（自动化测试不调用真�
 ## Touches
 
 - tasks/gap-goal923-transport-provenance-enforceable-ac.md
-- goals/AC-1045-*.md (new)
+- goals/AC-1045-goal-923-的-run-载体必须如实记录-provenance-transport-使真实-claude-code.md (new)
 - packages/quay/src/report/report-run-store.ts
 - packages/quay/src/report/report-model-call.ts
 - plugin/scripts/task-semantic-manifest.ts
