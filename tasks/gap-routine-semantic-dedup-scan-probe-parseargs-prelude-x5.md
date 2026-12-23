@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-probe-parseargs-prelude-x5
 title: "semantic-dedup-scan: All five already delegate to baseParseArgs, but the
   help/usage-error/timeout prelude around it is hand-copied and has drifted: 120
   vs 180 timeout defaults, Par"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
