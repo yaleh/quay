@@ -2,7 +2,7 @@
 id: gap-meta-resolveacceptancetimeoutms
 title: Re-derive AC-987's declared timeoutMs from its measured cost so AC-1050's
   60% headroom rule holds
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
