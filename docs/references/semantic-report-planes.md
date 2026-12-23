@@ -20,7 +20,7 @@ Phase 2 已经定案。
 | **semantic 维护** | 把 task body 拆成 canonical section，逐 section 抽取语义，结果进内容寻址缓存 | `semantic-extraction` | `semantic-extractor` | `llm-default` |
 | **报告生成** | 把整个 task store 冻结成 snapshot，做 CJK 感知的 map/reduce，产出全历史报告 | `report-map-reduce` | `report-synthesizer` | `llm-default` |
 
-**四个身份词各有各的问题，⛔ 不能互相推断**（这也是「role 不再是 job 的唯一线索」的含义）：
+**五个身份词各有各的问题，⛔ 不能互相推断**（这也是「role 不再是 job 的唯一线索」的含义）：
 
 - **job** —— 这次调用**在做什么**（`semantic-extraction` / `report-map-reduce`）。由**调用方声明**，
   ⛔ 不从 role 名反推。
@@ -28,6 +28,11 @@ Phase 2 已经定案。
   解析到 profile → launcher + model。
 - **declaredModel** —— profile 给这个 role 声明的 `--model`（`null` ⇔ 没有发这个 flag，launcher
   用自己的默认值；⛔ 不是「unknown」）。
+- **servedModel** —— launcher **实际服务这次调用**的模型，从 stream 读（`result.modelUsage` 键 →
+  最后一条 `assistant.message.model` → `system/init.model`）。⛔ 不是 `declaredModel` 的别名：
+  alias 与 served 可以不同。`null` ⇔ launcher 未报告，必须附具名 reason（「未报告」与「没去读」
+  不同形）。一次 run 内出现多个不同值时**按去重集合记录**（或单值 + 具名规则，逐 call 明细必须
+  保留），⛔ 不得静默丢弃差异。（判据：`goals/AC-1046-*.md`；两平面顶层 `provenance` 都记录它。）
 - **transport** —— 调用**怎么被承载**（`claude-code` = 真实 launcher，prompt 走 stdin；`replay` =
   answer 来自 fixture）。没有 `unknown`：说不清的调用方必须 fail-closed 或写 `null`。
 
