@@ -424,8 +424,12 @@ export function resolveExtractionProvenance(
  *  (architecture-analysis finding `first-json-object-byte-identical-in-3-files`).
  *  A real LOCAL binding + re-export, never `export { X as Y } from "…"` (that binds no local name
  *  and a bare call site throws — the failure this file already paid for once, line 292). */
-import { firstJsonObject, servedModelOf, streamEvents } from "./report-model-host.ts";
+import { firstJsonObject } from "./report-model-host.ts";
 export { firstJsonObject };
+// The served-model reading comes from the SAME plugin home; kept on its OWN import line because
+// `plugin/test/first-json-object-mirror.test.mjs` pins the `firstJsonObject` import verbatim
+// (the pin is what proves this file declares no second copy).
+import { servedModelOf, streamEvents } from "./report-model-host.ts";
 
 export interface ExtractionParse {
   ok: boolean;
