@@ -28,7 +28,7 @@ import path from "node:path";
 import { freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, REPORT_LAYOUT, type FrozenSnapshot } from "./report-snapshot.ts";
 import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-planner.ts";
 import { buildReportUnits, deterministicExecute, executeWithModel, REPORT_CANCELLED_MESSAGE, verifyClaims, type BuiltUnits, type CitationVerification, type ModelCall, type ReportCoverage, type ReportItem, type ReportTaskRow, type SectionItem } from "./report-map-reduce.ts";
-import { assessLatestEligibility, createRunManifest, computeReportId, DETERMINISTIC_SYNTHESIS, danglingStartedPhase, emptyProgress, executorAlive, isCancelRequested, makeRunId, readReport, readRun, resumedFromPhaseOf, RUN_STEPS, tokenReading, writeLatest, writeReport, writeRun, type ContractVersions, type ModelCallRecord, type ReportDocument, type RunManifest, type RunRecovery, type RunStep, type SynthesisPlan, type TokenReading } from "./report-run-store.ts";
+import { assessLatestEligibility, createRunManifest, computeReportId, DETERMINISTIC_SYNTHESIS, danglingStartedPhase, emptyProgress, executorAlive, isCancelRequested, makeRunId, readReport, readRun, reportRunProvenance, resumedFromPhaseOf, RUN_STEPS, tokenReading, writeLatest, writeReport, writeRun, type ContractVersions, type ModelCallRecord, type ReportDocument, type RunManifest, type RunRecovery, type RunStep, type SynthesisPlan, type TokenReading } from "./report-run-store.ts";
 import { createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 import { resolveExtractionNamespace } from "./report-namespace.ts";
@@ -404,9 +404,13 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
           run.modelCalls.push(record);
           // The counters are bumped HERE (not from the returned execution reading) so a run that
           // FAILS still reports the calls it actually made — a failed run that did real work must
-          // not read as `modelCalls:0` (硬规则 3b).
+          // not read as `modelCalls:0` (硬规则 3b). The top-level provenance block is derived from
+          // the SAME ledger at the same instant, so the summary can never lag the per-call rows it
+          // summarises (AC-1046).
           if (record.status === "reused") run.progress.reusedShards = (run.progress.reusedShards ?? 0) + 1;
           else run.progress.modelCalls += 1;
+          const provenance = reportRunProvenance(run);
+          if (provenance !== null) run.provenance = provenance;
           if (record.status !== "ok" || okSinceFlush >= 20) {
             okSinceFlush = 0;
             writeRun(root, run);
@@ -696,6 +700,10 @@ function finalise(
   run.durationMs = options.startedAll === undefined ? run.durationMs : Date.now() - options.startedAll;
   if (options.reportId) run.reportId = options.reportId;
   if (options.usage) run.usage = options.usage;
+  // The terminal manifest's provenance is re-derived from its FINAL ledger, so the summary covers
+  // every call the run made (a failed run included). A deterministic run has no block.
+  const provenance = reportRunProvenance(run);
+  if (provenance !== null) run.provenance = provenance;
   if (phase === "cancelled") {
     run.cancelRequestedAt = run.cancelRequestedAt ?? at;
     run.phases.push({

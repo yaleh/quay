@@ -69,6 +69,7 @@ const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
 const { validateReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
 const { readReport } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { SERVED_MODEL_NOT_REPORTED } = await import(mod("packages/quay/src/core/profile-roles.ts"));
 const { MAP_PROMPT_SCHEMA, REDUCE_PROMPT_SCHEMA } = await import(mod("packages/quay/src/report/report-map-reduce.ts"));
 
 // ── the baseline contract ─────────────────────────────────────────────────────────────────────
@@ -93,6 +94,8 @@ const ROLES = {
     report: "report-synthesizer",
   },
 };
+
+const AC1046_PROVENANCE_KEYS = ["servedModel", "servedModelReason"];
 
 const EXTRACTION_SERVED_MODEL = "fixture-model-1";
 const EXTRACTION_NAMESPACE = {
@@ -641,13 +644,21 @@ test("A3 — the extraction round manifest gains exactly one `provenance` field 
   const after = await extractionArm(ROLES.after.extraction);
   const added = after.manifestKeys.filter((key) => !BASELINE.extraction.manifestCoreKeys.includes(key));
   assert.deepEqual(added, BASELINE.provenanceOnlyAdditions.extractionManifest, "no other carrier field was introduced");
-  assert.deepEqual(after.manifestProvenanceKeys, BASELINE.provenanceOnlyAdditions.extractionProvenance);
-  assert.deepEqual(after.provenance, {
+  assert.deepEqual(after.manifestProvenanceKeys.filter((key) => !AC1046_PROVENANCE_KEYS.includes(key)), BASELINE.provenanceOnlyAdditions.extractionProvenance);
+  // AC-1046 (human ruling 2026-12-23) is a LATER, named addition to the provenance block — it is
+  // not part of the role split this baseline settles, so the role-split quadruple is compared
+  // WITHOUT it, and the served-model reading is asserted on its own immediately below.
+  assert.deepEqual(AC1046_PROVENANCE_KEYS.filter((key) => after.manifestProvenanceKeys.includes(key)), ["servedModel", "servedModelReason"], "the served-model fields are named, not silently folded into the quadruple");
+  const { servedModel, servedModelReason, ...roleSplitProvenance } = after.provenance;
+  assert.deepEqual(roleSplitProvenance, {
     job: "semantic-extraction",
     role: ROLES.after.extraction,
     declaredModel: null,
     transport: "replay",
-  }, "the provenance quadruple names the job, the role, the declared model and the transport");
+  }, "the role-split provenance quadruple names the job, the role, the declared model and the transport");
+  // The replay stream carries no model at all, so AC-1046's reading is the honest null + named reason.
+  assert.equal(servedModel, null, "the replay stream reported no served model");
+  assert.equal(servedModelReason, SERVED_MODEL_NOT_REPORTED, "…and the carrier names WHY (not the --model alias, not an absent key)");
 });
 
 // ── A4: report behaviour is identical before/after the role split, and equals the baseline ─────

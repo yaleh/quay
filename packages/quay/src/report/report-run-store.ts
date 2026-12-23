@@ -44,6 +44,7 @@ import type {
   SectionState,
 } from "./report-map-reduce.ts";
 import type { PlannerBudget, ReduceLevel, UnitSplit } from "./report-planner.ts";
+import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE, servedModelReading, SERVED_MODEL_NOT_READ, type ReportRunProvenance } from "../core/profile-roles.ts";
 
 export const REPORT_RUN_SCHEMA = "quay-report-run/v1";
 export const REPORT_DOC_SCHEMA = "quay-report/v1";
@@ -239,6 +240,19 @@ export interface RunManifest {
   synthesis: SynthesisPlan;
   /** Every model-call attempt this run made (empty for a deterministic run). */
   modelCalls: ModelCallRecord[];
+  /** WHAT this run's calls ran AS and WHO answered them (GOAL-923 S2 / AC-1046).
+   *
+   *  ⛔ OPTIONAL on READ: a manifest written before this block existed says nothing about
+   *  provenance — that is NOT `null`, so the two are kept apart (硬规则 3b). The writer sets it on
+   *  every `source:"model"` run from its FIRST write, so 「not recorded」 is reserved for legacy
+   *  carriers.
+   *
+   *  `servedModel` is the deduplicated reading off the per-call stream (`modelCalls[].servedModel`):
+   *  one value when every call agreed, the full deduplicated SET when they disagreed (⛔ never one
+   *  value silently), or `null` + a named `servedModelReason`. The per-call records are NOT
+   *  rewritten: this block is the summary a reader can reconcile against them.
+   */
+  provenance?: ReportRunProvenance | null;
   /** How many times an executor has STARTED this run (1 at creation, bumped by every execution
    *  start — including a resume). A resumed run therefore has executionAttempts ≥ 2. */
   executionAttempts: number;
@@ -391,7 +405,7 @@ export function createRunManifest(input: {
   synthesis?: SynthesisPlan;
 }): RunManifest {
   const at = input.now().toISOString();
-  return {
+  const run: RunManifest = {
     schema: REPORT_RUN_SCHEMA,
     runId: input.runId,
     snapshotId: input.snapshotId,
@@ -414,6 +428,47 @@ export function createRunManifest(input: {
     executorPid: null,
     recovery: null,
     refreshIntervalMinutes: null,
+  };
+  // A `source:"model"` run carries its provenance block from the FIRST write — with the served
+  // reading honestly `null` + 「not read yet」 until a call's stream has been read. A deterministic
+  // run makes no call, so it carries no block at all (⛔ not a block full of nulls).
+  const provenance = reportRunProvenance(run, SERVED_MODEL_NOT_READ);
+  if (provenance !== null) run.provenance = provenance;
+  return run;
+}
+
+/**
+ * The report run manifest's TOP-LEVEL provenance block, DERIVED FROM THE PER-CALL LEDGER
+ * (GOAL-923 S2 / AC-1046).
+ *
+ * ⛔ Derived from `run.modelCalls`, not from a second accumulator: the criterion (and any reader)
+ * reconciles this block against `modelCalls[].servedModel`, so reading the SAME array makes the
+ * summary and its detail structurally consistent — a separate tally is a second definition that
+ * can disagree (硬规则 5b).
+ *
+ * `servedModel` is the deduplicated set of what the launcher reported per call:
+ *   · no call reported one → `null` + `servedModelReason` (with the caller's reason for 「nothing
+ *     has been read yet」), never a fabricated value;
+ *   · exactly one distinct value → that string;
+ *   · several distinct values → the deduplicated ARRAY (⛔ never one value silently: the difference
+ *     is the reading, and the per-call detail is kept on `modelCalls`).
+ *
+ * Returns `null` for a deterministic run (no model identity exists to record).
+ */
+export function reportRunProvenance(
+  run: Pick<RunManifest, "synthesis" | "modelCalls">,
+  emptyReason?: string,
+): ReportRunProvenance | null {
+  if (!run.synthesis || run.synthesis.source !== "model") return null;
+  const declaredModel =
+    run.modelCalls
+      .map((call) => call.declaredModel)
+      .find((value): value is string => typeof value === "string" && value.trim() !== "") ?? null;
+  return {
+    job: REPORT_MAP_REDUCE_JOB,
+    role: run.synthesis.role ?? REPORT_SYNTHESIZER_ROLE,
+    declaredModel,
+    ...servedModelReading(run.modelCalls.map((call) => call.servedModel), emptyReason),
   };
 }
 
