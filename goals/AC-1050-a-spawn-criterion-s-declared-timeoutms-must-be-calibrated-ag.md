@@ -3,7 +3,7 @@ id: AC-1050
 title: "A spawn criterion's declared timeoutMs must be calibrated against
   measured cost, not merely declared: no GOAL-918 AC may run at more than 60% of
   its own bound"
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-918
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -59,6 +59,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-23T18:45:58.407Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 supersedes:
   - AC-985
 fidelity:
