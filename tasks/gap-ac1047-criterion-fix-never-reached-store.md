@@ -2,7 +2,7 @@
 id: gap-ac1047-criterion-fix-never-reached-store
 title: AC-1047 的判据修正只落在 goal/GOAL-926，gate 读取的 canonical store 从未收到 ⇒ 经 provider
   ABI 把三条根判据落进 store 并证明 pass 可归因且仍可取假
-status: todo
+status: ready
 labels:
   - gap
   - defect
