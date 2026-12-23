@@ -128,12 +128,12 @@ node packages/quay/bin/quay.js goal show AC-1046 --json | jq -r '.criterion'
 
 ## AC
 
-- [ ] AC1｜**语义平面写读打通。** `RoundManifest.provenance` 出现 `servedModel`，值从 launcher stream 读出（`result.modelUsage` 键 → 最后一条 `assistant.message.model` → `system/init.model`），形状 ∈ {非空字符串, 去重数组, `null`+`servedModelReason`}，⛔ 不以 `declaredModel` 代入。贴写入点 `file:line` 与一次注入 seam round 的 `provenance` 原文。
-- [ ] AC2｜**report 顶层汇总且不丢差异。** `RunManifest.provenance.servedModel` 与 `modelCalls[].servedModel` 对账：|S|=0 ⇒ `null`+reason；|S|=1 ⇒ 该值或 `[该值]`；|S|≥2 ⇒ == S 的去重集合，或单值 ∈ S + 非空 `servedModelRule`。逐 call 明细一项不删。贴 |S|=1 与 |S|=2 两种注入产出的 `provenance` 原文与 `file:line`。
-- [ ] AC3｜**五臂 witness 可打红。** 新建 `plugin/test/semantic-report-served-model.test.mjs`，具名含 `served-model-is-read-off-the-stream-not-the-declared-alias` / `missing-served-model-is-null-with-a-named-reason` / `differing-served-models-are-not-silently-dropped` / `semantic-round-provenance-carries-servedModel` / `report-run-provenance-carries-servedModel`，`node --test --test-reporter=tap` 全绿；⛔ 自动化测试零真实模型调用（注入 seam；贴 `# pass` / `# fail` 与垫片调用计数 = 0）。
-- [ ] AC4｜**criterion 三态可判。** `AC1046_ROOT=<worktree> bash <AC-1046 criterion>`：witness 缺 / 红 / 缺臂三形态分别为 3 / 1 / 1；真实载体读数如实贴出（未带 `servedModel` 时就是 1 或 3，⛔ 不得写成通过）。
-- [ ] AC5｜**生产读数（landed 并跑过一次之后成立）（待外部）。** landed 后 `.quay/semantic-cache/routine/manifest.json` 与最新 model `run.json` 顶层 `provenance.servedModel` 可读出，`quay goal gate AC-1046 --dry-run --json` ⇒ `"verdict":"pass"`；贴 runId 与字段原文。
-- [ ] AC6｜**文档与越界。** `docs/references/semantic-report-planes.md` §1 为「五个身份词」且含 `servedModel`（`grep -c` 贴读数；worktree 分叉点若未含 `50504722c`，按同文补）；`git diff --name-only develop...HEAD` ⊆ `## Touches`；⛔ 不改 `GOAL-923` 正文/退出条件/其它 AC 的 criterion/expect；`task check --json` 的 `missing` 为 `[]`。
+- [x] AC1｜**语义平面写读打通。** `RoundManifest.provenance` 出现 `servedModel`，值从 launcher stream 读出（`result.modelUsage` 键 → 最后一条 `assistant.message.model` → `system/init.model`），形状 ∈ {非空字符串, 去重数组, `null`+`servedModelReason`}，⛔ 不以 `declaredModel` 代入。贴写入点 `file:line` 与一次注入 seam round 的 `provenance` 原文。
+- [x] AC2｜**report 顶层汇总且不丢差异。** `RunManifest.provenance.servedModel` 与 `modelCalls[].servedModel` 对账：|S|=0 ⇒ `null`+reason；|S|=1 ⇒ 该值或 `[该值]`；|S|≥2 ⇒ == S 的去重集合，或单值 ∈ S + 非空 `servedModelRule`。逐 call 明细一项不删。贴 |S|=1 与 |S|=2 两种注入产出的 `provenance` 原文与 `file:line`。
+- [x] AC3｜**五臂 witness 可打红。** 新建 `plugin/test/semantic-report-served-model.test.mjs`，具名含 `served-model-is-read-off-the-stream-not-the-declared-alias` / `missing-served-model-is-null-with-a-named-reason` / `differing-served-models-are-not-silently-dropped` / `semantic-round-provenance-carries-servedModel` / `report-run-provenance-carries-servedModel`，`node --test --test-reporter=tap` 全绿；⛔ 自动化测试零真实模型调用（注入 seam；贴 `# pass` / `# fail` 与垫片调用计数 = 0）。
+- [x] AC4｜**criterion 三态可判。** `AC1046_ROOT=<worktree> bash <AC-1046 criterion>`：witness 缺 / 红 / 缺臂三形态分别为 3 / 1 / 1；真实载体读数如实贴出（未带 `servedModel` 时就是 1 或 3，⛔ 不得写成通过）。
+- [ ] AC5｜**生产读数（landed 并跑过一次之后成立）。** landed 后 `.quay/semantic-cache/routine/manifest.json` 与最新 model `run.json` 顶层 `provenance.servedModel` 可读出，`quay goal gate AC-1046 --dry-run --json` ⇒ `"verdict":"pass"`；贴 runId 与字段原文（待外部）
+- [x] AC6｜**文档与越界。** `docs/references/semantic-report-planes.md` §1 为「五个身份词」且含 `servedModel`（`grep -c` 贴读数；worktree 分叉点若未含 `50504722c`，按同文补）；`git diff --name-only develop...HEAD` ⊆ `## Touches`；⛔ 不改 `GOAL-923` 正文/退出条件/其它 AC 的 criterion/expect；`task check --json` 的 `missing` 为 `[]`。
 
 ## DoD
 
@@ -145,6 +145,62 @@ node packages/quay/bin/quay.js goal show AC-1046 --json | jq -r '.criterion'
 - `docs/references/semantic-report-planes.md` §1 五词、与 `GOAL-923` S2 不再两处说法。
 
 ⛔ 文件存在、witness 绿、任务体写了建议，都不是落地。
+
+## Evidence
+
+> 本轮 worker 在 worktree `/data/home/yale/work/quay-worktrees/gap-goal923-served-model-provenance-uncovered`（task 分支，fork `f518a9858` + 合入 `develop`）取得。生产读数见 AC5（待外部）。
+
+### AC1 — semantic 平面写读打通
+
+- 写入点：`plugin/scripts/task-semantic-manifest.ts:298`（`openRoundManifest` 把 provenance 规范化为「键在场」）· `:436` `recordServedModel`（每次调用折叠，多值成去重集合）· `plugin/scripts/task-semantic-routine.ts:777`（call 解析后折叠）。
+- 读法单一：`plugin/scripts/report-model-host.ts:227` `streamEvents` · `:248` `servedModelOf`（`result.modelUsage` 键 → 最后一条 `assistant.message.model` → `system/init.model`）；routine 的 `readModelStream` 复用同一实现（`task-semantic-routine.ts:478`）。
+- 注入 seam round（`launchFn` 注入 ⇒ transport=`replay`；2 次 call 报告两个不同 servedModel；零真实模型调用），持久化 manifest 原文：
+
+```json
+{"job":"semantic-extraction","role":"semantic-extractor","declaredModel":"declared-alias-9","transport":"replay","servedModel":["served-model-A","served-model-B"]}
+```
+
+（同 round 的 argv `--model` = `declared-alias-9`，⛔ 未被当成 servedModel。）
+
+### AC2 — report 顶层汇总且不丢差异
+
+- 写入点：`packages/quay/src/report/report-run-store.ts:255`（`RunManifest.provenance`）· `:458` `reportRunProvenance`（从 `modelCalls` 派生，逐 call 明细不动）· `packages/quay/src/report/report-service.ts:412`（每次 record flush）· `:705`（finalise）。
+- 注入 spawn seam 的两次 `succeeded` report run（`prepareReportRun` + `executeReportRun`，`hostArgv` 注入；零真实模型调用），顶层 provenance 原文：
+
+|S|=1：
+```json
+{"job":"report-map-reduce","role":"report-synthesizer","declaredModel":null,"servedModel":"served-one"}
+```
+
+|S|=2：
+```json
+{"job":"report-map-reduce","role":"report-synthesizer","declaredModel":null,"servedModel":["served-one","served-two"]}
+```
+
+第二次 run 的 `modelCalls` 保留两项（`served-one` / `served-two`），顶层集合 == 逐 call 去重集合。
+
+### AC3 — 五臂 witness
+
+`node --test --test-reporter=tap plugin/test/semantic-report-served-model.test.mjs`：`# tests 5` / `# pass 5` / `# fail 0`，具名臂逐字：`served-model-is-read-off-the-stream-not-the-declared-alias` · `missing-served-model-is-null-with-a-named-reason` · `differing-served-models-are-not-silently-dropped` · `semantic-round-provenance-carries-servedModel` · `report-run-provenance-carries-servedModel`。witness 不 import 任何 launcher，全部输入是字符串 fixture（垫片调用计数 = 0）。
+
+### AC4 — criterion 三态可判
+
+`AC1046_ROOT=<worktree> bash <AC-1046 criterion>` 的读数：
+
+- witness 缺（暂时移走）⇒ `NOT-EVALUATED: the served-model witness ... is absent`，exit 3。
+- witness 红（注入失败臂）⇒ `UNMET: the served-model witness is red`，exit 1。
+- witness 缺臂（改名一臂）⇒ `UNMET: the witness never exercises the '<arm>' arm`，exit 1。
+- 真实载体（本 worktree，witness 恢复）⇒ `NOT-EVALUATED: semantic-round ... / report-run ... / no production carrier ...`，exit 3。
+- 正臂（tmp 世界：两平面均带值）⇒ `{"carriers":["semantic-round=\"v4.1flash\"","report-run rep-fixture=[\"served-a\",\"served-b\"]"],"nonEmpty":2}`，exit 0。
+- 负臂（多值折成无 rule 单值）⇒ `UNMET: ... (no servedModelRule)`，exit 1。
+
+⛔ 真实载体今天如实读 3（未 landed，生产载体尚无新的 servedModel），不写成通过。
+
+### AC6 — 文档与越界
+
+- `grep -c '五个身份词' docs/references/semantic-report-planes.md` = 1；`grep -c servedModel` = 2；worktree fork 已含 `50504722c`（无需再补）。
+- `git diff --name-only develop...HEAD` = 9 个文件，全部在 `## Touches`；anti-drift：`ANTI-DRIFT OK — 9 actual file(s)`。
+- 未改 `GOAL-923` 正文/退出条件/其它 AC 的 criterion/expect。
 
 ## Touches
 
