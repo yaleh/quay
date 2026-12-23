@@ -2,7 +2,7 @@
 id: gap-meta-finalizeorphandispatch
 title: A zero-commit orphan-finalized attempt must not leave its ready task
   undispatchable as a done-flip
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
