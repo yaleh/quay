@@ -25,6 +25,10 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVE_DASHBOARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-dashboard.ts");
+// gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domain-card: renderTestsCard
+// now lives in its own per-domain module (serve-dashboard.ts re-exports it; the page-level grid
+// media-query assertions below still read serve-dashboard.ts).
+const SERVE_TESTS_CARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-tests-card.ts");
 const FIXED_NOW_MS = 1_700_000_000_000; // deterministic wall-clock anchor
 
 /** Extract an `export function <name>(…) { … }` body from the source (balanced braces) — the same
@@ -70,7 +74,7 @@ function mfi(acquireEpoch, releaseEpoch, outcome) {
 }
 
 test("AC1: the hover-only 近N轮（新→旧） colour strip is removed from renderTestsCard", () => {
-  const body = functionBody(fs.readFileSync(SERVE_DASHBOARD_SRC, "utf8"), "renderTestsCard");
+  const body = functionBody(fs.readFileSync(SERVE_TESTS_CARD_SRC, "utf8"), "renderTestsCard");
   assert.ok(!/近.*轮（新→旧）/.test(body), "no 近N轮（新→旧） strip heading remains in renderTestsCard");
   assert.ok(!body.includes("recentStrip"), "the recentStrip variable is gone from renderTestsCard");
 });
