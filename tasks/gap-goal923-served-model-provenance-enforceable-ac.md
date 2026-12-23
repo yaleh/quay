@@ -142,6 +142,10 @@ $ jq -c '.modelCalls[] | {callId,status,terminal,declaredModel,servedModel,launc
 投影（`:519` `servedModelReading(...)`），`writeRun()`（`:544`）每次写再重投影（`:549`），
 `source:"model"` 的首次写入即带块（`:412` `createRunManifest`）。
 
+构建注入（scoped 门的前置）：`scripts/test.sh` 只消费预构建产物，缺产物以 `PREBUILT_DIST_MISSING`（exit 3）
+失败；本 worktree 按其自身报错里给出的正本命令建了一次 dist（`build-dist.txt`，exit 0）：
+`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`。
+
 ### AC3 — witness 五臂具名且绿
 
 ```
@@ -161,10 +165,12 @@ ok 5 - report-run-provenance-carries-servedModel
 exit 0
 ```
 
-（`.quay/ac1046-evidence/ac3-final.log` 原文；五臂全用字符串 fixture / 直接驱动 writer，每臂断言
+（`.quay/ac1046-evidence/witness-green.txt` 原文；五臂全用字符串 fixture / 直接驱动 writer，每臂断言
 `launcherInvocations.value === 0`。）
 
 ### AC4 — 三条负控制各打红一次（变异均已 `git checkout --` 复原）
+
+基线（变异前）与复原后各跑一次完整 witness：`witness-green.txt` / `witness-green-after-restore.txt` 均 `# pass 5`、`# fail 0`。
 
 (i) `plugin/scripts/report-model-host.ts:255` 把 `result.modelUsage` 分支改成返回声明的 alias
 （`return "v4.1flash";`，即「用 `declaredModel` 顶替读出的 served 值」）：
@@ -194,8 +200,9 @@ exit 1（# pass 2 / # fail 3 —— 4/5 也红：两臂同样先经多值合并�
 ```
 
 复原：三处 `git checkout --`（`plugin/scripts/report-model-host.ts`、`plugin/scripts/task-semantic-manifest.ts`、
-`packages/quay/src/core/profile-roles.ts`）后复跑 AC3 那一跑 ⇒ `# pass 5` / `# fail 0` / `exit 0`，三臂红读数
-与复原后绿读数各自原文见 `.quay/ac1046-evidence/ac4-{i,ii,iii}.log` 与 `ac3-final.log`。
+`packages/quay/src/core/profile-roles.ts`）后复跑 AC3 那一跑 ⇒ `# pass 5` / `# fail 0` / `exit 0`（原文
+`.quay/ac1046-evidence/witness-green-after-restore.txt`）。三条变异的完整 TAP 分别为
+`.quay/ac1046-evidence/mut-{i,ii,iii}.txt`；变异前基线绿为 `witness-green.txt`。
 
 ### AC5 — AC-1046 criterion 在落地树 exit 0，两份载体都非空
 
