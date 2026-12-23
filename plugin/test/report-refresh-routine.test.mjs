@@ -64,6 +64,23 @@ import {
   RUN_CHECKPOINT_PHASE_ENV,
   reportRefreshRoutineFromConfig,
   runReportPipeline,
+  // GOAL-923 / AC-1048 — the MODEL window
+  LATEST_POINTER_REL,
+  MODEL_WINDOW_RUN_KEY,
+  MODEL_WINDOW_PID_KEY,
+  MODEL_WINDOW_LAST_KEY,
+  MODEL_WINDOW_ROLE,
+  MODEL_WINDOW_SYNTHESIS_POLICY,
+  DRILL_CLAIM_MOVED_ENV,
+  DRILL_DETERMINISTIC_PLAN_ENV,
+  DRILL_NO_TRANSPORT_ENV,
+  resolveReportModelWindow,
+  parseModelWindowDeclaration,
+  assertModelWindowSynthesisPlan,
+  resolveModelWindowServedModel,
+  prepareModelWindowRun,
+  assessModelTerminalRun,
+  modelWindowThresholdMinutes,
 } from "../scripts/report-refresh-routine.ts";
 // The demand judgement is the SHARED reader (goal-carrier-demand.ts), bound here to this routine's
 // carrier exactly as the routine itself binds it — semantic-dedup-scan finding
@@ -1017,3 +1034,398 @@ test("AC3 — a round abandoned by the caller-side stop grace leaves NO permanen
   })}`);
 });
 
+
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+// GOAL-923 / AC-1048 — THE MODEL WINDOW (one producer, two windows)
+//
+// The deterministic window above keeps the AC-989 carrier live and, by the promotion gate's own
+// judgement, can never hold the FORMAL `.quay/reports/latest.json` pointer. These arms judge the
+// SECOND window: it must PREPARE a real model plan (asserted at the prepare seam — 「a spawn
+// happened」 is not the assertion), never double-start while a run is in flight, never disturb the
+// deterministic window, and never read a frozen/claimed promotion as fresh.
+//
+// ⛔ No test spawns a model. The terminal runs here go through the PRODUCTION adapter with its host
+// REPLAYED (`replaySpawn`) — the same discipline as report-promotion-single-rule.test.mjs.
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+
+const { REPORT_MODEL_CALL_SCHEMA } = await import(mod("packages/quay/src/report/report-model-call.ts"));
+const { writeRun: writeRunManifest, readRun: readRunManifest, readLatest: readLatestPointer } = await import(
+  mod("packages/quay/src/report/report-run-store.ts")
+);
+const { resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-namespace.ts"));
+
+/** A `report-refresh:` section + (optionally) the canonical served-model declaration. The section's
+ *  own keys are read by the routine; `served_model` is the workspace's ONE canonical declaration the
+ *  model window refuses to guess. */
+function writeModelConfig(root, { servedModel = "v4.1flash", modelWindow = null, modelInterval = null, interval = "interval:720m", reportRefresh = true } = {}) {
+  const lines = ["loop:"];
+  if (reportRefresh) {
+    lines.push("  report_refresh:", "    enabled: true", `    interval: ${interval}`);
+    if (modelWindow !== null) lines.push(`    model_window: ${modelWindow}`);
+    if (modelInterval !== null) lines.push(`    model_interval: ${modelInterval}`);
+  }
+  if (servedModel !== null) lines.push("  semantic_warmup:", `    served_model: ${servedModel}`);
+  fs.writeFileSync(path.join(root, ".quay", "config.yml"), `${lines.join("\n")}\n`, "utf8");
+}
+
+/** A fixture with BOTH demands: the AC-989 carrier criterion (deterministic window) AND a tracked
+ *  criterion that reads the FORMAL latest pointer (the model window's `auto` demand). */
+function makeModelWorkspace(opts = {}) {
+  const root = makeWorkspace({ tasks: opts.tasks !== false, demand: true, config: opts.config ?? null });
+  writeModelConfig(root, opts);
+  fs.writeFileSync(
+    path.join(root, "goals", "AC-1048-fixture.md"),
+    [
+      "---",
+      "id: AC-1048-fixture",
+      "title: fixture criterion that reads the FORMAL latest pointer",
+      "status: active",
+      "kind: criterion",
+      "goal: GOAL-923",
+      `criterion: "node -e \\"require('fs').statSync('${LATEST_POINTER_REL}')\\""`,
+      "---",
+      "",
+      "fixture body",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  return root;
+}
+
+/** Run the routine's OWN CLI entry (the exact command AC3 uses), from the repo root. */
+function runRoutineCli(root, env = {}, extraArgs = []) {
+  const res = spawnSync(
+    process.execPath,
+    ["--no-warnings", "--experimental-strip-types", path.join(REPO_ROOT, "plugin", "scripts", "report-refresh-routine.ts"), "--root", root, "--json", ...extraArgs],
+    { cwd: REPO_ROOT, env: { ...process.env, ...env }, encoding: "utf8", timeout: 360_000, maxBuffer: 64 * 1024 * 1024 },
+  );
+  let fact = null;
+  try { fact = JSON.parse(String(res.stdout ?? "").trim()); } catch { fact = null; }
+  return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "", fact };
+}
+
+/** The production adapter's host REPLAYED: answers every shard in the request's own schema. ⛔ No
+ *  model process is ever spawned; `servedModel` is a parameter so the promotion gate's refusal arm
+ *  can be produced honestly (a host that reports NO served model ⇒ a report that cannot be latest). */
+function replaySpawn(servedModel) {
+  const seen = [];
+  const spawn = async (argv, opts) => {
+    const callId = argv[argv.indexOf("--call-id") + 1];
+    const kind = argv[argv.indexOf("--kind") + 1];
+    const prompt = opts.stdinData;
+    seen.push({ callId, kind });
+    const ids = [...String(prompt).matchAll(/^\[([^\]]+)\]/gm)].map((m) => m[1]);
+    const claims = ids.map((id, i) =>
+      kind === "map" ? { text: `model claim ${i} of ${callId}`, unitId: id } : { text: `model merge ${i} of ${callId}`, claimId: id },
+    );
+    const answer = {
+      schema: REPORT_MODEL_CALL_SCHEMA, ok: true, callId, kind, level: kind === "map" ? 0 : 1, claims,
+      servedModel, declaredModel: servedModel,
+      usage: { actualTokens: 11, inputTokens: 10, outputTokens: 1, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, costUsd: 0.01, source: "launcher" },
+      turns: 1, stopReason: "end_turn", terminal: "ok", reason: null, launcher: "replay", argv,
+      promptChars: String(prompt).length, promptViaStdin: true, wallMs: 1, stdoutBytes: 1, stderrTail: null,
+    };
+    return { status: 0, stdout: JSON.stringify(answer), stderr: "", error: null };
+  };
+  return { spawn, seen };
+}
+
+/** Prepare + execute ONE replayed model run through the PRODUCTION adapter (no model spawned). */
+async function makeTerminalModelRun(root, { servedModel = "v4.1flash" } = {}) {
+  const service = await import(mod("packages/quay/src/report/report-service.ts"));
+  const ns = resolveExtractionNamespace(root, { servedModel: "v4.1flash" });
+  const prepared = service.prepareReportRun({
+    root,
+    tasks: fixtureTasks(root),
+    provider: "native",
+    namespace: ns.namespace,
+    execution: "inline",
+    synthesis: { source: "model", role: MODEL_WINDOW_ROLE, limits: { timeoutMs: 5_000, maxTurns: 2, concurrency: 1, retries: 0, maxWallMs: 60_000, retryBackoffMs: 1 } },
+  });
+  const { spawn: replay } = replaySpawn(servedModel);
+  const result = await service.executeReportRun({ root, runId: prepared.runId, spawn: replay, hostArgv: ["/replay/node", "/replay/report-model-host.ts"], sleep: async () => {} });
+  return { runId: prepared.runId, result };
+}
+
+/** Write the durable map so a round sees exactly the given model run and the deterministic window is
+ *  rate-limited (a fast round: the model window's reading is the one under test). */
+function stampDurable(root, updates) {
+  const file = path.join(root, ".quay", "routine-last-run.json");
+  const map = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+  Object.assign(map, updates);
+  fs.writeFileSync(file, JSON.stringify(map, null, 1), "utf8");
+}
+
+/** A model run left `phase:"running"` with a GENUINELY live executor: a child whose argv names the
+ *  run id (that is exactly the reading `executorAlive` takes — ⛔ not a fabricated boolean). */
+function startLiveExecutor(runId) {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 120000)", runId], { stdio: "ignore", detached: false });
+  return child;
+}
+
+function writeRunningManifest(root, runId, executorPid) {
+  const read = readRunManifest(root, runId);
+  assert.equal(read.state, "ok", `fixture run manifest: ${read.state} ${read.reason ?? ""}`);
+  const run = read.run;
+  run.phase = "running";
+  run.executorPid = executorPid;
+  run.updatedAt = new Date().toISOString();
+  writeRunManifest(root, run);
+}
+
+// ── AC1-①: the ACTUAL synthesis argument is a model plan (asserted at the prepare seam) ───────
+test("AC1-① — the model window prepares a MODEL plan: source=model, role=report-synthesizer, limits non-empty", async () => {
+  const root = makeModelWorkspace();
+  const seen = [];
+  let spawns = 0;
+  const { entry } = table(root, {
+    modelWindow: {
+      prepare: (args) => {
+        seen.push(args);
+        return { runId: "rep-fixture-model-ac1", snapshotId: "snap:fixture", servedModel: args.servedModel };
+      },
+      spawnExecutor: () => {
+        spawns += 1;
+        return { pid: null, logPath: "/fixture/execute.log", error: null };
+      },
+    },
+  });
+
+  const fact = (await entry.run())[0];
+  const model = fact.value.modelWindow;
+  assert.ok(model, `the model window must be assembled and its reading a FIELD — got ${JSON.stringify(fact.value)}`);
+  assert.equal(seen.length, 1, `exactly ONE prepare call this round, got ${seen.length}: ${model.reason}`);
+  assert.equal(spawns, 1, "the prepared run must be handed to the detached spawner");
+  const synthesis = seen[0].synthesis;
+  assert.equal(synthesis.source, "model", `AC1-①: the prepare path must receive source:"model", got ${JSON.stringify(synthesis)}`);
+  assert.equal(synthesis.role, "report-synthesizer", `AC1-①: role must be report-synthesizer, got ${JSON.stringify(synthesis.role)}`);
+  assert.ok(synthesis.limits && Object.keys(synthesis.limits).length > 0, `AC1-①: limits must be non-empty, got ${JSON.stringify(synthesis.limits)}`);
+  assert.equal(seen[0].servedModel, "v4.1flash", "the run is prepared under the DECLARED namespace, never a default");
+  assert.equal(model.action, "started");
+  assert.equal(model.runId, "rep-fixture-model-ac1");
+  console.log(`AC1-① readings: ${JSON.stringify({ synthesis, servedModel: seen[0].servedModel, action: model.action })}`);
+});
+
+// ── AC1-②: an in-flight model run with a LIVE executor ⇒ ZERO new runs ───────────────────────
+test("AC1-② — an in-flight model run with a live executor prepares ZERO new runs and records not-evaluated:running", async () => {
+  const root = makeModelWorkspace();
+  const service = await import(mod("packages/quay/src/report/report-service.ts"));
+  const ns = resolveExtractionNamespace(root, { servedModel: "v4.1flash" });
+  const prepared = service.prepareReportRun({
+    root, tasks: fixtureTasks(root), provider: "native", namespace: ns.namespace, execution: "detached",
+    synthesis: { source: "model", role: MODEL_WINDOW_ROLE, limits: { timeoutMs: 5_000, maxTurns: 2, concurrency: 1, retries: 0, maxWallMs: 60_000, retryBackoffMs: 1 } },
+  });
+  const child = startLiveExecutor(prepared.runId);
+  try {
+    writeRunningManifest(root, prepared.runId, child.pid);
+    stampDurable(root, { [MODEL_WINDOW_RUN_KEY]: prepared.runId, [MODEL_WINDOW_PID_KEY]: child.pid, [MODEL_WINDOW_LAST_KEY]: Date.now() });
+    // The liveness reading is a REAL /proc + cmdline read of the child above.
+    const live = (await import(mod("packages/quay/src/report/report-run-store.ts"))).executorAlive(child.pid, prepared.runId);
+    assert.equal(live.alive, true, `precondition: the fixture executor must be live — ${live.reason}`);
+
+    let prepares = 0;
+    const { entry } = table(root, {
+      modelWindow: {
+        prepare: (args) => { prepares += 1; return { runId: "rep-must-not-happen", snapshotId: "snap:x", servedModel: args.servedModel }; },
+        spawnExecutor: () => ({ pid: null, logPath: null, error: "the test forbids a spawn here" }),
+      },
+    });
+    const fact = (await entry.run())[0];
+    const model = fact.value.modelWindow;
+    assert.equal(prepares, 0, `AC1-②: an in-flight run must prepare ZERO new runs, got ${prepares}: ${model.reason}`);
+    assert.equal(model.action, "running", `AC1-②: got ${model.action}: ${model.reason}`);
+    assert.match(model.reason, /not-evaluated:running/, "AC1-②: the reason must NAME the running state");
+    assert.equal(model.runId, prepared.runId);
+    console.log(`AC1-② readings: ${JSON.stringify({ prepares, action: model.action, reason: model.reason, pid: child.pid })}`);
+  } finally {
+    child.kill("SIGKILL");
+  }
+});
+
+// ── AC1-③: the deterministic window is unaffected in the SAME round ─────────────────────────
+test("AC1-③ — in the same round the deterministic window still lands the AC-989 carrier (evaluated:true)", async () => {
+  const root = makeModelWorkspace();
+  const { entry } = table(root, {
+    modelWindow: {
+      prepare: (args) => ({ runId: "rep-fixture-model-ac1c", snapshotId: "snap:fixture", servedModel: args.servedModel }),
+      spawnExecutor: () => ({ pid: null, logPath: "/fixture/execute.log", error: null }),
+    },
+  });
+  const fact = (await entry.run())[0];
+  // Top-level state/value.action are the DETERMINISTIC window's, unchanged (AC1-③ quotes these).
+  assert.equal(fact.state, "verified", `AC1-③: deterministic window must verify; got ${fact.state}: ${fact.reason}`);
+  assert.equal(fact.value.action, "refreshed", `AC1-③: deterministic window must refresh; got ${fact.value.action}: ${fact.reason}`);
+  assert.equal(fact.value.evaluated, true, "AC1-③: the AC-989 carrier is a real measurement");
+  const carrier = readGoalCarrier(root);
+  assert.equal(carrier.state, "ok");
+  assert.equal(carrier.carrier.evaluated, true, `AC1-③: carrier reason ${carrier.carrier.reason ?? ""}`);
+  // …and the model window is a SEPARATE field, not folded into that action.
+  assert.equal(fact.value.modelWindow.action, "started");
+  console.log(`AC1-③ readings: ${JSON.stringify({ state: fact.state, action: fact.value.action, evaluated: fact.value.evaluated, modelWindow: fact.value.modelWindow.action })}`);
+});
+
+// ── AC2-①: a promotion claim the pointer does not carry ⇒ exit 1 (drill) ─────────────────────
+test("AC2-① — a model round that claims the promotion while latest.json names another run exits 1", async () => {
+  const root = makeModelWorkspace();
+  const { runId } = await makeTerminalModelRun(root);
+  // Healthy first: default path exits 0 (the pointer NAMES the run).
+  stampDurable(root, { [ROUTINE_NAME]: Date.now(), [MODEL_WINDOW_RUN_KEY]: runId, [MODEL_WINDOW_LAST_KEY]: Date.now() });
+  const healthy = runRoutineCli(root);
+  assert.equal(healthy.status, 0, `default path must exit 0 on a healthy promotion; got ${healthy.status}: ${healthy.stderr}`);
+  assert.equal(healthy.fact.value.modelWindow.action, "fresh");
+
+  // The DRILL: the producer now ASSERTS the promotion while the pointer names another run. The
+  // permanent cross-check must catch it — exit 1, first sentence quotes the latest.json readback.
+  const latest = readLatestPointer(root);
+  fs.writeFileSync(
+    path.join(root, LATEST_POINTER_REL),
+    JSON.stringify({ schema: "quay-report-latest/v1", runId: "rep-other-run", reportId: "report:other", snapshotId: "snap:other", updatedAt: new Date().toISOString() }, null, 1),
+    "utf8",
+  );
+  assert.notEqual(latest.pointer.runId, "rep-other-run", "precondition: the pointer was healthy before the tamper");
+  const drilled = runRoutineCli(root, { [DRILL_CLAIM_MOVED_ENV]: "1" });
+  assert.equal(drilled.status, 1, `the claim must be refused with exit 1; got ${drilled.status}: ${drilled.stderr}`);
+  const firstStderr = String(drilled.stderr ?? "").trim().split("\n")[0] ?? "";
+  assert.match(firstStderr, /latest\.json readback/, `the first stderr line must name the pointer readback, got ${JSON.stringify(firstStderr)}`);
+  assert.equal(drilled.fact.value.modelWindow.state, "failed");
+  console.log(`AC2-① readings: ${JSON.stringify({ env: DRILL_CLAIM_MOVED_ENV, defaultExit: healthy.status, drillExit: drilled.status, stderrFirst: firstStderr })}`);
+});
+
+// ── AC2-②: the model window refuses a deterministic plan ⇒ exit 1 (drill) ────────────────────
+test("AC2-② — a model window handed a deterministic plan exits 1 and names it", async () => {
+  const root = makeModelWorkspace();
+  stampDurable(root, { [ROUTINE_NAME]: Date.now() });
+  const drilled = runRoutineCli(root, { [DRILL_DETERMINISTIC_PLAN_ENV]: "1" });
+  assert.equal(drilled.status, 1, `a deterministic plan must be refused with exit 1; got ${drilled.status}: ${drilled.stderr}`);
+  const firstStderr = String(drilled.stderr ?? "").trim().split("\n")[0] ?? "";
+  assert.match(firstStderr, /model window prepared a deterministic plan/, `got ${JSON.stringify(firstStderr)}`);
+  assert.equal(drilled.fact.value.modelWindow.state, "failed");
+  // The GUARD itself is a pure function, exercised with no env seam at all: a real plan passes.
+  const real = await import(mod("plugin/scripts/report-refresh-routine.ts"));
+  const plan = await real.modelWindowSynthesisPlan();
+  assert.equal(assertModelWindowSynthesisPlan(plan).ok, true, `a real plan must pass the guard: ${JSON.stringify(plan)}`);
+  assert.equal(assertModelWindowSynthesisPlan({ source: "deterministic", role: null, limits: null }).ok, false);
+  console.log(`AC2-② readings: ${JSON.stringify({ env: DRILL_DETERMINISTIC_PLAN_ENV, exit: drilled.status, stderrFirst: firstStderr })}`);
+});
+
+// ── AC2-③: a run without provenance.transport is NOT fresh (named reason in the Fact) ────────
+test("AC2-③ — a model run whose provenance.transport is missing is not counted as a fresh latest", async () => {
+  const root = makeModelWorkspace();
+  const { runId } = await makeTerminalModelRun(root);
+  stampDurable(root, { [ROUTINE_NAME]: Date.now(), [MODEL_WINDOW_RUN_KEY]: runId, [MODEL_WINDOW_LAST_KEY]: Date.now() });
+  const drilled = runRoutineCli(root, { [DRILL_NO_TRANSPORT_ENV]: "1" });
+  const model = drilled.fact.value.modelWindow;
+  assert.equal(model.fresh, false, `a run with no transport must not be fresh: ${JSON.stringify(model)}`);
+  assert.equal(model.action, "stale");
+  assert.match(model.reason, /provenance\.transport/, `the reason must name provenance.transport, got ${model.reason}`);
+  assert.notEqual(drilled.status, 0, "a stale/unevaluable model window is not exit 0");
+  console.log(`AC2-③ readings: ${JSON.stringify({ env: DRILL_NO_TRANSPORT_ENV, exit: drilled.status, action: model.action, reason: model.reason })}`);
+});
+
+// ── AC4-①: frozen and fresh are DIFFERENT shapes; 「frozen」 is decided by `fresh` ────────────
+test("AC4-① — fresh (moved:true+age) and frozen (moved:false+reasons+age/threshold) are distinguishable", async () => {
+  // FRESH — a promotable replayed model run, pointed at by the formal pointer.
+  const freshRoot = makeModelWorkspace();
+  const freshRun = await makeTerminalModelRun(freshRoot);
+  stampDurable(freshRoot, { [ROUTINE_NAME]: Date.now(), [MODEL_WINDOW_RUN_KEY]: freshRun.runId, [MODEL_WINDOW_LAST_KEY]: Date.now() });
+  const freshFact = runRoutineCli(freshRoot).fact;
+  const fresh = freshFact.value.modelWindow;
+  assert.equal(fresh.fresh, true, `fresh arm: ${JSON.stringify(fresh)}`);
+  assert.equal(fresh.moved, true);
+  assert.equal(fresh.latestRunId, freshRun.runId);
+  assert.equal(typeof fresh.ageMinutes, "number");
+  assert.equal(fresh.thresholdMinutes, modelWindowThresholdMinutes(DEFAULT_INTERVAL_MINUTES));
+
+  // FROZEN — a model run the promotion gate refuses BY NAME (a host that reports no served model
+  // ⇒ `modelSynthesis.servedModel:null`): `moved:false` + named reasons, never fresh.
+  const staleRoot = makeModelWorkspace();
+  const staleRun = await makeTerminalModelRun(staleRoot, { servedModel: null });
+  const staleRead = readRunManifest(staleRoot, staleRun.runId).run;
+  assert.equal(staleRead.phase, "succeeded", `precondition: the run is terminal/succeeded — ${staleRead.error ?? ""}`);
+  assert.equal(staleRead.latestPromotion?.moved, false, `precondition: the gate refused the pointer — ${JSON.stringify(staleRead.latestPromotion)}`);
+  assert.ok((staleRead.latestPromotion?.reasons ?? []).length > 0, "precondition: the refusal carries NAMED reasons");
+  stampDurable(staleRoot, { [ROUTINE_NAME]: Date.now(), [MODEL_WINDOW_RUN_KEY]: staleRun.runId, [MODEL_WINDOW_LAST_KEY]: Date.now() });
+  const staleFact = runRoutineCli(staleRoot).fact;
+  const stale = staleFact.value.modelWindow;
+  assert.equal(stale.fresh, false, `frozen arm: ${JSON.stringify(stale)}`);
+  assert.equal(stale.moved, false);
+  assert.ok(stale.reasons.length > 0, "the frozen reading must carry the gate's named reasons");
+  assert.equal(typeof stale.ageMinutes, "number");
+  assert.equal(stale.thresholdMinutes, modelWindowThresholdMinutes(DEFAULT_INTERVAL_MINUTES));
+  assert.match(stale.reason, /frozen:/, "the frozen verdict names itself (⛔ never the fresh shape)");
+  console.log(`AC4-① readings: ${JSON.stringify({
+    fresh: { action: fresh.action, moved: fresh.moved, latestRunId: fresh.latestRunId, ageMinutes: fresh.ageMinutes, thresholdMinutes: fresh.thresholdMinutes, fresh: fresh.fresh },
+    frozen: { action: stale.action, moved: stale.moved, reasons: stale.reasons, ageMinutes: stale.ageMinutes, thresholdMinutes: stale.thresholdMinutes, fresh: stale.fresh, reason: stale.reason },
+  })}`);
+});
+
+// ── AC4-②: still ONE producer — the assembly call-site count did not grow ────────────────────
+test("AC4-② — the routine has exactly the same assembly call-site count as before (no second producer)", () => {
+  // BEFORE = the last committed tree (this task does not touch the driver at all); AFTER = the tree
+  // under test. The AC's sentence is 「count before/count after are the SAME」 — ⛔ not 「the count is
+  // 1」, which would encode an incidental number instead of a non-growth invariant.
+  const head = spawnSync("git", ["-C", REPO_ROOT, "show", "HEAD:plugin/scripts/quality-gate-driver.ts"], { encoding: "utf8" });
+  assert.equal(head.status, 0, `git show HEAD must answer: ${head.stderr ?? ""}`);
+  const countIn = (text) => (String(text).match(/reportRefreshRoutineFromConfig/g) ?? []).length;
+  const before = countIn(head.stdout);
+  const after = countIn(fs.readFileSync(path.join(REPO_ROOT, "plugin/scripts/quality-gate-driver.ts"), "utf8"));
+  assert.equal(after, before, `the model window must not add an assembly call site: before=${before} after=${after}`);
+  const routine = fs.readFileSync(path.join(REPO_ROOT, "plugin/scripts/report-refresh-routine.ts"), "utf8");
+  assert.equal((routine.match(/export function buildReportRefreshRoutine\(/g) ?? []).length, 1, "ONE routine builder, never a second routine");
+  // The model window lives INSIDE the routine's own `run` — it must not register a second entry in
+  // the driver's routine table (no new routine / driver kind).
+  const driver = fs.readFileSync(path.join(REPO_ROOT, "plugin/scripts/quality-gate-driver.ts"), "utf8");
+  assert.equal((driver.match(/report-refresh-model/g) ?? []).length, 0, "no second routine name was registered");
+  console.log(`AC4-② readings: ${JSON.stringify({ assemblyCallSitesBefore: before, assemblyCallSitesAfter: after, routineBuilders: 1 })}`);
+});
+
+// ── the served-model guard: an UNDECLARED namespace is refused BY NAME (⛔ no default) ───────
+test("model-window refuses an undeclared served model instead of running under the default", async () => {
+  const root = makeModelWorkspace({ servedModel: null });
+  const resolution = resolveReportModelWindow(root, null);
+  assert.equal(resolution.enabled, true, "the tracked latest demand still assembles the window (its refusal is a READING, not silence)");
+  const served = await resolveModelWindowServedModel(root);
+  assert.equal(served.ok, false);
+  assert.match(served.reason, /served-model-undeclared/, `got ${served.reason}`);
+  let prepares = 0;
+  const { entry } = table(root, {
+    modelWindow: {
+      prepare: (args) => { prepares += 1; return { runId: "rep-must-not-happen", snapshotId: "snap:x", servedModel: args.servedModel }; },
+      spawnExecutor: () => ({ pid: null, logPath: null, error: "must not spawn" }),
+    },
+  });
+  const fact = (await entry.run())[0];
+  assert.equal(prepares, 0, `an undeclared namespace must prepare NOTHING, got ${prepares}`);
+  assert.equal(fact.value.modelWindow.action, "refused");
+  assert.match(fact.value.modelWindow.reason, /served-model-undeclared/);
+  console.log(`served-model readings: ${JSON.stringify({ action: fact.value.modelWindow.action, prepares, reason: served.reason })}`);
+});
+
+// ── the model window's cadence/limit DECLARATION (measured overrides, refused by name) ─────────
+test("model window declaration: interval must be <= the section's, limit overrides are validated", () => {
+  const ok = parseModelWindowDeclaration(
+    { model_window: "enabled", model_interval: "interval:360m", model_timeout_ms: 900000, model_max_turns: 4, model_retries: 2 },
+    720,
+  );
+  assert.equal(ok.error, null, ok.error ?? "");
+  assert.equal(ok.value.modelWindow, "enabled");
+  assert.equal(ok.value.modelIntervalMinutes, 360);
+  assert.deepEqual(ok.value.modelLimits, { timeoutMs: 900000, maxTurns: 4, retries: 2 });
+
+  // Absent keys ⇒ NO override table (⛔ never an invented number).
+  const auto = parseModelWindowDeclaration({}, 720);
+  assert.equal(auto.error, null);
+  assert.equal(auto.value.modelWindow, "auto");
+  assert.equal(auto.value.modelIntervalMinutes, 720);
+  assert.equal(auto.value.modelLimits, null);
+
+  // A model window SLOWER than the declaration it lives in would make the 2× promise unkeepable.
+  const tooSlow = parseModelWindowDeclaration({ model_interval: "interval:1440m" }, 720);
+  assert.match(tooSlow.error, /LARGER than the section's own interval/);
+  const belowFloor = parseModelWindowDeclaration({ model_interval: "interval:10m" }, 720);
+  assert.match(belowFloor.error, /below the 60m floor/);
+  const badLimit = parseModelWindowDeclaration({ model_retries: -1 }, 720);
+  assert.match(badLimit.error, /model_retries/);
+  console.log(`declaration readings: ${JSON.stringify({ ok: ok.value, auto: { interval: auto.value.modelIntervalMinutes, limits: auto.value.modelLimits }, tooSlow: tooSlow.error, belowFloor: belowFloor.error, badLimit: badLimit.error })}`);
+});
