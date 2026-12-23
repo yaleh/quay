@@ -2,7 +2,7 @@
 id: gap-meta-derivependingadjudication
 title: "A draft adjudication older than the meta round carrier is re-escalated
   forever: persist its subject goal on the GOAL record"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
