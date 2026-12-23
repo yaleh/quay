@@ -57,4 +57,5 @@ merge the prelude into one probe-args helper layered on baseParseArgs
 - `plugin/scripts/probe-args-prelude.ts`
 - `plugin/test/probe-args-prelude.test.mjs`
 - `plugin/scripts/capability-catalog-declarations.json`
+- `plugin/test/gate-script-base-adoption.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-probe-parseargs-prelude-x5.md`
