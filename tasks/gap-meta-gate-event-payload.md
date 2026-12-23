@@ -3,7 +3,7 @@ id: gap-meta-gate-event-payload
 title: Goal gate events must carry the measured criterion duration
   (payload.durationMs) so AC-1050's timeoutMs calibration can read the cost it
   bounds
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
