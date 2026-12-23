@@ -41,3 +41,6 @@ GOAL-923 的退出条件②（transport）与⑥（自动化测试不调用真�
 - plugin/scripts/task-semantic-manifest.ts
 - plugin/scripts/task-semantic-routine.ts
 - plugin/scripts/report-model-host.ts
+- packages/quay/src/core/profile-roles.ts
+- packages/quay/src/report/report-service.ts
+- plugin/test/semantic-report-plane-containment.test.mjs
