@@ -3,7 +3,7 @@ id: gap-goal923-latest-model-cadence-producer
 title: GOAL-923 AC-1048｜正式 latest 必须由周期生产推进：report-refresh 增加 model
   合成窗口（succeeded ∧ synthesis.source=model ∧ provenance.transport），冻结的 latest
   不得与「新鲜」同形
-status: todo
+status: ready
 labels:
   - gap
   - defect
