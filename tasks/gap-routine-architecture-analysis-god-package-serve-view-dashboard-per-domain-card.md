@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domai
 title: "architecture-analysis: serve/view is the repo-max fanIn package at 573
   (516 when gap-routine-architecture-analysis-god-package-serve-view-fanin-516
   was filed, 515 in its own dispos"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
@@ -98,6 +98,40 @@ kind `god-package`、符号 `renderTestsCard` / `renderSysCard` / `renderTaskCar
 - Effect Prediction 的可核面：同 routine + concept_key 的后续记录数应为 0。若例程改以包级
   fanIn/entity 计数复发，那是结构性恒等轴（前序任务已裁定，leaf 包被每个页面 handler import 属预期），
   由 routine 的 rate 闸兜底，不属于本任务未处置的同一缺陷。
+
+### 6. 本轮 suite 红处置（worker 续做轮，2026-12-23）
+
+上一轮 exited-not-landed 的 suite 红**不是环境抖动** —— `packages/quay/test/characterization-serve-routes.test.mjs`
+在本 worktree 稳定复现，失败点固定在 `/dashboard` body 的 char 44926。
+
+- **根因（按位置，不按关键词）**：`serve-dashboard.ts:145` 的说明性注释写在
+  `renderDashboardCardRefreshScript` 的模板字符串里，随页面一起发送到浏览器；提取后注释里的文件名由
+  `serve-dashboard.ts` 改成 `serve-sys-card.ts`，页面字节只在这一个字符串上变化。**渲染逻辑零改动。**
+- **处置**：`UPDATE_SNAPSHOT=1` 重生成 checked-in 基线；`git diff --word-diff=porcelain` 实测整份基线
+  **只有一处**变化（`-serve-dashboard.ts\n` / `+serve-sys-card.ts\n`），其余 30+ 条路由与 `/dashboard`
+  其余字节全等 ⇒ 正是该测试自己写明的 `a genuine refactor that needs UPDATE_SNAPSHOT=1` 情形。
+- **复跑（不带 UPDATE）**：`node --test packages/quay/test/characterization-serve-routes.test.mjs` → **3/3 pass**。
+- **Touches 声明**：基线夹具 `packages/quay/test/fixtures/characterization/serve-routes.snapshot.json`
+  已进 `## Touches`；`anti-drift-touches-check` 实测 `15 actual file(s), all within declared Touches`。
+- **通道说明（诚实交代）**：本会话 `ToolSearch` 对 `mcp__plugin_quay_quay__task_write` / `task_get` /
+  `task_check` 等名字**恒返回零结果**（schema 取不到 ⇒ 按硬规则 10 不盲调），故本轮任务体写入走**同一
+  Provider 的 CLI 面**：`quay-native task edit <id> --body-file … --expect-status ready`（在 worktree 内写本分支的
+  `tasks/<id>.md`，提交形态与 MCP `task_write` 相同）。
+
+### 7. 本轮复测（merge develop 之后，全部实跑）
+
+| 判据 | 结果 |
+|---|---|
+| `characterization-serve-routes.test.mjs` | **3/3 pass**（上一轮的 suite 红已消） |
+| `directory-cycle.test.mjs` | **13/13 pass** |
+| `import-graph-check.ts --json` | `verdict.ok=true`、`valueSccs=0 typeSccs=0 reverseEdges=0` |
+| `tsc --noEmit -p packages/quay/tsconfig.json` | exit 0 |
+| 六个 card 模块语句级 import 的 specifier 指向 `serve-dashboard.ts` | **0** |
+| `serve-dashboard.ts` 行数 | **866**（原 1438） |
+| scoped gate `scripts/test.sh --for-task <id> --allow-thin` | **exit 0**（152/152 pass + 静态检查全绿） |
+
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 files=785 edges=2503 valueEdges=2277 typeEdges=226
+- L_G archguard: directoryCycles=0 maxScc=1 evaluated=true（§4 为前轮 archguard 读数；本轮 MCP 工具面不可用未能重跑，目录无环性质由仓库自有 `directory-cycle` 守卫 13/13 本轮复测覆盖）
 
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `god-package-serve-view-dashboard-per-domain-cards-1438-lines`（routine `architecture-analysis`，runId `architecture-analysis-1798026681094`）所描述的问题被复核并处置

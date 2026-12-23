@@ -48,6 +48,9 @@ import { makeTmpDir } from "../../../plugin/test/helpers/tmp-workspace.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVE_DASHBOARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-dashboard.ts");
+// gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domain-card: renderMgrCard
+// moved to its own per-domain module (serve-dashboard.ts re-exports it).
+const SERVE_MGR_CARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-mgr-card.ts");
 const OBSERVATION_SRC = path.join(__dirname, "..", "src", "observation.ts");
 const KERNEL = path.resolve(__dirname, "..", "..", "..", "plugin", "scripts", "driver-runtime.ts");
 
@@ -213,7 +216,7 @@ function fnBody(src, fnName) {
 }
 
 test("AC3: renderMgrCard 函数体内不再引用 loopDriver/liveness", () => {
-  const src = fs.readFileSync(SERVE_DASHBOARD_SRC, "utf8");
+  const src = fs.readFileSync(SERVE_MGR_CARD_SRC, "utf8");
   const body = fnBody(src, "renderMgrCard");
   const hits = (body.match(/\b(loopDriver|liveness)\b/g) ?? []).length;
   assert.equal(hits, 0, "renderMgrCard body must not reference loopDriver/liveness");

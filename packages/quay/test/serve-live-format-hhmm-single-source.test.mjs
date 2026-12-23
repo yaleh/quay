@@ -42,8 +42,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..", "..");
 
 const CANONICAL_REL = "packages/quay/src/serve/view/serve-live-format.ts";
-/** The one documented non-declaration: sparklineSvg is Function#toString()-serialized. */
-const SERIALIZED_EXCEPTION_REL = "packages/quay/src/serve/view/serve-dashboard.ts";
+/** The one documented non-declaration: sparklineSvg is Function#toString()-serialized.
+ *  gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domain-card moved it (with
+ *  the sysCard) out of serve-dashboard.ts into its per-domain module; the exception is unchanged in
+ *  kind, only its carrier moved. */
+const SERIALIZED_EXCEPTION_REL = "packages/quay/src/serve/view/serve-sys-card.ts";
 
 const SCAN_ROOTS = ["plugin", "packages"];
 const SCAN_EXTS = new Set([".ts", ".mjs", ".js"]);
