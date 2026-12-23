@@ -122,6 +122,7 @@ kind `god-package`、符号 `renderTestsCard` / `renderSysCard` / `renderTaskCar
 - `packages/quay/test/gap-dashboard-taskcard-multistatus-minitable.test.mjs`
 - `packages/quay/test/gap-dashboard-visual-review-batch-fixes.test.mjs`
 - `packages/quay/test/serve-live-format-hhmm-single-source.test.mjs`
+- `packages/quay/test/fixtures/characterization/serve-routes.snapshot.json`
 - `tasks/gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domain-card.md`
 
 ## Blocker

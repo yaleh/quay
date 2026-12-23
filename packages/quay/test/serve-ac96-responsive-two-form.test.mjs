@@ -40,8 +40,15 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const nativeBin = QUAY_NATIVE_CLI;
 const nativeProviderDir = path.join(__dirname, "..", "..", "quay-native", "bin");
 // gap-serve-handlers-split-by-concern: the rendering code (pageStyles + verdict classes) moved to
-// serve-render.ts; the AC102-preserved zero-hex + token-derived invariant now pins that file.
-const SERVE_RENDER = path.join(__dirname, "..", "src", "serve", "view", "serve-render.ts");
+// serve-render.ts; gap-routine-architecture-analysis-god-package-serve-view-render-mixed-concerns-131
+// then extracted the CSS theme entries to view/styles.ts and the markdown renderer to
+// view/markdown.ts, so the AC102-preserved zero-hex invariant now pins ALL THREE render modules.
+const STYLES_SRC = path.join(__dirname, "..", "src", "serve", "view", "styles.ts");
+const RENDER_MODULES = [
+  path.join(__dirname, "..", "src", "serve", "view", "serve-render.ts"),
+  STYLES_SRC,
+  path.join(__dirname, "..", "src", "serve", "view", "markdown.ts"),
+];
 
 function get(port, urlPath) {
   return new Promise((resolve, reject) => {
@@ -179,8 +186,11 @@ test("AC102 preserved — list response inlines the Modernist token sheet and se
   const r = await get(port, "/tasks");
   assert.ok(r.body.includes("--color-bg"), "list page still inlines the Modernist token sheet (AC102 ①)");
   assert.ok(r.body.includes("var(--color-"), "list page uses var(--color-*) tokens");
-  const src = fs.readFileSync(SERVE_RENDER, "utf8");
-  const hex = src.match(/#[0-9a-fA-F]{6}/g) || [];
-  assert.deepEqual(hex, [], `AC102 ②: serve-render.ts carries zero hardcoded hex (got ${hex.length}: ${hex.join(", ")})`);
-  assert.ok(src.includes("color: var(--color-accent-700)"), "shared base verdict class stays token-derived");
+  for (const file of RENDER_MODULES) {
+    const src = fs.readFileSync(file, "utf8");
+    const hex = src.match(/#[0-9a-fA-F]{6}/g) || [];
+    assert.deepEqual(hex, [], `AC102 ②: ${path.relative(__dirname, file)} carries zero hardcoded hex (got ${hex.length}: ${hex.join(", ")})`);
+  }
+  const stylesSrc = fs.readFileSync(STYLES_SRC, "utf8");
+  assert.ok(stylesSrc.includes("color: var(--color-accent-700)"), "shared base verdict class stays token-derived");
 });
