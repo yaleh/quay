@@ -2,7 +2,7 @@
 id: gap-goal923-transport-provenance-enforceable-ac
 title: GOAL-923 的 report/round 载体必须带 provenance 与 transport，并让错 role
   fail-closed（替代已 supersede 的 AC-1022 提案）
-status: todo
+status: ready
 labels:
   - gap
   - delivery
