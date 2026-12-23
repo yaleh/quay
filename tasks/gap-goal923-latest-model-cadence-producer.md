@@ -76,6 +76,7 @@ treeSha: 7243fef6d44894b8bd84a0afae627f6ef7141faa   (2026-12-23T13:05:49Z)
 
 - tasks/gap-goal923-latest-model-cadence-producer.md
 - plugin/scripts/report-refresh-routine.ts
+- plugin/scripts/quality-gate-driver.ts
 - plugin/test/report-refresh-routine.test.mjs
 - plugin/probes/report-refresh.md
 
@@ -112,3 +113,23 @@ treeSha: 7243fef6d44894b8bd84a0afae627f6ef7141faa   (2026-12-23T13:05:49Z)
 1. 模型窗口按 Proposal 使用 `DEFAULT_MODEL_LIMITS` 作为**基线**，但本 workspace 的模型轮墙钟实测（12-21 run：p50=253s、p90=414s、max=766s，均高于默认 `timeoutMs=300000`）证明基线不足以跑完；因此 `.quay/config.yml`（gitignored 工作区状态，操作者声明，不是代码里的数字）声明了 `model_timeout_ms: 900000 / model_max_turns: 4 / model_retries: 2 / model_concurrency: 4 / model_max_wall_ms: 7200000`，与 12-21 成功的真实 run 逐项一致。代码里 ⛔ 未硬编码任何数值。
 2. 同一份 config 声明了 `loop.semantic_warmup.served_model: v4.1flash`（模型窗口对未声明的 namespace 按名拒绝，⛔ 不填默认值）。
 3. 运行环境提示：live quality driver 读的是主检出**合并前**的代码；本分支落地 + 主检出同步 develop 后，driver 才会自动按周期跑 model 窗口（本任务的 AC3 是由 routine 自己的 CLI 入口驱动的真实轮，不是 driver 轮）。
+
+## Blocker
+
+**2026-12-23T15:29:42.690Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: quality-gate-driver.ts must exit 0 (declared interval_ms=1 must not be replaced by a 30s literal); stderr tail: dence-producer/plugin/scripts/quality-gate-driver.ts:4950:41) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/driver-config.test.mjs,plugin/test/driver-config.test.mjs,plugin/test/probe-routine.test.mjs,plugin/test/probe-routine.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：baa13664-aa0e-4eb5-9b7d-f3b2d05df9c3
+
+## 续做轮（2026-12-23T15:40Z，worker 续做）：上轮 suite 红的真因与修复
+
+**真因（读了 driver 留下的 suite 日志 `.quay/fan-in-suite-gap-goal923-latest-model-cadence-producer~wk-prod-anchor~1798038803734-59a6b3.log`）**：不是那 3 个测试文件自身的问题，而是同一个启动崩溃 —— `report-refresh-routine.ts:2013 formatReportRefreshAssembly` 读 `a.modelWindow.enabled`，而 `quality-gate-driver.ts:4950` 的启动日志装配点**没有把新字段传下去**（新字段由本任务加入 `ReportRefreshAssemblyRead`，是必填）⇒ `TypeError: Cannot read properties of undefined (reading 'enabled')` ⇒ `quality-gate-driver --once` exit 1。`quality-gate-driver.test.mjs`(4 例)、`driver-config.test.mjs`(1 例)、`probe-routine.test.mjs`(1 例) 全部是这一个原因（三条 stderr 都指向 `quality-gate-driver.ts:4950`）。A/B 判 `task-introduced-red` 是对的：该字段是本分支引入的。
+
+**修复（一处，⛔ 不是把断言放宽）**：`plugin/scripts/quality-gate-driver.ts:4950` 的装配实参补 `modelWindow: reportRefresh.modelWindow` —— model 窗口的启动行按原设计**单独**报出（⛔ 不折进确定性窗口的句子，否则「model 窗被拒」会与「例程是 off」同形）。`## Touches` 因此增加该文件。
+
+**复验读数（本 worktree 当前树）**：
+- `node --test plugin/test/quality-gate-driver.test.mjs plugin/test/driver-config.test.mjs plugin/test/probe-routine.test.mjs` ⇒ `tests 167 / pass 167 / fail 0`（上轮同三文件为 4/1/1 红）。
+- `node --test plugin/test/report-refresh-routine.test.mjs` ⇒ `tests 31 / pass 31 / fail 0`。
+- **生产载体未被本修复改动**（AC3 仍成立，本条是设计约束不是新证据）：`.quay/reports/latest.json` ⇒ `runId="rep-20261223T134457Z-9f4de4"`、`updatedAt="2026-12-23T14:53:13.947Z"`；该 run `run.json` ⇒ `phase="succeeded"` / `synthesis.source="model"` / `modelCalls=52` / `provenance.transport="claude-code"` / `provenance.servedModel="v4.1flash"`；`node packages/quay/bin/quay.js goal gate AC-1048 --json` ⇒ `verdict:"pass"`、`evaluationRoot="/data/home/yale/work/quay"`（2026-12-23T15:33:53Z 重跑）。
+- 该修复只影响 driver 的**启动日志装配实参**，不触及晋升路径、不改 `assessLatestEligibility`、不新增 routine/driver kind（AC4-② 的单产出者性质不变）。
