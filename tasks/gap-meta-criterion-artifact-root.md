@@ -2,7 +2,7 @@
 id: gap-meta-criterion-artifact-root
 title: AC-1047 must judge artifact presence in the tree its criteria execute in
   (the goal criterion worktree), not only via git-common-dir's main checkout
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
