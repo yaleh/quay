@@ -2,7 +2,7 @@
 id: gap-cross-project-dogfood-quay-self-usage-c2-ievna9
 title: "[cross-project dogfood] coldstart-warmup-carrier labels workspace rows
   operator-supplied purely from options.workspaces.length >= 2, never…"
-status: ready
+status: done
 labels:
   - gap
   - cross-project-dogfood
