@@ -2,7 +2,7 @@
 id: AC-1048
 title: GOAL-923 的正式 latest 必须由周期生产推进：被晋升的 report 须是 2× 声明刷新间隔内的 model-sourced
   run 且携带 provenance.transport，冻结的 latest 不得与「新鲜」同形
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: "node -e 'const fs=require(\"fs\"),path=require(\"path\");const
@@ -60,6 +60,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-23T16:22:11.397Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
