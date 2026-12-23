@@ -54,4 +54,7 @@ merge the prelude into one probe-args helper layered on baseParseArgs
 - `plugin/scripts/codebuddy-skill-delivery-probe.ts`
 - `plugin/scripts/agy-compat-probe.ts`
 - `plugin/scripts/agy-mcp-path-probe.ts`
+- `plugin/scripts/probe-args-prelude.ts`
+- `plugin/test/probe-args-prelude.test.mjs`
+- `plugin/scripts/capability-catalog-declarations.json`
 - `tasks/gap-routine-semantic-dedup-scan-probe-parseargs-prelude-x5.md`

@@ -3,7 +3,7 @@ id: gap-goal926-ac1038-claim-settlement-recovery
 title: GOAL-926 AC-1038｜落地结算与崩溃恢复载体
   `plugin/test/claim-settlement-recovery.test.mjs`：精确 identity 结算、幂等恢复、owner
   围栏、不得移除更新 generation
-status: ready
+status: done
 labels:
   - gap
   - test
