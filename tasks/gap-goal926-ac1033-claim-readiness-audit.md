@@ -3,7 +3,7 @@ id: gap-goal926-ac1033-claim-readiness-audit
 title: GOAL-926 AC-1033｜落地 claim readiness 审计载体
   `scripts/analysis/goal926-claim-readiness-check.mjs`：协议完整性与环境就绪分开报告、自证零共享
   remote 写，在权威 root 上 exit 0
-status: ready
+status: done
 labels:
   - gap
 parent: null
