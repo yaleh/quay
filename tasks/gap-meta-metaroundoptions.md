@@ -2,7 +2,7 @@
 id: gap-meta-metaroundoptions
 title: "meta-review routine must observe the stop signal: a mid-round stop must
   yield a completed meta round, never an abandoned one"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
