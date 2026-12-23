@@ -3,7 +3,7 @@ id: AC-1051
 title: "An active goal's draft AC whose work already landed must be recorded as
   commitment-pending: a draft AC that a DONE goal_ac carrier task already points
   at must not stay invisible under draft status"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"const
@@ -72,4 +72,15 @@ origin: This round's `criteria` shows AC-1033, AC-1037, AC-1038, AC-1039,
   human who prefers to fold this into AC-1047 rather than hold a sibling AC
   should say so; and if the six are deliberately awaiting activation, this
   reading is what records that intent instead of silence.
+activatedAt: 2026-12-23T20:56:08.771Z
+statusLog:
+  - at: 2026-12-23T20:56:08.771Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-23T20:56:08.771Z
 ---
