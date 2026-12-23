@@ -4,7 +4,7 @@
 // were in serve-i18n.ts; serve-i18n.ts is now only a barrel re-exporting this module.
 
 import { DEFAULT_LANG, type Lang } from "./lang.ts";
-import { fillLabel } from "./fill.ts";
+import { makeLabelAccessor } from "./accessor.ts";
 
 // ── ROW 13: the /doc + /tasks + /task/<id> RESIDUAL EDGE-STATE copy ──────────────────────────────
 // (gap-webui-doc-tasks-residual-copy-en-zh)
@@ -115,16 +115,6 @@ export function docTaskLabelsFor(lang: Lang = DEFAULT_LANG): Record<DocTaskKey, 
   return out;
 }
 
-/** One ROW 13 label by key. Unknown key ⇒ THROW (ROW 8's rule, same reason as `navLabel`). */
-export function docTaskLabel(
-  key: DocTaskKey,
-  lang: Lang = DEFAULT_LANG,
-  params?: Record<string, string | number>,
-): string {
-  const entry: { en: string; zh: string } | undefined =
-    Object.prototype.hasOwnProperty.call(DOC_TASK_LABELS, key) ? DOC_TASK_LABELS[key] : undefined;
-  if (entry === undefined) {
-    throw new Error(`serve-i18n: unknown doc-task key ${JSON.stringify(key)} — the dictionary has no label for it`);
-  }
-  return fillLabel(entry[lang], params ?? {});
-}
+/** One ROW 13 label by key — `DOC_TASK_LABELS` + this page's noun, bound to the shared
+ *  `makeLabelAccessor` (unknown key ⇒ THROW, ROW 8; `{name}` filled, ROW 6). */
+export const docTaskLabel = makeLabelAccessor(DOC_TASK_LABELS, "doc-task");
