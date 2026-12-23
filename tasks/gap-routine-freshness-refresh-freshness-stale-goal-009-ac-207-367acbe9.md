@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-207-367acbe9
 title: "freshness-refresh: Newest AC-207 record is 2026-12-17T16:27:46Z (build
   9010464c, 142.7h old), d=182, margin 18 — the e2e leg of the same coldstart
   run as AC-203."
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

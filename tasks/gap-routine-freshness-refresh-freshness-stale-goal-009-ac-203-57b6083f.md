@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-203-57b6083f
 title: "freshness-refresh: Newest AC-203 record is 2026-12-17T16:27:46Z (build
   9010464c, 142.7h old); recomputed d=182 of K=200, leaving 18 commits — under
   the 18.72-commit window a 0.34h "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
