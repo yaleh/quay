@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-serve-view-render-mixed-concer
 title: "architecture-analysis: serve-render.ts is 1310 lines / 41 exports mixing
   four responsibilities its own symbol list separates cleanly — markdown
   rendering (renderMarkdown 605, inlin"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
