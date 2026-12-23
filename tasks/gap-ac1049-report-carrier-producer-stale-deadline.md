@@ -2,7 +2,7 @@
 id: gap-ac1049-report-carrier-producer-stale-deadline
 title: GOAL-920 AC-1049｜报告载体 producerBinding 须记录 intervalMinutes +
   producerStaleSince：生产者变更后的重测须有 2× 间隔的硬期限
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -64,3 +64,9 @@ AC-1049 的判据读 `.quay/report-goal-920.json` 的 `producerBinding`：`produ
 - plugin/test/report-refresh-routine.test.mjs
 - plugin/test/goal920-report-carrier.test.mjs
 - tasks/gap-ac1049-report-carrier-producer-stale-deadline.md
+
+## Needs-Human
+
+**执行 2026-12-23T16:18:04.130Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[真实落地，不是 fixture 回声：该任务 worktree 里由真实写出路径产出的 `.quay/report-goal-920.json` 带 `producerBinding.intervalMinutes` / `producerStaleSince` 两键，AC-1049 对这份载体 `exit 0`；并把本任务自身对 `report-goal-carrier.ts` 的改动当作真实时序：改动落地前盘上旧载体即为 producer-stale（实测 `exit 1, no usable intervalMinutes`），落地后下一轮 stamp + 成功重跑把载体带回 bound，两步读数都记下。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
