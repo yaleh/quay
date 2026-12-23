@@ -60,6 +60,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+// The monotonic sub-millisecond clock behind `goal gate`'s `payload.durationMs` reading
+// (gap-meta-gate-event-payload): `Date.now()` rounds a capability refusal to 0, which a calibration
+// reading the field cannot tell from "ran for free".
+import { performance } from "node:perf_hooks";
 import YAML from "yaml";
 import {
   parseFrontmatter,
@@ -2038,6 +2042,16 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
       //   · it is AUDITABLE — every use is stamped into the ledger event below (`capabilityBypass`),
       //     so a bypassed run is never shaped like an ordinary one.
       // ⛔ An empty criterion is answered by the branch below, which is also fail-closed.
+      //
+      // THE COST CLOCK — started before the capability decision so the reading covers EVERY way this
+      // verdict can be produced: a real run, a capability refusal (no spawn), and the fail-closed
+      // empty-criterion answer. It is recorded as `payload.durationMs` on the ledger event below
+      // (gap-meta-gate-event-payload): AC-1050 calibrates a declared `timeoutMs` against the measured
+      // cost it bounds, and it can only do that if the field is PRESENT and POSITIVE on every goal
+      // event — an absent field reads as "not measured" and a zero as "measured as free", so a
+      // refusal must still carry its own (sub-millisecond) cost rather than a 0 (hard rule 3b).
+      // ⛔ Monotonic + sub-ms on purpose: `Date.now()` would round a refusal to 0.
+      const verdictStartedMs = performance.now();
       const allowSideEffects = rest.includes("--allow-side-effects");
       let capabilityBypass: { code: string; rules: string[] } | null = null;
       const capabilityHit = typeof criterion === "string" && criterion.trim() !== "" ? capabilityRefusalAt(criterion, gateCwd, root) : null;
@@ -2079,6 +2093,10 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
         reason = v.reason;
         cause = v.cause;
       }
+      // The measured cost of producing the verdict above — the SAME clock started before the
+      // capability decision, so a refused / empty-criterion event carries its own cost instead of a
+      // missing or zero reading (see `verdictStartedMs`).
+      const durationMs = performance.now() - verdictStartedMs;
       const event = {
         id: randomUUID(),
         item_id: id,
@@ -2094,6 +2112,12 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
         payload: {
           reason,
           ...(cause ? { cause } : {}),
+          // How long this verdict cost to obtain — the cost its declared `timeoutMs` bounds
+          // (gap-meta-gate-event-payload / AC-1050). Recorded on EVERY goal-gate event, including a
+          // capability refusal or the fail-closed empty-criterion answer: a reader must be able to
+          // tell "measured, and it cost this" from "not measured", and a `0` here would make a
+          // never-spawned criterion look like a free run (hard rule 3b).
+          durationMs,
           // ⛔ The bypass is RECORDED, so it is never isomorphic to an ordinary run: a reader can
           // tell "this criterion was run because a person said so, knowing it writes" from "this
           // criterion ran as a reading". Present only when the bypass was actually used.

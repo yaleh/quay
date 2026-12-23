@@ -10,6 +10,10 @@
 
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+// The monotonic sub-millisecond clock the per-AC cost readings use (`ran[].ms`, and the ledger
+// event's `payload.durationMs`). ⛔ Named import, not the global: the reading is a measurement
+// instrument, and its source should be legible at the top of the module.
+import { performance } from "node:perf_hooks";
 import {
   runAcceptance,
   verdictFromAcceptance,
@@ -161,7 +165,12 @@ export function createGoalSweep(d: GoalSweepDeps) {
           break;
         }
         const criterion = String(byId.get(id)?.criterion ?? "");
-        const t0 = Date.now();
+        // MONOTONIC, sub-millisecond clock for the per-AC cost reading (`ran[].ms` / `payload.
+        // durationMs`). ⛔ Not `Date.now()`: a refused attempt costs a few hundred µs, and a
+        // millisecond-resolution clock would round that to 0 — making "this AC was looked at and
+        // refused" indistinguishable from "this AC ran and cost nothing" in the ledger
+        // (gap-meta-gate-event-payload; hard rule 3b).
+        const t0 = performance.now();
         // A branch-mode goal's frozen AC is re-verified on ITS criterion worktree (§5 B1) — the same
         // per-AC cwd choice the gate and I5 entry points make. ⛔ Resolved per PICKED id (≤budget),
         // never per frozen record.
@@ -200,6 +209,12 @@ export function createGoalSweep(d: GoalSweepDeps) {
               capability: refusal.capability,
               refusalRules: refusal.reasons.map((r) => ({ rule: r.rule, detail: r.detail })),
               criterionHash: criterionFingerprint(criterion),
+              // The MEASURED cost of producing this verdict — recorded on the refusal path too, as a
+              // positive sub-millisecond reading. A goal AC's declared `timeoutMs` is calibrated
+              // against `payload.durationMs` (AC-1050 reads `> 0`); an absent field here would let a
+              // refusal masquerade as an unmeasured run, and a `0` would let it masquerade as a
+              // zero-cost one (gap-meta-gate-event-payload; hard rule 3b).
+              durationMs: performance.now() - t0,
               ...evaluationContext(cwd),
             },
           });
@@ -217,7 +232,11 @@ export function createGoalSweep(d: GoalSweepDeps) {
         // anything (hard rule 3b, and the very conflation this task is about). `res.reason`'s own
         // exit-3 convention is unchanged; the additional causes now travel with it.
         const v = verdictFromAcceptance(res);
-        ran.push({ id, verdict: v.verdict, reason: v.reason.slice(0, 500), ms: Date.now() - t0 });
+        // ONE clock for both readings: `ran[].ms` (the round's own summary) and the ledger event's
+        // `payload.durationMs` (what a declared `timeoutMs` is calibrated against). ⛔ Never re-timed
+        // after the append — the reading is the cost of the measurement, not of the bookkeeping.
+        const measuredMs = performance.now() - t0;
+        ran.push({ id, verdict: v.verdict, reason: v.reason.slice(0, 500), ms: measuredMs });
         appendGateEvent(logPath, {
           id: randomUUID(),
           item_id: id,
@@ -239,6 +258,10 @@ export function createGoalSweep(d: GoalSweepDeps) {
             reason: v.reason,
             ...(v.cause ? { cause: v.cause } : {}),
             criterionHash: criterionFingerprint(criterion),
+            // The measured duration of THIS criterion run — the cost its declared `timeoutMs` bounds
+            // (gap-meta-gate-event-payload / AC-1050). ⛔ Absent would make "no reading" and "free"
+            // the same shape to a calibration that only looks for the presence of the field.
+            durationMs: measuredMs,
             // WHICH tree this rotation re-verified on (SPEC §7 辛) — `cwd` here is the criterion cwd
             // passed to `runAcceptance` above, so the two name the same tree by construction.
             ...evaluationContext(cwd),

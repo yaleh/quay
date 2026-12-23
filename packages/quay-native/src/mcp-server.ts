@@ -5,6 +5,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
+// The monotonic sub-millisecond clock behind `goal_gate`'s `payload.durationMs` reading
+// (gap-meta-gate-event-payload) — see the comment at `verdictStartedMs`.
+import { performance } from "node:perf_hooks";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { connectStdioServer } from "../../quay/src/mcp-server-bootstrap.ts";
 import { z } from "zod";
@@ -643,6 +646,15 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
       let verdict: string;
       let reason: string;
       let cause: string | null = null;
+      // THE COST CLOCK — started before the verdict is produced, so EVERY branch below (run,
+      // fail-closed empty criterion) yields a measured `payload.durationMs` on the ledger event
+      // (gap-meta-gate-event-payload). ⛔ This entry point is a real writer of `gate:"goal"` events
+      // (actor `goal-mcp`, 34 of them in this workspace's ledger), so omitting the field here would
+      // have left AC-1050's calibration satisfiable on the CLI path and unsatisfiable on this one
+      // (hard rule 5b: the cluster, not the reported site).
+      // ⛔ Monotonic + sub-ms: `Date.now()` rounds a sub-millisecond evaluation to 0, which a reader
+      // cannot distinguish from "measured, and it was free".
+      const verdictStartedMs = performance.now();
       if (typeof criterion !== "string" || criterion.trim() === "") {
         verdict = "fail";
         reason = `${id} has no criterion defined (fail-closed — an unenforceable AC must never silently pass)`;
@@ -672,6 +684,9 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
       // `payload.cause`). ⛔ Without this the MCP entry point's verdict existed only in a transient
       // tool response: a criterion that could not be evaluated left NO evidence, while the CLI
       // entry point for the same criterion did (hard rule 5b — the cluster, not the reported site).
+      // The measured cost of the verdict above — the criterion's run, or the fail-closed answer's own
+      // (sub-millisecond) cost. Same field, same meaning as `quay goal gate` and the frozen rotation.
+      const durationMs = performance.now() - verdictStartedMs;
       const timestamp = new Date().toISOString();
       appendGateEvent(path.join(evalRoot, ".quay", "gate-events.jsonl"), {
         id: randomUUID(),
@@ -684,7 +699,7 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
         // `evaluationRoot`/`treeSha` name WHICH tree this verdict was obtained on (SPEC §7 辛) — the
         // same cwd the criterion ran in above, so the preview worktree stays distinguishable from the
         // main checkout (硬规则 5b: this is the CLUSTER, not just the `goal gate` CLI site).
-        payload: { reason, ...(cause ? { cause } : {}), ...evaluationContext(evalRoot) },
+        payload: { reason, ...(cause ? { cause } : {}), durationMs, ...evaluationContext(evalRoot) },
       });
       const out = { id, verdict, cause, reason, timestamp };
       return {
