@@ -70,6 +70,12 @@
 // skip-dir, a symlinked directory, a symlinked file and a dangling symlink — byte-identical output
 // INCLUDING order. ⛔ There is no "next walker" left in this family; a future scan finding one is a
 // new caller that skipped this module, not an incomplete sweep.
+//
+// ⚠️ `dirnames-pair` (runId `semantic-dedup-scan-1798025933549`) is NOT a walker and so is NOT an
+// exception to the sentence above: it is the NON-RECURSIVE name lister `dirNames`, byte-identical in
+// host-doctor.ts and host-parity-check.ts apart from the parameter name (`dir` / `p`). It is now
+// `listDirNames` below — the same family (a directory listing the checkers kept re-writing), one
+// level shallower than the traversal.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -377,6 +383,49 @@ export function listScriptBasenames(root: string): string[] {
     .filter((e) => e.isFile() && EXEC_EXTENSIONS.has(path.extname(e.name)))
     .map((e) => e.name)
     .sort();
+}
+
+/**
+ * Sorted names of the immediate DIRECTORY-LIKE entries of `dir` — non-recursive, and `undefined`
+ * semantics for a missing root are the empty list.
+ *
+ * Was `dirNames`, a private body in host-doctor.ts and host-parity-check.ts that differed ONLY in
+ * the parameter name (`.quay/routine-findings.jsonl`, finding `dirnames-pair`, routine
+ * `semantic-dedup-scan`, runId `semantic-dedup-scan-1798025933549`; verdict `real-duplication`).
+ * Both callers judge an INSTALLED skills tree against `plugin/hosts.json`, so a divergence between
+ * the two copies would make the machine reading and the repo reading disagree about which skill
+ * directories a host actually has.
+ *
+ * Three properties are load-bearing and are the reason this is NOT a thin call into `walkFiles`:
+ *   • `isDirectory() || isSymbolicLink()` — a SYMLINKED skill directory counts (an install that
+ *     links packages would otherwise read as "0 skills installed"), and so does a symlink to a
+ *     FILE. A bare `isDirectory()` filter would silently shrink both readings; `walkFiles` has no
+ *     option that expresses "also count links".
+ *   • NON-recursive, top level only: a skill is a direct child of `skills/`, and descending would
+ *     report a nested `scripts/` dir as a skill name.
+ *   • SORTED, and an unreadable/absent directory yields `[]` — the originals' contract. host-doctor
+ *     branches on `list.length === 0` to report `not-evaluated` (no install here) instead of
+ *     `failed`, so ⛔ do not change the empty value into a throw or a `null`: callers that must
+ *     distinguish "unreadable" from "empty" cannot use this lister.
+ *
+ * 硬规则 5b sweep (measured on the round that landed this): `grep -rn "isDirectory() ||
+ * .*isSymbolicLink()" plugin/scripts` hits 4 sites — the two migrated here PLUS
+ * codebuddy-plugin-package.ts:235 (`null` on read failure, sorted) and :479 (`[]` on read failure,
+ * UNSORTED). Those two are deliberately LEFT: folding them in would require this function to carry
+ * a failure-value and an order switch that no migrated caller needs, and their `null`-vs-`[]`
+ * difference is a real not-evaluated channel (硬规则 3b) that must not be collapsed by a shared
+ * default. Migrate them only WITH the option that keeps both readings distinct.
+ */
+export function listDirNames(dir: string): string[] {
+  try {
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isDirectory() || e.isSymbolicLink())
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    return [];
+  }
 }
 
 /**
