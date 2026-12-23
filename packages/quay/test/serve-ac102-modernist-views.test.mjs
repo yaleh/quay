@@ -25,8 +25,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const nativeBin = QUAY_NATIVE_CLI;
 const nativeProviderDir = path.join(__dirname, "..", "..", "quay-native", "bin");
 // gap-serve-handlers-split-by-concern: the rendering code (pageStyles + verdict classes) moved to
-// serve-render.ts; the AC102② zero-hex + token-derived invariant now pins that file.
-const SERVE_RENDER = path.join(__dirname, "..", "src", "serve", "view", "serve-render.ts");
+// serve-render.ts; gap-routine-architecture-analysis-god-package-serve-view-render-mixed-concerns-131
+// then extracted the CSS theme entries to view/styles.ts and the markdown renderer to
+// view/markdown.ts, so the AC102② zero-hex invariant now pins ALL THREE render modules (the hex
+// lives only in the webui-modernist.css asset).
+const STYLES_SRC = path.join(__dirname, "..", "src", "serve", "view", "styles.ts");
+const RENDER_MODULES = [
+  path.join(__dirname, "..", "src", "serve", "view", "serve-render.ts"),
+  STYLES_SRC,
+  path.join(__dirname, "..", "src", "serve", "view", "markdown.ts"),
+];
 
 function get(port, urlPath) {
   return new Promise((resolve, reject) => {
@@ -96,12 +104,15 @@ test("AC102① — all 15 views' response HTML contains the Modernist token char
   }
 });
 
-test("AC102② — serve-render.ts rendering code carries zero hardcoded 6-digit hex", () => {
-  const src = fs.readFileSync(SERVE_RENDER, "utf8");
-  const hex = src.match(/#[0-9a-fA-F]{6}/g) || [];
-  assert.deepEqual(hex, [], `AC102②: zero hardcoded hex in serve-render.ts (got ${hex.length}: ${hex.join(", ")})`);
+test("AC102② — the serve render modules carry zero hardcoded 6-digit hex", () => {
+  for (const file of RENDER_MODULES) {
+    const src = fs.readFileSync(file, "utf8");
+    const hex = src.match(/#[0-9a-fA-F]{6}/g) || [];
+    assert.deepEqual(hex, [], `AC102②: zero hardcoded hex in ${path.relative(__dirname, file)} (got ${hex.length}: ${hex.join(", ")})`);
+  }
   // The pageStyles base sheet is token-derived too (colours via var(--color-*), not legacy hex).
-  assert.ok(src.includes("color: var(--color-accent-700)"), "shared base verdict class is token-derived");
+  const stylesSrc = fs.readFileSync(STYLES_SRC, "utf8");
+  assert.ok(stylesSrc.includes("color: var(--color-accent-700)"), "shared base verdict class is token-derived");
 });
 
 test("AC102② — the git-history client renderer is token-classed, not hardcoded hex", async () => {

@@ -50,7 +50,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYaml } from 'yaml';
-import { parseArgs as baseParseArgs, isDirectEntrySafe, stringFlag } from './gate-script-base.ts';
+import { isDirectEntrySafe, stringFlag } from './gate-script-base.ts';
+import { parseProbeArgs } from './probe-args-prelude.ts';
 // The `.quay/config.yml` ancestor walk is shared with the agy probe — ONE implementation (routine
 // finding dup-workspace-config-found-copied-into-two-host-probes).
 import { workspaceConfigFound } from './probe-primitives.ts';
@@ -185,13 +186,11 @@ interface Args {
 
 export function parseArgs(argv: string[]): Args {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const parsed = baseParseArgs(['node', PROBE, ...argv], {
-    minArgs: 0,
+  const { flags, timeoutSec } = parseProbeArgs(argv, {
+    program: PROBE,
     usage:
       '[--json] [--workspace <dir>] [--provider <id>] [--codebuddy <path>] [--timeout <seconds>] [--no-live] [--assert-measured] [--keep-isolated] [--evidence <path>]',
-    help: 'return',
-    errors: 'return',
-    unknown: 'reject',
+    usageText,
     flags: {
       json: { type: 'boolean' },
       workspace: { type: 'string' },
@@ -203,37 +202,21 @@ export function parseArgs(argv: string[]): Args {
       'keep-isolated': { type: 'boolean' },
       evidence: { type: 'string' },
     },
+    defaultTimeoutSec: 120,
   });
-  if (parsed.help) {
-    process.stdout.write(usageText());
-    process.exit(0);
-  }
-  const usageError = parsed.error?.replace(/^unknown argument: /, 'unknown argument ')
-    ?? (parsed.args.length > 0 ? `unknown argument ${parsed.args[0]}` : undefined);
-  if (usageError) {
-    process.stderr.write(`${PROBE}: ${usageError}\n`);
-    process.stdout.write(usageText());
-    process.exit(2);
-  }
-  const timeout = stringFlag(parsed.flags, 'timeout');
-  const timeoutSec = timeout === undefined ? 120 : Number(timeout);
-  if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) {
-    process.stderr.write(`${PROBE}: --timeout must be a positive number of seconds\n`);
-    process.exit(2);
-  }
-  const workspace = stringFlag(parsed.flags, 'workspace');
-  const provider = stringFlag(parsed.flags, 'provider');
-  const bin = stringFlag(parsed.flags, 'codebuddy');
-  const evidence = stringFlag(parsed.flags, 'evidence');
+  const workspace = stringFlag(flags, 'workspace');
+  const provider = stringFlag(flags, 'provider');
+  const bin = stringFlag(flags, 'codebuddy');
+  const evidence = stringFlag(flags, 'evidence');
   return {
-    json: parsed.flags.json === true,
+    json: flags.json === true,
     workspace: workspace === undefined ? repoRoot : path.resolve(workspace),
     provider: provider ? provider : null,
     bin: bin ? bin : 'codebuddy',
     timeoutSec,
-    live: parsed.flags['no-live'] !== true,
-    assertMeasured: parsed.flags['assert-measured'] === true,
-    keepIsolated: parsed.flags['keep-isolated'] === true,
+    live: flags['no-live'] !== true,
+    assertMeasured: flags['assert-measured'] === true,
+    keepIsolated: flags['keep-isolated'] === true,
     evidence: evidence ? path.resolve(evidence) : null,
   };
 }

@@ -4,7 +4,7 @@
 // were in serve-i18n.ts; serve-i18n.ts is now only a barrel re-exporting this module.
 
 import { DEFAULT_LANG, type Lang } from "./lang.ts";
-import { fillLabel } from "./fill.ts";
+import { makeLabelAccessor } from "./accessor.ts";
 
 // ── ROW 14: the /system BODY copy (gap-webui-system-body-copy-en-zh) ─────────────────────────────
 //
@@ -111,16 +111,6 @@ export function systemLabelsFor(lang: Lang = DEFAULT_LANG): Record<SystemKey, st
   return out;
 }
 
-/** One ROW 14 label by key. Unknown key ⇒ THROW (ROW 8's rule, same reason as `navLabel`). */
-export function systemLabel(
-  key: SystemKey,
-  lang: Lang = DEFAULT_LANG,
-  params?: Record<string, string | number>,
-): string {
-  const entry: { en: string; zh: string } | undefined =
-    Object.prototype.hasOwnProperty.call(SYSTEM_LABELS, key) ? SYSTEM_LABELS[key] : undefined;
-  if (entry === undefined) {
-    throw new Error(`serve-i18n: unknown system key ${JSON.stringify(key)} — the dictionary has no label for it`);
-  }
-  return fillLabel(entry[lang], params ?? {});
-}
+/** One ROW 14 label by key — `SYSTEM_LABELS` + this page's noun, bound to the shared
+ *  `makeLabelAccessor` (unknown key ⇒ THROW, ROW 8; `{name}` filled, ROW 6). */
+export const systemLabel = makeLabelAccessor(SYSTEM_LABELS, "system");

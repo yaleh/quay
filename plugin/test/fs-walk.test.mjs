@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { walkFiles, buildFileIndex, scanRoots, collectShellScripts, listExecutableFiles, listFilesInRoots, scanKernelSurface, readGitignoreBasenames } from "../scripts/fs-walk.ts";
+import { walkFiles, buildFileIndex, scanRoots, collectShellScripts, listExecutableFiles, listFilesInRoots, scanKernelSurface, readGitignoreBasenames, listDirNames } from "../scripts/fs-walk.ts";
 
 // tmp-leak-pairing-check requires the created dirs to live in a module-level ARRAY that the
 // after-hook references (a value returned out of a helper is not seen by the check).
@@ -369,5 +369,56 @@ test("listFilesInRoots is the ONLY whole-file walker the three literal checkers 
       `${checker} must not carry its own walkFiles`);
     assert.ok(src.includes('import { listFilesInRoots } from "./fs-walk.ts"'),
       `${checker} must import the shared listFilesInRoots`);
+  }
+});
+
+// ── listDirNames (was the byte-identical `dirNames` pair in the two host checkers) ──────────────
+// finding `dirnames-pair`, runId `semantic-dedup-scan-1798025933549`. host-doctor.ts (machine
+// reading) and host-parity-check.ts (repo reading) each kept the same body, so the two judgements
+// could have drifted about which skill directories exist. The assertions pin the three properties
+// the extraction had to preserve, since each is a place a "tidy" rewrite silently changes an answer.
+test("listDirNames: direct children only, SORTED, and symlinks count as directory-like", () => {
+  const root = mkTree({
+    "b-skill/SKILL.md": "x",
+    "a-skill/SKILL.md": "x",
+    "linked-skill": "LINK:a-skill", // a symlinked SKILL DIRECTORY — an install that links packages
+    "linked-file": "LINK:a-skill/SKILL.md", // a symlink to a FILE — also counted (the originals' filter)
+    "dangling": "LINK:nowhere", // dangling link — still a directory-like entry, not a throw
+    "README.md": "x", // a regular file — NOT a skill
+    "a-skill/nested-skill/SKILL.md": "x", // recursion would report `nested-skill`; the lister must not
+  });
+  // `isDirectory() || isSymbolicLink()` — a bare isDirectory() would drop the three links and make an
+  // installed-but-symlinked package read as "0 skills".
+  assert.deepEqual(listDirNames(root),
+    ["a-skill", "b-skill", "dangling", "linked-file", "linked-skill"]);
+  // non-recursive: nothing from inside `a-skill` appears (that is what walkFiles would have added)
+  assert.equal(listDirNames(root).some((n) => n.includes("nested-skill")), false);
+});
+
+test("listDirNames: an absent/unreadable directory is the EMPTY list — the callers' not-evaluated input", () => {
+  // host-doctor branches on `length === 0` to report `not-evaluated` ("no install here") rather than
+  // `failed`; turning this into a throw or a null would manufacture a FAILED reading from a missing
+  // input (硬规则 3b). Pinned because it looks like a swallowed error worth "fixing".
+  assert.deepEqual(listDirNames(path.join(os.tmpdir(), "fs-walk-no-such-dir-xyz")), []);
+  // …and a path that is a FILE, not a directory, is the same empty reading (ENOTDIR), not a throw
+  const root = mkTree({ "file.txt": "x" });
+  assert.deepEqual(listDirNames(path.join(root, "file.txt")), []);
+});
+
+test("listDirNames is DEFINED once (fs-walk.ts); both host checkers only import it (硬规则 4 推論三)", () => {
+  // A body-count over the real carriers, not an echo of the edit: if either checker re-grows its own
+  // copy the definer set grows and this goes red.
+  const scriptsDir = new URL("../scripts/", import.meta.url);
+  const definers = fs.readdirSync(scriptsDir)
+    .filter((f) => f.endsWith(".ts"))
+    .filter((f) => /(?:^|\n)\s*(?:export\s+)?function\s+listDirNames\b/.test(
+      fs.readFileSync(new URL(f, scriptsDir), "utf8")));
+  assert.deepEqual(definers, ["fs-walk.ts"]);
+  for (const checker of ["host-doctor.ts", "host-parity-check.ts"]) {
+    const src = fs.readFileSync(new URL(checker, scriptsDir), "utf8");
+    assert.ok(src.includes("import { listDirNames } from './fs-walk.ts'"), `${checker} must import it`);
+    // the old body's filter is the fingerprint of a re-grown copy
+    assert.equal(/e\.isDirectory\(\)\s*\|\|\s*e\.isSymbolicLink\(\)/.test(src), false,
+      `${checker} must not carry the private directory-name lister again`);
   }
 });
