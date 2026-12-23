@@ -97,24 +97,151 @@ export const REPORT_SYNTHESIZER_ROLE = "report-synthesizer";
 export const REPORT_MAP_REDUCE_JOB = "report-map-reduce";
 
 /**
- * The provenance record a report map/reduce ATTEMPT writes (GOAL-923 S2).
+ * The TRANSPORT a report map/reduce run's calls travel over (GOAL-923 S4b / AC-1045).
+ *
+ * ⛔ The transport is NOT the model and NOT the role: the model says WHICH weights answered, the
+ * role says WHO was launched, and the transport says HOW the calls were carried. Without it a
+ * replayed/injected run and a real Claude Code CLI run write byte-identical provenance — which is
+ * exactly the reading AC-1045 exists to make falsifiable.
+ *
+ * The two seam values are separate states, not one 「not claude-code」 bucket (硬规则 3b):
+ *   · `injected` — the run's answers came from a caller-injected {@link ModelCall} seam; NO
+ *     launcher process was even asked to carry anything.
+ *   · `replay`   — the production adapter DID run its per-shard host protocol, but the answers came
+ *     from an injected `spawn` (the launcher argv is real, the process behind it is a fixture).
+ *   · `unknown`  — nothing could be carried at all (e.g. the host could not be resolved). It is
+ *     only legal WITH a named `reason`; an unreasoned `unknown` reads like a reading (硬规则 3b).
+ */
+export type ReportTransport = "claude-code" | "injected" | "replay" | "unknown";
+
+/** The closed set a carrier's `transport` must belong to. */
+export const REPORT_TRANSPORTS: readonly ReportTransport[] = ["claude-code", "injected", "replay", "unknown"];
+
+/**
+ * The provenance record a report map/reduce RUN writes (GOAL-923 S2 + S4b, AC-1045).
  *
  * ⛔ Same contract as {@link SemanticJobProvenance}: `declaredModel: null` means **the launcher was
  * given no `--model` flag** (the launcher's own default applies), never 「unknown」. A caller that
  * could not resolve the role must fail closed BEFORE writing a record, not write an empty one.
+ *
+ * This is the TOP-LEVEL block of the run manifest: `job`/`role` say what the run is and who was
+ * launched, `declaredModel` is projected from the attempts that really ran (⛔ never from what the
+ * caller asked for), and `transport` says how the run's calls were carried.
  */
 export interface ReportJobProvenance {
   /** Always {@link REPORT_MAP_REDUCE_JOB} today — a field so the carrier is self-describing. */
   job: string;
-  /** The role the launcher was invoked with ({@link REPORT_SYNTHESIZER_ROLE}). */
+  /** The role the launcher was invoked with ({@link REPORT_SYNTHESIZER_ROLE} in production). */
   role: string;
-  /** The `--model` value in the argv the call really ran with (`null` ⇔ the flag was not emitted). */
+  /** The `--model` value in the argv the call really ran with (`null` ⇔ no call recorded one). */
   declaredModel: string | null;
+  /** How the run's calls were carried ({@link ReportTransport}). */
+  transport: ReportTransport;
+  /** Why a field could not be read. REQUIRED (non-empty) when `transport === "unknown"`. */
+  reason?: string | null;
 }
 
-/** Build the one provenance record a report map/reduce attempt writes to the run manifest. */
-export function reportJobProvenance(declaredModel: string | null, role: string = REPORT_SYNTHESIZER_ROLE): ReportJobProvenance {
-  return { job: REPORT_MAP_REDUCE_JOB, role, declaredModel };
+/** The provenance record both the run manifest and its per-role readers agree on. */
+export interface ReportJobProvenanceInput {
+  declaredModel: string | null;
+  role?: string;
+  transport?: ReportTransport;
+  reason?: string | null;
+}
+
+/**
+ * Build the one provenance record a report run writes to its manifest.
+ *
+ * `transport` defaults to `claude-code` for the same reason as {@link semanticJobProvenance}: the
+ * production caller IS the Claude Code CLI path, and a seam that answers otherwise must SAY so.
+ * ⛔ An `unknown` transport without a named reason is refused here — a value that means 「could not
+ * tell」 must never share a shape with a value that means 「told」 (硬规则 3b).
+ */
+export function reportJobProvenance(input: ReportJobProvenanceInput): ReportJobProvenance {
+  const transport: ReportTransport = input.transport ?? SEMANTIC_TRANSPORT_CLAUDE_CODE;
+  const reason = typeof input.reason === "string" && input.reason.trim() !== "" ? input.reason : null;
+  if (transport === "unknown" && reason === null) {
+    throw new Error(
+      `TRANSPORT_UNKNOWN_WITHOUT_REASON: the report map/reduce job "${REPORT_MAP_REDUCE_JOB}" cannot record transport "unknown" without naming why no transport carried its calls`,
+    );
+  }
+  return { job: REPORT_MAP_REDUCE_JOB, role: input.role ?? REPORT_SYNTHESIZER_ROLE, declaredModel: input.declaredModel, transport, reason };
+}
+
+/**
+ * HOW a report run's calls are carried, derived from the ONE fact that distinguishes the seams.
+ *
+ * `hostArgv === null` wins over an injected `spawn`: a host that could not be resolved carried
+ * NOTHING, so no seam can honestly claim the calls travelled over it. `options.call` wins over
+ * everything: an injected {@link ModelCall} never reaches the adapter at all.
+ */
+export function reportTransportFor(input: {
+  /** Was a whole model-call seam injected (`executeReportRun`'s `call`)? */
+  injected: boolean;
+  /** Was the adapter's process `spawn` injected (a replay)? */
+  spawn: unknown | null | undefined;
+  /** The resolved host argv (`null` ⇔ no host could be resolved). */
+  hostArgv: readonly string[] | null | undefined;
+}): { transport: ReportTransport; reason: string | null } {
+  if (input.injected) {
+    return { transport: "injected", reason: "the run's answers came from an injected model-call seam; no launcher process carried them" };
+  }
+  if (input.hostArgv === null) {
+    return { transport: "unknown", reason: "the report model host could not be resolved, so no transport carried any call of this run" };
+  }
+  if (input.spawn !== null && input.spawn !== undefined) {
+    return { transport: "replay", reason: "the run's answers came from an injected spawn seam (the launcher argv is real, the process behind it is not)" };
+  }
+  return { transport: SEMANTIC_TRANSPORT_CLAUDE_CODE, reason: null };
+}
+
+/**
+ * Roles that belong to OTHER jobs. A provenance record naming one of them for a batch job is a
+ * borrowed identity, not a reading: the report plane used to run under `task-worker`, which is why
+ * a ledger reader could not tell a synthesis call from a dispatched worker (GOAL-923 S2).
+ */
+export const BORROWED_JOB_ROLES: readonly string[] = ["meta-driver", "task-worker", "fix-worker"];
+
+/** The verdict `reportProvenanceVerdict` returns. `problems` NAMES every broken field. */
+export interface ReportProvenanceVerdict {
+  ok: boolean;
+  problems: string[];
+}
+
+/**
+ * THE ONE JUDGMENT over a report run's provenance block (AC-1045).
+ *
+ * It is exported rather than re-implemented per reader for the reason every shared judgment in this
+ * repo is: `goals/AC-1045-*.md`'s criterion asks the same question every round, and a second copy
+ * of the closed sets would let 「the carrier validates」 and 「the criterion passes」 drift apart
+ * (硬规则 5b). A borrowed role, a job outside the two batch jobs, an out-of-set transport or a
+ * reasonless `unknown` all make the verdict NOT ok — so a carrier that names the wrong role FAILS
+ * CLOSED instead of reading as a plausible provenance.
+ */
+export function reportProvenanceVerdict(provenance: unknown): ReportProvenanceVerdict {
+  const problems: string[] = [];
+  if (!provenance || typeof provenance !== "object" || Array.isArray(provenance)) {
+    return { ok: false, problems: ["no provenance block (the carrier records nothing about job/role/model/transport)"] };
+  }
+  const p = provenance as Partial<ReportJobProvenance> & { reason?: unknown };
+  for (const key of ["job", "role", "declaredModel", "transport"] as const) {
+    const value = p[key];
+    if (typeof value !== "string" || value.trim() === "") problems.push(`provenance.${key} is missing/empty`);
+  }
+  if (typeof p.job === "string" && p.job.trim() !== "" && p.job !== REPORT_MAP_REDUCE_JOB) {
+    problems.push(`job=${JSON.stringify(p.job)} is not the report job "${REPORT_MAP_REDUCE_JOB}"`);
+  }
+  if (typeof p.role === "string" && p.role.trim() !== "") {
+    if (BORROWED_JOB_ROLES.includes(p.role)) problems.push(`role=${JSON.stringify(p.role)} is a borrowed identity, not this job's own role`);
+    else if (p.role !== REPORT_SYNTHESIZER_ROLE) problems.push(`role=${JSON.stringify(p.role)} is not this job's own role "${REPORT_SYNTHESIZER_ROLE}"`);
+  }
+  if (typeof p.transport === "string" && p.transport.trim() !== "" && !REPORT_TRANSPORTS.includes(p.transport as ReportTransport)) {
+    problems.push(`transport=${JSON.stringify(p.transport)} is outside ${REPORT_TRANSPORTS.join("|")}`);
+  }
+  if (p.transport === "unknown" && !(typeof p.reason === "string" && p.reason.trim() !== "")) {
+    problems.push('transport=unknown carries no named reason');
+  }
+  return { ok: problems.length === 0, problems };
 }
 
 /**

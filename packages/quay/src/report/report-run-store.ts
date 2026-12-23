@@ -44,6 +44,7 @@ import type {
   SectionState,
 } from "./report-map-reduce.ts";
 import type { PlannerBudget, ReduceLevel, UnitSplit } from "./report-planner.ts";
+import type { ReportJobProvenance } from "../core/profile-roles.ts";
 
 export const REPORT_RUN_SCHEMA = "quay-report-run/v1";
 export const REPORT_DOC_SCHEMA = "quay-report/v1";
@@ -237,6 +238,17 @@ export interface RunManifest {
   durationMs: number | null;
   /** HOW this run synthesises (see `SynthesisPlan`). Absent on legacy manifests ⇒ deterministic. */
   synthesis: SynthesisPlan;
+  /**
+   * WHAT JOB THIS RUN IS, WHO WAS LAUNCHED FOR IT, WHICH MODEL THE ARGV DECLARED AND HOW THE CALLS
+   * WERE CARRIED (GOAL-923 / AC-1045).
+   *
+   * `null` means **this run carried no batch call** (the deterministic path) — the honest
+   * 「nothing recorded」, ⛔ never a block filled with a plausible role/model. ABSENT means the
+   * manifest was written before this field existed (硬规则 6: absence is not a value). The
+   * `declaredModel` of the live block is PROJECTED on every write from the attempts that really
+   * ran (`declaredModelsOf`), so 「what the carrier says」 cannot drift from 「what the argv was」.
+   */
+  provenance?: ReportJobProvenance | null;
   /** Every model-call attempt this run made (empty for a deterministic run). */
   modelCalls: ModelCallRecord[];
   /** How many times an executor has STARTED this run (1 at creation, bumped by every execution
@@ -389,6 +401,8 @@ export function createRunManifest(input: {
   now: () => Date;
   /** Defaults to DETERMINISTIC: a run nobody asked to synthesise makes zero model calls. */
   synthesis?: SynthesisPlan;
+  /** The run's provenance block when it will carry batch calls; `null`/omitted ⇔ deterministic. */
+  provenance?: ReportJobProvenance | null;
 }): RunManifest {
   const at = input.now().toISOString();
   return {
@@ -409,6 +423,7 @@ export function createRunManifest(input: {
     error: null,
     durationMs: null,
     synthesis: input.synthesis ?? DETERMINISTIC_SYNTHESIS,
+    provenance: input.provenance ?? null,
     modelCalls: [],
     executionAttempts: 1,
     executorPid: null,
@@ -417,9 +432,56 @@ export function createRunManifest(input: {
   };
 }
 
+/**
+ * The `--model` values this run's attempts REALLY ran with, de-duplicated and sorted.
+ *
+ * ⛔ Read from the attempt ledger, never from the synthesis plan: the plan says what the caller
+ * asked for, the ledger says what the launcher argv carried (the host reads it off its own argv —
+ * `report-model-host.ts#servedModelOf`'s sibling). A `null`/empty reading is not a model name and
+ * is dropped rather than recorded as one (硬规则 3b).
+ */
+export function declaredModelsOf(records: ReadonlyArray<Pick<ModelCallRecord, "declaredModel">>): string[] {
+  const seen = new Set<string>();
+  for (const record of records) {
+    const value = record?.declaredModel;
+    if (typeof value === "string" && value.trim() !== "") seen.add(value);
+  }
+  return [...seen].sort();
+}
+
+/**
+ * Project the run's provenance block onto what its OWN ledger records.
+ *
+ * `declaredModel` is the one field the manifest cannot know when the run is created: it is read by
+ * the per-shard host out of the launcher argv, so it only exists once an attempt has run. Deriving
+ * it here — on EVERY manifest write — keeps one reading for the whole file instead of a second
+ * writer that could disagree with the records.
+ *
+ *  · exactly one distinct `--model` value ⇒ that value;
+ *  · none (no call yet, or every attempt was a cache hit whose shard recorded none) ⇒ `null` + a
+ *    named reason, ⛔ never a substituted default;
+ *  · several ⇒ `null` + a reason that NAMES them (the run's attempts really did differ).
+ */
+export function projectRunProvenance(run: RunManifest): ReportJobProvenance | null {
+  const declared = run.provenance;
+  if (!declared || typeof declared !== "object" || Array.isArray(declared)) return null;
+  const models = declaredModelsOf(Array.isArray(run.modelCalls) ? run.modelCalls : []);
+  const declaredModel = models.length === 1 ? models[0] : null;
+  const projectedReason =
+    declaredModel !== null
+      ? declared.reason ?? null
+      : models.length === 0
+        ? "no attempt of this run recorded a --model value (the launcher's own default applies)"
+        : `this run's attempts ran with ${models.length} distinct --model values (${models.join(", ")}); no single value is recorded at the top level`;
+  return { ...declared, declaredModel, reason: projectedReason };
+}
+
 /** Write the manifest (atomic). The executor is its ONLY writer; cancellation is a separate fact. */
 export function writeRun(root: string, run: RunManifest): { path: string } {
   const file = runFilePath(root, run.runId);
+  // A manifest that never had the field keeps not having it (硬规则 6: absence ≠ recorded value) —
+  // only a run that DECLARED a transport gets its `declaredModel` projected onto the carrier.
+  if (run.provenance !== undefined) run.provenance = projectRunProvenance(run);
   writeJsonAtomic(file, { ...run, updatedAt: new Date().toISOString() });
   return { path: file };
 }

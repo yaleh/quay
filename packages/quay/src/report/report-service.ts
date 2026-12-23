@@ -30,7 +30,7 @@ import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-
 import { buildReportUnits, deterministicExecute, executeWithModel, REPORT_CANCELLED_MESSAGE, verifyClaims, type BuiltUnits, type CitationVerification, type ModelCall, type ReportCoverage, type ReportItem, type ReportTaskRow, type SectionItem } from "./report-map-reduce.ts";
 import { assessLatestEligibility, createRunManifest, computeReportId, DETERMINISTIC_SYNTHESIS, danglingStartedPhase, emptyProgress, executorAlive, isCancelRequested, makeRunId, readReport, readRun, resumedFromPhaseOf, RUN_STEPS, tokenReading, writeLatest, writeReport, writeRun, type ContractVersions, type ModelCallRecord, type ReportDocument, type RunManifest, type RunRecovery, type RunStep, type SynthesisPlan, type TokenReading } from "./report-run-store.ts";
 import { createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
-import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
+import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE, reportJobProvenance, reportTransportFor } from "../core/profile-roles.ts";
 import { resolveExtractionNamespace } from "./report-namespace.ts";
 import type { ExtractionNamespace, NamespaceResolution } from "./report-namespace.ts";
 import { buildGoalCarrier, writeGoalCarrier } from "./report-goal-carrier.ts";
@@ -381,8 +381,39 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       );
     }
     let modelCall: ModelCall | null = options.call ?? null;
+    // ── THE RUN'S OWN PROVENANCE IS WRITTEN BEFORE ANY CALL IS SPENT (GOAL-923 / AC-1045) ──────
+    // job/role/transport are knowable HERE — the seam is chosen here — so they are persisted before
+    // the first call: a run killed mid-map still says what it was and how its calls were carried.
+    // `declaredModel` is the one field that cannot be known yet (the per-shard host reads it off the
+    // launcher argv), so it starts `null` and is PROJECTED on every manifest write from the attempt
+    // ledger (`report-run-store.ts#projectRunProvenance`) — one reading, no second writer.
+    // ⛔ A deterministic run keeps `provenance:null`: it carries no batch call, and minting a block
+    // with a plausible role/model would be fabrication (硬规则 3b).
+    const injectedCall = options.call !== null && options.call !== undefined;
+    const host = injectedCall
+      ? null
+      : options.hostArgv !== undefined
+        ? { argv: options.hostArgv, reason: options.hostArgv === null ? "the report model host is not available (explicit null)" : null }
+        : resolveReportModelHostArgv();
+    if (wantModel) {
+      const transportRead = reportTransportFor({ injected: injectedCall, spawn: options.spawn ?? null, hostArgv: host ? host.argv : undefined });
+      run.provenance = reportJobProvenance({
+        declaredModel: null,
+        // The plan's OWN declaration is recorded unchanged (⛔ no substitution: the guard above is
+        // what refuses a model run that cannot name one; an injected seam records this job's role
+        // because that is the identity the job owns, while its `transport:"injected"` says no
+        // launcher was ever asked to carry it).
+        role: synthesisPlan.role ?? REPORT_SYNTHESIZER_ROLE,
+        transport: transportRead.transport,
+        reason: transportRead.reason,
+      });
+      writeRun(root, run);
+    }
     if (!modelCall) {
-      const host = options.hostArgv !== undefined ? { argv: options.hostArgv, reason: options.hostArgv === null ? "the report model host is not available (explicit null)" : null } : resolveReportModelHostArgv();
+      // `modelCall` is null ⇔ no seam was injected ⇒ the transport read above took the adapter
+      // branch and `host` was resolved (a host that could not be resolved is `argv:null`, which the
+      // adapter turns into a named failure — it is NOT "no host object").
+      const resolvedHost = host ?? { argv: null, reason: "no report model host was resolved for this run" };
       // A record is flushed to the manifest IMMEDIATELY when it is a failure/reuse (the two states a
       // resume reader needs) and every 20 ok-records (so a long run does not rewrite a growing
       // manifest thousands of times). Phase boundaries always flush.
@@ -390,8 +421,8 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       const created = createReportModelCall({
         root,
         snapshotId: snapshot.snapshotId,
-        hostArgv: host.argv,
-        hostUnavailableReason: host.reason,
+        hostArgv: resolvedHost.argv,
+        hostUnavailableReason: resolvedHost.reason,
         // The plan's OWN declaration is passed through unchanged (⛔ no `?? default` here: that is
         // the substitution the guard above exists to reject). `null` is impossible past the guard.
         role: synthesisPlan.role ?? REPORT_SYNTHESIZER_ROLE,
