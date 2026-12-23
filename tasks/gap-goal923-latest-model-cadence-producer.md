@@ -115,27 +115,8 @@ treeSha: 7243fef6d44894b8bd84a0afae627f6ef7141faa   (2026-12-23T13:05:49Z)
 
 ## Blocker
 
-**2026-12-23T15:06:48.294Z — worker 未落地（exited-not-landed）**
+**2026-12-23T15:29:42.690Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=scoped-gate: scoped check: run_checker "checked-in-write-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-goal923-latest-model-cadence-producer/plugin/scripts/checked-in-write-check.ts" --changed --root "/data/home/yale/work/quay-worktrees/gap-goal923-latest-model-cadence-producer"
-test-impl-census: checked 1257 test files · clean 1257 · impl-deleted 0
-TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
-  [排除-temporal] tasks/gap-unchecked-item-multiline-annotation.md:60 target=develop forward=develop - 多行 item，首行有 after-landing 短语（“落地后/合入 develop 后”），**全条无注解** ⇒ 仍 `hit`（fail-closed 不放松）。
-test-isolation-check — 1257 glob file(s), 16 current violation(s) [fixed-path-write=7 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
-PASS: all 16 violation(s) are baselined in plugin/test-isolation-violations.txt; the list can only get SHORTER (no additions, no growth, no stale entries).
-PASS: no checked-in-tree writes: 2226 write-verb call(s) across 1 executed input(s), 0 inside the tree — delta against develop (1 of 3 delta path(s) judged; unchanged test files are NOT judged by --changed)
-declaration readings: {"ok":{"modelWindow":"enabled","modelIntervalMinutes":360,"modelLimits":{"timeoutMs":900000,"retries":2,"maxTurns":4}},"auto":{"interval":720,"limits":null},"tooSlow":"FAIL-CLOSED: .quay/config.yml: 'loop.report_refresh.model_interval' is 1440m, LARGER than the section's own interval (720m) — the formal latest could then fall beyond 2× the declared interval; refuse by name instead of clamping","belowFloor":"FAIL-CLOSED: .quay/config.yml: 'loop.report_refresh.model_interval' is 10m, below the 60m floor — a model round spends real launcher calls and is refused, not rounded","badLimit":"FAIL-CLOSED: .quay/config.yml: 'loop.report_refresh.model_retries' requires an integer >= 0 (got -1)"}
-✖ AC1-② — an in-flight model run with a live executor prepares ZERO new runs and records not-evaluated:running (4.138103ms)
-✖ AC2-① — a model round that claims the promotion while latest.json names another run exits 1 (158.714679ms)
-✖ AC2-③ — a model run whose provenance.transport is missing is not counted as a fresh latest (178.80699ms)
-✖ AC4-① — fresh (moved:true+age) and frozen (moved:false+reasons+age/threshold) are distinguishable (239.390083ms)
-ℹ fail 4
-✖ failing tests:
-✖ AC1-② — an in-flight model run with a live executor prepares ZERO new runs and records not-evaluated:running (4.138103ms)
-✖ AC2-① — a model round that claims the promotion while latest.json names another run exits 1 (158.714679ms)
-  AssertionError [ERR_ASSERTION]: default path must exit 0 on a healthy promotion; got 1: file:///data/home/yale/work/quay-worktrees/gap-goal923-latest-model-cadence-producer/plugin/scripts/report-refresh-routine.ts:1108
-    actual: 1,
-    expected: 0,
-✖ AC2-③ — a model run whose provenance.transport is missing is not counted as a fresh latest (178.80699ms)
-✖ AC4-① — fresh (moved:true+age) and frozen (moved:false+reasons+age/threshold) are distinguishable (239.390083ms)
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: quality-gate-driver.ts must exit 0 (declared interval_ms=1 must not be replaced by a 30s literal); stderr tail: dence-producer/plugin/scripts/quality-gate-driver.ts:4950:41) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/quality-gate-driver.test.mjs,plugin/test/driver-config.test.mjs,plugin/test/driver-config.test.mjs,plugin/test/probe-routine.test.mjs,plugin/test/probe-routine.test.mjs changed=-]
 - run_id：wk-prod-anchor
+- session_id：baa13664-aa0e-4eb5-9b7d-f3b2d05df9c3
