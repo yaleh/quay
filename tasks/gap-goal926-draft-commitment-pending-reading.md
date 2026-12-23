@@ -162,3 +162,11 @@ $ bash scripts/test.sh --for-task gap-goal926-draft-commitment-pending-reading -
 - plugin/scripts/goal-driver.ts
 - plugin/test/goal-driver-draft-commitment-reading.test.mjs (new)
 - tasks/gap-goal926-draft-commitment-pending-reading.md
+
+## Blocker
+
+**2026-12-23T22:02:09.555Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 裸 `=== "done"` 比较必须为 0 处，实际 2 处 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/goal-ac-carrier-gate.test.mjs,plugin/test/goal-ac-carrier-gate.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：3da38a83-3391-4808-983e-63eac5e94cc0
