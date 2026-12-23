@@ -42,4 +42,5 @@ Cross-project Quay dogfooding round `cpd-899764-1797985132659-ievna9` read the r
 
 ## Touches
 - `plugin/scripts/coldstart-warmup-carrier.ts`
+- `plugin/test/coldstart-warmup-carrier.test.mjs`
 - `tasks/gap-cross-project-dogfood-quay-self-usage-c2-ievna9.md`
