@@ -1184,8 +1184,14 @@ export async function assessModelTerminalRun(args: {
   }
 
   // ── AC2-①: a promotion CLAIM the pointer does not carry is a named failure ────────────────────
-  const claimedMoved = env[DRILL_CLAIM_MOVED_ENV] === "1" ? true : moved === true;
-  if (claimedMoved && !pointedAtRun) {
+  // A run whose `moved:true` was superseded by a LATER write (`latest.json` moved after this run's
+  // own manifest was written) is history, not a lie — it reads `stale:superseded`. The DRILL makes
+  // the producer ASSERT the claim with no freshness basis, so the cross-check must fire even when a
+  // later pointer exists: that is the arm the negative control exists for.
+  const superseded = moved === true && !pointedAtRun && pointerAfterRun;
+  const drillClaim = env[DRILL_CLAIM_MOVED_ENV] === "1";
+  const claimedMoved = drillClaim || moved === true;
+  if (claimedMoved && !pointedAtRun && (drillClaim || !superseded)) {
     const pointer = latest?.state === "ok" ? `names ${JSON.stringify(latestRunId)}` : `is ${String(latest?.state ?? "unreadable")} (${latest?.reason ?? "no reason recorded"})`;
     return modelReading({
       state: "failed",
@@ -1215,7 +1221,6 @@ export async function assessModelTerminalRun(args: {
     pointedAtRun &&
     transport !== null &&
     thresholdMet === true;
-  const superseded = moved === true && !pointedAtRun && pointerAfterRun;
   if (fresh) {
     return modelReading({
       state: "verified",
