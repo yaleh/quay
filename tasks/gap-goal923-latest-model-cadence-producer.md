@@ -112,3 +112,30 @@ treeSha: 7243fef6d44894b8bd84a0afae627f6ef7141faa   (2026-12-23T13:05:49Z)
 1. 模型窗口按 Proposal 使用 `DEFAULT_MODEL_LIMITS` 作为**基线**，但本 workspace 的模型轮墙钟实测（12-21 run：p50=253s、p90=414s、max=766s，均高于默认 `timeoutMs=300000`）证明基线不足以跑完；因此 `.quay/config.yml`（gitignored 工作区状态，操作者声明，不是代码里的数字）声明了 `model_timeout_ms: 900000 / model_max_turns: 4 / model_retries: 2 / model_concurrency: 4 / model_max_wall_ms: 7200000`，与 12-21 成功的真实 run 逐项一致。代码里 ⛔ 未硬编码任何数值。
 2. 同一份 config 声明了 `loop.semantic_warmup.served_model: v4.1flash`（模型窗口对未声明的 namespace 按名拒绝，⛔ 不填默认值）。
 3. 运行环境提示：live quality driver 读的是主检出**合并前**的代码；本分支落地 + 主检出同步 develop 后，driver 才会自动按周期跑 model 窗口（本任务的 AC3 是由 routine 自己的 CLI 入口驱动的真实轮，不是 driver 轮）。
+
+## Blocker
+
+**2026-12-23T15:06:48.294Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=scoped-gate: scoped check: run_checker "checked-in-write-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-goal923-latest-model-cadence-producer/plugin/scripts/checked-in-write-check.ts" --changed --root "/data/home/yale/work/quay-worktrees/gap-goal923-latest-model-cadence-producer"
+test-impl-census: checked 1257 test files · clean 1257 · impl-deleted 0
+TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
+  [排除-temporal] tasks/gap-unchecked-item-multiline-annotation.md:60 target=develop forward=develop - 多行 item，首行有 after-landing 短语（“落地后/合入 develop 后”），**全条无注解** ⇒ 仍 `hit`（fail-closed 不放松）。
+test-isolation-check — 1257 glob file(s), 16 current violation(s) [fixed-path-write=7 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
+PASS: all 16 violation(s) are baselined in plugin/test-isolation-violations.txt; the list can only get SHORTER (no additions, no growth, no stale entries).
+PASS: no checked-in-tree writes: 2226 write-verb call(s) across 1 executed input(s), 0 inside the tree — delta against develop (1 of 3 delta path(s) judged; unchanged test files are NOT judged by --changed)
+declaration readings: {"ok":{"modelWindow":"enabled","modelIntervalMinutes":360,"modelLimits":{"timeoutMs":900000,"retries":2,"maxTurns":4}},"auto":{"interval":720,"limits":null},"tooSlow":"FAIL-CLOSED: .quay/config.yml: 'loop.report_refresh.model_interval' is 1440m, LARGER than the section's own interval (720m) — the formal latest could then fall beyond 2× the declared interval; refuse by name instead of clamping","belowFloor":"FAIL-CLOSED: .quay/config.yml: 'loop.report_refresh.model_interval' is 10m, below the 60m floor — a model round spends real launcher calls and is refused, not rounded","badLimit":"FAIL-CLOSED: .quay/config.yml: 'loop.report_refresh.model_retries' requires an integer >= 0 (got -1)"}
+✖ AC1-② — an in-flight model run with a live executor prepares ZERO new runs and records not-evaluated:running (4.138103ms)
+✖ AC2-① — a model round that claims the promotion while latest.json names another run exits 1 (158.714679ms)
+✖ AC2-③ — a model run whose provenance.transport is missing is not counted as a fresh latest (178.80699ms)
+✖ AC4-① — fresh (moved:true+age) and frozen (moved:false+reasons+age/threshold) are distinguishable (239.390083ms)
+ℹ fail 4
+✖ failing tests:
+✖ AC1-② — an in-flight model run with a live executor prepares ZERO new runs and records not-evaluated:running (4.138103ms)
+✖ AC2-① — a model round that claims the promotion while latest.json names another run exits 1 (158.714679ms)
+  AssertionError [ERR_ASSERTION]: default path must exit 0 on a healthy promotion; got 1: file:///data/home/yale/work/quay-worktrees/gap-goal923-latest-model-cadence-producer/plugin/scripts/report-refresh-routine.ts:1108
+    actual: 1,
+    expected: 0,
+✖ AC2-③ — a model run whose provenance.transport is missing is not counted as a fresh latest (178.80699ms)
+✖ AC4-① — fresh (moved:true+age) and frozen (moved:false+reasons+age/threshold) are distinguishable (239.390083ms)
+- run_id：wk-prod-anchor
