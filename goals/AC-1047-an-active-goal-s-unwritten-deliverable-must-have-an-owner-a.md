@@ -3,7 +3,7 @@ id: AC-1047
 title: "An ACTIVE goal's unwritten deliverable must have an owner: a draft AC
   whose criterion names an artifact absent from the canonical checkout, and
   which no todo/ready task carries under goal_ac, must not sit invisible"
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: |-
@@ -98,6 +98,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-23T17:23:29.591Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
