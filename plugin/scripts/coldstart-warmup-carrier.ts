@@ -366,6 +366,9 @@ export interface ColdstartCarrier {
       name: string;
       root: string;
       kind: "generated-fixture" | "operator-supplied";
+      /** The MEASURED five fields behind `kind` (⛔ never derived from the argument count). `null`
+       *  ⇔ this row is a generated fixture — there is nothing about that root to recompute. */
+      evidence: RealWorkspaceEvidence | null;
       frozen: number | null;
       covered: number | null;
       remainingEligible: number | null;
@@ -431,12 +434,42 @@ export interface ColdstartResult {
   error: string | null;
 }
 
+/** THE FIVE FIELDS a `kind:"operator-supplied"` row carries, each a DIRECT reading of the root.
+ *  A third party re-runs `loadConfig`, counts `*.md` in the resolved tasks dir, and re-reads the
+ *  store through the Provider ABI and must get these values back field by field. ⛔ Nothing here is
+ *  derived from how many `--workspace` arguments arrived (that was the defect: `options.workspaces
+ *  .length >= 2 ? "operator-supplied" : …` labelled ANY directory). */
+export interface RealWorkspaceEvidence {
+  /** `<root>/.quay/config.yml` exists, is readable, and `loadConfig(root)` resolves THAT file. */
+  configPresent: boolean;
+  /** The enabled provider's `tasks_dir`, resolved against the workspace root (absolute). */
+  providerTasksDir: string | null;
+  /** That resolved dir is INSIDE `<root>` — a store pointing at another project is not this root's. */
+  tasksDirInsideRoot: boolean;
+  /** `*.md` files in the resolved tasks dir (the store's own material, ≥1 required). */
+  taskCount: number | null;
+  /** `fs.realpathSync(root)` — the resolved identity the scratch check and comparison use. */
+  realRoot: string | null;
+}
+
+/** The VERDICT of `verifyRealWorkspaceRoot`: `kind` is given ONLY by `ok`, never by an input shape. */
+export interface RealWorkspaceVerification {
+  ok: boolean;
+  kind: "operator-supplied" | "generated-fixture";
+  evidence: RealWorkspaceEvidence;
+  /** The ONE failing clause, named (`null` ⇔ `ok:true`). A refused root is never silently dropped. */
+  reason: string | null;
+}
+
 export interface ColdstartOptions {
   /** The workspace whose `.quay/` receives the carrier (default cwd). */
   root: string;
   outFile?: string;
   workDir?: string;
-  /** Operator-supplied workspace roots for the PRODUCTION arm (default: generated fixtures). */
+  /** Operator-supplied workspace roots for the PRODUCTION arm (default: generated fixtures).
+   *  Each root is VERIFIED before it is used (`verifyRealWorkspaceRoot`); a root that does not
+   *  verify refuses the WHOLE declared set and the carrier names it in `warmup.reasons` — ⛔ the
+   *  `operator-supplied` label is never derived from this array's length. */
   workspaces?: string[];
   batchSize?: number;
   concurrencies?: number[];
@@ -498,7 +531,7 @@ function fixtureBody(taskId: string, index: number): string {
  *  native provider), the source workspace's `.quay/profiles.yml` (so the coordinator resolves a
  *  launcher exactly as it would for a real project), and `tasks/*.md` with `sections` mapped
  *  sections in total (4 per task, plan-shape). */
-function writeFixtureWorkspace(opts: {
+export function writeFixtureWorkspace(opts: {
   root: string;
   sourceRoot: string;
   sections: number;
@@ -1041,6 +1074,128 @@ async function readWorkspaceTasksThroughProvider(root: string): Promise<TaskLike
   }
 }
 
+// ── ONE supplied root: is it a REAL project root? (the producer-side measurement) ──────────────
+/** Decide whether `root` is a real project root — and say WHICH clause failed when it is not.
+ *
+ *  THE DEFECT THIS REPLACES: `kind` used to be `options.workspaces.length >= 2 ? "operator-supplied"
+ *  : "generated-fixture"` — a label derived from the ARGUMENT COUNT. Any two directories, including
+ *  ones with an empty `tasks/`, were then written as `operator-supplied`, so a criterion reading
+ *  `warmup.workspaces[].kind` could not tell a real workspace from a directory-shaped one (硬规则 4:
+ *  a value derived from the input's shape is not a measurement; 硬规则 3b: 「could not read it」 must
+ *  never wear the passing shape).
+ *
+ *  ALL FIVE must hold; the first failing clause is returned by name (⛔ no silent drop, ⛔ no mixed
+ *  1-real-1-fake group — the caller refuses the WHOLE declared set on any failure):
+ *    ① `<root>/.quay/config.yml` readable AND `loadConfig(root)` resolves exactly that file (a root
+ *       without its own config is not a workspace — upward search must not borrow a parent's);
+ *    ② the enabled provider's `tasks_dir` resolves INSIDE `<root>` (a store pointing at another
+ *       project is not this root's material);
+ *    ③ that dir exists and holds ≥1 task file (an empty store has nothing to warm);
+ *    ④ `realpath(root)` is NOT inside this carrier's own `.quay/coldstart/` scratch (a fixture the
+ *       carrier itself wrote must never be labelled as an operator's real project);
+ *    ⑤ the Provider ABI really reads ≥1 task from it (the strongest clause: the store is not just
+ *       shaped like one).
+ *
+ *  `readTasks` is the SAME seam the coordinator's read uses (default: the Provider ABI read), so a
+ *  caller that injects the producer's task read does not get a differently-judged verification. */
+export async function verifyRealWorkspaceRoot(
+  root: string,
+  opts: { scratchDir?: string; readTasks?: (root: string) => Promise<TaskLike[]> } = {},
+): Promise<RealWorkspaceVerification> {
+  const requested = path.resolve(root);
+  const refuse = (reason: string, evidence: Partial<RealWorkspaceEvidence> = {}): RealWorkspaceVerification => ({
+    ok: false,
+    kind: "generated-fixture",
+    evidence: {
+      configPresent: evidence.configPresent ?? false,
+      providerTasksDir: evidence.providerTasksDir ?? null,
+      tasksDirInsideRoot: evidence.tasksDirInsideRoot ?? false,
+      taskCount: evidence.taskCount ?? null,
+      realRoot: evidence.realRoot ?? null,
+    },
+    reason: `${requested}: ${reason}`,
+  });
+
+  let realRoot: string;
+  try {
+    realRoot = fs.realpathSync(requested);
+  } catch (e) {
+    return refuse(`root cannot be resolved — ${(e as Error).message}`);
+  }
+
+  // ① the root carries ITS OWN workspace config (the upward search must not find a parent's).
+  const configPath = path.join(requested, ".quay", "config.yml");
+  if (!fs.existsSync(configPath)) return refuse("no <root>/.quay/config.yml — a bare directory is not a workspace", { realRoot });
+  try { fs.readFileSync(configPath, "utf8"); } catch (e) {
+    return refuse(`<root>/.quay/config.yml cannot be read — ${(e as Error).message}`, { realRoot });
+  }
+  let cfg: { config: Record<string, unknown>; configPath: string; workspaceRoot: string };
+  let provider: { tasks_dir?: unknown };
+  try {
+    const { loadConfig, activeProvider } = await import("../../packages/quay/src/config.ts");
+    cfg = loadConfig(requested) as typeof cfg;
+    if (path.resolve(cfg.configPath) !== path.resolve(configPath)) {
+      return refuse(`loadConfig resolved ${cfg.configPath} instead of this root's own .quay/config.yml`, { realRoot, configPresent: true });
+    }
+    provider = activeProvider(cfg, undefined) as { tasks_dir?: unknown };
+  } catch (e) {
+    return refuse(`the workspace config is not usable — ${(e as Error).message}`, { realRoot, configPresent: true });
+  }
+
+  // ② the enabled provider's store lives INSIDE this root (relative to the workspace root).
+  const tasksDir = path.resolve(
+    cfg.workspaceRoot,
+    typeof provider.tasks_dir === "string" && provider.tasks_dir.trim() !== "" ? provider.tasks_dir : path.join("tasks"),
+  );
+  let tasksDirInsideRoot: boolean;
+  try {
+    const realTasks = fs.realpathSync(tasksDir);
+    tasksDirInsideRoot = realTasks === realRoot || realTasks.startsWith(realRoot + path.sep);
+  } catch {
+    tasksDirInsideRoot = tasksDir.startsWith(path.resolve(cfg.workspaceRoot) + path.sep);
+  }
+  if (!tasksDirInsideRoot) {
+    return refuse(`the enabled provider's tasks_dir resolves OUTSIDE the root (${tasksDir}) — not this project's store`, { realRoot, configPresent: true, providerTasksDir: tasksDir });
+  }
+
+  // ③ the store holds material (an empty `tasks/` proves nothing can be warmed).
+  let taskCount: number;
+  try {
+    taskCount = fs.readdirSync(tasksDir).filter((name) => name.endsWith(".md")).length;
+  } catch (e) {
+    return refuse(`the resolved tasks dir cannot be read — ${(e as Error).message}`, { realRoot, configPresent: true, providerTasksDir: tasksDir, tasksDirInsideRoot: true });
+  }
+  if (taskCount < 1) {
+    return refuse(`the resolved tasks dir holds no task files (${tasksDir}) — nothing to warm`, { realRoot, configPresent: true, providerTasksDir: tasksDir, tasksDirInsideRoot: true, taskCount });
+  }
+
+  // ④ a root inside the carrier's own scratch is a fixture the carrier wrote, never an operator's.
+  //    The scratch is `<carrierWorkspaceRoot>/.quay/coldstart` (the caller may name another one).
+  const carrierRoot = path.dirname(path.dirname(configPath));
+  const scratch = path.resolve(opts.scratchDir ?? path.join(carrierRoot, ".quay", "coldstart"));
+  if (realRoot === scratch || realRoot.startsWith(scratch + path.sep)) {
+    return refuse(`the root is inside the carrier's own .quay/coldstart scratch (${scratch}) — a generated fixture cannot be labelled operator-supplied`, { realRoot, configPresent: true, providerTasksDir: tasksDir, tasksDirInsideRoot: true, taskCount });
+  }
+
+  // ⑤ the Provider ABI really reads tasks from it (the strongest clause; a seam is honoured).
+  const readTasks = opts.readTasks ?? readWorkspaceTasksThroughProvider;
+  try {
+    const tasks = await readTasks(requested);
+    if (!Array.isArray(tasks) || tasks.length < 1) {
+      return refuse("the Provider ABI read returned no tasks — the store is only shaped like one", { realRoot, configPresent: true, providerTasksDir: tasksDir, tasksDirInsideRoot: true, taskCount });
+    }
+  } catch (e) {
+    return refuse(`the Provider ABI read failed — ${(e as Error).message}`, { realRoot, configPresent: true, providerTasksDir: tasksDir, tasksDirInsideRoot: true, taskCount });
+  }
+
+  return {
+    ok: true,
+    kind: "operator-supplied",
+    evidence: { configPresent: true, providerTasksDir: tasksDir, tasksDirInsideRoot: true, taskCount, realRoot },
+    reason: null,
+  };
+}
+
 // ── one coordinated run: invoked once or more (the second invocation IS the resume) ─────────
 /** One invocation of the coordinator over the SAME host-level run. The production arm's first
  *  invocation carries `maxRounds: 1`, which the drain honours as an INTERRUPTION (the run stays
@@ -1202,6 +1357,9 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
     let latestRunId: string | null = null;
     let formal: ColdstartCarrier["report"] | null = null;
     let fairnessSource: ColdstartRunReading | null = null;
+    // The VERIFIED supplied roots' evidence, keyed by BOTH the requested path and the `realpath`
+    // the run carrier names — the warmup rows read it back (empty ⇔ fixtures ran).
+    const suppliedVerifications = new Map<string, RealWorkspaceVerification>();
     let restart: ColdstartCarrier["warmup"]["restart"] = {
       runId: null,
       completedBeforeResume: 0,
@@ -1216,10 +1374,35 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
     if (runProduction) {
       const armDir = path.join(workDir, "production");
       fs.rmSync(armDir, { recursive: true, force: true });
-      const supplied = options.workspaces ?? [];
-      const productionConcurrency = Math.max(1, Math.trunc(options.productionConcurrency ?? (supplied.length >= 2 ? (concurrencies[0] ?? 4) : 2)));
-      const workspaces = supplied.length >= 2
-        ? supplied.map((wsRoot, i) => ({ name: `supplied-${i + 1}`, root: path.resolve(wsRoot) }))
+      const supplied = (options.workspaces ?? []).map((wsRoot) => path.resolve(wsRoot));
+      // ── EVERY supplied root must VERIFY, or the WHOLE declared set is refused ──────────────
+      // `kind:"operator-supplied"` is a MEASUREMENT of the root (its own config / store inside it /
+      // material / not-our-scratch / Provider read), ⛔ never `supplied.length >= 2`. A refused root
+      // refuses the group: ⛔ no silent drop, ⛔ no 1-real-1-fake mixed run — the arm falls back to
+      // the fixture twins, and every refusal is NAMED in `warmup.reasons`.
+      const verdicts: RealWorkspaceVerification[] = [];
+      if (supplied.length >= 2) {
+        for (const wsRoot of supplied) {
+          verdicts.push(await verifyRealWorkspaceRoot(wsRoot, { scratchDir: workDir, readTasks }));
+        }
+      }
+      const refused = verdicts.filter((v) => !v.ok);
+      const useSupplied = supplied.length >= 2 && refused.length === 0;
+      if (supplied.length === 1) {
+        reasons.push(`supplied workspace roots: only 1 root was supplied (${supplied[0]}); a multi-workspace reading needs >= 2 real project roots — fixtures only`);
+      } else if (refused.length > 0) {
+        for (const v of refused) reasons.push(`supplied workspace root ${v.reason}`);
+      }
+      // (supplied.length === 0 is the DECLARED fixture default, not a refused reading.)
+      if (useSupplied) {
+        for (let i = 0; i < verdicts.length; i += 1) {
+          suppliedVerifications.set(supplied[i], verdicts[i]);
+          if (verdicts[i].evidence.realRoot !== null) suppliedVerifications.set(path.resolve(verdicts[i].evidence.realRoot), verdicts[i]);
+        }
+      }
+      const productionConcurrency = Math.max(1, Math.trunc(options.productionConcurrency ?? (useSupplied ? (concurrencies[0] ?? 4) : 2)));
+      const workspaces = useSupplied
+        ? supplied.map((wsRoot, i) => ({ name: `supplied-${i + 1}`, root: wsRoot }))
         : ["a", "b"].map((suffix) => {
           const wsRoot = path.join(armDir, `ws-${suffix}`);
           writeFixtureWorkspace({ root: wsRoot, sourceRoot: root, sections: productionSections, label: `ps${suffix}`, maxConcurrency: productionConcurrency });
@@ -1568,7 +1751,7 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
         workspacesPerRun: coverageWorkspaces.length,
         scale: { callSource: "controlled-drain", sectionsPerWorkspace: runScale ? scaleSections : null },
         production: productionRun
-          ? { callSource: productionRun.callSource, concurrency: productionRun.concurrency, sectionsPerWorkspace: options.workspaces && options.workspaces.length >= 2 ? null : productionSections }
+          ? { callSource: productionRun.callSource, concurrency: productionRun.concurrency, sectionsPerWorkspace: suppliedVerifications.size > 0 ? null : productionSections }
           : null,
       },
       warmup: {
@@ -1577,16 +1760,23 @@ export async function runColdstartCarrier(options: ColdstartOptions): Promise<Co
         fairnessVerified,
         restartVerified,
         reasons: [...new Set(reasons)],
-        workspaces: coverageWorkspaces.map((ws) => ({
-          name: ws.name,
-          root: ws.root,
-          kind: options.workspaces && options.workspaces.length >= 2 ? "operator-supplied" : "generated-fixture",
-          frozen: ws.eligible,
-          covered: ws.covered,
-          remainingEligible: ws.remainingEligible,
-          calls: ws.calls,
-          coverageComplete: ws.coverageComplete,
-        })),
+        workspaces: coverageWorkspaces.map((ws) => {
+          // `kind` + `evidence` come from the VERIFICATION of this very root, ⛔ never from the
+          // number of `--workspace` arguments. A row whose root was not verified is a fixture.
+          const verdict = suppliedVerifications.get(path.resolve(ws.root)) ?? null;
+          const verified = verdict !== null && verdict.ok === true;
+          return {
+            name: ws.name,
+            root: ws.root,
+            kind: verified ? ("operator-supplied" as const) : ("generated-fixture" as const),
+            evidence: verified && verdict !== null ? verdict.evidence : null,
+            frozen: ws.eligible,
+            covered: ws.covered,
+            remainingEligible: ws.remainingEligible,
+            calls: ws.calls,
+            coverageComplete: ws.coverageComplete,
+          };
+        }),
         fairness,
         restart,
       },
