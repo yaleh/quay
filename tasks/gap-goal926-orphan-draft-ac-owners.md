@@ -4,7 +4,7 @@ title: AC-1047 的判据在权威 store 上 exit 1：GOAL-926 六条点名载体
   AC（AC-1033/1037/1038/1039/1040/1041）零 todo/ready 任务以 goal_ac 承接 ⇒ 为每条立一个 todo
   执行载体（goal_ac 精确指向该 AC、DoD 要求其点名载体落地执行且该 AC criterion exit 0），使判据 exit 0 并打印
   judged set
-status: todo
+status: ready
 labels:
   - gap
   - goal-sufficiency
