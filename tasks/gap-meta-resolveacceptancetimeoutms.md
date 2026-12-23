@@ -83,6 +83,12 @@ AC-1050 is achieved but reads fail: AC-987 measures 56,093ms against a declared 
 - `tasks/gap-meta-resolveacceptancetimeoutms.md`
 
 ## Evidence
-- 改前：`quay goal gate AC-1050 --root /data/home/yale/work/quay` → exit 1, `UNMET: AC-987 measured 56092.983165ms against a declared timeoutMs of 90000ms (under 40% headroom)`
-- 改后：同一条命令 → exit 0, `acceptance passed (exit 0)`；AC-987 判据输出 `{"measuredMs":56093,"declaredTimeoutMs":120000,"ac1050":"green"}`
-- 记录写法：`quay goal write AC-987 --timeout-ms 120000`（goal store ABI，provider 自己提交 `goals: AC-987 field:timeoutMs by cli:<pid>`）——⛔ 未手改 `goals/*.md`
+- 判据实跑（canonical root）：`quay gate gap-meta-resolveacceptancetimeoutms` → PASS（exit 0）。
+- 改前读数：`quay goal gate AC-1050` → exit 1，`UNMET: AC-987 measured 56092.983165ms against a declared timeoutMs of 90000ms (under 40% headroom)`。
+- 改后读数：同一条命令 → exit 0，`acceptance passed (exit 0)`；AC-987 判据输出 `{"measuredMs":56259,"declaredTimeoutMs":120000,"ac1050":"green"}`。
+- 判据能取假（三臂，跑在 `/tmp/falsify-root` 的一次性 root：`git init` + 复制 `goals/` 与 `.quay/gate-events.jsonl` + 软链 `packages/`，⛔ 未动 canonical 记录）：
+  - ARM-A 声明界贴着实际成本（`timeoutMs=90000`）→ exit 1 `UNMET: AC-987 measured 56259ms = 62.5% of its declared 90000ms bound (AC-1050 requires at most 60%)`
+  - ARM-B 空转抬界（`timeoutMs=500000`）→ exit 1 `UNMET: declared bound 500000ms exceeds 3x the measured 56259ms — that is a vacuous bump, not a calibration`
+  - ARM-C 重推后的界（`timeoutMs=120000`）→ exit 0 `{"measuredMs":56259,"declaredTimeoutMs":120000,"ac1050":"green"}`
+- 记录写法：`quay goal write AC-987 --timeout-ms 120000`（goal store ABI，provider 自提交 `goals: AC-987 field:timeoutMs by cli:<pid>`）——⛔ 未手改 `goals/*.md`。
+- 成本漂移：canonical ledger 里 AC-987 最近 5 次读数 54220/54558/55531/56093/56259ms（随 GOAL-918 已 achieved AC 数量增长），120000 的界在 60% 规则下留到实测 ~72000ms 才触顶。
