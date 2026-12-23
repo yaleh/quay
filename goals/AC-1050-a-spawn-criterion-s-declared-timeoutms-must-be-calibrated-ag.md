@@ -3,7 +3,7 @@ id: AC-1050
 title: "A spawn criterion's declared timeoutMs must be calibrated against
   measured cost, not merely declared: no GOAL-918 AC may run at more than 60% of
   its own bound"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-918
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -52,6 +52,17 @@ origin: "readings.divergences AC-988: verdict `not-evaluated`, `cause: spawn`,
   adequacy is measured by nothing. GOAL-918 is active; AC-985 holds this same
   ground more weakly and is the AC this one replaces (retiring it remains a
   human decision)."
+activatedAt: 2026-12-23T16:59:30.654Z
+statusLog:
+  - at: 2026-12-23T16:59:30.654Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-985
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-23T16:59:30.654Z
 ---
