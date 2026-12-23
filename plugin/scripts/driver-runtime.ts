@@ -3553,10 +3553,15 @@ export async function runAsync(
   // 而不是等它自己跑完。缺省 `undefined` ⇒ 与从前逐字相同（手动调用 / `--once` 都不传它）。
   // ⛔ 已停机就**不 spawn**（建了立刻收掉只是多一次 fork/exec）；⛔ 不用 SIGTERM+宽限——停机要的是
   // **有界**延迟，宽限期是调用方（`stopGraceMs`）的事，不在这里再叠一层无界等待。
-  const abortedError = new Error(`stopped-mid-round: spawn aborted by the caller's cancel signal (SIGKILL): ${argv[0]}`);
-  abortedError.name = RUN_ASYNC_ABORT_ERROR_NAME;
+  // ⛔ 错误对象**惰性**构造：`runAsync` 是热路径（87 个调用点），无条件 `new Error` 会为每一次
+  // spawn 付一次栈捕获的成本，而绝大多数调用点压根不传 signal。
+  const abortError = (): Error => {
+    const e = new Error(`stopped-mid-round: spawn aborted by the caller's cancel signal (SIGKILL): ${argv[0]}`);
+    e.name = RUN_ASYNC_ABORT_ERROR_NAME;
+    return e;
+  };
   if (signal?.aborted === true) {
-    return { status: null, stdout: "", stderr: "", error: abortedError, pid: null };
+    return { status: null, stdout: "", stderr: "", error: abortError(), pid: null };
   }
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
@@ -3598,7 +3603,7 @@ export async function runAsync(
     if (signal) {
       onAbort = () => {
         try { child.kill("SIGKILL"); } catch { /* already gone */ }
-        finish(null, abortedError);
+        finish(null, abortError());
       };
       signal.addEventListener("abort", onAbort, { once: true });
     }
