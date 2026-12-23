@@ -67,8 +67,9 @@ export interface RoutedDispositionDecision {
   routedAt: string | null;
 }
 
-/** 本读数「已作为 draft 裁定立案」的结构化指针：`null` ⇔ 没有一条**处置路由的**决策在等裁定
- *  （或那条 draft GOAL 已离开 draft / 决策不是从本读数路由的）。 */
+/** 本读数「已作为 draft 裁定立案」的结构化指针：`null` ⇔ 两条取证路径都不成立——没有一条**处置路由的**
+ *  决策在等裁定、**且**没有任何 draft GOAL 记录带着指向本 goal 的持久回链（或那些 draft 已离开 draft）。
+ *  `routedAt:null` 是**一个真取值**（该 draft 是经记录自带的回链认出来的，它的路由时刻不在任何可读载体里）。 */
 export interface PendingAdjudication {
   subjectGoal: string;
   draftGoalId: string;
@@ -100,12 +101,16 @@ export interface GoalOutcomeDispositionMetaReading {
   escalation: GoalOutcomeMetaEscalation | null;
   /** 本读数**已经被作为一条 draft 裁定立案**时的结构化指针：那条 draft GOAL 仍 `status: draft` ⇒
    *  `{subjectGoal, draftGoalId, routedAt}`；否则 `null`。它让语义半能区分「已在人面前」与「还没提过」
-   *  ——⛔ 不靠标题/散文里出现的 goal id 猜（匹配只按决策条目自己记录的 `subjectGoal` 字段）。
+   *  ——⛔ 不靠标题/散文里出现的 goal id 猜（匹配只按**记录下来的字段**：决策条目的 `subjectGoal`，
+   *  或 draft GOAL 自己的 frontmatter `subjectGoal`）。
    *  这正是 `escalate-needs-human` 每轮重复提出却没有执行器的结构性缺口。 */
   pendingAdjudication: PendingAdjudication | null;
   /** `pendingAdjudication` 的**未评估半边**（硬规则 3b）：`null` ⇔ 决策通道读到了（无论有没有待裁项）；
    *  非空 ⇒ 决策通道读不懂（`decisions-channel-unreadable`），此时 `pendingAdjudication:null` **不得**
-   *  被读成「查过、没有待裁」。 */
+   *  被读成「查过、没有待裁」。
+   *  ⚠️ 本字段只说**决策通道**；`pendingAdjudication` 另有记录自带的持久回链这条取证路径，故
+   *  `pendingAdjudicationCause` 非空与 `pendingAdjudication` 非空可以同时成立（前者报通道状态，后者报
+   *  记录里读到的事实）——⛔ 不要把它读成「pendingAdjudication 不可信」。 */
   pendingAdjudicationCause: string | null;
   /** 结论的三个旁证，原样带出（`null` = 载体没发布该列表；`[]` = 发布了一个**测量过**的空表）。 */
   notMet: string[] | null;
@@ -228,20 +233,59 @@ export function extractRoutedDispositionDecisions(
   return out;
 }
 
-/** 本读数是否**已经在等人裁定**：匹配只按决策条目记录的 `subjectGoal`（⛔ 不看标题散文），
- *  并且那条 draft GOAL **现在**仍是 `status: draft`（`records` = 本轮 store 的同一批记录）。
- *  多条同 subjectGoal 的 draft 决策 ⇒ 取最近路由的那条（它就是「已经挂在我面前」的那一条）；
+/** **draft GOAL 记录自己的**持久回链字段（frontmatter `subjectGoal` = 「我裁的是哪个 goal」）。
+ *
+ *  为什么需要它（gap-meta-derivependingadjudication）：决策通道的载体是
+ *  `.quay/meta-driver-round.jsonl`，它**会被轮转**（实测保留窗口起点 2026-12-19T12:09Z，而 GOAL-919
+ *  立案于 12-13、GOAL-922 于 12-19T11:31Z，两条都落在窗口之外，且 GOAL-918 在载体里一条 routing
+ *  轮都没有）⇒ 只从载体推导的 `pendingAdjudication` 对这两个 draft **永远**是 null ⇒ 同一条 AC-968
+ *  建议被连续重提 107 轮。链接一旦只存在于可轮转载体，「已立案」与「从未立案」就会在某个时间点之后
+ *  永久同形（硬规则 3b）。故链接必须落在**记录自己**身上：git 可见、不随轮转消失。
+ *  ⛔ 这仍是同一个机制（`pendingAdjudication` 的两条取证路径），⛔ 不是并行机制，⛔ 也不从标题/散文
+ *  抽 id——写入侧由读数结构性地决定（`backfillDecisionSubjectGoal`），读取侧只认这个**记录下来的字段**。 */
+export const GOAL_RECORD_SUBJECT_GOAL_FIELD = "subjectGoal";
+
+/** 本读数是否**已经在等人裁定**。两条取证路径，缺一不可（硬规则 3b：两条都不成立才是「没有待裁」）：
+ *
+ *  ① **载体路由**（原有）：决策条目记录的 `item.subjectGoal` 命中本 goal，**且**那条 draft GOAL
+ *     现在仍是 `status: draft`（`records` = 本轮 store 的同一批记录）。
+ *  ② **记录自带的持久回链**（本任务）：draft GOAL 的 frontmatter `subjectGoal` 命中本 goal。这条路
+ *     在载体轮转之后仍成立，且与载体的是否可读**无关**——`routedDecisions === null` 只让 ① 缺席，
+ *     不让 ② 缺席（`pendingAdjudicationCause` 仍如实报告决策通道读不懂）。
+ *
+ *  匹配⛔ 不看标题/散文：两条路径都只认**记录下来的字段**（换个措辞重述同一裁定不算新案）。
+ *  多条候选 ⇒ 取 `routedAt` 最近的那条（它就是「已经挂在我面前」的那一条；持久回链没有路由时刻
+ *  ⇒ `routedAt:null`，排序上让位给带时刻的载体条目，同为 null 时取 id 最大的那条——确定性、不猜语义）。
  *  只剩非 draft 的 ⇒ `null`（人已处置 / 已离开待裁面）。 */
 export function derivePendingAdjudication(
   subjectGoal: string | null,
   routedDecisions: readonly RoutedDispositionDecision[] | null,
   records: Array<Record<string, unknown>>,
 ): PendingAdjudication | null {
-  if (subjectGoal === null || routedDecisions === null) return null;
-  const drafts = routedDecisions.filter((d) => d.subjectGoal === subjectGoal).flatMap((d) => {
+  if (subjectGoal === null) return null;
+  const drafts: RoutedDispositionDecision[] = [];
+  const seen = new Set<string>();
+  const push = (d: RoutedDispositionDecision): void => {
+    if (seen.has(d.draftGoalId)) return;
+    seen.add(d.draftGoalId);
+    drafts.push(d);
+  };
+  // ① 决策通道：只保留「仍然 draft」的那些（人已处置的那条不再进候选）。
+  for (const d of routedDecisions ?? []) {
+    if (d.subjectGoal !== subjectGoal) continue;
     const rec = records.find((r) => String(r.id ?? "") === d.draftGoalId);
-    return rec !== undefined && String(rec.status ?? "") === "draft" ? [d] : [];
-  });
+    if (rec === undefined || String(rec.status ?? "") !== "draft") continue;
+    push(d);
+  }
+  // ② 记录自带的持久回链（不依赖载体）：字段必须**是** GOAL id 且等于本 goal，记录必须是 draft。
+  for (const rec of records) {
+    const id = nonEmptyStr(rec.id);
+    if (id === null || !isGoalId(id)) continue;
+    const link = nonEmptyStr(rec[GOAL_RECORD_SUBJECT_GOAL_FIELD]);
+    if (link === null || !isGoalId(link) || link !== subjectGoal) continue;
+    if (String(rec.status ?? "") !== "draft") continue;
+    push({ draftGoalId: id, subjectGoal, routedAt: null });
+  }
   if (drafts.length === 0) return null;
   const latest = [...drafts].sort((a, b) => {
     const at = a.routedAt ?? "";
@@ -252,7 +296,8 @@ export function derivePendingAdjudication(
   return { subjectGoal, draftGoalId: latest.draftGoalId, routedAt: latest.routedAt };
 }
 
-/** `goal` 已读出来时一并产出的待裁两字段（`routedDecisions:null` = 决策通道读不懂 ⇒ 具名拒因）。 */
+/** `goal` 已读出来时一并产出的待裁两字段（`routedDecisions:null` = 决策通道读不懂 ⇒ 具名拒因；
+ *  ⛔ 它不让记录自带的持久回链那条取证路径缺席，见 `derivePendingAdjudication` 的 ②）。 */
 function pendingFields(
   goal: string | null,
   routedDecisions: readonly RoutedDispositionDecision[] | null,

@@ -2938,11 +2938,23 @@ export function renderDecisionBody(item: DecisionItem): string {
 
 /** carrier=goal 决策的 write argv（单一构造点——单测据此直接断言 argv 含 `--body` 且其值 ≥40，
  *  ⛔ 不靠读落盘文件反推）。body = renderDecisionBody 的三段正文，origin = renderDecisionOrigin 的出处引用。
- *  `dataRoot` 缺省 = scriptRoot（生产同源）；测试传临时目录隔离落盘（同 fileProposals 的 dataRoot 手法）。 */
+ *  `dataRoot` 缺省 = scriptRoot（生产同源）；测试传临时目录隔离落盘（同 fileProposals 的 dataRoot 手法）。
+ *
+ *  `--subject-goal`（gap-meta-derivependingadjudication）：把决策回链**落到 GOAL 记录自己身上**
+ *  （frontmatter `subjectGoal`）。此前回链只存在于 `.quay/meta-driver-round.jsonl` 的 `value.decisions[]`
+ *  里，而那是个**会轮转**的载体——实测保留窗口起点 2026-12-19T12:09Z，而 GOAL-919（12-13 立案）与
+ *  GOAL-922（12-19T11:31Z 立案）都在窗口之前 ⇒ 下一轮读不到任何 routing 轮 ⇒ `pendingAdjudication:null`
+ *  ⇒ 同一条 AC-968 建议被连续重提 107 轮。回链一旦只住在可轮转载体里，「已立案」与「从未立案」就会在
+ *  某个时刻之后**永久同形**（硬规则 3b）。⛔ 字段值仍由读数结构性决定（`fileDecisions` 已先跑
+ *  `backfillDecisionSubjectGoal`），⛔ 不从标题/散文里抽；不是 GOAL-id 字面形状就不传（fail-closed：
+ *  让 store 的字段校验去拒，⛔ 不把一个读不懂的值凑成看起来合格的回链）。 */
 export function decisionGoalWriteArgv(
   scriptRoot: string, id: string, item: DecisionItem, origin: string, body: string, dataRoot: string = scriptRoot,
 ): string[] {
-  return goalStoreArgv(scriptRoot, ["write", id, "--title", item.title, "--origin", origin, "--body", body], dataRoot);
+  const sub = ["write", id, "--title", item.title, "--origin", origin, "--body", body];
+  const subjectGoal = typeof item.subjectGoal === "string" ? item.subjectGoal.trim() : "";
+  if (GOAL_ID_LITERAL_RE.test(subjectGoal)) sub.push("--subject-goal", subjectGoal);
+  return goalStoreArgv(scriptRoot, sub, dataRoot);
 }
 
 /** 决策 AC 的判据：退出条件 = 该决策已被裁定，即 GOAL 离开 `draft`（active = 认可某选项；

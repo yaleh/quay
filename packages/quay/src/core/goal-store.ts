@@ -310,6 +310,11 @@ const OWNED_KEYS = new Set([
   // SPEC-goal-branch §4.7 (裁定⑭⑮) — an AC's evaluation phase. Declared, never inferred from the
   // criterion's text (hard rule 2); projected as `pre-merge` when absent.
   "phase",
+  // gap-meta-derivependingadjudication — the draft GOAL's durable link to the goal it decides. A
+  // stored FIELD rather than a function of the record's title: the link must survive the rotation of
+  // `.quay/meta-driver-round.jsonl` (the carrier half of the same link), and "derived from the title"
+  // would be exactly the prose guessing the link exists to replace.
+  "subjectGoal",
 ]);
 // ── goal-staleness signal (gap-goal-status-stale-achieved-after-new-active-criterion-filed) ──────
 // MOVED to `./goal-staleness.ts` (tasks/gap-routine-architecture-analysis-god-module-goal-store):
@@ -749,6 +754,7 @@ export function createGoalStore(
   function write(id: string, {
     title, status, goal, criterion, expect, origin,
     supersedes, supersededBy, body, disposeOld, longTerm, branch, phase, timeoutMs,
+    subjectGoal,
     force = false,
     actor,
     reason,
@@ -787,6 +793,15 @@ export function createGoalStore(
      *  governs `goal gate` BEFORE `QUAY_ACCEPTANCE_TIMEOUT_MS` / the 60000ms default). Validated by
      *  `assertValidTimeoutMs`; `undefined` ⇒ patch semantics (keep the stored value). */
     timeoutMs?: number;
+    /** gap-meta-derivependingadjudication — GOAL records only: the goal this draft record DECIDES
+     *  (the decision channel writes it when it files a draft GOAL from a disposition reading).
+     *  It is the DURABLE half of the "already awaiting adjudication" link; the other half lives in
+     *  the rotating `.quay/meta-driver-round.jsonl`, whose window can start AFTER the draft was
+     *  filed — a link kept only there makes "already filed" and "never filed" isomorphic forever.
+     *  Validated to the GOAL-id literal shape and REFUSED on a CRITERION record (an AC's link to
+     *  its goal is the existing `goal` field — a second, differently-named one would be ambiguous).
+     *  `undefined` ⇒ patch semantics (keep the stored value). */
+    subjectGoal?: string;
     /** P6b: a per-call fidelity judge overriding the store-level seam (the CLI's
      *  `--fidelity-judge-argv` path). `undefined` ⇒ fall back to the store-level `fidelityJudge`. */
     fidelityJudge?: FidelityInvokeJudge;
@@ -836,6 +851,25 @@ export function createGoalStore(
     }
     // Validated BEFORE the lock and before any mutation, so an invalid value writes NOTHING.
     assertValidTimeoutMs(id, timeoutMs);
+    // gap-meta-derivependingadjudication — the durable decision link (`subjectGoal`). Same
+    // fail-closed discipline as `phase`: a value that is not the GOAL-id literal shape is REFUSED
+    // rather than stored (the reader matches this field by exact id; a prose value would make
+    // "carries a link" and "carries garbage" look alike). And it is a GOAL-record field: on a
+    // CRITERION the link to the owning goal is the existing `goal` field.
+    if (subjectGoal !== undefined) {
+      if (typeof subjectGoal !== "string" || !GOAL_ID_RE.test(subjectGoal)) {
+        throw new Error(
+          `${id}: subjectGoal must be a GOAL id literal (GOAL-NNN, got ${JSON.stringify(subjectGoal)}) — ` +
+            "the link is matched by ID, never by title/prose"
+        );
+      }
+      if (!isGoalRecord) {
+        throw new Error(
+          `${id} is a CRITERION record and cannot carry a \`subjectGoal\` field — a criterion's link to its ` +
+            "goal is the existing `goal` field; `subjectGoal` means \"the goal this DRAFT decision decides\""
+        );
+      }
+    }
     return withFileLock(goalDir, id, () => {
       const existingFile = fileNameForId(goalDir, id);
       let frontmatter: GoalFrontmatter = {};
@@ -922,6 +956,9 @@ export function createGoalStore(
       // `timeoutMs` — patch semantics like `phase` (omitted keeps the stored value; note `0` is
       // REFUSED above, so this field can only ever be a real positive deadline or absent).
       if (timeoutMs !== undefined) frontmatter.timeoutMs = timeoutMs;
+      // `subjectGoal` (gap-meta-derivependingadjudication): patch semantics like the three fields
+      // above — omitted keeps the stored value; validated (id shape + GOAL-record only) before the lock.
+      if (subjectGoal !== undefined) frontmatter.subjectGoal = subjectGoal;
       const statusChanged = prevStatus !== undefined && nextStatus !== prevStatus;
       // ⛔ "activation" here is ANY transition INTO active (SPEC §6 裁定 3: activation is manual; the
       // goal-driver never flips INTO active). Reopen paths — achieved→active, needs-human→active,
@@ -1354,6 +1391,7 @@ export function createGoalStore(
       for (const k of [
         "id", "title", "status", "kind", "goal", "criterion", "expect", "origin", "activatedAt", "statusLog",
         "labels", "posture", "supersedes", "superseded-by", "long-term", "fidelity", "timeoutMs", "branch", "phase",
+        "subjectGoal",
       ]) {
         if (frontmatter[k] !== undefined) ordered[k] = frontmatter[k];
       }
@@ -1409,6 +1447,7 @@ export function createGoalStore(
           if (supersededBy !== undefined) touched.push("superseded-by");
           if (longTerm !== undefined) touched.push("long-term");
           if (timeoutMs !== undefined) touched.push("timeoutMs"); // else a deadline-only write commits as `update`
+          if (subjectGoal !== undefined) touched.push("subjectGoal"); // else a link-only write commits as `update`
           if (body !== undefined) touched.push("body");
           action = touched.length > 0 ? `field:${touched.join(",")}` : "update";
         }
@@ -1515,6 +1554,8 @@ export function createGoalStore(
 //              the branch NAME is derived, ⛔ never a flag)
 //              [--phase pre-merge|post-merge]  (AC evaluation phase, SPEC-goal-branch §4.7; declared
 //              by the author, ⛔ never inferred from the criterion's text)
+//              [--subject-goal GOAL-NNN]  (GOAL records only: the goal this draft record DECIDES —
+//              the durable half of "already awaiting adjudication", gap-meta-derivependingadjudication)
 //              (--expect-absent = create intent, refuse if it exists; --expect-existing =
 //              update intent, refuse if absent — the goal store's expectedStatus-CAS counterpart)
 //   batch --json '<array>' [--dry-run]
@@ -1831,6 +1872,18 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
           i++;
           continue;
         }
+        if (key === "subject-goal") {
+          // gap-meta-derivependingadjudication — the draft GOAL's DURABLE link to the goal it
+          // decides. Validated here too (write() validates again): the reader matches the field by
+          // exact id, so a prose value must be refused at the flag rather than stored.
+          if (!GOAL_ID_RE.test(String(v))) {
+            console.error("goal-store: --subject-goal must be a GOAL id literal (GOAL-NNN)");
+            return 2;
+          }
+          opts["subject-goal"] = v;
+          i++;
+          continue;
+        }
         if (key === "timeout-ms") {
           // `--timeout-ms <ms>` — the record's OWN acceptance deadline (the top rung of
           // `resolveAcceptanceTimeout`). Strict POSITIVE INTEGER, refused (exit 2) rather than
@@ -1913,6 +1966,10 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
           // the flag; `write()` re-validates under the lock. `undefined` (omitted) keeps patch
           // semantics, exactly like `phase`.
           timeoutMs: opts["timeout-ms"] as number | undefined,
+          // `--subject-goal GOAL-NNN` — the draft GOAL's durable decision link. Already validated at
+          // the flag; `write()` re-validates (id shape + GOAL-record only) before the lock.
+          // `undefined` (omitted) keeps patch semantics, exactly like `phase`/`timeoutMs`.
+          subjectGoal: opts["subject-goal"] as string | undefined,
           force,
           actor: opts.actor as string | undefined,
           reason: opts.reason as string | undefined,
@@ -1971,6 +2028,9 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
             // and is REFUSED there (batch exits non-zero) instead of being dropped on the floor —
             // "exit 0 and the field silently vanished" is the exact failure shape this AC forbids.
             timeoutMs: o.timeoutMs as number | undefined,
+            // gap-meta-derivependingadjudication — batch records carry the durable decision link the
+            // same way `write` does (validated there: id shape + GOAL-record only).
+            subjectGoal: o.subjectGoal as string | undefined,
             force: o.force === true,
             actor: o.actor as string | undefined,
             reason: o.reason as string | undefined,

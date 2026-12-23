@@ -67,6 +67,16 @@ export interface GoalFrontmatter {
   /** SPEC-goal-branch §4.7 (裁定⑭⑮) — CRITERION records only: the phase at which this AC is
    *  evaluated. Absent ⇒ projected as `pre-merge`. Stored verbatim when explicitly declared. */
   phase?: string;
+  /** GOAL records only (gap-meta-derivependingadjudication) — the goal this record DECIDES, written
+   *  by the decision channel when it files a draft GOAL. It is the DURABLE half of the "already in
+   *  front of a human" link: the other half lives in `.quay/meta-driver-round.jsonl`, a rotating
+   *  carrier whose retained window can begin AFTER a draft was filed (measured: GOAL-919 filed
+   *  2026-12-13, GOAL-922 on 2026-12-19T11:31Z, retained window starts 12-19T12:09Z) — so a link
+   *  kept only there makes "already filed" and "never filed" permanently isomorphic (硬规则 3b) and
+   *  the same escalation is re-derived every round.
+   *  ⛔ Not derived from the title/prose (a re-worded restatement is not a new ruling): the writer
+   *  takes it from the disposition reading it routed, and the reader matches on this FIELD only. */
+  subjectGoal?: string;
 }
 
 export interface GoalFilter {
@@ -114,6 +124,11 @@ export interface GoalViewModel {
   phase: CriterionPhase;
   /** 保真性闸（GOAL-013）——激活期保真性判定的结果与理由（frontmatter `fidelity` 投影）。 */
   fidelity: unknown;
+  /** The goal THIS record decides (`subjectGoal` frontmatter projection) — `undefined` when the
+   *  record carries no durable decision link (every record written before the field existed, and
+   *  every non-draft decision record). See `GoalFrontmatter.subjectGoal` for why the link must live
+   *  on the record and not only in the rotating meta round carrier. */
+  subjectGoal: unknown;
   body: string;
   updatedAt?: number;
   /** Ledger-derived (never stored, never mtime): the record's most recent goal-gate-event time. */
