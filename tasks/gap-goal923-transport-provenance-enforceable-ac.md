@@ -41,3 +41,10 @@ GOAL-923 的退出条件②（transport）与⑥（自动化测试不调用真�
 - plugin/scripts/task-semantic-manifest.ts
 - plugin/scripts/task-semantic-routine.ts
 - plugin/scripts/report-model-host.ts
+
+## Blocker
+
+**2026-12-23T01:17:56.458Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor

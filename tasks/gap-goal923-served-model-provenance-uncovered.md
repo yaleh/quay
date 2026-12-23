@@ -159,4 +159,10 @@ node packages/quay/bin/quay.js goal show AC-1046 --json | jq -r '.criterion'
 - packages/quay/src/cli/semantic-warmup.ts
 - packages/quay/src/cli/report.ts
 - plugin/test/semantic-report-served-model.test.mjs
+- plugin/test/semantic-extractor-role.test.mjs
+- plugin/test/semantic-report-plane-baseline.test.mjs
 - docs/references/semantic-report-planes.md
+
+## Dark axis（ADR-007）
+
+- L_G：该轴仍暗,理由:本任务只加一个 provenance 字段的读写与一条 witness（结构读数不变的字段级改动），未重测 L_D（doc:code）与 L_G（cycles/god-modules）；结构性读数归该里程碑的 dark-axis 判据。
