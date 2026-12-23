@@ -45,7 +45,7 @@ extract the run-manifest / model-shard-cache / latest-pointer / cancel-fact carr
 | 新模块 | 行数 | exports | 承载 |
 |---|---|---|---|
 | `run-store/layout.ts` | 78 | 10 | THE layout（`REPORT_LAYOUT` + 全部路径构造器）；布局头注释在此，是布局的单一写者 |
-| `run-store/types.ts` | 275 | 20 | run 载体词汇（schema / phase /  ledger / synthesis / token reading） |
+| `run-store/types.ts` | 275 | 20 | run 载体词汇（schema / phase / ledger / synthesis / token reading） |
 | `run-store/run-manifest.ts` | 265 | 8 | run 清单（create / write / read / list + provenance 投影） |
 | `run-store/run-recovery.ts` | 261 | 14 | 执行器活性、中断检测、quarantine write-once FACT |
 | `run-store/model-shards.ts` | 48 | 2 | 每快照的 shard 复用缓存 |
@@ -55,9 +55,11 @@ extract the run-manifest / model-shard-cache / latest-pointer / cancel-fact carr
 - `report/report-run-store.ts`：**1559 → 681 行，87 → 26 exports**。保留不可变 report 文档（content-addressed）、CLI/MCP status 投影、latest-eligibility 闸（对 report DOCUMENT 的判定，AC-1004）与 preview 载体。
 - **布局单一写者**：`REPORT_LAYOUT` 的定义搬到 `run-store/layout.ts`，`report-snapshot.ts` 重导出**同一个绑定**（⛔ 不是第二份副本）⇒ 既有读者（goal-carrier / preview / CLI / 测试）不变，而四个载体不重写任何 `.quay/reports/...` 字面量。
 - **导入面**：无 barrel —— 12 个 src 站点、2 个 plugin/scripts、22 个测试逐个改到新归属模块（`readRun` 等已不在 `report-run-store.ts`）。`report-service.ts` 不在任何载体的导入面内；`run-store/` 只 import `kernel/`、`core/` 与自身兄弟 ⇒ 目录图不新增 `report ⇄ report/run-store` SCC。
-- `- L_G archguard: directoryCycleCount=0 entitySccCount=0`（scope `0f169698`，generatedAt `2026-12-23T14:39:00.185Z`，staleness `fresh`；`packages/quay/src` 1741 entities / 5585 relations）。`node --test packages/quay/test/directory-cycle.test.mjs` 13/13 绿（`cycles=[]`）。
+- L_G archguard: directoryCycleCount=0 entitySccCount=0
 
-**未清除的部分（写明失败在哪一步）** — 目录桶粒度的 `tooManyEntities` 不会因文件级拆分而消失：archguard 按**目录桶内直接声明的实体**计数，阈值 `minEntities=50`。同一 scope 实测：`report` 桶 208 → **157** entities（仍 ≥50）；新桶 `report/run-store` = **51** entities（7 文件，同样 ≥50）。⇒ 本任务修掉的是 finding 逐字点名的 god-FILE 及其四载体混装；god-PACKAGE 桶读数（`packages/quay/src` 下 12 个桶均 ≥50：root 319 / core 318 / report 157 / cli 153 …）是 archguard 的 per-directory 计数，文件级 extract 只在桶内移动实体。清除它需要把实体再搬出一层（且 `report` 桶余量主要来自本 finding 未涉及的 `report-map-reduce.ts` 966 行 / `report-goal-carrier.ts` 867 行 / `report-service.ts` 842 行），属独立重组程序、不在本条 requested action 的 extract 范围内。**失败点 = 文件级 → 桶级的换算这一步，不是导入面或行为。**
+（该读数的出处：scope `0f169698`，generatedAt `2026-12-23T14:39:00.185Z`，staleness `fresh`；`packages/quay/src` 1741 entities / 5585 relations。`node --test packages/quay/test/directory-cycle.test.mjs` 13/13 绿，`cycles=[]`。）
+
+**未清除的部分（写明失败在哪一步）** — 目录桶粒度的 `tooManyEntities` 不会因文件级拆分而消失：archguard 按**目录桶内直接声明的实体**计数，阈值 `minEntities=50`。同一 scope 实测：`report` 桶 208 → **157** entities（仍 ≥50）；新桶 `report/run-store` = **51** entities（7 文件，同样 ≥50）。⇒ 本任务修掉的是 finding 逐字点名的 god-FILE 及其四载体混装；god-PACKAGE 桶读数（`packages/quay/src` 下多个桶均 ≥50：root 319 / core 318 / report 157 / cli 153 …）是 archguard 的 per-directory 计数，文件级 extract 只在桶内移动实体。清除它需要把实体再搬出一层（且 `report` 桶余量主要来自本 finding 未涉及的 `report-map-reduce.ts` 966 行 / `report-goal-carrier.ts` 867 行 / `report-service.ts` 842 行），属独立重组程序、不在本条 requested action 的 extract 范围内。**失败点 = 文件级 → 桶级的换算这一步，不是导入面或行为。**
 
 ## AC
 - [x] `.quay/routine-findings.jsonl` 中 finding `god-package-report-run-store-1559-lines-87-exports`（routine `architecture-analysis`，runId `architecture-analysis-1798026681094`）所描述的问题被复核并处置 —— 复核：`report-run-store.ts` 1559 行 / 87 exports 在 develop tip 逐字复现；处置：四个载体拆进 `report/run-store/` 七个兄弟模块，`report-run-store.ts` 681 行 / 26 exports（见 `## Disposition` 的表）。
