@@ -42,12 +42,16 @@ AFTER  (worktree goals，回填后) action=escalate-needs-human goal=GOAL-918
   读侧仍然只认记录下来的字段，题名改写不会改变任何判决。
 - 其余 draft（GOAL-915/916/925、各 draft AC）**未**回填：它们的记录里没有指向某个 goal 的结构化依据，凭空写一个 id 正是本机制禁止的「从散文猜」。
 
-## AC（draft）
-- [ ] `node --test plugin/test/meta-driver-pending-adjudication-durable-link.test.mjs` ⇒ Positive arm: a draft GOAL whose record carries the subject-goal link makes `pendingAdjudication` name that draft even when the carrier holds no routing round for it (rotation-proof, git-visible). Negative arm: no link and no routing record still yields null — no title/prose guessing — so the fix cannot manufacture a pending adjudication out of nothing.
+## Acceptance Criteria
+- [x] `node --test plugin/test/meta-driver-pending-adjudication-durable-link.test.mjs` ⇒ Positive arm: a draft GOAL whose record carries the subject-goal link makes `pendingAdjudication` name that draft even when the carrier holds no routing round for it (rotation-proof, git-visible). Negative arm: no link and no routing record still yields null — no title/prose guessing — so the fix cannot manufacture a pending adjudication out of nothing.
+  - 实跑：`node --test plugin/test/meta-driver-pending-adjudication-durable-link.test.mjs` = **8 tests / 8 pass / 0 fail**（worktree `gap-meta-derivependingadjudication`）。正臂 (a) 载体文件**根本不存在**时记录自带回链即点名 `{GOAL-918, GOAL-922, routedAt:null}`；(b) 同一事实经真 `goal write --subject-goal` 写入后读回；负臂 (c) 标题点名 GOAL-918 但无字段 ⇒ `null`，(d) 回链指向别的 goal / 记录已离开 draft ⇒ `null`。
+  - 取假：把 `derivePendingAdjudication` 的记录侧一支短路后重跑 ⇒ (a)(b)(e)(f)(h) 五条转红（3 pass / 5 fail）；恢复后 8/8 绿。
 
-## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+## Definition of Done
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+  - 证据：上条「取假」一行（变异后 5 红、恢复后 8 绿）；同族既有判据 `meta-driver-pending-adjudication-reading.test.mjs` + `meta-driver-goal-outcome-disposition-reading.test.mjs` 17/17 绿，`goal-store` / `cli-goal-read-surface` / `mcp-goal` / `goal-born-draft-zero-ac-gate` 119/119 绿；scoped 门 `scripts/test.sh --for-task gap-meta-derivependingadjudication --allow-thin` 449 pass / 0 fail；`npx tsc --noEmit` 退出 0。
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+  - 证据：没有新判定函数、没有新 verb；`derivePendingAdjudication` 增加的是**同一个**指针的第二条取证路径，写侧复用既有 `goal write` 的字段机制（`subjectGoal` 进 store 的 OWNED_KEYS / view-model / CLI 方言），并只把该 flag 加进 `STORE_ONLY_WRITE_FLAGS` 以免 ABI 路线静默丢弃它。
 
 ## ADR-007 暗轴
 - 该轴仍暗,理由:本任务是「载体结构缺一半」，判据落在行为测试与真载体读数上；L_D 的 cycles/god-package 读数与本缺陷无因果贡献（`npx tsc --noEmit` 退出 0，无新增模块边）。
