@@ -2,7 +2,7 @@
 id: gap-meta-accarrierreading
 title: pass-but-unflipped 的 handler 必须读 AC 载体读数：唯一载体停在 needs-human 时不得报
   goal/healthy 而把永久不会翻的 AC 静默抑制
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
