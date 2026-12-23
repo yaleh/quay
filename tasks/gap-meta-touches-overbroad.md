@@ -3,7 +3,7 @@ id: gap-meta-touches-overbroad
 title: "Restore promotion eligibility for
   gap-goal923-transport-provenance-enforceable-ac: declare the new AC file at an
   exact path instead of the refused glob"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
