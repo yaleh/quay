@@ -32,6 +32,30 @@ export function isCriterionId(id: string): boolean {
   return typeof id === "string" && AC_ID_RE.test(id);
 }
 
+/**
+ * `write()`'s fail-closed check for the durable decision link (gap-meta-derivependingadjudication):
+ * a GOAL record may carry the id of the goal it DECIDES; a CRITERION may not (its link to its goal
+ * is the existing `goal` field), and a non-GOAL-id value is REFUSED rather than stored — the reader
+ * matches this field by exact id, so a prose value would make "carries a link" and "carries
+ * garbage" look alike (hard rule 3b). `undefined` is a no-op (patch semantics). Pure: throws or
+ * returns, never touches disk.
+ */
+export function assertValidSubjectGoal(id: string, subjectGoal: unknown, isGoalRecord: boolean): void {
+  if (subjectGoal === undefined) return;
+  if (typeof subjectGoal !== "string" || !GOAL_ID_RE.test(subjectGoal)) {
+    throw new Error(
+      `${id}: subjectGoal must be a GOAL id literal (GOAL-NNN, got ${JSON.stringify(subjectGoal)}) — ` +
+        "the link is matched by ID, never by title/prose"
+    );
+  }
+  if (!isGoalRecord) {
+    throw new Error(
+      `${id} is a CRITERION record and cannot carry a \`subjectGoal\` field — a criterion's link to its ` +
+        "goal is the existing `goal` field; `subjectGoal` means \"the goal this DRAFT decision decides\""
+    );
+  }
+}
+
 export interface GoalFrontmatter {
   [key: string]: unknown;
   id?: string;
