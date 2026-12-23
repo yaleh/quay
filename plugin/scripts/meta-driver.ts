@@ -45,7 +45,7 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 // `.quay/config.yml` 的读取复用既有依赖（同 goal-store.ts / goal-driver.ts 的 `yaml`，⛔ 不手搓 parser）。
 import { parse as YAML } from "yaml";
-import { launchArgv, runAsync, ts, aliveness, carrierStats, KNOWN_KINDS, resolveQuayCodeRoot, resolveKernelPluginRoot, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+import { launchArgv, runAsync, isRunAsyncAborted, ts, aliveness, carrierStats, KNOWN_KINDS, resolveQuayCodeRoot, resolveKernelPluginRoot, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, STOPPED_MID_ROUND, type Fact, type RoutineSpec, type RoutineRunContext } from "./driver-runtime.ts";
 // 轮终态读数（gap-meta-lastroundoutcome）：分类谓词 + 尾部窗口读取的唯一实现在 Layer 0 载体读数里，
 // ⛔ 不在这里再写一份「什么是失败轮」（硬规则 5b）。直接 import 该模块（它只依赖 driver-kinds 数据表，
 // 不 import driver-runtime ⇒ 不构成环）。
@@ -4799,6 +4799,21 @@ export interface MetaRoundOptions {
    *  **缺省 false**：本任务的 AC5 要求「启用时 tasks/h 与四 guardrail 全部通过」，那需要一个生产窗口；
    *  在窗口读数到手之前切换生产默认就是跳过自己的判据 ⇒ 机制先落地、由该旗标显式打开。 */
   incrementalFindings?: boolean;
+  /** 常驻循环的**协作式取消信号**（`RoutineRunContext.signal`，契约见 `driver-runtime.ts`）。
+   *
+   *  WHY（gap-meta-metaroundoptions）：本函数此前**从不接收**它——`metaDriverRoutines` 的 `run`
+   *  声明为无参，于是 `runResidentQualityGateLoop` 传进来的 `signal` 根本到不了这一轮。停机只能由
+   *  调用方在 `stopGraceMs`（缺省 5s）之后**放弃整轮**，写一条 `{stopped_mid_round:true, observed:false}`
+   *  的存根；而本轮的语义半实测 134–175s、最长 >900s ⇒ 落在语义半的停机**必然**丢整轮
+   *  （生产读数 `drivers.meta.lastRoundOutcome="stopped-mid-round"`，2026-12-23T21:24:42Z）。
+   *
+   *  接上之后：一旦观测到停机，本轮在**下一个可中断边界**早退（⛔ 不发起新工作，在飞的探针被
+   *  `runAsync` 的取消支立刻 SIGKILL），并交出一条**自己的** `not-evaluated` fact（reason 含共享取词
+   *  `STOPPED_MID_ROUND`，`value.stop` 点名截断面与被推迟的阶段）。⇒ 调用方**没有**放弃这一轮，
+   *  轮记录因此是**完成的**一条（`stopped_mid_round:false`），机械半已付出的读数不丢。
+   *
+   *  ⛔ 缺省 `undefined` ⇒ 行为与从前逐字相同（手动单发 / `--once` / 非循环调用方都不传它）。 */
+  signal?: AbortSignal;
 }
 
 /** 一轮的结果 = **一条 Fact**。⛔ 不再另出一个 record 形状：一次性路径与常驻循环若各写各的
@@ -4806,6 +4821,51 @@ export interface MetaRoundOptions {
  *  付过这个代价）。统一信封 = computeRoundRecord({facts:[fact]})，明细全在 fact.value 里。 */
 export interface MetaRoundResult {
   fact: Fact<Record<string, unknown>>;
+}
+
+/** 本轮被停机信号截断时的**结构段**（`fact.value.stop`）：点名停在哪、哪些阶段没跑。
+ *  ⛔ 不是「半轮读数」的另一种说法——它是一个**完成的**轮里的一段（见 `stoppedMetaFact`）。 */
+export interface MetaRoundStop {
+  at: string;
+  /** 观测到停机的**第一个**可中断边界（`before-readings` / `before-probe` / `during-probe` / `before-filing`）。 */
+  phase: string;
+  /** 因此**没有发起**的后续阶段（枚举取值，不是散文）。 */
+  deferred: string[];
+  /** 停机时是否有语义探针在飞（`true` ⇒ 它被取消支 SIGKILL，其输出与 FILE-ONLY 守卫都未取得读数）。 */
+  probeAborted: boolean;
+}
+
+/** 停机截断时交给常驻循环的那条 **`meta-driver` fact**。
+ *
+ *  ⛔ 它是 `not-evaluated`（硬规则 3b：半轮 ⛔ 不得记成 `verified`），并且 reason **含**共享取词
+ *  `STOPPED_MID_ROUND`（`stopped-mid-round: …`，契约要求消费方按该串识别「被停机截断」）。
+ *
+ *  ⚠️ WHY reason **不以**该取词**开头**（这一条极易被「顺手规整」改坏）：轮循环的判据
+ *  ②（`quality-gate-driver.ts` 的 `runRoutineWithWatchdog` 消费点）以 `reason.startsWith(STOPPED_MID_ROUND)`
+ *  认定「例程自己交出的半轮读数」⇒ 置**记录级** `stopped_mid_round:true`。而记录级那一位的语义是
+ *  「这一轮**没跑完**（读数丢失）」。本轮不是那种情形：它**自己收尾**并交出了已完成阶段的全部读数
+ *  ⇒ 记录必须读作**完成的**轮（`stopped_mid_round:false`），截断面由 `value.stop` 逐项点名（与
+ *  goal-driver 的 `value.stop` 同一口径）。取词放在句中：两个消费者各按自己的谓词都判得对。
+ *  ⛔ 不要把这里的措辞当成风格问题去「修」；改动两边任何一个谓词都要同时改这里。 */
+function stoppedMetaFact(args: {
+  phase: string;
+  deferred: string[];
+  probeAborted: boolean;
+  at: string;
+  /** 截断前**已经**付过成本的读数（机械半的 base + digest）；⛔ 停机不抹掉已花掉的读数。 */
+  value?: Record<string, unknown>;
+}): Fact<Record<string, unknown>> {
+  const deferred = args.deferred.length > 0 ? `; deferred: ${args.deferred.join(", ")}` : "";
+  return {
+    name: "meta-driver",
+    value: {
+      ...(args.value ?? {}),
+      semantic: "stopped",
+      stop: { at: args.at, phase: args.phase, deferred: args.deferred, probeAborted: args.probeAborted } satisfies MetaRoundStop,
+    },
+    state: "not-evaluated",
+    reason: `round completed with phases deferred — ${STOPPED_MID_ROUND}: ${args.phase}${deferred}`,
+  };
 }
 
 /** 跑一轮：读数（机械，总是跑）→ 语义判读（可关）→ 提案过闸落地 → 出 Fact + 载体记录。 */
@@ -4824,6 +4884,19 @@ export async function runMetaRound(opts: MetaRoundOptions): Promise<MetaRoundRes
 async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResult> {
   const { root, focus, noLlm, k, dryRun } = opts;
   const at = ts();
+  // ── 轮内协作式停机（gap-meta-metaroundoptions）──────────────────────────────────────────────
+  // `signal` 只在**常驻循环**调用本函数时才有值（`metaDriverRoutines` 转交 `RoutineRunContext.signal`）。
+  // 语义与 `driver-runtime.ts` 的 `RoutineRunContext.signal` 契约同一份口径：在**可中断边界**
+  // （轮开头 / 机械半之后 / 语义探针的取消 / 落盘之前）观察它；观测到就 ⛔ 不再发起新工作，
+  // 本轮**照常交出一条自己的 fact**（`not-evaluated` + `STOPPED_MID_ROUND` + `value.stop`），
+  // ⛔ 不是被调用方放弃的存根。
+  const signal = opts.signal;
+  const stopRequested = (): boolean => signal?.aborted === true;
+  /** 边界①：轮一开始就已知停机 ⇒ 机械半也不发起（它是 24 条 criterion 子进程，⛔ 不值得为一条
+   *  已经没人要的轮付这笔成本）。 */
+  if (stopRequested()) {
+    return { fact: stoppedMetaFact({ at, phase: "before-readings", deferred: ["readings", "semantic", "filing"], probeAborted: false }) };
+  }
   let readings: MetaRoundReadings;
   try {
     readings = await collectReadings(root, focus);
@@ -4887,6 +4960,18 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
   // （否则"摘要在真实数据上是否稳定"这个最容易坏的性质只能靠烧 LLM 来验）。
   const digest = readingsDigest(readings);
 
+  // 边界②：机械半已跑完、语义半还没发起 ⇒ 这是**最值钱**的那个边界。停机时语义半（唯一会 spawn
+  // LLM、且实测 134–900s 的那一段）⛔ 不发起，但机械半的读数照进这条 fact（已付的成本不丢）。
+  if (stopRequested()) {
+    return {
+      fact: stoppedMetaFact({
+        at, phase: "before-probe", probeAborted: false,
+        deferred: ["semantic-probe", "filing", "decisions"],
+        value: { ...base, digest },
+      }),
+    };
+  }
+
   if (noLlm) {
     return {
       fact: { name: "meta-driver", value: { ...base, semantic: "mechanical-only", digest, readings: readings.criteria }, state: "verified", reason: `mechanical-only (${readings.divergences.length} divergences, digest ${digest})` },
@@ -4924,7 +5009,24 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
   const beforeChanges = snapshotTrackedChanges(root);
   // ⛔ 语义半不设有限超时：成本结构未实测前不设阈值（硬规则 4 推论一）。v0 是手工触发，
   //    外部 ctrl-c 是兜底；固化成常驻例程前必须先拿到实测耗时再定这个数。
-  const r = await runAsync(argv, { timeoutMs: Infinity, collectStderr: true, stdinData: promptViaStdin ? prompt : undefined });
+  //
+  // 边界③（gap-meta-metaroundoptions）：探针**在飞**时停机 ⇒ `runAsync` 的取消支立刻 SIGKILL 并
+  //  settle 一个 `RUN_ASYNC_ABORT_ERROR_NAME` 错误。这是本任务的核心一段：不接这一条，停机就只能
+  //  等这段（实测 134–900s）自己跑完，调用方的 5s 宽限必然先到期 ⇒ 整轮被放弃。
+  const r = await runAsync(argv, {
+    timeoutMs: Infinity, collectStderr: true, stdinData: promptViaStdin ? prompt : undefined, signal,
+  });
+  if (isRunAsyncAborted(r.error)) {
+    // ⛔ 探针输出**不存在**、FILE-ONLY 守卫的"后照"也**没取** ⇒ 这条 fact 对两者都不下任何判断
+    // （硬规则 3b：没查 ≠ 合格；`probeAborted:true` 就是那个独立取值）。
+    return {
+      fact: stoppedMetaFact({
+        at, phase: "during-probe", probeAborted: true,
+        deferred: ["probe-output", "probe-write-guard", "filing", "decisions"],
+        value: { ...base, digest },
+      }),
+    };
+  }
   if (r.error) {
     const reason = `probe spawn error: ${r.error.message}`;
     return { fact: { name: "meta-driver", value: { ...base, digest }, state: "not-evaluated", reason } };
@@ -4947,6 +5049,18 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
   if (!parsed) {
     const reason = `unparseable probe output (exit ${r.status})`;
     return { fact: { name: "meta-driver", value: { ...base, digest }, state: "failed", reason } };
+  }
+
+  // 边界④：探针已返回、**还没落任何盘** ⇒ 停机时 ⛔ 不开始立案/决策/答复写回（那三类都是写面）。
+  // 已到手的读数（机械半 + 探针已解析的输出）照报，只是本轮不让它们产生副作用。
+  if (stopRequested()) {
+    return {
+      fact: stoppedMetaFact({
+        at, phase: "before-filing", probeAborted: false,
+        deferred: ["filing", "decisions", "meta-replies"],
+        value: { ...base, digest, probe: "parsed" },
+      }),
+    };
   }
 
   // ── 增量 finding 扫描（gap-meta-incremental-finding-fingerprint）──────────────────────────────
@@ -5074,15 +5188,28 @@ export function metaDriverRoutines(root: string, opts: {
   judgeFloorMs: number;
   focus?: string | null;
   incrementalFindings?: boolean;
+  /** 测试缝：透传给本轮语义半的 argv 构造（`MetaRoundOptions.probeArgv`）。常驻生产不传 ⇒
+   *  缺省经 `launchArgv` 派 claude -p，与此前逐字相同。 */
+  probeArgv?: (prompt: string) => string[];
+  /** 测试缝：probe 规格目录（`MetaRoundOptions.pluginRoot`，缺省 `<root>/plugin`）。 */
+  pluginRoot?: string;
 }): RoutineSpec[] {
   return [{
     name: "meta-review",
     schedule: { kind: "interval", minutes: opts.reviewIntervalMinutes },
-    run: async () => {
+    // ⚠️ `ctx` **必须**收下并转交（gap-meta-metaroundoptions）：此前这里声明为无参，于是
+    // `runResidentQualityGateLoop` 传进来的 `RoutineRunContext.signal` 根本到不了 `runMetaRound`
+    // ⇒ 一次自刷新/停机的请求只能由调用方在 `stopGraceMs` 之后**放弃整轮**（生产实测
+    // `drivers.meta.lastRoundOutcome="stopped-mid-round"`、`value.observed:false`）。转交之后本轮在
+    // 可中断边界自己收尾，交出一条**完成的**轮（`stopped_mid_round:false`，截断面见 `value.stop`）。
+    run: async (ctx?: RoutineRunContext) => {
       // 常驻轮永不 dry-run：提案要真落盘（落盘即 draft，构造上惰性）。
       const { fact } = await runMetaRound({
         root, focus: opts.focus ?? null, noLlm: false, k: opts.k, dryRun: false, judgeFloorMs: opts.judgeFloorMs,
         incrementalFindings: opts.incrementalFindings === true,
+        signal: ctx?.signal,
+        ...(opts.probeArgv ? { probeArgv: opts.probeArgv } : {}),
+        ...(opts.pluginRoot ? { pluginRoot: opts.pluginRoot } : {}),
       });
       return [fact];
     },

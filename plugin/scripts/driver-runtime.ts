@@ -3515,6 +3515,16 @@ export async function runEnvironmentSmoke(
 
 // ── Layer 0 · 异步 spawn 原语（runAsync，SPEC §5.7：循环体用 spawnSync 会冻住协调地板）──────────────
 
+/** `runAsync` 因调用方 `signal` 取消而 settle 的那个错误的 `name`（**结构化**标记）。
+ *  ⛔ 消费方必须用 `isRunAsyncAborted` 判定，⛔ 不许匹配 message 文本（硬规则 2：改一个措辞就会让
+ *  判据静默失效）。与 `spawnModelCall` 的取消支同一份语义（那边把 `STOPPED_MID_ROUND` 写进 message
+ *  供人读，这里把机器判定收进 `name`）。 */
+export const RUN_ASYNC_ABORT_ERROR_NAME = "RunAsyncAbortedBySignal";
+
+/** 这个 `runAsync` 错误是否来自调用方的**取消信号**（唯一判定入口）。 */
+export const isRunAsyncAborted = (e: unknown): boolean =>
+  typeof e === "object" && e !== null && (e as { name?: unknown }).name === RUN_ASYNC_ABORT_ERROR_NAME;
+
 /** 异步 spawn（spawn 而非 spawnSync）：不阻塞事件循环，child exit 本身是一个唤醒源。collectStderr=true
  *  时捕获 stderr；缺省 stderr 丢弃。timeoutMs 到期 ⇒ 杀 child 并 resolve error；timeoutMs=Infinity
  *  ⇒ 无超时（unbounded，child exit/error 是唯一唤醒）——正确性锁的排队等待用（死持有者由调用侧的
@@ -3527,12 +3537,27 @@ export async function runEnvironmentSmoke(
  *  ⛔ 无论宽限与否，settle 的 error 恒是超时错误（超时不因「SIGTERM 后恰好退出 0」而被读成成功）。
  *
  *  返回值带 `pid`（child 进程号，spawn 失败时 null）：调用方据此**只删自己杀掉的那个 child 留下的
- *  锁**（锁文件内容 = 持锁 pid；凭 pid 相等才删，⛔ 不删别人此刻持有的锁）。 */
+ *  锁**（锁文件内容 = 持锁 pid；凭 pid 相等才删，⛔ 不删别人此刻持有的锁）。
+ *
+ *  `signal`（缺省 `undefined` ⇒ 与从前逐字相同）：调用方的**协作式取消**。`abort()` ⇒ 在飞的 child
+ *  立刻 SIGKILL，settle 的 `error` 是 `RUN_ASYNC_ABORT_ERROR_NAME`（用 `isRunAsyncAborted` 判定）。
+ *  WHY 必须在这一层：子进程 pid 只有本函数拿得到，调用方**结构上无法**取消一个已经在飞的 spawn
+ *  ⇒ 「下一个可中断边界」只能等它自己跑完（gap-meta-metaroundoptions：meta 轮的语义半实测
+ *  134–175s、最长 >900s，而停机宽限 5s ⇒ 落在语义半的停机**必然**把整轮变成 abandoned 存根）。 */
 export async function runAsync(
   argv: string[],
-  opts: { timeoutMs: number; collectStderr?: boolean; stdinData?: string; killGraceMs?: number } = { timeoutMs: 120_000 },
+  opts: { timeoutMs: number; collectStderr?: boolean; stdinData?: string; killGraceMs?: number; signal?: AbortSignal } = { timeoutMs: 120_000 },
 ): Promise<{ status: number | null; stdout: string; stderr: string; error: Error | null; pid: number | null }> {
-  const { timeoutMs, collectStderr = false, stdinData, killGraceMs = 0 } = opts;
+  const { timeoutMs, collectStderr = false, stdinData, killGraceMs = 0, signal } = opts;
+  // 取消信号（gap-meta-metaroundoptions）：常驻循环请求停机时 `abort()` ⇒ **在飞的子进程立刻 SIGKILL**，
+  // 而不是等它自己跑完。缺省 `undefined` ⇒ 与从前逐字相同（手动调用 / `--once` 都不传它）。
+  // ⛔ 已停机就**不 spawn**（建了立刻收掉只是多一次 fork/exec）；⛔ 不用 SIGTERM+宽限——停机要的是
+  // **有界**延迟，宽限期是调用方（`stopGraceMs`）的事，不在这里再叠一层无界等待。
+  const abortedError = new Error(`stopped-mid-round: spawn aborted by the caller's cancel signal (SIGKILL): ${argv[0]}`);
+  abortedError.name = RUN_ASYNC_ABORT_ERROR_NAME;
+  if (signal?.aborted === true) {
+    return { status: null, stdout: "", stderr: "", error: abortedError, pid: null };
+  }
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
@@ -3554,6 +3579,7 @@ export async function runAsync(
     let timer: ReturnType<typeof setTimeout> | null = null;
     let graceTimer: ReturnType<typeof setTimeout> | null = null;
     const timeoutError = new Error(`spawn timeout after ${timeoutMs}ms (SIGKILL): ${argv[0]}`);
+    let onAbort: (() => void) | null = null;
     const clearTimers = () => {
       if (timer) clearTimeout(timer);
       if (graceTimer) clearTimeout(graceTimer);
@@ -3562,8 +3588,20 @@ export async function runAsync(
       if (settled) return;
       settled = true;
       clearTimers();
+      // ⛔ 监听器必须摘掉：常驻循环每个例程轮复用**同一个** AbortSignal，遗留监听器会把它变成
+      // 一个无界增长的集合（且每个都是对已结算 promise 的调用）。
+      if (signal && onAbort) signal.removeEventListener("abort", onAbort);
       resolve({ status, stdout, stderr, error, pid });
     };
+    // 取消支：立刻 SIGKILL 并**立刻** settle（⛔ 不等 child close——那会把有权延迟重新变成无界的）。
+    // 与超时支的区别只在「谁要求停」：两者都不因「刚好杀在退出前」而被读成成功。
+    if (signal) {
+      onAbort = () => {
+        try { child.kill("SIGKILL"); } catch { /* already gone */ }
+        finish(null, abortedError);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
     // ⛔ setTimeout(…, Infinity) 会被 Node 压到 1ms ⇒ 立即 SIGKILL（把「无超时」错当「立即超时」）。
     // Infinity 显式 = 不设 timer（unbounded）；有限值仍照旧 SIGKILL。child close/error 是唯一唤醒源。
     if (Number.isFinite(timeoutMs)) {
