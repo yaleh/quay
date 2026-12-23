@@ -39,7 +39,10 @@ import { makeTmpDir } from "./helpers/tmp-workspace.mjs";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 const { readModelBatchInventory, MODEL_BATCH_INVENTORY_SCHEMA } = await import(mod("packages/quay/src/model-batch-inventory.ts"));
-const store = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { RUN_STEPS } = await import(mod("packages/quay/src/report/run-store/types.ts"));
+const { createRunManifest, writeRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const { writeLatest } = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
+const { runFilePath } = await import(mod("packages/quay/src/report/run-store/layout.ts"));
 const { SEMANTIC_WARMUP_DIR_REL, SEMANTIC_WARMUP_RUN_SCHEMA, SEMANTIC_WARMUP_SNAPSHOT_SCHEMA } =
   await import(mod("packages/quay/src/core/semantic-warmup-carriers.ts"));
 
@@ -119,7 +122,7 @@ function completedAttempt(identity, callId) {
 /** Write ONE report run manifest through the store's OWN writer (⛔ not a hand-copied shape), then
  *  mutate it to the state under test — the same fields the executor writes. */
 function writeReportRun(root, { runId, createdAt, phase, calls = [], executorPid = null, synthesis }) {
-  const run = store.createRunManifest({
+  const run = createRunManifest({
     runId,
     snapshotId: "snap-fixture",
     provider: null,
@@ -133,15 +136,15 @@ function writeReportRun(root, { runId, createdAt, phase, calls = [], executorPid
   run.modelCalls = calls;
   // A terminal phase has completed records; a running one has the phases before it and a `started`
   // record for the phase in flight (the pair shape the store itself normalises).
-  run.phases = store.RUN_STEPS.slice(0, phase === "queued" ? 0 : phase === "running" ? 2 : store.RUN_STEPS.length).map((step) => ({
+  run.phases = RUN_STEPS.slice(0, phase === "queued" ? 0 : phase === "running" ? 2 : RUN_STEPS.length).map((step) => ({
     phase: step,
     attempt: 0,
     status: "completed",
     startedAt: createdAt,
     endedAt: createdAt,
   }));
-  if (phase === "running") run.phases.push({ phase: store.RUN_STEPS[2], attempt: 0, status: "started", startedAt: createdAt, endedAt: null });
-  store.writeRun(root, run);
+  if (phase === "running") run.phases.push({ phase: RUN_STEPS[2], attempt: 0, status: "started", startedAt: createdAt, endedAt: null });
+  writeRun(root, run);
 }
 
 function modelCall(runId) {
@@ -345,7 +348,7 @@ test("model-batch-inventory C/D/E — the aggregate matches each family's status
     executorPid: executor.pid,
     synthesis: { source: "model", role: "report-synthesizer", limits: null },
   });
-  store.writeLatest(root, { runId: reportRunId, reportId: `report:${"b".repeat(64)}`, snapshotId: "snap-fixture" });
+  writeLatest(root, { runId: reportRunId, reportId: `report:${"b".repeat(64)}`, snapshotId: "snap-fixture" });
 
   // E: snapshot the whole workspace, run the aggregate, compare.
   const before = treeState(root);
@@ -381,7 +384,7 @@ test("model-batch-inventory C/D/E — the aggregate matches each family's status
   assert.equal(doc.report.pid, report.executorPid, "same executor pid");
   const completedPhases = new Set(report.completedPhases.map((p) => p.phase));
   assert.equal(doc.report.completed, completedPhases.size, "the completed count is the status command's own completed-phase set");
-  assert.equal(doc.report.total, store.RUN_STEPS.length, "the total is the pipeline's ONE definition");
+  assert.equal(doc.report.total, RUN_STEPS.length, "the total is the pipeline's ONE definition");
   assert.equal(doc.report.job, "report-map-reduce", "the JOB comes from the call ledger");
   assert.equal(doc.report.role, "report-synthesizer");
   assert.equal(doc.report.model, "fixture-model");
@@ -400,7 +403,7 @@ test("model-batch-inventory F — a carrier this reader cannot interpret reports
   writeReportRun(root, { runId: "rep-20261220T000100Z-weird", createdAt: "2026-12-20T00:01:00.000Z", phase: "succeeded" });
   // The store's own reader validates the phase against its vocabulary, so a foreign phase never
   // reaches the projection as a manifest — write the foreign word over the one the writer produced.
-  const file = store.runFilePath(root, "rep-20261220T000100Z-weird");
+  const file = runFilePath(root, "rep-20261220T000100Z-weird");
   const manifest = JSON.parse(fs.readFileSync(file, "utf8"));
   manifest.phase = "reducing-ish";
   fs.writeFileSync(file, JSON.stringify(manifest) + "\n", "utf8");

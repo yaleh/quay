@@ -54,7 +54,7 @@ const {
   readRun,
   reportRunProvenance,
   writeRun,
-} = await import(mod("packages/quay/src/report/report-run-store.ts"));
+} = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
 
 /** The explicit 「no launcher ran」 counter: the fixtures below only ever build STRINGS. */
 const launcherInvocations = { value: 0 };

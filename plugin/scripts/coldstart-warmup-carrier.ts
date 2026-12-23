@@ -137,11 +137,12 @@ import {
 import { prepareReportRun, executeReportRun } from "../../packages/quay/src/report/report-service.ts";
 import { resolveExtractionNamespace } from "../../packages/quay/src/report/report-namespace.ts";
 import { buildReportPreview } from "../../packages/quay/src/report/report-preview.ts";
-import { latestPreview, readLatest, readReport, type CarrierState } from "../../packages/quay/src/report/report-run-store.ts";
+import { latestPreview, readReport } from "../../packages/quay/src/report/report-run-store.ts";
+import { readLatest } from "../../packages/quay/src/report/run-store/latest-pointer.ts";
 import { readFrozenSnapshot } from "../../packages/quay/src/report/report-snapshot.ts";
 import { verifyClaims, type ModelCall } from "../../packages/quay/src/report/report-map-reduce.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE } from "../../packages/quay/src/report/report-model-call.ts";
-import type { SynthesisPlan } from "../../packages/quay/src/report/report-run-store.ts";
+import type { CarrierState, SynthesisPlan } from "../../packages/quay/src/report/run-store/types.ts";
 import { EXTRACTION_PAYLOAD_VERSION } from "../../packages/quay/src/semantic/task-semantic-service.ts";
 import type { TaskLike } from "../../packages/quay/src/semantic/semantic-fingerprint.ts";
 import { runWarmupCoordinator } from "./semantic-warmup-coordinator.ts";

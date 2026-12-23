@@ -54,9 +54,10 @@ const { executeReportRun, prepareReportRun } = await import(
 const { resolveExtractionNamespace } = await import(
   mod("packages/quay/src/report/report-namespace.ts")
 );
-const { latestFilePath, readReport, readRun, requestCancel } = await import(
-  mod("packages/quay/src/report/report-run-store.ts")
-);
+const { readReport } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { latestFilePath } = await import(mod("packages/quay/src/report/run-store/layout.ts"));
+const { readRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const { requestCancel } = await import(mod("packages/quay/src/report/run-store/cancel-fact.ts"));
 const { DEFAULT_INTERVAL_MINUTES, REFRESH_SYNTHESIS_POLICY, runReportPipeline } = await import(
   mod("plugin/scripts/report-refresh-routine.ts")
 );
