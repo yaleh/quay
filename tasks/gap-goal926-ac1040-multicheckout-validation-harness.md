@@ -3,7 +3,7 @@ id: gap-goal926-ac1040-multicheckout-validation-harness
 title: GOAL-926 AC-1040｜落地隔离多 checkout 验证 harness
   `plugin/test/goal926-multicheckout-validation.test.mjs`：两 checkout + 一次性 bare
   remote 上跑真实 driver 流程、带负控制、不碰生产 remote
-status: todo
+status: ready
 labels:
   - gap
   - test
