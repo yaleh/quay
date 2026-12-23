@@ -3,7 +3,7 @@ id: gap-goal926-ac1039-shadow-decision-observation
 title: GOAL-926 AC-1039｜落地 shadow 决策观察载体
   `plugin/test/claim-shadow-driver-observation.test.mjs`：两侧真实对照、有界计数、零 Claim
   写、不改选择不阻塞 spawn
-status: ready
+status: done
 labels:
   - gap
   - test
