@@ -2,7 +2,7 @@
 id: gap-goal923-served-model-provenance-enforceable-ac
 title: GOAL-923 两平面 run provenance 记录 servedModel（launcher 实际服务模型）：语义侧接线 +
   report 顶层与逐 call 对账 + 五臂 witness，承接 AC-1046
-status: ready
+status: done
 labels:
   - gap
   - delivery
