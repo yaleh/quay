@@ -50,8 +50,7 @@ AFTER  (worktree goals，回填后) action=escalate-needs-human goal=GOAL-918
 - [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
 ## ADR-007 暗轴
-- L_D archguard: 本任务未新增跨包依赖（store 字段 + 一个读取分支），`registry` 静态面无新 import 环；按 4b 用直接量核：`npx tsc --noEmit` 退出 0，无新增模块边。
-- 该轴仍暗,理由:本任务是「载体结构缺一半」，判据落在行为测试与真载体读数上，L_D 的 cycles/god-package 读数与本缺陷无因果贡献。
+- 该轴仍暗,理由:本任务是「载体结构缺一半」，判据落在行为测试与真载体读数上；L_D 的 cycles/god-package 读数与本缺陷无因果贡献（`npx tsc --noEmit` 退出 0，无新增模块边）。
 
 ## Touches
 - `plugin/scripts/meta-goal-outcome-disposition.ts`
@@ -62,6 +61,6 @@ AFTER  (worktree goals，回填后) action=escalate-needs-human goal=GOAL-918
 - `packages/quay/src/core/goal-store-reads.ts`
 - `packages/quay/src/cli/goal.ts`
 - `plugin/test/meta-driver-pending-adjudication-durable-link.test.mjs`
-- `goals/GOAL-919-*.md`
-- `goals/GOAL-922-*.md`
+- `goals/GOAL-919-goal-918-的主指标窗口连续-18-轮无法评估-候选臂只有-2-次完整验收落地-下限-10-时-是延长窗口-重冻基.md`
+- `goals/GOAL-922-goal-918-的主指标已被完整评估且读数为负-接受未达成并退役-重定目标-还是判定该测量无效重测.md`
 - `tasks/gap-meta-derivependingadjudication.md`
