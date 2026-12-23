@@ -3,7 +3,7 @@ id: AC-1047
 title: "An ACTIVE goal's unwritten deliverable must have an owner: a draft AC
   whose criterion names an artifact absent from the canonical checkout, and
   which no todo/ready task carries under goal_ac, must not sit invisible"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: |-
@@ -47,4 +47,15 @@ origin: "Readings this round: AC-1033, AC-1037, AC-1038, AC-1039, AC-1040,
   AC-1042/1043/1044), so the existing enforceability AC structurally cannot see
   this - additive, not a re-wording. Dry-ran this exact command read-only this
   round: exit 1 naming all six."
+activatedAt: 2026-12-23T10:41:14.076Z
+statusLog:
+  - at: 2026-12-23T10:41:14.076Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-23T10:41:14.076Z
 ---
