@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-report-run-store-1559-lines-87
 title: "architecture-analysis: scope 26b300e9 (generatedAt 2026-12-23T08:57:41Z,
   no packages/ file changed since that snapshot): report/ = 10 files / 6722 LOC
   / 208 entities, fanIn 149, fa"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
