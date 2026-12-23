@@ -35,7 +35,7 @@ GOAL-923 的退出条件②（transport）与⑥（自动化测试不调用真�
 ## Touches
 
 - tasks/gap-goal923-transport-provenance-enforceable-ac.md
-- goals/AC-1045-*.md (new)
+- goals/AC-1045-goal-923-的-run-载体必须如实记录-provenance-transport-使真实-claude-code.md (new)
 - packages/quay/src/report/report-run-store.ts
 - packages/quay/src/report/report-model-call.ts
 - plugin/scripts/task-semantic-manifest.ts
