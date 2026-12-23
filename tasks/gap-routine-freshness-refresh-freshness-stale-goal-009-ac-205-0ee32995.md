@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-205-0ee32995
 title: "freshness-refresh: Newest AC-205 record is 2026-12-17T16:27:46Z (build
   9010464c, 142.7h old), d=182, margin 18; its ⑦ leg needs a live
   inbound-allowed session and host B currently "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
