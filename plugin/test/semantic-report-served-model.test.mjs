@@ -17,7 +17,7 @@
 // ⛔ ZERO REAL MODEL CALLS: every stream is a string fixture; no launcher/spawn function is ever
 // invoked here (`launcherInvocations` below is the explicit counter, asserted to be 0).
 
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
@@ -58,7 +58,19 @@ const {
 
 /** The explicit 「no launcher ran」 counter: the fixtures below only ever build STRINGS. */
 const launcherInvocations = { value: 0 };
-const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+/** Every temp tree is registered in ONE carrier and removed in ONE `after()` hook — the
+ *  tmp-leak-pairing gate's accepted shape (an unpaired `mkdtemp` result leaks /tmp across runs). */
+const createdDirs = [];
+after(() => {
+  for (const dir of createdDirs) {
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* already gone */ }
+  }
+});
+const tmp = (prefix) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  createdDirs.push(dir);
+  return dir;
+};
 const line = (event) => JSON.stringify(event);
 
 /** A launcher stream where all three authority sources DISAGREE, plus a decoy non-JSON line. */
