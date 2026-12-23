@@ -3168,6 +3168,55 @@ test('handler(needs-human 载体): 点名该载体（parked + carrier）；done/
   );
 });
 
+// ── pass-but-unflipped 的 handler 也必须读载体读数（gap-meta-accarrierreading）────────────────────
+// 缺陷原样：`handlerKindFor` 只对 `active-but-failing` 做动态判定，`pass-but-unflipped` 一律静态
+// `goal` + goal-driver 活性 ⇒ 它跑着就报 healthy；而 goal-driver 的 I2 只在载体闸 `backed`/`unlinked`
+// 时翻 active→achieved（goal-driver.ts 的 `acCarrierGate`）。AC-1049 的【唯一】载体停在 `needs-human`
+// ⇒ 闸值 `not-done` ⇒ 结构上永不翻；healthy 又让 probe 规格把它当「瞬态窗口 ⇒ 沉默」⇒ 判据连过
+// 19 轮、记录仍 active，偏离每轮被抑制。
+// 两臂必须同时钉死（缺一臂就验不到）：needs-human-only ⇒ parked + 具名 carrier；有在办 carrier ⇒ healthy。
+test('handler(pass-but-unflipped): 唯一 needs-human 载体 ⇒ parked + carrier；在办/已 done 载体 ⇒ goal/healthy', () => {
+  const pb = (id = 'AC-T') => [{ id, kind: 'pass-but-unflipped', status: 'active', verdict: 'pass', reason: 'exit 0' }];
+  const on = [{ kind: 'goal', running: true, staleSecs: 5 }];
+  const link = (ac, taskId, status, parked = false) => ({ ac, taskId, status, parked });
+  const handlerOf = (links) => attachDivergenceHandlers(pb(), on, links)[0].handler;
+
+  // ① 正臂：唯一载体停在 needs-human ⇒ 独立取值 parked + 具名 carrier（⛔ 不是 healthy、⛔ 不是 absent）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-park', 'needs-human')]), {
+    kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' },
+  }, 'goal-driver 结构上翻不了的偏离必须报 parked 并点名载体，⛔ 不得报 healthy（那会被当瞬态窗口沉默）');
+  // ② 负控制（同一谓词只换载体状态）：ready 载体 ⇒ 仍是 goal/healthy（真实的时延窗口）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-live', 'ready')]), { kind: 'goal', state: 'healthy' });
+  // ③ todo 载体同样是在办 ⇒ healthy。
+  assert.deepEqual(handlerOf([link('AC-T', 't-todo', 'todo')]), { kind: 'goal', state: 'healthy' });
+  // ④ 已有 done 载体 ⇒ 闸为 backed，goal-driver 下一轮就翻 ⇒ ⛔ 不得判成 parked（即使同时有 needs-human 载体）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-done', 'done'), link('AC-T', 't-park', 'needs-human')]),
+    { kind: 'goal', state: 'healthy' });
+  // ⑤ 按位置判定：别的 AC 的 needs-human 载体不得给本 AC 认领（⛔ 不是「有 needs-human 就 parked」）。
+  assert.deepEqual(handlerOf([link('AC-OTHER', 't-park', 'needs-human')]), { kind: 'goal', state: 'healthy' });
+  // ⑥ 无任何链接 ⇒ 静态映射照旧（⛔ 不得一律 parked）。
+  assert.deepEqual(handlerOf([]), { kind: 'goal', state: 'healthy' });
+  // ⑦ 处理者是人 ⇒ 与 driver 活性无关：goal 停摆时同一形态仍是 parked（⛔ 不得读成 stalled）。
+  assert.deepEqual(
+    attachDivergenceHandlers(pb(), [{ kind: 'goal', running: false, staleSecs: 900 }], [link('AC-T', 't-park', 'needs-human')])[0].handler,
+    { kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } },
+  );
+  // ⑧ 链接读数读不懂（null）⇒ 保持静态 goal（⛔ 不冒充 parked：「没读成」与「停在人手上」处置相反）。
+  assert.deepEqual(attachDivergenceHandlers(pb(), on, null)[0].handler, { kind: 'goal', state: 'healthy' });
+  // ⑨ 摘要必须随取值变（healthy↔parked 是结论变更；不进摘要 ⇒ 语义半不被唤醒 ⇒ 偏离继续被沉默）。
+  const base = mkReadings('pass', 'n1');
+  const withState = (handler) => ({ ...base, divergences: [{ ...base.divergences[0], handler }] });
+  assert.notEqual(
+    readingsDigest(withState({ kind: 'goal', state: 'healthy' })),
+    readingsDigest(withState({ kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } })),
+    'pass-but-unflipped 的 healthy→parked 必须改变摘要',
+  );
+  // ⑩ active-but-failing 的既有裁定不得被这次扩展改坏（同一份 needs-human 链接仍 parked）。
+  const af = computeDivergences([{ id: 'AC-T', title: null, goal: 'GOAL-T', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' }]);
+  assert.deepEqual(attachDivergenceHandlers(af, on, [link('AC-T', 't-park', 'needs-human')])[0].handler,
+    { kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } });
+});
+
 // 端到端同 AC 判据：链接不是手工构造的，而是从真实 `tasks/*.md` 的 `goal_ac` 读出来的。
 test('collectGoalAcTasks + handler: 真实 needs-human 任务的链接 ⇒ parked carrier；在办载体照旧 worker', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-human-held-handler-'));

@@ -847,8 +847,10 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
 // 是直接量）。修法不是替 LLM 下「goal-driver 停了」的结论（SPEC §5.3 语义解读归 probe），而是给每条
 // 偏离附一个【机械可算的处理者三态】，让 probe 按它路由。
 
-/** 每条偏离 kind 的处理者 driver kind（⛔ "none" = 无处理者）。
- *  pass-but-unflipped → goal-driver 全自动翻 achieved；no-criterion → task→worker 流水线（需显式触发：
+/** 每条偏离 kind 的处理者 driver kind（⛔ "none" = 无处理者；这里是**静态默认值**）。
+ *  pass-but-unflipped → goal-driver 全自动翻 achieved（⚠️ 载体读数证明它**结构上翻不了**时——
+ *  无在办/已 done 载体、只有 `needs-human` 载体——`handlerKindFor` 升级为 `state:"parked"` +
+ *  具名 `carrier`，见 gap-meta-accarrierreading）；no-criterion → task→worker 流水线（需显式触发：
  *  要有人立一条补判据的任务）；achieved-but-failing → 无（见 gap-goal-achieved-but-failing-no-handler）。 */
 export const DIVERGENCE_HANDLER_KIND: Record<DivergenceKind, string> = {
   "pass-but-unflipped": "goal",
@@ -907,10 +909,17 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
   return "stalled"; // 存在但不跑（含陈旧载体：进程死 ⇒ 停摆）
 }
 
-/** 处理者标识：静态映射 + **一条**由 `goal_ac` 链接读数支撑的动态判定。
- *  ⛔ 只有 `active-but-failing` 参与动态判定（其余 kind 的 none 各有独立理由，见上表注释）：
- *  有 `goal_ac: <本 AC>` 且在办（todo/ready）的任务 ⇒ 处理者是 worker 流水线，并带上是哪条任务
- *  （stalled 时 probe 才有对象可点名）；否则保持静态 "none"。
+/** 处理者标识：静态映射 + **两类**由 `goal_ac` 链接读数支撑的动态判定。
+ *  ⛔ 只有 `active-but-failing` 与 `pass-but-unflipped` 参与动态判定（其余 kind 的 none 各有独立
+ *  理由，见上表注释）：
+ *  · `active-but-failing`：有 `goal_ac: <本 AC>` 且在办（todo/ready）的任务 ⇒ 处理者是 worker
+ *    流水线，并带上是哪条任务（stalled 时 probe 才有对象可点名）；否则保持静态 "none"。
+ *  · `pass-but-unflipped`：有在办载体、或已有 `done` 载体 ⇒ 维持静态 "goal"（`acCarrierGate`
+ *    下一轮会给 `backed` 并翻 achieved，是真正的时延窗口）；**无在办/已 done 载体、只有
+ *    `needs-human` 载体** ⇒ 返回 `carrier`（gap-meta-accarrierreading）：`acCarrierGate` 只对
+ *    `backed`/`unlinked` 放行 I2 翻转，需人裁定的载体是 `not-done` ⇒ 结构上永不翻，静态
+ *    `goal/healthy` 会让 probe 规格把这条偏离当瞬态窗口沉默掉（AC-1049：判据连过 19 轮、
+ *    记录仍 active）。⛔ 修法不新建机制——复用 `active-but-failing` 已落地的同一份链接裁定。
  *  **「在办」= status 在流动区间 ∧ 载体未被 body `**PARKED**` 标记**（gap-meta-handlerkindfor）：
  *  停放不改 frontmatter 的 status，但该载体已被派发池排除（`ready-pool-check.isParked`），
  *  它不是一条会落地的在办任务 ⇒ 报 `worker/healthy` 会把「没人会来落地」伪装成瞬态窗口。
@@ -923,26 +932,45 @@ export function handlerKindFor(
   goalAcTasks: GoalAcTaskLink[] | null | undefined,
 ): { kind: string; taskId: string | null; carrier?: DivergenceHandlerCarrier } {
   const staticKind = DIVERGENCE_HANDLER_KIND[d.kind];
-  if (d.kind !== "active-but-failing" || !Array.isArray(goalAcTasks)) return { kind: staticKind, taskId: null };
+  if (!Array.isArray(goalAcTasks)) return { kind: staticKind, taskId: null };
   const onAc = goalAcTasks.filter((l) => l && l.ac === d.id);
   const live = onAc.find((l) => GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true);
-  if (live) return { kind: "worker", taskId: live.taskId };
   // 载体停在 `needs-human` ⇒ 处理者是人，对象是这条具名任务（gap-meta-handlerstatefor）。
   // ⛔ 不得落回 `none/absent`：那段读数是「确实没人管」⇒ probe 只能每轮重述「由人裁定」而说不出
   // 对象是谁（AC-1004 已 44 轮、AC-1020 已 38 轮）——与本任务同一份读数里就有的载体同形被抹掉。
   // ⛔ 也不得升级成 `worker`：needs-human 的载体不派发，说成 worker 会把「人还没裁定」伪装成在办。
   const humanHeld = onAc.find((l) => l.status === GOAL_AC_HUMAN_HELD_TASK_STATUS);
-  return humanHeld
+  const parkedOnHuman = humanHeld
     ? { kind: "none", taskId: null, carrier: { taskId: humanHeld.taskId, status: humanHeld.status } }
-    : { kind: "none", taskId: null };
+    : null;
+  if (d.kind === "active-but-failing") {
+    if (live) return { kind: "worker", taskId: live.taskId };
+    return parkedOnHuman ?? { kind: "none", taskId: null };
+  }
+  if (d.kind === "pass-but-unflipped") {
+    // 已有 `done` 载体 ⇒ `acCarrierGate` 给 `backed`，goal-driver 下一轮就翻 active→achieved：
+    // 这是真正的时延窗口，静态 `goal`（healthy）是对的。
+    if (onAc.some((l) => l.status === "done")) return { kind: staticKind, taskId: null };
+    // 有在办载体 ⇒ 该任务落地（done）后闸才变 backed，同样是正常窗口。
+    if (live) return { kind: staticKind, taskId: null };
+    // 无在办/已 done 载体、只有 `needs-human` 载体 ⇒ 闸值 `not-done`（needs-human 的载体不派发、
+    // 也不会自己 done）⇒ goal-driver 的 I2 分支结构上永不翻它。静态 `goal` + goal-driver 在跑
+    // = healthy，而 probe 规格把 healthy 当「瞬态窗口 ⇒ 沉默」⇒ 这条永不消解的偏离每轮被抑制
+    // （AC-1049：判据连过 19 轮、记录仍 active）。⇒ 复用 active-but-failing 的 parked 裁定。
+    return parkedOnHuman ?? { kind: staticKind, taskId: null };
+  }
+  return { kind: staticKind, taskId: null };
 }
 
 /** 给每条偏离附上机械可算的处理者信息 handler = {kind, state, [taskId], [carrier]}（纯函数，不改输入）。
  *  第三参数是 AC→任务链接读数（`collectGoalAcTasks` 的结果）：
- *   · 数组（可空）= 已读全 ⇒ 按链接升级 active-but-failing 的处理者（在办 ⇒ worker；停在
- *     `needs-human` ⇒ `state:"parked"` + 具名 `carrier`）；
- *   · `null` = 读不懂 ⇒ active-but-failing 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
- *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）；
+ *   · 数组（可空）= 已读全 ⇒ 按链接升级 `active-but-failing`（在办 ⇒ worker）与
+ *     `pass-but-unflipped`（无在办/已 done 载体、只有 needs-human 载体 ⇒ `state:"parked"` +
+ *     具名 `carrier`；有在办或已有 done 载体 ⇒ 静态 goal）的处理者；
+ *   · `null` = 读不懂 ⇒ `active-but-failing` 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
+ *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）。`pass-but-unflipped`
+ *     保持静态 goal：**读不懂≠停在人手上**（硬规则 3b），而「链接读数读不出」这件事由
+ *     `readings.goalAcTasks.evaluated:false` 自己承载，⛔ 不拿它冒充一条具名 carrier；
  *   · `undefined` = 调用方未提供该维度（旧签名 / 不判链接的调用点）⇒ 静态映射，行为不变。 */
 export function attachDivergenceHandlers(
   divergences: Divergence[],
