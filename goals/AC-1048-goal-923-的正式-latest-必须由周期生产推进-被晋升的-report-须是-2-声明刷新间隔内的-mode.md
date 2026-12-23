@@ -2,7 +2,7 @@
 id: AC-1048
 title: GOAL-923 的正式 latest 必须由周期生产推进：被晋升的 report 须是 2× 声明刷新间隔内的 model-sourced
   run 且携带 provenance.transport，冻结的 latest 不得与「新鲜」同形
-status: draft
+status: active
 kind: criterion
 goal: GOAL-923
 criterion: "node -e 'const fs=require(\"fs\"),path=require(\"path\");const
@@ -53,4 +53,15 @@ origin: "divergences AC-1045 and AC-1046 both read `not-evaluated (cause:
   promoted latest to be recent — AC-1004 checks its content, AC-991 checks a
   different carrier, AC-1045/1046 only check whatever run exists — which is
   exactly the hole this criterion closes."
+activatedAt: 2026-12-23T12:08:22.488Z
+statusLog:
+  - at: 2026-12-23T12:08:22.488Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-23T12:08:22.487Z
 ---
