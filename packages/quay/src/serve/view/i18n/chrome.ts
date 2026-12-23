@@ -4,6 +4,7 @@
 // were in serve-i18n.ts; serve-i18n.ts is now only a barrel re-exporting this module.
 
 import { DEFAULT_LANG, type Lang } from "./lang.ts";
+import { makeLabelAccessor } from "./accessor.ts";
 
 /** The 15 nav views, in the order the site nav renders them. Closed by construction: every consumer
  *  indexes `NAV_LABELS` by this union, so a 16th view cannot reach the nav without a word for it in
@@ -500,12 +501,8 @@ export const CHROME_LABELS: Record<string, { en: string; zh: string }> = {
   backLink: { en: "← Back to list", zh: "← 返回列表" },
 };
 
-/** One shared-chrome word (ROW 9). Unknown key ⇒ THROW, same rule and same reason as ROW 8. */
-export function chromeLabel(key: string, lang: Lang = DEFAULT_LANG): string {
-  const entry: { en: string; zh: string } | undefined =
-    Object.prototype.hasOwnProperty.call(CHROME_LABELS, key) ? CHROME_LABELS[key] : undefined;
-  if (entry === undefined) {
-    throw new Error(`serve-i18n: unknown chrome key ${JSON.stringify(key)} — the dictionary has no label for it`);
-  }
-  return entry[lang];
-}
+/** One shared-chrome word (ROW 9) — `CHROME_LABELS` + this group's noun, bound to the shared
+ *  `makeLabelAccessor` (unknown key ⇒ THROW, the same rule and reason as ROW 8). The key stays
+ *  `string` (this roster is open, unlike the per-page closed rosters), and the accessor's
+ *  `{name}` interpolation (ROW 6) is inert here: no shared-chrome row carries a placeholder. */
+export const chromeLabel = makeLabelAccessor(CHROME_LABELS, "chrome");

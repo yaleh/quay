@@ -4,7 +4,7 @@
 // were in serve-i18n.ts; serve-i18n.ts is now only a barrel re-exporting this module.
 
 import { DEFAULT_LANG, type Lang } from "./lang.ts";
-import { fillLabel } from "./fill.ts";
+import { makeLabelAccessor } from "./accessor.ts";
 
 // ── ROW 15: the /sessions + /session/<id> BODY copy (gap-webui-sessions-body-copy-en-zh) ─────────
 //
@@ -219,19 +219,9 @@ export function sessionsLabelsFor(lang: Lang = DEFAULT_LANG): Record<SessionsKey
   return out;
 }
 
-/** One ROW 15 label by key. Unknown key ⇒ THROW (ROW 8's rule, same reason as `navLabel`). */
-export function sessionLabel(
-  key: SessionsKey,
-  lang: Lang = DEFAULT_LANG,
-  params?: Record<string, string | number>,
-): string {
-  const entry: { en: string; zh: string } | undefined =
-    Object.prototype.hasOwnProperty.call(SESSIONS_LABELS, key) ? SESSIONS_LABELS[key] : undefined;
-  if (entry === undefined) {
-    throw new Error(`serve-i18n: unknown sessions key ${JSON.stringify(key)} — the dictionary has no label for it`);
-  }
-  return fillLabel(entry[lang], params ?? {});
-}
+/** One ROW 15 label by key — `SESSIONS_LABELS` + this page's noun, bound to the shared
+ *  `makeLabelAccessor` (unknown key ⇒ THROW, ROW 8; `{name}` filled, ROW 6). */
+export const sessionLabel = makeLabelAccessor(SESSIONS_LABELS, "sessions");
 
 /** The LAYER → ROW map behind `sessionLayerHeading`. All FOUR of `SESSION_LAYERS`' headings are
  *  RENDERED strings (the page emits each as an `<h2>`), so all four get a row — three of them with

@@ -2,7 +2,7 @@
 id: AC-1046
 title: GOAL-923 的 run provenance 必须记录 `servedModel`（launcher
   实际服务的模型；多值按去重集合或单值+具名规则，不得静默丢弃差异），不得以 `declaredModel` 别名顶替
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: |-
@@ -116,4 +116,10 @@ origin: 用户 2026-12-23 裁定：采纳 `gap-goal923-served-model-provenance-u
   汇总，若单次 run 出现多个不同 servedModel 按去重集合记录（或按裁定允许的单值 + 具名 servedModelRule 规则，且保留完整逐
   call 明细，不得静默丢弃差异）。同步 docs/references/semantic-report-planes.md §1 四词→五词。
 activatedAt: 2026-12-23T00:25:12.547Z
+statusLog:
+  - at: 2026-12-23T14:02:38.409Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

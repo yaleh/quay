@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-i18n-label-accessor-x12
 title: "semantic-dedup-scan: Twelve copies of the same hasOwnProperty-lookup +
   throw-on-unknown-key + fillLabel body; only the dictionary constant and the
   noun in the error string differ, "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
