@@ -8,7 +8,55 @@ labels:
   - driver-candidate
 parent: null
 children: []
-extra: {}
+extra:
+  acceptance: "node -e \"const
+    fs=require('fs'),path=require('path'),cp=require('child_process');const
+    NL=String.fromCharCode(10);let
+    root;try{root=path.dirname(cp.execFileSync('git',['rev-parse','--path-forma\
+    t=absolute','--git-common-dir'],{encoding:'utf8',stdio:['ignore','pipe','ig\
+    nore']}).trim())}catch(e){console.error('NOT-EVALUATED: canonical goal-store
+    root unresolvable: '+e.message);process.exit(3)}const
+    gd=path.join(root,'goals');if(!fs.existsSync(gd)){console.error('NOT-EVALUA\
+    TED: goal store absent at '+gd);process.exit(3)}let rows=[];try{const
+    fd=fs.openSync(path.join(root,'.quay','gate-events.jsonl'),'r');const
+    st=fs.fstatSync(fd);const len=Math.min(st.size,4194304);const
+    b=Buffer.alloc(len);fs.readSync(fd,b,0,len,st.size-len);fs.closeSync(fd);fo\
+    r(const l of
+    b.toString('utf8').split(NL)){if(l.indexOf('goal')<0)continue;let
+    r;try{r=JSON.parse(l)}catch(e){continue}if(r.gate==='goal'&&typeof
+    r.item_id==='string'&&r.item_id.indexOf('AC-')===0&&r.payload&&Number.isFin\
+    ite(r.payload.durationMs))rows.push(r)}}catch(e){console.error('NOT-EVALUAT\
+    ED: gate-event carrier unreadable: '+e.message);process.exit(3)}const
+    tail=rows.slice(-400);if(tail.length===0){console.error('NOT-EVALUATED: no
+    goal-gate events carrying payload.durationMs in the carrier
+    tail');process.exit(3)}const
+    mine=tail.filter(r=>r.item_id==='AC-987');if(mine.length===0){console.error\
+    ('NOT-EVALUATED: AC-987 has no goal-gate event inside the last 400 goal
+    rows, so its cost is unmeasured this round');process.exit(3)}const
+    measured=Math.max.apply(null,mine.map(r=>r.payload.durationMs));const
+    rec=fs.readdirSync(gd).filter(n=>n.indexOf('AC-987-')===0)[0];if(!rec){cons\
+    ole.error('UNMET: goals/ holds no AC-987 record');process.exit(1)}const
+    line=fs.readFileSync(path.join(gd,rec),'utf8').split(NL).find(l=>l.indexOf(\
+    'timeoutMs:')===0);if(!line){console.error('UNMET: AC-987 declares no
+    timeoutMs, so the bound AC-1050 judges is the 60000ms default while its
+    measured cost is '+measured.toFixed(0)+'ms');process.exit(1)}const
+    bound=Number(line.slice(10).trim());if(!Number.isFinite(bound)||!(bound>0))\
+    {console.error('UNMET: AC-987 timeoutMs is not a positive number:
+    '+JSON.stringify(line));process.exit(1)}if(!(measured<=bound*0.6)){console.\
+    error('UNMET: AC-987 measured '+measured.toFixed(0)+'ms =
+    '+(100*measured/bound).toFixed(1)+'% of its declared '+bound+'ms bound
+    (AC-1050 requires at most
+    60%)');process.exit(1)}if(!(bound<=measured*3)){console.error('UNMET:
+    declared bound '+bound+'ms exceeds 3x the measured '+measured.toFixed(0)+'ms
+    — that is a vacuous bump, not a calibration');process.exit(1)}const
+    g=cp.spawnSync(process.execPath,['--no-warnings','--experimental-strip-type\
+    s',path.join(root,'packages/quay/bin/quay.ts'),'goal','gate','AC-1050','--r\
+    oot',root],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']});if(g.\
+    status!==0){console.error('UNMET: the standing judge AC-1050 still reads red
+    (exit '+g.status+'):
+    '+String(g.stderr||'').trim().slice(-300));process.exit(1)}console.log(JSON\
+    .stringify({measuredMs:Math.round(measured),declaredTimeoutMs:bound,ac1050:\
+    'green'}))\""
 goal_ac: AC-1050
 ---
 ## Finding
