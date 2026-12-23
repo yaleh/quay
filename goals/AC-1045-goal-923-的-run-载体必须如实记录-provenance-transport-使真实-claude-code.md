@@ -2,7 +2,7 @@
 id: AC-1045
 title: GOAL-923 的 run 载体必须如实记录 provenance/transport，使真实 Claude Code 调用可被证伪且
   role/job 错配 fail-closed
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-923
 criterion: |-
@@ -62,6 +62,12 @@ origin: 用户 2026-12-22 明确授权采纳 AC-1045；对应 todo proposal
   只能从 error 字符串 `claude-fjdac` 读出。`quay report --help` 已声明 run manifest 应记录
   job/role/declaredModel。
 activatedAt: 2026-12-22T15:59:11.704Z
+statusLog:
+  - at: 2026-12-23T14:01:57.251Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---
 ## 判据修正（2026-12-22，采纳自 proposal）
 
