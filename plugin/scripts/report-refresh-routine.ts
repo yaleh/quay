@@ -1063,7 +1063,8 @@ export interface ModelWindowSeams {
   prepare?: (args: ModelWindowPrepareArgs) => Promise<ModelWindowPrepared> | ModelWindowPrepared;
   /** Test/drill seam for the detached spawn. Omitted ⇒ the production spawner. */
   spawnExecutor?: (args: { root: string; runId: string; resume: boolean; refreshIntervalMinutes?: number | null }) => ModelExecutorSpawn;
-  /** Test seams for the service's own readers (the defaults import `report-run-store.ts`). */
+  /** Test seams for the service's own readers (the defaults import the `report/run-store/` carriers:
+   *  `run-manifest.ts` for the manifest, `latest-pointer.ts` for the pointer). */
   readRun?: (root: string, runId: string) => any;
   readLatest?: (root: string) => any;
   /** Test seam for the clock used on the manifest's mtime (⛔ no wall-clock waits in tests). */
@@ -1104,11 +1105,11 @@ function stampModelMap(lastRunPath: string, updates: Record<string, unknown>): v
 
 /** Read the model window's manifest through the service's own reader (one layout owner). */
 async function defaultReadRun(root: string, runId: string): Promise<{ state: string; run: any; reason: string | null }> {
-  const store = await importQuaySrc("report/report-run-store.ts");
+  const store = await importQuaySrc("report/run-store/run-manifest.ts");
   return store.readRun(root, runId);
 }
 async function defaultReadLatest(root: string): Promise<{ state: string; pointer: any; reason: string | null }> {
-  const store = await importQuaySrc("report/report-run-store.ts");
+  const store = await importQuaySrc("report/run-store/latest-pointer.ts");
   return store.readLatest(root);
 }
 
@@ -1321,7 +1322,7 @@ export async function runModelWindow(
       const run = read.run;
       const phase = typeof run.phase === "string" ? run.phase : "";
       if (phase === "running" || phase === "queued") {
-        const runStore = await importQuaySrc("report/report-run-store.ts");
+        const runStore = await importQuaySrc("report/run-store/run-recovery.ts");
         const onManifest = runStore.executorAlive(typeof run.executorPid === "number" ? run.executorPid : null, recordedRunId);
         const recordedPid = Number(map[MODEL_WINDOW_PID_KEY]);
         const onSpawn =

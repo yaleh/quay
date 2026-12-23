@@ -1050,9 +1050,12 @@ test("AC3 — a round abandoned by the caller-side stop grace leaves NO permanen
 // ════════════════════════════════════════════════════════════════════════════════════════════════
 
 const { REPORT_MODEL_CALL_SCHEMA } = await import(mod("packages/quay/src/report/report-model-call.ts"));
-const { writeRun: writeRunManifest, readRun: readRunManifest, readLatest: readLatestPointer } = await import(
-  mod("packages/quay/src/report/report-run-store.ts")
+// The run carriers live in `report/run-store/` siblings since the god-package split
+// (`report-run-store.ts` is the report DOCUMENT, not a run carrier) — read them from their owners.
+const { writeRun: writeRunManifest, readRun: readRunManifest } = await import(
+  mod("packages/quay/src/report/run-store/run-manifest.ts")
 );
+const { readLatest: readLatestPointer } = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
 const { resolveExtractionNamespace } = await import(mod("packages/quay/src/report/report-namespace.ts"));
 
 /** A `report-refresh:` section + (optionally) the canonical served-model declaration. The section's
@@ -1222,7 +1225,7 @@ test("AC1-② — an in-flight model run with a live executor prepares ZERO new 
     writeRunningManifest(root, prepared.runId, child.pid);
     stampDurable(root, { [MODEL_WINDOW_RUN_KEY]: prepared.runId, [MODEL_WINDOW_PID_KEY]: child.pid, [MODEL_WINDOW_LAST_KEY]: Date.now() });
     // The liveness reading is a REAL /proc + cmdline read of the child above.
-    const live = (await import(mod("packages/quay/src/report/report-run-store.ts"))).executorAlive(child.pid, prepared.runId);
+    const live = (await import(mod("packages/quay/src/report/run-store/run-recovery.ts"))).executorAlive(child.pid, prepared.runId);
     assert.equal(live.alive, true, `precondition: the fixture executor must be live — ${live.reason}`);
 
     let prepares = 0;
