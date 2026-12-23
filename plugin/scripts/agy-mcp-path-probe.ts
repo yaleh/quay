@@ -49,7 +49,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { parseArgs as baseParseArgs, stringFlag } from './gate-script-base.ts';
+import { stringFlag } from './gate-script-base.ts';
+import { parseProbeArgs } from './probe-args-prelude.ts';
 import { escapeRegExp } from './regex-escape.ts';
 // The `.quay/config.yml` ancestor walk is shared with the codebuddy probe — ONE implementation
 // (routine finding dup-workspace-config-found-copied-into-two-host-probes).
@@ -130,12 +131,10 @@ interface Args {
 
 function parseArgs(argv: string[]): Args {
   const cwd = process.cwd();
-  const parsed = baseParseArgs(['node', 'agy-mcp-path-probe', ...argv], {
-    minArgs: 0,
+  const { flags, timeoutSec } = parseProbeArgs(argv, {
+    program: 'agy-mcp-path-probe',
     usage: '--project <dir> --cwd <dir> [--json] [--agy <path>] [--server quay] [--no-live] [--timeout <seconds>]',
-    help: 'return',
-    errors: 'return',
-    unknown: 'reject',
+    usageText,
     flags: {
       json: { type: 'boolean' },
       'call-status': { type: 'boolean' },
@@ -146,36 +145,30 @@ function parseArgs(argv: string[]): Args {
       server: { type: 'string' },
       timeout: { type: 'string' },
     },
+    defaultTimeoutSec: 120,
   });
-  if (parsed.help) {
-    process.stdout.write(
-      'Usage: node --experimental-strip-types plugin/scripts/agy-mcp-path-probe.ts --project <dir> --cwd <dir> [--json] [--call-status] [--agy <path>] [--server quay] [--no-live] [--timeout <seconds>]\n' +
-        '  Exit: 0 compatible · 1 incompatible · 3 not-evaluated\n' +
-        '  --call-status: print one token (ok:<tool> | impure:<n> | call-failed:<why> | no-call | unreadable) and exit 0\n',
-    );
-    process.exit(0);
-  }
-  const usageError = parsed.error?.replace(/^unknown argument: /, 'unknown argument ')
-    ?? (parsed.args.length > 0 ? `unknown argument ${parsed.args[0]}` : undefined);
-  if (usageError) {
-    process.stderr.write(`agy-mcp-path-probe: ${usageError}\n`);
-    process.exit(2);
-  }
-  const project = stringFlag(parsed.flags, 'project');
-  const requestedCwd = stringFlag(parsed.flags, 'cwd');
-  const agyPath = stringFlag(parsed.flags, 'agy');
-  const server = stringFlag(parsed.flags, 'server');
-  const timeout = stringFlag(parsed.flags, 'timeout');
+  const project = stringFlag(flags, 'project');
+  const requestedCwd = stringFlag(flags, 'cwd');
+  const agyPath = stringFlag(flags, 'agy');
+  const server = stringFlag(flags, 'server');
   return {
     project: project === undefined ? cwd : path.resolve(project),
     cwd: requestedCwd === undefined ? cwd : path.resolve(requestedCwd),
-    json: parsed.flags.json === true,
-    callStatus: parsed.flags['call-status'] === true,
+    json: flags.json === true,
+    callStatus: flags['call-status'] === true,
     agyPath: agyPath ? agyPath : 'agy',
     server: server ? server : 'quay',
-    live: parsed.flags['no-live'] !== true,
-    timeoutSec: timeout ? Number(timeout) : 120,
+    live: flags['no-live'] !== true,
+    timeoutSec,
   };
+}
+
+function usageText(): string {
+  return (
+    'Usage: node --experimental-strip-types plugin/scripts/agy-mcp-path-probe.ts --project <dir> --cwd <dir> [--json] [--call-status] [--agy <path>] [--server quay] [--no-live] [--timeout <seconds>]\n' +
+    '  Exit: 0 compatible · 1 incompatible · 3 not-evaluated\n' +
+    '  --call-status: print one token (ok:<tool> | impure:<n> | call-failed:<why> | no-call | unreadable) and exit 0\n'
+  );
 }
 
 function run(cmd: string, args: string[], opts: { cwd?: string; timeoutMs?: number }): {

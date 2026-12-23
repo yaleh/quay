@@ -122,4 +122,13 @@ kind `god-package`、符号 `renderTestsCard` / `renderSysCard` / `renderTaskCar
 - `packages/quay/test/gap-dashboard-taskcard-multistatus-minitable.test.mjs`
 - `packages/quay/test/gap-dashboard-visual-review-batch-fixes.test.mjs`
 - `packages/quay/test/serve-live-format-hhmm-single-source.test.mjs`
+- `packages/quay/test/fixtures/characterization/serve-routes.snapshot.json`
 - `tasks/gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domain-card.md`
+
+## Blocker
+
+**2026-12-23T14:03:46.529Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: route snapshot: 1 route(s) changed vs the baseline — a rendering change, or a genuine refactor that needs UPDATE_SNAPSHOT=1: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/characterization-serve-routes.test.mjs,packages/quay/test/characterization-serve-routes.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：1fb8d250-1f01-4799-9249-5c50d3fdbb96
