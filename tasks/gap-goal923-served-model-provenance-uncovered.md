@@ -159,6 +159,8 @@ node packages/quay/bin/quay.js goal show AC-1046 --json | jq -r '.criterion'
 - packages/quay/src/cli/semantic-warmup.ts
 - packages/quay/src/cli/report.ts
 - plugin/test/semantic-report-served-model.test.mjs
+- plugin/test/semantic-extractor-role.test.mjs
+- plugin/test/semantic-report-plane-baseline.test.mjs
 - docs/references/semantic-report-planes.md
 
 ## Dark axis（ADR-007）
