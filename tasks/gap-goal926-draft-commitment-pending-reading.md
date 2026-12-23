@@ -6,7 +6,7 @@ title: AC-1051 的判据在权威 store 上 exit 1：GOAL-926 六条 draft
   .quay/goal-draft-commitment-reading.json 逐条枚举 pending（ac/goal/carriers +
   generatedAt/producer/evaluated），并用立案提交的 store 快照固定"六条仍 draft"的输入，使判据 exit 0
   且不因 pending 归零而真空变绿
-status: todo
+status: ready
 labels:
   - gap
   - goal-sufficiency
