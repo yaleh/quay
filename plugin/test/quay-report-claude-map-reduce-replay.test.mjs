@@ -36,7 +36,9 @@ const { planMapReduce } = await import(mod("packages/quay/src/report/report-plan
 const { buildReportUnits, executeWithModel, verifyClaims } = await import(mod("packages/quay/src/report/report-map-reduce.ts"));
 const { freezeTaskReading } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
 const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
-const { readReport, readRun, readLatest } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { readReport } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { readRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const { readLatest } = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
 const { MODEL_SYNTHESIS, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 
 const createdDirs = [];
@@ -172,7 +174,7 @@ test("C no real model is called: every seam here is injected, and report/ has ON
   // The module set is NAMED, not discovered: a test that scans a repo directory is an undeclared
   // scan-type test under the scoped gate's scan-scope audit.
   const dir = path.join(REPO_ROOT, "packages", "quay", "src", "report");
-  const pure = ["report-snapshot.ts", "report-planner.ts", "report-map-reduce.ts", "report-run-store.ts", "report-service.ts", "report-namespace.ts", "report-goal-carrier.ts", "report-readings.ts", "report-preview.ts"];
+  const pure = ["report-snapshot.ts", "report-planner.ts", "report-map-reduce.ts", "report-run-store.ts", "report-service.ts", "report-namespace.ts", "report-goal-carrier.ts", "report-readings.ts", "report-preview.ts", "run-store/layout.ts", "run-store/types.ts", "run-store/run-manifest.ts", "run-store/run-recovery.ts", "run-store/model-shards.ts", "run-store/latest-pointer.ts", "run-store/cancel-fact.ts"];
   for (const file of pure) {
     const src = fs.readFileSync(path.join(dir, file), "utf8");
     assert.equal(/from\s+["']node:child_process["']/.test(src), false, `${file} must not import child_process`);

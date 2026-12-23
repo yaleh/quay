@@ -67,7 +67,7 @@ const {
   readGoalStates,
 } = await import(mod("packages/quay/src/report/report-goal-carrier.ts"));
 const { verifyClaims } = await import(mod("packages/quay/src/report/report-map-reduce.ts"));
-const { createRunManifest, readRun, writeRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { createRunManifest, readRun, writeRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
 const { startServer } = await import(mod("packages/quay/src/serve/serve.ts"));
 
 const nativeProviderDir = path.join(REPO_ROOT, "packages", "quay-native", "bin");

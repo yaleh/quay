@@ -56,7 +56,8 @@ const {
   readGoalStates,
 } = await import(mod("packages/quay/src/report/report-goal-carrier.ts"));
 const { verifyClaims } = await import(mod("packages/quay/src/report/report-map-reduce.ts"));
-const { readRun, writeLatest } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { readRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const { writeLatest } = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
 
 const nativeProviderDir = path.join(REPO_ROOT, "packages", "quay-native", "bin");
 const GOAL_STATE_KEYS = ["failure", "cancellation", "usage", "deferred"];

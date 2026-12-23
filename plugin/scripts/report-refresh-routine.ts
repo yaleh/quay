@@ -601,7 +601,9 @@ export async function runReportPipeline(
 ): Promise<ReportRunSummary> {
   const service = await importQuaySrc("report/report-service.ts");
   const namespace = await importQuaySrc("report/report-namespace.ts");
-  const runStore = await importQuaySrc("report/report-run-store.ts");
+  const runStore = await importQuaySrc("report/run-store/run-recovery.ts");
+  const manifestStore = await importQuaySrc("report/run-store/run-manifest.ts");
+  const layout = await importQuaySrc("report/run-store/layout.ts");
   const resumeRun: NonNullable<ReportPipelineOptions["resumeRun"]> = opts.resumeRun ?? ((args) => service.resumeReportRun(args));
   const checkpointPhase = RUN_CHECKPOINT_PHASE;
   const checkpointEnv = service.REPORT_CHECKPOINT_PHASE_ENV ?? RUN_CHECKPOINT_PHASE_ENV;
@@ -622,7 +624,7 @@ export async function runReportPipeline(
       runId: interrupted.runId,
       disposition: "quarantined",
       reason,
-      quarantinePath: quarantined.state === "quarantined" ? runStore.quarantineFilePath(root, interrupted.runId) : null,
+      quarantinePath: quarantined.state === "quarantined" ? layout.quarantineFilePath(root, interrupted.runId) : null,
     };
   };
   for (const interrupted of runStore.findInterruptedRuns(root)) {
@@ -698,7 +700,7 @@ export async function runReportPipeline(
       },
     );
     if (child.error) throw new Error(`report run segment 1 could not be spawned (${(child.error as Error).message})`);
-    const afterChild = runStore.readRun(root, prepared.runId);
+    const afterChild = manifestStore.readRun(root, prepared.runId);
     if (afterChild.state !== "ok" || !afterChild.run) {
       throw new Error(`segment 1 left run ${prepared.runId} ${afterChild.state}: ${afterChild.reason ?? ""} (child exit ${child.status})`);
     }

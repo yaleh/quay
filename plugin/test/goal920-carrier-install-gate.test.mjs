@@ -64,7 +64,9 @@ const {
   readGoalCarrier,
 } = await import(mod("packages/quay/src/report/report-goal-carrier.ts"));
 const { REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
-const { buildRunStatus, danglingStartedPhase, executorAlive, readRun, writeRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { buildRunStatus } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { readRun, writeRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const { danglingStartedPhase, executorAlive } = await import(mod("packages/quay/src/report/run-store/run-recovery.ts"));
 
 const long = (label) => `${label}: this sentence states a real commitment and is comfortably above the extraction floor for a canonical section.`;
 const bodyOf = (sections) => sections.map(([heading, text]) => `## ${heading}\n${text}\n`).join("\n");

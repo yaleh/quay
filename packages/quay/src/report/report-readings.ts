@@ -9,7 +9,10 @@ import { createSemanticStore } from "../semantic/semantic-store.ts";
 import type { TaskLike } from "../semantic/semantic-fingerprint.ts";
 import { diffSnapshotToTasks, readFrozenSnapshot, type SnapshotDiff } from "./report-snapshot.ts";
 import { verifyClaims, type CitationVerification } from "./report-map-reduce.ts";
-import { latestRunId, readLatest, readReport, readRun, type ContractVersions, type ReportDocument, type TokenReading } from "./report-run-store.ts";
+import { readReport, type ReportDocument } from "./report-run-store.ts";
+import { latestRunId, readRun } from "./run-store/run-manifest.ts";
+import { readLatest } from "./run-store/latest-pointer.ts";
+import type { ContractVersions, TokenReading } from "./run-store/types.ts";
 import { notEvaluatedGoalStates, readGoalCarrier, readGoalStates } from "./report-goal-carrier.ts";
 import type { GoalCarrierStates } from "./report-goal-carrier.ts";
 

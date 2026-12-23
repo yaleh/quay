@@ -325,7 +325,7 @@ test("C2 — a manual report run (no schedule behind it) installs a carrier that
   assert.equal(carrier.carrier.runId, shot.runId, "the manual run installs its OWN carrier");
   assert.equal(carrier.carrier.refreshIntervalMinutes, null,
     "an on-demand run must not fabricate a cadence — AC-991 reads null as 「no usable interval」");
-  const manifest = (await import(mod("packages/quay/src/report/report-run-store.ts"))).readRun(root, shot.runId).run;
+  const manifest = (await import(mod("packages/quay/src/report/run-store/run-manifest.ts"))).readRun(root, shot.runId).run;
   assert.equal(manifest.recovery?.state, "recovered", "AC-1009: the install authority is a resumed execution, read from the persisted manifest");
   assert.equal(manifest.goalCarrier?.state, "installed", `the run must record the install — got ${JSON.stringify(manifest.goalCarrier)}`);
 });
@@ -457,7 +457,7 @@ test("H — a fresh carrier that declares no cadence is refreshed in the SAME ro
  *  the SAME event and prove it does not re-arm. */
 async function installOneShotCarrier(root) {
   const service = await import(mod("packages/quay/src/report/report-service.ts"));
-  const { readRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+  const { readRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
   // `resolveExtractionNamespace` lives in its own sibling since `report-service.ts` was split
   // (routine finding `god-package-report-entity-dense-god-file`) — the orchestration module only
   // re-imports it for its own use, so read it from the namespace module directly.
@@ -749,7 +749,7 @@ test("matching-producer-carrier-stays-current", async () => {
 // ── I: AC-1009 — the producer makes EVERY round an 「interrupt → resume」 pair ─────────────────
 test("two-consecutive-refreshes-both-recovered", async () => {
   const service = await import(mod("packages/quay/src/report/report-service.ts"));
-  const runStore = await import(mod("packages/quay/src/report/report-run-store.ts"));
+  const manifestStore = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
 
   // The checkpoint is ONE named constant shared with the service (⛔ no second spelling that could
   // stop the child somewhere the producer does not expect).
@@ -766,7 +766,7 @@ test("two-consecutive-refreshes-both-recovered", async () => {
   assert.equal(firstCarrier.carrier.runId, first.runId, "the carrier must name the run the producer just produced");
   assert.equal(firstCarrier.carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
     "the resumed run's write phase must still project the producer's cadence (AC-991)");
-  const firstRun = runStore.readRun(root, first.runId).run;
+  const firstRun = manifestStore.readRun(root, first.runId).run;
   assert.equal(firstRun.phase, "succeeded");
   assert.equal(firstRun.recovery?.state, "recovered",
     `round 1's run must carry a recovery record — got ${JSON.stringify(firstRun.recovery)}`);
@@ -781,7 +781,7 @@ test("two-consecutive-refreshes-both-recovered", async () => {
   assert.equal(secondCarrier.carrier.runId, second.runId);
   assert.equal(secondCarrier.carrier.refreshIntervalMinutes, DEFAULT_INTERVAL_MINUTES,
     "AC-991 does not regress in the second round");
-  const secondRun = runStore.readRun(root, second.runId).run;
+  const secondRun = manifestStore.readRun(root, second.runId).run;
   assert.equal(secondRun.recovery?.state, "recovered",
     `round 2's carrier names a run with NO recovery record — got ${JSON.stringify(secondRun.recovery)}`);
   assert.equal(secondRun.phases.some((p) => Number.isInteger(p.attempt) && p.attempt >= 2), true);
@@ -801,7 +801,8 @@ test("two-consecutive-refreshes-both-recovered", async () => {
 // QUARANTINED by name (write-once record + terminal manifest) and the SAME call still prepares and
 // executes a new run.
 
-const storeUrl = mod("packages/quay/src/report/report-run-store.ts");
+const storeUrl = mod("packages/quay/src/report/run-store/run-recovery.ts");
+const manifestUrl = mod("packages/quay/src/report/run-store/run-manifest.ts");
 const serviceUrl = mod("packages/quay/src/report/report-service.ts");
 const namespaceUrl = mod("packages/quay/src/report/report-namespace.ts");
 
@@ -838,7 +839,7 @@ async function interruptedRun(root) {
     if (previous === undefined) delete process.env[service.REPORT_CHECKPOINT_PHASE_ENV];
     else process.env[service.REPORT_CHECKPOINT_PHASE_ENV] = previous;
   }
-  const store = await import(storeUrl);
+  const store = { ...(await import(storeUrl)), ...(await import(manifestUrl)) };
   assert.equal(store.findInterruptedRuns(root).some((r) => r.runId === prepared.runId), true,
     "precondition: the checkpoint run is returned as interrupted");
   return prepared.runId;
@@ -852,7 +853,7 @@ function dropFrozenSnapshots(root) {
 
 test("AC1 — an un-resumable orphan is quarantined by name and the SAME call still writes a run", async () => {
   const root = makeWorkspace();
-  const store = await import(storeUrl);
+  const store = { ...(await import(storeUrl)), ...(await import(manifestUrl)) };
   const orphanId = await interruptedRun(root);
   dropFrozenSnapshots(root);
 
@@ -893,7 +894,7 @@ test("AC1 — an un-resumable orphan is quarantined by name and the SAME call st
 
 test("AC1-negative — when the NEW run also fails, the Fact names BOTH failures", async () => {
   const root = makeWorkspace();
-  const store = await import(storeUrl);
+  const store = { ...(await import(storeUrl)), ...(await import(manifestUrl)) };
   const orphanId = await interruptedRun(root);
   dropFrozenSnapshots(root);
   // The new run's FIRST step is the store read; a malformed task file makes it a NAMED failure.
@@ -915,7 +916,7 @@ test("AC1-negative — when the NEW run also fails, the Fact names BOTH failures
 
 test("AC2 — three rounds, three un-resumable orphans: the interrupted set does NOT grow", async () => {
   const root = makeWorkspace();
-  const store = await import(storeUrl);
+  const store = { ...(await import(storeUrl)), ...(await import(manifestUrl)) };
   const rounds = [];
   for (let round = 1; round <= 3; round += 1) {
     const orphanId = await interruptedRun(root);
@@ -943,7 +944,7 @@ test("AC2 — three rounds, three un-resumable orphans: the interrupted set does
 
 test("AC2-throwing-resume — a resume that THROWS is still terminalised (no permanent orphan)", async () => {
   const root = makeWorkspace();
-  const store = await import(storeUrl);
+  const store = { ...(await import(storeUrl)), ...(await import(manifestUrl)) };
   const orphanId = await interruptedRun(root);
   assert.deepEqual(store.findInterruptedRuns(root).map((r) => r.runId), [orphanId]);
 
@@ -973,7 +974,7 @@ test("AC2-throwing-resume — a resume that THROWS is still terminalised (no per
 test("AC3 — a round abandoned by the caller-side stop grace leaves NO permanent orphan", async () => {
   const root = makeWorkspace();
   const service = await import(serviceUrl);
-  const store = await import(storeUrl);
+  const store = { ...(await import(storeUrl)), ...(await import(manifestUrl)) };
 
   // CALL 1 — the pipeline runs in a CHILD process and is ABANDONED mid-round: the caller gives up
   // after the stop grace (STOP_GRACE_MS_DEFAULT) and kills the round, and the segment-1 executor
