@@ -39,7 +39,7 @@ const STORE_MODULE = path.join(REPO_ROOT, "packages", "quay", "src", "semantic",
 const { buildExtractionArgv, extractionProvenance, runTaskSemanticRound, EXTRACTION_ROLE } = await import(pathToFileURL(ROUTINE_MODULE).href);
 const { launchArgv } = await import(pathToFileURL(path.join(REPO_ROOT, "plugin", "scripts", "driver-runtime.ts")).href);
 const { loadProfiles, readRoleProvenance } = await import(pathToFileURL(PROFILE_POLICY_MODULE).href);
-const { SEMANTIC_EXTRACTION_JOB, SEMANTIC_EXTRACTOR_ROLE } = await import(pathToFileURL(PROFILE_ROLES_MODULE).href);
+const { SEMANTIC_EXTRACTION_JOB, SEMANTIC_EXTRACTOR_ROLE, SERVED_MODEL_NOT_REPORTED } = await import(pathToFileURL(PROFILE_ROLES_MODULE).href);
 const { TASK_SEMANTIC_MANIFEST_REL } = await import(pathToFileURL(MANIFEST_MODULE).href);
 const { createWarmupRun, runWarmupDrain, warmupStatus, readWarmupRun, foldWarmupJournal, warmupJournalFile } = await import(pathToFileURL(WARMUP_MODULE).href);
 const { createSemanticStore } = await import(pathToFileURL(STORE_MODULE).href);
@@ -212,8 +212,17 @@ test("A2 — a single-section round records job/role/declaredModel in its manife
   const manifest = JSON.parse(fs.readFileSync(path.join(root, TASK_SEMANTIC_MANIFEST_REL), "utf8"));
   assert.deepEqual(
     manifest.provenance,
-    { job: "semantic-extraction", role: "semantic-extractor", declaredModel: FAKE_MODEL, transport: "replay" },
-    "the round manifest names the job, the role, the declared model AND the transport (an injected launcher is a replay, ⛔ not claude-code)",
+    {
+      job: "semantic-extraction",
+      role: "semantic-extractor",
+      declaredModel: FAKE_MODEL,
+      transport: "replay",
+      // AC-1046: the round head also carries the served-model reading. This replay stream reports
+      // no model at all, so the honest value is null + the NAMED 「read, none reported」 reason.
+      servedModel: null,
+      servedModelReason: SERVED_MODEL_NOT_REPORTED,
+    },
+    "the round manifest names the job, the role, the declared model, the transport AND the served-model reading (an injected launcher is a replay, ⛔ not claude-code)",
   );
   // The round's own reading is unchanged (it is a provenance addition, not a shape change).
   assert.equal(manifest.state, "completed");
@@ -302,5 +311,12 @@ test("A5 — the SAME workspace, with the role put back, resolves and spends its
   assert.equal(fact.state, "verified", `the role resolves when declared — reason: ${fact.reason}`);
   assert.equal(spawnFn.calls.length, 1, "…and the round really spent its call");
   const manifest = JSON.parse(fs.readFileSync(path.join(root, TASK_SEMANTIC_MANIFEST_REL), "utf8"));
-  assert.deepEqual(manifest.provenance, { job: "semantic-extraction", role: "semantic-extractor", declaredModel: "fixture-model-1", transport: "claude-code" });
+  assert.deepEqual(manifest.provenance, {
+    job: "semantic-extraction",
+    role: "semantic-extractor",
+    declaredModel: "fixture-model-1",
+    transport: "claude-code",
+    servedModel: null,
+    servedModelReason: SERVED_MODEL_NOT_REPORTED,
+  });
 });

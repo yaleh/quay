@@ -103,6 +103,7 @@ import {
   endAttempt,
   openRoundManifest,
   readManifest,
+  recordServedModel,
   recordUsage,
   markItemState,
   TASK_SEMANTIC_MANIFEST_REL,
@@ -425,18 +426,29 @@ export function resolveExtractionProvenance(
  *  and a bare call site throws — the failure this file already paid for once, line 292). */
 import { firstJsonObject } from "./report-model-host.ts";
 export { firstJsonObject };
+// The served-model reading comes from the SAME plugin home; kept on its OWN import line because
+// `plugin/test/first-json-object-mirror.test.mjs` pins the `firstJsonObject` import verbatim
+// (the pin is what proves this file declares no second copy).
+import { servedModelOf, streamEvents } from "./report-model-host.ts";
 
 export interface ExtractionParse {
   ok: boolean;
   payload: unknown;
   reason: string | null;
   usage: { turns: number | null; durationMs: number | null; costUsd: number | null; isError: boolean };
+  /** The model the launcher reported SERVING this call (`null` ⇔ it reported none). Recorded even
+   *  when the payload is rejected: 「what answered」 is a transport fact, not part of the answer —
+   *  the round manifest's `provenance.servedModel` is built from exactly these readings (AC-1046). */
+  servedModel: string | null;
 }
 
 export interface ModelStreamRead {
   /** The model's own TEXT answer (the last `result` event, else the last assistant text). `null`
    *  ⇔ the launcher emitted neither — a transport fact, never an empty answer. */
   body: string | null;
+  /** The model the launcher reported SERVING this call — read by the SAME implementation the report
+   *  host uses (`report-model-host.ts#servedModelOf`), ⛔ never the argv's `--model` alias. */
+  servedModel: string | null;
   usage: { turns: number | null; durationMs: number | null; costUsd: number | null; isError: boolean };
   reason: string | null;
 }
@@ -448,11 +460,10 @@ export function readModelStream(stdout: string): ModelStreamRead {
   const usage = { turns: null as number | null, durationMs: null as number | null, costUsd: null as number | null, isError: false };
   let resultText: string | null = null;
   let lastAssistantText: string | null = null;
-  for (const line of String(stdout ?? "").split("\n")) {
-    const t = line.trim();
-    if (!t.startsWith("{")) continue;
-    let evt: Record<string, unknown>;
-    try { evt = JSON.parse(t) as Record<string, unknown>; } catch { continue; }
+  // The event list comes from the SAME parser the report host uses (`streamEvents`), so 「what the
+  // launcher emitted」 has one definition across the two planes.
+  const events = streamEvents(stdout);
+  for (const evt of events) {
     if (typeof evt.num_turns === "number" && Number.isFinite(evt.num_turns)) usage.turns = evt.num_turns;
     if (typeof evt.duration_ms === "number" && Number.isFinite(evt.duration_ms)) usage.durationMs = evt.duration_ms;
     if (typeof evt.total_cost_usd === "number" && Number.isFinite(evt.total_cost_usd)) usage.costUsd = evt.total_cost_usd;
@@ -466,9 +477,12 @@ export function readModelStream(stdout: string): ModelStreamRead {
       if (texts.length > 0) lastAssistantText = texts.join("\n");
     }
   }
+  // ⛔ The served model is read even when the body is absent: 「the launcher answered nothing」 does
+  // not mean 「no model was served」, and the manifest records the two facts separately.
+  const servedModel = servedModelOf(events);
   const body = resultText ?? lastAssistantText;
-  if (body === null) return { body: null, usage, reason: "NO_RESULT_EVENT: the launcher emitted no result event (nor any assistant text)" };
-  return { body, usage, reason: null };
+  if (body === null) return { body: null, servedModel, usage, reason: "NO_RESULT_EVENT: the launcher emitted no result event (nor any assistant text)" };
+  return { body, servedModel, usage, reason: null };
 }
 
 /** Read + validate ONE single-section extraction answer. ⛔ A missing `result` event is
@@ -476,24 +490,25 @@ export function readModelStream(stdout: string): ModelStreamRead {
 export function parseExtractionStream(stdout: string): ExtractionParse {
   const stream = readModelStream(stdout);
   const usage = stream.usage;
-  if (stream.body === null) return { ok: false, payload: null, reason: stream.reason, usage };
-  if (usage.isError) return { ok: false, payload: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, usage };
+  const servedModel = stream.servedModel;
+  if (stream.body === null) return { ok: false, payload: null, reason: stream.reason, usage, servedModel };
+  if (usage.isError) return { ok: false, payload: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, usage, servedModel };
   const slice = firstJsonObject(stream.body);
-  if (slice === null) return { ok: false, payload: null, reason: "PAYLOAD_NOT_JSON: no balanced JSON object in the result text", usage };
+  if (slice === null) return { ok: false, payload: null, reason: "PAYLOAD_NOT_JSON: no balanced JSON object in the result text", usage, servedModel };
   let payload: unknown;
   try {
     payload = JSON.parse(slice);
   } catch (e) {
-    return { ok: false, payload: null, reason: `PAYLOAD_UNPARSEABLE: ${(e as Error).message}`, usage };
+    return { ok: false, payload: null, reason: `PAYLOAD_UNPARSEABLE: ${(e as Error).message}`, usage, servedModel };
   }
   const rec = payload as Record<string, unknown> | null;
   if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
-    return { ok: false, payload: null, reason: "PAYLOAD_NOT_AN_OBJECT", usage };
+    return { ok: false, payload: null, reason: "PAYLOAD_NOT_AN_OBJECT", usage, servedModel };
   }
   if (typeof rec.summary !== "string" || rec.summary.trim() === "") {
-    return { ok: false, payload: null, reason: "PAYLOAD_MISSING_SUMMARY", usage };
+    return { ok: false, payload: null, reason: "PAYLOAD_MISSING_SUMMARY", usage, servedModel };
   }
-  return { ok: true, payload, reason: null, usage };
+  return { ok: true, payload, reason: null, usage, servedModel };
 }
 
 // ── the round ─────────────────────────────────────────────────────────────────────────────────
@@ -761,6 +776,9 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
         return;
       }
       const parsed = parseExtractionStream(res.stdout);
+      // The model the launcher reported serving THIS call — read off the stream, folded into the
+      // round head before the attempt's own record saves (⛔ never the argv's `--model` alias).
+      recordServedModel(manifest, parsed.servedModel);
       recordUsage(manifest, { ...parsed.usage, note: parsed.ok ? undefined : `${item.identity}: ${parsed.reason ?? "unknown"}` });
       if (!parsed.ok) {
         const reason = res.status === 0 ? (parsed.reason ?? "EXTRACTION_FAILED") : `EXIT_${String(res.status)}: ${firstLine(res.stderr).slice(0, 200) || parsed.reason || "no stderr"}`;

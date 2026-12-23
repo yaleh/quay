@@ -44,7 +44,16 @@ import type {
   SectionState,
 } from "./report-map-reduce.ts";
 import type { PlannerBudget, ReduceLevel, UnitSplit } from "./report-planner.ts";
-import type { ReportJobProvenance } from "../core/profile-roles.ts";
+import {
+  REPORT_MAP_REDUCE_JOB,
+  REPORT_SYNTHESIZER_ROLE,
+  servedModelReading,
+  SERVED_MODEL_NOT_READ,
+  SERVED_MODEL_NOT_REPORTED,
+  type ReportJobProvenance,
+  type ReportRunProvenance,
+  type ReportTransport,
+} from "../core/profile-roles.ts";
 
 export const REPORT_RUN_SCHEMA = "quay-report-run/v1";
 export const REPORT_DOC_SCHEMA = "quay-report/v1";
@@ -239,16 +248,24 @@ export interface RunManifest {
   /** HOW this run synthesises (see `SynthesisPlan`). Absent on legacy manifests ⇒ deterministic. */
   synthesis: SynthesisPlan;
   /**
-   * WHAT JOB THIS RUN IS, WHO WAS LAUNCHED FOR IT, WHICH MODEL THE ARGV DECLARED AND HOW THE CALLS
-   * WERE CARRIED (GOAL-923 / AC-1045).
+   * WHAT JOB THIS RUN IS, WHO WAS LAUNCHED FOR IT, WHICH MODEL THE ARGV DECLARED, HOW THE CALLS
+   * WERE CARRIED AND WHO ANSWERED THEM (GOAL-923 / AC-1045 + AC-1046).
    *
    * `null` means **this run carried no batch call** (the deterministic path) — the honest
    * 「nothing recorded」, ⛔ never a block filled with a plausible role/model. ABSENT means the
    * manifest was written before this field existed (硬规则 6: absence is not a value). The
-   * `declaredModel` of the live block is PROJECTED on every write from the attempts that really
-   * ran (`declaredModelsOf`), so 「what the carrier says」 cannot drift from 「what the argv was」.
+   * `declaredModel`/`transport`/`servedModel` of the live block are PROJECTED from the ledger on
+   * every write (`reportRunProvenance`), so 「what the carrier says」 cannot drift from 「what the
+   * argv was」 or 「what the launcher answered」. The seam (`transport`) is the ONE field the ledger
+   * does not itself record, so it is set by the executor when it chooses the seam and preserved by
+   * every projection thereafter.
+   *
+   *  `servedModel` is the deduplicated reading off the per-call stream (`modelCalls[].servedModel`):
+   *  one value when every call agreed, the full deduplicated SET when they disagreed (⛔ never one
+   *  value silently), or `null` + a named `servedModelReason`. The per-call records are NOT
+   *  rewritten: this block is the summary a reader can reconcile against them.
    */
-  provenance?: ReportJobProvenance | null;
+  provenance?: ReportRunProvenance | null;
   /** Every model-call attempt this run made (empty for a deterministic run). */
   modelCalls: ModelCallRecord[];
   /** How many times an executor has STARTED this run (1 at creation, bumped by every execution
@@ -405,7 +422,7 @@ export function createRunManifest(input: {
   provenance?: ReportJobProvenance | null;
 }): RunManifest {
   const at = input.now().toISOString();
-  return {
+  const run: RunManifest = {
     schema: REPORT_RUN_SCHEMA,
     runId: input.runId,
     snapshotId: input.snapshotId,
@@ -423,12 +440,86 @@ export function createRunManifest(input: {
     error: null,
     durationMs: null,
     synthesis: input.synthesis ?? DETERMINISTIC_SYNTHESIS,
-    provenance: input.provenance ?? null,
+    provenance: null,
     modelCalls: [],
     executionAttempts: 1,
     executorPid: null,
     recovery: null,
     refreshIntervalMinutes: null,
+  };
+  // A `source:"model"` run carries its provenance block from the FIRST write — with the served
+  // reading honestly `null` + 「not read yet」 until a call's stream has been read, and the
+  // transport the executor declared (a caller that injected nothing gets the production seam).
+  // A deterministic run makes no call, so it carries no block at all (⛔ not a block full of nulls).
+  // A caller-supplied seam block is projected through the SAME function, so the two writers cannot
+  // disagree about `declaredModel`/`servedModel`.
+  const provenance = reportRunProvenance({ ...run, provenance: input.provenance ?? null }, SERVED_MODEL_NOT_READ);
+  if (provenance !== null) run.provenance = provenance;
+  return run;
+}
+
+/**
+ * The report run manifest's TOP-LEVEL provenance block, DERIVED FROM ITS OWN LEDGER
+ * (GOAL-923 S2: AC-1046 for `servedModel`, AC-1045 for `declaredModel`/`transport`).
+ *
+ * ⛔ Derived from `run.modelCalls`, not from a second accumulator: the criteria (and any reader)
+ * reconcile this block against `modelCalls[]`, so reading the SAME array makes the summary and its
+ * detail structurally consistent — a separate tally is a second definition that can disagree
+ * (硬规则 5b). This is the ONE projection — `writeRun` and every executor path call it, never a
+ * second copy.
+ *
+ * `declaredModel` is the one field the manifest cannot know when the run is created: it is read by
+ * the per-shard host out of the launcher argv, so it only exists once an attempt has run.
+ *   · exactly one distinct `--model` value ⇒ that value;
+ *   · none (no call yet, or every attempt was a cache hit whose shard recorded none) ⇒ `null` + a
+ *     named reason, ⛔ never a substituted default;
+ *   · several ⇒ `null` + a reason that NAMES them (the run's attempts really did differ).
+ *
+ * `transport` is the one field the ledger does not record: the executor states it when it CHOOSES
+ * the seam (`report-service.ts`), and this projection preserves it. A block that carries none (a
+ * run created before the field existed, or a foreign writer) reads as the production seam the
+ * caller would take unless it says otherwise — never as a fabricated `injected`/`replay`.
+ *
+ * `servedModel` is the deduplicated set of what the launcher reported per call:
+ *   · no call reported one → `null` + `servedModelReason`, whose reason keeps apart 「nothing has
+ *     been read yet」 from 「a call was read and reported none」 (硬规则 3b);
+ *   · exactly one distinct value → that string;
+ *   · several distinct values → the deduplicated ARRAY (⛔ never one value silently: the difference
+ *     is the reading, and the per-call detail is kept on `modelCalls`).
+ *
+ * Returns `null` for a deterministic run (no model identity exists to record).
+ */
+export function reportRunProvenance(
+  run: Pick<RunManifest, "synthesis" | "modelCalls"> & { provenance?: ReportJobProvenance | ReportRunProvenance | null },
+  emptyReason?: string,
+): ReportRunProvenance | null {
+  if (!run.synthesis || run.synthesis.source !== "model") return null;
+  const carried = run.provenance ?? null;
+  const calls = Array.isArray(run.modelCalls) ? run.modelCalls : [];
+  const models = declaredModelsOf(calls);
+  const declaredModel = models.length === 1 ? models[0] : null;
+  const transport: ReportTransport = carried?.transport ?? "claude-code";
+  const projectedReason =
+    transport === "unknown"
+      ? typeof carried?.reason === "string" && carried.reason.trim() !== ""
+        ? carried.reason
+        : null
+      : declaredModel !== null
+        ? null
+        : models.length === 0
+          ? "no attempt of this run has recorded a --model value (a --model-less launcher argv leaves the launcher's own default in force)"
+          : `this run's attempts ran with ${models.length} distinct --model values (${models.join(", ")}); no single value is recorded at the top level`;
+  const servedReason = emptyReason ?? (calls.length === 0 ? SERVED_MODEL_NOT_READ : SERVED_MODEL_NOT_REPORTED);
+  return {
+    job: REPORT_MAP_REDUCE_JOB,
+    role: carried?.role ?? run.synthesis.role ?? REPORT_SYNTHESIZER_ROLE,
+    declaredModel,
+    transport,
+    reason: projectedReason,
+    ...servedModelReading(
+      calls.map((call) => call.servedModel),
+      servedReason,
+    ),
   };
 }
 
@@ -449,39 +540,13 @@ export function declaredModelsOf(records: ReadonlyArray<Pick<ModelCallRecord, "d
   return [...seen].sort();
 }
 
-/**
- * Project the run's provenance block onto what its OWN ledger records.
- *
- * `declaredModel` is the one field the manifest cannot know when the run is created: it is read by
- * the per-shard host out of the launcher argv, so it only exists once an attempt has run. Deriving
- * it here — on EVERY manifest write — keeps one reading for the whole file instead of a second
- * writer that could disagree with the records.
- *
- *  · exactly one distinct `--model` value ⇒ that value;
- *  · none (no call yet, or every attempt was a cache hit whose shard recorded none) ⇒ `null` + a
- *    named reason, ⛔ never a substituted default;
- *  · several ⇒ `null` + a reason that NAMES them (the run's attempts really did differ).
- */
-export function projectRunProvenance(run: RunManifest): ReportJobProvenance | null {
-  const declared = run.provenance;
-  if (!declared || typeof declared !== "object" || Array.isArray(declared)) return null;
-  const models = declaredModelsOf(Array.isArray(run.modelCalls) ? run.modelCalls : []);
-  const declaredModel = models.length === 1 ? models[0] : null;
-  const projectedReason =
-    declaredModel !== null
-      ? declared.reason ?? null
-      : models.length === 0
-        ? "no attempt of this run has recorded a --model value (a --model-less launcher argv leaves the launcher's own default in force)"
-        : `this run's attempts ran with ${models.length} distinct --model values (${models.join(", ")}); no single value is recorded at the top level`;
-  return { ...declared, declaredModel, reason: projectedReason };
-}
-
 /** Write the manifest (atomic). The executor is its ONLY writer; cancellation is a separate fact. */
 export function writeRun(root: string, run: RunManifest): { path: string } {
   const file = runFilePath(root, run.runId);
   // A manifest that never had the field keeps not having it (硬规则 6: absence ≠ recorded value) —
-  // only a run that DECLARED a transport gets its `declaredModel` projected onto the carrier.
-  if (run.provenance !== undefined) run.provenance = projectRunProvenance(run);
+  // a run that CARRIES a provenance block re-projects it onto its OWN ledger before every write, so
+  // 「what the carrier says」 cannot drift from 「what the argv was / who answered」.
+  if (run.provenance !== undefined) run.provenance = reportRunProvenance(run);
   writeJsonAtomic(file, { ...run, updatedAt: new Date().toISOString() });
   return { path: file };
 }

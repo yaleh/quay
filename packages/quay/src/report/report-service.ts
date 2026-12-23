@@ -28,9 +28,9 @@ import path from "node:path";
 import { freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, REPORT_LAYOUT, type FrozenSnapshot } from "./report-snapshot.ts";
 import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-planner.ts";
 import { buildReportUnits, deterministicExecute, executeWithModel, REPORT_CANCELLED_MESSAGE, verifyClaims, type BuiltUnits, type CitationVerification, type ModelCall, type ReportCoverage, type ReportItem, type ReportTaskRow, type SectionItem } from "./report-map-reduce.ts";
-import { assessLatestEligibility, createRunManifest, computeReportId, DETERMINISTIC_SYNTHESIS, danglingStartedPhase, emptyProgress, executorAlive, isCancelRequested, makeRunId, readReport, readRun, resumedFromPhaseOf, RUN_STEPS, tokenReading, writeLatest, writeReport, writeRun, type ContractVersions, type ModelCallRecord, type ReportDocument, type RunManifest, type RunRecovery, type RunStep, type SynthesisPlan, type TokenReading } from "./report-run-store.ts";
+import { assessLatestEligibility, createRunManifest, computeReportId, DETERMINISTIC_SYNTHESIS, danglingStartedPhase, emptyProgress, executorAlive, isCancelRequested, makeRunId, readReport, readRun, reportRunProvenance, resumedFromPhaseOf, RUN_STEPS, tokenReading, writeLatest, writeReport, writeRun, type ContractVersions, type ModelCallRecord, type ReportDocument, type RunManifest, type RunRecovery, type RunStep, type SynthesisPlan, type TokenReading } from "./report-run-store.ts";
 import { createReportModelCall, resolveReportModelHostArgv } from "./report-model-call.ts";
-import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE, reportJobProvenance, reportTransportFor } from "../core/profile-roles.ts";
+import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE, reportJobProvenance, reportTransportFor, SERVED_MODEL_NOT_READ } from "../core/profile-roles.ts";
 import { resolveExtractionNamespace } from "./report-namespace.ts";
 import type { ExtractionNamespace, NamespaceResolution } from "./report-namespace.ts";
 import { buildGoalCarrier, writeGoalCarrier } from "./report-goal-carrier.ts";
@@ -384,9 +384,10 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
     // ── THE RUN'S OWN PROVENANCE IS WRITTEN BEFORE ANY CALL IS SPENT (GOAL-923 / AC-1045) ──────
     // job/role/transport are knowable HERE — the seam is chosen here — so they are persisted before
     // the first call: a run killed mid-map still says what it was and how its calls were carried.
-    // `declaredModel` is the one field that cannot be known yet (the per-shard host reads it off the
-    // launcher argv), so it starts `null` and is PROJECTED on every manifest write from the attempt
-    // ledger (`report-run-store.ts#projectRunProvenance`) — one reading, no second writer.
+    // `declaredModel`/`servedModel` are the fields that cannot be known yet (the per-shard host
+    // reads the former off the launcher argv and the latter off the answer stream), so they start
+    // as the honest 「nothing read yet」 and are PROJECTED on every manifest write from the attempt
+    // ledger (`report-run-store.ts#reportRunProvenance`) — one reading, no second writer.
     // ⛔ A deterministic run keeps `provenance:null`: it carries no batch call, and minting a block
     // with a plausible role/model would be fabrication (硬规则 3b).
     const injectedCall = options.call !== null && options.call !== undefined;
@@ -397,15 +398,27 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
         : resolveReportModelHostArgv();
     if (wantModel) {
       const transportRead = reportTransportFor({ injected: injectedCall, spawn: options.spawn ?? null, hostArgv: host ? host.argv : undefined });
-      run.provenance = reportJobProvenance({
-        declaredModel: null,
-        // The plan's OWN declaration is recorded unchanged (⛔ no substitution: the guard above is
-        // what refuses a model run that cannot name one; an injected seam records this job's role
-        // because that is the identity the job owns, while its `transport:"injected"` says no
-        // launcher was ever asked to carry it).
-        role: synthesisPlan.role ?? REPORT_SYNTHESIZER_ROLE,
-        transport: transportRead.transport,
-        reason: transportRead.reason,
+      // The seam is stated here, then projected together with the ledger readings into the ONE
+      // block the manifest carries (`reportRunProvenance`), so a run killed before its first call
+      // still says what it was and how its calls were (or were not) carried.
+      run.provenance = reportRunProvenance({
+        ...run,
+        provenance: {
+          ...reportJobProvenance({
+            declaredModel: null,
+            // The plan's OWN declaration is recorded unchanged (⛔ no substitution: the guard above is
+            // what refuses a model run that cannot name one; an injected seam records this job's role
+            // because that is the identity the job owns, while its `transport:"injected"` says no
+            // launcher was ever asked to carry it).
+            role: synthesisPlan.role ?? REPORT_SYNTHESIZER_ROLE,
+            transport: transportRead.transport,
+            reason: transportRead.reason,
+          }),
+          // Nothing has been read through this carrier yet: the honest 「not read yet」 reading the
+          // ledger projection replaces as soon as an attempt reports one (硬规则 3b).
+          servedModel: null,
+          servedModelReason: SERVED_MODEL_NOT_READ,
+        },
       });
       writeRun(root, run);
     }
@@ -435,9 +448,13 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
           run.modelCalls.push(record);
           // The counters are bumped HERE (not from the returned execution reading) so a run that
           // FAILS still reports the calls it actually made — a failed run that did real work must
-          // not read as `modelCalls:0` (硬规则 3b).
+          // not read as `modelCalls:0` (硬规则 3b). The top-level provenance block is derived from
+          // the SAME ledger at the same instant, so the summary can never lag the per-call rows it
+          // summarises (AC-1046).
           if (record.status === "reused") run.progress.reusedShards = (run.progress.reusedShards ?? 0) + 1;
           else run.progress.modelCalls += 1;
+          const provenance = reportRunProvenance(run);
+          if (provenance !== null) run.provenance = provenance;
           if (record.status !== "ok" || okSinceFlush >= 20) {
             okSinceFlush = 0;
             writeRun(root, run);
@@ -727,6 +744,10 @@ function finalise(
   run.durationMs = options.startedAll === undefined ? run.durationMs : Date.now() - options.startedAll;
   if (options.reportId) run.reportId = options.reportId;
   if (options.usage) run.usage = options.usage;
+  // The terminal manifest's provenance is re-derived from its FINAL ledger, so the summary covers
+  // every call the run made (a failed run included). A deterministic run has no block.
+  const provenance = reportRunProvenance(run);
+  if (provenance !== null) run.provenance = provenance;
   if (phase === "cancelled") {
     run.cancelRequestedAt = run.cancelRequestedAt ?? at;
     run.phases.push({
