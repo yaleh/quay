@@ -2,7 +2,7 @@
 id: gap-goal923-served-model-provenance-uncovered
 title: GOAL-923 两平面 provenance 记录 servedModel（AC-1046）：semantic 由 launcher
   stream 读出、report 顶层汇总且不静默丢弃多值差异，五臂 witness 可打红
-status: ready
+status: done
 labels:
   - gap
   - defect
