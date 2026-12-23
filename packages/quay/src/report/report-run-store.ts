@@ -471,7 +471,7 @@ export function projectRunProvenance(run: RunManifest): ReportJobProvenance | nu
     declaredModel !== null
       ? declared.reason ?? null
       : models.length === 0
-        ? "no attempt of this run recorded a --model value (the launcher's own default applies)"
+        ? "no attempt of this run has recorded a --model value (a --model-less launcher argv leaves the launcher's own default in force)"
         : `this run's attempts ran with ${models.length} distinct --model values (${models.join(", ")}); no single value is recorded at the top level`;
   return { ...declared, declaredModel, reason: projectedReason };
 }
