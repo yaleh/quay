@@ -3,7 +3,7 @@ id: gap-meta-anti-drift-touches-check
 title: AC-1045's carrier cannot create the containment witness its own criterion
   requires — authorize plugin/test/semantic-report-plane-containment.test.mjs in
   its Touches
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
