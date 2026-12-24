@@ -2,7 +2,7 @@
 id: gap-meta-rundraftcommitmentreadingpass
 title: draft-commitment 读数 pass 从未落到 develop：done 任务的交付物在主检出与 develop
   都不存在，AC-1051 连续 12 轮 exit 1
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
