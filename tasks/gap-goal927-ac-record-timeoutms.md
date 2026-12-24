@@ -2,7 +2,7 @@
 id: gap-goal927-ac-record-timeoutms
 title: AC-1057 仍红：GOAL-927 六条 AC 记录全缺 record timeoutMs，activation 臂实测 87s 被
   60000ms 默认期限杀成 not-evaluated
-status: todo
+status: ready
 labels:
   - gap
   - defect
