@@ -55,8 +55,10 @@ goal_ac: AC-1062
 
 ## Touches
 
-- scripts/analysis/goal927-branch-model-acceptance.mjs
-- scripts/analysis/goal927-shipped-flow.mjs
-- packages/quay/test/goal927-branch-model-meter.test.mjs
-- plugin/test/goal927-shipped-branch-model.test.mjs
+- scripts/analysis/goal927-branch-model-acceptance.mjs (new)
+- scripts/analysis/goal927-shipped-flow.mjs (new)
+- packages/quay/test/goal927-branch-model-meter.test.mjs (new)
+- plugin/test/goal927-shipped-branch-model.test.mjs (new)
 - tasks/gap-goal927-meter-not-evaluated-exit3.md
+
+**`(new)` 的含义（不是「本任务创建」）**：这四份文件由 T0/T5 在 `goal/GOAL-927` 上创建并只存在于该分支，主检出（`author`）尚无 ⇒ 在派发根上「尚不存在」，按 `touches-parser.ts` 的 NEW-FILE COROLLARY 标 `(new)` 才不会被 `touchesResolve` 记成 missing。执行者是在 off `goal/GOAL-927` 的任务 worktree 里**修改**它们，不是新建。
