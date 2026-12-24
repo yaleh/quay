@@ -51,4 +51,5 @@ Extract the accreted anchor loop-generation block (:5399–6512, ~1113 lines, in
 - `plugin/scripts/driver-anchor-loop.ts`
 - `plugin/scripts/driver-state-readings.ts`
 - `plugin/scripts/driver-source-watch.ts`
+- `plugin/scripts/capability-catalog-declarations.json`
 - `tasks/gap-routine-architecture-analysis-god-module-driver-runtime-regressed-6671-lines.md`
