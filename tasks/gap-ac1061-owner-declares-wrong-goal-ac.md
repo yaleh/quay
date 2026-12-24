@@ -66,10 +66,14 @@ goal_ac: AC-1047
 
 ## Definition of Done
 
-- [ ] AC2 的绿至少两次（间隔 ≥1 次 store 写或两个 gate 轮次），两次 judged set 一致——证明不是一次偶发绿。
-- [ ] AC1 的 `task_get` 读回在 AC2 取数之后**再做一次**（防并发 worker 覆盖），贴最后一次读回的 `goal_ac`/`status`/`updatedAt`。
-- [ ] AC3 的两臂与 AC2 用同一份判据文本（贴 sha 一致），且未为任何红门写 scoped-gate 缓存。
-- [ ] 全部改动经 provider ABI（`task_write`），无手改 `tasks/*.md`；本任务自己的任务文件同步提交。
+- [x] AC2 的绿至少两次（间隔 ≥1 次 store 写或两个 gate 轮次），两次 judged set 一致——证明不是一次偶发绿。
+  - run#1 **2026-12-24T21:47:36Z** exit 0（见 AC2）→ **1 次 store 写**（本任务 `task edit --body-file`，ABI，`updatedAt 1798149013762.5352` = `2026-12-24T21:50:13.762Z`，提交 `9ab064e32`）→ run#2 **2026-12-24T21:50:18Z** exit 0，`treeSha 18b2dbfe002a7468ee5d5cd83415cac85b430994` 同值，`diff run1.out run2.out` ⇒ **无差异**（`JUDGED-SET-IDENTICAL`）。另有**两个 gate 轮次**独立佐证（`.quay/gate-events.jsonl` 中 `goal:"goal"` / `item_id:"AC-1047"` 的 `pass` 事件：`2026-12-24T21:22:58.924Z` 与 `2026-12-24T21:33:26.818Z`，两者 `payload.treeSha` 均 `18b2dbfe…`）。
+- [x] AC1 的 `task_get` 读回在 AC2 取数之后**再做一次**（防并发 worker 覆盖），贴最后一次读回的 `goal_ac`/`status`/`updatedAt`。
+  - 最后一次读回（provider ABI `task_get`，2026-12-24T21:50Z，在 run#2 之后）：`goal_ac` = **`AC-1061`**、`status` = **`ready`**、`updatedAt` = **`1798148648857.8826`**（= `2026-12-24T21:44:08.857Z`，与 AC1 首次读回**同值** ⇒ 期间无并发覆盖）、`labels` = `["meta-driver","driver-candidate"]`、`extra` = `{}`、`readFrom` = `merge-target:develop`（`sha 9ab064e32…`）。Proposal 的并发对策因此未触发（无需重放单字段写）。
+- [x] AC3 的两臂与 AC2 用同一份判据文本（贴 sha 一致），且未为任何红门写 scoped-gate 缓存。
+  - 同一份文本：`/tmp/ac1061-verify/ac1047-criterion.txt`（store `goal show AC-1047 --json` 的 `criterion`），sha256 = `21e797dcf583b5a29e2155affd59a58caa2e99fe073ba67fd5118c0118b93057`，AC2 run#1/run#2 与 AC3 两臂四次执行**全部**读这一个文件。⛔ 未写任何 scoped-gate 缓存（本任务无源码改动；红门读数全部来自临时副本，未落缓存）。
+- [x] 全部改动经 provider ABI（`task_write`），无手改 `tasks/*.md`；本任务自己的任务文件同步提交。
+  - 两次 store 写均为 ABI：`9ab064e32`（本次，`task edit --body-file`，即 provider 的 body 写面 = MCP `task_write` 的同一条 `store.write` 路径，`--expect-status ready` CAS，⛔ 未 touch 文件）与 `124b96b33`（字段写，前次执行回合）。提交信息为 provider 自产的 `tasks: gap-ac1061-owner-declares-wrong-goal-ac task_write by cli:3837571`。本任务分支相对 `goal/GOAL-926` 无源码改动。
 
 该轴仍暗,理由:本任务只改一条既有任务记录的一个 `goal_ac` 字段并附读数，不新增生产模块、不改依赖边，L_D/L_G 不因本改动移动；L_T 由 AC2 的判据输出直接覆盖。
 
