@@ -61,4 +61,4 @@ goal_ac: AC-1062
 - plugin/test/goal927-shipped-branch-model.test.mjs (new)
 - tasks/gap-goal927-meter-not-evaluated-exit3.md
 
-**`(new)` 的含义（不是「本任务创建」）**：这四份文件由 T0/T5 在 `goal/GOAL-927` 上创建并只存在于该分支，主检出（`author`）尚无 ⇒ 在派发根上「尚不存在」，按 `touches-parser.ts` 的 NEW-FILE COROLLARY 标 `(new)` 才不会被 `touchesResolve` 记成 missing。执行者是在 off `goal/GOAL-927` 的任务 worktree 里**修改**它们，不是新建。
+**前四条为什么标 `(new)`**：这四个文件**确实存在，但只在 `goal/GOAL-927` 上**（`git ls-tree goal/GOAL-927 -- <path>` 有；`author`/`develop` 无）。本任务 `goal_ac: AC-1062` ⇒ 派发 worktree 从 `goal/GOAL-927` 分叉（`resolveTaskMergeTarget`），四文件在那里都在场，本任务只改它们、⛔ 不新建任何文件。`(new)` 是迁就晋升闸的**读根**：`ready-pool-check.ts` 的 `touchesResolve` 用 canonical checkout 的工作树做 `fs.existsSync`（`checkTouchesResolve(task.body, root)`），那棵树在 develop 线上、看不见 goal 分支产物 ⇒ 不加标注即被记成 `majorityMissing`（4/5 missing）。⛔ 不改晋升判据；「goal 分支产物对 admission 读根不可见」是独立的机制缺口，本任务不修、不据此放宽任何判据。
