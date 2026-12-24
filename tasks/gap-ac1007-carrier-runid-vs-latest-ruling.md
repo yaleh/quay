@@ -2,7 +2,7 @@
 id: gap-ac1007-carrier-runid-vs-latest-ruling
 title: AC-1007 的「validate runId == 载体 runId」与 AC-1004 的 deterministic 非晋升 /
   AC-1006 的 carrier↔run 交叉读互斥——需一次裁定（needs-human）
-status: todo
+status: ready
 labels:
   - gap
   - defect
