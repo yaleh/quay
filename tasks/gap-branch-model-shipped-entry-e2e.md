@@ -1,7 +1,7 @@
 ---
 id: gap-branch-model-shipped-entry-e2e
 title: 打包安装入口与真实隔离任务链独立验收
-status: ready
+status: done
 labels:
   - gap
   - milestone-candidate
