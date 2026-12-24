@@ -46,19 +46,17 @@ Extract the accreted anchor loop-generation block (:5399–6512, ~1113 lines, in
   - `driver-anchor-loop.ts`：anchor.log 的逐 kind **循环代次**读侧（`readAnchorLoopLifecycle` / `readAnchorLoopEventsSince` / `readAnchorLoopDelta` / `anchorLoopStoppedSince` / `AnchorLoopLifecycleReading`）+ 遗留 supervisor/driver pair 拆除（`stopLegacyPair` / `legacyCarrierPids` / `rmCarrierUnlessForeignLive`）+ anchor 路径的 `stopKindViaAnchor` / `stopKind` / `drainKind` / `resumeKind` / `awaitAnchorLoopRestart` + 共用的 `requireFastActivationSafety`。
   - `driver-state-readings.ts`：`aliveness()` / 轮心跳三态 / 期望态与停机记录 / `.quay/anchor.json` 读侧 / `driverPidIsReadinessMarker` / `ts`（生命周期动词消费的读数原语）。
   - `driver-source-watch.ts`：被监视源码 import 闭包 + `/proc` 启动时刻 + supervisor 陈旧判定三态。
-- `driver-runtime.ts` 保留**单一导入面**：三个模块的名字全部经它的 import + 再导出暴露，既有 47 个 import 文件与 driver-runtime 测试分片/harness 一行未改。
+- `driver-runtime.ts` 保留**单一导入面**：三个模块的名字全部经它的 import + 再导出暴露，既有 47 个 import 文件与 driver-runtime 测试分片/harness 未改（唯一例外是下一条：一处**源码位置断言**必须跟实现走）。
+- **位置判定的判据跟实现走（2026-12-24 二次落地补）**：`plugin/test/driver-runtime-s10.test.mjs` 的 AC3 是**源码位置**断言，原先把文件名钉死在 `driver-runtime.ts` 里的 `const loopStopped = (): boolean => { … readAnchorLoopDelta(root, kind, lifecycleStart)`；`stopKindViaAnchor`（含该判停函数）搬进 `driver-anchor-loop.ts` 后该断言**恒假**——这正是上一轮 fan-in 全量 suite 的未落地原因（AssertionError，判词「改后：stop 的确认路径必须调用新判据 readAnchorLoopDelta」）。改法不是放宽判据，而是让它**当场推导宿主模块**：枚举候选 `driver-anchor-loop.ts` / `driver-runtime.ts`，断言定义 `stopKindViaAnchor` 的模块恰好一个（硬规则 3，⛔ 布尔化的存在性检查），在该宿主上判「新判据在位 ∧ 旧 aliveness-only wait 清零」；另补一条「`driver-runtime.ts` 仍原样再导出 `readAnchorLoopDelta` / `anchorLoopStoppedSince`」守住单一导入面。⛔ 不把新文件名钉进判据（硬规则 4c：否则下一次模块搬家复现同一恒假）。负控制（改前原文 `PRE_FIX_STOP_WAIT` 必须命中谓词）原样保留。
 - ⛔ **未移动**内存包络块（:2409–2900，含 sharedHostCeilingBytes / listSharedHostScopes）；`startKind` / `startKindViaAnchor` 留在 driver-runtime（它们依赖 `spawnAnchor` / `runEnvironmentSmoke` / `kernelSelfPath`，其闭包与内存包络/启动面焊在一起 ⇒ 搬动会产生新回边，这正是 Requested action 禁止的形态）。
 - 新脚本已按仓库规矩登记在 `plugin/scripts/capability-catalog-declarations.json`（QUESTION / CADENCE / INVALIDATION / LAST_REAFFIRMED / MATCHING / CONSUMER）。
 
 ## Evidence（本轮实跑读数）
-- `wc -l`：`driver-runtime.ts 4977`、`driver-anchor-loop.ts 817`、`driver-state-readings.ts 722`、`driver-source-watch.ts 337`。
-- `import-graph-check.ts --json`（797 files）：`valueSccs=[] typeSccs=[] reverseEdges=[]` ⇒ **0 / 0 / 0**，verdict.ok=true。
-- `archguard-runner.ts --root .`：PASS — 六个 scope 全部 `evaluated=true`、`entitySccCount=0`、`directoryCycleCount=0`（src / scripts / quay-native-src / quay-github-src / quay-backlog-src / experiments-scripts）。
-- 分支内 `scripts/test.sh --for-task gap-routine-architecture-analysis-god-module-driver-runtime-regressed-6671-lines --allow-thin`：**EXIT=0**（0 ✖）。
-- `worker-driver.ts --verify-run`（同一 scoped 门）：`{"exitCode":0,"classification":"green","mustFix":[],"wallMs":61094}`。
-- 驱动测试族（driver-anchor\*、driver-runtime-s0\*、driver-cli、driver-config、driver-restart-integration-boundary、driver-runtime-{control-plane,loaded-version-drift,path-resolved-version}）：EXIT=0，`not ok` 计数 0。
-- `registry-bare-filename-scan.ts --check`：PASS（none in dead set）。
-- `driver-anchor.ts` / 各 kind driver 的静态 import 面经 `tsc --noEmit` 核对：除既有 5 条错误外无新增（`driver-runtime.ts` 的 5 条在搬迁前基线上逐条相同）。
+- **2026-12-24 二次落地（s10 重锚后重跑）**：
+  - `plugin/test/driver-runtime-s10.test.mjs` 单文件：改前 AC3 红（`AssertionError: 改后：stop 的确认路径必须调用新判据 readAnchorLoopDelta（明写在位置判定的对象里）`，actual=driver-runtime.ts 全文 ⇒ 判据钉死的对象里已无该调用点）；改后 `node --test` **10 pass / 0 fail**（duration ≈ 20.9s），其中 AC3 判据在 `driver-anchor-loop.ts:658-659` 命中且负控制仍命中改前原文。
+  - 分支内 `scripts/test.sh --for-task gap-routine-architecture-analysis-god-module-driver-runtime-regressed-6671-lines --allow-thin`：**EXIT=0**，`tests 288 / pass 288 / fail 0`；早门 `import-graph-check` PASS（`valueSccs=0 typeSccs=0 reverseEdges=0`，files=797 edges=2583）；delta `registry-bare-filename-scan` PASS（base=develop@6814f805 changed=7 scanned=5 refs=0，none in dead set，after=15）。selection 仍报 `test-selection-thin … resolved tests for 0/6 Touches entries`（本轮 Touches 已加该 test 文件；薄选择只跑 static tier，⛔ 它没有覆盖 s10 —— 这正是上一轮「scoped 绿而 fan-in 红」的成因，故本轮另跑上面的单文件读数）。
+  - scoped-gate cache：(task, develop@6814f80556f4d3a073208aee61f6fd0b03a84898)。
+- 首轮读数（抽取本体，仍有效）：`wc -l`：`driver-runtime.ts 4977`、`driver-anchor-loop.ts 817`、`driver-state-readings.ts 722`、`driver-source-watch.ts 337`；`archguard-runner.ts --root .` PASS（六 scope `evaluated=true`、`entitySccCount=0`、`directoryCycleCount=0`）；`driver-anchor*` / `driver-runtime-s0*` / `driver-cli` / `driver-config` 等驱动测试族 EXIT=0。
 - 轴读数（ADR-007）：
 - L_D archguard: entitySccCount=0, directoryCycleCount=0; importGraph valueSccs=0, typeSccs=0
 - L_G god-module: driver-runtime-lines=4977
@@ -76,5 +74,6 @@ Extract the accreted anchor loop-generation block (:5399–6512, ~1113 lines, in
 - `plugin/scripts/driver-anchor-loop.ts`
 - `plugin/scripts/driver-state-readings.ts`
 - `plugin/scripts/driver-source-watch.ts`
+- `plugin/test/driver-runtime-s10.test.mjs`
 - `plugin/scripts/capability-catalog-declarations.json`
 - `tasks/gap-routine-architecture-analysis-god-module-driver-runtime-regressed-6671-lines.md`
