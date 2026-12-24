@@ -3,7 +3,7 @@ id: gap-ac1058-criterion-key-mismatch-and-ac-supersede-mirror-unwritten
 title: AC-1058 的判据读非正本键 `supersededBy:`（盘上是 `superseded-by:`）⇒ 4 对已镜像声明被误报、恒
   exit 1；且 criterion 记录的 `supersedes` 从不镜像到目标（`goal-store.ts:1336` 的
   `isGoalRecord` 门）⇒ 另有 12 对真单向（双向都有）
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -107,11 +107,3 @@ AC-979 -> AC-978 unmirrored
 - goals/AC-978-主指标载体必须由-生产轮次-证明被周期产出-refresh-例程在其自有预算内确有产出回合-而不只是探针规格指向生产者.md
 - goals/AC-284-worker-任务-worktree-的分叉点被-merge-base-结构性校验-不再只查分支名.md
 - goals/AC-285-github-仓库默认分支实测为-master.md
-
-## Blocker
-
-**2026-12-24T21:21:14.069Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 992 lines (lines 623-1614); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：0f193a98-7013-4dd9-92ec-bc09a499a136
