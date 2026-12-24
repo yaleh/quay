@@ -1,7 +1,7 @@
 ---
 id: gap-branch-model-complete-invariant
 title: 统一完整 Git 分支模型只读判定
-status: todo
+status: ready
 labels:
   - gap
   - defect
