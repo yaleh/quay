@@ -60,7 +60,7 @@ AC-1056  pass  0  fail 71  not-evaluated  5
 **R4｜提议判据的七态控制（本轮实跑，命令可整段复现）**
 
 ```
-$ bash /tmp/goal927-followup/controls.sh      # 脚本正文见下；无 /tmp 时把它存到任意临时目录
+$ bash controls.sh                              # 脚本正文见下；把它存到任意临时文件后运行
 --- RED (live store) ---
 UNMET: 5 of 5 exit-condition AC(s) not achieved by a real criterion run: not-in-scope:AC-1052:draft | … | not-in-scope:AC-1056:draft
 EXIT=1
@@ -232,7 +232,28 @@ $ git status --porcelain goals/ | wc -l   → 0
 
 - [ ] AC1｜**决策句唯一且可整行匹配。** `awk '/^## Proposal$/{f=1;next} f&&NF{print;exit}' tasks/gap-goal927-exit-condition1-ac-closure-provenance-uncovered.md` 的输出以 `**决策句（option (a)）**` 开头且含 `AC-1061`；该输出行整行在任务体中出现恰好一次（`grep -cxF "<该行>"` = 1）。任一不符 ⇒ exit 1。（贴两条命令与输出。）
 - [ ] AC2｜**§二 的逐字引用必须是原文逐字、且只出现一次。** 从 GOAL-927 记录取 `## 退出条件` 首句（`awk` 取节后按第一个 `。` 截断），断言 `grep -cxF "<首句>" tasks/gap-goal927-exit-condition1-ac-closure-provenance-uncovered.md` = 1，且该首句确实存在于 GOAL-927 记录（`grep -cF "<首句>" goals/GOAL-927-*.md` ≥ 1）。⇒ 防「引用了但改了措辞」，也防同一句在本卷出现两处后各自漂移。（贴三条命令与输出。）
-- [ ] AC3｜**§四 的 AC 文本结构可被 goal store 接收，判据单行、无单引号、自带界。** 抽出任务体唯一的 ```yaml 块，用仓库 `yaml` 模块解析成对象，断言八键齐备：`id`(=AC-1061) / `title` / `status`(=draft) / `kind`(=criterion) / `goal`(=GOAL-927) / `criterion` / `expect` / `origin`；`criterion` 单行且**不含 `'`**（单引号 YAML 标量的安全性）、含 `gate-events.jsonl` 与 `goals`、含九个具名取值 `not-in-scope` / `not-achieved` / `no-criterion-pass` / `unbound-identity` / `pass-predates-activation` / `missing-activation-timestamp` / `missing:` / `wrong-goal` / `NOT-EVALUATED`；`timeoutMs` 存在且 > 0。任一缺 ⇒ exit 1。（贴解析出的八键名与九次 `includes` 的实际布尔值。）
+- [ ] AC3｜**§四 的 AC 文本结构可被 goal store 接收，判据单行、无单引号、自带界。** 跑下面这一条（逐字可复现），要求它打印 `AC3 PASS` 且 exit 0；它抽出任务体唯一的 yaml 代码块（去掉首末行的 frontmatter 定界符后整段解析）、断言八键齐备（`id`=AC-1061 / `title` / `status`=draft / `kind`=criterion / `goal`=GOAL-927 / `criterion` / `expect` / `origin`）、`criterion` 单行且不含单引号、并含九个具名取值与 `timeoutMs`：
+
+```
+node -e '
+const fs=require("fs"), YAML=require("yaml"), Q=String.fromCharCode(39);
+const b=fs.readFileSync("tasks/gap-goal927-exit-condition1-ac-closure-provenance-uncovered.md","utf8");
+const blocks=[...b.matchAll(/```yaml\n([\s\S]*?)\n```/g)];
+if(blocks.length!==1){console.error("AC3 FAIL: expected exactly one yaml block, got "+blocks.length);process.exit(1)}
+const fm=blocks[0][1].split("\n");
+if(fm[0]!=="---"||fm[fm.length-1]!=="---"){console.error("AC3 FAIL: yaml block is not frontmatter-delimited");process.exit(1)}
+const o=YAML.parse(fm.slice(1,-1).join("\n"));
+const keys=["id","title","status","kind","goal","criterion","expect","origin"];
+const missing=keys.filter(k=>!(k in o));
+const toks=["not-in-scope","not-achieved","no-criterion-pass","unbound-identity","pass-predates-activation","missing-activation-timestamp","missing:","wrong-goal","NOT-EVALUATED"];
+const c=String(o.criterion);
+const checks={keys:missing.length===0, id:o.id==="AC-1061", status:o.status==="draft", kind:o.kind==="criterion", goal:o.goal==="GOAL-927", singleLine:c.indexOf("\n")<0, noQuote:c.indexOf(Q)<0, ledger:c.includes("gate-events.jsonl")&&c.includes("goals"), tokens:toks.every(t=>c.includes(t)), timeout:Number(o.timeoutMs)>0};
+console.log(JSON.stringify(checks));
+const ok=Object.values(checks).every(Boolean);
+console.log(ok?"AC3 PASS":"AC3 FAIL");process.exit(ok?0:1);
+'
+```
+
 - [ ] AC4｜**判据七态控制可复现，且绿是可达的。** 原样运行 §一 R4 的控制脚本：live store ⇒ exit 1 且 stderr 含 `not-in-scope:AC-1052:draft` 与 `not-in-scope:AC-1056:draft`；绿 fixture ⇒ exit 0 且 stdout 含 `"named":5`；M1 ⇒ exit 1 含 `no-criterion-pass:`；M2 ⇒ exit 1 含 `pass-predates-activation:`；M3 ⇒ exit 1 含 `unbound-identity:`；M4 ⇒ exit 3 含 `NOT-EVALUATED`；M5 ⇒ exit 1 含 `missing-activation-timestamp:`。任一不符 ⇒ 把差异写进任务体并**保持未勾**。（这一条同时是本判据的可证伪证据：绿可达 ⇒ 红不是结构的。）
 - [ ] AC5｜**⛔ 本任务没有动状态面（对 §七 冻结读数复算）。** 重新取：五条 `goals/AC-105[2-6]-*.md` 的 sha256 与 §七 逐条相等；`git log --oneline -1 -- goals/` 与 §七 相同；`git status --porcelain goals/` 为空。任一不等 ⇒ exit 1 并把差异写进任务体。（贴六条复算输出。）
 - [ ] AC6｜**人的裁定（采纳 / 驳回并给可执行替代 / 明确接受 draft 期间 `insufficient` 是预期读数）已逐字记回本任务体，并引用 §一 R1 的读数与 §四 的编号**；该行只能由人 yale 写入（待外部）。
