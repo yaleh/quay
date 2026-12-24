@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-ratchet-judge
 title: "semantic-dedup-scan: sh-census-check#judge and shipped-set-rules#judge
   are the same over+shrink->RatchetVerdict body differing only in Baseline type,
   and import-graph#judge is that"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
