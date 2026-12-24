@@ -53,8 +53,15 @@ AC-1047's judge reports AC-1061 (draft, GOAL-926) naming plugin/test/goal-criter
 
 ## Blocker
 
-**2026-12-24T21:44:08.723Z — worker 未落地（exited-not-landed）**
+**2026-12-24T22:48:28.506Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 未登记的载体 / unregistered carriers (code has a carrier name that docs/carrier-registry.json does not declare — add an entry): [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/carrier-registry-completeness.test.mjs,plugin/test/carrier-registry-completeness.test.mjs changed=-]
+- 未落地原因：step=catch-up-develop: Auto-merging plugin/scripts/needs-human-parking-recheck.ts
+CONFLICT (content): Merge conflict in plugin/scripts/needs-human-parking-recheck.ts
+Auto-merging plugin/scripts/task-file-bypass-check.ts
+CONFLICT (content): Merge conflict in plugin/scripts/task-file-bypass-check.ts
+Auto-merging plugin/test/needs-human-parking-recheck.test.mjs
+CONFLICT (content): Merge conflict in plugin/test/needs-human-parking-recheck.test.mjs
+Auto-merging tasks/gap-ac1058-criterion-key-mismatch-and-ac-supersede-mirror-unwritten.md
+Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
-- session_id：ee56fd29-8b73-4c30-9e37-569de67db355
+- session_id：13d873e6-8a80-4a7f-9e8f-bab1ba52282d
