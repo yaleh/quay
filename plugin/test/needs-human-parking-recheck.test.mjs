@@ -46,7 +46,7 @@ import { buildBlockerSection, blockerRecordInBody, UNREADABLE_BLOCKER_REASON } f
 // The REGISTRY itself + the flip gate's verdict function: JUDGE2 asserts against the real objects, so a
 // token/judge that is renamed or dropped from the registry fails HERE rather than silently re-bucketing
 // the whole population into `no-registered-judge` (the defect this file's JUDGE2 block exists to pin).
-import { PARKING_JUDGES } from "../scripts/needs-human-parking-recheck.ts";
+import { PARKING_JUDGES, checkParkedOne, stripParkedMarkerLines } from "../scripts/needs-human-parking-recheck.ts";
 import { flipAcGateVerdict } from "../scripts/fan-in-ac-completion-gate.ts";
 
 /** The registered judge whose token the recorded reason carries — the SAME lookup `recheckOne` does
@@ -703,6 +703,11 @@ test("JUDGE2(e) — `（待外部）` / 外层验证 leftovers read CLEAN (the f
 //   AC2(m) a marker on a TERMINAL task (done/superseded) is RESIDUE: counted in `parked_total`, named
 //          in `terminal_markers`, never evaluated, never an actionable entry — while a live task with
 //          the SAME passing check is still reported (tasks/gap-meta-parkedunparkstate).
+//   AC2(n) a pass must SURVIVE the PARKED marker being removed (tasks/gap-meta-isbareassignmentcommand):
+//          a declaration whose success condition IS 「still parked」 reads `not-evaluated` and never
+//          enters `entries`, while the producer's ruling-reading shape flips still-blocked → passed in
+//          the SAME run — and the falsifiability half is ⛔ NOT seam-injectable: `run` pinned to
+//          「exit 0 + still-parked」 may not mint a pass.
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 
 /** Write a fixture task carrying a LINE-START `**PARKED` marker plus an optional declaration block. */
@@ -1076,6 +1081,74 @@ test("AC2(m) — a TERMINAL task's stale marker is COUNTED but never evaluated o
       Object.values(out.counts).reduce((a, b) => a + b, 0),
       out.tasks.length,
       "the four states partition the evaluated population",
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC2(n) — a pass must SURVIVE the PARKED marker being removed (tasks/gap-meta-isbareassignmentcommand)", () => {
+  // THE DEFECT THIS PINS: `checkParkedOne` minted `unpark-passed` on ANY exit-0 declared check, so a
+  // declaration whose SUCCESS CONDITION IS 「still parked」 —
+  //   grep -q '^\*\*PARKED\*\*' tasks/<id>.md && echo still-parked
+  // — was published as an actionable un-park (measured 2026-12-24T21:28:04Z, `reportedPassed:1`, the
+  // entry's own output `still-parked`). A pass is a READING only if it survives the marker being
+  // removed; the falsifiability half runs the SAME command over a marker-stripped copy.
+  const root = makeRoot("unpark-marker-removed");
+  try {
+    const invId = "gap-fixture-inverted";
+    const genId = "gap-fixture-genuine";
+    // ① The inverted declaration: its exit 0 IS the still-parked state (the marker is present).
+    writeParkedTask(root, invId, {
+      declaration: `- **unpark 检查（只读、可直接跑）**：\`grep -q '^\\*\\*PARKED\\*\\*' tasks/${invId}.md && echo still-parked\``,
+    });
+    // ② The PRODUCER'S real shape (meta-driver.renderHumanCallBody): it reads the un-park RULING the
+    //    manager writes into the body, so it survives marker removal in both directions.
+    writeParkedTask(root, genId, {
+      declaration: `- **unpark 检查（只读、可直接跑）**：\`grep -q '^## 人的裁定' tasks/${genId}.md && echo ruled\` —— 输出 \`ruled\` 即解除 park`,
+    });
+
+    const before = readBoard(root).parked;
+    const inv = before.tasks.find((t) => t.id === invId);
+    const genBefore = before.tasks.find((t) => t.id === genId);
+    assert.equal(inv.exitCode, 0, `precondition: the inverted command DID exit 0 — the marker is present: ${JSON.stringify(inv)}`);
+    assert.equal(
+      inv.state,
+      "not-evaluated",
+      `a check whose exit 0 IS the still-parked state must not be a verdict: ${JSON.stringify(inv)}`,
+    );
+    assert.ok(/marker removed|falsif/.test(inv.note), `the note names the falsifiability failure: ${inv.note}`);
+    assert.ok(!before.entries.some((e) => e.id === invId), "⛔ the inverted declaration is never an actionable entry");
+    assert.equal(genBefore.state, "unpark-still-blocked", `with no ruling written the genuine check still fails: ${JSON.stringify(genBefore)}`);
+
+    // ③ The ruling is now written into the body (the manager's act) — the SAME check flips to a PASS,
+    //    so the repair cannot be faked by never reporting one.
+    fs.appendFileSync(
+      path.join(root, "tasks", `${genId}.md`),
+      `\n## 人的裁定\n\n- 2026-12-25 fixture: the blocking record is cleared for ${genId}.\n`,
+    );
+    const after = readBoard(root).parked;
+    const genAfter = after.tasks.find((t) => t.id === genId);
+    assert.equal(genAfter.state, "unpark-passed", `a check that survives marker removal IS a pass: ${JSON.stringify(genAfter)}`);
+    assert.deepEqual(after.entries.map((e) => e.id), [genId], `only the surviving pass is actionable: ${JSON.stringify(after.entries)}`);
+
+    // ④ ⛔ THE FALSIFIABILITY HALF IS NOT SEAM-INJECTABLE: pinning the `run` seam to 「exit 0 +
+    //    still-parked」 (the exact injection tasks/gap-meta-isbareassignmentcommand's AC uses) must not
+    //    mint a pass — otherwise a host could forge 「it survived marker removal」.
+    const invertedBody = fs.readFileSync(path.join(root, "tasks", `${invId}.md`), "utf8");
+    const forged = checkParkedOne(invId, "needs-human", invertedBody, {
+      cwd: root,
+      capability: () => ({ capability: "read-only", code: "injected", reasons: [] }),
+      run: () => ({ code: 0, timedOut: false, output: "still-parked", error: null }),
+    });
+    assert.notEqual(forged.state, "unpark-passed", `the seam may not certify its own pass: ${JSON.stringify(forged)}`);
+    assert.equal(forged.state, "not-evaluated", `a pinned seam leaves no verdict, not a pass: ${JSON.stringify(forged)}`);
+
+    // ⑤ The stripping predicate is line-start only: a quoted mention of the marker is NOT stripped.
+    assert.equal(
+      stripParkedMarkerLines("**PARKED**（x）\nbody quotes `**PARKED**`\n  **PARKED** (y)"),
+      "body quotes `**PARKED**`",
+      "the copy drops marker LINES, never a quoted citation of the marker inside prose",
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

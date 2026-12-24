@@ -110,6 +110,27 @@
 // instrument that reports "still blocked" when it could not read the check is the exact inversion
 // this repository's hard rule 3b forbids (a false 「一切正常」).
 //
+// ⛔ A PASS MUST SURVIVE THE MARKER BEING REMOVED (tasks/gap-meta-isbareassignmentcommand): the pass
+//   predicate used to be 「the declared command exits 0 (and prints its declared token)」, which a
+//   declaration whose SUCCESS CONDITION IS 「still parked」 satisfies EXACTLY —
+//   `grep -q '^\*\*PARKED\*\*' tasks/x.md && echo still-parked` exits 0 precisely while the park holds,
+//   and was reported `unpark-passed` (measured 2026-12-24T21:28:04Z: `gap-meta-rundraftcommitmentreadingpass`,
+//   exitCode 0, output `still-parked`). ⇒ before minting a pass, the SAME command is re-run (same
+//   deadline, same `runAcceptanceCapture` runner) in a fresh temp root over a copy of the task body with
+//   every line-start `**PARKED**` line removed, and it must ALSO pass there: a check reading the un-park
+//   RULING survives marker removal, a check reading the marker itself does not. If the copy still reads as
+//   body-PARKED (a marker form the stripping predicate leaves in place) or that run does not pass, the
+//   state is `not-evaluated` with a note naming the direction — ⛔ never `unpark-passed`, and ⛔ never
+//   `unpark-still-blocked` (we have no verdict, 硬规则 3b).
+//   ⛔ THE FALSIFIABILITY RUN IS NOT SEAM-INJECTABLE: it always goes to the production runner, never to
+//   `opts.run`. A seam that could stub BOTH halves would mint a pass production can never produce — the
+//   exact forgery this task's criterion pins (`run` pinned to exit 0 + `still-parked` must NOT read as a
+//   pass). Known consequences, stated so they are not re-filed as bugs: a check that reads the OUTSIDE
+//   world (git, network, a sibling artifact) has nothing to read in the isolated temp root and reads
+//   `not-evaluated`; and a command naming an ABSOLUTE path into the live store still reads the live
+//   marker there. 「解停」 under this arm therefore means 「the un-park ruling written into the task body
+//   is visible, and the outcome does not depend on the marker」.
+//
 // ⛔ A TERMINAL TASK IS NOT AN UN-PARK SUBJECT (tasks/gap-meta-parkedunparkstate): the population is
 //   selected by the line-start `**PARKED` marker alone, which says nothing about status — so a `done`
 //   (or `superseded`) task whose marker was never deleted stayed in `entries` forever, and the only
@@ -125,6 +146,7 @@
 //   未查 ⇒ it keeps being evaluated, so 「读不懂」 cannot silently vacate the arm).
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { isDirectEntry, readFrontmatter } from "./gate-script-base.ts";
 import { TASK_STATUS } from "./task-status.ts";
@@ -834,8 +856,78 @@ function defaultUnparkRun(command: string, timeoutMs: number, cwd: string): Unpa
  *  All three are `not-evaluated` for the same reason `verdictFromAcceptance` treats them that way. */
 const NOT_EVALUABLE_EXIT_CODES = new Set([3, 126, 127]);
 
+/** The marker line's OWN prefix — the stripping predicate's anchor. ⛔ It is a PREFIX test on the
+ *  trimmed line (line-start position, 硬规则 ②), never a `includes` anywhere in the body: the normal way
+ *  to record 「I stamped it」 is to quote the marker, and a quoted mention must not be stripped. A marker
+ *  FORM this leaves in place is caught by `isParked` on the COPY (see `whyPassIsNotFalsifiable`). */
+const PARKED_MARKER_LINE_PREFIX = "**PARKED**";
+
+/** The task body with every line-start `**PARKED**` line removed — the copy the falsifiability run runs
+ *  against. Pure (no I/O), so the stripping rule itself is directly testable. */
+export function stripParkedMarkerLines(body: string): string {
+  return String(body ?? "")
+    .split(/\r?\n/)
+    .filter((line) => !line.trim().startsWith(PARKED_MARKER_LINE_PREFIX))
+    .join("\n");
+}
+
+/**
+ * Why a would-be `unpark-passed` is NOT falsifiable, or `null` when it is.
+ *
+ * ⛔ THE DEFECT THIS PINS (tasks/gap-meta-isbareassignmentcommand): a declaration whose SUCCESS CONDITION
+ * IS 「still parked」 (`grep -q '^\*\*PARKED\*\*' tasks/x.md && echo still-parked`) satisfies
+ * 「exited 0 (plus its declared token, when it names one)」 EXACTLY, so the arm reported a still-parked
+ * task as un-parked (measured 2026-12-24T21:28:04Z). A pass is a READING only if it survives the marker
+ * being removed: re-run the SAME command, same deadline, same runner, in a fresh temp root over a copy
+ * with every line-start `**PARKED**` line removed, and require it to pass there too. A check reading the
+ * un-park RULING survives; a check reading the marker itself does not.
+ *
+ * ⛔ THE `run` SEAM IS DELIBERATELY NOT USED HERE — this pass always goes to the production runner
+ * (`defaultUnparkRun` ⇒ `runAcceptanceCapture`). If a caller could stub this half too, 「the verdict
+ * survived marker removal」 would be an echo of whatever the stub returned, and a host could mint a pass
+ * that production can never produce. The injected seam stays what it is: a way to drive the FIRST
+ * (declared-command) half, ⛔ never a way to certify the falsifiability half. `checkParkedOne`'s
+ * 「pure apart from the injected seams」 contract is scoped accordingly: this half touches a throwaway
+ * temp root and nothing else.
+ *
+ * ⛔ When the stripped copy still reads as body-PARKED (a marker form the stripping predicate did not
+ * remove) the copy still says 「停着」, so its exit 0 would measure nothing: that is `not-evaluated` too —
+ * the fail-SAFE direction. The temp root is removed in `finally`; nothing in the real workspace is
+ * written.
+ */
+function whyPassIsNotFalsifiable(
+  id: string,
+  body: string,
+  decl: UnparkDeclaration,
+  timeoutMs: number,
+): string | null {
+  const stripped = stripParkedMarkerLines(body);
+  if (isParked({ body: stripped })) {
+    return `unpark check PASSES today but its exit 0 cannot be shown to be falsifiable: a copy with every line-start ${PARKED_MARKER_LINE_PREFIX} line removed STILL reads as body-PARKED, so the copy itself says 「still parked」 — the check cannot tell blocked from unblocked (⛔ not a pass)`;
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unpark-marker-removed-"));
+  try {
+    fs.mkdirSync(path.join(dir, "tasks"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "tasks", `${id}.md`), stripped, "utf8");
+    const r = defaultUnparkRun(String(decl.command ?? ""), timeoutMs, dir);
+    const out = typeof r.output === "string" ? r.output : "";
+    let how: string | null = null;
+    if (r.timedOut) how = `was killed at the ${timeoutMs}ms deadline`;
+    else if (r.error) how = `could not be spawned (${r.error})`;
+    else if (r.code === null || NOT_EVALUABLE_EXIT_CODES.has(r.code)) how = `did not run (exit ${r.code})`;
+    else if (r.code !== 0) how = `exited ${r.code}`;
+    else if (decl.expectedOutput !== null && !out.includes(decl.expectedOutput))
+      how = `exited 0 without the declared token ${JSON.stringify(decl.expectedOutput)}`;
+    if (how === null) return null;
+    return `unpark check PASSES today but its exit 0 is not falsifiable: on a copy with every line-start ${PARKED_MARKER_LINE_PREFIX} line removed (temp root, ${String(decl.command ?? "")}) it ${how} — so its exit 0 IS the still-parked state and cannot tell blocked from unblocked (⛔ not a pass; the task stays PARKED)`;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Re-run one PARKED task's declared un-park check. Pure apart from the injected `run`/`capability`
- *  seams; it NEVER writes anything. */
+ *  seams and the falsifiability pass's throwaway temp root (`whyPassIsNotFalsifiable`); it NEVER writes
+ *  anything in the real workspace — no status, no marker, no task body. */
 export function checkParkedOne(
   id: string,
   status: string | null,
@@ -910,6 +1002,14 @@ export function checkParkedOne(
   // printing `offline`, and reading that as 「解停条件已成立」 would be a false un-park signal.
   const missingToken = decl.expectedOutput !== null && !output.includes(decl.expectedOutput);
   if (r.code === 0 && !missingToken) {
+    // ⛔ PRE-PASS FALSIFIABILITY (tasks/gap-meta-isbareassignmentcommand): 「exit 0 + token」 is ALSO
+    // what a declaration whose success condition is 「still parked」 produces. Only a pass that survives
+    // the PARKED marker being removed is a reading of the un-park condition; one that does not is
+    // `not-evaluated` (⛔ never still-blocked — we have no verdict — and ⛔ never a pass).
+    const notFalsifiable = whyPassIsNotFalsifiable(id, body, decl, timeoutMs);
+    if (notFalsifiable !== null) {
+      return { ...bare, exitCode: r.code, output, state: "not-evaluated", note: notFalsifiable };
+    }
     return {
       ...bare,
       exitCode: r.code,
