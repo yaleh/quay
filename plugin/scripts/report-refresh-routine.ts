@@ -670,7 +670,25 @@ export async function runReportPipeline(
   // (AC1 negative control): 「the new run failed」 must never be the whole story when this round
   // also gave up on an interrupted run.
   try {
-    const resolved = namespace.resolveExtractionNamespace(root);
+    // WHICH NAMESPACE: the workspace's ONE declaration, read the same way every other face reads it
+    // (`serve/report-routes.ts`, `cli/report.ts` — via `semantic/canonical-namespace.ts`, the only
+    // reader of the key). ⛔ A NO-ARG `resolveExtractionNamespace(root)` here made the ONLY
+    // mechanical refresh writer blind to `loop.semantic_warmup.served_model`: once the model window
+    // had written objects under the declared namespace, the cache held TWO, the resolver answered
+    // `ambiguous`, and this round threw BEFORE the write phase — so the carrier was never rewritten
+    // again and the producer-change bypass merely retried the same throw every round
+    // (`tasks/gap-ac1012-report-refresh-namespace-ambiguity-locks-carrier.md`; 硬规则 4c).
+    // An UNDECLARED workspace keeps the resolver's own detection (⛔ no default is invented here);
+    // an unreadable/malformed declaration fails BY NAME; and `ambiguous` stays a NAMED failure
+    // below — 「pick the majority pair」 would make 「read it, and it is ambiguous」 look like
+    // 「resolved」 (硬规则 3b).
+    const canonicalNs = await importQuaySrc("semantic/canonical-namespace.ts");
+    const canonical = canonicalNs.readCanonicalServedModel(root);
+    if (canonical.error !== null) throw new Error(`the canonical served-model declaration is unusable — ${canonical.error}`);
+    const resolved = namespace.resolveExtractionNamespace(
+      root,
+      canonical.source === "declared" ? { servedModel: canonical.servedModel } : undefined,
+    );
     if (resolved.state === "ambiguous" || resolved.state === "unreadable") {
       throw new Error(`the extraction namespace is ${resolved.state} — ${resolved.reason ?? "no reason recorded"} (refusing to generate a report that would mix contracts)`);
     }

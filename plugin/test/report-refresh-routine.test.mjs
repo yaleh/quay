@@ -1501,3 +1501,108 @@ test("AC-1049 — a bound-but-stale carrier is dated in the observing round (fir
   assert.equal(after.producerBinding.producerStaleSince, null, "a re-measured carrier is bound, not stale");
   assert.equal(after.producerBinding.intervalMinutes, DEFAULT_INTERVAL_MINUTES);
 });
+
+// ── THE NAMESPACE THE MECHANICAL REFRESH READS IS THE WORKSPACE'S ONE DECLARATION ──────────────
+//
+// THE DEFECT these arms exist for (measured 2026-12-24 on this repo): `runReportPipeline` called
+// `resolveExtractionNamespace(root)` with NO argument, so it never read the workspace's single
+// declaration (`loop.semantic_warmup.served_model`). Once the model window had written extraction
+// objects under the DECLARED namespace, the cache held TWO namespaces and every round threw
+// `ambiguous` BEFORE `prepareReportRun` — the AC-1012 carrier was never rewritten again while the
+// producer-change bypass re-tried the same throw each round (`ambiguous` ⇔ the two windows' caches
+// coexisting). An undeclared workspace must still get the resolver's OWN detection, and a genuinely
+// ambiguous cache must still FAIL BY NAME (⛔ 「pick the majority pair」 is 「read it and it is
+// ambiguous」 wearing the shape of 「resolved」 — hard rule 3b).
+const { createSemanticStore } = await import(mod("packages/quay/src/semantic/semantic-store.ts"));
+const { buildTaskSemanticKeys, workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
+const sectionContract = await import(mod("packages/quay/src/semantic/section-contract.ts"));
+
+/** One REAL extraction object under `servedModel`, written the way the production warmup writes it
+ *  (the same helper the report arms use) — so the namespace is a real reading of the cache bytes,
+ *  never a fabricated answer. */
+function seedExtractionNamespace(root, servedModel) {
+  const scope = workspaceScopeFor(root);
+  const store = createSemanticStore({ root, scope });
+  const namespace = {
+    servedModel,
+    promptSchema: sectionContract.EXTRACTION_PROMPT_SCHEMA,
+    extractionContract: sectionContract.EXTRACTION_CONTRACT_VERSION,
+    canonicalizationVersion: sectionContract.CANONICALIZATION_VERSION,
+  };
+  const keys = buildTaskSemanticKeys({
+    workspaceScope: scope,
+    task: { id: "fix-ns", title: "fixture task fix-ns", status: "ready", labels: ["gap"], body: taskBody() },
+    ...namespace,
+  });
+  const first = keys.sections[0];
+  assert.ok(first, "the fixture task must yield at least one canonical section");
+  store.writeObject({
+    fingerprint: first.fingerprint.key,
+    workspaceScope: scope,
+    taskId: keys.taskId,
+    shape: keys.shape,
+    slot: first.section.slot,
+    occurrence: first.section.occurrence,
+    sourceHash: first.section.sourceHash,
+    ...namespace,
+    extractedAt: "2026-12-24T00:00:00.000Z",
+    payload: {
+      summary: `summary ${keys.taskId} ${first.section.slot}`,
+      claims: [`claim ${keys.taskId} ${first.section.slot}`],
+      entities: [],
+      openQuestions: [],
+      version: "quay-task-semantic-extract/v1",
+    },
+  });
+  store.rebuildIndex();
+}
+
+/** A workspace whose cache holds the SAME two real namespaces as Quay's own `.quay/semantic-cache`
+ *  (the pre-fix write under `unassigned` + the model window's write under the declared model), with
+ *  the declaration present or absent. Identical pre-state in both arms: the ONLY difference is the
+ *  `served_model` declaration. */
+function makeNamespaceWorkspace(declaredServedModel) {
+  const config = declaredServedModel === null ? null : `loop:\n  semantic_warmup:\n    served_model: ${declaredServedModel}\n`;
+  const root = makeWorkspace({ config });
+  seedExtractionNamespace(root, "unassigned");
+  seedExtractionNamespace(root, "v4.1flash");
+  return root;
+}
+
+test("the refresh reads the DECLARED served model; an undeclared+ambiguous cache still fails by name", async () => {
+  // (a) THE DECLARATION IS READ — the round gets PAST the namespace gate and reaches the write phase.
+  const declaredRoot = makeNamespaceWorkspace("v4.1flash");
+  assert.equal(resolveExtractionNamespace(declaredRoot).state, "ambiguous",
+    "precondition: the cache really holds two namespaces and no argument ⇒ ambiguous");
+  const declaredCalls = [];
+  const declaredRun = (await table(declaredRoot, {
+    runReport: async (...args) => {
+      declaredCalls.push(args);
+      return runReportPipeline(...args);
+    },
+  }).entry.run())[0];
+  assert.equal(declaredCalls.length, 1, `the injected runReport seam must be called (a) — got ${declaredCalls.length}: ${declaredRun.reason}`);
+  assert.doesNotMatch(String(declaredRun.reason), /ambiguous/, `(a) reason must carry no ambiguity after the declaration is read: ${declaredRun.reason}`);
+  assert.equal(declaredRun.state, "verified", `(a) the declared round must land a carrier; got ${declaredRun.state}: ${declaredRun.reason}`);
+  const landed = readGoalCarrier(declaredRoot);
+  assert.equal(landed.carrier.report.namespace.servedModel, "v4.1flash",
+    "(a) the report really read the DECLARED namespace, not the resolver's default");
+  console.log(`(a) declared readings: ${JSON.stringify({ runCalls: declaredCalls.length, state: declaredRun.state, reason: declaredRun.reason, reportNamespace: landed.carrier.report.namespace })}`);
+
+  // (b) NEGATIVE CONTROL — the SAME cache without the declaration: still a NAMED failure, ⛔ not a
+  // silent pick of the larger pair.
+  const undeclaredRoot = makeNamespaceWorkspace(null);
+  const undeclaredCalls = [];
+  const undeclaredRun = (await table(undeclaredRoot, {
+    runReport: async (...args) => {
+      undeclaredCalls.push(args);
+      return runReportPipeline(...args);
+    },
+  }).entry.run())[0];
+  assert.equal(undeclaredCalls.length, 1, `(b) the pipeline must be attempted exactly once — got ${undeclaredCalls.length}`);
+  assert.equal(undeclaredRun.state, "failed", `(b) an ambiguous, undeclared cache must FAIL; got ${undeclaredRun.state}: ${undeclaredRun.reason}`);
+  assert.match(String(undeclaredRun.reason), /ambiguous/, `(b) the failure must name ambiguity: ${undeclaredRun.reason}`);
+  assert.equal(fs.existsSync(path.join(undeclaredRoot, CARRIER_REL)), false,
+    "(b) a round that refuses the namespace installs NO carrier");
+  console.log(`(b) undeclared readings: ${JSON.stringify({ runCalls: undeclaredCalls.length, state: undeclaredRun.state, reason: undeclaredRun.reason, carrierExists: false })}`);
+});
