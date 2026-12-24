@@ -10,7 +10,7 @@ labels:
 parent: null
 children: []
 extra: {}
-goal_ac: AC-1047
+goal_ac: AC-1061
 ---
 ## Finding
 AC-1047's judge reports AC-1061 (draft, GOAL-926) naming plugin/test/goal-criterion-runtime-carrier-root.test.mjs, an artifact absent from every judged root with no todo/ready carrier, so a goal criterion that judges a `.quay/` runtime carrier can be green on a copy produced for a different evaluation root.
