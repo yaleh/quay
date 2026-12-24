@@ -1,7 +1,7 @@
 ---
 id: gap-driver-activation-requires-established-branch-model
 title: CLI 与 MCP/Web 激活共用完整分支模型准入
-status: ready
+status: todo
 labels:
   - gap
   - defect
@@ -74,3 +74,11 @@ goal_ac: AC-1054
 - scripts/analysis/goal927-branch-model-fixtures.mjs
 - docs/evidence/goal927/activation.json (new)
 - tasks/gap-driver-activation-requires-established-branch-model.md
+
+## Blocker
+
+**2026-12-24T11:37:09.882Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: start failed: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/driver-runtime-s04.test.mjs,plugin/test/driver-runtime-s04.test.mjs,packages/quay/test/goal927-branch-model-meter.test.mjs,packages/quay/test/goal927-branch-model-meter.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：f41d847b-1d03-4277-8782-b28e55b56fd3
