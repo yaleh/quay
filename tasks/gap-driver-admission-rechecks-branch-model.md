@@ -1,7 +1,7 @@
 ---
 id: gap-driver-admission-rechecks-branch-model
 title: 常驻晋升与派发前只读复核完整分支模型
-status: ready
+status: done
 labels:
   - gap
   - defect
