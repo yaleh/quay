@@ -3,7 +3,7 @@ id: AC-1058
 title: "A supersede declaration between AC records must be mirrored on both
   records: a one-way `supersedes` whose target's `supersededBy` omits it must be
   reportable drift, not silence"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node -e 'const
@@ -54,4 +54,15 @@ origin: 'readings criteria[]: AC-1044 (achieved, verdict pass) declares
   when the superseder is NOT achieved), and the parking reading carries
   gap-ac1042-criterion-record-stale-and-supersession-unmirrored at needs-human
   as the manual workaround.'
+activatedAt: 2026-12-24T20:10:01.955Z
+statusLog:
+  - at: 2026-12-24T20:10:01.955Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-24T20:10:01.955Z
 ---
