@@ -34,17 +34,21 @@ goal_ac: AC-1053
 
 ## Acceptance Criteria
 
-- [ ] AC1 `node scripts/analysis/goal927-branch-model-acceptance.mjs --arm init` exit 0，非空真实矩阵覆盖 fresh/rebuild/valid-config-rerun/branch-model-only；每条完整成功返回时独立 Git 读数均满足 committed develop + 独立 committed 主检出 + 既有关系规则。
-- [ ] AC2 unborn master/main/develop 且未授权首 commit 的真实入口均保持无首 commit，保留脚手架并给非完成、非零、remedy，无无条件 ready；JSON/text/exit 分别表达 known-unestablished、unreadable 和 non-Git/不适用性，不以未评估冒充完整成功。
-- [ ] AC3 有效配置重跑与 fresh 两类授权首 commit 均一次收敛；无关 staged/untracked/tracked 用户文件的前后字节与提交路径列表证明未被扫入提交或清除，复用唯一授权/closed-set 机制。
-- [ ] AC4 自定义名、保留名、strict-ancestor FF、collision/adoption 备份、dry-run refs 不变均有真实正负控；操作后分支与 SHA 同 JSON/text/exit 对应，init skill relay 在 incomplete 状态不 claims ready，未改权限/settings/harness。
-- [ ] AC5 `bash scripts/test.sh packages/quay/test/init.test.mjs packages/quay/test/init-rerun-convergence.test.mjs packages/quay/test/goal927-init-postcondition.test.mjs plugin/test/init-skill-size.test.mjs` exit 0，缺产物明确非绿，测试只消费 prebuilt、不嵌套 build；独立审计重新执行关键 early-return 与未授权首 commit 对照。
+- [x] AC1 `node scripts/analysis/goal927-branch-model-acceptance.mjs --arm init` exit 0，非空真实矩阵覆盖 fresh/rebuild/valid-config-rerun/branch-model-only；每条完整成功返回时独立 Git 读数均满足 committed develop + 独立 committed 主检出 + 既有关系规则。
+- [x] AC2 unborn master/main/develop 且未授权首 commit 的真实入口均保持无首 commit，保留脚手架并给非完成、非零、remedy，无无条件 ready；JSON/text/exit 分别表达 known-unestablished、unreadable 和 non-Git/不适用性，不以未评估冒充完整成功。
+- [x] AC3 有效配置重跑与 fresh 两类授权首 commit 均一次收敛；无关 staged/untracked/tracked 用户文件的前后字节与提交路径列表证明未被扫入提交或清除，复用唯一授权/closed-set 机制。
+- [x] AC4 自定义名、保留名、strict-ancestor FF、collision/adoption 备份、dry-run refs 不变均有真实正负控；操作后分支与 SHA 同 JSON/text/exit 对应，init skill relay 在 incomplete 状态不 claims ready，未改权限/settings/harness。
+- [x] AC5 `bash scripts/test.sh packages/quay/test/init.test.mjs packages/quay/test/init-rerun-convergence.test.mjs packages/quay/test/goal927-init-postcondition.test.mjs plugin/test/init-skill-size.test.mjs` exit 0，缺产物明确非绿，测试只消费 prebuilt、不嵌套 build；独立审计重新执行关键 early-return 与未授权首 commit 对照。
 
 ## Definition of Done
 
-- [ ] docs/evidence/goal927/init.json 保存操作后真实 Git/CLI 矩阵、授权与无授权对照、无关文件保护读数及来源身份，缺场景/陈旧/篡改不 pass，支持非实现者复算。
-- [ ] 真实临时仓库经实际 init 各完成路径运行新判断并留下非空产出，产品/测试/skill 更新在 goal/GOAL-927 可核，不只是新增 fixture 或文案。
-- [ ] 全部 required AC/DoD 有实测通过证据才完成，独立审计单独派发，不以（待外部）逃避本任务可做隔离验收；task done/merge 不等于 Goal AC passed，也不声称部署完成。
+- [x] docs/evidence/goal927/init.json 保存操作后真实 Git/CLI 矩阵、授权与无授权对照、无关文件保护读数及来源身份，缺场景/陈旧/篡改不 pass，支持非实现者复算。
+- [x] 真实临时仓库经实际 init 各完成路径运行新判断并留下非空产出，产品/测试/skill 更新在 goal/GOAL-927 可核，不只是新增 fixture 或文案。
+- [x] 全部 required AC/DoD 有实测通过证据才完成，独立审计单独派发，不以（待外部）逃避本任务可做隔离验收；task done/merge 不等于 Goal AC passed，也不声称部署完成。
+
+## ADR-007 dark-axis record（本轮）
+
+- L_G 该轴仍暗,理由: 本任务只改 init 的完成判据与其报告面——新增一条 import 边（`init.ts` → `core/execution-branch-model.ts`，即 T1 已落地的判据模块）并移除 `cli/init.ts` 对 `branch-model.ts` 的五处直接调用；没有包边界或目录归属变化，而 archguard 的 MCP 面在本会话不可达（ToolSearch 对预期名称返回零 schema），因此没有取得 cycles/god-package 的数值读数，不以文字冒称读数。
 
 ## Touches
 
@@ -58,4 +62,5 @@ goal_ac: AC-1053
 - packages/quay/test/goal927-init-postcondition.test.mjs (new)
 - docs/evidence/goal927/init.json (new)
 - packages/quay/test/branch-model.test.mjs
+- plugin/test/quay-init-loop.test.mjs
 - tasks/gap-init-success-requires-established-branch-model.md
