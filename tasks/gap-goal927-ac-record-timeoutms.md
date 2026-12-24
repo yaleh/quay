@@ -182,11 +182,3 @@ AC-6 的命令原文用 `git ls-tree --name-only goal/GOAL-927 goals/` 取路径
 - tasks/gap-goal927-ac-record-timeoutms.md
 
 **Touches 不含测试文件的理由**：本任务不改任何可执行代码（六份 goal 记录 + 自己的任务体）。不变式的判定器已经存在且就是 AC-1057 的 criterion；再写一个 unit test 会把同一条不变式变成两套机制（DoD 已明令禁止）。判据能否取假由第 4 条 AC 的负控制承担，可达性已由 Finding 六的已知为真样本干跑证明。
-
-## Blocker
-
-**2026-12-24T19:26:49.556Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
-- run_id：wk-prod-anchor
-- session_id：b75bf712-6d9b-4a85-8f38-fc0962cc33ad
