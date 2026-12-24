@@ -28,6 +28,7 @@ import {
   BASELINE_COUNT_RE,
   baselinePath,
   checkBaselineShrinkOnly,
+  judgeRatchet,
   parseBaselineCount,
   parseRatchetEntryLines,
   parseRatchetBaselineText,
@@ -286,6 +287,53 @@ test("checkBaselineShrinkOnly: bootstrap / worktree-null / per-axis raise, with 
   assert.deepEqual(checkBaselineShrinkOnly({ userAcs: 4, violations: 5 }, head, axes), { raised: ["userAcs", "violations"], bootstrap: false });
   // The caller's axis list is BINDING: an axis it did not pass is not reported.
   assert.deepEqual(checkBaselineShrinkOnly({ userAcs: 4, violations: 2 }, head, ["violations"]), { raised: [], bootstrap: false });
+});
+
+// ── the shared OVER + shrink-only VERDICT (tasks/gap-routine-semantic-dedup-scan-ratchet-judge) ──
+//
+// sh-census-check#judge and shipped-set-rules#judge were the same five-field body differing only in
+// their `Baseline` type; import-graph-check#judge was that core plus three extra blocked axes it
+// ANDs onto `ok`. The core now lives here, so these arms pin what a consumer gets back — including
+// the arms a consumer's own test would only reach through a whole-store fixture.
+
+test("judgeRatchet: green only when NO axis is over AND the baseline was not raised past HEAD", () => {
+  const axes = ["userAcs", "violations"];
+  const base = { userAcs: 3, violations: 2 };
+  assert.deepEqual(judgeRatchet(base, base, base, base, axes), {
+    ok: true,
+    over: [],
+    baselineRaised: [],
+    headBaseline: base,
+    bootstrap: false,
+  });
+
+  // OVER names every axis above the baseline, in the CALLER's axis order — not object-key order.
+  // (MUTATION CONTROL: replace `axes.filter(…)` with `Object.keys(measured).filter(…)` and this
+  // array comes back ["userAcs", "violations"].)
+  const overBoth = judgeRatchet({ userAcs: 5, violations: 4 }, base, base, base, ["violations", "userAcs"]);
+  assert.deepEqual(overBoth.over, ["violations", "userAcs"]);
+  assert.equal(overBoth.ok, false);
+
+  // A RAISE alone reds the verdict even when no axis is over — the shrink-only half is not extra
+  // credit: a green `over` with a raised baseline is the exact bypass the guard exists for.
+  const raised = judgeRatchet({ userAcs: 0, violations: 0 }, base, { userAcs: 4, violations: 2 }, base, axes);
+  assert.deepEqual(raised.over, []);
+  assert.deepEqual(raised.baselineRaised, ["userAcs"]);
+  assert.equal(raised.ok, false);
+
+  // BOOTSTRAP is labelled (硬规则 3b), never read as "no constraint": head null ⇒ bootstrap true,
+  // headBaseline null, and no raise invented out of the absence.
+  const boot = judgeRatchet(base, base, base, null, axes);
+  assert.deepEqual(
+    { ok: boot.ok, over: boot.over, baselineRaised: boot.baselineRaised, headBaseline: boot.headBaseline, bootstrap: boot.bootstrap },
+    { ok: true, over: [], baselineRaised: [], headBaseline: null, bootstrap: true },
+  );
+
+  // The axis list is BINDING for the measured side too: a consumer baseline may carry a recorded
+  // non-axis reading (shipped-set's `shipped`), and this judgment must not start ratcheting it.
+  // (MUTATION CONTROL: derive `over` from the measured object's keys and "shipped" is reported.)
+  const withExtra = { userAcs: 3, violations: 2, shipped: 99 };
+  assert.deepEqual(judgeRatchet({ userAcs: 3, violations: 2, shipped: 200 }, withExtra, withExtra, withExtra, axes).over, []);
 });
 
 // ── the per-consumer knobs really are per-consumer (the divergence this extraction PRESERVED) ────

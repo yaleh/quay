@@ -53,3 +53,10 @@ goal_ac: AC-1055
 - plugin/test/goal927-branch-admission.test.mjs (new)
 - docs/evidence/goal927/admission.json (new)
 - tasks/gap-driver-admission-rechecks-branch-model.md
+
+## Blocker
+
+**2026-12-24T13:00:50.434Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/8，剩余未勾 8）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
