@@ -2,7 +2,7 @@
 id: gap-ac1060-unpark-passed-must-survive-marker-removal
 title: 停车臂的 unpark-passed 缺可证伪前提：成功条件就是「仍 PARKED」的命令被报成已解停——pass 必须能在「标记移除后仍
   exit 0」上取假（AC-1060）
-status: ready
+status: done
 labels:
   - gap
   - defect
