@@ -2,7 +2,7 @@
 id: AC-1062
 title: GOAL-927 的验收计量器必须以本仓库的退出码词汇表达「无法评估」：臂打印 NOT-EVALUATED 时须 exit
   3，否则该臂会被判据记成一条被违反的需求
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -36,4 +36,15 @@ origin: "`criteria` AC-1056 (goal GOAL-927) verdict `fail`, reason: 'acceptance
   and crossed=true — i.e. an arm that its own output calls unevaluable has been
   recorded as a failing requirement for 19 consecutive rounds because the meter
   declares '2 = not-evaluated' while the gate resolves only exit 3 that way."
+activatedAt: 2026-12-24T21:45:57.362Z
+statusLog:
+  - at: 2026-12-24T21:45:57.362Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-24T21:45:57.362Z
 ---
