@@ -1,7 +1,7 @@
 ---
 id: gap-init-success-requires-established-branch-model
 title: init 完整成功统一保证 committed develop 与独立主检出
-status: todo
+status: ready
 labels:
   - gap
   - defect
