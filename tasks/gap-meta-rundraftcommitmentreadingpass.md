@@ -73,6 +73,45 @@ AC 的第二半「主检出上存在一份读数 / AC-1051 随后读作 commitme
 ### 与上一轮 done 任务的关系（⛔ 不重复它的错误）
 `gap-goal926-draft-commitment-pending-reading`（done）的 Evidence 已把「建仓位置（权威 root 的 `.quay/`）是本轮的具名残留」写明并被 flips done；本轮不沿用「再写一份 worktree 读数然后 done」——那正是本条 gap 的成因。本轮只交付机制修复（截断轮也写本轮的读数），把人裁的落地面具名留下，AC 不勾。
 
+### 续做（第 4 轮，2026-12-24T15:1xZ）：判据两半分别实跑，仍不勾
+
+**分支状态**：`git merge --no-edit develop` 干净（HEAD `55e04d16a`）；`git status --porcelain` 只剩 `.quay/` 下的未跟踪运行时件（fan-in 的 benign runtime-dirty 通道）。
+
+**① 测试臂（判据前半）**：`node --no-warnings --experimental-strip-types --test plugin/test/goal-driver-draft-commitment-reading.test.mjs` ⇒ `tests 9 / pass 9 / fail 0`（AC1①②、AC4、AC5①-⑤、AC8 全绿）。
+
+**② 取假臂（DoD 第一条的反向）**：把调用点改回 `if (!stopRequested()) runDraftCommitmentReadingPass(…)` ⇒ `tests 9 / pass 8 / fail 1`，红的那条逐字：`AssertionError [ERR_ASSERTION]: 被截断的轮仍然写出载体（⛔ 不是「没跑满就不写」）`；`git checkout -- plugin/scripts/goal-driver.ts` 复原后重跑 9/9 绿 ⇒ **判据能取假**（不是恒真的空转）。
+
+**③ 读数臂（生产函数、真实 store，⛔ 非 fixture）**：直接调轮末调用的同一个导出 `runDraftCommitmentReadingPass({root: <本 worktree>, records: [], taskFacts: null})`（盘上读面 = 444 个 `goals/*.md` + 全部真实 `tasks/*.md`）⇒ 写出 `.quay/goal-draft-commitment-reading.json`：`producer="goal-driver:draft-commitment"`、`generatedAt="2026-12-24T15:16:08.352Z"`、`evaluated:true`、`roundCompleted:null`（调用方没告知轮完成态 ⇒ 按契约⛔ 不冒充 `true`）、`commitmentPending:9`；`entries` 逐条 = `AC-1033/AC-1037/AC-1038/AC-1039/AC-1040/AC-1041@GOAL-926` + `AC-1052/AC-1053/AC-1054@GOAL-927`。
+
+**④ 逐字跑 AC 的 `node -e` 半（cwd = 本 worktree，读数已在盘上）** ⇒ `EXIT=1`，stderr 逐字：
+
+```
+the reading omits 2 pending draft AC(s): AC-1055,AC-1056
+```
+
+⇒ 这**不是**「读数缺失」：盘上有读数、`evaluated:true`、9 条 commitment-pending 全部在列。失败来自**脚本的集合选择**，而它与三处既有口径都冲突：
+- AC 正文自己点名的是 **9** 条（「含 GOAL-927 的 AC-1052/1053/1054」，⛔ 未提 AC-1055/1056）；
+- AC-1051 自己的 criterion 算的是「draft ∩ active ∩ **有 DONE 载体**」= 9；
+- 上一轮已 done 的 `gap-goal926-draft-commitment-pending-reading` 的负控制①钉死「draft AC 只有 todo/ready 载体 ⇒ 不入列」。
+AC-1055/AC-1056 是**无任何载体**的 draft（AC-1047 的 orphan 家族），按机制契约本来就不在 `entries` 里。
+⇒ 后果（硬规则 4c 的**恒假**半边）：**实现完全正确时这条 AC 的脚本臂也不可能通过**，除非 AC-1055/1056 被激活或获得 DONE 载体。⛔ 本 worker 没有为让判据变绿去改 AC 的集合（改判据集合 = 改任务定义，executor 不得单方放宽）。
+
+**⑤「主检出上存在一份读数」这半仍不成立，且结构上不可能在本 worker 会话内成立**（本轮复测，非沿用上一轮的结论）：`grep -c runDraftCommitmentReadingPass /data/home/yale/work/quay/plugin/scripts/goal-driver.ts` ⇒ `0`；`git show develop:plugin/scripts/goal-driver.ts | grep -c …` ⇒ `0`；主检出 `.quay/goal-draft-commitment-reading.json` ⇒ `No such file or directory`。生产 goal driver 加载主检出代码 ⇒ 只有本 pass 落到 develop、主检出同步后，常驻轮才会在那里写出读数；而写面硬规约禁止本会话以主检出 `.quay/` 为写目标。
+
+**⑥ 收尾读数**：`registry-bare-filename-scan.ts --check --root <wt>` ⇒ `PASS … none in dead set (after=15)`（exit 0）；`anti-drift-touches-check.ts --task … --worktree <wt> --merge-target goal/GOAL-926` ⇒ `ANTI-DRIFT OK … 2 actual file(s), all within declared Touches (3 glob(s))`；`bash scripts/test.sh --for-task gap-meta-rundraftcommitmentreadingpass --allow-thin` ⇒ **exit 0**。
+
+**结论：AC 与 DoD① 保持 `- [ ]`。** 这不是「再续做一轮就能勾」的形态——两半各需一次人裁，且**只解决其一仍然不勾**：
+- **(a) 落地面**：本 pass 只在 goal 分支（`branch -a --contains b5db521e1` ⇒ `goal/GOAL-926`），生产轮读主检出代码 ⇒ 需 `quay goal merge GOAL-926 --reason …`（人触发）后，主检出的下一条轮才会写出读数。落地后 ⑤ 即可实测。
+- **(b) 判据面**：本 AC 脚本臂的集合应取 9（commitment-pending，与正文 / AC-1051 / 机制契约一致）还是 11（一切 active goal 下的 draft）？若取 9，应由**作者侧**改脚本（⛔ 不由 executor 改自己的验收判据）；若不改，则 AC-1055/1056 一日没有载体，这条判据就一直红，与本任务的交付无关。
+
 ## 暗轴（ADR-007）
 - L_D diff-edges: added=0 removed=0 — `git diff -U0 goal/GOAL-926..HEAD -- plugin/scripts/goal-driver.ts | grep -cE '^[+-](import |export .* from "|.*require\()'` ⇒ 0
 - L_G structural-drift: files-added=0 files-deleted=0 modules-moved=0 — `git diff --name-status --diff-filter=AD goal/GOAL-926..HEAD -- plugin/` ⇒ 空
+
+## Blocker
+
+**2026-12-24T15:10:28.408Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/3，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：b88a04b3-3e7d-4d29-ad3f-e17a1c4b9f74
