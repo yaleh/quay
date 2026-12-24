@@ -134,6 +134,52 @@ export function checkBaselineShrinkOnly<A extends string>(
   return { raised: axes.filter((k) => worktree[k] > head[k]), bootstrap: false };
 }
 
+/** The verdict every ratchet reports: the per-axis OVER list, the per-axis baseline RAISE list, the
+ *  git-HEAD baseline it compared against, and the explicitly-labelled BOOTSTRAP state. */
+export interface RatchetJudgeVerdict<A extends string, B> {
+  ok: boolean;
+  over: A[];
+  baselineRaised: A[];
+  headBaseline: B | null;
+  /** true = HEAD does not carry the baseline file yet (bootstrap) — labelled, never "no constraint". */
+  bootstrap: boolean;
+}
+
+/** The OVER + shrink-only judgment as ONE body: `over` names the axes whose reading exceeds the
+ *  baseline, `checkBaselineShrinkOnly` answers whether the working-tree baseline was raised past
+ *  git HEAD, and `ok` is both being empty.
+ *
+ *  Why this is here (tasks/gap-routine-semantic-dedup-scan-ratchet-judge, the `semantic-dedup-scan`
+ *  routine's `ratchet-judge` finding, kind `same-symbol-multi-file`, verdict `real-duplication`,
+ *  runId `semantic-dedup-scan-1798112340226`): sh-census-check#judge and shipped-set-rules#judge
+ *  were the SAME five-field body differing only in their Baseline type, and import-graph-check#judge
+ *  was that core plus three extra blocked axes. The mechanism is the over+shrink verdict; what each
+ *  ratchet genuinely OWNS stays at its call site — its `Baseline` interface, its `BASELINE_AXES`,
+ *  and (import-graph only) the extra blocked axes it ANDs onto `ok`. A consumer composes:
+ *  `{...core, ok: core.ok && !…}`.
+ *
+ *  `measured`/`baseline` are deliberately `Record<A, number>` rather than `B`: each consumer's
+ *  baseline may carry extra non-axis fields (shipped-set's recorded `shipped` reading), and those
+ *  are NOT something this judgment may silently start reading as an axis. Only `axes` decides what
+ *  is measured, in the CALLER's order — so `over` stays a stable, caller-owned list. */
+export function judgeRatchet<A extends string, B extends Record<A, number>>(
+  measured: Record<A, number>,
+  baseline: Record<A, number>,
+  worktree: B | null,
+  head: B | null,
+  axes: readonly A[],
+): RatchetJudgeVerdict<A, B> {
+  const over = axes.filter((k) => measured[k] > baseline[k]);
+  const shrink = checkBaselineShrinkOnly(worktree, head, axes);
+  return {
+    ok: over.length === 0 && shrink.raised.length === 0,
+    over,
+    baselineRaised: shrink.raised,
+    headBaseline: head,
+    bootstrap: shrink.bootstrap,
+  };
+}
+
 /** Read `<root>/<baseline rel>`. Absent file ⇒ `{ baseline: empty, baselineCount: null }` — the
  * shrink-only floor, identical for every ratchet (a ratchet that was never created has nothing
  * listed). */

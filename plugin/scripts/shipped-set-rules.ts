@@ -61,7 +61,7 @@ import { helpExit, isDirectEntry, flagValue, compileGlobPattern, GLOB_DIALECTS }
 // baseline SCHEMA is.
 import { showFile } from "./git-runner.ts";
 import { countCodeLines } from "./sh-census-check.ts";
-import { checkBaselineShrinkOnly as checkBaselineShrinkOnlyShared } from "./ratchet-baseline.ts";
+import { judgeRatchet } from "./ratchet-baseline.ts";
 
 export const RULES_FILE_REL = "plugin/shipped-set-rules.txt";
 export const BASELINE_FILE_REL = "plugin/shipped-set-baseline.json";
@@ -445,33 +445,13 @@ export function readHeadBaseline(repoRoot: string, rel: string): ShippedSetBasel
   return readBaselineText(text);
 }
 
-/** Shrink-only guard on the BASELINE FILE itself: a working-tree baseline above git HEAD's means
- *  the ceiling was raised in an uncommitted edit — raising it for real takes a commit, which is
- *  the reviewable act (same rule as sh-census-check.ts). */
-export function checkBaselineShrinkOnly(
-  worktree: ShippedSetBaseline | null,
-  head: ShippedSetBaseline | null,
-): { raised: BaselineAxis[]; bootstrap: boolean } {
-  // The mechanism is the shared `ratchet-baseline.ts` judgment (the `baseline-shrink-only-copy`
-  // finding); this wrapper keeps THIS ratchet's axis list (`BASELINE_AXES`) and public surface.
-  return checkBaselineShrinkOnlyShared(worktree, head, BASELINE_AXES);
-}
-
 export function judge(
   measured: ShippedSetBaseline,
   baseline: ShippedSetBaseline,
   worktree: ShippedSetBaseline | null,
   head: ShippedSetBaseline | null,
 ): RatchetVerdict {
-  const over = BASELINE_AXES.filter((k) => measured[k] > baseline[k]);
-  const shrink = checkBaselineShrinkOnly(worktree, head);
-  return {
-    ok: over.length === 0 && shrink.raised.length === 0,
-    over,
-    baselineRaised: shrink.raised,
-    headBaseline: head,
-    bootstrap: shrink.bootstrap,
-  };
+  return judgeRatchet(measured, baseline, worktree, head, BASELINE_AXES);
 }
 
 /** The one reanchor command, quoted into every over-baseline failure message (AC3). */
