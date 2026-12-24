@@ -9,35 +9,17 @@
 // buttons) remains a distinct, unimplemented capability — a separate
 // follow-up, not part of this file's current scope.
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { connectStdioServer } from "../../quay/src/mcp-server-bootstrap.ts";
+import { connectStdioServer, createMcpServer } from "../../quay/src/mcp-server-bootstrap.ts";
 import { z } from "zod";
 import { createGithubClient, CREATE_SENTINEL_ID } from "./github-client.ts";
 import { readManifest } from "./manifest.ts";
 
 export async function startMcpServer({ owner, repo }: { owner: string; repo: string }): Promise<void> {
+  // Head scaffolding (stdout guard, server name/version, provider://manifest) + tail wiring
+  // (connect, stdin-EOF shutdown) are BOTH in the one shared bootstrap — this file writes
+  // neither, so it cannot drift out of either.
+  const server = createMcpServer({ name: "quay-github", manifest: readManifest });
   const client = createGithubClient({ owner, repo });
-
-  const server = new McpServer({
-    name: "quay-github",
-    version: "0.0.1",
-  });
-
-  // provider://manifest — static declaration resource (proposal §7, required).
-  server.registerResource(
-    "manifest",
-    "provider://manifest",
-    { description: "quay-github's static self-declaration (provider.yml)" },
-    async (uri) => ({
-      contents: [
-        {
-          uri: uri.href,
-          mimeType: "application/json",
-          text: JSON.stringify(readManifest(), null, 2),
-        },
-      ],
-    })
-  );
 
   // task_list — data.read (required). Same tool name/shape as quay-native's
   // task_list (design §6 symmetry principle extended across Providers).

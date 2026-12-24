@@ -20,9 +20,26 @@
 // 'data'/'error', never 'end'/'close'. A server whose event loop still holds a live handle never
 // drains on disconnect, so the SDK client's StdioClientTransport.close() falls back to its 2s
 // SIGTERM (then 2s SIGKILL) — orphaning whatever the killed process left behind.
+//
+// SECOND EXTRACTION (finding `semantic-dedup-scan|mcp-server-bootstrap`, same carrier, runId
+// `semantic-dedup-scan-1798112340226`): after the tail was shared, the ENTRY scaffolding around it
+// was still four hand-pasted copies that had drifted the SAME way — the `new McpServer({ name,
+// version: "0.0.1" })` head, the `provider://manifest` registerResource block (3 byte-identical
+// copies), and the stdout guard, which only Core had: Core monkey-patched `console.log` onto stderr
+// because ITS imports (runInit etc.) print on startup, while a Provider with the same stray
+// `console.log` would write a non-JSON line into the JSON-RPC stream and get dropped by a STRICT
+// client (agy's `mcp_manager.go`). Divergence by copy-paste again ⇒ same fix at the other end of the
+// file: {@link createMcpServer} is the only supported way to get a server, so the guard, the name
+// handshake and the manifest resource cannot be forgotten by a new Provider.
+//
+// Measured scope, so the claim is not overstated: the three Providers never call `console.log`
+// today, so the guard is LATENT there (it changes nothing observable) and becomes load-bearing the
+// first time a Provider's code path prints — e.g. a Core module it imports (Providers already import
+// `quay/adr-store`, `task-list-content.ts`, the acceptance runner).
 
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { format } from "node:util";
 
 /** The part of {@link McpServer} the bootstrap needs — a real server, or a test stub. */
 export type StdioConnectable = Pick<McpServer, "connect">;
@@ -84,4 +101,81 @@ export async function connectStdioServer(
   }
 
   return transport;
+}
+
+/**
+ * Point `console.log` at stderr for the rest of this process.
+ *
+ * stdout IS the JSON-RPC channel here (`StdioServerTransport` writes frames there), so one bare
+ * `console.log` — ours, a dependency's, or a future edit's — makes a STRICT MCP client treat the
+ * stream as malformed and drop the whole server (measured 2026-12-10 in agy session
+ * 8ecd061d-196b-4f50-a6f7-7c1ee22c424e: `server name quay failed to load`, first poisoned call
+ * `init`). Named sinks (`runInit`'s `log`, `LifecycleArgs.log`, `deliverTrigger`'s `log`) cover the
+ * sites we know about; this guard covers the NEXT one, and loses nothing — the line still arrives,
+ * on stderr, next to every other diagnostic. `format` keeps `%s`/`%o` substitution and object
+ * inspection identical to `console.log`.
+ *
+ * Assigns from scratch on every call (never wraps the previous value, so repeated calls cannot
+ * stack); it is exported so a test or a non-`createMcpServer` embedder can install it directly.
+ */
+export function installStdoutGuard(): void {
+  console.log = (...args: unknown[]): void => {
+    process.stderr.write(`${format(...args)}\n`);
+  };
+}
+
+export interface McpServerBootstrapOptions {
+  /** The server name advertised to the MCP client — `quay-core`, `quay-native`, … */
+  name: string;
+  /** Advertised server version. Providers all speak the same ABI today, so `0.0.1`. */
+  version?: string;
+  /**
+   * The Provider's static self-declaration (its `readManifest`). When supplied, the
+   * `provider://manifest` resource is registered from the shared definition. Core passes
+   * nothing: its `provider://manifest` is a PROXY to the enabled Provider(s), registered
+   * later (one real resource per Provider), not a static file.
+   */
+  manifest?: () => unknown;
+}
+
+/**
+ * Create the MCP server every entrypoint serves from — the STEP BEFORE
+ * {@link connectStdioServer}, with the shared scaffolding applied:
+ *
+ *   1. {@link installStdoutGuard} first, so no registration code can print into the channel;
+ *   2. `new McpServer({ name, version })`;
+ *   3. `provider://manifest` (proposal §7, required by the ABI) when a `manifest` reader is given.
+ *
+ * Call it as the FIRST statement of `startMcpServer`: `const server = createMcpServer(…)`. A new
+ * Provider that copies an old entrypoint inherits the guard by construction — it cannot forget a
+ * step it never writes (硬规则 3b: the drift used to be invisible because the missing guard and a
+ * correct one both "worked" against lenient clients).
+ */
+export function createMcpServer(options: McpServerBootstrapOptions): McpServer {
+  installStdoutGuard();
+
+  const server = new McpServer({
+    name: options.name,
+    version: options.version ?? "0.0.1",
+  });
+
+  const readManifest = options.manifest;
+  if (readManifest) {
+    server.registerResource(
+      "manifest",
+      "provider://manifest",
+      { description: `${options.name}'s static self-declaration (provider.yml)` },
+      async (uri) => ({
+        contents: [
+          {
+            uri: uri.href,
+            mimeType: "application/json",
+            text: JSON.stringify(readManifest(), null, 2),
+          },
+        ],
+      })
+    );
+  }
+
+  return server;
 }

@@ -8,8 +8,7 @@ import path from "node:path";
 // The monotonic sub-millisecond clock behind `goal_gate`'s `payload.durationMs` reading
 // (gap-meta-gate-event-payload) — see the comment at `verdictStartedMs`.
 import { performance } from "node:perf_hooks";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { connectStdioServer } from "../../quay/src/mcp-server-bootstrap.ts";
+import { connectStdioServer, createMcpServer } from "../../quay/src/mcp-server-bootstrap.ts";
 import { z } from "zod";
 import { createStore } from "./store.ts";
 // ADR store is a generic filesystem-frontmatter store, now owned by `quay`
@@ -86,6 +85,10 @@ function appendTaskCreateDedup(
 }
 
 export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defaultStatus }: { tasksDir: string; adrDir?: string; goalDir?: string; metaDir?: string; defaultStatus?: string }): Promise<void> {
+  // Head scaffolding (stdout guard, server name/version, provider://manifest) + tail wiring
+  // (connect, stdin-EOF shutdown) are BOTH in the one shared bootstrap — this file writes
+  // neither, so it cannot drift out of either.
+  const server = createMcpServer({ name: "quay-native", manifest: readManifest });
   // DIR-047: pass the per-provider default_task_status through to the store
   // (already validated by the caller — see bin/quay-native.js loadDefaultStatus()).
   // ADR-004 single-source: the store is the one place the creation default is
@@ -108,27 +111,6 @@ export async function startMcpServer({ tasksDir, adrDir, goalDir, metaDir, defau
   // resolution shape as adr/ and goals/).
   const resolvedMetaDir = metaDir ?? path.join(path.dirname(tasksDir), "meta");
   const metaStore = createMetaStore(resolvedMetaDir);
-
-  const server = new McpServer({
-    name: "quay-native",
-    version: "0.0.1",
-  });
-
-  // provider://manifest — static declaration resource (proposal §7, required).
-  server.registerResource(
-    "manifest",
-    "provider://manifest",
-    { description: "quay-native's static self-declaration (provider.yml)" },
-    async (uri) => ({
-      contents: [
-        {
-          uri: uri.href,
-          mimeType: "application/json",
-          text: JSON.stringify(readManifest(), null, 2),
-        },
-      ],
-    })
-  );
 
   // task_list — data.read (required)
   // gap-task-list-route-is-linear-in-task-count: the list route (web board,
