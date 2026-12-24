@@ -71,10 +71,10 @@ exit 1
 
 ## AC
 
-- [ ] AC1｜裁定逐字在场：`## Evidence` 里出现人（yale）对 R1 / R2 / 其它方向的**原话**（不转述）与日期；执行者不得代写，也不得用「已有任务覆盖」代替裁定（待外部）。
-- [ ] AC2｜读数可原样复算：贴仓库根两条命令的输出原文——① 判据原文从 `goals/AC-1007-*.md` 用 `sed -n '8,58p' … | sed 's/^  //'` 取出后 `bash` 的 exit code 与 stderr 首行（⛔ 不手抄 criterion）；② `node -p` 读 `.quay/report-goal-920.json` 的 `runId` 与 `.quay/reports/latest.json` 的 `runId`。
-- [ ] AC3｜冲突的每一臂可按位置复核：贴 `file:line` —— `report-refresh-routine.ts` 的 `prepareReportRun(` 调用行、`report-service.ts` 的 `assessLatestEligibility(` 判定行与 `writeGoalCarrier(` 写入行、`goals/AC-1006-*.md` criterion 里按 `d.runId` 读 run manifest 的那一行、`goals/AC-991-*.md` 里读 `generatedAt` 与 `refreshIntervalMinutes` 的那一行（各一行原文）。
-- [ ] AC4｜裁定后的落点已存在并指名：R1 ⇒ 新一条 goal AC（收 namespace + stale 两半）的任务/记录标识 + AC-1007 以书面理由 supersede 的记录；R2 ⇒ 一条 `goal_ac: AC-1007` 的实现任务 id + 被修改的 AC-1004 任务 AC5 原文（待外部）。
+- [x] AC1｜裁定逐字在场：`## Evidence` 里出现人（yale）对 R1 / R2 / 其它方向的**原话**（不转述）与日期；执行者不得代写，也不得用「已有任务覆盖」代替裁定（待外部）。
+- [x] AC2｜读数可原样复算：贴仓库根两条命令的输出原文——① 判据原文从 `goals/AC-1007-*.md` 用 `sed -n '8,58p' … | sed 's/^  //'` 取出后 `bash` 的 exit code 与 stderr 首行（⛔ 不手抄 criterion）；② `node -p` 读 `.quay/report-goal-920.json` 的 `runId` 与 `.quay/reports/latest.json` 的 `runId`。
+- [x] AC3｜冲突的每一臂可按位置复核：贴 `file:line` —— `report-refresh-routine.ts` 的 `prepareReportRun(` 调用行、`report-service.ts` 的 `assessLatestEligibility(` 判定行与 `writeGoalCarrier(` 写入行、`goals/AC-1006-*.md` criterion 里按 `d.runId` 读 run manifest 的那一行、`goals/AC-991-*.md` 里读 `generatedAt` 与 `refreshIntervalMinutes` 的那一行（各一行原文）。
+- [x] AC4｜裁定后的落点已存在并指名：R1 ⇒ 新一条 goal AC（收 namespace + stale 两半）的任务/记录标识 + AC-1007 以书面理由 supersede 的记录；R2 ⇒ 一条 `goal_ac: AC-1007` 的实现任务 id + 被修改的 AC-1004 任务 AC5 原文（待外部）。
 
 ## DoD
 
@@ -93,7 +93,30 @@ exit 1
 
 - 2026-12-22 人（yale）逐字：「按你的建议处理。」
 - 所指建议 = 本轮建议第 5 项 R1：撤掉 AC-1007 criterion 的 `validate runId == carrier.runId`，保留 namespace/intact/stale 与 witness；R2 不采纳。落点 = `gap-ac1007-r1-retire-runid-identity-clause`（本批已立案）。
-- 当前读数：`.quay/report-goal-920.json` 与 `.quay/reports/latest.json` 的 runId 同为 `rep-20261221T150526Z-9937f0`（16:27Z，moved:true）；前一载体 `rep-20261221T161101Z-dec332` 是 deterministic，moved:false，refreshIntervalMinutes=720。
+- 2026-12-22 当时读数：`.quay/report-goal-920.json` 与 `.quay/reports/latest.json` 的 runId 同为 `rep-20261221T150526Z-9937f0`（16:27Z，moved:true）；前一载体 `rep-20261221T161101Z-dec332` 是 deterministic，moved:false，refreshIntervalMinutes=720。
+
+### 复算与落点读数（2026-12-24，worker gap-ac1007-carrier-runid-vs-latest-ruling）
+
+**AC1** — 裁定原话与日期见上两行（人 yale 2026-12-22「按你的建议处理。」→ 所指建议 R1）；执行者未代写，未用「已有任务覆盖」代替裁定。
+
+**AC2** — 仓库根 `/data/home/yale/work/quay` 两条命令输出原文（criterion 现跨 `8..57`：R1 的 `8c191ca87` 删去 1 行，Finding 的 `8,58p` 已溢出到 `expect:`；两臂都记）：
+- ① `sed -n '8,57p' goals/AC-1007-goal-920-*.md | sed 's/^  //' > /tmp/ac1007-crit-8-57.sh && bash /tmp/ac1007-crit-8-57.sh` ⇒ `exit=0`；stderr 首行 = 空（stderr_bytes=0）；stdout = `{"namespace":{"servedModel":"unassigned","promptSchema":"quay-task-semantic-extract-prompt/v1","extractionContract":"quay-section-extraction/v1","canonicalizationVersion":"quay-section-canonicalization/v1"},"refObjects":39503,"validator":"stale"}`。对照漂移臂：`sed -n '8,58p' … | bash` ⇒ `exit=127`，stderr 首行 `/tmp/ac1007-crit-8-58.sh: line 51: .quay/report-goal-920.json: Permission denied`（提取脚本第 51 行 = `expect:` 行）。
+- ② `node -p "JSON.parse(require('fs').readFileSync('.quay/report-goal-920.json','utf8')).runId"` ⇒ `rep-20261223T153101Z-0f8de8`；`node -p "JSON.parse(require('fs').readFileSync('.quay/reports/latest.json','utf8')).runId"` ⇒ `rep-20261223T134457Z-9f4de4`（latest `updatedAt: 2026-12-23T14:53:13.947Z`）。两值仍不相等——Finding 描述的稳态互斥仍在。
+
+**AC3** — 冲突各臂（当前 develop，`file:line` + 原文一行；行号较 Finding 有漂移）：
+- `plugin/scripts/report-refresh-routine.ts:678`: `    const prepared = service.prepareReportRun({`（routine 的 deterministic 调用，678-686 无 `synthesis`；`:958` 是 `prepareModelWindowRun` 的调用，带 `synthesis: args.synthesis`）
+- `packages/quay/src/report/report-service.ts:636`: `    const promotion = assessLatestEligibility(report);`
+- `packages/quay/src/report/report-service.ts:693`: `        writeGoalCarrier(root, carrier);`
+- `goals/AC-1006-goal-920-的失败-取消-未评估-usage-deferred-四个运行状态必须有独立可读且可取假的读数-不得用空.md:26`: `  if(typeof d.runId==='string'&&d.runId!==''){try{run=JSON.parse(fs.readFileSync(path.join('.quay','reports','runs',d.runId,'run.json'),'utf8'))}catch(e){bad.push('run manifest unreadable for '+d.runId)}}`
+- `goals/AC-991-goal-920-的报告载体必须由周期机制刷新-载体须声明-refreshintervalminutes-且-gener.md:12`: `  t=Date.parse(d.generatedAt);if(!Number.isFinite(t)){console.error('carrier not`
+- `goals/AC-991-goal-920-的报告载体必须由周期机制刷新-载体须声明-refreshintervalminutes-且-gener.md:14`: `  iv=d.refreshIntervalMinutes;if(!Number.isFinite(iv)||iv<=0){console.error('re\`
+（AC-991 的行 12/14 为 YAML 折行的前半，续行 13/15。）
+
+**AC4** — 落点已存在并指名：落点任务 `gap-ac1007-r1-retire-runid-identity-clause`（`status: done`，`goal_ac: AC-1007`）；收住 namespace+intact+stale+witness 两半的 goal AC 记录标识 = `AC-1007`（`quay goal get AC-1007 --json` 读回 `status: achieved` / `kind: criterion` / `goal: GOAL-920`，`criterion_has_runId_identity=false`，`intact` / `freshness` / `refObjects` 均在）；AC-1007 书面 supersede 记录 = `goals/AC-1007-*.md` `expect` 第 62 行起「原「runId 一致」一条已按人 2026-12-22 裁定 R1 退休：稳态下该恒等式由设计为假，见 task `gap-ac1007-r1-retire-runid-identity-clause`」，同提交 `8c191ca87`（2026-12-22 01:18:15 +0800）从 criterion 删该句（`grep -c 'validate runId != carrier.runId' goals/AC-1007-*.md` = 0）。未另立新 goal AC：R1 的落法把两半留在 AC-1007 自身（criterion 与 expect 均在）。
+
+- 该轴仍暗,理由:本任务为裁定记录任务，仅改任务体未改源码，未新增依赖边，L_D/L_G 无可测变化
+
+**DoD 4 证据文件**（`.quay/ac1007-carrier-runid-ruling/`，本 worktree）：`README.md`、`ac2-criterion.txt`、`ac2-runids.txt`、`ac3-conflict-arms.txt`、`ac4-landing.txt`。
 
 ## Touches
 
