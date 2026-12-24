@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-mcp-server-bootstrap
 title: "semantic-dedup-scan: Per-provider entrypoints are the intended ABI shape
   but the registration/bootstrap scaffolding is copy-pasted and already drifted:
   native/github/core wire stdi"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
