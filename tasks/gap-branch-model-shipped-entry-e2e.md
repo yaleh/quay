@@ -53,4 +53,4 @@ goal_ac: AC-1056
 - docs/evidence/goal927/shipped-entry.json (new)
 - docs/evidence/goal927/shipped-entry.md (new)
 - docs/evidence/goal927/independent-audit.json (new)
-- tasks/gap-branch-model-shipped-entry-e2e.md (new)
+- tasks/gap-branch-model-shipped-entry-e2e.md
