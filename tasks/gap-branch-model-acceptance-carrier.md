@@ -1,7 +1,7 @@
 ---
 id: gap-branch-model-acceptance-carrier
 title: 建立 Git 分支模型五臂可证伪验收机件
-status: ready
+status: done
 labels:
   - gap
   - milestone-candidate
