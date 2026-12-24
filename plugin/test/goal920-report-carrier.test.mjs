@@ -62,6 +62,7 @@ const {
   isGoalCarrierDocument,
   buildGoalCarrier,
   writeGoalCarrier,
+  stampGoalCarrierProducerStale,
   GOAL_CARRIER_PRODUCER_REL,
   REPORT_DELIVERY_SURFACES,
   REPORT_GOAL_CARRIER_GOAL,
@@ -474,4 +475,101 @@ test("legacy-carrier-reads-as-absent-binding", async () => {
 
   // The three states are three DISTINCT values, not a boolean in disguise (硬规则 3b).
   assert.equal(new Set([absent.producerBindingState, bound.producerBindingState, unbound.producerBindingState]).size, 3);
+});
+
+// ── AC-1049: the carrier carries a BOUNDED re-measure deadline ────────────────────────────────
+// THE DEFECT these arms exist for (reproduced 2026-12-24 on Quay's own tree): `ProducerBinding` was
+// four keys `{producerPath, producerSha, reason, rule}` and NOTHING wrote an `intervalMinutes` /
+// `producerStaleSince` pair, so AC-1049 (`goals/AC-1049-*`) read `UNMET (no usable intervalMinutes /
+// no producerStaleSince)` after ANY producer edit — the re-measure was in flight, but the carrier the
+// criterion reads had no due date. The keys now exist and are anchored by the ONE writer below.
+
+test("AC-1049 — the binding mirrors the declared cadence and a fresh carrier is not stale", async () => {
+  const root = producerWorkspace("goal920-carrier-1049-b");
+  const tasks = [task("gap-a", CONTRACT_BODY)];
+
+  // A scheduled write (the standing routine's shape) declares its cadence: BOTH keys come from the
+  // SAME declaration (⛔ never a second, defaulted cadence).
+  await runReport(root, tasks, { runId: "rep-20261224T000101Z-1049b", refreshIntervalMinutes: 720 });
+  const read = readGoalCarrier(root);
+  const binding = read.carrier.producerBinding;
+  assert.equal(read.carrier.refreshIntervalMinutes, 720);
+  assert.equal(binding.intervalMinutes, 720, "the binding's budget IS the carrier's declared cadence");
+  assert.equal(binding.producerStaleSince, null, "these bytes were just read from this root — bound by construction");
+  assert.equal(read.producerIntervalMinutes, 720, "the reader exposes the binding's cadence");
+  assert.equal(read.producerStaleSince, null, "the reader exposes `null`, not a fabricated anchor");
+
+  // A ONE-SHOT write declares no cadence: both keys are `null`, ⛔ never an invented default.
+  await runReport(root, tasks, { runId: "rep-20261224T000102Z-1049b", refreshIntervalMinutes: null });
+  const oneShot = readGoalCarrier(root).carrier;
+  assert.equal(oneShot.refreshIntervalMinutes, null);
+  assert.equal(oneShot.producerBinding.intervalMinutes, null);
+  assert.equal(oneShot.producerBinding.producerStaleSince, null);
+});
+
+test("AC-1049 — the stamp anchors the FIRST observation and refuses a non-bound carrier", async () => {
+  const root = producerWorkspace("goal920-carrier-1049-stamp");
+  const tasks = [task("gap-a", CONTRACT_BODY)];
+  await runReport(root, tasks, { runId: "rep-20261224T000103Z-1049s", refreshIntervalMinutes: 720 });
+  const pristine = JSON.parse(fs.readFileSync(carrierPath(root), "utf8"));
+
+  // The shape a producer edit leaves behind: the same document, an OLDER producer sha, and — before
+  // this fix — no deadline keys at all.
+  const staleSha = "c".repeat(40);
+  assert.notEqual(staleSha, pristine.producerBinding.producerSha);
+  fs.writeFileSync(
+    carrierPath(root),
+    JSON.stringify({ ...pristine, producerBinding: { ...pristine.producerBinding, producerSha: staleSha, intervalMinutes: null, producerStaleSince: null } }, null, 1),
+    "utf8",
+  );
+
+  const firstNow = new Date("2026-12-24T00:00:00.000Z");
+  const first = stampGoalCarrierProducerStale(root, { now: () => firstNow, intervalMinutes: 720 });
+  assert.equal(first.written, true, `the first observation must anchor: ${JSON.stringify(first)}`);
+  assert.equal(first.producerStaleSince, firstNow.toISOString());
+  assert.equal(first.intervalMinutes, 720);
+  assert.equal(first.reason, null);
+
+  const onDisk = JSON.parse(fs.readFileSync(carrierPath(root), "utf8"));
+  assert.equal(onDisk.producerBinding.producerStaleSince, firstNow.toISOString(), "the anchored deadline is ON THE CARRIER, not only in a return value");
+  assert.equal(onDisk.producerBinding.intervalMinutes, 720);
+  assert.equal(onDisk.producerBinding.producerSha, staleSha, "the stamp does not rewrite the identity it is dating");
+  assert.equal(onDisk.generatedAt, pristine.generatedAt, "⛔ never refresh `generatedAt` — the bytes were not re-measured");
+  assert.equal(onDisk.runId, pristine.runId);
+  const reread = readGoalCarrier(root);
+  assert.equal(reread.producerBindingState, "bound");
+  assert.equal(reread.producerStaleSince, firstNow.toISOString());
+  assert.equal(reread.producerIntervalMinutes, 720);
+
+  // SECOND observation: the FIRST anchor is never moved; a later declaration cannot stretch the budget.
+  const second = stampGoalCarrierProducerStale(root, { now: () => new Date("2026-12-24T06:00:00.000Z"), intervalMinutes: 999 });
+  assert.equal(second.written, false, "an already-anchored carrier is not rewritten on every round");
+  assert.equal(second.producerStaleSince, firstNow.toISOString(), "first observation wins");
+  assert.equal(second.intervalMinutes, 720, "an existing cadence is not overwritten");
+  assert.equal(JSON.parse(fs.readFileSync(carrierPath(root), "utf8")).producerBinding.producerStaleSince, firstNow.toISOString());
+
+  // A successful re-measure writes a FRESH bound carrier: `producerStaleSince` is null again.
+  await runReport(root, tasks, { runId: "rep-20261224T000104Z-1049s", refreshIntervalMinutes: 720 });
+  const rebound = readGoalCarrier(root).carrier.producerBinding;
+  assert.equal(rebound.producerSha, onDiskProducerSha(root));
+  assert.equal(rebound.producerStaleSince, null, "a re-measured carrier is bound, not stale");
+  assert.equal(rebound.intervalMinutes, 720);
+
+  // REFUSALS (硬规则 3b): a legacy carrier and an unbound one are AC-1049's own not-evaluated arm.
+  const legacy = { ...JSON.parse(fs.readFileSync(carrierPath(root), "utf8")) };
+  delete legacy.producerBinding;
+  fs.writeFileSync(carrierPath(root), JSON.stringify(legacy), "utf8");
+  const legacyStamp = stampGoalCarrierProducerStale(root, { now: () => firstNow, intervalMinutes: 720 });
+  assert.equal(legacyStamp.written, false);
+  assert.match(String(legacyStamp.reason), /no producerBinding/);
+  assert.equal(JSON.parse(fs.readFileSync(carrierPath(root), "utf8")).producerBinding, undefined,
+    "a refusal must not paste half a binding onto a legacy carrier");
+
+  const unboundDoc = { ...legacy, producerBinding: { producerPath: GOAL_CARRIER_PRODUCER_REL, producerSha: null, reason: "producer-identity-unavailable", rule: "unreadable" } };
+  fs.writeFileSync(carrierPath(root), JSON.stringify(unboundDoc), "utf8");
+  const unboundStamp = stampGoalCarrierProducerStale(root, { now: () => firstNow, intervalMinutes: 720 });
+  assert.equal(unboundStamp.written, false);
+  assert.match(String(unboundStamp.reason), /unbound/);
+  assert.equal(JSON.parse(fs.readFileSync(carrierPath(root), "utf8")).producerBinding.producerStaleSince, undefined,
+    "an unbound carrier is not given a deadline it cannot honour");
 });
