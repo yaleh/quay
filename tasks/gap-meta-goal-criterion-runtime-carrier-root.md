@@ -34,11 +34,11 @@ AC-1047's judge reports AC-1061 (draft, GOAL-926) naming plugin/test/goal-criter
 
 **缺陷本体的真实一对 root（纯读，未写任何 root）**：对 AC-1060 的 criterion，`evaluationRoot=/data/home/yale/work/quay-worktrees/goal-GOAL-926`、`producingRoot=/data/home/yale/work/quay` ⇒ `state:"bind"`（canonical `at=2026-12-24T21:15:11.930Z` vs goal worktree `at=2026-12-24T21:09:37.547Z`）—— 正是「判据在它没产出的副本上求值」的那一对；绑定后判据读到的是生产者 root 的那一份。
 
-## AC（draft）
+## Acceptance Criteria
 - [x] `node --test --test-reporter=tap plugin/test/goal-criterion-runtime-carrier-root.test.mjs > /tmp/gcrcr.tap && [ "$(grep -c '^# Subtest:' /tmp/gcrcr.tap)" -ge 2 ] && node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1047 --json --root /data/home/yale/work/quay` ⇒ The named test exists and runs at least two discriminating arms (a carrier produced for a foreign root is not green; one produced for the criterion's own root is), and AC-1047's own judge exits 0 because the draft AC no longer names an unowned, absent artifact.
   - 读数（2026-12-24T21:17:40Z）：subtest 计数 **6**、`# pass 6 / # fail 0`、`goal gate AC-1047` ⇒ `verdict:"pass"`（exit 0）；foreign/own 两臂见上节 bind / own-carrier 读数，取假见负控。
 
-## DoD（draft）
+## Definition of Done
 - [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）—— 逐字实跑 exit 0（读数见上节），负控 3 臂转红后恢复 6/6。
 - [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制 —— 修的是既有 criterion-address 家族（`goal-store-criterion-address.ts`）与既有两个判据执行点（`goal gate` / I5），未新建并行探测器或第五态。
 - 该轴仍暗,理由:本任务只在既有判据执行面新增一条派生 + 两处接入 + 一个测试，不新增跨包依赖边、不改分层、不触碰生产 remote，L_D/L_G 无位移可测。
