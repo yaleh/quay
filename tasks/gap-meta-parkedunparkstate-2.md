@@ -2,7 +2,7 @@
 id: gap-meta-parkedunparkstate-2
 title: Re-land the unpark falsifiability arm so production stops reporting a
   still-parked assertion as unpark-passed
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
