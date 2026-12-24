@@ -2,7 +2,7 @@
 id: gap-meta-goals-ac-1052
 title: Declare a calibrated record timeoutMs on GOAL-927's six shelling-out AC
   records so no acceptance arm is killed as not-evaluated
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
