@@ -35,12 +35,12 @@ goal_ac: AC-1060
 
 ## AC
 
-- [ ] AC1 判据探针（改前红、改后绿，同一个探针）：`node --no-warnings --experimental-strip-types .quay/ac1060-falsifiability-probe.mjs`（执行体见下节，逐字）exit 0，末行 JSON 为 `{"inverted":"not-evaluated","genuineBeforeRuling":"unpark-still-blocked","genuineAfterRuling":["p-genuine"],...}`：反转命令 `grep -qE ^[*][*]PARKED … && echo still-parked` **不在** `entries`、状态为 `not-evaluated`；同一 run 里生产方真实形状（`grep -qE ^##.人的裁定 … && echo ruled` + `输出 \`ruled\``）在裁定写入前是 `unpark-still-blocked`、写入后是 `unpark-passed` 且进 `entries`。**改前**同一探针 exit 1，报 `p-inverted: a command whose exit 0 IS the still-parked state is reported unpark-passed (output="still-parked\n\n")`（2026-12-25 主检出实跑，已记入 Evidence）⇒ 判据能取假。
-- [ ] AC2 四态与分区不变（⛔ 不新增态、⛔ 不靠「永不报 pass」满足 AC1）：同一 fixture run 断言 `counts` 的键恰为四个既有取值、`sum(counts) === parked_total`、且 `unpark-passed + unpark-still-blocked ≥ 1`（确实判定过至少一条声明）。
-- [ ] AC3 生产载体上绿（真板，不是 fixture）：`node --experimental-strip-types plugin/scripts/needs-human-parking-recheck.ts --root . --json` 落出的 `.quay/needs-human-parking-recheck.json` 经 AC-1060 的 criterion 复跑 **exit 0**，贴出 `{"unparkPassed":N,"judged":M,"clearedArmGreen":true}` 且 `M ≥ 1`；同一次读数里 `gap-meta-rundraftcommitmentreadingpass` 以 `not-evaluated` **具名**出现并贴出它的 note。改前同一 criterion 在同一板上 exit 1（Finding 里的 UNMET 行）⇒ 红绿成对、不是夹具自证。
-- [ ] AC4 机件复用（位置判定，非注释）：`grep -cE '\b(spawnSync|execFileSync)\(' plugin/scripts/needs-human-parking-recheck.ts` = 0 且 `grep -cE '^\s*import .*child_process' plugin/scripts/needs-human-parking-recheck.ts` = 0（第二次执行值得走 `runAcceptanceCapture`），并在同一次 run 里验证 write-capable 声明仍被 `judgeCriterionCapability` 在**两次**执行之前拒绝（现有 AC2(f) 的 canary 臂仍绿即为证）。
-- [ ] AC5 只读纪律未放宽：AC3 的 run 之后 `sha256sum tasks/gap-meta-rundraftcommitmentreadingpass.md` 与 run 前逐字相同（run 前基线 `5c7b72db2d8693fd749eca326f130eb369ed899c3777bba35964f398c7c07bde`）、`grep -c '^\*\*PARKED\*\*' tasks/gap-meta-rundraftcommitmentreadingpass.md` 仍 = 1（⛔ 不删标记、⛔ 不写 status、⛔ 不改任务体）。
-- [ ] AC6 测试钉双向且既有臂不回归：`node --no-warnings --experimental-strip-types --test plugin/test/needs-human-parking-recheck.test.mjs` exit 0，新增 `AC2(n)`（反转命令 ⇒ `not-evaluated` / 生产方真实形状 ⇒ `unpark-passed`，两臂同一 run），AC2(a)-(m) 全绿。
+- [x] AC1 判据探针（改前红、改后绿，同一个探针）：`node --no-warnings --experimental-strip-types .quay/ac1060-falsifiability-probe.mjs`（执行体见下节，逐字）exit 0，末行 JSON 为 `{"inverted":"not-evaluated","genuineBeforeRuling":"unpark-still-blocked","genuineAfterRuling":["p-genuine"],...}`：反转命令 `grep -qE ^[*][*]PARKED … && echo still-parked` **不在** `entries`、状态为 `not-evaluated`；同一 run 里生产方真实形状（`grep -qE ^##.人的裁定 … && echo ruled` + `输出 \`ruled\``）在裁定写入前是 `unpark-still-blocked`、写入后是 `unpark-passed` 且进 `entries`。**改前**同一探针 exit 1，报 `p-inverted: a command whose exit 0 IS the still-parked state is reported unpark-passed (output="still-parked\n\n")`（2026-12-25 主检出实跑，已记入 Evidence）⇒ 判据能取假。
+- [x] AC2 四态与分区不变（⛔ 不新增态、⛔ 不靠「永不报 pass」满足 AC1）：同一 fixture run 断言 `counts` 的键恰为四个既有取值、`sum(counts) === parked_total`、且 `unpark-passed + unpark-still-blocked ≥ 1`（确实判定过至少一条声明）。
+- [x] AC3 生产载体上绿（真板，不是 fixture）：`node --experimental-strip-types plugin/scripts/needs-human-parking-recheck.ts --root . --json` 落出的 `.quay/needs-human-parking-recheck.json` 经 AC-1060 的 criterion 复跑 **exit 0**，贴出 `{"unparkPassed":N,"judged":M,"clearedArmGreen":true}` 且 `M ≥ 1`；同一次读数里 `gap-meta-rundraftcommitmentreadingpass` 以 `not-evaluated` **具名**出现并贴出它的 note。改前同一 criterion 在同一板上 exit 1（Finding 里的 UNMET 行）⇒ 红绿成对、不是夹具自证。
+- [x] AC4 机件复用（位置判定，非注释）：`grep -cE '\b(spawnSync|execFileSync)\(' plugin/scripts/needs-human-parking-recheck.ts` = 0 且 `grep -cE '^\s*import .*child_process' plugin/scripts/needs-human-parking-recheck.ts` = 0（第二次执行值得走 `runAcceptanceCapture`），并在同一次 run 里验证 write-capable 声明仍被 `judgeCriterionCapability` 在**两次**执行之前拒绝（现有 AC2(f) 的 canary 臂仍绿即为证）。
+- [x] AC5 只读纪律未放宽：AC3 的 run 之后 `sha256sum tasks/gap-meta-rundraftcommitmentreadingpass.md` 与 run 前逐字相同（run 前基线 `5c7b72db2d8693fd749eca326f130eb369ed899c3777bba35964f398c7c07bde`）、`grep -c '^\*\*PARKED\*\*' tasks/gap-meta-rundraftcommitmentreadingpass.md` 仍 = 1（⛔ 不删标记、⛔ 不写 status、⛔ 不改任务体）。
+- [x] AC6 测试钉双向且既有臂不回归：`node --no-warnings --experimental-strip-types --test plugin/test/needs-human-parking-recheck.test.mjs` exit 0，新增 `AC2(n)`（反转命令 ⇒ `not-evaluated` / 生产方真实形状 ⇒ `unpark-passed`，两臂同一 run），AC2(a)-(m) 全绿。
 
 ## 判据探针（AC1/AC2 的执行体，逐字保存为 `.quay/ac1060-falsifiability-probe.mjs`）
 
@@ -96,6 +96,7 @@ try {
 ## Touches
 - `plugin/scripts/needs-human-parking-recheck.ts`
 - `plugin/test/needs-human-parking-recheck.test.mjs`
+- `plugin/scripts/task-file-bypass-check.ts`
 - `tasks/gap-ac1060-unpark-passed-must-survive-marker-removal.md`
 
 ## Evidence
@@ -104,3 +105,16 @@ try {
 - 改前载体读数（`.quay/needs-human-parking-recheck.json`，`at=2026-12-24T20:28:51.911Z`）：`counts={unpark-passed:1, unpark-still-blocked:1, no-unpark-check:2, not-evaluated:0}`，`entries[0]={id:"gap-meta-rundraftcommitmentreadingpass", command:"grep -q '^\\*\\*PARKED\\*\\*' tasks/gap-meta-rundraftcommitmentreadingpass.md && echo still-parked", exitCode:0, output:"still-parked\n\n", state:"unpark-passed"}`。
 - 改前探针红（上面 §判据探针 的执行体，同一主机实跑）：`UNMET: p-inverted: a command whose exit 0 IS the still-parked state is reported unpark-passed (output="still-parked\n\n") — the pass cannot be falsified | p-inverted: still in the actionable entries`，`EXIT=1`——两条 UNMET 都只落在反转臂上，`p-genuine` 的两臂当时已通过 ⇒ 探针测的正是本缺陷，不是别的。
 - 任务体基线（AC5 用）：`sha256(tasks/gap-meta-rundraftcommitmentreadingpass.md)=5c7b72db2d8693fd749eca326f130eb369ed899c3777bba35964f398c7c07bde`，`grep -c '^\*\*PARKED\*\*'` = 1。
+
+## Delivery
+
+该轴仍暗,理由:本任务只改一个既有只读读取器的 pass 谓词及其单测，不新增模块/依赖边，L_D/L_G 结构面与改前相同，本 worker 会话未取得新的 archguard 读数。
+
+### Verification (2026-12-25, worktree gap-ac1060-unpark-passed-must-survive-marker-removal)
+
+- AC1/AC2: `.quay/ac1060-falsifiability-probe.mjs`（逐字取自任务体）在构造工作树 exit 0，末行 `{"inverted":"not-evaluated","genuineBeforeRuling":"unpark-still-blocked","genuineAfterRuling":["p-genuine"],"counts":{"unpark-passed":1,"unpark-still-blocked":0,"no-unpark-check":0,"not-evaluated":1}}`；四态键数 4、`sum(counts)===parked_total`、`unpark-passed+unpark-still-blocked=1 ≥ 1`。
+- AC3: 在合并 develop 后的构造工作树跑 `node --experimental-strip-types plugin/scripts/needs-human-parking-recheck.ts --root . --json` 落出 `.quay/needs-human-parking-recheck.json`（counts `{"unpark-passed":0,"unpark-still-blocked":1,"no-unpark-check":2,"not-evaluated":1}`，`gap-meta-rundraftcommitmentreadingpass` 具名为 `not-evaluated`，note 点名「on a copy with every line-start **PARKED** line removed it exited 1」），随后 AC-1060 的 criterion 在同一根 exit 0：`{"unparkPassed":0,"judged":1,"clearedArmGreen":true}`。同一判据对生产板（主检出 `tasks/`，3782 个任务文件，`--root /data/home/yale/work/quay --json` 只读）得到的同形读数亦 criterion exit 0（`judged=1`），故不是夹具自证。注意：载体由本会话调用同一读数落盘；落地后每轮 promotion-driver 的 `writeParkingReading` 会重写同一路径。
+- AC4: `grep -cE '\b(spawnSync|execFileSync)\(' plugin/scripts/needs-human-parking-recheck.ts` = 0；`grep -cE '^\s*import .*child_process'` = 0；第二次执行仍走 `runAcceptanceCapture`，且在 `judgeCriterionCapability` 放行之后；AC2(f) canary 臂在同一套件内仍绿。
+- AC5: 主检出 `sha256sum tasks/gap-meta-rundraftcommitmentreadingpass.md` = `5c7b72db2d8693fd749eca326f130eb369ed899c3777bba35964f398c7c07bde`（与 run 前基线逐字相同），`grep -c '^\*\*PARKED\*\*'` = 1，`status: needs-human` 未动。
+- AC6: `node --no-warnings --experimental-strip-types --test plugin/test/needs-human-parking-recheck.test.mjs` → `tests 35 / pass 35 / fail 0`，新增 AC2(n) 双绿（反转命令 ⇒ not-evaluated 且不入 entries；生产方真实形状 ⇒ 裁定前 unpark-still-blocked、裁定后 unpark-passed），AC2(a)-(m) 全绿。
+- 门: `scripts/test.sh --for-task gap-ac1060-unpark-passed-must-survive-marker-removal --allow-thin` 首次红于 `task-file-bypass-check`（新增的 temp-root `tasks/<id>.md` 副本写入被粗粒度位置探测器记为新 bypass）⇒ 按既有 disposition（workflow-journal.ts / shell-exec-bench.ts 同族）在 `plugin/scripts/task-file-bypass-check.ts` 的 ALLOWLIST 里显式登记 `expected: 1` 与理由（写的是 `mkdtempSync` 临时根、⛔ 不是 live store），并把该文件加入本任务 `## Touches`；重跑 `--gate` PASS（`no new task-file bypass — 46 hit(s)`），scoped 门转绿。
