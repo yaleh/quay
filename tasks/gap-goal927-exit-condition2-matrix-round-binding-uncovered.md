@@ -169,6 +169,19 @@ origin: GOAL-927 退出条件第二句（完整矩阵和结果绑定被测源码
 - 若六条 AC 一并激活（在域 6 条）⇒ 语义判官**首次**被咨询，缓存里会出现一个**新 key** 条目。若它仍给 `insufficient`，说明还有别的未覆盖句——届时按同一手法再提，⛔ 不得把它读成「AC-1057 没写对」。
 - **可证伪点：新 key 出现 ≠ 自动 covered。** 任何把「有缓存条目」当成「充分性已解决」的读法都是硬规则 4 的恒真读数。
 
+### 七、立案当轮冻结的只读读数（供裁定后复算，⛔ 本任务不改它们）
+
+    # 五条 AC 记录（goals/AC-105[2-6]-*.md）的 sha256，2026-12-24 立案当轮
+    AC-1052  1d25db2df52b179c774e17d56f689eadcf295a6344256d69bdaf21a310847bb2
+    AC-1053  c9da781b5d722e1ce7f098f561aad0f884c3181f0e0db9408b71eb5af586bc2a
+    AC-1054  17c31a23b432d5b903f13190c95a2bb6ee32e9136bf1512b62fd5d98a6e2b388
+    AC-1055  95aea5876c7f1def7dc745752f54f3e65cc91b9f5320b3cbd4f36d4a3079d722
+    AC-1056  d73a5ae7d421ce6766007afb46cb7b779521a35f26e02a46c1f7b3ade8b3e075
+    $ git log --oneline -1 -- goals/
+    7514e1b82 goals: GOAL-927 create by cli:1003404
+    $ git status --porcelain goals/ | wc -l
+    0
+
 ## 需要人裁定
 
 1. **采纳 / 驳回 §四 的 AC-1057 文本。**（它只新增一条 `draft` AC，⛔ 不删改退出条件原文、⛔ 不改 AC-1052..AC-1056。）
@@ -179,10 +192,10 @@ origin: GOAL-927 退出条件第二句（完整矩阵和结果绑定被测源码
 
 ## AC
 
-- [ ] AC1｜**决策句在且仅在一个位置。** `awk 'f&&NF{print;exit} /^## Proposal$/{f=1}' tasks/gap-goal927-exit-condition2-matrix-round-binding-uncovered.md` 的输出逐字等于 `GOAL-927 充分性 insufficient：在域 AC 集合为空`；`grep -c 'GOAL-927 充分性 insufficient：在域 AC 集合为空' tasks/gap-goal927-exit-condition2-matrix-round-binding-uncovered.md` = 1；`grep -c '阻碍原因：GOAL-927' tasks/gap-goal927-exit-condition2-matrix-round-binding-uncovered.md` = 0。任一不符 ⇒ exit 1。（贴三条命令与输出。）
-- [ ] AC2｜**§四 的 AC-1057 文本结构可直接被 goal store 接收。** 把 yaml 块整段用仓库既有 frontmatter 解析器解析成对象，断言七键齐备 `id / title / status(=draft) / kind(=criterion) / goal(=GOAL-927) / criterion / expect / origin`（含 origin，共八键）；`criterion` 是**单条**命令且含 `--bind --reports`；`expect` 至少含九个具名取值 `missing-arm` / `duplicate-arm` / `tamper-body` / `stale-source` / `identity-mismatch` / `ordering-violation` / `round-mismatch` / `substituted` / `not-evaluated`。任一缺 ⇒ exit 1。（贴解析出的键与九次 `includes` 的实际布尔值。）
-- [ ] AC3｜**⛔ 本任务没有动状态面。** 立案前后 `git status --porcelain goals/` 均为空；五条 AC 文件 sha256 逐条相等（立案前先各取一次）；`git log --oneline -1 -- goals/` 仍是立案前那个提交。任一不符 ⇒ exit 1。（贴六个 sha256 对与那行 git log。）
-- [ ] AC4｜**读数是真的重取，不是记忆。** 本轮重新执行 R1/R2/R3 的四条命令，输出与任务体所贴**逐字相等**（五条 `status: draft`；缓存里 `covered` 与 `insufficient` **两种取值都非零**且当前实例 key 不在缓存；五条 criterion 均为单臂 `--arm`；GOAL-920 / GOAL-926 的 `inScopeAcsOf` 计数均非零）。任一不等 ⇒ 把差异写进任务体并**保持未勾**。（⛔ 不得把缓存条数的字面量写成判据——那是会漂移的读数；判据是「两种取值都非零」。）
+- [ ] AC1｜**决策句在且仅在一个位置（整行匹配口径）。** ① `awk 'f&&NF{print;exit} /^## Proposal$/{f=1}' tasks/gap-goal927-exit-condition2-matrix-round-binding-uncovered.md` 的输出逐字等于决策句；② 决策句**作为整行**出现恰好一次：`grep -cxF '<决策句>' tasks/…md` = 1（⛔ 用 `-x` 整行匹配，不数正文里对它的引用：本题 AC1 自身的文字引用了它，用 `grep -c` 会得 2，那是本行自身造成的、不是放置错误）；③ 没有任何一行**以** `阻碍原因：` 开头（`grep -c '^阻碍原因：'` = 0，说明未占用 Needs-Human 形态）。任一不符 ⇒ exit 1。（贴三条命令与输出；决策句取自本任务 `## Proposal` 首行，⛔ 不得在本 AC 里重打一遍以免自我干扰。）
+- [ ] AC2｜**§四 的 AC-1057 文本结构可直接被 goal store 接收。** 把 §四 的 yaml 块整段用仓库既有 frontmatter 解析器解析成对象，断言八键齐备 `id` / `title` / `status`(=draft) / `kind`(=criterion) / `goal`(=GOAL-927) / `criterion` / `expect` / `origin`；`criterion` 是**单条**命令且含 `--bind --reports`；`expect` 至少含九个具名取值 `missing-arm` / `duplicate-arm` / `tamper-body` / `stale-source` / `identity-mismatch` / `ordering-violation` / `round-mismatch` / `substituted` / `not-evaluated`。任一缺 ⇒ exit 1。（贴解析出的八个键名与九次 `includes` 的实际布尔值。）
+- [ ] AC3｜**⛔ 本任务没有动状态面（对 §七 冻结读数复算）。** 人裁定后重新取：五条 `goals/AC-105[2-6]-*.md` 的 sha256 与 §七 逐条相等；`git log --oneline -1 -- goals/` 仍为 `7514e1b82`；`git status --porcelain goals/` 仍为空。任一不等 ⇒ exit 1，并把差异写进任务体。（贴六条复算输出。）
+- [ ] AC4｜**读数是真的重取，不是记忆。** 重新执行 R1/R2/R3 的四条命令，输出与 §一 所贴**逐字相等**（五条 `status: draft`；缓存里 `covered` 与 `insufficient` **两种取值都非零**且当前实例 key 不在缓存；五条 criterion 均为单臂 `--arm`；GOAL-920 / GOAL-926 的 `inScopeAcsOf` 计数均非零）。任一不等 ⇒ 把差异写进任务体并**保持未勾**。（⛔ 不把缓存条数字面量写成判据——它会漂移；判据是「两种取值都非零」。）
 
 ## DoD
 
@@ -191,7 +204,7 @@ origin: GOAL-927 退出条件第二句（完整矩阵和结果绑定被测源码
 1. **裁定对象可核**：人对 §四 的 AC-1057 文本作了采纳 / 驳回并给替代 / 明确接受「draft 期间 `insufficient` 是预期读数」三者之一，裁定文字逐字记回本任务体。
 2. **拟被裁定的文本可用**：AC2 的八键与九个具名取值读数为真——不接受「看起来像判据」的散文。
 3. **若采纳**：`quay goal show AC-1057 --json`（或 `goal list`）可读回该记录且 `status: draft`；承接 `--bind` 实装的载体任务 id 记回本任务体。
-4. **⛔ 不越权**：全程未写 goal store、未翻任何 GOAL/AC 状态、未创建载体、未派发工作；AC3 的六个 sha256 对与 `goals/` 空 diff 是这条的证据。
+4. **⛔ 不越权**：全程未写 goal store、未翻任何 GOAL/AC 状态、未创建载体、未派发工作；AC3 的复算读数与 `goals/` 空 diff 是这条的证据。
 
 ## Dark axis (ADR-007)
 
