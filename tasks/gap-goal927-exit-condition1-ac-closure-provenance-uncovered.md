@@ -275,5 +275,5 @@ console.log(ok?"AC3 PASS":"AC3 FAIL");process.exit(ok?0:1);
 ## Touches
 
 - tasks/gap-goal927-exit-condition1-ac-closure-provenance-uncovered.md
-- goals/AC-1061-goal927-exit-condition-ac-closure-criterion.md (人裁定采纳后新建；本任务 ⛔ 不创建)
-- 无代码面：本提案不改 `plugin/`、`packages/` 或 `scripts/`，因此没有配套测试文件；判据自带的七态控制由 §一 R4 的脚本承载。
+- goals/AC-1061-goal927-exit-condition-ac-closure-criterion.md (new)（人裁定采纳后新建；本任务 ⛔ 不创建）
+无代码面：本提案不改 `plugin/`、`packages/` 或 `scripts/`，因此没有配套测试文件；判据自带的七态控制由 §一 R4 的脚本承载。
