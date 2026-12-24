@@ -21,4 +21,5 @@ origin: 用户 2026-12-24 在本会话明确授权按已讨论的 1 Goal / 5 AC 
   branch-model.ts:1122 在提交/基线检查前以 checkedOut!=develop 判 satisfied；2026-12-17
   pitlane unborn→外部首提交→主检出 develop 的历史事故，以及本次第三方 0.39.0 init 记录。AC 先 draft，判据由
   T0 交付，不创建假绿 stub。
+timeoutMs: 90000
 ---
