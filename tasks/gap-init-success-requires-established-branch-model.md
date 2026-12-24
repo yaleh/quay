@@ -1,7 +1,7 @@
 ---
 id: gap-init-success-requires-established-branch-model
 title: init 完整成功统一保证 committed develop 与独立主检出
-status: ready
+status: todo
 labels:
   - gap
   - defect
@@ -53,6 +53,7 @@ goal_ac: AC-1053
 ## Touches
 
 - packages/quay/src/init.ts
+- packages/quay/src/init/postcondition.ts (new)
 - packages/quay/src/cli/init.ts
 - packages/quay/src/init/delivery-surface.ts
 - packages/quay/test/init.test.mjs
@@ -64,3 +65,11 @@ goal_ac: AC-1053
 - packages/quay/test/branch-model.test.mjs
 - plugin/test/quay-init-loop.test.mjs
 - tasks/gap-init-success-requires-established-branch-model.md
+
+## Blocker
+
+**2026-12-24T11:56:13.969Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: init.ts is 3496 lines — over the 3200-line budget [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=packages/quay/test/profiles-carrier.test.mjs,packages/quay/test/profiles-carrier.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：07e57252-e6b1-4c60-856a-d82ac73c8a1b
