@@ -1,7 +1,7 @@
 ---
 id: gap-meta-goal-ac-human-held-task-status
 title: achieved-but-failing 的 AC 停在 needs-human 载体上时必须读作 parked（具名），不得读作 absent
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
