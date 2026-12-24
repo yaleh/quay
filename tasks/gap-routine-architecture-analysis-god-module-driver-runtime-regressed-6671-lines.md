@@ -38,13 +38,38 @@ Extract the accreted anchor loop-generation block (:5399–6512, ~1113 lines, in
 - statement: 修复后 `architecture-analysis|god-module-driver-runtime-regressed-6671-lines` 不再以同一 concept_key 复发（同 routine + concept_key 的后续记录数应为 0）
 - recorded_at: 2026-12-24T11:53:19.398Z
 
+## Disposition（已修掉，不是「已注意到」）
+请求的抽取已按 Requested action 落盘，⛔ 不是改写判据或记一条观察：
+
+- `plugin/scripts/driver-runtime.ts`：**6671 → 4977 行**（≤ 立案基线 5262）。
+- 新增三个叶子模块（逐字搬迁，硬规则 5b）：
+  - `driver-anchor-loop.ts`：anchor.log 的逐 kind **循环代次**读侧（`readAnchorLoopLifecycle` / `readAnchorLoopEventsSince` / `readAnchorLoopDelta` / `anchorLoopStoppedSince` / `AnchorLoopLifecycleReading`）+ 遗留 supervisor/driver pair 拆除（`stopLegacyPair` / `legacyCarrierPids` / `rmCarrierUnlessForeignLive`）+ anchor 路径的 `stopKindViaAnchor` / `stopKind` / `drainKind` / `resumeKind` / `awaitAnchorLoopRestart` + 共用的 `requireFastActivationSafety`。
+  - `driver-state-readings.ts`：`aliveness()` / 轮心跳三态 / 期望态与停机记录 / `.quay/anchor.json` 读侧 / `driverPidIsReadinessMarker` / `ts`（生命周期动词消费的读数原语）。
+  - `driver-source-watch.ts`：被监视源码 import 闭包 + `/proc` 启动时刻 + supervisor 陈旧判定三态。
+- `driver-runtime.ts` 保留**单一导入面**：三个模块的名字全部经它的 import + 再导出暴露，既有 47 个 import 文件与 driver-runtime 测试分片/harness 一行未改。
+- ⛔ **未移动**内存包络块（:2409–2900，含 sharedHostCeilingBytes / listSharedHostScopes）；`startKind` / `startKindViaAnchor` 留在 driver-runtime（它们依赖 `spawnAnchor` / `runEnvironmentSmoke` / `kernelSelfPath`，其闭包与内存包络/启动面焊在一起 ⇒ 搬动会产生新回边，这正是 Requested action 禁止的形态）。
+- 新脚本已按仓库规矩登记在 `plugin/scripts/capability-catalog-declarations.json`（QUESTION / CADENCE / INVALIDATION / LAST_REAFFIRMED / MATCHING / CONSUMER）。
+
+## Evidence（本轮实跑读数）
+- `wc -l`：`driver-runtime.ts 4977`、`driver-anchor-loop.ts 817`、`driver-state-readings.ts 722`、`driver-source-watch.ts 337`。
+- `import-graph-check.ts --json`（797 files）：`valueSccs=[] typeSccs=[] reverseEdges=[]` ⇒ **0 / 0 / 0**，verdict.ok=true。
+- `archguard-runner.ts --root .`：PASS — 六个 scope 全部 `evaluated=true`、`entitySccCount=0`、`directoryCycleCount=0`（src / scripts / quay-native-src / quay-github-src / quay-backlog-src / experiments-scripts）。
+- 分支内 `scripts/test.sh --for-task gap-routine-architecture-analysis-god-module-driver-runtime-regressed-6671-lines --allow-thin`：**EXIT=0**（0 ✖）。
+- `worker-driver.ts --verify-run`（同一 scoped 门）：`{"exitCode":0,"classification":"green","mustFix":[],"wallMs":61094}`。
+- 驱动测试族（driver-anchor\*、driver-runtime-s0\*、driver-cli、driver-config、driver-restart-integration-boundary、driver-runtime-{control-plane,loaded-version-drift,path-resolved-version}）：EXIT=0，`not ok` 计数 0。
+- `registry-bare-filename-scan.ts --check`：PASS（none in dead set）。
+- `driver-anchor.ts` / 各 kind driver 的静态 import 面经 `tsc --noEmit` 核对：除既有 5 条错误外无新增（`driver-runtime.ts` 的 5 条在搬迁前基线上逐条相同）。
+- 轴读数（ADR-007）：
+- L_D archguard: entitySccCount=0, directoryCycleCount=0; importGraph valueSccs=0, typeSccs=0
+- L_G god-module: driver-runtime-lines=4977
+
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `god-module-driver-runtime-regressed-6671-lines`（routine `architecture-analysis`，runId `architecture-analysis-1798113199398`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `god-module-driver-runtime-regressed-6671-lines`（routine `architecture-analysis`，runId `architecture-analysis-1798113199398`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/driver-runtime.ts`
