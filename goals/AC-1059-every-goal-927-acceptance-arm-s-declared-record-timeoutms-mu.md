@@ -3,7 +3,7 @@ id: AC-1059
 title: Every GOAL-927 acceptance arm's declared record timeoutMs must be
   calibrated to its measured cost (at most 60% of the bound), so an arm killed
   at its own bound cannot be recorded as a verdict
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -56,4 +56,15 @@ origin: "criteria: AC-1054 verdict=not-evaluated with cause=spawn and reason
   (sibling instance, hard rule 5b); the ready carrier
   tasks/gap-goal927-ac-record-timeoutms.md raises AC-1054's value but adds no
   criterion that stops the next too-small declaration."
+activatedAt: 2026-12-24T19:52:35.930Z
+statusLog:
+  - at: 2026-12-24T19:52:35.930Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-24T19:52:35.929Z
 ---
