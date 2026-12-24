@@ -52,10 +52,11 @@ Extract the accreted anchor loop-generation block (:5399–6512, ~1113 lines, in
 - 新脚本已按仓库规矩登记在 `plugin/scripts/capability-catalog-declarations.json`（QUESTION / CADENCE / INVALIDATION / LAST_REAFFIRMED / MATCHING / CONSUMER）。
 
 ## Evidence（本轮实跑读数）
-- **2026-12-24 二次落地（s10 重锚后重跑）**：
-  - `plugin/test/driver-runtime-s10.test.mjs` 单文件：改前 AC3 红（`AssertionError: 改后：stop 的确认路径必须调用新判据 readAnchorLoopDelta（明写在位置判定的对象里）`，actual=driver-runtime.ts 全文 ⇒ 判据钉死的对象里已无该调用点）；改后 `node --test` **10 pass / 0 fail**（duration ≈ 20.9s），其中 AC3 判据在 `driver-anchor-loop.ts:658-659` 命中且负控制仍命中改前原文。
-  - 分支内 `scripts/test.sh --for-task gap-routine-architecture-analysis-god-module-driver-runtime-regressed-6671-lines --allow-thin`：**EXIT=0**，`tests 288 / pass 288 / fail 0`；早门 `import-graph-check` PASS（`valueSccs=0 typeSccs=0 reverseEdges=0`，files=797 edges=2583）；delta `registry-bare-filename-scan` PASS（base=develop@6814f805 changed=7 scanned=5 refs=0，none in dead set，after=15）。selection 仍报 `test-selection-thin … resolved tests for 0/6 Touches entries`（本轮 Touches 已加该 test 文件；薄选择只跑 static tier，⛔ 它没有覆盖 s10 —— 这正是上一轮「scoped 绿而 fan-in 红」的成因，故本轮另跑上面的单文件读数）。
-  - scoped-gate cache：(task, develop@6814f80556f4d3a073208aee61f6fd0b03a84898)。
+- **2026-12-24 二次落地（s10 重锚后、merge develop 后重跑）**：
+  - `plugin/test/driver-runtime-s10.test.mjs` 单文件：改前 AC3 红（`AssertionError: 改后：stop 的确认路径必须调用新判据 readAnchorLoopDelta（明写在位置判定的对象里）`，actual=driver-runtime.ts 全文 ⇒ 判据钉死的对象里已无该调用点）；改后 `node --test` **10 pass / 0 fail**，AC3 判据在 `driver-anchor-loop.ts:658-659` 命中且负控制仍命中改前原文。
+  - 分支内 `scripts/test.sh --for-task gap-routine-architecture-analysis-god-module-driver-runtime-regressed-6671-lines --allow-thin`（Touches 已含该 test 文件、已 merge develop）：**EXIT=0**，`tests 298 / pass 298 / fail 0`（比薄选择的 288 多出的 10 条正是 s10 —— 该文件确实被 scoped 门选中并跑绿）；`test-selection-thin … resolved tests for 1/7 Touches entries (0.14)`；早门 `import-graph-check` PASS（`valueSccs=0 typeSccs=0 reverseEdges=0`，files=797 edges=2583）；delta `registry-bare-filename-scan` PASS（scanned=5 refs=0，none in dead set，after=15）。
+  - `anti-drift-touches-check --task <id> --worktree <wt> --merge-target develop`：**ANTI-DRIFT OK — 6 actual file(s), all within declared Touches (7 glob(s))**。
+  - `scoped-gate cache`：由 `worker-driver.ts --write-scoped-gate-cache --task <id> --develop-sha <landing develop tip>` 机械写入（键 = `task\tdevelopSha`，只缓存绿 verdict）。
 - 首轮读数（抽取本体，仍有效）：`wc -l`：`driver-runtime.ts 4977`、`driver-anchor-loop.ts 817`、`driver-state-readings.ts 722`、`driver-source-watch.ts 337`；`archguard-runner.ts --root .` PASS（六 scope `evaluated=true`、`entitySccCount=0`、`directoryCycleCount=0`）；`driver-anchor*` / `driver-runtime-s0*` / `driver-cli` / `driver-config` 等驱动测试族 EXIT=0。
 - 轴读数（ADR-007）：
 - L_D archguard: entitySccCount=0, directoryCycleCount=0; importGraph valueSccs=0, typeSccs=0
