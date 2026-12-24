@@ -3,7 +3,7 @@ id: gap-meta-goal-criterion-runtime-carrier-root
 title: Author AC-1061's missing artifact (goal-criterion-runtime-carrier-root
   test) and bind a goal criterion's `.quay/` carrier read to the root that
   produced it
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
