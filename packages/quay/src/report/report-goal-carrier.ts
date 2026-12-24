@@ -316,12 +316,33 @@ export interface ProducerBinding {
   /** `null` when bound; the named token when the identity could not be read. */
   reason: string | null;
   rule: string;
+  /** GOAL-920 **AC-1049**: the cadence the WRITER declared, mirrored into the binding so a
+   *  producer-stale carrier carries its own bounded re-measure budget. `null` ⇔ the write declared
+   *  no cadence (a one-shot run) — ⛔ never a fabricated default (硬规则 4: a value that cannot
+   *  fail is not a measurement). A reader of AC-1049 (`goals/AC-1049-*`) reads THIS key, not the
+   *  top-level `refreshIntervalMinutes`: the top-level field records the cadence of the run that
+   *  wrote the document, while the deadline measures how long the STANDING producer has been
+   *  stale. */
+  intervalMinutes: number | null;
+  /** AC-1049: when a reader FIRST observed this carrier as producer-stale (ISO-8601), `null` ⇔ the
+   *  bytes were written by the producer on disk. Written by `stampGoalCarrierProducerStale` — the
+   *  ONE writer of this key — and never overwritten once it anchors a usable timestamp, so the
+   *  re-measure deadline is `producerStaleSince + 2×intervalMinutes` from the FIRST observation
+   *  rather than sliding forward with every round. */
+  producerStaleSince: string | null;
 }
 
 /** Read the carrier producer's identity from the carrier's own `root`. Never throws: an absent file
  *  or an unusable reading becomes `null` + the named reason, with the block intact
- *  （「读不到」 ≠ 「没有这个块」—— the omission is exactly the legacy shape AC-1012 forbids). */
-export function buildGoalCarrierProducerBinding(root: string): ProducerBinding {
+ *  （「读不到」 ≠ 「没有这个块」—— the omission is exactly the legacy shape AC-1012 forbids).
+ *
+ *  `intervalMinutes` is the cadence the CALLER is about to record as the carrier's own
+ *  `refreshIntervalMinutes`, passed through so the binding's AC-1049 budget is the SAME declaration
+ *  (one source of truth; ⛔ never a second, defaulted cadence). Omitted ⇒ `null`, the honest
+ *  「this write declared no cadence」 — the AC-1049 reading then says so by name instead of
+ *  inventing a default. A freshly built binding is `producerStaleSince: null` BY CONSTRUCTION: these
+ *  bytes were just read from this root, so the carrier about to be written is bound. */
+export function buildGoalCarrierProducerBinding(root: string, intervalMinutes: number | null = null): ProducerBinding {
   let producerSha: string | null = null;
   let reason: string | null = null;
   try {
@@ -354,7 +375,21 @@ export function buildGoalCarrierProducerBinding(root: string): ProducerBinding {
       "`git hash-object` answers) read at each build; " +
       "it is the blob identity of the source that wrote this carrier, not a constant — a carrier " +
       "whose producer changed since it was written must not read as current",
+    // AC-1049: the SAME declaration the carrier records as `refreshIntervalMinutes` (⛔ not a
+    // second cadence). Normalized here exactly as `buildGoalCarrier` normalizes the top-level field,
+    // so the two keys cannot disagree about what the writer declared.
+    intervalMinutes: normalizeIntervalMinutes(intervalMinutes),
+    // A build reads the producer at THIS root and writes the bytes in the same breath, so the
+    // carrier it produces is bound by construction; the deadline is anchored only by a later
+    // observation (`stampGoalCarrierProducerStale`), never invented at write time.
+    producerStaleSince: null,
   };
+}
+
+/** A declared cadence is usable only as a finite positive number of minutes; anything else reads as
+ *  `null` (「this write declared no cadence」), ⛔ never a default (硬规则 4). */
+function normalizeIntervalMinutes(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
 }
 
 export interface GoalReportCarrier {
@@ -596,6 +631,10 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
     if (entry.state === "not-evaluated") failures.push(`states.${key}=not-evaluated (${entry.reason ?? "no reason recorded"})`);
   }
 
+  // AC-991 / AC-1049: ONE normalized declaration feeds BOTH the top-level cadence and the binding's
+  // re-measure budget, so the two keys cannot disagree about what this write declared.
+  const declaredIntervalMinutes = normalizeIntervalMinutes(options.refreshIntervalMinutes);
+
   return {
     schema: REPORT_GOAL_CARRIER_SCHEMA,
     goal: REPORT_GOAL_CARRIER_GOAL,
@@ -614,12 +653,12 @@ export function buildGoalCarrier(options: GoalCarrierOptions): GoalReportCarrier
     reason: failures.length === 0 ? null : `not evaluated: ${failures.join("; ")}`,
     // Recorded as DECLARED, never normalized: a non-positive/number-less declaration is a bad
     // declaration and stays visible as `null` (AC-991 then refuses it as a cadence).
-    refreshIntervalMinutes: typeof options.refreshIntervalMinutes === "number" && Number.isFinite(options.refreshIntervalMinutes) && options.refreshIntervalMinutes > 0
-      ? options.refreshIntervalMinutes
-      : null,
+    refreshIntervalMinutes: declaredIntervalMinutes,
     // AC-1012: read (not declared, not constant) from the producer in THIS carrier's root — the
     // block is written unconditionally, so its absence always means 「an older writer」.
-    producerBinding: buildGoalCarrierProducerBinding(root),
+    // AC-1049: the SAME declaration mirrored into the binding, so a producer-stale carrier carries
+    // the cadence its bounded re-measure deadline is measured against.
+    producerBinding: buildGoalCarrierProducerBinding(root, declaredIntervalMinutes),
     maintenance,
     report: reportBlock,
     delivery,
@@ -653,6 +692,87 @@ export function isGoalCarrierDocument(value: unknown): boolean {
   );
 }
 
+/** What one `stampGoalCarrierProducerStale` call did. `written:false` is a real value, not a silent
+ *  no-op: the caller records it (硬规则 3b — a refusal must not look like a settled anchor). */
+export interface ProducerStaleStamp {
+  /** true ⇔ this call changed the bytes on disk. */
+  written: boolean;
+  /** The anchored first-observation timestamp (ISO) — `null` when nothing is anchored. */
+  producerStaleSince: string | null;
+  /** The cadence the binding declares after this call — `null` when nothing usable is recorded. */
+  intervalMinutes: number | null;
+  /** A named reason when the stamp was refused/skipped; `null` when it was written or already
+   *  settled. */
+  reason: string | null;
+}
+
+/** AC-1049: anchor a BOUNDED re-measure deadline in the EXISTING carrier — the ONE writer of
+ *  `producerBinding.producerStaleSince` / `.intervalMinutes`.
+ *
+ *  WHY this exists: the standing producer (`report-refresh-routine.ts`) already RE-MEASURES a
+ *  producer-stale carrier (the `producerForces` state change), but before this function it only said
+ *  so in that round's ephemeral Fact — the carrier the criterion reads never carried the deadline, so
+ *  a producer edit parked AC-1049 in `UNMET (no usable intervalMinutes / no producerStaleSince)`
+ *  with no due date until some later successful run happened to rewrite the carrier.
+ *
+ *  CONTRACT:
+ *    • FIRST OBSERVATION WINS. A usable existing `producerStaleSince` is never moved; a later round
+ *      that observes the same staleness only fills a missing `intervalMinutes`. The deadline is
+ *      `producerStaleSince + 2×intervalMinutes` from the FIRST sighting, so it cannot be made to
+ *      slide forward by re-running the routine.
+ *    • ONLY the BOUND-BUT-MISMATCHED arm. An `absent`/legacy or `unbound` carrier is AC-1049's own
+ *      not-evaluated arm; pasting half a binding onto it would disguise 「legacy」 as 「a dated
+ *      mismatch」 (硬规则 3b). The caller must have compared the binding's sha to the on-disk
+ *      producer BEFORE calling; this function cannot know the on-disk identity and therefore does not
+ *      claim to.
+ *    • The carrier must still be a carrier document (`isGoalCarrierDocument`), and only the two
+ *      deadline keys are touched — ⛔ never `generatedAt`, `runId`, or any reading. Writing through
+ *      `writeJsonAtomic` is the same atomic replace the service uses (no hand-rolled JSON here, no
+ *      second carrier writer).
+ *  Never throws: an absent/unparseable carrier is a named refusal, because a failure to stamp must be
+ *  a value the round can report, not an exception that aborts the re-measure it was trying to date. */
+export function stampGoalCarrierProducerStale(
+  root: string,
+  options: { now?: () => Date; intervalMinutes?: number | null } = {},
+): ProducerStaleStamp {
+  const file = path.join(root, REPORT_LAYOUT.goalCarrierFile);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    return { written: false, producerStaleSince: null, intervalMinutes: null, reason: `no readable carrier at ${REPORT_LAYOUT.goalCarrierFile} — ${(e as Error).message}` };
+  }
+  if (!isGoalCarrierDocument(parsed)) {
+    return { written: false, producerStaleSince: null, intervalMinutes: null, reason: `${REPORT_LAYOUT.goalCarrierFile} is not a ${REPORT_GOAL_CARRIER_SCHEMA} document for ${REPORT_GOAL_CARRIER_GOAL} — refusing to patch an unknown shape` };
+  }
+  const carrier = parsed as Record<string, unknown>;
+  const binding = carrier.producerBinding;
+  if (!binding || typeof binding !== "object" || Array.isArray(binding)) {
+    return { written: false, producerStaleSince: null, intervalMinutes: null, reason: `${REPORT_LAYOUT.goalCarrierFile} carries no producerBinding — an absent/legacy binding is AC-1049's not-evaluated arm, not a deadline to anchor` };
+  }
+  const rec = binding as Record<string, unknown>;
+  if (!(typeof rec.producerSha === "string" && /^[0-9a-f]{40}$/.test(rec.producerSha))) {
+    return { written: false, producerStaleSince: null, intervalMinutes: null, reason: `${REPORT_LAYOUT.goalCarrierFile} producerBinding is unbound — only the bound-but-mismatched arm gets a deadline (⛔ no half binding pasted onto a legacy carrier)` };
+  }
+  const now = options.now ?? (() => new Date());
+  const existingAnchor =
+    typeof rec.producerStaleSince === "string" && Number.isFinite(Date.parse(rec.producerStaleSince))
+      ? rec.producerStaleSince
+      : null;
+  const anchored = existingAnchor ?? now().toISOString();
+  const storedInterval = normalizeIntervalMinutes(rec.intervalMinutes);
+  const intervalMinutes = storedInterval ?? normalizeIntervalMinutes(options.intervalMinutes);
+  const anchorNeedsWrite = anchored !== rec.producerStaleSince;
+  // A stored key that is present but unusable (e.g. a string, 0, a negative) IS rewritten when a
+  // usable declaration is available — otherwise the criterion would keep reading a value nobody meant.
+  const intervalNeedsWrite = intervalMinutes !== null && storedInterval !== intervalMinutes;
+  if (!anchorNeedsWrite && !intervalNeedsWrite) {
+    return { written: false, producerStaleSince: anchored, intervalMinutes, reason: null };
+  }
+  writeJsonAtomic(file, { ...carrier, producerBinding: { ...rec, intervalMinutes, producerStaleSince: anchored } });
+  return { written: true, producerStaleSince: anchored, intervalMinutes, reason: null };
+}
+
 export type GoalCarrierReadState = "ok" | "absent" | "unreadable";
 
 /** AC-1012: the producer-binding reading. THREE values, ⛔ never a boolean (硬规则 3b):
@@ -663,10 +783,29 @@ export type GoalCarrierReadState = "ok" | "absent" | "unreadable";
  * neither is 「current」: only `bound` + a sha equal to the on-disk producer is. */
 export type ProducerBindingState = "bound" | "unbound" | "absent";
 
+/** AC-1049: the two deadline keys, read AS STORED and never inferred. A legacy carrier whose block
+ *  predates them (or a `not-evaluated` one) reads `null` for both — ⛔ never a fabricated interval
+ *  or a synthetic anchor (硬规则 3b: 「no deadline recorded」 must not look like 「a deadline」). */
+interface ProducerBindingReading {
+  producerSha: string | null;
+  producerBindingState: ProducerBindingState;
+  producerBindingReason: string | null;
+  /** AC-1049: the cadence declared in the binding, or `null` when absent/unusable. */
+  producerIntervalMinutes: number | null;
+  /** AC-1049: the anchored first-observation timestamp (ISO), or `null`. */
+  producerStaleSince: string | null;
+}
+
 /** A carrier that is absent / unreadable / not a carrier document has no producer block to read:
  *  `absent` with the file-level reason (⛔ never silently 「bound」). */
-function absentProducerBinding(reason: string): { producerSha: null; producerBindingState: ProducerBindingState; producerBindingReason: string } {
-  return { producerSha: null, producerBindingState: "absent", producerBindingReason: reason };
+function absentProducerBinding(reason: string): ProducerBindingReading {
+  return {
+    producerSha: null,
+    producerBindingState: "absent",
+    producerBindingReason: reason,
+    producerIntervalMinutes: null,
+    producerStaleSince: null,
+  };
 }
 
 /** Read a carrier's `producerBinding` block without trusting it blindly: a missing block is
@@ -676,7 +815,7 @@ function absentProducerBinding(reason: string): { producerSha: null; producerBin
 function readProducerBinding(
   value: unknown,
   where: string,
-): { producerSha: string | null; producerBindingState: ProducerBindingState; producerBindingReason: string | null } {
+): ProducerBindingReading {
   if (value === undefined || value === null) {
     return absentProducerBinding(
       `${where} carries no producerBinding — a carrier written by an older ${GOAL_CARRIER_PRODUCER_REL} is indistinguishable from a current one`,
@@ -687,11 +826,18 @@ function readProducerBinding(
       producerSha: null,
       producerBindingState: "unbound",
       producerBindingReason: `${where} has producerBinding=${JSON.stringify(value)}, which is not an object`,
+      producerIntervalMinutes: null,
+      producerStaleSince: null,
     };
   }
   const rec = value as Record<string, unknown>;
+  const producerIntervalMinutes = normalizeIntervalMinutes(rec.intervalMinutes);
+  const producerStaleSince =
+    typeof rec.producerStaleSince === "string" && Number.isFinite(Date.parse(rec.producerStaleSince))
+      ? rec.producerStaleSince
+      : null;
   if (typeof rec.producerSha === "string" && /^[0-9a-f]{40}$/.test(rec.producerSha)) {
-    return { producerSha: rec.producerSha, producerBindingState: "bound", producerBindingReason: null };
+    return { producerSha: rec.producerSha, producerBindingState: "bound", producerBindingReason: null, producerIntervalMinutes, producerStaleSince };
   }
   const named = typeof rec.reason === "string" && rec.reason.trim() !== "" ? rec.reason : null;
   return {
@@ -699,6 +845,8 @@ function readProducerBinding(
     producerBindingState: "unbound",
     producerBindingReason:
       named ?? `${where} has producerBinding.producerSha=${JSON.stringify(rec.producerSha ?? null)} — the producer identity is unreadable`,
+    producerIntervalMinutes,
+    producerStaleSince,
   };
 }
 
@@ -715,6 +863,10 @@ export interface GoalCarrierRead {
   producerBindingState: ProducerBindingState;
   /** Why the binding is absent/unbound (null ⇔ bound). */
   producerBindingReason: string | null;
+  /** AC-1049: the binding's declared re-measure cadence (minutes), or `null`. */
+  producerIntervalMinutes: number | null;
+  /** AC-1049: the anchored first-observation stale timestamp (ISO), or `null`. */
+  producerStaleSince: string | null;
 }
 
 /** Read a carrier's `states` block WITHOUT trusting it blindly: a malformed/missing block reads as

@@ -1723,6 +1723,38 @@ async function runDeterministicWindow(opts: ReportRefreshRunOptions, started: nu
   // not read as `current` (the whole defect: the source moved, the carrier did not).
   const producerForces =
     before.state === "ok" && (before.producerBindingState !== "bound" || before.producerSha !== onDiskProducer.producerSha);
+
+  // AC-1049: a BOUND-BUT-STALE carrier gets its bounded re-measure deadline ANCHORED HERE, on the
+  // carrier the criterion reads — ⛔ not only in this round's ephemeral Fact (that was the defect:
+  // `producerForces` re-measured, but nothing dated the mismatch, so a producer edit parked the
+  // criterion in 「producer-stale with no due date」 until some later run happened to rewrite it).
+  // It runs BEFORE every early return below (the `current` return and ⑤'s `not-due`) so a round that
+  // does not re-run the pipeline still leaves the deadline behind. First observation wins, and only
+  // this ONE arm is stamped: an `absent`/`unbound` carrier is the criterion's own not-evaluated arm
+  // and is never given half a binding (see `stampGoalCarrierProducerStale`).
+  let producerStaleStamp: Awaited<ReturnType<typeof carrier.stampGoalCarrierProducerStale>> | null = null;
+  if (
+    before.state === "ok" &&
+    before.producerBindingState === "bound" &&
+    before.producerSha !== null &&
+    before.producerSha !== onDiskProducer.producerSha
+  ) {
+    try {
+      producerStaleStamp = carrier.stampGoalCarrierProducerStale(root, {
+        now: () => new Date(started),
+        intervalMinutes: read.config.intervalMinutes,
+      });
+    } catch (e) {
+      // A refused anchor must be a READING, not an exception that hides the round's verdict.
+      producerStaleStamp = { written: false, producerStaleSince: null, intervalMinutes: null, reason: `stamp failed — ${(e as Error).message}` };
+    }
+  }
+  const staleStampField = producerStaleStamp === null ? {} : { producerStaleStamp };
+  // Surface the anchor in this round's own Fact as well as on disk: a REFUSED write must be visible
+  // beside the verdict, not silently absent (硬规则 3b). The durable record the criterion reads is
+  // the carrier, written above.
+  Object.assign(windowFact, staleStampField);
+
   if (before.state === "ok" && before.evaluated === true && !cadenceForces && !producerForces && ageMs !== null && ageMs < intervalMs) {
     writeLastRun(lastRunPathOf(opts), ROUTINE_NAME, started);
     return stampFactOutcome(

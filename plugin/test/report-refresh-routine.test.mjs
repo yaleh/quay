@@ -1433,3 +1433,71 @@ test("model window declaration: interval must be <= the section's, limit overrid
   assert.match(badLimit.error, /model_retries/);
   console.log(`declaration readings: ${JSON.stringify({ ok: ok.value, auto: { interval: auto.value.modelIntervalMinutes, limits: auto.value.modelLimits }, tooSlow: tooSlow.error, belowFloor: belowFloor.error, badLimit: badLimit.error })}`);
 });
+
+// ── AC-1049: a BOUND-but-STALE carrier is DATED on disk by the round that observes it ────────
+// THE DEFECT these arms exist for (reproduced on Quay's own tree 2026-12-24): `producerForces`
+// re-measured a producer edit, but the mismatch was recorded only in that round's ephemeral Fact —
+// the carrier AC-1049 reads never carried `producerStaleSince` / `intervalMinutes`, so the criterion
+// read `UNMET (no usable intervalMinutes / no producerStaleSince)` with no due date from the edit
+// until some later successful run happened to rewrite the carrier. The round now stamps the EXISTING
+// carrier before any early return (stampGoalCarrierProducerStale; first observation wins).
+test("AC-1049 — a bound-but-stale carrier is dated in the observing round (first observation wins)", async () => {
+  const root = makeWorkspace();
+  const first = (await table(root).entry.run())[0];
+  assert.equal(first.state, "verified", `precondition: the first round must write a bound carrier; got ${first.state}: ${first.reason}`);
+  const file = path.join(root, CARRIER_REL);
+  const pristine = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(pristine.producerBinding.producerSha, onDiskProducerSha(root), "precondition: bound to the on-disk producer");
+  assert.equal(pristine.producerBinding.intervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "a standing-producer write mirrors its own declared cadence into the binding");
+  assert.equal(pristine.producerBinding.producerStaleSince, null, "a fresh carrier is not stale");
+
+  // A producer edit leaves the same document naming an OLDER sha and no anchor (the pre-fix shape).
+  const staleSha = "d".repeat(40);
+  assert.notEqual(staleSha, pristine.producerBinding.producerSha);
+  fs.writeFileSync(
+    file,
+    JSON.stringify({ ...pristine, producerBinding: { ...pristine.producerBinding, producerSha: staleSha, producerStaleSince: null } }, null, 1),
+    "utf8",
+  );
+
+  // Round 1: a readable clock and a FAILING re-measure. The point is the deadline a failed attempt
+  // leaves behind (the carrier is not rewritten, so nothing else could have supplied it).
+  const firstStart = Date.parse("2026-12-24T01:00:00.000Z");
+  const calls = [];
+  const failedRun = async () => {
+    calls.push("fail");
+    return { runId: "rep-failed-1049", reportId: null, phase: "failed", error: "injected failure" };
+  };
+  const round1 = (await table(root, { now: () => firstStart, runReport: failedRun }).entry.run())[0];
+  assert.equal(round1.state, "failed", `precondition: the injected run fails; got ${round1.state}: ${round1.reason}`);
+  assert.equal(calls.length, 1, "the stale producer must make THIS round attempt the re-measure");
+
+  let doc = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(doc.producerBinding.producerStaleSince, new Date(firstStart).toISOString(),
+    "the deadline must be ON THE CARRIER (hard rule 4c: AC-1049 reads this file, not the Fact)");
+  assert.equal(doc.producerBinding.intervalMinutes, DEFAULT_INTERVAL_MINUTES,
+    "the binding carries the routine's declared cadence");
+  assert.equal(doc.producerBinding.producerSha, staleSha, "the stamp dates the mismatch; it does not rewrite the identity");
+  assert.equal(doc.generatedAt, pristine.generatedAt, "⛔ the stamp never refreshes `generatedAt` — nothing was re-measured");
+  assert.equal(round1.value.producerStaleStamp && round1.value.producerStaleStamp.written, true,
+    "the anchor is also a field on the round's Fact (a refused write would be visible here)");
+
+  // Round 2 — SAME observation, a LATER clock, still failing: the FIRST anchor must be preserved.
+  // A deadline that slid forward with every round would never expire.
+  const secondStart = Date.parse("2026-12-24T07:00:00.000Z");
+  const round2 = (await table(root, { now: () => secondStart, runReport: failedRun }).entry.run())[0];
+  assert.equal(round2.state, "failed");
+  doc = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(doc.producerBinding.producerStaleSince, new Date(firstStart).toISOString(),
+    `the FIRST observation anchors the budget; got ${doc.producerBinding.producerStaleSince}`);
+  assert.ok(round2.value.producerStaleStamp, "the second round still reports the (unchanged) anchor");
+
+  // A successful re-measure lands a FRESH bound carrier: `producerStaleSince` returns to null.
+  const round3 = (await table(root).entry.run())[0];
+  assert.equal(round3.value.action, "refreshed", `the stale bypass must re-run the pipeline; got ${round3.value.action}: ${round3.reason}`);
+  const after = readGoalCarrier(root).carrier;
+  assert.equal(after.producerBinding.producerSha, onDiskProducerSha(root));
+  assert.equal(after.producerBinding.producerStaleSince, null, "a re-measured carrier is bound, not stale");
+  assert.equal(after.producerBinding.intervalMinutes, DEFAULT_INTERVAL_MINUTES);
+});
