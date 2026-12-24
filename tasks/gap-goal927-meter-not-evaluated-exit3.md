@@ -62,3 +62,10 @@ goal_ac: AC-1062
 - tasks/gap-goal927-meter-not-evaluated-exit3.md
 
 **前四条为什么标 `(new)`**：这四个文件**确实存在，但只在 `goal/GOAL-927` 上**（`git ls-tree goal/GOAL-927 -- <path>` 有；`author`/`develop` 无）。本任务 `goal_ac: AC-1062` ⇒ 派发 worktree 从 `goal/GOAL-927` 分叉（`resolveTaskMergeTarget`），四文件在那里都在场，本任务只改它们、⛔ 不新建任何文件。`(new)` 是迁就晋升闸的**读根**：`ready-pool-check.ts` 的 `touchesResolve` 用 canonical checkout 的工作树做 `fs.existsSync`（`checkTouchesResolve(task.body, root)`），那棵树在 develop 线上、看不见 goal 分支产物 ⇒ 不加标注即被记成 `majorityMissing`（4/5 missing）。⛔ 不改晋升判据；「goal 分支产物对 admission 读根不可见」是独立的机制缺口，本任务不修、不据此放宽任何判据。
+
+## Blocker
+
+**2026-12-24T22:58:34.090Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/6，剩余未勾 6）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
