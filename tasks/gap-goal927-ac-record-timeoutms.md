@@ -167,8 +167,8 @@ AC-6 的命令原文用 `git ls-tree --name-only goal/GOAL-927 goals/` 取路径
 - 主检出 `.quay/gate-events.jsonl` 有 1 行不可解析（并发追加撕裂：本轮非 dry-run gate 与在跑的 goal-driver 同刻追加）。非本任务产物，未修。
 
 **§9 暗轴（ADR-007，对应 DoD 最后一条）**
-- `L_D`（依赖结构）：本任务只往六份 goal 记录写 `timeoutMs` 标量、并改自己的任务体；不新增/移动/删除任何模块，不改任何 import 边 ⇒ 依赖结构（环、god-package、重复抽象）读数对本变更无信号。**该轴仍暗,理由:变更面只有 goal 记录的标量字段与任务正文，依赖图逐边不变。**
-- `L_G`（目标闭合）：**该轴仍暗,理由:GOAL-927 的闭合由它自己的六条 criterion 判（AC-1057 就是其中一条），本任务不宣称 goal 达成；本任务只让六条记录各自带期限，goal 层闭合仍取决于那六条判据的真实 verdict（含 §8 的 shipped 臂）。**
+- L_D：该轴仍暗,理由:本任务只往六份 goal 记录写 `timeoutMs` 标量并改自己的任务体，不新增/移动/删除任何模块、不改任何 import 边 ⇒ 依赖结构（环、god-package、重复抽象）读数对本变更无信号，依赖图逐边不变。
+- L_G：该轴仍暗,理由:GOAL-927 的闭合由它自己的六条 criterion 判（AC-1057 就是其中一条），本任务不宣称 goal 达成；本任务只让六条记录各自带期限，goal 层闭合仍取决于那六条判据的真实 verdict（含 §8 的 shipped 臂）。
 - 判据能否取假：由 AC 第 4 条的负控制承担 —— 真实 records 逐字拷贝 arm A exit 0；删掉 AC-1053 的 `timeoutMs:` 行后 exit 1 且 stderr **只**点名 AC-1053（`{"armA":"green","armB":"red-naming-AC-1053"}`）。⇒ 它的 pass 是真测量，不是回声。
 
 ## Touches
@@ -182,3 +182,11 @@ AC-6 的命令原文用 `git ls-tree --name-only goal/GOAL-927 goals/` 取路径
 - tasks/gap-goal927-ac-record-timeoutms.md
 
 **Touches 不含测试文件的理由**：本任务不改任何可执行代码（六份 goal 记录 + 自己的任务体）。不变式的判定器已经存在且就是 AC-1057 的 criterion；再写一个 unit test 会把同一条不变式变成两套机制（DoD 已明令禁止）。判据能否取假由第 4 条 AC 的负控制承担，可达性已由 Finding 六的已知为真样本干跑证明。
+
+## Blocker
+
+**2026-12-24T19:26:49.556Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
+- run_id：wk-prod-anchor
+- session_id：b75bf712-6d9b-4a85-8f38-fc0962cc33ad
