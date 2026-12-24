@@ -19,4 +19,5 @@ expect: Exit 0 only when real fresh/rebuild/valid-config-rerun/branch-model-only
 origin: 用户 2026-12-24 授权创建 Goal/tasks；完整方案 T2。现有普通 init 允许 unborn/PENDING exit
   0，require-branch-model 只读窄 doc 判据；init.ts:2231 valid-config auto-commit 后提前
   return，fresh 重判在 :2495。历史 done 的 init/visibility 修复是来源，不重开旧任务。
+timeoutMs: 90000
 ---
