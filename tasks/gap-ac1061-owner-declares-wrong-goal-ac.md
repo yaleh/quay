@@ -3,7 +3,7 @@ id: gap-ac1061-owner-declares-wrong-goal-ac
 title: "AC-1061's in-flight artifact author declares goal_ac: AC-1047 — bind
   that one field to AC-1061 so AC-1047's carried arm is true again and the filer
   stops self-deduping"
-status: ready
+status: done
 labels:
   - gap
   - defect
