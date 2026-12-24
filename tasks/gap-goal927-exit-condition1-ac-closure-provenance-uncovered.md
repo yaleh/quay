@@ -3,7 +3,7 @@ id: gap-goal927-exit-condition1-ac-closure-provenance-uncovered
 title: GOAL-927 充分性 insufficient（在域 AC = 两条超时计量 AC）：退出条件第一句「五条具名 AC 均须由各自真实执行的
   criterion 达成、不得以子任务 done 或分支合并替代」在在域面上无任何承接 ⇒ 提 option (a) 新增 AC-1061（closure
   判据，draft）；⛔ 不写 goal store、⛔ 不翻任何状态
-status: todo
+status: needs-human
 labels:
   - gap
   - goal-sufficiency
