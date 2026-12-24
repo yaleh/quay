@@ -3,7 +3,7 @@ id: AC-1064
 title: The GOAL-927 timeoutMs reading must key on the real child-process call
   set, not the bare word `node`, and require a declared timeoutMs only for ACs
   that actually spawn
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -39,6 +39,17 @@ origin: "AC-1057 is achieved-but-failing on 11 consecutive rounds (timeSeries
   goal-driver.ts:335-342 locks an achieved AC (carrier withdrawal is the only
   reverse flip), the loop cannot repair AC-1057 in place — the corrected reading
   has to supersede it."
+activatedAt: 2026-12-24T23:54:47.044Z
+statusLog:
+  - at: 2026-12-24T23:54:47.044Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-1057
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-24T23:54:47.043Z
 ---
