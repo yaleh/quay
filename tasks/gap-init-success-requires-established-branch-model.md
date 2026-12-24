@@ -57,4 +57,5 @@ goal_ac: AC-1053
 - plugin/test/init-skill-size.test.mjs
 - packages/quay/test/goal927-init-postcondition.test.mjs (new)
 - docs/evidence/goal927/init.json (new)
+- packages/quay/test/branch-model.test.mjs
 - tasks/gap-init-success-requires-established-branch-model.md
