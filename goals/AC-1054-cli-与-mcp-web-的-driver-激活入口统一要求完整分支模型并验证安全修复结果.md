@@ -21,4 +21,5 @@ origin: 用户 2026-12-24 授权方案 T3。源码 driver-runtime.ts:5783 放行
   pending/not-evaluated/behind，控制面 control-plane-http.ts 与 CLI 激活修复路径不一致。历史
   gap-driver-activation-establish-doc-branch-invariant 当前 done，仅覆盖较窄的已有提交
   develop 检出修复。
+timeoutMs: 240000
 ---
