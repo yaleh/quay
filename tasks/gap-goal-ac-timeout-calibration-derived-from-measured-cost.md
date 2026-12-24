@@ -2,7 +2,7 @@
 id: gap-goal-ac-timeout-calibration-derived-from-measured-cost
 title: GOAL-927 各臂的 record timeoutMs 必须由实测成本机械派生：声明低于
   measured/0.6、或已声明臂从未被判定时都不得读成 pass
-status: todo
+status: ready
 labels:
   - gap
   - defect
