@@ -2,7 +2,7 @@
 id: AC-1063
 title: Supersede declarations between AC records must be mirrored on the
   canonical `superseded-by` key, and that reading must be able to turn green
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -38,6 +38,17 @@ origin: "AC-1058 is active-but-failing on 13 consecutive rounds (timeSeries
   owns 'done carrier + still-failing criterion'. Measured with this exact
   command against the current store: 10 one-way pairs (the old criterion
   reported 14, four of which were key-name false positives)."
+activatedAt: 2026-12-24T23:53:55.329Z
+statusLog:
+  - at: 2026-12-24T23:53:55.329Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-1058
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-24T23:53:55.329Z
 ---
