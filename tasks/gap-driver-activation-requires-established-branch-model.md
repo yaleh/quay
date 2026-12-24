@@ -53,6 +53,7 @@ goal_ac: AC-1054
 - 直接读数（见 activation.json 的 `directReadings`）：每条含 exit code、活进程 pid、control-state 字节 sha 前/后、refs/HEAD/index-content/tree 快照、修复后独立重测的 model state；refusal 的 control 文件与 refs/HEAD/index-content/tree 逐字节不变。
 - 定向测试（AC5 原文命令）：**40/40 pass，exit 0**（`driver-control` / `driver-cli` / `driver-runtime-control-plane` / `goal927-branch-activation`）。
 - 独立审计：单独派发、自建 /tmp fixture、不信实现者报告；第 1 轮在 988edfc90 上复算 A1/A2/B1/B2/C/D1/D2/F/G 全 agree，并指出 3 处实现问题（behind 注释、探针重复合成、meter 的 serve --root），第 2 轮在 bb3f8302d 上复核 7 条对照全 agree、3 条已 RESOLVED，身份块重算一致；其未验证项（未跑 meter、未做真实 corrupt-repo fixture）已如实记入 activation.json 的 `independentAudit`。
+- 回归修复（续跑轮）：`plugin/test/helpers/driver-runtime-harness.mjs` 的共享夹具 `makeGitWorktree` 原本只 `git init`+commit、不建 `develop`，在新准入下按设计被拒（known-unestablished/missing-baseline），`driver-runtime-s04` AC1 因此变红；夹具改为同 commit 建 `develop`（与 `quay init` 建立的模型一致，零树差异）后该文件 4/4 绿。`docs/evidence/goal927/acceptance-baseline.{json,md}` 在共享矩阵新增 activation 场景后变陈旧（`--check` REJECT matrix-mismatch），用同一量具 `--baseline --out docs/evidence/goal927` 重冻：`--check` exit 0（historical frozen baseline），`goal927-branch-model-meter.test.mjs` 7/7 绿。
 
 ## 轴状态（ADR-007）
 
@@ -73,12 +74,7 @@ goal_ac: AC-1054
 - scripts/analysis/goal927-branch-model-acceptance.mjs
 - scripts/analysis/goal927-branch-model-fixtures.mjs
 - docs/evidence/goal927/activation.json (new)
+- docs/evidence/goal927/acceptance-baseline.json
+- docs/evidence/goal927/acceptance-baseline.md
+- plugin/test/helpers/driver-runtime-harness.mjs
 - tasks/gap-driver-activation-requires-established-branch-model.md
-
-## Blocker
-
-**2026-12-24T11:37:09.882Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: start failed: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/driver-runtime-s04.test.mjs,plugin/test/driver-runtime-s04.test.mjs,packages/quay/test/goal927-branch-model-meter.test.mjs,packages/quay/test/goal927-branch-model-meter.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：f41d847b-1d03-4277-8782-b28e55b56fd3
