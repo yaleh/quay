@@ -2,7 +2,7 @@
 id: AC-1060
 title: PARKED 任务声明的 unpark 检查必须能取假：exit 0 只能表示阻塞已解除，停车臂不得把「确认仍然 PARKED」的命令报成
   unpark-passed
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"const
@@ -45,4 +45,15 @@ origin: "本轮 readings 的 parking.parked.entries[0] = {id:
   里 handler.carrier）。AC-942 只判「案子停在一条 unpark
   已通过的任务后面」这个后果，从未判这条命令本身能否取假；parking.parked.counts 里 unpark-still-blocked=1
   说明同一臂确实在判另一条命令，故判据不是真空。"
+activatedAt: 2026-12-24T20:11:14.185Z
+statusLog:
+  - at: 2026-12-24T20:11:14.185Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-24T20:11:14.184Z
 ---
