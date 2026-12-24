@@ -3,7 +3,7 @@ id: gap-ac1058-criterion-key-mismatch-and-ac-supersede-mirror-unwritten
 title: AC-1058 的判据读非正本键 `supersededBy:`（盘上是 `superseded-by:`）⇒ 4 对已镜像声明被误报、恒
   exit 1；且 criterion 记录的 `supersedes` 从不镜像到目标（`goal-store.ts:1336` 的
   `isGoalRecord` 门）⇒ 另有 12 对真单向（双向都有）
-status: ready
+status: done
 labels:
   - gap
   - defect
