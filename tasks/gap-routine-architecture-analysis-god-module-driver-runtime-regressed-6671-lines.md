@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-module-driver-runtime-regressed-6671-l
 title: "architecture-analysis: plugin/scripts/driver-runtime.ts measured 5262
   lines at its 2026-12-05 finding (commit 5f79c25c) and is 6671 now — +1532 net
   over 18 commits since that extra"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
