@@ -3,7 +3,7 @@ id: gap-ac1012-report-refresh-namespace-ambiguity-locks-carrier
 title: GOAL-920 报告载体刷新被 extraction namespace ambiguous 恒锁死：report-refresh 的
   inline pipeline 无参调 resolveExtractionNamespace(root)，不读 canonical served_model
   声明 ⇒ 载体永不重写、AC-1012 常红
-status: ready
+status: done
 labels:
   - gap
   - defect
