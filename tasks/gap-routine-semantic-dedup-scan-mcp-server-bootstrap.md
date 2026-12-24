@@ -64,7 +64,7 @@ extract
    `server name quay failed to load` 事故）；今天三个 Provider 都不调 `console.log`，所以这条**此前只是
    潜伏**——但「同一职责四份拷贝、只有一份写了」正是本 finding 要消掉的东西。
 
-**处置 = extract（requested action）**，提交 ff14804be（+ merge develop 1ba85519）：
+**处置 = extract（requested action）**，提交 ff14804be（+ 两次 merge develop）：
 - `packages/quay/src/mcp-server-bootstrap.ts` 新增 `createMcpServer({ name, version?, manifest? })`：
   **① 先 `installStdoutGuard()`** → ② `new McpServer({ name, version: version ?? "0.0.1" })` →
   ③ 传了 `manifest` reader 就注册 `provider://manifest`（三份拷贝合并为一处定义，描述串由 `name` 生成，
@@ -98,10 +98,13 @@ per-provider 入口是 ABI 的有意形状。本刀消除的是它们之间**共
    `packages/quay/test/mcp-server-deadlock-repro.test.mjs` 1/1、`packages/quay-github/test/mcp-server.test.mjs`
    1/1、`packages/quay-github/test/task-check-passthrough.test.mjs` 1/1、
    `packages/quay-backlog/test/mcp-server.test.mjs` 5/5。
-5. 门与扫描：`worker-driver --verify-run` ⇒ `classification:"green"`, exit 0, 54.1s；merge develop 后
-   `bash scripts/test.sh --for-task … --allow-thin` ⇒ **scoped-gate exit=0**；
+5. 门与扫描（本工作树实跑）：`worker-driver --verify-run` ⇒ `classification:"green"`, exit 0, 54.1s；
+   `--verify-rerun` ⇒ `nothing-to-rerun`；merge develop 后与最终 HEAD 各跑一次
+   `bash scripts/test.sh --for-task … --allow-thin` ⇒ **两次 exit=0**；
    `registry-bare-filename-scan.ts --check` ⇒ PASS, exit 0；
-   `worker-driver --write-scoped-gate-cache` 以 develop 1ba85519 写入。
+   `worker-driver --write-scoped-gate-cache` 以 develop **32a009d05** 写入（= 该次 scoped 门实际受测的 merge 基点；
+   其后 develop 又前进 333f9c64，delta 只有 `tasks/gap-driver-activation-…md` 一行状态 ⇒ 与测试面无关，
+   故不让缓存标一个未受测的 sha）。
 6. `node_modules/.bin/tsc --noEmit -p tsconfig.json` ⇒ exit 0。
 
 ## Dark axis (ADR-007)
