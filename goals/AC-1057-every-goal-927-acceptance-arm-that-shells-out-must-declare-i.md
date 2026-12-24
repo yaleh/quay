@@ -3,7 +3,7 @@ id: AC-1057
 title: Every GOAL-927 acceptance arm that shells out must declare its own record
   timeoutMs, so no arm is silently killed at the 60000ms default and recorded as
   a verdict
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e \"const fs=require('fs');const
@@ -34,4 +34,15 @@ origin: "readings.criteria[AC-1054] verdict=not-evaluated, cause=timeout, reason
   AC-985 imposes exactly this rule but its own criterion is scoped /^goal:
   GOAL-918$/m, so GOAL-927 is the uncovered sibling instance (hard rule 5b:
   fixing the GOAL-918 instance did not cover GOAL-927)."
+activatedAt: 2026-12-24T18:25:26.210Z
+statusLog:
+  - at: 2026-12-24T18:25:26.210Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-24T18:25:26.210Z
 ---
