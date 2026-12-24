@@ -1,7 +1,7 @@
 ---
 id: gap-branch-model-complete-invariant
 title: 统一完整 Git 分支模型只读判定
-status: ready
+status: todo
 labels:
   - gap
   - defect
@@ -38,11 +38,11 @@ goal_ac: AC-1052
 - [x] AC2 默认名/自定义名/已有合法非 develop 分支的真实 Git 正控通过；既有兼容关系与 behind 分类有独立 Git 读数对照，不能只凭分支名不是 develop 判通过；旧假形态负控仍具名拒绝。〔实测：node --test packages/quay/test/goal927-execution-branch-model.test.mjs 17/17；positive-default-name（author）、positive-custom-name（work，同一 repo 三个不同 requested name 同判）、positive-retained-branch（release-x 领先 develop）；behind 读数与 `git rev-list --count author..develop`=2 独立一致，developContainsDefault 与 `git merge-base --is-ancestor main develop` 一致；旧假形态负控：同一 repo 上 legacy checkDocBranchInvariant 仍返回 satisfied，而完整模型给出 no-commits / missing-baseline 的具名拒绝〕
 - [x] AC3 对 refs、HEAD、index bytes、工作树文件字节及树摘要做前后直接比较证明纯只读，Goal 分支与 linked task worktree 不误作 primary checkout 修复对象，无自动 checkout/commit/stash/clean/ref 写入。〔实测：satisfied / behind / no-commits / not-applicable / detached 五类真实 repo 的 snapshot（for-each-ref、symbolic-ref、HEAD sha、.git/index sha256、每个工作树文件 sha256、HEAD^{tree}）前后 deepEqual；冻结量具 14/14 场景 readOnly.unchanged=true、diff=[]；linked worktree→scope=linked-worktree + repairTarget=none + repairBlockedBy=linked-worktree，goal/GOAL-NNN checkout→checkoutRole=goal-branch + repairTarget=none；产品模块只调 rev-parse/symbolic-ref/merge-base/rev-list，无写命令〕
 - [x] AC4 `bash scripts/test.sh packages/quay/test/branch-model.test.mjs packages/quay/test/goal927-execution-branch-model.test.mjs` exit 0，既有 exports/窄 doc 行为兼容，全模型消费有唯一测量源而非复制；真实临时 Git repo 实际执行产品判断，不只是注入 fixture。〔实测：该命令 exit 0，85/85 pass；scoped 门 `bash scripts/test.sh --for-task gap-branch-model-complete-invariant --allow-thin` exit 0，175/175 pass；branch-model.ts 既有导出与窄 doc 行为未变（branch-model.test.mjs 68/68）；新判断复用 branch-model.ts 的 probeGitWorkTree/resolveSha/revCount/isAncestor/sharesMergeBase/detectCheckoutScope，未克隆第二层 git 读；测试全部用 mkdtemp 真实 git repo〕
-- [x] AC5 ADR-007 仪器运行输出绑定实际被测树并明确仍暗轴和原因；单独派发非实现者审计重跑关键正负控并重算来源身份和 Git 直接事实，不能用实现者自报 PASS 替代。〔实测：`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root <worktree>` exit 0，六个 scope evaluated=true、entitySccCount=0、directoryCycleCount=0（输出 sha256 记入 invariant.json）；L_G 声明仍暗并给出理由；独立审计由全新 non-implementer subagent 单独派发，自行重跑 invariant 臂（exit 0，14/14）与两个测试文件（17/17、68/68），自算 source identity（模块 sha256==HEAD blob、commit 为 HEAD 祖先）与原始 git 事实（四类 repo 逐项 agree），并做独立只读前后快照（0 差异），verdict PASS〕
+- [x] AC5 ADR-007 仪器运行输出绑定实际被测树并明确仍暗轴和原因；单独派发非实现者审计重跑关键正负控并重算来源身份和 Git 直接事实，不能用实现者自报 PASS 替代。〔实测：`node --experimental-strip-types plugin/scripts/archguard-runner.ts --root <worktree>` exit 0，六个 scope evaluated=true、entitySccCount=0、directoryCycleCount=0（输出 sha256 记入 invariant.json）；L_G 声明仍暗并给出理由；独立审计由全新 non-implementer subagent 单独派发，自行重跑 invariant 臂（exit 0，14/14）与两个测试文件（17/17、68/68），自算 source identity（模块 sha256==HEAD blob、commit 为 HEAD 祖先）与原始 git 事实（四类 repo 逐项 agree），并做独立只读前后快照（0 差异），verdict PASS；另于 2026-12-24 就 typecheck 修复增量单独派发第二次非实现者审计（cfe19e76c..b7ccdf334）：自行重算 4 个模块 working/HEAD 双端 sha256 全等、祖先关系成立、重跑 typecheck 全绿、invariant 臂 14/14、两测试 17/17 与 68/68，并判定该差异语义等价，verdict PASS，读数记入 invariant.json 的 independentAudit.readings〕
 
 ## Definition of Done
 
-- [x] docs/evidence/goal927/invariant.json 保存真实 Git 矩阵、旧红/新绿/负控、只读前后快照、来源身份与独立审计索引；缺场景、陈旧或篡改不 pass，能从另一 root 复算。〔已落地：14 条场景逐条含 expected/predicate/product.{state,reason}/readOnly；oldRedNewGreen 记录 T0 旧臂 red + 5 条 false-satisfied 反例到新绿具名 reason；readOnly 14/14 unchanged；implementation.modules 逐文件 sha256==committed 且 inHeadTree，recordedAtCommit 为 HEAD 祖先；independentAudit 含审计 readings；contentSha256=b19cfbd84542ed671a965860f087ee667030e9276492e4e869c3a60277639497；recompute.commands + stalenessRules 给出另一 root 复算与陈旧判定规则〕
+- [x] docs/evidence/goal927/invariant.json 保存真实 Git 矩阵、旧红/新绿/负控、只读前后快照、来源身份与独立审计索引；缺场景、陈旧或篡改不 pass，能从另一 root 复算。〔已落地：14 条场景逐条含 expected/predicate/product.{state,reason}/readOnly；oldRedNewGreen 记录 T0 旧臂 red + 5 条 false-satisfied 反例到新绿具名 reason；readOnly 14/14 unchanged；implementation.modules 逐文件 sha256==committed 且 inHeadTree，recordedAtCommit 为 HEAD 祖先；independentAudit 含审计 readings；contentSha256=f79289952cbf781e44379b255450132fa2fe82cacb812f2990319f8452130980；recompute.commands + stalenessRules 给出另一 root 复算与陈旧判定规则〕 2026-12-24 重新登记：fan-in ts-typecheck 红点修复（branch-model.ts 的 probeGitWorkTree 改用 `"out" in inside` 判别，语义等价、行为不变）后，implementation 身份重锚到 b7ccdf334（branch-model.ts sha256=f029f30916a0…），invariant 臂 14/14、两个测试 17/17 与 68/68、AC4 命令 85/85、archguard 六 scope 全部重跑通过，contentSha256 按同一配方重封印。
 - [x] 产品判断、兼容 exports 与 targeted tests 在 goal/GOAL-927 可核，独立量具调用实际新产品实现；其余 init/activation/admission/shipped 臂不因本任务 done 被宣称通过。〔产品判断在基于 goal/GOAL-927 的任务分支提交 1f08bb738；independent 量具解析到的 surface 是 execution-branch-model.ts :: measureExecutionBranchModel（completeModelAvailable=true），不是 legacy checkDocBranchInvariant；本任务不声称 init/activation/admission/shipped 四臂通过——T0 baseline 中它们仍为 red，且不在本任务 AC 范围〕
 - [x] 全部 required AC/DoD 取得实测通过证据才完成，不用（待外部）逃避任务内可做隔离验收；独立审计单独派发，任务 done/merge 不等于 AC-1052 或 Goal achieved。〔5/5 AC + 3/3 DoD 均有上列实测读数；无（待外部）项；审计独立派发且 verdict PASS；本任务不声称 AC-1052 或 GOAL-927 achieved——Goal 由各自 AC 与另四臂独立裁决〕
 
@@ -61,3 +61,17 @@ goal_ac: AC-1052
 - packages/quay/test/goal927-execution-branch-model.test.mjs (new)
 - docs/evidence/goal927/invariant.json (new)
 - tasks/gap-branch-model-complete-invariant.md
+
+## Blocker
+
+**2026-12-24T09:23:10.137Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=typecheck: fan-in-ts-typecheck-gate: task gap-branch-model-complete-invariant — Touches cover new/moved .ts files (1); type graph changed
+fan-in-ts-typecheck-gate: running ts-typecheck gate in worktree /data/home/yale/work/quay-worktrees/gap-branch-model-complete-invariant...
+fan-in-ts-typecheck-gate: command [the workspace's own declaration (name: ts-typecheck)]: for d in packages/*/; do npx tsc --noEmit -p "$d" || exit 1; done
+fan-in-ts-typecheck-gate: typecheck RED — BLOCKED (exit 1); do NOT fan in on scoped-green alone
+fan-in-ts-typecheck-gate: last lines:
+packages/quay/src/core/branch-model.ts(182,122): error TS2339: Property 'err' does not exist on type '{ ok: true; out: string; } | { ok: false; err: string; }'.
+  Property 'err' does not exist on type '{ ok: true; out: string; }'.
+- run_id：wk-prod-anchor
+- session_id：4caea334-853e-4f3b-b31b-2a3adc6ff095
