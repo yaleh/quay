@@ -2,7 +2,7 @@
 id: gap-meta-isbareassignmentcommand
 title: An unpark verdict must survive the PARKED marker being removed before it
   may read `unpark-passed`
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
