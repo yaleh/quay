@@ -3,7 +3,7 @@ id: AC-1059
 title: Every GOAL-927 acceptance arm's declared record timeoutMs must be
   calibrated to its measured cost (at most 60% of the bound), so an arm killed
   at its own bound cannot be recorded as a verdict
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -63,6 +63,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-24T22:33:34.744Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
