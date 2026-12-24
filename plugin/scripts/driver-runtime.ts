@@ -123,6 +123,149 @@ export { residentLoopStop, DISK_STOP_POLL_MS_DEFAULT, type DiskStopReading, type
 // Layer 1a · filters（re-export，两 driver 经本文件消费同一谓词列表）。
 export { TASK_FILTERS, applyTaskFilters, makeFilterContext, allDepsDone, readTaskStatus };
 
+// ── Layer 0 · 迁出模块的单一导入面（finding god-module-driver-runtime-regressed-6671-lines）────────────
+// 三个簇已搬成叶子模块；本文件 import（内部消费）+ 原样再导出（公开面不变）：
+//   · driver-source-watch.ts      源码监视 / supervisor 陈旧判定
+//   · driver-state-readings.ts    逐 kind 状态读数（aliveness / 心跳 / 期望态 / 停机记录 / ts）
+//   · driver-anchor-loop.ts       anchor 路径的循环代次读数 + stop/drain/resume/restart 共用的原语
+// ⛔ 依赖方向只有 driver-runtime → 这三个模块（它们彼此也单向：state-readings → source-watch）。
+import {
+  watchedSourceFiles,
+  kernelSourceScriptsDir,
+  sourceWatch,
+  sourceFilesMaxMtimeMs,
+  sourceChangedSince,
+  procStartTimeMs,
+  supervisorStaleness,
+  type SourceWatch,
+  type SupervisorStaleness,
+} from "./driver-source-watch.ts";
+export {
+  watchedSourceFiles,
+  kernelSourceScriptsDir,
+  sourceWatch,
+  sourceFilesMaxMtimeMs,
+  sourceChangedSince,
+  procStartTimeMs,
+  supervisorStaleness,
+};
+export type { SourceWatch, SupervisorStaleness };
+
+import {
+  ts,
+  readAnchorStateDetailed,
+  readAnchorState,
+  readAnchorStart,
+  loopReadinessMarker,
+  anchorHosts,
+  kindSilenceMs,
+  roundHeartbeatProbe,
+  kindHeartbeat,
+  kindHeartbeatMap,
+  readDesired,
+  writeDesired,
+  updateDesired,
+  readKindStops,
+  recordKindStop,
+  clearKindStop,
+  driverPidIsReadinessMarker,
+  aliveness,
+  KIND_SILENCE_MS_DEFAULT,
+  type AnchorStateRead,
+  type AnchorStartReading,
+  type RoundHeartbeatProbe,
+  type KindHeartbeatState,
+  type KindHeartbeatReason,
+  type KindHeartbeatReading,
+  type AnchorDesiredEntry,
+  type AnchorDesired,
+  type AnchorKindStopRecord,
+} from "./driver-state-readings.ts";
+export {
+  ts,
+  readAnchorStateDetailed,
+  readAnchorState,
+  readAnchorStart,
+  loopReadinessMarker,
+  anchorHosts,
+  kindSilenceMs,
+  roundHeartbeatProbe,
+  kindHeartbeat,
+  kindHeartbeatMap,
+  readDesired,
+  writeDesired,
+  updateDesired,
+  readKindStops,
+  recordKindStop,
+  clearKindStop,
+  driverPidIsReadinessMarker,
+  aliveness,
+  KIND_SILENCE_MS_DEFAULT,
+};
+export type {
+  AnchorStateRead,
+  AnchorStartReading,
+  RoundHeartbeatProbe,
+  KindHeartbeatState,
+  KindHeartbeatReason,
+  KindHeartbeatReading,
+  AnchorDesiredEntry,
+  AnchorDesired,
+  AnchorKindStopRecord,
+};
+
+import {
+  readAnchorLoopLifecycle,
+  readAnchorLoopEventsSince,
+  readAnchorLoopDelta,
+  anchorLoopStoppedSince,
+  legacyCarrierPids,
+  stopLegacyPair,
+  stopKind,
+  drainKind,
+  resumeKind,
+  awaitAnchorLoopRestart,
+  awaitDriverConfirmation,
+  reportUnconfirmed,
+  requireFastActivationSafety,
+  anchorOwns,
+  rmCarrierUnlessForeignLive,
+  workerStopUnreachableNote,
+  fileTailLines,
+  DEFAULT_CONFIRM_TIMEOUT_SECS,
+  CONFIRM_POLL_MS,
+  LEGACY_STOP_GRACE_MS,
+  type AnchorLoopLifecycleEvent,
+  type AnchorLoopLifecycleReading,
+  type AnchorLoopDelta,
+  type ConfirmVerdict,
+  type ConfirmResult,
+  type StartOptions,
+  type StopOptions,
+  type LegacyStopResult,
+} from "./driver-anchor-loop.ts";
+export {
+  readAnchorLoopLifecycle,
+  readAnchorLoopEventsSince,
+  readAnchorLoopDelta,
+  anchorLoopStoppedSince,
+  legacyCarrierPids,
+  stopLegacyPair,
+  stopKind,
+  drainKind,
+  resumeKind,
+};
+export type {
+  AnchorLoopLifecycleEvent,
+  AnchorLoopLifecycleReading,
+  AnchorLoopDelta,
+  ConfirmVerdict,
+  ConfirmResult,
+  StartOptions,
+  StopOptions,
+  LegacyStopResult,
+};
+
 // ── Layer 0 · dispatch wake events（task gap-event-dispatch-wakeup-fallback）───────────────────────
 //
 // 病根：常驻 worker 环发现「槽空了 / 任务变 ready / 依赖完成 / Touches 阻塞释放」的**唯一**途径是无在飞
@@ -551,12 +694,8 @@ export { DRIVER_KINDS, KNOWN_KINDS };
 export type { DriverKind, KindSpec };
 
 // ── Layer 0 · 工具（ts / pid / 落盘） ─────────────────────────────────────────────────────────────
-
-/** 与 .sh `date -u +"%Y-%m-%dT%H:%M:%SZ"` 同形（秒级 UTC，⛔ 无毫秒——supervisor log 与 carrier 记录
- *  的 ts 都经此，status 的 last_record_ts 比较也依赖 ISO 可字典序）。 */
-export function ts(): string {
-  return new Date().toISOString().slice(0, 19) + "Z";
-}
+// `ts` 迁出到 driver-state-readings.ts（写侧 `writeDesired` / `recordKindStop` 是它的消费者；
+// 本文件的 supervisor 日志经上面的单一导入面消费同一份实现）—— ⛔ 不在这里留第二份副本。
 
 // `pidAlive`（`kill -0` 等价：pid 存活判定，读不懂 / 非正整数 ⇒ false）**不再在本文件定义** ——
 // 它是 Core `server-state.ts` 的单一真相源，在下面的「Layer 0 · Core 库符号的单一导入面」处导入并
@@ -1249,95 +1388,7 @@ export function writeAnchorExitRecord(root: string, rec: AnchorExitRecord): bool
   }
 }
 
-/** `.quay/anchor.json` 的**带原因**读法（硬规则 3b）。⛔ 「文件不存在」与「文件在但读不懂」不得共用
- *  输出：前者只是「还没有写过回读面」，后者是**别人写坏了**（非原子写的 torn read / 人为损坏）。
- *  `readAnchorState` 为兼容把两者都映射成 null（对它的消费者而言那条回退是**有意**的，见 `anchorHosts`），
- *  但夹具与诊断面拿得到具名原因 —— 否则一次**正在发生的**损坏会被读成「一切正常，只是还早」。 */
-export type AnchorStateRead =
-  | { ok: true; pid: number | null; kinds: DriverKind[] }
-  | { ok: false; reason: "missing" | "unreadable" | "malformed" };
 
-export function readAnchorStateDetailed(root: string): AnchorStateRead {
-  let raw: string;
-  try {
-    raw = fs.readFileSync(anchorPaths(root).stateFile, "utf8");
-  } catch (e) {
-    // ⛔ 只有 ENOENT 是「不存在」；其余（EACCES / EMFILE / …）是**读不成**，各自具名。
-    return { ok: false, reason: (e as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "unreadable" };
-  }
-  try {
-    const j = JSON.parse(raw) as { pid?: unknown; kinds?: unknown };
-    if (!Array.isArray(j.kinds)) return { ok: false, reason: "malformed" };
-    return {
-      ok: true,
-      pid: typeof j.pid === "number" && Number.isFinite(j.pid) ? j.pid : null,
-      kinds: j.kinds.filter((k): k is DriverKind => KNOWN_KINDS.includes(k as DriverKind)),
-    };
-  } catch {
-    return { ok: false, reason: "malformed" };
-  }
-}
-
-/** 读 anchor 的**结构化回读面** `.quay/anchor.json`（`{pid, startedAt, kinds, host}`）。⇒
- *  **anchor 每个 reconcile pass 重写一次**（⛔ 不是「启动时写一次的静态声明」），故 `kinds` 是
- *  「**此刻实际在跑循环的 kind 集合**」的权威读数——⛔ 与 `readDesired`（期望态）不同：声明了却没能
- *  起来循环的 kind 不在 `kinds` 里。
- *  读不到 / 不可解析 / 无 `kinds` 数组 ⇒ null（三态；⛔ 与「一个 kind 都没托管」不同形——那是 `[]`）。
- *  ⚠️ 「读不到」在这里**同时覆盖**「不存在」与「读不懂」——那是**给本函数的消费者**的回退语义
- *  （`anchorHosts` 用它，而那条回退对两者本来就该走同一支）。要分得开请用 `readAnchorStateDetailed`。 */
-export function readAnchorState(root: string): { pid: number | null; kinds: DriverKind[] } | null {
-  const r = readAnchorStateDetailed(root);
-  return r.ok ? { pid: r.pid, kinds: r.kinds } : null;
-}
-
-// ── Layer 0 · 「本 anchor 是什么时候起来的」（task gap-osd-stream-without-result-recurs-…）──────────
-//
-// WHY THIS EXISTS：一个**例程**（第一个消费者是 open-semantic-discovery）要回答「我这通调用是不是
-// 落在一次 anchor 交接的尾巴上」。这个问题只有 `.quay/anchor.json` 能答，而且只有它一个字段能答：
-// `startedAt`。它在 `writeState()` 里由**在任 anchor 自己**发布，取值时刻在**接管等待之后**
-// （`driver-anchor.ts` 的 `hostStartedAt` 在 `--takeover` 的 while 等待之后才取）⇒ 它就是「新 anchor
-// 真正开始跑循环」的那一刻，⛔ 不是「这个进程被 exec 的时刻」。
-//
-// ⛔ 为什么读结构化回读面而不是 `anchor.log` 的文本行：`anchor.json` 是**原子替换**写的（tmp+rename），
-// 而日志是**逐行追加**的文本；从日志里认「最后一次接管发生在几点」要么整文件扫、要么自带一份行格式的
-// 第二副本（硬规则 5b：与写者的语法各存一份 ⇒ 必然漂移）。这里与 `readAnchorStateDetailed` 读**同一个
-// 文件、同一套三态理由词表**，是本仓库里那条「一个载体只有一个读法」的纪律。
-//
-// ⛔ 三态，⛔ 不与「steady state」同形（硬规则 3b）：文件不存在（还没写过回读面）、读不成（EACCES/…）、
-// 读得成但没有可解析的 `startedAt`（别人写坏了 / 陈旧格式）各自具名。**「读不到」必须能与「读完发现
-// anchor 刚起来」区分**——否则一次读失败会被下游读成「与交接无关」，正是它要排除的那种静默。
-//
-// ⚠️ 本函数**只返回读数，不返回判定**：`age_ms` 与「离得多近才算近」的窗口是**两个**决定，窗口是
-// 消费者的策略（第一个消费者的窗口见 `HANDOFF_ADJACENCY_WINDOW_MS`）。把窗口烤进这里会让下一个人
-// 以为那是测得的值；`age_ms` 是**带符号**的（将来的时刻 ⇒ 负数），由消费者决定负数算不算「近」。
-export type AnchorStartReading =
-  | { evaluated: true; started_at_ms: number; pid: number | null }
-  | { evaluated: false; reason: "missing" | "unreadable" | "malformed" | "no-started-at" };
-
-export function readAnchorStart(root: string): AnchorStartReading {
-  let raw: string;
-  try {
-    raw = fs.readFileSync(anchorPaths(root).stateFile, "utf8");
-  } catch (e) {
-    return { evaluated: false, reason: (e as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "unreadable" };
-  }
-  let j: { pid?: unknown; startedAt?: unknown };
-  try {
-    j = JSON.parse(raw) as { pid?: unknown; startedAt?: unknown };
-  } catch {
-    return { evaluated: false, reason: "malformed" };
-  }
-  // ⛔ `typeof === "string"` + `Date.parse` 有限性检查，缺一不可：`startedAt` 缺失（陈旧格式的回读面）
-  // 与 `startedAt: "not-a-date"` 都是「这个字段读不出一个时刻」，各自落 `no-started-at`——⛔ 不落 0
-  // （那是 1970 年，会让任何窗口判定都算「不近」，与真实原因无关）。
-  const startedAtMs = typeof j.startedAt === "string" ? Date.parse(j.startedAt) : Number.NaN;
-  if (!Number.isFinite(startedAtMs)) return { evaluated: false, reason: "no-started-at" };
-  return {
-    evaluated: true,
-    started_at_ms: startedAtMs,
-    pid: typeof j.pid === "number" && Number.isFinite(j.pid) ? j.pid : null,
-  };
-}
 
 // ── anchor 自报的 bundle 同步读数（迁出到 driver-anchor-state.ts）────────────────────────────────
 // `AnchorBundleReading` 与 `readAnchorBundleReading` 的实现都在那里；本文件 import + 再导出。
@@ -1345,487 +1396,10 @@ import { readAnchorBundleReading, type AnchorBundleReading } from "./driver-anch
 export { readAnchorBundleReading };
 export type { AnchorBundleReading };
 
-/** 该 kind **自己的常驻循环**是否已就绪 —— 判据 = 逐 kind pid 载体 `.quay/<prefix>.pid` 写着一个
- *  **活着的**进程（`pidSelf` 类由驱动自己在进入循环体后写；`pidSelf=false` 的 worker 由宿主在起循环时写，
- *  见 `driverPidIsReadinessMarker`）。
- *
- *  ⛔ **只用于 `start` 的就绪确认**（`startKindViaAnchor`），与 `gap-driver-start-false-confirms-
- *  unsettled-driver` 的纪律一致：「anchor 收下了这个 kind」⛔ 不等于「它的循环真的跑起来了」——
- *  §6.1 的守卫实测过：一个每轮必抛的 kind 必须让 `start` **不报成功**。
- *
- *  ⛔ **不得用于状态判定**（`status`/`liveness`/`server status`）：收敛形态下这张文件**不可靠**——
- *  它是【循环的产物】而非【托管关系的产物】（写一次、循环收尾时被删、活着期间不重写），生产实测
- *  6 个 anchor 托管的 kind 里 5 个没有它（见 `anchorHosts` 的注释）。状态判定请用 `aliveness()`。 */
-export function loopReadinessMarker(root: string, kind: DriverKind): boolean {
-  const raw = readPidFile(statePaths(root, kind).driverPidFile);
-  const pid = /^\d+$/.test(raw) ? Number(raw) : null;
-  return pid !== null && pidAlive(pid);
-}
 
-/** 该 kind 是否由 anchor 承载：**anchor 进程活着 ∧ 它把本 kind 收在活跃循环集合里**。
- *  ⛔ 这是**三态**判定，不是「有没有 supervisor 文件」——anchor 承载（true）与「supervisor 模型」
- *  （false）必须不同形，否则 `aliveness().running` 会在收敛后恒 false（把「在跑」读成「死了」）。
- *
- *  ⛔ **判据不得是「该 kind 的 pid 载体文件恰好写着 anchor 的 pid」**
- *  （gap-driver-status-misreports-anchor-hosted-kind-as-down，2026-09-15 生产实测：6 个 anchor 托管的
- *  kind 里 5 个被读成 `host=supervisor, alive=0`，而同刻六个 round 载体都在**秒级**刷新）。
- *  那张文件是【循环的产物】，不是【托管关系的产物】：
- *    · 只在 kind 的常驻循环**进入循环体时写一次**（`pidSelf` 类由驱动自己写；`pidSelf=false` 的
- *      worker 由 anchor 写——见 driver-anchor 的写者分工注释），
- *    · 而会在**任何一次循环收尾时被删**（anchor 的 loop-cleanup / 退出清理、`stopKind*` 的清理），
- *      且**只要循环活着就没有任何东西会把它写回来**。
- *  ⇒ 任意时刻「哪些 kind 有这个文件」是一个**随循环代次漂移的任意子集**（生产实测 6 个里只有
- *    `promotion` 有；同一机制的两次独立采样给出 4/2 与 1/5 两种**不同**的分裂）。拿它当托管判据必然
- *    误报，且误报的**子集每次都不一样**——这正是「读不懂输入 ⇒ 报了一个假死亡」的硬规则 3b 镜像。
- *  （本轮**未**归因出生产实例里那 5 张文件是被哪一次生命周期事件删掉的：同一 shape 的夹具复跑会正常
- *    产出这 5 张文件 ⇒ 不把猜测写成结论。本判据的修法不依赖那个归因。）
- *  ⇒ 判据改为 anchor 自己的权威读数：**进程活着**（`pidAlive` 读 `/proc`，外部直接量）+ **回读面点名**
- *    （每 500ms 重写）。⛔ 回读面是 anchor 自报的，单独**不足以**制造「托管」——本函数要求 `anchor.pid`
- *    指向的进程真的活着，而 anchor 正常退出会同时删掉回读面与 pid 文件。
- *  ② 是兼容回退：回读面缺失 / 不可解析 / **换代**（其 `pid` 对不上 `anchor.pid`）时，退回「该 kind 的
- *    pid 载体写着 anchor 的 pid」这条旧判据——⛔ 读不懂回读面不得变成「报死亡」（硬规则 3b）。 */
-export function anchorHosts(root: string, kind: DriverKind): { hosted: boolean; anchorPid: number | null } {
-  const anchorPid = readAnchorPid(root);
-  if (anchorPid === null || !pidAlive(anchorPid)) return { hosted: false, anchorPid: null };
-  const st = readAnchorState(root);
-  if (st !== null && st.pid === anchorPid && st.kinds.includes(kind)) return { hosted: true, anchorPid };
-  const dpid = readPidFile(statePaths(root, kind).driverPidFile);
-  const driverPid = /^\d+$/.test(dpid) ? Number(dpid) : null;
-  return { hosted: driverPid === anchorPid, anchorPid };
-}
-
-// ── Layer 0 · 逐 kind 的【轮心跳】读数（gap-meta-anchorhosts）─────────────────────────────────────
-//
-// 缺陷（任务 Finding，meta-driver 机械采集 2026-12-04T04:34:16Z）：收敛形态下**六个 kind 共用一个
-// anchor 进程**，而 `aliveness().running` 只回答「有没有一个活着的承载进程」⇒ 一个已声明托管、却不再
-// 推进的 kind 循环在**每一层读数**上都与健康同形（实测 `drivers.quality.running=true` 而
-// `.quay/quality-round.jsonl` 的 lastTs 停在 2014284s ≈ 23 天前）。硬规则 4b：这是代理量在停摆时
-// 恰好看不出停摆。
-//
-// 判据 = 该 kind **自己的**轮心跳载体（`DRIVER_KINDS[kind].carriers`，每轮无条件写一条 ⇒ AC138-3 的
-// liveness 直接量）里**末条 round 记录的 `ts`**。⛔ 不是文件 mtime（`quality-round.jsonl` 还有一个
-// pool-quality-judge 写者，mtime 会被它推进 ⇒ 停摆与健康同形，见 `roundHeartbeatProbe` 的实测），
-// ⛔ 不是「invoke 还没 settle」（健康常驻循环永不 settle），⛔ 不是 anchor 自己的心跳（硬规则 4b）。
-//
-// 三态各自独立（硬规则 3b）：
-//   `advancing`      观测窗内看到过推进（或最后一次推进距今 < 上限）
-//   `stalled`        已声明托管、但载体超过上限未推进 ⇒ ⛔ 不再报 running:true
-//   `not-evaluated`  没有可读的载体 / 载体读不懂 / 观测窗还不足一个上限 / 判定被关闭 / **没有活着的宿主**
-//                    —— ⛔ 不与「健康」或「停滞」共用取值（缺载体报 `stalled` 会把「仪器没有输入」伪装成
-//                    「被测对象停了」；没有宿主报 `stalled` 会把「没人在跑」伪装成「在跑但停了」）
-//
-// ⚠️ 观测窗（`hostStartedAtMs`）：宿主刚起来时，**在它起来之前**就已经陈旧的载体不能直接判停滞 ——
-// 我们还没观察够一个完整上限（否则每次 anchor 重启都会把所有 kind 先报一遍停滞）。这段窗口内的读数
-// 落 `not-evaluated` + `observation-window-too-short`，⛔ 不落 `advancing`（那是「查过且健康」的取值）。
-// ⛔ **但观测窗只限定归因，不得压制一次已经超限的静默**（gap-meta-kindheartbeatmap）：静默本身 >
-// `limitMs` ⇒ 直接 `stalled`，先于观测窗判定。否则 anchor 重启得比观测窗更频繁时，一个 8h 未推进的
-// kind 会**永久**停在 `observation-window-too-short`，而它的载体早已远超 2h 上限。
-
-/** 轮心跳未推进的容忍上限（ms）。**静默看门狗与心跳读数共用这一个上限**（`driver-anchor.ts` 的
- *  `startSilenceWatch` 与本文件的 `kindHeartbeat`）—— 两处各存一份会在下次调参时分叉。
- *
- *  ⚠️ 这是**liveness 安全界**，⛔ 不是给 kind 轮耗时设的指标（硬规则 4 推论：成本结构未知前不设数值
- *  阈值）。它的取值只由一个约束决定：**必须超过两条 round 心跳之间合法的最长间隔**。
- *  · 该间隔不是 interval（轮间隔是秒级的）：quality 的轮记录是**跑完本轮所有 due 例程之后**才写一条
- *    （quality-gate-driver.ts `runResidentQualityGateLoop` 的 append 在 routines 循环之后），而单条例程的
- *    caller 看门狗 `ROUTINE_WATCHDOG_MS_DEFAULT` 是 **30 min** ⇒ 一轮里若干条例程依次卡满时，合法间隔
- *    是 30 min 的**倍数** ⇒ 30/60 min 的界会落在合法包络**里面**，即假重起。
- *  · 2h 仍然比本任务要抓的那种停摆（实测 `quality-round.jsonl` 停在 2,050,717s ≈ 23.7 天前）小
- *    约 285 倍 —— 检测延迟从「无限」降到 ≤2h，而误判面保持在合法包络之外。
- *  ⛔ 不是「不设限」的替代表达（硬规则 4 推论二）：`QUAY_ANCHOR_KIND_SILENCE_MS` 可覆盖；`0` = 关闭看门狗
- *  （只有当调用方**明确**要旧行为时才传，见 `AnchorOptions.kindSilenceMs` 的测试缝说明）。 */
-export const KIND_SILENCE_MS_DEFAULT = 2 * 60 * 60_000;
-
-/** 静默上限（ms）：env 覆盖 > 缺省。非数字/负数 ⇒ 缺省（⛔ 不把「读不懂」当「关闭」——那是 0 的语义）。
- *
- *  ⛔ **未设置 / 空串必须走缺省，⛔ 不是 0。** 旧实现是 `Number(process.env.X ?? "")`，而
- *  `Number("") === 0` ⇒ 环境变量**没设**时它返回 0 = **静默关闭看门狗**：2h 的缺省是死代码，
- *  生产上 gap-meta-startkindtask 落地的静默看门狗从未生效（gap-meta-anchorhosts 实测复现：
- *  同一份内核 + 生产环境（未设该 env）下 `kindSilenceMs()` 返回 `0`）。这正是硬规则 3b 的形态 ——
- *  「没给输入」被解析成与「明确要求关闭」同一个取值。 */
-export function kindSilenceMs(env: NodeJS.ProcessEnv = process.env): number {
-  const rawEnv = env.QUAY_ANCHOR_KIND_SILENCE_MS;
-  if (rawEnv === undefined || rawEnv.trim() === "") return KIND_SILENCE_MS_DEFAULT;
-  const raw = Number(rawEnv);
-  return Number.isFinite(raw) && raw >= 0 ? raw : KIND_SILENCE_MS_DEFAULT;
-}
-
-/** 该 kind 的**轮心跳**载体读数：载体盘上的存在性 + **末条 round 记录的 `ts`**（⛔ 不用 mtime）。
- *
- *  WHY 读末条记录的 `ts` 而不是文件 mtime（本轮生产实测，硬规则 4b）：
- *  `.quay/quality-round.jsonl` 有**两个写者**——常驻 quality 循环每轮写一条 `{round,run_id,pid,ts,…}`，
- *  而 `pool-quality-judge` 也往同一个文件追加它的判词记录。⇒ **mtime 会被第二个写者推进**，于是「quality
- *  的循环停摆了」与「quality 的循环健康」在 mtime 上同形（生产实测：末条 round `ts` = 12:05:53Z，
- *  而文件 mtime = 19:56Z）。`ts` 是**该 kind 自己的**循环留下的直接量。
- *
- *  代价有界：只读文件**尾部**，⛔ 不像 `carrierStats` 那样把整份载体（生产上 meta 实测 2.2 GB）扫一遍。
- *  ⚠️ **尾部窗口不是固定字节数**（gap-meta-lastroundtsinfile）：`goal` 的末条 round 记录带上
- *  criterion-worktree/criteria/gaps 载荷，生产实测**单行 6.7 MB** ⇒ 旧实现的 16/256 KiB 尾窗里没有任何
- *  一整行能解析，`lastTsMs` 恒 null，一个刚刚写过载体的活 driver 与死 driver 同形。⇒ 现在从 EOF
- *  **按换行边界**反向定位末条记录并**整条**读出来（一条记录多长就多长）；只有「再往前的记录」受
- *  `HEARTBEAT_TAIL_BYTES_MAX` 成本上界约束。解析不了的行（写入中途被截断）⇒ 跳过，继续往前找。 */
-export interface RoundHeartbeatProbe {
-  /** 末条带 `ts` 的 round 记录的 ts（ms epoch）；没有 ⇒ null。 */
-  lastTsMs: number | null;
-  /** 提供 `lastTsMs` 的载体名。 */
-  carrier: string | null;
-  /** 盘上存在且是**普通文件**的载体名。 */
-  present: string[];
-  /** 存在但读不懂（不是普通文件 / stat 或 open 失败而非 ENOENT）的载体名。⛔ 不折算成「不存在」。 */
-  unreadable: string[];
-}
-
-/** 反向找记录边界时每次读的块大小（字节）。⛔ **不是记录长度上限**——用固定字节窗口截断记录
- *  正是本任务修的缺陷（8 MiB 的单行 round 记录整条落在窗外 ⇒ 读数把活 driver 报成死的）。 */
-const HEARTBEAT_BACKSCAN_CHUNK = 64 * 1024;
-
-/** 从上一次记录继续往前的成本上界（字节）。⛔ 不含**末条记录本身**：那条无论多长都必须整条读，
- *  否则「末条记录带 ts」这个量在结构上就取不到（旧实现的失败形态）。它只约束「末条不带 ts /
- *  被截断 ⇒ 再往前找」这一段，防止为一条记录把 2.2 GB 的载体扫穿。 */
-const HEARTBEAT_TAIL_BYTES_MAX = 256 * 1024;
-
-/** 读满 `buf`（`readSync` 可能短读）；读不满 ⇒ 抛（调用方按 `unreadable` 处理）。 */
-function readExactAt(fd: number, buf: Buffer, position: number): void {
-  let filled = 0;
-  while (filled < buf.length) {
-    const n = fs.readSync(fd, buf, filled, buf.length - filled, position + filled);
-    if (n <= 0) break;
-    filled += n;
-  }
-  if (filled !== buf.length) throw new Error(`short read at ${position}`);
-}
-
-/** 在 `endExclusive` 之前反向找该行的起点（上一个 `\n` 之后，或文件头）。向后逐块扫描，
- *  ⛔ 不设字节上限：一行的长度由写者决定，截断它就是伪造「没有这条记录」（硬规则 3b）。 */
-function findLineStart(fd: number, endExclusive: number): number {
-  let pos = endExclusive;
-  while (pos > 0) {
-    const start = Math.max(0, pos - HEARTBEAT_BACKSCAN_CHUNK);
-    const buf = Buffer.alloc(pos - start);
-    readExactAt(fd, buf, start);
-    const nl = buf.lastIndexOf(0x0a);
-    if (nl >= 0) return start + nl + 1;
-    pos = start;
-  }
-  return 0;
-}
-
-/** 从文件尾部找**最后一条**带可解析 `ts` 的 JSON 记录。返回 null = 找到了文件但没有这种记录
- *  （`state: "none"`）；`unreadable` = 连读都读不了（⛔ 二者不同形，硬规则 3b）。 */
-function lastRoundTsInFile(file: string): { tsMs: number | null; state: "read" | "none" | "unreadable" } {
-  let fd: number | null = null;
-  try {
-    fd = fs.openSync(file, "r");
-    let end = fs.fstatSync(fd).size;
-    // 写者每条记录追一个 "\n"；先跳过文件末尾的换行/回车（空行不是记录）。
-    while (end > 0) {
-      const one = Buffer.alloc(1);
-      readExactAt(fd, one, end - 1);
-      if (one[0] === 0x0a || one[0] === 0x0d) end -= 1; else break;
-    }
-    let backscanned = 0;
-    let firstRecord = true;
-    while (end > 0) {
-      const start = findLineStart(fd, end);
-      const buf = Buffer.alloc(end - start);
-      readExactAt(fd, buf, start);
-      const line = buf.toString("utf8").trim();
-      if (line !== "") {
-        let obj: { ts?: unknown } | null = null;
-        try { obj = JSON.parse(line) as { ts?: unknown }; } catch { /* 写入中途被截断的记录 */ }
-        if (obj && typeof obj.ts === "string") {
-          const ms = Date.parse(obj.ts);
-          if (Number.isFinite(ms)) return { tsMs: ms, state: "read" };
-        }
-      }
-      if (!firstRecord) backscanned += end - start + 1;
-      firstRecord = false;
-      if (backscanned > HEARTBEAT_TAIL_BYTES_MAX) break;
-      end = start > 0 ? start - 1 : 0;
-    }
-    return { tsMs: null, state: "none" };
-  } catch {
-    return { tsMs: null, state: "unreadable" };
-  } finally {
-    if (fd !== null) { try { fs.closeSync(fd); } catch { /* ignore */ } }
-  }
-}
-
-export function roundHeartbeatProbe(root: string, kind: DriverKind): RoundHeartbeatProbe {
-  let lastTsMs: number | null = null;
-  let carrier: string | null = null;
-  const present: string[] = [];
-  const unreadable: string[] = [];
-  for (const name of DRIVER_KINDS[kind].carriers) {
-    const file = path.join(root, ".quay", name);
-    let isFile = false;
-    try {
-      isFile = fs.statSync(file).isFile();
-    } catch (e) {
-      // ENOENT = 这个载体不存在（正常：项目只写其中一个名字）；其余是**读不成**，各自具名（硬规则 3b）。
-      if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") unreadable.push(name);
-      continue;
-    }
-    if (!isFile) { unreadable.push(name); continue; }
-    present.push(name);
-    const r = lastRoundTsInFile(file);
-    if (r.state === "unreadable") { unreadable.push(name); continue; }
-    if (r.tsMs !== null && (lastTsMs === null || r.tsMs > lastTsMs)) { lastTsMs = r.tsMs; carrier = name; }
-  }
-  return { lastTsMs, carrier, present, unreadable };
-}
-
-/** 轮心跳的三态（见本节头注释）。 */
-export type KindHeartbeatState = "advancing" | "stalled" | "not-evaluated";
-
-/** `not-evaluated` 的具名原因（⛔ 不与「健康」共用输出；硬规则 3b）。 */
-export type KindHeartbeatReason =
-  | "no-carrier"          // 一个载体都不存在
-  | "unreadable"          // 载体在但读不懂
-  | "no-heartbeat-record" // 载体读得成，但尾部没有一条带 ts 的 round 记录
-  | "no-host"             // 没有活着的宿主承载这个 kind ⇒ 「停摆」不是一个可判定的说法
-  | "observation-window-too-short"
-  | "disabled";
-
-export interface KindHeartbeatReading {
-  state: KindHeartbeatState;
-  /** 本次判定用的上限（ms）。 */
-  limitMs: number;
-  /** 距该 kind **自己最后一次推进**的时长（ms，即真实静默）；`not-evaluated` 且无任何输入时 ⇒ null
-   *  （⛔ 不写 0）。⛔ **不含**宿主启动时刻 —— 见 `kindHeartbeat` 头注释（gap-meta-kindheartbeatmap）。 */
-  staleMs: number | null;
-  /** 最后一次推进的时刻（ISO；无载体 ⇒ null）。 */
-  lastProgressAt: string | null;
-  /** 提供 `lastProgressAt` 的载体名。 */
-  carrier: string | null;
-  /** 盘上可读的载体名（空数组 = 一个也没有）。 */
-  present: string[];
-  /** `not-evaluated` 的原因；其余态 ⇒ null。 */
-  reason: KindHeartbeatReason | null;
-}
-
-/** 一个 kind 的轮心跳读数。
- *  `hostStartedAtMs` = 承载该 kind 的宿主启动时刻（anchor 的 `startedAt` / legacy supervisor 的
- *  `/proc` 启动时刻；读不到 ⇒ null）。它只用来划**观测窗**（限定**归因**），⛔ 不参与「载体新鲜度」本身。
- *
- *  ⚠️ **超限静默优先于观测窗**（gap-meta-kindheartbeatmap）：旧实现 `referenceMs =
- *  Math.max(lastTsMs, hostStartedAtMs)` 把 `staleMs` 折算成「本 anchor 已运行多久」，于是**只要 anchor
- *  重启得比观测窗更频繁**（生产实测 342 次重启），`nowMs - hostStartedAtMs < limitMs` 恒真 ⇒ 一个载体
- *  已静默 8h30m（`limitMs` = 2h）的 kind **永久**落 `not-evaluated:observation-window-too-short`，六个
- *  kind 里只有它一个是死的，而没有任何读数会报红（硬规则 4b：停摆与健康同形）。
- *  观测窗要回答的是「宿主起来**之后**还没观察够一个上限，所以分不清『起之前就停了』与『正在慢启动』」；
- *  但静默本身**已经超过上限**时**不需要**再观察 —— 它起之前就已经超限，再等一个窗口只会把一次已经发生的
- *  停摆永久藏起来。⇒ 判定顺序固定为：`staleMs > limitMs ⇒ stalled`（**先于**观测窗），观测窗只对
- *  **未超限**的静默生效。 */
-export function kindHeartbeat(
-  root: string,
-  kind: DriverKind,
-  opts: { nowMs?: number; limitMs?: number; hostStartedAtMs?: number | null } = {},
-): KindHeartbeatReading {
-  const nowMs = opts.nowMs ?? Date.now();
-  const limitMs = opts.limitMs ?? kindSilenceMs();
-  const hostStartedAtMs = opts.hostStartedAtMs ?? null;
-  const p = roundHeartbeatProbe(root, kind);
-  const base = {
-    limitMs,
-    lastProgressAt: p.lastTsMs !== null ? new Date(p.lastTsMs).toISOString() : null,
-    carrier: p.carrier,
-    present: p.present,
-  };
-  // 0 = 关闭（运维 kill switch / 测试负控制）⇒ 判定不可用，⛔ 不报 advancing（那会把「没在看」报成健康）。
-  if (limitMs <= 0) return { ...base, state: "not-evaluated", staleMs: null, reason: "disabled" };
-  if (p.present.length === 0) {
-    return { ...base, state: "not-evaluated", staleMs: null, reason: p.unreadable.length > 0 ? "unreadable" : "no-carrier" };
-  }
-  // 载体读得成，但尾部没有任何一条带 ts 的 round 记录 ⇒ 仪器拿不到这个量，⛔ 不报 stalled/advancing。
-  if (p.lastTsMs === null) {
-    return { ...base, state: "not-evaluated", staleMs: null, reason: "no-heartbeat-record" };
-  }
-  // ⛔ 没有活着的宿主 ⇒ 这个 kind 根本没在跑，「它的循环停摆了」不是一句可判定的话（硬规则 3b：
-  // 「没人在跑」不得与「在跑但停了」共用 stalled）—— 否则任何一次 `driver status`（CLI 起的一次性
-  // 进程，无宿主）都会把一个**未托管**的 kind 报成停摆并让 `liveness` 退出 1。
-  if (hostStartedAtMs === null) {
-    return { ...base, state: "not-evaluated", staleMs: Math.max(0, nowMs - p.lastTsMs), reason: "no-host" };
-  }
-  // 参考量 = 该 kind **自己的**载体里末条 round 的 ts。⛔ 不让 `hostStartedAtMs` 参与 `Math.max`：
-  // 那会把真实静默折算成 anchor 的 uptime（见本函数头注释）。
-  const staleMs = Math.max(0, nowMs - p.lastTsMs);
-  // ⚠️ 顺序不可交换：**超限静默先判 stalled**，观测窗只对未超限的静默生效 —— 否则重启得比观测窗更频繁
-  // 的 anchor 会把一次已经超限的停摆永久压成 not-evaluated。
-  if (staleMs > limitMs) return { ...base, state: "stalled", staleMs, reason: null };
-  // 观测窗：宿主起来之后**没有**观察到任何推进，且宿主还不到一个上限 —— 无法区分「起之前就停了」与
-  // 「正在慢启动」。⇒ 独立取值，⛔ 不落 advancing（那是「查过且健康」）。这里只处理**未超限**的静默。
-  if (nowMs - hostStartedAtMs < limitMs && p.lastTsMs <= hostStartedAtMs) {
-    return { ...base, state: "not-evaluated", staleMs, reason: "observation-window-too-short" };
-  }
-  return { ...base, state: "advancing", staleMs, reason: null };
-}
-
-/** 六个 kind 的轮心跳读数（`driver-anchor` 每趟 reconcile 发布到 `.quay/anchor.json` 的 `heartbeat`）。
- *  ⚠️ 传 `hostStartedAtMs`（anchor 的 `startedAt`）——不传会让刚重启的 anchor 把旧载体直接判停滞。 */
-export function kindHeartbeatMap(
-  root: string,
-  opts: { nowMs?: number; limitMs?: number; hostStartedAtMs?: number | null } = {},
-): Record<DriverKind, KindHeartbeatReading> {
-  const out = {} as Record<DriverKind, KindHeartbeatReading>;
-  for (const kind of KNOWN_KINDS) out[kind] = kindHeartbeat(root, kind, opts);
-  return out;
-}
-
-/** 逐 kind 的启动参数（`quay driver start --kind X --cap n --interval ms` 的透传面）。 */
-export interface AnchorDesiredEntry {
-  cap?: string;
-  interval?: string;
-  reconcileInterval?: string;
-  runId?: string;
-}
-
-/** anchor 的声明式期望态（`.quay/anchor-desired.json`）。锚是**文件**而不是进程内变量：
- *  `quay driver start` / `stop` 是两个短命进程，它们与常驻 anchor 之间只能经盘上载体通话。 */
-export interface AnchorDesired {
-  kinds: DriverKind[];
-  opts?: Record<string, AnchorDesiredEntry>;
-  updatedBy: string;
-  updatedAt: string;
-}
-
-/** 读期望态。缺失/不可解析 ⇒ null（⛔ 与「空集合」不同形：null = 没人声明过，[] = 声明了一个都不要）。 */
-export function readDesired(root: string): AnchorDesired | null {
-  let raw: string;
-  try {
-    raw = fs.readFileSync(anchorPaths(root).desiredFile, "utf8");
-  } catch {
-    return null;
-  }
-  try {
-    const j = JSON.parse(raw) as { kinds?: unknown; opts?: unknown; updatedBy?: unknown; updatedAt?: unknown };
-    const kinds = Array.isArray(j.kinds) ? j.kinds.filter((k): k is DriverKind => KNOWN_KINDS.includes(k as DriverKind)) : [];
-    const opts: Record<string, AnchorDesiredEntry> = {};
-    if (j.opts && typeof j.opts === "object") {
-      for (const [k, v] of Object.entries(j.opts as Record<string, unknown>)) {
-        if (!v || typeof v !== "object") continue;
-        const o = v as Record<string, unknown>;
-        const entry: AnchorDesiredEntry = {};
-        for (const f of ["cap", "interval", "reconcileInterval", "runId"] as const) {
-          if (o[f] != null) entry[f] = String(o[f]);
-        }
-        opts[k] = entry;
-      }
-    }
-    return {
-      kinds,
-      opts,
-      updatedBy: typeof j.updatedBy === "string" ? j.updatedBy : "unknown",
-      updatedAt: typeof j.updatedAt === "string" ? j.updatedAt : "",
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** 写期望态（原子替换；调用方传**完整**集合——本函数不做并集，避免把读-改-写竞态藏起来）。 */
-export function writeDesired(root: string, kinds: DriverKind[], updatedBy: string, opts?: Record<string, AnchorDesiredEntry>): void {
-  const file = anchorPaths(root).desiredFile;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify({ kinds: [...new Set(kinds)], opts: opts ?? {}, updatedBy, updatedAt: ts() }, null, 2) + "\n", "utf8");
-  fs.renameSync(tmp, file);
-}
-
-/** 幂等加入 / 移除一个 kind（`quay driver start|stop --kind X` 的写侧）。返回改后的集合。 */
-export function updateDesired(
-  root: string,
-  kind: DriverKind,
-  present: boolean,
-  updatedBy: string,
-  entry?: AnchorDesiredEntry,
-): DriverKind[] {
-  const cur = readDesired(root);
-  const curKinds = cur?.kinds ?? [];
-  const curOpts = { ...(cur?.opts ?? {}) };
-  const next = present ? [...new Set([...curKinds, kind])] : curKinds.filter((k) => k !== kind);
-  if (present && entry) curOpts[kind] = { ...(curOpts[kind] ?? {}), ...entry };
-  if (!present) delete curOpts[kind];
-  writeDesired(root, next, updatedBy, curOpts);
-  // 停机记录与期望态**同一次调用里**翻转（AC-255 能力半边）：加入 ⇒ 清记录，移出 ⇒ 落记录。
-  // ⛔ 两处都写才使「操作员有意停机」与「静默丢失」在读数上分得开（见 `kindDeclaration`）。
-  if (present) clearKindStop(root, kind);
-  else recordKindStop(root, kind, updatedBy);
-  return next;
-}
-
-// ── 停机记录 + 「未声明」独立取值（GOAL-017/AC-255 **能力半边**）──────────────────────────────────────
-//
-// 缺陷现场（2026-09-23 实测，`.quay/anchor.log` + `quality-round.jsonl`/`meta-driver-round.jsonl`）：
-// anchor 跑哪些 kind **唯一**由 `.quay/anchor-desired.json` 决定，而该文件只有两个写侧 ——
-// `updateDesired(present=true)` 并集加 / `updateDesired(present=false)` 过滤删。⇒ 一次 `stop --kind X`
-// 就把 X 移出集合，而在**任何读数**里都没留下「这是显式停的」这一信息：`updatedBy` 会被下一次 `start`
-// 覆盖。此后 anchor 照常以「一个健康进程」的样子跑剩余 kind，`ps` 完全看不出少了一个 —— 外部只看得见
-// 「进程活着」，看不见「六个循环里有两个没在转」（SPEC §6.7 禁止的那种折叠）。
-//
-// 修法（硬规则 3b）：给「本 kind 既不在期望态里、**又**没有显式停机记录」一个**独立取值**，
-// ⛔ 不与「正在跑」/「显式停过」共用输出。⛔ 这**不是**「一律自动拉满六个 kind」：reconcile 的**行为**
-// 一行未动（它仍只起 `desired.kinds`），本条交付的只是**读数** —— 让「操作员有意停机」与「静默丢失」
-// 在机器可读面上分得开（AC4 立、AC5 是它的反向控制，缺 AC5 则 AC4 退化成「永远拉满六个」）。
-
-/** 一条显式停机的记录（谁、什么时候）。 */
-export interface AnchorKindStopRecord {
-  at: string;
-  by: string;
-}
-
-/** `.quay/anchor-kind-stops.json` 的读出半边。三态（硬规则 3b）：
- *  · 文件**不存在** ⇒ `{}`（=「从未记录过任何显式停机」，一个合法且自明的状态，冷启动即此态）；
- *  · 文件存在且可解析 ⇒ 其中的记录；
- *  · 文件存在但**读不懂**（坏 JSON / 非对象）⇒ **null**（⛔ 不与「没有记录」同形：读不懂时无法区分
- *    「显式停过」与「静默丢失」，冒充任一取值都是撒谎）。 */
-export function readKindStops(root: string): Record<string, AnchorKindStopRecord> | null {
-  let raw: string;
-  try {
-    raw = fs.readFileSync(anchorPaths(root).kindStopsFile, "utf8");
-  } catch {
-    return {};
-  }
-  try {
-    const j = JSON.parse(raw) as unknown;
-    if (!j || typeof j !== "object" || Array.isArray(j)) return null;
-    const out: Record<string, AnchorKindStopRecord> = {};
-    for (const [k, v] of Object.entries(j as Record<string, unknown>)) {
-      if (!v || typeof v !== "object") continue;
-      const o = v as Record<string, unknown>;
-      out[k] = { at: typeof o.at === "string" ? o.at : "", by: typeof o.by === "string" ? o.by : "unknown" };
-    }
-    return out;
-  } catch {
-    return null;
-  }
-}
-
-/** 写停机记录（原子替换）。 */
-function writeKindStops(root: string, stops: Record<string, AnchorKindStopRecord>): void {
-  const file = anchorPaths(root).kindStopsFile;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(stops, null, 2) + "\n", "utf8");
-  fs.renameSync(tmp, file);
-}
-
-/** 落一条显式停机记录（`quay driver stop --kind X` 的写侧）。读不懂既有记录时 ⇒ **不覆盖**
- *  （覆盖会把别人写过的记录抹掉——那是新的静默丢失；如实留在原处，由 `readKindStops` 报 null）。 */
-export function recordKindStop(root: string, kind: DriverKind, by: string): void {
-  const cur = readKindStops(root);
-  if (cur === null) return;
-  writeKindStops(root, { ...cur, [kind]: { at: ts(), by } });
-}
-
-/** 清掉某 kind 的停机记录（`quay driver start --kind X` / 加入期望态时）。读不懂既有记录 ⇒ 不覆盖。 */
-export function clearKindStop(root: string, kind: DriverKind): void {
-  const cur = readKindStops(root);
-  if (cur === null || !(kind in cur)) return;
-  const next = { ...cur };
-  delete next[kind];
-  writeKindStops(root, next);
-}
+// ── Layer 0 · 逐 kind 的【轮心跳】读数（迁出到 driver-state-readings.ts）──────────────────────────
+// `roundHeartbeatProbe` / `kindHeartbeat` / `kindSilenceMs` 的实现都在那里；本文件 import + 再导出。
+// 本文件只剩它的**消费侧**：`statusForKind` / `livenessForKind` 经 `aliveness().heartbeat` 读同一份。
 
 // ── Layer 0 · **跨 bundle** per-kind 停机探针（gap-per-kind-stop-is-in-memory-and-never-crosses-…）───
 //
@@ -4457,325 +4031,6 @@ export function reportFacts(
   return notifyManager({ root, pid: managerPid, token, message });
 }
 
-// ── Layer 0 · 源码自刷新（source-refresh，AC-184 陈旧写者收尾）────────────────────────────────────
-// AC-184 失败：常驻 promotion/worker driver 早于 driver-filters.ts 最近一次提交启动，仍在写旧格式的
-// sync/filter 代码——进程载入内存后不再感知源码变更。supervisor 逐轮对照「被监视源码最新 mtime」与
-// 「当前 driver 进程启动时刻」：源码推进到启动时刻之后 ⇒ SIGTERM driver 触发 respawn——复用既有的
-// exit→respawn 循环（⛔ 不新建并行重启机制），driver 以新进程重新 import 全部依赖（driver-filters 的
-// sync/filter 单一实现随之刷新）。判据取假（DoD）：关掉这个对照 ⇒ 源码变更后 driver 永不自愈 ⇒ 测试红。
-
-/** watch 的**种子**（相对 <root>/plugin/scripts/）：kind 入口 + 两 driver 共用、会独立于重启而变更的
- *  Layer 0/1a 模块。driver-filters.ts 是 AC-184 的根（sync/filter 单一实现）；driver-runtime.ts（kernel）
- *  与 driver-result/shared/config 同族——driver 启动时一次性 import，任一变更 ⇒ 常驻进程陈旧。
- *
- *  ⛔ 种子**不是**作用域的全部：真正的 watch 集是这些种子文件的 **import 传递闭包**（见
- *  `watchedModuleClosure`）。把清单当全集正是 gap-meta-watchedmax —— promotion-driver.ts import 的
- *  `needs-human-parking-recheck.ts` 不在任何手写名字里 ⇒ 20:29Z 的修复不推进 watch，18:51Z 起的 anchor
- *  继续跑 pre-fix 模块图并报 pre-fix 判词。种子保留的理由：它们同时是 `kernelSourceScriptsDir()` 的
- *  源树探针，且 anchor（宿主）自己不在任何 kind 入口的闭包里。 */
-const SHARED_SOURCE_FILES: readonly string[] = [
-  "driver-filters.ts",
-  "driver-runtime.ts",
-  "driver-result.ts",
-  "driver-shared.ts",
-  "driver-config.ts",
-  // AC-255（SPEC §7 阶段 C）：anchor 是收敛形态的**宿主**，它的源码推进必须同样触发自刷新
-  // （否则改 anchor 自己 = 改了没人重启 —— 与 AC-184 对其它内核文件的处理同形）。
-  "driver-anchor.ts",
-];
-
-/** 一个源文件里的**相对** import 说明符，三种写法都算：
- *    `import … from "spec"` / `export … from "spec"`（含多行）、副作用 `import "spec"`、动态 `import("spec")`。
- *  匹配在 `codeOnlyText` 的产物上做（注释已被空格遮蔽）——注释里提到 `from "./x.ts"` 不算该文件载入了 x
- *  （硬规则 2：按位置判定，不按关键词）。⚠️ 副作用 import 曾漏掉：夹具里 `import "./x.ts"` 被判成
- *  「无 import」⇒ 闭包只剩种子 ⇒ 判据仍红。 */
-const RELATIVE_IMPORT_RE = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+)["']/g;
-
-/** 读一个源文件的相对 import 说明符；文件缺失/读失败 ⇒ []（watch 是**观测**，⛔ 不因缺文件抛）。 */
-function relativeImportSpecifiers(absFile: string): string[] {
-  let text: string;
-  try {
-    text = fs.readFileSync(absFile, "utf8");
-  } catch {
-    return [];
-  }
-  const out: string[] = [];
-  for (const m of codeOnlyText(text).matchAll(RELATIVE_IMPORT_RE)) out.push(m[1]);
-  return out;
-}
-
-/** 把 import 说明符解析成盘上真实存在的模块文件；都不存在 ⇒ null。
- *  候选含 `.js`↔`.ts` 互换与 `index.*`：本仓源码写 `./x.ts`（type-stripping 直跑），但 TS ESM 惯用
- *  `./x.js` 指向源文件，两种拼法都不能静默漏掉。 */
-function resolveRelativeModule(fromAbs: string, spec: string): string | null {
-  const base = path.resolve(path.dirname(fromAbs), spec);
-  const candidates = [base];
-  if (/\.js$/i.test(base)) candidates.push(base.replace(/\.js$/i, ".ts"));
-  else if (/\.ts$/i.test(base)) candidates.push(base.replace(/\.ts$/i, ".js"));
-  else candidates.push(`${base}.ts`, `${base}.js`, path.join(base, "index.ts"), path.join(base, "index.js"));
-  for (const c of candidates) {
-    try {
-      if (fs.statSync(c).isFile()) return c;
-    } catch {
-      /* 试下一个候选 */
-    }
-  }
-  return null;
-}
-
-/** 种子文件的 **import 传递闭包**（相对 `scriptsDir`；`../` 形式原样保留 —— 跨树模块
- *  （`packages/quay/src/**`）同样是「该 kind 的循环载入的源码」，改它同样要求自刷新）。
- *  缺失的种子保留在结果里（stat 由 `watchedMax` 跳过），行为对「一个种子都没有」与旧实现逐字相同。 */
-function watchedModuleClosure(scriptsDir: string, seeds: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const queue: string[] = seeds.map((rel) => path.resolve(scriptsDir, rel));
-  const rels: string[] = [];
-  while (queue.length > 0) {
-    const abs = queue.pop() as string;
-    if (seen.has(abs)) continue;
-    seen.add(abs);
-    rels.push(path.relative(scriptsDir, abs));
-    for (const spec of relativeImportSpecifiers(abs)) {
-      const target = resolveRelativeModule(abs, spec);
-      if (target) queue.push(target);
-    }
-  }
-  return rels;
-}
-
-/** (scriptsDir, kind) → 闭包。**进程生存期内**不变：模块图就是进程启动时载入的那一份；任何 import
- *  变化都落在某个被监视文件上 ⇒ 推进 watch ⇒ 重启 ⇒ 新进程重算。⛔ 不用「目录 mtime / 在飞集合」之类
- *  的代理量做失效判定（硬规则 4b：由被测对象自己维护的量在它停摆时与「一切正常」同形）。 */
-const _watchedClosureCache = new Map<string, string[]>();
-
-/** 一个 kind 的 driver 进程须监视的源码文件（相对 `scriptsDir`）。
- *  - 省略 `scriptsDir` ⇒ 只返回**种子**（既有夹具/断言面的名字与含义不变）；
- *  - 给出 `scriptsDir` ⇒ 返回该目录下种子的 **import 传递闭包**（self-refresh 真正比较的集合）。 */
-export function watchedSourceFiles(kind: DriverKind, scriptsDir?: string): string[] {
-  const seeds = [DRIVER_KINDS[kind].driver, ...SHARED_SOURCE_FILES];
-  if (!scriptsDir) return [...seeds];
-  const key = `${path.resolve(scriptsDir)}\u0000${kind}`;
-  const cached = _watchedClosureCache.get(key);
-  if (cached) return cached;
-  const out = watchedModuleClosure(scriptsDir, seeds);
-  _watchedClosureCache.set(key, out);
-  return out;
-}
-
-/** 一个目录里被监视文件（该 kind 的模块图）的最新 mtime（mtimeMs 的 max）；一个都 stat 不到 ⇒ 0。 */
-function watchedMax(dir: string, kind: DriverKind): number {
-  let max = 0;
-  for (const rel of watchedSourceFiles(kind, dir)) {
-    try {
-      const st = fs.statSync(path.join(dir, rel));
-      if (st.mtimeMs > max) max = st.mtimeMs;
-    } catch { /* 缺失 → 跳过 */ }
-  }
-  return max;
-}
-
-// ── Layer 0 · 内核源树 / 源码监视三态（gap-ac259-frozen-reading-stale-staging-kernel）──────────────
-// 缺陷（2026-09-15 实测）：本仓库自宿主 anchor 的 cmdline 是
-//   <repo>/packages/quay/plugin/scripts/dist/driver-anchor.js __anchor --root <repo>
-// 而 `packages/quay/plugin/` 是 **pack-time 暂存快照**（`.gitignore` 忽略、`git ls-files` 0 条，由
-// `package.sh` 从 `<repo>/plugin/` 拷出），它的 `.ts` 源在 `<repo>/plugin/scripts/`。旧读法只看
-// `resolveKernelScriptsDir()`（= 那个 dist 目录，里面只有 `.js`）⇒ 每个被监视 `.ts` 都 stat 抛错 ⇒
-// `max` **恒 0** ⇒「源码从未推进」与「没有源码可推进」同形（硬规则 3b）⇒ 07:35 构建的 bundle 上跑着的
-// 内核永远不知道自己陈旧：10:17 落地的修复从未执行，且**重启也不换版本**（重启后仍是那个 dist 目录）。
-// ⛔ 这与「装好的 bundle 是静态的」不是一回事：装好的产物盘上**没有**源树（下面 fail-closed 返 null，
-// 行为与今天逐字相同）；暂存快照**有**源树，它只是从来没被看见过。
-
-/** 本内核所【构建自】的源树 scripts 目录；本内核自己就是源树 / 找不到源树 ⇒ null。
- *
- *  唯一候选：`<主检出>/<本内核 plugin 树同名>/scripts`。基准是**本内核自身安装位置**的主检出
- *  （`mainCheckoutRoot`，git 推导；非 git 夹具退回 `repoRoot` 的 bundle 形态判定），⛔ 不是 `--root`
- *  （工作区）——「把 quay 自己的资源拼在 target root 下」正是 AC-203 / gap-drivers-resolve-quay-scripts-
- *  under-project-root-not-plugin-root 的缺陷形。⛔ 布局段取**本内核 plugin 树的 basename**，不写死
- *  `"plugin"` 字面量：driver 域的布局锚点由 kernel-sibling-resolution-check 的 DRIVER-SCOPE 规则判红，
- *  且取 basename 对改名/打平后的布局同样成立。
- *  ⛔ fail-closed（宁可「看不见源树」= 今天的行为）：候选必须真的**是源树**（≥2 个被监视文件在位）且
- *  不是本内核自己的目录，否则 null —— 不把某个碰巧同名的目录当成源树。
- *  ⛔ 基准只用 `mainCheckoutRoot`（git 推导），⛔ **不用 `repoRoot`**：后者的兜底是 `process.cwd()`，
- *  于是一个从 quay 检出目录里起来的**装好的**内核会把 cwd 误当仓库根、把 `<cwd>/plugin/scripts` 当成
- *  自己的源树（硬规则 5b：一处成立不等于处处成立；宁可「看不见源树」= 今天的行为）。
- *  结果按**内核目录**记忆（内核的源树在一次进程生存期内不会搬家；`mainCheckoutRoot` 每次要 spawn git；
- *  按内核目录而非全局单值 ⇒ 同进程里换夹具/换内核目录仍各算各的）。 */
-const _kernelSourceScriptsDirCache = new Map<string, string | null>();
-export function kernelSourceScriptsDir(): string | null {
-  const dir = resolveKernelScriptsDir();
-  const cached = _kernelSourceScriptsDirCache.get(dir);
-  if (cached !== undefined) return cached;
-  const out = ((): string | null => {
-    // 本内核自己的目录里就有被监视源码 ⇒ 它跑在源树上，「源树」就是它自己（无镜像）。
-    if (SHARED_SOURCE_FILES.some((rel) => fs.existsSync(path.join(dir, rel)))) return null;
-    let root = "";
-    try { root = mainCheckoutRoot(dir); } catch { root = ""; }
-    if (!root || !fs.existsSync(root)) return null;
-    const cand = path.join(root, path.basename(resolveKernelPluginRoot()), "scripts");
-    if (path.resolve(cand) === path.resolve(dir)) return null;
-    const hits = SHARED_SOURCE_FILES.filter((rel) => fs.existsSync(path.join(cand, rel))).length;
-    return hits >= 2 ? cand : null;
-  })();
-  _kernelSourceScriptsDirCache.set(dir, out);
-  return out;
-}
-
-/** 被监视源码的解析结果（三态）。⛔ 存在的理由就是让「源码没推进」与「根本没有源码可推进 / 跑的是
- *  一份构建产物」在读数上**可区分**——此前两者共用那个恒 0 的 `max`。 */
-export interface SourceWatch {
-  /** watched   = 本内核目录里就能 stat 到被监视 `.ts`（dev 源树直跑的内核）；
-   *  mirror    = 本内核目录里一个都没有，但它的**源树**里有 ⇒ 本内核是一份**构建产物**
-   *              （dist bundle / 暂存拷贝），`dir`/`mtimeMs` 指向源树；
-   *  unwatched = 两处都没有（装好的产物：盘上没有源可推进）。 */
-  state: "watched" | "mirror" | "unwatched";
-  /** 实际求值的目录（本内核目录，或它的源树目录）。 */
-  dir: string;
-  /** 该目录里被监视 `.ts` 的最新 mtime（epoch ms）。unwatched ⇒ 0，由 `state` 区分取值含义。 */
-  mtimeMs: number;
-}
-
-/** 被监视源码的解析（`watched` / `mirror` / `unwatched`）。基准同 `sourceFilesMaxMtimeMs`（内核自身
- *  安装位置，⛔ 非 `--root`）。 */
-export function sourceWatch(root: string, kind: DriverKind): SourceWatch {
-  void root; // 参数保留（既有调用方/测试按 (root, kind) 传参）；基准是内核自身安装位置。
-  const dir = resolveKernelScriptsDir();
-  const own = watchedMax(dir, kind);
-  if (own > 0) return { state: "watched", dir, mtimeMs: own };
-  const src = kernelSourceScriptsDir();
-  if (src) return { state: "mirror", dir: src, mtimeMs: watchedMax(src, kind) };
-  return { state: "unwatched", dir, mtimeMs: 0 };
-}
-
-/** 被监视源码的最新 mtime（mtimeMs 的 max）。全部缺失/读失败 ⇒ 0。
- *  源码目录锚在本 kernel 自身安装位置（⛔ 非 root —— AC-203）；本内核自己目录里没有原始 `.ts` 时
- *  退回它的**源树**（见 `sourceWatch`）—— 跑在构建产物上的内核必须拿源树的 mtime 比，⛔ 不是恒 0。 */
-export function sourceFilesMaxMtimeMs(root: string, kind: DriverKind): number {
-  return sourceWatch(root, kind).mtimeMs;
-}
-
-/** 源码是否推进到 sinceMs 之后（任一被监视文件 mtimeMs > sinceMs ⇒ true）。纯函数，可单测。
- *  ⚠️ unwatched（无源可推进）⇒ 恒 false；调用方若要区分「未推进」与「无源」，读 `sourceWatch().state`。 */
-export function sourceChangedSince(root: string, kind: DriverKind, sinceMs: number): boolean {
-  return sourceFilesMaxMtimeMs(root, kind) > sinceMs;
-}
-
-// ── Layer 0 · supervisor 陈旧判定（gap-supervisor-never-self-refreshes-no-detector）────────────────
-// 源码自刷新（AC-184）住在 supervisor 的 sourceCheck 里，`:958` 杀的是 child——【只有 driver】，从不
-// 包括 supervisor 自己。supervisor 是常驻前台进程（runSupervisor `:967` 永不 resolve），它内存里的
-// kernel 是启动那一刻的版本、此后永不刷新；而 driver-runtime.ts 本身就在 SHARED_SOURCE_FILES 里——改它
-// 会重启 driver，却改不动持有该逻辑的 supervisor。两个后果：① 早于该功能启动的 supervisor 连刷新循环
-// 都没有 ⇒ 其 driver 永不自愈（实测 quality 跑 2 天 8 小时陈旧代码）；② supervisor 半边的任何改动对在跑
-// 的 supervisor 静默无效。本段新增一个【直接量】：supervisor 进程启动时刻 vs 被监视源码最新 mtime，
-// 陈旧即报进 aliveness()/status；读不到启动时刻 ⇒ not-evaluated（⛔ 与「新鲜」同形，硬规则 3b/4b）。
-
-/** 读 /proc/<pid>/stat 的 starttime（field 22，USER_HZ 时钟 tick 数，自 boot 起）。读失败/非负非法
- *  ⇒ null。偏移与 supervisor-observe.sh 的 stat_fields 一致：rfind(")") 后 split，fields[0]=state
- *  （field 3）… fields[19]=starttime（field 22）。 */
-function procStartTicks(pidOrSelf: number | "self"): number | null {
-  try {
-    const stat = fs.readFileSync(pidOrSelf === "self" ? "/proc/self/stat" : `/proc/${pidOrSelf}/stat`, "utf8");
-    const idx = stat.lastIndexOf(")");
-    if (idx < 0) return null;
-    const fields = stat.slice(idx + 2).trim().split(/\s+/);
-    const ticks = Number(fields[19]);
-    return Number.isFinite(ticks) && ticks >= 0 ? ticks : null;
-  } catch {
-    return null;
-  }
-}
-
-/** /proc/uptime 第一字段（系统 BOOTTIME 秒，float，亚秒精度）。读失败/非法 ⇒ null。 */
-function systemUptimeSeconds(): number | null {
-  try {
-    const n = Number(fs.readFileSync("/proc/uptime", "utf8").trim().split(/\s+/)[0]);
-    return Number.isFinite(n) && n >= 0 ? n : null;
-  } catch {
-    return null;
-  }
-}
-
-let _clkTck: number | null = null;
-
-/** sysconf(_SC_CLK_TCK)——USER_HZ，/proc/<pid>/stat starttime 的 tick 单位（tick/秒）。Node 无 sysconf
- *  绑定，从本进程自身 /proc/self/stat starttime 与 /proc/uptime 推导（两读数独立于任何目标 pid、都读
- *  宿主——⛔ 不写死宿主依赖字面量，硬规则 4 推论二）：selfTicks / (systemUptime − nodeUptime) = tick/秒。
- *  推导失败（/proc 缺失/进程初起 elapsed≤1s 噪声大）⇒ 回退 100（Linux x86_64/arm64 的 USER_HZ）。 */
-function clockTicksPerSecond(): number {
-  if (_clkTck !== null) return _clkTck;
-  try {
-    const selfTicks = procStartTicks("self");
-    const uptime = systemUptimeSeconds();
-    const elapsed = uptime != null ? uptime - process.uptime() : null; // boot → 本进程 exec 的秒数（按 kernel 时钟）
-    if (selfTicks !== null && elapsed != null && elapsed > 1) {
-      const clk = selfTicks / elapsed;
-      if (Number.isFinite(clk) && clk > 0) {
-        _clkTck = clk;
-        return clk;
-      }
-    }
-  } catch { /* fall through to fallback */ }
-  _clkTck = 100;
-  return _clkTck;
-}
-
-/** 进程启动时刻（epoch ms）。读不到 /proc 或 uptime ⇒ null（= not-evaluated，⛔ 不是「新鲜」）。
- *  ⛔ 不用 /proc/stat 的 btime（整数秒，丢掉 boot 的小数秒 ⇒ 进程启动时刻系统性偏早最多 ~1s，实测
- *  ~318ms，会把「刚启动的 supervisor」误判为陈旧——gap-supervisor-never-self-refreshes-no-detector）：
- *  改用 Date.now()（REALTIME 现在）− (uptime − starttime/CLK_TCK)（BOOTTIME 自进程启动以来经过的
- *  秒数），两者都有亚秒精度，⛔ 不引 btime 截断误差。 */
-export function procStartTimeMs(pid: number): number | null {
-  const ticks = procStartTicks(pid);
-  const uptime = systemUptimeSeconds();
-  if (ticks === null || uptime === null) return null;
-  const elapsedMs = (uptime - ticks / clockTicksPerSecond()) * 1000;
-  return Math.round(Date.now() - elapsedMs);
-}
-
-/** supervisor 陈旧判定结果。state=not-evaluated 表示读不到 supervisor 进程启动时刻（⛔ 与「新鲜」同形，
- *  硬规则 3b/4b——「跑着旧代码的 supervisor」与「健康 supervisor」必须在读数上可区分）。 */
-export interface SupervisorStaleness {
-  state: "fresh" | "stale" | "not-evaluated";
-  /** supervisor 进程启动时刻（epoch ms）；读不到 ⇒ null。 */
-  supervisorStartedAt: number | null;
-  /** 被监视源码最新 mtime（epoch ms；unwatched ⇒ 0，见 `sourceWatch`）。 */
-  sourceMtimeMs: number;
-  /** 被监视源码的解析态（gap-ac259-frozen-reading-stale-staging-kernel）：`watched`（本内核目录里
-   *  就有 .ts）/ `mirror`（本内核是构建产物，比的是它的**源树**）/ `unwatched`（盘上没有源可推进，
-   *  装好的产物）。⛔ 独立取值：`fresh` 在 `unwatched` 下说的是「无源可推进」、在 `watched`/`mirror`
-   *  下说的是「源码未推进」——两者必须可区分（硬规则 3b）。 */
-  sourceWatch: SourceWatch["state"];
-  /** 实际被求值的目录（`sourceWatch` 选中的那个；unwatched 时 = 本内核自己的目录）。 */
-  sourceWatchDir: string;
-}
-
-/** 判定一个 supervisor 是否陈旧：supervisor 启动时刻 vs 被监视源码最新 mtime。源码推进到启动时刻之后
- *  ⇒ stale（supervisor 内存里的 kernel 早于盘上源码，sourceCheck 只重启 driver、永远改不动它自己）。
- *  supervisor pid 缺失/已死/读不到启动时刻 ⇒ not-evaluated。
- *
- *  ⚠️ 对被监视源码的解析走 `sourceWatch`：本内核是**构建产物**（dist bundle / pack-time 暂存拷贝）时
- *  比的是它的**源树**的 mtime —— 这正是 2026-09-15 的缺陷形：暂存树里只有 `.js`，旧的「只看自己
- *  目录」读法恒得 0，于是跑在 07:35 bundle 上、而源树已在 10:17 前进的常驻内核被报 `fresh`
- *  （与「一切正常」同形）。`sourceWatch` 把该形态报成 `mirror` 并给出真读数 ⇒ 该内核报 **stale**。 */
-export function supervisorStaleness(
-  root: string,
-  kind: DriverKind,
-  supervisorPid: number | null,
-): SupervisorStaleness {
-  const watch = sourceWatch(root, kind);
-  const base = { sourceMtimeMs: watch.mtimeMs, sourceWatch: watch.state, sourceWatchDir: watch.dir };
-  if (supervisorPid === null || !pidAlive(supervisorPid)) {
-    return { state: "not-evaluated", supervisorStartedAt: null, ...base };
-  }
-  const supervisorStartedAt = procStartTimeMs(supervisorPid);
-  if (supervisorStartedAt === null) {
-    return { state: "not-evaluated", supervisorStartedAt: null, ...base };
-  }
-  return {
-    state: watch.mtimeMs > supervisorStartedAt ? "stale" : "fresh",
-    supervisorStartedAt,
-    ...base,
-  };
-}
 
 // ── Layer 0 · 已加载内核版本 vs 已安装版本（迁出到 driver-version-readings.ts）────────────────────
 // 整簇（PATH 命中版本 / .quay/plugin 指引链接版本 / cmdline→内核 probe / loaded-vs-installed 判定）
@@ -4969,164 +4224,6 @@ export async function runSupervisor(opts: SupervisorOptions): Promise<number> {
   return new Promise<number>(() => {});
 }
 
-/** driver pid 文件读数的**含义**由写者决定（唯一正本；⛔ 别在别处再描述一遍）。
- *  `true`  ⇒ 该 kind 的 driver 在【进入常驻循环后】自写自己的 pid（DRIVER_KINDS[*].pidSelf，
- *            写者 = 驱动）⇒ `aliveness().driverAlive` 读的是「驱动走到了自己的循环」= 直接量。
- *  `false` ⇒ 驱动不自写（worker 的 --pid-file 是 in-flight 文件，由 appendWorkerPid 逐 worker 追加），
- *            driver pid 文件仍由 supervisor 在 spawn 时写 ⇒ `driverAlive` 读的是「子进程此刻存在」
- *            = 代理量（含「刚 spawn、还没起来」与「马上要退」）。
- *  ⚠️ 已知残留（gap-driver-start-false-confirms-unsettled-driver AC4 枚举项）：`false` 这一支仍是
- *  代理量 ⇒ `start --kind worker` 的存活确认仍可能对「未就绪」的 worker 驱动误报 `started:`。
- *  修它需要 worker-driver.ts 自写 driver pid 文件（本任务的 ## Touches 只含 driver-runtime.ts /
- *  其测试 / 任务体 ⇒ 不在本次改动面内，如实登记为残留而非静默）。 */
-export function driverPidIsReadinessMarker(kind: DriverKind): boolean {
-  return DRIVER_KINDS[kind].pidSelf;
-}
-
-/** 派生一个 kind 的 { supervisor_alive, driver_alive, running, deaths }（status 与 liveness 共用）。
- *  `driverPid`/`driverAlive` = **承载该 kind 常驻循环的那个进程**：收敛形态（anchor 承载）下就是 anchor
- *  自己，旧形态下是 pid 载体指向的 driver 进程——两者的活性都是 `/proc` 直接量。
- *  （`driverPidIsReadinessMarker` 描述的是**旧形态**里 pid 载体的写者分工；收敛形态下那张文件可能不存在，
- *  见 `anchorHosts` 的注释。） */
-export function aliveness(root: string, kind: DriverKind): {
-  supervisorPid: number | null;
-  driverPid: number | null;
-  supervisorAlive: boolean;
-  driverAlive: boolean;
-  running: boolean;
-  deaths: string[];
-  /** supervisor 进程启动时刻（epoch ms）；读不到 ⇒ null（not-evaluated，⛔ 与「新鲜」同形）。 */
-  supervisorStartedAt: number | null;
-  /** supervisor 是否陈旧（其启动时刻早于被监视源码最新 mtime）。true=stale；false=fresh；null=
-   *  not-evaluated（supervisor 缺失/已死/读不到启动时刻）。 */
-  supervisorStale: boolean | null;
-  /** gap-ac259-frozen-reading-stale-staging-kernel：被监视源码的解析态（`watched` / `mirror` /
-   *  `unwatched`）。⛔ 独立取值：`supervisorStale=false` 在 `unwatched` 下说的是「盘上没有源可推进」、
-   *  在 `watched`/`mirror` 下说的是「源码没推进到启动时刻之后」——先读这个字段再解释 `supervisorStale`
-   *  （硬规则 3b：读不到输入不得与合格同形）。`mirror` 且 `supervisorStale=true` = **本内核跑的是
-   *  一份比源树旧的构建产物**（暂存 dist / pack-time 快照）——那是本任务的核心读数。 */
-  sourceWatch: SourceWatch["state"];
-  /** 实际被求值的目录（`sourceWatch` 选中的那个）。 */
-  sourceWatchDir: string;
-  /** AC-255：承载该 kind 常驻循环的宿主模型。`anchor` = 收敛形态（一个进程承载全部 kind 循环）；
-   *  `supervisor` = 旧的多进程形态。⛔ 两者必须不同形，否则「收敛了没」在读数上不可见。 */
-  host: "anchor" | "supervisor";
-  /** AC-255：anchor 进程 pid（无活 anchor ⇒ null）。 */
-  anchorPid: number | null;
-  /** gap-meta-anchorhosts：该 kind 的**轮心跳**读数（三态见 `KindHeartbeatReading`）。`running` 只在
-   *  `state === "stalled"` 时为 false —— 承载进程活着但循环不再推进时，⛔ 不得继续报 running:true。 */
-  heartbeat: KindHeartbeatReading;
-} {
-  const st = statePaths(root, kind);
-  const spidRaw = readPidFile(st.supervisorPidFile);
-  const dpidRaw = readPidFile(st.driverPidFile);
-  const supervisorPid = /^\d+$/.test(spidRaw) ? Number(spidRaw) : null;
-  const pidFilePid = /^\d+$/.test(dpidRaw) ? Number(dpidRaw) : null;
-  const supervisorAlive = supervisorPid != null && pidAlive(supervisorPid);
-  // AC-255（SPEC §7 阶段 C）：收敛后**没有 supervisor 进程**——该 kind 的常驻循环由 anchor 进程承载，
-  // `.quay/<prefix>.pid` 写的是 anchor 的 pid（六个 kind 同一个 pid）。此时 `running` 的直接量是
-  // 「承载进程活着 ∧ 该 kind 已被 anchor 接管」，⛔ 不是「supervisor ∧ driver 双活」（那会恒 false，
-  // 把收敛后的「在跑」读成「死了」——硬规则 3b 的镜像：读不懂输入 ⇒ 报了一个假死亡）。
-  const host = anchorHosts(root, kind);
-  const limitMs = kindSilenceMs();
-  // ── gap-meta-anchorhosts-2：托管关系的【第三条证据】────────────────────────────────────────────
-  // 现场（任务 Finding，meta-driver 机械采集 2026-12-18T05:00:10Z）：`drivers.promotion.running=false`，
-  // 而同一刻六个 kind 里五个的**自己的 round 载体**在 54–74s 前刚推进过（promotion 的 lastRoundOutcome
-  // 还是 verified）。`anchorHosts()` 的托管判据只有两条（回读面 `anchor.json` 点名 / 逐 kind pid 载体写着
-  // anchor 的 pid），而后者按它自己的注释**在收敛形态下本来就可能不存在** ⇒ 一个 live anchor **实际在
-  // 循环**、只是回读面没点名的 kind 被读成 `running:false` / `driver_alive:false`。
-  // ⇒「未按发布态托管」与「循环死了」在 handler-routing 轴上同形（硬规则 4b：代理量在停摆时恰好也
-  //   看不出停摆；硬规则 3b：读不懂输入 ⇒ 报了一个假死亡）。
-  // 第三条证据：**anchor 进程活着 ∧ 该 kind 自己的轮心跳在静默窗内推进过** ⇒ 它的循环确实在推进。
-  // 三处边界（缺一不可）：
-  //   · anchor 必须**活着**——`host.anchorPid` 只在 `pidAlive(anchor.pid)` 为真时非 null（/proc 直接量）；
-  //     anchor 死时**不**采信这条证据（负控制：新鲜载体也不能把推进归因给一个不存在的宿主）。
-  //   · 只读该 kind **自己的**轮载体里末条 round 的 `ts`（`roundHeartbeatProbe`；⛔ 不用 mtime——
-  //     `quality-round.jsonl` 有第二写者，见它的注释），并与看门狗**同一个**上限（`limitMs`）。
-  //   · 拿不到这个量（无载体 / 读不懂 / 无 ts / 判定关闭）⇒ **没有证据**（⛔ 不把「没输入」当「已推进」，
-  //     也⛔ 不把它当「已停摆」——那是把仪器的缺口伪装成 kind 的死亡，硬规则 3b）。
-  // ⛔ 不改 `anchorHosts()` 本身：它还决定 `stop` 的路由（`anchorOwns`），把「载体在推进」当成「anchor
-  //   拥有这个 kind」会让 stop 走 anchor 路径而不去杀一个仍在写的 legacy 循环——正是 `anchorOwns` 注释里
-  //   记录的孤儿事故形态。⇒ 只修**读数面**（本函数），不动控制面。
-  // ⛔ 若逐 kind pid 载体上写着**一个活着的、不是 anchor 的**进程，那就是「谁在跑」的直接反证 ⇒ 不采信
-  //   第三条证据（legacy→anchor 迁移期，旧的孤儿循环仍可能写同一个载体；`anchorOwns` 的注释记录了那次
-  //   四组 supervisor+driver 继续派发的事故）。此处只影响**读数面**，不改变 `anchorOwns` 的路由判断。
-  const legacyClaimant = pidFilePid !== null && pidFilePid !== host.anchorPid && pidAlive(pidFilePid);
-  let hosted = host.hosted;
-  if (!hosted && host.anchorPid !== null && !legacyClaimant) {
-    const progress = roundHeartbeatProbe(root, kind);
-    const silentMs = progress.lastTsMs === null ? null : Math.max(0, Date.now() - progress.lastTsMs);
-    if (limitMs > 0 && silentMs !== null && silentMs <= limitMs) hosted = true;
-  }
-  // **承载该 kind 常驻循环的进程**：anchor 承载时**就是 anchor 自己**（`host.anchorPid`），
-  // ⛔ 不是「pid 载体文件里碰巧写着谁」——那张文件是**循环的产物**，收敛形态下可能压根不存在（生产
-  // 实测 6 个 kind 里 5 个没有它，见 anchorHosts 的注释）。`driver_pid`/`driver_alive` 的语义是
-  // 「跑这个 kind 的进程是谁 / 它活着吗」，故收敛形态下报 anchor 的 pid 与活性——这也正是 driver-anchor
-  // 文档写死的载体约定（`.quay/<prefix>.pid` 六个文件一个 pid）。直接量：`pidAlive` 读 `/proc`。
-  // ⚠️ `gap-driver-status-misreports-anchor-hosted-kind-as-down` 的另一半：`packages/quay/src/cli/
-  //   server.ts` 用 `driver_alive !== 1` 判「这个 kind 的循环没在转」⇒ ⛔ 不能只修 `running` 而让
-  //   `driver_alive` 继续报 0（那只是把一个字段的假死搬到另一个字段）。
-  const driverPid = hosted ? host.anchorPid : pidFilePid;
-  const driverAlive = driverPid != null && pidAlive(driverPid);
-  // 「有没有一个活着的承载进程」—— 它**不是** `running`（见本函数末尾的心跳那一段）。
-  const hostAlive = hosted ? driverAlive : supervisorAlive && driverAlive;
-  const deaths: string[] = [];
-  if (!hosted) {
-    // supervisor 死：pid 文件在而进程不在。
-    if (supervisorPid != null && !supervisorAlive) deaths.push("supervisor_dead");
-    // 孤儿 driver：supervisor 死而 driver 进程还在 —— ⛔ 不算「在跑」（AC3(b)）。
-    if (!supervisorAlive && driverAlive) deaths.push("driver_orphaned");
-  } else if (supervisorPid != null) {
-    // anchor 承载 && 仍有 supervisor pid 文件 ⇒ 残留（阶段 C 已退役 supervisor）。如实报出，⛔ 不静默。
-    deaths.push("stale_supervisor_pidfile");
-  }
-  // driver 死：承载进程不在（收敛形态下 = anchor 不在，而 anchorHosts 已要求 anchor 活着 ⇒ 恒不触发；
-  // 旧形态下 = pid 载体指向一个死进程）。
-  if (driverPid != null && !driverAlive) deaths.push("driver_dead");
-  // supervisor 陈旧判定（gap-supervisor-never-self-refreshes-no-detector）：只对【活着】的 supervisor
-  // 有意义；缺失/已死/读不到启动时刻 ⇒ not-evaluated（null），⛔ 不与「新鲜」（false）同形。
-  // AC-255：anchor 承载时「宿主陈旧」判定的对象是 **anchor 进程**（supervisor 已退役）——同一个直接量
-  // （宿主启动时刻 vs 被监视源码 mtime），换的只是宿主的 pid 从哪来。
-  const hostPidForStaleness = hosted ? host.anchorPid : supervisorAlive ? supervisorPid : null;
-  const staleness = supervisorStaleness(root, kind, hostPidForStaleness);
-  // ── gap-meta-anchorhosts：`running` 的回答从「承载进程活着」变成「承载进程活着 ∧ 该 kind 的循环
-  // 还在推进」────────────────────────────────────────────────────────────────────────────────────
-  // 收敛形态下六个 kind 共用一个 anchor 进程 ⇒ 只看进程时，一个**已声明托管却不再推进**的 kind 循环
-  // 在每一层读数上都与健康同形（实测 `drivers.quality.running=true` 而它的 round 载体停在 23 天前）。
-  // 判据换成该 kind **自己的**轮心跳载体（三态见 `KindHeartbeatReading`），⛔ 不是「invoke 还没 settle」。
-  // ⚠️ 只有 `stalled` 会翻 `running`：`not-evaluated`（载体缺失/读不懂/观测窗不足/判定关闭）**不**改变
-  //   既有语义 —— 那会让「仪器没有输入」被伪装成「这个 kind 死了」（硬规则 3b 的镜像）。
-  // ⚠️ `driver_alive` 仍是**进程**那一半（`stop` 等「有没有东西可停」的判据用它，⛔ 不用 `running`）。
-  // 观测窗起点 = 宿主进程的启动时刻（`/proc`）；读不到时对 anchor 托管的 kind 回退到 `anchor.json`
-  // 的 `startedAt`（同一个事实的第二个载体），⛔ 不回退成「没有宿主」——那会把一次 /proc 读失败
-  // 报成 `no-host`。真的没有宿主（两处都读不到）⇒ `no-host`，那是**另一个**事实。
-  let heartbeatHostStartedAt = staleness.supervisorStartedAt;
-  if (heartbeatHostStartedAt === null && hosted) {
-    const anchorStart = readAnchorStart(root);
-    heartbeatHostStartedAt = anchorStart.evaluated ? anchorStart.started_at_ms : null;
-  }
-  const heartbeat = kindHeartbeat(root, kind, {
-    limitMs,
-    hostStartedAtMs: heartbeatHostStartedAt,
-  });
-  const running = hostAlive && heartbeat.state !== "stalled";
-  if (heartbeat.state === "stalled") deaths.push("kind_heartbeat_stalled");
-  return {
-    supervisorPid,
-    driverPid,
-    supervisorAlive,
-    driverAlive,
-    running,
-    deaths,
-    supervisorStartedAt: staleness.supervisorStartedAt,
-    supervisorStale: staleness.state === "stale" ? true : staleness.state === "fresh" ? false : null,
-    sourceWatch: staleness.sourceWatch,
-    sourceWatchDir: staleness.sourceWatchDir,
-    host: hosted ? "anchor" : "supervisor",
-    anchorPid: host.anchorPid,
-    heartbeat,
-  };
-}
 
 /** status 输出（JSON 与人类可读两态）。alive 与 running 同值（alive 是 AC139-3 字段名，running 保留
  *  backward compat）。carrier_path / carrier_records / last_record_ts / last_record_carrier 全部出自
@@ -5381,263 +4478,6 @@ export function livenessForKind(root: string, kind: DriverKind, json: boolean, o
   return a.deaths.length > 0 ? 1 : 0;
 }
 
-/** start 的【存活确认窗口】（秒，缺省值）。⚠️ 它不是「死亡判定窗」——窗口用尽只产出
- *  `start-pending`（第三种取值），死亡只在【决断信号】上判（见 startKind 的确认段注释）。 */
-const DEFAULT_CONFIRM_TIMEOUT_SECS = 30;
-/** 确认轮询间隔（ms）。轻量（读 pid 文件 + kill -0 判定），远小于窗口。 */
-const CONFIRM_POLL_MS = 250;
-
-/** 一个文件的末 N 行（报死因时贴出 supervisor 日志尾；读不到 ⇒ 空串，⛔ 不是「无死因」）。 */
-function fileTailLines(file: string, n = 8): string {
-  try {
-    return fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim() !== "").slice(-n).join("\n");
-  } catch {
-    return "";
-  }
-}
-
-// ── Layer 0 · anchor 承载 kind 的【循环代次】读数（gap-anchor-hosted-restart-false-negative-…）──────
-//
-// 缺陷（2026-10-20 第三方项目实测）：`restart --kind X` 的 stop 确认判据曾是
-// `aliveness(root, X).running`。收敛形态下那个量读的是**承载进程（anchor）**的活性——六个 kind 共享同
-// 一个进程，于是「X 的循环已经收尾、又因期望态被恢复而重新拉起」这件事在它上面**完全不可见**：
-// CLI 在 60s 窗口末尾报 `stop-failed` / `restart-aborted`，而同一份 `.quay/anchor.log` 里
-// `kind=X loop stopped` → `kind=X loop started` 只隔十几秒，且同刻 `quay driver start --kind X`
-// 报 `already-running`。⇒ 报告的结局与真实结局相反（硬规则 3b 的镜像：读不懂「循环 vs 承载进程」的
-// 区别 ⇒ 返回了一个与「没重起」同形的值）。
-//
-// 修法：判据换成**该 kind 自己的循环代次**——anchor 每写一行 `kind=<k> loop started`，代次 +1；
-// `loop stopped` 是旧代次结束的直接量。两者都由 anchor 自己 append 到 `.quay/anchor.log`，
-// ⛔ 不是本 CLI 维护的在飞集合（硬规则 4b：不用被测对象自己产生的量之外的自造代理）。
-//
-// ⚠️ 三态（硬规则 3b）：日志缺失 / 读不懂 ⇒ `evaluated:false` + 具名 reason，调用方**回退到旧判据**
-// （夹具与旧宿主没有 anchor.log）。⛔ 不把「读不懂」折成「已停止」——那会把一次真实的「停不掉」报成
-// `restarted-loop`（AC5 的反向控制正是这一支）。
-
-/** anchor.log 里该 kind 的一条循环生命周期事件。 */
-export interface AnchorLoopLifecycleEvent {
-  kind: DriverKind;
-  event: "started" | "stopped" | "returned";
-  /** `started` 行里 anchor 自报的 pid（其余事件为 null）。 */
-  pid: number | null;
-  /** 绝对行号（1-based）。增量读（`readAnchorLoopEventsSince`）的事件记 0（未定位绝对行号）。 */
-  line: number;
-  /** 截至本行（含）该 kind 的 `loop started` 累计次数 = **代次**（单调递增）。 */
-  generation: number;
-}
-
-/** 一份代次快照。`eof` = 快照时的日志字节数：增量读从它开始，⛔ 不从 0 重扫（500ms 级轮询的代价）。 */
-export type AnchorLoopLifecycleReading =
-  | { evaluated: true; generation: number; lastEvent: AnchorLoopLifecycleEvent | null; eof: number; logFile: string }
-  | { evaluated: false; reason: "missing" | "unreadable"; logFile: string };
-
-/** anchor 写 lifecycle 行的唯一格式（`driver-anchor.ts` 的 startKindTask）：
- *  `2026-10-20T06:27:52Z anchor: kind=quality loop stopped`
- *  `2026-10-20T06:27:52Z anchor: kind=quality loop returned code=0 after 498224423ms`
- *  `2026-10-20T06:28:08Z anchor: kind=quality loop started (pid=1376399)`
- *  ⛔ `returned` **不是**「已停止」：anchor 可以紧接着 respawn 同一 kind（§6.1 事件循环重启）。 */
-const ANCHOR_LOOP_LINE_RE = /^\S+ anchor: kind=([A-Za-z0-9_-]+) loop (started \(pid=(\d+)\)|stopped|returned code=-?\d+ after \d+ms)\s*$/;
-
-function parseAnchorLoopLine(line: string, kind: DriverKind): { event: "started" | "stopped" | "returned"; pid: number | null } | null {
-  const m = ANCHOR_LOOP_LINE_RE.exec(line);
-  if (!m || m[1] !== kind) return null;
-  if (m[2].startsWith("started")) return { event: "started", pid: m[3] !== undefined ? Number(m[3]) : null };
-  if (m[2] === "stopped") return { event: "stopped", pid: null };
-  return { event: "returned", pid: null };
-}
-
-/** 读**整个** anchor.log，返回该 kind 的最后一件事与累计代次（restart 的 before/after 用它：
- *  代次是绝对值，⛔ 不是「本进程见过的次数」）。 */
-export function readAnchorLoopLifecycle(root: string, kind: DriverKind): AnchorLoopLifecycleReading {
-  const logFile = anchorPaths(root).logFile;
-  let raw: string;
-  try {
-    raw = fs.readFileSync(logFile, "utf8");
-  } catch (e) {
-    // ⛔ 只有 ENOENT 是「不存在」；其余（EACCES / EISDIR / …）是读不成，各自具名（同 readAnchorStateDetailed）。
-    return { evaluated: false, reason: (e as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "unreadable", logFile };
-  }
-  let generation = 0;
-  let lastEvent: AnchorLoopLifecycleEvent | null = null;
-  const lines = raw.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const ev = parseAnchorLoopLine(lines[i], kind);
-    if (ev === null) continue;
-    if (ev.event === "started") generation += 1;
-    lastEvent = { kind, event: ev.event, pid: ev.pid, line: i + 1, generation };
-  }
-  return { evaluated: true, generation, lastEvent, eof: Buffer.byteLength(raw, "utf8"), logFile };
-}
-
-/** 只读 `[fromOffset, EOF)` 这一段（轮询用）。日志被截断/轮换（当前大小 < fromOffset）⇒ 具名
- *  `not-evaluated`：⛔ 不把「读不到增量」当成「没有新事件」（那会让一个重启被判成没发生）。 */
-export function readAnchorLoopEventsSince(
-  root: string,
-  kind: DriverKind,
-  fromOffset: number,
-): { evaluated: true; events: AnchorLoopLifecycleEvent[]; eof: number } | { evaluated: false; reason: "missing" | "unreadable" | "rotated"; logFile: string } {
-  const logFile = anchorPaths(root).logFile;
-  let size: number;
-  try {
-    size = fs.statSync(logFile).size;
-  } catch (e) {
-    return { evaluated: false, reason: (e as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "unreadable", logFile };
-  }
-  if (size < fromOffset) return { evaluated: false, reason: "rotated", logFile };
-  if (size === fromOffset) return { evaluated: true, events: [], eof: fromOffset };
-  const buf = Buffer.alloc(size - fromOffset);
-  let fd: number;
-  try {
-    fd = fs.openSync(logFile, "r");
-    try { fs.readSync(fd, buf, 0, buf.length, fromOffset); } finally { fs.closeSync(fd); }
-  } catch {
-    return { evaluated: false, reason: "unreadable", logFile };
-  }
-  const text = buf.toString("utf8");
-  // 只消费**完整行**：最后一段可能是正在写的那一行（appendFileSync 是单次 write，仍有读到的中间态）。
-  const nl = text.lastIndexOf("\n");
-  if (nl < 0) return { evaluated: true, events: [], eof: fromOffset };
-  const complete = text.slice(0, nl);
-  const eof = fromOffset + Buffer.byteLength(text.slice(0, nl + 1), "utf8");
-  const events: AnchorLoopLifecycleEvent[] = [];
-  for (const line of complete.split("\n")) {
-    const ev = parseAnchorLoopLine(line, kind);
-    if (ev !== null) events.push({ kind, event: ev.event, pid: ev.pid, line: 0, generation: 0 });
-  }
-  return { evaluated: true, events, eof };
-}
-
-/** 快照之后该 kind 的**循环状态增量**（⛔ 不是布尔，也不是「见到事件就算停」）。
- *
- *  · `unchanged`  —— 增量里没有 lifecycle 事件（旧代次仍在跑）；
- *  · `stopped`    —— **最后**一件事是 `loop stopped`（且其后没有 `loop started`）；
- *  · `restarted`  —— **最后**一件事是 `loop started`（旧代次已收尾**且**新一代已在跑）。
- *                   `stop` 与 `restart` 对这一态的解释不同 ⇒ 由调用方决定（见 `stopKindViaAnchor`），
- *                   ⛔ 不在这里替它们合并；
- *  · `returned`   —— 最后是 `loop returned`（anchor 可以 respawn 同一 kind，⛔ 不等于已停）；
- *  · `not-evaluated` —— 日志缺失/读不懂/被轮换。 */
-export type AnchorLoopDelta =
-  | { state: "unchanged" | "stopped" | "restarted" | "returned" }
-  | { state: "not-evaluated"; reason: "missing" | "unreadable" | "rotated" };
-
-/** 读 `[pre.eof, EOF)` 并回答「**最后**发生的是哪一件事」。看最后一件而不是「有没有出现过
- *  stopped」是必须的：`loop stopped` 之后 anchor 可能立刻 respawn（`loop started`），此时协议上
- *  该 kind **正在跑**——只匹配 `stopped` 会让 `stop --kind X` 把一个正在跑的循环报成已停。 */
-export function readAnchorLoopDelta(root: string, kind: DriverKind, pre: AnchorLoopLifecycleReading): AnchorLoopDelta {
-  if (!pre.evaluated) return { state: "not-evaluated", reason: pre.reason };
-  const tail = readAnchorLoopEventsSince(root, kind, pre.eof);
-  if (!tail.evaluated) return { state: "not-evaluated", reason: tail.reason };
-  const last = tail.events.length > 0 ? tail.events[tail.events.length - 1] : null;
-  if (last !== null) {
-    if (last.event === "stopped") return { state: "stopped" };
-    if (last.event === "started") return { state: "restarted" };
-    return { state: "returned" };
-  }
-  // 增量里没有 lifecycle 事件 ⇒ 唯一能让「承载进程不在了」成为直接量的是 /proc（硬规则 4b）。
-  const anchorPid = readAnchorPid(root);
-  if (anchorPid === null || !pidAlive(anchorPid)) return { state: "stopped" };
-  return { state: "unchanged" };
-}
-
-/** 该 kind 的**旧循环代次**是否已在快照之后结束：`loop stopped`（旧代次收尾的直接量）或
- *  `loop started`（新代次已起 ⇒ 旧代次必已收尾）。
- *
- *  ⛔ 三态不是布尔：
- *   · `stopped`       —— 有直接量（或 anchor 进程已不在 ⇒ 它承载的循环全部结束）；
- *   · `running`       —— 增量窗口里没有 lifecycle 事件（或只见到 `returned`——anchor 还可以 respawn），
- *                        且 anchor 仍活着；
- *   · `not-evaluated` —— anchor.log 缺失/读不懂/被轮换 ⇒ 调用方**回退到旧判据**（夹具形态），
- *                        ⛔ 不折成 `stopped`（那会把「停不掉」报成重启成功，AC5 的反向控制）。 */
-export function anchorLoopStoppedSince(
-  root: string,
-  kind: DriverKind,
-  pre: AnchorLoopLifecycleReading,
-): "stopped" | "running" | "not-evaluated" {
-  const d = readAnchorLoopDelta(root, kind, pre);
-  if (d.state === "not-evaluated") return "not-evaluated";
-  return d.state === "stopped" || d.state === "restarted" ? "stopped" : "running";
-}
-
-/** 存活确认的判决（⛔ 三态不是布尔——硬规则 3b：「查过且起来了」与「查不成/还没起来」必须不同形）。
- *  `confirmed` = supervisor 活 ∧ **driver 已就绪**（见下）且该读数被【连续两次】轮询都读到；
- *  `dead` = 决断信号（supervisor 已退出且无 driver）；`pending` = 窗口用尽而 supervisor 仍活
- *  （慢启动 / 崩溃-重拉循环）。
- *
- *  ⚠️「driver 已就绪」的定义是这条判据的**全部要害**（gap-driver-start-false-confirms-unsettled-driver）：
- *  pidSelf 类 kind 的就绪标记由**驱动自己在进入常驻循环后写**（driverPidIsReadinessMarker）⇒ 与宿主
- *  负载无关。⛔ 曾经的定义是「driver pid 文件在 ∧ 该进程存在 ≥250ms」——而 supervisor 在 spawn 时替
- *  驱动预写了那个文件 ⇒ 「文件在」只等于「spawn 过」。`CONFIRM_POLL_MS` 是个**定值**，其合理性依赖
- *  「进程从 spawn 到就绪的延迟 < 250ms」这个**宿主性质**（硬规则 4 推论二）⇒ 套件级并发把 node 启动
- *  推到 >250ms 后，守卫不再区分「起来了」与「刚 spawn 出来、活 600ms 就 exit(1)」，回到「报成功但
- *  实际死亡」。实测：boot ~50ms ⇒ `start-pending`+rc1（5/5）；boot ~600ms ⇒ `started:`+rc0（误报）。 */
-export type ConfirmVerdict = "confirmed" | "dead" | "pending";
-
-export interface ConfirmResult {
-  verdict: ConfirmVerdict;
-  driverPid: number | null;
-  supervisorAlive: boolean;
-  driverAlive: boolean;
-  elapsedMs: number;
-}
-
-/** 等 driver 被确认存活（start 的【唯一】确认实现；spawn 路径与 already-running 路径共用，⛔ 不写两份）。
- *  `supervisorGone` = supervisor 是否已不在（决断信号），由调用方给：spawn 路径用 spawn 句柄的 exit
- *  事件（⛔ 不用 pidAlive——未 reap 的子进程是可 signal 的僵尸，见 startKind 注释）；already-running
- *  路径用 `pidAlive(pid)`（那个进程不是我们的子进程，无僵尸问题）。 */
-async function awaitDriverConfirmation(
-  root: string,
-  kind: DriverKind,
-  opts: { supervisorGone: () => boolean; confirmSecs: number },
-): Promise<ConfirmResult> {
-  const confirmStartedAt = Date.now();
-  const deadline = confirmStartedAt + Math.max(0, opts.confirmSecs) * 1000;
-  // 就绪判据 = `aliveness()` 的双活读数。它的**含义**由 driver pid 文件的写者决定，见
-  // driverPidIsReadinessMarker：pidSelf 类是驱动自写的就绪标记（直接量，与负载无关）；worker 仍是
-  // 「子进程存在」（代理量，残留见该函数的注释）。⛔ 本函数不再自己承担「分开起来了与刚 spawn 出来」
-  // 这件事 —— 那件事的可靠实现是【让驱动自己写】，「等一个定值时长」做不到（硬规则 4 推论二）。
-  //
-  // 稳定判据：就绪读数必须被【连续两次】轮询都读到（`firstAliveAt` 起算 ≥ 一个轮询间隔）。⚠️ 它现在
-  // 只承担**去抖**（挡住「写完就绪标记的同一瞬间就死了」这种单次采样噪声），⛔ 不再承担就绪判别 ——
-  // 所以 `CONFIRM_POLL_MS` 的取值（250ms）不再影响正确性，只影响确认耗时；把它调大调小都不会让
-  // 「未就绪」变成「已就绪」。⛔ 它也只推迟确认、不产生假死（慢启动照样在窗口内确认）。
-  const settleMs = CONFIRM_POLL_MS;
-  let firstAliveAt = 0;
-  for (;;) {
-    const a = aliveness(root, kind);
-    if (a.supervisorAlive && a.driverAlive) {
-      if (firstAliveAt === 0) firstAliveAt = Date.now();
-      if (Date.now() - firstAliveAt >= settleMs) {
-        return { verdict: "confirmed", driverPid: a.driverPid, supervisorAlive: true, driverAlive: true, elapsedMs: Date.now() - confirmStartedAt };
-      }
-    } else {
-      firstAliveAt = 0;
-    }
-    if (opts.supervisorGone() && !a.driverAlive) {
-      return { verdict: "dead", driverPid: a.driverPid, supervisorAlive: a.supervisorAlive, driverAlive: a.driverAlive, elapsedMs: Date.now() - confirmStartedAt };
-    }
-    if (Date.now() >= deadline) {
-      return { verdict: "pending", driverPid: a.driverPid, supervisorAlive: a.supervisorAlive, driverAlive: a.driverAlive, elapsedMs: Date.now() - confirmStartedAt };
-    }
-    await sleep(CONFIRM_POLL_MS);
-  }
-}
-
-/** 把「未确认存活」如实报出（⛔ 不静默、⛔ 不与已确认同形）：死/未确认两种取值 + supervisor 日志尾
- *  （死因在那里；⛔ 日志读不到时要说明「这不等于无死因」）。 */
-function reportUnconfirmed(root: string, kind: DriverKind, v: ConfirmResult, confirmSecs: number, err: (s: string) => void): void {
-  const st = statePaths(root, kind);
-  const tail = fileTailLines(st.supervisorLog);
-  if (v.verdict === "dead") {
-    err(`start-failed: kind=${kind} — supervisor 已退出且无 driver 存活（elapsed_ms=${v.elapsedMs}）。死因（${st.supervisorLog} 尾）:\n`);
-  } else {
-    err(
-      `start-pending: kind=${kind} — 确认窗口 ${confirmSecs}s 用尽，driver 未被确认存活` +
-      `（supervisor alive=${v.supervisorAlive ? 1 : 0}，driver pid=${v.driverPid ?? "none"} alive=${v.driverAlive ? 1 : 0}，elapsed_ms=${v.elapsedMs}）。` +
-      `⛔ 这不是死亡判定（慢启动 / 驱动崩溃-重拉循环与此同形）；复读用 quay driver status --kind ${kind}。日志尾:\n`,
-    );
-  }
-  err(tail ? `${tail}\n` : "(supervisor 日志为空/读不到 —— ⛔ 这不等于「无死因」)\n");
-}
 
 /** start：无活 supervisor ⇒ 清孤儿驱动、spawn detached supervisor（setsid+nohup 等价）、**确认 driver
  *  真的活了**才报成功。有活 supervisor ⇒ already-running（⛔ 但同样要确认 driver 真活）。
@@ -5735,125 +4575,6 @@ async function startKindViaAnchor(
   }
 }
 
-/** The doc-branch ACTIVATION preflight — the OWNER the standing invariant never had.
- *
- *  WHY IT IS HERE (`gap-driver-activation-establish-doc-branch-invariant`): the doc-branch invariant
- *  (`core/branch-model.ts checkDocBranchInvariant`) was called only by `quay init`. A project whose
- *  first commit landed AFTER init's declined auto-commit kept sitting on `develop` with no doc branch,
- *  and nothing re-judged it. The consequence is structural, not cosmetic: fan-in runs from the main
- *  checkout and picks `merge` vs `push` mode by whether the current branch IS `develop`
- *  (`fan-in/ff-merge.ts:1029`); `merge` mode must pass `cleanTreeCheck` (`:1035`), so ONE untracked
- *  file blocks EVERY landable task (measured 2026-12-17 on a third-party project: two tasks refused at
- *  `ff` for a single `?? test/p0/domain-config.mjs` until a human ran `git checkout -b author`).
- *
- *  start/resume/restart share `requireFastActivationSafety` — the moment "the loop is about to start
- *  and fan-in may happen", so an already-initialised project is repaired by a single restart. On the
- *  "checkout on the baseline, no doc branch" state, `ensureDocBranch` is a same-commit
- *  `git checkout -b`: zero tree difference, no uncommitted work lost.
- *
- *  ⛔ NOT a second judgment: the name comes from the ONE resolver (`resolveDocBranchName`) and the
- *  state from the ONE invariant (`checkDocBranchInvariant`); this function only decides what
- *  ACTIVATION does with each state. ⛔ No name literal is spelled here (`target-identity-literal-check`).
- *  ⛔ It does not loosen `cleanTreeCheck`, change fan-in's merge/push choice, or add an untracked-file
- *  veto (the fast-safety gate's existing boundary is unchanged).
- *
- *  Five states, each its own answer (hard rule 3b — a withheld verdict must not look like a pass):
- *   satisfied            → `independent/noop`, nothing moved.
- *   violated             → `ensureDocBranch` establishes/switches. `blocked`/`failed` REFUSE the
- *                          activation (remedy surfaced); `unreadable` is reported, not blocking.
- *   pending              → reported, NOT blocking (zero commits: no branch can be forked yet).
- *   not-evaluated        → reported, NOT blocking (detached HEAD / non-git / no name supplied).
- *   behind               → reported, NOT blocking: the checkout is already ON the doc branch, so
- *                          fan-in takes the push path and the clean-tree hazard is absent. ⛔ HEAD is
- *                          not moved here — fast-forwarding a doc branch is `quay init`'s decision.
- */
-function requireDocBranchActivation(
-  root: string,
-  action: "start" | "resume" | "restart",
-  out: (s: string) => void,
-  err: (s: string) => void,
-): boolean {
-  const name = resolveDocBranchName(root);
-  const reading = checkDocBranchInvariant(root, { name });
-
-  if (reading.state === "satisfied") {
-    out(`doc-branch-activation: independent/noop — ${reading.detail}\n`);
-    return true;
-  }
-  if (reading.state === "pending" || reading.state === "not-evaluated" || reading.state === "behind") {
-    // Withheld / non-blocking verdicts are REPORTED verbatim: "I could not judge" and "you are behind"
-    // are distinct from both "satisfied" and "the hazard exists".
-    out(`doc-branch-activation: ${reading.state} (reason: ${reading.reason}) — ${reading.detail}\n`);
-    if (reading.remedy) out(`doc-branch-activation: remedy: ${reading.remedy}\n`);
-    return true;
-  }
-
-  // violated: the main checkout sits ON the landing baseline. Act through the ONE judgment.
-  const fixed = ensureDocBranch(root, { name });
-  if (fixed.ok === false) {
-    err(
-      `quay driver: refusing ${action}; the doc-branch invariant is violated and could not be repaired — ` +
-        `the main checkout is on the landing baseline '${reading.baseline}', so human edits and the driver's ` +
-        `commits would share one branch and one git index (fan-in would also be forced into merge mode):\n` +
-        `  - ${fixed.detail}\n` +
-        (reading.remedy ? `  remedy: ${reading.remedy}\n` : ""),
-    );
-    return false;
-  }
-  if (fixed.notEvaluated === true) {
-    out(`doc-branch-activation: not-evaluated (reason: unreadable) — ${fixed.detail}\n`);
-    return true;
-  }
-  out(
-    `main checkout: ${reading.checkedOut ?? "(no branch)"} -> ${fixed.name} ` +
-      `(${fixed.action}${fixed.sha ? ` at ${fixed.sha.slice(0, 8)}` : ""})\n`,
-  );
-  return true;
-}
-
-/** Fast, shared safety check for lifecycle transitions that activate a kind (start/resume/restart).
- *
- *  This is deliberately NOT the exp5 readiness suite: no full test suite, load-bearing audit, generic
- *  health inventory, or untracked-file veto. It checks only shared Git invariants whose violation can
- *  make an activation unsafe: the root is the primary checkout, no merge/conflict is in progress, and
- *  tracked files/index are clean. A non-Git consumer workspace gets an explicit not-applicable result;
- *  once Git metadata exists, unreadable checks fail closed. Run-specific diagnostics stay outside this
- *  common transition guard, so an operator can choose them for a particular halt reason.
- *
- *  After those pass, the doc-branch ACTIVATION preflight runs (`requireDocBranchActivation`): the same
- *  "activation is about to make fan-in reachable" moment is the invariant's last chance to be
- *  established before fan-in's merge mode starts refusing lands for a dirty main checkout.
- */
-function requireFastActivationSafety(
-  root: string,
-  action: "start" | "resume" | "restart",
-  err: (s: string) => void,
-  out: (s: string) => void,
-): boolean {
-  const check = checkFastActivationSafety(root);
-  if (!check.ok) {
-    err(`quay driver: refusing ${action}; shared fast safety check blocked activation:\n` +
-      check.reasons.map((reason) => `  - ${reason}`).join("\n") + "\n");
-    return false;
-  }
-  if (check.state === "not-applicable") {
-    err(`quay driver: shared fast safety check not-applicable for ${action}: ${check.reasons.join("; ")}\n`);
-  }
-  return requireDocBranchActivation(root, action, out, err);
-}
-
-/** start/restart 共用的启动参数面（`quay driver start --kind X --cap …` 的透传面）。
- *  提成具名类型是 `restartKind` 需要 `StartOptions & StopOptions` 的结果——⛔ 语义未变。 */
-export interface StartOptions {
-  cap?: string;
-  interval?: string;
-  reconcileInterval?: string;
-  restartDelaySecs: number;
-  runId?: string;
-  confirmTimeoutSecs?: number;
-  /** 启动环境冒烟的预算（ms，测试缝）。⛔ 缺省 = ENVIRONMENT_SMOKE_TIMEOUT_MS（生产值）。 */
-  smokeTimeoutMs?: number;
-}
 
 export async function startKind(
   root: string,
@@ -6003,421 +4724,6 @@ export async function startKind(
   return 1;
 }
 
-/** 读该 kind 的**【旧形态】两张 pid 载体**（supervisor / driver）并解析成 pid。
- *  ⛔ 本函数**不读 in-flight 载体**：worker 的在飞子进程是独立 OS 进程，`stop` 的语义是「杀调度者，
- *  ⛔ 不是在跑的工作」（SPEC §6.9 不变式 3）——凡是拆除旧 pair 的路径都必须守着这一条。 */
-export function legacyCarrierPids(root: string, kind: DriverKind): { supervisorPid: number | null; driverPid: number | null } {
-  const st = statePaths(root, kind);
-  const sup = readPidFile(st.supervisorPidFile);
-  const drv = readPidFile(st.driverPidFile);
-  return {
-    supervisorPid: /^\d+$/.test(sup) ? Number(sup) : null,
-    driverPid: /^\d+$/.test(drv) ? Number(drv) : null,
-  };
-}
-
-/** 该 kind 是否由 anchor 形态拥有（决定 stop 走哪条路）。**三态判据**：
- *  ① driver pid 文件已被 anchor 接管 ⇒ 是；
- *  ② workspace 已声明 anchor 期望态（`.quay/anchor-desired.json` 存在）**且盘上没有任何活着的
- *     【旧形态】进程**（supervisor 载体、或一个不是 anchor 自己的 driver 载体）⇒ 是
- *     （anchor 可能正崩在重拉间隙，此时仍走 anchor 路径——⛔ 不因「anchor 恰好死了」就回落到杀 supervisor）；
- *  ③ 其余 ⇒ 否（旧多进程 supervisor 形态，或旧形态的孤儿 driver）。
- *  ⛔ 「读不懂期望态」（文件在但 JSON 坏）由 readDesired 返回 null 表达 ⇒ 落 ③，与本函数的语义一致。
- *
- *  ⚠️ ② 里「**不是 anchor 自己的** driver 载体」这一条是
- *  `gap-driver-restart-unreliable-legacy-to-anchor-migration` 的根因修复点，⛔ 不是修饰：旧实现只看
- *  supervisor 载体，于是「期望态文件存在（**任意一个** kind 已经迁移过就会存在）∧ 没有活 supervisor
- *  载体」被当作「anchor 所有这个 kind」。legacy→anchor 迁移期恰好常处于这个形状（旧的 supervisor 先
- *  退出、它的 driver 还活着，或那两张载体已被上一次拆除删掉）⇒ `stop --kind X` 走 anchor 路径，
- *  而 anchor 路径**一个信号都不发给遗留 pid**、只把两张载体删掉 ⇒ 活着的旧 loop 变成盘上不可见的孤儿，
- *  与新的 anchor loop 同时派发（生产实测：四组 supervisor+driver 在 restart 返回 60s 后仍活，`goal`
- *  的旧进程 8 分钟以上仍在写同一个 `goal-round.jsonl`）。
- *  ⇒ 判据必须问「**盘上还有没有活着的旧形态进程**」，⛔ 不能问「有没有活 supervisor 载体」
- *  （载体是**循环的产物**，会在拆除/收尾时被删——同 `anchorHosts` 的注释）。 */
-function anchorOwns(root: string, kind: DriverKind): boolean {
-  if (anchorHosts(root, kind).hosted) return true;
-  if (readDesired(root) === null) return false;
-  const anchorPid = readAnchorPid(root);
-  const { supervisorPid, driverPid } = legacyCarrierPids(root, kind);
-  if (supervisorPid !== null && pidAlive(supervisorPid)) return false;
-  if (driverPid !== null && driverPid !== anchorPid && pidAlive(driverPid)) return false;
-  return true;
-}
-
-/** 停动词的**测试缝 + 生产缺省**参数（⛔ 缺省值就是生产值——见 driver-anchor 的 `reconcileMs` 等
- *  同名手法；测试用它把「宽限」压到毫秒级，⛔ 不改生产节奏）。 */
-export interface StopOptions {
-  /** 旧 pair 的 SIGTERM 宽限（缺省 10000 = 既有 `stop` 的 20×500ms，⛔ 不是新阈值）。 */
-  legacyGraceMs?: number;
-  /** SIGKILL 之后的确认窗口（缺省 2000）：杀完要**回读确认**，⛔ 不假设 SIGKILL 必然生效。 */
-  legacyKillWaitMs?: number;
-  /** 等 anchor 承载的该 kind 循环收尾的窗口（缺省 60000 = 既有值）。 */
-  stopTimeoutMs?: number;
-  /** 等 anchor 自身退出的确认窗口（缺省 30000 = 既有值）。 */
-  anchorExitMs?: number;
-  /** 停机**失败**时把该 kind 放回期望态（`restart --kind X` 的中止半边，见 `restartKind` 的 WHY）。
-   *  ⛔ 缺省 false：`stop --kind X`（意图就是「X 该停」）**保持**现有语义（移出期望态 + 落停机记录），
-   *  只有 `restart` 才置 true。 */
-  restoreDesiredOnFailure?: boolean;
-  /** 停机前的**循环代次快照**（`anchorLoopStoppedSince` 的 `pre`）。`restart` 在调用 `stopKind` 之前
-   *  取一次并传进来，使「stop 的确认判据」与「restart 的 before/after 代次」用**同一份**快照
-   *  （硬规则 5b：同一个事实不在两个函数里各读一次）。缺省 ⇒ `stopKindViaAnchor` 现读一次。 */
-  lifecycleStart?: AnchorLoopLifecycleReading;
-}
-
-const LEGACY_STOP_GRACE_MS = 10_000;
-const LEGACY_STOP_POLL_MS = 250;
-const LEGACY_KILL_WAIT_MS = 2_000;
-const ANCHOR_LOOP_STOP_TIMEOUT_MS = 60_000;
-const ANCHOR_EXIT_WAIT_MS = 30_000;
-
-/** 拆除旧 pair 的**判别式结果**（⛔ 不是布尔）——「停掉了」/「本来就没跑」/「停不掉」三者必须
- *  不同形（硬规则 3b；同族先例 `start-drivers.ts` 的 `stopServeHost`：could-not-stop 永不报成
- *  stopped）。`still-running` 那一支的调用方**必须**把它当失败上报，⛔ 不得继续 start。 */
-export interface LegacyStopResult {
-  state: "stopped" | "not-running" | "still-running";
-  /** 本次拆除中送过信号的 pid（含旧 supervisor 在期间**重拉出来的新** driver pid）。 */
-  signalled: number[];
-  /** `still-running` 时到点仍活着的 pid。 */
-  remaining: number[];
-}
-
-/** 拆除该 kind 的**旧形态 supervisor+driver pair**（阶段 C 之前的多进程形态）。
- *
- *  与旧 `stopKind` legacy 分支的三点差别，逐条都是本任务要修的可靠性缺陷：
- *   ① **每轮重读载体**（旧实现只在入口快照一次）⇒ 旧 supervisor 在宽限内重拉出来的**新** driver
- *      pid 会被看见并一起停掉；旧实现看不见它，于是「命令返回了、新 driver 还活着」——正是
- *      「报成功但旧进程树没退出」的直接成因。
- *   ② **SIGKILL 之后回读确认**（旧实现杀完即 `return 0`，⛔ 不验证）⇒ 返回值从此承载真实结论；
- *      杀不掉时返回 `still-running` + pid 清单，⛔ 不假装 `stopped`。
- *   ③ **确认不在之前不摘载体**（旧实现在没把握时照样删两张 pid 文件）⇒ 一个活着的进程不会因为
- *      记录被删而变成盘上不可见的孤儿（这正是生产里 8 分钟以上的 `goal` 旧进程的成因）。
- *
- *  ⛔ 信号只发给**本函数观察到的 carrier pid**：不扫 `/proc`、不按名字匹配、**从不碰 in-flight 载体**
- *  ⇒ worker 的在飞子进程（独立 OS 进程）在任何分支下都不受影响（SPEC §6.9 不变式 3，AC5）。
- *  `excludePid` 用于 anchor 承载路径：收敛形态下 `pidSelf=false` 的 worker 其 driver 载体里写的
- *  **就是 anchor 自己的 pid**，那不是遗留进程（⛔ 不排除它就会把 anchor 自己 SIGTERM 掉）。 */
-export async function stopLegacyPair(
-  root: string,
-  kind: DriverKind,
-  opts: {
-    graceMs?: number;
-    killWaitMs?: number;
-    excludePid?: number | null;
-    /** 测试缝：发信号的实现（缺省 `process.kill`）。存在的理由和 `invokeKind` / `maxReconcilePasses`
-     *  一样——`still-running` 那一支在真实 OS 上**不可确定地制造**（SIGKILL 杀不掉一个普通进程），
-     *  而「停不掉」必须与「停掉了」不同形是这个修复的核心契约之一 ⇒ 它不能被留成一条没测过的分支。 */
-    signalFn?: (pid: number, sig: "SIGTERM" | "SIGKILL") => void;
-  } = {},
-): Promise<LegacyStopResult> {
-  const st = statePaths(root, kind);
-  const graceMs = Math.max(0, opts.graceMs ?? LEGACY_STOP_GRACE_MS);
-  const killWaitMs = Math.max(0, opts.killWaitMs ?? LEGACY_KILL_WAIT_MS);
-  const excludePid = opts.excludePid ?? null;
-  const signalFn = opts.signalFn ?? ((pid: number, sig: "SIGTERM" | "SIGKILL") => { process.kill(pid, sig); });
-  // stop sentinel：让还活着的旧 supervisor 在它的 child 退出时**退出**而不是重拉（与旧 stop 逐字同）。
-  try { fs.writeFileSync(st.stopSentinel, "\n", "utf8"); } catch { /* ignore */ }
-
-  // `seen` 只增不减：一个 pid 一旦在**载体里出现过**就一直是本函数的目标，即使那张载体随后被删
-  // （载体被删而进程还活着，正是本任务要覆盖的形状）。每轮重读载体 ⇒ 重拉出的新 pid 也进 seen。
-  const seen = new Set<number>();
-  const signalled: number[] = [];
-  const refresh = (): number[] => {
-    const { supervisorPid, driverPid } = legacyCarrierPids(root, kind);
-    for (const p of [supervisorPid, driverPid]) if (p !== null && p !== excludePid) seen.add(p);
-    return [...seen].filter((p) => pidAlive(p));
-  };
-  const deadline = Date.now() + graceMs;
-  for (;;) {
-    const live = refresh();
-    if (live.length === 0) break;
-    for (const p of live) {
-      if (signalled.includes(p)) continue;
-      try { signalFn(p, "SIGTERM"); signalled.push(p); } catch { /* already gone */ }
-    }
-    if (Date.now() >= deadline) break;
-    await sleep(LEGACY_STOP_POLL_MS);
-  }
-  // 到点仍在 ⇒ **确定性升级** SIGKILL（⛔ 只针对本函数观察到的 carrier pid）。
-  let remaining = refresh();
-  if (remaining.length > 0) {
-    for (const p of remaining) { try { signalFn(p, "SIGKILL"); } catch { /* already gone */ } }
-    await sleep(killWaitMs);
-    remaining = refresh();
-  }
-  if (remaining.length > 0) {
-    // ⛔ 载体**刻意保留**：这是一个活进程在盘上唯一的记录（`anchorOwns` 也靠它把下一次 stop 引回
-    // legacy 路径）。删了它 = 下一次 restart 起第二个 loop 而没有任何东西记得第一个还在。
-    return { state: "still-running", signalled, remaining };
-  }
-  // 确认不在 ⇒ 摘载体（死 pid 会让「已经停了」与「在跑」同形，硬规则 3b）。
-  // ⛔ 但**任何指向活进程的载体都不摘**——包括写着 anchor 自己 pid 的那张（收敛形态下 worker 的
-  // driver 载体由 anchor 写、pidSelf 类 kind 由跑在 anchor 里的驱动写）：本函数只负责**遗留**进程，
-  // 它没有资格判定「anchor 自己的标记该不该留」，那是调用方的收尾（`stopKindViaAnchor`）的事。
-  rmCarrierUnlessForeignLive(st.driverPidFile, null);
-  rmCarrierUnlessForeignLive(st.supervisorPidFile, null);
-  try { fs.rmSync(st.stopSentinel, { force: true }); } catch { /* ignore */ }
-  return { state: signalled.length > 0 ? "stopped" : "not-running", signalled, remaining: [] };
-}
-
-/** 摘掉一张 pid 载体，**除非它指向一个活着的、且 pid ≠ `ownPid` 的进程**。两个条件都是必须的：
- *  · 指向**外来的**活进程的载体 = 那个进程在盘上唯一的记录（⛔ 旧实现无条件删两张载体 ⇒ 盘上若还有
- *    活着的旧进程，删完就成了不可见孤儿 —— 本任务修的正是这个）；
- *  · `ownPid`（= anchor 自己）是**已知写者**，它的标记可以摘 —— 不摘会让下一次 `start` 读到一个假
- *    的 `already-running`（gap-driver-status-misreports 的同族形态）。 */
-function rmCarrierUnlessForeignLive(file: string, ownPid: number | null): void {
-  const raw = readPidFile(file);
-  const pid = /^\d+$/.test(raw) ? Number(raw) : null;
-  if (pid !== null && pid !== ownPid && pidAlive(pid)) return; // 外来的活进程 ⇒ 留痕，⛔ 不删
-  try { fs.rmSync(file, { force: true }); } catch { /* ignore */ }
-}
-
-/** kind=worker 的「stop/restart 到不了」成因 + 可执行替代，给两条失败消息（`stop-failed` /
- *  `restart-aborted`）**共用同一份**（⛔ 不各写一份——那正是「一个实体 N 个命名点」的漂移形态）。
- *
- *  为什么 worker 独有（`startKindTask` 的逐 kind wrapper，driver-anchor.ts:125-191 逐字）：wrapper 只在
- *  `invoke()` **返回之后**才重读 `readDesired(root).kinds` 看要不要收尾。promotion/outer/quality/meta/goal
- *  的 `invoke()` 是一段**短机械周期**、很快返回 ⇒ 停机检查 ~1s 内生效。worker 的 `invoke()` **本身**就是
- *  常驻派发环（自己的轮次节奏，有 ready 活就一直派），只要还有 ready 工作就**不会**把控制权交回 wrapper
- *  ⇒ 那个检查点永远轮不到 —— 与超时长短无关。
- *
- *  ⛔ 这不是「多等一会儿/多试几次就好」：实测（2026-10-13，本机）两次 60s 超时均 `stop-failed`，
- *  `anchor-desired.json` 已排除 worker 之后循环仍续跑 ~90+ 分钟（`worker-round.jsonl` rounds 769→819+）
- *  ⇒ 重试**结构上不可能**得到不同结果。故这条必须点名真实成因与可执行替代，⛔ 不能只教「核对 pid 后重跑」
- *  （那是一个对 worker **永不成立**的建议）。
- *
- *  返回 `""` ⇒ 该 kind 无此形状，调用者沿用原有指引（对非 worker 保持**逐字节**不变）。
- *
- *  交接配方（`takeoverPid`）见 `spawnAnchor` 与 driver-anchor.ts 的 `--takeover` 解析处。 */
-function workerStopUnreachableNote(kind: DriverKind): string {
-  if (kind !== "worker") return "";
-  return (
-    `⚠️ kind=worker 是**常驻循环**：循环体自己就是那个 loop，只要还有 ready 工作就不会把控制权交回 anchor\n` +
-    `   的停机检查点 ⇒ 只要还有 ready 活，重跑这条命令**结构上不可能**得到不同结果（⛔ 不是超时太短）。\n` +
-    `   可行替代：\`quay driver drain --kind worker\`（停新派发、在飞跑完，⛔ 不杀在飞）——清空在飞后再 stop。\n` +
-    `   若要**不停机交换内核**（换 anchor 进程本身），drain/stop 都到不了：起一个接管者\n` +
-    `   （\`spawnAnchor(root, { takeoverPid: <旧 anchor pid> })\`，见 driver-anchor.ts 的 --takeover）\n` +
-    `   并对旧 anchor 直接发 SIGTERM —— ⛔ \`--takeover\` 未暴露为任何 CLI verb，是内部原语。\n` +
-    `   旧进程活着时接管者会**一直等**它退出（⛔ 不起第二份 loop；D3：超预算只标异常、继续等）。\n`
-  );
-}
-
-/** 阶段 C 的 stop 路径（anchor 承载）：从期望态里摘掉该 kind ⇒ anchor 只停**那一个**循环。
- *
- *  ⛔ 关键语义（§6.9 不变式 2/3，AC6）：停 `worker` 时其余五个 kind 的循环**不受影响**（它们住在同一个
- *  anchor 进程里，但各有独立的停机信号——`requestKindStop`），而 worker 的在飞子进程是**独立 OS 进程**，
- *  本函数一行都不碰它们（与旧 `quay driver stop` 的硬停语义逐字相同：杀的是调度者，⛔ 不是在跑的工作）。
- *  集群里若还有别的 kind 被声明，anchor 进程继续活着；一个 kind 都不剩才停 anchor 自身。
- *
- *  ⚠️ `gap-driver-restart-unreliable-legacy-to-anchor-migration`：本函数开头**先真的停掉遗留 pair**
- *  （`stopLegacyPair`）。旧实现在这一支里只删两张载体、⛔ 一个信号都不发 ⇒ 只要 anchor 声称托管了该
- *  kind 而旧的 supervisor+driver 还活着（legacy→anchor 迁移期的实测形态），两份 loop 就会一直同时跑。 */
-async function stopKindViaAnchor(
-  root: string,
-  kind: DriverKind,
-  out: (s: string) => void,
-  opts: StopOptions = {},
-): Promise<number> {
-  const st = statePaths(root, kind);
-  const anchorPid0 = readAnchorPid(root);
-  // ① 遗留 pair 先真的停掉（⛔ 与「谁拥有这个 kind」无关：盘上有活着的旧进程就必须先停干净）。
-  const legacy = await stopLegacyPair(root, kind, {
-    graceMs: opts.legacyGraceMs,
-    killWaitMs: opts.legacyKillWaitMs,
-    excludePid: anchorPid0,
-  });
-  if (legacy.state === "still-running") {
-    process.stderr.write(
-      `stop-failed: kind=${kind} — 旧 supervisor/driver pair 在宽限内未能退出（remaining pid=[${legacy.remaining.join(",")}]，` +
-      `signalled=[${legacy.signalled.join(",")}]）。⛔ 旧形态载体**保留**（那是一个活进程在盘上唯一的记录）。` +
-      `核对：ps -o pid,ppid,stat,cmd -p ${legacy.remaining.join(",")}\n`,
-    );
-    return 1;
-  }
-  if (legacy.state === "stopped") {
-    // 独立取值（⛔ 不与 `not-running` 同形）：确实停掉了东西，但停的是**遗留 pair**，不是 anchor 的循环。
-    out(`stopped-legacy: kind=${kind} — 旧 supervisor/driver pair pids=[${legacy.signalled.join(",")}] 已退出\n`);
-  }
-
-  const before = aliveness(root, kind);
-  // ⛔ 判据是「有没有承载进程」(`driver_alive`)，⛔ **不是** `running`：后者自 gap-meta-anchorhosts 起还
-  // 要求「该 kind 的循环在推进」，而一个**停摆**的 kind（running=false / driver_alive=true）恰恰是最需要
-  // 被 stop 掉的那一个 —— 用 `running` 会把它读成 `not-running` 并拒绝停机（硬规则 4b 的镜像）。
-  if (!before.driverAlive) {
-    // ⛔「本来就没跑」与「刚停掉」必须不同形（硬规则 3b）。
-    // 清理残留的 pid 载体（anchor 崩溃留下的死 pid 文件会让下一次 start 读到假读数）。
-    // ⛔ 但只摘**死的或 anchor 自己的**：一张指向**外来**活进程的载体是那个进程在盘上唯一的记录。
-    rmCarrierUnlessForeignLive(st.driverPidFile, anchorPid0);
-    out(legacy.state === "stopped" ? "stopped\n" : "not-running\n");
-    return 0;
-  }
-  const remaining = updateDesired(root, kind, false, "quay-driver-stop");
-  // 等该 kind 的循环收尾。判据 = **该 kind 自己的循环代次**（`anchorLoopStoppedSince`），⛔ 不再只是
-  // `aliveness(root,kind).running`：收敛形态下后者读的是**承载进程**（六个 kind 共享一个 anchor），
-  // 「X 的循环收尾了、anchor 还活着」在它上面恒为 running —— 那正是本任务的假阴性成因。
-  // 日志缺失/读不懂（夹具与旧宿主）⇒ `not-evaluated` ⇒ 回退旧判据（⛔ 不折成「已停止」）。
-  const lifecycleStart = opts.lifecycleStart ?? readAnchorLoopLifecycle(root, kind);
-  const stopTimeoutMs = Math.max(0, opts.stopTimeoutMs ?? ANCHOR_LOOP_STOP_TIMEOUT_MS);
-  const loopStopped = (): boolean => {
-    const d = readAnchorLoopDelta(root, kind, lifecycleStart);
-    // `not-evaluated` = 仪器读不到输入 ⇒ 用旧判据（那是**回退**，不是主判据；见函数注释）。
-    // ⛔ 回退判据用 `driver_alive`（承载进程是否还在）而不是 `running`：后者现在还含「循环在推进」，
-    // 一个**停摆**的 kind 会让 `!running` 恒真 ⇒ 回退分支把「循环还挂着」报成「已停止」
-    // （gap-meta-anchorhosts；与上面 `before` 的修法同一处根源，硬规则 5b）。
-    if (d.state === "not-evaluated") return !aliveness(root, kind).driverAlive;
-    if (d.state === "stopped") return true;
-    // `restarted`：旧代次已收尾、**新一代已在跑**。对 `restart` 这正是目标态（接着的 start 会幂等地
-    // 确认就绪）；对 `stop` 它是**失败**——该 kind 的循环还在跑（⛔ 不得报 stopped）。
-    if (d.state === "restarted") return opts.restoreDesiredOnFailure === true;
-    return false; // unchanged / returned（anchor 还可能 respawn，⛔ 不宣布已停）
-  };
-  const deadline = Date.now() + stopTimeoutMs;
-  while (Date.now() < deadline) {
-    if (loopStopped()) break;
-    await sleep(250);
-  }
-  const stillRunning = !loopStopped();
-  // 一个 kind 都不剩 ⇒ anchor 自身也可以停了（⛔ 不与「还有别的 kind 要跑」同形）。
-  const anchorPid = readAnchorPid(root);
-  if (remaining.length === 0 && anchorPid !== null && pidAlive(anchorPid)) {
-    try { process.kill(anchorPid, "SIGTERM"); } catch { /* gone */ }
-    const adl = Date.now() + Math.max(0, opts.anchorExitMs ?? ANCHOR_EXIT_WAIT_MS);
-    while (pidAlive(anchorPid) && Date.now() < adl) await sleep(200);
-    if (pidAlive(anchorPid)) { try { process.kill(anchorPid, "SIGKILL"); } catch { /* gone */ } }
-    // ⛔ 只摘**已经不在的** anchor.pid（5b 扫描的同族第三例）：anchor 若扛住了 SIGKILL，删它这张载体
-    // 会把一个活着的 anchor 变成盘上不可见的进程——正是本任务修的那个形态。
-    rmCarrierUnlessForeignLive(anchorPaths(root).pidFile, null);
-    try { fs.rmSync(anchorPaths(root).stateFile, { force: true }); } catch { /* ignore */ }
-  }
-  rmCarrierUnlessForeignLive(st.driverPidFile, anchorPid0);
-  rmCarrierUnlessForeignLive(st.supervisorPidFile, anchorPid0);
-  try { fs.rmSync(st.stopSentinel, { force: true }); } catch { /* ignore */ }
-  if (stillRunning) {
-    // gap-per-kind-stop-is-in-memory-and-never-crosses-dist-bundles（Plan 步 3）：**期望态污染的修法**。
-    // `restart --kind X` 意图是「X 应该在跑」；一次**中止的** restart 意味着旧循环**仍在跑** ⇒ 此刻把 X
-    // 留在期望态之外是一个被机器否证的说法（下一次 anchor 冷启动会照做，静默地少起一个 kind——实测
-    // 形态）。⇒ 中止路径把它放回期望态并清掉停机记录（`updateDesired(present=true)` 两件事一起做）。
-    // ⛔ 只对 `restart` 生效（`restoreDesiredOnFailure`）：`stop --kind X` 的意图是「X 该停」，它的
-    // 期望态移出 + 停机记录**保持**——那正是盘上停机通道的请求载体。
-    // ⛔ 不选「确认停干净后才移出期望态」：期望态的移出**同时**是 anchor reconcile 的停机信号
-    //    （`driver-anchor.ts:651`）与 `startKindTask` 的「⛔ 不重启」判据（`:176`），推迟它会让「循环已退
-    //    而期望态仍要它」那个窗口里 anchor 立刻把它重拉起来（§6.9 不变式 1 的反面）；修它需要第二张
-    //    「停机请求」载体 + 改写两处判据，而 restart 的中止半边一行就够。
-    if (opts.restoreDesiredOnFailure) {
-      updateDesired(root, kind, true, "quay-driver-restart-aborted");
-    }
-    process.stderr.write(
-      `stop-failed: kind=${kind} — 该 kind 的循环在 ${stopTimeoutMs}ms 内未收尾（anchor pid=${anchorPid ?? "none"}）。` +
-      `⛔ 本条**不报成 not-running**：循环仍在 ⇒ 接着 start 会得到两份 loop（双派发）。` +
-      `期望态：${opts.restoreDesiredOnFailure ? `已把 ${kind} 放回（restart 中止 ⇒ 「该 kind 应该在跑」仍成立）` : `仍不含 ${kind}，且有停机记录（⛔ 下一次冷启动会照做，由 \`quay driver start --kind ${kind}\` 恢复）`}。` +
-      workerStopUnreachableNote(kind) +
-      `锚日志尾:\n`,
-    );
-    process.stderr.write(`${fileTailLines(anchorPaths(root).logFile) || "(anchor 日志为空/读不到 —— ⛔ 这不等于「无死因」)"}\n`);
-    return 1;
-  }
-  out("stopped\n");
-  return 0;
-}
-
-/** stop（硬停：杀 supervisor + 驱动；⛔ 不杀 worker 在飞子进程）。 */
-export async function stopKind(
-  root: string,
-  kind: DriverKind,
-  out: (s: string) => void = (s) => process.stdout.write(s),
-  opts: StopOptions = {},
-): Promise<number> {
-  // SPEC §7 阶段 C：anchor 承载时，`stop --kind X` 只停 X 的循环（⛔ 不杀 anchor ⇒ 其余 kind 不受影响）。
-  if (process.env.QUAY_DRIVER_LEGACY_SUPERVISOR !== "1" && anchorOwns(root, kind)) {
-    return await stopKindViaAnchor(root, kind, out, opts);
-  }
-  const r = await stopLegacyPair(root, kind, { graceMs: opts.legacyGraceMs, killWaitMs: opts.legacyKillWaitMs });
-  if (r.state === "still-running") {
-    process.stderr.write(
-      `stop-failed: kind=${kind} — 旧 supervisor/driver pair 在 SIGTERM 宽限 + SIGKILL 确认之后仍在运行` +
-      `（remaining pid=[${r.remaining.join(",")}]，signalled=[${r.signalled.join(",")}]）。` +
-      `⛔ 本条不报 \`stopped\`（「停不掉」与「停掉了」必须不同形）。核对：ps -o pid,ppid,stat,cmd -p ${r.remaining.join(",")}\n`,
-    );
-    return 1;
-  }
-  out(r.state === "stopped" ? "stopped\n" : "not-running\n");
-  return 0;
-}
-
-/** drain（AC150-2）：halt 语义——写 <kind>-control.json halted=true。halt 的效果是【每 kind 自己的闸】：
- *  1a 类（promotion/worker）读到 halt ⇒ 本轮 break 退出；例程型（goal/quality/outer/meta）读到
- *  halt ⇒ 只挡受闸动作（spawn），观测循环继续（gap-drain-on-routine-driver-empties-round-and-respawn-
- *  loops——⛔ 不再整进程退出）。两种都【不杀在飞 worker】。读-改-写经 driver-shared 单一真相源
- *  （保留 preference/forced，不破坏用户控制态）。 */
-export function drainKind(root: string, kind: DriverKind, out: (s: string) => void = (s) => process.stdout.write(s)): number {
-  const spec = DRIVER_KINDS[kind];
-  const rel = path.posix.join(".quay", spec.controlFile);
-  const { state, parseError } = readControlState(root, process.env, rel);
-  if (parseError) {
-    process.stderr.write(`driver-runtime: drain: could not read ${path.join(root, rel)}: ${parseError}\n`);
-    return 2;
-  }
-  const next = applyHalt(state, "quay-driver-drain", true);
-  const file = writeControlState(root, next, rel);
-  out(`drained: ${kind} halted (no new dispatch; in-flight workers untouched) — control state at ${file}\n`);
-  return 0;
-}
-
-/** resume（drain 的逆操作，gap-driver-drain-no-inverse AC1）：写 <kind>-control.json halted=false，解闸。
- *  目标已 halted 时先调用 shared fast activation safety（与 start/restart、MCP halt=false 共用），拒绝
- *  disposable linked worktree / tracked dirt / in-progress merge/conflicts；不运行 suite 或通用健康审计。
- *  driver 停着也能写（与 drain 同性质）。读-改-写经 driver-shared 单一真相源（applyHalt 只清 halt 字段）。 */
-export function resumeKind(root: string, kind: DriverKind, out: (s: string) => void = (s) => process.stdout.write(s)): number {
-  const spec = DRIVER_KINDS[kind];
-  const rel = path.posix.join(".quay", spec.controlFile);
-  const { state, parseError } = readControlState(root, process.env, rel);
-  if (parseError) {
-    process.stderr.write(`driver-runtime: resume: could not read ${path.join(root, rel)}: ${parseError}\n`);
-    return 2;
-  }
-  // Only a real halted→unhalted transition needs the shared activation check. Repeating resume on an
-  // already-unhalted kind remains an idempotent no-op, even if Git is unavailable in a consumer root.
-  if (state.halted && !requireFastActivationSafety(root, "resume", (s) => process.stderr.write(s), out)) return 1;
-  const next = applyHalt(state, "quay-driver-resume", false);
-  const file = writeControlState(root, next, rel);
-  out(`resumed: ${kind} halt cleared (new dispatch re-enabled) — control state at ${file}\n`);
-  return 0;
-}
-
-/** 等 anchor 的**新一代码次**出现（restart 的 stop 窗口用尽之后的半段，只在 anchor 路径用）。
- *
- *  现场（本任务的 Proposal）：stop 窗口到点时旧循环还没收尾 ⇒ `restart-aborted`；但中止路径会
- *  `updateDesired(present=true)`（restoreDesiredOnFailure），anchor 一旦看到旧循环收尾（`loop stopped`）
- *  就会立刻为它拉起**新一代**（`loop started`）⇒ CLI 已经说过「没重启」，而真实结局是「重启了、还在跑」。
- *  实测两份日志相隔 16 秒（`loop stopped` 06:27:52Z → `loop started` 06:28:08Z）。
- *  ⇒ 在决策**之前**再给这段后果一个确认窗口（`--confirm-timeout`，与 start 的确认同一个量），盯的是该
- *  kind 自己的代次，⛔ 不是 anchor 进程活性。
- *
- *  返回 `null` = 窗口内没有观察到新一代（此时「没重起」是**如实**的，⛔ 不得编造成功）；同时覆盖
- *  anchor 已退出（它承载的循环都不存在了 ⇒ 不会有新一代自己冒出来）。 */
-async function awaitAnchorLoopRestart(
-  root: string,
-  kind: DriverKind,
-  pre: AnchorLoopLifecycleReading,
-  opts: StartOptions,
-): Promise<{ generation: number; anchorPid: number | null } | null> {
-  if (!pre.evaluated) return null; // 没有代次仪器 ⇒ 无从判断（⛔ 不猜）
-  const confirmMs = Math.max(0, opts.confirmTimeoutSecs ?? DEFAULT_CONFIRM_TIMEOUT_SECS) * 1000;
-  const deadline = Date.now() + confirmMs;
-  for (;;) {
-    const tail = readAnchorLoopEventsSince(root, kind, pre.eof);
-    if (!tail.evaluated) return null; // 日志读不懂/被轮换 ⇒ 不猜（⛔ 不折成「已重起」）
-    if (tail.events.some((e) => e.event === "started")) {
-      const full = readAnchorLoopLifecycle(root, kind); // 绝对代次（before -> after）
-      if (!full.evaluated) return null;
-      return { generation: full.generation, anchorPid: readAnchorPid(root) };
-    }
-    const anchorPid = readAnchorPid(root);
-    if (anchorPid === null || !pidAlive(anchorPid)) return null; // anchor 不在 ⇒ 不会自己起新 loop
-    if (Date.now() >= deadline) return null;
-    await sleep(250);
-  }
-}
 
 /** restart = **确认停干净之后的** start。
  *

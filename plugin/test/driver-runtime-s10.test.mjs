@@ -515,8 +515,22 @@ const PRE_FIX_STOP_WAIT = [
   "  const stillRunning = aliveness(root, kind).running;",
 ].join("\n");
 
+/** 位置判定的对象 = **承载 stop 确认路径的那个模块**，按「谁定义了 `stopKindViaAnchor`」当场推导。
+ *  WHY 不写死 `driver-runtime.ts`：该函数已随 god-module 抽取搬到 `driver-anchor-loop.ts`
+ *  （tasks/gap-routine-architecture-analysis-god-module-driver-runtime-regressed-6671-lines，2026-12-24）。
+ *  把文件名钉死在判据里 ⇒ 模块一搬家判据就**恒假**（硬规则 4c：判据点名的量必须到验收那刻还取得到）；
+ *  改钉新名字 ⇒ 下一次搬家复现同一病。⇒ 判据跟**实现**走：枚举候选、断言恰好一个宿主（硬规则 3，
+ *  ⛔ 布尔化的存在性检查会把「函数没了」伪装成「检查失败」）。 */
+const STOP_PATH_CANDIDATES = ["driver-anchor-loop.ts", "driver-runtime.ts"]
+  .map((f) => path.join(RESTART_REPO_ROOT, "plugin", "scripts", f));
+const stopPathSource = () => {
+  const hosts = STOP_PATH_CANDIDATES.filter((p) => /^(?:async )?function stopKindViaAnchor\(/m.test(fs.readFileSync(p, "utf8")));
+  assert.equal(hosts.length, 1, `stopKindViaAnchor 必须恰好有一个宿主模块（候选枚举结果）：${JSON.stringify(hosts)}`);
+  return fs.readFileSync(hosts[0], "utf8");
+};
+
 test("AC3 — 位置判定：改后 anchor-hosted stop 的确认判据不再**只**依赖旧 aliveness（新判据在位 ∧ 旧调用点清零）；负控制：同一谓词对改前原文命中", () => {
-  const src = fs.readFileSync(path.join(RESTART_REPO_ROOT, "plugin", "scripts", "driver-runtime.ts"), "utf8");
+  const src = stopPathSource();
   // 谓词 = 「这个等待循环把旧 aliveness 当成**唯一**判据」。⛔ 不用关键词「aliveness」——它在文件里到处都有。
   const waitsOnlyOnOldAliveness = (s) => s.includes("if (!aliveness(root, kind).running) break;");
   assert.equal(waitsOnlyOnOldAliveness(PRE_FIX_STOP_WAIT), true,
@@ -529,6 +543,13 @@ test("AC3 — 位置判定：改后 anchor-hosted stop 的确认判据不再**�
     "新判据的另一半（anchorLoopStoppedSince）必须仍在导出面里，⛔ 不是只在测试里存在");
   assert.match(src, /const loopStopped = \(\): boolean => \{[\s\S]*?readAnchorLoopDelta/,
     "新判据必须真的接在等待循环的判停函数上（⛔ 不是定义了没用）");
+  // 抽取的契约另一半：宿主搬家但**公开面不动**——runtime 必须原样再导出这两个名字
+  // （47 个 importer 与既有 driver-runtime 测试分片一行未改），⛔ 不是判据挪走后留下空壳。
+  const surface = fs.readFileSync(path.join(RESTART_REPO_ROOT, "plugin", "scripts", "driver-runtime.ts"), "utf8");
+  assert.match(surface, /export \{[^}]*\breadAnchorLoopDelta\b[^}]*\}/s,
+    "抽取后单一导入面：driver-runtime 必须再导出 readAnchorLoopDelta");
+  assert.match(surface, /export \{[^}]*\banchorLoopStoppedSince\b[^}]*\}/s,
+    "抽取后单一导入面：driver-runtime 必须再导出 anchorLoopStoppedSince");
 });
 
 test("AC4 — 输出词表（枚举，非布尔）：restarted-loop（process unchanged + before/after generation）与 restart-aborted 两态可区分；已知为真样本干跑非零", () => {
