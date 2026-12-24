@@ -81,7 +81,14 @@ export function parseFrontmatterCompletely(frontmatterRaw) {
 // (硬规则 6 / 3b). Non-array values (a malformed scalar) are not silently coerced into an edge: the
 // top-level field is used only when it IS an array, else the legacy nested home is consulted, else
 // the field reads as absent — exactly the pre-move behavior of `frontmatterDependsOn`.
-function asStringArray(v: unknown): string[] {
+// The ONE array normalization — exported because the mechanism layer's projections
+// (`plugin/scripts/task-schema.ts` `frontmatterLabels`) hold the BYTE-IDENTICAL private twin of this
+// body (finding `as-string-array`, routine `semantic-dedup-scan`: "both bodies are identical, and
+// task-schema.ts already imports sibling helpers from frontmatter.ts, so the private copy
+// re-declares an existing export"). The plugin layer imports it from here — same reduction
+// `frontmatterDependsOn` / `escapeRegExp` already took — so the guard+map+filter rule has one home
+// and cannot drift between the product store and the mechanism readers.
+export function asStringArray(v: unknown): string[] {
   if (!Array.isArray(v)) return [];
   return v.map((x) => String(x)).filter(Boolean);
 }

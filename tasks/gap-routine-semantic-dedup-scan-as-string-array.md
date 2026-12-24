@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-as-string-array
 title: "semantic-dedup-scan: Both bodies are identical (Array.isArray guard then
   map(String).filter(Boolean)), and task-schema.ts already imports sibling
   helpers from frontmatter.ts, so th"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
