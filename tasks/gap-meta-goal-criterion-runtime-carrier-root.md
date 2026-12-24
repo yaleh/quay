@@ -48,6 +48,7 @@ AC-1047's judge reports AC-1061 (draft, GOAL-926) naming plugin/test/goal-criter
 - `packages/quay/src/core/goal-store-checks.ts`
 - `packages/quay/src/core/goal-store.ts`
 - `plugin/test/goal-criterion-runtime-carrier-root.test.mjs (new)`
+- `docs/carrier-registry.json`（登记本任务新增的载体 `runtime-carrier-bindings.jsonl`——`plugin/test/carrier-registry-completeness.test.mjs` 的 (1) 完备性闸）
 - `tasks/gap-meta-goal-criterion-runtime-carrier-root.md`
 
 ## Blocker
