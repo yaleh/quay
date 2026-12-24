@@ -49,3 +49,11 @@ AC-1047's judge reports AC-1061 (draft, GOAL-926) naming plugin/test/goal-criter
 - `packages/quay/src/core/goal-store.ts`
 - `plugin/test/goal-criterion-runtime-carrier-root.test.mjs (new)`
 - `tasks/gap-meta-goal-criterion-runtime-carrier-root.md`
+
+## Blocker
+
+**2026-12-24T21:44:08.723Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 未登记的载体 / unregistered carriers (code has a carrier name that docs/carrier-registry.json does not declare — add an entry): [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/carrier-registry-completeness.test.mjs,plugin/test/carrier-registry-completeness.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：ee56fd29-8b73-4c30-9e37-569de67db355

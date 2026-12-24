@@ -175,3 +175,11 @@ EXIT=1
 - plugin/test/goal-ac-timeout-calibration.test.mjs
 - plugin/scripts/capability-catalog-declarations.json
 - tasks/gap-goal-ac-timeout-calibration-derived-from-measured-cost.md
+
+## Blocker
+
+**2026-12-24T21:32:23.400Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite never started (0/798 files) — static-check red — failed checkers: rhythm-consumer-check(exit=1) (0 tests executed) — static gate failed closed on rhythm-consumer-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-goal-ac-timeout-calibration-derived-from-measured-cost~wk-prod-anchor~1798147266069-f220f8.log
+- run_id：wk-prod-anchor
+- session_id：e6ef3d35-c869-4964-b164-d119dd56ea74
