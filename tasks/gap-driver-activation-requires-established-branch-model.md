@@ -1,7 +1,7 @@
 ---
 id: gap-driver-activation-requires-established-branch-model
 title: CLI 与 MCP/Web 激活共用完整分支模型准入
-status: ready
+status: done
 labels:
   - gap
   - defect
