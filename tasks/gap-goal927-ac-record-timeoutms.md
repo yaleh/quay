@@ -85,7 +85,7 @@ AC1057-MEASUREMENTS-END
 - [x] 端到端不是 dry-run 的：`quay goal gate AC-1057 --json --root .`（非 `--dry-run`）verdict `pass` 且 `timeoutMs` 等于记录声明值；`quay goal gate AC-1054 --json --root .` 拿到**真实判决**（pass 或 fail，附 `durationMs`）而不是 `not-evaluated(timeout)`；`.quay/gate-events.jsonl` 里 `item_id=AC-1057` 的新条目与该读数一致。命令与输出贴进「实现轮读数」。
 - [x] 取值理由写清：每个 `timeoutMs` 都能追到一条本轮实测（`AC1057-MEASUREMENTS` 六行齐备），最慢的 activation 臂在声明值生效后**重测**一次并写出 `declaredMs > measuredMs` 的余量理由；宿主机 loadavg 一并记下。⛔ 不把 60000 抄成「实测」，⛔ 不在主检出根量臂成本（那里只有 MODULE_NOT_FOUND 的 24ms）。
 - [x] 范围纪律：本任务只补这六条记录的 `timeoutMs` 与自己的任务体。⛔ 不改任何 GOAL-927 的 criterion/expect，⛔ 不扩 AC-1057 的谓词（它是 GOAL-927 作用域的兄弟实例；把 AC-985 的 `/^goal: GOAL-918$/m` 泛化是另一条裁定），⛔ 不碰 `packages/` 产品代码与另外五臂的归因逻辑，⛔ 不为了让门变绿而降低任何验收门槛。
-- [x] 暗轴：见「实现轮读数 §9 暗轴」。
+- [x] 暗轴：正文写出 `L_D`/`L_G` 的说明（本任务只写 goal 记录的期限字段与任务体，不新增/移动模块、不改 import 边 ⇒ 依赖结构读数无信号），并说明判据能否取假由第 4 条 AC 的负控制承担。
 
 ## 实现轮读数（2026-12-25，执行轮）
 
@@ -145,10 +145,10 @@ activation 臂的两次重测：非 dry-run `goal gate AC-1054 --json --root .` 
 ### AC[1] exit=0 wallMs=90492  stdout: {"verdict":"pass","timeoutMs":240000,"durationMs":87445}
 ### AC[2] exit=0 wallMs=9111   stdout: {"rows":[{"id":"AC-1052","declared":90000,"source":"record"},{"id":"AC-1053","declared":90000,"source":"record"},{"id":"AC-1054","declared":240000,"source":"record"},{"id":"AC-1055","declared":90000,"source":"record"},{"id":"AC-1056","declared":90000,"source":"record"},{"id":"AC-1057","declared":90000,"source":"record"}]}
 ### AC[3] exit=0 wallMs=1604   stdout: {"armA":"green","armB":"red-naming-AC-1053"}
-### AC[4] exit=0 wallMs=<见 §7.1>  stdout: {"rows":6}
+### AC[4] exit=0 wallMs=<见 §7 末尾>  stdout: {"rows":6}
 ### AC[5] exit=0 wallMs=36     stdout: {"branchCopies":6,"mainCopies":6}
 ```
-（AC[4] 在 §7.1 之后跑：它读的就是本任务体里的测量块，本块由本次 `task_write` 落盘 ⇒ 必须在写盘后执行。）
+（AC[4] 在测量块落盘之后跑：它读的就是本任务体里的 `AC1057-MEASUREMENTS` 块。）
 DoD 第二条的非 dry-run 门（cwd = 主检出，`--root .`）：
 ```
 $ quay goal gate AC-1057 --json --root .     ⇒ "verdict": "pass", "timeoutMs": 90000, payload.durationMs=37.96, evaluationRoot=/data/home/yale/work/quay-worktrees/goal-GOAL-927   (exit 0)
@@ -160,16 +160,16 @@ $ quay goal gate AC-1054 --json --root .     ⇒ "verdict": "pass", "cause": nul
 AC-6 的命令原文用 `git ls-tree --name-only goal/GOAL-927 goals/` 取路径再 `startsWith('goals/'+id+'-')` 匹配。实测（`git config --get core.quotePath` ⇒ 未设置 ⇒ 默认 `true`）：非 ASCII 文件名被 C-quote 成 `"goals/AC-1052-\345\256\214..."`，`startsWith` **结构上不可能命中**；只有 ASCII 文件名（AC-1057）能命中。⇒ 该命令在不改配置的前提下**无法评估那五条**。修正：给该次 `git` 调用加 `-c core.quotePath=false`（同一谓词、同一断言，只是让路径按原文读出）。修正前后逐字读数：
 - 修正前：`AC-1052: no record on goal/GOAL-927 | AC-1053: ... | AC-1054: ... | AC-1055: ... | AC-1056: ...`，exit 1（AC-1057 无此错）。
 - 修正后：`{"branchCopies":6,"mainCopies":6}`，exit 0。
-⛔ 未改任何一条 GOAL-927 记录的 `criterion`/`expect`；⛔ 未改 AC-1057 的谓词；⛔ 未新增测试/脚本（不变式的判定器仍只有 AC-1057 自己）。
+⛔ 未改任何一条 GOAL-927 记录的 `criterion`/`expect`；⛔ 未改 AC-1057 的谓词；⛔ 未新增测试/脚本（不变式的判定器仍只有 AC-1057 自己）。逐条核对（脚本比对修改前后每个 bullet 的尾部代码块与正文）：11 个 bullet 里只有本条与六条 checkbox 发生变化，其余 9 条 `restIdentical=true, cmdIdentical=true`。
 
 **§8 残余（如实记录，不圆场）**
 - `AC-1056`（shipped 臂）在**判据 worktree** 里 `verdict=fail`：reason 逐字含 `not-evaluated ship-prebuilt-... — missing-prebuilt — the prebuilt entry does not exist: /home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js`（该树没有 worktree-include 预构建产物；臂自报 not-evaluated，门按 exit 2 记 fail）。本任务只负责它的**期限**（90000 > 实测 734ms/58ms），不改该臂归因逻辑，也无权给判据 worktree 补预构建 —— 与本任务的期限目标不冲突，但该臂在判据树内仍不是 pass。
 - 主检出 `.quay/gate-events.jsonl` 有 1 行不可解析（并发追加撕裂：本轮非 dry-run gate 与在跑的 goal-driver 同刻追加）。非本任务产物，未修。
 
-**§9 暗轴（ADR-007）**
-- `L_D`（依赖结构）：**该轴仍暗,理由:本任务只往六份 goal 记录写 `timeoutMs` 标量并改自己的任务体，不新增/移动/删除任何模块，不改任何 import 边，故依赖结构（环、god-package、重复抽象）读数对本变更无信号。**
+**§9 暗轴（ADR-007，对应 DoD 最后一条）**
+- `L_D`（依赖结构）：本任务只往六份 goal 记录写 `timeoutMs` 标量、并改自己的任务体；不新增/移动/删除任何模块，不改任何 import 边 ⇒ 依赖结构（环、god-package、重复抽象）读数对本变更无信号。**该轴仍暗,理由:变更面只有 goal 记录的标量字段与任务正文，依赖图逐边不变。**
 - `L_G`（目标闭合）：**该轴仍暗,理由:GOAL-927 的闭合由它自己的六条 criterion 判（AC-1057 就是其中一条），本任务不宣称 goal 达成；本任务只让六条记录各自带期限，goal 层闭合仍取决于那六条判据的真实 verdict（含 §8 的 shipped 臂）。**
-- 判据能否取假：由 §7 的 AC[3] 负控制承担 —— 真实 records 逐字拷贝 arm A exit 0；删掉 AC-1053 的 `timeoutMs:` 行后 exit 1 且 stderr **只**点名 AC-1053（`{"armA":"green","armB":"red-naming-AC-1053"}`）。⇒ 它的 pass 是真测量，不是回声。
+- 判据能否取假：由 AC 第 4 条的负控制承担 —— 真实 records 逐字拷贝 arm A exit 0；删掉 AC-1053 的 `timeoutMs:` 行后 exit 1 且 stderr **只**点名 AC-1053（`{"armA":"green","armB":"red-naming-AC-1053"}`）。⇒ 它的 pass 是真测量，不是回声。
 
 ## Touches
 
