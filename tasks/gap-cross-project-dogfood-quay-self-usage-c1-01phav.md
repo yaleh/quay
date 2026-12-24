@@ -3,7 +3,7 @@ id: gap-cross-project-dogfood-quay-self-usage-c1-01phav
 title: "[cross-project dogfood] ProducerBinding carries no
   intervalMinutes/producerStaleSince and report-refresh-routine never writes
   them, so a…"
-status: todo
+status: ready
 labels:
   - gap
   - cross-project-dogfood
