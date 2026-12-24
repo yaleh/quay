@@ -95,7 +95,7 @@ $ … resolveExtractionNamespace(process.cwd(), {servedModel:'v4.1flash'})
 
 - [ ] AC1/AC2/AC3 全绿，且读数（命令 + exit code + 关键输出 + 载体 `producerBinding`）贴进本任务——AC2 是「机制真的写出了一份绑定当前生产者的载体」，不是「代码改了、测试绿了」。
 - [ ] 改动只落在刷新例程这一个调用点，复用 `canonical-namespace.ts` 的同一读取点：`grep -n 'v4.1flash' plugin/scripts/ packages/quay/src/` 不新增字面量（或新增处仅为测试断言），且不新增 CLI flag / 环境变量 / 默认节奏。
-- [ ] 合入 develop 之后，生产质量轮的 `report-refresh` 不再是 `action=failed`，`.quay/report-goal-920.json` 的 `producerBinding.producerSha` 等于主检出 `git hash-object packages/quay/src/report/report-goal-carrier.ts`，主检出 `goal gate AC-1012 --root /data/home/yale/work/quay` exit 0（待外部）：该项只能在本任务合入并且主检出跑到下一轮 report-refresh 后满足，执行者不得代勾。
+- [ ] 合入 develop 之后，生产质量轮的 `report-refresh` 不再是 `action=failed`，`.quay/report-goal-920.json` 的 `producerBinding.producerSha` 等于主检出 `git hash-object packages/quay/src/report/report-goal-carrier.ts`，主检出 `goal gate AC-1012 --root /data/home/yale/work/quay` exit 0；该项只能在本任务合入并且主检出跑到下一轮 report-refresh 后由外部满足，执行者不得代勾（待外部）
 
 ## Touches
 
