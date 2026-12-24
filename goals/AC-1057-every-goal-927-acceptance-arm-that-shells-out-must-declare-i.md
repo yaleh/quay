@@ -3,7 +3,7 @@ id: AC-1057
 title: Every GOAL-927 acceptance arm that shells out must declare its own record
   timeoutMs, so no arm is silently killed at the 60000ms default and recorded as
   a verdict
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: "node -e \"const fs=require('fs');const
@@ -41,6 +41,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-24T19:23:59.032Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
