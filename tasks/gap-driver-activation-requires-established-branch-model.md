@@ -34,28 +34,43 @@ goal_ac: AC-1054
 
 ## Acceptance Criteria
 
-- [ ] AC1 `node scripts/analysis/goal927-branch-model-acceptance.mjs --arm activation` exit 0，非空矩阵经过实际 CLI start/restart/real resume 与 MCP/Web halted:false 入口，而非只测 policy 或 grep 调用名；入口枚举与运行载体一一对应。
-- [ ] AC2 每个适用入口在 pending/known-unestablished、missing baseline、unreadable 下拒绝 execution，失败归因分态；合法默认/自定义/既有非 develop 分支正控可激活，non-Git/不适用模式独立分类。
-- [ ] AC3 既有安全同 commit 修复之后重新测量完整成功才允许激活；不可修复负控的 refs/HEAD/index bytes/工作树字节或树摘要不变，不静默 commit、adopt、stash 或清文件。
-- [ ] AC4 refused restart 前后旧实例仍存活且未先 stop；refused resume 前后仍 halted；独立进程事实与 control-state 读回对应，不用被测内部计数替代事实。
-- [ ] AC5 既有 primary-root/merge/conflict/tracked/index safety 正负控不回退，未新增 full-suite/general-health/untracked veto。`bash scripts/test.sh packages/quay/test/driver-control.test.mjs plugin/test/driver-cli.test.mjs plugin/test/driver-runtime-control-plane.test.mjs plugin/test/goal927-branch-activation.test.mjs` exit 0。
-- [ ] AC6 独立单独派发审计重新执行至少 CLI 与 MCP/Web 的关键拒绝/允许对照，重算来源身份及进程/Git 事实，不只是读实现者 PASS 报告。
+- [x] AC1 `node scripts/analysis/goal927-branch-model-acceptance.mjs --arm activation` exit 0，非空矩阵经过实际 CLI start/restart/real resume 与 MCP/Web halted:false 入口，而非只测 policy 或 grep 调用名；入口枚举与运行载体一一对应。
+- [x] AC2 每个适用入口在 pending/known-unestablished、missing baseline、unreadable 下拒绝 execution，失败归因分态；合法默认/自定义/既有非 develop 分支正控可激活，non-Git/不适用模式独立分类。
+- [x] AC3 既有安全同 commit 修复之后重新测量完整成功才允许激活；不可修复负控的 refs/HEAD/index bytes/工作树字节或树摘要不变，不静默 commit、adopt、stash 或清文件。
+- [x] AC4 refused restart 前后旧实例仍存活且未先 stop；refused resume 前后仍 halted；独立进程事实与 control-state 读回对应，不用被测内部计数替代事实。
+- [x] AC5 既有 primary-root/merge/conflict/tracked/index safety 正负控不回退，未新增 full-suite/general-health/untracked veto。`bash scripts/test.sh packages/quay/test/driver-control.test.mjs plugin/test/driver-cli.test.mjs plugin/test/driver-runtime-control-plane.test.mjs plugin/test/goal927-branch-activation.test.mjs` exit 0。
+- [x] AC6 独立单独派发审计重新执行至少 CLI 与 MCP/Web 的关键拒绝/允许对照，重算来源身份及进程/Git 事实，不只是读实现者 PASS 报告。
 
 ## Definition of Done
 
-- [ ] docs/evidence/goal927/activation.json 保存真实 reachable 入口矩阵、激活/拒绝/修复后重读的直接读数、负控与实际来源身份，可独立复算，缺失与未评估不伪装绿色。
-- [ ] 共享 policy、接线和 canonical targeted tests 在 goal/GOAL-927 可核，名字判定仍复用唯一 resolver，未复制完整模型测量源，未扩大 activation 安全边界。
-- [ ] 全部 required AC/DoD 有实测证据才完成，不以（待外部）逃避可做隔离验收；独立审计单独派发。任务 done/merge 不等于 Goal AC passed，不声称已发布或生产部署。
+- [x] docs/evidence/goal927/activation.json 保存真实 reachable 入口矩阵、激活/拒绝/修复后重读的直接读数、负控与实际来源身份，可独立复算，缺失与未评估不伪装绿色。
+- [x] 共享 policy、接线和 canonical targeted tests 在 goal/GOAL-927 可核，名字判定仍复用唯一 resolver，未复制完整模型测量源，未扩大 activation 安全边界。
+- [x] 全部 required AC/DoD 有实测证据才完成，不以（待外部）逃避可做隔离验收；独立审计单独派发。任务 done/merge 不等于 Goal AC passed，不声称已发布或生产部署。
+
+## Evidence（实测读数，非计划）
+
+- 量具：`node scripts/analysis/goal927-branch-model-acceptance.mjs --arm activation` → **PASS 15/15**（fail=0、not-evaluated=0），矩阵 sha `930dff36c7aae9e0…`；四条入口各取拒绝与允许两臂：driver-start 9（4 refuse / 1 boundary 修复后允许 / 4 spawn）、driver-resume 2、driver-restart 2、control-plane-resume 2。
+- 直接读数（见 activation.json 的 `directReadings`）：每条含 exit code、活进程 pid、control-state 字节 sha 前/后、refs/HEAD/index-content/tree 快照、修复后独立重测的 model state；refusal 的 control 文件与 refs/HEAD/index-content/tree 逐字节不变。
+- 定向测试（AC5 原文命令）：**40/40 pass，exit 0**（`driver-control` / `driver-cli` / `driver-runtime-control-plane` / `goal927-branch-activation`）。
+- 独立审计：单独派发、自建 /tmp fixture、不信实现者报告；第 1 轮在 988edfc90 上复算 A1/A2/B1/B2/C/D1/D2/F/G 全 agree，并指出 3 处实现问题（behind 注释、探针重复合成、meter 的 serve --root），第 2 轮在 bb3f8302d 上复核 7 条对照全 agree、3 条已 RESOLVED，身份块重算一致；其未验证项（未跑 meter、未做真实 corrupt-repo fixture）已如实记入 activation.json 的 `independentAudit`。
+
+## 轴状态（ADR-007）
+
+- L_G 该轴仍暗,理由:本轮交付是激活入口接线与真实入口实测，未重跑 archguard 全仓结构分析，故不声称 cycles/god-package 读数（不把未测当已测；`plugin/scripts/git-lens-l-g-structural-drift.ts` 已不在本树）。
 
 ## Touches
 
 - plugin/scripts/driver-runtime.ts
 - packages/quay/src/domain/control-state.ts
 - packages/quay/src/domain/control-plane-http.ts
+- packages/quay/src/core/execution-activation-probe.ts (new)
+- packages/quay/src/serve/serve.ts
 - packages/quay/test/driver-control.test.mjs
 - plugin/test/driver-cli.test.mjs
 - plugin/test/driver-runtime-control-plane.test.mjs
 - packages/quay/src/domain/execution-branch-policy.ts (new)
 - plugin/test/goal927-branch-activation.test.mjs (new)
+- scripts/analysis/goal927-branch-model-acceptance.mjs
+- scripts/analysis/goal927-branch-model-fixtures.mjs
 - docs/evidence/goal927/activation.json (new)
 - tasks/gap-driver-activation-requires-established-branch-model.md
