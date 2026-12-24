@@ -4451,6 +4451,40 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
   // `resolveSuiteHomePolicy`，⛔ 不各写一份）。`inherit` 只在显式声明了本 workspace 的规则时生效
   // （精确 worktree 规则，或该 linked worktree 的 source workspace 规则）——**两臂必须与全量 suite
   // 观测同一个 home**，否则「任务臂隔离、基线臂继承」的错配会原样回来。
+  // ── 重跑**不**重跑完整静态检查（gap-develop-baseline-fix-20261224t1338z）────────────────────────
+  //
+  // 症状（2026-12-24T17:00:44.621Z 的真实载体）：`.quay/develop-red-set.json` 写成
+  // `state:"not-evaluated"` / `reasonKind:"watchdog-killed"` /
+  // `"baseline rerun aborted (spawn timeout after 300000ms (SIGKILL process group): bash)"`，
+  // 同一轮 fan-in 的 `rerun` 步（任务臂）也是 `rerun-aborted`（`durationMs=300141`）—— **两臂都被
+  // 300s 看门狗组 kill**，A/B 从未比较出结论 ⇒ develop 基线连续 2 次 non-clean ⇒ 优先修任务。
+  //
+  // 成因（2026-12-25 本机同一棵 develop 树、load≈28 的实测，非推断）：重跑命令 = `loop.rerun_command`
+  // = `bash <worktree>/scripts/test.sh {files}`，而该入口在**显式文件形态**下先跑**完整**的
+  // `run_static_checks()`，再 `exec node --test`：
+  //   · 整条重跑命令 **WALL=78.90 s**（`ℹ tests 12 pass 12 fail 0`；被点名的两个文件本身只有
+  //     8.4s + 0.4s，其余全是固定开销）；
+  //   · 其中完整静态检查层单独跑 **63.89 s**（`bash scripts/test.sh --static-checks`，82 条 checker）——
+  //     即 ~81% 的重跑墙钟，且是 82 个 spawn 的**负载放大面**；
+  //   · 同一条命令加本开关 ⇒ **WALL=51.45 s**（同为 12/12 绿），实测 **−27.45 s / −35%**。
+  // 记录那一轮的机器 load 在 30–61 区间（`.quay/checker-cost.jsonl` 同窗口 load median 27.2 /
+  // max 61.5）⇒ load≈28 下已占看门狗 1/4、被负载放大数倍后两臂双双越线（任务臂 300141ms、
+  // 基线臂同样 300s 被组 kill）。剩下的 51.45s 主要仍是 `.quay` 快照刷新（≈40s，12247 files）——
+  // 那是快照策略侧的独立缺陷（字节膨胀来自 `.quay/reports` 3.5GB），本任务不改它。
+  //
+  // 为什么跳过它是**语义正确**而不是放松门：静态检查**不是按文件**的判据——本轮该跑的完整集合已由
+  // **scoped 门 + 全量 suite**（同一轮的 fan-in 前序步骤）跑过；重跑的唯一目的是把 `{files}` 的失败
+  // 签名在任务树与 develop 树上各取一次做 A/B（`compareFailureSignatures`）。它既不会因跳过而漏判
+  // （gate 仍由 scoped-gate / suite 承担），也不改变 A/B 的比较对象（两臂都只看测试失败签名）。
+  // `QUAY_TEST_SKIP_STATIC_CHECKS=1` 是 `runner-static-gate.ts:188` 与 `scripts/test.sh` 早已尊重的
+  // 既有取值（nested 0-match/smoke 调用与 `ruling-required-wiring.test.mjs` 的单文件跑法都用它），
+  // ⛔ 此处不新造机制、⛔ 不改 `scripts/test.sh` 的默认行为（交互式 `test.sh <file>` 照旧跑闸）。
+  //
+  // ⛔ 两臂**同开**：`rerunEnv()` 就是两臂共用的那一份 env（下面两处 `mechSh` 都用它）——只给一侧加
+  // 就等于「两臂环境不同 ⇒ 这不是测量」（硬规则 4b；同型教训见本函数上方 HOME 那段注释）。
+  // ⛔ 不是把看门狗调大：被中止的重跑必须仍如实落 `not-evaluated`（硬规则 3b）——修的是被重跑的
+  // **载荷**，不是判据的阈值（硬规则 4 推论二：不测成本就动字面量）。
+  const RERUN_STATIC_CHECKS_SKIP: Readonly<Record<string, string>> = { QUAY_TEST_SKIP_STATIC_CHECKS: "1" };
   let rerunHome: { home: string | null; env: Record<string, string> } | null = null;
   const rerunEnv = (): Record<string, string> => {
     if (rerunHome !== null) return rerunHome.env;
@@ -4459,12 +4493,13 @@ export async function runMechanicalFanIn(opts: MechanicalFanInOptions): Promise<
     process.stderr.write(`fan-in: ${formatSuiteHomePolicyLine(policy)}\n`);
     if (policy.mode === "inherit") {
       // 显式 workspace 作用域 ⇒ 两臂都继承 operator HOME（与全量 suite 同形），⛔ 不建隔离 home。
-      rerunHome = { home: null, env: {} };
+      // 静态检查开关与 home 模式**正交**：两条分支都必须带上（见本节顶部）。
+      rerunHome = { home: null, env: { ...RERUN_STATIC_CHECKS_SKIP } };
       return rerunHome.env;
     }
     const home = fs.mkdtempSync(path.join(os.tmpdir(), `quay-fanin-rerun-home-${runIdSafe}-`));
     provisionSuiteHome(home, process.env.HOME ?? null);
-    rerunHome = { home, env: suiteHomeEnv(home) };
+    rerunHome = { home, env: { ...suiteHomeEnv(home), ...RERUN_STATIC_CHECKS_SKIP } };
     return rerunHome.env;
   };
   const releaseRerunHome = (): void => {
