@@ -180,6 +180,11 @@ const FAMILY = [
   // 它从第一天就经本模块读信封（⛔ 无手抄副本），这条枚举存在的意义正是让下一个「自己写一遍」的
   // reader 在这里红，而不是在 greens 里消失（硬规则 5b）。
   { file: "ready-pool-apply-overhead-ab-refresh-routine.ts", exportName: "readReadyPoolApplyOverheadAbRefreshConfig", key: "ready_pool_apply_overhead_ab_refresh" },
+  // 2026-12-25 补进的那一个（tasks/gap-routine-architecture-analysis-loop-section-family-guard-omits-coldstart-caller，
+  // architecture-analysis runId `architecture-analysis-1798199650135`）：它的 `readColdstartCarrierConfig`
+  // 从第一天就经本模块读信封，却一直漏在这份枚举之外 —— 于是它那条「读不出来 ⇒ present:true + error」
+  // 的臂一次都没被 (d) 断言过（同族兄弟全断言了，只有它静默；硬规则 5b 的同类实例）。
+  { file: "coldstart-carrier-routine.ts", exportName: "readColdstartCarrierConfig", key: "coldstart_carrier" },
 ];
 
 test("family — every loop-section reader DELEGATES: same verdict on absent / unreadable", async () => {
@@ -205,6 +210,64 @@ test("family — every loop-section reader DELEGATES: same verdict on absent / u
     assert.notEqual(u.error, null, `${exportName} (loop.${key}) must carry a fail-closed error`);
     assert.match(u.error, /could not be read/);
   }
+});
+
+// ── (h) CENSUS: the FAMILY enumeration COVERS every live caller (硬规则 5b) ──────────────────────
+//
+// (d) 只断言「枚举出来的那些」都委托——它对**没被枚举的**读者完全静默。finding
+// `loop-section-family-guard-omits-coldstart-caller` 漏掉的正是这一个：`coldstart-carrier-routine.ts`
+// 的 `readLoopSectionConfig(` 调用点（`readColdstartCarrierConfig`）从未进过 FAMILY，于是它那条
+// 「读不出来 ⇒ present:true + error」的臂一次都没被断言过。本 census 从**位置**（源码文本里的那一个
+// 调用点，硬规则 2）反推调用者集合，要求 `callers ⊆ FAMILY.file`：新增第 13 个读者而没进 FAMILY ⇒ 红。
+const LOOP_SECTION_CALL = "readLoopSectionConfig(";
+
+/** Files under `dir` whose source text contains a call to the shared join. `dir` is a parameter so the
+ *  negative control points at a throwaway dir instead of mutating plugin/scripts during a test run. */
+function filesCallingReadLoopSectionConfig(dir) {
+  return fs
+    .readdirSync(dir)
+    .filter((n) => n.endsWith(".ts"))
+    .filter((n) => fs.readFileSync(path.join(dir, n), "utf8").includes(LOOP_SECTION_CALL))
+    .sort();
+}
+
+/** The callers that the FAMILY enumeration never listed — `[]` ⇒ the guard sees the whole family. */
+function unenumeratedCallers(dir, enumerated) {
+  return filesCallingReadLoopSectionConfig(dir).filter((f) => !enumerated.has(f));
+}
+
+test("census — every plugin/scripts file calling readLoopSectionConfig is enumerated in FAMILY", () => {
+  // 零计数的配套动作（硬规则 2）：谓词必须先对【已知为真】的样本命中，否则下面的差集只是两个空集。
+  const callers = filesCallingReadLoopSectionConfig(SCRIPTS_DIR);
+  assert.ok(
+    callers.includes("coldstart-carrier-routine.ts"),
+    `the census predicate must match the known caller coldstart-carrier-routine.ts (got: ${callers.join(", ")})`,
+  );
+  const missing = unenumeratedCallers(SCRIPTS_DIR, new Set(FAMILY.map((e) => e.file)));
+  assert.deepEqual(
+    missing,
+    [],
+    `a loop-section reader calls readLoopSectionConfig without being enumerated in FAMILY: ${missing.join(", ")} — ` +
+      `add { file, exportName, key } so its unreadable-config arm is actually asserted, or the guard is blind to it`,
+  );
+});
+
+test("census — a throwaway 13th caller file turns the census RED (negative control)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "loop-section-census-"));
+  tmpRoots.push(dir);
+  fs.writeFileSync(path.join(dir, "reader-a.ts"), `export const a = (r) => readLoopSectionConfig(r, "a", p);\n`);
+  fs.writeFileSync(path.join(dir, "not-a-caller.ts"), "export const b = 1;\n");
+  const enumerated = new Set(["reader-a.ts"]);
+  // Baseline: the enumerated caller is covered, and a non-caller is never counted.
+  assert.deepEqual(unenumeratedCallers(dir, enumerated), [], "baseline: an enumerated caller must not be missing");
+
+  // The 13th caller appears and nobody adds it to FAMILY ⇒ the census must NAME it, not stay green.
+  fs.writeFileSync(path.join(dir, "throwaway-13th-caller.ts"), `export const c = (r) => readLoopSectionConfig(r, "x", p);\n`);
+  assert.deepEqual(
+    unenumeratedCallers(dir, enumerated),
+    ["throwaway-13th-caller.ts"],
+    "an unenumerated caller must surface as missing (the census reds instead of silently covering it)",
+  );
 });
 
 // ── (e) POSITION: the template lives in ONE place ────────────────────────────────────────────────────
