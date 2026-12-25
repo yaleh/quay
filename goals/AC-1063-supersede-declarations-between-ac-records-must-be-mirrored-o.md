@@ -2,7 +2,7 @@
 id: AC-1063
 title: Supersede declarations between AC records must be mirrored on the
   canonical `superseded-by` key, and that reading must be able to turn green
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -45,6 +45,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-25T07:17:37.219Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 supersedes:
   - AC-1058
 fidelity:
