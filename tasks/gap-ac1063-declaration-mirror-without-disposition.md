@@ -96,7 +96,7 @@ criterion 原样跑（cwd = 该 workspace）⇒ {"records":388,"oneWay":0}  EXIT
   - `git show --numstat HEAD -- goals/` ⇒ `77 2`（1 文件、77 插入、2 删除）；`git show HEAD -- goals/ | grep -c '^[+-]status:'` ⇒ **0**。
   - **字节层偏差（诚实登记，⛔ 不是手改）**：那 2 行删除正是被**同一 store 写面**重新折行的两条长标量（`criterion:` 与 `expect:`；`serializeFrontmatter` → `YAML.stringify` 默认 lineWidth 80），改写前后按 YAML 解析逐键比较 12 个键 ⇒ **只有 `superseded-by` 变化**（`criterion_equal=true`、`expect_equal=true`、`status` 同值、`statusLog` 同值）。所以「该记录的改动只有新增块」在**语义层**成立，在**字节层**多出这两行折行；折行是 store 序列化器的既有行为，不是本任务引入的第二次改动，也不是手写。同一记录今后再经 store 写入即为 add-only（它现在已是 store 的规范序列化形态）。该序列化行为已登记为相邻缺陷（见 Finding 四·2），⛔ 不在本任务修。
 
-- [x] **AC6（schema + shape）**：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac1063-declaration-mirror-without-disposition.md` ⇒ exit 0；`quay task check gap-ac1063-declaration-mirror-without-disposition --json` 的 `missing` 为 `[]`。
+- [x] **AC6（schema + shape）**：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac1063-declaration-mirror-without-disposition.md` ⇒ exit 0。`quay task check gap-ac1063-declaration-mirror-without-disposition --json`：写前 ⇒ `ok:false` `"0/6 AC checkboxes checked"` exit 1；写后 ⇒ `ok:true`、`acTotal 6 / acChecked 6`、`"all AC and DoD checkboxes checked; eligible to move to done"` exit 0。⚠️ 该 ABI 的 check 输出**没有 `missing` 键**（`store.check()` 的字段是 `acTotal/acChecked/dodTotal/dodChecked/depsReady/blockingDeps/reason`；`missing` 只出现在 skill 措辞里），故判据点名的读数在本写面上的等价形态是 `ok:true ∧ acChecked==acTotal`（两态都取到过，⛔ 不是只取绿态）。
 
 ## DoD
 
@@ -112,6 +112,7 @@ criterion 原样跑（cwd = 该 workspace）⇒ {"records":388,"oneWay":0}  EXIT
 - **DoD「没有替人做处置」**：AC-1042 仍 `status: achieved`（本轮写面只加 `superseded-by`，`[+-]status:` 计数 0），AC-1044 的 `supersedes: [AC-1042]` 原样（其文件 sha256/最后提交不变）；退役仍是人的动作，本任务不做也不记为已做。
 - **DoD「镜像是 store 的写面写出来的」**：两处（求值根 + 任务分支）都有 store 自己的提交行 `goals: AC-1042 field:superseded-by by cli:…`，`git status --porcelain goals/` 为空。
 - **DoD「所依赖的机制被测试钉住」**：三臂实跑 `tests 3 / pass 3 / fail 0`（见 AC2），不是「测试文件存在」。
+- **隔离 ratchet（scoped 门内）**：`plugin/scripts/tmp-leak-pairing-check.sh` ⇒ `PASS — 1 file(s), 0 unpaired mkdtemp`；`plugin/scripts/test-isolation-check.sh` ⇒ `PASS: all 16 violation(s) are baselined…（no additions）`。新测试首轮曾报 `mkdtemp-no-cleanup` + `live-data-dir-write`（`copyFileSync` 的**第一个参数**是仓库活体 `.quay/config.yml`，R7 只判首参 ⇒ 误判面），已改为 `_createdDirs` 载体 + `test.after()` 清理、并把 config 改为 `readFileSync`+`writeFileSync`；⛔ 没有往 `plugin/test-isolation-violations.txt` 里加任何条目（该清单只能变短）。
 - L_D import-graph-check: files=801 edges=2595 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ PASS / exit 0，2026-12-25 本任务 worktree；本 diff 只新增一个测试文件，新增 import 全部指向既有模块）。
 - L_G：该轴仍暗,理由:本任务只改一条 goal 记录的镜像键与一个新测试文件，未新增模块/依赖边/生产默认，L_G（重复/再造抽象）对本 diff 无增量可测；L_D 读数与改前同值（环计数仍为 0）。
 
