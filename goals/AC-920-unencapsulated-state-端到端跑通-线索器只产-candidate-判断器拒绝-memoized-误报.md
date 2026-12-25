@@ -1,7 +1,7 @@
 ---
 id: AC-920
 title: unencapsulated-state 端到端跑通：线索器只产 candidate、判断器拒绝 memoized 误报并确认真状态簇
-status: active
+status: superseded
 kind: criterion
 goal: GOAL-911
 criterion: node --test plugin/test/unencapsulated-state-admission.test.mjs 2>&1 | tail -6
@@ -23,6 +23,13 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-25T03:02:47.143Z
+    from: active
+    to: superseded
+    actor: goal-cli
+    reason: ""
+superseded-by:
+  - AC-922
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
