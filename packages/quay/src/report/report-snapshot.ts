@@ -31,9 +31,9 @@
 // deliberately excludes them from the CACHE key, but a report is a product snapshot, not a cache
 // key). Freezing them is what makes 「this report describes that instant」 true for the whole row.
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { sha256Hex } from "../kernel/sha256.ts";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { stableStringify, workspaceScopeFor, type TaskLike } from "../semantic/semantic-fingerprint.ts";
 import { REPORT_LAYOUT } from "./run-store/layout.ts";
@@ -87,10 +87,12 @@ export interface SnapshotRead {
   reason: string | null;
 }
 
-/** sha256 hex — the ONE hash helper the report carriers share (snapshot id, record hash, report id). */
-export function sha256Hex(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
-}
+/** sha256 hex — the ONE hash helper the report carriers share (snapshot id, record hash, report id).
+ *  The implementation is the kernel leaf `kernel/sha256.ts` (finding
+ *  `sha256hex-triplication`: this module used to declare its own copy); it is RE-EXPORTED here
+ *  because `report-run-store.ts` / `report-preview.ts` import the binding from THIS module, and
+ *  moving a public name is not part of a dedup fix. */
+export { sha256Hex };
 
 export function bodyHashOf(body: unknown): string {
   return sha256Hex(typeof body === "string" ? body : "");
