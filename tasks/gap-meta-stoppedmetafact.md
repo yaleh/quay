@@ -2,7 +2,7 @@
 id: gap-meta-stoppedmetafact
 title: A stop that lands inside the meta round's criteria phase must yield a
   completed round, not a caller-abandoned one
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
