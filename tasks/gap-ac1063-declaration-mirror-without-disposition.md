@@ -2,7 +2,7 @@
 id: gap-ac1063-declaration-mirror-without-disposition
 title: AC-1063 唯一剩余单向对 AC-1044→AC-1042 的镜像从未写出：上一轮把「写
   superseded-by」误当成「替人退役」交出去并仍翻 done ⇒ 本轮把声明镜像与处置在写面上拆开（status 字节不变）让判据真绿
-status: todo
+status: ready
 labels:
   - gap
   - defect
