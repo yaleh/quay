@@ -1,3 +1,5 @@
+// @test-group engine
+//
 // plugin/test/meta-round-stop-during-criteria.test.mjs — gap-meta-stoppedmetafact 的判据。
 //
 // WHAT THIS PINS（一句话）：一条**落在 criteria 相位内部**的停机要求，必须让这一轮在**调用方宽限之内**
@@ -225,7 +227,7 @@ test("a stop during the criteria phase yields a completed round within the calle
 // ⇒ 「①的早退」只能由「signal 穿透到 criterion 子进程」解释（硬规则 4 推论四：给出一条若另一说法为
 //   真则结果会不同的对照）。
 test("without the signal the criteria phase waits for the child; aborting it makes the phase return at once", async () => {
-  const root = makeRoot("meta-stop-criteria-diff-", 600);
+  const root = makeRoot("meta-stop-criteria-diff-", 1_200);
   const marker = path.join(root, "slow-criterion-started.txt");
 
   // 臂 A（无 signal）：整段跑完，两条 criterion 都有 verdict。
@@ -258,9 +260,9 @@ test("without the signal the criteria phase waits for the child; aborting it mak
   assert.equal(thrown.criterionAborted, true, "子进程确实在飞（被取消支 SIGKILL）");
   assert.equal(thrown.paid.criteriaRead, 1, "已付读数随中止回来（第一条已跑完）");
   assert.ok(
-    returnedAfterAbortMs < 300,
-    `abort 之后必须立刻返回（实测 ${returnedAfterAbortMs}ms；criterion 还剩 ~500ms）——等它跑完就不算「不等待」`,
+    returnedAfterAbortMs < 600,
+    `abort 之后必须立刻返回（实测 ${returnedAfterAbortMs}ms；criterion 还剩 ~1100ms）——等它跑完就不算「不等待」`,
   );
-  // 让那条被孤儿化的 criterion 自己结束（它睡 600ms，不写任何东西）后再退出本条。
-  await sleep(700);
+  // 让那条被孤儿化的 criterion 自己结束（它睡 1.2s，不写任何东西）后再退出本条。
+  await sleep(1_400);
 });
