@@ -3,7 +3,7 @@ id: AC-1057
 title: Every GOAL-927 acceptance arm that shells out must declare its own record
   timeoutMs, so no arm is silently killed at the 60000ms default and recorded as
   a verdict
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-927
 criterion: "node -e \"const fs=require('fs');const
@@ -46,6 +46,30 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-25T01:15:02.892Z
+    from: achieved
+    to: superseded
+    actor: worker:gap-ac1057-supersede-never-applied
+    reason: 'superseded by AC-1064 per its origin verbatim ("the corrected reading
+      has to supersede it"): AC-1064 asserts the same invariant in a narrower,
+      executable form — an arm that really spawns must declare its OWN record
+      timeoutMs — and its AC4 synthetic-record arm proves the detector still
+      bites. Mutual exclusion: this criterion cannot go green without either
+      declaring a deadline on the non-spawner AC-1059 (a fabricated bound on an
+      arm with zero spawns, already judged a false positive) or declaring one on
+      AC-1064, which would make AC-1064 its own spawner and permanently close
+      its exit-3 arm (AC-1064 AC5 forbids it) — so while AC-1064s record is
+      anywhere in the tree, AC-1057 is unsatisfiable. Not re-anchored: the
+      criterion / expect / origin / timeoutMs bytes are unchanged (git show of
+      the write commit vs its parent diffs empty on those keys, and diff --stat
+      is limited to goals/AC-1057). Coverage is not lost: AC-1064 keeps
+      requiring the deadline from real spawners, and AC-1054s 240000 slow-arm
+      deadline is untouched. Measured this round with the same criterion text in
+      two roots: goal-worktree root names AC-1059,AC-1062 (exit 1); main root
+      names AC-1059,AC-1064 (exit 1). Actor: worker
+      gap-ac1057-supersede-never-applied.'
+superseded-by:
+  - AC-1064
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
