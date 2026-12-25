@@ -36,9 +36,7 @@
 //     (--file: check an explicit sample — used by the negative-control fixtures)
 // exit 0 = every record carries fingerprint + reason (or no records); exit 1 = any missing/invalid.
 
-import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import {
   RECORD_FILE_REL,
   MIN_REASON_CHARS,
@@ -46,7 +44,7 @@ import {
   reasonIsSubstantive,
   type DispatchRecord,
 } from "./dispatch-record.ts";
-import { isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, runTextCheckerCli } from "./gate-script-base.ts";
 
 // 数据基线（2026-08-16，manager 裁定「writer 漏出 2 条，按 pre-existing 放行，不立案」）：字段 08-14
 // df9ce806 已落地 + writer fail-closed，但 08-15 仍有 2 条记录被写出缺 fingerprint——成因未查（发生率 2，
@@ -121,66 +119,56 @@ export function resolveRecordPath(root: string, fileOverride?: string): string {
 }
 
 // ── CLI ───────────────────────────────────────────────────────────────────────────────────────────────
+// The shell (`--root` / `--file` / `--json` / `--help`, the two-level repo-root default, the file read,
+// the `--json` arm, the stream choice and the 0/1 exit map) lives ONCE in
+// gate-script-base.ts#runTextCheckerCli — it was byte-identical with dispatch-preference-check.ts's
+// (routine `semantic-dedup-scan`, runId `semantic-dedup-scan-1798198775097`, finding
+// `dispatch-check-cli-shell`). What stays HERE is what is genuinely this checker's: the help text, the
+// PASS/RED wording, and the absent-file policy — an ABSENT record file is PASS (nothing dispatched ⇒
+// nothing to verify), the exact OPPOSITE of the preference checker's RED on the same read failure.
 
 export function main(argv: string[]): number {
-  let root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-  let fileOverride: string | undefined;
-  let json = false;
-
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--root") {
-      root = path.resolve(argv[++i] ?? ".");
-    } else if (a === "--file") {
-      fileOverride = argv[++i];
-    } else if (a === "--json") {
-      json = true;
-    } else if (a === "--help" || a === "-h") {
-      console.log(
-        "dispatch-record-fingerprint-reason-check — AC55 派发记录 指纹+理由 检查\n" +
-          "  --root <dir>    repo root (default: script dir ../..)\n" +
-          "  --file <path>   explicit sample path (negative-control fixtures; overrides root)\n" +
-          "  --json          machine-readable output\n" +
-          "exit 0 = every record carries fingerprint + reason (or no records); exit 1 = any missing/invalid (RED)",
-      );
-      return 0;
-    } else {
-      console.error(`dispatch-record-fingerprint-reason-check: unknown argument: ${a}`);
-      return 2;
-    }
-  }
-
-  const filePath = resolveRecordPath(root, fileOverride);
-  let text: string;
-  try {
-    text = fs.readFileSync(filePath, "utf8");
-  } catch (err) {
-    // Absent record file = no dispatches recorded = nothing to verify (PASS).
-    const result: DispatchRecordCheckResult = {
-      ok: true,
-      fileExists: false,
-      filePath,
-      records: [],
-      problems: [],
-    };
-    if (json) {
-      console.log(JSON.stringify(result, null, 2));
-    } else {
-      console.log(`PASS: no dispatch-record file at ${filePath} — no dispatches recorded, nothing to verify`);
-    }
-    return 0;
-  }
-
-  const result = checkRecordText(text, filePath);
-  if (json) {
-    console.log(JSON.stringify(result, null, 2));
-  } else if (result.ok) {
-    console.log(`PASS: ${result.records.length} dispatch record(s) — every one carries fingerprint + reason (${filePath})`);
-  } else {
-    console.error(`RED: ${result.problems.length} dispatch record problem(s) (${filePath})`);
-    for (const p of result.problems) console.error(`  - ${p}`);
-  }
-  return result.ok ? 0 : 1;
+  return runTextCheckerCli(argv, {
+    name: "dispatch-record-fingerprint-reason-check",
+    helpText:
+      "dispatch-record-fingerprint-reason-check — AC55 派发记录 指纹+理由 检查\n" +
+      "  --root <dir>    repo root (default: script dir ../..)\n" +
+      "  --file <path>   explicit sample path (negative-control fixtures; overrides root)\n" +
+      "  --json          machine-readable output\n" +
+      "exit 0 = every record carries fingerprint + reason (or no records); exit 1 = any missing/invalid (RED)",
+    resolvePath: resolveRecordPath,
+    check: checkRecordText,
+    render: (result: DispatchRecordCheckResult, filePath: string) =>
+      result.ok
+        ? {
+            exitCode: 0,
+            stream: "stdout" as const,
+            lines: [
+              `PASS: ${result.records.length} dispatch record(s) — every one carries fingerprint + reason (${filePath})`,
+            ],
+          }
+        : {
+            exitCode: 1,
+            stream: "stderr" as const,
+            lines: [
+              `RED: ${result.problems.length} dispatch record problem(s) (${filePath})`,
+              ...result.problems.map((p) => `  - ${p}`),
+            ],
+          },
+    // Absent policy: PASS. No record file = no dispatches recorded = nothing to verify. ⛔ This is the
+    // family's one genuinely divergent answer, not an oversight: it must not be "unified" with the
+    // preference checker's RED.
+    onAbsent: (filePath: string, json: boolean) => {
+      const result: DispatchRecordCheckResult = { ok: true, fileExists: false, filePath, records: [], problems: [] };
+      return json
+        ? { exitCode: 0, stream: "stdout" as const, lines: [JSON.stringify(result, null, 2)] }
+        : {
+            exitCode: 0,
+            stream: "stdout" as const,
+            lines: [`PASS: no dispatch-record file at ${filePath} — no dispatches recorded, nothing to verify`],
+          };
+    },
+  });
 }
 
 // Direct entry guard (gate-script-base convention): run main() only when this module is the entry point.

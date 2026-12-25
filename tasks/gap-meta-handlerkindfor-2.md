@@ -2,7 +2,7 @@
 id: gap-meta-handlerkindfor-2
 title: Divergence handler must route an AC whose goal has a pending adjudication
   to a person, not report it as `absent`
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
