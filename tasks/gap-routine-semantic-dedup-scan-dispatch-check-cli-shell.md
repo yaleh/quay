@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-dispatch-check-cli-shell
 title: "semantic-dedup-scan: The whole CLI shell is copy-paste - same
   --root/--file/--json/--help loop, same two-level repo-root default, same
   JSON-or-PASS/RED rendering, same exit mapping"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
