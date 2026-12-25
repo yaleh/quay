@@ -3,7 +3,7 @@ id: gap-ac1058-criterion-reanchor-never-reached-canonical-store
 title: AC-1058 的判据在 canonical store 仍读非正本键 `supersededBy`（改好的版本只活在 goal/GOAL-926
   工作树，而 criterion 用 `git-common-dir` 解析 store ⇒ driver 读的是主检出）⇒ 恒 exit 1；同一
   store 换正本键实跑是 13 对真单向，且记录 frontmatter 读不懂时静默 continue 而非 exit 3
-status: ready
+status: done
 labels:
   - gap
   - defect
