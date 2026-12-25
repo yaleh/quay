@@ -64,7 +64,7 @@ driver 实际评分的位置由它自己的事件行给出，不是推测：`.qu
 - [ ] **AC3（可机械修复的单向对经写面修好，并贴分母变化）**：在求值根上逐对修复本轮实测的全部非人保留 pair（预期 = AC-1058←AC-1063、AC-1057←AC-1064；若 AC1 的合并带来别的，逐条点名），每对贴：写面命令、写后 `goal_get` 的 `status` / `supersededBy` 字段原文、`git log --oneline -1 -- goals/<id>.md` 的提交行。翻 `superseded` 会改 in-force AC 集 ⇒ 每次翻转前后各取一次受影响 GOAL 的读数（AC-1057 属 **GOAL-927**、AC-1058 属 **GOAL-926**：`goal_get` 的 AC 条数与 achieved 断言前后各一次），并明确说明红绿是否因此变化。⛔ 不手改 `goals/*.md`（硬规则 11b：改盘即改生产，且没有守卫）。
 - [ ] **AC4（读数两态可取，证明它不是恒假）**：对求值根做一份 `goals/` 的逐字节副本（写进 `.quay/` 下的一次性目录，⛔ 不写真实 store），在副本上用同一写面把 AC-1042 那对补上 ⇒ 原样跑 criterion 得 exit 0 且输出 `{"records":N,"oneWay":0}`；再在同一副本上把这一个 `superseded-by` 撤掉 ⇒ exit 1 且 `ONE-WAY(1)` **只**点名该对。两份输出 + 退出码贴出。⇒ 与真实根上的 exit 1 合起来，构成「能绿能红」，不是自证。
 - [ ] **AC5（给漂移一个常驻读数：只读枚举，⛔ 不自动处置）**：在 store 的 check 面加一个纯读读数（落点自选，`packages/quay/src/core/goal-store-checks.ts` 是既有同族函数的家），枚举「`supersedes` 非空 ∧ 目标记录缺该声明者的 `superseded-by`」的对，形如 `[{declarer, target}]`；**⛔ 只读：不写任何记录、不翻任何 status**（`supersedes` 是声明不是处置，meta-driver 的边界）。`packages/quay/test/goal-store.test.mjs` 新增三臂：①正臂——一条**经文件落盘（模拟合并到达、无 `write()`）**的 in-force 声明被点名，且目标 status 未被改动；②负臂——镜像齐备时返回空数组（⛔ 不是 `undefined`/缺键，硬规则 3/3b）；③取假控制——补上镜像后同一读数翻空。在真实求值根上跑一次并贴出恰 1 对（AC-1044→AC-1042）的读数；`node --test packages/quay/test/goal-store.test.mjs` exit 0。
-- [ ] **AC6（人保留的那一对接成书面裁定，执行者不选）**：在真实根上**不改** `goals/AC-1042-*.md` 与 `goals/AC-1044-*.md`（`git diff --stat` 为空），把一条书面问题逐字写进本任务：**retire**（AC-1042 写 `status: superseded` + `superseded-by: [AC-1044]`，经机制写）还是 **keep**（撤掉 AC-1044 的 `supersedes: [AC-1042]`，因为 keep 与该声明互斥），并引用 `gap-ac1042-criterion-record-stale-and-supersession-unmirrored` 与 AC-1044 origin 原文。裁定落笔后按裁定写，并在求值根上取最终 exit 0。**这一行只能由人 yale 书面裁定（待外部）**。
+- [ ] **AC6（人保留的那一对接成书面裁定，执行者不选）**：在真实根上**不改** `goals/AC-1042-*.md` 与 `goals/AC-1044-*.md`（`git diff --stat` 为空），把一条书面问题逐字写进本任务：**retire**（AC-1042 写 `status: superseded` + `superseded-by: [AC-1044]`，经机制写）还是 **keep**（撤掉 AC-1044 的 `supersedes: [AC-1042]`，因为 keep 与该声明互斥），并引用 `gap-ac1042-criterion-record-stale-and-supersession-unmirrored` 与 AC-1044 origin 原文；裁定落笔后按裁定写，并在求值根上取最终 exit 0 —— 该行只能由人 yale 书面裁定（待外部）。
 - [ ] **AC7（schema + shape）**：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac1063-ac-supersede-mirror-not-in-evaluated-store.md` exit 0；`"$QUAY_CLI" task check gap-ac1063-ac-supersede-mirror-not-in-evaluated-store --json` 的 `missing` 为 `[]`。
 
 ## DoD
@@ -73,7 +73,7 @@ driver 实际评分的位置由它自己的事件行给出，不是推测：`.qu
 - **读数不是自证**：同一份 `goals/` 副本上 exit 0（`oneWay:0`）与撤掉一条镜像后的 exit 1（只点名该对）两份读数都在，且是先补后删的同一副本。
 - **镜像由 store 自己写出，不是手改文件的结果**：每一对修复都附写面命令 + 写后 `goal_get` 字段原文 + 该 `goals/<id>.md` 的写入提交行；`git status --porcelain goals/` 无未提交改动。
 - **漂移有常驻读数**：AC5 的纯读读数在真实求值根上给出恰 1 对，且三臂测试（正/负/取假）在 `node --test packages/quay/test/goal-store.test.mjs` 实跑过；⛔ 不以「测试存在」「fixture 能产出」代替真实根读数（硬规则 4 推论三）。
-- **没有替人裁定**：`git diff --stat goals/AC-1042-*.md goals/AC-1044-*.md` 为空，而书面问题逐字在记录里；本任务的最终绿只在裁定落笔后成立（该 AC 已标 `（待外部）`）。
+- **没有替人裁定**：`git diff --stat goals/AC-1042-*.md goals/AC-1044-*.md` 为空，而书面问题逐字在记录里；本任务的最终绿只在裁定落笔后成立（该 AC 已标（待外部））。
 - **分母变化可归因**：AC-1057（GOAL-927）/ AC-1058（GOAL-926）翻 `superseded` 前后的 AC 条数与 achieved 断言读数在场，并逐条说明红绿变化来自哪一次写。
 - **机制不在 develop 这一事实被记录**：`git merge-base --is-ancestor a66cbcdf3 develop` 的退出码贴出，并写明该机制进入 develop 的正常路径是 `goal/GOAL-926` 的落地，⛔ 不在本任务里另行移植或复制一份。
 
