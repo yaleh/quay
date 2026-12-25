@@ -156,8 +156,13 @@ baseline（补上 AC-1042 镜像）
 
 - canonical store 上原样跑重锚后的 criterion：
   `UNMET: 1 one-way supersede declaration(s): AC-1044 supersedes AC-1042 but AC-1042.superseded-by omits AC-1044` / **EXIT=1**（AC4 未裁定 ⇒ 恰 1 对，唯一命中 AC-1044 → AC-1042）。
-- `node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac1058-criterion-reanchor-never-reached-canonical-store.md` ⇒ `N/A legacy (no schema marker)` / **exit 0**。
-- `"$QUAY_CLI" task check gap-ac1058-criterion-reanchor-never-reached-canonical-store --json` ⇒ `missing: []`。
+- `node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac1058-…md` ⇒
+  `N/A legacy (no schema marker)` / `1 total, 0 pass, 1 N/A-legacy, 0 fail` / **exit 0**。
+  ⚠️ 这个读数**不是 PASS**：本记录 frontmatter 只有 `extra.schema: execution`，检查器要的是它自己认的 marker ⇒ 判 `N/A-legacy`（第三态）。AC5 只要求 exit 0，这一条满足；但「schema 已校验」不成立 —— ⛔ 不把 N/A 当 PASS（硬规则 3）。
+- `node --experimental-strip-types packages/quay/bin/quay.ts task check gap-ac1058-… --json` ⇒
+  `{"id":"gap-ac1058-…","gate":"execute->done","ok":false,"acTotal":5,"acChecked":4,"dodTotal":0,"dodChecked":0,"depsReady":true,"doneDeps":[],"supersededDeps":[],"blockingDeps":[],"reason":"4/5 AC checkboxes checked"}`。
+  ⚠️ AC5 原文要求「`missing` 为 `[]`」，但**该 surface 没有 `missing` 这个键**（逐字键名即上一行这一组 —— 硬规则 4c：判据点名的量必须取得到）。替代读数用同一回答里的对应项：`acChecked=4 / acTotal=5`、`dodTotal=0`、`depsReady=true`、`blockingDeps=[]`，未勾的 1 条 = **AC4（待外部裁定）**。`ok:false` 是**正确**的：本任务的最终绿按它自己的 DoD 只在裁定落笔后成立。真正决定能否翻 done 的是 fan-in 的 AC 闸（`fan-in-ac-completion-gate.ts`，与 `isLandedCodeComplete` 同源）：
+  `{"ok":true,"status":"pass-external","total":5,"checked":4,"unchecked":1,"message":"剩余未勾 1 项均为（待外部）/外层验证——可翻 done"}`。
 - `node --test packages/quay/test/goal-supersede-mirror-criterion.test.mjs` ⇒ 5/5 pass / **exit 0**；三臂直接对临时目录里的真实 `.md` 文件跑（**无 fixture 注入**），并断言 `records:3` —— 若它悄悄读回仓库自己的 store（388 条），该断言即红。
 
 ### 分母变化（可归因，`createGoalStore.list()` + `isGoalAchieved()` 读数）
@@ -171,6 +176,10 @@ baseline（补上 AC-1042 镜像）
 | GOAL-023 | `5 / 5 / true` | `5 / 5 / true` | AC-284 / AC-285 只加 `supersedes`，status 未动 |
 
 ⇒ 四次 `isGoalAchieved` 均未翻转；红绿变化只来自上述 status 翻转，无一条来自判据本身。
+
+### 本轮一处与 ABI 落点有关的事实（⛔ 不是判据读数）
+
+本会话的 Provider ABI（MCP `task_write`）把任务体写在**主检出**的任务 store（`13ff5f8ab` / `2c…`，分支 `author`），而 fan-in 的 ac-precheck 读的是**任务工作树**里的副本 ⇒ 本任务用一次显式的 blob 搬运（`git checkout 13ff5f8ab -- tasks/<id>.md`）把 ABI 写出的那一份原样带上任务分支（`d2f1f48ce`）。⛔ 没有任何一处手工改勾选框；内容全部来自 ABI 写出的 blob。
 
 ### ADR-007 暗轴
 
