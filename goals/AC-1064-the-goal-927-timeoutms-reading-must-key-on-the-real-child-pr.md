@@ -3,7 +3,7 @@ id: AC-1064
 title: The GOAL-927 timeoutMs reading must key on the real child-process call
   set, not the bare word `node`, and require a declared timeoutMs only for ACs
   that actually spawn
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: >-
@@ -97,6 +97,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-25T01:35:31.512Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 supersedes:
   - AC-1057
 fidelity:
