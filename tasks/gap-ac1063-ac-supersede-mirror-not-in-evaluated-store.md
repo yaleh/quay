@@ -2,7 +2,7 @@
 id: gap-ac1063-ac-supersede-mirror-not-in-evaluated-store
 title: AC-1063 的判据在求值根上只剩 AC-1044→AC-1042 一对（人保留），而 AC-1063/AC-1064
   的声明尚未进该根、经合并到达的声明永不镜像 ⇒ 让求值根自洽 + 读数两态可取 + 漂移可枚举，最后一对接为书面裁定
-status: ready
+status: done
 labels:
   - gap
   - defect
