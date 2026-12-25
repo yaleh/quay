@@ -277,3 +277,36 @@ $ node --experimental-strip-types packages/quay/bin/quay.ts task check gap-ac106
 - **没做**：真实根上的 `goals/AC-1042-*.md` 与 `goals/AC-1044-*.md` 一字未动（`git diff --stat` 为空）。⛔ 不写「只加 `superseded-by` 不动 `status`」的中间态（那是「已退役」与「仍生效」同形，硬规则 3b），⛔ 也不撤 `supersedes`（那等于替人宣布 keep）。
 
 ⇒ **本任务在裁定落笔前不应转 done**：AC6 保持未勾，status 保持 `ready`。裁定落笔后只剩两条机械动作（按裁定写一次 + 求值根上取 exit 0），不需要重新实现任何东西。
+
+### 收尾读数（实现链，本轮实测）
+
+- **预构建产物**：worktree 的 `packages/*/dist` 不存在 ⇒ `scripts/test.sh` 先以 `PREBUILT_DIST_MISSING` (exit 3) 结束（不是红，是**未评估**）。用 driver 自己的同一入口补齐：`ensurePrebuiltDist({worktree, root})`（`plugin/scripts/worker-fan-in.ts:4173`，按 `HEAD^{tree}` 键控缓存）⇒ `{"ok":true,"source":"fresh-build","buildDistMs":677}`。
+  - ⚠️ 第一次补齐**构建失败**并点名本任务的错：`packages/quay/src/cli/help.ts:747` `Expected ")" but found "supersedes"` —— 我加的帮助行里用了反引号，而 help.ts 的正文在**模板字符串**里，反引号提前终止了它。修法：改用单引号（同其它行的写法），单独提交 `8e42ce610`。⇒ 这一条是「帮助文本里的 Markdown 反引号在 TS 模板串里会炸构建」的实例，写在这里供后来者少走一趟。
+- **scoped 门（与 fan-in 同一条命令）**：
+  `bash scripts/test.sh --for-task gap-ac1063-ac-supersede-mirror-not-in-evaluated-store --allow-thin` ⇒ `tests 213 / pass 213 / fail 0`，**EXIT=0**。
+  更早一次（未补 dist 前）的 exit 1 是 `select-tests-for-touches: task file not found` —— 因为本任务文件当时还不在 worktree 里（它来自 develop，先 `git merge develop` 才有）。合并后重跑即绿。
+- **迭代验证**：`worker-driver.ts --verify-run` ⇒ `{"exitCode":0,"classification":"green","mustFix":[],"baselineAvailable":true,"wallMs":126163}`。
+- **anti-drift Touches（HARD pre-merge gate）**：`anti-drift-touches-check.ts --merge-target goal/GOAL-926` ⇒ `ANTI-DRIFT OK: 6 actual file(s), all within declared Touches (9 glob(s))`，EXIT=0。
+  （`goal-store.ts` 与 `cli/help.ts` 是本轮经 ABI 补进 `## Touches` 的两条 —— 因为 AC5 的新读数要接到 `check` 面与帮助文本上，且在**同一模块**内不新增包级边。）
+- **scoped-gate 缓存**：`--write-scoped-gate-cache --develop-sha c5885e65698e9aff858452ce2701a78eaa2371f0` ⇒ `scoped-gate-cache.json` 已写。
+
+### ⚠️ 求值根会被 driver 每轮刷新回 goal 分支 tip —— 本轮实测到一次
+
+`syncGoalCriterionWorktrees`（`plugin/scripts/goal-driver.ts:3554` 起）对 branch-mode goal 的判据 worktree 做 `git checkout --detach --force <goal tip>`，**任何本地的合并/修复都被丢弃**。本轮实证：我在求值根上并入 develop + 修好两对后读数 `ONE-WAY(1)`（tree `54bc28b02…`），几分钟后该 worktree 已被刷回 `4a844cc3a`，我的两个提交不在任何分支上。
+
+⇒ 所以**持久的落点只能是 `goal/GOAL-926` 分支本身**（本任务分支的 fan-in 把 develop + 这两对修复一起带进去）。**同一棵「落地后」的树已经在分支上量过了**：
+
+```
+$ cd <本任务 worktree>   # = goal/GOAL-926 + develop + 两对修复，即 fan-in 之后求值根会长成的树
+$ sh -c "<AC-1063 criterion>"
+ONE-WAY(1): AC-1044 supersedes AC-1042 but AC-1042.superseded-by omits it          EXIT=1
+$ goal-store.ts check --supersede-drift --root <本任务 worktree>
+{"oneWay":[{"declarer":"AC-1044","target":"AC-1042","targetRecord":"present"}],"count":1,
+ "records":452,"evaluated":true,"malformed":[]}                                     EXIT=1
+```
+
+**⛔ 一个必须记住的陷阱**：刷新后的求值根**现在**也读 `ONE-WAY(1)`，但那是**因为两条新声明根本不在那棵树里**（`ls goals/AC-1063-*.md` 无此文件），不是因为它们被镜像了 —— 「靠缺席而绿」和「靠修好而绿」在读数上同形。落地后要复核的是**同一读数且两个文件在场**（`ls goals/AC-1063-*.md goals/AC-1064-*.md` 两条都在）。这正是本任务要消掉的那种同形（硬规则 3b）。
+
+### 本任务留给下一手的只有一件事
+
+AC6：**人 yale 的一次书面裁定**（retire / keep）。机械部分（AC1–AC5、AC7）本轮已全部实测并勾选；裁定落笔后只剩「按裁定用写面写一次 + 在求值根上取 exit 0」两条动作，⛔ 不需要重新实现任何代码或重新测量任何读数。
