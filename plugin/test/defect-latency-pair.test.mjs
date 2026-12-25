@@ -6,7 +6,8 @@
 // **口径里每一条「读不出来会伪装成什么」的判据**都要取假（硬规则 3b）：
 //   · `unresolvable` 与 `high` **不同形**（一个真的配对 vs 一个没量到的配对）；
 //   · `unclassified` 是一个**独立取值**，不是「其它」的兜底；
-//   · 空分布返回 null，⛔ 不是 0；
+//   · 空分布是 `NOT-EVALUATED`（dist-stats 叶的唯一空策略），⛔ 不是 0，也 ⛔ 不是本文件自己
+//     的第二套策略（finding `dist-empty-sentinel-drift`）；
 //   · 重构/搬移词表能抓住实测栽过的那一族（13 文件拆分）。
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -25,6 +26,7 @@ import {
   buildFilingIndex,
   DONE_SUBJECT,
 } from "../scripts/defect-latency-pair.ts";
+import * as leaf from "../scripts/dist-stats.ts";
 
 // ── parseDiffHunks：旧侧行区间 ────────────────────────────────────────────────
 test("parseDiffHunks 区分「改旧行」与「纯插入」——后者 count=0，⛔ 不产生 t0 候选", () => {
@@ -201,14 +203,23 @@ test("DONE_SUBJECT 收得住驱动的两代主题形，且不把非任务提交�
   assert.equal(DONE_SUBJECT.exec("tasks: gap-d task_write by cli:1"), null);
 });
 
-// ── 统计：空分布是 null，⛔ 不是 0 ────────────────────────────────────────────
-test("dist/percentile 空输入的取值是 null（not-evaluated），⛔ 与「0 小时」不同形", () => {
-  assert.deepEqual(dist([]), { n: 0, min: null, median: null, p90: null, max: null, mean: null });
+// ── 统计：空分布 = 叶的 NOT-EVALUATED，⛔ 不是 0，⛔ 也不是本文件自己的第二套策略 ──────
+test("dist 是 dist-stats 叶自己的函数（同一个引用，不是本文件的第二份实现）", () => {
+  // 恒等式若只作【唯一】判据就是自证（硬规则 4）——所以下面还有行为面；但它是必要的：
+  // finding `dist-empty-sentinel-drift` 的形态正是「本文件另有一份 dist，空策略与之不同」。
+  assert.equal(dist, leaf.dist, "defect-latency-pair.dist 必须是 dist-stats.dist 本身");
+  assert.equal(percentile, leaf.percentileOrNull, "percentile 必须是叶的 percentileOrNull");
+});
+
+test("dist/percentile 空输入的取值由叶决定（NOT-EVALUATED / null），⛔ 与「0 小时」不同形", () => {
+  assert.deepEqual(dist([]), { n: 0, min: "NOT-EVALUATED", median: "NOT-EVALUATED", p90: "NOT-EVALUATED", max: "NOT-EVALUATED", mean: "NOT-EVALUATED" });
   assert.equal(percentile([], 0.5), null);
-  // 真正的 0 小时是 0，不是 null —— 两个取值必须可区分。
+  // 真正的 0 小时是 0，不是哨兵 —— 两个取值必须可区分。
   const d = dist([0]);
   assert.equal(d.median, 0);
-  assert.notEqual(d.median, null);
+  assert.notEqual(d.median, "NOT-EVALUATED");
+  // 判别性那一条：未测到的样本与「测到 0」不得塌成同一形态。
+  assert.notEqual(dist([]).median, dist([0, 0, 0]).median);
 });
 
 test("dist 的 median/p90 按升序取位，p90 ≥ median ≥ min", () => {
