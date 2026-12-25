@@ -3,7 +3,7 @@ id: AC-1058
 title: "A supersede declaration between AC records must be mirrored on both
   records: a one-way `supersedes` whose target's `superseded-by` omits it must
   be reportable drift, not silence"
-status: active
+status: superseded
 kind: criterion
 goal: GOAL-926
 criterion: |-
@@ -56,6 +56,13 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-25T03:03:19.538Z
+    from: active
+    to: superseded
+    actor: goal-cli
+    reason: ""
+superseded-by:
+  - AC-1063
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
