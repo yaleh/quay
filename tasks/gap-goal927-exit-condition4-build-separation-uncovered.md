@@ -4,7 +4,7 @@ title: GOAL-927 充分性 insufficient（在域 AC = 三条计量卫生 AC）：
   只作为单独产物步骤，测试消费预构建产物、不嵌套 build」无任何在域 AC 的 criterion 承接，唯一文本认领者 AC-1056 是 draft
   且在激活根不可认证 ⇒ 提 option (a) 新增 AC-1068（内联 node -e，三态，今日 exit 3、夹具红绿可辨）；⛔ 不写 goal
   store、⛔ 不翻任何状态
-status: todo
+status: needs-human
 labels:
   - gap
   - goal-sufficiency
