@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-dist-empty-sentinel-drift
 title: "semantic-dedup-scan: defect-latency-pair imports percentileOrNull from
   dist-stats.ts yet re-declares its own dist() whose empty-input branch returns
   null instead of the module's NO"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
@@ -64,12 +64,3 @@ merge - use dist-stats.ts dist
 - `plugin/test/defect-latency-pair.test.mjs`
 - `plugin/test/dist-stats-ssot.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-dist-empty-sentinel-drift.md`
-
-## Blocker
-
-**2026-12-25T12:55:28.726Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=merge-develop: error: Your local changes to the following files would be overwritten by merge:
-  packages/quay/src/kernel/sha256.ts packages/quay/src/report/report-snapshot.ts packages/quay/src/semantic/semantic-fingerprint.ts packages/quay/src/semantic/semantic-store.ts packages/quay/test/kernel-sha256.test.mjs plugin/probes/architecture-analysis.md plugin/probes/meta-driver.md plugin/scripts/dispatch-preference-check.ts plugin/scripts/dispatch-record-fingerprint-reason-check.ts plugin/scripts/gate-script-base.ts plugin/scripts/meta-driver.ts plugin/scripts/meta-goal-outcome-disposition.ts plugin/test/loop-section-config.test.mjs plugin/test/meta-divergence-pending-adjudication-handler.test.mjs plugin/test/text-checker-cli-template.test.mjs tasks/gap-meta-handlerkindfor-2.md tasks/gap-routine-architecture-analysis-archguard-root-bucket-fan-now-nonzero-unreproduc.md tasks/gap-routine-architecture-analysis-loop-section-family-guard-omits-coldstart-caller.md tasks/gap-routine-semantic-dedup-scan-dispatch-check-cli-shell.md tasks/gap-routine-semantic-dedup-scan-sha256hex-triplication.md
-Merge with strategy ort failed.
-- run_id：wk-prod-anchor
