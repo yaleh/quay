@@ -2,7 +2,7 @@
 id: gap-ac1064-timeoutms-reading-self-match
 title: AC-1064 的 timeoutMs 判据要跨三层载体才取得到：AC-1062 未声明 record 期限，且判据把自己算成
   spawner（`node --test` 字面量自匹配）
-status: ready
+status: done
 labels:
   - gap
   - defect
