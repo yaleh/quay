@@ -3,7 +3,7 @@ id: gap-meta-goal-store-criterion-address
 title: "A goal AC's criterion must never be judged on a goal worktree that is
   behind the goal branch: AC-1064 and AC-1062 read fail on tree 7a7d0a7e and
   pass 15 minutes later on 034808cb"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
