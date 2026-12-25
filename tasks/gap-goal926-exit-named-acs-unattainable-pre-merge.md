@@ -3,7 +3,7 @@ id: gap-goal926-exit-named-acs-unattainable-pre-merge
 title: GOAL-926 退出条件第一句「AC-1033..AC-1041 全部 achieved」在合并前结构上不可达：六条具名 AC
   每轮被激活闸以「主检出缺载体」拒绝，而它们的载体只在 goal/GOAL-926 上 ⇒ 提 option (a) 新增 AC-1067（逐条在域性 +
   两个根的载体对照），⛔ 不写 goal store、⛔ 不翻任何状态、⛔ 不降门槛
-status: todo
+status: needs-human
 labels:
   - gap
   - goal-sufficiency
