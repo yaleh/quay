@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-sha256hex-triplication
 title: "semantic-dedup-scan: Three token-identical
   createHash('sha256').update(text,'utf8').digest('hex') one-liners (one
   exported, two private) in a package that has no kernel hash leaf, "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

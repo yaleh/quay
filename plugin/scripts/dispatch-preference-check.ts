@@ -23,10 +23,8 @@
 //   node --experimental-strip-types plugin/scripts/dispatch-preference-check.ts --file <path> [--json]
 //     (--file: check an explicit sample — used by the negative-control fixtures, one section deleted)
 
-import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { isDirectEntry } from "./gate-script-base.ts";
+import { isDirectEntry, runTextCheckerCli } from "./gate-script-base.ts";
 
 // The preference file's repo-relative path (implementation surface's call; SPEC §7 doesn't prescribe).
 export const PREFERENCE_FILE_REL = "orchestration/dispatch-preference.md";
@@ -115,68 +113,64 @@ export function resolvePreferencePath(root: string, fileOverride?: string): stri
 }
 
 // ── CLI ───────────────────────────────────────────────────────────────────────────────────────────────
+// The shell (`--root` / `--file` / `--json` / `--help`, the two-level repo-root default, the file read,
+// the `--json` arm, the stream choice and the 0/1 exit map) lives ONCE in
+// gate-script-base.ts#runTextCheckerCli — it was byte-identical with
+// dispatch-record-fingerprint-reason-check.ts's (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798198775097`, finding `dispatch-check-cli-shell`). What stays HERE is what is
+// genuinely this checker's: the three-section help text, the PASS/RED wording, and the absent-file
+// policy — a missing preference file is RED (no file ⇒ no tendency ⇒ nothing may dispatch by it).
 
 export function main(argv: string[]): number {
-  let root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-  let fileOverride: string | undefined;
-  let json = false;
-
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--root") {
-      root = path.resolve(argv[++i] ?? ".");
-    } else if (a === "--file") {
-      fileOverride = argv[++i];
-    } else if (a === "--json") {
-      json = true;
-    } else if (a === "--help" || a === "-h") {
-      console.log(
-        "dispatch-preference-check — AC54 倾向文件三段检查\n" +
-          "  --root <dir>    repo root (default: script dir ../..)\n" +
-          "  --file <path>   explicit sample path (negative-control fixtures; overrides root)\n" +
-          "  --json          machine-readable output\n" +
-          "exit 0 = all three sections present; exit 1 = any missing/thin (RED)",
-      );
-      return 0;
-    } else {
-      console.error(`dispatch-preference-check: unknown argument: ${a}`);
-      return 2;
-    }
-  }
-
-  const filePath = resolvePreferencePath(root, fileOverride);
-  let text: string;
-  try {
-    text = fs.readFileSync(filePath, "utf8");
-  } catch (err) {
-    const result: PreferenceCheckResult = {
-      ok: false,
-      fileExists: false,
-      filePath,
-      sections: REQUIRED_SECTIONS.map((s) => ({ section: s, ok: false, why: "heading-absent", contentChars: 0 })),
-      missing: [...REQUIRED_SECTIONS],
-    };
-    if (json) {
-      console.log(JSON.stringify(result, null, 2));
-    } else {
-      console.error(`RED: preference file not found: ${filePath}`);
-      console.error(`  missing sections: ${REQUIRED_SECTIONS.join(", ")}`);
-    }
-    return 1;
-  }
-
-  const result = checkPreferenceText(text, filePath);
-  if (json) {
-    console.log(JSON.stringify(result, null, 2));
-  } else if (result.ok) {
-    console.log(`PASS: dispatch-preference file has all three sections: ${REQUIRED_SECTIONS.join(" / ")} (${filePath})`);
-  } else {
-    console.error(`RED: dispatch-preference file is missing/thin sections: ${result.missing.join(", ")} (${filePath})`);
-    for (const s of result.sections) {
-      if (!s.ok) console.error(`  - ${s.section}: ${s.why} (contentChars=${s.contentChars})`);
-    }
-  }
-  return result.ok ? 0 : 1;
+  return runTextCheckerCli(argv, {
+    name: "dispatch-preference-check",
+    helpText:
+      "dispatch-preference-check — AC54 倾向文件三段检查\n" +
+      "  --root <dir>    repo root (default: script dir ../..)\n" +
+      "  --file <path>   explicit sample path (negative-control fixtures; overrides root)\n" +
+      "  --json          machine-readable output\n" +
+      "exit 0 = all three sections present; exit 1 = any missing/thin (RED)",
+    resolvePath: resolvePreferencePath,
+    check: checkPreferenceText,
+    render: (result: PreferenceCheckResult, filePath: string) =>
+      result.ok
+        ? {
+            exitCode: 0,
+            stream: "stdout" as const,
+            lines: [
+              `PASS: dispatch-preference file has all three sections: ${REQUIRED_SECTIONS.join(" / ")} (${filePath})`,
+            ],
+          }
+        : {
+            exitCode: 1,
+            stream: "stderr" as const,
+            lines: [
+              `RED: dispatch-preference file is missing/thin sections: ${result.missing.join(", ")} (${filePath})`,
+              ...result.sections.filter((s) => !s.ok).map((s) => `  - ${s.section}: ${s.why} (contentChars=${s.contentChars})`),
+            ],
+          },
+    // Absent policy: RED. An absent preference file is not "nothing to check" — it is the state in
+    // which every dispatch loses its tendency reference.
+    onAbsent: (filePath: string, json: boolean) => {
+      const result: PreferenceCheckResult = {
+        ok: false,
+        fileExists: false,
+        filePath,
+        sections: REQUIRED_SECTIONS.map((s) => ({ section: s, ok: false, why: "heading-absent" as const, contentChars: 0 })),
+        missing: [...REQUIRED_SECTIONS],
+      };
+      return json
+        ? { exitCode: 1, stream: "stdout" as const, lines: [JSON.stringify(result, null, 2)] }
+        : {
+            exitCode: 1,
+            stream: "stderr" as const,
+            lines: [
+              `RED: preference file not found: ${filePath}`,
+              `  missing sections: ${REQUIRED_SECTIONS.join(", ")}`,
+            ],
+          };
+    },
+  });
 }
 
 // Direct entry guard (gate-script-base convention): run main() only when this module is the entry point.
