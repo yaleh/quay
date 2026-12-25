@@ -37,7 +37,7 @@ extra:
   AC-1033  AC-1037  AC-1038  AC-1039  AC-1040  AC-1041
 ```
 
-⇒ 判官 `buildSufficiencyPrompt` 只把在域 AC 的 `(id,title,expect)` 交给语义半；这六个 id **一次都不出现**在它的输入里。一份只含 AC-1034/1035/1036 + 八条仪表判据的集合，无论怎样全部达成，都不可能蕴含「AC-1033..AC-1041 全部 achieved」——AGI 之外的任何判官都会（正确地）判 `insufficient`。
+⇒ 判官 `buildSufficiencyPrompt` 只把在域 AC 的 `(id,title,expect)` 交给语义半；这六个 id **一次都不出现**在它的输入里。一份只含 AC-1034/1035/1036 + 八条仪表判据的集合，无论怎样全部达成，都不可能蕴含「AC-1033..AC-1041 全部 achieved」——任何判官都会（正确地）判 `insufficient`。
 
 ### 二、读数（本轮重取，命令与原文）
 
@@ -210,8 +210,8 @@ console.log(JSON.stringify({exitNamedAcs:ids.length,inScope:out.length,acReading
 要人裁定的三件事：
 
 1. **采纳 / 驳回 §五 的 AC-1067 记录**（逐条在域性 + 两个根载体对照）。采纳后由执行者经 goal store 写入 `status: draft`，再由正常激活路径激活。
-2. **是否改为「一条泛化的判据」**：`gap-goal927-acs-activation-refused-on-main-root` 已为 GOAL-927 建议 AC-1066。若人更愿意有一条覆盖**所有** active 且 `branch: true` 的 goal 的判据，则应把 AO-1066 泛化并驳回本 AC（避免同一机制两条判据）。
-3. **`gap-goal926-exit-conditions-effectiveness-prerequisite` 如何处置**：它的两处前提今日已证伪（§Are dedup 段）。建议驳回或重写，而不是逐字采纳。
+2. **是否改为「一条泛化的判据」**：`gap-goal927-acs-activation-refused-on-main-root` 已为 GOAL-927 建议 AC-1066。若人更愿意有一条覆盖**所有** active 且 `branch: true` 的 goal 的判据，则应把 AC-1066 泛化并驳回本 AC（避免同一机制两条判据）。
+3. **`gap-goal926-exit-conditions-effectiveness-prerequisite` 如何处置**：它的两处前提今日已证伪（见上方机制去重段）。建议驳回或重写，而不是逐字采纳。
 
 本任务 ⛔ 不写 goal store、⛔ 不翻任何 GOAL/AC 状态、⛔ 不改任何 AC 记录、⛔ 不创建载体、⛔ 不派发工作。
 
