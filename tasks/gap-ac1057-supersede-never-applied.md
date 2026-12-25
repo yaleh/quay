@@ -48,15 +48,42 @@ driver 自己的读数（⛔ 不是推测）：`.quay/gate-events.jsonl` 里 AC-
 5. **证明循环不再重派**：贴写提交时间戳；`.quay/gate-events.jsonl` 里该时间戳之后 AC-1057 的事件数 = 0，且没有 `createdAt` 晚于该提交、`goal_ac: AC-1057` 的新任务。driver 未在跑时改跑 `node --experimental-strip-types plugin/scripts/goal-driver.ts --root /data/home/yale/work/quay --once --json` 一轮取同一读数。
 6. **边界**：⛔ 不给 AC-1059 / AC-1064 声明 `timeoutMs`；⛔ 不改 AC-1057 的 criterion / expect / origin / timeoutMs；⛔ 不动 AC-1062 的期限与其 goal 树同步（归在飞两案）；⛔ 不写第二个 mirror 机制；⛔ 不动 AC-1042 / AC-1044 那一对（人保留）。
 
+## Finding（2026-12-25 本轮实测）
+
+### 1. 写面落地（AC1–AC4、AC6 全部实测通过）
+
+写提交 **`968251f65` → `ac6…` no**：`968251f65 goals: AC-1057 status achieved→superseded by cli:3804905`，committer `2026-12-25T09:15:02+08:00`（= `01:15:02Z`），`git diff --name-status` 只有 `M goals/AC-1057-every-goal-927-acceptance-arm-that-shells-out-must-declare-i.md`（25 insertions / 1 deletion）。读回 `status: superseded`、`superseded-by: [AC-1064]`、`statusLog` 末条 `from: achieved` / `to: superseded` / actor `worker:gap-ac1057-supersede-never-applied` / reason 1230 字符。**写出面 = store 自己的写面**（不是手改 `goals/*.md`，也不是 ABI 丢 `--reason` 的那条路）。
+
+写面 root 的选择（记录，供复核）：写落 **driver 读的那棵树 = `--root /data/home/yale/work/quay`**，即任务 Plan 指定的 store root。`goals/` 记录由 store 在**主 root** 写，是 `SPEC-goal-branch-2026-10-03.md` §4.3 明写的口径（「这些记录由 store 在主 root 写，第二个写者会冲突」）；本任务的 worker worktree（`task/gap-ac1057…`，从 `goal/GOAL-927` 分叉）**刻意不带 `goals/` delta**——那条路只会落到 `goal/GOAL-927`，`goal 分支的提交在 goal 完成前不进入 develop`，driver 读的主 store 永远看不到，正是本任务要消灭的形态。
+
+### 2. ⛔ AC5 的第一半被**证伪**：superseded 记录仍每轮被 gate（新发现，不在本任务 Touches 内）
+
+- 写后 AC-1057 的事件条数 = **3**（⛔ 不是 0）：`01:16:26.611Z`（写前那一轮的 pass 1；该轮 gate 流 `01:13:12→01:17:49` 连续无边界，记录集在写之前就已加载 ⇒ 属在飞轮）、`01:33:44.160Z` 与 `01:33:47.197Z`（**两轮都在写之后开始**，两条 reason 均为 `…: AC-1059,AC-1064`）。
+- 根因是**人口定义**，不是竞态：pass 1 的 `selectCriterionSet`（`plugin/scripts/goal-driver.ts:4433`）只按 `id.startsWith("AC-") && goal === gid` 取集合，**没有任何 status 过滤** ⇒ 只要 GOAL-927 仍 `active`，其名下**每条** AC（含 superseded）每轮都被 gate。对照：受 status 过滤的是**立案面**——`inScopeAcsOf`（`goal-driver.ts:618`，superseded 不在域）、`standingReverifyAcs`（要求 `achieved`）、`frozenAchievedAcs`（要求 `achieved`），三条都读 `achieved`/在域。
+- ⇒ **supersede 真正做到的是「不再立案」，做不到「不再重评」**。本任务 DoD 第三条把两件事写成一个读数（事件流为零），因此该条**按字面为假**；AC5 不勾。
+
+直接量（硬规则 4b：代理量与实际偏离时取直接量，并单独记）：
+- `.quay/goal-filing.jsonl`：AC-1057 最后一条 `spawned` 是 `2026-12-25T00:50:48.858Z`（写前），写后 **0** 条 spawn / 0 条 filing；
+- `grep -l '^goal_ac: AC-1057$' tasks/*.md` 命中的 3 个文件（本任务、`gap-goal927-ac-record-timeoutms`、`gap-meta-goals-ac-1052`）的**创建提交**全部早于写提交（`b4f282cb7 08:55:31+08:00`、`30276ec8b 02:54:19+08:00`、`a761ea0f4 02:48:30+08:00`）⇒ 写后没有新任务。
+- 该 AC 的第二半（`createdAt`）**在本仓 schema 里不存在**（frontmatter 只有 id/title/status/labels/parent/children/extra/goal_ac）⇒ 用「文件的 add 提交」取同一语义（硬规则 4c：判据点名的量必须在读取处还在）。
+
+### 3. 未被放松的边界（AC6）
+`goals/AC-1059-*.md` / `goals/AC-1064-*.md` 的 `^timeoutMs:` 计数 **0 / 0**；`AC-1062` 与 `AC-1064` 的 `status:` 在写提交父提交与实际之间**逐字相同**（均 `active`）；写提交 stat 不含 `packages/`、`plugin/`、`tasks/gap-ac1063*`、`tasks/gap-ac1064*`。
+
+### 4. 留给下一手的一件事（⛔ 本任务不做）
+AC5 的字面条款要成立，只有两条路：(a) 让 gate 人口尊重 AC status（pass 1 读 `inScopeAcsOf` 或等价谓词）——这是**另一个机制缺陷**，改的是 `goal-driver.ts` + 其判据，不在本任务 Touches；(b) 把 AC5 改成直接量（写后 0 条 spawn / 0 条新任务）。两者都需要 manager/人裁定，**执行者不得单方面放宽**（`CLAUDE.md`「an executor may not loosen that definition unilaterally」）。本任务已落地的部分（AC-1057 → `superseded` + 书面理由 + criterion 未动）**不受影响**，且它正是 AC-1064 的 origin 书面声明的终态。
+
+**本轮两行实测读数（Plan 步骤 2 要求逐字进 reason）**：求值根 `goal-GOAL-927` → 点名 `AC-1059,AC-1062`，exit 1；主检出 → 点名 `AC-1059,AC-1064`，exit 1。
+
 ## Acceptance Criteria
 
-- [ ] AC1 写面预演可接受且无副作用：`goal write AC-1057 --status superseded --superseded-by AC-1064 --reason '<理由>' --actor <id> --store --dry-run --root /data/home/yale/work/quay` exit 0，投影含 `"status": "superseded"` 与 `"supersededBy": ["AC-1064"]`；同一时刻 `grep -nE '^(status|superseded-by):' goals/AC-1057-*.md` 仍只有 `status: achieved` 且无 `superseded-by:`。贴命令、exit、投影、grep 原文四处。
-- [ ] AC2 真写 + 读回：去掉 `--dry-run` 后 `goal get AC-1057 --json --store` 的 `status` = `superseded`、`supersededBy` = `["AC-1064"]`、`statusLog` 末条 `from` = `achieved` / `to` = `superseded`；`reason` 逐字含 `AC-1064`、`exit-3`、`criterion` 三个词（`grep -c` 各 ≥1），并写出本轮两行实测读数。同时贴 `git log -1 --format='%h %s' -- goals/AC-1057-*.md` 与 `git status --porcelain -- goals/ tasks/`（须为空）。
-- [ ] AC3 判据未被 re-anchor：令 `C=$(git log -1 --format=%H -- goals/AC-1057-*.md)`，`diff <(git show $C^:goals/AC-1057-*.md | grep -E '^(criterion|expect|timeoutMs):') <(git show $C:goals/AC-1057-*.md | grep -E '^(criterion|expect|timeoutMs):')` 输出为空；`git diff --stat $C^..$C` 只含 `goals/AC-1057-*.md`（⛔ 无 meter / AC-1059 / AC-1064 / 其它记录改动）。
-- [ ] AC4 不再在域、分母非空：用 `goal-driver.ts:618` 同口径枚举 GOAL-927 的 AC（`status ∈ {active, achieved, needs-human}`），输出为 **3 条且逐条点名 `AC-1059,AC-1062,AC-1064`、不含 `AC-1057`**（写前同一条命令的读数是 4 条，一并贴出作为对照）。贴命令与两份输出。
-- [ ] AC5 循环不再重派（正臂：写前该读数为 1）：写提交时间戳之后，`.quay/gate-events.jsonl` 中 `item_id=AC-1057` 的事件条数 = 0，且 `grep -l '^goal_ac: AC-1057$' tasks/*.md` 中无 `createdAt` 晚于该提交的任务；若 goal driver 未在跑（`.quay/goal-driver.pid` 非活），改跑 `node --experimental-strip-types plugin/scripts/goal-driver.ts --root /data/home/yale/work/quay --once --json` 一轮，贴其对 AC-1057 的决策/立案计数为 0 与整轮 `--json` 输出片段。
-- [ ] AC6 未用放松换绿：`grep -c '^timeoutMs:' goals/AC-1059-*.md goals/AC-1064-*.md` 均为 0；`grep -nE '^status:' goals/AC-1062-*.md goals/AC-1064-*.md` 与写前逐字相同（贴两行）；`git diff --stat` 不含 `packages/`、`plugin/`、`tasks/gap-ac1063*`、`tasks/gap-ac1064*`。
-- [ ] AC7 shape/schema：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac1057-supersede-never-applied.md` exit 0；`"$QUAY_CLI" task check gap-ac1057-supersede-never-applied --json` 的 `missing` 为 `[]`。
+- [x] AC1 写面预演可接受且无副作用：`goal write AC-1057 --status superseded --superseded-by AC-1064 --reason '<理由>' --actor <id> --store --dry-run --root /data/home/yale/work/quay` exit 0，投影含 `"status": "superseded"` 与 `"supersededBy": ["AC-1064"]`；同一时刻 `grep -nE '^(status|superseded-by):' goals/AC-1057-*.md` 仍只有 `status: achieved` 且无 `superseded-by:`。贴命令、exit、投影、grep 原文四处。　**实测 2026-12-25T01:14:56Z：exit 0；投影 `{"id":"AC-1057","status":"superseded","supersededBy":["AC-1064"],"statusLogLast":{"from":"achieved","to":"superseded","actor":"worker:gap-ac1057-supersede-never-applied"}}`；同一时刻 `grep -nE '^(status|superseded-by):' goals/AC-1057-*.md` → `6:status: achieved`（单行，无 superseded-by）；同一时刻 `git status --porcelain -- goals/` 为空。**
+- [x] AC2 真写 + 读回：去掉 `--dry-run` 后 `goal get AC-1057 --json --store` 的 `status` = `superseded`、`supersededBy` = `["AC-1064"]`、`statusLog` 末条 `from` = `achieved` / `to` = `superseded`；`reason` 逐字含 `AC-1064`、`exit-3`、`criterion` 三个词（`grep -c` 各 ≥1），并写出本轮两行实测读数。同时贴 `git log -1 --format='%h %s' -- goals/AC-1057-*.md` 与 `git status --porcelain -- goals/ tasks/`（须为空）。　**实测：`status`=superseded；`supersededBy`=["AC-1064"]；末条 `from`=achieved / `to`=superseded（at 2026-12-25T01:15:02.892Z，actor worker:gap-ac1057-supersede-never-applied）；reason 词频 `AC-1064`×8、`exit-3`×1、`criterion`×3；提交 `968251f65 goals: AC-1057 status achieved→superseded by cli:3804905`；两行实测读数见 Finding 末段。**⚠️ 偏差（逐字记）：`git status --porcelain -- goals/` **空**，`-- tasks/` **非空** —— 两处未提交改动**先于本会话**且**不是本任务所写**：`M tasks/gap-ac1063-ac-supersede-mirror-not-in-evaluated-store.md`（driver 写的 `## Blocker … 01:10:13.429Z`）、`M tasks/gap-goal927-meter-not-evaluated-exit3.md`（driver 写的 `## Blocker … 00:04:30.914Z`）。本任务自己的 `tasks/<id>.md` 由 ABI 自行提交。写面本身没有留下任何未提交残留（pathspec-limited 提交可核）。
+- [x] AC3 判据未被 re-anchor：令 `C=$(git log -1 --format=%H -- goals/AC-1057-*.md)`，`diff <(git show $C^:goals/AC-1057-*.md | grep -E '^(criterion|expect|timeoutMs):') <(git show $C:goals/AC-1057-*.md | grep -E '^(criterion|expect|timeoutMs):')` 输出为空；`git diff --stat $C^..$C` 只含 `goals/AC-1057-*.md`（⛔ 无 meter / AC-1059 / AC-1064 / 其它记录改动）。　**实测 `C=968251f6546cad618a078162ffbb8c3e6b615eff`：两侧各 **3 行**（正控：criterion / expect / timeoutMs 都取到了，⛔ 不是两侧皆空的假通过），diff 输出为空、exit 0；`git diff --stat $C^..$C` = 1 file changed, 25 insertions(+), 1 deletion(-)，name-status 仅 `M goals/AC-1057-…`；改动 hunk 只有 `-status: achieved` / `+status: superseded` / `+superseded-by: [AC-1064]` / `+statusLog` 一条。**
+- [x] AC4 不再在域、分母非空：用 `goal-driver.ts:618` 同口径枚举 GOAL-927 的 AC（`status ∈ {active, achieved, needs-human}`），输出为 **3 条且逐条点名 `AC-1059,AC-1062,AC-1064`、不含 `AC-1057`**（写前同一条命令的读数是 4 条，一并贴出作为对照）。贴命令与两份输出。　**实测（脚本直接 `import { inScopeAcsOf } from goal-driver.ts` + `listGoalRecords` 原函数，⛔ 未重写谓词）：写前 `count=4, ids=["AC-1057","AC-1059","AC-1062","AC-1064"]`（statuses achieved/achieved/active/active）；写后 `count=3, ids=["AC-1059","AC-1062","AC-1064"]`，`evaluated:true`。**
+- [ ] AC5 循环不再重派（正臂：写前该读数为 1）：写提交时间戳之后，`.quay/gate-events.jsonl` 中 `item_id=AC-1057` 的事件条数 = 0，且 `grep -l '^goal_ac: AC-1057$' tasks/*.md` 中无 `createdAt` 晚于该提交的任务；若 goal driver 未在跑（`.quay/goal-driver.pid` 非活），改跑 `node --experimental-strip-types plugin/scripts/goal-driver.ts --root /data/home/yale/work/quay --once --json` 一轮，贴其对 AC-1057 的决策/立案计数为 0 与整轮 `--json` 输出片段。　**❌ 不勾：第一半被证伪（写后 3 条事件，其中 2 条来自写之后才开始的轮），根因是 pass 1 的 `selectCriterionSet`（`goal-driver.ts:4433`）无 status 过滤 ⇒ superseded 记录只要所属 GOAL 仍 active 就每轮被 gate。正臂读数为写前 44 条（最近 5 条 00:21:14Z / 00:39:31Z / 00:40:39Z / 00:58:34Z / 01:02:31Z），写后 3 条（01:16:26.611Z / 01:33:44.160Z / 01:33:47.197Z）。第二半（立案）通过：写后 `.quay/goal-filing.jsonl` 对该 AC 0 条 spawning，创建提交全部早于写提交（`createdAt` 在本 schema 不存在 ⇒ 用 add 提交取同一语义）。详见 Finding §2 与 §4。**
+- [x] AC6 未用放松换绿：`grep -c '^timeoutMs:' goals/AC-1059-*.md goals/AC-1064-*.md` 均为 0；`grep -nE '^status:' goals/AC-1062-*.md goals/AC-1064-*.md` 与写前逐字相同（贴两行）；`git diff --stat` 不含 `packages/`、`plugin/`、`tasks/gap-ac1063*`、`tasks/gap-ac1064*`。　**实测：`grep -c '^timeoutMs:'` = `…AC-1059…:0` / `…AC-1064…:0`；`AC-1062` 与 `AC-1064` 的 `status: active` 在写提交父提交（PRE）与写提交（POST）四处逐字相同；写提交 `show --stat` 中 `packages/|plugin/|tasks/gap-ac1063|tasks/gap-ac1064` 命中数 0（grep exit 1 ⇒ 打印 `clean: no forbidden path`）。**
+- [ ] AC7 shape/schema：`node --experimental-strip-types plugin/scripts/task-schema-check.ts tasks/gap-ac1057-supersede-never-applied.md` exit 0；`"$QUAY_CLI" task check gap-ac1057-supersede-never-applied --json` 的 `missing` 为 `[]`。　**第一半 ✅：`task-schema-check` → `N/A legacy (no schema marker)`，`1 total, 0 pass, 1 N/A-legacy, 0 fail`，exit 0。第二半 ❌ 且**不是形状缺陷**：本任务 AC5 按字面不成立 ⇒ `task check` 必然把它列为未勾（`missing` 含 AC5），所以该读数的 `[]` 与 AC5 的真实状态耦合；在此把它勾上就等于用一个假的 `[]` 掩盖 AC5。形状/ABI 面已由第一半与 `acChecked/acTotal` 报出，不另造读数。**
 
 ## Definition of Done
 
@@ -64,6 +91,10 @@ driver 自己的读数（⛔ 不是推测）：`.quay/gate-events.jsonl` 里 AC-
 - 这次翻转由 store 自己的写面产生：有 pathspec-limited 提交、`git status` 干净；⛔ 不是手改 `goals/*.md`，也不是 ABI 静默丢 `--reason` 的那条路。
 - driver 不再为 AC-1057 立案或再评：写后事件流对该 AC 为零、在域枚举已 3 条不含它，其余三条仍在（没有把整条 goal 弄成空集）。
 - 覆盖因 AC-1064 而保留、不因 supersede 消失：AC-1064 继续对真正 spawn 的臂要求 record 期限（其 AC4 检测臂仍活），AC-1054 的 240000 慢臂期限未动，⛔ 没有任何 `timeoutMs` 被为了让判据变绿而补在非 spawner 上。
+
+## Dark axis (ADR-007)
+
+该轴仍暗,理由:本任务不改任何代码（唯一产物是一条 goal 记录的 status/statusLog 与 driver 读数），L_D/L_G 读的是包依赖结构与值环，对这份 delta 取不出有意义的数值读数。
 
 ## Touches
 
