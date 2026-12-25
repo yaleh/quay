@@ -296,6 +296,47 @@ export function derivePendingAdjudication(
   return { subjectGoal, draftGoalId: latest.draftGoalId, routedAt: latest.routedAt };
 }
 
+/** **本轮 store 里全部**「有人正在裁定」的 goal ⇒ 待裁指针（每个被裁 goal 至多一条）。
+ *
+ *  为什么需要它（gap-meta-handlerkindfor-2）：`GoalOutcomeDispositionMetaReading.pendingAdjudication`
+ *  只描述**轮载体最新那条处置**的 goal（`deriveGoalOutcomeDisposition` 从载体记录的 `goal` 出发），
+ *  而 `divergences` 的 handler 是**按 AC** 逐条派生的 —— 一条 AC 的 goal 完全可以不是载体最新那条
+ *  处置的 goal。于是「这个 AC 的目标正由人裁定」这件**同一份读数里已经有的事**在 handler 上不可见，
+ *  该 AC 的 handler 仍报 `none/absent`（=「没人管」），probe 每轮重提同一建议（AC-968：149 轮）。
+ *
+ *  ⛔ 这不是第二个机制：每个候选 goal 的待裁判定都交给**已有的** `derivePendingAdjudication`
+ *  （两条取证路径、去重、「仍是 draft」、latest 的规则只此一份）。本函数只做新的一步——把那条
+ *  判定从「载体最新处置的那**一个** goal」扩到「本轮记录里**出现过的**每个被裁 goal」：
+ *  候选 = ① 已接受的、从本读数路由出去的决策记录的 `subjectGoal`；② `status: draft` 且自带
+ *  `subjectGoal` 持久回链的 GOAL 记录（载体轮转后仍成立的那条路）。
+ *  候选只来自**记录下来的字段**，⛔ 不从标题/散文抽 id。
+ *
+ *  ⛔ 本函数不读盘、不重读 store（调用方已读过；第二次读会拼出一个不存在的状态组合）。
+ *  ⚠️ 三态：`routedDecisions === null`（决策通道读不懂）**只**让路径①缺席——路径②仍会命中；
+ *  而返回数组里没有 G 在这种情况下**不是**「查过、G 没有待裁」，只是「没读到」。
+ *  该未评估半边不进本条读数（它已有既有载体：`pendingAdjudicationCause` / `recurrenceEvaluated`），
+ *  且本函数只用于**把已读到的待裁事实交给 handler**（absent → parked 的升级），⛔ 不用它反过来
+ *  断言「某 goal 没有待裁」。 */
+export function draftGoalPendingAdjudications(
+  records: readonly Record<string, unknown>[],
+  routedDecisions: readonly RoutedDispositionDecision[] | null,
+): PendingAdjudication[] {
+  const subjects = new Set<string>();
+  for (const d of routedDecisions ?? []) if (isGoalId(d.subjectGoal)) subjects.add(d.subjectGoal);
+  for (const rec of records) {
+    if (!rec || typeof rec !== "object") continue;
+    if (!isGoalId(rec.id)) continue;
+    if (String(rec.status ?? "") !== "draft") continue;
+    const link = nonEmptyStr(rec[GOAL_RECORD_SUBJECT_GOAL_FIELD]);
+    if (link !== null && isGoalId(link)) subjects.add(link);
+  }
+  const byGoal = records as Array<Record<string, unknown>>;
+  return [...subjects]
+    .sort()
+    .map((goal) => derivePendingAdjudication(goal, routedDecisions, byGoal))
+    .filter((p): p is PendingAdjudication => p !== null);
+}
+
 /** `goal` 已读出来时一并产出的待裁两字段（`routedDecisions:null` = 决策通道读不懂 ⇒ 具名拒因；
  *  ⛔ 它不让记录自带的持久回链那条取证路径缺席，见 `derivePendingAdjudication` 的 ②）。 */
 function pendingFields(
