@@ -75,6 +75,30 @@ AC5 的字面条款要成立，只有两条路：(a) 让 gate 人口尊重 AC st
 
 **本轮两行实测读数（Plan 步骤 2 要求逐字进 reason）**：求值根 `goal-GOAL-927` → 点名 `AC-1059,AC-1062`，exit 1；主检出 → 点名 `AC-1059,AC-1064`，exit 1。
 
+### 5. 2026-12-25T01:50Z 续做轮复验（结论未变；AC5 / AC7 仍不勾）
+
+复验在**同一棵主 store**（`--root /data/home/yale/work/quay`）上重跑，读数如下（⛔ 不是复述上一轮）：
+
+- **AC1** ✅ `goal write AC-1057 … --store --dry-run` 再跑一次：exit 0，投影含 `"status": "superseded"` 与 `"supersededBy": ["AC-1064"]`；盘上仍 `status: superseded`（dry-run 未改盘，且此处已是写后的稳定态）。
+- **AC2** ✅ 读回：`status=superseded`、`supersededBy=["AC-1064"]`、`statusLog` 末条 `from=achieved / to=superseded`（`2026-12-25T01:15:02.892Z`，actor `worker:gap-ac1057-supersede-never-applied`），reason 1230 字符。
+- **AC3** ⚠️ **本 AC 的命令按字面是「空过」的**：`git show $C^:goals/AC-1057-*.md` 里的 `*` **不会被 git 展开**（`git show <rev>:<path>` 取字面路径，glob 只由 shell 在**文件名**参数上展开，对此处无效）⇒ 两侧都空、`diff` 在 `0 == 0` 上 exit 0 —— **与「判据未被 re-anchor」同形**。改用显式文件名 `F=goals/AC-1057-every-goal-927-acceptance-arm-that-shells-out-must-declare-i.md` 重跑：父提交 **3 行** / 写提交 **3 行**（`criterion` L9、`expect` L26、`timeoutMs` L77 vs L53），`diff` 输出为空、exit 0 ⇒ **结论成立，但现在有真正的正控**（硬规则 2：零计数要对着已知为真的样本干跑；硬规则 4c：判据不能只在空输入上通过）。
+- **AC4** ✅ 直接 `import { inScopeAcsOf }` + `listGoalRecords`（⛔ 未重写谓词）：`count=3`，`["AC-1059" achieved, "AC-1062" achieved, "AC-1064" achieved]`，不含 `AC-1057`，`evaluated:true`。
+- **AC5** ❌ 仍假：`item_id=AC-1057` 的事件 **total=47，写提交之后 = 3**（`01:16:26.611Z` / `01:33:44.160Z` / `01:33:47.197Z`；最后一条之后 ~17 分钟未增，但只要其所属 GOAL 仍 `active`，下一次 gate 仍会写）。第二半仍为真：`.quay/goal-filing.jsonl` 写后 **0** 条 spawning；`grep -l '^goal_ac: AC-1057$' tasks/*.md` 的 3 个文件其 add 提交均早于写提交。
+- **AC6** ✅ 写提交 `968251f65` 的 `--name-status` 仅 `M goals/AC-1057-…`；`^timeoutMs:` 于 AC-1059 / AC-1064 各 `0`；禁止路径（`packages/|plugin/|tasks/gap-ac1063|tasks/gap-ac1064`）命中 `0`。⚠️ **不混淆**：`AC-1062` / `AC-1064` 现为 `achieved`（`48ff51ccb 09:18:08+08` / `ff0600f13 09:35:32+08`）是 **goal driver 在写提交之后**按判据变绿翻转的，**不是写面所为**；AC6 比的是写提交的父/子，逐字未变。
+- **AC7** 第一半 ✅（`task-schema-check` → `N/A legacy`，`1 total, 0 pass, 1 N/A-legacy, 0 fail`，exit 0）；第二半 ❌（`task check` → `acChecked=5/7`），它与 AC5 同源，**不是形状缺陷**。
+- 预合并面（本 worktree）：`git merge develop` 干净（0 冲突）；`registry-bare-filename-scan --check` exit 0；`scripts/test.sh --for-task gap-ac1057-supersede-never-applied --allow-thin` → **32 pass / 0 fail**；`anti-drift-touches-check --merge-target goal/GOAL-927` → `ANTI-DRIFT OK (0 actual file(s))`。
+
+### 6. 所需裁定（⛔ 执行者不做）
+
+AC5 的字面条款与本仓 **pass 1 的既有、且被注释声明的设计**冲突——`goalRoundCriteriaOf` 的注释逐字写着：「pass 1 是『active GOAL 名下的**全部** AC』（`runGoalRound` 的筛选条件逐字相同——⛔ 不是 `inScopeAcsOf`：那个还会把 draft/superseded/retired 排除掉，**而 pass 1 照样会 gate 它们**，用它会**低估**派生界）」（`plugin/scripts/goal-driver.ts:3740-3748`）。⇒ superseded 记录被**再评**是当前代码的**声明行为**，不是竞态、也不是本任务写面的失败。两条路都要 manager / 人裁定：
+
+- **(a) 改机制**：让 pass 1 尊重 AC status（`inScopeAcsOf` 或等价谓词），并同步 `goalRoundCriteriaOf` 的看门狗界。改的是 `plugin/scripts/goal-driver.ts`（影响全部 goal），**不在本任务 Touches**，应另立任务。
+- **(b) 改判据口径**：把 AC5 与 DoD 第三条从「gate 事件为零」改为直接量「写后 0 条 spawning + 无新任务」，后者**已实测为真**。建议替换文本（供人/manager 采用；⛔ 执行者**未**自行应用）：
+  `AC5 循环不再重派：写提交之后 .quay/goal-filing.jsonl 中该 AC 的 spawned 条数 = 0，且 grep -l '^goal_ac: AC-1057$' tasks/*.md 命中的任务其 add 提交均早于写提交。`
+
+在裁定落地前，本任务**按字面不能 done**：AC5 与 AC7（耦合）保持 `- [ ]`，其余五条已核。已落地部分（AC-1057 → `superseded` + 书面理由 + criterion 未动）不受影响，且正是 AC-1064 的 origin 语书本意。
+
+
 ## Acceptance Criteria
 
 - [x] AC1 写面预演可接受且无副作用：`goal write AC-1057 --status superseded --superseded-by AC-1064 --reason '<理由>' --actor <id> --store --dry-run --root /data/home/yale/work/quay` exit 0，投影含 `"status": "superseded"` 与 `"supersededBy": ["AC-1064"]`；同一时刻 `grep -nE '^(status|superseded-by):' goals/AC-1057-*.md` 仍只有 `status: achieved` 且无 `superseded-by:`。贴命令、exit、投影、grep 原文四处。　**实测 2026-12-25T01:14:56Z：exit 0；投影 `{"id":"AC-1057","status":"superseded","supersededBy":["AC-1064"],"statusLogLast":{"from":"achieved","to":"superseded","actor":"worker:gap-ac1057-supersede-never-applied"}}`；同一时刻 `grep -nE '^(status|superseded-by):' goals/AC-1057-*.md` → `6:status: achieved`（单行，无 superseded-by）；同一时刻 `git status --porcelain -- goals/` 为空。**
@@ -102,3 +126,11 @@ AC5 的字面条款要成立，只有两条路：(a) 让 gate 人口尊重 AC st
 - tasks/gap-ac1057-supersede-never-applied.md
 
 **为什么没有测试文件**：本条不改任何代码，产物是 store 记录的状态与 driver 的读数；判定器就是 AC-1057 所属 goal 的 driver 谓词（`goal-driver.ts:618`）与事件流本身。另加单测／并行脚本＝第二套机制（沿 `gap-goal927-ac-record-timeoutms` 的既定纪律）。⛔ 也不为本条新写 mirror 机制（生成器归在飞两案）。
+
+## Blocker
+
+**2026-12-25T01:42:27.924Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 5/7，剩余未勾 2）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：b0dd103a-766a-4baa-89bd-54e8c5fcd441
