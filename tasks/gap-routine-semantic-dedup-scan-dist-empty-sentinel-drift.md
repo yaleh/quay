@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-dist-empty-sentinel-drift
 title: "semantic-dedup-scan: defect-latency-pair imports percentileOrNull from
   dist-stats.ts yet re-declares its own dist() whose empty-input branch returns
   null instead of the module's NO"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
