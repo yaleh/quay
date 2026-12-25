@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-flags-two-entity-cycle-break-l
 title: "architecture-analysis: archguard_detect_god_packages (scope 26b300e9,
   generatedAt 2026-12-25T11:54:27Z, staleScope=false) flags 23 of 51 packages
   (45%), including gate/shared (2 fi"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
