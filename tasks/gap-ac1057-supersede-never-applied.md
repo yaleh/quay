@@ -2,7 +2,7 @@
 id: gap-ac1057-supersede-never-applied
 title: AC-1057 的 supersede 声明从未写回目标记录 ⇒ achieved-but-red 每轮重派；终态＝经 store 写面把它翻
   superseded（AC-1064 已声明并写明理由，而变绿与 AC-1064 的 exit-3 臂互斥）
-status: todo
+status: ready
 labels:
   - gap
   - defect
