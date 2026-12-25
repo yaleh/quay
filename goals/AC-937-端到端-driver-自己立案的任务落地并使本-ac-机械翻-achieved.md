@@ -1,7 +1,7 @@
 ---
 id: AC-937
 title: 端到端：driver 自己立案的任务落地并使本 AC 机械翻 achieved
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-914
 criterion: node -e "const fs=require('fs');const rootRe=/^tasks$/;const
@@ -34,6 +34,13 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-25T03:03:00.599Z
+    from: achieved
+    to: superseded
+    actor: goal-cli
+    reason: ""
+superseded-by:
+  - AC-939
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
