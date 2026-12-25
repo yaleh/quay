@@ -2,7 +2,7 @@
 id: gap-goal927-meter-not-evaluated-exit3
 title: GOAL-927 的验收计量器把「无法评估」映到 exit 2，而 gate 只把 exit 3 读成 not-evaluated ⇒ 不可测的
   shipped 臂被记成一条被违反的需求；改为 exit 3 并同步同族断言
-status: ready
+status: done
 labels:
   - gap
   - defect
