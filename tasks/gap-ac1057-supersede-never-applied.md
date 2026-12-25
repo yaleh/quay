@@ -134,3 +134,28 @@ AC5 的字面条款与本仓 **pass 1 的既有、且被注释声明的设计**�
 - 未落地原因：AC 未全勾（checked 5/7，剩余未勾 2）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：b0dd103a-766a-4baa-89bd-54e8c5fcd441
+
+
+## Finding（续做轮 3，2026-12-25T02:05Z）：AC5 第一半是**永久不可满足**，不是"当前红"
+
+本轮（同一 worktree `task/gap-ac1057-supersede-never-applied`，HEAD `e471e32b5` = 合入 develop `99e4e207b`）逐条复验，读数全部重新取，⛔ 不复述上两轮：
+
+- **AC1 ✅** `goal write AC-1057 … --store --dry-run` ⇒ **exit 0**；投影含 `"status": "superseded"` / `"supersededBy": ["AC-1064"]`；盘上 `6:status: superseded`（dry-run 未改盘）。
+- **AC2 ✅** `goal get AC-1057 --json --store` ⇒ `status=superseded`、`supersededBy=["AC-1064"]`、`statusLog` 末条 `2026-12-25T01:15:02.892Z from=achieved to=superseded`（actor `worker:gap-ac1057-supersede-never-applied`）；reason 含 `AC-1064` / `exit-3` / `criterion`；写提交 `968251f65`；`git status --porcelain -- goals/` 空。
+- **AC3 ✅** 正控（显式文件名，⛔ 不用 `*`）：父提交 3 行 / 写提交 3 行（`criterion` L9 / `expect` L26 / `timeoutMs` L77 vs L53），`diff` 输出为空、exit 0；`git diff --stat 968251f65^..968251f65` = 1 file, 25+/1-，name-status 仅 `M goals/AC-1057-…`。
+- **AC4 ✅** 直接 import `inScopeAcsOf` + `listGoalRecords`（⛔ 未重写谓词）⇒ `count=3`、`["AC-1059","AC-1062","AC-1064"]`（均 achieved），不含 AC-1057。
+- **AC5 ❌（且不可能回绿）** 写提交 `01:15:02.892Z` 之后 `item_id=AC-1057` 的 GateEvent = **5 条**：`01:16:26.611Z` / `01:33:44.160Z` / `01:33:47.197Z` / `01:53:47.871Z` / **`01:56:32.907Z`**（上轮 3 条，本轮 40 分钟内 **+2**；全部 `verdict: fail`，reason 均 `…: AC-1059,AC-1064`）。第二半 ✅：写后 `.quay/goal-filing.jsonl` 对该 AC **0** 条 spawn；`grep -l '^goal_ac: AC-1057$' tasks/*.md` 的 3 个文件其 add 提交均早于写提交。goal-driver PID 3382796 本轮存活（ELAPSED 2h17m）⇒ 这不是竞态抖动。
+- **AC6 ✅** `grep -c '^timeoutMs:'` ⇒ AC-1059 `0` / AC-1064 `0`；写提交内 `packages/|plugin/|tasks/gap-ac1063|tasks/gap-ac1064` 命中 **0**。
+- **AC7** 第一半 ✅（`task-schema-check` ⇒ `N/A legacy`，`1 total, 0 pass, 1 N/A-legacy, 0 fail`，exit 0）；第二半 ❌（`task check` ⇒ `{ok:false, acTotal:7, acChecked:5}`），与 AC5 耦合。
+
+### 本轮新结论（它改变处置路径）
+
+`.quay/gate-events.jsonl` 是 **append-only**（本轮实测 942696 行 / 295 MB；`gate-event-store.ts` / `gate-log.ts` 内**没有** truncate / rotate / retention 任何一处）⇒「写提交时间戳之后的条数」**只会增长，不可能回到 0**。
+
+⇒ §6 的路径 **(a)（让 pass 1 尊重 AC status）也不足以让 AC5 变绿**：它只能止住未来的事件，改不了已经落盘的历史读数。上一轮把 (a) 列为两条出路之一，本轮**排除它**。
+⇒ 剩下只有 **(b) 把 AC5 改成直接量**（建议文本见 §6；实测为真的那半是「写后 0 条 spawn + 无新任务」）或 **retire 本任务**。两件都是 manager / 人 的裁定；执行者不得单方面改判据（`CLAUDE.md`「an executor may not loosen that definition unilaterally」）。
+⇒ 已落地部分（AC-1057 → `superseded` + 书面理由 + criterion 逐字未动）不受影响，正是 AC-1064 origin 的书面终态；受影响的只是**判据口径**本身。
+
+### 预合并面（本轮实测，本 worktree）
+
+`git merge --no-edit develop` ⇒ 干净、0 冲突；`registry-bare-filename-scan.ts --check` ⇒ `PASS … none in dead set (after=15)`（exit 0）；`scripts/test.sh --for-task gap-ac1057-supersede-never-applied --allow-thin` ⇒ **exit 0**，`tests 32 / pass 32 / fail 0`；`anti-drift-touches-check --merge-target goal/GOAL-927` ⇒ `ANTI-DRIFT OK … 0 actual file(s)`；scoped-gate cache 已写（`developSha=99e4e207b5112d6ed3dc6aff58a69334cdae382d`）。
