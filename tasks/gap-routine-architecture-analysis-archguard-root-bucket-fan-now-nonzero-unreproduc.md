@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-archguard-root-bucket-fan-now-nonzero-unre
 title: "architecture-analysis: The documented shape of the root-bucket defect
   (fanIn/fanOut structurally 0/0) has changed: on scope 26b300e9
   @2026-12-25T11:54:27Z detect_god_packages now e"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
