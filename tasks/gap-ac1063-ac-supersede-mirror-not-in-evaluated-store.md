@@ -310,3 +310,11 @@ $ goal-store.ts check --supersede-drift --root <本任务 worktree>
 ### 本任务留给下一手的只有一件事
 
 AC6：**人 yale 的一次书面裁定**（retire / keep）。机械部分（AC1–AC5、AC7）本轮已全部实测并勾选；裁定落笔后只剩「按裁定用写面写一次 + 在求值根上取 exit 0」两条动作，⛔ 不需要重新实现任何代码或重新测量任何读数。
+
+## Blocker
+
+**2026-12-25T01:10:13.429Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: modules over the 400-line target: [{"m":"goal-store-checks.ts","n":410}] [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：4f7d2a6b-68e3-4c20-8ffc-dcb4d4a323a7

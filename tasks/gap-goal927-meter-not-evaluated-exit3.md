@@ -206,12 +206,3 @@ B 无镜像：同一命令 ⇒ pass 6 / fail 0
 - 预合并链：`git merge --no-edit develop` 无冲突（收敛到 develop `4fee259d5`）；`registry-bare-filename-scan.ts --check --root <wt>` ⇒ `PASS: … none in dead set (after=15)`，exit 0。
 
 （AC6 仍为待外部：落地后在 goal 判据 worktree 上复核其 HEAD 与 goal-gate 读数。）
-
-
-## Blocker
-
-**2026-12-25T00:04:30.914Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: spawn-verify must exit non-zero from a subdirectory under the live config [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/codex-stage1-spawn-verify.test.mjs,plugin/test/codex-stage1-spawn-verify.test.mjs,packages/quay/test/kernel-regex-escape.test.mjs,packages/quay/test/kernel-regex-escape.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：186c3b01-153f-4808-83ba-708ccf8e9493
