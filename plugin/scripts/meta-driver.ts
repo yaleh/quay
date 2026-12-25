@@ -562,12 +562,19 @@ export async function listGoalRecords(
  *  goal-driver 的【测试缝】需要把两者分开时才显式传第三个参数。
  *  **单一实现**（routine semantic-dedup-scan finding `gate-criterion-driver-twin`，runId
  *  `semantic-dedup-scan-1796485979137`）：goal-driver 从这里 import 并 re-export，⛔ 不再各带一份
- *  byte-identical 副本（同族先例：`listGoalRecords`，finding `list-goal-records-duplicated`）。 */
+ *  byte-identical 副本（同族先例：`listGoalRecords`，finding `list-goal-records-duplicated`）。
+ *
+ *  `opts.signal`（缺省 `undefined` ⇒ 行为逐字不变）：常驻 meta 轮的**协作式停机**。这是一条
+ *  criterion 子进程（`goal gate`）的**唯一**取消通道——`runAsync` 的取消支 SIGKILL 在飞子进程，
+ *  否则「停机落在 criteria 相位」只能等那条 criterion 自己跑完，而调用方 5s 宽限必然先到期 ⇒
+ *  整轮被放弃（gap-meta-stoppedmetafact）。取消支与普通 spawn 错误**分形**（硬规则 3b）：
+ *  `cause:"aborted"` = 杀掉了一条在跑的 criterion；`cause:"aborted-before-spawn"` = 停机先到、
+ *  这条 criterion 根本没发起（`pid:null`）——后者 ⛔ 不得记成「有子进程被杀」。 */
 export async function gateCriterion(
   scriptRoot: string | null,
   id: string,
   dataRoot: string | null = null,
-  opts: { recordTimeoutMs?: unknown } = {},
+  opts: { recordTimeoutMs?: unknown; signal?: AbortSignal } = {},
 ): Promise<{ verdict: "pass" | "fail" | "not-evaluated"; reason: string; cause: string | null }> {
   // The OUTER bound is DERIVED from the child's own inner deadline (its record's `timeoutMs` >
   // env > default), ⛔ never the mechanical `CRITERION_TIMEOUT_MS`: a record declaring a deadline
@@ -577,7 +584,17 @@ export async function gateCriterion(
     timeoutMs: goalDriverChildTimeoutMs(opts.recordTimeoutMs, "gate"),
     collectStderr: true,
     killGraceMs: GOAL_STORE_SIGTERM_GRACE_MS,
+    signal: opts.signal,
   });
+  if (isRunAsyncAborted(r.error)) {
+    return {
+      verdict: "not-evaluated",
+      reason: r.pid === null
+        ? "gate not spawned: the caller's stop signal had already fired"
+        : `gate SIGKILLed by the caller's stop signal (pid=${r.pid})`,
+      cause: r.pid === null ? "aborted-before-spawn" : "aborted",
+    };
+  }
   if (r.error) return { verdict: "not-evaluated", reason: `gate spawn error: ${r.error.message}`, cause: "spawn" };
   // exit 0 = pass, 1 = fail（含空 criterion 的 fail-closed）, 2 = 用法/记录不存在 ⇒ 无法评估。
   if (r.status === 2) return { verdict: "not-evaluated", reason: `gate usage error: ${(r.stderr || "").trim().slice(0, 200)}`, cause: "usage" };
@@ -1817,10 +1834,51 @@ export function deriveDraftGoals(
   });
 }
 
+/** 采读数途中观测到停机时交给 `runMetaRoundInner` 的**结构化中止**（唯一判定入口 `isReadingsStopped`）。
+ *
+ *  WHY 一条错误而不是「返回一份半成品 readings」：停机之后**尾部读数不再采**（drivers / syncHealth /
+ *  第七类语料的 `collectActionRecordFailures` 实测可阻塞 ≥15 分钟）——否则「criteria 相位停机」照样
+ *  让整轮落不了盘，只是把等待搬到了下一段。用一条错误把**已付成本的读数**（`paid`）随中止一起带出，
+ *  调用方只把 `paid` 写进它自己的 `not-evaluated` fact；⛔ 不伪造未采的读数（硬规则 3b：没查 ≠ 合格）。
+ *
+ *  `criterion` / `criterionAborted` 成对出现，两种事实不同形：`true` = 某条 criterion 子进程在飞时
+ *  被取消支 SIGKILL；`false` = 停在两条之间、下一条**根本没发起**（⛔ 不许都记成「有子进程被杀」）。 */
+export const READINGS_STOPPED_ERROR_NAME = "MetaReadingsStoppedBySignal";
+export interface MetaReadingsStopped {
+  phase: "during-criteria";
+  /** 停机时在飞（`criterionAborted:true`）或下一条本要发起（`false`）的 AC id。 */
+  criterion: string;
+  criterionAborted: boolean;
+  deferred: string[];
+  /** 已付成本的读数（⛔ 停机不抹掉）。 */
+  paid: Record<string, unknown>;
+}
+export function isReadingsStopped(e: unknown): e is Error & MetaReadingsStopped {
+  return typeof e === "object" && e !== null && (e as { name?: unknown }).name === READINGS_STOPPED_ERROR_NAME;
+}
+function readingsStopped(args: MetaReadingsStopped): Error & MetaReadingsStopped {
+  const e = new Error(
+    `readings stopped during the criteria phase at ${args.criterion} ` +
+      `(${args.criterionAborted ? "in-flight gate child SIGKILLed" : "next criterion not started"})`,
+  ) as Error & MetaReadingsStopped;
+  e.name = READINGS_STOPPED_ERROR_NAME;
+  Object.assign(e, args);
+  return e;
+}
+
 /** 采本轮读数：active goal → 其下全部 AC → 逐条真跑 criterion → 算 divergence。
  *  `cliFocus` 是 CLI `--focus`（一次性人工干跑）的显式方向，优先级高于文件；两者都缺时
- *  `readings.focus` = 每轮现读的 orchestration/meta-driver-focus.md 覆盖段内容（常驻场景的人给方向通道）。 */
-export async function collectReadings(root: string, cliFocus: string | null): Promise<MetaRoundReadings> {
+ *  `readings.focus` = 每轮现读的 orchestration/meta-driver-focus.md 覆盖段内容（常驻场景的人给方向通道）。
+ *
+ *  `opts.signal`（缺省 `undefined` ⇒ 行为逐字不变）：常驻轮的**协作式停机**。criteria 相位是本轮
+ *  最长的机械段（~80 条 AC 串行）⇒ 停机落在其中时必须（a）把在飞的那条 criterion 子进程 SIGKILL、
+ *  （b）立刻中止并交回已付读数，⛔ 不是等整段跑完（gap-meta-stoppedmetafact）。 */
+export async function collectReadings(
+  root: string,
+  cliFocus: string | null,
+  opts: { signal?: AbortSignal } = {},
+): Promise<MetaRoundReadings> {
+  const signal = opts.signal;
   const all = await listGoalRecords(root);
   const goals = all
     .filter((r) => String(r.id ?? "").startsWith("GOAL-") && r.status === "active")
@@ -1837,10 +1895,32 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   const idArray = (v: unknown): string[] =>
     Array.isArray(v) ? v.map((x) => String(x).trim()).filter((s) => s !== "") : [];
   const criteria: CriterionReading[] = [];
+  /** 停机中止：带上**到这里为止已付成本**的读数抛出去（⛔ 不伪造尾部未采的维）。 */
+  const stopDuringCriteria = (criterion: string, criterionAborted: boolean): never => {
+    throw readingsStopped({
+      phase: "during-criteria",
+      criterion,
+      criterionAborted,
+      deferred: ["criteria-rest", "semantic-probe", "filing", "decisions"],
+      paid: {
+        goalCount: goals.length,
+        criterionCount: acs.length,
+        criteriaRead: criteria.length,
+        goals,
+        draftGoals,
+        criteria,
+      },
+    });
+  };
   for (const ac of acs) {
     const id = String(ac.id);
+    // 可中断边界（每条 criterion 之间）：已经停机 ⇒ 下一条 ⛔ 不发起（它是一条子进程，不值得为
+    // 一条已经没人要的轮付这笔成本）。
+    if (signal?.aborted === true) stopDuringCriteria(id, false);
     const criterion = ac.criterion == null ? null : String(ac.criterion);
-    const { verdict, reason, cause } = await gateCriterion(root, id, null, { recordTimeoutMs: ac.timeoutMs });
+    const { verdict, reason, cause } = await gateCriterion(root, id, null, { recordTimeoutMs: ac.timeoutMs, signal });
+    // 在飞时被杀 ⇒ "aborted"；停机先到、child 没 spawn ⇒ "aborted-before-spawn"（两者不同形）。
+    if (cause === "aborted" || cause === "aborted-before-spawn") stopDuringCriteria(id, cause === "aborted");
     criteria.push({
       id,
       title: ac.title == null ? null : String(ac.title),
@@ -4902,6 +4982,11 @@ export interface MetaRoundOptions {
    *  `STOPPED_MID_ROUND`，`value.stop` 点名截断面与被推迟的阶段）。⇒ 调用方**没有**放弃这一轮，
    *  轮记录因此是**完成的**一条（`stopped_mid_round:false`），机械半已付出的读数不丢。
    *
+   *  ⚠️ `gap-meta-stoppedmetafact`：上面这条早退此前**只在相位边界**成立——criteria 相位（~80 条 AC
+   *  串行，机械半里最长的一段）内部的 criterion 子进程够不到 `signal` ⇒ 停机落在其中时整轮仍被放弃。
+   *  现在 `signal` 经 `collectReadings` 穿透到每条 `gateCriterion`（在飞子进程 SIGKILL、已付读数随
+   *  `during-criteria` 截断面带回）。
+   *
    *  ⛔ 缺省 `undefined` ⇒ 行为与从前逐字相同（手动单发 / `--once` / 非循环调用方都不传它）。 */
   signal?: AbortSignal;
 }
@@ -4917,12 +5002,18 @@ export interface MetaRoundResult {
  *  ⛔ 不是「半轮读数」的另一种说法——它是一个**完成的**轮里的一段（见 `stoppedMetaFact`）。 */
 export interface MetaRoundStop {
   at: string;
-  /** 观测到停机的**第一个**可中断边界（`before-readings` / `before-probe` / `during-probe` / `before-filing`）。 */
+  /** 观测到停机的**第一个**可中断边界（`before-readings` / `during-criteria` / `before-probe` /
+   *  `during-probe` / `before-filing`）。 */
   phase: string;
   /** 因此**没有发起**的后续阶段（枚举取值，不是散文）。 */
   deferred: string[];
   /** 停机时是否有语义探针在飞（`true` ⇒ 它被取消支 SIGKILL，其输出与 FILE-ONLY 守卫都未取得读数）。 */
   probeAborted: boolean;
+  /** 只在 `phase:"during-criteria"` 出现：停机时在飞的那条 criterion 子进程是否真的被取消支 SIGKILL。
+   *  ⛔ `false` ≠ 「没有停机」——它表示停机先到、那条 criterion **根本没发起**（硬规则 3b）。 */
+  criterionAborted?: boolean;
+  /** 与 `criterionAborted` 成对出现：在飞 / 被跳过的那条 AC id。 */
+  criterion?: string;
 }
 
 /** 停机截断时交给常驻循环的那条 **`meta-driver` fact**。
@@ -4942,16 +5033,26 @@ function stoppedMetaFact(args: {
   deferred: string[];
   probeAborted: boolean;
   at: string;
-  /** 截断前**已经**付过成本的读数（机械半的 base + digest）；⛔ 停机不抹掉已花掉的读数。 */
+  /** 截断前**已经**付过成本的读数（机械半的 base + digest，或 criteria 相位已跑完的那几条）；⛔ 停机
+   *  不抹掉已花掉的读数。 */
   value?: Record<string, unknown>;
+  /** 仅 `phase:"during-criteria"`：见 `MetaRoundStop.criterionAborted` / `.criterion`。 */
+  criterionAborted?: boolean;
+  criterion?: string;
 }): Fact<Record<string, unknown>> {
   const deferred = args.deferred.length > 0 ? `; deferred: ${args.deferred.join(", ")}` : "";
+  const criteriaStop = args.criterion === undefined
+    ? {}
+    : { criterion: args.criterion, criterionAborted: args.criterionAborted === true };
   return {
     name: "meta-driver",
     value: {
       ...(args.value ?? {}),
       semantic: "stopped",
-      stop: { at: args.at, phase: args.phase, deferred: args.deferred, probeAborted: args.probeAborted } satisfies MetaRoundStop,
+      stop: {
+        at: args.at, phase: args.phase, deferred: args.deferred, probeAborted: args.probeAborted,
+        ...criteriaStop,
+      } satisfies MetaRoundStop,
     },
     state: "not-evaluated",
     reason: `round completed with phases deferred — ${STOPPED_MID_ROUND}: ${args.phase}${deferred}`,
@@ -4974,12 +5075,12 @@ export async function runMetaRound(opts: MetaRoundOptions): Promise<MetaRoundRes
 async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResult> {
   const { root, focus, noLlm, k, dryRun } = opts;
   const at = ts();
-  // ── 轮内协作式停机（gap-meta-metaroundoptions）──────────────────────────────────────────────
+  // ── 轮内协作式停机（gap-meta-metaroundoptions / gap-meta-stoppedmetafact）─────────────────────
   // `signal` 只在**常驻循环**调用本函数时才有值（`metaDriverRoutines` 转交 `RoutineRunContext.signal`）。
   // 语义与 `driver-runtime.ts` 的 `RoutineRunContext.signal` 契约同一份口径：在**可中断边界**
-  // （轮开头 / 机械半之后 / 语义探针的取消 / 落盘之前）观察它；观测到就 ⛔ 不再发起新工作，
-  // 本轮**照常交出一条自己的 fact**（`not-evaluated` + `STOPPED_MID_ROUND` + `value.stop`），
-  // ⛔ 不是被调用方放弃的存根。
+  // （轮开头 / criteria 相位内每条 criterion 之间及其在飞子进程 / 机械半之后 / 语义探针的取消 /
+  // 落盘之前）观察它；观测到就 ⛔ 不再发起新工作，本轮**照常交出一条自己的 fact**
+  // （`not-evaluated` + `STOPPED_MID_ROUND` + `value.stop`），⛔ 不是被调用方放弃的存根。
   const signal = opts.signal;
   const stopRequested = (): boolean => signal?.aborted === true;
   /** 边界①：轮一开始就已知停机 ⇒ 机械半也不发起（它是 24 条 criterion 子进程，⛔ 不值得为一条
@@ -4989,8 +5090,22 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
   }
   let readings: MetaRoundReadings;
   try {
-    readings = await collectReadings(root, focus);
+    // criteria 相位是本轮最长的机械段（~80 条 AC 串行）⇒ `signal` **必须**进去：它是在飞那条
+    // criterion 子进程的唯一取消通道（`gateCriterion` → `runAsync(signal)` 的取消支 SIGKILL）。
+    // ⛔ 不传的形态下，停机落在这一段只能等它跑完，调用方 5s 宽限必然先到期 ⇒ 整轮 abandoned。
+    readings = await collectReadings(root, focus, { signal });
   } catch (e) {
+    if (isReadingsStopped(e)) {
+      // 采读数途中**观测到停机**（不是失败）：交出本轮自己的 not-evaluated fact，带上已付成本的读数。
+      try { settleEvidenceWrites(root); } catch { /* 结算失败不致命 */ }
+      return {
+        fact: stoppedMetaFact({
+          at, phase: e.phase, deferred: e.deferred, probeAborted: false,
+          criterion: e.criterion, criterionAborted: e.criterionAborted,
+          value: e.paid,
+        }),
+      };
+    }
     const reason = `readings failed: ${(e as Error).message}`;
     // 采读数途中失败也要结算——⛔ 不能因为异常路径就把共享检出留在脏状态。
     try { settleEvidenceWrites(root); } catch { /* 结算失败不致命 */ }
