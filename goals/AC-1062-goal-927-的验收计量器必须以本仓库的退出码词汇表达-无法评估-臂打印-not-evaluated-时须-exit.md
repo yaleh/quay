@@ -2,7 +2,7 @@
 id: AC-1062
 title: GOAL-927 的验收计量器必须以本仓库的退出码词汇表达「无法评估」：臂打印 NOT-EVALUATED 时须 exit
   3，否则该臂会被判据记成一条被违反的需求
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -43,6 +43,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-25T01:18:07.274Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
