@@ -156,9 +156,9 @@ import {
   type DriverReading, type InertCheckersReading, type OngoingTakeDevelopRefusalReading, type SyncHealth,
 } from "./meta-mechanism-eco-readings.ts";
 import {
-  deriveGoalOutcomeDisposition, extractRoutedDispositionDecisions,
+  deriveGoalOutcomeDisposition, draftGoalPendingAdjudications, extractRoutedDispositionDecisions,
   readingsDigestPartsForGoalOutcomeDisposition,
-  type GoalOutcomeDispositionMetaReading,
+  type GoalOutcomeDispositionMetaReading, type PendingAdjudication,
 } from "./meta-goal-outcome-disposition.ts";
 
 
@@ -264,9 +264,10 @@ export type DivergenceHandlerState = "healthy" | "stalled" | "absent" | "unreada
  *  kind = 处理者标识（driver kind，或 "none"）；state = 三态 + unreadable + parked。
  *  `taskId`：当处理者是 worker 流水线、且**由 `goal_ac` 链接**证实（不是猜）时，带上那条在办任务
  *  ——stalled 时 probe 需要点名的是它（⛔ 不是「AC 没人管」这种无对象结论）。
- *  `carrier`：当该 AC 的 `goal_ac` 载体**停在 `needs-human`**（处理者是人，不是 driver）时，点名
- *  那条载体（gap-meta-handlerstatefor）。⛔ 不写 `taskId`：那是 worker 流水线的对象，写成它会把
- *  「人在等裁定」说成「worker 在办」（硬规则 3b 的同一类误读，换了个方向）。 */
+ *  `carrier`：处理者是人时点名**对象**——`goal_ac` 载体停在 `needs-human` ⇒ 那条任务
+ *  （gap-meta-handlerstatefor）；目标级待裁定 ⇒ 那条 draft GOAL（gap-meta-handlerkindfor-2）。
+ *  ⛔ 不写 `taskId`：那是 worker 流水线的对象，写成它会把「人在等裁定」说成「worker 在办」
+ *  （硬规则 3b 的同一类误读，换了个方向）。 */
 export interface DivergenceHandler {
   kind: string;
   state: DivergenceHandlerState;
@@ -274,12 +275,22 @@ export interface DivergenceHandler {
   carrier?: DivergenceHandlerCarrier;
 }
 
-/** 把一条 AC 停在人手上的那条任务（`status: needs-human`），由 `goal_ac` 链接机械派生。
- *  它是 probe 该点名的对象：重复报「这条 AC 没人管」而同一轮读数里就有这条载体，是本任务要消除的
- *  第 44 轮空转（AC-1004 44 轮 / AC-1020 38 轮）。 */
+/** 把一条 AC 停在人手上的**那条载体**，由机械读数派生（⛔ 不是语义判断）。两种形态各带自有字段
+ *  （同一 `carrier` 字段、两个来源；⛔ 不造第二个顶层字段，probe 只需看「carrier 点名了什么」）：
+ *  · `{taskId, status}`——`goal_ac` 链接的载体停在 `status: needs-human`（gap-meta-handlerstatefor）；
+ *    对象是那条任务，status 是它的状态。
+ *  · `{draftGoalId, subjectGoal}`——本轮 store 里有 `status: draft` 的 GOAL 正由人裁定**这个 goal**
+ *    （`subjectGoal` = 被裁的 goal，`draftGoalId` = 那条 draft；gap-meta-handlerkindfor-2）；对象是
+ *    那条 draft GOAL。两条都只认**记录下来的字段**，⛔ 不从标题/散文抽 id。 */
 export interface DivergenceHandlerCarrier {
-  taskId: string;
-  status: string;
+  /** needs-human 任务载体的 id（与 `status` 同现）。 */
+  taskId?: string;
+  /** 该任务的 status（当前实现恒为 `needs-human`；原样带出，⛔ 不在这里二次判定）。 */
+  status?: string;
+  /** 目标级待裁定的 draft GOAL id（与 `subjectGoal` 同现）。 */
+  draftGoalId?: string;
+  /** 那条 draft GOAL 要裁的 goal（本 AC 的所属 goal）——两侧都是具名对象，probe 可直接点名。 */
+  subjectGoal?: string;
 }
 
 export interface Divergence {
@@ -926,13 +937,54 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
  *  **第三个取值 `carrier`**（gap-meta-handlerstatefor）：链接载体的 status 是 `needs-human` ⇒
  *  处理者是人、对象是那条具名任务 ⇒ 返回 `carrier`（⛔ 既不落成 `none/absent`=「没人管」，
  *  也不升级成 `worker`=「在办」——两者都是把「人还没裁定」读成别的处置）。
- *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。 */
+ *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。
+ *
+ *  **第三维：目标级待裁定**（gap-meta-handlerkindfor-2）。`goal_ac` 链接只回答「有没有一条**任务**
+ *  在办」，而同一份读数里还可能有**目标级**的待裁事实：一条 `status: draft` 的 GOAL 正由人裁定
+ *  **这个 AC 的 goal**（`draftGoalPendingAdjudications` 在 goal 维上读到它；采集处已按 `criteria`
+ *  的 AC→goal 对应把「命中本 AC」的那条交进来，见 `AcPendingAdjudication`）。此前 handler 只读链接
+ *  ⇒ 那件事在 handler 上不可见，该 AC 报 `none/absent`（=「没人管」）而人其实正在决定，probe 每轮
+ *  重提同一建议（AC-968：149 轮）。⇒ 静态 `none` 的 kind 若命中该 AC 的待裁项，返回
+ *  `carrier: {draftGoalId, subjectGoal}`（调用方落 `parked`）。
+ *  ⛔ 只改**静态 none** 的 kind：`no-criterion`（worker）需要一次显式立任务，裁定不替代那次触发；
+ *  `pass-but-unflipped`（goal）的判据既然 pass，goal-driver 下一轮就会翻它（真正的时延窗口）。
+ *  ⚠️ 本维只能把 `absent` **升级**为 `parked`（一个已读到的正向事实）；它不从「没命中」反推
+ *  「这个 goal 没有待裁」——决策通道读不懂这件事由 `pendingAdjudicationCause` /
+ *  `recurrenceEvaluated` 承载，⛔ 不在这里冒充 absent 或 unreadable。
+ *  `pendingAdjudications === undefined`（旧调用方未提供该维）⇒ 行为逐字不变。 */
+
+/** 一条**按 AC 归约**的目标级待裁读数：`divergences` 只带 AC id，AC→goal 的对应在本轮
+ *  `criteria` 里 ⇒ 由采集处（`collectReadings`）一次性对上，路由层只按 `ac` 具名匹配
+ *  （⛔ 不在这里重新猜 goal，也不给 `Divergence` 加一个只服务本判定的字段）。 */
+export interface AcPendingAdjudication {
+  /** 命中的 AC（= 那条 draft GOAL 要裁的 goal 下的一条 AC）。 */
+  ac: string;
+  /** 那条 draft GOAL 的 id（人正在裁定它的去留/重定范围）。 */
+  draftGoalId: string;
+  /** 它要裁的 goal（由采集处的 AC→goal 对应确定）。 */
+  subjectGoal: string;
+}
+
 export function handlerKindFor(
   d: Divergence,
   goalAcTasks: GoalAcTaskLink[] | null | undefined,
+  pendingAdjudications?: readonly AcPendingAdjudication[],
 ): { kind: string; taskId: string | null; carrier?: DivergenceHandlerCarrier } {
   const staticKind = DIVERGENCE_HANDLER_KIND[d.kind];
-  if (!Array.isArray(goalAcTasks)) return { kind: staticKind, taskId: null };
+  // 目标级待裁：按 **AC id** 具名匹配（AC→goal 的对上已在采集处完成，⛔ 不按「有这个 AC 就算」
+  // 或标题/散文）。只有「静态 none」的 kind 与 `active-but-failing` 适用——`no-criterion`（worker）
+  // 与 `pass-but-unflipped`（goal）另有机制（见上），裁定不替代它们（⛔ 不在这里一并 parked）。
+  const parkedApplies = staticKind === "none" || d.kind === "active-but-failing";
+  const acAdjudication = parkedApplies ? pendingAdjudications?.find((p) => p.ac === d.id) ?? null : null;
+  const parkedOnGoal = acAdjudication
+    ? {
+      kind: "none",
+      taskId: null,
+      carrier: { draftGoalId: acAdjudication.draftGoalId, subjectGoal: acAdjudication.subjectGoal },
+    }
+    : null;
+  const staticRoute = { kind: staticKind, taskId: null };
+  if (!Array.isArray(goalAcTasks)) return parkedOnGoal ?? staticRoute;
   const onAc = goalAcTasks.filter((l) => l && l.ac === d.id);
   const live = onAc.find((l) => GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true);
   // 载体停在 `needs-human` ⇒ 处理者是人，对象是这条具名任务（gap-meta-handlerstatefor）。
@@ -945,7 +997,8 @@ export function handlerKindFor(
     : null;
   if (d.kind === "active-but-failing") {
     if (live) return { kind: "worker", taskId: live.taskId };
-    return parkedOnHuman ?? { kind: "none", taskId: null };
+    // 顺序：在办任务（正在落地的机制）> 具名 needs-human 任务（更具体的停放对象）> 目标级待裁。
+    return parkedOnHuman ?? parkedOnGoal ?? { kind: "none", taskId: null };
   }
   if (d.kind === "pass-but-unflipped") {
     // 已有 `done` 载体 ⇒ `acCarrierGate` 给 `backed`，goal-driver 下一轮就翻 active→achieved：
@@ -959,7 +1012,28 @@ export function handlerKindFor(
     // （AC-1049：判据连过 19 轮、记录仍 active）。⇒ 复用 active-but-failing 的 parked 裁定。
     return parkedOnHuman ?? { kind: staticKind, taskId: null };
   }
-  return { kind: staticKind, taskId: null };
+  // 其余 kind 的处理者身份是静态的。静态 `none` 的那些（achieved-but-failing / not-evaluated /
+  // achieved-but-superseder-unmet）没有机制会来消解，只可能由人处置 ⇒ 其 goal 正被人裁定时，
+  // 对象就是那条 draft GOAL（parked），⛔ 不再是「没人管」。静态 worker/goal 的两类见函数注释。
+  return staticKind === "none" ? (parkedOnGoal ?? { kind: staticKind, taskId: null }) : { kind: staticKind, taskId: null };
+}
+
+/** 把 goal 维的待裁读数归约到 AC 维（`divergences` 按 AC 派生，`handlerKindFor` 只认 AC id）：
+ *  AC→goal 的对应取自**同一轮** `criteria`（⛔ 不重读 store、不从标题/散文猜 id）。
+ *  没有命中任何待裁项的 AC 不出现（不是空占位）；`goal` 读不出的 AC 不参与（目标级事实适用不到它）。 */
+function pendingAdjudicationsForCriteria(
+  criteria: ReadonlyArray<{ id: string; goal: string | null }>,
+  pending: readonly PendingAdjudication[],
+): AcPendingAdjudication[] {
+  if (pending.length === 0) return [];
+  const byGoal = new Map(pending.map((p) => [p.subjectGoal, p]));
+  const out: AcPendingAdjudication[] = [];
+  for (const c of criteria) {
+    const p = c.goal == null ? undefined : byGoal.get(c.goal);
+    if (p === undefined) continue;
+    out.push({ ac: c.id, draftGoalId: p.draftGoalId, subjectGoal: p.subjectGoal });
+  }
+  return out;
 }
 
 /** 给每条偏离附上机械可算的处理者信息 handler = {kind, state, [taskId], [carrier]}（纯函数，不改输入）。
@@ -971,17 +1045,22 @@ export function handlerKindFor(
  *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）。`pass-but-unflipped`
  *     保持静态 goal：**读不懂≠停在人手上**（硬规则 3b），而「链接读数读不出」这件事由
  *     `readings.goalAcTasks.evaluated:false` 自己承载，⛔ 不拿它冒充一条具名 carrier；
- *   · `undefined` = 调用方未提供该维度（旧签名 / 不判链接的调用点）⇒ 静态映射，行为不变。 */
+ *   · `undefined` = 调用方未提供该维度（旧签名 / 不判链接的调用点）⇒ 静态映射，行为不变。
+ *  第四参数是**按 AC 归约**的目标级待裁读数（gap-meta-handlerkindfor-2，见 `handlerKindFor` 与
+ *  `AcPendingAdjudication`）：命中本 AC ⇒ `state:"parked"` + `carrier:{draftGoalId, subjectGoal}`
+ *  （静态-none 的 kind 与 `active-but-failing` 都适用；更具体的在办任务 / needs-human 任务优先）。
+ *  `undefined` 或空表 ⇒ 不参与，行为逐字不变。 */
 export function attachDivergenceHandlers(
   divergences: Divergence[],
   drivers: DriverReading[] | null | undefined,
   goalAcTasks?: GoalAcTaskLink[] | null,
+  pendingAdjudications?: readonly AcPendingAdjudication[],
 ): Divergence[] {
   return divergences.map((d) => {
     if (d.kind === "active-but-failing" && goalAcTasks === null) {
       return { ...d, handler: { kind: "none", state: "unreadable" as const } };
     }
-    const { kind, taskId, carrier } = handlerKindFor(d, goalAcTasks);
+    const { kind, taskId, carrier } = handlerKindFor(d, goalAcTasks, pendingAdjudications);
     // `parked` 不是 driver 活性的读数（处理者是人）⇒ ⛔ 不经过 handlerStateFor：那条函数回答
     // 「这个 driver kind 在不在跑」，对「人在等裁定」只能答 absent，正是本任务要消除的误读。
     const handler: DivergenceHandler = carrier
@@ -1782,17 +1861,30 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   // 前提上（goal_ac 顶层字段已落地）⇒ 这里把它读进本轮读数。⛔ 读不出 ⇒ null（不是 []），
   // 让 attachDivergenceHandlers 给出 handler.state=unreadable，而不是「没人管」（硬规则 3b）。
   const goalAcTasks = collectGoalAcTasks(root);
-  // 处理者路由：先附 handler 三态（由 drivers + goal_ac 链接读数派生），再算重复计数。⛔ 顺序
-  // 无关紧要，但 handler 必须在每条偏离上非空——它是 probe 决定「报不报、报谁」的分类轴。
+  // 重复计数与「已路由的处置决策」共用**同一次** meta 轮载体读（⛔ 第二次读会让两段读数落在不同
+  // 时刻、拼出一个不存在的状态组合）——故在附 handler 之前读，目标级待裁要用其中的路由决策。
+  // 载体读不懂（`ok:false`）⇒ repeatCount/recurrenceEvaluated 出**独立取值**（null/false），
+  // ⛔ 不报 0——0 是「本轮首次」这个可取假的读数，与「没读成」同形正是本任务要消除的缺陷（硬规则 3b）。
+  const metaCarrier = readMetaCarrier(root);
+  const routedDispositionDecisions = metaCarrier.ok
+    ? extractRoutedDispositionDecisions(metaCarrier.records)
+    : null;
+  // 目标级待裁（gap-meta-handlerkindfor-2）：handler 是**按 AC** 派生的，而「有人正裁定哪个 goal」
+  // 是**按 goal** 声明的，且 `goalOutcomeDisposition.pendingAdjudication` 只描述载体最新处置的**那一个**
+  // goal ⇒ 这里用**同一批** store 记录 + 同一次载体读，把每个被裁 goal 的待裁指针交出来，再按本轮
+  // `criteria` 的 AC→goal 对应归约到 AC 维（路由层只认 AC id）。
+  // ⛔ 不重读 store / 不重写判定：每个候选都交给 `derivePendingAdjudication`（规则只此一份）。
+  const pendingAdjudications = draftGoalPendingAdjudications(all, routedDispositionDecisions);
+  const pendingAdjudicationsByAc = pendingAdjudicationsForCriteria(criteria, pendingAdjudications);
+  // 处理者路由：先附 handler 三态（由 drivers + goal_ac 链接读数 + 目标级待裁派生），再算重复计数。
+  // ⛔ 顺序无关紧要，但 handler 必须在每条偏离上非空——它是 probe 决定「报不报、报谁」的分类轴。
   const divergences = attachDivergenceHandlers(
     computeDivergences(criteria),
     drivers,
     goalAcTasks.evaluated ? goalAcTasks.links : null,
+    pendingAdjudicationsByAc,
   );
   // 重复计数：从自己的载体机械算出（⛔ 不进摘要，见 readingsDigest），逐条附到 divergence 上。
-  // 载体读不懂（`ok:false`）⇒ repeatCount/recurrenceEvaluated 出**独立取值**（null/false），
-  // ⛔ 不报 0——0 是「本轮首次」这个可取假的读数，与「没读成」同形正是本任务要消除的缺陷（硬规则 3b）。
-  const metaCarrier = readMetaCarrier(root);
   const recurrence = metaCarrier.ok
     ? computeDivergenceRecurrence(extractJudgeRounds(metaCarrier.records), divergences)
     : null;
@@ -1814,11 +1906,8 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   // 目标级处置（gap-meta-readgoaloutcomedisposition）：**同一份**载体读数（⛔ 第二次读会让两段读数
   // 落在不同时刻、拼出一个不存在的状态组合）。`all` 是上面那次 store 读的结果——收件人核准用**本轮**
   // 的 status，而不是载体里那条写于过去某一刻的快照。
-  // 已路由的处置决策（gap-meta-pendingadjudication）：从**同一次** meta 轮载体读（`metaCarrier`，上面
-  // 为重复计数已读过）里抽，⛔ 不第二次读载体；读不懂 ⇒ null（`pendingAdjudicationCause` 具名，硬规则 3b）。
-  const routedDispositionDecisions = metaCarrier.ok
-    ? extractRoutedDispositionDecisions(metaCarrier.records)
-    : null;
+  // 已路由的处置决策：复用上面（附 handler 之前）从**同一次** meta 轮载体读里抽出的结果，
+  // ⛔ 不第二次读载体、也不第二次抽取。
   const goalOutcomeDisposition = deriveGoalOutcomeDisposition(goalCarrier, all, routedDispositionDecisions);
   // 第七类读数：动作记录失败聚合。⚠️ 这是本函数里**唯一可能长时间阻塞**的一步（真扫语料
   // 实测 ≥15 分钟）——所以它自己带 TTL 缓存，且 `scan_ttl` 未配置时从不自动扫（见该函数注释）。
@@ -2060,6 +2149,7 @@ export {
   META_GOAL_OUTCOME_ACTIONS,
   deriveGoalOutcomeDisposition,
   derivePendingAdjudication,
+  draftGoalPendingAdjudications,
   extractRoutedDispositionDecisions,
   readingsDigestPartsForGoalOutcomeDisposition,
 } from "./meta-goal-outcome-disposition.ts";

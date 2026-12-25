@@ -7,6 +7,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { git as runGit } from "./git-runner.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────────────────────────────
@@ -1673,6 +1674,128 @@ export function runReportCli<R extends { ok: boolean; reason: string }>(argv: st
     );
   }
   return report.ok ? 0 : 1;
+}
+
+// ── the TEXT-FILE checker CLI face (finding `dispatch-check-cli-shell`) ─────────────────────────────
+// The THIRD member of the checker-CLI family, and the only one that reads a FILE for its carrier.
+// TWO carriers — plugin/scripts/dispatch-preference-check.ts and
+// dispatch-record-fingerprint-reason-check.ts — each carried the whole shell: the `--root` / `--file` /
+// `--json` / `--help` token loop, the two-level `plugin/scripts` repo-root default, the `readFileSync`
+// + its absent branch, the `JSON.stringify(result, null, 2)` arm, the `PASS` / `RED` lines, the 0/1
+// exit map and the `isDirectEntry` guard (routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798198775097`, finding `dispatch-check-cli-shell`, kind
+// `same-symbol-multi-file`, verdict `real-duplication`, requested action
+// `extract runTextCheckerCli({resolvePath, check, render, onAbsent})`).
+//
+// ⛔ THE ABSENT-FILE POLICY IS THE ONE THING THAT IS NOT SHARED, and it is why this is a THIRD template
+// rather than the two carriers being folded into `runReportCli`. The same `readFileSync` throw means
+// two OPPOSITE things: for dispatch-preference-check a missing preference file is RED (the preference
+// is load-bearing — no file, no tendency, no dispatch authority), for
+// dispatch-record-fingerprint-reason-check a missing record file is PASS (no dispatch ⇒ nothing to
+// verify). That is `onAbsent`, and a template that defaulted it to a boolean would make one carrier's
+// PASS the other carrier's silence (硬规则 3b).
+//
+// The three faces, kept separate on purpose — each has a different OUTPUT CONTRACT:
+//   · runCheckerCli     — `--root` / `--json` / `--no-block`; three-state verdict, exit 0/1/3
+//   · runReportCli      — `--root` / `--json`; the carrier's `check(root)` owns its own I/O
+//   · runTextCheckerCli — `--root` / `--file` / `--json`; THIS template reads the file, and the
+//     carrier supplies only what a judged TEXT means (`check` / `render`) and what an ABSENT file
+//     means (`onAbsent`).
+
+export interface TextCheckerOutput {
+  /** The exit code this answer maps to — 0/1 for the two-state family, any code a policy needs. */
+  exitCode: number;
+  /** Which stream the lines belong on: an answer goes to stdout, a RED does not. */
+  stream: "stdout" | "stderr";
+  /** Output lines, WITHOUT trailing newlines (one is appended per line). */
+  lines: string[];
+}
+
+export interface TextCheckerCliSpec<R> {
+  /** Checker basename — the prefix of the usage errors AND the program name parseArgs prints. */
+  name: string;
+  /** Full `--help` text (a trailing newline is appended when absent). */
+  helpText: string;
+  /**
+   * Root used when `--root` is absent. DEFAULT: this module's own two-level parent — the
+   * `plugin/scripts` carrier convention (`<repo>/plugin/scripts/../..`), i.e. exactly the value every
+   * existing carrier computed privately. ⛔ A carrier that lives OUTSIDE `plugin/scripts` must pass its
+   * own: the default is a coincidence of location, not a fact about the caller.
+   */
+  defaultRoot?: string;
+  /** `--file` semantics: the target path, from the resolved root and the RAW `--file` value. */
+  resolvePath: (root: string, fileOverride?: string) => string;
+  /** Judge the file's text. Pure — the template owns the read. */
+  check: (text: string, filePath: string) => R;
+  /** Render a judged result. Supplies the exit code for the `--json` arm too, so ONE function owns
+   *  "this judgment is a pass" instead of two that can drift. */
+  render: (result: R, filePath: string) => TextCheckerOutput;
+  /** What a missing/unreadable file MEANS for this checker. `json` is passed so the policy can keep
+   *  its carrier's `--json` output shape (the machine-readable body is the carrier's result type). */
+  onAbsent: (filePath: string, json: boolean) => TextCheckerOutput;
+}
+
+/** This module's two-level parent = `<repo>` for every `plugin/scripts` carrier. LAZY on purpose: it
+ *  runs only when a carrier's own `main()` runs (i.e. never inside a bundle that inlined this module,
+ *  where `import.meta.url` would name the bundle instead of plugin/scripts). */
+function defaultScriptsRepoRoot(): string {
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+}
+
+function emitTextCheckerOutput(out: TextCheckerOutput): number {
+  const sink = out.stream === "stderr" ? process.stderr : process.stdout;
+  for (const line of out.lines) sink.write(`${line}\n`);
+  return out.exitCode;
+}
+
+/** Run a text-file checker's CLI. Returns the process exit code. */
+export function runTextCheckerCli<R>(argv: string[], spec: TextCheckerCliSpec<R>): number {
+  const parsed = parseArgs(["node", spec.name, ...argv], {
+    minArgs: 0,
+    usage: "[--root <dir>] [--file <path>] [--json]",
+    unknown: "reject",
+    help: "return",
+    errors: "return",
+    flags: { root: { type: "string" }, file: { type: "string" }, json: { type: "boolean" } },
+  });
+  if (parsed.help === true) {
+    process.stdout.write(spec.helpText.endsWith("\n") ? spec.helpText : `${spec.helpText}\n`);
+    return 0;
+  }
+  // A usage error keeps the carriers' pre-extraction text: `<checker>: unknown argument: <token>`.
+  if (parsed.error !== undefined) {
+    process.stderr.write(`${spec.name}: ${parsed.error}\n`);
+    return 2;
+  }
+  // parseArgs only rejects `--flag` spellings; a BARE stray token is what the retired private loops
+  // rejected too, so it must not be dropped here (硬规则 3b — an unread argument is not "no arguments").
+  if (parsed.args.length > 0) {
+    process.stderr.write(`${spec.name}: unknown argument: ${parsed.args[0]}\n`);
+    return 2;
+  }
+
+  const rootArg = typeof parsed.flags.root === "string" ? parsed.flags.root : undefined;
+  const root = path.resolve(rootArg ?? spec.defaultRoot ?? defaultScriptsRepoRoot());
+  const fileOverride = typeof parsed.flags.file === "string" ? parsed.flags.file : undefined;
+  const json = parsed.flags.json === true;
+  const filePath = spec.resolvePath(root, fileOverride);
+
+  let text: string;
+  try {
+    text = fs.readFileSync(filePath, "utf8");
+  } catch {
+    // The absent-file policy: RED for the preference checker, PASS for the record checker.
+    return emitTextCheckerOutput(spec.onAbsent(filePath, json));
+  }
+
+  const result = spec.check(text, filePath);
+  if (json) {
+    // The `--json` body is the carrier's judged result; the EXIT CODE still comes from `render`.
+    const { exitCode } = spec.render(result, filePath);
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return exitCode;
+  }
+  return emitTextCheckerOutput(spec.render(result, filePath));
 }
 
 // ── the ROUTINE-ROUND CLI face (finding `routine-cli-main-triplicate`) ─────────────────────────────
