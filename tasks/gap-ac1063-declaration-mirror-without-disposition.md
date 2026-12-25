@@ -88,11 +88,13 @@ criterion 原样跑（cwd = 该 workspace）⇒ {"records":388,"oneWay":0}  EXIT
   - `git log -1 --format=%H -- goals/AC-1044-*.md` 写前 = 写后 = `f8c56a918cbbf95198ca347f1d8b5a62b2bc439c`，该文件 sha256 `cc20e668fbdd6f714d8cf28f3a096df5579181af208f5d70baf44197eb95327e` 不变 ⇒ 声明原样保留。
 
 - [x] **AC4（判据在求值根上真绿，且假态仍取得到）**：写后同一根上跑 `goal gate AC-1063` ⇒ `"verdict": "pass"`（`2026-12-25T06:29:08.107Z`，event `357766af-12df-4f17-badf-0a60c80ed3fc`），新事件 `payload.evaluationRoot` = `/data/home/yale/work/quay-worktrees/goal-GOAL-926`、`payload.treeSha` = `1bc0ffe00589c474f6842eb4dffc717fa842343f`（= 写后 `git rev-parse HEAD^{tree}`，与写前 `d3911b00…` 不同 ⇒ 读的是写后那棵树）。
+  - **该绿是瞬时态，且本任务不靠它落地**：goal-driver 拥有那条 criterion worktree 的生命周期，本轮测完后它已被旋转回分支 tip（`HEAD`=`a17caa7f7…`、`HEAD^{tree}`=`d3911b00…`、该文件 `superseded-by:` 计数回到 0）。这正是 DoD 要求「新检出上复跑」的原因——持久绿只能来自**分支上的记录状态**（AC5），而不是那份会回收的工作树。
   - 对照臂（⛔ 不是恒绿自报）：对写后的 `goals/` 做逐字节副本 ⇒ 原样跑 criterion `{"records":388,"oneWay":0}` `EXIT=0`；同一副本只删掉这一个 `superseded-by:` 块 ⇒ `ONE-WAY(1): AC-1044 supersedes AC-1042 but AC-1042.superseded-by omits it` `EXIT=1`。两态（补 ⇒ 0 / 撤 ⇒ 1）读数与退出码都在场。
 
 - [x] **AC5（修复有提交载体、且改动只有镜像块）**：同一记录状态已带到任务分支（`task/gap-ac1063-declaration-mirror-without-disposition`）——用**同一写面**重做了一次写，两次写的树相同（`1bc0ffe0…`，幂等）：
   - 提交载体：`81f74d363 goals: AC-1042 field:superseded-by by cli:1175709`（store 自己的提交）+ `91d4541d8 test(goal-store): pin declaration mirror vs disposition as two writes`。
   - `git show HEAD:goals/AC-1042-an-active-goal-must-carry-at-least-one-enforceable-ac-every.md | grep -c '^superseded-by:'` ⇒ **1**；`git status --porcelain goals/` ⇒ 空。
+  - 幂等实测：在同一分支上再跑一次同一写（同 `--root`）⇒ `IDEM_WRITE_EXIT=0`、`HEAD` 前后同为 `96fe938863be1bf4d7ebf6917e9bd25f00c0b892`（**未产生新提交**）、`git status --porcelain goals/` 空。
   - `git show --numstat HEAD -- goals/` ⇒ `77 2`（1 文件、77 插入、2 删除）；`git show HEAD -- goals/ | grep -c '^[+-]status:'` ⇒ **0**。
   - **字节层偏差（诚实登记，⛔ 不是手改）**：那 2 行删除正是被**同一 store 写面**重新折行的两条长标量（`criterion:` 与 `expect:`；`serializeFrontmatter` → `YAML.stringify` 默认 lineWidth 80），改写前后按 YAML 解析逐键比较 12 个键 ⇒ **只有 `superseded-by` 变化**（`criterion_equal=true`、`expect_equal=true`、`status` 同值、`statusLog` 同值）。所以「该记录的改动只有新增块」在**语义层**成立，在**字节层**多出这两行折行；折行是 store 序列化器的既有行为，不是本任务引入的第二次改动，也不是手写。同一记录今后再经 store 写入即为 add-only（它现在已是 store 的规范序列化形态）。该序列化行为已登记为相邻缺陷（见 Finding 四·2），⛔ 不在本任务修。
 
