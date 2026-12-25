@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-loop-section-family-guard-omits-coldstart-
 title: "architecture-analysis: A census of the shared parser's live callers
   finds 12 files containing `readLoopSectionConfig(` while the guard's FAMILY
   enumeration (plugin/test/loop-sectio"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
