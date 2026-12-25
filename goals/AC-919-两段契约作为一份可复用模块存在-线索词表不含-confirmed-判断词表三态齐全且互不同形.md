@@ -1,7 +1,7 @@
 ---
 id: AC-919
 title: 两段契约作为一份可复用模块存在，线索词表不含 confirmed、判断词表三态齐全且互不同形
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-911
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -34,6 +34,13 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-25T03:02:52.966Z
+    from: achieved
+    to: superseded
+    actor: goal-cli
+    reason: ""
+superseded-by:
+  - AC-926
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
