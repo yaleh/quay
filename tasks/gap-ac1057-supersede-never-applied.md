@@ -2,7 +2,7 @@
 id: gap-ac1057-supersede-never-applied
 title: AC-1057 的 supersede 声明从未写回目标记录 ⇒ achieved-but-red 每轮重派；终态＝经 store 写面把它翻
   superseded（AC-1064 已声明并写明理由，而变绿与 AC-1064 的 exit-3 臂互斥）
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -161,3 +161,11 @@ AC5 的字面条款与本仓 **pass 1 的既有、且被注释声明的设计**�
 `git merge --no-edit develop` ⇒ 干净、0 冲突；`registry-bare-filename-scan.ts --check` ⇒ `PASS … none in dead set (after=15)`（exit 0）；`scripts/test.sh --for-task gap-ac1057-supersede-never-applied --allow-thin` ⇒ **exit 0**，`tests 32 / pass 32 / fail 0`；`anti-drift-touches-check --merge-target goal/GOAL-927` ⇒ `ANTI-DRIFT OK … 0 actual file(s)`；scoped-gate cache 已写（`developSha=99e4e207b5112d6ed3dc6aff58a69334cdae382d`）。
 
 **补记（同轮，02:06Z）**：上一段引用的 `ELAPSED 2h17m` 来自 09:14 那份证据文件（旧读数，硬规则 4c：引用的量要在落笔当轮取一次）。本轮直读为：`ls -ld /proc/3382796` ⇒ 目录存在（进程存活）；`ps -eo pid,etime,args | grep -F goal-driver.ts` ⇒ 无输出（ps 的 args 面与 /proc 不同形，故以 /proc 直读为准）。结论不变：goal-driver 仍在跑，事件流仍在增长。
+## Needs-Human
+
+**执行 2026-12-25T02:06:25.605Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：AC 未全勾（checked 5/7，剩余未勾 2）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：62957d0c-c838-444e-a2fc-c977fc2bc27a
