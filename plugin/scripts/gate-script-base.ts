@@ -292,8 +292,9 @@ export function parseArgs(argv: string[], spec: CliSpec): ParsedArgs {
 // copies said "no value" and the extracted body returned `"--json"` — which those two callers then
 // handed to `path.resolve()` as if the user had named such a directory (硬规则 3b: 「读不懂」不得伪装成
 // 「读到了一个值」). The copies' reading WINS and now lives HERE, so deleting them is semantics-neutral
-// at those two sites and a strict tightening at the other ~330. A value that genuinely starts with
-// `--` must be spelled `--flag=value` through parseArgs(), never as the space form.
+// at those two sites and a strict tightening at the other 365 `flagValue(` call sites (378 across
+// plugin/scripts + packages + scripts, minus the 13 the two carriers had). A value that genuinely
+// starts with `--` must be spelled `--flag=value` through parseArgs(), never as the space form.
 //
 // ⛔ What this helper deliberately does NOT do:
 //   • It does NOT accept the `--flag=value` spelling. No copy it replaces did either (`indexOf`
