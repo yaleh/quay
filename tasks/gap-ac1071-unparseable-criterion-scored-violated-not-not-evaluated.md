@@ -2,7 +2,7 @@
 id: gap-ac1071-unparseable-criterion-scored-violated-not-not-evaluated
 title: AC-1071：判据不是 shell 源文本时（裸 JS ⇒ `/bin/sh -c` exit 2 Syntax error）被记成
   `verdict:"fail"`（未测量伪造成违反），且 P6 激活闸只看 `code/tim
-status: todo
+status: ready
 labels:
   - gap
   - defect
