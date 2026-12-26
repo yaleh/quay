@@ -38,6 +38,7 @@ import {
   appendJsonlRecords,
   git,
   deriveBaseCommit,
+  codedError,
   serializeSortedJson,
   toEpochSeconds,
   sleep,
@@ -1269,6 +1270,95 @@ test("deriveBaseCommit: deleting the shared export makes a consumer import fail 
     const present = spawnSync("node", ["--experimental-strip-types", "consumer.ts"], { cwd: dir, encoding: "utf8" });
     assert.equal(present.status, 0, "the same consumer links once the export is present");
   });
+});
+
+// ── codedError: the structured-`.code` Error constructor is a single source ───────────────────────
+//
+// run-identity.ts / stage-receipt.ts each carried a byte-identical private
+// `function <name>(code, message): Error & { code: string }` (`identityError` / `receiptError`) that
+// built `new Error(message)` and attached `.code` (routine `semantic-dedup-scan`, finding
+// `identityerror-receipterror`, runId `semantic-dedup-scan-1798285183206`, verdict real-duplication,
+// suggestedAction merge). Both private copies are gone; the body lives ONCE in gate-script-base.ts and
+// both modules import it — the same factory seam `parseJsonArg` / `deriveBaseCommit` above consume.
+//
+// The pin keys on the STRUCTURE (signature + three-statement body), not on either retired name:
+// `plugin/scripts/workflow-journal.ts`'s `journalJsonError` is a deliberately different contract
+// ((code, message) => new Error of `${code}: ${message}`, no `.code` property) and must NOT match.
+const CODED_ERROR_STRIP_WS = (s) => s.replace(/\s+/g, "");
+const CODED_ERROR_RE =
+  /function\w+\(code:string,message:string\):Error&\{code:string\}\{const\w+=newError\(message\)asError&\{code:string\};\w+\.code=code;return\w+;\}/;
+const CODED_ERROR_FORMER_CARRIERS = ["run-identity.ts", "stage-receipt.ts"];
+
+/** The two pre-extraction private bodies, verbatim from `develop` at the commit before this finding
+ *  was disposed. Known-true samples for the predicate — if it stops matching this idiom it goes RED
+ *  here instead of silently passing (硬规则 4c: an always-true ratchet measures nothing). */
+const CODED_ERROR_SAMPLES = [
+  `function identityError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}`,
+  `function receiptError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}`,
+];
+
+test("codedError: the predicate MATCHES the pre-extraction private bodies (guards against a vacuous ratchet)", () => {
+  for (const [i, sample] of CODED_ERROR_SAMPLES.entries()) {
+    assert.match(
+      CODED_ERROR_STRIP_WS(sample),
+      CODED_ERROR_RE,
+      `the scan would have MISSED pre-extraction carrier sample #${i + 1} — the ratchet is vacuous`,
+    );
+  }
+  // Negative half: a neighbouring but DIFFERENT contract must not match, or the ratchet reds on
+  // legitimate code and gets "fixed" by weakening it.
+  assert.doesNotMatch(
+    CODED_ERROR_STRIP_WS("const journalJsonError = (code: string, message: string) => new Error(`${code}: ${message}`);"),
+    CODED_ERROR_RE,
+    "a message-prefixing arrow with no `.code` property must not match",
+  );
+});
+
+test("codedError: the structured-code Error constructor is defined exactly ONCE under plugin/scripts", () => {
+  const defs = scriptTsFiles().filter((f) => CODED_ERROR_RE.test(CODED_ERROR_STRIP_WS(sourceOf(f))));
+  assert.deepEqual(
+    defs,
+    ["gate-script-base.ts"],
+    `the codedError body must have a single definition; found: ${defs.length ? defs.join(", ") : "none"}`,
+  );
+});
+
+test("codedError: neither former carrier re-defines the body, and each IMPORTS the shared one", () => {
+  for (const f of CODED_ERROR_FORMER_CARRIERS) {
+    assert.doesNotMatch(
+      CODED_ERROR_STRIP_WS(sourceOf(f)),
+      CODED_ERROR_RE,
+      `${f} must not re-define the structured-code Error body`,
+    );
+    // Distinguishes "extracted" from "deleted": the private body is gone AND a bound import survives.
+    assert.match(
+      sourceOf(f),
+      /import \{[^}]*\bcodedError\b[^}]*\} from "\.\/gate-script-base\.ts"/,
+      `${f} does not import codedError from the base`,
+    );
+  }
+});
+
+test("codedError: returns an Error carrying the given code and message (same observable shape as the retired copies)", () => {
+  const err = codedError("some-code", "some message");
+  assert.ok(err instanceof Error, "must be a real Error");
+  assert.equal(err.code, "some-code");
+  assert.equal(err.message, "some message");
+  // Differential oracle: the retired private body's observable shape.
+  const legacy = new Error("some message");
+  legacy.code = "some-code";
+  assert.deepEqual(
+    { name: err.name, message: err.message, code: err.code },
+    { name: legacy.name, message: legacy.message, code: legacy.code },
+  );
 });
 
 // ── serializeSortedJson: the canonical-JSON serializer is a single source ───────────────────────────

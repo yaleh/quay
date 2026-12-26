@@ -405,20 +405,38 @@ export function resolveRoot(rootArg: string | undefined, defaultRoot: string = p
   return path.resolve(rootArg ?? defaultRoot);
 }
 
+// ── codedError ──────────────────────────────────────────────────────────────────────────────────────
+// The ONE `new Error(message)` + structured `.code` constructor. run-identity.ts and stage-receipt.ts
+// each carried a byte-identical private copy (`identityError` / `receiptError` — routine
+// `semantic-dedup-scan`, finding `identityerror-receipterror`, runId
+// `semantic-dedup-scan-1798285183206`, verdict `real-duplication`, suggestedAction `merge`). Both
+// already imported this module, so the shared home existed and the two copies were pure maintainability
+// debt — the same seam `parseJsonArg`'s `makeError` / `deriveBaseCommit`'s `BaseCommitErrorFactory`
+// consume (this function IS the factory those call sites pass).
+//
+// The `.code`-carrying `Error` is the CLIs' contract: each module's catch block reads `e.code` and falls
+// back to its own `<module>-error` code, so the constructor must stay fail-closed and typed.
+export function codedError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
 // ── parseJsonArg ────────────────────────────────────────────────────────────────────────────────────
 // Parse a CLI `<json>` argument: strip ONE layer of matching single/double quotes (the shell keeps the
 // quotes when a caller writes `--x '{...}'`) then `JSON.parse`. The quote-strip-then-parse body was
 // carried byte-identically by five `plugin/scripts/*.ts` entry points; only the failure mode differed
 // (semantic-dedup-scan routine, runId `semantic-dedup-scan-1791142275270`, findingId `near-25`,
 // verdict `real-duplication`, suggestedAction `extract`). Three threw a typed structured error
-// (`identityError` / `receiptError` / a plain `invalid-json:` Error) and two let JSON.parse's
+// (`identityError` / `receiptError` — since folded into this module's `codedError` — / a plain
+// `invalid-json:` Error) and two let JSON.parse's
 // SyntaxError escape. All five ALREADY imported this module, so — as with flagValue / resolveRoot
 // above — the shared home existed and the copies were pure maintainability debt.
 //
 // THE CALLER OWNS HOW A PARSE FAILURE SURFACES, via `makeError(code, message)`, so each CLI keeps its
-// exact error contract without re-copying the logic. run-identity in particular must pass
-// `identityError`: plugin/test/run-identity.test.mjs pins `code: "invalid-json"` on malformed input,
-// and the default (plain Error, no `.code`) would degrade it to `run-identity-error`.
+// exact error contract without re-copying the logic. run-identity in particular must pass the
+// `codedError` factory: plugin/test/run-identity.test.mjs pins `code: "invalid-json"` on malformed
+// input, and the default (plain Error, no `.code`) would degrade it to `run-identity-error`.
 //
 // ⛔ Callers that pass NO factory get a plain `Error` with the `invalid JSON argument: <raw>` message.
 // That is a DELIBERATE unification for the two former bare copies (execution-policy /
@@ -1229,8 +1247,9 @@ export function gitLastCommitForPath(cwd: string, relPath: string): string {
   return result.ok ? result.stdout : "";
 }
 
-/** The factory shape every `deriveBaseCommit` caller supplies: `makeError(code, message)` returns the
- *  module's OWN structured error (run-identity's `identityError`, stage-receipt's `receiptError`), so
+/** The factory shape every `deriveBaseCommit` caller supplies: `makeError(code, message)` returns a
+ *  structured `.code`-carrying Error — `codedError` above, the shared constructor the former
+ *  run-identity / stage-receipt private helpers (`identityError` / `receiptError`) folded into — so
  *  the extracted body can throw a typed error without knowing which module is calling. Same seam as
  *  `JsonArgErrorFactory` above. */
 export type BaseCommitErrorFactory = (code: string, message: string) => Error;
