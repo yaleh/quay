@@ -26,12 +26,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   BASELINE_COUNT_RE,
+  RATCHET_RESOLVED_LABEL,
   baselinePath,
   checkBaselineShrinkOnly,
+  diffRatchetBaseline,
+  formatRatchetTerm,
   judgeRatchet,
   parseBaselineCount,
   parseRatchetEntryLines,
   parseRatchetBaselineText,
+  ratchetNewEntriesLabel,
+  ratchetReportRow,
+  ratchetWriteRequested,
   readRatchetBaseline,
   writeRatchetBaseline,
 } from "../scripts/ratchet-baseline.ts";
@@ -359,4 +365,137 @@ test("the refusal nouns come from the caller — two consumers of ONE mechanism 
   assert.equal(refused.ok, false);
   assert.match(refused.reason, /NEW unowned AC\(s\)/);
   assert.doesNotMatch(refused.reason, /violation/, "the AC consumer must not inherit the violation wording");
+});
+
+// ── the DELTA + write precondition + report rows (tasks/gap-routine-semantic-dedup-scan-ratchet-
+//    runcli-dup, routine `semantic-dedup-scan`, finding `ratchet-runcli-dup`) ────────────────────
+//
+// task-ac-carryover-check.ts and task-contract-check.ts re-derived the SAME growth predicate,
+// baseline/resolved formulas, `--write-ratchet` precondition and JSON/text rows inside their `runCli`
+// bodies, and threshold-scope-check.ts carried a third copy that had already DRIFTED (no
+// `subset`/`noBlock` axis). These arms pin the one body, including the suppression axes the drifted
+// copy never had — and the last test proves the consumers no longer keep their own copies.
+
+test("diffRatchetBaseline: new / resolved / growth in ONE body, one arm per real suppression axis", () => {
+  // `read(count, entries)` is a RatchetBaseline: `count === null` is the bootstrap state (no
+  // `# baseline-count:` token), which 硬规则 3b keeps DISTINGUISHABLE from a real ceiling of 0.
+  const read = (count, entries) => ({ baseline: new Set(entries), baselineCount: count });
+
+  // Bootstrap: nothing to grow against, so the first entries are recorded, never a breach, and an
+  // absent baseline has nothing that could be "resolved".
+  assert.deepEqual(diffRatchetBaseline(["a"], read(null, [])), {
+    firstBaseline: true,
+    newOnes: ["a"],
+    resolved: [],
+    growth: false,
+  });
+
+  // Established baseline + an entry it does not list ⇒ growth (and nothing resolved).
+  assert.deepEqual(diffRatchetBaseline(["a", "b"], read(1, ["a"])), {
+    firstBaseline: false,
+    newOnes: ["b"],
+    resolved: [],
+    growth: true,
+  });
+
+  // Entries that disappeared are RESOLVED — sorted, and NOT growth on their own.
+  const shrunk = diffRatchetBaseline([], read(2, ["z", "a"]));
+  assert.deepEqual(shrunk.resolved, ["a", "z"]);
+  assert.deepEqual(shrunk.newOnes, []);
+  assert.equal(shrunk.growth, false);
+  // A resolved-only run is exactly the shrunk arm; an empty baseline set short-circuits it.
+  assert.deepEqual(diffRatchetBaseline([], read(0, [])).resolved, []);
+
+  // `newOnes` keeps the CALLER's order (it is a current-set filter, not a sort).
+  assert.deepEqual(diffRatchetBaseline(["b", "a"], read(1, ["a"])).newOnes, ["b"]);
+
+  const grown = ["a", "b"];
+  const withBaseline = read(1, ["a"]);
+
+  // SUBSET (a per-file run): neither axis may fire — a baseline entry absent from the subset is not
+  // "resolved", and the subset's extra entry is not growth.
+  const subset = diffRatchetBaseline(grown, withBaseline, { subset: true });
+  assert.equal(subset.growth, false);
+  assert.deepEqual(subset.resolved, []);
+  assert.deepEqual(subset.newOnes, ["b"]);
+
+  // --no-block: growth is suppressed (the grow-only ledger is the accounting) but RESOLVED is still
+  // reported — the two axes are independent, which is why one flag could not express both.
+  const noBlock = diffRatchetBaseline(grown, withBaseline, { noBlock: true });
+  assert.equal(noBlock.growth, false);
+  assert.deepEqual(diffRatchetBaseline(["b"], read(2, ["a", "z"]), { noBlock: true }).resolved, ["a", "z"]);
+
+  // --allow-growth and --reset-baseline each suppress growth on their own.
+  assert.equal(diffRatchetBaseline(grown, withBaseline, { allowGrowth: true }).growth, false);
+  assert.equal(diffRatchetBaseline(grown, withBaseline, { reset: true }).growth, false);
+
+  // The DRIFTED third consumer (threshold-scope-check) passes NO options. Its own predicate was the
+  // same expression minus subset/no-block, so the defaults must reproduce it exactly — otherwise the
+  // extraction silently changed the gate it shares.
+  assert.equal(diffRatchetBaseline(grown, withBaseline).growth, true);
+  assert.equal(diffRatchetBaseline(grown, read(null, [])).growth, false);
+  assert.equal(diffRatchetBaseline(grown, read(1, ["a"]), { reset: true }).growth, false);
+});
+
+test("ratchetWriteRequested: flag AND not-growth AND full-set AND blocking", () => {
+  const calm = { growth: false };
+  const breach = { growth: true };
+  // The one arm that writes.
+  assert.equal(ratchetWriteRequested(true, calm), true);
+  assert.equal(ratchetWriteRequested(true, calm, { subset: false, noBlock: false }), true);
+  // Each conjunct alone refuses: the flag, a breach, a subset scan, --no-block.
+  assert.equal(ratchetWriteRequested(false, calm), false);
+  assert.equal(ratchetWriteRequested(true, breach), false);
+  assert.equal(ratchetWriteRequested(true, calm, { subset: true }), false);
+  assert.equal(ratchetWriteRequested(true, calm, { noBlock: true }), false);
+});
+
+test("ratchetReportRow: the five keys, in the one order every --json report carries", () => {
+  const row = ratchetReportRow(7, 3, { newOnes: ["x"], resolved: ["y"], growth: true });
+  assert.deepEqual(Object.keys(row), ["baselineCount", "currentCount", "newViolations", "resolved", "growth"]);
+  assert.deepEqual(row, { baselineCount: 7, currentCount: 3, newViolations: ["x"], resolved: ["y"], growth: true });
+  // Bootstrap is LABELLED (硬规则 3b): a null ceiling is carried through as null, never as 0.
+  assert.equal(ratchetReportRow(null, 0, { newOnes: [], resolved: [], growth: false }).baselineCount, null);
+  // The row is derived from the delta, so the caller cannot report a count that disagrees with the
+  // list it printed. (MUTATION CONTROL: pass `growth: false` while `newViolations` is non-empty and
+  // this row still reflects what it was given — the ROW is a projection; the caller owns the arm.)
+  assert.deepEqual(ratchetReportRow(2, 1, { newOnes: ["x"], resolved: [], growth: false }).newViolations, ["x"]);
+});
+
+test("formatRatchetTerm / ratchetNewEntriesLabel: one rendering, one spelling per arm", () => {
+  // Empty list ⇒ the count alone: no ` ()` artifact.
+  assert.equal(formatRatchetTerm(RATCHET_RESOLVED_LABEL, []), "resolved: 0");
+  assert.equal(formatRatchetTerm(RATCHET_RESOLVED_LABEL, ["a"]), "resolved: 1 (a)");
+  assert.equal(formatRatchetTerm("entries", ["a", "b"]), "entries: 2 (a, b)");
+  // The label decides the wording: --no-block RECORDS, the gating arm reports growth since baseline.
+  assert.equal(ratchetNewEntriesLabel(true), "recorded (non-blocking)");
+  assert.equal(ratchetNewEntriesLabel(false), "new since baseline");
+  assert.equal(RATCHET_RESOLVED_LABEL, "resolved");
+});
+
+test("ONE definition: the three ratchet consumers no longer carry the delta / precondition formulas", () => {
+  const scriptsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "scripts");
+  const read = (name) => fs.readFileSync(path.join(scriptsDir, name), "utf8");
+  // 硬规则 2 (BY POSITION, not by keyword): these are the exact formula fragments the finding named
+  // (.quay/routine-findings.jsonl `ratchet-runcli-dup`), not the symbol names that also occur in
+  // prose. A comment mentioning `runCli` must not be able to satisfy — or break — this arm.
+  const formulaTokens = [
+    "!baseline.has(",
+    "[...baseline]",
+    "const firstBaseline =",
+    "!firstBaseline && newOnes.length > 0",
+  ];
+  // POSITIVE CONTROL FIRST (硬规则 2, the zero side): the predicate must HIT on a sample known to
+  // carry the bodies, or a zero below would mean "the scan read nothing" (硬规则 3b).
+  const home = read("ratchet-baseline.ts");
+  for (const token of formulaTokens) assert.ok(home.includes(token), `the shared home must carry \`${token}\``);
+  // …and ZERO in each of the three consumers, each of which must CALL the shared delta instead.
+  for (const consumer of ["task-ac-carryover-check.ts", "task-contract-check.ts", "threshold-scope-check.ts"]) {
+    const text = read(consumer);
+    for (const token of formulaTokens) {
+      assert.equal(text.includes(token), false, `${consumer} must call diffRatchetBaseline, not re-derive \`${token}\``);
+    }
+    assert.match(text, /diffRatchetBaseline\(/, `${consumer} must CALL the shared delta`);
+    assert.match(text, /ratchetWriteRequested\(/, `${consumer} must CALL the shared write precondition`);
+  }
 });
