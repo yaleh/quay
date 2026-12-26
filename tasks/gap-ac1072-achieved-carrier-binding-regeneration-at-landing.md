@@ -3,7 +3,7 @@ id: gap-ac1072-achieved-carrier-binding-regeneration-at-landing
 title: AC-1072 在它自己的判据求值根读到 refuted（唯一指名 AC-1065 的 stale-audit-binding
   08759efd≠d359293d），而落地链上没有任何「落地移动了 achieved 载体绑定路径 ⇒ 同一落地重生成」的承接 ⇒
   接上这条按名检测并用一次真实同落地重生成让该根 AC-1072 判据 exit 0（achievedJudged≥1, refuted:0）
-status: todo
+status: ready
 labels:
   - gap
   - defect
