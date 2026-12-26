@@ -33,3 +33,4 @@ meta-call 冲突的裁定 option (c)：canonical landed 文本仍是权威；当
 - plugin/scripts/goal-driver.ts
 - plugin/test/goal-driver-record-behind-branch.test.mjs (new)
 - tasks/gap-goal-branch-criteria-evaluated-on-goal-worktree.md
+- tasks/gap-meta-record-authority-behind-branch-state.md
