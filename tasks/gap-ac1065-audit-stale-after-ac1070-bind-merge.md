@@ -3,7 +3,7 @@ id: gap-ac1065-audit-stale-after-ac1070-bind-merge
 title: AC-1065 的独立审计载体在 AC-1070 bind 提交 d359293d 进入 goal 线后陈旧（auditedPaths 仍记
   08759efd，判据重算得 d359293d；记录 achieved 的 43ff28ffe 自己就复现不出那次 pass）⇒ 在 goal
   判据求值根当前 tip 重生成审计、四负控按名红、落地后在求值根实测 exit 0
-status: todo
+status: ready
 labels:
   - gap
   - defect
