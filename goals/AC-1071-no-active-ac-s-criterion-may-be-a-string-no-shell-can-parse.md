@@ -4,7 +4,7 @@ title: "No ACTIVE AC's criterion may be a string no shell can parse: the goal
   store must refuse (or the gate must read as not-evaluated) a criterion whose
   text exits with a shell syntax error, instead of scoring it as a violated
   requirement"
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-926
 criterion: "node -e 'const
@@ -58,8 +58,16 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-26T17:51:14.369Z
+    from: achieved
+    to: superseded
+    actor: goal-driver
+    reason: "supersede mirror: AC-1073 is in force (active) and declares supersedes:
+      [AC-1071]"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2026-12-26T08:54:53.885Z
+superseded-by:
+  - AC-1073
 ---
