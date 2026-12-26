@@ -2,7 +2,7 @@
 id: gap-meta-metaroundstop
 title: A meta round that ends with phases deferred must record WHAT requested
   the stop, so consecutive deferrals are attributable instead of anonymous
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
