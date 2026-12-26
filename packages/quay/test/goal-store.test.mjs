@@ -2448,3 +2448,110 @@ test("能力闸 AC8生产面 fixture 双臂 — achieved 的未交付载体照�
   assert.deepEqual(byFile.get("AC-973-draft-declared.md").reasons.map((r) => r.rule), ["declared-real-infra-artifact"]);
   assert.equal(flagged.length, 2, `恰好两条被 flagged（achieved 未交付 + draft 声明），实测 ${JSON.stringify(flagged)}`);
 });
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// supersede MIRROR for CRITERION records (gap-goal-supersede-mirror-and-gate-population AC1)
+//
+// THE DEFECT. `write()`'s supersede application sat behind `isGoalRecord && nextStatus === "active"`,
+// so a CRITERION reached NO application on ANY status: a successor could declare `supersedes: [old]`
+// and the old record kept its status — and therefore kept its place in the gate population. Measured
+// consequences in the production store: AC-1042 needed a SECOND hand write (commit 60901fbdc
+// `status achieved→superseded`) to complete what its successor had already declared, and AC-1057
+// collected 3 gate events AFTER its supersede declaration.
+//
+// WHAT IS PINNED HERE (both arms, plus the boundaries that must NOT move):
+//   1. DECLARATION half, in force: `supersedes: [old]` on an ACTIVE/ACHIEVED criterion retires `old`
+//      in the SAME write (status + superseded-by + a statusLog entry naming the cause).
+//   2. DECLARATION half, draft: a DRAFT declaration disposes NOTHING (the meta-driver's proposal
+//      surface writes drafts and depends on "a proposal is a declaration, not a disposition"); it
+//      disposes on the write that puts the declaring record in force — from the STORED field.
+//   3. RETIREMENT half: `superseded-by: [new]` ALONE retires the record it is written on, and records
+//      the reciprocal `supersedes` on the successor (one relation, two sides).
+//   4. Negative control: an AC nobody declared keeps its status byte-identical.
+//   5. Two statements that contradict each other are REFUSED, not silently resolved.
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+
+/** One criterion record, written through the store (completeness: title/goal/criterion/origin/expect). */
+function writeAc(s, id, goal, { status = "draft", supersedes, supersededBy } = {}) {
+  return s.write(id, {
+    title: `${id} fixture criterion`,
+    status,
+    goal,
+    criterion: "true",
+    origin: "test fixture",
+    expect: EXPECT,
+    ...(supersedes !== undefined ? { supersedes } : {}),
+    ...(supersededBy !== undefined ? { supersededBy } : {}),
+  });
+}
+
+test("AC1 mirror — an IN-FORCE criterion declaring supersedes:[old] retires the old record in the SAME write", () => {
+  const s = createGoalStore(tmpDir("mirror-dispose"));
+  writeAc(s, "AC-901", "GOAL-001", { status: "active" });
+  writeAc(s, "AC-902", "GOAL-001", { status: "active" }); // 负控：没被任何声明点名的 AC
+  s.write("GOAL-001", { title: "g1", status: "draft", origin: "o", body: GOAL_BODY });
+
+  s.write("AC-903", { title: "successor", status: "active", goal: "GOAL-001", criterion: "true", origin: "o", expect: EXPECT, supersedes: ["AC-901"] });
+
+  const old = s.get("AC-901");
+  assert.equal(old.status, "superseded", "被声明取代的 AC 必须【在这一次写入里】变成 superseded（⛔ 不再需要第二次手写）");
+  assert.deepEqual(old.supersededBy, ["AC-903"], "镜像同时写下 superseded-by=[新 id]");
+  const logEntry = (old.statusLog ?? [])[old.statusLog.length - 1];
+  assert.equal(logEntry.from, "active");
+  assert.equal(logEntry.to, "superseded");
+  assert.match(String(logEntry.reason), /supersede mirror/, "落痕点名成因（⛔ 不静默改状态）");
+  assert.equal(s.get("AC-903").status, "active", "声明者自己的状态不受影响");
+
+  const untouched = s.get("AC-902");
+  assert.equal(untouched.status, "active", "负控：未被声明的 AC 保持原 status");
+  assert.deepEqual(untouched.supersededBy ?? [], [], "负控：未被声明的 AC 不获得 superseded-by");
+});
+
+test("AC1 mirror — a DRAFT declaration disposes nothing; the write that puts the declaring record in force does", () => {
+  const s = createGoalStore(tmpDir("mirror-draft"));
+  writeAc(s, "AC-911", "GOAL-002", { status: "active" });
+  s.write("GOAL-002", { title: "g2", status: "draft", origin: "o", body: GOAL_BODY });
+
+  // 提案态（meta-driver 的写法：不传 --status ⇒ 缺省 draft）：⛔ 只声明，不处置。
+  writeAc(s, "AC-912", "GOAL-002", { status: "draft", supersedes: ["AC-911"] });
+  assert.equal(s.get("AC-911").status, "active", "draft 提案不得淘汰一条生效中的判据（声明 ≠ 处置）");
+  assert.deepEqual(s.get("AC-911").supersededBy ?? [], [], "draft 提案也不得镜像 superseded-by");
+  assert.deepEqual(s.get("AC-912").supersedes, ["AC-911"], "但声明本身必须落盘（否则关系没有载体）");
+
+  // 生效那一次（激活）用的是【存储下来的】声明——patch 语义不会把 supersedes 再传一遍。
+  s.write("AC-912", { status: "active" });
+  assert.equal(s.get("AC-911").status, "superseded", "生效写入触发处置（读的是已存储的 supersedes）");
+  assert.deepEqual(s.get("AC-911").supersededBy, ["AC-912"]);
+});
+
+test("AC1 mirror — writing superseded-by retires the record itself and records the reciprocal supersedes on the successor", () => {
+  const s = createGoalStore(tmpDir("mirror-retire"));
+  writeAc(s, "AC-921", "GOAL-003", { status: "achieved" }); // 被淘汰的那条
+  writeAc(s, "AC-922", "GOAL-003", { status: "achieved" }); // 替代者
+  s.write("GOAL-003", { title: "g3", status: "draft", origin: "o", body: GOAL_BODY });
+
+  // ⛔ 只写 superseded-by（不传 status）：字段与状态是一个事实的两半，写一半必须收敛成同一个事实。
+  s.write("AC-921", { supersededBy: ["AC-922"] });
+  assert.equal(s.get("AC-921").status, "superseded", "写 superseded-by 即退役（⛔ 不需要另一次 status 写入）");
+  assert.deepEqual(s.get("AC-921").supersededBy, ["AC-922"]);
+  assert.deepEqual(s.get("AC-922").supersedes, ["AC-921"], "替代者获得互反的 supersedes（一个关系两侧都可读）");
+  assert.equal(s.get("AC-922").status, "achieved", "⛔ 互反声明不触碰替代者的状态");
+
+  // 幂等：重复写不追加第二个 statusLog 条目，也不重复声明（否则每次 patch 都会多一条 0 信息记录）。
+  const before = s.get("AC-921").statusLog.length;
+  s.write("AC-921", { supersededBy: ["AC-922"] });
+  assert.equal(s.get("AC-921").statusLog.length, before, "重复写不追加 statusLog");
+  assert.deepEqual(s.get("AC-922").supersedes, ["AC-921"], "重复写不重复声明");
+});
+
+test("AC1 mirror — an explicit status that CONTRADICTS superseded-by is refused (⛔ no silent winner)", () => {
+  const s = createGoalStore(tmpDir("mirror-refuse"));
+  writeAc(s, "AC-931", "GOAL-004", { status: "achieved" });
+  writeAc(s, "AC-932", "GOAL-004", { status: "active" });
+  assert.throws(
+    () => s.write("AC-931", { status: "active", supersededBy: ["AC-932"] }),
+    /cannot disagree/,
+    "一个写入同时说「我是 active」和「我被取代了」⇒ 拒绝，而不是任选一条落盘",
+  );
+  assert.equal(s.get("AC-931").status, "achieved", "被拒绝的写入什么都没改");
+});

@@ -208,7 +208,9 @@ export interface CriterionReading {
    *  cannot say WHY it is not measurable cannot be routed OR refuted.) */
   cause: string | null;
   /** 本 AC 声明自己取代哪些旧 AC（store 的 `supersedes` 投影）。⛔ 这是【声明】不是【处置】——
-   *  它不会翻转任何 AC 的 status（goal-store 的处置分支以 `isGoalRecord` 为闸，本 driver 只写 AC-*）。
+   *  本 driver 写的是 draft 提案，而 goal-store 的处置分支只在**声明记录已生效**
+   *  （`active`/`achieved`）时触发（gap-goal-supersede-mirror-and-gate-population），draft 不触发
+   *  ⇒ 本 driver 的写入不会翻转任何 AC 的 status。淘汰旧 AC 仍是人/晋升动作的结果。
    *  `collectReadings` 总是填它；undefined = 【调用方没提供关系数据】，⛔ 不等于「没有关系」
    *  （硬规则 3b：读不懂不得与「合格」同形——所以这里不用 `[]` 冒充「已查且为空」）。 */
   supersedes?: string[];
@@ -2025,10 +2027,11 @@ export interface Proposal {
    *  与旧 AC Y 的替代关系」，让这层关联第一次有了载体（此前只存在于人的脑子里：决策通道的
    *  prompt 要人自己去跑 supersede，中间不留任何记录）。
    *
-   *  ⛔ 边界（gap-meta-driver-proposal-lacks-supersedes-field 的 DoD，且由 store 结构性保证）：
-   *  写入它**不会**翻转旧 AC 的 status。goal-store 的处置分支以 `isGoalRecord` 为闸
-   *  （goal-store.ts:2322），而本 driver 只写 `AC-*` ⇒ 旧 AC 的状态在任何路径上都不动。
-   *  淘汰旧 AC 仍然是人的动作。 */
+   *  ⛔ 边界（gap-meta-driver-proposal-lacks-supersedes-field 的 DoD）：写入它**不会**翻转旧 AC 的
+   *  status。这条边界今天仍成立，但理由换了载体：goal-store 的处置分支不再以 `isGoalRecord` 为闸
+   *  （criterion 也有处置路径，gap-goal-supersede-mirror-and-gate-population），而以**声明记录已生效**
+   *  （`active`/`achieved`）为闸——本 driver 只写 draft 提案，故旧 AC 的状态在任何路径上都不动。
+   *  淘汰旧 AC 仍然是人的动作（或晋升把它变成生效记录之后的结果）。 */
   supersedes?: string;
 }
 

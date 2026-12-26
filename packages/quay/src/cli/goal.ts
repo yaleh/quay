@@ -531,7 +531,11 @@ function notEvaluatedProvenanceSuffix(
  *  printed `wrote AC-008` and exited 0 while the field never reached the file — the silent-drop
  *  failure this comment names, on a field whose whole purpose is to record a declaration. The ABI
  *  `goal_write` view-model has no `supersedes` (it carries `superseded_by`, a different field with
- *  different semantics: that one says "I was replaced", and `write()` only acts on it for GOALs). */
+ *  different semantics: that one says "I was replaced"). ⚠️ `superseded_by` is no longer goal-only:
+ *  a CRITERION written with it is itself retired AND its successor records the reciprocal
+ *  `supersedes` (gap-goal-supersede-mirror-and-gate-population). On the WRITING side, `supersedes`
+ *  disposes a named criterion only when the declaring record is in force (`active`/`achieved`) — a
+ *  `draft` proposal still only declares. */
 const STORE_ONLY_WRITE_FLAGS = [
   "actor", "reason", "force", "dry-run", "long-term",
   "expect-absent", "expect-existing", "dispose-old", "dispose-to", "fidelity-judge-argv",

@@ -615,6 +615,19 @@ export function acCarrierGate(taskFacts: TaskFact[] | null, acId: string, bornAt
   return { ac: acId, state: "not-done", tasks };
 }
 
+/** 判据人口【永不含】的 status（gap-goal-supersede-mirror-and-gate-population）。
+ *
+ *  WHY 一个共享常量而不是各调用点手写谓词：判据人口在四处被枚举（pass 1 的 `selectCriterionSet`、
+ *  派生看门狗的 `goalRoundCriteriaOf`、相位排除的 `preMergePhaseExcludedAcIds`、A/B 两臂），
+ *  每处各写一遍 `status !== "superseded"` 就是四份会漂移的谓词。这份漂移已经实测过一次：
+ *  AC-1057 写入 `superseded` 之后仍被 gate 了 3 条事件——**「已作废」在人口侧不是布尔，
+ *  而是四个枚举点里一个都没查它**。
+ *
+ *  WHY 只有这两个取值：`draft` ⛔ 不在其中。draft 是【尚未激活的承诺】，pass 1 一直 gate 它
+ *  （它的裁决喂 triage，决定要不要激活），排掉它会改掉一条与本任务无关的既有语义。
+ *  `superseded` / `retired` 则都是【已作废】：判据的真假不再有任何含义，重评只会制造噪声与假立案。 */
+export const NOT_GATED_CRITERION_STATUSES: ReadonlySet<string> = new Set(["superseded", "retired"]);
+
 /** 一条 GOAL 的【在域】AC 集合（status ∈ {active, achieved, needs-human}）。draft/superseded/retired
  *  不在域。goalAchievedFromRecords 与充分性判定共用此口径（⛔ 口径分叉会重演 draft 三头不占）。 */
 export function inScopeAcsOf(records: Array<Record<string, unknown>>, goalId: string): Array<Record<string, unknown>> {
@@ -1146,6 +1159,9 @@ export function preMergePhaseExcludedAcIds(
     // Only an explicitly-declared `post-merge` is excluded — the projected default (`pre-merge`, or a
     // legacy/hand-written token) is evaluated on the criterion worktree as before.
     if (!id.startsWith("AC-") || r.phase !== "post-merge") continue;
+    // 已作废的判据不在人口里（`NOT_GATED_CRITERION_STATUSES`），所以它既不是「被相位排除」，也不是
+    // 「本轮不评估」——把它记进 `phaseSplit.excluded` 会让「等合并」与「已作废」两个取值同形。
+    if (NOT_GATED_CRITERION_STATUSES.has(String(r.status ?? ""))) continue;
     if (branchGoals.has(String(r.goal ?? ""))) out.add(id);
   }
   return out;
@@ -3741,10 +3757,11 @@ export function deriveGoalRoundWatchdogMs(input: {
 }
 
 /** 本轮 gate 集合（与 `runGoalRound` 的 pass 1 + pass 1b **同一个枚举口径**，供派生看门狗读）。
- *  ⛔ 不在这里另造一套 population：pass 1 是「active GOAL 名下的**全部** AC」（`runGoalRound` 的筛选
- *  条件逐字相同——⛔ 不是 `inScopeAcsOf`：那个还会把 draft/superseded/retired 排除掉，而 pass 1 照样会
- *  gate 它们，用它会**低估**派生界），pass 1b 是 `standingReverifyAcs`（同一个函数），pre-merge 排除来自
- *  `preMergePhaseExcludedAcIds`（pass 1 用的同一个）。 */
+ *  ⛔ 不在这里另造一套 population：pass 1 是「active GOAL 名下、且 status 在人口内的 AC」（`runGoalRound`
+ *  的筛选条件逐字相同——⛔ 不是 `inScopeAcsOf`：那个还会把 draft 排除掉，而 pass 1 照样会
+ *  gate draft，用它会**低估**派生界），pass 1b 是 `standingReverifyAcs`（同一个函数），pre-merge 排除
+ *  来自 `preMergePhaseExcludedAcIds`（pass 1 用的同一个），status 人口来自
+ *  `NOT_GATED_CRITERION_STATUSES`（也是 pass 1 用的同一个常量，⛔ 不在这里写字面量）。 */
 export function goalRoundCriteriaOf(
   root: string,
   records: Array<Record<string, unknown>>,
@@ -3758,7 +3775,9 @@ export function goalRoundCriteriaOf(
   for (const r of records) {
     const id = String(r.id ?? "");
     if (!id.startsWith("AC-")) continue;
-    // pass 1：active GOAL 名下的 AC（任何状态），减去本轮不评估的 post-merge AC。
+    // 人口：作废的判据（superseded/retired）在任何一轮都不 gate，⛔ 不计进预算界。
+    if (NOT_GATED_CRITERION_STATUSES.has(String(r.status ?? ""))) continue;
+    // pass 1：active GOAL 名下的 AC（人口内任何状态），减去本轮不评估的 post-merge AC。
     const inPass1 = activeGoalIds.has(String(r.goal ?? "")) && !preMerge.has(id);
     // pass 1b：常设复验域（`standingReverifyAcs` 已经保证「GOAL 非 active」，与本组不重叠）。
     const inPass1b = standingIds.has(id);
@@ -4422,14 +4441,20 @@ export interface CriterionSelectionEntry {
 }
 
 export interface CriterionSelection {
-  /** 每个 goal 名下的每条 AC，按（goal 顺序 → 记录顺序）。 */
+  /** 每个 goal 名下【人口内】的每条 AC（= 未 superseded/retired），按（goal 顺序 → 记录顺序）。
+   *  ⛔ 已退役的记录不在这里：见 `superseded` 列（独立的取值，硬规则 3b）。 */
   ordered: CriterionSelectionEntry[];
   /** 准入子集（= 池的 item 列表 / A/B 的判据集），顺序不变。 */
   selected: CriterionSelectionEntry[];
   /** pre-merge 排除子集（⛔ 从未进池），顺序不变。 */
   excluded: CriterionSelectionEntry[];
+  /** 因 status ∈ `NOT_GATED_CRITERION_STATUSES`（superseded / retired）而**不在人口**的 AC，
+   *  顺序不变。⛔ 与 `excluded` 分开：那一列是【本轮相位不评估】，这一列是【这条判据已作废、
+   *  任何一轮都不该再 gate】。混成一列会让「为什么这一轮没看到 AC-X」有两个同形的答案。 */
+  notGated: CriterionSelectionEntry[];
 }
 
+/** 判据人口过滤：见 `NOT_GATED_CRITERION_STATUSES`（本文件顶部，与其它三处枚举点同一个常量）。 */
 export function selectCriterionSet(
   records: ReadonlyArray<Record<string, unknown>>,
   goals: ReadonlyArray<Record<string, unknown>>,
@@ -4437,12 +4462,13 @@ export function selectCriterionSet(
 ): CriterionSelection {
   const isAc = (r: Record<string, unknown>): boolean => String(r.id ?? "").startsWith("AC-");
   const ordered: CriterionSelectionEntry[] = [];
+  const notGated: CriterionSelectionEntry[] = [];
   for (const goal of goals) {
     const gid = String(goal.id ?? "");
     for (const ac of records) {
       if (!isAc(ac) || String(ac.goal ?? "") !== gid) continue;
       const id = String(ac.id);
-      ordered.push({
+      const entry: CriterionSelectionEntry = {
         id,
         goal: gid,
         criterion: typeof ac.criterion === "string" ? ac.criterion : "",
@@ -4450,13 +4476,18 @@ export function selectCriterionSet(
         // 排除【先于】准入：这一列就是那条不变量的落点（⛔ 池永远看不到被排除的条目）。
         admitted: !excludedAcIds.has(id),
         record: ac,
-      });
+      };
+      // 人口过滤【先于】相位排除：一条已作废的判据既不进池，也不该出现在「本轮相位排除」里
+      // （否则 `phaseSplit.excluded` 会把「作废」记成「等合并」——两个同形的错答案）。
+      if (NOT_GATED_CRITERION_STATUSES.has(String(ac.status ?? ""))) { notGated.push(entry); continue; }
+      ordered.push(entry);
     }
   }
   return {
     ordered,
     selected: ordered.filter((e) => e.admitted),
     excluded: ordered.filter((e) => !e.admitted),
+    notGated,
   };
 }
 
