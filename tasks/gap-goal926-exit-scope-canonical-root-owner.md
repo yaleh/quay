@@ -2,7 +2,7 @@
 id: gap-goal926-exit-scope-canonical-root-owner
 title: GOAL-926 AC-1067｜canonical 根（激活闸读的那棵树）是它唯一的求值根：把六条只在 goal/GOAL-926 上的载体经
   develop 变成 canonical 可解析、把六条 draft 写出在域集合，并产出可归因的九行绿臂（含 exit 3 / null 三值负控）
-status: todo
+status: ready
 labels:
   - gap
   - test
