@@ -2,7 +2,7 @@
 id: gap-meta-achievedinvariantself
 title: AC-1072's criterion can never report green and its record declares no
   deadline — the achieved-carrier invariant is permanently unmeasurable
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
