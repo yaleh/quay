@@ -3,7 +3,7 @@ id: gap-ac1072-achieved-carrier-binding-regeneration-at-landing
 title: AC-1072 在它自己的判据求值根读到 refuted（唯一指名 AC-1065 的 stale-audit-binding
   08759efd≠d359293d），而落地链上没有任何「落地移动了 achieved 载体绑定路径 ⇒ 同一落地重生成」的承接 ⇒
   接上这条按名检测并用一次真实同落地重生成让该根 AC-1072 判据 exit 0（achievedJudged≥1, refuted:0）
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -281,3 +281,11 @@ GOAL-927 ACs whose criterion spawns a child but declare no record timeoutMs: AC-
 **照记的第三读数**（为什么不能在别的根替代取读）：在本落地树（即本 worktree）跑同一条 AC-1072 判据 ⇒ **exit 1**，反证换成 AC-1068：`the prebuilt this root holds (85b13524c906) is not the artifact the recorded build produced (9d3a72c33480)`——worktree 供给把 `plugin/vendor/quay/dist/quay.js` 换成了主检出的构建，故任何「与三棵载体生成树不同」的树都可能读红。⇒ 本任务的 AC5 **不能**用别的根冒充。
 
 **解除动作（给管理者/下一次派发）**：授权一次 goal 线落地携带 `goals/AC-1074-*.md` 的 `timeoutMs:` 行（已在本分支 `d3baf5c9a`），落地后于该根重跑两条判据即可取得 AC5 的 exit 0 读数（`achievedJudged ≥ 1, refuted:0`）。⛔ 本任务不冻结路径、不开例外、不改 AC-1072/AC-1065 的记录。
+
+## Blocker
+
+**2026-12-26T21:14:35.346Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 6/7，剩余未勾 1）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：eaa0fdc2-9013-4c15-b910-b04a8ab76be2
