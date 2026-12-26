@@ -21,7 +21,7 @@ extra:
 
 - [ ] AC1｜goal-store 镜像：写一条 criterion `superseded-by: [old]` 后 old 记录 status=superseded + superseded-by；负控制未声明的 AC 保持原 status；`node --test packages/quay/test/goal-store.test.mjs` exit 0。
 - [ ] AC2｜gate 人口：superseded AC 不再进入 `selectCriterionSet`/gate 流；两轮内其事件数=0；active/achieved 仍被 gate；贴 before/after 计数。
-- [ ] AC3｜backport：`git merge-base --is-ancestor ab16807f6 develop` 为真；`git show develop:goals/AC-1044-an-active-goal-s-enforceability-must-be-decided-against-the.md | grep -c '退出条件'` ≥1；`packages/quay/test/goal-ac1044-canonical-store.test.mjs` 存在且 exit 0。
+- [ ] AC3｜backport：`git merge-base --is-ancestor ab16807f6 develop` 为真；`git show develop:goals/AC-1044-*.md | grep -c '退出条件'` ≥1；`packages/quay/test/goal-ac1044-canonical-store.test.mjs` 存在且 exit 0。
 - [ ] AC4｜读数：AC-1057/AC-1042/AC-1044 各一条 goal-round 前后读数；不再出现新 filing；`git diff --name-only develop...HEAD` 只含 Touches。
 
 ## DoD
