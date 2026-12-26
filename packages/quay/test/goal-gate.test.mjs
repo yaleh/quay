@@ -98,15 +98,23 @@ test("listGates() includes a goal gate once one is registered", () => {
 // gap-ac168-criterion-sh-incompatible — the goal gate executes criteria through
 // runAcceptance's `spawnSync({shell:true})`, which runs `/bin/sh` (dash on this host),
 // NOT bash. A criterion that uses bash-only process substitution `<(...)` is therefore
-// a Syntax error under sh (exit 2) even though the same text passes under bash. The
+// a Syntax error under sh even though the same text passes under bash. The
 // POSIX fix (temp files + `comm -23 "$f1" "$f2"`) runs identically under both shells.
-test("goal gate executes via sh: bash process-substitution criterion fails (exit 2), POSIX temp-file comm passes", async () => {
+//
+// gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv moved this subject's MAPPING: the shell
+// rejecting the text is a criterion that NEVER RAN, so the gate reports `not-evaluated`
+// (`cause:"unparsable"`) and no longer fabricates the shell's own parse status as the criterion's
+// `exit 2`. The property this test pins is unchanged — the bash-only criterion still does not PASS
+// — only the reason shape is the new one; the `exit 2` AFTER REALLY RUNNING arm (still `fail`) lives
+// in `goal-gate-verdict-mapping.test.mjs` and `acceptance.test.mjs`.
+test("goal gate executes via sh: bash process-substitution criterion is refused as not-evaluated (never ran), POSIX temp-file comm passes", async () => {
   const dir = tmpGoalDir("sh-compat");
   const store = createGoalStore(dir);
   seedAc(store, "GOAL-001");
   store.write("GOAL-001", { title: "p", status: "active", origin: "o", body: GOAL_BODY });
 
-  // `<(...)` is bash-only: under /bin/sh (dash) → "Syntax error: ( unexpected" → exit 2.
+  // `<(...)` is bash-only: under /bin/sh (dash) → "Syntax error: ( unexpected" — the text never
+  // parses, so it never ran (and its own exit status does not exist).
   store.write("AC-020", {
     title: "bash-process-substitution",
     status: "active",
@@ -114,7 +122,7 @@ test("goal gate executes via sh: bash process-substitution criterion fails (exit
     // gap-criterion-attribution-write-gate-at-birth: the failure exit carries its cause on the SAME
     // line (`>&2`) — the write surface now refuses a criterion whose failing exit says nothing. The
     // subject above is untouched: `<(...)` is still bash-only, so this is still a sh Syntax error
-    // (exit 2) and the `&&` branch is unreachable in exactly the case this test measures.
+    // and the `&&` branch is unreachable in exactly the case this test measures.
     criterion: `comm -23 <(echo a) <(echo a) | grep -q . && { echo "unexpected common lines" >&2; exit 1; }
 exit 0`,
     expect: EXPECT,
@@ -122,7 +130,11 @@ exit 0`,
   });
   const bashOnly = await makeGoalGate("AC-020", dir)({ id: "T" });
   assert.equal(bashOnly.ok, false, `expected fail; reason=${bashOnly.reason}`);
-  assert.match(bashOnly.reason, /exit 2/);
+  assert.equal(bashOnly.kind, "not-evaluated", `a criterion the shell never parsed is not a violated requirement; reason=${bashOnly.reason}`);
+  // ⛔ the shell's parse status is NOT the criterion's exit code: naming `exit 2` here is exactly the
+  // conflation this arm measures (gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv).
+  assert.doesNotMatch(bashOnly.reason, /exit 2/);
+  assert.match(bashOnly.reason, /not parseable|never ran/);
 
   // POSIX temp-file + `comm -23 "$f1" "$f2"` runs identically under sh and bash → exit 0.
   store.write("AC-021", {
