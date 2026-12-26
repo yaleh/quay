@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-identityerror-receipterror
 title: "semantic-dedup-scan: Byte-identical new Error(message) as Error&{code} +
   err.code helper used 23 and 15 times respectively; the similarly-identical
   usage() texts are per-CLI boiler"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
