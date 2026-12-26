@@ -10,8 +10,8 @@ labels:
 parent: null
 children: []
 extra:
-  schema: execution
   goal: GOAL-927
+  schema: execution
 goal_ac: AC-1074
 ---
 **type:** execution
@@ -46,7 +46,7 @@ last.payload.reason   = "not-evaluated (timeout): acceptance timed out after 600
 last.payload.evaluationRoot = /data/home/yale/work/quay-worktrees/goal-GOAL-927
 ```
 
-⇒ **一条运行中永远等不到自己答案的判据，在台账里只留下「被杀」，两次被判为「未评估」是它的最好结局，13 次全是这个形态**。AC-1074 要堵的就是这一格：记录自己的时限必须盖得住自己判据的内部等待。
+⇒ **一条运行中永远等不到自己答案的判据，在台账里只留下「被杀」**，13 次全是这个形态。AC-1074 要堵的就是这一格：记录自己的时限必须盖得住自己判据的内部等待。
 
 ### 三、修法已经写过一次，但它只活在 goal 分支上
 
@@ -87,7 +87,7 @@ AC-1074 的判据只认 **`timeout:[ \t]*([0-9]{4,})` 形式的数值字面量**
 
 - **GOAL-927 章程是硬约束**（`goals/GOAL-927-*.md`）：`branch: true`、**「产品实现和验收机件先集成到 goal/GOAL-927，不自动合回 develop」**。⇒ 本任务带 `goal_ac: AC-1074` 时 `resolveTaskMergeTarget` 会把代码落地判到 `goal/GOAL-927`，**闸的生产暴露取决于人后续的 goal 分支 fan-in**——这是章程决定的，⛔ 不是本任务可以自行改落点的理由，也⛔ 不能写成「闸已在生产生效」。
 - **生产侧此刻的记录级守卫就是 AC-1074 自己**（status `active`，每轮由主检出的 goal driver 跑它的 criterion）。所以「记录修复」这一半是**立刻生效**的；「写面拒绝」那一半是**更早一步的拦截**，两者都要，且证据要分开贴。
-- **canonical 写入是 out-of-band 的 store 写入**（与 goal driver 写记录同一路径），它落的是 canonical 分支上的 `goals/` 提交，⛔ 不是本任务 task 分支的一部分；task 分支（→ `goal/GOAL-927`）带的是：写面闸 + 测试 + **对账后的同一份记录**。
+- **canonical 写入是 out-of-band 的 store 写入**（与 goal driver 写记录同一路径），它落的是 canonical 分支上的 `goals/` 提交，⛔ 不是本任务 task 分支的一部分；task 分支（→ `goal/GOAL-927`）带的是：写面闸 + 测试 + **对账后的同一份记录**。fan-in 时若该记录与 goal 分支那份冲突，按 §五 的内容解，并把冲突解析写进交付。
 - ⛔ 禁用手法（逐条都要在交付里确认没走）：① 改 AC-1074 自己的 criterion（那是以改量具的方式让量具变绿）；② 重锚 AC-1072 的 criterion 把数值字面量抹掉（`judged→0` ⇒ exit 3，硬规则 3b）；③ 手改 `goals/*.md`（绕过 `commitKindFile` 的记录不再有 deadline-only 主题，也无 patch 校验）；④ 不测量就把 N 写大（硬规则 4：声明必须 ≥ 它所包住的那个量，而不是「写个大数就安全」）；⑤ 只改 goal 树不改 canonical（第四节）。
 
 <!-- dedup-ref --> 机制去重（⛔ 不按症状关键词）：`grep -rn '^goal_ac: *AC-1074' tasks/ goals/` = **0**；`grep -rln 'AC-1074' tasks/` 只命中 `gap-ac1073-parse-before-execute-fix-never-reached-develop`（它是立案轮的 12 条 active 枚举里提到本 AC 的 id，不是声明）。相邻但不重复三条：`gap-ac1064-timeoutms-reading-self-match`（**done**，`goal_ac: AC-1064`）处理「同一个 timeoutMs 字段的**三层载体**取不到」的机制——本任务**复用**它的三层结论，判据与载体不动；`gap-goal-ac-timeout-calibration-derived-from-measured-cost`（**done**，`goal_ac: AC-1059`）处理「声明的**数值下限**由实测成本派生」，其 `plugin/scripts/goal-ac-timeout-calibration.ts` 在本轮 `find` 里**已不存在**（⛔ 本任务不得引用一个不在树上的机件，Plan 用直接测量替代）；`gap-ac1073-parse-before-execute-fix-never-reached-develop`（**ready**，`goal_ac: AC-1073`）是该仓库同一形态的另一条记录，落地路径不同（它要 develop，本任务 canonical 即可见效）。以上四条与本案**机制不同、验收独立**，故 **separate**。
@@ -101,7 +101,7 @@ AC-1074 的判据只认 **`timeout:[ \t]*([0-9]{4,})` 形式的数值字面量**
 3. **canonical 写入（走 store 写面，⛔ 不手改）**：`quay goal write AC-1072 --timeout-ms <N> --store --root /data/home/yale/work/quay`（立案已实测 `--dry-run` 回显 `"timeoutMs": 600000` 且文件 `cmp` 零变化）。随后：`grep -c '^timeoutMs:' goals/AC-1072-*.md` = 1、值为 N、`git log -1 --format='%s' -- goals/AC-1072-*.md` 是 deadline 写入（主题含 `timeoutMs`）、`git show --stat <该提交>` 只动这一个文件。若提交被 `precommit-guard` 挡住（轮在跑）⇒ 按硬规则 11 `git reset` 后重试，⛔ 不用手写文件替代；把拒绝原文贴进交付。
 4. **证明声明是负载（不是装饰）**：scratch store 双臂，判据逐字相同、只差 `timeoutMs` 一个字段——① 声明 `timeoutMs: 600000` ⇒ `quay goal gate <fixture> --root <scratch> --store` **活过 60000ms**（新事件 `durationMs > 60000`，reason **不**点名 60000ms；跑完或按声明值被杀都可，关键是**被杀界限不是默认值**）；② 删掉该字段 ⇒ 同一判据 `verdict:"not-evaluated"`、`payload.cause:"timeout"`、reason 点名 `60000ms`、`durationMs≈60000`。再补一条静态读数：`goalDriverChildTimeoutMs(N,"gate")` = `N + 15000`（`goal-store.ts` 的 outer-bound 派生），证明 driver 的 spawn 看门狗**不会**抢占记录自己的时限。
 5. **生产者闸（单点、fail-closed）**：在 `packages/quay/src/core/goal-store.ts` 的 `write()` 内、**取锁前/任何变更前**（与 `assertValidTimeoutMs`/`assertValidSubjectGoal` 同一纪律：拒绝时什么都不写），用与 AC-1074 判据**同一字面量规则**（`timeout:[ \t]*[0-9]{4,}`）从**生效的** frontmatter（patch ∪ 已存记录）算出内部最大等待，若 > 生效期限（`timeoutMs` ?? env ?? `DEFAULT_ACCEPTANCE_TIMEOUT_MS`）⇒ 抛错，**点名**记录 id、内部数值、生效期限，并指出解除方式（`--timeout-ms ≥ 内部值`）。检测器与错误文本落 `goal-store-types.ts`（与 `assertValidSubjectGoal` 同侧）。补 `packages/quay/test/goal-store-timeout-budget-guard.test.mjs`。
-6. **双载体对账**：把第 5 步所在 branch 的 `goals/AC-1072-*.md` 与 canonical 对齐成**同一份内容**（criterion 保留 >60000 的数值字面量，见 Proposal §五；若保留 goal 分支那份更强的块标量解析能力，就必须在其中带上数值字面量），并使分支落地后 `cmp` canonical 与 `git show goal/GOAL-927:<path>` 为空。用 `git clone --shared` + `checkout goal/GOAL-927` 造 replica，在 replica 里跑 AC-1074 的 criterion ⇒ exit 0 且 `judged ≥ 1`（⛔ 不是 exit 3）。
+6. **双载体对账**：把本任务 branch 里的 `goals/AC-1072-*.md` 与 canonical 对齐成**同一份内容**（criterion 保留 >60000 的数值字面量，见 Proposal §五；若保留 goal 分支那份更强的块标量解析能力，就必须在其中带上数值字面量）。用 `git clone --shared -b <本任务分支> /data/home/yale/work/quay <tmp>` 造独立 git 仓（其 `--git-common-dir` 是自己的 `.git` ⇒ 判据读的是副本的 `goals/`），在 replica 里跑 AC-1074 的 criterion。
 7. **判据本体零改动**：交付前对 AC-1074 的 criterion 原文再取一次 `sha256`，与第 1 步相同；`git diff --name-only` 出 Touches 之外为空。
 8. **回归与交付形态**：`bash scripts/test.sh --for-task <id>`（worktree 内 dist 不在时先跑**真实 build 步骤**，⛔ 不在 `scripts/test.sh`/fan-in 内 build）；scoped 静态检查全 PASS；最后逐条确认 Proposal §八 的五条禁用手法都没走。
 
@@ -110,7 +110,7 @@ AC-1074 的判据只认 **`timeout:[ \t]*([0-9]{4,})` 形式的数值字面量**
 - [ ] **AC1（canonical 记录声明了覆盖自己内部等待的时限，且判据逐字转绿）**：`grep -c '^timeoutMs:' goals/AC-1072-*.md` = **1** 且值为 N；N ≥ 该记录 criterion 里最大的数值字面量 `timeout:<N'>`（贴 N 与 N' 两个数）；写入来自 store CLI（`git log -1 --format='%s' -- goals/AC-1072-*.md` 是 deadline 提交，`git show --stat` 只动该文件）；AC-1074 的 criterion 逐字写盘在主检出 `sh` ⇒ **exit 0** 且 stdout 含 `"misbudgeted":0` 与 `"judged":1`（贴 stdout 原文）。记录 status 不动（仍 `draft`）。
 - [ ] **AC2（声明的界限就是 gate/driver 真正执行的那个值——双臂并排，去掉任一臂结论就塌）**：scratch store 上同一判据（内含 `timeout:600000`、墙钟 >60000ms）两臂：① 记录声明 `timeoutMs: 600000` ⇒ 新 goal 事件 `durationMs > 60000` 且 reason **不含** `after 60000ms`；② 同一记录删掉 `timeoutMs` ⇒ 新事件 `verdict:"not-evaluated"`、`payload.cause:"timeout"`、reason 逐字含 `timed out after 60000ms`、`durationMs` ≈ 60000。两段事件整行并排贴。外加 `goalDriverChildTimeoutMs(N,"gate")` 的返回值 = N + 15000（贴数），证明 driver 不抢占。
 - [ ] **AC3（生产者闸：无声明/声明不足的记录**写不进去**，单点覆盖全部写面）**：先重新枚举写 goal 记录的代码点（立案值：`goal-store.ts:1354` 唯一设置 criterion、`goal-store-supersede.ts:116,152` 只翻 supersede 字段）并逐条判定；然后 scratch 三臂真 CLI 调用：① `quay goal write AC-9002 --criterion <含 timeout:600000>` 无 `--timeout-ms` ⇒ **exit ≠ 0**、stderr 点名 `AC-9002` + `600000` + 生效期限、目标文件**不存在**（对已存在记录则字节不变，贴 `cmp`）；② 同一条带 `--timeout-ms 60000`（低于内部值）⇒ 同样拒绝；③ 带 `--timeout-ms 600000` ⇒ exit 0、文件里两个字段都在，且**patch 臂**（该记录再写一次 status、省略 `--timeout-ms`）**允许**（沿用已存值）。再加边界负控：criterion 含 `timeout:30000` 且无声明 ⇒ **写入成功**（闸的界限是生效期限，不是「有字面量就拒」）。`node --test packages/quay/test/goal-store-timeout-budget-guard.test.mjs` 绿（贴 tests/pass/fail 三数）。
-- [ ] **AC4（双载体对账：goal 分支合并不能把无声明或「判据读不出主体」的那份带回来）**：本任务分支落地后 `cmp goals/AC-1072-*.md <(git show goal/GOAL-927:<path>)` = 0；两副本的 `timeoutMs` 都 ≥ 各自 criterion 的数值字面量；在 `git clone --shared` 的 `goal/GOAL-927` replica 里跑 AC-1074 的 criterion ⇒ **exit 0** 且 stdout 的 `judged ≥ 1`（`judged:0` / exit 3 一律记为**未达成**并如实说明，硬规则 3b）。
+- [ ] **AC4（对账后的那一份自己读得出主体，且这支分支带的就是它）**：`git show <本任务分支 HEAD>:goals/AC-1072-*.md` 的 frontmatter `timeoutMs` ≥ 其 criterion 里最大的数值字面量，且该 criterion 仍含 >60000 的数值字面量（贴两数）；用 `git clone --shared -b <本任务分支> /data/home/yale/work/quay <tmp>` 造独立 git 仓（其 `--git-common-dir` 是自己的 `.git` ⇒ 判据读的是这份副本的 `goals/`，⛔ 不是主检出），在 replica 里跑 AC-1074 的 criterion ⇒ **exit 0** 且 stdout 的 `judged ≥ 1`（`judged:0` / exit 3 一律记为**未达成**并如实说明，硬规则 3b）。
 - [ ] **AC5（交付形态 + 判据本体零改动）**：`bash scripts/test.sh --for-task <id>` exit 0（贴尾部与 exit）；`git diff --name-only <分叉点>..HEAD` ⊆ Touches（贴清单）；AC-1074 的 criterion `sha256` 与第 1 步相同（贴两行）；`git show --stat` 证明 `goals/` 只动 AC-1072 这一条。
 
 ## DoD
@@ -120,8 +120,8 @@ AC-1074 的判据只认 **`timeout:[ \t]*([0-9]{4,})` 形式的数值字面量**
 1. **生产面真实读数**：主检出（`/proc/2009979/cwd` = `/data/home/yale/work/quay`）上 `quay goal gate AC-1074 --root /data/home/yale/work/quay` 产生**新的** `gate:"goal"` 事件，`verdict:"pass"`，`timestamp` 晚于本任务的起点时刻（贴整行）；同一 criterion 在主检出 `sh` 逐字 exit 0。⛔ 只贴一次 shell 运行不算落地。
 2. **声明是负载，不是装饰**：AC2 的两臂事件（60000ms 被杀 vs 活过 60000ms）与 driver 派生上界读数并排；去掉任一臂，结论就塌。
 3. **复发在生产侧有主**：记录级守卫（AC-1074 自己的 active criterion，每轮由主检出 driver 跑）在修复后保持 `judged ≥ 1`；写面闸（AC3）在**锁前/变更前**拒绝下一条无声明记录，三臂是 scratch 上的真 CLI 调用，⛔ 单测绿不算。闸的生产暴露受 GOAL-927 章程约束（先集成 `goal/GOAL-927`），**如实写进交付**，⛔ 不写成「已在 develop 生效」。
-4. **双载体取假**：AC4 的 `cmp` 与 replica 判据（`judged ≥ 1`）并排；若执行时出现「集合会变空」的分叉，按 Proposal §五 如实报，⛔ 不把 exit 3 写成通过。
-5. **交付形态**：AC5。若生产入口解析出的是 bundle，则由**真实 build 步骤**重建 + `plugin/scripts/sync-vendor.sh --sync-dist`（⛔ 不在 `scripts/test.sh` / fan-in 内 build）；若入口是源码（本轮立案时 goal driver 走的是源码入口），如实记录后不重建。
+4. **双载体取假**：AC4 的 branch 副本读数（`judged ≥ 1`）与 canonical 文件读数并排；fan-in 时若 `goals/AC-1072-*.md` 与 goal 分支那份冲突，把解析后的内容与 `git show goal/GOAL-927:<path>` 的 `cmp` 结果一并贴出；若执行时出现「集合会变空」的分叉，按 Proposal §五 如实报，⛔ 不把 exit 3 写成通过。
+5. **交付形态**：AC5。若生产入口解析出的是 bundle，则由**真实 build 步骤**重建 + `plugin/scripts/sync-vendor.sh --sync-dist`（⛔ 不在 `scripts/test.sh` / fan-in 内 build）；若入口是源码（立案时 goal driver 走的是源码入口），如实记录后不重建。
 6. **⛔ 禁用路线逐条确认**：AC-1074 criterion 字节未改；AC-1072 criterion 的数值字面量仍在（⛔ 未被「重锚」抹掉）；`goals/*.md` 无手改（提交均由 store 写面产生）；N 有实测来源；canonical 与 goal 树两侧都改了。
 
 ## Touches
