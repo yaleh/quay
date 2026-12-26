@@ -3,7 +3,7 @@ id: AC-1074
 title: An AC whose criterion waits internally longer than the gate default must
   declare a record `timeoutMs` at least that long, so it cannot be killed at
   60000ms and recorded as a verdict
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -59,4 +59,15 @@ origin: "This round's criteria: AC-1072 is not-evaluated with cause `timeout` â€
   recurring: AC-1050 (GOAL-918), AC-1059 and AC-1064 (GOAL-927) all read `pass`,
   yet the next record written still lacks a bound. This criterion is the
   record-level form the per-goal scopes cannot be re-opened around."
+activatedAt: 2026-12-26T18:14:00.871Z
+statusLog:
+  - at: 2026-12-26T18:14:00.871Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-26T18:14:00.871Z
 ---
