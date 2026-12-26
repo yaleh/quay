@@ -2091,6 +2091,10 @@ export function bindCheck(reportsDir) {
     byArm.set(arm, { file, report });
   }
   for (const arm of ARMS) {
+    // ⛔ An EMPTY round is NOT five missing arms: `no-arm-reports` above already carries the honest
+    // "not-evaluated" reading, and a decided `missing-arm` beside it would turn "could not measure"
+    // into "measured defective" (AC-1070 requires an empty directory to be its OWN state).
+    if (reportFiles.length === 0) break;
     if (!byArm.has(arm)) reject("missing-arm", `arm ${arm} has no report in ${dir} (present: ${JSON.stringify([...byArm.keys()].sort())}) — a missing arm is never folded into pass`);
   }
 

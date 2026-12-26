@@ -71,8 +71,8 @@ rejected requirement is any other non-zero.
 | exit | state | meaning |
 |---|---|---|
 | 0 | pass | the five reports are one live, same-round, same-identity matrix whose runs postdate their implementation |
-| 1 | red | a **decided** rejection: missing/duplicate/unknown arm, a report that fails per-report validation, a cross-arm identity disagreement, an out-of-order run, a substituted verdict, or a write |
-| 3 | not-evaluated | an input could not be read at all: absent/unreadable reports directory, no reports, absent/unparseable round declaration, an unparseable report, a git object this checkout does not have |
+| 1 | red | a **decided** rejection: a missing/duplicate/unknown arm in a round that does hold reports, a report that fails per-report validation, a cross-arm identity disagreement, an out-of-order run, a substituted verdict, or a write |
+| 3 | not-evaluated | an input could not be read at all: absent/unreadable reports directory, **no reports at all** (a round directory holding only this README), absent/unparseable round declaration, an unparseable report, a git object this checkout does not have |
 
 `--bind` prints, per criterion, which arm's report is its evidence
 (`AC-1052<-invariant`, `AC-1053<-init`, `AC-1054<-activation`, `AC-1055<-admission`,
