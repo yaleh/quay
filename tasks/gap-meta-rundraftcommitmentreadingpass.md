@@ -137,6 +137,8 @@ AC-1055/AC-1056 是**无任何载体**的 draft（AC-1047 的 orphan 家族）�
 
 ## Needs-Human
 
+- 阻碍原因：AC 两半只能由人解除：落地面 = GOAL-926 回 develop 后主检出的 goal-driver 跑满一轮落读数（或 `quay goal merge GOAL-926`）；判据面 = AC 集合从「active goal 下全部 draft」改为 commitment-pending，或先激活 AC-1055/AC-1056。
+
 **2026-12-24T15:32Z — 第 5 轮 worker 停放：机制侧已交付且全绿，AC 的两半只能由人解除**
 
 **已交付（在本分支上、可复现，⛔ 不需要再写代码）**：`plugin/scripts/goal-driver.ts` 的 `runDraftCommitmentReadingPass`（含第 3 轮修的「截断轮也写读数」+ `roundCompleted`/`stopPhase` 两字段）与 `plugin/test/goal-driver-draft-commitment-reading.test.mjs`（9 臂全绿）；本轮 `registry-bare-filename-scan` exit 0、scoped gate exit 0、anti-drift OK、scoped-gate-cache 已写。分支 `task/gap-meta-rundraftcommitmentreadingpass` 上的提交即交付物，⛔ 丢弃分支会丢掉它们。
