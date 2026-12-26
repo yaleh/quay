@@ -123,7 +123,7 @@ AC-1052 exit=0  goal-store: activated AC-1052 — criterion ran in 2238ms (pass)
 AC-1056 exit=0  goal-store: activated AC-1056 — criterion ran in 51ms (not-evaluated)      ← 原样保留 not-evaluated
 AC-1054 exit=0  goal-store: activated AC-1054 — criterion ran in 95214ms (pass)
 AC-1055 exit=0  goal-store: activated AC-1055 — criterion ran in 5582ms (pass)
-AC-1053 exit=2  六次尝试（3 次修 P6 前后 + 修 P6b 后 2 次 + 修判定器 cwd 后 1 次）都被保真性闸拒：
+AC-1053 exit=2  六次 CLI 尝试（修 P6 前 1 次、修 P6 后 2 次、修 P6b 后 2 次、修判定器 cwd 后 1 次）全部：
                 goal-store: write failed: cannot activate AC-1053: criterion vacuous (fidelity judge: vacuous) — pass --force to override
 ```
 ⇒ **AC-1053 仍 draft**，其余四条已离开 draft（AC-1052 其后被常驻轮按 I2 翻 `achieved`）。
@@ -135,9 +135,9 @@ AC-1053 exit=2  六次尝试（3 次修 P6 前后 + 修 P6b 后 2 次 + 修判�
 probe（cwd=任务 worktree） root=判据 worktree ⇒ faithful (72.0s)   root=主检出 ⇒ vacuous (65.2s)
 probe（cwd=主检出）        root=判据 worktree ⇒ vacuous  (81.9s)   root=主检出 ⇒ faithful (69.9s)
 CLI 修复前 (root=主检出)   ⇒ vacuous ×1；CLI 修 root 后 (root=判据树, cwd=主检出) ⇒ vacuous ×2(AC-1053) / ×1(AC-1055)
-CLI 修 root+cwd 后 (两者都=判据树) ⇒ AC-1055 faithful（激活成功）/ AC-1053 vacuous
+CLI 修 root+cwd 后 (两者都=判据树) ⇒ AC-1055 faithful（激活成功）/ AC-1053 vacuous（×3）
 ```
-⛔ 结论只到这一步：判定器在「被指向的树不含载体」时稳定给 `vacuous`（AC-1053 6/6）；把树与 cwd 都对齐后 AC-1055 转 `faithful`，而 **AC-1053 仍被拒**。⇒ AC-1053 的拒绝**不是**本任务修的 cwd 缺陷（同一条记录在本轮既有 `faithful` 也有 `vacuous` 的读数），落在一个**不确定的 LLM 判定器**上 —— 那是另一个机制缺陷（建议单独立条，本任务不擅自 `--force`、也不改 criterion/expect）。
+⛔ 结论只到这一步：判定器在「被指向的树不含载体」时稳定给 `vacuous`；把树与 cwd 都对齐后 **AC-1055 转 `faithful` 并激活成功**，而 **AC-1053 仍被拒**。⇒ AC-1053 的拒绝**不能归因于本任务修的 cwd 缺陷**（同一条记录本轮既有 `faithful` 也有 `vacuous` 的读数），落在**一个不确定的 LLM 判定器**上 —— 那是另一个机制缺陷（建议单独立条；本任务不擅自 `--force`、也不改 criterion/expect）。
 
 **读数 8 — AC-1066 判据（修复后）** ⇒ 仍 `exit=1`，但 draft 从 5 条降到 **1** 条：
 `UNMET: 1 of 5 AC(s) … {"draftCount":1,"draft":[{"id":"AC-1053","decidableWhereItRuns":true,"absentFromActivationRoot":true,"carriers":[{"path":"scripts/analysis/goal927-branch-model-acceptance.mjs","inMain":false,"inCriterionRoot":true}]}],"missing":[]}`
@@ -167,12 +167,17 @@ $ awk 'NR>=1149&&NR<=1198' packages/quay/src/core/goal-store.ts | grep -c 'crite
 ```
 $ anti-drift-touches-check --task … --worktree <wt> --merge-target goal/GOAL-927
 ANTI-DRIFT OK: … — 2 actual file(s), all within declared Touches (8 glob(s))
+$ git show --name-only 2be2967f4      # 本任务的实现提交
+packages/quay/src/core/goal-store.ts
+packages/quay/test/goal-store.test.mjs
 $ bash scripts/test.sh --for-task gap-goal927-activation-gate-criterion-root --allow-thin
 ℹ tests 213 / pass 213 / fail 0     GATE_EXIT=0
 $ registry-bare-filename-scan --check --root <wt>  ⇒ exit 0（PASS）
 $ worker-driver --write-scoped-gate-cache --develop-sha d163f01346d7… ⇒ scoped-gate-cache.json 已写
+$ worker-driver --verify-run --task …     ⇒ classification: not-evaluated（它自己的 300s 上限先到，
+  exitCode: null, mustFix: []）—— 同一条命令直接跑到底则是上面的 213/213 绿
 ```
-⚠️ AC6 的字面命令 `git diff --name-only develop...HEAD` 在**本分支模型**下不区分「本任务的改动」与「goal/GOAL-927 已经积累的其它任务改动」：实测该命令列出 **55** 个文件（develop 落后 goal 分支 117 个提交），而 `git diff --name-only goal/GOAL-927...HEAD` = **2**。⇒ 采用驱动 fan-in 真正跑的同一把闸（`anti-drift-touches-check --merge-target goal/GOAL-927`）的读数：**2 个文件，全在 Touches 内**。
+⚠️ AC6 的字面命令 `git diff --name-only develop...HEAD` 在**本分支模型**下不区分「本任务的改动」与「goal/GOAL-927 已经积累的其它任务改动」：实测该命令列出 **55** 个文件（develop 落后 goal 分支 117 个提交），且 pre-merge 把 develop 并进来之后 merge-base 落到 develop 一侧，三条点形式不再能划分归属（实测仍为 55）。⇒ 采用驱动 fan-in 真正跑的同一把闸（`anti-drift-touches-check --merge-target goal/GOAL-927`）与本任务实现提交的文件清单：**2 个文件，全在 Touches 内**。
 
 ## Dark axis (ADR-007)
 
