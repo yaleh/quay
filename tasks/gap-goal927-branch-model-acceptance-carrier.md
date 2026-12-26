@@ -34,14 +34,14 @@ GOAL-927 已采纳五条新 AC（AC-1069 closure / AC-1070 matrix+bind / AC-1065
 
 - scripts/analysis/goal927-branch-model-acceptance.mjs (new)
 - docs/evidence/goal927/round/README.md (new)
-- goals/AC-1052-*.md
-- goals/AC-1053-*.md
-- goals/AC-1054-*.md
-- goals/AC-1055-*.md
-- goals/AC-1056-*.md
-- goals/AC-1065-*.md
-- goals/AC-1066-*.md
-- goals/AC-1068-*.md
-- goals/AC-1069-*.md
-- goals/AC-1070-*.md
+- goals/AC-1052-完整-git-分支模型由统一只读判据判定-缺基线或无提交不能伪装满足.md
+- goals/AC-1053-init-完整成功必然建立-develop-与独立主检出-未授权首个提交时如实未完成.md
+- goals/AC-1054-cli-与-mcp-web-的-driver-激活入口统一要求完整分支模型并验证安全修复结果.md
+- goals/AC-1055-常驻-driver-在分支模型失效后拒绝新的晋升与派发-修复后可恢复.md
+- goals/AC-1056-打包安装入口与真实隔离任务链证明分支模型保证实际交付-证据独立可复核.md
+- goals/AC-1065-goal-927-的终局判定必须由一次晚于实现-独立派发-读真实主检出与真实隔离任务落地的审计给出-夹具链与陈旧审计不得.md
+- goals/AC-1066-goal-927-退出条件点名的每条-ac-必须已离开-draft-且判据须并排读出-它在自己的判据求值根上可判定-与.md
+- goals/AC-1068-goal-927-的-真实-build-只作为单独产物步骤-测试消费预构建产物-不嵌套-build-必须由一条活在真实载.md
+- goals/AC-1069-goal-927-退出条件点名的-ac-集合必须进入在域并各自由一次真实判据运行达成-子任务-done-与分支合并不能替.md
+- goals/AC-1070-五臂证据矩阵的同轮同身份绑定与-实现先于运行-次序由单一判据判定.md
 - tasks/gap-goal927-branch-model-acceptance-carrier.md
