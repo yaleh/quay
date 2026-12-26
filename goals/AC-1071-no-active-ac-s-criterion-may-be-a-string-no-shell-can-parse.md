@@ -4,7 +4,7 @@ title: "No ACTIVE AC's criterion may be a string no shell can parse: the goal
   store must refuse (or the gate must read as not-evaluated) a criterion whose
   text exits with a shell syntax error, instead of scoring it as a violated
   requirement"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node -e 'const
@@ -46,4 +46,15 @@ origin: "This round AC-1065 and AC-1069 both returned exit 2 with reason
   docs/evidence/goal927/independent-audit.json + a verify script, NOT the
   record) cannot turn it green no matter how well it lands — the wrong-premise
   carrier CLAUDE.md warns about."
+activatedAt: 2026-12-26T08:54:53.885Z
+statusLog:
+  - at: 2026-12-26T08:54:53.885Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-26T08:54:53.885Z
 ---
