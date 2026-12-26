@@ -2,7 +2,7 @@
 id: AC-1067
 title: GOAL-926 退出条件点名的每条判据都必须已离开
   draft，且判据须并排读出「载体在判据自己的求值根（refs/heads/goal/GOAL-926）上可解析」与「同一载体在激活闸读的主检出上缺席」
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: |-
@@ -59,6 +59,17 @@ origin: GOAL-926 退出条件第一句（AC-1033..AC-1041 全部 achieved）在 
   SPEC 读主检出，而六条载体只在 refs/heads/goal/GOAL-926；由 goal-sufficiency follow-up 立案
   `gap-goal926-exit-named-acs-unattainable-pre-merge` 提出。本判据是 ATTAINABILITY
   only，不是九条各自的产品判决；先 draft，由单独载体任务实装/激活。
+activatedAt: 2026-12-26T07:02:20.834Z
+statusLog:
+  - at: 2026-12-26T07:02:20.834Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-26T07:02:20.834Z
 timeoutMs: 60000
 phase: pre-merge
 ---
