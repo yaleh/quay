@@ -1,7 +1,7 @@
 ---
 id: AC-1055
 title: 常驻 driver 在分支模型失效后拒绝新的晋升与派发，修复后可恢复
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: node scripts/analysis/goal927-branch-model-acceptance.mjs --arm admission
@@ -26,6 +26,11 @@ statusLog:
     reason: "activate through the fixed activation gate: P6 capability+run and P6b
       fidelity (root AND judge cwd) all resolve to the criterion worktree via
       criterionCwdFor"
+  - at: 2026-12-26T09:06:15.427Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
