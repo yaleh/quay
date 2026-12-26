@@ -2,7 +2,7 @@
 id: gap-goal-supersede-mirror-and-gate-population
 title: Supersede mirror for criterion records + gate population excludes
   superseded + backport AC-1044 fix
-status: todo
+status: ready
 labels:
   - gap
   - defect
