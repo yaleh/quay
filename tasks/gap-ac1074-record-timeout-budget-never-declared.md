@@ -11,6 +11,7 @@ parent: null
 children: []
 extra:
   schema: execution
+  goal: GOAL-927
 goal_ac: AC-1074
 ---
 **type:** execution
