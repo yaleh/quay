@@ -2,7 +2,7 @@
 id: gap-meta-humanheld
 title: Divergence handler routing must surface a needs-human goal_ac carrier for
   the statically-none kinds
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
