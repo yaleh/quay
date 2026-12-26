@@ -87,6 +87,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
+import { sha256Hex } from "./sha256.ts";
 // ONE percentile convention (ceil(p·n)−1, empty ⇒ null). ⛔ Do not re-derive it here.
 import { quantile } from "./dist-stats.ts";
 // ONE Touches parser + ONE pair judge + ONE declared-path expander (ADR-004 single source). The
@@ -134,9 +135,10 @@ export type GapClass = (typeof GAP_CLASSES)[number];
 
 // ── tiny helpers ──────────────────────────────────────────────────────────────────────────────────
 
-export function sha256Hex(input: string | Buffer): string {
-  return createHash("sha256").update(input).digest("hex");
-}
+// SINGLE HOME: the `string | Buffer` dispatcher lives in `./sha256.ts` (routine `architecture-analysis`
+// finding `sha256-hex-wrapper-five-live-copies-outside-the-declared-leaf`); this module re-exports it
+// because its name is read from here by the profile's callers. The digest is unchanged.
+export { sha256Hex };
 
 export function parseIsoMs(v: unknown): number | null {
   if (typeof v !== "string" || v.length === 0) return null;
