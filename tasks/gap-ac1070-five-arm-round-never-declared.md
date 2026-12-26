@@ -3,7 +3,7 @@ id: gap-ac1070-five-arm-round-never-declared
 title: AC-1070 的 --bind 在判据求值根上 38/38 次
   not-evaluated（evaluationRoot=goal-GOAL-927 的量具连 --bind 都没有、round/ 从未有过一轮真实报告）⇒
   在合并了 develop 的任务树里真跑五臂 + 声明轮次，随本任务落地把量具与报告送到求值根
-status: ready
+status: needs-human
 labels:
   - gap
   - test
@@ -58,10 +58,10 @@ GOAL-927 退出条件第二句要求「完整矩阵和结果绑定被测源码/�
 
 ## AC
 
-- [ ] AC1｜五份臂报告是本轮真跑出来的、每份单独可校验：`for arm in invariant init activation admission shipped; do node scripts/analysis/goal927-branch-model-acceptance.mjs --check --report "docs/evidence/goal927/round/$arm.json"; echo "$arm exit=$?"; done` 五条都 `exit=0` 且各含 `check: OK`；`ls docs/evidence/goal927/round/*.json | wc -l` = 6（五臂 + `round.json`）；`git status --porcelain docs/evidence/goal927/round` 为空（六份都已提交）。（贴六条命令的实际输出。）
+- [x] AC1｜五份臂报告是本轮真跑出来的、每份单独可校验：`for arm in invariant init activation admission shipped; do node scripts/analysis/goal927-branch-model-acceptance.mjs --check --report "docs/evidence/goal927/round/$arm.json"; echo "$arm exit=$?"; done` 五条都 `exit=0` 且各含 `check: OK`；`ls docs/evidence/goal927/round/*.json | wc -l` = 6（五臂 + `round.json`）；`git status --porcelain docs/evidence/goal927/round` 为空（六份都已提交）。（贴六条命令的实际输出。）
 - [ ] AC2｜同轮同身份绑定成立：`node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round; echo exit=$?` ⇒ `exit=0`，stdout 含 `bind: PASS (0 rejection(s), 0 not-evaluated reason(s))`、`round: … (span … ms, declared:round.json)`、`read-only: refs unchanged · status unchanged`、`evidence: AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped`；五条 `arm:` 行的 `commit=` 是同一个 40-hex，且 `git merge-base --is-ancestor <该 commit> HEAD` ⇒ exit 0。（贴 stdout 全文。）
-- [ ] AC3｜「运行晚于实现」与「窗口包含」是并排读数，不是断言：逐臂把报告里的 `run.startedAt` 与 `git log -1 --format=%cI <该报告 source.identity.implementationCommit>` 并排打印，五臂都满足 `run.startedAt` 严格晚于该 committer 时刻；并且 `round.json` 的 `window.startedAt` ≤ 五臂中最小的 `run.startedAt`、`window.finishedAt` ≥ 最大者、`window.startedAt < window.finishedAt`。任一不符 ⇒ 本 AC 不勾，并贴差异。（贴五对时刻与两处极值比较。）
-- [ ] AC4｜量具/矩阵/判据未被改动，且本任务自己的提交只碰 Touches：`grep -c bindCheck scripts/analysis/goal927-branch-model-acceptance.mjs` > 0；`git merge-base --is-ancestor develop HEAD` ⇒ exit 0；`git diff --name-only $POST_MERGE..HEAD` 的集合只能是第 8 步允许的六条（或七条，含自身任务文件）；`node scripts/analysis/goal927-branch-model-acceptance.mjs --self-test; echo exit=$?` ⇒ `exit=0` 且含 `self-test: PASS`；本任务未改 `goals/` 下任何文件、未改 GOAL-927 的 `## 退出条件`、未改任何 AC 的 `criterion` / `expect` / `timeoutMs`。（贴五条输出与 `POST_MERGE` 的值。）
+- [x] AC3｜「运行晚于实现」与「窗口包含」是并排读数，不是断言：逐臂把报告里的 `run.startedAt` 与 `git log -1 --format=%cI <该报告 source.identity.implementationCommit>` 并排打印，五臂都满足 `run.startedAt` 严格晚于该 committer 时刻；并且 `round.json` 的 `window.startedAt` ≤ 五臂中最小的 `run.startedAt`、`window.finishedAt` ≥ 最大者、`window.startedAt < window.finishedAt`。任一不符 ⇒ 本 AC 不勾，并贴差异。（贴五对时刻与两处极值比较。）
+- [x] AC4｜量具/矩阵/判据未被改动，且本任务自己的提交只碰 Touches：`grep -c bindCheck scripts/analysis/goal927-branch-model-acceptance.mjs` > 0；`git merge-base --is-ancestor develop HEAD` ⇒ exit 0；`git diff --name-only $POST_MERGE..HEAD` 的集合只能是第 8 步允许的六条（或七条，含自身任务文件）；`node scripts/analysis/goal927-branch-model-acceptance.mjs --self-test; echo exit=$?` ⇒ `exit=0` 且含 `self-test: PASS`；本任务未改 `goals/` 下任何文件、未改 GOAL-927 的 `## 退出条件`、未改任何 AC 的 `criterion` / `expect` / `timeoutMs`。（贴五条输出与 `POST_MERGE` 的值。）
 - [ ] AC5｜判据在求值根上转绿：落地后 `goal/GOAL-927` 的 tip 含本轮六份文件，criterion worktree `/home/yale/work/quay-worktrees/goal-GOAL-927` 被刷新到它；在该 cwd 以 goal gate 同一 `/bin/sh -c` 形式跑 AC-1070 贮存 criterion 原文 ⇒ `exit=0`（不再出现 `unknown argument: --bind`），随后 `.quay/gate-events.jsonl` 里 `item_id=AC-1070` 的最新事件 `verdict: pass`。本行只能由落地后的下一轮真实求值写入：执行者不得代写、不得 `--force` 或改 store 换取（待外部）。
 
 ## DoD
@@ -75,9 +75,121 @@ GOAL-927 退出条件第二句要求「完整矩阵和结果绑定被测源码/�
 5. 落地后求值根上判据 exit 0、gate 事件 `verdict: pass`（AC5）——这是真正的终局；⛔ 本任务不自己宣布 AC-1070 achieved。
 6. ⛔ 若某臂产品判决是 RED（`invariant`/`init`/`activation`/`admission` 里可能存在），照实留在报告里并由 `--bind` 照常绑定（它不复判产品判决），⛔ 不得为了转绿改断言、删条目或换实现；`--bind` 也不得被用来「证明」某臂的产品结论。
 
+## Evidence
+
+**POST_MERGE（AC4 的基线）= `63bca78f7f0c4a6a8ef499fa34f3faed04dcbb43`。** develop 在本任务执行期间从 `d91b979d7` 前进到 `0672a2b1b`（两个提交只动 `tasks/gap-meta-metaroundstop.md`），故本任务合并了两次 develop，第二次即上面这个提交；两次都无冲突，唯一冲突一直是 `scripts/analysis/goal927-branch-model-acceptance.mjs`，逐字取 develop 侧（合并后 `git diff develop -- scripts/analysis/` 只余目标分支自己的两个分析脚本，见 AC4）。
+**证据快照提交 = `a52e364c9b849e56d6f0c025bd69639726b64bc6`**（六份文件坐在 `63bca78f7` 之上）。
+**轮次**：磁盘上留下的是**第二轮**；第一轮窗口 `2026-12-26T14:49:18.809Z..2026-12-26T14:51:01.632Z`（bind 同样 3 条具名拒绝），用它证明「重跑后同一具名码以同一字段重现」。两轮窗口均由 `date -u +%Y-%m-%dT%H:%M:%S.%3NZ` 在首臂之前/末臂之后取，⛔ 未按报告反推。
+**预构建产物**：`plugin/vendor/quay/dist/quay.js` 由 `dispatch-worktree-setup.sh` 的 worktree-include 机制拷入（主检出 Dec-16 3005308 B，sha256 `85b13524c906…31880e`），⛔ 未跑任何 build、⛔ 未嵌套 build。
+
+### AC1 — 五份报告逐份可校验 ✓
+
+```
+$ for arm in invariant init activation admission shipped; do node scripts/analysis/goal927-branch-model-acceptance.mjs --check --report "docs/evidence/goal927/round/$arm.json"; echo "$arm exit=$?"; done
+invariant exit=0 | check: OK
+init exit=0 | check: OK
+activation exit=0 | check: OK
+admission exit=0 | check: OK
+shipped exit=0 | check: OK
+
+$ ls docs/evidence/goal927/round/*.json | wc -l
+6
+$ git status --porcelain docs/evidence/goal927/round | wc -l
+0
+```
+
+### AC2 — 不成立（3 条具名拒绝，两轮逐字重现）✗
+
+```
+$ node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round; echo exit=$?
+bind: red
+reports: /data/home/yale/work/quay-worktrees/gap-ac1070-five-arm-round-never-declared/docs/evidence/goal927/round
+round: goal927-round-20261226T145323.656Z 2026-12-26T14:53:23.656Z .. 2026-12-26T14:55:07.103Z (span 103447 ms, declared:round.json)
+arm: invariant — verdict=pass commit=1f08bb7387da run=2026-12-26T14:53:23.685Z..2026-12-26T14:53:25.867Z build=source
+arm: init — verdict=pass commit=b21572783e94 run=2026-12-26T14:53:25.900Z..2026-12-26T14:53:28.118Z build=source
+arm: activation — verdict=pass commit=b21572783e94 run=2026-12-26T14:53:28.152Z..2026-12-26T14:55:00.568Z build=source
+arm: admission — verdict=pass commit=b21572783e94 run=2026-12-26T14:55:00.609Z..2026-12-26T14:55:06.280Z build=source
+arm: shipped — verdict=pass commit=b21572783e94 run=2026-12-26T14:55:06.315Z..2026-12-26T14:55:07.095Z build=prebuilt-in-tree
+evidence: AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped
+REJECT identity-mismatch:source.identity.implementationModule — source.identity.implementationModule disagrees across the five reports: invariant="packages/quay/src/core/execution-branch-model.ts" vs init,activation,admission,shipped="packages/quay/src/core/branch-model.ts" — one matrix, one implementation
+REJECT identity-mismatch:source.identity.implementationSha256 — source.identity.implementationSha256 disagrees across the five reports: invariant="15d29a2b03a2a43d0a7243965c14c5dfc0ff4efb1d2ad8fcb99be8f852e97669" vs init,activation,admission,shipped="88a3e8cd088f7d9e25b7e668fc105508c9c49a489c95f269ce1934932cf6c186" — one matrix, one implementation
+REJECT identity-mismatch:source.identity.implementationCommit — source.identity.implementationCommit disagrees across the five reports: invariant="1f08bb7387da5af1ae9b69ab59d8885d9ccebb10" vs init,activation,admission,shipped="b21572783e948d7d0ec865e69c6eb8b8aaf82494" — one matrix, one implementation
+read-only: refs unchanged · status unchanged
+
+bind: RED (3 rejection(s), 0 not-evaluated reason(s))
+exit=1
+```
+
+`round:`/`read-only:`/`evidence:` 三行与「窗口已声明」都成立；**唯一**不成立的是五臂同身份。程 `1f08bb7387da…`（2026-12-24T17:09:39+08:00，`feat(branch-model): complete read-only execution branch model (GOAL-927 T1)`）与 `b21572783e94…`（2026-12-24T17:52:07+08:00）互为不同提交，两者都是 HEAD 的祖先（bind 未报 `ordering-violation`），五个臂的产品判决都是 `pass`。
+
+### AC3 — 「运行晚于实现」与窗口包含 ✓
+
+```
+invariant  run.startedAt=2026-12-26T14:53:23.685Z  commit=1f08bb7387da committer=2026-12-24T17:09:39+08:00  LATER ✓
+init       run.startedAt=2026-12-26T14:53:25.900Z  commit=b21572783e94 committer=2026-12-24T17:52:07+08:00  LATER ✓
+activation run.startedAt=2026-12-26T14:53:28.152Z  commit=b21572783e94 committer=2026-12-24T17:52:07+08:00  LATER ✓
+admission  run.startedAt=2026-12-26T14:55:00.609Z  commit=b21572783e94 committer=2026-12-24T17:52:07+08:00  LATER ✓
+shipped    run.startedAt=2026-12-26T14:55:06.315Z  commit=b21572783e94 committer=2026-12-24T17:52:07+08:00  LATER ✓
+
+window 2026-12-26T14:53:23.656Z .. 2026-12-26T14:55:07.103Z
+min(run.startedAt)=2026-12-26T14:53:23.685Z >= window.startedAt: true
+max(run.finishedAt)=2026-12-26T14:55:07.095Z <= window.finishedAt: true
+window.startedAt < window.finishedAt: true
+```
+
+### AC4 — 冻结段未动、自身 delta 只碰 Touches ✓
+
+```
+POST_MERGE=63bca78f7f0c4a6a8ef499fa34f3faed04dcbb43
+grep -c bindCheck scripts/analysis/goal927-branch-model-acceptance.mjs  ->  10      (>0 ✓)
+git merge-base --is-ancestor develop HEAD  ->  exit=0                             (✓，develop=0672a2b1b)
+git diff --name-only 63bca78f7..a52e364c9  ->
+  docs/evidence/goal927/round/activation.json
+  docs/evidence/goal927/round/admission.json
+  docs/evidence/goal927/round/init.json
+  docs/evidence/goal927/round/invariant.json
+  docs/evidence/goal927/round/round.json
+  docs/evidence/goal927/round/shipped.json                                        (恰为允许的六条 ✓)
+git diff --name-only 63bca78f7..a52e364c9 -- goals/  ->  0 行                     (✓ 未碰 goals/)
+node scripts/analysis/goal927-branch-model-acceptance.mjs --self-test  ->  self-test: PASS (95/95 checks, 1694 ms)，exit=0
+```
+
+`git diff --name-only develop..HEAD -- scripts/analysis/ packages/quay/src/core/{branch-model,execution-branch-model}.ts goals/` 有 4 条，全部是 **goal 分支自己的既有提交**（`branch-model.ts`、`execution-branch-model.ts`、`goal927-independent-audit-verify.mjs`、`goal927-shipped-flow.mjs`），不是本任务写的：本任务相对 `63bca78f7` 的 delta 只有上面六条。
+
+### 诊断对照（⛔ 不是证据、未进 `round/`、未提交）
+
+把本轮六份报告拷到 `/tmp/ac1070-control/`，**只**把 `invariant.json` 的 `source.identity.implementation{Module,Sha256,Commit,BlobSha1}` 替换成其余四臂的取值并重新 `contentSha256` 封印（其余字节一字不动），同一 `--bind` 得：
+
+```
+bind: PASS (0 rejection(s), 0 not-evaluated reason(s))
+exit=0
+```
+
+⇒ 窗口、次序、执行场景、矩阵、producer、build 标记、证据映射**全部无问题**，唯一成因是身份锚（硬规则 4 推论四：若成因不在身份锚，这条对照不会转绿）。
+
+## Needs-Human
+
+- 阻碍原因：AC2 不可达——`--bind` 对本轮（五臂全 PASS、窗口已声明、每份单独 `--check` OK、五臂 commit 均为 HEAD 祖先）给出 3 条具名拒绝 `identity-mismatch:source.identity.implementation{Module,Sha256,Commit}`，重跑一整轮后逐字重现同一字段同一取值；成因在量具自身的身份锚（`scripts/analysis/goal927-branch-model-acceptance.mjs:1846` 让 invariant 臂锚在产品面模块 `execution-branch-model.ts`，其余四臂锚 `branch-model.ts`，而同文件 `:1918-1925` 的 `IDENTITY_FIELDS` 要求五份报告 `implementationModule/Sha256/Commit` 完全一致，两处由同一提交 `4d442a65e` 引入）⇒ 本任务 Plan 第 7 步与 AC4 同时禁止改量具，破坏 T1 模块或改报告换绿灯亦被禁 ⇒ 本树无法自我修复。
+
+**可核依据（读代码即得，非推测）**：
+
+- `scripts/analysis/goal927-branch-model-acceptance.mjs:1846`：
+  `const ident = implementationIdentity(arm === "invariant" && ctx.surface?.module ? ctx.surface.module : "packages/quay/src/core/branch-model.ts");`
+  — invariant 臂的 `ctx.surface` 来自 `resolveProductSurface()`（`:305`），`COMPLETE_MODEL_CANDIDATES[0] = packages/quay/src/core/execution-branch-model.ts`（`:233`）在本树存在且导出 `measureExecutionBranchModel`，故 invariant 臂身份 = 该模块 @ `1f08bb7387da`。
+- `:1918-1925` `IDENTITY_FIELDS` 把 `source.identity.implementationModule / implementationSha256 / implementationCommit` 列为五臂必须一致的字段；`bindCheck` 在 `:2161-2185` 对每对 `[field, reader]` 比较，不一致即 `identity-mismatch:<field>` 并打印两侧取值。
+- `--self-test` 看不见这条：`bindSelfTestChecks()`（`:2219`）用的是 `makeSyntheticArmReport()` 造的五份同身份夹具报告 ⇒ `PASS bind:accepts-well-formed-round — state=pass codes=none` 仍然绿（硬规则 4 推论三的教科书形态：夹具绿 ≠ 生产绿）。这也是本任务存在的理由：**第一轮真实轮次就把这个矛盾暴露出来，而此前 38 次求值连 `--bind` 都没有**。
+
+**为什么三条路都不能走（⛔ 都是「换取」）**：① 改 `:1846` 的身份锚 = 改量具，Plan 第 7 步禁止且 AC4 的 diff 集不允许；② 删/迁 `execution-branch-model.ts` 让 surface 回落到 `branch-model.ts` = 用破坏 T1 产品换绿灯（且 invariant 臂会转 RED）；③ 改报告里的身份字段 = 伪造（那正是 AC-1070 要禁的替代）。
+
+**建议的后续立案（机械、可核、一行量具修正）**：让五臂锚**同一**实现模块——要么 `runArm` 对所有臂都用 `resolveProductSurface()` 的结果（本树即 `execution-branch-model.ts`），要么 invariant 臂也锚 `branch-model.ts`；两种取法都必须同时满足（a）`--self-test` 仍 `95/95` 且 `bind:accepts-well-formed-round` 仍 PASS，（b）本任务已交付的两轮真实轮次（`docs/evidence/goal927/round/` 六份文件，全 PASS、窗口已声明）在修正后 `--bind` 转 `pass` 且**不再出现**这三条具名码，（c）⛔ 不动冻结矩阵、五个 `--arm` 入口、AC-1052..AC-1056 与 AC-1070 的 `criterion`/`expect`。修正落地后，AC2 与 AC5 才可能被真实求值填上。
+
 ## Dark axis (ADR-007)
 
 L_D / L_G 不动：改动面只有 `docs/evidence/goal927/round/` 六份证据文件 + 本任务文件（合并 develop 带来的内容不是本任务新写的模块或依赖边）。L_T 上本任务改变的是「AC-1070 的判据是否**可达到 pass**」这一可达性读数——它属于证据面，不是产品面；产品实现的红绿由各臂自己的 AC 判。
+
+**本轮读到的更强结论（L_T）**：AC-1070 的判据在当前量具下**不可达 pass**，且原因不是证据缺失而是量具内部两处声明的互相矛盾（`runArm` 的 per-arm 身份锚 vs `IDENTITY_FIELDS` 的跨臂一致要求）。本任务把这条从「未测」变成「已测且具名」，并把成因收窄到单文件单行。
+
+该轴仍暗,理由:本任务只写 docs/evidence/goal927/round/ 六份证据文件与任务体,未新增或改动任何模块、依赖边或判据;AC4 的 diff 集（恰好六条）就是这个理由的证据
 
 ## Touches
 
