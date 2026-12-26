@@ -145,6 +145,10 @@ export async function handleGate({ sub, rest, argv }: CliCtx) {
         process.stdout.write(r.output);
         if (r.timedOut) {
           console.log(`dry-run: timed out after ${timeoutMs}ms`);
+        } else if (r.unparsable) {
+          // ⛔ NOT `exit 2`: the shell refused the TEXT and never ran the criterion, so there is no
+          // criterion exit code to mirror (tasks/gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv).
+          console.log("dry-run: the shell cannot parse this criterion — it never ran");
         } else {
           console.log(`dry-run: exit ${r.code ?? "?"}`);
         }

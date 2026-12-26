@@ -44,6 +44,13 @@ export interface AcceptanceResult {
   code: number | null;
   signal: string | null;
   timedOut: boolean;
+  /**
+   * Set by `runAcceptance` ⇔ the criterion was NEVER EXECUTED because the shell could not parse it
+   * (`shellCannotParse` says so). ⛔ Not inferable from `code`: a parse failure and `exit 2` both
+   * report status 2, so the field — not the number — carries the distinction.
+   * `tasks/gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv`.
+   */
+  unparsable?: boolean;
 }
 
 export interface RunAcceptanceArgs {
@@ -89,6 +96,13 @@ export type NotEvaluatedCause =
   /** exit 126 / 127 — the criterion's own command could not be run (not found / not executable) */
   | "not-runnable"
   /**
+   * the shell could not PARSE the criterion, so it never executed a single command — the criterion
+   * is malformed text, not a violated requirement. Distinct from `not-runnable` (that one reached a
+   * shell and could not start its command) and from `fail` (that one ran and said no).
+   * `tasks/gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv`.
+   */
+  | "unparsable"
+  /**
    * REFUSED BEFORE EXECUTION by the criterion capability gate: the criterion is an ACTION, not a
    * reading, so no verdict about it can be obtained by running it (and re-running it forever is not
    * free). ⛔ Distinct from `not-runnable` — that one means the command WAS reached and could not
@@ -117,18 +131,23 @@ export interface AcceptanceVerdict {
  *
  * ⛔ Order matters. `timedOut` is checked before `code === null`, because a timeout ALSO reports
  * `code === null` (SIGKILL) — reading it as a spawn failure would misname the knob to turn.
+ * `unparsable` is checked first of all AND before the `code === null` branch: it too reports a
+ * null code (the criterion has no exit code of its own), and reading it as `spawn` would blame the
+ * instrument for text the criterion's own author wrote.
  */
 export function verdictFromAcceptance(r: AcceptanceResult): AcceptanceVerdict {
   if (r.ok) return { verdict: "pass", cause: null, reason: r.reason };
-  const cause: NotEvaluatedCause | null = r.timedOut
-    ? "timeout"
-    : r.code === null
-      ? "spawn"
-      : NOT_RUNNABLE_EXIT_CODES.has(r.code)
-        ? "not-runnable"
-        : r.code === 3
-          ? "declared"
-          : null;
+  const cause: NotEvaluatedCause | null = r.unparsable
+    ? "unparsable"
+    : r.timedOut
+      ? "timeout"
+      : r.code === null
+        ? "spawn"
+        : NOT_RUNNABLE_EXIT_CODES.has(r.code)
+          ? "not-runnable"
+          : r.code === 3
+            ? "declared"
+            : null;
   if (cause === null) return { verdict: "fail", cause: null, reason: r.reason };
   return {
     verdict: "not-evaluated",
@@ -287,6 +306,40 @@ export function withFailureOutput(
   return prefix + sep + body;
 }
 
+// ── a criterion the shell cannot PARSE never ran ────────────────────────────────────────────────
+// `tasks/gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv`. `spawnSync(shellCmd, {shell: true})`
+// hands the criterion to /bin/sh, which PARSES the text before executing any of it. A criterion
+// /bin/sh cannot parse (written in another language, a stray `(`, an unterminated quote) never
+// reaches a program; the shell reports its own parse failure with status 2. `verdictFromAcceptance`
+// then saw `code: 2` — an ordinary nonzero exit — and recorded `fail`: "this criterion is FALSE"
+// about a criterion that was never evaluated at all (hard rule 3b). Live evidence: AC-1069's
+// bare-JS criterion recorded `verdict:"fail"` 6/6 rounds with reason
+// `/bin/sh: 1: Syntax error: '(' unexpected`.
+//
+// ⛔ NOT fixed by reading status 2 as not-evaluated: `exit 2` and a failing `grep` ALSO exit 2 —
+// after really running. The exit code cannot tell those apart; `sh -n` can, because it PARSES
+// WITHOUT EXECUTING. So a run that came back nonzero is asked one extra question — "was this text
+// ever parseable?" — which keeps the passing path at one spawn (no added cost on a pass) and is
+// deterministic: no locale-dependent matching against the shell's error MESSAGE.
+//
+// Returns the shell's own diagnostic (folded to one line) when the criterion cannot be parsed,
+// else null. A check that cannot answer (no /bin/sh, its own spawn error/deadline) also returns
+// null: "the check did not run" must never be reported as "the criterion is unparsable" — that is
+// the mirror half of hard rule 3b, and it keeps today's mapping intact on such a host.
+function shellCannotParse(command: string, cwd: string, timeoutMs: number): string | null {
+  // cmd.exe has no parse-only mode ⇒ on win32 this check is NOT EVALUATED (null, i.e. the
+  // pre-existing mapping stands). Named explicitly rather than left as a silent no-op.
+  if (process.platform === "win32") return null;
+  const r = spawnSync("/bin/sh", ["-n", "-c", command], {
+    cwd,
+    timeout: timeoutMs,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (r.error || r.status === 0) return null;
+  return flattenOutput(String(r.stderr ?? "")) || `sh -n exited ${r.status}`;
+}
+
 /**
  * Run `command` in `cwd` under a `timeoutMs` deadline.
  *
@@ -354,8 +407,27 @@ export function runAcceptance({ command, cwd, timeoutMs = DEFAULT_ACCEPTANCE_TIM
       reason: `acceptance failed to spawn: ${r.error.message}`,
     };
   }
-  // Normal exit: status 0 passes, anything else fails.
+  // Normal exit: status 0 passes, anything else fails — UNLESS the shell never PARSED the
+  // criterion, in which case no verdict about the criterion exists to report (`shellCannotParse`).
   const ok = r.status === 0;
+  if (!ok) {
+    const parseError = shellCannotParse(shellCmd, cwd, timeoutMs);
+    if (parseError !== null) {
+      return {
+        ok: false,
+        // ⛔ `null`, not the shell's 2: the CRITERION has no exit code — reporting the shell's
+        // parse failure as the criterion's exit is what made this indistinguishable from `exit 2`.
+        code: null,
+        signal: null,
+        timedOut: false,
+        unparsable: true,
+        reason: `criterion not parseable by the shell — it never ran (sh -n: ${parseError})`.slice(
+          0,
+          FAILURE_REASON_MAX_CHARS,
+        ),
+      };
+    }
+  }
   return {
     ok,
     code: r.status,
@@ -389,6 +461,13 @@ export interface AcceptanceCaptureResult {
   timedOut: boolean;
   /** spawn-error message, or null */
   error: string | null;
+  /**
+   * true ⇔ the shell could not PARSE the command, so it never executed and `code` is `null`
+   * (`shellCannotParse`). The same distinction `AcceptanceResult.unparsable` carries, on the
+   * capture surface — a dry-run must not report "the criterion exited 2" about text that was
+   * never run. `tasks/gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv`.
+   */
+  unparsable: boolean;
 }
 
 /**
@@ -408,18 +487,24 @@ export function runAcceptanceCapture({ command, cwd, timeoutMs = DEFAULT_ACCEPTA
 
   // ETIMEDOUT first — the hanging-command branch, unambiguous.
   if (r.error && (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT") {
-    return { output: "", code: null, signal: null, timedOut: true, error: null };
+    return { output: "", code: null, signal: null, timedOut: true, error: null, unparsable: false };
   }
   // Any other spawn error (e.g. bad cwd / unrunnable shell).
   if (r.error) {
-    return { output: "", code: null, signal: null, timedOut: false, error: r.error.message };
+    return { output: "", code: null, signal: null, timedOut: false, error: r.error.message, unparsable: false };
   }
-  // Normal exit: capture combined stdout+stderr.
+  // Normal exit: capture combined stdout+stderr. A nonzero status is the shell's own parse
+  // failure, not the command's exit, when the text was never parseable (see `shellCannotParse`).
+  const output = `${r.stdout ?? ""}\n${r.stderr ?? ""}`;
+  if (r.status !== 0 && shellCannotParse(command, cwd, timeoutMs) !== null) {
+    return { output, code: null, signal: null, timedOut: false, error: null, unparsable: true };
+  }
   return {
-    output: `${r.stdout ?? ""}\n${r.stderr ?? ""}`,
+    output,
     code: r.status,
     signal: r.signal ?? null,
     timedOut: false,
     error: null,
+    unparsable: false,
   };
 }

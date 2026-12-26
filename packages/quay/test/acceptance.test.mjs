@@ -723,3 +723,61 @@ test("A3 [control]: an empty output is named explicitly, not left as a bare pref
   const reason = withFailureOutput("acceptance failed (exit 1)", { stdout: "", stderr: "" });
   assert.match(reason, /criterion wrote no output to stderr\/stdout/);
 });
+
+// ===========================================================================
+// E — gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv: a criterion /bin/sh cannot PARSE
+// never ran, so the acceptance GATE must not record it as a violated requirement (`fail`).
+// These are the TASK-gate write points (Phase C's workspace + real `quay gate`); the goal-entry
+// arms live in goal-gate-verdict-mapping.test.mjs.
+// ===========================================================================
+
+test("E1 [regression]: `quay gate` records not-evaluated (unparsable) for an unparsable criterion — never fail", () => {
+  const { workspaceRoot, tasksDir } = makeWorkspace("e1-unparsable");
+  const logFile = path.join(workspaceRoot, "g.jsonl");
+  runNative(["task", "create", "QENG2E", "--title", "unparsable criterion fixture", "--status", "todo"], tasksDir);
+  // `(` is a shell syntax error: /bin/sh aborts at parse time and executes nothing.
+  const edit = runQuay(["task", "edit", "QENG2E", "--acceptance", "printf '(' ; ("], workspaceRoot);
+  assert.equal(edit.status, 0, `edit failed: ${edit.stderr}`);
+
+  const gate = runQuay(["gate", "QENG2E", "--file", logFile], workspaceRoot);
+  // not-evaluated is NOT a pass — the gate CLI still exits nonzero, and the reason names the state
+  // in words (the task gate records the runner's own reason; the `not-evaluated (cause):` prefix is
+  // the goal paths' shape, so the cause token is asserted on the VERDICT field below).
+  assert.equal(gate.status, 1, `expected exit 1; got ${gate.status}, stdout=${gate.stdout}, stderr=${gate.stderr}`);
+  assert.match(gate.stdout, /criterion not parseable by the shell/);
+
+  const events = fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const ev = events[events.length - 1];
+  assert.equal(ev.gate, "acceptance");
+  assert.equal(ev.verdict, "not-evaluated", `the ledger recorded ${ev.verdict} — an unparsed criterion is not a false one`);
+  assert.match(ev.payload.reason, /criterion not parseable by the shell/);
+});
+
+test("E1 [negative control]: the SAME gate records `fail` for `exit 2` — which really ran", () => {
+  const { workspaceRoot, tasksDir } = makeWorkspace("e1-exit2");
+  const logFile = path.join(workspaceRoot, "g.jsonl");
+  runNative(["task", "create", "QENG2C", "--title", "real exit 2 fixture", "--status", "todo"], tasksDir);
+  const edit = runQuay(["task", "edit", "QENG2C", "--acceptance", "exit 2"], workspaceRoot);
+  assert.equal(edit.status, 0, `edit failed: ${edit.stderr}`);
+
+  const gate = runQuay(["gate", "QENG2C", "--file", logFile], workspaceRoot);
+  assert.equal(gate.status, 1);
+  const events = fs.readFileSync(logFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  const ev = events[events.length - 1];
+  assert.equal(ev.verdict, "fail", "`exit 2` after really running is a violated requirement, not an unparsable criterion");
+});
+
+test("E1 [dry-run]: dry-run says the shell cannot parse it, instead of mirroring a fabricated `exit 2`", () => {
+  const { workspaceRoot, tasksDir } = makeWorkspace("e1-dryrun");
+  const logFile = path.join(workspaceRoot, "g.jsonl");
+  runNative(["task", "create", "QENG2D", "--title", "unparsable dry-run fixture", "--status", "todo"], tasksDir);
+  const edit = runQuay(["task", "edit", "QENG2D", "--acceptance", "printf '(' ; ("], workspaceRoot);
+  assert.equal(edit.status, 0, `edit failed: ${edit.stderr}`);
+
+  const gate = runQuay(["gate", "--dry-run", "QENG2D", "--file", logFile], workspaceRoot);
+  assert.ok(gate.stdout.includes("the shell cannot parse this criterion"), `expected the parse-failure line, got: ${gate.stdout}`);
+  assert.doesNotMatch(gate.stdout, /dry-run: exit 2/, "the shell's parse status must not be reported as the criterion's exit");
+  assert.equal(gate.status, 1);
+  assert.equal(fs.existsSync(logFile), false, "dry-run appends no GateEvent");
+});
+

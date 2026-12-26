@@ -42,6 +42,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 import { QUAY_CLI, QUAY_NATIVE_CLI } from "./helpers/cli-entry.mjs";
 import {
+  runAcceptance,
   verdictFromAcceptance,
   verdictFromGateCheck,
 } from "../src/gate/shared/acceptance-runner.ts";
@@ -203,6 +204,40 @@ test("verdictFromAcceptance: the 3-valued mapping, cause by cause", () => {
   assert.equal(failed.reason, "acceptance failed (exit 1)", "a fail's reason is passed through unchanged");
   // the cause travels WITH the reason — a reader grepping the ledger for `not-runnable` finds it
   assert.match(verdictFromAcceptance(res({ code: 127, reason: "acceptance failed (exit 127)" })).reason, /not-runnable/);
+  // gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv: the shell could not PARSE the criterion ⇒
+  // nothing ran ⇒ there is no criterion verdict. Reported through the FLAG (a parse failure and
+  // `exit 2` both report status 2 — the number cannot carry it) and mapped before the null-code
+  // branch, since an unparsed criterion has no exit code of its own.
+  const unparsable = verdictFromAcceptance(
+    res({ code: null, unparsable: true, reason: "criterion not parseable by the shell — it never ran (sh -n: …)" }),
+  );
+  assert.equal(unparsable.verdict, "not-evaluated");
+  assert.equal(unparsable.cause, "unparsable");
+  assert.match(unparsable.reason, /^not-evaluated \(unparsable\): /);
+  // ⛔ The negative control for the fix itself: a criterion that really RAN and exited 2 is a
+  // genuine `fail` — a fix that mapped every status-2 to not-evaluated would swallow it.
+  assert.equal(verdictFromAcceptance(res({ code: 2, reason: "acceptance failed (exit 2)" })).verdict, "fail");
+});
+
+test("runAcceptance: an unparsable criterion never ran (not-evaluated); `exit 2` after really running stays fail", () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "quay-unparsable-"));
+  cleanups.push(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  // `(` is a shell syntax error — /bin/sh aborts at PARSE time and executes nothing.
+  const u = runAcceptance({ command: "printf '(' ; (", cwd, timeoutMs: 5000 });
+  assert.equal(u.ok, false);
+  assert.equal(u.unparsable, true);
+  assert.equal(u.code, null, "the criterion has no exit code of its own — the shell's 2 is not it");
+  assert.match(u.reason, /not parseable|never ran/);
+  const uv = verdictFromAcceptance(u);
+  assert.equal(uv.verdict, "not-evaluated");
+  assert.equal(uv.cause, "unparsable");
+  // NEGATIVE CONTROL, the arms the fix must NOT swallow: these exit 2 AFTER running.
+  for (const command of ["exit 2", "grep -q needle /nonexistent-file-for-unparsable-arm"]) {
+    const c = runAcceptance({ command, cwd, timeoutMs: 5000 });
+    assert.equal(c.code, 2, command);
+    assert.ok(c.unparsable !== true, `⛔ \`${command}\` is parseable — it must not be reported unparsable`);
+    assert.equal(verdictFromAcceptance(c).verdict, "fail", command);
+  }
 });
 
 test("verdictFromGateCheck: an already-resolved kind wins; a boolean-only check maps ok → pass/fail", () => {
@@ -238,6 +273,12 @@ const CASES = [
   { label: "exit 3 (declared NOT-EVALUATED)", criterion: 'echo "NOT-EVALUATED: carrier absent" >&2; exit 3', verdict: "not-evaluated", cause: "declared", cliExit: 1 },
   { label: "killed at the deadline", criterion: "sleep 30; exit 0", verdict: "not-evaluated", cause: "timeout", cliExit: 1, timeoutMs: 1200 },
   { label: "unrunnable command (127)", criterion: "./scripts/no-such-script-exists.sh", verdict: "not-evaluated", cause: "not-runnable", cliExit: 1 },
+  // gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv — a criterion /bin/sh cannot PARSE never
+  // ran; recording it as `fail` asserted "this criterion is false" about text that was never
+  // executed (the live AC-1069 case: 6/6 rounds `fail`, `/bin/sh: 1: Syntax error: '(' unexpected`).
+  { label: "unparsable criterion (shell parse error)", criterion: "printf '(' ; (", verdict: "not-evaluated", cause: "unparsable", cliExit: 1 },
+  // …and the discrimination arm at the SAME level: exit 2 after REALLY RUNNING is still `fail`.
+  { label: "exit 2 after really running", criterion: "exit 2", verdict: "fail", cause: null, cliExit: 1 },
 ];
 
 for (const c of CASES) {
