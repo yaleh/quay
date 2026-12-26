@@ -103,3 +103,11 @@ d359293d5 goal927 bind: an empty round directory is its OWN not-evaluated state
 - goals/AC-1069-goal-927-退出条件点名的-ac-集合必须进入在域并各自由一次真实判据运行达成-子任务-done-与分支合并不能替.md
 - goals/AC-1070-五臂证据矩阵的同轮同身份绑定与-实现先于运行-次序由单一判据判定.md
 - tasks/gap-goal927-branch-model-acceptance-carrier.md
+
+## Blocker
+
+**2026-12-26T07:55:35.874Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：56ba7a3f-14e9-4dbe-b1c6-a97299df92dc
