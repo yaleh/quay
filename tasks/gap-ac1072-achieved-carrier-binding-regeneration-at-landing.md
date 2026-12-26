@@ -94,8 +94,8 @@ AC-1072 的判据要求 achieved 必须由**在当前被判定树里仍通过**�
 
 ### 暗轴（ADR-007）
 
-- `L_D archguard: new_package_edges=0`（本落地未新增模块/包依赖边：`parseFrontmatterCompletely` 取自**既有的** `./task-schema.ts` import 面，该文件此前已 import 同文件的 `fetchTaskStatusAtRef`；新增行不 spawn 任何 git 子进程，见 AC2）。该轴的 archguard 面板读数本轮未在改动后的树上重跑（`archguard_analyze` 未对 worktree 运行，`.archguard/query` 无数据），故 ⛔ 不声称 L_D 面板值已刷新。
-- `L_G`：该轴仍暗,理由:本落地只在既有 fan-in 编排里加一个纯判定函数与一条 trace 步，不移动任何职责到别的包、不改包分层，且未在改动后的树上取到 L_G 面板读数。
+- L_D archguard: new_package_edges=0 —— 本落地未新增模块/包依赖边：`parseFrontmatterCompletely` 取自**既有的** `./task-schema.ts` import 面（该文件此前已 import 同文件的 `fetchTaskStatusAtRef`），新增行不 spawn 任何 git 子进程（见 AC2）。⚠️ 该轴的 archguard 面板读数本轮未在改动后的树上重跑（`archguard_analyze` 未对 worktree 运行，`.archguard/query` 无数据），故 ⛔ 不声称面板值已刷新。
+- L_G：该轴仍暗,理由:本落地只在既有 fan-in 编排里加一个纯判定函数与一条 trace 步，不移动任何职责到别的包、不改包分层，且未在改动后的树上取到 L_G 面板读数。
 
 ### AC1 起点读数（求值根 `/data/home/yale/work/quay-worktrees/goal-GOAL-927`）
 
@@ -167,7 +167,7 @@ $ collectAchievedCarrierDeclarations(<goal 求值根>, "GOAL-927")
                 "packages/quay/src/init.ts","scripts/analysis/goal927-branch-model-acceptance.mjs"]}],"unreadable":[]}
 ```
 
-**真实踏地的按名读数**（同一对真实输入，判定函数逐字为落地步所用）——用真实历史落地 `d359293d5` 的真实 delta 跑：
+**真实数据的按名读数**（同一对真实输入，判定函数逐字为落地步所用）——用真实历史落地 `d359293d5` 的真实 delta 跑：
 
 ```
 READING: {"state":"moved",
