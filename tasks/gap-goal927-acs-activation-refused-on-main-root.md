@@ -3,7 +3,7 @@ id: gap-goal927-acs-activation-refused-on-main-root
 title: GOAL-927 充分性 insufficient 的根因不在 AC 文本：五条具名 AC
   每轮被激活闸以「主检出缺载体」拒绝（同一判据的载体只存在于判据 worktree）⇒ 提 option (a) 新增
   AC-1066（闭集可判定性判据，今日红）；⛔ 不写 goal store、⛔ 不翻任何状态
-status: needs-human
+status: superseded
 labels:
   - gap
   - goal-sufficiency
@@ -11,8 +11,15 @@ labels:
 parent: null
 children: []
 extra:
-  schema: execution
   goal: GOAL-927
+  schema: execution
+  superseded: true
+  superseded_at: 2026-12-26
+  superseded_by:
+    - AC-1066
+    - gap-goal927-branch-model-acceptance-carrier
+  superseded_reason: 已采纳：创建 AC-1066（draft，GOAL-927，activation root）。载体任务 =
+    gap-goal927-branch-model-acceptance-carrier。
 ---
 **type:** proposal
 
