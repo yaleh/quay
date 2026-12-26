@@ -2,7 +2,7 @@
 id: gap-ac1065-criterion-shell-unrunnable-same-semantics
 title: 'AC-1065 自身判据在验收执行面不可运行（35/35 次 exit 2 `Syntax error: "("
   unexpected`）：落成逐字同语义的 shell 可执行判据，并把验证器改成走同一条 /bin/sh 路径'
-status: ready
+status: done
 labels:
   - gap
   - defect
