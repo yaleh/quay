@@ -37,3 +37,4 @@ extra:
 - goals/AC-1044-*.md
 - goals/AC-1042-*.md
 - goals/AC-1057-*.md
+- tasks/gap-goal-supersede-mirror-and-gate-population.md
