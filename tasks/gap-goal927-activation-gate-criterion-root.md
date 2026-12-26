@@ -225,12 +225,7 @@ stderr=UNMET: 1 of 5 AC(s) named in GOAL-927 exit conditions are still draft, so
 
 ## Blocker
 
-**2026-12-26 续做轮——实现已完成（AC1/AC2/AC3/AC6 已勾），AC4/AC5 被一个不属本任务 `## Touches` 的机制挡住**
+**2026-12-26T09:50:33.393Z — worker 未落地（exited-not-landed）**
 
-- **已成立的部分**（读数 10/11/12）：激活闸与 goal gate 的 criterion 树推导已单一（`mainRoot` → `criterionCwdFor`，P6 与 P6b 共用同一个值，判定器也在判据树里 spawn）；单测 108/108、AC-967 回归 9/9、限定套件 213/213、`registry-bare-filename-scan` exit 0、anti-drift 2/2 文件都在 Touches 内。
-- **AC4 未满足（4/5）**：AC-1052 / AC-1054 / AC-1055 / AC-1056 已 `active`；**AC-1053 在 7 次真实写面尝试里 7 次被 P6b 判 `criterion vacuous`**（读数 13）。这不是「树没修对」，也不是判定器噪声：`--arm init` 只有 **4** 个场景，而 AC-1053 的 `expect` 点名 dry-run / strict-ancestor FF / collision-adoption / 无关 tracked-untracked-staged 材料保全 / init skill 如实报未完成 —— 这些项在 init 臂里**一个场景都没有**（读数 14）⇒ 判据可以在 `expect` 为假时仍 exit 0 ⇒ `vacuous` 是**正确**读数。`--force` 会把它变成恒绿 stub（本任务 Proposal/AC4/AC6 已明确禁止）。
-- **AC5 未满足**：AC-1066 判据 ⇒ `exit=1`、`draftCount:1`（唯一 draft = AC-1053）（读数 16）。
-- **要谁做什么（二选一，均需人/manager 裁定，且都不在本任务 Touches）**：
-  1. **扩量具**：让 `--arm init` 真正覆盖上面那些 `expect` 项（metre/fixtures 的 owner = `gap-goal927-branch-model-acceptance-carrier`，其 Touches 含 `scripts/analysis/goal927-branch-model-acceptance.mjs` 与 `goal927-branch-model-fixtures.mjs`）；
-  2. **重定范围**：把 AC-1053 的 `expect` 收到 init 臂今天真正测量的东西（改 expect 需裁定；⛔ 执行者不得自行放宽）。
-- **本任务剩下的事**：上述二选一落地后，重跑读数 13 的同一条命令与读数 16 的判据，勾 AC4/AC5 即可——实现、单元臂与门都不需要再动。⛔ 在此之前不 `--force`、不改 criterion/expect、不改任何 AC 记录。
+- 未落地原因：AC 未全勾（checked 4/6，剩余未勾 2）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
