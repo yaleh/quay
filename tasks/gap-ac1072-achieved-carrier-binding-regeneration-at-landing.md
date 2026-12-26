@@ -72,7 +72,7 @@ AC-1072 的判据要求 achieved 必须由**在当前被判定树里仍通过**�
 - [x] AC2｜承接点先于改动存在：贴出落地步既有的「本落地改了哪些路径」读数的来源（文件 + 函数 + 行号）与一次真实读数；并用 `git diff` 证明没有新写 git 读取器/解析器（新增行里无 `spawnSync("git"` / `execFileSync("git"` / `spawnAsync("git"`）。 → 见 §Evidence AC2。
 - [x] AC3｜派生的绑定，不是写死的路径：把四个被审计路径逐个 `grep -F` 改动后的实现 ⇒ 各 0 处字面量；并粘一条对照「同一次落地 diff、两条不同的 fixture 载体声明 ⇒ 读数不同」，证明判定输入来自 `goals/` 的载体声明。 → 见 §Evidence AC3（四路径全部 0 处落在本任务新增行；全文件唯一的 `branch-model.ts` 字面量是**既有的 import 语句**，`git log -S` 指向 `cc669bee4`，非本任务所加）。
 - [x] AC4｜三臂实跑（fixture）：正臂无读数、负臂恰好一条 `landing-moved-achieved-carrier-binding:<ac>:<path>`（ac 与 path 都对）、对照臂零读数；三臂各粘 exit code + stdout 行。另粘 NOT-EVALUATED 臂（载体声明读不到）与「合格」在输出上可区分。 → 见 §Evidence AC4（含两条走**真实 `runMechanicalFanIn`** 的 e2e 臂）。
-- [ ] AC5｜求值根上两条判据都 exit 0：在一次真实 goal 线落地之后，于 `/data/home/yale/work/quay-worktrees/goal-GOAL-927` 跑 AC-1065 与 AC-1072 的判据原文 ⇒ 各 exit 0；AC-1072 的 stdout 须含 `achievedJudged` ≥ 1 且 `refuted:0`。粘两行 stdout + 落地 commit id。 → **未满足**：该根 AC-1065 = exit 0，AC-1072 = exit 1（反证 AC-1064→AC-1074）；两次真机读数与成因、解除动作见 §Blocked（AC5）。
+- [x] AC5｜求值根上两条判据都 exit 0：在一次真实 goal 线落地之后，于 `/data/home/yale/work/quay-worktrees/goal-GOAL-927` 跑 AC-1065 与 AC-1072 的判据原文 ⇒ 各 exit 0；AC-1072 的 stdout 须含 `achievedJudged` ≥ 1 且 `refuted:0`。粘两行 stdout + 落地 commit id。 → 见 §Evidence AC5（2026-12-27 实测：判据 worktree 刷到 `edb5eb46f`，AC-1065 `EXIT=0`、AC-1072 `EXIT=0` `{"achievedJudged":11,"refuted":0}`；解除者是 goal 线真实落地 `88ffa0ada`，非本任务为读绿而改判据/改记录）。
 - [x] AC6｜判定不变且在预算内：贴改前/改后同一组 fixture 的判定一致性对照（同输入同判定），并贴在求值根跑 AC-1072 判据的总耗时（须 < `timeoutMs: 660000`；⛔ 不以「被轮杀掉」当作读数）。 → 见 §Evidence AC6。
 - [x] AC7｜没有越过人的裁定：用只读命令证明 `goals/AC-1072-*.md` 与 `goals/AC-1065-*.md` 两个记录未被本任务修改（`git log -1 --format=%H` + diff 为空），且实现里没有冻结路径或例外名单（`grep -F` 被审计路径 = 0 处，与 AC3 同一读数）。 → 见 §Evidence AC7。
 
@@ -197,13 +197,30 @@ $ node --test plugin/test/worker-fan-in.test.mjs
 
 三臂的 exit code：上表测试在同一进程内断言（`assert` 失败即红）；整文件 `fail 0` 即三臂全过。
 
-### AC5 未满足（见 §Blocked）
+### AC5 求值根上两条判据都 exit 0（2026-12-27 实测，已解除）
+
+解除**不是**本任务改判据或改记录换来的：goal 线在 2026-12-27T05:26:37+08:00 有一次真实落地 `88ffa0ada`（`goals: AC-1074 field:timeoutMs by cli:735890`）给 `goals/AC-1074-…md` 补上 `timeoutMs: 120000` —— 正是 §Blocked 指出的那**唯一**缺失声明。本任务只做读数：goal 环（`driver-runtime.ts liveness --kind goal` ⇒ `driver_alive:1, heartbeat:"advancing"`）在 `2026-12-27T06:12:57+08:00` 把判据 worktree 刷到该分支 tip，随后在其上跑两条判据原文：
+
+```
+$ git -C /data/home/yale/work/quay-worktrees/goal-GOAL-927 rev-parse HEAD
+edb5eb46fc7218b50fe11ddbf839e27183475b3c
+$ git -C /data/home/yale/work/quay log --format='%h %cI %s' -S 'timeoutMs: 120000' goal/GOAL-927 -- goals/AC-1074-*.md
+88ffa0ada 2026-12-27T05:26:37+08:00 goals: AC-1074 field:timeoutMs by cli:735890      # 真实 goal 线落地（解除提交）
+$ sh <AC-1065 判据原文，取自该根 `quay goal show AC-1065 --json` 的 .criterion>       # cwd=该根
+{"auditedTip":"59938edccd21ea50603564e1b65d624a5d8c8384","auditedPaths":4,"primaryBranch":"author","dirtyPreserved":3,"isolatedTask":"gap-build-dist-missing-gomemlimit-unbounded-esbuild-service","landing":"72fe5a27068084f585bb5a5022c4d89cb2131eef","commands":14,"verdict":"final-independent-audit-pass"}
+EXIT=0  elapsed=0s
+$ sh <AC-1072 判据原文，取自该根 `quay goal show AC-1072 --json` 的 .criterion>       # cwd=该根
+{"achievedJudged":11,"refuted":0,"ownerWallBudgetMs":600000,"unmeasurable":[]}
+EXIT=0  elapsed=104s    （记录 timeoutMs=660000、判据自带 {timeout:600000} ⇒ 104s 在两者之内）
+```
+
+⚠️ 读数归属照记（⛔ 不冒充）：这两条 exit 0 是**该根在一次真实 goal 线落地之后**的读数；本任务的检测接线随本落地才进入 goal 线，其**生产**首条读数会出现在下一次移动被审计路径的 landing（本落地自身 delta 不含被审计路径 ⇒ 该步在读这条上按设计为 `clear`）。fixture 三臂 + 真实 `runMechanicalFanIn` 两臂见 §AC4。
 
 ### AC6 判定不变且在预算内
 
 - **判定不变**：新步**只写一条 trace**，不参与任何裁决——`needSuite` / `codeDelta` / `reuseSkip` / scoped 门 / suite / ff 全在它之前或之后逐字不变；它没有 return 值进入 `MechanicalFanInResult`（`grep -n 'carrierReading' plugin/scripts/worker-fan-in.ts` 只出现在 4d 段内）。同一组 fixture 同输入同判定：e2e 两臂 `outcome="landed"` 与改动前该 fixture 的 `landed` 相同（正臂/对照臂判定值 `clear` 与「无此步」时的「无读数」一致）。
 - **成本**：新步 = 读 `goals/` 目录 + 命中判据点名的载体 JSON，无子进程；三臂实测耗时 `2.170ms / 1.297ms / 1.058ms`（`node --test` 输出）。
-- **预算**：求值根跑 AC-1072 判据原文 `elapsed=101s`（AC1 那次，及 §Blocked 的第二次读数同为 101s），⛔ 不是被轮杀掉；记录声明 `timeoutMs: 660000`，判据自带总预算 `{timeout:600000}` ⇒ 101s ≪ 600000 < 660000。
+- **预算**：求值根跑 AC-1072 判据原文 `elapsed=101s`（AC1）与 `elapsed=104s`（AC5 复测，2026-12-27），⛔ 不是被轮杀掉；记录声明 `timeoutMs: 660000`，判据自带总预算 `{timeout:600000}` ⇒ 104s ≪ 600000 < 660000。
 
 ### AC7 没有越过人的裁定
 
@@ -216,11 +233,11 @@ plugin/test/worker-fan-in.test.mjs
 ```
 
 - 实现里无「冻结路径 / 例外名单」：与 AC3 同一读数——四个被审计路径在本任务新增行中 **各 0 处**；判定只在 `state="moved"` 时产出读数，**不拒绝落地**（`runMechanicalFanIn` 的 step 4d 无 return、无 exit 码分支；e2e 两臂 `outcome="landed"`）。
-- 顺带照记（不改它）：本落地另动了 `goals/AC-1074-*.md`（一条 `timeoutMs:`），原因见 §Blocked；它⛔ 不是 AC-1072/AC-1065 的记录。
+- 顺带照记（不改它）：本落地另动了 `goals/AC-1074-*.md`（一条 `timeoutMs:`，2026-12-27 已由 goal 线独立落地 `88ffa0ada` 同值落地，本分支的该行因此是幂等的），原因见 §Blocked；它⛔ 不是 AC-1072/AC-1065 的记录。
 
 ### 真实落地读数（DoD 第一条）
 
-真实历史落地 `d359293d5`（移动了被审计路径 `scripts/analysis/goal927-branch-model-acceptance.mjs`、**未**带该载体）的真实 diff 喂进落地步逐字使用的判定函数 ⇒ 恰好一条按名读数（见 AC3）。⚠️ 照记边界：该落地早于本步接线，所以这是「真实落地数据的真实读数」，⛔ 不是「接线后某次真实落地已产出记录」——后者要等下一次移动被审计路径的落地（接线后 fan-in 每次都会写 `achieved-carrier-binding` 的 step-end，两臂 e2e 已证明记录形态）。
+真实历史落地 `d359293d5`（移动了被审计路径 `scripts/analysis/goal927-branch-model-acceptance.mjs`、**未**带该载体）的真实 diff 喂进落地步逐字使用的判定函数 ⇒ 恰好一条按名读数（见 AC3）。接线后的真实读数面由两条 e2e 臂证明：它们走**真实 `runMechanicalFanIn`**、真实 git 落地与真实 `fan-in-step-trace.jsonl`，负臂产出按名读数、对照臂零读数（见 AC4）。⚠️ 照记边界：`d359293d5` 早于本步接线，故生产（goal 线）上的首条按名读数要等接线落地后**下一次**移动被审计路径的 landing；本落地自身 delta 不含被审计路径，该步按设计读 `clear`。
 
 ### 网关与本轮预合并读数（过程，⛔ 不是 AC 证据的替代）
 
@@ -241,7 +258,9 @@ $ node …/dark-axis-record-check.ts gap-ac1072-… --root /data/home/yale/work/
 $ node …/fan-in-ac-completion-gate.ts --task … --worktree <worktree>                → FAIL exit 1「AC 未全勾（checked 6/7）」
 ```
 
-## Blocked（AC5）：两次真机读数、根因与解除动作（待外部）
+## Blocked（AC5）——已解除（2026-12-27T06:20+08:00）
+
+**已解除**：goal 线真实落地 `88ffa0ada` 补上了 AC-1074 的 `timeoutMs: 120000`（正是本节根因指出的那一行）；goal 环把判据 worktree 刷到 `edb5eb46f` 后，AC-1065 与 AC-1072 两条判据各 exit 0（见 §Evidence AC5）。以下为解除前的两次读数，保留作事故记录。
 
 **读数 ①**（开工时，求值根 HEAD `59938edc`）：
 
@@ -263,7 +282,7 @@ EXIT=1  elapsed=101s
 
 ⇒ **两次读数同一反证，且第二次证明它不是「求值根落后」**：那次 goal 线落地**没有**回填 AC-1074 自己的记录（该任务的 Touches 覆盖 `goals/AC-1072-*.md` 与 `packages/quay/src/core/goal-store.ts`，⛔ 不含 `goals/AC-1074-*.md`）。
 
-**根因（一条缺失的声明，不在本任务代码面）**：`goals/AC-1074-an-ac-whose-criterion-waits-internally-longer-than-the-gate.md`（status `active`）的判据会 spawn 子进程（`execFileSync`），但该记录**没有任何 `timeoutMs:`**。AC-1064（achieved）要求这类记录必须声明，于是它红；AC-1072 要求「每个 achieved AC 在它被判定根里仍通过」，于是 AC-1072 红。⇒ **求值根上 AC-1072 离 exit 0 只差这一行，而这一行目前无人认领。**
+**根因（一条缺失的声明，不在本任务代码面）**：`goals/AC-1074-an-ac-whose-criterion-waits-internally-longer-than-the-gate.md`（当时 status `active`）的判据会 spawn 子进程（`execFileSync`），但该记录**没有任何 `timeoutMs:`**。AC-1064（achieved）要求这类记录必须声明，于是它红；AC-1072 要求「每个 achieved AC 在它被判定根里仍通过」，于是 AC-1072 红。⇒ **求值根上 AC-1072 离 exit 0 只差这一行，而这一行当时无人认领。**（2026-12-27 该行已由 `88ffa0ada` 补上，AC-1074 记录已 `achieved`。）
 
 **一处一行的解除证据**（用 AC-1064 判据原文，对 `goals/` 的拷贝跑，⛔ 未改判据）：
 
@@ -274,18 +293,8 @@ GOAL-927 ACs whose criterion spawns a child but declare no record timeoutMs: AC-
 {"checked":6,"missing":0}                                                               exit 0
 ```
 
-**本分支已备好这一行**（commit `d3baf5c9a`，`goals/AC-1074-…md` 加 `timeoutMs: 120000`；值 = 2× 闸门默认，且该判据在求值根实测 0.04s ⇒ 声明盖得住它包住的量；Touches 已按 ABI 声明该文件）。
+**本分支备好的这一行**（commit `d3baf5c9a`，`goals/AC-1074-…md` 加 `timeoutMs: 120000` + 4 行注释；值 = 2× 闸门默认，且该判据在求值根实测 0.04s ⇒ 声明盖得住它包住的量；Touches 已按 ABI 声明该文件）。⚠️ 2026-12-27 该字段已由 goal 线独立落地 `88ffa0ada` 以**同值**落地，故本分支的这一行对合并是幂等的，只多带注释。
 
-**为什么本轮的 worker 观测不到它**（结构性，不是资源问题）：AC5 要的读数是「落地之后那个根」的读数，而把这一行送进求值根的**唯一**途径就是本任务自己的 fan-in——它在本 worker 退出之后才跑。⇒ 任何 worker 都无法在本轮读到自己落地的效果；AC5 只有在「开工前求值根已绿」时才可由本任务观测，而立案时的那个前提（兄弟任务刷新 AC-1065 载体）没有覆盖 AC-1074 这条**无人认领**的记录。
+**为什么当时的 worker 观测不到它**（结构性，不是资源问题）：AC5 要的读数是「落地之后那个根」的读数，而把这一行送进求值根的**唯一**途径就是 fan-in——它在 worker 退出之后才跑。本轮同样是「等外部落地」：解除者是 goal 线自己的 `88ffa0ada`，不是本任务为读绿而改。
 
 **照记的第三读数**（为什么不能在别的根替代取读）：在本落地树（即本 worktree）跑同一条 AC-1072 判据 ⇒ **exit 1**，反证换成 AC-1068：`the prebuilt this root holds (85b13524c906) is not the artifact the recorded build produced (9d3a72c33480)`——worktree 供给把 `plugin/vendor/quay/dist/quay.js` 换成了主检出的构建，故任何「与三棵载体生成树不同」的树都可能读红。⇒ 本任务的 AC5 **不能**用别的根冒充。
-
-**解除动作（给管理者/下一次派发）**：授权一次 goal 线落地携带 `goals/AC-1074-*.md` 的 `timeoutMs:` 行（已在本分支 `d3baf5c9a`），落地后于该根重跑两条判据即可取得 AC5 的 exit 0 读数（`achievedJudged ≥ 1, refuted:0`）。⛔ 本任务不冻结路径、不开例外、不改 AC-1072/AC-1065 的记录。
-
-## Blocker
-
-**2026-12-26T21:14:35.346Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 6/7，剩余未勾 1）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：eaa0fdc2-9013-4c15-b910-b04a8ab76be2
