@@ -3,7 +3,7 @@ id: AC-1073
 title: A shell-unparseable ACTIVE criterion must be recorded by the goal gate as
   non-definitive, and the guard must read the canonical store — today AC-1071
   reads pass while AC-1069 is scored fail on a shell syntax error
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: "node -e 'const
@@ -83,6 +83,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-26T22:59:32.049Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 supersedes:
   - AC-1071
 fidelity:
