@@ -98,7 +98,7 @@ M	scripts/analysis/goal927-branch-model-acceptance.mjs      # 该树差里唯一
 
 ## Touches
 
-- docs/evidence/goal927/shipped-entry.json
-- docs/evidence/goal927/shipped-entry.md
-- plugin/test/goal927-shipped-branch-model.test.mjs
+- docs/evidence/goal927/shipped-entry.json (new)
+- docs/evidence/goal927/shipped-entry.md (new)
+- plugin/test/goal927-shipped-branch-model.test.mjs (new)
 - tasks/gap-goal927-ac1068-evidence-stale-after-carrier-merge.md
