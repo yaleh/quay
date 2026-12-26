@@ -9,7 +9,8 @@ labels:
   - defect
 parent: null
 children: []
-extra: {}
+extra:
+  schema: execution
 goal_ac: AC-1074
 ---
 **type:** execution
