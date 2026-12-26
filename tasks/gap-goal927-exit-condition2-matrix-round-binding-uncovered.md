@@ -3,7 +3,7 @@ id: gap-goal927-exit-condition2-matrix-round-binding-uncovered
 title: GOAL-927 充分性 insufficient（机械层：在域 AC 集合为空）：退出条件第二句「完整矩阵 + 同轮同身份绑定 +
   实现先于运行」无任何 AC 承接 ⇒ 提 option (a) 新增 AC-1057（draft，criterion `--bind`），⛔ 不写 goal
   store、⛔ 不翻任何 GOAL/AC 状态
-status: needs-human
+status: superseded
 labels:
   - gap
   - goal-sufficiency
@@ -13,6 +13,14 @@ children: []
 extra:
   schema: execution
   goal: GOAL-927
+  superseded: true
+  superseded_at: 2026-12-26
+  superseded_reason: 已采纳：候选 AC-1057 现为 superseded，换 id 创建
+    AC-1070（draft，GOAL-927，--bind 判据）。载体任务 =
+    gap-goal927-branch-model-acceptance-carrier。
+  superseded_by:
+    - AC-1070
+    - gap-goal927-branch-model-acceptance-carrier
 ---
 **type:** proposal
 
