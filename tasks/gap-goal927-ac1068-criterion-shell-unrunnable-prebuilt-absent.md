@@ -96,13 +96,13 @@ AC-1068 没有任何任务用顶层 `goal_ac:` 认领（`grep -rn "goal_ac" task
 
 ## AC
 
-- [ ] AC1｜判据在 gate 的 shell 载体上可运行，且改动是纯传输：`node --experimental-strip-types packages/quay/bin/quay.ts goal show AC-1068 --json | jq -r .criterion` 以 `node -e '` 开头、以 `'` 结尾；抽出载荷的 sha256 与改前 body 的 sha256 相等（两个都贴）；同一 criterion 在判据 worktree 经 `sh -c` ⇒ exit 3、输出含 `NOT-EVALUATED:`、不含 `Syntax error`（贴两行：改前 exit 2 + 报错、改后 exit 3 + 首句）。
-- [ ] AC2｜静态半边按调用位置重算（不是既有断言）：贴去注释 / 去字符串后的计数 `producer buildCallLines=7 / insideStage=7 / outside=0`、`meter=0`、`test=0`，并贴 `grep -c "function stageBuild"` 的结构计数 = 1。
-- [ ] AC3｜真实独立 build 的产物身份唯一：`node scripts/analysis/goal927-shipped-flow.mjs --all` exit 0（贴六段 stage 行）；三处 sha256 相等（`sha256sum plugin/vendor/quay/dist/quay.js`、`sha256sum packages/quay/dist/quay.js`、evidence `identity.build.core.sha256`）；`noNestedBuild.rebuiltByBuildStage / unchangedAfterBuild / mtimeUnchangedAfterBuild` 三键皆 true（贴 JSON 片段）。
-- [ ] AC4｜证据不陈旧：把 evidence `generatedAt` 与同树 `git log -1 --format=%cI -- scripts/analysis/goal927-shipped-flow.mjs scripts/analysis/goal927-branch-model-acceptance.mjs plugin/test/goal927-shipped-branch-model.test.mjs` 并排贴，前者严格晚于后者；且证据那次提交的 `git show --name-only --format=` 里上述三条路径出现 0 次。
-- [ ] AC5｜三态各有实测（不是推断）：exit 0 一行；exit 1 三条（消费者 build 注入 / prebuilt 改 1 字节 / 证据 `generatedAt` 早于一条载体提交）各贴 exit code 与 `UNMET:` 首句；exit 3 两条（prebuilt 缺失 / 载体文件缺失）各贴 exit code 与 `NOT-EVALUATED:` 首句；每个负臂后 `restored? YES` 并贴恢复后的 sha256（或 `git status --porcelain` 空）。
-- [ ] AC6｜同族冻结断言重绑后仍 era-bound：`plugin/test/goal927-shipped-branch-model.test.mjs` 里对 `identity.code.head` 处 meter blob 的断言与新 head 上实测值一致（由 2 改 3），`missingPrebuilt.exit` 期望值随之改为该实测值；`node scripts/test.sh --for-task gap-goal927-ac1068-criterion-shell-unrunnable-prebuilt-absent` 贴 0 fail 与退出码。
-- [ ] AC7｜交付物在对的根上：`sha256sum /home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js` == AC3 的产物 sha（贴两行）；并贴 `git -C /home/yale/work/quay-worktrees/goal-GOAL-927 check-ignore -v plugin/vendor/quay/dist/quay.js` ⇒ `.gitignore:4:dist/`（证明它靠 ignored 存活，而不是靠未提交的跟踪改动）。
+- [x] AC1｜判据在 gate 的 shell 载体上可运行，且改动是纯传输：`node --experimental-strip-types packages/quay/bin/quay.ts goal show AC-1068 --json | jq -r .criterion` 以 `node -e '` 开头、以 `'` 结尾；抽出载荷的 sha256 与改前 body 的 sha256 相等（两个都贴）；同一 criterion 在判据 worktree 经 `sh -c` ⇒ exit 3、输出含 `NOT-EVALUATED:`、不含 `Syntax error`（贴两行：改前 exit 2 + 报错、改后 exit 3 + 首句）。
+- [x] AC2｜静态半边按调用位置重算（不是既有断言）：贴去注释 / 去字符串后的计数 `producer buildCallLines=7 / insideStage=7 / outside=0`、`meter=0`、`test=0`，并贴 `grep -c "function stageBuild"` 的结构计数 = 1。
+- [x] AC3｜真实独立 build 的产物身份唯一：`node scripts/analysis/goal927-shipped-flow.mjs --all` exit 0（贴六段 stage 行）；三处 sha256 相等（`sha256sum plugin/vendor/quay/dist/quay.js`、`sha256sum packages/quay/dist/quay.js`、evidence `identity.build.core.sha256`）；`noNestedBuild.rebuiltByBuildStage / unchangedAfterBuild / mtimeUnchangedAfterBuild` 三键皆 true（贴 JSON 片段）。
+- [x] AC4｜证据不陈旧：把 evidence `generatedAt` 与同树 `git log -1 --format=%cI -- scripts/analysis/goal927-shipped-flow.mjs scripts/analysis/goal927-branch-model-acceptance.mjs plugin/test/goal927-shipped-branch-model.test.mjs` 并排贴，前者严格晚于后者；且证据那次提交的 `git show --name-only --format=` 里上述三条路径出现 0 次。
+- [x] AC5｜三态各有实测（不是推断）：exit 0 一行；exit 1 三条（消费者 build 注入 / prebuilt 改 1 字节 / 证据 `generatedAt` 早于一条载体提交）各贴 exit code 与 `UNMET:` 首句；exit 3 两条（prebuilt 缺失 / 载体文件缺失）各贴 exit code 与 `NOT-EVALUATED:` 首句；每个负臂后 `restored? YES` 并贴恢复后的 sha256（或 `git status --porcelain` 空）。
+- [x] AC6｜同族冻结断言重绑后仍 era-bound：`plugin/test/goal927-shipped-branch-model.test.mjs` 里对 `identity.code.head` 处 meter blob 的断言与新 head 上实测值一致（由 2 改 3），`missingPrebuilt.exit` 期望值随之改为该实测值；`node scripts/test.sh --for-task gap-goal927-ac1068-criterion-shell-unrunnable-prebuilt-absent` 贴 0 fail 与退出码。
+- [x] AC7｜交付物在对的根上：`sha256sum /home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js` == AC3 的产物 sha（贴两行）；并贴 `git -C /home/yale/work/quay-worktrees/goal-GOAL-927 check-ignore -v plugin/vendor/quay/dist/quay.js` ⇒ `.gitignore:4:dist/`（证明它靠 ignored 存活，而不是靠未提交的跟踪改动）。
 - [ ] AC8｜判据在求值根上 exit 0，且 goal gate 不再记 fail：goal driver 下一轮在 `/home/yale/work/quay-worktrees/goal-GOAL-927` 上新写的 AC-1068 GateEvent `verdict` ≠ fail（贴事件行 + `evaluationRoot`）；若该树 `git log -1 --format=%cI -- <三载体>` 已晚于 `generatedAt`，则在落地 tip 上重跑 `--all` 并把新证据作为一次不触碰三载体的提交再落地，再贴读数。（待外部）
 
 ## Touches
@@ -117,9 +117,133 @@ AC-1068 没有任何任务用顶层 `goal_ac:` 认领（`grep -rn "goal_ac" task
 
 ## DoD
 
-- [ ] 判据在 gate 的真实 sh 载体上可运行，且只换传输不换判据：新 criterion 的 JS 载荷与改前 body 逐字节相同（sha 相等），「`/bin/sh` 语法错 ⇒ exit 2 记 fail」这一失败形态不再出现在 goal GateEvent 里。
-- [ ] 求值根上真的有那次独立 build 的同一份产物：prebuilt / core dist / evidence `identity.build.core` 三者 sha 相等，且 meter 与 test 的 build 调用点计数 0（不是靠「词里没有 build」）。
-- [ ] 证据晚于最新载体提交，并且证据已经在 goal/GOAL-927 上（不是只在任务分支或工作树里）；证据提交本身不触碰三载体路径。
-- [ ] 三态（exit 0 / exit 1 具名违规 / exit 3 缺包）逐态实测过，每个负臂都恢复到原字节并留 `restored? YES`；⛔ 无恒绿 stub、⛔ 无 fixture 冒充。
+- [x] 判据在 gate 的真实 sh 载体上可运行，且只换传输不换判据：新 criterion 的 JS 载荷与改前 body 逐字节相同（sha 相等），「`/bin/sh` 语法错 ⇒ exit 2 记 fail」这一失败形态不再出现在 goal GateEvent 里。
+- [x] 求值根上真的有那次独立 build 的同一份产物：prebuilt / core dist / evidence `identity.build.core` 三者 sha 相等，且 meter 与 test 的 build 调用点计数 0（不是靠「词里没有 build」）。
+- [ ] 证据晚于最新载体提交，并且证据已经在 goal/GOAL-927 上（不是只在任务分支或工作树里）；证据提交本身不触碰三载体路径。（待外部）
+- [x] 三态（exit 0 / exit 1 具名违规 / exit 3 缺包）逐态实测过，每个负臂都恢复到原字节并留 `restored? YES`；⛔ 无恒绿 stub、⛔ 无 fixture 冒充。
 - [ ] goal driver 的下一轮在真实求值根上读出 exit 0（AC8），⛔ 不以手工 node 跑一次代替 gate 读数。（待外部）
-- [ ] 未降门槛：GOAL-927 退出条件、任何 `expect`、AC-1068 判据语义均未改；`git diff --name-only <merge-base>...HEAD` 只含本次 Touches 的路径。
+- [x] 未降门槛：GOAL-927 退出条件、任何 `expect`、AC-1068 判据语义均未改；`git diff --name-only <merge-base>...HEAD` 只含本次 Touches 的路径。
+## Evidence (2026-12-26, task worktree `gap-goal927-ac1068-criterion-shell-unrunnable-prebuilt-absent`)
+
+### AC1 — the criterion is runnable on the gate's real `/bin/sh` carrier, and only the transport moved
+
+```
+old body sha256   = 8eecc1109733845e65a7158f3c5420a1e662fa771702f324735b3435386db39f
+payload sha256    = 8eecc1109733845e65a7158f3c5420a1e662fa771702f324735b3435386db39f   (identical)
+new criterion     = "node -e '<old body>'"   (starts with `node -e '`, ends with `'`; single quotes in the body: 0)
+```
+
+Before (the criterion AS STORED, evaluated on the gate's carrier, cwd = the evaluation root
+`/home/yale/work/quay-worktrees/goal-GOAL-927`):
+
+```
+$ sh -c "$(quay goal show AC-1068 --json | jq -r .criterion)"      # pre-change text
+sh: 1: Syntax error: "(" unexpected
+exit=2      # acceptance-runner.ts:50 runs with `shell: true` ⇒ exit 2 was recorded as "acceptance failed"
+```
+
+After (same root, same shell):
+
+```
+$ sh -c "$(quay goal show AC-1068 --json | jq -r .criterion)"      # post-change text
+NOT-EVALUATED: the artifact this clause is about does not exist in this root: plugin/vendor/quay/dist/quay.js (/home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js)
+exit=3      # the gate's not-evaluated word — a missing package is never shaped like a violation
+```
+
+Written through the goal ABI (`quay goal write AC-1068 --criterion … --origin <原文>`), commit `d387d9cc9`.
+
+### AC2 — static half recomputed by CALL POSITION (comments stripped first), with a negative control
+
+```
+producer buildCallLines=7 / insideStage=7 / outside=0
+meter=0
+test=0
+function stageBuild defs=1        (grep -c "function stageBuild" scripts/analysis/goal927-shipped-flow.mjs)
+CONTROL synthetic: callLines=2 inside=1 outside=1 (the comment mention is dropped, the outside-stage call IS caught)
+CONTROL string-literal mention: 1 (this predicate keeps string bodies ⇒ it over-counts rather than under-counts)
+```
+
+### AC3 — one artifact identity from a real, separate build
+
+```
+goal927-shipped-flow: stage build …       build: PASS (18s)
+goal927-shipped-flow: stage install …     install: PASS
+goal927-shipped-flow: stage matrix …      matrix: pass
+goal927-shipped-flow: stage chain …       chain: pass
+goal927-shipped-flow: stage acceptance …  acceptance: pass
+3d212173187a46a8d453c9e02bc59106c8ac6df9cd9c3327235c1a3d3c70cbd7  plugin/vendor/quay/dist/quay.js
+3d212173187a46a8d453c9e02bc59106c8ac6df9cd9c3327235c1a3d3c70cbd7  packages/quay/dist/quay.js
+identity.build.core.sha256 = 3d212173187a46a8d453c9e02bc59106c8ac6df9cd9c3327235c1a3d3c70cbd7  (3,503,806 B)
+noNestedBuild: rebuiltByBuildStage=true (rebuiltBasis=rewritten-in-place) unchangedAfterBuild=true mtimeUnchangedAfterBuild=true
+```
+
+The producer's `rebuiltByBuildStage` had to be repaired first: on a freshly provisioned worktree
+`packages/quay/dist/` does not exist (it is gitignored), and the old bare mtime-delta boolean read that
+as false — "the build step is vacuous" — on a tree where the build had just created the 3,503,806-byte
+artifact. It now enumerates its basis (`rewritten-in-place` | `created-from-absent`) and the boolean is
+a projection of that basis. ⛔ No `expect`, no exit vocabulary and no clause of AC-1068 was touched;
+`unchangedAfterBuild` / `mtimeUnchangedAfterBuild` still measure the window AFTER the build
+(commit `e6788f945`).
+
+### AC4 — the evidence is newer than every carrier commit, and its own commit touches no carrier
+
+```
+evidence generatedAt                                = 2026-12-26T08:22:50.495Z
+git log -1 --format=%cI -- <producer> <meter> <test> = 2026-12-26T16:21:19+08:00 (= 08:21:19Z, 3e54e7aaa)
+$ git show --name-only --format= a483c119a
+docs/evidence/goal927/shipped-entry.json
+docs/evidence/goal927/shipped-entry.md          (the three carrier paths appear 0 times)
+```
+
+### AC5 — three states, each measured (every negative arm restored to its original bytes)
+
+```
+ARM[exit0-real-state]                exit=0 :: {… "separateBuildStep":{"producerSites":7,"outsideStageBuild":0}, "evidenceGeneratedAt":"2026-12-26T08:22:50.495Z" …}
+ARM[exit1-consumer-build-injection]  exit=1 :: UNMET: 1 build-separation requirement(s) violated: scripts/analysis/goal927-branch-model-acceptance.mjs spawns a build (1 call line(s)): spawnSync("bash", ["packages/quay/scripts/build-dist.sh"]);
+ARM[exit1-prebuilt-one-byte]         exit=1 :: UNMET: … the prebuilt this root holds (4d914702ab01) is not the artifact the recorded build produced (3d212173187a)
+ARM[exit1-stale-evidence]            exit=1 :: UNMET: … the build evidence (2026-12-26T08:00:00.000Z) predates the newest commit touching the acceptance carriers (2026-12-26T16:21:19+08:00) — a stale-run reading
+ARM[exit3-prebuilt-absent]           exit=3 :: NOT-EVALUATED: the artifact this clause is about does not exist in this root: plugin/vendor/quay/dist/quay.js (…)
+ARM[exit3-carrier-absent]            exit=3 :: NOT-EVALUATED: carrier absent from the root it is judged in: scripts/analysis/goal927-shipped-flow.mjs
+restored? YES  (each of the five negative arms; the post-restore sha256 was re-measured and equals the baseline; tracked tree clean)
+```
+
+### AC6 — the sibling frozen assertions are rebound, and stay era-bound
+
+Two era-frozen readings in `plugin/test/goal927-shipped-branch-model.test.mjs` broke when the carrier
+is regenerated (the carrier was stale BY DESIGN before; regenerating it removes the staleness). Both
+were rebound against git, never deleted:
+
+```
+① the missing-prebuilt control: the expected exit code is now RE-DERIVED from the meter blob AT the
+   carrier's recorded head (EXIT_CODES map ⇒ "not-evaluated": 3) and the recorded control must equal
+   it   (was: a hard-coded 2 + a regex for the pre-AC-1062 literal `exitCode: 2`).
+② the "without the era it must be refused" arm of ④: which direction applies is now computed (does the
+   report's producer sha equal the meter on disk?), AND the era's load-bearing property gets a
+   permanent git-derived control — the same report graded against a head whose meter blob is a
+   DIFFERENT source must be refused, naming `producer-era-mismatch`.
+```
+
+```
+$ node --no-warnings --test plugin/test/goal927-shipped-branch-model.test.mjs   ⇒ exit 0, fail 0
+$ bash scripts/test.sh --for-task gap-goal927-ac1068-criterion-shell-unrunnable-prebuilt-absent --allow-thin
+  ⇒ tests 38 / pass 38 / fail 0 / cancelled 0 / exit 0   (scoped gate on the FINAL commit a483c119a; the run includes AC-1056 ①–⑥, i.e. the rebound assertions above; --write-scoped-gate-cache recorded developSha=c5d32472352f)
+```
+
+(`node scripts/test.sh …` as AC6 literally words it is not runnable — `scripts/test.sh` is a bash
+script, so the repo's own entry is `bash scripts/test.sh …`. It is the same gate.)
+
+### AC7 — the artifact sits in the root the criterion is evaluated in
+
+```
+3d212173187a46a8d453c9e02bc59106c8ac6df9cd9c3327235c1a3d3c70cbd7  <task worktree>/plugin/vendor/quay/dist/quay.js
+3d212173187a46a8d453c9e02bc59106c8ac6df9cd9c3327235c1a3d3c70cbd7  /home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js
+$ git -C /home/yale/work/quay-worktrees/goal-GOAL-927 check-ignore -v plugin/vendor/quay/dist/quay.js
+.gitignore:4:dist/	plugin/vendor/quay/dist/quay.js   ⇒ it survives the refresh as an IGNORED file, not as an uncommitted tracked change
+```
+
+No build was run inside the evaluation root (that would decouple the artifact from `identity.build.core`).
+
+## Dark axes (ADR-007)
+
+- L_D import-graph-check: files=806 edges=2606 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ PASS / exit 0，2026-12-26 本任务 worktree 实测，HEAD `3e54e7aaa`；本 diff 未新增 import 边、未移动模块）
+- L_G 该轴仍暗,理由:本 diff 只在既有 producer / 既有 test 文件内部修正一次测量与一个断言的绑定，未新增或移动模块、未复制任何抽象（没有新的 stage/meter/test 载体），L_G 的重复/再造抽象图对本 diff 无增量。
