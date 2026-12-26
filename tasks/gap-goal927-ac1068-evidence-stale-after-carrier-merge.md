@@ -77,15 +77,15 @@ M	scripts/analysis/goal927-branch-model-acceptance.mjs      # 该树差里唯一
 
 ## AC
 
-- [ ] AC1 | 今日红的读数与「唯一变量是树」并排成立：`grep '"AC-1068"' .quay/gate-events.jsonl` 里最后一条 `verdict=pass` 的 `timestamp`/`payload.treeSha` 与第一条 `verdict=fail` 的同两字段（贴四值）；`git diff --name-status 687829d51713 41344a8adf9a -- <三载体>` 只有 `M scripts/analysis/goal927-branch-model-acceptance.mjs`；并在求值根以 `sh -c "$(<QUAY_CLI> goal show AC-1068 --json | jq -r .criterion)"` 实测 exit 1、stderr 含 `stale-run reading`。
-- [ ] AC2 | 证据在活载体 tip 上真实重生成：任务 worktree 里 `node scripts/analysis/goal927-shipped-flow.mjs --all` exit 0，贴五行 `<stage>: PASS`；新证据 `generatedAt` 严格晚于 `2026-12-26T22:13:52+08:00`（两者以可比的 ISO 形态并排贴），且 `identity.code.head` == 生成时 worktree HEAD（贴两值）。
-- [ ] AC3 | 一次真实独立 build 的产物身份唯一：`plugin/vendor/quay/dist/quay.js`、`packages/quay/dist/quay.js`、新证据 `identity.build.core.sha256` 三处 sha256 相等（贴三行）；`noNestedBuild.rebuiltByBuildStage / unchangedAfterBuild / mtimeUnchangedAfterBuild` 皆 true 且 `rebuiltBasis` 非 null（贴 JSON 片段）；按判据手法重算的静态半边贴 `producer buildCallLines=outsideStageBuild=0 / meter=0 / test=0`。
-- [ ] AC4 | 判据语义在本任务根上实测为真（不是推断）：在任务 worktree 里以 `sh -c "$(<criterion 原文>)"` 跑同一份 criterion ⇒ exit 0，贴它打印的 `{"evidenceGeneratedAt":…,"newestImplementationCommit":…}` 且前者严格晚于后者；不满足时回到第 2 步重生成，⛔ 不改判据。
-- [ ] AC5 | 证据落地自身不造成陈旧：该证据提交的 `git show --name-only --format= <sha>` 里三条载体路径出现 0 次；`git log -1 --format=%h -- <三载体>` 不等于该证据提交的 sha（若第 4 步判定为 R6 第二趟，则贴第二趟同样的两条读数）。
-- [ ] AC6 | 产物投放到了判据真正读取的那条路径：`sha256sum /home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js` == AC3 的 build sha（贴两行）；`git -C <求值根> check-ignore -v plugin/vendor/quay/dist/quay.js` ⇒ `.gitignore:4:dist/`，且 `git -C <求值根> status --porcelain` 的输出里不含它（靠 ignored 存活，不是靠未提交的跟踪改动）。
-- [ ] AC7 | 三态逐态实测且每臂恢复：exit 0 一行；exit 1 两臂（prebuilt 改 1 字节 ⇒ `is not the artifact the recorded build produced`；证据 `generatedAt` 改成早于一条载体提交 ⇒ `stale-run reading`）各贴 exit code 与 `UNMET:` 首句；exit 3 两臂（prebuilt 移开 / 一份载体缺失）各贴 exit 3 与 `NOT-EVALUATED:` 首句；每臂后 `restored? YES` 并贴恢复后 sha256（或 `git status --porcelain` 空）。
-- [ ] AC8 | 同族测试不被这次重生成打断、也不被静默放宽：`node --no-warnings --test plugin/test/goal927-shipped-branch-model.test.mjs` ⇒ pass 6 / fail 0 / exit 0；若重绑过，贴 `git show` 里仍按 git era 取证的那几行（期望值仍是「从记录 head 的 meter blob 重导出」，⛔ 不是对工作树自证）。
-- [ ] AC9 | 本任务的门是绿的：`bash scripts/test.sh --for-task gap-goal927-ac1068-evidence-stale-after-carrier-merge` exit 0（贴 tests / pass / fail / cancelled 四项）。
+- [x] AC1 | 今日红的读数与「唯一变量是树」并排成立：`grep '"AC-1068"' .quay/gate-events.jsonl` 里最后一条 `verdict=pass` 的 `timestamp`/`payload.treeSha` 与第一条 `verdict=fail` 的同两字段（贴四值）；`git diff --name-status 687829d51713 41344a8adf9a -- <三载体>` 只有 `M scripts/analysis/goal927-branch-model-acceptance.mjs`；并在求值根以 `sh -c "$(<QUAY_CLI> goal show AC-1068 --json | jq -r .criterion)"` 实测 exit 1、stderr 含 `stale-run reading`。
+- [x] AC2 | 证据在活载体 tip 上真实重生成：任务 worktree 里 `node scripts/analysis/goal927-shipped-flow.mjs --all` exit 0，贴五行 `<stage>: PASS`；新证据 `generatedAt` 严格晚于 `2026-12-26T22:13:52+08:00`（两者以可比的 ISO 形态并排贴），且 `identity.code.head` == 生成时 worktree HEAD（贴两值）。
+- [x] AC3 | 一次真实独立 build 的产物身份唯一：`plugin/vendor/quay/dist/quay.js`、`packages/quay/dist/quay.js`、新证据 `identity.build.core.sha256` 三处 sha256 相等（贴三行）；`noNestedBuild.rebuiltByBuildStage / unchangedAfterBuild / mtimeUnchangedAfterBuild` 皆 true 且 `rebuiltBasis` 非 null（贴 JSON 片段）；按判据手法重算的静态半边贴 `producer buildCallLines=outsideStageBuild=0 / meter=0 / test=0`。
+- [x] AC4 | 判据语义在本任务根上实测为真（不是推断）：在任务 worktree 里以 `sh -c "$(<criterion 原文>)"` 跑同一份 criterion ⇒ exit 0，贴它打印的 `{"evidenceGeneratedAt":…,"newestImplementationCommit":…}` 且前者严格晚于后者；不满足时回到第 2 步重生成，⛔ 不改判据。
+- [x] AC5 | 证据落地自身不造成陈旧：该证据提交的 `git show --name-only --format= <sha>` 里三条载体路径出现 0 次；`git log -1 --format=%h -- <三载体>` 不等于该证据提交的 sha（若第 4 步判定为 R6 第二趟，则贴第二趟同样的两条读数）。
+- [x] AC6 | 产物投放到了判据真正读取的那条路径：`sha256sum /home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js` == AC3 的 build sha（贴两行）；`git -C <求值根> check-ignore -v plugin/vendor/quay/dist/quay.js` ⇒ `.gitignore:4:dist/`，且 `git -C <求值根> status --porcelain` 的输出里不含它（靠 ignored 存活，不是靠未提交的跟踪改动）。
+- [x] AC7 | 三态逐态实测且每臂恢复：exit 0 一行；exit 1 两臂（prebuilt 改 1 字节 ⇒ `is not the artifact the recorded build produced`；证据 `generatedAt` 改成早于一条载体提交 ⇒ `stale-run reading`）各贴 exit code 与 `UNMET:` 首句；exit 3 两臂（prebuilt 移开 / 一份载体缺失）各贴 exit 3 与 `NOT-EVALUATED:` 首句；每臂后 `restored? YES` 并贴恢复后 sha256（或 `git status --porcelain` 空）。
+- [x] AC8 | 同族测试不被这次重生成打断、也不被静默放宽：`node --no-warnings --test plugin/test/goal927-shipped-branch-model.test.mjs` ⇒ pass 6 / fail 0 / exit 0；若重绑过，贴 `git show` 里仍按 git era 取证的那几行（期望值仍是「从记录 head 的 meter blob 重导出」，⛔ 不是对工作树自证）。
+- [x] AC9 | 本任务的门是绿的：`bash scripts/test.sh --for-task gap-goal927-ac1068-evidence-stale-after-carrier-merge` exit 0（贴 tests / pass / fail / cancelled 四项）。
 - [ ] AC10 | goal driver 的下一轮在真实求值根上不再记 fail：贴一条 `timestamp` 晚于本任务落地的新 AC-1068 goal GateEvent，`payload.evaluationRoot` = `/data/home/yale/work/quay-worktrees/goal-GOAL-927`、`verdict` ≠ fail；并贴该根上以同一份 criterion 实测 exit 0。（待外部）
 
 ## DoD
@@ -102,3 +102,186 @@ M	scripts/analysis/goal927-branch-model-acceptance.mjs      # 该树差里唯一
 - docs/evidence/goal927/shipped-entry.md (new)
 - plugin/test/goal927-shipped-branch-model.test.mjs (new)
 - tasks/gap-goal927-ac1068-evidence-stale-after-carrier-merge.md
+
+## Evidence (2026-12-26/27, task worktree `gap-goal927-ac1068-evidence-stale-after-carrier-merge`)
+
+### AC1 — today's red reading, and "the only variable is the tree"
+
+Ledger `/data/home/yale/work/quay/.quay/gate-events.jsonl` (every AC-1068 `gate=goal` Event's
+`payload.evaluationRoot` is `/data/home/yale/work/quay-worktrees/goal-GOAL-927`):
+
+```
+last  verdict=pass  timestamp=2026-12-26T15:09:54.136Z  payload.treeSha=687829d51713db0c59dcccd7f41494d70fc44b87
+first verdict=fail  timestamp=2026-12-26T15:28:04.370Z  payload.treeSha=41344a8adf9a81243803892b3ee52b283b69375c
+reason (the fail): acceptance failed (exit 1) — UNMET: 1 build-separation requirement(s) violated:
+  the build evidence (2026-12-26T08:22:50.495Z) predates the newest commit touching the acceptance
+  carriers (2026-12-26T22:13:52+08:00) — a stale-run reading
+```
+
+Between those two trees the ONLY carrier change is the meter:
+
+```
+$ git diff --name-status 687829d51713 41344a8adf9a -- scripts/analysis/goal927-shipped-flow.mjs scripts/analysis/goal927-branch-model-acceptance.mjs plugin/test/goal927-shipped-branch-model.test.mjs
+M	scripts/analysis/goal927-branch-model-acceptance.mjs
+$ git diff --stat 687829d51713 41344a8adf9a | tail -1
+ 47 files changed, 3155 insertions(+), 282 deletions(-)
+```
+
+Criterion measured on the pre-change evaluation state. The live evaluation root's old prebuilt was
+already replaced by plan step 7 when this arm was taken, so the state was rebuilt as a disposable
+worktree at the carrier tip `30c7a981f` carrying the evidence **as committed there** (the stale one)
+and the pre-change prebuilt bytes `3d212173…` recovered from the prior run's install dir:
+
+```
+$ cd <disposable worktree at 30c7a981f>; sh /tmp/ac1068-crit.sh
+UNMET: 1 build-separation requirement(s) violated: the build evidence (2026-12-26T08:22:50.495Z) predates the newest commit touching the acceptance carriers (2026-12-26T22:13:52+08:00) — a stale-run reading
+exit=1
+```
+
+(That worktree was removed after the reading: `git worktree remove --force` ⇒ 0 entries left.)
+
+### AC2 — the evidence was really regenerated on the live carrier tip
+
+```
+$ node scripts/analysis/goal927-shipped-flow.mjs --all --run-dir /tmp/goal927-shipped-ac1068-refresh
+build: PASS
+install: PASS
+matrix: PASS
+chain: PASS
+acceptance: PASS
+exit=0        (wall 40.2 s; real build → vendor mirror → npm pack → clean install → matrix → real task chain → acceptance arm)
+```
+
+```
+evidence.generatedAt         = 2026-12-26T16:01:28.596Z                          (UTC)
+newest carrier commit        = 2026-12-26T22:13:52+08:00  (= 14:13:52Z)          (git log -1 --format=%cI -- <三载体>)
+⇒ generatedAt is strictly later (by 1 h 47 min 36 s)
+evidence.identity.code.head  = 30c7a981f33de98e5b22654029659a5e9a6bf66e
+generation-time worktree HEAD = 30c7a981f33de98e5b22654029659a5e9a6bf66e
+```
+
+### AC3 — one artifact identity from a real independent build
+
+```
+$ sha256sum plugin/vendor/quay/dist/quay.js
+9d3a72c3348045bf099184fab6c9ae79dbf7af220dda0686e8e1ffe7d37a13c5  plugin/vendor/quay/dist/quay.js
+$ sha256sum packages/quay/dist/quay.js
+9d3a72c3348045bf099184fab6c9ae79dbf7af220dda0686e8e1ffe7d37a13c5  packages/quay/dist/quay.js
+$ node -e 'console.log(require("./docs/evidence/goal927/shipped-entry.json").identity.build.core.sha256)'
+9d3a72c3348045bf099184fab6c9ae79dbf7af220dda0686e8e1ffe7d37a13c5   (3,508,809 B)
+```
+
+```json
+"noNestedBuild": {
+  "rebuiltByBuildStage": true,
+  "rebuiltBasis": "created-from-absent",
+  "unchangedAfterBuild": true,
+  "mtimeUnchangedAfterBuild": true
+}
+```
+
+Static half, recomputed with the criterion's own method (comments/strings stripped, judged by
+call position, never by the word "build"):
+
+```
+producer buildCallLines=7 insideStage=7 outsideStageBuild=0
+scripts/analysis/goal927-branch-model-acceptance.mjs buildCallLines=0
+plugin/test/goal927-shipped-branch-model.test.mjs    buildCallLines=0
+```
+
+### AC4 — the criterion's semantics are true on this task's tree (measured, not inferred)
+
+```
+$ sh /tmp/ac1068-crit.sh          # the criterion text copied verbatim from `goal show AC-1068 --json | jq -r .criterion`
+{"acceptRoot":"/data/home/yale/work/quay-worktrees/gap-goal927-ac1068-evidence-stale-after-carrier-merge",
+ "mainRoot":"/data/home/yale/work/quay",
+ "separateBuildStep":{"producerSites":7,"outsideStageBuild":0},
+ "consumersSpawnNoBuild":["meter","test"],
+ "prebuilt":{"path":"plugin/vendor/quay/dist/quay.js","sha256":"9d3a72c33480"},
+ "noNestedBuild":{"unchangedAfterBuild":true,"mtimeUnchangedAfterBuild":true,"rebuiltByBuildStage":true,"rebuiltBasis":"created-from-absent", ...},
+ "evidenceGeneratedAt":"2026-12-26T16:01:28.596Z",
+ "newestImplementationCommit":"2026-12-26T22:13:52+08:00"}
+exit=0        # evidenceGeneratedAt strictly later than newestImplementationCommit
+```
+
+### AC5 — landing the evidence itself cannot make it stale
+
+```
+$ git show --name-only --format= e9cce142c
+docs/evidence/goal927/shipped-entry.json
+docs/evidence/goal927/shipped-entry.md
+carrier-path occurrences = 0
+$ git log -1 --format='%h %cI' -- scripts/analysis/goal927-shipped-flow.mjs scripts/analysis/goal927-branch-model-acceptance.mjs plugin/test/goal927-shipped-branch-model.test.mjs
+60a8848a5 2026-12-26T22:13:52+08:00        (≠ e9cce142c, the evidence commit)
+```
+
+### AC6 — the artifact was delivered to the root the criterion actually reads
+
+```
+$ sha256sum /data/home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js
+9d3a72c3348045bf099184fab6c9ae79dbf7af220dda0686e8e1ffe7d37a13c5   (== AC3 build sha)
+$ git -C /data/home/yale/work/quay-worktrees/goal-GOAL-927 check-ignore -v plugin/vendor/quay/dist/quay.js
+.gitignore:4:dist/	plugin/vendor/quay/dist/quay.js
+$ git -C /data/home/yale/work/quay-worktrees/goal-GOAL-927 status --porcelain | grep quay.js
+(no output — it survives as an IGNORED file, not as an uncommitted tracked change)
+```
+
+No build was run inside the evaluation root (that would decouple the artifact from
+`identity.build.core`).
+
+### AC7 — three states measured arm by arm, every negative restored
+
+```
+exit 0 (real state)              exit=0  {...,"evidenceGeneratedAt":"2026-12-26T16:01:28.596Z",...}
+exit 1 prebuilt +1 byte          exit=1  UNMET: 1 build-separation requirement(s) violated: the prebuilt this root holds (c9f19e141def) is not the artifact the recorded build produced (9d3a72c33480)
+                                 restored? YES  sha256=9d3a72c3348045bf099184fab6c9ae79dbf7af220dda0686e8e1ffe7d37a13c5
+exit 1 generatedAt backdated     exit=1  UNMET: 1 build-separation requirement(s) violated: the build evidence (2026-12-26T00:00:00.000Z) predates the newest commit touching the acceptance carriers (2026-12-26T22:13:52+08:00) — a stale-run reading
+                                 restored? YES  git status --porcelain = empty; sha256=5598ce771f11e8f2c332f98dba5818ac9f0dfce7187d6b65a912c45492b5938b
+exit 3 prebuilt moved away       exit=3  NOT-EVALUATED: the artifact this clause is about does not exist in this root: plugin/vendor/quay/dist/quay.js (<worktree abs path>)
+                                 restored? YES  sha256=9d3a72c3348045bf099184fab6c9ae79dbf7af220dda0686e8e1ffe7d37a13c5
+exit 3 one carrier moved away    exit=3  NOT-EVALUATED: carrier absent from the root it is judged in: scripts/analysis/goal927-shipped-flow.mjs
+                                 restored? YES  git status --porcelain = empty; sha256=a04624f676d29c77746f9489f86a25beb8fbaa4607f9dffe3b3f5c11f944d55b
+```
+
+### AC8 — the frozen sibling test still passes and was not loosened
+
+```
+$ node --no-warnings --test plugin/test/goal927-shipped-branch-model.test.mjs
+tests 6 / pass 6 / fail 0 / cancelled 0 / skipped 0 / exit 0
+```
+
+No re-binding was needed: the producer file did not change, so the carrier's recorded head
+(`30c7a981f`) is still the head whose meter blob the era-bound assertion re-derives from git; the test
+file is untouched by this task's commits, and no assertion was weakened.
+
+### AC9 — this task's gate is green
+
+```
+$ bash scripts/test.sh --for-task gap-goal927-ac1068-evidence-stale-after-carrier-merge --allow-thin
+tests 6 / pass 6 / fail 0 / cancelled 0 / skipped 0
+exit 0
+  (after `git merge develop` — the task file is only present in the worktree once develop is merged,
+   which is also what makes scoped test selection resolve instead of failing closed)
+```
+
+### AC10 — (待外部) pending the goal driver's next round
+
+Not claimed here: after this branch lands on `goal/GOAL-927` and the goal driver refreshes the
+evaluation root, a NEW AC-1068 GateEvent with `verdict=pass` and `payload.evaluationRoot =
+/data/home/yale/work/quay-worktrees/goal-GOAL-927` must appear. The eval-root reading at exit time
+(new prebuilt delivered, evidence not yet landed) is `exit=1` with two named violations — one is the
+deliberate intermediate state of plan step 7, the other is exactly the defect this task removes:
+
+```
+$ cd /data/home/yale/work/quay-worktrees/goal-GOAL-927 && sh /tmp/ac1068-crit.sh
+UNMET: 2 build-separation requirement(s) violated: the prebuilt this root holds (9d3a72c33480) is not
+  the artifact the recorded build produced (3d212173187a) ; the build evidence
+  (2026-12-26T08:22:50.495Z) predates the newest commit touching the acceptance carriers
+  (2026-12-26T22:13:52+08:00) — a stale-run reading
+exit=1
+```
+
+## Dark axes (ADR-007)
+
+- L_D import-graph-check: files=811 edges=2624 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ PASS / exit 0，2026-12-26 本任务 worktree 的 scoped gate 实测；本 diff 未新增 import 边、未移动模块）
+- L_G 该轴仍暗,理由:本 diff 只重生成一份证据载体、把同一份 build 字节投放到求值根，未新增或移动模块、未复制抽象，L_G 的重复/再造抽象图对本 diff 无增量。
