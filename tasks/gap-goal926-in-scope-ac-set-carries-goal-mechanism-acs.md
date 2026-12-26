@@ -3,7 +3,7 @@ id: gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs
 title: "GOAL-926 的 `## 范围` 从未写下本 Goal 的 AC 集合：19 条 `goal: GOAL-926` 记录里 10 条是
   goal 机制判据，而在域集合同时决定充分性判决与 goal 达成 ⇒ 提 option (b) 改范围文本并把这 10 条改挂（⛔ 不写 goal
   store、⛔ 不翻任何状态、⛔ 不降门槛）"
-status: todo
+status: ready
 labels:
   - gap
   - goal-sufficiency
