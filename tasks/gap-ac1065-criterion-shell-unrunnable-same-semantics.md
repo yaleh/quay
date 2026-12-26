@@ -42,14 +42,14 @@ goal_ac: AC-1065
 
 ## AC
 
-- [ ] AC1｜红臂逐字复现：从 `goal get AC-1065 --json` 取 `criterion` 原文写入**仓外**临时文件，在 `/data/home/yale/work/quay-worktrees/goal-GOAL-927` 里 `sh -c "$(cat <file>)"` ⇒ **exit 2**，stderr 首行含 `Syntax error: "(" unexpected`。贴该 exit 与首行，并贴 `item_id=AC-1065` 事件统计：总条数、`verdict=fail` 条数、`reason` 含 `Syntax error` 条数（三者相等），以及 `payload.evaluationRoot` 去重后的唯一值。
-- [ ] AC2｜改后的判据在验收执行面绿：取改后 `criterion` 原文，同一 worktree、同一 `sh -c "$CRIT"` 形式 ⇒ **exit 0**，stdout 可 `JSON.parse` 且 `verdict === "final-independent-audit-pass"`。贴 exit、整行 stdout，以及本任务提交时判据 worktree 的 `git rev-parse HEAD`。
-- [ ] AC3｜语义逐字不变（可假）：把改后 `criterion` 去掉 `node -e '` 前缀与末尾 `'` 得到正文，与改前正文 `sha256` **逐字相同**（改前 `85e08ff2ce3d78df806d166ee8fd24434f40ffe6ef01581bbc6c9e55ed736c1b`）。贴两个 sha256 与 `diff` 的空输出；`git diff -U0 goals/` 里含 `expect` 的行数为 **0**，改动的 `goals/` 文件数 = **1**，且差异只落在 `criterion`（及 store 自写的 `updatedAt`）字段。
-- [ ] AC4｜验证器走同一条生产路径：`grep -c 'spawnSync(process.execPath, \[file\]' scripts/analysis/goal927-independent-audit-verify.mjs` = **0**；`grep -c '"-c"' scripts/analysis/goal927-independent-audit-verify.mjs` ≥ **1**；`grep -c 'exactly how the goal driver evaluates it' scripts/analysis/goal927-independent-audit-verify.mjs` = **0**。贴三条读数。
-- [ ] AC5｜回归测试可假且能抓旧缺陷：`node --experimental-strip-types --no-warnings --test plugin/test/goal927-independent-audit-verify.test.mjs` ⇒ exit 0 且 `fail 0`。贴 (a) 裸 JS 入参的 `exit=2` 与 stderr 首行、(b) 包裹后 `exit=0`、以及 (c) 变异臂（改回 `process.execPath` 后该测试转红）的 `fail` 计数 ≥1。
-- [ ] AC6｜四条负控在 shell 路径上仍按名红：用改后的验证器跑 `--arm stale-binding` / `--arm pre-implementation` / `--arm fixture-primary` / `--arm fixture-isolated`，每臂 **exit 0 且 `result=met`**，且被判据原文报出同名码 `stale-audit-binding` / `pre-implementation-audit` / `primary-not-main-worktree` / `fixture-isolated-task`。贴四臂的 exit 与首行。
-- [ ] AC7｜机制自己留痕：`node packages/quay/bin/quay.js goal gate AC-1065 --root /data/home/yale/work/quay` ⇒ **exit 0**；`.quay/gate-events.jsonl` 新增一条 `item_id=AC-1065` 事件，`verdict=pass`、`reason` 以 `acceptance passed (exit 0)` 开头、`payload.evaluationRoot` = 判据 worktree、`payload.treeSha` 匹配 `^[0-9a-f]{40}$`。贴该行的 `id` / `timestamp` / `verdict` / `reason` / `treeSha`。⛔ 本任务不宣称 AC-1065 或任何 AC `achieved`（状态翻转是 goal driver 的裁决）。
-- [ ] AC8｜只读面与未越界：`sh -c` 跑判据前后各取主检出的 `git for-each-ref` 与 `git --no-optional-locks status --porcelain` 写入**仓外**文件，`cmp -s` 两对均 **exit 0**；终态 `git status --porcelain` 的新增/修改条目逐条属 `## Touches`（`.quay/**` 除外）。贴两组 `cmp` exit 与条目清单。
+- [x] AC1｜红臂逐字复现：从 `goal get AC-1065 --json` 取 `criterion` 原文写入**仓外**临时文件，在 `/data/home/yale/work/quay-worktrees/goal-GOAL-927` 里 `sh -c "$(cat <file>)"` ⇒ **exit 2**，stderr 首行含 `Syntax error: "(" unexpected`。贴该 exit 与首行，并贴 `item_id=AC-1065` 事件统计：总条数、`verdict=fail` 条数、`reason` 含 `Syntax error` 条数（三者相等），以及 `payload.evaluationRoot` 去重后的唯一值。
+- [x] AC2｜改后的判据在验收执行面绿：取改后 `criterion` 原文，同一 worktree、同一 `sh -c "$CRIT"` 形式 ⇒ **exit 0**，stdout 可 `JSON.parse` 且 `verdict === "final-independent-audit-pass"`。贴 exit、整行 stdout，以及本任务提交时判据 worktree 的 `git rev-parse HEAD`。
+- [x] AC3｜语义逐字不变（可假）：把改后 `criterion` 去掉 `node -e '` 前缀与末尾 `'` 得到正文，与改前正文 `sha256` **逐字相同**（改前 `85e08ff2ce3d78df806d166ee8fd24434f40ffe6ef01581bbc6c9e55ed736c1b`）。贴两个 sha256 与 `diff` 的空输出；`git diff -U0 goals/` 里含 `expect` 的行数为 **0**，改动的 `goals/` 文件数 = **1**，且差异只落在 `criterion`（及 store 自写的 `updatedAt`）字段。
+- [x] AC4｜验证器走同一条生产路径：`grep -c 'spawnSync(process.execPath, \[file\]' scripts/analysis/goal927-independent-audit-verify.mjs` = **0**；`grep -c '"-c"' scripts/analysis/goal927-independent-audit-verify.mjs` ≥ **1**；`grep -c 'exactly how the goal driver evaluates it' scripts/analysis/goal927-independent-audit-verify.mjs` = **0**。贴三条读数。
+- [x] AC5｜回归测试可假且能抓旧缺陷：`node --experimental-strip-types --no-warnings --test plugin/test/goal927-independent-audit-verify.test.mjs` ⇒ exit 0 且 `fail 0`。贴 (a) 裸 JS 入参的 `exit=2` 与 stderr 首行、(b) 包裹后 `exit=0`、以及 (c) 变异臂（改回 `process.execPath` 后该测试转红）的 `fail` 计数 ≥1。
+- [x] AC6｜四条负控在 shell 路径上仍按名红：用改后的验证器跑 `--arm stale-binding` / `--arm pre-implementation` / `--arm fixture-primary` / `--arm fixture-isolated`，每臂 **exit 0 且 `result=met`**，且被判据原文报出同名码 `stale-audit-binding` / `pre-implementation-audit` / `primary-not-main-worktree` / `fixture-isolated-task`。贴四臂的 exit 与首行。
+- [x] AC7｜机制自己留痕：`node packages/quay/bin/quay.js goal gate AC-1065 --root /data/home/yale/work/quay` ⇒ **exit 0**；`.quay/gate-events.jsonl` 新增一条 `item_id=AC-1065` 事件，`verdict=pass`、`reason` 以 `acceptance passed (exit 0)` 开头、`payload.evaluationRoot` = 判据 worktree、`payload.treeSha` 匹配 `^[0-9a-f]{40}$`。贴该行的 `id` / `timestamp` / `verdict` / `reason` / `treeSha`。⛔ 本任务不宣称 AC-1065 或任何 AC `achieved`（状态翻转是 goal driver 的裁决）。
+- [x] AC8｜只读面与未越界：`sh -c` 跑判据前后各取主检出的 `git for-each-ref` 与 `git --no-optional-locks status --porcelain` 写入**仓外**文件，`cmp -s` 两对均 **exit 0**；终态 `git status --porcelain` 的新增/修改条目逐条属 `## Touches`（`.quay/**` 除外）。贴两组 `cmp` exit 与条目清单。
 
 ## DoD
 
@@ -59,6 +59,10 @@ goal_ac: AC-1065
 - **没有顺带写脏别处：** ref/status 前后 `cmp` 相同（AC8），`goals/` 只有 AC-1065 一条记录的 `criterion` 变化。
 - ⛔ 不把今天那 35 条 `Syntax error` 事件读成「判据判了假」；⛔ 不补写/篡改 ledger；⛔ 不改载体 JSON 的任何字段来换绿。
 
+## ADR-007 暗轴记录
+
+- L_G archguard: cycles=0, maxScc=1
+读数 provenance：archguard package-scope cycle detection on `packages/quay/src`（scope 26b300e9，evaluated=true，cycles=[]，maxScc=1）；该 snapshot 的 generatedAt 早于当前 HEAD，archguard 自报 stale，但本任务 diff 只动 scripts/analysis 下一条判据外壳的执行形式、一条单测与 AC-1065 的 criterion 字符串，不含 packages/ 下的 import 边 ⇒ 该读数不受本次改动影响。⛔ 本任务不宣称 L_D/L_S 已被测量。
 ## Touches
 
 - goals/AC-1065-goal-927-的终局判定必须由一次晚于实现-独立派发-读真实主检出与真实隔离任务落地的审计给出-夹具链与陈旧审计不得.md
