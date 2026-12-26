@@ -226,7 +226,7 @@ were rebound against git, never deleted:
 ```
 $ node --no-warnings --test plugin/test/goal927-shipped-branch-model.test.mjs   ⇒ exit 0, fail 0
 $ bash scripts/test.sh --for-task gap-goal927-ac1068-criterion-shell-unrunnable-prebuilt-absent --allow-thin
-  ⇒ the scoped-gate reading recorded by --write-scoped-gate-cache
+  ⇒ tests 38 / pass 38 / fail 0 / cancelled 0 / exit 0   (scoped gate on the FINAL commit a483c119a; the run includes AC-1056 ①–⑥, i.e. the rebound assertions above; --write-scoped-gate-cache recorded developSha=c5d32472352f)
 ```
 
 (`node scripts/test.sh …` as AC6 literally words it is not runnable — `scripts/test.sh` is a bash
