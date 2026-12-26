@@ -2,7 +2,7 @@
 id: gap-ac1057-supersede-never-applied
 title: AC-1057 的 supersede 声明从未写回目标记录 ⇒ achieved-but-red 每轮重派；终态＝经 store 写面把它翻
   superseded（AC-1064 已声明并写明理由，而变绿与 AC-1064 的 exit-3 臂互斥）
-status: needs-human
+status: superseded
 labels:
   - gap
   - defect
@@ -10,6 +10,14 @@ parent: null
 children: []
 extra:
   schema: execution
+  superseded: true
+  superseded_at: 2026-12-26
+  superseded_by:
+    - gap-goal-supersede-mirror-and-gate-population
+  superseded_reason: supersede 已实际落地：提交 968251f65 把 AC-1057
+    achieved→superseded，superseded-by AC-1064；本任务标题的前提已解决。剩余 AC5「写后 0 次重评」被
+    goal-driver.ts:4433 selectCriterionSet 无 status 过滤证伪（写后 3 条事件）。由
+    gap-goal-supersede-mirror-and-gate-population 承接；本任务不再需要人裁。
 goal_ac: AC-1057
 ---
 **type:** plan
