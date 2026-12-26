@@ -2,7 +2,7 @@
 id: AC-1072
 title: GOAL-927 的 `achieved` 判定不得被自己的判据推翻：任何 achieved AC 若其 carrier
   绑定的身份被后续提交移动，必须在同一落地里重生成，否则不得读作 achieved
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: |-
@@ -133,6 +133,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-26T22:23:27.409Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
