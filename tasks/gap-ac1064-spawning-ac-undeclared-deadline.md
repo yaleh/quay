@@ -2,7 +2,7 @@
 id: gap-ac1064-spawning-ac-undeclared-deadline
 title: AC-1064 的判据被 AC-1074 打红：criterion 真的 spawn 却零 record timeoutMs ⇒ 补声明（同
   d3baf5c9a 的值）并让写面对这类记录 fail-closed
-status: ready
+status: done
 labels:
   - gap
   - defect
