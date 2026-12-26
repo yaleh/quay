@@ -1,7 +1,7 @@
 ---
 id: AC-1041
 title: Complete real-project multi-checkout pre-merge validation
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: node scripts/analysis/goal926-multicheckout-evidence-check.mjs
@@ -24,6 +24,11 @@ statusLog:
       checker + 12 negative arms); fidelity judge returned vacuous because the
       user-run report is still absent — activation forced, achievement NOT
       claimed"
+  - at: 2026-12-26T09:28:06.959Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: forced
   reason: --force override (skipped evaluability + fidelity gates)
