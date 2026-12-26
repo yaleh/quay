@@ -1,7 +1,7 @@
 ---
 id: AC-1053
 title: init 完整成功必然建立 develop 与独立主检出，未授权首个提交时如实未完成
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: node scripts/analysis/goal927-branch-model-acceptance.mjs --arm init
@@ -29,6 +29,11 @@ statusLog:
       invariant|init|activation|admission|shipped) + --bind now resolve in the
       criterion root, so this criterion is evaluable and its capability is no
       longer 'uncertifiable-executed-artifact'"
+  - at: 2026-12-26T14:25:38.508Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
