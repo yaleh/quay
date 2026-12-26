@@ -2,7 +2,7 @@
 id: gap-goal-supersede-mirror-and-gate-population
 title: Supersede mirror for criterion records + gate population excludes
   superseded + backport AC-1044 fix
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -46,7 +46,7 @@ extra:
   - AC-1057：BEFORE gated=true → AFTER gated=false / reading=null（同上三列）。
   - AC-1044：BEFORE gated=true → AFTER gated=true（reading 两臂同形；负控）。
   - 新 filing：两臂 `gapIds` 逐项相同，且不含 AC-1042 / AC-1057；整轮 fact 中两条 id 的提及数 4/4 → 0/0。
-  - 子集关系实测：`git diff --name-only develop...HEAD` = 12 个文件，逐个都在 `## Touches` 的 14 条声明内（Touches 里另两条——AC-1057 记录与本源任务文件——本轮未被本分支改动，是声明的**上界**而非清单）；`anti-drift-touches-check` → `ANTI-DRIFT OK … 12 actual file(s), all within declared Touches (14 glob(s))`。
+  - 子集关系实测：`git diff --name-only develop...HEAD` 的全部文件逐个都在 `## Touches` 的 15 条声明内（Touches 里另两条——AC-1057 记录与本源任务文件——本轮未被本分支改动，是声明的**上界**而非清单）；`anti-drift-touches-check` 的实际读数见下方「未落地补救」的「门读数」。
 
 ## DoD
 
@@ -59,6 +59,7 @@ extra:
 ## Touches
 
 - packages/quay/src/core/goal-store.ts
+- packages/quay/src/core/goal-store-supersede.ts (new — the supersede mirror extracted out of `createGoalStore`; see 「未落地补救」)
 - plugin/scripts/goal-driver.ts
 - plugin/scripts/meta-driver.ts
 - packages/quay/src/cli/goal.ts
@@ -83,11 +84,3 @@ extra:
 ## ADR-007 dark axis
 
 该轴仍暗,理由: 本任务只改两个既有模块的内部行为（镜像写复用既有的 `commitKindFile`/`parseFrontmatter`），未新增包级或跨目录依赖边，L_D/L_G 无位移——在此情形下取一个数值读数只会誊抄上一次的数，不是本次的测量。
-
-## Blocker
-
-**2026-12-26T07:31:23.674Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 1043 lines (lines 623-1665); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：bfcfa734-c31e-41ba-a09a-7de88393d44e

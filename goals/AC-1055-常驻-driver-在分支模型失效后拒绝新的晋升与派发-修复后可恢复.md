@@ -1,7 +1,7 @@
 ---
 id: AC-1055
 title: 常驻 driver 在分支模型失效后拒绝新的晋升与派发，修复后可恢复
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: node scripts/analysis/goal927-branch-model-acceptance.mjs --arm admission
@@ -17,19 +17,23 @@ expect: "Exit 0 only when an actual isolated running instance is made invalid
   check, not an unproven claim to serialize all concurrent human Git mutations."
 origin: 用户 2026-12-24 授权方案 T4。历史 2026-12-17 unborn→外部首提交后无人重判，启动修复任务明确排除 driver
   先启动再发生外部首提交。当前任务需轻量准入复核，不扩成全量健康门或自动工作树修复。
-activatedAt: 2026-12-26T07:28:26.003Z
+activatedAt: 2026-12-26T08:33:20.363Z
 statusLog:
-  - at: 2026-12-26T07:28:26.003Z
+  - at: 2026-12-26T08:33:20.363Z
     from: draft
     to: active
-    actor: claude-code:worker
-    reason: "GOAL-927 activation carrier: the five-arm meter (--arm
-      invariant|init|activation|admission|shipped) + --bind now resolve in the
-      criterion root, so this criterion is evaluable and its capability is no
-      longer 'uncertifiable-executed-artifact'"
+    actor: worker:gap-goal927-activation-gate-criterion-root
+    reason: "activate through the fixed activation gate: P6 capability+run and P6b
+      fidelity (root AND judge cwd) all resolve to the criterion worktree via
+      criterionCwdFor"
+  - at: 2026-12-26T09:06:15.427Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
-  at: 2026-12-26T07:28:26.003Z
+  at: 2026-12-26T08:33:20.363Z
 timeoutMs: 90000
 ---

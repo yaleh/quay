@@ -35,6 +35,8 @@ import {
   CRITERION_ADMISSION_TRACE_SCHEMA,
   createOrderedGatePool,
   criterionAdmissionInvariants,
+  goalRoundCriteriaOf,
+  NOT_GATED_CRITERION_STATUSES,
   runGoalCriteriaParallelAb,
   runGoalRound,
   selectCriterionSet,
@@ -95,7 +97,7 @@ function acRecord({ id, goal, status = "active", phase, criterion }) {
  *
  * `loop.worktree_root` 显式落在临时目录：判据 worktree 绝不写进 `/tmp/quay-worktrees`（共享约定目录）。
  */
-function mkFixture({ acCount = 4, postMerge = [] } = {}) {
+function mkFixture({ acCount = 4, postMerge = [], statuses = {} } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "goal-admission-"));
   const ns = fs.mkdtempSync(path.join(os.tmpdir(), "goal-admission-ns-"));
   _created.push(tmp);
@@ -116,7 +118,9 @@ function mkFixture({ acCount = 4, postMerge = [] } = {}) {
     ...Array.from({ length: acCount }, (_, k) => acRecord({
       id: AC(k + 1),
       goal: GOAL,
-      // 1-based 位置：`postMerge: [2]` ⇒ 第 2 条 AC（AC-952）是 post-merge。
+      // 1-based 位置：`postMerge: [2]` ⇒ 第 2 条 AC（AC-952）是 post-merge；
+      // `statuses: {3: "superseded"}` ⇒ 第 3 条 AC（AC-953）已退役。
+      ...(statuses[k + 1] !== undefined ? { status: statuses[k + 1] } : {}),
       phase: postMerge.includes(k + 1) ? "post-merge" : "pre-merge",
     })),
   ];
@@ -395,4 +399,82 @@ test("AC5: the trace records selected/excluded/started/settled/abort+drain, and 
   assert.deepEqual(reread.started, [AC(1), AC(2), AC(4)]);
   assert.equal(reread.invariants.premerge_excluded_never_starts, true);
   assert.equal(reread.invariants.started_outcomes_are_observed, true);
+});
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// gate POPULATION excludes retired criteria (gap-goal-supersede-mirror-and-gate-population AC2)
+//
+// THE DEFECT. `selectCriterionSet` filtered by PHASE only (pre-merge) and never by status, so a
+// criterion whose record said `superseded` kept being gated every round. Measured on the production
+// ledger: AC-1057 collected 3 gate events AFTER its supersede write. A retired criterion's truth
+// value has no meaning — re-evaluating it is pure noise, and a red verdict on it can file a gap
+// against a guarantee nobody holds any more.
+//
+// WHAT IS PINNED (three independent readings, ⛔ no single one of them is the verdict):
+//   1. the SELECTION itself — `selected` drops the retired ids into their OWN column `notGated`
+//      (⛔ never into `excluded`, whose meaning is "not evaluated this round because of its phase");
+//   2. TWO production-path rounds — the controlled gate receives zero retired ids and still receives
+//      active/achieved ones (the negative control against "everything was turned off");
+//   3. the WATCHDOG population (`goalRoundCriteriaOf`) — the derived bound must count the same
+//      population, or it budgets for criteria that can never run.
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+
+test("AC2 population: selectCriterionSet drops superseded/retired into `notGated`, keeps active/achieved/draft", () => {
+  const { records } = mkFixture({ acCount: 5, statuses: { 2: "achieved", 3: "superseded", 4: "retired" } });
+  const goal = records[0];
+  const selection = selectCriterionSet(records, [goal]);
+
+  assert.deepEqual(selection.selected.map((e) => e.id), [AC(1), AC(2), AC(5)],
+    "人口 = active/achieved/draft（AC-951 active、AC-952 achieved、AC-955 draft）");
+  assert.deepEqual(selection.notGated.map((e) => e.id), [AC(3), AC(4)],
+    "已作废的两条单独成列（⛔ 不静默消失，也 ⛔ 不冒充相位排除）");
+  assert.deepEqual(selection.excluded.map((e) => e.id), [],
+    "相位排除集为空：作废 ⛔ 不是「本轮不评估」");
+  assert.deepEqual(selection.ordered.map((e) => e.id), [AC(1), AC(2), AC(5)],
+    "ordered（生产读数的顺序源）也不含作废条目");
+  assert.deepEqual([...NOT_GATED_CRITERION_STATUSES].sort(), ["retired", "superseded"],
+    "人口排除集合就是这两个取值（draft ⛔ 不在其中——它仍被 gate）");
+});
+
+test("AC2 population: TWO production rounds start zero gates for retired criteria and still start the live ones", async () => {
+  const { tmp, records } = mkFixture({ acCount: 5, statuses: { 2: "achieved", 3: "superseded", 4: "retired" } });
+  const live = [AC(1), AC(2), AC(5)].sort();
+  const dead = [AC(3), AC(4)];
+  const gateCalls = [];
+  const perRound = [];
+
+  for (let round = 1; round <= 2; round++) {
+    gateCalls.length = 0;
+    const { fact } = await runGoalRound(tmp, roundOpts({
+      listGoalRecordsFn: async () => records,
+      gateCriterionFn: recordingGate(gateCalls),
+      criteriaConcurrency: 2,
+    }));
+    // 每一轮都独立记：⛔ 不把两轮并成一个集合，否则「第二轮还在 gate」会被第一轮的读数掩盖。
+    perRound.push({
+      round,
+      started: [...fact.value.criteriaAdmission.started].sort(),
+      gateCalls: [...gateCalls].sort(),
+      retiredReadings: fact.value.criteria.filter((c) => dead.includes(c.id)),
+    });
+  }
+
+  for (const r of perRound) {
+    assert.deepEqual(r.started, live, `第 ${r.round} 轮：发起集 = 人口内的三条`);
+    assert.deepEqual(r.gateCalls, live, `第 ${r.round} 轮：受控 gate 只收到人口内的三条（第二处独立读数）`);
+    for (const id of dead) {
+      assert.ok(!r.gateCalls.includes(id), `第 ${r.round} 轮：${id} 零启动（已作废）`);
+    }
+    assert.deepEqual(r.retiredReadings, [],
+      `第 ${r.round} 轮：作废条目连读数都没有（它们不在人口里，⛔ 不是「跑了但空」）`);
+  }
+  const eventCount = (id) => perRound.reduce((n, r) => n + r.gateCalls.filter((c) => c === id).length, 0);
+  assert.deepEqual(dead.map(eventCount), [0, 0], "两轮合计：作废判据的事件数 = 0 / 0");
+  assert.deepEqual(live.map(eventCount), [2, 2, 2], "负控：活的判据两轮各一次（人口没有整体变窄）");
+});
+
+test("AC2 population: the derived watchdog population counts the SAME set (no budget for dead criteria)", () => {
+  const { tmp, records } = mkFixture({ acCount: 5, statuses: { 3: "superseded", 4: "retired" } });
+  const roundIds = goalRoundCriteriaOf(tmp, records, () => true).map((r) => String(r.id));
+  assert.deepEqual(roundIds.sort(), [AC(1), AC(2), AC(5)], "派生看门狗与 pass 1 同一个口径（作废的不计预算）");
 });
