@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-flagvalue-dup
 title: "semantic-dedup-scan: Byte-identical indexOf+next-arg guard duplicated
   while a canonical exported flagValue exists, but the canonical one lacks the
   next.startsWith('--') guard so th"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
