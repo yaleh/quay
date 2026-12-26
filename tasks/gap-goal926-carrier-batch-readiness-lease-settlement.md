@@ -34,7 +34,7 @@ AC-1067 红臂今天 exit 1：六条 exit-named AC 仍 draft，carrier 在 canon
 - scripts/analysis/goal926-claim-readiness-check.mjs (new)
 - plugin/test/claim-lease-liveness.test.mjs (new)
 - plugin/test/claim-settlement-recovery.test.mjs (new)
-- goals/AC-1033-*.md
-- goals/AC-1037-*.md
-- goals/AC-1038-*.md
+- goals/AC-1033-audit-shared-claim-remote-readiness.md
+- goals/AC-1037-renew-leases-and-judge-owner-liveness.md
+- goals/AC-1038-settle-claims-and-recover-crashed-attempts.md
 - tasks/gap-goal926-carrier-batch-readiness-lease-settlement.md
