@@ -287,6 +287,154 @@ canonical     : criterion 3224B, sh -n exit = 2   （裸 JS，sh: 1: Syntax erro
 ⇒ 若把 goal 分支整体并入 develop，**不可解析 active AC 集合会变成 0**，AC-1073 的判据会因为「没有主体」而 exit 0（`unparseable:0`）—— 这正是 Proposal §七 点名禁止当作达成的那种绿（硬规则 3b / 4-推论三：把「量具不存在」读成「量具合格」）。
 **因此本任务的机制证据必须落在 AC2 与 §5 的 replica 臂上**（两者都用**当前 canonical 那份不可解析判据**，集合 = 1）。解锁后复核口径：跑 AC-1073 判据时**先看 stdout 的 `unparseable` 字段** —— 若是 `1` 且 `scoredDefinitively:0` ⇒ 机制在真实执行面生效；若是 `0` ⇒ 按 §七 如实报「集合已空、这条绿是空转」，⛔ 不得写成机制已生效。
 
+### 10. 第二轮（本地 2026-12-27T02:38–02:47 / UTC 2026-12-26T18:38–18:47）复测：红基线原样复现，且**生产面此刻正在追加 fail**
+
+worktree 先 `git merge --no-edit develop`（只带入 1 个文档面提交 `44b7df06f`，`acceptance-runner.ts` 零改动；merge commit `3cc7c2c96`，第一父 `7b2217f69`），随后在本任务分支上重跑两个机制测试文件：
+
+```
+node --test packages/quay/test/goal-criterion-shell-syntax.test.mjs packages/quay/test/goal-gate-verdict-mapping.test.mjs
+⇒ tests 29 / pass 29 / fail 0 / duration_ms 10983
+```
+
+起点红基线（criterion 与第一轮**逐字节同一份**：3444B、`sha256=a48711638f70a42b7d322ffaeba69b9929801e682409d2049cfecb2acbe6b466`），主检出 `sh /tmp/ac1073-round2/criterion.sh`：
+
+```
+UNMET: 1 shell-unparseable active AC criterion(s) were scored as definitive results (an unrunnable criterion is not a violated requirement): AC-1069 is not shell-parseable yet the gate recorded verdict=fail at 2026-12-26T18:24:00.036Z
+
+real	0m21.835s
+EXIT=1
+```
+
+active / unparseable 重新枚举（同第一轮口径：`goals/AC-*.md` 的 `status: active` 全量 + 逐条 `sh -n -c <criterion>`）：
+
+```
+active AC count = 12
+active ids: AC-1020,AC-1051,AC-1066,AC-1067,AC-1069,AC-1070,AC-1073,AC-1074,AC-912,AC-968,AC-974,AC-975
+AC-1020  criterion=1017B  sh -n exit=0  PARSEABLE
+AC-1051  criterion=3116B  sh -n exit=0  PARSEABLE
+AC-1066  criterion=3300B  sh -n exit=0  PARSEABLE
+AC-1067  criterion=3544B  sh -n exit=0  PARSEABLE
+AC-1069  criterion=3232B  sh -n exit=2  UNPARSEABLE  sh: 1: Syntax error: "(" unexpected
+AC-1070  criterion=102B   sh -n exit=0  PARSEABLE
+AC-1073  criterion=3444B  sh -n exit=0  PARSEABLE
+AC-1074  criterion=2339B  sh -n exit=0  PARSEABLE
+AC-912   criterion=359B   sh -n exit=0  PARSEABLE
+AC-968   criterion=2468B  sh -n exit=0  PARSEABLE
+AC-974   criterion=3127B  sh -n exit=0  PARSEABLE
+AC-975   criterion=6889B  sh -n exit=0  PARSEABLE
+UNPARSEABLE COUNT = 1  ids: AC-1069
+```
+
+⇒ 集合仍是 **12 / 1**，**未空**（AC-1069 未被重锚；§9 的「空转」情形本轮仍不成立）。
+⇒ 与第一轮的差异照记（⛔ 不改判据迁就）：**11 条 active AC 的 criterion 字节数都比第一轮大 2–24B**（例：AC-1069 3224→3232、AC-1067 3520→3544、AC-975 6877→6889），说明这些记录在本轮之前被改写过；但「active 条数」与「不可解析条数」两个量未变。
+
+**生产面此刻正在追加 `fail`（第一轮 §4 的「分钟级再生」读数本轮直接观测到）**：
+
+```
+AC-1069 goal 事件计数（本轮首读 → 末读，相隔约 7 分钟）：59 → 60
+最近 5 条 timestamp（全部 verdict=fail）：
+  2026-12-26T17:55:23.887Z
+  2026-12-26T18:02:22.301Z
+  2026-12-26T18:22:14.555Z
+  2026-12-26T18:24:00.036Z
+  2026-12-26T18:45:21.147Z      ← 本次分析进行中被追加
+最新一条（逐字）：
+{"id":"f44e61b5-1e01-4a38-8ae3-cd35e5cec6d8","item_id":"AC-1069","pipeline_id":"AC-1069","gate":"goal","actor":"goal-cli","verdict":"fail","timestamp":"2026-12-26T18:45:21.147Z","payload":{"reason":"acceptance failed (exit 2) — /bin/sh: 1: Syntax error: \"(\" unexpected","durationMs":6.28,"evaluationRoot":"/data/home/yale/work/quay-worktrees/goal-GOAL-927","treeSha":"a26058924a152a99f56fda72bdd3bc95d9c82bfc"}}
+```
+
+⚠️ **口径更正（⛔ 不要把 UTC 读成本地时间）**：台账 timestamp 是 `toISOString()` 的 **UTC**，本地 `+08:00`，故 `2026-12-26T18:45:21.147Z` = 本地 `2026-12-27T02:45:21`。本轮初读时误按本地时间解读，得出「已 8 小时无事件」的**假读数**，随即被同一会话内的第二/三次读数（59 → 60 条、末条 `18:45:21.147Z`）证伪并更正。⇒ **生产 goal 门是活的，约每 20 分钟给 AC-1069 追加一条 `fail`**；第一轮 §4「外来 not-evaluated 会被分钟级覆盖」的读数因此**仍然成立**。
+
+### 11. AC1 —— 仍未勾（本轮 fresh readings，含谓词的零计数负控）
+
+```
+git merge-base --is-ancestor cf6ae1a81 develop                                    EXIT=1     ⇒ 修法不在 develop
+git show develop:packages/quay/src/core/acceptance-runner.ts | grep -c '"/bin/sh"'   0
+git show develop:packages/quay/src/core/acceptance-runner.ts | grep -c '"syntax"'    0
+git cat-file -e develop:packages/quay/test/goal-criterion-shell-syntax.test.mjs   EXIT=128   ⇒ 测试文件不在 develop
+```
+
+**零计数的配套动作（硬规则 2 的另一半：把谓词对着一个已知为真的样本干跑一次）** —— 同一对谓词在本任务分支上：
+
+```
+git show task/gap-ac1073-…:packages/quay/src/core/acceptance-runner.ts | grep -c '"/bin/sh"'  1
+git show task/gap-ac1073-…:packages/quay/src/core/acceptance-runner.ts | grep -c '"syntax"'   2
+前 3 条命中原文：
+  117:  | "syntax"
+  153:    ? "syntax"
+  366:  const pre = spawnSync("/bin/sh", ["-n", "-c", shellCmd], {
+```
+
+⇒ 谓词本身有效（在真样本上命中），故 develop 上的 0 是「确实没有」，不是「查法不对」。
+⇒ 主检出工作树同文件 `grep -c '"syntax"'` = **0** ⇒ 生产代码根仍无修法（AC3 的生产半边因此仍是 0）。
+
+### 12. ⚠️ 本轮新发现：**「单一解锁动作」自身也是红的** —— 一条撕裂台账行让 `quay goal merge` 对所有 branch-mode goal 给出错误拒绝清单
+
+第一轮 §3 把解锁动作定为 `goal/GOAL-926` → `develop` 的合并（人类裁定）。本轮第一次去核「这条动作今天能不能被发起」，读数如下（**全部只读，⛔ 未发起任何 merge request**）：
+
+```
+node --experimental-strip-types -e 'const m=await import("…/packages/quay/src/goal-merge.ts"); m.lastGoalVerdict("/data/home/yale/work/quay", id)'
+  AC-1033 → null      （台账里它最新一条是 2026-12-26T18:20:04.905Z verdict=pass）
+  AC-1041 → null      （最新 pass @ 18:20:17.112Z）
+  AC-1067 → null      （最新 pass @ 18:22:08.529Z）
+  AC-1071 → null      （最新 pass @ 18:23:17.838Z）
+  AC-1073 → null      （最新 fail @ 18:43:01.657Z）
+
+m.unmetPreMergeAcs("/data/home/yale/work/quay", "GOAL-926") ⇒ 21 条 = 该 goal 的【全部】 pre-merge AC
+```
+
+而 `recordGoalMergeRequest` 的拒绝链（`packages/quay/src/goal-merge.ts:261-270`）是 `unmet.length > 0 && override === null ⇒ pre-merge-ac-unmet` ⇒ **今天不带 `--override` 的 `quay goal merge GOAL-926` 必被拒，且拒绝理由列出 21 条**。
+
+**根因（单变量 A/B 定位，硬规则 4 / 4c）**：`.quay/gate-events.jsonl` 第 **855190** 行是一条**撕裂记录**（两次并发 append 交错，逐字前缀 `{"id":"4{"id":"91e56b78-ad66-4156-8a02-ced56f971f0c","item_id":"AC-957"…`）。`queryGateEvents`（`core/gate-event-store.ts:90`）**逐行 `JSON.parse` 且无 try/catch** ⇒ 一处撕裂让**整条读**抛；`lastGoalVerdict`（`goal-merge.ts:154`）的 try/catch 把它变成 **`null`（对所有 AC）**；`unmetPreMergeAcs` 于是把每一条 pre-merge AC 都算作「非 pass」。
+
+A/B 控制：把**同一份台账逐字节复制**到 `/tmp/ac1073-round2/cleanroot/.quay/gate-events.jsonl`，**只删这一行**（`awk 'NR!=855190'`），其余不动（968,088 → 968,087 行；清洗副本全文件 parse 失败 = 0）：
+
+| 读物 | 真实台账（含撕裂行） | 清洗副本（同字节 − 1 行） |
+|---|---|---|
+| `lastGoalVerdict(AC-1033)` | **null** | **pass** |
+| `lastGoalVerdict(AC-1041)` | null | pass |
+| `lastGoalVerdict(AC-1067)` | null | pass |
+| `lastGoalVerdict(AC-1071)` | null | pass |
+| `lastGoalVerdict(AC-1073)` | null | **fail** |
+| `unmetPreMergeAcs(GOAL-926)` | **21 条（全部）** | **3 条：`AC-1051, AC-1060, AC-1073`** |
+
+⇒ 两个结论，都必须记：
+1. **读数伪影**：21 条里 **18 条是假红**（它们最新的 goal verdict 实际是 `pass`）—— 这正是硬规则 3b 的「读不懂伪装成不合格」形态，受害者是**要据此做裁定的人**（他看到一份错误的全红清单）。
+2. **真实的环形依赖（不是伪影）**：清洗后仍有 **3 条** pre-merge AC 未达，其中 **AC-1073 就是本任务要转绿的那条判据**。链条因此闭合：
+
+   AC-1073 转绿 ⇐ 修法在主检出 ⇐ develop 有修法 ⇐ `goal/GOAL-926` 合入 develop ⇐ merge request 不被拒 ⇐ AC-1073 已 pass ⇒ **自指闭环**。
+
+本轮**不修**这两处：都超出本任务 Touches，且台账被本任务 AC4 明令禁止手改（「⛔ 不手写 `.quay/gate-events.jsonl`、⛔ 不 Edit 台账」——删掉那条撕裂行同样属于手改）。它们应各自立案：
+- (i) `queryGateEvents` 逐行容错 + 坏行计数三态回报（⛔ 不是整条读抛 ⇒ 全局 null）；
+- (ii) 一条撕裂行即可让 `quay goal merge` 对所有 branch-mode goal 给出错误的拒绝清单。
+
+**复核口径（供后续任务取假）**：修好 (i) 之后，`unmetPreMergeAcs("GOAL-926")` 应为 **`[AC-1051, AC-1060, AC-1073]`** —— 即本轮 A/B 的实测值。
+
+### 13. 剩余 4 条 AC 的共同上游：两条**人类可裁**的出路（worker ⛔ 无权执行任一条）
+
+| 出路 | 具体动作 | 谁 | 解锁后本任务怎么走 |
+|---|---|---|---|
+| A（章程路线） | `quay goal merge GOAL-926 --reason "<why now>" --override "<why AC-1051 / AC-1060 / AC-1073 may be waved through>"`；**今天必须带 `--override`**，且拒绝清单里的 21 条要先按 §12 折算成真实的 3 条 | **用户**（`goals/GOAL-926-…md` 逐字：「Goal branch merge 由用户在独立验证完成后决定；本 Goal 不自动 merge」） | driver 机械执行 goal→develop 合并 → `syncDevelopToDoc` 把主检出 ff 到 develop → AC1/AC3 逐字转绿；随后 AC4 的 canonical 重跑产生 `not-evaluated (syntax)`，AC5 逐字 exit 0 |
+| B（重定落点） | 本任务去掉 `goal_ac`（`resolveTaskMergeTarget` 对无 `goal_ac` 任务返回 `develop`，`worker-driver.ts:3545`），本任务分支（已含 `cf6ae1a81` 的机制）直接落 develop | **人类 / manager 裁定**（⛔ 执行者不单方面改；第一轮 §3 已记同一条） | 落地 + 主检出 ff 同步后，同 A 的后半段 |
+
+⇒ **在 A 或 B 任一被裁定之前，本任务不可能由 worker 完成**；重复派发只会重复本节读数。
+⇒ 前置已就绪：退出条件点名的 **AC-1033..AC-1041 全部 `achieved`**（`goals/*.md` 的 `status:` 逐条读过）。另一个 branch-mode goal `GOAL-927` 不能当捷径：`status: active` ∧ `branch: true`，但 `git show goal/GOAL-927:packages/quay/src/core/acceptance-runner.ts | grep -c '"syntax"'` = **0**（它也不带修法），且 AC-1069 归它自己、其判据修复单列于 needs-human 任务。
+
+### 14. 本轮显式避开的路线（逐条）
+
+- ⛔ 用修复树对 canonical root 落 `not-evaluated`：会让目标自己的守卫转绿而生产代码未修（空转绿；第一轮 §4、Proposal §七、DoD 6）。本轮观测到生产门约每 20 分钟追加一条 `fail`（§10），该路线仍会在分钟级被覆盖。
+- ⛔ 重锚 AC-1069 的 criterion 使不可解析集合变空：同上（Proposal §七）。
+- ⛔ 手改 / 清理 `.quay/gate-events.jsonl`（含删除第 855190 行撕裂记录）：AC4 明令禁止手写台账。
+- ⛔ 改 `goal-merge.ts` / `gate-event-store.ts` / `worker-driver.ts`：不在本任务 Touches 内（anti-drift 会报红），且属 §12 应独立立案的两处缺陷。
+- ⛔ 越权发起 `quay goal merge`（人类裁定保留的动作）或改本任务 `goal_ac`（重定落点）。
+
 ## Dark axis（ADR-007 per-milestone record）
 
 该轴仍暗,理由:本轮交付不新增生产模块、不改包间依赖边与判据逻辑（代码改动为 0，产出是落地证据 + 阻断读数），L_D/L_G 不因本改动移动；L_T 由 AC2 四臂与 §5 replica 臂的真实 gate 台账读数直接覆盖。
+
+## Blocker
+
+**2026-12-26T18:37:20.381Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 1/5，剩余未勾 4）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：7cb3d0db-20b4-4a3f-baf7-aaf989fc50e4
