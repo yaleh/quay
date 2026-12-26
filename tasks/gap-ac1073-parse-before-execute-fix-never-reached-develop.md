@@ -460,8 +460,3 @@ A/B 控制：把**同一份台账逐字节复制**到 `/tmp/ac1073-round2/cleanr
 ## Dark axis（ADR-007 per-milestone record）
 
 该轴仍暗,理由:本轮交付不新增生产模块、不改包间依赖边与判据逻辑（代码改动为 0，产出是落地证据 + 阻断读数），L_D/L_G 不因本改动移动；L_T 由 AC2 四臂与 §5 replica 臂的真实 gate 台账读数直接覆盖。
-
-## Blocker
-
-（**已解除 2026-12-27**）上一轮 `2026-12-26T18:37:20.381Z` 的 exited-not-landed（AC 未全勾 1/5）所对应的阻断——「修法只在 `goal/GOAL-926`、develop 与主检出没有」——**已由姐妹任务 `gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv` 的 `30df7d984` 解除**：机制以 `cause:"unparsable"` 的形式直接在 develop 上，主检出已同步（`develop..author` = 0）。四条未勾 AC 本轮全部以实测转绿（见 `## Evidence` §15）。
-历史记录（保留原样，⛔ 不删）：prev blocker run_id `wk-prod-anchor`、session `7cb3d0db-20b4-4a3f-baf7-aaf989fc50e4`。
