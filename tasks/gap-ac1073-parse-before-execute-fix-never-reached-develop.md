@@ -205,7 +205,7 @@ git cat-file -e task/gap-ac1073-…:packages/quay/test/goal-criterion-shell-synt
 
 ```
 main checkout HEAD   = cc45a79f5   branch=author
-develop tip          = cc45a79f5   author..develop=0   develop..author=0   （主检出与 develop 同一提交）
+develop tip          = cc45a79f5   rev-list --count develop..author=0   rev-list --count author..develop=0   （主检出与 develop 同一提交；这是本轮**测量时刻**的读数）
 packages/quay/src/core/acceptance-runner.ts   grep -c '"syntax"' = 0     grep -c '"-n"' = 0
 git show develop:同文件                          grep -c '"syntax"' = 0
 ```
@@ -217,6 +217,8 @@ git show develop:同文件                          grep -c '"syntax"' = 0
  "/data/home/yale/work/quay/packages/quay/bin/quay.ts","goal","gate","AC-1069","--store",
  "--root","/data/home/yale/work/quay"]
 ```
+
+⇒ 本任务自己的两次 `task_write` 文档提交在测量之后落在 author（`develop..author` 由 0 变 2，全是 `tasks/` 的文档面提交，⛔ 不是代码面），等 driver 的 doc→develop 传播收敛（`propagateDocBranchToDevelop` 只在 driver 提交点被调用，本轮 worker 无权直落 develop）。
 
 ⇒ 生产跑的是**源码入口**（不是 bundle）⇒ 本轮不需要 dist 重建；但该入口加载的正是主检出工作树里的 `acceptance-runner.ts`，**文件中 `syntax` 命中 0**（AC3 的「生产入口含修复」因此也是 0，见 §5）。
 
