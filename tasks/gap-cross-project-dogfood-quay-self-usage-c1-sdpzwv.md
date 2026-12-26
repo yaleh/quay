@@ -72,11 +72,7 @@ Cross-project Quay dogfooding round `cpd-1110294-1798316385122-sdpzwv` read the 
   (mapping arm + real-runner arm + CLI and MCP ledger arms + the `exit 2` control),
   `packages/quay/test/acceptance.test.mjs` 44/44 pass (task-gate ledger arm, `exit 2` control,
   dry-run arm), `npx tsc --noEmit -p packages/*` exit 0 for all four packages.
-- Scoped gate green on this branch: `bash scripts/test.sh --for-task
-  gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv --allow-thin` exit 0 (165 tests, including the
-  new arms above); `anti-drift-touches-check` OK (4 actual files, all within the declared Touches);
-  `registry-bare-filename-scan --check` exit 0.
-- **A pre-existing assertion pinned the OLD mapping, and the FULL suite caught it** (the scoped gate
+- **A pre-existing assertion pinned the OLD mapping, and the full suite caught it** (the scoped gate
   cannot: the file is outside this task's delta until edited). `packages/quay/test/goal-gate.test.mjs`
   (gap-ac168-criterion-sh-incompatible arm) asserted `assert.match(reason, /exit 2/)` for a bash-only
   `<(...)` criterion — i.e. it pinned the very conflation this task removes. Its property is
@@ -84,6 +80,16 @@ Cross-project Quay dogfooding round `cpd-1110294-1798316385122-sdpzwv` read the 
   it now asserts `ok === false` AND `kind === "not-evaluated"` AND `doesNotMatch(reason, /exit 2/)`
   AND that the reason names the criterion as never parsed/run. The `exit 2` AFTER REALLY RUNNING arm
   (still `fail`) is untouched in `goal-gate-verdict-mapping.test.mjs` / `acceptance.test.mjs`.
+- Scoped gate green on the CURRENT branch, after merging develop (`a0b2d105`) and rebuilding the
+  bundles with fan-in's own `ensurePrebuiltDist` command sequence (the worktree's dist was
+  `PREBUILT_DIST_STALE` purely on mtime after the merge rewrote the sources; content-identical, and
+  `scripts/test.sh` never builds by design): `bash scripts/test.sh --for-task
+  gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv --allow-thin` → **171/171 pass, exit 0**
+  (the 165 prior tests + the 6 in `goal-gate.test.mjs`, which the delta now scopes in).
+  `anti-drift-touches-check` → OK (5 actual files, all within the declared Touches);
+  `registry-bare-filename-scan --check` → exit 0; `dark-axis-record-check` → RECORDED.
+  `worker-driver --verify-run` → `classification:"green"`, `mustFix:[]`; `--verify-rerun` →
+  `nothing-to-rerun`.
 
 ## Axis record (ADR-007)
 - L_D import-edges: added=0 removed=0 (measured on this branch's diff: `git diff develop...HEAD -- '*.ts' '*.mjs' | grep -c '^+import'` = 0 and `'^-import'` = 0)
