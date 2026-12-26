@@ -3,7 +3,7 @@ id: gap-goal927-ac1068-evidence-stale-after-carrier-merge
 title: AC-1068 的 shipped-entry 构建证据在 develop 把 meter +537/-3 并入 goal
   分支后陈旧（generatedAt 16:22:50+08 < 载体提交 22:13:52+08）⇒ 在活载体 tip 上真实重跑 --all
   重生成证据、把新产物投放到求值根、并在该根实测 exit 0
-status: ready
+status: done
 labels:
   - gap
   - defect
