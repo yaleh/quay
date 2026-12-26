@@ -126,13 +126,3 @@ L_D（code:doc 比）本轮**不作数值声明**：本机 `command -v archguard
 - `tasks/gap-ac1071-unparseable-criterion-scored-violated-not-not-evaluated.md`
 
 **后三个新增 Touches 是本轮合并对账（⛔ 不是新功能）**：`goal-store-checks.ts` = P6 判据臂整体迁出（工厂 span ratchet 912→866，行为逐字不变）；`plugin/scripts/meta-driver.ts` = 合入 develop 时 `handlerKindFor` 被整段取走、丢掉本线 `parkedOnHuman`（AC 级 needs-human 载体裁定），与 develop 的 `parkedOnGoal` 取并集（两条 meta-driver 测试因此转绿）；`plugin/test/goal926-multicheckout-validation.test.mjs` = 该文件里的 inventory 断言写的是「本树的 Worker Driver 不消费 Claim identity」，而 AC-1035/AC-1036 已在 goal 线落地 spawn admission 与 claim-landing fence ⇒ 读数改为当前事实（true）并补**逐文件负控**，否则那三个 `true` 会变成一个永远打不响的谓词。
-
-## Blocker
-
-**2026-12-26T12:09:42.739Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
-- run_id：wk-prod-anchor
-- session_id：64a4df89-94f9-494b-848b-7b9150f25a05
-
-**处置（2026-12-26 本轮）**：该拒绝的唯一缺口已按 ADR-007 补齐 —— 见上「## Dark axis」节的 L_G 数值读数（来自本工作树的真实 archguard 产物，`directoryCycles=0, entitySccCount=0`）。AC 7/7 与上轮相同，未改动任何判据或断言。
