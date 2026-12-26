@@ -1,7 +1,7 @@
 ---
 id: AC-1037
 title: Renew leases and judge owner liveness
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: node --test plugin/test/claim-lease-liveness.test.mjs
@@ -19,6 +19,11 @@ statusLog:
     actor: worker
     reason: carriers landed in develop-rooted batch; criterion executable in the
       gate tree
+  - at: 2026-12-26T08:38:12.111Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
