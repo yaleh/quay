@@ -4,7 +4,7 @@ title: AC-1073：parse-before-execute（不可解析判据 ⇒ not-evaluated(syn
   goal/GOAL-926 的 cf6ae1a81，develop 与主检出从未收到 ⇒ 生产面 goal gate 仍把 AC-1069 记
   verdict=fail（台账 57/57 条 fail）；把机制落到 develop + 主检出同步 + canonical 重跑出非定论事件，使
   AC-1073 判据逐字 exit 0
-status: ready
+status: done
 labels:
   - gap
   - defect
