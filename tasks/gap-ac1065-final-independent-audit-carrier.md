@@ -30,17 +30,19 @@ AC-1065 的判据今天在本仓**实跑为红**，载体字段缺失且陈旧�
 
 ## AC
 
-- [ ] AC1｜载体结构齐备：用 `node -e` 从 `docs/evidence/goal927/independent-audit.json` 读 16 个字段（`generatedAt` / `auditedTip` / `auditedPaths` / `auditor.mode` / `auditor.dispatchedBy` / `auditor.implementerRead` / `implementer.tasks` / `primaryCheckout.path` / `primaryCheckout.branch` / `primaryCheckout.dirtyFiles` / `isolatedTask.id` / `isolatedTask.worktreePath` / `isolatedTask.landingCommit` / `commands` / `discrepancies` / `conclusion.verdict`），全部非 `undefined`/`null`/空串；`commands` ≥3 且每条 `cmd` 非空、`exit` 为整数；`discrepancies` 为 `[]`。粘出该读数与 `auditedPaths.length`。
-- [ ] AC2｜晚于实现且逐条对得上：对 `auditedPaths` 每条跑 `git -C /data/home/yale/work/quay-worktrees/goal-GOAL-927 log -1 --format='%H %cI' -- <path>`，其 `%H` 等于载体记录值、其 `%cI` 不晚于 `generatedAt`；至少覆盖 `packages/quay/src/core/branch-model.ts`、`packages/quay/src/domain/execution-branch-policy.ts`、`packages/quay/src/init.ts`、`scripts/analysis/goal927-branch-model-acceptance.mjs`。粘出四条读数与载体对应值。
-- [ ] AC3｜真实主检出、非夹具链：`realpath(primaryCheckout.path)` == `git worktree list --porcelain` 首条 worktree 的 realpath（实测 `/data/home/yale/work/quay`），其 live `git -C <path> symbolic-ref --short HEAD` == `author`（⛔ 不是 `develop`）且 == 载体 `primaryCheckout.branch`；`dirtyFiles` 非空且逐条命中 `git --no-optional-locks -c core.quotePath=false -C <path> status --porcelain` 去前 3 字节后的实时条目。粘出三组命令读数。
-- [ ] AC4｜真实隔离任务落地：`isolatedTask.worktreePath` 匹配 `quay-worktrees/` 且该目录在盘上存在；`git -C /data/home/yale/work/quay-worktrees/goal-GOAL-927 cat-file -e tasks/<id>.md` 成立；`<landingCommit>` 满足 `git cat-file -e <c>^{commit}` 且在 goal 判据 worktree 内 `git merge-base --is-ancestor <c> HEAD` exit 0；`git log -1 --format='%H %s' <c>` 表明它是一次真实任务落地。粘出四条读数。
-- [ ] AC5｜判据本体现在绿：`node scripts/analysis/goal927-independent-audit-verify.mjs --arm pass`（判据原文取自 `quay goal get AC-1065 --json`，⛔ 不手抄）在本 worktree 跑出 exit 0；粘整行 stdout（含 `verdict`）与 exit code。跑前先确认本 worktree 从 `goal/GOAL-927` 派生（`git merge-base --is-ancestor <auditedTip> HEAD` exit 0）。
-- [ ] AC6｜陈旧/夹具红臂实测：`--arm stale-binding`、`--arm pre-implementation`、`--arm fixture-primary`、`--arm fixture-isolated` 各跑一次，期望 exit 1 且 stderr 首行分别含 `stale-audit-binding` / `pre-implementation-audit` / `primary-not-main-worktree` / `fixture-isolated-task`；粘四条 exit code 与首行。（这才是「夹具链与陈旧审计不得通过」的实测，⛔ 不以「判据里写了这条检查」代替。）
-- [ ] AC7｜只读与未越界：`--arm pass` 前后各记一次主检出 `git --no-optional-locks status --porcelain | wc -l` 与 `git rev-parse HEAD`；本任务不得在仓库内新增未声明条目、不得改 ref 或 index；`git status --porcelain` 的新增条目只含本任务 `## Touches` 的路径。粘两次读数并说明差异归因。
+- [x] AC1｜载体结构齐备：用 `node -e` 从 `docs/evidence/goal927/independent-audit.json` 读 16 个字段（`generatedAt` / `auditedTip` / `auditedPaths` / `auditor.mode` / `auditor.dispatchedBy` / `auditor.implementerRead` / `implementer.tasks` / `primaryCheckout.path` / `primaryCheckout.branch` / `primaryCheckout.dirtyFiles` / `isolatedTask.id` / `isolatedTask.worktreePath` / `isolatedTask.landingCommit` / `commands` / `discrepancies` / `conclusion.verdict`），全部非 `undefined`/`null`/空串；`commands` ≥3 且每条 `cmd` 非空、`exit` 为整数；`discrepancies` 为 `[]`。粘出该读数与 `auditedPaths.length`。
+- [x] AC2｜晚于实现且逐条对得上：对 `auditedPaths` 每条跑 `git -C /data/home/yale/work/quay-worktrees/goal-GOAL-927 log -1 --format='%H %cI' -- <path>`，其 `%H` 等于载体记录值、其 `%cI` 不晚于 `generatedAt`；至少覆盖 `packages/quay/src/core/branch-model.ts`、`packages/quay/src/domain/execution-branch-policy.ts`、`packages/quay/src/init.ts`、`scripts/analysis/goal927-branch-model-acceptance.mjs`。粘出四条读数与载体对应值。
+- [x] AC3｜真实主检出、非夹具链：`realpath(primaryCheckout.path)` == `git worktree list --porcelain` 首条 worktree 的 realpath（实测 `/data/home/yale/work/quay`），其 live `git -C <path> symbolic-ref --short HEAD` == `author`（⛔ 不是 `develop`）且 == 载体 `primaryCheckout.branch`；`dirtyFiles` 非空且逐条命中 `git --no-optional-locks -c core.quotePath=false -C <path> status --porcelain` 去前 3 字节后的实时条目。粘出三组命令读数。
+- [x] AC4｜真实隔离任务落地：`isolatedTask.worktreePath` 匹配 `quay-worktrees/` 且该目录在盘上存在；`git -C /data/home/yale/work/quay-worktrees/goal-GOAL-927 cat-file -e tasks/<id>.md` 成立；`<landingCommit>` 满足 `git cat-file -e <c>^{commit}` 且在 goal 判据 worktree 内 `git merge-base --is-ancestor <c> HEAD` exit 0；`git log -1 --format='%H %s' <c>` 表明它是一次真实任务落地。粘出四条读数。
+- [x] AC5｜判据本体现在绿：`node scripts/analysis/goal927-independent-audit-verify.mjs --arm pass`（判据原文取自 `quay goal get AC-1065 --json`，⛔ 不手抄）在本 worktree 跑出 exit 0；粘整行 stdout（含 `verdict`）与 exit code。跑前先确认本 worktree 从 `goal/GOAL-927` 派生（`git merge-base --is-ancestor <auditedTip> HEAD` exit 0）。
+- [x] AC6｜陈旧/夹具红臂实测：`--arm stale-binding`、`--arm pre-implementation`、`--arm fixture-primary`、`--arm fixture-isolated` 各跑一次，期望 exit 1 且 stderr 首行分别含 `stale-audit-binding` / `pre-implementation-audit` / `primary-not-main-worktree` / `fixture-isolated-task`；粘四条 exit code 与首行。（这才是「夹具链与陈旧审计不得通过」的实测，⛔ 不以「判据里写了这条检查」代替。）
+- [x] AC7｜只读与未越界：`--arm pass` 前后各记一次主检出 `git --no-optional-locks status --porcelain | wc -l` 与 `git rev-parse HEAD`；本任务不得在仓库内新增未声明条目、不得改 ref 或 index；`git status --porcelain` 的新增条目只含本任务 `## Touches` 的路径。粘两次读数并说明差异归因。
 
 ## DoD
 
 真实落地 = 载体在 `goal/GOAL-927` 上可读出新 `generatedAt`（⛔ 不是 `2026-12-24T08:45:49.384Z`）与完整字段，且 AC-1065 的判据原文在那个判据 worktree 里 exit 0；四条负控按名红；provenance 日志里每条命令都能重跑出同样 exit。⛔ 不以「任务 done」「分支已合并」「旧 JSON 补键」「fixture 绿」冒充独立审计；⛔ 不写不能复现的字段（每个值都要有 provenance 命令支撑）。
+
+- 该轴仍暗,理由:本任务仅新增分析验证脚本、单元测试与证据载体，无产品代码或依赖边界变化，L_D/L_G 不变
 
 ## Touches
 
