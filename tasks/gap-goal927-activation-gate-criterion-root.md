@@ -230,3 +230,22 @@ stderr=UNMET: 1 of 5 AC(s) named in GOAL-927 exit conditions are still draft, so
 
 - 未落地原因：AC 未全勾（checked 4/6，剩余未勾 2）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
+
+---
+_2026-12-26T10:35:59.424Z_: ## Round 5 (2026-12-26T10:32–10:45Z，续做轮第 8 次，run `wk-prod-anchor`)：AC4/AC5 仍未满足，且根因不在本任务 Touches 内
+
+本轮四类读数全部当场重取（原始输出在 `<本任务 worktree>/.quay/ac927-evidence/round5/`）。
+
+**R1｜AC-1053 第 8 次激活（同一写面、无 `--force`、criterion cwd = 判据根）** ⇒ `exit=2`，逐字：
+`goal-store: activated AC-1053 — criterion ran in 2234ms (pass)` 之后 `goal-store: write failed: cannot activate AC-1053: criterion vacuous (fidelity judge: vacuous) — pass --force to override`。
+⇒ 本任务修的 P6/P6b **已生效**（判据确实在判据根跑出 pass，不再是修复前的 `criterion-capability-unevaluable`），卡点是**写入时的保真性闸**判定该判据不决定它的 `expect`。`AC-1052 / AC-1054 / AC-1055 / AC-1056` 现为 `achieved`（已在域）。
+
+**R2｜AC-1066 判据逐字实跑**（criterion 3300 bytes 从 store 取，`/bin/sh -c`，主检出 cwd）⇒ `exit=1`：`UNMET: 1 of 5 AC(s) named in GOAL-927 exit conditions are still draft …`，JSON `{"named":5,"draftCount":1,"draft":[{"id":"AC-1053",…}],"missing":[]}`。⇒ AC5 未满足。
+
+**R3｜常驻轮侧读数**（`.quay/goal-round.jsonl` round 2，`2026-12-26T10:29:50.938Z`，run `gl-prod-anchor`）：`AC-1053 status=draft verdict=pass`；`activationBlocked[AC-1053] = {cause:"criterion-capability-unevaluated", storeCode:"criterion-capability-unevaluable", missingCarriers:["scripts/analysis/goal927-branch-model-acceptance.mjs"]}` ⇒ 常驻 driver 仍给**与修复前同形**的 capability 拒绝（修复尚未在它跑的代码面上生效：主检出 `author` 的 `packages/quay/src/core/goal-store.ts:1116` 仍是 `resolveGitRoot(goalDir)`，本分支 `:1180` 才是 `criterionCwdFor(...)`）。
+
+**R4｜AC-1053 的 `vacuous` 是实质读数，不是闸的噪声（可数）**：`--arm init` 的冻结场景只有 4 条（`scripts/analysis/goal927-branch-model-fixtures.mjs:248-302`：`init-authorized-first-commit` / `init-unauthorized-first-commit` / `init-valid-config-rerun` / `init-branch-model-only`），而 AC-1053 的 `expect` 还点名 dry-run、strict-ancestor FF、collisions/adoption preservation、custom/retained working names、unrelated tracked/untracked/staged material 不被提交/清扫、init skill 如实转述 incomplete —— 这些在 init 臂里**没有对应场景**。⇒ 判据 pass 不蕴含 `expect`；`--force` 会把一条不测量其 `expect` 的判据放进在域集合（恒绿 stub），⛔ 不用（DoD 亦逐字禁止）。
+
+**R5｜本任务已勾选的四条本轮复核（fresh）**：AC2 `awk 'NR>=1149&&NR<=1198' packages/quay/src/core/goal-store.ts | grep -c resolveGitRoot` = **0**、`criterionCwdFor` = **1**；AC3 `node --experimental-strip-types --no-warnings --test packages/quay/test/goal-store.test.mjs` ⇒ `tests 108 / pass 108 / fail 0`，exit 0；AC6 回归 `plugin/test/goal-store-declaim-activation-gate.test.mjs` ⇒ `tests 9 / pass 9`，exit 0；并 `anti-drift-touches-check --merge-target goal/GOAL-927` ⇒ `ANTI-DRIFT OK … 2 actual file(s), all within declared Touches`、`registry-bare-filename-scan --check` ⇒ `PASS … none in dead set`。
+
+**结论与动作**：AC4（五条具名 AC 经写面离开 draft）与 AC5（AC-1066 exit 0）只有在 AC-1053 的 `criterion`/`expect` 覆盖问题被**裁定并修复**之后才可能成立；该处置已由既有任务 **`gap-goal927-init-half-coverage-uncovered`（status: needs-human，§五 给 a1/a2/c 三条裁定路径）** 承接，不在本任务 `## Touches` 内。⇒ 本任务本轮声明真实前置边 `depends_on: gap-goal927-init-half-coverage-uncovered`（`judgeDepStatus(needs-human)=blocking` ⇒ 派发侧以 `deps-not-ready` 延后，不再空转重派）。⛔ 本轮不勾 AC4/AC5（无证据）、不 `--force`、不改任何 `criterion`/`expect`、不改本任务 Touches、不改 `status:`。
