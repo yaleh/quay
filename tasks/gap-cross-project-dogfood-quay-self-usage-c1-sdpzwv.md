@@ -2,7 +2,7 @@
 id: gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv
 title: "[cross-project dogfood] runAcceptance shells a criterion through
   /bin/sh, and verdictFromAcceptance maps a shell syntax error (exit 2) to…"
-status: todo
+status: ready
 labels:
   - gap
   - cross-project-dogfood
