@@ -46,7 +46,7 @@ extra:
   - AC-1057：BEFORE gated=true → AFTER gated=false / reading=null（同上三列）。
   - AC-1044：BEFORE gated=true → AFTER gated=true（reading 两臂同形；负控）。
   - 新 filing：两臂 `gapIds` 逐项相同，且不含 AC-1042 / AC-1057；整轮 fact 中两条 id 的提及数 4/4 → 0/0。
-  - 子集关系实测：`git diff --name-only develop...HEAD` 的全部文件逐个都在 `## Touches` 的 15 条声明内（Touches 里另两条——AC-1057 记录与本轮未再改动的声明——是声明的**上界**而非清单）；`anti-drift-touches-check` 的实际读数见下方「未落地补救」最后一条。
+  - 子集关系实测：`git diff --name-only develop...HEAD` 的全部文件逐个都在 `## Touches` 的 15 条声明内（Touches 里另两条——AC-1057 记录与本源任务文件——本轮未被本分支改动，是声明的**上界**而非清单）；`anti-drift-touches-check` 的实际读数见下方「未落地补救」的「门读数」。
 
 ## DoD
 
@@ -98,4 +98,5 @@ extra:
 - 真因：本任务把 supersede 镜像面**内联**进 `createGoalStore`（1043 行 > 900 的 ratchet）。按该 ratchet 自家声明的方式修——**把新增子面移进组合模块**，不是抬 ratchet：新模块 `packages/quay/src/core/goal-store-supersede.ts` 收拢 `flipRecord`（由 `flipGoal` 改名）、`declareSupersedesOn`、`resolveDeclaredRetirementStatus`、`disposeDeclaredSupersedes`、`mirrorSupersededByToSuccessors` 与唯一的 `discardGoalBranch` 调用点；`createGoalStore` 只 `createGoalSupersedeMirror({ goalDir })` 组合它们。
 - 读数为实测：`createGoalStore` span 1043 → **879**（ratchet 900；提取后基线 872）；新模块 271 行（RATCHET 2 的 400 行上界内）。
 - 行为不变的控制：`node --test packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs` → 6/6；`packages/quay/test/goal-store.test.mjs` → 107/107；`plugin/test/goal-driver-s21.test.mjs` + 三个 goal 测试 → 28/28；`tsc --noEmit` exit 0。
+- 门读数（本轮实测，rebuild dist 之后取）：`--verify-run` → `exitCode:0 / classification:"green" / mustFix:[]`（wallMs 109152；rebuild 前同命令曾 `exitCode:3 / not-evaluated`，原因是 `PREBUILT_DIST_STALE` —— 改了 `goal-store.ts` 必须重建 dist，⛔ 不是套件红）；`--verify-rerun` → `exitCode:0 / nothing-to-rerun`；`scripts/test.sh --for-task … --allow-thin` → `tests 479 / pass 479 / fail 0`；`registry-bare-filename-scan --check` → `PASS … none in dead set (after=15)`；`anti-drift-touches-check` → `ANTI-DRIFT OK … 13 actual file(s), all within declared Touches (15 glob(s))`。
 - 结论：AC 的判据本身未变（都仍是可打红/绿的机制测试），只是被内联的实现换了家；AC1–AC4 仍成立，本轮补上 Touches 里新模块一条。
