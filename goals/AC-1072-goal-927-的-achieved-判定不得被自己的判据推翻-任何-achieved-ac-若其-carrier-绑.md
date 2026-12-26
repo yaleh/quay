@@ -2,7 +2,7 @@
 id: AC-1072
 title: GOAL-927 的 `achieved` 判定不得被自己的判据推翻：任何 achieved AC 若其 carrier
   绑定的身份被后续提交移动，必须在同一落地里重生成，否则不得读作 achieved
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: |-
@@ -126,5 +126,16 @@ origin: |-
 
   2026-12-27 (gap-meta-achievedinvariantself)：两个方向实测都取不到。①记录没有 timeoutMs ⇒ goal gate 按 60000ms 默认值把判据杀掉（criteria.AC-1072.cause = "timeout"，2026-12-26T16:00:11Z）；②判据只把 exit 3 收进 rows、只把非零收进 bad，于是「该根下 achieved GOAL-927 AC 全部通过」时 rows 为空 ⇒ 落进 NOT-EVALUATED exit 3，「已满足」这一读数在构造上不可达，只能读成 refuted 或 unmeasurable。第三条是测量时才暴露的：旧判据用单行正则取 criterion，多行 YAML 值（折叠双引号或字面块）只取到第一物理行 ⇒ AC-1059/1062/1065/1068 被 sh 语法错误判成 refuted（实测 exit 1，reason 为 Syntax error），已 achieved 的记录被自己的读取器冤枉。修法（仍在同一个判据里，⛔ 未新建并行机制）：通过也计入 rows，judged ≥ 1 才允许 exit 0；每个 achieved AC 用它自己声明的 timeoutMs 跑；frontmatter 读取器按 YAML 的普通/引号折叠/字面块三态实现，并对 goals/ 全 396 条记录与仓库自己的 yaml 解析器逐字段一致（这条读取器不能退回单行正则）。声明 timeoutMs: 300000 使 AC-1059 的 60% 校准成立：本根实测约 103s。
   2026-12-27 (gap-ac1074-record-timeout-budget-never-declared)：本判据此前只活在 `goal/GOAL-927` 上（commit 5dcc29c1e），canonical store 仍是单行正则那版；而 AC-1074 的判据刻意用 `git rev-parse --git-common-dir` 解析 canonical store，goal driver 的记录级守卫读的也是它 —— 于是 canonical 一侧连续 15 轮以 60000ms 默认值被杀（`.quay/gate-events.jsonl`：15/15 `not-evaluated|cause:timeout`，末条 2026-12-26T18:51:08.079Z，`evaluationRoot:/data/home/yale/work/quay-worktrees/goal-GOAL-927`）。本次把这一份内容对账进 canonical，并补上它缺的那个「数值字面量」：判据自己用 `{timeout:600000}` 给自己一个总墙钟预算（超出则如实报 NOT-EVALUATED，而不是被闸门杀掉再把「被杀」写成判据结论），记录声明 `timeoutMs: 660000` = 预算 + 一个默认期限的宽限，使闸门杀死界限严格晚于判据自己的预算。这个字面量同时是 AC-1074 判据的主体（`judged ≥ 1`）与写面闸的触发依据，⛔ 不是装饰。
+activatedAt: 2026-12-26T19:44:27.598Z
+statusLog:
+  - at: 2026-12-26T19:44:27.598Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-26T19:44:27.597Z
 timeoutMs: 660000
 ---
