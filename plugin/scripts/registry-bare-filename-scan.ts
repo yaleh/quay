@@ -1441,8 +1441,9 @@ export function main(argv: string[]): number {
         : "scan";
 
   if (mode === "check-delta") {
-    // `--check-delta` 的基线是【可选位置值】。flagValue 无条件取下一个 token，所以 `--check-delta
-    // --root <dir>` 会取到 "--root" —— 以 `--` 开头的值一律按「未给基线」处理，交给自动解析。
+    // `--check-delta` 的基线是【可选位置值】：`--check-delta --root <dir>` 里的 `--root` 不是基线。
+    // flagValue 自己已把 `--` 开头的下一 token 读作「没给值」（finding `flagvalue-dup` 起），这里的
+    // 本地 guard 保留为二次防线，并额外挡住空白串基线 ⇒ 两种情形都交给自动解析。
     const rawBase = flagValue(argv, "--check-delta");
     const baseArg = rawBase && !rawBase.startsWith("--") && rawBase.trim() !== "" ? rawBase.trim() : undefined;
     const verdict = evaluateDelta(root, baseArg);
