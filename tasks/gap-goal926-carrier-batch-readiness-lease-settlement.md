@@ -37,3 +37,4 @@ AC-1067 红臂今天 exit 1：六条 exit-named AC 仍 draft，carrier 在 canon
 - goals/AC-1033-*.md
 - goals/AC-1037-*.md
 - goals/AC-1038-*.md
+- tasks/gap-goal926-carrier-batch-readiness-lease-settlement.md
