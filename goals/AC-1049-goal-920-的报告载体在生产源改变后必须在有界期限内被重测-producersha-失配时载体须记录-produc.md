@@ -2,7 +2,7 @@
 id: AC-1049
 title: GOAL-920 的报告载体在生产源改变后必须在有界期限内被重测：producerSha 失配时载体须记录 producerStaleSince
   且不得超过 2× 声明间隔
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node -e \"const fs=require('fs'),cp=require('child_process');const
@@ -59,6 +59,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-26T07:13:37.235Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

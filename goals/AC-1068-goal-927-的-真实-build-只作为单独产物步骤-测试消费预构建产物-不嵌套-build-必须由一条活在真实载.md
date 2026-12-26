@@ -2,7 +2,7 @@
 id: AC-1068
 title: GOAL-927 的「真实 build 只作为单独产物步骤、测试消费预构建产物、不嵌套
   build」必须由一条活在真实载体上的三态判据承接——独立步骤、消费方零 build 调用、产物身份对账且不陈旧
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: 'const
@@ -103,5 +103,16 @@ origin: GOAL-927 退出条件第四句「真实 build 只作为单独产物步�
   producer-era reading"）。实读今日状态：主检出 plugin/vendor/quay/dist/quay.js sha
   85b13524… 与载体记录 identity.build.core.sha256 b5f99b98401e… 不同，且落后 goal 分支 117
   个提交 —— 退出条件禁止的陈旧/不匹配，无人读。
+activatedAt: 2026-12-26T07:06:27.794Z
+statusLog:
+  - at: 2026-12-26T07:06:27.794Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-26T07:06:27.794Z
 timeoutMs: 15000
 ---
