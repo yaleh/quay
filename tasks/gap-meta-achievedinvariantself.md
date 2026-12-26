@@ -27,3 +27,7 @@ AC-1072 is the only record encoding 'an achieved AC whose carrier identity is mo
 ## Touches
 - `goals/AC-1072-goal-927-的-achieved-判定不得被自己的判据推翻-任何-achieved-ac-若其-carrier-绑.md`
 - `tasks/gap-meta-achievedinvariantself.md`
+
+## 暗轴（ADR-007）
+
+- L_G：该轴仍暗,理由:本任务只改 goals/AC-1072 这一条判据记录（补 timeoutMs 并重写其 node -e 判据文本），不新增、移动或删除任何模块与 import 边，实际改动文件仅 goals 下一条，L_D/L_G 本轮没有可测对象，故两轴仍暗而非读数为零
