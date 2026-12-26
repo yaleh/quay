@@ -94,11 +94,11 @@ EXIT=1     （实测 21.8s）
 
 ## AC
 
-- [ ] **AC1（机制真的在 develop 上，且是单一连通点）**：`git merge-base --is-ancestor <修复 commit> develop` ⇒ 0；`git show develop:packages/quay/src/core/acceptance-runner.ts | grep -c '"/bin/sh"'` ≥ 1 且 `grep -c '"syntax"'` ≥ 1（**每个计数旁贴命中前 3 条原文**，硬规则 2）；`git cat-file -e develop:packages/quay/test/goal-criterion-shell-syntax.test.mjs` ⇒ 0；在 develop 树上 `node --test packages/quay/test/goal-criterion-shell-syntax.test.mjs` 贴 tests/pass/fail 三数。 —— **EVIDENCE**：
-- [ ] **AC2（真实执行面四臂并排：修复生效 / 无修复仍 fail / 不吞真实违反 / 预检不执行）**：scratch 载体（`goals/AC-9001.md` = 裸 JS 判据 + 空 `.quay/`）上真跑 `quay goal gate AC-9001 --root <scratch> --store`：① 用修复树 ⇒ 台账新行 `verdict:"not-evaluated"` + `payload.cause:"syntax"` + reason 含 `/bin/sh` 诊断；② 用**无修复**的现成树（`/data/home/yale/work/quay-worktrees/goal-GOAL-927`，立案实测其 `acceptance-runner.ts` 的 `grep -c "syntax"` = **0**，逐字贴）⇒ 同一命令落 `verdict:"fail"`；③ 同一 scratch 换成 shell 可解析的 `exit 2` ⇒ 仍 `verdict:"fail"`、`cause:null`；④ `sh -n -c 'touch <abs>/marker-bare; exit 0'` 后 `ls <abs>/marker-bare` ⇒ ENOENT，而同一文本真执行时 marker 存在（正控）。四段原文贴齐。 —— **EVIDENCE**：
-- [ ] **AC3（写入者集群 + 生产入口含修复）**：`grep -rn 'gate: "goal"' packages/quay/src packages/quay-native/src plugin/scripts/*.ts` 逐条判定（立案值 6 命中：写入 4 + 读者 2），并把每个写入者的 verdict 来源指到具体行（`goal-store-sweep.ts:228` / `quay-native/src/mcp-server.ts:653` / `core/goal-store.ts:2104` / `gate/factories/goal.ts`）；再 `grep -rn "shell: true" packages/quay/src packages/quay-native/src` 逐条判定（立案值 3 命中：`acceptance-runner.ts:322` 是唯一判据执行、`:402` 是只读 capture、`gate/factories/coverage-floor.ts:27` 属别的门）⇒ 证明没有第六处绕开预检直接执行判据；最后贴生产 driver 路径**实际解析出**的入口 argv（主检出上 `goalStoreArgv` / `resolveGoalCliEntry` 的返回值）与该产物中 `syntax` 标记的命中数与前 3 条原文。 —— **EVIDENCE**：
-- [ ] **AC4（canonical 台账：每条不可解析 active AC 的最新事件都是非定论）**：在主检出上枚举 active AC（贴条数）并逐条 `sh -n -c <criterion>`（贴 unparseable 清单与条数）；对每条 unparseable 真跑 `quay goal gate <id> --root /data/home/yale/work/quay`（⛔ dry-run），再跑「按 item_id 取 timestamp 最大一行」的查询并贴整行：每条都是 `gate:"goal"`、`verdict:"not-evaluated"`、`payload.cause:"syntax"`、timestamp 晚于 `2026-12-26T18:02:22.301Z`。若执行时该集合为空 ⇒ 按 Proposal §七 报「空转」，并仍以 AC2 为机制证据。 —— **EVIDENCE**：
-- [ ] **AC5（守卫判据逐字转绿，且读的是 canonical store）**：`quay goal show AC-1073 --json --root /data/home/yale/work/quay` 取 criterion 原文写盘并在主检出 `sh <file>` ⇒ exit 0 且 stdout 含 `"scoredDefinitively":0`；同一文件从任一任务 worktree 再跑 ⇒ exit 0（证明它按 `git-common-dir` 读 canonical 台账与 `goals/`，不是读自己脚下那份）；并排贴执行起点的红读数 exit 1 与逐字 `AC-1069 ... verdict=fail at 2026-12-26T18:02:22.301Z`。`cmp` 证明 criterion 一个字节未改。 —— **EVIDENCE**：
+- [ ] **AC1（机制真的在 develop 上，且是单一连通点）**：`git merge-base --is-ancestor <修复 commit> develop` ⇒ 0；`git show develop:packages/quay/src/core/acceptance-runner.ts | grep -c '"/bin/sh"'` ≥ 1 且 `grep -c '"syntax"'` ≥ 1（**每个计数旁贴命中前 3 条原文**，硬规则 2）；`git cat-file -e develop:packages/quay/test/goal-criterion-shell-syntax.test.mjs` ⇒ 0；在 develop 树上 `node --test packages/quay/test/goal-criterion-shell-syntax.test.mjs` 贴 tests/pass/fail 三数。 —— **EVIDENCE**：⛔ 本轮未勾：`git merge-base --is-ancestor cf6ae1a81 develop` = **EXIT 1**、`git show develop:…/acceptance-runner.ts | grep -c '"syntax"'` = **0**、`cat-file -e develop:…/goal-criterion-shell-syntax.test.mjs` = **128** ⇒ 机制不在 develop；本任务分支上四读数已绿（`:366` 预检 / `:117`,`:153` syntax / 测试 29/29）。成因与解锁动作见 `## Evidence` §2–§3。
+- [x] **AC2（真实执行面四臂并排：修复生效 / 无修复仍 fail / 不吞真实违反 / 预检不执行）**：scratch 载体（`goals/AC-9001.md` = 裸 JS 判据 + 空 `.quay/`）上真跑 `quay goal gate AC-9001 --root <scratch> --store`：① 用修复树 ⇒ 台账新行 `verdict:"not-evaluated"` + `payload.cause:"syntax"` + reason 含 `/bin/sh` 诊断；② 用**无修复**的现成树（`/data/home/yale/work/quay-worktrees/goal-GOAL-927`，立案实测其 `acceptance-runner.ts` 的 `grep -c "syntax"` = **0**，逐字贴）⇒ 同一命令落 `verdict:"fail"`；③ 同一 scratch 换成 shell 可解析的 `exit 2` ⇒ 仍 `verdict:"fail"`、`cause:null`；④ `sh -n -c 'touch <abs>/marker-bare; exit 0'` 后 `ls <abs>/marker-bare` ⇒ ENOENT，而同一文本真执行时 marker 存在（正控）。四段原文贴齐。 —— **EVIDENCE**：四臂 scratch 真跑（载体 `/tmp/ac1073-evidence/root1..root4`，命令 `… goal gate <id> --root <scratch> --store`）：① **修复树**（本任务分支；`acceptance-runner.ts` 的 `grep -c '"/bin/sh"'`=1）⇒ `verdict:"not-evaluated"`、`cause:"syntax"`、reason `not-evaluated (syntax): acceptance NOT RUN: /bin/sh could not parse the criterion (sh -n exit 2) — /bin/sh: 1: Syntax error: word unexpected (expecting "then")`，台账 `dcd7f018-…` @`2026-12-26T18:26:28.083Z`；② **无修复现成树** `/home/yale/work/quay-worktrees/goal-GOAL-927`（其 `acceptance-runner.ts` 的 `grep -c '"syntax"'` = **0**、`grep -c '"-n"'` = **0**，逐字贴）跑**同一判据** ⇒ `verdict:"fail"`、`cause:null`，台账 `6ae38dbd-…` @`18:26:35.070Z`；③ 同一载体换成 shell 可解析的 `printf "partial\n" >&2; exit 2` ⇒ 仍 `verdict:"fail"`、`cause:null`，台账 `3cf8e123-…` @`18:26:35.349Z`；④ `/bin/sh -n -c 'touch <abs>/marker-bare; exit 0'` ⇒ EXIT=0 且 `marker-bare ENOENT`（只解析不执行），同文本 `/bin/sh -c` ⇒ `marker-bare EXISTS`（正控）。完整原文与两棵树的计数见 `## Evidence` §1。
+- [ ] **AC3（写入者集群 + 生产入口含修复）**：`grep -rn 'gate: "goal"' packages/quay/src packages/quay-native/src plugin/scripts/*.ts` 逐条判定（立案值 6 命中：写入 4 + 读者 2），并把每个写入者的 verdict 来源指到具体行（`goal-store-sweep.ts:228` / `quay-native/src/mcp-server.ts:653` / `core/goal-store.ts:2104` / `gate/factories/goal.ts`）；再 `grep -rn "shell: true" packages/quay/src packages/quay-native/src` 逐条判定（立案值 3 命中：`acceptance-runner.ts:322` 是唯一判据执行、`:402` 是只读 capture、`gate/factories/coverage-floor.ts:27` 属别的门）⇒ 证明没有第六处绕开预检直接执行判据；最后贴生产 driver 路径**实际解析出**的入口 argv（主检出上 `goalStoreArgv` / `resolveGoalCliEntry` 的返回值）与该产物中 `syntax` 标记的命中数与前 3 条原文。 —— **EVIDENCE**：⛔ 本轮未勾：静态半边全核过（6 命中 = 写入 4 + 读者 2，逐条 verdict 来源；`shell: true` 4 命中无第六处绕开预检），**生产半边是 0** —— 生产入口 argv 解析到主检出的**源码**入口，而该 `acceptance-runner.ts` 的 `grep -c '"syntax"'` = **0**（无前 3 条原文可贴）。见 `## Evidence` §6。
+- [ ] **AC4（canonical 台账：每条不可解析 active AC 的最新事件都是非定论）**：在主检出上枚举 active AC（贴条数）并逐条 `sh -n -c <criterion>`（贴 unparseable 清单与条数）；对每条 unparseable 真跑 `quay goal gate <id> --root /data/home/yale/work/quay`（⛔ dry-run），再跑「按 item_id 取 timestamp 最大一行」的查询并贴整行：每条都是 `gate:"goal"`、`verdict:"not-evaluated"`、`payload.cause:"syntax"`、timestamp 晚于 `2026-12-26T18:02:22.301Z`。若执行时该集合为空 ⇒ 按 Proposal §七 报「空转」，并仍以 AC2 为机制证据。 —— **EVIDENCE**：⛔ 本轮未勾（且**故意不做**那次 canonical 写入）：生产门每轮仍在给 AC-1069 追加 `fail`（59/59，最新 `18:24:00.036Z`），用非生产树写入的 `not-evaluated` 会在分钟级被覆盖，并可能让目标自己的守卫记 pass（空转绿，Proposal §七 / 硬规则 3b、4-推论三）。归因改用 replica 臂，见 `## Evidence` §4–§5。
+- [ ] **AC5（守卫判据逐字转绿，且读的是 canonical store）**：`quay goal show AC-1073 --json --root /data/home/yale/work/quay` 取 criterion 原文写盘并在主检出 `sh <file>` ⇒ exit 0 且 stdout 含 `"scoredDefinitively":0`；同一文件从任一任务 worktree 再跑 ⇒ exit 0（证明它按 `git-common-dir` 读 canonical 台账与 `goals/`，不是读自己脚下那份）；并排贴执行起点的红读数 exit 1 与逐字 `AC-1069 ... verdict=fail at 2026-12-26T18:02:22.301Z`。`cmp` 证明 criterion 一个字节未改。 —— **EVIDENCE**：⛔ 本轮未勾：它依赖 AC4 的 canonical 台账转绿；同一绿形态已在 replica（canonical store 逐字镜像 + 修复树）上取得 `EXIT=0` 与 `"scoredDefinitively":0`，而 replica-unfixed 同判据 `EXIT=1`。见 `## Evidence` §5。
 
 ## DoD
 
@@ -121,3 +121,156 @@ EXIT=1     （实测 21.8s）
 - `packages/quay/dist/quay.js`
 - `packages/quay-native/dist/quay-native.js`
 - `tasks/gap-ac1073-parse-before-execute-fix-never-reached-develop.md`
+
+## Evidence（2026-12-27 执行轮；worker worktree `/home/yale/work/quay-worktrees/gap-ac1073-parse-before-execute-fix-never-reached-develop`，分支 `task/gap-ac1073-parse-before-execute-fix-never-reached-develop`，HEAD `28ce952ba` = 分叉自 `goal/GOAL-926` 再 `merge develop`）
+
+### 0. 起点红基线（Plan 步骤 1：本轮重新测量，⛔ 未假定等于立案值）
+
+`quay goal show AC-1073 --json --root /data/home/yale/work/quay` 取出 criterion 逐字写盘：**3444 字节，`sha256=a48711638f70a42b7d322ffaeba69b9929801e682409d2049cfecb2acbe6b466`**，在主检出 `sh <file>`：
+
+```
+UNMET: 1 shell-unparseable active AC criterion(s) were scored as definitive results (an unrunnable criterion is not a violated requirement): AC-1069 is not shell-parseable yet the gate recorded verdict=fail at 2026-12-26T18:24:00.036Z
+real  0m22.007s
+EXIT=1
+```
+
+⇒ **与立案值的差异（照记，⛔ 不改判据迁就）**：立案读数点名 `2026-12-26T18:02:22.301Z`，本轮是 `18:24:00.036Z` —— 台账在立案之后又收到新事件，即**生产每轮仍在给 AC-1069 追加 `fail`**（见 §4 的再生速率读数）。
+
+active / unparseable 重新枚举（`goals/AC-*.md` 里 `status: active` 全量 + 逐条 `sh -n -c <criterion>`）：
+
+```
+active AC count = 12
+active ids: AC-1020,AC-1051,AC-1066,AC-1067,AC-1069,AC-1070,AC-1073,AC-1074,AC-912,AC-968,AC-974,AC-975
+AC-1020  criterion=1015B  sh -n exit=0  PARSEABLE
+AC-1051  criterion=3116B  sh -n exit=0  PARSEABLE
+AC-1066  criterion=3292B  sh -n exit=0  PARSEABLE
+AC-1067  criterion=3520B  sh -n exit=0  PARSEABLE
+AC-1069  criterion=3224B  sh -n exit=2  UNPARSEABLE  sh: 1: Syntax error: "(" unexpected
+AC-1070  criterion=102B  sh -n exit=0  PARSEABLE
+AC-1073  criterion=3444B  sh -n exit=0  PARSEABLE
+AC-1074  criterion=2339B  sh -n exit=0  PARSEABLE
+AC-912  criterion=359B  sh -n exit=0  PARSEABLE
+AC-968  criterion=2458B  sh -n exit=0  PARSEABLE
+AC-974  criterion=3115B  sh -n exit=0  PARSEABLE
+AC-975  criterion=6877B  sh -n exit=0  PARSEABLE
+UNPARSEABLE COUNT = 1  ids: AC-1069
+```
+
+⇒ 12 / 1，与立案值一致；**集合未空**（AC-1069 未被重锚），故 §七 的「空转」情形本轮不成立。
+
+### 1. AC2 —— VERIFIED（已勾：四臂并排，见 AC 行内）
+
+载体是 scratch（`/tmp/ac1073-evidence/root1..root4`，`goals/AC-900x-fixture.md` + 空 `.quay/`），命令形 `node --experimental-strip-types <tree>/packages/quay/bin/quay.ts goal gate <id> --root <scratch> --store`。两棵代码树的差别只有一处，逐字贴：
+
+```
+fixed tree   = 本任务分支 worktree；acceptance-runner.ts  grep -c '"/bin/sh"' = 1 (:366)   grep -c '"syntax"' = 2 (:117,:153)
+unfixed tree = /home/yale/work/quay-worktrees/goal-GOAL-927；同文件 grep -c '"syntax"' = 0   grep -c '"-n"' = 0
+```
+
+| 臂 | 树 | 判据 | verdict | cause | reason（原文首段） |
+|---|---|---|---|---|---|
+| ① | 修复 | 裸 JS `const x=1; if(x!==1){...}` | **not-evaluated** | **syntax** | `not-evaluated (syntax): acceptance NOT RUN: /bin/sh could not parse the criterion (sh -n exit 2) — /bin/sh: 1: Syntax error: word unexpected (expecting "then")` |
+| ② | 无修复 | 同上（同一段文本） | **fail** | null | `acceptance failed (exit 2) — /bin/sh: 1: Syntax error: word unexpected (expecting "then")` |
+| ③ | 修复 | 可解析 `printf "partial\n" >&2; exit 2` | **fail** | null | `acceptance failed (exit 2) — partial` |
+| ④ | `/bin/sh` | `touch <abs>/marker-bare; exit 0` | — | — | `sh -n` ⇒ EXIT=0 且 `marker-bare ENOENT`；`sh -c` 同文本 ⇒ EXIT=0 且 `marker-bare EXISTS` |
+
+台账行（每臂 `.quay/gate-events.jsonl` 的 `gate:"goal"` 末行）：① `{"id":"dcd7f018-…","item_id":"AC-9001","gate":"goal","verdict":"not-evaluated","timestamp":"2026-12-26T18:26:28.083Z","payload":{"cause":"syntax",…}}`；② `{"id":"6ae38dbd-…","item_id":"AC-9002","verdict":"fail","timestamp":"2026-12-26T18:26:35.070Z"}`；③ `{"id":"3cf8e123-…","item_id":"AC-9003","verdict":"fail","cause 缺失","timestamp":"2026-12-26T18:26:35.349Z"}`。
+⇒ 强度未减（③：可解析 + 非零 ⇒ 仍 `fail` 且 `cause` 缺席）；判据文本未被执行（④）；归因可取假（①② 只差代码树一个变量）。
+
+### 2. AC1 —— 未勾（RED，且不是本轮可修的）
+
+```
+git merge-base --is-ancestor cf6ae1a81 develop                                           EXIT=1   （⛔ 不在 develop）
+git merge-base --is-ancestor cf6ae1a81 goal/GOAL-926                                    EXIT=0
+git merge-base --is-ancestor cf6ae1a81 task/gap-ac1073-…                                EXIT=0
+git show develop:packages/quay/src/core/acceptance-runner.ts | grep -c '"syntax"'       0
+git cat-file -e develop:packages/quay/test/goal-criterion-shell-syntax.test.mjs          EXIT=128（不存在）
+git cat-file -e task/gap-ac1073-…:packages/quay/test/goal-criterion-shell-syntax.test.mjs EXIT=0
+```
+
+交付树（本任务分支）上机制完整：`acceptance-runner.ts` 的 `/bin/sh -n` 预检在 **:366**，`"syntax"` 在 **:117（`NotEvaluatedCause` 联合）与 :153（`verdictFromAcceptance` 判定链最前）**；两个测试文件齐；`node --test packages/quay/test/goal-criterion-shell-syntax.test.mjs packages/quay/test/goal-gate-verdict-mapping.test.mjs` ⇒ **tests 29 / pass 29 / fail 0**（13.0s）。
+⇒ 缺的**只有**「到 develop」这一步，成因见 §3。
+
+### 3. 阻断点：本任务的落地面按机制解析到 goal 分支，而 AC1/AC4/DoD4 要的是 develop（单一动作即可解锁）
+
+`resolveTaskMergeTargetDetail("gap-ac1073-…", "/data/home/yale/work/quay")` 逐字：
+
+```
+{"mergeTarget":"goal/GOAL-926","goalId":"GOAL-926","reason":"goal-branch"}
+```
+
+`goals/GOAL-926-…md` 的 `branch: true`，且其正文对本次落地是硬约束（逐字）：**「Goal 使用 `branch: true`，所有实现和 checker 先落到 `goal/GOAL-926`，不得自动合并回 `develop`」**、**「Goal branch merge 由用户在独立验证完成后决定；本 Goal 不自动 merge」**。`plugin/scripts/worker-driver.ts:2462` 的落地判定注释同样记着「落 goal/<id> 的任务落地提交按设计不在 develop 上」。
+
+生产面读数（主检出 = goal gate 代码根；`readlink /proc/2009979/cwd` = `/data/home/yale/work/quay`，`cmdline` = `driver-anchor.ts __anchor --root /data/home/yale/work/quay`）：
+
+```
+main checkout HEAD   = cc45a79f5   branch=author
+develop tip          = cc45a79f5   author..develop=0   develop..author=0   （主检出与 develop 同一提交）
+packages/quay/src/core/acceptance-runner.ts   grep -c '"syntax"' = 0     grep -c '"-n"' = 0
+git show develop:同文件                          grep -c '"syntax"' = 0
+```
+
+生产入口 argv（主检出上 `goalStoreArgv` → `resolveGoalCliEntry` 实际返回值，逐字）：
+
+```
+["/data/home/yale/.nvm/versions/node/v24.21.0/bin/node","--no-warnings","--experimental-strip-types",
+ "/data/home/yale/work/quay/packages/quay/bin/quay.ts","goal","gate","AC-1069","--store",
+ "--root","/data/home/yale/work/quay"]
+```
+
+⇒ 生产跑的是**源码入口**（不是 bundle）⇒ 本轮不需要 dist 重建；但该入口加载的正是主检出工作树里的 `acceptance-runner.ts`，**文件中 `syntax` 命中 0**（AC3 的「生产入口含修复」因此也是 0，见 §5）。
+
+**单一解锁动作**：`goal/GOAL-926` → `develop` 的合并（§4.7 的 goal→develop 最终 fan-in 执行侧，`plugin/scripts/worker-fan-in.ts:6503`），其后 `syncDevelopToDoc` 把主检出 ff 到 develop。这**不是**本 worker 可以执行的一步：本任务的 mergeTarget 按设计是 goal 分支，且该合并按本 goal 的章程属于「用户在独立验证完成后决定」。
+**该 goal 已满足前置**：退出条件点名的 **AC-1033..AC-1041 全部 `achieved`**（逐条读 `goals/*.md` 的 `status:`）。
+
+**另一条等价出路的代价**：若不打算合并 goal 分支，则需把本任务改成**不带 `goal_ac`**（`resolveTaskMergeTarget` 对无 `goal_ac` 任务返回 `develop`，见 `worker-driver.ts:3545`），这样同一份 AC 文本会在 develop 上落地；这属于**重定落点**的裁定，⛔ 执行者不单方面改。
+
+### 4. AC4 未勾：真实原因 + 为什么本轮**故意不做**那次 canonical 写入
+
+AC4 要求「在主检出上对每条 unparseable 真跑 `quay goal gate --root /data/home/yale/work/quay`」，而主检出上没有修复 ⇒ 真跑只会再追加一条 `fail`（实测正是它每轮在做）。**若改用本任务的修复树去对 canonical root 落事件**，则有两条硬缺陷：
+
+1. **会被生产在分钟级覆盖**：AC-1069 的生产事件本轮实测为 `18:02:22.301Z → 18:22:14.555Z → 18:24:00.036Z`，同一天 59 行**全部 `fail`**（`grep -c '"item_id":"AC-1069"'` = 59，verdict 直方图 `59 fail`）；本轮的起点红基线（§0）在 22 分钟后读到的就是比立案值更新的一条 fail。
+2. **会给自己造「空转绿」**：AC-1073 的判据读的正是这条台账（按 `git-common-dir` 取 canonical），一条外来 `not-evaluated` 会让**目标自己的守卫记 pass**，而生产代码仍未修 —— 正是 Proposal §七 与硬规则 3b / 4-推论三 禁止的形态。
+
+⇒ 本轮**不写** canonical 台账，改以 §5 的 replica 给出归因对（同一 store 快照，只变代码树）。
+
+### 5. replica 臂：修复遇上 canonical store 时发生什么（可复跑，且不动生产面）
+
+两个 `git clone --shared` 副本，`goals/`（462 个记录）与 `.quay/gate-events.jsonl`（967939 行，`sha256=e26ba52571aae4d15c56192ec5f24355a1bdf1aa8e8146d1ad052664b3bb4a9b`，两副本写入前**同哈希**）+ `.quay/config.yml` 逐字镜像；差别只有代码：
+
+| 副本 | HEAD | `acceptance-runner.ts` `grep -c '"syntax"'` | gate AC-1069 | AC-1073 判据本体 |
+|---|---|---|---|---|
+| replica-unfixed | `cc45a79f5`（develop） | **0** | `verdict:"fail"`、`cause:null`、`acceptance failed (exit 2) — /bin/sh: 1: Syntax error: "(" unexpected`、`18:28:33.672Z` | **EXIT=1**：`UNMET: 1 … AC-1069 is not shell-parseable yet the gate recorded verdict=fail at 2026-12-26T18:28:33.672Z` |
+| replica-fixed | `28ce952ba`（本任务分支） | **2** | `verdict:"not-evaluated"`、`cause:"syntax"`、`not-evaluated (syntax): acceptance NOT RUN: /bin/sh could not parse the criterion (sh -n exit 2) — /bin/sh: 1: Syntax error: "(" unexpected`、`18:28:39.721Z` | **EXIT=0**：`{"ledger":"…/replica-fixed/.quay/gate-events.jsonl","activeAcs":12,"unparseable":1,"scoredDefinitively":0}` |
+
+⇒ 这就是 AC1/AC4/AC5 在解锁后的**预测形状**（同一份 12/1 枚举、同一句 `scoredDefinitively":0`）；它证明缺的是**代码到达 develop**，不是机制。
+
+### 6. AC3 —— 未勾：静态半边全部核过，生产半边是 0
+
+```
+grep -rn 'gate: "goal"' packages/quay/src packages/quay-native/src plugin/scripts/*.ts  ⇒ 6 命中
+  写入 4：core/goal-store-sweep.ts:196（capability 拒绝臂）· core/goal-store-sweep.ts:244（轮转臂）
+          core/goal-store.ts:2158 · quay-native/src/mcp-server.ts:677
+  读者 2：goal-merge.ts:158 · core/goal-store-ledger.ts:50
+```
+每个写入者的 verdict 来源（逐行）：`goal-store-sweep.ts:244` 的臂 ⇒ `:228 runAcceptance` → `:234 verdictFromAcceptance(res)`；`goal-store-sweep.ts:196` 的臂 ⇒ **不执行判据**（`capabilityRefusal` 已在 `:183` 返回，verdict 字面量 `"not-evaluated"`，reason 前缀 `not-evaluated (capability):`）；`core/goal-store.ts:2158` ⇒ `:2135 runAcceptance` → `:2144 verdictFromAcceptance(result)`；`quay-native/src/mcp-server.ts:677` ⇒ `:653 runAcceptance` → `:659 verdictFromAcceptance(result)`；`gate/factories/goal.ts:44 runAcceptance` → `:50 … kind: verdictFromAcceptance(result).verdict`。
+```
+grep -rn "shell: true" packages/quay/src packages/quay-native/src  ⇒ 4 命中
+  acceptance-runner.ts:405（唯一判据执行）· acceptance-runner.ts:485（只读 capture 路径）
+  gate/factories/coverage-floor.ts:27（另一个门）· acceptance-runner.ts:353（注释，非调用）
+```
+⇒ **没有第六处绕过预检直接执行判据**：`runAcceptance` 是全部判据执行的唯一入口，预检在 `:366`、执行在 `:405`，同一函数体内先预检后执行。
+生产半边读数：入口 argv 见 §3（源码入口），该产物 `grep -c '"syntax"'` = **0**（无前 3 条原文可贴 —— 这正是红点本身），故「生产入口含修复」不成立 ⇒ **不勾**。
+
+### 7. 交付形态
+- 分支 `task/gap-ac1073-…` = `goal/GOAL-926` + `merge develop`；**本轮无代码改动**：`cf6ae1a81` 的机制已是本分支的基底，本轮产出是**落地证据与阻断读数**，不是新实现。
+- `registry-bare-filename-scan.ts --check` ⇒ `PASS: … none in dead set (after=15)`，EXIT=0。
+- scoped gate：见下方 §8。
+- `git diff --name-only develop -- goals/` = 空（判据文本零改动）。
+
+### 8. scoped gate 与 dist
+`bash scripts/test.sh --for-task gap-ac1073-… --allow-thin` 首跑 exit 3 = `PREBUILT_DIST_MISSING`（worktree 内 `packages/quay/dist/quay.js`、`packages/quay-native/dist/quay-native.js` 不在 — dist 被 `.gitignore` 忽略，dispatch-worktree-setup 只搬 `plugin/vendor`）。按提示在 worktree 里跑**真实 build 步骤**（`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`）后重跑：见 `## Evidence` 末尾的追加行。
+
+## Dark axis（ADR-007 per-milestone record）
+
+该轴仍暗,理由:本轮交付不新增生产模块、不改包间依赖边与判据逻辑（代码改动为 0，产出是落地证据 + 阻断读数），L_D/L_G 不因本改动移动；L_T 由 AC2 四臂与 §5 replica 臂的真实 gate 台账读数直接覆盖。
