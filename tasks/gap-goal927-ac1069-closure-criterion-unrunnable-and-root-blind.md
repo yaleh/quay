@@ -2,7 +2,7 @@
 id: gap-goal927-ac1069-closure-criterion-unrunnable-and-root-blind
 title: AC-1069 自身判据在驱动器下不可执行（6/6 次 exit 2 sh 语法错误）且数据根读的是判据根那份陈旧副本：落成 shell
   可执行、读权威 store/ledger、三态可分的只读计量器，使 AC-1069 由「无法判读」转为「真实判读」
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -68,3 +68,9 @@ goal_ac: AC-1069
 - plugin/test/goal927-exit-closure-criterion.test.mjs (new)
 - goals/AC-1069-goal-927-退出条件点名的-ac-集合必须进入在域并各自由一次真实判据运行达成-子任务-done-与分支合并不能替.md
 - tasks/gap-goal927-ac1069-closure-criterion-unrunnable-and-root-blind.md
+
+## Needs-Human
+
+**执行 2026-12-26T07:57:37.746Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[AC1｜判据可执行（⛔ 不再是 shell 语法错误）：改后的 criterion 原文在 linked worktree 里以驱动器同形执行（`sh -c '<criterion 原文>'`）⇒ **exit 1**（不是 2、不是 3），stderr 首句以 `UNMET:` 开头，且**五条 exit-AC 逐条具名**（每条带 `not-in-scope:` 或 `not-achieved:` 前缀**与当轮观测状态**——⛔ 不把今天的 `draft` 写成断言，AC-1066 落地后它会合法地变成 `active`）。并排贴改前同形命令的 **exit 2 + `Syntax error: "(" unexpected`**（本任务已复现）。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
