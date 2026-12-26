@@ -365,3 +365,10 @@ ANTI-DRIFT OK: … — 5 actual file(s), all within declared Touches (6 glob(s))
 ### 五、暗轴（ADR-007）
 
 - L_G：该轴仍暗,理由:本机无 archguard CLI（`command -v archguard` 空），本会话的 archguard MCP 工具取不到 schema（ToolSearch 零结果），因此拿不到真实的 cycles / god-package 读数；而本改动只给**既有**边（`goal-store.ts` → `goal-store-types.ts`，该 import 早已存在，本次只是多用一个符号）增加一个调用点，不新建模块、不新建依赖边 —— 但「无增量」是论证不是读数，故按暗轴声明，⛔ 不冒充读数。
+
+## Blocker
+
+**2026-12-26T20:05:27.623Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: every rejection must be the attribution gate refusing a criterion that carries bare failure exits; misfires: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=packages/quay/test/gap-goal-record-completeness-undefined.test.mjs,packages/quay/test/gap-goal-record-completeness-undefined.test.mjs changed=-]
+- run_id：wk-prod-anchor
