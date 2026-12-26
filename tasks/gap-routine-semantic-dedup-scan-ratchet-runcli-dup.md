@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-ratchet-runcli-dup
 title: "semantic-dedup-scan: Identical ratchet growth predicate,
   baseline/resolved formulas, write-ratchet precondition and JSON/text rows in
   two checkers, with a third drifted copy in thr"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
