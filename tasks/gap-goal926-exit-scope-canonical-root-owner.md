@@ -2,7 +2,7 @@
 id: gap-goal926-exit-scope-canonical-root-owner
 title: GOAL-926 AC-1067｜canonical 根（激活闸读的那棵树）是它唯一的求值根：把六条只在 goal/GOAL-926 上的载体经
   develop 变成 canonical 可解析、把六条 draft 写出在域集合，并产出可归因的九行绿臂（含 exit 3 / null 三值负控）
-status: ready
+status: needs-human
 labels:
   - gap
   - test
@@ -39,13 +39,13 @@ goal_ac: AC-1067
 ## AC
 
 - [x] AC1｜读数载体真实存在且同源：`scripts/analysis/goal926-exit-scope-reading.mjs` 从 `<root>/goals/AC-1067-*.md` 的 `criterion:` 逐字取出判据后在给定 root 上执行（⛔ 判据文本零复制——正控制：改 store 里的判据一行，输出的红臂首句随之改变），打印 `{root, exitCode, exitNamedAcs, inScope, acReadings[]}`；`0 / 1 / 3` 与 `onGoalBranch:null` 四态互不同形。`node --test plugin/test/goal926-exit-scope-reading.test.mjs` ⇒ exit 0 且 `tests>0 / fail=0`；至少一条具名负臂 exit 1（注入：把 `onGoalBranch:null` 折叠成 `false`），贴注入名、exit code 与 stderr 首句。
-  - Evidence (measured): 实装 `scripts/analysis/goal926-exit-scope-reading.mjs`（只读载体：定位 `<root>/goals/AC-1067-*.md` → 抽出 `criterion:` block scalar **逐字** → 以 cwd=root 执行 → 把判据自己的 stdout/stderr 解析成 `{root, resolvedRoot, exitCode, exitNamedAcs, inScope, acReadings[], reason}`；额外 `resolvedRoot` 让「请求的根 ≠ 判据实际求值的根」可见，链接工作树一律 exit 3 而不是冒充绿）。`node --test plugin/test/goal926-exit-scope-reading.test.mjs` ⇒ **exit 0、`tests 7 / pass 7 / fail 0`**。正控制：fixture 的 store 判据里把 `have not left draft` 改成 `have not left draft [POSITIVE-CONTROL-LINE-CHANGED]` ⇒ 红臂首行逐字变成 `UNMET: 1 of 9 AC(s) … [POSITIVE-CONTROL-LINE-CHANGED]`（改一行判据，首句随之改变），并断言脚本源码不含该句。三态：goal store 缺失 ⇒ exit 3、`exitNamedAcs:null`、`inScope:null`、`acReadings:[]`（与 exit 0 / exit 1 互不同形）。三值半边：goal 分支可列 ⇒ `onGoalBranch` true 与 false 各出现；不可列 ⇒ 每条 `null`。具名负臂（注入 `onGoalBranch-null-folded-to-false`：把归一化那行改成 `c.onGoalBranch === true`）⇒ **exit 1**，stderr 首句逐字 `SELF-CHECK VIOLATION onGoalBranch-null-folded-to-false: AC-1033 scripts/analysis/goal926-claim-readiness-check.mjs: onGoalBranch null printed by the criterion left as false`。
+  - Evidence (measured): 实装 `scripts/analysis/goal926-exit-scope-reading.mjs`（只读载体：定位 `<root>/goals/AC-1067-*.md` → 抽出 `criterion:` block scalar **逐字** → 以 cwd=root 执行 → 把判据自己的 stdout/stderr 解析成 `{root, resolvedRoot, exitCode, exitNamedAcs, inScope, acReadings[], reason}`；额外 `resolvedRoot` 让「请求的根 ≠ 判据实际求值的根」可见，链接工作树一律 exit 3 而不是冒充绿）。`node --test plugin/test/goal926-exit-scope-reading.test.mjs` ⇒ **exit 0、`tests 7 / pass 7 / fail 0`**（第一轮与第二轮各跑一次，读数相同）。正控制：fixture 的 store 判据里把 `have not left draft` 改成 `have not left draft [POSITIVE-CONTROL-LINE-CHANGED]` ⇒ 红臂首行逐字变成 `UNMET: 1 of 9 AC(s) … [POSITIVE-CONTROL-LINE-CHANGED]`（改一行判据，首句随之改变），并断言脚本源码不含该句。三态：goal store 缺失 ⇒ exit 3、`exitNamedAcs:null`、`inScope:null`、`acReadings:[]`（与 exit 0 / exit 1 互不同形）。三值半边：goal 分支可列 ⇒ `onGoalBranch` true 与 false 各出现；不可列 ⇒ 每条 `null`。具名负臂（注入 `onGoalBranch-null-folded-to-false`：把归一化那行改成 `c.onGoalBranch === true`）⇒ **exit 1**，stderr 首句逐字 `SELF-CHECK VIOLATION onGoalBranch-null-folded-to-false: AC-1033 scripts/analysis/goal926-claim-readiness-check.mjs: onGoalBranch null printed by the criterion left as false`。
 - [ ] AC2｜canonical 根红臂（现状，可核）：`node scripts/analysis/goal926-exit-scope-reading.mjs --root /data/home/yale/work/quay` ⇒ `exitCode=1`、`inScope=3`，九行表里六条 draft 各带 `{inCanonicalCheckout:false, onGoalBranch:true}`（点名到具体路径与 AC id）；六条载体逐条贴 `test -f`（canonical）=`N`、`git cat-file -e develop:<p>`=`N`、`git cat-file -e refs/heads/goal/GOAL-926:<p>`=`Y`。⛔ 此臂只陈述现状，不得被写成绿。
-  - Evidence (measured, **UNMET**): 今天的 canonical 根实跑 = **exit 0**、`exitCode:0 / exitNamedAcs:9 / inScope:9`，九行全部 `inScope:true`、`inCanonicalCheckout:true`、`onGoalBranch:true`（canonical 测量时 `author` == `develop` == `9f7827a1b`，`git rev-list --count develop..author`=0、反向=0）；六条载体的三处存在性今天逐条 **`Y / Y / Y`**（`scripts/analysis/goal926-claim-readiness-check.mjs`、`plugin/test/claim-lease-liveness.test.mjs`、`plugin/test/claim-settlement-recovery.test.mjs`、`plugin/test/claim-shadow-driver-observation.test.mjs`、`plugin/test/goal926-multicheckout-validation.test.mjs`、`scripts/analysis/goal926-multicheckout-evidence-check.mjs`）。⇒ AC2 的期望值（exit 1 / inScope 3 / 六条 draft / canonical=N / develop=N）今天在 canonical 根上**不可取得**：本任务的 `depends_on` 两条（G1 `gap-goal926-carrier-batch-readiness-lease-settlement`、G2 `gap-goal926-carrier-batch-shadow-multicheckout`）在本任务被派发前已 done，且都是 **develop-rooted 落地**——`a77c1d629`（14:46）落 AC-1033/1037/1038 三条载体、`689a1fa6c`（16:32）落 AC-1039/1040/1041 三条载体、`ccd30275d`（14:44）/`e3fd5c42b`（16:38）翻 AC-1033 draft→active→achieved——canonical 跟随 develop ⇒ canonical 红臂的前提被本任务自己的依赖序结构性消灭。**逐字可归因的同一读数仍可复跑，但不在 canonical 根**：把 store 状态 `b9a8f4385`（`goals: AC-1067 batch`，2026-12-26 14:24，G1/G2 落地之前）的树克隆出来、只建本地 `goal/GOAL-926`，同一判据 ⇒ **exit 1、inScope=3、六条 draft 各 `{inCanonicalCheckout:false, onGoalBranch:true}`**，stderr 首句与 Proposal 引用的 `UNMET: 6 of 9 …` **逐字相同**。⛔ 不把 AC2 写成绿；⛔ 不回退 develop / 不手写主检出 goal store 去制造红；⛔ 未改判据。AC2 的「现状」需要一次人/manager 重锚（把根改成 `b9a8f4385` 的可归因复跑，或改成现行 canonical 绿臂），执行者无权自行放宽。
+  - Evidence (measured, **UNMET**): 今天的 canonical 根实跑 = **exit 0**、`exitCode:0 / exitNamedAcs:9 / inScope:9`，九行全部 `inScope:true`、`inCanonicalCheckout:true`、`onGoalBranch:true`（canonical 测量时 `author` == `develop` == `9f7827a1b`，`git rev-list --count develop..author`=0、反向=0）；六条载体的三处存在性今天逐条 **`Y / Y / Y`**（`scripts/analysis/goal926-claim-readiness-check.mjs`、`plugin/test/claim-lease-liveness.test.mjs`、`plugin/test/claim-settlement-recovery.test.mjs`、`plugin/test/claim-shadow-driver-observation.test.mjs`、`plugin/test/goal926-multicheckout-validation.test.mjs`、`scripts/analysis/goal926-multicheckout-evidence-check.mjs`）。⇒ AC2 的期望值（exit 1 / inScope 3 / 六条 draft / canonical=N / develop=N）今天在 canonical 根上**不可取得**：本任务的 `depends_on` 两条（G1 `gap-goal926-carrier-batch-readiness-lease-settlement`、G2 `gap-goal926-carrier-batch-shadow-multicheckout`）在本任务被派发前已 done，且都是 **develop-rooted 落地**——`a77c1d629`（14:46）落 AC-1033/1037/1038 三条载体、`689a1fa6c`（16:32）落 AC-1039/1040/1041 三条载体、`ccd30275d`（14:44）/`e3fd5c42b`（16:38）翻 AC-1033 draft→active→achieved——canonical 跟随 develop ⇒ canonical 红臂的前提被本任务自己的依赖序结构性消灭。**逐字可归因的同一读数仍可复跑，但不在 canonical 根**：把 store 状态 `b9a8f4385`（`goals: AC-1067 batch`，2026-12-26 14:24，G1/G2 落地之前）的树克隆出来、只建本地 `goal/GOAL-926`，同一判据 ⇒ **exit 1、inScope=3、六条 draft 各 `{inCanonicalCheckout:false, onGoalBranch:true}`**，stderr 首句与 Proposal 引用的 `UNMET: 6 of 9 …` **逐字相同**（第二轮复核：`git cat-file -t b9a8f4385` = `commit`，`git show b9a8f4385:goals/AC-1033-…md` 的 `status:` = `draft`，该复跑仍可重放）。⛔ 不把 AC2 写成绿；⛔ 不回退 develop / 不手写主检出 goal store 去制造红；⛔ 未改判据。AC2 的「现状」需要一次人/manager 重锚（把根改成 `b9a8f4385` 的可归因复跑，或改成现行 canonical 绿臂），执行者无权自行放宽。
 - [x] AC3｜六条离开 draft + 绿臂：`goals/AC-1033|1037|1038|1039|1040|1041-*.md` 的 `status:` 逐条 ∈ {active, achieved, needs-human}（9/9 in-domain，逐条贴 id→status），且在与 `develop` 逐字相同的克隆上执行同一判据 ⇒ `exitCode=0`、`acReadings.length===9`、每行 `inScope:true`、每条 `carriers[].inCanonicalCheckout===true`；同轮贴 canonical 根读数（已追上 develop ⇒ exit 0 九行表；未追上 ⇒ `git rev-list --count develop..author` 的确切数与那一步的具名归属）。若某条仍 draft，如实点名该 AC 与它两个根的载体读数，⛔ 不放宽/重锚判据、⛔ 不 `--force`、⛔ 不手写主检出 goal store。
-  - Evidence (measured): 九条 id→status（任务分支 merge develop 后的工作树 `goals/` 实读；canonical 同轮相同）—— `AC-1033 achieved` · `AC-1034 achieved` · `AC-1035 achieved` · `AC-1036 achieved` · `AC-1037 achieved` · `AC-1038 achieved` · `AC-1039 active` · `AC-1040 active` · `AC-1041 active` ⇒ 全部 ∈ {active, achieved, needs-human}（9/9 in-domain）。与 develop 逐字相同的克隆：`git clone --shared --branch develop /data/home/yale/work/quay /tmp/g926-develop-clone-LwmNrO`，`HEAD^{tree}` = `66b087569cb44ab475a4edd891862182b2258cef` = canonical `develop^{tree}`，`git status --porcelain` 0 行；在它上面跑同一判据 ⇒ **exit 0**、`exitNamedAcs:9 / inScope:9 / acReadings.length=9`、每行 `inScope:true`、9/9 载体 `inCanonicalCheckout:true`（clone 内建了本地 `goal/GOAL-926` ⇒ `onGoalBranch:true`）。同轮 canonical 根读数 = **exit 0 九行表**（测量时 `author`==`develop`==`9f7827a1b`，双向 rev-list 0）。⛔ 未用 `--force`、⛔ 未手写主检出 goal store、⛔ 未改判据；六条离开 draft 来自 G1/G2 的 develop-rooted 落地（具名提交见 AC2），本任务对 `goals/` 零写入（任务自己的 delta 里 `goals/` 为空）。
+  - Evidence (measured): 九条 id→status（任务分支 merge develop 后的工作树 `goals/` 实读；canonical 同轮相同）—— `AC-1033 achieved` · `AC-1034 achieved` · `AC-1035 achieved` · `AC-1036 achieved` · `AC-1037 achieved` · `AC-1038 achieved` · `AC-1039 active` · `AC-1040 active` · `AC-1041 active` ⇒ 全部 ∈ {active, achieved, needs-human}（9/9 in-domain）。与 develop 逐字相同的克隆：`git clone --shared --branch develop /data/home/yale/work/quay /tmp/g926-develop-clone-LwmNrO`，`HEAD^{tree}` = `66b087569cb44ab475a4edd891862182b2258cef` = canonical `develop^{tree}`，`git status --porcelain` 0 行；在它上面跑同一判据 ⇒ **exit 0**、`exitNamedAcs:9 / inScope:9 / acReadings.length=9`、每行 `inScope:true`、9/9 载体 `inCanonicalCheckout:true`（clone 内建了本地 `goal/GOAL-926` ⇒ `onGoalBranch:true`）。同轮 canonical 根读数 = **exit 0 九行表**（测量时 `author`==`develop`==`9f7827a1b`，双向 rev-list 0）。⛔ 未用 `--force`、⛔ 未手写主检出 goal store、⛔ 未改判据；六条离开 draft 来自 G1/G2 的 develop-rooted 落地（具名提交见 AC2），本任务对 `goals/` 零写入（任务自己的 delta 里 `goals/` 为空）。第二轮复核：九条 status 今日**全部 achieved**（原 3 条 active 已推进），克隆 `tree=2fbe961a3a44f6773423fb706839efbd7db50ab2` == develop，同一判据 ⇒ exit 0 / 9 行 / 全 `inScope:true` / 全 `inCanonicalCheckout:true`。
 - [x] AC4｜边界：`git diff develop...HEAD -- goals/ | grep -c 'criterion:'` = 0（判据零改动）且 `git diff develop...HEAD -- 'goals/GOAL-926-*'` 为空；`git diff --name-only develop...HEAD` 只含本任务 Touches（贴 `anti-drift-touches-check.ts` 的 `ANTI-DRIFT OK` 行）；`git diff --name-only develop...HEAD -- goals/` 对六条记录只有 `status:` 翻转与 `activatedAt`/`statusLog`/`fidelity` 的新增行。
-  - Evidence (measured；两种口径都贴): fan-in 的同一 HARD 门 ⇒ `ANTI-DRIFT OK: task gap-goal926-exit-scope-canonical-root-owner — 2 actual file(s), all within declared Touches (9 glob(s))`（写任务体前与合并带回勾选后两次一致；exit 0），其 BASELINE 行逐字说明 merge target `goal/GOAL-926` 是 goal 线、按 **two-line base** 只判本任务自己的提交。任务自己的提交面（同一 two-line base：`git log --format= --name-only HEAD --not goal/GOAL-926 develop | sort -u`）= **恰 2 条**：`scripts/analysis/goal926-exit-scope-reading.mjs`、`plugin/test/goal926-exit-scope-reading.test.mjs`（⛔ 零个 `goals/` 文件；任务体的 ABI 写入落在 `author` 并 ff 到 develop ⇒ 它是 develop 侧的内容，不在本任务的 two-line base 里；fan-in 的 anti-drift 本轮读数也因此是 `2 actual file(s)`）；任务自己的 delta 里 `git log -p HEAD --not goal/GOAL-926 develop -- goals/ | grep -c 'criterion:'` = **0**；`git diff develop...HEAD -- 'goals/GOAL-926-*'` = **空**。⚠️ AC4 的字面命令 `git diff develop...HEAD` 在本分支上量的是 **goal 线相对 develop 的既有候选增量**（40 个文件，全部是 goal 线相对 develop 的既有候选增量，⛔ 没有一个是本任务写入的；其中 3 个 goal 记录 `AC-1041` / `AC-1044` / `AC-1057`，分别来自 goal 线既有提交 `f5c3f378c`（AC-1041 expect 七族定义，2026-12-22）、`ab16807f6`（AC-1044）、`dcb1c8120`（AC-1057），`grep -c 'criterion:'` = 2 也全在这 3 个既有文件里）——本任务分支是 **goal-rooted**（base 与 fan-in merge-target 都是 `goal/GOAL-926`），该命令会把 goal 线自己的候选增量算进来；AC 自己点名的 `anti-drift-touches-check.ts` 与 fan-in 用的正是上面的 two-line base。按任务自己的写入面：**判据/expect/GOAL-926 正文零改动，写入面 = Touches**。⛔ 未回退 goal 线既有提交来把字面命令凑成 0（那会删除同族已落地的候选定义）。
+  - Evidence (measured；两种口径都贴): fan-in 的同一 HARD 门 ⇒ `ANTI-DRIFT OK: task gap-goal926-exit-scope-canonical-root-owner — 2 actual file(s), all within declared Touches (9 glob(s))`（写任务体前与合并带回勾选后两次一致；第二轮第三次复核读数相同；exit 0），其 BASELINE 行逐字说明 merge target `goal/GOAL-926` 是 goal 线、按 **two-line base** 只判本任务自己的提交（第二轮读数：`239 commit(s) behind`、`195 landed commit(s) of its own`）。任务自己的提交面（同一 two-line base：`git log --format= --name-only HEAD --not goal/GOAL-926 develop | sort -u`）= **恰 2 条**：`scripts/analysis/goal926-exit-scope-reading.mjs`、`plugin/test/goal926-exit-scope-reading.test.mjs`（⛔ 零个 `goals/` 文件；任务体的 ABI 写入落在 `author` 并 ff 到 develop ⇒ 它是 develop 侧的内容，不在本任务的 two-line base 里；fan-in 的 anti-drift 本轮读数也因此是 `2 actual file(s)`）；任务自己的 delta 里 `git log -p HEAD --not goal/GOAL-926 develop -- goals/ | grep -c 'criterion:'` = **0**；`git diff develop...HEAD -- 'goals/GOAL-926-*'` = **空**。⚠️ AC4 的字面命令 `git diff develop...HEAD` 在本分支上量的是 **goal 线相对 develop 的既有候选增量**（40 个文件，全部是 goal 线相对 develop 的既有候选增量，⛔ 没有一个是本任务写入的；其中 3 个 goal 记录 `AC-1041` / `AC-1044` / `AC-1057`，分别来自 goal 线既有提交 `f5c3f378c`（AC-1041 expect 七族定义，2026-12-22）、`ab16807f6`（AC-1044）、`dcb1c8120`（AC-1057），`grep -c 'criterion:'` = 2 也全在这 3 个既有文件里）——本任务分支是 **goal-rooted**（base 与 fan-in merge-target 都是 `goal/GOAL-926`），该命令会把 goal 线自己的候选增量算进来；AC 自己点名的 `anti-drift-touches-check.ts` 与 fan-in 用的正是上面的 two-line base。按任务自己的写入面：**判据/expect/GOAL-926 正文零改动，写入面 = Touches**。⛔ 未回退 goal 线既有提交来把字面命令凑成 0（那会删除同族已落地的候选定义）。
 
 ## DoD
 
@@ -55,6 +55,8 @@ goal_ac: AC-1067
 - 无越界：GOAL-926 正文、九条 AC 的 `criterion:`/`expect:`、GOAL-918/920/925/927 的记录全部零改动。
 
 **本轮状态（2026-12-26 执行轮）：DoD 未全部满足 —— AC2 的「今日 exit 1」在本轮是 exit 0（其红臂为 14:24 的 store 树 `b9a8f4385` 的实况，不是今天 canonical 的实况；见 AC2 Evidence）；其余三条（可重跑同源载体、六条离开 draft + develop 同字节树九行绿臂、无越界）均成立。⇒ 本任务不得被翻 done；AC2 需要一次人/manager 重锚（改根或改成现行绿臂），执行者不自行放宽判据。**
+
+**本轮状态（2026-12-26 第二轮执行轮）：复核同一结论。** 本轮逐条重测 AC1 / AC3 / AC4 仍全绿（AC1 `node --test …` ⇒ `tests 7 / pass 7 / fail 0`，含具名负臂 exit 1；AC3 与 develop 同字节克隆 `tree=2fbe961a3…` ⇒ exit 0、9 行、`inScope:true`×9、`carriers[].inCanonicalCheckout:true`×9；AC4 `ANTI-DRIFT OK … 2 actual file(s)`、`criterion:` 改动 0、`goals/GOAL-926-*` delta 0），唯一未满足的仍是 AC2，而它今日在 canonical 根上是**不可取得**而不是「未做」：canonical `author` == `develop` == `45f3a736b`、双向 rev-list 0/0，九条 AC 全 `achieved`，六条载体 canonical/develop/goal 三处皆 `Y`，且读数载体本身尚未进 canonical（只在本任务分支上，落地前 canonical 里 `require` 它是 `MODULE_NOT_FOUND`）。⇒ AC2 的唯一出路是 **AC 定义变更**（把根重锚到 `b9a8f4385` 的可归因复跑，或换成现行 canonical 绿臂），属人/manager 裁定，执行者不得单方面放宽（全局纪律：执行者可以修机制，不可以改定义）。任务转 `needs-human`，理由与待决二选一见 `## Needs-Human`。**机械面已就绪**：`scripts/test.sh --for-task … --allow-thin` ⇒ exit 0、`tests 39 / pass 39 / fail 0`；`registry-bare-filename-scan.ts --check` ⇒ exit 0；`anti-drift-touches-check.ts` ⇒ `ANTI-DRIFT OK`；`dark-axis-record-check.ts` 本轮由 `MISSING` 更正为 `DISCLAIMED`（见 Evidence 末段的 line-start 形态）。⇒ 重锚裁定后本任务可直接落地，无需再改代码。
 
 ## Touches
 
@@ -133,4 +135,86 @@ $ git diff develop...HEAD -- goals/ | grep -c 'criterion:'
 - `fan-in-ac-completion-gate.ts --task … --worktree <WT> --json`（fan-in 的 ac-precheck 同一门，合并带着勾选的任务体之后）⇒ exit 1，`{"ok":false,"status":"fail","total":4,"checked":3,"unchecked":1,"message":"AC 未全勾（checked 3/4，剩余未勾 1 含非待外部项）——未翻 done"}` —— 这是 AC2 未满足的**预期后果**：本任务故意不勾 AC2（它的期望读数不存在），故 fan-in 会拒翻；⛔ 不以勾选 AC2 换取翻 done。
 - scoped-gate cache：`worker-driver.ts --write-scoped-gate-cache --task gap-goal926-exit-scope-canonical-root-owner --develop-sha <sha> --root /data/home/yale/work/quay` ⇒ 写入本轮记录。
 
-**ADR-007 暗轴**：该轴仍暗,理由:本任务只新增一个只读分析脚本与其单测，未改 packages/ 依赖结构，本轮未运行 archguard。
+**ADR-007 暗轴（2026-12-26 第二轮更正为 line-start 形态）**：上一轮那一句话埋在小标题之后，被 `dark-axis-record-check.ts` 实测判为 `MISSING`（⛔ 不是「已记录」——一条读不出来的记录与没写同形，硬规则 3b）；本轮改为下面的 line-start 形态并复测：
+
+- 该轴仍暗,理由:本轮 delta 仅 2 个文件（`scripts/analysis/goal926-exit-scope-reading.mjs` 与其 `plugin/test/goal926-exit-scope-reading.test.mjs`），两者实测只 import Node 内建模块（`node:fs` / `node:path` / `node:child_process` / `node:url` / `node:test` / `node:assert`），脚本零 importer（全仓 grep 仅命中它自己的注释与单测里的路径拼接）⇒ 不新增任何 `packages/` 依赖边，L_D/L_G 结构不变；本轮未跑 archguard，故不产出数值读数。
+
+## 第二轮证据（2026-12-26 续做轮，逐字）
+
+**Worktree 状态（复用上一轮，未新建）**：`git status --porcelain` 0 行、`git diff --name-only --diff-filter=U` 空、HEAD `341f77367 Merge branch 'develop' into task/gap-goal926-exit-scope-canonical-root-owner`、`git merge-base --is-ancestor develop HEAD` ⇒ develop 已在 HEAD 内（无需再 merge）；`git diff develop -- tasks/gap-goal926-exit-scope-canonical-root-owner.md` 为空（任务文件与 develop 逐字相同）。
+
+```
+# AC1（逐字）
+$ node --test plugin/test/goal926-exit-scope-reading.test.mjs
+ℹ tests 7 / ℹ pass 7 / ℹ fail 0
+ℹ NEGATIVE ARM onGoalBranch-null-folded-to-false: exit=1 stderr=SELF-CHECK VIOLATION onGoalBranch-null-folded-to-false: AC-1033 scripts/analysis/goal926-claim-readiness-check.mjs: onGoalBranch null printed by the criterion left as false
+
+# AC3（逐字）
+$ git clone --shared --branch develop /data/home/yale/work/quay /tmp/g926-ac3-qmsVz2
+clone HEAD tree: 2fbe961a3a44f6773423fb706839efbd7db50ab2
+develop tree:    2fbe961a3a44f6773423fb706839efbd7db50ab2
+clone status lines: 0
+$ node scripts/analysis/goal926-exit-scope-reading.mjs --root /tmp/g926-ac3-qmsVz2   ⇒ EXIT=0, stderr empty
+{"root":"/tmp/g926-ac3-qmsVz2","resolvedRoot":"/tmp/g926-ac3-qmsVz2","exitCode":0,"exitNamedAcs":9,"inScope":9,"rows":9,
+ "allInScope":true,"allCarriersInCanonicalCheckout":true,"row0":{"ac":"AC-1033","status":"achieved","inScope":true,
+ "carriers":[{"p":"scripts/analysis/goal926-claim-readiness-check.mjs","inCanonicalCheckout":true,"onGoalBranch":null}]}}
+ℹ onGoalBranch 在该 clone 内为 null —— clone 内未建本地 goal/GOAL-926（AC3 只要求 inScope 与 carriers[].inCanonicalCheckout，⛔ 不把 null 写成 true）
+
+# 九条 status（canonical goals/ 实读）
+AC-1033 achieved · AC-1034 achieved · AC-1035 achieved · AC-1036 achieved · AC-1037 achieved · AC-1038 achieved · AC-1039 achieved · AC-1040 achieved · AC-1041 achieved   ⇒ 9/9 ∈ {active, achieved, needs-human}
+
+# AC4（逐字）
+$ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-goal926-exit-scope-canonical-root-owner --worktree <WT> --merge-target goal/GOAL-926
+BASELINE: merge target 'goal/GOAL-926' is a goal line behind the landing baseline 'develop' (239 commit(s) behind, 195 landed commit(s) of its own) — a valid catch-up landing; judging task gap-goal926-exit-scope-canonical-root-owner's own commits (two-line base).
+ANTI-DRIFT OK: task gap-goal926-exit-scope-canonical-root-owner — 2 actual file(s), all within declared Touches (9 glob(s))
+$ git log --format= --name-only HEAD --not goal/GOAL-926 develop | sort -u   ⇒ 2 行（新脚本 + 其单测）
+$ git log -p --format= HEAD --not goal/GOAL-926 develop -- goals/ | grep -c 'criterion:'   ⇒ 0
+$ git diff --name-only develop...HEAD -- 'goals/GOAL-926-*' | wc -l                        ⇒ 0
+$ git log --format= --name-only HEAD --not goal/GOAL-926 develop -- goals/ | sort -u | wc -l ⇒ 0
+
+# AC2（今日 canonical 根，逐字）
+$ git -C /data/home/yale/work/quay rev-parse --abbrev-ref HEAD   ⇒ author
+$ git -C /data/home/yale/work/quay rev-parse HEAD                ⇒ 45f3a736b02fc0905448631026efc7c83a7c0e72
+$ git -C /data/home/yale/work/quay rev-parse develop             ⇒ 45f3a736b02fc0905448631026efc7c83a7c0e72
+$ git rev-list --count develop..author / author..develop          ⇒ 0 / 0
+$ node scripts/analysis/goal926-exit-scope-reading.mjs --root /data/home/yale/work/quay
+Error: Cannot find module '/data/home/yale/work/quay/scripts/analysis/goal926-exit-scope-reading.mjs'   （载体尚未进 canonical：它在本任务分支上，未落地）
+# 六条载体三处存在性（逐条实读）
+scripts/analysis/goal926-claim-readiness-check.mjs                canonical=Y develop=Y goal=Y
+plugin/test/claim-lease-liveness.test.mjs                         canonical=Y develop=Y goal=Y
+plugin/test/claim-settlement-recovery.test.mjs                    canonical=Y develop=Y goal=Y
+plugin/test/claim-shadow-driver-observation.test.mjs              canonical=Y develop=Y goal=Y
+plugin/test/goal926-multicheckout-validation.test.mjs             canonical=Y develop=Y goal=Y
+scripts/analysis/goal926-multicheckout-evidence-check.mjs         canonical=Y develop=Y goal=Y
+⇒ AC2 期望的 canonical=N / develop=N / 六条 draft / exit 1 一条也不成立；载体缺失导致的 MODULE_NOT_FOUND 虽也是 exit 1，⛔ 不是 AC2 的读数（载体自身的 exit 1 必须带判据自己的 UNMET 首句，二者形态可分）
+
+# 机械面（逐字）
+$ bash scripts/test.sh --for-task gap-goal926-exit-scope-canonical-root-owner --allow-thin   ⇒ exit 0
+ℹ tests 39 / ℹ pass 39 / ℹ fail 0
+$ node --no-warnings --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check --root <WT>   ⇒ exit 0
+PASS: bare-filename scan found 11 referenced script(s) + 1083 extra-kind ref(s); supervisor-bus-identity.sh hits plugin/scripts/quay-deliver.ts; none in dead set (after=15)
+$ node --experimental-strip-types plugin/scripts/worker-driver.ts --write-scoped-gate-cache --task gap-goal926-exit-scope-canonical-root-owner --develop-sha 45f3a736b02fc0905448631026efc7c83a7c0e72 --root /data/home/yale/work/quay
+{"event":"scoped-gate-cache-written","developSha":"45f3a736b…","cacheFile":"/data/home/yale/work/quay/.quay/scoped-gate-cache.json"}
+$ node --no-warnings --experimental-strip-types plugin/scripts/dark-axis-record-check.ts gap-goal926-exit-scope-canonical-root-owner --root <WT>   # 写前
+{"state":"MISSING","readings":[],"disclaimer":null}   ⇒ 上一轮的「ADR-007 暗轴」那句话没有被识别（位置判定：token 必须 line-start）
+```
+
+## Blocker
+
+**2026-12-26T09:35:12.390Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 3/4，剩余未勾 1）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：263a7c1d-b9c8-4c98-b5ba-855d8641fe96
+- **更正（2026-12-26 第二轮）**：「续做只需验证并勾选 AC」这一句对 AC2 **不成立**——它今日的期望读数在 canonical 根上不存在（见 AC2 Evidence 与 `## Needs-Human`），⛔ 勾选 AC2 等于把一条红臂写成绿。
+
+## Needs-Human
+
+**2026-12-26 — AC2 只剩一次「定义变更」决定；其余三条已复核全绿，机械面就绪**
+
+- 阻碍原因：AC2-criterion-requires-reanchor — AC2 要求 canonical 根红臂（`exitCode=1` / `inScope=3` / 六条 draft / 六载体 `canonical=N, develop=N, goal=Y`），而本任务的 `depends_on`（G1 `gap-goal926-carrier-batch-readiness-lease-settlement`、G2 `gap-goal926-carrier-batch-shadow-multicheckout`）已把六条 AC 全部落地：今日 canonical `author` == `develop` == `45f3a736b`（双向 rev-list 0/0），九条 AC 全 `achieved`，六载体三处皆 `Y`；AC2 自身逐字「⛔ 此臂只陈述现状，不得被写成绿」，故勾选它=伪造，不勾选它=本任务永不满足。AC1/AC3/AC4 本轮逐条重测全绿（读数见上）。
+- 待决（二选一，均属 **AC 定义变更**，执行者按纪律不得自办）：
+  - (a) **重锚根**：把 AC2 的根从 `/data/home/yale/work/quay` 改成可复跑的历史 store 树 `b9a8f4385`（2026-12-26 14:24，G1/G2 落地前）——该树上同一判据实测 `exit 1 / inScope 3 / 六条 draft / 每个载体 inCanonicalCheckout:false, onGoalBranch:true`，stderr 首句与 Proposal 引用逐字相同；`git cat-file -t b9a8f4385` = `commit`，`git show b9a8f4385:goals/AC-1033-…md` = `status: draft`（本轮已复核该复跑仍可重放）。
+  - (b) **换成现行绿臂**：承认快照臂的时点已过，把 AC2 改写成「canonical 根读数 = exit 0、九行、9/9 `inCanonicalCheckout:true`」——注意这正是 AC2 现在的字面禁令（不得写成绿），所以选 (b) 等于显式裁定该禁令作废，必须由人写明。
+- 裁定后本任务可直接落地，⛔ 无需再改代码：`scripts/test.sh --for-task … --allow-thin` ⇒ exit 0（`tests 39 / pass 39 / fail 0`）、`registry-bare-filename-scan.ts` ⇒ exit 0、`anti-drift-touches-check.ts` ⇒ `ANTI-DRIFT OK (2 files)`、`dark-axis-record-check.ts` 已由 `MISSING` 更正为 `DISCLAIMED`（line-start 形态见上）、scoped-gate cache 已写好。分支/worktree 保留（`/data/home/yale/work/quay-worktrees/gap-goal926-exit-scope-canonical-root-owner`，199+ 提交不丢）。
+- ⛔ 本任务未被翻 done；⛔ AC2 未勾选；⛔ 未回退 develop、未手写主检出 goal store、未改任何 `criterion:`/`expect:`。
