@@ -103,7 +103,7 @@ AC-1068 没有任何任务用顶层 `goal_ac:` 认领（`grep -rn "goal_ac" task
 - [ ] AC5｜三态各有实测（不是推断）：exit 0 一行；exit 1 三条（消费者 build 注入 / prebuilt 改 1 字节 / 证据 `generatedAt` 早于一条载体提交）各贴 exit code 与 `UNMET:` 首句；exit 3 两条（prebuilt 缺失 / 载体文件缺失）各贴 exit code 与 `NOT-EVALUATED:` 首句；每个负臂后 `restored? YES` 并贴恢复后的 sha256（或 `git status --porcelain` 空）。
 - [ ] AC6｜同族冻结断言重绑后仍 era-bound：`plugin/test/goal927-shipped-branch-model.test.mjs` 里对 `identity.code.head` 处 meter blob 的断言与新 head 上实测值一致（由 2 改 3），`missingPrebuilt.exit` 期望值随之改为该实测值；`node scripts/test.sh --for-task gap-goal927-ac1068-criterion-shell-unrunnable-prebuilt-absent` 贴 0 fail 与退出码。
 - [ ] AC7｜交付物在对的根上：`sha256sum /home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js` == AC3 的产物 sha（贴两行）；并贴 `git -C /home/yale/work/quay-worktrees/goal-GOAL-927 check-ignore -v plugin/vendor/quay/dist/quay.js` ⇒ `.gitignore:4:dist/`（证明它靠 ignored 存活，而不是靠未提交的跟踪改动）。
-- [ ] AC8｜判据在求值根上 exit 0，且 goal gate 不再记 fail（待外部）：落地后 goal driver 下一轮在 `/home/yale/work/quay-worktrees/goal-GOAL-927` 上新写的 AC-1068 GateEvent `verdict` ≠ fail（贴事件行 + `evaluationRoot`）；若该树 `git log -1 --format=%cI -- <三载体>` 已晚于 `generatedAt`，则在落地 tip 上重跑 `--all` 并把新证据作为一次不触碰三载体的提交再落地，再贴读数。
+- [ ] AC8｜判据在求值根上 exit 0，且 goal gate 不再记 fail：goal driver 下一轮在 `/home/yale/work/quay-worktrees/goal-GOAL-927` 上新写的 AC-1068 GateEvent `verdict` ≠ fail（贴事件行 + `evaluationRoot`）；若该树 `git log -1 --format=%cI -- <三载体>` 已晚于 `generatedAt`，则在落地 tip 上重跑 `--all` 并把新证据作为一次不触碰三载体的提交再落地，再贴读数。（待外部）
 
 ## Touches
 
@@ -121,5 +121,5 @@ AC-1068 没有任何任务用顶层 `goal_ac:` 认领（`grep -rn "goal_ac" task
 - [ ] 求值根上真的有那次独立 build 的同一份产物：prebuilt / core dist / evidence `identity.build.core` 三者 sha 相等，且 meter 与 test 的 build 调用点计数 0（不是靠「词里没有 build」）。
 - [ ] 证据晚于最新载体提交，并且证据已经在 goal/GOAL-927 上（不是只在任务分支或工作树里）；证据提交本身不触碰三载体路径。
 - [ ] 三态（exit 0 / exit 1 具名违规 / exit 3 缺包）逐态实测过，每个负臂都恢复到原字节并留 `restored? YES`；⛔ 无恒绿 stub、⛔ 无 fixture 冒充。
-- [ ] 落地后由 goal driver 的下一轮在真实求值根上读出 exit 0（AC8），⛔ 不以手工 node 跑一次代替 gate 读数。
+- [ ] goal driver 的下一轮在真实求值根上读出 exit 0（AC8），⛔ 不以手工 node 跑一次代替 gate 读数。（待外部）
 - [ ] 未降门槛：GOAL-927 退出条件、任何 `expect`、AC-1068 判据语义均未改；`git diff --name-only <merge-base>...HEAD` 只含本次 Touches 的路径。
