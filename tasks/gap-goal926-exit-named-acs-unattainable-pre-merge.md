@@ -3,7 +3,7 @@ id: gap-goal926-exit-named-acs-unattainable-pre-merge
 title: GOAL-926 退出条件第一句「AC-1033..AC-1041 全部 achieved」在合并前结构上不可达：六条具名 AC
   每轮被激活闸以「主检出缺载体」拒绝，而它们的载体只在 goal/GOAL-926 上 ⇒ 提 option (a) 新增 AC-1067（逐条在域性 +
   两个根的载体对照），⛔ 不写 goal store、⛔ 不翻任何状态、⛔ 不降门槛
-status: needs-human
+status: superseded
 labels:
   - gap
   - goal-sufficiency
@@ -11,8 +11,19 @@ labels:
 parent: null
 children: []
 extra:
-  schema: execution
   goal: GOAL-926
+  schema: execution
+  superseded: true
+  superseded_at: 2026-12-26
+  superseded_by:
+    - AC-1067
+    - gap-goal926-carrier-batch-readiness-lease-settlement
+    - gap-goal926-carrier-batch-shadow-multicheckout
+  superseded_reason: 已采纳：创建 AC-1067（draft，GOAL-926，ATTAINABILITY only）；红臂实测 exit
+    1：6/9 named ACs draft，carriers inCanonicalCheckout=false /
+    onGoalBranch=true（AC-1033/1037/1038/1039/1040/1041）。载体分批 =
+    gap-goal926-carrier-batch-readiness-lease-settlement /
+    gap-goal926-carrier-batch-shadow-multicheckout。
 ---
 **type:** proposal
 
