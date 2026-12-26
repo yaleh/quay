@@ -3,7 +3,7 @@ id: AC-1073
 title: A shell-unparseable ACTIVE criterion must be recorded by the goal gate as
   non-definitive, and the guard must read the canonical store — today AC-1071
   reads pass while AC-1069 is scored fail on a shell syntax error
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node -e 'const
@@ -76,6 +76,17 @@ origin: "Same-round readings: AC-1071 (goal GOAL-926, status achieved) verdict
   never reads the gate verdict; that is why the objective can be unmet while its
   guard is green. Declaring the relation here does NOT retire AC-1071 — that
   stays a human decision."
+activatedAt: 2026-12-26T17:51:14.368Z
+statusLog:
+  - at: 2026-12-26T17:51:14.368Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-1071
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-26T17:51:14.368Z
 ---
