@@ -2,7 +2,7 @@
 id: gap-meta-record-authority-behind-branch-state
 title: "Goal AC record authority: landed text authoritative + distinguishable
   record-behind-branch state (option c)"
-status: ready
+status: done
 labels:
   - gap
   - defect
