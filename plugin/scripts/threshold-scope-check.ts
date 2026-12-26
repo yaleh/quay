@@ -80,7 +80,16 @@ import { fileURLToPath } from "node:url";
 import { isDirectEntry, parseArgs } from "./gate-script-base.ts";
 import { buildFileIndex, type FileIndex, readGitignoreBasenames } from "./fs-walk.ts";
 import { pathCandidates } from "./path-scope.ts";
-import { readRatchetBaseline, writeRatchetBaseline } from "./ratchet-baseline.ts";
+import {
+  RATCHET_RESOLVED_LABEL,
+  diffRatchetBaseline,
+  formatRatchetTerm,
+  ratchetNewEntriesLabel,
+  ratchetReportRow,
+  ratchetWriteRequested,
+  readRatchetBaseline,
+  writeRatchetBaseline,
+} from "./ratchet-baseline.ts";
 
 export const DATA_FILE_REL = "docs/analysis/threshold-scope-violations.md";
 
@@ -482,17 +491,22 @@ export function runCli(argv: string[]): number {
   }
   const currentKeys = collectKeys(results);
   const skippedByMarker = results.reduce((n, r) => n + r.skippedByMarker, 0);
-  const { baseline, baselineCount } = readRatchet(wsRoot);
-  const firstBaseline = baselineCount === null;
-  const newOnes = currentKeys.filter((k) => !baseline.has(k));
-  const resolved = baseline.size > 0 ? [...baseline].filter((k) => !currentKeys.includes(k)).sort() : [];
-  const growth = !firstBaseline && newOnes.length > 0 && !resetBaseline;
+  const ratchetFile = readRatchet(wsRoot);
+  const { baselineCount } = ratchetFile;
+  // The delta (new / resolved / growth) is ratchet-baseline.ts's `diffRatchetBaseline` — THIS body,
+  // task-ac-carryover-check.ts's and task-contract-check.ts's each re-derived the same four formulas
+  // (.quay/routine-findings.jsonl finding `ratchet-runcli-dup`, routine `semantic-dedup-scan`,
+  // runId `semantic-dedup-scan-1798285183206`, verdict real-duplication), and this third copy had
+  // DRIFTED: it never saw a `subset`/`noBlock` axis. Passing no options keeps exactly that behaviour
+  // (both default false) — the shared call cannot silently widen this consumer.
+  const delta = diffRatchetBaseline(currentKeys, ratchetFile);
+  const { newOnes, resolved, growth } = delta;
 
   let writeOutcome: { ok: boolean; reason: string } | null = null;
-  if (writeRatchetFlag && !growth) {
+  if (ratchetWriteRequested(writeRatchetFlag, delta)) {
     writeOutcome = writeRatchet(wsRoot, currentKeys, { reset: resetBaseline });
     if (!writeOutcome.ok) {
-      console.log(JSON.stringify({ mode: "threshold-scope-docs", scanned: results.map((r) => r.rel), violations: [], stalePaths: [], skippedByMarker, ratchet: { baselineCount, currentCount: currentKeys.length, newViolations: newOnes, resolved, growth: true }, writeOutcome }, null, 2));
+      console.log(JSON.stringify({ mode: "threshold-scope-docs", scanned: results.map((r) => r.rel), violations: [], stalePaths: [], skippedByMarker, ratchet: ratchetReportRow(baselineCount, currentKeys.length, { ...delta, growth: true }), writeOutcome }, null, 2));
       return 1;
     }
   }
@@ -507,13 +521,7 @@ export function runCli(argv: string[]): number {
       violations: allViolations,
       stalePaths: allStale,
       skippedByMarker,
-      ratchet: {
-        baselineCount,
-        currentCount: currentKeys.length,
-        newViolations: newOnes,
-        resolved,
-        growth,
-      },
+      ratchet: ratchetReportRow(baselineCount, currentKeys.length, delta),
       writeOutcome,
     }, null, 2));
   } else {
@@ -524,7 +532,9 @@ export function runCli(argv: string[]): number {
     for (const s of allStale) console.log(`  ${s.file}:${s.line}  [${s.kind}] ${s.path}`);
     console.log(`skippedByMarker: ${skippedByMarker}${skippedByMarker ? " (marked paragraphs skipped — the skip is VISIBLE, not silent)" : ""}`);
     if (baselineCount !== null) {
-      console.log(`ratchet ceiling: ${baselineCount}; new since baseline: ${newOnes.length}${newOnes.length ? ` (${newOnes.join(", ")})` : ""}; resolved: ${resolved.length}${resolved.length ? ` (${resolved.join(", ")})` : ""}`);
+      // The count+list rendering and the labels are ratchet-baseline.ts's `formatRatchetTerm` /
+      // `ratchetNewEntriesLabel` — this file carried its own copy of both.
+      console.log(`ratchet ceiling: ${baselineCount}; ${formatRatchetTerm(ratchetNewEntriesLabel(false), newOnes)}; ${formatRatchetTerm(RATCHET_RESOLVED_LABEL, resolved)}`);
     }
     if (writeOutcome) console.log(`write: ${writeOutcome.reason}`);
   }
