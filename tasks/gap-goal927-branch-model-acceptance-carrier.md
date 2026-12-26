@@ -3,7 +3,7 @@ id: gap-goal927-branch-model-acceptance-carrier
 title: GOAL-927 五臂 acceptance 量具与 --bind 载体：实现
   scripts/analysis/goal927-branch-model-acceptance.mjs 并逐条激活 AC-1052..1056 与
   AC-1065/1066/1068/1069/1070
-status: ready
+status: done
 labels:
   - gap
   - test
@@ -111,10 +111,3 @@ d359293d5 goal927 bind: an empty round directory is its OWN not-evaluated state
 - goals/AC-1069-goal-927-退出条件点名的-ac-集合必须进入在域并各自由一次真实判据运行达成-子任务-done-与分支合并不能替.md
 - goals/AC-1070-五臂证据矩阵的同轮同身份绑定与-实现先于运行-次序由单一判据判定.md
 - tasks/gap-goal927-branch-model-acceptance-carrier.md
-
-## Blocker
-
-**2026-12-26T13:27:20.430Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 3/4，剩余未勾 1）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
