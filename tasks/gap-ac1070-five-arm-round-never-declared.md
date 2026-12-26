@@ -3,7 +3,7 @@ id: gap-ac1070-five-arm-round-never-declared
 title: AC-1070 的 --bind 在判据求值根上 38/38 次
   not-evaluated（evaluationRoot=goal-GOAL-927 的量具连 --bind 都没有、round/ 从未有过一轮真实报告）⇒
   在合并了 develop 的任务树里真跑五臂 + 声明轮次，随本任务落地把量具与报告送到求值根
-status: needs-human
+status: todo
 labels:
   - gap
   - test
@@ -227,15 +227,6 @@ L_D / L_G 不动：改动面只有 `docs/evidence/goal927/round/` 六份证据�
 
 **为什么不加测试文件**：本任务消费既有量具，不加、不改任何检测器或测试——量具的灵敏度控制就是 `--self-test`（必须逐字不变，AC4）。给它加测试等于改仪器，与 AC-1070 的 READ-ONLY 条款（frozen matrix / 五条 `--arm` / `--self-test` 原样）冲突。
 
-## Blocker
-
-**2026-12-26T15:13:49.033Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：ca5c9559-1a6f-4c47-80a0-b17c65b65058
-
-
 ## Continuation — 2026-12-26T15:26Z（worker 续轮：复核 + 停车）
 
 - **复核读数（本会话两次，逐字相同）**：合并 develop 前（HEAD `a52e364c9`）与合并后（HEAD `1fdf5693d`）各跑一次 `node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round` ⇒ 均 `exit=1`，三条具名拒绝 `identity-mismatch:source.identity.implementation{Module,Sha256,Commit}` 的字段与两侧取值不变。连同已记录的两轮，同一矛盾已**连续四次观测** ⇒ 不是偶发，是量具的确定性行为。
@@ -246,3 +237,11 @@ L_D / L_G 不动：改动面只有 `docs/evidence/goal927/round/` 六份证据�
 - **处置**：按 Plan 第 7 步把本任务停为 `needs-human`（⛔ 不是 done，⛔ 未放宽任何判据）。六份真实证据轮次保留在分支 `task/gap-ac1070-five-arm-round-never-declared`（证据提交 `a52e364c9`；本会话仅再合并 develop 到 `1fdf5693d`，无冲突）；`anti-drift-touches-check --merge-target goal/GOAL-927` ⇒ `6 actual file(s), all within declared Touches`。
 - **scoped 门本轮复跑（如实记录，⛔ 未换绿）**：`scripts/test.sh --for-task gap-ac1070-five-arm-round-never-declared --allow-thin` ⇒ `PREBUILT_DIST_STALE`（`plugin/vendor/quay/dist/quay.js` 与 `plugin/vendor/quay-native/dist/quay-native.js` 旧于 `packages/quay/src/abi.ts`），即 exit 3 not-evaluated，**不是红也不是绿**。未按提示重建、⛔ 未写 scoped-gate 缓存：重建会改写 `shipped` 臂本轮消费并记入报告的 bundle（sha256 `85b13524…d5231880e`），等于换掉自己刚交付的证据所指向的产物；stale-dist 是任何 goal 分支 worktree 追上 develop 后的既有 provisioning 状态（本会话合并 develop 到 `1fdf5693d` 后才出现），不是本任务引入。
 - **后续只需一条量具修正（不属本任务 Touches，建议另行立案）**：让五臂锚**同一**实现模块。最小改法二选一：① `runArm` 对 invariant 臂也锚 `packages/quay/src/core/branch-model.ts`（与其余四臂同）；② 把 `branch-model.ts` 提到 `COMPLETE_MODEL_CANDIDATES` 首位，并让 invariant 臂复用矩阵声明的那个模块。验收须同时满足：`--self-test` 仍 PASS；本任务已跑过的两轮真实轮次（磁盘保留第二轮六份文件）在修正后 `--bind` 转 PASS 且不再出现这三条码；⛔ 不动冻结矩阵、五个 `--arm` 入口、AC-1052..AC-1056 与 AC-1070 的 `criterion`/`expect`。
+
+## Blocker
+
+**2026-12-26T15:29:11.317Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 3/5，剩余未勾 2）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：86ece578-3180-4aba-9d53-6b2ecaaebc32
