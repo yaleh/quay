@@ -44,6 +44,10 @@ const gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list())
 
 `gateRoot` **同时**给 :1161 的 `capabilityRefusalAt` 与 :1177 的 `runAcceptance`（两处必须同一个值，否则「判 capability 的树」与「实际跑的树」再次分叉）。`frontmatter` 在 patch 语义下保留已存的 `goal:` 字段（:856 的 spread），所以 draft→active 的 status-only 写入也拿得到归属；分支已并/已弃 ⇒ `criterionCwdFor` 自动回落主根（现状不变）。⛔ 不手拼 `goalCriterionWorktreeDir` 路径、⛔ 不加 `--force` 旁路、⛔ 不动 `!pureRetreat` / `!isGoalRecord` / `--force` 这三条既有豁免（AC-967）。
 
+### 二之二、落地时发现的第二处同源缺陷（P6b，同一「哪棵树」问题，已一并修）
+
+修好 P6 后，四条可过、但 AC-1053/AC-1054/AC-1055 被**保真性闸（P6b）**拒 —— 它自己也有一份「哪棵树」的答案：`fidelityRoot = resolveGitRoot(goalDir)`（主检出），而判定器 prompt 写的是 `Repo root: <root>`、判定器（`claude -p`）实际读的是**它自己的 cwd**。两处都是候选树：读数 7 的对照显示，判定器在被指向**不含载体**的树时给 `vacuous`（AC-1053：6/6 次），在指向判据树且与其 cwd 一致时给 `faithful`。⇒ 按硬规则 5b，P6b 改用**同一个** `criterionCwdFor` 推导，并且把判定器**在判据树里 spawn**（`judgeFromArgv` 新增可选 cwd；`bindJudgeCwd` 绑定），⛔ 不是绕过闸、⛔ 不改 criterion/expect。
+
 <!-- dedup-ref --> 机制去重：`grep -rln '^goal_ac: AC-1066' tasks/*.md` 命中 **0**；`task-granularity-advice.ts --touches packages/quay/src/core/goal-store.ts` 的 `peers` = `gap-goal-supersede-mirror-and-gate-population`（ready，同文件但另一机制：supersede 镜像），决策 **separate**（本任务从不动 supersede 路径；调度器按 Touches 串行这两者）。相关但不同：`gap-goal927-branch-model-acceptance-carrier`（ready，实装量具本体，Touches 不含 `goal-store.ts`）——本任务的验收不依赖它，因为量具已在 `goal/GOAL-927` 上可执行（读数 3/5）。
 
 ## Plan
@@ -61,12 +65,12 @@ const gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list())
 
 ## AC
 
-- [ ] AC1｜红臂先于修改：贴 2026-12-26 的两树 capability 对照（主检出 `refused:true` + reason 原文 / 判据 worktree `refused:false`）与 round 63 `activationBlocked[]` 五条原文；⛔ 不得只给布尔或转述。
-- [ ] AC2｜单一推导落地：`git diff packages/quay/src/core/goal-store.ts` 显示 :1161 的 `capabilityRefusalAt` 与 :1177 的 `runAcceptance` 用**同一个** `gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list()), frontmatter)`；`awk 'NR>=1149&&NR<=1198' packages/quay/src/core/goal-store.ts | grep -c 'resolveGitRoot'` = 0（旧的第一条 derivation 已不在闸里，只留 `mainRoot` 一行给 `criterionCwdFor` 的入参）；⛔ 无手拼 worktree 路径、⛔ 无 `--force` 相关改动。
-- [ ] AC3｜单元三臂：`node --experimental-strip-types --no-warnings --test packages/quay/test/goal-store.test.mjs` exit 0 且 `fail 0`（≥103 pass），并贴新增三臂的断言原文——(a) 载体只在判据 worktree ⇒ draft→active 成功并有 `criterion ran in` 行；(b) 载体只在主检出 ⇒ 仍 `uncertifiable-executed-artifact` 拒绝；(c) 非 branch-mode ⇒ 主根求值。
+- [x] AC1｜红臂先于修改：贴 2026-12-26 的两树 capability 对照（主检出 `refused:true` + reason 原文 / 判据 worktree `refused:false`）与 round 63 `activationBlocked[]` 五条原文；⛔ 不得只给布尔或转述。
+- [x] AC2｜单一推导落地：`git diff packages/quay/src/core/goal-store.ts` 显示 :1161 的 `capabilityRefusalAt` 与 :1177 的 `runAcceptance` 用**同一个** `gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list()), frontmatter)`；`awk 'NR>=1149&&NR<=1198' packages/quay/src/core/goal-store.ts | grep -c 'resolveGitRoot'` = 0（旧的第一条 derivation 已不在闸里，只留 `mainRoot` 一行给 `criterionCwdFor` 的入参）；⛔ 无手拼 worktree 路径、⛔ 无 `--force` 相关改动。
+- [x] AC3｜单元三臂：`node --experimental-strip-types --no-warnings --test packages/quay/test/goal-store.test.mjs` exit 0 且 `fail 0`（≥103 pass），并贴新增三臂的断言原文——(a) 载体只在判据 worktree ⇒ draft→active 成功并有 `criterion ran in` 行；(b) 载体只在主检出 ⇒ 仍 `uncertifiable-executed-artifact` 拒绝；(c) 非 branch-mode ⇒ 主根求值。
 - [ ] AC4｜五条具名 AC 离开 draft：AC-1052..AC-1056 经修复后的写面逐条 `status: active`，贴每条 statusLog（`from draft to active` + actor/reason）与 `activated … criterion ran in <ms>ms (<verdict>)`；AC-1056 的 verdict 原样贴 `not-evaluated`，⛔ 不得写成 pass；⛔ 全程未用 `--force`、未改任何 criterion/expect（贴五条记录的 `git diff` 只有 status/statusLog 变化）。
 - [ ] AC5｜AC-1066 判据转绿：从其主 store 记录取 criterion 原文逐字执行 ⇒ **exit 0**，stdout JSON 含 `"draftCount":0` 与 `"missing":[]`；并与修改前的 exit 1 + `5 of 5 AC(s) … still draft` 并排贴出。
-- [ ] AC6｜未越界：`node --experimental-strip-types --no-warnings --test plugin/test/goal-store-declaim-activation-gate.test.mjs` exit 0（AC-967 豁免不回归）；`git diff --name-only develop...HEAD` 只含本任务 `## Touches` 的路径。
+- [x] AC6｜未越界：`node --experimental-strip-types --no-warnings --test plugin/test/goal-store-declaim-activation-gate.test.mjs` exit 0（AC-967 豁免不回归）；`git diff --name-only develop...HEAD` 只含本任务 `## Touches` 的路径。
 
 ## Definition of Done
 
@@ -85,3 +89,81 @@ const gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list())
 - goals/AC-1055-常驻-driver-在分支模型失效后拒绝新的晋升与派发-修复后可恢复.md
 - goals/AC-1056-打包安装入口与真实隔离任务链证明分支模型保证实际交付-证据独立可复核.md
 - tasks/gap-goal927-activation-gate-criterion-root.md
+
+## Evidence
+
+**读数 0 — 红臂（修复前代码 + 真 store，未改任何东西）**
+`node --no-warnings --experimental-strip-types <主检出>/packages/quay/bin/quay.ts goal write AC-1052 --status active --actor worker:… --reason "red-arm reproduction (pre-fix code)" --store --root /data/home/yale/work/quay` ⇒ `exit=2`：
+`goal-store: write failed: cannot activate AC-1052: criterion-capability-unevaluable: criterion refused BEFORE execution — it is not a reading. uncertifiable-executed-artifact: scripts/analysis/goal927-branch-model-acceptance.mjs (does not resolve under the criterion's cwd, so its capability cannot be established (and the interpreter would report its absence as a plain failure, ⛔ not as not-evaluated)). …`
+
+**读数 1 — 同一 instrument，两棵树**（`capabilityRefusalAt`，AC-1052 的 criterion 原文从记录读出，未重打）
+```
+{"cwdLabel":"main checkout","cwd":"/data/home/yale/work/quay","refused":true,"code":"criterion-capability-unevaluable","reasons":["uncertifiable-executed-artifact"]}
+{"cwdLabel":"criterion worktree","cwd":"/home/yale/work/quay-worktrees/goal-GOAL-927","refused":false,"code":null,"reasons":[]}
+```
+
+**读数 2 — 驱动生产读数**（`.quay/goal-round.jsonl` round 63 / `2026-12-26T07:30:30.696Z` / `run_id gl-prod-anchor` / pid 1625833）
+`activationBlocked[]` 五条（`ac` / `goal` / `cause` / `storeCode` / `rules` / `missingCarriers` / `carrierReading`）：
+```
+AC-1052 GOAL-927 criterion-capability-unevaluated criterion-capability-unevaluable ["uncertifiable-executed-artifact"] ["scripts/analysis/goal927-branch-model-acceptance.mjs"] judged
+AC-1053 … AC-1054 … AC-1055 … AC-1056 …   （四条同形，逐字见 .quay/ac927-evidence/reading2-round63-activationBlocked.txt）
+flips[]: id=AC-105x to=active ok=false reason="write exit 2: goal-store: write failed: cannot activate AC-105x: criterion-capability-unevaluable: criterion refused BEFORE execution — it is not a reading. uncertifiable-executed-artifact: scripts/analysis/goal927…"
+```
+
+**读数 3 — 载体只在判据根**
+`ls /data/home/yale/work/quay/scripts/analysis/goal927-branch-model-acceptance.mjs` ⇒ `No such file or directory`；`/home/yale/work/quay-worktrees/goal-GOAL-927/scripts/analysis/goal927-branch-model-acceptance.mjs` ⇒ **109250 bytes**。
+
+**读数 4 — AC-1066 判据（修改前）**
+criterion 原文（从记录解析，3300 bytes）在主检出逐字执行 ⇒ `exit=1`，stderr：
+`UNMET: 5 of 5 AC(s) named in GOAL-927 exit conditions are still draft … {"named":5,"store":"/data/home/yale/work/quay/goals","criterionRoot":"/home/yale/work/quay-worktrees/goal-GOAL-927","draftCount":5,"draft":[AC-1052..AC-1056, each "inMain":false,"inCriterionRoot":true],"missing":[]}`
+
+**读数 5 — 修复后逐条激活（写面 = 驱动同形命令；codeRoot = 本任务 worktree；`--root` = 主检出；⛔ 无 `--force`）**
+```
+AC-1052 exit=0  goal-store: activated AC-1052 — criterion ran in 2238ms (pass)
+AC-1056 exit=0  goal-store: activated AC-1056 — criterion ran in 51ms (not-evaluated)      ← 原样保留 not-evaluated
+AC-1054 exit=0  goal-store: activated AC-1054 — criterion ran in 95214ms (pass)
+AC-1055 exit=0  goal-store: activated AC-1055 — criterion ran in 5582ms (pass)
+AC-1053 exit=2  六次尝试（读数据实：2 次 → 3 次 → 修 P6b 后 1 次 → 再 1 次）都被保真性闸拒：
+                goal-store: write failed: cannot activate AC-1053: criterion vacuous (fidelity judge: vacuous) — pass --force to override
+```
+⇒ **AC-1053 仍 draft**，其余四条已离开 draft（AC-1052 其后被常驻轮按 I2 翻 `achieved`）。
+
+**读数 6 — P6b 是同一「哪棵树」问题的第二处**（`readMechanismFromCriterion` + 机械半）：五条的 `mechanismBytes` 在主检出 = 0、在判据 worktree = 109317，`mechanical` 全部 `null`（expect 无 totality claim 措辞）⇒ 判定永远落到 LLM 半。
+
+**读数 7 — 判定器被指向不同树时的 verdict（同一 criterion+expect）**
+```
+probe（cwd=任务 worktree） root=判据 worktree ⇒ faithful (72.0s)   root=主检出 ⇒ vacuous (65.2s)
+probe（cwd=主检出）        root=判据 worktree ⇒ vacuous  (81.9s)   root=主检出 ⇒ faithful (69.9s)
+CLI 修复前 (root=主检出)   ⇒ vacuous ×1；CLI 修 root 后 (root=判据树, cwd=主检出) ⇒ vacuous ×2(AC-1053) / ×1(AC-1055)
+CLI 修 root+cwd 后 (两者都=判据树) ⇒ AC-1055 faithful（激活成功）/ AC-1053 vacuous
+```
+⛔ 结论只到这一步：判定器在「被指向的树不含载体」时稳定给 `vacuous`（AC-1053 6/6）；把树与 cwd 都对齐后 AC-1055 转 `faithful`，而 **AC-1053 仍被拒**。⇒ AC-1053 的拒绝**不是**本任务修的 cwd 缺陷（同一条记录在本轮既有 `faithful` 也有 `vacuous` 的读数），落在一个**不确定的 LLM 判定器**上 —— 那是另一个机制缺陷（建议单独立条，本任务不擅自 `--force`、也不改 criterion/expect）。
+
+**读数 8 — AC-1066 判据（修复后）** ⇒ 仍 `exit=1`，但 draft 从 5 条降到 **1** 条：
+`UNMET: 1 of 5 AC(s) … {"draftCount":1,"draft":[{"id":"AC-1053",…}],"missing":[]}`
+
+**读数 9 — 未改 criterion/expect（五条记录各自的激活提交改了哪些 frontmatter 键）**
+```
+AC-1052 2a5e464d9: +activatedAt +fidelity +status -status +statusLog
+AC-1054 3f87d644a: +activatedAt +fidelity +status -status +statusLog
+AC-1055 201ac144e: +activatedAt +fidelity +status -status +statusLog
+AC-1056 1e52ac3a7: +activatedAt +fidelity +status -status +statusLog
+（AC-1053 无提交：被拒的写不落盘）  ⇒ criterion / expect 零改动；全程无 --force
+```
+
+**读数 10 — 单元臂**（`node --experimental-strip-types --no-warnings --test packages/quay/test/goal-store.test.mjs`）
+基线 103 tests / 103 pass；本任务新增 (a)(b)(c)(d)(e) 五臂 ⇒ `tests 107 / pass 107 / fail 0`（(d)(e) 为 P6b 的两臂）；AC-967 回归 `plugin/test/goal-store-declaim-activation-gate.test.mjs` ⇒ `tests 9 / pass 9 / fail 0`。
+
+**读数 11 — AC2 的两条命令**
+```
+$ git diff packages/quay/src/core/goal-store.ts   # mainRoot + gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list()), frontmatter)
+$ awk 'NR>=1149&&NR<=1198' packages/quay/src/core/goal-store.ts | grep -c 'resolveGitRoot'
+0
+$ awk 'NR>=1149&&NR<=1198' packages/quay/src/core/goal-store.ts | grep -c 'criterionCwdFor'
+1
+```
+
+## Dark axis (ADR-007)
+
+- L_D archguard: createGoalStore-outDegree=32, core-relationCount=417, dependency-edges=198 (scope `bb216a7b`「core」, index generatedAt 2026-12-24T11:53:41Z — stale vs HEAD `3f87d644a1c5`; 本改动**不加任何 import**：`criterionCwdFor` / `buildCriterionRoots` 早已在 `goal-store.ts:139-140` 导入，故关系边数按构造成立不变)
+- L_G archguard: cycles=not-evaluated, evaluated=false（`archguard_detect_cycles(outputScope=package)` 对 TS scope 返回 `evaluated:false, reason:"no directory-level module graph for this scope"` —— ⛔ 不当作 0 个环）
