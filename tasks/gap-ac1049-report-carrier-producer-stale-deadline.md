@@ -2,7 +2,7 @@
 id: gap-ac1049-report-carrier-producer-stale-deadline
 title: GOAL-920 AC-1049｜报告载体 producerBinding 须记录 intervalMinutes +
   producerStaleSince：生产者变更后的重测须有 2× 间隔的硬期限
-status: ready
+status: done
 labels:
   - gap
   - defect

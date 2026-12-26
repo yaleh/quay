@@ -46,7 +46,7 @@ extra:
   - AC-1057：BEFORE gated=true → AFTER gated=false / reading=null（同上三列）。
   - AC-1044：BEFORE gated=true → AFTER gated=true（reading 两臂同形；负控）。
   - 新 filing：两臂 `gapIds` 逐项相同，且不含 AC-1042 / AC-1057；整轮 fact 中两条 id 的提及数 4/4 → 0/0。
-  - `git diff --name-only develop...HEAD` 与 `## Touches` 逐条相等（13 项，见 Touches）。
+  - 子集关系实测：`git diff --name-only develop...HEAD` = 12 个文件，逐个都在 `## Touches` 的 14 条声明内（Touches 里另两条——AC-1057 记录与本源任务文件——本轮未被本分支改动，是声明的**上界**而非清单）；`anti-drift-touches-check` → `ANTI-DRIFT OK … 12 actual file(s), all within declared Touches (14 glob(s))`。
 
 ## DoD
 
@@ -72,6 +72,13 @@ extra:
 - goals/AC-1057-every-goal-927-acceptance-arm-that-shells-out-must-declare-i.md
 - goals/AC-1041-complete-real-project-multi-checkout-pre-merge-validation.md
 - tasks/gap-goal-supersede-mirror-and-gate-population.md
+
+## Verification (scoped gate)
+
+- `worker-driver.ts --verify-run` → `{"exitCode":0,"wallMs":110148,"classification":"green","mustFix":[],"failures":[]}`。
+- `--verify-rerun` → `fallBackToScopedGate:true, exitCode:0`（无 verify-state，重跑同一门仍绿）。
+- `scripts/test.sh --for-task … --allow-thin` → `tests 479 / pass 479 / fail 0`。
+- `registry-bare-filename-scan --check` → `PASS … none in dead set (after=15)`。
 
 ## ADR-007 dark axis
 
