@@ -76,6 +76,14 @@ Cross-project Quay dogfooding round `cpd-1110294-1798316385122-sdpzwv` read the 
   gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv --allow-thin` exit 0 (165 tests, including the
   new arms above); `anti-drift-touches-check` OK (4 actual files, all within the declared Touches);
   `registry-bare-filename-scan --check` exit 0.
+- **A pre-existing assertion pinned the OLD mapping, and the FULL suite caught it** (the scoped gate
+  cannot: the file is outside this task's delta until edited). `packages/quay/test/goal-gate.test.mjs`
+  (gap-ac168-criterion-sh-incompatible arm) asserted `assert.match(reason, /exit 2/)` for a bash-only
+  `<(...)` criterion — i.e. it pinned the very conflation this task removes. Its property is
+  unchanged (such a criterion still does not PASS), so it was updated IN THIS COMMIT, not loosened:
+  it now asserts `ok === false` AND `kind === "not-evaluated"` AND `doesNotMatch(reason, /exit 2/)`
+  AND that the reason names the criterion as never parsed/run. The `exit 2` AFTER REALLY RUNNING arm
+  (still `fail`) is untouched in `goal-gate-verdict-mapping.test.mjs` / `acceptance.test.mjs`.
 
 ## Axis record (ADR-007)
 - L_D import-edges: added=0 removed=0 (measured on this branch's diff: `git diff develop...HEAD -- '*.ts' '*.mjs' | grep -c '^+import'` = 0 and `'^-import'` = 0)
@@ -86,4 +94,7 @@ Cross-project Quay dogfooding round `cpd-1110294-1798316385122-sdpzwv` read the 
 - `packages/quay/src/cli/gate.ts`
 - `packages/quay/test/acceptance.test.mjs`
 - `packages/quay/test/goal-gate-verdict-mapping.test.mjs`
+- `packages/quay/test/goal-gate.test.mjs`
 - `tasks/gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv.md`
+
+## Blocker
