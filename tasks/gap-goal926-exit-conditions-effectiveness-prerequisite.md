@@ -4,7 +4,7 @@ title: GOAL-926 充分性 insufficient 未变：退出条件点名的九条判�
   draft（AC-1033/1037/1038/1039/1040/1041）因载体缺席进不了在域集合，且这六条载体无任何开放任务承接，AC-1041
   的七族定义只落在 goal/GOAL-926 上、对权威 store 不可见 ⇒ 提 option (b)：退出条件追加「生效面与可判定性前置」子句，⛔
   不新增 AC、⛔ 不翻任何状态、⛔ 不写 goal store
-status: needs-human
+status: superseded
 labels:
   - gap
   - goal-sufficiency
@@ -12,8 +12,17 @@ labels:
 parent: null
 children: []
 extra:
-  schema: execution
   goal: GOAL-926
+  schema: execution
+  superseded: true
+  superseded_at: 2026-12-26
+  superseded_by:
+    - AC-1067
+    - gap-goal926-carrier-batch-readiness-lease-settlement
+    - gap-goal926-carrier-batch-shadow-multicheckout
+  superseded_reason: 驳回正文追加：会把一份带日期的六载体快照冻进 GOAL-926 正文；六条载体是可执行工作。当前树重取：在域 =
+    AC-1034/1035/1036/1044（4 条 achieved；AC-1042 已于本次 retire），六条载体仍
+    absent、无任务承接。替代 = AC-1067 已采纳（可跑红臂）+ 两个载体批次任务。
 ---
 **type:** proposal
 
