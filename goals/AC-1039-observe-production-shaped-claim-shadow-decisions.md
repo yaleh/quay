@@ -1,7 +1,7 @@
 ---
 id: AC-1039
 title: Observe production-shaped Claim shadow decisions
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: node --test plugin/test/claim-shadow-driver-observation.test.mjs
@@ -20,6 +20,11 @@ statusLog:
     actor: worker
     reason: carrier landed in develop-rooted batch; criterion executable in the gate
       tree
+  - at: 2026-12-26T09:28:00.812Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
