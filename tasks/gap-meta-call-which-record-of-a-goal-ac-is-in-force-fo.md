@@ -2,13 +2,20 @@
 id: gap-meta-call-which-record-of-a-goal-ac-is-in-force-fo
 title: "Which record of a goal AC is in force for evaluation: the canonical
   store, or goal/<goal> when that branch is ahead?"
-status: needs-human
+status: superseded
 labels:
   - meta-human-call
   - meta-driver
 parent: null
 children: []
-extra: {}
+extra:
+  superseded: true
+  superseded_at: 2026-12-26
+  superseded_by:
+    - gap-meta-record-authority-behind-branch-state
+  superseded_reason: 裁定 option (c)：保留 landed 文本为权威；当 goal 分支有更新的 AC 记录/criterion
+    时，发可区分的 record-behind-branch 状态，而不是普通 fail（不改行为；停止把红误读成未修缺陷、停止逐轮重派）。a/b
+    不采纳。承接 = gap-meta-record-authority-behind-branch-state。2026-12-26 人授权。
 ---
 **PARKED**（2026-12-23，meta-driver 机械立案；等人工裁定，见 ## Finding）：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出待派池。本任务的 AC 只能由人勾（worker 结构上做不到），放进派发池只会每轮空烧一个 worker 会话。⛔ 本标记不表示任何人已作出裁定。
 
