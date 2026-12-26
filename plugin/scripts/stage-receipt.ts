@@ -39,7 +39,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
-import { createSelftest, parseJsonArg, git, gitLastCommitForPath, deriveBaseCommit, serializeSortedJson, printJsonCompact } from "./gate-script-base.ts";
+import { createSelftest, parseJsonArg, git, gitLastCommitForPath, deriveBaseCommit, serializeSortedJson, printJsonCompact, codedError } from "./gate-script-base.ts";
 import { sha256OfString, sha256OfBuffer } from "./sha256.ts";
 import {
   SCHEMA_VERSION as A1_SCHEMA_VERSION,
@@ -193,13 +193,10 @@ export interface MigratePrepareLedgerResult {
   detail?: string;
 }
 
-// ── Error helper ─────────────────────────────────────────────────────────────────────────────────────
-
-function receiptError(code: string, message: string): Error & { code: string } {
-  const err = new Error(message) as Error & { code: string };
-  err.code = code;
-  return err;
-}
+// ── Error helper — the shared `codedError` from gate-script-base.ts ─────────────────────────────────
+// (this file's private copy `receiptError` was byte-identical to run-identity.ts's `identityError`;
+// both removed — routine `semantic-dedup-scan`, finding `identityerror-receipterror`, runId
+// `semantic-dedup-scan-1798285183206`)
 
 // ── sha256 helpers ───────────────────────────────────────────────────────────────────────────────────
 // The bodies live ONCE, in ./sha256.ts (semantic-dedup-scan finding `B1`, runId
@@ -238,9 +235,10 @@ export function serializeReceipt(receipt: StageReceiptEnvelope): string {
 //
 // `deriveBaseCommit(cwd, makeError)` now lives there too (routine `semantic-dedup-scan`, finding
 // `derivebasecommit-pair`, runId `semantic-dedup-scan-1797167444623`): this file's private eight-line
-// copy was byte-identical to run-identity.ts's, differing only in the error constructor. The caller
-// keeps its OWN error type by passing `receiptError` — so code `base-commit-unresolved` and its
-// `.code`-carrying Error are unchanged.
+// copy was byte-identical to run-identity.ts's, differing only in the error constructor — and those
+// two constructors were byte-identical too, now the shared `codedError` (finding
+// `identityerror-receipterror`). Passing it keeps code `base-commit-unresolved` and its
+// `.code`-carrying Error unchanged.
 
 // ── buildReceiptEnvelope / bindReceipt (AC2) ───────────────────────────────────────────────────────
 
@@ -250,18 +248,18 @@ export function serializeReceipt(receipt: StageReceiptEnvelope): string {
  * materialInputHashes is not reusable (validateReceipt → empty-material-inputs).
  */
 export function buildReceiptEnvelope(input: BindReceiptInput): StageReceiptEnvelope {
-  if (!input || typeof input !== "object") throw receiptError("input-not-object", "buildReceiptEnvelope requires an input object");
-  if (typeof input.runId !== "string" || input.runId.trim() === "") throw receiptError("invalid-run-id", "runId must be a non-empty string");
-  if (typeof input.candidateId !== "string" || input.candidateId.trim() === "") throw receiptError("invalid-candidate-id", "candidateId must be a non-empty string");
-  if (!Array.isArray(input.taskIds) || input.taskIds.length === 0) throw receiptError("invalid-task-ids", "taskIds must be a non-empty array");
-  if (!Number.isInteger(input.attempt) || input.attempt < 1) throw receiptError("invalid-attempt", `attempt must be a positive integer, got ${JSON.stringify(input.attempt)}`);
-  if (typeof input.stage !== "string" || input.stage.trim() === "") throw receiptError("invalid-stage", "stage must be a non-empty string");
+  if (!input || typeof input !== "object") throw codedError("input-not-object", "buildReceiptEnvelope requires an input object");
+  if (typeof input.runId !== "string" || input.runId.trim() === "") throw codedError("invalid-run-id", "runId must be a non-empty string");
+  if (typeof input.candidateId !== "string" || input.candidateId.trim() === "") throw codedError("invalid-candidate-id", "candidateId must be a non-empty string");
+  if (!Array.isArray(input.taskIds) || input.taskIds.length === 0) throw codedError("invalid-task-ids", "taskIds must be a non-empty array");
+  if (!Number.isInteger(input.attempt) || input.attempt < 1) throw codedError("invalid-attempt", `attempt must be a positive integer, got ${JSON.stringify(input.attempt)}`);
+  if (typeof input.stage !== "string" || input.stage.trim() === "") throw codedError("invalid-stage", "stage must be a non-empty string");
   if (typeof input.workflowSourcePath !== "string" || input.workflowSourcePath.trim() === "") {
-    throw receiptError("invalid-workflow-source-path", "workflowSourcePath must be a non-empty string");
+    throw codedError("invalid-workflow-source-path", "workflowSourcePath must be a non-empty string");
   }
-  if (typeof input.baseCommit !== "string" || input.baseCommit.trim() === "") throw receiptError("invalid-base-commit", "baseCommit must be a non-empty string");
+  if (typeof input.baseCommit !== "string" || input.baseCommit.trim() === "") throw codedError("invalid-base-commit", "baseCommit must be a non-empty string");
   if (input.materialInputHashes == null || typeof input.materialInputHashes !== "object" || Array.isArray(input.materialInputHashes)) {
-    throw receiptError("invalid-material-input-hashes", "materialInputHashes must be an object");
+    throw codedError("invalid-material-input-hashes", "materialInputHashes must be an object");
   }
 
   const cwd = input.cwd || process.cwd();
@@ -269,7 +267,7 @@ export function buildReceiptEnvelope(input: BindReceiptInput): StageReceiptEnvel
   // Derive workflow source hash + commit (DD4 — hashes only, never content)
   const workflowSourceAbs = path.resolve(cwd, input.workflowSourcePath);
   if (!fs.existsSync(workflowSourceAbs)) {
-    throw receiptError("workflow-source-missing", `workflow source not found: ${input.workflowSourcePath}`);
+    throw codedError("workflow-source-missing", `workflow source not found: ${input.workflowSourcePath}`);
   }
   const workflowSourceHash = sha256File(workflowSourceAbs);
   const workflowSourceCommit = gitLastCommitForPath(cwd, input.workflowSourcePath);
@@ -309,7 +307,7 @@ export function buildReceiptEnvelope(input: BindReceiptInput): StageReceiptEnvel
 /** Pure, immutable re-derivation: returns a NEW receipt with candidateCommit set (SOLE bind site). */
 export function bindReceipt(receipt: StageReceiptEnvelope, binding: { candidateCommit: string }): StageReceiptEnvelope {
   if (typeof binding?.candidateCommit !== "string" || binding.candidateCommit.trim() === "") {
-    throw receiptError("invalid-candidate-commit", "candidateCommit must be a non-empty commit hash");
+    throw codedError("invalid-candidate-commit", "candidateCommit must be a non-empty commit hash");
   }
   const next: StageReceiptEnvelope = { ...receipt, candidateCommit: binding.candidateCommit, contentHash: "" };
   const canonical = serializeReceipt(next);
@@ -675,7 +673,7 @@ export function selftest(): boolean {
     execSync("git commit -q -m fixture", { cwd: fixtureDir });
     process.chdir(fixtureDir);
 
-    const baseCommit = deriveBaseCommit(fixtureDir, receiptError);
+    const baseCommit = deriveBaseCommit(fixtureDir, codedError);
     const input: BindReceiptInput = {
       runId: "M254::DIR-124-B2::1",
       candidateId: "M254",
@@ -814,12 +812,12 @@ export function main(argv: string[]): number {
     if (args.includes("--validate-receipt")) {
       const idx = args.indexOf("--validate-receipt");
       const raw = args[idx + 1];
-      if (raw == null) throw receiptError("validate-input-missing", "--validate-receipt requires a '<receipt-json>' argument");
-      const receipt = parseJsonArg(raw, receiptError);
+      if (raw == null) throw codedError("validate-input-missing", "--validate-receipt requires a '<receipt-json>' argument");
+      const receipt = parseJsonArg(raw, codedError);
       let expected: { baseCommit?: string; candidateCommit?: string; workflowSourceHash?: string; runtimeGeneration?: string; materialInputHashes?: Record<string, string> } | undefined;
       const expIdx = args.indexOf("--expected");
       if (expIdx !== -1 && args[expIdx + 1] != null) {
-        expected = parseJsonArg(args[expIdx + 1], receiptError) as typeof expected;
+        expected = parseJsonArg(args[expIdx + 1], codedError) as typeof expected;
       }
       const result = validateReceipt(receipt, expected);
       printJsonCompact(result);
@@ -829,8 +827,8 @@ export function main(argv: string[]): number {
     if (args.includes("--evidence-manifest-ref")) {
       const idx = args.indexOf("--evidence-manifest-ref");
       const raw = args[idx + 1];
-      if (raw == null) throw receiptError("ref-input-missing", "--evidence-manifest-ref requires a '<{path,sha256}>' argument");
-      const ref = parseJsonArg(raw, receiptError) as { path: string; sha256?: string; hash?: string };
+      if (raw == null) throw codedError("ref-input-missing", "--evidence-manifest-ref requires a '<{path,sha256}>' argument");
+      const ref = parseJsonArg(raw, codedError) as { path: string; sha256?: string; hash?: string };
       const result = validateEvidenceManifestRef(ref);
       printJsonCompact(result);
       return result.ok ? 0 : 1;
@@ -839,8 +837,8 @@ export function main(argv: string[]): number {
     if (args.includes("--migrate-prepare-ledger")) {
       const idx = args.indexOf("--migrate-prepare-ledger");
       const raw = args[idx + 1];
-      if (raw == null) throw receiptError("migrate-input-missing", "--migrate-prepare-ledger requires a '<entry-json>' argument");
-      const entry = parseJsonArg(raw, receiptError) as Record<string, unknown>;
+      if (raw == null) throw codedError("migrate-input-missing", "--migrate-prepare-ledger requires a '<entry-json>' argument");
+      const entry = parseJsonArg(raw, codedError) as Record<string, unknown>;
       const result = migratePrepareLedger(entry);
       printJsonCompact(result);
       return result.ok ? 0 : 1;
