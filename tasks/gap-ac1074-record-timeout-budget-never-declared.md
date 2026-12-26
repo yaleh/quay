@@ -3,7 +3,7 @@ id: gap-ac1074-record-timeout-budget-never-declared
 title: AC-1074：criterion 内部等待超过门默认值的 AC 记录必须声明覆盖它的 record `timeoutMs` ——
   canonical 的 AC-1072 至今零声明（13/13 次 60000ms 被杀，修法只活在
   goal/GOAL-927），落地声明＋双载体对账＋写面 fail-closed，使判据逐字 exit 0 且主体非空
-status: todo
+status: ready
 labels:
   - gap
   - defect
