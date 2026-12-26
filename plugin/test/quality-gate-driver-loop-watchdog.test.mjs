@@ -26,6 +26,8 @@ import {
   ROUTINE_WATCHDOG_MS_DEFAULT,
   QUALITY_CONTROL_STATE_REL,
 } from "../scripts/quality-gate-driver.ts";
+import { requestKindStop } from "../scripts/driver-runtime.ts";
+import { runMetaRound } from "../scripts/meta-driver.ts";
 
 // 一个永不 settle 的例程——模拟挂死的 judge spawn（runAsync(Infinity) 的 promise 永不 settle）。
 const neverResolvingRoutine = {
@@ -190,4 +192,84 @@ test("AC — judgment-consumer-check 例程 async（runAsync）：挂死的审�
   assert.ok(fact, "心跳含 judgment-consumer-check fact");
   assert.equal(fact.state, "failed", "挂死 ⇒ 看门狗 failed（⛔ spawnSync 会产 not-evaluated，与 failed 不同形）");
   assert.match(fact.reason, /timed out/i, "reason 载明 timeout（可区分）");
+});
+
+// ── gap-meta-metaroundstop：停机**请求者**必须进轮记录 ─────────────────────────────────────────────
+// 形态（缺陷）：`runRoutineWithWatchdog` 把「停机」传成一条**无 reason** 的取消信号，而能点名来源的
+// 那条通道——盘上 `.quay/anchor-kind-stops.json` 的 `{at, by}`——在探针里被折成三态布尔、`by` 丢掉
+// ⇒ 一条中途收尾的 meta 轮只能记「被停了」，记不出「谁停的」（anchor 请求 / CLI 停 / 看门狗超时三种
+// 成因在记录上逐字同形）⇒ 连续几次推迟不可归因。
+//
+// 本用例走**生产链路**：真实 `runResidentQualityGateLoop` + 真实 `runMetaRound` + 真实的盘上停机
+// 记录读侧。⛔ 不 mock `runMetaRound`——那会把被测对象整个换成回声（硬规则 4 推论三：只在 fixture 上
+// 成立的判据，证明的是「能产出」而不是「已产出」）。
+const waitForAbort = (signal, timeoutMs) => new Promise((resolve, reject) => {
+  if (signal?.aborted) { resolve(); return; }
+  const timer = setTimeout(
+    () => reject(new Error(`取消信号在 ${timeoutMs}ms 内没有到达（⛔ 本臂空转：没有停机就没有可断言的轮）`)),
+    timeoutMs,
+  );
+  signal?.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+});
+
+test("AC gap-meta-metaroundstop — 停机请求者随取消信号落到 value.stop.by（无名字可点时该键缺席）", async (t) => {
+  /** 跑一个臂：在**轮内**制造一次停机，让例程自己观察到它并交出真实 meta fact。
+   *  `by === null` ⇒ 走进程内 kind 停机登记（**没有**名字可点）。 */
+  const runArm = async ({ tag, kind, by }) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `qg-stopby-${tag}-`));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const roundLog = path.join(tmp, "quality-round.jsonl");
+    const stopFile = path.join(tmp, ".quay", "anchor-kind-stops.json");
+    const routine = {
+      name: "meta-driver",
+      schedule: { kind: "interval", minutes: 0 },
+      run: async (ctx) => {
+        // 停机在**轮内**到达（生产上正是 `quay driver stop --kind meta` 落在一条在飞轮里）。
+        if (by !== null) {
+          fs.mkdirSync(path.dirname(stopFile), { recursive: true });
+          fs.writeFileSync(stopFile, JSON.stringify({ [kind]: { at: new Date().toISOString(), by } }), "utf8");
+        } else {
+          assert.equal(requestKindStop(kind), true, "轮内 kind 停机登记必须命中本轮（⛔ 否则本臂空转）");
+        }
+        await waitForAbort(ctx.signal, 5_000);
+        // 真实机制：拿**已取消**的 signal 跑一轮 meta ⇒ 它在边界① 早退并交出**自己的** fact。
+        const { fact } = await runMetaRound({ root: tmp, focus: null, noLlm: true, k: 0, dryRun: true, signal: ctx.signal });
+        return [fact];
+      },
+    };
+    const code = await runResidentQualityGateLoop({
+      root: tmp, intervalMs: 1, once: true, maxRounds: null, roundLogFile: roundLog,
+      runId: `stopby-${tag}`, json: false, routines: [routine],
+      controlStateRel: QUALITY_CONTROL_STATE_REL, routineWatchdogMs: 30_000,
+      kind, stopPollMs: 5, stopGraceMs: 5_000,
+    });
+    assert.equal(code, 0, "例程自己观察到停机并收尾 ⇒ 循环正常退出 0");
+    const lines = fs.readFileSync(roundLog, "utf8").split("\n").filter((l) => l.trim());
+    assert.equal(lines.length, 1, "once ⇒ 一条心跳");
+    const rec = JSON.parse(lines[0]);
+    // ⛔ 这一轮**跑完了**：例程自己按契约在边界收尾并交出读数 ⇒ 记录级旗标必须仍为 false。
+    // 「谁停的」由 `value.stop.by` 表达，⛔ 不靠把这一轮记成「没跑完」来凑。
+    assert.equal(rec.stopped_mid_round, false, "自己收尾的一轮不得被记成没跑完");
+    const fact = rec.facts.find((f) => f.name === "meta-driver");
+    assert.ok(fact, "心跳含 meta-driver 自己的 fact");
+    assert.equal(fact.state, "not-evaluated", "被停机截断 ⇒ not-evaluated（⛔ 不记成 verified）");
+    assert.match(fact.reason, /stopped-mid-round/, "reason 含共享取词");
+    assert.ok(
+      !fact.reason.startsWith("stopped-mid-round"),
+      "取词在句中（⛔ 开头会让记录级 stopped_mid_round 翻成 true，与上一条断言冲突）",
+    );
+    return fact.value.stop;
+  };
+
+  // 正臂：盘上停机记录点名 `quay-driver-stop` ⇒ 这个名字必须**逐字**进轮记录。
+  const named = await runArm({ tag: "named", kind: "meta", by: "quay-driver-stop" });
+  assert.ok(named, "停机截断必须留下结构段 value.stop");
+  assert.equal(named.phase, "before-readings", "在边界① 早退 ⇒ phase 点名该边界");
+  assert.equal(named.by, "quay-driver-stop", "停机请求者必须逐字进 value.stop.by（⛔ 只说「被停了」，说不出谁停的）");
+
+  // 负臂（同一台机器上的对照组）：进程内 kind 停机登记**没有**名字可点 ⇒ `by` 键**缺席**。
+  // ⛔ 编一个 "unknown"/"AbortError" 就算「有归属」——那与真归属在记录上同形（硬规则 3b）。
+  const anonymous = await runArm({ tag: "anonymous", kind: "goal", by: null });
+  assert.ok(anonymous, "匿名停机同样要留下结构段 value.stop");
+  assert.equal("by" in anonymous, false, "无可点名来源 ⇒ by 键缺席（⛔ 不得写 null/unknown/AbortError）");
 });
