@@ -3,7 +3,7 @@ id: gap-ac1070-five-arm-round-never-declared
 title: AC-1070 的 --bind 在判据求值根上 38/38 次
   not-evaluated（evaluationRoot=goal-GOAL-927 的量具连 --bind 都没有、round/ 从未有过一轮真实报告）⇒
   在合并了 develop 的任务树里真跑五臂 + 声明轮次，随本任务落地把量具与报告送到求值根
-status: ready
+status: needs-human
 labels:
   - gap
   - test
@@ -234,3 +234,15 @@ L_D / L_G 不动：改动面只有 `docs/evidence/goal927/round/` 六份证据�
 - 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：ca5c9559-1a6f-4c47-80a0-b17c65b65058
+
+
+## Continuation — 2026-12-26T15:26Z（worker 续轮：复核 + 停车）
+
+- **复核读数（本会话两次，逐字相同）**：合并 develop 前（HEAD `a52e364c9`）与合并后（HEAD `1fdf5693d`）各跑一次 `node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round` ⇒ 均 `exit=1`，三条具名拒绝 `identity-mismatch:source.identity.implementation{Module,Sha256,Commit}` 的字段与两侧取值不变。连同已记录的两轮，同一矛盾已**连续四次观测** ⇒ 不是偶发，是量具的确定性行为。
+- **成因（读源码核实，非引述）**：`scripts/analysis/goal927-branch-model-acceptance.mjs:1846` 让 invariant 臂锚 `ctx.surface.module`（`resolveProductSurface()` 按 `COMPLETE_MODEL_CANDIDATES` 顺序命中 `packages/quay/src/core/execution-branch-model.ts`），其余四臂锚 `packages/quay/src/core/branch-model.ts`；同文件 `:1918-1925` 的 `IDENTITY_FIELDS` 又要求五份报告的 `implementationModule/Sha256/Commit` 完全一致 ⇒ **任何同时含这两个模块的树上 `--bind` 恒 RED**。
+- **为什么 `--self-test` 与 develop 侧都看不见它**：`develop` 上**根本没有** `packages/quay/src/core/execution-branch-model.ts`（只有 `branch-model.ts`，`git cat-file -e` 实测 exec=no / branch=yes），故 develop 上 `resolveProductSurface()` 落到第三候选、五臂同身份。该模块是 AC-1052 交付、只在 `goal/GOAL-927` 线上的 T1 产物（两 ref 实测 exec=yes）⇒ **矛盾只在 goal 线及子任务树上出现，而 `--self-test` 用的是合成同身份夹具**（硬规则 4 推论三：夹具绿 ≠ 生产绿）。
+- **AC2 是本任务唯一的非待外部阻塞项（机械读数，非断言）**：`fan-in-ac-completion-gate.ts --task gap-ac1070-five-arm-round-never-declared --worktree <主检出> --json` ⇒ `status=fail, checked=3/5, unchecked=2`；对**同一份任务体**仅把 AC2 勾上、放临时副本再跑 ⇒ `status=pass-external, checked=4/5, unchecked=1`（剩下的 AC5 被 `ready-pool-check.ts` 的 `EXTERNAL_ANNOTATION_SENTENCE_END` 认定为 `（待外部）`）。⇒ **AC2 修好后本任务即可落地，AC5 不必先完成**。
+- **读数更正**：上一条 Blocker 的「checked 0/5」读的是 worktree 里的陈旧任务副本（当时尚未合并 develop 的 Evidence 段）；store/develop 上的真实读数是 **3/5（AC1/AC3/AC4 ✓，AC2/AC5 未勾）**。`worker-driver.ts:6217-6226` 的 union 判定只看「是否全勾」，不会因此把未勾读成合格——但续做 prompt 里「剩余未勾 5」是错的，实际只剩 AC2 + AC5。
+- **处置**：按 Plan 第 7 步把本任务停为 `needs-human`（⛔ 不是 done，⛔ 未放宽任何判据）。六份真实证据轮次保留在分支 `task/gap-ac1070-five-arm-round-never-declared`（证据提交 `a52e364c9`；本会话仅再合并 develop 到 `1fdf5693d`，无冲突）；`anti-drift-touches-check --merge-target goal/GOAL-927` ⇒ `6 actual file(s), all within declared Touches`。
+- **scoped 门本轮复跑（如实记录，⛔ 未换绿）**：`scripts/test.sh --for-task gap-ac1070-five-arm-round-never-declared --allow-thin` ⇒ `PREBUILT_DIST_STALE`（`plugin/vendor/quay/dist/quay.js` 与 `plugin/vendor/quay-native/dist/quay-native.js` 旧于 `packages/quay/src/abi.ts`），即 exit 3 not-evaluated，**不是红也不是绿**。未按提示重建、⛔ 未写 scoped-gate 缓存：重建会改写 `shipped` 臂本轮消费并记入报告的 bundle（sha256 `85b13524…d5231880e`），等于换掉自己刚交付的证据所指向的产物；stale-dist 是任何 goal 分支 worktree 追上 develop 后的既有 provisioning 状态（本会话合并 develop 到 `1fdf5693d` 后才出现），不是本任务引入。
+- **后续只需一条量具修正（不属本任务 Touches，建议另行立案）**：让五臂锚**同一**实现模块。最小改法二选一：① `runArm` 对 invariant 臂也锚 `packages/quay/src/core/branch-model.ts`（与其余四臂同）；② 把 `branch-model.ts` 提到 `COMPLETE_MODEL_CANDIDATES` 首位，并让 invariant 臂复用矩阵声明的那个模块。验收须同时满足：`--self-test` 仍 PASS；本任务已跑过的两轮真实轮次（磁盘保留第二轮六份文件）在修正后 `--bind` 转 PASS 且不再出现这三条码；⛔ 不动冻结矩阵、五个 `--arm` 入口、AC-1052..AC-1056 与 AC-1070 的 `criterion`/`expect`。
