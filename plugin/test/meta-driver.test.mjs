@@ -20,6 +20,7 @@ import {
   supersedeRelations,
   DIVERGENCE_HANDLER_KIND,
   attachDivergenceHandlers,
+  handlerKindFor,
   handlerStateFor,
   collectGoalAcTasks,
   computeDivergenceRecurrence,
@@ -3215,6 +3216,63 @@ test('handler(pass-but-unflipped): 唯一 needs-human 载体 ⇒ parked + carrie
   const af = computeDivergences([{ id: 'AC-T', title: null, goal: 'GOAL-T', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' }]);
   assert.deepEqual(attachDivergenceHandlers(af, on, [link('AC-T', 't-park', 'needs-human')])[0].handler,
     { kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } });
+});
+
+// ── 静态 none 的 kind 也必须读 needs-human 链接（gap-meta-humanheld）──────────────────────────
+// 缺陷原样：`handlerKindFor` 只在 `active-but-failing` / `pass-but-unflipped` 两个分支里读
+// `humanHeld`；其余 kind 走 `staticKind === "none" ? (parkedOnGoal ?? static)` ⇒ AC-1070
+// （not-evaluated，载体 gap-ac1070-five-arm-round-never-declared 是 needs-human）报
+// {kind:'none',state:'absent'}（=「没人管」），而同一轮 goalAcTasks 里就有那个载体 ⇒ probe 只能
+// 每轮建议「立一条任务」（重复立案的诱因）。⛔ 修法不新建机制：静态 none 的三个 kind 复用同一条
+// needs-human 裁定。两臂必须同时钉死（缺任一条就验不到）：有具名载体 ⇒ parked + carrier；
+// 无链接 / 别的 AC 的载体 ⇒ 仍 absent（⛔ 不得把所有静态 none 一律 parked）。
+test('handler(静态 none 的 kind): needs-human 载体 ⇒ parked + 具名 carrier；无链接/别的 AC ⇒ 仍 absent', () => {
+  const on = [{ kind: 'worker', running: true, staleSecs: 5 }];
+  const link = (ac, taskId, status, parked = false) => ({ ac, taskId, status, blockingDeps: [], parked });
+  // 静态 none 的三个 kind（DIVERGENCE_HANDLER_KIND 里都是 "none"）。
+  const staticNoneKinds = ['not-evaluated', 'achieved-but-failing', 'achieved-but-superseder-unmet'];
+  const divOf = (kind, id = 'AC-T') => [{ id, kind, status: 'achieved', verdict: 'fail', reason: 'exit 1' }];
+  const handlerOf = (kind, links, id = 'AC-T') => attachDivergenceHandlers(divOf(kind, id), on, links)[0].handler;
+  const parked = { kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } };
+  const absent = { kind: 'none', state: 'absent' };
+
+  for (const kind of staticNoneKinds) {
+    // ① 正臂：具名 needs-human 载体 ⇒ 独立取值 parked + 具名 carrier（⛔ 不是 absent）。
+    assert.deepEqual(handlerOf(kind, [link('AC-T', 't-park', 'needs-human')]), parked,
+      `${kind}：人正持有这条 AC 时 handler ⛔ 不得报「没人管」`);
+    // ② 取假臂：无链接 ⇒ 仍 absent（「升级」必须由一个读到的正向事实支撑）。
+    assert.deepEqual(handlerOf(kind, []), absent, `${kind}：无链接仍 absent`);
+    // ③ 按位置判定：别的 AC 的 needs-human 载体不得给本 AC 认领。
+    assert.deepEqual(handlerOf(kind, [link('AC-OTHER', 't-park', 'needs-human')]), absent,
+      `${kind}：别的 AC 的载体⛔ 不得被认领`);
+    // ④ 非 needs-human 载体不构成停放（done / 在办都不升级静态 none 的处理者）。
+    assert.deepEqual(handlerOf(kind, [link('AC-T', 't-done', 'done')]), absent);
+    assert.deepEqual(handlerOf(kind, [link('AC-T', 't-live', 'ready')]), absent);
+  }
+
+  // ⑤ 静态 worker（no-criterion）不参与这条升级：它要的是显式立任务，needs-human 不替代那次触发。
+  assert.deepEqual(handlerOf('no-criterion', [link('AC-T', 't-park', 'needs-human')]),
+    { kind: 'worker', state: 'healthy' });
+  // ⑥ 静态 goal（pass-but-unflipped）的既有裁定不得被这次扩展改坏（唯一 needs-human 载体仍 parked）。
+  assert.deepEqual(handlerOf('pass-but-unflipped', [link('AC-T', 't-park', 'needs-human')]), parked);
+  // ⑦ 具名 needs-human 载体优先于目标级待裁（更具体的停放对象）。
+  assert.deepEqual(
+    handlerKindFor({ id: 'AC-T', kind: 'not-evaluated', status: 'active', verdict: 'fail', reason: 'x' },
+      [link('AC-T', 't-park', 'needs-human')],
+      [{ ac: 'AC-T', draftGoalId: 'GOAL-D', subjectGoal: 'GOAL-S' }]),
+    { kind: 'none', taskId: null, carrier: { taskId: 't-park', status: 'needs-human' } },
+  );
+  // ⑧ 目标级待裁单独存在时仍 parked（既有裁定不得被这次扩展改坏）。
+  assert.deepEqual(
+    handlerKindFor({ id: 'AC-T', kind: 'not-evaluated', status: 'active', verdict: 'fail', reason: 'x' }, [],
+      [{ ac: 'AC-T', draftGoalId: 'GOAL-D', subjectGoal: 'GOAL-S' }]),
+    { kind: 'none', taskId: null, carrier: { draftGoalId: 'GOAL-D', subjectGoal: 'GOAL-S' } },
+  );
+  // ⑨ 未提供链接读数（undefined）⇒ 静态映射照旧（旧调用方行为不变）。
+  assert.deepEqual(
+    handlerKindFor({ id: 'AC-T', kind: 'not-evaluated', status: 'active', verdict: 'fail', reason: 'x' }, undefined),
+    { kind: 'none', taskId: null },
+  );
 });
 
 // 端到端同 AC 判据：链接不是手工构造的，而是从真实 `tasks/*.md` 的 `goal_ac` 读出来的。

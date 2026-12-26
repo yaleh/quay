@@ -939,9 +939,11 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
   return "stalled"; // 存在但不跑（含陈旧载体：进程死 ⇒ 停摆）
 }
 
-/** 处理者标识：静态映射 + **两类**由 `goal_ac` 链接读数支撑的动态判定。
- *  ⛔ 只有 `active-but-failing` 与 `pass-but-unflipped` 参与动态判定（其余 kind 的 none 各有独立
- *  理由，见上表注释）：
+/** 处理者标识：静态映射 + **两类**由 `goal_ac` 链接读数支撑的动态判定 + 一类把
+ *  `absent` 升级为具名停放的判定。
+ *  ⛔ 静态 `worker`/`goal`（`no-criterion` / `pass-but-unflipped`）不参与 needs-human 升级；
+ *  静态 `none` 的三个 kind（`not-evaluated` / `achieved-but-failing` /
+ *  `achieved-but-superseder-unmet`）参与（gap-meta-humanheld，见下）：
  *  · `active-but-failing`：有 `goal_ac: <本 AC>` 且在办（todo/ready）的任务 ⇒ 处理者是 worker
  *    流水线，并带上是哪条任务（stalled 时 probe 才有对象可点名）；否则保持静态 "none"。
  *  · `pass-but-unflipped`：有在办载体、或已有 `done` 载体 ⇒ 维持静态 "goal"（`acCarrierGate`
@@ -957,6 +959,15 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
  *  处理者是人、对象是那条具名任务 ⇒ 返回 `carrier`（⛔ 既不落成 `none/absent`=「没人管」，
  *  也不升级成 `worker`=「在办」——两者都是把「人还没裁定」读成别的处置）。
  *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。
+ *
+ *  **静态 `none` 的 kind 也读这条 `needs-human` 链接**（gap-meta-humanheld）。静态 `none` 那句话
+ *  说的是「没有机制会来消解它」，⛔ **不是**「没有人持有它」——两者此前同形：AC-1070 本轮报
+ *  `handler {kind:"none", state:"absent"}`（=「没人管」），而同一轮 `goalAcTasks` 里就有一条
+ *  `{ac:AC-1070, taskId:gap-ac1070-five-arm-round-never-declared, status:needs-human}` ⇒ probe
+ *  只能每轮重述「立一条任务」，而人已经持有它（重复立案的诱因）。⇒ 有具名 `needs-human` 载体时返回
+ *  `carrier`（调用方落 `parked`），对象是那条任务。⛔ 升级必须由一个**读到的正向事实**支撑：无该
+ *  链接 ⇒ 仍落回静态 `none/absent`（「一律 parked」会把 `absent` 变成不可达取值）。静态 `worker`/
+ *  `goal`（`no-criterion` / `pass-but-unflipped`）不参与：前者要的是显式立任务，后者由上两段处理。
  *
  *  **第三维：目标级待裁定**（gap-meta-handlerkindfor-2）。`goal_ac` 链接只回答「有没有一条**任务**
  *  在办」，而同一份读数里还可能有**目标级**的待裁事实：一条 `status: draft` 的 GOAL 正由人裁定
@@ -1032,9 +1043,13 @@ export function handlerKindFor(
     return parkedOnHuman ?? { kind: staticKind, taskId: null };
   }
   // 其余 kind 的处理者身份是静态的。静态 `none` 的那些（achieved-but-failing / not-evaluated /
-  // achieved-but-superseder-unmet）没有机制会来消解，只可能由人处置 ⇒ 其 goal 正被人裁定时，
-  // 对象就是那条 draft GOAL（parked），⛔ 不再是「没人管」。静态 worker/goal 的两类见函数注释。
-  return staticKind === "none" ? (parkedOnGoal ?? { kind: staticKind, taskId: null }) : { kind: staticKind, taskId: null };
+  // achieved-but-superseder-unmet）没有机制会来消解，只可能由人处置 ⇒ 人或已拿着一条具名
+  // `needs-human` 任务（更具体的对象，gap-meta-humanheld），或其 goal 正被人裁定时对象是那条
+  // draft GOAL——两者都是 parked，⛔ 不再是「没人管」；都没有才落回静态 none/absent。
+  // 静态 worker/goal 的两类见函数注释（它们不参与这条升级）。
+  if (staticKind !== "none") return { kind: staticKind, taskId: null };
+  // 顺序与 `active-but-failing` 一致：具名 needs-human 任务（更具体的停放对象）> 目标级待裁。
+  return parkedOnHuman ?? parkedOnGoal ?? { kind: staticKind, taskId: null };
 }
 
 /** 把 goal 维的待裁读数归约到 AC 维（`divergences` 按 AC 派生，`handlerKindFor` 只认 AC id）：
@@ -1057,9 +1072,11 @@ function pendingAdjudicationsForCriteria(
 
 /** 给每条偏离附上机械可算的处理者信息 handler = {kind, state, [taskId], [carrier]}（纯函数，不改输入）。
  *  第三参数是 AC→任务链接读数（`collectGoalAcTasks` 的结果）：
- *   · 数组（可空）= 已读全 ⇒ 按链接升级 `active-but-failing`（在办 ⇒ worker）与
+ *   · 数组（可空）= 已读全 ⇒ 按链接升级 `active-but-failing`（在办 ⇒ worker）、
  *     `pass-but-unflipped`（无在办/已 done 载体、只有 needs-human 载体 ⇒ `state:"parked"` +
- *     具名 `carrier`；有在办或已有 done 载体 ⇒ 静态 goal）的处理者；
+ *     具名 `carrier`；有在办或已有 done 载体 ⇒ 静态 goal），以及静态 `none` 的三个 kind
+ *     （`not-evaluated` / `achieved-but-failing` / `achieved-but-superseder-unmet`：有具名
+ *     needs-human 载体 ⇒ `parked` + 该 `carrier`，否则 `absent`——gap-meta-humanheld）的处理者；
  *   · `null` = 读不懂 ⇒ `active-but-failing` 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
  *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）。`pass-but-unflipped`
  *     保持静态 goal：**读不懂≠停在人手上**（硬规则 3b），而「链接读数读不出」这件事由
