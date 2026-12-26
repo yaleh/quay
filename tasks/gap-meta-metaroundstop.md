@@ -52,6 +52,7 @@ console.log(JSON.stringify({named:f1.value.stop.by,anonymous:String((f2.value.st
 ### AC 实跑（判据命令逐字取自上面的 AC 段，续做轮在 worktree 复跑）
 - `node --test plugin/test/quality-gate-driver-loop-watchdog.test.mjs` ⇒ tests 7 / pass 7 / fail 0，exit 0。
 - 内联判据 ⇒ 输出 `{"named":"anchor-kind-stop","anonymous":"undefined"}`，exit 0。
+- 续做轮 scoped 门（`worker-driver.ts --verify-run --task gap-meta-metaroundstop`，与驱动 fan-in 同一条命令）⇒ exit 0，`classification:"green"`，`mustFix:[]`，`baselineRed:[]`，wallMs=70110。
 
 ### 判据能取假（三个反向对照，每个只改一处、跑完立即还原）
 - 对照 A（把 `by` 从 fact 里删掉 = 修前形状）⇒ `stop.by` 变 `undefined` ⇒ 正臂红。
@@ -62,7 +63,7 @@ console.log(JSON.stringify({named:f1.value.stop.by,anonymous:String((f2.value.st
 上一轮 exited-not-landed 的唯一 `__PERFILE_FAILURE__`（`.quay/fan-in-suite-gap-meta-metaroundstop~wk-prod-anchor~1798295552840-eda320.log`）：`plugin/test/driver-shared.test.mjs` ⇒ `quality-gate-driver.ts 须把 kindStopProbe 的读出半边接进常驻循环`。
 - **真因（机械核过，不是推断）**：旧判据是字面量正则 `/diskStopProbe:\s*stopProbe\.read/`；本任务把该调用点改成简写 `{diskStopProbe}`（值为**本地包装函数**）后它取不到值。一条命令可核：`oldRe.test(quality-gate-driver.ts) === false` 而同文件存在 `^\s*diskStopProbe,\s*$`；旧正则对 `outer-driver.ts` / `promotion-driver.ts` 仍为 `true`（它们仍是直传形状）⇒ 红是**本任务引入的形状变化**，非环境、非偶发，也非另两处回归。
 - **修的是判据的形态，不是把检查放宽到「提到名字就算」**：这不仅与「旧正则把这次合法重构判红」同族（该文件自己的注释已记过 `residentLoopStop()` 被合法重构判红），更要紧的是旧判据本来就是**拼写级**的：包装函数体内调用读出半边也是「接线」，它判不出。
-- **fertilizer / 可证伪性（在 `/tmp` 的 `plugin/scripts` 副本上逐项改、跑完即还原）**：
+- **可证伪性（在 `/tmp` 的 `plugin/scripts` 副本上逐项改、跑完即还原）**：
   - 变异 1（整个删掉 `diskStopProbe` 接线）⇒ 红：`quality-gate-driver.ts 须把 kindStopProbe 的读出半边接进常驻循环`。
   - 变异 2（包装体不再调用 `stopProbe.read()`，改回常量）⇒ 红：`包装函数 diskStopProbe 的体内没有调用 stopProbe.read()`。
   - 变异 3（只把 `stopProbe.read()` 注释掉、另给一个常量）⇒ 红 ⇒ 注释里提到**不算命中**（硬规则 2）。
