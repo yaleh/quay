@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-sha256-hex-wrapper-five-live-copies-outsid
 title: "architecture-analysis: plugin/scripts/sha256.ts:1 declares itself 'the
   ONE sha256 helper pair' and has 7 importers, yet 5 live same-digest sha256Hex
   definitions remain (outer-cron-"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
