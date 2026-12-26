@@ -247,3 +247,11 @@ No build was run inside the evaluation root (that would decouple the artifact fr
 
 - L_D import-graph-check: files=806 edges=2606 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ PASS / exit 0，2026-12-26 本任务 worktree 实测，HEAD `3e54e7aaa`；本 diff 未新增 import 边、未移动模块）
 - L_G 该轴仍暗,理由:本 diff 只在既有 producer / 既有 test 文件内部修正一次测量与一个断言的绑定，未新增或移动模块、未复制任何抽象（没有新的 stage/meter/test 载体），L_G 的重复/再造抽象图对本 diff 无增量。
+
+## Blocker
+
+**2026-12-26T09:49:40.053Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: spawn-verify must exit non-zero from a subdirectory under the live config [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/codex-stage1-spawn-verify.test.mjs,plugin/test/codex-stage1-spawn-verify.test.mjs,plugin/test/goal926-multicheckout-validation.test.mjs,plugin/test/goal926-multicheckout-validation.test.mjs,plugin/test/goal926-multicheckout-validation.test.mjs,packages/quay/test/kernel-regex-escape.test.mjs,packages/quay/test/kernel-regex-escape.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：d58e7880-7bb1-455a-ac4e-f1955357d818
