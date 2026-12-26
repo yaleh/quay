@@ -90,6 +90,14 @@ EXIT=1
 - [x] **AC6（判据自身的 exit-3 臂，最小 diff）**：AC-1071 criterion 在无 `goals/` 的目录跑 ⇒ **exit 3** 且首行 `NOT-EVALUATED: …`（贴）；在真实根跑 ⇒ **exit 0**（贴）；一个含「一条不可解析 active AC」的 fixture store 跑 ⇒ **exit 1 且点名该 id**（贴）；before/after criterion 的 diff **只有** readdir 那处（行级对照逐字贴）。 —— **EVIDENCE**：`.quay/ac1071-evidence/ac6.txt`：空目录 ⇒ `NOT-EVALUATED: goal store unreadable at /tmp/ac1071-evidence/empty/goals: ENOENT: no such file or directory, scandir 'goals'` / `EXIT=3`；真实 root ⇒ `{"parsed":11,"unparseable":0}` / `EXIT=0`；fixture（AC-9101 不可解析 + AC-9102 可解析）⇒ `UNMET: 1 of 2 active AC criterion(s) are not shell-parseable, … : AC-9101` / `EXIT=1`；criterion before/after diff（`.quay/ac1071-evidence/ac6-criterion-diff.txt`）只把 `fs.readdirSync(D)` 变成 `try{ENT=fs.readdirSync(D)}catch(e){console.error("NOT-EVALUATED: goal store unreadable …");process.exit(3)}`，exit-1 分支与断言逐字未动。
 - [x] **AC7（生产面转绿 + 不回归）**：`quay goal gate AC-1071 --dry-run --json` ⇒ `verdict:"pass"`；非 dry-run 一次使 `.quay/gate-events.jsonl` 出现 `item_id=AC-1071 / gate=goal / verdict:"pass"`（两段逐字）；`bash scripts/test.sh --for-task <本 id>` exit 0；`node --test` 两个测试文件绿；`git diff --name-only` 出 Touches 之外为空；dist 由真实 build 重建（贴 build 退出码与 `git status` 中两个 dist 文件已提交）。 —— **EVIDENCE**：dry-run ⇒ `"verdict":"pass"`（event `4e4bc0c3-…`, durationMs 14554, evaluationRoot `…/goal-GOAL-926`）；非 dry-run ⇒ 账本 `{"id":"837f9d17-7b42-4c41-92b6-487453dbe0b1","item_id":"AC-1071","gate":"goal","verdict":"pass","payload":{"reason":"acceptance passed (exit 0)","durationMs":14792.28,…}}`（`/tmp/ac1071-evidence/ac7-ledger-line.json`）；`bash scripts/test.sh --for-task gap-ac1071-… --allow-thin` ⇒ **exit 0**（254 tests / 254 pass / 0 fail，`/tmp/ac1071-evidence/scoped-suite.log`；⚠️ 首次运行 exit 3 `PREBUILT_DIST_STALE`，点名 `goal-store-checks.ts` 比 vendor bundle 新 ⇒ 正是这道闸在起作用，同步后转绿）；`node --test`：`goal-criterion-shell-syntax` 10/10、`goal-gate-verdict-mapping` + `goal-store` 141/141；`anti-drift-touches-check --merge-target goal/GOAL-926` ⇒ `ANTI-DRIFT OK: … all within declared Touches`；dist：`npm run build --workspace packages/quay` exit 0、`bash packages/quay-native/scripts/build-dist.sh` exit 0、`bash plugin/scripts/sync-vendor.sh --sync-dist` exit 0。⚠️ **诚实读数**：`dist/` 被 `.gitignore:4:dist/` 忽略（`git check-ignore -v` 逐字），两个 dist 产物在本仓从未被提交过 ⇒ 「已提交」这一形式在本仓结构上不成立；实际交付形态是「由真实 build 重建 + vendor 同步 + test.sh 的 PREBUILT 检查消费」，⛔ 不伪称提交。
 
+## Dark axis（ADR-007 per-milestone record）
+
+上一轮（`2026-12-26T12:09:42.739Z`）被 dark-axis 步拒的正是缺这一段。本任务的改动全部落在**判定分支与写入面**（`acceptance-runner.ts` 的 `syntax` cause / `goal-store.ts` 的 P6 可评估性改读三态 verdict / `goal-store-checks.ts` 的整体迁出），不新增生产模块、不改包间依赖边。读数取自**本工作树自己的真实 archguard 产物**（`analyze` 由 MCP 真实执行，`.archguard/query/manifest.json` 的 `generatedAt=2026-12-26T11:04:57.798Z`，晚于最后一次源码改动 `2026-12-26 18:59` 本地时间；`arch.json` 的 `sourceFiles` = 251 且含 `packages/quay/src/core/acceptance-runner.ts` ⇒ 产物覆盖本任务的源码状态）：
+
+- L_G archguard (`arch.json` → `extensions.tsAnalysis.moduleGraph.cycles`；`output/class/all-classes.json` → `metricVector`): directoryCycles=0, entitySccCount=0, entities=1773, relations=5691, maxInDegree=180, maxOutDegree=178, packageCount=24
+
+L_D（code:doc 比）本轮**不作数值声明**：本机 `command -v archguard` = MISSING，仓内 `git-lens-l-d-code-doc-ratio.ts` 只存在于归档工作树（`.claude/worktrees/git-lens-evidence-update/`），没有当前可执行的 L_D 仪器 —— 不拿旧产物冒充本树读数（硬规则 4b/4c）。L_S 同理不作声明。上面这条 L_G 读数即本条里程碑的 dark-axis 记录。
+
 ## DoD
 
 **REAL LANDING（DIR-026 Reading A）：不是「单测绿了」，而是真实执行面与真实目标库上都留下了可复跑的读数。**
@@ -121,10 +129,10 @@ EXIT=1
 
 ## Blocker
 
-**2026-12-26T11:24:05.287Z — worker 未落地（exited-not-landed）**
+**2026-12-26T12:09:42.739Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the Worker Driver does not consume Claim identity in its spawn path on this tree [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/goal926-multicheckout-validation.test.mjs,plugin/test/goal926-multicheckout-validation.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,plugin/test/meta-driver.test.mjs,plugin/test/meta-driver.test.mjs,plugin/test/meta-driver.test.mjs changed=-]
+- 未落地原因：step=dark-axis: dark-axis (ADR-007 per-milestone predicate) refused the flip — MISSING: MISSING — the task body records no L_D/L_G reading (a numeric quantity at an axis-anchored line) and carries no explicit "该轴仍暗,理由:<...>" declaration. ADR-007 requires one or the other before the task may be called done.
 - run_id：wk-prod-anchor
-- session_id：51f14f03-0abd-458c-9497-b271a08401db
+- session_id：64a4df89-94f9-494b-848b-7b9150f25a05
 
-**2026-12-26T11:46Z — 三条全解，均已实测复绿（见上 AC7 EVIDENCE）**：`gap-routine-…-creategoalstore` ⇒ RATCHET 1 绿（`createGoalStore` 866 行 ≤ 900）；`meta-driver.test.mjs` ⇒ 236/236；`goal926-multicheckout-validation` ⇒ 7 tests / 6 pass / 1 skip / 0 fail。
+**处置（2026-12-26 本轮）**：该拒绝的唯一缺口已按 ADR-007 补齐 —— 见上「## Dark axis」节的 L_G 数值读数（来自本工作树的真实 archguard 产物，`directoryCycles=0, entitySccCount=0`）。AC 7/7 与上轮相同，未改动任何判据或断言。

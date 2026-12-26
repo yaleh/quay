@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-sha256-hex-wrapper-five-live-copies-outsid
 title: "architecture-analysis: plugin/scripts/sha256.ts:1 declares itself 'the
   ONE sha256 helper pair' and has 7 importers, yet 5 live same-digest sha256Hex
   definitions remain (outer-cron-"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
@@ -55,5 +55,16 @@ Make the leaf's claim mechanical rather than prose: add a census check (no `func
 - `plugin/scripts/codex-stage1-live-proof-audit.ts`
 - `plugin/scripts/dispatch-gap-profile.ts`
 - `plugin/scripts/execution-throughput-profile.ts`
+- `plugin/scripts/build-evidence-manifest.ts`
+- `plugin/scripts/codebuddy-skill-delivery-probe.ts`
+- `plugin/scripts/open-semantic-discovery-routine.ts`
 - `plugin/scripts/sha256.ts`
+- `plugin/scripts/sha256-single-home-census.ts`
+- `plugin/scripts/capability-catalog-declarations.json`
+- `plugin/test/sha256-single-home-census.test.mjs`
 - `tasks/gap-routine-architecture-analysis-sha256-hex-wrapper-five-live-copies-outside-the.md`
+
+## ADR-007 dark axis
+实测读数（本任务 worktree、archguard scope `32f606fa` = plugin/scripts (typescript)，6282 entities，9320 relations，generatedAt `2026-12-26T12:20:09.477Z`，staleness fresh）：
+- L_G archguard: cycles=0
+按位置读：`--sources plugin/scripts`（8 个被转换文件 + 叶片的依赖面）；L_D（SCC/层级）无新增边改变结构 —— 8 条新边全部指向 `sha256.ts` 叶片，而该叶片只 import `node:crypto`（裸说明符），故不可能成环。
