@@ -2,7 +2,7 @@
 id: AC-1068
 title: GOAL-927 的「真实 build 只作为单独产物步骤、测试消费预构建产物、不嵌套
   build」必须由一条活在真实载体上的三态判据承接——独立步骤、消费方零 build 调用、产物身份对账且不陈旧
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -124,6 +124,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-26T10:55:37.452Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
