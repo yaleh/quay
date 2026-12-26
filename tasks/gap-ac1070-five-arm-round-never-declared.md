@@ -3,7 +3,7 @@ id: gap-ac1070-five-arm-round-never-declared
 title: AC-1070 的 --bind 在判据求值根上 38/38 次
   not-evaluated（evaluationRoot=goal-GOAL-927 的量具连 --bind 都没有、round/ 从未有过一轮真实报告）⇒
   在合并了 develop 的任务树里真跑五臂 + 声明轮次，随本任务落地把量具与报告送到求值根
-status: needs-human
+status: todo
 labels:
   - gap
   - test
@@ -226,3 +226,11 @@ L_D / L_G 不动：改动面只有 `docs/evidence/goal927/round/` 六份证据�
 - `tasks/gap-ac1070-five-arm-round-never-declared.md`
 
 **为什么不加测试文件**：本任务消费既有量具，不加、不改任何检测器或测试——量具的灵敏度控制就是 `--self-test`（必须逐字不变，AC4）。给它加测试等于改仪器，与 AC-1070 的 READ-ONLY 条款（frozen matrix / 五条 `--arm` / `--self-test` 原样）冲突。
+
+## Blocker
+
+**2026-12-26T15:13:49.033Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：ca5c9559-1a6f-4c47-80a0-b17c65b65058

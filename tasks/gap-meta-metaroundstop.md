@@ -2,7 +2,7 @@
 id: gap-meta-metaroundstop
 title: A meta round that ends with phases deferred must record WHAT requested
   the stop, so consecutive deferrals are attributable instead of anonymous
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -86,12 +86,3 @@ console.log(JSON.stringify({named:f1.value.stop.by,anonymous:String((f2.value.st
 - `plugin/test/quality-gate-driver-loop-watchdog.test.mjs`
 - `plugin/test/driver-shared.test.mjs`
 - `tasks/gap-meta-metaroundstop.md`
-
-## Blocker
-
-**2026-12-26T14:43:45.870Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: quality-gate-driver.ts 须把 kindStopProbe 的读出半边接进常驻循环 [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/driver-shared.test.mjs,plugin/test/driver-shared.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：c9cad245-26eb-4040-8359-4325fd733898
-- 解除（2026-12-26 续做轮）：该红是**判据拼写级**、被本任务的合法重构判红，已在 `plugin/test/driver-shared.test.mjs` 换成结构判据（见上「上一轮套件红」节的三种变异证伪）。
