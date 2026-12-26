@@ -80,7 +80,7 @@ GOAL-927 退出条件第二句要求「完整矩阵和结果绑定被测源码/�
 **POST_MERGE（AC4 的基线）= `63bca78f7f0c4a6a8ef499fa34f3faed04dcbb43`。** develop 在本任务执行期间从 `d91b979d7` 前进到 `0672a2b1b`（两个提交只动 `tasks/gap-meta-metaroundstop.md`），故本任务合并了两次 develop，第二次即上面这个提交；两次都无冲突，唯一冲突一直是 `scripts/analysis/goal927-branch-model-acceptance.mjs`，逐字取 develop 侧（合并后 `git diff develop -- scripts/analysis/` 只余目标分支自己的两个分析脚本，见 AC4）。
 **证据快照提交 = `a52e364c9b849e56d6f0c025bd69639726b64bc6`**（六份文件坐在 `63bca78f7` 之上）。
 **轮次**：磁盘上留下的是**第二轮**；第一轮窗口 `2026-12-26T14:49:18.809Z..2026-12-26T14:51:01.632Z`（bind 同样 3 条具名拒绝），用它证明「重跑后同一具名码以同一字段重现」。两轮窗口均由 `date -u +%Y-%m-%dT%H:%M:%S.%3NZ` 在首臂之前/末臂之后取，⛔ 未按报告反推。
-**预构建产物**：`plugin/vendor/quay/dist/quay.js` 由 `dispatch-worktree-setup.sh` 的 worktree-include 机制拷入（主检出 Dec-16 3005308 B，sha256 `85b13524c906…31880e`），⛔ 未跑任何 build、⛔ 未嵌套 build。
+**预构建产物**：`plugin/vendor/quay/dist/quay.js` 由 `dispatch-worktree-setup.sh` 的 worktree-include 机制拷入（主检出 Dec-16 3005308 B，sha256 `85b13524c906…d5231880e`），⛔ 跑臂期间未跑任何 build、⛔ 未嵌套 build（退出前为满足 scoped 门对 dist 的存在要求另行 provision，见末节，字节未变）。
 
 ### AC1 — 五份报告逐份可校验 ✓
 
@@ -166,6 +166,30 @@ exit=0
 ```
 
 ⇒ 窗口、次序、执行场景、矩阵、producer、build 标记、证据映射**全部无问题**，唯一成因是身份锚（硬规则 4 推论四：若成因不在身份锚，这条对照不会转绿）。
+
+### 退出前读数（registry scan / verify-run / scoped 门 / anti-drift）——⛔ 不改本任务的 AC 结论
+
+```
+registry-bare-filename-scan --check --root <wt>
+  PASS: bare-filename scan found 11 referenced script(s) + 1086 extra-kind ref(s); … none in dead set (after=15)   exit=0
+
+worker-driver --verify-run --task gap-ac1070-five-arm-round-never-declared --worktree <wt> --root <repo>
+  {"event":"verify-run", …, "exitCode":3, "wallMs":54094, "classification":"not-evaluated",
+   "mustFix":[], "baselineRed":[], "failures":[], "reason":"no-failing-lines-in-suite-log", "baselineAvailable":false}
+  ⇒ must-fix 为空，--verify-rerun 无可重跑项。
+
+scripts/test.sh --for-task gap-ac1070-five-arm-round-never-declared --allow-thin
+  第 1 次：PREBUILT_DIST_MISSING（packages/quay/dist/quay.js 与 packages/quay-native/dist/quay-native.js 均缺）
+  第 2 次：provision-verify-worktree.sh 跑过之后（它按设计只 build packages/quay/dist）仍缺 quay-native dist
+  第 3 次：PREBUILT_DIST_STALE — plugin/vendor/{quay,quay-native}/dist/*.js 比 packages/quay/src/abi.ts 旧
+  最终 exit=3（not-evaluated，⛔ 不是 red 也不是绿）
+  warning: test-selection-thin: … resolved tests for 1/7 Touches entries (0.14) < 0.5
+
+anti-drift-touches-check --task … --worktree <wt> --merge-target goal/GOAL-927
+  ANTI-DRIFT OK: task gap-ac1070-five-arm-round-never-declared — 6 actual file(s), all within declared Touches (7 glob(s))   exit=0
+```
+
+**为什么 scoped 门停在 exit 3 而没有继续追绿，也⛔ 没有写 scoped-gate 缓存**：追绿只剩一条路——重建 `packages/*/dist` 并 `sync-vendor.sh --sync-dist` 重写 `plugin/vendor/quay/dist/quay.js`，而**那个文件正是 `shipped` 臂本轮消费并记入报告的那个产物**（sha256 `85b13524c906…d5231880e`）。Plan 第 3 步对 bundle 明文 `⛔ 不 build`，重写它等于换掉自己刚交付的证据所指向的产物；且 `--write-scoped-gate-cache` 的契约是「worker 退出前跑**绿**后调用」，本门是 exit 3 不是绿，写缓存会成为一条绿的伪证。本任务的 delta 是六份 JSON 证据文件、零代码，stale-dist 是任何新 goal 分支 worktree 的既有 provisioning 状态（vendor bundle 是主检出 Dec-16 构建，goal 分支源码是 Dec-24），不是本任务引入的。为让门能跑到这一步而做的 provisioning 只写 gitignored 的 `packages/quay/dist`（`provision-verify-worktree.sh`）与 `packages/quay-native/dist`（该脚本自身提示的 `node …/build-dist.mjs`），round 之后执行；`plugin/vendor/quay/dist/quay.js` 被 worktree-include 重拷过一次但**字节未变**（re-check：`85b13524c9069ed311ae76ad925c3f74a559dbf6e65b6a310676eb3d5231880e`）。
 
 ## Needs-Human
 
