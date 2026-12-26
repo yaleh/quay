@@ -4,7 +4,7 @@ title: "No ACTIVE AC's criterion may be a string no shell can parse: the goal
   store must refuse (or the gate must read as not-evaluated) a criterion whose
   text exits with a shell syntax error, instead of scoring it as a violated
   requirement"
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: "node -e 'const
@@ -53,6 +53,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-26T13:20:17.238Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
