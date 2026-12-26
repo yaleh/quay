@@ -1,7 +1,7 @@
 ---
 id: AC-1054
 title: CLI 与 MCP/Web 的 driver 激活入口统一要求完整分支模型并验证安全修复结果
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: node scripts/analysis/goal927-branch-model-acceptance.mjs --arm activation
@@ -21,5 +21,18 @@ origin: 用户 2026-12-24 授权方案 T3。源码 driver-runtime.ts:5783 放行
   pending/not-evaluated/behind，控制面 control-plane-http.ts 与 CLI 激活修复路径不一致。历史
   gap-driver-activation-establish-doc-branch-invariant 当前 done，仅覆盖较窄的已有提交
   develop 检出修复。
+activatedAt: 2026-12-26T08:22:51.400Z
+statusLog:
+  - at: 2026-12-26T08:22:51.400Z
+    from: draft
+    to: active
+    actor: worker:gap-goal927-activation-gate-criterion-root
+    reason: "activate through the fixed activation gate: P6 capability+run and P6b
+      fidelity judge both use the shared criterionCwdFor address, so the
+      criterion AND its mechanism resolve on goal/GOAL-927"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-26T08:22:51.400Z
 timeoutMs: 240000
 ---
