@@ -285,11 +285,3 @@ exit=1
 
 - L_D import-graph-check: files=811 edges=2624 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 retiredShimHits=0（`node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ PASS / exit 0，2026-12-26 本任务 worktree 的 scoped gate 实测；本 diff 未新增 import 边、未移动模块）
 - L_G 该轴仍暗,理由:本 diff 只重生成一份证据载体、把同一份 build 字节投放到求值根，未新增或移动模块、未复制抽象，L_G 的重复/再造抽象图对本 diff 无增量。
-
-## Blocker
-
-**2026-12-26T16:56:35.299Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the withheld verdict is recorded on the resident round carrier [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/goal927-branch-admission.test.mjs,plugin/test/goal927-branch-admission.test.mjs,plugin/test/codex-stage1-spawn-verify.test.mjs,plugin/test/codex-stage1-spawn-verify.test.mjs,packages/quay/test/kernel-regex-escape.test.mjs,packages/quay/test/kernel-regex-escape.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：376a76df-b416-40d9-87c9-d35830ec8a52
