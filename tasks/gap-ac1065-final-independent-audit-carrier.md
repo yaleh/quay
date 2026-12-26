@@ -1,7 +1,7 @@
 ---
 id: gap-ac1065-final-independent-audit-carrier
 title: GOAL-927 终局独立审计载体（AC-1065）：由晚于实现、独立派发的审计者重读真实主检出与真实隔离任务落地，并实测拒绝陈旧与夹具链载体
-status: todo
+status: ready
 labels:
   - gap
   - test

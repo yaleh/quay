@@ -83,3 +83,11 @@ extra:
 ## ADR-007 dark axis
 
 该轴仍暗,理由: 本任务只改两个既有模块的内部行为（镜像写复用既有的 `commitKindFile`/`parseFrontmatter`），未新增包级或跨目录依赖边，L_D/L_G 无位移——在此情形下取一个数值读数只会誊抄上一次的数，不是本次的测量。
+
+## Blocker
+
+**2026-12-26T07:31:23.674Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 1043 lines (lines 623-1665); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：bfcfa734-c31e-41ba-a09a-7de88393d44e
