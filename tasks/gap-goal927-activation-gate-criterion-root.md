@@ -12,7 +12,8 @@ children: []
 extra:
   schema: execution
   goal: GOAL-927
-depends_on: []
+depends_on:
+  - gap-goal927-init-half-coverage-uncovered
 goal_ac: AC-1066
 ---
 **type:** plan
