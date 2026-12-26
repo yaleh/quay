@@ -129,3 +129,13 @@ plugin/test/goal-driver-record-behind-branch.test.mjs   ← 本任务新增
 - plugin/test/goal-driver-record-behind-branch.test.mjs (new)
 - tasks/gap-goal-branch-criteria-evaluated-on-goal-worktree.md
 - tasks/gap-meta-record-authority-behind-branch-state.md
+
+## Blocker
+
+**2026-12-26T08:34:05.614Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=ff: fan-in-ff-merge: inert base advance RECOVERED — caadb77b282c0b1a6db0919eae8059c87011345d advanced over f0a194e5560450b4fda9fdb6d2b692a995a57b6d with 5 inert path(s); merged into the verified candidate 18220c4f3a928c6da736ad39a42fecc9ab36f92d inside the lock ⇒ landing 9b13372b61841489c4f500282e2e01904c29931f (code tree unchanged, advance preserved)
+fan-in-ff-merge: FF FAILED — ! [rejected]            9b13372b61841489c4f500282e2e01904c29931f -> develop (stale info); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
+- run_id：wk-prod-anchor
+- session_id：7c5e6cfc-4278-4343-b1d5-7e158129d1f5
