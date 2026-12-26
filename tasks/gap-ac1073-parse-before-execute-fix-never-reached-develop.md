@@ -122,7 +122,7 @@ EXIT=1     （实测 21.8s）
 - `packages/quay-native/dist/quay-native.js`
 - `tasks/gap-ac1073-parse-before-execute-fix-never-reached-develop.md`
 
-## Evidence（2026-12-27 执行轮；worker worktree `/home/yale/work/quay-worktrees/gap-ac1073-parse-before-execute-fix-never-reached-develop`，分支 `task/gap-ac1073-parse-before-execute-fix-never-reached-develop`，HEAD `28ce952ba` = 分叉自 `goal/GOAL-926` 再 `merge develop`）
+## Evidence（2026-12-27 执行轮；worker worktree `/home/yale/work/quay-worktrees/gap-ac1073-parse-before-execute-fix-never-reached-develop`，分支 `task/gap-ac1073-parse-before-execute-fix-never-reached-develop`，HEAD `d5f62e3f8`，分叉自 `goal/GOAL-926` 再两次 `merge develop`（首轮 `28ce952ba` = §5 replica-fixed 克隆的那一点；两次 merge 都只带进 develop 的文档面提交，`acceptance-runner.ts` 内容不变））
 
 ### 0. 起点红基线（Plan 步骤 1：本轮重新测量，⛔ 未假定等于立案值）
 
