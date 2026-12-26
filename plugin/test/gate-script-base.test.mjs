@@ -167,6 +167,12 @@ test("emitVerdict: stream=stderr routes the verdict line to stderr", () => {
 // The ~54 hand-written copies this export replaced all shared ONE algorithm; this section pins the
 // ONE input where they did not agree (an empty-string value) so the choice is a recorded decision
 // rather than an accident of whichever copy was picked as the base.
+//
+// SECOND ROUND (finding `flagvalue-dup`, runId `semantic-dedup-scan-1798285183206`): two copies of a
+// STRICTER body survived the first extraction, and THEIR reading — "a `--`-looking token after the
+// flag is not a value" — is now the canonical one (see the guard test below). The first round's pins
+// still hold unchanged; the guard adds one MORE input to the pinned set rather than moving an
+// existing one.
 
 test("flagValue: returns the token after the flag", () => {
   assert.equal(flagValue(["--task", "GAP-1", "--root", "/tmp"], "--task"), "GAP-1");
@@ -190,10 +196,63 @@ test("flagValue: a flag-looking token used as ANOTHER flag's value is matched fi
   // back as `--name`'s own value. Recorded so a future "fix" is a deliberate behavior change, not a
   // silent one.
   assert.equal(flagValue(["--task", "--name", "x"], "--name"), "x");
+  // ... but the SECOND-ROUND guard applies to the token AFTER the flag: `--task`'s "value" here is
+  // `--name`, which is itself a flag, so `--task` reads as given-no-value. This is the same reading
+  // the two merged copies had (semantics-neutral for them, a tightening for everyone else).
+  assert.equal(flagValue(["--task", "--name", "x"], "--task"), undefined);
+});
+
+test("flagValue: a flag-LOOKING token is NOT a value (`--root --json` ⇒ undefined), controls kept", () => {
+  // The second-round rule (finding `flagvalue-dup`). Pinned on BOTH sides: the strict inputs read as
+  // absent, and the ordinary ones are untouched — otherwise the guard could be "passing" by refusing
+  // every value.
+  assert.equal(flagValue(["--root", "--json"], "--root"), undefined);
+  assert.equal(flagValue(["--root", "--"], "--root"), undefined);
+  assert.equal(flagValue(["--root", "--task", "GAP-1"], "--root"), undefined);
+  // negative controls — real values still read, including the awkward ones the first round pinned:
+  assert.equal(flagValue(["--root", "/tmp/x"], "--root"), "/tmp/x");
+  assert.equal(flagValue(["--root", "", "--json"], "--root"), "");
+  assert.equal(flagValue(["--root", "-x"], "--root"), "-x", "only the `--` prefix is a flag; a single dash is a value");
+  // A value that GENUINELY starts with `--` is not expressible in the space form at all — parseArgs()'s
+  // `--flag=value` spelling is the escape hatch, and this helper deliberately does not grow one.
+  assert.equal(flagValue(["--root=--weird"], "--root"), undefined);
 });
 
 test("flagValue: does NOT accept the `--flag=value` spelling (the copies did not either)", () => {
   assert.equal(flagValue(["--task=GAP-1"], "--task"), undefined);
+});
+
+// ── flagValue: the single-definition ratchet ───────────────────────────────────────────────────────
+// The finding that drove BOTH rounds was a dedup SCAN noticing the copies; nothing in the code kept
+// them from coming back (the first round deleted ~54 copies and two of the strictest survived it).
+// 硬规则 9: a rule that is only visible is not enforced — this makes the ONE definition a checkable
+// product, the same ratchet stringFlag / readJsonlLines / appendJsonlRecords already carry.
+const FLAGVALUE_DECL_RE = /\b(?:function|const|let|var)\s+flagValue\b/;
+/** The strict second-round body. Known-true sample: gate-script-base.ts itself. */
+const FLAGVALUE_STRICT_BODY_RE =
+  /return\s+next\s*===\s*undefined\s*\|\|\s*next\.startsWith\(\s*["']--["']\s*\)\s*\?\s*undefined\s*:\s*next/;
+/** The two carriers whose byte-identical private copies this finding merged away. */
+const FLAGVALUE_FORMER_CARRIERS = ["coldstart-warmup-carrier.ts", "semantic-warmup-coordinator.ts"];
+
+test("flagValue: defined exactly ONCE under plugin/scripts (gate-script-base.ts)", () => {
+  // Predicate dry-run on a known-true sample first (硬规则 2): if the matcher stopped seeing the real
+  // declaration, the empty `defs` below would read as "no duplicates" instead of "instrument broken".
+  assert.match(codeOnlyText(sourceOf("gate-script-base.ts")), FLAGVALUE_DECL_RE, "the ratchet must MATCH the real declaration");
+  assert.match(codeOnlyText(sourceOf("gate-script-base.ts")), FLAGVALUE_STRICT_BODY_RE, "and the real (strict) body");
+  const defs = scriptTsFiles().filter((f) => FLAGVALUE_DECL_RE.test(codeOnlyText(sourceOf(f))));
+  assert.deepEqual(defs, ["gate-script-base.ts"], `flagValue must have a single definition; found: ${defs.length ? defs.join(", ") : "none"}`);
+});
+
+test("flagValue: no former carrier declares it, and each IMPORTS it from the base (extracted ≠ deleted)", () => {
+  const IMPORT_RE = /import\s*\{[^}]*\bflagValue\b[^}]*\}\s*from\s*["']\.\/gate-script-base\.ts["']/;
+  for (const rel of FLAGVALUE_FORMER_CARRIERS) {
+    const code = codeOnlyText(sourceOf(rel));
+    assert.doesNotMatch(code, FLAGVALUE_DECL_RE, `${rel} still declares flagValue`);
+    assert.equal(FLAGVALUE_STRICT_BODY_RE.test(code), false, `${rel} still carries the strict body inline`);
+    // Deleting the private copy without importing the shared one would fail to link, but asserting the
+    // import keeps the INTENT visible: "merged into the canonical", not "dropped on the floor".
+    assert.match(sourceOf(rel), IMPORT_RE, `${rel} must import flagValue from gate-script-base.ts`);
+  }
 });
 
 test("CONTROL: an empty-string value reads as `\"\"`, and is NOT indistinguishable from absent", () => {
