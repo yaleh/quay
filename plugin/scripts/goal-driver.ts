@@ -854,6 +854,164 @@ export function goalBranchMergeState(root: string, goal: Record<string, unknown>
   return { state: "unmerged", branch, tip };
 }
 
+// ── AC 记录的权威面（option (c)，gap-meta-record-authority-behind-branch-state）───────────────
+//
+// 裁定（人 2026-12-26；`tasks/gap-meta-call-which-record-of-a-goal-ac-is-in-force-fo.md` 的
+// `extra.superseded_reason` 逐字）：**landed 文本仍是权威**；当 `goal/<goal>` 上有更新且未合并的
+// AC 记录（如修好的 criterion）时，发一个**可区分**的 `record-behind-branch` 状态，而不是普通的
+// fail/not-evaluated。⛔ 不把 branch-ahead 文本计入验收（不 gaming）：下面这段只**读**分支那一面
+// 来判断「landed 是否落后」，从不返回分支的判据文本、也⛔ 不执行它——判据的文本与 cwd 求值规则
+// 一个字都不改（gap-goal-branch-criteria-evaluated-on-goal-worktree 的 B1 照旧）。
+//
+// 三态（硬规则 3b：读不懂不得与「查过且一致」同形）：
+//   · landed-authoritative  —— 分支上没有这条记录 / 两边字节一致 / landed 的最后改动不早于分支
+//                              ⇒ 本轮判定与改动前逐字相同；criteria 读数上**不出现** `recordState`。
+//   · record-behind-branch  —— 两边字节不同 ∧ 分支上该记录的最后一次改动【晚于】landed 的
+//                              ⇒ 调用方挂一个可区分状态（判据仍按 landed 跑）。
+//   · not-evaluated         —— git/文件读不出（成因在 cause）⇒ 独立取值，⛔ 不折进上面两者。
+//
+// 「谁更新」读**两次 `git log -1 --format=%ct`**（该路径的最后一次提交时刻）。字节不同时这是
+// git 能直接给出的唯一「哪边更晚」读数；⛔ 不用「分支不是 develop 的祖先」这类代理量——分支整体
+// 领先不等于**这条记录**被改过，那会把每条 AC 都报成落后（硬规则 4b：代理量 ≠ 直接量）。
+
+export type AcRecordAuthorityState = "landed-authoritative" | "record-behind-branch" | "not-evaluated";
+
+export interface AcRecordAuthorityReading {
+  state: AcRecordAuthorityState;
+  /** landed 侧的文件名（`goals/AC-…md`）；读不出时为 null。 */
+  file: string | null;
+  /** 分支名（`goal/<id>`）；非 branch-mode goal / 分支不在时为 null。 */
+  branch: string | null;
+  /** 只在 state==="record-behind-branch" 时出现：两边的 blob sha 与最后改动时刻（直接读数）。 */
+  landedBlob?: string;
+  branchBlob?: string;
+  landedChangedAtMs?: number;
+  branchChangedAtMs?: number;
+  /** 只在 state==="not-evaluated" 时非 null（成因枚举，⛔ 不折成布尔）。 */
+  cause?: string;
+}
+
+/** 一条 goal 分支上 `goals/AC-*.md` 的**一次**列举（每条 branch-mode GOAL 一轮一次，⛔ 不逐条 AC
+ *  重复 `git ls-tree`——一个 GOAL 名下可能有几十条 AC）。 */
+export type GoalBranchRecordIndex =
+  | { state: "branch-absent"; branch: string | null }
+  | { state: "evaluated"; branch: string; files: ReadonlyMap<string, string> }
+  | { state: "not-evaluated"; branch: string | null; cause: string };
+
+/** AC 记录文件在 `<root>/goals` 里的定位：store 按 `<id>-*.md` 读（`<id>.md` 也接受）。 */
+function acRecordFileName(root: string, acId: string): string | null {
+  try {
+    for (const name of fs.readdirSync(path.join(root, "goals"))) {
+      if (!name.endsWith(".md")) continue;
+      if (name === `${acId}.md` || name.startsWith(`${acId}-`)) return name;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/** 某路径在某 ref 上的最后一次提交时刻（毫秒 epoch）；读不出 ⇒ null（⛔ 不返回 0 冒充「很久以前」）。 */
+function pathLastChangedMs(root: string, ref: string, relPath: string): number | null {
+  const r = gitIn(root, ["log", "-1", "--format=%ct", ref, "--", relPath]);
+  if (!r.ok || r.stdout === "") return null;
+  const sec = Number.parseInt(r.stdout.trim(), 10);
+  return Number.isFinite(sec) ? sec * 1000 : null;
+}
+
+/** 列举一个 goal 分支上的 AC 记录文件（`AC-<id>` → `goals/AC-<id>-….md`）。 */
+export function readGoalBranchAcRecordIndex(root: string, goalId: string): GoalBranchRecordIndex {
+  if (!goalId.startsWith("GOAL-")) return { state: "branch-absent", branch: null };
+  if (!goalBranchRefExists(root, goalId)) return { state: "branch-absent", branch: null };
+  const branch = goalBranchName(goalId);
+  const tree = gitIn(root, ["ls-tree", "--name-only", branch, "--", "goals/"]);
+  if (!tree.ok) return { state: "not-evaluated", branch, cause: "branch-tree-unreadable" };
+  const files = new Map<string, string>();
+  for (const line of tree.stdout.split("\n")) {
+    const rel = line.trim();
+    if (!rel.startsWith("goals/") || !rel.endsWith(".md")) continue;
+    const base = rel.slice("goals/".length);
+    const m = /^(AC-[A-Za-z0-9._-]+?)(?:-|\.md$)/.exec(base);
+    if (m === null) continue;
+    files.set(m[1], rel);
+  }
+  return { state: "evaluated", branch, files };
+}
+
+/** 一条 AC 记录相对 `goal/<goal>` 的权威读数。`index` 缺省时内部现读（测试/单条调用方便；生产
+ *  pass 1 每条 branch-mode GOAL 传同一个 index）。纯读：⛔ 不写盘、⛔ 不执行任何 criterion。 */
+export function acRecordAuthority(
+  root: string,
+  goalId: string,
+  acId: string,
+  index: GoalBranchRecordIndex = readGoalBranchAcRecordIndex(root, goalId),
+): AcRecordAuthorityReading {
+  // 无分支面（非 branch-mode / 已并入删除）⇒ landed 就是唯一面：没有「分支上更新的记录」可比。
+  if (index.state === "branch-absent") return { state: "landed-authoritative", file: null, branch: null };
+  if (index.state === "not-evaluated") {
+    return { state: "not-evaluated", file: null, branch: index.branch, cause: index.cause };
+  }
+  const branch = index.branch;
+  const landedName = acRecordFileName(root, acId);
+  if (landedName === null) {
+    // store 的 list 里有这条 AC、但盘上定位不到它的文件 ⇒ 读不懂输入，⛔ 不当作「一致」。
+    return { state: "not-evaluated", file: null, branch, cause: "landed-record-absent" };
+  }
+  const file = `goals/${landedName}`;
+  const branchFile = index.files.get(acId);
+  // 分支上没有这条记录（未新增 / 未改名）⇒ landed 权威面没有落后。
+  if (branchFile === undefined || branchFile === null) return { state: "landed-authoritative", file, branch };
+
+  // 字节比较：直接读两侧的真实记录文本（⛔ 不用 store 投影比——投影丢字段时会漏掉一次真实修改）。
+  const branchBlob = gitIn(root, ["rev-parse", "--verify", "--quiet", `${branch}:${branchFile}`]);
+  if (!branchBlob.ok || branchBlob.stdout === "") {
+    return { state: "not-evaluated", file, branch, cause: "branch-blob-unreadable" };
+  }
+  const landedBlob = gitIn(root, ["hash-object", "--", path.join(root, "goals", landedName)]);
+  if (!landedBlob.ok || landedBlob.stdout === "") {
+    return { state: "not-evaluated", file, branch, cause: "landed-blob-unreadable" };
+  }
+  if (landedBlob.stdout === branchBlob.stdout) return { state: "landed-authoritative", file, branch };
+
+  const branchChanged = pathLastChangedMs(root, branch, branchFile);
+  const landedChanged = pathLastChangedMs(root, "HEAD", file);
+  if (branchChanged === null) return { state: "not-evaluated", file, branch, cause: "branch-record-time-unreadable" };
+  if (landedChanged === null) return { state: "not-evaluated", file, branch, cause: "landed-record-time-unreadable" };
+  if (branchChanged > landedChanged) {
+    return {
+      state: "record-behind-branch",
+      file,
+      branch,
+      landedBlob: landedBlob.stdout,
+      branchBlob: branchBlob.stdout,
+      landedChangedAtMs: landedChanged,
+      branchChangedAtMs: branchChanged,
+    };
+  }
+  // 字节不同、但 landed 的最后改动不早于分支 ⇒ 权威面更晚或两边各自改过：**不**报落后
+  // （该状态断言的是「分支上有更新且未合并的记录」，不是一个「两边不同」的别名）。
+  return { state: "landed-authoritative", file, branch };
+}
+
+/** criteria 读数上的可区分字段（无状态时返回空对象 ⇒ 现有读取方逐字不受影响）。 */
+function acRecordStateFields(r: AcRecordAuthorityReading): Record<string, unknown> {
+  if (r.state === "record-behind-branch") {
+    return {
+      recordState: "record-behind-branch",
+      recordBehindBranch: {
+        branch: r.branch,
+        file: r.file,
+        landedBlob: r.landedBlob,
+        branchBlob: r.branchBlob,
+        landedChangedAtMs: r.landedChangedAtMs,
+        branchChangedAtMs: r.branchChangedAtMs,
+      },
+    };
+  }
+  if (r.state === "not-evaluated") return { recordState: "not-evaluated", recordStateCause: r.cause };
+  return {};
+}
+
 // ── body 节切分与「退出条件 / 范围 / 业务目标」谓词已迁至兄弟模块 goal-body-sections.ts ──────────
 // 它们是**文件私有**的（goal-driver.ts 原先也没有 export 它们），故这里不 re-export ——
 // 只有本文件仍在用的两个（exitConditionsText / hasExitConditions）走顶部 import 面。
@@ -4087,7 +4245,28 @@ export interface GoalRoundReadings {
    *  同形（硬规则 3b）——后者是 `carry-on`/`concluded`/`goal-not-active`。
    *  ⛔ 不改任何 spawn / flip / 关闭 / 分诊判定（单向只读；本字段是它的**唯一**产出）。 */
   goalOutcomeDisposition: GoalOutcomeDispositionReading;
-  criteria: Array<{ id: string; goal: string; status: string; verdict: "pass" | "fail" | "not-evaluated"; reason: string }>;
+  /** 每条 AC 的判定。`recordState` 是 **AC 记录权威面**的可区分读数（option (c)，
+   *  gap-meta-record-authority-behind-branch-state）：`record-behind-branch` = `goal/<goal>` 上有一条
+   *  更新且未合并的同 id 记录（附 `recordBehindBranch` 的两侧 blob/时刻）；`not-evaluated` = 这一面
+   *  读不出（`recordStateCause` 点名成因）；**缺键** = landed 与分支上那条记录一致（或无分支面）——
+   *  ⛔ 它**不改** `verdict` / flip / gap 的任何判定（landed 文本仍是唯一权威）。 */
+  criteria: Array<{
+    id: string;
+    goal: string;
+    status: string;
+    verdict: "pass" | "fail" | "not-evaluated";
+    reason: string;
+    recordState?: "record-behind-branch" | "not-evaluated";
+    recordStateCause?: string;
+    recordBehindBranch?: {
+      branch: string | null;
+      file: string | null;
+      landedBlob?: string;
+      branchBlob?: string;
+      landedChangedAtMs?: number;
+      branchChangedAtMs?: number;
+    };
+  }>;
   /** 判据**准入 + 停机观测**的机器可读轨迹（tasks/gap-goal-criteria-parallel-admission-stop-safety AC5）：
    *  五列各记一个维度（selected / excluded / started / settled / abort+drain），两条契约不变量由五列重算。
    *  ⛔ 不与 `criteria` 合并：`criteria` 是「每条 AC 的判定」，本字段是「池的**生命周期**」——一条被排除的
@@ -5071,6 +5250,20 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
     if (goalBranchRefExists(dataRoot, gid)) branchModeGoalIds.add(gid);
   }
   const preMergePhaseAcIds = preMergePhaseExcludedAcIds(records, (gid) => branchModeGoalIds.has(gid));
+  // ── AC 记录权威面（option (c)，gap-meta-record-authority-behind-branch-state）───────────────
+  // 每条 branch-mode GOAL 旁读一次 `goal/<id>` 的记录文件索引（⛔ 不逐条 AC 重复 `git ls-tree`）；
+  // 每条 AC 至多一次记录比较。这是**只读读数**：⛔ 不参与 flip / gap / 关闭 / 判据文本的任何判定
+  // （landed 文本仍是唯一权威；分支上的文本从不被执行）。非 branch-mode goal 结构上没有分支面。
+  const goalBranchRecordIndex = new Map<string, GoalBranchRecordIndex>();
+  const acRecordAuthorityOf = (goalId: string, acId: string): AcRecordAuthorityReading => {
+    if (!branchModeGoalIds.has(goalId)) return { state: "landed-authoritative", file: null, branch: null };
+    let index = goalBranchRecordIndex.get(goalId);
+    if (index === undefined) {
+      index = readGoalBranchAcRecordIndex(dataRoot, goalId);
+      goalBranchRecordIndex.set(goalId, index);
+    }
+    return acRecordAuthority(dataRoot, goalId, acId, index);
+  };
   const phaseSplit: GoalRoundReadings["phaseSplit"] = { excluded: [...preMergePhaseAcIds], maybePostMerge: [] };
   const criteria: GoalRoundReadings["criteria"] = [];
   const acCarriers: GoalRoundReadings["acCarriers"] = [];
@@ -5175,7 +5368,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       // `not-evaluated` with the exact reason `pre-merge-phase`, and it is neither flipped nor gapped.
       // ⛔ `not-evaluated` (not `fail`) so a reader can tell "waiting for the merge" from "false".
       if (!entry.admitted) {
-        criteria.push({ id, goal: gid, status: String(ac.status ?? ""), verdict: "not-evaluated", reason: "pre-merge-phase" });
+        criteria.push({ id, goal: gid, status: String(ac.status ?? ""), verdict: "not-evaluated", reason: "pre-merge-phase", ...acRecordStateFields(acRecordAuthorityOf(gid, id)) });
         continue;
       }
       const pending = gatePool.take(admittedIdx++);
@@ -5190,7 +5383,7 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
       if (outcome === STOPPED) continue;
       gatedCount += 1;
       const { verdict, reason, cause } = outcome.r;
-      criteria.push({ id, goal: gid, status: String(ac.status ?? ""), verdict, reason, ...(cause !== null ? { cause } : {}) });
+      criteria.push({ id, goal: gid, status: String(ac.status ?? ""), verdict, reason, ...(cause !== null ? { cause } : {}), ...acRecordStateFields(acRecordAuthorityOf(gid, id)) });
       // SPEC-goal-branch §4.7 裁定⑮ 辅助读数: a PRE-merge AC under a branch-mode goal that ended in
       // carrier-absence (exit 3 ⇒ cause `declared`) on the goal-branch tree is a HINT that it may
       // really be post-merge. ⛔ A hint only — the phase is declared by the author, never reclassified
