@@ -4,7 +4,7 @@ title: GOAL-927 充分性 insufficient（在域 AC = 四条 timeoutMs 计量
   AC）：退出条件第三句「最终由独立派发审计者重读 Git 事实与运行载体」只被 draft 的 AC-1056 的 expect 认领 ⇒ 提 option
   (a) 新增 AC-1065（终局审计判据：审计晚于实现、读真实主检出与真实隔离任务落地、Git 事实可复现）；⛔ 不写 goal store、⛔
   不翻任何状态
-status: needs-human
+status: superseded
 labels:
   - gap
   - goal-sufficiency
@@ -13,6 +13,13 @@ children: []
 extra:
   schema: execution
   goal: GOAL-927
+  superseded: true
+  superseded_at: 2026-12-26
+  superseded_reason: 已采纳：创建 AC-1065（draft，GOAL-927，final independent audit）。载体任务 =
+    gap-goal927-branch-model-acceptance-carrier。
+  superseded_by:
+    - AC-1065
+    - gap-goal927-branch-model-acceptance-carrier
 ---
 **type:** proposal
 
