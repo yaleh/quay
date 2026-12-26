@@ -253,7 +253,7 @@ grep -rn 'gate: "goal"' packages/quay/src packages/quay-native/src plugin/script
           core/goal-store.ts:2158 · quay-native/src/mcp-server.ts:677
   读者 2：goal-merge.ts:158 · core/goal-store-ledger.ts:50
 ```
-每个写入者的 verdict 来源（逐行）：`goal-store-sweep.ts:244` 的臂 ⇒ `:228 runAcceptance` → `:234 verdictFromAcceptance(res)`；`goal-store-sweep.ts:196` 的臂 ⇒ **不执行判据**（`capabilityRefusal` 已在 `:183` 返回，verdict 字面量 `"not-evaluated"`，reason 前缀 `not-evaluated (capability):`）；`core/goal-store.ts:2158` ⇒ `:2135 runAcceptance` → `:2144 verdictFromAcceptance(result)`；`quay-native/src/mcp-server.ts:677` ⇒ `:653 runAcceptance` → `:659 verdictFromAcceptance(result)`；`gate/factories/goal.ts:44 runAcceptance` → `:50 … kind: verdictFromAcceptance(result).verdict`。
+每个写入者的 verdict 来源（逐行）：`goal-store-sweep.ts:244` 的臂 ⇒ `:228 runAcceptance` → `:234 verdictFromAcceptance(res)`；`goal-store-sweep.ts:196` 的臂 ⇒ **不执行判据**（`capabilityRefusal` 已在 `:184` 返回，verdict 字面量 `"not-evaluated"`，reason 前缀 `not-evaluated (capability):`）；`core/goal-store.ts:2158` ⇒ `:2135 runAcceptance` → `:2144 verdictFromAcceptance(result)`；`quay-native/src/mcp-server.ts:677` ⇒ `:653 runAcceptance` → `:659 verdictFromAcceptance(result)`；`gate/factories/goal.ts:44 runAcceptance` → `:50 … kind: verdictFromAcceptance(result).verdict`。
 ```
 grep -rn "shell: true" packages/quay/src packages/quay-native/src  ⇒ 4 命中
   acceptance-runner.ts:405（唯一判据执行）· acceptance-runner.ts:485（只读 capture 路径）
@@ -266,10 +266,24 @@ grep -rn "shell: true" packages/quay/src packages/quay-native/src  ⇒ 4 命中
 - 分支 `task/gap-ac1073-…` = `goal/GOAL-926` + `merge develop`；**本轮无代码改动**：`cf6ae1a81` 的机制已是本分支的基底，本轮产出是**落地证据与阻断读数**，不是新实现。
 - `registry-bare-filename-scan.ts --check` ⇒ `PASS: … none in dead set (after=15)`，EXIT=0。
 - scoped gate：见下方 §8。
-- `git diff --name-only develop -- goals/` = 空（判据文本零改动）。
+- 判据文本零改动：**主检出**上 `git diff --name-only develop -- goals/` = 空；**本任务自身提交**不改 `goals/`（`anti-drift-touches-check` 报 `0 actual file(s)`）。⚠️ 本任务 worktree 与 develop 在 `goals/` 上确有差（AC-1057 / AC-1069 / AC-1071 三个记录），成因是它分叉自 `goal/GOAL-926` —— 那是 goal 线自己的 goals 改动，不是本任务写的，见 §9。
 
 ### 8. scoped gate 与 dist
-`bash scripts/test.sh --for-task gap-ac1073-… --allow-thin` 首跑 exit 3 = `PREBUILT_DIST_MISSING`（worktree 内 `packages/quay/dist/quay.js`、`packages/quay-native/dist/quay-native.js` 不在 — dist 被 `.gitignore` 忽略，dispatch-worktree-setup 只搬 `plugin/vendor`）。按提示在 worktree 里跑**真实 build 步骤**（`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`）后重跑：见 `## Evidence` 末尾的追加行。
+`bash scripts/test.sh --for-task gap-ac1073-… --allow-thin` 首跑 exit 3 = `PREBUILT_DIST_MISSING`（worktree 内 `packages/quay/dist/quay.js`、`packages/quay-native/dist/quay-native.js` 不在 — dist 被 `.gitignore` 忽略，dispatch-worktree-setup 只搬 `plugin/vendor`）。按提示在 worktree 里跑**真实 build 步骤**（`node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist`，退出码 0）后重跑 ⇒ **`SCOPED_GATE_EXIT=0`**：`tests 219 / pass 219 / fail 0`（duration 27.9s）；同轮 scoped 静态检查全部 PASS（`no checked-in-tree writes: 3386 write-verb call(s) … 0 inside the tree`、`every declared landing target == forward branch 'develop' (0 violations)`、`27 registered surfaces consistent (3 known drift, 0 not evaluated)`）。⛔ build 只在 worktree 的**真实 build 步骤**里做，未在 `scripts/test.sh` / fan-in 内跑。
+
+（本轮未再单独跑 `worker-driver.ts --verify-run`：它是同一条 scoped 门的压缩视图（`worker-driver.ts:600` 「复用 fan-in 的 …」、`:8767` 「逐字相同的 scoped 门」），本轮已直接跑该门两次——首跑 `PREBUILT_DIST_MISSING`、build 后 `SCOPED_GATE_EXIT=0`。）
+
+### 9. ⚠️ 合并 goal 分支会**顺带把 AC-1069 的判据换成可解析版** ⇒ AC-1073 的绿会变成「空转绿」（本轮实测，须在解锁后复核）
+
+`goal/GOAL-926` 上的 AC-1069 记录与 canonical store 里那条**不是同一份判据**：
+
+```
+goal/GOAL-926 : criterion 3242B, sh -n exit = 0   （node -e '...' 包装后的可解析版，AC-1071 那次重锚的产物）
+canonical     : criterion 3224B, sh -n exit = 2   （裸 JS，sh: 1: Syntax error: "(" unexpected）
+```
+
+⇒ 若把 goal 分支整体并入 develop，**不可解析 active AC 集合会变成 0**，AC-1073 的判据会因为「没有主体」而 exit 0（`unparseable:0`）—— 这正是 Proposal §七 点名禁止当作达成的那种绿（硬规则 3b / 4-推论三：把「量具不存在」读成「量具合格」）。
+**因此本任务的机制证据必须落在 AC2 与 §5 的 replica 臂上**（两者都用**当前 canonical 那份不可解析判据**，集合 = 1）。解锁后复核口径：跑 AC-1073 判据时**先看 stdout 的 `unparseable` 字段** —— 若是 `1` 且 `scoredDefinitively:0` ⇒ 机制在真实执行面生效；若是 `0` ⇒ 按 §七 如实报「集合已空、这条绿是空转」，⛔ 不得写成机制已生效。
 
 ## Dark axis（ADR-007 per-milestone record）
 
