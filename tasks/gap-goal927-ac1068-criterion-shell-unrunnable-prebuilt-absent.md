@@ -1,0 +1,125 @@
+---
+id: gap-goal927-ac1068-criterion-shell-unrunnable-prebuilt-absent
+title: AC-1068 的判据在 gate 的 sh 载体上根本跑不起来（裸 JS 未包 node -e ⇒ 6/6 轮 exit 2 被记成
+  fail），求值根上也没有与证据同身份的 prebuilt ⇒ 让判据可运行、真实独立 build 产物交付到判据
+  worktree、证据新于最新载体提交，三态各实测一次
+status: todo
+labels:
+  - gap
+  - defect
+  - test
+parent: null
+children: []
+extra:
+  schema: execution
+  goal: GOAL-927
+goal_ac: AC-1068
+---
+**type:** plan
+
+## Proposal
+
+### 一、本轮读数（2026-12-26；判据求值根 `/home/yale/work/quay-worktrees/goal-GOAL-927`；主检出 `/data/home/yale/work/quay` 分支 author）
+
+**R1｜AC-1068 今天是以「被违反的需求」形态在跑，不是 not-evaluated。** 它的六条 goal GateEvent 同一根因：
+
+```
+$ grep -h '"AC-1068"' .quay/gate-events.jsonl
+count=6；verdict 全 = fail；reason 逐字：
+  acceptance failed (exit 2) — /bin/sh: 1: Syntax error: "(" unexpected
+最近三条 2026-12-26T07:20:44.989Z / 07:39:33.187Z / 07:44:36.755Z，
+payload.evaluationRoot 均为 /data/home/yale/work/quay-worktrees/goal-GOAL-927
+```
+
+`acceptance-runner.ts:50` 以 `shell: true` 起子进程 ⇒ criterion 必须是一条 **shell 命令**。`/bin/sh` 读到裸的 `const cp=…(` 第一行就语法错 ⇒ exit 2 ⇒ `verdictFromAcceptance` 记成「acceptance failed」。这正是硬规则 3b：**读不懂的输入被折成了与「不合格」同形的取值**，于是没人往「载体不可运行」上查。
+
+**R2｜根因是缺了 `node -e` 壳，且同 GOAL 其它 AC 都不是这个形态。**
+
+```
+goals/AC-1052-…md  criterion: node scripts/analysis/goal927-branch-model-acceptance.mjs --arm invariant
+goals/AC-1059-…md  criterion: "node -e 'const fs=require(\"fs\"); …'"
+goals/AC-1062-…md  criterion: "node -e 'const cp=require(\"child_process\"),fs=…'"
+goals/AC-1064-…md  criterion: >-  node -e 'const fs=require(\"fs\"); …'
+goals/AC-1068-…md  criterion: 'const cp=require("child_process"),fs=require("fs"),path=…'   ← 没有 node -e
+```
+
+而 AC-1068 自己的 `origin` 写的是「新增 AC-1068（**内联 node -e**，三态，今日 exit 3、夹具红绿可辨）」——意图一直是 `node -e`，落库时壳丢了。⇒ 不是判据太严，是判据**根本没被执行过**。
+
+**R3｜同一份 JS 补上壳就能跑，而且当前两根的真实读数都落在 exit 3（三态里正确的那一态）。**
+
+```
+# 判据 worktree（gate 实际求值的那棵树），补壳后：
+$ sh -c "node -e '<原 criterion body>'"
+NOT-EVALUATED: the artifact this clause is about does not exist in this root: plugin/vendor/quay/dist/quay.js (/data/home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js)
+exit=3
+
+# 同一 body 裸跑（= gate 今天干的事）：
+$ sh -c "<原 criterion body>"
+sh: 1: Syntax error: "(" unexpected
+exit=2
+
+# 主检出（另一个候选根，补壳后）：
+NOT-EVALUATED: carrier absent from the root it is judged in: scripts/analysis/goal927-shipped-flow.mjs
+exit=3
+```
+
+⇒ 两根都不满足载体全集：判据 worktree 有三份源码载体 + 证据，缺 `plugin/vendor/quay/dist/quay.js`（`.gitignore:4 dist/` 忽略，该 worktree 从未跑过 build）；主检出有 prebuilt，缺三份源码载体与证据。
+
+**R4｜静态半边在判据 worktree 上今天已经成立**（去注释 / 去字符串后按**调用位置**判，不按关键词）：producer `scripts/analysis/goal927-shipped-flow.mjs` 有 `function stageBuild`，7 条 build 脚本调用行**全部**在其体内、体外 0；meter `goal927-branch-model-acceptance.mjs` 0；test `goal927-shipped-branch-model.test.mjs` 0。⇒ 判据一旦可运行且产物到位，不会被调用位置挡。
+
+**R5｜今天手上的 prebuilt 不是那次 build 的产物**：evidence `identity.build.core.sha256 = b5f99b98401e…`（3,498,801 bytes），而主检出 `plugin/vendor/quay/dist/quay.js` 与 `packages/quay/dist/quay.js` 同为 `85b13524c906…`（3,005,308 bytes）⇒「prebuilt is not that build」臂今天是真的。
+
+**R6｜证据同时陈旧**：`generatedAt = 2026-12-24T16:10:40.031Z` < 三份载体的最新提交时刻 `2026-12-24T22:30:18Z`（`08759efd2 goal927 meter: not-evaluated ⇒ exit 3 (the gate's word) …`）⇒ 即使 prebuilt 字节对上，仍是 stale-run。
+
+**R7｜求值根的刷新语义决定交付物怎么放**：`plugin/scripts/goal-driver.ts:3459` 的刷新是 `git checkout --detach --force <tip>` ⇒ 丢弃未提交的**跟踪**文件、**保留** ignored/untracked 文件。于是：①`plugin/vendor/quay/dist/quay.js`（ignored）放进去可跨刷新存活；②`docs/evidence/goal927/shipped-entry.json`（跟踪）**必须提交**到 goal/GOAL-927，否则下一轮刷新把它退回旧值。
+
+**R8｜同族冻结断言会被再生打断，必须一起重绑**：`plugin/test/goal927-shipped-branch-model.test.mjs:151-157` 冻结了生产者时代读数——先断言 meter 在 `identity.code.head` 处的 blob 仍含 `state: "not-evaluated",\n exitCode: 2,`，再断言 `missingPrebuilt.exit === 2`。当前 meter 已按 AC-1062 改成 exit 3 ⇒ 任何在新 head 生成的证据都会让这两条断言假。重绑必须**保留**「era verified against git」那一半（把期望值 2 换成该 head 上实测的 3），⛔ 不是删断言、⛔ 不是改成自证。
+
+**R9｜Touches 解析根的偏置**：三份源码载体与两份证据文件只在 `goal/GOAL-927` 上（`git ls-tree develop` / `author` 皆无；goal 分支领先 develop 117、落后 185）⇒ 按本仓既有做法标 `(new)`，避免 admission 的读根（canonical checkout）把它们记成 majorityMissing。
+
+### 二、与既有任务的边界
+
+<!-- dedup-ref -->
+AC-1068 没有任何任务用顶层 `goal_ac:` 认领（`grep -rn "goal_ac" tasks/*.md | grep -i 1068` = 0 命中）。三条相关任务都不是它的执行者：`gap-goal927-branch-model-acceptance-carrier`（ready，实装并运行五臂量具、逐条激活十条 AC——它只**运行**这条判据并报 exit code，不负责让判据可运行、也不负责在求值根上产出 prebuilt；无 `goal_ac`）、`gap-goal927-activation-gate-criterion-root`（ready，`goal_ac: AC-1066`，激活闸的求值根推导）、`gap-goal927-exit-condition4-build-separation-uncovered`（superseded，正是提出 AC-1068 的那次提案）。
+
+⛔ 本任务**不改** GOAL-927 退出条件、⛔ 不改任何 `expect`、⛔ 不改 AC-1068 判据的语义——唯一允许的 criterion 改动是补回 `node -e` 壳，且改后 JS 载荷必须与改前 body **逐字节相同**；⛔ 不用 fixture / 注入冒充绿。
+
+## Plan
+
+1. **补回 shell 载体（纯传输）**：把 AC-1068 的 criterion 重写成 `node -e '<原 body>'`（原 body 内单引号计数 0、`$` 仅 2 处且在单引号内不展开 ⇒ 无需转义），经 `quay goal write AC-1068 --criterion … --origin "<原 origin>"` 落回 goal store（⛔ 不手改 `goals/*.md`；`goal write` 的 `origin` 是必填，带原文一起写）。证明是传输修改：把新 criterion 里的 JS 载荷抽出来做 sha256，与改前 body 的 sha256 相等；并贴「改前 `sh -c` = exit 2 + 语法错 / 改后 = exit 3 + `NOT-EVALUATED:`」两行。
+2. **在判据求值根上成立静态半边**：按判据自身的手法（去注释 / 去字符串 + BUILD 正则 + `stageBuild` 体内外）重算三份载体的计数（今天 7 / 7 / 0、meter 0、test 0），贴计数与 `function stageBuild` 的结构计数，⛔ 不按关键词。
+3. **真实独立 build 产出 prebuilt 与证据**：在任务 worktree 跑 `node scripts/analysis/goal927-shipped-flow.mjs --all`（⛔ 任何测试 / 自动套件内都不 build），确认 `plugin/vendor/quay/dist/quay.js` = `packages/quay/dist/quay.js` = evidence `identity.build.core.sha256`，且 `noNestedBuild` 三键为 true。
+4. **次序（陈旧臂的正解）**：先提交所有触碰三份载体路径的改动（含 R8 的 era 重绑），**再**生成证据，**再**提交证据——证据那次提交本身不触碰那三条路径。落地后若 goal tip 前进到使 `git log -1 --format=%cI -- <三载体>` 晚于 `generatedAt`（fan-in merge 被计入），回到 3 在该 tip 上重生成证据，并作为一次不触碰三载体的提交再落地。
+5. **交付到求值根**：把 3 产出的**同一份字节**放到 `/home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js`（ignored ⇒ 跨刷新存活），贴两处 sha256 相等；⛔ 不在该 worktree 里跑 build（那会让产物身份与 evidence 脱钩）。
+6. **三态各实测一次**（每个负臂都要恢复并核对 sha/mtime：`restored? YES`）：exit 0（真实状态）；exit 1（消费者 build 注入 / prebuilt 改 1 字节 / evidence `generatedAt` 早于一条载体提交）；exit 3（prebuilt 移开 / 载体文件缺失）。
+7. **落地**：走常规 fan-in 到 `goal/GOAL-927`；最后一步（判据在刷新后的判据 worktree 上 exit 0）只能由落地后的下一轮 goal driver 读到，故 AC8 标（待外部）。
+
+## AC
+
+- [ ] AC1｜判据在 gate 的 shell 载体上可运行，且改动是纯传输：`node --experimental-strip-types packages/quay/bin/quay.ts goal show AC-1068 --json | jq -r .criterion` 以 `node -e '` 开头、以 `'` 结尾；抽出载荷的 sha256 与改前 body 的 sha256 相等（两个都贴）；同一 criterion 在判据 worktree 经 `sh -c` ⇒ exit 3、输出含 `NOT-EVALUATED:`、不含 `Syntax error`（贴两行：改前 exit 2 + 报错、改后 exit 3 + 首句）。
+- [ ] AC2｜静态半边按调用位置重算（不是既有断言）：贴去注释 / 去字符串后的计数 `producer buildCallLines=7 / insideStage=7 / outside=0`、`meter=0`、`test=0`，并贴 `grep -c "function stageBuild"` 的结构计数 = 1。
+- [ ] AC3｜真实独立 build 的产物身份唯一：`node scripts/analysis/goal927-shipped-flow.mjs --all` exit 0（贴六段 stage 行）；三处 sha256 相等（`sha256sum plugin/vendor/quay/dist/quay.js`、`sha256sum packages/quay/dist/quay.js`、evidence `identity.build.core.sha256`）；`noNestedBuild.rebuiltByBuildStage / unchangedAfterBuild / mtimeUnchangedAfterBuild` 三键皆 true（贴 JSON 片段）。
+- [ ] AC4｜证据不陈旧：把 evidence `generatedAt` 与同树 `git log -1 --format=%cI -- scripts/analysis/goal927-shipped-flow.mjs scripts/analysis/goal927-branch-model-acceptance.mjs plugin/test/goal927-shipped-branch-model.test.mjs` 并排贴，前者严格晚于后者；且证据那次提交的 `git show --name-only --format=` 里上述三条路径出现 0 次。
+- [ ] AC5｜三态各有实测（不是推断）：exit 0 一行；exit 1 三条（消费者 build 注入 / prebuilt 改 1 字节 / 证据 `generatedAt` 早于一条载体提交）各贴 exit code 与 `UNMET:` 首句；exit 3 两条（prebuilt 缺失 / 载体文件缺失）各贴 exit code 与 `NOT-EVALUATED:` 首句；每个负臂后 `restored? YES` 并贴恢复后的 sha256（或 `git status --porcelain` 空）。
+- [ ] AC6｜同族冻结断言重绑后仍 era-bound：`plugin/test/goal927-shipped-branch-model.test.mjs` 里对 `identity.code.head` 处 meter blob 的断言与新 head 上实测值一致（由 2 改 3），`missingPrebuilt.exit` 期望值随之改为该实测值；`node scripts/test.sh --for-task gap-goal927-ac1068-criterion-shell-unrunnable-prebuilt-absent` 贴 0 fail 与退出码。
+- [ ] AC7｜交付物在对的根上：`sha256sum /home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js` == AC3 的产物 sha（贴两行）；并贴 `git -C /home/yale/work/quay-worktrees/goal-GOAL-927 check-ignore -v plugin/vendor/quay/dist/quay.js` ⇒ `.gitignore:4:dist/`（证明它靠 ignored 存活，而不是靠未提交的跟踪改动）。
+- [ ] AC8｜判据在求值根上 exit 0，且 goal gate 不再记 fail（待外部）：落地后 goal driver 下一轮在 `/home/yale/work/quay-worktrees/goal-GOAL-927` 上新写的 AC-1068 GateEvent `verdict` ≠ fail（贴事件行 + `evaluationRoot`）；若该树 `git log -1 --format=%cI -- <三载体>` 已晚于 `generatedAt`，则在落地 tip 上重跑 `--all` 并把新证据作为一次不触碰三载体的提交再落地，再贴读数。
+
+## Touches
+
+- goals/AC-1068-goal-927-的-真实-build-只作为单独产物步骤-测试消费预构建产物-不嵌套-build-必须由一条活在真实载.md
+- scripts/analysis/goal927-shipped-flow.mjs (new)
+- scripts/analysis/goal927-branch-model-acceptance.mjs (new)
+- plugin/test/goal927-shipped-branch-model.test.mjs (new)
+- docs/evidence/goal927/shipped-entry.json (new)
+- docs/evidence/goal927/shipped-entry.md (new)
+- tasks/gap-goal927-ac1068-criterion-shell-unrunnable-prebuilt-absent.md
+
+## DoD
+
+- [ ] 判据在 gate 的真实 sh 载体上可运行，且只换传输不换判据：新 criterion 的 JS 载荷与改前 body 逐字节相同（sha 相等），「`/bin/sh` 语法错 ⇒ exit 2 记 fail」这一失败形态不再出现在 goal GateEvent 里。
+- [ ] 求值根上真的有那次独立 build 的同一份产物：prebuilt / core dist / evidence `identity.build.core` 三者 sha 相等，且 meter 与 test 的 build 调用点计数 0（不是靠「词里没有 build」）。
+- [ ] 证据晚于最新载体提交，并且证据已经在 goal/GOAL-927 上（不是只在任务分支或工作树里）；证据提交本身不触碰三载体路径。
+- [ ] 三态（exit 0 / exit 1 具名违规 / exit 3 缺包）逐态实测过，每个负臂都恢复到原字节并留 `restored? YES`；⛔ 无恒绿 stub、⛔ 无 fixture 冒充。
+- [ ] 落地后由 goal driver 的下一轮在真实求值根上读出 exit 0（AC8），⛔ 不以手工 node 跑一次代替 gate 读数。
+- [ ] 未降门槛：GOAL-927 退出条件、任何 `expect`、AC-1068 判据语义均未改；`git diff --name-only <merge-base>...HEAD` 只含本次 Touches 的路径。
