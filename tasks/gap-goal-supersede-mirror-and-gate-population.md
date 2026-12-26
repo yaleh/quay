@@ -84,19 +84,3 @@ extra:
 ## ADR-007 dark axis
 
 该轴仍暗,理由: 本任务只改两个既有模块的内部行为（镜像写复用既有的 `commitKindFile`/`parseFrontmatter`），未新增包级或跨目录依赖边，L_D/L_G 无位移——在此情形下取一个数值读数只会誊抄上一次的数，不是本次的测量。
-
-## Blocker
-
-**2026-12-26T07:31:23.674Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 1043 lines (lines 623-1665); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：bfcfa734-c31e-41ba-a09a-7de88393d44e
-
-### 未落地补救（2026-12-26 本 session）
-
-- 真因：本任务把 supersede 镜像面**内联**进 `createGoalStore`（1043 行 > 900 的 ratchet）。按该 ratchet 自家声明的方式修——**把新增子面移进组合模块**，不是抬 ratchet：新模块 `packages/quay/src/core/goal-store-supersede.ts` 收拢 `flipRecord`（由 `flipGoal` 改名）、`declareSupersedesOn`、`resolveDeclaredRetirementStatus`、`disposeDeclaredSupersedes`、`mirrorSupersededByToSuccessors` 与唯一的 `discardGoalBranch` 调用点；`createGoalStore` 只 `createGoalSupersedeMirror({ goalDir })` 组合它们。
-- 读数为实测：`createGoalStore` span 1043 → **879**（ratchet 900；提取后基线 872）；新模块 271 行（RATCHET 2 的 400 行上界内）。
-- 行为不变的控制：`node --test packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs` → 6/6；`packages/quay/test/goal-store.test.mjs` → 107/107；`plugin/test/goal-driver-s21.test.mjs` + 三个 goal 测试 → 28/28；`tsc --noEmit` exit 0。
-- 门读数（本轮实测，rebuild dist 之后取）：`--verify-run` → `exitCode:0 / classification:"green" / mustFix:[]`（wallMs 109152；rebuild 前同命令曾 `exitCode:3 / not-evaluated`，原因是 `PREBUILT_DIST_STALE` —— 改了 `goal-store.ts` 必须重建 dist，⛔ 不是套件红）；`--verify-rerun` → `exitCode:0 / nothing-to-rerun`；`scripts/test.sh --for-task … --allow-thin` → `tests 479 / pass 479 / fail 0`；`registry-bare-filename-scan --check` → `PASS … none in dead set (after=15)`；`anti-drift-touches-check` → `ANTI-DRIFT OK … 13 actual file(s), all within declared Touches (15 glob(s))`。
-- 结论：AC 的判据本身未变（都仍是可打红/绿的机制测试），只是被内联的实现换了家；AC1–AC4 仍成立，本轮补上 Touches 里新模块一条。
