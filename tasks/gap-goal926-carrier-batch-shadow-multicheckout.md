@@ -1,7 +1,7 @@
 ---
 id: gap-goal926-carrier-batch-shadow-multicheckout
 title: GOAL-926 的三条上层载体（shadow / multicheckout / evidence）：AC-1039 / AC-1040 / AC-1041
-status: ready
+status: done
 labels:
   - gap
   - test
