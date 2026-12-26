@@ -44,3 +44,4 @@ GOAL-927 已采纳五条新 AC（AC-1069 closure / AC-1070 matrix+bind / AC-1065
 - goals/AC-1068-*.md
 - goals/AC-1069-*.md
 - goals/AC-1070-*.md
+- tasks/gap-goal927-branch-model-acceptance-carrier.md
