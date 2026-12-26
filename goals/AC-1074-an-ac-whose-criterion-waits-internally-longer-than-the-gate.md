@@ -3,7 +3,7 @@ id: AC-1074
 title: An AC whose criterion waits internally longer than the gate default must
   declare a record `timeoutMs` at least that long, so it cannot be killed at
   60000ms and recorded as a verdict
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -66,6 +66,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-26T21:20:28.485Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
