@@ -38,3 +38,4 @@ G1（readiness/lease/settlement）落地后，剩余三条：AC-1039 shadow obse
 - goals/AC-1039-*.md
 - goals/AC-1040-*.md
 - goals/AC-1041-*.md
+- tasks/gap-goal926-carrier-batch-shadow-multicheckout.md
