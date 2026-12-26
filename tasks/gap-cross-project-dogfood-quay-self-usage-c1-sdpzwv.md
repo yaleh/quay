@@ -72,6 +72,10 @@ Cross-project Quay dogfooding round `cpd-1110294-1798316385122-sdpzwv` read the 
   (mapping arm + real-runner arm + CLI and MCP ledger arms + the `exit 2` control),
   `packages/quay/test/acceptance.test.mjs` 44/44 pass (task-gate ledger arm, `exit 2` control,
   dry-run arm), `npx tsc --noEmit -p packages/*` exit 0 for all four packages.
+- Scoped gate green on this branch: `bash scripts/test.sh --for-task
+  gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv --allow-thin` exit 0 (165 tests, including the
+  new arms above); `anti-drift-touches-check` OK (4 actual files, all within the declared Touches);
+  `registry-bare-filename-scan --check` exit 0.
 
 ## Axis record (ADR-007)
 - L_D import-edges: added=0 removed=0 (measured on this branch's diff: `git diff develop...HEAD -- '*.ts' '*.mjs' | grep -c '^+import'` = 0 and `'^-import'` = 0)
