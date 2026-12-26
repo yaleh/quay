@@ -3,7 +3,7 @@ id: gap-goal927-branch-model-acceptance-carrier
 title: GOAL-927 五臂 acceptance 量具与 --bind 载体：实现
   scripts/analysis/goal927-branch-model-acceptance.mjs 并逐条激活 AC-1052..1056 与
   AC-1065/1066/1068/1069/1070
-status: ready
+status: done
 labels:
   - gap
   - test
