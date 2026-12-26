@@ -33,6 +33,7 @@ GOAL-927 已采纳五条新 AC（AC-1069 closure / AC-1070 matrix+bind / AC-1065
 ## Touches
 
 - scripts/analysis/goal927-branch-model-acceptance.mjs (new)
+- scripts/analysis/goal927-branch-model-fixtures.mjs (new)
 - docs/evidence/goal927/round/README.md (new)
 - goals/AC-1052-完整-git-分支模型由统一只读判据判定-缺基线或无提交不能伪装满足.md
 - goals/AC-1053-init-完整成功必然建立-develop-与独立主检出-未授权首个提交时如实未完成.md
