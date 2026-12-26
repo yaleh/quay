@@ -106,8 +106,7 @@ d359293d5 goal927 bind: an empty round directory is its OWN not-evaluated state
 
 ## Blocker
 
-**2026-12-26T07:55:35.874Z — worker 未落地（exited-not-landed）**
+**2026-12-26T13:27:20.430Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
+- 未落地原因：AC 未全勾（checked 3/4，剩余未勾 1）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
-- session_id：56ba7a3f-14e9-4dbe-b1c6-a97299df92dc
