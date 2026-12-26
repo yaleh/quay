@@ -3,7 +3,7 @@ id: gap-goal927-ac1068-criterion-shell-unrunnable-prebuilt-absent
 title: AC-1068 的判据在 gate 的 sh 载体上根本跑不起来（裸 JS 未包 node -e ⇒ 6/6 轮 exit 2 被记成
   fail），求值根上也没有与证据同身份的 prebuilt ⇒ 让判据可运行、真实独立 build 产物交付到判据
   worktree、证据新于最新载体提交，三态各实测一次
-status: todo
+status: ready
 labels:
   - gap
   - defect

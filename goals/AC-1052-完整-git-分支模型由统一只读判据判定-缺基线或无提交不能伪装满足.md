@@ -1,7 +1,7 @@
 ---
 id: AC-1052
 title: 完整 Git 分支模型由统一只读判据判定，缺基线或无提交不能伪装满足
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: node scripts/analysis/goal927-branch-model-acceptance.mjs --arm invariant
@@ -30,6 +30,11 @@ statusLog:
     reason: "activate through the fixed P6 gate: the criterion's tree is now the
       shared criterionCwdFor derivation (goal-store.ts gateRoot), so its
       artifact resolves on goal/GOAL-927"
+  - at: 2026-12-26T08:16:59.040Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

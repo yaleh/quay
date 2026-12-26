@@ -2,7 +2,7 @@
 id: gap-goal926-carrier-batch-readiness-lease-settlement
 title: GOAL-926 的三条基础载体（readiness / lease-liveness /
   settlement-recovery）：AC-1033 / AC-1037 / AC-1038
-status: ready
+status: done
 labels:
   - gap
   - test
