@@ -213,8 +213,8 @@ loop:
 
 ## Blocker
 
-**2026-12-26 — AC4 的 (a) 臂需人裁定（AC1/AC2/AC3/AC5/AC6 与 DoD1–DoD4 已可复核）**
+**2026-12-26T07:35:19.937Z — worker 未落地（exited-not-landed）**
 
-- 唯一未勾 AC：AC4。其 (a) 臂要求「删掉一行真实根 ⇒ exit 1 且 stderr 含 `UNMET: only 1 of`」，但判据自身的 `ws.length < 2` 守卫先返回 **exit 3** `NOT-EVALUATED: warmup.workspaces has 1 entries (need >=2)`；而 `warmup.workspaces` 行数恒等于 supplied 根数（=2），故 (a) 在任何载体上都不可达。⛔ executor 不改判据（判官）、⛔ 不把 AC 改软。
-- 人需要做的（二选一）：①把 AC4(a) 的期望改为判据真实返回的 exit 3（`NOT-EVALUATED: warmup.workspaces has`）；②或改 `goals/AC-1020-*.md` 的守卫顺序（判据是判官，只有人能改）。
-- 其余三臂 (b)/(c)/还原逐字命中，(b)(c) 已足以证明载体可证伪。
+- 未落地原因：AC 未全勾（checked 9/10，剩余未勾 1）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：2f769f6d-1877-431e-8516-52bd631f7f5b
