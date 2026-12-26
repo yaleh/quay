@@ -2,7 +2,7 @@
 id: gap-meta-handlerkindfor-3
 title: pass-but-unflipped must not route a todo carrier with unmet blockingDeps
   as an unblocked window
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
