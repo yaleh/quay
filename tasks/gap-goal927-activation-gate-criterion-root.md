@@ -69,7 +69,9 @@ const gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list())
 - [x] AC2｜单一推导落地：`git diff packages/quay/src/core/goal-store.ts` 显示 :1161 的 `capabilityRefusalAt` 与 :1177 的 `runAcceptance` 用**同一个** `gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list()), frontmatter)`；`awk 'NR>=1149&&NR<=1198' packages/quay/src/core/goal-store.ts | grep -c 'resolveGitRoot'` = 0（旧的第一条 derivation 已不在闸里，只留 `mainRoot` 一行给 `criterionCwdFor` 的入参）；⛔ 无手拼 worktree 路径、⛔ 无 `--force` 相关改动。
 - [x] AC3｜单元三臂：`node --experimental-strip-types --no-warnings --test packages/quay/test/goal-store.test.mjs` exit 0 且 `fail 0`（≥103 pass），并贴新增三臂的断言原文——(a) 载体只在判据 worktree ⇒ draft→active 成功并有 `criterion ran in` 行；(b) 载体只在主检出 ⇒ 仍 `uncertifiable-executed-artifact` 拒绝；(c) 非 branch-mode ⇒ 主根求值。
 - [ ] AC4｜五条具名 AC 离开 draft：AC-1052..AC-1056 经修复后的写面逐条 `status: active`，贴每条 statusLog（`from draft to active` + actor/reason）与 `activated … criterion ran in <ms>ms (<verdict>)`；AC-1056 的 verdict 原样贴 `not-evaluated`，⛔ 不得写成 pass；⛔ 全程未用 `--force`、未改任何 criterion/expect（贴五条记录的 `git diff` 只有 status/statusLog 变化）。
+  - 2026-12-26 续做轮（第 7 次尝试）读数：`goal-store: activated AC-1053 — criterion ran in 2288ms (pass)` 之后 `goal-store: write failed: cannot activate AC-1053: criterion vacuous (fidelity judge: vacuous) — pass --force to override`（exit 2，读数 13）⇒ AC-1053 仍在 draft ⇒ 五条未全离 draft ⇒ **本条不勾**。AC-1052 / AC-1054 / AC-1055 / AC-1056 已 `active`（读数 5）。
 - [ ] AC5｜AC-1066 判据转绿：从其主 store 记录取 criterion 原文逐字执行 ⇒ **exit 0**，stdout JSON 含 `"draftCount":0` 与 `"missing":[]`；并与修改前的 exit 1 + `5 of 5 AC(s) … still draft` 并排贴出。
+  - 2026-12-26 续做轮读数：criterion 原文逐字执行 ⇒ **exit 1**，`UNMET: 1 of 5 AC(s) …`，JSON `{"named":5,"store":"…/goals","criterionRoot":"…/goal-GOAL-927","draftCount":1,"draft":[{"id":"AC-1053",…}],"missing":[]}`（读数 16）⇒ 未绿，**本条不勾**。
 - [x] AC6｜未越界：`node --experimental-strip-types --no-warnings --test plugin/test/goal-store-declaim-activation-gate.test.mjs` exit 0（AC-967 豁免不回归）；`git diff --name-only develop...HEAD` 只含本任务 `## Touches` 的路径。
 
 ## Definition of Done
@@ -78,6 +80,8 @@ const gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list())
 - 五条具名 AC 是**经真实写面**（驱动同形命令 + 真实 criterion 执行）离开 draft 的，不是手改 `goals/*.md`、不是 `--force`、不是改任何 criterion/expect；AC-1056 的 `not-evaluated` 原样留在证据里。
 - AC-1066 的判据在真实 store 上 exit 0（`draftCount:0`、`missing:[]`），且这个绿来自「判据跑对了树」，不是来自删记录、改判据或让载体消失——读数 1 的两臂对照与 AC3 的负臂共同证明它可假。
 - 单元三臂（正/负/对照）与 AC-967 回归臂全绿；改动只落在本任务 `## Touches`，未触碰 AC-1068 的 build-separation 路径。
+
+**本轮状态（2026-12-26 续做轮）：DoD 未全部满足。** 第 1 条（单一推导）与第 4 条（三臂 + AC-967 回归 + Touches 边界）成立并有读数；第 2、3 条要求「五条具名 AC 经真实写面离开 draft」与「AC-1066 exit 0」——今天只到 **4/5**，第 5 条（AC-1053）被下面 Blocker 的机制缺口挡住。⛔ 不因「其余都绿」或「实现已完成」把它记为满足。
 
 ## Touches
 
@@ -179,7 +183,54 @@ $ worker-driver --verify-run --task …     ⇒ classification: not-evaluated（
 ```
 ⚠️ AC6 的字面命令 `git diff --name-only develop...HEAD` 在**本分支模型**下不区分「本任务的改动」与「goal/GOAL-927 已经积累的其它任务改动」：实测该命令列出 **55** 个文件（develop 落后 goal 分支 117 个提交），且 pre-merge 把 develop 并进来之后 merge-base 落到 develop 一侧，三条点形式不再能划分归属（实测仍为 55）。⇒ 采用驱动 fan-in 真正跑的同一把闸（`anti-drift-touches-check --merge-target goal/GOAL-927`）与本任务实现提交的文件清单：**2 个文件，全在 Touches 内**。
 
+**读数 13 — 续做轮：AC-1053 第 7 次激活尝试（同一写面、同一形态、⛔ 无 `--force`）**
+```
+$ node --no-warnings --experimental-strip-types <本任务 worktree>/packages/quay/bin/quay.ts goal write AC-1053 \
+    --status active --actor worker:gap-goal927-activation-gate-criterion-root \
+    --reason "activate through the fixed gate: P6/P6b criterion cwd = the criterion worktree" \
+    --store --root /data/home/yale/work/quay
+goal-store: activated AC-1053 — criterion ran in 2288ms (pass)
+goal-store: write failed: cannot activate AC-1053: criterion vacuous (fidelity judge: vacuous) — pass --force to override
+exit=2        （原文：.quay/ac927-evidence/activate/AC-1053.attempt7.stderr）
+```
+
+**读数 14 — `vacuous` 是【实质读数】而不是判定器噪声：判据自己的臂覆盖可数**
+```
+$ (cd /home/yale/work/quay-worktrees/goal-GOAL-927 && node scripts/analysis/goal927-branch-model-acceptance.mjs --arm init)
+exit=0   arm: init   matrix: 930dff36c7aae9e018356cd9a2854eb0d8cc16cd8c6e2dcae16a8f55c6935631
+scenarioCount 4
+ids = ["init-authorized-first-commit","init-unauthorized-first-commit","init-valid-config-rerun","init-branch-model-only"]
+```
+AC-1053 的 `expect` 逐条点名、而被 `--arm init` 的四个场景**一个都不覆盖**的项（在 `scripts/analysis/goal927-branch-model-fixtures.mjs` 里的出现次数，0 = 无对应场景/probe flag）：
+```
+dry-run 0 · dryRun 0 · untracked 0 · dirty 0 · strict 0 · collision 0 · skill 0
+（retained 1 / adopt 2 命中的是别的臂的场景与 flag，不是 init 臂的 probe）
+```
+⇒ 该判据在下列情形下仍会 exit 0：init 把无关 tracked/untracked/staged 材料一起提交或清扫、缺 dry-run 覆盖、无 strict-ancestor FF / collision-adoption 场景、init skill 自称 drivers-ready。按硬规则 4「结构上不可能取假的量不是测量」，P6b 的 `vacuous` 是**对**的；`--force` 会把一条不测量其 `expect` 的判据放进在域集合（恒绿 stub），故 ⛔ 不用。
+
+**读数 15 — 判定器跨运行不可复现（所以「重试到绿」不是证据）**
+同一 criterion+expect 的真实 spawn，本轮 + 上轮合计：**真实激活写面 7 次全部 `vacuous`**；探针路径给出过 2 次 `faithful`（读数 7 的两行）。⇒ 同一 instrument 对同一输入在不同树下/不同次给出不同 verdict ⇒ 按硬规则 4b，**不可复现的读数不能当测量**；方向由读数 14 的**可数覆盖差**决定，不由抽签决定。
+
+**读数 16 — AC-1066 判据（续做轮重取，逐字）**
+```
+cwd=/data/home/yale/work/quay   criterion-bytes=3300
+exit=1
+stderr=UNMET: 1 of 5 AC(s) named in GOAL-927 exit conditions are still draft, so the sufficiency judge cannot see them (in-scope = active/achieved/needs-human); the reading shows each is decidable in its own criterion root yet absent from the root the activation gate reads: {"named":5,"store":"/data/home/yale/work/quay/goals","criterionRoot":"/home/yale/work/quay-worktrees/goal-GOAL-927","draftCount":1,"draft":[{"id":"AC-1053","decidableWhereItRuns":true,"absentFromActivationRoot":true,"carriers":[{"path":"scripts/analysis/goal927-branch-model-acceptance.mjs","inMain":false,"inCriterionRoot":true}]}],"missing":[]}
+```
+
 ## Dark axis (ADR-007)
 
 - L_D archguard: createGoalStore-outDegree=32, core-relationCount=417, dependency-edges=198 (scope `bb216a7b`「core」, index generatedAt 2026-12-24T11:53:41Z — stale vs HEAD `3f87d644a1c5`; 本改动**不加任何 import**：`criterionCwdFor` / `buildCriterionRoots` 早已在 `goal-store.ts:139-140` 导入，故关系边数按构造成立不变)
 - L_G archguard: cycles=not-evaluated, evaluated=false（`archguard_detect_cycles(outputScope=package)` 对 TS scope 返回 `evaluated:false, reason:"no directory-level module graph for this scope"` —— ⛔ 不当作 0 个环）
+
+## Blocker
+
+**2026-12-26 续做轮——实现已完成（AC1/AC2/AC3/AC6 已勾），AC4/AC5 被一个不属本任务 `## Touches` 的机制挡住**
+
+- **已成立的部分**（读数 10/11/12）：激活闸与 goal gate 的 criterion 树推导已单一（`mainRoot` → `criterionCwdFor`，P6 与 P6b 共用同一个值，判定器也在判据树里 spawn）；单测 108/108、AC-967 回归 9/9、限定套件 213/213、`registry-bare-filename-scan` exit 0、anti-drift 2/2 文件都在 Touches 内。
+- **AC4 未满足（4/5）**：AC-1052 / AC-1054 / AC-1055 / AC-1056 已 `active`；**AC-1053 在 7 次真实写面尝试里 7 次被 P6b 判 `criterion vacuous`**（读数 13）。这不是「树没修对」，也不是判定器噪声：`--arm init` 只有 **4** 个场景，而 AC-1053 的 `expect` 点名 dry-run / strict-ancestor FF / collision-adoption / 无关 tracked-untracked-staged 材料保全 / init skill 如实报未完成 —— 这些项在 init 臂里**一个场景都没有**（读数 14）⇒ 判据可以在 `expect` 为假时仍 exit 0 ⇒ `vacuous` 是**正确**读数。`--force` 会把它变成恒绿 stub（本任务 Proposal/AC4/AC6 已明确禁止）。
+- **AC5 未满足**：AC-1066 判据 ⇒ `exit=1`、`draftCount:1`（唯一 draft = AC-1053）（读数 16）。
+- **要谁做什么（二选一，均需人/manager 裁定，且都不在本任务 Touches）**：
+  1. **扩量具**：让 `--arm init` 真正覆盖上面那些 `expect` 项（metre/fixtures 的 owner = `gap-goal927-branch-model-acceptance-carrier`，其 Touches 含 `scripts/analysis/goal927-branch-model-acceptance.mjs` 与 `goal927-branch-model-fixtures.mjs`）；
+  2. **重定范围**：把 AC-1053 的 `expect` 收到 init 臂今天真正测量的东西（改 expect 需裁定；⛔ 执行者不得自行放宽）。
+- **本任务剩下的事**：上述二选一落地后，重跑读数 13 的同一条命令与读数 16 的判据，勾 AC4/AC5 即可——实现、单元臂与门都不需要再动。⛔ 在此之前不 `--force`、不改 criterion/expect、不改任何 AC 记录。
