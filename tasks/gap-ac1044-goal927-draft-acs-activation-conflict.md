@@ -2,7 +2,7 @@
 id: gap-ac1044-goal927-draft-acs-activation-conflict
 title: AC-1044 判据今天红在 GOAL-927（5 条 AC 全 draft）：与 GOAL-927 已授权的 draft-first
   激活模型直接冲突，需人裁定 A/B
-status: needs-human
+status: superseded
 labels:
   - gap
   - defect
@@ -10,6 +10,17 @@ parent: null
 children: []
 extra:
   schema: execution
+  superseded: true
+  superseded_at: 2026-12-26
+  superseded_by:
+    - gap-goal-supersede-mirror-and-gate-population
+    - gap-goal927-branch-model-acceptance-carrier
+  superseded_reason: 裁定 B（keep AC-1044）：规则真实（GOAL-927 今天 0/5 exit AC
+    active/achieved 是真违规），不 retire、不 re-anchor；canonical 修复 ab16807f6 由机制任务
+    backport，gate 人口过滤 superseded 后红读数才可能消。AC-1052..1056 与本次采纳的
+    AC-1065/1066/1068/1069/1070 激活后，AC-1044 的 B 条件才成立。承接 =
+    gap-goal-supersede-mirror-and-gate-population +
+    gap-goal927-branch-model-acceptance-carrier。
 goal_ac: AC-1044
 ---
 ## Finding
