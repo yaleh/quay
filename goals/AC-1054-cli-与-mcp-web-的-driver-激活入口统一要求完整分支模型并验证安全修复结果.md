@@ -1,7 +1,7 @@
 ---
 id: AC-1054
 title: CLI 与 MCP/Web 的 driver 激活入口统一要求完整分支模型并验证安全修复结果
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: node scripts/analysis/goal927-branch-model-acceptance.mjs --arm activation
@@ -30,6 +30,11 @@ statusLog:
     reason: "activate through the fixed activation gate: P6 capability+run and P6b
       fidelity judge both use the shared criterionCwdFor address, so the
       criterion AND its mechanism resolve on goal/GOAL-927"
+  - at: 2026-12-26T08:42:01.703Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
