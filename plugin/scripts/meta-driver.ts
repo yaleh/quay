@@ -5017,6 +5017,36 @@ export interface MetaRoundStop {
   criterionAborted?: boolean;
   /** 与 `criterionAborted` 成对出现：在飞 / 被跳过的那条 AC id。 */
   criterion?: string;
+  /** **谁**请求的停机（`AbortSignal.reason` 里点名的那个来源，逐字；见 `stopReasonBy`）。
+   *
+   *  WHY 要有它：这一位缺席时，「anchor 经 `quay driver stop` 停的」「进程信号停的」「看门狗超时
+   *  停的」在本轮的记录上**逐字同形**——只能读成「被停了」。连续几次推迟因此不可归因（硬规则 3b：
+   *  一个词表里没有「谁要求的」这一态的判定，就只能把四种成因折成一种）。
+   *
+   *  ⛔ **键缺席 = 这次停机没有点名任何来源**，不是「来源未知所以填个 unknown」：匿名 `abort()`
+   *  在 Node 里会合成一条 `DOMException{name:"AbortError"}`，把它写成 `by` 等于**发明**一个来源
+   *  （`AbortError` 的语义恰恰是「调用方没给理由」）。⛔ 也不要把它读成「没人请求停机」——那由
+   *  本段**是否存在**表达。 */
+  by?: string;
+}
+
+/** 停机请求者（`AbortSignal.reason`）的**具名**取值；取不出名字 ⇒ `undefined`（⛔ 不编一个）。
+ *
+ *  三种形态分开，因为它们在「有没有点名来源」上**不同形**（硬规则 3b）：
+ *   · 字符串 ⇒ 逐字（生产上 `quay driver stop` 落盘的 `by` 就是这种，见 `recordKindStop`）；
+ *   · 有名错误 ⇒ `name: message`（`AbortSignal.timeout()` 给的是 `TimeoutError`——这是一个**真实的**
+ *     来源，值得记下来；`AbortError` 除外，理由见 `MetaRoundStop.by`）；
+ *   · 其余（无 reason / `undefined` / 随手传的对象）⇒ `undefined`。
+ *
+ *  ⛔ 不把 `AbortError` 的 message 折进去：那会让「匿名停机」在记录上看起来像一条具名来源。 */
+function stopReasonBy(signal: AbortSignal | undefined): string | undefined {
+  const reason: unknown = signal?.reason;
+  if (typeof reason === "string") return reason.trim() === "" ? undefined : reason;
+  if (typeof reason !== "object" || reason === null) return undefined;
+  const r = reason as { name?: unknown; message?: unknown };
+  if (typeof r.name !== "string" || r.name === "" || r.name === "AbortError") return undefined;
+  const message = typeof r.message === "string" ? r.message.trim() : "";
+  return message === "" ? r.name : `${r.name}: ${message}`;
 }
 
 /** 停机截断时交给常驻循环的那条 **`meta-driver` fact**。
@@ -5042,11 +5072,16 @@ function stoppedMetaFact(args: {
   /** 仅 `phase:"during-criteria"`：见 `MetaRoundStop.criterionAborted` / `.criterion`。 */
   criterionAborted?: boolean;
   criterion?: string;
+  /** 停机请求者；`undefined` ⇒ `MetaRoundStop.by` 这个键**不出现**（⛔ 不写 null，⛔ 不写 unknown）。 */
+  by?: string;
 }): Fact<Record<string, unknown>> {
   const deferred = args.deferred.length > 0 ? `; deferred: ${args.deferred.join(", ")}` : "";
   const criteriaStop = args.criterion === undefined
     ? {}
     : { criterion: args.criterion, criterionAborted: args.criterionAborted === true };
+  // 键的**存在性**承载「这次停机有没有点名来源」——⛔ 不写成 `by: undefined`（JSON 里它会消失，
+  // 但在内存读数里它又是一个存在的键；两种载体不该对同一件事给出两种形状）。
+  const byWho = args.by === undefined ? {} : { by: args.by };
   return {
     name: "meta-driver",
     value: {
@@ -5055,6 +5090,7 @@ function stoppedMetaFact(args: {
       stop: {
         at: args.at, phase: args.phase, deferred: args.deferred, probeAborted: args.probeAborted,
         ...criteriaStop,
+        ...byWho,
       } satisfies MetaRoundStop,
     },
     state: "not-evaluated",
@@ -5089,7 +5125,7 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
   /** 边界①：轮一开始就已知停机 ⇒ 机械半也不发起（它是 24 条 criterion 子进程，⛔ 不值得为一条
    *  已经没人要的轮付这笔成本）。 */
   if (stopRequested()) {
-    return { fact: stoppedMetaFact({ at, phase: "before-readings", deferred: ["readings", "semantic", "filing"], probeAborted: false }) };
+    return { fact: stoppedMetaFact({ at, phase: "before-readings", deferred: ["readings", "semantic", "filing"], probeAborted: false, by: stopReasonBy(signal) }) };
   }
   let readings: MetaRoundReadings;
   try {
@@ -5105,7 +5141,7 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
         fact: stoppedMetaFact({
           at, phase: e.phase, deferred: e.deferred, probeAborted: false,
           criterion: e.criterion, criterionAborted: e.criterionAborted,
-          value: e.paid,
+          value: e.paid, by: stopReasonBy(signal),
         }),
       };
     }
@@ -5175,7 +5211,7 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
       fact: stoppedMetaFact({
         at, phase: "before-probe", probeAborted: false,
         deferred: ["semantic-probe", "filing", "decisions"],
-        value: { ...base, digest },
+        value: { ...base, digest }, by: stopReasonBy(signal),
       }),
     };
   }
@@ -5231,7 +5267,7 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
       fact: stoppedMetaFact({
         at, phase: "during-probe", probeAborted: true,
         deferred: ["probe-output", "probe-write-guard", "filing", "decisions"],
-        value: { ...base, digest },
+        value: { ...base, digest }, by: stopReasonBy(signal),
       }),
     };
   }
@@ -5266,7 +5302,7 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
       fact: stoppedMetaFact({
         at, phase: "before-filing", probeAborted: false,
         deferred: ["filing", "decisions", "meta-replies"],
-        value: { ...base, digest, probe: "parsed" },
+        value: { ...base, digest, probe: "parsed" }, by: stopReasonBy(signal),
       }),
     };
   }
