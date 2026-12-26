@@ -2,7 +2,7 @@
 id: gap-ac1042-criterion-record-stale-and-supersession-unmirrored
 title: AC-1042 的判据记录仍是 2026-12-21 那笔 exited-not-landed 之前的原文，且 AC-1044 已声明的
   supersedes 从未写回它 ⇒ 每轮红、每轮重派；终态需人裁定 retire 或 keep
-status: needs-human
+status: superseded
 labels:
   - gap
   - defect
@@ -10,6 +10,13 @@ parent: null
 children: []
 extra:
   schema: execution
+  superseded: true
+  superseded_at: 2026-12-26
+  superseded_by:
+    - gap-goal-supersede-mirror-and-gate-population
+  superseded_reason: AC-1042 已按 retire 写入：status superseded、superseded-by
+    AC-1044（commit 60901fbdc，2026-12-26）；criterion-level supersede 镜像测试与 gate
+    人口由 gap-goal-supersede-mirror-and-gate-population 承接。
 goal_ac: AC-1042
 ---
 **一句话**：AC-1042 今天红在 GOAL-927（canonical store 的真实状态），但它**记录里在生效的 criterion 文本**仍是 2026-12-21 那笔 `exited-not-landed` 之前的原文；同时 AC-1044 已逐字声明 `supersedes: [AC-1042]`，而这条 supersession 从未写回 AC-1042 的记录。两层都不是本轮读数能自愈的，goal-driver 因此每轮重派同一个 AC。
