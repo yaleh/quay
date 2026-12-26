@@ -54,7 +54,7 @@ GOAL-927 退出条件第二句要求「完整矩阵和结果绑定被测源码/�
 7. **同树绑定（本任务的核心读数）**：`node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round` ⇒ 必须 `exit=0` 且 stdout 含 `bind: PASS (0 rejection(s), 0 not-evaluated reason(s))`、`round: … (span … ms, declared:round.json)`、`read-only: refs unchanged · status unchanged`、`evidence: AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped`。
    若给出**具名**拒绝（`stale-source` / `stale-producer` / `stale-fixtures` / `missing-scene` / `missing-wall` / `matrix-mismatch` / `result-state-inconsistent` / `identity-mismatch:<field>` / `ordering-violation:<arm>` / `round-mismatch` / `duplicate-arm:<id>` / `unknown-arm:<name>` / `missing-arm:<id>`）：**重跑第 3–6 步生成新一轮**（覆盖六份文件）——⛔ 不编辑报告、⛔ 不改量具/矩阵、⛔ 不改 `round.json` 去凑。若同一具名码在重跑后仍以同一字段重现、且不能由本树修好，把该码原文与两个取值贴进任务体并转 `status: needs-human`（⛔ 不放宽判据、⛔ 不造夹具轮冒充生产轮）。
 8. **提交并核自己的 delta**：`git add docs/evidence/goal927/round/{invariant,init,activation,admission,shipped,round}.json && git commit`；然后 `git diff --name-only $POST_MERGE..HEAD` 只能是这六条（若本任务把自己的任务文件也一并提交，允许再多 `tasks/gap-ac1070-five-arm-round-never-declared.md` 一条）。
-9. **落地后的终局读数（AC5，待外部）**：fan-in ff 到 `goal/GOAL-927` → goal-driver 刷新判据 worktree → 下一轮 goal gate 在该 cwd 用同一 `/bin/sh -c` 跑贮存 criterion。⛔ 本任务不宣布 AC-1070 achieved（那是 goal-driver 的裁决），只把「判据可以达到 pass」的那一轮真实证据交付掉。
+9. **落地后的终局读数（AC5）**：fan-in ff 到 `goal/GOAL-927` → goal-driver 刷新判据 worktree → 下一轮 goal gate 在该 cwd 用同一 `/bin/sh -c` 跑贮存 criterion。⛔ 本任务不宣布 AC-1070 achieved（那是 goal-driver 的裁决），只把「判据可以达到 pass」的那一轮真实证据交付掉。
 
 ## AC
 
@@ -62,8 +62,7 @@ GOAL-927 退出条件第二句要求「完整矩阵和结果绑定被测源码/�
 - [ ] AC2｜同轮同身份绑定成立：`node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round; echo exit=$?` ⇒ `exit=0`，stdout 含 `bind: PASS (0 rejection(s), 0 not-evaluated reason(s))`、`round: … (span … ms, declared:round.json)`、`read-only: refs unchanged · status unchanged`、`evidence: AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped`；五条 `arm:` 行的 `commit=` 是同一个 40-hex，且 `git merge-base --is-ancestor <该 commit> HEAD` ⇒ exit 0。（贴 stdout 全文。）
 - [ ] AC3｜「运行晚于实现」与「窗口包含」是并排读数，不是断言：逐臂把报告里的 `run.startedAt` 与 `git log -1 --format=%cI <该报告 source.identity.implementationCommit>` 并排打印，五臂都满足 `run.startedAt` 严格晚于该 committer 时刻；并且 `round.json` 的 `window.startedAt` ≤ 五臂中最小的 `run.startedAt`、`window.finishedAt` ≥ 最大者、`window.startedAt < window.finishedAt`。任一不符 ⇒ 本 AC 不勾，并贴差异。（贴五对时刻与两处极值比较。）
 - [ ] AC4｜量具/矩阵/判据未被改动，且本任务自己的提交只碰 Touches：`grep -c bindCheck scripts/analysis/goal927-branch-model-acceptance.mjs` > 0；`git merge-base --is-ancestor develop HEAD` ⇒ exit 0；`git diff --name-only $POST_MERGE..HEAD` 的集合只能是第 8 步允许的六条（或七条，含自身任务文件）；`node scripts/analysis/goal927-branch-model-acceptance.mjs --self-test; echo exit=$?` ⇒ `exit=0` 且含 `self-test: PASS`；本任务未改 `goals/` 下任何文件、未改 GOAL-927 的 `## 退出条件`、未改任何 AC 的 `criterion` / `expect` / `timeoutMs`。（贴五条输出与 `POST_MERGE` 的值。）
-- [ ] AC5｜判据在求值根上转绿（待外部）
-  落地后 `goal/GOAL-927` 的 tip 含本轮六份文件，criterion worktree `/home/yale/work/quay-worktrees/goal-GOAL-927` 被刷新到它；在该 cwd 以 goal gate 同一 `/bin/sh -c` 形式跑 AC-1070 贮存 criterion 原文 ⇒ `exit=0`（不再出现 `unknown argument: --bind`），随后 `.quay/gate-events.jsonl` 里 `item_id=AC-1070` 的最新事件 `verdict: pass`。本行只能由落地后的下一轮真实求值写入：⛔ 执行者不得代写、⛔ 不得 `--force` 或改 store 换取。
+- [ ] AC5｜判据在求值根上转绿：落地后 `goal/GOAL-927` 的 tip 含本轮六份文件，criterion worktree `/home/yale/work/quay-worktrees/goal-GOAL-927` 被刷新到它；在该 cwd 以 goal gate 同一 `/bin/sh -c` 形式跑 AC-1070 贮存 criterion 原文 ⇒ `exit=0`（不再出现 `unknown argument: --bind`），随后 `.quay/gate-events.jsonl` 里 `item_id=AC-1070` 的最新事件 `verdict: pass`。本行只能由落地后的下一轮真实求值写入：执行者不得代写、不得 `--force` 或改 store 换取（待外部）。
 
 ## DoD
 
