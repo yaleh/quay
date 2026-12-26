@@ -4953,6 +4953,9 @@ export async function main(argv: string[]): Promise<number> {
     enabled: reportRefresh.enabled,
     demand: reportRefresh.demand,
     demandFiles: reportRefresh.demandFiles,
+    // 第二窗口（GOAL-923 / AC-1048）：启动行必须单独报出 model 窗口的装配读数 — 漏传会让
+    // `formatReportRefreshAssembly` 读 undefined 而在启动时崩掉整个 driver（与「例程是 off」不同形）。
+    modelWindow: reportRefresh.modelWindow,
     intervalMinutes:
       (reportRefresh.routine?.schedule as { minutes?: number } | undefined)?.minutes ?? DEFAULT_REPORT_REFRESH_INTERVAL_MIN,
   })}`);

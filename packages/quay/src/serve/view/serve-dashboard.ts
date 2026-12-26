@@ -2,11 +2,10 @@
 
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ProviderClient } from "../../provider-client.ts";
-import { readLive, readSystem, readManagerLight, readTests, readTestsNonBlocking, readGitHistory, readCurrentSuiteRun, readWorkerOutcomeRecords, yieldToEventLoop, DEFAULT_DRIVER_CAP, type LiveResult, type SystemResult, type ManagerResult, type TestsResult, type GitHistoryResult, type CurrentSuiteRun, type WorkerOutcomeRecord, type DriverKindReading } from "../../observation.ts";
-import { TASK_STATUS, type GoalRecord } from "../../abi.ts";
+import { readLive, readSystem, readManagerLight, readTests, readTestsNonBlocking, readGitHistory, readCurrentSuiteRun, readWorkerOutcomeRecords, yieldToEventLoop, DEFAULT_DRIVER_CAP, type LiveResult, type SystemResult, type ManagerResult, type TestsResult, type GitHistoryResult, type CurrentSuiteRun, type WorkerOutcomeRecord } from "../../observation.ts";
+import type { GoalRecord } from "../../abi.ts";
 import { DEFAULT_LANG, type Lang, type Manifest, type ServeIdentity, type ServePageCfg } from "./serve-render.ts";
-import { html, escapeHtml, pageStyles, modernistStyles, renderSiteNav, renderMobileChrome, relativeTime, pageTitle, renderIdentityCard, htmlLangTag, pageNameFor } from "./serve-render.ts";
-import { renderFanInCell } from "./serve-fan-in-cell.ts";
+import { html, escapeHtml, pageStyles, modernistStyles, renderSiteNav, renderMobileChrome, pageTitle, renderIdentityCard, htmlLangTag, pageNameFor } from "./serve-render.ts";
 // gap-webui-dashboard-body-copy-en-zh: the page's BODY copy resolves through serve-i18n.ts's
 // DASHBOARD_LABELS (ROW 5~8) — the same ONE-dictionary seam the nav/page chrome already uses.
 // `dashboardLabelsFor(lang)` is taken ONCE per render (each card takes its own table), never
@@ -24,14 +23,8 @@ export type { DashboardSnapshot, TaskSummary } from "../store/snapshot-store.ts"
 
 import {
   DEFAULT_TIMELINE_HOURS,
-  fanInOutcomeColorToken,
-  formatDurationMs,
-  formatSuiteElapsed,
-  parseTimelineHours,
   renderLiveCard,
-  renderTimelineBarSvg,
   renderTimelineHourLinks,
-  stateColorToken,
   timelineHoursFromRequest,
 } from "./serve-live-cell.ts";
 export {
@@ -54,99 +47,35 @@ export {
   type LiveGanttInterval,
 } from "./serve-live-cell.ts";
 
-// gap-webui-dashboard-tests-card-latest-round-no-live-signal: the card prefers the LIVE running signal
-// (full-suite-state.json state=running, no ledger row yet) over tests.runs[0] (the latest COMPLETED
-// round); labels a gate-blocked round (pass=0/tests=0 by construction) for what it is instead of a bare
-// "pass 0/0". gap-dashboard-cards-layout-and-livecard-swimlane removed the once-added 近N轮 strip; the
-// per-round colour + hover info now lives on the round-number chip in the recent-run list below.
+// ── per-domain dashboard card modules ────────────────────────────────────────────────────────────
+// The card renderers have been extracted one-per-domain out of THIS file
+// (gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domain-card). This module
+// is the PARENT: it imports the cards and re-exports them, so every existing importer (and the
+// serve-handlers barrel) sees a byte-identical public surface. The dependency is one-way — no card
+// module imports serve-dashboard.ts.
+//
+// ⚠️ The modules are SIBLINGS (serve/view/serve-*-card.ts), not serve/view/cards/<domain>.ts as the
+// finding suggested: the AC-916 directory-cycle guard is a graph over DIRECTORIES, so a child dir
+// would close a 2-directory SCC (serve-dashboard imports the card, the card imports serve/view's
+// render/i18n/live-cell primitives). Same constraint the existing leaf serve/view/i18n/lang.ts
+// records. The direction asserted here is the MODULE-level parent→child one, verified by grep.
+import { renderTestsCard } from "./serve-tests-card.ts";
+import { renderSysCard, sparklineSvg } from "./serve-sys-card.ts";
+import { renderMgrCard } from "./serve-mgr-card.ts";
+import { renderTaskCard } from "./serve-task-card.ts";
+import { renderGoalCard, AC_ROLLUP_IN_DOMAIN_STATUSES, isAcRollupCounted } from "./serve-goal-card.ts";
+import { renderFanInCard, renderFanInCardFromRecords, gitReadFailureSummary } from "./serve-fan-in-card.ts";
+// The two policy scalars + reader are still re-exported from THIS module for the /goal Goals-tab
+// rollup and goal-policy tests; the goal card imports the same leaf, never this module.
+import { readGoalPolicy } from "../../core/goal-policy.ts";
+export { renderTestsCard };
+export { renderSysCard, sparklineSvg };
+export { renderMgrCard };
+export { renderTaskCard };
+export { renderGoalCard, AC_ROLLUP_IN_DOMAIN_STATUSES, isAcRollupCounted };
+export { renderFanInCard, renderFanInCardFromRecords, gitReadFailureSummary };
+export { readGoalPolicy } from "../../core/goal-policy.ts";
 
-/** The dashboard testsCard — a self-contained render of the suite state (live-running signal / latest
- *  completed round / recent-rounds strip), factored out for the auto-refresh endpoint. `id="tests-card"`
- *  is the DOM node the auto-refresh script swaps. */
-export function renderTestsCard(
-  tests: TestsResult,
-  suiteRun: CurrentSuiteRun | null,
-  opts: { hours?: number; nowMs?: number; lang?: Lang } = {},
-): string {
-  const L = dashboardLabelsFor(opts.lang);
-  const nowMs = opts.nowMs ?? Date.now();
-  const hours = opts.hours ?? DEFAULT_TIMELINE_HOURS;
-  const latestRun = tests.runs[0] ?? null;
-  const suiteRunning = suiteRun && suiteRun.state === "running" ? suiteRun : null;
-  const gateBlocked = latestRun != null && latestRun.tests === 0 && latestRun.pass === 0 && (latestRun.reason === "gate-failed" || latestRun.gate != null);
-  const statusLine = suiteRunning
-    ? html`<span style="color:var(--color-accent-700)">${escapeHtml(L.running)}</span>`
-    : escapeHtml(latestRun ? (latestRun.state ?? "—") : L.notWired);
-  const elapsed = suiteRunning ? formatSuiteElapsed(suiteRunning.startedAt, Date.now()) : null;
-  const detailLine = suiteRunning
-    ? `${fillLabel(L.suiteRunningElapsed, { elapsed: elapsed ?? "—" })}${suiteRunning.runner ? ` · runner ${escapeHtml(suiteRunning.runner)}` : ""}${suiteRunning.scope ? ` · scope ${escapeHtml(suiteRunning.scope)}` : ""}`
-    : latestRun
-      ? (gateBlocked
-        ? (latestRun.gate
-          ? fillLabel(L.gateNotPassedNamed, { gate: latestRun.gate })
-          : L.gateNotPassedUnnamed)
-        : `pass ${latestRun.pass ?? "—"}/${latestRun.tests ?? "—"}`)
-      : (tests.reason ? escapeHtml(tests.reason) : L.noVerificationRounds);
-  const recentRuns = tests.runs.slice(0, 5);
-  // gap-dashboard-cards-layout-and-livecard-swimlane AC1: the hover-only colour strip is gone — the
-  // default-visible list below already renders the same recentRuns, so the strip was zero information
-  // without a hover. Its per-round colour + hover info now lives on the round-number chip.
-  // gap-dashboard-visual-review-batch-fixes AC4: a default-visible, readable per-round list (round · state
-  // · pass X/Y · duration) below, so a recent result is legible without hover.
-  // gap-dashboard-fanin-panel-and-timeline-bars F: each row ALSO appends its startedAt (via relativeTime)
-  // and buckets — absent fields render NO sub-item (the absent-field contract, never a "—").
-  const recentList = recentRuns.filter((r) => r.state !== "running").map((r) => {
-    const rGateBlocked = r.tests === 0 && r.pass === 0 && (r.reason === "gate-failed" || r.gate != null);
-    const rDetail = rGateBlocked ? fillLabel(L.roundGateNotRun, { gate: r.gate ?? "?" }) : `pass ${r.pass ?? "—"}/${r.tests ?? "—"}`;
-    const rDur = r.durationMs != null ? formatDurationMs(r.durationMs) : "—";
-    const startedMs = r.startedAt != null ? Date.parse(r.startedAt) : NaN;
-    const startedLine = Number.isFinite(startedMs)
-      ? html`<div style="color:var(--color-neutral-700)">${relativeTime(startedMs)}</div>`
-      : "";
-    const bucketsLine = r.buckets != null && r.buckets !== ""
-      ? html`<div style="color:var(--color-neutral-700)">bucket ${escapeHtml(r.buckets)}</div>`
-      : "";
-    return html`<div style="display:flex;flex-direction:column;gap:2px;font-size:0.72rem;line-height:1.4">
-      <div style="display:flex;justify-content:space-between;gap:0.5rem">
-        <span style="flex:none;display:flex;align-items:center;gap:0.35rem">
-          <span title="${escapeHtml(`#${r.round ?? "?"} ${r.state ?? "—"} · ${rDetail}`)}" style="background:var(${stateColorToken(r.state)});color:#fff;padding:1px 6px;border-radius:3px;font-weight:700">#${r.round ?? "?"}</span>
-          <span style="color:var(--color-neutral-700)">${escapeHtml(r.state ?? "—")}</span>
-        </span>
-        <span style="color:var(--color-neutral-700)">${rDetail} · ${rDur}</span>
-      </div>
-      ${startedLine}
-      ${bucketsLine}
-    </div>`;
-  }).join("");
-  // gap-dashboard-fanin-panel-and-timeline-bars G: past-N-hours segmented timeline below the list —
-  // input is the FULL `tests.runs` history (not just the 5-row strip), one segment per round whose
-  // [startedAt, startedAt+durationMs] both parse; colour by state (the card's own ternary).
-  const timelineSegments = tests.runs.map((r) => {
-    const startMs = r.startedAt != null ? Date.parse(r.startedAt) : NaN;
-    const endMs = Number.isFinite(startMs) && r.durationMs != null ? startMs + r.durationMs : NaN;
-    return { startMs, endMs, colorVar: stateColorToken(r.state) };
-  });
-  // gap-dashboard-fanin-timestamp-timeline-anchor 缺陷2 (G): the bar's window end is the card's OWN
-  // last test end time (startedAt + durationMs of the latest round with BOTH parseable), NOT the
-  // wall-clock now — a stalled loop still renders the bar anchored to the most recent real event.
-  // No usable round → fall back to nowMs (never NaN).
-  let windowEndMs: number | null = null;
-  for (const r of tests.runs) {
-    const startMs = r.startedAt != null ? Date.parse(r.startedAt) : NaN;
-    if (!Number.isFinite(startMs) || r.durationMs == null) continue;
-    const endMs = startMs + r.durationMs;
-    if (windowEndMs == null || endMs > windowEndMs) windowEndMs = endMs;
-  }
-  const timelineBar = renderTimelineBarSvg(timelineSegments, hours, windowEndMs ?? nowMs, opts.lang);
-  return html`<div id="tests-card" style="background:var(--color-surface);padding:1rem;display:flex;flex-direction:column;gap:6px">
-    <div style="font-size:0.7rem;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">${escapeHtml(L.tests)}</div>
-    <div style="font-weight:800">${statusLine}</div>
-    <p style="margin:0;font-size:0.8rem;opacity:0.8">${detailLine}</p>
-    ${timelineBar}
-    ${recentList.length > 0 ? html`<div style="display:flex;flex-direction:column;gap:2px">${recentList}</div>` : ""}
-    <a href="/tests" style="font-size:0.8rem;color:var(--color-accent);text-decoration:none;margin-top:auto">${escapeHtml(L.viewTests)}</a>
-  </div>`;
-}
 
 // ── liveCard/testsCard auto-refresh (gap-dashboard-testscard-livecard-auto-refresh) ─────────────────
 //
@@ -196,136 +125,6 @@ export function renderTestsCard(
  *  faster than the backend refresh. */
 export const DASHBOARD_CARD_REFRESH_MS = 30_000;
 
-/** Pure, self-contained renderer for the `#sys-sparkline` SVG inner markup — legend (two colour
- *  swatches + names) + two polylines (cpu_stall / loadavg) + min/max/latest value labels + an optional
- *  loadavg threshold reference line + earliest/latest sample-time (hh:mm) labels.
- *  gap-dashboard-syscard-sparkline-legend-labels: Tufte's sparkline minimum is "pair with the most
- *  recent value, endpoints (min/max) marked" — the prior render was a bare min-max stretch with no
- *  numbers at all, which is why the card read as 「很难观察」.
- *
- *  ⚠️ This function's source is serialized via `Function.prototype.toString()` into the client-side
- *  inline script (see renderDashboardCardRefreshScript). KEEP IT UNTYPED AND SELF-CONTAINED: no
- *  TypeScript type annotations (strip-types would blank them into whitespace) and no closure over
- *  module-level helpers (the browser has none) — pad2/escapeHtml/etc. must NOT be referenced here.
- *  It returns only SVG markup whose text content is hard-coded literals or `String(number)` output,
- *  so no HTML escaping is required. */
-export function sparklineSvg(history, loadThreshold, thresholdLabel) {
-  var W = 300, H = 120, P = 4;
-  var plotTop = 24, plotBottom = 100;
-
-  function pad2(n) { return (n < 10 ? "0" : "") + n; }
-  function hhmm(ms) {
-    var d = new Date(ms);
-    return pad2(d.getHours()) + ":" + pad2(d.getMinutes());
-  }
-  function num(v) { return String(v); }
-  function finite(v) { return typeof v === "number" && isFinite(v); }
-  function xAt(i, n) { return P + (i / (n - 1)) * (W - 2 * P); }
-  function yAt(v, min, max) { return plotBottom - ((v - min) / (max - min)) * (plotBottom - plotTop); }
-
-  // Per-series min/max over the FINITE values only (a null probe draws nothing, never a fake 0).
-  function stats(vals) {
-    var min = Infinity, max = -Infinity, minIdx = -1, maxIdx = -1, latestIdx = -1, j, v;
-    for (j = 0; j < vals.length; j++) {
-      v = vals[j];
-      if (!finite(v)) continue;
-      latestIdx = j;
-      if (v < min) { min = v; minIdx = j; }
-      if (v > max) { max = v; maxIdx = j; }
-    }
-    if (!isFinite(min)) return null;
-    return { min: min, max: max, minIdx: minIdx, maxIdx: maxIdx, latestIdx: latestIdx };
-  }
-  function polyline(vals, scaleMin, scaleMax) {
-    var pts = [], j, v;
-    for (j = 0; j < vals.length; j++) {
-      v = vals[j];
-      if (!finite(v)) continue;
-      pts.push(xAt(j, vals.length).toFixed(1) + "," + yAt(v, scaleMin, scaleMax).toFixed(1));
-    }
-    return pts.join(" ");
-  }
-  function seriesMarkup(vals, s, scaleMin, scaleMax, color, labelOffset) {
-    var m = [];
-    var lx = xAt(s.latestIdx, vals.length);
-    var ly = yAt(vals[s.latestIdx], scaleMin, scaleMax);
-    var minx = xAt(s.minIdx, vals.length), miny = yAt(s.min, scaleMin, scaleMax);
-    var maxx = xAt(s.maxIdx, vals.length), maxy = yAt(s.max, scaleMin, scaleMax);
-    m.push('<polyline class="load-svg-line" style="stroke:var(' + color + ')" points="' + polyline(vals, scaleMin, scaleMax) + '"></polyline>');
-    // latest value — the right-end circle + value text Tufte requires.
-    m.push('<circle cx="' + lx.toFixed(1) + '" cy="' + ly.toFixed(1) + '" r="2.5" fill="var(' + color + ')"></circle>');
-    m.push('<text x="' + (lx - 5).toFixed(1) + '" y="' + (ly - 5 + labelOffset).toFixed(1) + '" font-size="8" fill="var(--color-neutral-600)" text-anchor="end">' + num(vals[s.latestIdx]) + '</text>');
-    // min/max marks — the endpoints/extremes Tufte calls out.
-    m.push('<circle cx="' + minx.toFixed(1) + '" cy="' + miny.toFixed(1) + '" r="1.5" fill="var(' + color + ')"></circle>');
-    m.push('<text x="' + minx.toFixed(1) + '" y="' + (miny - 5 + labelOffset).toFixed(1) + '" font-size="8" fill="var(--color-neutral-600)" text-anchor="middle">' + num(s.min) + '</text>');
-    m.push('<circle cx="' + maxx.toFixed(1) + '" cy="' + maxy.toFixed(1) + '" r="1.5" fill="var(' + color + ')"></circle>');
-    m.push('<text x="' + maxx.toFixed(1) + '" y="' + (maxy - 5 + labelOffset).toFixed(1) + '" font-size="8" fill="var(--color-neutral-600)" text-anchor="middle">' + num(s.max) + '</text>');
-    return m.join("");
-  }
-
-  // Legend — static, rendered even before the first poll so the two series are identifiable at once.
-  // Colors reuse the SAME tokens the two polylines already use (cpu_stall = .load-svg-line default
-  // --color-accent-600, loadavg = --color-positive-700), not a new palette.
-  var out = [];
-  out.push('<rect x="' + P + '" y="7" width="12" height="3" fill="var(--color-accent-600)"></rect>');
-  out.push('<text x="' + (P + 17) + '" y="13" font-size="9" fill="var(--color-neutral-700)">cpu_stall</text>');
-  out.push('<rect x="' + (P + 82) + '" y="7" width="12" height="3" fill="var(--color-positive-700)"></rect>');
-  out.push('<text x="' + (P + 99) + '" y="13" font-size="9" fill="var(--color-neutral-700)">loadavg</text>');
-
-  if (history.length >= 2) {
-    var cpus = [], loads = [], i;
-    for (i = 0; i < history.length; i++) {
-      cpus.push(history[i].cpu);
-      loads.push(history[i].load);
-    }
-    var cpu = stats(cpus);
-    var load = stats(loads);
-
-    if (cpu) {
-      var cpuMin = cpu.min, cpuMax = cpu.max;
-      if (cpuMax === cpuMin) cpuMax = cpuMin + 1;
-      out.push(seriesMarkup(cpus, cpu, cpuMin, cpuMax, "--color-accent-600", 0));
-    }
-    if (load) {
-      // Loadavg keeps its own pure min-max scale — the trend must stay readable even when the overload
-      // threshold (nproc × loadOverFactor, e.g. 32) sits far above the observed loadavg (e.g. ~3).
-      var loadMin = load.min, loadMax = load.max;
-      if (loadMax === loadMin) loadMax = loadMin + 1;
-      out.push(seriesMarkup(loads, load, loadMin, loadMax, "--color-positive-700", 10));
-      // Threshold reference line (loadavg only) — drawn only when loadThreshold is present AND load
-      // data exists (a null threshold draws nothing, never a fabricated default). Clamped to the plot
-      // so a threshold far outside the observed range shows as an edge line rather than crushing the
-      // data into a sliver.
-      if (finite(loadThreshold)) {
-        var ty = yAt(loadThreshold, loadMin, loadMax);
-        var lineY = Math.min(plotBottom, Math.max(plotTop, ty));
-        var labelY = lineY - 3;
-        if (labelY < plotTop + 8) labelY = lineY + 9;
-        out.push('<line class="spark-threshold" x1="' + P + '" x2="' + (W - P) + '" y1="' + lineY.toFixed(1) + '" y2="' + lineY.toFixed(1) + '" stroke="var(--color-neutral-400)" stroke-dasharray="3 3"></line>');
-        // gap-webui-dashboard-body-copy-en-zh: the threshold word comes in as a PARAMETER, not from
-        // a module-level dictionary — this function's source is serialized into the client script
-        // (Function#toString) and the browser has no dictionary to look one up in. The caller passes
-        // an already-resolved template carrying `{value}`; an absent one degrades to the bare number
-        // (never to an English word chosen on the client's behalf).
-        var thrTpl = (thresholdLabel == null) ? "{value}" : String(thresholdLabel);
-        out.push('<text x="' + (W - P) + '" y="' + labelY.toFixed(1) + '" font-size="8" fill="var(--color-neutral-500)" text-anchor="end">' + thrTpl.replace("{value}", num(loadThreshold)) + '</text>');
-      }
-    }
-
-    // Earliest/latest sample time (hh:mm) — history now records ts (sysRaw.ts, the server epoch-ms).
-    var firstTs = null, lastTs = null;
-    for (i = 0; i < history.length; i++) {
-      if (finite(history[i].ts)) { if (firstTs === null) firstTs = history[i].ts; lastTs = history[i].ts; }
-    }
-    if (firstTs !== null && lastTs !== null) {
-      out.push('<text x="' + P + '" y="' + (H - 6) + '" font-size="8" fill="var(--color-neutral-500)">' + hhmm(firstTs) + '</text>');
-      out.push('<text x="' + (W - P) + '" y="' + (H - 6) + '" font-size="8" fill="var(--color-neutral-500)" text-anchor="end">' + hhmm(lastTs) + '</text>');
-    }
-  }
-
-  return out.join("");
-}
-
 /** The inline auto-refresh <script> injected into the dashboard page. Pure — returns a string, so a
  *  unit test can grep it for setInterval/fetch/visibilityState and prove no location.reload (AC1/AC3). */
 export function renderDashboardCardRefreshScript(lang: Lang = DEFAULT_LANG, hours: number = DEFAULT_TIMELINE_HOURS): string {
@@ -343,7 +142,7 @@ export function renderDashboardCardRefreshScript(lang: Lang = DEFAULT_LANG, hour
   var loadThreshold = null;
 
   // The sparkline renderer (legend + two polylines + min/max/latest labels + optional threshold
-  // reference line + time-span labels) is embedded from the shared pure function in serve-dashboard.ts
+  // reference line + time-span labels) is embedded from the shared pure function in serve-sys-card.ts
   // via Function#toString — the browser runs the SAME code the unit tests exercise (no drift).
   var sparklineSvg = ${sparklineSvg.toString()};
 
@@ -399,377 +198,6 @@ export function renderDashboardCardRefreshScript(lang: Lang = DEFAULT_LANG, hour
   });
 })();
 </script>`;
-}
-
-/** The dashboard sysCard — a self-contained render of the system-resource snapshot, extracted so the
- *  auto-refresh JSON endpoint can re-render it (id="sys-card") without the rest of the dashboard.
- *  Carries a `#sys-sparkline` SVG pre-populated with the legend (sparklineSvg([])); the client-side
- *  poll then fills the history lines + labels in-memory (gap-dashboard-visual-review-batch-fixes AC6 —
- *  the SERVER persists nothing). */
-export function renderSysCard(sys: SystemResult, lang: Lang = DEFAULT_LANG): string {
-  const L = dashboardLabelsFor(lang);
-  const sysGo = sys.resourceGate.status === "ok" && sys.processBudget.status === "ok" &&
-    sys.resourceGate.verdict === "GO" && sys.processBudget.verdict === "GO";
-  return html`<div id="sys-card" style="background:var(--color-surface);padding:1rem;display:flex;flex-direction:column;gap:6px">
-    <div style="font-size:0.7rem;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">${escapeHtml(L.sysResources)}</div>
-    <p style="margin:0;font-size:0.8rem;line-height:1.5">cpu_stall ${sys.resourceGate.cpuStallAvg10 != null ? escapeHtml(String(sys.resourceGate.cpuStallAvg10)) : "—"} · loadavg ${sys.resourceGate.loadAvg != null ? escapeHtml(String(sys.resourceGate.loadAvg)) : "—"}</p>
-    <div style="font-weight:800;color:${sysGo ? "var(--color-positive-700)" : "var(--color-accent-800)"}">⇒ ${sysGo ? "GO" : sys.resourceGate.status === "ok" ? "WAIT" : escapeHtml(L.notWired)}</div>
-    <svg id="sys-sparkline" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 120" role="img" aria-label="${escapeHtml(L.sysSparklineAria)}" style="width:100%;height:120px;margin-top:4px">${sparklineSvg([], sys.resourceGate.loadThreshold, L.sparkThreshold)}</svg>
-    <a href="/system" style="font-size:0.8rem;color:var(--color-accent);text-decoration:none;margin-top:auto">${escapeHtml(L.viewSystem)}</a>
-  </div>`;
-}
-
-/** The dashboard mgrCard — a self-contained render of every resident driver kind's alive status
- *  (id="mgr-card"). gap-dashboard-driver-status-card: the retired Manager/Outer/Inner probe is no
- *  longer read here; the card renders all KNOWN_KINDS driver alive status + last-record relative
- *  time from the in-process driver-status reading (readDriverStatus in observation.ts — the kind list
- *  arrives INSIDE the reading array, so this card never needs to know the kind list itself). When a
- *  pid file is absent the row reads 「未运行」 — never a bare undefined/NaN/empty (CLAUDE.md 硬规则
- *  3b/4b). A retired kind (outer) renders 「未运行」 rather than being silently omitted — honest
- *  absence, not a hidden hole (AC7). When the whole reading is absent/empty (dashboard error
- *  fallback / product install without the driver kernel), the card reads 「Driver 状态未接入」 — the
- *  honest empty state, not a fabricated per-kind row. */
-export function renderMgrCard(mgr: ManagerResult, lang: Lang = DEFAULT_LANG): string {
-  const L = dashboardLabelsFor(lang);
-  const rows = mgr.drivers ?? [];
-  return html`<div id="mgr-card" style="background:var(--color-surface);padding:1rem;display:flex;flex-direction:column;gap:6px">
-    <div style="font-size:0.7rem;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Driver</div>
-    ${rows.length > 0 ? rows.map((d) => renderDriverStatusRow(d, lang)).join("") : html`<div style="margin:0;font-size:0.8rem;line-height:1.5">${escapeHtml(L.driverStatusNotWired)}</div>`}
-    <a href="/manager" style="font-size:0.8rem;color:var(--color-accent);text-decoration:none;margin-top:auto">${escapeHtml(L.viewManager)}</a>
-  </div>`;
-}
-
-/** Render one driver kind's alive-status row: `<kind>: <运行中|未运行> · 末条记录 <relativeTime>`.
- *  A dead reading renders 「未运行」, never `undefined`/`NaN`/empty (absent-field contract, hard rules
- *  3b/4b). */
-function renderDriverStatusRow(d: Pick<DriverKindReading, "kind" | "running" | "lastTs">, lang: Lang = DEFAULT_LANG): string {
-  const L = dashboardLabelsFor(lang);
-  const aliveText = d.running === true ? L.running : L.driverNotRunning;
-  const lastMs = d.lastTs ? Date.parse(d.lastTs) : Number.NaN;
-  const lastText = Number.isFinite(lastMs) ? relativeTime(lastMs) : "—";
-  return html`<div style="margin:0;font-size:0.8rem;line-height:1.5"><b>${escapeHtml(d.kind)}</b>: ${escapeHtml(aliveText)} · ${escapeHtml(fillLabel(L.driverLastRecord, { time: lastText }))}</div>`;
-}
-
-/** The dashboard taskCard — a self-contained render of the task-ledger summary (id="task-card"):
- *  status-count bar + per-status mini lists for the three NON-terminal states (ready/todo/needs-human);
- *  done/superseded stay pure counts. Extracted so the auto-refresh endpoint can re-render it.
- *
- *  gap-dashboard-taskcard-multistatus-minitable: the taskCard's single mixed "最近更新（非 done）" list
- *  could not answer "what is currently needs-human?" without a full /tasks?status=… round-trip (48h
- *  access log: 78 cross-status /tasks hits in one hour). Replace it with per-status mini lists for the
- *  three NON-terminal states; N=3, updatedAt descending, still /task/<id> links — grouped in-memory from
- *  the already-fetched task-summary array (no new provider read, no new network round-trip).
- *
- *  gap-dashboard-visual-review-batch-fixes AC3: the per-status group heading is a background pill with
- *  font-weight 700, while each row's task id is font-weight 500 (accent colour dropped) — so the grouping
- *  dimension (which used to be the weakest line) reads stronger than the id. */
-export function renderTaskCard(
-  tasks: TaskSummary[],
-  lang: Lang = DEFAULT_LANG,
-): string {
-  const L = dashboardLabelsFor(lang);
-  const counts = new Map<string, number>();
-  for (const t of tasks) {
-    const s = typeof t.status === "string" ? t.status : "unknown";
-    counts.set(s, (counts.get(s) ?? 0) + 1);
-  }
-  const statuses = [TASK_STATUS.DONE, TASK_STATUS.READY, TASK_STATUS.TODO, TASK_STATUS.NEEDS_HUMAN, TASK_STATUS.SUPERSEDED];
-  const total = tasks.length;
-  const bar = (s: string): string => {
-    const c = counts.get(s) ?? 0;
-    const pct = total > 0 ? (c / total) * 100 : 0;
-    return html`<div style="width:${pct.toFixed(1)}%;background:${s === TASK_STATUS.DONE ? "var(--color-text)" : s === TASK_STATUS.NEEDS_HUMAN ? "var(--color-accent)" : "var(--color-neutral-400)"}" title="${escapeHtml(s)} ${c}"></div>`;
-  };
-  // 人裁定 2026-09-14：3 → 10。三个非终态（ready/todo/needs-human）各自的「最近更新」预览列表原先
-  // 截断在 3 条，对小任务量项目（三态合计常年在个位数）经常静默截断本该完整可见的任务。
-  // 范围明确限定为这一个常量：不引入自适应阈值、不新增「+N 更多」提示——`renderLiveCard` 的
-  // `live.inFlight.slice(0, 3)` 已有该溢出徽标（gap-dashboard-livecard-minilist-overflow-indicator），
-  // 这处不一致是真的、已记录在案，留待以后单独立案，不在本任务内顺带处理。
-  const MINI_LIST_N = 10;
-  const miniStatuses: readonly string[] = [TASK_STATUS.READY, TASK_STATUS.TODO, TASK_STATUS.NEEDS_HUMAN];
-  const miniList = (s: string): string => {
-    const rows = tasks
-      .filter((t) => t.status === s && typeof (t as { updatedAt?: unknown }).updatedAt === "number")
-      .sort((a, b) => ((b as { updatedAt?: unknown }).updatedAt as number) - ((a as { updatedAt?: unknown }).updatedAt as number))
-      .slice(0, MINI_LIST_N);
-    if (rows.length === 0) return "";
-    return html`<div style="border-top:1px solid var(--color-divider);margin-top:2px;padding-top:8px;display:flex;flex-direction:column;gap:6px">
-      <div style="align-self:flex-start;font-size:0.7rem;font-weight:700;color:var(--color-text);background:var(--color-neutral-200);padding:2px 8px;border-radius:999px">${escapeHtml(fillLabel(L.miniListHeader, { status: s, n: MINI_LIST_N }))}</div>
-      ${rows.map((t, i) => {
-        const sep = i > 0 ? "border-top:1px solid var(--color-divider);padding-top:6px;" : "";
-        const updatedAt = (t as { updatedAt?: unknown }).updatedAt as number;
-        return html`<div style="${sep}display:flex;flex-direction:column;gap:2px">
-        <a href="/task/${encodeURIComponent(String(t.id))}" style="color:var(--color-neutral-700);text-decoration:none;font-size:0.75rem;font-weight:500">${escapeHtml(String(t.id))}</a>
-        <div style="color:var(--color-text);font-size:0.75rem">${escapeHtml(String(t.title ?? ""))}</div>
-        <div style="color:var(--color-neutral-700);font-size:0.7rem">${relativeTime(updatedAt)}</div>
-      </div>`;
-      }).join("")}
-    </div>`;
-  };
-
-  return html`<div id="task-card" style="background:var(--color-surface);padding:1rem;display:flex;flex-direction:column;gap:6px">
-    <div style="font-size:0.7rem;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">${escapeHtml(L.taskLedger)}</div>
-    <div style="display:flex;height:14px;width:100%;overflow:hidden">${statuses.map(bar).join("")}</div>
-    <div style="display:flex;gap:0.75rem;font-size:0.75rem;flex-wrap:wrap;color:var(--color-neutral-700)">
-      ${statuses.map((s) => html`<span><b>${counts.get(s) ?? 0}</b> ${escapeHtml(s)}</span>`).join("")}
-    </div>
-    ${miniStatuses.map(miniList).join("")}
-    <a href="/tasks" style="font-size:0.8rem;color:var(--color-accent);text-decoration:none;margin-top:auto">${escapeHtml(L.viewTaskList)}</a>
-  </div>`;
-}
-
-// ── goal card (G8 / AC-179 / gap-dashboard-goal-card-provider-backed) ────────────────────────────
-// The dashboard goalCard — a self-contained render of the ACTIVE GOAL set: per-goal AC progress
-// (AC 达成 x/y), the three-state staleness marker (fresh/stale/NOT-EVALUATED), and the I1′ summary
-// (activeCount / cap). Goal DATA comes through the Provider ABI (`client.goalList()` — see
-// handleDashboard), NEVER a direct goal-store import (AC3): the card derives everything it shows from
-// the `GoalRecord[]` the provider returned, mirroring goal-store's own derived quantities
-// (isGoalAchieved / checkStaleness) without touching the store.
-//
-// The two policy scalars (cap, staleMs) are NOT goal data — they are workspace policy from
-// `.quay/config.yml`'s `goals:` section. ⛔ AC3 forbids importing the STORE here (goal data must
-// come through the ABI), but it does not forbid sharing a LEAF: `core/goal-policy.ts` owns the
-// duration grammar, the default pair and the config read, and BOTH this card and the store import
-// it (gap-routine-semantic-dedup-scan-parse-stale-ms-duplicated-goal-dashboard — the copy that used
-// to live here was byte-identical to the store's and drifted as a "mirror" by construction).
-// `readGoalPolicy` is re-exported below so this module's public surface is unchanged.
-import { DEFAULT_GOAL_CAP, DEFAULT_GOAL_STALE_MS, readGoalPolicy } from "../../core/goal-policy.ts";
-export { readGoalPolicy } from "../../core/goal-policy.ts";
-
-
-/** I3 staleness for ONE active GOAL, DERIVED from its ACs' `evidence.at` max — the SAME derivation
- *  goal-store.checkStaleness uses. Three named states, never a fresh/stale binary: zero ACs (or no
- *  evidence.at anywhere) ⇒ "NOT-EVALUATED" — judging an unevaluated goal "fresh" would record a
- *  never-measured object as healthy (hard rule 3b). */
-function goalStaleness(goalId: string, goals: GoalRecord[], staleMs: number, nowMs: number): "fresh" | "stale" | "NOT-EVALUATED" {
-  let lastProgressAt: number | undefined;
-  for (const ac of goals) {
-    if (String(ac.goal ?? "") !== goalId) continue;
-    const ev = ac.evidence as { at?: unknown } | undefined;
-    if (ev && typeof ev.at === "string") {
-      const t = Date.parse(ev.at);
-      if (!Number.isNaN(t) && (lastProgressAt === undefined || t > lastProgressAt)) lastProgressAt = t;
-    }
-  }
-  if (lastProgressAt === undefined) return "NOT-EVALUATED";
-  return nowMs - lastProgressAt > staleMs ? "stale" : "fresh";
-}
-
-/** gap-dashboard-goal-card-ac-denominator-includes-superseded-retired: which AC records still hang on
- *  their goal's accounting, i.e. belong in the 「AC 达成 x/y」 denominator.
- *
- *  Measured cost (2026-09-16): GOAL-020 carries 10 attached criteria, 3 of them `superseded` ⇒ the
- *  card read 「6/10」 and the reader concluded "4 ACs left" (10−6), when only AC-274 was genuinely
- *  open — the 3 superseded ones were already ruled done-with. The true reading is 「6/7」.
- *
- *  ⛔ NOT a `!== "superseded"` check. `retired` is equally real in this store (7 criterion records at
- *  the time of writing) with the SAME "已退场" semantics; excluding only the status that happened to
- *  trigger the report would leave the identical misreading on every goal carrying a retired AC.
- *
- *  ⛔ This deliberately REPLICATES an existing 口径 rather than inventing one. The canonical in-domain
- *  set is `plugin/scripts/goal-driver.ts` `inScopeAcsOf` = `{active, achieved, needs-human}`, and for
- *  good reasons this display surface must not diverge from:
- *   - `draft` is OUT. A draft AC is a written-down proposal awaiting a HUMAN activation (裁定 3:
- *     激活是人的动作) — it is not yet in force, so it is not outstanding work the goal is judged by.
- *     It is also the ordinary state of a goal's ACs right after birth (the store's own birth path is
- *     `file the AC(s) as draft → create GOAL as draft → flip the GOAL to active` — AC-FIRST since
- *     2026-09-17: the write face refuses a GOAL born into {draft, active} with zero ACs, the full
- *     scope of the invariant AC-217, so the AC that names a not-yet-existing GOAL is what makes the
- *     first write legal). Consequence, accepted
- *     and recorded here rather than left to be discovered: a goal whose ACs are all still draft
- *     renders 「0/0」, the same as a goal with no criteria — telling "3 proposals await a ruling" apart
- *     from "nothing here" is a separate concern with its own carrier (the /goal draft banner), not
- *     something to solve by re-defining the denominator.
- *   - `needs-human` is IN — 人 2026-09-09 裁定 2, precisely because a needs-human AC that is not
- *     counted becomes indistinguishable from a draft one ("既不挡 GOAL 达成、也不计缺口，等于白加一个
- *     状态").
- *  ⚠️ 口径分叉会重演「draft 三头不占」 — the driver's own comment's warning. The card's X/Y must agree
- *  with the mechanism's achievement judgment, otherwise a goal can read 「2/3」 on the dashboard while
- *  the loop already considers it achieved.
- *
- *  An unrecognised/absent status is OUT (positive membership, matching `inScopeAcsOf`'s own
- *  `status === "active" || ...` shape). ⚠️ That means a NEW status added to `GOAL_STATUSES` would
- *  silently default to out-of-domain — the same shape this task exists to fix. The guard is the
- *  exhaustiveness test in `gap-dashboard-goal-card-ac-denominator-includes-superseded-retired.test.mjs`:
- *  every ABI status must be classified explicitly, so adding a 7th forces a decision here. */
-export const AC_ROLLUP_IN_DOMAIN_STATUSES: ReadonlySet<string> = new Set(["active", "achieved", "needs-human"]);
-
-/** Is this record in its goal's AC-达成 accounting (⇒ belongs in the denominator)?
- *  The single source for the rule: the dashboard goal card AND the /goal Goals-tab rollup column both
- *  call it, so the two surfaces cannot drift into different 口径. */
-export function isAcRollupCounted(status: unknown): boolean {
-  return AC_ROLLUP_IN_DOMAIN_STATUSES.has(typeof status === "string" ? status : "");
-}
-
-/** The dashboard goalCard. Pure render over the already-read `goals` array (GOAL + AC records as
- *  returned by `client.goalList()`); `cap`/`staleMs`/`nowMs` are injectable for deterministic tests.
- *  Renders an explicit empty state when there are no ACTIVE goals (AC4: the card shows 空态 rather
- *  than disappearing when a goal-less provider degrades goalList to []). */
-export function renderGoalCard(
-  goals: GoalRecord[],
-  opts: { cap?: number; staleMs?: number; nowMs?: number; lang?: Lang } = {},
-): string {
-  const L = dashboardLabelsFor(opts.lang);
-  const nowMs = opts.nowMs ?? Date.now();
-  const cap = opts.cap ?? DEFAULT_GOAL_CAP;
-  const staleMs = opts.staleMs ?? DEFAULT_GOAL_STALE_MS;
-  const activeGoals = goals.filter((g) => g.kind === "goal" && g.status === "active");
-  const activeCount = activeGoals.length;
-
-  // gap-dashboard-status-tag-badges: the three-state marker was bare inline color text
-  // (color:var(--color-*);font-weight:700) with no background/border, so it blended into the body
-  // copy on scan. The existing .tag soft-badge components (never consumed before) give it a
-  // background + padding. The per-state colors are the SAME calibrated tokens the inline style used
-  // (gap-webui-a11y-focus-ring-and-token-contrast-unvalidated: fresh → positive-700, stale →
-  // accent-800, NOT-EVALUATED → neutral-700 at 5.83:1) — now carried by .tag-positive/.tag-accent/
-  // .tag-neutral rather than inline.
-  const stalenessClass = (s: "fresh" | "stale" | "NOT-EVALUATED"): string =>
-    s === "fresh" ? "tag-positive" : s === "stale" ? "tag-accent" : "tag-neutral";
-
-  const rows = activeGoals.map((g) => {
-    const gid = String(g.id);
-    // Denominator = the goal's ACs that are still IN its accounting, via `isAcRollupCounted`
-    // (`{active, achieved, needs-human}` — the same in-domain 口径 goal-driver's `inScopeAcsOf` uses;
-    // see the predicate's doc for the measured GOAL-020 「6/10」 misreading and for why `draft`
-    // `superseded`/`retired` are out). Both the plain text AND the bar percentage below read this ONE
-    // value, so the 口径 cannot split between them.
-    const acs = goals.filter((r) => String(r.goal ?? "") === gid && isAcRollupCounted(r.status));
-    const achieved = acs.filter((r) => r.status === "achieved").length;
-    const state = goalStaleness(gid, goals, staleMs, nowMs);
-    // gap-dashboard-goal-card-ac-progress-bar: 「AC 达成 x/y」旁加一条 mini 进度条——复用
-    // renderTaskCard bar() 的 `width:{pct}%` 分段条手法，不引入新组件/新依赖。acs.length === 0
-    // 时不渲染进度条（只保留纯文本），避免除零产生 NaN/Infinity 宽度；纯文本读者/无障碍场景仍可读。
-    // 填充色复用既有 token --color-positive-700（同 staleness 的 fresh 态），不引入新十六进制色值。
-    const acBar = acs.length > 0
-      ? html`<div style="height:4px;width:100%;background:var(--color-neutral-200);border-radius:999px;overflow:hidden;margin-top:3px"><div style="width:${((achieved / acs.length) * 100).toFixed(1)}%;height:100%;background:var(--color-positive-700)"></div></div>`
-      : "";
-    return html`<div style="display:flex;flex-direction:column;gap:2px;font-size:0.78rem;line-height:1.4">
-      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:0.5rem;flex-wrap:wrap">
-        <a href="/goal/${encodeURIComponent(gid)}" style="color:var(--color-text);text-decoration:none;flex:none">${escapeHtml(gid)}</a>
-        <span class="tag ${stalenessClass(state)}" style="flex:none">${escapeHtml(state)}</span>
-      </div>
-      <div style="color:var(--color-text);font-size:0.75rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(String(g.title ?? ""))}</div>
-      <div style="color:var(--color-neutral-700)">${escapeHtml(fillLabel(L.acAchieved, { achieved, total: acs.length }))}${acBar}</div>
-    </div>`;
-  }).join("");
-
-  const emptyState = activeGoals.length === 0
-    ? html`<p style="margin:0;font-size:0.8rem;opacity:0.8">${escapeHtml(L.noActiveGoal)}</p>`
-    : "";
-
-  return html`<div id="goal-card" style="background:var(--color-surface);padding:1rem;display:flex;flex-direction:column;gap:6px">
-    <div style="font-size:0.7rem;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">${escapeHtml(L.stageGoals)}</div>
-    <div style="font-weight:800">active ${activeCount} / cap ${cap}</div>
-    ${emptyState}
-    ${rows}
-    <a href="/goal" style="font-size:0.8rem;color:var(--color-accent);text-decoration:none;margin-top:auto">${escapeHtml(L.viewGoals)}</a>
-  </div>`;
-}
-
-/** The dashboard fan-in card — cross-task mechanical fan-in summary (list + segmented bar), added by
- *  gap-dashboard-fanin-panel-and-timeline-bars H. Unlike /task/<id>'s Runs block (filtered by ONE task),
- *  this aggregates EVERY worker-outcome record carrying a mechanical_fan_in result, sorted by
- *  lock-acquire time (desc), reusing renderFanInCell for each row (no second field-join). */
-export function renderFanInCard(
-  root: string | undefined,
-  opts: { hours?: number; nowMs?: number; lang?: Lang } = {},
-): string {
-  const records = root != null ? readWorkerOutcomeRecords(root) : [];
-  return renderFanInCardFromRecords(records, opts);
-}
-
-/** Pure card-body renderer (the AC4/AC5 test seam): list + timeline bar from an already-read records
- *  array, so the sort / null-filter / segment-count logic is unit-testable on a fixed array without a
- *  disk fixture. */
-export function renderFanInCardFromRecords(
-  records: WorkerOutcomeRecord[],
-  opts: { hours?: number; nowMs?: number; lang?: Lang } = {},
-): string {
-  const L = dashboardLabelsFor(opts.lang);
-  const nowMs = opts.nowMs ?? Date.now();
-  const hours = opts.hours ?? DEFAULT_TIMELINE_HOURS;
-  const fanIns = records.filter((r) => r.mechanical_fan_in != null);
-
-  // Sort key (seconds): lockAcquireEpoch, falling back to the carrier's ts. Shared by the list sort
-  // AND the window-end anchor below so both read the SAME "latest" ordering (single source, no drift).
-  const keySec = (r: WorkerOutcomeRecord): number => {
-    const mfi = r.mechanical_fan_in!;
-    return mfi.lockAcquireEpoch != null
-      ? mfi.lockAcquireEpoch
-      : r.ts != null
-        ? Date.parse(r.ts) / 1000
-        : NaN;
-  };
-
-  const rows = fanIns
-    .map((r) => ({ r, key: keySec(r) }))
-    .sort((a, b) => {
-      const an = Number.isFinite(a.key) ? a.key : -Infinity;
-      const bn = Number.isFinite(b.key) ? b.key : -Infinity;
-      return bn - an;
-    })
-    .slice(0, 5)
-    .map(({ r, key }, i) => {
-      // gap-dashboard-fanin-timestamp-timeline-anchor 缺陷1: each row ALSO renders its acquire time
-      // (relativeTime over the sort key, seconds → ms) — the same F-fix idiom testsCard uses.
-      // renderFanInCell never carries a timestamp (it is a /task/<id> cell; that page has its own
-      // time column), so the card adds the sub-row itself. Absent key → no sub-row (absent-field
-      // contract, never a "—").
-      const tsLine = Number.isFinite(key)
-        ? html`<div style="color:var(--color-neutral-700)">${relativeTime(key * 1000)}</div>`
-        : "";
-      return html`<div style="${i > 0 ? "border-top:1px solid var(--color-divider);padding-top:6px;" : ""}display:flex;flex-direction:column;gap:2px;font-size:0.75rem;line-height:1.4">
-        <a href="/task/${encodeURIComponent(r.task ?? "")}" title="${escapeHtml(r.task ?? "")}" style="color:var(--color-text);text-decoration:none;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(r.task ?? "?")}</a>
-        <div style="color:var(--color-neutral-700)">${renderFanInCell(r.task ?? "", r, { showReason: false, layout: "inline" })}</div>
-        ${tsLine}
-      </div>`;
-    });
-  const list = rows.length > 0
-    ? html`<div style="display:flex;flex-direction:column;gap:4px">${rows.join("")}</div>`
-    : html`<p style="margin:0;font-size:0.8rem;opacity:0.8">${escapeHtml(L.noFanInRecords)}</p>`;
-
-  const segments = fanIns.map((r) => {
-    const mfi = r.mechanical_fan_in!;
-    return {
-      startMs: mfi.lockAcquireEpoch != null ? mfi.lockAcquireEpoch * 1000 : NaN,
-      endMs: mfi.lockReleaseEpoch != null ? mfi.lockReleaseEpoch * 1000 : NaN,
-      colorVar: fanInOutcomeColorToken(mfi.outcome),
-    };
-  });
-  // gap-dashboard-fanin-timestamp-timeline-anchor 缺陷2 (H): window end = the latest fan-in's own end
-  // (lockReleaseEpoch, falling back to the same record's lockAcquireEpoch), NOT the wall-clock now.
-  // Same "latest" ordering as the list (keySec). No usable record → fall back to nowMs (never NaN).
-  let windowEndMs: number | null = null;
-  let latestKey = -Infinity;
-  for (const r of fanIns) {
-    const k = keySec(r);
-    if (!Number.isFinite(k) || k <= latestKey) continue;
-    latestKey = k;
-    const mfi = r.mechanical_fan_in!;
-    const endSec = mfi.lockReleaseEpoch ?? mfi.lockAcquireEpoch;
-    if (endSec != null && Number.isFinite(endSec)) windowEndMs = endSec * 1000;
-  }
-  const bar = renderTimelineBarSvg(segments, hours, windowEndMs ?? nowMs, opts.lang);
-
-  return html`<div id="fanin-card" style="background:var(--color-surface);padding:1rem;display:flex;flex-direction:column;gap:6px">
-    <div style="font-size:0.7rem;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Fan-in</div>
-    <p style="margin:0;font-size:0.8rem;opacity:0.8">${escapeHtml(fillLabel(L.recentFanIns, { n: rows.length }))}</p>
-    ${bar}
-    ${list}
-  </div>`;
-}
-
-/**
- * Truncated reason summary for the dashboard's 「最近提交」 git card. Keeps the recognisable
- * 「读失败」 prefix (a fixed literal other subsystems treat as the unreadable-vs-empty discriminator)
- * and appends a bounded, HTML-escaped reason so the specific cause (e.g. a deleted worktree path)
- * is visible rather than collapsed to three characters. gap-git-history-lane-identity-and-row-layout-overlap.
- */
-export function gitReadFailureSummary(reason: string | null | undefined, lang: Lang = DEFAULT_LANG): string {
-  const L = dashboardLabelsFor(lang);
-  const r = String(reason ?? "").replace(/\s+/g, " ").trim();
-  const cap = r.length > 160 ? `${r.slice(0, 157)}…` : r;
-  return cap ? fillLabel(L.gitReadFailedWithReason, { reason: escapeHtml(cap) }) : L.readFailed;
 }
 
 // ── Dashboard card grid (gap-dashboard-grid-autofit-columns-vs-card-count) ───────────────────────

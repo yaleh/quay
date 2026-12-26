@@ -43,10 +43,13 @@
 // is INTERNAL to `dist` too, and it never mutates the caller's array.
 //
 // Consumers: duration-report.ts (re-export) / fan-in-queueing-model.ts (re-export) /
-// defect-latency-pair.ts (re-export, `null` policy) / crystallization-half-life.ts (re-export,
-// `null` policy) / rework-predictors.ts (re-export of `quantile`) / full-suite-runner.ts (index
-// only). `plugin/test/dist-stats-ssot.test.mjs` pins that this is the ONLY declaration for the
-// cluster AND the ONLY place the nearest-rank index math appears.
+// defect-latency-pair.ts (re-export of `percentile` AND `dist`; its per-reading `latencyHours` field
+// keeps the `null` decoding, its AGGREGATE `Dist` carries this file's `NOT_EVALUATED` — finding
+// `dist-empty-sentinel-drift`, runId `semantic-dedup-scan-1798198775097`, closed by deleting that
+// file's private `dist`/`Distribution`) / crystallization-half-life.ts (re-export, `null` policy) /
+// rework-predictors.ts (re-export of `quantile`) / full-suite-runner.ts (index only).
+// `plugin/test/dist-stats-ssot.test.mjs` pins that this is the ONLY declaration for the cluster AND
+// the ONLY place the nearest-rank index math appears.
 
 export const NOT_EVALUATED = "NOT-EVALUATED" as const;
 export type MaybeNum = number | typeof NOT_EVALUATED;

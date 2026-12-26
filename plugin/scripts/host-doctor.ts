@@ -57,6 +57,11 @@ import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-scr
 // `parsePluginList` / `classifyChannel` are the channel enumeration the switch tool owns.
 import { loadConfig, readInstalledPackage, type PackageConfig } from './codebuddy-plugin-package.ts'
 import { classifyChannel, parsePluginList } from './codebuddy-plugin-channel.ts'
+// The directory-name lister is IMPORTED, never re-implemented: this file and host-parity-check.ts
+// carried byte-identical private `dirNames` bodies (finding `dirnames-pair`, routine
+// `semantic-dedup-scan`), and the two judgements they feed — what this MACHINE has installed vs
+// what the REPO ships — must not be able to disagree about what a skills directory contains.
+import { listDirNames } from './fs-walk.ts'
 
 const USAGE = [
   'host-doctor — READ-ONLY machine doctor for the Claude Code / Codex / agy / CodeBuddy quay surfaces',
@@ -140,17 +145,6 @@ function isDir(file: string): boolean {
 
 function expandHome(p: string): string {
   return p.startsWith('~/') ? path.join(HOME, p.slice(2)) : p
-}
-
-function dirNames(dir: string): string[] {
-  try {
-    return fs.readdirSync(dir, { withFileTypes: true })
-      .filter((e) => e.isDirectory() || e.isSymbolicLink())
-      .map((e) => e.name)
-      .sort()
-  } catch {
-    return []
-  }
 }
 
 /** Run a read-only command; returns null when the binary is absent / it cannot be read.
@@ -330,7 +324,7 @@ function doctorClaude(): HostReport {
   // Installed skills + MCP entry of the user-scope package.
   const installPath = userEntry?.installPath ? String(userEntry.installPath) : null
   if (installPath && isDir(installPath)) {
-    const skills = dirNames(path.join(installPath, 'skills'))
+    const skills = listDirNames(path.join(installPath, 'skills'))
     readings.installedSkills = skills
     const want = allSkillNames().sort()
     const missing = want.filter((s) => !skills.includes(s))
@@ -402,7 +396,7 @@ function doctorCodex(): HostReport {
     checks.push({ name: 'codex.installedPackage', state: 'not-evaluated', detail: `no installed package at ${pluginDir}` })
   } else {
     checks.push({ name: 'codex.installedPackage', state: 'passed', detail: `quay ${manifest.version} at ${pluginDir}` })
-    const skills = dirNames(path.join(pluginDir, 'skills'))
+    const skills = listDirNames(path.join(pluginDir, 'skills'))
     const want = portableNames().map(packageName).sort()
     const missing = want.filter((s) => !skills.includes(s))
     const extra = skills.filter((s) => !want.includes(s))
@@ -679,8 +673,8 @@ function doctorAgy(): HostReport {
   // into "agy is installed and its package is incomplete" — a failure manufactured by an absent
   // input, and the reason a host with no agy install could never reach exit 3 (hard rule 3b; the
   // Claude/Codex siblings already report a missing install as not-evaluated).
-  const pluginSkills = dirNames(path.join(HOME, '.gemini', 'config', 'plugins', 'quay', 'skills'))
-  const workspaceSkills = dirNames(path.join(WORKSPACE, '.agents', 'skills'))
+  const pluginSkills = listDirNames(path.join(HOME, '.gemini', 'config', 'plugins', 'quay', 'skills'))
+  const workspaceSkills = listDirNames(path.join(WORKSPACE, '.agents', 'skills'))
   readings.pluginSkills = pluginSkills
   readings.workspaceSkills = workspaceSkills
   // ⛔ agy's package uses the CANONICAL skill directory names: its strict validator rejects a

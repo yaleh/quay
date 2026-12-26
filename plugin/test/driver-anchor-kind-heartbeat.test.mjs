@@ -393,3 +393,77 @@ test("AC1 前置 — kindSilenceMs(): 未设置/空串走 2h 缺省（⛔ 不是
   assert.equal(kindSilenceMs({ QUAY_ANCHOR_KIND_SILENCE_MS: "abc" }), KIND_SILENCE_MS_DEFAULT, "读不懂 ⇒ 缺省（⛔ 不落 0）");
   assert.equal(kindSilenceMs({ QUAY_ANCHOR_KIND_SILENCE_MS: "-5" }), KIND_SILENCE_MS_DEFAULT, "负数 ⇒ 缺省（⛔ -5 不是「关闭」）");
 });
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// gap-meta-lastroundtsinfile：一条 round 记录可以远大于任何固定尾窗
+// ══════════════════════════════════════════════════════════════════════════════════════════════════
+// 现场（任务 Finding，meta-driver 机械采集 2026-12-22T16:33:36Z）：`lastRoundTsInFile` 只从 EOF 读
+// 16/256 KiB，而 `goal` 的 round 记录带上 criterion-worktree/criteria/gaps 载荷，**单行生产实测
+// 6.7 MB** ⇒ 尾窗里没有一整行能解析，`lastTsMs` 恒 null，`kindHeartbeat` 落
+// `not-evaluated:no-heartbeat-record`：一个刚写完载体、只是处在两轮之间的活 driver 与死 driver 同形
+// （`drivers.goal.running=false`）。判据必须是「末条记录整条读出来」，⛔ 不是把尾窗调大一点。
+//
+// 本组三臂（各自可取假）：
+//   A 末条是 8 MiB 的 round 记录 ⇒ 读到**它**的 ts（旧实现：null）；
+//   B 末条是不带 ts 的 8 MiB 判词记录（第二写者形态）⇒ 跳过它、读到**前一条** round 的 ts；
+//   C 负控制：`ts` 只作为 payload 里的字符串出现（⛔ 不是顶层字段）⇒ 不得被当成心跳
+//     （防「用正则从大记录里捞第一个 ts」那种实现蒙混过关）。
+const BIG_BYTES = 8 * 1024 * 1024;
+
+function bigRecord(obj, bytes) {
+  const base = { ...obj, padding: "" };
+  const pad = bytes - Buffer.byteLength(JSON.stringify(base));
+  assert.ok(pad > 0, "夹具：目标记录长度必须为正");
+  return JSON.stringify({ ...obj, padding: "x".repeat(pad) });
+}
+
+test("gap-meta-lastroundtsinfile — 末条 round 记录是 8 MiB 单行时仍读到它的 ts（⛔ 不落 no-heartbeat-record）", (t) => {
+  const root = makeRoot("bigrecord-a");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const carrier = path.join(root, ".quay", CARRIER);
+  const oldTs = "2026-12-22T15:00:00.000Z";
+  const ts = "2026-12-22T16:54:00.877Z";
+  const bigLine = bigRecord({ round: 2, ts }, BIG_BYTES);
+  assert.ok(bigLine.length > 4 * 256 * 1024, `夹具正控制：末条记录必须远大于旧 256 KiB 尾窗（实际 ${bigLine.length} B）`);
+  fs.writeFileSync(carrier, JSON.stringify({ round: 1, ts: oldTs }) + "\n" + bigLine + "\n", "utf8");
+
+  const probe = roundHeartbeatProbe(root, KIND);
+  assert.deepEqual(probe.present, [CARRIER], "夹具：载体在盘上");
+  assert.equal(probe.lastTsMs, Date.parse(ts), `必须读到末条记录（8 MiB 单行）的 ts，实际 ${probe.lastTsMs}`);
+  // 经同一读数出去也不得落「没有心跳记录」这个第三态。
+  const h = kindHeartbeat(root, KIND, { limitMs: LIMIT_MS });
+  assert.notEqual(h.reason, "no-heartbeat-record", "末条记录读得到 ⇒ ⛔ 不得报 no-heartbeat-record");
+  assert.equal(h.lastProgressAt, new Date(Date.parse(ts)).toISOString(), "lastProgressAt 必须是末条记录的 ts");
+});
+
+test("gap-meta-lastroundtsinfile — 末条是不带 ts 的 8 MiB 判词记录 ⇒ 跳过它，读到前一条 round 的 ts", (t) => {
+  const root = makeRoot("bigrecord-b");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const carrier = path.join(root, ".quay", CARRIER);
+  const ts = "2026-12-22T16:00:00.000Z";
+  fs.writeFileSync(
+    carrier,
+    JSON.stringify({ round: 1, ts }) + "\n" + bigRecord({ round: -1, judgedAt: ts, state: "verified" }, BIG_BYTES) + "\n",
+    "utf8",
+  );
+
+  const probe = roundHeartbeatProbe(root, KIND);
+  assert.equal(probe.lastTsMs, Date.parse(ts), "跳过 8 MiB 的无 ts 判词记录后，必须读到前一条 round 的 ts");
+});
+
+test("gap-meta-lastroundtsinfile — 负控制：ts 只在 payload 字符串里、不是顶层字段 ⇒ 不得当成心跳", (t) => {
+  const root = makeRoot("bigrecord-c");
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const carrier = path.join(root, ".quay", CARRIER);
+  fs.writeFileSync(
+    carrier,
+    bigRecord({ round: 2, payload: { ts: "2026-12-22T16:54:00.877Z" } }, BIG_BYTES) + "\n",
+    "utf8",
+  );
+
+  const probe = roundHeartbeatProbe(root, KIND);
+  assert.equal(probe.lastTsMs, null, "嵌套 payload 里的 ts ⛔ 不得被当成 round 心跳（⛔ 不靠正则捞字符串）");
+  const h = kindHeartbeat(root, KIND, { limitMs: LIMIT_MS });
+  assert.equal(h.reason, "no-heartbeat-record", "没有任何顶层 ts 记录 ⇒ 具名第三态");
+});
+

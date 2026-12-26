@@ -75,7 +75,7 @@ import { helpExit, isDirectEntry, flagValue } from "./gate-script-base.ts";
 // `lineAt` was this file's own copy of the 1-based newline counter — same body as eleven others
 // (semantic-dedup-scan `lineof-lineat`); the family lives once in source-text-lib.ts under ONE name.
 import { lineOf } from "./source-text-lib.ts";
-import { baselinePath, checkBaselineShrinkOnly } from "./ratchet-baseline.ts";
+import { baselinePath, checkBaselineShrinkOnly, judgeRatchet } from "./ratchet-baseline.ts";
 // Its own private `defaultRoot()` — "up exactly two levels from the script dir" — was one of the
 // THREE byte-identical bodies filed by the semantic-dedup-scan routine as
 // `defaultroot-byte-identical-quad` (runId `semantic-dedup-scan-1792033478766`). `repoRoot` is the
@@ -763,20 +763,15 @@ export function judge(
   worktreeBaseline: Baseline | null,
   headBaseline: Baseline | null,
 ): RatchetVerdict {
-  const counts = countsOf(reading);
-  const over = BASELINE_AXES.filter((k) => counts[k] > baseline[k]);
-  const shrink = checkBaselineShrinkOnly(worktreeBaseline, headBaseline, BASELINE_AXES);
+  const core = judgeRatchet(countsOf(reading), baseline, worktreeBaseline, headBaseline, BASELINE_AXES);
   const kernelBlocked = reading.kernelChecked && reading.kernelViolations.length > 0;
   const retiredShimsBlocked = reading.retiredShimHits.length > 0;
   // A collected hit is RED regardless of coverage: the provider file that produced it is itself
   // evidence the axis has an input.
   const gateLayerBlocked = reading.gateLayerViolations.length > 0;
   return {
-    ok: over.length === 0 && shrink.raised.length === 0 && !kernelBlocked && !retiredShimsBlocked && !gateLayerBlocked,
-    over,
-    baselineRaised: shrink.raised,
-    headBaseline,
-    bootstrap: shrink.bootstrap,
+    ...core,
+    ok: core.ok && !kernelBlocked && !retiredShimsBlocked && !gateLayerBlocked,
     kernelBlocked,
     retiredShimsBlocked,
     gateLayerBlocked,

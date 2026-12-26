@@ -550,6 +550,11 @@ const STORE_ONLY_WRITE_FLAGS = [
   // env/default bound while the caller believes it declared one (hard rule 3b — a silently dropped
   // declaration is indistinguishable from a kept one going out, and only shows up as a timeout).
   "timeout-ms",
+  // gap-meta-derivependingadjudication — the draft GOAL's durable link to the goal it decides. Same
+  // structural reason as `phase`/`timeout-ms`: the ABI `goal_write` view-model carries no such field,
+  // so the ABI route would DROP `--subject-goal` silently and the draft would look linkless — i.e.
+  // "already filed" would read as "never filed" all over again (硬规则 3b).
+  "subject-goal",
 ] as const;
 
 /** The goal store's CLI verbs — store-level BY NATURE: they have no Provider ABI counterpart at all

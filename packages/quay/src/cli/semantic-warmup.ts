@@ -57,11 +57,16 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import type { CliCtx } from "./context.ts";
 import { resolvePluginScriptExec } from "../core/plugin-root.ts";
+import { pidAlive } from "../kernel/pid-alive.ts";
 import {
   CANONICALIZATION_VERSION,
   EXTRACTION_CONTRACT_VERSION,
 } from "../semantic/section-contract.ts";
-import { MODEL_NAMESPACE_UNASSIGNED, type TaskLike } from "../semantic/semantic-fingerprint.ts";
+import {
+  DEFAULT_CANONICAL_SERVED_MODEL,
+  parseCanonicalServedModel,
+} from "../semantic/canonical-namespace.ts";
+import { type TaskLike } from "../semantic/semantic-fingerprint.ts";
 import type { SemanticJobProvenance } from "../core/profile-roles.ts";
 import {
   applyExtraction,
@@ -127,6 +132,13 @@ import {
   type WarmupUsage,
 } from "../core/semantic-warmup-carriers.ts";
 export * from "../core/semantic-warmup-carriers.ts";
+// ── the provider-ABI workspace reader lives in `semantic/` (routine `architecture-analysis`
+//    finding `dup-semantic-warmup-coordinator-forked-helpers`): the host-level coordinator
+//    (`plugin/scripts/semantic-warmup-coordinator.ts`) reads workspaces through the SAME body, so
+//    the ONE definition must sit in the product layer both surfaces import. The types are
+//    re-exported so this module's import surface is unchanged.
+import { readWorkspaceViaProvider, type ProjectsWorkspaceRead, type ProjectsWorkspaceReader } from "../workspace-read.ts";
+export type { ProjectsWorkspaceRead, ProjectsWorkspaceReader } from "../workspace-read.ts";
 
 // ── names, carriers, defaults ───────────────────────────────────────────────────────────────────
 
@@ -208,7 +220,7 @@ function scanCountsOf(scan: ScanCounts, eligible: number): WarmupSnapshotCounts 
 export function planWarmup(opts: WarmupPlanOptions): WarmupPlanDocument {
   const now = opts.now ?? (() => new Date());
   const contract: WarmupContract = {
-    servedModel: opts.servedModel ?? MODEL_NAMESPACE_UNASSIGNED,
+    servedModel: opts.servedModel ?? DEFAULT_CANONICAL_SERVED_MODEL,
     extractionContract: EXTRACTION_CONTRACT_VERSION,
     promptSchema: TASK_SEMANTIC_PROMPT_SCHEMA,
     canonicalizationVersion: CANONICALIZATION_VERSION,
@@ -275,7 +287,7 @@ export function createWarmupRun(opts: CreateWarmupRunOptions): CreatedWarmupRun 
   const createdAt = now().toISOString();
   const runId = opts.runId ?? `wsw-${now().getTime()}-${Math.random().toString(36).slice(2, 8)}`;
   const contract: WarmupContract = {
-    servedModel: opts.servedModel ?? MODEL_NAMESPACE_UNASSIGNED,
+    servedModel: opts.servedModel ?? DEFAULT_CANONICAL_SERVED_MODEL,
     extractionContract: EXTRACTION_CONTRACT_VERSION,
     promptSchema: TASK_SEMANTIC_PROMPT_SCHEMA,
     canonicalizationVersion: CANONICALIZATION_VERSION,
@@ -390,15 +402,9 @@ function addUsage(target: WarmupUsage, add: WarmupCallUsage): void {
   target.costUsd = sum(target.costUsd, add.costUsd);
 }
 
-function isPidAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
+// The pid liveness probe is the kernel leaf (routine `architecture-analysis` finding
+// `dup-semantic-warmup-coordinator-forked-helpers`): this module's local `isPidAlive` was a forked
+// copy of it (EPERM must read as ALIVE — see `kernel/pid-alive.ts`).
 
 /** The next batch window in the FROZEN order: start AFTER the cursor, wrap, skip settled, take at
  *  most `batchSize × maxConcurrency` identities. Because the cursor advances and the order is
@@ -452,7 +458,7 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
 
   // ── the single-drain guard: a LIVE runner for this run is a refusal, reported by name ────────
   const priorPid = read.run.runner?.pid ?? null;
-  if (priorPid !== null && priorPid !== process.pid && isPidAlive(priorPid)) {
+  if (priorPid !== null && priorPid !== process.pid && pidAlive(priorPid)) {
     return {
       evaluated: true,
       state: "running",
@@ -936,7 +942,7 @@ export function warmupStatus(root: string, runId: string, opts: { now?: () => Da
       batchSize: run.config.batchSize,
       maxConcurrency: run.config.maxConcurrency,
       cursor: run.cursor,
-      runner: { ...run.runner, alive: run.runner.pid !== null && isPidAlive(run.runner.pid) },
+      runner: { ...run.runner, alive: run.runner.pid !== null && pidAlive(run.runner.pid) },
       coverage: { complete: run.state === "completed" && completed === total && failedItems.length === 0, reasons },
       evaluated: true,
       reason: null,
@@ -1265,12 +1271,18 @@ interface WorkspaceWarmupDeclaration {
 
 async function readWorkspaceDeclaration(root: string): Promise<WorkspaceWarmupDeclaration> {
   const { loadConfig } = await import("../config.ts");
-  let cfg: { config: Record<string, unknown> };
+  let cfg: { config: Record<string, unknown>; configPath?: string };
   try {
-    cfg = loadConfig(root) as unknown as { config: Record<string, unknown> };
+    cfg = loadConfig(root) as unknown as { config: Record<string, unknown>; configPath?: string };
   } catch (e) {
     return { servedModel: null, maxConcurrency: null, error: (e as Error).message };
   }
+  // The served model is read by the ONE canonical reader (task gap-semantic-report-namespace-
+  // alignment) — this module must not spell the key/default a second time. A present-but-invalid
+  // value keeps its named error, which `canonicalizeProjects` turns into an `invalid-workspace-
+  // config` row rather than silently defaulting.
+  const canonical = parseCanonicalServedModel(cfg.config, cfg.configPath);
+  if (canonical.error !== null) return { servedModel: null, maxConcurrency: null, error: canonical.error };
   const loop = (cfg.config as Record<string, unknown>)["loop"];
   const section = loop && typeof loop === "object" ? (loop as Record<string, unknown>)["semantic_warmup"] : undefined;
   if (section === undefined || section === null) return { servedModel: null, maxConcurrency: null, error: null };
@@ -1278,13 +1290,13 @@ async function readWorkspaceDeclaration(root: string): Promise<WorkspaceWarmupDe
     return { servedModel: null, maxConcurrency: null, error: "`loop.semantic_warmup` must be a mapping" };
   }
   const rec = section as Record<string, unknown>;
-  const model = rec["served_model"];
-  if (model !== undefined && (typeof model !== "string" || model.trim() === "")) {
-    return { servedModel: null, maxConcurrency: null, error: "`loop.semantic_warmup.served_model` must be a non-empty string" };
-  }
   const concurrency = positiveIntField(rec["max_concurrency"], "loop.semantic_warmup.max_concurrency");
   if (concurrency.error) return { servedModel: null, maxConcurrency: null, error: concurrency.error };
-  return { servedModel: typeof model === "string" ? model.trim() : null, maxConcurrency: concurrency.value, error: null };
+  return {
+    servedModel: canonical.source === "declared" ? canonical.servedModel : null,
+    maxConcurrency: concurrency.value,
+    error: null,
+  };
 }
 
 /**
@@ -1384,7 +1396,7 @@ export async function canonicalizeProjectsManifest(
       continue;
     }
     const manifestEntry = document.entries.find((e) => e.index === rec.index);
-    const servedModel = manifestEntry?.servedModel ?? decl.servedModel ?? MODEL_NAMESPACE_UNASSIGNED;
+    const servedModel = manifestEntry?.servedModel ?? decl.servedModel ?? DEFAULT_CANONICAL_SERVED_MODEL;
     const modelSource: CanonicalProjectsWorkspace["modelSource"] = manifestEntry?.servedModel ? "manifest" : decl.servedModel ? "workspace-config" : "unassigned";
     const requested = manifestEntry?.maxConcurrency ?? decl.maxConcurrency ?? DEFAULT_WARMUP_MAX_CONCURRENCY;
     const concurrencySource: CanonicalProjectsWorkspace["concurrencySource"] = manifestEntry?.maxConcurrency ? "manifest" : decl.maxConcurrency ? "workspace-config" : "default";
@@ -1455,38 +1467,8 @@ export async function canonicalizeProjectsManifest(
 }
 
 // ── the plan (ZERO model calls, ZERO writes) ─────────────────────────────────────────────────
-export interface ProjectsWorkspaceRead {
-  ok: boolean;
-  tasks: TaskLike[];
-  provider: string | null;
-  reason: string | null;
-}
-
-export type ProjectsWorkspaceReader = (ws: { name: string; rootGiven: string; realRoot: string }) => Promise<ProjectsWorkspaceRead>;
-
-/**
- * The PRODUCTION reader: each workspace's OWN provider, through the Provider ABI this product is
- * written against. ⛔ The coordinator never reads another workspace's `tasks/*.md` directly —
- * a GitHub-backed project would then read as 「zero sections」 (硬规则 3b: a read failure must not
- * look like an empty backlog).
- */
-async function readWorkspaceViaProvider(ws: { name: string; rootGiven: string; realRoot: string }): Promise<ProjectsWorkspaceRead> {
-  const { loadConfig } = await import("../config.ts");
-  const { connectResolvedProvider } = await import("../provider-connect.ts");
-  const { readTaskSnapshot } = await import("../semantic/report-plan.ts");
-  let client: { close: () => Promise<void> } | null = null;
-  try {
-    const cfg = loadConfig(ws.realRoot);
-    const conn = await connectResolvedProvider(cfg, undefined);
-    client = conn.client as unknown as { close: () => Promise<void> };
-    const snapshot = await readTaskSnapshot(conn.client);
-    return { ok: true, tasks: snapshot.tasks as TaskLike[], provider: (conn.provider as { id?: string } | null)?.id ?? null, reason: null };
-  } catch (e) {
-    return { ok: false, tasks: [], provider: null, reason: (e as Error).message };
-  } finally {
-    try { await client?.close(); } catch { /* already closed / never opened */ }
-  }
-}
+// `ProjectsWorkspaceRead` / `ProjectsWorkspaceReader` / `readWorkspaceViaProvider` are imported
+// above from `../workspace-read.ts` (ONE body, shared with the host-level coordinator).
 
 export interface ProjectsPlanWorkspaceRow {
   index: number;
@@ -1966,7 +1948,7 @@ export function warmupProjectsStatus(hostRoot: string, runId: string, opts: { no
       refusals: run.refusals,
       verdict: { complete, incomplete, failed, notEvaluated: notEvaluatedNames },
       coordinatorSummary: run.summary,
-      runner: { ...run.runner, alive: run.runner.pid !== null && isPidAlive(run.runner.pid) },
+      runner: { ...run.runner, alive: run.runner.pid !== null && pidAlive(run.runner.pid) },
       complete: allComplete,
       evaluated: true,
       reason: null,
@@ -2381,7 +2363,7 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
   if (batch.error) { io.err(`quay semantic warmup: ${batch.error}\n`); process.exitCode = 2; return; }
   const concurrency = positiveInt(flags["max-concurrency"], "max-concurrency");
   if (concurrency.error) { io.err(`quay semantic warmup: ${concurrency.error}\n`); process.exitCode = 2; return; }
-  const servedModel = typeof flags["served-model"] === "string" && flags["served-model"].trim() !== "" ? flags["served-model"].trim() : undefined;
+  const explicitServedModel = typeof flags["served-model"] === "string" && flags["served-model"].trim() !== "" ? flags["served-model"].trim() : undefined;
 
   if (verb === "plan" || verb === "start") {
     // The task read goes through the ONE Provider ABI path (`report plan` uses the same reader),
@@ -2396,6 +2378,14 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
         const snapshot = await readTaskSnapshot(client);
         const root = cfg.workspaceRoot;
         if (!root) { failed = "the resolved workspace has no root path"; return; }
+        // `--served-model` absent ⇒ the workspace's ONE canonical declaration (not a private
+        // literal): the warmup drain must write the namespace the routine and report run read.
+        const canonical = parseCanonicalServedModel(cfg.config, cfg.configPath);
+        if (canonical.error !== null && explicitServedModel === undefined) {
+          failed = canonical.error;
+          return;
+        }
+        const servedModel = explicitServedModel ?? canonical.servedModel;
         if (verb === "plan") {
           document = planWarmup({ root, tasks: snapshot.tasks, servedModel, batchSize: batch.value ?? undefined, snapshotSource: provider?.id ?? undefined });
           return;

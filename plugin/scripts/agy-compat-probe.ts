@@ -57,7 +57,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { parseArgs as baseParseArgs, stringFlag } from './gate-script-base.ts';
+import { stringFlag } from './gate-script-base.ts';
+import { parseProbeArgs } from './probe-args-prelude.ts';
 
 const SKILL_NAME = 'quay-task-operator';
 const CONTROL_SKILL_NAME = 'agy-compat-control';
@@ -153,12 +154,10 @@ interface Args {
 
 function parseArgs(argv: string[]): Args {
   const repoRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', '..');
-  const parsed = baseParseArgs(['node', 'agy-compat-probe', ...argv], {
-    minArgs: 0,
+  const { flags, timeoutSec } = parseProbeArgs(argv, {
+    program: 'agy-compat-probe',
     usage: '[--json] [--workspace <dir>] [--agy <path>] [--no-live] [--timeout <seconds>]',
-    help: 'return',
-    errors: 'return',
-    unknown: 'reject',
+    usageText,
     flags: {
       json: { type: 'boolean' },
       'no-live': { type: 'boolean' },
@@ -166,34 +165,23 @@ function parseArgs(argv: string[]): Args {
       agy: { type: 'string' },
       timeout: { type: 'string' },
     },
+    defaultTimeoutSec: 120,
   });
-  if (parsed.help) {
-    printUsage();
-    process.exit(0);
-  }
-  const usageError = parsed.error?.replace(/^unknown argument: /, 'unknown argument ')
-    ?? (parsed.args.length > 0 ? `unknown argument ${parsed.args[0]}` : undefined);
-  if (usageError) {
-    process.stderr.write(`agy-compat-probe: ${usageError}\n`);
-    printUsage();
-    process.exit(2);
-  }
-  const workspace = stringFlag(parsed.flags, 'workspace');
-  const agyPath = stringFlag(parsed.flags, 'agy');
-  const timeout = stringFlag(parsed.flags, 'timeout');
+  const workspace = stringFlag(flags, 'workspace');
+  const agyPath = stringFlag(flags, 'agy');
   return {
-    json: parsed.flags.json === true,
+    json: flags.json === true,
     workspace: workspace === undefined ? repoRoot : path.resolve(workspace),
     agyPath: agyPath ? agyPath : 'agy',
-    live: parsed.flags['no-live'] !== true,
-    timeoutSec: timeout ? Number(timeout) : 120,
+    live: flags['no-live'] !== true,
+    timeoutSec,
   };
 }
 
-function printUsage(): void {
-  process.stdout.write(
+function usageText(): string {
+  return (
     'Usage: node --experimental-strip-types plugin/scripts/agy-compat-probe.ts [--json] [--workspace <dir>] [--agy <path>] [--no-live] [--timeout <seconds>]\n' +
-      '  Exit: 0 compatible · 1 incompatible · 3 not-evaluated (agy missing / no reading obtained)\n',
+    '  Exit: 0 compatible · 1 incompatible · 3 not-evaluated (agy missing / no reading obtained)\n'
   );
 }
 

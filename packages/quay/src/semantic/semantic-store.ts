@@ -28,9 +28,9 @@
 // leaves a `.tmp-…` file behind; `rebuildIndex()` IGNORES those by name and reports how many it saw,
 // so the debris is visible (`ignoredTemporary`) rather than mistaken for an object.
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { sha256Hex } from "../kernel/sha256.ts";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import {
   CANONICALIZATION_VERSION,
@@ -50,9 +50,9 @@ export const SEMANTIC_CACHE_LAYOUT = {
 const OBJECT_ID_RE = /^sha256:[a-f0-9]{64}$/;
 const FILE_RE = /^([a-f0-9]{64})\.json$/;
 
-function sha256Hex(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
-}
+/** `objectId` is the kernel leaf's `sha256Hex` (`kernel/sha256.ts`) — the same binding
+ *  `semantic-fingerprint.ts` and the report carriers use. This module used to declare its own
+ *  copy (finding `sha256hex-triplication`); it must not again. */
 
 /** `sha256:<hex>` → `<hex>` (the on-disk file stem). A malformed id is a hard error: silently
  *  sanitizing it would let a bad id read or write a different file than it names. */

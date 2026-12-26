@@ -42,7 +42,7 @@ const {
   MODEL_NAMESPACE_UNASSIGNED,
 } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { createSemanticStore, SEMANTIC_CACHE_LAYOUT } = await import(mod("packages/quay/src/semantic/semantic-store.ts"));
-const { reportFilePath } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { reportFilePath } = await import(mod("packages/quay/src/report/run-store/layout.ts"));
 const { snapshotFilePath } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
 
 const nativeProviderDir = path.join(REPO_ROOT, "packages", "quay-native", "bin");

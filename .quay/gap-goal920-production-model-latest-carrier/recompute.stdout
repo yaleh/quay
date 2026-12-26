@@ -1,0 +1,10 @@
+AC1 dep run rep-20261221T150526Z-9937f0: phase="succeeded" synthesis.source="model" modelCalls[]=51 ok=30 usage.actual=10600805
+AC2 latest.runId="rep-20261221T150526Z-9937f0" report.modelSynthesis.source="model" modelSynthesis.modelCalls=45 servedModel="v4.1flash" usage.actual=10600805 usage.unavailable=false
+AC4 deterministic run rep-20261221T174022Z-1e449d: phase="succeeded" latestPromotion.moved=false reasons=5 latest.json sha256 before=43d78ae651aa0fef98b7ea5b75d27b3b968e43958b3af6709b387ff5fa7cf004 after=43d78ae651aa0fef98b7ea5b75d27b3b968e43958b3af6709b387ff5fa7cf004 bytes before=303 after=303
+AC4   reason: modelSynthesis.source="deterministic" — only a real Claude map/reduce may hold the formal latest
+AC4   reason: modelSynthesis.modelCalls=0 — zero launcher calls is a deterministic report
+AC4   reason: modelSynthesis.servedModel=null — the launcher reported no served model
+AC4   reason: usage.unavailable=true — an unmeasured run cannot be the formal latest
+AC4   reason: usage.actual=null is not a finite number — no actual token reading exists
+AC5 carrier: model run "rep-20261221T150526Z-9937f0" evaluated=true delivery.latestPointer=true | deterministic run "rep-20261221T174022Z-1e449d" evaluated=true delivery.latestPointer=false
+RECOMPUTE OK — AC1/AC2/AC4/AC5 reproduced from the production carriers.

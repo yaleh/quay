@@ -1,0 +1,10 @@
+# AC4 AFTER — production latest.json (captured 2026-12-21T17:40:33Z after deterministic refresh)
+sha256=43d78ae651aa0fef98b7ea5b75d27b3b968e43958b3af6709b387ff5fa7cf004
+bytes=303
+{
+  "schema": "quay-report-latest/v1",
+  "runId": "rep-20261221T150526Z-9937f0",
+  "reportId": "report:6da8d0d6cf70b96fe19fff3560cbace7b44276eb7c280f7a3507688711e64fea",
+  "snapshotId": "snap:e39305cbdcc47b86146a9190807bcaf8d275d200e1658210c5474fbaf7af7ecc",
+  "updatedAt": "2026-12-21T16:27:05.000Z"
+}

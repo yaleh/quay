@@ -220,10 +220,32 @@ function emptyUsage(): ReportModelUsage {
   return { actualTokens: null, inputTokens: null, outputTokens: null, cacheReadInputTokens: null, cacheCreationInputTokens: null, costUsd: null, source: "none" };
 }
 
+/** The stream's JSON event objects, in emission order. ONE reader for both consumers (this host's
+ *  own answer parse and `task-semantic-routine.ts#readModelStream`): a second line-splitting copy
+ *  is a second definition of 「what the launcher emitted」 (硬规则 5b). Non-JSON lines and JSON that
+ *  is not an object are not events (a torn write must not become a fabricated event). */
+export function streamEvents(stdout: string): Array<Record<string, unknown>> {
+  const events: Array<Record<string, unknown>> = [];
+  for (const line of String(stdout ?? "").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as unknown;
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) events.push(parsed as Record<string, unknown>);
+    } catch {
+      // A non-JSON line is not an event; the terminal is decided by what IS there.
+    }
+  }
+  return events;
+}
+
 /** The served model, read off the stream in DECREASING order of authority:
  *   `result.modelUsage` keys (what the gateway actually billed) → the last `assistant.message.model`
- *   → the `system/init` `model` field. ⛔ Never the argv's `--model` alias. */
-function servedModelOf(events: ReadonlyArray<Record<string, unknown>>): string | null {
+ *   → the `system/init` `model` field. ⛔ Never the argv's `--model` alias.
+ *
+ *  ⛔ Exported because this is the repo's ONE implementation of 「what model really answered」:
+ *  the semantic routine's stream reader calls it too, so the two planes cannot disagree. */
+export function servedModelOf(events: ReadonlyArray<Record<string, unknown>>): string | null {
   for (let i = events.length - 1; i >= 0; i -= 1) {
     const evt = events[i];
     if (evt.type !== "result") continue;
@@ -258,17 +280,7 @@ function servedModelOf(events: ReadonlyArray<Record<string, unknown>>): string |
  * model did not answer in the required shape).
  */
 export function parseReportModelStream(stdout: string, request: Pick<ReportModelHostRequest, "kind" | "maxTurns">): ParsedStream {
-  const events: Array<Record<string, unknown>> = [];
-  for (const line of String(stdout ?? "").split("\n")) {
-    const t = line.trim();
-    if (!t.startsWith("{")) continue;
-    try {
-      const evt = JSON.parse(t) as unknown;
-      if (evt && typeof evt === "object" && !Array.isArray(evt)) events.push(evt as Record<string, unknown>);
-    } catch {
-      // A non-JSON line is not an event; the terminal is decided by what IS there.
-    }
-  }
+  const events = streamEvents(stdout);
 
   let turns: number | null = null;
   let stopReason: string | null = null;

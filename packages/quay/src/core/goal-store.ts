@@ -60,6 +60,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+// The monotonic sub-millisecond clock behind `goal gate`'s `payload.durationMs` reading
+// (gap-meta-gate-event-payload): `Date.now()` rounds a capability refusal to 0, which a calibration
+// reading the field cannot tell from "ran for free".
+import { performance } from "node:perf_hooks";
 import YAML from "yaml";
 import {
   parseFrontmatter,
@@ -129,7 +133,7 @@ import { evaluateCriterionAttribution, formatBareFailureExits } from "./criterio
 // Symbols the store's OWN remaining code still names (the CLI's verb bodies + write()'s dry-run
 // projection). ⛔ Re-exported separately below — an `export … from` creates no local binding, so
 // these are the ones this file actually USES.
-import { GOAL_ID_RE, AC_ID_RE } from "./goal-store-types.ts";
+import { GOAL_ID_RE, AC_ID_RE, assertValidSubjectGoal } from "./goal-store-types.ts";
 import { SWEEP_ACTOR, ledgerEvidenceMap } from "./goal-store-ledger.ts";
 import {
   buildCriterionRoots,
@@ -306,6 +310,11 @@ const OWNED_KEYS = new Set([
   // SPEC-goal-branch §4.7 (裁定⑭⑮) — an AC's evaluation phase. Declared, never inferred from the
   // criterion's text (hard rule 2); projected as `pre-merge` when absent.
   "phase",
+  // gap-meta-derivependingadjudication — the draft GOAL's durable link to the goal it decides. A
+  // stored FIELD rather than a function of the record's title: the link must survive the rotation of
+  // `.quay/meta-driver-round.jsonl` (the carrier half of the same link), and "derived from the title"
+  // would be exactly the prose guessing the link exists to replace.
+  "subjectGoal",
 ]);
 // ── goal-staleness signal (gap-goal-status-stale-achieved-after-new-active-criterion-filed) ──────
 // MOVED to `./goal-staleness.ts` (tasks/gap-routine-architecture-analysis-god-module-goal-store):
@@ -745,6 +754,7 @@ export function createGoalStore(
   function write(id: string, {
     title, status, goal, criterion, expect, origin,
     supersedes, supersededBy, body, disposeOld, longTerm, branch, phase, timeoutMs,
+    subjectGoal,
     force = false,
     actor,
     reason,
@@ -783,6 +793,9 @@ export function createGoalStore(
      *  governs `goal gate` BEFORE `QUAY_ACCEPTANCE_TIMEOUT_MS` / the 60000ms default). Validated by
      *  `assertValidTimeoutMs`; `undefined` ⇒ patch semantics (keep the stored value). */
     timeoutMs?: number;
+    /** GOAL records only — the goal this draft record DECIDES (durable half of the "already awaiting
+     *  adjudication" link; full rationale: `GoalFrontmatter.subjectGoal`). `undefined` ⇒ patch. */
+    subjectGoal?: string;
     /** P6b: a per-call fidelity judge overriding the store-level seam (the CLI's
      *  `--fidelity-judge-argv` path). `undefined` ⇒ fall back to the store-level `fidelityJudge`. */
     fidelityJudge?: FidelityInvokeJudge;
@@ -832,6 +845,8 @@ export function createGoalStore(
     }
     // Validated BEFORE the lock and before any mutation, so an invalid value writes NOTHING.
     assertValidTimeoutMs(id, timeoutMs);
+    // The durable decision link (`subjectGoal`) — validated BEFORE the lock, like `phase` (the check lives in goal-store-types.ts).
+    assertValidSubjectGoal(id, subjectGoal, isGoalRecord);
     return withFileLock(goalDir, id, () => {
       const existingFile = fileNameForId(goalDir, id);
       let frontmatter: GoalFrontmatter = {};
@@ -918,6 +933,8 @@ export function createGoalStore(
       // `timeoutMs` — patch semantics like `phase` (omitted keeps the stored value; note `0` is
       // REFUSED above, so this field can only ever be a real positive deadline or absent).
       if (timeoutMs !== undefined) frontmatter.timeoutMs = timeoutMs;
+      // `subjectGoal` — patch semantics like the three fields above (validated before the lock).
+      if (subjectGoal !== undefined) frontmatter.subjectGoal = subjectGoal;
       const statusChanged = prevStatus !== undefined && nextStatus !== prevStatus;
       // ⛔ "activation" here is ANY transition INTO active (SPEC §6 裁定 3: activation is manual; the
       // goal-driver never flips INTO active). Reopen paths — achieved→active, needs-human→active,
@@ -1350,6 +1367,7 @@ export function createGoalStore(
       for (const k of [
         "id", "title", "status", "kind", "goal", "criterion", "expect", "origin", "activatedAt", "statusLog",
         "labels", "posture", "supersedes", "superseded-by", "long-term", "fidelity", "timeoutMs", "branch", "phase",
+        "subjectGoal",
       ]) {
         if (frontmatter[k] !== undefined) ordered[k] = frontmatter[k];
       }
@@ -1405,6 +1423,7 @@ export function createGoalStore(
           if (supersededBy !== undefined) touched.push("superseded-by");
           if (longTerm !== undefined) touched.push("long-term");
           if (timeoutMs !== undefined) touched.push("timeoutMs"); // else a deadline-only write commits as `update`
+          if (subjectGoal !== undefined) touched.push("subjectGoal"); // else a link-only write commits as `update`
           if (body !== undefined) touched.push("body");
           action = touched.length > 0 ? `field:${touched.join(",")}` : "update";
         }
@@ -1511,6 +1530,8 @@ export function createGoalStore(
 //              the branch NAME is derived, ⛔ never a flag)
 //              [--phase pre-merge|post-merge]  (AC evaluation phase, SPEC-goal-branch §4.7; declared
 //              by the author, ⛔ never inferred from the criterion's text)
+//              [--subject-goal GOAL-NNN]  (GOAL records only: the goal this draft record DECIDES —
+//              the durable half of "already awaiting adjudication", gap-meta-derivependingadjudication)
 //              (--expect-absent = create intent, refuse if it exists; --expect-existing =
 //              update intent, refuse if absent — the goal store's expectedStatus-CAS counterpart)
 //   batch --json '<array>' [--dry-run]
@@ -1827,6 +1848,18 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
           i++;
           continue;
         }
+        if (key === "subject-goal") {
+          // gap-meta-derivependingadjudication — the draft GOAL's DURABLE link to the goal it
+          // decides. Validated here too (write() validates again): the reader matches the field by
+          // exact id, so a prose value must be refused at the flag rather than stored.
+          if (!GOAL_ID_RE.test(String(v))) {
+            console.error("goal-store: --subject-goal must be a GOAL id literal (GOAL-NNN)");
+            return 2;
+          }
+          opts["subject-goal"] = v;
+          i++;
+          continue;
+        }
         if (key === "timeout-ms") {
           // `--timeout-ms <ms>` — the record's OWN acceptance deadline (the top rung of
           // `resolveAcceptanceTimeout`). Strict POSITIVE INTEGER, refused (exit 2) rather than
@@ -1909,6 +1942,10 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
           // the flag; `write()` re-validates under the lock. `undefined` (omitted) keeps patch
           // semantics, exactly like `phase`.
           timeoutMs: opts["timeout-ms"] as number | undefined,
+          // `--subject-goal GOAL-NNN` — the draft GOAL's durable decision link. Already validated at
+          // the flag; `write()` re-validates (id shape + GOAL-record only) before the lock.
+          // `undefined` (omitted) keeps patch semantics, exactly like `phase`/`timeoutMs`.
+          subjectGoal: opts["subject-goal"] as string | undefined,
           force,
           actor: opts.actor as string | undefined,
           reason: opts.reason as string | undefined,
@@ -1967,6 +2004,9 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
             // and is REFUSED there (batch exits non-zero) instead of being dropped on the floor —
             // "exit 0 and the field silently vanished" is the exact failure shape this AC forbids.
             timeoutMs: o.timeoutMs as number | undefined,
+            // gap-meta-derivependingadjudication — batch records carry the durable decision link the
+            // same way `write` does (validated there: id shape + GOAL-record only).
+            subjectGoal: o.subjectGoal as string | undefined,
             force: o.force === true,
             actor: o.actor as string | undefined,
             reason: o.reason as string | undefined,
@@ -2038,6 +2078,16 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
       //   · it is AUDITABLE — every use is stamped into the ledger event below (`capabilityBypass`),
       //     so a bypassed run is never shaped like an ordinary one.
       // ⛔ An empty criterion is answered by the branch below, which is also fail-closed.
+      //
+      // THE COST CLOCK — started before the capability decision so the reading covers EVERY way this
+      // verdict can be produced: a real run, a capability refusal (no spawn), and the fail-closed
+      // empty-criterion answer. It is recorded as `payload.durationMs` on the ledger event below
+      // (gap-meta-gate-event-payload): AC-1050 calibrates a declared `timeoutMs` against the measured
+      // cost it bounds, and it can only do that if the field is PRESENT and POSITIVE on every goal
+      // event — an absent field reads as "not measured" and a zero as "measured as free", so a
+      // refusal must still carry its own (sub-millisecond) cost rather than a 0 (hard rule 3b).
+      // ⛔ Monotonic + sub-ms on purpose: `Date.now()` would round a refusal to 0.
+      const verdictStartedMs = performance.now();
       const allowSideEffects = rest.includes("--allow-side-effects");
       let capabilityBypass: { code: string; rules: string[] } | null = null;
       const capabilityHit = typeof criterion === "string" && criterion.trim() !== "" ? capabilityRefusalAt(criterion, gateCwd, root) : null;
@@ -2079,6 +2129,10 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
         reason = v.reason;
         cause = v.cause;
       }
+      // The measured cost of producing the verdict above — the SAME clock started before the
+      // capability decision, so a refused / empty-criterion event carries its own cost instead of a
+      // missing or zero reading (see `verdictStartedMs`).
+      const durationMs = performance.now() - verdictStartedMs;
       const event = {
         id: randomUUID(),
         item_id: id,
@@ -2094,6 +2148,12 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
         payload: {
           reason,
           ...(cause ? { cause } : {}),
+          // How long this verdict cost to obtain — the cost its declared `timeoutMs` bounds
+          // (gap-meta-gate-event-payload / AC-1050). Recorded on EVERY goal-gate event, including a
+          // capability refusal or the fail-closed empty-criterion answer: a reader must be able to
+          // tell "measured, and it cost this" from "not measured", and a `0` here would make a
+          // never-spawned criterion look like a free run (hard rule 3b).
+          durationMs,
           // ⛔ The bypass is RECORDED, so it is never isomorphic to an ordinary run: a reader can
           // tell "this criterion was run because a person said so, knowing it writes" from "this
           // criterion ran as a reading". Present only when the bypass was actually used.

@@ -1,0 +1,275 @@
+// report/run-store/types.ts — the RUN-CARRIER VOCABULARY of the full-history report service
+// (task gap-routine-architecture-analysis-god-package-report-run-store-1559-lines-87-expor,
+// extracted from report-run-store.ts, GOAL-920 S3).
+//
+// Everything a carrier under `report/run-store/` persists or reads back lives here: the manifest
+// schema/phase vocabulary, the per-call ledger record, the synthesis plan, the token reading, the
+// three-valued carrier state. The REPORT document's own schema (`ReportDocument`, `report:` ids)
+// stays in `report/report-run-store.ts` — it is the product, not a run carrier.
+//
+// ── THE INDEPENDENT STATES (硬规则 3b) ───────────────────────────────────────────────────────
+//   · `readRun` → state `ok` | `absent` | `unreadable` (a corrupt run.json is NOT "no run").
+//   · `readReport` → the same three states, plus `reportId` integrity is verified on read.
+//   · `latest.json` ABSENT (nothing succeeded yet) is a separate state from a run that FAILED: the
+//     pointer only ever names a succeeded report, and its absence says exactly that.
+//   · token usage: `actual` (the launcher reported it) / `estimated` (the planner's reservation) /
+//     `unavailable` (no actual reading). `unavailable:true` NEVER carries a fabricated 0.
+
+import type { ReportRunProvenance } from "../../core/profile-roles.ts";
+
+export const REPORT_RUN_SCHEMA = "quay-report-run/v1";
+
+export type RunPhase = "queued" | "running" | "succeeded" | "failed" | "cancelled";
+export type RunStep = "freeze" | "scan" | "plan" | "map" | "reduce" | "verify" | "write";
+
+/** What the run knows about token usage. The three shapes are independent readings. */
+export interface TokenReading {
+  /** Tokens the launcher actually reported (sum over calls), or null when it reported none. */
+  actual: number | null;
+  /** The planner's reservation / estimate — a bound, not a measurement. */
+  estimated: number | null;
+  /** true ⇔ `actual` is null: no actual reading exists. NEVER a fabricated 0. */
+  unavailable: boolean;
+  reason: string | null;
+  source: "launcher" | "estimate" | "none";
+}
+
+export function tokenReading(input: { actual?: number | null; estimated?: number | null; reason?: string | null }): TokenReading {
+  const actual = typeof input.actual === "number" && Number.isFinite(input.actual) ? input.actual : null;
+  const estimated = typeof input.estimated === "number" && Number.isFinite(input.estimated) ? input.estimated : null;
+  const unavailable = actual === null;
+  return {
+    actual,
+    estimated,
+    unavailable,
+    reason: input.reason ?? (unavailable ? "no actual token reading was reported" : null),
+    source: actual !== null ? "launcher" : estimated !== null ? "estimate" : "none",
+  };
+}
+
+export interface ContractVersions {
+  canonicalizationVersion: string;
+  extractionContract: string;
+  promptSchema: string;
+}
+
+/** The canonical phase order — ONE definition (the resume computation reads it, never a second list). */
+export const RUN_STEPS: readonly RunStep[] = ["freeze", "scan", "plan", "map", "reduce", "verify", "write"];
+
+/**
+ * ONE persisted phase record.
+ *
+ * `status` is what makes 「this phase started」 falsifiable separately from 「this phase completed」:
+ * a record is written when the phase STARTS and another when it COMPLETES (same `attempt`). Without
+ * the two records a run killed mid-phase leaves NO trace that the phase was running — which is
+ * exactly the manifest shape AC-1009 refuses to read as recoverable. A LEGACY record (written
+ * before this field existed) carries no `status`; `readRun` normalises it to `"completed"` in
+ * memory (⛔ it never rewrites the old file).
+ */
+export interface RunPhaseRecord {
+  phase: RunStep;
+  attempt: number;
+  at: string;
+  wallMs: number;
+  tokens: TokenReading;
+  versions: ContractVersions | null;
+  note: string | null;
+  status?: "started" | "completed";
+}
+
+/**
+ * The RECOVERY FACT of an execution that was interrupted and resumed. It is written by the RESUME
+ * execution itself (from the interrupted manifest + the dangling started record), never invented:
+ * `attempts` is the run-level execution count at recovery time (≥2 by construction — the first
+ * execution plus this one), `resumedFromPhase` is the dangling started phase (or the next phase when
+ * none was recorded), and `interruptedAt` is that dangling record's own timestamp (null when the
+ * interruption was never recorded at a phase boundary).
+ */
+export interface RunRecovery {
+  state: "recovered";
+  attempts: number;
+  resumedFromPhase: RunStep;
+  recoveredAt: string;
+  interruptedAt: string | null;
+}
+
+export interface RunProgress {
+  tasks: number;
+  sections: number;
+  units: number;
+  mapBatches: number;
+  reduceLevels: number;
+  claims: number;
+  sectionsCovered: number;
+  modelCalls: number;
+  rejectedClaims: number;
+  /** Shard answers reused from the persisted per-snapshot cache (⛔ not model calls). Absent on
+   *  manifests written before this field existed — read it as 0, never as 「unknown」. */
+  reusedShards?: number;
+}
+
+/** The model-call limits a run is executed under. Recorded on the run manifest so the EXECUTOR (a
+ *  later inline call, or the detached child) runs under the SAME bounds the caller asked for — the
+ *  detached child never re-reads CLI flags. */
+export interface ModelCallLimits {
+  timeoutMs: number;
+  maxTurns: number;
+  concurrency: number;
+  retries: number;
+  maxWallMs: number;
+  retryBackoffMs: number;
+}
+
+/** HOW this run synthesises its report. `deterministic` = zero model calls (the extraction cache's
+ *  own claims + cited sections); `model` = Claude map/reduce through the workspace launcher. The
+ *  distinction is a CARRIER, not a comment: `report show/latest/validate` publish it, so a
+ *  deterministic report can never be read as Claude synthesis (AC3). */
+export interface SynthesisPlan {
+  source: "model" | "deterministic";
+  /** The profile KIND the launcher resolves through (present ⇔ source === "model"). */
+  role: string | null;
+  limits: ModelCallLimits | null;
+}
+
+export const DETERMINISTIC_SYNTHESIS: SynthesisPlan = { source: "deterministic", role: null, limits: null };
+
+/**
+ * ONE attempt of ONE planned shard (map batch / reduce item). This is the manifest's per-call
+ * ledger: attempt start/end, prompt size, estimated + actual tokens, wall, the JOB/ROLE it ran as,
+ * the launcher/served model and the NAMED terminal. A failed shard leaves its records here AND its
+ * answer in the shard cache (when it completed), which is exactly what a retry run resumes from (AC4).
+ */
+export interface ModelCallRecord {
+  callId: string;
+  kind: "map" | "reduce";
+  level: number;
+  /** WHAT this attempt did (`report-map-reduce`) — the batch JOB, ⛔ not the profile role.
+   *  OPTIONAL ⇔ a LEGACY record, written before GOAL-923 S2: absent means 「not recorded」 and is
+   *  read as absent (硬规则 6), ⛔ never back-filled with a plausible job name. */
+  job?: string;
+  /** WHO was launched to do it (`report-synthesizer`) — the profile role the argv named.
+   *  OPTIONAL for the same legacy reason as {@link ModelCallRecord.job}. */
+  role?: string;
+  /** 1-based attempt number; 0 for a `reused` cache hit (nothing was invoked). */
+  attempt: number;
+  status: "ok" | "failed" | "reused";
+  /** `ok` / `REUSED` / `TIMEOUT` / `MAX_TURNS` / `SCHEMA_INVALID` / `WALL_BUDGET_EXCEEDED` / … */
+  terminal: string;
+  /** `sha256(snapshotId ␀ kind ␀ callId ␀ prompt)` — the resume identity. */
+  inputKey: string;
+  startedAt: string;
+  endedAt: string;
+  wallMs: number;
+  promptChars: number;
+  estimatedTokens: number;
+  actualTokens: number | null;
+  servedModel: string | null;
+  /** The `--model` value in the argv the attempt really ran with. `null` ⇔ no `--model` flag. */
+  declaredModel: string | null;
+  launcher: string | null;
+  claims: number;
+  reason: string | null;
+}
+
+/** One persisted shard answer. The DIRECTORY is the snapshot id, so 「the inputs still match the
+ *  snapshot」 is structural: a different snapshot can never read this file. */
+export interface ModelShardRecord {
+  schema: "quay-report-model-shard/v1";
+  snapshotId: string;
+  inputKey: string;
+  callId: string;
+  kind: "map" | "reduce";
+  level: number;
+  claims: Array<{ text: string; unitId?: string; claimId?: string }>;
+  servedModel: string | null;
+  declaredModel: string | null;
+  actualTokens: number | null;
+  recordedAt: string;
+}
+
+export interface RunManifest {
+  schema: typeof REPORT_RUN_SCHEMA;
+  runId: string;
+  snapshotId: string;
+  provider: string | null;
+  /** The extraction namespace the run read the cache under (never widened to 「any model」). */
+  namespace: { servedModel: string; promptSchema: string; extractionContract: string; canonicalizationVersion: string };
+  createdAt: string;
+  updatedAt: string;
+  phase: RunPhase;
+  execution: "inline" | "detached";
+  cancelRequestedAt: string | null;
+  reportId: string | null;
+  phases: RunPhaseRecord[];
+  progress: RunProgress;
+  usage: TokenReading;
+  error: string | null;
+  durationMs: number | null;
+  /** HOW this run synthesises (see `SynthesisPlan`). Absent on legacy manifests ⇒ deterministic. */
+  synthesis: SynthesisPlan;
+  /**
+   * WHAT JOB THIS RUN IS, WHO WAS LAUNCHED FOR IT, WHICH MODEL THE ARGV DECLARED, HOW THE CALLS
+   * WERE CARRIED AND WHO ANSWERED THEM (GOAL-923 / AC-1045 + AC-1046).
+   *
+   * `null` means **this run carried no batch call** (the deterministic path) — the honest
+   * 「nothing recorded」, ⛔ never a block filled with a plausible role/model. ABSENT means the
+   * manifest was written before this field existed (硬规则 6: absence is not a value). The
+   * `declaredModel`/`transport`/`servedModel` of the live block are PROJECTED from the ledger on
+   * every write (`reportRunProvenance`), so 「what the carrier says」 cannot drift from 「what the
+   * argv was」 or 「what the launcher answered」. The seam (`transport`) is the ONE field the ledger
+   * does not itself record, so it is set by the executor when it chooses the seam and preserved by
+   * every projection thereafter.
+   *
+   *  `servedModel` is the deduplicated reading off the per-call stream (`modelCalls[].servedModel`):
+   *  one value when every call agreed, the full deduplicated SET when they disagreed (⛔ never one
+   *  value silently), or `null` + a named `servedModelReason`. The per-call records are NOT
+   *  rewritten: this block is the summary a reader can reconcile against them.
+   */
+  provenance?: ReportRunProvenance | null;
+  /** Every model-call attempt this run made (empty for a deterministic run). */
+  modelCalls: ModelCallRecord[];
+  /** How many times an executor has STARTED this run (1 at creation, bumped by every execution
+   *  start — including a resume). A resumed run therefore has executionAttempts ≥ 2. */
+  executionAttempts: number;
+  /** The pid of the executor CURRENTLY driving the run (`null` once terminal / before it starts).
+   *  Liveness is read from `/proc/<pid>`, ⛔ never inferred from `updatedAt` age. */
+  executorPid: number | null;
+  /** The recovery fact when this run was interrupted and resumed; `null` for a plain run. Kept
+   *  after the terminal transition (a succeeded resumed run still shows it was resumed). */
+  recovery: RunRecovery | null;
+  /** The cadence the producer that triggered this run declared (AC-991). Persisted so a resumed
+   *  execution's write phase still projects a non-null cadence; `null` for a hand-run report. */
+  refreshIntervalMinutes: number | null;
+  /** WHAT HAPPENED TO THE FORMAL POINTER IN THIS RUN'S WRITE PHASE (AC-1004). `moved:false` means
+   *  the report was written but `latest.json` was NOT repointed, and `reasons` names every field the
+   *  report failed to satisfy. ⛔ ABSENT is not `moved:false`: a manifest written before this field
+   *  existed says nothing about the pointer, and reading its absence as 「not moved」 would be a
+   *  fabricated reading (硬规则 3b). */
+  latestPromotion?: { moved: boolean; reasons: string[] };
+  /** WHAT HAPPENED TO THE GOAL-920 PRODUCTION CARRIER IN THIS RUN'S WRITE PHASE (AC-1009). The
+   *  carrier may be installed ONLY by an execution that resumed an interrupted run, so a plain
+   *  succeeded run records `skipped` + a NAMED reason instead of silently leaving the old carrier
+   *  in place (硬规则 3b: 「skipped」 must not look like 「installed」). `failed` is kept APART from
+   *  `skipped`: 「the gate declined」 and 「the write threw」 are different facts about different
+   *  writers. ⛔ ABSENT is not `skipped`: a manifest written before this field existed says nothing
+   *  about the carrier, and folding that absence into `skipped` would fabricate a verdict. */
+  goalCarrier?: { state: GoalCarrierInstallState; reason: string | null };
+}
+
+/** The three states a run's own write phase can record for the production carrier (see
+ *  `RunManifest.goalCarrier`). Reading a manifest that carries none of them is 「not recorded」 —
+ *  a fourth value, never folded into `skipped` (硬规则 3b). */
+export type GoalCarrierInstallState = "installed" | "skipped" | "failed";
+
+export type CarrierState = "ok" | "absent" | "unreadable";
+
+export interface RunRead {
+  state: CarrierState;
+  run: RunManifest | null;
+  reason: string | null;
+}
+
+/** The zeroed progress block a newly created run carries (and a legacy manifest is read as). */
+export function emptyProgress(): RunProgress {
+  return { tasks: 0, sections: 0, units: 0, mapBatches: 0, reduceLevels: 0, claims: 0, sectionsCovered: 0, modelCalls: 0, rejectedClaims: 0, reusedShards: 0 };
+}

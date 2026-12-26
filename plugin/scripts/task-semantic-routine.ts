@@ -58,7 +58,8 @@ import { launchArgv, resolveKernelPluginRoot, stampFactOutcome, type Fact, type 
 import { resolveTaskCliEntry } from "./routine-file-gate.ts";
 import { parseTrigger } from "./routine-scheduler.ts";
 import { readRoutinesConfig, type RoutineDecl, type RoutineDeclarationSource } from "./probe-routine.ts";
-import { CARRIER_REL, readCarrierDemand, type CarrierDemandState } from "./report-refresh-routine.ts";
+import { CARRIER_REL, type CarrierDemandState } from "./report-refresh-routine.ts";
+import { readGoalCarrierDemand } from "./goal-carrier-demand.ts";
 import {
   DEFAULT_MAX_SECTIONS_PER_ROUND,
   TASK_SEMANTIC_BACKLOG_REL,
@@ -73,10 +74,14 @@ import {
 } from "../../packages/quay/src/semantic/task-semantic-service.ts";
 import { EXTRACTION_CONTRACT_VERSION } from "../../packages/quay/src/semantic/section-contract.ts";
 import {
-  MODEL_NAMESPACE_UNASSIGNED,
   stableStringify,
   type TaskLike,
 } from "../../packages/quay/src/semantic/semantic-fingerprint.ts";
+import {
+  canonicalExtractionNamespace,
+  DEFAULT_CANONICAL_SERVED_MODEL,
+  readCanonicalServedModel,
+} from "../../packages/quay/src/semantic/canonical-namespace.ts";
 import { CANONICALIZATION_VERSION } from "../../packages/quay/src/semantic/section-contract.ts";
 import { createSemanticStore } from "../../packages/quay/src/semantic/semantic-store.ts";
 import {
@@ -98,6 +103,7 @@ import {
   endAttempt,
   openRoundManifest,
   readManifest,
+  recordServedModel,
   recordUsage,
   markItemState,
   TASK_SEMANTIC_MANIFEST_REL,
@@ -200,8 +206,17 @@ function intOption(
  * two-layer `interval:<N>m` at or above the floor; the three numeric bounds must be integers in
  * range; `served_model` must be a non-empty string. ⛔ An unparsable key is an ERROR, never a
  * silently-ignored default: 「我配了 300 秒墙钟」 and 「缺省 600 秒」 must never look the same.
+ *
+ * `fallbackServedModel` is the workspace's CANONICAL namespace (`loop.semantic_warmup.served_model`
+ * via `canonical-namespace.ts`), not a second literal: an entry that omits `served_model` writes
+ * under the same namespace the warmup drain and the report run read (task
+ * gap-semantic-report-namespace-alignment). An explicit entry value still wins for that routine.
  */
-export function parseTaskSemanticConfig(decl: Record<string, unknown> | null | undefined): { config: TaskSemanticConfig | null; error: string | null } {
+export function parseTaskSemanticConfig(
+  decl: Record<string, unknown> | null | undefined,
+  opts: { fallbackServedModel?: string } = {},
+): { config: TaskSemanticConfig | null; error: string | null } {
+  const fallbackServedModel = opts.fallbackServedModel ?? DEFAULT_CANONICAL_SERVED_MODEL;
   if (!decl || typeof decl !== "object" || Array.isArray(decl)) {
     return { config: null, error: cfgBad("entry must be a mapping") };
   }
@@ -211,7 +226,7 @@ export function parseTaskSemanticConfig(decl: Record<string, unknown> | null | u
   const enabled = decl.enabled !== false;
   if (!enabled) {
     return {
-      config: { enabled: false, intervalMinutes: null, maxSectionsPerRound: DEFAULT_MAX_SECTIONS_PER_ROUND, maxConcurrency: DEFAULT_MAX_CONCURRENCY, maxWallMs: DEFAULT_MAX_WALL_MS, servedModel: MODEL_NAMESPACE_UNASSIGNED },
+      config: { enabled: false, intervalMinutes: null, maxSectionsPerRound: DEFAULT_MAX_SECTIONS_PER_ROUND, maxConcurrency: DEFAULT_MAX_CONCURRENCY, maxWallMs: DEFAULT_MAX_WALL_MS, servedModel: fallbackServedModel },
       error: null,
     };
   }
@@ -246,7 +261,7 @@ export function parseTaskSemanticConfig(decl: Record<string, unknown> | null | u
       maxSectionsPerRound: sections.value,
       maxConcurrency: concurrency.value,
       maxWallMs: wall.value,
-      servedModel: typeof decl.served_model === "string" ? decl.served_model.trim() : MODEL_NAMESPACE_UNASSIGNED,
+      servedModel: typeof decl.served_model === "string" ? decl.served_model.trim() : fallbackServedModel,
     },
     error: null,
   };
@@ -411,18 +426,29 @@ export function resolveExtractionProvenance(
  *  and a bare call site throws — the failure this file already paid for once, line 292). */
 import { firstJsonObject } from "./report-model-host.ts";
 export { firstJsonObject };
+// The served-model reading comes from the SAME plugin home; kept on its OWN import line because
+// `plugin/test/first-json-object-mirror.test.mjs` pins the `firstJsonObject` import verbatim
+// (the pin is what proves this file declares no second copy).
+import { servedModelOf, streamEvents } from "./report-model-host.ts";
 
 export interface ExtractionParse {
   ok: boolean;
   payload: unknown;
   reason: string | null;
   usage: { turns: number | null; durationMs: number | null; costUsd: number | null; isError: boolean };
+  /** The model the launcher reported SERVING this call (`null` ⇔ it reported none). Recorded even
+   *  when the payload is rejected: 「what answered」 is a transport fact, not part of the answer —
+   *  the round manifest's `provenance.servedModel` is built from exactly these readings (AC-1046). */
+  servedModel: string | null;
 }
 
 export interface ModelStreamRead {
   /** The model's own TEXT answer (the last `result` event, else the last assistant text). `null`
    *  ⇔ the launcher emitted neither — a transport fact, never an empty answer. */
   body: string | null;
+  /** The model the launcher reported SERVING this call — read by the SAME implementation the report
+   *  host uses (`report-model-host.ts#servedModelOf`), ⛔ never the argv's `--model` alias. */
+  servedModel: string | null;
   usage: { turns: number | null; durationMs: number | null; costUsd: number | null; isError: boolean };
   reason: string | null;
 }
@@ -434,11 +460,10 @@ export function readModelStream(stdout: string): ModelStreamRead {
   const usage = { turns: null as number | null, durationMs: null as number | null, costUsd: null as number | null, isError: false };
   let resultText: string | null = null;
   let lastAssistantText: string | null = null;
-  for (const line of String(stdout ?? "").split("\n")) {
-    const t = line.trim();
-    if (!t.startsWith("{")) continue;
-    let evt: Record<string, unknown>;
-    try { evt = JSON.parse(t) as Record<string, unknown>; } catch { continue; }
+  // The event list comes from the SAME parser the report host uses (`streamEvents`), so 「what the
+  // launcher emitted」 has one definition across the two planes.
+  const events = streamEvents(stdout);
+  for (const evt of events) {
     if (typeof evt.num_turns === "number" && Number.isFinite(evt.num_turns)) usage.turns = evt.num_turns;
     if (typeof evt.duration_ms === "number" && Number.isFinite(evt.duration_ms)) usage.durationMs = evt.duration_ms;
     if (typeof evt.total_cost_usd === "number" && Number.isFinite(evt.total_cost_usd)) usage.costUsd = evt.total_cost_usd;
@@ -452,9 +477,12 @@ export function readModelStream(stdout: string): ModelStreamRead {
       if (texts.length > 0) lastAssistantText = texts.join("\n");
     }
   }
+  // ⛔ The served model is read even when the body is absent: 「the launcher answered nothing」 does
+  // not mean 「no model was served」, and the manifest records the two facts separately.
+  const servedModel = servedModelOf(events);
   const body = resultText ?? lastAssistantText;
-  if (body === null) return { body: null, usage, reason: "NO_RESULT_EVENT: the launcher emitted no result event (nor any assistant text)" };
-  return { body, usage, reason: null };
+  if (body === null) return { body: null, servedModel, usage, reason: "NO_RESULT_EVENT: the launcher emitted no result event (nor any assistant text)" };
+  return { body, servedModel, usage, reason: null };
 }
 
 /** Read + validate ONE single-section extraction answer. ⛔ A missing `result` event is
@@ -462,24 +490,25 @@ export function readModelStream(stdout: string): ModelStreamRead {
 export function parseExtractionStream(stdout: string): ExtractionParse {
   const stream = readModelStream(stdout);
   const usage = stream.usage;
-  if (stream.body === null) return { ok: false, payload: null, reason: stream.reason, usage };
-  if (usage.isError) return { ok: false, payload: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, usage };
+  const servedModel = stream.servedModel;
+  if (stream.body === null) return { ok: false, payload: null, reason: stream.reason, usage, servedModel };
+  if (usage.isError) return { ok: false, payload: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, usage, servedModel };
   const slice = firstJsonObject(stream.body);
-  if (slice === null) return { ok: false, payload: null, reason: "PAYLOAD_NOT_JSON: no balanced JSON object in the result text", usage };
+  if (slice === null) return { ok: false, payload: null, reason: "PAYLOAD_NOT_JSON: no balanced JSON object in the result text", usage, servedModel };
   let payload: unknown;
   try {
     payload = JSON.parse(slice);
   } catch (e) {
-    return { ok: false, payload: null, reason: `PAYLOAD_UNPARSEABLE: ${(e as Error).message}`, usage };
+    return { ok: false, payload: null, reason: `PAYLOAD_UNPARSEABLE: ${(e as Error).message}`, usage, servedModel };
   }
   const rec = payload as Record<string, unknown> | null;
   if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
-    return { ok: false, payload: null, reason: "PAYLOAD_NOT_AN_OBJECT", usage };
+    return { ok: false, payload: null, reason: "PAYLOAD_NOT_AN_OBJECT", usage, servedModel };
   }
   if (typeof rec.summary !== "string" || rec.summary.trim() === "") {
-    return { ok: false, payload: null, reason: "PAYLOAD_MISSING_SUMMARY", usage };
+    return { ok: false, payload: null, reason: "PAYLOAD_MISSING_SUMMARY", usage, servedModel };
   }
-  return { ok: true, payload, reason: null, usage };
+  return { ok: true, payload, reason: null, usage, servedModel };
 }
 
 // ── the round ─────────────────────────────────────────────────────────────────────────────────
@@ -685,6 +714,7 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
     roundId,
     now,
     provenance,
+    namespace: canonicalExtractionNamespace(cfg.servedModel),
     candidates: selection.selected.map((item) => ({ identity: item.identity, taskId: item.taskId, slot: item.slot, occurrence: item.occurrence, fingerprint: item.fingerprint })),
     resumeFrom: previousManifest.manifest,
     resumeSkippedIdentities,
@@ -746,6 +776,9 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
         return;
       }
       const parsed = parseExtractionStream(res.stdout);
+      // The model the launcher reported serving THIS call — read off the stream, folded into the
+      // round head before the attempt's own record saves (⛔ never the argv's `--model` alias).
+      recordServedModel(manifest, parsed.servedModel);
       recordUsage(manifest, { ...parsed.usage, note: parsed.ok ? undefined : `${item.identity}: ${parsed.reason ?? "unknown"}` });
       if (!parsed.ok) {
         const reason = res.status === 0 ? (parsed.reason ?? "EXTRACTION_FAILED") : `EXIT_${String(res.status)}: ${firstLine(res.stderr).slice(0, 200) || parsed.reason || "no stderr"}`;
@@ -862,15 +895,19 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
 
 // ── the declaration site: `loop.routines` (the ONE list, read by the ONE reader) ───────────────
 /** Default config for the tracked-demand default assembly (no `loop.routines` declaration): the
- *  same defaults `parseTaskSemanticConfig` gives when only a trigger is present. */
-function demandDefaultConfig(intervalMinutes: number): TaskSemanticConfig {
+ *  same defaults `parseTaskSemanticConfig` gives when only a trigger is present.
+ *
+ *  `canonicalServedModel` is the workspace's ONE namespace declaration (see
+ *  `canonical-namespace.ts`) — the cache the default-assembled round writes MUST be the cache the
+ *  warmup drain and the report run read, or a model report is born with `coverage.hit=0`. */
+function demandDefaultConfig(intervalMinutes: number, canonicalServedModel: string = DEFAULT_CANONICAL_SERVED_MODEL): TaskSemanticConfig {
   return {
     enabled: true,
     intervalMinutes,
     maxSectionsPerRound: DEFAULT_MAX_SECTIONS_PER_ROUND,
     maxConcurrency: DEFAULT_MAX_CONCURRENCY,
     maxWallMs: DEFAULT_MAX_WALL_MS,
-    servedModel: MODEL_NAMESPACE_UNASSIGNED,
+    servedModel: canonicalServedModel,
   };
 }
 
@@ -920,7 +957,11 @@ export function taskSemanticRoutineFromRoutines(
   source: RoutineDeclarationSource | null;
 } {
   // Read the tracked demand FIRST: an unreadable `goals/` is a reading of its own (硬规则 3b).
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
+  // The workspace's ONE namespace declaration. An unreadable config is already failed closed by
+  // `readRoutinesConfig` below; the canonical read only supplies the FALLBACK value, so its own
+  // error is surfaced through the same `configError` path rather than silently defaulting.
+  const canonical = readCanonicalServedModel(root);
   let decls: RoutineDecl[];
   try {
     decls = readRoutinesConfig(root);
@@ -932,7 +973,20 @@ export function taskSemanticRoutineFromRoutines(
   const unknownRoutineNames = builtinDecls.filter((d) => d.routine !== TASK_SEMANTIC_ROUTINE_NAME).map((d) => `${d.name}→${String(d.routine)}`);
   if (mine.length === 0) {
     if (demand.state === "present") {
-      const config = demandDefaultConfig(DEFAULT_INTERVAL_MINUTES);
+      if (canonical.error !== null) {
+        return {
+          routine: buildTaskSemanticRoutine(root, { present: true, config: null, error: canonical.error }, opts),
+          present: true,
+          error: canonical.error,
+          config: null,
+          unknownRoutineNames,
+          declaration: null,
+          demand: demand.state,
+          demandFiles: demand.files,
+          source: "default-assembly",
+        };
+      }
+      const config = demandDefaultConfig(DEFAULT_INTERVAL_MINUTES, canonical.servedModel);
       return {
         routine: buildTaskSemanticRoutine(root, { present: true, config, error: null }, opts),
         present: true,
@@ -977,7 +1031,23 @@ export function taskSemanticRoutineFromRoutines(
     };
   }
   const decl = mine[0];
-  const parsed = parseTaskSemanticConfig({ ...decl.options, trigger: decl.trigger });
+  // A broken canonical declaration must not be silently replaced by the default for a round that
+  // does NOT pin its own `served_model`: that would write objects under a namespace the operator
+  // never declared (硬规则 3b). An explicit per-routine `served_model` still wins (it IS a value).
+  if (canonical.error !== null && decl.options.served_model === undefined) {
+    return {
+      routine: buildTaskSemanticRoutine(root, { present: true, config: null, error: canonical.error }, opts),
+      present: true,
+      error: canonical.error,
+      config: null,
+      unknownRoutineNames,
+      declaration: { name: decl.name, trigger: decl.trigger },
+      demand: demand.state,
+      demandFiles: demand.files,
+      source: "loop.routines",
+    };
+  }
+  const parsed = parseTaskSemanticConfig({ ...decl.options, trigger: decl.trigger }, { fallbackServedModel: canonical.servedModel });
   const read: TaskSemanticConfigRead = { present: true, config: parsed.config, error: parsed.error };
   return {
     routine: buildTaskSemanticRoutine(root, read, opts),
@@ -1008,7 +1078,7 @@ export function buildTaskSemanticRoutine(root: string, read: TaskSemanticConfigR
         maxSectionsPerRound: DEFAULT_MAX_SECTIONS_PER_ROUND,
         maxConcurrency: DEFAULT_MAX_CONCURRENCY,
         maxWallMs: DEFAULT_MAX_WALL_MS,
-        servedModel: MODEL_NAMESPACE_UNASSIGNED,
+        servedModel: DEFAULT_CANONICAL_SERVED_MODEL,
       };
       return [
         await runTaskSemanticRound(root, {
@@ -1168,12 +1238,19 @@ export async function main(argv: string[]): Promise<number> {
   if (maxWall != null) decl.max_wall_ms = Number(maxWall);
   const servedModel = flagValue(args, "--served-model");
   if (servedModel != null) decl.served_model = servedModel;
-  const parsed = parseTaskSemanticConfig(decl);
+  // The manual runner is a production caller of the same round: an absent `--served-model` follows
+  // the workspace's ONE canonical declaration, not a private literal (see canonical-namespace.ts).
+  const canonical = readCanonicalServedModel(root);
+  if (canonical.error !== null && servedModel == null) {
+    process.stderr.write(`task-semantic-routine: ${canonical.error}\n`);
+    return 2;
+  }
+  const parsed = parseTaskSemanticConfig(decl, { fallbackServedModel: canonical.servedModel });
   const fact = await runTaskSemanticRound(root, {
     root,
     config: parsed.config ?? {
       enabled: false, intervalMinutes: null, maxSectionsPerRound: DEFAULT_MAX_SECTIONS_PER_ROUND,
-      maxConcurrency: DEFAULT_MAX_CONCURRENCY, maxWallMs: DEFAULT_MAX_WALL_MS, servedModel: MODEL_NAMESPACE_UNASSIGNED,
+      maxConcurrency: DEFAULT_MAX_CONCURRENCY, maxWallMs: DEFAULT_MAX_WALL_MS, servedModel: DEFAULT_CANONICAL_SERVED_MODEL,
     },
     configError: parsed.error,
     invokedBy: "manual",

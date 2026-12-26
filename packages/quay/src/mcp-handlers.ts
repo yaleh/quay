@@ -28,21 +28,17 @@ import { TASK_STATUS } from "./abi.ts";
 // reuse a pure function.
 import { buildReportPlanViaProvider, readTaskSnapshot } from "./semantic/report-plan.ts";
 import { MODEL_NAMESPACE_UNASSIGNED } from "./semantic/semantic-fingerprint.ts";
+import { parseCanonicalServedModel } from "./semantic/canonical-namespace.ts";
 // gap-quay-full-history-report-generation (GOAL-920 S3): the report RUN face — the SAME service the
 // CLI verb drives (`report/*`), so the two surfaces cannot answer differently.
-import {
-  buildReportPreview,
-  executeReportRun,
-  latestReport,
-  prepareReportRun,
-  resolveExtractionNamespace,
-  resolvePreviewWorkspace,
-  showReport,
-  showReportPreview,
-  validateReport,
-  type ExtractionNamespace,
-} from "./report/report-service.ts";
-import { buildRunStatus, DETERMINISTIC_SYNTHESIS, latestRunId, requestCancel, type SynthesisPlan } from "./report/report-run-store.ts";
+import { executeReportRun, prepareReportRun } from "./report/report-service.ts";
+import { resolveExtractionNamespace, type ExtractionNamespace } from "./report/report-namespace.ts";
+import { latestReport, showReport, validateReport } from "./report/report-readings.ts";
+import { buildReportPreview, resolvePreviewWorkspace, showReportPreview } from "./report/report-preview.ts";
+import { buildRunStatus } from "./report/report-run-store.ts";
+import { latestRunId } from "./report/run-store/run-manifest.ts";
+import { requestCancel } from "./report/run-store/cancel-fact.ts";
+import { DETERMINISTIC_SYNTHESIS, type SynthesisPlan } from "./report/run-store/types.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE } from "./report/report-model-call.ts";
 
 export interface ConnectedProvider {
@@ -1367,17 +1363,19 @@ export function registerReportHandlers(
         "bodies) — do not read the counts as coverage then. Mirrors `quay report plan`.",
       inputSchema: {
         provider: z.string().optional().describe("Provider id to read the task store from (defaults to the first-enabled Provider in .quay/config.yml)."),
-        model: z.string().optional().describe(`Served-model namespace the fingerprints are computed under. Default "${MODEL_NAMESPACE_UNASSIGNED}" — a real namespace no extraction is written under by accident, so a plan cannot hit objects produced by a real model.`),
+        model: z.string().optional().describe(`Served-model namespace the fingerprints are computed under. Omitted => the workspace's canonical declaration (loop.semantic_warmup.served_model in .quay/config.yml), else "${MODEL_NAMESPACE_UNASSIGNED}".`),
         summary: z.boolean().optional().describe("Omit each task's per-section rows (counts are always computed over the WHOLE store). Default: true."),
         taskLimit: z.number().int().min(0).optional().describe("Maximum task ROWS to return. Default 200. Rows held back are counted in `tasksOmitted`; the section counts are unaffected."),
       },
     },
     async ({ provider, model, summary, taskLimit }) => {
       try {
+        const canonical = parseCanonicalServedModel(cfg.config, cfg.configPath);
+        if (canonical.error !== null && model === undefined) throw new Error(`report_plan: ${canonical.error}`);
         const { client } = await getClient(provider);
         const document = await buildReportPlanViaProvider(client, provider ?? null, {
           root: cfg.workspaceRoot,
-          servedModel: model ?? MODEL_NAMESPACE_UNASSIGNED,
+          servedModel: model ?? canonical.servedModel,
           summary: summary !== false,
           taskRowLimit: typeof taskLimit === "number" ? taskLimit : 200,
         });
@@ -1421,7 +1419,7 @@ export function registerReportHandlers(
         "not a failure and not a fabricated zero.",
       inputSchema: {
         provider: z.string().optional().describe("Provider id to read the task store from."),
-        model: z.string().optional().describe("Served-model namespace the extraction cache was written under. Default: detected from the cache when unambiguous, else \"unassigned\"."),
+        model: z.string().optional().describe("Served-model namespace the extraction cache was written under. Omitted => the workspace's canonical declaration (loop.semantic_warmup.served_model), else detected from the cache when unambiguous, else \"unassigned\"."),
         promptSchema: z.string().optional().describe("Prompt/schema namespace the extraction cache was written under."),
         extractionContract: z.string().optional().describe("Extraction-contract version (defaults to this build's)."),
         contextTokens: z.number().int().positive().optional().describe("Context window the map/reduce plan must fit (default 200000)."),
@@ -1436,8 +1434,13 @@ export function registerReportHandlers(
     async ({ provider, model, promptSchema, extractionContract, contextTokens, outputReserveTokens, modelSynthesis, modelTimeoutMs, modelConcurrency, modelRetries, modelMaxWallMs }) => {
       try {
         const root = cfg.workspaceRoot;
+        const canonical = parseCanonicalServedModel(cfg.config, cfg.configPath);
+        if (canonical.error !== null && model === undefined) {
+          const document = { command: "report run", schema: "quay-report-run-start/v1", evaluated: false, runId: null, reason: `report run: ${canonical.error}`, namespace: [] };
+          return { isError: false, content: [{ type: "text" as const, text: JSON.stringify(document, null, 2) }], structuredContent: document as unknown as Record<string, unknown> };
+        }
         const resolution = resolveExtractionNamespace(root, {
-          ...(model !== undefined ? { servedModel: model } : {}),
+          ...(model !== undefined ? { servedModel: model } : canonical.source === "declared" ? { servedModel: canonical.servedModel } : {}),
           ...(promptSchema !== undefined ? { promptSchema } : {}),
           ...(extractionContract !== undefined ? { extractionContract } : {}),
         });

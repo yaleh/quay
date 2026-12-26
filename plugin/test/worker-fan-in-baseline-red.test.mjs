@@ -366,7 +366,7 @@ function makeFixture(tag, task) {
   return { base, repo, worktree, task, slotBase: path.join(base, "full-suite.lock"), capture: path.join(base, "suite.env") };
 }
 
-function fanInOpts(fx, runId, { suiteLog, rerunLog, baselineRerunCommand }) {
+function fanInOpts(fx, runId, { suiteLog, rerunLog, baselineRerunCommand, rerunCommand }) {
   return {
     task: fx.task,
     worktree: fx.worktree,
@@ -382,7 +382,9 @@ function fanInOpts(fx, runId, { suiteLog, rerunLog, baselineRerunCommand }) {
     suiteCapture: fx.capture,
     suiteLogFile: path.join(fx.base, "suite.log"),
     suiteCommand: emit(suiteLog, 1),
-    rerunCommand: emit(rerunLog, 1),
+    // `rerunCommand` is overridable so a test can also OBSERVE the rerun child's own environment
+    // (the flag below is only observable from inside the spawned command, not from this process).
+    rerunCommand: rerunCommand === undefined ? emit(rerunLog, 1) : rerunCommand,
     // gap-ac8-production-surface-billed-per-task — the BASELINE rerun can be a different command than
     // the in-round rerun: the AC1 fixture needs the task-side red set to survive the in-round rerun
     // while the develop baseline is clean, so the A/B is the gate that would (pre-fix) bill the global
@@ -1390,4 +1392,42 @@ test("AC5 (parser prefers the reporter's token) — a token-carrying marker whos
   assert.equal(q.evaluated, true);
   assert.deepEqual(q.signatures, [{ file, text: "late detail" }],
     `without a token the log-text fallback must still produce one text-bearing signature, got ${JSON.stringify(q.signatures)}`);
+});
+
+// ── 重跑臂的静态检查开关（gap-develop-baseline-fix-20261224t1338z）────────────────────────────────
+//
+// 载体里那次 `not-evaluated / watchdog-killed` 的成因是**两臂**都被 300s 组 kill：重跑命令
+// `test.sh {files}` 在显式文件形态下先跑完整 `run_static_checks()`（本机实测 63.9s/次），而这套静态
+// 检查**不是按文件**的判据、本轮已由 scoped 门 + 全量 suite 跑过。修法 = 两臂的 rerun 子进程都带
+// `QUAY_TEST_SKIP_STATIC_CHECKS=1`（`runner-static-gate.ts` 早已尊重的既有取值）。
+//
+// 这条测试**能取假**：开关只在被 spawn 的命令自己的环境里可观测，取不到时桩会写 `<unset>` ⇒ 断言红。
+// 并且它同时检查**两臂**——只给一侧加正是硬规则 4b 说的「两臂环境不同 ⇒ 这不是测量」。
+test("rerun-env e2e — BOTH A/B arms' rerun child carries QUAY_TEST_SKIP_STATIC_CHECKS=1", async (t) => {
+  const fx = makeFixture("rerunenv", "gap-develop-baseline-fix-rerun-env");
+  t.after(() => cleanup(fx));
+  const taskArmOut = path.join(fx.base, "rerun-env.task");
+  const baseArmOut = path.join(fx.base, "rerun-env.baseline");
+  // 桩：把**子进程**看到的开关值写盘，然后照常吐出一模一样的红签名（A/B 仍然要真的比较）。
+  const RED = redLog("plugin/test/fixture-red.test.mjs", "fixture red");
+  const redArgs = RED.split("\n").map((l) => `'${l.replace(/'/g, `'\\''`)}'`).join(" ");
+  const dumpEnvThenRed = (out) => [
+    "bash", "-c",
+    `printf '%s' "\${QUAY_TEST_SKIP_STATIC_CHECKS:-<unset>}" > '${out}'; printf '%s\\n' ${redArgs}; exit 1`,
+  ];
+  const r = await runMechanicalFanIn(fanInOpts(fx, "rerun-env", {
+    suiteLog: RED,
+    rerunLog: RED,
+    rerunCommand: dumpEnvThenRed(taskArmOut),
+    baselineRerunCommand: dumpEnvThenRed(baseArmOut),
+  }));
+  // 同签名两臂 ⇒ exempt（真的是跑到了两臂，不是被前置门提前挡掉的）。
+  assert.equal(r.outcome, "landed", `verbatim-equal reds must stay exempt (step=${r.step} reason=${r.reason})`);
+  assert.equal(r.baselineEquivalence?.verdict?.kind, "exempt");
+  // ① 任务臂
+  assert.equal(fs.readFileSync(taskArmOut, "utf8"), "1",
+    "the TASK-arm rerun child must carry QUAY_TEST_SKIP_STATIC_CHECKS=1 (the full static tier already ran this round)");
+  // ② 基线臂（同一份 env：⛔ 两臂不得一侧跳过一侧不跳）
+  assert.equal(fs.readFileSync(baseArmOut, "utf8"), "1",
+    "the BASELINE-arm rerun child must carry the same flag — an asymmetric pair is not a measurement (硬规则 4b)");
 });

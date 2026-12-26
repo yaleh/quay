@@ -7,35 +7,17 @@
 // false in provider.yml — there is no write tool to call, matching the
 // documented contract rather than registering a tool that always errors).
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { connectStdioServer } from "../../quay/src/mcp-server-bootstrap.ts";
+import { connectStdioServer, createMcpServer } from "../../quay/src/mcp-server-bootstrap.ts";
 import { z } from "zod";
 import { createBacklogClient } from "./backlog-client.ts";
 import { readManifest } from "./manifest.ts";
 
 export async function startMcpServer({ tasksDir }: { tasksDir: string }): Promise<void> {
+  // Head scaffolding (stdout guard, server name/version, provider://manifest) + tail wiring
+  // (connect, stdin-EOF shutdown) are BOTH in the one shared bootstrap — this file writes
+  // neither, so it cannot drift out of either.
+  const server = createMcpServer({ name: "quay-backlog", manifest: readManifest });
   const client = createBacklogClient(tasksDir);
-
-  const server = new McpServer({
-    name: "quay-backlog",
-    version: "0.0.1",
-  });
-
-  // provider://manifest — static declaration resource (proposal §7, required).
-  server.registerResource(
-    "manifest",
-    "provider://manifest",
-    { description: "quay-backlog's static self-declaration (provider.yml)" },
-    async (uri) => ({
-      contents: [
-        {
-          uri: uri.href,
-          mimeType: "application/json",
-          text: JSON.stringify(readManifest(), null, 2),
-        },
-      ],
-    })
-  );
 
   // task_list — data.read (required).
   server.registerTool(

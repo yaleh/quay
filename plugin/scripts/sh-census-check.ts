@@ -62,7 +62,7 @@ import { headExists, showFile } from "./git-runner.ts";
 // `lineAt` was this file's own copy of the 1-based newline counter (semantic-dedup-scan
 // `lineof-lineat`); the family lives once in source-text-lib.ts under ONE name.
 import { lineOf } from "./source-text-lib.ts";
-import { baselinePath, checkBaselineShrinkOnly } from "./ratchet-baseline.ts";
+import { baselinePath, judgeRatchet } from "./ratchet-baseline.ts";
 // Its private `defaultRoot()` — the third byte-identical copy of "up exactly two levels from the
 // script dir" — was the same finding the semantic-dedup-scan routine filed as
 // `defaultroot-byte-identical-quad` (runId `semantic-dedup-scan-1792033478766`, verdict
@@ -876,9 +876,7 @@ export interface RatchetVerdict {
 }
 
 export function judge(measured: Baseline, baseline: Baseline, worktree: Baseline | null, head: Baseline | null): RatchetVerdict {
-  const over = BASELINE_AXES.filter((k) => measured[k] > baseline[k]);
-  const shrink = checkBaselineShrinkOnly(worktree, head, BASELINE_AXES);
-  return { ok: over.length === 0 && shrink.raised.length === 0, over, baselineRaised: shrink.raised, headBaseline: head, bootstrap: shrink.bootstrap };
+  return judgeRatchet(measured, baseline, worktree, head, BASELINE_AXES);
 }
 
 /**

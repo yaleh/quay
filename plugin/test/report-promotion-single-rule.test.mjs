@@ -45,14 +45,19 @@ import { MODEL_SYNTHESIS, replayExecuteOptions } from "./helpers/report-model-re
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 
-const {
-  executeReportRun,
-  prepareReportRun,
-  resolveExtractionNamespace,
-} = await import(mod("packages/quay/src/report/report-service.ts"));
-const { latestFilePath, readReport, readRun, requestCancel } = await import(
-  mod("packages/quay/src/report/report-run-store.ts")
+const { executeReportRun, prepareReportRun } = await import(
+  mod("packages/quay/src/report/report-service.ts")
 );
+// `resolveExtractionNamespace` moved out of the run-orchestration module when `report-service.ts`
+// was split (routine finding `god-package-report-entity-dense-god-file`) — read it from its own
+// sibling, the same surface every other report test uses.
+const { resolveExtractionNamespace } = await import(
+  mod("packages/quay/src/report/report-namespace.ts")
+);
+const { readReport } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { latestFilePath } = await import(mod("packages/quay/src/report/run-store/layout.ts"));
+const { readRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const { requestCancel } = await import(mod("packages/quay/src/report/run-store/cancel-fact.ts"));
 const { DEFAULT_INTERVAL_MINUTES, REFRESH_SYNTHESIS_POLICY, runReportPipeline } = await import(
   mod("plugin/scripts/report-refresh-routine.ts")
 );

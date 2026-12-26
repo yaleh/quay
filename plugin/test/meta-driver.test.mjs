@@ -129,7 +129,7 @@ import { createHash } from 'node:crypto';
 import { computeRoundRecord } from '../scripts/quality-gate-driver.ts';
 // 轮终态读数的单一实现（gap-meta-lastroundoutcome）：分类谓词与尾部读取住在 Layer 0 载体读数里，
 // 测试直接 import 那一个（⛔ 不在测试里重写一份「什么是失败轮」——重写的判据测的是抄写，不是行为）。
-import { BYPASS_FACT_NAMES, driverRoundTerminalReading, roundTerminalOutcome } from '../scripts/driver-carrier-readings.ts';
+import { BENIGN_NOT_EVALUATED_ACTIONS, BYPASS_FACT_NAMES, driverRoundTerminalReading, roundTerminalOutcome } from '../scripts/driver-carrier-readings.ts';
 // 旁路 fact 的**写侧**名字（gap-meta-targethealthfact）：读侧名册必须与它一致，pin 断言 import 两侧
 // 各自的真相源，⛔ 不在测试里重抄一个字面量（重抄的断言测的是抄写）。
 import { TARGET_HEALTH_FACT_NAME } from '../scripts/goal-driver.ts';
@@ -3168,6 +3168,55 @@ test('handler(needs-human 载体): 点名该载体（parked + carrier）；done/
   );
 });
 
+// ── pass-but-unflipped 的 handler 也必须读载体读数（gap-meta-accarrierreading）────────────────────
+// 缺陷原样：`handlerKindFor` 只对 `active-but-failing` 做动态判定，`pass-but-unflipped` 一律静态
+// `goal` + goal-driver 活性 ⇒ 它跑着就报 healthy；而 goal-driver 的 I2 只在载体闸 `backed`/`unlinked`
+// 时翻 active→achieved（goal-driver.ts 的 `acCarrierGate`）。AC-1049 的【唯一】载体停在 `needs-human`
+// ⇒ 闸值 `not-done` ⇒ 结构上永不翻；healthy 又让 probe 规格把它当「瞬态窗口 ⇒ 沉默」⇒ 判据连过
+// 19 轮、记录仍 active，偏离每轮被抑制。
+// 两臂必须同时钉死（缺一臂就验不到）：needs-human-only ⇒ parked + 具名 carrier；有在办 carrier ⇒ healthy。
+test('handler(pass-but-unflipped): 唯一 needs-human 载体 ⇒ parked + carrier；在办/已 done 载体 ⇒ goal/healthy', () => {
+  const pb = (id = 'AC-T') => [{ id, kind: 'pass-but-unflipped', status: 'active', verdict: 'pass', reason: 'exit 0' }];
+  const on = [{ kind: 'goal', running: true, staleSecs: 5 }];
+  const link = (ac, taskId, status, parked = false) => ({ ac, taskId, status, parked });
+  const handlerOf = (links) => attachDivergenceHandlers(pb(), on, links)[0].handler;
+
+  // ① 正臂：唯一载体停在 needs-human ⇒ 独立取值 parked + 具名 carrier（⛔ 不是 healthy、⛔ 不是 absent）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-park', 'needs-human')]), {
+    kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' },
+  }, 'goal-driver 结构上翻不了的偏离必须报 parked 并点名载体，⛔ 不得报 healthy（那会被当瞬态窗口沉默）');
+  // ② 负控制（同一谓词只换载体状态）：ready 载体 ⇒ 仍是 goal/healthy（真实的时延窗口）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-live', 'ready')]), { kind: 'goal', state: 'healthy' });
+  // ③ todo 载体同样是在办 ⇒ healthy。
+  assert.deepEqual(handlerOf([link('AC-T', 't-todo', 'todo')]), { kind: 'goal', state: 'healthy' });
+  // ④ 已有 done 载体 ⇒ 闸为 backed，goal-driver 下一轮就翻 ⇒ ⛔ 不得判成 parked（即使同时有 needs-human 载体）。
+  assert.deepEqual(handlerOf([link('AC-T', 't-done', 'done'), link('AC-T', 't-park', 'needs-human')]),
+    { kind: 'goal', state: 'healthy' });
+  // ⑤ 按位置判定：别的 AC 的 needs-human 载体不得给本 AC 认领（⛔ 不是「有 needs-human 就 parked」）。
+  assert.deepEqual(handlerOf([link('AC-OTHER', 't-park', 'needs-human')]), { kind: 'goal', state: 'healthy' });
+  // ⑥ 无任何链接 ⇒ 静态映射照旧（⛔ 不得一律 parked）。
+  assert.deepEqual(handlerOf([]), { kind: 'goal', state: 'healthy' });
+  // ⑦ 处理者是人 ⇒ 与 driver 活性无关：goal 停摆时同一形态仍是 parked（⛔ 不得读成 stalled）。
+  assert.deepEqual(
+    attachDivergenceHandlers(pb(), [{ kind: 'goal', running: false, staleSecs: 900 }], [link('AC-T', 't-park', 'needs-human')])[0].handler,
+    { kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } },
+  );
+  // ⑧ 链接读数读不懂（null）⇒ 保持静态 goal（⛔ 不冒充 parked：「没读成」与「停在人手上」处置相反）。
+  assert.deepEqual(attachDivergenceHandlers(pb(), on, null)[0].handler, { kind: 'goal', state: 'healthy' });
+  // ⑨ 摘要必须随取值变（healthy↔parked 是结论变更；不进摘要 ⇒ 语义半不被唤醒 ⇒ 偏离继续被沉默）。
+  const base = mkReadings('pass', 'n1');
+  const withState = (handler) => ({ ...base, divergences: [{ ...base.divergences[0], handler }] });
+  assert.notEqual(
+    readingsDigest(withState({ kind: 'goal', state: 'healthy' })),
+    readingsDigest(withState({ kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } })),
+    'pass-but-unflipped 的 healthy→parked 必须改变摘要',
+  );
+  // ⑩ active-but-failing 的既有裁定不得被这次扩展改坏（同一份 needs-human 链接仍 parked）。
+  const af = computeDivergences([{ id: 'AC-T', title: null, goal: 'GOAL-T', status: 'active', criterion: 'false', verdict: 'fail', reason: 'exit 1' }]);
+  assert.deepEqual(attachDivergenceHandlers(af, on, [link('AC-T', 't-park', 'needs-human')])[0].handler,
+    { kind: 'none', state: 'parked', carrier: { taskId: 't-park', status: 'needs-human' } });
+});
+
 // 端到端同 AC 判据：链接不是手工构造的，而是从真实 `tasks/*.md` 的 `goal_ac` 读出来的。
 test('collectGoalAcTasks + handler: 真实 needs-human 任务的链接 ⇒ parked carrier；在办载体照旧 worker', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-human-held-handler-'));
@@ -4940,6 +4989,83 @@ test('BYPASS_FACT_NAMES 与生产者的 fact 名字一致（改名必须同步�
     `${TARGET_HEALTH_FACT_NAME} 未登记进 driver-carrier-readings.ts 的 BYPASS_FACT_NAMES：`
     + '它的 not-evaluated 会重新决定整轮终态（gap-meta-targethealthfact）',
   );
+});
+
+// ── gap-meta-roundterminaloutcome-2 ─────────────────────────────────────────────────────────────
+// 缺陷（2026-12-21T17:24:45Z 采集的 drivers.quality.consecutiveFailedRounds=12，而 driver 活着：
+// staleSecs 6）：quality 轮里唯一一条 `not-evaluated` fact 是例程 report-refresh 的
+// `{state:"not-evaluated", value:{action:"not-due"}}`——例程的 720m 间隔没到，**没跑就是对的那一轮**，
+// 但 roundTerminalOutcome 把它与「相位被截断、下游 deferred」一视同仁 ⇒ 末轮结构上永远不是 verified
+// ⇒ 一个健康的 quality driver 与死掉的同形（硬规则 4/4b）。
+// 修法（⛔ 不新建并行机制，DoD ②）：在【已有的】roundTerminalOutcome 里，把写方用 `value.action`
+// 声明「本相位不该跑」的终态（`BENIGN_NOT_EVALUATED_ACTIONS`）排除出「停在了判定之前」那一支；
+// ⛔ 只豁免 `not-evaluated`，routine 真的 failed 仍判 failed，普通相位 deferred 仍是 not-evaluated。
+test('roundTerminalOutcome: 例程 not-due 的未评估不决定整轮终态（⛔ 恒红读数，硬规则 4）', () => {
+  // 生产形态（.quay/quality-round.jsonl 2026-12-21T18:17:17.299Z 末轮，逐字取自载体）：
+  const notDue = {
+    name: 'report-refresh',
+    value: { enabled: true, intervalMinutes: 720, action: 'not-due', outcome: 'not-due', minutesSinceLastRun: 163 },
+    state: 'not-evaluated',
+    reason: 'not due: ran 163m ago within the 720m interval — nothing ran',
+  };
+  const judged = { name: 'pool-quality-judge', value: { fired: false, poolCount: 8 }, state: 'verified', reason: 'not-triggered (0 reasons: none)' };
+  assert.equal(
+    roundTerminalOutcome({ round: 38, ts: '2026-12-21T18:17:17.299Z', facts: [notDue, judged] }),
+    'verified',
+    '唯一一条非 verified 的 fact 是例程「未到期」⇒ 这一轮跑完了，⛔ 不得读成 not-evaluated',
+  );
+  // 负控制①：例程**真的**跑挂了（state failed）⇒ 整轮仍是 failed（旁路只豁免 not-evaluated 那一支）。
+  assert.equal(
+    roundTerminalOutcome({ round: 39, facts: [{ name: 'report-refresh', value: { action: 'failed' }, state: 'failed', reason: 'run failed' }] }),
+    'failed',
+  );
+  // 负控制②：普通相位 fact 在 not-evaluated（相位边界截断 / 下游 deferred）⇒ 仍是 not-evaluated。
+  // ⛔ 这条臂解析出来不是「一律绿」：它没有写方声明的 action，不许被认成「不该跑」。
+  assert.equal(
+    roundTerminalOutcome({ round: 40, facts: [{ name: 'goal-ring', state: 'not-evaluated', reason: 'phase truncated' }] }),
+    'not-evaluated',
+  );
+  // 负控制③：⛔ 不读 reason 文本（硬规则 2）——reason 写着 "not due" 但没有结构性的 action 取值，
+  // 仍是 not-evaluated（若哪天理由措辞变了，判据不跟着漂）。
+  assert.equal(
+    roundTerminalOutcome({ round: 41, facts: [{ name: 'x', state: 'not-evaluated', reason: 'not due: nothing ran' }] }),
+    'not-evaluated',
+  );
+  // 负控制④：登记面只收**实测到**的取值（硬规则 12）——未登记的 action（如 disabled）仍是 not-evaluated。
+  assert.equal(
+    roundTerminalOutcome({ round: 42, facts: [{ name: 'x', value: { action: 'disabled' }, state: 'not-evaluated' }] }),
+    'not-evaluated',
+  );
+  // 正臂的取值来自实测（2026-12-22 枚举 .quay/*round*.jsonl：not-due 69 次，全部来自 quality-round）。
+  assert.ok(BENIGN_NOT_EVALUATED_ACTIONS.has('not-due'));
+});
+
+test('driverRoundTerminalReading: 只有例程 not-due 的轮 ⇒ verified、连续失败归 0（drivers.quality 的实测缺陷）', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'meta-driver-round-outcome-notdue-'));
+  try {
+    const notDueRound = (round, ts) => ({
+      round, ts, halted: false,
+      facts: [{ name: 'report-refresh', value: { action: 'not-due', outcome: 'not-due' }, state: 'not-evaluated', reason: 'not due: nothing ran' }],
+      stopped_mid_round: false, skipped_routines: [],
+    });
+    // 连续 3 轮都只有「例程未到期」这一条 fact ⇒ 每轮都跑完了（缺陷现场正是这样单调累积到 12）。
+    writeRounds(tmp, 'quality-round.jsonl', [
+      notDueRound(1, '2026-12-21T18:14:59.448Z'),
+      notDueRound(2, '2026-12-21T18:15:58.544Z'),
+      notDueRound(3, '2026-12-21T18:17:17.299Z'),
+    ]);
+    const r = driverRoundTerminalReading(tmp, 'quality');
+    assert.equal(r.lastRoundOutcome, 'verified');
+    assert.equal(r.consecutiveFailedRounds, 0, 'not-due 轮不得累积进连续失败（⛔ 健康 driver 与死掉的同形）');
+    // 取假臂：追加一轮真的 ok:false ⇒ 末轮 aborted、连续失败 1（⛔ 修成「一律绿」）。
+    fs.appendFileSync(path.join(tmp, '.quay', 'quality-round.jsonl'),
+      JSON.stringify({ round: 4, ts: '2026-12-21T18:20:00.000Z', ok: false }) + '\n');
+    const r2 = driverRoundTerminalReading(tmp, 'quality');
+    assert.equal(r2.lastRoundOutcome, 'aborted');
+    assert.equal(r2.consecutiveFailedRounds, 1);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 function writeRounds(dir, name, records) {

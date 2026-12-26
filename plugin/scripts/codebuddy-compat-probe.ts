@@ -47,7 +47,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseArgs as baseParseArgs, isDirectEntrySafe, stringFlag } from './gate-script-base.ts';
+import { isDirectEntrySafe, stringFlag } from './gate-script-base.ts';
+import { parseProbeArgs } from './probe-args-prelude.ts';
 import {
   BLOCKED_MODEL_BASE_URL,
   type ArmResult,
@@ -187,12 +188,10 @@ interface Args {
 }
 
 export function parseArgs(argv: string[]): Args {
-  const parsed = baseParseArgs(['node', PROBE, ...argv], {
-    minArgs: 0,
+  const { flags, timeoutSec } = parseProbeArgs(argv, {
+    program: PROBE,
     usage: '[--json] [--codebuddy <path>] [--timeout <seconds>] [--no-live] [--assert-measured] [--keep-isolated]',
-    help: 'return',
-    errors: 'return',
-    unknown: 'reject',
+    usageText,
     flags: {
       json: { type: 'boolean' },
       codebuddy: { type: 'string' },
@@ -201,32 +200,16 @@ export function parseArgs(argv: string[]): Args {
       'assert-measured': { type: 'boolean' },
       'keep-isolated': { type: 'boolean' },
     },
+    defaultTimeoutSec: 120,
   });
-  if (parsed.help) {
-    process.stdout.write(usageText());
-    process.exit(0);
-  }
-  const usageError = parsed.error?.replace(/^unknown argument: /, 'unknown argument ')
-    ?? (parsed.args.length > 0 ? `unknown argument ${parsed.args[0]}` : undefined);
-  if (usageError) {
-    process.stderr.write(`${PROBE}: ${usageError}\n`);
-    process.stdout.write(usageText());
-    process.exit(2);
-  }
-  const bin = stringFlag(parsed.flags, 'codebuddy');
-  const timeout = stringFlag(parsed.flags, 'timeout');
-  const timeoutSec = timeout === undefined ? 120 : Number(timeout);
-  if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) {
-    process.stderr.write(`${PROBE}: --timeout must be a positive number of seconds\n`);
-    process.exit(2);
-  }
+  const bin = stringFlag(flags, 'codebuddy');
   return {
-    json: parsed.flags.json === true,
+    json: flags.json === true,
     bin: bin ? bin : 'codebuddy',
     timeoutSec,
-    live: parsed.flags['no-live'] !== true,
-    assertMeasured: parsed.flags['assert-measured'] === true,
-    keepIsolated: parsed.flags['keep-isolated'] === true,
+    live: flags['no-live'] !== true,
+    assertMeasured: flags['assert-measured'] === true,
+    keepIsolated: flags['keep-isolated'] === true,
   };
 }
 

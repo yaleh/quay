@@ -138,9 +138,9 @@ test("AC100(c) — the three detail-page rendering code segments contain zero ha
     handleGoalDetail: "serve/feat/serve-goal.ts",
     goalEvidenceCell: "serve/feat/serve-goal.ts",
     handleDocDetail: "serve/docs/serve-doc.ts",
-    modernistStyles: "serve/view/serve-render.ts",
-    detailStyles: "serve/view/serve-render.ts",
-    renderMarkdown: "serve/view/serve-render.ts",
+    modernistStyles: "serve/view/styles.ts",
+    detailStyles: "serve/view/styles.ts",
+    renderMarkdown: "serve/view/markdown.ts",
   };
   for (const [fn, file] of Object.entries(fnFiles)) {
     const src = fs.readFileSync(path.join(__dirname, "..", "src", file), "utf8");

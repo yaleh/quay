@@ -33,11 +33,39 @@ is installed by that run's existing write phase. ⛔ The routine is not a second
 composes no carrier document, and its Fact's readings are taken by RE-READING the carrier from disk
 after the run.
 
+## The SAME routine also drives the MODEL window (GOAL-923 / AC-1048) — ⛔ still one producer
+
+The deterministic run above can never move the FORMAL `.quay/reports/latest.json` pointer: the
+promotion gate (AC-1004) refuses a report with `modelSynthesis.source:"deterministic"` /
+`modelCalls:0`. So the same routine carries a SECOND window that runs the real Claude map/reduce and
+lets the service's ONE write-phase gate promote the pointer:
+
+- **assembled** when `loop.report_refresh.model_window` says `enabled`, or (default `auto`) when a
+  TRACKED `goals/*.md` criterion reads `.quay/reports/latest.json` — the demand discipline the
+  deterministic carrier already uses (⛔ not a second assembly rule, ⛔ not a second routine/kind);
+- **prepared** with `synthesis: {source:"model", role:"report-synthesizer", limits: DEFAULT_MODEL_LIMITS}`
+  and executed by a **DETACHED** child (`report run --execute-run <runId>`; a dead executor is resumed
+  by a detached `report run --resume <runId>`), because one real model run measured ~82 minutes and
+  the map/reduce must never run inside a driver round;
+- **refused by name, zero runs**, when the workspace does not declare the real served model
+  (`loop.semantic_warmup.served_model`) — the window never substitutes `unassigned`.
+
+The Fact carries `value.modelWindow` — `action` ∈ `fresh|stale|running|resuming|started|refused|
+failed|not-due`, plus `moved`, `reasons`, `transport`, `latestRunId`, `ageMinutes` and
+`thresholdMinutes` (`2×` the declared cadence). `fresh:true` ⇔ `latest.json` NAMES the run ∧
+`provenance.transport` non-empty ∧ the manifest is inside the threshold. ⛔ `stale`/`frozen` must
+never be read as fresh, and a promotion CLAIM the pointer does not carry is a named `failed` round.
+
+⚠️ The drill-only env seams `QUAY_REPORT_REFRESH_DRILL_CLAIM_MOVED`,
+`QUAY_REPORT_REFRESH_DRILL_DETERMINISTIC_PLAN`, `QUAY_REPORT_REFRESH_DRILL_NO_TRANSPORT` exist to
+prove those refusals can go red. ⛔ Production never sets them; a probe that does is not measuring
+the mechanism.
+
 ⛔ **READ-ONLY PROBE: DO NOT RUN A REPORT.** There is exactly ONE periodic trigger for the report
-pipeline in this workspace (the routine above). A probe that starts its own `quay report run` makes
-every period cost one more full-store scan and makes "which run installed these bytes"
-unattributable. If the carrier is stale or missing after a due round, file a finding naming the
-routine and the round record — ⛔ do not re-run the producer.
+pipeline in this workspace (the routine above; both its windows). A probe that starts its own
+`quay report run` makes every period cost one more full-store scan or one more model round and
+makes "which run installed these bytes" unattributable. If the carrier is stale or missing after a
+due round, file a finding naming the routine and the round record — ⛔ do not re-run the producer.
 
 ## ① Read the carrier (read-only)
 

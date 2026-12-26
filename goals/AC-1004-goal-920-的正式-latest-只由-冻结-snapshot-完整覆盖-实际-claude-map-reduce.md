@@ -2,7 +2,7 @@
 id: AC-1004
 title: GOAL-920 的正式 latest 只由「冻结 snapshot 完整覆盖 + 实际 Claude map/reduce +
   citations 逐条绑定」的 report 持有，deterministic 与空/未校验 report 不得移动它
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: |-
@@ -85,4 +85,10 @@ origin: "用户 2026-12-20 明确授权「按你的建议处理」；采纳 prop
   report-service.ts:581 无条件执行，空报告可晋升。采纳时已把 criterion 收窄为单条 `node
   -e`，并把非晋升负臂命名为具名 witness subtest。"
 activatedAt: 2026-12-20T03:13:45.615Z
+statusLog:
+  - at: 2026-12-21T18:40:43.889Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 ---

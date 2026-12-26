@@ -38,6 +38,14 @@
 //   I  THE DEFECT CLOSES — after one demand-assembled round, a report run over the same store
 //      resolves the namespace from the cache and serves every section from it (hit=4, miss=0,
 //      semanticCoverage=1 — the hit=0/12219 reading is gone).
+//
+// ⚠️ SINCE AC-1009 (task gap-ac1009-carrier-install-gated-to-recovered-execution) a run's write phase
+// installs `.quay/report-goal-920.json` ONLY if it RESUMED an interrupted run; the install AUTHORITY
+// is a reading of the persisted manifest, witnessed arm-by-arm in
+// `goal920-carrier-install-gate.test.mjs`. Arm I is about the SERVING readings the carrier carries,
+// not about who may write it, so it projects them through the service's exported, gate-free
+// primitives (`buildGoalCarrier` + `writeGoalCarrier`) with the same arguments the write phase uses.
+// ⛔ Arm I is NOT evidence that an ordinary run installs the carrier (its negative is pinned there).
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -54,11 +62,21 @@ import {
   formatTaskSemanticAssembly,
   taskSemanticRoutineFromRoutines,
 } from "../scripts/task-semantic-routine.ts";
-import { CARRIER_REL, readCarrierDemand } from "../scripts/report-refresh-routine.ts";
+import { CARRIER_REL } from "../scripts/report-refresh-routine.ts";
+// The demand judgement is the SHARED reader (goal-carrier-demand.ts) — this routine is assembled
+// FROM the report carrier, so it passes that carrier exactly as report-refresh does
+// (semantic-dedup-scan finding `carrier-demand-reader-triplicate`).
+import { readGoalCarrierDemand } from "../scripts/goal-carrier-demand.ts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const { prepareReportRun, executeReportRun, resolveExtractionNamespace, readGoalCarrier } =
+const { prepareReportRun, executeReportRun } =
   await import(pathToFileURL(path.join(REPO_ROOT, "packages", "quay", "src", "report", "report-service.ts")).href);
+const { resolveExtractionNamespace } =
+  await import(pathToFileURL(path.join(REPO_ROOT, "packages", "quay", "src", "report", "report-namespace.ts")).href);
+const { readGoalCarrier, buildGoalCarrier, writeGoalCarrier } =
+  await import(pathToFileURL(path.join(REPO_ROOT, "packages", "quay", "src", "report", "report-goal-carrier.ts")).href);
+const { readFrozenSnapshot } = await import(pathToFileURL(path.join(REPO_ROOT, "packages", "quay", "src", "report", "report-snapshot.ts")).href);
+const { verifyClaims } = await import(pathToFileURL(path.join(REPO_ROOT, "packages", "quay", "src", "report", "report-map-reduce.ts")).href);
 
 // ── fixtures ────────────────────────────────────────────────────────────────────────────────────
 const long = (label) => `${label}: this sentence states a real commitment and is comfortably above the extraction floor for a canonical section.`;
@@ -172,6 +190,37 @@ function makeWorkspace({ config = "__absent__", goals = "demand" } = {}) {
   return root;
 }
 
+/** Project a finished run onto the GOAL-920 carrier through the SERVICE'S EXPORTED PRIMITIVES —
+ *  the same arguments its write phase uses. SINCE AC-1009 an ordinary (non-resumed) run does not
+ *  install the carrier itself (see the note at the top of this file); the arms here read the
+ *  carrier's CONTENT, so they must be able to install one without pretending to be a recovered
+ *  execution. The gate itself is witnessed in `goal920-carrier-install-gate.test.mjs`. */
+function installCarrier(root, prepared, executed) {
+  assert.ok(executed.report, "installCarrier needs a succeeded run's report");
+  // The frozen snapshot is read BACK FROM DISK, exactly as the write phase does: frozen snapshots
+  // are immutable and keyed by id, so a second prepare over the same tasks yields the same id while
+  // its in-memory copy carries a newer `frozenAt` than the file the run read.
+  const snapshot = readFrozenSnapshot(root, prepared.snapshot.snapshotId).snapshot ?? prepared.snapshot;
+  const verification = verifyClaims(executed.report.items, {
+    snapshot,
+    root,
+    servedModel: executed.run.namespace.servedModel,
+    promptSchema: executed.run.namespace.promptSchema,
+    extractionContract: executed.run.namespace.extractionContract,
+    canonicalizationVersion: executed.run.namespace.canonicalizationVersion,
+  });
+  const carrier = buildGoalCarrier({
+    root,
+    snapshot,
+    report: executed.report,
+    coverage: executed.report.coverage,
+    verification,
+    verifiedItems: executed.report.items.length,
+  });
+  writeGoalCarrier(root, carrier);
+  return carrier;
+}
+
 /** Minimal seams for the extraction round: a fake launcher argv + a replay spawn returning one
  *  stream-json result carrying a valid extraction payload. */
 function fakeLaunch(role, prompt, root, opts) {
@@ -222,7 +271,7 @@ test("A — a goals criterion reading the carrier mounts task-semantic with NO c
   const root = makeWorkspace({ config: "__absent__" });
   assert.equal(fs.existsSync(path.join(root, ".quay", "config.yml")), false, "precondition: no config declared the routine");
 
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   assert.equal(demand.state, "present", `the fixture's tracked criterion must be the assembly input: ${JSON.stringify(demand)}`);
   assert.deepEqual(demand.files, ["AC-900-fixture.md"]);
 
@@ -335,6 +384,10 @@ test("I — after one demand-assembled round, a report run serves every section 
   });
   const executed = await executeReportRun({ root, runId: prepared.runId });
   assert.equal(executed.run?.phase, "succeeded", `report run must succeed — ${executed.error ?? "no error"}`);
+  // AC-1009: this is a PLAIN run, so its write phase deliberately does NOT install the carrier.
+  // Arm I reads the serving readings the carrier carries — project this run onto it with the
+  // service's own primitives (see `installCarrier`).
+  installCarrier(root, prepared, executed);
 
   const carrier = readGoalCarrier(root);
   assert.equal(carrier.state, "ok", `carrier must be readable — ${carrier.reason ?? "no reason"}`);
@@ -350,7 +403,7 @@ test("I — after one demand-assembled round, a report run serves every section 
 test("E — with no tracked demand (missing/empty/unrelated/prose-only goals) nothing is mounted", () => {
   for (const goals of ["__absent__", "empty-dir", "unrelated", "prose"]) {
     const root = makeWorkspace({ goals });
-    const demand = readCarrierDemand(root);
+    const demand = readGoalCarrierDemand(root, CARRIER_REL);
     assert.equal(demand.state, "absent", `goals=${goals} must read as absent demand — got ${JSON.stringify(demand)}`);
     const assembled = taskSemanticRoutineFromRoutines(root);
     assert.equal(assembled.routine, null, `goals=${goals} ⇒ nothing assembled (off by default)`);
@@ -368,7 +421,7 @@ test("E — with no tracked demand (missing/empty/unrelated/prose-only goals) no
 // ── F: unreadable demand is observable (never「absent」) ──────────────────────────────────────────
 test("F — an unreadable demand assembles the routine with an error (every round records failed)", async () => {
   const root = makeWorkspace({ goals: "broken" });
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   assert.equal(demand.state, "unreadable", `a broken goal record naming the carrier is unreadable — got ${JSON.stringify(demand)}`);
 
   const assembled = taskSemanticRoutineFromRoutines(root);

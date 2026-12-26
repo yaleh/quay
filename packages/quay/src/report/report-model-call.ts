@@ -33,13 +33,8 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { estimateTokens } from "./report-planner.ts";
 import { REPORT_CANCELLED_MESSAGE, type ModelAnswer, type ModelCall, type ModelMapRequest, type ModelReduceRequest } from "./report-map-reduce.ts";
-import {
-  readModelShard,
-  writeModelShard,
-  type ModelCallRecord,
-  type ModelShardRecord,
-  type TokenReading,
-} from "./report-run-store.ts";
+import { readModelShard, writeModelShard } from "./run-store/model-shards.ts";
+import type { ModelCallRecord, ModelShardRecord, TokenReading } from "./run-store/types.ts";
 import { resolvePluginScriptExec } from "../core/plugin-root.ts";
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../core/profile-roles.ts";
 

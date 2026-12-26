@@ -2,7 +2,7 @@
 id: gap-ac1020-coldstart-real-project-roots
 title: 生产 cold-start 载体的多 workspace 读数由入参个数派生的 kind 标签决定而非验证：让 producer
   验证真实项目根、例程可声明它们，并把 ≥2 个真实项目根跑进 warmup.workspaces[]（AC-1020）
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -245,3 +245,11 @@ loop:
 - plugin/test/coldstart-warmup-carrier.test.mjs
 - plugin/test/coldstart-carrier-routine.test.mjs
 - tasks/gap-ac1020-coldstart-real-project-roots.md
+
+## Blocker
+
+**2026-12-21T18:34:52.119Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 7/10，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：6cc1098e-cbd6-4400-863d-d083cb30c94d

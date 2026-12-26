@@ -82,7 +82,7 @@ import { stampFactOutcome, STOPPED_MID_ROUND, type Fact, type RoutineSpec } from
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 import { isDirectEntry, makeRoutineFact, runRoutineRoundCli } from "./gate-script-base.ts";
 import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
-import { parse as parseYaml } from "yaml";
+import { readGoalCarrierDemand, type CarrierDemandState } from "./goal-carrier-demand.ts";
 
 /** The routine's name — one key in `.quay/routine-last-run.json` (a shared map; names never collide). */
 export const ROUTINE_NAME = "ready-pool-apply-overhead-ab-refresh";
@@ -191,55 +191,13 @@ export function readReadyPoolApplyOverheadAbRefreshConfig(workspaceRoot: string)
   return readLoopSectionConfig(workspaceRoot, SECTION_KEY, parseReadyPoolApplyOverheadAbRefreshSection);
 }
 
-// ── demand: a tracked goal criterion that READS the carrier ──────────────────────────────────────
-
-export type CarrierDemandState = "present" | "absent" | "unreadable";
-export interface CarrierDemandRead {
-  state: CarrierDemandState;
-  /** The goal records whose criterion names the carrier (file names, workspace-relative). */
-  files: string[];
-  reason: string | null;
-}
-
-/** Does any TRACKED goal criterion evaluate the carrier this routine produces?
- *
- *  Three states, ⛔ never collapsed: a `goals/` directory that could not be read must not read as
- *  "nobody needs the carrier" (硬规则 3b). The path must appear in the CRITERION the goal store
- *  runs, not in an origin/expect paragraph — a prose mention is not a reader (硬规则 2). */
-export function readCarrierDemand(root: string): CarrierDemandRead {
-  const goalsDir = path.join(root, "goals");
-  let names: string[];
-  try {
-    names = fs.readdirSync(goalsDir).filter((n) => n.endsWith(".md")).sort();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") return { state: "absent", files: [], reason: `no goals/ directory under ${root}` };
-    return { state: "unreadable", files: [], reason: `goals/ could not be read — ${(e as Error).message}` };
-  }
-  if (names.length === 0) return { state: "absent", files: [], reason: "goals/ holds no .md records" };
-  const hits: string[] = [];
-  for (const name of names) {
-    let text: string;
-    try {
-      text = fs.readFileSync(path.join(goalsDir, name), "utf8");
-    } catch (e) {
-      return { state: "unreadable", files: [], reason: `${name} could not be read — ${(e as Error).message}` };
-    }
-    if (!text.includes(CARRIER_REL)) continue;
-    let criterion: unknown;
-    try {
-      if (!text.startsWith("---")) continue;
-      const end = text.indexOf("\n---", 3);
-      if (end < 0) continue;
-      criterion = (parseYaml(text.slice(3, end)) as Record<string, unknown> | null)?.criterion;
-    } catch (e) {
-      return { state: "unreadable", files: [], reason: `${name}: frontmatter is unparseable — ${(e as Error).message}` };
-    }
-    if (typeof criterion === "string" && criterion.includes(CARRIER_REL)) hits.push(name);
-  }
-  if (hits.length === 0) return { state: "absent", files: [], reason: `no goals/*.md criterion reads ${CARRIER_REL}` };
-  return { state: "present", files: hits, reason: null };
-}
+// ── demand: a tracked goal criterion that READS the carrier ─────────────────────────────────────
+//
+// NO local reader any more (semantic-dedup-scan finding `carrier-demand-reader-triplicate`): the
+// three-state judgement lives ONCE in `goal-carrier-demand.ts#readGoalCarrierDemand(root, carrierRel)`
+// and the assembly below passes THIS routine's `CARRIER_REL`. ⛔ Not a one-argument binder either —
+// a per-module binding would keep the symbol declared in N files, which is exactly what the routine
+// keeps re-finding (same reading, one owner).
 
 // ── the carrier reading (three states, and the binding as its OWN state) ─────────────────────────
 
@@ -748,7 +706,7 @@ export function readyPoolApplyOverheadAbRefreshRoutineFromConfig(
   opts: ReadyPoolApplyOverheadAbRefreshRoutineOptions = {},
 ): { routine: RoutineSpec | null; error: string | null; present: boolean; enabled: boolean; demand: CarrierDemandState; demandFiles: string[]; intervalMinutes: number } {
   const read = readReadyPoolApplyOverheadAbRefreshConfig(root);
-  const demand = readCarrierDemand(root);
+  const demand = readGoalCarrierDemand(root, CARRIER_REL);
   // An explicit section wins. With no section: a tracked demand assembles the routine at the default
   // cadence; an UNREADABLE demand also assembles it (recording `failed`) so the outage is visible.
   let effective: ReadyPoolApplyOverheadAbRefreshConfigRead = read;

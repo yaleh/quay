@@ -1,0 +1,6 @@
+# goal record: goals/AC-1004-goal-920-的正式-latest-只由-冻结-snapshot-完整覆盖-实际-claude-map-reduce.md
+# root: /data/home/yale/work/quay
+# exit: 0
+--- stdout ---
+{"runId":"rep-20261221T150526Z-9937f0","reportId":"report:6da8d0d6cf70b96fe19fff3560cbace7b44276eb7c280f7a3507688711e64fea","modelSynthesis":{"source":"model","modelCalls":45,"reusedShards":6,"planCalls":36,"servedModel":"v4.1flash","servedModels":["v4.1flash"],"actualTokens":10600805,"limits":{"timeoutMs":900000,"maxTurns":4,"concurrency":4,"retries":2,"maxWallMs":7200000,"retryBackoffMs":1500}},"coverage":{"sections":12701,"dangling":0}}
+--- stderr ---

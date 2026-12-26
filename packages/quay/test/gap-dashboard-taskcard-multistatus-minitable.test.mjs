@@ -40,6 +40,9 @@ import { readTaskSummary, dashboardSnapshotStore } from "../src/serve/serve-hand
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SERVE_DASHBOARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-dashboard.ts");
+// gap-routine-architecture-analysis-god-package-serve-view-dashboard-per-domain-card: renderTaskCard
+// (and its MINI_LIST_N) moved to its own per-domain module; renderDashboardPage stays in the parent.
+const SERVE_TASK_CARD_SRC = path.join(__dirname, "..", "src", "serve", "view", "serve-task-card.ts");
 
 /** Minimal-but-shape-valid dashboard args: every nested field renderDashboardPage touches, with
  *  the sys/mgr/live probes at their benign no-op values so the render function is exercised as a
@@ -91,10 +94,10 @@ function fnBody(src, fnName) {
  *  own test (serve-dashboard.test.mjs, 12 ready ⇒ exactly 10 rows / 5 todo ⇒ 5 rows). */
 function readMiniListN(src) {
   const m = /const\s+MINI_LIST_N\s*=\s*(\d+)\s*;/.exec(src);
-  assert.ok(m, "MINI_LIST_N declaration found in serve-dashboard.ts");
+  assert.ok(m, "MINI_LIST_N declaration found in serve-task-card.ts");
   return Number(m[1]);
 }
-const MINI_LIST_N = readMiniListN(fs.readFileSync(SERVE_DASHBOARD_SRC, "utf8"));
+const MINI_LIST_N = readMiniListN(fs.readFileSync(SERVE_TASK_CARD_SRC, "utf8"));
 
 test("AC1/AC4: four-status fixture renders ready/todo/needs-human mini lists (cap from source, updatedAt desc) and skips done/superseded", () => {
   // ready carries cap+2 tasks so the cap is genuinely exercised: the two OLDEST must be the dropped

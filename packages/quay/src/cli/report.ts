@@ -40,7 +40,7 @@ import type { CliCtx } from "./context.ts";
 import { emitRunResult, withProvider } from "./shared.ts";
 import { loadConfig } from "../config.ts";
 import { resolveWorkspaceRootOrThrow } from "../gate/config/loader.ts";
-import { MODEL_NAMESPACE_UNASSIGNED } from "../semantic/semantic-fingerprint.ts";
+import { readCanonicalServedModel } from "../semantic/canonical-namespace.ts";
 import { readTaskSnapshot, buildReportPlanDocument, type ReportPlanDocument } from "../semantic/report-plan.ts";
 import {
   REPORT_LAYOUT,
@@ -49,38 +49,23 @@ import {
 } from "../report/report-snapshot.ts";
 import type { PlannerBudget } from "../report/report-planner.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE, type ReportModelLimits } from "../report/report-model-call.ts";
-import type { SynthesisPlan } from "../report/report-run-store.ts";
+import type { SynthesisPlan } from "../report/run-store/types.ts";
+import { executeReportRun, prepareReportRun, resumeReportRun, type ExecuteRunResult } from "../report/report-service.ts";
+import { resolveExtractionNamespace, type NamespaceResolution } from "../report/report-namespace.ts";
+import { latestReport, showReport, validateReport, type LatestDocument, type ShowDocument, type ValidateDocument } from "../report/report-readings.ts";
 import {
   buildReportPreview,
-  executeReportRun,
-  latestReport,
   listPreviewRuns,
-  prepareReportRun,
   previewStaleness,
-  resumeReportRun,
-  resolveExtractionNamespace,
   resolvePreviewWorkspace,
-  showReport,
   showReportPreview,
-  validateReport,
-  type ExecuteRunResult,
-  type LatestDocument,
-  type NamespaceResolution,
   type PreviewBuildResult,
   type PreviewShowDocument,
-  type ShowDocument,
-  type ValidateDocument,
-} from "../report/report-service.ts";
+} from "../report/report-preview.ts";
 import { listWarmupRunIds } from "./semantic-warmup.ts";
-import {
-  buildRunStatus,
-  latestRunId,
-  listRunIds,
-  readCancel,
-  readRun,
-  requestCancel,
-  type RunStatusDocument,
-} from "../report/report-run-store.ts";
+import { buildRunStatus, type RunStatusDocument } from "../report/report-run-store.ts";
+import { latestRunId, listRunIds, readRun } from "../report/run-store/run-manifest.ts";
+import { readCancel, requestCancel } from "../report/run-store/cancel-fact.ts";
 
 export type {
   ReportPlanDocument,
@@ -96,8 +81,10 @@ export async function runReportPlan(
   flags: Record<string, any>,
 ): Promise<{ document: ReportPlanDocument | null; stdout: string; reason: string | null; exitCode: number }> {
   const summary = flags.summary === true;
-  const servedModel =
-    typeof flags.model === "string" && flags.model.trim() !== "" ? flags.model : MODEL_NAMESPACE_UNASSIGNED;
+  // `--model <ns>` is a PROBE: it may name any namespace (the negative control for 「another
+  // namespace is 0 hits」). Absent ⇒ the workspace's ONE canonical declaration, never a private
+  // literal (task gap-semantic-report-namespace-alignment).
+  const requestedServedModel = str(flags, "model");
   const root = typeof flags.root === "string" ? flags.root : undefined;
   let document: ReportPlanDocument | null = null;
   let failure: string | null = null;
@@ -109,6 +96,12 @@ export async function runReportPlan(
         failure = "report plan: the resolved workspace has no root path";
         return;
       }
+      const canonical = readCanonicalServedModel(workspaceRoot);
+      if (canonical.error !== null) {
+        failure = `report plan: ${canonical.error}`;
+        return;
+      }
+      const servedModel = requestedServedModel ?? canonical.servedModel;
       document = buildReportPlanDocument(
         { ...snapshot, provider: provider?.id ?? null },
         { root: workspaceRoot, servedModel, summary, writeRebuiltIndex: flags.rebuild === true },
@@ -311,7 +304,7 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
 
   const detach = flags.detach === true;
   const rootArg = typeof flags.root === "string" ? flags.root : undefined;
-  const namespaceRequested = {
+  const explicitNamespace = {
     ...(str(flags, "model") ? { servedModel: str(flags, "model")! } : {}),
     ...(str(flags, "prompt-schema") ? { promptSchema: str(flags, "prompt-schema")! } : {}),
     ...(str(flags, "extraction-contract") ? { extractionContract: str(flags, "extraction-contract")! } : {}),
@@ -327,6 +320,17 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
         failure = "report run: the resolved workspace has no root path";
         return;
       }
+      // The served model is the workspace's ONE canonical declaration unless the caller names one
+      // explicitly (task gap-semantic-report-namespace-alignment). A declared-but-invalid value is
+      // a named failure, never defaulted past.
+      const canonical = readCanonicalServedModel(root);
+      if (canonical.error !== null && explicitNamespace.servedModel === undefined) {
+        failure = `report run: ${canonical.error}`;
+        return;
+      }
+      const namespaceRequested = explicitNamespace.servedModel === undefined && canonical.source === "declared"
+        ? { ...explicitNamespace, servedModel: canonical.servedModel }
+        : explicitNamespace;
       resolution = resolveExtractionNamespace(root, namespaceRequested);
       if (resolution.state === "ambiguous" || resolution.state === "unreadable") {
         failure = `report run: ${resolution.reason ?? resolution.state}`;
@@ -658,6 +662,9 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "            [--no-model-synthesis] [--model-timeout-ms N] [--model-max-wall-ms N]\n" +
       "            [--model-concurrency N] [--model-retries N] [--model-max-turns N]\n" +
       "            [--resume <runId>] [--refresh-interval-minutes N]   (resume a non-terminal run)\n" +
+      "  namespace: --model names the EXTRACTION namespace (the cache key), not the synthesis model.\n" +
+      "            Omitted => loop.semantic_warmup.served_model in .quay/config.yml (canonical),\n" +
+      "            else the single namespace the extraction cache holds, else 'unassigned'.\n" +
       "  status    [--root <ws>] [--run <runId>] [--json]\n" +
       "  cancel    [--root <ws>] [--run <runId>] [--reason <text>] [--json]\n" +
       "  show      [--root <ws>] [--run <runId>] [--json]\n" +

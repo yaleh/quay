@@ -18,6 +18,10 @@
 // `percentile-two-index-conventions`, runId `semantic-dedup-scan-1796740856889`). ⑧/⑨ below are the
 // regression pins: a pasted-back index body or a re-declared helper goes red by POSITION.
 //
+// ③b closes the sibling residue `dist-empty-sentinel-drift` (runId `semantic-dedup-scan-1798198775097`):
+// `defect-latency-pair.ts` kept a private `dist()`/`Distribution` whose empty branch answered `null`
+// while the leaf answers `NOT-EVALUATED` — same concept, two summaries, two absent-answer encodings.
+//
 // ⛔ WHY A PURE `consumer.dist === leaf.dist` IDENTITY CHECK WOULD BE A TAUTOLOGY (硬规则 4): once
 // the consumers re-export the leaf, that equality is true by construction for any state of the
 // world in which the re-export exists. The load-bearing assertions are ②/③ (declaration-site and
@@ -125,6 +129,36 @@ test("③ every consumer IMPORTS dist-stats rather than declaring the cluster", 
       );
     }
     assert.match(src, /from "\.\/dist-stats\.ts"/, `${rel} must IMPORT the shared cluster from "./dist-stats.ts"`);
+  }
+});
+
+/** ③b The `dist` SUMMARY's consumers. The finding `dist-empty-sentinel-drift` (runId
+ *  `semantic-dedup-scan-1798198775097`) was exactly this shape in `defect-latency-pair.ts`: it
+ *  imported `percentileOrNull` from the leaf but kept a PRIVATE `dist()` + `Distribution` type whose
+ *  empty branch answered `null` while the leaf's `dist()` answers `NOT-EVALUATED`. One concept, two
+ *  summary declarations, two absent-answer encodings. ⛔ A `dist` re-pasted back goes red by POSITION
+ *  here, and the behavioral row pins the empty answer to the leaf's. */
+const DIST_SUMMARY_CONSUMERS = ["plugin/scripts/defect-latency-pair.ts"];
+
+test("③b the dist-summary consumers IMPORT the leaf's dist rather than declaring a second one", async () => {
+  const leaf = await import(path.join(REPO_ROOT, LEAF_REL));
+  for (const rel of DIST_SUMMARY_CONSUMERS) {
+    const src = read(rel);
+    for (const name of ["dist", "Dist", "MaybeNum", "NOT_EVALUATED"]) {
+      assert.equal(
+        declFor(name).test(src),
+        false,
+        `${rel} must not DECLARE ${name} — the summary lives in ${LEAF_REL}`,
+      );
+    }
+    assert.match(src, /from "\.\/dist-stats\.ts"/, `${rel} must import the shared summary from "./dist-stats.ts"`);
+    const mod = await import(path.join(REPO_ROOT, rel));
+    assert.equal(mod.dist, leaf.dist, `${rel}'s dist must be the leaf's own function`);
+    // Behavioral half — the empty sample answers the LEAF's sentinel. A private summary with the
+    // retired `null` answer (or a `0`, or any third encoding) fails this row.
+    assert.equal(mod.dist([]).n, 0, `${rel}'s empty summary must report n=0`);
+    assert.equal(mod.dist([]).median, leaf.dist([]).median, `${rel}'s empty answer must be the leaf's`);
+    assert.equal(mod.dist([]).median, "NOT-EVALUATED", `${rel}'s empty answer must be the sentinel, not null/0`);
   }
 });
 

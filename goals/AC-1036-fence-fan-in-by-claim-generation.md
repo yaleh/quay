@@ -1,7 +1,7 @@
 ---
 id: AC-1036
 title: Fence fan-in by Claim generation
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: node --test plugin/test/claim-fenced-landing.test.mjs
@@ -19,6 +19,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-21T21:46:09.972Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: not-evaluated
   reason: no judge configured

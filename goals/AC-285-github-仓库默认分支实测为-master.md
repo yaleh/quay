@@ -36,6 +36,8 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+supersedes:
+  - AC-273
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

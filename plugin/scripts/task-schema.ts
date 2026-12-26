@@ -115,16 +115,16 @@ export { parseFrontmatterCompletely };
 // ABI view-model's (null = never declared).
 import { frontmatterDependsOn } from "../../packages/quay/src/kernel/frontmatter.ts";
 export { frontmatterDependsOn, frontmatterDependsOnOrNull } from "../../packages/quay/src/kernel/frontmatter.ts";
+// The ONE array normalization (guard → map(String) → filter(Boolean)), reached from the kernel leaf
+// instead of re-declared here: this module used to carry a byte-identical private copy of the same
+// body (finding `as-string-array`, routine `semantic-dedup-scan`), i.e. an existing export restated.
+import { asStringArray } from "../../packages/quay/src/kernel/frontmatter.ts";
+export { asStringArray } from "../../packages/quay/src/kernel/frontmatter.ts";
 // The ONE regex-literal escaper (kernel leaf via the plugin shim) — replaces an inline escape body in
 // the section-heading matcher (finding `escaperegexp-sweep-missed-two`, routine `semantic-dedup-scan`).
 import { escapeRegExp } from "./regex-escape.ts";
 
 // ── Projections — the ONE normalization the three readers share (they never re-parse the raw text). ──
-function asStringArray(v) {
-  if (!Array.isArray(v)) return [];
-  return v.map((x) => String(x)).filter(Boolean);
-}
-
 export function frontmatterLabels(fm) {
   return asStringArray(fm.labels);
 }

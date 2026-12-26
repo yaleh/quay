@@ -30,8 +30,10 @@
 // `perItemTimestamps: false` rather than inventing per-item times. Clearing the window
 // (`window=all`, or omitting the params) restores the complete report by construction.
 
-import type { ReportDocument, ReportPreviewDocument, RunStatusDocument, TokenReading } from "../report/report-run-store.ts";
-import type { LatestDocument, PreviewStalenessReading, ShowDocument, ValidateDocument } from "../report/report-service.ts";
+import type { ReportDocument, ReportPreviewDocument, RunStatusDocument } from "../report/report-run-store.ts";
+import type { TokenReading } from "../report/run-store/types.ts";
+import type { LatestDocument, ShowDocument, ValidateDocument } from "../report/report-readings.ts";
+import type { PreviewStalenessReading } from "../report/report-preview.ts";
 import type { CitationRef } from "../report/report-planner.ts";
 import type { ReportItem, ReportTaskRow } from "../report/report-map-reduce.ts";
 import {

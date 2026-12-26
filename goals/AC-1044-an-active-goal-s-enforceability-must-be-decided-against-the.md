@@ -2,7 +2,7 @@
 id: AC-1044
 title: An ACTIVE goal's enforceability must be decided against the canonical
   goal store, not against whichever checkout the criterion happens to run in
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: "node --experimental-strip-types --input-type=module -e 'import fs
@@ -53,6 +53,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-21T18:43:57.630Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 supersedes:
   - AC-1042
 fidelity:

@@ -8,9 +8,17 @@
 // (not-evaluated) every round no matter what landed. The carrier is now a projection of a real
 // report run's own readings, written by the SAME write phase that publishes the report.
 //
+// ⚠️ SINCE AC-1009 (task gap-ac1009-carrier-install-gated-to-recovered-execution) that write phase
+// installs it ONLY for a run that resumed an interrupted one — the install AUTHORITY is a reading of
+// the persisted manifest, and `goal920-carrier-install-gate.test.mjs` witnesses it. The arms below
+// are about the carrier's CONTENT, so they install it through the service's exported projection
+// primitives (`buildGoalCarrier` + `writeGoalCarrier`) with the same arguments the write phase uses;
+// ⛔ no arm here is evidence that an ordinary run installs the carrier.
+//
 // THE ARMS (each names the claim it settles):
-//   A  PRODUCTION WRITE + CRITERION PASS — a real report run over a two-task workspace installs
-//      `.quay/report-goal-920.json`; its `report.snapshotHash` IS the frozen snapshot's id (verified
+//   A  PRODUCTION WRITE + CRITERION PASS — a real report run over a two-task workspace projects
+//      `.quay/report-goal-920.json` (via the service's own primitives, see the AC-1009 note above);
+//      its `report.snapshotHash` IS the frozen snapshot's id (verified
 //      against the snapshot file on disk), and the AC-989 criterion EXTRACTED FROM THE GOAL RECORD
 //      (not retyped here) exits 0 in that workspace.
 //   B  EMPTY WORKSPACE ⇒ NOT-EVALUATED — with no report run there is no carrier, and the same
@@ -46,19 +54,20 @@ const mod = (rel) => pathToFileURL(path.join(REPO_ROOT, rel)).href;
 const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await import(mod("packages/quay/src/semantic/section-contract.ts"));
 const { MODEL_NAMESPACE_UNASSIGNED } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { readFrozenSnapshot, REPORT_LAYOUT } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
+const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { showReport, latestReport, validateReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
 const { MODEL_SYNTHESIS, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 const {
-  prepareReportRun,
-  executeReportRun,
-  showReport,
-  latestReport,
-  validateReport,
   readGoalCarrier,
   isGoalCarrierDocument,
+  buildGoalCarrier,
+  writeGoalCarrier,
+  stampGoalCarrierProducerStale,
   GOAL_CARRIER_PRODUCER_REL,
   REPORT_DELIVERY_SURFACES,
   REPORT_GOAL_CARRIER_GOAL,
-} = await import(mod("packages/quay/src/report/report-service.ts"));
+} = await import(mod("packages/quay/src/report/report-goal-carrier.ts"));
+const { verifyClaims } = await import(mod("packages/quay/src/report/report-map-reduce.ts"));
 
 const AC989_REL = "goals/AC-989-quay-task-extraction-and-full-history-report-production-carr.md";
 
@@ -130,6 +139,40 @@ function onDiskProducerSha(root) {
   return res.stdout.trim();
 }
 
+/** Project a finished run onto the GOAL-920 carrier through the SERVICE'S EXPORTED PRIMITIVES —
+ *  exactly the arguments its write phase uses — because SINCE AC-1009 an ordinary run does NOT
+ *  install the carrier: the install AUTHORITY belongs to an execution that resumed an interrupted
+ *  run (task gap-ac1009-carrier-install-gated-to-recovered-execution, witnessed arm-by-arm in
+ *  `goal920-carrier-install-gate.test.mjs`). The arms in THIS file are about the carrier's CONTENT
+ *  (AC-989's readings, AC-1004's pointer decoupling, AC-1012's producer binding), so they must be
+ *  able to install one without pretending to be a recovered execution. */
+function installCarrier(root, prepared, executed, refreshIntervalMinutes = null) {
+  assert.ok(executed.report, "installCarrier needs a succeeded run's report");
+  // The frozen snapshot is read BACK FROM DISK, exactly as the write phase does: frozen snapshots
+  // are immutable and keyed by id, so a second `prepareReportRun` over the SAME tasks yields the
+  // same id while its in-memory copy carries a NEWER `frozenAt` than the file the run read.
+  const snapshot = readFrozenSnapshot(root, prepared.snapshot.snapshotId).snapshot ?? prepared.snapshot;
+  const verification = verifyClaims(executed.report.items, {
+    snapshot,
+    root,
+    servedModel: executed.run.namespace.servedModel,
+    promptSchema: executed.run.namespace.promptSchema,
+    extractionContract: executed.run.namespace.extractionContract,
+    canonicalizationVersion: executed.run.namespace.canonicalizationVersion,
+  });
+  const carrier = buildGoalCarrier({
+    root,
+    snapshot,
+    report: executed.report,
+    coverage: executed.report.coverage,
+    verification,
+    verifiedItems: executed.report.items.length,
+    refreshIntervalMinutes,
+  });
+  writeGoalCarrier(root, carrier);
+  return carrier;
+}
+
 async function runReport(root, tasks, extra = {}) {
   const prepared = prepareReportRun({
     root,
@@ -141,6 +184,11 @@ async function runReport(root, tasks, extra = {}) {
     ...(extra.synthesis ? { synthesis: extra.synthesis } : {}),
   });
   const executed = await executeReportRun({ root, runId: prepared.runId, ...(extra.execute ?? {}) });
+  // A succeeded run's readings are what the carrier projects; the install itself is done by the
+  // primitive above (see its comment — AC-1009 moved the AUTHORITY, not the projection).
+  if (executed.run.phase === "succeeded" && executed.report) {
+    installCarrier(root, prepared, executed, extra.refreshIntervalMinutes ?? null);
+  }
   return { prepared, executed };
 }
 
@@ -341,7 +389,7 @@ test("F delivery is pinned to reality: each declared surface calls the shared re
   // And the carrier says which carrier that is.
   const carrier = readGoalCarrier(root).carrier;
   assert.equal(carrier.delivery.carrier, path.posix.join(".quay/reports/runs", prepared.runId, "report.json"));
-  assert.equal(carrier.delivery.readPath, "report-service.showReport");
+  assert.equal(carrier.delivery.readPath, "report-readings.showReport", "the delivery readPath names the module the readers now live in");
 });
 
 // ── AC-1012: the carrier is BOUND to the source that writes it ────────────────────────────────
@@ -427,4 +475,101 @@ test("legacy-carrier-reads-as-absent-binding", async () => {
 
   // The three states are three DISTINCT values, not a boolean in disguise (硬规则 3b).
   assert.equal(new Set([absent.producerBindingState, bound.producerBindingState, unbound.producerBindingState]).size, 3);
+});
+
+// ── AC-1049: the carrier carries a BOUNDED re-measure deadline ────────────────────────────────
+// THE DEFECT these arms exist for (reproduced 2026-12-24 on Quay's own tree): `ProducerBinding` was
+// four keys `{producerPath, producerSha, reason, rule}` and NOTHING wrote an `intervalMinutes` /
+// `producerStaleSince` pair, so AC-1049 (`goals/AC-1049-*`) read `UNMET (no usable intervalMinutes /
+// no producerStaleSince)` after ANY producer edit — the re-measure was in flight, but the carrier the
+// criterion reads had no due date. The keys now exist and are anchored by the ONE writer below.
+
+test("AC-1049 — the binding mirrors the declared cadence and a fresh carrier is not stale", async () => {
+  const root = producerWorkspace("goal920-carrier-1049-b");
+  const tasks = [task("gap-a", CONTRACT_BODY)];
+
+  // A scheduled write (the standing routine's shape) declares its cadence: BOTH keys come from the
+  // SAME declaration (⛔ never a second, defaulted cadence).
+  await runReport(root, tasks, { runId: "rep-20261224T000101Z-1049b", refreshIntervalMinutes: 720 });
+  const read = readGoalCarrier(root);
+  const binding = read.carrier.producerBinding;
+  assert.equal(read.carrier.refreshIntervalMinutes, 720);
+  assert.equal(binding.intervalMinutes, 720, "the binding's budget IS the carrier's declared cadence");
+  assert.equal(binding.producerStaleSince, null, "these bytes were just read from this root — bound by construction");
+  assert.equal(read.producerIntervalMinutes, 720, "the reader exposes the binding's cadence");
+  assert.equal(read.producerStaleSince, null, "the reader exposes `null`, not a fabricated anchor");
+
+  // A ONE-SHOT write declares no cadence: both keys are `null`, ⛔ never an invented default.
+  await runReport(root, tasks, { runId: "rep-20261224T000102Z-1049b", refreshIntervalMinutes: null });
+  const oneShot = readGoalCarrier(root).carrier;
+  assert.equal(oneShot.refreshIntervalMinutes, null);
+  assert.equal(oneShot.producerBinding.intervalMinutes, null);
+  assert.equal(oneShot.producerBinding.producerStaleSince, null);
+});
+
+test("AC-1049 — the stamp anchors the FIRST observation and refuses a non-bound carrier", async () => {
+  const root = producerWorkspace("goal920-carrier-1049-stamp");
+  const tasks = [task("gap-a", CONTRACT_BODY)];
+  await runReport(root, tasks, { runId: "rep-20261224T000103Z-1049s", refreshIntervalMinutes: 720 });
+  const pristine = JSON.parse(fs.readFileSync(carrierPath(root), "utf8"));
+
+  // The shape a producer edit leaves behind: the same document, an OLDER producer sha, and — before
+  // this fix — no deadline keys at all.
+  const staleSha = "c".repeat(40);
+  assert.notEqual(staleSha, pristine.producerBinding.producerSha);
+  fs.writeFileSync(
+    carrierPath(root),
+    JSON.stringify({ ...pristine, producerBinding: { ...pristine.producerBinding, producerSha: staleSha, intervalMinutes: null, producerStaleSince: null } }, null, 1),
+    "utf8",
+  );
+
+  const firstNow = new Date("2026-12-24T00:00:00.000Z");
+  const first = stampGoalCarrierProducerStale(root, { now: () => firstNow, intervalMinutes: 720 });
+  assert.equal(first.written, true, `the first observation must anchor: ${JSON.stringify(first)}`);
+  assert.equal(first.producerStaleSince, firstNow.toISOString());
+  assert.equal(first.intervalMinutes, 720);
+  assert.equal(first.reason, null);
+
+  const onDisk = JSON.parse(fs.readFileSync(carrierPath(root), "utf8"));
+  assert.equal(onDisk.producerBinding.producerStaleSince, firstNow.toISOString(), "the anchored deadline is ON THE CARRIER, not only in a return value");
+  assert.equal(onDisk.producerBinding.intervalMinutes, 720);
+  assert.equal(onDisk.producerBinding.producerSha, staleSha, "the stamp does not rewrite the identity it is dating");
+  assert.equal(onDisk.generatedAt, pristine.generatedAt, "⛔ never refresh `generatedAt` — the bytes were not re-measured");
+  assert.equal(onDisk.runId, pristine.runId);
+  const reread = readGoalCarrier(root);
+  assert.equal(reread.producerBindingState, "bound");
+  assert.equal(reread.producerStaleSince, firstNow.toISOString());
+  assert.equal(reread.producerIntervalMinutes, 720);
+
+  // SECOND observation: the FIRST anchor is never moved; a later declaration cannot stretch the budget.
+  const second = stampGoalCarrierProducerStale(root, { now: () => new Date("2026-12-24T06:00:00.000Z"), intervalMinutes: 999 });
+  assert.equal(second.written, false, "an already-anchored carrier is not rewritten on every round");
+  assert.equal(second.producerStaleSince, firstNow.toISOString(), "first observation wins");
+  assert.equal(second.intervalMinutes, 720, "an existing cadence is not overwritten");
+  assert.equal(JSON.parse(fs.readFileSync(carrierPath(root), "utf8")).producerBinding.producerStaleSince, firstNow.toISOString());
+
+  // A successful re-measure writes a FRESH bound carrier: `producerStaleSince` is null again.
+  await runReport(root, tasks, { runId: "rep-20261224T000104Z-1049s", refreshIntervalMinutes: 720 });
+  const rebound = readGoalCarrier(root).carrier.producerBinding;
+  assert.equal(rebound.producerSha, onDiskProducerSha(root));
+  assert.equal(rebound.producerStaleSince, null, "a re-measured carrier is bound, not stale");
+  assert.equal(rebound.intervalMinutes, 720);
+
+  // REFUSALS (硬规则 3b): a legacy carrier and an unbound one are AC-1049's own not-evaluated arm.
+  const legacy = { ...JSON.parse(fs.readFileSync(carrierPath(root), "utf8")) };
+  delete legacy.producerBinding;
+  fs.writeFileSync(carrierPath(root), JSON.stringify(legacy), "utf8");
+  const legacyStamp = stampGoalCarrierProducerStale(root, { now: () => firstNow, intervalMinutes: 720 });
+  assert.equal(legacyStamp.written, false);
+  assert.match(String(legacyStamp.reason), /no producerBinding/);
+  assert.equal(JSON.parse(fs.readFileSync(carrierPath(root), "utf8")).producerBinding, undefined,
+    "a refusal must not paste half a binding onto a legacy carrier");
+
+  const unboundDoc = { ...legacy, producerBinding: { producerPath: GOAL_CARRIER_PRODUCER_REL, producerSha: null, reason: "producer-identity-unavailable", rule: "unreadable" } };
+  fs.writeFileSync(carrierPath(root), JSON.stringify(unboundDoc), "utf8");
+  const unboundStamp = stampGoalCarrierProducerStale(root, { now: () => firstNow, intervalMinutes: 720 });
+  assert.equal(unboundStamp.written, false);
+  assert.match(String(unboundStamp.reason), /unbound/);
+  assert.equal(JSON.parse(fs.readFileSync(carrierPath(root), "utf8")).producerBinding.producerStaleSince, undefined,
+    "an unbound carrier is not given a deadline it cannot honour");
 });

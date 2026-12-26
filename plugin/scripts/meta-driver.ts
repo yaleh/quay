@@ -45,7 +45,7 @@ import { createHash } from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
 // `.quay/config.yml` 的读取复用既有依赖（同 goal-store.ts / goal-driver.ts 的 `yaml`，⛔ 不手搓 parser）。
 import { parse as YAML } from "yaml";
-import { launchArgv, runAsync, ts, aliveness, carrierStats, KNOWN_KINDS, resolveQuayCodeRoot, resolveKernelPluginRoot, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+import { launchArgv, runAsync, isRunAsyncAborted, ts, aliveness, carrierStats, KNOWN_KINDS, resolveQuayCodeRoot, resolveKernelPluginRoot, goalDriverChildTimeoutMs, GOAL_STORE_SIGTERM_GRACE_MS, STOPPED_MID_ROUND, type Fact, type RoutineSpec, type RoutineRunContext } from "./driver-runtime.ts";
 // 轮终态读数（gap-meta-lastroundoutcome）：分类谓词 + 尾部窗口读取的唯一实现在 Layer 0 载体读数里，
 // ⛔ 不在这里再写一份「什么是失败轮」（硬规则 5b）。直接 import 该模块（它只依赖 driver-kinds 数据表，
 // 不 import driver-runtime ⇒ 不构成环）。
@@ -156,9 +156,9 @@ import {
   type DriverReading, type InertCheckersReading, type OngoingTakeDevelopRefusalReading, type SyncHealth,
 } from "./meta-mechanism-eco-readings.ts";
 import {
-  deriveGoalOutcomeDisposition, extractRoutedDispositionDecisions,
+  deriveGoalOutcomeDisposition, draftGoalPendingAdjudications, extractRoutedDispositionDecisions,
   readingsDigestPartsForGoalOutcomeDisposition,
-  type GoalOutcomeDispositionMetaReading,
+  type GoalOutcomeDispositionMetaReading, type PendingAdjudication,
 } from "./meta-goal-outcome-disposition.ts";
 
 
@@ -264,9 +264,10 @@ export type DivergenceHandlerState = "healthy" | "stalled" | "absent" | "unreada
  *  kind = 处理者标识（driver kind，或 "none"）；state = 三态 + unreadable + parked。
  *  `taskId`：当处理者是 worker 流水线、且**由 `goal_ac` 链接**证实（不是猜）时，带上那条在办任务
  *  ——stalled 时 probe 需要点名的是它（⛔ 不是「AC 没人管」这种无对象结论）。
- *  `carrier`：当该 AC 的 `goal_ac` 载体**停在 `needs-human`**（处理者是人，不是 driver）时，点名
- *  那条载体（gap-meta-handlerstatefor）。⛔ 不写 `taskId`：那是 worker 流水线的对象，写成它会把
- *  「人在等裁定」说成「worker 在办」（硬规则 3b 的同一类误读，换了个方向）。 */
+ *  `carrier`：处理者是人时点名**对象**——`goal_ac` 载体停在 `needs-human` ⇒ 那条任务
+ *  （gap-meta-handlerstatefor）；目标级待裁定 ⇒ 那条 draft GOAL（gap-meta-handlerkindfor-2）。
+ *  ⛔ 不写 `taskId`：那是 worker 流水线的对象，写成它会把「人在等裁定」说成「worker 在办」
+ *  （硬规则 3b 的同一类误读，换了个方向）。 */
 export interface DivergenceHandler {
   kind: string;
   state: DivergenceHandlerState;
@@ -274,12 +275,22 @@ export interface DivergenceHandler {
   carrier?: DivergenceHandlerCarrier;
 }
 
-/** 把一条 AC 停在人手上的那条任务（`status: needs-human`），由 `goal_ac` 链接机械派生。
- *  它是 probe 该点名的对象：重复报「这条 AC 没人管」而同一轮读数里就有这条载体，是本任务要消除的
- *  第 44 轮空转（AC-1004 44 轮 / AC-1020 38 轮）。 */
+/** 把一条 AC 停在人手上的**那条载体**，由机械读数派生（⛔ 不是语义判断）。两种形态各带自有字段
+ *  （同一 `carrier` 字段、两个来源；⛔ 不造第二个顶层字段，probe 只需看「carrier 点名了什么」）：
+ *  · `{taskId, status}`——`goal_ac` 链接的载体停在 `status: needs-human`（gap-meta-handlerstatefor）；
+ *    对象是那条任务，status 是它的状态。
+ *  · `{draftGoalId, subjectGoal}`——本轮 store 里有 `status: draft` 的 GOAL 正由人裁定**这个 goal**
+ *    （`subjectGoal` = 被裁的 goal，`draftGoalId` = 那条 draft；gap-meta-handlerkindfor-2）；对象是
+ *    那条 draft GOAL。两条都只认**记录下来的字段**，⛔ 不从标题/散文抽 id。 */
 export interface DivergenceHandlerCarrier {
-  taskId: string;
-  status: string;
+  /** needs-human 任务载体的 id（与 `status` 同现）。 */
+  taskId?: string;
+  /** 该任务的 status（当前实现恒为 `needs-human`；原样带出，⛔ 不在这里二次判定）。 */
+  status?: string;
+  /** 目标级待裁定的 draft GOAL id（与 `subjectGoal` 同现）。 */
+  draftGoalId?: string;
+  /** 那条 draft GOAL 要裁的 goal（本 AC 的所属 goal）——两侧都是具名对象，probe 可直接点名。 */
+  subjectGoal?: string;
 }
 
 export interface Divergence {
@@ -551,12 +562,19 @@ export async function listGoalRecords(
  *  goal-driver 的【测试缝】需要把两者分开时才显式传第三个参数。
  *  **单一实现**（routine semantic-dedup-scan finding `gate-criterion-driver-twin`，runId
  *  `semantic-dedup-scan-1796485979137`）：goal-driver 从这里 import 并 re-export，⛔ 不再各带一份
- *  byte-identical 副本（同族先例：`listGoalRecords`，finding `list-goal-records-duplicated`）。 */
+ *  byte-identical 副本（同族先例：`listGoalRecords`，finding `list-goal-records-duplicated`）。
+ *
+ *  `opts.signal`（缺省 `undefined` ⇒ 行为逐字不变）：常驻 meta 轮的**协作式停机**。这是一条
+ *  criterion 子进程（`goal gate`）的**唯一**取消通道——`runAsync` 的取消支 SIGKILL 在飞子进程，
+ *  否则「停机落在 criteria 相位」只能等那条 criterion 自己跑完，而调用方 5s 宽限必然先到期 ⇒
+ *  整轮被放弃（gap-meta-stoppedmetafact）。取消支与普通 spawn 错误**分形**（硬规则 3b）：
+ *  `cause:"aborted"` = 杀掉了一条在跑的 criterion；`cause:"aborted-before-spawn"` = 停机先到、
+ *  这条 criterion 根本没发起（`pid:null`）——后者 ⛔ 不得记成「有子进程被杀」。 */
 export async function gateCriterion(
   scriptRoot: string | null,
   id: string,
   dataRoot: string | null = null,
-  opts: { recordTimeoutMs?: unknown } = {},
+  opts: { recordTimeoutMs?: unknown; signal?: AbortSignal } = {},
 ): Promise<{ verdict: "pass" | "fail" | "not-evaluated"; reason: string; cause: string | null }> {
   // The OUTER bound is DERIVED from the child's own inner deadline (its record's `timeoutMs` >
   // env > default), ⛔ never the mechanical `CRITERION_TIMEOUT_MS`: a record declaring a deadline
@@ -566,7 +584,17 @@ export async function gateCriterion(
     timeoutMs: goalDriverChildTimeoutMs(opts.recordTimeoutMs, "gate"),
     collectStderr: true,
     killGraceMs: GOAL_STORE_SIGTERM_GRACE_MS,
+    signal: opts.signal,
   });
+  if (isRunAsyncAborted(r.error)) {
+    return {
+      verdict: "not-evaluated",
+      reason: r.pid === null
+        ? "gate not spawned: the caller's stop signal had already fired"
+        : `gate SIGKILLed by the caller's stop signal (pid=${r.pid})`,
+      cause: r.pid === null ? "aborted-before-spawn" : "aborted",
+    };
+  }
   if (r.error) return { verdict: "not-evaluated", reason: `gate spawn error: ${r.error.message}`, cause: "spawn" };
   // exit 0 = pass, 1 = fail（含空 criterion 的 fail-closed）, 2 = 用法/记录不存在 ⇒ 无法评估。
   if (r.status === 2) return { verdict: "not-evaluated", reason: `gate usage error: ${(r.stderr || "").trim().slice(0, 200)}`, cause: "usage" };
@@ -847,8 +875,10 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
 // 是直接量）。修法不是替 LLM 下「goal-driver 停了」的结论（SPEC §5.3 语义解读归 probe），而是给每条
 // 偏离附一个【机械可算的处理者三态】，让 probe 按它路由。
 
-/** 每条偏离 kind 的处理者 driver kind（⛔ "none" = 无处理者）。
- *  pass-but-unflipped → goal-driver 全自动翻 achieved；no-criterion → task→worker 流水线（需显式触发：
+/** 每条偏离 kind 的处理者 driver kind（⛔ "none" = 无处理者；这里是**静态默认值**）。
+ *  pass-but-unflipped → goal-driver 全自动翻 achieved（⚠️ 载体读数证明它**结构上翻不了**时——
+ *  无在办/已 done 载体、只有 `needs-human` 载体——`handlerKindFor` 升级为 `state:"parked"` +
+ *  具名 `carrier`，见 gap-meta-accarrierreading）；no-criterion → task→worker 流水线（需显式触发：
  *  要有人立一条补判据的任务）；achieved-but-failing → 无（见 gap-goal-achieved-but-failing-no-handler）。 */
 export const DIVERGENCE_HANDLER_KIND: Record<DivergenceKind, string> = {
   "pass-but-unflipped": "goal",
@@ -907,53 +937,147 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
   return "stalled"; // 存在但不跑（含陈旧载体：进程死 ⇒ 停摆）
 }
 
-/** 处理者标识：静态映射 + **一条**由 `goal_ac` 链接读数支撑的动态判定。
- *  ⛔ 只有 `active-but-failing` 参与动态判定（其余 kind 的 none 各有独立理由，见上表注释）：
- *  有 `goal_ac: <本 AC>` 且在办（todo/ready）的任务 ⇒ 处理者是 worker 流水线，并带上是哪条任务
- *  （stalled 时 probe 才有对象可点名）；否则保持静态 "none"。
+/** 处理者标识：静态映射 + **两类**由 `goal_ac` 链接读数支撑的动态判定。
+ *  ⛔ 只有 `active-but-failing` 与 `pass-but-unflipped` 参与动态判定（其余 kind 的 none 各有独立
+ *  理由，见上表注释）：
+ *  · `active-but-failing`：有 `goal_ac: <本 AC>` 且在办（todo/ready）的任务 ⇒ 处理者是 worker
+ *    流水线，并带上是哪条任务（stalled 时 probe 才有对象可点名）；否则保持静态 "none"。
+ *  · `pass-but-unflipped`：有在办载体、或已有 `done` 载体 ⇒ 维持静态 "goal"（`acCarrierGate`
+ *    下一轮会给 `backed` 并翻 achieved，是真正的时延窗口）；**无在办/已 done 载体、只有
+ *    `needs-human` 载体** ⇒ 返回 `carrier`（gap-meta-accarrierreading）：`acCarrierGate` 只对
+ *    `backed`/`unlinked` 放行 I2 翻转，需人裁定的载体是 `not-done` ⇒ 结构上永不翻，静态
+ *    `goal/healthy` 会让 probe 规格把这条偏离当瞬态窗口沉默掉（AC-1049：判据连过 19 轮、
+ *    记录仍 active）。⛔ 修法不新建机制——复用 `active-but-failing` 已落地的同一份链接裁定。
  *  **「在办」= status 在流动区间 ∧ 载体未被 body `**PARKED**` 标记**（gap-meta-handlerkindfor）：
  *  停放不改 frontmatter 的 status，但该载体已被派发池排除（`ready-pool-check.isParked`），
  *  它不是一条会落地的在办任务 ⇒ 报 `worker/healthy` 会把「没人会来落地」伪装成瞬态窗口。
  *  **第三个取值 `carrier`**（gap-meta-handlerstatefor）：链接载体的 status 是 `needs-human` ⇒
  *  处理者是人、对象是那条具名任务 ⇒ 返回 `carrier`（⛔ 既不落成 `none/absent`=「没人管」，
  *  也不升级成 `worker`=「在办」——两者都是把「人还没裁定」读成别的处置）。
- *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。 */
+ *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。
+ *
+ *  **第三维：目标级待裁定**（gap-meta-handlerkindfor-2）。`goal_ac` 链接只回答「有没有一条**任务**
+ *  在办」，而同一份读数里还可能有**目标级**的待裁事实：一条 `status: draft` 的 GOAL 正由人裁定
+ *  **这个 AC 的 goal**（`draftGoalPendingAdjudications` 在 goal 维上读到它；采集处已按 `criteria`
+ *  的 AC→goal 对应把「命中本 AC」的那条交进来，见 `AcPendingAdjudication`）。此前 handler 只读链接
+ *  ⇒ 那件事在 handler 上不可见，该 AC 报 `none/absent`（=「没人管」）而人其实正在决定，probe 每轮
+ *  重提同一建议（AC-968：149 轮）。⇒ 静态 `none` 的 kind 若命中该 AC 的待裁项，返回
+ *  `carrier: {draftGoalId, subjectGoal}`（调用方落 `parked`）。
+ *  ⛔ 只改**静态 none** 的 kind：`no-criterion`（worker）需要一次显式立任务，裁定不替代那次触发；
+ *  `pass-but-unflipped`（goal）的判据既然 pass，goal-driver 下一轮就会翻它（真正的时延窗口）。
+ *  ⚠️ 本维只能把 `absent` **升级**为 `parked`（一个已读到的正向事实）；它不从「没命中」反推
+ *  「这个 goal 没有待裁」——决策通道读不懂这件事由 `pendingAdjudicationCause` /
+ *  `recurrenceEvaluated` 承载，⛔ 不在这里冒充 absent 或 unreadable。
+ *  `pendingAdjudications === undefined`（旧调用方未提供该维）⇒ 行为逐字不变。 */
+
+/** 一条**按 AC 归约**的目标级待裁读数：`divergences` 只带 AC id，AC→goal 的对应在本轮
+ *  `criteria` 里 ⇒ 由采集处（`collectReadings`）一次性对上，路由层只按 `ac` 具名匹配
+ *  （⛔ 不在这里重新猜 goal，也不给 `Divergence` 加一个只服务本判定的字段）。 */
+export interface AcPendingAdjudication {
+  /** 命中的 AC（= 那条 draft GOAL 要裁的 goal 下的一条 AC）。 */
+  ac: string;
+  /** 那条 draft GOAL 的 id（人正在裁定它的去留/重定范围）。 */
+  draftGoalId: string;
+  /** 它要裁的 goal（由采集处的 AC→goal 对应确定）。 */
+  subjectGoal: string;
+}
+
 export function handlerKindFor(
   d: Divergence,
   goalAcTasks: GoalAcTaskLink[] | null | undefined,
+  pendingAdjudications?: readonly AcPendingAdjudication[],
 ): { kind: string; taskId: string | null; carrier?: DivergenceHandlerCarrier } {
   const staticKind = DIVERGENCE_HANDLER_KIND[d.kind];
-  if (d.kind !== "active-but-failing" || !Array.isArray(goalAcTasks)) return { kind: staticKind, taskId: null };
+  // 目标级待裁：按 **AC id** 具名匹配（AC→goal 的对上已在采集处完成，⛔ 不按「有这个 AC 就算」
+  // 或标题/散文）。只有「静态 none」的 kind 与 `active-but-failing` 适用——`no-criterion`（worker）
+  // 与 `pass-but-unflipped`（goal）另有机制（见上），裁定不替代它们（⛔ 不在这里一并 parked）。
+  const parkedApplies = staticKind === "none" || d.kind === "active-but-failing";
+  const acAdjudication = parkedApplies ? pendingAdjudications?.find((p) => p.ac === d.id) ?? null : null;
+  const parkedOnGoal = acAdjudication
+    ? {
+      kind: "none",
+      taskId: null,
+      carrier: { draftGoalId: acAdjudication.draftGoalId, subjectGoal: acAdjudication.subjectGoal },
+    }
+    : null;
+  const staticRoute = { kind: staticKind, taskId: null };
+  if (!Array.isArray(goalAcTasks)) return parkedOnGoal ?? staticRoute;
   const onAc = goalAcTasks.filter((l) => l && l.ac === d.id);
   const live = onAc.find((l) => GOAL_AC_LIVE_TASK_STATUSES.includes(l.status) && l.parked !== true);
-  if (live) return { kind: "worker", taskId: live.taskId };
   // 载体停在 `needs-human` ⇒ 处理者是人，对象是这条具名任务（gap-meta-handlerstatefor）。
   // ⛔ 不得落回 `none/absent`：那段读数是「确实没人管」⇒ probe 只能每轮重述「由人裁定」而说不出
   // 对象是谁（AC-1004 已 44 轮、AC-1020 已 38 轮）——与本任务同一份读数里就有的载体同形被抹掉。
   // ⛔ 也不得升级成 `worker`：needs-human 的载体不派发，说成 worker 会把「人还没裁定」伪装成在办。
   const humanHeld = onAc.find((l) => l.status === GOAL_AC_HUMAN_HELD_TASK_STATUS);
-  return humanHeld
+  const parkedOnHuman = humanHeld
     ? { kind: "none", taskId: null, carrier: { taskId: humanHeld.taskId, status: humanHeld.status } }
-    : { kind: "none", taskId: null };
+    : null;
+  if (d.kind === "active-but-failing") {
+    if (live) return { kind: "worker", taskId: live.taskId };
+    // 顺序：在办任务（正在落地的机制）> 具名 needs-human 任务（更具体的停放对象）> 目标级待裁。
+    return parkedOnHuman ?? parkedOnGoal ?? { kind: "none", taskId: null };
+  }
+  if (d.kind === "pass-but-unflipped") {
+    // 已有 `done` 载体 ⇒ `acCarrierGate` 给 `backed`，goal-driver 下一轮就翻 active→achieved：
+    // 这是真正的时延窗口，静态 `goal`（healthy）是对的。
+    if (onAc.some((l) => l.status === "done")) return { kind: staticKind, taskId: null };
+    // 有在办载体 ⇒ 该任务落地（done）后闸才变 backed，同样是正常窗口。
+    if (live) return { kind: staticKind, taskId: null };
+    // 无在办/已 done 载体、只有 `needs-human` 载体 ⇒ 闸值 `not-done`（needs-human 的载体不派发、
+    // 也不会自己 done）⇒ goal-driver 的 I2 分支结构上永不翻它。静态 `goal` + goal-driver 在跑
+    // = healthy，而 probe 规格把 healthy 当「瞬态窗口 ⇒ 沉默」⇒ 这条永不消解的偏离每轮被抑制
+    // （AC-1049：判据连过 19 轮、记录仍 active）。⇒ 复用 active-but-failing 的 parked 裁定。
+    return parkedOnHuman ?? { kind: staticKind, taskId: null };
+  }
+  // 其余 kind 的处理者身份是静态的。静态 `none` 的那些（achieved-but-failing / not-evaluated /
+  // achieved-but-superseder-unmet）没有机制会来消解，只可能由人处置 ⇒ 其 goal 正被人裁定时，
+  // 对象就是那条 draft GOAL（parked），⛔ 不再是「没人管」。静态 worker/goal 的两类见函数注释。
+  return staticKind === "none" ? (parkedOnGoal ?? { kind: staticKind, taskId: null }) : { kind: staticKind, taskId: null };
+}
+
+/** 把 goal 维的待裁读数归约到 AC 维（`divergences` 按 AC 派生，`handlerKindFor` 只认 AC id）：
+ *  AC→goal 的对应取自**同一轮** `criteria`（⛔ 不重读 store、不从标题/散文猜 id）。
+ *  没有命中任何待裁项的 AC 不出现（不是空占位）；`goal` 读不出的 AC 不参与（目标级事实适用不到它）。 */
+function pendingAdjudicationsForCriteria(
+  criteria: ReadonlyArray<{ id: string; goal: string | null }>,
+  pending: readonly PendingAdjudication[],
+): AcPendingAdjudication[] {
+  if (pending.length === 0) return [];
+  const byGoal = new Map(pending.map((p) => [p.subjectGoal, p]));
+  const out: AcPendingAdjudication[] = [];
+  for (const c of criteria) {
+    const p = c.goal == null ? undefined : byGoal.get(c.goal);
+    if (p === undefined) continue;
+    out.push({ ac: c.id, draftGoalId: p.draftGoalId, subjectGoal: p.subjectGoal });
+  }
+  return out;
 }
 
 /** 给每条偏离附上机械可算的处理者信息 handler = {kind, state, [taskId], [carrier]}（纯函数，不改输入）。
  *  第三参数是 AC→任务链接读数（`collectGoalAcTasks` 的结果）：
- *   · 数组（可空）= 已读全 ⇒ 按链接升级 active-but-failing 的处理者（在办 ⇒ worker；停在
- *     `needs-human` ⇒ `state:"parked"` + 具名 `carrier`）；
- *   · `null` = 读不懂 ⇒ active-but-failing 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
- *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）；
- *   · `undefined` = 调用方未提供该维度（旧签名 / 不判链接的调用点）⇒ 静态映射，行为不变。 */
+ *   · 数组（可空）= 已读全 ⇒ 按链接升级 `active-but-failing`（在办 ⇒ worker）与
+ *     `pass-but-unflipped`（无在办/已 done 载体、只有 needs-human 载体 ⇒ `state:"parked"` +
+ *     具名 `carrier`；有在办或已有 done 载体 ⇒ 静态 goal）的处理者；
+ *   · `null` = 读不懂 ⇒ `active-but-failing` 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
+ *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）。`pass-but-unflipped`
+ *     保持静态 goal：**读不懂≠停在人手上**（硬规则 3b），而「链接读数读不出」这件事由
+ *     `readings.goalAcTasks.evaluated:false` 自己承载，⛔ 不拿它冒充一条具名 carrier；
+ *   · `undefined` = 调用方未提供该维度（旧签名 / 不判链接的调用点）⇒ 静态映射，行为不变。
+ *  第四参数是**按 AC 归约**的目标级待裁读数（gap-meta-handlerkindfor-2，见 `handlerKindFor` 与
+ *  `AcPendingAdjudication`）：命中本 AC ⇒ `state:"parked"` + `carrier:{draftGoalId, subjectGoal}`
+ *  （静态-none 的 kind 与 `active-but-failing` 都适用；更具体的在办任务 / needs-human 任务优先）。
+ *  `undefined` 或空表 ⇒ 不参与，行为逐字不变。 */
 export function attachDivergenceHandlers(
   divergences: Divergence[],
   drivers: DriverReading[] | null | undefined,
   goalAcTasks?: GoalAcTaskLink[] | null,
+  pendingAdjudications?: readonly AcPendingAdjudication[],
 ): Divergence[] {
   return divergences.map((d) => {
     if (d.kind === "active-but-failing" && goalAcTasks === null) {
       return { ...d, handler: { kind: "none", state: "unreadable" as const } };
     }
-    const { kind, taskId, carrier } = handlerKindFor(d, goalAcTasks);
+    const { kind, taskId, carrier } = handlerKindFor(d, goalAcTasks, pendingAdjudications);
     // `parked` 不是 driver 活性的读数（处理者是人）⇒ ⛔ 不经过 handlerStateFor：那条函数回答
     // 「这个 driver kind 在不在跑」，对「人在等裁定」只能答 absent，正是本任务要消除的误读。
     const handler: DivergenceHandler = carrier
@@ -1710,10 +1834,51 @@ export function deriveDraftGoals(
   });
 }
 
+/** 采读数途中观测到停机时交给 `runMetaRoundInner` 的**结构化中止**（唯一判定入口 `isReadingsStopped`）。
+ *
+ *  WHY 一条错误而不是「返回一份半成品 readings」：停机之后**尾部读数不再采**（drivers / syncHealth /
+ *  第七类语料的 `collectActionRecordFailures` 实测可阻塞 ≥15 分钟）——否则「criteria 相位停机」照样
+ *  让整轮落不了盘，只是把等待搬到了下一段。用一条错误把**已付成本的读数**（`paid`）随中止一起带出，
+ *  调用方只把 `paid` 写进它自己的 `not-evaluated` fact；⛔ 不伪造未采的读数（硬规则 3b：没查 ≠ 合格）。
+ *
+ *  `criterion` / `criterionAborted` 成对出现，两种事实不同形：`true` = 某条 criterion 子进程在飞时
+ *  被取消支 SIGKILL；`false` = 停在两条之间、下一条**根本没发起**（⛔ 不许都记成「有子进程被杀」）。 */
+export const READINGS_STOPPED_ERROR_NAME = "MetaReadingsStoppedBySignal";
+export interface MetaReadingsStopped {
+  phase: "during-criteria";
+  /** 停机时在飞（`criterionAborted:true`）或下一条本要发起（`false`）的 AC id。 */
+  criterion: string;
+  criterionAborted: boolean;
+  deferred: string[];
+  /** 已付成本的读数（⛔ 停机不抹掉）。 */
+  paid: Record<string, unknown>;
+}
+export function isReadingsStopped(e: unknown): e is Error & MetaReadingsStopped {
+  return typeof e === "object" && e !== null && (e as { name?: unknown }).name === READINGS_STOPPED_ERROR_NAME;
+}
+function readingsStopped(args: MetaReadingsStopped): Error & MetaReadingsStopped {
+  const e = new Error(
+    `readings stopped during the criteria phase at ${args.criterion} ` +
+      `(${args.criterionAborted ? "in-flight gate child SIGKILLed" : "next criterion not started"})`,
+  ) as Error & MetaReadingsStopped;
+  e.name = READINGS_STOPPED_ERROR_NAME;
+  Object.assign(e, args);
+  return e;
+}
+
 /** 采本轮读数：active goal → 其下全部 AC → 逐条真跑 criterion → 算 divergence。
  *  `cliFocus` 是 CLI `--focus`（一次性人工干跑）的显式方向，优先级高于文件；两者都缺时
- *  `readings.focus` = 每轮现读的 orchestration/meta-driver-focus.md 覆盖段内容（常驻场景的人给方向通道）。 */
-export async function collectReadings(root: string, cliFocus: string | null): Promise<MetaRoundReadings> {
+ *  `readings.focus` = 每轮现读的 orchestration/meta-driver-focus.md 覆盖段内容（常驻场景的人给方向通道）。
+ *
+ *  `opts.signal`（缺省 `undefined` ⇒ 行为逐字不变）：常驻轮的**协作式停机**。criteria 相位是本轮
+ *  最长的机械段（~80 条 AC 串行）⇒ 停机落在其中时必须（a）把在飞的那条 criterion 子进程 SIGKILL、
+ *  （b）立刻中止并交回已付读数，⛔ 不是等整段跑完（gap-meta-stoppedmetafact）。 */
+export async function collectReadings(
+  root: string,
+  cliFocus: string | null,
+  opts: { signal?: AbortSignal } = {},
+): Promise<MetaRoundReadings> {
+  const signal = opts.signal;
   const all = await listGoalRecords(root);
   const goals = all
     .filter((r) => String(r.id ?? "").startsWith("GOAL-") && r.status === "active")
@@ -1730,10 +1895,32 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   const idArray = (v: unknown): string[] =>
     Array.isArray(v) ? v.map((x) => String(x).trim()).filter((s) => s !== "") : [];
   const criteria: CriterionReading[] = [];
+  /** 停机中止：带上**到这里为止已付成本**的读数抛出去（⛔ 不伪造尾部未采的维）。 */
+  const stopDuringCriteria = (criterion: string, criterionAborted: boolean): never => {
+    throw readingsStopped({
+      phase: "during-criteria",
+      criterion,
+      criterionAborted,
+      deferred: ["criteria-rest", "semantic-probe", "filing", "decisions"],
+      paid: {
+        goalCount: goals.length,
+        criterionCount: acs.length,
+        criteriaRead: criteria.length,
+        goals,
+        draftGoals,
+        criteria,
+      },
+    });
+  };
   for (const ac of acs) {
     const id = String(ac.id);
+    // 可中断边界（每条 criterion 之间）：已经停机 ⇒ 下一条 ⛔ 不发起（它是一条子进程，不值得为
+    // 一条已经没人要的轮付这笔成本）。
+    if (signal?.aborted === true) stopDuringCriteria(id, false);
     const criterion = ac.criterion == null ? null : String(ac.criterion);
-    const { verdict, reason, cause } = await gateCriterion(root, id, null, { recordTimeoutMs: ac.timeoutMs });
+    const { verdict, reason, cause } = await gateCriterion(root, id, null, { recordTimeoutMs: ac.timeoutMs, signal });
+    // 在飞时被杀 ⇒ "aborted"；停机先到、child 没 spawn ⇒ "aborted-before-spawn"（两者不同形）。
+    if (cause === "aborted" || cause === "aborted-before-spawn") stopDuringCriteria(id, cause === "aborted");
     criteria.push({
       id,
       title: ac.title == null ? null : String(ac.title),
@@ -1754,17 +1941,30 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   // 前提上（goal_ac 顶层字段已落地）⇒ 这里把它读进本轮读数。⛔ 读不出 ⇒ null（不是 []），
   // 让 attachDivergenceHandlers 给出 handler.state=unreadable，而不是「没人管」（硬规则 3b）。
   const goalAcTasks = collectGoalAcTasks(root);
-  // 处理者路由：先附 handler 三态（由 drivers + goal_ac 链接读数派生），再算重复计数。⛔ 顺序
-  // 无关紧要，但 handler 必须在每条偏离上非空——它是 probe 决定「报不报、报谁」的分类轴。
+  // 重复计数与「已路由的处置决策」共用**同一次** meta 轮载体读（⛔ 第二次读会让两段读数落在不同
+  // 时刻、拼出一个不存在的状态组合）——故在附 handler 之前读，目标级待裁要用其中的路由决策。
+  // 载体读不懂（`ok:false`）⇒ repeatCount/recurrenceEvaluated 出**独立取值**（null/false），
+  // ⛔ 不报 0——0 是「本轮首次」这个可取假的读数，与「没读成」同形正是本任务要消除的缺陷（硬规则 3b）。
+  const metaCarrier = readMetaCarrier(root);
+  const routedDispositionDecisions = metaCarrier.ok
+    ? extractRoutedDispositionDecisions(metaCarrier.records)
+    : null;
+  // 目标级待裁（gap-meta-handlerkindfor-2）：handler 是**按 AC** 派生的，而「有人正裁定哪个 goal」
+  // 是**按 goal** 声明的，且 `goalOutcomeDisposition.pendingAdjudication` 只描述载体最新处置的**那一个**
+  // goal ⇒ 这里用**同一批** store 记录 + 同一次载体读，把每个被裁 goal 的待裁指针交出来，再按本轮
+  // `criteria` 的 AC→goal 对应归约到 AC 维（路由层只认 AC id）。
+  // ⛔ 不重读 store / 不重写判定：每个候选都交给 `derivePendingAdjudication`（规则只此一份）。
+  const pendingAdjudications = draftGoalPendingAdjudications(all, routedDispositionDecisions);
+  const pendingAdjudicationsByAc = pendingAdjudicationsForCriteria(criteria, pendingAdjudications);
+  // 处理者路由：先附 handler 三态（由 drivers + goal_ac 链接读数 + 目标级待裁派生），再算重复计数。
+  // ⛔ 顺序无关紧要，但 handler 必须在每条偏离上非空——它是 probe 决定「报不报、报谁」的分类轴。
   const divergences = attachDivergenceHandlers(
     computeDivergences(criteria),
     drivers,
     goalAcTasks.evaluated ? goalAcTasks.links : null,
+    pendingAdjudicationsByAc,
   );
   // 重复计数：从自己的载体机械算出（⛔ 不进摘要，见 readingsDigest），逐条附到 divergence 上。
-  // 载体读不懂（`ok:false`）⇒ repeatCount/recurrenceEvaluated 出**独立取值**（null/false），
-  // ⛔ 不报 0——0 是「本轮首次」这个可取假的读数，与「没读成」同形正是本任务要消除的缺陷（硬规则 3b）。
-  const metaCarrier = readMetaCarrier(root);
   const recurrence = metaCarrier.ok
     ? computeDivergenceRecurrence(extractJudgeRounds(metaCarrier.records), divergences)
     : null;
@@ -1786,11 +1986,8 @@ export async function collectReadings(root: string, cliFocus: string | null): Pr
   // 目标级处置（gap-meta-readgoaloutcomedisposition）：**同一份**载体读数（⛔ 第二次读会让两段读数
   // 落在不同时刻、拼出一个不存在的状态组合）。`all` 是上面那次 store 读的结果——收件人核准用**本轮**
   // 的 status，而不是载体里那条写于过去某一刻的快照。
-  // 已路由的处置决策（gap-meta-pendingadjudication）：从**同一次** meta 轮载体读（`metaCarrier`，上面
-  // 为重复计数已读过）里抽，⛔ 不第二次读载体；读不懂 ⇒ null（`pendingAdjudicationCause` 具名，硬规则 3b）。
-  const routedDispositionDecisions = metaCarrier.ok
-    ? extractRoutedDispositionDecisions(metaCarrier.records)
-    : null;
+  // 已路由的处置决策：复用上面（附 handler 之前）从**同一次** meta 轮载体读里抽出的结果，
+  // ⛔ 不第二次读载体、也不第二次抽取。
   const goalOutcomeDisposition = deriveGoalOutcomeDisposition(goalCarrier, all, routedDispositionDecisions);
   // 第七类读数：动作记录失败聚合。⚠️ 这是本函数里**唯一可能长时间阻塞**的一步（真扫语料
   // 实测 ≥15 分钟）——所以它自己带 TTL 缓存，且 `scan_ttl` 未配置时从不自动扫（见该函数注释）。
@@ -2032,6 +2229,7 @@ export {
   META_GOAL_OUTCOME_ACTIONS,
   deriveGoalOutcomeDisposition,
   derivePendingAdjudication,
+  draftGoalPendingAdjudications,
   extractRoutedDispositionDecisions,
   readingsDigestPartsForGoalOutcomeDisposition,
 } from "./meta-goal-outcome-disposition.ts";
@@ -2938,11 +3136,23 @@ export function renderDecisionBody(item: DecisionItem): string {
 
 /** carrier=goal 决策的 write argv（单一构造点——单测据此直接断言 argv 含 `--body` 且其值 ≥40，
  *  ⛔ 不靠读落盘文件反推）。body = renderDecisionBody 的三段正文，origin = renderDecisionOrigin 的出处引用。
- *  `dataRoot` 缺省 = scriptRoot（生产同源）；测试传临时目录隔离落盘（同 fileProposals 的 dataRoot 手法）。 */
+ *  `dataRoot` 缺省 = scriptRoot（生产同源）；测试传临时目录隔离落盘（同 fileProposals 的 dataRoot 手法）。
+ *
+ *  `--subject-goal`（gap-meta-derivependingadjudication）：把决策回链**落到 GOAL 记录自己身上**
+ *  （frontmatter `subjectGoal`）。此前回链只存在于 `.quay/meta-driver-round.jsonl` 的 `value.decisions[]`
+ *  里，而那是个**会轮转**的载体——实测保留窗口起点 2026-12-19T12:09Z，而 GOAL-919（12-13 立案）与
+ *  GOAL-922（12-19T11:31Z 立案）都在窗口之前 ⇒ 下一轮读不到任何 routing 轮 ⇒ `pendingAdjudication:null`
+ *  ⇒ 同一条 AC-968 建议被连续重提 107 轮。回链一旦只住在可轮转载体里，「已立案」与「从未立案」就会在
+ *  某个时刻之后**永久同形**（硬规则 3b）。⛔ 字段值仍由读数结构性决定（`fileDecisions` 已先跑
+ *  `backfillDecisionSubjectGoal`），⛔ 不从标题/散文里抽；不是 GOAL-id 字面形状就不传（fail-closed：
+ *  让 store 的字段校验去拒，⛔ 不把一个读不懂的值凑成看起来合格的回链）。 */
 export function decisionGoalWriteArgv(
   scriptRoot: string, id: string, item: DecisionItem, origin: string, body: string, dataRoot: string = scriptRoot,
 ): string[] {
-  return goalStoreArgv(scriptRoot, ["write", id, "--title", item.title, "--origin", origin, "--body", body], dataRoot);
+  const sub = ["write", id, "--title", item.title, "--origin", origin, "--body", body];
+  const subjectGoal = typeof item.subjectGoal === "string" ? item.subjectGoal.trim() : "";
+  if (GOAL_ID_LITERAL_RE.test(subjectGoal)) sub.push("--subject-goal", subjectGoal);
+  return goalStoreArgv(scriptRoot, sub, dataRoot);
 }
 
 /** 决策 AC 的判据：退出条件 = 该决策已被裁定，即 GOAL 离开 `draft`（active = 认可某选项；
@@ -4759,6 +4969,26 @@ export interface MetaRoundOptions {
    *  **缺省 false**：本任务的 AC5 要求「启用时 tasks/h 与四 guardrail 全部通过」，那需要一个生产窗口；
    *  在窗口读数到手之前切换生产默认就是跳过自己的判据 ⇒ 机制先落地、由该旗标显式打开。 */
   incrementalFindings?: boolean;
+  /** 常驻循环的**协作式取消信号**（`RoutineRunContext.signal`，契约见 `driver-runtime.ts`）。
+   *
+   *  WHY（gap-meta-metaroundoptions）：本函数此前**从不接收**它——`metaDriverRoutines` 的 `run`
+   *  声明为无参，于是 `runResidentQualityGateLoop` 传进来的 `signal` 根本到不了这一轮。停机只能由
+   *  调用方在 `stopGraceMs`（缺省 5s）之后**放弃整轮**，写一条 `{stopped_mid_round:true, observed:false}`
+   *  的存根；而本轮的语义半实测 134–175s、最长 >900s ⇒ 落在语义半的停机**必然**丢整轮
+   *  （生产读数 `drivers.meta.lastRoundOutcome="stopped-mid-round"`，2026-12-23T21:24:42Z）。
+   *
+   *  接上之后：一旦观测到停机，本轮在**下一个可中断边界**早退（⛔ 不发起新工作，在飞的探针被
+   *  `runAsync` 的取消支立刻 SIGKILL），并交出一条**自己的** `not-evaluated` fact（reason 含共享取词
+   *  `STOPPED_MID_ROUND`，`value.stop` 点名截断面与被推迟的阶段）。⇒ 调用方**没有**放弃这一轮，
+   *  轮记录因此是**完成的**一条（`stopped_mid_round:false`），机械半已付出的读数不丢。
+   *
+   *  ⚠️ `gap-meta-stoppedmetafact`：上面这条早退此前**只在相位边界**成立——criteria 相位（~80 条 AC
+   *  串行，机械半里最长的一段）内部的 criterion 子进程够不到 `signal` ⇒ 停机落在其中时整轮仍被放弃。
+   *  现在 `signal` 经 `collectReadings` 穿透到每条 `gateCriterion`（在飞子进程 SIGKILL、已付读数随
+   *  `during-criteria` 截断面带回）。
+   *
+   *  ⛔ 缺省 `undefined` ⇒ 行为与从前逐字相同（手动单发 / `--once` / 非循环调用方都不传它）。 */
+  signal?: AbortSignal;
 }
 
 /** 一轮的结果 = **一条 Fact**。⛔ 不再另出一个 record 形状：一次性路径与常驻循环若各写各的
@@ -4766,6 +4996,67 @@ export interface MetaRoundOptions {
  *  付过这个代价）。统一信封 = computeRoundRecord({facts:[fact]})，明细全在 fact.value 里。 */
 export interface MetaRoundResult {
   fact: Fact<Record<string, unknown>>;
+}
+
+/** 本轮被停机信号截断时的**结构段**（`fact.value.stop`）：点名停在哪、哪些阶段没跑。
+ *  ⛔ 不是「半轮读数」的另一种说法——它是一个**完成的**轮里的一段（见 `stoppedMetaFact`）。 */
+export interface MetaRoundStop {
+  at: string;
+  /** 观测到停机的**第一个**可中断边界（`before-readings` / `during-criteria` / `before-probe` /
+   *  `during-probe` / `before-filing`）。 */
+  phase: string;
+  /** 因此**没有发起**的后续阶段（枚举取值，不是散文）。 */
+  deferred: string[];
+  /** 停机时是否有语义探针在飞（`true` ⇒ 它被取消支 SIGKILL，其输出与 FILE-ONLY 守卫都未取得读数）。 */
+  probeAborted: boolean;
+  /** 只在 `phase:"during-criteria"` 出现：停机时在飞的那条 criterion 子进程是否真的被取消支 SIGKILL。
+   *  ⛔ `false` ≠ 「没有停机」——它表示停机先到、那条 criterion **根本没发起**（硬规则 3b）。 */
+  criterionAborted?: boolean;
+  /** 与 `criterionAborted` 成对出现：在飞 / 被跳过的那条 AC id。 */
+  criterion?: string;
+}
+
+/** 停机截断时交给常驻循环的那条 **`meta-driver` fact**。
+ *
+ *  ⛔ 它是 `not-evaluated`（硬规则 3b：半轮 ⛔ 不得记成 `verified`），并且 reason **含**共享取词
+ *  `STOPPED_MID_ROUND`（`stopped-mid-round: …`，契约要求消费方按该串识别「被停机截断」）。
+ *
+ *  ⚠️ WHY reason **不以**该取词**开头**（这一条极易被「顺手规整」改坏）：轮循环的判据
+ *  ②（`quality-gate-driver.ts` 的 `runRoutineWithWatchdog` 消费点）以 `reason.startsWith(STOPPED_MID_ROUND)`
+ *  认定「例程自己交出的半轮读数」⇒ 置**记录级** `stopped_mid_round:true`。而记录级那一位的语义是
+ *  「这一轮**没跑完**（读数丢失）」。本轮不是那种情形：它**自己收尾**并交出了已完成阶段的全部读数
+ *  ⇒ 记录必须读作**完成的**轮（`stopped_mid_round:false`），截断面由 `value.stop` 逐项点名（与
+ *  goal-driver 的 `value.stop` 同一口径）。取词放在句中：两个消费者各按自己的谓词都判得对。
+ *  ⛔ 不要把这里的措辞当成风格问题去「修」；改动两边任何一个谓词都要同时改这里。 */
+function stoppedMetaFact(args: {
+  phase: string;
+  deferred: string[];
+  probeAborted: boolean;
+  at: string;
+  /** 截断前**已经**付过成本的读数（机械半的 base + digest，或 criteria 相位已跑完的那几条）；⛔ 停机
+   *  不抹掉已花掉的读数。 */
+  value?: Record<string, unknown>;
+  /** 仅 `phase:"during-criteria"`：见 `MetaRoundStop.criterionAborted` / `.criterion`。 */
+  criterionAborted?: boolean;
+  criterion?: string;
+}): Fact<Record<string, unknown>> {
+  const deferred = args.deferred.length > 0 ? `; deferred: ${args.deferred.join(", ")}` : "";
+  const criteriaStop = args.criterion === undefined
+    ? {}
+    : { criterion: args.criterion, criterionAborted: args.criterionAborted === true };
+  return {
+    name: "meta-driver",
+    value: {
+      ...(args.value ?? {}),
+      semantic: "stopped",
+      stop: {
+        at: args.at, phase: args.phase, deferred: args.deferred, probeAborted: args.probeAborted,
+        ...criteriaStop,
+      } satisfies MetaRoundStop,
+    },
+    state: "not-evaluated",
+    reason: `round completed with phases deferred — ${STOPPED_MID_ROUND}: ${args.phase}${deferred}`,
+  };
 }
 
 /** 跑一轮：读数（机械，总是跑）→ 语义判读（可关）→ 提案过闸落地 → 出 Fact + 载体记录。 */
@@ -4784,10 +5075,37 @@ export async function runMetaRound(opts: MetaRoundOptions): Promise<MetaRoundRes
 async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResult> {
   const { root, focus, noLlm, k, dryRun } = opts;
   const at = ts();
+  // ── 轮内协作式停机（gap-meta-metaroundoptions / gap-meta-stoppedmetafact）─────────────────────
+  // `signal` 只在**常驻循环**调用本函数时才有值（`metaDriverRoutines` 转交 `RoutineRunContext.signal`）。
+  // 语义与 `driver-runtime.ts` 的 `RoutineRunContext.signal` 契约同一份口径：在**可中断边界**
+  // （轮开头 / criteria 相位内每条 criterion 之间及其在飞子进程 / 机械半之后 / 语义探针的取消 /
+  // 落盘之前）观察它；观测到就 ⛔ 不再发起新工作，本轮**照常交出一条自己的 fact**
+  // （`not-evaluated` + `STOPPED_MID_ROUND` + `value.stop`），⛔ 不是被调用方放弃的存根。
+  const signal = opts.signal;
+  const stopRequested = (): boolean => signal?.aborted === true;
+  /** 边界①：轮一开始就已知停机 ⇒ 机械半也不发起（它是 24 条 criterion 子进程，⛔ 不值得为一条
+   *  已经没人要的轮付这笔成本）。 */
+  if (stopRequested()) {
+    return { fact: stoppedMetaFact({ at, phase: "before-readings", deferred: ["readings", "semantic", "filing"], probeAborted: false }) };
+  }
   let readings: MetaRoundReadings;
   try {
-    readings = await collectReadings(root, focus);
+    // criteria 相位是本轮最长的机械段（~80 条 AC 串行）⇒ `signal` **必须**进去：它是在飞那条
+    // criterion 子进程的唯一取消通道（`gateCriterion` → `runAsync(signal)` 的取消支 SIGKILL）。
+    // ⛔ 不传的形态下，停机落在这一段只能等它跑完，调用方 5s 宽限必然先到期 ⇒ 整轮 abandoned。
+    readings = await collectReadings(root, focus, { signal });
   } catch (e) {
+    if (isReadingsStopped(e)) {
+      // 采读数途中**观测到停机**（不是失败）：交出本轮自己的 not-evaluated fact，带上已付成本的读数。
+      try { settleEvidenceWrites(root); } catch { /* 结算失败不致命 */ }
+      return {
+        fact: stoppedMetaFact({
+          at, phase: e.phase, deferred: e.deferred, probeAborted: false,
+          criterion: e.criterion, criterionAborted: e.criterionAborted,
+          value: e.paid,
+        }),
+      };
+    }
     const reason = `readings failed: ${(e as Error).message}`;
     // 采读数途中失败也要结算——⛔ 不能因为异常路径就把共享检出留在脏状态。
     try { settleEvidenceWrites(root); } catch { /* 结算失败不致命 */ }
@@ -4847,6 +5165,18 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
   // （否则"摘要在真实数据上是否稳定"这个最容易坏的性质只能靠烧 LLM 来验）。
   const digest = readingsDigest(readings);
 
+  // 边界②：机械半已跑完、语义半还没发起 ⇒ 这是**最值钱**的那个边界。停机时语义半（唯一会 spawn
+  // LLM、且实测 134–900s 的那一段）⛔ 不发起，但机械半的读数照进这条 fact（已付的成本不丢）。
+  if (stopRequested()) {
+    return {
+      fact: stoppedMetaFact({
+        at, phase: "before-probe", probeAborted: false,
+        deferred: ["semantic-probe", "filing", "decisions"],
+        value: { ...base, digest },
+      }),
+    };
+  }
+
   if (noLlm) {
     return {
       fact: { name: "meta-driver", value: { ...base, semantic: "mechanical-only", digest, readings: readings.criteria }, state: "verified", reason: `mechanical-only (${readings.divergences.length} divergences, digest ${digest})` },
@@ -4884,7 +5214,24 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
   const beforeChanges = snapshotTrackedChanges(root);
   // ⛔ 语义半不设有限超时：成本结构未实测前不设阈值（硬规则 4 推论一）。v0 是手工触发，
   //    外部 ctrl-c 是兜底；固化成常驻例程前必须先拿到实测耗时再定这个数。
-  const r = await runAsync(argv, { timeoutMs: Infinity, collectStderr: true, stdinData: promptViaStdin ? prompt : undefined });
+  //
+  // 边界③（gap-meta-metaroundoptions）：探针**在飞**时停机 ⇒ `runAsync` 的取消支立刻 SIGKILL 并
+  //  settle 一个 `RUN_ASYNC_ABORT_ERROR_NAME` 错误。这是本任务的核心一段：不接这一条，停机就只能
+  //  等这段（实测 134–900s）自己跑完，调用方的 5s 宽限必然先到期 ⇒ 整轮被放弃。
+  const r = await runAsync(argv, {
+    timeoutMs: Infinity, collectStderr: true, stdinData: promptViaStdin ? prompt : undefined, signal,
+  });
+  if (isRunAsyncAborted(r.error)) {
+    // ⛔ 探针输出**不存在**、FILE-ONLY 守卫的"后照"也**没取** ⇒ 这条 fact 对两者都不下任何判断
+    // （硬规则 3b：没查 ≠ 合格；`probeAborted:true` 就是那个独立取值）。
+    return {
+      fact: stoppedMetaFact({
+        at, phase: "during-probe", probeAborted: true,
+        deferred: ["probe-output", "probe-write-guard", "filing", "decisions"],
+        value: { ...base, digest },
+      }),
+    };
+  }
   if (r.error) {
     const reason = `probe spawn error: ${r.error.message}`;
     return { fact: { name: "meta-driver", value: { ...base, digest }, state: "not-evaluated", reason } };
@@ -4907,6 +5254,18 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
   if (!parsed) {
     const reason = `unparseable probe output (exit ${r.status})`;
     return { fact: { name: "meta-driver", value: { ...base, digest }, state: "failed", reason } };
+  }
+
+  // 边界④：探针已返回、**还没落任何盘** ⇒ 停机时 ⛔ 不开始立案/决策/答复写回（那三类都是写面）。
+  // 已到手的读数（机械半 + 探针已解析的输出）照报，只是本轮不让它们产生副作用。
+  if (stopRequested()) {
+    return {
+      fact: stoppedMetaFact({
+        at, phase: "before-filing", probeAborted: false,
+        deferred: ["filing", "decisions", "meta-replies"],
+        value: { ...base, digest, probe: "parsed" },
+      }),
+    };
   }
 
   // ── 增量 finding 扫描（gap-meta-incremental-finding-fingerprint）──────────────────────────────
@@ -5034,15 +5393,28 @@ export function metaDriverRoutines(root: string, opts: {
   judgeFloorMs: number;
   focus?: string | null;
   incrementalFindings?: boolean;
+  /** 测试缝：透传给本轮语义半的 argv 构造（`MetaRoundOptions.probeArgv`）。常驻生产不传 ⇒
+   *  缺省经 `launchArgv` 派 claude -p，与此前逐字相同。 */
+  probeArgv?: (prompt: string) => string[];
+  /** 测试缝：probe 规格目录（`MetaRoundOptions.pluginRoot`，缺省 `<root>/plugin`）。 */
+  pluginRoot?: string;
 }): RoutineSpec[] {
   return [{
     name: "meta-review",
     schedule: { kind: "interval", minutes: opts.reviewIntervalMinutes },
-    run: async () => {
+    // ⚠️ `ctx` **必须**收下并转交（gap-meta-metaroundoptions）：此前这里声明为无参，于是
+    // `runResidentQualityGateLoop` 传进来的 `RoutineRunContext.signal` 根本到不了 `runMetaRound`
+    // ⇒ 一次自刷新/停机的请求只能由调用方在 `stopGraceMs` 之后**放弃整轮**（生产实测
+    // `drivers.meta.lastRoundOutcome="stopped-mid-round"`、`value.observed:false`）。转交之后本轮在
+    // 可中断边界自己收尾，交出一条**完成的**轮（`stopped_mid_round:false`，截断面见 `value.stop`）。
+    run: async (ctx?: RoutineRunContext) => {
       // 常驻轮永不 dry-run：提案要真落盘（落盘即 draft，构造上惰性）。
       const { fact } = await runMetaRound({
         root, focus: opts.focus ?? null, noLlm: false, k: opts.k, dryRun: false, judgeFloorMs: opts.judgeFloorMs,
         incrementalFindings: opts.incrementalFindings === true,
+        signal: ctx?.signal,
+        ...(opts.probeArgv ? { probeArgv: opts.probeArgv } : {}),
+        ...(opts.pluginRoot ? { pluginRoot: opts.pluginRoot } : {}),
       });
       return [fact];
     },

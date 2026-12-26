@@ -1,7 +1,7 @@
 ---
 id: AC-947
 title: GOAL-914 的机械环活性：goal-round 载体必须按实测节奏推进，驱动停摆不得以旧记录冒充
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-914
 criterion: "node -e \"const fs=require('fs');const
@@ -55,6 +55,13 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-25T03:03:04.777Z
+    from: achieved
+    to: superseded
+    actor: goal-cli
+    reason: ""
+superseded-by:
+  - AC-949
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

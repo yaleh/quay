@@ -1,0 +1,10 @@
+# AC1 — depends_on task gap-report-map-call-output-reliability AC7 run, read 2026-12-21T17:41:47Z
+# carrier: .quay/reports/runs/rep-20261221T150526Z-9937f0/run.json
+phase="succeeded"
+synthesis.source="model"
+synthesis.role="report-synthesizer"
+modelCalls[] length=51 ok=30 failed=15 reused=6
+usage={"actual":10600805,"estimated":6311471,"unavailable":false,"reason":null,"source":"launcher"}
+latestPromotion={"moved":true,"reasons":[]}
+progress.modelCalls=45
+createdAt="2026-12-21T15:05:26.913Z" durationMs=4897469

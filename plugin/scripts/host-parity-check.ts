@@ -28,6 +28,11 @@ import { spawnSync } from 'node:child_process'
 // finding `dup-readjson-private-pair-host-doctor-host-parity`).
 import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
 import { hostNameBranchLines } from './checker-lib.ts'
+// The directory-name lister is IMPORTED, never re-implemented: this file and host-doctor.ts carried
+// byte-identical private `dirNames` bodies (finding `dirnames-pair`, routine `semantic-dedup-scan`),
+// and the two judgements they feed — what the REPO ships vs what this MACHINE has installed — must
+// not be able to disagree about what a skills directory contains.
+import { listDirNames } from './fs-walk.ts'
 // The portable-skill runtime closure (task gap-portable-skill-runtime-closure): the ONE derivation
 // shared by the Codex package builder and this checker. The agy installer is bash and reads the
 // SAME pattern strings out of plugin/hosts.json — see that block's comment.
@@ -75,14 +80,6 @@ function isDir(p: string): boolean {
 }
 function readText(p: string): string | null {
   try { return fs.readFileSync(p, 'utf8') } catch { return null }
-}
-function dirNames(p: string): string[] {
-  try {
-    return fs.readdirSync(p, { withFileTypes: true })
-      .filter((e) => e.isDirectory() || e.isSymbolicLink())
-      .map((e) => e.name)
-      .sort()
-  } catch { return [] }
 }
 function rel(p: string): string { return path.relative(ROOT, p) || '.' }
 
@@ -140,7 +137,7 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
   const codexSkills: any = hosts.codex?.skills || {}
   const declaredPkgNames = portable.map(pkgName)
   const dupes = [...new Set(declaredPkgNames.filter((n, i) => declaredPkgNames.indexOf(n) !== i))]
-  const sourceDirs = dirNames(path.join(ROOT, 'plugin', 'skills'))
+  const sourceDirs = listDirNames(path.join(ROOT, 'plugin', 'skills'))
   const undeclared = sourceDirs.filter((n) => !portable.some((p) => p.name === n) && hostOnly[n] === undefined)
   const contractOk = codexSkills.set === 'portable' && typeof codexSkills.packageRoot === 'string' && codexSkills.packageRoot.trim() !== ''
   ok('codex.skillsDeclaration', contractOk && dupes.length === 0 && undeclared.length === 0,

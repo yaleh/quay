@@ -3,7 +3,7 @@ id: AC-1042
 title: "An ACTIVE goal must carry at least one ENFORCEABLE AC: every active GOAL
   needs an AC at status active/achieved, so activation cannot leave a goal
   measured only by draft criteria"
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"const fs=require('fs');const
@@ -51,6 +51,15 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-26T06:25:21.119Z
+    from: achieved
+    to: superseded
+    actor: goal-cli
+    reason: R1/retire：AC-1044（achieved）的 criterion 已书面声明 supersedes AC-1042；本条由
+      achieved 转 superseded，superseded-by AC-1044。2026-12-26 人授权按建议处理；机制镜像缺口由
+      gap-goal-supersede-mirror-and-gate-population 承接。
+superseded-by:
+  - AC-1044
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

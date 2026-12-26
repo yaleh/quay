@@ -42,12 +42,11 @@
 // Handler implementations live in ./mcp-handlers.ts (ARCH-M93-002
 // decomposition) — this file is the thin registration wrapper.
 
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { connectStdioServer } from "./mcp-server-bootstrap.ts";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { connectStdioServer, createMcpServer } from "./mcp-server-bootstrap.ts";
 import { z } from "zod";
 import fs from "node:fs";
 import path from "node:path";
-import { format } from "node:util";
 import { spawn } from "node:child_process";
 import { loadConfig, findConfig } from "./config.ts";
 import { connectResolvedProvider } from "./provider-connect.ts";
@@ -349,26 +348,12 @@ function registerBootstrapHandlers(server: McpServer): void {
 }
 
 export async function startMcpServer(): Promise<void> {
-  // ── PROCESS-LEVEL GUARD: stdout belongs to the JSON-RPC channel ─────────────────────────────────
-  // `StdioServerTransport` writes its frames to `process.stdout`, so ANY bare `console.log` in this
-  // process — ours, a dependency's, or one a future edit adds — corrupts the stream. A LENIENT client
-  // (the official SDK) only fires `onerror` and keeps going; a STRICT one (agy's Go
-  // `mcp_manager.go:2233`) drops the whole server on the FIRST non-JSON line, and every later tool
-  // call in that session fails with `server name quay failed to load` (measured 2026-12-10, session
-  // 8ecd061d-196b-4f50-a6f7-7c1ee22c424e). The named sinks (`runInit`'s `log`, `LifecycleArgs.log`,
-  // `deliverTrigger`'s `log`) are the fix for the sites we know about; this guard is the one that
-  // keeps the NEXT site from shipping a regression, and it loses nothing — the line is still
-  // visible, on stderr, next to every other diagnostic.
-  // Installed BEFORE any registration or `connect()` so no code path can print first.
-  // (`util.format` keeps `%s`/`%o` substitution and object inspection identical to `console.log`.)
-  console.log = (...args: unknown[]): void => {
-    process.stderr.write(`${format(...args)}\n`);
-  };
-
-  const server = new McpServer({
-    name: "quay-core",
-    version: "0.0.1",
-  });
+  // Head scaffolding: installStdoutGuard (the stdout ↔ JSON-RPC guard) + `new McpServer({ name,
+  // version })` both live in the ONE shared bootstrap (`mcp-server-bootstrap.ts#createMcpServer`),
+  // the same module that owns the connect/stdin-EOF tail below. Core passes NO `manifest`: its
+  // `provider://manifest` is a PROXY to the enabled Provider(s) (one real resource per Provider),
+  // registered after the config loads — not a static provider.yml.
+  const server = createMcpServer({ name: "quay-core" });
 
   // ── Phase 1 — bootstrap, UNCONDITIONAL ─────────────────────────────────────────────────────────
   registerBootstrapHandlers(server);

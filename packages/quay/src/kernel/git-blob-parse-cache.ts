@@ -412,9 +412,11 @@ export function resolveCommitOid(gitRoot: string, ref: string): string | null {
 // THE CACHE ITSELF
 // ═════════════════════════════════════════════════════════════════════════════════════════════════
 
-/** Order-independent signature of the cached OID set, so a readdir-ordering change is not mistaken
- *  for a content change (and so an unchanged poll can skip the write entirely). */
-function keySetSignature(keys: readonly string[]): string {
+/** Order-independent signature of a key SET (not its values), so a readdir-ordering change is not
+ *  mistaken for a content change (and so an unchanged poll can skip the write entirely).
+ *  EXPORTED because it is the ONE implementation: `plugin/scripts/ready-pool-check.ts` imports it
+ *  for its backoff change key + entry-set cache instead of carrying a second copy. */
+export function keySetSignature(keys: readonly string[]): string {
   const sorted = [...keys].sort();
   let h = 0;
   for (const k of sorted) for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) | 0;

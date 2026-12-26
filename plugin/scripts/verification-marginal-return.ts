@@ -56,6 +56,11 @@ import { repoRoot } from "./repo-root.ts";
 // is now passed to the shared reader below instead of re-implementing the loop.
 import { readCheckerCost } from "./checker-cost.ts";
 import type { CheckerCostRecord } from "./checker-cost.ts";
+// The gate / promotion ledgers below are read through the ONE generic JSONL reader (gate-script-base.ts)
+// with their own admission predicate — they used to carry byte-identical private copies of its
+// skip-malformed loop (semantic-dedup-scan finding `jsonl-reader-predicate-trio`, runId
+// `semantic-dedup-scan-1797939510011`, verdict `real-duplication`).
+import { readJsonLines } from "./gate-script-base.ts";
 // The registry's location has ONE owner (select-static-checks-for-touches.ts's REGISTRY_REL_CANDIDATES,
 // derived from REGISTRY_BASENAME). Read it, ⛔ never re-spell the literal here (hard rule 5b).
 import { REGISTRY_REL_CANDIDATES } from "./select-static-checks-for-touches.ts";
@@ -203,7 +208,7 @@ export function normalizeReason(reason: string | undefined | null): string {
     .trim();
 }
 
-// ── 载体读入（每一层都能取假：坏行 fail-open 跳过并计数，不静默当 0）───────────────────────
+// ── 载体读入（坏行 fail-open 跳过 —— 循环只有一份，在 gate-script-base.ts）────────────────────
 
 /**
  * 成本载体读入 —— **不是本文件的私有实现**：共用 `checker-cost.ts` 的 `readCheckerCost`，
@@ -215,34 +220,22 @@ export function readCostRows(file: string): CheckerCostRecord[] {
   return readCheckerCost(file, (r) => Number.isFinite(r.ms));
 }
 
+/**
+ * 拦下通道读入：gate-events.jsonl —— 共用 `readJsonLines`（gate-script-base.ts）的 fail-open
+ * 循环，本模块只给准入谓词（具名闸 + 具名裁决）。本函数曾是与 `readPromotionOutcomes` /
+ * `readCheckerCost` 逐字相同的循环拷贝（`jsonl-reader-predicate-trio`，runId
+ * `semantic-dedup-scan-1797939510011`）。
+ */
 export function readGateEvents(file: string): GateEvent[] {
-  if (!fs.existsSync(file)) return [];
-  const out: GateEvent[] = [];
-  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const r = JSON.parse(line);
-      if (r && typeof r.gate === "string" && typeof r.verdict === "string") out.push(r);
-    } catch {
-      /* skip malformed */
-    }
-  }
-  return out;
+  return readJsonLines<GateEvent>(
+    file,
+    (r) => typeof r.gate === "string" && typeof r.verdict === "string",
+  );
 }
 
+/** 拦下通道读入：promotion-outcome.jsonl —— 同上，谓词只要求具名 `task_id`。 */
 export function readPromotionOutcomes(file: string): PromotionOutcome[] {
-  if (!fs.existsSync(file)) return [];
-  const out: PromotionOutcome[] = [];
-  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const r = JSON.parse(line);
-      if (r && typeof r.task_id === "string") out.push(r);
-    } catch {
-      /* skip malformed */
-    }
-  }
-  return out;
+  return readJsonLines<PromotionOutcome>(file, (r) => typeof r.task_id === "string");
 }
 
 const STATIC_FAIL_RE = /STATIC_CHECK_FAILED:\s*([A-Za-z0-9_.:\-]+)\s+exit=(\d+)/;

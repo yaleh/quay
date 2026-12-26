@@ -40,7 +40,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import type { SemanticJobProvenance } from "../../packages/quay/src/core/profile-roles.ts";
+import { servedModelReading, SERVED_MODEL_NOT_READ, SERVED_MODEL_NOT_REPORTED, type RoundManifestProvenance, type SemanticJobProvenance } from "../../packages/quay/src/core/profile-roles.ts";
 
 export const TASK_SEMANTIC_MANIFEST_REL = path.join(".quay", "semantic-cache", "routine", "manifest.json");
 export const TASK_SEMANTIC_MANIFEST_SCHEMA = "quay-task-semantic-round-manifest/v1";
@@ -106,8 +106,28 @@ export interface RoundManifest {
    * ⛔ `null` ⇔ the caller recorded nothing (a manifest written before this field existed). It does
    * NOT mean 「the default role」: a round that cannot resolve its role FAILS before this document is
    * opened, so 「provenance absent」 and 「provenance is byte-default」 never share a reading.
+   *
+   * The object ALWAYS carries a `servedModel` key (AC-1046): a round opened before its first call
+   * records `null` + `servedModelReason:"…not been read yet"`, and every completed call folds its
+   * stream reading in through {@link recordServedModel} — a single value, or the deduplicated SET
+   * when calls disagreed (⛔ differences are never silently collapsed).
    */
-  provenance: SemanticJobProvenance | null;
+  provenance: RoundManifestProvenance | null;
+  /**
+   * THE EXTRACTION NAMESPACE this round's objects are produced under (GOAL-923 S2 alignment,
+   * task gap-semantic-report-namespace-alignment). It is the canonical four-field namespace — the
+   * same shape a report run records — so an after-the-fact reader can compare the two carriers
+   * field-by-field instead of inferring a namespace from whichever code path happens to run now.
+   *
+   * ⛔ Optional on READ: a manifest written before this field existed is still a valid manifest
+   * (`isManifest` deliberately does not tighten). A round written by this version always carries it.
+   */
+  namespace?: {
+    servedModel: string;
+    promptSchema: string;
+    extractionContract: string;
+    canonicalizationVersion: string;
+  };
   pass: number;
   shard: number;
   /** THE LAST ATTEMPT of this round (phase `attempt-start`/`attempt-end`). ⛔ The round's own end
@@ -187,6 +207,19 @@ export function countItems(items: readonly ManifestItem[], candidates: number): 
   return counts;
 }
 
+/**
+ * Normalise a pre-call provenance record to the reader-facing shape the manifest persists.
+ *
+ * ⛔ The served-model KEY must be present from the round's first write: 「the manifest has no such
+ * field」 and 「the launcher reported no served model」 are different facts (硬规则 3b), and a
+ * criterion cannot tell them apart if the writer omits the field until a call happens. A caller
+ * that already read a stream (a resume seam) keeps its reading.
+ */
+export function roundManifestProvenance(provenance: SemanticJobProvenance): RoundManifestProvenance {
+  if ("servedModel" in provenance) return provenance as RoundManifestProvenance;
+  return { ...provenance, servedModel: null, servedModelReason: SERVED_MODEL_NOT_READ };
+}
+
 export interface OpenRoundOptions {
   root: string;
   roundId: string;
@@ -195,6 +228,14 @@ export interface OpenRoundOptions {
    *  that is read back LATER (a resume, or an operator looking at an interrupted manifest) can say
    *  what it was, instead of the reader having to infer it from whichever code path is running now. */
   provenance: SemanticJobProvenance | null;
+  /** The canonical extraction namespace this round writes its objects under. Recorded on the round
+   *  head so 「which namespace produced these objects」 is a reading, not an inference. */
+  namespace: {
+    servedModel: string;
+    promptSchema: string;
+    extractionContract: string;
+    canonicalizationVersion: string;
+  };
   /** Candidate sections this round intends to attempt (identity + coordinates), in selection order. */
   candidates: ReadonlyArray<{ identity: string; taskId: string; slot: string; occurrence: number; fingerprint: string }>;
   /** A previous round to resume: its COMPLETED items keep their completed state (same fingerprint
@@ -254,7 +295,8 @@ export function openRoundManifest(opts: OpenRoundOptions): {
     startedAt: nowIso,
     updatedAt: nowIso,
     state: "running",
-    provenance: opts.provenance,
+    provenance: opts.provenance === null ? null : roundManifestProvenance(opts.provenance),
+    namespace: opts.namespace,
     pass,
     shard: 0,
     last: { attempt: 0, pass, shard: 0, at: nowIso, phase: "round-start", taskId: null, slot: null, occurrence: null, sectionKey: null },
@@ -377,6 +419,41 @@ export function recordUsage(
   manifest.usage.durationMs = add(manifest.usage.durationMs, reading.durationMs);
   manifest.usage.costUsd = add(manifest.usage.costUsd, reading.costUsd);
   if (reading.note) manifest.usage.notes.push(reading.note);
+}
+
+/**
+ * Fold ONE call's served-model reading into the round head's provenance (AC-1046).
+ *
+ * ⛔ `servedModel: null` is recorded too — but only when a stream was ACTUALLY READ (this function
+ * is called from the parse site, never from "no call happened"). That is what lets the reason move
+ * from {@link SERVED_MODEL_NOT_READ} to {@link SERVED_MODEL_NOT_REPORTED}: 「not read yet」 and
+ * 「read, and the launcher stayed silent」 must not share a value.
+ *
+ * Several calls that report DIFFERENT names become the deduplicated set on the round head (⛔ no
+ * silent selection of one); they are folded one call at a time as attempts finish. The caller owns
+ * the save cadence (the round's attempt records already save before/after their own writes).
+ */
+export function recordServedModel(
+  manifest: RoundManifest,
+  servedModel: string | null,
+  opts: { emptyReason?: string } = {},
+): void {
+  if (manifest.provenance === null) return;
+  const current = manifest.provenance.servedModel;
+  const readings: Array<string | null> = Array.isArray(current)
+    ? [...current]
+    : typeof current === "string"
+      ? [current]
+      : [];
+  readings.push(servedModel);
+  const reading = servedModelReading(readings, opts.emptyReason ?? SERVED_MODEL_NOT_REPORTED);
+  const next: RoundManifestProvenance = { ...manifest.provenance, servedModel: reading.servedModel };
+  // ⛔ The reason belongs to the null shape ONLY: keeping a stale 「not read」 next to a value
+  // would make the carrier claim both a reading and the absence of one.
+  delete next.servedModelReason;
+  delete next.servedModelRule;
+  if (reading.servedModelReason !== undefined) next.servedModelReason = reading.servedModelReason;
+  manifest.provenance = next;
 }
 
 /** Close the round. `state`/`endReason` are the round's own verdict; `counts` are recomputed from

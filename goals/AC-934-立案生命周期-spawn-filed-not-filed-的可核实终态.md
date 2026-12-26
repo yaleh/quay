@@ -1,7 +1,7 @@
 ---
 id: AC-934
 title: 立案生命周期：spawn→filed/not-filed 的可核实终态
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-914
 criterion: node -e "const fs=require('fs');const
@@ -30,6 +30,13 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-25T03:02:57.032Z
+    from: achieved
+    to: superseded
+    actor: goal-cli
+    reason: ""
+superseded-by:
+  - AC-938
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

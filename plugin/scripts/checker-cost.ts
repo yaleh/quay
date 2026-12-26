@@ -40,7 +40,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { isDirectEntry } from "./gate-script-base.ts";
+// `readJsonLines` is the ONE ledger reader in this tree (semantic-dedup-scan finding
+// `jsonl-reader-predicate-trio`, runId `semantic-dedup-scan-1797939510011`): the cost reader below is
+// this base plus the cost carrier's admission predicate, so the skip-malformed loop is not re-derived.
+import { isDirectEntry, readJsonLines } from "./gate-script-base.ts";
 
 export const CHECKER_COST_FILENAME = "checker-cost.jsonl";
 
@@ -110,27 +113,23 @@ export function recordCheckerCost(opts: { root: string; name: string; ms: number
  * (semantic-dedup-scan finding `duplicate-readcheckercost`, runId
  * `semantic-dedup-scan-1796952100026`, verdict `real-duplication`).
  *
- * ⛔ Do NOT give that predicate its own loop again: two copies of a fail-open skip-malformed loop
- * drift on the axes that matter (line splitting, the non-object guard) and the same carrier then
- * yields different row sets per caller (the `readJsonLines` finding, runId
+ * The loop itself is NOT this module's: it delegates to `readJsonLines` (gate-script-base.ts) with
+ * the cost carrier's admission predicate. The two sibling ledger readers in
+ * `verification-marginal-return.ts` (`readGateEvents` / `readPromotionOutcomes`) delegate to the same
+ * base the same way — that trio-merge is finding `jsonl-reader-predicate-trio`, runId
+ * `semantic-dedup-scan-1797939510011`. ⛔ Do NOT give any of them its own loop again: copies of a
+ * fail-open skip-malformed loop drift on the axes that matter (line splitting, the non-object guard)
+ * and the same carrier then yields different row sets per caller (the `readJsonLines` finding, runId
  * `semantic-dedup-scan-1790118332027`, is the same lesson one carrier over).
  */
 export function readCheckerCost(
   file: string,
   accept: (r: CheckerCostRecord) => boolean = () => true,
 ): CheckerCostRecord[] {
-  if (!fs.existsSync(file)) return [];
-  const out: CheckerCostRecord[] = [];
-  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    try {
-      const r = JSON.parse(line);
-      if (r && typeof r.name === "string" && accept(r)) out.push(r);
-    } catch {
-      // malformed line — skip fail-open (pure-append store must never break readers)
-    }
-  }
-  return out;
+  return readJsonLines<CheckerCostRecord>(
+    file,
+    (r) => typeof r.name === "string" && accept(r as CheckerCostRecord),
+  );
 }
 
 function main(argv: string[]): number {

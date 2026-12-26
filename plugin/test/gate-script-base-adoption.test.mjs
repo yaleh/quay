@@ -122,6 +122,13 @@ const DELEGATED_CALL = /\bbaseParseArgs\s*\(/;
  *  call is one hop away — inside gate-script-base.ts, where the template lives. Same property
  *  ("this module parses through the shared parser"), one fewer copy of the spec. */
 const TEMPLATE_CALL = /\brun(?:Checker|Report)Cli\s*\(/;
+/** Delegation THROUGH the shared PROBE prelude (`parseProbeArgs`, task
+ *  gap-routine-semantic-dedup-scan-probe-parseargs-prelude-x5): the five host probes keep their own
+ *  flag tables but no longer hand-copy the help / usage-error / --timeout prelude, so their
+ *  `parseArgs` parses through `probe-args-prelude.ts` → `gate-script-base.parseArgs`. Same property
+ *  as TEMPLATE_CALL (one more hop), and NOT a relaxation: a module that writes its own prelude or
+ *  token loop still carries neither call and still reds. */
+const PRELUDE_CALL = /\bparseProbeArgs\s*\(/;
 /** The module must take its parser from the shared base (the import SPECIFIER only — the binding list
  *  is left free so a rename inside the braces does not red this). */
 const SHARED_IMPORT = /from\s*["']\.\/gate-script-base\.ts["']/;
@@ -199,6 +206,18 @@ test("the predicate can take BOTH values — retired loop vs adopted adapter (�
     { handrolled: false, delegated: false, templated: true },
     "a template caller must read as templated — and as neither hand-rolled nor a direct parser call",
   );
+  // The probe-prelude form (task gap-routine-semantic-dedup-scan-probe-parseargs-prelude-x5): the
+  // five probes keep their own flag tables but delegate help / usage-error / --timeout to the shared
+  // prelude, so the direct `baseParseArgs` call is one hop away.
+  const preludeWrapped = `export function parseArgs(argv) {
+  const { flags, timeoutSec } = parseProbeArgs(argv, { program: PROBE, usage: USAGE, usageText, flags: SPECS });
+  return { json: flags.json === true, timeoutSec };
+}`;
+  assert.equal(PRELUDE_CALL.test(preludeWrapped), true, "a parseProbeArgs caller must read as delegating through the prelude");
+  assert.equal(HANDROLLED_TOKEN_COMPARISON.test(preludeWrapped), false, "and must not read as a hand-rolled token loop");
+  // PRELUDE_CALL must take BOTH values: the retired loop carries no prelude call, so it cannot be
+  // waved through by the new arm.
+  assert.equal(PRELUDE_CALL.test(retired), false, "a hand-rolled loop must not match the prelude arm");
 });
 
 test("the predicate ignores a DIFF parser's `startsWith(\"--- \")` — a flag-token literal, not file text (measured false positive)", () => {
@@ -244,7 +263,7 @@ test("no module-level parseArgs in plugin/scripts bypasses the shared parser (fa
     const src = fs.readFileSync(path.join(SCRIPTS, name), "utf8");
     const body = declarationBody(src);
     if (body === null) continue;
-    if (!DELEGATED_CALL.test(body)) offenders.push(name);
+    if (!DELEGATED_CALL.test(body) && !PRELUDE_CALL.test(body)) offenders.push(name);
   }
   // The scan must be able to see the family at all — an empty directory or a broken regex would make
   // this assertion vacuously true (硬规则 4: a structurally-unfalsifiable reading is not a measurement).

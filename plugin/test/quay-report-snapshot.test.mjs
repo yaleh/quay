@@ -32,8 +32,11 @@ const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT
 const { buildTaskSemanticKeys, workspaceScopeFor } = await import(mod("packages/quay/src/semantic/semantic-fingerprint.ts"));
 const { createSemanticStore } = await import(mod("packages/quay/src/semantic/semantic-store.ts"));
 const { freezeTaskReading, readFrozenSnapshot, writeFrozenSnapshot, snapshotFilePath } = await import(mod("packages/quay/src/report/report-snapshot.ts"));
-const { prepareReportRun, executeReportRun, validateReport, latestReport, showReport } = await import(mod("packages/quay/src/report/report-service.ts"));
-const { readReport, readLatest, buildRunStatus, readRun } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { prepareReportRun, executeReportRun } = await import(mod("packages/quay/src/report/report-service.ts"));
+const { validateReport, latestReport, showReport } = await import(mod("packages/quay/src/report/report-readings.ts"));
+const { readReport, buildRunStatus } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+const { readRun } = await import(mod("packages/quay/src/report/run-store/run-manifest.ts"));
+const { readLatest } = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
 const { MODEL_SYNTHESIS, replayExecuteOptions } = await import("./helpers/report-model-replay.mjs");
 
 const createdDirs = [];
@@ -289,7 +292,7 @@ test("F failure / cancellation / unavailable tokens are independent states", asy
   assert.equal(status.carriers.cancel, "absent", "an in-process cancel check writes no cancel fact");
 
   // The cancel FACT path (the CLI/MCP surface) is write-once and readable independently.
-  const { requestCancel, readCancel } = await import(mod("packages/quay/src/report/report-run-store.ts"));
+  const { requestCancel, readCancel } = await import(mod("packages/quay/src/report/run-store/cancel-fact.ts"));
   const firstCancel = requestCancel(root, "rep-state-cancel", "operator request");
   const secondCancel = requestCancel(root, "rep-state-cancel", "operator request again");
   assert.equal(firstCancel.written, true);

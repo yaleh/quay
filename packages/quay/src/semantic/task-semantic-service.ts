@@ -64,10 +64,10 @@ import {
 } from "./section-contract.ts";
 import {
   buildTaskSemanticKeys,
-  MODEL_NAMESPACE_UNASSIGNED,
   workspaceScopeFor,
   type TaskLike,
 } from "./semantic-fingerprint.ts";
+import { DEFAULT_CANONICAL_SERVED_MODEL } from "./canonical-namespace.ts";
 import type { SemanticStore } from "./semantic-store.ts";
 
 /** Where the durable backlog lives, relative to a workspace root. One definition; the routine and
@@ -309,7 +309,7 @@ export function scanDirtySections(opts: Omit<SelectDirtyOptions, "maxSections" |
   const scope = opts.backlog?.workspaceScope && opts.backlog.workspaceScope !== "" ? opts.backlog.workspaceScope : workspaceScopeFor(opts.root);
   const now = opts.now();
   const nowIso = now.toISOString();
-  const servedModel = opts.servedModel ?? MODEL_NAMESPACE_UNASSIGNED;
+  const servedModel = opts.servedModel ?? DEFAULT_CANONICAL_SERVED_MODEL;
   const completed = opts.completedIdentities ?? new Map<string, string>();
   const resolver = opts.store.createResolver();
 

@@ -31,31 +31,23 @@
 // deliberately excludes them from the CACHE key, but a report is a product snapshot, not a cache
 // key). Freezing them is what makes 「this report describes that instant」 true for the whole row.
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { sha256Hex } from "../kernel/sha256.ts";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { stableStringify, workspaceScopeFor, type TaskLike } from "../semantic/semantic-fingerprint.ts";
+import { REPORT_LAYOUT } from "./run-store/layout.ts";
 
 /** The published snapshot schema id — bump on a breaking shape change. */
 export const REPORT_SNAPSHOT_SCHEMA = "quay-report-snapshot/v1";
 
-/** Every runtime carrier of the report service, relative to a workspace root. ONE definition; the
- *  run store, the CLI and the tests all import it (a second copy would drift the moment a path
- *  moves). The whole `.quay/reports/` tree is a runtime artifact (gitignored, never checked in). */
-export const REPORT_LAYOUT = {
-  dir: path.join(".quay", "reports"),
-  snapshotsDir: path.join(".quay", "reports", "snapshots"),
-  runsDir: path.join(".quay", "reports", "runs"),
-  latestFile: path.join(".quay", "reports", "latest.json"),
-  /** The GOAL-920 PRODUCTION carrier (AC-989): ONE projection of a succeeded run's own readings.
-   *  Written by `report-service.ts` at the write phase — the same phase that installs the immutable
-   *  report and moves `latest`. Distinct from the report store on purpose: the report is the full
-   *  product (whole snapshot bodies, every claim), while this carrier is the small, stable reading a
-   *  goal criterion can evaluate each round without loading the report. Absent ⇒ AC-989 reads
-   *  not-evaluated (exit 3), never 「pass」. Runtime state, gitignored per-carrier. */
-  goalCarrierFile: path.join(".quay", "report-goal-920.json"),
-} as const;
+/** Every runtime carrier of the report service, relative to a workspace root. ONE definition — it
+ *  now lives in `run-store/layout.ts` (the layout's single writer, task gap-routine-architecture-
+ *  analysis-god-package-report-run-store-1559-lines-87-expor) and is re-exported here so every
+ *  existing reader of this module keeps the SAME binding (⛔ not a second copy — a copy would drift
+ *  the moment a path moves). The whole `.quay/reports/` tree is a runtime artifact (gitignored,
+ *  never checked in). */
+export { REPORT_LAYOUT };
 
 /** One frozen task row. `body` is the source text every later phase reads — never the live store. */
 export interface SnapshotTask {
@@ -95,10 +87,12 @@ export interface SnapshotRead {
   reason: string | null;
 }
 
-/** sha256 hex — the ONE hash helper the report carriers share (snapshot id, record hash, report id). */
-export function sha256Hex(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
-}
+/** sha256 hex — the ONE hash helper the report carriers share (snapshot id, record hash, report id).
+ *  The implementation is the kernel leaf `kernel/sha256.ts` (finding
+ *  `sha256hex-triplication`: this module used to declare its own copy); it is RE-EXPORTED here
+ *  because `report-run-store.ts` / `report-preview.ts` import the binding from THIS module, and
+ *  moving a public name is not part of a dedup fix. */
+export { sha256Hex };
 
 export function bodyHashOf(body: unknown): string {
   return sha256Hex(typeof body === "string" ? body : "");

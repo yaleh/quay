@@ -304,10 +304,13 @@ test("AC6: the git-history page emits a page-scoped #main width override wide en
   assert.ok(px >= 1320, `override max-width ${px}px yields >= 1288px content width (needs >= 1320px)`);
 });
 
-// ── AC7: the global 900px cap in serve-render.ts is untouched ───────────────────────────────────
+// ── AC7: the global 900px cap is untouched ─────────────────────────────────────────────────────
+// gap-routine-architecture-analysis-god-package-serve-view-render-mixed-concerns-131: the bare
+// `main` rule moved verbatim from serve-render.ts to the extracted CSS module view/styles.ts
+// (pageStyles) — the invariant is about the GLOBAL cap's value, not the file it sits in.
 
-test("AC7: serve-render.ts keeps the bare `main { max-width: 900px }` rule (global untouched)", () => {
-  const src = readFileSync(path.resolve(__dirname, "../src/serve/view/serve-render.ts"), "utf8");
+test("AC7: the global sheet keeps the bare `main { max-width: 900px }` rule (untouched)", () => {
+  const src = readFileSync(path.resolve(__dirname, "../src/serve/view/styles.ts"), "utf8");
   assert.ok(/^main\s*\{[^}]*max-width:\s*900px/m.test(src), "the bare main rule's 900px cap survives (global not changed)");
 });
 

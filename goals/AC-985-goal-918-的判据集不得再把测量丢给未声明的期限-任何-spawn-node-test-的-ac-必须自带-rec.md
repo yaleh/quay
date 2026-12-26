@@ -1,7 +1,7 @@
 ---
 id: AC-985
 title: GOAL-918 的判据集不得再把测量丢给未声明的期限：任何 spawn `node --test` 的 AC 必须自带 record `timeoutMs`
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-918
 criterion: "node -e \"const fs=require('fs');const
@@ -59,6 +59,13 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-25T03:02:43.850Z
+    from: achieved
+    to: superseded
+    actor: goal-cli
+    reason: ""
+superseded-by:
+  - AC-1050
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

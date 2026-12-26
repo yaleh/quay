@@ -61,17 +61,17 @@
 //
 // (K/L/M are AC-1008's arms; H/I/J above are AC-1005's — the two tasks share this producer.)
 //
-//   N  (AC-1020) A REAL PROJECT ROOT IS VERIFIED — `kind` is never derived from the argument count:
-//      two real workspaces verify with the five evidence fields (configPresent / providerTasksDir /
-//      tasksDirInsideRoot / taskCount / realRoot), each recomputable by a third party; a Provider
-//      read of zero tasks fails.
-//   N2 (AC-1020) an EMPTY `tasks/` store (the task's measured hole) fails by name.
-//   N3 (AC-1020) a bare directory and a store pointing OUTSIDE the root fail by name.
-//   N4 (AC-1020) a root inside the carrier's own `.quay/coldstart` scratch fails by name.
-//   O  (AC-1020) THE PRODUCTION ARM WIRES IT — verified roots give `operator-supplied` rows whose
-//      evidence equals a fresh verification; an empty / half-real / scratch group is refused AS A
-//      WHOLE and falls back to the fixture twins with every bad root NAMED in `warmup.reasons`.
-//      (The mutation control — forcing the P1 verdict true — turns N2/N3/N4 and O red.)
+//   N   A REAL PROJECT ROOT IS VERIFIED — `kind` is never derived from the argument count: two real
+//       workspaces verify with the five evidence fields (configPresent / providerTasksDir /
+//       tasksDirInsideRoot / taskCount / realRoot), each recomputable by a third party; a Provider
+//       read of zero tasks fails.
+//   N2  an EMPTY `tasks/` store (the defect's measured hole) fails by name.
+//   N3  a bare directory and a store pointing OUTSIDE the root fail by name.
+//   N4  a root inside the carrier's own `.quay/coldstart` scratch fails by name.
+//   O   THE PRODUCTION ARM WIRES IT — verified roots give `operator-supplied` rows whose evidence
+//       equals a fresh verification; an empty / half-real / scratch group is refused AS A WHOLE and
+//       falls back to the fixture twins with every bad root NAMED in `warmup.reasons`.
+//       (The mutation control — forcing the verdict true — turns N2/N3/N4 and O red.)
 //
 // Run: scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs
 
@@ -96,11 +96,11 @@ const {
   readProducerSha,
   controlledDrainCallFn,
   projectSchedulingWorkspace,
+  writeFixtureWorkspace,
+  verifyRealWorkspaceRoot,
   COLDSTART_CARRIER_FILE,
   COLDSTART_CARRIER_SCHEMA,
   COLDSTART_PRODUCER_REL,
-  writeFixtureWorkspace,
-  verifyRealWorkspaceRoot,
 } = await import(mod("plugin/scripts/coldstart-warmup-carrier.ts"));
 
 // ── the two criteria, both READ from their own carriers (never retyped here) ─────────────────
@@ -932,11 +932,12 @@ test("M (AC-1008) every isolation/preview clause is falsifiable: one mutation, o
   assert.match(missingRevision.stderr, /preview revision unreadable/, `the unreadable carrier must be NAMED, got: ${missingRevision.stderr}`);
 });
 
-// ── N (AC-1020) ────────────────────────────────────────────────────────────────────────────
+// ── N (the argument-count label) ─────────────────────────────────────────────────────────────
 // THE DEFECT: `kind` used to be `options.workspaces.length >= 2 ? "operator-supplied" : …` — a
 // label derived from the ARGUMENT COUNT, so two directories with an empty `tasks/` were written as
-// operator-supplied and AC-1020's criterion could not tell them apart from real workspaces. These
-// arms settle the replacement: a root is VERIFIED field by field, and every failing clause is NAMED.
+// operator-supplied and a criterion reading the carrier could not tell them apart from real
+// workspaces. These arms settle the replacement: a root is VERIFIED field by field, and every
+// failing clause is NAMED.
 function writeEmptyStoreRoot(root, templateRoot) {
   fs.cpSync(path.join(templateRoot, ".quay"), path.join(root, ".quay"), { recursive: true });
   fs.mkdirSync(path.join(root, "tasks"), { recursive: true });
@@ -964,7 +965,7 @@ function writeForeignStoreRoot(root) {
   return root;
 }
 
-test("N (AC-1020) a real project root is VERIFIED: five measured fields a third party can recompute", async () => {
+test("N a real project root is VERIFIED: five measured fields a third party can recompute", async () => {
   const tmp = makeTmpDir("coldstart-verify-");
   const wsA = path.join(tmp, "ws-a");
   const wsB = path.join(tmp, "ws-b");
@@ -1004,9 +1005,9 @@ test("N (AC-1020) a real project root is VERIFIED: five measured fields a third 
   assert.equal(zeroRead.evidence.configPresent, true, "the earlier clauses really held — only the read failed");
 });
 
-// (b) THE EXACT HOLE from the task's proposal: a directory with `.quay/config.yml` and an EMPTY
-//     `tasks/` — previously labelled `operator-supplied` because two such paths were passed.
-test("N2 (AC-1020) an EMPTY tasks/ store does not verify (the argument-count label's exact hole)", async () => {
+// (b) THE EXACT HOLE: a directory with `.quay/config.yml` and an EMPTY `tasks/` — previously
+//     labelled `operator-supplied` because two such paths were passed.
+test("N2 an EMPTY tasks/ store does not verify (the argument-count label's exact hole)", async () => {
   const tmp = makeTmpDir("coldstart-verify-empty-");
   const wsA = path.join(tmp, "ws-a");
   writeFixtureWorkspace({ root: wsA, sourceRoot: REPO_ROOT, sections: 24, label: "ve", maxConcurrency: 4 });
@@ -1024,7 +1025,7 @@ test("N2 (AC-1020) an EMPTY tasks/ store does not verify (the argument-count lab
 
 // (c) a bare directory is not a workspace, and a store pointing OUTSIDE the root is another
 //     project's material.
-test("N3 (AC-1020) a bare directory or a store outside the root does not verify", async () => {
+test("N3 a bare directory or a store outside the root does not verify", async () => {
   const tmp = makeTmpDir("coldstart-verify-foreign-");
   const bare = path.join(tmp, "bare");
   fs.mkdirSync(bare, { recursive: true });
@@ -1040,26 +1041,26 @@ test("N3 (AC-1020) a bare directory or a store outside the root does not verify"
 });
 
 // (d) a root inside the carrier's OWN scratch is a fixture this producer wrote.
-test("N4 (AC-1020) a root under the carrier's own .quay/coldstart scratch does not verify", async () => {
+test("N4 a root under the carrier's own .quay/coldstart scratch does not verify", async () => {
   const tmp = makeTmpDir("coldstart-verify-scratch-");
   const wsA = path.join(tmp, "ws-a");
   writeFixtureWorkspace({ root: wsA, sourceRoot: REPO_ROOT, sections: 24, label: "vs", maxConcurrency: 4 });
   const carrierRoot = path.join(tmp, "carrier-root");
-  const scratchWorkDir = path.join(carrierRoot, ".quay", "coldstart");
-  const scratchWs = path.join(scratchWorkDir, "production", "ws-a");
+  const scratchDir = path.join(carrierRoot, ".quay", "coldstart");
+  const scratchWs = path.join(scratchDir, "production", "ws-a");
   writeFixtureWorkspace({ root: scratchWs, sourceRoot: REPO_ROOT, sections: 24, label: "sc", maxConcurrency: 4 });
 
-  const scratchVerdict = await verifyRealWorkspaceRoot(scratchWs, { workDir: scratchWorkDir });
+  const scratchVerdict = await verifyRealWorkspaceRoot(scratchWs, { scratchDir });
   assert.equal(scratchVerdict.ok, false, "a root under the carrier's own .quay/coldstart scratch must not verify");
   assert.match(scratchVerdict.reason, /own \.quay\/coldstart scratch/, `scratch: ${scratchVerdict.reason}`);
   // Positive control for the same clause: the SAME shape outside the scratch verifies.
-  assert.equal((await verifyRealWorkspaceRoot(wsA, { workDir: scratchWorkDir })).ok, true);
+  assert.equal((await verifyRealWorkspaceRoot(wsA, { scratchDir })).ok, true);
 });
 
-// ── O (AC-1020) ────────────────────────────────────────────────────────────────────────────
+// ── O ────────────────────────────────────────────────────────────────────────────────────────
 // The production arm's rows must carry the VERIFICATION (kind + evidence), and a refused group must
 // fall back to the fixture twins with every refusal NAMED — never a mixed 1-real-1-fake run.
-test("O (AC-1020) the production arm writes verified roots with evidence, and refuses a bad group as a whole", async () => {
+test("O the production arm writes verified roots with evidence, and refuses a bad group as a whole", async () => {
   const tmp = makeTmpDir("coldstart-supplied-");
   const wsA = path.join(tmp, "ws-a");
   const wsB = path.join(tmp, "ws-b");
@@ -1102,10 +1103,10 @@ test("O (AC-1020) the production arm writes verified roots with evidence, and re
     assert.equal(rows[i].remainingEligible, 0);
   }
   assert.equal(verified.carrier.benchmark.production.sectionsPerWorkspace, null, "a supplied root has no fixture size");
-  assert.equal(verified.carrier.warmup.reasons.some((r) => /no real project roots declared/.test(r)), false,
-    "with verified roots the fixtures-only reason must be ABSENT");
+  assert.equal(verified.carrier.warmup.reasons.some((r) => /only 1 root was supplied|supplied workspace root /.test(r)), false,
+    "a fully verified group must not carry a refusal reason");
 
-  // (b) two EMPTY stores — the task's measured hole — ⇒ fixture twins, and BOTH roots named.
+  // (b) two EMPTY stores — the defect's measured hole — ⇒ fixture twins, and BOTH roots named.
   const fallback = await run([emptyA, emptyB], "fallback");
   assert.equal(fallback.written, true);
   const fallbackRows = fallback.carrier.warmup.workspaces;
@@ -1131,16 +1132,4 @@ test("O (AC-1020) the production arm writes verified roots with evidence, and re
   assert.equal(named.length, 1, `exactly the ONE bad root is named, got: ${named.join(" | ")}`);
   assert.match(named[0], /holds no task files/);
   assert.equal(named[0].includes(path.resolve(wsA)), false, "a verified root must not be blamed for the refusal");
-
-  // (d) a root under the carrier's own scratch ⇒ refused, even though its store is otherwise real.
-  const scratchRun = path.join(tmp, "scratch-run");
-  const scratchWs = path.join(scratchRun, ".quay", "coldstart", "production", "ws-a");
-  writeFixtureWorkspace({ root: scratchWs, sourceRoot: REPO_ROOT, sections: 24, label: "sc", maxConcurrency: 4 });
-  const scratch = await run([scratchWs, wsB], "scratch", { workDir: scratchRun });
-  for (const row of scratch.carrier.warmup.workspaces) assert.equal(row.kind, "generated-fixture");
-  assert.equal(
-    scratch.carrier.warmup.reasons.some((r) => /own \.quay\/coldstart scratch/.test(r)),
-    true,
-    `the scratch root must be named: ${scratch.carrier.warmup.reasons.join(" | ")}`,
-  );
 });

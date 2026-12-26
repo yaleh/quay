@@ -238,21 +238,67 @@ export const BYPASS_FACT_NAMES: ReadonlySet<string> = new Set([
   "goal-target-health", // goal-driver.ts · targetHealthFact（AC2：goalFlipDecision 的输入里没有它）
 ]);
 
-/** 一条轮记录上每个**参与判定**的 Fact 的 `state`（driver 自己的 Fact 词表，⛔ 不重拼）。
+/** 写方用 `value.action` 声明「本相位**不该跑**，没跑就是对的」的结构性取值（旁路名册的**取值维**）。
+ *
+ *  缺陷现场（2026-12-21T17:24:45Z 采集的 `drivers.quality`）：`.quay/quality-round.jsonl` 末轮的
+ *  唯一一条 `not-evaluated` fact 是例程 `report-refresh` 的 `{state:"not-evaluated", value:{action:"not-due",
+ *  outcome:"not-due"}}`（720m 间隔没到，reason 说 "not due: ran 161m ago … nothing ran"）。这是写方
+ *  3b-正确的读数，但 `roundTerminalOutcome` 把它与「相位被停机截断、下游 deferred」一视同仁 ⇒ **每一轮**
+ *  都读成 `not-evaluated` ⇒ `consecutiveFailedRounds` 结构上只能单调上升（实测 12），一个健康的
+ *  quality driver 与死掉的同形（硬规则 4：一个结构上取不到另一个值的量，不是测量）。
+ *
+ *  ⛔ 按 `value.action`（写方的**枚举**词）判定，⛔ 不读 `reason` 文本（硬规则 2：措辞会漂移）。
+ *  ⛔ 名册只登记**实测到**的取值（硬规则 12）：2026-12-22 在 `.quay/*round*.jsonl` 上枚举写方 action
+ *  词表 —— `not-due` 69 次（全部来自 quality-round），`disabled` / `halted` 各 0 次 ⇒ 不凭想象扩表；
+ *  它们真在生产轮记录里出现时，按同一份证据再登记（⛔ 不先建一条没人观测过的旁路）。
+ *  ⛔ 只豁免 `state:"not-evaluated"` 的那条 fact：`state:"failed"` 的 fact 无论 action 是什么都仍然
+ *  让整轮 red（routine 真的跑挂了必须判 failed，见 `hasDeferredJudgingFact`）。 */
+export const BENIGN_NOT_EVALUATED_ACTIONS: ReadonlySet<string> = new Set([
+  "not-due", // 例程排期：nothing ran **因为还不到时候**（report-refresh / coldstart-carrier 等的 ⑤ 早退）
+]);
+
+/** 一条轮记录上**参与判定**的 Fact 对象（driver 自己的 Fact 词表，⛔ 不重拼）。
  *  旁路 fact（`BYPASS_FACT_NAMES`）整条跳过：写方声明它不参与本轮任何判定，让它的 state 决定轮终态
  *  就等于让一条结构上恒为 `not-evaluated` 的读数决定轮终态（本文件上方名册的长注释是缺陷现场）。
- *  非对象条目不是 Fact ⇒ 跳过；缺 `state` 的条目不算「有状态」。 */
-function judgingFactStates(rec: Record<string, unknown>): string[] {
+ *  非对象条目不是 Fact ⇒ 跳过。⛔ 只在这一处做跳过判定：下面两个消费者都从这份产出派生
+ *  （硬规则 5b：同一个谓词写两遍，第二个就会漏掉新登记的旁路面）。 */
+function judgingFacts(rec: Record<string, unknown>): Record<string, unknown>[] {
   if (!Array.isArray(rec.facts)) return [];
-  const out: string[] = [];
+  const out: Record<string, unknown>[] = [];
   for (const f of rec.facts) {
     if (f === null || typeof f !== "object") continue;
     const fact = f as Record<string, unknown>;
     if (typeof fact.name === "string" && BYPASS_FACT_NAMES.has(fact.name)) continue;
+    out.push(fact);
+  }
+  return out;
+}
+
+/** 一条轮记录上每个**参与判定**的 Fact 的 `state`（缺 `state` 的条目不算「有状态」）。 */
+function judgingFactStates(rec: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const fact of judgingFacts(rec)) {
     const s = fact.state;
     if (typeof s === "string") out.push(s);
   }
   return out;
+}
+
+/** 这条 fact 是否是写方声明的「本相位无需评估」**终态**：`state` 是 3b 的 `not-evaluated` **且**
+ *  `value.action` 落在 `BENIGN_NOT_EVALUATED_ACTIONS` 里。⛔ 只对 `not-evaluated` 生效（见该常量注释）。 */
+function isBenignNotEvaluated(fact: Record<string, unknown>): boolean {
+  if (fact.state !== "not-evaluated") return false;
+  const v = fact.value;
+  if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
+  const action = (v as Record<string, unknown>).action;
+  return typeof action === "string" && BENIGN_NOT_EVALUATED_ACTIONS.has(action);
+}
+
+/** 轮里是否至少有一个参与判定的 Fact **停在了判定之前**（3b 的 `not-evaluated`），排除写方已声明
+ *  「本相位不该跑」的终态（`isBenignNotEvaluated`）。
+ *  ⛔ 不与 `failureMarker` 共用一份「有没有 failed」的结果：失败优先于未评估，而旁路只豁免未评估这一支。 */
+function hasDeferredJudgingFact(rec: Record<string, unknown>): boolean {
+  return judgingFacts(rec).some((fact) => fact.state === "not-evaluated" && !isBenignNotEvaluated(fact));
 }
 
 function successStatus(rec: Record<string, unknown>): string {
@@ -346,6 +392,10 @@ export function readTailRecords(file: string, windowBytes: number): TailRead {
  *                           内容就是未评估」。
  *                           ⚠️ 旁路 fact（`BYPASS_FACT_NAMES`）不在此列：它不参与任何判定，把它的 state 算进来
  *                           会让这一态恒真（gap-meta-targethealthfact）。
+ *                           ⚠️ 写方已声明「本相位不该跑」的终态（`value.action:"not-due"`，见
+ *                           `BENIGN_NOT_EVALUATED_ACTIONS`）也不在此列：那不是「没跑到判定」，是「轮到了但
+ *                           排期说无到期项」，算进来会让 quality 轮**每一轮**都恒为未评估
+ *                           （gap-meta-roundterminaloutcome-2）。
  *  · `failed`            —— 跑完了，但它跑的一项检查失败（参与判定的 Fact `state:"failed"`）。
  *  · `aborted`           —— 轮**自身**异常结束、没跑完（记录级 `error` / `action:"error"` /
  *                           `ok:false` / `exit≠0`）。实测生产者：quality 的 `ok:false`(245) /
@@ -363,9 +413,10 @@ export function roundTerminalOutcome(rec: Record<string, unknown>): RoundOutcome
   if (marker !== null) return "aborted";
   // 没有失败标记 ⇒ 轮跑完了。但「跑完」≠「每个相位都验证过」：`not-evaluated` 的 Fact 是写方
   // 3b-正确的「这个相位没跑到判定」——把它折成 `verified` 就把那个状态销毁了（gap-meta-roundterminaloutcome）。
-  // ⚠️ 只数**参与判定**的 Fact（`judgingFactStates`）：旁路读数（如 goal-target-health）恒为
-  // not-evaluated 时会把这行变成「整轮永远不是 verified」的恒红读数（gap-meta-targethealthfact）。
-  if (judgingFactStates(rec).includes("not-evaluated")) return "not-evaluated";
+  // ⚠️ 只数**参与判定**的 Fact（`judgingFacts`）：旁路读数（如 goal-target-health）恒为
+  // not-evaluated 时会把这行变成「整轮永远不是 verified」的恒红读数（gap-meta-targethealthfact）；
+  // 写方声明 `action:"not-due"` 的例程 fact 同理（gap-meta-roundterminaloutcome-2）。
+  if (hasDeferredJudgingFact(rec)) return "not-evaluated";
   return "verified";
 }
 

@@ -30,9 +30,13 @@
 // algorithm version: changing how the key is computed (field order, normalization, an added part)
 // must bump it, and every cached key then misses by construction rather than by a remembered
 // migration.
+//
+// The sha256 itself is the kernel leaf `kernel/sha256.ts` — this module used to declare a private
+// copy (finding `sha256hex-triplication`, routine `semantic-dedup-scan`), and `semantic-store.ts`,
+// which sits on top of this one, declared a THIRD. One leaf, three importers.
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
+import { sha256Hex } from "../kernel/sha256.ts";
 import {
   CANONICALIZATION_VERSION,
   EXTRACTION_CONTRACT_VERSION,
@@ -51,10 +55,6 @@ export const FINGERPRINT_ALGORITHM = "fp1";
  *  no extraction will ever be written under by accident), never a wildcard: a plan computed under
  *  it must not hit objects produced by a real model, and vice versa. */
 export const MODEL_NAMESPACE_UNASSIGNED = "unassigned";
-
-function sha256Hex(text: string): string {
-  return createHash("sha256").update(text, "utf8").digest("hex");
-}
 
 /** Deterministic JSON: object keys sorted, no whitespace. Exported because a caller that persists a
  *  fingerprint's parts must persist them in a comparable form (the store does). */

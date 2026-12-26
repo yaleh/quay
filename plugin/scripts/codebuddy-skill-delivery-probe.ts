@@ -63,7 +63,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs as baseParseArgs, isDirectEntrySafe, stringFlag } from './gate-script-base.ts';
+import { isDirectEntrySafe, stringFlag } from './gate-script-base.ts';
+import { ProbeParseExit, parseProbeArgs, throwProbeParseExit } from './probe-args-prelude.ts';
 import {
   type CaptureModelServer,
   type CheckResult,
@@ -169,29 +170,20 @@ interface Args {
   evidence: string | null;
 }
 
-/** `--help` / a usage error leaves `parseArgs` through this sentinel instead of `process.exit()`.
- *  `main` unwraps it into its return value, so the exit codes are unchanged (0 / 2) — but the file
- *  no longer contains the "write a JSON payload to stdout, then kill the process" class that
- *  `plugin/test/stdout-pipe-exit-guard.test.mjs` ratchets: this probe's report is tens of KB and
- *  `process.stdout` is asynchronous on a PIPE, so an immediate exit can truncate it. */
-class ParseExit extends Error {
-  readonly code: number;
-  constructor(code: number) {
-    super(`parse-exit ${code}`);
-    this.name = 'ParseExit';
-    this.code = code;
-  }
-}
+/** `--help` / a usage error leaves `parseProbeArgs` through `ProbeParseExit` (probe-args-prelude.ts)
+ *  instead of `process.exit()`. `main` unwraps it into its return value, so the exit codes are
+ *  unchanged (0 / 2) — but the file no longer contains the "write a JSON payload to stdout, then kill
+ *  the process" class that `plugin/test/stdout-pipe-exit-guard.test.mjs` ratchets: this probe's
+ *  report is tens of KB and `process.stdout` is asynchronous on a PIPE, so an immediate exit can
+ *  truncate it. */
 
 export function parseArgs(argv: string[]): Args {
   const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-  const parsed = baseParseArgs(['node', PROBE, ...argv], {
-    minArgs: 0,
+  const { flags, timeoutSec } = parseProbeArgs(argv, {
+    program: PROBE,
     usage:
       '[--json] [--workspace <dir>] [--codebuddy <path>] [--timeout <seconds>] [--no-model-endpoint] [--assert-measured] [--keep-isolated] [--evidence <path>]',
-    help: 'return',
-    errors: 'return',
-    unknown: 'reject',
+    usageText,
     flags: {
       json: { type: 'boolean' },
       workspace: { type: 'string' },
@@ -202,35 +194,23 @@ export function parseArgs(argv: string[]): Args {
       'keep-isolated': { type: 'boolean' },
       evidence: { type: 'string' },
     },
+    // The six-arm delivery probe legitimately runs longer than the compat probes.
+    defaultTimeoutSec: 180,
+    // This report is tens of KB; leave through a sentinel so `main()` returns the code and the
+    // event loop drains the PIPE (plugin/test/stdout-pipe-exit-guard.test.mjs ratchets the class).
+    exit: throwProbeParseExit,
   });
-  if (parsed.help) {
-    process.stdout.write(usageText());
-    throw new ParseExit(0);
-  }
-  const usageError = parsed.error?.replace(/^unknown argument: /, 'unknown argument ')
-    ?? (parsed.args.length > 0 ? `unknown argument ${parsed.args[0]}` : undefined);
-  if (usageError) {
-    process.stderr.write(`${PROBE}: ${usageError}\n`);
-    process.stdout.write(usageText());
-    throw new ParseExit(2);
-  }
-  const timeout = stringFlag(parsed.flags, 'timeout');
-  const timeoutSec = timeout === undefined ? 180 : Number(timeout);
-  if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) {
-    process.stderr.write(`${PROBE}: --timeout must be a positive number of seconds\n`);
-    throw new ParseExit(2);
-  }
-  const workspace = stringFlag(parsed.flags, 'workspace');
-  const bin = stringFlag(parsed.flags, 'codebuddy');
-  const evidence = stringFlag(parsed.flags, 'evidence');
+  const workspace = stringFlag(flags, 'workspace');
+  const bin = stringFlag(flags, 'codebuddy');
+  const evidence = stringFlag(flags, 'evidence');
   return {
-    json: parsed.flags.json === true,
+    json: flags.json === true,
     workspace: workspace === undefined ? repoRoot : path.resolve(workspace),
     bin: bin ? bin : 'codebuddy',
     timeoutSec,
-    modelEndpoint: parsed.flags['no-model-endpoint'] !== true,
-    assertMeasured: parsed.flags['assert-measured'] === true,
-    keepIsolated: parsed.flags['keep-isolated'] === true,
+    modelEndpoint: flags['no-model-endpoint'] !== true,
+    assertMeasured: flags['assert-measured'] === true,
+    keepIsolated: flags['keep-isolated'] === true,
     evidence: evidence ? path.resolve(evidence) : null,
   };
 }
@@ -1099,7 +1079,7 @@ export async function main(): Promise<number> {
   try {
     args = parseArgs(argv);
   } catch (err) {
-    if (err instanceof ParseExit) return err.code;
+    if (err instanceof ProbeParseExit) return err.code;
     throw err;
   }
   const script = path.relative(process.cwd(), process.argv[1] ?? 'codebuddy-skill-delivery-probe.ts');

@@ -63,7 +63,8 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { seededRng, parseArgs as baseParseArgs } from "./gate-script-base.ts";
 import { git as runGit } from "./git-runner.ts";
-import { percentileOrNull as percentile } from "./dist-stats.ts";
+import { dist, NOT_EVALUATED, percentileOrNull as percentile } from "./dist-stats.ts";
+import type { Dist, MaybeNum } from "./dist-stats.ts";
 
 // ── 取值词表：三态，⛔ 「读不出来」不得与「高置信」共用取值（硬规则 3b）──────────
 export type Confidence = "high" | "low" | "unresolvable";
@@ -96,19 +97,12 @@ export interface PairRecord {
   landingShape: "merge" | "done-only" | "none";
 }
 
-export interface Distribution {
-  n: number;
-  min: number | null;
-  median: number | null;
-  p90: number | null;
-  max: number | null;
-  mean: number | null;
-}
-
 export interface GroupReport {
   defectType: DefectType;
   n: number;
-  distribution: Distribution;
+  /** The leaf's summary (`dist-stats.ts` `Dist`) — its `NOT_EVALUATED` is what an EMPTY group
+   *  carries, so "no sample here" stays distinguishable from a measured `0.0` (硬规则 3b). */
+  distribution: Dist;
   /** AC4：样本 <5 时必须标注「样本不足，不下结论」，⛔ 不照样给中位当结论。 */
   conclusionSuppressed: boolean;
 }
@@ -125,13 +119,11 @@ export interface Report {
   /** 失真率 = unresolvable / denominator。 */
   unresolvableRate: number;
   unresolvableByReason: Record<string, number>;
-  distribution: Distribution;
+  distribution: Dist;
   tail: PairRecord[];
   byDefectType: GroupReport[];
   pairs: PairRecord[];
 }
-
-export const NOT_EVALUATED = "NOT-EVALUATED" as const;
 
 // ── git 壳 ────────────────────────────────────────────────────────────────────
 export interface GitResult {
@@ -298,24 +290,20 @@ export function classifyDefectType(body: string): { type: DefectType; counts: Re
 }
 
 // ── 统计 ──────────────────────────────────────────────────────────────────────
-// `percentile` is the SHARED leaf's statistic (`plugin/scripts/dist-stats.ts`, routine finding
-// `percentile-two-index-conventions`): ONE index convention (`ceil(p·n) − 1`) and ONE empty policy
-// (`null`). This file used to carry its own `floor((n−1)·p)` copy — for n=5, p=0.9 it answered the
-// 4th of 5 while the other three files answered the 5th. ⛔ Do not re-declare it here.
-export { percentile };
-
-export function dist(xs: number[]): Distribution {
-  if (xs.length === 0) return { n: 0, min: null, median: null, p90: null, max: null, mean: null };
-  const s = [...xs].sort((a, b) => a - b);
-  return {
-    n: s.length,
-    min: s[0],
-    median: percentile(s, 0.5),
-    p90: percentile(s, 0.9),
-    max: s[s.length - 1],
-    mean: s.reduce((a, b) => a + b, 0) / s.length,
-  };
-}
+// THE statistic and THE empty policy both live in `plugin/scripts/dist-stats.ts` (`nearestRankIndex`
+// + `percentileOrNull` + the `dist` summary). This file imports them and re-exports; it declares
+// NEITHER. Two routine findings, one leaf:
+//   · `percentile-two-index-conventions` (runId `semantic-dedup-scan-1796740856889`): this file
+//     carried its own `floor((n−1)·p)` copy — for n=5, p=0.9 it answered the 4th of 5 while the
+//     other three files answered the 5th. ⛔ Do not re-declare the index.
+//   · `dist-empty-sentinel-drift` (runId `semantic-dedup-scan-1798198775097`): this file kept a
+//     private `dist()` + `Distribution` type whose empty branch answered `null` while the leaf's
+//     `dist()` answers `NOT_EVALUATED` — a SECOND `dist` for the same concept, differing only in
+//     the absent-answer encoding. ⛔ Do not re-declare the summary either: import it.
+// The `null` policy survives where it is a genuine per-reading field (`latencyHours: number | null`
+// on `PairRecord`), decoded from the leaf's `percentileOrNull`; the AGGREGATE `Dist` carries the
+// leaf's `NOT_EVALUATED`, so "no sample in this group" can never be read as a measured 0 (硬规则 3b).
+export { dist, NOT_EVALUATED, percentile };
 
 /** `mulberry32` — 本文件历史上的名字，指向**唯一实现**（gate-script-base.ts 的 `seededRng`）。
  *  保留该导出名是为了让老报告里记的 seed 仍可复现（同一 seed ⇒ 同一序列，逐值不变）；
@@ -814,8 +802,11 @@ export function buildReport(root: string, opts: BuildOpts = {}): Report {
 }
 
 // ── 渲染 ─────────────────────────────────────────────────────────────────────
-function fmtH(v: number | null): string {
-  return v === null ? String(NOT_EVALUATED) : v.toFixed(1);
+/** One decimal for a MEASURED reading; the leaf's sentinel for anything else. Widened to `MaybeNum`
+ *  because the aggregate `Dist` now carries the leaf's `number | NOT_EVALUATED` vocabulary — an
+ *  unmeasured group and a measured `0.0` must stay distinguishable on every render path (硬规则 3b). */
+function fmtH(v: MaybeNum | null): string {
+  return typeof v === "number" ? v.toFixed(1) : String(NOT_EVALUATED);
 }
 
 export function renderHuman(r: Report): string {
