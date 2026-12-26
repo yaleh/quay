@@ -81,12 +81,12 @@ L_D / L_G 不动：改动面只有 `docs/evidence/goal927/round/` 六份证据�
 
 ## Touches
 
-- docs/evidence/goal927/round/invariant.json
-- docs/evidence/goal927/round/init.json
-- docs/evidence/goal927/round/activation.json
-- docs/evidence/goal927/round/admission.json
-- docs/evidence/goal927/round/shipped.json
-- docs/evidence/goal927/round/round.json
-- tasks/gap-ac1070-five-arm-round-never-declared.md
+- `docs/evidence/goal927/round/invariant.json` (new)
+- `docs/evidence/goal927/round/init.json` (new)
+- `docs/evidence/goal927/round/activation.json` (new)
+- `docs/evidence/goal927/round/admission.json` (new)
+- `docs/evidence/goal927/round/shipped.json` (new)
+- `docs/evidence/goal927/round/round.json` (new)
+- `tasks/gap-ac1070-five-arm-round-never-declared.md`
 
 **为什么不加测试文件**：本任务消费既有量具，不加、不改任何检测器或测试——量具的灵敏度控制就是 `--self-test`（必须逐字不变，AC4）。给它加测试等于改仪器，与 AC-1070 的 READ-ONLY 条款（frozen matrix / 五条 `--arm` / `--self-test` 原样）冲突。
