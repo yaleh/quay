@@ -102,5 +102,3 @@ Cross-project Quay dogfooding round `cpd-1110294-1798316385122-sdpzwv` read the 
 - `packages/quay/test/goal-gate-verdict-mapping.test.mjs`
 - `packages/quay/test/goal-gate.test.mjs`
 - `tasks/gap-cross-project-dogfood-quay-self-usage-c1-sdpzwv.md`
-
-## Blocker
