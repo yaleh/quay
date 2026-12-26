@@ -1601,7 +1601,10 @@ export function createGoalStore(
    *  commit — one logical action must not produce N commits (the 16-commits-per-logical-action
    *  defect). Each record goes through the SAME `write()` validation/locking (commit deferred), then
    *  a single `commitStoreBatch` stages+commits all written files. ⛔ Not for records with
-   *  `disposeOld` (a dispose flips a SECOND record's file and is committed by `flipRecord` itself). */
+   *  `disposeOld` (a dispose flips a SECOND record's file and is committed by `flipRecord` itself);
+   *  ⛔ nor for a criterion carrying a supersede declaration — the mirror writes the OTHER record of
+   *  the relation and commits it on its own (a batch of these still lands correctly, it just is not
+   *  one commit). */
   function writeBatch(records: Array<{
     id: string;
     title?: string;
