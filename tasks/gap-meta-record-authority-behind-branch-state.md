@@ -95,6 +95,24 @@ plugin/test/goal-driver-record-behind-branch.test.mjs
 `anti-drift-touches-check --task … --merge-target develop` ⇒ `ANTI-DRIFT OK: … 2 actual file(s), all within declared Touches (4 glob(s))`。
 `registry-bare-filename-scan.ts --check` ⇒ `PASS: … none in dead set (after=15)`（exit 0）。
 
+### Scoped gate（`scripts/test.sh --for-task … --allow-thin`）
+
+```
+$ bash scripts/test.sh --for-task gap-meta-record-authority-behind-branch-state --allow-thin
+warning: test-selection-thin: task … resolved tests for 1/4 Touches entries (0.25) < 0.5; pass --allow-thin to run anyway
+… 早检/静态检查全 PASS（import-graph / goal-driver-task-boundary / registry-path / concurrency-literal / checked-in-write / task-file-bypass …）
+ℹ tests 16  ℹ pass 16  ℹ fail 0        EXIT=0
+```
+
+被执行的两个测试文件（`select-tests-for-touches.ts --task … --paths-only`）：
+
+```
+plugin/test/goal-driver-criterion-worktree.test.mjs      ← ## Test-Files 声明（round 级 / branch-mode，覆盖 pass 1 新路径）
+plugin/test/goal-driver-record-behind-branch.test.mjs   ← 本任务新增
+```
+
+⚠️ 如实记账：`plugin/scripts/goal-driver.ts` 在 selector 的 basename-pair 规则下**没有**同名测试（该单测已按 `gap-suite-split-15-over-30s-test-files` 拆成 `goal-driver-sNN` 等），故 Touches 解析比 = 1/4（thin，`--allow-thin` 下放行）；本任务用 `## Test-Files` 声明最近的 round 级测试，两者都真跑（16 条用例）。全量 suite 由 fan-in 的无锁段执行。
+
 该轴仍暗,理由: 本次只在 goal-driver.ts 内加只读记录比较函数并复用既有 fs/path/git-runner 导入（未新增 import 边），未做 archguard L_D/L_G 读数
 
 ## DoD
