@@ -1,7 +1,7 @@
 ---
 id: AC-1066
 title: GOAL-927 退出条件点名的每条 AC 必须已离开 draft，且判据须并排读出「它在自己的判据求值根上可判定」与「载体在激活闸读的主检出上缺席」
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -79,5 +79,19 @@ origin: 'GOAL-927 退出条件第一句（本任务 §二 逐字引用）今天�
   才是求值根；`gap-goal-branch-criteria-evaluated-on-goal-worktree`（done）只接了三个求值点（SPEC
   §5 B1 逐字），激活那一处未覆盖（硬规则 5b）。本次由 goal-sufficiency follow-up 立案；AC 先 draft（与
   AC-1052..AC-1056 同形），⛔ 不造恒红/恒绿 stub。'
+activatedAt: 2026-12-26T07:20:07.793Z
+statusLog:
+  - at: 2026-12-26T07:20:07.793Z
+    from: draft
+    to: active
+    actor: claude-code:worker
+    reason: "GOAL-927 activation carrier: the five-arm meter (--arm
+      invariant|init|activation|admission|shipped) + --bind now resolve in the
+      criterion root, so this criterion is evaluable and its capability is no
+      longer 'uncertifiable-executed-artifact'"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-26T07:20:07.792Z
 timeoutMs: 60000
 ---
