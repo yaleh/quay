@@ -35,7 +35,7 @@ G1（readiness/lease/settlement）落地后，剩余三条：AC-1039 shadow obse
 - plugin/test/claim-shadow-driver-observation.test.mjs (new)
 - plugin/test/goal926-multicheckout-validation.test.mjs (new)
 - scripts/analysis/goal926-multicheckout-evidence-check.mjs (new)
-- goals/AC-1039-*.md
-- goals/AC-1040-*.md
-- goals/AC-1041-*.md
+- goals/AC-1039-observe-production-shaped-claim-shadow-decisions.md
+- goals/AC-1040-build-isolated-multi-checkout-validation-harness.md
+- goals/AC-1041-complete-real-project-multi-checkout-pre-merge-validation.md
 - tasks/gap-goal926-carrier-batch-shadow-multicheckout.md
