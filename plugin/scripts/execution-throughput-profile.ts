@@ -64,6 +64,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { sha256Hex } from "./sha256.ts";
 // The INVOCATION is git-runner.ts's (semantic-dedup-scan finding `git-spawn-helper-nine-files`,
 // runId `semantic-dedup-scan-1797766620698`); what stays local is this instrument's fold — every
 // non-zero read THROWS into the caller's not-evaluated reason, so a git that cannot answer is never
@@ -250,9 +251,10 @@ export const SHELL_STEPS = new Set([
 
 // ── tiny deterministic helpers ────────────────────────────────────────────────────────────────────
 
-export function sha256Hex(input: string | Buffer): string {
-  return createHash("sha256").update(input).digest("hex");
-}
+// SINGLE HOME: the `string | Buffer` dispatcher lives in `./sha256.ts` (routine `architecture-analysis`
+// finding `sha256-hex-wrapper-five-live-copies-outside-the-declared-leaf`); this module re-exports it
+// because `throughput-ab.ts` and the profile's tests read the name from here. Digest unchanged.
+export { sha256Hex };
 
 export function isoOf(ms: number): string {
   return new Date(ms).toISOString();

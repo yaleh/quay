@@ -30,9 +30,12 @@
 import { readFileSync } from "node:fs";
 import { resolve, dirname, relative } from "node:path";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { helpExit, createAssertionAccumulator } from "./gate-script-base.ts";
+// The sha256 hex helper's single home (routine `architecture-analysis` finding
+// `sha256-hex-wrapper-five-live-copies-outside-the-declared-leaf`): this module's private
+// `sha256Hex` was one of the five copies; it now calls the leaf directly.
+import { sha256OfString } from "./sha256.ts";
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -125,9 +128,8 @@ function gitShow(cmdArgs: string[]): { status: number; stdout: string } {
   return { status: r.status ?? -1, stdout: r.stdout ?? "" };
 }
 
-function sha256Hex(data: string): string {
-  return createHash("sha256").update(data).digest("hex");
-}
+// (no private sha256Hex: the leaf's `sha256OfString` is called at the one call site, below)
+
 
 // ── per-mutation truth readback ─────────────────────────────────────────────────
 const tdir = tasksDir();
@@ -176,7 +178,7 @@ for (const m of mutations) {
     const relPath = relative(root, taskFileAbs);
     const blob = gitShow(["show", `${sha}:${relPath}`]);
     if (blob.status === 0) {
-      const actualHash = sha256Hex(blob.stdout);
+      const actualHash = sha256OfString(blob.stdout);
       ok(actualHash === afterHash, `${label}: afterHash matches the committed content of ${relPath} (declared ${afterHash})`);
     } else {
       ok(false, `${label}: cannot read back ${relPath} at commit ${sha} to verify afterHash`);

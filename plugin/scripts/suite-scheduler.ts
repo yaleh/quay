@@ -66,11 +66,11 @@
 import { run } from "node:test";
 import { spec } from "node:test/reporters";
 import path from "node:path";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+import { sha256OfString } from "./sha256.ts";
 import { classifyFile, type DeclaredGroup } from "./runner-grouping.ts";
 import { loadDurationAverages, orderByLpt, loadBaselineDurations, type LptReport } from "./suite-lpt-order.ts";
 import { dropRawDiagnostics, readPerFileCpuMs, readPerFileMemPeakKb, perFileFailureToken, perFileFailureLine } from "./measure-suite-reporter.mjs";
@@ -619,9 +619,10 @@ export const SHARD_CONFIG_SCHEMA = "quay-suite-shard-config/v1";
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX_SHA = /^[0-9a-f]{40,64}$/;
 
-export function sha256Hex(text: string): string {
-  return crypto.createHash("sha256").update(text, "utf8").digest("hex");
-}
+/** SINGLE HOME: the body lives in `./sha256.ts` (routine `architecture-analysis` finding
+ *  `sha256-hex-wrapper-five-live-copies-outside-the-declared-leaf`). The name stays because this
+ *  module's shard hashes are read by name in the suite tests; the digest is the leaf's, unchanged. */
+export const sha256Hex: (text: string) => string = sha256OfString;
 
 /** The ONE canonical spelling a selection/result hash is computed over: repo-relative (when the file
  *  lives under `root`), sorted, de-duplicated. Two spellings of the same file (absolute from
