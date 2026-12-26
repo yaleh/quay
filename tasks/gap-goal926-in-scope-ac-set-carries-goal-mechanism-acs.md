@@ -1,0 +1,112 @@
+---
+id: gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs
+title: "GOAL-926 的 `## 范围` 从未写下本 Goal 的 AC 集合：19 条 `goal: GOAL-926` 记录里 10 条是
+  goal 机制判据，而在域集合同时决定充分性判决与 goal 达成 ⇒ 提 option (b) 改范围文本并把这 10 条改挂（⛔ 不写 goal
+  store、⛔ 不翻任何状态、⛔ 不降门槛）"
+status: todo
+labels:
+  - gap
+  - goal-sufficiency
+  - claim-protocol
+parent: null
+children: []
+extra:
+  schema: execution
+  goal: GOAL-926
+---
+**type:** proposal
+
+## Proposal
+
+**结论｜option (b)（改 `## 范围` 文本）**：GOAL-926 的 `## 退出条件` 不需要改；缺的是 `## 范围` **从未写下本 Goal 的 AC 集合**。提议在 `## 范围` 末尾新增下面这段（人裁定采纳后才写；⛔ 本任务不写 body、不写 store）：
+
+```
+## AC 集合（本 Goal 的交付由哪些判据构成）
+本 Goal 的 AC 集合 = AC-1033..AC-1041。
+另有 10 条记录今天带 `goal: GOAL-926`，其对象是 goal/task 机制本身，不是本 Goal 的交付，不计入本 Goal 的在域集合：
+AC-1042 / AC-1043 / AC-1044 / AC-1047 / AC-1051 / AC-1058 / AC-1060 / AC-1061 / AC-1063 / AC-1067。
+它们应重建自己的 Goal（或作为无 Goal 的常设判据）；那是一次单独的裁定，不是本提案的一部分。
+```
+
+### 一、逐字：未被覆盖的是哪一句
+
+`goal_get GOAL-926` 的 `## 退出条件` 首句，逐字：
+
+> AC-1033..AC-1041 全部 achieved；其中 AC-1041 必须有来自上述同一项目多 checkout 实际开发流的可复核报告，且包括并发 admission、重叠 Touches 拒绝、disjoint control、续租/过期回收、旧 generation 的 release/result/landing 负控、fan-in 成功路径，以及 shadow 与实际决定对照且无第二次 Claim。
+
+**未被覆盖的是这句话的主语在 `## 范围` 里没有任何对应行**——「本 Goal 由 AC-1033..AC-1041 这九条构成」这件事，全文没有写过一次。`## 范围` 首句逐字是「把已经存在的跨机器 Claim 协议真正接入 Worker Driver 和 fan-in，并在本 Goal 独立分支上验证端到端安全」，通篇讲 Claim / Worker Driver / fan-in / remote 授权；`goal` 机制（充分性、draft-commitment、supersede 镜像、PARKED unpark、`.quay/` 运行时载体求值根）**一个字都没有**。
+
+而充分性判官的 prompt 恰恰把范围节当作「AC 分解的正本」：`plugin/scripts/goal-sufficiency-judge.ts::buildSufficiencyPrompt` 单独给出 `## 范围 (scope, verbatim headings and bodies from the goal body)` 段，并要求 `judge the AC set against it, not against the exit conditions alone`。范围节空着 ⇒ **任何**被 `goal:` 字段挂上来的记录都自动成为本 Goal 的交付判据，没有任何一句话说它不该是。
+
+### 二、为什么现有 AC 集合覆盖不了（读数，逐条可核）
+
+**R1｜在域集合的构成**：`goals/` 里 19 条记录的 `goal:` = `GOAL-926`；按 `goal-driver.ts::inScopeAcsOf`（`status ∈ {active, achieved, needs-human}`）得 **10 条**，其中只有 **3 条**属于退出条件点名的九条：
+
+```
+IN  AC-1034 achieved   IN AC-1035 achieved   IN AC-1036 achieved      ← 九条中的三条
+IN  AC-1043 achieved   IN AC-1044 achieved   IN AC-1047 achieved
+IN  AC-1060 achieved   IN AC-1063 achieved   IN AC-1051 active        ← 机制判据 7 条
+IN  AC-1067 active
+out AC-1033 draft  AC-1037 draft  AC-1038 draft  AC-1039 draft  AC-1040 draft  AC-1041 draft
+out AC-1042 superseded  AC-1058 superseded  AC-1061 draft
+（inScope = 10，与 `.quay/goal-round.jsonl` 的 `sufficiency=insufficient（在域 AC 10 条）` 同一口径）
+```
+
+十条机制判据各自的题目（`goals/AC-*.md` 的 `title:`，逐条）：AC-1042 active-goal 必须带可执行 AC · AC-1043 AC-1042 的红臂 · AC-1044 可执行性须按 canonical store 判 · AC-1047 未写交付物的归属 · AC-1051 draft-commitment 读数 · AC-1058 supersede 双边镜像 · AC-1060 PARKED unpark 检查可证伪 · AC-1061 `.quay/` 运行时载体的求值根 · AC-1063 supersede 走 `superseded-by` 规范键 · AC-1067 退出条件点名 AC 离开 draft。**没有一条**关于 Worker Driver 的 Claim admission / generation fence / fan-in landing。
+
+**R2｜九条里 6 条根本不在判官输入里（draft）**：`node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1067 --dry-run --json`（2026-12-26T07:51:35Z）⇒ `verdict: "fail"`，reason 逐字 `UNMET: 6 of 9 AC(s) named by GOAL-926 exit conditions have not left draft, so the exit condition clause is unreachable pre-merge: AC-1033 status=draft carriers=[{"p":"scripts/analysis/goal926-claim-readiness-check.mjs","inCanonicalCheckout":false,"onGoalBranch":true}] | … | AC-1041 …`。`inScopeAcsOf` 是判官输入的**唯一**来源 ⇒ 这六个 id 一次都没进过 prompt。
+
+**R3｜那 6 条的载体只在 goal 分支（两个根逐条）**：`test -f` / `git cat-file -e` 三处读数，六条同形 `canonical N / develop N / refs/heads/goal/GOAL-926 Y`；对照：三条 achieved 的载体三处皆 `Y`（`plugin/test/worker-claim-identity.test.mjs`、`worker-claim-admission.test.mjs`、`claim-fenced-landing.test.mjs`）。⇒「已落地」与「只在 goal 线」在这条读数上形态可分，⛔ 不是同一个值。
+
+**R4｜这个集合同时是「达成」判据，不只是判决的噪音**：`goal-driver.ts:653` 的 `goalFlipDecision = goalAchievedFromRecords(...) && sufficiency?.verdict === "covered"`，而 `goalAchievedFromRecords` 就是「全部**在域** AC achieved」。其中 AC-1051（active，机制判据）今天读红：`goal gate AC-1051 --dry-run --json` ⇒ `verdict: "fail"`，reason 逐字 `UNMET: 12 draft AC(s) under an active goal already have a DONE goal_ac carrier but no commitment-pending reading exists under any judged root (/data/home/yale/work/quay | /data/home/yale/work/quay-worktrees/goal-GOAL-926): …`。它要的读数由 `runDraftCommitmentReadingPass` 产出，实测 `grep -c`：canonical `0` / develop `0` / `refs/heads/goal/GOAL-926` `2`，且 `.quay/goal-draft-commitment-reading.json` 在**两个判根都不存在** ⇒ 这条机制判据的绿只可能在本 Goal 分支落到 canonical 之后出现。**一个不属于本交付的机制判据，把本 Goal 的达成绑在「本 Goal 自己先合并」上**，而退出条件同时写着「Goal branch merge 由用户在独立验证完成后决定；本 Goal 不自动 merge」。
+
+### 三、为什么这条提案覆盖它
+
+1. **判决与达成读同一个集合（R1/R4）**，而这个集合的**定义**今天没有任何正本。把定义写进 `## 范围`，就是把判据依据放回判官读的那一节（§一已引其 prompt 原文）⇒ 机制判据不再因为「恰好被 `goal:` 挂上」而成为本 Goal 的交付判据。
+2. **不削弱交付**：九条 AC 一条不减；AC-1041 的七族报告要求、九条 `criterion:`/`expect:`、任何阈值、`expect` 原文、merge 授权**全部零改动**（AC5 逐字校验）。它只把**不属于**范围节的十条移出本 Goal 的在域集合。
+3. **能取假**：改后 `inScopeAcsOf` 必须恰 9 条；在夹具里把一条机制判据的 `goal:` 写回 GOAL-926 ⇒ 同一读数 10 条（AC2）。今天红臂 = 10（R1），改后绿 = 9，两值互不同形；达成读数另有 A/B/C 三臂（AC4），⛔ 不是「读数变了就算」。
+4. **不冒充判决会因此变绿**：六条 draft 的落地仍是在飞任务的事（§四）。本提案只保证判官与本 Goal 的达成读的是**本 Goal 的**集合；六条不落地，判决仍该是 `insufficient`，那是正确读数。
+
+### 四、与在飞工作的边界（⛔ 不重复）
+
+<!-- dedup-ref -->
+`gap-goal926-carrier-batch-readiness-lease-settlement`（G1，ready，AC2 激活 AC-1033/1037/1038）与 `gap-goal926-carrier-batch-shadow-multicheckout`（G2，todo，AC2 激活 AC-1039/1040/1041）承接**六条 draft 的状态翻转与载体落地**；`gap-goal926-exit-scope-canonical-root-owner`（todo，`goal_ac: AC-1067`）承接 AC-1067 在 canonical 根的读数码。三者改的是六条的 `status`；本任务**一条状态都不翻**，改的是**另外 10 条记录的 `goal:` 归挂 + 范围节文本**。`node --experimental-strip-types plugin/scripts/task-granularity-advice.ts --touches … --json` ⇒ `peers: []`（`goals/*.md` 不参与文件重叠判定）。上一轮同类 follow-up `gap-goal926-exit-named-acs-unattainable-pre-merge` 已 `superseded`（采纳后产出 AC-1067）；本任务**不重提** AC-1067 的内容，也不改它的 `criterion`。
+
+### 五、边界
+
+⛔ 不写 goal store、⛔ 不建/改/删任何 AC 记录、⛔ 不翻任何 GOAL/AC 状态、⛔ 不改任何 `criterion:`/`expect:`/阈值、⛔ 不触发 `goal merge`、⛔ 不碰 GOAL-918/920/925/927。采纳后由执行者经 goal store 写面应用（AC1-AC5）。
+
+## 人的裁定（三选一，请在此处写结论；未写 ⇒ 本任务保持 needs-human）
+
+- **(a) 采纳原样**：范围节按上段逐字写入，十条机制判据改挂。
+- **(b) 采纳但保留挂靠**：认为机制判据应属本 Goal ⇒ 则必须同时写明「AC-1051 的绿依赖本 Goal 先合并」，并接受本 Goal 的达成不在 pre-merge 证据上判定（本提案 ⛔ 不替你写这条）。
+- **(c) 否决**：范围节不动；则本 Goal 的充分性判决与达成继续由现存的 10 条在域集合决定，六条 draft 落地后仍会含十条机制判据。
+
+## AC
+
+- [ ] AC1｜范围节逐字含 AC 集合条款，且**只**动范围节：`node packages/quay/bin/quay.js goal show GOAL-926 --json` 的 `body` 含「本 Goal 的 AC 集合 = AC-1033..AC-1041」与十条机制判据 id 列表；`git diff -- goals/GOAL-926-*.md` 逐行只在 `## 范围` 段内，`## 退出条件` 段改前/改后 sha256 相等。任一假 ⇒ exit 1。贴命令、diff 与两段 sha256。
+- [ ] AC2｜在域集合 = 九条（正臂）+ 能取假（负控制）：`node -e` 读全 store，按 `inScopeAcsOf` 口径（`goal==='GOAL-926' && status ∈ {active,achieved,needs-human}`）打印 id 列表 ⇒ 恰 9 条且全部 ∈ AC-1033..AC-1041；负控制：`git init` 夹具里把一条机制判据的 `goal:` 写成 GOAL-926 ⇒ 同一读数 10 条。两次读数与夹具内容摘要贴出，⛔ 只贴「9」不贴负控制。
+- [ ] AC3｜十条机制判据离开本 Goal 而自身零改动：十条记录的 `goal:` 不再是 GOAL-926（各自改挂目标逐条写出）；`git diff -U0 -- goals/AC-1042* … AC-1067*` 的 `^[+-]` 行只含 `goal:` 一行/文件；十条的 `status`/`criterion`/`expect` 改前改后 sha256 逐条相等。三条读数（逐文件 diff 行数、前后 sha256 表、改后 `goal show <id>` 的 `goal` 字段）贴出。
+- [ ] AC4｜达成计算与机制判据解耦（A/B/C 三臂，直接调 `goalAchievedFromRecords`）：A = 十条仍挂 + 九条全 achieved + AC-1051/AC-1067 不 achieved ⇒ **false**；B = 十条改挂 + 九条全 achieved ⇒ **true**；C = 十条改挂 + 九条里留一条 active ⇒ **false**。三臂读数逐条贴出；若 B 不是 true 或 A 不是 false ⇒ 说明解耦没发生 ⇒ exit 1。
+- [ ] AC5｜未改交付：`git diff --name-only -- goals/AC-1033* … AC-1041*` 为空；`goal show AC-1041 --json` 的 `expect` 七族清单 sha256 改前改后相等；`git diff -- goals/GOAL-926-*.md | grep -c '^[-+]AC-1033'` = 0（退出条件首句逐字未动）。贴三条读数。
+
+## DoD
+
+真实落地 = 范围节写下本 Goal 的 AC 集合、十条机制判据不再计入本 Goal 的在域集合（AC2 的 9 条 + AC4 的 A/B/C 三臂同时成立）、九条交付与退出条件逐字零改动。⛔「AC 记录被改过」「文案写进去了」不单独算；⛔ 把六条 draft 的落地（G1/G2 的交付）算进本任务；⛔ 用「充分性判决变绿」当成本任务的验收（六条不落地时该判决本来就该是 `insufficient`）。
+
+## Touches
+
+- goals/GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in.md
+- goals/AC-1042-an-active-goal-must-carry-at-least-one-enforceable-ac-every.md
+- goals/AC-1043-ac-1042-s-active-goal-enforceability-rule-must-have-a-measur.md
+- goals/AC-1044-an-active-goal-s-enforceability-must-be-decided-against-the.md
+- goals/AC-1047-an-active-goal-s-unwritten-deliverable-must-have-an-owner-a.md
+- goals/AC-1051-an-active-goal-s-draft-ac-whose-work-already-landed-must-be.md
+- goals/AC-1058-a-supersede-declaration-between-ac-records-must-be-mirrored.md
+- goals/AC-1060-parked-任务声明的-unpark-检查必须能取假-exit-0-只能表示阻塞已解除-停车臂不得把-确认仍然-par.md
+- goals/AC-1061-a-goal-criterion-that-judges-a-quay-runtime-carrier-must-not.md
+- goals/AC-1063-supersede-declarations-between-ac-records-must-be-mirrored-o.md
+- goals/AC-1067-goal-926-退出条件点名的每条判据都必须已离开-draft-且判据须并排读出-载体在判据自己的求值根-refs-h.md
+- tasks/gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs.md
+
+无代码面：本提案不改 `plugin/`、`packages/`、`scripts/`（同先例 `gap-goal926-exit-named-acs-unattainable-pre-merge` 的「无代码面」声明）。AC 的读数全部是 `node -e` 一行式 + `goal show` / `goal gate` 的既有 CLI 面。
