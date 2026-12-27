@@ -70,6 +70,53 @@ function derivedScripts() {
 // so a test bug can never corrupt the repo.
 const _baseline = { dir: null, files: null };
 const _baselineDirs = [];
+
+// ── The fixture tree must keep every RELATIVE import resolvable ─────────────────────────────────
+// Until 2026-12-27 every relative import of the copied scripts stayed INSIDE plugin/scripts, so
+// copying that one directory was enough. The plain-record narrowing (routine `semantic-dedup-scan`,
+// finding `asrecord-pair`) made gate-script-base.ts reach the kernel leaf
+// `../../packages/quay/src/kernel/plain-record.ts`: in a tree that carries plugin/scripts only, that
+// specifier does not resolve, the catalog entry dies at module resolution, and the tests below read
+// as "the catalog exited non-zero" for a reason that has nothing to do with what they assert
+// (measured 2026-12-27: 6 tests red this way).
+// Copying all of packages/ would be a gross over-copy; instead this walks the copied files' OWN
+// relative specifiers and materializes whatever resolves OUTSIDE plugin/scripts at the same
+// repo-relative location — transitively and cycle-safe, and NEVER from a hand-maintained list
+// (that list is just the next omission).
+// Three anchored forms (`import {…} from "x"` spanning lines, a same-line `import x from "x"`, and a
+// side-effect `import "x"`). Deliberately NOT one permissive `[^;]*?` pattern: that spans quotes and
+// newlines and "found" a bogus specifier inside unrelated source text (measured on the first draft).
+const REL_IMPORT_RES = [
+  /^[ \t]*import\s*\{[^}]*\}\s*from\s*["'](\.[^"']+)["']/gm,
+  /^[ \t]*import\s+[^"{;\n]+?from\s*["'](\.[^"']+)["']/gm,
+  /^[ \t]*import\s*["'](\.[^"']+)["']/gm,
+];
+function copyCrossTreeDeps(dir, files) {
+  const seen = new Set(files.map((f) => `plugin/scripts/${f}`));
+  const extra = [];
+  const queue = [...seen];
+  while (queue.length > 0) {
+    const rel = queue.pop();
+    let text;
+    try { text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8"); } catch { continue; }
+    for (const re of REL_IMPORT_RES) {
+      for (const m of text.matchAll(re)) {
+        const target = path.resolve(REPO_ROOT, path.dirname(rel), m[1]);
+        const depRel = path.relative(REPO_ROOT, target).split(path.sep).join("/");
+        if (depRel.startsWith("..") || path.isAbsolute(depRel) || seen.has(depRel)) continue;
+        if (!fs.existsSync(target) || !fs.statSync(target).isFile()) continue;
+        seen.add(depRel);
+        const dst = path.join(dir, depRel);
+        fs.mkdirSync(path.dirname(dst), { recursive: true });
+        fs.copyFileSync(target, dst);
+        extra.push(depRel);
+        queue.push(depRel);
+      }
+    }
+  }
+  return extra;
+}
+
 function sharedBaseline() {
   if (_baseline.dir) return _baseline;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cap-cat-base-"));
@@ -80,6 +127,7 @@ function sharedBaseline() {
     fs.copyFileSync(path.join(SCRIPTS_DIR, f), path.join(dir, "plugin", "scripts", f));
   }
   fs.copyFileSync(CATALOG_DATA, path.join(dir, "plugin", "scripts", CATALOG_DATA_NAME));
+  _baseline.extra = copyCrossTreeDeps(dir, files);
   _baseline.dir = dir;
   _baseline.files = files;
   return _baseline;
@@ -98,6 +146,13 @@ function materializeScripts(tag) {
     const dst = path.join(tmp, "plugin", "scripts", f);
     if (f === "capability-catalog.sh" || f === CATALOG_DATA_NAME) fs.copyFileSync(src, dst);
     else fs.linkSync(src, dst);
+  }
+  // …plus the cross-tree dependencies the copied scripts reach (see copyCrossTreeDeps). They carry
+  // no test-writable content, so hard links to the baseline are enough.
+  for (const rel of base.extra ?? []) {
+    const dst = path.join(tmp, rel);
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.linkSync(path.join(base.dir, rel), dst);
   }
   return tmp;
 }
