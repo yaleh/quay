@@ -2,7 +2,7 @@
 id: gap-model-batch-quality-judge
 title: "GOAL-929 quality judge: three-arm claim/entity correctness comparison on
   a fixed section set"
-status: ready
+status: done
 labels:
   - gap
   - model-batch
