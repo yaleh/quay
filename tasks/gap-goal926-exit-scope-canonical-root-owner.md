@@ -242,16 +242,8 @@ stderr 首句逐字：`UNMET: 6 of 9 AC(s) named by GOAL-926 exit conditions hav
 
 ## Blocker
 
-**2026-12-27T13:17:50.572Z — worker 未落地（exited-not-landed）**
+**2026-12-27T16:50:23.244Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=merge-develop: Auto-merging goals/AC-1042-an-active-goal-must-carry-at-least-one-enforceable-ac-every.md
-CONFLICT (content): Merge conflict in goals/AC-1042-an-active-goal-must-carry-at-least-one-enforceable-ac-every.md
-Auto-merging packages/quay/src/core/goal-store.ts
-CONFLICT (content): Merge conflict in packages/quay/src/core/goal-store.ts
-Auto-merging plugin/scripts/meta-driver.ts
-Auto-merging plugin/test/goal926-multicheckout-validation.test.mjs
-Auto-merging plugin/test/meta-driver.test.mjs
-CONFLICT (content): Merge conflict in plugin/test/meta-driver.test.mjs
-Automatic merge failed; fix conflicts and then commit the result.
+- 未落地原因：step=doc-face-done-sync: propagateDocBranchToDevelop failed (doc→develop ff-only ∧ semantic fallback both failed)
 - run_id：wk-prod-anchor
-- session_id：f7a91be0-1983-4fca-b1f0-52c050a00ff1
+- session_id：d694c70e-dee7-4b1f-87c8-d6333b69f8dd
