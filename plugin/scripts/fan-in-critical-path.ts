@@ -57,6 +57,9 @@ import { NOT_EVALUATED, percentile, type MaybeNum } from "./dist-stats.ts";
 export { NOT_EVALUATED, percentile, type MaybeNum } from "./dist-stats.ts";
 import { helpExit, isDirectEntrySafe } from "./gate-script-base.ts";
 import { repoRoot } from "./repo-root.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+// ⛔ never re-declare the body here — `num` is only the local reading name.
+import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts";
 
 /** Carrier paths, repo-relative. These two names have no single-source helper yet (only the
  *  full-suite-state / verification-round pair does — quay-state-paths.ts); the constants here are
@@ -206,9 +209,7 @@ export function readJsonl(file: string): JsonlRead {
   return { records, present: true, error: null, malformed };
 }
 
-function num(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
+// `num` IMPORTED from the kernel leaf (finding `number-narrower-fifteen-sites`).
 
 /** Build one distribution reading from already-classified inputs (the caller owns the classification
  *  because `absent` vs `nonNumeric` is a fact about the CARRIER, not about a number list). */

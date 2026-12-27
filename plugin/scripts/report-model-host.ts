@@ -59,6 +59,8 @@ import { requestedModelFromArgv } from "./routine-engine-module-loader.ts";
 // drift the coverage checker cannot see. (Static literal — `coreSrcAliasPlugin` inlines it into the
 // shipped bundle, the same way `task-semantic-routine.ts` acquires it.)
 import { REPORT_MAP_REDUCE_JOB, REPORT_SYNTHESIZER_ROLE } from "../../packages/quay/src/core/profile-roles.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts";
 
 export const REPORT_MODEL_CALL_SCHEMA = "quay-report-model-call/v1";
 /** The profile ROLE this call resolves through: `report-synthesizer` (GOAL-923 S2), inheriting
@@ -213,7 +215,6 @@ export function firstJsonObject(text: string): string | null {
   return null;
 }
 
-const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim() : null);
 
 function emptyUsage(): ReportModelUsage {

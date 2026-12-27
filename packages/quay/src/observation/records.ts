@@ -12,6 +12,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { WORKER_OUTCOME_REL, WORKER_ROUND_REL } from "./model.ts";
 import type { InFlightTask } from "./model.ts";
+// `num` is the kernel leaf `../kernel/finite-number.ts` — the ONE "finite number, else null" body
+// (routine finding `number-narrower-fifteen-sites`). Both record parsers below used to declare their
+// own copy; the body now exists once, in the leaf.
+import { finiteNumberOrNull as num } from "../kernel/finite-number.ts";
 
 // ── Worker-driver carrier (gap-live-page-worker-driver-inflight-invisible) ─────────────────────
 // The worker-driver (the production executor since AC138) does NOT write `.workflow-events/*.jsonl`
@@ -104,7 +108,6 @@ export function parseMechanicalFanIn(v: unknown): MechanicalFanInRecord | null {
   if (v == null || typeof v !== "object" || Array.isArray(v)) return null;
   const j = v as Record<string, unknown>;
   const str = (x: unknown): string | null => (typeof x === "string" && x.length > 0 ? x : null);
-  const num = (x: unknown): number | null => (typeof x === "number" && Number.isFinite(x) ? x : null);
   return {
     outcome: str(j.outcome),
     step: str(j.step),
@@ -145,7 +148,6 @@ export interface ParsedWorkerOutcomes {
  *  (「读不懂」伪装成「读到了一个空记录」). */
 export function parseWorkerOutcomeRecordLine(line: string): WorkerOutcomeRecord | null {
   const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
-  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
   const bool = (v: unknown): boolean | null => (typeof v === "boolean" ? v : null);
   let j: Record<string, unknown>;
   try {

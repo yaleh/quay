@@ -49,6 +49,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseFrontmatterCompletely, frontmatterStatus } from "./task-schema.ts";
 import { listTaskIds } from "./fast-mode-telemetry.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+// `num` is the local reading name; the body exists once, in the leaf.
+import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts";
 // 入口判定按**文件名**认身份（bundle-safe，见文件末尾的注释）。
 import { isDirectEntry, flagValue } from "./gate-script-base.ts";
 // dispatch 载体的只读三态判定（live / residue / not-evaluated）与 pid 判定只有一份，住在
@@ -233,9 +236,7 @@ export function readJsonl(file: string): { present: boolean; records: Record<str
   return { present: true, records };
 }
 
-function num(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
+// `num` IMPORTED from the kernel leaf (finding `number-narrower-fifteen-sites`).
 function iso(v: unknown): number | null {
   if (typeof v !== "string") return null;
   const ms = Date.parse(v);

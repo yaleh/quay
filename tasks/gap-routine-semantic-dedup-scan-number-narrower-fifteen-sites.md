@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-number-narrower-fifteen-sites
 title: "semantic-dedup-scan: Identical body `typeof v === 'number' &&
   Number.isFinite(v) ? v : null` under four different names at 15 sites,
   declared twice inside one file (liveness.ts:687"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

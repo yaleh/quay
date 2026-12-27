@@ -70,6 +70,8 @@ import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-rout
 // expression `path.resolve(dirname(import.meta.url), "..", "..")` is the same one they use (repo root in
 // the dev tree, plugin root in the shipped bundle), which is why one resolver serves all of them.
 import { resolveEngineModuleIn } from "./routine-engine-module-loader.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+import { finiteNumberOrNull } from "../../packages/quay/src/kernel/finite-number.ts";
 // The batch-appender body is shared, not copied (semantic-dedup-scan finding `jsonl-batch-appenders`,
 // 硬规则 5b): four carriers + one join-style variant had the same ensure-dir / stringify+newline /
 // single-append / return-count body. `appendJsonlRecords` is the fail-loud batch sibling of
@@ -154,7 +156,7 @@ export function readScanCandidates(stdout: string): number | null {
   const cost = (report as Record<string, unknown>).cost;
   if (!cost || typeof cost !== "object" || Array.isArray(cost)) return null;
   const n = (cost as Record<string, unknown>).candidates;
-  return typeof n === "number" && Number.isFinite(n) ? n : null;
+  return finiteNumberOrNull(n);
 }
 
 /** The space half's evaluated / not-evaluated state, derived from the instrument's own candidate count.

@@ -98,6 +98,9 @@ import { parse as parseYaml } from "yaml";
 import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
 import { isDirectEntry, compileGlobPattern, GLOB_DIALECTS } from "./gate-script-base.ts";
 import { repoRoot as findRepoRoot } from "./repo-root.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+// `num` is only the local reading name.
+import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts";
 // The ADR-008 phase declaration's OWN staleness (tasks/gap-adr008-phase-declaration-staleness-reading).
 // Attached to this round because this routine is already a read-only git reading that lands a
 // quality-round Fact — adding a SECOND routine/carrier for one number is the drift the task forbids.
@@ -1558,7 +1561,6 @@ export interface JudgeOptions {
   prevStateReason?: string | null;
 }
 
-const num = (v: number | null | undefined): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const sub = (a: number | null, b: number | null): number | null => (a === null || b === null ? null : a - b);
 
 /** Judge ONE round against its predecessor. Four states, pairwise distinguishable:
