@@ -3,7 +3,7 @@ id: gap-ac1044-goal929-zero-enforceable-exit-acs
 title: AC-1044 判据今天红在 GOAL-929（0 of 5）：GOAL-929 在该轮 records 快照之后 3.8 分钟才落盘，5 条
   `## 退出条件` 声明的 AC 全 draft，且五条判据的执行载体在规范检出里都不存在 ⇒ 能力闸会拒绝激活（同 AC-1061 先例），triage
   自愈不了；修：首个载体落地后经既有激活路径翻 active 并复跑取证 exit 0
-status: todo
+status: ready
 labels:
   - gap
   - defect
