@@ -420,6 +420,8 @@ $ git merge --no-edit develop            ⇒ bc118cbf2（develop 在门跑动期
 $ worker-driver --write-scoped-gate-cache --task … --develop-sha $(git rev-parse develop)
   {"event":"scoped-gate-cache-written","developSha":"c5d078d93dccb24d6708cc8fde0f64a0498bbe26", …}
 ```
+⚠️ **`.quay/scoped-gate-cache.json` 是【单键共享文件】，本轮撞上了并发写**：本任务第一次写缓存（`c5d078d93`）成功后，同一时刻另一个任务的 worker 把文件改成了 `{"key":"gap-goal928-draft-subject-goal-link-never-persisted\tc5d078d93…"}`——一个任务只有一条记录、后写者覆盖先写者，两条写入都各自返回 `scoped-gate-cache-written`。**处置（如实，不将就）**：重写时**没有**用当下 `git rev-parse develop` 的活跃 tip（那一刻已是 `e00c6311a`，而本分支 HEAD 并不包含它——用它会把「门验证过 `e00c6311a`」这条假读数写进缓存），而是写回**门实际验证过、且确是 HEAD 祖先**的 `c5d078d93`（实测 `git merge-base --is-ancestor c5d078d93 HEAD` ⇒ YES；`e00c6311a` ⇒ NO）。⇒ 缓存语义保持「只声明被验证过的组合」；命中与否交给 fan-in 自判（develop 已前进 ⇒ 不匹配 ⇒ 自行重跑门，属设计行为）。⛔ 本任务不为这条共享文件的竞态改机制（不在 Touches），仅记录现象。
+
 ⚠️ 三次门的代码与 Touches 是同一份（`git log --oneline` 只有合并提交 + 本任务实现提交 `2be2967f4`）；差异只来自 develop 是活线与 dist 新鲜度。缓存的 develop-sha 是门**实际验证过**的那一个（`c5d078d93`，已在本分支祖先里）；develop 此后继续前进时 fan-in 会因缓存不匹配自行重跑门，属设计行为。
 
 ## Dark axis (ADR-007)
