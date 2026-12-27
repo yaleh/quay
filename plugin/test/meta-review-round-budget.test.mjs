@@ -21,6 +21,13 @@
 //   ⑥ **真实生产路径**（子进程跑 `meta-driver.ts --max-rounds 1`）⇒ 轮记录里
 //      `watchdogs[0] = {routine:"meta-review", source:"derived", watchdogMs:<载体实测>}`，且该轮**跑完**。
 //
+// 另一半（tasks/gap-meta-resolveroutinewatchdog，同一条派生式的输入侧）：**被放弃的轮也要落下它自己的
+// 成本**，否则界只能拿自己当输入。新增的臂：
+//   ⑦ **真实循环路径**：看门狗杀掉一轮 ⇒ 该轮 fact 带 `value.durationMs`（此前是 `null`：只有界、没有成本），
+//      并被读成「撞界证据」而不是「跑完的轮的成本」；
+//   ⑧ **撞界 ⇒ 升界**：撞界成本按 `BOUND_HIT_ESCALATION_FACTOR` 抬高下一轮的界（⛔ 不动点：把撞界成本
+//      直接当界，下一轮会在同一个位置被再杀一次）。
+//
 // ⛔ 不起真 LLM（fixture 没有 `plugin/` ⇒ 语义半在 `probe spec unavailable` 处停，⛔ 不 spawn 模型）、
 // ⛔ 不碰真实仓库路径 / 生产载体（fixture 全在 mkdtemp 里）。
 
@@ -97,19 +104,26 @@ function completedRound({ round = 1, criterionCount = 0, durationMs = 1000, ts =
   };
 }
 
-/** 一条「被调用方看门狗放弃的轮」记录：⚠️ 它在生产载体上**没有** `durationMs`/`criterionCount`
- *  （整轮读数没落盘）——这正是「实测值被当时的界截断」那条性质的形状，下面有一条臂专门钉住它。 */
-function abandonedRound({ round = 2, ts = "2026-12-27T11:40:00.000Z" } = {}) {
+/** 一条「被调用方看门狗放弃的轮」记录。
+ *
+ *  两种形状都要认，⛔ 不能只认一种（生产载体里两种都会长期共存）：
+ *   · **旧形状**（本任务修复前写下的每一轮）：`value` 里**没有** `durationMs` —— 那一轮烧掉的工时在任何
+ *     载体上都不存在，只剩 `watchdogs[].watchdogMs` 这一项（= 把界当成本的代理量，硬规则 4b）；
+ *   · **新形状**（`runRoutineWithWatchdog` 的放弃存根现在用 `startedAtMs` 计时，tasks/gap-meta-
+ *     resolveroutinewatchdog）：`value.durationMs` = 被放弃时已经烧掉的墙钟（≈ 当时的界）。 */
+function abandonedRound({ round = 2, ts = "2026-12-27T11:40:00.000Z", durationMs = null, watchdogMs = ROUTINE_WATCHDOG_MS_DEFAULT } = {}) {
   return {
     round, run_id: "fixture", pid: 1, ts, halted: false,
     facts: [{
       name: "meta-review",
-      value: { stopped_mid_round: true, observed: false },
+      value: durationMs === null
+        ? { stopped_mid_round: true, observed: false }
+        : { observed: false, abandoned: true, durationMs },
       state: "failed",
-      reason: "routine timed out after 1800000ms (caller-side watchdog)",
+      reason: `routine timed out after ${watchdogMs}ms (caller-side watchdog)`,
     }],
     stopped_mid_round: true, skipped_routines: [],
-    watchdogs: [{ routine: "meta-review", watchdogMs: ROUTINE_WATCHDOG_MS_DEFAULT, bounded: true, source: "default" }],
+    watchdogs: [{ routine: "meta-review", watchdogMs, bounded: true, source: "default" }],
   };
 }
 
@@ -177,16 +191,48 @@ test("载体不存在 = 没有实测（读得成、空读数）；载体读不�
   assert.equal(metaRoundWatchdogMs(unreadable), null, "读不懂必须与「派生出一个界」不同形");
 });
 
-test("被看门狗放弃的轮没有 durationMs ⇒ 不进实测集（实测值被当时的界截断，故界不能只由它推导）", () => {
-  const root = makeRoot("mrwb-censor-");
-  writeCarrier(root, [completedRound({ round: 1, criterionCount: 4, durationMs: 900_000 }), abandonedRound({ round: 2 })]);
-  const m = measureMetaRoundCosts(root);
+test("被放弃的轮：旧形状（无 durationMs）不进实测集；新形状落下自己的成本，成为撞界证据而不是「正常成本」", () => {
+  // 旧形状（修复前写下的轮）：整轮读数没落盘 ⇒ 只剩界这一项，成本无从校准。
+  const legacy = makeRoot("mrwb-censor-");
+  writeCarrier(legacy, [completedRound({ round: 1, criterionCount: 4, durationMs: 900_000 }), abandonedRound({ round: 2 })]);
+  const m = measureMetaRoundCosts(legacy);
   assert.equal(m.state, "read");
-  assert.deepEqual(m.measuredCostsMs, [900_000], "被杀的那一轮整轮读数没落盘 ⇒ 它不在实测集里");
+  assert.deepEqual(m.measuredCostsMs, [900_000], "被杀的那一轮整轮读数没落盘（旧形状）⇒ 它不在实测集里");
+  assert.deepEqual(m.boundHitCostsMs, []);
   assert.equal(m.criterionCount, 4, "判据条数取最新一条**带该读数**的轮记录");
   // 若界只由实测值推导，它就永远 ≤ 当时的界（自证）⇒ 声明预算这一项必须存在（见上一条用例）。
   const budget = deriveMetaRoundBudget(m);
   assert.ok(budget.declaredCriteriaBudgetMs > 0);
+
+  // 新形状（本任务之后写下的轮）：被放弃的轮**带上自己的成本**。它 ≈ 当时的界 ⇒ 归入撞界读数，
+  // ⛔ 不与「跑完的轮的成本」混为一谈（两者的含义不同：一个说「这轮要多久」，一个说「界太小」）。
+  const modern = makeRoot("mrwb-censor-new-");
+  writeCarrier(modern, [
+    completedRound({ round: 1, criterionCount: 4, durationMs: 900_000 }),
+    abandonedRound({ round: 2, durationMs: 1_800_000, watchdogMs: 1_800_000 }),
+  ]);
+  const n = measureMetaRoundCosts(modern);
+  assert.deepEqual(n.measuredCostsMs, [900_000], "跑完的轮的成本仍单独一列");
+  assert.deepEqual(n.boundHitCostsMs, [1_800_000], "被放弃的轮的成本必须被读到（这就是「记录轮自己的成本」）");
+});
+
+test("撞界的成本按倍数抬界（⛔ 不动点）：界至少翻倍，下一轮才可能跑完", () => {
+  const bound = 1_800_000;
+  // 只有撞界读数 ⇒ 界 = 倍数 × 撞界成本，**严格大于**撞界成本本身。
+  const esc = deriveMetaRoundBudget({ measuredCostsMs: [], boundHitCostsMs: [bound], criterionCount: 0 });
+  assert.equal(esc.boundHitCostMs, bound);
+  assert.equal(esc.escalatedBoundHitMs, bound * 2);
+  assert.equal(esc.watchdogMs, bound * 2);
+  assert.ok(esc.watchdogMs > bound, "若下一轮仍取 max(…, 旧界)，界就死在不动点上（同一位置永远被杀）");
+
+  // 与「把撞界成本直接当界」的旧读法对照：两者必须给出**不同**的数（否则这条臂是回声）。
+  const old = deriveMetaRoundBudget({ measuredCostsMs: [bound], criterionCount: 0 });
+  assert.equal(old.watchdogMs, bound);
+  assert.notEqual(esc.watchdogMs, old.watchdogMs);
+
+  // 跑完的轮的成本更高时，它仍然是主要输入（升界项只是其中一项，⛔ 不压低已观测到的工作量）。
+  const dom = deriveMetaRoundBudget({ measuredCostsMs: [5_000_000], boundHitCostsMs: [bound], criterionCount: 0 });
+  assert.equal(dom.watchdogMs, 5_000_000);
 });
 
 // ── ⑤ 真实的循环选项面：传 / 不传 routineWatchdogMs ───────────────────────────────────────────────
@@ -230,6 +276,44 @@ test("同一 fixture：传派生函数 ⇒ source=derived；不传 ⇒ source=de
   assert.equal(fell.watchdogs[0].source, "default");
   assert.equal(fell.watchdogs[0].watchdogMs, ROUTINE_WATCHDOG_MS_DEFAULT);
   assert.notEqual(fell.watchdogs[0].watchdogMs, derived.watchdogs[0].watchdogMs, "两臂的界必须不同");
+});
+
+// ── ⑤b 被放弃的轮**落下它自己的成本**（真实循环路径，⛔ 不靠 fixture 的轮记录）─────────────────────
+test("真实循环：看门狗杀掉一轮 ⇒ 该轮的 fact 带有它自己的 durationMs（⛔ 只有界、没有成本）", async () => {
+  const root = makeRoot("mrwb-abandon-cost-");
+  const roundLogFile = path.join(root, CARRIER_REL);
+  // 永不收尾的例程：看门狗必须在 120ms 时放弃它（这正是生产「机械相位跑不完」的形状，只是把界压小）。
+  const neverSettles = {
+    name: "meta-review",
+    schedule: { kind: "interval", minutes: 0 },
+    run: async () => {
+      await new Promise((r) => { const t = setTimeout(r, 60_000); t.unref(); });
+      return [{ name: "meta-review", value: { criterionCount: 0, durationMs: 60_000 }, state: "verified", reason: "late" }];
+    },
+  };
+  await runResidentQualityGateLoop({
+    root, intervalMs: 10, once: true, maxRounds: null, roundLogFile, runId: "abandon-cost-fixture",
+    json: false, routines: [neverSettles], controlStateRel: path.join(".quay", "meta-control.json"),
+    routineWatchdogMs: 120,
+  });
+  const rec = JSON.parse(fs.readFileSync(roundLogFile, "utf8").split("\n").filter(Boolean).pop());
+  assert.equal(rec.stopped_mid_round, true, "被放弃的轮必须与跑完的轮不同形");
+  assert.equal(rec.facts.length, 1);
+  const f = rec.facts[0];
+  assert.equal(f.state, "failed");
+  assert.match(f.reason, /routine timed out after 120ms \(caller-side watchdog\)/);
+  assert.equal(f.value?.observed, false, "判别式仍是 observed:false（⛔ 不改既有语义）");
+  // 这一条就是本任务的第二半：成本不再是 null —— 它约等于看门狗的界（例程跑到界才被杀）。
+  const d = f.value?.durationMs;
+  assert.equal(typeof d, "number", "被放弃的轮必须落下它自己的成本读数");
+  assert.ok(Number.isFinite(d) && d >= 100, `durationMs=${d} 必须是真实计时（≈ 界 120ms）`);
+  // 于是它进入「撞界成本」这一列，成为下一轮界的一个输入。
+  const m = measureMetaRoundCosts(root);
+  assert.equal(m.state, "read");
+  assert.deepEqual(m.measuredCostsMs, [], "被放弃的轮不是「跑完的轮的成本」");
+  assert.equal(m.boundHitCostsMs.length, 1, "但它必须作为撞界证据被读到");
+  assert.ok(m.boundHitCostsMs[0] >= 100);
+  assert.ok(metaRoundWatchdogMs(root) > 120, "撞界证据必须抬高下一轮的界（⛔ 不动点）");
 });
 
 // ── ⑥ 真实生产路径：子进程跑 main() 的常驻循环一轮 ─────────────────────────────────────────────────

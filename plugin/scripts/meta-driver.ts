@@ -5463,10 +5463,19 @@ export const META_CONTROL_STATE_REL = path.join(".quay", "meta-control.json");
 //  界 = max(安全缺省, ①, ②)。
 //
 // ⚠️ 为什么②不能单独用（硬规则 4 / 4b：被测对象自己产生的量）：实测值被**当时的界截断**——一轮超过
-// 30min 就被杀，被杀的那轮**不写** `durationMs` ⇒ 观测到的最大值永远 ≤ 当时的界。生产读数实测印证：
-// 249 条有 `durationMs` 的轮里最大值 1,785,000ms < 1,800,000ms ⇒ 只用②会派生出一个把 30min 固定死
-// 的自证界，缺陷原样保留。①是**未被截断**的那一项（期限来自记录/缺省，不来自轮的行为）⇒ 必须由它把界
-// 抬过截断点。
+// 30min 就被杀 ⇒ 观测到的最大值永远 ≤ 当时的界。生产读数实测印证（2026-12-27，249 条带 `durationMs`
+// 的轮）：最大值 1,785,000ms < 1,800,000ms ⇒ 只用②会派生出一个把 30min 固定死的自证界，缺陷原样保留。
+// ①是**未被截断**的那一项（期限来自记录/缺省，不来自轮的行为）⇒ 必须由它把界抬过截断点。
+//
+// ③ **撞界轮的实测墙钟**（`boundHitCostMs`，gap-meta-resolveroutinewatchdog）：**被放弃的那一轮现在也会
+// 落下它自己的成本**（`quality-gate-driver.ts` 的 `runRoutineWithWatchdog` 用 `startedAtMs` 计时；此前存根
+// 的 `value` 是 `null` ⇒ 载体上只有「界是多少」，没有「这一轮被它杀了多久」，即「记录界、丢掉成本」）。
+// 三个后果，缺一条这条读数就只是摆设：
+//  · 运维面：「轮被杀了多久」当场可查，而不是要把界当成成本的代理量（硬规则 4b）；
+//  · 校准面：界的输入里从此有一项来自**这个 kind 自己被杀过的轮**，不再只有「未被截断的声明期限」；
+//  · 救援面：撞界轮的读数 ≈ 旧界 ⇒ 若下一轮仍取 `max(…, 旧界)` 就构成**不动点**（永远杀在同一处）。
+//    故这一项按倍数抬（`BOUND_HIT_ESCALATION_FACTOR`）：每撞一次界，下一轮的界至少翻倍 ⇒ 一个合法但
+//    更慢的轮在对数轮数内被容纳，此后界由**跑完的**轮的成本决定（那些读数是未截断的）。
 //
 // ⛔ 这不是「把 30min 调大」：界随输入的判据集合逐轮变化（判据增减 ⇒ 界变），且缺省仍是**下界**
 // （空载体 / 快载体 ⇒ 界 = 缺省，⛔ 不会缩到缺省以下——那会把「跑得快」当成「不需要 liveness 界」）。
@@ -5474,7 +5483,10 @@ export const META_CONTROL_STATE_REL = path.join(".quay", "meta-control.json");
 // 这是「合法慢轮必须跑得完」的另一面；协作式停机不受影响（`RoutineRunContext.signal` 在阶段边界生效），
 // 人工停轮不必等这个界。
 
-/** 从轮载体**尾部**取派生看门狗要的两个量（⛔ 不整文件读：生产载体实测 10.9MB 且只增不减）。
+/** 从轮载体**尾部**取派生看门狗要的三个量（⛔ 不整文件读：生产载体实测 10.9MB 且只增不减）。
+ *
+ *  三个量 = 跑完的轮的实测成本 / 撞界轮的实测成本 / 最新实测判据条数——「两个量都取到」的停止条件
+ *  仍是「跑完的成本 + 判据条数」（撞界读数缺席是**合法**的一支：它只说明还没有轮撞过界）。
  *
  *  窗口从 `TAIL_WINDOW_BYTES` 起按块翻倍（复用 `readTailRecords` 这个既有原语，⛔ 不另写读取器），
  *  直到「两个量都取到」/ 读到文件头 / 到 `TAIL_WINDOW_MAX_BYTES`——于是取样量由窗口决定，而不是由
@@ -5485,13 +5497,16 @@ export const META_CONTROL_STATE_REL = path.join(".quay", "meta-control.json");
 export function measureMetaRoundCosts(root: string, opts: { carrierRel?: string } = {}): {
   state: "read" | "unreadable";
   reason?: string;
-  /** 已写下的轮里实测到的整轮墙钟（ms，载体顺序；被看门狗杀掉/被停机截断的轮没有这个读数 ⇒ 不在其中）。 */
+  /** 已写下的轮里实测到的整轮墙钟（ms，载体顺序；**跑完的**轮才有这个读数）。 */
   measuredCostsMs: number[];
+  /** 被调用方看门狗**杀掉**的那几轮的整轮墙钟（ms）。⚠️ 这些读数**等于当时的界**（轮跑到界才被杀）⇒
+   *  它们不是「这一轮正常的成本」，而是「当时的界太小」的证据。载体上没有这一类记录 ⇒ `[]`。 */
+  boundHitCostsMs: number[];
   /** 最新一条带 `criterionCount` 的轮记录里的条数（= 机械相位要串行跑的判据数）；null = 载体里没有。 */
   criterionCount: number | null;
 } {
   const file = path.join(root, opts.carrierRel ?? ROUND_CARRIER_REL);
-  const empty = { measuredCostsMs: [] as number[], criterionCount: null };
+  const empty = { measuredCostsMs: [] as number[], boundHitCostsMs: [] as number[], criterionCount: null };
   try {
     fs.statSync(file);
   } catch (e) {
@@ -5505,24 +5520,31 @@ export function measureMetaRoundCosts(root: string, opts: { carrierRel?: string 
     const r = readTailRecords(file, windowMs);
     if (r.state !== "read") return { state: "unreadable", reason: r.reason ?? "unreadable", ...empty };
     const measuredCostsMs: number[] = [];
+    const boundHitCostsMs: number[] = [];
     for (const row of r.records) {
-      const d = measuredRoundCostOf(row.rec);
-      if (d !== null) measuredCostsMs.push(d);
+      const c = roundCostOf(row.rec);
+      if (c === null) continue;
+      if (c.boundHit) boundHitCostsMs.push(c.durationMs); else measuredCostsMs.push(c.durationMs);
     }
     let criterionCount: number | null = null;
     for (let i = r.records.length - 1; i >= 0 && criterionCount === null; i--) {
       criterionCount = criterionCountOf(r.records[i].rec);
     }
     if (r.complete || windowMs >= TAIL_WINDOW_MAX_BYTES || (measuredCostsMs.length > 0 && criterionCount !== null)) {
-      return { state: "read", measuredCostsMs, criterionCount };
+      return { state: "read", measuredCostsMs, boundHitCostsMs, criterionCount };
     }
     windowMs = Math.min(windowMs * 2, TAIL_WINDOW_MAX_BYTES);
   }
 }
 
-/** 一条轮记录里的实测墙钟（`facts[].value.durationMs`，由 `runMetaRound` 盖入）。⛔ 读不出 ⇒ null
- *  （「这一轮没有这个读数」与「这一轮耗时 0」不同形）。 */
-function measuredRoundCostOf(rec: Record<string, unknown>): number | null {
+/** 一条轮记录的**成本读数**：`facts[].value.durationMs`（跑完的轮由 `runMetaRound` 盖入；被调用方放弃的
+ *  轮由 `runRoutineWithWatchdog` 的放弃存根盖入 —— 见 `quality-gate-driver.ts` 的 `startedAtMs`）。
+ *
+ *  `boundHit` 是**判别式**（⛔ 不嗅 reason 文本，硬规则 2）：`value.observed === false` 或
+ *  `value.abandoned === true` 或 `value.stopped_mid_round === true` ⇒ 这一轮**没跑完**，它的
+ *  `durationMs` 因此是「跑到界/停机才停下的墙钟」，而不是「这一轮本来要多久」。
+ *  ⛔ 读不出 ⇒ null（「这一轮没有这个读数」与「这一轮耗时 0」不同形）。 */
+function roundCostOf(rec: Record<string, unknown>): { durationMs: number; boundHit: boolean } | null {
   const facts = rec.facts;
   if (!Array.isArray(facts)) return null;
   for (const f of facts) {
@@ -5530,7 +5552,10 @@ function measuredRoundCostOf(rec: Record<string, unknown>): number | null {
     const v = (f as Record<string, unknown>).value;
     if (v === null || typeof v !== "object" || Array.isArray(v)) continue;
     const d = (v as Record<string, unknown>).durationMs;
-    if (typeof d === "number" && Number.isFinite(d) && d > 0) return d;
+    if (!(typeof d === "number" && Number.isFinite(d) && d > 0)) continue;
+    const o = v as Record<string, unknown>;
+    const boundHit = o.observed === false || o.abandoned === true || o.stopped_mid_round === true;
+    return { durationMs: d, boundHit };
   }
   return null;
 }
@@ -5552,7 +5577,7 @@ function criterionCountOf(rec: Record<string, unknown>): number | null {
 /** 派生结果的**逐项读数**（不只是那个数）：`watchdogMs` 取了哪一项，必须当场可查——否则
  *  「界被某个意外输入抬高」与「界本来就这么大」在轮记录上同形（硬规则 3b）。 */
 export interface MetaRoundBudget {
-  /** 本轮生效的界（= max(下面三项)）。 */
+  /** 本轮生效的界（= max(下面各项)）。 */
   watchdogMs: number;
   /** 安全缺省（下界）。 */
   defaultMs: number;
@@ -5562,15 +5587,32 @@ export interface MetaRoundBudget {
   perCriterionMs: number;
   /** 声明预算 = criterionCount × perCriterionMs。 */
   declaredCriteriaBudgetMs: number;
-  /** 已完成轮的实测墙钟最大值（没有实测 ⇒ 0）。 */
+  /** **跑完的**轮的实测墙钟最大值（没有实测 ⇒ 0）。 */
   measuredRoundCostMs: number;
+  /** 撞界轮（被调用方放弃的轮）的实测墙钟最大值（没有 ⇒ 0）。⚠️ 它**等于当时的界**，是「界太小」的证据。 */
+  boundHitCostMs: number;
+  /** 撞界证据的升界项 = `BOUND_HIT_ESCALATION_FACTOR × boundHitCostMs`。 */
+  escalatedBoundHitMs: number;
 }
 
-/** **纯函数**：由「本轮声明预算 + 已完成轮的实测成本」导出本轮的看门狗界。
+/** 撞界一轮后，下一轮的界至少抬到「它死时那一点工时」的几倍。
+ *
+ *  WHY 是**倍数**而不是把撞界成本直接当界：撞界轮的 `durationMs` ≈ 旧界本身 ⇒ 若下一轮仍取
+ *  `max(…, 旧界)`，界就落在一个**不动点**上（下一轮还在同一个位置被杀，永远不前进，且每一轮都白烧
+ *  一个界的时间）。倍数让「一个合法但更慢的轮」在对数轮数内被容纳：撞界 ⇒ 界翻倍 ⇒ … ⇒ 某一轮跑完，
+ *  此后界由**跑完的**轮的成本决定（那些轮没有截断）。
+ *
+ *  ⛔ 这不是一个调优阈值：它只是「每一轮撞界后界至少翻倍」这条**收敛性**要求的最小整数；换成 3 只是
+ *  更快收敛但更长的死轮发现时延，取 2 是两者之间不坏的选择。 */
+export const BOUND_HIT_ESCALATION_FACTOR = 2;
+
+/** **纯函数**：由「本轮声明预算 + 已完成轮的实测成本 + 撞界轮的实测成本」导出本轮的看门狗界。
  *  ⛔ 无 I/O、无环境读取（除了 `perCriterionMs` 缺省时那条既有派生式），故判据可以在毫秒级把每一臂
  *  都摆出来。 */
 export function deriveMetaRoundBudget(input: {
   measuredCostsMs?: ReadonlyArray<unknown>;
+  /** 撞界轮（被调用方放弃）的实测墙钟——见 `MetaRoundBudget.boundHitCostMs`。 */
+  boundHitCostsMs?: ReadonlyArray<unknown>;
   criterionCount?: unknown;
   /** 测试缝：覆盖单条判据的期限（缺省 = `goalDriverChildTimeoutMs(undefined, "gate")`）。 */
   perCriterionMs?: number;
@@ -5585,13 +5627,17 @@ export function deriveMetaRoundBudget(input: {
     : null;
   const declaredCriteriaBudgetMs = criterionCount === null ? 0 : criterionCount * perCriterionMs;
   const measuredRoundCostMs = Math.max(0, ...(input.measuredCostsMs ?? []).filter(pos));
+  const boundHitCostMs = Math.max(0, ...(input.boundHitCostsMs ?? []).filter(pos));
+  const escalatedBoundHitMs = boundHitCostMs * BOUND_HIT_ESCALATION_FACTOR;
   return {
-    watchdogMs: Math.round(Math.max(defaultMs, declaredCriteriaBudgetMs, measuredRoundCostMs)),
+    watchdogMs: Math.round(Math.max(defaultMs, declaredCriteriaBudgetMs, measuredRoundCostMs, escalatedBoundHitMs)),
     defaultMs,
     criterionCount,
     perCriterionMs,
     declaredCriteriaBudgetMs,
     measuredRoundCostMs,
+    boundHitCostMs,
+    escalatedBoundHitMs,
   };
 }
 
