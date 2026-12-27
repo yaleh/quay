@@ -91,7 +91,7 @@ out AC-1042 superseded  AC-1058 superseded  AC-1061 draft
 **选择 (a') 窄口径。**
 
 - **GOAL-926 的 AC 集合 = `AC-1033..AC-1041` + `AC-1067`**（共 10 条）。AC-1067 保留，因为它的题目就是 GOAL-926 自己的退出条件（exit-named AC 离开 draft + 载体在 canonical 可解析），不是通用 goal 机制判据。
-- 8 条通用机制 AC（`AC-1043 / AC-1044 / AC-1047 / AC-1051 / AC-1060 / AC-1063 / AC-1073 / AC-1077`）改挂到一个「goal 机制」Goal：若 goal store 要求 criterion 必须有 `goal`，则先核 `GOAL-930` 空闲并新建「goal 机制判据」Goal 后改挂；若 ABI 允许无 `goal`，则去掉 `goal:` 字段并标为常设判据。两种都不得再计入 GOAL-926 的在域集合。
+- 8 条通用机制 AC（`AC-1043 / AC-1044 / AC-1047 / AC-1051 / AC-1060 / AC-1063 / AC-1073 / AC-1077`）改挂到一个「goal 机制」Goal：若 goal store 要求 criterion 必须有 `goal`，则先核 `GOAL-930` 空闲并新建「goal 机制判据」Goal 后改挂（若 `GOAL-930` 已被占用，改用下一个空闲 `GOAL-<n>` 并记录）；若 ABI 允许无 `goal`，则去掉 `goal:` 字段并标为常设判据。两种都不得再计入 GOAL-926 的在域集合。
 - 九条交付 AC、`AC-1041` 的七族 `expect`、`AC-1067` 的 `criterion`/`expect`、GOAL-926 的 `## 退出条件` 全部零改动；`AC-1052` 等其它 Goal 不碰。
 - ⛔ 本轮不合并 `goal/GOAL-926` 到 develop（用户 2026-12-27 明示 GOAL-926 暂不合并）；本任务只改 `goals/` 的 `goal:` 归属与 `## 范围` 文本，落点在 develop。
 
@@ -99,7 +99,7 @@ out AC-1042 superseded  AC-1058 superseded  AC-1061 draft
 
 - [ ] AC1｜范围节逐字含 (a') 的 AC 集合，且**只**动范围节：`node packages/quay/bin/quay.js goal show GOAL-926 --json` 的 `body` 含「本 Goal 的 AC 集合 = AC-1033..AC-1041 + AC-1067」与 8 条通用机制 id 列表；`git diff -- goals/GOAL-926-*.md` 逐行只在 `## 范围` 段内，`## 退出条件` 段改前/改后 sha256 相等。任一假 ⇒ exit 1。贴命令、diff 与两段 sha256。
 - [ ] AC2｜在域集合 = 10（正臂）+ 能取假（负控制）：`node -e` 读全 store，按 `inScopeAcsOf` 口径（`goal==='GOAL-926' && status ∈ {active,achieved,needs-human}`）打印 id 列表 ⇒ 恰 10 条，且 = `AC-1033..AC-1041` ∪ `{AC-1067}`；负控制：`git init` 夹具里把一条通用机制 AC（如 AC-1051）的 `goal:` 写回 GOAL-926 ⇒ 同一读数 11 条。两次读数与夹具内容摘要贴出，⛔ 只贴「10」不贴负控制。
-- [ ] AC3｜8 条通用机制离开本 Goal 而自身零改动：`AC-1043 / AC-1044 / AC-1047 / AC-1051 / AC-1060 / AC-1063 / AC-1073 / AC-1077` 的 `goal:` 不再是 GOAL-926（改挂 GOAL-930，或按 ABI 去掉 `goal:` 并标为常设判据）；逐条贴改后 `goal show <id>` 的 `goal` 字段；`git diff -U0 -- goals/AC-1043* … AC-1077*` 的 `^[+-]` 行只含 `goal:` 一行/文件；8 条的 `status`/`criterion`/`expect` 改前改后 sha256 逐条相等。若新建 GOAL-930，先贴 `ls goals/GOAL-930-*` 为空与 goal write 的 id，并把该文件加入本任务 `Touches`（经 task_write）再写入。
+- [ ] AC3｜8 条通用机制离开本 Goal 而自身零改动：`AC-1043 / AC-1044 / AC-1047 / AC-1051 / AC-1060 / AC-1063 / AC-1073 / AC-1077` 的 `goal:` 不再是 GOAL-926（改挂 GOAL-930，或按 ABI 去掉 `goal:` 并标为常设判据）；逐条贴改后 `goal show <id>` 的 `goal` 字段；`git diff -U0 -- goals/AC-1043* … AC-1077*` 的 `^[+-]` 行只含 `goal:` 一行/文件；8 条的 `status`/`criterion`/`expect` 改前改后 sha256 逐条相等。若新建 GOAL-930（或下一个空闲 GOAL id），先贴 `ls goals/GOAL-<n>-*` 为空与 goal write 的 id，并把该文件加入本任务 `Touches`（经 task_write）再写入。
 - [ ] AC4｜达成计算与机制判据解耦（A/B/C 三臂，直接调 `goalAchievedFromRecords`）：A = 8 条仍挂 + 九条交付全 achieved + AC-1067 未 achieved ⇒ **false**（AC-1051 active 也会让它 false）；B = 8 条改挂 + 九条交付全 achieved + AC-1067 achieved ⇒ **true**；C = 8 条改挂 + 九条交付里留一条 active ⇒ **false**。三臂读数逐条贴出；若 B 不是 true 或 A 不是 false ⇒ 说明解耦没发生 ⇒ exit 1。⛔ 不把 AC-1067 的 active 当成「解耦失败」——它属于本 Goal 的 10 条集合。
 - [ ] AC5｜未改交付：`git diff --name-only -- goals/AC-1033* … AC-1041*` 为空；`goal show AC-1041 --json` 的 `expect` 七族清单 sha256 改前改后相等；`git diff -- goals/GOAL-926-*.md | grep -c '^[-+]AC-1033'` = 0（退出条件首句逐字未动）。贴三条读数。
 
@@ -120,6 +120,6 @@ out AC-1042 superseded  AC-1058 superseded  AC-1061 draft
 - goals/AC-1077-a-draft-goal-that-decides-an-active-goal-must-carry-a-durabl.md
 - tasks/gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs.md
 
-若新建 `GOAL-930`，执行者必须先经 `task_write` 把 `goals/GOAL-930-*.md` 加入本 `Touches`，再写入。
+若新建 `GOAL-930`（或下一个空闲 GOAL id），执行者必须先经 `task_write` 把 `goals/GOAL-<n>-*.md` 加入本 `Touches`，再写入。
 
 - 该轴仍暗,理由:本任务只改 `goals/` 的归属与范围文本，不改 `packages/`/`plugin/` 代码，不产生 L_D/L_G 结构读数。
