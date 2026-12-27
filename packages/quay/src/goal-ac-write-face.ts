@@ -1,10 +1,16 @@
 // quay Core: goal-ac-write-face — the ONE implementation of the `goal_ac` WRITE-FACE rules.
-// It carries two of them, both read by `store.ts write()` on its creation branch:
+// It carries three of them, all read by `store.ts write()` on its creation branch:
 //   · AC-190 (goals/AC-190-task-ac.md): a NEW `delivery-critical` task must declare a non-empty
 //     top-level `goal_ac`, because the label asserts a LONG-TERM guarantee only the goal layer backs.
 //   · AC-1001 (goals/AC-1001-…): a queued (todo/ready, unparked) task whose TITLE names an ACTIVE
 //     goal AC must declare that AC — derived when unambiguous, refused when the title names ≥2 (the
 //     AC→task ownership reading must never say "absent" while the work is queued).
+//   · AC-1075 (goals/AC-1075-…): the SAME judgment over a WIDER scope — the in-scope AC set is
+//     {active, achieved} ACs of an ACTIVE goal, the judged task statuses are {todo, ready,
+//     needs-human}, and `**PARKED**` is NOT an exemption. AC-1001's scope structurally exempted the
+//     "a human holds the carrier" shape, so an achieved AC whose only carrier is a needs-human task
+//     still read as "nobody owns this AC". Both scopes are values of ONE judge (`AC1001_SCOPE` /
+//     `AC1075_SCOPE`) so the two rules cannot drift; the store runs the wider one.
 // See each rule's own section below for its defect history.
 //
 // WHY THIS MODULE EXISTS (tasks/gap-ac190-write-face-rule-unreachable-under-no-verify, 2026-09-14 —
@@ -266,7 +272,7 @@ const AC_STATUS_LINE_RE = /^status:[ \t]*([a-z-]+)/m;
 /** The criterion's title reading: every distinct `AC-<n>` token in the title. */
 const AC_ID_TOKEN_RE = /AC-[0-9]+/g;
 
-/** The statuses the criterion judges — "queued": still in the pool, no worker serving it. */
+/** The statuses AC-1001 judges — "queued": still in the pool, no worker serving it. */
 const QUEUED_STATUSES: ReadonlySet<string> = new Set(["todo", "ready"]);
 
 /**
@@ -312,14 +318,145 @@ export function activeAcIds(goalDir: string | null | undefined): {
   return { evaluated: true, ids: [...ids], unreadable };
 }
 
+// ── AC-1075 write face: the SAME judgment over a WIDER scope ───────────────────────────────────────
+//
+// (tasks/gap-ac1075-goal-ac-write-face-scope-achieved-needs-human — AC-1075's criterion.) AC-1001's
+// scope is structurally blind to the shape it was filed to remove, one layer out: its in-scope AC set
+// is `status === "active"` only, its judged task statuses are {todo, ready}, and a `**PARKED**` body
+// exempts the task. So an ACHIEVED AC whose only carrier is a `needs-human` (human-held, PARKED) task
+// reads as "nobody owns this AC" — the very reading AC-1001 exists to prevent. Measured on the goal
+// layer 2026-12-27: 3 carriers of exactly that shape (all filed BEFORE the rule landed), and the
+// criterion that names them exits 1.
+//
+// ⛔ NOT a second judge: the predicate stays the one in `judgeGoalAcOnCreate`; what AC-1075 adds is a
+// SCOPE VALUE (`AC1075_SCOPE`) plus a WIDER reading of the in-scope AC set (`acInScopeIds`). The two
+// rules cannot drift because there is one judge and two scope constants.
+//
+// THE READING IS THE CRITERION'S OWN, reproduced here (goals/AC-1075-…):
+//   in scope  = AC whose `status ∈ {active, achieved}` ∧ whose `goal:` names a `status: active` GOAL.
+//   ⛔ A missing GOAL carrier / a non-active GOAL puts the AC OUT of scope — the criterion's `goals`
+//   map simply has no entry for it, i.e. "not in the set", NOT "unreadable" (硬规则 3b's other
+//   direction: don't manufacture a not-evaluated state the criterion itself doesn't have).
+//   What IS not-evaluated: the carrier DIRECTORY being unreadable (`evaluated:false`), and a single
+//   carrier file that cannot be read or yields no `id` (`unreadable` — reported, never silently
+//   folded into "not in scope").
+
+/** The goal-layer GOAL carriers the active-goal reading walks. */
+const GOAL_CARRIER_FILE_RE = /^GOAL-.*[.]md$/;
+
+/** The criterion's GOAL readings: `^id:[ \t]*(GOAL-[0-9]+)` ∧ `^status:[ \t]*([a-z-]+)`. */
+const GOAL_ID_LINE_RE = /^id:[ \t]*(GOAL-[0-9]+)/m;
+const GOAL_STATUS_LINE_RE = /^status:[ \t]*([a-z-]+)/m;
+
+/** The AC's owning-GOAL reading: the criterion's `f(fm,"goal")` on an `AC-*` carrier. */
+const AC_GOAL_LINE_RE = /^goal:[ \t]*(GOAL-[0-9]+)/m;
+
+/** The AC statuses AC-1075 puts in scope — an `achieved` AC still needs an owner. */
+const AC1075_AC_STATUSES: ReadonlySet<string> = new Set(["active", "achieved"]);
+
+/** The task statuses AC-1075 judges — queued PLUS human-held (`needs-human`). */
+const AC1075_TASK_STATUSES: ReadonlySet<string> = new Set(["todo", "ready", "needs-human"]);
+
+/**
+ * The IN-SCOPE goal-AC set of a workspace's goal layer, read exactly as `goal gate AC-1075` reads it
+ * (AC status ∈ {active, achieved} ∧ the AC's GOAL is `active`). Three states, never two:
+ *
+ *   `evaluated:false` — the carrier DIRECTORY could not be read (missing / unreadable). ⛔ NOT the
+ *                       same value as "there are no in-scope ACs" (硬规则 3b).
+ *   `unreadable`      — carrier files that could not be read or carry no `id` line. The rest of the
+ *                       set is still a real reading; these are REPORTED rather than silently treated
+ *                       as "not in scope".
+ *   `ids`             — the in-scope ids. An AC whose GOAL carrier is missing or is not `active` is
+ *                       NOT here — that is the criterion's own "not in the set" (not `unreadable`).
+ */
+export function acInScopeIds(goalDir: string | null | undefined): {
+  evaluated: boolean;
+  ids: string[];
+  unreadable: string[];
+} {
+  if (!goalDir) return { evaluated: false, ids: [], unreadable: [] };
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(goalDir);
+  } catch {
+    return { evaluated: false, ids: [], unreadable: [] };
+  }
+  const unreadable: string[] = [];
+  const readCarrier = (f: string): string | null => {
+    try {
+      return fs.readFileSync(path.join(goalDir, f), "utf8");
+    } catch {
+      unreadable.push(f);
+      return null;
+    }
+  };
+  // Sorted so the reading (and the id list a refusal names) is deterministic across filesystems.
+  const sorted = [...entries].sort();
+  // Pass 1 — the ACTIVE GOAL set (the criterion's `activeGoals`).
+  const activeGoals = new Set<string>();
+  for (const f of sorted.filter((e) => GOAL_CARRIER_FILE_RE.test(e))) {
+    const text = readCarrier(f);
+    if (text === null) continue;
+    const id = (text.match(GOAL_ID_LINE_RE) || [])[1];
+    if (!id) {
+      unreadable.push(f);
+      continue;
+    }
+    if ((text.match(GOAL_STATUS_LINE_RE) || [])[1] === "active") activeGoals.add(id);
+  }
+  // Pass 2 — the ACs that are in scope, i.e. the criterion's `inScope` predicate.
+  const ids = new Set<string>();
+  for (const f of sorted.filter((e) => AC_CARRIER_FILE_RE.test(e))) {
+    const text = readCarrier(f);
+    if (text === null) continue;
+    const id = (text.match(AC_ID_LINE_RE) || [])[1];
+    if (!id) {
+      unreadable.push(f);
+      continue;
+    }
+    const status = (text.match(AC_STATUS_LINE_RE) || [])[1];
+    if (!AC1075_AC_STATUSES.has(status ?? "")) continue;
+    const goal = (text.match(AC_GOAL_LINE_RE) || [])[1];
+    // GOAL missing from the map ⇒ out of scope, exactly as the criterion reads it.
+    if (!goal || !activeGoals.has(goal)) continue;
+    ids.add(id);
+  }
+  return { evaluated: true, ids: [...ids], unreadable };
+}
+
+// ── the two SCOPE VALUES of the one judge ─────────────────────────────────────────────────────────
+
+/** The axes on which AC-1001 and AC-1075 differ — the judgment itself is shared. */
+export interface GoalAcWriteScope {
+  /** task statuses in which a missing `goal_ac` is a violation. */
+  statuses: ReadonlySet<string>;
+  /** whether a body-level `**PARKED**` line exempts the task (AC-1001 says yes, AC-1075 says no). */
+  exemptParked: boolean;
+}
+
+/** AC-1001's scope — byte-for-byte the semantics this module had before AC-1075 existed. */
+export const AC1001_SCOPE: GoalAcWriteScope = { statuses: QUEUED_STATUSES, exemptParked: true };
+
+/** AC-1075's scope — queued PLUS human-held, and PARKED is not an exemption. */
+export const AC1075_SCOPE: GoalAcWriteScope = { statuses: AC1075_TASK_STATUSES, exemptParked: false };
+
+/**
+ * The judge's second argument: a scope value plus the caller's in-scope AC reading. `acIds: null`
+ * means the reading was NOT evaluated (⛔ a distinguishable value, not "no ACs in scope").
+ */
+export interface GoalAcJudgeOptions extends GoalAcWriteScope {
+  acIds: readonly string[] | null;
+}
+
 /** A task candidate at the AC-1001 write face: the content a CREATION is about to serialize. */
 export interface GoalAcCreateCandidate {
   title?: unknown;
   status?: unknown;
   body?: unknown;
   goal_ac?: unknown;
-  /** the workspace's ACTIVE goal-AC ids; `null` = the ACTIVE set could not be evaluated. */
-  activeAcs: readonly string[] | null;
+  /** the workspace's in-scope goal-AC ids for AC-1001's reading; `null` = not evaluated.
+   *  (The one caller that wants AC-1075's reading passes `acIds` in the SCOPE argument instead.) */
+  activeAcs?: readonly string[] | null;
 }
 
 export interface GoalAcOnCreateVerdict {
@@ -331,49 +468,60 @@ export interface GoalAcOnCreateVerdict {
 }
 
 /**
- * AC-1001 at the write face — the criterion's predicate and nothing more (⛔ neither stricter nor
- * looser). Pure: every axis is supplied by the caller, so both values of each are directly testable.
+ * AC-1001 / AC-1075 at the write face — the criterion's predicate and nothing more (⛔ neither
+ * stricter nor looser). Pure: every axis is supplied by the caller, so both values of each are
+ * directly testable.
  *
- *  1. queued (`todo`/`ready`) ∧ body has no `**PARKED**` line ∧ title names ACTIVE AC(s) ∧ no `goal_ac`:
- *       exactly ONE distinct ACTIVE id ⇒ `derive` (self-service, but never silent — the caller logs);
- *       TWO OR MORE                ⇒ `reject` (never guess — the same "0 or ≥2 is not a derivation"
- *                                     rule `goalAcFromEvidenceKey` already follows).
- *  2. everything else ⇒ `allow`, no field touched: title names only achieved/superseded ACs; status
- *     is not queued; body is PARKED; `goal_ac` already declared (never overwritten); the ACTIVE set
- *     was not evaluated (`null` — allowed with a distinguishable `why`, ⛔ not "no active AC").
+ *  1. in-scope status (AC-1001: `todo`/`ready`; AC-1075: `todo`/`ready`/`needs-human`) ∧ not PARKED
+ *     (when the scope exempts PARKED) ∧ title names in-scope AC(s) ∧ no `goal_ac`:
+ *       exactly ONE in-scope id ⇒ `derive` (self-service, but never silent — the caller logs);
+ *       TWO OR MORE             ⇒ `reject` (never guess — the same "0 or ≥2 is not a derivation"
+ *                                  rule `goalAcFromEvidenceKey` already follows).
+ *  2. everything else ⇒ `allow`, no field touched: title names only out-of-scope ACs; status is not
+ *     in this scope's set; body is PARKED **and this scope exempts it**; `goal_ac` already declared
+ *     (never overwritten); the in-scope AC set was not evaluated (`null` — allowed with a
+ *     distinguishable `why`, ⛔ not "no AC in scope").
+ *
+ * `scope` defaults to AC-1001's own scope with the candidate's `activeAcs` reading, so every
+ * pre-AC-1075 call site keeps its exact semantics; AC-1075's caller passes `{...AC1075_SCOPE,
+ * acIds}`. ⛔ One judge, two scope values — the alternative (a second copy of this function for the
+ * wider scope) is how the two readings would drift apart.
  */
-export function judgeGoalAcOnCreate(candidate: GoalAcCreateCandidate): GoalAcOnCreateVerdict {
+export function judgeGoalAcOnCreate(
+  candidate: GoalAcCreateCandidate,
+  scope: GoalAcJudgeOptions = { ...AC1001_SCOPE, acIds: candidate.activeAcs ?? null },
+): GoalAcOnCreateVerdict {
   if (hasGoalAc(candidate)) {
     return { action: "allow", goal_ac: String(candidate.goal_ac).trim(), why: "goal_ac is already declared — the write never overwrites what the author put there" };
   }
   const status = typeof candidate.status === "string" ? candidate.status : String(candidate.status ?? "");
-  if (!QUEUED_STATUSES.has(status)) {
-    return { action: "allow", why: `status "${status}" is not queued (todo/ready) — the ownership reading only asks this of work still in the pool` };
+  if (!scope.statuses.has(status)) {
+    return { action: "allow", why: `status "${status}" is not in this scope's judged statuses (${[...scope.statuses].join("/")}) — the ownership reading only asks this of work not yet being served` };
   }
   const body = typeof candidate.body === "string" ? candidate.body : "";
-  if (body.split("\n").some((l) => l.trim().startsWith("**PARKED**"))) {
-    return { action: "allow", why: "the body is PARKED — a parked task is not being served, so it cannot be read as its AC's live owner" };
+  if (scope.exemptParked && body.split("\n").some((l) => l.trim().startsWith("**PARKED**"))) {
+    return { action: "allow", why: "the body is PARKED and this scope exempts parked tasks — a parked task is not being served, so it cannot be read as its AC's live owner" };
   }
-  if (candidate.activeAcs === null) {
-    return { action: "allow", why: "not-evaluable: the ACTIVE goal-AC set could not be read, so nothing is asserted about this title (⛔ not the same as \"no active AC\")" };
+  if (scope.acIds === null) {
+    return { action: "allow", why: "not-evaluable: the in-scope goal-AC set could not be read, so nothing is asserted about this title (⛔ not the same as \"no in-scope AC\")" };
   }
-  const active = new Set(candidate.activeAcs.map(String));
+  const inScope = new Set(scope.acIds.map(String));
   const title = typeof candidate.title === "string" ? candidate.title : "";
-  const named = [...new Set(title.match(AC_ID_TOKEN_RE) ?? [])].filter((id) => active.has(id));
+  const named = [...new Set(title.match(AC_ID_TOKEN_RE) ?? [])].filter((id) => inScope.has(id));
   if (named.length === 0) {
-    return { action: "allow", why: "the title names no ACTIVE goal AC" };
+    return { action: "allow", why: "the title names no in-scope goal AC" };
   }
   if (named.length === 1) {
     return {
       action: "derive",
       goal_ac: named[0],
-      why: `the title names exactly one ACTIVE goal AC (${named[0]}) and no goal_ac was declared`,
+      why: `the title names exactly one in-scope goal AC (${named[0]}) and no goal_ac was declared`,
     };
   }
   return {
     action: "reject",
     why:
-      `its title names ${named.length} different ACTIVE goal ACs (${named.join(", ")}) but declares no ` +
+      `its title names ${named.length} different in-scope goal ACs (${named.join(", ")}) but declares no ` +
       `top-level \`goal_ac\`. AC ownership must be unambiguous: a task may claim exactly ONE AC, and ` +
       `this judgment never guesses between them (0 or ≥2 is not a derivation). Fix: pass an explicit ` +
       `\`goal_ac: AC-<n>\` naming the ONE AC this task serves (via \`task_write\`'s goal_ac field or ` +

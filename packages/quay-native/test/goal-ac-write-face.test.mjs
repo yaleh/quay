@@ -34,10 +34,12 @@ import { createStore } from "../src/store.ts";
 import { QUAY_NATIVE_CLI } from "../../quay/test/helpers/cli-entry.mjs";
 import { parseFrontmatterCompletely } from "../../quay/src/task-parsing.ts";
 import {
+  AC1075_SCOPE,
   ACTIVATION_LINE_ISO,
   DELIVERY_CRITICAL_LABEL,
   GOAL_CARRIER_DIR_NAME,
   INJECTED_UNBACKED_ID,
+  acInScopeIds,
   activationLineMs,
   activeAcIds,
   goalCarrierHasRecords,
@@ -410,10 +412,20 @@ test("AC2 — --inject-unbacked-fixture STILL exits non-zero (the criterion was 
 // created the empty link. These cases go through the REAL write path (`store.write()`), because a
 // bare call of the pure function proves "can derive", not "did derive" (硬规则 4 推论三).
 
-/** A workspace whose goal layer carries the given ACTIVE ACs, on top of makeWorkspace's own goal layer
- *  (goalCarrierHasRecords must be TRUE for the judgment's enable condition to hold). */
-function makeWorkspaceWithAcs(acs) {
+/** A workspace whose goal layer carries the given ACs, on top of makeWorkspace's own goal layer
+ *  (goalCarrierHasRecords must be TRUE for the judgment's enable condition to hold).
+ *
+ *  AC-1075 WIDENED THIS FIXTURE: the write face's in-scope reading is now "AC of an ACTIVE goal", so a
+ *  fixture that writes AC files alone no longer describes a judgement-reachable workspace — every AC
+ *  would fall out of scope for want of its GOAL carrier, and "no derivation happened" would be a
+ *  vacuous reading of a switched-off rule (硬规则 4). So the fixture writes the GOAL carrier too, and
+ *  `goalStatus` lets each arm drive that axis to BOTH values. */
+function makeWorkspaceWithAcs(acs, { goalStatus = "active" } = {}) {
   const ws = makeWorkspace("records");
+  fs.writeFileSync(
+    path.join(ws.goalDir, "GOAL-1-fixture.md"),
+    `---\nid: GOAL-1\ntitle: fixture GOAL\nstatus: ${goalStatus}\n---\nbody\n`,
+  );
   for (const [id, status] of acs) {
     fs.writeFileSync(
       path.join(ws.goalDir, `${id}-fixture.md`),
@@ -492,14 +504,31 @@ test("AC-1001-5 — the remaining axes take BOTH values through the same write p
   assert.ok(!done?.goal_ac, "status done ⇒ not queued ⇒ allow, no derivation");
   assert.doesNotMatch(fs.readFileSync(taskFile(ws, "gap-done-names"), "utf8"), /^goal_ac:/m);
 
-  // PARKED body: the same title/status that would otherwise derive is allowed untouched.
+  // PARKED body: AC-1001's scope exempted it, **AC-1075 REPLACED THAT EXPECTATION** — the wider
+  // scope this write face now runs does NOT exempt PARKED (AC-1075's criterion judges a PARKED
+  // todo/ready task that names an in-scope AC exactly like an unparked one; a parked carrier that
+  // omits `goal_ac` is precisely the "a human holds it ⇒ nobody owns this AC" shape the criterion was
+  // filed to remove). ⛔ This is not a relaxation to get a suite green: the narrowing lives in
+  // `AC1001_SCOPE`, which is still exported and still takes the value false on this very arm — the
+  // assertion below records BOTH readings.
+  const parkedCand = { title: "AC-1004 x", status: "todo", body: "**PARKED** — 等人\r\n", goal_ac: null };
+  assert.equal(
+    judgeGoalAcOnCreate(parkedCand, { ...AC1075_SCOPE, acIds: ["AC-1004"] }).action,
+    "derive",
+    "AC-1075 scope: PARKED is NOT an exemption ⇒ the title still derives",
+  );
+  assert.equal(
+    judgeGoalAcOnCreate(parkedCand, { statuses: new Set(["todo", "ready"]), exemptParked: true, acIds: ["AC-1004"] }).action,
+    "allow",
+    "the PARKED exemption is a SCOPE axis, not a hard-coded branch: the AC-1001 shape still allows it — that is why replacing the expectation here had to be recorded, not silently relaxed",
+  );
   const parked = ws.store.write(
     "gap-parked-names",
     { title: "AC-1004 x", status: "todo", body: "**PARKED** — 等人\r\n" },
     { create: true },
   );
-  assert.ok(!parked?.goal_ac, "PARKED ⇒ allow, no derivation");
-  assert.doesNotMatch(fs.readFileSync(taskFile(ws, "gap-parked-names"), "utf8"), /^goal_ac:/m);
+  assert.equal(parked?.goal_ac, "AC-1004", "PARKED ⇒ STILL derives under the AC-1075 scope this write face runs");
+  assert.match(fs.readFileSync(taskFile(ws, "gap-parked-names"), "utf8"), /^goal_ac: AC-1004$/m, "…and the field is in the bytes");
 
   // id count 0: the title names only a NON-active (absent ⇒ not active) AC.
   const none = ws.store.write("gap-no-active-named", { title: "AC-998 old debt", status: "todo" }, { create: true });
@@ -539,4 +568,117 @@ test("AC-1001 — the ACTIVE-set reading keeps 'could not evaluate' distinguisha
   assert.equal(emptySet.action, "allow");
   assert.doesNotMatch(emptySet.why, /not-evaluable/, "an empty ACTIVE set must NOT borrow the not-evaluable wording");
 });
+
+// ── AC-1075 写入面：achieved AC × needs-human（人持有）载体不得读成「没人拥有这条 AC」──────────
+// (tasks/gap-ac1075-goal-ac-write-face-scope-achieved-needs-human). AC-1001's scope — {active} ACs,
+// {todo, ready} tasks, PARKED exempt — was structurally blind to the "a person holds the carrier"
+// shape, so an ACHIEVED AC whose only carrier is a needs-human task still read as unowned. The
+// criterion that measures it exits 1 on 3 such carriers (filed before the rule landed; those are
+// amended through `task_write`, ⛔ not retro-fixed by a write-face judgment — which runs on CREATION).
+// Every case below goes through the REAL write path (`store.write()`), because the pure arm proving
+// "can derive" is not the same as "did derive" (硬规则 4 推论三).
+
+test("AC-1075-1 — a needs-human task naming an ACHIEVED AC of an ACTIVE goal gets goal_ac in the bytes AND in the committed blob", () => {
+  const ws = makeWorkspaceWithAcs([["AC-1072", "achieved"]]);
+  const written = ws.store.write(
+    "gap-human-held",
+    { title: "AC-1072 裁定走哪条", status: "needs-human" },
+    { create: true },
+  );
+  assert.equal(written?.goal_ac, "AC-1072", "the write face derives the ONE in-scope (achieved) AC");
+  const raw = fs.readFileSync(taskFile(ws, "gap-human-held"), "utf8");
+  assert.match(raw, /^goal_ac: AC-1072$/m, "the derived field is in the written bytes");
+  assert.match(raw, /^status: needs-human$/m, "the status is the one AC-1001's scope never judged");
+  assert.match(git(ws.root, "show", "HEAD:tasks/gap-human-held.md"), /^goal_ac: AC-1072$/m, "…and the commit carries it too");
+});
+
+test("AC-1075-2 — the SAME fixture with the GOAL not `active` does NOT derive (the AC is out of scope)", () => {
+  const ws = makeWorkspaceWithAcs([["AC-1072", "achieved"]], { goalStatus: "achieved" });
+  assert.equal(acInScopeIds(ws.goalDir).ids.includes("AC-1072"), false, "fixture precondition: a non-active GOAL puts its ACs out of scope");
+  const written = ws.store.write("gap-human-held-nogoal", { title: "AC-1072 裁定", status: "needs-human" }, { create: true });
+  assert.ok(!written?.goal_ac, "an AC of a non-active goal is not in scope ⇒ allow, no derivation");
+  assert.doesNotMatch(fs.readFileSync(taskFile(ws, "gap-human-held-nogoal"), "utf8"), /^goal_ac:/m);
+});
+
+test("AC-1075-3 — the SAME fixture with the AC `superseded` does NOT derive", () => {
+  const ws = makeWorkspaceWithAcs([["AC-1072", "superseded"]]);
+  assert.equal(acInScopeIds(ws.goalDir).ids.includes("AC-1072"), false, "fixture precondition: superseded is not an in-scope AC status");
+  const written = ws.store.write("gap-human-held-superseded", { title: "AC-1072 裁定", status: "needs-human" }, { create: true });
+  assert.ok(!written?.goal_ac, "superseded ⇒ out of scope ⇒ allow, no derivation");
+  assert.doesNotMatch(fs.readFileSync(taskFile(ws, "gap-human-held-superseded"), "utf8"), /^goal_ac:/m);
+});
+
+test("AC-1075-4 — a PARKED needs-human task STILL derives (⛔ PARKED is not an exemption in this scope)", () => {
+  const ws = makeWorkspaceWithAcs([["AC-1072", "achieved"]]);
+  const written = ws.store.write(
+    "gap-human-held-parked",
+    { title: "AC-1072 裁定", status: "needs-human", body: "**PARKED** — 等人裁定\r\n" },
+    { create: true },
+  );
+  assert.equal(written?.goal_ac, "AC-1072", "the human-held PARKED shape is exactly the one AC-1075 was filed for");
+  assert.match(fs.readFileSync(taskFile(ws, "gap-human-held-parked"), "utf8"), /^goal_ac: AC-1072$/m);
+});
+
+test("AC-1075-5 — flipping an EXISTING task to needs-human is never blocked and never gains a field (creation-only scope unchanged)", () => {
+  const ws = makeWorkspaceWithAcs([["AC-1072", "achieved"]]);
+  const file = taskFile(ws, "gap-stock-flip");
+  fs.writeFileSync(file, "---\nid: gap-stock-flip\ntitle: AC-1072 旧载体\nstatus: todo\n---\n\n## Proposal\n\ntext\n");
+  const flipped = ws.store.write("gap-stock-flip", { status: "needs-human" });
+  assert.equal(flipped?.status, "needs-human", "the escalation into needs-human must be allowed");
+  assert.ok(!flipped?.goal_ac, "a status flip must not invent a goal_ac");
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /^goal_ac:/m, "the existing bytes gain no field");
+});
+
+test("AC-1075-6 — a workspace with NO goal layer is still never blocked (both shapes, needs-human + achieved-AC title)", () => {
+  for (const shape of ["absent", "empty"]) {
+    const ws = makeWorkspace(shape);
+    const written = ws.store.write(`gap-3p-ac1075-${shape}`, { title: "AC-1072 裁定", status: "needs-human" }, { create: true });
+    assert.ok(written, `goal layer "${shape}" ⇒ the rule's premise does not hold and creating must succeed`);
+    assert.equal(fs.existsSync(taskFile(ws, `gap-3p-ac1075-${shape}`)), true);
+    assert.ok(!written?.goal_ac, "a third-party workspace gains no goal_ac it could not have meant");
+  }
+});
+
+test("AC-1075 — acInScopeIds keeps all three states distinguishable (in-scope / out-of-scope / not-evaluated)", () => {
+  const ws = makeWorkspaceWithAcs([
+    ["AC-2001", "active"],
+    ["AC-2002", "achieved"],
+    ["AC-2003", "superseded"],
+    ["AC-2004", "draft"],
+  ]);
+  const reading = acInScopeIds(ws.goalDir);
+  assert.equal(reading.evaluated, true, "the directory was readable");
+  assert.deepEqual(reading.ids, ["AC-1", "AC-2001", "AC-2002"], "active AND achieved ACs of an ACTIVE goal are in scope (AC-1 is the base fixture's own achieved AC under the same ACTIVE GOAL-1); superseded/draft are not");
+  assert.deepEqual(reading.unreadable, []);
+
+  // GOAL file missing ⇒ that AC is OUT of scope (the criterion's own "not in the set"), ⛔ not "unreadable"
+  fs.writeFileSync(
+    path.join(ws.goalDir, "AC-2005-fixture.md"),
+    "---\nid: AC-2005\ntitle: orphan\nstatus: achieved\nkind: criterion\ngoal: GOAL-404\n---\nbody\n",
+  );
+  const orphan = acInScopeIds(ws.goalDir);
+  assert.equal(orphan.ids.includes("AC-2005"), false, "an AC whose GOAL carrier is missing is not in scope");
+  assert.deepEqual(orphan.unreadable, [], "…and it is NOT reported as unreadable — the criterion does not have that state either");
+
+  // a carrier that cannot yield an id is REPORTED, and the rest of the set stays a real reading
+  fs.writeFileSync(path.join(ws.goalDir, "AC-broken1075-fixture.md"), "---\nstatus: achieved\n---\n");
+  const withBroken = acInScopeIds(ws.goalDir);
+  assert.deepEqual(withBroken.unreadable, ["AC-broken1075-fixture.md"], "the id-less carrier is enumerated, never silently folded out of scope");
+  assert.deepEqual(withBroken.ids, ["AC-1", "AC-2001", "AC-2002"], "the readable part of the set is still a real reading");
+
+  // missing directory ⇒ evaluated:false — ⛔ NOT the same value as "zero in-scope ACs"
+  const missing = acInScopeIds(path.join(ws.root, "no-goals-here"));
+  assert.equal(missing.evaluated, false, "an unreadable directory is not the zero reading");
+  assert.deepEqual(missing.ids, []);
+  assert.equal(acInScopeIds(null).evaluated, false, "no goal dir at all is likewise not-evaluated");
+
+  // …and the judge separates the two in its VERDICT, not just in a field nobody reads.
+  const notEvaluated = judgeGoalAcOnCreate({ title: "AC-2001 x", status: "needs-human", body: "", goal_ac: null }, { ...AC1075_SCOPE, acIds: null });
+  const emptySet = judgeGoalAcOnCreate({ title: "AC-2001 x", status: "needs-human", body: "", goal_ac: null }, { ...AC1075_SCOPE, acIds: [] });
+  assert.equal(notEvaluated.action, "allow");
+  assert.match(notEvaluated.why, /not-evaluable/, "an unreadable in-scope set says so");
+  assert.equal(emptySet.action, "allow");
+  assert.doesNotMatch(emptySet.why, /not-evaluable/, "an empty in-scope set must NOT borrow the not-evaluable wording");
+});
+
 

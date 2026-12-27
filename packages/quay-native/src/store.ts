@@ -54,15 +54,16 @@ import { commitStoreWrite, resolveCommitActor } from "../../quay/src/core/store-
 //   · `edgeKindFor` is the ONE lookup from a (from,to) pair to its declared role — never a guessed
 //     role; a pair the table does not declare yields `null`, which the contract allows.
 import { appendTaskStatusEvent, edgeKindFor, gitBlobSha, type TaskStatusEventActorKind } from "../../quay/src/domain/task-transition.ts";
-// AC-190 + AC-1001 write faces: both judgments live in the Core module next to store-commit.ts
+// AC-190 + AC-1001 + AC-1075 write faces: all judgments live in the Core module next to store-commit.ts
 // because the PREVIOUS home for such rules — the git `pre-commit` hook (precommit-guard.ts ③) — is
 // structurally unreachable for this store: `commitStoreWrite` commits with `--no-verify` by design
 // (store-commit.ts:13-15), and 370/400 of the last 400 `tasks/` commits are store-commit-shaped. The
 // writer's own path is here, so the rules are enforced here (硬规则 4 推论三: a judgment only the hand
 // path can reach proves nothing about the writer path).
 import {
+  AC1075_SCOPE,
   GOAL_CARRIER_DIR_NAME,
-  activeAcIds,
+  acInScopeIds,
   goalCarrierHasRecords,
   judgeGoalAcOnCreate,
   writeFaceRejectionOnCreate,
@@ -2048,33 +2049,45 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
         }
       }
       const finalBody = body !== undefined ? body : existingBody;
-      // ── AC-1001 write face (gap-goal-ac-title-link-unguarded-at-write-face) ──────────────────────
-      // A queued (`todo`/`ready`, unparked) task whose TITLE names an ACTIVE goal AC must declare that
-      // AC's `goal_ac`: `collectGoalAcTasks` reads AC→task ownership ONLY from that field, so the empty
-      // link makes the reading say "no producer exists" while the work is queued. The first fix derived
+      // ── AC-1001 / AC-1075 write face ────────────────────────────────────────────────────────────
+      // (AC-1001: gap-goal-ac-title-link-unguarded-at-write-face. AC-1075:
+      //  gap-ac1075-goal-ac-write-face-scope-achieved-needs-human.)
+      // A task whose TITLE names an in-scope goal AC must declare that AC's `goal_ac`:
+      // `collectGoalAcTasks` reads AC→task ownership ONLY from that field, so the empty link makes the
+      // reading say "no producer exists" while the work is queued or human-held. The first fix derived
       // the field on ONE producer's path (meta-driver autoDrive); this is the point every producer
       // (task_write / CLI / driver filing) passes.
+      //   SCOPE = AC-1075's (the wider one the criterion enforces): in-scope ACs are {active, achieved}
+      //   ACs of an ACTIVE goal, judged task statuses are {todo, ready, needs-human}, and a
+      //   `**PARKED**` body is NOT an exemption. AC-1001's narrower scope ({active} ACs, {todo, ready},
+      //   PARKED exempt) structurally could not see an achieved AC held by a human — that shape is
+      //   exactly what AC-1075's criterion failed on. The narrower scope stays available as a value
+      //   (`AC1001_SCOPE`) for readers of the older rule; ⛔ this is one judge with two scopes, not a
+      //   second judgment.
       //   ⛔ ORDER IS THE POINT: this judgment must sit BEFORE `serialize` below, because a `derive`
       //   verdict has to put the field INTO the bytes. AC-190's refusal further down deliberately sits
       //   AFTER the file write — it can only refuse. Copying that position here would report a
       //   derivation the record never carries.
       //   SCOPE = CREATION ONLY (`existingRaw === null`), the same grandfather semantics as AC-190:
-      //   flipping the status of an existing queued task must never be blocked (this store holds 115
-      //   stock tasks of exactly that shape).
+      //   flipping the status of an existing task must never be blocked (this store holds 115 stock
+      //   tasks of exactly that shape; AC-1075 measured 3 more that a status flip cannot retro-fix —
+      //   those are amended through `task_write`, not by this judgment).
       //   ENABLE CONDITION = the workspace actually HAS a goal layer (`goalCarrierHasRecords`); a
-      //   third-party workspace has no ACTIVE AC to point at, so the rule's premise does not hold
-      //   (硬规则 12's mirror). An unreadable ACTIVE set allows + logs — ⛔ never silently "no ACs".
+      //   third-party workspace has no in-scope AC to point at, so the rule's premise does not hold
+      //   (硬规则 12's mirror). An unreadable in-scope set allows + logs — ⛔ never silently "no ACs".
       const goalDir = path.join(path.dirname(tasksDir), GOAL_CARRIER_DIR_NAME);
       if (existingRaw === null) {
         const goalLayerInUse = goalCarrierHasRecords(goalDir);
-        const reading = goalLayerInUse ? activeAcIds(goalDir) : { evaluated: true, ids: [], unreadable: [] };
-        const verdict = judgeGoalAcOnCreate({
-          title: frontmatter.title,
-          status: frontmatter.status,
-          body: finalBody,
-          goal_ac: frontmatter.goal_ac,
-          activeAcs: reading.evaluated ? reading.ids : null,
-        });
+        const reading = goalLayerInUse ? acInScopeIds(goalDir) : { evaluated: true, ids: [], unreadable: [] };
+        const verdict = judgeGoalAcOnCreate(
+          {
+            title: frontmatter.title,
+            status: frontmatter.status,
+            body: finalBody,
+            goal_ac: frontmatter.goal_ac,
+          },
+          { ...AC1075_SCOPE, acIds: reading.evaluated ? reading.ids : null },
+        );
         if (verdict.action === "reject") {
           // Nothing has been written yet (serialize / writeFileSync are below), so this refusal has the
           // same zero-write property as the duplicate-id create guard above: no file, no commit, no
@@ -2086,12 +2099,12 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
           // Derivation is self-service, but never SILENT: the author's record is being amended on the
           // way in, so the amendment is reported (stderr — the write itself succeeds).
           console.error(
-            `quay-native store: task "${id}" names ACTIVE goal AC ${verdict.goal_ac} in its title but declared no \`goal_ac\` — DERIVED \`goal_ac: ${verdict.goal_ac}\` into the written record (AC-1001; declare it explicitly to make the link the author's own)`
+            `quay-native store: task "${id}" names in-scope goal AC ${verdict.goal_ac} in its title but declared no \`goal_ac\` — DERIVED \`goal_ac: ${verdict.goal_ac}\` into the written record (AC-1075; declare it explicitly to make the link the author's own)`
           );
         }
         if (!reading.evaluated) {
           console.error(
-            `quay-native store: task "${id}" — the workspace's ACTIVE goal-AC set could not be read, so the AC-1001 title→goal_ac judgment was NOT evaluated for this write (⛔ not the same as "no active AC")`
+            `quay-native store: task "${id}" — the workspace's in-scope goal-AC set could not be read, so the AC-1075 title→goal_ac judgment was NOT evaluated for this write (⛔ not the same as "no in-scope AC")`
           );
         }
       }
