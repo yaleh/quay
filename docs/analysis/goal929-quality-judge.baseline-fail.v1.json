@@ -1,0 +1,829 @@
+{
+  "schema": "quay.goal929-quality-judge.baseline/v1",
+  "id": "goal929-quality-judge/baseline-fail-v1",
+  "what": "A SLIM copy of the FAILING GOAL-929 quality-judge reading (decision: fail) taken BEFORE the successor extraction prompt was measured. `--check` diffs the current report against THIS file: every rubric threshold, every decision-policy field, the gated-population definition and the 189 frozen identities (with their sourceHashes) must be identical, so a green produced by moving a number, re-scoping the population or shrinking the set is refused instead of celebrated. Only PRE-REGISTERED TIGHTENINGS (instrumentRevisions entries with kind:'tightening') may be added. ⛔ This file is a BASELINE, not evidence that anything passed: its decision is `fail`.",
+  "whyItExists": "the task that made the criterion true (gap-model-batch-conservative-omission-close) is only allowed to turn green by CHANGING THE EXTRACTION. Without a committed copy of the failing reading, 'the rubric did not move' is a claim about a report that the same change regenerated — i.e. unfalsifiable (硬规则 4).",
+  "sourceReport": {
+    "path": "docs/analysis/goal929-quality-judge.json",
+    "schema": "quay.goal929-quality-judge/v1",
+    "generatedAt": "2026-12-27T12:36:09.445Z",
+    "corpus": {
+      "root": "/data/home/yale/work/quay",
+      "tasksDir": "/data/home/yale/work/quay/tasks",
+      "gitHead": "bf1c31bb370d398ba973e178f1c3a07184f773fe",
+      "scope": "ws:10c38a2802841a41",
+      "servedModel": "v4.1flash",
+      "promptSchema": "quay-task-semantic-extract-prompt/v1",
+      "extractionContract": "quay-section-extraction/v1",
+      "canonicalizationVersion": "quay-section-canonicalization/v1",
+      "tasks": 3862
+    },
+    "decision": {
+      "verdict": "fail",
+      "policy": "goal929-quality-judge/decision-policy-v1",
+      "reason": "CANDIDATE_ARM_FAILED: direct-conservative fails entityOmission.set, entityOmission.sectionCeiling",
+      "blockingArms": [
+        "direct-conservative"
+      ],
+      "findings": [
+        {
+          "arm": "direct-base",
+          "finding": "ARM_FAILED_CORRECTNESS_GATE: direct-base fails entityOmission.set, entityOmission.sectionCeiling — recorded so the decision is read with the comparison arm's defect in view; it does not block because direct-base is NOT the arm that would be deployed"
+        }
+      ]
+    },
+    "note": "the FULL failing report (all 189 rows x 3 arms) stays in git history; this baseline is the no-loosening anchor, not a second copy of it."
+  },
+  "candidateVariant": {
+    "id": "conservative-granularity/v1",
+    "promptNamespace": "quay-task-semantic-extract-prompt/v1+conservative-granularity/v1",
+    "prefixTextHash": "sha256:348cb0bc49c068ed27d7020fd1f4f686c9699ae18dde9677e4fa7416233ea8e6",
+    "prefixLines": [
+      "Granularity rules (apply in addition to the Rules above; each is a claim, not a summary):",
+      "- Preserve separate bullets/requirements as separate claims — one bullet is one claim even when neighbouring bullets concern the same file or symbol.",
+      "- Do not split one assertion's examples/qualifiers: keep them in the claim of the assertion they qualify.",
+      "- Enumerate named file paths/symbols/fields/methods/metrics/test filenames in `entities`, each exactly as written in the section."
+    ],
+    "note": "the exact text the failing reading is attributable to. v2's success supersedes it as a DEPLOYMENT candidate but never edits it."
+  },
+  "rubric": {
+    "id": "goal929-quality-judge/rubric-v1",
+    "fingerprint": "sha256:314fe89c8dbdb83dde9db3c195bbd8f9780929f4491a0eb43985286940f8d06c",
+    "thresholds": {
+      "entityGroundingReferenceCalibrationMin": 0.8,
+      "claimSupportReferenceCalibrationMin": 0.6,
+      "openQuestionAnchorReferenceCalibrationMin": 0.6,
+      "entityGroundingDropMax": 0.05,
+      "claimSupportDropMax": 0.1,
+      "openQuestionAnchorDropMax": 0.1,
+      "entityOmissionArmMax": 0.2,
+      "entityOmissionSectionMax": 0.6,
+      "emptyExtractionMax": 0,
+      "substantiveSectionMinChars": 400,
+      "claimTokenSupportRatio": 0.6,
+      "claimOmissionTokenSupportRatio": 0.6,
+      "minSections": 100
+    },
+    "decisionPolicy": {
+      "id": "goal929-quality-judge/decision-policy-v1",
+      "rule": "PASS requires: (a) all three arms carry one evaluated row per frozen section, (b) the instrument is calibrated on the reference arm, (c) the REFERENCE arm itself passes the correctness gate (a label source that fails is not usable as a label source), and (d) the ROLLOUT CANDIDATE passes. A failing COMPARISON arm does not block: GOAL-929 adopted the conservative prefix BECAUSE the base prompt is deficient, so requiring the discarded prompt to pass would make the adoption impossible to enact — its measured failure is recorded as a named finding instead.",
+      "rolloutCandidateArm": "direct-conservative",
+      "referenceArm": "claude-code"
+    },
+    "gatedPopulation": {
+      "entityOmission": {
+        "denominator": "the reference arm's SOURCE-GROUNDED entities (canonical keys that literally occur in the frozen section text)",
+        "population": "ALL entity kinds (path, symbol, id, prose, cjk-phrase) — NOT artifact-only",
+        "artifactOnly": "reported per section and per arm as a DIAGNOSTIC; never gated, never substituted",
+        "aggregation": "summed counts over the frozen set (not a mean of per-section rates)",
+        "perSectionCeilingAppliesTo": "every frozen section's own entityOmission.rate",
+        "referenceArmSelfOmission": "0 by construction — no instrument floor is possible for an omission measure"
+      },
+      "entityInflation": {
+        "numerator": "the arm's grounded entities on the frozen set",
+        "denominator": "the reference arm's grounded entities on the SAME frozen set",
+        "note": "a ratio between two counts of the same kind, so it is a measurement, not a tunable rate"
+      }
+    },
+    "measures": [
+      {
+        "id": "entityGrounding",
+        "kind": "grounding",
+        "gated": true,
+        "thresholds": [
+          "entityGroundingDropMax",
+          "entityGroundingReferenceCalibrationMin"
+        ]
+      },
+      {
+        "id": "entityOmission",
+        "kind": "omission",
+        "gated": true,
+        "thresholds": [
+          "entityOmissionArmMax",
+          "entityOmissionSectionMax"
+        ]
+      },
+      {
+        "id": "claimSupport",
+        "kind": "grounding",
+        "gated": true,
+        "thresholds": [
+          "claimSupportDropMax",
+          "claimSupportReferenceCalibrationMin"
+        ]
+      },
+      {
+        "id": "claimOmission",
+        "kind": "difference",
+        "gated": false,
+        "thresholds": []
+      },
+      {
+        "id": "openQuestionAnchor",
+        "kind": "grounding",
+        "gated": true,
+        "thresholds": [
+          "openQuestionAnchorDropMax",
+          "openQuestionAnchorReferenceCalibrationMin"
+        ]
+      },
+      {
+        "id": "emptyExtraction",
+        "kind": "degenerate",
+        "gated": true,
+        "thresholds": [
+          "emptyExtractionMax"
+        ]
+      }
+    ]
+  },
+  "sectionSet": {
+    "name": "goal929-qj-189-v1",
+    "count": 189,
+    "rule": "every section whose production (claude-code) extraction object is intact under servedModel=v4.1flash promptSchema=quay-task-semantic-extract-prompt/v1 extractionContract=quay-section-extraction/v1, substantive (>= 400 non-ws chars), sorted by identity, then every floor(k * 821/189)-th entry (even stride) — deterministic and spread across the corpus",
+    "identities": [
+      "ARCH-M103-001|dod#0|fp1:7d49245961957e39a1ea65fa5a84ec08fbad67f85376e6cdd80ed48ad136a6bd",
+      "ARCH-M93-002|dod#0|fp1:8c7dc248bc50112410d6618fae0636e37ad16487c15b3631fad737e17b4a3fd4",
+      "ARCH-M93-004|dod#0|fp1:ea458f08bac8102cd2ee9807ead5574e236f140bdcb1753aea9259d02deb8302",
+      "DIR-006|proposal#0|fp1:cd3b93aa361e6b6e32f969d0c5d669d7fa3dee12fd9b5f46a34b8cc986ea042f",
+      "DIR-010|proposal#0|fp1:f34759fef2ebcb663c465f150ede8cd8b13e804e90a99866dd136539df9659d8",
+      "DIR-014|ac#0|fp1:078b7e0b80c360ebd874122dc1108a7f5add045d2b176a61ec530b70c4234c28",
+      "DIR-017|proposal#0|fp1:7590aaa83f79e1045eb02847fe6ac49e272430b57a47f8bbda15b2716d60b2a7",
+      "DIR-021|ac#0|fp1:07b0433cf195bc8d01b4388eb449569b84b2bf42612b01e7f50eb22f8f821271",
+      "DIR-022|proposal#0|fp1:cf1e28c3b711772ca73ccf20119ce0d6e4c6f308d81f7024d561e80f5dec8b6c",
+      "DIR-025|proposal#0|fp1:16604c32199eb36c9ec647dc33c897b36457c24fbc02ab5edd3c1ad66e38f288",
+      "DIR-027|proposal#0|fp1:fce2a6a573772f5239420240c3245832e702dcb1464f04459dbf011e5df7ee71",
+      "DIR-029|ac#0|fp1:0871a6f1720fbbf0f941a9a28416b0c9028a4be35500efe2d28abaaf0eabe80e",
+      "DIR-031|proposal#0|fp1:eddc391ce5706bd8561e790cdc13ad1da824a2d8cbbfa75ba63754418d761088",
+      "DIR-033|ac#0|fp1:befa938452b5e4242590bfa8992e94a03a168486386162a143613b787b44a78a",
+      "DIR-034|dod#0|fp1:5aeca29c31cc5fd4f7a9fd345521d1561378f833d8e58dfedcfa183347619998",
+      "DIR-035-B|ac#0|fp1:bf475871a36e21db86b24b405758294beb677e4ab07d98c732bcc4d5652c5ade",
+      "DIR-035-D|dod#0|fp1:b6647b00e6b96603f8d36575e6f0d702c3643252b87308eaa423f193fb4e56fe",
+      "DIR-036-A|ac#0|fp1:ca0202a4d67a6d243e82387f8232d437ac8aeb483fe855bded95836be1e1dd90",
+      "DIR-037|dod#0|fp1:b0e032c9f34e4bed8b68da20a85dc9bedaef31f51e09b87ced7c1765280efc98",
+      "DIR-038|proposal#0|fp1:5b2c93e19a8bef6f1fdfd9c59df94d7efe0073adfcac82314e4c516fa0bb4c8c",
+      "DIR-040|ac#0|fp1:af764a05a369ed554f5892e34499085b2f034609897165811001e4290d5aefcb",
+      "DIR-041|proposal#0|fp1:45fa541d80ff157627e3922d4359e2cf6a8f79898c95c82adf9ddf1e9b5af6b8",
+      "DIR-042-B|dod#0|fp1:b7f54c26a85b25b0ce568a81ac1dd59ac088e62f1d3eaad5c7135af84347ccee",
+      "DIR-044-LIVE|ac#0|fp1:0f162b14c75ecd933f6e630adac14c0f2feabd6395a58eb2096424ac9fe1ea72",
+      "DIR-045|ac#0|fp1:14e1482a386e7242ab4813649d0b3f6962b46b08d291a98dc723f8f73fe6068b",
+      "DIR-046|dod#0|fp1:8da0890833c0a2b47b4bb993aa22ef21809084a08128e4c8a00c697dbaf3bb52",
+      "DIR-047|proposal#0|fp1:359bca5d11707332ad4a3371a9a5b75f317a2ab353a407c6267ea1e08a7bd7ab",
+      "DIR-052|ac#0|fp1:42e412c1abf212ef3014df37abb740c227e213b22cbcb6f4c2a526844a6c4286",
+      "DIR-053|proposal#0|fp1:75e236d11784f79e98b5e44d3ef0263a9ba9b7c90d4b99c21f0e67742365fadf",
+      "DIR-055|ac#0|fp1:04b00ef430aadd3f918601db530cdd300f80ffa8f937472106fe9734be34e44e",
+      "DIR-057|proposal#0|fp1:de067ffe28f478031b8f6f1863ea000a1baf64fe81ac4d6cddd34af4b6ad01d1",
+      "DIR-059|ac#0|fp1:247c836d10ff62f772417943e17d8e4992594f4589aec82c82b5e9996fe831fc",
+      "DIR-060|proposal#0|fp1:53832e77d16ed81caf206add466edad25044f18e0dfb664c0d1db33eba9699b8",
+      "DIR-062-A|ac#0|fp1:39ec6b3fa688b237200b4ae1559706d82771fe123ac67872ec5ce71430d03fb1",
+      "DIR-062-B|dod#0|fp1:bf386259e082036f00d7d31130deaebc71424de3754d269a781a2f8ce1e591f8",
+      "DIR-062|ac#0|fp1:867601aa7f69cd60069ee71f85c7ce852dbf7c4bf69c6eb5156ddb00043d7bf0",
+      "DIR-063-A|dod#0|fp1:95524d5dba9c480c6f82a5497e3f5661a6329646e865fa82c9deb560354ff060",
+      "DIR-063-B|proposal#0|fp1:41a5c2b3e2bd1bb43ba8aa9368ccfe8cba79a175c8d39d7017f640191065d05b",
+      "DIR-064-A|dod#0|fp1:c1afd9a152da4499ab71ddb80c4a5186b9e2ae800f9ab0877fd971c8ce48cb1b",
+      "DIR-064|ac#0|fp1:e9adf9572ee39642ecd570ce74509efd67656cf970a35211e8e813426a088317",
+      "DIR-066-A|ac#0|fp1:bd38da2ecbdb9cfa9ddcd206eb36ad958d02a458eb0182920a70b11db329fddb",
+      "DIR-066-B|proposal#0|fp1:e441f563581fa7c581df83b9c68427975bf3d2ac625d14da191e2e9dba10c712",
+      "DIR-067|ac#0|fp1:70e10f995f8a7c08dc6b6beb125dd932bf6365eaafd4e7d4cd1f278a5f47189d",
+      "DIR-069|dod#0|fp1:1b6015f9ec816e49bf4319bc73d6c47eb643cbacfdca70000c979ca3d49fbf03",
+      "DIR-070-B|ac#0|fp1:2d034fbfcb5df3bb29a5bf0c4e43cdd941c084bb10e767ad15e9aca7c9f1a06d",
+      "DIR-070-C|plan#0|fp1:0d9175d67d643a01d582348ee95964c0ddb222086028adbb038d86866d894e48",
+      "DIR-070-E|plan#0|fp1:a47186dce0a1b16e9f2ffae9e4274940520e19b1b83788f15ce9f12acd085fc4",
+      "DIR-070|dod#0|fp1:c4633fdb11de46fd133d3cf9fea6f64d7b4e9602f2090c2ee0688b5cc08b0f3d",
+      "DIR-071|proposal#0|fp1:5f19c62a2d5c45c194012c2b9995353d27d123a93d4516ed3a8ece93e55389a2",
+      "DIR-073|ac#0|fp1:da480060158b4fc286f3756f11aecde481a8424e61e70d444ea21da1ebe8b928",
+      "DIR-074|ac#0|fp1:d1917cd8b00aedb41da10e6dba93ecbba6d9ca14e4439f61db4eaa1cdf33b2bb",
+      "DIR-075|dod#0|fp1:b61a6f106f1520f23cdb634b36890f329017131bd71a0b9827fb25dbda44f261",
+      "DIR-076|proposal#0|fp1:740ce0c5ab8ccb7c7c7e85f0419b1d4e78d2599f8e0c4e6254c84270771e56f7",
+      "DIR-078|proposal#0|fp1:207b8f429ebd9c9fbce6c222a1b0adb9a655e707f17b35b21d479bf4a7da7fc5",
+      "DIR-079|dod#1|fp1:8871bee6ae7b28caf1d767454cf8a73ec5676e9906de65404f9c78f879fdf756",
+      "DIR-081|ac#0|fp1:cd3cfec68690ea3be102e4226931ec134c1e48cf828d8af9a99969c12701a9c8",
+      "DIR-084|proposal#0|fp1:e12c22fd6202d735e48a72f38b763aa22a92b94627e74b5e5ca5c66f5967be89",
+      "DIR-086|dod#0|fp1:c6646402add1b1d995d99e0f4ce50fc64b1c14055f9d2f819c6c19d0e1bc312e",
+      "DIR-089|dod#0|fp1:7c33e09117cb2593f752fa4a2fd672fc6aa02f22f00b097567624c5364e7bc50",
+      "DIR-092|ac#0|fp1:40dbe60d9467a26c1fad50a22f75d6fccf0424c33d614a5ab650dbc136f36fcb",
+      "DIR-093|proposal#0|fp1:5fbd0e0f63e02ab4c3a347aa627d8c66654a9daaeff06e2853e9cd9a912a2fba",
+      "DIR-095|dod#0|fp1:3808be800a636deec485b9166d4483af7208b81cd6031778e8dc1bf95c555bcd",
+      "DIR-099-A|ac#0|fp1:0d9bf8f1e2dafbb17b6f7f73c10313d7e0189aa98d38322557c7d8e5c4424717",
+      "DIR-099-B|proposal#0|fp1:b8c920424b9db10d3a18738d183de0ce24dff92b3c9f6c343f41f26fd9d4432d",
+      "DIR-100-B|dod#0|fp1:606e86701b5c13559249f87798d1fc99e8dc2be35683f58e7ba744ea0bc21d4b",
+      "DIR-100|proposal#0|fp1:50d238457ef37b249ba0f6e6255bee605c4219f2045e984d7a9859c8852c9993",
+      "DIR-102|ac#0|fp1:7ac636f17e02936ccd1d2b45069486453728979efd16df68df81aad87e054b04",
+      "DIR-103-B|ac#0|fp1:956d27cc35ec7caf61ed18e9fbfaf9026f6ec652489e2cd494c329eab18ac420",
+      "DIR-103|ac#0|fp1:733f4d0e1bbd91aee10a33b8849809eb6dca422d04e742356b1a246eebae1665",
+      "DIR-105|ac#0|fp1:fd8a47efd6e4b223b180e6b56e2e457151e0c59bf2cac7634e1f02584c8e3920",
+      "DIR-107|ac#0|fp1:0c2bb4d96467a702ac9cf9603439c7448acda06733fc78258f411d67e774074b",
+      "DIR-108|dod#0|fp1:bfd3294802ca734ffd5497f5dae0a7e4bf77dda30d050e0458493d40e510fe53",
+      "DIR-109|proposal#0|fp1:b34dcffd96885cf9eead1bfc4b40e1781a0d7ef48b7904aeb2e7978d790bac93",
+      "DIR-111|dod#0|fp1:4056d10822ce71333edb0a89410771b5aa4d33b4ec0ee93cd21f6e13bec88fd8",
+      "DIR-112|proposal#0|fp1:ea74ca02415db40305ccae4308802e69847ea23d7868b36ec25891a93cd0fbc1",
+      "DIR-114|dod#0|fp1:88f1445419aa56a26e94ec4751bf27603cc7ef7cc9f742f48a2311fc3a826853",
+      "DIR-116|ac#0|fp1:c199c25ca1235bcebb1d5e674da0d21876854fe010589e784120f3fe1834adcc",
+      "DIR-117-B|dod#0|fp1:798849497c3d7062114e5e0073fbc9183d5dc2fc4d024d3788888e77380b1a23",
+      "DIR-118|dod#0|fp1:ce70a3ca597c32a2ad0e600c2a3f2364365b748e8c76f4f8600a6713a497431a",
+      "DIR-119-B|ac#0|fp1:0ff5b94330a50442d0c4859db3e2dc86533d19f55d90e1a93d40283d9adeef51",
+      "DIR-119-D1|ac#0|fp1:04874dfe68f4a93b01e959a7925f95cc492ab091cd74965b36a93cb53e333c98",
+      "DIR-119-D2|dod#0|fp1:2ab8ad3871c2cc360eadde5fe0c63366b7601201629d5a3e7e81a9a8c25cdd2a",
+      "DIR-119-D4|dod#0|fp1:51c2c88f622e1f5f21b9a6136e2c976d0a308a8637ee7e1f13e45b5abf7c514b",
+      "DIR-119|proposal#0|fp1:3c6c03f0a67d2bf70735e8fc15f815af9237887b45accefcb418cb7a4ced11a3",
+      "DIR-120|ac#0|fp1:8fb01368aa31f6b9ec32be05c8e8eda98d72f0f9900248e21641f9a3842d9c78",
+      "DIR-121|proposal#0|fp1:4b676b8f2052199a4221a26aac080c1b22625f826ab3960062a11ccb02378490",
+      "DIR-123-aarch64-build-on-ad-arm1-and-auto-build-on-develop|ac#0|fp1:a25832fd87e079da0bc6f6db9c10e99daf38c07ae7bd61be1ee51cd868d2163b",
+      "DIR-123|proposal#0|fp1:9dae9e4f73297e34cc65778feb9fe1367d4771b1cea716fc4cc7371fa1668fef",
+      "DIR-124-A1|proposal#0|fp1:64b0c3b734b516fcd4f3c31bff1a497d02a17326856a44be72f815cbe2826e13",
+      "DIR-124-A3a|proposal#0|fp1:55ac7657bd42ba296317395e9c8036054617a613e25c5c4c6bacbb5134a265d9",
+      "DIR-124-A4|proposal#0|fp1:3d1700fa7b9fde6cf03c169c69c5e0fd7258ec4be8736d1b74571c0c92d4968d",
+      "DIR-124-B1|dod#0|fp1:4cc7a3b4c5205359d741fd29633f410106e28b29c162c45451283e570d4136e9",
+      "DIR-124-D|proposal#0|fp1:be7a9eeb2670da675e9d25b166295f1cc022193e02f680bb36654d60cd877666",
+      "DIR-124-F-plancheck|ac#0|fp1:2b18524f1bf924cd1c8f19f0522fb23ce79dc9a9535fd6d9ca9e14f9b4857aea",
+      "DIR-125|dod#0|fp1:3e47f90d6ba0f9b68da6b11e894444f1de3616265fd92f5e21c705976c05e02a",
+      "DIR-126-A|proposal#0|fp1:f6fd1c6df108dadfa8a74c418fcf9631c4b0ca7ebebc37976ab477fbd1e27332",
+      "DIR-126-C|dod#0|fp1:44c2abccc0e823ad0a4eafb88f03f2927839f85b78490d3dc40a8850ca98a92f",
+      "DIR-126-D|proposal#0|fp1:34f9a346f1e2e3a4dca1c17c7c8458b84e3d4ace2f536ababa56ca5b74b12cf7",
+      "DIR-126|ac#0|fp1:51a986714f54040c63722c7f56ee3b66d563c4e1c11e2cac27f8f8ecade8741e",
+      "DIR-128|proposal#0|fp1:f43c79caf848f91cdfa5e98e39785d0e51e75a618d8c609e4c2c87437709787d",
+      "DIR-131|dod#0|fp1:3ea0a8fa7ef9174db9de79e42873b9eb94bfcfd6b468e2df7a52288182819925",
+      "DIR-132|proposal#0|fp1:9286b1920b0fd88eceb742fcf5dd8cdcd5433c60c40a4cd280619070feff15ec",
+      "PROBE-SV-M92-001|proposal#0|fp1:fe841f2b48a93326ee11c61661c700bbe988d1cab42fa7495c34cdfe761d40cd",
+      "QC-002|dod#0|fp1:248e11e0532def4269f38aecc2dd6bb60cef691301ae3ca947a8e0540818900f",
+      "QC-003|plan#0|fp1:53d5af3364d98d9847da1a449d28d4f0bd50c4b863ba9f7ab1c42a5ddd2ddbe2",
+      "QC-005|plan#0|fp1:bf78ea12d5e3a524192533c22480d1e3f06c64cc5953b7fabaaf06f8039e5152",
+      "QC-007|ac#0|fp1:4d5f5b8f7ff71ad86bf5255f77366a1527244d52e3160146720a100305d245d4",
+      "QC-008|plan#0|fp1:cb43e50e8e76c11edac590bc147359d73b4ed3b10bace60c0f220e1eb063afb3",
+      "QC-010|ac#0|fp1:4be876b9e1c336e1a35fd0fbbf715ecf4ab2b4fa136c75885d83ff558c3937c4",
+      "QENG-0|proposal#0|fp1:2810d2b5806f8565b76951115ad145d78eb90148b1f9d483b907b534100fcc4e",
+      "QN-001|ac#0|fp1:1b028811c1b7acdf31119ea41345fcfbd1cb5f68010fb4ec498cac125c73f17b",
+      "QN-003|ac#0|fp1:f30c6871036994eb73b7e43f85edafd925c5899c038c4fa9a0775e30c1b7c24c",
+      "QN-004|plan#0|fp1:7ea2d202717d5187e2dd9f5f30799cdf5ade47c7895cf9835f51900d0dcf301f",
+      "QN-005|plan#0|fp1:855bc00bcff646e75d83beb2f293325bee66dde5318e004a37baaeabf21b8380",
+      "QN-007|ac#0|fp1:e6c7695f00a026943872c09f123c63677db56aab8037f0bd33bab6594c1f2f39",
+      "QN-008|ac#0|fp1:40309ab35f28faf73e1ee8e5d317b2bfe9cfd0c3ca709042e412c5a7296aa0ab",
+      "QN-009|ac#0|fp1:1d3d917d38d90a893f31c7748f8afc604c40627217341d8c4636442fc76f1df9",
+      "QN-010|dod#0|fp1:bc44a365313a4ce7a22d94231b01d85a3b5327d436a1826b6d096c0c24e96de8",
+      "QN-011|dod#0|fp1:d19a64b3fbf7d17d7933c53a26425296a810adc19d0d8a1cf0c800779fe79d01",
+      "QN-012|dod#0|fp1:64222bf34f3dee4aaa5672aa385fa11cd7135760a7f78ce726ae070c91c7bd5e",
+      "QN-013|plan#0|fp1:042d2620a82cc96a29db8df8ef185b32af55c81cf6c9967ca8a4ad00a02bbb87",
+      "QN-014|plan#0|fp1:09ddd8f659cdd30e43bfd4c7f8c5c28a1ec397ff309d5c4fc2971a88dd9ace33",
+      "QN-015|plan#0|fp1:75bd621ffb2de005bab050fbc6a2839e9735fda158491ab1a567008f88fd97e0",
+      "QN-016|proposal#0|fp1:18b796085fc012069290159f5990c0eb249f640305bb1a9005b77728cc75f03a",
+      "QN-017|proposal#0|fp1:d0b988140f8f584498f72edec40965bdc6faa764f351a39f0636ecebb8390ee0",
+      "QN-019|proposal#0|fp1:cdaa3293c27820a343cda27069ee5cf563bdf7722cb564eed3f28b826e736e48",
+      "QN-022|ac#0|fp1:8bb835266a135c54f65422c2c0a1fd1f1297ad7eb0c429142aeb7d1f48758534",
+      "QN-023|ac#0|fp1:1fcb68288a4f14914c9d47c49b2020f3c0598b1e194d79c18e3e90325c9f2a94",
+      "QN-024|plan#0|fp1:9e024bc8673f6c5eb09763059406ce97e02aad1742d4bb2af8d1b7c26bc31687",
+      "QN-025|proposal#0|fp1:e1b213a08a1ac21961b874ea6eaf691de1d56d4ca79bc9a0c9500a2a827ffcf3",
+      "QN-026|proposal#0|fp1:e20fad0007fe36f949e6acb4762e4767c00a10341563b2b4b7dc234933748d37",
+      "QN-028|ac#0|fp1:3b373885b39e138ba8607f0eaa6e0c38a6f1161aa4bf0c37fc3fe249e741afb3",
+      "QN-029|ac#0|fp1:5f6ef25516822135ad75122eb8973047ae3d276aedb4a18e41724cb094de782f",
+      "QN-030|ac#0|fp1:4651f3018a1d0927dd16901a9a4fd80f996aa69da2c215aa4a6cdadd9c031dea",
+      "QN-031|proposal#0|fp1:803c6de42a7b5e49d411cfff8529f32bf10b44d7b53334435d3a91f7e52c76e3",
+      "QN-033|ac#0|fp1:4aa22771af21c9fc0efdc9114ed3033431cfaa109bfa6b5e97b67b6a3eb9540e",
+      "QN-034|ac#0|fp1:23ef3fbee2247a16317bb3eef3e61930fdad32ceae3072ba4de33bec0eed24f1",
+      "QN-035|dod#0|fp1:f3f3e79f74daec72cb4efc3a06c41ade2f4a7b207dbb569ea1655d76f503374e",
+      "QN-036|dod#0|fp1:489a52bdf26536490d8aba4ad75a4824a4b4356442ec6e1fd56df8f38d10c0c1",
+      "QN-037|dod#0|fp1:c149d996a2da1921dc2c475239219476426ea17b7d0fa533f700902b619dad4d",
+      "QN-038|plan#0|fp1:c1ce492bf7ba35d4d4293453f9431dd33b08a78607fc5e8ccffb3bfbbfa21f0d",
+      "QN-039|plan#0|fp1:7f7d9ee166cd33e1a277bf3351de6940f6322ec911fabf9122eb1fd24e95fb15",
+      "QN-040|plan#0|fp1:50874e528bdc8bd09313ea6f5c9c7f1b8d8dd10d64a15af59058302f0df97729",
+      "QN-041|proposal#0|fp1:2a93dcee5eae3e93edc855b07681b8bed7844b2ffc54604eb47167249a372c5a",
+      "QN-042|proposal#0|fp1:23fe6e4c4f5c4d636b50866ab9d2c2be7dd01c403ca2b9124e2a4768de09653d",
+      "QN-043|proposal#0|fp1:1f1c6ad00fc8d9e961a5981489f010ef9250659fe638b2f00530e745ec73ff27",
+      "QN-045|ac#0|fp1:395422e4222b31b9848a87c15f4092614496458d109cda14547578165c2a1323",
+      "QN-046|ac#0|fp1:6e28e0f5106d7bc38ec249a8fe8c3dbc09bd96cc850d63d20d7f7c61226b7321",
+      "QN-047|ac#0|fp1:427b2016b6a0ec984d73ee7d7089684239a4b56d780c8aad49786bc8faa25e8d",
+      "QN-048|dod#0|fp1:ebf14855f526bc0ccd18752537756d29803fca027c300a23fde784d3c4a2b91b",
+      "QN-049|dod#0|fp1:ee7d6ae949a329cd0617dd3a700f0b33f50c694c7603484046eb4944b35482e7",
+      "QN-050|dod#0|fp1:17ea97e2f4b6c2f7affcac3ff49b0b5bc3d4d975511dbb16718d5bced97ecb79",
+      "QN-051|plan#0|fp1:ff71bdc5bafa140e4caacaf5d7df32910285740e010390dec63065576db16973",
+      "QN-052|plan#0|fp1:28ead261273c7101631031fc952d3790c5efce11027058008f5d6e05f5ce8b29",
+      "QN-053|plan#0|fp1:1cca59a6e9f127330096999c4aa9a79cae002696a501d4b902a029dd44b15480",
+      "QN-055|ac#0|fp1:706bdf19309e4ceaf619e5675b136ee941c29ff065456aced922760be9378b83",
+      "QN-056|plan#0|fp1:9cf02364bed9252b3d3ae78403ca004b2ee980c03e51dd0f098bf1b3a4d86ed2",
+      "QN-057|proposal#0|fp1:e275451c1d217a15d93f8b8fe71fffe967832cf3e5e2f0b93b114d1027628733",
+      "QN-059|ac#0|fp1:ac73a486c8f7157f9015b2398b3120a7eff4dd2dd7ceee7f63be9276a386373a",
+      "QN-060|proposal#0|fp1:1c795160f54f645022fb22c8e279015376234a92879b4b7c85e5e4fbef501f35",
+      "QN-062|proposal#0|fp1:cd71e81e22fbf3e9ec675d874d087b8308e952c373b5e9e5beaff740bcf751b0",
+      "QN-063|proposal#0|fp1:800cdcdc362a20e7b74b8315bfe191197e37808093f3651117b32eae7bb53bb9",
+      "QN-064|proposal#0|fp1:d0ba38f963ae050cb956f7a6add17533ea42078edecf342de6216d1ef540f35c",
+      "QN-066|ac#0|fp1:7cdeb33dbd61b6df8f0ddf45a056e2039a0e86ff8632ae70137542eef1bb5535",
+      "QN-067|ac#0|fp1:321997e3dea0bd15229b7de2322ff6e3548581d32537029bea6f5faa1b940558",
+      "QN-068|dod#0|fp1:3677b30c8533fcfdb57708cf0193de498b8ee18a61776faca550591fcdb072ff",
+      "QN-069|proposal#0|fp1:43cecfe8dc3dd3c3edd92eaa59903fad61938296df66cce1ee8dd3e0bb324f6e",
+      "QN-070|proposal#0|fp1:75c9fc6a3f2bb203142e446a4914295d640dce0627b9a38d4cd8b4e2d4bd0870",
+      "QN-071|proposal#0|fp1:ba079fd143943eed514bf35329ea1705526e1ffeae741a78d2dee3b09916e6e3",
+      "QN-073|ac#0|fp1:0c3aee97e00162369e4b59dbf639b74fea3b25262cd28842c19cf45c390a70f2",
+      "QN-074|ac#0|fp1:2484f81d90f50a73a7d1a4bcf887c7938a1791d51fe86e3869322b217be7ff63",
+      "QW-001|ac#0|fp1:a31bac05fb02e0c232da74266742a518a25ab34f23bed47634f914088f5b67aa",
+      "QW-002|proposal#0|fp1:764396de61ba8ec192d2403337a38b41ae947fc62c4af06f2d469771dd3d9206",
+      "QW-004|ac#0|fp1:977215a205a3fb65e51480749aff1379343d6540ad980b1b59b328b4a25f5bc8",
+      "QW-005|plan#0|fp1:287f956412d5e3c2fe96e98614004abee7c9d595446735d0d8484d5a689a9017",
+      "QW-007|plan#0|fp1:ba4567e87056745ab1dc5242f2a933d34b3e6632ef438699b30d7f41b221d168",
+      "QW-008|proposal#0|fp1:2a456c0cf3360e734e72515108779421a9a20d071cdabd40dd5169a40203da68",
+      "QX-001|plan#0|fp1:d9ecce637978091bc9d6dbf5fcfdbbb7103b3e763b7dfd3e6e56326874bb1fd9",
+      "QX-003|proposal#0|fp1:65d54a80d0ef605a3b0f325927c421e26035583e0ba893206112b4a8eff41143",
+      "QX-005|proposal#0|fp1:c899ab46bcd53e7d08ead46261d13b15599b82a92fc2769c7eb7a333e78b67e6",
+      "QX-009|plan#0|fp1:018d07a0c2d9ed8451a83b22090c09b681f7f4cbfea7313c6550d9377a670892",
+      "QX-012|ac#0|fp1:13f9dc2371efc93a2446c39b2be651790acccf97009dec33f848af7842bbbd19",
+      "QX-016|proposal#0|fp1:91872a443edba8c447aa1d15f4964b7bb5b755a996497922aab07751a697fb2a",
+      "QX-018|plan#0|fp1:e2d7bfe8f5c0e51cd3aa40a83a3bf62e6737b29cd38f5b6d2ec3ac412ef0f8bc",
+      "QX-021|plan#0|fp1:adcb4e0093f2c7d274766c4815d9ffdd0ca4449d3db86f1929c4d98d496df812",
+      "QX-025|proposal#0|fp1:f6b0147a8d3c966e22d74fe2cadb90dd956592bb4168ac9177385a0193fa594b",
+      "QX-032|plan#0|fp1:54c9761397f656e5d6d1627aea554a4e90d03fb32b1f108e26990c159165871f",
+      "QX-043|proposal#0|fp1:c8cb3d647568b99243c6efb723dac4282932b1db0b6970da71cb14c24670a241",
+      "dsi-consumer-snapshot-landing|plan#0|fp1:9edf22b07affe11190801f78ad0ee85c5d753a6ab56ff5ddb07c3adeebf5c09b"
+    ],
+    "sourceHashes": {
+      "ARCH-M103-001|dod#0|fp1:7d49245961957e39a1ea65fa5a84ec08fbad67f85376e6cdd80ed48ad136a6bd": "sha256:f05000137faa013b158952f727ebc503fc16cfb45e30b7ad1ad03c717b318222",
+      "ARCH-M93-002|dod#0|fp1:8c7dc248bc50112410d6618fae0636e37ad16487c15b3631fad737e17b4a3fd4": "sha256:e31302bbcc221c977dd15ad6bb2fdc5204555ca30c204c27ac7a997b67e9d243",
+      "ARCH-M93-004|dod#0|fp1:ea458f08bac8102cd2ee9807ead5574e236f140bdcb1753aea9259d02deb8302": "sha256:32076cd72c6ecf2a13775a56936609f6795846efd808d37f11aad1051ff7cd9c",
+      "DIR-006|proposal#0|fp1:cd3b93aa361e6b6e32f969d0c5d669d7fa3dee12fd9b5f46a34b8cc986ea042f": "sha256:bce1d9b0b409bf86a84d63d393766a702018122c91768257263a0a909b9e3b0e",
+      "DIR-010|proposal#0|fp1:f34759fef2ebcb663c465f150ede8cd8b13e804e90a99866dd136539df9659d8": "sha256:5d20053d8452ae970721bba90658459bd03ebf336ec3f33cdf5ae1d6c98f82f0",
+      "DIR-014|ac#0|fp1:078b7e0b80c360ebd874122dc1108a7f5add045d2b176a61ec530b70c4234c28": "sha256:1de2006c8ae9d49ea1990b35007e54cd32b14f763b62027c4c3851ccbf01daad",
+      "DIR-017|proposal#0|fp1:7590aaa83f79e1045eb02847fe6ac49e272430b57a47f8bbda15b2716d60b2a7": "sha256:135c0b9111240e83accd13822fba699fdcfbd83aeb1face9945bb0e89f872a25",
+      "DIR-021|ac#0|fp1:07b0433cf195bc8d01b4388eb449569b84b2bf42612b01e7f50eb22f8f821271": "sha256:80842aaabfd2e6487c7490cecc0eb2337ed6afbd5cddcfdf0f4079098aa73843",
+      "DIR-022|proposal#0|fp1:cf1e28c3b711772ca73ccf20119ce0d6e4c6f308d81f7024d561e80f5dec8b6c": "sha256:ce8ae20546ac48617bd3e38632f8dac1f8ce89871f6d5d94c7919754cf0e4f25",
+      "DIR-025|proposal#0|fp1:16604c32199eb36c9ec647dc33c897b36457c24fbc02ab5edd3c1ad66e38f288": "sha256:0e2e62b5cffe55ee0c6ec137865aa77ecaa718c8c55b777310cfa1a84f56be1d",
+      "DIR-027|proposal#0|fp1:fce2a6a573772f5239420240c3245832e702dcb1464f04459dbf011e5df7ee71": "sha256:fe7eac6e7fcf576c800d3da47eb27784692469c94fd8243f2ba2764418bd64f1",
+      "DIR-029|ac#0|fp1:0871a6f1720fbbf0f941a9a28416b0c9028a4be35500efe2d28abaaf0eabe80e": "sha256:901d6b1b78dfac3ca4265268e418e3da77b410d6c0132ab3793caec562241f39",
+      "DIR-031|proposal#0|fp1:eddc391ce5706bd8561e790cdc13ad1da824a2d8cbbfa75ba63754418d761088": "sha256:25bc9904bc93be17b5b9c726cf538447290c7b9fc715babde85320e47c94bdfa",
+      "DIR-033|ac#0|fp1:befa938452b5e4242590bfa8992e94a03a168486386162a143613b787b44a78a": "sha256:7b8fa7b2b78338224147b3464d60d4e33325470f4bb91c503ae70f8b37673c49",
+      "DIR-034|dod#0|fp1:5aeca29c31cc5fd4f7a9fd345521d1561378f833d8e58dfedcfa183347619998": "sha256:1bf589eb7d5376b7e55318b5ddca40110ecd883d6ded99e5af928994c8def4b3",
+      "DIR-035-B|ac#0|fp1:bf475871a36e21db86b24b405758294beb677e4ab07d98c732bcc4d5652c5ade": "sha256:ea8014dfca5eadced4c0a9b0263defae32e0f78294f76e8374a3ab9bb4c0a879",
+      "DIR-035-D|dod#0|fp1:b6647b00e6b96603f8d36575e6f0d702c3643252b87308eaa423f193fb4e56fe": "sha256:84441221d811e53d778c7ec9ad7f8cb60be0355bb8239bfa48e9e95c1bc14950",
+      "DIR-036-A|ac#0|fp1:ca0202a4d67a6d243e82387f8232d437ac8aeb483fe855bded95836be1e1dd90": "sha256:aea520d64787fc576b9a752cb389cc5d60b4a6518d0e5e881cd3d23cbc1c089a",
+      "DIR-037|dod#0|fp1:b0e032c9f34e4bed8b68da20a85dc9bedaef31f51e09b87ced7c1765280efc98": "sha256:75c02580120a7d37a679644645c62eb1e5c1630ea49faf90fb20c1e12aa4308f",
+      "DIR-038|proposal#0|fp1:5b2c93e19a8bef6f1fdfd9c59df94d7efe0073adfcac82314e4c516fa0bb4c8c": "sha256:8a7b98da3314abf9d493b20c473217d707299a239d2b189a57578f6bcf6e7949",
+      "DIR-040|ac#0|fp1:af764a05a369ed554f5892e34499085b2f034609897165811001e4290d5aefcb": "sha256:9d4d59d40c5e70d4fedba160b62d41af3ccc2c6b72b4f09f477d81ceafd24fa7",
+      "DIR-041|proposal#0|fp1:45fa541d80ff157627e3922d4359e2cf6a8f79898c95c82adf9ddf1e9b5af6b8": "sha256:d2d3781c7849db53972cbb282e9f9378685c2a1aad22e9dd25c3163306e5aa71",
+      "DIR-042-B|dod#0|fp1:b7f54c26a85b25b0ce568a81ac1dd59ac088e62f1d3eaad5c7135af84347ccee": "sha256:b958ee92abdefdb131369bf250bdb51bd615c0b06c373994f05e7979ee671dc6",
+      "DIR-044-LIVE|ac#0|fp1:0f162b14c75ecd933f6e630adac14c0f2feabd6395a58eb2096424ac9fe1ea72": "sha256:4f9b13213b5732fb6646e5227600680670a26aeab2b13e5158eceec53731473d",
+      "DIR-045|ac#0|fp1:14e1482a386e7242ab4813649d0b3f6962b46b08d291a98dc723f8f73fe6068b": "sha256:1dfc2dc90731411e3f5844b7f224566455b71d6b296330ec36d237321bff9d64",
+      "DIR-046|dod#0|fp1:8da0890833c0a2b47b4bb993aa22ef21809084a08128e4c8a00c697dbaf3bb52": "sha256:6d2402f6c69b44dab7988aa70a58ab46d792feb9bcfe1e8a55ace75d4e7332ca",
+      "DIR-047|proposal#0|fp1:359bca5d11707332ad4a3371a9a5b75f317a2ab353a407c6267ea1e08a7bd7ab": "sha256:d32becf209541578bb02b5200fab288be6c3b15976bbce46f8c32eee37f5e28a",
+      "DIR-052|ac#0|fp1:42e412c1abf212ef3014df37abb740c227e213b22cbcb6f4c2a526844a6c4286": "sha256:8f12d63e633ef3dcf6f613acfe41b857c67a7e75621864fff96f79b859086c2e",
+      "DIR-053|proposal#0|fp1:75e236d11784f79e98b5e44d3ef0263a9ba9b7c90d4b99c21f0e67742365fadf": "sha256:9f05c71514bf57fbf443fa42e135f35f1c6e802bbb8fe402758f258f8e850e02",
+      "DIR-055|ac#0|fp1:04b00ef430aadd3f918601db530cdd300f80ffa8f937472106fe9734be34e44e": "sha256:d192af7be105fa904db6233fb0dd6b483572d6828a41377043951f9c41a97d7d",
+      "DIR-057|proposal#0|fp1:de067ffe28f478031b8f6f1863ea000a1baf64fe81ac4d6cddd34af4b6ad01d1": "sha256:6cb3d86989074e354842fcaad9507dd95025ad5bf3aa4e198c68ee1b9a4fd5ed",
+      "DIR-059|ac#0|fp1:247c836d10ff62f772417943e17d8e4992594f4589aec82c82b5e9996fe831fc": "sha256:9db9e2f0e4d36568cea8e266b05ce7172b50db0de3337a8e4a240bff0f7ada35",
+      "DIR-060|proposal#0|fp1:53832e77d16ed81caf206add466edad25044f18e0dfb664c0d1db33eba9699b8": "sha256:de80ad1247a3fe86f9841fa3fb3f282f800d4742012a250120e04503af49e094",
+      "DIR-062-A|ac#0|fp1:39ec6b3fa688b237200b4ae1559706d82771fe123ac67872ec5ce71430d03fb1": "sha256:ce50ca9dfaaecd062477a0d9f0f8e32135b8df959973ede0aa65e3c476682c10",
+      "DIR-062-B|dod#0|fp1:bf386259e082036f00d7d31130deaebc71424de3754d269a781a2f8ce1e591f8": "sha256:2d852a0469b048ec18a65e2a19cae234ba593b8c89d3057cc9bfbcabff64c47d",
+      "DIR-062|ac#0|fp1:867601aa7f69cd60069ee71f85c7ce852dbf7c4bf69c6eb5156ddb00043d7bf0": "sha256:ad80e96a445a4a2c3fc0b58b64a4f0d366e3a0648de2a306bc69b1e35f2b4213",
+      "DIR-063-A|dod#0|fp1:95524d5dba9c480c6f82a5497e3f5661a6329646e865fa82c9deb560354ff060": "sha256:6426cb1570a743bfee83e5bb9fd75531d0ada1fe37d77ac61ae598ee2667fbeb",
+      "DIR-063-B|proposal#0|fp1:41a5c2b3e2bd1bb43ba8aa9368ccfe8cba79a175c8d39d7017f640191065d05b": "sha256:27aff9a7694e255a1460671db30d48a12dd47b4be4de8ff14fb15e0a841c76df",
+      "DIR-064-A|dod#0|fp1:c1afd9a152da4499ab71ddb80c4a5186b9e2ae800f9ab0877fd971c8ce48cb1b": "sha256:9e49316e25abc3bc935f6c2fa23f3aa9b9c2a05653982813346b2776b5f40a34",
+      "DIR-064|ac#0|fp1:e9adf9572ee39642ecd570ce74509efd67656cf970a35211e8e813426a088317": "sha256:15bf5c186579fa150f4c08847542c39eda195558a91e81006a00a1af4e14fa84",
+      "DIR-066-A|ac#0|fp1:bd38da2ecbdb9cfa9ddcd206eb36ad958d02a458eb0182920a70b11db329fddb": "sha256:cbf76b455c59a5760f5ce2090ff1318a1788835e3e6d4bd9299c3670ba9d403c",
+      "DIR-066-B|proposal#0|fp1:e441f563581fa7c581df83b9c68427975bf3d2ac625d14da191e2e9dba10c712": "sha256:2a34c279da34aa14716ee7855ba7796e89f848d34e7241c5c72cb7e067bf5224",
+      "DIR-067|ac#0|fp1:70e10f995f8a7c08dc6b6beb125dd932bf6365eaafd4e7d4cd1f278a5f47189d": "sha256:4d140175618b7ee243e5f8f03eee865c958f119a97c6e5d9fef6a8499a22481d",
+      "DIR-069|dod#0|fp1:1b6015f9ec816e49bf4319bc73d6c47eb643cbacfdca70000c979ca3d49fbf03": "sha256:606b804bb8552c22a24aeb50ae9ddcd5c762c8075a869578d8e737b86ca892be",
+      "DIR-070-B|ac#0|fp1:2d034fbfcb5df3bb29a5bf0c4e43cdd941c084bb10e767ad15e9aca7c9f1a06d": "sha256:1dab20e8324c6c92fedac4e883c993ab1f543e9b5a9822bc71002224cdb214b6",
+      "DIR-070-C|plan#0|fp1:0d9175d67d643a01d582348ee95964c0ddb222086028adbb038d86866d894e48": "sha256:8fcf2df3ce9d047ad74a271555b27599678c739e7f892af3991269f2e33c8064",
+      "DIR-070-E|plan#0|fp1:a47186dce0a1b16e9f2ffae9e4274940520e19b1b83788f15ce9f12acd085fc4": "sha256:89f4761e3bba9beb9c1ebba1b65e1ce20458311c6a727a712535ac2303427019",
+      "DIR-070|dod#0|fp1:c4633fdb11de46fd133d3cf9fea6f64d7b4e9602f2090c2ee0688b5cc08b0f3d": "sha256:a7c6fdf604db00f44c56ad4cba0e342c16548b70f634cf524e4d1697bd4d4510",
+      "DIR-071|proposal#0|fp1:5f19c62a2d5c45c194012c2b9995353d27d123a93d4516ed3a8ece93e55389a2": "sha256:a0a52ad842faaae1efbb95a1be1b7b9cb10948baf74b456259373e0c38585f5f",
+      "DIR-073|ac#0|fp1:da480060158b4fc286f3756f11aecde481a8424e61e70d444ea21da1ebe8b928": "sha256:470d2f5ca436b33d113e99e616b894f32b5d6d20ef4a4d03aaaaef27c97c87ca",
+      "DIR-074|ac#0|fp1:d1917cd8b00aedb41da10e6dba93ecbba6d9ca14e4439f61db4eaa1cdf33b2bb": "sha256:5a6a00bb27cd21af9cc542573240c0efedd72ab7e8f0b2c2d434651abc738458",
+      "DIR-075|dod#0|fp1:b61a6f106f1520f23cdb634b36890f329017131bd71a0b9827fb25dbda44f261": "sha256:9140488a637397d54f7b5fb786eb203c5237f05b6d5f53d9b618aed7abf6ab54",
+      "DIR-076|proposal#0|fp1:740ce0c5ab8ccb7c7c7e85f0419b1d4e78d2599f8e0c4e6254c84270771e56f7": "sha256:8a50f4e4b486ce93cf8e48e7461e94148200a8f23532c808c9b3374701f02783",
+      "DIR-078|proposal#0|fp1:207b8f429ebd9c9fbce6c222a1b0adb9a655e707f17b35b21d479bf4a7da7fc5": "sha256:95fc2d84c41a83d5ad488802c75c53f87e959cd9e41b35b444922049dad5d72d",
+      "DIR-079|dod#1|fp1:8871bee6ae7b28caf1d767454cf8a73ec5676e9906de65404f9c78f879fdf756": "sha256:851195100e15b2c1c6ec0f5184181409a578053868857af86d62a2f93b7b1af2",
+      "DIR-081|ac#0|fp1:cd3cfec68690ea3be102e4226931ec134c1e48cf828d8af9a99969c12701a9c8": "sha256:4b4b9ce0c5c44172ea05e11c0d1cf67a67c528c4d8f6c90a73f60635a53eb233",
+      "DIR-084|proposal#0|fp1:e12c22fd6202d735e48a72f38b763aa22a92b94627e74b5e5ca5c66f5967be89": "sha256:01dac792fbd4d67def08f6fef421e2a112fb41a7561e922eda00f3d569edb4df",
+      "DIR-086|dod#0|fp1:c6646402add1b1d995d99e0f4ce50fc64b1c14055f9d2f819c6c19d0e1bc312e": "sha256:ffd5afd6b2c4dc08354fdadbcdaa5b71755708308525f68d82a7fe889de5c681",
+      "DIR-089|dod#0|fp1:7c33e09117cb2593f752fa4a2fd672fc6aa02f22f00b097567624c5364e7bc50": "sha256:3e0b6cfc73bbae8841828e28ab783de79cf238678cef2e83722f1d9554cc8401",
+      "DIR-092|ac#0|fp1:40dbe60d9467a26c1fad50a22f75d6fccf0424c33d614a5ab650dbc136f36fcb": "sha256:19bde9524a5d1455c3fbba3ef0b9978b94e9650d9617db16b6e30acc59ef5c6e",
+      "DIR-093|proposal#0|fp1:5fbd0e0f63e02ab4c3a347aa627d8c66654a9daaeff06e2853e9cd9a912a2fba": "sha256:1c14edf3281e5e1ef37c2f5fe042b3656da4c29083035b9544cd631186308615",
+      "DIR-095|dod#0|fp1:3808be800a636deec485b9166d4483af7208b81cd6031778e8dc1bf95c555bcd": "sha256:969a2f0ada4dc28b986637a2cbbe8689943196969917d1aa80899eb0222718ef",
+      "DIR-099-A|ac#0|fp1:0d9bf8f1e2dafbb17b6f7f73c10313d7e0189aa98d38322557c7d8e5c4424717": "sha256:452e2194bfe89af9cdd912d9dd2e08b5795860265703acd25e9668e872769346",
+      "DIR-099-B|proposal#0|fp1:b8c920424b9db10d3a18738d183de0ce24dff92b3c9f6c343f41f26fd9d4432d": "sha256:275c42ef7802efa9680b870269564115ecdab63474cc7e369baa20277b18125d",
+      "DIR-100-B|dod#0|fp1:606e86701b5c13559249f87798d1fc99e8dc2be35683f58e7ba744ea0bc21d4b": "sha256:0dd7b9f839936130cee9f9369fbedcc706bcb0ee75aa8af099bd8bcb645fff43",
+      "DIR-100|proposal#0|fp1:50d238457ef37b249ba0f6e6255bee605c4219f2045e984d7a9859c8852c9993": "sha256:c7909e1eea3ca7606e1f4afc1d2d7c15607f7a57d534e6dead023d5644e3593c",
+      "DIR-102|ac#0|fp1:7ac636f17e02936ccd1d2b45069486453728979efd16df68df81aad87e054b04": "sha256:a49400bbe7d508daede68aabd4905877a05ed7d853b9699d42f10984f20b0451",
+      "DIR-103-B|ac#0|fp1:956d27cc35ec7caf61ed18e9fbfaf9026f6ec652489e2cd494c329eab18ac420": "sha256:c454992b8dc0c7762c41d7c2742e0e9f610b5024f2664db5fee6e5f3dca91d95",
+      "DIR-103|ac#0|fp1:733f4d0e1bbd91aee10a33b8849809eb6dca422d04e742356b1a246eebae1665": "sha256:19ffac7604b046d13f0acb1f712224f65796ef1fec72b1613deb32a1fce8d86a",
+      "DIR-105|ac#0|fp1:fd8a47efd6e4b223b180e6b56e2e457151e0c59bf2cac7634e1f02584c8e3920": "sha256:79aab7085e52ca53d4483728dba31f6fafa65a5a0af6515f6682f604710a4afc",
+      "DIR-107|ac#0|fp1:0c2bb4d96467a702ac9cf9603439c7448acda06733fc78258f411d67e774074b": "sha256:eac0f2a76cb59a942ac64ee3a252a7442656f176e58b61c6e914079967365b6a",
+      "DIR-108|dod#0|fp1:bfd3294802ca734ffd5497f5dae0a7e4bf77dda30d050e0458493d40e510fe53": "sha256:4f66ef4ab2d96dde19d894270462fd7f3528edc4fdfbc241725989148e9a5189",
+      "DIR-109|proposal#0|fp1:b34dcffd96885cf9eead1bfc4b40e1781a0d7ef48b7904aeb2e7978d790bac93": "sha256:84b5f3b602f18297822ee25eae4865f438fea65d5128c75f24d197f158dac1cc",
+      "DIR-111|dod#0|fp1:4056d10822ce71333edb0a89410771b5aa4d33b4ec0ee93cd21f6e13bec88fd8": "sha256:cf61c08814adadd45576c00ae871059e472b0b4f9e2f8fddcdefb55d0144ea92",
+      "DIR-112|proposal#0|fp1:ea74ca02415db40305ccae4308802e69847ea23d7868b36ec25891a93cd0fbc1": "sha256:6e877e8c4b73175515d927c2cb68507d97498ea795b55954888b6c92ce30b073",
+      "DIR-114|dod#0|fp1:88f1445419aa56a26e94ec4751bf27603cc7ef7cc9f742f48a2311fc3a826853": "sha256:212466736925af4eb7278d7c3c05e3c7c20abff9ab32bbbd674ccbb3a0461188",
+      "DIR-116|ac#0|fp1:c199c25ca1235bcebb1d5e674da0d21876854fe010589e784120f3fe1834adcc": "sha256:dc42bbb9a08f9fb20e07effbbc324218315c6c6bc3889d3cdd3d82e1b1b4a7a3",
+      "DIR-117-B|dod#0|fp1:798849497c3d7062114e5e0073fbc9183d5dc2fc4d024d3788888e77380b1a23": "sha256:26262416c51dd32738265990a584b4545abfd9f7986e2e9e9c7c13da4f967f73",
+      "DIR-118|dod#0|fp1:ce70a3ca597c32a2ad0e600c2a3f2364365b748e8c76f4f8600a6713a497431a": "sha256:70b910155d6a37ff31d735e6ea2ac13136b1435192a7ad2fa6975b77fee98078",
+      "DIR-119-B|ac#0|fp1:0ff5b94330a50442d0c4859db3e2dc86533d19f55d90e1a93d40283d9adeef51": "sha256:f6a843660351064e40dd7480295d0debb6a4d8305a9ccbb3b7da6b557128033d",
+      "DIR-119-D1|ac#0|fp1:04874dfe68f4a93b01e959a7925f95cc492ab091cd74965b36a93cb53e333c98": "sha256:b6e717c59cce39b175eb00890c87c967b60df08813d7f6085f1b1c53ac79816b",
+      "DIR-119-D2|dod#0|fp1:2ab8ad3871c2cc360eadde5fe0c63366b7601201629d5a3e7e81a9a8c25cdd2a": "sha256:8731b0fc248417dd1a9c42410ee3be0f26452cc838ede4277b9ca4f47db3233d",
+      "DIR-119-D4|dod#0|fp1:51c2c88f622e1f5f21b9a6136e2c976d0a308a8637ee7e1f13e45b5abf7c514b": "sha256:aee311dd53b89bdd0350fe38dd3c49dccc7131beb61fbe02eece76683ea5e7b5",
+      "DIR-119|proposal#0|fp1:3c6c03f0a67d2bf70735e8fc15f815af9237887b45accefcb418cb7a4ced11a3": "sha256:1154584726a4cc9ceee6f814c05da5177f4edc0ff6765197c98d1394f2406934",
+      "DIR-120|ac#0|fp1:8fb01368aa31f6b9ec32be05c8e8eda98d72f0f9900248e21641f9a3842d9c78": "sha256:b4cbc497969fb302efb335179b2c827f39998cea84f9bdb2094f56fe7d988b72",
+      "DIR-121|proposal#0|fp1:4b676b8f2052199a4221a26aac080c1b22625f826ab3960062a11ccb02378490": "sha256:4082d70ec9c86ef13b2a4c84f256a45f10146060bd8ed378f1751058a43d742c",
+      "DIR-123-aarch64-build-on-ad-arm1-and-auto-build-on-develop|ac#0|fp1:a25832fd87e079da0bc6f6db9c10e99daf38c07ae7bd61be1ee51cd868d2163b": "sha256:b8da11df83f86435450e3c2809eebd03de2eaaed89e184417d7583cf92bccba7",
+      "DIR-123|proposal#0|fp1:9dae9e4f73297e34cc65778feb9fe1367d4771b1cea716fc4cc7371fa1668fef": "sha256:cda30fe7ca4e50dec63ec0ba86fbe87e0cd632506a2b4b4d7074dca1abc35345",
+      "DIR-124-A1|proposal#0|fp1:64b0c3b734b516fcd4f3c31bff1a497d02a17326856a44be72f815cbe2826e13": "sha256:075fd2bbfeecb605a43c05db1bdb0cbe246d0d01abd0d5607262f177e87b582f",
+      "DIR-124-A3a|proposal#0|fp1:55ac7657bd42ba296317395e9c8036054617a613e25c5c4c6bacbb5134a265d9": "sha256:78a2aebf02b9430bdd9cadcc91eda0ec2053f0592bb19d933b9667eecd02c7be",
+      "DIR-124-A4|proposal#0|fp1:3d1700fa7b9fde6cf03c169c69c5e0fd7258ec4be8736d1b74571c0c92d4968d": "sha256:83a2eef4a4a568a1a927b2018a178f623cbdc27ba09313840a2577c160bcb65b",
+      "DIR-124-B1|dod#0|fp1:4cc7a3b4c5205359d741fd29633f410106e28b29c162c45451283e570d4136e9": "sha256:7800ef37d8b2c594f74a8152419f77a28cdbd0c061abc7c9e2f8a52ad7bffba9",
+      "DIR-124-D|proposal#0|fp1:be7a9eeb2670da675e9d25b166295f1cc022193e02f680bb36654d60cd877666": "sha256:9eb0bac3151561247a6b2f5265647b48b79a2277da8120e6401436e701e28ef1",
+      "DIR-124-F-plancheck|ac#0|fp1:2b18524f1bf924cd1c8f19f0522fb23ce79dc9a9535fd6d9ca9e14f9b4857aea": "sha256:2730f9239bd29f2d0ac45d9d9e8e128ab63676eafa4ba78ba6aaa6e89b414977",
+      "DIR-125|dod#0|fp1:3e47f90d6ba0f9b68da6b11e894444f1de3616265fd92f5e21c705976c05e02a": "sha256:31c8454391e233f294aaccc68a56211632cf46b2181863391b6a4eaea0e36275",
+      "DIR-126-A|proposal#0|fp1:f6fd1c6df108dadfa8a74c418fcf9631c4b0ca7ebebc37976ab477fbd1e27332": "sha256:20825422478b58c32cc4286d6e7132f870e33292046693337ba2eca83af1e06e",
+      "DIR-126-C|dod#0|fp1:44c2abccc0e823ad0a4eafb88f03f2927839f85b78490d3dc40a8850ca98a92f": "sha256:1d2d0390f95fd987f347465e6eeb36ab879f6a111423f396676cc732ea292677",
+      "DIR-126-D|proposal#0|fp1:34f9a346f1e2e3a4dca1c17c7c8458b84e3d4ace2f536ababa56ca5b74b12cf7": "sha256:6e5182a0eb1ebfc6d2c6ce37ffacae4f95ff33fd674c320b941983d9c0cce019",
+      "DIR-126|ac#0|fp1:51a986714f54040c63722c7f56ee3b66d563c4e1c11e2cac27f8f8ecade8741e": "sha256:0aae6ae9a1021f9ff8c0f548876ff64a529301fe439d20bd54aa442ac50f3c25",
+      "DIR-128|proposal#0|fp1:f43c79caf848f91cdfa5e98e39785d0e51e75a618d8c609e4c2c87437709787d": "sha256:55d825dd5ab3f91efc1a119863d6907bce152cdbdf86ca649a571e43dc6e5905",
+      "DIR-131|dod#0|fp1:3ea0a8fa7ef9174db9de79e42873b9eb94bfcfd6b468e2df7a52288182819925": "sha256:cf478c78113e7c9450208dcb7d7622627e8ba56df497eef5ac2783be9a68d427",
+      "DIR-132|proposal#0|fp1:9286b1920b0fd88eceb742fcf5dd8cdcd5433c60c40a4cd280619070feff15ec": "sha256:018f6e711d45e91190a3de2203b1e37c0cac32d13b1f1eb1f667b27970d40f6d",
+      "PROBE-SV-M92-001|proposal#0|fp1:fe841f2b48a93326ee11c61661c700bbe988d1cab42fa7495c34cdfe761d40cd": "sha256:52671cb201c997e6c240f03bb58554f154b91d521aa39d44178bdc78553a8b82",
+      "QC-002|dod#0|fp1:248e11e0532def4269f38aecc2dd6bb60cef691301ae3ca947a8e0540818900f": "sha256:244b4ec6c81c99b5a24f2c467d82e471775193309473dc343e0074f058b93273",
+      "QC-003|plan#0|fp1:53d5af3364d98d9847da1a449d28d4f0bd50c4b863ba9f7ab1c42a5ddd2ddbe2": "sha256:77f52f2f1eb448692ebf48a4ee0cd16fe427b19bf3f8164fe1b2dd77b386f397",
+      "QC-005|plan#0|fp1:bf78ea12d5e3a524192533c22480d1e3f06c64cc5953b7fabaaf06f8039e5152": "sha256:2a4b17f042d262b9d7550c02f1c53133d96f6132ce4f4b40d0f440dac399abf0",
+      "QC-007|ac#0|fp1:4d5f5b8f7ff71ad86bf5255f77366a1527244d52e3160146720a100305d245d4": "sha256:ace41f21c54cfd5ef025da46d8b03b8226dbb3f9c9af86180f79e4c8b0f0216d",
+      "QC-008|plan#0|fp1:cb43e50e8e76c11edac590bc147359d73b4ed3b10bace60c0f220e1eb063afb3": "sha256:48df2701b0a4923ceaf31545de22b023cc67475d3f096c574cc94cc1f959439b",
+      "QC-010|ac#0|fp1:4be876b9e1c336e1a35fd0fbbf715ecf4ab2b4fa136c75885d83ff558c3937c4": "sha256:22dc45c3c9e65c31116f37229abf976c15ac0bbbb5696b8f55298cab9129e7d8",
+      "QENG-0|proposal#0|fp1:2810d2b5806f8565b76951115ad145d78eb90148b1f9d483b907b534100fcc4e": "sha256:81f00c462aeb8c01836b1d086f85a3906aa9b4c4dec85a889447d7fffa0e599e",
+      "QN-001|ac#0|fp1:1b028811c1b7acdf31119ea41345fcfbd1cb5f68010fb4ec498cac125c73f17b": "sha256:8c7b21e2ce3d3d3ecb25241d2c494ca6b5a4c53b57774dc53c5a7915ea79db58",
+      "QN-003|ac#0|fp1:f30c6871036994eb73b7e43f85edafd925c5899c038c4fa9a0775e30c1b7c24c": "sha256:b1863ec9869fd5697e668bbbb86daf3c35b53e6728c31b3ae1348e447b77c333",
+      "QN-004|plan#0|fp1:7ea2d202717d5187e2dd9f5f30799cdf5ade47c7895cf9835f51900d0dcf301f": "sha256:e4adbbeee0e5971ed0c79ad55e7c0d4680906161ea418c75d4980cd53c27630a",
+      "QN-005|plan#0|fp1:855bc00bcff646e75d83beb2f293325bee66dde5318e004a37baaeabf21b8380": "sha256:3c5e3b1c2212e5a9b429b2598cdb71321ba2ab3a9eea96214500267a2442269c",
+      "QN-007|ac#0|fp1:e6c7695f00a026943872c09f123c63677db56aab8037f0bd33bab6594c1f2f39": "sha256:167e0a7e8df20ca21c54733b76fdd3299deddca9f49a0a6d205c90a63064b2d1",
+      "QN-008|ac#0|fp1:40309ab35f28faf73e1ee8e5d317b2bfe9cfd0c3ca709042e412c5a7296aa0ab": "sha256:40fd1d8e8eafda8697874d194b4fe1c525d46210fee2f1586945e891961ee322",
+      "QN-009|ac#0|fp1:1d3d917d38d90a893f31c7748f8afc604c40627217341d8c4636442fc76f1df9": "sha256:7dacb9b51f324034c2652e1c7915e19d34d148d6e9c5397048f5a3ca71f27cbc",
+      "QN-010|dod#0|fp1:bc44a365313a4ce7a22d94231b01d85a3b5327d436a1826b6d096c0c24e96de8": "sha256:cb20ef44b5203ff68bfc5cebd42d3deb03d727e2ee99016a6fe3807979606888",
+      "QN-011|dod#0|fp1:d19a64b3fbf7d17d7933c53a26425296a810adc19d0d8a1cf0c800779fe79d01": "sha256:35d71a5382f5d43f9c4cdb8991650d2ff1d62ebafac66d501dba71ba7eff24da",
+      "QN-012|dod#0|fp1:64222bf34f3dee4aaa5672aa385fa11cd7135760a7f78ce726ae070c91c7bd5e": "sha256:fa0e2b9ccc452f04926c5fc788fee81fec43c398b7ba9bd931d90b2f083f208c",
+      "QN-013|plan#0|fp1:042d2620a82cc96a29db8df8ef185b32af55c81cf6c9967ca8a4ad00a02bbb87": "sha256:f44caa181490d887c6955639cf6a446cef064b98369359eeacb51e2e8f67bd28",
+      "QN-014|plan#0|fp1:09ddd8f659cdd30e43bfd4c7f8c5c28a1ec397ff309d5c4fc2971a88dd9ace33": "sha256:112eb0163db2c73b9993e7efe5d70350557bd4ea008201fd5b8d1471fc98b860",
+      "QN-015|plan#0|fp1:75bd621ffb2de005bab050fbc6a2839e9735fda158491ab1a567008f88fd97e0": "sha256:2c6f6627af3e6c226874a0b6691c8cd74166744e986d9e83656eae297ce32fc5",
+      "QN-016|proposal#0|fp1:18b796085fc012069290159f5990c0eb249f640305bb1a9005b77728cc75f03a": "sha256:d4aa348fadc2515af0775332bd4e58ebc3acd88b36ce60a38d01bca8adf7e0e4",
+      "QN-017|proposal#0|fp1:d0b988140f8f584498f72edec40965bdc6faa764f351a39f0636ecebb8390ee0": "sha256:4b7bfb96a5fcb54b3506d4e0815c79cf2b132167b752c74e01d12a112c02539a",
+      "QN-019|proposal#0|fp1:cdaa3293c27820a343cda27069ee5cf563bdf7722cb564eed3f28b826e736e48": "sha256:6257a18745d763f62cc1f6b92c91bd167993eba32a80e7285833a51f6bb5d5f1",
+      "QN-022|ac#0|fp1:8bb835266a135c54f65422c2c0a1fd1f1297ad7eb0c429142aeb7d1f48758534": "sha256:9ee60649977a6f1532e1835e109618b616f7fc59997d1e695b033a5f5e3c1389",
+      "QN-023|ac#0|fp1:1fcb68288a4f14914c9d47c49b2020f3c0598b1e194d79c18e3e90325c9f2a94": "sha256:8033d77f11abcc66ecfe53eae8e314f9b8400aef775da1feb23caef2eca9bf0f",
+      "QN-024|plan#0|fp1:9e024bc8673f6c5eb09763059406ce97e02aad1742d4bb2af8d1b7c26bc31687": "sha256:0decdec7e91b64e832eb051cddf5c090e0242383fb72176e4b09ca76ad1661f1",
+      "QN-025|proposal#0|fp1:e1b213a08a1ac21961b874ea6eaf691de1d56d4ca79bc9a0c9500a2a827ffcf3": "sha256:866fab658402715d9e36b95b110c255cc0d361b3fd39954e941eab1fbf30246e",
+      "QN-026|proposal#0|fp1:e20fad0007fe36f949e6acb4762e4767c00a10341563b2b4b7dc234933748d37": "sha256:e820c884f3fcb20ee89d19dd695359e2acb8317b6673233d512ebcd0a7d16ba1",
+      "QN-028|ac#0|fp1:3b373885b39e138ba8607f0eaa6e0c38a6f1161aa4bf0c37fc3fe249e741afb3": "sha256:eaa6f10f0f062c5e3571bd00648e090aa085a3bbf5b3a51151ea4c85132e4c76",
+      "QN-029|ac#0|fp1:5f6ef25516822135ad75122eb8973047ae3d276aedb4a18e41724cb094de782f": "sha256:212d3607daa90d2304fd0604de30c56cdd5433adaeb379433898273fcd2d3b92",
+      "QN-030|ac#0|fp1:4651f3018a1d0927dd16901a9a4fd80f996aa69da2c215aa4a6cdadd9c031dea": "sha256:bd4f4d440ee6372e6b7df66e4486c752b869ccf0c533bcb85ff9ad40137662ea",
+      "QN-031|proposal#0|fp1:803c6de42a7b5e49d411cfff8529f32bf10b44d7b53334435d3a91f7e52c76e3": "sha256:59f8b4eb928b53c09b495824515ab10bcb407529f70cffb66f0640fb00a246db",
+      "QN-033|ac#0|fp1:4aa22771af21c9fc0efdc9114ed3033431cfaa109bfa6b5e97b67b6a3eb9540e": "sha256:72be835b543f917e71ca368757547cace144de374ce088b34d7902745ddc153a",
+      "QN-034|ac#0|fp1:23ef3fbee2247a16317bb3eef3e61930fdad32ceae3072ba4de33bec0eed24f1": "sha256:0fb5d270d289e9621674f8c652a0f903ac77aaa10fa86cea188fce4401e0d643",
+      "QN-035|dod#0|fp1:f3f3e79f74daec72cb4efc3a06c41ade2f4a7b207dbb569ea1655d76f503374e": "sha256:194f496005cebde6e5d77bc10c587f85ea9f48691ed8504ac5785f19df83d88a",
+      "QN-036|dod#0|fp1:489a52bdf26536490d8aba4ad75a4824a4b4356442ec6e1fd56df8f38d10c0c1": "sha256:957c9ce1966194568c52315afaeaa537ca736bae2d4185247218d846ca8bf336",
+      "QN-037|dod#0|fp1:c149d996a2da1921dc2c475239219476426ea17b7d0fa533f700902b619dad4d": "sha256:44bb5d767a2cf737a7f98534f5396c42ca5fc6ac7f703d205b964450af5ef868",
+      "QN-038|plan#0|fp1:c1ce492bf7ba35d4d4293453f9431dd33b08a78607fc5e8ccffb3bfbbfa21f0d": "sha256:084b69e7c943750eca567c7edee281400b3eef4c2317012535ba38d256138bdc",
+      "QN-039|plan#0|fp1:7f7d9ee166cd33e1a277bf3351de6940f6322ec911fabf9122eb1fd24e95fb15": "sha256:9e54c2da8684747e677d4975a43d26db9606aad62d60948e52425933ec07233a",
+      "QN-040|plan#0|fp1:50874e528bdc8bd09313ea6f5c9c7f1b8d8dd10d64a15af59058302f0df97729": "sha256:5ed7844a4da94bb6d050fb0095341550b038d707cd35c9b205998d55dc883013",
+      "QN-041|proposal#0|fp1:2a93dcee5eae3e93edc855b07681b8bed7844b2ffc54604eb47167249a372c5a": "sha256:e717fae0e91631712683b9311287b457c439da25def35a738f3243577b2362cc",
+      "QN-042|proposal#0|fp1:23fe6e4c4f5c4d636b50866ab9d2c2be7dd01c403ca2b9124e2a4768de09653d": "sha256:40a900154c44a8b4782a409e75e7741815a69032f6f4aa86e0c068067890e673",
+      "QN-043|proposal#0|fp1:1f1c6ad00fc8d9e961a5981489f010ef9250659fe638b2f00530e745ec73ff27": "sha256:46dd39049abd7da23930eed876719ef2048aac538b34bf0bdb76a3397c17d4e2",
+      "QN-045|ac#0|fp1:395422e4222b31b9848a87c15f4092614496458d109cda14547578165c2a1323": "sha256:e19a49b40640f427269db756b23f876d0cc92fab009b3aada5f578cbc0bfe56a",
+      "QN-046|ac#0|fp1:6e28e0f5106d7bc38ec249a8fe8c3dbc09bd96cc850d63d20d7f7c61226b7321": "sha256:198fc6b4bfd2016a5760d0af376ca2c0af95d463c02c1602d258a4398bea6e85",
+      "QN-047|ac#0|fp1:427b2016b6a0ec984d73ee7d7089684239a4b56d780c8aad49786bc8faa25e8d": "sha256:ae81d45b42fe4bc76644890a0e17b80bd94f5a0018a1322e4ab22372b36f022d",
+      "QN-048|dod#0|fp1:ebf14855f526bc0ccd18752537756d29803fca027c300a23fde784d3c4a2b91b": "sha256:8f3e9a6a90abcba7528564fa5aba60652d54adc78620fea1f649682d738410b2",
+      "QN-049|dod#0|fp1:ee7d6ae949a329cd0617dd3a700f0b33f50c694c7603484046eb4944b35482e7": "sha256:3a603a7264675457a89b7db0acfe90af4b08528711ec7a1fc0d39388a087c5d5",
+      "QN-050|dod#0|fp1:17ea97e2f4b6c2f7affcac3ff49b0b5bc3d4d975511dbb16718d5bced97ecb79": "sha256:bedfa0b0ed6e883692f85deff77340a057f47654a7b869df2821558e9d847193",
+      "QN-051|plan#0|fp1:ff71bdc5bafa140e4caacaf5d7df32910285740e010390dec63065576db16973": "sha256:633f4793f917cc6260b8c8bf6cfea1c7bbc60fbde76d3577a5fcc32ea9ebdbdd",
+      "QN-052|plan#0|fp1:28ead261273c7101631031fc952d3790c5efce11027058008f5d6e05f5ce8b29": "sha256:a0494c214e222efa315194b149bc386c0c8677c1bdb4764490ffaa59aef69fe5",
+      "QN-053|plan#0|fp1:1cca59a6e9f127330096999c4aa9a79cae002696a501d4b902a029dd44b15480": "sha256:6bb206210dbd07b260c63ba74225de586a8aa7ad1480647be4d7ae9a16e3891b",
+      "QN-055|ac#0|fp1:706bdf19309e4ceaf619e5675b136ee941c29ff065456aced922760be9378b83": "sha256:abe865158337d28a93e7b5d13775cb7b20d4fe1768d66be5bb4cbdc93c243cb6",
+      "QN-056|plan#0|fp1:9cf02364bed9252b3d3ae78403ca004b2ee980c03e51dd0f098bf1b3a4d86ed2": "sha256:d1378110bae2a021fd2b720feed6a5261b23e0143a051b49c0368fba91c27103",
+      "QN-057|proposal#0|fp1:e275451c1d217a15d93f8b8fe71fffe967832cf3e5e2f0b93b114d1027628733": "sha256:4226ec75c9b07306c105b54dc3152991c9ca2702091760c9eba767825240778d",
+      "QN-059|ac#0|fp1:ac73a486c8f7157f9015b2398b3120a7eff4dd2dd7ceee7f63be9276a386373a": "sha256:2f17440e913df581039825af717784f3d234b426dc14ac6699528a822050a0d6",
+      "QN-060|proposal#0|fp1:1c795160f54f645022fb22c8e279015376234a92879b4b7c85e5e4fbef501f35": "sha256:4cbf4eeee73fff13f88ff01c4964b76abee4b6bf97218b2cb9d843705b8cd9bf",
+      "QN-062|proposal#0|fp1:cd71e81e22fbf3e9ec675d874d087b8308e952c373b5e9e5beaff740bcf751b0": "sha256:f4171ebbb5e83408ff8d5fef60eaeffd24b801bb6a8436338b7bc4ee6b9ec7a2",
+      "QN-063|proposal#0|fp1:800cdcdc362a20e7b74b8315bfe191197e37808093f3651117b32eae7bb53bb9": "sha256:0bad1494694d1b2eb8d470802262b0f0d2e435d02ece496413088368e77bd90a",
+      "QN-064|proposal#0|fp1:d0ba38f963ae050cb956f7a6add17533ea42078edecf342de6216d1ef540f35c": "sha256:475b7ffec791a5f0b36d4948045db232e1ca34016917d40c8f50099ec3de4c3b",
+      "QN-066|ac#0|fp1:7cdeb33dbd61b6df8f0ddf45a056e2039a0e86ff8632ae70137542eef1bb5535": "sha256:8d2158b25f202a907297f8eb2b5f703a6194a391bee652f3898fa8240ac9d32c",
+      "QN-067|ac#0|fp1:321997e3dea0bd15229b7de2322ff6e3548581d32537029bea6f5faa1b940558": "sha256:61e3e70c2e9b48633dc47855880a49df3e4e58204ff8e49c536d648b9f3c0654",
+      "QN-068|dod#0|fp1:3677b30c8533fcfdb57708cf0193de498b8ee18a61776faca550591fcdb072ff": "sha256:150dfb63010cbb1728b10e66faf1a2b1f67173118f4f8b06de0e4794684d1779",
+      "QN-069|proposal#0|fp1:43cecfe8dc3dd3c3edd92eaa59903fad61938296df66cce1ee8dd3e0bb324f6e": "sha256:1cea3fd9bd30dcc7a32076ae00e26d497e055c9d258ce58972eb6cfe68e86e6c",
+      "QN-070|proposal#0|fp1:75c9fc6a3f2bb203142e446a4914295d640dce0627b9a38d4cd8b4e2d4bd0870": "sha256:484323296d413abda1a49b5b0620151afa2ff92cc56f0d0c73b96989a4c0ee4b",
+      "QN-071|proposal#0|fp1:ba079fd143943eed514bf35329ea1705526e1ffeae741a78d2dee3b09916e6e3": "sha256:24648b8c0031e0825649b80127622e246ab1b5ccbdef5b19c24c5adecf7440ce",
+      "QN-073|ac#0|fp1:0c3aee97e00162369e4b59dbf639b74fea3b25262cd28842c19cf45c390a70f2": "sha256:bfc107d53741259dcba970ae1d027ed973069006ddb24c88f37d955e2b4462b2",
+      "QN-074|ac#0|fp1:2484f81d90f50a73a7d1a4bcf887c7938a1791d51fe86e3869322b217be7ff63": "sha256:81dbfb59ec2f30b417e9939a49812a77492059d26263f5e5e31f11ae56157c07",
+      "QW-001|ac#0|fp1:a31bac05fb02e0c232da74266742a518a25ab34f23bed47634f914088f5b67aa": "sha256:56069a9165c49f88e0b8c98088b81395f40a94310c58ca791296b5ed328dec83",
+      "QW-002|proposal#0|fp1:764396de61ba8ec192d2403337a38b41ae947fc62c4af06f2d469771dd3d9206": "sha256:62cdf57d17bc40f2300ea95d82f48c04a2af3ed7074a7ef89abb1689c70f7292",
+      "QW-004|ac#0|fp1:977215a205a3fb65e51480749aff1379343d6540ad980b1b59b328b4a25f5bc8": "sha256:411bfd6b282107a92097be599f4cb82e654ec6020c8cc68ab0db02840a5dc4d5",
+      "QW-005|plan#0|fp1:287f956412d5e3c2fe96e98614004abee7c9d595446735d0d8484d5a689a9017": "sha256:4e91767f58aa8dd21b3c32ae781b24874058613263cd63337b548f353ed05b50",
+      "QW-007|plan#0|fp1:ba4567e87056745ab1dc5242f2a933d34b3e6632ef438699b30d7f41b221d168": "sha256:82290c4d0a160b03a978b22786096297ef58d4602343fa014dc2068f14b3c2eb",
+      "QW-008|proposal#0|fp1:2a456c0cf3360e734e72515108779421a9a20d071cdabd40dd5169a40203da68": "sha256:69cdba133a4ed82c1d9167c3cfa8bed0c3f77a376e53f3fcc1ff12e3ca1bf436",
+      "QX-001|plan#0|fp1:d9ecce637978091bc9d6dbf5fcfdbbb7103b3e763b7dfd3e6e56326874bb1fd9": "sha256:49baaf6d91729adc0f446968c25456a92442b3d29f2f8e2dc6bf873b8afa6786",
+      "QX-003|proposal#0|fp1:65d54a80d0ef605a3b0f325927c421e26035583e0ba893206112b4a8eff41143": "sha256:554ec77c316c469658b91e6800c223777661b34002962cf625942cb62eccddf9",
+      "QX-005|proposal#0|fp1:c899ab46bcd53e7d08ead46261d13b15599b82a92fc2769c7eb7a333e78b67e6": "sha256:fe0ff2ee42599281fa324e9c7648918d62b1fe2e056b18c82c110cbcf2a154f0",
+      "QX-009|plan#0|fp1:018d07a0c2d9ed8451a83b22090c09b681f7f4cbfea7313c6550d9377a670892": "sha256:d3ac72a698e6d6ee7de5307a8cb88e31c591130df4787da1f56b832d6152021b",
+      "QX-012|ac#0|fp1:13f9dc2371efc93a2446c39b2be651790acccf97009dec33f848af7842bbbd19": "sha256:0a4fc675e0e242f78f5f5db9dac3c861b462b84cb9cab97d55a79957174c83cb",
+      "QX-016|proposal#0|fp1:91872a443edba8c447aa1d15f4964b7bb5b755a996497922aab07751a697fb2a": "sha256:b205fad279bd9b989abc321742a00537e2ebfbb3947a8e6790ace835f79202f3",
+      "QX-018|plan#0|fp1:e2d7bfe8f5c0e51cd3aa40a83a3bf62e6737b29cd38f5b6d2ec3ac412ef0f8bc": "sha256:eb12f1bf7f4d1de53f7dd1a787db4edb7b7144e41ff1394ccf9b008816b1a6c4",
+      "QX-021|plan#0|fp1:adcb4e0093f2c7d274766c4815d9ffdd0ca4449d3db86f1929c4d98d496df812": "sha256:293dd07ed6c16804d57ed25a56c318e151c8aab10f06f2d981cc8329677868a8",
+      "QX-025|proposal#0|fp1:f6b0147a8d3c966e22d74fe2cadb90dd956592bb4168ac9177385a0193fa594b": "sha256:34d2a7cb8549c5b483d29fc9edbf9ff4c5994f84e69aef26358e8e003ffc699a",
+      "QX-032|plan#0|fp1:54c9761397f656e5d6d1627aea554a4e90d03fb32b1f108e26990c159165871f": "sha256:f0bd365405f898e17c1dce5213e4fe15a6e83a9c778d84368a7304cc77f67e24",
+      "QX-043|proposal#0|fp1:c8cb3d647568b99243c6efb723dac4282932b1db0b6970da71cb14c24670a241": "sha256:9189812e58a9dd009616e6dda1bae04d1f98e51c1d9a8fae836819ceb83c58d3",
+      "dsi-consumer-snapshot-landing|plan#0|fp1:9edf22b07affe11190801f78ad0ee85c5d753a6ab56ff5ddb07c3adeebf5c09b": "sha256:685a6bec9dad704d599f5391c307ca76ff27343060cece4e0ba67456672ab771"
+    }
+  },
+  "arms": {
+    "claude-code": {
+      "transport": "claude-code",
+      "promptVariant": "default",
+      "role": "reference",
+      "verdict": "pass",
+      "failedCriteria": [],
+      "criteria": [
+        {
+          "id": "entityGrounding.nonInferiority",
+          "ok": true,
+          "detail": "entity grounding 0.937 >= reference 0.937 - 0.05"
+        },
+        {
+          "id": "entityOmission.set",
+          "ok": true,
+          "detail": "entity omission 0.000 <= 0.2 (declared policy: at most 1 in 5 named artifacts missed)"
+        },
+        {
+          "id": "entityOmission.sectionCeiling",
+          "ok": true,
+          "detail": "worst section entity omission 0.000 <= 0.6 (ARCH-M103-001|dod#0|fp1:7d49245961957e39a1ea65fa5a84ec08fbad67f85376e6cdd80ed48ad136a6bd)"
+        },
+        {
+          "id": "claimSupport.nonInferiority",
+          "ok": true,
+          "detail": "claim support 0.863 >= reference 0.863 - 0.1"
+        },
+        {
+          "id": "openQuestionAnchor.nonInferiority",
+          "ok": true,
+          "detail": "openQuestion anchoring 0.884 >= reference 0.884 - 0.1"
+        },
+        {
+          "id": "emptyExtraction.zero",
+          "ok": true,
+          "detail": "empty extractions 0 <= 0"
+        }
+      ],
+      "readings": {
+        "entityGroundingRate": 0.9365727002967359,
+        "entityOmissionRate": 0,
+        "entityOmissionArtifactRate": 0,
+        "claimSupportRate": 0.863431151241535,
+        "claimOmissionRate": 0,
+        "openQuestionAnchorRate": 0.8837988826815643,
+        "emptyExtractions": 0
+      },
+      "totals": {
+        "entities": 2696,
+        "entitiesGrounded": 2525,
+        "referenceGroundedEntities": 2525,
+        "omittedEntities": 0,
+        "claims": 1772,
+        "claimsSupported": 1530,
+        "referenceClaims": 1772,
+        "omittedClaims": 0,
+        "openQuestions": 895,
+        "openQuestionsAnchored": 791
+      },
+      "entityOmissionByKind": {
+        "referenceGrounded": {
+          "path": 769,
+          "symbol": 487,
+          "id": 715,
+          "cjk-phrase": 1,
+          "prose": 553,
+          "empty": 0
+        },
+        "missed": {
+          "path": 0,
+          "symbol": 0,
+          "id": 0,
+          "cjk-phrase": 0,
+          "prose": 0,
+          "empty": 0
+        }
+      }
+    },
+    "direct-base": {
+      "transport": "http-anthropic",
+      "promptVariant": "default",
+      "role": "candidate",
+      "verdict": "fail",
+      "failedCriteria": [
+        "entityOmission.set",
+        "entityOmission.sectionCeiling"
+      ],
+      "criteria": [
+        {
+          "id": "entityGrounding.nonInferiority",
+          "ok": true,
+          "detail": "entity grounding 0.938 >= reference 0.937 - 0.05"
+        },
+        {
+          "id": "entityOmission.set",
+          "ok": false,
+          "detail": "entity omission 0.322 <= 0.2 (declared policy: at most 1 in 5 named artifacts missed)"
+        },
+        {
+          "id": "entityOmission.sectionCeiling",
+          "ok": false,
+          "detail": "worst section entity omission 0.720 <= 0.6 (DIR-107|ac#0|fp1:0c2bb4d96467a702ac9cf9603439c7448acda06733fc78258f411d67e774074b)"
+        },
+        {
+          "id": "claimSupport.nonInferiority",
+          "ok": true,
+          "detail": "claim support 0.986 >= reference 0.863 - 0.1"
+        },
+        {
+          "id": "openQuestionAnchor.nonInferiority",
+          "ok": true,
+          "detail": "openQuestion anchoring 0.955 >= reference 0.884 - 0.1"
+        },
+        {
+          "id": "emptyExtraction.zero",
+          "ok": true,
+          "detail": "empty extractions 0 <= 0"
+        }
+      ],
+      "readings": {
+        "entityGroundingRate": 0.938082191780822,
+        "entityOmissionRate": 0.321980198019802,
+        "entityOmissionArtifactRate": 0.25477707006369427,
+        "claimSupportRate": 0.9855491329479769,
+        "claimOmissionRate": 0.5265237020316027,
+        "openQuestionAnchorRate": 0.9551569506726457,
+        "emptyExtractions": 0
+      },
+      "totals": {
+        "entities": 1825,
+        "entitiesGrounded": 1712,
+        "referenceGroundedEntities": 2525,
+        "omittedEntities": 813,
+        "claims": 1038,
+        "claimsSupported": 1023,
+        "referenceClaims": 1772,
+        "omittedClaims": 933,
+        "openQuestions": 223,
+        "openQuestionsAnchored": 213
+      },
+      "entityOmissionByKind": {
+        "referenceGrounded": {
+          "path": 769,
+          "symbol": 487,
+          "id": 715,
+          "cjk-phrase": 1,
+          "prose": 553,
+          "empty": 0
+        },
+        "missed": {
+          "path": 119,
+          "symbol": 201,
+          "id": 181,
+          "cjk-phrase": 1,
+          "prose": 311,
+          "empty": 0
+        }
+      }
+    },
+    "direct-conservative": {
+      "transport": "http-anthropic",
+      "promptVariant": "conservative-granularity/v1",
+      "role": "candidate",
+      "verdict": "fail",
+      "failedCriteria": [
+        "entityOmission.set",
+        "entityOmission.sectionCeiling"
+      ],
+      "criteria": [
+        {
+          "id": "entityGrounding.nonInferiority",
+          "ok": true,
+          "detail": "entity grounding 0.953 >= reference 0.937 - 0.05"
+        },
+        {
+          "id": "entityOmission.set",
+          "ok": false,
+          "detail": "entity omission 0.201 <= 0.2 (declared policy: at most 1 in 5 named artifacts missed)"
+        },
+        {
+          "id": "entityOmission.sectionCeiling",
+          "ok": false,
+          "detail": "worst section entity omission 0.636 <= 0.6 (QN-033|ac#0|fp1:4aa22771af21c9fc0efdc9114ed3033431cfaa109bfa6b5e97b67b6a3eb9540e)"
+        },
+        {
+          "id": "claimSupport.nonInferiority",
+          "ok": true,
+          "detail": "claim support 0.982 >= reference 0.863 - 0.1"
+        },
+        {
+          "id": "openQuestionAnchor.nonInferiority",
+          "ok": true,
+          "detail": "openQuestion anchoring 0.966 >= reference 0.884 - 0.1"
+        },
+        {
+          "id": "emptyExtraction.zero",
+          "ok": true,
+          "detail": "empty extractions 0 <= 0"
+        }
+      ],
+      "readings": {
+        "entityGroundingRate": 0.9534282018111255,
+        "entityOmissionRate": 0.2011881188118812,
+        "entityOmissionArtifactRate": 0.1178343949044586,
+        "claimSupportRate": 0.9819672131147541,
+        "claimOmissionRate": 0.3493227990970655,
+        "openQuestionAnchorRate": 0.9655172413793104,
+        "emptyExtractions": 0
+      },
+      "totals": {
+        "entities": 2319,
+        "entitiesGrounded": 2211,
+        "referenceGroundedEntities": 2525,
+        "omittedEntities": 508,
+        "claims": 1220,
+        "claimsSupported": 1198,
+        "referenceClaims": 1772,
+        "omittedClaims": 619,
+        "openQuestions": 232,
+        "openQuestionsAnchored": 224
+      },
+      "entityOmissionByKind": {
+        "referenceGrounded": {
+          "path": 769,
+          "symbol": 487,
+          "id": 715,
+          "cjk-phrase": 1,
+          "prose": 553,
+          "empty": 0
+        },
+        "missed": {
+          "path": 38,
+          "symbol": 110,
+          "id": 196,
+          "cjk-phrase": 1,
+          "prose": 163,
+          "empty": 0
+        }
+      }
+    }
+  },
+  "theFailingReadings": {
+    "entityOmissionSet": 0.2011881188118812,
+    "entityOmissionArmMax": 0.2,
+    "missedEntities": 508,
+    "referenceGroundedEntities": 2525,
+    "entitiesOverTheLine": 3,
+    "sectionsOverTheCeiling": [
+      {
+        "identity": "DIR-118|dod#0|fp1:ce70a3ca597c32a2ad0e600c2a3f2364365b748e8c76f4f8600a6713a497431a",
+        "rate": 0.6153846153846154,
+        "missed": 8,
+        "grounded": 13
+      },
+      {
+        "identity": "QN-033|ac#0|fp1:4aa22771af21c9fc0efdc9114ed3033431cfaa109bfa6b5e97b67b6a3eb9540e",
+        "rate": 0.6363636363636364,
+        "missed": 7,
+        "grounded": 11
+      }
+    ],
+    "deficitByKind": {
+      "referenceGrounded": {
+        "path": 769,
+        "symbol": 487,
+        "id": 715,
+        "cjk-phrase": 1,
+        "prose": 553,
+        "empty": 0
+      },
+      "missed": {
+        "path": 38,
+        "symbol": 110,
+        "id": 196,
+        "cjk-phrase": 1,
+        "prose": 163,
+        "empty": 0
+      }
+    }
+  },
+  "instrumentRevisions": [
+    {
+      "revision": "entity-grounding-v1 → non-inferiority",
+      "v1": "absolute floor 0.95 on the arm's literal entity grounding",
+      "v1ReferenceReading": 0.885,
+      "why": "the incumbent's OWN entities scored 0.885 under the strict definition, so a 0.95 floor would have failed the label source. An absolute target on a measure whose scale is set by the corpus and the extractor is not a measurement (硬规则 4); the gate became non-inferiority to the reference measured by the SAME instrument in the SAME run.",
+      "alsoFixed": "canonical entity keys (leading descriptor + trailing separator normalization, section's own task id counts as grounded context) — v1 compared display strings, which counted 「commit cad0a6a」 vs 「cad0a6a」 as a miss."
+    },
+    {
+      "revision": "open-question-anchoring-v1 → ≥1 distinctive token",
+      "v1": "an open question had to carry >= 50% of its distinctive tokens in the section",
+      "v1ReferenceReading": 0.427,
+      "why": "the incumbent's own open questions scored 0.427: a genuine open question names what is ABSENT, so requiring it to repeat the section's vocabulary rejects the very reading the judge must anchor on. The measure could not clear its own instrument floor (0.60) and was redefined to 「names at least one thing the section mentions」 (reference 0.877)."
+    },
+    {
+      "revision": "claim-omission-v1 → reported, not gated",
+      "v1": "two-way token containment; gated at 25% omission",
+      "why": "the reference's claims are a verbose reading and the arms are terse (mean claim length is reported per arm), so the measure drops below threshold on PARAPHRASE. Its v1 two-way form also used the SECTION bag in one direction instead of the other claim's bag — a bug that made identical facts read as omissions. Corrected to one-way (did the arm carry the reference claim's content) and demoted to a reported difference."
+    }
+  ]
+}

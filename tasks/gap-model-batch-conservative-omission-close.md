@@ -2,7 +2,7 @@
 id: gap-model-batch-conservative-omission-close
 title: Close the conservative-prefix entity-omission gap so the frozen GOAL-929
   quality judge passes (rubric unchanged)
-status: ready
+status: done
 labels:
   - gap
   - model-batch
@@ -51,14 +51,14 @@ Three judge-side additions are in scope, because each closes a way a future gree
 
 ## Acceptance Criteria
 
-- [ ] `node scripts/analysis/goal929-quality-judge.mjs --check` exits 0 and the report's `decision.verdict === "pass"`, with `decision.basis` naming the recomputed criterion ids (`entityGrounding.nonInferiority`, `entityOmission.set`, `entityOmission.sectionCeiling`, `claimSupport.nonInferiority`, `openQuestionAnchor.nonInferiority`, `emptyExtraction.zero`) — the green is decided by the rows, not by a flag and not by a counts-only basis.
-- [ ] On the same 189 frozen identities (`goal929-qj-189-v1`, identical `sourceHash` set) all three arms carry 189/189 evaluated rows, and the rollout candidate (`direct-conservative`, carrying the v2 text) satisfies `entityOmission.set <= 0.20`, every section's omission `<= 0.60` — including `QN-033|ac#0` and `DIR-118|dod#0`, whose readings are printed — and all three non-inferiority measures `>= reference - declared drop bound`. Sample size, per-section `vsReference` differences and the rubric appear in the report.
-- [ ] No-loosening, mechanically: `docs/analysis/goal929-quality-judge.baseline-fail.v1.json` is committed and every `rubric.thresholds` key, `rubric.decisionPolicy` field and gated-population definition present in it carries an IDENTICAL value in the regenerated report (only additions recorded in `instrumentRevisions` as tightenings are allowed); `--check` exits non-zero when the baseline is missing or when any of those values is relaxed, and `--negative-control` proves both directions.
-- [ ] Stability: the report carries >= 2 independent fresh candidate runs (distinct `startedAt`, separate raw dirs, zero cache hits), each run's rows re-measured from its own payloads, both verdicts `pass`; `--check` exits non-zero with fewer than 2 runs or with disagreeing verdicts, proven by a mutation.
-- [ ] Non-inflation: the rubric declares BEFORE the fresh runs (and records in `instrumentRevisions`) the guard `candidate grounded entities <= 1.25 x reference grounded entities` on the same set; the report records all three arms' entity totals; `--check` exits non-zero when it is exceeded, proven by a mutation. Claim/entity/open-question COUNTS otherwise still gate nothing.
-- [ ] `node --test plugin/test/semantic-extraction-prompt-granularity.test.mjs` exits 0 and pins: `conservative-granularity/v2` registered; namespace literal `…+conservative-granularity/v2`; the v2 prefix still a short user prefix (the existing length ceiling is NOT raised); no system prompt; no open-question appendix; v1's prefix lines byte-identical to their committed text; `DEFAULT_EXTRACTION_PROMPT_VARIANT === "default"`; and four negative controls red (prefix removed / system prompt added / openQ lines added / v2 selected by default).
-- [ ] `node scripts/analysis/goal929-quality-judge.mjs --negative-control` exits 0 with at least three new mutations among the rejected set (relaxed threshold against the baseline, single run, inflated arm), and `--self-test` exits 0.
-- [ ] No production switch: `packages/quay/src/cli/semantic-warmup.ts`'s production call site still passes no prompt variant, and the diff against `develop` touches none of `packages/quay/src/cli/semantic-warmup.ts`, `plugin/scripts/task-worker*`, `plugin/scripts/fix-worker*`, or any task-worker/fix-worker role, argv or tool-permission file.
+- [x] `node scripts/analysis/goal929-quality-judge.mjs --check` exits 0 and the report's `decision.verdict === "pass"`, with `decision.basis` naming the recomputed criterion ids (`entityGrounding.nonInferiority`, `entityOmission.set`, `entityOmission.sectionCeiling`, `claimSupport.nonInferiority`, `openQuestionAnchor.nonInferiority`, `emptyExtraction.zero`) — the green is decided by the rows, not by a flag and not by a counts-only basis.
+- [x] On the same 189 frozen identities (`goal929-qj-189-v1`, identical `sourceHash` set) all three arms carry 189/189 evaluated rows, and the rollout candidate (`direct-conservative`, carrying the v2 text) satisfies `entityOmission.set <= 0.20`, every section's omission `<= 0.60` — including `QN-033|ac#0` and `DIR-118|dod#0`, whose readings are printed — and all three non-inferiority measures `>= reference - declared drop bound`. Sample size, per-section `vsReference` differences and the rubric appear in the report.
+- [x] No-loosening, mechanically: `docs/analysis/goal929-quality-judge.baseline-fail.v1.json` is committed and every `rubric.thresholds` key, `rubric.decisionPolicy` field and gated-population definition present in it carries an IDENTICAL value in the regenerated report (only additions recorded in `instrumentRevisions` as tightenings are allowed); `--check` exits non-zero when the baseline is missing or when any of those values is relaxed, and `--negative-control` proves both directions.
+- [x] Stability: the report carries >= 2 independent fresh candidate runs (distinct `startedAt`, separate raw dirs, zero cache hits), each run's rows re-measured from its own payloads, both verdicts `pass`; `--check` exits non-zero with fewer than 2 runs or with disagreeing verdicts, proven by a mutation.
+- [x] Non-inflation: the rubric declares BEFORE the fresh runs (and records in `instrumentRevisions`) the guard `candidate grounded entities <= 1.25 x reference grounded entities` on the same set; the report records all three arms' entity totals; `--check` exits non-zero when it is exceeded, proven by a mutation. Claim/entity/open-question COUNTS otherwise still gate nothing.
+- [x] `node --test plugin/test/semantic-extraction-prompt-granularity.test.mjs` exits 0 and pins: `conservative-granularity/v2` registered; namespace literal `…+conservative-granularity/v2`; the v2 prefix still a short user prefix (the existing length ceiling is NOT raised); no system prompt; no open-question appendix; v1's prefix lines byte-identical to their committed text; `DEFAULT_EXTRACTION_PROMPT_VARIANT === "default"`; and four negative controls red (prefix removed / system prompt added / openQ lines added / v2 selected by default).
+- [x] `node scripts/analysis/goal929-quality-judge.mjs --negative-control` exits 0 with at least three new mutations among the rejected set (relaxed threshold against the baseline, single run, inflated arm), and `--self-test` exits 0.
+- [x] No production switch: `packages/quay/src/cli/semantic-warmup.ts`'s production call site still passes no prompt variant, and the diff against `develop` touches none of `packages/quay/src/cli/semantic-warmup.ts`, `plugin/scripts/task-worker*`, `plugin/scripts/fix-worker*`, or any task-worker/fix-worker role, argv or tool-permission file.
 
 ## DoD
 
@@ -68,6 +68,49 @@ Three judge-side additions are in scope, because each closes a way a future gree
 - The failing reading is preserved and auditable in-tree (baseline committed, v1 text unchanged), so a later reader can tell a real improvement from a rubric that moved.
 - Adopted decision respected: v2 is a short user prefix with no system prompt and no open-question appendix; v1 stays available; nothing selects v2 by default; no rollout config lands in this task.
 - If an honest mechanism change cannot clear the gates (including the 1.25x ceiling): leave `--check` red, move no threshold, population or section, write the measured readings into `## Evidence`, and park the task at `needs-human` naming the one policy question the reading raises (whether the gated population should be artifacts only) — that is a human ruling, and the executor may not substitute it for evidence.
+
+## Evidence
+
+Every line below is a command's output from this task's worktree, 2026-12-27. Nothing here is a plan or an intent.
+
+**Attribution — what changed is the prompt text, and it is a content address, not a label.**
+- v1 prefix text `sha256:348cb0bc49c068ed27d7020fd1f4f686c9699ae18dde9677e4fa7416233ea8e6` — frozen, never edited; the committed baseline names it and records the FAILING decision (`fail`, `entityOmission.set` 0.2011 = 508/2525 missed, sections `QN-033|ac#0` 0.636 and `DIR-118|dod#0` 0.615).
+- v2 prefix text `sha256:e4b97ab1c185a23dfeacd60f89707be3182087d106f64d8af307a5929d638f06` = v1's four lines (byte-identical, asserted) + two lines naming the measured miss kinds; namespace `quay-task-semantic-extract-prompt/v1+conservative-granularity/v2`.
+- Identical across the two readings: the 189 frozen identities AND their `sourceHash` multiset (`identical to baseline: true`), the model `deepseek-v4.1-flash` at `baseUrlHost 127.0.0.1:26510` (thinking disabled, temperature 0), batch size 10 / concurrency 8, the read-only reference objects.
+- `--check` prints `attribution.baselineV1Hash: … === sha256:348cb0b…` and `candidate.prompt.prefixHash: … === sha256:e4b97a…`, so a re-roll with no text change cannot pass as this delta.
+
+**Readings on the same 189 sections** (rollout candidate = `direct-conservative`; two independent fresh runs, row-for-row identical):
+
+| measure | reference (`claude-code`) | `direct-base` (replayed) | candidate v2 |
+|---|---|---|---|
+| entityOmission.set | 0 by construction | 0.3220 (813/2525) | **0.0966** (244/2525) |
+| entityOmission worst section | 0 | 0.7200 (`DIR-107\|ac#0`) | **0.5455** (`DIR-093\|proposal#0`) |
+| `QN-033\|ac#0` omission | 0 | — | **0.1818** (2/11) |
+| `DIR-118\|dod#0` omission | 0 | — | **0.3846** (5/13) |
+| entityGrounding | 0.9366 | 0.9381 | **0.9509** |
+| claimSupport | 0.8634 | 0.9855 | **0.9876** |
+| openQuestionAnchor | 0.8838 | 0.9552 | **0.9628** |
+| emptyExtractions | 0 | 0 | **0** |
+| grounded entities (inflation guard 1.25x ⇒ 3156) | 2525 (1.000x) | 1712 (0.678x) | **2886 (1.143x)** |
+| artifact-only omission (DIAGNOSTIC, not gated) | 0 | 0.2548 | 0.0533 |
+
+Raw counts, verbatim: candidate `entities 3035 / grounded 2886`, `claims 1207 / supported 1192`, `openQuestions 242 / anchored 233`; the 508 → 244 miss reduction comes WITH grounding up (0.9509) and no empty extraction, i.e. not by padding — and the 1.143x reading is the guard's own answer to that question.
+
+**The three DISTINGUISHABLE outcomes (DoD).**
+1. new report: `--check` ⇒ `--check: PASS (exit 0)`, `decision.verdict "pass"`, basis `[entityGrounding.nonInferiority, entityOmission.set, entityOmission.sectionCeiling, claimSupport.nonInferiority, openQuestionAnchor.nonInferiority, emptyExtraction.zero, entityInflation.bounded]`.
+2. evidence absent (the slim baseline, which carries no rows): `--check --out docs/analysis/goal929-quality-judge.baseline-fail.v1.json` ⇒ `--check: NOT-EVALUATED (exit 3)` with `sectionSet.text … (0/189)` and a different `rubric.fingerprint`.
+3. a genuinely failing arm (report copy whose candidate run 1 carries the REAL measured `direct-base` rows, omission 0.3220): `--check` ⇒ `FAIL (exit 1)`, `decision: fail — CANDIDATE_ARM_FAILED: direct-conservative fails entityOmission.set, entityOmission.sectionCeiling` plus `stability.twoRuns: CANDIDATE_RUN_DID_NOT_PASS: per-run verdicts ["fail","pass"]`.
+
+**The three guards, each declared before the run and each shown to bite.**
+- `baseline.nonLoosening` — `--check` reports `baseline.thresholds.kept` (13/13 still declared), `baseline.thresholds.notRelaxed`, `baseline.thresholds.additionsPreRegistered` (`entityInflationMax`), `baseline.decisionPolicy.identical` (4 fields), `baseline.gatedPopulation.identical` (`entityOmission`, `entityInflation`), `baseline.sectionSet.identical` (189) and `baseline.sectionSet.sourceHashes`. Mutations rejected: withdrawn baseline ⇒ exit 3 (`baseline.present`); `entityOmissionArmMax` raised 0.2 → 0.5 in the report *and re-fingerprinted* ⇒ exit 1 `baseline.thresholds.notRelaxed: … (ceiling raised)`; `entityGroundingReferenceCalibrationMin` lowered 0.8 → 0.5 the same way ⇒ exit 1 `(floor lowered)`; decision-policy moved, gated population re-scoped to artifacts, frozen set shrunk ⇒ exit 1 each. A `--baseline /nonexistent` run ⇒ exit 3.
+- `stability.twoRuns` — 2 runs, `startedAt` 2026-12-27T14:41:57.935Z / 14:42:37.580Z, raw paths `.quay/goal929-quality-judge-raw/direct-conservative/run-1/…` and `run-2/…`, `cache.rowsServedFromCache 0` on both, verdicts `["pass","pass"]`. ⛔ Honest limit recorded: at temperature 0 the model is deterministic on this set, so run 2 reproduces run 1 row-for-row — the guard therefore demonstrates REPRODUCIBILITY of the reading, not sampling independence. Mutations rejected: single run ⇒ exit 3; duplicated `startedAt` ⇒ exit 1; a run with `rowsServedFromCache 12` ⇒ exit 1.
+- `inflation.guard` — rubric threshold `entityInflationMax = 1.25`, pre-registered in `instrumentRevisions` as `kind:"tightening"` before the fresh runs; `entityTotals` records all three arms; criterion reading `grounded entities 2886 <= 1.25 x reference 2525 (= 3156)`. Mutation rejected ⇒ exit 1 `inflation.bounded: direct-conservative: grounded entities 10131 <= …` (the fixture adds GROUNDED literal tokens only, so grounding stays high and omission falls — exactly the fake pass the guard exists for).
+
+**The instrument's own contract.** `--negative-control` ⇒ exit 0, `PASS — every mutation rejected` (21/21: 11 pre-existing + 10 new). `--self-test` ⇒ exit 0: `identity-arms` fixture reaches exit 0 (the green branch is reachable) and the real report exits with the code its rows imply.
+
+**Production path, not a bespoke harness.** The candidate rows are produced by `buildBatchExtractionPrompt` → `parseBatchExtractionAnswer` → `validateExtractionPayload` → `createHttpAnthropicWarmupCallFn` — the same builder/parser/carrier the production drain uses; the reference arm is the read-only production extraction objects. `packages/quay/src/cli/semantic-warmup.ts:845` still calls `buildBatchExtractionPrompt(items)` with no variant, `DEFAULT_EXTRACTION_PROMPT_VARIANT === "default"`, and `git diff develop -- packages/quay/src/cli/semantic-warmup.ts 'plugin/scripts/task-worker*' 'plugin/scripts/fix-worker*'` is empty. `direct-base` rows were replayed from the persisted raw rows recovered verbatim out of the previous (committed) failing report — its prompt did not change, so re-rolling it would add noise, not evidence.
+
+**Pre-merge gates in this worktree.** `bash scripts/test.sh --for-task gap-model-batch-conservative-omission-close --allow-thin` ⇒ exit 0 (80/80 tests, incl. the 7 variant tests). `registry-bare-filename-scan --check` ⇒ `PASS … none in dead set`. `anti-drift-touches-check` ⇒ `ANTI-DRIFT OK … all within declared Touches`. `npx tsc --noEmit -p packages/quay` ⇒ exit 0.
 
 ## Touches
 
