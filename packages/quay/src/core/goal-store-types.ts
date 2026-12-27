@@ -182,3 +182,62 @@ export interface ReverifyScopeEntry {
   goalStatus: string;
   longTerm: boolean;
 }
+
+// ── the per-AC COST CALIBRATION carrier (AC-1087 / gap-ac1087-goal-ac-cost-calibration-store-wide) ──
+// WHY A CARRIER AT ALL. The judgment AC-1087 states ("any goal AC killed at its gate bound without a
+// declared `timeoutMs`, or measured at ≥60% of its own bound, is red") needs a reading over the WHOLE
+// ledger, but every existing reader of `.quay/gate-events.jsonl` is bounded — the criterion this
+// replaces took an 8MiB tail and `slice(-400)`, and the kill events sit at goal-event indices
+// 375,530…969,672 while that window began at 973,710 ⇒ **the killed arm was structurally unreachable**
+// (it read `{measured:138, calibrated:true}` exit 0). A bound alone is not the defect — every bound
+// decays; the defect is that the DECAY is invisible, so a violation silently returns to pass once
+// unrelated events push it out of the window.
+//
+// ⇒ The fix is a persisted, INCREMENTALLY maintained derivation of the ledger (not a wider window):
+//   · the sweep appends a goal event → one O(1) update of this carrier (see `recordAcCostEvent`);
+//   · a cold/missing carrier → one resumable, byte-offset-checkpointed rebuild of the ledger.
+// The reading then covers the ledger's FULL history at a cost independent of its size, and "a
+// violation happened 600k events ago" can never decay back to green.
+
+/** The carrier's schema version — bumped when a reader could mis-read an older shape. */
+export const GOAL_AC_COST_CALIBRATION_SCHEMA = 1;
+
+/** One AC's accumulated cost reading. ⛔ `maxDurationMs` is `null`, never `0`, when NO event for
+ *  this AC carried a `payload.durationMs`: "never measured" and "measured as free" must not share a
+ *  value (hard rule 3b — the pre-existing reader already made that distinction by testing
+ *  `Number.isFinite(payload.durationMs)`). */
+export interface GoalAcCostCalibrationEntry {
+  /** Largest `payload.durationMs` seen for this AC over the ledger's full history, or null. */
+  maxDurationMs: number | null;
+  /** How many events carried a `durationMs` reading (the sample count behind `maxDurationMs`). */
+  durationSamples: number;
+  /** Events where the gate bound KILLED the criterion — `verdict:"not-evaluated"` with a
+   *  timeout / SIGKILL / spawn reason (the same predicate the AC-1087 criterion spells). */
+  killCount: number;
+  /** The most recent kill's reason, truncated. `""` ⇔ `killCount === 0`. */
+  lastKillReason: string;
+  /** When the most recent kill was recorded (ISO), or null. */
+  lastKillAt: string | null;
+  /** What the record DECLARED (`timeoutMs`) at the moment of that kill — `null` = declared none.
+   *  Captured here because the record's frontmatter is mutable: "it had no declared bound when the
+   *  gate killed it" is a historical fact, not a current one. */
+  declaredTimeoutMsAtKill: number | null;
+  updatedAt: string;
+}
+
+/** The whole carrier. `ledgerBytesScanned` is the RESUME POINT — every byte before it has been
+ *  folded into `acs`, so an interrupted rebuild continues from there instead of re-reading 300MB. */
+export interface GoalAcCostCalibration {
+  schema: number;
+  /** Which production path wrote this carrier last (`"goal-store:append-hook"` /
+   *  `"goal-store:ledger-rebuild"`). ⛔ Never empty: a carrier of unknown provenance must not read
+   *  as a calibrated one, so the checker treats an empty value as NOT-EVALUATED. */
+  producedBy: string;
+  /** Bytes of `.quay/gate-events.jsonl` folded in so far (0 ⇔ nothing read yet). */
+  ledgerBytesScanned: number;
+  /** How many lines could not be parsed while folding (a torn tail after a crash). Reported, not
+   *  swallowed: an unreadable line is "unknown", never "no evidence" (hard rule 3b). */
+  skippedLines: number;
+  updatedAt: string;
+  acs: Record<string, GoalAcCostCalibrationEntry>;
+}

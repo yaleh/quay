@@ -41,6 +41,13 @@ packages/quay/plugin/
 **/dist-sea/
 **/dist-sea-release/
 **/.quay/gate-events.jsonl
+# GOAL-AC COST CALIBRATION carrier (AC-1087 / gap-ac1087-goal-ac-cost-calibration-store-wide): the
+# persisted DERIVATION of gate-events.jsonl that makes each goal AC's measured cost readable over the
+# ledger's FULL history (per-AC maxDurationMs / killCount + the byte offset already folded). Runtime
+# state, never git-tracked — same family and same sandbox reasoning as gate-events.jsonl above: it is
+# reconstructible from the ledger at any time (goal-store-ledger.ts's openAcCostCalibration), so
+# committing it would only put a derived reading under review as if it were a source.
+**/.quay/goal-ac-cost-calibration.json
 # ownership/architecture shadow proposer sandbox carrier (gap-ownership-shadow-proposer-contract-
 # and-replay): the proposer's ONLY persistence target while it is in shadow mode. Runtime state,
 # never git-tracked — same family as gate-events.jsonl. Leaving it untracked-but-visible made it
