@@ -42,15 +42,24 @@
 //
 // ── CLI ────────────────────────────────────────────────────────────────────────────────────────
 //   quay semantic warmup plan   [--root <path>] [--batch-size N] [--served-model <m>] [--json]
+//                               [--transport <claude-code|http-anthropic>] [--prompt-variant <v>]
 //   quay semantic warmup start  [--root <path>] [--batch-size N] [--max-concurrency N]
 //                               [--served-model <m>] [--json]
+//                               [--transport <claude-code|http-anthropic>] [--prompt-variant <v>]
 //   quay semantic warmup status <runId> [--root <path>] [--json]
 //   quay semantic warmup pause  <runId> [--root <path>] [--json]
 //   quay semantic warmup resume <runId> [--root <path>] [--json] [--detach]
 //   quay semantic warmup cancel <runId> [--root <path>] [--reason <text>] [--json]
 //
+// The CARRIER and the PROMPT VARIANT are OPT-IN (task gap-model-batch-transport-rollout): absent
+// both the flag and the workspace declaration (`loop.semantic_warmup.transport` /
+// `.prompt_variant` in `.quay/config.yml`), the run uses `claude-code` and the production prompt.
+// A malformed declaration refuses the command by name; a prompt variant additionally needs the
+// quality judge to have PASSED that exact variant (see `resolvePromptVariantRollout`).
+//
 // Exit codes: 0 = an evaluated reading; 1 = a refused/failed operation (cancelled-resume refusal,
-// unresolved runner, store read failure); 2 = usage error; 3 = not-evaluated (no such run).
+// unresolved runner, store read failure, unreadable rollout config); 2 = usage error; 3 =
+// not-evaluated (no such run).
 
 import fs from "node:fs";
 import path from "node:path";
@@ -60,7 +69,12 @@ import { resolvePluginScriptExec } from "../core/plugin-root.ts";
 import { pidAlive } from "../kernel/pid-alive.ts";
 import {
   CANONICALIZATION_VERSION,
+  DEFAULT_EXTRACTION_PROMPT_VARIANT,
   EXTRACTION_CONTRACT_VERSION,
+  EXTRACTION_PROMPT_SCHEMA,
+  EXTRACTION_PROMPT_VARIANTS,
+  promptSchemaForVariant,
+  type ExtractionPromptVariant,
 } from "../semantic/section-contract.ts";
 import {
   DEFAULT_CANONICAL_SERVED_MODEL,
@@ -79,9 +93,15 @@ import {
   batchSectionId,
   buildBatchExtractionPrompt,
   parseBatchExtractionAnswer,
+  promptVariantForSchema,
+  QUALITY_JUDGE_REPORT_REL,
   readBacklog,
+  readQualityJudgeReading,
+  resolvePromptVariantRollout,
   selectWarmupTargets,
   TASK_SEMANTIC_PROMPT_SCHEMA,
+  type PromptVariantRolloutDecision,
+  type QualityJudgeReading,
   type ScanCounts,
   type WarmupTarget,
 } from "../semantic/task-semantic-service.ts";
@@ -197,6 +217,13 @@ export interface WarmupPlanOptions {
   now?: () => Date;
   /** Where the task list came from (a Provider id, or the fixture's own label). */
   snapshotSource?: string;
+  /** The prompt variant this plan is computed FOR (the schema the cache namespace is read under).
+   *  Absent ⇒ the production prompt's namespace (`default`). The rollout gate — not this option —
+   *  decides whether an operator's request is licensed to become this value. */
+  promptVariant?: ExtractionPromptVariant;
+  /** The rollout reading the plan was produced under (`null` ⇔ the caller has no config surface,
+   *  e.g. the per-workspace rows of `projects plan`; ⛔ never rendered as 「default was chosen」). */
+  rollout?: WarmupRolloutReading | null;
 }
 
 export interface WarmupPlanDocument {
@@ -212,6 +239,9 @@ export interface WarmupPlanDocument {
   estimatedCalls: number;
   /** The frozen order's head, so 「what would be processed first」 is a reading, not a claim. */
   orderPreview: Array<{ identity: string; taskId: string; slot: string; occurrence: number; taskUpdatedAt: number | null }>;
+  /** Which carrier and which prompt the corresponding `start` would use, and the reading that
+   *  licensed them (see {@link WarmupRolloutReading}). */
+  rollout: WarmupRolloutReading | null;
   evaluated: boolean;
   reason: string | null;
 }
@@ -233,10 +263,13 @@ function scanCountsOf(scan: ScanCounts, eligible: number): WarmupSnapshotCounts 
 
 export function planWarmup(opts: WarmupPlanOptions): WarmupPlanDocument {
   const now = opts.now ?? (() => new Date());
+  const promptVariant = opts.promptVariant ?? DEFAULT_EXTRACTION_PROMPT_VARIANT;
   const contract: WarmupContract = {
     servedModel: opts.servedModel ?? DEFAULT_CANONICAL_SERVED_MODEL,
     extractionContract: EXTRACTION_CONTRACT_VERSION,
-    promptSchema: TASK_SEMANTIC_PROMPT_SCHEMA,
+    // The variant's own namespace: a plan computed under the production prompt but reported under a
+    // variant schema (or the reverse) would count hits/misses against a cache nobody will write.
+    promptSchema: promptSchemaForVariant(promptVariant),
     canonicalizationVersion: CANONICALIZATION_VERSION,
   };
   const store = createSemanticStore({ root: opts.root, now });
@@ -272,6 +305,7 @@ export function planWarmup(opts: WarmupPlanOptions): WarmupPlanDocument {
       occurrence: t.occurrence,
       taskUpdatedAt: t.taskUpdatedAt,
     })),
+    rollout: opts.rollout ?? null,
     evaluated: !bodiesMissing,
     reason: bodiesMissing ? `the Provider returned ${opts.tasks.length} task(s) with no body text — every task would read missing-shape, which is a READ FAILURE, not an empty drain` : null,
   };
@@ -288,6 +322,10 @@ export interface CreateWarmupRunOptions extends WarmupPlanOptions {
   /** Freeze the job/role/model this run is created for (GOAL-923 S2). Omitted ⇒ `null`, i.e.
    *  「no caller recorded it」 — the drain fills it from the argv the first call really runs with. */
   provenance?: SemanticJobProvenance | null;
+  /** The prompt variant this run's answers are produced under — inherited from
+   *  `WarmupPlanOptions.promptVariant`; omitted ⇒ the production prompt. ⛔ The variant and its cache
+   *  namespace are frozen INTO the run's contract, so a later config edit cannot re-key a run that is
+   *  already draining: the run head is what the drain and `status` read. */
 }
 
 export interface CreatedWarmupRun {
@@ -303,7 +341,10 @@ export function createWarmupRun(opts: CreateWarmupRunOptions): CreatedWarmupRun 
   const contract: WarmupContract = {
     servedModel: opts.servedModel ?? DEFAULT_CANONICAL_SERVED_MODEL,
     extractionContract: EXTRACTION_CONTRACT_VERSION,
-    promptSchema: TASK_SEMANTIC_PROMPT_SCHEMA,
+    // FROZEN: the variant this run's prompt text and cache namespace both come from. ⛔ `default`
+    // renders the base schema unchanged, so a run created without a variant is byte-identical to the
+    // pre-rollout one.
+    promptSchema: promptSchemaForVariant(opts.promptVariant ?? DEFAULT_EXTRACTION_PROMPT_VARIANT),
     canonicalizationVersion: CANONICALIZATION_VERSION,
   };
   const store = createSemanticStore({ root: opts.root, now });
@@ -462,6 +503,26 @@ export const WARMUP_TRANSPORT_HTTP_ANTHROPIC = SEMANTIC_TRANSPORT_HTTP_ANTHROPIC
 export const WARMUP_TRANSPORTS = [WARMUP_TRANSPORT_CLAUDE_CODE, WARMUP_TRANSPORT_HTTP_ANTHROPIC] as const;
 export type WarmupTransport = (typeof WARMUP_TRANSPORTS)[number];
 
+/**
+ * A transport name the ROLLOUT CONFIG vocabulary knows but this build has NO carrier for.
+ *
+ * ⛔ Why it is enumerated instead of being 「just another unknown name」: the rollout plan names
+ * `http-openai` as a value an operator may plausibly write (an OpenAI-format endpoint). Recognising it
+ * as a RESERVED-BUT-UNIMPLEMENTED name lets the refusal say exactly that («this name exists, no
+ * carrier in this build ships it») instead of «unknown transport», so nobody reads the refusal as a
+ * typo and nobody is tempted to alias it onto `http-anthropic` — a different wire format would fail
+ * every call, and an alias would make 「what did this run spend」 unanswerable. A carrier may not be
+ * conjured by spelling its name: this third state is the honest one until one exists.
+ */
+export const WARMUP_TRANSPORT_HTTP_OPENAI = "http-openai";
+
+/** Every transport name the CONFIG may declare (the closed vocabulary an operator is told about). */
+export const WARMUP_CONFIG_TRANSPORTS = [
+  WARMUP_TRANSPORT_CLAUDE_CODE,
+  WARMUP_TRANSPORT_HTTP_ANTHROPIC,
+  WARMUP_TRANSPORT_HTTP_OPENAI,
+] as const;
+
 /** The production carrier. 「Opt-in」 is only measurable if the default is ONE named constant. */
 export const DEFAULT_WARMUP_TRANSPORT: WarmupTransport = WARMUP_TRANSPORT_CLAUDE_CODE;
 
@@ -471,12 +532,18 @@ export const DEFAULT_WARMUP_TRANSPORT: WarmupTransport = WARMUP_TRANSPORT_CLAUDE
  * ⛔ An UNRECOGNISED name is an ERROR, not the default: a typo (`--transport http`) that quietly
  * spent a whole cold run over the other carrier would leave a carrier that reads like a successful
  * direct run and a bill that says otherwise. Two shapes, never one (硬规则 3b).
+ *
+ * ⛔ And a RECOGNISED-but-unimplemented name ({@link WARMUP_TRANSPORT_HTTP_OPENAI}) is its own named
+ * refusal — never the default, never the nearest implemented carrier.
  */
 export function resolveWarmupTransport(value: unknown): { transport: WarmupTransport; error: null } | { transport: null; error: string } {
   if (value === undefined || value === null || value === "") return { transport: DEFAULT_WARMUP_TRANSPORT, error: null };
   const name = typeof value === "string" ? value.trim() : "";
   if ((WARMUP_TRANSPORTS as readonly string[]).includes(name)) return { transport: name as WarmupTransport, error: null };
-  return { transport: null, error: `unknown transport ${JSON.stringify(value)} — expected one of ${WARMUP_TRANSPORTS.join(", ")}` };
+  if (name === WARMUP_TRANSPORT_HTTP_OPENAI) {
+    return { transport: null, error: `WARMUP_TRANSPORT_NOT_IMPLEMENTED: ${JSON.stringify(name)} is a declared transport name, but no carrier in this build ships it — implemented carriers are ${WARMUP_TRANSPORTS.join(", ")}` };
+  }
+  return { transport: null, error: `unknown transport ${JSON.stringify(value)} — expected one of ${WARMUP_CONFIG_TRANSPORTS.join(", ")}` };
 }
 
 /**
@@ -494,6 +561,166 @@ export function transportFromRunnerArgv(argv: readonly string[] | null | undefin
   if (index < 0) return null;
   const resolved = resolveWarmupTransport(argv[index + 1]);
   return resolved.transport;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+// THE ROLLOUT CONFIG SURFACE (task gap-model-batch-transport-rollout, GOAL-929 T6)
+//
+// `loop.semantic_warmup` already declares the workspace's canonical served model + concurrency. The
+// rollout adds exactly TWO optional declarations and ONE optional licence path:
+//
+//   transport:            claude-code | http-anthropic | http-openai   (absent ⇒ claude-code)
+//   prompt_variant:       default | conservative-granularity/v1 | conservative-granularity/v2
+//   prompt_variant_judge: <path of a quality-judge report>            (absent ⇒ the repo default)
+//
+// ── WHAT THIS SURFACE IS FOR, AND WHAT IT IS NOT ──────────────────────────────────────────────
+// It is the OPT-IN: direct transport and the conservative prompt become reachable without an
+// operator remembering a flag, and a workspace can roll back with ONE config edit (delete the key).
+// It is NOT a switch: `claude-code` + the default prompt remain what a workspace with no declaration
+// runs, and the default invocation's runner argv stays byte-identical (no `--transport` token at all).
+//
+// ── WHY NOTHING HERE FALLS BACK ───────────────────────────────────────────────────────────────
+// A value this reader cannot understand is a NAMED error and the caller REFUSES to start. A config
+// typo that half-drains a cold workspace over the wrong carrier — or under an experimental prompt
+// whose quality gate never ran — leaves a carrier that reads like a successful run and a bill (or a
+// cache namespace) that says otherwise. The ONE thing that does not refuse is an ABSENT judge
+// reading: it cannot license a prompt variant, so the request stays OFF and the reason is published
+// (`resolvePromptVariantRollout`) — a missing licence must keep the prompt that needs none, not block
+// a drain. ⛔ 「unreadable config」 and 「no declarations」 never share a shape (硬规则 3b).
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+
+export const WARMUP_CONFIG_SECTION = "semantic_warmup";
+export const WARMUP_TRANSPORT_CONFIG_KEY = `loop.${WARMUP_CONFIG_SECTION}.transport`;
+export const WARMUP_PROMPT_VARIANT_CONFIG_KEY = `loop.${WARMUP_CONFIG_SECTION}.prompt_variant`;
+export const WARMUP_PROMPT_VARIANT_JUDGE_CONFIG_KEY = `loop.${WARMUP_CONFIG_SECTION}.prompt_variant_judge`;
+
+export interface WarmupRolloutConfig {
+  /** The config file this came from (`null` ⇔ the caller had no path to record). */
+  path: string | null;
+  /** false ⇔ `loop.semantic_warmup` exists but is not a mapping ⇒ every declaration below is
+   *  UNREADABLE, which is an error, not 「no declarations」 (硬规则 3b). */
+  evaluated: boolean;
+  /** The declared carrier (`null` ⇔ absent). */
+  transport: WarmupTransport | null;
+  /** The declared `prompt_variant`, verbatim (`undefined` ⇔ absent). Interpreted — and validated —
+   *  by `resolvePromptVariantRollout`, so the value is validated in exactly ONE place. */
+  promptVariant: unknown;
+  /** A declared judge-report path (`null` ⇔ absent ⇒ the repo default). */
+  judgeReportPath: string | null;
+  /** Every named problem, in one place. Non-empty ⇒ the caller must refuse to start. */
+  errors: string[];
+}
+
+/**
+ * The `loop.semantic_warmup` mapping. ONE reader for the section's SHAPE, shared with
+ * `readWorkspaceDeclaration` (硬规则 5b: the same key must not be located by two different spellings
+ * of the same walk).
+ */
+function warmupSectionOf(config: unknown): { section: Record<string, unknown> | null; error: string | null } {
+  const cfg = config && typeof config === "object" && !Array.isArray(config) ? (config as Record<string, unknown>) : {};
+  const loop = cfg["loop"];
+  if (loop === undefined || loop === null) return { section: null, error: null };
+  if (typeof loop !== "object" || Array.isArray(loop)) return { section: null, error: "`loop:` must be a mapping — the semantic-warmup rollout declarations cannot be read" };
+  const section = (loop as Record<string, unknown>)[WARMUP_CONFIG_SECTION];
+  if (section === undefined || section === null) return { section: null, error: null };
+  if (typeof section !== "object" || Array.isArray(section)) {
+    return { section: null, error: `\`loop.${WARMUP_CONFIG_SECTION}:\` must be a mapping — the semantic-warmup rollout declarations cannot be read` };
+  }
+  return { section: section as Record<string, unknown>, error: null };
+}
+
+/** Read (and validate every value of) the rollout declarations. PURE apart from the shape walk. */
+export function readWarmupRolloutConfig(config: unknown, configPath?: string | null): WarmupRolloutConfig {
+  const errors: string[] = [];
+  const { section, error } = warmupSectionOf(config);
+  if (error !== null) errors.push(error);
+  let transport: WarmupTransport | null = null;
+  let promptVariant: unknown = undefined;
+  let judgeReportPath: string | null = null;
+  if (section !== null) {
+    const rawTransport = section["transport"];
+    if (rawTransport !== undefined && rawTransport !== null) {
+      if (typeof rawTransport !== "string" || rawTransport.trim() === "") {
+        errors.push(`\`${WARMUP_TRANSPORT_CONFIG_KEY}\` must be a non-empty string (got ${JSON.stringify(rawTransport)})`);
+      } else {
+        const resolved = resolveWarmupTransport(rawTransport);
+        if (resolved.error !== null) errors.push(`\`${WARMUP_TRANSPORT_CONFIG_KEY}\`: ${resolved.error}`);
+        else transport = resolved.transport;
+      }
+    }
+    const rawVariant = section["prompt_variant"];
+    if (rawVariant !== undefined && rawVariant !== null) promptVariant = rawVariant;
+    const rawJudge = section["prompt_variant_judge"];
+    if (rawJudge !== undefined && rawJudge !== null) {
+      if (typeof rawJudge !== "string" || rawJudge.trim() === "") {
+        errors.push(`\`${WARMUP_PROMPT_VARIANT_JUDGE_CONFIG_KEY}\` must be a non-empty path string (got ${JSON.stringify(rawJudge)})`);
+      } else {
+        judgeReportPath = rawJudge.trim();
+      }
+    }
+  }
+  return {
+    path: typeof configPath === "string" && configPath.trim() !== "" ? configPath : null,
+    evaluated: error === null,
+    transport,
+    promptVariant,
+    judgeReportPath,
+    errors,
+  };
+}
+
+/** WHERE the carrier of a start came from — three sources that must not be reported as one. */
+export interface WarmupTransportResolution {
+  transport: WarmupTransport;
+  source: "flag" | "config" | "default";
+  reason: string | null;
+  error: string | null;
+}
+
+/**
+ * The carrier a `start`/`plan` really uses: an explicit `--transport` first, then the workspace's
+ * declaration, then the production default.
+ *
+ * ⛔ A config the reader could not understand refuses EVEN WHEN a flag is given: the flag does not
+ * repair a broken declaration, and a run started over a half-read config is exactly the ambiguity
+ * this function refuses to paper over.
+ */
+export function resolveConfiguredWarmupTransport(cfg: WarmupRolloutConfig, flag: WarmupTransport | null): WarmupTransportResolution {
+  if (!cfg.evaluated || cfg.errors.length > 0) {
+    return {
+      transport: DEFAULT_WARMUP_TRANSPORT,
+      source: "default",
+      reason: null,
+      error: cfg.errors.length > 0 ? cfg.errors.join("; ") : `\`loop.${WARMUP_CONFIG_SECTION}\` could not be read`,
+    };
+  }
+  if (flag !== null) return { transport: flag, source: "flag", reason: `--transport ${flag}`, error: null };
+  if (cfg.transport !== null) return { transport: cfg.transport, source: "config", reason: `${WARMUP_TRANSPORT_CONFIG_KEY}: ${cfg.transport}`, error: null };
+  return { transport: DEFAULT_WARMUP_TRANSPORT, source: "default", reason: null, error: null };
+}
+
+/** Every rollout reading a `plan`/`start` document carries, so 「why THIS carrier / THIS prompt」 is
+ *  answerable from the document alone (and a reader can see the reading that was absent). */
+export interface WarmupRolloutReading {
+  config: { path: string | null; evaluated: boolean; errors: string[] };
+  transport: { value: WarmupTransport; source: "flag" | "config" | "default"; reason: string | null };
+  promptVariant: PromptVariantRolloutDecision;
+  judge: QualityJudgeReading;
+}
+
+/** Assemble the reading once, from the three parts the caller already computed. */
+export function warmupRolloutReading(opts: {
+  config: WarmupRolloutConfig;
+  transport: WarmupTransportResolution;
+  promptVariant: PromptVariantRolloutDecision;
+  judge: QualityJudgeReading;
+}): WarmupRolloutReading {
+  return {
+    config: { path: opts.config.path, evaluated: opts.config.evaluated, errors: [...opts.config.errors] },
+    transport: { value: opts.transport.transport, source: opts.transport.source, reason: opts.transport.reason },
+    promptVariant: opts.promptVariant,
+    judge: opts.judge,
+  };
 }
 
 // `WarmupTokenUsage` lives in the carrier layer (`core/semantic-warmup-carriers.ts`), the ONE
@@ -754,6 +981,19 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
   }
   const snapshot = snapRead.snapshot;
 
+  // ── the FROZEN prompt variant, read off the run's own contract ───────────────────────────────
+  // ⛔ Not re-read from the config: the contract was frozen at `start`, and a config edit mid-run
+  // must not change the prompt text under a namespace that was already fixed — that would split one
+  // run between two texts while every object still claimed one namespace. The reverse lookup is
+  // therefore also a fail-closed check: a schema this build cannot render is a CORRUPT carrier, and
+  // the drain refuses rather than caching an answer under a namespace its prompt does not match.
+  const promptVariant = promptVariantForSchema(read.run.contract.promptSchema);
+  if (promptVariant === null) {
+    const reason = `the run's frozen contract carries promptSchema ${JSON.stringify(read.run.contract.promptSchema)}, which this build cannot attribute to a registered prompt variant — refusing to extract (the answer would be cached under a namespace the prompt does not render)`;
+    const failed = mutateWarmupRun(root, runId, (r) => { r.state = "failed"; r.terminalReason = "prompt-schema-unrecognized"; }, now);
+    return { evaluated: false, state: "failed", terminalReason: "prompt-schema-unrecognized", roundsRun: 0, reason, run: failed };
+  }
+
   // ── the single-drain guard: a LIVE runner for this run is a refusal, reported by name ────────
   const priorPid = read.run.runner?.pid ?? null;
   if (priorPid !== null && priorPid !== process.pid && pidAlive(priorPid)) {
@@ -842,7 +1082,7 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
       journal({ t: "attempt-start", identity: item.identity, kind, callId, at: startedAt });
       attemptsByIdentity.set(item.identity, attemptsOf(item.identity) + 1);
     }
-    const prompt = buildBatchExtractionPrompt(items);
+    const prompt = buildBatchExtractionPrompt(items, { promptVariant });
     let result: WarmupCallResult;
     try {
       result = await opts.callFn(prompt, { root, timeoutMs: config.callTimeoutMs, runId, items: items.length });
@@ -2390,14 +2630,22 @@ function printUsage(io: WarmupIo): void {
     [
       "usage: quay semantic warmup <plan|start|status|pause|resume|cancel> [...]",
       "",
-      "  plan   [--root <path>] [--batch-size N] [--served-model <m>] [--json]",
-      "  start  [--root <path>] [--batch-size N] [--max-concurrency N] [--served-model <m>] [--json]",
+      "  plan   [--root <path>] [--batch-size N] [--served-model <m>]",
+      "         [--transport <claude-code|http-anthropic>] [--prompt-variant <variant>] [--json]",
+      "  start  [--root <path>] [--batch-size N] [--max-concurrency N] [--served-model <m>]",
+      "         [--transport <claude-code|http-anthropic>] [--prompt-variant <variant>] [--json]",
       "  status <runId> [--root <path>] [--json]",
       "  pause  <runId> [--root <path>] [--json]",
       "  resume <runId> [--root <path>] [--json] [--detach]",
       "  cancel <runId> [--root <path>] [--reason <text>] [--json]",
       "",
       "  projects plan|start|status|pause|resume|cancel --manifest <path> [...]  (one host-wide run)",
+      "",
+      `  The carrier and the prompt variant are OPT-IN: absent --transport / --prompt-variant,`,
+      `  ${WARMUP_TRANSPORT_CONFIG_KEY} / ${WARMUP_PROMPT_VARIANT_CONFIG_KEY} in .quay/config.yml`,
+      `  apply, and absent BOTH the production default is ${DEFAULT_WARMUP_TRANSPORT} with the ${DEFAULT_EXTRACTION_PROMPT_VARIANT} prompt.`,
+      `  A malformed config value refuses the command; a prompt variant additionally needs a PASSING`,
+      `  quality-judge reading (${WARMUP_PROMPT_VARIANT_JUDGE_CONFIG_KEY}, default ${QUALITY_JUDGE_REPORT_REL}).`,
     ].join("\n") + "\n",
   );
 }
@@ -2725,6 +2973,20 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
   const resolvedTransport = resolveWarmupTransport(flags["transport"]);
   if (resolvedTransport.error) { io.err(`quay semantic warmup: ${resolvedTransport.error}\n`); process.exitCode = 2; return; }
   const requestedTransport: WarmupTransport | null = flags["transport"] === undefined ? null : resolvedTransport.transport;
+  // ── the PROMPT VARIANT is OPT-IN and GATED (task gap-model-batch-transport-rollout) ───────────
+  // `--prompt-variant` is the flag half of `loop.semantic_warmup.prompt_variant`. Both halves go
+  // through the SAME judge gate below: a flag is not a way around the quality reading. Only a STRING
+  // is accepted — a bare `--prompt-variant` (boolean) is a usage error, because the flag names WHICH
+  // text to run and 「the adopted variant」 is not a value an operator can check.
+  let promptVariantFlag: string | null = null;
+  if (flags["prompt-variant"] !== undefined) {
+    if (typeof flags["prompt-variant"] !== "string" || flags["prompt-variant"].trim() === "") {
+      io.err(`quay semantic warmup: --prompt-variant requires a variant id (one of ${EXTRACTION_PROMPT_VARIANTS.join(", ")})\n`);
+      process.exitCode = 2;
+      return;
+    }
+    promptVariantFlag = flags["prompt-variant"].trim();
+  }
 
   if (verb === "plan" || verb === "start") {
     // The task read goes through the ONE Provider ABI path (`report plan` uses the same reader),
@@ -2747,8 +3009,40 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
           return;
         }
         const servedModel = explicitServedModel ?? canonical.servedModel;
+        // ── the ROLLOUT reading: CARRIER + PROMPT VARIANT, both fail-closed ─────────────────────
+        // `loop.semantic_warmup.transport` / `.prompt_variant` are the opt-in; this is the ONE place
+        // they are resolved for a run. A malformed declaration REFUSES the operation by name (a run
+        // must never start over a config the reader could not understand), and the prompt variant is
+        // licensed by the quality judge — never by the fact that someone spelled its name.
+        const rolloutConfig = readWarmupRolloutConfig(cfg.config, cfg.configPath);
+        const transportResolution = resolveConfiguredWarmupTransport(rolloutConfig, requestedTransport);
+        if (transportResolution.error !== null) {
+          failed = transportResolution.error;
+          return;
+        }
+        const judge = readQualityJudgeReading({ root, reportPath: rolloutConfig.judgeReportPath });
+        const variantDecision = resolvePromptVariantRollout({
+          requested: promptVariantFlag ?? rolloutConfig.promptVariant,
+          judge,
+        });
+        if (variantDecision.error !== null) {
+          failed = `${WARMUP_PROMPT_VARIANT_CONFIG_KEY} / --prompt-variant: ${variantDecision.error}`;
+          return;
+        }
+        const rollout = warmupRolloutReading({ config: rolloutConfig, transport: transportResolution, promptVariant: variantDecision, judge });
         if (verb === "plan") {
-          document = planWarmup({ root, tasks: snapshot.tasks, servedModel, batchSize: batch.value ?? undefined, snapshotSource: provider?.id ?? undefined });
+          document = planWarmup({
+            root,
+            tasks: snapshot.tasks,
+            servedModel,
+            batchSize: batch.value ?? undefined,
+            snapshotSource: provider?.id ?? undefined,
+            // The plan is computed under the SAME namespace the start would write: a plan that
+            // counted hits under the production prompt while the run writes the variant's namespace
+            // would promise a warm cache the run cannot hit.
+            promptVariant: variantDecision.variant,
+            rollout,
+          });
           return;
         }
         const created = createWarmupRun({
@@ -2758,6 +3052,7 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
           batchSize: batch.value ?? undefined,
           maxConcurrency: concurrency.value ?? undefined,
           snapshotSource: provider?.id ?? undefined,
+          promptVariant: variantDecision.variant,
         });
         const runner = resolveWarmupRunnerArgv();
         if (!runner.argv) {
@@ -2772,7 +3067,15 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
           process.exitCode = 1;
           return;
         }
-        const spawned = spawnWarmupRunnerDetached({ argvPrefix: runner.argv, root, runId: created.runId, transport: requestedTransport });
+        // ⛔ The runner argv keeps its historical shape when the carrier is the DEFAULT: the flag is
+        // the ABSENCE of `--transport`, so 「production default」 and 「a flag that happens to name
+        // the default」 stay distinguishable in the recorded argv.
+        const spawned = spawnWarmupRunnerDetached({
+          argvPrefix: runner.argv,
+          root,
+          runId: created.runId,
+          transport: transportResolution.source === "default" ? null : transportResolution.transport,
+        });
         mutateWarmupRun(root, created.runId, (r) => {
           r.runner = { pid: spawned.pid, argv: spawned.argv, startedAt: new Date().toISOString(), error: spawned.error };
         });
@@ -2791,17 +3094,36 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
             maxConcurrency: created.run.config.maxConcurrency,
             // WHICH carrier this run was launched with — the default is a named value here, so
             // 「opted in to http-anthropic」 is readable without parsing the runner argv.
-            transport: requestedTransport ?? DEFAULT_WARMUP_TRANSPORT,
+            transport: transportResolution.transport,
+            // …and WHERE it came from: 「the production default」 and 「the config declared it」 must
+            // not render as the same field (an operator reading a direct run that nobody opted into
+            // is exactly the failure this surface exists to prevent).
+            transportSource: transportResolution.source,
+            promptVariant: variantDecision.variant,
+            promptVariantEnabled: variantDecision.enabled,
+            promptSchema: created.run.contract.promptSchema,
+            rollout,
             runner: { pid: spawned.pid, error: spawned.error, argv: spawned.argv },
             next: `quay semantic warmup status ${created.runId} --json`,
           });
         } else {
           io.out(`semantic warmup started: ${created.runId} (frozen ${created.snapshot.counts.eligible} eligible section(s) across ${created.snapshot.counts.tasks} task(s); batch=${created.run.config.batchSize}, concurrency=${created.run.config.maxConcurrency}, runner pid ${String(spawned.pid ?? "?")})\n`);
+          io.out(`  carrier ${transportResolution.transport}${transportResolution.source === "default" ? " (production default)" : ` (${transportResolution.source})`} · prompt ${variantDecision.variant}${variantDecision.enabled ? " (judge pass)" : variantDecision.variant === DEFAULT_EXTRACTION_PROMPT_VARIANT && variantDecision.requested === null ? "" : ` (requested ${String(variantDecision.requested)} not enabled: ${variantDecision.reason ?? "no reason recorded"})`}\n`);
           io.out(`  progress: quay semantic warmup status ${created.runId}\n`);
         }
       },
       { providerId: flags.provider as string | undefined, root: typeof flags.root === "string" ? flags.root : undefined },
     );
+    // ── a NAMED refusal is not a silent success ─────────────────────────────────────────────────
+    // ⛔ Both plan arms below require a document; without this arm an unreadable rollout config (or
+    // an unreadable canonical namespace) printed nothing and exited 0 — a refusal wearing the shape
+    // of a completed command (硬规则 3b).
+    if (failed !== null) {
+      if (ctx.wantsJson) io.json({ command: `semantic warmup ${verb}`, evaluated: false, started: false, reason: failed });
+      else io.err(`semantic warmup ${verb}: ${failed}\n`);
+      process.exitCode = 1;
+      return;
+    }
     if (verb === "plan" && document) {
       const doc: WarmupPlanDocument = document;
       if (ctx.wantsJson) io.json(doc);
@@ -2810,6 +3132,10 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
         io.out(`  hit=${doc.counts.hit} miss=${doc.counts.miss} dangling=${doc.counts.dangling} deferred=${doc.counts.deferred} tombstoned=${doc.counts.tombstoned} no-shape=${doc.counts.tasksWithoutShape}\n`);
         io.out(`  namespace: model=${doc.contract.servedModel} extraction=${doc.contract.extractionContract} prompt=${doc.contract.promptSchema}\n`);
         io.out(`  batch=${doc.batchSize} estimated minimum calls=${doc.estimatedCalls}${doc.evaluated ? "" : ` — NOT EVALUATED: ${doc.reason}`}\n`);
+        if (doc.rollout) {
+          const variant = doc.rollout.promptVariant;
+          io.out(`  rollout: transport=${doc.rollout.transport.value} (source ${doc.rollout.transport.source}) · prompt=${variant.variant}${variant.enabled ? " (judge pass)" : ` (not enabled: ${variant.reason ?? "no reason recorded"})`}\n`);
+        }
       }
       if (!doc.evaluated) process.exitCode = 1;
     } else if (verb === "plan" && !document && failed === null) {
@@ -2820,6 +3146,14 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
   }
 
   // ── carrier-only verbs ─────────────────────────────────────────────────────────────────────
+  // ⛔ `--prompt-variant` is refused here instead of ignored: a run's prompt and its cache namespace
+  // are FROZEN at `start`, so accepting the flag on `resume`/`status` would look like a change that
+  // cannot happen (硬规则 9 — a rule whose breach and observance are indistinguishable in the record).
+  if (promptVariantFlag !== null) {
+    io.err("quay semantic warmup: --prompt-variant applies to plan/start only — a run's prompt variant is frozen at start\n");
+    process.exitCode = 2;
+    return;
+  }
   const runId = typeof ctx.positional[1] === "string" ? ctx.positional[1] : null;
   if (!runId) { printUsage(io); process.exitCode = 2; return; }
   const root = await resolveRootLazy(flags.root);
