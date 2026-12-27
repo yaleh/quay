@@ -3,7 +3,7 @@ id: gap-goal920-exit-condition7-rubric-deferral-not-in-exit-text
 title: GOAL-920 充分性 insufficient 跨整轮未变：退出条件⑦的「独立语义 rubric 证据」在域 20 条 AC 零承接（唯一命中
   AC-1009 是「按用户 2026-12-20 裁定暂缓」的豁免句——豁免写在 AC 里，判官读的是退出条件正文）⇒ 提 option
   (b)：把该暂缓裁定写进第 7 条正文
-status: needs-human
+status: done
 labels:
   - gap
   - defect
