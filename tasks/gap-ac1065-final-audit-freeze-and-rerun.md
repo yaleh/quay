@@ -50,8 +50,8 @@ goal_ac: AC-1065
 
 ## Touches
 
-- docs/evidence/goal927/independent-audit.json
-- docs/evidence/goal927/independent-audit.provenance/audit-commands.log
-- docs/evidence/goal927/independent-audit.provenance/negative-controls.log
-- scripts/analysis/goal927-independent-audit-verify.mjs
+- docs/evidence/goal927/independent-audit.json (new)
+- docs/evidence/goal927/independent-audit.provenance/audit-commands.log (new)
+- docs/evidence/goal927/independent-audit.provenance/negative-controls.log (new)
+- scripts/analysis/goal927-independent-audit-verify.mjs (new)
 - tasks/gap-ac1065-final-audit-freeze-and-rerun.md
