@@ -2,7 +2,7 @@
 id: gap-meta-rundraft-pass-cherry-pick-to-develop
 title: draft-commitment reading pass 只在 goal/GOAL-926：在 develop 上 cherry-pick
   b5db521e1 并让生产轮真的写出读数（AC-1051 交付半）
-status: todo
+status: ready
 labels:
   - gap
   - delivery
