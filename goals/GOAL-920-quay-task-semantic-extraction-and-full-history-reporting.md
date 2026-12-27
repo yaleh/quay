@@ -33,4 +33,4 @@ S1：从 Quay 的 SHAPE_SECTIONS 单一真源派生版本化 canonical section c
 4. 真实 claude 调用只作为开发期性能和质量证据；自动化测试使用合成/脱敏 replay fixtures，机械校验覆盖 citation、sourceHash、snapshot 一致性、删除 tombstone、锁回收和增量命中。
 5. 全历史冷启动支持 continuous drain、checkpoint/resume、recent-first 与 anti-starvation；多 workspace 共用有界全局并发且调度公平，任务/缓存/失败相互隔离；warmup preview 显示 snapshot 与覆盖率，不能冒充正式完整报告。
 6. 正式 latest 只由 eligible section 完整覆盖且实际 Claude map/reduce 与 citations 均验证通过的 report 更新；partial report、失败 run、未评估项均不能提升 latest。
-7. 目标不以费用、用户管理或单一窗口吞吐为验收指标；质量以完整报告覆盖、可追溯引用、版本一致性、可恢复运行和独立语义 rubric 证据判断。
+7. 目标不以费用、用户管理或单一窗口吞吐为验收指标；质量以完整报告覆盖、可追溯引用、版本一致性、可恢复运行判断。「独立语义 rubric 证据」按用户 2026-12-20 裁定暂缓另议（该次裁定只采纳「可恢复运行」一半）：本目标不把它列为退出条件，⛔ 不得据此认为 rubric 证据已经具备；要恢复该维度，须由人另行裁定并由一条独立 AC 承接。

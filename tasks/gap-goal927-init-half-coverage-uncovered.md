@@ -3,7 +3,7 @@ id: gap-goal927-init-half-coverage-uncovered
 title: GOAL-927 充分性 insufficient（在域 11 条；退出条件点名的 AC-1053 仍 draft ⇒ 初始化半边无在域判据）：提
   option (a) 新增 AC-1072 —— 在判据根自足实跑 --arm init 并独立对账每场景 Git 事实与载体字节身份的 init 半边
   closure 判据；⛔ 不写 goal store、⛔ 不翻任何状态
-status: needs-human
+status: superseded
 labels:
   - gap
   - goal-sufficiency
@@ -12,6 +12,10 @@ children: []
 extra:
   schema: execution
   goal: GOAL-927
+  superseded_reason: 原 gap 已闭合：AC-1053 已 achieved（activatedAt
+    2026-12-26T07:16:45Z）且已在 GOAL-927 在域集合；GOAL-927 充分性已 covered；提案要写的 AC-1072
+    id 已被另一条不同的 achieved criterion 占用（"GOAL-927 的 achieved 判定不得被自己的判据推翻"）；因此 "新增
+    AC-1072 覆盖 init 半边" 不可执行。若仍需 shim 根负控制这一质量硬化，另立新任务并用空闲 AC id（AC-1078 起）。
 goal_ac: AC-1053
 ---
 **type:** proposal

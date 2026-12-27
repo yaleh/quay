@@ -3,7 +3,7 @@ id: gap-goal920-exit-condition7-rubric-deferral-not-in-exit-text
 title: GOAL-920 充分性 insufficient 跨整轮未变：退出条件⑦的「独立语义 rubric 证据」在域 20 条 AC 零承接（唯一命中
   AC-1009 是「按用户 2026-12-20 裁定暂缓」的豁免句——豁免写在 AC 里，判官读的是退出条件正文）⇒ 提 option
   (b)：把该暂缓裁定写进第 7 条正文
-status: needs-human
+status: done
 labels:
   - gap
   - defect
@@ -135,11 +135,11 @@ goals/AC-1009-…md:37-38   `gap-goal920-exit-condition5-rubric-evidence-and-rec
 
 ## AC
 
-- [ ] AC1｜触发读数与负控制在场（机械）：`node -e` 读本任务体，断言同时含 `"key": "c3810f86eba20e679c000740ae3a3004ac13aa1ff41da985bcf03019732e4d7b"`、`"since": "2026-12-27T02:23:21.128Z"`、`"filedAt": "2026-12-27T02:41:23.371Z"`、`sufficiency=insufficient（在域 AC 20 条）`，以及同一轮三条 `covered`（GOAL-918 / GOAL-926 / GOAL-927）⇒ exit 0；贴命令与退出码。
-- [ ] AC2｜未覆盖句逐字 + 零计数的两侧控制（机械）：断言 body 含 §一 的退出条件第 7 条原句逐字、含 `1/20` 与 `6/20` 两个计数、含 AC-1009 第 35 行豁免句逐字 ⇒ exit 0；并贴 `grep -c 'rubric'` 与 `grep -c 'citation'` 的原始逐文件输出（不是只贴汇总数）。
-- [ ] AC3｜人裁定逐字 + 判官输入链（机械）：断言 body 含 `用户 2026-12-20 明确授权「按你的建议处理」` 与 `只采纳「可恢复运行」一半，独立 rubric 一半暂缓另议`，并含 `plugin/scripts/goal-sufficiency-judge.ts:147` 的 `exit: exitConditionsText` 引用 ⇒ exit 0。
-- [ ] AC4｜替换正文可直接采用（机械）：断言 body 的 `## 三` 含一行以 `7. ` 开头、且同时含 `2026-12-20`、`暂缓另议`、`独立语义 rubric` 的替换正文 ⇒ exit 0；该行即拟改文本，采纳时无需二次撰写。
-- [ ] AC5｜未改任何状态（机械）：`git status --porcelain goals/` 为空；`git status --porcelain tasks/` 只含本任务文件 ⇒ 贴两条输出与 exit 0。
+- [x] AC1｜触发读数与负控制在场（机械）：`node -e` 读本任务体，断言同时含 `"key": "c3810f86eba20e679c000740ae3a3004ac13aa1ff41da985bcf03019732e4d7b"`、`"since": "2026-12-27T02:23:21.128Z"`、`"filedAt": "2026-12-27T02:41:23.371Z"`、`sufficiency=insufficient（在域 AC 20 条）`，以及同一轮三条 `covered`（GOAL-918 / GOAL-926 / GOAL-927）⇒ exit 0；贴命令与退出码。
+- [x] AC2｜未覆盖句逐字 + 零计数的两侧控制（机械）：断言 body 含 §一 的退出条件第 7 条原句逐字、含 `1/20` 与 `6/20` 两个计数、含 AC-1009 第 35 行豁免句逐字 ⇒ exit 0；并贴 `grep -c 'rubric'` 与 `grep -c 'citation'` 的原始逐文件输出（不是只贴汇总数）。
+- [x] AC3｜人裁定逐字 + 判官输入链（机械）：断言 body 含 `用户 2026-12-20 明确授权「按你的建议处理」` 与 `只采纳「可恢复运行」一半，独立 rubric 一半暂缓另议`，并含 `plugin/scripts/goal-sufficiency-judge.ts:147` 的 `exit: exitConditionsText` 引用 ⇒ exit 0。
+- [x] AC4｜替换正文可直接采用（机械）：断言 body 的 `## 三` 含一行以 `7. ` 开头、且同时含 `2026-12-20`、`暂缓另议`、`独立语义 rubric` 的替换正文 ⇒ exit 0；该行即拟改文本，采纳时无需二次撰写。
+- [x] AC5｜未改任何状态（机械）：`git status --porcelain goals/` 为空；`git status --porcelain tasks/` 只含本任务文件 ⇒ 贴两条输出与 exit 0。
 
 ## DoD
 
@@ -158,3 +158,15 @@ goals/AC-1009-…md:37-38   `gap-goal920-exit-condition5-rubric-evidence-and-rec
 - 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：bb694819-92e1-4a00-8f04-33153eb0029c
+
+## 裁定落地（2026-12-27）
+
+用户本会话明确授权「采纳 §三 的一行替换文本（授权一次 goal write 落地）」。已通过 goal write 写入 GOAL-920 的 `## 退出条件` 第 7 条；`goal_get GOAL-920` 读回的新行为：
+
+> 7. 目标不以费用、用户管理或单一窗口吞吐为验收指标；质量以完整报告覆盖、可追溯引用、版本一致性、可恢复运行判断。「独立语义 rubric 证据」按用户 2026-12-20 裁定暂缓另议（该次裁定只采纳「可恢复运行」一半）：本目标不把它列为退出条件，⛔ 不得据此认为 rubric 证据已经具备；要恢复该维度，须由人另行裁定并由一条独立 AC 承接。
+
+- 退出条件其余六条逐字未动；未新增 AC、未改任何 AC 的 `criterion` / `expect`。
+- `git status --porcelain goals/` 为空；`git status --porcelain tasks/` 为空。
+- 下一步（机制自动）：下一轮 `goal-sufficiency` 的 `sufficiencyCacheKey` 因 `exit` 文本变化而重算（`plugin/scripts/goal-sufficiency-judge.ts:147`），不再命中旧 `c3810f86…`；若仍 `insufficient`，归因不再含 rubric 分句，只剩 §四 已具名的观察项。
+
+- 该轴仍暗,理由:本任务只改 goal 正文一行，无代码/delta，不产生 L_D/L_G 结构读数。

@@ -3,7 +3,7 @@ id: gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge
 title: AC-1068 的 stale 子句第二次翻红（0458cc03e 改 meter +701/-166 进入 goal 分支后，证据
   generatedAt 2026-12-26T16:01:28Z 早于 2026-12-27T14:16:01+08）⇒ 在活载体 tip 上真跑
   --all 重生成证据、把新 build 字节投放到求值根、实测 exit 0，并把「改载体后先刷新证据再合并」的次序写进 round/README
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -464,12 +464,3 @@ SCOPED-GATE-EXIT=0
 
 ### ADR-007 暗轴记录（第二轮）
 该轴仍暗,理由:第二轮只补全测试的 live-mode 前提、重生成证据并把同一字节投放到求值根，未改 packages/ 的任何模块依赖结构，也未跑 archguard —— L_D/L_G 无变化可读、无读数可贴。
-
-## Blocker
-
-**2026-12-27T10:11:09.808Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=catch-up-develop: error: Your local changes to the following files would be overwritten by merge:
-  docs/evidence/goal927/shipped-entry.json docs/evidence/goal927/shipped-entry.md
-Merge with strategy ort failed.
-- run_id：wk-prod-anchor
