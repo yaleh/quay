@@ -40,6 +40,8 @@ semantic warmup/report batch inference is pure inference: `--tools ""`, `--max-t
 ## Touches
 
 - packages/quay/src/cli/semantic-warmup.ts
+- packages/quay/src/cli/help.ts
+- packages/quay/src/core/profile-roles.ts
 - plugin/scripts/task-semantic-routine.ts
 - plugin/test/model-batch-direct-transport.test.mjs
 - tasks/gap-model-batch-direct-transport.md
