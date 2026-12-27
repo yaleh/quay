@@ -88,6 +88,9 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { sha256Hex } from "./sha256.ts";
+// ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+// ⛔ Do not re-declare it here; `num` is only the local reading name.
+import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts";
 // ONE percentile convention (ceil(p·n)−1, empty ⇒ null). ⛔ Do not re-derive it here.
 import { quantile } from "./dist-stats.ts";
 // ONE Touches parser + ONE pair judge + ONE declared-path expander (ADR-004 single source). The
@@ -150,9 +153,8 @@ function isoOrNull(ms: number | null): string | null {
   return ms === null ? null : new Date(ms).toISOString();
 }
 
-function num(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
+// `num` IMPORTED from the kernel leaf (finding `number-narrower-fifteen-sites`): its body was the
+// byte-identical "finite number, else null" narrowing.
 
 function str(v: unknown): string | null {
   return typeof v === "string" && v.length > 0 ? v : null;
