@@ -1,7 +1,7 @@
 ---
 id: AC-1083
 title: GOAL-929 的保守抽取粒度必须作为版本化 prompt 变体存在；质量 judge 前默认 prompt 不变
-status: draft
+status: active
 kind: criterion
 goal: GOAL-929
 criterion: node --test plugin/test/semantic-extraction-prompt-granularity.test.mjs
@@ -18,5 +18,19 @@ origin: "User adopted the conservative prompt on 2026-12-27: short user prefix
   docs/analysis/direct-warmup-prompt-opt-20261227.json; mild-prefix on 189
   sections reached claims +1.1%, entities +16.7% vs Claude, while long system
   prompts over-split claims +123% on the difference sample."
+activatedAt: 2026-12-27T10:47:30.741Z
+statusLog:
+  - at: 2026-12-27T10:47:30.741Z
+    from: draft
+    to: active
+    actor: worker:gap-ac1044-goal929-zero-enforceable-exit-acs
+    reason: carrier landed in canonical checkout
+      (plugin/test/semantic-extraction-prompt-granularity.test.mjs;
+      gap-model-batch-prompt-granularity done); goal-driver round 1 snapshot
+      predates it, so this is the same writeGoalStatus activation path ⑧ uses
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-27T10:47:30.741Z
 timeoutMs: 120000
 ---
