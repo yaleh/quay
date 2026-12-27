@@ -67,7 +67,7 @@ const gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list())
 ## AC
 
 - [x] AC1｜红臂先于修改：贴 2026-12-26 的两树 capability 对照（主检出 `refused:true` + reason 原文 / 判据 worktree `refused:false`）与 round 63 `activationBlocked[]` 五条原文；⛔ 不得只给布尔或转述。
-- [x] AC2｜单一推导落地：`git diff packages/quay/src/core/goal-store.ts` 显示 :1161 的 `capabilityRefusalAt` 与 :1177 的 `runAcceptance` 用**同一个** `gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list()), frontmatter)`；`awk 'NR>=1149&&NR<=1198' packages/quay/src/core/goal-store.ts | grep -c 'resolveGitRoot'` = 0（旧的第一条 derivation 已不在闸里，只留 `mainRoot` 一行给 `criterionCwdFor` 的入参）；⛔ 无手拼 worktree 路径、⛔ 无 `--force` 相关改动。
+- [x] AC2｜单一推导落地：`git diff packages/quay/src/core/goal-store.ts` 显示 `capabilityRefusalAt` 与 `runAcceptance` 用**同一个** `gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list()), frontmatter)`；**块锚**（`/const mainRoot = resolveGitRoot\(goalDir\)/` 起，到 `/runAcceptance\(\{ command: criterionCmd/` 止，当前 HEAD 为 56 行）内 `resolveGitRoot` 计数 = **1**（只有 `mainRoot` 这一处 derivation 给 `criterionCwdFor` 的入参，旧的第一条已不在闸里）、`criterionCwdFor` = 1、`cwd: gateRoot` = 1、`capabilityRefusalAt(criterionCmd, gateRoot` = 1；⛔ 无手拼 worktree 路径、⛔ 无 `--force` 相关改动。〔2026-12-27 位置锚由 `awk 'NR>=1149&&NR<=1198'` 改为块锚：goal/GOAL-927 并入使该块整体下移 +71 行（现 1181..1236），绝对行号过不了 merge（硬规则 4c）；块锚在旧实现提交 `2be2967f4` 上给出同值 1/1/1，而旧字面在其上给 0 ⇒ 谓词未放宽，只是换掉了会随行号漂移的量。〕
 - [x] AC3｜单元三臂：`node --experimental-strip-types --no-warnings --test packages/quay/test/goal-store.test.mjs` exit 0 且 `fail 0`（≥103 pass），并贴新增三臂的断言原文——(a) 载体只在判据 worktree ⇒ draft→active 成功并有 `criterion ran in` 行；(b) 载体只在主检出 ⇒ 仍 `uncertifiable-executed-artifact` 拒绝；(c) 非 branch-mode ⇒ 主根求值。
 - [x] AC4｜五条具名 AC 离开 draft：AC-1052..AC-1056 经修复后的写面逐条 `status: active`，贴每条 statusLog（`from draft to active` + actor/reason）与 `activated … criterion ran in <ms>ms (<verdict>)`；AC-1056 的 verdict 原样贴 `not-evaluated`，⛔ 不得写成 pass；⛔ 全程未用 `--force`、未改任何 criterion/expect（贴五条记录的 `git diff` 只有 status/statusLog 变化）。
   - 2026-12-26 续做轮（第 7 次尝试）读数：`goal-store: activated AC-1053 — criterion ran in 2288ms (pass)` 之后 `goal-store: write failed: cannot activate AC-1053: criterion vacuous (fidelity judge: vacuous) — pass --force to override`（exit 2，读数 13）⇒ AC-1053 仍在 draft ⇒ 五条未全离 draft ⇒ **本条不勾**。AC-1052 / AC-1054 / AC-1055 / AC-1056 已 `active`（读数 5）。
@@ -87,6 +87,8 @@ const gateRoot = criterionCwdFor(mainRoot, buildCriterionRoots(mainRoot, list())
 **本轮状态（2026-12-26 续做轮）：DoD 未全部满足。** 第 1 条（单一推导）与第 4 条（三臂 + AC-967 回归 + Touches 边界）成立并有读数；第 2、3 条要求「五条具名 AC 经真实写面离开 draft」与「AC-1066 exit 0」——今天只到 **4/5**，第 5 条（AC-1053）被下面 Blocker 的机制缺口挡住。⛔ 不因「其余都绿」或「实现已完成」把它记为满足。
 
 **本轮状态（2026-12-27，第 9 次尝试）：四条 DoD 均成立并有当场重取的读数。** ①单一推导在 develop 并入后复验仍在（`mainRoot` :1110 / `gateRoot` :1142 / 两个消费者 :1149 `capabilityRefusalAt` 与 :1165 `runAcceptance cwd: gateRoot`，读数 22）；②五条具名 AC 全部 `achieved`，`draft→active` 的 statusLog 逐条可读（读数 17），四条由本任务修复后的闸放行、AC-1053 由 carrier 落地后的真实写面放行（**归因如实分离，⛔ 不并入本任务因果**），五条激活提交只动 status/statusLog/activatedAt/fidelity（读数 21），无 `--force`、criterion/expect 零改动；AC-1056 的 `not-evaluated` 原文留在读数 5，其当前 verdict 已实跑为 `pass`（读数 18）；③AC-1066 判据逐字实跑 `exit 0`、`draftCount:0`、`missing:[]`（读数 20，与读数 4 / 16 的三态对照）；④单元 112/112、AC-967 回归 9/9、anti-drift 2 文件全在 Touches、scoped 门 217/217（读数 22，第二次合并后重跑见读数 23）。⚠️ 两处如实记录而非掩盖：(i) scoped 门因 develop 带来的源文件比 worktree 的 dist 新而先 `exit 3 PREBUILT_DIST_STALE`——按 `scripts/test.sh` 只消费预构建 dist 的契约，在本 worktree 实跑真实 build（`build-dist.mjs` ×2 + `sync-vendor.sh --sync-dist`，dist 为 gitignored 产物）后重跑才转绿（共两次，见读数 22/23）；(ii) 合并 develop 时 `scripts/analysis/goal927-branch-model-acceptance.mjs` 是 add/add 冲突，按「carrier 任务已 done 且其版本在 develop 线」取 develop 版逐字（`cmp` 相同），该文件不在本任务 Touches，且 merge 提交的内容被 anti-drift 的 `--not goal/GOAL-927 develop` 排除（仍报 2 个文件）。
+
+**本轮状态（2026-12-27，第 10 次尝试）：四条 DoD 均成立，且每条都有本轮当场所取的读数。** 上一轮 `exited-not-landed` 停在 goal/GOAL-927 并入的合并冲突上（Blocker），本轮先解冲突再逐条重取：①单一推导在两次 develop 并入后仍在——块锚 1181..1236 内 `resolveGitRoot` **1**（= `mainRoot`）/ `criterionCwdFor` 1 / `cwd: gateRoot` 1 / `capabilityRefusalAt(…gateRoot)` 1（读数 24）；②五条具名 AC 全部 `achieved`、各有 `draft→active` 的 statusLog（读数 24 逐条重读），归因仍如实分离——AC-1052/1054/1055/1056 由本任务修复后的闸放行、AC-1053 由 carrier 写面放行（读数 17 ⚠️ 段），无 `--force`、criterion/expect 零改动（读数 21）；③AC-1066 判据 3300 bytes 原文逐字实跑 ⇒ **exit 0**、`draftCount:0`、`missing:[]`（读数 24，与读数 4/16 三态对照）；④单元 112/112、AC-967 回归 9/9、anti-drift 2 文件全在 Touches、scoped 门 **217/217 绿**（读数 24）、dark-axis `state=RECORDED`。⚠️ 如实记录：scoped 门第一次仍以 `PREBUILT_DIST_STALE` 退出（花在根上的不是判据错误，而是 `scripts/test.sh` 只消费预构建 dist 的契约），在本 worktree 实跑真实 build 后转绿；develop 是活线，门跑动期间又前进 20 提交，故本分支做了**两次** develop 并入，第二次后源文件不比 dist 新、免重建、第三次门仍 217/217。最后一次缓存的 `develop-sha` 是门实际验证过的 `c5d078d93`；此后 develop 再前进的话 fan-in 会因缓存不匹配自行重跑门——这是设计行为，不是本任务未完成。
 
 ## Touches
 
@@ -337,6 +339,89 @@ $ worker-driver --write-scoped-gate-cache --task … --develop-sha $(git rev-par
 ```
 并核对 AC 勾选已到写面（⛔ 不是只在本 worktree）：`git show develop:tasks/gap-goal927-activation-gate-criterion-root.md | grep -c '^- \[x\] AC'` ⇒ **6**（author / HEAD 同 ⇒ 6）。⇒ 读数 22 的缓存 sha 已被本读数取代；两次门都是本条同一份代码与 Touches，`git diff --name-only` 仍只有 `goal-store.ts` + `goal-store.test.mjs`。
 
+**读数 24 — 第 10 次尝试（本次落地轮）：冲突处置 → 五条 AC 当场重取 → 门**
+
+落地姿态：上一轮停在 goal/GOAL-927 并入的冲突上（见 Blocker），本轮从**解冲突**开始，再逐条重取读数——⛔ 不是继承上一轮的结论。
+```
+$ git merge --no-edit goal/GOAL-927
+  CONFLICT (content): scripts/analysis/goal927-branch-model-acceptance.mjs   （2 处，均为 goal 侧纯增）
+$ git checkout --theirs -- scripts/analysis/goal927-branch-model-acceptance.mjs
+$ cmp <该文件> <(git show goal/GOAL-927:<该文件>)   ⇒ 相同（verbatim）；冲突标记计数 0
+  ⇒ 该文件是 carrier 任务的载体、⛔ 不在本任务 Touches，取 merge-target 版逐字；git commit ⇒ 77b63913a
+$ git merge --no-edit develop                        ⇒ 干净（无冲突）
+```
+
+**AC2（块锚，merge-stable）**——两次 develop 并入后的 HEAD `bc118cbf2`：
+```
+$ awk '/const mainRoot = resolveGitRoot\(goalDir\)/{f=1} f{print} f&&/runAcceptance\(\{ command: criterionCmd/{exit}' packages/quay/src/core/goal-store.ts > /tmp/p6final.txt
+lines=56   resolveGitRoot=1   criterionCwdFor=1   cwd: gateRoot=1   capabilityRefusalAt(criterionCmd, gateRoot=1
+  （该块行范围 1181..1236）
+$ 同一命令在旧实现提交 2be2967f4 上 ⇒ lines=56 resolveGitRoot=1 criterionCwdFor=1 cwdgateRoot=1
+$ awk 'NR>=1149&&NR<=1198' … | grep -c 'resolveGitRoot'
+  旧提交 = 0（= AC2 原文当时的读数）    当前 HEAD = 1（块已下移 +71 ⇒ 旧位置窗口不再罩住「闸」而罩住 mainRoot）
+```
+⇒ 谓词（闸里只有一处 derivation、两个消费者共享同一个 `gateRoot`）**未变且仍成立**；变的只是位置窗口过不了 merge（硬规则 4c）。
+
+**AC3（单元五臂，当场重跑）**
+```
+$ node --experimental-strip-types --no-warnings --test packages/quay/test/goal-store.test.mjs
+  ℹ tests 112   ℹ pass 112   ℹ fail 0                        duration_ms 48533
+  五臂全在：AC3(a)@2067 正臂 / (b)@2095 负臂 / (c)@2112 对照臂 / (d)@2126 保真闸同址 / (e)@2159 判定器 CWD
+```
+
+**AC4（五条 statusLog，本轮当场用 `goal show <id> --json --root /data/home/yale/work/quay` 重读）**
+```
+AC-1052 achieved  draft→active 2026-12-26T08:04:06.871Z worker:gap-goal927-activation-gate-criterion-root
+                  active→achieved 2026-12-26T08:16:59.040Z goal-driver  "I2: criterion pass"
+AC-1053 achieved  draft→active 2026-12-26T07:16:45.733Z claude-code:worker（carrier 写面；归因见读数 17 ⚠️）
+                  active→achieved 2026-12-26T14:25:38.508Z goal-driver  "I2: criterion pass"
+AC-1054 achieved  draft→active 2026-12-26T08:22:51.400Z worker:gap-goal927-activation-gate-criterion-root
+                  active→achieved 2026-12-26T08:42:01.703Z goal-driver  "I2: criterion pass"
+AC-1055 achieved  draft→active 2026-12-26T08:33:20.363Z worker:gap-goal927-activation-gate-criterion-root
+                  active→achieved 2026-12-26T09:06:15.427Z goal-driver  "I2: criterion pass"
+AC-1056 achieved  draft→active 2026-12-26T08:14:36.920Z worker:gap-goal927-activation-gate-criterion-root
+                  active→achieved 2026-12-26T08:42:05.048Z goal-driver  "I2: criterion pass"
+```
+⇒ 五条**全部离开 draft**（无一条停在 draft）；AC-1056 激活当刻的 `51ms (not-evaluated)` 仍逐字留在读数 5，未被改写。
+
+**AC5（AC-1066 判据，3300 bytes 原文从记录解析、⛔ 未重打，本轮重跑）**
+```
+$ (cd /data/home/yale/work/quay && sh <criterion>)      # cwd = 主检出
+exit=0
+stdout={"named":5,"store":"/data/home/yale/work/quay/goals","criterionRoot":"/home/yale/work/quay-worktrees/goal-GOAL-927","draftCount":0,"draft":[],"missing":[]}
+stderr=
+```
+
+**AC6（AC-967 回归 + Touches 边界）**
+```
+$ node --experimental-strip-types --no-warnings --test plugin/test/goal-store-declaim-activation-gate.test.mjs
+  ℹ tests 9   ℹ pass 9   ℹ fail 0
+$ anti-drift-touches-check --task gap-goal927-activation-gate-criterion-root --worktree <wt> --merge-target goal/GOAL-927
+  BASELINE: merge target 'goal/GOAL-927' is a goal line behind the landing baseline 'develop'
+            (10 commit(s) behind, 274 landed commit(s) of its own) — a valid catch-up landing; …
+  ANTI-DRIFT OK: … — 2 actual file(s), all within declared Touches (8 glob(s))        exit 0
+$ registry-bare-filename-scan --check --root <wt>
+  PASS: bare-filename scan found 11 referenced script(s) + 1087 extra-kind ref(s); … none in dead set (after=15)   exit 0
+$ dark-axis-record-check gap-goal927-activation-gate-criterion-root
+  {"state":"RECORDED","readings":[{"axis":"L_D","line":324,"numbers":[32,417,198,41,139]}]}                 exit 0
+```
+
+**门（scoped gate，三次）与缓存**
+```
+$ bash scripts/test.sh --for-task gap-goal927-activation-gate-criterion-root --allow-thin
+  第 1 次：PREBUILT_DIST_STALE                                   GATE_EXIT=3   （develop/goal 并入带来比 worktree dist 新的源文件）
+  ⇒ 本 worktree 实跑真实 build（非测试内 build，dist 为 gitignored 产物）：
+     node packages/quay/scripts/build-dist.mjs && node packages/quay-native/scripts/build-dist.mjs
+     && bash plugin/scripts/sync-vendor.sh --sync-dist        BUILD_EXIT=0
+  第 2 次：ℹ tests 217 / pass 217 / fail 0                       GATE_EXIT=0
+$ git merge --no-edit develop            ⇒ bc118cbf2（develop 在门跑动期间又前进 20 提交；无冲突）
+  并入后源文件并不比 dist 新 ⇒ 免重建
+  第 3 次：ℹ tests 217 / pass 217 / fail 0                       GATE_EXIT=0
+$ worker-driver --write-scoped-gate-cache --task … --develop-sha $(git rev-parse develop)
+  {"event":"scoped-gate-cache-written","developSha":"c5d078d93dccb24d6708cc8fde0f64a0498bbe26", …}
+```
+⚠️ 三次门的代码与 Touches 是同一份（`git log --oneline` 只有合并提交 + 本任务实现提交 `2be2967f4`）；差异只来自 develop 是活线与 dist 新鲜度。缓存的 develop-sha 是门**实际验证过**的那一个（`c5d078d93`，已在本分支祖先里）；develop 此后继续前进时 fan-in 会因缓存不匹配自行重跑门，属设计行为。
+
 ## Dark axis (ADR-007)
 
 - L_D archguard: createGoalStore-outDegree=32, core-relationCount=417, dependency-edges=198 (scope `bb216a7b`「core」, index generatedAt 2026-12-24T11:53:41Z — stale vs HEAD `3f87d644a1c5`; 本改动**不加任何 import**：`criterionCwdFor` / `buildCriterionRoots` 早已在 `goal-store.ts:139-140` 导入，故关系边数按构造成立不变)
@@ -352,3 +437,4 @@ Auto-merging scripts/analysis/goal927-branch-model-acceptance.mjs
 CONFLICT (content): Merge conflict in scripts/analysis/goal927-branch-model-acceptance.mjs
 Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
+- **已解除（2026-12-27 第 10 次尝试）**：同一冲突本轮已解——取 merge-target（`goal/GOAL-927`）版逐字并 `cmp` 校验相同，合并提交 `77b63913a`；该文件不在本任务 Touches。此后两次 develop 并入均干净。见读数 24。
