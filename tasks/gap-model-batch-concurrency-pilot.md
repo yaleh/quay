@@ -38,9 +38,9 @@ The existing direct benchmark measured cold 16/32/64/128 concurrency, but it liv
 
 ## Touches
 
-- scripts/analysis/goal929-concurrency-pilot.mjs
-- scripts/analysis/direct-warmup-bench.mjs
-- docs/analysis/goal929-concurrency-pilot.json
+- scripts/analysis/goal929-concurrency-pilot.mjs (new)
+- scripts/analysis/direct-warmup-bench.mjs (new)
+- docs/analysis/goal929-concurrency-pilot.json (new)
 - tasks/gap-model-batch-concurrency-pilot.md
 
 ## ADR-007 暗轴记录
