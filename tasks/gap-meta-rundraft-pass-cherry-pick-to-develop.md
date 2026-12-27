@@ -138,3 +138,11 @@ bash scripts/test.sh --for-task gap-meta-rundraft-pass-cherry-pick-to-develop --
 ## ADR-007 dark-axis
 
 - 该轴仍暗,理由：本分支零代码改动（机制已在 goal/GOAL-926），没有可测的依赖/图结构增量。
+
+## Blocker
+
+**2026-12-27T06:07:20.001Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/3，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：5650debb-07ba-4770-8629-7aeb9a6fe0fd
