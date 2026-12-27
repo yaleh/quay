@@ -73,14 +73,14 @@ out AC-1042 superseded  AC-1058 superseded  AC-1061 draft
 ### 三、为什么这条提案覆盖它
 
 1. **判决与达成读同一个集合（R1/R4）**，而这个集合的**定义**今天没有任何正本。把定义写进 `## 范围`，就是把判据依据放回判官读的那一节（§一已引其 prompt 原文）⇒ 机制判据不再因为「恰好被 `goal:` 挂上」而成为本 Goal 的交付判据。
-2. **不削弱交付**：九条 AC 一条不减；AC-1041 的七族报告要求、九条 `criterion:`/`expect:`、任何阈值、`expect` 原文、merge 授权**全部零改动**（AC5 逐字校验）。它只把**不属于**范围节的十条移出本 Goal 的在域集合。
-3. **能取假**：改后 `inScopeAcsOf` 必须恰 9 条；在夹具里把一条机制判据的 `goal:` 写回 GOAL-926 ⇒ 同一读数 10 条（AC2）。今天红臂 = 10（R1），改后绿 = 9，两值互不同形；达成读数另有 A/B/C 三臂（AC4），⛔ 不是「读数变了就算」。
-4. **不冒充判决会因此变绿**：六条 draft 的落地仍是在飞任务的事（§四）。本提案只保证判官与本 Goal 的达成读的是**本 Goal 的**集合；六条不落地，判决仍该是 `insufficient`，那是正确读数。
+2. **不削弱交付**：九条 AC 一条不减；AC-1041 的七族报告要求、九条 `criterion:`/`expect:`、任何阈值、`expect` 原文、merge 授权**全部零改动**（AC5 逐字校验）。它只把**不属于**范围节的 8 条通用机制移出本 Goal 的在域集合。
+3. **能取假**：改后 `inScopeAcsOf` 必须恰 10 条；在夹具里把一条机制判据的 `goal:` 写回 GOAL-926 ⇒ 同一读数 11 条（AC2）。今天红臂 = 18（刷新后的 R1），改后绿 = 10，两值互不同形；达成读数另有 A/B/C 三臂（AC4），⛔ 不是「读数变了就算」。
+4. **不冒充判决会因此变绿**：九条交付 AC 已 achieved；本提案只保证判官与本 Goal 的达成读的是**本 Goal 的 10 条集合**；8 条通用机制未改挂时，本 Goal 的达成仍会被它们污染，那是正确读数。
 
 ### 四、与在飞工作的边界（⛔ 不重复）
 
 <!-- dedup-ref -->
-`gap-goal926-carrier-batch-readiness-lease-settlement`（G1，ready，AC2 激活 AC-1033/1037/1038）与 `gap-goal926-carrier-batch-shadow-multicheckout`（G2，todo，AC2 激活 AC-1039/1040/1041）承接**六条 draft 的状态翻转与载体落地**；`gap-goal926-exit-scope-canonical-root-owner`（todo，`goal_ac: AC-1067`）承接 AC-1067 在 canonical 根的读数码。三者改的是六条的 `status`；本任务**一条状态都不翻**，改的是**另外 10 条记录的 `goal:` 归挂 + 范围节文本**。`node --experimental-strip-types plugin/scripts/task-granularity-advice.ts --touches … --json` ⇒ `peers: []`（`goals/*.md` 不参与文件重叠判定）。上一轮同类 follow-up `gap-goal926-exit-named-acs-unattainable-pre-merge` 已 `superseded`（采纳后产出 AC-1067）；本任务**不重提** AC-1067 的内容，也不改它的 `criterion`。
+`gap-goal926-carrier-batch-readiness-lease-settlement`（G1，ready，AC2 激活 AC-1033/1037/1038）与 `gap-goal926-carrier-batch-shadow-multicheckout`（G2，todo，AC2 激活 AC-1039/1040/1041）承接**六条 draft 的状态翻转与载体落地**；`gap-goal926-exit-scope-canonical-root-owner`（todo，`goal_ac: AC-1067`）承接 AC-1067 在 canonical 根的读数码。三者改的是六条的 `status`；本任务**一条状态都不翻**，改的是**另外 8 条通用机制记录的 `goal:` 归挂 + 范围节文本**。`node --experimental-strip-types plugin/scripts/task-granularity-advice.ts --touches … --json` ⇒ `peers: []`（`goals/*.md` 不参与文件重叠判定）。上一轮同类 follow-up `gap-goal926-exit-named-acs-unattainable-pre-merge` 已 `superseded`（采纳后产出 AC-1067）；本任务**不重提** AC-1067 的内容，也不改它的 `criterion`。
 
 ### 五、边界
 
@@ -105,7 +105,7 @@ out AC-1042 superseded  AC-1058 superseded  AC-1061 draft
 
 ## DoD
 
-真实落地 = 范围节写下本 Goal 的 AC 集合（AC-1033..AC-1041 + AC-1067，共 10 条）、8 条通用机制判据不再计入本 Goal 的在域集合（AC2 的 10 条 + AC4 的 A/B/C 三臂同时成立）、九条交付与退出条件逐字零改动。⛔「AC 记录被改过」「文案写进去了」不单独算；⛔ 把九条交付 AC 的落地（G1/G2 的交付）算进本任务；⛔ 用「充分性判决变绿」当成本任务的验收（六条不落地时该判决本来就该是 `insufficient`）。
+真实落地 = 范围节写下本 Goal 的 AC 集合（AC-1033..AC-1041 + AC-1067，共 10 条）、8 条通用机制判据不再计入本 Goal 的在域集合（AC2 的 10 条 + AC4 的 A/B/C 三臂同时成立）、九条交付与退出条件逐字零改动。⛔「AC 记录被改过」「文案写进去了」不单独算；⛔ 把九条交付 AC 的落地（G1/G2 的交付）算进本任务；⛔ 用「充分性判决变绿」当成本任务的验收（8 条通用机制未改挂时，本 Goal 的达成仍会被它们污染）。
 
 ## Touches
 
