@@ -4374,15 +4374,6 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
       // 退出记录：`state` 是**判定**（四态），`detail` 是同一份记录的原始字段（⛔ 不复用 `state`
       // 的取值——`exitKind` 只对 `exited` 有意义，其余三态为 null）。
       anchor_exit: ax.state,
-      // 【进程在跑旧代码】（gap-meta-scriptstale）：`alive`/`running` 对「活着但跑启动那一刻的旧代码」
-      // 结构上不可见。四键一处取值：`script_stale` 三态（true/false/null）+ 判定依据的脚本路径 +
-      // 进程启动时刻 + not-evaluated 的具名成因。⛔ `script_stale=null` 不得被读成「不陈旧」。
-      script_stale: ss.scriptStale,
-      script_stale_state: ss.state,
-      script_stale_script: ss.scriptPath,
-      script_stale_process_started_at: ss.processStartedAt,
-      script_stale_source_watch: ss.sourceWatch,
-      script_stale_reason: ss.reason,
       anchor_exit_detail: ax.state === "not-evaluated" ? { reason: ax.reason } : "pid" in ax ? {
         pid: ax.pid,
         started_at: ax.startedAt,
@@ -4390,6 +4381,15 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
         reason: ax.state === "exited" ? ax.reason : null,
         exited_at: ax.state === "exited" ? ax.exitedAt : null,
       } : { reason: "malformed" },
+      // 【进程在跑旧代码】（gap-meta-scriptstale）：`alive`/`running` 对「活着但跑启动那一刻的旧代码」
+      // 结构上不可见。`script_stale` 三态（true/false/null）+ 判定依据（脚本路径 / 进程启动时刻 /
+      // 被监视源码解析态）+ not-evaluated 的具名成因。⛔ `script_stale=null` 不得被读成「不陈旧」。
+      script_stale: ss.scriptStale,
+      script_stale_state: ss.state,
+      script_stale_script: ss.scriptPath,
+      script_stale_process_started_at: ss.processStartedAt,
+      script_stale_source_watch: ss.sourceWatch,
+      script_stale_reason: ss.reason,
     }) + "\n");
   } else {
     // 人类可读面：已加载版本读数**打在最前面**（第一行、第一个字段——一个落后 3 天的进程必须在读者

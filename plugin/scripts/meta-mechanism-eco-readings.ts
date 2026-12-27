@@ -106,8 +106,9 @@ export function collectDriverReadings(root: string, now: number = Date.now()): D
       lastRoundOutcomeCarrier: t === null ? null : t.lastRoundOutcomeCarrier,
       consecutiveFailedRounds: t === null ? null : t.consecutiveFailedRounds,
       consecutiveFailedRoundsTruncated: t === null ? false : t.consecutiveFailedRoundsTruncated,
-      // 进程在跑旧代码（gap-meta-scriptstale）：四键同源同态 —— `scriptStale=null` ⇔ `scriptStaleReason`
-      // 非 null；判出结论 ⇔ reason 为 null（⛔ 不让「判不出」带一个看起来像结论的路径/时刻）。
+      // 进程在跑旧代码（gap-meta-scriptstale）：`scriptStale=null` ⇔ `scriptStaleReason` 非 null（判不出
+      // 必须自带成因，⛔ 不落成 false）；`scriptStaleScript` 即便判不出也照报——它是**判定所针对的那个
+      // 文件**，不是结论本身（⛔ 别把「有路径」读成「查出结论了」）。
       scriptStale: s === null ? null : s.scriptStale,
       scriptStaleScript: s === null ? null : s.scriptPath,
       scriptStaleProcessStartedAt: s === null ? null : s.processStartedAt,
