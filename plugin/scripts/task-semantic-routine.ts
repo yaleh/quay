@@ -92,9 +92,17 @@ import {
   type AcquireResult,
 } from "./task-semantic-lock.ts";
 import {
+  createHttpAnthropicWarmupCallFn,
+  resolveWarmupTransport,
   runWarmupDrain,
+  tokenUsageOf,
+  DEFAULT_WARMUP_TRANSPORT,
+  WARMUP_TRANSPORT_HTTP_ANTHROPIC,
   type WarmupCallFn,
   type WarmupCallResult,
+  type WarmupFetchLike,
+  type WarmupTokenUsage,
+  type WarmupTransport,
 } from "../../packages/quay/src/cli/semantic-warmup.ts";
 import {
   beginAttempt,
@@ -450,6 +458,10 @@ export interface ModelStreamRead {
    *  host uses (`report-model-host.ts#servedModelOf`), ⛔ never the argv's `--model` alias. */
   servedModel: string | null;
   usage: { turns: number | null; durationMs: number | null; costUsd: number | null; isError: boolean };
+  /** The carrier's EXACT token accounting (the `result` event's own `usage` object), read through
+   *  the SAME `tokenUsageOf` the DIRECT carrier uses — so a caller comparing the two transports
+   *  compares like with like. `null` ⇔ no event reported one (⛔ never zero-filled). */
+  tokens: WarmupTokenUsage | null;
   reason: string | null;
 }
 
@@ -460,6 +472,10 @@ export function readModelStream(stdout: string): ModelStreamRead {
   const usage = { turns: null as number | null, durationMs: null as number | null, costUsd: null as number | null, isError: false };
   let resultText: string | null = null;
   let lastAssistantText: string | null = null;
+  // The `result` event's own `usage` object — the launcher's aggregate for the whole call, which is
+  // the reading comparable to the direct carrier's. The token shape is parsed by the shared
+  // `tokenUsageOf` (semantic-warmup.ts), ⛔ not by a second field-by-field reader.
+  let rawTokens: unknown = null;
   // The event list comes from the SAME parser the report host uses (`streamEvents`), so 「what the
   // launcher emitted」 has one definition across the two planes.
   const events = streamEvents(stdout);
@@ -470,6 +486,7 @@ export function readModelStream(stdout: string): ModelStreamRead {
     if (evt.type === "result") {
       usage.isError = evt.is_error === true;
       if (typeof evt.result === "string") resultText = evt.result;
+      if (evt.usage && typeof evt.usage === "object") rawTokens = evt.usage;
     }
     if (evt.type === "assistant") {
       const message = evt.message as { content?: Array<{ type?: string; text?: string }> } | undefined;
@@ -480,9 +497,10 @@ export function readModelStream(stdout: string): ModelStreamRead {
   // ⛔ The served model is read even when the body is absent: 「the launcher answered nothing」 does
   // not mean 「no model was served」, and the manifest records the two facts separately.
   const servedModel = servedModelOf(events);
+  const tokens = rawTokens === null ? null : tokenUsageOf(rawTokens);
   const body = resultText ?? lastAssistantText;
-  if (body === null) return { body: null, servedModel, usage, reason: "NO_RESULT_EVENT: the launcher emitted no result event (nor any assistant text)" };
-  return { body, servedModel, usage, reason: null };
+  if (body === null) return { body: null, servedModel, usage, tokens, reason: "NO_RESULT_EVENT: the launcher emitted no result event (nor any assistant text)" };
+  return { body, servedModel, usage, tokens, reason: null };
 }
 
 /** Read + validate ONE single-section extraction answer. ⛔ A missing `result` event is
@@ -1127,18 +1145,58 @@ export function formatTaskSemanticAssembly(a: {
  * `readModelStream` — the one reader, so 「what the launcher said」 cannot differ between the
  * routine's single-section path and the warmup's batched path.
  *
+ * ── THE CARRIER IS A PARAMETER (`transport`), AND `claude-code` IS ITS DEFAULT ──────────────────
+ * task gap-model-batch-direct-transport adds a DIRECT Anthropic-format HTTP carrier behind this
+ * same seam. ⛔ What a transport may NOT change: the prompt (built by `buildBatchExtractionPrompt`),
+ * the per-item parser/validation and the single-item retry — all of those are the drain's own code
+ * one layer up, so both carriers answer to the same ruler. A transport only decides HOW the ask
+ * travels, and it is asked for BY NAME (never inferred from the environment).
+ *
+ * `directModel` is the model an `http-anthropic` call NAMES: absent ⇒ the `--model` the role's own
+ * launcher argv declares (one profile, not a second model setting), and the direct carrier fails
+ * closed by name if neither yields one.
+ *
  * ⛔ `packages/**` never imports `plugin/**`; this function is why the boundary is a PROCESS: the
  * product-layer drain calls it through `task-semantic-routine.ts --warmup-drain <runId>`.
  */
 export function makeWarmupDrainCallFn(
   root: string,
-  deps: { spawnFn?: typeof spawnModelCall; launchFn?: typeof launchArgv } = {},
+  deps: {
+    spawnFn?: typeof spawnModelCall;
+    launchFn?: typeof launchArgv;
+    transport?: WarmupTransport;
+    directModel?: string | null;
+    /** Replay seam for the direct carrier: when injected NO socket is opened (tests only). */
+    fetchFn?: WarmupFetchLike | null;
+    /** The environment the direct carrier reads its base URL/credential from. Omitted ⇒ the drain
+     *  process's own env, i.e. exactly what the extraction role's profile exported for the launcher. */
+    httpEnv?: Record<string, string | undefined>;
+  } = {},
 ): WarmupCallFn {
   const spawnFn = deps.spawnFn ?? spawnModelCall;
   const launch = deps.launchFn ?? launchArgv;
+  const transport = deps.transport ?? DEFAULT_WARMUP_TRANSPORT;
+  if (transport === WARMUP_TRANSPORT_HTTP_ANTHROPIC) {
+    // The direct carrier has no launcher argv to read `--model` off, but the workspace DOES declare
+    // the extraction role's model — so the same `buildExtractionArgv` resolution supplies it. A
+    // role that cannot be resolved here is NOT fatal at construction time: the carrier reports
+    // `HTTP_MODEL_UNRESOLVED` per call, which leaves a named attempt in the journal instead of a
+    // drain that refuses to start and records nothing.
+    let roleModel: string | null = null;
+    try {
+      roleModel = extractionProvenance(buildExtractionArgv(launch, "", root).argv).declaredModel;
+    } catch {
+      roleModel = null;
+    }
+    return createHttpAnthropicWarmupCallFn({
+      model: deps.directModel ?? roleModel,
+      fetchFn: deps.fetchFn ?? null,
+      env: deps.httpEnv,
+    });
+  }
   // Same derivation as the round path: a replayed answer over a REAL launcher is still a Claude Code
   // invocation (only the spawn is faked); an injected launcher is a replay and must say so.
-  const transport = transportFor(deps.launchFn);
+  const transportName = transportFor(deps.launchFn);
   return async (prompt, ctx): Promise<WarmupCallResult> => {
     const startedMs = Date.now();
     const empty = { turns: null, durationMs: null, costUsd: null };
@@ -1150,29 +1208,29 @@ export function makeWarmupDrainCallFn(
       // A launcher that cannot be resolved is a CONFIGURATION fact, never 「the model said nothing」.
       // ⛔ `provenance: null` here is the honest reading: the role did not resolve, so there is no
       // job/role/model to record — the named reason carries what the carrier cannot.
-      return { ok: false, body: null, reason: `LAUNCHER_UNRESOLVED: ${(e as Error).message}`, status: null, usage: empty, argv: null, wallMs: Date.now() - startedMs, provenance: null };
+      return { ok: false, body: null, reason: `LAUNCHER_UNRESOLVED: ${(e as Error).message}`, status: null, usage: empty, argv: null, wallMs: Date.now() - startedMs, provenance: null, transport: transportName, tokens: null };
     }
     // Read from the SAME argv that is about to be spawned — the drain records what the child
     // really runs as, not a second resolution that could disagree (see extractionProvenance).
-    const provenance = extractionProvenance(argv, transport);
+    const provenance = extractionProvenance(argv, transportName);
     const res = await spawnFn(argv, { cwd: root, timeoutMs: ctx.timeoutMs, stdinData: stdin });
     const wallMs = Date.now() - startedMs;
     if (res.error) {
-      return { ok: false, body: null, reason: `CALL_FAILED: ${res.error.message}`, status: res.status, usage: empty, argv, wallMs, provenance };
+      return { ok: false, body: null, reason: `CALL_FAILED: ${res.error.message}`, status: res.status, usage: empty, argv, wallMs, provenance, transport: transportName, tokens: null };
     }
     if (res.status !== 0) {
       const tail = firstLine(res.stderr).slice(0, 200);
-      return { ok: false, body: null, reason: `EXIT_${String(res.status)}: ${tail || "no stderr"}`, status: res.status, usage: empty, argv, wallMs, provenance };
+      return { ok: false, body: null, reason: `EXIT_${String(res.status)}: ${tail || "no stderr"}`, status: res.status, usage: empty, argv, wallMs, provenance, transport: transportName, tokens: null };
     }
     const stream = readModelStream(res.stdout);
     const usage = { turns: stream.usage.turns, durationMs: stream.usage.durationMs, costUsd: stream.usage.costUsd };
     if (stream.body === null) {
-      return { ok: false, body: null, reason: stream.reason, status: res.status, usage, argv, wallMs, provenance };
+      return { ok: false, body: null, reason: stream.reason, status: res.status, usage, argv, wallMs, provenance, transport: transportName, tokens: stream.tokens };
     }
     if (stream.usage.isError) {
-      return { ok: false, body: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, status: res.status, usage, argv, wallMs, provenance };
+      return { ok: false, body: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, status: res.status, usage, argv, wallMs, provenance, transport: transportName, tokens: stream.tokens };
     }
-    return { ok: true, body: stream.body, reason: null, status: res.status, usage, argv, wallMs, provenance };
+    return { ok: true, body: stream.body, reason: null, status: res.status, usage, argv, wallMs, provenance, transport: transportName, tokens: stream.tokens };
   };
 }
 
@@ -1180,7 +1238,7 @@ export function makeWarmupDrainCallFn(
 function usage(): void {
   process.stderr.write(
     "Usage: task-semantic-routine.ts --run --root <workspace> [--max-sections N] [--max-concurrency N] [--max-wall-ms N] [--served-model <m>] [--interval <interval:Nm>] [--json]\n" +
-      "       task-semantic-routine.ts --warmup-drain <runId> --root <workspace> [--json]   (the continuous warmup drain runner)\n",
+      "       task-semantic-routine.ts --warmup-drain <runId> --root <workspace> [--transport claude-code|http-anthropic] [--direct-model <m>] [--json]   (the continuous warmup drain runner; the transport defaults to claude-code)\n",
   );
 }
 
@@ -1196,18 +1254,26 @@ export async function main(argv: string[]): Promise<number> {
   if (drainRunId !== undefined && drainRunId !== "") {
     if (!rootArg) { usage(); return 2; }
     const root = path.resolve(rootArg);
+    // ── the carrier is OPT-IN and FAIL-CLOSED (task gap-model-batch-direct-transport) ───────────
+    // Absent ⇒ `claude-code` (DEFAULT_WARMUP_TRANSPORT). An unrecognised name exits 2 BEFORE any
+    // carrier is touched, rather than draining a cold run over the wrong transport by accident.
+    const resolvedTransport = resolveWarmupTransport(flagValue(args, "--transport"));
+    if (resolvedTransport.error) { process.stderr.write(`task-semantic-routine: ${resolvedTransport.error}\n`); return 2; }
+    const directModel = flagValue(args, "--direct-model") ?? null;
     const controller = new AbortController();
     const stop = (): void => controller.abort();
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);
     const outcome = await runWarmupDrain(root, drainRunId, {
-      callFn: makeWarmupDrainCallFn(root),
+      callFn: makeWarmupDrainCallFn(root, { transport: resolvedTransport.transport, directModel }),
       runnerArgv: [process.execPath, ...process.argv.slice(1)],
       signal: controller.signal,
     });
     const summary = {
       mode: "semantic-warmup-drain",
       runId: drainRunId,
+      // WHICH carrier this drain was asked for — readable without re-parsing the argv.
+      transport: resolvedTransport.transport,
       evaluated: outcome.evaluated,
       state: outcome.state,
       terminalReason: outcome.terminalReason,
