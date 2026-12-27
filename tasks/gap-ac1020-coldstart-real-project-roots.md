@@ -235,8 +235,8 @@ loop:
 
 ## Blocker
 
-**2026-12-26T07:35:19.937Z — worker 未落地（exited-not-landed）**
+**2026-12-27T06:27:50.468Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：AC 未全勾（checked 9/10，剩余未勾 1）——续做只需验证并勾选 AC
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the "realpath, else path.resolve" body must live once per shipping surface in ["packages/quay/src/kernel/fs-path.ts","plugin/scripts/fs-path.ts"]; carriers found: ["packages/quay/src/kernel/fs-path.ts","plugin/scripts/coldstart-carrier-routine.ts","plugin/scripts/fs-path.ts"] — call the canonical realpathOrResolve helper instead of re-writing it [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/fs-path.test.mjs,plugin/test/fs-path.test.mjs changed=-]
 - run_id：wk-prod-anchor
-- session_id：2f769f6d-1877-431e-8516-52bd631f7f5b
+- session_id：f729cc1c-73f2-47e0-af31-852726f578aa
