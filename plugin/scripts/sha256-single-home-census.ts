@@ -134,12 +134,15 @@ function blank(src: string, mask: Uint8Array): string {
   return out.join("");
 }
 
-/** Index of the `)` matching the `(` at `open`, read on a mask-blanked text. -1 when unbalanced. */
-function matchParen(code: string, open: number): number {
+/**
+ * Index of the matching `closeCh` for the `openCh` at `open`, read on a mask-blanked text.
+ * -1 when unbalanced. The single home for the depth-scan both delimiter kinds share.
+ */
+function matchDelimiter(code: string, open: number, openCh: string, closeCh: string): number {
   let depth = 0;
   for (let i = open; i < code.length; i++) {
-    if (code[i] === "(") depth++;
-    else if (code[i] === ")") {
+    if (code[i] === openCh) depth++;
+    else if (code[i] === closeCh) {
       depth--;
       if (depth === 0) return i;
     }
@@ -147,17 +150,14 @@ function matchParen(code: string, open: number): number {
   return -1;
 }
 
+/** Index of the `)` matching the `(` at `open`, read on a mask-blanked text. -1 when unbalanced. */
+function matchParen(code: string, open: number): number {
+  return matchDelimiter(code, open, "(", ")");
+}
+
 /** Index of the `}` matching the `{` at `open`, read on a mask-blanked text. -1 when unbalanced. */
 function matchBrace(code: string, open: number): number {
-  let depth = 0;
-  for (let i = open; i < code.length; i++) {
-    if (code[i] === "{") depth++;
-    else if (code[i] === "}") {
-      depth--;
-      if (depth === 0) return i;
-    }
-  }
-  return -1;
+  return matchDelimiter(code, open, "{", "}");
 }
 
 /** Split a comma-separated list at nesting depth 0, quote-aware (strings/parens/braces count as depth). */
