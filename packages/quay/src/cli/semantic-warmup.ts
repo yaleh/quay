@@ -67,7 +67,13 @@ import {
   parseCanonicalServedModel,
 } from "../semantic/canonical-namespace.ts";
 import { type TaskLike } from "../semantic/semantic-fingerprint.ts";
-import type { SemanticJobProvenance } from "../core/profile-roles.ts";
+import {
+  SEMANTIC_TRANSPORT_CLAUDE_CODE,
+  SEMANTIC_TRANSPORT_HTTP_ANTHROPIC,
+  semanticJobProvenance,
+  type SemanticJobProvenance,
+  type SemanticTransport,
+} from "../core/profile-roles.ts";
 import {
   applyExtraction,
   batchSectionId,
@@ -368,6 +374,13 @@ export interface WarmupCallResult {
    *  (GOAL-923 S2). `null`/absent ⇔ the call never got as far as resolving a launcher (⛔ it does
    *  not mean 「the default role」 — the failure reason says what went wrong). */
   provenance?: SemanticJobProvenance | null;
+  /** HOW this call was carried ({@link WarmupTransport}). `null`/absent ⇔ the caller did not say
+   *  — ⛔ never filled in as `claude-code` here (缺值 ≠ 假, 硬规则 6). */
+  transport?: SemanticTransport | null;
+  /** The carrier's EXACT token accounting for this call, when it reported one. ⛔ `null` ⇔ nothing
+   *  was reported — never zero-filled, because 「0 tokens」 and 「no reading」 must not share a
+   *  shape (硬规则 3b). */
+  tokens?: WarmupTokenUsage | null;
 }
 export type WarmupCallFn = (prompt: string, ctx: { root: string; timeoutMs: number; runId: string; items: number }) => Promise<WarmupCallResult>;
 
@@ -393,6 +406,250 @@ export interface WarmupDrainOutcome {
   roundsRun: number;
   reason: string | null;
   run: WarmupRunDocument | null;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+// THE TRANSPORT SEAM (task gap-model-batch-direct-transport)
+//
+// ── WHY A SEAM AT ALL ─────────────────────────────────────────────────────────────────────────
+// A warmup batch call is PURE INFERENCE: `--tools ""`, `--max-turns 1`, no session, no MCP. The
+// Claude Code carrier therefore spends one PROCESS per call mostly to carry a large fixed system
+// prompt. A direct Anthropic-format HTTP request carries the same ask with the same answer shape.
+//
+// ⛔ WHAT DOES NOT MOVE WITH THE TRANSPORT: the prompt, the per-item answer parser/validation and
+// the single-item retry are THIS module's own code (`buildBatchExtractionPrompt` /
+// `parseBatchExtractionAnswer` / `validateExtractionPayload`, invoked by `callOnce`). Both carriers
+// are therefore measured with the same ruler — a transport swap can change latency and cost, and
+// nothing else.
+//
+// ⛔ AND WHY IT IS OPT-IN: `claude-code` stays the production default (DEFAULT_WARMUP_TRANSPORT).
+// A carrier is chosen by an EXPLICIT name, never inferred from the environment: the HTTP carrier
+// needs a base URL + credential that a workspace may not have, and a run that silently changed
+// carrier because an env var appeared is exactly the 「与一切正常同形」 failure this repo forbids.
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+
+/** The carrier names a drain may select. They are the profile-roles' OWN transport strings (one
+ *  vocabulary, 硬规则 5b): the value recorded in a carrier and the value an operator types are the
+ *  same string, so a reader never has to translate between two spellings. */
+export const WARMUP_TRANSPORT_CLAUDE_CODE = SEMANTIC_TRANSPORT_CLAUDE_CODE;
+export const WARMUP_TRANSPORT_HTTP_ANTHROPIC = SEMANTIC_TRANSPORT_HTTP_ANTHROPIC;
+export const WARMUP_TRANSPORTS = [WARMUP_TRANSPORT_CLAUDE_CODE, WARMUP_TRANSPORT_HTTP_ANTHROPIC] as const;
+export type WarmupTransport = (typeof WARMUP_TRANSPORTS)[number];
+
+/** The production carrier. 「Opt-in」 is only measurable if the default is ONE named constant. */
+export const DEFAULT_WARMUP_TRANSPORT: WarmupTransport = WARMUP_TRANSPORT_CLAUDE_CODE;
+
+/**
+ * Resolve the carrier a drain was asked for. Absent ⇒ {@link DEFAULT_WARMUP_TRANSPORT}.
+ *
+ * ⛔ An UNRECOGNISED name is an ERROR, not the default: a typo (`--transport http`) that quietly
+ * spent a whole cold run over the other carrier would leave a carrier that reads like a successful
+ * direct run and a bill that says otherwise. Two shapes, never one (硬规则 3b).
+ */
+export function resolveWarmupTransport(value: unknown): { transport: WarmupTransport; error: null } | { transport: null; error: string } {
+  if (value === undefined || value === null || value === "") return { transport: DEFAULT_WARMUP_TRANSPORT, error: null };
+  const name = typeof value === "string" ? value.trim() : "";
+  if ((WARMUP_TRANSPORTS as readonly string[]).includes(name)) return { transport: name as WarmupTransport, error: null };
+  return { transport: null, error: `unknown transport ${JSON.stringify(value)} — expected one of ${WARMUP_TRANSPORTS.join(", ")}` };
+}
+
+/**
+ * The `--transport` a PREVIOUS drain process of this run was launched with, read off the argv the
+ * run head recorded (`run.json` → `runner.argv`).
+ *
+ * ⛔ Why resume reads it: a resumed run would otherwise fall back to the DEFAULT carrier and quietly
+ * downgrade an opted-in direct run — its journal would then mix carriers, and the operator's opt-in
+ * would look like it had never taken effect. An unparsable argv (`null`, a foreign shape) yields
+ * `null` ⇒ the caller keeps its own default rather than guessing.
+ */
+export function transportFromRunnerArgv(argv: readonly string[] | null | undefined): WarmupTransport | null {
+  if (!Array.isArray(argv)) return null;
+  const index = argv.indexOf("--transport");
+  if (index < 0) return null;
+  const resolved = resolveWarmupTransport(argv[index + 1]);
+  return resolved.transport;
+}
+
+/** ONE carrier's exact token accounting (Anthropic's own `usage` object, field-for-field). */
+export interface WarmupTokenUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  /** Prompt tokens SERVED FROM the cache — billed differently from `inputTokens`, so they are
+   *  recorded as their own reading rather than folded in. */
+  cacheReadInputTokens: number | null;
+  /** Prompt tokens WRITTEN TO the cache by this call. */
+  cacheCreationInputTokens: number | null;
+}
+
+/** The slice of `fetch` the direct carrier uses. A test injects it to replay an answer — the
+ *  request is still BUILT for real (URL, headers, body, wall bound); only the socket is a fixture,
+ *  exactly as an injected `spawn` keeps the `claude-code` transport reading real. */
+export type WarmupFetchLike = (
+  url: string,
+  init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal },
+) => Promise<{ status: number; ok?: boolean; text: () => Promise<string> }>;
+
+export const WARMUP_HTTP_ANTHROPIC_VERSION = "2023-06-01";
+/** Output cap for one batch answer. A ten-section answer at ≤200 chars/summary fits well inside
+ *  this; a truncated answer is still SALVAGED item-by-item by `parseBatchExtractionAnswer`. */
+export const DEFAULT_WARMUP_HTTP_MAX_TOKENS = 8_192;
+
+export interface HttpAnthropicTransportOptions {
+  /** The model the request NAMES. ⛔ Required: the HTTP carrier has no launcher argv to read a
+   *  profile's `--model` off, and letting the gateway pick one would make the served model
+   *  unreadable from the run's own carriers. */
+  model: string | null;
+  /** `<base>/v1/messages`. Defaults to `ANTHROPIC_BASE_URL` — the SAME variable the profile plane's
+   *  launcher exports, so a workspace configures one base URL, not two that can disagree. */
+  baseUrl?: string | null;
+  /** Credential. Defaults to `ANTHROPIC_AUTH_TOKEN`, then `ANTHROPIC_API_KEY` (the two auth kinds
+   *  `profiles.yml` can declare). */
+  authToken?: string | null;
+  maxTokens?: number;
+  temperature?: number;
+  /** Replay seam (tests / development evidence): when injected, NO real socket is opened. */
+  fetchFn?: WarmupFetchLike | null;
+  env?: Record<string, string | undefined>;
+  now?: () => number;
+}
+
+/** The carrier's own `usage` object → the four readings, each `null` when it was not reported. */
+export function tokenUsageOf(raw: unknown): WarmupTokenUsage {
+  const rec = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const read = (key: string): number | null => (typeof rec[key] === "number" && Number.isFinite(rec[key] as number) ? (rec[key] as number) : null);
+  return {
+    inputTokens: read("input_tokens"),
+    outputTokens: read("output_tokens"),
+    cacheReadInputTokens: read("cache_read_input_tokens"),
+    cacheCreationInputTokens: read("cache_creation_input_tokens"),
+  };
+}
+
+/**
+ * The DIRECT Anthropic-format carrier as a {@link WarmupCallFn}.
+ *
+ * ── THE FAILURE SHAPES ARE NAMED, AND NONE OF THEM RETRIES ───────────────────────────────────
+ *   HTTP_429_RATE_LIMITED   the gateway throttled this call. ⛔ NOT retried here and not slept on:
+ *                           the drain already bounds attempts per section (`config.maxAttempts`) and
+ *                           journals every attempt, so a throttle is a READING a caller can act on
+ *                           instead of a hidden backoff loop that looks like a slow call.
+ *   HTTP_TIMEOUT_AFTER_<n>MS the call outlived its own wall bound (`AbortSignal.timeout`). `status`
+ *                           stays `null` — no response existed, and a sentinel like 0/500 would read
+ *                           like a server reading.
+ *   HTTP_<status>           any other non-2xx, with a bounded body snippet.
+ *   HTTP_BODY_NOT_JSON      a 2xx whose body was not JSON — ⛔ never an `ok` with an empty answer.
+ *   HTTP_EMPTY_ANSWER       a 2xx JSON response carrying no text block.
+ *   HTTP_{MODEL,BASE_URL,AUTH}_UNRESOLVED
+ *                           configuration is missing. Named BEFORE the request, because 「the model
+ *                           said nothing」 and 「we never asked」 must not share a shape.
+ */
+export function createHttpAnthropicWarmupCallFn(opts: HttpAnthropicTransportOptions): WarmupCallFn {
+  const env = opts.env ?? process.env;
+  const now = opts.now ?? (() => Date.now());
+  const baseUrl = String(opts.baseUrl ?? env.ANTHROPIC_BASE_URL ?? "").trim().replace(/\/+$/, "");
+  const authToken = String(opts.authToken ?? env.ANTHROPIC_AUTH_TOKEN ?? env.ANTHROPIC_API_KEY ?? "").trim();
+  const model = typeof opts.model === "string" ? opts.model.trim() : "";
+  const maxTokens = Math.max(1, Math.trunc(opts.maxTokens ?? DEFAULT_WARMUP_HTTP_MAX_TOKENS));
+  const temperature = typeof opts.temperature === "number" && Number.isFinite(opts.temperature) ? opts.temperature : 0;
+  const fetchFn: WarmupFetchLike = opts.fetchFn ?? ((url, init) => fetch(url, init));
+  const transport = WARMUP_TRANSPORT_HTTP_ANTHROPIC;
+  return async (prompt, ctx): Promise<WarmupCallResult> => {
+    const startedMs = now();
+    const emptyUsage: WarmupCallUsage = { turns: null, durationMs: null, costUsd: null };
+    // The provenance is only honest once the job/role/model ARE resolvable: the role is the one whose
+    // profile supplied this base URL/model (`semantic-extractor`), and the transport says how the
+    // call was carried. ⛔ An unresolved MODEL records `null` — never `declaredModel: ""`, which would
+    // read like a model named 「the empty string」 (硬规则 3b).
+    const provenance: SemanticJobProvenance | null = model === "" ? null : semanticJobProvenance(model, transport);
+    /** Every failure leaves the same explicit shape: ok:false + a NAMED reason + no tokens. */
+    const failed = (reason: string, status: number | null): WarmupCallResult => {
+      const wallMs = now() - startedMs;
+      return { ok: false, body: null, reason, status, usage: { ...emptyUsage, durationMs: wallMs }, argv: null, wallMs, provenance, transport, tokens: null };
+    };
+    if (model === "") {
+      return failed("HTTP_MODEL_UNRESOLVED: the direct transport needs an explicit model (the HTTP carrier has no launcher argv to read --model off)", null);
+    }
+    if (baseUrl === "") return failed("HTTP_BASE_URL_UNRESOLVED: set ANTHROPIC_BASE_URL (the same variable the launcher's profile exports)", null);
+    if (authToken === "") return failed("HTTP_AUTH_UNRESOLVED: set ANTHROPIC_AUTH_TOKEN or ANTHROPIC_API_KEY", null);
+
+    const body = JSON.stringify({
+      model,
+      max_tokens: maxTokens,
+      temperature,
+      // These calls are strict-JSON extraction: thinking is pinned OFF, the shape the measured
+      // 16/32/64/128-concurrency cold-slice bench ran (scripts/analysis/direct-warmup-bench.mjs).
+      thinking: { type: "disabled" },
+      messages: [{ role: "user", content: prompt }],
+    });
+    let response: { status: number; ok?: boolean; text: () => Promise<string> };
+    try {
+      response = await fetchFn(`${baseUrl}/v1/messages`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "anthropic-version": WARMUP_HTTP_ANTHROPIC_VERSION,
+          // Both spellings are sent: the API reads `x-api-key`, the local Anthropic-compatible
+          // gateway accepts `authorization: Bearer` — the same pair the validated bench sends.
+          "x-api-key": authToken,
+          authorization: `Bearer ${authToken}`,
+        },
+        body,
+        signal: AbortSignal.timeout(Math.max(1, Math.trunc(ctx.timeoutMs))),
+      });
+    } catch (e) {
+      const name = (e as { name?: unknown })?.name;
+      if (name === "TimeoutError" || name === "AbortError") {
+        return failed(`HTTP_TIMEOUT_AFTER_${Math.max(1, Math.trunc(ctx.timeoutMs))}MS: the direct Anthropic call exceeded its own wall bound`, null);
+      }
+      return failed(`HTTP_CALL_FAILED: ${(e as Error)?.message ?? String(e)}`, null);
+    }
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (e) {
+      return failed(`HTTP_CALL_FAILED: reading the response body threw — ${(e as Error)?.message ?? String(e)}`, response.status);
+    }
+    const ok = response.ok ?? (response.status >= 200 && response.status < 300);
+    if (response.status === 429) {
+      // ⛔ No internal retry, no sleep: the caller's attempt bound and the journal are the retry
+      // policy, so a throttle is a NAMED reading instead of a silent wait.
+      return failed(`HTTP_429_RATE_LIMITED: ${text.slice(0, 200)}`, 429);
+    }
+    if (!ok) return failed(`HTTP_${response.status}: ${text.slice(0, 200)}`, response.status);
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch (e) {
+      return failed(`HTTP_BODY_NOT_JSON: ${(e as Error).message}`, response.status);
+    }
+    const rec = (json && typeof json === "object" ? json : {}) as Record<string, unknown>;
+    const blocks = Array.isArray(rec.content) ? rec.content : [];
+    const answer = blocks
+      .filter((block): block is { type?: unknown; text?: unknown } => Boolean(block) && typeof block === "object")
+      .filter((block) => block.type === "text" && typeof block.text === "string")
+      .map((block) => String(block.text))
+      .join("");
+    const tokens = tokenUsageOf(rec.usage);
+    if (answer.trim() === "") {
+      const stop = typeof rec.stop_reason === "string" ? rec.stop_reason : "unknown";
+      return failed(`HTTP_EMPTY_ANSWER: the response carried no text block (stop_reason=${stop})`, response.status);
+    }
+    const wallMs = now() - startedMs;
+    return {
+      ok: true,
+      body: answer,
+      reason: null,
+      status: response.status,
+      // ONE request/one completion ⇒ one turn. The number is comparable to the Claude Code
+      // carrier's `num_turns` because both count model turns for one ask.
+      usage: { turns: 1, durationMs: wallMs, costUsd: null },
+      argv: null,
+      wallMs,
+      provenance,
+      transport,
+      tokens,
+    };
+  };
 }
 
 function addUsage(target: WarmupUsage, add: WarmupCallUsage): void {
@@ -962,11 +1219,15 @@ export function resolveWarmupRunnerArgv(): { argv: string[] | null; path: string
   return { argv, path: resolved.path, reason: null };
 }
 
-export function buildWarmupRunnerArgv(prefix: readonly string[], root: string, runId: string): string[] {
+export function buildWarmupRunnerArgv(prefix: readonly string[], root: string, runId: string, opts: { transport?: WarmupTransport | null } = {}): string[] {
   // The root is pinned ABSOLUTE: the child sets its own cwd, but a `--root .` inherited from the
   // operator's command line would then mean 「the child's cwd」 — one flag, two meanings. Resolving
   // here makes the spawned run independent of how the parent spelled it.
-  return [...prefix, "--warmup-drain", runId, "--root", path.resolve(root), "--json"];
+  const argv = [...prefix, "--warmup-drain", runId, "--root", path.resolve(root)];
+  // ⛔ The flag is emitted ONLY when a carrier was explicitly asked for: the default invocation's
+  // argv stays byte-identical (`claude-code` is the absence of the flag, not a flag with a value).
+  if (opts.transport) argv.push("--transport", opts.transport);
+  return [...argv, "--json"];
 }
 
 /** Start the drain process DETACHED and return immediately with its pid — this is what makes
@@ -975,8 +1236,9 @@ export function spawnWarmupRunnerDetached(opts: {
   argvPrefix: readonly string[];
   root: string;
   runId: string;
+  transport?: WarmupTransport | null;
 }): { pid: number | null; argv: string[]; error: string | null } {
-  const argv = buildWarmupRunnerArgv(opts.argvPrefix, opts.root, opts.runId);
+  const argv = buildWarmupRunnerArgv(opts.argvPrefix, opts.root, opts.runId, { transport: opts.transport ?? null });
   try {
     const child = spawn(argv[0], argv.slice(1), { cwd: opts.root, stdio: "ignore", detached: true });
     child.unref();
@@ -993,8 +1255,9 @@ export function runWarmupRunnerForeground(opts: {
   argvPrefix: readonly string[];
   root: string;
   runId: string;
+  transport?: WarmupTransport | null;
 }): Promise<{ pid: number | null; argv: string[]; status: number | null; stdout: string; stderr: string; error: string | null }> {
-  const argv = buildWarmupRunnerArgv(opts.argvPrefix, opts.root, opts.runId);
+  const argv = buildWarmupRunnerArgv(opts.argvPrefix, opts.root, opts.runId, { transport: opts.transport ?? null });
   return new Promise((resolve) => {
     let child: ReturnType<typeof spawn>;
     try {
@@ -2364,6 +2627,13 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
   const concurrency = positiveInt(flags["max-concurrency"], "max-concurrency");
   if (concurrency.error) { io.err(`quay semantic warmup: ${concurrency.error}\n`); process.exitCode = 2; return; }
   const explicitServedModel = typeof flags["served-model"] === "string" && flags["served-model"].trim() !== "" ? flags["served-model"].trim() : undefined;
+  // ── the carrier is OPT-IN and FAIL-CLOSED (task gap-model-batch-direct-transport) ────────────
+  // `null` ⇔ the operator did not name one: the drain then runs over the DEFAULT carrier and the
+  // spawned runner argv keeps its historical shape. An unrecognised name exits 2 rather than
+  // quietly draining a cold run over the other carrier.
+  const resolvedTransport = resolveWarmupTransport(flags["transport"]);
+  if (resolvedTransport.error) { io.err(`quay semantic warmup: ${resolvedTransport.error}\n`); process.exitCode = 2; return; }
+  const requestedTransport: WarmupTransport | null = flags["transport"] === undefined ? null : resolvedTransport.transport;
 
   if (verb === "plan" || verb === "start") {
     // The task read goes through the ONE Provider ABI path (`report plan` uses the same reader),
@@ -2411,7 +2681,7 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
           process.exitCode = 1;
           return;
         }
-        const spawned = spawnWarmupRunnerDetached({ argvPrefix: runner.argv, root, runId: created.runId });
+        const spawned = spawnWarmupRunnerDetached({ argvPrefix: runner.argv, root, runId: created.runId, transport: requestedTransport });
         mutateWarmupRun(root, created.runId, (r) => {
           r.runner = { pid: spawned.pid, argv: spawned.argv, startedAt: new Date().toISOString(), error: spawned.error };
         });
@@ -2428,6 +2698,9 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
             frozen: { tasks: created.snapshot.counts.tasks, sections: created.snapshot.counts.sections, eligible: created.snapshot.counts.eligible },
             batchSize: created.run.config.batchSize,
             maxConcurrency: created.run.config.maxConcurrency,
+            // WHICH carrier this run was launched with — the default is a named value here, so
+            // 「opted in to http-anthropic」 is readable without parsing the runner argv.
+            transport: requestedTransport ?? DEFAULT_WARMUP_TRANSPORT,
             runner: { pid: spawned.pid, error: spawned.error, argv: spawned.argv },
             next: `quay semantic warmup status ${created.runId} --json`,
           });
@@ -2522,16 +2795,21 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
   }
   const runner = resolveWarmupRunnerArgv();
   if (!runner.argv) { io.err(`semantic warmup resume: ${runner.reason}\n`); process.exitCode = 1; return; }
+  // ⛔ Resume INHERITS the carrier the run was last launched with (recorded in `run.json` →
+  // `runner.argv`) unless the operator names one now: falling back to the default would silently
+  // downgrade an opted-in direct run, and its journal would then mix carriers while the operator's
+  // opt-in read as if it never took effect.
+  const resumeTransport = requestedTransport ?? transportFromRunnerArgv(resumed.run?.runner?.argv ?? null);
   if (flags.detach === true) {
-    const spawned = spawnWarmupRunnerDetached({ argvPrefix: runner.argv, root, runId });
+    const spawned = spawnWarmupRunnerDetached({ argvPrefix: runner.argv, root, runId, transport: resumeTransport });
     if (spawned.error) { io.err(`semantic warmup resume: could not start the drain process — ${spawned.error}\n`); process.exitCode = 1; return; }
     mutateWarmupRun(root, runId, (r) => { r.runner = { pid: spawned.pid, argv: spawned.argv, startedAt: new Date().toISOString(), error: null }; });
-    if (ctx.wantsJson) io.json({ command: "semantic warmup resume", runId, resumed: true, detached: true, runner: { pid: spawned.pid, argv: spawned.argv } });
+    if (ctx.wantsJson) io.json({ command: "semantic warmup resume", runId, resumed: true, detached: true, transport: resumeTransport, runner: { pid: spawned.pid, argv: spawned.argv } });
     else io.out(`semantic warmup resume: ${runId} draining in the background (pid ${String(spawned.pid ?? "?")})\n`);
     return;
   }
   // Foreground: wait for the drain process, then report the run's own reading (ONE document).
-  const child = await runWarmupRunnerForeground({ argvPrefix: runner.argv, root, runId });
+  const child = await runWarmupRunnerForeground({ argvPrefix: runner.argv, root, runId, transport: resumeTransport });
   const status = warmupStatus(root, runId);
   const childReading = {
     pid: child.pid,

@@ -49,8 +49,21 @@ export const SEMANTIC_TRANSPORT_CLAUDE_CODE = "claude-code";
 /** The transport a REPLAY seam reports: the launcher argv is real, the answer came from a fixture. */
 export const SEMANTIC_TRANSPORT_REPLAY = "replay";
 
+/**
+ * The transport an Anthropic-format DIRECT HTTP call reports: no launcher process at all, the batch
+ * prompt is POSTed to `<ANTHROPIC_BASE_URL>/v1/messages` (task gap-model-batch-direct-transport).
+ *
+ * ⛔ It is NOT a sub-kind of `claude-code`: over that carrier there IS a `claude -p` process whose
+ * argv the carrier can read, and here there is not — collapsing the two would make 「what did this
+ * carrier spend」 unanswerable from the record, which is the whole point of this field.
+ */
+export const SEMANTIC_TRANSPORT_HTTP_ANTHROPIC = "http-anthropic";
+
 /** The closed set of transports a carrier may record today. */
-export type SemanticTransport = typeof SEMANTIC_TRANSPORT_CLAUDE_CODE | typeof SEMANTIC_TRANSPORT_REPLAY;
+export type SemanticTransport =
+  | typeof SEMANTIC_TRANSPORT_CLAUDE_CODE
+  | typeof SEMANTIC_TRANSPORT_REPLAY
+  | typeof SEMANTIC_TRANSPORT_HTTP_ANTHROPIC;
 
 /**
  * The MODEL the launcher actually reported SERVING a call, read off its stream (GOAL-923 S2 /

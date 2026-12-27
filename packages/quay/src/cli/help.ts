@@ -182,7 +182,7 @@ Usage:
   quay report validate [--run <runId>] [--json] [--root <path>]
   quay report preview [--warmup-run <id>] [--workspace <name|path>] [--list] [--show]
                       [--revision <id>] [--no-write] [--root <path>] [--json]
-  quay semantic warmup <plan|start|status|pause|resume|cancel> [--root <path>] [--batch-size <n>] [--max-concurrency <n>] [--json]
+  quay semantic warmup <plan|start|status|pause|resume|cancel> [--root <path>] [--batch-size <n>] [--max-concurrency <n>] [--transport <claude-code|http-anthropic>] [--json]
   quay semantic warmup projects <plan|start|status|pause|resume|cancel> --manifest <path> [--root <path>] [--json]
 
 Options for task list:
@@ -1219,10 +1219,10 @@ dirty semantic sections (task gap-quay-semantic-warmup-continuous-drain, GOAL-92
 
 Usage:
   quay semantic warmup plan    [--root <path>] [--batch-size N] [--served-model <m>] [--json]
-  quay semantic warmup start   [--root <path>] [--batch-size N] [--max-concurrency N] [--served-model <m>] [--json]
+  quay semantic warmup start   [--root <path>] [--batch-size N] [--max-concurrency N] [--served-model <m>] [--transport <claude-code|http-anthropic>] [--json]
   quay semantic warmup status  <runId> [--root <path>] [--json]
   quay semantic warmup pause   <runId> [--root <path>] [--json]
-  quay semantic warmup resume  <runId> [--root <path>] [--json] [--detach]
+  quay semantic warmup resume  <runId> [--root <path>] [--json] [--detach] [--transport <claude-code|http-anthropic>]
   quay semantic warmup cancel  <runId> [--root <path>] [--reason <text>] [--json]
 
   The periodic \`task-semantic\` routine drains at most max_sections per ROUND and waits a full
@@ -1249,6 +1249,15 @@ Usage:
            re-called). Idempotent on a running run. ⛔ A CANCELLED run cannot be resumed under its
            old runId — start a new run instead.
   cancel   Idempotent and terminal. Completed cache objects stay reusable.
+
+  Transport: \`--transport\` selects HOW a batch call is carried. The default, \`claude-code\`, is the
+  hardened launcher (one \`claude -p\` process per call, prompt on stdin, stream-json answer).
+  \`http-anthropic\` POSTs the SAME prompt straight to \`$ANTHROPIC_BASE_URL/v1/messages\` with
+  \`$ANTHROPIC_AUTH_TOKEN\` / \`$ANTHROPIC_API_KEY\` and the extraction role's declared model — pure
+  inference without a process per call. ⛔ It is OPT-IN ONLY and NOTHING about the ask changes:
+  prompt, per-item parse/validation and the single-item retry are identical on both carriers, and a
+  429/timeout is a NAMED failed call (HTTP_429_RATE_LIMITED / HTTP_TIMEOUT_AFTER_<n>MS), never a
+  silent backoff loop. \`resume\` inherits the carrier the run was launched with unless re-specified.
 
   Batching: one request carries up to \`--batch-size\` (default 10 — DEFAULT_WARMUP_BATCH_SIZE) sections;
   each answer is matched and validated PER ITEM, a valid item is cached immediately, and only the
