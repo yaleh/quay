@@ -128,6 +128,58 @@ AC1c、AC5 no-command-substitution、AC3、① entry gate ×2），报的却是�
 - `git merge develop`：唯一冲突 `plugin/scripts/open-semantic-discovery-routine.ts`（两侧各加一条 import）⇒
   语义并集，两条 import 都保留，无 unmerged path
 
+## Evidence（2026-12-28 续跑轮 2：fan-in 全量 suite 的 145 红）
+
+上一轮 exited-not-landed：full suite `# fail 145`，全部落在 22 个文件，全部报「AC-NNN NOT-EVALUATED / 判据从未真跑」
+或「mutation stayed-green」。读 true-cause suite log 后定位为**同一个 fixture 缺陷**，不是本任务的实现问题：
+
+- 根因：`gate-script-base.ts` 新增的「到达 kernel leaf」一跳。载体里当时有 **7 份**同题 walker
+  （5 个 JS 夹具按 **basename 扁平**写入 `path.join(root, "plugin", "scripts", path.basename(src))`；
+  `capability-catalog.test.mjs` 上一轮已 path-preserving，但只跟 `import`；2 个 bash mutation case
+  同样只跟 `import`）。一旦闭包走到
+  `../../packages/quay/src/kernel/plain-record.ts`，扁平树里那个 specifier 解析到**不存在的路径**，
+  只跟 import 的 walker 则在 re-export shim 处少走一跳；被复制脚本在 module resolution 处直接死掉：
+  - 17 个 `ac*-criterion-address-derivation` + `live-web-address` + `goal-preview`：helper `exit=1` ⇒
+    `carrier-helper-unavailable` ⇒ 判据 exit 3（「没真跑」被读成「产物不合格」）；
+  - `freshness-distance-counting` 的 mutation arm、`worker-driver-resident-s07` 的两个 mutation arm：
+    同样的 module resolution 死法 ⇒ 读成「mutation 没变红 / checker 缺陷」；
+  - `archive-exclusion-wiring` 的 catalog 负控制、`capability-catalog` 的 mutation case：同上，
+    读成「checker always-red」；
+  - `develop-deliver-tgz-evidence-transport`：这是**真的产品层缺陷**——交付面把 verify closure 以
+    FLAT 方式 `scp … :~/` 发到远端 $HOME，`../../packages/…` 在远端必然 `IMPORT-ESCAPES-REMOTE`。
+
+修法（修仪器/交付面，不是把闸调松）：
+1. `plugin/test/helpers/script-closure-copy.mjs`：**唯一**一份「path-preserving、import+export 都跟」的
+   闭包复制器。5 个扁平夹具改为调用它；`capability-catalog.test.mjs` 的 `copyCrossTreeDeps` 删除、改用同一份；
+   两个 bash mutation case 的 `copy_local_imports` 补上 `export … from`（bash 侧不共享 JS 实现，注释写明理由）。
+   ⛔ 复制的是字节、不改 specifier：被测的必须是 shipped 文本（硬规则 4 推论三）。
+2. `plugin/scripts/plain-record.ts`：plugin 侧 re-export shim（同 `write-json-atomic.ts` 惯例）；
+   `gate-script-base.ts` 改 import `./plain-record.ts`。交付面 `transport_flat_files` 运 **kernel leaf 本身**
+   （落远端 `$HOME/plain-record.ts`，`./plain-record.ts` 恰好解析到它），shim 不上远程。
+3. `capability-catalog-declarations.json` 为 shim 补 QUESTION/CADENCE/INVALIDATION/LAST_REAFFIRMED/
+   MATCHING/CONSUMER 六项（catalog 506 scripts / 506 declared / 0 unclassified）。
+4. sh-census 是 **SHRINK-ONLY** 棘轮（baseline 抬过 HEAD 本身即红）⇒ 两个 kernel leaf 共享同一物理行，
+   读数保持 6908 ≤ 6908，⛔ 不抬基线。
+
+读数（本 worktree 实跑，均非「计划」）：
+- 17 个 `ac*-criterion-address-derivation` + `goal-preview` + `live-web-address`：**263/263 pass**
+- `freshness-distance-counting` + `archive-exclusion-wiring` + `worker-driver-resident-s07`：**35/35 pass**
+- `develop-deliver-tgz-evidence-transport` + `capability-catalog` + `kernel-record-narrow` +
+  `profiles-carrier`：**55/55 pass**（transport selfcheck：shipped set = 11 flat，positive violations=0；
+  `import-face gate-script-base.ts -> [./git-runner.ts ./plain-record.ts node:child_process node:fs node:path node:url]`）
+- `checker-mutation-check.sh --check-changed`：**PASS**（4 checkers，mutations_that_stayed_green=0，
+  mutations_that_always_red=0）
+- `sh-census-check.ts --root .`：**PASS**（6908 ≤ 6908，duplicateCopies=0）
+- `import-graph-check.ts`：files=812 edges=2671，valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0，exit 0
+- `registry-bare-filename-scan.ts --check --root .`：exit 0（1093 extra-kind refs，none in dead set）
+- `capability-catalog.sh --summary`：506 scripts | 506 declared | 0 unclassified
+- scoped 门（`scripts/test.sh --for-task … --allow-thin`）：**exit 0**，tests 821 / pass 820 / fail 0 / skipped 1，
+  static checks（含 checker-mutation-check-changed、sh-census-check）全部 PASS
+- 活体负控制（上一轮已做、本轮未重跑）：注入 `plugin/scripts/zz-probe-copy.ts` 复本 ⇒ ①a/①b 同红，删除后恢复绿
+
+⛔ 这些都是**生产载体上取到的读数**（helper 在真实 temp 树上真跑、交付面 selfcheck 读真实 flat 集），
+不是 fixture 回声。
+
 ## Touches
 - `plugin/scripts/ci-red-attribute.ts`
 - `plugin/scripts/suite-evidence-report.ts`
@@ -153,6 +205,16 @@ AC1c、AC5 no-command-substitution、AC3、① entry gate ×2），报的却是�
 - `packages/quay/src/kernel/plain-record.ts`
 - `packages/quay/test/kernel-record-narrow.test.mjs`
 - `packages/quay/test/profiles-carrier.test.mjs`
+- `plugin/scripts/plain-record.ts`
+- `plugin/scripts/capability-catalog-declarations.json`
+- `plugin/scripts/develop-deliver-tgz.sh`
+- `plugin/test/helpers/script-closure-copy.mjs`
+- `plugin/test/live-web-address.test.mjs`
+- `plugin/test/develop-deliver-tgz-evidence-transport.test.mjs`
+- `plugin/test/freshness-distance-counting.test.mjs`
+- `plugin/test/archive-exclusion-wiring.test.mjs`
+- `plugin/test/worker-driver-resident-s07.test.mjs`
+- `packages/quay/test/helpers/live-web-address-fixture.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-asrecord-pair.md`
 
 ## Blocker
@@ -162,3 +224,4 @@ AC1c、AC5 no-command-substitution、AC3、① entry gate ×2），报的却是�
 - 未落地原因：step=suite: suite never started (0/1204 files) — static-check red — failed checkers: checker-mutation-check(exit=1) (0 tests executed) — static gate failed closed on checker-mutation-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-routine-semantic-dedup-scan-asrecord-pair~wk-prod-anchor~1798397978262-c76daa.log
 - run_id：wk-prod-anchor
 - **2026-12-28 已解除**：两处 mutation-case fixture 缺陷 + 一处 UTC/本地时区缺陷 + 一处测试 fixture 缺陷已修，full-tier / change-tier mutation check 与 scoped 门均 PASS（读数见 `## Evidence`）。
+- **2026-12-28 续跑轮 2 也解除**：全量 suite 的 145 红（22 文件）已定位为 7 份扁平/import-only 闭包 walker + 一处交付面 flat 缺陷，全部修复；scoped 门 exit 0（821 tests / 0 fail）。
