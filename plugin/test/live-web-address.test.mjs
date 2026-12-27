@@ -32,6 +32,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 
 import { deriveLiveWebAddress, CARRIER_RELATIVE_PATH, runLiveWebAddressCli } from "../scripts/live-web-address.ts";
+import { copyScriptClosure } from "./helpers/script-closure-copy.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -292,7 +293,7 @@ function enPage() {
 }
 const ZH_PAGE = `<!doctype html><html lang="zh"><head><title>quay 中文基线</title></head><body><nav><a href="#">首页</a></nav></body></html>`;
 
-/** Copy the shipped helper AND its transitive relative imports into `<root>/plugin/scripts/`.
+/** Copy the shipped helper AND its transitive relative imports into the fixture root.
  *
  *  WHY THIS IS NOT A WEAKENED FIXTURE: the helper used to be import-free; it now delegates its entry
  *  guard to the shared `isDirectEntry` (gap-routine-semantic-dedup-scan-main-entry-guard-divergence),
@@ -300,21 +301,11 @@ const ZH_PAGE = `<!doctype html><html lang="zh"><head><title>quay 中文基线</
  *  `$root/plugin/scripts/` always holds its sibling modules (and the project laydown sets
  *  `gate-script-base.ts` explicitly, so a laid-down workspace has it too). Copying the REAL closure
  *  keeps the fixture honest as the helper's imports evolve, instead of re-breaking on the next one.
- *  Measured 2026-12-12: the closure is 3 files (this one + gate-script-base.ts + git-runner.ts). */
+ *  The closure lives in ONE place (`copyScriptClosure`, plugin/test/helpers) and preserves each
+ *  file's REPO-RELATIVE path: a flat basename copy broke as soon as `gate-script-base.ts` imported
+ *  `../../packages/quay/src/kernel/plain-record.ts` (measured 2026-12-28). */
 function copyHelperClosure(root) {
-  const seen = new Set();
-  const queue = [SCRIPT];
-  while (queue.length) {
-    const src = queue.pop();
-    if (seen.has(src)) continue;
-    seen.add(src);
-    fs.copyFileSync(src, path.join(root, "plugin", "scripts", path.basename(src)));
-    const text = fs.readFileSync(src, "utf8");
-    for (const m of text.matchAll(/from\s+["'](\.[^"']+)["']/g)) {
-      const p = path.resolve(path.dirname(src), m[1]);
-      if (fs.existsSync(p)) queue.push(p);
-    }
-  }
+  return copyScriptClosure(SCRIPT, root, { repoRoot: REPO_ROOT });
 }
 
 /** One fixture root for one mode, shared by all 17 criteria (they all need the same shape). */

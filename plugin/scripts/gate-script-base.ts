@@ -10,7 +10,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { git as runGit } from "./git-runner.ts";
 // The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
-import { isPlainRecord } from "../../packages/quay/src/kernel/plain-record.ts";
+// Reached through the plugin-side re-export, ⛔ not `../../packages/…` directly: this file is SHIPPED
+// to a flat remote $HOME by develop-deliver-tgz.sh, where only `./plain-record.ts` (the shipped
+// kernel leaf's basename) resolves. See plugin/scripts/plain-record.ts.
+import { isPlainRecord } from "./plain-record.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────────────────────────────
 

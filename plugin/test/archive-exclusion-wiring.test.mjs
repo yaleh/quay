@@ -26,6 +26,7 @@ import { spawnSync } from "node:child_process";
 import { parseImports, enumerateScripts } from "../scripts/runtime-usage-inventory.ts";
 import { isArchivedPath } from "../../scripts/version-consistency-check.ts";
 import { readProbeSpec } from "../scripts/read-probe-spec.ts";
+import { copyScriptClosure } from "./helpers/script-closure-copy.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -117,6 +118,13 @@ test("capability-catalog excludes archive/** (negative control: removing the exc
       const src = path.join(SCRIPTS_DIR, f);
       if (fs.statSync(src).isFile()) fs.copyFileSync(src, path.join(sdir, f));
     }
+    // The corpus copy above is FLAT and stops at plugin/scripts/. Make the catalog's ENTRY runnable in
+    // the copy by carrying its transitive relative imports at their repo-relative paths — the moment
+    // the entry's closure leaves plugin/scripts/ (gate-script-base.ts now imports
+    // `../../packages/quay/src/kernel/plain-record.ts`, 2026-12-28), a flat tree resolves a path that
+    // cannot exist and the catalog exits 1 with ERR_MODULE_NOT_FOUND. This arm would then read RED
+    // with the exclusion still wired — a fixture failure wearing the shape of the defect under test.
+    copyScriptClosure(path.join(SCRIPTS_DIR, "capability-catalog.ts"), d, { repoRoot: REPO_ROOT });
     const cat = path.join(sdir, "capability-catalog.sh");
     const renderer = path.join(sdir, "capability-catalog.ts");
     assert.ok(fs.existsSync(renderer), "the renderer must travel with the entry (it is the injected target)");

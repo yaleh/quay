@@ -33,6 +33,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { copyScriptClosure } from "../../../../plugin/test/helpers/script-closure-copy.mjs";
+
 /** `packages/quay/test/helpers/` → the repo root (four levels up). */
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 
@@ -43,31 +45,18 @@ export const LIVE_WEB_ADDRESS_SCRIPT = path.join(REPO_ROOT, "plugin", "scripts",
  *  `<root>/plugin/scripts/live-web-address.ts`. A byte copy of the shipped file — the criterion's
  *  behaviour under test is then the SHIPPED one, ⛔ never a fixture re-statement of it.
  *
- *  ⚠️ COPY THE HELPER'S TRANSITIVE RELATIVE IMPORTS TOO, not just the file. The helper used to be
- *  import-free; it now delegates its entry guard to the shared `isDirectEntry`
- *  (gap-routine-semantic-dedup-scan-main-entry-guard-divergence), so a root carrying ONLY
- *  `live-web-address.ts` models a workspace that cannot exist: the real `$root/plugin/scripts/`
- *  always holds its sibling modules. Measured 2026-12-12: copying the file alone makes every
- *  criterion resolve `ERR_MODULE_NOT_FOUND gate-script-base.ts` and the helper exit 1
- *  (`carrier-helper-unavailable`), which is a fixture defect, ⛔ not a derivation failure.
- *  The closure is walked from the real file (currently 3 files: this one + gate-script-base.ts +
- *  git-runner.ts) so it stays honest as the helper's imports evolve. */
+ *  ⚠️ COPY THE HELPER'S TRANSITIVE RELATIVE IMPORTS TOO, AND AT THEIR REPO-RELATIVE PATHS — not
+ *  flattened beside the entry. The helper used to be import-free; it now delegates its entry guard to
+ *  the shared `isDirectEntry` (gap-routine-semantic-dedup-scan-main-entry-guard-divergence), so a root
+ *  carrying ONLY `live-web-address.ts` models a workspace that cannot exist: the real
+ *  `$root/plugin/scripts/` always holds its sibling modules. Flat basename copies then broke the
+ *  moment `gate-script-base.ts` imported `../../packages/quay/src/kernel/plain-record.ts` (measured
+ *  2026-12-28): the flattened tree resolved a path that cannot exist, the helper exited 1, and every
+ *  criterion read `carrier-helper-unavailable` — a fixture defect, ⛔ not a derivation failure.
+ *  `copyScriptClosure` (plugin/test/helpers) walks the real imports and preserves the layout, so the
+ *  fixture stays honest as the helper's imports evolve. */
 export function installLiveWebAddressHelper(root) {
-  const dir = path.join(root, "plugin", "scripts");
-  fs.mkdirSync(dir, { recursive: true });
-  const seen = new Set();
-  const queue = [LIVE_WEB_ADDRESS_SCRIPT];
-  while (queue.length) {
-    const src = queue.pop();
-    if (seen.has(src)) continue;
-    seen.add(src);
-    fs.copyFileSync(src, path.join(dir, path.basename(src)));
-    const text = fs.readFileSync(src, "utf8");
-    for (const m of text.matchAll(/from\s+["'](\.[^"']+)["']/g)) {
-      const p = path.resolve(path.dirname(src), m[1]);
-      if (fs.existsSync(p)) queue.push(p);
-    }
-  }
+  return copyScriptClosure(LIVE_WEB_ADDRESS_SCRIPT, root, { repoRoot: REPO_ROOT });
 }
 
 /** A git-initialised temp root (the criteria resolve `$root` with `git rev-parse --show-toplevel`),

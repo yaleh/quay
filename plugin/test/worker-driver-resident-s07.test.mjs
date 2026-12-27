@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import { DRIVER, assert, branchHeadSubject, buildContinueWorkerPrompt, fs, lastExitedNotLandedReason, makeGitRoot, os, path, rmSafe, runGit, spawnSync, REPO_ROOT } from "./helpers/worker-driver-resident-harness.mjs";
 import { RESOLVE_ALL_FLAG, conflictAction, dualCopyPeer, formatBatchResolution, isDualCopyFile, isTickDoc, isTakeDevelopDoc, listUnmergedFiles, resolveAllConflictsMechanically, resolveConflictMechanically, takeDevelopDocPromptRules, takeDevelopDocRule } from "../scripts/conflict-resolution-rules.ts";
+import { copyScriptClosure } from "./helpers/script-closure-copy.mjs";
 
 /** 逐字命中数（硬规则 2 的读数面：负臂要「0 次」，⛔ 不是「看起来没有」）。 */
 function countOf(haystack, needle) {
@@ -31,18 +32,17 @@ function promptText(p) {
 /** worker-driver 生产路径里那条批量命令的 CLI 入口（与 kernelSiblingArgv 同源形态：raw .ts + flag）。 */
 const RULES_CLI = path.join(REPO_ROOT, "plugin", "scripts", "conflict-resolution-rules.ts");
 
-/** Copy `name` from plugin/scripts into `dir` TOGETHER WITH every relative `./…` module it imports,
- *  transitively. A hand-written dep list is a latent break: the moment the copied module gains one
- *  import, the fixture dies with `Cannot find module` and the failure is reported as the CHECKER's
- *  defect (this fixture already had to grow a `git-runner.ts` line when conflict-resolution-rules.ts
- *  and gate-script-base.ts converged on the shared git runner, finding
- *  `git-wrapper-eight-contracts`). Copying the closure makes the next import free. */
-function copyModuleClosure(name, dir, seen = new Set()) {
-  if (seen.has(name)) return;
-  seen.add(name);
-  const src = fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", name), "utf8");
-  fs.writeFileSync(path.join(dir, name), src, "utf8");
-  for (const m of src.matchAll(/from\s+["']\.\/([^"']+)["']/g)) copyModuleClosure(m[1], dir, seen);
+/** Copy `name` from plugin/scripts into `dir` TOGETHER WITH every relative module it imports,
+ *  transitively, PRESERVING each file's repo-relative path. A hand-written dep list is a latent
+ *  break: the moment the copied module gains one import, the fixture dies with `Cannot find module`
+ *  and the failure is reported as the CHECKER's defect (this fixture already had to grow a
+ *  `git-runner.ts` line when conflict-resolution-rules.ts and gate-script-base.ts converged on the
+ *  shared git runner, finding `git-wrapper-eight-contracts`). A FLAT basename copy then broke on the
+ *  next import too — `gate-script-base.ts` → `../../packages/quay/src/kernel/plain-record.ts`
+ *  (2026-12-28) — so the closure walker is `copyScriptClosure` (plugin/test/helpers), the ONE
+ *  definition shared by every fixture that transplants a script. */
+function copyModuleClosure(name, dir) {
+  return copyScriptClosure(path.join(REPO_ROOT, "plugin", "scripts", name), dir, { repoRoot: REPO_ROOT });
 }
 
 test("AC1/AC2/AC3 (能取假) — buildContinueWorkerPrompt encodes the merge-conflict resolution protocol (one mechanical command / code semantic-union / commit --no-edit)", () => {
@@ -241,12 +241,12 @@ test("gap-arbitrary-semantics-unenforced-carriers AC2 — 负臂 (能取假): de
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ac2-mutant-"));
   try {
-    copyModuleClosure("conflict-resolution-rules.ts", dir);
+    const entry = copyModuleClosure("conflict-resolution-rules.ts", dir);
     // ⚠️ AFTER the closure copy — it writes the pristine file and would clobber the mutant.
-    fs.writeFileSync(path.join(dir, "conflict-resolution-rules.ts"), mutated, "utf8");
+    fs.writeFileSync(entry, mutated, "utf8");
     const r = spawnSync(
       process.execPath,
-      ["--experimental-strip-types", path.join(dir, "conflict-resolution-rules.ts"), "--judge", "tasks/x.md", "DU", "--json"],
+      ["--experimental-strip-types", entry, "--judge", "tasks/x.md", "DU", "--json"],
       { encoding: "utf8" },
     );
     assert.equal(r.status, 1, `the mutated rule table must classify modify/delete as manual (exit 1), got ${r.status}: ${r.stderr}`);
@@ -361,10 +361,9 @@ test("gap-conflict-outline-half-only-in-prompt-prose AC3 — 负臂 (能取假):
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ac3-outline-mutant-"));
   try {
-    copyModuleClosure("conflict-resolution-rules.ts", dir);
+    const entry = copyModuleClosure("conflict-resolution-rules.ts", dir);
     // ⚠️ AFTER the closure copy — it writes the pristine file and would clobber the mutant.
-    fs.writeFileSync(path.join(dir, "conflict-resolution-rules.ts"), mutated, "utf8");
-    const entry = path.join(dir, "conflict-resolution-rules.ts");
+    fs.writeFileSync(entry, mutated, "utf8");
     // Side 1 — the MECHANICAL decision goes back to manual.
     const judge = spawnSync(process.execPath,
       ["--experimental-strip-types", entry, "--judge", OUTLINE_REL, "UU", "--json"], { encoding: "utf8" });

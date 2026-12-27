@@ -58,6 +58,7 @@ import {
   findCountingRuleImplementations,
   runCountingRuleSingleImplementationCheck,
 } from "../scripts/freshness-producer-coverage-check.ts";
+import { copyScriptClosure } from "./helpers/script-closure-copy.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -86,32 +87,22 @@ function mkTmp(prefix) {
 }
 
 /**
- * Copy the impl's TRANSITIVE local-import closure beside a transplanted copy of it.
+ * Transplant the impl AND its transitive local-import closure into a temp root, preserving each
+ * file's REPO-RELATIVE path, and return the transplanted entry.
  *
- * The mutants below are the real implementation written to a temp dir and executed there. Its
- * `./x.ts` imports must resolve from THAT dir, so every local module it reaches has to be copied
- * too. ⛔ Do NOT hand-list them: a hand-written dep list is correct until the impl grows one import,
- * and then the mutant dies with ERR_MODULE_NOT_FOUND — which arm ③ reports as "the mutation did not
- * go red", i.e. it fakes a *checker* defect when the fixture is what broke (硬规则 3b's mirror).
- * That exact break happened when the impl learned `./fs-walk.ts` (2026-11-08,
- * tasks/gap-routine-semantic-dedup-scan-hand-rolled-directory-walkers); the same fix already
- * landed for the `checker-mutation-cases/*.sh` fixtures, and this was the sibling instance the
- * per-case fix did not reach (硬规则 5b). Recurse over the real specifiers instead.
+ * The mutants below are the real implementation copied to a temp tree and executed there. Its
+ * imports must resolve from THAT tree, so every local module it reaches has to be copied too.
+ * ⛔ Do NOT hand-list them: a hand-written dep list is correct until the impl grows one import, and
+ * then the mutant dies with ERR_MODULE_NOT_FOUND — which arm ③ reports as "the mutation did not go
+ * red", i.e. it fakes a *checker* defect when the fixture is what broke (硬规则 3b's mirror). That
+ * exact break happened when the impl learned `./fs-walk.ts` (2026-11-08), and again — through a
+ * GRANDCHILD import — when `gate-script-base.ts` gained
+ * `../../packages/quay/src/kernel/plain-record.ts` (2026-12-28): a flat basename copy resolved a
+ * path that cannot exist. `copyScriptClosure` (plugin/test/helpers) is the ONE implementation and
+ * preserves the layout at any depth.
  */
-function copyLocalImportClosure(entryAbs, destDir, seen = new Set()) {
-  const srcDir = path.dirname(entryAbs);
-  const text = fs.readFileSync(entryAbs, "utf8");
-  for (const m of text.matchAll(/^[ \t]*import[^;\n]*?"\.\/([^"]+)"/gm)) {
-    const rel = m[1];
-    if (seen.has(rel)) continue;
-    seen.add(rel);
-    const depAbs = path.join(srcDir, rel);
-    if (!fs.existsSync(depAbs)) continue; // leave a genuinely-missing import to surface as a real error
-    const destAbs = path.join(destDir, rel);
-    fs.mkdirSync(path.dirname(destAbs), { recursive: true });
-    fs.copyFileSync(depAbs, destAbs);
-    copyLocalImportClosure(depAbs, destDir, seen);
-  }
+function transplantImplClosure(dir) {
+  return copyScriptClosure(path.join(REPO_ROOT, IMPL_REL), dir, { repoRoot: REPO_ROOT });
 }
 
 function git(root, args, opts = {}) {
@@ -278,14 +269,14 @@ test("③ MUTATION (the old rule restored) ⇒ the same fixture reads the phanto
   assert.ok(mutated.includes("MUTANT"), "the mutation must leave its marker in the source");
 
   const dir = mkTmp("ac214-9th-mutant-");
-  fs.writeFileSync(path.join(dir, "freshness-producer-coverage-check.ts"), mutated, "utf8");
-  // Its relative imports — copied beside it so the mutant is runnable without touching the tree
-  // (transitive closure: a hand-list goes stale the moment the impl gains an import).
-  copyLocalImportClosure(path.join(REPO_ROOT, IMPL_REL), dir);
+  // Transplant the pristine impl WITH its closure FIRST, then overwrite the entry with the mutant —
+  // the reverse order would let the pristine copy clobber the mutation (a silently vacuous control).
+  const entry = transplantImplClosure(dir);
+  fs.writeFileSync(entry, mutated, "utf8");
 
   const r = spawnSync(
     process.execPath,
-    ["--experimental-strip-types", path.join(dir, "freshness-producer-coverage-check.ts"),
+    ["--experimental-strip-types", entry,
       "--delivery-face-distance", "--from", base, "--root", root, "--json"],
     { encoding: "utf8" },
   );
@@ -412,13 +403,13 @@ test("⑤ the criterion DERIVES its rule from `delivery_face.command` — mutate
   );
   assert.notEqual(mutated, src, "mutation anchor drifted");
   const dir = mkTmp("ac214-9th-mutant5-");
-  fs.writeFileSync(path.join(dir, "freshness-producer-coverage-check.ts"), mutated, "utf8");
-  copyLocalImportClosure(path.join(REPO_ROOT, IMPL_REL), dir);
+  const entry = transplantImplClosure(dir);
+  fs.writeFileSync(entry, mutated, "utf8");
   const red = criterionWorkspace((m) => {
     m.delivery_face.command = [
       process.execPath,
       "--experimental-strip-types",
-      path.join(dir, "freshness-producer-coverage-check.ts"),
+      entry,
       "--delivery-face-distance",
     ];
   });

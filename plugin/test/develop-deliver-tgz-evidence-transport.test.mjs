@@ -112,8 +112,8 @@ test("⑥ shipped-set closure — the ENUMERATION is proven complete, not assert
   assert.equal(r.status, 0, `--selfcheck-transport-closure must exit 0:\n${r.stdout}\n${r.stderr}`);
   assert.match(r.stdout, /selfcheck-transport-closure: PASS/, "the closure selfcheck must report PASS");
   // the real set is clean, and the two halves of the 2026-09-11 defect are BOTH visible
-  assert.match(r.stdout, /shipped set = 10 flat file\(s\) \+ 1 node_modules dep dir\(s\)/,
-    "the shipped set must be the 10 flat files + the 1 node_modules dep (yaml) — git-runner.ts joined it when gate-script-base.ts converged on the shared runner");
+  assert.match(r.stdout, /shipped set = 11 flat file\(s\) \+ 1 node_modules dep dir\(s\)/,
+    "the shipped set must be the 11 flat files + the 1 node_modules dep (yaml) — plain-record.ts joined it with the shared plain-object guard (gate-script-base.ts now imports ./plain-record.ts), after git-runner.ts joined when gate-script-base.ts converged on the shared runner");
   assert.match(r.stdout, /positive → violations=0/,
     "the REAL shipped set must have zero closure violations");
   assert.match(r.stdout, /drop-checker → violations=1 \(expect ≥1, REF-UNSHIPPED\)/,

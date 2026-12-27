@@ -34,6 +34,7 @@ import { fileURLToPath } from "node:url";
 // be unit-tested against a temp fixture tree instead of by dropping a probe into the live
 // plugin/scripts. See the archive/** test below.
 import { deriveScripts, isExcludedDirRelPath } from "../scripts/capability-catalog.ts";
+import { copyScriptClosure } from "./helpers/script-closure-copy.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -74,47 +75,31 @@ const _baselineDirs = [];
 // ── The fixture tree must keep every RELATIVE import resolvable ─────────────────────────────────
 // Until 2026-12-27 every relative import of the copied scripts stayed INSIDE plugin/scripts, so
 // copying that one directory was enough. The plain-record narrowing (routine `semantic-dedup-scan`,
-// finding `asrecord-pair`) made gate-script-base.ts reach the kernel leaf
-// `../../packages/quay/src/kernel/plain-record.ts`: in a tree that carries plugin/scripts only, that
-// specifier does not resolve, the catalog entry dies at module resolution, and the tests below read
-// as "the catalog exited non-zero" for a reason that has nothing to do with what they assert
-// (measured 2026-12-27: 6 tests red this way).
-// Copying all of packages/ would be a gross over-copy; instead this walks the copied files' OWN
-// relative specifiers and materializes whatever resolves OUTSIDE plugin/scripts at the same
-// repo-relative location — transitively and cycle-safe, and NEVER from a hand-maintained list
-// (that list is just the next omission).
-// Three anchored forms (`import {…} from "x"` spanning lines, a same-line `import x from "x"`, and a
-// side-effect `import "x"`). Deliberately NOT one permissive `[^;]*?` pattern: that spans quotes and
-// newlines and "found" a bogus specifier inside unrelated source text (measured on the first draft).
-const REL_IMPORT_RES = [
-  /^[ \t]*import\s*\{[^}]*\}\s*from\s*["'](\.[^"']+)["']/gm,
-  /^[ \t]*import\s+[^"{;\n]+?from\s*["'](\.[^"']+)["']/gm,
-  /^[ \t]*import\s*["'](\.[^"']+)["']/gm,
-];
-function copyCrossTreeDeps(dir, files) {
-  const seen = new Set(files.map((f) => `plugin/scripts/${f}`));
-  const extra = [];
-  const queue = [...seen];
-  while (queue.length > 0) {
-    const rel = queue.pop();
-    let text;
-    try { text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8"); } catch { continue; }
-    for (const re of REL_IMPORT_RES) {
-      for (const m of text.matchAll(re)) {
-        const target = path.resolve(REPO_ROOT, path.dirname(rel), m[1]);
-        const depRel = path.relative(REPO_ROOT, target).split(path.sep).join("/");
-        if (depRel.startsWith("..") || path.isAbsolute(depRel) || seen.has(depRel)) continue;
-        if (!fs.existsSync(target) || !fs.statSync(target).isFile()) continue;
-        seen.add(depRel);
-        const dst = path.join(dir, depRel);
-        fs.mkdirSync(path.dirname(dst), { recursive: true });
-        fs.copyFileSync(target, dst);
-        extra.push(depRel);
-        queue.push(depRel);
-      }
+// finding `asrecord-pair`) made gate-script-base.ts reach the kernel leaf through the plugin-side
+// re-export `./plain-record.ts` → `../../packages/quay/src/kernel/plain-record.ts`: in a tree that
+// carries plugin/scripts only, that chain does not resolve, the catalog entry dies at module
+// resolution, and the tests below read as "the catalog exited non-zero" for a reason that has
+// nothing to do with what they assert (measured 2026-12-27: 6 tests red this way).
+// Copying all of packages/ would be a gross over-copy; instead the copied files' OWN relative
+// specifiers are walked and whatever they resolve to is materialized at the same repo-relative
+// location — transitively and cycle-safe, and NEVER from a hand-maintained list (that list is just
+// the next omission). ⚠️ The walk MUST follow `export … from` as well as `import`: the kernel leaf
+// is reached through a re-export shim, so an import-only scanner stops one hop short and the next
+// fixture breaks in exactly the same shape (measured 2026-12-28). `copyScriptClosure`
+// (plugin/test/helpers) is that walker — this file contributes no second copy of it.
+/** Every copied file whose repo-relative path is NOT inside `plugin/scripts/` — the cross-tree
+ *  dependencies `materializeScripts` must bring along. */
+function crossTreeFiles(dir) {
+  const out = [];
+  const walk = (abs, rel) => {
+    for (const e of fs.readdirSync(abs, { withFileTypes: true })) {
+      const childRel = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) walk(path.join(abs, e.name), childRel);
+      else if (!childRel.startsWith("plugin/scripts/")) out.push(childRel);
     }
-  }
-  return extra;
+  };
+  walk(dir, "");
+  return out.sort();
 }
 
 function sharedBaseline() {
@@ -127,7 +112,13 @@ function sharedBaseline() {
     fs.copyFileSync(path.join(SCRIPTS_DIR, f), path.join(dir, "plugin", "scripts", f));
   }
   fs.copyFileSync(CATALOG_DATA, path.join(dir, "plugin", "scripts", CATALOG_DATA_NAME));
-  _baseline.extra = copyCrossTreeDeps(dir, files);
+  // …plus whatever the copied scripts' own relative imports reach outside plugin/scripts. One shared
+  // `seen` set across the entries: a dependency reached from two entries is walked once.
+  const seen = new Set();
+  for (const f of files) {
+    copyScriptClosure(path.join(SCRIPTS_DIR, f), dir, { repoRoot: REPO_ROOT, seen });
+  }
+  _baseline.extra = crossTreeFiles(dir);
   _baseline.dir = dir;
   _baseline.files = files;
   return _baseline;
