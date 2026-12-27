@@ -3,7 +3,7 @@ id: gap-ac1070-round-runner-rebuild-atomic-window
 title: "AC-1070 在求值根上 6 条具名拒绝翻红（5×stale-product + 1×stale-build-source：round #5
   之后两次 driver-runtime.ts 提交换了产品清单）⇒ 在 goal 线上真实 build 重生成产物记录、重跑整轮把 bind 拉回
   0，并把「整轮重跑」做成一条机械跑者（独立脚本，不动冻结矩阵/五条 --arm/量具 --self-test）"
-status: ready
+status: done
 labels:
   - gap
   - defect

@@ -50,4 +50,5 @@ fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2026-09-17T04:07:15.634Z
+timeoutMs: 60000
 ---

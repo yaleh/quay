@@ -79,4 +79,5 @@ fidelity:
   verdict: not-evaluated
   reason: no judge configured
   at: 2026-10-10T09:38:56.806Z
+timeoutMs: 60000
 ---

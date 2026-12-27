@@ -63,6 +63,7 @@ import {
   EXTRACTION_PROMPT_SCHEMA,
   CONSERVATIVE_GRANULARITY_PROMPT_VARIANT,
   CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT,
+  isExtractionPromptVariant,
   promptSchemaForVariant,
   selectExtractionPromptVariant,
   SECTION_EXTRACTION_MIN_CHARS,
@@ -644,6 +645,182 @@ export interface BatchExtractionPromptOptions {
 export function extractionPromptSelection(flag?: unknown): { variant: ExtractionPromptVariant; promptSchema: string } {
   const variant = selectExtractionPromptVariant(flag);
   return { variant, promptSchema: promptSchemaForVariant(variant) };
+}
+
+/**
+ * The INVERSE of {@link promptSchemaForVariant}: which registered variant a FROZEN run's contract
+ * schema names.
+ *
+ * `null` ⇔ the schema is not one this build can render. ⛔ The caller must then REFUSE, not fall back:
+ * a prompt whose text cannot be attributed would be cached under a namespace it does not match, which
+ * is exactly the 「a variant answer lands on a default-prompt key」 failure the forward function exists
+ * to prevent. (A base schema and a registered `+variant` suffix are both readable; anything else is
+ * not a variant selection, it is a corrupt carrier.)
+ */
+export function promptVariantForSchema(schema: unknown): ExtractionPromptVariant | null {
+  if (typeof schema !== "string") return null;
+  if (schema === EXTRACTION_PROMPT_SCHEMA) return DEFAULT_EXTRACTION_PROMPT_VARIANT;
+  const prefix = `${EXTRACTION_PROMPT_SCHEMA}+`;
+  if (!schema.startsWith(prefix)) return null;
+  const id = schema.slice(prefix.length);
+  return isExtractionPromptVariant(id) ? id : null;
+}
+
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+// THE PROMPT-VARIANT ROLLOUT GATE (task gap-model-batch-transport-rollout, GOAL-929 T6)
+//
+// ── WHY A FLAG IS NOT ENOUGH ───────────────────────────────────────────────────────────────────
+// `selectExtractionPromptVariant` answers 「what did the operator ask for」. It cannot answer 「may
+// this workspace run it」: a variant is an EXPERIMENT whose licence is a quality judge's PASS on that
+// variant's exact text (GOAL-929 AC-1084). A rollout flag that switched the production prompt because
+// someone spelled a string correctly would be the 「与一切正常同形」 failure — the drain would read as
+// a successful extraction and the quality reading it was supposed to wait for would never enter the
+// decision. So the selection is gated on the judge's own report, read from ONE declared path, and
+// every outcome that is not 「exactly THAT variant passed」 keeps the production prompt.
+//
+// ── THE ANSWERS THAT MUST NOT COLLAPSE (硬规则 3b) ──────────────────────────────────────────────
+//   off (default)     requested absent / `default`                ⇒ production prompt, evaluated:true
+//   not-evaluated     the judge reading is absent / unreadable     ⇒ production prompt, evaluated:FALSE
+//                     ⛔ Not a refusal: a missing reading must not block a drain, it must keep the
+//                     prompt that needs no licence.
+//   refused (judged)  the judge says fail, or its pass names a  ⇒ production prompt, evaluated:true
+//                     DIFFERENT variant (a pass is attributable + the named reason
+//                     to the text it measured)
+//   enabled           the judge passed exactly the requested      ⇒ that variant + the schema its
+//                     variant                                         answers must be cached under
+// A malformed REQUEST is a separate answer — `error`, never silently 「off」 and never 「on」.
+// ══════════════════════════════════════════════════════════════════════════════════════════════
+
+/** Where the quality judge's report lives, relative to a workspace root. ⛔ ONE default, overridable
+ *  by `loop.semantic_warmup.prompt_variant_judge` — a workspace whose licence lives elsewhere must
+ *  not need a code change to say so. */
+export const QUALITY_JUDGE_REPORT_REL = path.join("docs", "analysis", "goal929-quality-judge.json");
+
+/** What a judge report says, in the four values the rollout needs — plus what it did NOT say. */
+export interface QualityJudgeReading {
+  /** The report this reading came from (as resolved by the caller; ⛔ never guessed). */
+  path: string;
+  present: boolean;
+  /** true ⇔ a decision verdict AND the candidate arm's prompt variant were both readable. */
+  evaluated: boolean;
+  verdict: string | null;
+  /** The variant the verdict is ATTRIBUTED to (the report's rollout candidate arm's prompt variant).
+   *  A pass for one text cannot license another, so the rollout compares this to the request. */
+  candidateVariant: string | null;
+  reason: string | null;
+}
+
+/** Read a judge report DOCUMENT (no filesystem access — the file readers below call this). */
+export function qualityJudgeReadingOf(document: unknown, opts: { path: string }): QualityJudgeReading {
+  const base: QualityJudgeReading = { path: opts.path, present: true, evaluated: false, verdict: null, candidateVariant: null, reason: null };
+  if (!document || typeof document !== "object" || Array.isArray(document)) {
+    return { ...base, reason: `the quality-judge report at ${opts.path} is not a JSON object — its verdict cannot be read` };
+  }
+  const rec = document as Record<string, unknown>;
+  const decision = rec["decision"];
+  const verdictRaw = decision && typeof decision === "object" && !Array.isArray(decision) ? (decision as Record<string, unknown>)["verdict"] : undefined;
+  const verdict = typeof verdictRaw === "string" && verdictRaw.trim() !== "" ? verdictRaw.trim() : null;
+  const candidateArm = typeof rec["rolloutCandidateArm"] === "string" && (rec["rolloutCandidateArm"] as string).trim() !== "" ? (rec["rolloutCandidateArm"] as string).trim() : null;
+  const armsRaw = rec["arms"];
+  const arms = armsRaw && typeof armsRaw === "object" && !Array.isArray(armsRaw) ? (armsRaw as Record<string, unknown>) : null;
+  const armRaw = arms !== null && candidateArm !== null ? arms[candidateArm] : undefined;
+  const promptRaw = armRaw && typeof armRaw === "object" && !Array.isArray(armRaw) ? (armRaw as Record<string, unknown>)["prompt"] : undefined;
+  const variantRaw = promptRaw && typeof promptRaw === "object" && !Array.isArray(promptRaw) ? (promptRaw as Record<string, unknown>)["variant"] : undefined;
+  const candidateVariant = typeof variantRaw === "string" && variantRaw.trim() !== "" ? variantRaw.trim() : null;
+  const missing: string[] = [];
+  if (verdict === null) missing.push("no `decision.verdict`");
+  if (candidateVariant === null) {
+    missing.push(candidateArm === null
+      ? "no `rolloutCandidateArm` naming the judged arm"
+      : `no cue for the judged prompt text (\`arms[${JSON.stringify(candidateArm)}].prompt.variant\`)`);
+  }
+  if (missing.length > 0) {
+    return { ...base, verdict, candidateVariant, reason: `the quality-judge report at ${opts.path} carries ${missing.join(" and ")} — it cannot license a prompt variant` };
+  }
+  return { ...base, evaluated: true, verdict, candidateVariant, reason: null };
+}
+
+/** Read the judge report FILE. Absence / unreadability is a NAMED reading, ⛔ never a pass. */
+export function readQualityJudgeReading(opts: { root: string; reportPath?: string | null }): QualityJudgeReading {
+  const declared = typeof opts.reportPath === "string" && opts.reportPath.trim() !== "" ? opts.reportPath.trim() : null;
+  const file = declared === null ? path.resolve(opts.root, QUALITY_JUDGE_REPORT_REL) : path.resolve(opts.root, declared);
+  const absent: QualityJudgeReading = { path: file, present: false, evaluated: false, verdict: null, candidateVariant: null, reason: `no quality-judge report at ${file} — enabling a prompt variant needs a judge PASS that names it` };
+  if (!fs.existsSync(file)) return absent;
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    return { ...absent, present: true, reason: `the quality-judge report at ${file} is unreadable — ${(e as Error).message}` };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (e) {
+    return { ...absent, present: true, reason: `the quality-judge report at ${file} is not JSON — ${(e as Error).message}` };
+  }
+  return qualityJudgeReadingOf(parsed, { path: file });
+}
+
+/** The prompt the next extraction really runs under, and the reading that licensed it. */
+export interface PromptVariantRolloutDecision {
+  /** The variant ASKED for (`null` ⇔ nothing was asked ⇒ the production prompt; ⛔ not 「default was
+   *  requested」 and not 「the request was unreadable」 — that is `error`). */
+  requested: ExtractionPromptVariant | null;
+  /** The variant the next extraction actually runs under. */
+  variant: ExtractionPromptVariant;
+  /** The cache namespace that variant's answers must be written under (the pair travels together). */
+  promptSchema: string;
+  enabled: boolean;
+  evaluated: boolean;
+  reason: string | null;
+  /** A malformed REQUEST: the declared value could not be understood (⛔ never read as 「off」). */
+  error: string | null;
+}
+
+/**
+ * Resolve a requested prompt variant against the judge reading.
+ *
+ * The production prompt is the answer for every outcome except one: a judge PASS whose
+ * `candidateVariant` IS the requested variant.
+ */
+export function resolvePromptVariantRollout(opts: { requested?: unknown; judge: QualityJudgeReading }): PromptVariantRolloutDecision {
+  const production = (requested: ExtractionPromptVariant | null, evaluated: boolean, reason: string | null): PromptVariantRolloutDecision => ({
+    requested,
+    variant: DEFAULT_EXTRACTION_PROMPT_VARIANT,
+    promptSchema: promptSchemaForVariant(DEFAULT_EXTRACTION_PROMPT_VARIANT),
+    enabled: false,
+    evaluated,
+    reason,
+    error: null,
+  });
+  let requested: ExtractionPromptVariant;
+  try {
+    requested = selectExtractionPromptVariant(opts.requested);
+  } catch (e) {
+    // ⛔ Fail closed: a value nobody understood must not share a shape with 「off」 (which is a
+    // decision) nor with 「on」 (which would switch the production prompt on a typo).
+    return { requested: null, variant: DEFAULT_EXTRACTION_PROMPT_VARIANT, promptSchema: promptSchemaForVariant(DEFAULT_EXTRACTION_PROMPT_VARIANT), enabled: false, evaluated: false, reason: null, error: (e as Error).message };
+  }
+  if (requested === DEFAULT_EXTRACTION_PROMPT_VARIANT) return production(null, true, null);
+  const judge = opts.judge;
+  if (!judge.evaluated) {
+    return production(requested, false, judge.reason ?? `the quality-judge reading at ${judge.path} was not evaluated — the prompt stays the production one`);
+  }
+  if (judge.verdict !== "pass") {
+    return production(requested, true, `the quality judge at ${judge.path} says ${JSON.stringify(judge.verdict)} — a variant that did not pass keeps the production prompt`);
+  }
+  if (judge.candidateVariant !== requested) {
+    return production(requested, true, `the quality judge at ${judge.path} passed ${JSON.stringify(judge.candidateVariant)}, not ${JSON.stringify(requested)} — a pass is attributable to the prompt text it measured and licenses no other`);
+  }
+  return {
+    requested,
+    variant: requested,
+    promptSchema: promptSchemaForVariant(requested),
+    enabled: true,
+    evaluated: true,
+    reason: `the quality judge at ${judge.path} passed ${JSON.stringify(requested)} on its fixed section set (verdict ${JSON.stringify(judge.verdict)})`,
+    error: null,
+  };
 }
 
 /**

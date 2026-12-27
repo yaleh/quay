@@ -28,6 +28,9 @@ import {
   evaluationContext,
 } from "./goal-store-criterion-address.ts";
 import { AMEND_ACTOR, SWEEP_ACTOR, gateTails } from "./goal-store-ledger.ts";
+// The cost-calibration carrier is its OWN module (the goal-store shape ratchet holds every
+// decomposed module under 400 lines) — the sweep is only its append-path caller.
+import { openAcCostCalibration, recordAcCostEvent } from "./goal-ac-cost-calibration.ts";
 import { GOAL_ACCEPTANCE_ACTIVE_ENV } from "./goal-store-checks.ts";
 import {
   criterionFingerprint,
@@ -36,7 +39,7 @@ import {
   DEFAULT_SWEEP_WALL_MS,
   DEFAULT_FAIL_RECHECK_DIVISOR,
 } from "./goal-store-rotation.ts";
-import type { GoalViewModel } from "./goal-store-types.ts";
+import type { GoalAcCostCalibration, GoalViewModel } from "./goal-store-types.ts";
 
 export interface GoalSweepDeps {
   goalDir: string;
@@ -117,6 +120,50 @@ export function createGoalSweep(d: GoalSweepDeps) {
     // ⛔ Still inside the SAME bound: these are candidates in the one eligible list, and `budget`/
     // `wallMs` cap the invocation exactly as before (⛔ no second budget).
     const byId = new Map(frozen.map((ac) => [String(ac.id), ac]));
+    // ── AC-1087 COST-CALIBRATION CARRIER — catch-up ONCE per rotation, before the picks ─────────
+    // The carrier is a persisted, FULL-HISTORY derivation of `.quay/gate-events.jsonl` (see
+    // goal-store-ledger.ts). This rotation is the append path that always runs, so it is where the
+    // catch-up belongs: one incremental scan from the carrier's `ledgerBytesScanned` to EOF picks up
+    // every row written by a NON-sweep writer (`goal gate`, the MCP `goal_gate` verb, the
+    // amendment dry-run) — and the per-event `recordAcCostEvent` calls below then keep it current in
+    // O(1) for the events this loop appends.
+    // ⛔ Placed BEFORE the `picked.length === 0` early return ON PURPOSE: a rotation with nothing
+    // eligible still has to fold what other writers appended, otherwise a quiet hour on this path
+    // freezes the reading other paths' kills would move.
+    // ⛔ Best-effort: a carrier that cannot be opened must not fail the rotation (the ledger, not the
+    // carrier, is the source of truth) — `null` here simply means "this round folds nothing extra",
+    // and the checker reports a missing carrier as NOT-EVALUATED instead of as clean.
+    //
+    // ⛔ The declaration lookup reads ALL records (`list()`), ⛔ NOT `byId` — `byId` is the FROZEN
+    // population, so a kill recorded for a non-frozen AC (deleted goal, active-goal AC, long-term
+    // exception) would fold as `declaredTimeoutMsAtKill: null`, i.e. "it declared nothing" when it
+    // may well have declared a deadline. That is the exact conflation硬规则 3b forbids, and it would
+    // be invisible: the field would look present and meaningful.
+    // ⛔ LAZY on purpose: `list()` pays the store's own read (its evidence projection scans the
+    // ledger), and the lookup is only consulted while FOLDING a row. A steady-state rotation that
+    // finds nothing new to fold therefore pays NOTHING extra — the cheap `stat` of the ledger decides
+    // that. `allRecords()` is memoized, so the criterion-roots read below reuses the same single read
+    // (⛔ never a second scan of the store).
+    let allViewModels: GoalViewModel[] | null = null;
+    const allRecords = (): GoalViewModel[] => (allViewModels ??= list());
+    let declaredByRecord: Map<string, number | null> | null = null;
+    const declaredTimeoutFor = (id: string): number | null => {
+      if (declaredByRecord === null) {
+        declaredByRecord = new Map<string, number | null>(
+          allRecords().map((v) => {
+            const t = (v as unknown as { timeoutMs?: unknown }).timeoutMs;
+            return [String(v.id), typeof t === "number" && Number.isFinite(t) && t > 0 ? t : null] as [string, number | null];
+          }),
+        );
+      }
+      return declaredByRecord.get(id) ?? null;
+    };
+    let acCostCal: GoalAcCostCalibration | null = null;
+    try {
+      acCostCal = openAcCostCalibration(goalDir, { declaredTimeoutMsFor: declaredTimeoutFor });
+    } catch {
+      acCostCal = null;
+    }
     const amendedIds = new Set(
       frozen
         .map((ac) => String(ac.id))
@@ -151,7 +198,9 @@ export function createGoalSweep(d: GoalSweepDeps) {
     const root = resolveGitRoot(goalDir) ?? path.dirname(goalDir);
     // §5 B1 — the rotation re-verifies a branch-mode goal's frozen AC on that goal's criterion
     // worktree, not on the main checkout (which does not carry the goal branch's code at all).
-    const criterionRoots = buildCriterionRoots(root, list() as unknown as Array<Record<string, unknown>>);
+    // ⛔ Reuses the ONE `list()` read hoisted above (the carrier's declaration lookup) — a second
+    // read would pay the store's full ledger scan twice for the same answer.
+    const criterionRoots = buildCriterionRoots(root, allRecords() as unknown as Array<Record<string, unknown>>);
     const startedAt = Date.now();
     const ran: Array<{ id: string; verdict: "pass" | "fail" | "not-evaluated"; reason: string; ms: number }> = [];
     const capabilityRefused: Array<{ id: string; code: string }> = [];
@@ -189,6 +238,14 @@ export function createGoalSweep(d: GoalSweepDeps) {
           const reason = `not-evaluated (capability): ${capabilityRefusalReason(refusal)}`.slice(0, FAILURE_REASON_MAX_CHARS);
           ran.push({ id, verdict: "not-evaluated", reason, ms: 0 });
           capabilityRefused.push({ id, code: refusal.code ?? "criterion-capability-unevaluable" });
+          // ⛔ ONE clock for BOTH readings — the appended event's `payload.durationMs` and the
+          // carrier's copy of that same row. Two reads of the monotonic clock would make the carrier
+          // disagree with the ledger it is derived from, which is unfalsifiable drift by construction.
+          // ⛔ Same for the WALL clock: `appendedAt` is read ONCE and stamped into both the event and
+          // the carrier row, so the derived row is the ledger row (a second `new Date()` here would
+          // make `lastKillAt` a slightly different value than the event it claims to copy).
+          const refusalDurationMs = performance.now() - t0;
+          const refusalAt = new Date().toISOString();
           appendGateEvent(logPath, {
             id: randomUUID(),
             item_id: id,
@@ -199,7 +256,7 @@ export function createGoalSweep(d: GoalSweepDeps) {
             // re-picked and re-refused every round, spending the budget the bound exists to protect.
             actor: amendedIds.has(id) ? AMEND_ACTOR : SWEEP_ACTOR,
             verdict: "not-evaluated",
-            timestamp: new Date().toISOString(),
+            timestamp: refusalAt,
             payload: {
               reason,
               // The MECHANISM travels with the recorded reason: a reader of the ledger can tell a
@@ -214,10 +271,20 @@ export function createGoalSweep(d: GoalSweepDeps) {
               // against `payload.durationMs` (AC-1050 reads `> 0`); an absent field here would let a
               // refusal masquerade as an unmeasured run, and a `0` would let it masquerade as a
               // zero-cost one (gap-meta-gate-event-payload; hard rule 3b).
-              durationMs: performance.now() - t0,
+              durationMs: refusalDurationMs,
               ...evaluationContext(cwd),
             },
           });
+          // Fold the row we just appended into the AC-1087 cost carrier (O(1), derived state).
+          if (acCostCal !== null) {
+            recordAcCostEvent(goalDir, acCostCal, {
+              id,
+              timestamp: refusalAt,
+              verdict: "not-evaluated",
+              actor: amendedIds.has(id) ? AMEND_ACTOR : SWEEP_ACTOR,
+              payload: { reason, durationMs: refusalDurationMs },
+            }, declaredTimeoutFor(id));
+          }
           continue;
         }
         // The DEADLINE is record-aware `resolveAcceptanceTimeout` — the RECORD's own `timeoutMs`
@@ -235,7 +302,10 @@ export function createGoalSweep(d: GoalSweepDeps) {
         // ONE clock for both readings: `ran[].ms` (the round's own summary) and the ledger event's
         // `payload.durationMs` (what a declared `timeoutMs` is calibrated against). ⛔ Never re-timed
         // after the append — the reading is the cost of the measurement, not of the bookkeeping.
+        // ⛔ The WALL clock is read once too (`appendedAt`): the carrier's derived row must carry the
+        // same `timestamp` as the ledger row it copies.
         const measuredMs = performance.now() - t0;
+        const appendedAt = new Date().toISOString();
         ran.push({ id, verdict: v.verdict, reason: v.reason.slice(0, 500), ms: measuredMs });
         appendGateEvent(logPath, {
           id: randomUUID(),
@@ -248,7 +318,7 @@ export function createGoalSweep(d: GoalSweepDeps) {
           // writes (see `gateTails`), because both are re-verifications.
           actor: amendedIds.has(id) ? AMEND_ACTOR : SWEEP_ACTOR,
           verdict: v.verdict,
-          timestamp: new Date().toISOString(),
+          timestamp: appendedAt,
           // The fingerprint pins WHICH criterion text this verdict is about — the whole point of the
           // amendment gate. ⛔ Recorded, not inferred later from mtime/clock (hard rule 4 corollary
           // 2: a value that depends on the host is not a measurement).
@@ -267,6 +337,17 @@ export function createGoalSweep(d: GoalSweepDeps) {
             ...evaluationContext(cwd),
           },
         });
+        // Fold the row we just appended into the AC-1087 cost carrier (O(1), derived state). The
+        // reading handed over is the SAME `measuredMs` the event carries — one clock, one reading.
+        if (acCostCal !== null) {
+          recordAcCostEvent(goalDir, acCostCal, {
+            id,
+            timestamp: appendedAt,
+            verdict: v.verdict,
+            actor: amendedIds.has(id) ? AMEND_ACTOR : SWEEP_ACTOR,
+            payload: { reason: v.reason, ...(v.cause ? { cause: v.cause } : {}), durationMs: measuredMs },
+          }, declaredTimeoutFor(id));
+        }
       }
     } finally {
       if (prev === undefined) delete process.env[GOAL_ACCEPTANCE_ACTIVE_ENV];
