@@ -4,7 +4,7 @@ title: PARKED 任务声明的 unpark 检查必须能取假：exit 0 只能表示
   unpark-passed
 status: achieved
 kind: criterion
-goal: GOAL-926
+goal: GOAL-930
 criterion: "node -e \"const
   fs=require('fs'),os=require('os'),path=require('path'),cp=require('child_proc\
   ess');const C='.quay/needs-human-parking-recheck.json';let

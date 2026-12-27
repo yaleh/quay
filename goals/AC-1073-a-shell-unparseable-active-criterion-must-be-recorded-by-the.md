@@ -5,7 +5,7 @@ title: A shell-unparseable ACTIVE criterion must be recorded by the goal gate as
   reads pass while AC-1069 is scored fail on a shell syntax error
 status: achieved
 kind: criterion
-goal: GOAL-926
+goal: GOAL-930
 criterion: "node -e 'const
   fs=require(\"fs\"),path=require(\"path\"),cp=require(\"child_process\");const
   NL=String.fromCharCode(10);let

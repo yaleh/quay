@@ -2,7 +2,7 @@
 id: AC-1085
 title: GOAL-929 的 warmup/report 必须记录 transport 与精确 token/cache 读数，不得把 Claude
   Code 的 fallback cost 当实际成本
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-929
 criterion: node --test plugin/test/model-batch-token-provenance.test.mjs
@@ -23,6 +23,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-27T16:32:11.538Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

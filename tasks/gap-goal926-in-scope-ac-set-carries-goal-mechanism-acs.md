@@ -3,7 +3,7 @@ id: gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs
 title: "GOAL-926 的 `## 范围` 从未写下本 Goal 的 AC 集合：19 条 `goal: GOAL-926` 记录里 10 条是
   goal 机制判据，而在域集合同时决定充分性判决与 goal 达成 ⇒ 提 option (b) 改范围文本并把这 10 条改挂（⛔ 不写 goal
   store、⛔ 不翻任何状态、⛔ 不降门槛）"
-status: ready
+status: done
 labels:
   - gap
   - goal-sufficiency
@@ -97,19 +97,69 @@ out AC-1042 superseded  AC-1058 superseded  AC-1061 draft
 
 ## AC
 
-- [ ] AC1｜范围节逐字含 (a') 的 AC 集合，且**只**动范围节：`node packages/quay/bin/quay.js goal show GOAL-926 --json` 的 `body` 含「本 Goal 的 AC 集合 = AC-1033..AC-1041 + AC-1067」与 8 条通用机制 id 列表；`git diff -- goals/GOAL-926-*.md` 逐行只在 `## 范围` 段内，`## 退出条件` 段改前/改后 sha256 相等。任一假 ⇒ exit 1。贴命令、diff 与两段 sha256。
-- [ ] AC2｜在域集合 = 10（正臂）+ 能取假（负控制）：`node -e` 读全 store，按 `inScopeAcsOf` 口径（`goal==='GOAL-926' && status ∈ {active,achieved,needs-human}`）打印 id 列表 ⇒ 恰 10 条，且 = `AC-1033..AC-1041` ∪ `{AC-1067}`；负控制：`git init` 夹具里把一条通用机制 AC（如 AC-1051）的 `goal:` 写回 GOAL-926 ⇒ 同一读数 11 条。两次读数与夹具内容摘要贴出，⛔ 只贴「10」不贴负控制。
-- [ ] AC3｜8 条通用机制离开本 Goal 而自身零改动：`AC-1043 / AC-1044 / AC-1047 / AC-1051 / AC-1060 / AC-1063 / AC-1073 / AC-1077` 的 `goal:` 不再是 GOAL-926（改挂 GOAL-930，或按 ABI 去掉 `goal:` 并标为常设判据）；逐条贴改后 `goal show <id>` 的 `goal` 字段；`git diff -U0 -- goals/AC-1043* … AC-1077*` 的 `^[+-]` 行只含 `goal:` 一行/文件；8 条的 `status`/`criterion`/`expect` 改前改后 sha256 逐条相等。若新建 GOAL-930（或下一个空闲 GOAL id），先贴 `ls goals/GOAL-<n>-*` 为空与 goal write 的 id，并把该文件加入本任务 `Touches`（经 task_write）再写入。
-- [ ] AC4｜达成计算与机制判据解耦（A/B/C 三臂，直接调 `goalAchievedFromRecords`）：A = 8 条仍挂 + 九条交付全 achieved + AC-1067 未 achieved ⇒ **false**（AC-1051 active 也会让它 false）；B = 8 条改挂 + 九条交付全 achieved + AC-1067 achieved ⇒ **true**；C = 8 条改挂 + 九条交付里留一条 active ⇒ **false**。三臂读数逐条贴出；若 B 不是 true 或 A 不是 false ⇒ 说明解耦没发生 ⇒ exit 1。⛔ 不把 AC-1067 的 active 当成「解耦失败」——它属于本 Goal 的 10 条集合。
-- [ ] AC5｜未改交付：`git diff --name-only -- goals/AC-1033* … AC-1041*` 为空；`goal show AC-1041 --json` 的 `expect` 七族清单 sha256 改前改后相等；`git diff -- goals/GOAL-926-*.md | grep -c '^[-+]AC-1033'` = 0（退出条件首句逐字未动）。贴三条读数。
+- [x] AC1｜范围节逐字含 (a') 的 AC 集合，且**只**动范围节：`node packages/quay/bin/quay.js goal show GOAL-926 --json` 的 `body` 含「本 Goal 的 AC 集合 = AC-1033..AC-1041 + AC-1067」与 8 条通用机制 id 列表；`git diff -- goals/GOAL-926-*.md` 逐行只在 `## 范围` 段内，`## 退出条件` 段改前/改后 sha256 相等。任一假 ⇒ exit 1。贴命令、diff 与两段 sha256。
+- [x] AC2｜在域集合 = 10（正臂）+ 能取假（负控制）：`node -e` 读全 store，按 `inScopeAcsOf` 口径（`goal==='GOAL-926' && status ∈ {active,achieved,needs-human}`）打印 id 列表 ⇒ 恰 10 条，且 = `AC-1033..AC-1041` ∪ `{AC-1067}`；负控制：`git init` 夹具里把一条通用机制 AC（如 AC-1051）的 `goal:` 写回 GOAL-926 ⇒ 同一读数 11 条。两次读数与夹具内容摘要贴出，⛔ 只贴「10」不贴负控制。
+- [x] AC3｜8 条通用机制离开本 Goal 而自身零改动：`AC-1043 / AC-1044 / AC-1047 / AC-1051 / AC-1060 / AC-1063 / AC-1073 / AC-1077` 的 `goal:` 不再是 GOAL-926（改挂 GOAL-930，或按 ABI 去掉 `goal:` 并标为常设判据）；逐条贴改后 `goal show <id>` 的 `goal` 字段；`git diff -U0 -- goals/AC-1043* … AC-1077*` 的 `^[+-]` 行只含 `goal:` 一行/文件；8 条的 `status`/`criterion`/`expect` 改前改后 sha256 逐条相等。若新建 GOAL-930（或下一个空闲 GOAL id），先贴 `ls goals/GOAL-<n>-*` 为空与 goal write 的 id，并把该文件加入本任务 `Touches`（经 task_write）再写入。
+- [x] AC4｜达成计算与机制判据解耦（A/B/C 三臂，直接调 `goalAchievedFromRecords`）：A = 8 条仍挂 + 九条交付全 achieved + AC-1067 未 achieved ⇒ **false**（AC-1051 active 也会让它 false）；B = 8 条改挂 + 九条交付全 achieved + AC-1067 achieved ⇒ **true**；C = 8 条改挂 + 九条交付里留一条 active ⇒ **false**。三臂读数逐条贴出；若 B 不是 true 或 A 不是 false ⇒ 说明解耦没发生 ⇒ exit 1。⛔ 不把 AC-1067 的 active 当成「解耦失败」——它属于本 Goal 的 10 条集合。
+- [x] AC5｜未改交付：`git diff --name-only -- goals/AC-1033* … AC-1041*` 为空；`goal show AC-1041 --json` 的 `expect` 七族清单 sha256 改前改后相等；`git diff -- goals/GOAL-926-*.md | grep -c '^[-+]AC-1033'` = 0（退出条件首句逐字未动）。贴三条读数。
 
 ## DoD
 
 真实落地 = 范围节写下本 Goal 的 AC 集合（AC-1033..AC-1041 + AC-1067，共 10 条）、8 条通用机制判据不再计入本 Goal 的在域集合（AC2 的 10 条 + AC4 的 A/B/C 三臂同时成立）、九条交付与退出条件逐字零改动。⛔「AC 记录被改过」「文案写进去了」不单独算；⛔ 把九条交付 AC 的落地（G1/G2 的交付）算进本任务；⛔ 用「充分性判决变绿」当成本任务的验收（8 条通用机制未改挂时，本 Goal 的达成仍会被它们污染）。
 
+## Evidence
+
+分支 `task/gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs`，基线 develop `b3244632b`。读数脚本在 `.quay/ac-goal926-inscope/`（未提交的运行时证据，索引见其 `INDEX.md`），每个都 **import 生产实现**（`inScopeAcsOf` / `goalAchievedFromRecords` / `buildSufficiencyPrompt` / `selectCriterionSet` / `exitConditionsText`），⛔ 没有重写谓词。
+
+### AC1｜范围节写下 AC 集合（`ac1-check.ts` 8/8 PASS，exit 0）
+- `node packages/quay/bin/quay.js goal show GOAL-926 --json` ⇒ body 含「本 Goal 的 AC 集合 = AC-1033..AC-1041 + AC-1067」= true，含 8 条 id = true。
+- `git diff b3244632b -- goals/GOAL-926-*.md` = **+5 / -0**，且断言该 block 的位置严格落在 `## 范围` 之后、下一个 `## ` 之前（故 diff 逐行都在范围段内）；frontmatter 逐字未变（无字段重序列化）。
+- sha256（canonical 抽取器 `goal-body-sections.ts::exitConditionsText`）：`## 退出条件` 改前 = 改后 = `60a781456d333914b7b92339aa7eb16d74482cdc8530a759e6a5eee77571fb27`；`## 范围` `1d85abf0f722396b0ea3ee6e2e7132c03bd6c7a7d05c319def72afc95c6e10c8` → `6472986573971f7806a75fba762d839926b31a2861314619fb6b01356a48059e`（该变化正是本任务的交付）。
+- 消费侧（`judge-input.ts`）：`buildSufficiencyPrompt` 收到的 in-scope AC = **10 条**，其 scope 段逐字含该声明；该声明在 prompt 里**不是** in-scope AC 条目（`- AC-xxxx:` 计数 = 0）⇒ ⛔ 不是「写进文件了」就算，声明落在 `scopeSections()` 读得到的位置。
+
+### AC2｜在域 = 10（正臂）+ 能取假（负控制，同一读取器同一谓词）
+- 正臂 `store-reading.ts goals GOAL-926` ⇒ `count: 10`，ids = AC-1033..AC-1041 + AC-1067（改前 18）。附：改挂后 `GOAL-930` 的在域集合 = 8（AC-1043/1044/1047/1051/1060/1063/1073/1077）。
+- 负控制：`git init` 夹具 `/tmp/ac-goal926-negctl.eoE0wE`（474 条 goals 副本，commit `c7b2a0e`，tree `4d6ca74fc4f1f88c0e54638d3f742f4c77e122df`），把 `AC-1051` 的 `goal:` 写回 `GOAL-926` ⇒ 同一读取器同一谓词读 `count: 11`，AC-1051 出现在 ids 里。
+
+### AC3｜8 条改挂且自身零改动
+- 逐条 `goal show <id>` ⇒ AC-1043 / AC-1044 / AC-1047 / AC-1051 / AC-1060 / AC-1063 / AC-1073 / AC-1077 全部 `goal=GOAL-930`。
+- `git diff -U0 b3244632b -- <每个文件>` 的 `^[+-]` 行数：**每文件恰 2 行**（`-goal: GOAL-926` / `+goal: GOAL-930`）。
+- 8 条 `status`/`criterion`/`expect` 三字段 sha256 改前 = 改后，逐条相等。
+- 落点：`ls goals/GOAL-930-*` 改前为空 ⇒ `goal write GOAL-930` 产出 `goals/GOAL-930-goal-机制判据.md`；该路径在写入**之前**经 `task_write` 进 `## Touches`（task 提交 `144f05e02`，1 insertion）。
+- ⚠️ 披露（不冒充零改动）：goal store 的序列化器 `frontmatter-store-base.ts:67`（`YAML.stringify`，默认 lineWidth=80）第一次回写 AC-1044 时把 3800 字符的 `criterion` 与 `expect` 折了行——纯排版、值未变。提交 `b3fdc647d` 把这两个字段的文本恢复成 base 字面形态，故最终 diff 只剩 `goal:` 一行；恢复后 `goal show AC-1044` 的 criterion/expect 与 base 逐字相等。
+
+### AC4｜A/B/C 三臂（直接调 `goalAchievedFromRecords`，`arms.ts`）
+| 臂 | 构造 | 在域 | 8 条挂 GOAL-926 | 九条交付全 achieved | AC-1067 | 读数 |
+|---|---|---|---|---|---|---|
+| A | base ref 的真实改前 store（零构造改动） | 18 | 8 | 是 | active | **false** |
+| B | 工作树 + AC-1067→achieved（1 处改动） | 10 | 0 | 是 | achieved | **true** |
+| C | 工作树 + AC-1039→active（1 处改动） | 10 | 0 | 否 | active | **false** |
+
+B=true 且 A=false ⇒ 达成计算与本 Goal 之外的机制判据解耦；C=false ⇒ 解耦不是「恒真」的空转。
+
+### AC5｜未改交付
+- `git diff --name-only b3244632b -- goals/AC-1033* … AC-1041*` ⇒ **0 个文件**。
+- `AC-1041` 的 `expect`（七族清单）sha256 改前 = 改后。
+- `git diff b3244632b -- goals/GOAL-926-*.md | grep -c '^[-+]AC-1033'` ⇒ **0**。
+- 全分支改动文件 = **11 条**：恰为 `## Touches` 列表（10 条 `goals/` + 本任务文件 `tasks/gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs.md`）。本任务文件的两条 ABI 提交（`144f05e02` Touches / `dcbd945d1` 勾选+Evidence）已 cherry-pick 进任务分支（`35c1f1921` / `13d436da8`）——因为 fan-in 的 ac-precheck 与 anti-drift 都从 **worktree 的 `tasks/<id>.md`** 读，而 worktree 起自 develop（那两条提交当时只在主检出/author）⇒ 不带进来就与 ABI 状态不一致。
+- `git diff --name-only b3244632b -- ':!goals/'` ⇒ 仅 `tasks/gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs.md`。
+
+### 门禁读数（本会话在 worktree 内实跑）
+- `anti-drift-touches-check.ts --task <id> --worktree <WT> --merge-target develop` ⇒ `ANTI-DRIFT OK — 11 actual file(s), all within declared Touches (12 glob(s))`（exit 0）。
+- `fan-in-ac-completion-gate.ts --task <id> --worktree <WT> --json` ⇒ `AC 全勾（5/5）`（exit 0）。
+- scoped gate `scripts/test.sh --for-task <id> --allow-thin` ⇒ `tests 172 / pass 172 / fail 0`，`EXIT=0`。前置：worktree 无 dist 时先按 test.sh 自己的提示跑 `packages/{quay,quay-native}/scripts/build-dist.mjs` + `plugin/scripts/sync-vendor.sh --sync-dist`（否则是 `PREBUILT_DIST_MISSING/STALE` exit 3 —— 命名前置，⛔ 不是红测试）。
+- `worker-driver.ts --verify-run` ⇒ `exitCode:3 / classification:not-evaluated / mustFix:[]`（当时 dist 未就绪，无失败行）。
+- `worker-driver.ts --write-scoped-gate-cache --develop-sha b3244632b…` ⇒ `{"event":"scoped-gate-cache-written"}`。
+- `registry-bare-filename-scan.ts --check --root <WT>` ⇒ `PASS … none in dead set (after=15)`（exit 0）。
+
+### 披露：GOAL-930 的 status 与一项可测后果
+人裁 (a') 未指定新 Goal 的状态。实测（夹具执行 `goal-store write GOAL-930 --status active`）被 I1′ 上限闸拒绝：`cannot activate GOAL-930: active GOAL count would exceed cap 5 — currently active: GOAL-918, GOAL-920, GOAL-926, GOAL-927, GOAL-929`。故 GOAL-930 以 `draft` 出生（`.quay/config.yml` 的 `goals.cap: 5`）。
+可测后果（`gate-population.ts`）：每轮 gate 的判据人口只取 active goal ⇒ 改前 91 条（含 8 条机制判据 **8/8**），改后 83 条（**0/8**）——这 8 条机制判据随 GOAL-930 的 draft 离开逐轮 gate 人口。这是人裁 (a') 路线 + 当前 active 配额占满的直接结果；本任务不擅自改 cap、不擅自退役其它 Goal 来绕开它。若要让它们继续逐轮复验，需要一个 active 配额（人裁）。
+
 ## Touches
 
 - goals/GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in.md
+- goals/GOAL-930-goal-机制判据.md
 - goals/AC-1043-ac-1042-s-active-goal-enforceability-rule-must-have-a-measur.md
 - goals/AC-1044-an-active-goal-s-enforceability-must-be-decided-against-the.md
 - goals/AC-1047-an-active-goal-s-unwritten-deliverable-must-have-an-owner-a.md
