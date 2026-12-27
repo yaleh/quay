@@ -12,6 +12,11 @@ import { StringDecoder } from "node:string_decoder";
 import fs from "node:fs";
 import path from "node:path";
 import { DRIVER_KINDS, type DriverKind } from "./driver-kinds.ts";
+// 【进程在跑旧代码】读数的两个直接量都复用既有机制（DoD ②：⛔ 不新建并行机制）：
+//   · `sourceWatch` / `watchedSourceFiles` —— AC-184 自刷新与 `supervisorStaleness` 用的同一份「被监视源码」
+//     解析（含 `watched`/`mirror`/`unwatched` 三态与「源树」锚点），⛔ 不在这里再枚举一遍文件清单；
+//   · `procStartTimeMs` —— `gap-supervisor-never-self-refreshes-no-detector` 用的同一份 `/proc` 启动时刻读法。
+import { procStartTimeMs, sourceWatch, watchedSourceFiles, type SourceWatch } from "./driver-source-watch.ts";
 
 // ── Layer 0 · 载体观测（carrierStats，AC139-3 / AC138-3）──────────────────────────────────────────
 // carrier_records = 全载体行数之和（wc -l 语义：数换行符）；last_record_ts = 全载体末条记录 ts 的
@@ -539,6 +544,101 @@ export function pidArgFile(root: string, kind: DriverKind): string {
   const spec = DRIVER_KINDS[kind];
   const q = path.join(root, ".quay");
   return spec.pidSelf ? path.join(q, `${spec.prefix}.pid`) : path.join(q, `${spec.prefix}-inflight.pid`);
+}
+
+// ── 【进程在跑旧代码】读数（gap-meta-scriptstale）────────────────────────────────────────────────
+// 缺陷（2026-12-27 生产）：常驻 driver 只在**启动那一刻**把代码读进内存，脚本之后落地不会改变已经在跑
+// 的那个进程；而 `drivers` 读数只有 `running` / `staleSecs`（载体新鲜度）——「活着」与「活着但在跑旧
+// 代码」在这两维上**结构同形**（硬规则 3b/4b：载体在长 ≠ 跑的是新代码；代理量掩盖「加载了什么」）。
+// 实测代价：meta 连续 6 轮的轮产出（divergence / 提案 / 决策）全部被那个进程里的旧看门狗杀掉丢弃，
+// 而每一轮在读数上都是「driver 在跑、载体新鲜」。
+//
+// 同族先例（⛔ 不新建并行机制，DoD ②）：
+//   · `supervisorStaleness`（gap-supervisor-never-self-refreshes-no-detector）——**宿主**进程启动时刻 vs
+//     被监视源码 mtime。它回答的是「承载进程陈旧吗」，且只对**一个** pid 求值；
+//   · AC-184 sourceCheck / anchor 的 `bundleStale` —— 已有的**动作面**（源码推进 ⇒ 重启 child / anchor）。
+// 本条补的是**逐 kind** 的那一维：`aliveness()` 给出的「承载该 kind 常驻循环的那个进程」是否早于盘上
+// 它自己会加载的源码 —— 直接量就两个（`/proc/<pid>/stat` 启动时刻、被监视文件 mtime 的 max），
+// ⛔ 不问进程「你加载了哪一版」（没有这样的自述）、⛔ 不用日志/心跳（它们由被测进程自己写，硬规则 4b）。
+//
+// ⛔ 与 `supervisorStale` 的分工（两个量，⛔ 不要合并）：收敛形态（anchor 承载）下二者 pid 相同、取值
+// 相同，那条读数是「宿主」语义；旧形态下 `supervisorStale` 读 supervisor、本条读 driver child（child 有
+// AC-184 自刷新 ⇒ 通常 fresh，而 supervisor 常 stale）。把本条并进那条会让旧形态下的 driver 那一半消失。
+
+/** 一个 kind 的【进程在跑旧代码】读数。三态各自独立取值（硬规则 3b）：
+ *  · `stale`          —— 承载进程的启动时刻**早于**它自己模块图里最新的源码 mtime：那份改动必然不在它
+ *                        内存里（进程只可能在启动时读了当时盘上的文件）。
+ *  · `fresh`          —— 读到了两个直接量，且源码不晚于启动时刻。
+ *  · `not-evaluated`  —— 判不出：没有承载进程 / 读不到启动时刻 / `unwatched`（盘上没有源可推进：装好的
+ *                        产物）。⛔ 与 `fresh` 同形（「没有输入」不得冒充「合格」）。 */
+export interface ScriptStaleReading {
+  state: "fresh" | "stale" | "not-evaluated";
+  /** 判定的布尔面（AC 的字段名）：`stale`⇒true、`fresh`⇒false、`not-evaluated`⇒null。
+   *  ⛔ null ≠ false —— 「判不出」与「不陈旧」是两个结论。 */
+  scriptStale: boolean | null;
+  /** 被判定进程的 pid（收敛形态 = anchor，旧形态 = driver child）；无承载进程 ⇒ null。 */
+  pid: number | null;
+  /** 该进程的启动时刻（epoch ms，`/proc` 直接量）；读不到 ⇒ null。 */
+  processStartedAt: number | null;
+  /** 判定所依据的被监视脚本**绝对路径**（模块图里 mtime 最大的那个）——「陈旧」必须可追到具体文件，
+   *  否则读者只能相信一个布尔（硬规则 3：枚举，不布尔）。一个都 stat 不到 ⇒ null。 */
+  scriptPath: string | null;
+  /** 被监视源码最新 mtime（epoch ms；unwatched ⇒ 0，由 `sourceWatch` 的取值区分含义）。 */
+  scriptMtimeMs: number;
+  /** 被监视源码的解析态（`watched` / `mirror` / `unwatched`），与 `supervisorStaleness` 的同一个量。
+   *  ⛔ 独立取值：`not-evaluated` 的三种成因里，只有 `unwatched` 是「这台机器上没有源可比」——
+   *  那是**安装形态**的正常态，不是故障。 */
+  sourceWatch: SourceWatch["state"];
+  /** 实际被求值的目录（`sourceWatch` 选中的那个：本内核目录，或它的源树）。 */
+  sourceWatchDir: string;
+  /** `not-evaluated` 的具名成因：`no-driver-process` / `process-start-unreadable` / `no-watched-source`。
+   *  `fresh`/`stale` ⇒ null（⛔ 不填一个「成功原因」——那会让两种世界共用一种输出）。 */
+  reason: string | null;
+}
+
+/** 模块图里 mtime 最大的那个被监视脚本的绝对路径；一个都 stat 不到 ⇒ null。 */
+function newestWatchedScript(kind: DriverKind, dir: string): string | null {
+  let best: string | null = null;
+  let bestMs = -Infinity;
+  for (const rel of watchedSourceFiles(kind, dir)) {
+    const abs = path.join(dir, rel);
+    try {
+      const st = fs.statSync(abs);
+      if (st.mtimeMs > bestMs) {
+        bestMs = st.mtimeMs;
+        best = abs;
+      }
+    } catch { /* 缺失/读不出 ⇒ 不进候选（⛔ 不报一个不存在的路径，同 CarrierStats.primaryPath 的纪律） */ }
+  }
+  return best;
+}
+
+/** 判定「承载该 kind 常驻循环的进程」是否在跑比盘上源码更旧的一份代码。⛔ 只读：不写任何载体、不重启。 */
+export function driverScriptStaleness(root: string, kind: DriverKind, pid: number | null): ScriptStaleReading {
+  const watch = sourceWatch(root, kind);
+  const base = {
+    pid,
+    scriptPath: newestWatchedScript(kind, watch.dir),
+    scriptMtimeMs: watch.mtimeMs,
+    sourceWatch: watch.state,
+    sourceWatchDir: watch.dir,
+  };
+  // 没有承载进程 ⇒ 判不出（不是「陈旧」，也不是「新鲜」）；`unwatched`（装好的产物，盘上没有源）同理。
+  if (pid === null) {
+    return { state: "not-evaluated", scriptStale: null, processStartedAt: null, reason: "no-driver-process", ...base };
+  }
+  // 死 pid / 读不到 /proc ⇒ procStartTimeMs 返回 null ⇒ not-evaluated（⛔ 不填 0 冒充「很久以前启动」，
+  // 那会让死进程恒报 stale —— 一个结构上恒假的读数）。
+  const processStartedAt = procStartTimeMs(pid);
+  if (processStartedAt === null) {
+    return { state: "not-evaluated", scriptStale: null, processStartedAt: null, reason: "process-start-unreadable", ...base };
+  }
+  if (watch.state === "unwatched") {
+    return { state: "not-evaluated", scriptStale: null, processStartedAt, reason: "no-watched-source", ...base };
+  }
+  // 严格 `>`：mtime 与启动时刻相等（同一次操作内落盘）⇒ 不判陈旧（宁可漏报一次，⛔ 不用 >= 制造重启风暴）。
+  const stale = watch.mtimeMs > processStartedAt;
+  return { state: stale ? "stale" : "fresh", scriptStale: stale, processStartedAt, reason: null, ...base };
 }
 
 /** 组装驱动 argv（run_supervisor 的 args 映射：--cap → capFlag；--interval / --reconcile-interval 按
