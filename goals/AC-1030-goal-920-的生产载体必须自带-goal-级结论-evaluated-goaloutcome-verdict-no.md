@@ -1,7 +1,7 @@
 ---
 id: AC-1030
 title: GOAL-925 的阶段测量必须使用 worker 真正退出时刻并以 fan-in attempt 身份关联
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-925
 criterion: node scripts/analysis/goal925-attempt-join.mjs --check
@@ -24,6 +24,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-27T05:39:04.773Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: not-evaluated
   reason: no judge configured

@@ -1,7 +1,7 @@
 ---
 id: AC-1032
 title: GOAL-925 的自然窗口阶段报告必须在同一交付 cohort 上对账 ready→done P50 与各阶段覆盖
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-925
 criterion: node scripts/analysis/goal925-window-reconciliation.mjs --check
@@ -24,6 +24,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-27T05:39:47.479Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: not-evaluated
   reason: no judge configured
