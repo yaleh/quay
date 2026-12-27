@@ -3,7 +3,7 @@ id: gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge
 title: AC-1068 的 stale 子句第二次翻红（0458cc03e 改 meter +701/-166 进入 goal 分支后，证据
   generatedAt 2026-12-26T16:01:28Z 早于 2026-12-27T14:16:01+08）⇒ 在活载体 tip 上真跑
   --all 重生成证据、把新 build 字节投放到求值根、实测 exit 0，并把「改载体后先刷新证据再合并」的次序写进 round/README
-status: todo
+status: ready
 labels:
   - gap
   - defect
