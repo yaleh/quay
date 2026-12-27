@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-asrecord-pair
 title: "semantic-dedup-scan: Byte-identical `v !== null && typeof v === 'object'
   && !Array.isArray(v)` guard in two module-level declarations in the same
   directory, each inside an identica"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
