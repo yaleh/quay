@@ -2,7 +2,7 @@
 id: gap-model-batch-direct-transport
 title: Direct HTTP transport for semantic warmup/report batch inference (opt-in,
   Claude Code stays default)
-status: todo
+status: ready
 labels:
   - gap
   - model-batch
