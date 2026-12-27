@@ -3,7 +3,7 @@ id: gap-goal929-exit-worker-role-permission-invariance-uncovered
 title: GOAL-929 充分性 insufficient：退出条件「task-worker/fix-worker 的 role/argv/tool
   许可不变」在域 AC 零覆盖（无一条以它为主语）⇒ 提 option (a)：新加一条 criterion，读真实 role 面并对立项基线逐键比对（候选
   id AC-1089；AC-1088 已被 GOAL-920 提案占用）
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
