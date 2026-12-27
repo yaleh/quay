@@ -59,8 +59,13 @@ import path from "node:path";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import {
   CANONICALIZATION_VERSION,
+  DEFAULT_EXTRACTION_PROMPT_VARIANT,
   EXTRACTION_PROMPT_SCHEMA,
+  CONSERVATIVE_GRANULARITY_PROMPT_VARIANT,
+  promptSchemaForVariant,
+  selectExtractionPromptVariant,
   SECTION_EXTRACTION_MIN_CHARS,
+  type ExtractionPromptVariant,
 } from "./section-contract.ts";
 import {
   buildTaskSemanticKeys,
@@ -578,6 +583,47 @@ export function batchSectionId(index: number): string {
 }
 
 /**
+ * The SHORT user prefix of the conservative-granularity variant (task
+ * gap-model-batch-prompt-granularity). Three instructions, one line each, and nothing else:
+ *
+ *  - independent bullets/requirements stay independent CLAIMS (the base prompt lets a model merge
+ *    them into one summary-level claim, which is the measured quality gap),
+ *  - one assertion keeps its own examples/qualifiers instead of being split (the opposite failure),
+ *  - named artifacts are ENUMERATED, because the base prompt's `entities` rule only says 「names」 and
+ *    the model drops file paths/fields/test filenames it does not consider symbols.
+ *
+ * ⛔ NOT a system prompt and NOT an open-question appendix. Both were rejected as the fix: a long
+ * system instruction changes behaviour far beyond granularity and cannot be rolled back by one flag
+ * value, and an openQuestions expansion would change the PAYLOAD contract, not just the reading.
+ * The test pins the length and forbids either shape, so "the prefix grew into a system prompt" is a
+ * failing assertion rather than a review finding.
+ */
+export const CONSERVATIVE_GRANULARITY_PREFIX_LINES: readonly string[] = [
+  "Granularity rules (apply in addition to the Rules above; each is a claim, not a summary):",
+  "- Preserve separate bullets/requirements as separate claims — one bullet is one claim even when neighbouring bullets concern the same file or symbol.",
+  "- Do not split one assertion's examples/qualifiers: keep them in the claim of the assertion they qualify.",
+  "- Enumerate named file paths/symbols/fields/methods/metrics/test filenames in `entities`, each exactly as written in the section.",
+];
+
+/** How a caller selects a prompt variant for one batched call. Absent ⇒ `default`. */
+export interface BatchExtractionPromptOptions {
+  /** ⛔ Only `promptVariant` decides the TEXT. The matching cache namespace is
+   *  {@link promptSchemaForVariant} — a caller that selects a variant MUST write the answer under
+   *  that schema, or a variant answer lands on a default-prompt key (see
+   *  {@link extractionPromptSelection}, which returns both). */
+  promptVariant?: ExtractionPromptVariant;
+}
+
+/**
+ * The variant and its cache namespace IN ONE VALUE, so a caller cannot select one without the
+ * other. `flag` is the rollout flag (`undefined`/`false` ⇒ production default).
+ */
+export function extractionPromptSelection(flag?: unknown): { variant: ExtractionPromptVariant; promptSchema: string } {
+  const variant = selectExtractionPromptVariant(flag);
+  return { variant, promptSchema: promptSchemaForVariant(variant) };
+}
+
+/**
  * The prompt for ONE batched extraction call.
  *
  * Every section carries its own short `id=` header — the id the answer MUST echo, which is what
@@ -588,8 +634,20 @@ export function batchSectionId(index: number): string {
  * fit ten items in one answer — a real batch answer was truncated mid-JSON at ~3.5 KB). The cap is
  * part of the prompt contract, and `parseBatchExtractionAnswer` additionally SALVAGES every complete
  * item from a truncated answer instead of discarding the whole call.
+ *
+ * VARIANT: with no `opts.promptVariant` the returned text is byte-identical to the pre-variant
+ * prompt (the production default, and a test asserts it against a frozen baseline). The
+ * conservative variant is the SAME prompt plus {@link CONSERVATIVE_GRANULARITY_PREFIX_LINES}
+ * spliced in after `Rules:` — nothing is removed, no role/system preamble is added.
  */
-export function buildBatchExtractionPrompt(items: readonly SemanticWorkItem[]): string {
+export function buildBatchExtractionPrompt(
+  items: readonly SemanticWorkItem[],
+  opts?: BatchExtractionPromptOptions,
+): string {
+  const variant = opts?.promptVariant ?? DEFAULT_EXTRACTION_PROMPT_VARIANT;
+  // Fail-closed on a variant this builder does not implement: silently rendering the default text
+  // under a variant selection would cache a default-prompt answer under the variant's namespace.
+  promptSchemaForVariant(variant);
   const lines: string[] = [
     `You extract ${items.length} canonical section(s) of quay tasks in ONE reply. Reply with STRICT JSON only — no prose, no markdown fence.`,
     'The JSON object must have exactly one key: {"items": [...]} with ONE item per requested section.',
@@ -601,8 +659,13 @@ export function buildBatchExtractionPrompt(items: readonly SemanticWorkItem[]): 
     "- claims: each falsifiable statement the section makes (may be empty; omit items you have nothing to add for).",
     "- entities: file paths, task ids, goal ids or symbols the section names (may be empty).",
     "- openQuestions: what the section leaves undecided or unverified (may be empty).",
-    "",
   ];
+  if (variant === CONSERVATIVE_GRANULARITY_PROMPT_VARIANT) {
+    // The prefix goes immediately after the Rules block's LAST line, i.e. at the end of the rules
+    // the item shape refers to — never before them (the entity/claim keys must be defined first).
+    lines.push(...CONSERVATIVE_GRANULARITY_PREFIX_LINES);
+  }
+  lines.push("");
   for (let i = 0; i < items.length; i += 1) {
     const item = items[i];
     lines.push(`=== SECTION id=${batchSectionId(i)} task=${item.taskId} slot=${item.slot}#${item.occurrence} (begin) ===`);
