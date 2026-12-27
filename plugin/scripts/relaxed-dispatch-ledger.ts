@@ -56,6 +56,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDirectEntry } from "./gate-script-base.ts";
+// The ONE "plain record, else null" narrowing (kernel leaf, finding `asrecord-pair`, routine
+// `semantic-dedup-scan`).
+import { recordOrNull } from "../../packages/quay/src/kernel/plain-record.ts";
 import {
   NOT_EVALUATED,
   asNonEmptyString,
@@ -310,7 +313,7 @@ function collectRunStats(rawRecords: Record<string, unknown>[]): RunStats {
     // 短路 / 无 worktree / 读不出三类都没有它）。**分母在这里数**，⛔ 不是在失败分支里数——后者会把
     // 分母退化成「失败数」，于是每条 step 的失败率恒为 1（一个结构上不可能取假的量，硬规则 4）。
     const mfi = raw.mechanical_fan_in;
-    const mfiObj = mfi !== null && typeof mfi === "object" && !Array.isArray(mfi) ? (mfi as Record<string, unknown>) : null;
+    const mfiObj = recordOrNull(mfi);
     if (mfiObj !== null) fanInReached++;
     const step = mfiObj === null ? null : asNonEmptyString(mfiObj.step);
 

@@ -9,6 +9,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { git as runGit } from "./git-runner.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+import { isPlainRecord } from "../../packages/quay/src/kernel/plain-record.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────────────────────────────
 
@@ -1013,8 +1015,8 @@ export function emitVerdict(verdict: Verdict, opts: EmitOptions = {}): number {
   if (json) {
     const detail = verdict.detail;
     const base: Record<string, unknown> =
-      detail !== null && typeof detail === "object" && !Array.isArray(detail)
-        ? { ...(detail as Record<string, unknown>) }
+      isPlainRecord(detail)
+        ? { ...detail }
         : detail === undefined
           ? {}
           : { detail };

@@ -39,6 +39,8 @@ import { fileURLToPath } from "node:url";
 // gap-routine-semantic-dedup-scan-escapere-escaperegex-escaperegexp-fndefre-stemre. Re-exported so
 // this module's public surface is unchanged.
 import { escapeRegExp } from "./regex-escape.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+import { isPlainRecord } from "../../packages/quay/src/kernel/plain-record.ts";
 export { escapeRegExp };
 
 // ── 常量 ────────────────────────────────────────────────────────────────────────────────────────────────
@@ -252,7 +254,7 @@ export function scanJsonlCarrier(filePath, { landingEpoch = null, latestLandingE
   if (nonBlank === 1 && typeof soloLine === "string") {
     try {
       const o = JSON.parse(soloLine.trim());
-      singleJsonDoc = o !== null && typeof o === "object" && !Array.isArray(o);
+      singleJsonDoc = isPlainRecord(o);
     } catch { singleJsonDoc = false; }
   }
   return { ok: true, count, parseable, afterEarliest, afterLatest, singleJsonDoc };

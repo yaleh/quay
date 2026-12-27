@@ -56,6 +56,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+// `isRecord` is the local reading name; the BODY exists once, in the leaf.
+import { isPlainRecord as isRecord } from "../../packages/quay/src/kernel/plain-record.ts";
 
 /** 一个 MCP server 的声明。字段原样透传（⛔ 不发明字段——源声明的形状就是 Claude Code 认的形状）。 */
 export interface McpServerSpec {
@@ -97,10 +100,6 @@ function readJsonIfPresent(file: string): FileRead {
   } catch (e) {
     return { state: "unreadable", reason: `${file}: not valid JSON — ${e instanceof Error ? e.message : String(e)}` };
   }
-}
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
 }
 
 // ── `${CLAUDE_PLUGIN_ROOT}` 展开（⛔ `--mcp-config` 不会替我们展开插件专属变量）───────────────

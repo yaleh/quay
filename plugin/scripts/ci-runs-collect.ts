@@ -72,6 +72,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { repoRoot } from "./repo-root.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`):
+// the BODY of this guard existed at ~17 sites; it exists once now, in the leaf.
+import { isPlainRecord, recordOrNull } from "../../packages/quay/src/kernel/plain-record.ts";
 // flag (below) is now a one-line arity adapter over the shared `flagValue`; its algorithm was one of
 // the ~73 hand-written copies of the indexOf+next-arg idiom in plugin/scripts
 // (.quay/routine-findings.jsonl finding `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
@@ -198,7 +201,7 @@ export function derivePrereqProvision(logText: string): Record<string, string> {
 /** 一条 job 读数是否已经带了 prereqProvision（载体侧判「这条 run 派生过了」用的）。 */
 export function hasPrereqProvision(reading: { prereqProvision?: unknown }): boolean {
   const p = reading.prereqProvision;
-  return p !== null && typeof p === "object" && !Array.isArray(p);
+  return isPlainRecord(p);
 }
 
 // ── schedulerMs：**套件自身调度器**的墙钟（AC-281 判据读的字段）───────────────────────────────
@@ -290,11 +293,11 @@ export function deriveNotStartedCause(body: unknown): string | null {
   if (Array.isArray(body)) {
     list = asList(body);
   } else {
-    const obj = body !== null && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+    const obj = recordOrNull(body);
     list = obj === null ? [] : asList(obj.annotations);
   }
   for (const a of list) {
-    const rec = a !== null && typeof a === "object" && !Array.isArray(a) ? (a as Record<string, unknown>) : null;
+    const rec = recordOrNull(a);
     if (rec === null) continue;
     if (String(rec.annotation_level ?? "") !== "failure") continue;
     const msg = typeof rec.message === "string" ? rec.message : "";
@@ -1013,12 +1016,12 @@ function patchField(
   if (!Array.isArray(existingJobs) || !Array.isArray(incomingJobs)) return null;
   const byName = new Map<string, Record<string, unknown>>();
   for (const j of incomingJobs) {
-    const rec = j !== null && typeof j === "object" && !Array.isArray(j) ? (j as Record<string, unknown>) : null;
+    const rec = recordOrNull(j);
     if (rec && has(rec)) byName.set(String(rec.name ?? ""), rec);
   }
   let changed = false;
   const out = existingJobs.map((j) => {
-    const rec = j !== null && typeof j === "object" && !Array.isArray(j) ? (j as Record<string, unknown>) : null;
+    const rec = recordOrNull(j);
     if (!rec || has(rec)) return j;
     const src = byName.get(String(rec.name ?? ""));
     if (!src) return j;

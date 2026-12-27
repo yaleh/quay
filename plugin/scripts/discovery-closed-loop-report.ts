@@ -108,6 +108,9 @@ import path from "node:path";
 import readline from "node:readline";
 import { spawnSync } from "node:child_process";
 import { isDirectEntry, parseArgs as baseParseArgs } from "./gate-script-base.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+// `isObj` is the local reading name used by ~20 call sites; the BODY exists once, in the leaf.
+import { isPlainRecord as isObj } from "../../packages/quay/src/kernel/plain-record.ts";
 import { SCRIPT_REPO_ROOT, resolveEngineModule, readRefuterStage } from "./open-semantic-discovery-routine.ts";
 import { STOPPED_MID_ROUND, isFactOutcome, type FactOutcome } from "./driver-runtime.ts";
 import {
@@ -205,8 +208,6 @@ export type LinkName = (typeof LINK_ORDER)[number];
 
 // ── small pure helpers ────────────────────────────────────────────────────────────────────────────
 
-const isObj = (x: unknown): x is Record<string, unknown> =>
-  typeof x === "object" && x !== null && !Array.isArray(x);
 const isStr = (x: unknown, min = 0): boolean => typeof x === "string" && x.trim().length >= min;
 
 /** THE "could not read it" value. Every link uses this shape and no other. */

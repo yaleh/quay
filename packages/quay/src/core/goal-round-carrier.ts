@@ -21,6 +21,9 @@
 import fs from "node:fs";
 
 import type { GoalNextHistoryRound } from "./goal-analysis.ts";
+// The ONE "plain record, else null" narrowing (kernel leaf, finding `asrecord-pair`, routine
+// `semantic-dedup-scan`).
+import { recordOrNull } from "../kernel/plain-record.ts";
 
 /** How much of the tail to read by default. One round record measured ~0.2MB ⇒ 8MiB is ~40 rounds of
  *  headroom, and the streak threshold is 8 — the cap is honest about being a window, and a fact not
@@ -83,9 +86,7 @@ function parseRoundRecordLine(line: string): ParsedRoundRecord | null {
     (f): f is Record<string, unknown> => f !== null && typeof f === "object" && (f as Record<string, unknown>).name === "goal-next",
   ) ?? null;
   const rawValue: unknown = fact?.value;
-  const value = rawValue !== null && rawValue !== undefined && typeof rawValue === "object" && !Array.isArray(rawValue)
-    ? (rawValue as Record<string, unknown>)
-    : null;
+  const value = recordOrNull(rawValue);
   return { rec: recObj, fact, value };
 }
 

@@ -96,6 +96,9 @@ import {
   STDERR_TAIL_MAX,
 } from "./open-semantic-discovery-routine.ts";
 import { launchArgv, type Fact, type RoutineSpec } from "./driver-runtime.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+// `isPlainObject` is the local reading name; the BODY exists once, in the leaf.
+import { isPlainRecord as isPlainObject } from "../../packages/quay/src/kernel/plain-record.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap } from "./probe-routine.ts";
 
 // ── names, carriers, constants ──────────────────────────────────────────────────────────────────────
@@ -173,9 +176,6 @@ const MUTATE = Object.freeze({
   writeFileSync: fs.writeFileSync,
   mkdirSync: fs.mkdirSync,
 });
-
-const isPlainObject = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === "object" && !Array.isArray(v);
 
 // ── config ──────────────────────────────────────────────────────────────────────────────────────────
 export interface SourceProject { name: string; root: string; enabled: boolean; artifacts: readonly string[] }

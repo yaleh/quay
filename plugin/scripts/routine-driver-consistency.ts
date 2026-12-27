@@ -67,6 +67,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isDirectEntry, parseArgs } from "./gate-script-base.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+// `isRecord` is the local reading name; the BODY exists once, in the leaf.
+import { isPlainRecord as isRecord } from "../../packages/quay/src/kernel/plain-record.ts";
 import { parseTrigger } from "./routine-scheduler.ts";
 import { DRIVER_KINDS, KNOWN_KINDS, type DriverKind } from "./driver-kinds.ts";
 import {
@@ -188,9 +191,6 @@ export interface BuildOptions {
 
 // ── small structural helpers ─────────────────────────────────────────────────────────────────────
 type UnknownRecord = Record<string, unknown>;
-function isRecord(v: unknown): v is UnknownRecord {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
 function str(v: unknown): string | null {
   return typeof v === "string" ? v : null;
 }

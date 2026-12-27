@@ -74,6 +74,9 @@ import { NOT_EVALUATED, dist, type Dist, type MaybeNum } from "./duration-report
 // The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
 // `asNum` is the local reading name at ~30 call sites; the BODY exists once, in the leaf.
 import { finiteNumberOrNull as asNum } from "../../packages/quay/src/kernel/finite-number.ts";
+// The ONE "plain record, else null" narrowing (kernel leaf, finding `asrecord-pair`, routine
+// `semantic-dedup-scan`). Same placement as `asNum` above: the BODY exists once, in the leaf.
+import { recordOrNull as asRecord } from "../../packages/quay/src/kernel/plain-record.ts";
 // The ONE `__PERFILE__` parser (full-suite-runner.ts + pre-verified-round-record.ts consume the same).
 import { parsePerFileLines, type PerFileRecord } from "./measure-trend-check.ts";
 // The ONE suite-slot definition point (paths + the read-only held probe).
@@ -296,9 +299,6 @@ export function discoverSuiteLog(stateDir: string, runId: string | null): SuiteL
   return { carrier: { path: chosen, status: "present" }, logRunId: chosenRunId, runIdMatch, truncated, text, candidates };
 }
 
-function asRecord(v: unknown): Record<string, unknown> | null {
-  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
-}
 function asArray(v: unknown): unknown[] | null {
   return Array.isArray(v) ? v : null;
 }

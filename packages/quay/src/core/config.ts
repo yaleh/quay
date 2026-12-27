@@ -7,6 +7,8 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { resolvePluginRoot } from "./plugin-root.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+import { isPlainRecord } from "../kernel/plain-record.ts";
 
 export function findConfig(startDir = process.cwd()) {
   let dir = startDir;
@@ -91,9 +93,7 @@ export function resolveDocBranchName(root: string, explicit?: string): string {
   const configured = (() => {
     try {
       const parsed: unknown = YAML.parse(fs.readFileSync(path.join(root, ".quay", "config.yml"), "utf8"));
-      const loop = (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
-        ? ((parsed as Record<string, unknown>)["loop"] ?? {})
-        : {}) as Record<string, unknown>;
+      const loop = (isPlainRecord(parsed) ? (parsed["loop"] ?? {}) : {}) as Record<string, unknown>;
       return typeof loop["doc_branch"] === "string" ? (loop["doc_branch"] as string) : undefined;
     } catch {
       // An unreadable/missing config has no opinion — fall through to the convention rather than

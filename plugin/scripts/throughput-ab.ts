@@ -122,6 +122,9 @@ import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
 // null-form (`numOf`, the field reader) and the boolean predicate (`num`, this file's verdict arm).
 // ⛔ The bodies exist once, in the leaf — the local names are reading labels only.
 import { finiteNumberOrNull as numOf, isFiniteNumber as num } from "../../packages/quay/src/kernel/finite-number.ts";
+// The ONE "plain record, else null" narrowing (kernel leaf, finding `asrecord-pair`, routine
+// `semantic-dedup-scan`).
+import { recordOrNull } from "../../packages/quay/src/kernel/plain-record.ts";
 import { isDirectEntry, seededRng, parseArgs, readFrontmatter, type CliSpec } from "./gate-script-base.ts";
 // AC-983: the ONE PSI window aggregation (`samplesInWindow` / `windowMeanStall` — psi-window-join.ts is
 // its single declaration, imported by psi-failure-correlation-check.ts for the same reason). ⛔ This
@@ -2110,8 +2113,10 @@ function conclusionOf(v: unknown): "adopted" | "maintain" | null {
   return v === "adopted" || v === "maintain" ? v : null;
 }
 
+/** The `{}` default is this projection's own contract (its call sites chain `.field` on the result);
+ *  the GUARD is not — it comes from the kernel leaf (`finding asrecord-pair`). */
 function objOf(v: unknown): Record<string, any> {
-  return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, any>) : {};
+  return (recordOrNull(v) ?? {}) as Record<string, any>;
 }
 
 /**

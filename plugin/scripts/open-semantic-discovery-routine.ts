@@ -158,6 +158,8 @@ import { importEngineModuleAt, makeEngineModuleLoader, resolveEngineModuleIn, re
 import { launchArgv, readAnchorStart, STOPPED_MID_ROUND, StoppedMidRoundError, isStoppedMidRound, type AnchorStartReading, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap } from "./probe-routine.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+import { isPlainRecord } from "../../packages/quay/src/kernel/plain-record.ts";
 // The task-status transition READ SURFACE (the same reader `quay task log` publishes). ⛔ NEVER a direct
 // parse of the transition carrier FILE: its paging/cursor/epoch/coverage contract lives in the Core
 // module, and a second reader would be a second contract (case (e) pins the absence of that parse).
@@ -3597,7 +3599,7 @@ export function priorTaskLogContext(records: readonly Record<string, unknown>[])
     const cursor = asTaskLogCursor(cursorRaw);
     const offeredRaw = Array.isArray(block.offered) ? (block.offered as unknown[]) : [];
     const offeredKeys = offeredRaw
-      .map((o) => (o !== null && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, unknown>).key : null))
+      .map((o) => (isPlainRecord(o) ? o.key : null))
       .filter((k): k is string => typeof k === "string" && k.length > 0);
     return { cursor, cursorUnreadable: cursor === null && cursorRaw !== null && cursorRaw !== undefined, offeredKeys };
   }

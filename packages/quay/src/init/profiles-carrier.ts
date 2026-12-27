@@ -30,6 +30,9 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { escapeRegExp } from "../kernel/regex-escape.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+// `isPlainMapping` is the local reading name; the BODY exists once, in the leaf.
+import { isPlainRecord as isPlainMapping } from "../kernel/plain-record.ts";
 import { BATCH_JOB_PROFILE, REQUESTED_PROFILE_ROLES } from "../core/profile-roles.ts";
 import { writeFileAtomic } from "./atomic-write.ts";
 
@@ -217,10 +220,6 @@ export interface ProfilesUpgradeResult {
    * echoed the fallback would misstate which rule produced the names on disk.
    */
   projectName: string | null;
-}
-
-function isPlainMapping(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
 function profilesUpgradeRefused(raw: string, reason: string): ProfilesUpgradeResult {

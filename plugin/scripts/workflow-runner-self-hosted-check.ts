@@ -47,6 +47,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { flagValue, helpExit, isDirectEntry, emitPass, emitFail, emitNotEvaluated } from "./gate-script-base.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+import { isPlainRecord } from "../../packages/quay/src/kernel/plain-record.ts";
 
 /** The workflow directory, repo-root-relative (the ONE literal; never re-spelled downstream). */
 export const WORKFLOW_DIR_REL = ".github/workflows";
@@ -114,8 +116,8 @@ export function readWorkflowFiles(root: string): string[] {
 export function runnerLabels(runsOn: unknown): string[] {
   let labels: unknown;
   if (typeof runsOn === "string") labels = [runsOn];
-  else if (runsOn !== null && typeof runsOn === "object" && !Array.isArray(runsOn)) {
-    labels = (runsOn as Record<string, unknown>).labels;
+  else if (isPlainRecord(runsOn)) {
+    labels = runsOn.labels;
   } else labels = runsOn;
   const list = Array.isArray(labels) ? labels : [labels];
   return list.map((x) => String(x));
@@ -177,10 +179,7 @@ export function judgeWorkflowRoot(root: string, parseYaml: YamlParseFn): Workflo
         message: `${rel} does not parse as YAML (${(e as Error).message})`,
       };
     }
-    const jobs =
-      doc !== null && typeof doc === "object" && !Array.isArray(doc)
-        ? (doc as Record<string, unknown>).jobs
-        : undefined;
+    const jobs = isPlainRecord(doc) ? doc.jobs : undefined;
     if (jobs === null || typeof jobs !== "object" || Array.isArray(jobs) || Object.keys(jobs).length === 0) {
       return {
         ...base,

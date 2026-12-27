@@ -101,6 +101,8 @@ import { repoRoot as findRepoRoot } from "./repo-root.ts";
 // The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
 // `num` is only the local reading name.
 import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts";
+// The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
+import { isPlainRecord } from "../../packages/quay/src/kernel/plain-record.ts";
 // The ADR-008 phase declaration's OWN staleness (tasks/gap-adr008-phase-declaration-staleness-reading).
 // Attached to this round because this routine is already a read-only git reading that lands a
 // quality-round Fact — adding a SECOND routine/carrier for one number is the drift the task forbids.
@@ -1027,7 +1029,7 @@ export function scanContention(root: string, opts: ContentionOptions = {}): Cont
     if (line.trim() === "") continue;
     try {
       const parsed = JSON.parse(line);
-      if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) rows.push(parsed as Record<string, unknown>);
+      if (isPlainRecord(parsed)) rows.push(parsed);
       else malformed++;
     } catch {
       malformed++;
@@ -2100,8 +2102,8 @@ export function parseSubsystemEntry(raw: unknown, index: number): { spec: Subsys
       central.push({ atBaseline: c, atHead: c });
       continue;
     }
-    if (c !== null && typeof c === "object" && !Array.isArray(c)) {
-      const o = c as Record<string, unknown>;
+    if (isPlainRecord(c)) {
+      const o = c;
       const extra = Object.keys(o).filter((k) => k !== "at_baseline" && k !== "at_head");
       if (extra.length > 0) return { spec: null, error: cfgBad(`${where}.central[${j}] has unknown key(s): ${extra.join(", ")}`) };
       if (typeof o.at_baseline !== "string" || o.at_baseline === "" || typeof o.at_head !== "string" || o.at_head === "") {

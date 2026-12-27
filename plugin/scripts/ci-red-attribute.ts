@@ -41,6 +41,10 @@ import { fileURLToPath } from "node:url";
 // the ~73 hand-written copies of the indexOf+next-arg idiom in plugin/scripts
 // (.quay/routine-findings.jsonl finding `arg-parsing-helper-family`, routine `semantic-dedup-scan`).
 import { flagValue } from "./gate-script-base.ts";
+// The ONE "plain record, else null" narrowing (kernel leaf, finding `asrecord-pair`, routine
+// `semantic-dedup-scan`). `asRecord` is the local reading name this file's ~10 call sites already use;
+// the BODY exists once, in the leaf.
+import { recordOrNull as asRecord } from "../../packages/quay/src/kernel/plain-record.ts";
 
 /** 三元词表 —— `attribution` 只能取其中之一（AC-269 判据逐字读这三个值）。 */
 export const ATTRIBUTION_VOCAB = ["real-defect", "infrastructure", "known-flake"] as const;
@@ -192,10 +196,6 @@ export const JOB_NOT_STARTED_PREFIX = "infra:job-not-started:";
  */
 export function jobNeverStarted(job: { runnerName?: unknown; steps?: unknown }): boolean {
   return job.runnerName === "" && Array.isArray(job.steps) && job.steps.length === 0;
-}
-
-function asRecord(v: unknown): Record<string, unknown> | null {
-  return v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
 }
 
 function jobReadings(record: RunRecord): JobReading[] {
