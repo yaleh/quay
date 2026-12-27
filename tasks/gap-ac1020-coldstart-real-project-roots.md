@@ -171,6 +171,7 @@ If this workspace predates the role, run `quay init --profiles-only` in the work
 - restore 先做过一次 JSON 重序列化回写（同语义，exit 0），再以 `cp` **原字节**回拷复跑 ⇒ exit 0；表内用的是原字节那一跑。
 - `(a1)` 的 exit 3 是判据 `ws.length < 2` 守卫先于 real-root 计数 ⇒ 正确的「未评估」；`(a2)` 保住 2 行后由 real-root 计数给出 exit 1 —— 两条守卫各自被一次臂覆盖。
 - ⛔ 未改产品代码、⛔ 未改 `goals/AC-1020-*.md` 判据：本轮 `git diff develop...HEAD -- goals/` 为空（见 AC6）。
+- **落地轮另有一处产品代码改动**（与本 AC 的臂无关）：`coldstart-carrier-routine.ts` 的私有 `normalizeRoot` 体改用 `fs-path.ts#realpathOrResolve`；它是上一轮 suite 红的真因修复，见下面的「落地轮」小节。
 
 ### AC5（本轮实测，绿）
 同一份 AC3 载体，三条 criterion 均从 goal 记录读出：
@@ -205,6 +206,21 @@ loop:
 - L_D archguard: entities=6274 relations=9297 dependency=4389 composition=804 (scope plugin/scripts @f1459a2130c6)
 - L_G archguard: cycles=0 (class-scope edge-list, scope plugin/scripts @f1459a2130c6)
 - 该轴仍暗,理由:package-scope 模块图在 plugin/scripts 未评估（tsAnalysis.moduleGraph absent ⇒ evaluated:false，不是「无环」）；本轮该 scope 的 delta 只有 coldstart-carrier-routine.ts 一处 import 改用既有 helper，未新增模块或边类型
+
+### 落地轮（2026-12-27 续做）：suite 红 → 绿
+
+上一轮 `exited-not-landed` 的 step=suite 红是 `plugin/test/fs-path.test.mjs` 的「② position — the exact body exists only in the two shipping-boundary leaves」：它判 `plugin/scripts/coldstart-carrier-routine.ts` 是该体的**第三份**副本。
+
+- **真因（位置判定，不是关键词）**：本任务的 P2 声明面在该文件里写了一个私有 `normalizeRoot(p)`，函数体逐字是 `try { return fs.realpathSync(p); } catch { return path.resolve(p); }`；判据要求该体只存在于两个 shipping surface（`packages/quay/src/kernel/fs-path.ts`、`plugin/scripts/fs-path.ts`）。
+- **修法（⛔ 不是改测试）**：`import { realpathOrResolve } from "./fs-path.ts"`，`normalizeRoot` 改为委托它（`5 insertions(+) / 7 deletions(-)`，并去掉随之不再使用的 `node:fs` import）；未新增脚本、未改判据、未改 `plugin/test/fs-path.test.mjs`。
+- **复验读数（本轮逐字）**：
+  - `node --test plugin/test/fs-path.test.mjs` ⇒ **tests 5 / pass 5 / fail 0**（② position 臂绿）
+  - `node --test plugin/test/coldstart-carrier-routine.test.mjs` ⇒ **tests 21 / pass 21 / fail 0**（AC2 的 I / I2 / J / K 未回退）
+  - `bash scripts/test.sh --for-task gap-ac1020-coldstart-real-project-roots --allow-thin` ⇒ **exit 0**
+  - `registry-bare-filename-scan.ts --check --root <worktree>` ⇒ **exit 0**（`PASS: … 11 referenced script(s) + 1084 extra-kind ref(s); … none in dead set (after=15)`）
+  - `anti-drift-touches-check.ts --task … --merge-target develop` ⇒ **exit 0**（`3 actual file(s), all within declared Touches (5 glob(s))`）
+  - `git diff --name-only develop...HEAD`（develop = `c711f5958`）⇒ `plugin/scripts/coldstart-carrier-routine.ts`、`plugin/test/coldstart-carrier-routine.test.mjs`、`tasks/gap-ac1020-coldstart-real-project-roots.md`；`git diff develop...HEAD -- goals/` = **0 行**；`ls -A plugin/scripts | wc -l` = **519** = `git ls-tree --name-only develop:plugin/scripts | wc -l`
+- **ADR-007 记录形态修复**：上一轮的 `L_D`/`L_G` 读数被包在反引号里（`  - \`- L_D …\``），`packages/quay/src/gate/dark-axis-record.ts#classifyDarkAxisRecord` 对它返回 **MISSING**（本轮实测：`darkAxisGateCheck({body}).ok === false`，`reason` 以 `MISSING — the task body records no L_D/L_G reading` 开头），会挡住 done 翻转。本轮按可解析形态重录（读数本身不变，来源仍是 `@f1459a2130c6` 的那次 archguard 扫描），重录后实测 **RECORDED**：`L_D(line 191)=[6274,9297,4389,804]`、`L_G(line 192)=[0]`，`ok=true`。
 
 ### 历史读数（落点）
 2026-12-20 / 2026-12-22 两轮的全部原始读数（三次真跑的 `TIMEOUT` / `SCHEMA_INVALID` / `CITATION_UNKNOWN` 原文、AC4 的 (a1)(a2) 对照、DoD1 的 ads+flare-ext 重算表、旧 Blocker 的处置理由）**逐字保留**在 `git show develop:tasks/gap-ac1020-coldstart-real-project-roots.md`（本轮改写前的版本，`0bdfce598`）。本轮上面的读数已 supersede 其中「report 臂结构上不可能」的结论。
