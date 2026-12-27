@@ -214,3 +214,37 @@ $ node --no-warnings --experimental-strip-types plugin/scripts/dark-axis-record-
 - 理由：AC2 原文要求「今天 canonical 的 exit 1」，但本任务的 `depends_on`（G1/G2）已把 canonical 变成 `author==develop`、九条 achieved、六载体 `Y/Y/Y`；该时点已过。历史树保留红臂，现行 canonical 保留绿臂，两者不再混写。
 - ⛔ 未改判据、未改 `goals/`、未回退 develop；AC1/AC3/AC4 的既有绿臂不变。
 - 2026-12-27 人裁后本任务转 ready；由既有 worker 复核 AC1–AC4 并 fan-in 到 `goal/GOAL-926`（不合并到 develop）。
+
+---
+_2026-12-27T12:51:38.728Z_: ## 第三轮证据（2026-12-27 续做轮；人裁重锚后的首轮实测）
+
+**人裁（2026-12-27）已按其选择 (a) 执行**：AC2 的范围是历史树 `b9a8f4385` 的红臂，AC3 保留 `develop` 同字节树的绿臂。本轮在该定义下逐条实测，读数与裁定依据一致。
+
+**AC2（重锚定义，逐字）**
+```
+$ git -C /data/home/yale/work/quay cat-file -t b9a8f4385                ⇒ commit
+$ git show b9a8f4385:goals/AC-1033-…md | grep -m1 '^status:'           ⇒ status: draft
+  （六条逐条同为 draft：AC-1033 / AC-1037 / AC-1038 / AC-1039 / AC-1040 / AC-1041）
+$ git clone --shared /data/home/yale/work/quay /tmp/g926-hist-en2zkk
+$ git -C /tmp/g926-hist-en2zkk checkout b9a8f4385                       ⇒ tree=91cbd45b42b48db40f028c7662f41a67d0bdb6bb
+$ git -C /tmp/g926-hist-en2zkk branch goal/GOAL-926 refs/remotes/origin/goal/GOAL-926
+$ node scripts/analysis/goal926-exit-scope-reading.mjs --root /tmp/g926-hist-en2zkk   ⇒ EXIT=1
+{"root":"/tmp/g926-hist-en2zkk","exitCode":1,"exitNamedAcs":9,"inScope":3,"acReadings":[6 rows]}
+```
+stderr 首句逐字：`UNMET: 6 of 9 AC(s) named by GOAL-926 exit conditions have not left draft, so the exit condition clause is unreachable pre-merge: AC-1033 status=draft carriers=[{"p":"scripts/analysis/goal926-claim-readiness-check.mjs","inCanonicalCheckout":false,"onGoalBranch":true}] | AC-1037 … | AC-1038 … | AC-1039 … | AC-1040 … | AC-1041 …`
+六行逐条：`AC-1033` / `AC-1037` / `AC-1038` / `AC-1039` / `AC-1040` / `AC-1041`，每条 `status=draft`、`inCanonicalCheckout=false`、`onGoalBranch=true`。⇒ AC2 的四项断言全部成立。
+
+**AC1 / AC3 / AC4 本轮复核（逐字）**
+- AC1：`node --test plugin/test/goal926-exit-scope-reading.test.mjs` ⇒ `tests 7 / pass 7 / fail 0`（合并前后两跑同读数，具名负臂 `onGoalBranch-null-folded-to-false` ⇒ exit 1）。
+- AC3：克隆 `HEAD^{tree}` = `9dbe456da5e0853943a0234e6265cdc5ef5bc340` = 该轮 `develop^{tree}`、`git status --porcelain` 0 行 ⇒ **exit 0**、`exitNamedAcs 9 / inScope 9 / rows 9`、`allInScope true`、`allCarriers true`；同轮 canonical 根 ⇒ exit 0 九行表（`author` == `develop` 时测，双向 `rev-list` 0/0）；九条 `goals/` 实读全 `achieved`（9/9 ∈ {active, achieved, needs-human}）。
+- AC4：`ANTI-DRIFT OK … 2 actual file(s), all within declared Touches (9 glob(s))`（BASELINE 逐字：goal 线相对 develop `41 commit(s) behind`、`206 landed commit(s) of its own`，按 two-line base 只判本任务自己的提交）；two-line base 文件面恰 2 条（`scripts/analysis/goal926-exit-scope-reading.mjs`、`plugin/test/goal926-exit-scope-reading.test.mjs`）；本任务 delta 内 `goals/` 的 `criterion:` 计数 **0**；`goals/GOAL-926-*` delta **0**。
+
+**机械面（本轮）**
+- `git merge --no-edit develop`：与 `develop` 的两轮同步均完成；唯一代码冲突 `packages/quay/src/core/goal-store.ts` 与 `plugin/test/meta-driver.test.mjs` 是**非本任务文件**，按「取 develop」解决（解决后 `git diff develop -- <这两个文件>` 为空，与本任务写入面零交集）。
+- 真实 build 步骤：`build-dist ×2` + `sync-vendor.sh --sync-dist` ⇒ exit 0。⛔ 第一次 scoped 门以 `PREBUILT_DIST_STALE`（exit 3，NOT-EVALUATED）退出，**不计 pass**，build 后重跑。
+- `bash scripts/test.sh --for-task gap-goal926-exit-scope-canonical-root-owner --allow-thin` ⇒ **exit 0**、`tests 39 / pass 39 / fail 0`（在最终合并树上重跑一次，读数相同；无 `PREBUILT_DIST_STALE`）。
+- `registry-bare-filename-scan.ts --check` ⇒ exit 0（`none in dead set (after=15)`）。
+- `dark-axis-record-check.ts` ⇒ `DISCLAIMED`（line-start 声明仍在）。
+- `task_check` ⇒ `{"ok":true,"acTotal":4,"acChecked":4}`（AC 全勾，可翻 done）。
+- scoped-gate cache 按最终 `develop` sha 写入。
+- ⛔ 本轮未改判据、未改 `goals/`、未回退 develop、未 `--force`、未手写主检出 goal store；写入面仍只有 Touches 里的 2 个新文件（任务体本身经 ABI 追加，落在 author 并随既有 doc→develop 同步收敛）。
