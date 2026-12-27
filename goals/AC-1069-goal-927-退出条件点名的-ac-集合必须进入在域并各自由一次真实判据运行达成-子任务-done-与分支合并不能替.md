@@ -1,7 +1,7 @@
 ---
 id: AC-1069
 title: GOAL-927 退出条件点名的 AC 集合必须进入在域并各自由一次真实判据运行达成，子任务 done 与分支合并不能替代
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: node scripts/analysis/goal927-exit-closure.mjs
@@ -62,6 +62,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-27T12:55:00.830Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
