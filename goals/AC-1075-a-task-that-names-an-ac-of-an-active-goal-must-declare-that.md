@@ -3,7 +3,7 @@ id: AC-1075
 title: A task that names an AC of an ACTIVE goal must declare that AC in its
   goal_ac even when the AC is `achieved` or the task is `needs-human`, so a
   human-held carrier stops reading as 'nobody owns this AC'
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -53,6 +53,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-27T10:15:04.132Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
