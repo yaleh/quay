@@ -37,15 +37,68 @@ extract
 - statement: 修复后 `semantic-dedup-scan|asrecord-pair` 不再以同一 concept_key 复发（同 routine + concept_key 的后续记录数应为 0）
 - recorded_at: 2026-12-27T11:40:46.316Z
 
+## Disposition（处置结论）
+**修掉**（不是「已有机制在管」）。实现 commit `e2a2bd539`，单一落点
+`packages/quay/src/kernel/plain-record.ts`（kernel leaf，零 import），导出 `isPlainRecord` / `recordOrNull`；
+`recordOrNull` 经 `isPlainRecord` 实现 ⇒ guard body 在 leaf 内也只有一份。
+
+重测（硬规则 2：不引用 finding 报的数，重跑它自己的谓词）：修前同一问题在 `develop` 上有 **7 个私有声明**
+（`asRecord`×2 + `isRecord`×2 + `isPlainObject` + `isPlainMapping` + `isObj`，分布在 `plugin/scripts/` 与
+`packages/quay/src/init/` 两侧）+ **16 处同 body 内联**（`ci-runs-collect`×5、`design-evolution-readings`×2、
+`gate-script-base`、`open-semantic-discovery-routine`、`prod-data-audit`、`relaxed-dispatch-ledger`、
+`workflow-runner-self-hosted-check`×2、`core/config.ts`、`core/goal-round-carrier.ts`）⇒ 现全部收敛。
+硬规则 5b：被报的 2 个之外，另外 5 个声明与 16 处内联是在同一载体里 grep 出来的，不是只修被报的。
+
+**两处有意不并入**（理由写在 pin 测试里，不是遗漏）：
+- `packages/quay/src/primitives/session-schema.mjs#isPlainObject` —— 纯 JS 共享原语，其字节被
+  `plugin/scripts/primitives-drift-manifest.json` 的 sha256 钉住并跨仓共享；**已有机制在管**：改动即
+  `primitives-drift-check` RED。pin 测试⑥**断言这个钉仍存在**（钉没了测试就红，豁免不会悄悄变成偏好）。
+- guard 的 **truthiness 拼写**家族（`x && typeof x === "object" && !Array.isArray(x)`，约 50 处）—— 是**另一种
+  拼写**、另一个 concept（本 finding 的 kind 是 `byte-identical-body`）；未在本任务迁移，属另一条 finding 的
+  范围。前 3 例：`archguard-runner.ts:271`、`carrier-retention.ts:154`、`carrier-retention.ts:179`。
+
+**复发是否可检**（Effect Prediction 的判定器不是承诺而是产物）：
+`packages/quay/test/kernel-record-narrow.test.mjs`
+- ①a 精确 body 文本在全生产树只出现在一个文件（leaf）；
+- ①b **任何**文件都不得**声明** plain-object guard 谓词（**两种拼写都算**，参数名无关、`function` 与
+  `=>` 两种形式都算）—— 只查文本会被「改一个合取项的名字」绕过；
+- ②7 个原声明点必须**经 import 到达** leaf（① 单独也能被「删掉调用点」满足）；
+- ③/④ 行为 + 负控制（含「域投影 `? fm.goal_ac : undefined`」与「`{}` 默认契约」两种近邻**不**匹配）。
+活体负控制：把一份复本注入 `plugin/scripts/zz-probe-copy.ts` ⇒ ①a 与 ①b 同时变红，探针随后删除。
+
+## Resolution（ADR-007 暗轴记录）
+- L_D import-graph: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0（本 worktree 实跑
+  `plugin/scripts/import-graph-check.ts`：808 files / 2645 edges，exit 0）—— 新 leaf 没有引入环、没有引入
+  `packages→plugin` 反向边、kernel 边界保持。
+- L_G 该轴仍暗,理由:archguard god-package/duplicated-abstraction 读数本轮未在 worktree 上取（worker 会话无该
+  调用路径），而本改动不新增包、不新增抽象层——只是把一个已存在的 guard 收敛到 kernel leaf。
+
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `asrecord-pair`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798371646316`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `asrecord-pair`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798371646316`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/ci-red-attribute.ts`
 - `plugin/scripts/suite-evidence-report.ts`
+- `plugin/scripts/ci-runs-collect.ts`
+- `plugin/scripts/cross-project-dogfood-routine.ts`
+- `plugin/scripts/design-evolution-readings.ts`
+- `plugin/scripts/discovery-closed-loop-report.ts`
+- `plugin/scripts/gate-script-base.ts`
+- `plugin/scripts/mcp-blacklist-resolve.ts`
+- `plugin/scripts/open-semantic-discovery-routine.ts`
+- `plugin/scripts/prod-data-audit.ts`
+- `plugin/scripts/relaxed-dispatch-ledger.ts`
+- `plugin/scripts/routine-driver-consistency.ts`
+- `plugin/scripts/throughput-ab.ts`
+- `plugin/scripts/workflow-runner-self-hosted-check.ts`
+- `packages/quay/src/core/config.ts`
+- `packages/quay/src/core/goal-round-carrier.ts`
+- `packages/quay/src/init/profiles-carrier.ts`
+- `packages/quay/src/kernel/plain-record.ts`
+- `packages/quay/test/kernel-record-narrow.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-asrecord-pair.md`
