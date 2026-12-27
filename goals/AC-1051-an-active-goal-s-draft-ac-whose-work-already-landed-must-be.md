@@ -5,7 +5,7 @@ title: "An active goal's draft AC whose work already landed must be recorded as
   at must not stay invisible under draft status"
 status: active
 kind: criterion
-goal: GOAL-926
+goal: GOAL-930
 criterion: "node -e \"const
   fs=require('fs'),path=require('path'),cp=require('child_process');const
   NL=String.fromCharCode(10);let
