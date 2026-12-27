@@ -26,15 +26,32 @@ The direct-vs-Claude quality gap is primarily prompt granularity: base direct me
 
 ## Acceptance Criteria
 
-- [ ] `node --test plugin/test/semantic-extraction-prompt-granularity.test.mjs` exits 0; the conservative variant contains the short prefix and contains no long system prompt/open-question appendix.
-- [ ] The default prompt selection is unchanged until the rollout flag is enabled; selecting the conservative variant changes the prompt schema/fingerprint and a pre-change object is not a hit under the variant.
-- [ ] The test fails if the prefix is removed, if a long system instruction/openQ appendix is added, or if default selection is silently switched.
+- [x] `node --test plugin/test/semantic-extraction-prompt-granularity.test.mjs` exits 0; the conservative variant contains the short prefix and contains no long system prompt/open-question appendix.
+- [x] The default prompt selection is unchanged until the rollout flag is enabled; selecting the conservative variant changes the prompt schema/fingerprint and a pre-change object is not a hit under the variant.
+- [x] The test fails if the prefix is removed, if a long system instruction/openQ appendix is added, or if default selection is silently switched.
 
 ## DoD
 
-- [ ] The variant is available but not the production default; the default prompt selection remains current.
-- [ ] Cache invalidation applies only when the variant is selected; migration impact is stated.
-- [ ] No task-worker/fix-worker change.
+- [x] The variant is available but not the production default; the default prompt selection remains current.
+- [x] Cache invalidation applies only when the variant is selected; migration impact is stated.
+- [x] No task-worker/fix-worker change.
+
+## Migration impact
+
+The variant id is a SUFFIX of the base prompt schema
+(`quay-task-semantic-extract-prompt/v1+conservative-granularity/v1`), so:
+
+- **Variant OFF (production default, and what every caller does today):** the namespace is
+  `EXTRACTION_PROMPT_SCHEMA` unchanged and the prompt text is byte-identical to the pre-change
+  prompt — zero cached objects are invalidated, no re-extraction.
+- **Variant ON:** every extraction cached under the default namespace misses by construction, so
+  the variant path re-extracts (the intended cost of asking a different question). The batched
+  path's answers also stop being valid hits for the single-section routine, which is deliberate:
+  after the prefix is added the two paths no longer ask the same question.
+
+Nothing in this repo selects the variant: `buildBatchExtractionPrompt(items)` is called without
+`opts` at its one production call site (`semantic-warmup.ts`), and the rollout flag
+(`loop.semantic_warmup.prompt_variant`) belongs to `gap-model-batch-transport-rollout`.
 
 ## Touches
 
