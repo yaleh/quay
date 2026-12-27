@@ -40,8 +40,8 @@ Counts of claims/entities/openQuestions are not correctness. Before any direct r
 
 ## Touches
 
-- scripts/analysis/goal929-quality-judge.mjs
-- docs/analysis/goal929-quality-judge.json
+- scripts/analysis/goal929-quality-judge.mjs (new)
+- docs/analysis/goal929-quality-judge.json (new)
 - tasks/gap-model-batch-quality-judge.md
 
 ## ADR-007 暗轴记录
