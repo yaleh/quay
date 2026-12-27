@@ -72,8 +72,8 @@ extract
 活体负控制：把一份复本注入 `plugin/scripts/zz-probe-copy.ts` ⇒ ①a 与 ①b 同时变红，探针随后删除。
 
 ## Resolution（ADR-007 暗轴记录）
-- L_D import-graph: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0（本 worktree 实跑
-  `plugin/scripts/import-graph-check.ts`：808 files / 2645 edges，exit 0）—— 新 leaf 没有引入环、没有引入
+- L_D import-graph: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0（2026-12-28 续跑轮在本 worktree
+  实跑 `plugin/scripts/import-graph-check.ts`：files=812 / edges=2671，exit 0）—— 新 leaf 没有引入环、没有引入
   `packages→plugin` 反向边、kernel 边界保持。
 - L_G 该轴仍暗,理由:archguard god-package/duplicated-abstraction 读数本轮未在 worktree 上取（worker 会话无该
   调用路径），而本改动不新增包、不新增抽象层——只是把一个已存在的 guard 收敛到 kernel leaf。
@@ -85,6 +85,39 @@ extract
 ## DoD
 - [x] 上面的判据实跑通过
 - [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+
+## Evidence（2026-12-28 续跑轮：修 fan-in 静态闸）
+
+上一轮 fan-in 在 `checker-mutation-check(exit=1)` 处 fail-closed（suite 根本没开跑）。本轮读 true-cause log
+（`.quay/fan-in-suite-gap-routine-semantic-dedup-scan-asrecord-pair~wk-prod-anchor~1798397978262-c76daa.log`）
+定位到 **full-tier**（不是 change-tier，change-tier 一直是绿的）三例：
+
+1. `capability-catalog`：always-red —— 本任务的改动让 `gate-script-base.ts` 第一次 import 了
+   `../../packages/quay/src/kernel/plain-record.ts`，而该 case 的 fixture 把入口的 local import 图
+   **扁平复制**进 `plugin/scripts/`，跨包路径在 fixture 里解析失败 ⇒ 入口在 module resolution 处就死了，
+   被报成「checker always-red」，看起来像 checker 坏了。
+2. `rhythm-consumer-check`：stayed-green，同一根因（同一个扁平复制器；入口 `--json` 产 0 行 ⇒ 判据 1 空转）。
+3. `outer-tick-log-check`：always-red，**与本 delta 无关的既存缺陷** —— fixture 用 `date -u +%H:%M` 写标签，
+   而 checker 拿 `date -r "$LOG" +%H:%M`（**本地时区**）比大小；UTC+8 下 UTC 小时 > 本地小时的那 8 小时里
+   恒报 `future-label`。在 develop 的 pristine 导出上同样复现 ⇒ 不是本分支引入（但当下正把闸关着）。
+
+修法（修的是仪器，不是把闸调松）：
+- 两个 fixture 的 `copy_local_imports` 改为 **path-preserving**：按 repo-relative 位置复制、支持 `../` 跨包
+  依赖、递归且防环；仍**不**手写依赖清单（清单会腐化成下一个「fixture 缺文件」）。
+- `outer-tick-log-check` fixture 标签改用本地时间，与 checker 及真实 tick-log 行同一时区。
+
+读数（本 worktree 实跑）：
+- `bash plugin/scripts/checker-mutation-check.sh --check`（full tier）：`checkers_total: 90 /
+  checkers_with_mutation: 90 / mutations_that_stayed_green: 0 / mutations_that_always_red: 0 / uncovered: 0`
+  ⇒ `RESULT: PASS`
+- `--check-changed`（delta 只含 1 个 checker carrier `workflow-runner-self-hosted-check`）：PASS
+- `node --test packages/quay/test/kernel-record-narrow.test.mjs packages/quay/test/profiles-carrier.test.mjs`：
+  tests 15 / pass 15 / fail 0
+- 活体负控制（本轮重跑）：注入 `plugin/scripts/zz-probe-copy.ts` 复本 ⇒ ①a 与 ①b 同时 RED；删除后恢复 GREEN
+- `plugin/scripts/import-graph-check.ts`：files=812 edges=2671，valueSccs=0 typeSccs=0 reverseEdges=0
+  kernelViolations=0，exit 0
+- `git merge develop`：唯一冲突 `plugin/scripts/open-semantic-discovery-routine.ts`（两侧各加一条 import）⇒
+  语义并集，两条 import 都保留，无 unmerged path
 
 ## Touches
 - `plugin/scripts/ci-red-attribute.ts`
@@ -101,6 +134,9 @@ extract
 - `plugin/scripts/routine-driver-consistency.ts`
 - `plugin/scripts/throughput-ab.ts`
 - `plugin/scripts/workflow-runner-self-hosted-check.ts`
+- `plugin/scripts/checker-mutation-cases/capability-catalog.sh`
+- `plugin/scripts/checker-mutation-cases/rhythm-consumer-check.sh`
+- `plugin/scripts/checker-mutation-cases/outer-tick-log-check.sh`
 - `packages/quay/src/core/config.ts`
 - `packages/quay/src/core/goal-round-carrier.ts`
 - `packages/quay/src/init/profiles-carrier.ts`
@@ -115,3 +151,4 @@ extract
 
 - 未落地原因：step=suite: suite never started (0/1204 files) — static-check red — failed checkers: checker-mutation-check(exit=1) (0 tests executed) — static gate failed closed on checker-mutation-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-routine-semantic-dedup-scan-asrecord-pair~wk-prod-anchor~1798397978262-c76daa.log
 - run_id：wk-prod-anchor
+- **2026-12-28 已解除**：上面两处 fixture 缺陷 + 一处 UTC/本地时区缺陷已修，full-tier 与 change-tier 均 PASS（读数见 `## Evidence`）。
