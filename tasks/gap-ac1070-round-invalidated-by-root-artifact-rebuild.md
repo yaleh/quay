@@ -218,7 +218,7 @@ $ sha256sum plugin/vendor/quay/dist/quay.js        # 末臂之后（2026-12-27T1
 | `shipped-entry.json` `identity.build.core.sha256` | `7ff1f67fe06a…` |
 | `shipped-entry.json` `identity.build.vendorCore.sha256` | `7ff1f67fe06a…` |
 
-跑完五臂、`--bind` 之后又各核了一次（含为通过 scoped 门的 prebuilt 新鲜度而未改字节的 `touch`）：三次读数同一。
+跑完五臂与 `--bind` 之后又各核了一次（含为通过 scoped 门的 prebuilt 新鲜度而未改字节的 `touch`）：三次读数同一。
 
 **F4｜AC3：`--bind` 在同一棵树 exit 0（完整 stdout）**
 
@@ -267,13 +267,17 @@ exit=0
 
 ```
 $ grep -c 'stale-build-artifact' docs/evidence/goal927/round/README.md
-6
-$ grep -n 'stale-build-artifact\|stale-build-source\|重建.*同一次落地\|9d3a72c3' docs/evidence/goal927/round/README.md
-（新增节，节标题）157:## 产物重建的次序（求值根 prebuilt 字节与轮次的绑定，round #4 被一次重建作废后成文）
-...
+2
+$ grep -n 'stale-build-artifact\|stale-build-source' docs/evidence/goal927/round/README.md
+164:2. 违反时的具名码（⛔ 不是含糊的 red）：`stale-build-artifact:<arm>` —— 报告消费的 artifact
+165:   sha256 与求值根现有字节不等（「the run did not measure these bytes」）；`stale-build-source:<arm>`
+170:   `shipped:execution:execution-entry-mismatch`、`stale-build-artifact:shipped`、
+171:   `stale-build-source:shipped`）并 exit 1。旧字节已无受管副本（33 个现存 worktree 里零命中，
+$ grep -n '产物重建的次序' docs/evidence/goal927/round/README.md
+150:## 产物重建的次序（求值根 prebuilt 字节与轮次的绑定，round #4 被一次重建作废后成文）
 ```
 
-新增节同时写出三件事：(a) 在 criterion root 重建 `plugin/vendor/quay/dist/quay.js` 必须与「重跑整轮」同一次落地（并说明「单独重跑 shipped 一臂不是新轮」）；(b) 违反时的具名码 `stale-build-artifact:<arm>` / `stale-build-source:<arm>`；(c) 本轮触发实例的两个 digest `9d3a72c3…`（3 508 809 B）→ `7ff1f67f…`（3 515 493 B）。顺手把该文件顶部一句已过时的「本目录当前没有任何臂报告」改成条件句（本目录现在持有一轮），⛔ 未动量具与任何 expect。
+新增节（README:150..172）同时写出三件事：(a) 在 criterion root 重建 `plugin/vendor/quay/dist/quay.js` 必须与「重跑整轮」同一次落地（并说明「单独重跑 shipped 一臂不是新轮」；(b) 违反时的具名码 `stale-build-artifact:<arm>`（报告消费的 artifact 与求值根现有字节不等）/ `stale-build-source:<arm>`（`build.files` 记录的路径在盘上已是别的字节）；(c) 本轮触发实例的两个 digest `9d3a72c3…`（3 508 809 B）→ `7ff1f67f…`（3 515 493 B）及其三条具名拒绝。顺手把该文件顶部一句已过时的「本目录当前没有任何臂报告」改成条件句（本目录现在持有一轮），⛔ 未动量具与任何 expect。
 
 **F6｜AC5：候选树真实 Goal 同形求值（隔离候选环境，⛔ 不手写 ledger）**
 
