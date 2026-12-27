@@ -5,7 +5,7 @@ title: A draft GOAL that decides an ACTIVE goal must carry a durable
   of absent
 status: achieved
 kind: criterion
-goal: GOAL-926
+goal: GOAL-930
 criterion: "node -e \"const fs=require('fs'),path=require('path');const
   NL=String.fromCharCode(10);const
   D='goals';if(!fs.existsSync(D)){console.error('NOT-EVALUATED: goal store
