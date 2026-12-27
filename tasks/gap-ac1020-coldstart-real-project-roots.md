@@ -2,7 +2,7 @@
 id: gap-ac1020-coldstart-real-project-roots
 title: 生产 cold-start 载体的多 workspace 读数由入参个数派生的 kind 标签决定而非验证：让 producer
   验证真实项目根、例程可声明它们，并把 ≥2 个真实项目根跑进 warmup.workspaces[]（AC-1020）
-status: needs-human
+status: ready
 labels:
   - gap
   - defect
@@ -77,8 +77,7 @@ EXIT=1
 - [x] AC1｜**P1 验证判定可失败（producer 单测 + mutation control）**：`bash scripts/test.sh plugin/test/coldstart-warmup-carrier.test.mjs` ⇒ exit 0，输出含新臂 N/N2/N3/N4/O（= P3 的 (a)–(e)）；贴 `tests/pass/fail` 计数与逐臂名。再贴 mutation control：P1 判定恒真 ⇒ (b)(c)(d) 三臂红，随后按原字节恢复并重跑回 exit 0。〔本轮 2026-12-26 复证：18/18 绿；恒真 ⇒ 13 pass / 5 fail，红臂恰 N N2 N3 N4 O；恢复后 18/18。见 Evidence〕
 - [x] AC2｜**P2 声明面 + 接线 + freshness clause（routine 单测）**：`bash scripts/test.sh plugin/test/coldstart-carrier-routine.test.mjs` ⇒ exit 0，含四个声明臂与既有 A/A-negative/A2/B/C/D/D2/D3/D4/E/F/G/H 全绿；贴计数与逐臂名，并贴 `grep -c 'producerSha'` 改前/改后计数（改后 ≥ 改前）。〔本轮 21/21；producerSha 16 → 19。见 Evidence〕
 - [x] AC3｜**真跑端到端（worktree 根）+ AC-1020 自己的 criterion exit 0**：`node --no-warnings --experimental-strip-types plugin/scripts/coldstart-warmup-carrier.ts --run --root . --workspace <peerA> --workspace <peerB> --interval-minutes 1440` ⇒ exit 0；随后用从 `goals/AC-1020-*.md` frontmatter **读出**的 criterion 在同一 cwd 执行 ⇒ exit 0 且 stdout 的 `realRoots` 恰为两个 peer 的 name；贴载体实读的 `warmup.workspaces[]` 与两个 peer 各自的 `warmupRunId` 载体路径。〔2026-12-26 达成：archguard + plantuml-js ⇒ CLI exit 0，criterion exit 0 `{"workspaces":2,"realRoots":["supplied-1","supplied-2"]}`。见 Evidence〕
-- [ ] AC4｜**真载体可证伪（不恒真）**：把 AC3 的载体与两个 peer 的 run 载体拷进一个临时根，逐臂只改一处后跑**同一** criterion：(a) 删掉一行真实根 ⇒ exit 1 且 stderr 含 `UNMET: only 1 of`；(b) 把一行的 `kind` 改成 `generated-fixture` ⇒ exit 1；(c) 删掉 `warmup.workspaces` ⇒ exit 3 且 stderr 含 `NOT-EVALUATED: warmup.workspaces has`。还原后同一临时根 exit 0。逐臂贴 exit code 与 stderr 首句。
-  **⛔ 2026-12-26 实测后仍未勾：本 AC 的 (a) 臂与判据自身的 ≥2 行守卫矛盾** —— 删掉一行 ⇒ `NOT-EVALUATED: warmup.workspaces has 1 entries (need >=2)` **exit 3**，不是 AC 写的 exit 1；而 `warmup.workspaces` 行数恒等于 supplied 根数（=2），故 (a) 在**任何**载体上都不可能返回 exit 1，除非改 `goals/AC-1020-*.md`（禁止）。(b)/(c)/还原三臂逐字命中（见 Evidence）。需人裁定。
+- [ ] AC4｜**真载体可证伪（不恒真）**：把 AC3 的载体与两个 peer 的 run 载体拷进一个临时根，逐臂只改一处后跑**同一** criterion：(a1) **1 行载体**（删掉一行真实根）⇒ exit 3 且 stderr 含 `NOT-EVALUATED: warmup.workspaces has 1 entries` —— 判据的 ≥2 行守卫先于 real-root 计数，这是正确的「未评估」，不是「不满足」；(a2) **3 行载体（2 个真实根 + 1 个 `generated-fixture`）**，删掉一个真实根 ⇒ 剩 2 行 / 1 个真实根 ⇒ exit 1 且 stderr 含 `UNMET: only 1 of 2`；(b) 把一行的 `kind` 改成 `generated-fixture` ⇒ exit 1；(c) 删掉 `warmup.workspaces` ⇒ exit 3 且 stderr 含 `NOT-EVALUATED: warmup.workspaces has`。还原后同一临时根 exit 0。逐臂贴 exit code 与 stderr 首句。**2026-12-27 人裁定：AC4(a) 拆为 (a1)/(a2)；(b)/(c)/还原不变；worker 只跑 AC4 并勾选；⛔ 不改产品代码、⛔ 不改 goals/AC-1020 判据。**
 - [x] AC5｜**兄弟 AC 不退步**：在 AC3 的**同一份**载体上，从 `goals/AC-994-*.md`、`goals/AC-1005-*.md`、`goals/AC-1008-*.md` 各自读出 criterion 并逐条执行 ⇒ 三条都 exit 0；贴三条 exit code 与关键 stdout 片段。⛔ 若真实根排不空以致其中一条非 0：记读数并停泊 `needs-human`，⛔ 不改 `complete`/`allWorkspaces` 的定义来换绿。〔2026-12-26：三条全 exit 0。见 Evidence〕
 - [x] AC6｜**零越界改动**：`git diff --name-only develop...HEAD` 只含 `plugin/scripts/coldstart-warmup-carrier.ts`、`plugin/scripts/coldstart-carrier-routine.ts`、`plugin/test/coldstart-warmup-carrier.test.mjs`、`plugin/test/coldstart-carrier-routine.test.mjs`、`tasks/gap-ac1020-coldstart-real-project-roots.md`；`git diff develop...HEAD -- goals/` 为空；`git status --porcelain` 为空；`grep -c '^goal_ac: AC-1020'` = 1。
 
