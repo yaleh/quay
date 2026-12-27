@@ -3,7 +3,7 @@ id: gap-ac1070-round-invalidated-by-root-artifact-rebuild
 title: "AC-1070 在求值根上以 3 条具名 stale-build-* 翻红：round #4 落地 13
   分钟后求值根产物被重建（9d3a72c3 → 7ff1f67f，33 个现存 worktree 里旧字节零命中）⇒
   上游刷新产物与记录后整轮重跑并落地，把「在求值根重建即须同落地重跑整轮」写进 round/README"
-status: ready
+status: done
 labels:
   - gap
   - defect
