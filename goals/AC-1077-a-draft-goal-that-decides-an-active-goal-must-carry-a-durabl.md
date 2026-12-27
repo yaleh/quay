@@ -61,7 +61,7 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
-  - at: 2026-12-27T14:48:37.966Z
+  - at: 2026-12-27T14:43:22.051Z
     from: active
     to: achieved
     actor: goal-driver
