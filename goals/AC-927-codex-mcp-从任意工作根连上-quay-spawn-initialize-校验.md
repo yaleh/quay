@@ -27,5 +27,6 @@ fidelity:
   verdict: forced
   reason: --force override (skipped evaluability + fidelity gates)
   at: 2026-10-29T07:38:28.117Z
+timeoutMs: 60000
 phase: pre-merge
 ---

@@ -51,5 +51,6 @@ fidelity:
   verdict: not-evaluated
   reason: no judge configured
   at: 2026-10-10T06:03:59.236Z
+timeoutMs: 60000
 phase: post-merge
 ---

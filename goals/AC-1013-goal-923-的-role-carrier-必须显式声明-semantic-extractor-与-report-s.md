@@ -46,6 +46,7 @@ statusLog:
     reason: ""
 superseded-by:
   - AC-1024
+timeoutMs: 60000
 ---
 ## 判据修正（2026-12-20，创建当轮）
 

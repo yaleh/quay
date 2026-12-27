@@ -1218,8 +1218,8 @@ Usage:
 dirty semantic sections (task gap-quay-semantic-warmup-continuous-drain, GOAL-920)
 
 Usage:
-  quay semantic warmup plan    [--root <path>] [--batch-size N] [--served-model <m>] [--json]
-  quay semantic warmup start   [--root <path>] [--batch-size N] [--max-concurrency N] [--served-model <m>] [--transport <claude-code|http-anthropic>] [--json]
+  quay semantic warmup plan    [--root <path>] [--batch-size N] [--served-model <m>] [--transport <claude-code|http-anthropic>] [--prompt-variant <id>] [--json]
+  quay semantic warmup start   [--root <path>] [--batch-size N] [--max-concurrency N] [--served-model <m>] [--transport <claude-code|http-anthropic>] [--prompt-variant <id>] [--json]
   quay semantic warmup status  <runId> [--root <path>] [--json]
   quay semantic warmup pause   <runId> [--root <path>] [--json]
   quay semantic warmup resume  <runId> [--root <path>] [--json] [--detach] [--transport <claude-code|http-anthropic>]
@@ -1258,6 +1258,38 @@ Usage:
   prompt, per-item parse/validation and the single-item retry are identical on both carriers, and a
   429/timeout is a NAMED failed call (HTTP_429_RATE_LIMITED / HTTP_TIMEOUT_AFTER_<n>MS), never a
   silent backoff loop. \`resume\` inherits the carrier the run was launched with unless re-specified.
+
+  ── OPT-IN ROLLOUT CONFIG (task gap-model-batch-transport-rollout, GOAL-929 T6) ────────────────
+
+  A workspace can declare the opt-in in .quay/config.yml instead of typing a flag per invocation.
+  The carrier and the prompt are the SAME seam either way — the config is not a second code path:
+
+    loop:
+      semantic_warmup:
+        transport: claude-code | http-anthropic | http-openai
+        prompt_variant: default | conservative-granularity/v1 | conservative-granularity/v2
+        prompt_variant_judge: <path of a quality-judge report>
+
+  transport        Absent ⇒ \`claude-code\`, the PRODUCTION default (and the spawned runner argv then
+                   carries no \`--transport\` token at all, exactly as before). \`--transport\` outranks
+                   the declaration. \`http-openai\` is a DECLARED name with no carrier in this build:
+                   it is refused by name (WARMUP_TRANSPORT_NOT_IMPLEMENTED), ⛔ never aliased onto
+                   another wire format and never silently replaced by the default.
+  prompt_variant   Absent / \`default\` ⇒ the production prompt, byte-for-byte. Any other value is
+                   ENABLED ONLY BY THE QUALITY JUDGE: the report at \`prompt_variant_judge\` (default
+                   \`docs/analysis/goal929-quality-judge.json\`) must carry \`decision.verdict: pass\`
+                   AND name that exact variant as its rollout candidate — a pass is attributable to
+                   the prompt text it measured and licenses no other. An ABSENT or unreadable report
+                   keeps the production prompt and says so (\`evaluated: false\`); a FAILING one keeps
+                   it too. The \`--prompt-variant\` flag goes through the same gate (a flag is not a
+                   way around the judge) and applies to plan/start only: a run's variant and cache
+                   namespace are FROZEN in its contract at \`start\`.
+  Rollback         ONE config edit: delete the key(s) (or set transport: claude-code, prompt_variant:
+                   default). An existing run keeps the carrier/variant it was started with; start a
+                   new run. ⛔ A malformed declaration (typo, number, empty string, non-mapping
+                   section) REFUSES plan/start by name — a valid flag does not repair it — because a
+                   half-read config that quietly drains a cold workspace over the wrong carrier (or
+                   under an unjudged prompt) is the failure this surface exists to prevent.
 
   Batching: one request carries up to \`--batch-size\` (default 10 — DEFAULT_WARMUP_BATCH_SIZE) sections;
   each answer is matched and validated PER ITEM, a valid item is cached immediately, and only the

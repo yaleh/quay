@@ -1,0 +1,290 @@
+// @test-group engine
+// goal-ac-cost-calibration-check.test.mjs — AC-1087's two arms, over the PERSISTED full-history
+// carrier, plus the arm that makes the defect non-recurring: the DECAY arm.
+//
+// THE DEFECT THIS FILE PINS. AC-1087's criterion read an 8MiB ledger tail + `slice(-400)` of the
+// goal events. Measured on this repo 2026-12-27: 973,651 goal events, bound-kill events at indices
+// 375,530…969,668, window start 973,710 ⇒ the killed arm could not fire, and the criterion reported
+// `{measured:138, calibrated:true}` exit 0 while the full ledger held FOUR violations. The pass was
+// not wrong about its window; it was a pass ABOUT its window — and any violation aged out of it
+// after ~400 unrelated events, i.e. it silently oscillated between "pass" and "never measured".
+//
+// ⇒ The reading must come from `.quay/goal-ac-cost-calibration.json`, the persisted derivation of
+// the WHOLE ledger (produced in production by `openAcCostCalibration` + the sweep's append hook,
+// `packages/quay/src/core/goal-store-ledger.ts`). These tests exercise the PRODUCTION producer (⛔
+// not a hand-written JSON stub) and then the real CLI, so a "the checker is red/green" claim here is
+// a claim about the shipped pair.
+//
+// THE DECAY ARM IS THE POINT (AC3): after 500 unrelated `pass` events are appended to the same
+// fixture, the violation must STILL be reported. Any reimplementation that reads a tail / a window /
+// "the last N events" turns green here — which is exactly the regression this file exists to stop.
+// The arm also asserts the fixture's own geometry (the kill row really is outside the last 400
+// lines), so the test cannot pass vacuously on a fixture where a window would have sufficed.
+
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+import {
+  acCostCalibrationPathFor,
+  openAcCostCalibration,
+  recordAcCostEvent,
+  writeAcCostCalibration,
+} from "../../packages/quay/src/core/goal-ac-cost-calibration.ts";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, "..", "..");
+const CHECKER = path.join(REPO_ROOT, "plugin", "scripts", "goal-ac-cost-calibration-check.ts");
+
+const tmpDirs = [];
+const mkTmp = () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "goal-ac-cost-calibration-"));
+  tmpDirs.push(d);
+  return d;
+};
+after(() => {
+  for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
+});
+
+/** A scrubbed environment: the resolved bound must be the DEFAULT one for the fixtures (arm ②'s
+ *  36000ms threshold assumes it), and the re-entrancy guard must not leak in from a parent round. */
+const cleanEnv = () => {
+  const env = { ...process.env };
+  delete env.QUAY_ACCEPTANCE_TIMEOUT_MS;
+  delete env.QUAY_GOAL_ACCEPTANCE_ACTIVE;
+  return env;
+};
+
+/** One fixture goal record. `timeoutMs === null` ⇒ the field is ABSENT (⛔ never `timeoutMs: null`,
+ *  which would be a written-but-unreadable declaration — a different state than "none declared"). */
+const writeAc = (root, id, { timeoutMs = null, extra = "" } = {}) => {
+  const file = path.join(root, "goals", `${id}-fixture-record.md`);
+  const fm = ["---", `id: ${id}`, `status: achieved`, `kind: criterion`, `goal: GOAL-9001`];
+  if (timeoutMs !== null) fm.push(`timeoutMs: ${timeoutMs}`);
+  fm.push("---", "", "## Criterion", "", "fixture record for the AC-1087 cost-calibration arms", extra, "");
+  fs.mkdirSync(path.join(root, "goals"), { recursive: true });
+  fs.writeFileSync(file, fm.join("\n"));
+  return file;
+};
+
+const LEDGER_REL = path.join(".quay", "gate-events.jsonl");
+
+const appendRows = (root, rows) => {
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.appendFileSync(path.join(root, LEDGER_REL), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+};
+
+let seq = 0;
+const goalRow = ({ id, verdict, reason, durationMs, at }) => {
+  seq += 1;
+  const payload = { reason };
+  if (durationMs !== undefined) payload.durationMs = durationMs;
+  return {
+    id: `evt-${seq}`,
+    item_id: id,
+    pipeline_id: id,
+    gate: "goal",
+    actor: "goal-cli",
+    verdict,
+    timestamp: at ?? new Date(Date.UTC(2026, 0, 1, 0, 0, 0) + seq * 1000).toISOString(),
+    payload,
+  };
+};
+
+/** Produce the carrier the way PRODUCTION does: the same function the rotation's catch-up calls,
+ *  with the same declaration lookup (records on disk → declared `timeoutMs`). */
+const produceCarrier = (root) => {
+  const declared = new Map();
+  for (const name of fs.readdirSync(path.join(root, "goals"))) {
+    if (!/^AC-[0-9].*\.md$/.test(name)) continue;
+    const text = fs.readFileSync(path.join(root, "goals", name), "utf8");
+    const id = (text.match(/^id:[ \t]*(AC-[0-9]+)/m) ?? [])[1];
+    if (!id) continue;
+    const tm = (text.match(/^timeoutMs:[ \t]*([0-9]+)/m) ?? [])[1];
+    declared.set(id, tm === undefined ? null : Number(tm));
+  }
+  return openAcCostCalibration(path.join(root, "goals"), {
+    declaredTimeoutMsFor: (id) => declared.get(id) ?? null,
+  });
+};
+
+/** Run the REAL checker CLI (exit codes are the contract under test, not a library return value). */
+const runChecker = (root) => {
+  const r = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", CHECKER, "--root", root, "--json"], {
+    encoding: "utf8",
+    env: cleanEnv(),
+  });
+  let json = null;
+  try {
+    json = JSON.parse(String(r.stdout ?? ""));
+  } catch {
+    json = null;
+  }
+  return { code: r.status, stdout: String(r.stdout ?? ""), stderr: String(r.stderr ?? ""), json };
+};
+
+/** The AC-2 fixture, in the AC's own literal shape: ONE record that declares no `timeoutMs`, ONE
+ *  goal event `{gate:"goal", verdict:"not-evaluated", reason:"gate spawn error: spawn timeout after
+ *  75000ms (SIGKILL)"}`. ⛔ Deliberately carries NO `durationMs`: a kill is itself a measurement (the
+ *  bound terminated the run), and an AC whose kill rows predate `payload.durationMs` must not be
+ *  exempted — reading only duration-bearing entries would leave the OLDEST offenders unjudged, which
+ *  is this task's own defect one field down. */
+const KILL_REASON = "gate spawn error: spawn timeout after 75000ms (SIGKILL)";
+const makeKillFixture = ({ timeoutMs = null } = {}) => {
+  const root = mkTmp();
+  writeAc(root, "AC-9001", { timeoutMs });
+  appendRows(root, [goalRow({ id: "AC-9001", verdict: "not-evaluated", reason: KILL_REASON })]);
+  return root;
+};
+
+// ── AC2: the positive arm ─────────────────────────────────────────────────────────────────────────
+test("arm ① — a killed AC that declares no timeoutMs is RED and is named", () => {
+  const root = makeKillFixture();
+  const carrier = produceCarrier(root);
+  assert.equal(Object.keys(carrier.acs).length, 1, "the production producer must have folded the kill row");
+  assert.equal(carrier.acs["AC-9001"].killCount, 1);
+  assert.equal(carrier.acs["AC-9001"].maxDurationMs, null, "⛔ a kill-only row has NO duration reading (null, not 0)");
+  const r = runChecker(root);
+  assert.equal(r.code, 1, `expected exit 1 (violation), got ${r.code}; stderr=${r.stderr}`);
+  assert.ok(r.json, "the --json reading must parse");
+  assert.equal(r.json.undeclaredKill, 1);
+  assert.equal(r.json.judged, 1);
+  assert.equal(r.json.acRecords, 1);
+  assert.match(JSON.stringify(r.json.bad), /AC-9001/);
+  assert.match(JSON.stringify(r.json.bad), /declares no timeoutMs/);
+});
+
+// ── AC3: the DECAY arm — the whole reason the carrier exists ─────────────────────────────────────
+test("decay arm — 500 unrelated pass events later the violation is STILL red (no window decay)", () => {
+  const root = makeKillFixture();
+  produceCarrier(root);
+  const before = runChecker(root);
+  assert.equal(before.code, 1, "precondition: the fixture is red before the unrelated flood");
+
+  // 500 unrelated goal `pass` events — the same shape a busy store keeps appending.
+  const flood = [];
+  for (let i = 0; i < 500; i++) {
+    flood.push(goalRow({ id: `AC-${9100 + (i % 7)}`, verdict: "pass", reason: "acceptance passed (exit 0)", durationMs: 12.5 + i }));
+  }
+  appendRows(root, flood);
+  // A real round's catch-up (incremental from the carrier's resume point) + hook on later appends.
+  produceCarrier(root);
+
+  // The fixture's OWN geometry: a 400-row tail would no longer contain the kill row at all. Without
+  // this assertion the test could pass on a fixture where a bounded window happened to suffice.
+  const ledgerLines = fs.readFileSync(path.join(root, LEDGER_REL), "utf8").split("\n").filter(Boolean);
+  const tail400 = ledgerLines.slice(-400);
+  assert.equal(tail400.length, 400);
+  assert.ok(
+    !tail400.some((l) => l.includes(KILL_REASON)),
+    "fixture geometry: the kill row must be OUTSIDE the last 400 ledger lines (otherwise this arm proves nothing)",
+  );
+
+  const afterFlood = runChecker(root);
+  assert.equal(afterFlood.code, 1, `the violation must survive 500 unrelated pass events, got exit ${afterFlood.code}`);
+  assert.match(JSON.stringify(afterFlood.json.bad), /AC-9001/);
+  // And the carrier did advance — the arm is not passing because the producer stopped reading.
+  const carrier = JSON.parse(fs.readFileSync(acCostCalibrationPathFor(path.join(root, "goals")), "utf8"));
+  assert.ok(carrier.ledgerBytesScanned > 0);
+  assert.equal(carrier.acs["AC-9001"].killCount, 1);
+});
+
+// ── the append hook must agree with the rebuild (one reader, two producers) ──────────────────────
+test("append hook — the O(1) producer folds the same row to the same verdict as the rebuild", () => {
+  const root = mkTmp();
+  writeAc(root, "AC-9002");
+  // Cold carrier first (as a round's catch-up would build it), THEN the row the sweep appends.
+  const cal = produceCarrier(root);
+  const row = goalRow({ id: "AC-9002", verdict: "not-evaluated", reason: KILL_REASON, durationMs: 80001 });
+  appendRows(root, [row]);
+  recordAcCostEvent(path.join(root, "goals"), cal, { id: row.pipeline_id, timestamp: row.timestamp, verdict: row.verdict, actor: row.actor, payload: row.payload }, null);
+
+  const hooked = JSON.parse(fs.readFileSync(acCostCalibrationPathFor(path.join(root, "goals")), "utf8"));
+  assert.equal(hooked.producedBy, "goal-store:append-hook");
+  assert.equal(hooked.acs["AC-9002"].killCount, 1);
+  assert.equal(hooked.acs["AC-9002"].maxDurationMs, 80001);
+  assert.equal(runChecker(root).code, 1);
+});
+
+// ── AC4: the negative arm ────────────────────────────────────────────────────────────────────────
+test("arm ① negative — the SAME killed record with a declared timeoutMs is GREEN", () => {
+  const root = makeKillFixture({ timeoutMs: 100000 });
+  produceCarrier(root);
+  const r = runChecker(root);
+  assert.equal(r.code, 0, `a declared bound must clear arm ①, got exit ${r.code}; stderr=${r.stderr}`);
+  assert.equal(r.json.undeclaredKill, 0);
+  assert.equal(r.json.judged, 1);
+});
+
+test("arm ① negative — a kill WITH a cost reading also clears when the declared bound leaves 40% headroom", () => {
+  const root = mkTmp();
+  writeAc(root, "AC-9006", { timeoutMs: 200000 });
+  appendRows(root, [goalRow({ id: "AC-9006", verdict: "not-evaluated", reason: KILL_REASON, durationMs: 75013 })]);
+  produceCarrier(root);
+  const r = runChecker(root);
+  assert.equal(r.code, 0, `75013ms is 37% of a declared 200000ms bound, got exit ${r.code}; stderr=${r.stderr}`);
+  assert.equal(r.json.undeclaredKill, 0);
+  assert.equal(r.json.over60, 0);
+  assert.equal(r.json.measured, 1);
+});
+
+// ── AC5: the NOT-EVALUATED arm ───────────────────────────────────────────────────────────────────
+test("unmeasured arm — a missing carrier is exit 3 with CAUSE=, ⛔ never exit 0", () => {
+  const root = makeKillFixture();
+  produceCarrier(root);
+  fs.rmSync(acCostCalibrationPathFor(path.join(root, "goals")));
+  const r = runChecker(root);
+  assert.equal(r.code, 3, `a missing carrier must be NOT-EVALUATED, got exit ${r.code}`);
+  assert.match(r.stderr, /CAUSE=/);
+  assert.equal(r.json, null, "no JSON verdict can be produced without a carrier (⛔ not an empty violation list)");
+});
+
+test("unmeasured arm — a carrier with no producer provenance is exit 3 (not a calibrated store)", () => {
+  const root = makeKillFixture();
+  const cal = produceCarrier(root);
+  writeAcCostCalibration(path.join(root, "goals"), { ...cal, producedBy: "" });
+  const r = runChecker(root);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /CAUSE=carrier-producedby-missing/);
+});
+
+test("unmeasured arm — a store with nothing to judge is exit 3 (an empty denominator is not calibration)", () => {
+  const root = mkTmp();
+  writeAc(root, "AC-9003");
+  // A ledger with bytes but no reading and no kill: the carrier folds bytes (so it is a real
+  // reading of a real ledger) yet has no subject to calibrate.
+  appendRows(root, [goalRow({ id: "AC-9003", verdict: "pass", reason: "acceptance passed (exit 0)" })]);
+  const carrier = produceCarrier(root);
+  assert.ok(carrier.ledgerBytesScanned > 0, "precondition: the carrier folded real bytes");
+  const r = runChecker(root);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /CAUSE=no-judged-ac/);
+});
+
+// ── AC6: arm ② must be able to be FALSE ─────────────────────────────────────────────────────────
+test("arm ② — 40000ms against the un-declared bound (36000ms = 60%) is RED", () => {
+  const root = mkTmp();
+  writeAc(root, "AC-9004");
+  appendRows(root, [goalRow({ id: "AC-9004", verdict: "pass", reason: "acceptance passed (exit 0)", durationMs: 40000 })]);
+  produceCarrier(root);
+  const r = runChecker(root);
+  assert.equal(r.code, 1, `40000ms must exceed 60% of the default bound, got exit ${r.code}`);
+  assert.equal(r.json.over60, 1);
+  assert.match(JSON.stringify(r.json.bad), /AC-9004/);
+  assert.match(JSON.stringify(r.json.bad), /% of its own bound/);
+});
+
+test("arm ② — the SAME 40000ms record with timeoutMs 100000 is GREEN (the arm is falsifiable)", () => {
+  const root = mkTmp();
+  writeAc(root, "AC-9005", { timeoutMs: 100000 });
+  appendRows(root, [goalRow({ id: "AC-9005", verdict: "pass", reason: "acceptance passed (exit 0)", durationMs: 40000 })]);
+  produceCarrier(root);
+  const r = runChecker(root);
+  assert.equal(r.code, 0, `40000ms is 40% of a declared 100000ms bound, got exit ${r.code}`);
+  assert.equal(r.json.over60, 0);
+  assert.equal(r.json.measured, 1);
+});
