@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-tail-truncation-pair
 title: "semantic-dedup-scan: Byte-identical seven-line tail-truncation
   recorders, one exported and one private, with no format or stream helper
   module anywhere in either surface."
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
