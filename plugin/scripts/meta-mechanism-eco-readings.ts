@@ -16,7 +16,7 @@ import {
   carrierStats,
   ts,
 } from "./driver-runtime.ts";
-import { driverRoundTerminalReading, type RoundOutcome } from "./driver-carrier-readings.ts";
+import { driverRoundTerminalReading, driverScriptStaleness, type RoundOutcome } from "./driver-carrier-readings.ts";
 import { scanOngoingTakeDevelopRefusal } from "./driver-filters.ts";
 
 // ── 机制生态读数（driver 是否在跑 / 同步是否在成功）──────────────────────────────────────────────
@@ -39,6 +39,23 @@ export interface DriverReading {
    *  没有这个字段时，`carrierRecords=0` 同时覆盖「载体为空」「载体读不出」两种世界
    *  （硬规则 3b；gap-meta-collectdriverreadings）。 */
   carrierUnreadable: string[] | null;
+  /** 承载该 kind 的进程是否**在跑旧代码**（gap-meta-scriptstale）：`true` = 进程启动时刻早于它自己模块
+   *  图里最新的源码 mtime ⇒ 那次改动必然不在它内存里；`false` = 读到了两个直接量且源码不晚于启动；
+   *  `null` = 判不出（没有承载进程 / 读不到启动时刻 / 盘上没有源可推进）。
+   *
+   *  ⛔ WHY THIS FIELD EXISTS：`running`/`carrierRecords`/`staleSecs` 在「活着并且在跑新代码」与「活着但
+   *  在跑启动那一刻的旧代码」两种世界里**完全同形**——后者恰恰是常驻进程的**默认**形态（代码只在启动时
+   *  读进内存）。实测 2026-12-27：meta 连续 6 轮的产出被那个进程里的旧看门狗杀掉丢弃，而每轮读数都是
+   *  「running + 载体新鲜」。
+   *  ⛔ `null` ≠ `false`（硬规则 3b：判不出不得与「不陈旧」共用取值）。 */
+  scriptStale: boolean | null;
+  /** 判定所依据的被监视脚本绝对路径（模块图里 mtime 最大的那个）；一个都 stat 不到 ⇒ null。 */
+  scriptStaleScript: string | null;
+  /** 承载进程的启动时刻（epoch ms，`/proc` 直接量）；读不到 ⇒ null。 */
+  scriptStaleProcessStartedAt: number | null;
+  /** `scriptStale === null` 的具名成因（`no-driver-process` / `process-start-unreadable` /
+   *  `no-watched-source` / `reading-threw`）；判出结论 ⇒ null。 */
+  scriptStaleReason: string | null;
   /** 该 kind **最新一轮的终态**（gap-meta-lastroundoutcome）：跑完 / 未评估 / 失败 / 自身异常 / 被停机打断。
    *
    *  ⛔ WHY THIS FIELD EXISTS：`running`/`carrierRecords`/`staleSecs` 在「轮跑完」与「轮被看门狗
@@ -61,12 +78,15 @@ export interface DriverReading {
 export function collectDriverReadings(root: string, now: number = Date.now()): DriverReading[] {
   const out: DriverReading[] = [];
   for (const kind of KNOWN_KINDS) {
-    let a, c, t;
+    let a, c, t, s;
     try { a = aliveness(root, kind); } catch { a = null; }
     try { c = carrierStats(root, kind); } catch { c = null; }
     // 轮终态读数（gap-meta-lastroundoutcome）：读不出 ⇒ null（⛔ 不与 verified 同形，硬规则 3b）。
     // 谓词与尾部读取复用 driver-carrier-readings.ts 的同一份实现（⛔ 不在此处再写一份分类器）。
     try { t = driverRoundTerminalReading(root, kind); } catch { t = null; }
+    // 【进程在跑旧代码】（gap-meta-scriptstale）：判定对象 = aliveness 给出的 `driverPid`（收敛形态 =
+    // anchor，旧形态 = driver child）。⛔ 判不出（含 reading 自身抛错）⇒ null + 具名成因，⛔ 不落成 false。
+    try { s = driverScriptStaleness(root, kind, a === null ? null : a.driverPid); } catch { s = null; }
     const lastTs = c?.lastTs ?? null;
     const parsed = lastTs ? Date.parse(lastTs) : NaN;
     out.push({
@@ -86,6 +106,12 @@ export function collectDriverReadings(root: string, now: number = Date.now()): D
       lastRoundOutcomeCarrier: t === null ? null : t.lastRoundOutcomeCarrier,
       consecutiveFailedRounds: t === null ? null : t.consecutiveFailedRounds,
       consecutiveFailedRoundsTruncated: t === null ? false : t.consecutiveFailedRoundsTruncated,
+      // 进程在跑旧代码（gap-meta-scriptstale）：四键同源同态 —— `scriptStale=null` ⇔ `scriptStaleReason`
+      // 非 null；判出结论 ⇔ reason 为 null（⛔ 不让「判不出」带一个看起来像结论的路径/时刻）。
+      scriptStale: s === null ? null : s.scriptStale,
+      scriptStaleScript: s === null ? null : s.scriptPath,
+      scriptStaleProcessStartedAt: s === null ? null : s.processStartedAt,
+      scriptStaleReason: s === null ? "reading-threw" : s.reason,
     });
   }
   return out;
