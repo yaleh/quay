@@ -68,4 +68,5 @@ statusLog:
     actor: goal-driver
     reason: "I2: criterion pass"
 long-term: true
+timeoutMs: 60000
 ---
