@@ -1,7 +1,7 @@
 ---
 id: gap-meta-call-goal-927-ac-1072-ac-1065
 title: GOAL-927 的终局独立审计何时成立：冻结被审计路径后取一次审计，还是给审计载体开 AC-1072 的例外（或放宽 AC-1065 的陈旧绑定）
-status: needs-human
+status: done
 labels:
   - meta-human-call
   - meta-driver
