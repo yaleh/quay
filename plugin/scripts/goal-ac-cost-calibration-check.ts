@@ -42,7 +42,7 @@ import {
   GOAL_AC_COST_KILL_REASON_RE,
   acCostCalibrationPathFor,
   readAcCostCalibration,
-} from "../../packages/quay/src/core/goal-store-ledger.ts";
+} from "../../packages/quay/src/core/goal-ac-cost-calibration.ts";
 
 const USAGE = `goal-ac-cost-calibration-check — AC-1087: every goal AC's cost is calibrated against its own bound.
 

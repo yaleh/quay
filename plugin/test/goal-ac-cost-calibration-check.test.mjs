@@ -34,7 +34,7 @@ import {
   openAcCostCalibration,
   recordAcCostEvent,
   writeAcCostCalibration,
-} from "../../packages/quay/src/core/goal-store-ledger.ts";
+} from "../../packages/quay/src/core/goal-ac-cost-calibration.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");

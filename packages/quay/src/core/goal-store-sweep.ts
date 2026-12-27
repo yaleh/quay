@@ -27,7 +27,10 @@ import {
   criterionCwdFor,
   evaluationContext,
 } from "./goal-store-criterion-address.ts";
-import { AMEND_ACTOR, SWEEP_ACTOR, gateTails, openAcCostCalibration, recordAcCostEvent } from "./goal-store-ledger.ts";
+import { AMEND_ACTOR, SWEEP_ACTOR, gateTails } from "./goal-store-ledger.ts";
+// The cost-calibration carrier is its OWN module (the goal-store shape ratchet holds every
+// decomposed module under 400 lines) — the sweep is only its append-path caller.
+import { openAcCostCalibration, recordAcCostEvent } from "./goal-ac-cost-calibration.ts";
 import { GOAL_ACCEPTANCE_ACTIVE_ENV } from "./goal-store-checks.ts";
 import {
   criterionFingerprint,
