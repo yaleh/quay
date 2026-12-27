@@ -3,7 +3,7 @@ id: gap-ac1070-round-runner-rebuild-atomic-window
 title: "AC-1070 在求值根上 6 条具名拒绝翻红（5×stale-product + 1×stale-build-source：round #5
   之后两次 driver-runtime.ts 提交换了产品清单）⇒ 在 goal 线上真实 build 重生成产物记录、重跑整轮把 bind 拉回
   0，并把「整轮重跑」做成一条机械跑者（独立脚本，不动冻结矩阵/五条 --arm/量具 --self-test）"
-status: todo
+status: ready
 labels:
   - gap
   - defect
@@ -105,14 +105,20 @@ exit=1
 
 ## Touches
 
-- scripts/analysis/goal927-round-runner.mjs（新增跑者）
-- plugin/test/goal927-round-runner.test.mjs（跑者的测试文件：正控制 + 四条单轴变异，与本任务要求的跑者 `--self-test` 是同一组控制的两种载体）
-- docs/evidence/goal927/shipped-entry.json
+- scripts/analysis/goal927-round-runner.mjs (new)（新增跑者）
+- plugin/test/goal927-round-runner.test.mjs (new)（跑者的测试文件：正控制 + 四条单轴变异，与本任务要求的跑者 `--self-test` 是同一组控制的两种载体）
+- docs/evidence/goal927/shipped-entry.json (new)
 - docs/evidence/goal927/round/README.md
-- docs/evidence/goal927/round/round.json
-- docs/evidence/goal927/round/invariant.json
-- docs/evidence/goal927/round/init.json
-- docs/evidence/goal927/round/activation.json
-- docs/evidence/goal927/round/admission.json
-- docs/evidence/goal927/round/shipped.json
+- docs/evidence/goal927/round/round.json (new)
+- docs/evidence/goal927/round/invariant.json (new)
+- docs/evidence/goal927/round/init.json (new)
+- docs/evidence/goal927/round/activation.json (new)
+- docs/evidence/goal927/round/admission.json (new)
+- docs/evidence/goal927/round/shipped.json (new)
 - tasks/gap-ac1070-round-runner-rebuild-atomic-window.md
+
+<!-- `(new)` 的含义按本 store 的结构标签：**执行者的基上没有、由本任务在树里产出**，⛔ 不是「仓库里从没有过」。
+`docs/evidence/goal927/shipped-entry.json` 与 `round/*.json` 只存在于 `goal/GOAL-927`（主检出/develop 上不存在，见 §一 第二颗旁证）；
+本任务的执行基是 base 为 `goal/GOAL-927` 的 worktree，在那里这些文件是被本任务重写的既有载体。
+同款约定先例：`tasks/gap-ac1065-audit-stale-after-ac1070-bind-merge.md`（同一 goal 线上的证据文件）。 -->
+
