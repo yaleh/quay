@@ -2,7 +2,7 @@
 id: AC-1087
 title: 每个 goal AC 的判据成本都必须对它解析出的验收界标定——任意 goal（不只 GOAL-918/927）下，被闸门界杀死的 AC 若未声明
   timeoutMs、或实测跑过自己界的 60%，都必须转红
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-920
 criterion: >-
@@ -41,6 +41,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-27T22:34:06.664Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
