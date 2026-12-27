@@ -1,7 +1,7 @@
 ---
 id: gap-model-batch-token-provenance
 title: Expose transport and exact token/cache provenance in warmup/report carriers
-status: todo
+status: ready
 labels:
   - gap
   - model-batch
