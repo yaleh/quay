@@ -40,3 +40,9 @@ AC-1082..AC-1086 全部由各自 runnable criterion 达成；AC-1084 的质量 j
 ## 已采纳的 prompt 决策（2026-12-27）
 
 采用保守方案：**只用短 user prefix，不加长 system prompt；openQ 先不追加，保持默认。** 证据：mild-prefix 在 189 section 上 claims +1.1%、entities +16.7%（literal grounding 99.0%）；长 system prompt 在差异样本上 claims +123%、entities +101%，过度拆分；openQuestions 措辞高度敏感，暂不校准。
+
+## 执行顺序与当前状态（2026-12-28）
+
+- **T6 顺序说明**：AC-1086 于 2026-12-27T18:11Z 由并发 pilot 判据通过，GOAL-929 于 18:24Z 被 goal-driver 标为 achieved；rollout 任务 `gap-model-batch-transport-rollout` 当时仍是 `todo`，约 19:22Z 才 done。当前 T6 已完成、opt-in config 测试通过，**没有功能缺口**；但这是「goal 级 achieved 早于 rollout 实现完成」的过程顺序问题，后续同类 goal 应把 rollout task done 或等价的实现判据纳入 sufficiency/退出条件。
+- **T3 v2 pass**：`node scripts/analysis/goal929-quality-judge.mjs --check` 当前 exit 0，decision pass；候选 direct-conservative entityOmission **0.0966**（阈值 0.20），artifact-only 约 0.0533，claim omission 约 0.332。该 pass 是 **non-inferiority，不是等价**，rollout 必须携带此非等价说明。
+- **2026-12-28 用户授权**：本 workspace 的 `loop.semantic_warmup.transport` 默认改为 **http-anthropic**，并选择 **conservative-granularity/v2** prompt variant；代码级 `DEFAULT_WARMUP_TRANSPORT` 与 Claude Code fallback 保持不变。`.quay/config.yml` 是 gitignored 的 host-local 配置，所以该 workspace 默认是 direct，但不会被 author/develop 的代码提交携带。
