@@ -4,7 +4,7 @@ title: "The meta-review round is killed at its flat 30-minute watchdog every
   round: wire the per-round derived bound for the meta kind and record the
   round's own cost, so the bound is calibrated against measured cost instead of
   being a literal"
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
