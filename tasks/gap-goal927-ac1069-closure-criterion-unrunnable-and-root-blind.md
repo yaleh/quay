@@ -81,15 +81,6 @@ goal_ac: AC-1069
 
 用户本会话明确授权修订验收契约：旧的 fixed-fail（固定 exit 1、五条必须未达成）已过时，改为依据真实 canonical store/ledger 的三态验收；改前 shell error 对照、权威 root、ledger coverage、严格 pass.timestamp > activatedAt、真实正负控全部保留。上方 Proposal 的 2026-12-26 读数与 Needs-Human 原文均是历史记录，不是未来固定失败要求。本次未勾任何 AC，未改 AC-1069 expect 或 GOAL-927 退出条件；实际 criterion 实现仍由本任务完成。当前 needs-human 所需的人类契约决策已由本次授权解决，但不表示实现/验收已完成；本次保持 needs-human，恢复由后续独立 CAS 状态动作处理。
 
-## Blocker
-
-**2026-12-27T05:55:52.561Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：task status=ready (not done)
-- run_id：wk-prod-anchor
-- session_id：7e6154f7-5831-48ca-ab72-33bdf43268f9
-
-
 ## Evidence (2026-12-27, task worktree `gap-goal927-ac1069-closure-criterion-unrunnable-and-root-blind`)
 
 Meter: `scripts/analysis/goal927-exit-closure.mjs` (new), committed bytes sha256 `bddd38b9de31ed0b1d3d55aa1ad067b9a0ff38d3f1ae9f1eed1321dcabbeb76c`;
@@ -357,3 +348,11 @@ scripts/test.sh --for-task … --allow-thin exit 0   (43 tests · 43 pass · 0 f
 ⛔ No `expect` changed. ⛔ No GOAL-927 exit condition changed. ⛔ No AC-1052..AC-1056 record changed.
 ⛔ No AC was declared `achieved` by this task: the only store write here is AC-1069's `criterion` (via the goal
 write surface), and the AC-1069 gate event above is the gate's own reading, recorded as fact (verdict `pass`).
+
+## Blocker
+
+**2026-12-27T07:01:06.799Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=flip-done: expected status 'ready' or 'done', got "needs-human"
+- run_id：wk-prod-anchor
+- session_id：6c0e8405-e77b-42fc-b0d3-b3361b21f20e
