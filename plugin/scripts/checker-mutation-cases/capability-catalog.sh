@@ -32,7 +32,10 @@ cp "${checker_dir}/capability-catalog-declarations.json" "${workdir}/plugin/scri
 # "checker always-red?" (2026-11-08: capability-catalog.ts#deriveScripts was routed through
 # fs-walk.ts#walkFiles and this case went red with nothing wrong with the checker). Recursing over
 # the entry's own relative specifiers means the next import is copied automatically.
-# ⛔ anchored at `^\s*import` so the doc-comment examples in repo-root.ts are NOT copied as deps.
+# ⛔ anchored at `^\s*import`/`^\s*export` so the doc-comment examples in repo-root.ts are NOT copied
+# as deps. `export … from` is matched too (2026-12-28): gate-script-base.ts reaches the kernel leaf
+# through the re-export shim plugin/scripts/plain-record.ts, so an import-only walk stops one hop
+# short and this fixture's baseline phase goes ALWAYS-RED for a missing file, not a broken checker.
 # PATH-PRESERVING (2026-12-27): the copy keeps each dependency at its repo-relative location instead
 # of flattening it into plugin/scripts/. The graph crosses the package boundary — capability-catalog.ts
 # → gate-script-base.ts → `../../packages/quay/src/kernel/plain-record.ts` (the ONE plain-record
@@ -50,7 +53,7 @@ copy_local_imports() { # <repo-relative path>
     mkdir -p "${workdir}/$(dirname "${dep}")"
     cp "${repo_root}/${dep}" "${workdir}/${dep}"
     copy_local_imports "${dep}"
-  done < <(grep -E '^[[:space:]]*import .*"\.{1,2}/[^"]+"' "${repo_root}/${rel}" 2>/dev/null \
+  done < <(grep -E '^[[:space:]]*(import|export) .*"\.{1,2}/[^"]+"' "${repo_root}/${rel}" 2>/dev/null \
              | sed -E 's/^[^"]*"([^"]+)".*$/\1/')
 }
 copy_local_imports plugin/scripts/capability-catalog.ts
