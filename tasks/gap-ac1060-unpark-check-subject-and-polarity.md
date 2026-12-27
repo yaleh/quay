@@ -2,7 +2,7 @@
 id: gap-ac1060-unpark-check-subject-and-polarity
 title: AC-1060 的真实主体与极性：parking recheck 识别 `## Unpark`，且 unpark check 的 exit 0
   只能是阻塞已解除
-status: todo
+status: ready
 labels:
   - gap
   - goal926
