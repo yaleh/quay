@@ -1,7 +1,7 @@
 ---
 id: AC-1030
 title: GOAL-925 的阶段测量必须使用 worker 真正退出时刻并以 fan-in attempt 身份关联
-status: draft
+status: active
 kind: criterion
 goal: GOAL-925
 criterion: node scripts/analysis/goal925-attempt-join.mjs --check
@@ -17,4 +17,15 @@ origin: Follow-up to the GOAL-925 stage coverage audit. The current carrier uses
   also extends through fan-in; worker_exited_at is the intended worker phase
   boundary. This AC requires a read-only checker to expose corrected measurement
   semantics before further stage optimization discussion.
+activatedAt: 2026-12-27T05:26:56.043Z
+statusLog:
+  - at: 2026-12-27T05:26:56.043Z
+    from: draft
+    to: active
+    actor: goal-cli
+    reason: ""
+fidelity:
+  verdict: not-evaluated
+  reason: no judge configured
+  at: 2026-12-27T05:26:56.043Z
 ---
