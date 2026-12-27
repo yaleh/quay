@@ -37,3 +37,9 @@ statusLog:
 ## 执行顺序
 
 先完成 AC-1028 的测量契约与 AC-1029 的生产载体覆盖审计，再用连续真实任务读数建立分层基线。阶段改善建议在基线和混杂分析完成后单列，不在本 Goal 的测量任务里改生产行为。
+
+## 用户裁定与执行（2026-12-27）
+
+- 激活 GOAL-925 与 AC-1028–1032；五条判据在激活后均以各自 criterion 取得 pass。
+- 授权修复 live 比较：append-only 增长判 `extended`，不判 `diverged`，并加负臂；任务 `gap-goal925-live-comparison-growth`（status ready，`goal_ac: AC-1028`）。
+- 本 Goal 的测量阶段不改生产配置；供给侧仍是观测输入，不作为本 Goal 要提高的产出。
