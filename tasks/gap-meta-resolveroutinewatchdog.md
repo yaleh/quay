@@ -27,4 +27,6 @@ extra: {}
 
 ## Touches
 - `plugin/scripts/meta-driver.ts`
+- `plugin/scripts/quality-gate-driver.ts`
+- `plugin/test/meta-review-round-budget.test.mjs`
 - `tasks/gap-meta-resolveroutinewatchdog.md`

@@ -87,11 +87,23 @@ granularity 读数：`node --experimental-strip-types plugin/scripts/task-granul
 
 ## Acceptance Criteria
 
-- [ ] AC1｜`goal/GOAL-926` 与规范 store（`author`，及同步后的 `develop`）三处 ref 上 `git show <ref>:goals/GOAL-928-*.md | grep '^subjectGoal:'` 逐字为 `subjectGoal: GOAL-920`；两次 `goal write` 的命令、`exit code`、提交 subject、写前/写后 ref tip 全部贴出；GOAL-928 的 `status` 仍为 `draft`（⛔ 未借机翻状态）。任一 ref 缺席该字段 ⇒ exit 1。
-- [ ] AC2｜`quay goal gate AC-1077 --json` 的 `verdict` 为 `pass`、`reason` 为 `acceptance passed (exit 0)`；并把判据自己的 stdout `{"activeGoals":[…],"draftsJudged":[…]}` 逐字贴出——`draftsJudged` 必须含 GOAL-919 / GOAL-922 / **GOAL-928** 三条（⛔ 「没有可判对象」造成的假绿），并贴 `timestamp`、`payload.evaluationRoot`、`payload.treeSha`。
-- [ ] AC3｜三次负控制读数齐全：(a) 错臂 `subjectGoal=GOAL-918` ⇒ `exit 1` 且 reason 含 `matches none of the active goals its title names (GOAL-920)`；(b) 未评估臂 ⇒ `exit 3` 且含 `NOT-EVALUATED`；(c) `goals/AC-1077-*.md` 的 `criterion`+`expect` 前后 sha256 相等、`capabilityBypass: null`。三条逐条贴原文字段，⛔ 只贴结论。
-- [ ] AC4｜机制读侧两臂：同一记录集上 `draftGoalPendingAdjudications` 对 GOAL-920 写前「无条目」、写后 `{draftGoalId: GOAL-928, subjectGoal: GOAL-920}`，两条 JSON 逐字贴出；若写后已有生产 meta-driver/goal 轮，另贴该轮 `pendingAdjudication`；没有就明写「尚无生产轮读数」（⛔ 把直调读数说成生产轮读数）。`routed` 传 `null` 时须注明只走路径②。
-- [ ] AC5｜求值根的刷新形态如实记录：贴 `git -C <evaluationRoot> rev-parse HEAD` 与 `goal/GOAL-926` tip 的比对，并说明刷新是 driver 下一轮做的、还是按 driver 同一条命令手动镜像的（⛔ 手改判据 worktree 里的文件来凑绿）。
+- [x] AC1｜三处 ref 均带链接（读数时刻 `2026-12-27T13:51:03Z`）：`goal/GOAL-926 = d211ca72f`、`author = 18a7a985b`、`develop = 962508a7f`；三处 `git show <ref>:goals/GOAL-928-…md | grep -E '^(subjectGoal|status):'` 逐字为 `status: draft` + `subjectGoal: GOAL-920`（⛔ 状态未翻）。
+  写面一（判据求值那条线）：命名临时 worktree `/data/home/yale/work/quay-worktrees/gap-goal928-goalbranch`（检出 `goal/GOAL-926`，写前 tip `c48ec69be`）上跑 `node --experimental-strip-types packages/quay/bin/quay.ts goal write GOAL-928 --subject-goal GOAL-920 --actor worker:gap-goal928-draft-subject-goal-link-never-persisted --reason "draft GOAL-928 decides GOAL-920's AC-1020; the durable subjectGoal link was never persisted at creation" --root /data/home/yale/work/quay-worktrees/gap-goal928-goalbranch` ⇒ `exit 0`、提交 `d211ca72f goals: GOAL-928 field:subjectGoal by cli:1678142`、`goal/GOAL-926` `c48ec69be → d211ca72f`；写后 `git worktree remove`（分支未删、未移动）。
+  写面二（规范 store）：同一命令 `--root /data/home/yale/work/quay` ⇒ `exit 0`、提交 `f5d207251 goals: GOAL-928 field:subjectGoal by cli:1698724`、`author` `23be51482 → f5d207251`；此后既有 doc→develop 同步把同一内容带到 `develop`（本任务未自行向 develop 提交）。
+  ⚠️ 观测（不属本任务的机制改动）：以符号链接拼法 `/home/yale/...` 作 `--root` 时 CLI 报 `goal-store: commit of "GOAL-928" failed — the file was written to disk but is not on any branch's history`；trace 显示 `--show-toplevel` 回真实路径 `/data/home/yale/...` 而 `--root` 是 `/home/yale/...` 拼法 ⇒ `path.relative` 拼出仓外路径 ⇒ `git add`/`commit` 均 `fatal: … is outside repository`（exit 128）。改用同一目录的真实拼法后成功。
+- [x] AC2｜`node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1077 --json` ⇒ `"verdict": "pass"`、`"reason": "acceptance passed (exit 0)"`、`"cause": null`、`"timestamp": "2026-12-27T13:46:14.203Z"`、`payload.evaluationRoot = "/data/home/yale/work/quay-worktrees/goal-GOAL-926"`、`payload.treeSha = "4a59e0eb6ed6d9c3d54a13e2ea65acc455512a92"`（= 该树 `HEAD^{tree}` = `goal/GOAL-926^{tree}`）。
+  判据自身 stdout（在该 evaluationRoot 上直接跑同一条 criterion，`exit 0`）逐字：`{"activeGoals":["GOAL-918","GOAL-920","GOAL-926","GOAL-927","GOAL-929"],"draftsJudged":["GOAL-919","GOAL-922","GOAL-928"]}`（三条 draft 全被判过，⛔ 非「没有可判对象」的假绿）。
+  写前基线（同一命令 `--dry-run`，`2026-12-27T13:39:43.100Z`）：`"verdict": "fail"`、reason 逐字 `… GOAL-928 (title names GOAL-920) carries no subjectGoal`、`treeSha = 2198357d6a0473eaa762fda5dbdbc8bb23768d70`。
+- [x] AC3｜三条负控制（fixture 均为 `cp -a goals/ <fixture>/goals`，跑同一条 criterion，⛔ 未改判据）：
+  (a) 错臂（GOAL-928 的 `subjectGoal` 改成 `GOAL-918`，形状合格但不等同标题点名的 active goal）⇒ `exit 1`，stderr 逐字：`UNMET: 1 of 3 draft GOAL(s) deciding an ACTIVE goal carry no durable subjectGoal link, so the handler axis cannot report them as parked and the same escalation is filed again: GOAL-928 subjectGoal=GOAL-918 matches none of the active goals its title names (GOAL-920)`；
+  (b) 未评估臂（删掉 GOAL-919/922/928 三条 draft）⇒ `exit 3`，stderr 逐字：`NOT-EVALUATED: no draft GOAL names an active goal id in its title, so nothing could be judged`；
+  (c) 未改判据：`goals/AC-1077-a-draft-goal-that-decides-an-active-goal-must-carry-a-durabl.md` 的 sha256 = `c7d71ac5a00e6b8cd411b4311d03491825025681fcd6a20e7742efe41d6c5c5d`，与写前 commit `c48ec69be` 的同文件逐字节相等（`git diff c48ec69be -- goals/AC-1077-*.md` 空输出）；gate 读数 `"capabilityBypass": null`。
+- [x] AC4｜直调两臂（记录集经 `quay goal list --json --no-evidence --root <tree>` 取得，⛔ 未手搓；`routedDecisions = null` ⇒ **只走路径②**，按函数文档此形态下的「无条目」不等于「查过没有待裁」）：
+  写前（树 `c48ec69be`，472 条记录）逐字：`{"goal":"GOAL-920","evaluatedWith":"routedDecisions=null (path ② only)","entriesForGoal":[],"allEntries":[{"subjectGoal":"GOAL-918","draftGoalId":"GOAL-922","routedAt":null}]}`；
+  写后（当前 store，473 条，多出的一条是 AC-1087）逐字：`{"goal":"GOAL-920","evaluatedWith":"routedDecisions=null (path ② only)","entriesForGoal":[{"subjectGoal":"GOAL-920","draftGoalId":"GOAL-928","routedAt":null}],"allEntries":[{"subjectGoal":"GOAL-918","draftGoalId":"GOAL-922","routedAt":null},{"subjectGoal":"GOAL-920","draftGoalId":"GOAL-928","routedAt":null}]}`。
+  生产轮读数：**尚无生产轮读数**——写后最近一条 meta 轮（`.quay/meta-driver-round.jsonl` ts `2026-12-27T13:45:45.883Z`）里没有 `pendingAdjudication` / `AC-1020` 字段；`.quay/meta-driver-readings.json` 仍是写前那份（mtime 21:15+0800 = 13:15Z），其中 `divergences[AC-1020].handler = {"kind":"none","state":"absent"}`、`repeatCount: 7`（= 写前的「无待裁项」一侧）。⇒ 上面的直调读数不得当作生产轮读数。
+- [x] AC5｜`git -C /data/home/yale/work/quay-worktrees/goal-GOAL-926 rev-parse HEAD` = `d211ca72f191f46420a0f4c5b36920c60f175753` == `git rev-parse goal/GOAL-926` = `d211ca72f`；该树 `HEAD^{tree}` = `4a59e0eb6ed6d9c3d54a13e2ea65acc455512a92`，与 gate `payload.treeSha` 一致。
+  刷新形态 = **goal driver 自己刷的，不是手动镜像**：该树 reflog 首行 `d211ca72f HEAD@{2026-12-27 21:42:23 +0800}: checkout: moving from c48ec69bea31118c44d2bde86000ca8a0393f990 to d211ca72f191f46420a0f4c5b36920c60f175753`；本任务在该树上未执行任何 `checkout`、未写任何文件（唯一写面是 goal-store 的 commit 与 `--root` 指向别处的 fixture）。写前该树停在 `c48ec69be`（`.quay/goal-round.jsonl` 末条 ts `2026-12-27T13:41:08.219Z` 的 `criterionWorktrees` GOAL-926 行 = `{"state":"current","headSha":"c48ec69bea31118c44d2bde86000ca8a0393f990"}`），该命令在仓库里只有 `goal-driver.ts::ensureGoalCriterionWorktree` 一个调用点。
 
 ## Definition of Done
 
@@ -103,4 +115,4 @@ granularity 读数：`node --experimental-strip-types plugin/scripts/task-granul
 - goals/GOAL-928-goal-920-的冷启动-多-workspace-退出证据以真实项目根为准-还是以夹具协议证据为准.md
 - tasks/gap-goal928-draft-subject-goal-link-never-persisted.md
 
-- ADR-007 暗轴记录 — 该轴仍暗，理由：本任务只写 goal store 的一个 frontmatter 字段并读回判据，不改 `packages/`/`plugin/` 的 import 边或包结构，L_D/L_G 无新结构读数可测。
+- L_G：该轴仍暗,理由:本任务只写 goal store 的一个 frontmatter 字段并读回判据，不改 `packages/`/`plugin/` 的 import 边或包结构，L_D/L_G 无新结构读数可测。
