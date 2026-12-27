@@ -101,9 +101,17 @@ extract
    而 checker 拿 `date -r "$LOG" +%H:%M`（**本地时区**）比大小；UTC+8 下 UTC 小时 > 本地小时的那 8 小时里
    恒报 `future-label`。在 develop 的 pristine 导出上同样复现 ⇒ 不是本分支引入（但当下正把闸关着）。
 
-修法（修的是仪器，不是把闸调松）：
-- 两个 fixture 的 `copy_local_imports` 改为 **path-preserving**：按 repo-relative 位置复制、支持 `../` 跨包
-  依赖、递归且防环；仍**不**手写依赖清单（清单会腐化成下一个「fixture 缺文件」）。
+同一根因的**第四处**是 scoped 门里的测试 fixture，不是 mutation case：
+`plugin/test/capability-catalog.test.mjs` 的 `sharedBaseline()` 只复制 `plugin/scripts/`，于是
+`gate-script-base.ts` 的跨包 import 在 `cap-cat-*` 临时树里同样解析失败，**6 个测试**红（`archive/** exclusion`、
+AC1c、AC5 no-command-substitution、AC3、① entry gate ×2），报的却是「catalog 退出非零」。
+
+修法（修的是仪器/fixture，不是把闸调松）：
+- 两个 mutation case 的 `copy_local_imports` 改为 **path-preserving**：按 repo-relative 位置复制、支持 `../`
+  跨包依赖、递归且防环；仍**不**手写依赖清单（清单会腐化成下一个「fixture 缺文件」）。
+- `capability-catalog.test.mjs` 的 fixture 增加 `copyCrossTreeDeps`：把被复制脚本**自己**的 relative import
+  里解析到 `plugin/scripts/` 之外的部分按同一 repo-relative 位置补进 fixture（`sharedBaseline` 落盘、
+  `materializeScripts` 用 hard link 带进每个测试树），同样是递归/防环/无手写清单。
 - `outer-tick-log-check` fixture 标签改用本地时间，与 checker 及真实 tick-log 行同一时区。
 
 读数（本 worktree 实跑）：
@@ -111,6 +119,7 @@ extract
   checkers_with_mutation: 90 / mutations_that_stayed_green: 0 / mutations_that_always_red: 0 / uncovered: 0`
   ⇒ `RESULT: PASS`
 - `--check-changed`（delta 只含 1 个 checker carrier `workflow-runner-self-hosted-check`）：PASS
+- `node --test plugin/test/capability-catalog.test.mjs`：tests 18 / pass 18 / fail 0
 - `node --test packages/quay/test/kernel-record-narrow.test.mjs packages/quay/test/profiles-carrier.test.mjs`：
   tests 15 / pass 15 / fail 0
 - 活体负控制（本轮重跑）：注入 `plugin/scripts/zz-probe-copy.ts` 复本 ⇒ ①a 与 ①b 同时 RED；删除后恢复 GREEN
@@ -137,6 +146,7 @@ extract
 - `plugin/scripts/checker-mutation-cases/capability-catalog.sh`
 - `plugin/scripts/checker-mutation-cases/rhythm-consumer-check.sh`
 - `plugin/scripts/checker-mutation-cases/outer-tick-log-check.sh`
+- `plugin/test/capability-catalog.test.mjs`
 - `packages/quay/src/core/config.ts`
 - `packages/quay/src/core/goal-round-carrier.ts`
 - `packages/quay/src/init/profiles-carrier.ts`
@@ -151,4 +161,4 @@ extract
 
 - 未落地原因：step=suite: suite never started (0/1204 files) — static-check red — failed checkers: checker-mutation-check(exit=1) (0 tests executed) — static gate failed closed on checker-mutation-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-routine-semantic-dedup-scan-asrecord-pair~wk-prod-anchor~1798397978262-c76daa.log
 - run_id：wk-prod-anchor
-- **2026-12-28 已解除**：上面两处 fixture 缺陷 + 一处 UTC/本地时区缺陷已修，full-tier 与 change-tier 均 PASS（读数见 `## Evidence`）。
+- **2026-12-28 已解除**：两处 mutation-case fixture 缺陷 + 一处 UTC/本地时区缺陷 + 一处测试 fixture 缺陷已修，full-tier / change-tier mutation check 与 scoped 门均 PASS（读数见 `## Evidence`）。
