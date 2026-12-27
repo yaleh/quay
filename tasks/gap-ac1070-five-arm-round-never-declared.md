@@ -284,14 +284,6 @@ scripts/test.sh --for-task gap-ac1070-five-arm-round-never-declared --allow-thin
 - 诊断（非交付证据）：临时把 `:1846` 改成单行 `implementationIdentity("packages/quay/src/core/branch-model.ts")` 后五臂重跑 ⇒ `--bind` PASS、`--self-test` 95/95；该临时改动已 `git checkout --` 还原，产物只留 `/tmp/ac1070-fix-diag/`，⛔ 未提交。该一行改法**不是**本次授权方案（授权方案是分层身份，见下节）。
 - 当时为何不落那条修正：AC4 的 diff 集恰为六条（七条含任务文件），修正一旦进本任务提交即多出量具文件 ⇒ AC4 红，且执行者不得自行放宽判据。
 
-## Blocker
-
-**2026-12-26T15:29:11.317Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 3/5，剩余未勾 2）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：86ece578-3180-4aba-9d53-6b2ecaaebc32
-
 ## Human-authorized revision — 2026-12-27
 
 用户本会话明确授权修订收尾契约并另立量具修复任务。旧停车的人类决策已解决：由独立 meter implementation 任务负责共同 productIdentity 与逐臂 executionIdentity 分层、获准经 Goal ABI 修改 AC-1070 expect；本 evidence production 任务仍不得改量具/expect，顶层 depends_on=`gap-goal927-cross-arm-product-identity`，待其修复后才真实重新生成完整五臂与 round.json。相同 goal_ac=AC-1070 是独立实现/证据分工，不是重复立案；未创建 same-round-evidence-refresh 任务。
