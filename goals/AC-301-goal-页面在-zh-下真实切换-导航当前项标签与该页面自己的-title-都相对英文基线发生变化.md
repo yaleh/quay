@@ -77,8 +77,9 @@ criterion: >-
   # to verdict "not-evaluated" / cause "declared" (NOT_RUNNABLE_EXIT_CODES
   carries only 126/127, so 3 is not a
 
-  # runner-failure code), and which packages/quay/src/core/goal-store-rotation.ts states
-  verbatim as this repo's convention
+  # runner-failure code), and which
+  packages/quay/src/core/goal-store-rotation.ts states verbatim as this repo's
+  convention
 
   # ("NOT-EVALUATED: carrier absent"). Reporting those four branches with exit 1
   instead made every carrier absence
@@ -308,4 +309,5 @@ fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2026-09-17T16:16:40.065Z
+timeoutMs: 60000
 ---
