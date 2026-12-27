@@ -84,11 +84,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { extractCanonical, LAYERS } from "./outer-anchor-check.ts";
 import { parseArgs as baseParseArgs, isDirectEntry } from "./gate-script-base.ts";
+import { sha256OfString } from "./sha256.ts";
 
 export const EXIT_OK = 0;
 export const EXIT_VIOLATED = 1;
@@ -162,10 +162,13 @@ export interface Registry {
   layers: Record<string, RegistryRecord>;
 }
 
-/** sha256 hex（UTF-8 字节；判据④ 与注册表 promptSha256 比对）。 */
-export function sha256Hex(s: string): string {
-  return crypto.createHash("sha256").update(Buffer.from(s, "utf8")).digest("hex");
-}
+/** sha256 hex（UTF-8 字节；判据④ 与注册表 promptSha256 比对）。
+ *
+ *  SINGLE HOME: the body moved to `./sha256.ts` (routine `architecture-analysis` finding
+ *  `sha256-hex-wrapper-five-live-copies-outside-the-declared-leaf`) — this module keeps the NAME its
+ *  callers/test import, as an alias of the leaf's `sha256OfString`. The digest is unchanged:
+ *  `update(Buffer.from(s, "utf8"))` and `update(s, "utf8")` agree for every string. */
+export const sha256Hex: (s: string) => string = sha256OfString;
 
 /** 解析一层 loop-registry.txt（key=value 行）为 RegistryRecord。缺 cronId ⇒ null。 */
 export function parseRegistryText(text: string): RegistryRecord | null {

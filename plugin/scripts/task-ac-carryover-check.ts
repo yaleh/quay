@@ -64,7 +64,16 @@ import { fileURLToPath } from "node:url";
 import { extractSection, countAcCheckboxes } from "./task-schema.ts";
 import { isDirectEntry, parseArgs } from "./gate-script-base.ts";
 import { recordNoBlockLedger } from "./task-contract-check.ts";
-import { readRatchetBaseline, writeRatchetBaseline } from "./ratchet-baseline.ts";
+import {
+  RATCHET_RESOLVED_LABEL,
+  diffRatchetBaseline,
+  formatRatchetTerm,
+  ratchetNewEntriesLabel,
+  ratchetReportRow,
+  ratchetWriteRequested,
+  readRatchetBaseline,
+  writeRatchetBaseline,
+} from "./ratchet-baseline.ts";
 import { TASK_STATUS } from "./task-status.ts";
 
 
@@ -310,9 +319,10 @@ export function formatTextReport(scan, { baselineCount, newOnes = [], growth = f
   if (baselineCount !== null) {
     // --no-block wording avoids the full-suite-runner's `/new since baseline:\s*[1-9]\d*/` static-check
     // failure marker — a non-blocking run must never flip the verification round red.
-    out += noBlock
-      ? `ratchet ceiling: ${baselineCount}; recorded (non-blocking): ${newOnes.length}${newOnes.length ? ` (${newOnes.join(", ")})` : ""}\n`
-      : `ratchet ceiling: ${baselineCount}; new since baseline: ${newOnes.length}${newOnes.length ? ` (${newOnes.join(", ")})` : ""}\n`;
+    // The count+list rendering and the two labels are ratchet-baseline.ts's `formatRatchetTerm` /
+    // `ratchetNewEntriesLabel` (this file carried its own copy of both; `resolved` is printed on its
+    // own line by runCli, so only the new-entry term is rendered here).
+    out += `ratchet ceiling: ${baselineCount}; ${formatRatchetTerm(ratchetNewEntriesLabel(noBlock), newOnes)}\n`;
   }
   if (subset) out += "subset scan (<task-file> args) — ratchet comparison skipped (it is only meaningful over the full store)\n";
   if (growth) out += "ratchet BREACH: a new unowned AC appeared that is not baselined — a done task closed with uncarried ACs\n";
@@ -368,13 +378,17 @@ export function runCli(argv) {
   // Single-source: the unowned-AC set comes from collectUnownedAcs (also used by the ledger reader),
   // ⛔ not from a second inline copy that could drift.
   const { entries: currentEntries } = collectUnownedAcs(wsRoot, { filePaths: subset ? scanFiles : null });
-  const { baseline, baselineCount } = readBaseline(wsRoot);
-  const firstBaseline = baselineCount === null;
-  const newOnes = currentEntries.filter((e) => !baseline.has(e));
-  const resolved = !subset && baseline.size > 0 ? [...baseline].filter((e) => !currentEntries.includes(e)).sort() : [];
+  const ratchetFile = readBaseline(wsRoot);
+  const { baselineCount } = ratchetFile;
+  // The delta (new / resolved / growth) is ratchet-baseline.ts's `diffRatchetBaseline` — the four
+  // formulas THIS body, task-contract-check.ts's and threshold-scope-check.ts's each re-derived
+  // (.quay/routine-findings.jsonl finding `ratchet-runcli-dup`, routine `semantic-dedup-scan`,
+  // runId `semantic-dedup-scan-1798285183206`, verdict real-duplication). The axes are this
+  // consumer's own flags.
   // --no-block (option ①): a NEW unowned AC is RECORDED (grow-only ledger) but never blocks — task-file
   // syntax must not stop the product-verification round.
-  const growth = !noBlock && !subset && !firstBaseline && newOnes.length > 0 && !allowGrowth && !resetBaseline;
+  const delta = diffRatchetBaseline(currentEntries, ratchetFile, { subset, noBlock, allowGrowth, reset: resetBaseline });
+  const { newOnes, resolved, growth } = delta;
 
   // Grow-only ledger write (best-effort — a ledger I/O failure must never turn a deliberately
   // non-blocking check red).
@@ -386,13 +400,14 @@ export function runCli(argv) {
 
   let writeOutcome = null;
   // --no-block never mutates the shrink-only baseline (the grow-only ledger is the accounting).
-  if (writeRatchetFlag && !growth && !subset && !noBlock) {
+  // The precondition itself is ratchet-baseline.ts's `ratchetWriteRequested` (one definition).
+  if (ratchetWriteRequested(writeRatchetFlag, delta, { subset, noBlock })) {
     writeOutcome = writeBaseline(wsRoot, currentEntries, { reset: resetBaseline });
     if (!writeOutcome.ok) {
       const report = {
         workspaceRoot: wsRoot, subset, scanned: scan.scanned, unowned: currentEntries.length,
         blocked: scan.blocked, carries: scan.carries, staleCarries: scan.staleCarries, unnamed: scan.unnamed,
-        ratchet: { baselineCount, currentCount: currentEntries.length, newViolations: newOnes, resolved, growth: true, writeOutcome },
+        ratchet: { ...ratchetReportRow(baselineCount, currentEntries.length, { ...delta, growth: true }), writeOutcome },
       };
       if (json) console.log(JSON.stringify(report, null, 2));
       else process.stdout.write(formatTextReport(scan, { baselineCount, newOnes, growth: true, subset }));
@@ -400,13 +415,13 @@ export function runCli(argv) {
     }
   }
 
-  const ratchet = { baselineCount, currentCount: currentEntries.length, newViolations: newOnes, resolved, growth, writeOutcome, ...(noBlock ? { ledger } : {}) };
+  const ratchet = { ...ratchetReportRow(baselineCount, currentEntries.length, delta), writeOutcome, ...(noBlock ? { ledger } : {}) };
   if (json) {
     process.stdout.write(formatJsonReport(scan, ratchet, wsRoot, subset));
   } else {
     process.stdout.write(formatTextReport(scan, { baselineCount, newOnes, growth, subset, noBlock }));
     if (resolved.length > 0) {
-      process.stdout.write(`resolved: ${resolved.length}${resolved.length ? ` (${resolved.join(", ")})` : ""}\n`);
+      process.stdout.write(`${formatRatchetTerm(RATCHET_RESOLVED_LABEL, resolved)}\n`);
     }
   }
   // growth is already forced false under --no-block (the ledger is the accounting, never the gate).

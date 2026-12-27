@@ -31,7 +31,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execSync } from "node:child_process";
-import { createSelftest, parseJsonArg, git, gitLastCommitForPath, deriveBaseCommit, serializeSortedJson, printJsonCompact } from "./gate-script-base.ts";
+import { createSelftest, parseJsonArg, git, gitLastCommitForPath, deriveBaseCommit, serializeSortedJson, printJsonCompact, codedError } from "./gate-script-base.ts";
 import { sha256OfBuffer } from "./sha256.ts";
 
 // ── Types ───────────────────────────────────────────────────────────────────────────────────────────
@@ -79,13 +79,10 @@ export interface RunIdentity {
   materialInputHashes: Record<string, string>;
 }
 
-// ── Error helper (prepares an Error with a structured `code`) ───────────────────────────────────────
-
-function identityError(code: string, message: string): Error & { code: string } {
-  const err = new Error(message) as Error & { code: string };
-  err.code = code;
-  return err;
-}
+// ── Error helper — the shared `codedError` from gate-script-base.ts ─────────────────────────────────
+// (this file's private copy `identityError` was byte-identical to stage-receipt.ts's `receiptError`;
+// both removed — routine `semantic-dedup-scan`, finding `identityerror-receipterror`, runId
+// `semantic-dedup-scan-1798285183206`)
 
 // ── sha256 helpers ──────────────────────────────────────────────────────────────────────────────────
 // (the body lives ONCE, in ./sha256.ts — semantic-dedup-scan finding `B1`, runId
@@ -99,9 +96,10 @@ function identityError(code: string, message: string): Error & { code: string } 
 //
 // `deriveBaseCommit(cwd, makeError)` now lives there too (routine `semantic-dedup-scan`, finding
 // `derivebasecommit-pair`, runId `semantic-dedup-scan-1797167444623`): this file's private eight-line
-// copy was byte-identical to stage-receipt.ts's, differing only in the error constructor. The caller
-// keeps its OWN error type by passing `identityError` — so code `base-commit-unresolved` and its
-// `.code`-carrying Error are unchanged.
+// copy was byte-identical to stage-receipt.ts's, differing only in the error constructor — and those
+// two constructors were byte-identical too, now the shared `codedError` (finding
+// `identityerror-receipterror`). Passing it keeps code `base-commit-unresolved` and its
+// `.code`-carrying Error unchanged.
 
 // ── DD6 mirror derivation (`.claude/workflows/` ↔ `plugin/workflows/`) ─────────────────────────────
 
@@ -122,13 +120,13 @@ export function mintRunIdentity(input: MintRunIdentityInput): RunIdentity {
   // ── DD2 — env-read session, fail-closed, never caller-asserted ──────────────────────────────────
   const envSessionId = process.env.CLAUDE_CODE_SESSION_ID;
   if (!envSessionId) {
-    throw identityError(
+    throw codedError(
       "missing-session-id",
       "CLAUDE_CODE_SESSION_ID is not set in this process environment — the RunIdentity cannot be minted without the harness session id"
     );
   }
   if (input.sessionId != null && input.sessionId !== envSessionId) {
-    throw identityError(
+    throw codedError(
       "session-id-conflict",
       `caller-supplied sessionId "${input.sessionId}" conflicts with env CLAUDE_CODE_SESSION_ID — the session half of runId is never caller-asserted`
     );
@@ -137,54 +135,54 @@ export function mintRunIdentity(input: MintRunIdentityInput): RunIdentity {
 
   // ── required input field validation ─────────────────────────────────────────────────────────────
   if (typeof input.candidateId !== "string" || input.candidateId.trim() === "") {
-    throw identityError("invalid-candidate-id", "candidateId must be a non-empty string");
+    throw codedError("invalid-candidate-id", "candidateId must be a non-empty string");
   }
   if (typeof input.workflowSourcePath !== "string" || input.workflowSourcePath.trim() === "") {
-    throw identityError("invalid-workflow-source-path", "workflowSourcePath must be a non-empty string");
+    throw codedError("invalid-workflow-source-path", "workflowSourcePath must be a non-empty string");
   }
   if (path.isAbsolute(input.workflowSourcePath)) {
-    throw identityError(
+    throw codedError(
       "workflow-source-path-absolute",
       `workflowSourcePath must be a repo-relative canonical path (e.g. plugin/workflows/execute-milestone.js), got an absolute path: ${input.workflowSourcePath} — an absolute path would disable the DD6 mint-time mirror-parity invariant`
     );
   }
   if (typeof input.charterFile !== "string" || input.charterFile.trim() === "") {
-    throw identityError("invalid-material-path", "charterFile must be a non-empty string");
+    throw codedError("invalid-material-path", "charterFile must be a non-empty string");
   }
   if (typeof input.planFile !== "string" || input.planFile.trim() === "") {
-    throw identityError("invalid-material-path", "planFile must be a non-empty string");
+    throw codedError("invalid-material-path", "planFile must be a non-empty string");
   }
 
   // ── taskIds / taskFiles validation (mirrors composite-args.ts inline normalization) ──────────────
   if (!Array.isArray(input.taskIds) || input.taskIds.length === 0) {
-    throw identityError("invalid-task-ids", "taskIds must be a non-empty array");
+    throw codedError("invalid-task-ids", "taskIds must be a non-empty array");
   }
   const seenTaskIds = new Set<string>();
   for (const t of input.taskIds) {
     if (typeof t !== "string" || t.trim() === "" || seenTaskIds.has(t)) {
-      throw identityError("invalid-task-ids", `taskIds contains an empty, non-string, or duplicate id: ${JSON.stringify(t)}`);
+      throw codedError("invalid-task-ids", `taskIds contains an empty, non-string, or duplicate id: ${JSON.stringify(t)}`);
     }
     seenTaskIds.add(t);
   }
   if (!Array.isArray(input.taskFiles) || input.taskFiles.length !== input.taskIds.length) {
-    throw identityError("invalid-task-ids", `taskFiles must be a parallel array to taskIds (got ${input.taskFiles?.length} for ${input.taskIds.length})`);
+    throw codedError("invalid-task-ids", `taskFiles must be a parallel array to taskIds (got ${input.taskFiles?.length} for ${input.taskIds.length})`);
   }
   for (const f of input.taskFiles) {
     if (typeof f !== "string" || f.trim() === "") {
-      throw identityError("invalid-task-ids", `taskFiles contains an empty or non-string entry: ${JSON.stringify(f)}`);
+      throw codedError("invalid-task-ids", `taskFiles contains an empty or non-string entry: ${JSON.stringify(f)}`);
     }
   }
 
   // ── attempt — default 1 on cold dispatch (B3 makes it journal-monotonic later) ───────────────────
   const attempt = input.attempt == null ? 1 : input.attempt;
   if (!Number.isInteger(attempt) || attempt < 1) {
-    throw identityError("invalid-attempt", `attempt must be a positive integer, got ${JSON.stringify(input.attempt)}`);
+    throw codedError("invalid-attempt", `attempt must be a positive integer, got ${JSON.stringify(input.attempt)}`);
   }
 
   // ── workflow source (DD7 — hashes only, never content) ──────────────────────────────────────────
   const workflowSourceAbs = path.resolve(cwd, input.workflowSourcePath);
   if (!fs.existsSync(workflowSourceAbs)) {
-    throw identityError("workflow-source-missing", `workflow source not found: ${input.workflowSourcePath}`);
+    throw codedError("workflow-source-missing", `workflow source not found: ${input.workflowSourcePath}`);
   }
   const workflowSourceBytes = fs.readFileSync(workflowSourceAbs);
   const workflowSourceHash = sha256OfBuffer(workflowSourceBytes);
@@ -196,7 +194,7 @@ export function mintRunIdentity(input: MintRunIdentityInput): RunIdentity {
     if (fs.existsSync(mirrorAbs)) {
       const mirrorBytes = fs.readFileSync(mirrorAbs);
       if (!mirrorBytes.equals(workflowSourceBytes)) {
-        throw identityError(
+        throw codedError(
           "mirror-drift",
           `workflow mirror drift at mint time: ${input.workflowSourcePath} and ${mirrorRel} differ`
         );
@@ -210,14 +208,14 @@ export function mintRunIdentity(input: MintRunIdentityInput): RunIdentity {
   const planAbs = path.resolve(cwd, input.planFile);
   for (const f of [...taskFilesAbs, charterAbs, planAbs]) {
     if (!fs.existsSync(f)) {
-      throw identityError("material-input-missing", `material input file not found: ${path.relative(cwd, f)}`);
+      throw codedError("material-input-missing", `material input file not found: ${path.relative(cwd, f)}`);
     }
   }
 
   // ── DD3 — derive-don't-trust baseCommit ─────────────────────────────────────────────────────────
-  const derivedBaseCommit = deriveBaseCommit(cwd, identityError);
+  const derivedBaseCommit = deriveBaseCommit(cwd, codedError);
   if (input.baseCommit != null && input.baseCommit !== derivedBaseCommit) {
-    throw identityError(
+    throw codedError(
       "base-commit-mismatch",
       `caller-supplied baseCommit "${input.baseCommit}" does not match git rev-parse HEAD "${derivedBaseCommit}"`
     );
@@ -312,7 +310,7 @@ export function toBuildManifestRunIdentity(identity: RunIdentity): {
 /** Pure, immutable re-derivation: returns a NEW identity with candidateCommit set. */
 export function bindCandidateCommit(identity: RunIdentity, commit: string): RunIdentity {
   if (typeof commit !== "string" || commit.trim() === "") {
-    throw identityError("invalid-candidate-commit", "candidateCommit must be a non-empty commit hash");
+    throw codedError("invalid-candidate-commit", "candidateCommit must be a non-empty commit hash");
   }
   return { ...identity, candidateCommit: commit };
 }
@@ -499,19 +497,19 @@ const RUN_IDENTITY_FIELDS = [
 /** Fail-closed structural validation for a deserialized RunIdentity passed to bind/check. */
 function validateRunIdentityShape(obj: unknown): RunIdentity {
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
-    throw identityError("invalid-identity", "expected a serialized RunIdentity JSON object");
+    throw codedError("invalid-identity", "expected a serialized RunIdentity JSON object");
   }
   const rec = obj as Record<string, unknown>;
   for (const field of RUN_IDENTITY_FIELDS) {
     if (!(field in rec)) {
-      throw identityError("invalid-identity", `identity missing required field "${field}"`);
+      throw codedError("invalid-identity", `identity missing required field "${field}"`);
     }
   }
   return obj as RunIdentity;
 }
 
 function requireIdentity(raw: string): RunIdentity {
-  return validateRunIdentityShape(parseJsonArg(raw, identityError));
+  return validateRunIdentityShape(parseJsonArg(raw, codedError));
 }
 
 /** Sole `process.exit()` owner (via process.exitCode in the direct-entry guard). */
@@ -525,8 +523,8 @@ export function main(argv: string[]): number {
     if (args.includes("--create")) {
       const idx = args.indexOf("--create");
       const raw = args[idx + 1];
-      if (raw == null) throw identityError("create-input-missing", "--create requires a '<json>' argument");
-      const input = parseJsonArg(raw, identityError) as MintRunIdentityInput;
+      if (raw == null) throw codedError("create-input-missing", "--create requires a '<json>' argument");
+      const input = parseJsonArg(raw, codedError) as MintRunIdentityInput;
       const identity = mintRunIdentity(input);
       console.log(serializeIdentity(identity));
       return 0;
@@ -535,7 +533,7 @@ export function main(argv: string[]): number {
     if (args.includes("--bind-candidate-commit")) {
       const idx = args.indexOf("--bind-candidate-commit");
       if (args[idx + 1] == null || args[idx + 2] == null) {
-        throw identityError("bind-input-missing", "--bind-candidate-commit requires '<identity-json>' <commit>");
+        throw codedError("bind-input-missing", "--bind-candidate-commit requires '<identity-json>' <commit>");
       }
       const identity = requireIdentity(args[idx + 1]);
       const bound = bindCandidateCommit(identity, args[idx + 2]);
@@ -546,7 +544,7 @@ export function main(argv: string[]): number {
     if (args.includes("--check-candidate-commit")) {
       const idx = args.indexOf("--check-candidate-commit");
       if (args[idx + 1] == null || args[idx + 2] == null) {
-        throw identityError("check-input-missing", "--check-candidate-commit requires '<identity-json>' <observedCommit>");
+        throw codedError("check-input-missing", "--check-candidate-commit requires '<identity-json>' <observedCommit>");
       }
       const identity = requireIdentity(args[idx + 1]);
       const result = checkCandidateCommit(identity, args[idx + 2]);

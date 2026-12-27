@@ -1,7 +1,7 @@
 ---
 id: AC-1066
 title: GOAL-927 退出条件点名的每条 AC 必须已离开 draft，且判据须并排读出「它在自己的判据求值根上可判定」与「载体在激活闸读的主检出上缺席」
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -86,6 +86,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-27T00:36:55.954Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

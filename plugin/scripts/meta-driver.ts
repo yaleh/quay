@@ -208,7 +208,9 @@ export interface CriterionReading {
    *  cannot say WHY it is not measurable cannot be routed OR refuted.) */
   cause: string | null;
   /** 本 AC 声明自己取代哪些旧 AC（store 的 `supersedes` 投影）。⛔ 这是【声明】不是【处置】——
-   *  它不会翻转任何 AC 的 status（goal-store 的处置分支以 `isGoalRecord` 为闸，本 driver 只写 AC-*）。
+   *  本 driver 写的是 draft 提案，而 goal-store 的处置分支只在**声明记录已生效**
+   *  （`active`/`achieved`）时触发（gap-goal-supersede-mirror-and-gate-population），draft 不触发
+   *  ⇒ 本 driver 的写入不会翻转任何 AC 的 status。淘汰旧 AC 仍是人/晋升动作的结果。
    *  `collectReadings` 总是填它；undefined = 【调用方没提供关系数据】，⛔ 不等于「没有关系」
    *  （硬规则 3b：读不懂不得与「合格」同形——所以这里不用 `[]` 冒充「已查且为空」）。 */
   supersedes?: string[];
@@ -937,9 +939,11 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
   return "stalled"; // 存在但不跑（含陈旧载体：进程死 ⇒ 停摆）
 }
 
-/** 处理者标识：静态映射 + **两类**由 `goal_ac` 链接读数支撑的动态判定。
- *  ⛔ 只有 `active-but-failing` 与 `pass-but-unflipped` 参与动态判定（其余 kind 的 none 各有独立
- *  理由，见上表注释）：
+/** 处理者标识：静态映射 + **两类**由 `goal_ac` 链接读数支撑的动态判定 + 一类把
+ *  `absent` 升级为具名停放的判定。
+ *  ⛔ 静态 `worker`/`goal`（`no-criterion` / `pass-but-unflipped`）不参与 needs-human 升级；
+ *  静态 `none` 的三个 kind（`not-evaluated` / `achieved-but-failing` /
+ *  `achieved-but-superseder-unmet`）参与（gap-meta-humanheld，见下）：
  *  · `active-but-failing`：有 `goal_ac: <本 AC>` 且在办（todo/ready）的任务 ⇒ 处理者是 worker
  *    流水线，并带上是哪条任务（stalled 时 probe 才有对象可点名）；否则保持静态 "none"。
  *  · `pass-but-unflipped`：有在办载体、或已有 `done` 载体 ⇒ 维持静态 "goal"（`acCarrierGate`
@@ -955,6 +959,15 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
  *  处理者是人、对象是那条具名任务 ⇒ 返回 `carrier`（⛔ 既不落成 `none/absent`=「没人管」，
  *  也不升级成 `worker`=「在办」——两者都是把「人还没裁定」读成别的处置）。
  *  `goalAcTasks === null` ⇒ 链接读数**读不懂**：调用方必须走 `unreadable`，⛔ 不得落成 absent。
+ *
+ *  **静态 `none` 的 kind 也读这条 `needs-human` 链接**（gap-meta-humanheld）。静态 `none` 那句话
+ *  说的是「没有机制会来消解它」，⛔ **不是**「没有人持有它」——两者此前同形：AC-1070 本轮报
+ *  `handler {kind:"none", state:"absent"}`（=「没人管」），而同一轮 `goalAcTasks` 里就有一条
+ *  `{ac:AC-1070, taskId:gap-ac1070-five-arm-round-never-declared, status:needs-human}` ⇒ probe
+ *  只能每轮重述「立一条任务」，而人已经持有它（重复立案的诱因）。⇒ 有具名 `needs-human` 载体时返回
+ *  `carrier`（调用方落 `parked`），对象是那条任务。⛔ 升级必须由一个**读到的正向事实**支撑：无该
+ *  链接 ⇒ 仍落回静态 `none/absent`（「一律 parked」会把 `absent` 变成不可达取值）。静态 `worker`/
+ *  `goal`（`no-criterion` / `pass-but-unflipped`）不参与：前者要的是显式立任务，后者由上两段处理。
  *
  *  **第三维：目标级待裁定**（gap-meta-handlerkindfor-2）。`goal_ac` 链接只回答「有没有一条**任务**
  *  在办」，而同一份读数里还可能有**目标级**的待裁事实：一条 `status: draft` 的 GOAL 正由人裁定
@@ -1030,9 +1043,13 @@ export function handlerKindFor(
     return parkedOnHuman ?? { kind: staticKind, taskId: null };
   }
   // 其余 kind 的处理者身份是静态的。静态 `none` 的那些（achieved-but-failing / not-evaluated /
-  // achieved-but-superseder-unmet）没有机制会来消解，只可能由人处置 ⇒ 其 goal 正被人裁定时，
-  // 对象就是那条 draft GOAL（parked），⛔ 不再是「没人管」。静态 worker/goal 的两类见函数注释。
-  return staticKind === "none" ? (parkedOnGoal ?? { kind: staticKind, taskId: null }) : { kind: staticKind, taskId: null };
+  // achieved-but-superseder-unmet）没有机制会来消解，只可能由人处置 ⇒ 人或已拿着一条具名
+  // `needs-human` 任务（更具体的对象，gap-meta-humanheld），或其 goal 正被人裁定时对象是那条
+  // draft GOAL——两者都是 parked，⛔ 不再是「没人管」；都没有才落回静态 none/absent。
+  // 静态 worker/goal 的两类见函数注释（它们不参与这条升级）。
+  if (staticKind !== "none") return { kind: staticKind, taskId: null };
+  // 顺序与 `active-but-failing` 一致：具名 needs-human 任务（更具体的停放对象）> 目标级待裁。
+  return parkedOnHuman ?? parkedOnGoal ?? { kind: staticKind, taskId: null };
 }
 
 /** 把 goal 维的待裁读数归约到 AC 维（`divergences` 按 AC 派生，`handlerKindFor` 只认 AC id）：
@@ -1055,9 +1072,11 @@ function pendingAdjudicationsForCriteria(
 
 /** 给每条偏离附上机械可算的处理者信息 handler = {kind, state, [taskId], [carrier]}（纯函数，不改输入）。
  *  第三参数是 AC→任务链接读数（`collectGoalAcTasks` 的结果）：
- *   · 数组（可空）= 已读全 ⇒ 按链接升级 `active-but-failing`（在办 ⇒ worker）与
+ *   · 数组（可空）= 已读全 ⇒ 按链接升级 `active-but-failing`（在办 ⇒ worker）、
  *     `pass-but-unflipped`（无在办/已 done 载体、只有 needs-human 载体 ⇒ `state:"parked"` +
- *     具名 `carrier`；有在办或已有 done 载体 ⇒ 静态 goal）的处理者；
+ *     具名 `carrier`；有在办或已有 done 载体 ⇒ 静态 goal），以及静态 `none` 的三个 kind
+ *     （`not-evaluated` / `achieved-but-failing` / `achieved-but-superseder-unmet`：有具名
+ *     needs-human 载体 ⇒ `parked` + 该 `carrier`，否则 `absent`——gap-meta-humanheld）的处理者；
  *   · `null` = 读不懂 ⇒ `active-but-failing` 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
  *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）。`pass-but-unflipped`
  *     保持静态 goal：**读不懂≠停在人手上**（硬规则 3b），而「链接读数读不出」这件事由
@@ -2025,10 +2044,11 @@ export interface Proposal {
    *  与旧 AC Y 的替代关系」，让这层关联第一次有了载体（此前只存在于人的脑子里：决策通道的
    *  prompt 要人自己去跑 supersede，中间不留任何记录）。
    *
-   *  ⛔ 边界（gap-meta-driver-proposal-lacks-supersedes-field 的 DoD，且由 store 结构性保证）：
-   *  写入它**不会**翻转旧 AC 的 status。goal-store 的处置分支以 `isGoalRecord` 为闸
-   *  （goal-store.ts:2322），而本 driver 只写 `AC-*` ⇒ 旧 AC 的状态在任何路径上都不动。
-   *  淘汰旧 AC 仍然是人的动作。 */
+   *  ⛔ 边界（gap-meta-driver-proposal-lacks-supersedes-field 的 DoD）：写入它**不会**翻转旧 AC 的
+   *  status。这条边界今天仍成立，但理由换了载体：goal-store 的处置分支不再以 `isGoalRecord` 为闸
+   *  （criterion 也有处置路径，gap-goal-supersede-mirror-and-gate-population），而以**声明记录已生效**
+   *  （`active`/`achieved`）为闸——本 driver 只写 draft 提案，故旧 AC 的状态在任何路径上都不动。
+   *  淘汰旧 AC 仍然是人的动作（或晋升把它变成生效记录之后的结果）。 */
   supersedes?: string;
 }
 
@@ -5014,6 +5034,36 @@ export interface MetaRoundStop {
   criterionAborted?: boolean;
   /** 与 `criterionAborted` 成对出现：在飞 / 被跳过的那条 AC id。 */
   criterion?: string;
+  /** **谁**请求的停机（`AbortSignal.reason` 里点名的那个来源，逐字；见 `stopReasonBy`）。
+   *
+   *  WHY 要有它：这一位缺席时，「anchor 经 `quay driver stop` 停的」「进程信号停的」「看门狗超时
+   *  停的」在本轮的记录上**逐字同形**——只能读成「被停了」。连续几次推迟因此不可归因（硬规则 3b：
+   *  一个词表里没有「谁要求的」这一态的判定，就只能把四种成因折成一种）。
+   *
+   *  ⛔ **键缺席 = 这次停机没有点名任何来源**，不是「来源未知所以填个 unknown」：匿名 `abort()`
+   *  在 Node 里会合成一条 `DOMException{name:"AbortError"}`，把它写成 `by` 等于**发明**一个来源
+   *  （`AbortError` 的语义恰恰是「调用方没给理由」）。⛔ 也不要把它读成「没人请求停机」——那由
+   *  本段**是否存在**表达。 */
+  by?: string;
+}
+
+/** 停机请求者（`AbortSignal.reason`）的**具名**取值；取不出名字 ⇒ `undefined`（⛔ 不编一个）。
+ *
+ *  三种形态分开，因为它们在「有没有点名来源」上**不同形**（硬规则 3b）：
+ *   · 字符串 ⇒ 逐字（生产上 `quay driver stop` 落盘的 `by` 就是这种，见 `recordKindStop`）；
+ *   · 有名错误 ⇒ `name: message`（`AbortSignal.timeout()` 给的是 `TimeoutError`——这是一个**真实的**
+ *     来源，值得记下来；`AbortError` 除外，理由见 `MetaRoundStop.by`）；
+ *   · 其余（无 reason / `undefined` / 随手传的对象）⇒ `undefined`。
+ *
+ *  ⛔ 不把 `AbortError` 的 message 折进去：那会让「匿名停机」在记录上看起来像一条具名来源。 */
+function stopReasonBy(signal: AbortSignal | undefined): string | undefined {
+  const reason: unknown = signal?.reason;
+  if (typeof reason === "string") return reason.trim() === "" ? undefined : reason;
+  if (typeof reason !== "object" || reason === null) return undefined;
+  const r = reason as { name?: unknown; message?: unknown };
+  if (typeof r.name !== "string" || r.name === "" || r.name === "AbortError") return undefined;
+  const message = typeof r.message === "string" ? r.message.trim() : "";
+  return message === "" ? r.name : `${r.name}: ${message}`;
 }
 
 /** 停机截断时交给常驻循环的那条 **`meta-driver` fact**。
@@ -5039,11 +5089,16 @@ function stoppedMetaFact(args: {
   /** 仅 `phase:"during-criteria"`：见 `MetaRoundStop.criterionAborted` / `.criterion`。 */
   criterionAborted?: boolean;
   criterion?: string;
+  /** 停机请求者；`undefined` ⇒ `MetaRoundStop.by` 这个键**不出现**（⛔ 不写 null，⛔ 不写 unknown）。 */
+  by?: string;
 }): Fact<Record<string, unknown>> {
   const deferred = args.deferred.length > 0 ? `; deferred: ${args.deferred.join(", ")}` : "";
   const criteriaStop = args.criterion === undefined
     ? {}
     : { criterion: args.criterion, criterionAborted: args.criterionAborted === true };
+  // 键的**存在性**承载「这次停机有没有点名来源」——⛔ 不写成 `by: undefined`（JSON 里它会消失，
+  // 但在内存读数里它又是一个存在的键；两种载体不该对同一件事给出两种形状）。
+  const byWho = args.by === undefined ? {} : { by: args.by };
   return {
     name: "meta-driver",
     value: {
@@ -5052,6 +5107,7 @@ function stoppedMetaFact(args: {
       stop: {
         at: args.at, phase: args.phase, deferred: args.deferred, probeAborted: args.probeAborted,
         ...criteriaStop,
+        ...byWho,
       } satisfies MetaRoundStop,
     },
     state: "not-evaluated",
@@ -5086,7 +5142,7 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
   /** 边界①：轮一开始就已知停机 ⇒ 机械半也不发起（它是 24 条 criterion 子进程，⛔ 不值得为一条
    *  已经没人要的轮付这笔成本）。 */
   if (stopRequested()) {
-    return { fact: stoppedMetaFact({ at, phase: "before-readings", deferred: ["readings", "semantic", "filing"], probeAborted: false }) };
+    return { fact: stoppedMetaFact({ at, phase: "before-readings", deferred: ["readings", "semantic", "filing"], probeAborted: false, by: stopReasonBy(signal) }) };
   }
   let readings: MetaRoundReadings;
   try {
@@ -5102,7 +5158,7 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
         fact: stoppedMetaFact({
           at, phase: e.phase, deferred: e.deferred, probeAborted: false,
           criterion: e.criterion, criterionAborted: e.criterionAborted,
-          value: e.paid,
+          value: e.paid, by: stopReasonBy(signal),
         }),
       };
     }
@@ -5172,7 +5228,7 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
       fact: stoppedMetaFact({
         at, phase: "before-probe", probeAborted: false,
         deferred: ["semantic-probe", "filing", "decisions"],
-        value: { ...base, digest },
+        value: { ...base, digest }, by: stopReasonBy(signal),
       }),
     };
   }
@@ -5228,7 +5284,7 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
       fact: stoppedMetaFact({
         at, phase: "during-probe", probeAborted: true,
         deferred: ["probe-output", "probe-write-guard", "filing", "decisions"],
-        value: { ...base, digest },
+        value: { ...base, digest }, by: stopReasonBy(signal),
       }),
     };
   }
@@ -5263,7 +5319,7 @@ async function runMetaRoundInner(opts: MetaRoundOptions): Promise<MetaRoundResul
       fact: stoppedMetaFact({
         at, phase: "before-filing", probeAborted: false,
         deferred: ["filing", "decisions", "meta-replies"],
-        value: { ...base, digest, probe: "parsed" },
+        value: { ...base, digest, probe: "parsed" }, by: stopReasonBy(signal),
       }),
     };
   }

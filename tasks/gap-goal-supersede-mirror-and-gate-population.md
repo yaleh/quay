@@ -2,7 +2,7 @@
 id: gap-goal-supersede-mirror-and-gate-population
 title: Supersede mirror for criterion records + gate population excludes
   superseded + backport AC-1044 fix
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -46,7 +46,7 @@ extra:
   - AC-1057：BEFORE gated=true → AFTER gated=false / reading=null（同上三列）。
   - AC-1044：BEFORE gated=true → AFTER gated=true（reading 两臂同形；负控）。
   - 新 filing：两臂 `gapIds` 逐项相同，且不含 AC-1042 / AC-1057；整轮 fact 中两条 id 的提及数 4/4 → 0/0。
-  - 子集关系实测：`git diff --name-only develop...HEAD` = 12 个文件，逐个都在 `## Touches` 的 14 条声明内（Touches 里另两条——AC-1057 记录与本源任务文件——本轮未被本分支改动，是声明的**上界**而非清单）；`anti-drift-touches-check` → `ANTI-DRIFT OK … 12 actual file(s), all within declared Touches (14 glob(s))`。
+  - 子集关系实测：`git diff --name-only develop...HEAD` 的全部文件逐个都在 `## Touches` 的 15 条声明内（Touches 里另两条——AC-1057 记录与本源任务文件——本轮未被本分支改动，是声明的**上界**而非清单）；`anti-drift-touches-check` 的实际读数见下方「未落地补救」的「门读数」。
 
 ## DoD
 
@@ -59,6 +59,7 @@ extra:
 ## Touches
 
 - packages/quay/src/core/goal-store.ts
+- packages/quay/src/core/goal-store-supersede.ts (new — the supersede mirror extracted out of `createGoalStore`; see 「未落地补救」)
 - plugin/scripts/goal-driver.ts
 - plugin/scripts/meta-driver.ts
 - packages/quay/src/cli/goal.ts

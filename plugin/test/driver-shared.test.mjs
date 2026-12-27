@@ -16,6 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveResourceGateScript, resourceGateCheck, residentLoopStop } from "../scripts/driver-shared.ts";
+import { codeOnlyText } from "../scripts/source-text-lib.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -39,6 +40,28 @@ function withPluginRoot(root, fn) {
     if (saved === undefined) delete process.env.QUAY_PLUGIN_ROOT;
     else process.env.QUAY_PLUGIN_ROOT = saved;
   }
+}
+
+/** `residentLoopStop({…})` 这一次调用里 `diskStopProbe` 的接线取值（注释已抹掉，位置与原文一致）：
+ *  · `{diskStopProbe: stopProbe.read}` ⇒ `"stopProbe.read"`
+ *  · `{diskStopProbe}`（简写本地包装函数）⇒ `"diskStopProbe"`
+ *  · 没接线 ⇒ `null`
+ *  ⛔ 按**这次调用的参数区**取（硬规则 2：注释/别处的拼写不算），⛔ 不按全文件关键词。 */
+function wiredDiskStopProbe(src) {
+  const code = codeOnlyText(src);
+  const callAt = code.indexOf("residentLoopStop(");
+  if (callAt < 0) return null;
+  let depth = 0;
+  let end = -1;
+  for (let i = code.indexOf("(", callAt); i < code.length; i += 1) {
+    if (code[i] === "(") depth += 1;
+    else if (code[i] === ")" && --depth === 0) { end = i; break; }
+  }
+  if (end < 0) return null;
+  const region = code.slice(callAt, end + 1);
+  const explicit = region.match(/diskStopProbe\s*:\s*([A-Za-z_$][\w$.]*)/);
+  if (explicit) return explicit[1];
+  return /[{,]\s*diskStopProbe\s*[,}]/.test(region) ? "diskStopProbe" : null;
 }
 
 test("resolveResourceGateScript — dev tree 缺省（无 override）解析到本仓库 plugin/scripts/resource-gate.sh（非 null）", () => {
@@ -244,6 +267,31 @@ test("回归（dedup 守卫）— 三常驻 driver ⛔ 不再各自声明 wakeRe
     assert.match(src, /residentLoopStop\(/, `${f} 须调用 shared residentLoopStop()`);
     // 并且**确实**接上了盘上停机通道（否则上面那条放宽会退化成「只要提到这个名字就算」——
     // 硬规则 4c 的空转半边）。跨 bundle 的 per-kind 停机是这条通道的唯一载体，见 kindStopProbe 的 WHY。
-    assert.match(src, /diskStopProbe:\s*stopProbe\.read/, `${f} 须把 kindStopProbe 的读出半边接进常驻循环`);
+    //
+    // 判据按**结构**取这一次调用的接线（⛔ 不按全文件的拼写——注释里提到不算），接受两种**等价形状**：
+    //   (a) 直传读出半边 `{diskStopProbe: stopProbe.read}`；
+    //   (b) 简写一个**本地包装函数** `{diskStopProbe}`。gap-meta-metaroundstop 引入这种形状：同一次
+    //       判定里把盘上停机记录的 `by` 取出来交给取消信号，再把三态读数原样交回控制器。这是**合法
+    //       重构**——读出半边仍然被调用；旧的正则 `/diskStopProbe:\s*stopProbe\.read/` 只会把 (b) 判红
+    //       （同族：criterion-pinning-a-per-file-import-list-breaks-on-legit-refactor）。
+    //   ⇒ (b) 必须证明「包装体真的调用了读出半边」：截取包装函数的定义（调用之前）与
+    //      `residentLoopStop(` 之间的**代码**文本（`codeOnlyText` 抹掉注释），其中须出现 `stopProbe.read(`。
+    const wired = wiredDiskStopProbe(src);
+    assert.ok(wired, `${f} 须把 kindStopProbe 的读出半边接进常驻循环`);
+    if (wired !== "stopProbe.read") {
+      assert.match(wired, /^[A-Za-z_$][\w$]*$/, `${f} 的 diskStopProbe 只能是 stopProbe.read 或本地包装函数，实得 ${wired}`);
+      const code = codeOnlyText(src);
+      const declAt = code.search(new RegExp(`(?:const|let|var|function)\\s+${wired}\\b`));
+      const callAt = code.indexOf("residentLoopStop(");
+      assert.ok(
+        declAt >= 0 && declAt < callAt,
+        `${f}: diskStopProbe 传的是 ${wired}，但调用之前没有它的函数定义（形状 b 要求本地包装函数）`,
+      );
+      assert.match(
+        code.slice(declAt, callAt),
+        /\bstopProbe\.read\s*\(/,
+        `${f}: 包装函数 ${wired} 的体内没有调用 stopProbe.read() ⇒ 读出半边没接上（判据按代码位置，注释里提到不算）`,
+      );
+    }
   }
 });

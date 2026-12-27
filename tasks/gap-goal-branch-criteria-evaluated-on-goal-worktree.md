@@ -19,6 +19,10 @@ goal_ac: AC-324
 
 **修法（已裁定⑩）**：每个 branch-mode goal（active、分支存在、尚未并入）一个判据 worktree，路径取配置解析出的 worktree 基目录下的 `goal-<GOAL-NNN>`（⛔ 不在 /tmp；记录 realpath），**detached HEAD** 于 `goal/<id>` tip；每轮求值前 `git checkout --detach goal/<id>` 刷新，刷新与求值串行。该 goal 的 AC（含 I5 复验）以它为 cwd；**gate 事件仍追加到主 root 的账本**（evaluationRoot 记录 worktree）。goal-driver 负责创建、刷新、删除这个 worktree（裁定㉒）。并入后（分支不存在）回到主检出求值。
 
+### 裁定标注：branch-ahead 不计入（option c，2026-12-26）
+
+meta-call `gap-meta-call-which-record-of-a-goal-ac-is-in-force-fo` 的人裁定是 **option (c)**（承接任务 `gap-meta-record-authority-behind-branch-state`）：**branch-ahead 的 AC 记录文本不计入验收**。本任务建立的判据 worktree 只回答「criterion 在**哪棵树**上求值」（B1：goal 分支的**代码**要让判据看得到）；它**不**授权读 `goal/<goal>` 上更新但尚未合并的 **AC 记录**。那条面的唯一权威仍是 landed 文本：分支上有更新的同 id 记录时，goal driver 的 criteria 读数发 `recordState=record-behind-branch`（附两侧 blob 与最后修改时刻），⛔ 既不执行分支文本，也不改任何阈值/退出条件。落败立场（branch-ahead counted）已由该裁定否决。
+
 ### 实现落点
 
 - `packages/quay/src/goal-store.ts`：`goalCriterionWorktreeDir`（路径派生：`resolveWorktreeNamespace(root).dir` + `goal-<id>`）、`resolveCriterionRoot` / `buildCriterionRoots` / `criterionCwdFor`（按 AC 的 GOAL 选 cwd：branch-mode 且分支仍在 ⇒ worktree，否则主 root）。三个求值点接上：`gate` CLI（事件仍写主 root 账本，`payload.evaluationRoot` = 判据 cwd realpath）、I5 `checkAchievedFailing`、冻结域轮转 `sweepFrozen`。

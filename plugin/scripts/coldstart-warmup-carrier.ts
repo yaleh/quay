@@ -147,7 +147,7 @@ import { EXTRACTION_PAYLOAD_VERSION } from "../../packages/quay/src/semantic/tas
 import type { TaskLike } from "../../packages/quay/src/semantic/semantic-fingerprint.ts";
 import { runWarmupCoordinator } from "./semantic-warmup-coordinator.ts";
 import { makeWarmupDrainCallFn } from "./task-semantic-routine.ts";
-import { isDirectEntrySafe } from "./gate-script-base.ts";
+import { flagValue, isDirectEntrySafe } from "./gate-script-base.ts";
 
 // ── names, carriers, defaults ────────────────────────────────────────────────────────────────
 export const COLDSTART_CARRIER_SCHEMA = "quay-report-goal-920-coldstart/v1";
@@ -1855,13 +1855,6 @@ function usage(): void {
       "         [--isolation-sections N] [--isolation-concurrency N] [--no-isolation-run]\n" +
       "       coldstart-warmup-carrier.ts --read [--root <dir>] [--out <path>] [--json]\n",
   );
-}
-
-function flagValue(args: string[], name: string): string | undefined {
-  const i = args.indexOf(name);
-  if (i < 0) return undefined;
-  const next = args[i + 1];
-  return next === undefined || next.startsWith("--") ? undefined : next;
 }
 
 export async function main(argv: string[]): Promise<number> {

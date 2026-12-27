@@ -61,8 +61,20 @@ import { TASK_STATUS } from "./task-status.ts";
 import { checkWiringClaimAcProbe } from "./wiring-coverage-check.ts";
 import { isDirectEntry, parseArgs } from "./gate-script-base.ts";
 // The ONE shrink-only ratchet reader/writer (single-source) — this file reads FOUR baselines (the
-// violation list + three grandfather lists) through it instead of carrying four copies.
-import { readRatchetBaseline, writeRatchetBaseline } from "./ratchet-baseline.ts";
+// violation list + three grandfather lists) through it instead of carrying four copies. The DELTA
+// (new / resolved / growth), the `--write-ratchet` precondition and the report rows come from the
+// same module (this file's `runCli` used to re-derive them; .quay/routine-findings.jsonl finding
+// `ratchet-runcli-dup`, routine `semantic-dedup-scan`, verdict real-duplication).
+import {
+  RATCHET_RESOLVED_LABEL,
+  diffRatchetBaseline,
+  formatRatchetTerm,
+  ratchetNewEntriesLabel,
+  ratchetReportRow,
+  ratchetWriteRequested,
+  readRatchetBaseline,
+  writeRatchetBaseline,
+} from "./ratchet-baseline.ts";
 
 
 // ── Consumer checks (read content, match by declared position) ───────────────────────────────────────
@@ -631,29 +643,29 @@ export function runCli(argv) {
   // store — a per-file run would misreport every baseline entry not in the subset as "resolved"
   // (REFUTE round-1 MINOR 2). In subset mode we skip the ratchet entirely (report-only, exit 0).
   const subset = scanFiles.length > 0;
-  const { baseline, baselineCount } = readRatchet(wsRoot);
+  const ratchetFile = readRatchet(wsRoot);
+  const { baselineCount } = ratchetFile;
   // The FIRST --write-ratchet run establishes the baseline (there is nothing to grow against yet);
-  // only once a baseline exists is "a new violation" a ratchet breach.
-  const firstBaseline = baselineCount === null;
-  const newOnes = currentEntries.filter((e) => !baseline.has(e));
-  const resolved = !subset && baseline.size > 0 ? [...baseline].filter((e) => !currentEntries.includes(e)).sort() : [];
-  // --reset-baseline is a deliberate re-baseline: it must NOT be reported as growth.
-  // --no-block (option ①): task-file violations are RECORDED (grow-only ledger) but never block, so
-  // ratchet growth never contributes to the exit code in the verification-round path.
-  const growth = !noBlock && !subset && !firstBaseline && newOnes.length > 0 && !allowGrowth && !resetBaseline;
+  // only once a baseline exists is "a new violation" a ratchet breach. --reset-baseline is a
+  // deliberate re-baseline and must NOT be reported as growth; --no-block (option ①) RECORDS
+  // task-file violations (grow-only ledger) but never blocks. All four axes are
+  // ratchet-baseline.ts's `diffRatchetBaseline`, whose body THREE checkers used to re-derive.
+  const delta = diffRatchetBaseline(currentEntries, ratchetFile, { subset, noBlock, allowGrowth, reset: resetBaseline });
 
   let writeOutcome = null;
   // --no-block never mutates the shrink-only baseline (the grow-only ledger is the accounting);
-  // --write-ratchet stays a maintenance-time action only.
-  if (writeRatchetFlag && !growth && !subset && !noBlock) {
+  // --write-ratchet stays a maintenance-time action only. The precondition is
+  // ratchet-baseline.ts's `ratchetWriteRequested` (one definition).
+  if (ratchetWriteRequested(writeRatchetFlag, delta, { subset, noBlock })) {
     writeOutcome = writeRatchet(wsRoot, currentEntries, { reset: resetBaseline });
-    if (!writeOutcome.ok) return finish({ json, perTask, allInfo, currentEntries, newOnes, resolved, baselineCount, growth: true, writeOutcome, wsRoot, subset, strictSubset, dodCeilingBreach, bareDirCeilingBreach, wiringClaimAcProbeCeilingBreach, noBlock });
+    if (!writeOutcome.ok) return finish({ json, perTask, allInfo, currentEntries, delta: { ...delta, growth: true }, baselineCount, writeOutcome, wsRoot, subset, strictSubset, dodCeilingBreach, bareDirCeilingBreach, wiringClaimAcProbeCeilingBreach, noBlock });
   }
 
-  return finish({ json, perTask, allInfo, currentEntries, newOnes, resolved, baselineCount, growth, writeOutcome, wsRoot, subset, strictSubset, dodCeilingBreach, bareDirCeilingBreach, wiringClaimAcProbeCeilingBreach, noBlock });
+  return finish({ json, perTask, allInfo, currentEntries, delta, baselineCount, writeOutcome, wsRoot, subset, strictSubset, dodCeilingBreach, bareDirCeilingBreach, wiringClaimAcProbeCeilingBreach, noBlock });
 }
 
-function finish({ json, perTask, allInfo, currentEntries, newOnes, resolved, baselineCount, growth, writeOutcome, wsRoot, subset, strictSubset = false, dodCeilingBreach = false, bareDirCeilingBreach = false, wiringClaimAcProbeCeilingBreach = false, noBlock = false }) {
+function finish({ json, perTask, allInfo, currentEntries, delta, baselineCount, writeOutcome, wsRoot, subset, strictSubset = false, dodCeilingBreach = false, bareDirCeilingBreach = false, wiringClaimAcProbeCeilingBreach = false, noBlock = false }) {
+  const { newOnes, resolved, growth } = delta;
   // --no-block (gap-task-file-static-syntax-should-not-block-product-verification, option ①): a NEW
   // task-file violation is RECORDED in the grow-only ledger (the "ratchet 只增不减 记账") but never
   // blocks the verification round — task-file Contract/AC syntax is a different risk class from "is
@@ -672,13 +684,7 @@ function finish({ json, perTask, allInfo, currentEntries, newOnes, resolved, bas
       tasksScanned: perTask.length,
       violations: perTask.flatMap((t) => t.violations.map((v) => ({ file: t.file, code: v.code, what: v.what }))),
       info: allInfo.map((i) => ({ file: i.file, code: i.code, what: i.what })),
-      ratchet: {
-        baselineCount,
-        currentCount: currentEntries.length,
-        newViolations: newOnes,
-        resolved: resolved,
-        growth,
-      },
+      ratchet: ratchetReportRow(baselineCount, currentEntries.length, delta),
       ledger,
       dodSuiteLineCeilingBreach: dodCeilingBreach,
       bareDirTouchesCeilingBreach: bareDirCeilingBreach,
@@ -705,9 +711,9 @@ function finish({ json, perTask, allInfo, currentEntries, newOnes, resolved, bas
           : "strict-subset mode (scoped static-check tier) — a violation on a scanned task FAILS this run (exit 1); unrelated tasks are not scanned");
       }
     } else if (baselineCount !== null) {
-      console.log(noBlock
-        ? `ratchet ceiling: ${baselineCount}; recorded (non-blocking): ${newOnes.length}${newOnes.length ? ` (${newOnes.join(", ")})` : ""}; resolved: ${resolved.length}${resolved.length ? ` (${resolved.join(", ")})` : ""}`
-        : `ratchet ceiling: ${baselineCount}; new since baseline: ${newOnes.length}${newOnes.length ? ` (${newOnes.join(", ")})` : ""}; resolved: ${resolved.length}${resolved.length ? ` (${resolved.join(", ")})` : ""}`);
+      // The count+list rendering and the two labels are ratchet-baseline.ts's `formatRatchetTerm` /
+      // `ratchetNewEntriesLabel` — this file carried its own copy of both.
+      console.log(`ratchet ceiling: ${baselineCount}; ${formatRatchetTerm(ratchetNewEntriesLabel(noBlock), newOnes)}; ${formatRatchetTerm(RATCHET_RESOLVED_LABEL, resolved)}`);
     }
     if (writeOutcome) console.log(`write: ${writeOutcome.reason}`);
   }

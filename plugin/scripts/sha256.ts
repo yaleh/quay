@@ -1,6 +1,9 @@
-// sha256.ts — the ONE sha256 helper pair (`sha256OfString` / `sha256OfBuffer`), a plugin-scripts
-// leaf. Both bodies are `createHash("sha256").update(...).digest("hex")`; the only difference is
-// whether the input is a UTF-8 string or an already-encoded Buffer.
+// sha256.ts — the ONE sha256 helper family (`sha256OfString` / `sha256OfBuffer` / `sha256Hex`), a
+// plugin-scripts leaf. `sha256OfString` and `sha256OfBuffer` are the two implementations; both bodies
+// are `createHash("sha256").update(...).digest("hex")`, differing only in whether the input is a
+// UTF-8 string or an already-encoded Buffer. `sha256Hex` is the third, DISPATCHING form for call
+// sites whose input type is a union (`string | Buffer`) — it adds no digest implementation, it picks
+// one of the two.
 //
 // WHY THIS LEAF EXISTS (`.quay/routine-findings.jsonl` finding `B1`, routine `semantic-dedup-scan`,
 // runId `semantic-dedup-scan-1793491958069`, 2026-11-01): SEVEN independently-declared wrappers
@@ -15,6 +18,21 @@
 // lives in this directory rather than `packages/quay/src/kernel/`: no `packages/**` caller needs it,
 // and a `packages/**` → `plugin/**` edge would be a reverse edge (import-graph-check ratchet).
 //
+// ── THE SECOND CONSOLIDATION (2026-12-26) ──────────────────────────────────────────────────────
+// `.quay/routine-findings.jsonl` finding
+// `sha256-hex-wrapper-five-live-copies-outside-the-declared-leaf` (routine `architecture-analysis`,
+// runId `architecture-analysis-1798286092621`): this file declared itself the ONE home and had 7
+// importers, yet EIGHT pass-through wrappers were still live OUTSIDE it —
+//   · `outer-cron-registry.ts` / `suite-scheduler.ts` / `codex-stage1-live-proof-audit.ts` /
+//     `dispatch-gap-profile.ts` / `execution-throughput-profile.ts`  (`sha256Hex`)
+//   · `build-evidence-manifest.ts` `sha256String`, `codebuddy-skill-delivery-probe.ts` `sha256Text`,
+//     `open-semantic-discovery-routine.ts` `sha256Of` — the SAME one-liner under other names, which
+//     is why the by-name census that produced `B1` could not see them
+// All eight now import from here (`sha256Hex` exists so the four union-typed call sites keep their
+// `string | Buffer` signature without re-declaring a dispatcher each). The claim is enforced by
+// `plugin/scripts/sha256-single-home-census.ts` (body-shaped, name-independent, with a planted-sixth
+// negative control) — prose alone was what let the eight regrow in the first place.
+//
 // NOT A CHECKER, NOT AN INSTRUMENT: it answers no question of its own and is deliberately absent
 // from the capability catalog's QUESTION table — it is a primitive consumed by instruments that do.
 
@@ -28,4 +46,17 @@ export function sha256OfString(s: string): string {
 /** SHA-256 of a Buffer, lowercase hex. */
 export function sha256OfBuffer(buf: Buffer): string {
   return createHash("sha256").update(buf).digest("hex");
+}
+
+/**
+ * SHA-256 lowercase hex of a UTF-8 string OR an already-encoded Buffer.
+ *
+ * A DISPATCHER, not a third implementation: it selects one of the two helpers above by the runtime
+ * type of `input`, so a call site whose value is a `string | Buffer` union (a profile reading a file
+ * as bytes in one arm and hashing a canonical JSON string in another) does not have to keep a
+ * private wrapper of its own. The digests are identical to the implementations it selects: Node
+ * defaults a string `update` to UTF-8, which `sha256OfString` states explicitly.
+ */
+export function sha256Hex(input: string | Buffer): string {
+  return typeof input === "string" ? sha256OfString(input) : sha256OfBuffer(input);
 }

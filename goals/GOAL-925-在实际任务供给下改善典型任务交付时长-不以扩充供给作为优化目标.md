@@ -1,11 +1,18 @@
 ---
 id: GOAL-925
 title: 在实际任务供给下改善典型任务交付时长，不以扩充供给作为优化目标
-status: draft
+status: active
 kind: goal
 origin: 用户 2026-12-21 明确选择典型交付（ready→完整验收后落地的
   P50）为优化目标，要求基于真实执行任务的各阶段统计量化，并明确拒绝冻结任务批次或对同一任务执行 A/B。GOAL-918 的 landed tasks/h
   历史目标、AC 状态、阈值与负读数保持不变；本 Goal 单独承载交付效率目标。
+activatedAt: 2026-12-27T05:27:12.310Z
+statusLog:
+  - at: 2026-12-27T05:27:12.310Z
+    from: draft
+    to: active
+    actor: goal-cli
+    reason: ""
 ---
 ## 命题
 
@@ -30,3 +37,9 @@ origin: 用户 2026-12-21 明确选择典型交付（ready→完整验收后落�
 ## 执行顺序
 
 先完成 AC-1028 的测量契约与 AC-1029 的生产载体覆盖审计，再用连续真实任务读数建立分层基线。阶段改善建议在基线和混杂分析完成后单列，不在本 Goal 的测量任务里改生产行为。
+
+## 用户裁定与执行（2026-12-27）
+
+- 激活 GOAL-925 与 AC-1028–1032；五条判据在激活后均以各自 criterion 取得 pass。
+- 授权修复 live 比较：append-only 增长判 `extended`，不判 `diverged`，并加负臂；任务 `gap-goal925-live-comparison-growth`（status ready，`goal_ac: AC-1028`）。
+- 本 Goal 的测量阶段不改生产配置；供给侧仍是观测输入，不作为本 Goal 要提高的产出。

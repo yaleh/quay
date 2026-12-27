@@ -58,11 +58,14 @@
  * Exit: 0 passed · 1 failed · 3 not-evaluated.
  */
 
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+// The sha256 hex helper's single home (routine `architecture-analysis` finding
+// `sha256-hex-wrapper-five-live-copies-outside-the-declared-leaf`): this probe's private
+// `sha256Text` was the same one-liner under another name; the call sites use the leaf.
+import { sha256OfString } from './sha256.ts';
 import { isDirectEntrySafe, stringFlag } from './gate-script-base.ts';
 import { ProbeParseExit, parseProbeArgs, throwProbeParseExit } from './probe-args-prelude.ts';
 import {
@@ -783,7 +786,7 @@ function armM6(ctx: ProbeContext): ArmReading {
     } catch {
       doc = null;
     }
-    return { raw, doc, sha256: sha256Text(raw), foreign: doc?.mcpServers?.[FOREIGN_SERVER_NAME] ?? null };
+    return { raw, doc, sha256: sha256OfString(raw), foreign: doc?.mcpServers?.[FOREIGN_SERVER_NAME] ?? null };
   };
   const before = readConfig();
   const listBeforeRun = runCodebuddy({ bin: ctx.args.bin, args: ['mcp', 'list'], cwd: i.workspace, iso: i, timeoutMs: ctx.args.timeoutSec * 1000, log: ctx.invocations });
@@ -833,10 +836,6 @@ function armM6(ctx: ProbeContext): ArmReading {
     `\`quay\` is ✓ Connected before AND after the skill-package install; the \`${FOREIGN_SERVER_NAME}\` entry this tool did not create is byte-identical (config sha256 ${String(before.sha256).slice(0, 16)}… unchanged)`,
     evidence,
   );
-}
-
-function sha256Text(raw: string): string {
-  return crypto.createHash('sha256').update(raw).digest('hex');
 }
 
 // ── the run ──────────────────────────────────────────────────────────────────────────────────

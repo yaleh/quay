@@ -189,6 +189,114 @@ export function readRatchetBaseline(root: string, rel: string): RatchetBaseline 
   return parseRatchetBaselineText(fs.readFileSync(p, "utf8"));
 }
 
+// ── The DELTA (new / resolved / growth), the write precondition, and the report rows ─────────────
+//
+// Why these live here too (tasks/gap-routine-semantic-dedup-scan-ratchet-runcli-dup, the
+// `semantic-dedup-scan` routine's `ratchet-runcli-dup` finding, kind `divergent-implementation`,
+// verdict `real-duplication`): `task-ac-carryover-check.ts` and `task-contract-check.ts` re-derived
+// the SAME four pieces inside their `runCli` bodies — the growth predicate, the baseline/resolved
+// formulas, the `--write-ratchet` precondition, and the JSON/text rows that report them — and
+// `threshold-scope-check.ts` carried a THIRD copy that had already DRIFTED (it never saw a
+// `subset`/`noBlock` axis, so its predicate was the same expression minus two conjuncts). Reading
+// the mechanism off three call sites is how the drift went unnoticed; it is one mechanism.
+//
+// What stays at each call site is what each consumer genuinely OWNS: its own entry label, which of
+// the four axes it even has flags for, and the extras it adds to the report row. The axes the two
+// checkers suppress are OPTIONS with a falsy default, so the drifted third consumer gets its old
+// behaviour back by passing nothing — the extraction cannot widen it.
+
+/** The baseline-vs-current reading every ratchet reports. */
+export interface RatchetDelta {
+  /** true = the baseline carries no `# baseline-count:` token yet (bootstrap: there is nothing to
+   *  grow against, so the first entries are RECORDED rather than reported as a breach). */
+  firstBaseline: boolean;
+  /** Current entries the baseline does not list, in the caller's own order. */
+  newOnes: string[];
+  /** Baseline entries no longer present, sorted — always empty when the comparison is suppressed. */
+  resolved: string[];
+  /** true = new entries appeared outside a bootstrap / suppressed / re-baselined run. */
+  growth: boolean;
+}
+
+/** The axes that suppress the comparison. Each one is a REAL caller axis (each maps to a flag or a
+ *  mode one consumer actually has), not a knob added for symmetry. */
+export interface RatchetDeltaOptions {
+  /** The current set is a SUBSET of the store (a per-file run): an entry absent from it is not
+   *  "resolved" and a new one is not growth. */
+  subset?: boolean;
+  /** The consumer RECORDS new entries to a grow-only ledger instead of gating on them. */
+  noBlock?: boolean;
+  /** The consumer deliberately accepts new entries (`--allow-growth`). */
+  allowGrowth?: boolean;
+  /** The consumer deliberately re-anchors the baseline (`--reset-baseline`). */
+  reset?: boolean;
+}
+
+/** Compute the delta. Pure — no disk read: the caller passes the `RatchetBaseline` it read. */
+export function diffRatchetBaseline(
+  current: readonly string[],
+  { baseline, baselineCount }: RatchetBaseline,
+  { subset = false, noBlock = false, allowGrowth = false, reset = false }: RatchetDeltaOptions = {},
+): RatchetDelta {
+  const firstBaseline = baselineCount === null;
+  const newOnes = current.filter((e) => !baseline.has(e));
+  const resolved = !subset && baseline.size > 0 ? [...baseline].filter((e) => !current.includes(e)).sort() : [];
+  const growth = !noBlock && !subset && !firstBaseline && newOnes.length > 0 && !allowGrowth && !reset;
+  return { firstBaseline, newOnes, resolved, growth };
+}
+
+/** The `--write-ratchet` PRECONDITION: the flag is set, the run is not a growth breach, the set is
+ *  complete (not a subset scan), and the run is not `--no-block` (a non-blocking run never mutates
+ *  the shrink-only baseline — the grow-only ledger is its accounting). A consumer with no
+ *  subset/no-block mode passes neither, and the call reduces to `flag && !growth`. */
+export function ratchetWriteRequested(
+  writeRatchetFlag: boolean,
+  delta: Pick<RatchetDelta, "growth">,
+  { subset = false, noBlock = false }: { subset?: boolean; noBlock?: boolean } = {},
+): boolean {
+  return writeRatchetFlag && !delta.growth && !subset && !noBlock;
+}
+
+/** The `ratchet` row every consumer emits in its `--json` report: the same five keys in the same
+ *  order. Extras (`ledger`, `writeOutcome`, ceiling-breach flags) stay at the call site. */
+export interface RatchetReportRow {
+  baselineCount: number | null;
+  currentCount: number;
+  newViolations: string[];
+  resolved: string[];
+  growth: boolean;
+}
+
+export function ratchetReportRow(
+  baselineCount: number | null,
+  currentCount: number,
+  delta: Pick<RatchetDelta, "newOnes" | "resolved" | "growth">,
+): RatchetReportRow {
+  return {
+    baselineCount,
+    currentCount,
+    newViolations: delta.newOnes,
+    resolved: delta.resolved,
+    growth: delta.growth,
+  };
+}
+
+/** The label the new-entry term carries: `--no-block` RECORDS (`recorded (non-blocking)`) instead
+ *  of gating. One spelling per arm, because each consumer's own test pins the bytes. */
+export function ratchetNewEntriesLabel(noBlock: boolean): string {
+  return noBlock ? "recorded (non-blocking)" : "new since baseline";
+}
+
+/** The resolved term's label. A caller that reworded it would silently change what its own test
+ *  pins, so it is spelled once here. */
+export const RATCHET_RESOLVED_LABEL = "resolved";
+
+/** `label: N (a, b, …)` — the ONE rendering of a ratchet entry list (the count AND the entries, and
+ *  no empty `()` when there are none). */
+export function formatRatchetTerm(label: string, entries: readonly string[]): string {
+  return `${label}: ${entries.length}${entries.length ? ` (${entries.join(", ")})` : ""}`;
+}
+
 export interface WriteRatchetOptions {
   /** The DELIBERATE one-shot re-baseline: bypasses the shrink-only guard ONCE and re-anchors the
    * ceiling to the current entry set. The caller must record the before/after run output. */

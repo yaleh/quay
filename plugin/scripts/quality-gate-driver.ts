@@ -60,6 +60,7 @@ import {
   isHalted,
   registerKindStop,
   kindStopProbe,
+  readKindStops,
   residentLoopStop,
   DISK_STOP_POLL_MS_DEFAULT,
   STOPPED_MID_ROUND,
@@ -69,6 +70,7 @@ import {
   splitArgs,
   isNonNegInt,
   stampFactOutcome,
+  type DiskStopReading,
   type DriverKind,
   type Fact,
   type RoutineRunContext,
@@ -4117,6 +4119,13 @@ export interface RoutineStopCooperation {
   pollMs: number;
   /** 协作宽限（ms）：发出取消信号之后例程还有多久可以自己收尾。 */
   graceMs: number;
+  /** 本次停机的**请求者**（具名）。`undefined` ⇒ 没有可点名的来源 ⇒ 取消信号**不带 reason**，
+   *  例程侧的 `value.stop.by` 因此**缺席**（⛔ 不编一个 "unknown" 冒充归属）。
+   *
+   *  WHY 由调用方注入而不是在这里自己求：能点名的是**停机那条通道**（盘上停机记录里写着 `by`），
+   *  本函数只见一个 `isStopRequested(): boolean`——布尔里没有「谁」这一位（硬规则 3 的形态）。
+   *  于是「谁」必须由知道它的那一层**传进来**，⛔ 不从 `signal` 反推、也不从 reason 文本嗅。 */
+  stopReason?: () => string | undefined;
 }
 
 /** 停机到达后**放弃等待**那一条 Fact 的读数（`observed:false` 与例程自己交的 `observed:true` 不同形）。 */
@@ -4276,7 +4285,12 @@ async function runRoutineWithWatchdog(
       const tick = (): void => {
         if (stopSettled) return;
         if (!coop.isStopRequested()) { armStopPoll(); return; }
-        ac.abort();
+        // 取消信号**带上请求者的名字**（gap-meta-metaroundstop）：`isStopRequested()` 是个布尔，把它
+        // 传成取消之后，例程那一侧只知道「被停了」——于是「谁停的」在任何轮记录上都不存在，连续几次
+        // 中途收尾的轮不可归因。名字由 `stopReason` 注入（能点名的是停机通道，不是这里）。
+        // ⛔ 取不出名字就**不带 reason** 地 abort：那让例程记下「无具名来源」，而不是一个编出来的来源。
+        const stopBy = coop.stopReason?.();
+        if (stopBy === undefined) ac.abort(); else ac.abort(stopBy);
         // 例程若在宽限内自己收尾 ⇒ 交出**它自己的** Facts（应是 not-evaluated: stopped-mid-round）。
         void runP.then((outcome) => settleStop(outcome), () => { /* reject 由 race 的 runP 支上抛 */ });
         stopGrace = setTimeout(() => {
@@ -4370,8 +4384,27 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
   // 读 `.quay/anchor-kind-stops.json`（`updateDesired(present=false)` 与期望态同一次调用里写），
   // 与模块布局无关。本函数是 quality / goal / meta **三个 kind 共用**的常驻循环 ⇒ 一次接线覆盖三者。
   const stopProbe = kindStopProbe(root, kindOfLoop);
+  // ── 停机**请求者**的读数（gap-meta-metaroundstop）───────────────────────────────────────────────
+  // 盘上那条停机记录的形状是 `{at, by}`（`recordKindStop`；`by` = `quay-driver-stop` /
+  // `quay-driver-restart-aborted` 之类），而 `kindStopProbe.read()` 只回三态（停/未停/读不懂）⇒
+  // **已经写在盘上的那个名字被丢掉**，例程那一侧于是只能记「被停了」而不能记「谁停的」。
+  // 这里在同一次判定里把名字取出来（⛔ 不因此多造一条停机判据：是不是停机仍由 `stopProbe.read()` 说），
+  // 供 `runRoutineWithWatchdog` 把它写进取消信号的 reason。
+  // ⛔ 取不出名字（记录缺失 / 读不懂 / 不是由盘上记录触发的停机 —— 例如进程 SIGTERM 或进程内
+  //    `requestKindStop`）⇒ 保持 `undefined`，例程侧 `stop.by` **缺席**：本通道的 `by` 只声称它能
+  //    证明的那个来源，⛔ 不把「不知道」写成某个常量冒充归属（硬规则 3b）。
+  let diskStopBy: string | undefined;
+  const resolveRoot = path.resolve(root);
+  const diskStopProbe = (): DiskStopReading => {
+    const reading = stopProbe.read();
+    if (reading === "stopped") {
+      const record = readKindStops(resolveRoot)?.[kindOfLoop];
+      if (typeof record?.by === "string" && record.by !== "") diskStopBy = record.by;
+    }
+    return reading;
+  };
   const stopCtl = residentLoopStop({
-    diskStopProbe: stopProbe.read,
+    diskStopProbe,
     onNotEvaluated: () => process.stderr.write(`quality-gate-driver: ${stopProbe.note}\n`),
   });
   // AC-255（SPEC §7 阶段 C）：停机登记 —— 进程信号仍停本 kind，同时 anchor 可经 `requestKindStop`
@@ -4465,6 +4498,8 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
           isStopRequested: () => stopCtl.isStopRequested(),
           pollMs: stopPollMs,
           graceMs: stopGraceMs,
+          // 「谁请求的停机」——本例程这一轮被取消时，名字随取消信号一起交给例程（见 `diskStopBy`）。
+          stopReason: () => diskStopBy,
         }, { root, kind: kindOfLoop });
         // ② 这一轮「没跑完」有两条来源，⛔ 都不许与「跑完」同形（硬规则 3b）：
         //    ① **调用方放弃**（看门狗 wall-clock 超界 / 停机宽限到期）——由 `runRoutineWithWatchdog` 的

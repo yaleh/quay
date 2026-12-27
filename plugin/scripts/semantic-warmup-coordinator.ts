@@ -71,7 +71,7 @@ import { readWorkspaceViaProvider } from "../../packages/quay/src/workspace-read
 import { pidAlive } from "../../packages/quay/src/kernel/pid-alive.ts";
 import { createGlobalSlotScheduler, withGlobalSlot, type GlobalSlotScheduler } from "./semantic-warmup-global-slot.ts";
 import { EXTRACTION_ROLE, makeWarmupDrainCallFn } from "./task-semantic-routine.ts";
-import { isDirectEntrySafe } from "./gate-script-base.ts";
+import { flagValue, isDirectEntrySafe } from "./gate-script-base.ts";
 import { loadProfiles, resolveRole } from "./profile-policy.ts";
 
 // ── the launcher resolution (per workspace, from ITS OWN profiles.yml) ────────────────────────
@@ -573,13 +573,6 @@ function usage(): void {
     "Usage: semantic-warmup-coordinator.ts --run <coordinatedRunId> --root <hostWorkspace> [--json]\n" +
       "       semantic-warmup-coordinator.ts --plan --manifest <path> --root <hostWorkspace> [--json]\n",
   );
-}
-
-function flagValue(args: string[], name: string): string | undefined {
-  const i = args.indexOf(name);
-  if (i < 0) return undefined;
-  const next = args[i + 1];
-  return next === undefined || next.startsWith("--") ? undefined : next;
 }
 
 export async function main(argv: string[]): Promise<number> {

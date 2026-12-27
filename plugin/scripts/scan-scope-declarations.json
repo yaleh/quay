@@ -53,6 +53,7 @@
         "plugin/test/repo-root-unification.test.mjs",
         "plugin/test/source-text-lib.test.mjs",
         "plugin/test/task-body-by-id.test.mjs",
+        "plugin/test/text-checker-cli-template.test.mjs",
         "plugin/test/transcript-set-single-implementation.test.mjs",
         "plugin/test/verification-marginal-return.test.mjs"
       ]

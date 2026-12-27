@@ -264,7 +264,8 @@ export function parseArgs(argv: string[], spec: CliSpec): ParsedArgs {
 // ── flagValue ───────────────────────────────────────────────────────────────────────────────────────
 // Read ONE `--flag <value>` pair out of an already-sliced argv (callers pass `argv.slice(2)` — the
 // positional args, NOT the whole `process.argv`). Returns the token following `name`, or `undefined`
-// when `name` is absent or is the last token with no value after it.
+// when `name` is absent, is the last token with no value after it (`prog --verbose`), or is followed
+// by another FLAG rather than a value (`prog --root --json`).
 //
 // WHY THIS EXPORT EXISTS — it is an extraction, not a new idea. A `semantic-dedup-scan` pass
 // (.quay/routine-findings.jsonl, routine `semantic-dedup-scan`, runId `semantic-dedup-scan-1789723686226`,
@@ -281,20 +282,36 @@ export function parseArgs(argv: string[], spec: CliSpec): ParsedArgs {
 // user DID pass reads as absent, and the caller's `?? default` then silently substitutes the
 // default for it (硬规则 3b: "读不懂" 不得伪装成 "没给"). A caller that wants that reading must say
 // so at its own call site (`flagValue(args, "--x") || undefined`) instead of inheriting it from a
-// private copy. See plugin/test/gate-script-base-flag-value.test.mjs for the control that pins the
-// two apart.
+// private copy. See plugin/test/gate-script-base.test.mjs for the control that pins the two apart.
+//
+// SECOND ROUND (same routine, runId `semantic-dedup-scan-1798285183206`, finding `flagvalue-dup`,
+// verdict `real-duplication`, suggestedAction `merge`): two copies of a STRICTER body survived after
+// the extraction — `next === undefined || next.startsWith("--") ? undefined : next` in
+// coldstart-warmup-carrier.ts and semantic-warmup-coordinator.ts. They differ from the first-round
+// body at exactly ONE input: a flag-LOOKING token in value position (`prog --root --json`), where the
+// copies said "no value" and the extracted body returned `"--json"` — which those two callers then
+// handed to `path.resolve()` as if the user had named such a directory (硬规则 3b: 「读不懂」不得伪装成
+// 「读到了一个值」). The copies' reading WINS and now lives HERE, so deleting them is semantics-neutral
+// at those two sites and a strict tightening at the other 365 `flagValue(` call sites (378 across
+// plugin/scripts + packages + scripts, minus the 13 the two carriers had). A value that genuinely
+// starts with `--` must be spelled `--flag=value` through parseArgs(), never as the space form.
 //
 // ⛔ What this helper deliberately does NOT do:
 //   • It does NOT accept the `--flag=value` spelling. No copy it replaces did either (`indexOf`
 //     matches the exact token `--flag`), so gaining the `=` form here would change every caller's
 //     input language at once. Use parseArgs()'s spec-driven path where `=` must be supported.
+//   • It does NOT read a flag-LOOKING token (`--…`) as a value — the SECOND ROUND rule above. A value
+//     that GENUINELY starts with `--` is not expressible in the space form at all; use parseArgs()'s
+//     `--flag=value` spelling for it rather than having every caller re-roll a private exception.
 //   • It does NOT treat a missing value as an error. Pair it with requireArg() when an absent value
 //     must be a usage error (exit 2) rather than a silent fallback.
 //   • It is NOT the arity-1 `argvFlag(name)` shape: the callers that read `process.argv` directly
 //     now write `flagValue(process.argv, name)`, so the token source stays visible at the call site.
 export function flagValue(argv: readonly string[], name: string): string | undefined {
   const idx = argv.indexOf(name);
-  return idx === -1 ? undefined : argv[idx + 1];
+  if (idx === -1) return undefined;
+  const next = argv[idx + 1];
+  return next === undefined || next.startsWith("--") ? undefined : next;
 }
 
 // ── stringFlag ──────────────────────────────────────────────────────────────────────────────────────
@@ -388,20 +405,38 @@ export function resolveRoot(rootArg: string | undefined, defaultRoot: string = p
   return path.resolve(rootArg ?? defaultRoot);
 }
 
+// ── codedError ──────────────────────────────────────────────────────────────────────────────────────
+// The ONE `new Error(message)` + structured `.code` constructor. run-identity.ts and stage-receipt.ts
+// each carried a byte-identical private copy (`identityError` / `receiptError` — routine
+// `semantic-dedup-scan`, finding `identityerror-receipterror`, runId
+// `semantic-dedup-scan-1798285183206`, verdict `real-duplication`, suggestedAction `merge`). Both
+// already imported this module, so the shared home existed and the two copies were pure maintainability
+// debt — the same seam `parseJsonArg`'s `makeError` / `deriveBaseCommit`'s `BaseCommitErrorFactory`
+// consume (this function IS the factory those call sites pass).
+//
+// The `.code`-carrying `Error` is the CLIs' contract: each module's catch block reads `e.code` and falls
+// back to its own `<module>-error` code, so the constructor must stay fail-closed and typed.
+export function codedError(code: string, message: string): Error & { code: string } {
+  const err = new Error(message) as Error & { code: string };
+  err.code = code;
+  return err;
+}
+
 // ── parseJsonArg ────────────────────────────────────────────────────────────────────────────────────
 // Parse a CLI `<json>` argument: strip ONE layer of matching single/double quotes (the shell keeps the
 // quotes when a caller writes `--x '{...}'`) then `JSON.parse`. The quote-strip-then-parse body was
 // carried byte-identically by five `plugin/scripts/*.ts` entry points; only the failure mode differed
 // (semantic-dedup-scan routine, runId `semantic-dedup-scan-1791142275270`, findingId `near-25`,
 // verdict `real-duplication`, suggestedAction `extract`). Three threw a typed structured error
-// (`identityError` / `receiptError` / a plain `invalid-json:` Error) and two let JSON.parse's
+// (`identityError` / `receiptError` — since folded into this module's `codedError` — / a plain
+// `invalid-json:` Error) and two let JSON.parse's
 // SyntaxError escape. All five ALREADY imported this module, so — as with flagValue / resolveRoot
 // above — the shared home existed and the copies were pure maintainability debt.
 //
 // THE CALLER OWNS HOW A PARSE FAILURE SURFACES, via `makeError(code, message)`, so each CLI keeps its
-// exact error contract without re-copying the logic. run-identity in particular must pass
-// `identityError`: plugin/test/run-identity.test.mjs pins `code: "invalid-json"` on malformed input,
-// and the default (plain Error, no `.code`) would degrade it to `run-identity-error`.
+// exact error contract without re-copying the logic. run-identity in particular must pass the
+// `codedError` factory: plugin/test/run-identity.test.mjs pins `code: "invalid-json"` on malformed
+// input, and the default (plain Error, no `.code`) would degrade it to `run-identity-error`.
 //
 // ⛔ Callers that pass NO factory get a plain `Error` with the `invalid JSON argument: <raw>` message.
 // That is a DELIBERATE unification for the two former bare copies (execution-policy /
@@ -1212,8 +1247,9 @@ export function gitLastCommitForPath(cwd: string, relPath: string): string {
   return result.ok ? result.stdout : "";
 }
 
-/** The factory shape every `deriveBaseCommit` caller supplies: `makeError(code, message)` returns the
- *  module's OWN structured error (run-identity's `identityError`, stage-receipt's `receiptError`), so
+/** The factory shape every `deriveBaseCommit` caller supplies: `makeError(code, message)` returns a
+ *  structured `.code`-carrying Error — `codedError` above, the shared constructor the former
+ *  run-identity / stage-receipt private helpers (`identityError` / `receiptError`) folded into — so
  *  the extracted body can throw a typed error without knowing which module is calling. Same seam as
  *  `JsonArgErrorFactory` above. */
 export type BaseCommitErrorFactory = (code: string, message: string) => Error;

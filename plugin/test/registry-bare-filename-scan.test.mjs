@@ -600,7 +600,9 @@ test("AC1: base auto-resolution, and an unresolvable base is an INDEPENDENT not-
     assert.equal(bad.state, "not-evaluated", `an unresolvable base cannot be judged: ${formatDeltaVerdict(bad)}`);
     assert.match(formatDeltaVerdict(bad), /^NOT-EVALUATED:/);
     assert.equal(captureIo(() => main(["--check-delta", "no-such-ref-xyz", "--root", root])).code, EXIT_NOT_EVALUATED);
-    // `--check-delta --root <dir>`: flagValue would read "--root" as the base — the `--` guard must not.
+    // `--check-delta --root <dir>`: the base is NOT `--root`. Both layers say so now — flagValue reads
+    // a `--`-prefixed next token as no value (finding `flagvalue-dup`), and this caller keeps its own
+    // guard for the blank-string spelling. End-to-end, the base stays auto-resolved.
     const noValue = captureIo(() => main(["--check-delta", "--root", root]));
     assert.equal(noValue.code, EXIT_NOT_EVALUATED, "an empty delta under the auto-resolved base is not-applicable, not a usage error");
     assert.match(noValue.err, /not-applicable: .*base=main@/);

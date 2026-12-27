@@ -1,7 +1,7 @@
 ---
 id: AC-1031
 title: GOAL-925 的 suite wall 必须分开报告 main scheduler 与 suite 尾段，不把尾段归给测试执行
-status: draft
+status: achieved
 kind: criterion
 goal: GOAL-925
 criterion: node scripts/analysis/goal925-suite-tail.mjs --check
@@ -15,4 +15,20 @@ origin: Follow-up to the GOAL-925 23.78h stage observation. In the real carrier,
   heavy-file tail plus cleanup; the current data does not distinguish these.
   This AC asks for a read-only decomposition and honest interval semantics, not
   a production optimization or test reduction.
+activatedAt: 2026-12-27T05:27:01.027Z
+statusLog:
+  - at: 2026-12-27T05:27:01.027Z
+    from: draft
+    to: active
+    actor: goal-cli
+    reason: ""
+  - at: 2026-12-27T05:39:44.475Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
+fidelity:
+  verdict: not-evaluated
+  reason: no judge configured
+  at: 2026-12-27T05:27:01.027Z
 ---

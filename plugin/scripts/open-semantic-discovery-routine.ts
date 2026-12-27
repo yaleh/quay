@@ -145,8 +145,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
+import { sha256OfString } from "./sha256.ts";
 import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
 import { isDue } from "./routine-scheduler.ts";
 // ⛔ THE ENGINE-MODULE LOADER IS SHARED, NOT COPIED (routine `architecture-analysis` finding
@@ -223,8 +223,12 @@ export const PREREG_REL = path.posix.join(".quay", "open-semantic-discovery-prer
 export const PREREG_SETTLE_MS = 25;
 
 /** sha256 of the EXACT bytes handed to a model or declared in a pre-registration. One definition, so
- *  the digest written into the pre-registration and the digest a reader recomputes cannot diverge. */
-export const sha256Of = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
+ *  the digest written into the pre-registration and the digest a reader recomputes cannot diverge.
+ *  SINGLE HOME: the definition is `./sha256.ts`'s `sha256OfString` (routine `architecture-analysis`
+ *  finding `sha256-hex-wrapper-five-live-copies-outside-the-declared-leaf` — this module carried the
+ *  same one-liner under the name `sha256Of`, which a by-name census could not see). The name stays
+ *  because the pre-registration readers import it. */
+export const sha256Of: (s: string) => string = sha256OfString;
 
 /** Env override for the temp root the stripped pins are materialised under (tests point it at their own
  *  scratch dir so a run cannot litter the shared `/tmp`; production leaves it unset). */

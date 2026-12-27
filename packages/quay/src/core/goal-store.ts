@@ -112,7 +112,7 @@ import { mergeEnv } from "../kernel/env-merge.ts";
 // Goal-branch lifecycle (SPEC-goal-branch-2026-10-03.md §4.1/§4.2). The store is the ONE caller of
 // each primitive: a goal's status flip is the only event that creates (§4.2: lazy, on `active`) or
 // discards (§4.2: `retired`/`superseded`) `goal/<id>`.
-import { ensureGoalBranch, discardGoalBranch, goalBranchName, goalBranchRefExists, goalBranchTip } from "./branch-model.ts";
+import { ensureGoalBranch, goalBranchName, goalBranchRefExists, goalBranchTip } from "./branch-model.ts";
 // The TWO concerns extracted from this module (tasks/gap-routine-architecture-analysis-god-module-goal-store):
 // the goal-staleness carrier (leaf: one JSONL file) and the criterion failure-attribution predicate
 // (leaf: a pure function over a criterion string). This file keeps the store + CLI surface; its own
@@ -150,6 +150,7 @@ import { createGoalReads } from "./goal-store-reads.ts";
 import { createGoalChecks } from "./goal-store-checks.ts";
 import { createGoalRotation } from "./goal-store-rotation.ts";
 import { createGoalSweep } from "./goal-store-sweep.ts";
+import { createGoalSupersedeMirror } from "./goal-store-supersede.ts";
 // The record shapes + id vocabulary, shared with every composed module. ⛔ Not re-declared here:
 // one shape per record, or the projections drift apart (hard rule 5b).
 import {
@@ -695,61 +696,17 @@ export function createGoalStore(
   // introduce between the judgment and the thing that refreshes its tail).
   const { sweepFrozen } = createGoalSweep({ goalDir, list, frozenAchievedAcs });
 
-  /** The ONE call site of `discardGoalBranch` (SPEC-goal-branch §4.2): delete a discarded goal's
-   *  branch and surface a failed delete (硬规则 3b — a statusLog that claims a rescued tip must not
-   *  coexist with a branch that is still there). `tipSha === null` (non-branch goal / already gone)
-   *  is a normal no-op and deliberately does not log. */
-  function discardGoalBranchNow(root: string, id: string): void {
-    const del = discardGoalBranch(root, id);
-    if (!del.removed && del.tipSha !== null) {
-      console.error(`goal-store: ${id} was discarded but its branch was NOT deleted — ${del.detail}`);
-    }
-  }
-
-  /** Direct read-modify-write of the old goal's file (inside the NEW goal's write lock). */
-  function flipGoal(oldId: string, patch: { status: string; supersededBy?: string[] }) {
-    const file = fileNameForId(goalDir, oldId);
-    if (!file) return;
-    const p = path.join(goalDir, file);
-    const { frontmatter, body } = parseFrontmatter(fs.readFileSync(p, "utf8"));
-    const fm = frontmatter as GoalFrontmatter;
-    const prevStatus = String(fm.status ?? "");
-    fm.status = patch.status;
-    if (patch.supersededBy !== undefined) fm["superseded-by"] = patch.supersededBy;
-    // SPEC-goal-branch §4.2 — the supersedes/disposeOld path reaches `superseded` WITHOUT going
-    // through write(), so it must record + discard here too, or a branch-mode goal disposed by a
-    // successor would leave an orphan branch and an empty statusLog (the AC-326 defect shape).
-    // Reads the tip BEFORE the deletion, exactly like write(); only fires when the goal is
-    // branch-mode (⛔ no new statusLog entries for ordinary goals — this path never wrote one).
-    const root = fm.branch === true ? resolveGitRoot(goalDir) : null;
-    let discardTipSha: string | null = null;
-    if (root !== null && (patch.status === "superseded" || patch.status === "retired")) {
-      discardTipSha = goalBranchTip(root, oldId);
-      if (discardTipSha !== null) {
-        const prior = Array.isArray(fm.statusLog) ? fm.statusLog : [];
-        fm.statusLog = [...prior, {
-          at: new Date().toISOString(),
-          from: prevStatus,
-          to: patch.status,
-          actor: "goal-store",
-          reason: `discarded branch ${goalBranchName(oldId)} tip ${discardTipSha}`,
-        }];
-      }
-    }
-    fs.writeFileSync(p, serializeFrontmatter(fm, body), "utf8");
-    // COMMIT-AFTER-WRITE (gap-meta-commitgoalfile; now via the shared wrapper `commitKindFile`):
-    // the goal store is the SOURCE of goal writes, so the commit lives HERE. `propagate` defaults
-    // "none" — a goal write rides the branch it lands on (a worktree write is carried into develop by
-    // that task's fan-in ff). A NEW goal that must be pool-visible passes propagate "develop" (SPEC §2.2).
-    const outcome = commitKindFile(goalDir, file, oldId, `status ${prevStatus}→${patch.status}`, "goals");
-    if (outcome === "failed") {
-      // The disk write succeeded but the git commit genuinely FAILED — never throw (the write IS on
-      // disk), but surface on stderr so the failure is observable, not silent (硬规则 3b).
-      // "unchanged"/"not-in-git" are expected no-ops and deliberately do NOT log.
-      console.error(`goal-store: commit of "${oldId}" failed — the file was written to disk but is not on any branch's history`);
-    }
-    if (root !== null && discardTipSha !== null) discardGoalBranchNow(root, oldId);
-  }
+  // ── the supersede relation's two halves (gap-goal-supersede-mirror-and-gate-population) ────────
+  // The shared read-modify-write that reaches the OTHER record (`flipRecord`), the successor-side
+  // DECLARATION, the criterion DISPOSAL + RETIREMENT halves, and the ONE `discardGoalBranch` call
+  // site they need live in `./goal-store-supersede.ts` — rationale and boundaries there.
+  const {
+    discardGoalBranchNow,
+    flipRecord,
+    resolveDeclaredRetirementStatus,
+    disposeDeclaredSupersedes,
+    mirrorSupersededByToSuccessors,
+  } = createGoalSupersedeMirror({ goalDir });
 
   function write(id: string, {
     title, status, goal, criterion, expect, origin,
@@ -904,7 +861,12 @@ export function createGoalStore(
       // Apply owned fields (preserving any unknown frontmatter keys verbatim).
       frontmatter.id = id;
       if (title !== undefined) frontmatter.title = title;
-      const nextStatus = status ?? frontmatter.status ?? "draft";
+      // ── the RETIREMENT half of a supersede (gap-goal-supersede-mirror-and-gate-population) ──────
+      // See `./goal-store-supersede.ts` (`resolveDeclaredRetirementStatus`) for why a contradictory
+      // explicit status is REFUSED and why GOAL records keep the I1′ semantics.
+      const nextStatus = resolveDeclaredRetirementStatus({
+        id, isGoalRecord, supersededBy, requestedStatus: status, storedStatus: frontmatter.status,
+      });
       frontmatter.status = nextStatus;
       // The discarded tip sha, read BEFORE any mutation so it can be written into the statusLog entry
       // (§4.2: the statusLog reason is the ONLY rescue handle — the branch is deleted right after the
@@ -1328,6 +1290,16 @@ export function createGoalStore(
         }];
       }
 
+      // ── the DISPOSAL half of a supersede, for a CRITERION (gap-goal-supersede-mirror-and-gate-population) ─
+      // The CRITERION path this record never had; the in-force trigger (a `draft` declaration still
+      // disposes NOTHING — the meta-driver's proposal surface depends on it) is in
+      // `./goal-store-supersede.ts` (`disposeDeclaredSupersedes`).
+      if (!isGoalRecord && !dryRun) {
+        disposeDeclaredSupersedes({
+          id, status: nextStatus, supersedes, storedSupersedes: frontmatter.supersedes, actor,
+        });
+      }
+
       // I1′ — hard cap, write-time fail-closed (SPEC-goal-mechanism-2026-09-06.md §4.1).
       // Activating `id` must not push the active-GOAL count past `cap`. A call may free a slot
       // first by disposing an active goal in the SAME atomic write (`disposeOld` → achieved, or
@@ -1341,13 +1313,13 @@ export function createGoalStore(
         if (Array.isArray(supersedes)) for (const oldId of supersedes) disposedIds.add(String(oldId));
         if (!dryRun) {
           if (disposeOld) {
-            flipGoal(String(disposeOld.id), {
+            flipRecord(String(disposeOld.id), {
               status: disposeOld.to === "achieved" ? "achieved" : "superseded",
               supersededBy: disposeOld.to === "achieved" ? undefined : [id],
             });
           }
           if (Array.isArray(supersedes)) {
-            for (const oldId of supersedes) flipGoal(String(oldId), { status: "superseded", supersededBy: [id] });
+            for (const oldId of supersedes) flipRecord(String(oldId), { status: "superseded", supersededBy: [id] });
           }
         }
         const remainingActive = activeGoals().filter((p) => String(p.id) !== id && !disposedIds.has(String(p.id)));
@@ -1434,6 +1406,13 @@ export function createGoalStore(
           console.error(`goal-store: commit of "${id}" failed — the file was written to disk but is not on any branch's history`);
         }
       }
+      // ── the RETIRING record's `superseded-by` reaches its SUCCESSOR (gap-goal-supersede-mirror-and-gate-population) ─
+      // The other side of the same one relation — measured one-way shape and the MERGED-view read are
+      // in `./goal-store-supersede.ts` (`mirrorSupersededByToSuccessors`). ⛔ Declaration only: the
+      // successor's status is untouched here.
+      if (!isGoalRecord) {
+        mirrorSupersededByToSuccessors({ id, supersededBy, storedSupersededBy: frontmatter["superseded-by"] });
+      }
       // ── goal-branch lifecycle effects (SPEC-goal-branch §4.2) ───────────────────────────────────
       // AFTER the record lands on disk (the statusLog reason already carries the discarded tip), and
       // ONLY here — this is the one create call site and the one discard call site. `dryRun` returned
@@ -1459,7 +1438,10 @@ export function createGoalStore(
    *  commit — one logical action must not produce N commits (the 16-commits-per-logical-action
    *  defect). Each record goes through the SAME `write()` validation/locking (commit deferred), then
    *  a single `commitStoreBatch` stages+commits all written files. ⛔ Not for records with
-   *  `disposeOld` (a dispose flips a SECOND record's file and is committed by `flipGoal` itself). */
+   *  `disposeOld` (a dispose flips a SECOND record's file and is committed by `flipRecord` itself);
+   *  ⛔ nor for a criterion carrying a supersede declaration — the mirror writes the OTHER record of
+   *  the relation and commits it on its own (a batch of these still lands correctly, it just is not
+   *  one commit). */
   function writeBatch(records: Array<{
     id: string;
     title?: string;
@@ -1918,14 +1900,18 @@ export async function runGoalStoreCli(argv: string[]): Promise<number> {
           // was structurally unable to carry it. Single id per flag ⇒ wrapped, the same shape
           // `--superseded-by` uses just above.
           //
-          // ⛔ BOUNDARY — this flag carries no disposal power over a CRITERION, and that is
-          // structural, not a convention to be maintained: `write()`'s disposal branch is gated on
-          // `isGoalRecord && nextStatus === "active"` (:2322), so for an `AC-*` record the flip is
-          // unreachable on EVERY status, including activation. A proposal that declares
-          // `supersedes: [AC-old]` therefore leaves `AC-old`'s `status` byte-identical — flipping it
-          // stays a human action. (For a GOAL record the disposal semantics are the pre-existing I1′
-          // mechanism, already reachable via `--dispose-old`; this flag adds no new semantic there,
-          // it only stops the field from being un-writable.)
+          // ⛔ DISPOSAL POWER over a CRITERION is real, but it is SCOPED to the declaring record
+          // being IN FORCE (`nextStatus ∈ {active, achieved}`) — the same trigger the GOAL path uses
+          // (`isGoalRecord && nextStatus === "active"`). This used to carry NO power on ANY status
+          // (the flip was gated on `isGoalRecord` alone), so `supersedes: [AC-old]` left the old AC
+          // byte-identical and retiring it stayed a second hand write
+          // (gap-goal-supersede-mirror-and-gate-population; AC-1042 needed commit 60901fbdc to move a
+          // status its successor had already declared, AC-1057 kept being gated afterwards).
+          // A `draft` declaration therefore still changes nothing: the meta-driver's proposal surface
+          // writes drafts and depends on "a proposal is a declaration, not a disposition".
+          // (For a GOAL record the semantics are the pre-existing I1′ mechanism, already reachable via
+          // `--dispose-old`; this flag adds no new semantic there, it only stops the field from being
+          // un-writable.)
           supersedes: typeof opts.supersedes === "string" ? [opts.supersedes] : undefined,
           disposeOld,
           // `--long-term true|false` (AC-216 declaration, machine-writable). `false` is MEANINGFUL
