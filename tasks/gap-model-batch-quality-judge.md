@@ -159,3 +159,13 @@ transport remains `claude-code`.
 ## ADR-007 暗轴记录
 
 该轴仍暗,理由:本任务只新增只读 judge 脚本/报告，不改变生产 import 边或执行路径，L_D/L_G 不适用也未被测量。
+
+## 当前判定（v2 pass；覆盖上面的 v1 FAIL）
+
+2026-12-27 后续的 v2 judge 修复（commit `d3164d5b1`）已经使同一套判据通过；上面的 **FAIL / "AC-1084 NOT satisfied" / "T6 rollout stays blocked"** 是 v1 历史读数，不再代表当前状态。当前读数：
+
+- `node scripts/analysis/goal929-quality-judge.mjs --check` → **exit 0**，`decision.verdict = pass`。
+- 候选 `direct-conservative`：entityGrounding 0.951、entityOmission **0.0966**（阈值 0.20）、claimSupport 0.988、openQuestionAnchor 0.963。
+- `direct-base` 仍 fail（entityOmission 0.322），作为具名 finding 保留，不阻塞已通过的候选臂。
+- **这是 non-inferiority，不是等价**：direct-conservative 仍漏掉约 9.7% 的 reference-grounded entities（artifact-only 约 5.3%），claim omission 约 33.2%。T6 rollout 必须携带这个非等价说明，且保持 opt-in。
+- AC-1084 已 achieved；T6 的 opt-in config 已落地。生产默认仍由 config 决定；代码默认/fallback 仍为 `claude-code`。
