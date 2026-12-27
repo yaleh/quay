@@ -428,10 +428,3 @@ $ worker-driver --write-scoped-gate-cache --task … --develop-sha $(git rev-par
 
 - L_D archguard: createGoalStore-outDegree=32, core-relationCount=417, dependency-edges=198 (scope `bb216a7b`「core」, index generatedAt 2026-12-24T11:53:41Z — stale vs HEAD `3f87d644a1c5`; 本改动**不加任何 import**：`criterionCwdFor` / `buildCriterionRoots` 早已在 `goal-store.ts:139-140` 导入，故关系边数按构造成立不变)
 - L_G archguard: cycles=not-evaluated, evaluated=false（`archguard_detect_cycles(outputScope=package)` 对 TS scope 返回 `evaluated:false, reason:"no directory-level module graph for this scope"` —— ⛔ 不当作 0 个环）
-
-## Blocker
-
-**2026-12-27T14:58:52.310Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 936 lines (lines 683-1618); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
-- run_id：wk-prod-anchor
