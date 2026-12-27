@@ -2,7 +2,7 @@
 id: gap-meta-readaccostcalibration
 title: AC-1087 成本校准载体的缺席必须可归因：生产者记录失败原因，check 不得把
   absent/unreadable/foreign-schema 折成一个 cause
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
