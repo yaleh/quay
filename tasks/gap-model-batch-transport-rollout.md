@@ -2,7 +2,7 @@
 id: gap-model-batch-transport-rollout
 title: Opt-in transport config for semantic warmup (production default stays
   claude-code)
-status: todo
+status: ready
 labels:
   - gap
   - model-batch
