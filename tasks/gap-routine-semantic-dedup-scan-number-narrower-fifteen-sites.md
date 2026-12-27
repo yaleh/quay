@@ -155,3 +155,11 @@ so no canonical home exists」。落点理由与两个同族先例（`json-escap
 - `packages/quay/src/report/report-model-call.ts`
 - `packages/quay/src/serve/feat/serve-tests.ts`
 - `tasks/gap-routine-semantic-dedup-scan-number-narrower-fifteen-sites.md`
+
+## Blocker
+
+**2026-12-27T15:37:14.791Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /^NOT-EVALUATED\(reading-unavailable: .*moduleGraph.*\) l-g\/cycle-repo/m. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/git-lens-selfcheck.test.mjs,plugin/test/git-lens-selfcheck.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：51f4e57d-a1d3-4225-a90b-a51cfa210e3c
