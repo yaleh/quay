@@ -26,6 +26,7 @@ statusLog:
     actor: goal-driver
     reason: "I2: criterion pass"
 long-term: true
+timeoutMs: 60000
 ---
 **范围（供立案/实现对齐，⛔ 不需读 SPEC 也能执行）**：把 `packages/quay/src/serve.ts`、`server-state.ts` 与 `packages/quay-native/src/store.ts` 对 `plugin/scripts/{write-json-atomic,shape-sections,worktree-process-reaper}.ts` 的 import 改为从 **`packages/quay/src/kernel/`** 导入（落点由人 2026-09-19 裁定为 kernel/）。`serveControlPlane`（`plugin/scripts/driver-shared.ts:283`）属 driver 运行时，由实现者按实测在「下沉 kernel」与「由 serve 注入」间选（推荐注入，只改 serve.ts 一处调用点）。plugin 侧旧路径保留 re-export 一个发布周期，避免下游 worktree 中途断链。
 

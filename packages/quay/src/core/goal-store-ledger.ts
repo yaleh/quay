@@ -15,6 +15,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import {
+  GOAL_AC_COST_CALIBRATION_SCHEMA,
+  type GoalAcCostCalibration,
+  type GoalAcCostCalibrationEntry,
+} from "./goal-store-types.ts";
 
 export const SWEEP_ACTOR = "goal-sweep";
 /** The AMENDMENT dry-run's actor — deliberately a DIFFERENT string from `SWEEP_ACTOR`

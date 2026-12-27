@@ -25,5 +25,6 @@ fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2026-10-29T07:36:23.768Z
+timeoutMs: 60000
 phase: pre-merge
 ---

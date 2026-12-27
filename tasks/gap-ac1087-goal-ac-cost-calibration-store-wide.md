@@ -2,7 +2,7 @@
 id: gap-ac1087-goal-ac-cost-calibration-store-wide
 title: AC-1087：goal AC 判据成本标定必须全店可持久读——400 行台账窗口令「被界杀死且未声明 timeoutMs」臂实测恒不可达（4 条
   AC 跨 GOAL-025/912/920 仍读绿），须建持久增量标定载体＋落 4 条声明＋窗口衰减反例
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -63,6 +63,7 @@ AC-1087（GOAL-920）要求：**任意 goal** 下，凡被闸门界杀死却未�
 - .gitignore
 - packages/quay/src/core/goal-store-sweep.ts
 - packages/quay/src/core/goal-store-ledger.ts
+- packages/quay/src/core/goal-ac-cost-calibration.ts
 - packages/quay/src/core/goal-store-types.ts
 - plugin/scripts/goal-ac-cost-calibration-check.ts
 - plugin/test/goal-ac-cost-calibration-check.test.mjs
@@ -247,6 +248,127 @@ shipped-set ratchet：本轮**不动** `plugin/shipped-set-baseline.json` ——
 
 - L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 edges=2617 files=805（evaluated=true, verdict.ok=true）
 - L_G：该轴仍暗,理由:archguard 不在本机 PATH（archguard-runner 头注释自陈），环/重复抽象读数本机取不出，本轮不作数值声明。
+
+### 七、第二轮（2026-12-28）：上一轮为何没落地，以及本轮的两处修正与重测
+
+上一轮的 fan-in 在 suite 一个测试都没起跑前就红（`exited-not-landed`，见文末 `## Blocker`）：
+`rhythm-consumer-check(exit=1)`，判据1 判词
+`goal-ac-cost-calibration-check.ts: no-call-site (non-按需 cadence declared, nothing runs it)`。
+
+根因不是检查器本身，而是**登记栏位说了假话**：新检查器被写成「每轮」，而 task 层的严格调用面
+（`scripts/test.sh` / `runner-static-gate.ts` / `orchestration|plugin/loop/*-tick-core.md`）里没有任何调用点。
+它真实的接线在 **goal 层**：`goals/AC-1087-*.md` 的 criterion 本体在每个 goal 轮执行它
+（exit 1 ⇒ AC-1087 转红；exit 3 ⇒ 经 `verdictFromAcceptance` 记 `not-evaluated (declared)`）。
+按 `rhythm-consumer-check` 自己的判据，非按需机制要么有严格面调用点、要么如实声明「按需 + 谁按」——
+本任务属于后者。
+
+两处修正（本轮两个提交）：
+
+1. **栏位如实化**：`capability-catalog-declarations.json` 里该脚本 `cadence` 每轮 → **按需**，并补
+   `CONSUMER` 行：谁按（AC-1087 criterion / 人或会话）、三态退出码各是什么、机械消费者是常驻测试，
+   以及**为什么刻意不登记进 `run_static_checks`** —— 它读的是 gitignored 的 goal 层载体，
+   塞进 task 层套件会让无关任务的 suite 依赖 goal 层运行时态（这正是「无辜任务被判红」的那类耦合）。
+   修后 `rhythm-consumer-check --root .`：**EXIT=0**，判据1 `250 judged / 0 violation`、
+   判据2 `247 judged / 0 violation`、判据3 `5 judged / 0 violation`（判据4 为 report，不参与门）。
+2. **墙钟单源**：两处 append 点原先各自再读一次 `new Date()`，于是载体的派生行（`lastKillAt`/`updatedAt`）
+   与它声称复制的那条台账事件最多差 1ms。改为每处只读一次（`refusalAt` / `appendedAt`），
+   同一字符串同时写进台账事件与载体行 —— 与既有的「ONE clock for both readings」（`durationMs`
+   早已共用 `refusedDurationMs`/`measuredMs`）同一纪律。
+
+本轮重测（⛔ 未照抄 §三 / §三.10 的旧读数；凡复跑的都写本轮读数）：
+
+| AC | 本轮读数 |
+|---|---|
+| 1 | `… goal-ac-cost-calibration-check.ts --root . --json` → **EXIT=0**，`{"acRecords":407,"measured":143,"judged":157,"undeclaredKill":0,"over60":0,"bad":[],"violations":[],"producedBy":"goal-store:ledger-rebuild","ledgerBytesScanned":309317333,"carrierUpdatedAt":"2026-12-27T16:09:42.729Z","unreadableRecords":[],"orphanEntries":0}` |
+| 2–6 | `node --test plugin/test/goal-ac-cost-calibration-check.test.mjs` → **10/10 绿**（arm① 正 / 衰减 / 负×2、未测量×3、臂②×2、append hook），逐条形状与 §三.2–§三.6 一致（未测量臂三条 `CAUSE=`：`carrier-missing-or-unreadable` / `carrier-producedby-missing` / `no-judged-ac`） |
+| 7 | `grep -cE '\b60000\b' plugin/scripts/goal-ac-cost-calibration-check.ts` = **0**（无命中）；`import { resolveAcceptanceTimeout }` 在 :40，判定点 `resolveAcceptanceTimeout(rec.declaredTimeoutMs ?? undefined, env).timeoutMs` 在 :203 |
+| 8 | 4 行 `timeoutMs: 60000` 均在盘；本轮从载体重算基数：AC-307 max=1253.2 / ceil(max/0.6)=2089；AC-927 2048.1 / 3414；AC-930 23337.9 / 38897；AC-1007 14912.5 / 24855 ⇒ 60000 全部 ≥ 各自门槛 |
+| 9 | `slice(-400)`=**0**、`goal-ac-cost-calibration`=**2**、`60%`=**4**、`no timeoutMs`=**1**（store 端成立）。`develop` 半边仍待 fan-in ff-merge —— 与 §三.9 的 ⚠️ 同一状态，⛔ 不写成「已在 develop 观测到」 |
+| 10(a) | 重测：`rm -f .quay/goal-ac-cost-calibration.json` → `env -u QUAY_GOAL_ACCEPTANCE_ACTIVE node --experimental-strip-types packages/quay/bin/quay.ts goal check --stale-pass --sweep --budget 0 --root .`（**12.07s**，真实生产台账 **309,316,983** 字节，worktree 内经 symlink 只读消费）→ `{"producedBy":"goal-store:ledger-rebuild","ledgerBytesScanned":309317333,"skippedLines":1,"entries":157,"updatedAt":"2026-12-27T16:09:42.729Z"}` |
+| 10(b) | **沿用** §三.10(b) 记录的那一轮真实 `goal-driver.ts --once`（BEFORE/AFTER 两份载体快照留存于 `.quay/ac1087-evidence/carrier-{before,after}-once.json`）。本轮改动只统一了墙钟读数、不动 append 路径语义，且再跑一次 `--once` 会重演「证据轮顺手翻转 goal 状态」的副产物（上一轮已回退过两次），⇒ 不重复跑，读数按记录沿用并说明来源 |
+| 11 | `bash plugin/scripts/capability-catalog.sh --json` → **EXIT=0**，数组 **504** 项，`{"file":"goal-ac-cost-calibration-check.ts","question":"…"(非 null)}`；scoped 门日志里 `+ plugin/test/goal-ac-cost-calibration-check.test.mjs` 被收进泳道，10 臂全绿 |
+
+门的读数（driver fan-in 跑的是同一支）：
+
+```
+$ bash scripts/test.sh --for-task gap-ac1087-goal-ac-cost-calibration-store-wide --allow-thin
+EXIT=0   ℹ tests 417  ℹ pass 417  ℹ fail 0   (13.6s)
+```
+
+⚠️ 该门第一次跑是 **EXIT=3 `PREBUILT_DIST_STALE`**（dist 比 `goal-store-sweep.ts` 旧）——
+在 worktree 内做真实 build（`packages/quay/scripts/build-dist.mjs` → `packages/quay-native/scripts/build-dist.mjs`
+→ `plugin/scripts/sync-vendor.sh --sync-dist`）后复跑才绿。⛔ 不是放宽门，是补产物。
+
+```
+$ node --experimental-strip-types plugin/scripts/worker-driver.ts --verify-run --task … --worktree …
+{"exitCode":0,"wallMs":74108,"classification":"green","mustFix":[],"failures":[]}   ← 无 must-fix ⇒ 未需要 --verify-rerun
+$ node … registry-bare-filename-scan.ts --check --root <worktree>
+EXIT=0   PASS: … none in dead set (after=15)
+$ node … anti-drift-touches-check.ts --task … --worktree <worktree> --merge-target develop
+EXIT=0   ANTI-DRIFT OK: 27 actual file(s), all within declared Touches (29 glob(s))
+```
+
+（`--verify-run` 此前还有两次：第一次被本轮主动中止——当时手上还有未提交的改动，跑出来不可归因；
+第二次 `exitCode:3 / not-evaluated` 就是上面的 `PREBUILT_DIST_STALE`。三次都记在这里，⛔ 不挑好看的那次。）
+
+**`## Blocker` 段的去留**：段保留到 fan-in 落地为止 —— 它是上一轮的真实记录，由 `worker-driver`
+在 `finalState === "completed"` 时经 `upsertBlockerSection(body, null)` 机械清除（`worker-driver.ts:2845`），
+⛔ 不由本会话手工删（删了就等于把「上一轮为何没落地」这条证据抹掉）。
+
+
+### 八、第三轮（2026-12-28）：上一轮 suite 红的真因与修正 —— 新载体迁出 ledger 模块
+
+上一轮 fan-in 在 suite 阶段红：`packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs`
+RATCHET 2 报 `modules over the 400-line target: [{"m":"goal-store-ledger.ts","n":530}]`。
+
+真因不是那支测试，是本轮实现把 344 行载体代码**追加进了** `goal-store-ledger.ts`（183 → 529 行）。
+RATCHET 2 是 `gap-routine-architecture-analysis-god-function-creategoalstore` 立下的**棘轮**：
+`createGoalStore` 拆出来的每个模块都必须 < 400 行，**抬棘轮必须是同一提交里刻意的代码改动**。
+⇒ 把新载体迁到自己的模块，而不是抬棘轮（抬棘轮等于把「拆开」这件事慢慢撤回）。
+
+修正（本轮）：
+
+- 新增 `packages/quay/src/core/goal-ac-cost-calibration.ts`（369 行）：载体路径/读写、折叠函数、
+  续读扫描、`openAcCostCalibration`、`recordAcCostEvent` 全部搬过去；文件头写清「为什么是自己的模块」。
+- `goal-store-ledger.ts` 回到 188 行，只保留它原本的两次台账派生读（`gateTails` / `ledgerEvidenceMap`），
+  从新模块 `import { GOAL_LEDGER_CHUNK_BYTES, type GoalLedgerRow }`。
+- 三个消费者改 import 源：`goal-store-sweep.ts`（append 钩子）、`plugin/scripts/goal-ac-cost-calibration-check.ts`、
+  `plugin/test/goal-ac-cost-calibration-check.test.mjs`。**语义零改动**（纯搬移 + 改 import 路径）。
+
+本轮读数（⛔ 未照抄上文任何一行）：
+
+```
+$ node --test packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs
+EXIT=0   ℹ tests 6  ℹ pass 6  ℹ fail 0
+         ✔ RATCHET 2 — every extracted sub-surface module is < 400 lines     ← 上一轮红的那条
+$ node --no-warnings --experimental-strip-types --test plugin/test/goal-ac-cost-calibration-check.test.mjs
+EXIT=0   ℹ tests 10  ℹ pass 10  ℹ fail 0      （搬移后五臂 + 未测量三态 + append hook 逐条同判）
+$ node --no-warnings --experimental-strip-types --test packages/quay/test/goal-store.test.mjs
+EXIT=0   ℹ tests 107  ℹ pass 107  ℹ fail 0    （store 的合成面不因搬移而变）
+$ wc -l packages/quay/src/core/goal-store-ledger.ts packages/quay/src/core/goal-ac-cost-calibration.ts
+  188 …/goal-store-ledger.ts
+  369 …/goal-ac-cost-calibration.ts
+```
+
+**本轮的整门读数（搬移之后重测，⛔ 不照抄第 1b/1c 之前的读数）：**
+
+```
+$ bash scripts/test.sh --for-task gap-ac1087-goal-ac-cost-calibration-store-wide --allow-thin
+EXIT=0   ℹ tests 417  ℹ pass 417  ℹ fail 0   (13.4s)        ← scoped 门
+$ node --experimental-strip-types plugin/scripts/worker-driver.ts --verify-run --task … --worktree …
+{"exitCode":0,"wallMs":79122,"classification":"green","mustFix":[],"failures":[]}   ← 无 must-fix ⇒ 未需要 --verify-rerun
+$ bash scripts/test.sh --static-checks
+EXIT=0                                                       ← 全量 CODE 类静态门（上一轮第 1 轮红的就是这里）
+$ node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task … --worktree … --merge-target develop
+EXIT=0   ANTI-DRIFT OK: 29 actual file(s), all within declared Touches (30 glob(s))
+$ node … plugin/scripts/registry-bare-filename-scan.ts --check --root <worktree>
+EXIT=0   PASS: … none in dead set (after=15)
+$ node … plugin/scripts/goal-ac-cost-calibration-check.ts --root . --json
+EXIT=0   {"acRecords":407,"measured":143,"judged":157,"undeclaredKill":0,"over60":0,"bad":[],"producedBy":"goal-store:ledger-rebuild","ledgerBytesScanned":309317333,…}
+```
+
+⛔ 本会话**没有**自己跑全量 suite（那是 fan-in 的步骤）；上一轮红的那条测试是**单独**跑绿的
+（6/6），本轮的判断依据是它 + `--static-checks` + scoped 门三者，而不是「我猜全量会绿」。
 
 ## Blocker
 
