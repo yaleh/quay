@@ -708,6 +708,16 @@ test("JUDGE2(e) — `（待外部）` / 外层验证 leftovers read CLEAN (the f
 //          enters `entries`, while the producer's ruling-reading shape flips still-blocked → passed in
 //          the SAME run — and the falsifiability half is ⛔ NOT seam-injectable: `run` pinned to
 //          「exit 0 + still-parked」 may not mint a pass.
+//   AC2(o) a `## Unpark` HEADING declaration is READ (tasks/gap-ac1060-unpark-check-subject-and-polarity):
+//          the heading form carries its command in the SECTION, which the bullet-only reader reported as
+//          `no-unpark-check` — a real subject read exactly like no subject. The command must be the
+//          ANNOUNCED span inside that section, ⛔ never the first prose path/variable cited there.
+//   AC2(p) the LAST *REAL* declaration wins: a later 「解除停放 = 人工裁定」 PROSE bullet may not shadow a
+//          live check sitting above it (the measured 2026-12-27 shape of `gap-prompt-compact-pilot`),
+//          and the shadowing label line is named on the entry instead of being dropped silently.
+//   AC2(q) POLARITY is measured, not assumed: `inverted` only from a definite non-pass of the
+//          marker-removed copy, `normal` only from a pass that survived it, `unestablished` for a check
+//          that is merely red today — three distinct values in ONE run (硬规则 3b).
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
 
 /** Write a fixture task carrying a LINE-START `**PARKED` marker plus an optional declaration block. */
@@ -1149,6 +1159,164 @@ test("AC2(n) — a pass must SURVIVE the PARKED marker being removed (tasks/gap-
       stripParkedMarkerLines("**PARKED**（x）\nbody quotes `**PARKED**`\n  **PARKED** (y)"),
       "body quotes `**PARKED**`",
       "the copy drops marker LINES, never a quoted citation of the marker inside prose",
+    );
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC2(o) — a `## Unpark` HEADING declaration is READ, and only its ANNOUNCED span is run", () => {
+  // THE DEFECT THIS PINS (tasks/gap-ac1060-unpark-check-subject-and-polarity): the declaration reader
+  // knew only BULLET/BOLD label lines, so `tasks/gap-prompt-compact-real-retry-observation.md`'s
+  //   ## Unpark / 完成检查
+  //   - 只读命令（可直接跑）：`node -e "…"`
+  // read as `no-unpark-check` — 「a runnable check exists」 and 「no check exists」 had the same value.
+  // Measured 2026-12-27 (parking.parked.counts): unpark-still-blocked 0 / no-unpark-check 3.
+  const root = makeRoot("unpark-heading");
+  try {
+    // ① The live heading shape, opposite commands under the SAME heading: a reader that echoed the
+    //    declaration could not separate them.
+    writeParkedTask(root, "gap-fixture-heading-ok", {
+      declaration: "- 只读命令（可直接跑）：`echo cleared` —— 输出 `cleared` 即解除 park。",
+    });
+    writeParkedTask(root, "gap-fixture-heading-no", {
+      declaration: "- 只读命令（可直接跑）：`false` —— 输出 `cleared` 即解除 park。",
+    });
+    // ② A prose path cited ABOVE the check must NOT be executed as the command: taking the first span in
+    //    a `## Unpark` SECTION is how `- **入场条件**：…（从 `.quay/x.jsonl` 计数）` would run a path.
+    writeParkedTask(root, "gap-fixture-heading-prose-first", {
+      declaration:
+        "- **入场条件（只读）**：从 `.quay/worker-outcome.jsonl` 按 task 计数，`QUAY_X` 只按 id 设置。\n" +
+        "- 只读命令（可直接跑）：`false`",
+    });
+    // ③ A section whose ONLY span is prose is NOT executed and says so — `no-unpark-check`, ⛔ not a run.
+    writeParkedTask(root, "gap-fixture-heading-prose-only", {
+      declaration: "- **当前状态**：artifact 不存在（见 `docs/analysis/prompt-compact-pilot.json`）⇒ 保持 PARKED。",
+    });
+    const out = readBoard(root).parked;
+
+    const ok = out.tasks.find((t) => t.id === "gap-fixture-heading-ok");
+    assert.equal(ok.command, "echo cleared", `the heading form's announced span IS the command: ${JSON.stringify(ok)}`);
+    assert.equal(ok.state, "unpark-passed", `a heading declaration really runs: ${JSON.stringify(ok)}`);
+    const no = out.tasks.find((t) => t.id === "gap-fixture-heading-no");
+    assert.equal(no.command, "false", `the heading form is read in BOTH directions: ${JSON.stringify(no)}`);
+    assert.equal(no.state, "unpark-still-blocked", `a failing heading check is still blocked: ${JSON.stringify(no)}`);
+
+    const proseFirst = out.tasks.find((t) => t.id === "gap-fixture-heading-prose-first");
+    assert.equal(
+      proseFirst.command,
+      "false",
+      `the ANNOUNCED span wins over a prose path cited above it: ${JSON.stringify(proseFirst)}`,
+    );
+    assert.equal(proseFirst.state, "unpark-still-blocked", `and it is really run: ${JSON.stringify(proseFirst)}`);
+
+    const proseOnly = out.tasks.find((t) => t.id === "gap-fixture-heading-prose-only");
+    assert.equal(proseOnly.command, null, `an un-announced span is ⛔ not executed: ${JSON.stringify(proseOnly)}`);
+    assert.equal(proseOnly.state, "no-unpark-check", `no announced command ⇒ no-unpark-check: ${JSON.stringify(proseOnly)}`);
+    assert.ok(
+      proseOnly.note.includes("NOT announced as a command") && proseOnly.note.includes("prompt-compact-pilot.json"),
+      `the note NAMES the span it refused to run (⛔ not 「本来就没写命令」): ${proseOnly.note}`,
+    );
+    assert.deepEqual(out.entries.map((t) => t.id), ["gap-fixture-heading-ok"], `only the passing one is actionable: ${JSON.stringify(out.entries)}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC2(p) — a later PROSE label line may not shadow a live check above it", () => {
+  // THE DEFECT THIS PINS: 「last label line wins」 treated `- **解除停放 = 人工裁定**（本节记录即裁定）…`
+  // as a re-declaration, so a body that had JUST been given a real check above it still read
+  // `no-unpark-check` (measured 2026-12-27 on tasks/gap-prompt-compact-pilot.md — the task's own reader
+  // fix silently discarded the subject it had just been given). The LAST *REAL* declaration must win,
+  // and the shadowing label line must be NAMED on the entry rather than dropped.
+  const root = makeRoot("unpark-shadow");
+  try {
+    const id = "gap-fixture-shadowed";
+    writeParkedTask(root, id, {
+      declaration:
+        `- **unpark 检查（只读、可直接跑）**：\`grep -q '^## 人的裁定' tasks/${id}.md && echo ruled\` —— 输出 \`ruled\`。\n` +
+        "- **解除停放 = 人工裁定**（本节记录即裁定）。⛔ 旧谓词（artifact 里 `realRetryDriven===true`）**已废弃**。",
+    });
+    // The negative control IN THE SAME RUN: with the ruling written, the very same body PASSES — the
+    // reader did not merely pick a command, it picked the one the body means.
+    fs.appendFileSync(path.join(root, "tasks", `${id}.md`), `\n## 人的裁定\n\n- 2026-12-27 fixture ruling.\n`);
+
+    const out = readBoard(root).parked;
+    const t = out.tasks.find((x) => x.id === id);
+    assert.equal(
+      t.command,
+      `grep -q '^## 人的裁定' tasks/${id}.md && echo ruled`,
+      `the LIVE check wins over the later prose bullet: ${JSON.stringify(t)}`,
+    );
+    assert.equal(t.state, "unpark-passed", `and it is really run: ${JSON.stringify(t)}`);
+    assert.equal(t.polarity, "normal", `a pass that survived marker removal is measured normal: ${JSON.stringify(t)}`);
+    assert.ok(
+      /later label line|re-read it/.test(t.note) && /已废弃|deprecated citation/.test(t.note),
+      `the shadowing label line is NAMED on the actionable entry, ⛔ not dropped silently: ${t.note}`,
+    );
+
+    // And a body whose ONLY declaration is that prose bullet still reads `no-unpark-check` (the fix did
+    // not turn a prose body into a subject).
+    writeParkedTask(root, "gap-fixture-prose-only-body", {
+      declaration: "- **解除停放 = 人工裁定**（本节记录即裁定）。⛔ 旧谓词（`x===true`）**已废弃**。",
+    });
+    const prose = readBoard(root).parked.tasks.find((x) => x.id === "gap-fixture-prose-only-body");
+    assert.equal(prose.state, "no-unpark-check", `a prose-only body is still no-unpark-check: ${JSON.stringify(prose)}`);
+    assert.ok(prose.note.includes("DEPRECATED"), `and the note says WHY: ${prose.note}`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("AC2(q) — POLARITY is measured, never assumed (硬规则 3b: three distinct values)", () => {
+  // tasks/gap-ac1060-unpark-check-subject-and-polarity AC2: an exit-0-is-still-parked check must read
+  // `not-evaluated` with the DIRECTION named (「exit 0 是 still-parked，marker 移除后 exit 1」) — never
+  // `unpark-passed`, and never `unpark-still-blocked` (we have no verdict). One run, all three values.
+  const root = makeRoot("unpark-polarity");
+  try {
+    const invId = "gap-fixture-inv";
+    writeParkedTask(root, invId, {
+      declaration: `- **unpark 检查（只读、可直接跑）**：\`grep -q '^\\*\\*PARKED\\*\\*' tasks/${invId}.md && echo still-parked\``,
+    });
+    writeParkedTask(root, "gap-fixture-red", {
+      declaration: "- **unpark 检查（只读、可直接跑）**：`false`",
+    });
+    const okId = "gap-fixture-ruled";
+    writeParkedTask(root, okId, {
+      declaration: `- **unpark 检查（只读、可直接跑）**：\`grep -q '^## 人的裁定' tasks/${okId}.md && echo ruled\``,
+    });
+    fs.appendFileSync(path.join(root, "tasks", `${okId}.md`), `\n## 人的裁定\n\n- 2026-12-27 fixture ruling.\n`);
+
+    const out = readBoard(root).parked;
+
+    const inv = out.tasks.find((t) => t.id === invId);
+    assert.equal(inv.state, "not-evaluated", `exit 0 = still-parked is NOT a verdict: ${JSON.stringify(inv)}`);
+    assert.equal(inv.polarity, "inverted", `and the direction IS measured: ${JSON.stringify(inv)}`);
+    assert.ok(
+      inv.note.includes("exit 0 是 still-parked，marker 移除后 exit 1"),
+      `the note names BOTH the direction and its evidence: ${inv.note}`,
+    );
+    assert.notEqual(inv.state, "unpark-passed", "⛔ a reversed check may never be a pass");
+    assert.notEqual(inv.state, "unpark-still-blocked", "⛔ and it may never be a 「still blocked」 verdict either");
+    assert.ok(!out.entries.some((e) => e.id === invId), "⛔ never an actionable entry");
+
+    const red = out.tasks.find((t) => t.id === "gap-fixture-red");
+    assert.equal(red.state, "unpark-still-blocked", `a red check is still blocked: ${JSON.stringify(red)}`);
+    assert.equal(
+      red.polarity,
+      "unestablished",
+      `⛔ 「只是今天红」 is NOT evidence about what exit 0 would mean: ${JSON.stringify(red)}`,
+    );
+
+    const ok = out.tasks.find((t) => t.id === okId);
+    assert.equal(ok.state, "unpark-passed", `a ruling-reading check passes: ${JSON.stringify(ok)}`);
+    assert.equal(ok.polarity, "normal", `a pass that survived marker removal is measured normal: ${JSON.stringify(ok)}`);
+
+    // The three values really partition this run — a reader that stamped one constant could not.
+    assert.deepEqual(
+      out.tasks.map((t) => t.polarity).sort(),
+      ["inverted", "normal", "unestablished"],
+      `all three polarity values occur in ONE run: ${JSON.stringify(out.tasks.map((t) => [t.id, t.polarity]))}`,
     );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
