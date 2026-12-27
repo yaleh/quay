@@ -247,3 +247,10 @@ shipped-set ratchet：本轮**不动** `plugin/shipped-set-baseline.json` ——
 
 - L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 edges=2617 files=805（evaluated=true, verdict.ok=true）
 - L_G：该轴仍暗,理由:archguard 不在本机 PATH（archguard-runner 头注释自陈），环/重复抽象读数本机取不出，本轮不作数值声明。
+
+## Blocker
+
+**2026-12-27T15:57:51.437Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite never started (0/1201 files) — static-check red — failed checkers: rhythm-consumer-check(exit=1) (0 tests executed) — static gate failed closed on rhythm-consumer-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-ac1087-goal-ac-cost-calibration-store-wide~wk-prod-anchor~1798386804548-47a3c0.log
+- run_id：wk-prod-anchor
