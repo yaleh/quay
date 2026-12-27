@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-dup-matchparen-matchbrace
 title: "architecture-analysis: archguard group 4a92388c48876948 (89 tokens / 9
   statements / 11 lines): diffing the two bodies shows only the function name
   and the two bracket literals diff"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed

@@ -5,7 +5,7 @@ title: "An ACTIVE goal's unwritten deliverable must have an owner: a draft AC
   which no todo/ready task carries under goal_ac, must not sit invisible"
 status: achieved
 kind: criterion
-goal: GOAL-926
+goal: GOAL-930
 criterion: |-
   node -e 'const fs=require("fs"),path=require("path"),cp=require("child_process");
   const NL=String.fromCharCode(10);

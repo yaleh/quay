@@ -250,7 +250,8 @@ shipped-set ratchet：本轮**不动** `plugin/shipped-set-baseline.json` ——
 
 ## Blocker
 
-**2026-12-27T15:57:51.437Z — worker 未落地（exited-not-landed）**
+**2026-12-27T17:01:36.615Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: suite never started (0/1201 files) — static-check red — failed checkers: rhythm-consumer-check(exit=1) (0 tests executed) — static gate failed closed on rhythm-consumer-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-ac1087-goal-ac-cost-calibration-store-wide~wk-prod-anchor~1798386804548-47a3c0.log
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: modules over the 400-line target: [{"m":"goal-store-ledger.ts","n":530}] [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
 - run_id：wk-prod-anchor
+- session_id：34af1783-ba37-403a-922d-14514296b136
