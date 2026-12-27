@@ -31,7 +31,10 @@ import { fileURLToPath } from "node:url";
 
 import {
   acCostCalibrationPathFor,
+  acCostProducerFailurePathFor,
   openAcCostCalibration,
+  readAcCostProducerFailure,
+  recordAcCostProducerFailure,
   recordAcCostEvent,
   writeAcCostCalibration,
 } from "../../packages/quay/src/core/goal-ac-cost-calibration.ts";
@@ -241,6 +244,115 @@ test("unmeasured arm — a missing carrier is exit 3 with CAUSE=, ⛔ never exit
   assert.equal(r.code, 3, `a missing carrier must be NOT-EVALUATED, got exit ${r.code}`);
   assert.match(r.stderr, /CAUSE=/);
   assert.equal(r.json, null, "no JSON verdict can be produced without a carrier (⛔ not an empty violation list)");
+});
+
+// ── gap-meta-readaccostcalibration: a DARK carrier must say WHICH state it is in, and why ────────
+// The lumped `carrier-missing-or-unreadable` this replaces reported six consecutive dark rounds as
+// one sentence, so neither the producer nor the checker could say what repair was needed: a carrier
+// that was never written, one the OS refuses, one that is half-written, and someone else's file all
+// looked identical. Each arm below is a one-line mutation of the fixture, and each MUST change the
+// cause — if any two collapse into one answer, this block is what turns red.
+
+test("absent arm — CAUSE=carrier-absent, and PRODUCER= carries the producer's RECORDED failure", () => {
+  const root = makeKillFixture(); // records + ledger, but NO carrier
+  recordAcCostProducerFailure(path.join(root, "goals"), {
+    stage: "ledger-rebuild",
+    error: Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" }),
+  });
+  const r = runChecker(root);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /^CAUSE=carrier-absent$/m, "the cause names the STATE, not a lumped missing-or-unreadable");
+  assert.match(r.stderr, /^PRODUCER=.*stage=ledger-rebuild/m, "which production stage failed");
+  assert.match(r.stderr, /^PRODUCER=.*code=ENOSPC/m, "the OS code, not a prose paraphrase");
+  assert.match(r.stderr, /^PRODUCER=.*ENOSPC: no space left on device/m, "the producer's own message");
+  assert.doesNotMatch(r.stderr, /carrier-missing-or-unreadable/, "the lumped cause must be GONE, not kept beside the new one");
+});
+
+test("absent arm — with NO producer record the line says none-recorded (an answer, not a blank)", () => {
+  const root = makeKillFixture(); // nothing ever recorded a production attempt
+  const r = runChecker(root);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /^CAUSE=carrier-absent$/m);
+  assert.match(r.stderr, /^PRODUCER=none-recorded/m, "a silent producer is a DIFFERENT answer from a producer that failed (硬规则 3b)");
+});
+
+test("torn carrier — bytes that do not parse are CAUSE=carrier-torn, ⛔ not absent", () => {
+  const root = makeKillFixture();
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(acCostCalibrationPathFor(path.join(root, "goals")), '{"schema":1,"acs":');
+  const r = runChecker(root);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /^CAUSE=carrier-torn$/m, "a half-written file and a missing file need different repairs");
+  assert.doesNotMatch(r.stderr, /^CAUSE=carrier-absent$/m);
+});
+
+test("foreign-schema carrier — parseable but not this carrier is its own cause", () => {
+  const root = makeKillFixture();
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.writeFileSync(acCostCalibrationPathFor(path.join(root, "goals")), JSON.stringify({ schema: 99, acs: {} }));
+  const r = runChecker(root);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /^CAUSE=carrier-foreign-schema$/m);
+  assert.match(r.stderr, /schema=99/, "the foreign schema value is named, not guessed");
+});
+
+test("unreadable carrier — the OS refuses to open it is its own cause", () => {
+  const root = makeKillFixture();
+  // A DIRECTORY at the carrier path: readFileSync fails with EISDIR — the file exists, and the
+  // reader is refused. (chmod-based fixtures are vacuous when the suite runs as root.)
+  fs.mkdirSync(acCostCalibrationPathFor(path.join(root, "goals")), { recursive: true });
+  const r = runChecker(root);
+  assert.equal(r.code, 3);
+  assert.match(r.stderr, /^CAUSE=carrier-unreadable$/m);
+  assert.doesNotMatch(r.stderr, /^CAUSE=carrier-absent$/m);
+});
+
+test("producer failure record — written on a failure, RETIRED by the next successful production", () => {
+  const root = mkTmp();
+  writeAc(root, "AC-9007");
+  appendRows(root, [goalRow({ id: "AC-9007", verdict: "pass", reason: "acceptance passed (exit 0)", durationMs: 3 })]);
+  const goalDir = path.join(root, "goals");
+  assert.equal(readAcCostProducerFailure(goalDir), null, "precondition: nothing recorded");
+  recordAcCostProducerFailure(goalDir, { stage: "ledger-rebuild", error: new Error("EACCES: permission denied") });
+  const rec = readAcCostProducerFailure(goalDir);
+  assert.equal(rec.stage, "ledger-rebuild");
+  assert.match(rec.error, /EACCES/);
+  assert.ok(fs.existsSync(acCostProducerFailurePathFor(goalDir)));
+  // The next successful production makes the recorded reason FALSE — it must not survive as the
+  // "current" explanation of a carrier that is now on disk (hard rule 4).
+  produceCarrier(root);
+  assert.equal(readAcCostProducerFailure(goalDir), null, "a written carrier retires the stale failure record");
+});
+
+test("guard arm — the carrier catch-up runs even when the rotation's re-entrancy guard REFUSES", () => {
+  // THE PRODUCTION ROOT CAUSE (measured 2026-12-28): the catch-up sat BELOW the criterion
+  // re-entrancy guard, so on a host whose environment carries QUAY_GOAL_ACCEPTANCE_ACTIVE=1 every
+  // rotation returned `refused:true` before the pure-read fold — and the carrier had never been
+  // written once in a 973k-event ledger. Folding the ledger runs no criterion, so it must not be
+  // behind that guard. This arm drives the REAL CLI with the guard set and asserts the carrier moved.
+  const root = mkTmp();
+  fs.mkdirSync(path.join(root, ".quay"), { recursive: true });
+  fs.mkdirSync(path.join(root, "goals"), { recursive: true });
+  const cli = path.join(REPO_ROOT, "packages", "quay", "src", "core", "goal-store.ts");
+  const n = (cmd, env) =>
+    spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", cli, "--root", root, ...cmd], { encoding: "utf8", env });
+  const body = "goal body: background, scope, non-goals and exit conditions — long enough to satisfy the 40-char minimum";
+  const expect = "the expected outcome this criterion proves";
+  const g = n(["write", "GOAL-900", "--title", "closed goal", "--status", "achieved", "--origin", "o", "--body", body]);
+  assert.equal(g.status, 0, `fixture setup: GOAL-900 must be written:\n${g.stderr}`);
+  const a = n(["write", "AC-900", "--title", "AC-900", "--status", "achieved", "--goal", "GOAL-900", "--criterion", "exit 0", "--origin", "o", "--expect", expect]);
+  assert.equal(a.status, 0, `fixture setup: AC-900 must be written:\n${a.stderr}`);
+  appendRows(root, [goalRow({ id: "AC-900", verdict: "pass", reason: "acceptance passed (exit 0)", durationMs: 5 })]);
+
+  const env = { ...cleanEnv(), QUAY_GOAL_ACCEPTANCE_ACTIVE: "1" };
+  const r = n(["check", "--stale-pass", "--sweep"], env);
+  const sweep = JSON.parse(String(r.stdout ?? "").trim() || "{}").sweep;
+  assert.equal(sweep?.refused, true, `precondition: the guard refuses this rotation\n${r.stdout}\n${r.stderr}`);
+  const file = acCostCalibrationPathFor(path.join(root, "goals"));
+  assert.ok(fs.existsSync(file), "the pure-read carrier catch-up must run ABOVE the criterion re-entrancy guard");
+  const carrier = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.ok(carrier.ledgerBytesScanned > 0, "the folded bytes prove the catch-up really scanned, not just created a file");
+  assert.equal(carrier.acs["AC-900"]?.maxDurationMs, 5, "the row the ledger held was folded into the carrier");
 });
 
 test("unmeasured arm — a carrier with no producer provenance is exit 3 (not a calibrated store)", () => {

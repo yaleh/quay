@@ -50,9 +50,11 @@ import {
 // `goal-store-types.ts`; the producer hook is the sweep's (which is the only unconditional appender
 // of goal events, hence the only place an append is always observable in-process).
 //
-// ⛔ THREE-VALUED BY CONSTRUCTION: a missing / unparseable / foreign-schema carrier is `null` from
-// `readAcCostCalibration`, NEVER an empty-but-valid carrier — the checker turns `null` into exit 3
-// with a CAUSE, never into "no violations" (hard rule 3b).
+// ⛔ FOUR-VALUED BY CONSTRUCTION: a missing / unreadable / torn / foreign-schema carrier is a NAMED
+// state from `readAcCostCalibrationState`, NEVER an empty-but-valid carrier — the checker turns it
+// into exit 3 with that state's own cause, never into "no violations" (hard rule 3b). A production
+// FAILURE is recorded beside the carrier by the producer (`recordAcCostProducerFailure`), so
+// "absent" can always be accompanied by WHY (gap-meta-readaccostcalibration).
 
 /** Repo-relative location of the carrier, under the same `.quay/` the ledger lives in. */
 export const GOAL_AC_COST_CALIBRATION_REL = path.join(".quay", "goal-ac-cost-calibration.json");
@@ -87,35 +89,174 @@ export function freshAcCostCalibration(): GoalAcCostCalibration {
   };
 }
 
-/** Read the carrier, or `null` when it does not exist / cannot be read / carries a foreign schema.
- *  ⛔ `null` (not an empty carrier): "I could not read the calibration" and "the calibration found
- *  nothing" are different answers and the caller must be able to say which (hard rule 3b). */
-export function readAcCostCalibration(goalDir: string): GoalAcCostCalibration | null {
+/** WHY the carrier could not be read — ONE VALUE PER DISTINGUISHABLE STATE (hard rule 3b).
+ *
+ *  ⛔ The `null` this replaces collapsed four states into one: "the file is not there", "I am not
+ *  allowed to open it", "it is half-written", and "some other writer's schema". Six rounds of a dark
+ *  AC-1087 carrier were reported as one lumped `carrier-missing-or-unreadable`, so no layer could say
+ *  WHY it was dark — and "the producer never ran" was indistinguishable from "the producer wrote
+ *  garbage" (the cause tokens below are the AC-1087 criterion's own vocabulary).
+ *
+ *  Each state also carries what the caller needs to NAME it: the path, the OS error, or the schema
+ *  value actually found. A state without evidence would just be a lumped cause wearing a new name. */
+export type AcCostCalibrationReadState =
+  | { state: "ok"; carrier: GoalAcCostCalibration }
+  | { state: "absent"; path: string }
+  | { state: "unreadable"; path: string; error: string }
+  | { state: "torn"; path: string; error: string }
+  | { state: "foreign-schema"; path: string; found: string };
+
+/** The stable cause TOKEN for a non-`ok` state — the single spelling shared by the checker's
+ *  `CAUSE=` line and its tests (⛔ never re-spelled at the call site; hard rule 5b). */
+export function acCostCalibrationCause(state: AcCostCalibrationReadState): string {
+  return `carrier-${state.state}`;
+}
+
+/**
+ * Read the carrier, ENUMERATING why it is not usable. Never throws, never returns an empty-but-valid
+ * carrier: "I could not read the calibration" and "the calibration found nothing" are different
+ * answers and every caller must be able to say which (hard rule 3b).
+ *
+ * The four failure states are separated by WHERE the read stopped, which is also what a repair would
+ * have to act on:
+ *   · `absent`          — ENOENT: nothing has ever been written there;
+ *   · `unreadable`      — the file exists but the OS refused (EACCES / EISDIR / EIO);
+ *   · `torn`            — bytes exist but do not parse (a half-applied write, a truncated file);
+ *   · `foreign-schema`  — it parses, but it is not this carrier (another writer/schema version).
+ */
+export function readAcCostCalibrationState(goalDir: string): AcCostCalibrationReadState {
+  const file = acCostCalibrationPathFor(goalDir);
   let raw: string;
   try {
-    raw = fs.readFileSync(acCostCalibrationPathFor(goalDir), "utf8");
-  } catch {
-    return null;
+    raw = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException;
+    if (err.code === "ENOENT") return { state: "absent", path: file };
+    return { state: "unreadable", path: file, error: `${err.code ?? ""}: ${err.message}`.trim() };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
+  } catch (e) {
+    // The bytes are there but no JSON reader can use them — the write was torn, not absent.
+    return { state: "torn", path: file, error: (e as Error).message };
+  }
+  if (parsed === null || typeof parsed !== "object") {
+    return { state: "foreign-schema", path: file, found: typeof parsed };
+  }
+  const o = parsed as Record<string, unknown>;
+  if (o.schema !== GOAL_AC_COST_CALIBRATION_SCHEMA) {
+    return { state: "foreign-schema", path: file, found: `schema=${JSON.stringify(o.schema)}` };
+  }
+  const acs = o.acs;
+  if (acs === null || typeof acs !== "object") {
+    return { state: "foreign-schema", path: file, found: `acs=${acs === null ? "null" : typeof acs}` };
+  }
+  return {
+    state: "ok",
+    carrier: {
+      schema: GOAL_AC_COST_CALIBRATION_SCHEMA,
+      producedBy: typeof o.producedBy === "string" ? o.producedBy : "",
+      ledgerBytesScanned: Number.isFinite(o.ledgerBytesScanned) ? (o.ledgerBytesScanned as number) : 0,
+      skippedLines: Number.isFinite(o.skippedLines) ? (o.skippedLines as number) : 0,
+      updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : "",
+      acs: acs as Record<string, GoalAcCostCalibrationEntry>,
+    },
+  };
+}
+
+/** The two-valued projection of {@link readAcCostCalibrationState} — kept for callers that only ask
+ *  "did a usable carrier load?". ⛔ A caller that must REPORT the cause has to use the state form:
+ *  `null` cannot say which of the four states it was (that collapse was this task's defect). */
+export function readAcCostCalibration(goalDir: string): GoalAcCostCalibration | null {
+  const s = readAcCostCalibrationState(goalDir);
+  return s.state === "ok" ? s.carrier : null;
+}
+
+// ── the PRODUCER's own failure record ────────────────────────────────────────────────────────────
+//
+// The carrier is written by a producer that is deliberately BEST-EFFORT (a failed derived write must
+// not fail a rotation whose verdict is already in the ledger). That design is right — but it made the
+// failure UNOBSERVABLE: `catch { acCostCal = null }` left no trace anywhere, so a store whose carrier
+// had never been produced once looked exactly like a store whose carrier had just been written.
+// ⇒ every failed production attempt now leaves ONE record next to the carrier, and a successful write
+// deletes it. The checker reports it as `PRODUCER=…` beside `CAUSE=carrier-absent`, so "no producer
+// has ever run" (no record) and "the producer failed at stage X with error Y" (record) are different
+// answers (hard rule 3b). ⛔ This is NOT a second carrier and not a second mechanism: it is the
+// producer's failure evidence, owned by the same module that owns the carrier.
+
+export const GOAL_AC_COST_PRODUCER_FAILURE_SCHEMA = 1;
+
+export interface GoalAcCostProducerFailure {
+  schema: number;
+  /** Which production stage failed (`open` / `ledger-rebuild` / `append-hook`). */
+  stage: string;
+  /** The error's message, single-line, truncated. */
+  error: string;
+  /** The OS error code when there is one (`ENOSPC`, `EACCES`, …), else `""`. */
+  code: string;
+  /** When the failed attempt happened (ISO). */
+  failedAt: string;
+}
+
+export function acCostProducerFailurePathFor(goalDir: string): string {
+  return path.join(path.dirname(goalDir), ".quay", "goal-ac-cost-calibration.producer.json");
+}
+
+/** Record a failed production attempt. ⛔ Best-effort by design (the caller is already on a failure
+ *  path); a recorder that throws would turn "the carrier is dark" into "the rotation died". */
+export function recordAcCostProducerFailure(
+  goalDir: string,
+  o: { stage: string; error: unknown },
+  nowIso: string = new Date().toISOString(),
+): void {
+  try {
+    const e = o.error as NodeJS.ErrnoException | undefined;
+    const rec: GoalAcCostProducerFailure = {
+      schema: GOAL_AC_COST_PRODUCER_FAILURE_SCHEMA,
+      stage: o.stage,
+      // One line, bounded: the record is read by a human-facing checker line.
+      error: String(e?.message ?? o.error ?? "unknown error").replace(/\s+/g, " ").slice(0, 300),
+      code: typeof e?.code === "string" ? e.code : "",
+      failedAt: nowIso,
+    };
+    const file = acCostProducerFailurePathFor(goalDir);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, `${JSON.stringify(rec, null, 2)}\n`);
+    fs.renameSync(tmp, file);
+  } catch {
+    /* the failure record is itself derived evidence — never let it mask the original failure */
+  }
+}
+
+/** Read the last recorded production failure, or null when none is recorded / it is unreadable. */
+export function readAcCostProducerFailure(goalDir: string): GoalAcCostProducerFailure | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(acCostProducerFailurePathFor(goalDir), "utf8")) as Record<string, unknown>;
+    if (parsed === null || typeof parsed !== "object") return null;
+    if (parsed.schema !== GOAL_AC_COST_PRODUCER_FAILURE_SCHEMA) return null;
+    return {
+      schema: GOAL_AC_COST_PRODUCER_FAILURE_SCHEMA,
+      stage: typeof parsed.stage === "string" ? parsed.stage : "",
+      error: typeof parsed.error === "string" ? parsed.error : "",
+      code: typeof parsed.code === "string" ? parsed.code : "",
+      failedAt: typeof parsed.failedAt === "string" ? parsed.failedAt : "",
+    };
   } catch {
     return null;
   }
-  if (parsed === null || typeof parsed !== "object") return null;
-  const o = parsed as Record<string, unknown>;
-  if (o.schema !== GOAL_AC_COST_CALIBRATION_SCHEMA) return null;
-  const acs = o.acs;
-  if (acs === null || typeof acs !== "object") return null;
-  return {
-    schema: GOAL_AC_COST_CALIBRATION_SCHEMA,
-    producedBy: typeof o.producedBy === "string" ? o.producedBy : "",
-    ledgerBytesScanned: Number.isFinite(o.ledgerBytesScanned) ? (o.ledgerBytesScanned as number) : 0,
-    skippedLines: Number.isFinite(o.skippedLines) ? (o.skippedLines as number) : 0,
-    updatedAt: typeof o.updatedAt === "string" ? o.updatedAt : "",
-    acs: acs as Record<string, GoalAcCostCalibrationEntry>,
-  };
+}
+
+/** Drop the failure record after a SUCCESSFUL production. ⛔ Called from `writeAcCostCalibration`
+ *  (the one place a carrier becomes real), so a months-old ENOSPC can never be reported as the
+ *  current reason for a carrier that is now being written every round. */
+export function clearAcCostProducerFailure(goalDir: string): void {
+  try {
+    fs.rmSync(acCostProducerFailurePathFor(goalDir), { force: true });
+  } catch {
+    /* stale evidence is a nuisance, not a failure of the rotation */
+  }
 }
 
 /** Write the carrier ATOMICALLY (tmp + rename in the same directory): a reader must never observe
@@ -128,6 +269,10 @@ export function writeAcCostCalibration(goalDir: string, cal: GoalAcCostCalibrati
   const tmp = `${file}.tmp-${process.pid}`;
   fs.writeFileSync(tmp, `${JSON.stringify(cal, null, 2)}\n`);
   fs.renameSync(tmp, file);
+  // A carrier that IS on disk retires any recorded production failure: the record describes the
+  // CURRENT reason the carrier is unusable, and a stale one would report a cause that no longer holds
+  // (hard rule 4 — a reading that cannot change when the world changes is not a reading).
+  clearAcCostProducerFailure(goalDir);
 }
 
 /** Fold ONE ledger row into the carrier. Pure apart from the in-place mutation of `cal`.
@@ -363,7 +508,10 @@ export function recordAcCostEvent(
     cal.producedBy = "goal-store:append-hook";
     cal.updatedAt = nowIso;
     writeAcCostCalibration(goalDir, cal);
-  } catch {
-    /* derived state — the ledger is still the source of truth (see the doc comment) */
+  } catch (e) {
+    // ⛔ Swallowed FOR THE ROTATION (the ledger is still the source of truth — see the doc comment),
+    // but NOT silently: the failure is recorded beside the carrier so the checker can name it
+    // (`PRODUCER=`) instead of reporting a bare "absent" (硬规则 3b).
+    recordAcCostProducerFailure(goalDir, { stage: "append-hook", error: e }, nowIso);
   }
 }

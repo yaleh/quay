@@ -30,7 +30,7 @@ import {
 import { AMEND_ACTOR, SWEEP_ACTOR, gateTails } from "./goal-store-ledger.ts";
 // The cost-calibration carrier is its OWN module (the goal-store shape ratchet holds every
 // decomposed module under 400 lines) — the sweep is only its append-path caller.
-import { openAcCostCalibration, recordAcCostEvent } from "./goal-ac-cost-calibration.ts";
+import { openAcCostCalibration, recordAcCostEvent, recordAcCostProducerFailure } from "./goal-ac-cost-calibration.ts";
 import { GOAL_ACCEPTANCE_ACTIVE_ENV } from "./goal-store-checks.ts";
 import {
   criterionFingerprint,
@@ -88,6 +88,56 @@ export function createGoalSweep(d: GoalSweepDeps) {
     const minAgeMs = o.minAgeMs ?? DEFAULT_SWEEP_MIN_AGE_MS;
     const wallMs = o.wallMs ?? DEFAULT_SWEEP_WALL_MS;
     const nowMs = o.nowMs ?? Date.now();
+    // ── AC-1087 COST-CALIBRATION CARRIER — catch-up ONCE per rotation, BEFORE every early return ──
+    // The carrier is a persisted, FULL-HISTORY derivation of `.quay/gate-events.jsonl` (see
+    // goal-store-ledger.ts). This rotation is the append path that always runs, so it is where the
+    // catch-up belongs: one incremental scan from the carrier's `ledgerBytesScanned` to EOF picks up
+    // every row written by a NON-sweep writer (`goal gate`, the MCP `goal_gate` verb, the amendment
+    // dry-run) — and the per-event `recordAcCostEvent` calls below then keep it current in O(1) for
+    // the events this loop appends.
+    // ⛔ ABOVE the re-entrancy guard AND above `picked.length === 0` ON PURPOSE. Folding the ledger
+    // is a PURE READ: it runs no criterion, so the guard (which exists to stop recursive criterion
+    // execution) has nothing to protect here. Placed below it, the carrier was refused wholesale
+    // whenever the guard was set — measured 2026-12-28 on this repo: `check --stale-pass --sweep`
+    // returned `refused:true` (the host environment carried `QUAY_GOAL_ACCEPTANCE_ACTIVE=1`) and
+    // `.quay/goal-ac-cost-calibration.json` had never been written once, which is exactly the dark
+    // carrier AC-1087's check was reading (gap-meta-readaccostcalibration). A quiet rotation with
+    // nothing eligible must also fold what other writers appended.
+    // ⛔ Best-effort: a carrier that cannot be opened must not fail the rotation (the ledger, not the
+    // carrier, is the source of truth) — but the failure is RECORDED, never swallowed, so the
+    // checker's `CAUSE=carrier-*` can be accompanied by the producer's own reason.
+    //
+    // ⛔ The declaration lookup reads ALL records (`list()`), ⛔ NOT `byId` — `byId` is the FROZEN
+    // population, so a kill recorded for a non-frozen AC (deleted goal, active-goal AC, long-term
+    // exception) would fold as `declaredTimeoutMsAtKill: null`, i.e. "it declared nothing" when it
+    // may well have declared a deadline. That is the exact conflation硬规则 3b forbids, and it would
+    // be invisible: the field would look present and meaningful.
+    // ⛔ LAZY on purpose: `list()` pays the store's own read (its evidence projection scans the
+    // ledger), and the lookup is only consulted while FOLDING a row. A steady-state rotation that
+    // finds nothing new to fold therefore pays NOTHING extra — the cheap `stat` of the ledger decides
+    // that. `allRecords()` is memoized, so the criterion-roots read below reuses the same single read
+    // (⛔ never a second scan of the store).
+    let allViewModels: GoalViewModel[] | null = null;
+    const allRecords = (): GoalViewModel[] => (allViewModels ??= list());
+    let declaredByRecord: Map<string, number | null> | null = null;
+    const declaredTimeoutFor = (id: string): number | null => {
+      if (declaredByRecord === null) {
+        declaredByRecord = new Map<string, number | null>(
+          allRecords().map((v) => {
+            const t = (v as unknown as { timeoutMs?: unknown }).timeoutMs;
+            return [String(v.id), typeof t === "number" && Number.isFinite(t) && t > 0 ? t : null] as [string, number | null];
+          }),
+        );
+      }
+      return declaredByRecord.get(id) ?? null;
+    };
+    let acCostCal: GoalAcCostCalibration | null = null;
+    try {
+      acCostCal = openAcCostCalibration(goalDir, { declaredTimeoutMsFor: declaredTimeoutFor });
+    } catch (e) {
+      acCostCal = null;
+      recordAcCostProducerFailure(goalDir, { stage: "ledger-rebuild", error: e });
+    }
     const frozen = frozenAchievedAcs();
     // Re-entrancy guard (same var as I5's): a criterion that itself calls back into a criterion
     // runner must not recurse. Refusing here is a REFUSAL, not an empty result (hard rule 3b).
@@ -120,50 +170,6 @@ export function createGoalSweep(d: GoalSweepDeps) {
     // ⛔ Still inside the SAME bound: these are candidates in the one eligible list, and `budget`/
     // `wallMs` cap the invocation exactly as before (⛔ no second budget).
     const byId = new Map(frozen.map((ac) => [String(ac.id), ac]));
-    // ── AC-1087 COST-CALIBRATION CARRIER — catch-up ONCE per rotation, before the picks ─────────
-    // The carrier is a persisted, FULL-HISTORY derivation of `.quay/gate-events.jsonl` (see
-    // goal-store-ledger.ts). This rotation is the append path that always runs, so it is where the
-    // catch-up belongs: one incremental scan from the carrier's `ledgerBytesScanned` to EOF picks up
-    // every row written by a NON-sweep writer (`goal gate`, the MCP `goal_gate` verb, the
-    // amendment dry-run) — and the per-event `recordAcCostEvent` calls below then keep it current in
-    // O(1) for the events this loop appends.
-    // ⛔ Placed BEFORE the `picked.length === 0` early return ON PURPOSE: a rotation with nothing
-    // eligible still has to fold what other writers appended, otherwise a quiet hour on this path
-    // freezes the reading other paths' kills would move.
-    // ⛔ Best-effort: a carrier that cannot be opened must not fail the rotation (the ledger, not the
-    // carrier, is the source of truth) — `null` here simply means "this round folds nothing extra",
-    // and the checker reports a missing carrier as NOT-EVALUATED instead of as clean.
-    //
-    // ⛔ The declaration lookup reads ALL records (`list()`), ⛔ NOT `byId` — `byId` is the FROZEN
-    // population, so a kill recorded for a non-frozen AC (deleted goal, active-goal AC, long-term
-    // exception) would fold as `declaredTimeoutMsAtKill: null`, i.e. "it declared nothing" when it
-    // may well have declared a deadline. That is the exact conflation硬规则 3b forbids, and it would
-    // be invisible: the field would look present and meaningful.
-    // ⛔ LAZY on purpose: `list()` pays the store's own read (its evidence projection scans the
-    // ledger), and the lookup is only consulted while FOLDING a row. A steady-state rotation that
-    // finds nothing new to fold therefore pays NOTHING extra — the cheap `stat` of the ledger decides
-    // that. `allRecords()` is memoized, so the criterion-roots read below reuses the same single read
-    // (⛔ never a second scan of the store).
-    let allViewModels: GoalViewModel[] | null = null;
-    const allRecords = (): GoalViewModel[] => (allViewModels ??= list());
-    let declaredByRecord: Map<string, number | null> | null = null;
-    const declaredTimeoutFor = (id: string): number | null => {
-      if (declaredByRecord === null) {
-        declaredByRecord = new Map<string, number | null>(
-          allRecords().map((v) => {
-            const t = (v as unknown as { timeoutMs?: unknown }).timeoutMs;
-            return [String(v.id), typeof t === "number" && Number.isFinite(t) && t > 0 ? t : null] as [string, number | null];
-          }),
-        );
-      }
-      return declaredByRecord.get(id) ?? null;
-    };
-    let acCostCal: GoalAcCostCalibration | null = null;
-    try {
-      acCostCal = openAcCostCalibration(goalDir, { declaredTimeoutMsFor: declaredTimeoutFor });
-    } catch {
-      acCostCal = null;
-    }
     const amendedIds = new Set(
       frozen
         .map((ac) => String(ac.id))

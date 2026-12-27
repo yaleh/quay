@@ -22,9 +22,13 @@
 // this file: the previous criterion hard-coded the default and that copy is exactly how the reading
 // and the mechanism drift apart (the default lives once, in `domain/gate-run-options.ts`).
 //
-// FAIL-CLOSED, THREE-VALUED (硬规则 3b). "The carrier is missing / unreadable / carries no
-// provenance / nothing in the store has ever been measured" is exit 3 with a named `CAUSE=` — ⛔
-// never exit 0 with an empty violation list, which is indistinguishable from a calibrated store.
+// FAIL-CLOSED, FOUR-VALUED (硬规则 3b). "The carrier is not usable" is exit 3 with a `CAUSE=` that
+// NAMES WHICH state it is — `carrier-absent` (ENOENT) / `carrier-unreadable` (the OS refused) /
+// `carrier-torn` (bytes that do not parse) / `carrier-foreign-schema` (parseable, someone else's
+// shape) — plus a `PRODUCER=` line carrying the producer's own recorded failure (or `none-recorded`
+// when no production attempt has ever recorded one). ⛔ never exit 0 with an empty violation list,
+// and ⛔ never one lumped cause: the single `carrier-missing-or-unreadable` this replaces left a
+// six-round-dark carrier unattributable (gap-meta-readaccostcalibration).
 //
 // Usage:
 //   node --no-warnings --experimental-strip-types goal-ac-cost-calibration-check.ts [--root <dir>] [--json]
@@ -40,8 +44,11 @@ import { helpExit, isDirectEntry } from "./gate-script-base.ts";
 import { resolveAcceptanceTimeout } from "../../packages/quay/src/domain/gate-run-options.ts";
 import {
   GOAL_AC_COST_KILL_REASON_RE,
-  acCostCalibrationPathFor,
-  readAcCostCalibration,
+  acCostCalibrationCause,
+  acCostProducerFailurePathFor,
+  readAcCostCalibrationState,
+  readAcCostProducerFailure,
+  type AcCostCalibrationReadState,
 } from "../../packages/quay/src/core/goal-ac-cost-calibration.ts";
 
 const USAGE = `goal-ac-cost-calibration-check — AC-1087: every goal AC's cost is calibrated against its own bound.
@@ -57,8 +64,9 @@ plus every <root>/goals/AC-*.md record, and judges two arms:
 Exit codes:
   0  every measured AC leaves at least 40% headroom
   1  >=1 AC violates arm ① or ② (named, with its reading)
-  3  NOT-EVALUATED — carrier missing/unreadable/provenance-less, goals dir unreadable, or nothing
-     in the store has ever been measured. stderr carries CAUSE=… (⛔ exit 0 is never a substitute)
+  3  NOT-EVALUATED — the carrier is absent / unreadable / torn / foreign-schema (CAUSE= names which,
+     and PRODUCER= carries the producer's recorded reason), goals dir unreadable, or nothing in the
+     store has ever been measured. stderr carries CAUSE=… (⛔ exit 0 is never a substitute)
 `;
 
 /** One violation, with the reading that produced it — a reader must not have to re-derive why. */
@@ -96,9 +104,41 @@ export interface CalibrationReading {
  *  and "I measured a violation" must never share an exit code (硬规则 3b). */
 export class NotEvaluated extends Error {
   readonly cause: string;
-  constructor(cause: string, detail: string) {
+  /** The producer's own recorded reason for a dark carrier (`PRODUCER=`), when this failure is ABOUT
+   *  the carrier. ⛔ Never invented here: it is read back from the record the producer wrote, so the
+   *  checker can say "the producer failed with ENOSPC at stage open" instead of one lumped "absent". */
+  readonly producer: string | null;
+  constructor(cause: string, detail: string, producer: string | null = null) {
     super(detail);
     this.cause = cause;
+    this.producer = producer;
+  }
+}
+
+/** One line describing WHY the producer believes the carrier is not there.
+ *  ⛔ `none-recorded` is an ANSWER, not a blank: it says no production attempt has ever recorded a
+ *  failure, so the likely cause is that no producer round ran — a different repair than ENOSPC. */
+export function describeProducerFailure(goalDir: string): string {
+  const f = readAcCostProducerFailure(goalDir);
+  if (f === null) {
+    return `none-recorded (no producer failure recorded at ${acCostProducerFailurePathFor(goalDir)} — no production attempt has ever recorded a failure there; either no producer round ran, or its recorder could not write either)`;
+  }
+  const code = f.code === "" ? "" : ` code=${f.code}`;
+  return `stage=${f.stage}${code} at=${f.failedAt} error=${f.error}`;
+}
+
+/** The NOT-EVALUATED detail for a non-`ok` carrier state — one sentence per state, each naming the
+ *  evidence that produced it (path / OS error / truncation / foreign schema value). */
+function carrierStateDetail(s: Exclude<AcCostCalibrationReadState, { state: "ok" }>): string {
+  switch (s.state) {
+    case "absent":
+      return `${s.path} does not exist (ENOENT) — no carrier has been written there`;
+    case "unreadable":
+      return `${s.path} exists but could not be read (${s.error})`;
+    case "torn":
+      return `${s.path} exists but does not parse as JSON (${s.error}) — a truncated or half-applied write`;
+    case "foreign-schema":
+      return `${s.path} parses but is not this carrier (${s.found})`;
   }
 }
 
@@ -234,13 +274,17 @@ export function judgeCalibration(
 
 /** The whole check, root in → reading out. Throws `NotEvaluated` for every "cannot measure" state. */
 export function checkRoot(root: string, env: NodeJS.ProcessEnv = process.env): CalibrationReading {
-  const carrier = readAcCostCalibration(path.join(root, "goals"));
-  if (carrier === null) {
-    throw new NotEvaluated(
-      "carrier-missing-or-unreadable",
-      `${acCostCalibrationPathFor(path.join(root, "goals"))} is absent, unparseable, or carries a foreign schema`,
-    );
+  const goalDir = path.join(root, "goals");
+  const state = readAcCostCalibrationState(goalDir);
+  if (state.state !== "ok") {
+    // ⛔ ONE cause per carrier state (absent / unreadable / torn / foreign-schema), each carrying its
+    // own evidence, and — for every one of them — the producer's recorded reason beside it. The
+    // single lumped `carrier-missing-or-unreadable` this replaces made six rounds of a dark carrier
+    // unattributable: "never written", "unreadable", "half-written" and "someone else's file" all
+    // produced the same sentence, so no layer could say which repair was needed.
+    throw new NotEvaluated(acCostCalibrationCause(state), carrierStateDetail(state), describeProducerFailure(goalDir));
   }
+  const carrier = state.carrier;
   if (carrier.producedBy.trim() === "") {
     // ⛔ A carrier nobody claims to have produced is not a reading: its `ledgerBytesScanned` could be
     // anything, and an empty provenance would make "calibrated" and "hand-written stub" isomorphic.
@@ -249,7 +293,7 @@ export function checkRoot(root: string, env: NodeJS.ProcessEnv = process.env): C
   if (!(carrier.ledgerBytesScanned > 0)) {
     throw new NotEvaluated("carrier-ledger-bytes-zero", "ledgerBytesScanned is 0 — the carrier has not folded any ledger bytes, so it is not a reading of the store");
   }
-  const { records, unreadable } = readAcRecords(path.join(root, "goals"));
+  const { records, unreadable } = readAcRecords(goalDir);
   const reading = judgeCalibration(records, carrier, env);
   reading.unreadableRecords = unreadable;
   if (reading.judged === 0) {
@@ -289,7 +333,11 @@ function main(argv: readonly string[]): number {
     reading = checkRoot(root);
   } catch (e) {
     if (e instanceof NotEvaluated) {
-      process.stderr.write(`NOT-EVALUATED: ${e.message}\nCAUSE=${e.cause}\n`);
+      // The producer's own reason travels as its own line: a reader (or the AC-1087 criterion) can
+      // grep ONE token (`PRODUCER=`) for "why is the carrier not there" regardless of which carrier
+      // state it was (hard rule 3b — a dark instrument must report why).
+      const producer = e.producer === null ? "" : `PRODUCER=${e.producer.replace(/\s+/g, " ")}\n`;
+      process.stderr.write(`NOT-EVALUATED: ${e.message}\nCAUSE=${e.cause}\n${producer}`);
       return 3;
     }
     process.stderr.write(`NOT-EVALUATED: ${(e as Error).message}\nCAUSE=checker-threw\n`);
