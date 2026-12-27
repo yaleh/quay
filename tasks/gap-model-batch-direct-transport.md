@@ -87,6 +87,20 @@ the direct call: **380 vs 13314 input tokens** — the fixed system-prompt cost 
 gap-model-batch-direct-transport --allow-thin` exit 0 (92 pass / 0 fail) ·
 `anti-drift-touches-check.ts` → `ANTI-DRIFT OK … 5 actual file(s), all within declared Touches`.
 
+**本轮续做（2026-12-27, resumed round — verification only, no re-implementation）**: the prior round
+exited-not-landed on a checker reading `checked 0/6` while the ticks were already on the branch.
+Re-read through the ABI: `task_check` → `ok: true, acTotal 3 / acChecked 3, dodTotal 3 / dodChecked 3,
+reason: all AC and DoD checkboxes checked`. Re-ran every pre-merge gate on a tree that CONTAINS
+`develop@1e83062b0` (`git rev-list --count HEAD..develop` = 0 at gate time):
+`node --test plugin/test/model-batch-direct-transport.test.mjs` → 6 pass / 0 fail ·
+`registry-bare-filename-scan.ts --check` PASS (exit 0) ·
+`anti-drift-touches-check.ts` → `ANTI-DRIFT OK … 5 actual file(s)` (exit 0) ·
+`worker-driver.ts --verify-run` on exactly this tree → `exitCode 0, classification: "green"`, and the
+cache was written for that same sha (`--write-scoped-gate-cache` → `developSha 1e83062b0…`).
+Note for the fan-in A/B: the scoped gate needs a PREBUILT dist in this worktree — without one it
+reports exit 3 `PREBUILT_DIST_MISSING`/`_STALE`, which is **not-evaluated, not green** (this was the
+first reading of the resumed round, before `ensurePrebuiltDist`).
+
 ## Touches
 
 - packages/quay/src/cli/semantic-warmup.ts
@@ -107,3 +121,7 @@ gap-model-batch-direct-transport --allow-thin` exit 0 (92 pass / 0 fail) ·
 - 未落地原因：AC 未全勾（checked 0/6，剩余未勾 6）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：d7e72c2d-41ae-4856-bb30-e132987b5718
+
+**状态：已解除（2026-12-27 续做轮）** —— 上条读物经 ABI 复核不成立：`task_check` 现读
+`acChecked 3/3 · dodChecked 3/3`，本轮 pre-merge 门全绿（见 Evidence「本轮续做」）。此段保留为上一轮
+的描述原文，不删。
