@@ -163,13 +163,15 @@ L_D / L_G 不动：本任务只写 `docs/evidence/goal927/round/` 六份证据 +
 
 ## Touches
 
-- `docs/evidence/goal927/round/invariant.json`
-- `docs/evidence/goal927/round/init.json`
-- `docs/evidence/goal927/round/activation.json`
-- `docs/evidence/goal927/round/admission.json`
-- `docs/evidence/goal927/round/shipped.json`
-- `docs/evidence/goal927/round/round.json`
+- `docs/evidence/goal927/round/invariant.json` (new)
+- `docs/evidence/goal927/round/init.json` (new)
+- `docs/evidence/goal927/round/activation.json` (new)
+- `docs/evidence/goal927/round/admission.json` (new)
+- `docs/evidence/goal927/round/shipped.json` (new)
+- `docs/evidence/goal927/round/round.json` (new)
 - `docs/evidence/goal927/round/README.md`
 - `tasks/gap-ac1070-round-invalidated-by-root-artifact-rebuild.md`
+
+`(new)` 的含义按本 store 既有约定 = **在派发根（主检出 author）上不存在**，任务将在 `goal/GOAL-927` 的任务 worktree 里产出/改写它。这六份 round JSON 已经活在 `goal/GOAL-927` 上（`git ls-tree -r --name-only goal/GOAL-927 -- docs/evidence/goal927/round/` 列出 7 条，含 README），而主检出的该目录只有 `README.md` ⇒「不存在于主检出」不是因为它们还没被创建，而是因为 fan-in 面（goal 分支）不回写 develop/author。⛔ 这不是把交付物伪造成「新文件」——执行者必须在新一轮里**重写/覆盖**这六份既有报告，不得另建同义新文件，也不得挪旧 JSON 冒充新轮。
 
 **为什么不加测试文件**：本任务不新增检测器，也不改量具；灵敏度来自量具自身的 `--self-test`（132 项、35 条 bind 控制，含 `rejects-stale-producer/fixtures`、`rejects-execution-bytes/entry/commit`、`rejects-out-of-order-run`、`missing-artifact-is-not-evaluated:exit=3`），本任务原样复跑 `--self-test` 并贴 exit 与计数。⛔ 不改 self-test、不加第六臂、不改冻结矩阵 14/4/15/3/3。
