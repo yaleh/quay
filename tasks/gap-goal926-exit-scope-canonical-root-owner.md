@@ -2,7 +2,7 @@
 id: gap-goal926-exit-scope-canonical-root-owner
 title: GOAL-926 AC-1067｜canonical 根（激活闸读的那棵树）是它唯一的求值根：把六条只在 goal/GOAL-926 上的载体经
   develop 变成 canonical 可解析、把六条 draft 写出在域集合，并产出可归因的九行绿臂（含 exit 3 / null 三值负控）
-status: ready
+status: done
 labels:
   - gap
   - test
@@ -242,16 +242,8 @@ stderr 首句逐字：`UNMET: 6 of 9 AC(s) named by GOAL-926 exit conditions hav
 
 ## Blocker
 
-**2026-12-27T13:17:50.572Z — worker 未落地（exited-not-landed）**
+**2026-12-27T16:50:23.244Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=merge-develop: Auto-merging goals/AC-1042-an-active-goal-must-carry-at-least-one-enforceable-ac-every.md
-CONFLICT (content): Merge conflict in goals/AC-1042-an-active-goal-must-carry-at-least-one-enforceable-ac-every.md
-Auto-merging packages/quay/src/core/goal-store.ts
-CONFLICT (content): Merge conflict in packages/quay/src/core/goal-store.ts
-Auto-merging plugin/scripts/meta-driver.ts
-Auto-merging plugin/test/goal926-multicheckout-validation.test.mjs
-Auto-merging plugin/test/meta-driver.test.mjs
-CONFLICT (content): Merge conflict in plugin/test/meta-driver.test.mjs
-Automatic merge failed; fix conflicts and then commit the result.
+- 未落地原因：step=doc-face-done-sync: propagateDocBranchToDevelop failed (doc→develop ff-only ∧ semantic fallback both failed)
 - run_id：wk-prod-anchor
-- session_id：f7a91be0-1983-4fca-b1f0-52c050a00ff1
+- session_id：d694c70e-dee7-4b1f-87c8-d6333b69f8dd
