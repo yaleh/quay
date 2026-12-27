@@ -1348,6 +1348,7 @@ function buildReport({ sectionSet, corpus, armResults, directMeta, referenceBySe
       findings: decision.findings ?? [],
       notEquivalent: decision.notEquivalent ?? null,
       rollout: decision.rollout ?? null,
+      rollback: decision.rollback ?? null,
       reJudgeOptions: Object.fromEntries(ARM_IDS.map((id) => [id, {
         entityOmissionRate_gatedPopulation: arms[id].summary.entityOmissionRate,
         entityOmissionRate_artifactOnly_DIAGNOSTIC: arms[id].summary.entityOmissionArtifactRate,

@@ -1,6 +1,6 @@
 {
   "schema": "quay.goal929-quality-judge/v1",
-  "generatedAt": "2026-12-27T12:33:44.629Z",
+  "generatedAt": "2026-12-27T12:36:09.445Z",
   "scope": "validation only; the production transport stays claude-code and no semantic-cache object is written",
   "question": "On a fixed section set, are the direct-HTTP arms (base prompt / conservative prefix) as CORRECT as the Claude Code incumbent — where correct = source-grounded entities, section-supported claims, section-anchored open questions, and no material omission of the incumbent's grounded reading?",
   "corpus": {
@@ -18,7 +18,7 @@
     "schema": "quay.goal929-quality-judge.section-set/v1",
     "name": "goal929-qj-189-v1",
     "rule": "every section whose production (claude-code) extraction object is intact under servedModel=v4.1flash promptSchema=quay-task-semantic-extract-prompt/v1 extractionContract=quay-section-extraction/v1, substantive (>= 400 non-ws chars), sorted by identity, then every floor(k * 821/189)-th entry (even stride) — deterministic and spread across the corpus",
-    "frozenAt": "2026-12-27T12:33:43.935Z",
+    "frozenAt": "2026-12-27T12:36:08.653Z",
     "count": 189,
     "corpusSize": {
       "tasks": 3862,
@@ -42776,7 +42776,7 @@
           "n": 19
         },
         "replayedFrom": "/data/home/yale/work/quay-worktrees/gap-model-batch-quality-judge/.quay/goal929-quality-judge-raw/goal929-qj-1798374122124-direct-base.json",
-        "replayedAt": "2026-12-27T12:33:43.938Z"
+        "replayedAt": "2026-12-27T12:36:08.655Z"
       },
       "gate": {
         "arm": "direct-base",
@@ -63590,7 +63590,7 @@
           "n": 19
         },
         "replayedFrom": "/data/home/yale/work/quay-worktrees/gap-model-batch-quality-judge/.quay/goal929-quality-judge-raw/goal929-qj-1798374122124-direct-conservative.json",
-        "replayedAt": "2026-12-27T12:33:43.939Z"
+        "replayedAt": "2026-12-27T12:36:08.657Z"
       },
       "gate": {
         "arm": "direct-conservative",
@@ -63684,6 +63684,7 @@
     ],
     "notEquivalent": null,
     "rollout": null,
+    "rollback": "rollout stays blocked; the production transport remains claude-code",
     "reJudgeOptions": {
       "claude-code": {
         "entityOmissionRate_gatedPopulation": 0,
