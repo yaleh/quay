@@ -13,6 +13,7 @@ extra:
   goal: GOAL-926
 goal_ac: AC-1051
 ---
+**PARKED**（2026-12-27 worker 轮｜⛔ 不是任何人的裁定，只是机械停放信号）本任务在当前派发路径上结构上不可落地：`goal_ac: AC-1051` 把落点解析到 goal 分支，而机制 `b5db521e1` 早已在该分支上 ⇒ 0/3 AC 可满足（读数见 `## Evidence`）。解锁需一次人裁，两条已实测可用的路见 `## Evidence` §3；解除停放 = 删掉本行再 `task_write`。
 **type:** proposal
 
 ## Proposal
