@@ -2,7 +2,7 @@
 id: gap-ac1075-goal-ac-write-face-scope-achieved-needs-human
 title: AC-1075：goal_ac 写入面只收 active AC × queued 任务 ⇒ achieved AC 的 needs-human
   载体结构性豁免（今日 exit 1 点名 3 条）
-status: todo
+status: ready
 labels:
   - gap
   - defect
