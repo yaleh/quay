@@ -84,7 +84,7 @@ Every line below is a command's output from this task's worktree, 2026-12-27. No
 | measure | reference (`claude-code`) | `direct-base` (replayed) | candidate v2 |
 |---|---|---|---|
 | entityOmission.set | 0 by construction | 0.3220 (813/2525) | **0.0966** (244/2525) |
-| entityOmission worst section | 0 | 0.8571 | **0.5455** (`DIR-093\|proposal#0`) |
+| entityOmission worst section | 0 | 0.7200 (`DIR-107\|ac#0`) | **0.5455** (`DIR-093\|proposal#0`) |
 | `QN-033\|ac#0` omission | 0 | — | **0.1818** (2/11) |
 | `DIR-118\|dod#0` omission | 0 | — | **0.3846** (5/13) |
 | entityGrounding | 0.9366 | 0.9381 | **0.9509** |
@@ -92,7 +92,7 @@ Every line below is a command's output from this task's worktree, 2026-12-27. No
 | openQuestionAnchor | 0.8838 | 0.9552 | **0.9628** |
 | emptyExtractions | 0 | 0 | **0** |
 | grounded entities (inflation guard 1.25x ⇒ 3156) | 2525 (1.000x) | 1712 (0.678x) | **2886 (1.143x)** |
-| artifact-only omission (DIAGNOSTIC, not gated) | — | 0.2548 | 0.0533 |
+| artifact-only omission (DIAGNOSTIC, not gated) | 0 | 0.2548 | 0.0533 |
 
 Raw counts, verbatim: candidate `entities 3035 / grounded 2886`, `claims 1207 / supported 1192`, `openQuestions 242 / anchored 233`; the 508 → 244 miss reduction comes WITH grounding up (0.9509) and no empty extraction, i.e. not by padding — and the 1.143x reading is the guard's own answer to that question.
 
@@ -102,7 +102,7 @@ Raw counts, verbatim: candidate `entities 3035 / grounded 2886`, `claims 1207 / 
 3. a genuinely failing arm (report copy whose candidate run 1 carries the REAL measured `direct-base` rows, omission 0.3220): `--check` ⇒ `FAIL (exit 1)`, `decision: fail — CANDIDATE_ARM_FAILED: direct-conservative fails entityOmission.set, entityOmission.sectionCeiling` plus `stability.twoRuns: CANDIDATE_RUN_DID_NOT_PASS: per-run verdicts ["fail","pass"]`.
 
 **The three guards, each declared before the run and each shown to bite.**
-- `baseline.nonLoosening` — `--check` reports `baseline.thresholds.kept` (13/13 still declared), `baseline.thresholds.notRelaxed`, `baseline.thresholds.additionsPreRegistered` (`entityInflationMax`), `baseline.decisionPolicy.identical` (4 fields), `baseline.gatedPopulation.identical` (`entityOmission`, `entityInflation`), `baseline.sectionSet.identical` (189) and `baseline.sectionSet.sourceHashes`. Mutations rejected: withdrawn baseline ⇒ exit 3 (`baseline.present`); `entityOmissionArmMax` raised 0.2 → 0.5 in the report *and re-fingerprinted* ⇒ exit 1 `baseline.thresholds.notRelaxed: … (ceiling raised)`; `entityGroundingReferenceCalibrationMin` lowered 0.8 → 0.5 likewise ⇒ exit 1 `(floor lowered)`; decision-policy moved, gated population re-scoped to artifacts, frozen set shrunk ⇒ exit 1 each. A `--baseline /nonexistent` run ⇒ exit 3.
+- `baseline.nonLoosening` — `--check` reports `baseline.thresholds.kept` (13/13 still declared), `baseline.thresholds.notRelaxed`, `baseline.thresholds.additionsPreRegistered` (`entityInflationMax`), `baseline.decisionPolicy.identical` (4 fields), `baseline.gatedPopulation.identical` (`entityOmission`, `entityInflation`), `baseline.sectionSet.identical` (189) and `baseline.sectionSet.sourceHashes`. Mutations rejected: withdrawn baseline ⇒ exit 3 (`baseline.present`); `entityOmissionArmMax` raised 0.2 → 0.5 in the report *and re-fingerprinted* ⇒ exit 1 `baseline.thresholds.notRelaxed: … (ceiling raised)`; `entityGroundingReferenceCalibrationMin` lowered 0.8 → 0.5 the same way ⇒ exit 1 `(floor lowered)`; decision-policy moved, gated population re-scoped to artifacts, frozen set shrunk ⇒ exit 1 each. A `--baseline /nonexistent` run ⇒ exit 3.
 - `stability.twoRuns` — 2 runs, `startedAt` 2026-12-27T14:41:57.935Z / 14:42:37.580Z, raw paths `.quay/goal929-quality-judge-raw/direct-conservative/run-1/…` and `run-2/…`, `cache.rowsServedFromCache 0` on both, verdicts `["pass","pass"]`. ⛔ Honest limit recorded: at temperature 0 the model is deterministic on this set, so run 2 reproduces run 1 row-for-row — the guard therefore demonstrates REPRODUCIBILITY of the reading, not sampling independence. Mutations rejected: single run ⇒ exit 3; duplicated `startedAt` ⇒ exit 1; a run with `rowsServedFromCache 12` ⇒ exit 1.
 - `inflation.guard` — rubric threshold `entityInflationMax = 1.25`, pre-registered in `instrumentRevisions` as `kind:"tightening"` before the fresh runs; `entityTotals` records all three arms; criterion reading `grounded entities 2886 <= 1.25 x reference 2525 (= 3156)`. Mutation rejected ⇒ exit 1 `inflation.bounded: direct-conservative: grounded entities 10131 <= …` (the fixture adds GROUNDED literal tokens only, so grounding stays high and omission falls — exactly the fake pass the guard exists for).
 
@@ -110,7 +110,7 @@ Raw counts, verbatim: candidate `entities 3035 / grounded 2886`, `claims 1207 / 
 
 **Production path, not a bespoke harness.** The candidate rows are produced by `buildBatchExtractionPrompt` → `parseBatchExtractionAnswer` → `validateExtractionPayload` → `createHttpAnthropicWarmupCallFn` — the same builder/parser/carrier the production drain uses; the reference arm is the read-only production extraction objects. `packages/quay/src/cli/semantic-warmup.ts:845` still calls `buildBatchExtractionPrompt(items)` with no variant, `DEFAULT_EXTRACTION_PROMPT_VARIANT === "default"`, and `git diff develop -- packages/quay/src/cli/semantic-warmup.ts 'plugin/scripts/task-worker*' 'plugin/scripts/fix-worker*'` is empty. `direct-base` rows were replayed from the persisted raw rows recovered verbatim out of the previous (committed) failing report — its prompt did not change, so re-rolling it would add noise, not evidence.
 
-**Pre-merge gates in this worktree.** `bash scripts/test.sh --for-task gap-model-batch-conservative-omission-close --allow-thin` ⇒ exit 0 (80/80 tests, incl. the 7 variant tests). `registry-bare-filename-scan --check` ⇒ `PASS … none in dead set`. `anti-drift-touches-check` ⇒ `ANTI-DRIFT OK … 6 actual file(s), all within declared Touches`. `npx tsc --noEmit -p packages/quay` ⇒ exit 0.
+**Pre-merge gates in this worktree.** `bash scripts/test.sh --for-task gap-model-batch-conservative-omission-close --allow-thin` ⇒ exit 0 (80/80 tests, incl. the 7 variant tests). `registry-bare-filename-scan --check` ⇒ `PASS … none in dead set`. `anti-drift-touches-check` ⇒ `ANTI-DRIFT OK … all within declared Touches`. `npx tsc --noEmit -p packages/quay` ⇒ exit 0.
 
 ## Touches
 
