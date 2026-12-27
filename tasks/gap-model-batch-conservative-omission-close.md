@@ -2,7 +2,7 @@
 id: gap-model-batch-conservative-omission-close
 title: Close the conservative-prefix entity-omission gap so the frozen GOAL-929
   quality judge passes (rubric unchanged)
-status: todo
+status: ready
 labels:
   - gap
   - model-batch
