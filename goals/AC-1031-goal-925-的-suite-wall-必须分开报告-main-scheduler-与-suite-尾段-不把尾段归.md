@@ -1,7 +1,7 @@
 ---
 id: AC-1031
 title: GOAL-925 的 suite wall 必须分开报告 main scheduler 与 suite 尾段，不把尾段归给测试执行
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-925
 criterion: node scripts/analysis/goal925-suite-tail.mjs --check
@@ -22,6 +22,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-27T05:39:44.475Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: not-evaluated
   reason: no judge configured
