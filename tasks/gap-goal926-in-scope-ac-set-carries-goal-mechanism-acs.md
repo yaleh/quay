@@ -110,6 +110,7 @@ out AC-1042 superseded  AC-1058 superseded  AC-1061 draft
 ## Touches
 
 - goals/GOAL-926-cross-machine-claim-safety-in-worker-driver-and-fan-in.md
+- goals/GOAL-930-goal-机制判据.md
 - goals/AC-1043-ac-1042-s-active-goal-enforceability-rule-must-have-a-measur.md
 - goals/AC-1044-an-active-goal-s-enforceability-must-be-decided-against-the.md
 - goals/AC-1047-an-active-goal-s-unwritten-deliverable-must-have-an-owner-a.md
