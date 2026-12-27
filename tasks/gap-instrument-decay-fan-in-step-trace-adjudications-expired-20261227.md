@@ -2,7 +2,7 @@
 id: gap-instrument-decay-fan-in-step-trace-adjudications-expired-20261227
 title: "instrument-decay: fan-in-step-trace.jsonl 的 7 个 rate-stopped 裁定于
   2026-12-27 再次过期 — 逐组复核后续期或改按写手/触发修复"
-status: todo
+status: ready
 labels:
   - gap
   - defect
