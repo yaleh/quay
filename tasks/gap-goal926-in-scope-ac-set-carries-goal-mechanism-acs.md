@@ -62,7 +62,7 @@ out AC-1042 superseded  AC-1058 superseded  AC-1061 draft
 （inScope = 10，与 `.quay/goal-round.jsonl` 的 `sufficiency=insufficient（在域 AC 10 条）` 同一口径）
 ```
 
-十条机制判据各自的题目（`goals/AC-*.md` 的 `title:`，逐条）：AC-1042 active-goal 必须带可执行 AC · AC-1043 AC-1042 的红臂 · AC-1044 可执行性须按 canonical store 判 · AC-1047 未写交付物的归属 · AC-1051 draft-commitment 读数 · AC-1058 supersede 双边镜像 · AC-1060 PARKED unpark 检查可证伪 · AC-1061 `.quay/` 运行时载体的求值根 · AC-1063 supersede 走 `superseded-by` 规范键 · AC-1067 退出条件点名 AC 离开 draft。**没有一条**关于 Worker Driver 的 Claim admission / generation fence / fan-in landing。
+原文的 10 条机制判据（含已 superseded / draft 与后来决定保留的 AC-1067）各自的题目（`goals/AC-*.md` 的 `title:`，逐条）；按 2026-12-27 人裁 (a')，需要改挂的是 8 条通用机制，AC-1067 保留：AC-1042 active-goal 必须带可执行 AC · AC-1043 AC-1042 的红臂 · AC-1044 可执行性须按 canonical store 判 · AC-1047 未写交付物的归属 · AC-1051 draft-commitment 读数 · AC-1058 supersede 双边镜像 · AC-1060 PARKED unpark 检查可证伪 · AC-1061 `.quay/` 运行时载体的求值根 · AC-1063 supersede 走 `superseded-by` 规范键 · AC-1067 退出条件点名 AC 离开 draft。**没有一条**关于 Worker Driver 的 Claim admission / generation fence / fan-in landing。
 
 **R2｜九条里 6 条根本不在判官输入里（draft）**：`node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-1067 --dry-run --json`（2026-12-26T07:51:35Z）⇒ `verdict: "fail"`，reason 逐字 `UNMET: 6 of 9 AC(s) named by GOAL-926 exit conditions have not left draft, so the exit condition clause is unreachable pre-merge: AC-1033 status=draft carriers=[{"p":"scripts/analysis/goal926-claim-readiness-check.mjs","inCanonicalCheckout":false,"onGoalBranch":true}] | … | AC-1041 …`。`inScopeAcsOf` 是判官输入的**唯一**来源 ⇒ 这六个 id 一次都没进过 prompt。
 
