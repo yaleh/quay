@@ -1,7 +1,7 @@
 ---
 id: AC-1032
 title: GOAL-925 的自然窗口阶段报告必须在同一交付 cohort 上对账 ready→done P50 与各阶段覆盖
-status: draft
+status: active
 kind: criterion
 goal: GOAL-925
 criterion: node scripts/analysis/goal925-window-reconciliation.mjs --check
@@ -17,4 +17,15 @@ origin: Follow-up to AC-1028/AC-1029 observations. Their current outputs use
   deliveries only after an exact-window re-derivation. This AC requires a
   same-window reconciliation after attempt-level joins and suite-tail semantics
   are corrected.
+activatedAt: 2026-12-27T05:27:05.711Z
+statusLog:
+  - at: 2026-12-27T05:27:05.711Z
+    from: draft
+    to: active
+    actor: goal-cli
+    reason: ""
+fidelity:
+  verdict: not-evaluated
+  reason: no judge configured
+  at: 2026-12-27T05:27:05.711Z
 ---
