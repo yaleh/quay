@@ -4128,11 +4128,15 @@ export interface RoutineStopCooperation {
   stopReason?: () => string | undefined;
 }
 
-/** 停机到达后**放弃等待**那一条 Fact 的读数（`observed:false` 与例程自己交的 `observed:true` 不同形）。 */
-function abandonedMidRoundFact(name: string, graceMs: number): Fact<unknown> {
+/** 停机到达后**放弃等待**那一条 Fact 的读数（`observed:false` 与例程自己交的 `observed:true` 不同形）。
+ *
+ *  `durationMs`（gap-meta-resolveroutinewatchdog）：被放弃的那一轮**也有它的成本读数**。此前这条存根只
+ *  说「放弃了」，⛔ 不说「放弃了多少工时」——于是「轮被杀」这件事在载体上只剩**界**（`watchdogs[].watchdogMs`），
+ *  成本被丢掉 ⇒ 界永远无法按实测成本校准（调用方本来就知道这个量：它自己计时的）。 */
+function abandonedMidRoundFact(name: string, graceMs: number, elapsedMs: number): Fact<unknown> {
   return {
     name,
-    value: { stopped_mid_round: true, observed: false, grace_ms: graceMs },
+    value: { stopped_mid_round: true, observed: false, grace_ms: graceMs, durationMs: Math.max(0, elapsedMs) },
     state: "not-evaluated",
     reason:
       `${STOPPED_MID_ROUND}: the routine did not observe the stop within ${graceMs}ms — abandoned by the ` +
@@ -4210,6 +4214,11 @@ async function runRoutineWithWatchdog(
   if (inflight) markRoutineRoundInflight(inflight.root, { kind: inflight.kind, routine: r.name });
   // 例程自己的 Facts ⇒ 调用方**没有**放弃等待（abandonedMidRound:false）。放弃的两条调用方通道
   // （看门狗超界 / 停机宽限到期）在下面各自交 `abandonedMidRound:true` 的 outcome。
+  //
+  // ⚠️ `startedAtMs` 是**放弃那两条通道唯一能拿到的成本读数**（gap-meta-resolveroutinewatchdog）：
+  // 例程自己的 `durationMs` 随它的 Facts 一起被丢掉，而调用方的计时是它**本来就知道**的量。⛔ 不把这个
+  // 量丢掉——丢掉它，「轮被杀了多久」在任何载体上都不可查，界只能拿自己当输入（自证）。
+  const startedAtMs = Date.now();
   const runP: Promise<RoutineRunOutcome> = Promise.resolve()
     .then(() => r.run(runCtx))
     .then(
@@ -4236,7 +4245,10 @@ async function runRoutineWithWatchdog(
       racers.push(new Promise<RoutineRunOutcome>((resolve) => {
         timer = setTimeout(() => resolve({
           facts: [
-            stampFactOutcome({ name: r.name, value: null, state: "failed", reason: `routine timed out after ${watchdogMs}ms (caller-side watchdog)` }, "failed"),
+            // `value.durationMs` = 这一轮**被放弃时**已经烧掉的墙钟（≈ 本轮的界）。此前这里是 `null`
+            // ⇒ 载体上只剩「界是多少」、没有「这一轮被它杀了多久」，界的校准输入（实测成本）恰恰是
+            // 被丢掉的那一半（gap-meta-resolveroutinewatchdog）。`observed:false` 仍是判别式，⛔ 不改。
+            stampFactOutcome({ name: r.name, value: { observed: false, abandoned: true, durationMs: Math.max(0, Date.now() - startedAtMs) }, state: "failed", reason: `routine timed out after ${watchdogMs}ms (caller-side watchdog)` }, "failed"),
           ],
           // 看门狗**放弃了**这一条例程：它自己的 Facts 永远不会进这一轮，而它可能还在跑 ⇒ 这一轮没跑完。
           // ⛔ 不置这一位，被放弃的轮与正常跑完的轮在轮记录里逐字同形（硬规则 3b）。
@@ -4295,7 +4307,7 @@ async function runRoutineWithWatchdog(
         void runP.then((outcome) => settleStop(outcome), () => { /* reject 由 race 的 runP 支上抛 */ });
         stopGrace = setTimeout(() => {
           // 宽限到期 = 调用方放弃等待 ⇒ abandonedMidRound:true（与看门狗同形，⛔ 不靠 reason 文本区分）。
-          settleStop({ facts: [abandonedMidRoundFact(r.name, coop.graceMs)], abandonedMidRound: true });
+          settleStop({ facts: [abandonedMidRoundFact(r.name, coop.graceMs, Date.now() - startedAtMs)], abandonedMidRound: true });
           noteLateSettlement(r.name, runP);
         }, Math.max(0, coop.graceMs));
       };
