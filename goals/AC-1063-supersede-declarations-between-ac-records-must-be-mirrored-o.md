@@ -4,7 +4,7 @@ title: Supersede declarations between AC records must be mirrored on the
   canonical `superseded-by` key, and that reading must be able to turn green
 status: achieved
 kind: criterion
-goal: GOAL-926
+goal: GOAL-930
 criterion: "node -e 'const fs=require(\"fs\");const
   NL=String.fromCharCode(10);const d=\"goals\";const fm=t=>{const
   e=t.indexOf(NL+\"---\",3);return e<0?\"\":t.slice(0,e)};const
