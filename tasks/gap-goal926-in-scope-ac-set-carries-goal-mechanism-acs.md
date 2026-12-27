@@ -109,16 +109,16 @@ out AC-1042 superseded  AC-1058 superseded  AC-1061 draft
 
 ## Evidence
 
-分支 `task/gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs`，基线 develop `b3244632b`。读数脚本在 `.quay/ac-goal926-inscope/`，每个都 **import 生产实现**（`inScopeAcsOf` / `goalAchievedFromRecords` / `buildSufficiencyPrompt` / `selectCriterionSet` / `exitConditionsText`），⛔ 没有重写谓词。
+分支 `task/gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs`，基线 develop `b3244632b`。读数脚本在 `.quay/ac-goal926-inscope/`（未提交的运行时证据，索引见其 `INDEX.md`），每个都 **import 生产实现**（`inScopeAcsOf` / `goalAchievedFromRecords` / `buildSufficiencyPrompt` / `selectCriterionSet` / `exitConditionsText`），⛔ 没有重写谓词。
 
 ### AC1｜范围节写下 AC 集合（`ac1-check.ts` 8/8 PASS，exit 0）
 - `node packages/quay/bin/quay.js goal show GOAL-926 --json` ⇒ body 含「本 Goal 的 AC 集合 = AC-1033..AC-1041 + AC-1067」= true，含 8 条 id = true。
 - `git diff b3244632b -- goals/GOAL-926-*.md` = **+5 / -0**，且断言该 block 的位置严格落在 `## 范围` 之后、下一个 `## ` 之前（故 diff 逐行都在范围段内）；frontmatter 逐字未变（无字段重序列化）。
 - sha256（canonical 抽取器 `goal-body-sections.ts::exitConditionsText`）：`## 退出条件` 改前 = 改后 = `60a781456d333914b7b92339aa7eb16d74482cdc8530a759e6a5eee77571fb27`；`## 范围` `1d85abf0f722396b0ea3ee6e2e7132c03bd6c7a7d05c319def72afc95c6e10c8` → `6472986573971f7806a75fba762d839926b31a2861314619fb6b01356a48059e`（该变化正是本任务的交付）。
-- 消费侧（`judge-input.ts`）：`buildSufficiencyPrompt` 收到的 in-scope AC = **10 条**，其 scope 段逐字含该声明 ⇒ ⛔ 不是「写进文件了」就算，声明落在 `scopeSections()` 读得到的位置。
+- 消费侧（`judge-input.ts`）：`buildSufficiencyPrompt` 收到的 in-scope AC = **10 条**，其 scope 段逐字含该声明；该声明在 prompt 里**不是** in-scope AC 条目（`- AC-xxxx:` 计数 = 0）⇒ ⛔ 不是「写进文件了」就算，声明落在 `scopeSections()` 读得到的位置。
 
 ### AC2｜在域 = 10（正臂）+ 能取假（负控制，同一读取器同一谓词）
-- 正臂 `store-reading.ts goals GOAL-926` ⇒ `count: 10`，ids = AC-1033..AC-1041 + AC-1067（改前 18）。附：改挂后 `GOAL-930` 的在域集合 = 8。
+- 正臂 `store-reading.ts goals GOAL-926` ⇒ `count: 10`，ids = AC-1033..AC-1041 + AC-1067（改前 18）。附：改挂后 `GOAL-930` 的在域集合 = 8（AC-1043/1044/1047/1051/1060/1063/1073/1077）。
 - 负控制：`git init` 夹具 `/tmp/ac-goal926-negctl.eoE0wE`（474 条 goals 副本，commit `c7b2a0e`，tree `4d6ca74fc4f1f88c0e54638d3f742f4c77e122df`），把 `AC-1051` 的 `goal:` 写回 `GOAL-926` ⇒ 同一读取器同一谓词读 `count: 11`，AC-1051 出现在 ids 里。
 
 ### AC3｜8 条改挂且自身零改动
@@ -141,7 +141,16 @@ B=true 且 A=false ⇒ 达成计算与本 Goal 之外的机制判据解耦；C=f
 - `git diff --name-only b3244632b -- goals/AC-1033* … AC-1041*` ⇒ **0 个文件**。
 - `AC-1041` 的 `expect`（七族清单）sha256 改前 = 改后。
 - `git diff b3244632b -- goals/GOAL-926-*.md | grep -c '^[-+]AC-1033'` ⇒ **0**。
-- 全分支改动文件 = 恰好 `## Touches` 的 10 条；`git diff --name-only b3244632b -- ':!goals/'` 为空。
+- 全分支改动文件 = **11 条**：恰为 `## Touches` 列表（10 条 `goals/` + 本任务文件 `tasks/gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs.md`）。本任务文件的两条 ABI 提交（`144f05e02` Touches / `dcbd945d1` 勾选+Evidence）已 cherry-pick 进任务分支（`35c1f1921` / `13d436da8`）——因为 fan-in 的 ac-precheck 与 anti-drift 都从 **worktree 的 `tasks/<id>.md`** 读，而 worktree 起自 develop（那两条提交当时只在主检出/author）⇒ 不带进来就与 ABI 状态不一致。
+- `git diff --name-only b3244632b -- ':!goals/'` ⇒ 仅 `tasks/gap-goal926-in-scope-ac-set-carries-goal-mechanism-acs.md`。
+
+### 门禁读数（本会话在 worktree 内实跑）
+- `anti-drift-touches-check.ts --task <id> --worktree <WT> --merge-target develop` ⇒ `ANTI-DRIFT OK — 11 actual file(s), all within declared Touches (12 glob(s))`（exit 0）。
+- `fan-in-ac-completion-gate.ts --task <id> --worktree <WT> --json` ⇒ `AC 全勾（5/5）`（exit 0）。
+- scoped gate `scripts/test.sh --for-task <id> --allow-thin` ⇒ `tests 172 / pass 172 / fail 0`，`EXIT=0`。前置：worktree 无 dist 时先按 test.sh 自己的提示跑 `packages/{quay,quay-native}/scripts/build-dist.mjs` + `plugin/scripts/sync-vendor.sh --sync-dist`（否则是 `PREBUILT_DIST_MISSING/STALE` exit 3 —— 命名前置，⛔ 不是红测试）。
+- `worker-driver.ts --verify-run` ⇒ `exitCode:3 / classification:not-evaluated / mustFix:[]`（当时 dist 未就绪，无失败行）。
+- `worker-driver.ts --write-scoped-gate-cache --develop-sha b3244632b…` ⇒ `{"event":"scoped-gate-cache-written"}`。
+- `registry-bare-filename-scan.ts --check --root <WT>` ⇒ `PASS … none in dead set (after=15)`（exit 0）。
 
 ### 披露：GOAL-930 的 status 与一项可测后果
 人裁 (a') 未指定新 Goal 的状态。实测（夹具执行 `goal-store write GOAL-930 --status active`）被 I1′ 上限闸拒绝：`cannot activate GOAL-930: active GOAL count would exceed cap 5 — currently active: GOAL-918, GOAL-920, GOAL-926, GOAL-927, GOAL-929`。故 GOAL-930 以 `draft` 出生（`.quay/config.yml` 的 `goals.cap: 5`）。
