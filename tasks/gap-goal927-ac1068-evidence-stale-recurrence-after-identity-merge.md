@@ -467,8 +467,9 @@ SCOPED-GATE-EXIT=0
 
 ## Blocker
 
-**2026-12-27T09:52:01.703Z — worker 未落地（exited-not-landed）**
+**2026-12-27T10:11:09.808Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: spawn-verify must exit non-zero from a subdirectory under the live config [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/codex-stage1-spawn-verify.test.mjs,plugin/test/codex-stage1-spawn-verify.test.mjs,packages/quay/test/kernel-regex-escape.test.mjs,packages/quay/test/kernel-regex-escape.test.mjs changed=-]
+- 未落地原因：step=catch-up-develop: error: Your local changes to the following files would be overwritten by merge:
+  docs/evidence/goal927/shipped-entry.json docs/evidence/goal927/shipped-entry.md
+Merge with strategy ort failed.
 - run_id：wk-prod-anchor
-- session_id：a2c80a99-59a1-4268-8dc4-371cef2f5d14
