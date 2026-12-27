@@ -118,6 +118,10 @@ import {
 } from "./execution-throughput-profile.ts";
 import { quantile } from "./dist-stats.ts";
 import { extractTouchesSection, parseTouchEntries } from "./touches-parser.ts";
+// The ONE "is this a finite number?" pair (kernel leaf, finding `number-narrower-fifteen-sites`): the
+// null-form (`numOf`, the field reader) and the boolean predicate (`num`, this file's verdict arm).
+// ⛔ The bodies exist once, in the leaf — the local names are reading labels only.
+import { finiteNumberOrNull as numOf, isFiniteNumber as num } from "../../packages/quay/src/kernel/finite-number.ts";
 import { isDirectEntry, seededRng, parseArgs, readFrontmatter, type CliSpec } from "./gate-script-base.ts";
 // AC-983: the ONE PSI window aggregation (`samplesInWindow` / `windowMeanStall` — psi-window-join.ts is
 // its single declaration, imported by psi-failure-correlation-check.ts for the same reason). ⛔ This
@@ -1791,7 +1795,7 @@ export function buildGuardrails(opts: GuardrailsOptions): GuardrailsBlock {
   }
 
   // ── readings + verdicts ──
-  const num = (v: number | null): boolean => typeof v === "number" && Number.isFinite(v);
+  // `num` is the kernel leaf's `isFiniteNumber` (imported above) — the body is NOT re-declared here.
   // A below-floor candidate arm carries NO candidate reading: null (not a number, not 0), so every
   // comparison and verdict derived from it is "not measured" instead of a pass/fail over 1–9
   // landings. The well-sampled BASELINE arm and the raw COUNTS stay visible — the floor refuses to
@@ -2098,10 +2102,8 @@ function joinReasons(v: unknown): string | null {
   return parts.length ? parts.join("; ") : null;
 }
 
-/** 一项数值字段，读不懂就是 null（⛔ 不补 0）。 */
-function numOf(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
+/** 一项数值字段，读不懂就是 null（⛔ 不补 0）。实现 = kernel leaf `finite-number.ts`（finding
+ *  `number-narrower-fifteen-sites`），本地名 `numOf` 只是读数标签。 */
 
 /** artifact 的结论字段（adopted / maintain / 其它 ⇒ null）。 */
 function conclusionOf(v: unknown): "adopted" | "maintain" | null {

@@ -10,6 +10,10 @@ import { readTests, type TestsResult, type TestRunRecord } from "../../observati
 // dispatch-written artifact below. (routine `semantic-dedup-scan` finding `canonical-buckets`, task
 // gap-routine-semantic-dedup-scan-canonical-buckets.)
 import { canonicalBuckets, type Bucket } from "../../kernel/canonical-buckets.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, routine finding
+// `number-narrower-fifteen-sites`). `num` is a local alias so both sample readers below keep the name
+// their call sites already read; the BODY lives in the leaf.
+import { finiteNumberOrNull as num } from "../../kernel/finite-number.ts";
 // The ONE path-ref normalizer (kernel leaf) — see the note at EFFECTIVE_PATH below.
 import { normalizePathRef } from "../../kernel/path-ref.ts";
 import type { ServePageCfg, ServeIdentity } from "../view/serve-render.ts";
@@ -64,7 +68,6 @@ export function readSuiteLoadSamples(root: string, runId: string): SuiteLoadSamp
     try {
       const o = JSON.parse(line);
       if (!o || typeof o !== "object") continue;
-      const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
       const t = num(o.t);
       if (t == null) continue; // a sample without a timestamp is unusable for a time series
       samples.push({ t, loadavg: num(o.loadavg), cpu_stall: num(o.cpu_stall), mem_avail: num(o.mem_avail) });
@@ -122,7 +125,7 @@ function readFileSampleTBounds(file: string): { min: number | null; max: number 
     try {
       const o = JSON.parse(s);
       const t = o && typeof o === "object" ? (o as { t?: unknown }).t : undefined;
-      return typeof t === "number" && Number.isFinite(t) ? t : null;
+      return num(t);
     } catch {
       return null;
     }

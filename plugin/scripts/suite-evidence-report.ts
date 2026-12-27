@@ -71,6 +71,9 @@ import { isDirectEntry, flagValue } from "./gate-script-base.ts";
 // The ONE distribution summary (n/min/median/p90/max/mean) and its NOT-EVALUATED empty policy live in
 // dist-stats.ts; duration-report.ts is its documented re-export surface (the Plan names that module).
 import { NOT_EVALUATED, dist, type Dist, type MaybeNum } from "./duration-report.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+// `asNum` is the local reading name at ~30 call sites; the BODY exists once, in the leaf.
+import { finiteNumberOrNull as asNum } from "../../packages/quay/src/kernel/finite-number.ts";
 // The ONE `__PERFILE__` parser (full-suite-runner.ts + pre-verified-round-record.ts consume the same).
 import { parsePerFileLines, type PerFileRecord } from "./measure-trend-check.ts";
 // The ONE suite-slot definition point (paths + the read-only held probe).
@@ -299,9 +302,7 @@ function asRecord(v: unknown): Record<string, unknown> | null {
 function asArray(v: unknown): unknown[] | null {
   return Array.isArray(v) ? v : null;
 }
-function asNum(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
+// `asNum` IMPORTED from the kernel leaf (finding `number-narrower-fifteen-sites`).
 function asStr(v: unknown): string | null {
   return typeof v === "string" ? v : null;
 }
