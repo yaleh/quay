@@ -238,7 +238,11 @@ export function createGoalSweep(d: GoalSweepDeps) {
           // ⛔ ONE clock for BOTH readings — the appended event's `payload.durationMs` and the
           // carrier's copy of that same row. Two reads of the monotonic clock would make the carrier
           // disagree with the ledger it is derived from, which is unfalsifiable drift by construction.
+          // ⛔ Same for the WALL clock: `appendedAt` is read ONCE and stamped into both the event and
+          // the carrier row, so the derived row is the ledger row (a second `new Date()` here would
+          // make `lastKillAt` a slightly different value than the event it claims to copy).
           const refusalDurationMs = performance.now() - t0;
+          const refusalAt = new Date().toISOString();
           appendGateEvent(logPath, {
             id: randomUUID(),
             item_id: id,
@@ -249,7 +253,7 @@ export function createGoalSweep(d: GoalSweepDeps) {
             // re-picked and re-refused every round, spending the budget the bound exists to protect.
             actor: amendedIds.has(id) ? AMEND_ACTOR : SWEEP_ACTOR,
             verdict: "not-evaluated",
-            timestamp: new Date().toISOString(),
+            timestamp: refusalAt,
             payload: {
               reason,
               // The MECHANISM travels with the recorded reason: a reader of the ledger can tell a
@@ -272,7 +276,7 @@ export function createGoalSweep(d: GoalSweepDeps) {
           if (acCostCal !== null) {
             recordAcCostEvent(goalDir, acCostCal, {
               id,
-              timestamp: new Date().toISOString(),
+              timestamp: refusalAt,
               verdict: "not-evaluated",
               actor: amendedIds.has(id) ? AMEND_ACTOR : SWEEP_ACTOR,
               payload: { reason, durationMs: refusalDurationMs },
@@ -295,7 +299,10 @@ export function createGoalSweep(d: GoalSweepDeps) {
         // ONE clock for both readings: `ran[].ms` (the round's own summary) and the ledger event's
         // `payload.durationMs` (what a declared `timeoutMs` is calibrated against). ⛔ Never re-timed
         // after the append — the reading is the cost of the measurement, not of the bookkeeping.
+        // ⛔ The WALL clock is read once too (`appendedAt`): the carrier's derived row must carry the
+        // same `timestamp` as the ledger row it copies.
         const measuredMs = performance.now() - t0;
+        const appendedAt = new Date().toISOString();
         ran.push({ id, verdict: v.verdict, reason: v.reason.slice(0, 500), ms: measuredMs });
         appendGateEvent(logPath, {
           id: randomUUID(),
@@ -308,7 +315,7 @@ export function createGoalSweep(d: GoalSweepDeps) {
           // writes (see `gateTails`), because both are re-verifications.
           actor: amendedIds.has(id) ? AMEND_ACTOR : SWEEP_ACTOR,
           verdict: v.verdict,
-          timestamp: new Date().toISOString(),
+          timestamp: appendedAt,
           // The fingerprint pins WHICH criterion text this verdict is about — the whole point of the
           // amendment gate. ⛔ Recorded, not inferred later from mtime/clock (hard rule 4 corollary
           // 2: a value that depends on the host is not a measurement).
@@ -332,7 +339,7 @@ export function createGoalSweep(d: GoalSweepDeps) {
         if (acCostCal !== null) {
           recordAcCostEvent(goalDir, acCostCal, {
             id,
-            timestamp: new Date().toISOString(),
+            timestamp: appendedAt,
             verdict: v.verdict,
             actor: amendedIds.has(id) ? AMEND_ACTOR : SWEEP_ACTOR,
             payload: { reason: v.reason, ...(v.cause ? { cause: v.cause } : {}), durationMs: measuredMs },
