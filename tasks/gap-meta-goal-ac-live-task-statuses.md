@@ -19,11 +19,23 @@ goal_ac: AC-1068
 涉及机制关键词：`GOAL_AC_LIVE_TASK_STATUSES`（立案前已搜既有任务，无人认领）。
 
 ## AC（draft）
-- [ ] `node --experimental-strip-types --no-warnings -e "import('./plugin/scripts/meta-driver.ts').then(m=>{const d={id:'AC-1',kind:'achieved-but-failing',status:'achieved',verdict:'fail',reason:'x'};const h=links=>m.attachDivergenceHandlers([d],[{kind:'worker',running:true}],links,[])[0].handler;const live=h([{ac:'AC-1',taskId:'t-live',status:'ready',blockingDeps:[],parked:false}]);const parked=h([{ac:'AC-1',taskId:'t-p',status:'ready',blockingDeps:[],parked:true}]);const done=h([{ac:'AC-1',taskId:'t-d',status:'done',blockingDeps:[],parked:false}]);const bad=[];if(live.kind!=='worker'||live.state!=='healthy'||live.taskId!=='t-live')bad.push('a READY goal_ac carrier still reads '+JSON.stringify(live)+' (absent = nobody owns this)');if(parked.state!=='absent')bad.push('a body-PARKED carrier must stay absent, got '+JSON.stringify(parked));if(done.state!=='absent')bad.push('a done carrier must stay absent, got '+JSON.stringify(done));if(bad.length){console.error('UNMET: '+bad.join(' | '));process.exit(1)}console.log('ok')})"` ⇒ achieved-but-failing (same rule for not-evaluated and achieved-but-superseder-unmet) with a ready, unparked goal_ac carrier reads {kind:'worker',state:'healthy',taskId}; a body-PARKED carrier and a done carrier still read absent, so the silence stays scoped to a carrier that can actually land work.
+- [x] `node --experimental-strip-types --no-warnings -e "import('./plugin/scripts/meta-driver.ts').then(m=>{const d={id:'AC-1',kind:'achieved-but-failing',status:'achieved',verdict:'fail',reason:'x'};const h=links=>m.attachDivergenceHandlers([d],[{kind:'worker',running:true}],links,[])[0].handler;const live=h([{ac:'AC-1',taskId:'t-live',status:'ready',blockingDeps:[],parked:false}]);const parked=h([{ac:'AC-1',taskId:'t-p',status:'ready',blockingDeps:[],parked:true}]);const done=h([{ac:'AC-1',taskId:'t-d',status:'done',blockingDeps:[],parked:false}]);const bad=[];if(live.kind!=='worker'||live.state!=='healthy'||live.taskId!=='t-live')bad.push('a READY goal_ac carrier still reads '+JSON.stringify(live)+' (absent = nobody owns this)');if(parked.state!=='absent')bad.push('a body-PARKED carrier must stay absent, got '+JSON.stringify(parked));if(done.state!=='absent')bad.push('a done carrier must stay absent, got '+JSON.stringify(done));if(bad.length){console.error('UNMET: '+bad.join(' | '));process.exit(1)}console.log('ok')})"` ⇒ achieved-but-failing (same rule for not-evaluated and achieved-but-superseder-unmet) with a ready, unparked goal_ac carrier reads {kind:'worker',state:'healthy',taskId}; a body-PARKED carrier and a done carrier still read absent, so the silence stays scoped to a carrier that can actually land work.
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+
+## Evidence（2026-12-27，本工作树实测）
+
+- AC 判据（题面原文命令）在修后工作树实跑：`ok` / exit 0。
+- **取假臂（判据能红）**：把静态-none 的在办升级那一行改回旧行为（`return { kind: "none", taskId: null }`）⇒ 同一命令 exit 1：`UNMET: a READY goal_ac carrier still reads {"kind":"none","state":"absent"} (absent = nobody owns this)`；随后 `git checkout -- plugin/scripts/meta-driver.ts` 复原并复跑 exit 0。
+- 单测：`node --test plugin/test/meta-driver.test.mjs` ⇒ 236 pass / 0 fail；另两份消费者测试（`meta-divergence-pending-adjudication-handler` / `meta-driver-autodrive-goal-ac`）17 pass / 0 fail。
+- scoped 门：`bash scripts/test.sh --for-task gap-meta-goal-ac-live-task-statuses --allow-thin` ⇒ exit 0（含 scoped 静态检查 + 236 pass）。
+- 修的是**既有机制**（`handlerKindFor` 里同一份 `liveLinks` 谓词，三个分支共用）：⛔ 未新建并行机制、未新增任务载体；needs-human 载体 / 目标级待裁两条既有升级路径的优先级保持不变。
+
+## Dark axis (ADR-007)
+
+- L_D import-graph-check: valueSccs=0 typeSccs=0 reverseEdges=0 (files=861 edges=2733; baseline valueSccs=0 × typeSccs=0 × reverseEdges=0 unchanged, verdict=PASS)
 
 ## Touches
 - `plugin/scripts/meta-driver.ts`
