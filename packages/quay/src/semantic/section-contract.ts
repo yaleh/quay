@@ -65,6 +65,68 @@ export const EXTRACTION_CONTRACT_VERSION = "quay-section-extraction/v1";
  *  declarations invalidates no cached object and needs no re-extraction. */
 export const EXTRACTION_PROMPT_SCHEMA = "quay-task-semantic-extract-prompt/v1";
 
+/**
+ * ── PROMPT VARIANTS (task gap-model-batch-prompt-granularity) ─────────────────────────────────────
+ * A variant is a DIFFERENT QUESTION asked of the same canonical section, so it is a different
+ * namespace: the fingerprint carries the prompt schema, and selecting another variant therefore
+ * misses every object cached under the previous one BY CONSTRUCTION (no remembered migration).
+ *
+ * `default` IS the production prompt and its namespace is `EXTRACTION_PROMPT_SCHEMA` unchanged —
+ * ⛔ selecting nothing must not invalidate anything. `conservative-granularity/v1` is the adopted
+ * fix for the direct-vs-Claude quality gap (base direct merges independent claims and omits named
+ * entities): a SHORT user prefix only, no system prompt and no open-question appendix.
+ *
+ * ⛔ Available ≠ enabled. Nothing in this repo selects the variant by default; the rollout flag
+ * (`loop.semantic_warmup.prompt_variant`) is the opt-in and lives with the transport rollout task.
+ */
+export const CONSERVATIVE_GRANULARITY_PROMPT_VARIANT = "conservative-granularity/v1";
+
+export const EXTRACTION_PROMPT_VARIANTS = ["default", CONSERVATIVE_GRANULARITY_PROMPT_VARIANT] as const;
+
+export type ExtractionPromptVariant = (typeof EXTRACTION_PROMPT_VARIANTS)[number];
+
+/** The production selection. A call that does not name a variant gets exactly this. */
+export const DEFAULT_EXTRACTION_PROMPT_VARIANT: ExtractionPromptVariant = "default";
+
+export function isExtractionPromptVariant(value: unknown): value is ExtractionPromptVariant {
+  return typeof value === "string" && (EXTRACTION_PROMPT_VARIANTS as readonly string[]).includes(value);
+}
+
+/**
+ * The prompt/schema namespace ONE variant's extractions are cached under.
+ *
+ * The variant id is a SUFFIX of the base schema, never a second base literal (硬规则 5b): a base
+ * literal copied here would drift the moment `EXTRACTION_PROMPT_SCHEMA` is bumped, and every
+ * variant object would then claim a base it no longer matches. `default` returns the base
+ * unchanged — that is the whole point, and a test asserts the LITERAL so a silent switch goes red.
+ *
+ * ⛔ An unknown variant THROWS. Returning the default schema for it would make 「I did not
+ * understand the selection」 indistinguishable from 「default was selected」 (硬规则 3b), and the
+ * caller would then cache a variant answer as a production hit.
+ */
+export function promptSchemaForVariant(variant: ExtractionPromptVariant): string {
+  if (variant === DEFAULT_EXTRACTION_PROMPT_VARIANT) return EXTRACTION_PROMPT_SCHEMA;
+  if (variant === CONSERVATIVE_GRANULARITY_PROMPT_VARIANT) return `${EXTRACTION_PROMPT_SCHEMA}+${CONSERVATIVE_GRANULARITY_PROMPT_VARIANT}`;
+  throw new Error(`UNKNOWN_PROMPT_VARIANT: ${JSON.stringify(variant)} (known: ${EXTRACTION_PROMPT_VARIANTS.join(", ")})`);
+}
+
+/**
+ * Read a ROLLOUT FLAG into a variant selection, fail-closed.
+ *
+ * `absent` (undefined/null) and `false` mean 「not enabled」 ⇒ `default`: the production prompt stays
+ * the production prompt. `true` enables the adopted conservative variant. An explicit variant id is
+ * accepted verbatim. ⛔ Anything else — a typo (`"cons"`), a number, an object, `""` — THROWS with a
+ * named reason instead of falling back to `default`: a malformed opt-in that silently reads as
+ * 「off」 is a rollout nobody can tell failed, and one that silently reads as 「on」 would switch the
+ * production prompt on a typo. Neither is a default.
+ */
+export function selectExtractionPromptVariant(flag: unknown): ExtractionPromptVariant {
+  if (flag === undefined || flag === null || flag === false) return DEFAULT_EXTRACTION_PROMPT_VARIANT;
+  if (flag === true) return CONSERVATIVE_GRANULARITY_PROMPT_VARIANT;
+  if (isExtractionPromptVariant(flag)) return flag;
+  throw new Error(`UNKNOWN_PROMPT_VARIANT_FLAG: ${JSON.stringify(flag)} (expected absent/false, true, or one of: ${EXTRACTION_PROMPT_VARIANTS.join(", ")})`);
+}
+
 /** The document/object schema versions this module writes. */
 export const SEMANTIC_OBJECT_SCHEMA = "quay-extraction-object/v1";
 export const SEMANTIC_INDEX_SCHEMA = "quay-semantic-index/v1";
