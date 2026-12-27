@@ -3,7 +3,7 @@ id: gap-goal927-activation-gate-criterion-root
 title: GOAL-927 五条具名 AC 永远离不开 draft 的根因是激活闸跑错了树：goal-store.ts:1154/1177
   把判据跑到主检出，而同一 derivation 在 gate（:2066）已用 criterionCwdFor ⇒ 单一推导后逐条激活
   AC-1052..1056，使 AC-1066 判据转绿
-status: todo
+status: ready
 labels:
   - gap
   - defect
