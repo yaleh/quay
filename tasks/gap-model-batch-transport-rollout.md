@@ -19,31 +19,33 @@ goal_ac: AC-1086
 ---
 ## Proposal
 
-After the quality judge, token/provenance and concurrency evidence pass, expose direct transport as an explicit opt-in while keeping `claude-code` as the production default. This is a configuration/rollout task, not a switch.
+After the quality judge, token/provenance and concurrency evidence pass, expose direct transport as an explicit opt-in while keeping `claude-code` as the production default; if the judge passes, also select the conservative prompt variant. This is a configuration/rollout task, not a switch.
 
 ## Plan
 
 1. Add `loop.semantic_warmup.transport` (default `claude-code`; allowed `claude-code|http-anthropic|http-openai`), validated fail-closed on malformed values.
 2. Wire the transport to the existing batch call seam; direct is explicit only.
-3. Add docs/help and a test proving default remains claude-code and fallback works.
-4. Do not modify task-worker/fix-worker roles, argv or tool permissions.
+3. Add a prompt-variant selection flag/config for the conservative prefix; default remains the current prompt until T3 judge passes, then the flag may select the variant. A failed judge keeps the current prompt.
+4. Add docs/help and tests proving default transport is claude-code, direct requires explicit config, malformed config fails closed, fallback works, and prompt default is unchanged when the judge is absent/failing.
+5. Do not modify task-worker/fix-worker roles, argv or tool permissions.
 
 ## Acceptance Criteria
 
-- [ ] `node --test plugin/test/model-batch-transport-optin.test.mjs` exits 0; default is claude-code, direct requires explicit config, malformed config fails closed and fallback is exercised.
-- [ ] The concurrency-pilot/checker can read the opt-in surface; no silent default switch.
+- [ ] `node --test plugin/test/model-batch-transport-optin.test.mjs` exits 0; default transport is claude-code, direct requires explicit config, malformed config fails closed and fallback is exercised.
+- [ ] Prompt-variant selection remains off by default; a failing/absent quality-judge reading cannot enable it.
 - [ ] No task-worker/fix-worker change.
 
 ## DoD
 
-- [ ] Config, help/docs and tests agree; production default remains claude-code.
-- [ ] T3 quality judge and T4 token evidence passed before this task is promoted.
+- [ ] Config, help/docs and tests agree; production default transport remains claude-code.
+- [ ] T3 quality judge and T4 token evidence passed before this task is promoted; T5 concurrency evidence is present.
 - [ ] Rollback is one config change; no new driver kind.
 
 ## Touches
 
 - packages/quay/src/cli/semantic-warmup.ts
 - packages/quay/src/cli/help.ts
+- packages/quay/src/semantic/task-semantic-service.ts
 - plugin/test/model-batch-transport-optin.test.mjs
 - tasks/gap-model-batch-transport-rollout.md
 
