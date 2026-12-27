@@ -37,10 +37,17 @@
 // reproducible in a fresh worktree where `.quay/` is absent.
 //
 // `--check --live-root <workspace>` additionally re-extracts the live carrier and classifies the
-// result: `reproduced` / `extended` (append-only growth since the snapshot) / `diverged` (same
-// records, different reading — a violation) / `not-evaluated` (the carrier no longer holds the
-// frozen records; rotation is an absence, not a pass). Without `--live-root` the live arm is
-// reported `not-evaluated` and is NEVER folded into the pass.
+// result: `reproduced` / `extended` (append-only growth since the snapshot) / `diverged` (the FROZEN
+// records no longer re-derive the committed reading — a violation) / `not-evaluated` (the carrier no
+// longer holds the frozen records; rotation is an absence, not a pass). Without `--live-root` the
+// live arm is reported `not-evaluated` and is NEVER folded into the pass.
+//
+// ⛔ THE VERDICT IS TAKEN FROM THE FROZEN RECORDS, NOT FROM THE LIVE NUMBERS. The live carrier grows
+//    append-only: every new accepted delivery changes `live.n` and every live quantile, so comparing
+//    the live reading to the committed one reports normal growth as a violation (2026-12-27: frozen
+//    n=907/P50=3137985ms vs live n=1069/P50=3156645ms ⇒ a permanent `LIVE-DIVERGED` on an intact
+//    snapshot). What must still hold is that the frozen tuples still re-derive the committed reading;
+//    growth is then `extended` and the committed reading stays the snapshot it names.
 //
 // ⛔ A worktree's `.quay/` is a PARTIAL carrier snapshot, so the live arm is opt-in and explicit:
 //    auto-detecting a sibling `.quay/` would turn an incomplete copy into a fake red.
@@ -60,6 +67,13 @@
 //   9 reading-tamper         a primary quantile that no longer re-derives ⇒ red
 //  10 censoring-unclassified an unknown tail state ⇒ red (fail-closed, hard rule 3b)
 //  11 read-only-mutation     a write call outside the single `writeArtifact` site ⇒ red
+//  12 bucket-boundary        a moved changed-line bound (declared domain ≠ code domain) ⇒ red
+//  13 live-append-only-growth appending a NEW accepted delivery to the frozen stream ⇒ `extended`,
+//                            NEVER `diverged` (the arm that pins the fix)
+//  14 live-frozen-tamper     a tampered frozen record OR a tampered committed reading ⇒ `diverged`
+//                            (the fix must not have widened the pass to "anything goes")
+//  15 live-retention-missing a frozen record dropped from the live stream ⇒ `not-evaluated`, no pass
+// Arms 13-15 run through `classifyLive` on in-memory streams — no temp `.quay/` carrier is written.
 // A silent mutation of any detector fails the arm and `--check` exits 1.
 //
 // ── EXIT CODES (four-valued, hard rule 3) ─────────────────────────────────────────────────────
@@ -1126,6 +1140,21 @@ export function reDerivationViolations(doc) {
   return v;
 }
 
+/** A synthetic append-only continuation of the frozen stream: one NEW task with a real delivery. */
+function growthStream(frozen) {
+  let last = 0;
+  for (const task of Object.keys(frozen)) {
+    for (const t of frozen[task]) {
+      const ms = parseTs(t[0]);
+      if (ms !== null && ms > last) last = ms;
+    }
+  }
+  if (!last) last = Date.now();
+  const start = new Date(last + 60_000).toISOString();
+  const end = new Date(last + 3_600_000).toISOString();
+  return { ...frozen, "live-growth-arm-task": [[start, "ready", null, null], [end, "done", ACCEPTED_DONE_ACTOR, "a".repeat(40)]] };
+}
+
 // ── negative arms (in memory, on every --check) ─────────────────────────────────────────────
 export function negativeArms(doc, sourceText) {
   const arms = [];
@@ -1298,6 +1327,59 @@ export function negativeArms(doc, sourceText) {
     push("bucket-boundary", base.length === 0 && v.some((x) => /bounds/.test(x)), `baseline=${base.length}, mutated=${v.length} (${v[0] ?? "-"})`);
   }
 
+  // 13. append-only growth in the live carrier is `extended`, NEVER `diverged` (the defect this arm
+  //     exists for: a live `n` that grew was read as a violation).
+  // 14. a tampered frozen record (or committed reading) is still `diverged` — the fix must not have
+  //     widened "reproduced" into "anything goes".
+  // 15. a frozen record missing from the live carrier is `not-evaluated`, never a pass.
+  {
+    const frozen = doc.records?.events ?? {};
+    const base = classifyLive(doc, frozen);
+    const grown = growthStream(frozen);
+    const g = classifyLive(doc, grown);
+    push(
+      "live-append-only-growth",
+      base.state === "reproduced" && g.state === "extended" && g.missing === 0 && g.added === 2 && g.live?.n === (base.live?.n ?? 0) + 1,
+      `baseline=${base.state} (n=${base.live?.n}), grown=${g.state} (n=${g.live?.n}) missing=${g.missing} added=${g.added} diverged=${g.state === "diverged"}`,
+    );
+  }
+  {
+    const frozen = doc.records?.events ?? {};
+    // (a) tamper one FROZEN RECORD: its accepted done actor leaves the cohort.
+    const tampered = JSON.parse(JSON.stringify(frozen));
+    let tamperedTask = null;
+    for (const task of Object.keys(tampered)) {
+      const evs = tampered[task];
+      const idxs = evs.map((t, i) => (isAcceptedDone(t) ? i : -1)).filter((i) => i >= 0);
+      if (idxs.length !== 1) continue;
+      tampered[task] = evs.map((t, i) => (i === idxs[0] ? [t[0], t[1], "mcp", t[3]] : t));
+      tamperedTask = task;
+      break;
+    }
+    const rec = tamperedTask ? classifyLive({ ...doc, records: { ...doc.records, events: tampered } }, frozen) : { state: "arm-not-constructed", missing: 0, added: 0 };
+    // (b) tamper the COMMITTED READING: the frozen store no longer re-derives it.
+    const readingTampered = classifyLive(
+      { ...doc, readings: { ...doc.readings, deliveredLatency: { ...doc.readings.deliveredLatency, primary: { ...doc.readings.deliveredLatency.primary, value: (doc.readings.deliveredLatency.primary.value ?? 0) + 1000 } } } },
+      frozen,
+    );
+    push(
+      "live-frozen-tamper",
+      rec.state === "diverged" && readingTampered.state === "diverged",
+      `record-tamper(task=${tamperedTask ?? "-"})=${rec.state} missing=${rec.missing}; reading-tamper=${readingTampered.state}`,
+    );
+  }
+  {
+    const frozen = doc.records?.events ?? {};
+    const firstTask = Object.keys(frozen).sort().find((t) => frozen[t].length > 1) ?? Object.keys(frozen).sort()[0];
+    const truncated = firstTask ? { ...frozen, [firstTask]: frozen[firstTask].slice(1) } : frozen;
+    const r = firstTask ? classifyLive(doc, truncated) : { state: "arm-not-constructed", missing: 0, added: 0 };
+    push(
+      "live-retention-missing",
+      r.state === "not-evaluated" && r.missing === 1,
+      `dropped 1 frozen record of task=${firstTask ?? "-"}: state=${r.state} missing=${r.missing} added=${r.added}`,
+    );
+  }
+
   return arms;
 }
 
@@ -1307,6 +1389,83 @@ function snapshotKey(events) {
   for (const task of Object.keys(events).sort()) for (const t of events[task]) parts.push(`${task}|${t.join("|")}`);
   parts.sort();
   return sha256(parts.join("\n"));
+}
+
+/** Do two `deliveredLatency` readings carry the same n / primary / diagnostics values? */
+function sameLatency(a, b) {
+  const dv = (r) => (Array.isArray(r?.diagnostics) ? r.diagnostics.map((d) => d?.value ?? null) : []);
+  const av = dv(a);
+  const bv = dv(b);
+  return (
+    (a?.n ?? null) === (b?.n ?? null) &&
+    (a?.primary?.value ?? null) === (b?.primary?.value ?? null) &&
+    av.length === bv.length &&
+    av.every((v, i) => v === bv[i])
+  );
+}
+
+/**
+ * PURE live classification — the injectable seam. `liveEvents` is the already-projected per-task
+ * tuple stream (exactly what `buildEventStream(...).events` returns), so both `liveComparison`
+ * (reading a real carrier) and the negative arms (building streams in memory) go through this one
+ * verdict function, and no arm has to write a temp `.quay/` file.
+ *
+ * The verdict is decided by the FROZEN records, not by the live numbers: append-only growth changes
+ * `n` and every quantile, so comparing the live reading to the committed one (what this function
+ * used to do) reports normal growth as a violation. What must still hold is that the frozen event
+ * stream itself re-derives the committed reading:
+ *
+ *   frozen store ⇒ re-derive ⇒ ≠ committed reading        ⇒ `diverged`  (a record or the reading moved)
+ *   frozen record absent from the live carrier            ⇒ `not-evaluated` (retention is an absence)
+ *   frozen store reproduces, live holds extra records     ⇒ `extended`  (append-only growth)
+ *   frozen store reproduces, live holds the same records  ⇒ `reproduced`
+ *
+ * The divergence check runs FIRST on purpose: a tampered frozen tuple is also absent from the live
+ * carrier, and reading that as retention would launder a tamper into an absence (hard rule 3b).
+ */
+export function classifyLive(doc, liveEvents) {
+  const frozen = doc?.records?.events ?? {};
+  const live = liveEvents ?? {};
+  const missing = [];
+  const added = [];
+  for (const task of Object.keys(frozen)) {
+    const liveTuples = new Set((live[task] ?? []).map((t) => t.join("|")));
+    for (const t of frozen[task]) if (!liveTuples.has(t.join("|"))) missing.push(`${task}|${t.join("|")}`);
+  }
+  for (const task of Object.keys(live)) {
+    const frozenTuples = new Set((frozen[task] ?? []).map((t) => t.join("|")));
+    for (const t of live[task]) if (!frozenTuples.has(t.join("|"))) added.push(`${task}|${t.join("|")}`);
+  }
+  const frozenLat = doc?.readings?.deliveredLatency;
+  const frozenDerived = deriveReport({ ...(doc?.records ?? {}), events: frozen }).readings.deliveredLatency;
+  const liveDerived = deriveReport({ ...(doc?.records ?? {}), events: live }).readings.deliveredLatency;
+  if (!sameLatency(frozenDerived, frozenLat)) {
+    return {
+      state: "diverged",
+      cause: `the frozen event stream re-derives n=${frozenDerived.n}/p50=${JSON.stringify(frozenDerived.primary?.value)} but the artifact commits n=${JSON.stringify(frozenLat?.n)}/p50=${JSON.stringify(frozenLat?.primary?.value)} — a frozen record or the reading no longer reproduces (growth is not an explanation for a changed frozen reading)`,
+      missing: missing.length,
+      added: added.length,
+      live: liveDerived,
+    };
+  }
+  if (missing.length) {
+    return {
+      state: "not-evaluated",
+      cause: `retention-truncated: ${missing.length} frozen record(s) are no longer present in the live carrier (rotation or rewrite) — the snapshot cannot be re-extracted, and an absence is not a pass`,
+      missing: missing.length,
+      added: added.length,
+      live: liveDerived,
+    };
+  }
+  return {
+    state: added.length ? "extended" : "reproduced",
+    cause: added.length
+      ? `append-only growth: ${added.length} new record(s) appeared after the snapshot; every frozen record is still present and still re-derives the committed reading, which stays the snapshot of ${doc.generatedAt} and is not rewritten`
+      : "the live carrier holds the frozen records and re-derives the committed reading exactly",
+    missing: 0,
+    added: added.length,
+    live: liveDerived,
+  };
 }
 
 export function liveComparison(doc, liveRoot) {
@@ -1322,50 +1481,7 @@ export function liveComparison(doc, liveRoot) {
     rawSha = null;
   }
   const rawSha256Match = rawSha !== null && rawSha === doc.sources?.events?.rawSha256;
-  const live = buildEventStream(rows).events;
-  const frozen = doc.records?.events ?? {};
-  const missing = [];
-  const added = [];
-  for (const task of Object.keys(frozen)) {
-    const liveTuples = new Set((live[task] ?? []).map((t) => t.join("|")));
-    for (const t of frozen[task]) if (!liveTuples.has(t.join("|"))) missing.push(`${task}|${t.join("|")}`);
-  }
-  for (const task of Object.keys(live)) {
-    const frozenTuples = new Set((frozen[task] ?? []).map((t) => t.join("|")));
-    for (const t of live[task]) if (!frozenTuples.has(t.join("|"))) added.push(`${task}|${t.join("|")}`);
-  }
-  const liveDerived = deriveReport({ ...(doc.records ?? {}), events: live }).readings.deliveredLatency;
-  const frozenLat = doc.readings?.deliveredLatency;
-  const same = liveDerived.n === frozenLat?.n && liveDerived.primary?.value === frozenLat?.primary?.value && liveDerived.diagnostics?.[0]?.value === frozenLat?.diagnostics?.[0]?.value;
-  if (missing.length) {
-    return {
-      state: "not-evaluated",
-      cause: `retention-truncated: ${missing.length} frozen record(s) are no longer present in the live carrier (rotation or rewrite) — the snapshot cannot be re-extracted, and an absence is not a pass`,
-      missing: missing.length,
-      added: added.length,
-      rawSha256Match,
-    };
-  }
-  if (!same) {
-    return {
-      state: "diverged",
-      cause: `the live carrier holds every frozen record but re-derives n=${liveDerived.n}/p50=${JSON.stringify(liveDerived.primary?.value)} vs the committed n=${frozenLat?.n}/p50=${JSON.stringify(frozenLat?.primary?.value)}`,
-      missing: 0,
-      added: added.length,
-      rawSha256Match,
-      live: liveDerived,
-    };
-  }
-  return {
-    state: added.length ? "extended" : "reproduced",
-    cause: added.length
-      ? `append-only growth: ${added.length} new record(s) appeared after the snapshot; the committed reading stays the snapshot of ${doc.generatedAt} and is not rewritten`
-      : "the live carrier re-derives the committed reading exactly",
-    missing: 0,
-    added: added.length,
-    rawSha256Match,
-    live: liveDerived,
-  };
+  return { ...classifyLive(doc, buildEventStream(rows).events), rawSha256Match };
 }
 
 // ── check: committed artifact → re-derive → invariants → arms ────────────────────────────────
@@ -1720,6 +1836,8 @@ function main(argv) {
       strata: Object.fromEntries(Object.entries(doc.strata).map(([k, s]) => [k, { state: s.state, available: s.coverage.available, cohort: s.coverage.cohort }])),
       negativeArms: result.arms.length,
       live: result.live.state,
+      liveMissing: result.live.missing ?? null,
+      liveAdded: result.live.added ?? null,
       liveCause: result.live.cause,
     }, null, 1));
   }

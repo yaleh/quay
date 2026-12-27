@@ -1,7 +1,7 @@
 ---
 id: gap-goal927-cross-arm-product-identity
 title: GOAL-927 五臂共同产品身份与逐臂执行身份分层绑定
-status: todo
+status: ready
 labels:
   - gap
   - defect
@@ -52,14 +52,14 @@ goal_ac: AC-1070
 
 - scripts/analysis/goal927-branch-model-acceptance.mjs
 - scripts/analysis/goal927-branch-model-fixtures.mjs
-- packages/quay/test/goal927-branch-model-meter.test.mjs
+- packages/quay/test/goal927-branch-model-meter.test.mjs (new)
 - docs/evidence/goal927/round/README.md
 - goals/AC-1070-五臂证据矩阵的同轮同身份绑定与-实现先于运行-次序由单一判据判定.md
-- docs/evidence/goal927/independent-audit.json
-- docs/evidence/goal927/independent-audit.provenance/audit-commands.log
-- docs/evidence/goal927/independent-audit.provenance/negative-controls.log
-- docs/evidence/goal927/shipped-entry.json
-- docs/evidence/goal927/shipped-entry.md
+- docs/evidence/goal927/independent-audit.json (new)
+- docs/evidence/goal927/independent-audit.provenance/audit-commands.log (new)
+- docs/evidence/goal927/independent-audit.provenance/negative-controls.log (new)
+- docs/evidence/goal927/shipped-entry.json (new)
+- docs/evidence/goal927/shipped-entry.md (new)
 - scripts/analysis/goal927-product-identity.mjs (new)
 - packages/quay/test/goal927-product-identity.test.mjs (new)
 - docs/evidence/goal927/product-identity-repair.json (new)

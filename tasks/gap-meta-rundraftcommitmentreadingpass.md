@@ -138,7 +138,7 @@ AC-1055/AC-1056 是**无任何载体**的 draft（AC-1047 的 orphan 家族）�
 ## Needs-Human
 
 - 阻碍原因：AC 两半只能由人解除：落地面 = GOAL-926 回 develop 后主检出的 goal-driver 跑满一轮落读数（或 `quay goal merge GOAL-926`）；判据面 = AC 集合从「active goal 下全部 draft」改为 commitment-pending，或先激活 AC-1055/AC-1056。
-- 2026-12-27 人裁定：AC1 集合已从 11（全部 draft）改为 commitment-pending（有 DONE 载体）；AC-1055/AC-1056 为无载体 orphan 负控制；交付半 = `gap-meta-rundraft-pass-cherry-pick-to-develop`。两半都过后再翻 ready。
+- 2026-12-27 人裁定：AC1 集合已从 11（全部 draft）改为 commitment-pending（有 DONE 载体）；AC-1055/AC-1056 为无载体 orphan 负控制；交付半 = `gap-meta-rundraft-pass-cherry-pick-to-develop`。两半都过后再翻 ready。 翻 ready 由 `gap-meta-rundraft-flip-ready-after-delivery`（depends_on 交付任务）承接。
 
 **2026-12-24T15:32Z — 第 5 轮 worker 停放：机制侧已交付且全绿，AC 的两半只能由人解除**
 

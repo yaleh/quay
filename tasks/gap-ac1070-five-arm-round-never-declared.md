@@ -3,7 +3,7 @@ id: gap-ac1070-five-arm-round-never-declared
 title: AC-1070 的 --bind 在判据求值根上 38/38 次
   not-evaluated（evaluationRoot=goal-GOAL-927 的量具连 --bind 都没有、round/ 从未有过一轮真实报告）⇒
   在合并了 develop 的任务树里真跑五臂 + 声明轮次，随本任务落地把量具与报告送到求值根
-status: needs-human
+status: todo
 labels:
   - gap
   - test
@@ -13,6 +13,8 @@ extra:
   schema: execution
   goal: GOAL-927
 goal_ac: AC-1070
+depends_on:
+  - gap-goal927-cross-arm-product-identity
 ---
 **type:** plan
 
@@ -21,6 +23,8 @@ goal_ac: AC-1070
 GOAL-927 退出条件第二句要求「完整矩阵和结果绑定被测源码/产物身份及本轮场景/运行，缺失、陈旧、未执行、篡改证据不得通过；真实机制运行须发生在对应实现之后」。AC-1070 是它唯一在域的承接判据，criterion 逐字：
 
     node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round
+
+以下诊断是 **2026-12-26 立案时的历史读数**；后续 Evidence/Needs-Human/Continuation/Blocker 原文全部保留，不视为新契约或新轮次已经通过的证据。未来执行以本次授权修订后的 Plan/AC/DoD 为准。
 
 **判据今天在求值根上是「读不懂」，不是「不合格」（2026-12-26 本轮实测，⛔ 非引述）**
 
@@ -31,49 +35,50 @@ GOAL-927 退出条件第二句要求「完整矩阵和结果绑定被测源码/�
 
 **为什么上一个任务的绿不算（硬规则 4 推论三）**：`gap-goal927-branch-model-acceptance-carrier`（done）把 `--bind` 实装进了量具，并在**夹具轮**（临时目录里五份报告 + `round.json`）上 exit 0——那证明「能产出」，不证明「已产出」。生产载体 `docs/evidence/goal927/round/` 至今一轮真实报告都没有，判据求值根至今连带 `--bind` 的量具都没有 ⇒ AC-1070 的 pass 从未被任何一次真实运行达到过。本任务交付的就是那一轮：**在同一棵树里真跑五臂、声明轮次、经 `--bind` exit 0，并随本任务落地把量具与报告一起送到求值根**。
 
-**机制落点（本任务自己就能把报告送到 criterion root，不需要第二个任务）**：顶层 `goal_ac: AC-1070` ⇒ AC 记录 `goal: GOAL-927`（`status: active` ∧ `branch: true`）⇒ `resolveTaskMergeTargetDetail` 返回 `goal/GOAL-927`（`plugin/scripts/worker-driver.ts:3557`），任务 worktree 以 `git worktree add -b task/<id> <wt> goal/GOAL-927` 起（同文件 `:3701`）；落地 = ff 到 `goal/GOAL-927`，随后 `ensureGoalCriterionWorktree` 把判据 worktree `checkout --detach --force` 到新 tip 再跑判据（`plugin/scripts/goal-driver.ts:3606-3640`）。GOAL-927 的隔离条款逐字也要求「产品实现和验收机件**先集成到 `goal/GOAL-927`**」——量具就是验收机件，所以它到不了求值根本身就是本 AC 的缺口。
+**机制落点（本任务负责把新报告送到 criterion root；量具修复由独立依赖任务负责）**：顶层 `goal_ac: AC-1070` ⇒ AC 记录 `goal: GOAL-927`（`status: active` ∧ `branch: true`）⇒ `resolveTaskMergeTargetDetail` 返回 `goal/GOAL-927`（`plugin/scripts/worker-driver.ts:3557`），任务 worktree 以 `git worktree add -b task/<id> <wt> goal/GOAL-927` 起（同文件 `:3701`）；落地 = ff 到 `goal/GOAL-927`，随后 `ensureGoalCriterionWorktree` 把判据 worktree `checkout --detach --force` 到新 tip 再跑判据（`plugin/scripts/goal-driver.ts:3606-3640`）。GOAL-927 的隔离条款逐字也要求「产品实现和验收机件**先集成到 `goal/GOAL-927`**」——量具就是验收机件，所以它到不了求值根本身就是本 AC 的缺口。
 
 <!-- dedup-ref --> 去重与粒度（按机制，⛔ 不按症状关键词）：顶层 `grep -rn '^goal_ac:.*AC-1070' tasks/*.md` **零命中**；`grep -rln -- '--bind' tasks/*.md` 的 9 个命中里在飞者（todo/ready/needs-human）= **0**，其余为 done / superseded / directive。相邻但不同机制、本任务不越权：`gap-goal927-branch-model-acceptance-carrier`（done；量具与 `--bind` 的实装本身）、`gap-goal927-activation-gate-criterion-root`（todo；AC-1066 的激活闸求值根）、`gap-ac1065-criterion-shell-unrunnable-same-semantics`（ready；AC-1065 判据的 sh 可执行形态）、`gap-goal927-ac1069-closure-criterion-unrunnable-and-root-blind`（needs-human；AC-1069）。`task-granularity-advice.ts --touches … --json` 对本任务 Touches 返回 `peers: []`、`mentions: []` ⇒ 无合并候选，独立立案。
 
+<!-- dedup-ref --> 2026-12-27 授权分工：本任务是 evidence production，`gap-goal927-cross-arm-product-identity` 是 meter implementation；同绑 AC-1070 但不是重复工作，由本任务顶层 depends_on 串联。本任务仍不得改量具/AC expect；新修复任务明确获准修改量具与 AC-1070 expect 的身份分层语义，保留旧 expect 原文作历史，不受本任务 AC4 的执行者禁改条款自锁。不创建重复 same-round 刷新任务。
+
 ## Plan
 
-1. **合并 develop（本任务最大的不确定点，已实测）**：`git merge develop`。`git merge-tree --write-tree --name-only goal/GOAL-927 develop` 本轮实测只有**一处**冲突：`CONFLICT (add/add): scripts/analysis/goal927-branch-model-acceptance.mjs` ⇒ **逐字取 develop 侧**（`git checkout --theirs -- scripts/analysis/goal927-branch-model-acceptance.mjs`，或 `git show develop:scripts/analysis/goal927-branch-model-acceptance.mjs > <该路径>`）。理由：develop 侧是带 `--bind` 的新版（`d359293d5` 2026-12-26T15:11），目标分支侧是没有 `--bind` 的旧版（`08759efd2` 2026-12-25T06:30）。`packages/quay/src/core/branch-model.ts` 与 fixtures 本轮实测**自动合并、无冲突**（develop 侧自 merge-base 起对 `branch-model.ts` 零改动），合并后 `branch-model.ts` = 目标分支自己的版本（含 `b21572783` 的完整模型实现）。
-   合完立刻验三条：`grep -c bindCheck scripts/analysis/goal927-branch-model-acceptance.mjs` > 0；`git merge-base --is-ancestor develop HEAD` ⇒ exit 0；`node --experimental-strip-types --test packages/quay/test/branch-model.test.mjs`（按该测试文件头注释的正确调用方式）绿。自动合并出的 `branch-model.ts` 必须是**可工作的**实现而不是混合体；若不绿，改成整体取 develop 侧（`git checkout develop -- packages/quay/src/core/branch-model.ts`）并重跑该测试，把这次取值与理由贴进任务体 Evidence。⛔ 不手改实现字节去凑身份（那会把报告绑到一个不存在于任何提交的实现）。
-2. **记录基线 SHA**：合并提交之后、写任何报告之前取 `POST_MERGE=$(git rev-parse HEAD)`，把它贴进任务体（AC4 用它证明本任务自己的提交只碰 Touches）。
-3. **准备 `shipped` 臂要消费的预构建产物（⛔ 不 build）**：`plugin/vendor/quay/dist/quay.js` 是**未跟踪**的真实产物（本机现有两份：主检出 Dec-16 3005308 B、`goal-GOAL-927` worktree Dec-26 3503630 B）。新建的 worktree 不会自动带它；把**已有**的那份字节原样拷进去（⛔ 不跑任何 build、⛔ 不嵌套 build）。若选择不拷，`shipped` 臂会如实给 `not-evaluated`，`--bind` 仍必须能绑（它不复判任何臂的判决）——两条路都允许，但报告里必须真的是那样，⛔ 不得为了好看改报告。
-4. **声明本轮窗口**：跑第一臂**之前**取 `STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)`；跑完最后一臂取 `FINISHED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)`。这两个时刻就是 `round.json` 的 `window`；⛔ 不按报告反推，⛔ 不为了通过而加宽。
-5. **真跑五臂**（顺序固定，`--report` 写进 `docs/evidence/goal927/round/`）：
+1. **消费上游已落地的新量具，不回退身份修复**：顶层依赖 `gap-goal927-cross-arm-product-identity` 完成后，以 `goal/GOAL-927` 的权威修复版本更新任务树并按现行流程合并 develop；记录两侧 tip、合并结果与新量具 producer/fixtures 身份。旧 Plan 在 2026-12-26 为解决无 `--bind` 的 add/add 冲突而取 develop 侧，是历史处置，不得在新轮照搬覆盖 Goal 线上已修复的量具。验证 `bindCheck` 存在、develop 已为 HEAD 祖先、相关 branch-model 测试通过（按 canonical `scripts/test.sh` 入口）；若实现或量具仍不一致，贴具名差异停车，不整体换旧实现凑身份、不在本任务改源码/量具。
+2. **记录本轮基线 SHA**：上游修复与合并完成之后、写任何新报告之前取新的 `POST_MERGE=$(git rev-parse HEAD)`，贴进本任务（AC4 用它证明本任务自己的提交只碰 Touches）。旧 `63bca78f7…` 仍保留在历史 Evidence，不充当本轮基线。
+3. **准备 `shipped` 臂的可核预构建供给**：只消费已有且 source → build/install 身份可复核的产物，记录实际 artifact SHA、来源、对应共同 productIdentity 与供给方法；本任务不跑任何 build、不嵌套 build，不按历史 Dec-16/Dec-26 文件大小或路径猜身份。若缺失或不可完整判定，按新量具给 exit 3 NOT-EVALUATED，报告缺什么并 park，不把缺产物当已完成来源绑定；不重签旧 JSON 或换产物后沿用旧轮。
+4. **在量具修复之后预先声明本轮窗口**：第一臂运行**之前**取 `STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)` 并记录 roundId/declaredAt/start；最后一臂结束**之后**取 `FINISHED_AT=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)`。这两个实际时刻就是 `round.json` 的 window；⛔ 不从报告倒推、⛔ 不为了通过加宽。
+5. **用修复后量具真跑完整五臂**（顺序固定，`--report` 写进 `docs/evidence/goal927/round/`）：
    ```
    for arm in invariant init activation admission shipped; do
      node scripts/analysis/goal927-branch-model-acceptance.mjs --arm "$arm" --report "docs/evidence/goal927/round/$arm.json"
      echo "$arm exit=$?"
    done
    ```
-   某臂 `exit=1`（RED）是**产品判决**，不是中断理由——照实保留；⛔ 不改任何 `entries` / `verdict` / `wallMs`。
-6. **写 `round.json`**：`{"schema":"goal927-branch-model-round/v1","roundId":"<本轮稳定 id>","declaredAt":"<ISO-8601>","window":{"startedAt":STARTED_AT,"finishedAt":FINISHED_AT},"note":"<一行：这是什么轮>"}`。
-7. **同树绑定（本任务的核心读数）**：`node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round` ⇒ 必须 `exit=0` 且 stdout 含 `bind: PASS (0 rejection(s), 0 not-evaluated reason(s))`、`round: … (span … ms, declared:round.json)`、`read-only: refs unchanged · status unchanged`、`evidence: AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped`。
+   某臂 `exit=1`（RED）是**产品判决**，不是中断理由——照实保留；⛔ 不改任何 `entries` / `verdict` / `wallMs`。完整新轮必须由修复后 producer 实际生成，不挪旧 JSON 重封印假新跑；旧 AC1/3/4 的历史勾选 credit 已清除，必须新轮重新验证。
+6. **完成实际声明的 `round.json`**：`{"schema":"goal927-branch-model-round/v1","roundId":"<本轮稳定 id>","declaredAt":"<首臂之前实际声明的 ISO-8601>","window":{"startedAt":STARTED_AT,"finishedAt":FINISHED_AT},"note":"<一行：这是什么轮>"}`；其余字段按上游已落地 schema，不能编造时间或从报告反推。
+7. **同树分层绑定**：原 criterion 命令 `node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round` 必须真实 exit=0；保存新量具真实格式的完整 stdout，含共同 productIdentity、每臂 executionIdentity、声明轮次跨度、只读 refs/status 不变，以及 `AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped` 映射。不再硬钉五臂 module/commit 必须相同；共同产品必须一致可复算、各臂执行身份必须与真实入口/Git 对齐。
    若给出**具名**拒绝（`stale-source` / `stale-producer` / `stale-fixtures` / `missing-scene` / `missing-wall` / `matrix-mismatch` / `result-state-inconsistent` / `identity-mismatch:<field>` / `ordering-violation:<arm>` / `round-mismatch` / `duplicate-arm:<id>` / `unknown-arm:<name>` / `missing-arm:<id>`）：**重跑第 3–6 步生成新一轮**（覆盖六份文件）——⛔ 不编辑报告、⛔ 不改量具/矩阵、⛔ 不改 `round.json` 去凑。若同一具名码在重跑后仍以同一字段重现、且不能由本树修好，把该码原文与两个取值贴进任务体并转 `status: needs-human`（⛔ 不放宽判据、⛔ 不造夹具轮冒充生产轮）。
-8. **提交并核自己的 delta**：`git add docs/evidence/goal927/round/{invariant,init,activation,admission,shipped,round}.json && git commit`；然后 `git diff --name-only $POST_MERGE..HEAD` 只能是这六条（若本任务把自己的任务文件也一并提交，允许再多 `tasks/gap-ac1070-five-arm-round-never-declared.md` 一条）。
-9. **落地后的终局读数（AC5）**：fan-in ff 到 `goal/GOAL-927` → goal-driver 刷新判据 worktree → 下一轮 goal gate 在该 cwd 用同一 `/bin/sh -c` 跑贮存 criterion。⛔ 本任务不宣布 AC-1070 achieved（那是 goal-driver 的裁决），只把「判据可以达到 pass」的那一轮真实证据交付掉。
+8. **提交并核自己的 delta**：`git add docs/evidence/goal927/round/{invariant,init,activation,admission,shipped,round}.json && git commit`；然后 `git diff --name-only $POST_MERGE..HEAD` 只能是这六条（若本任务把自己的任务文件也一并提交，允许再多 `tasks/gap-ac1070-five-arm-round-never-declared.md` 一条）。上游量具/expect 修复必须已在 POST_MERGE，不算本任务自行改量具。
+9. **任务内真实候选求值（AC5）与正式落点独立追踪**：在可读 Goal criterion 的同形隔离候选环境，以 `/bin/sh -c` 实跑贮存 criterion 原文，并由既有 goal gate 机件实际生成可核 `item_id=AC-1070`、treeSha 绑定候选提交的 pass 事件；不要求先 done 才能验证候选，不手写事件/achieved。六文件仍须真正落到 `goal/GOAL-927`，正式 criterion root 刷新后由 driver 再真实求值，parent/独立验收读取 canonical ledger 最新正式根事件；正式根滞后则报告/park，不以候选自验、pass-external、日志计划替代终局。
 
 ## AC
 
-- [x] AC1｜五份臂报告是本轮真跑出来的、每份单独可校验：`for arm in invariant init activation admission shipped; do node scripts/analysis/goal927-branch-model-acceptance.mjs --check --report "docs/evidence/goal927/round/$arm.json"; echo "$arm exit=$?"; done` 五条都 `exit=0` 且各含 `check: OK`；`ls docs/evidence/goal927/round/*.json | wc -l` = 6（五臂 + `round.json`）；`git status --porcelain docs/evidence/goal927/round` 为空（六份都已提交）。（贴六条命令的实际输出。）
-- [ ] AC2｜同轮同身份绑定成立：`node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round; echo exit=$?` ⇒ `exit=0`，stdout 含 `bind: PASS (0 rejection(s), 0 not-evaluated reason(s))`、`round: … (span … ms, declared:round.json)`、`read-only: refs unchanged · status unchanged`、`evidence: AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped`；五条 `arm:` 行的 `commit=` 是同一个 40-hex，且 `git merge-base --is-ancestor <该 commit> HEAD` ⇒ exit 0。（贴 stdout 全文。）
-- [x] AC3｜「运行晚于实现」与「窗口包含」是并排读数，不是断言：逐臂把报告里的 `run.startedAt` 与 `git log -1 --format=%cI <该报告 source.identity.implementationCommit>` 并排打印，五臂都满足 `run.startedAt` 严格晚于该 committer 时刻；并且 `round.json` 的 `window.startedAt` ≤ 五臂中最小的 `run.startedAt`、`window.finishedAt` ≥ 最大者、`window.startedAt < window.finishedAt`。任一不符 ⇒ 本 AC 不勾，并贴差异。（贴五对时刻与两处极值比较。）
-- [x] AC4｜量具/矩阵/判据未被改动，且本任务自己的提交只碰 Touches：`grep -c bindCheck scripts/analysis/goal927-branch-model-acceptance.mjs` > 0；`git merge-base --is-ancestor develop HEAD` ⇒ exit 0；`git diff --name-only $POST_MERGE..HEAD` 的集合只能是第 8 步允许的六条（或七条，含自身任务文件）；`node scripts/analysis/goal927-branch-model-acceptance.mjs --self-test; echo exit=$?` ⇒ `exit=0` 且含 `self-test: PASS`；本任务未改 `goals/` 下任何文件、未改 GOAL-927 的 `## 退出条件`、未改任何 AC 的 `criterion` / `expect` / `timeoutMs`。（贴五条输出与 `POST_MERGE` 的值。）
-- [ ] AC5｜判据在求值根上转绿：落地后 `goal/GOAL-927` 的 tip 含本轮六份文件，criterion worktree `/home/yale/work/quay-worktrees/goal-GOAL-927` 被刷新到它；在该 cwd 以 goal gate 同一 `/bin/sh -c` 形式跑 AC-1070 贮存 criterion 原文 ⇒ `exit=0`（不再出现 `unknown argument: --bind`），随后 `.quay/gate-events.jsonl` 里 `item_id=AC-1070` 的最新事件 `verdict: pass`。本行只能由落地后的下一轮真实求值写入：执行者不得代写、不得 `--force` 或改 store 换取（待外部）。
+- [ ] AC1｜五份臂报告是修复之后本轮真跑出来的、每份单独可校验：`for arm in invariant init activation admission shipped; do node scripts/analysis/goal927-branch-model-acceptance.mjs --check --report "docs/evidence/goal927/round/$arm.json"; echo "$arm exit=$?"; done` 五条都 `exit=0` 且各含 `check: OK`；`ls docs/evidence/goal927/round/*.json | wc -l` = 6（五臂 + `round.json`）；`git status --porcelain docs/evidence/goal927/round` 为空（六份都已提交）。记录修复版本 producer 与本轮真实执行命令/时间，不能挪旧 JSON 或重签旧轮冒充新跑。（贴六条命令的实际输出。旧 AC1 勾选只代表下方历史轮，已清除 credit 待新轮重验。）
+- [ ] AC2｜同轮共同产品一致、逐臂执行身份真实：`node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round; echo exit=$?` ⇒ `exit=0`。保存新量具真实格式的完整 stdout，必须列出跨臂一致且可复算的 common productIdentity（源码 manifest/Git 对象与构建对应关系），以及每臂 executionIdentity 的实际 module/export/sha/commit；各臂执行身份可以合法不同，不再要求五臂同一 module/commit。对共同产品与每臂 execution 分别给身份、`git merge-base --is-ancestor <相关 commit> HEAD` exit=0 的证据与严格运行时间比较；保留 declared round 的 start/finish/span、read-only refs/status 不变，以及 `AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped` evidence 映射。不靠重签假身份、删除比较或旧字面字段回显换绿。
+- [ ] AC3｜「运行晚于实现」与「窗口包含」是新轮并排读数：逐臂打印 executionIdentity 实际相关实现 commit、其 `git log -1 --format=%cI <commit>` 与 `run.startedAt`，五臂都满足 run.startedAt **严格晚于**各自相关实现 committer 时刻（不是 >=），并独立核对 common product 源码/构建身份绑定；不硬钉旧 `source.identity.implementationCommit` 字段名。`round.json` 的 window.startedAt ≤ 最小 run.startedAt、window.finishedAt ≥ 最大 run.finishedAt、start < finish；start 在首臂前声明、finish 在末臂后记录，不从报告倒推。任一不符保持未勾并贴差异。（贴五对时刻、产品绑定与窗口比较；旧 AC3 credit 已清除。）
+- [ ] AC4｜本任务不改量具/判据、只消费上游修复且自身提交只碰 Touches：记录上游修复 commit 与本轮 POST_MERGE；`grep -c bindCheck scripts/analysis/goal927-branch-model-acceptance.mjs` > 0，`git merge-base --is-ancestor develop HEAD` exit=0；`git diff --name-only $POST_MERGE..HEAD` 只能是第 8 步允许的六条或含自身任务文件的七条。新量具 `--self-test` 真实 exit=0，保存完整输出与新增负控实际数量，不要求旧 self-test 字节或 95 条计数恒等。冻结矩阵 14/4/15/3/3、五个 --arm criterion 与 GOAL-927 退出条件仍不变；本任务不写 goals/、不改任何 AC criterion/expect/timeoutMs，上游独立任务经人授权修改 AC-1070 expect 不受此禁令自锁。旧 AC4 credit 已清除，需新轮 diff 与自检证据。
+- [ ] AC5｜候选树真实 Goal 同形求值可核：六份新轮文件已提交，在可读取 Goal criterion 的同形隔离候选环境对 AC-1070 贮存 criterion 原文执行 `/bin/sh -c` ⇒ exit=0；随后用既有 goal gate 机件实际生成 `gate=goal, item_id=AC-1070, verdict=pass` 事件，读回 evaluationRoot、事件 id/timestamp/reason、40-hex payload.treeSha，treeSha 必须绑定实际受测候选提交。两次都是实际运行，不手写 ledger/achieved，不靠日志计划或 pass-external。此项不以前置 done/正式落地作为运行条件；候选通过不替代 DoD 的真正 Goal 分支落点与正式 root 最新事件，正式根滞后须报告/park，不假勾正式验收。
 
 ## DoD
 
-**真实落地 = 一轮由五臂真实运行产出、在同一棵树里经 `--bind` exit 0、并随本任务落地到 `goal/GOAL-927` 的证据轮次，被判据求值根上的 goal gate 判为 pass** —— ⛔ 不是「夹具轮绿了」「任务体里贴了一串命令」「六份文件存在」任一条算完。
+**真实落地 = 修复后量具实际生成的一轮五臂报告，在同一候选树经 `--bind` exit 0，六文件真正集成到 `goal/GOAL-927`，正式 criterion root 刷新后由真实 goal gate 判为 pass** —— 不以候选树自验、夹具绿、任务体命令计划、六文件存在或 pass-external 替代终局。
 
-1. 六份文件（五臂报告 + `round.json`）在盘上、已提交，且逐份通过单报告校验（AC1）。
-2. `--bind` 在**同一棵将落地的树**里 exit 0，并打印轮次跨度、五臂 commit 与 `AC-1052..AC-1056 <- 五臂` 的证据映射（AC2）——不接受把 `round.json` 手写成能通过的值。
-3. 「实现先于运行」与「同轮」是读数：五对时刻并排、窗口包含它们（AC3）。
-4. 冻结段逐字未动：量具的五个 `--arm`、矩阵、`--self-test`、五条 AC 的 `criterion`/`expect`、GOAL-927 退出条件（AC4 的 diff 与 self-test 读数）。
-5. 落地后求值根上判据 exit 0、gate 事件 `verdict: pass`（AC5）——这是真正的终局；⛔ 本任务不自己宣布 AC-1070 achieved。
-6. ⛔ 若某臂产品判决是 RED（`invariant`/`init`/`activation`/`admission` 里可能存在），照实留在报告里并由 `--bind` 照常绑定（它不复判产品判决），⛔ 不得为了转绿改断言、删条目或换实现；`--bind` 也不得被用来「证明」某臂的产品结论。
+1. 六份文件（五臂报告 + `round.json`）在修复后重新真实运行产出、已提交并逐份通过单报告校验（AC1）；不得移动旧 JSON、换身份重封印或手写结果冒充新轮，旧历史 Evidence 留存。
+2. 同一棵将落地的树 `--bind` exit 0，共同 productIdentity 跨臂一致可复算，各臂 executionIdentity 独立对齐真实 module/export/bytes/commit/ancestry（允许不同）；打印声明轮次跨度、只读读数与五 AC<-五臂映射（AC2）。
+3. 五臂运行严格晚于各自相关实现，产品源码/构建绑定真实；窗口首臂前声明 start、末臂后记录 finish 并包含实际运行，不从报告倒推（AC3）。
+4. 本任务消费独立依赖任务已落地的新量具/授权 expect，不自己改仪器；允许上游 self-test 增加负控，冻结的是五臂矩阵 14/4/15/3/3 与五条 --arm criterion，不是阻止修复的 self-test 字节。自身 delta 仍只有六文件或含任务文件的七条，GOAL 退出条件不改（AC4）。
+5. 任务内候选同形执行与既有 gate 的真实事件满足 AC5；正式落点仍独立追踪：`goal/GOAL-927` tip 含六文件，criterion root 刷新，driver 在正式 root 实跑原 criterion 后 canonical ledger 最新对应事件 verdict=pass。由 parent/独立验收读取事实，不让执行器先 done 才能跑候选，也不让候选 pass 代替正式 root 证据；正式根滞后则报告/park，证据不齐不自动 done，不手写 AC-1070 achieved。
+6. 若某臂产品判决是 RED，照实保留、由 bind 绑定而不复判；不得改断言、删条目、换实现换绿，bind 不证明某臂产品结论。缺失/不可读 exit 3、已知拒绝 exit 1 均不是 bind PASS，不把无法评估当完成。
 
 ## Evidence
 
@@ -225,7 +230,7 @@ L_D / L_G 不动：改动面只有 `docs/evidence/goal927/round/` 六份证据�
 - `docs/evidence/goal927/round/round.json` (new)
 - `tasks/gap-ac1070-five-arm-round-never-declared.md`
 
-**为什么不加测试文件**：本任务消费既有量具，不加、不改任何检测器或测试——量具的灵敏度控制就是 `--self-test`（必须逐字不变，AC4）。给它加测试等于改仪器，与 AC-1070 的 READ-ONLY 条款（frozen matrix / 五条 `--arm` / `--self-test` 原样）冲突。
+**为什么不加测试文件**：本任务只消费上游修复量具，不改任何检测器或测试；灵敏度由上游已落地的 `--self-test` 与新增分层负控提供，本任务实际复跑。冻结矩阵 14/4/15/3/3 与五条 --arm criterion 不变；不再要求 self-test 字节/95 条计数恒等以阻止独立量具修复。本任务自身仍不得改量具或 AC expect。
 
 ## Continuation — 2026-12-26T15:26Z（worker 续轮：复核 + 停车）
 
@@ -284,3 +289,11 @@ L_D / L_G 不动：改动面只有 `docs/evidence/goal927/round/` 六份证据�
 - 未落地原因：AC 未全勾（checked 3/5，剩余未勾 2）——续做只需验证并勾选 AC
 - run_id：wk-prod-anchor
 - session_id：86ece578-3180-4aba-9d53-6b2ecaaebc32
+
+## Human-authorized revision — 2026-12-27
+
+用户本会话明确授权修订收尾契约并另立量具修复任务。旧停车的人类决策已解决：由独立 meter implementation 任务负责共同 productIdentity 与逐臂 executionIdentity 分层、获准经 Goal ABI 修改 AC-1070 expect；本 evidence production 任务仍不得改量具/expect，顶层 depends_on=`gap-goal927-cross-arm-product-identity`，待其修复后才真实重新生成完整五臂与 round.json。相同 goal_ac=AC-1070 是独立实现/证据分工，不是重复立案；未创建 same-round-evidence-refresh 任务。
+
+历史 Needs-Human/Continuation 中把所有臂硬锚同一模块的一行改法、固定五臂 commit 一致、self-test 逐字冻结、旧轮可重用及 pass-external 即可收尾的说法，仅保留为历史，不是本次授权方案。新方案要求共同产品一致可复算、各臂执行入口/bytes/commit/祖先/严格次序分别真实校验；冻结矩阵与五条 --arm criterion 不改，self-test 可由独立修复任务增加负控。AC1/AC3/AC4 的旧勾选已依授权清除，AC2/AC5 继续未勾，全部待新轮实测，不把历史证据当新轮通过。
+
+候选树可在任务内实际执行原 criterion 并由既有 gate 生成绑定候选 treeSha 的事件，不再设「先 done 才能执行」循环；六文件真正落 Goal 分支、正式 criterion root 刷新后的 canonical 最新 pass 仍是独立终局证据，由 parent/独立验收读取，滞后或缺失须报告/park，不能用候选日志、计划或 pass-external 代替。本次保持 needs-human，不 statusflip、不手写 achieved；后续恢复由独立 CAS 状态动作处理。

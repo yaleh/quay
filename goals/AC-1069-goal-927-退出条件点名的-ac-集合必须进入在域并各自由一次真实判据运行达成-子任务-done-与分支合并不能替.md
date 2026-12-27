@@ -4,45 +4,7 @@ title: GOAL-927 退出条件点名的 AC 集合必须进入在域并各自由一
 status: active
 kind: criterion
 goal: GOAL-927
-criterion: 'const fs=require("fs"); const NL=String.fromCharCode(10); const
-  gdir="goals"; if(!fs.existsSync(gdir)){console.error("NOT-EVALUATED: goal
-  store absent under "+process.cwd());process.exit(3)} const recs={}; for(const
-  f of fs.readdirSync(gdir)){if(!/^AC-.*[.]md$/.test(f))continue;const
-  t=fs.readFileSync(gdir+"/"+f,"utf8");const id=(t.match(/^id:[
-  \t]*(AC-[0-9]+)/m)||[])[1];if(!id)continue;recs[id]={status:((t.match(/^status:[
-  \t]*([A-Za-z-]+)/m)||[])[1]||"(no-status)"),goal:((t.match(/^goal:[
-  \t]*(GOAL-[0-9]+)/m)||[])[1]||null),activatedAt:((t.match(/^activatedAt:[
-  \t]*([^ \t]+)/m)||[])[1]||null)}} const
-  gfile=fs.readdirSync(gdir).filter(f=>/^GOAL-927[-].*[.]md$/.test(f))[0];
-  if(!gfile){console.error("NOT-EVALUATED: GOAL-927 record
-  absent");process.exit(3)} const
-  lines=fs.readFileSync(gdir+"/"+gfile,"utf8").split(NL); let start=-1;for(let
-  i=0;i<lines.length;i++){if(/^##[ \t]*[^\n]*(退出条件|Exit
-  conditions)/.test(lines[i])){start=i;break}}
-  if(start<0){console.error("NOT-EVALUATED: GOAL-927 has no exit-conditions
-  section");process.exit(3)} let end=lines.length;for(let
-  i=start+1;i<lines.length;i++){if(/^## /.test(lines[i])){end=i;break}} const
-  named=[...new
-  Set((lines.slice(start+1,end).join(NL).match(/AC-[0-9]+/g)||[]))].sort();
-  if(named.length===0){console.error("NOT-EVALUATED: GOAL-927 exit conditions
-  name no AC id");process.exit(3)} let raw=[];try{const
-  fd=fs.openSync(".quay/gate-events.jsonl","r");const st=fs.fstatSync(fd);const
-  len=Math.min(st.size,8*1024*1024);const
-  buf=Buffer.alloc(len);fs.readSync(fd,buf,0,len,st.size-len);fs.closeSync(fd);raw=buf.toString("utf8").split(NL)}catch(e){console.error("NOT-EVALUATED:
-  gate ledger unreadable: "+e.message);process.exit(3)} const lastPass={};let
-  seen=0; for(const l of raw){if(!l)continue;let
-  r;try{r=JSON.parse(l)}catch(e){continue}if(r.gate!=="goal")continue;if(named.indexOf(r.item_id)<0)continue;if(r.verdict!=="pass")continue;seen+=1;const
-  sh=(r.payload&&r.payload.treeSha)||"";const
-  cur=lastPass[r.item_id];if(!cur||String(r.timestamp)>String(cur.timestamp))lastPass[r.item_id]={timestamp:String(r.timestamp),treeSha:(/^[0-9a-f]{40}$/.test(sh)?sh:null)}}
-  if(seen===0){console.error("NOT-EVALUATED: ledger holds no pass event for any
-  AC named in GOAL-927 exit conditions");process.exit(3)} const bad=[];
-  for(const id of named){const
-  r=recs[id];if(!r){bad.push("missing:"+id);continue}if(r.goal!=="GOAL-927"){bad.push("wrong-goal:"+id+":"+r.goal);continue}if(["active","achieved","needs-human"].indexOf(r.status)<0){bad.push("not-in-scope:"+id+":"+r.status);continue}if(!r.activatedAt){bad.push("missing-activation-timestamp:"+id);continue}if(r.status!=="achieved"){bad.push("not-achieved:"+id+":"+r.status);continue}const
-  ev=lastPass[id];if(!ev){bad.push("no-criterion-pass:"+id);continue}if(ev.treeSha===null){bad.push("unbound-identity:"+id+":"+ev.timestamp);continue}if(ev.timestamp<r.activatedAt){bad.push("pass-predates-activation:"+id+":"+ev.timestamp+"<"+r.activatedAt);continue}}
-  if(bad.length){console.error("UNMET: "+bad.length+" of "+named.length+"
-  exit-condition AC(s) not achieved by a real criterion run: "+bad.join(" |
-  "));process.exit(1)}
-  console.log(JSON.stringify({named:named.length,achievedByCriterion:named.length,ids:named}));'
+criterion: node scripts/analysis/goal927-exit-closure.mjs
 expect: >
   Exit 0 only when EVERY AC id named in GOAL-927's own `## 退出条件` section is
 
