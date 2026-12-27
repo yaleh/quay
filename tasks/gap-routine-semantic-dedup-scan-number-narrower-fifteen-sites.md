@@ -141,6 +141,11 @@ reads NOT-EVALUATED, not PASS-with-0-cycles」）在 ~0.6s 内**稳定复现**�
   改后 **3 pass / 0 fail**；连带跑引用 `archguard-runner.ts` 的 7 个测试文件（`archguard-structural-gate-fan-in`、
   `arch-cycle-reading`、`slice-readings`、`fs-path`、`probe-fallback-path-check`、`discovery-method-registry`、
   `quality-gate-driver`）+ `kernel-finite-number` ⇒ **226 pass / 0 fail**。
+- 续做轮 scoped 门（与 fan-in 逐字同一命令）：`bash scripts/test.sh --for-task gap-routine-semantic-dedup-scan-number-narrower-fifteen-sites --allow-thin`
+  ⇒ **tests 480 / pass 479 / fail 0 / skipped 1**，`EXIT=0`；三条 `git-lens-selfcheck` 用例全绿（含原先失败的
+  `moduleGraph` 那条），静态检查层 `TOUCHES-ONE-ENTRY-ONE-PATH: 0 multi-path bullet(s)`、`registry-path-literal-check: PASS`。
+  `--verify-run`（同一 scoped 门）亦绿：按实现 green 时不写 state 文件、exit 0。
+- `anti-drift-touches-check`：24 actual file(s)，all within declared Touches（25 glob(s)）；`registry-bare-filename-scan --check` exit 0。
 
 ## ADR-007 dark-axis reading
 - L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0, files=805, edges=2616
@@ -190,4 +195,4 @@ reads NOT-EVALUATED, not PASS-with-0-cycles」）在 ~0.6s 内**稳定复现**�
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /^NOT-EVALUATED\(reading-unavailable: .*moduleGraph.*\) l-g\/cycle-repo/m. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/git-lens-selfcheck.test.mjs,plugin/test/git-lens-selfcheck.test.mjs changed=-]
 - run_id：wk-prod-anchor
 - session_id：51f4e57d-a1d3-4225-a90b-a51cfa210e3c
-- **续做轮处置（2026-12-28）**：已复现并定位到 fixture 闭包推导只认 `./`（见 Disposition 末节），修 fixture 后该文件 3 pass / 0 fail。
+- **续做轮处置（2026-12-28）**：已复现并定位到 fixture 闭包推导只认 `./`（见 Disposition 末节），修 fixture 后该文件 3 pass / 0 fail，scoped 门 480 tests / 0 fail。
