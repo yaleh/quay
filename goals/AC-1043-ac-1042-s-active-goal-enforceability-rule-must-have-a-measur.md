@@ -4,7 +4,7 @@ title: "AC-1042's active-goal-enforceability rule must have a measured red arm:
   an ACTIVE goal carrying only draft ACs must turn it non-zero"
 status: achieved
 kind: criterion
-goal: GOAL-926
+goal: GOAL-930
 criterion: "node -e \"/*git init fixture; root via --git-common-dir*/const
   fs=require('fs'),path=require('path'),os=require('os'),cp=require('child_proc\
   ess');const NL=String.fromCharCode(10);let
