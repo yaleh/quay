@@ -49,11 +49,11 @@ import { launchArgv, runAsync, isRunAsyncAborted, ts, aliveness, carrierStats, K
 // 轮终态读数（gap-meta-lastroundoutcome）：分类谓词 + 尾部窗口读取的唯一实现在 Layer 0 载体读数里，
 // ⛔ 不在这里再写一份「什么是失败轮」（硬规则 5b）。直接 import 该模块（它只依赖 driver-kinds 数据表，
 // 不 import driver-runtime ⇒ 不构成环）。
-import { driverRoundTerminalReading, type RoundOutcome } from "./driver-carrier-readings.ts";
+import { driverRoundTerminalReading, readTailRecords, TAIL_WINDOW_BYTES, TAIL_WINDOW_MAX_BYTES, type RoundOutcome } from "./driver-carrier-readings.ts";
 // quay CLI 入口解析的单一入口（`resolveCliInvocation`）——goal 动词现在经 quay CLI 跑（见
 // goalStoreArgv 的注释），布局知识留在那一个函数里，⛔ 不在本文件第二次拼 `packages/quay/…`。
 import { resolveCliInvocation } from "./start-drivers.ts";
-import { runResidentQualityGateLoop, computeRoundRecord } from "./quality-gate-driver.ts";
+import { runResidentQualityGateLoop, computeRoundRecord, ROUTINE_WATCHDOG_MS_DEFAULT } from "./quality-gate-driver.ts";
 import { readProbeSpec } from "./read-probe-spec.ts";
 import { gateFinding, findingKey, DEFAULT_RATE, countRecentFilings, routineQuotaDecision, BoardKeys, type BoardKeyOwner } from "./routine-file-gate.ts";
 // 载体相对路径的单一真相源（⛔ 不在此处硬写字面量「.quay/routine-findings.jsonl」——那会制造第二份
@@ -5440,6 +5440,180 @@ export function appendRoundSafe(root: string, record: Record<string, unknown>): 
 /** 控制态文件（与 quality 分开——⛔ 共用会让一个 kind 的 halt 误停另一个）。 */
 export const META_CONTROL_STATE_REL = path.join(".quay", "meta-control.json");
 
+// ── 轮的工时界：从【声明预算 + 实测轮成本】派生（⛔ 不用扁平 30min 字面量）──────────────────────
+//
+// 缺陷（立案读数 2026-12-27T12:12:41Z：`drivers.meta.consecutiveFailedRounds=4`、
+// `lastRoundOutcome=stopped-mid-round`）：`main()` 装配常驻循环时**不传** `routineWatchdogMs` ⇒ 通用
+// 循环回落 `ROUTINE_WATCHDOG_MS_DEFAULT`（30min）⇒ 本 driver 的机械相位（**串行**跑全部 active GOAL
+// 名下的 criterion，实测 `criterionCount=97`）远超 30min ⇒ 每一轮都在跑到一半时被调用方放弃，整轮读数
+// 被一条 `observed:false` 的存根取代 ⇒ 这一层每轮产出的 divergence / 提案 / 决策**全部丢失**
+// （轮载体里 `watchdogs[0].source` 恒为 `default`，即这个界从来没有为 meta kind 推导过）。
+// 同族已修：goal 环（tasks/gap-goal-ring-round-never-completes-under-flat-watchdog，硬规则 5b）。
+//
+// 修法 = **与 goal 环同一条原则**（⛔ 不新建并行机制）：看门狗从「本轮合法工时的上界」派生，每轮重算
+// （`metaLoopWatchdogOption` 是**函数**形态，与 `goalLoopWatchdogOption` 同形）。两个输入都不是拍脑袋
+// 的数值：
+//  ① **声明预算** = 本轮要跑的判据条数 × 单条判据的派生期限。期限取 `goalDriverChildTimeoutMs(…,
+//     "gate")`——那正是这条 criterion 子进程**自己的** deadline 派生式（内层声明期限 + spawn 宽限），
+//     ⛔ 不是本函数新写的字面量。机械相位**串行**跑判据，所以「每段各自有界」之和就是这一段工时的上界
+//     —— 且构造上成立：子进程到自己的 deadline 就被 SIGKILL。
+//     判据条数取**载体里实测到的最新一条**轮记录的 `criterionCount`（那是本轮真实跑过的条数的直接读数）。
+//  ② **已完成的轮的实测墙钟**（`value.durationMs`）的最大值：它覆盖机械相位**之外**的部分（store 读面、
+//     语义半的 LLM spawn——那一段刻意不设有限超时，见 `runMetaRoundInner` 的注释），那些部分没有声明期限。
+//  界 = max(安全缺省, ①, ②)。
+//
+// ⚠️ 为什么②不能单独用（硬规则 4 / 4b：被测对象自己产生的量）：实测值被**当时的界截断**——一轮超过
+// 30min 就被杀，被杀的那轮**不写** `durationMs` ⇒ 观测到的最大值永远 ≤ 当时的界。生产读数实测印证：
+// 249 条有 `durationMs` 的轮里最大值 1,785,000ms < 1,800,000ms ⇒ 只用②会派生出一个把 30min 固定死
+// 的自证界，缺陷原样保留。①是**未被截断**的那一项（期限来自记录/缺省，不来自轮的行为）⇒ 必须由它把界
+// 抬过截断点。
+//
+// ⛔ 这不是「把 30min 调大」：界随输入的判据集合逐轮变化（判据增减 ⇒ 界变），且缺省仍是**下界**
+// （空载体 / 快载体 ⇒ 界 = 缺省，⛔ 不会缩到缺省以下——那会把「跑得快」当成「不需要 liveness 界」）。
+// ⚠️ 代价明写：判据多的 workspace 上界会很大（97 条 ⇒ ~3.6h），即**真挂死**的轮的发现时延随之变长。
+// 这是「合法慢轮必须跑得完」的另一面；协作式停机不受影响（`RoutineRunContext.signal` 在阶段边界生效），
+// 人工停轮不必等这个界。
+
+/** 从轮载体**尾部**取派生看门狗要的两个量（⛔ 不整文件读：生产载体实测 10.9MB 且只增不减）。
+ *
+ *  窗口从 `TAIL_WINDOW_BYTES` 起按块翻倍（复用 `readTailRecords` 这个既有原语，⛔ 不另写读取器），
+ *  直到「两个量都取到」/ 读到文件头 / 到 `TAIL_WINDOW_MAX_BYTES`——于是取样量由窗口决定，而不是由
+ *  某个「看最近 N 轮」的字面量决定（硬规则 4 推论二：不设与宿主/规模相关的手工阈值）。
+ *
+ *  三态（硬规则 3b）：「载体不存在」= 还没有实测（**合法**的一支，`state:"read"` + 空读数）；
+ *  「载体存在但读不出」= `state:"unreadable"`（调用方据此回落安全缺省并落痕，⛔ 不编一个界）。 */
+export function measureMetaRoundCosts(root: string, opts: { carrierRel?: string } = {}): {
+  state: "read" | "unreadable";
+  reason?: string;
+  /** 已写下的轮里实测到的整轮墙钟（ms，载体顺序；被看门狗杀掉/被停机截断的轮没有这个读数 ⇒ 不在其中）。 */
+  measuredCostsMs: number[];
+  /** 最新一条带 `criterionCount` 的轮记录里的条数（= 机械相位要串行跑的判据数）；null = 载体里没有。 */
+  criterionCount: number | null;
+} {
+  const file = path.join(root, opts.carrierRel ?? ROUND_CARRIER_REL);
+  const empty = { measuredCostsMs: [] as number[], criterionCount: null };
+  try {
+    fs.statSync(file);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    // 不存在 = 还没有实测（⛔ 不是读失败）；其余 stat 错误 = 读不懂。
+    if (code === "ENOENT" || code === "ENOTDIR") return { state: "read", ...empty };
+    return { state: "unreadable", reason: typeof code === "string" ? code : "stat-error", ...empty };
+  }
+  let windowMs = TAIL_WINDOW_BYTES;
+  for (;;) {
+    const r = readTailRecords(file, windowMs);
+    if (r.state !== "read") return { state: "unreadable", reason: r.reason ?? "unreadable", ...empty };
+    const measuredCostsMs: number[] = [];
+    for (const row of r.records) {
+      const d = measuredRoundCostOf(row.rec);
+      if (d !== null) measuredCostsMs.push(d);
+    }
+    let criterionCount: number | null = null;
+    for (let i = r.records.length - 1; i >= 0 && criterionCount === null; i--) {
+      criterionCount = criterionCountOf(r.records[i].rec);
+    }
+    if (r.complete || windowMs >= TAIL_WINDOW_MAX_BYTES || (measuredCostsMs.length > 0 && criterionCount !== null)) {
+      return { state: "read", measuredCostsMs, criterionCount };
+    }
+    windowMs = Math.min(windowMs * 2, TAIL_WINDOW_MAX_BYTES);
+  }
+}
+
+/** 一条轮记录里的实测墙钟（`facts[].value.durationMs`，由 `runMetaRound` 盖入）。⛔ 读不出 ⇒ null
+ *  （「这一轮没有这个读数」与「这一轮耗时 0」不同形）。 */
+function measuredRoundCostOf(rec: Record<string, unknown>): number | null {
+  const facts = rec.facts;
+  if (!Array.isArray(facts)) return null;
+  for (const f of facts) {
+    if (f === null || typeof f !== "object") continue;
+    const v = (f as Record<string, unknown>).value;
+    if (v === null || typeof v !== "object" || Array.isArray(v)) continue;
+    const d = (v as Record<string, unknown>).durationMs;
+    if (typeof d === "number" && Number.isFinite(d) && d > 0) return d;
+  }
+  return null;
+}
+
+/** 一条轮记录里实测到的判据条数（`facts[].value.criterionCount`）。⛔ 读不出 ⇒ null。 */
+function criterionCountOf(rec: Record<string, unknown>): number | null {
+  const facts = rec.facts;
+  if (!Array.isArray(facts)) return null;
+  for (const f of facts) {
+    if (f === null || typeof f !== "object") continue;
+    const v = (f as Record<string, unknown>).value;
+    if (v === null || typeof v !== "object" || Array.isArray(v)) continue;
+    const c = (v as Record<string, unknown>).criterionCount;
+    if (typeof c === "number" && Number.isInteger(c) && c >= 0) return c;
+  }
+  return null;
+}
+
+/** 派生结果的**逐项读数**（不只是那个数）：`watchdogMs` 取了哪一项，必须当场可查——否则
+ *  「界被某个意外输入抬高」与「界本来就这么大」在轮记录上同形（硬规则 3b）。 */
+export interface MetaRoundBudget {
+  /** 本轮生效的界（= max(下面三项)）。 */
+  watchdogMs: number;
+  /** 安全缺省（下界）。 */
+  defaultMs: number;
+  /** 最新实测的判据条数；null = 载体里没有这个读数（⇒ 声明预算这一项取 0）。 */
+  criterionCount: number | null;
+  /** 单条判据的派生期限（`goalDriverChildTimeoutMs(…, "gate")`，测试缝可覆盖）。 */
+  perCriterionMs: number;
+  /** 声明预算 = criterionCount × perCriterionMs。 */
+  declaredCriteriaBudgetMs: number;
+  /** 已完成轮的实测墙钟最大值（没有实测 ⇒ 0）。 */
+  measuredRoundCostMs: number;
+}
+
+/** **纯函数**：由「本轮声明预算 + 已完成轮的实测成本」导出本轮的看门狗界。
+ *  ⛔ 无 I/O、无环境读取（除了 `perCriterionMs` 缺省时那条既有派生式），故判据可以在毫秒级把每一臂
+ *  都摆出来。 */
+export function deriveMetaRoundBudget(input: {
+  measuredCostsMs?: ReadonlyArray<unknown>;
+  criterionCount?: unknown;
+  /** 测试缝：覆盖单条判据的期限（缺省 = `goalDriverChildTimeoutMs(undefined, "gate")`）。 */
+  perCriterionMs?: number;
+  /** 测试缝：覆盖安全缺省（缺省 = `ROUTINE_WATCHDOG_MS_DEFAULT`）。 */
+  defaultMs?: number;
+} = {}): MetaRoundBudget {
+  const pos = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+  const defaultMs = pos(input.defaultMs) ? input.defaultMs : ROUTINE_WATCHDOG_MS_DEFAULT;
+  const perCriterionMs = pos(input.perCriterionMs) ? input.perCriterionMs : goalDriverChildTimeoutMs(undefined, "gate");
+  const criterionCount = typeof input.criterionCount === "number" && Number.isInteger(input.criterionCount) && input.criterionCount >= 0
+    ? input.criterionCount
+    : null;
+  const declaredCriteriaBudgetMs = criterionCount === null ? 0 : criterionCount * perCriterionMs;
+  const measuredRoundCostMs = Math.max(0, ...(input.measuredCostsMs ?? []).filter(pos));
+  return {
+    watchdogMs: Math.round(Math.max(defaultMs, declaredCriteriaBudgetMs, measuredRoundCostMs)),
+    defaultMs,
+    criterionCount,
+    perCriterionMs,
+    declaredCriteriaBudgetMs,
+    measuredRoundCostMs,
+  };
+}
+
+/** 生产派生：**每轮**现算一次界（⛔ 启动时算一次——判据集合会变，见 `deriveMetaRoundBudget`）。
+ *  载体**读不懂** ⇒ `null`：交给通用循环回落安全缺省并在轮记录里落 `source:"default"` 的痕
+ *  （「派生不出」与「派生出一个界」不同形，硬规则 3b）。 */
+export function metaRoundWatchdogMs(root: string, opts: { carrierRel?: string } = {}): number | null {
+  const measured = measureMetaRoundCosts(root, opts);
+  if (measured.state !== "read") return null;
+  return deriveMetaRoundBudget(measured).watchdogMs;
+}
+
+/** `main()` 交给通用常驻循环的 `routineWatchdogMs` —— **函数**形态（每轮重新求值）。
+ *  形参 `routine` 本轮不用：本 driver 只有一条例程，而派生读的是「本轮要跑的判据集合」；保留形参是为了
+ *  满足循环的 `(routine) => …` 契约（与 `goalLoopWatchdogOption` 同形）。 */
+export function metaLoopWatchdogOption(
+  root: string,
+  opts: { carrierRel?: string } = {},
+): (routine: RoutineSpec) => number | null {
+  return () => metaRoundWatchdogMs(root, opts);
+}
+
 /** 本 driver 的例程集：**只此一条**。复用 quality-gate-driver 里那个【已经通用的】例程型常驻
  *  循环（收 RoutineSpec[]、评估 due、汇 Facts、写轮记录），⛔ 不再抄一份 95 行样板——
  *  SPEC §4 正是要消灭那种逐 kind 重复。 */
@@ -5650,6 +5824,10 @@ export async function main(argv: string[]): Promise<number> {
       kind: "meta",
       controlStateRel: META_CONTROL_STATE_REL,
       routines: metaDriverRoutines(root, { reviewIntervalMinutes, k, judgeFloorMs, focus, incrementalFindings }),
+      // 看门狗 = **函数**：每轮按「本轮声明预算 + 已完成轮的实测墙钟」派生（⛔ 不传扁平 30min 字面量，
+      // 见 `deriveMetaRoundBudget` 的头注释；此前这里缺这一行 ⇒ 机械相位串行跑 97 条 criterion 的轮
+      // 每轮都被 30min 的扁平界放弃、整轮 fact 丢失）。
+      routineWatchdogMs: metaLoopWatchdogOption(root),
     });
   }
 
