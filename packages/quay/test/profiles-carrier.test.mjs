@@ -66,6 +66,32 @@ export const MOVED_SYMBOLS = [
   { name: "ProfilesUpgradeReading", kind: "interface", pub: true },
 ];
 
+/**
+ * Symbols whose BODY has since moved on to a KERNEL LEAF — a second home for the same question is
+ * exactly what `kernel/plain-record.ts` exists to prevent (finding `asrecord-pair`, routine
+ * `semantic-dedup-scan`). The seam now IMPORTS the one implementation under its old local name, so the
+ * requirement is not dropped — it becomes "the seam reaches the kernel leaf by an import that binds
+ * this name", still position-based and still reported BY NAME (`seam-missing:<sym>`).
+ * ⛔ Enumerated, not a blanket "imports count as declarations": an ordinary symbol drifting into an
+ * import would lose the executable pin this file exists to be.
+ */
+const ABSORBED_BY_KERNEL = new Map([["isPlainMapping", "packages/quay/src/kernel/plain-record.ts"]]);
+
+/** Does `text` reach `name` through a line-start `import { … } from "<kernel leaf>"`? */
+function importsNameFromKernel(text, name, kernelRepoRel) {
+  const spec = path.posix.relative(path.posix.dirname(SEAM_REL), kernelRepoRel);
+  const want = spec.startsWith(".") ? spec : `./${spec}`;
+  const escaped = want.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const m of text.matchAll(new RegExp(`^[ \\t]*import\\s*\\{([^}]*)\\}\\s*from\\s*["']${escaped}["']`, "gm"))) {
+    const bound = m[1]
+      .split(",")
+      .map((entry) => entry.trim())
+      .some((entry) => new RegExp(`(?:^|\\bas\\s+)${name}$`).test(entry));
+    if (bound) return true;
+  }
+  return false;
+}
+
 /** Line-start declaration of `sym` — `export`ed exactly when the symbol is public. Position, never a substring hit. */
 function declares(text, sym) {
   const prefix = sym.pub ? `^export ${sym.kind}` : `^(?:export )?${sym.kind}`;
@@ -111,7 +137,15 @@ export function auditSeam(centerText, seamText) {
   if (seamText.trim() === "" || centerText.trim() === "") return out;
 
   for (const sym of MOVED_SYMBOLS) {
-    if (!declares(seamText, sym)) out.violations.push(`seam-missing:${sym.name}`);
+    const kernelHome = ABSORBED_BY_KERNEL.get(sym.name);
+    if (kernelHome !== undefined) {
+      // The body lives in the kernel leaf. Its absence there is INSTRUMENT FAILURE (a kernel leaf that
+      // vanished must not read as "clean"), and the seam must still reach it by name.
+      if (!fs.existsSync(path.join(REPO_ROOT, kernelHome))) out.violations.push(`kernel-leaf-missing:${kernelHome}`);
+      else if (!importsNameFromKernel(seamText, sym.name, kernelHome)) out.violations.push(`seam-missing:${sym.name}`);
+    } else if (!declares(seamText, sym)) {
+      out.violations.push(`seam-missing:${sym.name}`);
+    }
     if (declares(centerText, sym)) out.violations.push(`center-declares:${sym.name}`);
   }
 
