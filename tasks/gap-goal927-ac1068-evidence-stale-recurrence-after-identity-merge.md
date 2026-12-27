@@ -467,11 +467,8 @@ SCOPED-GATE-EXIT=0
 
 ## Blocker
 
-**（已解除）2026-12-27T08:50:12.307Z 的 exited-not-landed = `step=scoped-gate` 红，红的是 AC-1056 ④。**
+**2026-12-27T09:52:01.703Z — worker 未落地（exited-not-landed）**
 
-根因（本轮实测）：驱动 prebuild（`ensurePrebuiltDist`）为合并后的 tree 重建了 prebuilt
-（`7ff1f67f` → `43dcfcb`），而 ④ 的 live-mode 前提当时只比较 **meter 一个字节** ⇒ 断言要求 `exit 0`，
-实际拿到具名的 `REJECT execution:execution-entry-mismatch`。本轮把前提补全成五个 live-bound 字节
-（`886a811db`），两臂都实测：干净 ⇒ `check: OK`；有漂移 ⇒ 必须**具名**拒绝那一处。驱动记录的其余项
-（`checked-in-write-check` PASS 5 delta task file(s) + neighbours、test-impl-census 1283/1283、
-test-isolation 16/baselined、no checked-in-tree writes 13638/0）保持原样，不是本任务的缺陷。
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: spawn-verify must exit non-zero from a subdirectory under the live config [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=plugin/test/codex-stage1-spawn-verify.test.mjs,plugin/test/codex-stage1-spawn-verify.test.mjs,packages/quay/test/kernel-regex-escape.test.mjs,packages/quay/test/kernel-regex-escape.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：a2c80a99-59a1-4268-8dc4-371cef2f5d14
