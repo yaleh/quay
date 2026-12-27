@@ -53,6 +53,10 @@ import { isDirectEntrySafe, flagValue } from "./gate-script-base.ts";
 // `requestedModelFromArgv`, pinned by gap-routine-semantic-dedup-scan-requested-model-byte-identical).
 // ⛔ A private copy here is the byte-identical-duplication defect that test exists to stop.
 import { requestedModelFromArgv } from "./routine-engine-module-loader.ts";
+// The bounded-stream recorder has ONE home (semantic-dedup-scan `tail-truncation-pair`): this file's
+// private `tail` was byte-identical to open-semantic-discovery-routine's `boundedTail`. ⛔ A private
+// copy here is exactly the duplication defect that finding named — import the pair instead.
+import { boundedTail } from "./stream-text-lib.ts";
 // The role name has ONE home (GOAL-923 S1/S2): the module `profiles-role-coverage-check.ts` unions
 // into its REQUESTED set, so a carrier that does not declare it goes RED instead of letting the
 // report silently dispatch under another job's identity. ⛔ A second string literal here is the
@@ -452,13 +456,6 @@ export function buildReportModelArgv(
   return { argv, stdin: request.prompt };
 }
 
-function tail(s: unknown, max: number): { tail: string; truncated: boolean; chars: number } {
-  const text = typeof s === "string" ? s : "";
-  return text.length <= max
-    ? { tail: text, truncated: false, chars: text.length }
-    : { tail: text.slice(text.length - max), truncated: true, chars: text.length };
-}
-
 /**
  * WHY a call produced no argv — with the role-undeclared case NAMED.
  *
@@ -539,7 +536,7 @@ export async function runReportModelHost(options: RunReportModelHostOptions): Pr
   const run = options.run ?? (runAsync as unknown as ReportModelRunner);
   const r = await run(built.argv, { timeoutMs: request.timeoutMs, collectStderr: true, stdinData: built.stdin });
   const wallMs = now() - started;
-  const stderr = tail(r.stderr, 4_000);
+  const stderr = boundedTail(r.stderr, 4_000);
   // The ALIAS the launcher was asked for, read through the ONE shared probe (the argv we spawned is
   // handed back to it verbatim, so the reading is of THIS call's argv, not of a re-derived one).
   const declaredModel = requestedModelFromArgv(() => built.argv, launchRootUsed ?? options.root, request.maxTurns);

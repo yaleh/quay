@@ -108,3 +108,10 @@ extract
 - `packages/quay/test/kernel-record-narrow.test.mjs`
 - `packages/quay/test/profiles-carrier.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-asrecord-pair.md`
+
+## Blocker
+
+**2026-12-27T19:26:42.266Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite never started (0/1204 files) — static-check red — failed checkers: checker-mutation-check(exit=1) (0 tests executed) — static gate failed closed on checker-mutation-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-routine-semantic-dedup-scan-asrecord-pair~wk-prod-anchor~1798397978262-c76daa.log
+- run_id：wk-prod-anchor

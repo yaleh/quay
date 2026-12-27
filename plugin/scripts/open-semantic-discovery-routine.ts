@@ -160,6 +160,11 @@ import { ROUTINE_LAST_RUN_REL, readLastRunMap } from "./probe-routine.ts";
 import { isDirectEntry } from "./gate-script-base.ts";
 // The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
 import { isPlainRecord } from "../../packages/quay/src/kernel/plain-record.ts";
+// The bounded-stream recorder pair has ONE home (semantic-dedup-scan `tail-truncation-pair`): this
+// file's `boundedTail` was byte-identical to report-model-host.ts's private `tail`. Imported here and
+// re-exported below — this module's own export face is unchanged, because cross-project-dogfood-routine
+// and this routine's test import the pair from HERE.
+import { boundedHead, boundedTail } from "./stream-text-lib.ts";
 // The task-status transition READ SURFACE (the same reader `quay task log` publishes). ⛔ NEVER a direct
 // parse of the transition carrier FILE: its paging/cursor/epoch/coverage contract lives in the Core
 // module, and a second reader would be a second contract (case (e) pins the absence of that parse).
@@ -1035,26 +1040,13 @@ export function spawnModelCall(
 }
 
 // ── failure legibility: what a finished call says about HOW it ended (Plan item 1) ────────────────────
-/** A bounded TAIL of a text stream, with the truncation itself RECORDED rather than implied. Truncating
- *  silently would make a short tail and a complete one read identically (硬规则 3b), so a reader gets
- *  `truncated` alongside the tail and never has to infer whether the cause was cut off. */
-export function boundedTail(s: unknown, max: number): { tail: string; truncated: boolean; chars: number } {
-  const text = typeof s === "string" ? s : "";
-  return text.length <= max
-    ? { tail: text, truncated: false, chars: text.length }
-    : { tail: text.slice(text.length - max), truncated: true, chars: text.length };
-}
-
-/** The HEAD half of `boundedTail`, with the same recorded truncation. A stream's head is where the
- *  launcher's startup framing lives (the init event, the connectors notice); the tail is where a cause
- *  that arrived late lives. ⛔ Both are kept because a reader cannot know in advance which end holds the
- *  answer, and the pair is what makes "the stream started and then stopped" legible. */
-export function boundedHead(s: unknown, max: number): { head: string; truncated: boolean; chars: number } {
-  const text = typeof s === "string" ? s : "";
-  return text.length <= max
-    ? { head: text, truncated: false, chars: text.length }
-    : { head: text.slice(0, max), truncated: true, chars: text.length };
-}
+// `boundedTail` / `boundedHead` — the recorder that keeps the truncation itself on the reading — now
+// live ONCE, in stream-text-lib.ts (semantic-dedup-scan finding `tail-truncation-pair`: this file's
+// pair and report-model-host.ts's private `tail` were byte-identical). ⛔ Re-exported, not
+// re-declared: importers of THIS module (cross-project-dogfood-routine.ts, the routine's own test)
+// must not have to move. The contract — `truncated` + `chars` on every answer, `unknown` input read as
+// `""`, `tail` = END and `head` = START — is documented in that module.
+export { boundedHead, boundedTail };
 
 /** The ENUMERATED class of a call that did not produce a usable answer, from the captured bytes alone
  *  (Plan item 2). Returns `null` when a `result` event WAS emitted — such a call is described by its own
