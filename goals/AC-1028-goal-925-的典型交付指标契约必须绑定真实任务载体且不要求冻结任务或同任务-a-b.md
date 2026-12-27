@@ -1,7 +1,7 @@
 ---
 id: AC-1028
 title: GOAL-925 的典型交付指标契约必须绑定真实任务载体且不要求冻结任务或同任务 A/B
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-925
 criterion: node scripts/analysis/goal925-measurement-contract.mjs --check
@@ -20,6 +20,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-27T05:38:48.287Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: not-evaluated
   reason: no judge configured
