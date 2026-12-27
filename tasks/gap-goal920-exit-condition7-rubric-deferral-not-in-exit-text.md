@@ -150,3 +150,11 @@ goals/AC-1009-…md:37-38   `gap-goal920-exit-condition5-rubric-evidence-and-rec
 - tasks/gap-goal920-exit-condition7-rubric-deferral-not-in-exit-text.md
 
 ⛔ 无测试文件、⛔ 不新增 `plugin/scripts/*`：本任务无代码路径（产物是提案正文与逐条计数读数），读数是本轮当场取，不进套件（同族六条 `goal-sufficiency` 提案任务 Touches 同为自我单条：`gap-goal920-exit-condition1-…` / `-2-…` / `-3-…` / `-4-…` / `-5-isolation-…` / `-5-rubric-…`）。⛔ 不改 `goals/*.md`：本任务不写 goal store，采纳与否是人；§三 给出的是供人贴的替换文本。
+
+## Blocker
+
+**2026-12-27T02:51:48.842Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/5，剩余未勾 5）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：bb694819-92e1-4a00-8f04-33153eb0029c
