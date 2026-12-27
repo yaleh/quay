@@ -38,6 +38,8 @@ warmup/report currently persist turns/duration/cost but not exact token usage; C
 ## Touches
 
 - packages/quay/src/cli/semantic-warmup.ts
+- packages/quay/src/core/semantic-warmup-carriers.ts
+- plugin/scripts/task-semantic-manifest.ts
 - plugin/scripts/task-semantic-routine.ts
 - plugin/test/model-batch-token-provenance.test.mjs
 - tasks/gap-model-batch-token-provenance.md
