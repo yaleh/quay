@@ -2,7 +2,7 @@
 id: gap-ac1087-goal-ac-cost-calibration-store-wide
 title: AC-1087：goal AC 判据成本标定必须全店可持久读——400 行台账窗口令「被界杀死且未声明 timeoutMs」臂实测恒不可达（4 条
   AC 跨 GOAL-025/912/920 仍读绿），须建持久增量标定载体＋落 4 条声明＋窗口衰减反例
-status: ready
+status: done
 labels:
   - gap
   - defect
