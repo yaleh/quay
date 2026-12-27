@@ -350,6 +350,26 @@ $ wc -l packages/quay/src/core/goal-store-ledger.ts packages/quay/src/core/goal-
   369 …/goal-ac-cost-calibration.ts
 ```
 
+**本轮的整门读数（搬移之后重测，⛔ 不照抄第 1b/1c 之前的读数）：**
+
+```
+$ bash scripts/test.sh --for-task gap-ac1087-goal-ac-cost-calibration-store-wide --allow-thin
+EXIT=0   ℹ tests 417  ℹ pass 417  ℹ fail 0   (13.4s)        ← scoped 门
+$ node --experimental-strip-types plugin/scripts/worker-driver.ts --verify-run --task … --worktree …
+{"exitCode":0,"wallMs":79122,"classification":"green","mustFix":[],"failures":[]}   ← 无 must-fix ⇒ 未需要 --verify-rerun
+$ bash scripts/test.sh --static-checks
+EXIT=0                                                       ← 全量 CODE 类静态门（上一轮第 1 轮红的就是这里）
+$ node --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task … --worktree … --merge-target develop
+EXIT=0   ANTI-DRIFT OK: 29 actual file(s), all within declared Touches (30 glob(s))
+$ node … plugin/scripts/registry-bare-filename-scan.ts --check --root <worktree>
+EXIT=0   PASS: … none in dead set (after=15)
+$ node … plugin/scripts/goal-ac-cost-calibration-check.ts --root . --json
+EXIT=0   {"acRecords":407,"measured":143,"judged":157,"undeclaredKill":0,"over60":0,"bad":[],"producedBy":"goal-store:ledger-rebuild","ledgerBytesScanned":309317333,…}
+```
+
+⛔ 本会话**没有**自己跑全量 suite（那是 fan-in 的步骤）；上一轮红的那条测试是**单独**跑绿的
+（6/6），本轮的判断依据是它 + `--static-checks` + scoped 门三者，而不是「我猜全量会绿」。
+
 ## Blocker
 
 **2026-12-27T17:01:36.615Z — worker 未落地（exited-not-landed）**
