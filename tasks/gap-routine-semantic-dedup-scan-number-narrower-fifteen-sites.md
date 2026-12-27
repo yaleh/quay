@@ -102,6 +102,28 @@ so no canonical home exists」。落点理由与两个同族先例（`json-escap
   (c) 去掉 finite 半边 `NaN` 确实逃逸 ⇒ ③ 的 NaN 臂是承重的，不是复述 typeof；
 - ⑤ **home 是 leaf**：该文件不含任何 import/export-from、也不含动态 `import()`。
 
+### 续做轮：suite 红在 fixture，不在实现（`plugin/test/git-lens-selfcheck.test.mjs`）
+
+上一轮 fan-in suite 红。**先复现再归因**：worktree 内单跑该文件 ⇒ 第三条用例（「an unreadable moduleGraph
+reads NOT-EVALUATED, not PASS-with-0-cycles」）在 ~0.6s 内**稳定复现**同一条断言失败（⛔ 不是环境抖动，
+也不是 baseline 里已有的红 —— develop 上该文件是绿的）。
+
+- **真因**：该测试用 `copyWithLocalDeps` **推导** probe 的本地 import 闭包来造 shadow 副本，但正则只认 `./`
+  （`/from\s+"(\.\/[^"]+)"/`）。本任务让 `archguard-runner.ts` 新增了一条**跨目录**相对 import
+  （`../../packages/quay/src/kernel/finite-number.ts` —— plugin→packages 的合法方向），闭包推导看不见它
+  ⇒ shadow 缺文件 ⇒ 报成 `probe-load-failed: Cannot find module`，即**把 fixture 的缺口包装成「checker 坏了」**。
+  实现的 import 在真检出里完全可解析（同文件另两条用例恒绿即证）。
+- **修法（修 fixture，⛔ 不迁就 fixture 去改实现）**：闭包改为跟随**一切**相对 specifier（`./` 与 `../`），
+  在 shadow 里**按 repo 相对路径镜像落盘**，使逃出 `plugin/scripts/` 的 import 仍落在 importer 期望的位置；
+  指向仓库外的 specifier 跳过。这与该函数头注释的原意一致（「闭包是推导出来的，⛔ 不是手写文件清单」），
+  且是该类缺陷的**第二次**发生（2026-11-09 是 `./fs-path.ts` 那次，当时只补了单层 ⇒ 这次补上通用半边）。
+- **硬规则 5b 的簇检查（动作，非提醒）**：在 `plugin/test` + `packages/quay/test` 搜同一谓词（只认 `./` 的 from-正则）
+  ⇒ 唯一命中是 `packages/quay/test/architecture-boundaries.test.mjs:43` 的 `ROOT_LEVEL_SPEC_RE = /^\.\.\/[A-Za-z0-9_-]+\.ts$/`
+  —— 那是根级 specifier 白名单，不是闭包推导器；`copyWithLocalDeps` 全仓只有本文件一个定义。
+  ⇒ 没有第二个同形实例。
+- **Touches 补 `plugin/test/git-lens-selfcheck.test.mjs`**：它是本刀的 necessity（新 import 改变了该 fixture 的前提），
+  不是顺手改。
+
 ### Evidence
 - `node --no-warnings --experimental-strip-types --test packages/quay/test/kernel-finite-number.test.mjs` ⇒ tests 5 / pass 5。
 - 回归面（按 Touches 及受影响模块实跑）：batch1 `duration-report`·`dist-stats-ssot`·`fan-in-critical-path`·
@@ -115,6 +137,10 @@ so no canonical home exists」。落点理由与两个同族先例（`json-escap
   batch4 `first-json-object-mirror`·`report-synthesizer-role`·`semantic-report-plane-baseline`·
   `sha256-single-home-census`·`worker-driver-fan-in-s04`·`median-ssot` ⇒ **45 pass / 0 fail**。
 - 计数复测（同一谓词，逐条 `git show develop:<file>` / 工作树）：修复前 25 处 / 21 文件；修复后工作树（含新 leaf）1 文件。
+- 续做轮（2026-12-28）：`git-lens-selfcheck.test.mjs` 改 fixture 前 **2 pass / 1 fail**（同一条断言稳定复现），
+  改后 **3 pass / 0 fail**；连带跑引用 `archguard-runner.ts` 的 7 个测试文件（`archguard-structural-gate-fan-in`、
+  `arch-cycle-reading`、`slice-readings`、`fs-path`、`probe-fallback-path-check`、`discovery-method-registry`、
+  `quality-gate-driver`）+ `kernel-finite-number` ⇒ **226 pass / 0 fail**。
 
 ## ADR-007 dark-axis reading
 - L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0, files=805, edges=2616
@@ -147,6 +173,7 @@ so no canonical home exists」。落点理由与两个同族先例（`json-escap
 - `plugin/scripts/resource-anomaly-detector.ts`
 - `plugin/scripts/task-granularity-advice.ts`
 - `plugin/scripts/worker-retry-exemption.ts`
+- `plugin/test/git-lens-selfcheck.test.mjs`
 - `packages/quay/src/kernel/finite-number.ts`
 - `packages/quay/test/kernel-finite-number.test.mjs`
 - `packages/quay/src/observation.ts`
@@ -163,3 +190,4 @@ so no canonical home exists」。落点理由与两个同族先例（`json-escap
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /^NOT-EVALUATED\(reading-unavailable: .*moduleGraph.*\) l-g\/cycle-repo/m. Input: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/git-lens-selfcheck.test.mjs,plugin/test/git-lens-selfcheck.test.mjs changed=-]
 - run_id：wk-prod-anchor
 - session_id：51f4e57d-a1d3-4225-a90b-a51cfa210e3c
+- **续做轮处置（2026-12-28）**：已复现并定位到 fixture 闭包推导只认 `./`（见 Disposition 末节），修 fixture 后该文件 3 pass / 0 fail。
