@@ -10,6 +10,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { realpathOrResolve } from "./fs-path.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+// `numOrNull` is only the local reading name.
+import { finiteNumberOrNull as numOrNull } from "../../packages/quay/src/kernel/finite-number.ts";
 import {
   PARKING_READING_REL,
   scanParkingBoard,
@@ -103,7 +106,7 @@ function readEnumState<T extends string>(raw: unknown, allowed: readonly T[]): T
 }
 
 const strOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
-const numOrNull = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+// `numOrNull` IMPORTED from the kernel leaf (finding `number-narrower-fifteen-sites`).
 
 /** 载体里一条 body-PARKED 条目 → 本层形状。缺 `id` 或缺可识别的 `state` ⇒ null（该臂整臂不可信）。 */
 function readParkedEntry(raw: unknown): ParkedUnparkEntry | null {

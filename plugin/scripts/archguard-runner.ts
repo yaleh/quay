@@ -89,6 +89,9 @@ import { isDirectEntry } from "./gate-script-base.ts";
 // `isRegularFile` (regular-file test) is the plugin-tree leaf shared with capability-catalog.ts —
 // ⛔ never re-declare it privately here (finding isfile-vs-fileexists).
 import { isRegularFile, realpathOrResolve } from "./fs-path.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, routine finding
+// `number-narrower-fifteen-sites`). `numeric` stays the local reading name; the body lives in the leaf.
+import { finiteNumberOrNull as numeric } from "../../packages/quay/src/kernel/finite-number.ts";
 
 // ── The six scopes archguard analyzes. Each scope carries an EXPLICIT label (NOT basename(sourceDir)):
 //    packages/quay-native|github|backlog all have a `src/` basename (and two dirs a `scripts/` basename),
@@ -523,9 +526,8 @@ export function commitsSince(root: string, source: string, since: string | null)
   return Number.isFinite(n) ? n : null;
 }
 
-function numeric(v: unknown): number | null {
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
-}
+// `numeric` IMPORTED (tasks/gap-routine-semantic-dedup-scan-number-narrower-fifteen-sites): its body was
+// a byte-identical copy of the kernel leaf `packages/quay/src/kernel/finite-number.ts`.
 
 // `normalizeFsPath` DELETED (tasks/gap-routine-semantic-dedup-scan-normalize-path-triple): it was one
 // of the kernel's byte-identical "realpath, else path.resolve" copies, now `realpathOrResolve` in

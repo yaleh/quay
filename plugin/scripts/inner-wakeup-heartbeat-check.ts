@@ -44,6 +44,8 @@ import { readTaskBodiesById } from "./task-body-by-id.ts";
 // zero-judgment store where ready-pool-check self-records every run AND — once slot-refill is
 // wrapped the same way — the slot-refill call record lives). I1 read-product criterion consumes it.
 import { readCheckerCost } from "./checker-cost.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+import { finiteNumberOrNull } from "../../packages/quay/src/kernel/finite-number.ts";
 
 /** Heartbeat file name under `<root>/.quay/` — append-only jsonl (AC53 AC3: 可回看 — every
  *  reschedule appends a line, so the history is reviewable, not a single-slot snapshot). */
@@ -384,7 +386,7 @@ export function maxFreshnessTs(heartbeat, refusalTs) {
   const hbTs = heartbeat && typeof heartbeat === "object" && typeof heartbeat.ts === "number" && Number.isFinite(heartbeat.ts)
     ? heartbeat.ts
     : null;
-  const rTs = typeof refusalTs === "number" && Number.isFinite(refusalTs) ? refusalTs : null;
+  const rTs = finiteNumberOrNull(refusalTs);
   if (hbTs == null && rTs == null) return null;
   return Math.max(hbTs ?? -Infinity, rTs ?? -Infinity);
 }

@@ -60,6 +60,9 @@ import { isDirectEntry, flagValue } from "./gate-script-base.ts";
 // `.map(JSON.stringify + "\n").join("")` 对非空批次输出**逐字节相同**，故合并是行为保持的。
 import { appendJsonlRecords } from "./gate-script-base.ts";
 import { VERIFICATION_ROUND_REL } from "./quay-state-paths.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+// `num` is only the local reading name.
+import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts";
 import type { Fact, RoutineSpec, RoutineRunContext } from "./driver-runtime.ts";
 import { gateFinding, DEFAULT_RATE, ROUTINE_TASK_PREFIX } from "./routine-file-gate.ts";
 import { readSubmittedKeys, appendSubmission } from "./architecture-review-cluster.ts";
@@ -185,7 +188,6 @@ export interface DetectorOptions {
   expensiveMinMs?: number;
 }
 
-const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const arr = <T>(v: unknown): T[] => (Array.isArray(v) ? (v as T[]) : []);
 const passRate = (xs: readonly PerFileObservation[]) => (xs.length === 0 ? null : xs.filter((o) => o.passed).length / xs.length);
 

@@ -125,6 +125,8 @@ import { stampFactOutcome, type Fact, type RoutineForceDueReading, type RoutineS
 import { ROUTINE_LAST_RUN_REL, readLastRunMap, writeLastRun } from "./probe-routine.ts";
 import { isDirectEntry, makeRoutineFact, runRoutineRoundCli } from "./gate-script-base.ts";
 import { readLoopSectionConfig, parseDeclaredRoutineSection } from "./loop-section-config.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+import { finiteNumberOrNull } from "../../packages/quay/src/kernel/finite-number.ts";
 // The durable window's producer-identity state-change helpers (task gap-goal918-producer-identity-
 // bypasses-durable-window, AC-977). IMPORTED, ⛔ never copied: the read-modify-write of the two
 // `@producer_identity` keys has ONE implementation, and each routine passes its OWN name explicitly
@@ -306,8 +308,7 @@ function carrierAgeMs(read: ColdstartRead, now: number): number | null {
 /** The cadence the carrier DECLARES (`producerBinding.intervalMinutes`); `null` = nothing external
  *  scheduled it (a one-shot `--run`), so it must not be read as 「the mechanism keeps this current」. */
 function declaredInterval(read: ColdstartRead): number | null {
-  const value = read.carrier?.producerBinding?.intervalMinutes;
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+  return finiteNumberOrNull(read.carrier?.producerBinding?.intervalMinutes);
 }
 
 /** One spelling for a workspace root: the `realpath` when it exists (the coordinator records
