@@ -46,8 +46,8 @@ function runSelfcheck(script) {
 /** A shadow of the two dirs the selfcheck resolves relative to its own location:
  *  `<root>/experiments/quay-perpetual-stream/scripts/git-lens-selfcheck.sh` +
  *  `fixtures/git-lens/`, and — when `withProbes` — the probe entries plus their transitive
- *  `./`-relative import closure under `<root>/plugin/scripts/`. Producing the shadow by COPYING is
- *  what lets a test rename/remove a probe without touching the checkout.
+ *  relative-import closure, mirrored under `<root>` at the same repo-relative paths. Producing the
+ *  shadow by COPYING is what lets a test rename/remove a probe without touching the checkout.
  *
  *  ⛔ The closure is DERIVED, never a hand-written file list. A literal list breaks the moment a
  *  copied probe gains an import, and it breaks as `probe-load-failed: Cannot find module …` —
