@@ -1,7 +1,7 @@
 ---
 id: AC-1084
 title: GOAL-929 的 direct 与保守 prompt 必须通过与 Claude Code 的同集质量 judge，未通过不得进入 rollout
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-929
 criterion: node scripts/analysis/goal929-quality-judge.mjs --check
@@ -22,6 +22,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-27T16:06:57.201Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
