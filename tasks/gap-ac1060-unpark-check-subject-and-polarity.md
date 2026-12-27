@@ -19,6 +19,10 @@ extra:
 
 2026-12-27 人裁：AC-1060 选 **(1) 补真实检查**，不把 `no-unpark-check` 立为合法终态。重取读数（`needs-human-parking-recheck.ts --root /data/home/yale/work/quay --json`，2026-12-27）显示主体其实已经存在：两个 meta-call 任务各有一条真实 `## Unpark` 检查，当前 `unpark-still-blocked:2`；`gap-meta-rundraftcommitmentreadingpass` 的检查是反向的（exit 0 表示仍然 PARKED），被判 `not-evaluated`；其余 `no-unpark-check:3`。本任务落 **生产脚本**（merge target = develop，不合并 GOAL-926 分支），只修读取器与测试，并保留一个长期存活的真实主体。⛔ 用户明示 `gap-meta-rundraftcommitmentreadingpass` 不动：本任务不修改它的任务体。
 
+## Proposal
+
+在 2026-12-27 人裁 (1) 下，本任务修生产 `needs-human-parking-recheck.ts` 的 `## Unpark` 读取与极性判定，并保留一个长期 PARKED 任务上的真实、可假 unpark 检查；不触碰 `gap-meta-rundraftcommitmentreadingpass`，不合并 GOAL-926。
+
 ## Plan
 
 1. **先取读数**：`needs-human-parking-recheck.ts --json`，记录 `parked.counts` 与 `parked.tasks`（当前 `unpark-still-blocked:2 / no-unpark-check:3 / not-evaluated:1`）；确认两个 meta-call 任务的 `## Unpark` 声明被 `readUnparkDeclaration` 识别，且它们的命令是 `grep -q '^## 人的裁定' … && echo ruled`。
