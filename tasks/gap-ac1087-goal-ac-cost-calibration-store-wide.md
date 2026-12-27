@@ -369,11 +369,3 @@ EXIT=0   {"acRecords":407,"measured":143,"judged":157,"undeclaredKill":0,"over60
 
 ⛔ 本会话**没有**自己跑全量 suite（那是 fan-in 的步骤）；上一轮红的那条测试是**单独**跑绿的
 （6/6），本轮的判断依据是它 + `--static-checks` + scoped 门三者，而不是「我猜全量会绿」。
-
-## Blocker
-
-**2026-12-27T17:01:36.615Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: modules over the 400-line target: [{"m":"goal-store-ledger.ts","n":530}] [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：34af1783-ba37-403a-922d-14514296b136
