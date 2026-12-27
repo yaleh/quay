@@ -3,7 +3,7 @@ id: gap-goal928-draft-subject-goal-link-never-persisted
 title: "AC-1077 红在 GOAL-928：draft GOAL 的 `subjectGoal: GOAL-920` 从未落盘（同批 919/922
   都有）⇒ 机制读侧只能读成 absent；经 goal-store ABI 在 `goal/GOAL-926`（判据真实求值根）与规范 store
   两处补链，并证明 AC-1020 的 handler 由 absent 转 parked"
-status: ready
+status: done
 labels:
   - gap
   - goal-mechanism
