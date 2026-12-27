@@ -2,7 +2,7 @@
 id: gap-meta-rundraft-pass-cherry-pick-to-develop
 title: draft-commitment reading pass 只在 goal/GOAL-926：在 develop 上 cherry-pick
   b5db521e1 并让生产轮真的写出读数（AC-1051 交付半）
-status: todo
+status: needs-human
 labels:
   - gap
   - delivery
@@ -33,3 +33,9 @@ GOAL-926 的 draft-commitment reading pass 已实现并测试绿，但只存在�
 
 - plugin/scripts/goal-driver.ts
 - tasks/gap-meta-rundraft-pass-cherry-pick-to-develop.md
+
+## Needs-Human
+
+**执行 2026-12-27T05:45:57.293Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：unsatisfiableUnannotatedAc=[AC1｜在从 develop 分出的任务分支上 `git cherry-pick -x b5db521e1`；冲突按上下文解；落地后 `git show develop:plugin/scripts/goal-driver.ts | grep -c runDraftCommitmentReadingPass` ≥1，且 `git diff b5db521e1` 的内容等价（贴新 commit sha、diff stat 与 grep 计数）。原 sha 不会成为 develop 的祖先，判据按内容而非祖先。]（连续 3 轮被结构上不可派的拦截挡住 ⇒ 作者/人改写；⛔ 不派 fix worker）
