@@ -113,15 +113,3 @@ first reading of the resumed round, before `ensurePrebuiltDist`).
 ## ADR-007 暗轴记录
 
 该轴仍暗,理由:本任务只增加 batch inference 的传输 seam 与测试，不改变包依赖方向或生产任务执行路径，L_D/L_G 不适用也未被测量。
-
-## Blocker
-
-**2026-12-27T10:31:10.227Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/6，剩余未勾 6）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：d7e72c2d-41ae-4856-bb30-e132987b5718
-
-**状态：已解除（2026-12-27 续做轮）** —— 上条读物经 ABI 复核不成立：`task_check` 现读
-`acChecked 3/3 · dodChecked 3/3`，本轮 pre-merge 门全绿（见 Evidence「本轮续做」）。此段保留为上一轮
-的描述原文，不删。
