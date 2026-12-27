@@ -101,6 +101,8 @@ import {
   type WarmupCallFn,
   type WarmupCallResult,
   type WarmupFetchLike,
+  type WarmupPriceSource,
+  type WarmupPriceUnit,
   type WarmupTokenUsage,
   type WarmupTransport,
 } from "../../packages/quay/src/cli/semantic-warmup.ts";
@@ -448,6 +450,10 @@ export interface ExtractionParse {
    *  when the payload is rejected: 「what answered」 is a transport fact, not part of the answer —
    *  the round manifest's `provenance.servedModel` is built from exactly these readings (AC-1046). */
   servedModel: string | null;
+  /** This call's EXACT token/cache reading, off the same `result` event (`null` ⇔ the launcher
+   *  reported none — ⛔ never zeros). Folded into the round manifest so 「what did this round
+   *  spend」 is answerable in tokens, not only in a launcher-estimated dollar figure. */
+  tokens: WarmupTokenUsage | null;
 }
 
 export interface ModelStreamRead {
@@ -509,24 +515,24 @@ export function parseExtractionStream(stdout: string): ExtractionParse {
   const stream = readModelStream(stdout);
   const usage = stream.usage;
   const servedModel = stream.servedModel;
-  if (stream.body === null) return { ok: false, payload: null, reason: stream.reason, usage, servedModel };
-  if (usage.isError) return { ok: false, payload: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, usage, servedModel };
+  if (stream.body === null) return { ok: false, payload: null, reason: stream.reason, usage, servedModel, tokens: stream.tokens };
+  if (usage.isError) return { ok: false, payload: null, reason: `RESULT_IS_ERROR: ${firstLine(stream.body).slice(0, 200)}`, usage, servedModel, tokens: stream.tokens };
   const slice = firstJsonObject(stream.body);
-  if (slice === null) return { ok: false, payload: null, reason: "PAYLOAD_NOT_JSON: no balanced JSON object in the result text", usage, servedModel };
+  if (slice === null) return { ok: false, payload: null, reason: "PAYLOAD_NOT_JSON: no balanced JSON object in the result text", usage, servedModel, tokens: stream.tokens };
   let payload: unknown;
   try {
     payload = JSON.parse(slice);
   } catch (e) {
-    return { ok: false, payload: null, reason: `PAYLOAD_UNPARSEABLE: ${(e as Error).message}`, usage, servedModel };
+    return { ok: false, payload: null, reason: `PAYLOAD_UNPARSEABLE: ${(e as Error).message}`, usage, servedModel, tokens: stream.tokens };
   }
   const rec = payload as Record<string, unknown> | null;
   if (!rec || typeof rec !== "object" || Array.isArray(rec)) {
-    return { ok: false, payload: null, reason: "PAYLOAD_NOT_AN_OBJECT", usage, servedModel };
+    return { ok: false, payload: null, reason: "PAYLOAD_NOT_AN_OBJECT", usage, servedModel, tokens: stream.tokens };
   }
   if (typeof rec.summary !== "string" || rec.summary.trim() === "") {
-    return { ok: false, payload: null, reason: "PAYLOAD_MISSING_SUMMARY", usage, servedModel };
+    return { ok: false, payload: null, reason: "PAYLOAD_MISSING_SUMMARY", usage, servedModel, tokens: stream.tokens };
   }
-  return { ok: true, payload, reason: null, usage, servedModel };
+  return { ok: true, payload, reason: null, usage, servedModel, tokens: stream.tokens };
 }
 
 // ── the round ─────────────────────────────────────────────────────────────────────────────────
@@ -568,7 +574,17 @@ export interface TaskSemanticFactValue {
   completedItems: Array<{ identity: string; taskId: string; slot: string; occurrence: number; objectId: string }>;
   modelCalls: number;
   wallMs: number;
-  usage: { turns: number | null; durationMs: number | null; costUsd: number | null; notes: string[] };
+  /** The round's non-binding usage telemetry, carrying the SAME reading vocabulary as the warmup
+   *  drain's status (`ManifestUsage`): exact tokens + where the money figure came from. */
+  usage: {
+    turns: number | null;
+    durationMs: number | null;
+    costUsd: number | null;
+    tokens: WarmupTokenUsage | null;
+    priceSource: WarmupPriceSource | null;
+    priceUnit: WarmupPriceUnit | null;
+    notes: string[];
+  };
   pass: number;
   shard: number;
   lastAttempt: RoundManifest["last"];
@@ -682,7 +698,7 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
     completedItems: [],
     modelCalls: 0,
     wallMs: 0,
-    usage: { turns: null, durationMs: null, costUsd: null, notes: [] },
+    usage: { turns: null, durationMs: null, costUsd: null, tokens: null, priceSource: null, priceUnit: null, notes: [] },
     pass: previousManifest.manifest ? Math.max(1, previousManifest.manifest.pass) + 1 : 1,
     shard: 0,
     lastAttempt: null,
@@ -797,7 +813,7 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
       // The model the launcher reported serving THIS call — read off the stream, folded into the
       // round head before the attempt's own record saves (⛔ never the argv's `--model` alias).
       recordServedModel(manifest, parsed.servedModel);
-      recordUsage(manifest, { ...parsed.usage, note: parsed.ok ? undefined : `${item.identity}: ${parsed.reason ?? "unknown"}` });
+      recordUsage(manifest, { ...parsed.usage, tokens: parsed.tokens, note: parsed.ok ? undefined : `${item.identity}: ${parsed.reason ?? "unknown"}` });
       if (!parsed.ok) {
         const reason = res.status === 0 ? (parsed.reason ?? "EXTRACTION_FAILED") : `EXIT_${String(res.status)}: ${firstLine(res.stderr).slice(0, 200) || parsed.reason || "no stderr"}`;
         endAttempt(manifest, save, handle, { state: "failed", reason }, { now });
@@ -888,7 +904,18 @@ export async function runTaskSemanticRound(root: string, opts: RunTaskSemanticOp
   value.completedItems = completedItems;
   value.modelCalls = modelCalls;
   value.wallMs = Math.max(0, now().getTime() - startedMs);
-  value.usage = { ...manifest.usage };
+  // The manifest's usage VERBATIM — but legacy-tolerant: a manifest written before the token/price
+  // fields existed yields null readings (⛔ not `undefined`, which JSON would drop entirely and a
+  // reader would then see as 「the field does not exist」 rather than 「not reported」).
+  value.usage = {
+    turns: manifest.usage.turns ?? null,
+    durationMs: manifest.usage.durationMs ?? null,
+    costUsd: manifest.usage.costUsd ?? null,
+    tokens: manifest.usage.tokens ?? null,
+    priceSource: manifest.usage.priceSource ?? null,
+    priceUnit: manifest.usage.priceUnit ?? null,
+    notes: manifest.usage.notes ?? [],
+  };
   value.pass = manifest.pass;
   value.shard = manifest.shard;
   value.lastAttempt = manifest.last;
