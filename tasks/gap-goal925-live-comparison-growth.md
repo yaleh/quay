@@ -1,7 +1,7 @@
 ---
 id: gap-goal925-live-comparison-growth
 title: 修 GOAL-925 live 比较：append-only 增长判 extended 不判 diverged，并加负臂
-status: ready
+status: done
 labels:
   - gap
 parent: null
