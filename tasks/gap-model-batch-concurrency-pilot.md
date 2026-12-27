@@ -1,7 +1,7 @@
 ---
 id: gap-model-batch-concurrency-pilot
 title: "GOAL-929 concurrency pilot: reproducible cold 16/32/64/128 evidence producer"
-status: todo
+status: ready
 labels:
   - gap
   - model-batch
