@@ -4,7 +4,7 @@ title: "The meta-review round is killed at its flat 30-minute watchdog every
   round: wire the per-round derived bound for the meta kind and record the
   round's own cost, so the bound is calibrated against measured cost instead of
   being a literal"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -30,10 +30,3 @@ extra: {}
 - `plugin/scripts/quality-gate-driver.ts`
 - `plugin/test/meta-review-round-budget.test.mjs`
 - `tasks/gap-meta-resolveroutinewatchdog.md`
-
-## Blocker
-
-**2026-12-27T14:34:23.429Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/3，剩余未勾 3）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
