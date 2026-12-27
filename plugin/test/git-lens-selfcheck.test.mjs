@@ -53,15 +53,26 @@ function runSelfcheck(script) {
  *  copied probe gains an import, and it breaks as `probe-load-failed: Cannot find module …` —
  *  i.e. it reports the CHECKER as broken for a defect that is entirely in this fixture. Exactly
  *  that happened on 2026-11-09: `archguard-runner.ts` started importing `./fs-path.ts` (the
- *  `realpathOrResolve` single leaf) and the 3-name list below silently stopped covering it. */
-function copyWithLocalDeps(name, destDir, seen = new Set()) {
-  if (seen.has(name)) return;
-  seen.add(name);
-  const src = path.join(REPO_ROOT, "plugin", "scripts", name);
+ *  `realpathOrResolve` single leaf) and the 3-name list below silently stopped covering it.
+ *
+ *  ⛔ So the closure follows EVERY relative specifier, `../` included — not just `./`. On
+ *  2026-12-28 the same class bit a second time: a probe began importing the single-home kernel
+ *  leaf `packages/quay/src/kernel/finite-number.ts` (a legal plugin→packages direction), the
+ *  `./`-only regex missed it, and the shadow reported `probe-load-failed` for an import that
+ *  resolves perfectly in the checkout. Copies mirror the repo-relative path under `root`, so a
+ *  specifier that escapes `plugin/scripts/` still lands where the shadow's importer expects it. */
+function copyWithLocalDeps(relPath, root, seen = new Set()) {
+  if (seen.has(relPath)) return;
+  seen.add(relPath);
+  const src = path.join(REPO_ROOT, relPath);
+  const dest = path.join(root, relPath);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.copyFileSync(src, dest);
   const code = fs.readFileSync(src, "utf8");
-  fs.copyFileSync(src, path.join(destDir, name));
-  for (const m of code.matchAll(/^[ \t]*(?:import|export)[^;]*?from\s+"(\.\/[^"]+)"/gm)) {
-    copyWithLocalDeps(m[1].replace(/^\.\//, ""), destDir, seen);
+  for (const m of code.matchAll(/^[ \t]*(?:import|export)[^;]*?from\s+"(\.\.?\/[^"]+)"/gm)) {
+    const target = path.relative(REPO_ROOT, path.resolve(path.dirname(src), m[1])).split(path.sep).join("/");
+    if (target.startsWith("..") || path.isAbsolute(target)) continue; // outside the repo — nothing to mirror
+    copyWithLocalDeps(target, root, seen);
   }
 }
 
@@ -80,7 +91,7 @@ function makeShadow({ withProbes = true } = {}) {
     const pluginScripts = path.join(root, "plugin", "scripts");
     fs.mkdirSync(pluginScripts, { recursive: true });
     for (const f of ["phase-declare.ts", "archguard-runner.ts", "gate-script-base.ts"]) {
-      copyWithLocalDeps(f, pluginScripts);
+      copyWithLocalDeps(`plugin/scripts/${f}`, root);
     }
   }
   return root;
