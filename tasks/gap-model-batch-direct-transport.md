@@ -27,15 +27,65 @@ semantic warmup/report batch inference is pure inference: `--tools ""`, `--max-t
 
 ## Acceptance Criteria
 
-- [ ] `node --test plugin/test/model-batch-direct-transport.test.mjs` exits 0; tests prove both transports use the same batch prompt/parser/validation/single retry and that the default transport remains `claude-code`.
-- [ ] Direct HTTP 429 and timeout are recorded as named readings, not silently retried forever; a failed call leaves an explicit failure.
-- [ ] Exact input/output/cache token usage and `transport` are available from the call result; no real model is invoked by the test.
+- [x] `node --test plugin/test/model-batch-direct-transport.test.mjs` exits 0; tests prove both transports use the same batch prompt/parser/validation/single retry and that the default transport remains `claude-code`.
+- [x] Direct HTTP 429 and timeout are recorded as named readings, not silently retried forever; a failed call leaves an explicit failure.
+- [x] Exact input/output/cache token usage and `transport` are available from the call result; no real model is invoked by the test.
 
 ## DoD
 
-- [ ] Direct transport is opt-in only; Claude Code fallback remains executable.
-- [ ] No task-worker/fix-worker argv/role/tool permission changes.
-- [ ] Evidence records the test command, a replay seam, and a real smoke call (not in the automated test).
+- [x] Direct transport is opt-in only; Claude Code fallback remains executable.
+- [x] No task-worker/fix-worker argv/role/tool permission changes.
+- [x] Evidence records the test command, a replay seam, and a real smoke call (not in the automated test).
+
+## Evidence
+
+**AC1 — the test command** (`2026-12-27`, worktree `gap-model-batch-direct-transport`, exit 0):
+`node --test plugin/test/model-batch-direct-transport.test.mjs` → `tests 6 · pass 6 · fail 0`.
+A1 default preserved: `DEFAULT_WARMUP_TRANSPORT === "claude-code"`; the default runner argv carries
+NO `--transport` token at all (byte-identical shape); an unknown name (`http`, `direct`, a bare
+boolean) resolves to NO carrier and names the error. A2 same ask: both carriers receive
+**byte-identical prompt sequences**, where `prompts[0] === buildBatchExtractionPrompt(<the same
+targets>)` — one batch + exactly the two single-section retries for the omitted/blank-summary items
+— and cache **identical payloads** (same 4 summaries, sorted).
+
+**AC2 — named 429 / timeout** (A3, A4): a throttled direct call is ONE request per attempt with
+`HTTP_429_RATE_LIMITED: …`, `status: 429`, `tokens: null`, every item's `attempt-end` failed with
+that reason and `coverage.complete === false` (⛔ no in-carrier backoff loop — the drain's
+`maxAttempts` is the whole retry policy). A call past its wall bound is
+`HTTP_TIMEOUT_AFTER_4242MS: …` with `status: null` and `body: null`, and the bound is carried on the
+request as a real `AbortSignal`.
+
+**AC3 — exact usage + transport on the call result** (A5): `transport: "http-anthropic"` and
+`tokens {inputTokens: 11, outputTokens: 22, cacheReadInputTokens: 33, cacheCreationInputTokens: 44}`
+(the provider's own four numbers); the claude-code carrier reads the SAME four keys off the
+launcher's `result` event through the same `tokenUsageOf` (a launcher that reports none reads
+`null`, ⛔ never zeros).
+
+**Replay seam** (no real model in the test): the direct carrier takes an injected `fetchFn` (the
+request is still BUILT for real — URL, `anthropic-version`, credential header, model, `max_tokens`,
+`AbortSignal`; only the socket is a fixture) and the claude-code carrier an injected `spawnFn` (real
+launcher argv, fixture answer). The file opens no socket and spawns no process.
+
+**Negative control (the parity arm can bite)**: adding carrier-local prompt shaping
+(`prompt.trim()`) inside `createHttpAnthropicWarmupCallFn` turned A2 RED —
+`AssertionError: both carriers received byte-identical prompt sequences`; reverted, green again.
+
+**Real smoke call — direct carrier** (development evidence, NOT in the automated test):
+base `http://127.0.0.1:26510/`, `ANTHROPIC_AUTH_TOKEN`, model `v4.1flash`, one 2-section batch ⇒
+`status 200`, `ok: true`, `transport: "http-anthropic"`, wall 1490 ms,
+`tokens {input 380, output 169, cache_read 0, cache_create 0}`, and `parseBatchExtractionAnswer`
+resolved `s1`+`s2` (0 missing, 0 extra).
+
+**Real smoke call — DEFAULT carrier (fallback still executable)**: a real `claude -p` through the
+semantic-extractor argv (`--tools "" --max-turns 1 --no-session-persistence --output-format
+stream-json --verbose`) ⇒ 2/2 items parsed, wall 1832 ms, `tokens {input 13314, output 206,
+cache_read 1536}`, `costUsd 0.072488`, `provenance.transport: "claude-code"`. Same 2-section batch as
+the direct call: **380 vs 13314 input tokens** — the fixed system-prompt cost the Proposal names.
+
+**Pre-merge gates** (this worktree): `git merge --no-edit develop` (no conflicts) ·
+`registry-bare-filename-scan.ts --check` PASS · `bash scripts/test.sh --for-task
+gap-model-batch-direct-transport --allow-thin` exit 0 (92 pass / 0 fail) ·
+`anti-drift-touches-check.ts` → `ANTI-DRIFT OK … 5 actual file(s), all within declared Touches`.
 
 ## Touches
 
