@@ -1,7 +1,7 @@
 ---
 id: GOAL-925
 title: 在实际任务供给下改善典型任务交付时长，不以扩充供给作为优化目标
-status: active
+status: achieved
 kind: goal
 origin: 用户 2026-12-21 明确选择典型交付（ready→完整验收后落地的
   P50）为优化目标，要求基于真实执行任务的各阶段统计量化，并明确拒绝冻结任务批次或对同一任务执行 A/B。GOAL-918 的 landed tasks/h
@@ -13,6 +13,11 @@ statusLog:
     to: active
     actor: goal-cli
     reason: ""
+  - at: 2026-12-27T06:00:01.052Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: all ACs achieved + sufficiency covered"
 ---
 ## 命题
 
