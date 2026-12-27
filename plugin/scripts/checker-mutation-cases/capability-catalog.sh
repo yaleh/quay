@@ -33,17 +33,27 @@ cp "${checker_dir}/capability-catalog-declarations.json" "${workdir}/plugin/scri
 # fs-walk.ts#walkFiles and this case went red with nothing wrong with the checker). Recursing over
 # the entry's own relative specifiers means the next import is copied automatically.
 # ⛔ anchored at `^\s*import` so the doc-comment examples in repo-root.ts are NOT copied as deps.
-copy_local_imports() {
-  local dep
-  while read -r dep; do
-    [ -f "${checker_dir}/${dep}" ] || continue
-    [ -f "${workdir}/plugin/scripts/${dep}" ] && continue
-    cp "${checker_dir}/${dep}" "${workdir}/plugin/scripts/${dep}"
+# PATH-PRESERVING (2026-12-27): the copy keeps each dependency at its repo-relative location instead
+# of flattening it into plugin/scripts/. The graph crosses the package boundary — capability-catalog.ts
+# → gate-script-base.ts → `../../packages/quay/src/kernel/plain-record.ts` (the ONE plain-record
+# narrowing) — and the flattened form made that specifier unresolvable inside the fixture, so the entry
+# died at module resolution and this case reported ALWAYS-RED with nothing wrong with the checker
+# (the same class as the 2026-11-08 fs-walk.ts omission above, one directory up).
+repo_root="$(cd "${checker_dir}/../.." && pwd)"
+copy_local_imports() { # <repo-relative path>
+  local rel="$1" spec dep
+  while read -r spec; do
+    dep="$(realpath -m --relative-to="${repo_root}" "${repo_root}/$(dirname "${rel}")/${spec}" 2>/dev/null)" || continue
+    case "${dep}" in /*|..*) continue ;; esac            # outside the repo — not a local dep
+    [ -f "${repo_root}/${dep}" ] || continue
+    [ -f "${workdir}/${dep}" ] && continue               # already copied (also breaks import cycles)
+    mkdir -p "${workdir}/$(dirname "${dep}")"
+    cp "${repo_root}/${dep}" "${workdir}/${dep}"
     copy_local_imports "${dep}"
-  done < <(grep -E '^[[:space:]]*import .*"\./[^"]+"' "${checker_dir}/${1}" 2>/dev/null \
-             | sed -E 's/^[^"]*"\.\/([^"]+)".*$/\1/')
+  done < <(grep -E '^[[:space:]]*import .*"\.{1,2}/[^"]+"' "${repo_root}/${rel}" 2>/dev/null \
+             | sed -E 's/^[^"]*"([^"]+)".*$/\1/')
 }
-copy_local_imports capability-catalog.ts
+copy_local_imports plugin/scripts/capability-catalog.ts
 
 checker_cmd() {
   bash "${workdir}/plugin/scripts/capability-catalog.sh" --superseded-check >/dev/null 2>&1

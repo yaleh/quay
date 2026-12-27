@@ -14,11 +14,16 @@
 # 是写 B13 行的前置（orchestrator-tick-core.md:47）。legal fixture 现在必须带 A23 输出行（含 A23 +
 # 状态词），否则本属合法的 all-five-false no-action 也会因 b13-without-a23-output 恒红。新增第二个
 # mutation：移除 A23 行（B13 保留）⇒ 必须 RED（A23 缺失）；恢复 ⇒ GREEN。
+# 2026-12-27: label is LOCAL time, not `date -u`. The checker compares the row's HH:MM against
+# `date -r "$LOG" +%H:%M` — LOCAL — so a UTC label reads as a FUTURE label for the 8 hours a day
+# where UTC HH > local HH (measured 19:45Z vs mtime 03:45 at UTC+8): the baseline then goes RED for a
+# clock-zone mismatch and this case reported always-red with nothing wrong with the checker. Real
+# tick-log rows are written with local `date +%H:%M`, so local is the convention the fixture must use.
 set -u
 name="outer-tick-log-check"
 workdir="${1:?usage: $name.sh <workdir>}"
 checker_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-LABEL="$(date -u +%H:%M)Z"
+LABEL="$(date +%H:%M)"
 A23_LINE="A23 ① code=0 OK（四判据全真）+ ② code=0 OK"
 
 # 合法 no-action 行：五条全假 + B13 + A23 输出（a23=no 则省略 A23 行——测 A23 融合防漏）。
