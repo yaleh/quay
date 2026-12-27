@@ -117,8 +117,8 @@
 // exit 2 = usage error
 // exit 3 = NOT-EVALUATED (disabled / halted / not due — ⛔ never folded into 0)
 
-import fs from "node:fs";
 import path from "node:path";
+import { realpathOrResolve } from "./fs-path.ts";
 import { isDue } from "./routine-scheduler.ts";
 import { readGoalCarrierDemand, type CarrierDemandState } from "./goal-carrier-demand.ts";
 import { stampFactOutcome, type Fact, type RoutineForceDueReading, type RoutineSpec } from "./driver-runtime.ts";
@@ -311,13 +311,11 @@ function declaredInterval(read: ColdstartRead): number | null {
 }
 
 /** One spelling for a workspace root: the `realpath` when it exists (the coordinator records
- *  `realRoot`, so a symlinked declaration must compare equal), otherwise the resolved path. */
+ *  `realRoot`, so a symlinked declaration must compare equal), otherwise the resolved path.
+ *  The predicate itself is `fs-path.ts#realpathOrResolve` — IMPORTED, ⛔ never re-written here
+ *  (the exact body is pinned to its two shipping surfaces by `plugin/test/fs-path.test.mjs`). */
 function normalizeRoot(p: string): string {
-  try {
-    return fs.realpathSync(p);
-  } catch {
-    return path.resolve(p);
-  }
+  return realpathOrResolve(p);
 }
 
 /** Set equality over roots — ORDER and DUPLICATES are not part of the claim. */
