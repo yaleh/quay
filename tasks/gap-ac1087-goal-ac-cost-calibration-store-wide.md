@@ -63,6 +63,7 @@ AC-1087（GOAL-920）要求：**任意 goal** 下，凡被闸门界杀死却未�
 - .gitignore
 - packages/quay/src/core/goal-store-sweep.ts
 - packages/quay/src/core/goal-store-ledger.ts
+- packages/quay/src/core/goal-ac-cost-calibration.ts
 - packages/quay/src/core/goal-store-types.ts
 - plugin/scripts/goal-ac-cost-calibration-check.ts
 - plugin/test/goal-ac-cost-calibration-check.test.mjs
@@ -314,6 +315,40 @@ EXIT=0   ANTI-DRIFT OK: 27 actual file(s), all within declared Touches (29 glob(
 在 `finalState === "completed"` 时经 `upsertBlockerSection(body, null)` 机械清除（`worker-driver.ts:2845`），
 ⛔ 不由本会话手工删（删了就等于把「上一轮为何没落地」这条证据抹掉）。
 
+
+### 八、第三轮（2026-12-28）：上一轮 suite 红的真因与修正 —— 新载体迁出 ledger 模块
+
+上一轮 fan-in 在 suite 阶段红：`packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs`
+RATCHET 2 报 `modules over the 400-line target: [{"m":"goal-store-ledger.ts","n":530}]`。
+
+真因不是那支测试，是本轮实现把 344 行载体代码**追加进了** `goal-store-ledger.ts`（183 → 529 行）。
+RATCHET 2 是 `gap-routine-architecture-analysis-god-function-creategoalstore` 立下的**棘轮**：
+`createGoalStore` 拆出来的每个模块都必须 < 400 行，**抬棘轮必须是同一提交里刻意的代码改动**。
+⇒ 把新载体迁到自己的模块，而不是抬棘轮（抬棘轮等于把「拆开」这件事慢慢撤回）。
+
+修正（本轮）：
+
+- 新增 `packages/quay/src/core/goal-ac-cost-calibration.ts`（369 行）：载体路径/读写、折叠函数、
+  续读扫描、`openAcCostCalibration`、`recordAcCostEvent` 全部搬过去；文件头写清「为什么是自己的模块」。
+- `goal-store-ledger.ts` 回到 188 行，只保留它原本的两次台账派生读（`gateTails` / `ledgerEvidenceMap`），
+  从新模块 `import { GOAL_LEDGER_CHUNK_BYTES, type GoalLedgerRow }`。
+- 三个消费者改 import 源：`goal-store-sweep.ts`（append 钩子）、`plugin/scripts/goal-ac-cost-calibration-check.ts`、
+  `plugin/test/goal-ac-cost-calibration-check.test.mjs`。**语义零改动**（纯搬移 + 改 import 路径）。
+
+本轮读数（⛔ 未照抄上文任何一行）：
+
+```
+$ node --test packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs
+EXIT=0   ℹ tests 6  ℹ pass 6  ℹ fail 0
+         ✔ RATCHET 2 — every extracted sub-surface module is < 400 lines     ← 上一轮红的那条
+$ node --no-warnings --experimental-strip-types --test plugin/test/goal-ac-cost-calibration-check.test.mjs
+EXIT=0   ℹ tests 10  ℹ pass 10  ℹ fail 0      （搬移后五臂 + 未测量三态 + append hook 逐条同判）
+$ node --no-warnings --experimental-strip-types --test packages/quay/test/goal-store.test.mjs
+EXIT=0   ℹ tests 107  ℹ pass 107  ℹ fail 0    （store 的合成面不因搬移而变）
+$ wc -l packages/quay/src/core/goal-store-ledger.ts packages/quay/src/core/goal-ac-cost-calibration.ts
+  188 …/goal-store-ledger.ts
+  369 …/goal-ac-cost-calibration.ts
+```
 
 ## Blocker
 
