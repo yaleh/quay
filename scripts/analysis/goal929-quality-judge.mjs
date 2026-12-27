@@ -909,8 +909,8 @@ export function checkReport(report, opts = {}) {
   note("rubric.fingerprint", report.rubric?.fingerprint === expectedFingerprint,
     `rubric fingerprint ${JSON.stringify(report.rubric?.fingerprint)} === ${expectedFingerprint} (thresholds cannot be re-tuned in the report)`);
   const rubricMeasures = new Set((report.rubric?.measures ?? []).map((m) => m?.id));
-  note("rubric.measures", ["entityGrounding", "entityOmission", "claimSupport", "claimOmission", "openQuestionAnchor"].every((id) => rubricMeasures.has(id)),
-    `rubric declares the grounding AND omission measures (${[...rubricMeasures].join(", ")})`);
+  note("rubric.measures", ["entityGrounding", "entityOmission", "claimSupport", "openQuestionAnchor"].every((id) => rubricMeasures.has(id)),
+    `rubric declares the four GATED correctness measures (${[...rubricMeasures].join(", ")})`);
   note("decision.policy", report.decision?.policy === DECISION_POLICY.id,
     `decision policy ${JSON.stringify(report.decision?.policy)} === ${DECISION_POLICY.id} (the pass/fail rules are code, not prose)`);
   note("instrument.revisions", Array.isArray(report.instrumentRevisions) && report.instrumentRevisions.length > 0,

@@ -1,12 +1,12 @@
 {
   "schema": "quay.goal929-quality-judge/v1",
-  "generatedAt": "2026-12-27T12:29:05.699Z",
+  "generatedAt": "2026-12-27T12:33:44.629Z",
   "scope": "validation only; the production transport stays claude-code and no semantic-cache object is written",
   "question": "On a fixed section set, are the direct-HTTP arms (base prompt / conservative prefix) as CORRECT as the Claude Code incumbent — where correct = source-grounded entities, section-supported claims, section-anchored open questions, and no material omission of the incumbent's grounded reading?",
   "corpus": {
     "root": "/data/home/yale/work/quay",
     "tasksDir": "/data/home/yale/work/quay/tasks",
-    "gitHead": "457ccc054eddbd5d5591b2eaa84e998a18f91b63",
+    "gitHead": "bf1c31bb370d398ba973e178f1c3a07184f773fe",
     "scope": "ws:10c38a2802841a41",
     "servedModel": "v4.1flash",
     "promptSchema": "quay-task-semantic-extract-prompt/v1",
@@ -18,7 +18,7 @@
     "schema": "quay.goal929-quality-judge.section-set/v1",
     "name": "goal929-qj-189-v1",
     "rule": "every section whose production (claude-code) extraction object is intact under servedModel=v4.1flash promptSchema=quay-task-semantic-extract-prompt/v1 extractionContract=quay-section-extraction/v1, substantive (>= 400 non-ws chars), sorted by identity, then every floor(k * 821/189)-th entry (even stride) — deterministic and spread across the corpus",
-    "frozenAt": "2026-12-27T12:29:04.987Z",
+    "frozenAt": "2026-12-27T12:33:43.935Z",
     "count": 189,
     "corpusSize": {
       "tasks": 3862,
@@ -42776,7 +42776,7 @@
           "n": 19
         },
         "replayedFrom": "/data/home/yale/work/quay-worktrees/gap-model-batch-quality-judge/.quay/goal929-quality-judge-raw/goal929-qj-1798374122124-direct-base.json",
-        "replayedAt": "2026-12-27T12:29:04.990Z"
+        "replayedAt": "2026-12-27T12:33:43.938Z"
       },
       "gate": {
         "arm": "direct-base",
@@ -63590,7 +63590,7 @@
           "n": 19
         },
         "replayedFrom": "/data/home/yale/work/quay-worktrees/gap-model-batch-quality-judge/.quay/goal929-quality-judge-raw/goal929-qj-1798374122124-direct-conservative.json",
-        "replayedAt": "2026-12-27T12:29:04.992Z"
+        "replayedAt": "2026-12-27T12:33:43.939Z"
       },
       "gate": {
         "arm": "direct-conservative",
