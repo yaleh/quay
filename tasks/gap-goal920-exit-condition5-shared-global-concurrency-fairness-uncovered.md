@@ -3,7 +3,7 @@ id: gap-goal920-exit-condition5-shared-global-concurrency-fairness-uncovered
 title: GOAL-920 充分性 insufficient：退出条件⑤的「多 workspace
   共用有界全局并发且调度公平」在域判据零读数（globalMaxConcurrency / peakGlobalInFlight /
   maxWaitAdmissions 各 0 命中）⇒ 提 option (a)：新加一条 criterion（候选 id 见 §四）
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
