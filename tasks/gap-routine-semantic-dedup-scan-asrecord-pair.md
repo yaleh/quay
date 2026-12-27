@@ -57,6 +57,11 @@ extract
   拼写**、另一个 concept（本 finding 的 kind 是 `byte-identical-body`）；未在本任务迁移，属另一条 finding 的
   范围。前 3 例：`archguard-runner.ts:271`、`carrier-retention.ts:154`、`carrier-retention.ts:179`。
 
+**seam pin 的连带更新**（`packages/quay/test/profiles-carrier.test.mjs`）：`isPlainMapping` 是该 seam 的
+私有符号，其 body 现在归 kernel leaf ⇒ pin 从「必须在 seam 内**声明**」改为「必须以**原名** import 到 leaf」，
+仍是位置判定、仍按名报 `seam-missing:<sym>`；并新增 `kernel-leaf-missing` 作为**仪器失败**态（leaf 消失不得
+读成「干净」）。⛔ 不是把符号从清单里删掉——十条符号仍逐条枚举。
+
 **复发是否可检**（Effect Prediction 的判定器不是承诺而是产物）：
 `packages/quay/test/kernel-record-narrow.test.mjs`
 - ①a 精确 body 文本在全生产树只出现在一个文件（leaf）；
@@ -101,4 +106,5 @@ extract
 - `packages/quay/src/init/profiles-carrier.ts`
 - `packages/quay/src/kernel/plain-record.ts`
 - `packages/quay/test/kernel-record-narrow.test.mjs`
+- `packages/quay/test/profiles-carrier.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-asrecord-pair.md`
