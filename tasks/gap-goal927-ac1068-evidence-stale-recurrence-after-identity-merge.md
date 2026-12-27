@@ -113,6 +113,23 @@ YES
 
 driver 在 fan-in 后刷新求值根（`git checkout --detach --force <tip>`）并跑下一轮 goal gate 时，应出现一条 timestamp 晚于落地的 AC-1068 `verdict=pass` 事件。该读数只有 driver 能产出，故**不**列为 AC（避免 `（待外部）` 把本任务卡成未完成）；本任务对它的义务只到「证据已落地 + prebuilt 已投放 + 在本任务根实测 exit 0」三条。
 
+**观测 2（2026-12-27 第二轮新增，建议另立任务）：`packages/quay/scripts/build-dist.mjs` 的产物不是 cwd 无关的。**
+esbuild 的 `absWorkingDir` 默认取 `process.cwd()`，产物里的模块路径注释随调用者变化。同一 tree、同一
+源码、同一路径，本轮实测到**三种字节**：
+
+```
+bash packages/quay/scripts/build-dist.sh（内部 cd packages/quay）    → 7ff1f67f…（3515493 B）
+node <wt>/packages/quay/scripts/build-dist.mjs（cwd = 主检出根，
+  = worker-driver 的 ensurePrebuiltDist 的调用方式）                 → 43dcfcb183e0…（3553689 B）
+node packages/quay/scripts/build-dist.mjs（cwd = worktree 根）       → eac6566aaa33…（3519071 B）
+```
+
+后果（①实测 / ②推论，未单独实测）：①任何「prebuilt 字节 == 记录」的断言只能持续到下一次重建——
+本轮 AC-1056 ④ 上一轮就是红在这里；②`ensurePrebuiltDist` 的预构建缓存按 `HEAD^{tree}` 键控，而字节
+还取决于「谁在哪个 cwd 里 build」⇒ 缓存把 A 处 cwd 产出的字节铺进 B 处时，铺进去的是一份描述了 A 的
+调用方式的产物（**假说**，未构造 A/B 对照）。修法方向：把 `absWorkingDir` 钉成包根（`pkgDir`），让
+产物成为源码树的纯函数——属产品改动，超出本任务 Touches，须另立任务并单独跑门。
+
 ## Touches
 
 - docs/evidence/goal927/shipped-entry.json (new)
@@ -124,7 +141,7 @@ driver 在 fan-in 后刷新求值根（`git checkout --detach --force <tip>`）�
 
 `(new)` 的含义按本 store 既有约定 = **在派发根（主检出 author）上不存在**，任务将在 goal 分支的任务 worktree 里产出/改写它；这三个文件已经活在 `goal/GOAL-927` 上（证据 `generatedAt 2026-12-26T16:01:28.596Z`、test 与 meter 均在），所以「不存在于主检出」不是因为它们还没被创建，而是因为 fan-in 面（goal 分支）不回写 develop/author。⛔ 这不是把交付物伪造为「新文件」——执行者在任务 worktree 里必须**改写/覆盖**这些既有文件，不得另建同义新文件。
 
-## 实现与实测读数（2026-12-27，本任务 worktree）
+## 实现与实测读数（第一轮，2026-12-27，本任务 worktree）
 
 三条提交（均在 `task/gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge` 上）：
 `e4a82d09c` 修 stale 负控的**装配缺陷**（载体）→ `27de2a2b9` **只含**证据的刷新提交 →
@@ -284,24 +301,177 @@ scoped 门；`--verify-rerun` ⇒ `{"state":"nothing-to-rerun","files":[],"exitC
 ### ADR-007 暗轴记录
 该轴仍暗,理由:本任务只改一个测具脚本的模块装配、刷新证据载体并补写次序文档，未改动 packages/ 的任何模块依赖结构，也未跑 archguard —— L_D/L_G 在本任务里既无变化可读、也无读数可贴。
 
+## 第二轮实测读数（2026-12-27T16:54–17:2x +08，worker 续做；起于上一轮的 exited-not-landed）
+
+起点：`fea384347`（上一轮 227 提交 + 尾声三提交），`git status --porcelain` 空。本轮新增：
+
+| 提交 | 内容 | 时间 |
+|---|---|---|
+| `886a811db` | **载体**：把 AC-1056 ④ 的 live-mode **前提**补全（五个 live-bound 字节，不再只看 meter） | 16:54:24+08 |
+| `e0f203e0b` | **只含** `docs/evidence/goal927/shipped-entry.{json,md}` 的证据刷新 | 16:56:36+08 |
+| merge `develop` | 合入 develop `8fa2ef5b2`（只含 tasks/），无冲突 | 之后 |
+
+### 上一轮为何红（新实测，根因是产物的 cwd 依赖，不是判据）
+
+上一轮的证据记的是 flow 的 build 字节 `7ff1f67f`；随后**驱动 prebuild 为合并后的 tree 重建**，落成
+`43dcfcb`，于是 ④ 里「meter 现在是这一份 ⇒ live 模式必须干净」这条**只看一个字节集**的前提为假，
+红在具名的 `REJECT execution:execution-entry-mismatch`（预构建产物已不是记录描述的那一个）——这是
+**另一个具名事实**，既不是「记录陈旧」，也不是产品违规。三种 cwd 三种字节的实测与推论见
+`## 观测` 的「观测 2」。⛔ 本任务**不改** `build-dist.mjs`（超 Touches、是产品改动）。
+
+### AC1｜红的读数复取（本轮再取一次）
+```
+# 主检出 .quay/gate-events.jsonl，AC-1068 最近两条 fail（driver 在求值根跑 goal gate）
+2026-12-27T08:47:14.251Z  actor=goal-cli  reason: acceptance failed (exit 1) — UNMET: 2 …
+  the prebuilt this root holds (7ff1f67fe06a) is not the artifact the recorded build produced (9d3a72c33480)
+  ; the build evidence (2026-12-26T16:01:28.596Z) predates the newest commit touching the acceptance
+  carriers (2026-12-27T14:16:01+08:00) — a stale-run reading
+2026-12-27T08:54:15.236Z  同上（同一 tree）
+```
+第二条（prebuilt 不匹配）是**上一轮按 AC6 提前投放新字节**、而证据至今没有落地造成的（本轮才落地）；
+`stale-run reading` 那条与立案时一字不差。**「stale 子句单独一条」**本轮在任务 worktree 取得
+（prebuilt 与记录相等、只回填 `generatedAt`，见 AC7 arm2）：
+`UNMET: 1 …: the build evidence (2026-12-26T16:01:28.596Z) predates the newest commit touching the
+acceptance carriers (2026-12-27T16:54:24+08:00) — a stale-run reading`，exit=1。
+求值根（本轮 HEAD 已从 `647ad5180` 前进到 `7a94b3e10`，但三载体最新提交未动）：
+```
+$ git -C <求值根> log -1 --format='%h %cI' -- <三载体>      ⇒ 0458cc03e 2026-12-27T14:16:01+08:00
+$ git merge-base --is-ancestor 0458cc03e c9380d2eb          ⇒ exit 1（NO）
+$ git merge-base --is-ancestor 0458cc03e 647ad5180          ⇒ exit 0（YES）
+$ cd <求值根> && sh -c "$(cat /tmp/ac1068-criterion-live.sh)"  ⇒ exit 1（上引两条违规）
+```
+
+### AC2｜证据在活载体 tip 上真实重生成（本轮）
+```
+$ node scripts/analysis/goal927-shipped-flow.mjs --all --run-dir /tmp/goal927-shipped-ac1068-refresh-5
+  build: PASS (21s) / install: PASS / matrix: PASS / chain: PASS / acceptance: PASS ; EXIT=0
+evidence generatedAt = 2026-12-27T08:56:03.667Z
+newest carrier commit = 2026-12-27T16:54:24+08:00  (886a811db)
+  ⇒ 08:56:03Z == 16:56:03+08，严格晚于 16:54:24+08
+identity.code.head   = 886a811dbda571ddbe75c66576efaf98e1020f70
+生成时 worktree HEAD = 886a811dbda571ddbe75c66576efaf98e1020f70   ⇒ 相等
+（一轮即成：新 test 16:54:24 提交 → flow 在其后跑 → 证据 16:56:36 只含证据文件。）
+```
+
+### AC3｜产物身份唯一（本轮）
+```
+7ff1f67fe06a747966cf8568ebc5ab95b903e1b228a706cd42cc3c1e848b74f0  plugin/vendor/quay/dist/quay.js
+7ff1f67fe06a747966cf8568ebc5ab95b903e1b228a706cd42cc3c1e848b74f0  packages/quay/dist/quay.js
+identity.build.core.sha256                                        = 7ff1f67fe06a…
+identity.build.vendorCore.sha256 = identity.install.entry.sha256
+                                 = stages.acceptance.report.artifact.sha256 = 7ff1f67fe06a…
+noNestedBuild: rebuiltByBuildStage=true / unchangedAfterBuild=true / mtimeUnchangedAfterBuild=true /
+  rebuiltBasis="rewritten-in-place"
+  （coreDistBefore=eac6566aaa33…（cwd=worktree 那次手工 build）→ coreDistAfterBuild=coreDistAfter=7ff1f67f…）
+静态半边（criterion 自算，exit 0 ⇒ 三条都为真）：producerSites=7 / outsideStageBuild=0 / meter=0 / test=0
+```
+`7ff1f67f` 与第一轮同值：flow 的 build 输入（`packages/` 源码 + build 脚本 + cwd=packages/quay）自
+`e4a82d09c` 起未变；它 ≠ 求值根现有证据的 `9d3a72c3`。
+
+### AC4｜判据语义在本任务根上实测为真（本轮）
+```
+$ sh -c "$(cat /tmp/ac1068-criterion-live.sh)"        # cwd = 任务 worktree（criterion 由活 store 重导出）
+{"acceptRoot":"…/gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge",
+ "mainRoot":"/home/yale/work/quay","separateBuildStep":{"producerSites":7,"outsideStageBuild":0},
+ "consumersSpawnNoBuild":["meter","test"],"prebuilt":{"path":"plugin/vendor/quay/dist/quay.js",
+ "sha256":"7ff1f67fe06a"},"evidenceGeneratedAt":"2026-12-27T08:56:03.667Z",
+ "newestImplementationCommit":"2026-12-27T16:54:24+08:00"}
+exit=0      ⇒ 08:56:03.667Z 严格晚于 16:54:24+08
+$ diff <criterion 由 store 重导出> <立案时用的那份>   ⇒ 仅差一个行尾换行（criterion 文本未变）
+```
+
+### AC5｜落地自身不制造陈旧（两趟：先载体、后证据-only）
+```
+$ git show --name-only --format= 886a811db     # 载体那一趟
+plugin/test/goal927-shipped-branch-model.test.mjs
+$ git show --name-only --format= e0f203e0b     # 证据-only 那一趟
+docs/evidence/goal927/shipped-entry.json
+docs/evidence/goal927/shipped-entry.md          ⇒ 三条载体出现 0 次
+$ git log -1 --format='%h %cI' -- <三载体>      ⇒ 886a811db 2026-12-27T16:54:24+08:00  ≠ e0f203e0b
+```
+
+### AC6｜产物投放到判据真正读取的那条路径
+```
+7ff1f67fe06a…  <任务 worktree>/plugin/vendor/quay/dist/quay.js
+7ff1f67fe06a…  /home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js   ⇒ 相等
+$ git -C <求值根> check-ignore -v plugin/vendor/quay/dist/quay.js
+.gitignore:4:dist/	plugin/vendor/quay/dist/quay.js
+$ git -C <求值根> status --porcelain | grep -c 'plugin/vendor/quay/dist'   ⇒ 0
+```
+
+### AC7｜三态逐臂实测且每臂恢复（脚本 `/tmp/ac1068-arms-20261227.sh`，cwd = 任务 worktree）
+```
+baseline prebuilt sha256=7ff1f67fe06a747966cf8568ebc5ab95b903e1b228a706cd42cc3c1e848b74f0
+         evidence sha256=966c139b095e087e18b9bc9e767953b03b09ef88c86e06ef0816272c25d26e5f
+         test     sha256=1423ef437e12c5b37868576eb92307e6d81eab3a45fe50fc7a1bf97d55ae2efe
+arm0 exit-0（真实态）                        => exit=0
+arm1 prebuilt 追加 1 字节（8ac939625e20…）   => exit=1  UNMET: 1 …: the prebuilt this root holds
+     (8ac939625e20) is not the artifact the recorded build produced (7ff1f67fe06a)
+     restored? YES (sha256=7ff1f67fe06a…)
+arm2 证据 generatedAt 回填 2026-12-26T16:01:28.596Z
+                                             => exit=1  UNMET: 1 …: the build evidence (2026-12-26T16:01:28.596Z)
+     predates the newest commit touching the acceptance carriers (2026-12-27T16:54:24+08:00) — a stale-run reading
+     restored? YES (sha256=966c139b095e…，== HEAD blob)
+arm3 移开 prebuilt                            => exit=3  NOT-EVALUATED: the artifact this clause is about does not
+     exist in this root: plugin/vendor/quay/dist/quay.js
+     restored? YES (sha256=7ff1f67fe06a…)
+arm4 移开载体（test）                         => exit=3  NOT-EVALUATED: carrier absent from the root it is judged in:
+     plugin/test/goal927-shipped-branch-model.test.mjs
+     restored? YES (sha256=1423ef437e12…)
+arm5 全部恢复后重跑真实态                     => exit=0
+每臂之后 `git status --porcelain` 为空。
+```
+
+### AC8｜同族测试不被打断、也不被静默放宽（本轮**改了载体**，但期望值只变全不变松）
+```
+$ node --no-warnings --test plugin/test/goal927-shipped-branch-model.test.mjs
+✔ ①…⑥ 六条全 ✔ ; tests 6 / suites 0 / pass 6 / fail 0 / cancelled 0 / skipped 0 / todo 0  EXIT=0
+```
+两臂都实测过：**prebuilt=`43dcfcb`（驱动 prebuild 的字节，与记录不同）⇒ ④ 走具名拒绝臂，6/6 pass**；
+**prebuilt=`7ff1f67f`（与记录相同）⇒ ④ 走干净臂，6/6 pass**。
+改的是什么（`886a811db`，+47/−10）：④ 里「无 era 时该得什么判词」的**前提**，由「meter 一个字节」改成
+「meter / fixtures / 实现模块 / product manifest / prebuilt 五个 live-bound 字节各算一次」（product
+manifest 用 meter 同一个 `buildProductIdentity` 重算，不另写一份投影）；期望值不是放宽而是**变全**：
+全等 ⇒ 必须 `check: OK`；任一处不等 ⇒ 必须出现该处的**具名** `REJECT <code>`（读不出 live 字节也算不等，
+硬规则 3b）。`--producer-head` 的 era 取证一字未改：本轮 diff 里没有任何一行触及
+`--producer-head` / `frozen-record era` / `firstHeadWithDifferentMeterBlob` / `REJECT producer-era-mismatch`
+（`git diff 886a811db~1 886a811db -- <test> | grep -E '^[-+].*(producer-head|frozen-record era|firstHeadWithDifferentMeterBlob|producer-era-mismatch|tamper-body|missing-scene)'` ⇒ 0 行）。
+
+### AC9｜次序规则成文（第一轮写成，本轮核对）
+`git show 463173d34 -- docs/evidence/goal927/round/README.md` 新增节（31 行）五条仍在：①载体提交后必须
+有一次只含 `docs/evidence/goal927/shipped-entry.*` 的**证据-only 刷新提交**，且在合并进 `goal/GOAL-927`
+之前；②落地那次提交不碰三条载体（name-only 0 次 + `log -1` ≠ 证据提交）；③证据必须 `--all` 真跑；
+④prebuilt 靠 ignored 存活、每次把**同一字节**投放到求值根；⑤**按载体 blob 内容对账属判据变更、须人裁定**，
+执行者不得自改。
+```
+$ git diff --name-only goal/GOAL-927...HEAD -- 'goals/GOAL-927*'   ⇒ 0
+$ git diff --quiet goal/GOAL-927...HEAD -- 'goals/AC-1068*'        ⇒ IDENTICAL（criterion 未被改）
+```
+（`git diff <base>...HEAD` 里出现的 `goals/AC-1075-…`、若干 `tasks/gap-*` 由 **develop 合并**带来，
+不是本任务写入的；「本任务有没有碰 goals/」以对**合并目标** `goal/GOAL-927` 的两条读数为准。）
+
+### AC10｜本任务的门是绿的
+```
+$ bash scripts/test.sh --for-task gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge --allow-thin
+（merge develop 之后、在任务 worktree 内）
+$ scripts/test.sh: prebuilt-dist source=unknown fresh
+✔ AC-1056 ①…⑥ 六条全 ✔
+tests 6 / suites 0 / pass 6 / fail 0 / cancelled 0 / skipped 0 / todo 0
+PASS: no checked-in-tree writes: 13643 write-verb call(s) across 24 executed input(s), 0 inside the tree
+tmp-root-telemetry: root=/tmp/quay-suite-… created=11 reaped=11 leaked=0 evaluated=true
+SCOPED-GATE-EXIT=0
+```
+
+### ADR-007 暗轴记录（第二轮）
+该轴仍暗,理由:第二轮只补全测试的 live-mode 前提、重生成证据并把同一字节投放到求值根，未改 packages/ 的任何模块依赖结构，也未跑 archguard —— L_D/L_G 无变化可读、无读数可贴。
+
 ## Blocker
 
-**2026-12-27T08:50:12.307Z — worker 未落地（exited-not-landed）**
+**（已解除）2026-12-27T08:50:12.307Z 的 exited-not-landed = `step=scoped-gate` 红，红的是 AC-1056 ④。**
 
-- 未落地原因：step=scoped-gate: scoped check: run_checker "checked-in-write-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge/plugin/scripts/checked-in-write-check.ts" --changed --root "/data/home/yale/work/quay-worktrees/gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge"
-PASS: 5 delta task file(s) + neighbours (5 task(s) total) — no split-or-commit violation attributable to this delta (base develop); the whole-store pass remains at the full-tier gate.
-test-impl-census: checked 1283 test files · clean 1283 · impl-deleted 0
-TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
-  [排除-temporal] tasks/gap-unchecked-item-multiline-annotation.md:60 target=develop forward=develop - 多行 item，首行有 after-landing 短语（“落地后/合入 develop 后”），**全条无注解** ⇒ 仍 `hit`（fail-closed 不放松）。
-test-isolation-check — 1283 glob file(s), 16 current violation(s) [fixed-path-write=7 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
-PASS: all 16 violation(s) are baselined in plugin/test-isolation-violations.txt; the list can only get SHORTER (no additions, no growth, no stale entries).
-PASS: no checked-in-tree writes: 13638 write-verb call(s) across 24 executed input(s), 0 inside the tree — delta against develop (24 of 84 delta path(s) judged; unchanged test files are NOT judged by --changed)
-✖ AC-1056 ④ — the embedded `--arm shipped` report still validates against the frozen matrix (471.693411ms)
-ℹ fail 1
-✖ failing tests:
-✖ AC-1056 ④ — the embedded `--arm shipped` report still validates against the frozen matrix (471.693411ms)
-  AssertionError [ERR_ASSERTION]: the carrier was produced by the meter on disk right now (ef93b7a231a1), so the live-mode check is legitimately clean; stdout:
-    actual: 1,
-    expected: 0,
-- run_id：wk-prod-anchor
-- session_id：5b3f758e-e1b3-4b52-9a10-20c4ca7bf12e
+根因（本轮实测）：驱动 prebuild（`ensurePrebuiltDist`）为合并后的 tree 重建了 prebuilt
+（`7ff1f67f` → `43dcfcb`），而 ④ 的 live-mode 前提当时只比较 **meter 一个字节** ⇒ 断言要求 `exit 0`，
+实际拿到具名的 `REJECT execution:execution-entry-mismatch`。本轮把前提补全成五个 live-bound 字节
+（`886a811db`），两臂都实测：干净 ⇒ `check: OK`；有漂移 ⇒ 必须**具名**拒绝那一处。驱动记录的其余项
+（`checked-in-write-check` PASS 5 delta task file(s) + neighbours、test-impl-census 1283/1283、
+test-isolation 16/baselined、no checked-in-tree writes 13638/0）保持原样，不是本任务的缺陷。
