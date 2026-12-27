@@ -3,7 +3,7 @@ id: AC-1077
 title: A draft GOAL that decides an ACTIVE goal must carry a durable
   `subjectGoal` link, so the AC handler axis reads its target as parked instead
   of absent
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"const fs=require('fs'),path=require('path');const
@@ -54,4 +54,15 @@ origin: "readings this round: draftGoals = GOAL-915/916/919/922/928;
   'absent' (AC-1020) — the durable link is exactly what the handler axis reads,
   and its absence is why the identical escalation keeps returning. Keep this
   AC's own red arm: it must name GOAL-928 until that field exists."
+activatedAt: 2026-12-27T10:33:04.811Z
+statusLog:
+  - at: 2026-12-27T10:33:04.811Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-27T10:33:04.810Z
 ---
