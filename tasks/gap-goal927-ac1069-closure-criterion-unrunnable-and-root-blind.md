@@ -2,7 +2,7 @@
 id: gap-goal927-ac1069-closure-criterion-unrunnable-and-root-blind
 title: AC-1069 自身判据在驱动器下不可执行（6/6 次 exit 2 sh 语法错误）且数据根读的是判据根那份陈旧副本：落成 shell
   可执行、读权威 store/ledger、三态可分的只读计量器，使 AC-1069 由「无法判读」转为「真实判读」
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -80,3 +80,11 @@ goal_ac: AC-1069
 ## Human-authorized revision — 2026-12-27
 
 用户本会话明确授权修订验收契约：旧的 fixed-fail（固定 exit 1、五条必须未达成）已过时，改为依据真实 canonical store/ledger 的三态验收；改前 shell error 对照、权威 root、ledger coverage、严格 pass.timestamp > activatedAt、真实正负控全部保留。上方 Proposal 的 2026-12-26 读数与 Needs-Human 原文均是历史记录，不是未来固定失败要求。本次未勾任何 AC，未改 AC-1069 expect 或 GOAL-927 退出条件；实际 criterion 实现仍由本任务完成。当前 needs-human 所需的人类契约决策已由本次授权解决，但不表示实现/验收已完成；本次保持 needs-human，恢复由后续独立 CAS 状态动作处理。
+
+## Blocker
+
+**2026-12-27T05:55:52.561Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：task status=ready (not done)
+- run_id：wk-prod-anchor
+- session_id：7e6154f7-5831-48ca-ab72-33bdf43268f9
