@@ -5,43 +5,26 @@ title: 每个 goal AC 的判据成本都必须对它解析出的验收界标定�
 status: active
 kind: criterion
 goal: GOAL-920
-criterion: "node -e 'const fs=require(\"fs\");const
-  NL=String.fromCharCode(10);const p=\".quay/gate-events.jsonl\";let
-  raw=\"\";try{const fd=fs.openSync(p,\"r\");const st=fs.fstatSync(fd);const
-  len=Math.min(st.size,8*1024*1024);const
-  b=Buffer.alloc(len);fs.readSync(fd,b,0,len,st.size-len);fs.closeSync(fd);raw=\
-  b.toString(\"utf8\")}catch(e){console.error(\"NOT-EVALUATED: gate-event
-  carrier unreadable: \"+e.message);process.exit(3)}const rows=[];for(const l of
-  raw.split(NL)){if(l.indexOf(\"goal\")<0)continue;let
-  r;try{r=JSON.parse(l)}catch(e){continue}if(r.gate!==\"goal\")continue;if(type\
-  of
-  r.item_id!==\"string\"||!/^AC-[0-9]+/.test(r.item_id))continue;rows.push(r)}c\
-  onst tail=rows.slice(-400);if(tail.length===0){console.error(\"NOT-EVALUATED:
-  no goal-gate events in the carrier tail\");process.exit(3)}const
-  maxBy={},killedBy={};for(const r of tail){const id=r.item_id;const
-  d=(r.payload&&Number.isFinite(r.payload.durationMs))?r.payload.durationMs:nul\
-  l;if(d!==null&&!(maxBy[id]>=d))maxBy[id]=d;if(String(r.verdict)===\"not-evalu\
-  ated\"){const
-  why=String((r.payload&&r.payload.reason)||\"\");if(/timeout|SIGKILL|spawn/i.t\
-  est(why))killedBy[id]=why}}const bad=[];let seen=0;for(const f of
-  fs.readdirSync(\"goals\")){if(!/^AC-[0-9].*[.]md$/.test(f))continue;const
-  t=fs.readFileSync(\"goals/\"+f,\"utf8\");const id=(t.match(/^id:[
-  \\t]*(AC-[0-9]+)/m)||[])[1];if(!id)continue;const tm=(t.match(/^timeoutMs:[
-  \\t]*([0-9]+)/m)||[])[1];const declared=tm===undefined?null:Number(tm);const
-  d=maxBy[id];if(d===undefined)continue;seen+=1;if(killedBy[id]!==undefined&&de\
-  clared===null){bad.push(id+\" was killed at the gate bound
-  (\"+killedBy[id].slice(0,80)+\") and declares no timeoutMs\");continue}const
-  bound=declared===null?60000:declared;if(d>=bound*0.6)bad.push(id+\" measured
-  \"+d+\"ms against \"+(declared===null?\"the 60000ms default (no timeoutMs
-  declared)\":\"a declared timeoutMs of \"+declared+\"ms\")+\" —
-  \"+Math.round(100*d/bound)+\"% of its own
-  bound\")}if(seen===0){console.error(\"NOT-EVALUATED: no goal-store AC has a
-  measured goal-gate duration in the carrier
-  tail\");process.exit(3)}if(bad.length){console.error(\"UNMET: \"+bad.length+\"
-  of \"+seen+\" measured AC(s) run at or past their bound with no calibrated
-  headroom: \"+bad.join(\" |
-  \"));process.exit(1)}console.log(JSON.stringify({measured:seen,calibrated:tru\
-  e}))'"
+criterion: >-
+  # AC-1087 arm ① — any goal AC KILLED at its gate bound (verdict not-evaluated
+  carrying a timeout /
+
+  # SIGKILL / spawn reason) that declares no timeoutMs is RED. arm ② — any goal
+  AC whose measured cost
+
+  # reaches 60% of the bound IT resolves is RED. Both arms are judged over the
+  WHOLE store off the
+
+  # persisted full-history derivation .quay/goal-ac-cost-calibration.json, ⛔
+  never a bounded ledger
+
+  # window: the windowed form put every bound-kill event outside the tail it
+  read, so arm ① could not
+
+  # fire and a violation aged back to pass after ~400 unrelated events.
+
+  node --no-warnings --experimental-strip-types
+  plugin/scripts/goal-ac-cost-calibration-check.ts --root . --json
 expect: 当且仅当每条有实测 goal-gate 耗时的 AC 都留出 ≥40% 余量（记录自带 timeoutMs，或对默认界不到 60%）时 exit
   0；任何被界杀死且未声明 timeoutMs、或跑过自己界 60% 的记录都会让它 exit 1，于是重判据无法在 pass 与「未测量」之间静默摆动。
 origin: "本轮 readings：AC-1008 verdict=not-evaluated、cause=spawn、reason『gate spawn
