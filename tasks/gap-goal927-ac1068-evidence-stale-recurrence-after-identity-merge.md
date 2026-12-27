@@ -115,8 +115,10 @@ driver 在 fan-in 后刷新求值根（`git checkout --detach --force <tip>`）�
 
 ## Touches
 
-- docs/evidence/goal927/shipped-entry.json
-- docs/evidence/goal927/shipped-entry.md
+- docs/evidence/goal927/shipped-entry.json (new)
+- docs/evidence/goal927/shipped-entry.md (new)
 - docs/evidence/goal927/round/README.md
-- plugin/test/goal927-shipped-branch-model.test.mjs (条件性：仅当 era-bound 断言需重绑时才改；不需要则本任务对测试文件零改动)
+- plugin/test/goal927-shipped-branch-model.test.mjs (new)
 - tasks/gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge.md
+
+`(new)` 的含义按本 store 既有约定 = **在派发根（主检出 author）上不存在**，任务将在 goal 分支的任务 worktree 里产出/改写它；这三个文件已经活在 `goal/GOAL-927` 上（证据 `generatedAt 2026-12-26T16:01:28.596Z`、test 与 meter 均在），所以「不存在于主检出」不是因为它们还没被创建，而是因为 fan-in 面（goal 分支）不回写 develop/author。⛔ 这不是把交付物伪造为「新文件」——执行者在任务 worktree 里必须**改写/覆盖**这些既有文件，不得另建同义新文件。
