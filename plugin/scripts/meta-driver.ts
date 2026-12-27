@@ -2374,7 +2374,13 @@ export function readingsDigest(readings: MetaRoundReadings): string {
       // 失效（硬规则 4 推论一；同 staleSecs/记录数/repeatCount 的纪律）。终态 token 只在
       // verified↔failed/aborted/stopped-mid-round/not-evaluated 翻转时变 ⇒ 天然消抖。
       const outcome = d.lastRoundOutcome ?? "u";
-      return `drv:${d.kind}:${run}:${unread}:${outcome}`;
+      // 进程在跑旧代码（gap-meta-scriptstale）：**必须进**——「这个 kind 的承载进程还跑着启动那一刻的旧
+      // 代码」是一次结论变更（那期间的轮产出全按旧逻辑判定），不进摘要语义半就永远不会被唤醒去读它，
+      // 读数等于只写给人看（硬规则 9：可见性 ≠ 执行）。
+      // ⛔ 只取三态 token，⛔ 不取 `scriptStaleScript`/`scriptStaleProcessStartedAt`（mtime/启动时刻是
+      // 常量，但路径随时钟无关地随部署变化，且这两个量对结论没有增量——要让摘要只在**翻转**时变）。
+      const script = d.scriptStale === true ? "stale" : d.scriptStale === false ? "fresh" : "u";
+      return `drv:${d.kind}:${run}:${unread}:${outcome}:${script}`;
     }).sort(),
     // 同步只取【最近是否在失败】这个位，⛔ 不取计数。
     // gap-meta-synchealth-doc-to-develop-outcome-invisible：仅取 lastEvent 时，「doc→develop 被拒」

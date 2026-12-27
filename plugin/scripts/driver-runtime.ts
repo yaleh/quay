@@ -1143,11 +1143,13 @@ import {
   statePaths,
   pidArgFile,
   driverArgvForKind,
+  driverScriptStaleness,
   type CarrierFileStat,
   type CarrierStats,
+  type ScriptStaleReading,
 } from "./driver-carrier-readings.ts";
-export { carrierStats, statePaths, pidArgFile, driverArgvForKind };
-export type { CarrierFileStat, CarrierStats };
+export { carrierStats, statePaths, pidArgFile, driverArgvForKind, driverScriptStaleness };
+export type { CarrierFileStat, CarrierStats, ScriptStaleReading };
 
 // ── Layer 0 · 控制面宿主（SPEC-unified-quay-server §7 阶段 A1：控制面上收进 Layer 0）──────────────
 // GOAL-017/AC-252：`serveControlPlane` 的实现早在 driver-shared.ts 一份（AC150-3），但**调用点**只有
@@ -4273,6 +4275,11 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
   // ⛔ 四态各自独立（alive / exited:<kind> / unrecorded-exit / not-evaluated:<reason>），⛔ 不与
   // 「一切正常」共用取值（硬规则 3b）。
   const ax = readAnchorExitRecord(root);
+  // 【进程在跑旧代码】读数（gap-meta-scriptstale）：`alive`/`running` 回答「有没有活着的承载进程」，
+  // **答不了**「这个进程加载的是启动那一刻的代码，而脚本后来改过」。判定对象 = `a.driverPid`
+  // （收敛形态 = anchor，旧形态 = driver child），直接量 = `/proc` 启动时刻 vs 被监视源码 mtime。
+  // ⛔ 三态各自独立：`stale` / `fresh` / `not-evaluated(<reason>)`，后者⛔ 不与 `fresh` 同形（硬规则 3b）。
+  const ss = driverScriptStaleness(root, kind, a.driverPid);
   // 人类可读面：ts 与它的【来源】必须相邻出现；来源 ≠ carrier_path 时把「跨载体最大值」标注出来——
   // 否则读者会把行内先出现的 carrier_path 当成这个 ts 的来源（正是本任务修的缺陷）。
   // ⛔ 只改打印的并置关系，不改任何取值规则（carrier_path 语义不变，由既有测试钉住）。
@@ -4374,6 +4381,15 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
         reason: ax.state === "exited" ? ax.reason : null,
         exited_at: ax.state === "exited" ? ax.exitedAt : null,
       } : { reason: "malformed" },
+      // 【进程在跑旧代码】（gap-meta-scriptstale）：`alive`/`running` 对「活着但跑启动那一刻的旧代码」
+      // 结构上不可见。`script_stale` 三态（true/false/null）+ 判定依据（脚本路径 / 进程启动时刻 /
+      // 被监视源码解析态）+ not-evaluated 的具名成因。⛔ `script_stale=null` 不得被读成「不陈旧」。
+      script_stale: ss.scriptStale,
+      script_stale_state: ss.state,
+      script_stale_script: ss.scriptPath,
+      script_stale_process_started_at: ss.processStartedAt,
+      script_stale_source_watch: ss.sourceWatch,
+      script_stale_reason: ss.reason,
     }) + "\n");
   } else {
     // 人类可读面：已加载版本读数**打在最前面**（第一行、第一个字段——一个落后 3 天的进程必须在读者
@@ -4442,7 +4458,14 @@ export function statusForKind(root: string, kind: DriverKind, json: boolean, out
       `pointer=${ptr.state}` +
       `${ptr.linkVersion ? `:link=${ptr.linkVersion}` : ""}` +
       `${ptr.coreVersion ? `:core=${ptr.coreVersion}` : ""}` +
-      `${(ptr.state === "not-evaluated" || ptr.state === "retired") && ptr.reason ? ` (${ptr.reason})` : ""}\n`,
+      `${(ptr.state === "not-evaluated" || ptr.state === "retired") && ptr.reason ? ` (${ptr.reason})` : ""} · ` +
+      // 【进程在跑旧代码】（gap-meta-scriptstale）：三态 + 判定依据（脚本路径 / 进程启动时刻）。`stale` 时
+      // 附动作提示（⛔ 只提示、⛔ 不自动重启——与 loaded_version 的 behind 同一纪律）。「判不出」显式报
+      // `not-evaluated:<reason>`，⛔ 不印 `fresh`（硬规则 3b：没有输入不得与合格同形）。
+      `script_stale=${ss.scriptStale === null ? `not-evaluated:${ss.reason ?? "unknown"}` : ss.scriptStale ? "stale" : "fresh"}` +
+      `${ss.scriptPath ? `:script=${ss.scriptPath}` : ""}` +
+      `${ss.processStartedAt !== null ? `:process_started_at=${new Date(ss.processStartedAt).toISOString()}` : ""}` +
+      `${ss.scriptStale === true ? " — the process loaded its code BEFORE that script changed: run `quay driver restart` to load it" : ""}\n`,
     );
   }
   return 0;

@@ -2294,6 +2294,25 @@ test('readingsDigest: 不随 staleSecs/carrierRecords 变（否则变化检测�
   const flipped = mk(10, 100);
   flipped.drivers[0].running = false;
   assert.notEqual(readingsDigest(mk(10, 100)), readingsDigest(flipped), 'driver 由跑变停必须改变摘要');
+  // gap-meta-scriptstale：「承载进程在跑旧代码」是一次结论变更 ⇒ 必须改变摘要（否则语义半不被唤醒，
+  // 读数只写给人看）。三态各自独立：`u`（判不出）⛔ 不与 `fresh` 同形。
+  const withScript = (v) => {
+    const r = mk(10, 100);
+    r.drivers[0].scriptStale = v;
+    return readingsDigest(r);
+  };
+  const u = withScript(null), fresh = withScript(false), staleCode = withScript(true);
+  assert.notEqual(u, fresh, '判不出 ⛔ 与不陈旧同形');
+  assert.notEqual(fresh, staleCode, '进程在跑旧代码必须改变摘要');
+  // 反向：同一结论下路径/时刻变化（每部署都不同）⛔ 不得进摘要，否则闸恒为真。
+  const withScriptPath = (p) => {
+    const r = mk(10, 100);
+    r.drivers[0].scriptStale = true;
+    r.drivers[0].scriptStaleScript = p;
+    r.drivers[0].scriptStaleProcessStartedAt = p.length;
+    return readingsDigest(r);
+  };
+  assert.equal(withScriptPath('/a/b.ts'), withScriptPath('/c/d/e/f.ts'), '脚本路径/进程起点 ⛔ 不进摘要');
 });
 
 // ── CLI 冒烟（挡住"只在 CLI 路径上才炸"的那类 bug）──────────────────────────
@@ -4064,7 +4083,11 @@ test('gap-meta-actionrecordfailures-...: digest 与修复前逐字相同；改�
   // `goaloutcome:<action>` / `goaloutcome:u[:cause]` 进 digest —— 否则一条 needs-human 升级出现时摘要
   // 不变、语义半不被唤醒，读数仍然到不了人。同样是**有意**变更 ⇒ 同一夹具重取
   // （本夹具的 readings 不带该字段 ⇒ `goaloutcome:u`，与「未评估」同形是对的：⛔ 不得落成「无需动作」）。
-  const golden = '3ddb28bff4449db8';
+  // ⚠️ 2026-12-27 再钉一次（gap-meta-scriptstale）：drivers 行新增**进程在跑旧代码** token
+  // （`drv:<kind>:…:<scriptStale>`，`stale`/`fresh`/`u`），理由见 `readingsDigest` 该行的注释：宿主在跑
+  // 启动那一刻的旧代码是一次结论变更，不进摘要语义半就永不被唤醒。本夹具的 driver 行不带该字段 ⇒
+  // `u`（与「判不出」同形是对的）。同样是有意变更 ⇒ 同一夹具重取 golden。
+  const golden = '5eae33343c9048d7';
   assert.equal(readingsDigest(withAfr(reading)), golden, 'digest 必须与修复前逐字相同');
 
   // 正臂：改动任一条**越阈**签名 ⇒ digest 必变。
