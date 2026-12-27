@@ -1,7 +1,7 @@
 ---
 id: gap-ac1065-final-audit-freeze-and-rerun
 title: AC-1065 终局审计 (1)：冻结四条被审计路径后在最后提交之后独立派发一次审计并重取 pass
-status: todo
+status: ready
 labels:
   - gap
   - goal927
