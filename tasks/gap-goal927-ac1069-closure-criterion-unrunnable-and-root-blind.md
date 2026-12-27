@@ -46,15 +46,15 @@ goal_ac: AC-1069
 
 ## AC
 
-- [ ] AC1｜判据可执行且按真实状态三态判读：修后 criterion 原文在 linked worktree 以驱动器同形 `/bin/sh -c '<criterion 原文>'` 真实执行。当前五条 exit-AC 若均 in-scope/achieved 且各有 timestamp **严格晚于** activatedAt 的 40-hex treeSha pass，则 **exit 0**，逐条列出五条 id、实测 status、激活时刻、对应 pass 事件 id/timestamp/treeSha；任何已评估未满足则 **exit 1**、`UNMET:` 具名原因与观测值，⛔ 不强制五条全部失败；不可完整判定则 **exit 3 NOT-EVALUATED**，不得当 fail/pass。并排保留改前同形命令 **exit 2** 与 `/bin/sh: 1: Syntax error: "(" unexpected` 对照。正负臂必须真实命令运行，不能按状态字面回显通过。
-- [ ] AC2｜数据根是权威 store/ledger，不是 cwd：无 flag 从 linked worktree 执行时，脚本打印它解析到的数据根三项读数——`goals/*.md` 计数、ledger 字节数、ledger 末条事件时间戳——**与同轮从主检出取得的同名三项并排一致**，且与求值根那份副本**可区分**（贴两处读数与两处根的绝对路径）。并排比较采用同轮同一真实采样点的固定 store 读取窗口和 ledger 完整记录截止位置，打印采样/截止身份并在该截止上复算，避免并发 append 误差；⛔ 不伪造 snapshot，无法取得可比读数则标未评估而非声称一致。`grep -nE '/data/home/yale|/home/yale' scripts/analysis/goal927-exit-closure.mjs` 命中 **0**。推不出权威根时 ⇒ **exit 3** `NOT-EVALUATED`（贴该臂：例如在非 git 目录下执行）。
-- [ ] AC3｜三态与八前缀逐臂（fixture 上实跑，每臂贴 exit code + 首句）：**exit 0** 正臂（五条 in-scope ∧ achieved ∧ 有 `activatedAt` ∧ 有严格晚于它的 40-hex `treeSha` pass）；**exit 1** 覆盖全部八种前缀、且每个前缀都出现至少一次并带观测值；**exit 3** 五个独立臂——store 缺失 / GOAL-927 无退出条件节 / 该节不含任何 `AC-<n>` / ledger 不可读 / ledger 无任何具名 pass。
-- [ ] AC4｜替代路径必须被指名拒绝（负控制，可假）：(a) **直接改 store 冒充**——把某条 exit-AC 写成 `status: achieved` 而 ledger 无其激活后 pass ⇒ exit 1 且点名 `no-criterion-pass:<id>`（子任务 done / 分支合并**不进**这条判据）；(b) **陈旧 pass**——pass 早于该 AC 的 `activatedAt` ⇒ exit 1 `pass-predates-activation:<id>:<ts><<activatedAt>`，并另测 timestamp 恰等于 activatedAt 亦拒绝（通过必须严格大于）；(c) 同一 fixture 把全部条件补齐 ⇒ exit 0，证明 (a)(b) 不是恒红。
-- [ ] AC5｜只读：判据执行前后 `git for-each-ref` 与 `git status --porcelain` **逐字节相同**（`cmp -s` 两对文件，贴 exit code = 0），且前后 `sha256sum` 并列；判据未写任何 store 记录、ref、ledger 行或文件。
-- [ ] AC6｜窗口不得静默丢证：贴**二臂对照**——(i) 人为令读取窗口起点晚于待查 `activatedAt`（fixture 控制窗口，或 `--window-bytes` 测试 flag）⇒ **exit 3 `NOT-EVALUATED`**，**不是** exit 1 `no-criterion-pass`；(ii) 同一 fixture 放开窗口 ⇒ 同一点得到真实判读（exit 0 或 exit 1 带具体前缀）。全量流式扫描或显式覆盖证明都可，扫描截止与 AC2 使用同一采样点；覆盖不足不得把无证当 fail。并贴主 ledger 当轮字节数作为「尾窗无下界会丢证」的规模依据（2026-12-26 读数 302,760,634 字节、8MB 尾窗仅覆盖约 33 小时）。
-- [ ] AC7｜真实判读落痕：用既有 gate 机件在 linked worktree 对 AC-1069 实跑一次，从 canonical `.quay/gate-events.jsonl` 读回实际新增的 `gate=goal`、`item_id=AC-1069` 事件，`payload.treeSha` 匹配 `^[0-9a-f]{40}$` 且绑定实际 evaluation tree，`payload.reason` **不含 `Syntax error`**；实际 `pass` / `fail` / `not-evaluated` 按事实记录，不预设 fail。贴该行 `id` / `verdict` / `reason` / `timestamp` / `payload.treeSha` 原文；事件必须由既有 gate 实际生成，⛔ 不手写 ledger，不手改 achieved，不以未评估充当判读通过。
-- [ ] AC8｜未越界：`git diff --name-only goal/GOAL-927...HEAD` 只含本任务 `## Touches` 的路径；`git diff -U0 goals/` 只有 **AC-1069 一条记录**、只有 `criterion`（及写面自带的 `updatedAt`/statusLog）变化（`git diff --name-only goals/ | wc -l` = 1）；`grep -c 'expect' <(git diff goals/)` 的 expect 行数为 **0**；⛔ 未改任何退出条件、⛔ 未改其他 AC 记录。
-- [ ] AC9｜计量器自身测试可绿且可假：`node --experimental-strip-types --no-warnings --test plugin/test/goal927-exit-closure-criterion.test.mjs` exit 0 且 `fail 0`；并贴一个**变异臂**（把「pass 必须晚于 activatedAt」这条判断改坏后该测试转红）的 exit code，证明测试不是恒绿。
+- [x] AC1｜判据可执行且按真实状态三态判读：修后 criterion 原文在 linked worktree 以驱动器同形 `/bin/sh -c '<criterion 原文>'` 真实执行。当前五条 exit-AC 若均 in-scope/achieved 且各有 timestamp **严格晚于** activatedAt 的 40-hex treeSha pass，则 **exit 0**，逐条列出五条 id、实测 status、激活时刻、对应 pass 事件 id/timestamp/treeSha；任何已评估未满足则 **exit 1**、`UNMET:` 具名原因与观测值，⛔ 不强制五条全部失败；不可完整判定则 **exit 3 NOT-EVALUATED**，不得当 fail/pass。并排保留改前同形命令 **exit 2** 与 `/bin/sh: 1: Syntax error: "(" unexpected` 对照。正负臂必须真实命令运行，不能按状态字面回显通过。
+- [x] AC2｜数据根是权威 store/ledger，不是 cwd：无 flag 从 linked worktree 执行时，脚本打印它解析到的数据根三项读数——`goals/*.md` 计数、ledger 字节数、ledger 末条事件时间戳——**与同轮从主检出取得的同名三项并排一致**，且与求值根那份副本**可区分**（贴两处读数与两处根的绝对路径）。并排比较采用同轮同一真实采样点的固定 store 读取窗口和 ledger 完整记录截止位置，打印采样/截止身份并在该截止上复算，避免并发 append 误差；⛔ 不伪造 snapshot，无法取得可比读数则标未评估而非声称一致。`grep -nE '/data/home/yale|/home/yale' scripts/analysis/goal927-exit-closure.mjs` 命中 **0**。推不出权威根时 ⇒ **exit 3** `NOT-EVALUATED`（贴该臂：例如在非 git 目录下执行）。
+- [x] AC3｜三态与八前缀逐臂（fixture 上实跑，每臂贴 exit code + 首句）：**exit 0** 正臂（五条 in-scope ∧ achieved ∧ 有 `activatedAt` ∧ 有严格晚于它的 40-hex `treeSha` pass）；**exit 1** 覆盖全部八种前缀、且每个前缀都出现至少一次并带观测值；**exit 3** 五个独立臂——store 缺失 / GOAL-927 无退出条件节 / 该节不含任何 `AC-<n>` / ledger 不可读 / ledger 无任何具名 pass。
+- [x] AC4｜替代路径必须被指名拒绝（负控制，可假）：(a) **直接改 store 冒充**——把某条 exit-AC 写成 `status: achieved` 而 ledger 无其激活后 pass ⇒ exit 1 且点名 `no-criterion-pass:<id>`（子任务 done / 分支合并**不进**这条判据）；(b) **陈旧 pass**——pass 早于该 AC 的 `activatedAt` ⇒ exit 1 `pass-predates-activation:<id>:<ts><<activatedAt>`，并另测 timestamp 恰等于 activatedAt 亦拒绝（通过必须严格大于）；(c) 同一 fixture 把全部条件补齐 ⇒ exit 0，证明 (a)(b) 不是恒红。
+- [x] AC5｜只读：判据执行前后 `git for-each-ref` 与 `git status --porcelain` **逐字节相同**（`cmp -s` 两对文件，贴 exit code = 0），且前后 `sha256sum` 并列；判据未写任何 store 记录、ref、ledger 行或文件。
+- [x] AC6｜窗口不得静默丢证：贴**二臂对照**——(i) 人为令读取窗口起点晚于待查 `activatedAt`（fixture 控制窗口，或 `--window-bytes` 测试 flag）⇒ **exit 3 `NOT-EVALUATED`**，**不是** exit 1 `no-criterion-pass`；(ii) 同一 fixture 放开窗口 ⇒ 同一点得到真实判读（exit 0 或 exit 1 带具体前缀）。全量流式扫描或显式覆盖证明都可，扫描截止与 AC2 使用同一采样点；覆盖不足不得把无证当 fail。并贴主 ledger 当轮字节数作为「尾窗无下界会丢证」的规模依据（2026-12-26 读数 302,760,634 字节、8MB 尾窗仅覆盖约 33 小时）。
+- [x] AC7｜真实判读落痕：用既有 gate 机件在 linked worktree 对 AC-1069 实跑一次，从 canonical `.quay/gate-events.jsonl` 读回实际新增的 `gate=goal`、`item_id=AC-1069` 事件，`payload.treeSha` 匹配 `^[0-9a-f]{40}$` 且绑定实际 evaluation tree，`payload.reason` **不含 `Syntax error`**；实际 `pass` / `fail` / `not-evaluated` 按事实记录，不预设 fail。贴该行 `id` / `verdict` / `reason` / `timestamp` / `payload.treeSha` 原文；事件必须由既有 gate 实际生成，⛔ 不手写 ledger，不手改 achieved，不以未评估充当判读通过。
+- [x] AC8｜未越界：`git diff --name-only goal/GOAL-927...HEAD` 只含本任务 `## Touches` 的路径；`git diff -U0 goals/` 只有 **AC-1069 一条记录**、只有 `criterion`（及写面自带的 `updatedAt`/statusLog）变化（`git diff --name-only goals/ | wc -l` = 1）；`grep -c 'expect' <(git diff goals/)` 的 expect 行数为 **0**；⛔ 未改任何退出条件、⛔ 未改其他 AC 记录。
+- [x] AC9｜计量器自身测试可绿且可假：`node --experimental-strip-types --no-warnings --test plugin/test/goal927-exit-closure-criterion.test.mjs` exit 0 且 `fail 0`；并贴一个**变异臂**（把「pass 必须晚于 activatedAt」这条判断改坏后该测试转红）的 exit code，证明测试不是恒绿。
 
 ## DoD
 
@@ -88,3 +88,272 @@ goal_ac: AC-1069
 - 未落地原因：task status=ready (not done)
 - run_id：wk-prod-anchor
 - session_id：7e6154f7-5831-48ca-ab72-33bdf43268f9
+
+
+## Evidence (2026-12-27, task worktree `gap-goal927-ac1069-closure-criterion-unrunnable-and-root-blind`)
+
+Meter: `scripts/analysis/goal927-exit-closure.mjs` (new), committed bytes sha256 `bddd38b9de31ed0b1d3d55aa1ad067b9a0ff38d3f1ae9f1eed1321dcabbeb76c`;
+imports only `node:` builtins; no host path (`grep -nE '/data/home/yale|/home/yale'` = 0). Every arm below is a
+REAL child process; its exit code was measured, never asserted from prose.
+
+### AC1 — the criterion executes on the gate's own carrier, and reads by the real state
+
+Criterion in the goal store after the goal-ABI write (`quay goal write AC-1069 --criterion … --origin …`):
+
+```
+node scripts/analysis/goal927-exit-closure.mjs
+```
+
+Same shape the driver uses (`acceptance-runner.ts` → `spawnSync(shellCmd, {shell:true})`) in the task worktree
+(a linked git worktree, the meter committed on branch `task/gap-goal927-ac1069-…`):
+
+```
+BEFORE (the OLD bare-JS body, verbatim from the pre-change record):
+  sh -c '<old criterion>'   → exit 2
+  stderr[0]: /bin/sh: 1: Syntax error: "(" unexpected
+
+AFTER:
+  sh -c 'node scripts/analysis/goal927-exit-closure.mjs'   → exit 0 · stderr 0 bytes
+  verdict=pass · named=AC-1052, AC-1053, AC-1054, AC-1055, AC-1056
+  - AC-1052 · status=achieved · activatedAt=2026-12-26T08:04:06.871Z · pass id=de3eeae8-99ae-448c-adb5-7a55146cfb6d ts=2026-12-27T06:09:54.303Z treeSha=de6fdb04fe10dcb6ddc24ce49631d25d97f74c32
+  - AC-1053 · status=achieved · activatedAt=2026-12-26T07:16:45.733Z · pass id=bc4c1c72-23af-46eb-9ec2-28471ac5602c ts=2026-12-27T06:09:54.359Z treeSha=de6fdb04fe10dcb6ddc24ce49631d25d97f74c32
+  - AC-1054 · status=achieved · activatedAt=2026-12-26T08:22:51.400Z · pass id=f75f424d-ccf6-44f8-a90c-d997d2cf4cd8 ts=2026-12-27T06:11:22.312Z treeSha=de6fdb04fe10dcb6ddc24ce49631d25d97f74c32
+  - AC-1055 · status=achieved · activatedAt=2026-12-26T08:33:20.363Z · pass id=cc756259-59c9-466f-a5d1-7730643e5a47 ts=2026-12-27T06:09:57.440Z treeSha=de6fdb04fe10dcb6ddc24ce49631d25d97f74c32
+  - AC-1056 · status=achieved · activatedAt=2026-12-26T08:14:36.920Z · pass id=354cf71e-af03-440c-9713-1a2c2281666d ts=2026-12-27T06:10:29.203Z treeSha=de6fdb04fe10dcb6ddc24ce49631d25d97f74c32
+```
+
+`exit 1` (evaluated-but-unsatisfied, every AC named with its observed value) and `exit 3`
+(NOT-EVALUATED, its own state) are the AC3/AC4/AC6 arms below — the same command on fixtures, real exits.
+
+### AC2 — the data root is the authoritative store/ledger, not cwd
+
+Pinned sampling point (one cutoff, three roots):
+
+```
+PINNED_CUTOFF=307717556
+METER_SHA256=bddd38b9de31ed0b1d3d55aa1ad067b9a0ff38d3f1ae9f1eed1321dcabbeb76c
+A(task-wt) exit=0
+B(main) exit=0
+C(goal-wt) exit=0
+A(task-wt) {
+ "verdict": "pass",
+ "authoritative": {
+  "root": "/data/home/yale/work/quay",
+  "goals": 462,
+  "bytes": 307717556,
+  "live": 307717556,
+  "cutoff": 307717556,
+  "lastEvent": "2026-12-27T06:21:27.767Z"
+ },
+ "cwd": {
+  "root": "/data/home/yale/work/quay-worktrees/gap-goal927-ac1069-closure-criterion-unrunnable-and-root-blind",
+  "goals": 462,
+  "bytes": null,
+  "live": null,
+  "lastEvent": null
+ },
+ "sampling": {
+  "cutoff": 307717556,
+  "scannedBackTo": 303523252,
+  "events": 10713
+ }
+}
+B(main) {
+ "verdict": "pass",
+ "authoritative": {
+  "root": "/data/home/yale/work/quay",
+  "goals": 462,
+  "bytes": 307717556,
+  "live": 307717556,
+  "cutoff": 307717556,
+  "lastEvent": "2026-12-27T06:21:27.767Z"
+ },
+ "cwd": {
+  "root": "/data/home/yale/work/quay",
+  "goals": 462,
+  "bytes": 307717556,
+  "live": 307717556,
+  "lastEvent": "2026-12-27T06:21:27.767Z"
+ },
+ "sampling": {
+  "cutoff": 307717556,
+  "scannedBackTo": 303523252,
+  "events": 10713
+ }
+}
+C(goal-wt) {
+ "verdict": "pass",
+ "authoritative": {
+  "root": "/data/home/yale/work/quay",
+  "goals": 462,
+  "bytes": 307717556,
+  "live": 307717556,
+  "cutoff": 307717556,
+  "lastEvent": "2026-12-27T06:21:27.767Z"
+ },
+ "cwd": {
+  "root": "/data/home/yale/work/quay-worktrees/goal-GOAL-927",
+  "goals": 462,
+  "bytes": 306337927,
+  "live": 306337927,
+  "lastEvent": "2026-12-27T00:27:23.575Z"
+ },
+ "sampling": {
+  "cutoff": 307717556,
+  "scannedBackTo": 303523252,
+  "events": 10713
+ }
+}
+```
+
+```
+A task worktree  authoritative: root=/data/home/yale/work/quay goals=462 ledgerBytes=307717556 lastEvent=2026-12-27T06:21:27.767Z scannedBackTo=303523252
+B main checkout   authoritative: root=/data/home/yale/work/quay goals=462 ledgerBytes=307717556 lastEvent=2026-12-27T06:21:27.767Z scannedBackTo=303523252
+C goal criterion worktree:
+  authoritative: root=/data/home/yale/work/quay goals=462 ledgerBytes=307717556 lastEvent=2026-12-27T06:21:27.767Z
+  cwd (the COPY the gate evaluates in, distinguishable): root=/data/home/yale/work/quay-worktrees/goal-GOAL-927 goals=462 ledgerBytes=306337927 lastEvent=2026-12-27T00:27:23.575Z
+```
+
+The three authoritative readings are identical at the same cutoff; the goal worktree's own copy is a lagging
+snapshot (smaller ledger, older last event, different root path) ⇒ the roots are distinguishable, and the
+comparison is reproducible on the printed cutoff (⛔ no snapshot was fabricated; a live fstat size would
+drift, which is why `size` IS the sampled cutoff and `liveSize` is reported beside it).
+
+```
+$ grep -nE '/data/home/yale|/home/yale' scripts/analysis/goal927-exit-closure.mjs   → 0 matches
+$ (cd /tmp/ac1069-nogit && node …/goal927-exit-closure.mjs)                          → exit 3
+  NOT-EVALUATED: the authoritative data root cannot be derived from cwd /tmp/ac1069-nogit: `git rev-parse --git-common-dir` names no main checkout carrying goals/ (a non-git or bare cwd has no canonical store to read, and a guess would be some OTHER tree's ledger)
+```
+
+### AC3 — three states and all eight prefixes, each arm measured
+
+  - exit 0 · AC3 exit0 positive arm (5 achieved with bound passes)
+  - exit 1 · AC3 exit1 eight prefixes
+    `UNMET: 8 of 8 exit-condition AC(s) not achieved by a real criterion run: missing:AC-2001 | wrong-goal:AC-2002:GOAL-999 | not-in-scope:AC-2003:draft | missing-activation-timestamp:AC-2004 | not-achieved:AC-2005:active | no-criterion-pass:AC-2006 | unbound-identity:AC-2007:2026-01-03T00:00:00.000Z | pass-predates-activation:AC-2008:2026-01-01T12:00:00.000Z<2026-01-02T00:00:00.000Z`
+  - exit 3 · AC3 exit3 store absent
+    `NOT-EVALUATED: the goal store /tmp/ac1069-arms-n8XhQD/no-store/absent-goals is absent or unreadable, so no AC record can be judged (ENOENT: no such file or directory, scandir '/tmp/ac1069-arms-n8XhQD/no-store/absent-goals')`
+  - exit 3 · AC3 exit3 GOAL-927 has no exit-conditions section
+    `NOT-EVALUATED: GOAL-927 has no exit-conditions section ('## 退出条件' / '## Exit conditions'), so no AC id is named`
+  - exit 3 · AC3 exit3 exit section names no AC id
+    `NOT-EVALUATED: GOAL-927's exit-conditions section names no AC id`
+  - exit 3 · AC3 exit3 ledger unreadable
+    `NOT-EVALUATED: the gate ledger /tmp/ac1069-arms-n8XhQD/no-ledger/absent.jsonl is unreadable (ENOENT: no such file or directory, stat '/tmp/ac1069-arms-n8XhQD/no-ledger/absent.jsonl')`
+  - exit 3 · AC3 exit3 ledger has no named pass at all
+    `NOT-EVALUATED: the ledger holds no 'gate=goal' pass event for ANY AC named in GOAL-927's exit conditions (scanned 1 event(s) back to byte 0)`
+  - exit 1 · AC4(a) direct-store achieved with no post-activation pass
+    `UNMET: 1 of 2 exit-condition AC(s) not achieved by a real criterion run: no-criterion-pass:AC-2401`
+  - exit 1 · AC4(b) stale pass (before activatedAt)
+    `UNMET: 1 of 1 exit-condition AC(s) not achieved by a real criterion run: pass-predates-activation:AC-2403:2026-01-01T00:00:00.000Z<2026-01-02T00:00:00.000Z`
+  - exit 1 · AC4(b) pass timestamp EQUAL to activatedAt
+    `UNMET: 1 of 1 exit-condition AC(s) not achieved by a real criterion run: pass-predates-activation:AC-2404:2026-01-02T00:00:00.000Z<2026-01-02T00:00:00.000Z`
+  - exit 0 · AC4(c) same fixture with all conditions met
+  - exit 3 · AC6(i) window narrower than the pending proof (250 B)
+    `NOT-EVALUATED: ledger coverage insufficient (window-exhausted): scanned back to byte 422 of 672, window start 422, no coverage proof for AC-2301, AC-2302; a partial window cannot prove a pass is absent, so this is NOT-EVALUATED rather than no-criterion-pass`
+  - exit 1 · AC6(ii) same fixture, window opened
+    `UNMET: 1 of 3 exit-condition AC(s) not achieved by a real criterion run: pass-predates-activation:AC-2301:2025-12-31T00:00:00.000Z<2026-01-01T00:00:00.000Z`
+
+### AC4 — the substitution paths are refused BY NAME (negative controls, and they can go green)
+
+```
+(a) direct store write: an AC left status=achieved with NO post-activation pass
+    → exit 1 · no-criterion-pass:AC-2401     (a done subtask / merged branch is not evidence here)
+(b) stale pass: pass.timestamp < activatedAt
+    → exit 1 · pass-predates-activation:AC-2403:2026-01-01T00:00:00.000Z<2026-01-02T00:00:00.000Z
+    equal timestamp: pass.timestamp == activatedAt
+    → exit 1 · pass-predates-activation:AC-2404:2026-01-02T00:00:00.000Z<2026-01-02T00:00:00.000Z
+(c) the same fixture with all conditions met → exit 0
+```
+
+### AC5 — read-only, byte-identically
+
+```
+criterion run (sh -c, task worktree)          exit 0
+git for-each-ref      before/after            cmp -s exit 0 · sha256 971e7cef88d1f5e76c1d4446d0fe22d7f202b5cdaabe79ffd648548dd862ae8c (both, 305 refs)
+git status --porcelain before/after           cmp -s exit 0 · sha256 8a49f1dd96d8faef34a306c8be6f040512761aad9ff46fd7a9cacc4836bb6b49 (both, 1 pre-existing untracked verify-state line)
+```
+
+`grep -cE 'writeFile|appendFile|unlink|rename|mkdir|copyFile' scripts/analysis/goal927-exit-closure.mjs` = 0.
+The suite's fixture arm additionally re-hashes every fixture byte before/after a run (identical).
+
+### AC6 — a window that cannot prove absence is NOT-EVALUATED, never `no-criterion-pass`
+
+```
+(i)  --window-bytes 250 on the window fixture  → exit 3
+     NOT-EVALUATED: ledger coverage insufficient (window-exhausted): scanned back to byte 422 of 672, window start 422, no coverage proof for AC-2301, AC-2302; a partial window cannot prove a pass is absent, so this is NOT-EVALUATED rather than no-criterion-pass
+(ii) --window-bytes 1000000, same fixture      → exit 1 (the REAL verdict)
+     UNMET: 1 of 3 exit-condition AC(s) not achieved by a real criterion run: pass-predates-activation:AC-2301:2025-12-31T00:00:00.000Z<2026-01-01T00:00:00.000Z
+```
+
+Scale of the hazard this closes: the main ledger at this round's sampling point is **307717556 bytes**
+(2026-12-26 reading 302,760,634 B); the old criterion read only `min(size, 8 MiB)` — a fixed tail ≈33 h of events
+with NO lower bound, so a pass that rolled out of it was indistinguishable from never having happened.
+
+### AC7 — a real gate reading in the ledger (generated by the existing gate machinery)
+
+```
+$ node …/packages/quay/bin/quay.js goal gate AC-1069 --root /data/home/yale/work/quay   → exit 0
+{"id":"dcf4521a-83b7-43c1-9bcf-98462e84ed25","item_id":"AC-1069","pipeline_id":"AC-1069","gate":"goal","actor":"goal-cli","verdict":"pass","timestamp":"2026-12-27T06:23:17.535Z","payload":{"reason":"acceptance passed (exit 0)","durationMs":86.68830000000025,"evaluationRoot":"/data/home/yale/work/quay-worktrees/goal-GOAL-927","treeSha":"de6fdb04fe10dcb6ddc24ce49631d25d97f74c32"}}
+```
+
+verdict=`pass` · reason `acceptance passed (exit 0)` (no `Syntax error`) · treeSha `de6fdb04fe10dcb6ddc24ce49631d25d97f74c32` matches `^[0-9a-f]{40}$` ·
+evaluationRoot = the goal criterion worktree the gate actually ran in. The event was appended by the existing
+gate, not written by hand. The entry point for this probe reads the criterion from the `goal` store; for the
+criterion worktree to have the meter, its committed bytes (sha256 `bddd38b9de31ed0b1d3d55aa1ad067b9a0ff38d3f1ae9f1eed1321dcabbeb76c`) were staged there as an
+untracked file (the same phenomenon AC-1068's task recorded for ignored build artifacts). After fan-in the file
+is tracked on `goal/GOAL-927`; the probe changes no ref, no record and no branch.
+
+### AC8 — the task touched only its declared paths
+
+```
+task's own commits: 5f68b91a4 (criterion), e74dc0b35 (test cleanup), 2562b41c1 (latest-pass), cc35002dd (sampled bytes)
+union of changed files (git show --name-only 5f68b91a4 e74dc0b35 2562b41c1 cc35002dd | sort -u) = 3:
+  scripts/analysis/goal927-exit-closure.mjs
+  plugin/test/goal927-exit-closure-criterion.test.mjs
+  goals/AC-1069-goal-927-…-与分支合并不能替.md
+git diff --name-only goal/GOAL-927...5f68b91a4         → the same 3 files (= the task Touches paths)
+git diff --name-only goal/GOAL-927...5f68b91a4 -- goals/ | wc -l    → 1
+git diff -U0 goal/GOAL-927...5f68b91a4 -- goals/ | grep -c expect   → 0
+expect field blob sha256 (goal/GOAL-927 side vs branch side)         → f84a7a41336b7ec6e54f7141f937b9654d52c60fbcb23c3e9762b54fce195d3a (identical)
+```
+
+`goal/GOAL-927...HEAD` after merging `develop` additionally names develop's 58-commit backlog — the baseline,
+not this task's delta; the fan-in anti-drift check judges the task's own commits on its two-line base and
+reported 3 actual files, all within Touches. No exit condition, no `expect`, and no other AC record changed.
+
+### AC9 — the meter's own suite is green AND falsifiable
+
+```
+SUITE_EXIT=0
+ℹ tests 11
+ℹ pass 11
+ℹ fail 0
+MUTATED_SUITE_EXIT=1
+ℹ tests 11
+ℹ pass 10
+ℹ fail 1
+✖ equal timestamp — a pass at exactly activatedAt is refused (strictly later is required) (28.00047ms)
+mutation (the strict `>` comparison weakened to `>=`):
+-    } else if (pass.timestamp === null || !(pass.timestamp > act)) {
++    } else if (pass.timestamp === null || !(pass.timestamp >= act)) {
+```
+
+### The chain's own gates in this worktree
+
+```
+registry-bare-filename-scan --check      exit 0
+anti-drift-touches-check (goal/GOAL-927) exit 0   (3 actual file(s), all within 4 declared glob(s))
+scripts/test.sh --for-task … --allow-thin exit 0   (43 tests · 43 pass · 0 fail)
+  (its first run exited 3 PREBUILT_DIST_MISSING: the merged worktree had no gitignored packages/*/dist.
+   Providioned once as a REAL build step, not inside any test: node packages/quay/scripts/build-dist.mjs
+   && node packages/quay-native/scripts/build-dist.mjs && bash plugin/scripts/sync-vendor.sh --sync-dist → exit 0)
+```
+
+### Dark axis (ADR-007)
+
+- L_D 该轴仍暗,理由:本任务新增的计量器与测试只 import node: 内建模块（零跨包 import、零新依赖），生产依赖图未增一条边、未改任何包边界，故本任务没有可测的 L_D/L_G 结构读数。
+
+### Boundary kept
+
+⛔ No `expect` changed. ⛔ No GOAL-927 exit condition changed. ⛔ No AC-1052..AC-1056 record changed.
+⛔ No AC was declared `achieved` by this task: the only store write here is AC-1069's `criterion` (via the goal
+write surface), and the AC-1069 gate event above is the gate's own reading, recorded as fact (verdict `pass`).
