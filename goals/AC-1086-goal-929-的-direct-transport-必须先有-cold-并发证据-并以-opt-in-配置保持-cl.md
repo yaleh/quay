@@ -1,7 +1,7 @@
 ---
 id: AC-1086
 title: GOAL-929 的 direct transport 必须先有 cold 并发证据，并以 opt-in 配置保持 claude-code 默认
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-929
 criterion: node scripts/analysis/goal929-concurrency-pilot.mjs --check
@@ -21,6 +21,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-27T18:11:53.166Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
