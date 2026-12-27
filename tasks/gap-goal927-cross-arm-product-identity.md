@@ -1,7 +1,7 @@
 ---
 id: gap-goal927-cross-arm-product-identity
 title: GOAL-927 五臂共同产品身份与逐臂执行身份分层绑定
-status: ready
+status: done
 labels:
   - gap
   - defect
