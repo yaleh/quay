@@ -2,7 +2,7 @@
 id: gap-meta-call-ac-1060-parked-unpark-no-unpark-check-ac
 title: AC-1060 的判据没有主体：没有任何 PARKED 任务声明可判定的 unpark 检查——是补一条真实检查，还是把
   no-unpark-check 立为该 AC 的合法终态
-status: needs-human
+status: done
 labels:
   - meta-human-call
   - meta-driver
