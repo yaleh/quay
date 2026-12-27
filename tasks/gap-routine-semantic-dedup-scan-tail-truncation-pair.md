@@ -48,6 +48,10 @@ extract
 ## Touches
 - `plugin/scripts/open-semantic-discovery-routine.ts`
 - `plugin/scripts/report-model-host.ts`
+- `plugin/scripts/stream-text-lib.ts`
+- `plugin/scripts/capability-catalog-declarations.json`
+- `plugin/scripts/scan-scope-declarations.json`
+- `plugin/test/gap-routine-semantic-dedup-scan-tail-truncation-pair.test.mjs`
 - `tasks/gap-routine-semantic-dedup-scan-tail-truncation-pair.md`
 
 ## Blocker
