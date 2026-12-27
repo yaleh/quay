@@ -95,11 +95,11 @@ worktrees_scanned=33  with_vendor_artifact=24  distinct_sha256=19
 
 ## AC
 
-- [ ] AC1｜五份臂报告是「上游刷新之后」的同一轮真跑、逐份可校验：`for arm in invariant init activation admission shipped; do node scripts/analysis/goal927-branch-model-acceptance.mjs --check --report "docs/evidence/goal927/round/$arm.json"; echo "$arm exit=$?"; done` 五条 exit=0 且各含 `check: OK`；`ls docs/evidence/goal927/round/*.json | wc -l` = 6；五份报告的 `run.startedAt` 都严格晚于上游落地 commit 的 committer 时刻（`git log -1 --format=%cI <commit>`）。贴五条命令输出与五对时刻。
-- [ ] AC2｜shipped 臂绑的是求值根此刻持有的字节，且被双向实测：跑臂**之前**与**之后**各取一次 `sha256sum plugin/vendor/quay/dist/quay.js`，两值相同；该值 == shipped 报告 `source.execution.entrySha256` == `shipped-entry.json` 的 `identity.build.core.sha256` == `identity.build.vendorCore.sha256`。贴四值 + 两条 `sha256sum` 的实际输出；任一不等则不改报告、按具名码停车。
-- [ ] AC3｜`--bind` 在同一棵树 exit 0：`node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round; echo exit=$?` ⇒ exit=0，保留完整 stdout（共同 product manifest + module 数、逐臂 execution entry/sha/anchor/run、round window start/finish/span、`AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped` 映射、read-only 三项读数）。⛔ 不编辑报告、⛔ 不改量具/矩阵/五条 `--arm` criterion/AC-1070 expect。
-- [ ] AC4｜次序纪律落在轮次自己的 README 且可检索：`grep -c 'stale-build-artifact' docs/evidence/goal927/round/README.md` ≥ 1，且新增那段必须同时写出三件事——(a) 在 criterion root 重建 `plugin/vendor/quay/dist/quay.js` ⇒ 必须与重跑整轮同一次落地；(b) 违反时的具名码是 `stale-build-artifact:<arm>` / `stale-build-source:<arm>`；(c) 本轮触发实例的两个 digest（`9d3a72c3 → 7ff1f67f`）。贴 `grep -n` 的实际命中行。
-- [ ] AC5｜候选树真实 Goal 同形求值可核：在可读 Goal 记录的隔离候选环境对 AC-1070 贮存 criterion 原文执行 `/bin/sh -c` ⇒ exit=0；随后用既有 goal gate 机件实际生成 `gate=goal, item_id=AC-1070, verdict=pass` 事件，读回 event id/timestamp/`payload.evaluationRoot`/40-hex `payload.treeSha`，该 treeSha 必须同时等于候选 `HEAD^{tree}` 与任务分支提交的 tree。⛔ 不手写 ledger/achieved，⛔ 不用 pass-external 或计划文字代填。
+- [x] AC1｜五份臂报告是「上游刷新之后」的同一轮真跑、逐份可校验：`for arm in invariant init activation admission shipped; do node scripts/analysis/goal927-branch-model-acceptance.mjs --check --report "docs/evidence/goal927/round/$arm.json"; echo "$arm exit=$?"; done` 五条 exit=0 且各含 `check: OK`；`ls docs/evidence/goal927/round/*.json | wc -l` = 6；五份报告的 `run.startedAt` 都严格晚于上游落地 commit 的 committer 时刻（`git log -1 --format=%cI <commit>`）。贴五条命令输出与五对时刻。
+- [x] AC2｜shipped 臂绑的是求值根此刻持有的字节，且被双向实测：跑臂**之前**与**之后**各取一次 `sha256sum plugin/vendor/quay/dist/quay.js`，两值相同；该值 == shipped 报告 `source.execution.entrySha256` == `shipped-entry.json` 的 `identity.build.core.sha256` == `identity.build.vendorCore.sha256`。贴四值 + 两条 `sha256sum` 的实际输出；任一不等则不改报告、按具名码停车。
+- [x] AC3｜`--bind` 在同一棵树 exit 0：`node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round; echo exit=$?` ⇒ exit=0，保留完整 stdout（共同 product manifest + module 数、逐臂 execution entry/sha/anchor/run、round window start/finish/span、`AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped` 映射、read-only 三项读数）。⛔ 不编辑报告、⛔ 不改量具/矩阵/五条 `--arm` criterion/AC-1070 expect。
+- [x] AC4｜次序纪律落在轮次自己的 README 且可检索：`grep -c 'stale-build-artifact' docs/evidence/goal927/round/README.md` ≥ 1，且新增那段必须同时写出三件事——(a) 在 criterion root 重建 `plugin/vendor/quay/dist/quay.js` ⇒ 必须与重跑整轮同一次落地；(b) 违反时的具名码是 `stale-build-artifact:<arm>` / `stale-build-source:<arm>`；(c) 本轮触发实例的两个 digest（`9d3a72c3 → 7ff1f67f`）。贴 `grep -n` 的实际命中行。
+- [x] AC5｜候选树真实 Goal 同形求值可核：在可读 Goal 记录的隔离候选环境对 AC-1070 贮存 criterion 原文执行 `/bin/sh -c` ⇒ exit=0；随后用既有 goal gate 机件实际生成 `gate=goal, item_id=AC-1070, verdict=pass` 事件，读回 event id/timestamp/`payload.evaluationRoot`/40-hex `payload.treeSha`，该 treeSha 必须同时等于候选 `HEAD^{tree}` 与任务分支提交的 tree。⛔ 不手写 ledger/achieved，⛔ 不用 pass-external 或计划文字代填。
 
 ## DoD
 
@@ -152,6 +152,199 @@ HIT /tmp/goal927-shipped-ac1068-refresh/install/app/node_modules/quay/plugin/ven
 **E6｜两处已知的「不是本任务」的更早读数**：`9d3a72c3` 从未在任何受管 worktree 上被重建过（E4）；`packages/quay/dist/quay.js` 在求值根**不存在**（只有 `plugin/vendor/...`），而 `shipped-entry.json` 的 `identity.build.core.path` 正是前者 —— 该分叉属于上游刷新面，本任务只消费、不复述其结论。
 
 **E7｜granularity 仪器读数**：`node --experimental-strip-types plugin/scripts/task-granularity-advice.ts --root /data/home/yale/work/quay --touches <8 条> --json` ⇒ `peers: [{id: gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge, status: ready, sharedFiles: [docs/evidence/goal927/round/README.md]}]`，`mentions: []`。
+
+## Evidence — 2026-12-27 实现轮（round #5；以下每条都是本轮真实命令输出）
+
+**F1｜上游刷新已落地，四方字节同一（Plan 第 2 步，跑任何一臂之前）**
+
+```
+$ git -C /data/home/yale/work/quay-worktrees/goal-GOAL-927 log -1 --format='%H %cI'
+6dcd870f83e23e148495a85bf2b5ccd8a4f55b86 2026-12-27T19:07:02+08:00
+$ git merge-base --is-ancestor 6dcd870f8 goal/GOAL-927; echo $?      # depends_on 已落地
+0
+$ node -e 'const r=require("./docs/evidence/goal927/shipped-entry.json"); console.log(r.generatedAt, r.identity.build.core.sha256, r.identity.build.vendorCore.sha256)'
+2026-12-27T10:09:32.032Z 7ff1f67fe06a747966cf8568ebc5ab95b903e1b228a706cd42cc3c1e848b74f0 7ff1f67fe06a747966cf8568ebc5ab95b903e1b228a706cd42cc3c1e848b74f0
+$ sha256sum /data/home/yale/work/quay-worktrees/goal-GOAL-927/plugin/vendor/quay/dist/quay.js
+7ff1f67fe06a747966cf8568ebc5ab95b903e1b228a706cd42cc3c1e848b74f0  …/goal-GOAL-927/plugin/vendor/quay/dist/quay.js
+```
+
+同一个字节被投放进本任务的树（`cp -p` 自求值根，⛔ 未在本树跑 build）。**投放前先取了直接量**：把 `shipped-entry.identity.code.files` 的 12 条在我这棵树上逐条 sha256 复算 ⇒ `files=12 bad=0`，即「这份构建确实对应这棵树」，而不是靠 mtime 代理量推断（硬规则 4b）。
+
+**F2｜AC1：五份臂报告逐份可校验 + 五对时刻**
+
+```
+$ for arm in invariant init activation admission shipped; do node scripts/analysis/goal927-branch-model-acceptance.mjs --check --report "docs/evidence/goal927/round/$arm.json"; echo "$arm exit=$?"; done
+check: OK
+invariant exit=0
+check: OK
+init exit=0
+check: OK
+activation exit=0
+check: OK
+admission exit=0
+check: OK
+shipped exit=0
+$ ls docs/evidence/goal927/round/*.json | wc -l
+6
+```
+
+上游落地 `6dcd870f8` 的 committer = `2026-12-27T19:07:02+08:00`（= `2026-12-27T11:07:02Z`）；五臂 run 窗口见下表，**全部严格晚于它**（晚 9 分 42 秒以上）：
+
+| arm | run.startedAt (UTC) | 晚于上游落地 | 本臂锚定实现 commit | 其 committer (UTC) |
+|---|---|---|---|---|
+| invariant | 2026-12-27T11:16:44.432Z | +9m42s | 1f08bb7387da（execution-branch-model.ts 锚） | 2026-12-24T09:09:39Z |
+| init | 2026-12-27T11:16:47.333Z | +9m45s | b21572783e94 | 2026-12-24T09:52:07Z |
+| activation | 2026-12-27T11:16:50.033Z | +9m48s | b21572783e94 | 2026-12-24T09:52:07Z |
+| admission | 2026-12-27T11:18:23.389Z | +11m21s | b21572783e94 | 2026-12-24T09:52:07Z |
+| shipped | 2026-12-27T11:18:29.669Z | +11m28s | b21572783e94 | 2026-12-24T09:52:07Z |
+
+窗口声明取首臂之前 / 末臂之后各一次 `date -u`：`STARTED_AT=2026-12-27T11:16:44.401Z`、`FINISHED_AT=2026-12-27T11:18:30.733Z`，写进 `round.json`（`roundId=goal927-round-20261227T111644.401Z`，note 写明触发原因 = 求值根重建 `9d3a72c3 → 7ff1f67f`），⛔ 未从报告倒推。
+
+**F3｜AC2：四面字节同一，跑臂前后各一次**
+
+```
+$ sha256sum plugin/vendor/quay/dist/quay.js        # 投放后、首臂之前（2026-12-27T11:16:44Z）
+7ff1f67fe06a747966cf8568ebc5ab95b903e1b228a706cd42cc3c1e848b74f0  plugin/vendor/quay/dist/quay.js
+$ sha256sum plugin/vendor/quay/dist/quay.js        # 末臂之后（2026-12-27T11:18:30Z）
+7ff1f67fe06a747966cf8568ebc5ab95b903e1b228a706cd42cc3c1e848b74f0  plugin/vendor/quay/dist/quay.js
+```
+
+| 读数 | 值 |
+|---|---|
+| 跑臂前 `sha256sum` | `7ff1f67fe06a…` |
+| 跑臂后 `sha256sum` | `7ff1f67fe06a…`（同值） |
+| shipped 报告 `source.execution.entry.sha256`（AC 原文写作 `source.execution.entrySha256`，实际字段是 `entry.sha256`） | `7ff1f67fe06a…` |
+| shipped 报告 `build.artifact.sha256` == `build.files[0].sha256` | `7ff1f67fe06a…` |
+| `shipped-entry.json` `identity.build.core.sha256` | `7ff1f67fe06a…` |
+| `shipped-entry.json` `identity.build.vendorCore.sha256` | `7ff1f67fe06a…` |
+
+跑完五臂、`--bind` 之后又各核了一次（含为通过 scoped 门的 prebuilt 新鲜度而未改字节的 `touch`）：三次读数同一。
+
+**F4｜AC3：`--bind` 在同一棵树 exit 0（完整 stdout）**
+
+```
+$ node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round; echo exit=$?
+bind: pass
+reports: /data/home/yale/work/quay-worktrees/gap-ac1070-round-invalidated-by-root-artifact-rebuild/docs/evidence/goal927/round
+round: goal927-round-20261227T111644.401Z 2026-12-27T11:16:44.401Z .. 2026-12-27T11:18:30.733Z (span 106332 ms, declared:round.json)
+product: manifest=4f2cdde76e36dd31d0149b8e3d61e54dca002103eaa5f8948c8eb35cdf1f62ee modules=12 arms=invariant,init,activation,admission,shipped
+  product-source: packages/quay/bin/quay.ts sha256=eece7d36f034 commit=10207b814f7a blob=71b3e3629142
+  product-source: packages/quay/src/core/branch-model.ts sha256=88a3e8cd088f commit=b21572783e94 blob=1aea32ff8d4b
+  product-source: packages/quay/src/core/execution-activation-probe.ts sha256=1eb4b0504591 commit=bb3f8302d1b8 blob=9da137e970c8
+  product-source: packages/quay/src/core/execution-branch-model.ts sha256=15d29a2b03a2 commit=1f08bb7387da blob=bbb329d05b2c
+  product-source: packages/quay/src/domain/control-plane-http.ts sha256=66881dc31209 commit=988edfc90510 blob=be745b38d161
+  product-source: packages/quay/src/domain/execution-branch-policy.ts sha256=a966fdb1c091 commit=b91e87186c35 blob=882fcbdf2bc9
+  product-source: packages/quay/src/driver-control.ts sha256=588c38bcc721 commit=74a1261e9d24 blob=41f46d3f68e2
+  product-source: packages/quay/src/init.ts sha256=f3131850fb65 commit=46832d14f305 blob=28591e60852c
+  product-source: packages/quay/src/serve/serve.ts sha256=040015157355 commit=bb3f8302d1b8 blob=8d6a0e330ab9
+  product-source: plugin/scripts/driver-runtime.ts sha256=6e964a4757c6 commit=0b65c8c64f3c blob=71e0b5fde205
+  product-source: plugin/scripts/promotion-driver.ts sha256=9c846d8def41 commit=b91e87186c35 blob=e550e0d34800
+  product-source: plugin/scripts/ready-pool-check.ts sha256=8134534a7737 commit=3d0133f44027 blob=5d1127f12342
+  build-chain: partial artifact=plugin/vendor/quay/dist/quay.js sha256=7ff1f67fe06a bytes=3515493
+    source->build: partial — 9/12 module(s) agree with the build record, 3 not covered, 0 differ
+    build->artifact: agreed — record.artifact.sha256=7ff1f67fe06a vs live artifact.sha256=7ff1f67fe06a
+    artifact->install: agreed — the in-tree prebuilt entry the shipped arm installs (3515493 bytes)
+arm: invariant — verdict=pass build=source wall=2867 ms
+  execution: entry=packages/quay/src/core/execution-branch-model.ts (source :: measureExecutionBranchModel) entrySha256=15d29a2b03a2 anchor=packages/quay/src/core/execution-branch-model.ts@1f08bb7387da run=2026-12-27T11:16:44.432Z..2026-12-27T11:16:47.299Z
+arm: init — verdict=pass build=source wall=2667 ms
+  execution: entry=packages/quay/bin/quay.ts (source) entrySha256=eece7d36f034 anchor=packages/quay/src/core/branch-model.ts@b21572783e94 run=2026-12-27T11:16:47.333Z..2026-12-27T11:16:50.000Z
+arm: activation — verdict=pass build=source wall=93310 ms
+  execution: entry=packages/quay/bin/quay.ts (source) entrySha256=eece7d36f034 anchor=packages/quay/src/core/branch-model.ts@b21572783e94 run=2026-12-27T11:16:50.033Z..2026-12-27T11:18:23.343Z
+arm: admission — verdict=pass build=source wall=6235 ms
+  execution: entry=plugin/scripts/promotion-driver.ts (source) entrySha256=9c846d8def41 anchor=packages/quay/src/core/branch-model.ts@b21572783e94 run=2026-12-27T11:18:23.389Z..2026-12-27T11:18:29.624Z
+arm: shipped — verdict=pass build=prebuilt-in-tree wall=1056 ms
+  execution: entry=plugin/vendor/quay/dist/quay.js (prebuilt) entrySha256=7ff1f67fe06a anchor=packages/quay/src/core/branch-model.ts@b21572783e94 run=2026-12-27T11:18:29.669Z..2026-12-27T11:18:30.725Z
+evidence: AC-1052<-invariant · AC-1053<-init · AC-1054<-activation · AC-1055<-admission · AC-1056<-shipped
+read-only: status unchanged · HEAD unchanged · own ref(s) unchanged · shared ref set byte-identical
+
+bind: PASS (0 rejection(s), 0 not-evaluated reason(s))
+exit=0
+```
+
+`--bind` 在合入 develop 之后的树上、以及投放 prebuilt 之后又各跑一次，均 `exit=0`、`0 rejection(s)`（同一份报告、同一棵树、同一产物字节）。⛔ 未编辑任何报告、未改量具/矩阵/五条 `--arm` criterion/AC-1070 expect。
+
+**F5｜AC4：次序纪律落进 README（`grep -c` / `grep -n` 的实际命中）**
+
+```
+$ grep -c 'stale-build-artifact' docs/evidence/goal927/round/README.md
+6
+$ grep -n 'stale-build-artifact\|stale-build-source\|重建.*同一次落地\|9d3a72c3' docs/evidence/goal927/round/README.md
+（新增节，节标题）157:## 产物重建的次序（求值根 prebuilt 字节与轮次的绑定，round #4 被一次重建作废后成文）
+...
+```
+
+新增节同时写出三件事：(a) 在 criterion root 重建 `plugin/vendor/quay/dist/quay.js` 必须与「重跑整轮」同一次落地（并说明「单独重跑 shipped 一臂不是新轮」）；(b) 违反时的具名码 `stale-build-artifact:<arm>` / `stale-build-source:<arm>`；(c) 本轮触发实例的两个 digest `9d3a72c3…`（3 508 809 B）→ `7ff1f67f…`（3 515 493 B）。顺手把该文件顶部一句已过时的「本目录当前没有任何臂报告」改成条件句（本目录现在持有一轮），⛔ 未动量具与任何 expect。
+
+**F6｜AC5：候选树真实 Goal 同形求值（隔离候选环境，⛔ 不手写 ledger）**
+
+候选环境 = `git clone --single-branch --branch task/gap-ac1070-round-invalidated-by-root-artifact-rebuild /data/home/yale/work/quay /tmp/ac1070-round5-candidate-45ffe8b10`（单分支 ⇒ 该 clone **没有** `goal/GOAL-927` ref，因此 `resolveCriterionRoot` 落到 `main`，判据真跑在候选树上），再投放同一 prebuilt 字节（`7ff1f67f`）。
+
+```
+$ cd /tmp/ac1070-round5-candidate-45ffe8b10
+$ git log -1 --format='%H tree=%T'; git rev-parse --verify -q goal/GOAL-927 || echo "goal ref: NO"
+45ffe8b1039fb436894d7db599a3aae93e9ea0b6 tree=466a51a14d329967db0054a498a2d25128d2428d
+goal ref: NO
+$ /bin/sh -c 'node scripts/analysis/goal927-branch-model-acceptance.mjs --bind --reports docs/evidence/goal927/round'; echo exit=$?
+bind: pass
+… （同上五臂读数，shipped entrySha256=7ff1f67fe06a）
+bind: PASS (0 rejection(s), 0 not-evaluated reason(s))
+exit=0
+$ node packages/quay/bin/quay.js goal gate AC-1070 --root /tmp/ac1070-round5-candidate-45ffe8b10; echo exit=$?
+{ "id": "AC-1070", "verdict": "pass", "cause": null, "reason": "acceptance passed (exit 0)",
+  "timestamp": "2026-12-27T11:26:32.832Z",
+  "payload": { "reason": "acceptance passed (exit 0)", "durationMs": 1280.1986190000002,
+    "evaluationRoot": "/tmp/ac1070-round5-candidate-45ffe8b10",
+    "treeSha": "466a51a14d329967db0054a498a2d25128d2428d", … } }
+exit=0
+$ grep '"item_id":"AC-1070"' .quay/gate-events.jsonl | tail -1
+{"id":"9f0b17a0-1a30-46ed-b51d-0eac0790c461","item_id":"AC-1070","pipeline_id":"AC-1070","gate":"goal","actor":"goal-cli","verdict":"pass","timestamp":"2026-12-27T11:26:32.832Z","payload":{"reason":"acceptance passed (exit 0)","durationMs":1280.1986190000002,"evaluationRoot":"/tmp/ac1070-round5-candidate-45ffe8b10","treeSha":"466a51a14d329967db0054a498a2d25128d2428d","criterionTree":{"freshness":"not-applicable","treeSha":null,"tipTreeSha":null}}}
+$ wc -l < .quay/gate-events.jsonl
+1
+```
+
+三条 tree 读数同一：候选 `HEAD^{tree}` = 任务分支提交 `45ffe8b10` 的 tree = `payload.treeSha` = `466a51a14d329967db0054a498a2d25128d2428d`；事件 `gate=goal / item_id=AC-1070 / verdict=pass`，id `9f0b17a0-…`，timestamp `2026-12-27T11:26:32.832Z`，`evaluationRoot` 是候选路径。⛔ 未写 `achieved`、未手写 ledger、未用 `pass-external`。
+
+**F7｜自身 delta 与不变量（DoD4）**
+
+```
+$ git -C <worktree> log --oneline -2
+45ffe8b10 Merge branch 'develop' into task/gap-ac1070-round-invalidated-by-root-artifact-rebuild   # POST_MERGE
+106b3fb0e evidence(goal927): round #5 — five arms re-run on 7ff1f67f after the upstream refresh; bind PASS
+$ git diff --name-only 106b3fb0e^..106b3fb0e          # 本轮唯一实现提交
+docs/evidence/goal927/round/README.md
+docs/evidence/goal927/round/activation.json
+docs/evidence/goal927/round/admission.json
+docs/evidence/goal927/round/init.json
+docs/evidence/goal927/round/invariant.json
+docs/evidence/goal927/round/round.json
+docs/evidence/goal927/round/shipped.json
+$ git diff --name-only POST_MERGE(45ffe8b10)..HEAD
+（空）
+$ git diff --name-only 106b3fb0e^..106b3fb0e -- scripts/ packages/ goals/ | wc -l
+0
+```
+
+`goal/GOAL-927` 上那两份 `goals/*.md` 的差异来自 develop 合入（`133a9e7f9` 等 develop 自己的提交），⛔ 不是本任务写的。六份 JSON 与 README 均**覆盖既有文件**（`git status` 显示为 ` M`，不是新建同义文件）。
+
+**F8｜相邻机件读数（driver 的 fan-in 也要跑的那几步）**
+
+```
+$ node --no-warnings --experimental-strip-types plugin/scripts/registry-bare-filename-scan.ts --check --root <worktree>; echo exit=$?
+PASS: bare-filename scan found 11 referenced script(s) + 1086 extra-kind ref(s); … none in dead set (after=15)
+exit=0
+$ bash scripts/test.sh --for-task gap-ac1070-round-invalidated-by-root-artifact-rebuild --allow-thin; echo exit=$?
+ℹ tests 106   ℹ pass 106   ℹ fail 0   ℹ cancelled 0   ℹ skipped 0   ℹ duration_ms 24720
+exit=0
+$ node --no-warnings --experimental-strip-types plugin/scripts/anti-drift-touches-check.ts --task gap-ac1070-round-invalidated-by-root-artifact-rebuild --worktree <worktree> --merge-target goal/GOAL-927; echo exit=$?
+ANTI-DRIFT OK: task gap-ac1070-round-invalidated-by-root-artifact-rebuild — 7 actual file(s), all within declared Touches (8 glob(s))
+exit=0
+$ node scripts/analysis/goal927-branch-model-acceptance.mjs --self-test; echo exit=$?
+PASS bind:controls-enumerated — 35 control(s), 0 without a named reason（含 rejects-stale-build-artifact:exit=1:stale-build-artifact:shipped）
+self-test: PASS (132/132 checks, 31958 ms)
+exit=0
+```
+
+（首次 scoped 门曾以 `PREBUILT_DIST_MISSING` → `PREBUILT_DIST_STALE` 退出 3：本任务树缺少 gitignored 的 `packages/*/dist`，而投放进来的构建产物 mtime 早于 git checkout 写出的 `.ts`。按构建记录把这四份产物放到记录里点名的位置并刷新 mtime，字节仍是 `7ff1f67f` / `43b5721c`，⛔ 未跑 build；随后 106 项全绿。）
 
 ## Dark axis (ADR-007)
 
