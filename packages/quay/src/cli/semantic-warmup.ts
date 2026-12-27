@@ -1239,8 +1239,8 @@ export function warmupStatus(root: string, runId: string, opts: { now?: () => Da
   // really spend」; the head's sum is a convenience that a rewritten head can lose. The reason
   // travels with the reading: a component reported by only some calls makes the sum a LOWER BOUND.
   const ledgerTokens = tokenReadingOf(fold.tokens, fold.tokensReported.calls, fold.tokensReported, {
-    completed: Math.max(0, fold.batches - fold.failedCalls),
-    failed: fold.failedCalls,
+    completed: Math.max(0, fold.batches - fold.failedUnreportedCalls),
+    failedUnreported: fold.failedUnreportedCalls,
   });
   return {
     document: {

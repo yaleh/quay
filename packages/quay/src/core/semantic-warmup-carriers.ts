@@ -177,22 +177,23 @@ export function tokenReadingOf(
   tokens: WarmupTokenUsage | null,
   calls: number,
   reported: { inputTokens: number; outputTokens: number; cacheReadInputTokens: number; cacheCreationInputTokens: number },
-  units: { completed: number; failed: number } = { completed: 0, failed: 0 },
+  units: { completed: number; failedUnreported: number } = { completed: 0, failedUnreported: 0 },
 ): WarmupTokenReading {
   if (tokens === null || calls === 0) {
-    return { tokens: null, tokensReason: calls === 0 ? "no model call has completed yet, so there is no token reading" : "no completed call reported a token usage object" };
+    return { tokens: null, tokensReason: calls === 0 ? "no model call has completed yet, so there is no token reading" : "no call reported a token usage object" };
   }
   const gaps: string[] = [];
   for (const field of WARMUP_TOKEN_FIELDS) {
     if (tokens[field] === null) gaps.push(`${field}: no call reported it (⛔ null, not 0)`);
     else if (reported[field] < calls) gaps.push(`${field}: reported by ${reported[field]} of ${calls} call(s) — the sum is a LOWER BOUND`);
   }
-  if (gaps.length === 0 && units.failed === 0) return { tokens, tokensReason: null };
-  // Every token-producing call either completed or failed; a FAILED one still spent tokens, so a
-  // reading built only from the reported calls is not the whole spend. ⛔ Named, never folded in as
-  // if it had been measured — and named even when all four components were reported.
+  if (gaps.length === 0 && units.failedUnreported === 0) return { tokens, tokensReason: null };
+  // A call that FAILED and reported no usage still spent tokens the reading cannot see. ⛔ Named,
+  // never folded in as if it had been measured — and named even when all four components were
+  // reported (a failed call that DID report its usage is already inside the sum, so it is not
+  // counted here: the sentence must stay true of what it describes).
   const notes = [...gaps];
-  if (units.failed > 0) notes.push(`${units.failed} failed call(s) reported no reading, so tokens spent on them are NOT counted`);
+  if (units.failedUnreported > 0) notes.push(`${units.failedUnreported} failed call(s) reported no reading, so tokens spent on them are NOT counted`);
   return { tokens, tokensReason: notes.join("; ") };
 }
 
@@ -341,8 +342,9 @@ export interface WarmupJournalFold {
   /** Where the run's money figure came from (folded with {@link mergePriceSource}), and its unit. */
   priceSource: WarmupPriceSource | null;
   priceUnit: WarmupPriceUnit | null;
-  /** Calls that ended `failed` — they spent tokens too, and the token reading does not count them. */
-  failedCalls: number;
+  /** Calls that ended `failed` AND reported no token usage: they spent tokens the sum cannot see,
+   *  so the reading says so by name. A failed call that DID report its usage is already summed. */
+  failedUnreportedCalls: number;
 }
 
 export function warmupRunDir(root: string, runId: string): string {
@@ -393,7 +395,7 @@ export function foldWarmupJournal(root: string, runId: string): WarmupJournalFol
     transports: [],
     priceSource: null,
     priceUnit: null,
-    failedCalls: 0,
+    failedUnreportedCalls: 0,
   };
   const file = warmupJournalFile(root, runId);
   let raw = "";
@@ -439,7 +441,6 @@ export function foldWarmupJournal(root: string, runId: string): WarmupJournalFol
       // counters alone: ⛔ neither is 「zero tokens」. The reporting COUNTS are what let the reader
       // tell 「the sum is the total」 from 「the sum is a lower bound」.
       fold.tokensReported.calls += 1;
-      if (!rec.ok) fold.failedCalls += 1;
       if (rec.transport && !fold.transports.includes(rec.transport)) {
         fold.transports.push(rec.transport);
         fold.transports.sort();
@@ -449,6 +450,9 @@ export function foldWarmupJournal(root: string, runId: string): WarmupJournalFol
         fold.tokens = addTokenUsage(fold.tokens, tokens);
         for (const field of WARMUP_TOKEN_FIELDS) if (tokens[field] !== null && tokens[field] !== undefined) fold.tokensReported[field] += 1;
       }
+      // A FAILED call that reported nothing spent tokens this reading cannot see (a failed call that
+      // DID report its usage is already in the sum, so it is not counted here).
+      if (!rec.ok && tokens === null) fold.failedUnreportedCalls += 1;
       if (rec.priceSource !== undefined && rec.priceSource !== null) {
         fold.priceSource = mergePriceSource(fold.priceSource, rec.priceSource);
         fold.priceUnit = rec.priceUnit ?? fold.priceUnit;

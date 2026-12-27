@@ -280,7 +280,7 @@ test("A3 NULL WITH A REASON — a silent carrier reads null (⛔ not 0) and a pa
   }
   const silentStatus = warmupStatus(silentRoot, silent.created.runId).document;
   assert.equal(silentStatus.tokens, null, "⛔ 0 tokens and 「no reading」 must not share a shape");
-  assert.equal(silentStatus.tokensReason, "no completed call reported a token usage object", "…and the reason says WHICH fact this is");
+  assert.equal(silentStatus.tokensReason, "no call reported a token usage object", "…and the reason says WHICH fact this is");
   // the falsifier: nothing anywhere turned that silence into a number
   assert.equal(silentStatus.usage.tokens, null);
   assert.notEqual(silentStatus.tokens, 0);
@@ -302,7 +302,7 @@ test("A3 NULL WITH A REASON — a silent carrier reads null (⛔ not 0) and a pa
     { inputTokens: 100, outputTokens: 200, cacheReadInputTokens: 50, cacheCreationInputTokens: null },
     4,
     { inputTokens: 2, outputTokens: 4, cacheReadInputTokens: 1, cacheCreationInputTokens: 0 },
-    { completed: 4, failed: 0 },
+    { completed: 4, failedUnreported: 0 },
   );
   assert.match(lowerBound.tokensReason, /inputTokens: reported by 2 of 4 call\(s\) — the sum is a LOWER BOUND/);
   assert.match(lowerBound.tokensReason, /cacheReadInputTokens: reported by 1 of 4 call\(s\)/);
@@ -311,7 +311,7 @@ test("A3 NULL WITH A REASON — a silent carrier reads null (⛔ not 0) and a pa
   //     is called out rather than folded in as if it had been measured.
   assert.deepEqual(addTokenUsage(null, { inputTokens: null, outputTokens: 7, cacheReadInputTokens: null, cacheCreationInputTokens: null }), { inputTokens: null, outputTokens: 7, cacheReadInputTokens: null, cacheCreationInputTokens: null });
   assert.equal(addTokenUsage(null, null), null);
-  const withFailures = tokenReadingOf({ inputTokens: 10, outputTokens: 20, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 }, 3, { inputTokens: 3, outputTokens: 3, cacheReadInputTokens: 3, cacheCreationInputTokens: 3 }, { completed: 2, failed: 1 });
+  const withFailures = tokenReadingOf({ inputTokens: 10, outputTokens: 20, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 }, 3, { inputTokens: 3, outputTokens: 3, cacheReadInputTokens: 3, cacheCreationInputTokens: 3 }, { completed: 2, failedUnreported: 1 });
   assert.match(withFailures.tokensReason, /1 failed call\(s\) reported no reading/, "a failed call spent tokens the reading cannot see — NAMED");
 });
 
