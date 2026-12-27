@@ -1,7 +1,7 @@
 ---
 id: gap-meta-routinewatchdogms-2
 title: meta-review 轮必须跑得完：扁平 30min caller 看门狗连续 4 轮把整轮 fact 丢掉
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
