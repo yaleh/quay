@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-src-scope-stale-vs-head-god-package-counts
 title: "architecture-analysis: Scope 26b300e9 was generated 2026-12-27T10:22:20Z
   while HEAD 6972f94a is 12:15:09Z, and scopeInfo.staleness.status reads
   'stale'; commit 02f7aecd0 (10:24:22Z"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
