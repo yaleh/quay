@@ -62,6 +62,7 @@ import {
   DEFAULT_EXTRACTION_PROMPT_VARIANT,
   EXTRACTION_PROMPT_SCHEMA,
   CONSERVATIVE_GRANULARITY_PROMPT_VARIANT,
+  CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT,
   promptSchemaForVariant,
   selectExtractionPromptVariant,
   SECTION_EXTRACTION_MIN_CHARS,
@@ -605,6 +606,28 @@ export const CONSERVATIVE_GRANULARITY_PREFIX_LINES: readonly string[] = [
   "- Enumerate named file paths/symbols/fields/methods/metrics/test filenames in `entities`, each exactly as written in the section.",
 ];
 
+/**
+ * The EXTRA instruction `conservative-granularity/v2` adds on top of v1 (task
+ * gap-model-batch-conservative-omission-close). Two lines, and the specification is the measurement:
+ * the GOAL-929 judge's 508 missed reference-grounded entities decompose into 196 ids, 163
+ * prose-named things, 110 symbols and 38 paths, i.e. v1's rule covers the smallest part of the
+ * deficit. The examples are the actual misses (`task list`, `QN-033`, `DIR-026 Reading A`,
+ * `Validation §4`), not invented ones.
+ *
+ * ⛔ Still a USER PREFIX with no system prompt and no open-question appendix, and the v1 lines above
+ * are NOT edited: v1's failing reading must stay attributable to the text that produced it.
+ */
+export const CONSERVATIVE_GRANULARITY_V2_ADDITION_LINES: readonly string[] = [
+  "- Enumerate EVERY name the section writes, verbatim — not only artifacts:",
+  "  ids and qualified ids (`AC5`, `QN-033`, `DIR-026 Reading A`), command phrases (`task list`), gate/phase/metric names, headings.",
+];
+
+/** v2's whole prefix: v1's four lines, byte-identical, then {@link CONSERVATIVE_GRANULARITY_V2_ADDITION_LINES}. */
+export const CONSERVATIVE_GRANULARITY_V2_PREFIX_LINES: readonly string[] = [
+  ...CONSERVATIVE_GRANULARITY_PREFIX_LINES,
+  ...CONSERVATIVE_GRANULARITY_V2_ADDITION_LINES,
+];
+
 /** How a caller selects a prompt variant for one batched call. Absent ⇒ `default`. */
 export interface BatchExtractionPromptOptions {
   /** ⛔ Only `promptVariant` decides the TEXT. The matching cache namespace is
@@ -664,6 +687,10 @@ export function buildBatchExtractionPrompt(
     // The prefix goes immediately after the Rules block's LAST line, i.e. at the end of the rules
     // the item shape refers to — never before them (the entity/claim keys must be defined first).
     lines.push(...CONSERVATIVE_GRANULARITY_PREFIX_LINES);
+  } else if (variant === CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT) {
+    // Same splice point. v2 = v1's lines + its own addition, so the v1 pieces of the text are
+    // literally the same strings (not a re-typed copy that could drift).
+    lines.push(...CONSERVATIVE_GRANULARITY_V2_PREFIX_LINES);
   }
   lines.push("");
   for (let i = 0; i < items.length; i += 1) {
