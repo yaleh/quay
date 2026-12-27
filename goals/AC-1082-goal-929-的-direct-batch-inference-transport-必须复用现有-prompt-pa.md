@@ -2,7 +2,7 @@
 id: AC-1082
 title: GOAL-929 的 direct batch inference transport 必须复用现有
   prompt/parser/逐项校验/重试，并以 Claude Code 为默认 fallback
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-929
 criterion: node --test plugin/test/model-batch-direct-transport.test.mjs
@@ -24,6 +24,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-27T12:57:11.611Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
