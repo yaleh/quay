@@ -201,9 +201,10 @@ loop:
 
 `git check-ignore -v .quay/config.yml` ⇒ `.gitignore:649:/.quay/config.yml` ⇒ 运行时声明，不是 git 交付物。**负控制（本轮实测）**：`--run --root . --out <probe> --no-scale-runs --no-isolation-run --no-production-run` ⇒ exit 1、`evaluated:false`、`warmup.workspaces: []`、`reason` 以 `isolation: …not every coordinated run drained… fair…restart…` 具名逐条；「未声明」在**例程侧**具名为 `none declared — fixtures only`（臂 J）。**诚实说明**：仓根 `.quay/config.yml` 目前**没有** `coldstart_carrier:` 段（`grep -c` = 0），且本轮这对 peer 现在都已排空（archguard 425/425、plantuml-js 18/18）——把这对写进运行时声明会让下一轮 `fairness`/`restart` 读到 peak=0/无剩余工作而**把 AC-994 变红**；持久声明必须在声明时**现场量 eligible** 选 fresh 根（这正是 P4「先量 eligible 再选」的理由）。⛔ 未手写仓根载体、⛔ 不声称仓根已刷新。
 - **DoD4**：判别力两向都有读数 —— AC1 的恒真判官 ⇒ N/N2/N3/N4/O 五臂红；同形合成根（两个只有空 `tasks/` 的目录）修复前 criterion exit 0 `{"workspaces":2,"realRoots":["a","b"]}`，修复后同形输入写出 `generated-fixture` 行 + 具名拒绝 ⇒ criterion exit 1（12-22 已测，本轮 AC4 的 (b)(c) 臂再次复证）。
-- **ADR-007 暗轴记录**：
-  - `- L_D archguard: entities=6274 relations=9297 dependency=4389 composition=804 (scope plugin/scripts @f1459a2130c6)`
-  - `- L_G archguard: cycles=0 (class-scope edge-list, scope plugin/scripts @f1459a2130c6); 该轴仍暗,理由:package-scope 图在本 scope 未评估（tsAnalysis.moduleGraph absent ⇒ evaluated:false，不是「无环」）`
+- **ADR-007 暗轴记录**（2026-12-27 续做轮重录：上一轮把读数包在反引号里，分类器读作 MISSING 而非 RECORDED —— 现在按 `- <axis> <scope>: <key=value>` 的解析形态落盘，读数本身不变、来源仍是 `@f1459a2130c6` 的那次 archguard 扫描）：
+- L_D archguard: entities=6274 relations=9297 dependency=4389 composition=804 (scope plugin/scripts @f1459a2130c6)
+- L_G archguard: cycles=0 (class-scope edge-list, scope plugin/scripts @f1459a2130c6)
+- 该轴仍暗,理由:package-scope 模块图在 plugin/scripts 未评估（tsAnalysis.moduleGraph absent ⇒ evaluated:false，不是「无环」）；本轮该 scope 的 delta 只有 coldstart-carrier-routine.ts 一处 import 改用既有 helper，未新增模块或边类型
 
 ### 历史读数（落点）
 2026-12-20 / 2026-12-22 两轮的全部原始读数（三次真跑的 `TIMEOUT` / `SCHEMA_INVALID` / `CITATION_UNKNOWN` 原文、AC4 的 (a1)(a2) 对照、DoD1 的 ads+flare-ext 重算表、旧 Blocker 的处置理由）**逐字保留**在 `git show develop:tasks/gap-ac1020-coldstart-real-project-roots.md`（本轮改写前的版本，`0bdfce598`）。本轮上面的读数已 supersede 其中「report 臂结构上不可能」的结论。
