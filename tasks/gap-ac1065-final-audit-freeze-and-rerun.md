@@ -19,6 +19,10 @@ goal_ac: AC-1065
 
 2026-12-27 人裁：AC-1065 的终局独立审计口径选 **(1) 冻结 + 一次终局审计**。当前 AC-1065 是 `achieved` 但判据红：审计载体 `docs/evidence/goal927/independent-audit.json` 的 `generatedAt=2026-12-26T20:14:58Z`，记录 meter 在 `d359293d`；而 `goal/GOAL-927` 上 meter 已到 `0458cc03e`（2026-12-27T06:16:01Z，+701/-166），所以 `stale-audit-binding`。本任务只做一件事：把四条被审计路径冻结在现行提交，之后独立派发一次审计，重取一份 `generatedAt` 晚于它们全部提交时刻的载体，让 AC-1065 的 criterion 重新 pass。
 
+## Proposal
+
+在 2026-12-27 人裁 (1) 下，本任务冻结四条被审计路径，随后独立派发一次终局审计，重生成 `docs/evidence/goal927/independent-audit.json` 并让 AC-1065 criterion 重新 pass；不 merge GOAL-927/GOAL-926 到 develop。
+
 ## Plan
 
 1. **冻结四条被审计路径**（以 `goal/GOAL-927` 上的 `git log -1 --format=%H -- <path>` 为准）：
