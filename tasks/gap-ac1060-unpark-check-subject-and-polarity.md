@@ -77,3 +77,12 @@ extra:
 - tasks/gap-prompt-compact-pilot.md
 - tasks/gap-prompt-compact-real-retry-observation.md
 - tasks/gap-ac1060-unpark-check-subject-and-polarity.md
+
+## Blocker
+
+**2026-12-27T13:17:50.817Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=ff: fan-in-ff-merge: inert base advance RECOVERED — d5121766282e916065ba1baf100e92e4e65fc469 advanced over d2d259d1eb49f28103944246207a176dc9069b5e with 2 inert path(s); merged into the verified candidate f6805d64078c7f61ea7e4c39eb61525f7b0dc2b3 inside the lock ⇒ landing 80673e1ef2d633aac66e08ab67150686d6c60bb6 (code tree unchanged, advance preserved)
+fan-in-ff-merge: FF FAILED — ! [rejected]            80673e1ef2d633aac66e08ab67150686d6c60bb6 -> develop (stale info); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
+fan-in-ff-merge: measure ff_only_locked=false
+- run_id：wk-prod-anchor

@@ -199,15 +199,6 @@ $ node --no-warnings --experimental-strip-types plugin/scripts/dark-axis-record-
 {"state":"MISSING","readings":[],"disclaimer":null}   ⇒ 上一轮的「ADR-007 暗轴」那句话没有被识别（位置判定：token 必须 line-start）
 ```
 
-## Blocker
-
-**2026-12-26T09:35:12.390Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 3/4，剩余未勾 1）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-- session_id：263a7c1d-b9c8-4c98-b5ba-855d8641fe96
-- **更正（2026-12-26 第二轮）**：「续做只需验证并勾选 AC」这一句对 AC2 **不成立**——它今日的期望读数在 canonical 根上不存在（见 AC2 Evidence 与 `## 人的裁定（2026-12-27）`），⛔ 勾选 AC2 等于把一条红臂写成绿。
-
 ## 人的裁定（2026-12-27）
 
 - 选择 (a)：AC2 重锚到历史树 `b9a8f4385`（2026-12-26T14:24，G1/G2 落地前）。该树上的同一判据实测 `exit 1 / inScope 3 / 六条 draft / 每载体 inCanonicalCheckout:false, onGoalBranch:true`，可重放；AC3 保留现行 `develop` 同字节树的绿臂。
@@ -248,3 +239,19 @@ stderr 首句逐字：`UNMET: 6 of 9 AC(s) named by GOAL-926 exit conditions hav
 - `task_check` ⇒ `{"ok":true,"acTotal":4,"acChecked":4}`（AC 全勾，可翻 done）。
 - scoped-gate cache 按最终 `develop` sha 写入。
 - ⛔ 本轮未改判据、未改 `goals/`、未回退 develop、未 `--force`、未手写主检出 goal store；写入面仍只有 Touches 里的 2 个新文件（任务体本身经 ABI 追加，落在 author 并随既有 doc→develop 同步收敛）。
+
+## Blocker
+
+**2026-12-27T13:17:50.572Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=merge-develop: Auto-merging goals/AC-1042-an-active-goal-must-carry-at-least-one-enforceable-ac-every.md
+CONFLICT (content): Merge conflict in goals/AC-1042-an-active-goal-must-carry-at-least-one-enforceable-ac-every.md
+Auto-merging packages/quay/src/core/goal-store.ts
+CONFLICT (content): Merge conflict in packages/quay/src/core/goal-store.ts
+Auto-merging plugin/scripts/meta-driver.ts
+Auto-merging plugin/test/goal926-multicheckout-validation.test.mjs
+Auto-merging plugin/test/meta-driver.test.mjs
+CONFLICT (content): Merge conflict in plugin/test/meta-driver.test.mjs
+Automatic merge failed; fix conflicts and then commit the result.
+- run_id：wk-prod-anchor
+- session_id：f7a91be0-1983-4fca-b1f0-52c050a00ff1

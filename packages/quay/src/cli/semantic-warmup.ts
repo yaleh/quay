@@ -92,13 +92,17 @@ import { createSemanticStore } from "../semantic/semantic-store.ts";
 //    11-directory SCC (report → cli → "" → fan-in → … → report). The readers/`types` below are the
 //    ONE definition; this module re-exports them so its import surface is unchanged.
 import {
+  addTokenUsage,
   appendProjectsJournal,
   appendWarmupJournal,
+  emptyWarmupUsage,
   foldWarmupJournal,
   listProjectsRunIds,
   listWarmupRunIds,
+  mergePriceSource,
   mutateProjectsRun,
   mutateWarmupRun,
+  priceReasonOf,
   projectsJournalFile,
   projectsRunDir,
   projectsRunFile,
@@ -110,6 +114,7 @@ import {
   SEMANTIC_WARMUP_PROJECTS_RUN_SCHEMA,
   SEMANTIC_WARMUP_RUN_SCHEMA,
   SEMANTIC_WARMUP_SNAPSHOT_SCHEMA,
+  tokenReadingOf,
   warmupJournalFile,
   warmupRunDir,
   warmupRunFile,
@@ -128,6 +133,8 @@ import {
   type WarmupContract,
   type WarmupJournalFold,
   type WarmupJournalRecord,
+  type WarmupPriceSource,
+  type WarmupPriceUnit,
   type WarmupRoundSummary,
   type WarmupRunConfig,
   type WarmupRunDocument,
@@ -135,6 +142,7 @@ import {
   type WarmupRunnerRecord,
   type WarmupSnapshotCounts,
   type WarmupSnapshotDocument,
+  type WarmupTokenUsage,
   type WarmupUsage,
 } from "../core/semantic-warmup-carriers.ts";
 export * from "../core/semantic-warmup-carriers.ts";
@@ -343,7 +351,7 @@ export function createWarmupRun(opts: CreateWarmupRunOptions): CreatedWarmupRun 
     cursor: null,
     rounds: [],
     totals: { calls: 0, completed: 0, failed: 0, deferred: 0 },
-    usage: { turns: null, durationMs: null, costUsd: null, notes: [] },
+    usage: emptyWarmupUsage(),
     runner: { pid: null, argv: null, startedAt: null, error: null },
     journalRecords: 0,
   };
@@ -381,6 +389,24 @@ export interface WarmupCallResult {
    *  was reported — never zero-filled, because 「0 tokens」 and 「no reading」 must not share a
    *  shape (硬规则 3b). */
   tokens?: WarmupTokenUsage | null;
+  /** WHERE this call's `usage.costUsd` came from. Absent ⇔ the call did not declare it, and then
+   *  {@link priceSourceOfCall} derives the only source this plane has (⛔ it never invents a
+   *  provider price). */
+  priceSource?: WarmupPriceSource | null;
+}
+
+/**
+ * WHERE a call's money figure came from — the reading that keeps the Claude Code launcher's own
+ * `total_cost_usd` from being published AS the served provider's price.
+ *
+ * A carrier may DECLARE its source (the seam allows it, so a future carrier reporting a real
+ * provider price is not mislabelled). When it does not, the derivation is forced: this plane has
+ * exactly two carriers, one reports no money at all (`unreported`) and the other reports the
+ * launcher's own estimate for the alias it was given (`claude-code-total-cost-usd`).
+ */
+export function priceSourceOfCall(call: { usage: WarmupCallUsage; priceSource?: WarmupPriceSource | null }): WarmupPriceSource {
+  if (call.priceSource !== undefined && call.priceSource !== null) return call.priceSource;
+  return call.usage.costUsd === null ? "unreported" : "claude-code-total-cost-usd";
 }
 export type WarmupCallFn = (prompt: string, ctx: { root: string; timeoutMs: number; runId: string; items: number }) => Promise<WarmupCallResult>;
 
@@ -470,16 +496,9 @@ export function transportFromRunnerArgv(argv: readonly string[] | null | undefin
   return resolved.transport;
 }
 
-/** ONE carrier's exact token accounting (Anthropic's own `usage` object, field-for-field). */
-export interface WarmupTokenUsage {
-  inputTokens: number | null;
-  outputTokens: number | null;
-  /** Prompt tokens SERVED FROM the cache — billed differently from `inputTokens`, so they are
-   *  recorded as their own reading rather than folded in. */
-  cacheReadInputTokens: number | null;
-  /** Prompt tokens WRITTEN TO the cache by this call. */
-  cacheCreationInputTokens: number | null;
-}
+// `WarmupTokenUsage` lives in the carrier layer (`core/semantic-warmup-carriers.ts`), the ONE
+// definition both the run/journal documents and this module use — re-exported above, ⛔ not declared
+// a second time here (硬规则 5b).
 
 /** The slice of `fetch` the direct carrier uses. A test injects it to replay an answer — the
  *  request is still BUILT for real (URL, headers, body, wall bound); only the socket is a fixture,
@@ -652,11 +671,33 @@ export function createHttpAnthropicWarmupCallFn(opts: HttpAnthropicTransportOpti
   };
 }
 
-function addUsage(target: WarmupUsage, add: WarmupCallUsage): void {
+/** Add one usage READING to another. ⛔ Every component is null-aware: a component nobody reported
+ *  stays `null` instead of being summed as a 0 (which would publish 「0 tokens」 for 「not read」). */
+function addUsage(target: WarmupUsage, add: WarmupUsage): void {
   const sum = (a: number | null, b: number | null): number | null => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
   target.turns = sum(target.turns, add.turns);
   target.durationMs = sum(target.durationMs, add.durationMs);
   target.costUsd = sum(target.costUsd, add.costUsd);
+  target.tokens = addTokenUsage(target.tokens, add.tokens);
+  // A run whose calls reported different price sources reads `mixed` (⛔ never the last one seen).
+  target.priceSource = mergePriceSource(target.priceSource, add.priceSource);
+  // The unit only exists when a figure does: 「no money reading」 must not carry `"usd"`.
+  target.priceUnit = target.costUsd === null ? null : "usd";
+}
+
+/** One call's readings as a `WarmupUsage` the aggregation can add — the call seam keeps its tokens
+ *  and price provenance OUTSIDE `usage` (they belong to the carrier, not to a stopwatch), so this
+ *  is where the two halves are joined exactly once. */
+function callUsageOf(result: WarmupCallResult): WarmupUsage {
+  return {
+    turns: result.usage.turns,
+    durationMs: result.usage.durationMs,
+    costUsd: result.usage.costUsd,
+    tokens: result.tokens ?? null,
+    priceSource: priceSourceOfCall(result),
+    priceUnit: result.usage.costUsd === null ? null : "usd",
+    notes: [],
+  };
 }
 
 // The pid liveness probe is the kernel leaf (routine `architecture-analysis` finding
@@ -793,7 +834,7 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
   const callOnce = async (
     items: WarmupTarget[],
     kind: "batch" | "single",
-  ): Promise<{ callId: string; calls: number; completed: number; failed: number; retry: Array<{ identity: string; reason: string }>; usage: WarmupCallUsage; okCall: boolean; reason: string | null }> => {
+  ): Promise<{ callId: string; calls: number; completed: number; failed: number; retry: Array<{ identity: string; reason: string }>; usage: WarmupUsage; okCall: boolean; reason: string | null }> => {
     const callId = `${kind}-${now().getTime()}-${Math.random().toString(36).slice(2, 8)}`;
     // ATTEMPT-START is durable BEFORE the call (the ordering the manifest discipline fixed).
     const startedAt = at();
@@ -819,12 +860,20 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
       // ⛔ Recorded on the LEDGER, not only on `run.json`: a `batch` line is the record that a call
       // was spent, and 「what did we spend it as」 must survive the run head being rewritten.
       provenance: result.provenance ?? null,
+      // ── HOW it was carried, WHAT it cost in tokens, and WHERE the money figure came from ──────
+      // These are the same four readings the call seam reported, written on the line that proves
+      // the call happened — so 「exact token/cache provenance」 is answerable per call, not only as
+      // a run-level sum that a later rewrite could blur.
+      transport: result.transport ?? null,
+      tokens: result.tokens ?? null,
+      priceSource: priceSourceOfCall(result),
+      priceUnit: result.usage.costUsd === null ? null : "usd",
     });
     if (result.provenance) observedProvenance = result.provenance;
     if (!result.ok) {
       const reason = result.reason ?? "CALL_FAILED";
       endAttempts(items.map((item) => ({ identity: item.identity, callId, outcome: "failed" as const, reason, objectId: null })));
-      return { callId, calls: 1, completed: 0, failed: items.length, retry: [], usage: result.usage, okCall: false, reason };
+      return { callId, calls: 1, completed: 0, failed: items.length, retry: [], usage: callUsageOf(result), okCall: false, reason };
     }
     // The answer echoes the SHORT per-request ids (`s1`…`sN`); the requested list maps them back
     // by position. An id outside that range is an extra, never a guessed target (see batchSectionId).
@@ -854,7 +903,7 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
     // The derived index is rebuilt ONCE after the batch's objects: the facts are already durable
     // (written per item), the view is refreshed here instead of per item.
     store.rebuildIndex();
-    return { callId, calls: 1, completed, failed, retry, usage: result.usage, okCall: true, reason: null };
+    return { callId, calls: 1, completed, failed, retry, usage: callUsageOf(result), okCall: true, reason: null };
   };
 
   while (!stopped) {
@@ -891,7 +940,7 @@ export async function runWarmupDrain(root: string, runId: string, opts: RunWarmu
       failed: 0,
       deferred: 0,
       singlyRetried: 0,
-      usage: { turns: null, durationMs: null, costUsd: null, notes: [] },
+      usage: emptyWarmupUsage(),
     };
     let deferredThisRound = 0;
     let settledThisRound = 0;
@@ -1135,6 +1184,22 @@ export interface WarmupStatusDocument {
   batches: number;
   singleCalls: number;
   usage: WarmupUsage;
+  /** The four EXACT token/cache readings this run's completed calls reported, summed — the reading
+   *  an operator comparing carriers (or reconciling a bill) needs, straight off the ledger.
+   *  ⛔ `null` ⇔ nothing was reported; never a zero-filled object. Read the pair together with
+   *  `tokensReason`, which names every component that is missing or was reported by only some
+   *  calls (in which case the sum is a LOWER BOUND, not a total). */
+  tokens: WarmupTokenUsage | null;
+  tokensReason: string | null;
+  /** Every carrier this run's calls were carried over, sorted. Two entries ⇔ a resume changed the
+   *  carrier (⛔ never flattened to whichever ran last). Empty ⇔ no call recorded a transport. */
+  transports: SemanticTransport[];
+  /** WHERE `usage.costUsd` came from and in what unit — see {@link WarmupPriceSource}. `null` ⇔ no
+   *  call has recorded a carrier yet. `priceReason` is the sentence that goes with it, so a reader
+   *  cannot mistake the launcher's fallback estimate for the provider's price. */
+  priceSource: WarmupPriceSource | null;
+  priceUnit: WarmupPriceUnit | null;
+  priceReason: string | null;
   rounds: WarmupRoundSummary[];
   batchSize: number;
   maxConcurrency: number;
@@ -1169,6 +1234,14 @@ export function warmupStatus(root: string, runId: string, opts: { now?: () => Da
   if (run.state !== "completed") reasons.push(`run state is '${run.state}'${run.terminalReason ? ` (${run.terminalReason})` : ""}`);
   if (completed !== total) reasons.push(`${total - completed} of ${total} frozen target(s) have no cached object`);
   if (failedItems.length > 0) reasons.push(`${failedItems.length} target(s) exhausted their attempts`);
+  // The LEDGER's own token reading — not the run head's. A call's exact reading is written ONCE on
+  // its `batch` line and never rewritten, so the journal is the authority for 「what did this run
+  // really spend」; the head's sum is a convenience that a rewritten head can lose. The reason
+  // travels with the reading: a component reported by only some calls makes the sum a LOWER BOUND.
+  const ledgerTokens = tokenReadingOf(fold.tokens, fold.tokensReported.calls, fold.tokensReported, {
+    completed: Math.max(0, fold.batches - fold.failedUnreportedCalls),
+    failedUnreported: fold.failedUnreportedCalls,
+  });
   return {
     document: {
       command: "semantic warmup status",
@@ -1194,7 +1267,25 @@ export function warmupStatus(root: string, runId: string, opts: { now?: () => Da
       calls: fold.batches,
       batches: fold.batchCalls,
       singleCalls: fold.singleCalls,
-      usage: run.usage,
+      // The run head first (it carries the frozen/observed declaration), then the LEDGER for the
+      // readings a head written before these fields existed cannot carry. `tokenReadingOf` turns
+      // 「the sum」 into 「the sum, and whether it is a total」 — ⛔ a partial sum is never published
+      // bare, and a component nobody reported stays null with the reason naming it.
+      usage: {
+        turns: run.usage.turns ?? null,
+        durationMs: run.usage.durationMs ?? null,
+        costUsd: run.usage.costUsd ?? null,
+        tokens: run.usage.tokens ?? ledgerTokens.tokens,
+        priceSource: run.usage.priceSource ?? fold.priceSource,
+        priceUnit: run.usage.priceUnit ?? fold.priceUnit,
+        notes: run.usage.notes ?? [],
+      },
+      tokens: ledgerTokens.tokens,
+      tokensReason: ledgerTokens.tokensReason,
+      transports: [...fold.transports],
+      priceSource: run.usage.priceSource ?? fold.priceSource,
+      priceUnit: run.usage.priceUnit ?? fold.priceUnit,
+      priceReason: priceReasonOf(run.usage.priceSource ?? fold.priceSource, run.provenance?.declaredModel ?? fold.provenance?.declaredModel ?? null),
       rounds: run.rounds,
       batchSize: run.config.batchSize,
       maxConcurrency: run.config.maxConcurrency,
@@ -2758,6 +2849,17 @@ export async function handleSemanticWarmup(ctx: CliCtx): Promise<void> {
       if (doc.provenance) {
         io.out(`  job ${doc.provenance.job} · role ${doc.provenance.role} · model ${doc.provenance.declaredModel ?? "(launcher default)"} · transport ${doc.provenance.transport}\n`);
       }
+      // WHAT it spent in EXACT token/cache readings, and WHERE its money figure came from.
+      // ⛔ A component nobody reported prints as `null`, never as 0 — and the price line says the
+      // launcher's own estimate is a CLIENT-side fallback, not the provider's price.
+      const reading = doc.tokens;
+      const tokensLine = reading === null
+        ? "NOT REPORTED"
+        : `in=${String(reading.inputTokens)} out=${String(reading.outputTokens)} cache_read=${String(reading.cacheReadInputTokens)} cache_write=${String(reading.cacheCreationInputTokens)}`;
+      io.out(`  tokens ${tokensLine}${doc.tokensReason ? ` — ${doc.tokensReason}` : ""}\n`);
+      const transportLine = doc.transports.length === 0 ? "NOT RECORDED" : doc.transports.join(",");
+      const priceFigure = doc.usage.costUsd === null ? "no money figure" : `${String(doc.usage.costUsd)} ${doc.priceUnit ?? "(unit not recorded)"}`;
+      io.out(`  transport ${transportLine} · price ${doc.priceSource === null ? "NOT RECORDED" : `${priceFigure} (${doc.priceSource})`}${doc.priceReason ? ` — ${doc.priceReason}` : ""}\n`);
       io.out(`  coverage ${doc.coverage.complete ? "COMPLETE" : "INCOMPLETE"}${doc.coverage.complete ? "" : ` — ${doc.coverage.reasons.join("; ")}`}\n`);
     }
     return;
