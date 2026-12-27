@@ -41,6 +41,15 @@
 import fs from "node:fs";
 import path from "node:path";
 import { servedModelReading, SERVED_MODEL_NOT_READ, SERVED_MODEL_NOT_REPORTED, type RoundManifestProvenance, type SemanticJobProvenance } from "../../packages/quay/src/core/profile-roles.ts";
+// The token/price vocabulary lives in the carrier layer — the SAME definitions the warmup drain's
+// run status publishes, so 「what did a call spend」 reads the same way on both planes (硬规则 5b).
+import {
+  addTokenUsage,
+  mergePriceSource,
+  type WarmupPriceSource,
+  type WarmupPriceUnit,
+  type WarmupTokenUsage,
+} from "../../packages/quay/src/core/semantic-warmup-carriers.ts";
 
 export const TASK_SEMANTIC_MANIFEST_REL = path.join(".quay", "semantic-cache", "routine", "manifest.json");
 export const TASK_SEMANTIC_MANIFEST_SCHEMA = "quay-task-semantic-round-manifest/v1";
@@ -90,6 +99,15 @@ export interface ManifestUsage {
   turns: number | null;
   durationMs: number | null;
   costUsd: number | null;
+  /** The four EXACT token/cache readings, summed over the calls that reported each one (`null` ⇔
+   *  none did). ⛔ Never a zero-filled object: 「0 tokens」 and 「no reading」 are different facts. */
+  tokens: WarmupTokenUsage | null;
+  /** WHERE `costUsd` came from — see {@link WarmupPriceSource}. This plane's only money reading is
+   *  the launcher's `total_cost_usd`, i.e. the CLIENT's estimate for the alias it was given, ⛔ not
+   *  the served provider's price. `null` ⇔ no call has recorded one yet. */
+  priceSource: WarmupPriceSource | null;
+  /** The unit `costUsd` is denominated in; `null` ⇔ there is no figure. */
+  priceUnit: WarmupPriceUnit | null;
   notes: string[];
 }
 
@@ -301,7 +319,7 @@ export function openRoundManifest(opts: OpenRoundOptions): {
     shard: 0,
     last: { attempt: 0, pass, shard: 0, at: nowIso, phase: "round-start", taskId: null, slot: null, occurrence: null, sectionKey: null },
     counts: countItems(items, opts.candidates.length),
-    usage: { modelCalls: 0, turns: null, durationMs: null, costUsd: null, notes: [] },
+    usage: { modelCalls: 0, turns: null, durationMs: null, costUsd: null, tokens: null, priceSource: null, priceUnit: null, notes: [] },
     wallMs: null,
     endedAt: null,
     endReason: null,
@@ -411,13 +429,25 @@ export function markItemState(
 /** Add one call's usage reading. `null` stays `null` (unreported ≠ zero). */
 export function recordUsage(
   manifest: RoundManifest,
-  reading: { turns: number | null; durationMs: number | null; costUsd: number | null; note?: string },
+  reading: {
+    turns: number | null;
+    durationMs: number | null;
+    costUsd: number | null;
+    /** This call's exact token reading, when the launcher reported one (⛔ absent/null ≠ zeros). */
+    tokens?: WarmupTokenUsage | null;
+    note?: string;
+  },
 ): void {
   manifest.usage.modelCalls += 1;
   const add = (a: number | null, b: number | null): number | null => (a === null && b === null ? null : (a ?? 0) + (b ?? 0));
   manifest.usage.turns = add(manifest.usage.turns, reading.turns);
   manifest.usage.durationMs = add(manifest.usage.durationMs, reading.durationMs);
   manifest.usage.costUsd = add(manifest.usage.costUsd, reading.costUsd);
+  manifest.usage.tokens = addTokenUsage(manifest.usage.tokens, reading.tokens ?? null);
+  // The ONLY money reading this plane has is the launcher's own `total_cost_usd`: label it as the
+  // client-side estimate it is, so the round's carrier never reads as a provider price (AC-1085).
+  manifest.usage.priceSource = mergePriceSource(manifest.usage.priceSource, reading.costUsd === null ? "unreported" : "claude-code-total-cost-usd");
+  manifest.usage.priceUnit = manifest.usage.costUsd === null ? null : "usd";
   if (reading.note) manifest.usage.notes.push(reading.note);
 }
 
