@@ -2,7 +2,7 @@
 id: AC-1087
 title: 每个 goal AC 的判据成本都必须对它解析出的验收界标定——任意 goal（不只 GOAL-918/927）下，被闸门界杀死的 AC 若未声明
   timeoutMs、或实测跑过自己界的 60%，都必须转红
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -51,4 +51,15 @@ origin: "本轮 readings：AC-1008 verdict=not-evaluated、cause=spawn、reason�
   没有）；AC-1050 的判据过滤 `goal: GOAL-918`；AC-1059 的判据过滤 GOAL-927。⇒ GOAL-920
   的重判据没有任何界的标定约束。字段 `gate`/`item_id`/`verdict`/`payload.durationMs` 均为本轮
   criteria 里 AC-1050/AC-1073 已在用的同一载体字段。"
+activatedAt: 2026-12-27T12:40:41.576Z
+statusLog:
+  - at: 2026-12-27T12:40:41.576Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-27T12:40:41.576Z
 ---

@@ -2,7 +2,7 @@
 id: gap-goal927-ac1069-closure-criterion-unrunnable-and-root-blind
 title: AC-1069 自身判据在驱动器下不可执行（6/6 次 exit 2 sh 语法错误）且数据根读的是判据根那份陈旧副本：落成 shell
   可执行、读权威 store/ledger、三态可分的只读计量器，使 AC-1069 由「无法判读」转为「真实判读」
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -348,11 +348,3 @@ scripts/test.sh --for-task … --allow-thin exit 0   (43 tests · 43 pass · 0 f
 ⛔ No `expect` changed. ⛔ No GOAL-927 exit condition changed. ⛔ No AC-1052..AC-1056 record changed.
 ⛔ No AC was declared `achieved` by this task: the only store write here is AC-1069's `criterion` (via the goal
 write surface), and the AC-1069 gate event above is the gate's own reading, recorded as fact (verdict `pass`).
-
-## Blocker
-
-**2026-12-27T07:01:06.799Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=flip-done: expected status 'ready' or 'done', got "needs-human"
-- run_id：wk-prod-anchor
-- session_id：6c0e8405-e77b-42fc-b0d3-b3361b21f20e
