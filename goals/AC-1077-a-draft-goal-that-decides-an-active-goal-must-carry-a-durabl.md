@@ -3,7 +3,7 @@ id: AC-1077
 title: A draft GOAL that decides an ACTIVE goal must carry a durable
   `subjectGoal` link, so the AC handler axis reads its target as parked instead
   of absent
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"const fs=require('fs'),path=require('path');const
@@ -61,6 +61,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-27T14:43:22.051Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
