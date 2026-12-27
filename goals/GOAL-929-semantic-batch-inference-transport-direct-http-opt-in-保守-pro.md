@@ -2,12 +2,18 @@
 id: GOAL-929
 title: "Semantic batch inference transport: direct HTTP opt-in、保守 prompt 粒度、精确
   token 与质量门"
-status: active
+status: achieved
 kind: goal
 origin: 用户 2026-12-27 在 direct/Claude Code 对照实验后确认拆分：先建 1 Goal + 5 AC + 6
   任务的方案，实际创建 AC-1082..AC-1086、GOAL-929 与 T1/T2/T4/T5/T3/T6；默认 transport 保持
   claude-code，不改 task-worker/fix-worker。
 activatedAt: 2026-12-27T10:14:57.562Z
+statusLog:
+  - at: 2026-12-27T18:24:06.917Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: all ACs achieved + sufficiency covered"
 ---
 ## 命题
 
