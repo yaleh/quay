@@ -1,7 +1,7 @@
 ---
 id: AC-1083
 title: GOAL-929 的保守抽取粒度必须作为版本化 prompt 变体存在；质量 judge 前默认 prompt 不变
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-929
 criterion: node --test plugin/test/semantic-extraction-prompt-granularity.test.mjs
@@ -28,6 +28,11 @@ statusLog:
       (plugin/test/semantic-extraction-prompt-granularity.test.mjs;
       gap-model-batch-prompt-granularity done); goal-driver round 1 snapshot
       predates it, so this is the same writeGoalStatus activation path ⑧ uses
+  - at: 2026-12-27T11:34:07.757Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
