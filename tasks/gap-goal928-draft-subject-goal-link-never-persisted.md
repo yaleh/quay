@@ -3,7 +3,7 @@ id: gap-goal928-draft-subject-goal-link-never-persisted
 title: "AC-1077 红在 GOAL-928：draft GOAL 的 `subjectGoal: GOAL-920` 从未落盘（同批 919/922
   都有）⇒ 机制读侧只能读成 absent；经 goal-store ABI 在 `goal/GOAL-926`（判据真实求值根）与规范 store
   两处补链，并证明 AC-1020 的 handler 由 absent 转 parked"
-status: ready
+status: done
 labels:
   - gap
   - goal-mechanism
@@ -116,3 +116,11 @@ granularity 读数：`node --experimental-strip-types plugin/scripts/task-granul
 - tasks/gap-goal928-draft-subject-goal-link-never-persisted.md
 
 - L_G：该轴仍暗,理由:本任务只写 goal store 的一个 frontmatter 字段并读回判据，不改 `packages/`/`plugin/` 的 import 边或包结构，L_D/L_G 无新结构读数可测。
+
+## Blocker
+
+**2026-12-27T14:31:32.273Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=doc-face-done-sync: propagateDocBranchToDevelop failed (doc→develop ff-only ∧ semantic fallback both failed)
+- run_id：wk-prod-anchor
+- session_id：e310f09b-3488-4901-8cc0-88ffe1875d71

@@ -45,13 +45,90 @@ extract
 - statement: 修复后 `semantic-dedup-scan|number-narrower-fifteen-sites` 不再以同一 concept_key 复发（同 routine + concept_key 的后续记录数应为 0）
 - recorded_at: 2026-12-27T11:40:46.316Z
 
+## Disposition
+**已修掉（requested action: extract；由派发链执行，⛔ 非例程代跑）。** 复核 finding 属实：body 逐字相同，且 **liveness.ts 内确有两份（:687、:732）**。提交 `6ef1ff24d`（worktree `quay-worktrees/gap-routine-semantic-dedup-scan-number-narrower-fifteen-sites`）。
+
+### 先重测计数，不引用 finding 自报的数
+用 finding **自己的谓词**（`typeof <id> === "number" && Number.isFinite(<id>) ? <id> : null`，参数名无关）
+对 `develop`（修复前）重跑：**25 处 / 21 文件** —— 不是 finding 写的 15 处。差值的来源是明确的：
+finding 的「涉及文件」只印了前 10 条 file:line 样本，而 kind=`byte-identical-body` 的判定单元是全仓该 body。
+（硬规则 2：一个计数投递前必须重新测量，⛔ 不转抄。）
+
+- 修复前：25 处 / 21 文件（`observation.ts`、`liveness.ts×2`、`records.ts×2`、`report-model-call.ts×2`、
+  `serve-tests.ts×2`，加上 `arch-discovery-routine`、`archguard-runner`、`coldstart-carrier-routine`、
+  `design-evolution-readings`、`dispatch-gap-profile`、`duration-report`、`experiment-manifest`、
+  `fan-in-critical-path`、`inner-wakeup-heartbeat-check`、`meta-parking-readings`、`report-model-host`、
+  `resource-anomaly-detector`、`suite-evidence-report`、`task-granularity-advice`、`throughput-ab`、
+  `worker-retry-exemption` 各 1）
+- 修复后：**恰好 1 个生产文件**（kernel leaf 的实现；其头注释引用了同一段 body）
+- 硬规则 5b：finding **印出来的 10 个文件**与它谓词**实际命中的另外 11 个文件**在同一次提交里一并收敛 ——
+  修的是整簇，不是被报出来的那一个。
+
+### 单一实现点
+`packages/quay/src/kernel/finite-number.ts` —— kernel leaf，**imports NOTHING**（import-graph-check 第四规则 vacuous 满足）。
+正好补上 finding 自己点名的缺口：「neither `gate-script-base.ts` nor any kernel leaf exports a number-narrower,
+so no canonical home exists」。落点理由与两个同族先例（`json-escape-pair` → `kernel/json-escape.ts`、
+`is-start-end-like-cross-surface` → `kernel/start-end-like.ts`）一致：副本横跨 plugin/Core 两侧，
+任一侧都不该拥有定义；零 import 的 kernel leaf 两侧都能按合法方向到达，且插件侧→packages 是允许方向，
+不会新增 `import-graph-check` 棘轮盯着的 `packages/**` → `plugin/**` 反向边。
+
+导出两个形状（同一个 body，不是两份）：
+- `isFiniteNumber(v): v is number` —— 类型守卫；
+- `finiteNumberOrNull(v): number | null` —— 「读不懂就是 null，⛔ 不补 0、⛔ 不 coerce」。
+
+调用点处置：**保留本地读数名**（`finiteNumberOrNull as num|numeric|asNum|numOf|numOrNull`）以换取零调用点改写的可审 diff；
+3 处原本内联在更大函数体里的就地改为直调（`observation.ts#jsonNum`、`coldstart-carrier-routine.ts#declaredInterval`、
+`arch-discovery-routine.ts`、`task-granularity-advice.ts`、`experiment-manifest.ts#num(k)`、`report-model-call.ts`）。
+别名是**标签**，不是第二份实现 —— 钉死测试扫描整棵生产树且**参数名无关**，别名救不了重新落地的副本。
+
+### 明确不并入的邻居（不同谓词，并入会改变行为）
+- 无 typeof 的 `Number.isFinite(v) ? v : null`（8 处）：body 不同，`Number.isFinite` 不 coerce 但**不窄化类型**；
+- 带域限定的 `&& v > 0` / `&& v >= 0` / `&& Number.isInteger(v)` / `driver-config.ts` 的 `isCooldown`·`isPerDay`
+  / `suite-params.ts` 的 spec / `goal-driver.ts` 的正整数读取器：那是**另一个问题**（值域），并进来会悄悄放宽或收紧既有调用点；
+- `packages/quay/src/observation.ts:2835` 的 `typeof v === "number" ? v : null`：**弱一档**（少了 finite 半边，
+  `NaN` 会流出去当读数）。这是**行为缺陷**而不是副本 —— 收敛它会改变返回值，需要独立的一条论证，不在本刀内。
+
+### 结构护栏（退化即红）
+`packages/quay/test/kernel-finite-number.test.mjs`（5 条，全绿）：
+- ① **单源**：参数名无关的谓词扫 `plugin/` + `packages/`，body 只出现在 kernel leaf 一个文件；
+  改成固定 `v` 的 needle 会让重新落地的 `value` 副本变绿，故用反向引用；
+- ② **former copy 必须仍能到达实现**：按各文件自身深度**推导** import 说明符（不硬编码层级），
+  且不得再携带 body —— ① 单独一条在「直接把调用点删掉」时也会绿，② 排除这种假收敛；
+- ③ **行为枚举**：实测 0 存活（`-0` 亦原样透传）、NaN/±Infinity 不过、数字字符串**不 coerce**、
+  装箱 Number / BigInt / 对象 / 数组均 null；predicate 与 narrower 在全部臂上一致；`.filter(isFiniteNumber)` 可窄化成 `number[]`；
+- ④ **负控制**：(a) needle 在 leaf 里真实存在（否则 ① 在搜一个不存在的字符串，永久绿）；
+  (b) 谓词**能**命中改名副本（`value`/`x`/`estimatedTokens`），且**不**命中留在原地的近似形
+  （无 typeof 形、`&& v > 0` 形、`? v : 0` 零兜底形、两半变量名不一致形）；
+  (c) 去掉 finite 半边 `NaN` 确实逃逸 ⇒ ③ 的 NaN 臂是承重的，不是复述 typeof；
+- ⑤ **home 是 leaf**：该文件不含任何 import/export-from、也不含动态 `import()`。
+
+### Evidence
+- `node --no-warnings --experimental-strip-types --test packages/quay/test/kernel-finite-number.test.mjs` ⇒ tests 5 / pass 5。
+- 回归面（按 Touches 及受影响模块实跑）：batch1 `duration-report`·`dist-stats-ssot`·`fan-in-critical-path`·
+  `suite-evidence-report`·`dispatch-gap-profile`·`experiment-manifest`·`meta-parking-readings`·
+  `resource-anomaly-detector`·`task-granularity-advice`·`arch-discovery-routine`·`coldstart-carrier-routine`·
+  `inner-wakeup-heartbeat-check`·`nonempty-string-or-null`(同族钉死测试) ⇒ **226 pass / 0 fail**；
+  batch2 `observation`·`observation-live-read-cost`·`observation-worktree-namespace`·`serve-tests-*`·
+  `design-evolution-readings`·`worker-driver-retry-classification`·`quay-report-claude-map-reduce`·`arch-cycle-reading`
+  + kernel 测试 ⇒ **256 pass / 0 fail / 1 skipped**；batch3 `throughput-ab`·`ac978-throughput-round-immediate-visibility`·
+  `throughput-ab-goaloutcome-guardrails`·`throughput-ab-probe-routine`·`archguard-structural-gate-fan-in` ⇒ **101 pass / 0 fail**；
+  batch4 `first-json-object-mirror`·`report-synthesizer-role`·`semantic-report-plane-baseline`·
+  `sha256-single-home-census`·`worker-driver-fan-in-s04`·`median-ssot` ⇒ **45 pass / 0 fail**。
+- 计数复测（同一谓词，逐条 `git show develop:<file>` / 工作树）：修复前 25 处 / 21 文件；修复后工作树（含新 leaf）1 文件。
+
+## ADR-007 dark-axis reading
+- L_D import-graph-check: valueSccs=0, typeSccs=0, reverseEdges=0, kernelViolations=0, files=805, edges=2616
+
+（读数取自本 worktree 实跑 `node --experimental-strip-types plugin/scripts/import-graph-check.ts --json`，
+`evaluated:true`、`verdict.ok:true`；新 leaf 零 import ⇒ 三个棘轮量都未回升。）
+
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `number-narrower-fifteen-sites`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798371646316`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `number-narrower-fifteen-sites`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798371646316`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/archguard-runner.ts`
@@ -60,7 +137,21 @@ extract
 - `plugin/scripts/fan-in-critical-path.ts`
 - `plugin/scripts/suite-evidence-report.ts`
 - `plugin/scripts/throughput-ab.ts`
+- `plugin/scripts/arch-discovery-routine.ts`
+- `plugin/scripts/coldstart-carrier-routine.ts`
+- `plugin/scripts/design-evolution-readings.ts`
+- `plugin/scripts/experiment-manifest.ts`
+- `plugin/scripts/inner-wakeup-heartbeat-check.ts`
+- `plugin/scripts/meta-parking-readings.ts`
+- `plugin/scripts/report-model-host.ts`
+- `plugin/scripts/resource-anomaly-detector.ts`
+- `plugin/scripts/task-granularity-advice.ts`
+- `plugin/scripts/worker-retry-exemption.ts`
+- `packages/quay/src/kernel/finite-number.ts`
+- `packages/quay/test/kernel-finite-number.test.mjs`
+- `packages/quay/src/observation.ts`
 - `packages/quay/src/observation/liveness.ts`
 - `packages/quay/src/observation/records.ts`
+- `packages/quay/src/report/report-model-call.ts`
 - `packages/quay/src/serve/feat/serve-tests.ts`
 - `tasks/gap-routine-semantic-dedup-scan-number-narrower-fifteen-sites.md`

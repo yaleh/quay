@@ -110,6 +110,22 @@
 // instrument that reports "still blocked" when it could not read the check is the exact inversion
 // this repository's hard rule 3b forbids (a false 「一切正常」).
 //
+// ⛔ A SUBJECT THE READER CANNOT SEE IS NO SUBJECT (tasks/gap-ac1060-unpark-check-subject-and-polarity):
+//   the declaration reader used to know only BULLET/BOLD label lines, so `## Unpark` — the heading form
+//   the meta-call tasks and `gap-prompt-compact-real-retry-observation` write — was invisible, and a body
+//   that declares a runnable check read `no-unpark-check` (measured 2026-12-27: `unpark-still-blocked: 0`,
+//   `no-unpark-check: 3` — the arm judged nobody). A heading label now reads its SECTION, and the command
+//   must be ANNOUNCED by position inside it (colon-terminated label, or a span opening its line) so a
+//   prose path/variable cited in that section is never executed. ⛔ A code span that is present but not
+//   announced gets its own note — 「有 span 但没说它是命令」 must not read as 「本来就没写命令」.
+//
+// ⛔ POLARITY IS MEASURED, NOT ASSUMED (same task): every entry carries `polarity` ∈
+//   {`normal`, `inverted`, `unestablished`}. `normal` only after a pass SURVIVED marker removal;
+//   `inverted` only when the marker-removed copy returned a definite non-zero exit (that is the
+//   measurement proving 「exit 0 = still-parked」); everything else — including a check that is merely
+//   red today — stays `unestablished`. ⛔ Folding 「没测出方向」 into `normal` would certify the very
+//   inversion this arm exists to catch.
+//
 // ⛔ A PASS MUST SURVIVE THE MARKER BEING REMOVED (tasks/gap-meta-isbareassignmentcommand): the pass
 //   predicate used to be 「the declared command exits 0 (and prints its declared token)」, which a
 //   declaration whose SUCCESS CONDITION IS 「still parked」 satisfies EXACTLY —
@@ -633,7 +649,25 @@ export interface UnparkDeclaration {
    *  live check (a DIFFERENT fact from 「no code span at all」, so it gets its own field and its own
    *  note; both are `no-unpark-check`) */
   deprecatedCitation?: string | null;
+  /** the FIRST code span when the declaration carries span(s) but NONE is announced as a command
+   *  (no colon-terminated label, none opening its line) — a citation in prose, ⛔ never executed and
+   *  ⛔ never reported as 「本来就没写命令」 (both are `no-unpark-check`, different notes) */
+  unannouncedSpan?: string | null;
+  /** a LATER label line in the same body that declares no runnable command (prose / deprecated
+   *  citation / an un-announced span). Recorded because the reader chose an EARLIER runnable
+   *  declaration over it: a human acting on the resulting un-park signal must see that the body also
+   *  says 「先人工裁定」-style things below it. ⛔ Never a reason to run anything. */
+  laterProseLabel?: string | null;
 }
+
+/** What the reader ESTABLISHED this round about a declaration's DIRECTION — i.e. whether its `exit 0`
+ *  can even mean 「阻塞已解除」. ⛔ Three values, and 「没判定」 is its own: an instrument that folds
+ *  「没测出方向」 into `normal` would certify exactly the inversion this arm exists to catch (硬规则 3b).
+ *    `normal`        a pass that SURVIVED marker removal ⇒ exit 0 means 「the un-park ruling is visible」
+ *    `inverted`      MEASURED: its exit 0 IS the still-parked state (the marker-removed copy exited non-0)
+ *    `unestablished` no verdict on the direction (still-blocked today, unreadable, refused, timed out,
+ *                    no command at all) */
+export type UnparkPolarity = "normal" | "inverted" | "unestablished";
 
 /** One PARKED task's verdict. `output` is the tail of the command's own combined stdout/stderr, kept
  *  so a reader can argue with the verdict without re-running anything. */
@@ -645,6 +679,7 @@ export interface ParkedUnparkEntry {
   expectedOutput: string | null;
   exitCode: number | null;
   output: string | null;
+  polarity: UnparkPolarity;
   note: string | null;
 }
 
@@ -703,14 +738,30 @@ export interface ParkedUnparkOptions {
 
 /**
  * The line that ANNOUNCES an un-park check. Position-anchored (hard rule ②): only a line START —
- * after an optional blockquote `>`, an optional list bullet, and an optional bold opener — counts, so
- * a task DISCUSSING un-park conditions (`gap-per-test-tail-percentiles-conditional`, whose
- * `解除条件：…` sits mid-line inside a `**PARKED**（…）` parenthetical) is not read as declaring one.
- * Both live forms are covered: `- **unpark 检查（只读、可直接跑）**：`cmd`` and
- * `> **Unpark 判据（可跑，一条命令）**：` followed by the command on the next quoted line.
+ * after an optional blockquote `>`, an optional markdown heading opener `##`, an optional list bullet,
+ * and an optional bold opener — counts, so a task DISCUSSING un-park conditions
+ * (`gap-per-test-tail-percentiles-conditional`, whose `解除条件：…` sits mid-line inside a
+ * `**PARKED**（…）` parenthetical) is not read as declaring one.
+ * The live forms covered: `- **unpark 检查（只读、可直接跑）**：`cmd``,
+ * `> **Unpark 判据（可跑，一条命令）**：` followed by the command on the next quoted line, and the
+ * HEADING form `## Unpark` / `## Unpark / 完成检查` whose command sits in the SECTION below it.
  */
 export const UNPARK_LABEL_RE =
-  /^\s*(?:>\s*)?(?:[-*+]\s+)?(?:\*\*|__)?\s*(?:unpark\b|解除\s*park|解停|解除条件|解除停放)/i;
+  /^\s*(?:>\s*)?(?:#{1,6}\s+)?(?:[-*+]\s+)?(?:\*\*|__)?\s*(?:unpark\b|解除\s*park|解停|解除条件|解除停放)/i;
+
+/**
+ * A markdown HEADING opener (`## Unpark`, `> ## 解除条件`).
+ *
+ * ⛔ THE DEFECT THIS PINS (tasks/gap-ac1060-unpark-check-subject-and-polarity): a declaration announced
+ * by a HEADING carries its command in the section BELOW the label line, and the bullet-only block
+ * reader stopped at the first bullet — so `tasks/gap-prompt-compact-real-retry-observation.md`
+ * (`## Unpark / 完成检查` + `- 只读命令（可直接跑）：`cmd``) read as `no-unpark-check`, i.e. the arm
+ * claimed 「该任务没有检查」 about a body that declares a runnable one. Measured 2026-12-27
+ * (`parking.parked.counts`): `no-unpark-check: 3`, `unpark-still-blocked: 0` — the arm judged NOBODY
+ * while a real, falsifiable subject was sitting in the store. A subject the reader cannot see is the
+ * same failure as no subject at all (硬规则 3b: 「读不懂」 must not look like 「本来就没有」).
+ */
+const UNPARK_HEADING_RE = /^\s*(?:>\s*)?#{1,6}\s+/;
 
 /** The declared expected-stdout token: `输出 `online`` / `prints `landed`` / `outputs `X``. */
 const EXPECTED_OUTPUT_RE = /(?:输出|prints?|outputs?|includes?)\s*[:：]?\s*`([^`\n]+)`/i;
@@ -778,9 +829,52 @@ export function isBareAssignmentCommand(command: string): boolean {
   return /^(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]\n]*\])?\+?=\S*$/.test(unquoted);
 }
 
-/** A declaration's continuation lines: stop at a blank line, a heading, or a NEW bullet/declaration.
- *  Capped so a pathological body cannot make one declaration swallow the rest of the task. */
+/**
+ * Is `span` ANNOUNCED as the declaration's command, or is it a prose citation that merely sits in the
+ * same section?
+ *
+ * ⛔ WHY THIS IS NEEDED once a `## Unpark` HEADING is a label: the block is then a whole SECTION, whose
+ * first inline code span is very often prose — `- **完成判据**：`docs/x.json` 记录 …` names a FILE, and
+ * `- 入场条件：…（`QUAY_WORKER_PROMPT_PACKET_TASKS` 只按 id 列表）…` names a VARIABLE. Running the first
+ * span blindly executes a path (exit 127) and turns a real subject into `not-evaluated`. A live
+ * declaration announces its command BY POSITION (硬规则 ②, the same discipline as the label reader):
+ *   ① a colon-terminated label immediately before the span — `- 只读命令（可直接跑）：`cmd``,
+ *      `- **unpark 检查（只读、可直接跑）**：`cmd``, `**Unpark 检查**：`cmd``;
+ *   ② the span OPENS the line's content (after `>`, a bullet and/or a bold opener) — ``> `cmd` ``.
+ * A span embedded mid-sentence is a citation, ⛔ never the check.
+ */
+function isAnnouncedCommand(block: string, span: CodeSpan): boolean {
+  const lineStart = block.lastIndexOf("\n", span.start) + 1;
+  const before = block.slice(lineStart, span.start);
+  return /[:：][ \t]*$/.test(before) || /^\s*(?:>\s*)*(?:[-*+]\s+)?(?:\*\*|__)?[ \t]*$/.test(before);
+}
+
+/**
+ * A declaration's block: the continuation lines after a BULLET/BOLD label (stop at a blank line, a
+ * heading, or a NEW bullet/declaration), or the SECTION body after a HEADING label (stop at the next
+ * heading). Capped so a pathological body cannot make one declaration swallow the rest of the task.
+ *
+ * ⛔ A heading label is a section, not a one-line clause: its command lives on the first ANNOUNCED
+ * span below it (see `isAnnouncedCommand`), which is what makes `## Unpark` + `- 只读命令：`cmd``
+ * readable at all. The heading form is read FENCE-AWARE for the same reason the scan is: a command
+ * quoted inside a fenced block is a citation, and the section boundary must not be a ``` line.
+ */
 function unparkDeclarationBlock(lines: string[], startIdx: number): string[] {
+  if (UNPARK_HEADING_RE.test(lines[startIdx])) {
+    const out = [lines[startIdx]];
+    let inFence = false;
+    for (let i = startIdx + 1; i < lines.length && out.length < 40; i++) {
+      const line = lines[i];
+      if (/^\s*(?:>\s*)?(?:```|~~~)/.test(line)) {
+        inFence = !inFence;
+        out.push(line);
+        continue;
+      }
+      if (!inFence && UNPARK_HEADING_RE.test(line)) break;
+      out.push(line);
+    }
+    return out;
+  }
   const out = [lines[startIdx]];
   for (let i = startIdx + 1; i < lines.length && out.length < 12; i++) {
     const line = lines[i];
@@ -794,44 +888,37 @@ function unparkDeclarationBlock(lines: string[], startIdx: number): string[] {
 }
 
 /**
- * Read the LAST un-park declaration out of a task body (a task may be re-parked with a rewritten
- * check; the LATEST one is the live instruction — same rule as `lastSection`). Fence-aware: a
- * declaration quoted inside a fenced block is a CITATION, not a declaration (位置判定, 硬规则 ②).
+ * Read the declaration ANNOUNCED at `lines[start]` (one label line + its block), or `null` when that
+ * label line yields neither a command nor an unreadable span. Fence-aware by construction: the caller
+ * only reports label lines that sit OUTSIDE a fence, and the block reader keeps fenced lines inside the
+ * block so a quoted command is still a citation (位置判定, 硬规则 ②).
  */
-export function readUnparkDeclaration(body: string): UnparkDeclaration {
-  const lines = String(body ?? "").split(/\r?\n/);
-  let inFence = false;
-  let start = -1;
-  for (let i = 0; i < lines.length; i++) {
-    if (/^\s*(?:>\s*)?(?:```|~~~)/.test(lines[i])) {
-      inFence = !inFence;
-      continue;
-    }
-    if (inFence) continue;
-    if (UNPARK_LABEL_RE.test(lines[i])) start = i;
-  }
-  if (start === -1) return { found: false, command: null, expectedOutput: null, problem: null };
+function declarationAt(lines: string[], start: number): UnparkDeclaration {
   const block = unparkDeclarationBlock(lines, start).join("\n");
-  // The FIRST *LIVE* inline code span is the command: every live form puts it there, before the prose
-  // that explains what its output means. A span the declaration itself disowns as deprecated is a
-  // CITATION and is skipped (see `isDeprecatedCitation`) — running it is how a body that says 「已废弃」
-  // produced a permanent false `unpark-passed`. No live span at all = a prose-only condition, which
-  // is NOT a failure to read (it is a condition only a human can judge) ⇒ `no-unpark-check`.
+  // The FIRST *LIVE*, *ANNOUNCED* inline code span is the command: every live form puts it there (after
+  // a colon-terminated label, or opening its line), before the prose that explains what its output
+  // means. Two spans are skipped and both get their own note, because they are DIFFERENT facts:
+  //   * one the declaration disowns as deprecated (`isDeprecatedCitation`) — running it is how a body
+  //     that says 「已废弃」 produced a permanent false `unpark-passed`;
+  //   * one that is not announced as a command (`isAnnouncedCommand`) — in a `## Unpark` SECTION the
+  //     first span is regularly a file path / variable name inside prose.
+  // No live span at all = a prose-only condition, which is NOT a failure to read (it is a condition
+  // only a human can judge) ⇒ `no-unpark-check`.
   const spans = codeSpans(block);
   if (spans.length === 0) return { found: true, command: null, expectedOutput: null, problem: null };
-  const live = spans.findIndex((_, k) => !isDeprecatedCitation(block, spans, k));
+  const live = spans.findIndex((s, k) => !isDeprecatedCitation(block, spans, k) && isAnnouncedCommand(block, s));
   if (live === -1) {
-    // Every span is disowned ⇒ the body declares no live check, and says so in a distinct note so a
-    // reader can tell 「旧检查已废弃」 from 「本来就没写命令」.
     const rest = spans.reduce((acc, s) => acc.replace(s.raw, " "), block);
     const exp = EXPECTED_OUTPUT_RE.exec(rest);
-    return {
-      found: true,
-      command: null,
-      expectedOutput: exp ? exp[1].trim() : null,
-      problem: null,
-      deprecatedCitation: spans[0].value,
-    };
+    const expectedOutput = exp ? exp[1].trim() : null;
+    // Every span is disowned ⇒ the body declares no live check, and says so in a distinct note so a
+    // reader can tell 「旧检查已废弃」 from 「本来就没写命令」.
+    if (spans.every((_, k) => isDeprecatedCitation(block, spans, k))) {
+      return { found: true, command: null, expectedOutput, problem: null, deprecatedCitation: spans[0].value };
+    }
+    // Spans present but none ANNOUNCED as a command: a code span nobody labelled is a citation we must
+    // not execute, and it must not read as 「本来就没写命令」 either ⇒ its own field + its own note.
+    return { found: true, command: null, expectedOutput, problem: null, unannouncedSpan: spans[0].value };
   }
   const span = spans[live];
   const command = span.value;
@@ -844,6 +931,55 @@ export function readUnparkDeclaration(body: string): UnparkDeclaration {
     return { found: true, command: null, expectedOutput, problem: `declared code span is not command-shaped: ${JSON.stringify(command)}` };
   }
   return { found: true, command, expectedOutput, problem: null };
+}
+
+/** One line's worth of human description of a declaration that carries NO runnable command — used only
+ *  to name it in a caveat, never to run anything. */
+function describeNonRunnable(d: UnparkDeclaration): string {
+  if (d.deprecatedCitation) return `deprecated citation ${JSON.stringify(d.deprecatedCitation)}`;
+  if (d.unannouncedSpan) return `un-announced code span ${JSON.stringify(d.unannouncedSpan)}`;
+  return "prose-only condition";
+}
+
+/**
+ * Read the LIVE un-park declaration out of a task body. Fence-aware: a declaration quoted inside a
+ * fenced block is a CITATION, not a declaration (位置判定, 硬规则 ②).
+ *
+ * ⛔ THE LAST *REAL* DECLARATION WINS, NOT MERELY THE LAST LABEL LINE
+ *   (tasks/gap-ac1060-unpark-check-subject-and-polarity): a re-parked task's rewritten check must win,
+ *   but 「先人工裁定」-style PROSE bullets are label lines too (`- **解除停放 = 人工裁定**（本节记录即
+ *   裁定）…`), and taking the last label line blindly let such a bullet SHADOW a live check that sits
+ *   ABOVE it. Measured 2026-12-27 on `tasks/gap-prompt-compact-pilot.md` while adding its real check:
+ *   the reader returned the later prose bullet's deprecated citation and reported `no-unpark-check`,
+ *   i.e. 「a real subject exists」 read exactly like 「no subject exists」 — the invisibility this task
+ *   exists to remove. ⇒ scan back for the last declaration that is RUNNABLE (`command !== null`) or
+ *   UNREADABLE (`problem !== null`, which must never be silently skipped); a prose/deprecated label line
+ *   later in the body cannot retract it, and is named on the entry instead (`laterProseLabel`) so the
+ *   caveat is never silent. When NO label line yields a runnable or unreadable declaration, the LAST one
+ *   classifies the body (prose / deprecated citation) — the historical behaviour.
+ */
+export function readUnparkDeclaration(body: string): UnparkDeclaration {
+  const lines = String(body ?? "").split(/\r?\n/);
+  let inFence = false;
+  const starts: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (/^\s*(?:>\s*)?(?:```|~~~)/.test(lines[i])) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    if (UNPARK_LABEL_RE.test(lines[i])) starts.push(i);
+  }
+  if (starts.length === 0) return { found: false, command: null, expectedOutput: null, problem: null };
+  const decls = starts.map((s) => declarationAt(lines, s));
+  for (let i = decls.length - 1; i >= 0; i--) {
+    const d = decls[i];
+    if (d.command === null && d.problem === null) continue;
+    const later = decls.slice(i + 1);
+    if (later.length === 0) return d;
+    return { ...d, laterProseLabel: describeNonRunnable(later[later.length - 1]) };
+  }
+  return decls[decls.length - 1];
 }
 
 /** The production shell runner: this repo's ONE timeout-bounded runner, not a hand-rolled spawnSync. */
@@ -892,18 +1028,24 @@ export function stripParkedMarkerLines(body: string): string {
  *
  * ⛔ When the stripped copy still reads as body-PARKED (a marker form the stripping predicate did not
  * remove) the copy still says 「停着」, so its exit 0 would measure nothing: that is `not-evaluated` too —
- * the fail-SAFE direction. The temp root is removed in `finally`; nothing in the real workspace is
- * written.
+ * the fail-SAFE direction, and the DIRECTION stays `unestablished` (we never ran the copy). The temp
+ * root is removed in `finally`; nothing in the real workspace is written.
+ *
+ * ⇒ Returns the reason AND the `polarity` the run ESTABLISHED: a measured non-pass on the copy is the
+ * only evidence in this module that a check's exit 0 is the still-parked state (`inverted`).
  */
 function whyPassIsNotFalsifiable(
   id: string,
   body: string,
   decl: UnparkDeclaration,
   timeoutMs: number,
-): string | null {
+): { note: string; polarity: UnparkPolarity } | null {
   const stripped = stripParkedMarkerLines(body);
   if (isParked({ body: stripped })) {
-    return `unpark check PASSES today but its exit 0 cannot be shown to be falsifiable: a copy with every line-start ${PARKED_MARKER_LINE_PREFIX} line removed STILL reads as body-PARKED, so the copy itself says 「still parked」 — the check cannot tell blocked from unblocked (⛔ not a pass)`;
+    return {
+      polarity: "unestablished",
+      note: `unpark check PASSES today but its exit 0 cannot be shown to be falsifiable: a copy with every line-start ${PARKED_MARKER_LINE_PREFIX} line removed STILL reads as body-PARKED, so the copy itself says 「still parked」 — the check cannot tell blocked from unblocked (⛔ not a pass)`,
+    };
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "unpark-marker-removed-"));
   try {
@@ -919,7 +1061,15 @@ function whyPassIsNotFalsifiable(
     else if (decl.expectedOutput !== null && !out.includes(decl.expectedOutput))
       how = `exited 0 without the declared token ${JSON.stringify(decl.expectedOutput)}`;
     if (how === null) return null;
-    return `unpark check PASSES today but its exit 0 is not falsifiable: on a copy with every line-start ${PARKED_MARKER_LINE_PREFIX} line removed (temp root, ${String(decl.command ?? "")}) it ${how} — so its exit 0 IS the still-parked state and cannot tell blocked from unblocked (⛔ not a pass; the task stays PARKED)`;
+    // A DEFINITE exit on the copy (not a deadline, not a refusal-to-run) is the measurement that fixes
+    // the direction: the same command that exits 0 here does NOT exit 0 once the marker is gone.
+    const measured = !r.timedOut && r.error === null && r.code !== null && !NOT_EVALUABLE_EXIT_CODES.has(r.code);
+    return {
+      polarity: measured ? "inverted" : "unestablished",
+      note: measured
+        ? `INVERTED POLARITY — exit 0 是 still-parked，marker 移除后 exit ${String(r.code)}: on a temp-root copy with the PARKED marker removed (${String(decl.command ?? "")}) it ${how}, so this check's exit 0 IS the still-parked state and cannot tell blocked from unblocked (⛔ not a pass · ⛔ not still-blocked — we have no verdict; the task stays PARKED)`
+        : `unpark check PASSES today but its exit 0 is not falsifiable: on a copy with every line-start ${PARKED_MARKER_LINE_PREFIX} line removed (temp root, ${String(decl.command ?? "")}) it ${how} — so its exit 0 cannot be read as 「the park has cleared」 (⛔ not a pass; the task stays PARKED)`,
+    };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -936,7 +1086,17 @@ export function checkParkedOne(
 ): ParkedUnparkEntry {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_UNPARK_TIMEOUT_MS;
   const decl = readUnparkDeclaration(body);
-  const bare = { id, status, command: decl.command, expectedOutput: decl.expectedOutput, exitCode: null, output: null };
+  // ⛔ `polarity` starts `unestablished` and is only raised by a MEASUREMENT (see `UnparkPolarity`): a
+  // check that is simply red today says nothing about what its exit 0 would mean.
+  const bare = {
+    id,
+    status,
+    command: decl.command,
+    expectedOutput: decl.expectedOutput,
+    exitCode: null,
+    output: null,
+    polarity: "unestablished" as UnparkPolarity,
+  };
   if (!decl.found) {
     return { ...bare, state: "no-unpark-check", note: "body announces no unpark check" };
   }
@@ -949,7 +1109,9 @@ export function checkParkedOne(
       state: "no-unpark-check",
       note: decl.deprecatedCitation
         ? `the declaration's only code span is a CITATION of a DEPRECATED predicate (${JSON.stringify(decl.deprecatedCitation)}) — the body declares no live check`
-        : "declared unpark condition is prose — no runnable command in the declaration",
+        : decl.unannouncedSpan
+          ? `the declaration carries a code span that is NOT announced as a command (${JSON.stringify(decl.unannouncedSpan)}) — no colon-terminated label, and it does not open its line — so it is a citation, ⛔ not run`
+          : "declared unpark condition is prose — no runnable command in the declaration",
     };
   }
   // ⛔ 硬规则 4 before execution: a bare assignment exits 0 BY CONSTRUCTION, so its status is not a
@@ -1008,14 +1170,28 @@ export function checkParkedOne(
     // `not-evaluated` (⛔ never still-blocked — we have no verdict — and ⛔ never a pass).
     const notFalsifiable = whyPassIsNotFalsifiable(id, body, decl, timeoutMs);
     if (notFalsifiable !== null) {
-      return { ...bare, exitCode: r.code, output, state: "not-evaluated", note: notFalsifiable };
+      return {
+        ...bare,
+        exitCode: r.code,
+        output,
+        state: "not-evaluated",
+        polarity: notFalsifiable.polarity,
+        note: notFalsifiable.note,
+      };
     }
     return {
       ...bare,
       exitCode: r.code,
       output,
       state: "unpark-passed",
-      note: `unpark check PASSES today (exit 0${decl.expectedOutput ? `, output has ${JSON.stringify(decl.expectedOutput)}` : ""}) but the task is still PARKED`,
+      // ⛔ `normal` is a MEASUREMENT, not an assumption: this pass already survived the marker being
+      // removed, which is exactly the evidence that its exit 0 tracks the un-park ruling.
+      polarity: "normal",
+      note:
+        `unpark check PASSES today (exit 0${decl.expectedOutput ? `, output has ${JSON.stringify(decl.expectedOutput)}` : ""}) but the task is still PARKED` +
+        (decl.laterProseLabel
+          ? ` — ⚠ the body ALSO carries a LATER label line that declares no runnable command (${decl.laterProseLabel}); re-read it before acting on this un-park signal`
+          : ""),
     };
   }
   return {
@@ -1086,6 +1262,7 @@ export function scanParkedUnpark(root: string, opts: ParkedUnparkOptions = {}): 
         expectedOutput: null,
         exitCode: null,
         output: null,
+        polarity: "unestablished",
         note: `task file unreadable (${e instanceof Error ? e.message : String(e)})`,
       });
       continue;
