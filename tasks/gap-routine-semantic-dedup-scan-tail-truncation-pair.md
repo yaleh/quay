@@ -49,3 +49,11 @@ extract
 - `plugin/scripts/open-semantic-discovery-routine.ts`
 - `plugin/scripts/report-model-host.ts`
 - `tasks/gap-routine-semantic-dedup-scan-tail-truncation-pair.md`
+
+## Blocker
+
+**2026-12-27T17:42:16.291Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：95f6571a-a48c-4ca4-a082-12d191217924
