@@ -125,7 +125,7 @@ AC-1055/AC-1056 是**无任何载体**的 draft（AC-1047 的 orphan 家族）�
 **结论（第 5 轮）：AC 与 DoD① 仍 `- [ ]`，且本轮不再以「续做一轮」形式重派。** 两半理由都没有变化，且本轮全部重新实测（⛔ 不是沿用第 4 轮的结论）。本任务转为 `needs-human`，具名请求见 `## Needs-Human`。
 
 ## 暗轴（ADR-007）
-- L_D diff-edges: added=0 removed=0 — `git diff -U0 goal/GOAL-926..HEAD -- plugin/scripts/goal-driver.ts | grep -cE '^[+-](import |export .* from \"|.*require\\()'` ⇒ 0
+- L_D diff-edges: added=0 removed=0 — `git diff -U0 goal/GOAL-926..HEAD -- plugin/scripts/goal-driver.ts | grep -cE '^[+-](import |export .* from "|.*require\()'` ⇒ 0
 - L_G structural-drift: files-added=0 files-deleted=0 modules-moved=0 — `git diff --name-status --diff-filter=AD goal/GOAL-926..HEAD -- plugin/` ⇒ 空
 
 ## Blocker
