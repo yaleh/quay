@@ -30,3 +30,10 @@ extra: {}
 - `plugin/scripts/quality-gate-driver.ts`
 - `plugin/test/meta-review-round-budget.test.mjs`
 - `tasks/gap-meta-resolveroutinewatchdog.md`
+
+## Blocker
+
+**2026-12-27T14:34:23.429Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/3，剩余未勾 3）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
