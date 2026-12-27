@@ -228,6 +228,19 @@ $ node --no-warnings --experimental-strip-types --test packages/quay-native/test
 
 写入面只防**创建**。两类创建后漂移不被它拦住：① 创建时 AC 还是 `draft`/不存在、之后才 `active`/`achieved`；② 任务创建后才翻成 `needs-human`。今天实测 **0 条**（AC-1075 criterion 修复前点名的 3 条都是规则生效前的存量，已由本节 AC2 补字段处置）。处置沿用 AC-1001 的既定方式：criterion 周期评估转红暴露 ⇒ 补字段。⛔ 本 diff 不新建 checker、不加任何新前置条件（硬规则 12）。
 
+### DoD｜同一改动的第二处收紧（如实记账，⛔ 不是为它新建机制）
+
+`reject` 臂（标题点名 ≥2 条在域 AC 且无 `goal_ac`）的**可触发面**随作用域一起变宽：此前只对 `active` AC 生效，现在 `achieved` AC 也算在域 ⇒ 今天若新立案一条标题同时点名 `AC-1072` 与 `AC-1065` 的 needs-human 任务，写入面会**拒绝创建**。实测（2026-12-27，临时 git workspace、真实 `store.write()` 创建路径，`acInScopeIds` = `["AC-1065","AC-1072"]`）：
+
+```
+{"threw": "refusing to create task \"gap-two-achieved\": its title names 2 different in-scope goal ACs
+           (AC-1072, AC-1065) but declares no top-level `goal_ac`. AC ownership must be unambiguous:
+           a task may claim exactly ONE AC, and thi…",
+ "onDisk": false}
+```
+
+⇒ 这是 Proposal 第 2 条「0 或 ≥2 都不猜」语义在更宽作用域上的**必然结果**，不是新增前置条件（硬规则 12）：⛔ 未放宽该臂、⛔ 未为它新建 checker。**已知的运营含义**（供后续裁定参考，⛔ 本任务不改任何 driver 行为）：meta-driver 若再机裱一条正文同时点名两条 achieved AC 的 needs-human 任务，会被此臂拒绝并要求只声明一条 ⇒ 与 AC-1072/AC-1065 双点名的那条存量载体的形状相同，后续同类立案需在标题里只点名一条 AC。
+
 ## ADR-007 暗轴
 
 **该 diff 不进入 `L_D`/`L_G` 的边集。** 依据（一条命令可核）：`git diff --numstat develop...HEAD` 只动 3 个文件——`packages/quay/src/goal-ac-write-face.ts`（Core 判据模块，新增两个导出 + 一个可选参数）、`packages/quay-native/src/store.ts`（**同一个** 既有 import 语句里换/加了取用名，没有新增模块级 import 边：`store.ts → quay/src/goal-ac-write-face.ts` 这条边在改动前已存在）、`packages/quay-native/test/goal-ac-write-face.test.mjs`（测试）。⇒ 包间/模块间边集不变，`L_G`（god-package / 循环）与 `L_D`（依赖结构）的图一个节点一条边都没变。
