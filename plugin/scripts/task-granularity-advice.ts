@@ -65,6 +65,8 @@ import {
 import { parseTouchEntries, extractTouchesSection } from "./touches-parser.ts";
 import { parseFrontmatterCompletely, frontmatterStatus } from "./task-schema.ts";
 import { isDirectEntry, seededRng } from "./gate-script-base.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+import { finiteNumberOrNull } from "../../packages/quay/src/kernel/finite-number.ts";
 import { repoRoot, mainCheckoutRoot } from "./repo-root.ts";
 // The ONE size-accounting predicate lives in the throughput profile — imported, never re-derived.
 import { countsTowardChangedLines } from "./execution-throughput-profile.ts";
@@ -652,7 +654,7 @@ export function fitCostModel(tasks: TaskMeasure[], iterations: number, seed: num
     return { lo: quantile(vals, 0.025) ?? Number.NaN, hi: quantile(vals, 0.975) ?? Number.NaN };
   };
   const param = (v: number | null | undefined, key: "a" | "b" | "c" | "d" | "f0" | "f1"): ModelParam => ({
-    value: typeof v === "number" && Number.isFinite(v) ? v : null,
+    value: finiteNumberOrNull(v),
     ci: ciFor(key),
   });
   return {

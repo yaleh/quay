@@ -28,6 +28,9 @@ import { extractSection } from "./task-schema.ts";
 import { parseTouchEntriesWithTags } from "./touches-parser.ts";
 import { parseLoadSensitiveAnnotation } from "./known-load-sensitive.ts";
 import { normalizeRel } from "./gate-script-base.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+// `num` is only the local reading name.
+import { finiteNumberOrNull as num } from "../../packages/quay/src/kernel/finite-number.ts";
 // suite 日志的失败行解析器（单一真相源在 worker-fan-in.ts，方向只能是 fan-in → 本模块，
 // ⛔ 反向：worker-driver 已值 import worker-fan-in，反指会成值环）。
 import {
@@ -1175,7 +1178,6 @@ export function readSuiteMemoryEvidence(root: string, runId: string | null): Sui
   }
   if (!raw || typeof raw !== "object") return null;
   const o = raw as Record<string, unknown>;
-  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
   // Prefer the EXPLICIT local reading; fall back to the legacy `oomKill` (the one-release compatible
   // read). Both being non-numeric ⇒ no own-kill reading ⇒ null (the caller must not treat it as 0).
   const ownKill = num(o.localOomKill) ?? num(o.oomKill);

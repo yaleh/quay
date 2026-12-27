@@ -56,6 +56,9 @@ import { ancestry } from "./core/ancestry.ts";
 // fast-mode-telemetry.ts (the writer/`--report` reader of the same `.workflow-events/*.jsonl`
 // store), NOT a hand-maintained mirror of it. See kernel/start-end-like.ts's header.
 import { isStartLike, isEndLike } from "./kernel/start-end-like.ts";
+// The ONE "finite number, else null" narrowing — kernel leaf, shared with `plugin/scripts/**`
+// (routine finding `number-narrower-fifteen-sites`: this file declared the body privately twice).
+import { finiteNumberOrNull, isFiniteNumber } from "./kernel/finite-number.ts";
 import { parseFrontmatter } from "./core/frontmatter-store-base.ts";
 import { TASK_STATUS, isTaskStatus, type TaskStatus } from "./abi.ts";
 import { resolvePluginScript, resolvePluginScriptExec, resolveOrchestrationFile } from "./core/plugin-root.ts";
@@ -1168,15 +1171,14 @@ function parseLiveStateSnapshot(text: string): ParsedLiveState {
     const e = o.inFlight[i];
     if (e === null || typeof e !== "object" || Array.isArray(e)) return fail(`inFlight[${i}] is not an object`);
     const r = e as Record<string, unknown>;
-    const num = (v: unknown): boolean => typeof v === "number" && Number.isFinite(v);
     if (typeof r.taskId !== "string" || r.taskId.length === 0) return fail(`inFlight[${i}].taskId is missing/empty`);
     if (typeof r.runId !== "string" || r.runId.length === 0) return fail(`inFlight[${i}].runId is missing/empty`);
     if (typeof r.phase !== "string" || !(LIVE_STATE_PHASES as readonly string[]).includes(r.phase)) {
       return fail(`inFlight[${i}].phase ${JSON.stringify(r.phase)} ∉ ${LIVE_STATE_PHASES.join("|")}`);
     }
-    if (!num(r.startedAtMs)) return fail(`inFlight[${i}].startedAtMs is not a finite number`);
-    if (r.workerPid !== null && !num(r.workerPid)) return fail(`inFlight[${i}].workerPid is neither null nor a finite number`);
-    if (!num(r.lastHeartbeatMs)) return fail(`inFlight[${i}].lastHeartbeatMs is not a finite number`);
+    if (!isFiniteNumber(r.startedAtMs)) return fail(`inFlight[${i}].startedAtMs is not a finite number`);
+    if (r.workerPid !== null && !isFiniteNumber(r.workerPid)) return fail(`inFlight[${i}].workerPid is neither null nor a finite number`);
+    if (!isFiniteNumber(r.lastHeartbeatMs)) return fail(`inFlight[${i}].lastHeartbeatMs is not a finite number`);
     inFlight.push({
       taskId: r.taskId,
       runId: r.runId,
@@ -2155,8 +2157,7 @@ export const TASK_STATUS_DRIFT_CHECK_NAME = scriptBasename(TASK_STATUS_DRIFT_CHE
 
 /** Parse a JSON object's numeric field, guarding the type. Pure (unit-testable). */
 function jsonNum(j: Record<string, unknown>, key: string): number | null {
-  const v = j[key];
-  return typeof v === "number" && Number.isFinite(v) ? v : null;
+  return finiteNumberOrNull(j[key]);
 }
 
 /** Parse the resource gate's `--json` single JSON document into structured fields. Pure. */

@@ -18,6 +18,11 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import YAML from "yaml";
 import { readProcCmdlineText } from "../kernel/proc-identity.ts";
+// `num` is the kernel leaf `../kernel/finite-number.ts` — the ONE "finite number, else null" body
+// (routine finding `number-narrower-fifteen-sites`). This file used to declare it TWICE, in two
+// adjacent projections (`projectCurrentSuiteRun` and `readFullSuiteState`), which is the shape the
+// finding filed; the local NAME stays because both projections read it as `num`.
+import { finiteNumberOrNull as num } from "../kernel/finite-number.ts";
 import { TASK_STATUS } from "../core/types.ts";
 import {
   FAST_MODE_EVENTS_DIR,
@@ -684,7 +689,6 @@ export interface CurrentSuiteRun {
  *  readCurrentSuiteRun (dashboard) and `quay suite` (CLI). */
 export function projectCurrentSuiteRun(j: Record<string, unknown>): CurrentSuiteRun {
   const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
-  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
   return {
     state: str(j.state),
     runner: str(j.runner),
@@ -729,7 +733,6 @@ export function readFullSuiteState(root: string): { taskId: string; view: SuiteS
   const taskId = typeof j.taskId === "string" && j.taskId.length > 0 ? j.taskId : null;
   if (taskId == null) return null;
   const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
-  const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
   return {
     taskId,
     view: {

@@ -64,6 +64,8 @@ import { canonicalJsonNullLeaves as canonicalJson } from "./canonical-json-lib.t
 // gap-writestate-atomicity-split closed, and a seventh body would re-open it).
 import { writeJsonAtomic } from "./write-json-atomic.ts";
 import { sha256OfString } from "./sha256.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, finding `number-narrower-fifteen-sites`).
+import { finiteNumberOrNull } from "../../packages/quay/src/kernel/finite-number.ts";
 
 // ── The declared experiment ──────────────────────────────────────────────────────────────────────
 
@@ -579,10 +581,7 @@ export function spawnStageExecutor(): StageExecutor {
         measured = null;
       }
     }
-    const num = (k: string): number | null => {
-      const v = measured?.[k];
-      return typeof v === "number" && Number.isFinite(v) ? v : null;
-    };
+    const num = (k: string): number | null => finiteNumberOrNull(measured?.[k]);
     const artifacts = stage.expectedArtifacts
       .map((a) => path.resolve(outDir, a))
       .filter((a) => fs.existsSync(a));

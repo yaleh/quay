@@ -33,6 +33,10 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { estimateTokens } from "./report-planner.ts";
 import { REPORT_CANCELLED_MESSAGE, type ModelAnswer, type ModelCall, type ModelMapRequest, type ModelReduceRequest } from "./report-map-reduce.ts";
+// The ONE "finite number, else null" narrowing (kernel leaf, routine finding
+// `number-narrower-fifteen-sites`): a `NaN` token count is NOT a reading — the leaf is what keeps it
+// out, so this module reads them through it instead of re-writing the guard twice.
+import { finiteNumberOrNull } from "../kernel/finite-number.ts";
 import { readModelShard, writeModelShard } from "./run-store/model-shards.ts";
 import type { ModelCallRecord, ModelShardRecord, TokenReading } from "./run-store/types.ts";
 import { resolvePluginScriptExec } from "../core/plugin-root.ts";
@@ -692,10 +696,10 @@ export function createReportModelCall(
 /** The token reading a model-backed run publishes. Kept here so the service and the adapter cannot
  *  disagree about 「the launcher reported no usage」 (it is `unavailable`, never a fabricated 0). */
 export function modelUsageReading(actualTokens: number | null, estimatedTokens: number | null): TokenReading {
-  const actual = typeof actualTokens === "number" && Number.isFinite(actualTokens) ? actualTokens : null;
+  const actual = finiteNumberOrNull(actualTokens);
   return {
     actual,
-    estimated: typeof estimatedTokens === "number" && Number.isFinite(estimatedTokens) ? estimatedTokens : null,
+    estimated: finiteNumberOrNull(estimatedTokens),
     unavailable: actual === null,
     reason: actual === null ? "the launcher reported no actual token usage for at least one call" : null,
     source: actual !== null ? "launcher" : estimatedTokens !== null ? "estimate" : "none",
