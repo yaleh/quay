@@ -1,7 +1,7 @@
 ---
 id: gap-model-batch-prompt-granularity
 title: Versioned conservative prompt prefix for batch extraction granularity
-status: todo
+status: ready
 labels:
   - gap
   - model-batch
