@@ -235,6 +235,33 @@ test("撞界的成本按倍数抬界（⛔ 不动点）：界至少翻倍，下�
   assert.equal(dom.watchdogMs, 5_000_000);
 });
 
+test("撞界证据是 streak 而不是永久棘轮：跑完一轮之后不再抬界（否则界永久 ≥ 2×那次撞界成本）", () => {
+  // 撞界之后**又有轮跑完** ⇒ 撞界读数不再是升界证据（它是「当时的界太小」，而界此后由未截断的完成成本决定）。
+  const healed = makeRoot("mrwb-streak-healed-");
+  writeCarrier(healed, [
+    completedRound({ round: 1, criterionCount: 0, durationMs: 900_000, ts: "2026-12-27T10:00:00.000Z" }),
+    abandonedRound({ round: 2, durationMs: 1_800_000, watchdogMs: 1_800_000, ts: "2026-12-27T11:00:00.000Z" }),
+    completedRound({ round: 3, criterionCount: 0, durationMs: 2_000_000, ts: "2026-12-27T12:00:00.000Z" }),
+  ]);
+  const h = measureMetaRoundCosts(healed);
+  assert.deepEqual(h.boundHitCostsMs, [], "轮 2 的撞界读数在轮 3 跑完之后必须清零");
+  assert.deepEqual(h.measuredCostsMs, [900_000, 2_000_000], "跑完的轮的成本仍全部保留（未截断的那一列）");
+  const hb = deriveMetaRoundBudget({ ...h, defaultMs: 1_000_000, perCriterionMs: 1 });
+  assert.equal(hb.escalatedBoundHitMs, 0);
+  assert.equal(hb.watchdogMs, 2_000_000, "界回到由跑完的轮的成本决定（⛔ 不是 2×撞界成本 = 3.6e6）");
+
+  // 反向臂：撞界发生在最近一次跑完之后 ⇒ 它**仍是**升界证据（否则这条清零逻辑会把真撞界也抹掉）。
+  const open = makeRoot("mrwb-streak-open-");
+  writeCarrier(open, [
+    completedRound({ round: 1, criterionCount: 0, durationMs: 900_000, ts: "2026-12-27T10:00:00.000Z" }),
+    abandonedRound({ round: 2, durationMs: 1_800_000, watchdogMs: 1_800_000, ts: "2026-12-27T11:00:00.000Z" }),
+  ]);
+  const o = measureMetaRoundCosts(open);
+  assert.deepEqual(o.boundHitCostsMs, [1_800_000]);
+  const ob = deriveMetaRoundBudget({ ...o, defaultMs: 1_000_000, perCriterionMs: 1 });
+  assert.equal(ob.watchdogMs, 3_600_000, "当前 streak 里的撞界必须抬界");
+});
+
 // ── ⑤ 真实的循环选项面：传 / 不传 routineWatchdogMs ───────────────────────────────────────────────
 /** 一条**立刻收尾**的例程（名字与生产那条一致）：本用例测的是**看门狗解析**那一层，
  *  ⛔ 不需要真跑一轮 meta（真路径由下一条用例的子进程臂覆盖）。 */

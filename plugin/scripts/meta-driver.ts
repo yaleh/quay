@@ -5499,8 +5499,9 @@ export function measureMetaRoundCosts(root: string, opts: { carrierRel?: string 
   reason?: string;
   /** 已写下的轮里实测到的整轮墙钟（ms，载体顺序；**跑完的**轮才有这个读数）。 */
   measuredCostsMs: number[];
-  /** 被调用方看门狗**杀掉**的那几轮的整轮墙钟（ms）。⚠️ 这些读数**等于当时的界**（轮跑到界才被杀）⇒
-   *  它们不是「这一轮正常的成本」，而是「当时的界太小」的证据。载体上没有这一类记录 ⇒ `[]`。 */
+  /** **最近一次跑完的轮之后**被调用方看门狗**杀掉**的那几轮的整轮墙钟（ms）。⚠️ 这些读数**等于当时的界**
+   *  （轮跑到界才被杀）⇒ 它们不是「这一轮正常的成本」，而是「当时的界太小」的证据。撞界之后一旦有轮跑完，
+   *  这一段就清零（界此后由**跑完的**轮的成本决定，⛔ 永久棘轮）。载体上没有这一类记录 ⇒ `[]`。 */
   boundHitCostsMs: number[];
   /** 最新一条带 `criterionCount` 的轮记录里的条数（= 机械相位要串行跑的判据数）；null = 载体里没有。 */
   criterionCount: number | null;
@@ -5521,11 +5522,20 @@ export function measureMetaRoundCosts(root: string, opts: { carrierRel?: string 
     if (r.state !== "read") return { state: "unreadable", reason: r.reason ?? "unreadable", ...empty };
     const measuredCostsMs: number[] = [];
     const boundHitCostsMs: number[] = [];
+    const costs: Array<{ durationMs: number; boundHit: boolean }> = [];
     for (const row of r.records) {
       const c = roundCostOf(row.rec);
-      if (c === null) continue;
-      if (c.boundHit) boundHitCostsMs.push(c.durationMs); else measuredCostsMs.push(c.durationMs);
+      if (c !== null) costs.push(c);
     }
+    // ⚠️ 撞界读数只取**最近一次跑完的轮之后**那一段（「当前撞界streak」），⛔ 不取全部历史撞界读数的最大值。
+    // 取全部历史最大值是一个**永久棘轮**：一次撞界之后，即使此后每一轮都跑完，界也永远 ≥ 2×那次撞界成本
+    // ⇒ 「界远大于它此刻界定的成本」这一形态会永久留在轮记录上，而那正是本任务的判据要抓的形态
+    // （`bound <= 4×cost`），也与本文件上面写的「撞界 ⇒ 翻倍 ⇒ 某一轮跑完 ⇒ 此后界由**跑完的**轮的成本决定」
+    // 相矛盾。跑完一轮 ⇒ streak 清零 ⇒ 界回到由未截断的完成成本决定（硬规则 3b：两种读数语义不同，
+    // ⛔ 不混进同一个最大值）。
+    const lastCompletedIdx = costs.reduce((acc, c, i) => (c.boundHit ? acc : i), -1);
+    for (const c of costs) if (!c.boundHit) measuredCostsMs.push(c.durationMs);
+    for (const c of costs.slice(lastCompletedIdx + 1)) if (c.boundHit) boundHitCostsMs.push(c.durationMs);
     let criterionCount: number | null = null;
     for (let i = r.records.length - 1; i >= 0 && criterionCount === null; i--) {
       criterionCount = criterionCountOf(r.records[i].rec);
@@ -5601,6 +5611,11 @@ export interface MetaRoundBudget {
  *  `max(…, 旧界)`，界就落在一个**不动点**上（下一轮还在同一个位置被杀，永远不前进，且每一轮都白烧
  *  一个界的时间）。倍数让「一个合法但更慢的轮」在对数轮数内被容纳：撞界 ⇒ 界翻倍 ⇒ … ⇒ 某一轮跑完，
  *  此后界由**跑完的**轮的成本决定（那些轮没有截断）。
+ *
+ *  ⚠️ 「此后由跑完的轮决定」是**代码行为**，不是一句注释：撞界读数只取最近一次跑完的轮之后那一段
+ *  （`measureMetaRoundCosts` 的 streak 语义），跑完一轮即清零。⛔ 若改成「全部历史撞界成本取最大值」，
+ *  界就成了永久棘轮——一次撞界之后界永远 ≥ 2×那次成本，收敛性说明不再成立，且「界远大于它此刻界定的
+ *  成本」会永久留在轮记录上。
  *
  *  ⛔ 这不是一个调优阈值：它只是「每一轮撞界后界至少翻倍」这条**收敛性**要求的最小整数；换成 3 只是
  *  更快收敛但更长的死轮发现时延，取 2 是两者之间不坏的选择。 */
