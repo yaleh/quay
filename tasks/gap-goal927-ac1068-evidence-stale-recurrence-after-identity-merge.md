@@ -283,3 +283,25 @@ scoped 门；`--verify-rerun` ⇒ `{"state":"nothing-to-rerun","files":[],"exitC
 
 ### ADR-007 暗轴记录
 该轴仍暗,理由:本任务只改一个测具脚本的模块装配、刷新证据载体并补写次序文档，未改动 packages/ 的任何模块依赖结构，也未跑 archguard —— L_D/L_G 在本任务里既无变化可读、也无读数可贴。
+
+## Blocker
+
+**2026-12-27T08:50:12.307Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=scoped-gate: scoped check: run_checker "checked-in-write-check" node --no-warnings --experimental-strip-types "/data/home/yale/work/quay-worktrees/gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge/plugin/scripts/checked-in-write-check.ts" --changed --root "/data/home/yale/work/quay-worktrees/gap-goal927-ac1068-evidence-stale-recurrence-after-identity-merge"
+PASS: 5 delta task file(s) + neighbours (5 task(s) total) — no split-or-commit violation attributable to this delta (base develop); the whole-store pass remains at the full-tier gate.
+test-impl-census: checked 1283 test files · clean 1283 · impl-deleted 0
+TOUCHES-DIR-GLOB-HINT: 1 directory-level tasks/*.md glob(s) — enumerate concrete files or add（已知全局锁）(hint only, not a violation)
+  [排除-temporal] tasks/gap-unchecked-item-multiline-annotation.md:60 target=develop forward=develop - 多行 item，首行有 after-landing 短语（“落地后/合入 develop 后”），**全条无注解** ⇒ 仍 `hit`（fail-closed 不放松）。
+test-isolation-check — 1283 glob file(s), 16 current violation(s) [fixed-path-write=7 shared-build-artifact-write=0 spawns-test-sh=4 process-exit-1=5 mkdtemp-no-cleanup=0 live-data-dir-write=0 shared-root-mkdtemp=0]
+PASS: all 16 violation(s) are baselined in plugin/test-isolation-violations.txt; the list can only get SHORTER (no additions, no growth, no stale entries).
+PASS: no checked-in-tree writes: 13638 write-verb call(s) across 24 executed input(s), 0 inside the tree — delta against develop (24 of 84 delta path(s) judged; unchanged test files are NOT judged by --changed)
+✖ AC-1056 ④ — the embedded `--arm shipped` report still validates against the frozen matrix (471.693411ms)
+ℹ fail 1
+✖ failing tests:
+✖ AC-1056 ④ — the embedded `--arm shipped` report still validates against the frozen matrix (471.693411ms)
+  AssertionError [ERR_ASSERTION]: the carrier was produced by the meter on disk right now (ef93b7a231a1), so the live-mode check is legitimately clean; stdout:
+    actual: 1,
+    expected: 0,
+- run_id：wk-prod-anchor
+- session_id：5b3f758e-e1b3-4b52-9a10-20c4ca7bf12e
