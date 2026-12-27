@@ -30,6 +30,7 @@ import path from "node:path";
 
 import {
   CONSERVATIVE_GRANULARITY_PROMPT_VARIANT,
+  CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT,
   DEFAULT_EXTRACTION_PROMPT_VARIANT,
   EXTRACTION_PROMPT_SCHEMA,
   EXTRACTION_PROMPT_VARIANTS,
@@ -39,6 +40,8 @@ import {
 } from "../../packages/quay/src/semantic/section-contract.ts";
 import {
   CONSERVATIVE_GRANULARITY_PREFIX_LINES,
+  CONSERVATIVE_GRANULARITY_V2_ADDITION_LINES,
+  CONSERVATIVE_GRANULARITY_V2_PREFIX_LINES,
   buildBatchExtractionPrompt,
   extractionPromptSelection,
 } from "../../packages/quay/src/semantic/task-semantic-service.ts";
@@ -125,11 +128,16 @@ function makeRoot(prefix) {
 
 // ── A0: the vocabulary itself ──────────────────────────────────────────────────────────────────
 test("A0 the variant vocabulary is closed and versioned", () => {
-  assert.deepEqual([...EXTRACTION_PROMPT_VARIANTS], ["default", "conservative-granularity/v1"]);
+  assert.deepEqual(
+    [...EXTRACTION_PROMPT_VARIANTS],
+    ["default", "conservative-granularity/v1", "conservative-granularity/v2"],
+  );
   assert.equal(DEFAULT_EXTRACTION_PROMPT_VARIANT, "default");
   assert.equal(CONSERVATIVE_GRANULARITY_PROMPT_VARIANT, "conservative-granularity/v1");
+  assert.equal(CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT, "conservative-granularity/v2");
   assert.equal(isExtractionPromptVariant("default"), true);
   assert.equal(isExtractionPromptVariant("conservative-granularity/v1"), true);
+  assert.equal(isExtractionPromptVariant("conservative-granularity/v2"), true);
   // Enumerated, not booleanised: three DIFFERENT non-variants are all rejected.
   for (const bogus of ["", "cons", "v1", "DEFAULT", null, 1]) {
     assert.equal(isExtractionPromptVariant(bogus), false, `isExtractionPromptVariant(${JSON.stringify(bogus)}) must be false`);
@@ -315,9 +323,141 @@ test("A4 a malformed opt-in is fail-closed, never silently default", () => {
     );
   }
   // An unknown VARIANT cannot be rendered as the default text under a foreign namespace either.
-  assert.throws(() => promptSchemaForVariant("conservative-granularity/v2"), /UNKNOWN_PROMPT_VARIANT/);
+  // (v2 is REGISTERED; the unregistered one is now v3 — a variant id is never reused.)
+  assert.throws(() => promptSchemaForVariant("conservative-granularity/v3"), /UNKNOWN_PROMPT_VARIANT/);
   assert.throws(
-    () => buildBatchExtractionPrompt(workItems(), { promptVariant: "conservative-granularity/v2" }),
+    () => buildBatchExtractionPrompt(workItems(), { promptVariant: "conservative-granularity/v3" }),
     /UNKNOWN_PROMPT_VARIANT/,
   );
+});
+
+// ── A5: v2 — the omission-closing successor, ON TOP of an unchanged v1 ────────────────────────
+//
+// v1's text produced the GOAL-929 failing reading (entity omission 0.2012 vs a 0.20 ceiling), and
+// that reading is only attributable while the text is unchanged. v2 must therefore be v1 PLUS an
+// addition — never an edit of v1 — and must stay the same KIND of thing v1 is: a SHORT user prefix,
+// no system prompt, no open-question appendix, and never selected by default.
+
+/** Presence: every expected prefix line appears exactly once in `prompt`. */
+function prefixPresenceViolations(prompt, expectedLines) {
+  const violations = [];
+  for (const line of expectedLines) {
+    const seen = prompt.split(line).length - 1;
+    if (seen !== 1) violations.push(`prefix line present ${seen}x (expected 1): ${line}`);
+  }
+  return violations;
+}
+
+/** SHAPE: what the variant ADDS to the base prompt is short, has no role framing and no
+ *  open-question appendix. ⛔ Deliberately a predicate, so the negative controls below exercise the
+ *  SAME code the positive assertion uses instead of a re-typed copy of it. */
+function variantShapeViolations(base, variant) {
+  const violations = [];
+  const added = addedLines(base, variant);
+  const addedText = added.join("\n");
+  if (added.length === 0) violations.push("the variant adds nothing — it would not be a variant at all");
+  if (addedText.length > 700) violations.push(`added text is ${addedText.length} chars (> 700): a system prompt is not the adopted fix`);
+  for (const line of added) {
+    if (/^\s*(system|SYSTEM|system prompt)\s*[:\-]/.test(line)) violations.push(`system marker in added line: ${line}`);
+    if (/you are an? (helpful |expert |senior )?(system|assistant|ai)\b/i.test(line)) violations.push(`role framing in added line: ${line}`);
+  }
+  if ((variant.match(/you are/gi) ?? []).length > 0) violations.push("the variant introduces role framing");
+  const countOpenQuestions = (text) => (text.match(/open question/gi) ?? []).length;
+  if (countOpenQuestions(variant) !== countOpenQuestions(base)) violations.push("the variant adds an open-question appendix");
+  return violations;
+}
+
+test("A5 conservative-granularity/v2 = v1's lines (byte-identical) + one short addition, never the default", () => {
+  const items = workItems();
+  const base = buildBatchExtractionPrompt(items);
+  const v1 = buildBatchExtractionPrompt(items, { promptVariant: CONSERVATIVE_GRANULARITY_PROMPT_VARIANT });
+  const v2 = buildBatchExtractionPrompt(items, { promptVariant: CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT });
+
+  // (a) v1's text did NOT move: the reading it produced stays attributable to it. The composition is
+  //     literal (v2's prefix list starts with v1's list), and each v1 line appears once in v2.
+  assert.deepEqual(
+    CONSERVATIVE_GRANULARITY_V2_PREFIX_LINES.slice(0, CONSERVATIVE_GRANULARITY_PREFIX_LINES.length),
+    [...CONSERVATIVE_GRANULARITY_PREFIX_LINES],
+    "v2's prefix must START with v1's lines, byte-identical",
+  );
+  assert.deepEqual(
+    addedLines(base, v1),
+    [...CONSERVATIVE_GRANULARITY_PREFIX_LINES],
+    "v1 still adds exactly its four lines and nothing else",
+  );
+  assert.deepEqual(
+    addedLines(base, v2),
+    [...CONSERVATIVE_GRANULARITY_PREFIX_LINES, ...CONSERVATIVE_GRANULARITY_V2_ADDITION_LINES],
+    "v2 adds v1's lines plus its own addition and nothing else",
+  );
+  assert.deepEqual(prefixPresenceViolations(v2, CONSERVATIVE_GRANULARITY_V2_PREFIX_LINES), []);
+
+  // (b) SHORT: the whole addition stays inside the SAME length ceiling v1 lives under — the ceiling is
+  //     NOT raised for v2's benefit.
+  const addedChars = addedLines(base, v2).join("\n").length;
+  assert.ok(addedChars <= 700, `v2's addition must stay short (was ${addedChars} chars; the ceiling is not raised)`);
+
+  // (c) NOT a system prompt, NOT an open-question appendix.
+  assert.deepEqual(variantShapeViolations(base, v1), [], "v1 must satisfy the shared shape predicate");
+  assert.deepEqual(variantShapeViolations(base, v2), [], "v2 must satisfy the shared shape predicate");
+
+  // (d) the addition names the MISS KINDS the judge measured (ids, qualified ids, command phrases) —
+  //     a v2 that merely repeats v1 would leave the deficit untouched.
+  const addition = CONSERVATIVE_GRANULARITY_V2_ADDITION_LINES.join("\n");
+  assert.match(addition, /\bids?\b/i);
+  assert.match(addition, /command phrases?/i);
+  assert.match(addition, /QN-033/);
+
+  // (e) NAMESPACE: the suffix rule, never a second base literal.
+  assert.equal(promptSchemaForVariant(CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT), `${BASELINE_SCHEMA}+conservative-granularity/v2`);
+  assert.notEqual(
+    promptSchemaForVariant(CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT),
+    promptSchemaForVariant(CONSERVATIVE_GRANULARITY_PROMPT_VARIANT),
+    "v1 and v2 must not share a cache namespace",
+  );
+
+  // (f) v2 is AVAILABLE, never DEFAULT. `true` (the rollout flag's only literal) still means v1.
+  assert.equal(DEFAULT_EXTRACTION_PROMPT_VARIANT, "default");
+  assert.equal(selectExtractionPromptVariant(undefined), "default");
+  assert.equal(selectExtractionPromptVariant(true), CONSERVATIVE_GRANULARITY_PROMPT_VARIANT);
+  assert.deepEqual(extractionPromptSelection(true), {
+    variant: CONSERVATIVE_GRANULARITY_PROMPT_VARIANT,
+    promptSchema: `${BASELINE_SCHEMA}+conservative-granularity/v1`,
+  });
+  // and the DEFAULT prompt text is still the frozen one (v2 did not leak into it)
+  assert.deepEqual(addedLines(base, buildBatchExtractionPrompt(items)), []);
+  assert.doesNotMatch(base, /Enumerate EVERY name/);
+
+  // (g) non-vacuity: the section bodies still reach the v2 prompt.
+  for (const item of items) {
+    assert.ok(v2.includes(item.canonicalContent), "every section body must still be in the v2 prompt");
+  }
+});
+
+test("A6 the four named negative controls go RED against the SAME predicate", () => {
+  const items = workItems();
+  const base = buildBatchExtractionPrompt(items);
+  const v2 = buildBatchExtractionPrompt(items, { promptVariant: CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT });
+
+  // (1) prefix removed ⇒ presence is violated (the shape predicate alone would read 「nothing added」
+  //     as clean, which is exactly why presence is a SEPARATE arm).
+  const prefixRemoved = base;
+  assert.notDeepEqual(prefixPresenceViolations(prefixRemoved, CONSERVATIVE_GRANULARITY_V2_PREFIX_LINES), [], "prefix removed must go red");
+  assert.deepEqual(prefixPresenceViolations(v2, CONSERVATIVE_GRANULARITY_V2_PREFIX_LINES), [], "control: the real text is green");
+
+  // (2) a system prompt added ⇒ shape red.
+  const withSystem = v2 + "\nsystem: you are a meticulous extraction engine.\n";
+  assert.notDeepEqual(variantShapeViolations(base, withSystem), [], "a system prompt must go red");
+
+  // (3) open-question lines added ⇒ shape red.
+  const withOpenQuestions = v2 + "\n- Add an openQuestions entry for every unverified assumption in the section.\n";
+  assert.notDeepEqual(variantShapeViolations(base, withOpenQuestions), [], "an open-question appendix must go red");
+
+  // (4) v2 selected by default ⇒ the frozen default text/selection assertions red.
+  const defaultSwitched = buildBatchExtractionPrompt(items, { promptVariant: CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT });
+  assert.notDeepEqual(addedLines(base, defaultSwitched), [], "if v2 became the default, the default text would have moved");
+  assert.notEqual(CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT, DEFAULT_EXTRACTION_PROMPT_VARIANT);
+  // the shipped default is still the frozen base text
+  assert.equal(buildBatchExtractionPrompt(items), base);
+  assert.deepEqual(addedLines(base, buildBatchExtractionPrompt(items)), []);
 });

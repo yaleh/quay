@@ -76,12 +76,31 @@ export const EXTRACTION_PROMPT_SCHEMA = "quay-task-semantic-extract-prompt/v1";
  * fix for the direct-vs-Claude quality gap (base direct merges independent claims and omits named
  * entities): a SHORT user prefix only, no system prompt and no open-question appendix.
  *
- * ⛔ Available ≠ enabled. Nothing in this repo selects the variant by default; the rollout flag
+ * ── WHY v2 IS A SEPARATE VARIANT AND NOT AN EDIT OF v1 ───────────────────────────────────────────
+ * The GOAL-929 quality judge measured v1 at entity omission 0.2012 against a 0.20 policy ceiling
+ * (508/2525 named entities missed; two sections above the 0.60 per-section ceiling). That reading is
+ * only ATTRIBUTABLE while the text that produced it is unchanged: editing v1's lines in place would
+ * leave the failing baseline and the passing successor claiming to be the same question, i.e. a
+ * rubric that moved and no longer says so. So `v2` is registered beside v1 and v1's text is frozen
+ * (`CONSERVATIVE_GRANULARITY_PREFIX_LINES` is asserted byte-identical by its test).
+ *
+ * ⛔ Available ≠ enabled. Nothing in this repo selects a variant by default; the rollout flag
  * (`loop.semantic_warmup.prompt_variant`) is the opt-in and lives with the transport rollout task.
  */
 export const CONSERVATIVE_GRANULARITY_PROMPT_VARIANT = "conservative-granularity/v1";
 
-export const EXTRACTION_PROMPT_VARIANTS = ["default", CONSERVATIVE_GRANULARITY_PROMPT_VARIANT] as const;
+/** `conservative-granularity/v2` — v1's lines PLUS one further instruction aimed at the MEASURED
+ *  miss kinds (task gap-model-batch-conservative-omission-close). The judge's deficit decomposition
+ *  is the specification, not a guess: of 508 missed reference-grounded entities, 196 were ids, 163
+ *  prose-named things (`node --test`, `quay complete`, `Validation §4`, `OUTER-LOOP`), 110 symbols
+ *  and 38 paths — v1's prefix only asks for paths/symbols/fields/methods/metrics/filenames. */
+export const CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT = "conservative-granularity/v2";
+
+export const EXTRACTION_PROMPT_VARIANTS = [
+  "default",
+  CONSERVATIVE_GRANULARITY_PROMPT_VARIANT,
+  CONSERVATIVE_GRANULARITY_V2_PROMPT_VARIANT,
+] as const;
 
 export type ExtractionPromptVariant = (typeof EXTRACTION_PROMPT_VARIANTS)[number];
 
@@ -106,7 +125,7 @@ export function isExtractionPromptVariant(value: unknown): value is ExtractionPr
  */
 export function promptSchemaForVariant(variant: ExtractionPromptVariant): string {
   if (variant === DEFAULT_EXTRACTION_PROMPT_VARIANT) return EXTRACTION_PROMPT_SCHEMA;
-  if (variant === CONSERVATIVE_GRANULARITY_PROMPT_VARIANT) return `${EXTRACTION_PROMPT_SCHEMA}+${CONSERVATIVE_GRANULARITY_PROMPT_VARIANT}`;
+  if (isExtractionPromptVariant(variant)) return `${EXTRACTION_PROMPT_SCHEMA}+${variant}`;
   throw new Error(`UNKNOWN_PROMPT_VARIANT: ${JSON.stringify(variant)} (known: ${EXTRACTION_PROMPT_VARIANTS.join(", ")})`);
 }
 
