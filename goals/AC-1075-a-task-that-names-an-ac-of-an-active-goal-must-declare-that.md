@@ -3,7 +3,7 @@ id: AC-1075
 title: A task that names an AC of an ACTIVE goal must declare that AC in its
   goal_ac even when the AC is `achieved` or the task is `needs-human`, so a
   human-held carrier stops reading as 'nobody owns this AC'
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: "node -e 'const fs=require(\"fs\");const
@@ -46,4 +46,15 @@ origin: "This round's `divergences`: AC-1065 and AC-1072 both read
   requirement to ACs whose own status is `active` and to todo/ready tasks, so
   achieved ACs and needs-human carriers are structurally exempt — the same
   'absent while a person holds it' shape AC-1001 was filed to remove."
+activatedAt: 2026-12-27T08:42:22.376Z
+statusLog:
+  - at: 2026-12-27T08:42:22.376Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-27T08:42:22.375Z
 ---
