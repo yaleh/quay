@@ -3,7 +3,7 @@ id: gap-meta-goal-ac-live-task-statuses
 title: "A proven live goal_ac carrier must upgrade a static-none divergence
   kind: AC-1068 reads handler.state=absent while its carrier is ready and
   unparked"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
