@@ -16,6 +16,7 @@ depends_on:
 
 ## Unpark
 
+- **unpark 检查（只读、可直接跑）**：`grep -q '^## 人的裁定' tasks/gap-prompt-compact-pilot.md && { echo ruled; } || { echo awaiting-ruling; exit 1; }` —— 输出 `ruled` 且 exit 0 = 解除停放的裁定已写进本任务体的 `## 人的裁定` 段（届时删掉首行 `**PARKED**` 标记并按 ## AC 处置）；输出 `awaiting-ruling` 且 exit 1 = 裁定尚未写入，保持 PARKED。这是本任务**唯一**的机械解除信号，⛔ 不是完工判据。
 - **解除停放 = 人工裁定**（本节记录即裁定）。⛔ 旧谓词（artifact 里 `realRetryDriven===true`）**已废弃**：artifact 由本任务的 AC2 写入，任务未开工就不可能满足它——那是「要完工产物才准开工」的循环。
 - **入场条件（人裁定后核对，只读）**：① 存在 3–5 个 retry 密集的**可派**任务（从 `.quay/worker-outcome.jsonl` 按 task 计数）；② 全局默认未改（`QUAY_WORKER_PROMPT_PACKET_TASKS` 只按 id 列表设置，AC3 守住）。
 - **完成判据（不是入场判据）**：`docs/analysis/prompt-compact-pilot.json` 记录 `realRetryDriven === true` 时本任务才算完成；真实 retry 的观测与完成判定已拆到 `gap-prompt-compact-real-retry-observation`。
