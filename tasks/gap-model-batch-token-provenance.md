@@ -26,14 +26,14 @@ warmup/report currently persist turns/duration/cost but not exact token usage; C
 
 ## Acceptance Criteria
 
-- [ ] `node --test plugin/test/model-batch-token-provenance.test.mjs` exits 0; status/run manifest expose the five token/cache fields and transport.
-- [ ] A missing token field is null with a reason, not 0; `total_cost_usd` is not used as the provider price.
-- [ ] Direct and Claude Code readings remain distinct.
+- [x] `node --test plugin/test/model-batch-token-provenance.test.mjs` exits 0; status/run manifest expose the five token/cache fields and transport.
+- [x] A missing token field is null with a reason, not 0; `total_cost_usd` is not used as the provider price.
+- [x] Direct and Claude Code readings remain distinct.
 
 ## DoD
 
-- [ ] Token/provenance is readable from the same carrier the operator uses (`semantic warmup status` / report status).
-- [ ] No real model in tests; no task-worker/fix-worker change.
+- [x] Token/provenance is readable from the same carrier the operator uses (`semantic warmup status` / report status).
+- [x] No real model in tests; no task-worker/fix-worker change.
 
 ## Touches
 
