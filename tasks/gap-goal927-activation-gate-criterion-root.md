@@ -431,12 +431,7 @@ $ worker-driver --write-scoped-gate-cache --task … --develop-sha $(git rev-par
 
 ## Blocker
 
-**2026-12-27T13:17:50.291Z — worker 未落地（exited-not-landed）**
+**2026-12-27T14:58:52.310Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=merge-develop: Auto-merging packages/quay/src/core/goal-store.ts
-Auto-merging packages/quay/test/goal-store.test.mjs
-Auto-merging scripts/analysis/goal927-branch-model-acceptance.mjs
-CONFLICT (content): Merge conflict in scripts/analysis/goal927-branch-model-acceptance.mjs
-Automatic merge failed; fix conflicts and then commit the result.
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: createGoalStore is 936 lines (lines 683-1618); the ratchet is 900 (measured after extraction: 872; before: 1,517). Re-inlining an extracted sub-surface trips this. [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-927 baseline red set: added=packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs,packages/quay/test/gap-routine-architecture-analysis-god-function-creategoalstore.test.mjs changed=-]
 - run_id：wk-prod-anchor
-- **已解除（2026-12-27 第 10 次尝试）**：同一冲突本轮已解——取 merge-target（`goal/GOAL-927`）版逐字并 `cmp` 校验相同，合并提交 `77b63913a`；该文件不在本任务 Touches。此后两次 develop 并入均干净。见读数 24。
