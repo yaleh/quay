@@ -1,7 +1,7 @@
 ---
 id: gap-meta-scriptstale
 title: drivers 读数无法表达「driver 在跑旧代码」：meta 轮连续 6 轮被 30min 默认看门狗丢掉
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
