@@ -1,5 +1,5 @@
 // quay Core: goal-ac-write-face — the ONE implementation of the `goal_ac` WRITE-FACE rules.
-// It carries three of them, all read by `store.ts write()` on its creation branch:
+// It carries four of them, all read by `store.ts write()` on its creation branch:
 //   · AC-190 (goals/AC-190-task-ac.md): a NEW `delivery-critical` task must declare a non-empty
 //     top-level `goal_ac`, because the label asserts a LONG-TERM guarantee only the goal layer backs.
 //   · AC-1001 (goals/AC-1001-…): a queued (todo/ready, unparked) task whose TITLE names an ACTIVE
@@ -11,6 +11,12 @@
 //     "a human holds the carrier" shape, so an achieved AC whose only carrier is a needs-human task
 //     still read as "nobody owns this AC". Both scopes are values of ONE judge (`AC1001_SCOPE` /
 //     `AC1075_SCOPE`) so the two rules cannot drift; the store runs the wider one.
+//   · AC-1099 (goals/AC-1099-…): the SAME judge over the SAME task statuses, but a WIDER READING of
+//     the in-scope AC set — a `draft` AC that declares `supersedes` on an ACHIEVED AC is in scope too,
+//     with NO requirement on that draft AC's own `goal:`. The timestamp shows why the creation-time
+//     reading cannot cover it by itself: a carrier filed while the AC was still `draft` got `allow`,
+//     and the AC only became `active` two hours later, so the record landed with no `goal_ac` at all.
+//     Additive: AC-1075's population is a strict subset of this one, and its criterion is untouched.
 // See each rule's own section below for its defect history.
 //
 // WHY THIS MODULE EXISTS (tasks/gap-ac190-write-face-rule-unreachable-under-no-verify, 2026-09-14 —
@@ -358,8 +364,65 @@ const AC1075_AC_STATUSES: ReadonlySet<string> = new Set(["active", "achieved"]);
 const AC1075_TASK_STATUSES: ReadonlySet<string> = new Set(["todo", "ready", "needs-human"]);
 
 /**
- * The IN-SCOPE goal-AC set of a workspace's goal layer, read exactly as `goal gate AC-1075` reads it
- * (AC status ∈ {active, achieved} ∧ the AC's GOAL is `active`). Three states, never two:
+ * AC-1099's arm: the `status` a superseder must carry to enter through it, and the `status` its
+ * `supersedes` target must carry. Both are the criterion's own literals
+ * (goals/AC-1099-…: `if(a.status==='draft') … if(tg&&tg.status==='achieved')`).
+ */
+const AC1099_SUPERSEDER_STATUS = "draft";
+const AC1099_TARGET_STATUS = "achieved";
+
+/** The criterion's `fmOf`: the YAML frontmatter body, or `null` when the carrier has none. */
+function frontmatterOf(text: string): string | null {
+  if (!text.startsWith("---")) return null;
+  const end = text.indexOf("\n---", 3);
+  return end < 0 ? null : text.slice(3, end);
+}
+
+/** The criterion's `strip`: quote characters are YAML quoting, not part of an id. */
+function unquote(value: string): string {
+  return value.split('"').join("").split("'").join("").trim();
+}
+
+/**
+ * The criterion's `lst(fm,"supersedes")`: BOTH YAML list shapes are real in this store —
+ *   inline: `supersedes: [AC-1074]`   ·   block: `supersedes:` followed by `  - AC-1074` lines.
+ * Read from the FRONTMATTER only (the criterion reads `fm`), so a body line that happens to start
+ * with `supersedes:` is not a declaration. ⛔ Not a "missing ⇒ unreadable" state: an AC with no
+ * `supersedes` key simply declares no supersession (the criterion's `[]`).
+ */
+function readSupersedes(frontmatter: string): string[] {
+  const lines = frontmatter.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.startsWith("supersedes:"));
+  if (start < 0) return [];
+  const inline = lines[start].slice("supersedes:".length).trim();
+  if (inline.startsWith("[")) {
+    return inline
+      .slice(1, inline.endsWith("]") ? -1 : undefined)
+      .split(",")
+      .map(unquote)
+      .filter(Boolean);
+  }
+  const out: string[] = [];
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line.startsWith("-")) break;
+    const item = unquote(line.slice(1));
+    if (item) out.push(item);
+  }
+  return out;
+}
+
+/**
+ * The IN-SCOPE goal-AC set of a workspace's goal layer, read exactly as `goal gate AC-1099` reads it.
+ * Two coupled readings, ONE set (a union — AC-1099 is ADDITIVE over AC-1075):
+ *
+ *   AC-1075's arm — AC status ∈ {active, achieved} ∧ the AC's GOAL is `active`.
+ *   AC-1099's arm — AC status = `draft` ∧ one id in its frontmatter `supersedes` list names a record
+ *                   whose status is `achieved`. ⛔ NO requirement on this draft AC's own `goal:` (the
+ *                   criterion asks nothing of it) and ⛔ a superseded id with NO record is simply
+ *                   "not in the set" — it does not make any carrier unreadable.
+ *
+ * Three states, never two:
  *
  *   `evaluated:false` — the carrier DIRECTORY could not be read (missing / unreadable). ⛔ NOT the
  *                       same value as "there are no in-scope ACs" (硬规则 3b).
@@ -404,8 +467,11 @@ export function acInScopeIds(goalDir: string | null | undefined): {
     }
     if ((text.match(GOAL_STATUS_LINE_RE) || [])[1] === "active") activeGoals.add(id);
   }
-  // Pass 2 — the ACs that are in scope, i.e. the criterion's `inScope` predicate.
+  // Pass 2 — the ACs in scope through AC-1075's arm, i.e. the criterion's `inScope` predicate — and,
+  // in the same walk, every AC record's (status, supersedes) pair, because AC-1099's arm has to know
+  // the status of a target the draft AC may appear BEFORE alphabetically.
   const ids = new Set<string>();
+  const records = new Map<string, { status: string | undefined; supersedes: string[] }>();
   for (const f of sorted.filter((e) => AC_CARRIER_FILE_RE.test(e))) {
     const text = readCarrier(f);
     if (text === null) continue;
@@ -415,11 +481,20 @@ export function acInScopeIds(goalDir: string | null | undefined): {
       continue;
     }
     const status = (text.match(AC_STATUS_LINE_RE) || [])[1];
+    const frontmatter = frontmatterOf(text);
+    records.set(id, { status, supersedes: frontmatter === null ? [] : readSupersedes(frontmatter) });
     if (!AC1075_AC_STATUSES.has(status ?? "")) continue;
     const goal = (text.match(AC_GOAL_LINE_RE) || [])[1];
     // GOAL missing from the map ⇒ out of scope, exactly as the criterion reads it.
     if (!goal || !activeGoals.has(goal)) continue;
     ids.add(id);
+  }
+  // Pass 3 — AC-1099's arm: a `draft` AC that supersedes an `achieved` RECORD is in scope too. Its own
+  // `goal:` is deliberately NOT consulted (the criterion has no such clause). A named target with no
+  // record is "not in the set" — ⛔ it never degrades this reading to not-evaluated.
+  for (const [id, record] of records) {
+    if (record.status !== AC1099_SUPERSEDER_STATUS) continue;
+    if (record.supersedes.some((target) => records.get(target)?.status === AC1099_TARGET_STATUS)) ids.add(id);
   }
   return { evaluated: true, ids: [...ids], unreadable };
 }

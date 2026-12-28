@@ -681,4 +681,126 @@ test("AC-1075 — acInScopeIds keeps all three states distinguishable (in-scope 
   assert.doesNotMatch(emptySet.why, /not-evaluable/, "an empty in-scope set must NOT borrow the not-evaluable wording");
 });
 
+// ── AC-1099 写入面：draft superseder（draft AC × supersedes achieved AC）⇒ 也在域内 ──────────────
+// (tasks/gap-ac1099-draft-superseder-out-of-scope-reading — AC-1099's criterion.) AC-1075's reading is
+// {active, achieved} ACs of an ACTIVE goal, so a task naming a still-`draft` AC is silently out of
+// population: the carrier `tasks/gap-meta-call-ac-1097-…` was filed while its AC was `draft` (it only
+// became `active` 1h46m later), the creation-time judge therefore allowed it, and the record landed
+// with NO `goal_ac` — the ownership reading then reports `absent` for an AC a person is holding.
+// AC-1099 is ADDITIVE over AC-1075: the same judge, the same judged task statuses, a WIDER READING of
+// the in-scope AC set. Every case below goes through the REAL write path (`store.write()`), ⛔ the pure
+// arm proving "can derive" is not the same as "did derive" (硬规则 4 推论三).
+
+/** Write one AC carrier with the AC-1099 axes EXPLICIT: `supersedes` is the RAW YAML line(s), so a
+ *  caller can drive both list shapes (inline `[AC-x]` and block `  - AC-x`) through the same fixture,
+ *  and `goal` can be pointed at a GOAL with no carrier (proving the arm never consults it). */
+function writeAcCarrier(ws, { id, status, supersedes = null, goal = "GOAL-1" }) {
+  const lines = [`id: ${id}`, `title: fixture ${id}`, `status: ${status}`, "kind: criterion", `goal: ${goal}`];
+  if (supersedes !== null) lines.push(supersedes);
+  fs.writeFileSync(path.join(ws.goalDir, `${id}-fixture.md`), `---\n${lines.join("\n")}\n---\nbody\n`);
+}
+
+test("AC-1099-1 — a DRAFT AC superseding an ACHIEVED AC is in domain, and a needs-human task naming it gets goal_ac in the BYTES", () => {
+  const ws = makeWorkspaceWithAcs([]);
+  writeAcCarrier(ws, { id: "AC-3002", status: "achieved" });
+  // ⛔ the draft's OWN `goal:` is a GOAL with NO carrier: the criterion's arm asks nothing of it, so
+  // pointing it at nothing is the sharpest way to prove the widening does not smuggle that clause in.
+  writeAcCarrier(ws, { id: "AC-3001", status: "draft", supersedes: "supersedes: [AC-3002]", goal: "GOAL-404" });
+
+  const reading = acInScopeIds(ws.goalDir);
+  assert.equal(reading.evaluated, true, "the directory was readable");
+  assert.ok(reading.ids.includes("AC-3001"), "the draft superseder is in domain even though its GOAL has no record");
+  assert.deepEqual(reading.unreadable, []);
+
+  const written = ws.store.write("gap-draft-superseder", { title: "AC-3001 的裁定", status: "needs-human" }, { create: true });
+  assert.equal(written?.goal_ac, "AC-3001", "the write face derives the ONE in-domain AC the title names");
+  const raw = fs.readFileSync(taskFile(ws, "gap-draft-superseder"), "utf8");
+  assert.match(raw, /^goal_ac: AC-3001$/m, "the derived field is in the WRITTEN BYTES, ⛔ not only the return value");
+  assert.match(git(ws.root, "show", "HEAD:tasks/gap-draft-superseder.md"), /^goal_ac: AC-3001$/m, "…and the created commit carries it");
+});
+
+test("AC-1099-2 — the arm is NOT vacuous: a superseded / active / NON-EXISTENT target leaves the draft OUT of domain and derives nothing", () => {
+  const ws = makeWorkspaceWithAcs([]);
+  writeAcCarrier(ws, { id: "AC-3012", status: "superseded" });
+  writeAcCarrier(ws, { id: "AC-3013", status: "active" });
+  writeAcCarrier(ws, { id: "AC-3011", status: "draft", supersedes: "supersedes: [AC-3012]" }); // target superseded
+  writeAcCarrier(ws, { id: "AC-3014", status: "draft", supersedes: "supersedes: [AC-3013]" }); // target merely active
+  writeAcCarrier(ws, { id: "AC-3015", status: "draft", supersedes: "supersedes: [AC-9999]" }); // no such record
+
+  const reading = acInScopeIds(ws.goalDir);
+  for (const id of ["AC-3011", "AC-3014", "AC-3015"]) {
+    assert.equal(reading.ids.includes(id), false, `${id} supersedes no ACHIEVED record ⇒ stays at AC-1075's scope`);
+  }
+  assert.deepEqual(reading.unreadable, [], "a superseded id with NO record is 'not in the set' — ⛔ never an unreadable carrier");
+
+  for (const id of ["AC-3011", "AC-3014", "AC-3015"]) {
+    const taskId = `gap-out-of-domain-${id.slice(3)}`;
+    const written = ws.store.write(taskId, { title: `${id} x`, status: "needs-human" }, { create: true });
+    assert.ok(!written?.goal_ac, `${id} is out of domain ⇒ allow, no derivation`);
+    assert.doesNotMatch(fs.readFileSync(taskFile(ws, taskId), "utf8"), /^goal_ac:/m, `${id}: the bytes gain no field either`);
+  }
+});
+
+test("AC-1099-3 — the arm fires ONLY for a `draft` superseder: an ACTIVE one over the same achieved target does not enter through it", () => {
+  const ws = makeWorkspaceWithAcs([]);
+  writeAcCarrier(ws, { id: "AC-3022", status: "achieved" });
+  // ACTIVE superseder, GOAL without a carrier ⇒ AC-1075's arm cannot reach it either. If the AC-1099
+  // arm dropped its `status === "draft"` clause, THIS is the fixture that would turn red.
+  writeAcCarrier(ws, { id: "AC-3021", status: "active", supersedes: "supersedes: [AC-3022]", goal: "GOAL-404" });
+
+  assert.equal(acInScopeIds(ws.goalDir).ids.includes("AC-3021"), false, "an active superseder is out of domain (its GOAL is not active, and AC-1099 only admits `draft`)");
+  const written = ws.store.write("gap-active-superseder", { title: "AC-3021 x", status: "needs-human" }, { create: true });
+  assert.ok(!written?.goal_ac, "…so nothing is derived for it");
+  assert.doesNotMatch(fs.readFileSync(taskFile(ws, "gap-active-superseder"), "utf8"), /^goal_ac:/m);
+});
+
+test("AC-1099-4 — BOTH YAML `supersedes` shapes are read: inline `[AC-x]` and block `  - AC-x`, each deriving through the write path", () => {
+  const ws = makeWorkspaceWithAcs([]);
+  writeAcCarrier(ws, { id: "AC-3032", status: "achieved" });
+  writeAcCarrier(ws, { id: "AC-3034", status: "achieved" });
+  writeAcCarrier(ws, { id: "AC-3031", status: "draft", supersedes: "supersedes: [AC-3032]" });
+  writeAcCarrier(ws, { id: "AC-3033", status: "draft", supersedes: "supersedes:\n  - AC-3034" });
+
+  const reading = acInScopeIds(ws.goalDir);
+  assert.ok(reading.ids.includes("AC-3031"), "inline list form is read");
+  assert.ok(reading.ids.includes("AC-3033"), "block list form is read (both forms exist in this store)");
+
+  const inline = ws.store.write("gap-inline-supersedes", { title: "AC-3031 x", status: "needs-human" }, { create: true });
+  const block = ws.store.write("gap-block-supersedes", { title: "AC-3033 x", status: "needs-human" }, { create: true });
+  assert.equal(inline?.goal_ac, "AC-3031");
+  assert.equal(block?.goal_ac, "AC-3033");
+  assert.match(fs.readFileSync(taskFile(ws, "gap-inline-supersedes"), "utf8"), /^goal_ac: AC-3031$/m);
+  assert.match(fs.readFileSync(taskFile(ws, "gap-block-supersedes"), "utf8"), /^goal_ac: AC-3033$/m);
+});
+
+test("AC-1099-5 — a PARKED needs-human carrier of a draft superseder STILL derives (PARKED is not an exemption, as under AC-1075)", () => {
+  const ws = makeWorkspaceWithAcs([]);
+  writeAcCarrier(ws, { id: "AC-3042", status: "achieved" });
+  writeAcCarrier(ws, { id: "AC-3041", status: "draft", supersedes: "supersedes: [AC-3042]" });
+
+  const written = ws.store.write(
+    "gap-draft-parked",
+    { title: "AC-3041 裁定", status: "needs-human", body: "**PARKED** — 等人裁定\r\n" },
+    { create: true },
+  );
+  assert.equal(written?.goal_ac, "AC-3041", "the human-held PARKED shape is exactly what this widening exists for");
+  assert.match(fs.readFileSync(taskFile(ws, "gap-draft-parked"), "utf8"), /^goal_ac: AC-3041$/m);
+});
+
+test("AC-1099-6 — a title naming TWO in-domain draft superseders is still REFUSED (widening the reading did not weaken the ≥2 rule)", () => {
+  const ws = makeWorkspaceWithAcs([]);
+  writeAcCarrier(ws, { id: "AC-3052", status: "achieved" });
+  writeAcCarrier(ws, { id: "AC-3054", status: "achieved" });
+  writeAcCarrier(ws, { id: "AC-3051", status: "draft", supersedes: "supersedes: [AC-3052]" });
+  writeAcCarrier(ws, { id: "AC-3053", status: "draft", supersedes: "supersedes: [AC-3054]" });
+
+  assert.throws(
+    () => ws.store.write("gap-two-drafts", { title: "AC-3051 与 AC-3053 两件事", status: "needs-human" }, { create: true }),
+    REFUSAL_RE,
+    "two in-domain ACs ⇒ refuse, never guess — the rule the widening inherits unchanged",
+  );
+  assert.equal(fs.existsSync(taskFile(ws, "gap-two-drafts")), false, "a refusal writes nothing (zero-write property)");
+});
+
+
 

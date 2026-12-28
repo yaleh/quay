@@ -54,7 +54,7 @@ import { commitStoreWrite, resolveCommitActor } from "../../quay/src/core/store-
 //   · `edgeKindFor` is the ONE lookup from a (from,to) pair to its declared role — never a guessed
 //     role; a pair the table does not declare yields `null`, which the contract allows.
 import { appendTaskStatusEvent, edgeKindFor, gitBlobSha, type TaskStatusEventActorKind } from "../../quay/src/domain/task-transition.ts";
-// AC-190 + AC-1001 + AC-1075 write faces: all judgments live in the Core module next to store-commit.ts
+// AC-190 + AC-1001 + AC-1075 + AC-1099 write faces: all judgments live in the Core module next to store-commit.ts
 // because the PREVIOUS home for such rules — the git `pre-commit` hook (precommit-guard.ts ③) — is
 // structurally unreachable for this store: `commitStoreWrite` commits with `--no-verify` by design
 // (store-commit.ts:13-15), and 370/400 of the last 400 `tasks/` commits are store-commit-shaped. The
@@ -2057,13 +2057,16 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
       // reading say "no producer exists" while the work is queued or human-held. The first fix derived
       // the field on ONE producer's path (meta-driver autoDrive); this is the point every producer
       // (task_write / CLI / driver filing) passes.
-      //   SCOPE = AC-1075's (the wider one the criterion enforces): in-scope ACs are {active, achieved}
-      //   ACs of an ACTIVE goal, judged task statuses are {todo, ready, needs-human}, and a
+      //   SCOPE = AC-1099's in-domain population (the widest reading, which CONTAINS AC-1075's):
+      //   in-scope ACs are {active, achieved} ACs of an ACTIVE goal PLUS every `draft` AC whose
+      //   frontmatter `supersedes` names an ACHIEVED AC (the draft-superseder arm; it asks nothing of
+      //   the draft's own `goal:`), judged task statuses are {todo, ready, needs-human}, and a
       //   `**PARKED**` body is NOT an exemption. AC-1001's narrower scope ({active} ACs, {todo, ready},
       //   PARKED exempt) structurally could not see an achieved AC held by a human — that shape is
-      //   exactly what AC-1075's criterion failed on. The narrower scope stays available as a value
-      //   (`AC1001_SCOPE`) for readers of the older rule; ⛔ this is one judge with two scopes, not a
-      //   second judgment.
+      //   exactly what AC-1075's criterion failed on; AC-1075's scope in turn could not see a task
+      //   naming a still-`draft` superseder — the shape AC-1099 failed on. The narrower scopes stay
+      //   available as values (`AC1001_SCOPE` / `AC1075_SCOPE`) for readers of the older rules; ⛔ this
+      //   is one judge with those scopes, not a third judgment.
       //   ⛔ ORDER IS THE POINT: this judgment must sit BEFORE `serialize` below, because a `derive`
       //   verdict has to put the field INTO the bytes. AC-190's refusal further down deliberately sits
       //   AFTER the file write — it can only refuse. Copying that position here would report a
