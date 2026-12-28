@@ -1001,17 +1001,22 @@ test("生产 MANIFEST 负控制 ③ — 含 ff 但没有 suite-start 的落地 �
   assert.equal(res.adjudicated.length, 7, "the other seven adjudications still hold");
 });
 
-// ── 恢复阶梯条件命令：写手的**两条**出口（gap-instrument-decay-recovery-ladder-condition-blind-to-
-//    never-started）─────────────────────────────────────────────────────────────────────────────
-// 2026-12-14 的 58baaf537 给写手加了一条确定性成因短路：worker-fan-in.ts:5050
-// `if (zeroTerminal || staticGate.red)` ⇒ 写 `suite-never-started` 后直接返回，**不进恢复梯**。
-// 上面的条件此前只建模了「等到认证」这一条出口 ⇒ 那之后每一条确定性成因的 incomplete 都被读成
-// 「等不到认证」⇒ 常驻检测器每轮重报同一个假阳性（无界期）。
-// 下面三条钉住新谓词的两个方向 + 非空转臂，而不只是钉住这一次的数据。
+// ── 恢复阶梯条件命令：写手的**三条**出口 ─────────────────────────────────────────────────────────
+// 2026-12-14 的 58baaf537 给写手加了一条确定性成因短路：worker-fan-in.ts:5507
+// `if (zeroTerminal || staticGate.red)` ⇒ 写 `suite-never-started` 后直接返回，**不进恢复梯**
+// （出口 (b)：gap-instrument-decay-recovery-ladder-condition-blind-to-never-started）。
+// 2026-12-28 的生产记录（PEC-008，`terminal=725`、原轮并发 8 ≤ 地板 16）暴露了出口 (c)：梯子**进去了**
+// 也**给出了判词**，只是判词是 `suite-recovery-exhausted`（worker-fan-in.ts:5551/:5561 在
+// `steps.length === 0` 时写并 return，位于 :5782 的 `suite-recovery-blocked` 之前）而不是认证
+// （gap-instrument-decay-recovery-ladder-condition-blind-to-exhausted-exit）。
+// 下面的臂钉的是新谓词的**两个方向**，而不只是钉住这一次的数据。
+// ⚠️ 出口 (c) 词表里的 `suite-recovery-blocked` 一臂**结构上恒不成立**：窗口起点就是「末次
+//    suite-recovery/blocked」，`after` 用严格 `>` ⇒ 任何 blocked 记录都会把窗口起点推到它自己身上。
+//    因此这里只给 `exhausted` 与 `unsupported` 配臂——给 blocked 配臂只会得到一个恒 1 的空转测试。
 const RECOVERY_OLD = "2026-09-03T10:00:00.000Z"; // 窗口起点（末次降档/耗尽）
 
-/** 窗口 = [末次降档/耗尽, +∞) 内的一条 incomplete + 任选的分流/认证记录。 */
-function recoveryWindowRows({ incomplete = {}, diverted = true, certified = false } = {}) {
+/** 窗口 = [末次降档/耗尽, +∞) 内的一条 incomplete + 任选的分流/认证/结论性终端记录。 */
+function recoveryWindowRows({ incomplete = {}, diverted = true, certified = false, concluded = null } = {}) {
   const rows = [
     stepRec("suite-recovery", RECOVERY_OLD),
     { ...stepRec("suite-incomplete", MID), terminal: 5, missing: 3, planned: 8, ...incomplete },
@@ -1020,6 +1025,8 @@ function recoveryWindowRows({ incomplete = {}, diverted = true, certified = fals
   if (diverted) rows.push(stepRec("suite-never-started", "2026-09-03T18:00:00.500Z"));
   // 出口 (a)：同 task 的后续认证。
   if (certified) rows.push(stepRec("suite-recovery-accepted", MID2));
+  // 出口 (c)：同 task 的结论性梯子终端（`steps.length === 0` 的 exhausted / unsupported）。
+  if (concluded) rows.push({ ...stepRec(concluded, "2026-09-03T18:00:00.011Z"), originalConcurrency: 8, ladder: [64, 48, 32, 16] });
   for (const s of COMPANION_STEPS) rows.push(stepRec(s, RECENT));
   return rows;
 }
@@ -1043,6 +1050,44 @@ test("恢复阶梯条件 — 负控制：两条出口都没有 ⇒ exit 1（新�
   writeCarrier(dir, "fan-in-step-trace.jsonl", recoveryWindowRows({ diverted: false, certified: false }));
   assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, dir).status, 1,
     "an incomplete with neither certification nor deterministic-cause diversion is exactly the shape decay should surface");
+});
+
+// 出口 (c)：梯子结构为空（`recoveryConcurrencySteps` 返回空 ⇒ `steps.length === 0`）时写手写
+// `suite-recovery-exhausted` 并 return。它是**结论性终端**，不是「等不到认证」——
+// 生产实例：2026-12-28T11:34:38.152Z PEC-008（terminal=725、missing=5、原轮并发 8、ladder=[64,48,32,16]），
+// 11ms 后即有 exhausted。缺了这一臂，条件会把一条 11ms 内就有判词的轮次读成腐烂。
+test("恢复阶梯条件 — 正控制 (c)：梯子结构为空 ⇒ 同 task 的 suite-recovery-exhausted ⇒ exit 0", () => {
+  const dir = tmpDir("idc-recovery-exhausted-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl",
+    recoveryWindowRows({ diverted: false, certified: false, concluded: "suite-recovery-exhausted" }));
+  assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, dir).status, 0,
+    "an incomplete whose ladder concluded at the floor (no lower declared rung) must not read as a missing certification");
+});
+
+test("恢复阶梯条件 — 正控制 (c)：suite-recovery-unsupported 同样是结论性终端 ⇒ exit 0", () => {
+  const dir = tmpDir("idc-recovery-unsupported-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl",
+    recoveryWindowRows({ diverted: false, certified: false, concluded: "suite-recovery-unsupported" }));
+  assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, dir).status, 0,
+    "the terminal set must cover the ladder's other conclusive exit, not just the one seen in production");
+});
+
+test("恢复阶梯条件 — 负控制 (c)：结论性终端缺失（incomplete 之后什么都没有）⇒ exit 1", () => {
+  // 与上一条正控制**只差一条记录**：这条臂若也 exit 0，出口 (c) 就是恒真的（硬规则 4）。
+  const dir = tmpDir("idc-recovery-noexhausted-");
+  writeCarrier(dir, "fan-in-step-trace.jsonl",
+    recoveryWindowRows({ diverted: false, certified: false, concluded: null }));
+  assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, dir).status, 1,
+    "removing the exhausted record must put the incomplete back to unexplained — the arm is load-bearing");
+});
+
+test("恢复阶梯条件 — 负控制 (c)：结论性终端属于别的 task 不算（同 task 是承重的）", () => {
+  const dir = tmpDir("idc-recovery-exhausted-wrongtask-");
+  const rows = recoveryWindowRows({ diverted: false, certified: false, concluded: null });
+  rows.push({ ...stepRec("suite-recovery-exhausted", "2026-09-03T18:00:00.011Z"), task: "gap-other" });
+  writeCarrier(dir, "fan-in-step-trace.jsonl", rows);
+  assert.equal(runCondition(RECOVERY_LADDER_CONDITION_CMD, dir).status, 1,
+    "an exhausted recorded for a DIFFERENT task says nothing about this incomplete");
 });
 
 test("恢复阶梯条件 — 负控制：分流记录的 task 不同 / 超出 120s 都不算（同 task + 时间窗是承重的）", () => {
@@ -1073,14 +1118,28 @@ test("恢复阶梯条件 — 非空转臂：窗口内一条 suite-incomplete 都
     "zero trigger input is NOT 'the condition holds' — an air-spinning truth would mask a genuinely dead loop");
 });
 
-test("恢复阶梯条件 — 生产 MANIFEST 两个分组都声明同一条条件命令", () => {
+test("恢复阶梯条件 — 生产 MANIFEST 两个分组都声明同一条条件命令，reason 点名三条出口且无冻结条数", () => {
   for (const g of ["suite-recovery", "suite-recovery-blocked"]) {
     const decl = MANIFEST[0].adjudicated.find((a) => a.group === g);
     assert.ok(decl, `${g} must stay adjudicated`);
     assert.equal(decl.conditionCmd, RECOVERY_LADDER_CONDITION_CMD);
     assert.doesNotMatch(decl.reason, /161 条|85 条/, `${g}: the frozen counts are the drift this task removed`);
-    assert.match(decl.reason, /suite-never-started/, `${g}: the reason must name the short-circuit it now models`);
-    assert.match(decl.reason, /5049-5079/, `${g}: the reason must point at the writer's short-circuit lines`);
+    // ⛔ AC5：任何「N 条」形态的冻结计数都会被第二天的读数推翻（catch-up-develop 先例）。
+    assert.doesNotMatch(decl.reason, /\d+ 条/, `${g}: a count in the reason is a reading that dies tomorrow`);
+    // 三条出口都要被点名——只写两条正是本任务修的建模缺口。
+    assert.match(decl.reason, /suite-never-started/, `${g}: the reason must name exit (b), the short-circuit`);
+    assert.match(decl.reason, /suite-recovery-accepted/, `${g}: the reason must name exit (a), certification`);
+    assert.match(decl.reason, /suite-recovery-exhausted/, `${g}: the reason must name exit (c)'s production instance`);
+    assert.match(decl.reason, /suite-recovery-unsupported/, `${g}: the reason must name the whole terminal set`);
+    // 分工：原轮并发 ≤ 地板 ⇒ exhausted，且结构上到不了 blocked。
+    assert.match(decl.reason, /steps\.length === 0/, `${g}: the reason must name the writer's empty-ladder branch`);
+    assert.match(decl.reason, /结构上(永远走不到|到不了)/, `${g}: the reason must state exhausted-vs-blocked division`);
+    // 写手短路的行号：只钉谓词本身（`zeroTerminal`）与文件+行号形态，⛔ 不钉一个会随文件增长漂移的区间。
+    assert.match(decl.reason, /zeroTerminal/, `${g}: the reason must point at the writer's short-circuit predicate`);
+    assert.match(decl.reason, /worker-fan-in\.ts:5506-5507/, `${g}: the reason must point at the writer's short-circuit lines`);
+    // 可复算的判读形态：末次写入时刻 + 静默 vs 本组历史最大间隔。
+    assert.match(decl.reason, /末次写入 20\d\d-\d\d-\d\dT[\d:.]+Z/, `${g}: the reason must carry the last-write time`);
+    assert.match(decl.reason, /历史最大写入间隔/, `${g}: the reason must carry the self-pace comparator`);
   }
 });
 

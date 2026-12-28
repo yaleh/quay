@@ -186,19 +186,32 @@ export interface ArtifactSpec {
  *  缺席的直接成因是同一个：阶梯有没有「降档」或「耗尽」）。
  *
  *  语义：取【最近一次降档(suite-recovery) 或 耗尽(blocked)】的时刻作为窗口起点；窗口内每一条
- *  suite-incomplete 都必须**从下列两条出口之一**离场（缺一 ⇒ exit 1）：
+ *  suite-incomplete 都必须**从下列三条出口之一**离场（缺一 ⇒ exit 1）：
  *   (a) 同一 task 上等到一条 suite-recovery-accepted（或 baseline-exempt）
  *       ——「恢复轮自己定论了」= certifiedRun !== null ⇒ 这两个终端分支的触发不存在；
  *   (b) 其后 120s 内同一 task 上有一条 `suite-never-started`
- *       —— **确定性成因短路**：worker-fan-in.ts:5050 `if (zeroTerminal || staticGate.red)` 的
+ *       —— **确定性成因短路**：worker-fan-in.ts:5507 `if (zeroTerminal || staticGate.red)` 的
  *       incomplete 结构上**不进恢复梯**（它写 suite-never-started 后直接返回，既不写
  *       suite-recovery，也不会走到 accepted）。这条出口由 gap-suite-incomplete-zero-terminal-
  *       not-recovery（58baaf537，2026-12-14）引入；本条件此前只建模了出口 (a) ⇒ 那之后每一条
- *       确定性成因的 incomplete 都被误读成「等不到认证」⇒ 假阳性（本任务立案的直接成因，硬规则 5b：
+ *       确定性成因的 incomplete 都被误读成「等不到认证」⇒ 假阳性（硬规则 5b：
  *       改了写手路径却漏改建模同一条路径的条件命令）。
- *   出口 (b) 读的是**写手实际写下的分流记录**，不是重新推导 `terminal===0 || staticCheck` ——
- *   前者是直接量，后者是把写手的判定逻辑抄第二份（两份必然漂移）。
- *   ⏱ 用 `>=`：实测两条 never-started 与它们的 incomplete 落在同一毫秒（gap-fanin-suite-two-slot-canary
+ *   (c) 同一 task 上其后有一条**结论性梯子终端** `suite-recovery-blocked` /
+ *       `suite-recovery-exhausted` / `suite-recovery-unsupported`
+ *       —— **梯子跑完了、给出了判词**，只是判词不是「认证」。最常命中的是 `-exhausted`：
+ *       worker-fan-in.ts:5551 `if (steps.length === 0)` 在原轮并发已 ≤ 地板（`recoveryConcurrencySteps`
+ *       没有更低档）时写它并 `return`——它在 :5782 的 `suite-recovery-blocked` **之前**，所以
+ *       「原轮并发 ≤ 地板」的轮次结构上永远写不到 blocked。这条出口由
+ *       gap-instrument-decay-recovery-ladder-condition-blind-to-exhausted-exit 引入：那之前条件只建模
+ *       (a)(b)，于是 2026-12-28T11:34:38.152Z（PEC-008，`terminal=725`、`missing=5`、原轮并发 8 ≤ 地板
+ *       16）这条**合法进梯且 11ms 后就有结论**的 incomplete 被读成「等不到认证」⇒ 两组同时误报
+ *       rate-stopped。出口 (c) 是出口 (b) 的**兄弟实例**，同一条硬规则 5b：上一次只补了当时看到的那一条。
+ *       ⚠️ `blocked` 那一臂**结构上恒不成立**（窗口起点本身就是「末次 blocked」，`after` 用严格 `>`）
+ *       —— 留它在词表里是为了让出口 (c) 与写手的「结论性终端」集合逐字同形，读的人不必自己再推一遍
+ *       哪三个是终端；真正会命中的是 `exhausted` 与 `unsupported`。
+ *   出口 (b)/(c) 读的是**写手实际写下的记录**，不是重新推导 `terminal===0 || staticCheck` 或
+ *   「并发 ≤ 地板」—— 前者是直接量，后者是把写手的判定逻辑抄第二份（两份必然漂移）。
+ *   ⏱ 用 `>=`：实测 never-started 与它的 incomplete 落在同一毫秒（gap-fanin-suite-two-slot-canary
  *   的 ts 逐字相同），严格 `>` 会把真实分流读成缺失。
  *
  *  ⛔ 非空转（硬规则 3b）：窗口内 `suite-incomplete` 数为 0 ⇒ exit 1。没有触发输入不是「条件成立」——
@@ -217,12 +230,14 @@ export const RECOVERY_LADDER_CONDITION_CMD =
   `const cert=after.filter(r=>r.step==="suite-recovery-accepted"||r.step==="suite-recovery-baseline-exempt");` +
   `const inc=after.filter(r=>r.step==="suite-incomplete");` +
   `const ns=after.filter(r=>r.step==="suite-never-started"&&r.ts);` +
+  `const term=after.filter(r=>r.step==="suite-recovery-blocked"||r.step==="suite-recovery-exhausted"||r.step==="suite-recovery-unsupported");` +
   `if(inc.length===0)process.exit(1);` +
   `let bad=0;` +
   `for(const r of inc){` +
   `const certified=cert.some(c=>c.ts>r.ts&&c.task===r.task);` +
   `const shortCircuited=ns.some(s=>s.task===r.task&&Date.parse(s.ts)>=Date.parse(r.ts)&&Date.parse(s.ts)<=Date.parse(r.ts)+120000);` +
-  `if(!certified&&!shortCircuited)bad++}` +
+  `const concluded=term.some(t=>t.task===r.task&&Date.parse(t.ts)>=Date.parse(r.ts));` +
+  `if(!certified&&!shortCircuited&&!concluded)bad++}` +
   `process.exit(bad===0?0:1)'`;
 
 /** suite-incomplete 的触发输入读数（gap-instrument-decay-suite-recovery-groups-unadjudicated）。
@@ -796,15 +811,18 @@ export const MANIFEST: CarrierSpec[] = [
         kind: "rare-by-design",
         reason:
           "写手 worker-fan-in.ts:5684（2026-12-27 HEAD 实读）：恢复阶梯某一档干净跑完（无 incomplete 标记、" +
-          "独立 exit 0）时写，是「恢复轮干净跑完」的终端分支。**今天的因果链**：恢复梯自 " +
-          "2026-12-13T17:03:51.318Z 起未被进入——此后每条 suite-incomplete 都 `terminal===0` 且被同 task 的 " +
-          "suite-never-started 在 0–1ms 内短路（:5506 `zeroTerminal` / :5507 `staticGate.red` 分支），" +
-          "结构上进不了梯子，certified 触发自然不发生；该上游缺席本身由 suite-recovery / suite-recovery-blocked " +
-          "的未过期裁定（reviewAfter=2026-12-30）覆盖，两者的条件今天均 exit 0。复核读数" +
+          "独立 exit 0）时写，是「恢复轮干净跑完」的终端分支。**今天的因果链**（2026-12-28 复核，旧文「此后每条 " +
+          "suite-incomplete 都 terminal===0」已被 PEC-008 推翻）：自 2026-12-13T17:03:51.318Z 起梯子只进过" +
+          "一次（2026-12-28T11:34:38.152Z 的 PEC-008，`terminal=725`），而那一轮的原轮并发 8 已 ≤ 地板 16 ⇒ " +
+          "`recoveryConcurrencySteps` 返回空 ⇒ 写手在 :5551/:5561 直接写 suite-recovery-exhausted 并 return，" +
+          "**一档都没跑**，certified 触发自然不发生；其余 incomplete 都是 `terminal===0` 或静态门红，被同 task 的 " +
+          "suite-never-started 在 0–1ms 内短路（:5506 `zeroTerminal` / :5507 `staticGate.red` 分支）。" +
+          "该上游缺席本身由 suite-recovery / suite-recovery-blocked " +
+          "的未过期裁定（reviewAfter=2027-01-11）覆盖，两者的条件今天均 exit 0。复核读数" +
           "（**截至 2026-12-27T00:12Z** 现读，会随载体增长漂移）：n=40、末次写入 2026-11-10T03:18:09.876Z、" +
           "静默 1124.9h > 自身历史最大写入间隔 224.14h（39 个间隔，中位 1.66h、p90 25.73h）的 5.0 倍 " +
           "⇒ 触发未发生，不是写手腐烂。⛔ 旧文的「恢复阶梯仍发生 17 次」是 2026-12-12 的冻结计数，已为假" +
-          "（2026-12-13 之后梯子一次都没进）。",
+          "（2026-12-13 之后梯子只进过一次，且那一轮无档可跑）。",
         reviewAfter: "2027-01-11T00:00:00.000Z",
       },
       {
@@ -812,10 +830,12 @@ export const MANIFEST: CarrierSpec[] = [
         kind: "rare-by-design",
         reason:
           "写手 worker-fan-in.ts:5703（2026-12-27 HEAD 实读）：只在「原并发下通过的文件在更低并发下变红」时写" +
-          "（suite-recovery 阶梯的 new-regression 分支，真回归信号）。**今天的因果链**：恢复梯自 " +
-          "2026-12-13T17:03:51.318Z 起未被进入——此后每条 suite-incomplete 都 `terminal===0` 且被同 task 的 " +
-          "suite-never-started 在 0–1ms 内短路，结构上没有任何一档会跑，也就没有「原轮通过 → 低并发红」可判；" +
-          "该上游缺席本身由 suite-recovery / suite-recovery-blocked 的未过期裁定（reviewAfter=2026-12-30）覆盖，" +
+          "（suite-recovery 阶梯的 new-regression 分支，真回归信号）。**今天的因果链**（2026-12-28 复核，旧文" +
+          "「此后每条 suite-incomplete 都 terminal===0」已被 PEC-008 推翻）：自 2026-12-13T17:03:51.318Z 起" +
+          "梯子只进过一次（2026-12-28 的 PEC-008），那一轮因原轮并发 ≤ 地板直接 exhausted、**一档都没跑**，也就" +
+          "没有「原轮通过 → 低并发红」可判；其余 incomplete 都是 `terminal===0` 或静态门红，被同 task 的 " +
+          "suite-never-started 在 0–1ms 内短路。" +
+          "该上游缺席本身由 suite-recovery / suite-recovery-blocked 的未过期裁定（reviewAfter=2027-01-11）覆盖，" +
           "两者的条件今天均 exit 0。复核读数（**截至 2026-12-27T00:12Z** 现读，会随载体增长漂移）：n=8、" +
           "首条 2026-10-22T01:41:45.734Z、末次写入 2026-11-07T05:00:15.230Z、静默 1195.2h > 自身历史最大" +
           "写入间隔 234.26h（7 个间隔，中位 20.62h、p90 85.60h）的 5.1 倍 ⇒ 触发未发生，不是腐烂。" +
@@ -866,46 +886,59 @@ export const MANIFEST: CarrierSpec[] = [
         group: "suite-recovery",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:5158/:5171/:5187/:5206（2026-12-15 HEAD 实读）只在某个恢复档返回 " +
-          "no-conclusion 或 not-run（**降档**）时写。**缺席的直接成因（2026-12-15 复核，取代旧文的「等不到认证」）**：" +
-          "worker-fan-in.ts:5049-5079 在 2026-12-14 新增了确定性成因短路——`const zeroTerminal = " +
-          "incompleteMarker.terminal === 0; if (zeroTerminal || staticGate.red) { … traceSuiteEvent(" +
-          "\"suite-never-started\", …) ; return }` ⇒ `terminal===0` 或静态门红的 incomplete **结构上不进恢复梯**" +
-          "（gap-suite-incomplete-zero-terminal-not-recovery，58baaf537）：它写 suite-never-started 后直接返回，" +
-          "既不写 suite-recovery，也永远走不到 suite-recovery-accepted。窗口起点（末次降档/耗尽 " +
-          "2026-12-13T17:03:51.318Z）之后的 **2 条** suite-incomplete 全部是这一类" +
-          "（gap-worker-premerge-dead-set-check `terminal=0/staticCheck=true`；gap-fanin-suite-two-slot-canary " +
-          "`terminal=0`），每条都在 0–1ms 内被同 task 的 suite-never-started 分流 ⇒ 没有一条是梯子的合法输入。" +
-          "节奏（截至 2026-12-15T00:00Z）：静默 30.9h，本组历史最大写入间隔 616.9h" +
-          "（2026-11-08T09:18:11.292Z → 2026-12-04T02:11:10.847Z）⇒ 静默远未超出自身节奏。⛔ 条数不写进本字段：" +
-          "它随载体增长而漂移（catch-up-develop 先例），需要时读同一载体上 adjudicated[].count 现算。" +
-          "条件读的是【最近一次降档/耗尽之后的每一条 suite-incomplete】，每条必须从两条出口之一离场：" +
-          "(a) 同一 task 上等到 suite-recovery-accepted / suite-recovery-baseline-exempt；或 (b) 其后 120s 内" +
-          "同一 task 上有一条 suite-never-started（确定性成因分流）。任一不满足、或窗口内一条 incomplete 都没有" +
-          "⇒ 本裁定立即失效、回到 decayed[]。",
+          "写手 worker-fan-in.ts:5615/:5628/:5644/:5663（2026-12-28 HEAD 实读）只在某个恢复档返回 " +
+          "no-conclusion 或 not-run（**降档**）时写——即梯子真的往下走了一档。**窗口内每一条 suite-incomplete " +
+          "必须从三条出口之一离场**（第三条 2026-12-28 补入，取代旧文只写 (a)(b) 的建模）：" +
+          "(a) 同 task 后续的 suite-recovery-accepted / suite-recovery-baseline-exempt —— 恢复轮自己定论了；" +
+          "(b) 其后 120s 内同 task 的 suite-never-started —— worker-fan-in.ts:5506-5507 " +
+          "`const zeroTerminal = incompleteMarker.terminal === 0; if (zeroTerminal || staticGate.red)` 的" +
+          "确定性成因短路，这类 incomplete 结构上进不了梯子（写 never-started 后直接 return）；" +
+          "(c) 同 task 后续的**结论性梯子终端** suite-recovery-blocked / suite-recovery-exhausted / " +
+          "suite-recovery-unsupported —— 梯子跑完了、给出了判词，只是判词不是认证。**分工**：原轮并发已 ≤ 地板" +
+          "（`recoveryConcurrencySteps` 没有更低档）时，写手在 :5551 `if (steps.length === 0)` / :5561 写 " +
+          "suite-recovery-exhausted 后 return " +
+          "⇒ 这类轮次结构上永远走不到 :5782 的 suite-recovery-blocked。**本组今天的缺席**由「需要降档的轮次极少、" +
+          "而那一次没有更低档可降」解释：窗口起点 2026-12-13T17:03:51.318Z 之后唯一进梯的 incomplete 是 " +
+          "2026-12-28T11:34:38.152Z 的 PEC-008（terminal=725、missing=5、原轮并发 8、ladder=[64,48,32,16]），" +
+          "它在 11ms 后被同 task 的 suite-recovery-exhausted 收尾（出口 (c)）；窗口内其余 incomplete（terminal=0 " +
+          "或静态门红）全部被同 task 的 suite-never-started 在同一毫秒分流（出口 (b)）。判读形态（可复算：" +
+          "末次写入时刻 + 静默 vs 本组历史最大写入间隔，⛔ 不写条数——它随载体增长漂移，catch-up-develop 先例）：" +
+          "截至 2026-12-28T21:20Z 现读，本组末次写入 2026-12-13T17:03:51.318Z、静默 ≈364h 仍小于本组历史最大" +
+          "写入间隔 616.9h ⇒ 静默未超出自身节奏。出口 (c) 与出口 (b) 是同一条原则的兄弟实例（硬规则 5b：" +
+          "上一次只补了当时看到的那一条），由 gap-instrument-decay-recovery-ladder-condition-blind-to-" +
+          "exhausted-exit 补入。任一出口都不满足、或窗口内一条 incomplete 都没有 ⇒ 本裁定立即失效、回到 decayed[]。",
         // ⚠️ 窗口起点 = 本组最近一次写入与 blocked 最近一次写入的**较大者**（两者由同一段阶梯代码写，
         //    任一发生都意味着阶梯确实动了 ⇒ 之前的 incomplete 已被那次动作解释）。窗口内只要有一条
-        //    incomplete 两条出口都没走通，就说明恢复轮没能自己定论——那正是腐烂该露头的形状。
+        //    incomplete 三条出口都没走通，就说明恢复轮既没自己定论、也没给出结论性终端——那正是腐烂该露头的形状。
         conditionCmd: RECOVERY_LADDER_CONDITION_CMD,
-        reviewAfter: "2026-12-30T00:00:00.000Z",
+        // 2026-12-28 续期：落地日 + 14 天（既有先例：2026-12-14 复核 → 2026-12-29/30）。⛔ 不是永久豁免：
+        // 到期后 Shape B 会把它打回 decayed[]（AC6② 的负控制钉的就是这一臂）。
+        reviewAfter: "2027-01-11T00:00:00.000Z",
       },
       {
         group: "suite-recovery-blocked",
         kind: "conditional-on-input",
         reason:
-          "写手 worker-fan-in.ts:5325（2026-12-15 HEAD 实读）只在 certifiedRun === null（阶梯耗尽、没有任何" +
-          "一档给出完整判词）时写。**缺席的直接成因与 suite-recovery 同一个**（2026-12-15 复核，取代旧文的" +
-          "「每条 incomplete 都等到了认证」）：worker-fan-in.ts:5049-5079 的确定性成因短路使 " +
-          "`terminal===0 || staticGate.red` 的 incomplete 结构上不进恢复梯（写 suite-never-started 后直接返回）" +
-          "⇒ 窗口起点 2026-12-13T17:03:51.318Z 之后仅有的 2 条 incomplete 全部由此分流，梯子一次都没跑，" +
-          "自然没有一次「跑完而无判词」可写本组。节奏（截至 2026-12-15T00:00Z）：静默 30.9h，本组历史最大写入" +
-          "间隔 616.1h（2026-11-08T10:03:46.367Z → 2026-12-04T02:11:10.850Z）⇒ 未超出自身节奏；" +
-          "RECOVERY_LADDER_CONDITION_CMD 在本轮生产载体上 exit 0。⛔ 条数不写进本字段（随载体增长而漂移，" +
-          "catch-up-develop 先例）；需要时读 adjudicated[].count 现算。条件与 suite-recovery 同一条：窗口内每条 " +
-          "suite-incomplete 必须走 (a) 同 task 后续认证 或 (b) 120s 内同 task 的 suite-never-started 分流，" +
+          "写手 worker-fan-in.ts:5782（2026-12-28 HEAD 实读）只在 certifiedRun === null（跑完所有档、" +
+          "没有任何一档给出完整判词）时写。**缺席的直接成因与 suite-recovery 同一个**（2026-12-28 复核，" +
+          "取代旧文「每条 incomplete 都等到了认证」的单出口建模）：窗口起点 2026-12-13T17:03:51.318Z 之后" +
+          "**进过梯子的轮次只有一次**（PEC-008），而它因为原轮并发 8 已 ≤ 地板 16 没有更低档可降，" +
+          "写手在 :5551/:5561 走 `steps.length === 0` 分支写 suite-recovery-exhausted 并 return —— " +
+          "**结构上到不了本组的 :5782**。这不是「跑完而无判词」，是「根本没有档可跑」，两种结论由写手用" +
+          "两条不同的记录区分，⛔ 不该把前者当成后者。窗口内其余 incomplete 都是 `terminal===0` 或静态门红，" +
+          "被 worker-fan-in.ts:5506-5507 的 `zeroTerminal` 确定性成因短路写成同 task 的 suite-never-started" +
+          "（梯子一次都没跑）。" +
+          "判读形态（可复算：末次写入时刻 + 静默 vs 本组历史最大写入间隔，⛔ 不写条数——随载体增长漂移，" +
+          "catch-up-develop 先例）：截至 2026-12-28T21:20Z 现读，本组末次写入 2026-12-13T17:03:51.318Z、" +
+          "静默 ≈364h 仍小于本组历史最大写入间隔 616.1h ⇒ 未超出自身节奏。条件与 suite-recovery 同一条：" +
+          "窗口内每条 suite-incomplete 必须走 (a) 同 task 后续的 suite-recovery-accepted / " +
+          "suite-recovery-baseline-exempt 认证、(b) 120s 内同 task 的 suite-never-started " +
+          "分流、或 (c) 同 task 后续的结论性梯子终端（suite-recovery-blocked / suite-recovery-exhausted / " +
+          "suite-recovery-unsupported）；" +
           "否则 —— 或窗口内一条 incomplete 都没有 —— 本裁定立即失效、回到 decayed[]。",
         conditionCmd: RECOVERY_LADDER_CONDITION_CMD,
-        reviewAfter: "2026-12-30T00:00:00.000Z",
+        // 2026-12-28 续期：落地日 + 14 天。
+        reviewAfter: "2027-01-11T00:00:00.000Z",
       },
       // ── 后 3 条：OOM→incomplete→恢复阶梯那条因果链的**下游**（gap-instrument-decay-suite-recovery-
       //    groups-unadjudicated）。上游 4 组（suite-skip / suite-recovery / suite-recovery-blocked /
