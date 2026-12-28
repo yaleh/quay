@@ -3,7 +3,7 @@ id: AC-1074
 title: An AC whose criterion waits internally longer than the gate default must
   declare a record `timeoutMs` at least that long, so it cannot be killed at
   60000ms and recorded as a verdict
-status: achieved
+status: superseded
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -71,9 +71,17 @@ statusLog:
     to: achieved
     actor: goal-driver
     reason: "I2: criterion pass"
+  - at: 2026-12-28T22:34:49.036Z
+    from: achieved
+    to: superseded
+    actor: goal-driver
+    reason: "supersede mirror: AC-1097 is in force (active) and declares supersedes:
+      [AC-1074]"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
   at: 2026-12-26T18:14:00.871Z
 timeoutMs: 120000
+superseded-by:
+  - AC-1097
 ---
