@@ -3,7 +3,7 @@ id: gap-pec-checkers-pin-pre-move-import-specifiers
 title: AC-1091 判据假红：pec-006:no-redeclaration 钉住搬迁前的 `./graph-contract.ts`
   字面量（4fafa8377 后模块实为 ./contract/graph-contract.ts）——改为解析后比对目标路径 + 补执行判据的测试；同病根另
   4 臂的责任见任务体
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -376,12 +376,3 @@ $ node --test plugin/test/select-tests-for-touches.test.mjs
 - plugin/test/pec-checker-specifier-resolution.test.mjs
 - plugin/scripts/scan-scope-declarations.json
 - tasks/gap-pec-checkers-pin-pre-move-import-specifiers.md
-
-## Blocker
-
-**2026-12-28T15:23:33.321Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/select-tests-for-touches.test.mjs]
-- 处置（本轮）：该红是 develop 上已存在的基线红（三份输入逐字节相同），已按「基线红修复」节补一行声明修好；本任务自身的 9 条 AC 读数仍为真。
-- run_id：wk-prod-anchor
-- session_id：bd281cc6-4474-46d4-bd54-8b9d73622cc5

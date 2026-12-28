@@ -368,7 +368,10 @@ describeContract
   （证据取并集、`assertedAt` 取最早、`evidenceType` 只升不降）。失败/源缺席/内容不完整
   只写 `dirty` 与 `failures`，**不动 nodes/relations**，下次可重试。
 - **无外部图数据库**：store 只用 `node:fs` 读写一个 JSON 文件；`pec-003:no-external-backend` 臂按位置
-  扫描 import 与后端标识符（0 命中）。
+  扫描 import 与后端标识符（0 命中）。**import 边界按「解析后的落点」判，不按说明符字面量判**（硬规则
+  4b：字面量 allowlist 编码的是写它那天的目录布局，模块一搬家就把仓内 kernel/semantic 邻居误判成外部后端
+  ——`4fafa8377` 即如此）：`node:*` 是内建；裸说明符 = 包 = 仓外依赖；相对/绝对说明符必须解析到 repo 根
+  之内、不含 `node_modules` 段、且盘上存在。等效判据对「移动导入文件」不敏感。
 
 ### 8.2 历史快照与时间查询（PEC-005）
 

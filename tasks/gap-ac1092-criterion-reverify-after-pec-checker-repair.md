@@ -2,7 +2,7 @@
 id: gap-ac1092-criterion-reverify-after-pec-checker-repair
 title: AC-1092 判据复验与留痕：两条红臂的修复由在飞任务
   gap-pec-checkers-pin-pre-move-import-specifiers 承担（⛔ 本任务不重复修判据）
-status: todo
+status: needs-human
 labels:
   - gap
   - defect
@@ -61,6 +61,134 @@ peer 的修法方向（原文）是「解析后比对目标路径」——把字
 - 读数逐字落进本任务 Evidence 区：命令原文、exit code、`summary:` 行、两条臂原文、两个 `grep -o` 计数——「peer 已 done / 应当会绿」不算证据（DIR-026 Reading A：产物在，不等于被操作过）。
 - 本任务不改任何判据与生产代码：贴 `git diff --stat`，改动面只有 `tasks/gap-ac1092-criterion-reverify-after-pec-checker-repair.md` 与 `.quay/ac1092-verify/` 证据；`git diff --stat -- scripts packages plugin` 为空。
 - 本 AC 的 criterion 文本在本任务前后逐字相同：贴 `goal_get AC-1092` 的 `criterion` 前后两读，证明本任务是取证而不是改判据（⛔ 不改宽、不改路径无关、不降门槛）。
+
+## Evidence（本轮逐字读数，2026-12-29；AC4 已触发，本任务未完成）
+
+环境：worktree `/data/home/yale/work/quay-worktrees/gap-ac1092-criterion-reverify-after-pec-checker-repair`，fork point = develop `bb1d29528`（与主检出 `author` 同 sha）。证据文件 `.quay/ac1092-verify/criterion.txt`（分支提交 `addb273b0`）。`anti-drift-touches-check`：`ANTI-DRIFT OK … 1 actual file(s), all within declared Touches`（exit 0）。
+
+### 读数 1 — peer 已 done，但 AC-1092 的两条臂仍红（AC1 不成立）
+
+```
+$ node scripts/analysis/pec-008-009-projection-scale.mjs --check ; echo EXIT=$?
+    [fail] pec-008:no-redeclaration — the projection does not import ./graph-contract.ts — it would be re-deriving that layer (441ms)
+    [fail] pec-008:serve-reader — report-ui does not read the projection API (76ms)
+summary: arms=25 pass=23 fail=2 not-evaluated=0 (blocking=0)
+verdict: fail (exit 1)
+EXIT=1
+```
+
+同一命令在主检出 `/data/home/yale/work/quay`（`repo=/data/home/yale/work/quay`，同 sha）逐字得到同一 summary 与同一 `EXIT=1` ⇒ 不是工作树差异。整份输出（41 行，含其余 23 条 `[pass]` 臂原文）见 `.quay/ac1092-verify/criterion.txt`。
+
+### 读数 2 — 红的是判据里的路径字面量，不是被测对象
+
+`packages/quay/src/semantic/graph/graph-projection.ts:60`：
+
+```
+import * as G from "./contract/graph-contract.ts";
+```
+
+`packages/quay/src/serve/report-ui.ts:34`：
+
+```
+import * as GraphProjection from "../semantic/graph/graph-projection.ts";
+```
+
+判据仍钉在搬迁前的拼写：
+
+```
+490:  for (const required of ["./graph-contract.ts", "./graph-store.ts", "./history-query.ts", "./theme-identity.ts", "./claim-residual.ts", "./status-assessment.ts"]) {
+1045:  if (!/from\s+"\.\.\/semantic\/graph-projection\.ts"/.test(uiSource)) problems.push("report-ui does not read the projection API");
+```
+
+同一 required 列表里的其余 5 项是 `graph-projection.ts` 的同目录兄弟，未随 `4fafa8377` 搬家 ⇒ 仍命中；只有 `./graph-contract.ts` 一项过期。
+
+### 读数 3 — peer 的落地提交没有碰这份判据（AC2 的两个计数不变）
+
+```
+$ grep -o 'notEvaluated(' scripts/analysis/pec-008-009-projection-scale.mjs | wc -l
+1
+$ grep -o 'problems\.push(' scripts/analysis/pec-008-009-projection-scale.mjs | wc -l
+276
+$ git show --stat --oneline 379215a70
+379215a70 fix(pec): judge pec-006:no-redeclaration on the RESOLVED contract target, not a moved-path literal
+ .../test/pec-checker-specifier-resolution.test.mjs | 122 +++++++++++++++++++++
+ scripts/analysis/pec-006-007-residual-decision.mjs |  72 ++++++++++++-
+ 2 files changed, 188 insertions(+), 6 deletions(-)
+$ git log -1 --format='%h %ci %s' -- scripts/analysis/pec-008-009-projection-scale.mjs
+4fafa8377 2026-12-28 22:08:18 +0800 refactor(semantic): extract semantic/graph/ …（即本次事故的那次搬家）
+```
+
+两个计数与立案读数（1 / 276）逐字相同 ⇒ 没有为了转绿删断言、也没有把 FAIL 改成 NOT-EVALUATED。**同时它证明了另一件事：peer 一个字都没改这份判据**（`379215a70` 的改动面只有 `pec-006-007-residual-decision.mjs` 与它自己的新测试）。AC2 的证据半边成立，但它要证的「这两条臂的绿」不存在。
+
+### 读数 4 — AC3 点名的测试文件不存在
+
+```
+$ ls plugin/test/pec-checker-import-specifiers.test.mjs
+ls: cannot access 'plugin/test/pec-checker-import-specifiers.test.mjs': No such file or directory
+```
+
+仓库里与「判据受测」相关的新测试是 peer 交付的 `plugin/test/pec-checker-specifier-resolution.test.mjs`：
+
+```
+ℹ tests 6 / ℹ pass 6 / ℹ fail 0
+✔ negative: the pre-move literal (the 4fafa8377 spelling) no longer resolves ⇒ the arm fails
+✔ negative: a source with the contract import removed entirely ⇒ the arm fails for the module, not for the checker
+✔ target-missing: a contract module the resolver cannot see is reported as target-missing, with the expected path
+```
+
+它执行的是 **pec-006-007** 判据，不是本 AC 的 pec-008-009 判据。本 AC 的判据至今**没有任何测试执行 `--check`**：`plugin/test/pec-graph-projection.test.mjs:364` 只断言脚本文件存在——
+
+```
+test("the checker script that owns the PEC-008 segment is present", () => {
+  const checker = path.join(REPO_ROOT, "scripts/analysis/pec-008-009-projection-scale.mjs");
+  assert.ok(fs.existsSync(checker), "the AC's checker script is missing");
+```
+
+⇒ 「判据无人执行」这个病灶（peer 已在 AC-1091 侧修掉）在 AC-1092 侧**仍然存在**，所以本判据可以继续烂而 `plugin/test/pec-*.test.mjs` 全绿。
+
+### 读数 5 — 判据文本与目标状态（未改判据；DoD 第 3 条的前后两读）
+
+```
+$ goal_get AC-1092 → criterion
+node scripts/analysis/pec-008-009-projection-scale.mjs --check
+```
+
+本轮立案前后两读逐字相同（本任务只写证据文件，未触碰 goal 与判据）。目标自身 `status: achieved`（goal-driver 于 `2026-12-28T13:23:27Z` 激活、`13:34:29Z` 以 `I2: criterion pass` 判 achieved），而 `4fafa8377`（`14:08:18Z`）在其后把该 criterion 翻红 ⇒ **「`achieved` ≠ 现在为真」的又一实例**，且 `goal_log` 里没有任何一条记录了这次翻红。
+
+### 读数 6 — 改动面（DoD 第 2 条）
+
+```
+$ git diff --stat develop...HEAD
+ .quay/ac1092-verify/criterion.txt | 41 +++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 41 insertions(+)
+$ git diff --name-only develop...HEAD -- scripts packages plugin | wc -l
+0
+```
+
+（任务体本身由 ABI 写面提交，不在分支 diff 内；worktree 内 `git status` 干净。）
+
+## 判定：AC4 触发 —— 任务转 needs-human，不落地，不越界修判据
+
+三条事实同时成立，而 AC1 要求的是相反状态：
+
+1. **peer `gap-pec-checkers-pin-pre-move-import-specifiers` 已 `done`**，`379215a70` 已在 develop（`git merge-base --is-ancestor` = YES）。
+2. **本 AC 的两条臂仍红**（读数 1），红因是判据里的两个过期字面量（读数 2），不是被测对象违规。
+3. **peer 的 AC 从未承诺这两条臂**：其 AC 全部逐条点名 `pec-006:no-redeclaration` / `pec-006:*` / `pec-007:*` 与它自己的新测试，**没有任何一条**要求 `pec-008:no-redeclaration` 或 `pec-008:serve-reader` 转 pass；其 Proposal「范围」节逐字写着 AC-1092 的两臂「**目前没有在飞载体**（`PEC-008`/`PEC-009` 均 `done`，`gap-theme-projection-*` 亦 `done`），按驱动规则应由下一轮为它立案。**本任务不代劳**」，病灶清单表里 #8/#9 两行的「归属」列写的是「AC-1092 载体（尚未立案）」，并两次写「本任务不改」。
+
+⇒ **本任务立案时的前提不成立**：「两条红臂的修复由 peer 承担、peer 的 AC 第 3 条逐字要求两臂转 pass」——peer 的体里没有任何这一条。peer 交付了 AC-1091 自己的判据修复，并按它自己写明的范围把 AC-1092 的两臂**留给了一个尚未立案的载体**。
+
+**因此按本任务自己的 AC4：AC1 未成立，任务不得完成；本任务也不越界修判据。** task 体的 ⛔（「本任务不重复修判据」）与 DoD（「本任务不改任何判据与生产代码」）逐字禁止，`## Touches` 也不含该判据文件——越界修改正是 fan-in 的 anti-drift 判 stray write 的形状。
+
+**而且这个修复载体在本仓库里不存在**：对全任务库按 `## Touches` 扫描，提到 `scripts/analysis/pec-008-009-projection-scale.mjs` 的四个任务 `PEC-008` / `PEC-009` / `gap-theme-projection-quadratic-themescope-relations-scan` / `gap-routine-architecture-analysis-god-package-semantic-291-entities` **全部 `done`**，没有任何在飞任务持有它。⇒ 不做决定的话，这条红不会自愈（`git log -1 -- <checker>` = `4fafa8377`，之后再无提交触碰）。
+
+### 给人 / 管理层的两个可选收口（任一即可，不由执行者选择）
+
+- **(A) 重定本任务范围（最小代价，推荐）**：把 `scripts/analysis/pec-008-009-projection-scale.mjs` 加进 `## Touches`，把 AC1 改成「修好后 exit 0」，并允许沿用 peer 已证明的修法形状（解析后比对目标路径 + `target-missing` 独立取值 + 保留负臂 + 补一个**执行该判据**的测试）。此后本任务按普通实现任务即可执行；两个过期字面量已在读数 2 定位到行。
+- **(B) 另立修复任务**，本任务保持「只复验」形态，待新载体落地后再跑一次 AC1。
+
+### ADR-007 暗轴记录
+
+- 该轴仍暗,理由:本任务当前形态只写 `.quay/ac1092-verify/criterion.txt` 一个证据文件、不改任何代码（`git diff --name-only develop...HEAD -- scripts packages plugin | wc -l` = 0）；若按 (A) 重定范围而承担判据修复，须另行取 L_D/L_G 读数。
 
 ## Touches
 
