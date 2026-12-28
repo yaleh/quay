@@ -78,16 +78,16 @@ judgeCriterionCapability("node scripts/analysis/pec-013-multiproject-acceptance.
 
 ### 四、为什么本提案覆盖它
 
-新增 ONE 条 AC（GOAL-931 家族新编号），`criterion` 逐字：
+新增 ONE 条 AC（GOAL-931 家族新编号），`criterion` 逐字（刻意**零反斜杠转义、零制表符**，可直接粘进 YAML，不会遇到 `\t` 被折叠成 tab 的转写风险）：
 
 ```sh
-node -e 'const fs=require("fs");const acs=[];for(const f of fs.readdirSync("goals")){if(!/^AC-.*\.md$/.test(f))continue;const t=fs.readFileSync("goals/"+f,"utf8");if(!/^goal:[ 	]*GOAL-931$/m.test(t))continue;const id=(t.match(/^id:[ 	]*(AC-[0-9]+)/m)||[])[1];if(!id)continue;const st=(t.match(/^status:[ 	]*([a-z-]+)$/m)||[])[1]||null;acs.push([id,st])}const named=["AC-1088","AC-1089","AC-1090","AC-1091","AC-1092","AC-1093","AC-1094","AC-1095"];const byId=new Map(acs);const missing=named.filter(i=>!byId.has(i));const notAchieved=named.filter(i=>byId.has(i)&&byId.get(i)!=="achieved").map(i=>i+"="+byId.get(i));console.log(JSON.stringify({exitConditionACs:named.length,records:acs.length,inScope:acs.filter(([,s])=>s!=="draft"&&s!=="superseded"&&s!=="retired").length,ac1095Status:byId.get("AC-1095")||null,missing:missing,notAchieved:notAchieved}));if(missing.length){console.error("NOT-EVALUATED: exit-condition AC(s) absent from the store: "+missing.join(","));process.exit(3)}if(notAchieved.length){console.error("UNMET: "+notAchieved.length+" exit-condition AC(s) not achieved; PEC-013 multi-project browser acceptance is carried only by AC-1095: "+notAchieved.join(","));process.exit(1)}console.log("OK: every exit-condition-named AC is achieved, including AC-1095 (PEC-013 multi-project browser acceptance)")'
+node -e 'const fs=require("fs");const NL=String.fromCharCode(10);const acs=[];for(const f of fs.readdirSync("goals")){if(!(f.startsWith("AC-")&&f.endsWith(".md")))continue;const L=fs.readFileSync("goals/"+f,"utf8").split(NL);const gl=L.find(l=>l.startsWith("goal:"));if(!gl||gl.replace("goal:","").trim()!=="GOAL-931")continue;const idl=L.find(l=>l.startsWith("id:"));const id=idl?idl.replace("id:","").trim():"";if(!id)continue;const stl=L.find(l=>l.startsWith("status:"));acs.push([id,stl?stl.replace("status:","").trim():null])}const named=["AC-1088","AC-1089","AC-1090","AC-1091","AC-1092","AC-1093","AC-1094","AC-1095"];const byId=new Map(acs);const missing=named.filter(i=>!byId.has(i));const notAchieved=named.filter(i=>byId.has(i)&&byId.get(i)!=="achieved").map(i=>i+"="+byId.get(i));console.log(JSON.stringify({exitConditionACs:named.length,records:acs.length,inScope:acs.filter(([,s])=>s!=="draft"&&s!=="superseded"&&s!=="retired").length,ac1095Status:byId.get("AC-1095")||null,missing:missing,notAchieved:notAchieved}));if(missing.length){console.error("NOT-EVALUATED: exit-condition AC(s) absent from the store: "+missing.join(","));process.exit(3)}if(notAchieved.length){console.error("UNMET: "+notAchieved.length+" exit-condition AC(s) not achieved; PEC-013 multi-project browser acceptance is carried only by AC-1095: "+notAchieved.join(","));process.exit(1)}console.log("OK: every exit-condition-named AC is achieved, including AC-1095 (PEC-013 multi-project browser acceptance)")'
 ```
 
 `expect` 逐字：
 
 ```
-Every AC named by the goal's exit conditions (AC-1088..AC-1095) is recorded `achieved` in the production goal store, so the exit clause "PEC-013 的多项目浏览器验收完成" is carried by an AC that is in the in-scope projection (status in {active, achieved, needs-human}) rather than only by a draft record. An absent exit-condition AC reads as NOT-EVALUATED (exit 3), never as a pass; a still-draft AC-1095 reads as UNMET (exit 1) naming its actual status. The criterion reads only goals/*.md, so it is capability-certifiable (read-only) WITHOUT the PEC-013 checker carrier and can enter the in-scope set before PEC-013 lands; it does not itself execute the browser acceptance.
+Every AC named by the goal's exit conditions (AC-1088..AC-1095) is recorded achieved in the production goal store, so the exit clause "PEC-013 的多项目浏览器验收完成" is carried by an AC that is in the in-scope projection (status in {active, achieved, needs-human}) rather than only by a draft record. An absent exit-condition AC reads as NOT-EVALUATED (exit 3), never as a pass; a still-draft AC-1095 reads as UNMET (exit 1) naming its actual status. The criterion reads only goals/*.md, so it is capability-certifiable (read-only) WITHOUT the PEC-013 checker carrier and can enter the in-scope set before PEC-013 lands; it does not itself execute the browser acceptance.
 ```
 
 它覆盖那一句的理由三条，都是机制层面的：
@@ -135,6 +135,7 @@ option (b) 的适用条件是「退出条件写得比这个 Goal 该承担的更
 - 提案逐字给出：未覆盖的子句、机械读数、可直接粘贴的 AC（criterion + expect）；人能不复测就裁定。
 - 本任务不写 goal store：`git diff --stat goals/` 为 0 行（人写入的那次提交除外）；不改 AC-1095 的 status/criterion/expect；不新增第二条 AC。
 - 新 criterion 不是恒假装饰：RED / 正控制 / 缺席控制三条读数记录在案，且缺席(3) 与不满(1) 不同取值。
+- criterion 不含反斜杠转义与制表符（`grep -c` 实测 0 / 0），以避免粘入 YAML 时 `\t` 折叠成 tab。
 - 落地后取一次真实读数（下一轮 `.quay/goal-round.jsonl` 的 GOAL-931 `goal-sufficiency` fact），写明在域条数与裁决是否改变；若未改变，须写明原因及其读数来源。
 - 本任务不改代码，故无 test 文件：criterion 自带三臂控制即其仪器自检。
 
@@ -154,27 +155,29 @@ option (b) 的适用条件是「退出条件写得比这个 Goal 该承担的更
 
 ## Evidence
 
-三条臂均在本轮实测（Node v24.21.0，cwd 见下）：
+三条臂均在本轮实测（Node v24.21.0）。复跑方式：把上文 ```` ```sh ```` 块里的 criterion 存为 `/tmp/c.sh`。
 
 ```
 # 1) RED —— 当前生产 store
-$ cd /data/home/yale/work/quay && sh /tmp/proposed.criterion.sh
+$ cd /data/home/yale/work/quay && sh /tmp/c.sh
 {"exitConditionACs":8,"records":9,"inScope":8,"ac1095Status":"draft","missing":[],"notAchieved":["AC-1095=draft"]}
 UNMET: 1 exit-condition AC(s) not achieved; PEC-013 multi-project browser acceptance is carried only by AC-1095: AC-1095=draft
 EXIT=1
 
 # 2) 正控制 —— 副本树，AC-1095 的 status: draft 改为 achieved
-$ cd /tmp/critctl/achieved && sh /tmp/proposed.criterion.sh
+$ cd <copy>/a2 && sh /tmp/c.sh
 {"exitConditionACs":8,"records":9,"inScope":9,"ac1095Status":"achieved","missing":[],"notAchieved":[]}
 OK: every exit-condition-named AC is achieved, including AC-1095 (PEC-013 multi-project browser acceptance)
 EXIT=0
 
 # 3) 缺席控制 —— 副本树，删除 AC-1095 文件
-$ cd /tmp/critctl/absent && sh /tmp/proposed.criterion.sh
+$ cd <copy>/b2 && sh /tmp/c.sh
 {"exitConditionACs":8,"records":8,"inScope":8,"ac1095Status":null,"missing":["AC-1095"],"notAchieved":[]}
 NOT-EVALUATED: exit-condition AC(s) absent from the store: AC-1095
 EXIT=3
 ```
+
+转写自检：criterion 从**已落盘的本任务文件**里重新抽取后再跑一次，读数与上面第 1 臂逐字相同（`exit 1`、`AC-1095=draft`）——证明写进任务体的就是被测过的那一条。
 
 判据能力对照（同一 `judgeCriterionCapability`，同一 root）：
 
