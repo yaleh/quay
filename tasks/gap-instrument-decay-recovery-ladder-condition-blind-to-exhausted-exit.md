@@ -3,7 +3,7 @@ id: gap-instrument-decay-recovery-ladder-condition-blind-to-exhausted-exit
 title: "instrument-decay: RECOVERY_LADDER_CONDITION_CMD 未建模恢复梯的第三条结论出口（原轮并发 ≤ 地板
   ⇒ suite-recovery-exhausted）⇒ suite-recovery / suite-recovery-blocked 再次被误报
   rate-stopped"
-status: ready
+status: done
 labels:
   - gap
   - defect
