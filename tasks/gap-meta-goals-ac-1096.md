@@ -26,15 +26,15 @@ AC-1096 enumerates every GOAL-931 AC whose status is `achieved` and runs each on
 
 ## Evidence（2026-12-29，本 worktree 逐条实跑；逐字输出见 `.quay/ac1096-probe/EVIDENCE.md`）
 
-- 真实入口（不是手搓 harness）：`quay goal gate AC-1096 --root <worktree>` → `verdict: pass`、`durationMs: 11017.7`、exit 0。同一条 gate 调用在修前正是被 75000ms SIGKILL 的那条。
-- 本任务 AC 的逐字命令（从本文件抽出的 `node -e "…"`，未改写）→ `{"terminated":true,"exit":0}`，wall 11.7s，在 45s 界内返回**真实裁决**（不是被杀）。
-- 判据自身读数：`{"population":8,"judged":7,"refuted":0,"notEvaluated":0,"excluded":1,"selfExcluded":"AC-1096","goal":"GOAL-931","wallBudgetMs":30000}` —— 8 条 achieved GOAL-931 记录里它判了 7 条、把**自己**记进 excluded。
-- 负控制（每条只改坏一处；根目录由 `.quay/ac1096-probe/controls/build.mjs` 生成，均为隔离的假 goal store）：
+- 真实入口（不是手搓 harness）：`quay goal gate AC-1096 --root <worktree>` → `verdict: pass`、`durationMs: 20361.1`、exit 0、wall 20.8s。同一条 gate 调用在修前正是被 75000ms SIGKILL 的那条。
+- 本任务 AC 的逐字命令（从本文件抽出的 `node -e "…"`，未改写）→ `{"terminated":true,"exit":0}`，wall 21.1s，在 45s 界内返回**真实裁决**（不是被杀）。
+- 判据自身读数：`{"population":9,"judged":8,"refuted":0,"notEvaluated":0,"excluded":1,"selfExcluded":"AC-1096","goal":"GOAL-931","wallBudgetMs":38000}` —— 9 条 achieved GOAL-931 记录里它判了 8 条、把**自己**记进 excluded。（早先同根测得 population 8 / judged 7 / 11.3s；AC-1095 翻 achieved 后 population 增长，据此把墙钟预算 30000→38000ms 并**重跑了下述每条臂**。）
+- 负控制（每条只改坏一处；根目录由 `.quay/ac1096-probe/controls/build.mjs` 生成，都是隔离的假 goal store）：
   ① 一条 achieved 但 `exit 1` 的 meter ⇒ exit 1，点名 `AC-9001 exits 1`；同时 `active` 的 AC 与属于别的 GOAL 的 AC 都没进 population（population=2）。
   ② 自记录臂：id 恰为 `AC-1096`、判据为 `exit 7` 的记录 ⇒ 被 SELF 排除，`exit 7` 从未执行（若排除失效即为 exit 1）。
-  ③ marker 臂：拿判据文本本身当另一条记录的判据 ⇒ 被 `ACHIEVEDINVARIANTSELF` 排除（copy 到别的记录也自排除；仅靠 id 硬编码做不到这点）。
+  ③ marker 臂：拿判据文本本身当另一条记录的判据 ⇒ 被 `ACHIEVEDINVARIANTSELF` 排除（copy 到别的记录也自排除；id 硬编码做不到这点）。
   ④ 预算臂（正）：一个 `sleep 60` 子 meter ⇒ exit 3 @15.3s，点名「killed at the 15000ms per-child bound」——报告，不是被杀。
-  ⑤ 预算臂（负）：同一根去掉墙钟预算 ⇒ `status:null` @45045ms，被界杀死且无裁决 = 修前的形态。预算这一条不是装饰。
+  ⑤ 预算臂（负）：同一根把两个界用正则抬到 200000（`build.mjs` 若抬不动就拒绝产出，避免空转控制）⇒ `status:null` @45046ms，被界杀死且无裁决 = 修前的形态。预算这一条不是装饰。
 - 结论：在管的是**这一条记录自己的判据**（goal store 单一正本），就地修它；⛔ 未新建脚本、检查器或并行机制，marker token 复用 AC-1072 已经立过的那个。
 
 ## 暗轴（ADR-007）
