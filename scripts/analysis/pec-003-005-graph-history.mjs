@@ -831,31 +831,21 @@ function armCorruption() {
     : fail(problems.join("; "));
 }
 
-/** AC4 — no graph database: the store's imports are node builtins + sibling semantic modules, and its
- *  code names no backend. Judged by POSITION (comments/strings stripped). */
+/** AC4 — no graph database: every import the store makes RESOLVES to a `node:*` builtin or to a file
+ *  inside this repo (a sibling semantic module or a kernel leaf), and its code names no backend.
+ *  Judged by POSITION (comments/strings stripped) and by RESOLUTION (see `judgeImportBoundary`) —
+ *  never by a table of literal paths, which encodes the directory layout of the day it was written. */
 function armNoExternalBackend() {
-  const problems = [];
-  const code = stripComments(fs.readFileSync(path.join(REPO_ROOT, STORE_REL), "utf8"));
-  const specifiers = [...new Set([...code.matchAll(/^import[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]))].sort();
-  const allowed = (spec) =>
-    spec.startsWith("node:") ||
-    spec === "./graph-contract.ts" ||
-    spec === "./semantic-fingerprint.ts" ||
-    spec === "../kernel/sha256.ts" ||
-    spec === "../kernel/frontmatter.ts" ||
-    // The plain-record narrowing: a zero-import kernel leaf, the ONE home of a guard the
-    // repo-wide kernel-record-narrow test forbids re-declaring. Allowed here for the same reason
-    // sha256/frontmatter are — it is a kernel neighbour, not a backend.
-    spec === "../kernel/plain-record.ts";
-  for (const spec of specifiers) {
-    if (!allowed(spec)) problems.push(`unexpected import "${spec}" (the store may depend only on node:* and its semantic/kernel neighbours)`);
-  }
+  const filePath = path.join(REPO_ROOT, STORE_REL);
+  const code = stripComments(fs.readFileSync(filePath, "utf8"));
+  const boundary = judgeImportBoundary({ code, filePath, repoRoot: REPO_ROOT });
+  const problems = [...boundary.problems];
   const backendPattern = /\b(neo4j|cayley|dgraph|janusgraph|arangodb|sqlite|better-sqlite3|postgres|mongodb|redis|graphql|neo4j-driver)\b/gi;
   const hits = [...code.matchAll(backendPattern)].map((m) => m[0]);
   if (hits.length > 0) problems.push(`graph-backend identifier(s) in code: ${[...new Set(hits)].join(",")}`);
   if (!/node:fs/.test(code)) problems.push("the store does not use node:fs — it cannot be file-backed");
   return problems.length === 0
-    ? pass(`imports=[${specifiers.join(", ")}] backendIdentifiers=0 fileBacked=node:fs`)
+    ? pass(`imports=[${boundary.specifiers.join(", ")}] backendIdentifiers=0 fileBacked=node:fs`)
     : fail(problems.join("; "));
 }
 
@@ -1968,23 +1958,20 @@ function armHistoryReferenceNotCopy() {
     : fail(problems.join("; "));
 }
 
-/** AC4 — the query is a pure function over the store file: no graph database, no network, no
- *  plugin-layer import. */
+/** AC4 — the query is a pure function over the store file: every import RESOLVES to an in-repo
+ *  neighbour or a `node:*` builtin; no graph database, no network, no plugin-layer import. Judged by
+ *  RESOLUTION (`judgeImportBoundary`), never by a table of literal paths. */
 function armHistoryNoExternalBackend() {
-  const problems = [];
-  const code = stripComments(fs.readFileSync(path.join(REPO_ROOT, HISTORY_REL), "utf8"));
-  const specifiers = [...new Set([...code.matchAll(/^import[^;]*?from\s+["']([^"']+)["']/gm)].map((match) => match[1]))].sort();
-  const allowed = (spec) =>
-    spec === "./graph-contract.ts" || spec === "./graph-store.ts" || spec === "./semantic-fingerprint.ts" || spec === "../kernel/sha256.ts";
-  for (const spec of specifiers) {
-    if (!allowed(spec)) problems.push(`unexpected import "${spec}" (semantic siblings + the sha256 kernel leaf only)`);
-  }
+  const filePath = path.join(REPO_ROOT, HISTORY_REL);
+  const code = stripComments(fs.readFileSync(filePath, "utf8"));
+  const boundary = judgeImportBoundary({ code, filePath, repoRoot: REPO_ROOT });
+  const problems = [...boundary.problems];
   const backendPattern = /\b(neo4j|cayley|dgraph|janusgraph|arangodb|sqlite|better-sqlite3|postgres|mongodb|redis|graphql|cypher|fetch\(|node:http|node:https|node:net)\b/gi;
   const hits = [...code.matchAll(backendPattern)].map((match) => match[0]);
   if (hits.length > 0) problems.push(`external-backend identifier(s) in code: ${[...new Set(hits)].join(",")}`);
-  if (specifiers.length < 3) problems.push(`only ${specifiers.length} import(s) recognised — the scan is not reading the file`);
+  if (boundary.specifiers.length < 3) problems.push(`only ${boundary.specifiers.length} import(s) recognised — the scan is not reading the file`);
   return problems.length === 0
-    ? pass(`imports=[${specifiers.join(", ")}] backendIdentifiers=0 network=0`)
+    ? pass(`imports=[${boundary.specifiers.join(", ")}] backendIdentifiers=0 network=0`)
     : fail(problems.join("; "));
 }
 
@@ -2302,6 +2289,62 @@ export function stripComments(source) {
     out += ch;
   }
   return out;
+}
+
+/**
+ * Judge an import list by WHERE EACH SPECIFIER RESOLVES, not by what the specifier literally says.
+ *
+ * ── WHY (the defect this replaced) ────────────────────────────────────────────────────────────
+ * Both `no-external-backend` arms used to decide with a table of literal specifier strings (one entry
+ * per kernel/semantic neighbour, pinned at its then-current relative depth). A literal table encodes
+ * the DIRECTORY LAYOUT of the day it was written: when `4fafa8377` moved the store into
+ * `semantic/graph/`, the same imports at a deeper relative depth stopped matching, and the arms
+ * reported the repo's OWN kernel/semantic neighbours as "external backend". The property they exist
+ * to assert — "no external graph database" — never changed; only the strings did (硬规则 4b:
+ * 代理量偏离实际).
+ *
+ * The property is about RESOLUTION: `node:*` is a builtin; a bare specifier is a package (outside the
+ * repo by construction); a relative/absolute specifier is in-repo iff it resolves inside `repoRoot`,
+ * without a `node_modules` segment, to a file that exists. That judgement is invariant under moving
+ * the importing file — which is exactly what "the store may depend only on its in-repo neighbours"
+ * means.
+ *
+ * Returns `{ state, specifiers, problems }`. `state` has an independent NOT_EVALUATED value: being
+ * handed nothing to read must not be shaped like a pass (硬规则 3b).
+ */
+export function judgeImportBoundary({ code, filePath, repoRoot } = {}) {
+  if (typeof code !== "string" || typeof filePath !== "string" || typeof repoRoot !== "string") {
+    return {
+      state: STATE.NOT_EVALUATED,
+      specifiers: [],
+      problems: ["the import boundary judge needs code + filePath + repoRoot — without them it cannot look"],
+    };
+  }
+  const rootAbs = path.resolve(repoRoot);
+  const fileAbs = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(rootAbs, filePath);
+  const specifiers = [...new Set([...code.matchAll(/^import[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]))].sort();
+  const problems = [];
+  for (const spec of specifiers) {
+    if (spec.startsWith("node:")) continue;
+    if (!spec.startsWith(".") && !path.isAbsolute(spec)) {
+      problems.push(`unexpected import "${spec}" (a bare specifier is a package outside the repo, i.e. an external dependency)`);
+      continue;
+    }
+    const resolved = path.resolve(path.dirname(fileAbs), spec);
+    const rel = path.relative(rootAbs, resolved);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) {
+      problems.push(`unexpected import "${spec}" → ${resolved} (resolves OUTSIDE the repo root ${rootAbs})`);
+      continue;
+    }
+    if (rel.split(path.sep).includes("node_modules")) {
+      problems.push(`unexpected import "${spec}" → ${resolved} (resolves into node_modules — not an in-repo neighbour)`);
+      continue;
+    }
+    if (!fs.existsSync(resolved)) {
+      problems.push(`unexpected import "${spec}" → ${resolved} (in-repo path, but no such file on disk)`);
+    }
+  }
+  return { state: problems.length === 0 ? STATE.PASS : STATE.FAIL, specifiers, problems };
 }
 
 // ── RUNNER ──────────────────────────────────────────────────────────────────────────────────

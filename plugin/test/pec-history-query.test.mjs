@@ -45,6 +45,7 @@ import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contra
 import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
 import * as H from "../../packages/quay/src/semantic/graph/history-query.ts";
 import {
+  REPO_ROOT,
   REPORT_FIXTURE,
   REPORT_FIXTURE_FINGERPRINT,
   REPORT_FIXTURE_KEY,
@@ -52,7 +53,9 @@ import {
   TASK_FIXTURE_TEXT,
   historyFixtureStore,
   ingestFixtureTaskInto,
+  judgeImportBoundary,
   reportOnlyStore,
+  stripComments,
   themeReportFixture,
 } from "../../scripts/analysis/pec-003-005-graph-history.mjs";
 
@@ -419,4 +422,31 @@ test("a fresh store answers with coverage none and an empty unknown ledger, not 
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ── AC4 / the `no-external-backend` judgement must be DEPTH-INVARIANT, not literal ────────────
+//
+// The arms used to compare each specifier against a table of literal paths pinned at their then-
+// current relative depth; `4fafa8377` moved these modules one level deeper and the arms reported the
+// repo's OWN neighbours as an external backend. The judgement resolves specifiers now, so the same
+// set of imported files must pass from any depth — while the same STRINGS at the wrong depth are a
+// genuine resolution miss and stay red.
+
+test("the import-boundary judge is depth-invariant: the same import set one level deeper still passes", () => {
+  const filePath = path.join(REPO_ROOT, "packages/quay/src/semantic/graph/history-query.ts");
+  const code = stripComments(fs.readFileSync(filePath, "utf8"));
+  const deeperPath = path.join(path.dirname(filePath), "deeper", "history-query.ts");
+
+  // The same literal specifiers one level deeper resolve to files that do not exist — red, and
+  // correctly so: this is a real dangling import, not a layout artefact.
+  const naive = judgeImportBoundary({ code, filePath: deeperPath, repoRoot: REPO_ROOT });
+  assert.equal(naive.state, "fail", "unadjusted specifiers at a deeper depth do not resolve — that must stay red");
+
+  // The same TARGET FILES, expressed relative to the deeper location: green, because what is judged
+  // is where each specifier lands, not how many `..` it happens to spell.
+  const shifted = code.replace(/from\s+"(\.\.?\/[^"]+)"/g, (_m, spec) => `from "${spec.startsWith("./") ? `../${spec.slice(2)}` : `../${spec}`}"`);
+  const moved = judgeImportBoundary({ code: shifted, filePath: deeperPath, repoRoot: REPO_ROOT });
+  assert.equal(moved.state, "pass", `moved judgement should pass, problems: ${moved.problems.join("; ")}`);
+  assert.equal(moved.problems.length, 0);
+  assert.ok(moved.specifiers.length >= 3, `the scan must keep reading the file (specifiers=${moved.specifiers.length})`);
 });

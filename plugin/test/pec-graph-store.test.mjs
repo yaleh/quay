@@ -40,12 +40,15 @@ import path from "node:path";
 import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
 import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
 import {
+  REPO_ROOT,
   REPORT_FIXTURE,
   REPORT_FIXTURE_FINGERPRINT,
   REPORT_FIXTURE_KEY,
   REPORT_FIXTURE_RUN_ID,
   TASK_FIXTURE_KEY,
   TASK_FIXTURE_TEXT,
+  judgeImportBoundary,
+  stripComments,
 } from "../../scripts/analysis/pec-003-005-graph-history.mjs";
 
 // ── HARNESS ────────────────────────────────────────────────────────────────────────────────────
@@ -565,4 +568,36 @@ test("the real plantuml-js report plus a real quay task ingest into a valid, ide
   });
   assert.equal(again.state, "unchanged");
   assert.equal(S.storeReadings(store).nodeCount, readings.nodeCount);
+});
+
+// ── AC4 / the `no-external-backend` judgement must still be able to turn RED ──────────────────
+//
+// The arms used to decide by comparing each specifier against a literal path table, which encoded
+// the directory layout: moving the store one folder deeper (`4fafa8377`) made the repo's OWN kernel
+// neighbours read as an "external backend". The judgement now resolves each specifier. That change
+// is only worth anything if the judgement can still say NO — these two controls are the negative
+// arms that the resolution-based rule must keep biting on.
+
+test("the import-boundary judge refuses a real external backend (a bare package specifier)", () => {
+  const filePath = path.join(REPO_ROOT, "packages/quay/src/semantic/graph/graph-store.ts");
+  const verdict = judgeImportBoundary({
+    code: stripComments('import neo4j from "neo4j-driver";'),
+    filePath,
+    repoRoot: REPO_ROOT,
+  });
+  assert.equal(verdict.state, "fail", "a bare package specifier is outside the repo by construction");
+  assert.equal(verdict.problems.length, 1);
+  assert.match(verdict.problems[0], /neo4j-driver/, "the refusal must NAME the offending specifier");
+});
+
+test("the import-boundary judge refuses a relative specifier that leaves the repo", () => {
+  const filePath = path.join(REPO_ROOT, "packages/quay/src/semantic/graph/graph-store.ts");
+  const verdict = judgeImportBoundary({
+    code: stripComments('import x from "../../../../outside/x.ts";'),
+    filePath,
+    repoRoot: REPO_ROOT,
+  });
+  assert.equal(verdict.state, "fail", "a path that is not an in-repo file is not a neighbour");
+  assert.equal(verdict.problems.length, 1);
+  assert.match(verdict.problems[0], /outside\/x\.ts/);
 });
