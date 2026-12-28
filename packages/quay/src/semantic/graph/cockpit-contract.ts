@@ -42,11 +42,16 @@
 //   Checker:  node scripts/analysis/pec-010-handoff.mjs --check
 //   Test:     scripts/test.sh plugin/test/pec-cockpit-handoff.test.mjs
 
-import * as P from "./graph/graph-projection.ts";
+// Lives beside the projection module (not one directory up) because the dependency is one-way:
+// this contract READS the projection's closed vocabularies + `projectView()`, and nothing in
+// `semantic/graph/` reads this file back. Placing it in `semantic/` closed a `semantic ↔
+// semantic/graph` directory SCC (a shared pointer would have re-created it) — see
+// `packages/quay/test/directory-cycle.test.mjs` arm 1.
+import * as P from "./graph-projection.ts";
 // The plain-record narrowing is the kernel leaf's ONE implementation. It is imported under the local
 // name this module's call sites already read (`isPlainObject`) — an alias is a reading label, never a
 // second implementation; `packages/quay/test/kernel-record-narrow.test.mjs` ①b reds if a copy returns.
-import { isPlainRecord as isPlainObject } from "../kernel/plain-record.ts";
+import { isPlainRecord as isPlainObject } from "../../kernel/plain-record.ts";
 
 // ── VERSIONS ────────────────────────────────────────────────────────────────────────────────
 
@@ -759,7 +764,7 @@ export function describeCockpitHandoff(): CockpitHandoffContract {
     contractVersion: COCKPIT_HANDOFF_CONTRACT_VERSION,
     producer: {
       repo: "quay",
-      module: "packages/quay/src/semantic/cockpit-contract.ts",
+      module: "packages/quay/src/semantic/graph/cockpit-contract.ts",
       authority: "packages/quay/src/semantic/graph/graph-projection.ts (the projection this contract hands off)",
     },
     consumer: HANDOFF_EXTERNAL_OWNERSHIP,

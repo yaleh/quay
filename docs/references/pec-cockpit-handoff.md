@@ -1,6 +1,6 @@
 # Quay → ClaudeCodeUI 驾驶舱交接契约与回执（`quay-pec-cockpit-handoff/v1`）
 
-> **正本**：`packages/quay/src/semantic/cockpit-contract.ts`（版本、端点、字段语义、兼容策略、回执
+> **正本**：`packages/quay/src/semantic/graph/cockpit-contract.ts`（版本、端点、字段语义、兼容策略、回执
 > 校验器、Quay 侧最小客户端）。本文件是它的人读版本。
 > **本文件不是自证的**：`node scripts/analysis/pec-010-handoff.mjs --check` 会机械比对两侧——
 > 下文的 `cockpit-handoff-facts` 块逐键等于 `HANDOFF_DOC_FACTS`；每个端点 id/target、每个投影字段键、

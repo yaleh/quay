@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // pec-010-handoff.mjs — PEC-010: the EXECUTABLE proof that the Quay→ClaudeCodeUI cockpit handoff
-// contract (`packages/quay/src/semantic/cockpit-contract.ts`) is real, that it REFUSES the receipts
+// contract (`packages/quay/src/semantic/graph/cockpit-contract.ts`) is real, that it REFUSES the receipts
 // it claims to refuse, and that its doc (`docs/references/pec-cockpit-handoff.md`) has not drifted
 // from it.
 //
@@ -63,7 +63,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import * as CC from "../../packages/quay/src/semantic/cockpit-contract.ts";
+import * as CC from "../../packages/quay/src/semantic/graph/cockpit-contract.ts";
 import * as G from "../../packages/quay/src/semantic/graph/graph-store.ts";
 import * as P from "../../packages/quay/src/semantic/graph/graph-projection.ts";
 import { parseFrontmatterCompletely, frontmatterDependsOnOrNull } from "../../packages/quay/src/task-parsing.ts";
@@ -73,7 +73,7 @@ export const REPO_ROOT = path.resolve(HERE, "..", "..");
 export const STATE = Object.freeze({ PASS: "pass", FAIL: "fail" });
 
 const DOC_REL = "docs/references/pec-cockpit-handoff.md";
-const CONTRACT_REL = "packages/quay/src/semantic/cockpit-contract.ts";
+const CONTRACT_REL = "packages/quay/src/semantic/graph/cockpit-contract.ts";
 const PROJECTION_REL = "packages/quay/src/semantic/graph/graph-projection.ts";
 const ROUTES_REL = "packages/quay/src/serve/report-routes.ts";
 const EMITTED_AT = "2026-12-28T00:00:00.000Z";

@@ -8,7 +8,7 @@
 // wired." A test that only checked "a good receipt validates" would pass against a validator that
 // accepts everything — and would have passed against the real 2026-12-28 state (all green, nothing
 // wired). So this file is mostly the REFUSAL side, driven through the real judge
-// (`packages/quay/src/semantic/cockpit-contract.ts`) and the same fixtures the checker uses
+// (`packages/quay/src/semantic/graph/cockpit-contract.ts`) and the same fixtures the checker uses
 // (`scripts/analysis/pec-010-handoff.mjs`): one definition of "known good" for both.
 //
 // ── AC / DoD COVERAGE MAP ─────────────────────────────────────────────────────────────────────
@@ -42,7 +42,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import * as CC from "../../packages/quay/src/semantic/cockpit-contract.ts";
+import * as CC from "../../packages/quay/src/semantic/graph/cockpit-contract.ts";
 import * as G from "../../packages/quay/src/semantic/graph/graph-store.ts";
 import * as P from "../../packages/quay/src/semantic/graph/graph-projection.ts";
 import {
