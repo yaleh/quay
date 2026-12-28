@@ -41,10 +41,12 @@ import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as S from "../../packages/quay/src/semantic/graph-store.ts";
+import * as H from "../../packages/quay/src/semantic/history-query.ts";
 import * as P from "../../packages/quay/src/semantic/graph-projection.ts";
 import * as UI from "../../packages/quay/src/serve/report-ui.ts";
 import {
@@ -63,7 +65,13 @@ import {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CLI = path.join(REPO_ROOT, "packages/quay/src/semantic/graph-projection.ts");
 
-after(() => cleanupProjectionFixtures());
+/** Temp roots this file creates itself (test 9's synthetic store); the checker's own fixtures are
+ *  cleaned by `cleanupProjectionFixtures`. Both go, so a run leaves no directories behind. */
+const TEMP_ROOTS = [];
+after(() => {
+  cleanupProjectionFixtures();
+  for (const root of TEMP_ROOTS) fs.rmSync(root, { recursive: true, force: true });
+});
 
 function ledgerFor(root) {
   writeIdentityLedger(root, S.readGraphStore(root).store);
@@ -355,4 +363,134 @@ test("the checker script that owns the PEC-008 segment is present", () => {
   const checker = path.join(REPO_ROOT, "scripts/analysis/pec-008-009-projection-scale.mjs");
   assert.ok(fs.existsSync(checker), "the AC's checker script is missing");
   assert.ok(fs.existsSync(path.join(HERE, "pec-graph-projection.test.mjs")));
+});
+
+// ── 9. the theme scope is an INDEXED read that answers what the scan answered ────────────────
+//
+// gap-theme-projection-quadratic-themescope-relations-scan: `themeScope` walked the WHOLE relation
+// table twice for EVERY theme row, so the themes view was O(themes × relations) — PEC-009 measured
+// `projection.themes` at 10.0× for a 3× input (superlinear, bound 4.5). The fix hoists that walk
+// into one index built per projection call (`buildThemeScopeIndex` / `themeScopeIn`).
+//
+// A faster reader that answers something slightly different is a new bug wearing a speedup's
+// clothes, so the reference below is the PRE-FIX two-pass scan, verbatim, and the assertion is
+// per-row set equality (sorted serialisation) — on the checker's own fixture AND on a
+// 300-theme/6000-relation store large enough for the quadratic term to have been real.
+
+/** The implementation as it stood BEFORE the fix. Kept verbatim as the judge, not as a second
+ *  reader: production no longer contains this code, so it cannot drift with it. */
+function preFixThemeScope(store, themeId) {
+  const themeNodeId = `theme:${themeId}`;
+  if (!store.nodes || store.nodes[themeNodeId] === undefined) return null;
+  const nodeIds = new Set([themeNodeId]);
+  const relationIds = new Set();
+  for (const relation of Object.values(store.relations ?? {})) {
+    if (relation.from === themeNodeId || relation.to === themeNodeId) {
+      relationIds.add(relation.id);
+      nodeIds.add(relation.from);
+      nodeIds.add(relation.to);
+    }
+  }
+  for (const relation of Object.values(store.relations ?? {})) {
+    if (nodeIds.has(relation.from) && nodeIds.has(relation.to)) relationIds.add(relation.id);
+  }
+  return { nodeIds: [...nodeIds].sort(), relationIds: [...relationIds].sort() };
+}
+
+/** A synthetic store at the scale the defect was measured at: 300 themes × 10 tasks and exactly
+ *  6000 relations (the relation count of PEC-009's `synthetic-3000`). The shape is chosen so the
+ *  scan's SECOND pass has candidates — a theme's scope is only widened by an edge whose BOTH ends
+ *  are already in the 1-hop neighbourhood:
+ *    · 10 × `belongs_to`  task → theme              (pass 1: puts the theme's tasks in the set)
+ *    ·  1 × `evidenced_by` theme → report-section   (pass 1: puts the theme's section in the set)
+ *    ·  9 × `evidenced_by` task → that section      (pass 2 ONLY: neither end is the theme, both
+ *                                                    ends are in the set)
+ *  ⇒ 300 themes, 6000 relations, and every theme's scope carries 9 edges that only a correct
+ *  second pass can find. */
+function syntheticThemeStore({ label, themeCount, tasksPerTheme = 10 }) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `pec-theme-scope-${label}-`));
+  TEMP_ROOTS.push(root);
+  const created = S.createGraphStore({ root, workspaceScope: `workspace:${label}`, at: "2026-12-28T00:00:00.000Z" });
+  assert.equal(created.state, "created", `createGraphStore → ${created.state}`);
+  const store = created.store;
+  const temporal = { at: "2026-12-27T00:00:00.000Z", datePrecision: "millisecond", timeSource: "declared", reason: null };
+  const ref = (locator) => ({ kind: "file", locator, excerptHash: "a" });
+  const node = (id, kind) => ({ id, kind, label: id, attrs: {}, evidenceRefs: [], temporal });
+  const edge = (kind, from, to) => ({
+    id: `${kind}:${from}->${to}`,
+    kind,
+    from,
+    to,
+    evidenceType: "mechanical",
+    evidenceRefs: [ref(`tasks/${from}.md`)],
+    assertedAt: "2026-12-27T00:00:00.000Z",
+    datePrecision: "millisecond",
+    note: null,
+  });
+  const add = (relation) => {
+    store.relations[relation.id] = relation;
+  };
+  for (let t = 0; t < themeCount; t += 1) {
+    store.nodes[`theme:t${t}`] = node(`theme:t${t}`, "theme");
+    store.nodes[`report-section:t${t}`] = node(`report-section:t${t}`, "report-section");
+    add(edge("evidenced_by", `theme:t${t}`, `report-section:t${t}`));
+  }
+  for (let n = 0; n < themeCount * tasksPerTheme; n += 1) {
+    const theme = n % themeCount;
+    store.nodes[`task:k${n}`] = node(`task:k${n}`, "task");
+    add(edge("belongs_to", `task:k${n}`, `theme:t${theme}`));
+    // The first `tasksPerTheme - 1` tasks cite their theme's section: pass 2 only.
+    if (Math.floor(n / themeCount) < tasksPerTheme - 1) add(edge("evidenced_by", `task:k${n}`, `report-section:t${theme}`));
+  }
+  return { root, store };
+}
+
+function scopeMismatches(store) {
+  const index = H.buildThemeScopeIndex(store);
+  const mismatches = [];
+  // How many relations touch each node, computed ONCE: counting it per theme would be the very
+  // full-table scan this test exists to retire, and would dominate the file's runtime.
+  const incidentCount = new Map();
+  for (const relation of Object.values(store.relations ?? {})) {
+    for (const endpoint of [relation.from, relation.to]) incidentCount.set(endpoint, (incidentCount.get(endpoint) ?? 0) + 1);
+  }
+  let secondPassHits = 0;
+  for (const node of Object.values(store.nodes)) {
+    if (node.kind !== "theme") continue;
+    const themeId = node.id.slice("theme:".length);
+    const before = preFixThemeScope(store, themeId);
+    const after = H.themeScopeIn(index, themeId);
+    if (JSON.stringify(before.nodeIds) !== JSON.stringify(after.nodeIds)) mismatches.push({ themeId, part: "nodeIds" });
+    if (JSON.stringify(before.relationIds) !== JSON.stringify(after.relationIds)) mismatches.push({ themeId, part: "relationIds" });
+    // The second pass is only exercised when an edge has BOTH ends inside the neighbourhood and
+    // neither end is the theme; count those so a green comparison cannot be green because the
+    // interesting half of the scan never contributed anything.
+    if (after.relationIds.length > (incidentCount.get(node.id) ?? 0)) secondPassHits += 1;
+  }
+  return { mismatches, secondPassHits };
+}
+
+test("the themes view's per-row scope is exactly what the row-by-row scan returned", () => {
+  const fixture = buildProjectionFixtureStore({ label: "test-theme-scope-fixture" });
+  const fixtureScope = scopeMismatches(fixture.store);
+  assert.deepEqual(fixtureScope.mismatches, [], "the indexed scope differs from the pre-fix scan on the PEC-008 fixture");
+
+  const synthetic = syntheticThemeStore({ label: "test-theme-scope-300", themeCount: 300, tasksPerTheme: 10 });
+  const themeCount = Object.values(synthetic.store.nodes).filter((node) => node.kind === "theme").length;
+  assert.equal(themeCount, 300);
+  assert.equal(Object.keys(synthetic.store.relations).length, 6000, "the synthetic store is not 6000 relations");
+  const syntheticScope = scopeMismatches(synthetic.store);
+  assert.deepEqual(syntheticScope.mismatches, [], "the indexed scope differs from the pre-fix scan on a 300-theme/6000-relation store");
+  assert.ok(syntheticScope.secondPassHits > 0, "no theme's scope depends on the scan's second pass — the comparison would not judge it");
+
+  // And through the real view: the row's own nodeIds/relationIds must equal the reference scope, so
+  // the assertion covers the CALL SITE (which themeScope the projection actually reads) too.
+  const views = P.projectView({ root: synthetic.root, store: synthetic.store, query: { view: "themes", limit: 200 } });
+  assert.equal(views.state, "ok", `themes view → ${views.state}/${views.code}: ${views.reason}`);
+  assert.ok(views.rows.length > 0, "the synthetic store projected no theme row");
+  for (const row of views.rows) {
+    const before = preFixThemeScope(synthetic.store, row.themeId);
+    assert.deepEqual(row.nodeIds, before.nodeIds, `theme ${row.themeId}: the projected nodeIds are not the scan's`);
+    assert.deepEqual(row.relationIds, before.relationIds, `theme ${row.themeId}: the projected relationIds are not the scan's`);
+  }
 });

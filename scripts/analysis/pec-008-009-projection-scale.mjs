@@ -1608,25 +1608,58 @@ function armBenchSelfBite() {
   const artifact = readBenchArtifact();
   const problems = [];
   const clone = () => JSON.parse(JSON.stringify(artifact));
+  // A run may legitimately end with `defects[]` EMPTY — after
+  // gap-theme-projection-quadratic-themescope-relations-scan removed the last quadratic term, every
+  // op is linear, so there is no defect to mutate. The three defect-shaped cases below therefore
+  // SEED their own superlinear reading + defect. A mutation test whose subject comes from the live
+  // artifact reports 「the predicate does not bite」 on a good run and 「it bites」 on a bad one — that
+  // is backwards (硬规则 3b), so the subject is constructed here and the SEED is checked to pass the
+  // predicate first: an unmutated seed that already fails would make every mutation below vacuous.
+  const seeded = () => {
+    const copy = clone();
+    const target = (copy.growth.ops ?? []).find((entry) => entry.classification !== "superlinear" && typeof entry.excessOverLinearMs === "number") ?? null;
+    // No op to seed (every one already reads superlinear): the artifact's own defect list is the
+    // subject, and the mutations below bite on it directly.
+    if (target === null) return copy;
+    target.classification = "superlinear";
+    copy.defects = [
+      ...(copy.defects ?? []),
+      {
+        id: `seeded-${target.op}`,
+        kind: "superlinear-cost",
+        op: target.op,
+        reading: { fromP50: target.fromP50, toP50: target.toP50, timeRatio: target.timeRatio, linearBound: target.linearBound, taskRatio: copy.growth.taskRatio },
+        attribution: { hypothesis: "seeded by the self-bite arm — see the seed comment above", falsifier: "seeded", path: null },
+        disposition: "recorded, inputs NOT shrunk",
+        followUpTask: "seeded-follow-up",
+      },
+    ];
+    return copy;
+  };
+  const seed = seeded();
+  const seedProblems = benchGrowthProblems(seed);
+  if (seedProblems.length > 0) problems.push(`the seeded superlinear-reading copy does not pass the predicate (${seedProblems.join("; ")}) — every defect mutation below would be vacuous`);
   const cases = [
     ["a deleted reading", (copy) => delete copy.datasets[0].readings["projection.timeline"], benchArtifactProblems],
     ["an interpolated p50 that is not a sample", (copy) => (copy.datasets[0].readings["projection.timeline"].p50 += 0.0001), benchArtifactProblems],
     ["a fabricated zeroRelationSourceRatio", (copy) => (copy.datasets[0].composition.zeroRelationSourceRatio = 0.5), benchCompositionProblems],
-    ["a dropped defect beside a superlinear reading", (copy) => (copy.defects = []), benchGrowthProblems],
-    ["a defect with no follow-up task", (copy) => (copy.defects[0].followUpTask = ""), benchGrowthProblems],
-    ["a defect with no falsifier", (copy) => (copy.defects[0].attribution.falsifier = ""), benchGrowthProblems],
+    ["a dropped defect beside a superlinear reading", (copy) => (copy.defects = []), benchGrowthProblems, seeded],
+    ["a defect with no follow-up task", (copy) => (copy.defects[0].followUpTask = ""), benchGrowthProblems, seeded],
+    ["a defect with no falsifier", (copy) => (copy.defects[0].attribution.falsifier = ""), benchGrowthProblems, seeded],
     ["a shrunk 3000-task input", (copy) => (copy.datasets.find((dataset) => dataset.id === "synthetic-3000").taskCount = 300), benchGrowthProblems],
     ["a missing scaleCap", (copy) => delete copy.limits.scaleCap, benchDocProblems],
     ["a dataset whose ratio no longer follows its counts", (copy) => (copy.datasets[0].composition.unknownNodeRatio = 0.1), benchCompositionProblems],
     ["a reading with too few samples", (copy) => (copy.datasets[0].readings["projection.themes"].n = 2), benchArtifactProblems],
   ];
-  for (const [label, mutate, predicate] of cases) {
-    const copy = clone();
+  for (const [label, mutate, predicate, subject] of cases) {
+    const copy = subject === undefined ? clone() : subject();
     mutate(copy);
     const caught = predicate(copy);
     if (!Array.isArray(caught) || caught.length === 0) problems.push(`the predicate does not bite on ${label}`);
   }
-  return problems.length === 0 ? pass(`all ${cases.length} mutations of the artifact were caught (a predicate that never fails is not a measurement)`) : fail(problems.join("; "));
+  return problems.length === 0
+    ? pass(`all ${cases.length} mutations of the artifact were caught (a predicate that never fails is not a measurement)${artifact.defects.length === 0 ? " — the defect-shaped cases ran on a seeded superlinear copy (this run found no defect)" : ""}`)
+    : fail(problems.join("; "));
 }
 
 // ── SEGMENTS ───────────────────────────────────────────────────────────────────────────────

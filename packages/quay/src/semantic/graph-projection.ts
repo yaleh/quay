@@ -1299,6 +1299,9 @@ function buildThemeRows(
   };
 
   const projections = S.themeAnchorProjections(store);
+  // ONE index for the whole view: `themeScope` used to walk the relation table twice per theme
+  // row, so this loop was O(themes × relations) (PEC-009 measured 10.0× for a 3× input).
+  const scopeIndex = H.buildThemeScopeIndex(store);
   const observations = T.observationsFromProjections(projections);
   const observationByNode = new Map(observations.map((observation) => [observation.themeNodeId, observation]));
   const rows: ProjectionRow[] = [];
@@ -1328,7 +1331,7 @@ function buildThemeRows(
     const identity = identityAvailable && observation
       ? T.identityOfObservation(ledger as T.ThemeIdentityLedger, observation)
       : { state: "not-evaluated" as const, id: null, reason: identityAvailable ? "no observation was derived for this theme node" : "no theme-identity ledger is readable" };
-    const scope = H.themeScope(store, projection.themeId);
+    const scope = H.themeScopeIn(scopeIndex, projection.themeId);
     const identityId = identity.id;
     const rowLineage: T.LineageEdge[] = [];
     if (lineage && lineage.state === "ok" && identityId !== null) {
