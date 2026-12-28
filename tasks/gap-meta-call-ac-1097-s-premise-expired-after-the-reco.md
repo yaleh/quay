@@ -10,6 +10,7 @@ labels:
 parent: null
 children: []
 extra: {}
+goal_ac: AC-1097
 ---
 **PARKED**（2026-12-28，meta-driver 机械立案；等人工裁定，见 ## Finding）：行首标记是机械停放信号——ready-pool-check.isParked 据此把本任务排除出待派池。本任务的 AC 只能由人勾（worker 结构上做不到），放进派发池只会每轮空烧一个 worker 会话。⛔ 本标记不表示任何人已作出裁定。
 
