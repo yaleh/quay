@@ -2,7 +2,7 @@
 id: AC-1098
 title: The two-way supersede-mirroring judge must be carried by an in-scope AC,
   so retiring the record that holds the rule cannot silently silence it
-status: draft
+status: active
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"const
@@ -54,4 +54,15 @@ origin: "criteria: AC-1058 (goal GOAL-926) is `superseded` (supersededBy
   replacing AC-1058 would itself create a second one-way declaration on AC-1058
   (whose superseded-by names only AC-1063), so retiring AC-1058 remains a human
   decision, not something this proposal performs."
+activatedAt: 2026-12-28T20:23:17.206Z
+statusLog:
+  - at: 2026-12-28T20:23:17.206Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-28T20:23:17.206Z
 ---
