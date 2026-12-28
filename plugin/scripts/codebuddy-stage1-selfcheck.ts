@@ -61,7 +61,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { parse as parseYaml } from 'yaml'
-import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
+// `readFileOrNull` — the shared UTF-8 read-or-null reader. This file carried a private `readText`
+// with the byte-identical body (semantic-dedup-scan, finding
+// `readtext-three-copies-of-readfileornull`); the shared home already existed and was already
+// imported here, so the copy was pure maintainability debt.
+import { parseArgs as baseParseArgs, helpExit, readFileOrNull, readJsonOrNull } from './gate-script-base.ts'
 import {
   type InvocationRecord,
   type Verdict,
@@ -158,7 +162,6 @@ function runNode(args: string[], env: NodeJS.ProcessEnv = process.env, cwd = REP
 }
 
 function exists(p: string): boolean { try { fs.accessSync(p); return true } catch { return false } }
-function readText(p: string): string | null { try { return fs.readFileSync(p, 'utf8') } catch { return null } }
 
 /**
  * An UNAUTHENTICATED client is a missing READING, not a host defect (see agy-stage1-selfcheck's same
@@ -231,7 +234,7 @@ function checkHostDeclaration(): void {
   // the wording that made the grant safe — so the wording is judged HERE, per skill and per clause.
   const silent: string[] = []
   for (const name of FORBIDDEN_DELIVERED_SKILLS) {
-    const text = readText(path.join(PLUGIN_ROOT, 'skills', name, 'SKILL.md'))
+    const text = readFileOrNull(path.join(PLUGIN_ROOT, 'skills', name, 'SKILL.md'))
     if (text === null) { silent.push(`${name}: SKILL.md unreadable`); continue }
     const section = hostMappingSection(text)
     if (section === null) { silent.push(`${name}: no "## Host mapping" section`); continue }
@@ -251,7 +254,7 @@ function stableDistWrite(isoHome: string): string {
 }
 
 function checkTrackedConfig(isoHome: string): boolean {
-  const raw = readText(DECLARATION_FILE)
+  const raw = readFileOrNull(DECLARATION_FILE)
   if (raw === null) {
     push('config.tracked', 'failed', `${DECLARATION_FILE} is missing`)
     return false
@@ -286,7 +289,7 @@ function checkTrackedConfig(isoHome: string): boolean {
  * surfaces (packages/tasks/adr); the session only initializes and lists tools.
  */
 function prepareWorkspace(workspace: string): { ok: boolean; reason: string; links: string[] } {
-  const cfg = readText(path.join(REPO_ROOT, '.quay', 'config.yml'))
+  const cfg = readFileOrNull(path.join(REPO_ROOT, '.quay', 'config.yml'))
   if (cfg === null) return { ok: false, reason: 'this repo has no readable .quay/config.yml to copy', links: [] }
   let doc: any = null
   try { doc = parseYaml(cfg) } catch (err: any) { return { ok: false, reason: `.quay/config.yml is unparsable: ${err?.message}`, links: [] } }
@@ -339,7 +342,7 @@ function checkPhase0Consumption(requested: string): void {
     }
   }
 
-  const raw = readText(file)
+  const raw = readFileOrNull(file)
   if (raw === null) {
     push('phase0.consumed', 'not-evaluated',
       `the required Phase 0 report is MISSING at ${file} — an absent carrier is not a measurement (硬规则 5)`)

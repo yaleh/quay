@@ -26,7 +26,10 @@ import { spawnSync } from 'node:child_process'
 // `readJsonOrNull` — the shared parse-or-null reader; the local private `readJson` it replaces was
 // the same readText→JSON.parse→null-on-throw body as host-doctor.ts's copy (architecture-analysis
 // finding `dup-readjson-private-pair-host-doctor-host-parity`).
-import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
+// `readFileOrNull` — the shared UTF-8 read-or-null reader. This file and host-doctor.ts carried
+// byte-identical private `readText` bodies (semantic-dedup-scan, finding
+// `readtext-three-copies-of-readfileornull`); both already imported this module.
+import { parseArgs as baseParseArgs, helpExit, readFileOrNull, readJsonOrNull } from './gate-script-base.ts'
 import { hostNameBranchLines } from './checker-lib.ts'
 // The directory-name lister is IMPORTED, never re-implemented: this file and host-doctor.ts carried
 // byte-identical private `dirNames` bodies (finding `dirnames-pair`, routine `semantic-dedup-scan`),
@@ -77,9 +80,6 @@ function exists(p: string): boolean {
 }
 function isDir(p: string): boolean {
   try { return fs.statSync(p).isDirectory() } catch { return false }
-}
-function readText(p: string): string | null {
-  try { return fs.readFileSync(p, 'utf8') } catch { return null }
 }
 function rel(p: string): string { return path.relative(ROOT, p) || '.' }
 
@@ -200,7 +200,7 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
   const settings = h?.skills || {}
   const pkgDir = path.join(ROOT, 'plugin', 'codebuddy')
   const pkgMcp = path.join(pkgDir, 'mcp_config.json')
-  const rawText = readText(pkgMcp)
+  const rawText = readFileOrNull(pkgMcp)
   let doc: any = null
   try { doc = rawText === null ? null : JSON.parse(rawText) } catch { doc = null }
   const entry = doc?.mcpServers?.quay
@@ -228,7 +228,7 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
   // is a symlink to it in the source package (one policy, no copy) and the builder dereferences it
   // into an assembled package — so a divergence here means a second, drifting MCP declaration.
   const rootMcpPath = path.join(pkgDir, '.mcp.json')
-  const rootMcpText = readText(rootMcpPath)
+  const rootMcpText = readFileOrNull(rootMcpPath)
   let rootMcp: any = null
   try { rootMcp = rootMcpText === null ? null : JSON.parse(rootMcpText) } catch { rootMcp = null }
   const sameServer = rootMcp !== null && doc !== null &&
@@ -267,7 +267,7 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
     .filter(([id, v]: [string, any]) => id !== 'claude' && (v?.skills?.delivery === 'plugin' || v?.skills?.delivery === 'package'))
     .map(([id]) => id)]
   for (const s of portable) {
-    const text = readText(path.join(ROOT, 'plugin', 'skills', s.name, 'SKILL.md'))
+    const text = readFileOrNull(path.join(ROOT, 'plugin', 'skills', s.name, 'SKILL.md'))
     if (text === null) { bad.push({ name: s.name, why: 'unreadable' }); continue }
     const m = text.match(/^##\s+.*Host mapping.*$/im)
     if (!m) { bad.push({ name: s.name, why: 'no "## Host mapping" heading' }); continue }
@@ -289,7 +289,7 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
 {
   const limit = Number(hosts.agy?.skillBodyLimitBytes || 24000)
   const oversized = portable
-    .map((s) => ({ name: s.name, bytes: Buffer.byteLength(readText(path.join(ROOT, 'plugin', 'skills', s.name, 'SKILL.md')) || '', 'utf8') }))
+    .map((s) => ({ name: s.name, bytes: Buffer.byteLength(readFileOrNull(path.join(ROOT, 'plugin', 'skills', s.name, 'SKILL.md')) || '', 'utf8') }))
     .filter((x) => x.bytes > limit)
   ok('agy.skillBodyLimit', oversized.length === 0,
     oversized.length === 0
@@ -370,7 +370,7 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
       const p = path.join(dir, e.name)
       if (e.isDirectory()) walk(p)
       else if (/\.(ts|tsx|js|mjs|cjs)$/.test(e.name)) {
-        const src = readText(p)
+        const src = readFileOrNull(p)
         if (src === null) continue
         for (const line of hostNameBranchLines(src, HOST_LITERALS)) hits.push(`${rel(p)}:${line}`)
       }
@@ -383,7 +383,7 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
 
 // ── 8. docs + per-host verify entry points ─────────────────────────────────────────────────────
 {
-  const agents = readText(path.join(ROOT, 'AGENTS.md')) || ''
+  const agents = readFileOrNull(path.join(ROOT, 'AGENTS.md')) || ''
   const claudeDoc = exists(path.join(ROOT, 'CLAUDE.md'))
   const mentionsCodebuddy = /\bCodeBuddy\b/i.test(agents)
   ok('docs.agentsMd', claudeDoc && /\bCodex\b/.test(agents) && /\b(agy|Antigravity)\b/i.test(agents) && mentionsCodebuddy,
@@ -468,8 +468,8 @@ ok('hosts.allDeclared', ['claude', 'codex', 'agy', 'codebuddy'].every((h) => hos
 {
   const GUIDE = 'docs/references/host-onboarding-new-coding-agent.md'
   const CARRIERS = ['README.md', 'plugin/README.md', 'plugin/skills/init/references/host-install.md']
-  const texts = CARRIERS.map((p) => [p, readText(path.join(ROOT, p))] as const)
-  const guideText = readText(path.join(ROOT, GUIDE))
+  const texts = CARRIERS.map((p) => [p, readFileOrNull(path.join(ROOT, p))] as const)
+  const guideText = readFileOrNull(path.join(ROOT, GUIDE))
   const unreadable = [...(guideText === null ? [GUIDE] : []), ...texts.filter(([, t]) => t === null).map(([p]) => p)]
   if (unreadable.length > 0) {
     push('docs.supportedHostPointers', 'not-evaluated',
