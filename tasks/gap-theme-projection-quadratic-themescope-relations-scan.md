@@ -1,7 +1,7 @@
 ---
 id: gap-theme-projection-quadratic-themescope-relations-scan
 title: themes 投影存在 O(themes×relations) 路径：themeScope 逐行全表扫关系（PEC-009 规模读数）
-status: todo
+status: ready
 labels:
   - gap
   - performance
