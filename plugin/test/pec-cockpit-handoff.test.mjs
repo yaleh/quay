@@ -43,8 +43,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import * as CC from "../../packages/quay/src/semantic/cockpit-contract.ts";
-import * as G from "../../packages/quay/src/semantic/graph-store.ts";
-import * as P from "../../packages/quay/src/semantic/graph-projection.ts";
+import * as G from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as P from "../../packages/quay/src/semantic/graph/graph-projection.ts";
 import {
   REPO_ROOT,
   allGreenNothingWiredReceipt,

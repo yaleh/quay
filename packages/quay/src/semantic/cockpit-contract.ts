@@ -42,7 +42,7 @@
 //   Checker:  node scripts/analysis/pec-010-handoff.mjs --check
 //   Test:     scripts/test.sh plugin/test/pec-cockpit-handoff.test.mjs
 
-import * as P from "./graph-projection.ts";
+import * as P from "./graph/graph-projection.ts";
 // The plain-record narrowing is the kernel leaf's ONE implementation. It is imported under the local
 // name this module's call sites already read (`isPlainObject`) — an alias is a reading label, never a
 // second implementation; `packages/quay/test/kernel-record-narrow.test.mjs` ①b reds if a copy returns.
@@ -229,7 +229,7 @@ export const HANDOFF_ENDPOINTS: readonly HandoffEndpoint[] = Object.freeze([
     id: "api.projectView",
     kind: "api-function",
     target: "projectView",
-    module: "packages/quay/src/semantic/graph-projection.ts",
+    module: "packages/quay/src/semantic/graph/graph-projection.ts",
     version: HANDOFF_PROJECTION_SCHEMA,
     returns: "one ProjectionResult (schema, state, code, coverage, unknown, relations, datePrecision, rows, page, readings, authority)",
     note: "one view per call; the answer is the authority for a single cockpit panel",
@@ -238,7 +238,7 @@ export const HANDOFF_ENDPOINTS: readonly HandoffEndpoint[] = Object.freeze([
     id: "api.projectAll",
     kind: "api-function",
     target: "projectAll",
-    module: "packages/quay/src/semantic/graph-projection.ts",
+    module: "packages/quay/src/semantic/graph/graph-projection.ts",
     version: HANDOFF_PROJECTION_SCHEMA,
     returns: "Record<view, ProjectionResult> for the four views over one store reading",
     note: "four answers, four states — one view being refused does not make the others not-evaluated",
@@ -247,7 +247,7 @@ export const HANDOFF_ENDPOINTS: readonly HandoffEndpoint[] = Object.freeze([
     id: "api.projectIncremental",
     kind: "api-function",
     target: "projectIncremental",
-    module: "packages/quay/src/semantic/graph-projection.ts",
+    module: "packages/quay/src/semantic/graph/graph-projection.ts",
     version: HANDOFF_INCREMENTAL_SCHEMA,
     returns: "per-source diff (new/changed/unchanged/absent/unfingerprinted) + the ids to recompute",
     note: "the dirty-query entry; it never re-derives an unchanged source",
@@ -273,8 +273,8 @@ export const HANDOFF_ENDPOINTS: readonly HandoffEndpoint[] = Object.freeze([
   {
     id: "cli.projection",
     kind: "cli-command",
-    target: "node --experimental-strip-types packages/quay/src/semantic/graph-projection.ts --root <workspaceRoot> --view <view> [--json]",
-    module: "packages/quay/src/semantic/graph-projection.ts",
+    target: "node --experimental-strip-types packages/quay/src/semantic/graph/graph-projection.ts --root <workspaceRoot> --view <view> [--json]",
+    module: "packages/quay/src/semantic/graph/graph-projection.ts",
     version: HANDOFF_PROJECTION_SCHEMA,
     returns: "the ProjectionResult on stdout; exit 0 ok / 2 refused / 3 not-evaluated",
     note: "for out-of-process consumers and for evidence capture; exit 3 is not a pass",
@@ -760,7 +760,7 @@ export function describeCockpitHandoff(): CockpitHandoffContract {
     producer: {
       repo: "quay",
       module: "packages/quay/src/semantic/cockpit-contract.ts",
-      authority: "packages/quay/src/semantic/graph-projection.ts (the projection this contract hands off)",
+      authority: "packages/quay/src/semantic/graph/graph-projection.ts (the projection this contract hands off)",
     },
     consumer: HANDOFF_EXTERNAL_OWNERSHIP,
     endpoints: HANDOFF_ENDPOINTS,

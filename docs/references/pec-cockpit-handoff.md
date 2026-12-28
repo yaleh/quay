@@ -50,7 +50,7 @@ nonEvidenceKinds=fast-track-task-status|gate-green|fixture-mock|none
 | `api.projectIncremental` | `api-function` | `projectIncremental` | `quay-pec-graph-projection-incremental/v1` |
 | `http.projection-json` | `http-route` | `GET /reports/api/projection` | `quay-pec-graph-projection/v1` |
 | `http.projection-page` | `http-route` | `GET /reports/graph-projection` | `quay-pec-graph-projection/v1` |
-| `cli.projection` | `cli-command` | `node --experimental-strip-types packages/quay/src/semantic/graph-projection.ts --root <workspaceRoot> --view <view> [--json]` | `quay-pec-graph-projection/v1` |
+| `cli.projection` | `cli-command` | `node --experimental-strip-types packages/quay/src/semantic/graph/graph-projection.ts --root <workspaceRoot> --view <view> [--json]` | `quay-pec-graph-projection/v1` |
 
 HTTP 入口只在**本工作区**跑着 `quay serve` 时存在——它不是托管服务。CLI 出口 `0 = ok` /
 `2 = refused` / `3 = not-evaluated`：**3 不是通过**。

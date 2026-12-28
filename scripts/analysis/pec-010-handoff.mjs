@@ -64,8 +64,8 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import * as CC from "../../packages/quay/src/semantic/cockpit-contract.ts";
-import * as G from "../../packages/quay/src/semantic/graph-store.ts";
-import * as P from "../../packages/quay/src/semantic/graph-projection.ts";
+import * as G from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as P from "../../packages/quay/src/semantic/graph/graph-projection.ts";
 import { parseFrontmatterCompletely, frontmatterDependsOnOrNull } from "../../packages/quay/src/task-parsing.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -74,7 +74,7 @@ export const STATE = Object.freeze({ PASS: "pass", FAIL: "fail" });
 
 const DOC_REL = "docs/references/pec-cockpit-handoff.md";
 const CONTRACT_REL = "packages/quay/src/semantic/cockpit-contract.ts";
-const PROJECTION_REL = "packages/quay/src/semantic/graph-projection.ts";
+const PROJECTION_REL = "packages/quay/src/semantic/graph/graph-projection.ts";
 const ROUTES_REL = "packages/quay/src/serve/report-routes.ts";
 const EMITTED_AT = "2026-12-28T00:00:00.000Z";
 
