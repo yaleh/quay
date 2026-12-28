@@ -2,7 +2,7 @@
 id: AC-1097
 title: 判据总体的读取不得依赖原始 frontmatter 文本：被 YAML 行折叠拆开的内部 timeout
   声明仍必须进入预算判定总体，否则判定器对自己的主体保持绿
-status: draft
+status: active
 kind: criterion
 goal: GOAL-927
 criterion: "node -e 'const
@@ -47,6 +47,17 @@ origin: "readings.criteria: AC-1074 verdict `pass` (status achieved) while
   `t:180000}`), so AC-1074's raw-frontmatter regex cannot see it; AC-1074's OWN
   budget is folded the same way, which is why the instrument still reports pass
   on the very pathology it exists to catch (hard rule 3b, fail-open)."
+activatedAt: 2026-12-28T22:34:49.034Z
+statusLog:
+  - at: 2026-12-28T22:34:49.034Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
 supersedes:
   - AC-1074
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-28T22:34:49.034Z
 ---
