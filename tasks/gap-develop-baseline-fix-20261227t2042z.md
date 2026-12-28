@@ -58,7 +58,12 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-27T20:42:0
 - L_D（ADR-007 暗轴）：`node --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ exit 0：
 - L_D import-graph-check: files=813 edges=2672 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 verdict=PASS
 
-**遗留（不在本任务范围，本轮不代填）**：AC 第 2 项与 DoD 按任务自己的标注是 `（待外部）` —— 它们只能在修复提交进 develop 之后的**下一次真实求值**里成立，worker 无权代勾（CLAUDE.md：`（待外部）` 不是 done，执行者不得单方面放宽定义）。AC1 已勾，done 翻转由 fan-in 的 `pass-external` 形态处理。
+**两个「完成」读数不一致，且不是本任务造成的（记下来，别让下一个读者误诊）**：
+
+- fan-in 真正用的翻闸（`fan-in-ac-completion-gate.ts`，即 `--mechanical-fan-in` 的 `ac-precheck`）⇒ `ok:true, status:"pass-external", total:3, checked:1, unchecked:2`：剩余两项都是 `（待外部）`，可翻 done。
+- 而 Provider ABI 的 `task_check` ⇒ `ok:false, "0/0 AC checkboxes checked"`：**0/0 是「读不到段」，不是「没勾」**（硬规则 3b）。成因有二，都不是待办：(a) `packages/quay-native/src/store.ts` 的 execute->done 扫描器把标题表写死为 `["AC","Acceptance Criteria"]` / `["DoD","Definition of Done"]`，不认 finding 形任务立案模板的 `## AC（draft）` / `## DoD（draft）`（该变体只登记在 `shape-sections.ts` 的 `FINDING_*_DRAFT_VARIANTS`，供 shape-aware 判据用）；(b) 即便改成规范标题，该扫描器要求 **DoD 全勾**，而本类任务的 DoD 恒为 `（待外部）` ⇒ 它对「develop-red 优先任务」这一类**结构上不可能**返回 ok:true。⇒ `task_check` 不是本类任务的判决点，翻闸是 `ac-precheck`；此分歧属既有缺口且在 Touches 之外，本轮不修。
+
+**遗留（不在本任务范围，本轮不代填）**：AC 第 2 项与 DoD 按任务自己的标注是 `（待外部）` —— 它们只能在修复提交进 develop 之后的**下一次真实求值**里成立，worker 无权代勾（CLAUDE.md：`（待外部）` 不是 done，执行者不得单方面放宽定义）。
 
 ## Blocker
 
