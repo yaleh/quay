@@ -178,23 +178,25 @@ export interface ContextNode {
   temporal: ContextTemporal;
 }
 
-export interface ContextEdge {
-  id: string;
-  kind: G.RelationKind;
-  from: string;
-  to: string;
-  evidenceType: G.EvidenceType;
-  evidenceRefs: G.EvidenceRef[];
-}
+/**
+ * An edge as the pack shows it. The graph-facing fields are `Pick`ed off the contract's own
+ * `GraphRelation` instead of being re-typed here: a second copy of `evidenceRefs`/`evidenceType`
+ * is exactly the drift PEC-002's no-redeclaration rule (and its `findFieldRedefinitions` arm)
+ * refuses, and a `Pick` cannot drift because the contract remains the only definition.
+ */
+export type ContextEdge = Pick<
+  G.GraphRelation,
+  "id" | "kind" | "from" | "to" | "evidenceType" | "evidenceRefs"
+>;
 
-export interface ContextClaim {
-  id: string;
+/** A claim as the pack shows it: the store node's `id`/`evidenceRefs` come from the contract's
+ *  `GraphNode` by `Pick` (same reason as `ContextEdge`); everything else is pack-specific. */
+export interface ContextClaim extends Pick<G.GraphNode, "id" | "evidenceRefs"> {
   text: string;
   /** The strongest EVIDENCE_TYPE declared by the claim's incident claim-graph edges; `proposed`
    *  when there are none. A declaration, not a judgement — `basis` is the judgement. */
   evidenceType: G.EvidenceType;
   basis: ContextClaimBasis;
-  evidenceRefs: G.EvidenceRef[];
   /** Ids of the claim-graph edges whose evidence this claim inherits (readability, not truth). */
   supportingEdgeIds: string[];
   /** Human-readable reason for the basis, always present. */
