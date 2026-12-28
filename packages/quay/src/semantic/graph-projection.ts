@@ -36,6 +36,10 @@
 // ── CLI / API ENTRY (DoD: the entry and its version are documented here, the artifact the
 //    checker's `doc` arm re-reads) ─────────────────────────────────────────────────────────────
 //   API:  projectView(input)  — one view;  projectAll(input) — the four views over one store
+//         projectIncremental(input) — PEC-009's dirty query: which sources changed, which ids to
+//           recompute. Version: quay-pec-graph-projection-incremental/v1. It derives the delta from
+//           PEC-003's per-source watermarks (NOT from the capped ingest journal, whose truncation it
+//           reports) and never re-derives an unchanged source.
 //   CLI:  node --experimental-strip-types packages/quay/src/semantic/graph-projection.ts \
 //           --root <workspaceRoot> --view <timeline|themes|relations|residuals> \
 //           [--from <ISO>] [--to <ISO>] [--clock event|observed] [--theme <themeId>] \
@@ -893,6 +897,258 @@ export function projectAll(input: Omit<ProjectionInput, "query"> & { query?: Omi
   return out;
 }
 
+// ── INCREMENTAL (DIRTY) QUERY ──────────────────────────────────────────────────────────────
+//
+// A consumer polling a large graph must not re-derive every unchanged source. PEC-003 already
+// records a per-source `sourceFingerprint` on every watermark and a dirty ledger; this entry
+// ANSWER those two facts — 「which sources changed since the last apply, and which ids must be
+// recomputed」 — without touching the rows of a source whose fingerprint is unchanged.
+//
+// WHAT IT IS NOT: it is not a second store, a cache, or a journal replay. The ingest journal is
+// CAPPED (`S.MAX_INGEST_RECORDS`) and therefore cannot answer a delta in general; `journalTruncated`
+// says so explicitly instead of returning a short list that looks complete (硬规则 3b). The answer
+// is derived from watermarks, which are NOT capped.
+//
+// COST BASIS (the property PEC-009 measures): the diff is O(presented sources) + O(ids owned by the
+// changed sources). It never re-reads or re-derives an unchanged source's rows. Reading the store
+// itself is still O(store bytes) — that is the carrier, not this routine, and PEC-009 reports the
+// two terms separately rather than presenting their sum as a property of the delta.
+
+export const PROJECTION_INCREMENTAL_SCHEMA_VERSION = "quay-pec-graph-projection-incremental/v1";
+
+/** `unfingerprinted` is its own state on purpose: a source presented WITHOUT a fingerprint cannot
+ *  be compared, so it must not borrow `unchanged` (「缺值 = 未查」，not 「为假」). */
+export const SOURCE_DIFF_STATES = ["new", "changed", "unchanged", "absent", "unfingerprinted"] as const;
+export type SourceDiffState = (typeof SOURCE_DIFF_STATES)[number];
+
+export interface IncrementalSourceInput {
+  sourceKey: string;
+  /** The run's CURRENT fingerprint for this source. Absent/null = not compared (see state). */
+  sourceFingerprint?: string | null;
+}
+
+export interface IncrementalSourceDiff {
+  sourceKey: string;
+  state: SourceDiffState;
+  previousFingerprint: string | null;
+  currentFingerprint: string | null;
+  /** Ids this source contributed at its last apply — what a recompute would rewrite or prune. */
+  nodeIds: string[];
+  relationIds: string[];
+  /** Dirty ledger node ids for this source; `null` inside the list = the WHOLE source is dirty. */
+  dirtyNodeIds: (string | null)[];
+  /** True when this source must be ingested again (new/changed/unfingerprinted, or dirty). */
+  requiresIngest: boolean;
+  reason: string | null;
+}
+
+export interface IncrementalProjectionReadings {
+  basis: "watermark-fingerprint-diff";
+  presentedSources: number;
+  persistedSources: number;
+  unchanged: number;
+  changed: number;
+  added: number;
+  absent: number;
+  unfingerprinted: number;
+  requiresIngest: number;
+  affectedNodeIds: string[];
+  affectedRelationIds: string[];
+  dirtyKeys: number;
+  wholeSourceDirty: number;
+  /** The ingest journal reached its cap: a journal-replay delta is NOT sound at this size. */
+  journalTruncated: boolean;
+  journalRecordCount: number;
+  journalCap: number;
+}
+
+export interface IncrementalProjectionResult {
+  schema: typeof PROJECTION_INCREMENTAL_SCHEMA_VERSION;
+  state: ProjectionState;
+  code: ProjectionRefusalCode | null;
+  reason: string | null;
+  graphId: string | null;
+  sources: IncrementalSourceDiff[];
+  readings: IncrementalProjectionReadings;
+  authority: { writes: readonly string[] };
+}
+
+export interface IncrementalProjectionInput {
+  root: string;
+  sources: readonly IncrementalSourceInput[];
+  /** Injected carrier (tests/consumers). Absent = read from `root`. */
+  store?: S.GraphStoreFile | S.StoreReading | null;
+  /** Report persisted sources absent from `sources` (default TRUE — an input that vanished must
+   *  not keep contributing rows as if it were still covered). */
+  includeAbsent?: boolean;
+}
+
+function emptyIncrementalReadings(): IncrementalProjectionReadings {
+  return {
+    basis: "watermark-fingerprint-diff",
+    presentedSources: 0,
+    persistedSources: 0,
+    unchanged: 0,
+    changed: 0,
+    added: 0,
+    absent: 0,
+    unfingerprinted: 0,
+    requiresIngest: 0,
+    affectedNodeIds: [],
+    affectedRelationIds: [],
+    dirtyKeys: 0,
+    wholeSourceDirty: 0,
+    journalTruncated: false,
+    journalRecordCount: 0,
+    journalCap: S.MAX_INGEST_RECORDS,
+  };
+}
+
+function incrementalResult(
+  state: ProjectionState,
+  code: ProjectionRefusalCode | null,
+  reason: string | null,
+  graphId: string | null,
+  sources: IncrementalSourceDiff[],
+  readings: IncrementalProjectionReadings,
+): IncrementalProjectionResult {
+  return { schema: PROJECTION_INCREMENTAL_SCHEMA_VERSION, state, code, reason, graphId, sources, readings, authority: { writes: [] } };
+}
+
+/**
+ * Answer 「what changed」 for a run's input set. Read-only, clock-free: the same store + the same
+ * `sources` yield byte-identical output.
+ */
+export function projectIncremental(input: IncrementalProjectionInput): IncrementalProjectionResult {
+  const sources = input && Array.isArray(input.sources) ? input.sources : null;
+  if (!sources) return incrementalResult("refused", "PROJECTION_QUERY_INVALID", "sources must be an array of {sourceKey, sourceFingerprint?}", null, [], emptyIncrementalReadings());
+  const seen = new Set<string>();
+  for (const source of sources) {
+    if (!isPlainObject(source)) return incrementalResult("refused", "PROJECTION_QUERY_INVALID", "every source entry must be an object", null, [], emptyIncrementalReadings());
+    if (typeof source.sourceKey !== "string" || source.sourceKey.trim() === "") {
+      return incrementalResult("refused", "PROJECTION_QUERY_INVALID", `a source entry carries no sourceKey: ${JSON.stringify(source)}`, null, [], emptyIncrementalReadings());
+    }
+    if (seen.has(source.sourceKey)) {
+      // A duplicate is two answers to one question; refusing beats picking the last one.
+      return incrementalResult("refused", "PROJECTION_QUERY_INVALID", `sourceKey ${JSON.stringify(source.sourceKey)} is presented twice`, null, [], emptyIncrementalReadings());
+    }
+    seen.add(source.sourceKey);
+  }
+
+  // ── the graph store ──
+  let reading: S.StoreReading | null = asStoreReading(input.store);
+  const injectedFile = asStoreFile(input.store);
+  if (injectedFile) {
+    reading = { state: "ok", store: injectedFile, reason: null, issues: [], filePath: S.storeFileFor(input.root), derivedGraphId: injectedFile.graphId, declaredVersion: injectedFile.storeSchemaVersion, migratedFrom: null };
+  } else if (!reading) {
+    reading = S.readGraphStore(input.root);
+  }
+  if (reading.state !== "ok" || !reading.store) {
+    const absent = reading.state === "absent";
+    return incrementalResult(
+      "not-evaluated",
+      absent ? "PROJECTION_STORE_ABSENT" : "PROJECTION_STORE_NOT_READABLE",
+      absent
+        ? `no graph store exists at ${reading.filePath} yet — every source would look "new"; that is not a delta`
+        : `the graph store at ${reading.filePath} is ${reading.state}: ${reading.reason ?? "no reason recorded"}`,
+      null,
+      [],
+      emptyIncrementalReadings(),
+    );
+  }
+  const store = reading.store;
+  const watermarks = isPlainObject(store.watermarks) ? store.watermarks : {};
+  const dirty = Array.isArray(store.dirty) ? store.dirty : [];
+  const dirtyBySource = new Map<string, (string | null)[]>();
+  for (const key of dirty) {
+    if (!isPlainObject(key) || typeof key.sourceKey !== "string") continue;
+    const list = dirtyBySource.get(key.sourceKey) ?? [];
+    list.push(typeof key.nodeId === "string" ? key.nodeId : null);
+    dirtyBySource.set(key.sourceKey, list);
+  }
+
+  const diffs: IncrementalSourceDiff[] = [];
+  const affectedNodes = new Set<string>();
+  const affectedRelations = new Set<string>();
+  const readings = emptyIncrementalReadings();
+  readings.persistedSources = Object.keys(watermarks).length;
+  readings.presentedSources = sources.length;
+  readings.dirtyKeys = dirty.length;
+  readings.journalRecordCount = Array.isArray(store.ingests) ? store.ingests.length : 0;
+  readings.journalTruncated = readings.journalRecordCount >= S.MAX_INGEST_RECORDS;
+
+  const addAffected = (watermark: S.IngestWatermark | null): void => {
+    for (const id of watermark?.nodeIds ?? []) affectedNodes.add(id);
+    for (const id of watermark?.relationIds ?? []) affectedRelations.add(id);
+  };
+
+  for (const source of sources) {
+    const watermark = watermarks[source.sourceKey] ?? null;
+    const current = typeof source.sourceFingerprint === "string" && source.sourceFingerprint !== "" ? source.sourceFingerprint : null;
+    const dirtyNodeIds = dirtyBySource.get(source.sourceKey) ?? [];
+    const base = {
+      sourceKey: source.sourceKey,
+      previousFingerprint: watermark ? watermark.sourceFingerprint : null,
+      currentFingerprint: current,
+      nodeIds: watermark ? [...watermark.nodeIds] : [],
+      relationIds: watermark ? [...watermark.relationIds] : [],
+      dirtyNodeIds,
+      requiresIngest: false,
+      reason: null as string | null,
+    };
+    if (!watermark) {
+      readings.added += 1;
+      diffs.push({ ...base, state: "new", requiresIngest: true, reason: "no watermark: this source was never applied" });
+    } else if (current === null) {
+      readings.unfingerprinted += 1;
+      addAffected(watermark);
+      diffs.push({ ...base, state: "unfingerprinted", requiresIngest: true, reason: "presented without a fingerprint — equality cannot be judged, so it is NOT read as unchanged" });
+    } else if (watermark.sourceFingerprint !== current) {
+      readings.changed += 1;
+      addAffected(watermark);
+      diffs.push({ ...base, state: "changed", requiresIngest: true, reason: "fingerprint differs from the watermark" });
+    } else if (dirtyNodeIds.length > 0) {
+      // Same rule the store's own ingest short-circuit uses: a dirty source is not skipped even
+      // when its fingerprint matches (PEC-003's `unchangedOutcome`).
+      readings.unchanged += 1;
+      addAffected(watermark);
+      diffs.push({ ...base, state: "unchanged", requiresIngest: true, reason: `${dirtyNodeIds.length} dirty key(s) pending despite an unchanged fingerprint` });
+    } else {
+      readings.unchanged += 1;
+      diffs.push({ ...base, state: "unchanged", requiresIngest: false, reason: null });
+    }
+    if (dirtyNodeIds.length > 0) {
+      const whole = dirtyNodeIds.some((id) => id === null);
+      if (whole) readings.wholeSourceDirty += 1;
+      for (const id of dirtyNodeIds) if (typeof id === "string") affectedNodes.add(id);
+    }
+  }
+
+  if (input.includeAbsent !== false) {
+    for (const [sourceKey, watermark] of Object.entries(watermarks)) {
+      if (seen.has(sourceKey)) continue;
+      readings.absent += 1;
+      addAffected(watermark);
+      diffs.push({
+        sourceKey,
+        state: "absent",
+        previousFingerprint: watermark.sourceFingerprint,
+        currentFingerprint: null,
+        nodeIds: [...watermark.nodeIds],
+        relationIds: [...watermark.relationIds],
+        dirtyNodeIds: [],
+        requiresIngest: false,
+        reason: "persisted source is absent from this run's inputs — its rows are STALE, not withdrawn",
+      });
+    }
+  }
+
+  readings.requiresIngest = diffs.filter((diff) => diff.requiresIngest).length;
+  readings.affectedNodeIds = [...affectedNodes].sort();
+  readings.affectedRelationIds = [...affectedRelations].sort();
+  return incrementalResult("ok", null, null, store.graphId, diffs, readings);
+}
+
 // ── VIEW BUILDERS ──────────────────────────────────────────────────────────────────────────
 
 function historyQueryOf(query: NormalizedProjectionQuery, extra: Partial<H.HistoryQuery> = {}): H.HistoryQuery {
@@ -1409,6 +1665,15 @@ export function describeGraphProjection(): {
   responseKeys: readonly string[];
   pageDefaults: { defaultLimit: number; maxLimit: number; maxUnknownItems: number };
   cursor: { encoding: "base64url(JSON)"; fields: string[]; stalePolicy: string };
+  incremental: {
+    version: string;
+    entry: string;
+    sourceStates: readonly SourceDiffState[];
+    basis: IncrementalProjectionReadings["basis"];
+    journalCap: number;
+    costBasis: string;
+    writes: readonly string[];
+  };
   viewsOutsideContract: ProjectionView[];
 } {
   return {
@@ -1428,6 +1693,15 @@ export function describeGraphProjection(): {
       encoding: "base64url(JSON)",
       fields: ["v", "schema", "view", "graphId", "fingerprint", "afterMs", "afterId"],
       stalePolicy: "a cursor minted against a different graph fingerprint is REFUSED (PROJECTION_CURSOR_STALE), never silently resumed",
+    },
+    incremental: {
+      version: PROJECTION_INCREMENTAL_SCHEMA_VERSION,
+      entry: "projectIncremental({ root, sources })",
+      sourceStates: SOURCE_DIFF_STATES,
+      basis: "watermark-fingerprint-diff",
+      journalCap: S.MAX_INGEST_RECORDS,
+      costBasis: "O(presented sources + ids owned by changed sources); unchanged sources are never re-derived. Reading the store is O(store bytes) and is reported separately.",
+      writes: [],
     },
     viewsOutsideContract: PROJECTION_VIEWS.filter((view) => !["timeline", "themes", "relations", "residuals"].includes(view)),
   };

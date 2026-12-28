@@ -4,10 +4,31 @@
 // ── WHY ONE SCRIPT FOR TWO TASKS ────────────────────────────────────────────────────────────────
 // PEC-009 measures the SAME API PEC-008 defines. A scale number produced by a different reader
 // would be a measurement of a second implementation, so both tasks name this one `--check` and
-// each owns a segment. The `pec-009` segment registers NO arms until that task lands: it then
-// reports `not-evaluated` with `blocking: false` (the shape pec-003..005's and pec-006..007's
-// shared checkers already use), so PEC-008's verdict is its own and 「not looked」 never prints as
-// 「passed」 (硬规则 3b).
+// each owns a segment. PEC-009's segment judges its readings artifact (a file it does not produce
+// itself) AND re-runs the bench pipeline at a small size — so 「measured」 is a predicate here, not
+// a claim the artifact makes about itself.
+//
+// ── THE PEC-009 ARMS (each names the AC/DoD clause it mechanizes) ───────────────────────────────
+//   artifact        AC1  the artifact's shape: every op present, every reading MEASURED (p50 is one
+//                        of the recorded samples) or explicitly not-evaluated with a reason.
+//   inputs          AC2  a real Quay slice (count re-checked against this checkout) AND synthetic
+//                        inputs padded to 1000/3000 — never only a small fixture.
+//   composition      AC3  node/edge counts, source counts, and the two ratios (unknown, zero-relation)
+//                        are internally derived — the readings are explainable from the input.
+//   growth          AC4  the 1k→3k ratio is classified per op; a superlinear reading is a RECORDED
+//                        defect with a follow-up task and a falsifiable attribution, and the input
+//                        is never shrunk to make it disappear.
+//   incremental     AC3  the dirty query's layers are reported separately (read / diff / diffOnly)
+//                        and the diff does not track the change count; the SAME predicates are
+//                        re-run on a live store (unchanged→0, 1 flipped→1, no fingerprint→not
+//                        unchanged, absent→stale, no store→not-evaluated, duplicate→refused).
+//   reproducible    DoD  the benchmark itself is re-executed twice at a small size: counts are
+//                        identical and every reading is a real sample.
+//   no-external-db  AC4  no new dependency, no second reader, no graph database — checked on the
+//                        script's imports and package.json, not on the artifact's own claim.
+//   doc             DoD  the measured ceiling, the known bottlenecks, the host readings and the
+//                        per-dataset working set are all present.
+//   self-bite       —    the predicates above must go RED on mutated artifacts.
 //
 // ── THE ARMS (each names the AC/DoD clause it mechanizes) ──────────────────────────────────────
 //   surface            AC1  the exported API + the versioned vocabulary, compared as DATA through
@@ -62,6 +83,7 @@ import * as C from "../../packages/quay/src/semantic/claim-residual.ts";
 import * as T from "../../packages/quay/src/semantic/theme-identity.ts";
 import * as P from "../../packages/quay/src/semantic/graph-projection.ts";
 import { findFieldRedefinitions } from "./pec-002-graph-contract.mjs";
+import * as B from "./pec-009-scale-bench.mjs";
 import { THEME_REPORT_FIXTURE, THEME_REPORT_RUN_ID, themeReportFixture } from "./pec-003-005-graph-history.mjs";
 import { CLAIM_REPORT_FIXTURE, CLAIM_REPORT_FIXTURE_RUN_ID } from "./pec-006-007-residual-decision.mjs";
 
@@ -1203,6 +1225,410 @@ function armLiveSample() {
     : fail(problems.join("; "));
 }
 
+// ── ARMS: PEC-009 SCALE BENCH ──────────────────────────────────────────────────────────────
+//
+// PEC-009's subject is a READINGS ARTIFACT (`docs/analysis/pec-009-scale-bench.json`) produced by
+// `scripts/analysis/pec-009-scale-bench.mjs`. These arms are the independent judge: they validate
+// the artifact's SHAPE and INTERNAL CONSISTENCY, then RE-RUN the pipeline at a small size so
+// 「measured, not estimated」 is a predicate rather than a claim about a file. No arm here asserts an
+// absolute duration: a millisecond figure is a fact about this host, and the only interpreted number
+// is a ratio between two datasets measured in the same run.
+
+const BENCH_REL = "docs/analysis/pec-009-scale-bench.json";
+const BENCH_SCRIPT_REL = "scripts/analysis/pec-009-scale-bench.mjs";
+const BENCH_SCHEMA_EXPECTED = "quay-pec-009-scale-bench/v1";
+/** Every op a dataset must carry. `query.theme` may be `not-evaluated` for a dataset whose
+ *  carriers assert no theme — but it must SAY so, never be absent. */
+const BENCH_MEASURED_OPS = [
+  "ingest.full",
+  "ingest.unchanged",
+  "ingest.delta-1",
+  "ingest.delta-10",
+  "ingest.delta-100",
+  "ingest.delta-all",
+  "projection.all",
+  "projection.timeline",
+  "projection.themes",
+  "projection.relations",
+  "projection.residuals",
+  "query.timeRange",
+  "query.theme",
+  "incremental.read",
+];
+const BENCH_INCREMENTAL_LEVELS = [0, 1, 10, 100, "all"];
+
+function isObject(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function readBenchArtifact() {
+  return JSON.parse(fs.readFileSync(path.join(REPO_ROOT, BENCH_REL), "utf8"));
+}
+
+/** A reading is either MEASURED or explicitly `not-evaluated` with a reason. There is no third
+ *  shape, and an interpolated statistic is not a measurement — `p50` must BE one of the samples. */
+function benchReadingProblems(label, reading) {
+  const problems = [];
+  if (!isObject(reading)) return [`${label}: not an object`];
+  if (reading.state === "not-evaluated") {
+    if (typeof reading.reason !== "string" || reading.reason === "") problems.push(`${label}: not-evaluated without a reason`);
+    if (typeof reading.blocking !== "boolean") problems.push(`${label}: not-evaluated without an explicit blocking flag`);
+    return problems;
+  }
+  for (const key of ["n", "samples", "p50", "p95", "min", "max"]) if (!(key in reading)) problems.push(`${label}: missing ${key}`);
+  if (!Array.isArray(reading.samples)) return [...problems, `${label}: samples is not an array`];
+  if (reading.samples.length !== reading.n) problems.push(`${label}: n=${reading.n} but ${reading.samples.length} samples`);
+  if (reading.n < 3) problems.push(`${label}: n=${reading.n} — fewer than 3 samples is not a distribution`);
+  if (!reading.samples.every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0)) problems.push(`${label}: a sample is not a finite non-negative number`);
+  if (!reading.samples.includes(reading.p50)) problems.push(`${label}: p50=${reading.p50} is not one of the measured samples (an interpolated or estimated statistic)`);
+  if (typeof reading.p50 === "number" && typeof reading.p95 === "number" && reading.p95 < reading.p50) problems.push(`${label}: p95 < p50`);
+  if (typeof reading.max === "number" && typeof reading.p95 === "number" && reading.max < reading.p95) problems.push(`${label}: max < p95`);
+  return problems;
+}
+
+function benchArtifactProblems(artifact) {
+  const problems = [];
+  if (!isObject(artifact)) return ["the artifact is not an object"];
+  if (artifact.schema !== BENCH_SCHEMA_EXPECTED) problems.push(`schema=${JSON.stringify(artifact.schema)}, expected ${JSON.stringify(BENCH_SCHEMA_EXPECTED)}`);
+  for (const key of ["generatedBy", "command", "repetitions", "measurementContract", "host", "datasets", "growth", "defects", "limits", "reproducibility"]) {
+    if (!(key in artifact)) problems.push(`missing top-level key ${key}`);
+  }
+  if (!Number.isInteger(artifact.repetitions) || artifact.repetitions < 3) problems.push(`repetitions=${JSON.stringify(artifact.repetitions)} — at least 3 samples per op are required`);
+  if (!Array.isArray(artifact.datasets) || artifact.datasets.length === 0) return [...problems, "datasets is empty"];
+  for (const dataset of artifact.datasets) {
+    for (const key of ["id", "kind", "taskCount", "sourceCounts", "storeBytes", "composition", "ingestOutcomes", "ingestFailures", "workingSet", "readings"]) {
+      if (!(key in (dataset ?? {}))) problems.push(`${dataset?.id ?? "?"}: missing ${key}`);
+    }
+    if (!["real", "synthetic"].includes(dataset.kind)) problems.push(`${dataset.id}: kind=${JSON.stringify(dataset.kind)}`);
+    if (!(dataset.storeBytes > 0)) problems.push(`${dataset.id}: storeBytes is not a positive reading`);
+    const readings = dataset.readings ?? {};
+    for (const op of BENCH_MEASURED_OPS) {
+      if (!(op in readings)) {
+        problems.push(`${dataset.id}: missing reading ${op}`);
+        continue;
+      }
+      problems.push(...benchReadingProblems(`${dataset.id}:${op}`, readings[op]));
+    }
+    // The incremental query is measured as a DECOMPOSITION: carrier read / diff / diff-with-store.
+    // A missing half would let a total be presented as if it were a property of the delta.
+    for (const level of BENCH_INCREMENTAL_LEVELS) {
+      const key = `incremental.diff-${level}`;
+      if (!(key in readings)) {
+        problems.push(`${dataset.id}: missing reading ${key}`);
+        continue;
+      }
+      problems.push(...benchReadingProblems(`${dataset.id}:${key}`, readings[key]));
+      const diffOnly = readings[`${key}.diffOnly`];
+      if (!diffOnly) problems.push(`${dataset.id}: ${key} has no .diffOnly decomposition (the carrier read would be hidden inside the delta)`);
+      else problems.push(...benchReadingProblems(`${dataset.id}:${key}.diffOnly`, diffOnly));
+    }
+  }
+  return problems;
+}
+
+function benchInputProblems(artifact) {
+  const problems = [];
+  const real = (artifact.datasets ?? []).find((dataset) => dataset.kind === "real");
+  if (!real) problems.push("no real dataset — AC2 requires a real Quay slice, not only synthetic inputs");
+  else {
+    if (real.taskCount !== real.sourceCounts?.taskFiles) problems.push(`${real.id}: taskCount=${real.taskCount} disagrees with sourceCounts.taskFiles=${real.sourceCounts?.taskFiles}`);
+    if (real.sourceCounts?.reports !== 0) problems.push(`${real.id}: the real slice carries ${real.sourceCounts?.reports} report source(s) — it would no longer be a real slice`);
+    if (!(real.taskCount >= 500)) problems.push(`${real.id}: only ${real.taskCount} real task file(s) — a small fixture is not a scale input`);
+    let liveFiles = 0;
+    try {
+      liveFiles = B.realTaskFiles().length;
+    } catch {
+      liveFiles = 0;
+    }
+    if (liveFiles > 0) {
+      const drift = Math.abs(real.taskCount - liveFiles) / liveFiles;
+      if (drift > 0.2) problems.push(`${real.id}: recorded ${real.taskCount} real task files but this checkout has ${liveFiles} (>20% drift — the reading is not about this repo)`);
+    }
+  }
+  const synthetic = (artifact.datasets ?? []).filter((dataset) => dataset.kind === "synthetic");
+  if (synthetic.length < 2) problems.push(`synthetic datasets=${synthetic.length}, expected at least 2 (the 1k input and the padded growth end)`);
+  if (!synthetic.some((dataset) => dataset.taskCount >= 1000)) problems.push("no synthetic dataset reaches 1000 tasks");
+  if (!synthetic.some((dataset) => dataset.taskCount >= 3000)) problems.push("no synthetic dataset reaches 3000 tasks — the growth pair's upper end is missing");
+  for (const dataset of synthetic) {
+    if (!((dataset.sourceCounts?.reports ?? 0) >= 1)) problems.push(`${dataset.id}: no report overlay, so the relation/theme views would have nothing to project`);
+    if (dataset.sourceCounts?.total !== (dataset.sourceCounts?.taskFiles ?? 0) + (dataset.sourceCounts?.reports ?? 0)) problems.push(`${dataset.id}: sourceCounts do not add up`);
+  }
+  return problems;
+}
+
+function benchCompositionProblems(artifact) {
+  const problems = [];
+  for (const dataset of artifact.datasets ?? []) {
+    const composition = dataset.composition ?? {};
+    const nodesByKind = composition.nodesByKind ?? {};
+    const relationsByKind = composition.relationsByKind ?? {};
+    const sumNodes = Object.values(nodesByKind).reduce((sum, value) => sum + value, 0);
+    const sumRelations = Object.values(relationsByKind).reduce((sum, value) => sum + value, 0);
+    if (sumNodes !== composition.nodeCount) problems.push(`${dataset.id}: nodesByKind sums to ${sumNodes}, nodeCount=${composition.nodeCount}`);
+    if (sumRelations !== composition.relationCount) problems.push(`${dataset.id}: relationsByKind sums to ${sumRelations}, relationCount=${composition.relationCount}`);
+    if (composition.sourceCount !== dataset.sourceCounts?.total) problems.push(`${dataset.id}: composition.sourceCount=${composition.sourceCount} disagrees with sourceCounts.total=${dataset.sourceCounts?.total}`);
+    // The two ratios AC3 names must be DERIVED from their counts, not asserted beside them.
+    const expectedZeroRelation = composition.sourceCount === 0 ? null : Number((composition.zeroRelationSourceCount / composition.sourceCount).toFixed(4));
+    if (composition.zeroRelationSourceRatio !== expectedZeroRelation) problems.push(`${dataset.id}: zeroRelationSourceRatio=${composition.zeroRelationSourceRatio} is not the ratio of its own counts (${expectedZeroRelation})`);
+    const expectedUnknown = composition.nodeCount === 0 ? null : Number((composition.undatedNodeCount / composition.nodeCount).toFixed(4));
+    if (composition.unknownNodeRatio !== expectedUnknown) problems.push(`${dataset.id}: unknownNodeRatio=${composition.unknownNodeRatio} is not the ratio of its own counts (${expectedUnknown})`);
+    if (typeof composition.zeroRelationSourceRatio !== "number" && composition.zeroRelationSourceRatio !== null) problems.push(`${dataset.id}: zeroRelationSourceRatio is neither a number nor null`);
+  }
+  // The artifact must CONTAIN both readings AC3 asks for — a slice where every source asserts zero
+  // relations, and one where edges exist. One alone would not show the projection distinguishes them.
+  const real = (artifact.datasets ?? []).find((dataset) => dataset.kind === "real");
+  const synthetic = (artifact.datasets ?? []).find((dataset) => dataset.kind === "synthetic" && dataset.composition.relationCount > 0);
+  if (real && real.composition.zeroRelationSourceRatio !== 1) problems.push(`${real.id}: the real task-file slice should record zeroRelationSourceRatio=1 (a task file asserts no edge), got ${real.composition.zeroRelationSourceRatio}`);
+  if (!synthetic) problems.push("no dataset records edges — the 0-relation reading would be the only reading");
+  return problems;
+}
+
+function benchGrowthProblems(artifact) {
+  const problems = [];
+  const growth = artifact.growth ?? {};
+  if (!Array.isArray(growth.pair) || growth.pair.length !== 2) problems.push("growth.pair is not a dataset pair");
+  if (!(growth.taskRatio > 1)) problems.push(`growth.taskRatio=${growth.taskRatio} — a growth pair with equal sizes cannot show growth`);
+  if (!Array.isArray(growth.ops) || growth.ops.length === 0) problems.push("growth.ops is empty — no op was compared across the pair");
+  for (const entry of growth.ops ?? []) {
+    if (!["linear-or-flat", "within-noise", "superlinear"].includes(entry.classification)) problems.push(`${entry.op}: classification=${JSON.stringify(entry.classification)} is outside the declared vocabulary`);
+    if (typeof entry.excessOverLinearMs !== "number") problems.push(`${entry.op}: no excessOverLinearMs — a ratio alone cannot say whether the excess is measurable`);
+  }
+  // AC4: a superlinear reading is RECORDED as a defect with a follow-up and the inputs are NOT
+  // shrunk. The two lists must agree in BOTH directions — a defect with no slow reading is as wrong
+  // as a slow reading with no defect.
+  const superlinearOps = (growth.ops ?? []).filter((entry) => entry.classification === "superlinear").map((entry) => entry.op).sort();
+  const defects = artifact.defects ?? [];
+  const defectOps = defects.map((defect) => defect.op).sort();
+  if (JSON.stringify(superlinearOps) !== JSON.stringify(defectOps)) problems.push(`superlinear ops ${JSON.stringify(superlinearOps)} disagree with defects[] ${JSON.stringify(defectOps)} — a slow reading must be recorded, not dropped`);
+  for (const defect of defects) {
+    if (defect.disposition !== "recorded, inputs NOT shrunk") problems.push(`${defect.id}: disposition=${JSON.stringify(defect.disposition)}`);
+    if (typeof defect.followUpTask !== "string" || defect.followUpTask === "") problems.push(`${defect.id}: no followUpTask — a recorded defect must be carried by a task`);
+    if (!isObject(defect.attribution) || typeof defect.attribution.hypothesis !== "string" || defect.attribution.hypothesis === "") problems.push(`${defect.id}: no attribution.hypothesis`);
+    // 硬规则 4 推论四: an explanation is a HYPOTHESIS until it carries a falsifier.
+    if (!isObject(defect.attribution) || typeof defect.attribution.falsifier !== "string" || defect.attribution.falsifier === "" || defect.attribution.falsifier === "—") problems.push(`${defect.id}: attribution carries no falsifier — an explanation is not a conclusion`);
+  }
+  // The inputs were not shrunk: the growth pair's upper end is still present at its declared size.
+  const upper = (artifact.datasets ?? []).find((dataset) => dataset.id === growth.pair?.[1]);
+  if (!upper) problems.push(`the growth pair's upper dataset ${JSON.stringify(growth.pair?.[1])} is not in the artifact`);
+  else if (growth.pair[1].includes("3000") && !(upper.taskCount >= 3000)) problems.push(`${upper.id}: taskCount=${upper.taskCount} — the padded input was shrunk instead of measured`);
+  return problems;
+}
+
+function benchIncrementalProblems(artifact) {
+  const problems = [];
+  for (const dataset of artifact.datasets ?? []) {
+    const readings = dataset.readings ?? {};
+    const read = readings["incremental.read"];
+    const baseline = readings["incremental.diff-0.diffOnly"];
+    if (typeof read?.p50 === "number" && typeof baseline?.p50 === "number") {
+      // The decomposition's own claim, checked on this run: the carrier read is the larger term.
+      if (read.p50 < baseline.p50 * 2) problems.push(`${dataset.id}: the carrier read (${read.p50}ms) is not >= 2x the diff at 0 changes (${baseline.p50}ms) — the artifact's decomposition claim does not hold here`);
+    }
+    for (const level of [1, 10, 100, "all"]) {
+      const key = `incremental.diff-${level}`;
+      const measured = readings[key];
+      if (!measured) continue;
+      const expectedChanged = level === "all" ? dataset.sourceCounts?.total : Math.min(level, dataset.sourceCounts?.total ?? level);
+      if (measured.changedSources !== expectedChanged) problems.push(`${dataset.id}: ${key} changedSources=${measured.changedSources}, expected ${expectedChanged}`);
+      // AC3 as a measurement: the diff must NOT track the change count. Bound = 3x the 0-change
+      // figure, or +5ms when the baseline is below the clock's resolution.
+      const diffOnly = readings[`${key}.diffOnly`];
+      if (typeof diffOnly?.p50 === "number" && typeof baseline?.p50 === "number") {
+        const bound = Math.max(baseline.p50 * 3, baseline.p50 + B.MEASUREMENT_NOISE_FLOOR_MS);
+        if (diffOnly.p50 > bound) problems.push(`${dataset.id}: diffOnly p50 at ${level} changed sources (${diffOnly.p50}ms) exceeds the change-independent bound ${Number(bound.toFixed(3))}ms — the delta tracks the change count`);
+      }
+      if (typeof measured.journalTruncated !== "boolean" && typeof diffOnly?.journalTruncated !== "boolean") problems.push(`${dataset.id}: ${key} does not report whether the ingest journal was truncated`);
+    }
+  }
+  return problems;
+}
+
+function armBenchArtifact() {
+  const problems = [...benchArtifactProblems(readBenchArtifact())];
+  return problems.length === 0 ? pass(`artifact schema=${BENCH_SCHEMA_EXPECTED} datasets=${readBenchArtifact().datasets.map((dataset) => dataset.id).join("|")} — every reading is a measured sample or an explicit not-evaluated`) : fail(problems.join("; "));
+}
+
+function armBenchInputs() {
+  const artifact = readBenchArtifact();
+  const problems = benchInputProblems(artifact);
+  return problems.length === 0
+    ? pass(artifact.datasets.map((dataset) => `${dataset.id}[${dataset.kind}]=${dataset.taskCount} tasks/${dataset.sourceCounts.total} sources`).join(" · "))
+    : fail(problems.join("; "));
+}
+
+function armBenchComposition() {
+  const artifact = readBenchArtifact();
+  const problems = benchCompositionProblems(artifact);
+  return problems.length === 0
+    ? pass(artifact.datasets.map((dataset) => `${dataset.id}: nodes=${dataset.composition.nodeCount} rels=${dataset.composition.relationCount} unknownRatio=${dataset.composition.unknownNodeRatio} zeroRelationSources=${dataset.composition.zeroRelationSourceRatio}`).join(" · "))
+    : fail(problems.join("; "));
+}
+
+function armBenchGrowth() {
+  const artifact = readBenchArtifact();
+  const problems = benchGrowthProblems(artifact);
+  const growth = artifact.growth ?? {};
+  const defects = artifact.defects ?? [];
+  return problems.length === 0
+    ? pass(`pair=${growth.pair?.join("→")} taskRatio=${growth.taskRatio} ops=${growth.ops?.length ?? 0} superlinear=${(growth.superlinearOps ?? []).join("|") || "none"} defects=${defects.map((defect) => `${defect.op}→${defect.followUpTask}`).join("|") || "none"}`)
+    : fail(problems.join("; "));
+}
+
+function armBenchIncremental() {
+  const problems = [...benchIncrementalProblems(readBenchArtifact())];
+
+  // ── the predicate must bite on a LIVE store, not only on the committed artifact ──
+  const { root } = buildProjectionFixtureStore({ label: "pec009-incremental" });
+  const store = S.readGraphStore(root);
+  if (store.state !== "ok" || !store.store) return fail(`the fixture store could not be read back: ${store.state}`);
+  const sources = Object.values(store.store.watermarks).map((watermark) => ({ sourceKey: watermark.sourceKey, sourceFingerprint: watermark.sourceFingerprint }));
+  if (sources.length < 2) return fail(`the fixture store has ${sources.length} source(s) — a delta needs at least two`);
+  const same = P.projectIncremental({ root, sources });
+  if (same.state !== "ok") problems.push(`projectIncremental(unchanged) → ${same.state}: ${same.reason}`);
+  else if (same.readings.changed !== 0 || same.readings.unchanged !== sources.length || same.readings.requiresIngest !== 0) {
+    problems.push(`projectIncremental(unchanged): changed=${same.readings.changed} unchanged=${same.readings.unchanged} requiresIngest=${same.readings.requiresIngest}`);
+  }
+  const flipped = sources.map((source, index) => (index === 0 ? { ...source, sourceFingerprint: `sha256:${"f".repeat(64)}` } : source));
+  const changed = P.projectIncremental({ root, sources: flipped });
+  if (changed.state !== "ok") problems.push(`projectIncremental(1 changed) → ${changed.state}: ${changed.reason}`);
+  else {
+    if (changed.readings.changed !== 1 || changed.readings.requiresIngest !== 1) problems.push(`projectIncremental(1 changed): changed=${changed.readings.changed} requiresIngest=${changed.readings.requiresIngest}`);
+    if (changed.readings.affectedNodeIds.length + changed.readings.affectedRelationIds.length === 0) problems.push("projectIncremental(1 changed) named no affected id — a delta that says 「nothing to recompute」 about a changed source is not a delta");
+  }
+  // 「缺值 = 未查」: a source presented WITHOUT a fingerprint is not unchanged.
+  const unfingerprinted = P.projectIncremental({ root, sources: sources.map((source) => ({ sourceKey: source.sourceKey })) });
+  if (unfingerprinted.state !== "ok") problems.push(`projectIncremental(no fingerprints) → ${unfingerprinted.state}`);
+  else if (unfingerprinted.readings.unfingerprinted !== sources.length || unfingerprinted.readings.unchanged !== 0) problems.push(`projectIncremental(no fingerprints): unfingerprinted=${unfingerprinted.readings.unfingerprinted} unchanged=${unfingerprinted.readings.unchanged} — an uncompared source must not borrow 「unchanged」`);
+  // A persisted source missing from the run is STALE, and said so.
+  const absent = P.projectIncremental({ root, sources: sources.slice(1) });
+  if (absent.state !== "ok" || absent.readings.absent !== 1) problems.push(`projectIncremental(one source absent): absent=${absent.readings?.absent}`);
+  // 「no store」 is not-evaluated, never 「nothing changed」.
+  const noStore = P.projectIncremental({ root: tempRootFor("pec009-no-store"), sources: [] });
+  if (noStore.state !== "not-evaluated" || noStore.code !== "PROJECTION_STORE_ABSENT") problems.push(`projectIncremental(no store): state=${noStore.state} code=${noStore.code} — an unread carrier must not read as 「nothing changed」`);
+  // Two answers to one question is refused, not resolved by picking the last.
+  const duplicate = P.projectIncremental({ root, sources: [sources[0], sources[0]] });
+  if (duplicate.state !== "refused") problems.push(`projectIncremental(duplicate sourceKey): state=${duplicate.state}`);
+
+  return problems.length === 0
+    ? pass(`live store: ${sources.length} sources · unchanged→0 changed · 1 flipped→1 changed/${changed.readings.affectedNodeIds.length + changed.readings.affectedRelationIds.length} ids · no-fingerprint→${unfingerprinted.readings.unfingerprinted} unfingerprinted · absent→1 · no-store→not-evaluated · duplicate→refused`)
+    : fail(problems.join("; "));
+}
+
+function armBenchReproducible() {
+  const problems = [];
+  const artifact = readBenchArtifact();
+  const spec = { id: "checker-small", kind: "synthetic", taskCount: 120, reportOverlay: true, description: "checker re-run: the SAME pipeline at a small size" };
+  let first;
+  let second;
+  try {
+    first = B.runBenchmark({ repetitions: 3, specs: [spec], command: "checker re-run" });
+    second = B.runBenchmark({ repetitions: 3, specs: [spec], command: "checker re-run" });
+  } finally {
+    B.cleanupBenchTemps();
+  }
+  for (const [label, run] of [["first", first], ["second", second]]) {
+    if (run.schema !== artifact.schema) problems.push(`${label} run schema=${run.schema}`);
+    const dataset = run.datasets[0];
+    // 120 task carriers + 120 report-sections + 12 themes = 252 nodes; 120 belongs_to + 120 evidenced_by = 240 edges.
+    if (dataset.composition.nodeCount !== 252) problems.push(`${label} run nodes=${dataset.composition.nodeCount}, expected 252`);
+    if (dataset.composition.relationCount !== 240) problems.push(`${label} run relations=${dataset.composition.relationCount}, expected 240`);
+    for (const [op, reading] of Object.entries(dataset.readings)) problems.push(...benchReadingProblems(`${label}:${op}`, reading));
+    if (run.growth.superlinearOps?.length) problems.push(`${label} run: a single-dataset run cannot classify growth`);
+    if (run.defects.length !== 0) problems.push(`${label} run: a single-dataset run produced ${run.defects.length} defect(s)`);
+  }
+  // Determinism is about the INPUTS (counts), never the durations.
+  if (JSON.stringify(first.datasets[0].composition) !== JSON.stringify(second.datasets[0].composition)) problems.push("two runs over the same deterministic inputs produced different compositions");
+  return problems.length === 0
+    ? pass(`re-ran the pipeline twice at 120 tasks: nodes=252 relations=240 both times, ${Object.keys(first.datasets[0].readings).length} readings measured per run`)
+    : fail(problems.join("; "));
+}
+
+function armBenchNoExternalDb() {
+  const problems = [];
+  const artifact = readBenchArtifact();
+  const source = fs.readFileSync(path.join(REPO_ROOT, BENCH_SCRIPT_REL), "utf8");
+  const specifiers = source
+    .split(/\r?\n/)
+    .filter((line) => /^\s*import\s/.test(line))
+    .flatMap((line) => [...line.matchAll(/from\s+"([^"]+)"/g)].map((match) => match[1]));
+  for (const specifier of specifiers) {
+    if (!/^(node:|\.{1,2}\/)/.test(specifier)) problems.push(`the bench imports ${JSON.stringify(specifier)} — an external module is a new dependency`);
+  }
+  // It must be the SAME reader (AC/Plan: numbers from a second implementation are not measurements).
+  if (!specifiers.some((specifier) => specifier.endsWith("graph-projection.ts"))) problems.push("the bench does not import the projection module it measures");
+  if (/\bfunction\s+projectView\s*\(/.test(source) || /\bfunction\s+projectAll\s*\(/.test(source)) problems.push("the bench defines its own projection — every number would then be about a second reader");
+  const described = P.describeGraphProjection();
+  if (described.authority.usesExternalGraphDatabase !== false) problems.push("the projection vocabulary says an external graph database is used");
+  if ((described.incremental?.writes ?? []).length !== 0) problems.push("the incremental entry declares a write surface");
+  if (artifact.limits?.externalGraphDatabase !== false) problems.push("the artifact does not declare externalGraphDatabase=false");
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
+  const dependencies = [...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.devDependencies ?? {})];
+  const graphDatabases = dependencies.filter((name) => /neo4j|arangodb|orientdb|tinkerpop|gremlin|janus|dgraph|graphdb|memgraph/i.test(name));
+  if (graphDatabases.length > 0) problems.push(`package.json carries a graph database dependency: ${graphDatabases.join(",")}`);
+  return problems.length === 0
+    ? pass(`bench imports=${specifiers.length} (all node:/relative) · same reader=graph-projection.ts · graph-db deps=0 · declared writes=0`)
+    : fail(problems.join("; "));
+}
+
+function benchDocProblems(artifact) {
+  const problems = [];
+  const limits = artifact.limits ?? {};
+  if (typeof limits.scaleCap !== "string" || limits.scaleCap.length < 20) problems.push("limits.scaleCap is missing or too short — DoD requires the measured ceiling in words");
+  if (!isObject(limits.scaleValidated) || !Array.isArray(limits.scaleValidated.datasets) || limits.scaleValidated.datasets.length === 0) problems.push("limits.scaleValidated carries no dataset list");
+  if (!Array.isArray(limits.knownBottlenecks) || limits.knownBottlenecks.length < 3) problems.push(`limits.knownBottlenecks has ${limits.knownBottlenecks?.length ?? 0} entr(ies) — the artifact must name the known bottlenecks`);
+  for (const entry of limits.knownBottlenecks ?? []) {
+    if (typeof entry.area !== "string" || entry.area === "") problems.push("a known bottleneck carries no area");
+    if (typeof entry.description !== "string" || entry.description === "") problems.push(`bottleneck ${JSON.stringify(entry.area)} carries no description`);
+  }
+  const contract = artifact.measurementContract ?? {};
+  for (const key of ["statistic", "thresholds", "exogenousN", "costDecomposition"]) {
+    if (typeof contract[key] !== "string" || contract[key] === "") problems.push(`measurementContract.${key} is missing`);
+  }
+  if (artifact.reproducibility?.deterministicInputs !== true) problems.push("reproducibility.deterministicInputs is not true");
+  const host = artifact.host ?? {};
+  for (const key of ["platform", "arch", "nodeVersion"]) if (typeof host[key] !== "string" || host[key] === "") problems.push(`host.${key} is missing — the host readings are part of the evidence`);
+  if (!(host.cpuCount > 0)) problems.push("host.cpuCount is not a reading");
+  if (!(host.totalMemBytes > 0)) problems.push("host.totalMemBytes is not a reading");
+  for (const dataset of artifact.datasets ?? []) {
+    if (!(dataset.workingSet?.rssBytes > 0)) problems.push(`${dataset.id}: no working-set reading (DoD requires the host working set)`);
+    if (typeof dataset.workingSet?.heapUsedBytes !== "number") problems.push(`${dataset.id}: no heap reading`);
+  }
+  if (typeof limits.noTruncation?.allSourcesIngested !== "boolean") problems.push("limits.noTruncation.allSourcesIngested is missing — 「no hidden/truncated tasks」 must be a reading");
+  return problems;
+}
+
+function armBenchDoc() {
+  const problems = benchDocProblems(readBenchArtifact());
+  return problems.length === 0
+    ? pass(`limits.scaleCap, ${readBenchArtifact().limits.knownBottlenecks.length} known bottlenecks, host readings, per-dataset working set, noTruncation — all present`)
+    : fail(problems.join("; "));
+}
+
+function armBenchSelfBite() {
+  const artifact = readBenchArtifact();
+  const problems = [];
+  const clone = () => JSON.parse(JSON.stringify(artifact));
+  const cases = [
+    ["a deleted reading", (copy) => delete copy.datasets[0].readings["projection.timeline"], benchArtifactProblems],
+    ["an interpolated p50 that is not a sample", (copy) => (copy.datasets[0].readings["projection.timeline"].p50 += 0.0001), benchArtifactProblems],
+    ["a fabricated zeroRelationSourceRatio", (copy) => (copy.datasets[0].composition.zeroRelationSourceRatio = 0.5), benchCompositionProblems],
+    ["a dropped defect beside a superlinear reading", (copy) => (copy.defects = []), benchGrowthProblems],
+    ["a defect with no follow-up task", (copy) => (copy.defects[0].followUpTask = ""), benchGrowthProblems],
+    ["a defect with no falsifier", (copy) => (copy.defects[0].attribution.falsifier = ""), benchGrowthProblems],
+    ["a shrunk 3000-task input", (copy) => (copy.datasets.find((dataset) => dataset.id === "synthetic-3000").taskCount = 300), benchGrowthProblems],
+    ["a missing scaleCap", (copy) => delete copy.limits.scaleCap, benchDocProblems],
+    ["a dataset whose ratio no longer follows its counts", (copy) => (copy.datasets[0].composition.unknownNodeRatio = 0.1), benchCompositionProblems],
+    ["a reading with too few samples", (copy) => (copy.datasets[0].readings["projection.themes"].n = 2), benchArtifactProblems],
+  ];
+  for (const [label, mutate, predicate] of cases) {
+    const copy = clone();
+    mutate(copy);
+    const caught = predicate(copy);
+    if (!Array.isArray(caught) || caught.length === 0) problems.push(`the predicate does not bite on ${label}`);
+  }
+  return problems.length === 0 ? pass(`all ${cases.length} mutations of the artifact were caught (a predicate that never fails is not a measurement)`) : fail(problems.join("; "));
+}
+
 // ── SEGMENTS ───────────────────────────────────────────────────────────────────────────────
 
 const SEGMENTS = [
@@ -1232,9 +1658,21 @@ const SEGMENTS = [
   {
     id: "pec-009",
     task: "PEC-009",
-    // PEC-009 has not registered arms: `run()` reports not-evaluated with blocking:false, so this
-    // segment says 「not looked」 instead of borrowing PEC-008's verdict.
+    // PEC-009 measures the SAME reader PEC-008 defines. Its arms validate the committed readings
+    // AND re-run the pipeline at a small size: a committed file alone would be a claim, not a
+    // measurement (硬规则 4 推论三 — 「关掉注入面还能通过」才是测量).
     module: "docs/analysis/pec-009-scale-bench.json",
+    arms: async () => [
+      arm("pec-009:artifact", armBenchArtifact),
+      arm("pec-009:inputs", armBenchInputs),
+      arm("pec-009:composition", armBenchComposition),
+      arm("pec-009:growth", armBenchGrowth),
+      arm("pec-009:incremental", armBenchIncremental),
+      arm("pec-009:reproducible", armBenchReproducible),
+      arm("pec-009:no-external-db", armBenchNoExternalDb),
+      arm("pec-009:doc", armBenchDoc),
+      arm("pec-009:self-bite", armBenchSelfBite),
+    ],
   },
 ];
 

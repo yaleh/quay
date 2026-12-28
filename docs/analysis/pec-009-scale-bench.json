@@ -1,0 +1,1764 @@
+{
+  "schema": "quay-pec-009-scale-bench/v1",
+  "generatedBy": "scripts/analysis/pec-009-scale-bench.mjs",
+  "command": "node scripts/analysis/pec-009-scale-bench.mjs --repetitions 5 --follow-up-task gap-theme-projection-quadratic-themescope-relations-scan --out docs/analysis/pec-009-scale-bench.json",
+  "startedAt": "2026-12-28T12:11:43.417Z",
+  "finishedAt": "2026-12-28T12:12:30.455Z",
+  "repetitions": 5,
+  "measurementContract": {
+    "statistic": "nearest-rank p50/p95 over the recorded samples (every printed number is a measured sample)",
+    "warmupSamples": 1,
+    "thresholds": "none absolute — a duration is a fact about THIS host; only ratios between two datasets measured in the same run are interpreted",
+    "exogenousN": "taskCount/nodeCount is exogenous; durations are compared at the same N, or across N with the ratio recorded alongside",
+    "costDecomposition": "incremental.diff-* (carrier read included) vs incremental.diff-*.diffOnly (diff only) vs incremental.read (read only) — the three terms are reported separately on purpose",
+    "gc": "not forced; samples are raw wall-clock"
+  },
+  "host": {
+    "platform": "linux",
+    "arch": "x64",
+    "nodeVersion": "v24.21.0",
+    "cpuCount": 128,
+    "cpuModel": "AMD EPYC 9K65 192-Core Processor",
+    "totalMemBytes": 265182744576,
+    "freeMemBytes": 147951398912,
+    "loadavgAtStart": [
+      42.95,
+      35.89,
+      37.45
+    ],
+    "osRelease": "6.8.0-124-generic"
+  },
+  "datasets": [
+    {
+      "id": "real-quay-slice",
+      "kind": "real",
+      "description": "every tasks/*.md in this checkout, one source per file",
+      "taskCount": 3892,
+      "sourceCounts": {
+        "total": 3892,
+        "taskFiles": 3892,
+        "reports": 0
+      },
+      "storeBytes": 8634652,
+      "composition": {
+        "nodeCount": 3880,
+        "relationCount": 0,
+        "nodesByKind": {
+          "task": 3880
+        },
+        "relationsByKind": {},
+        "sourceCount": 3892,
+        "zeroRelationSourceCount": 3892,
+        "zeroRelationSourceRatio": 1,
+        "zeroNodeSourceCount": 12,
+        "incompleteSourceCount": 1697,
+        "undatedNodeCount": 3880,
+        "unknownNodeRatio": 1,
+        "themeNodeCount": 0,
+        "relationEdgesPerTheme": null,
+        "ingestJournalRecords": 200,
+        "ingestJournalTruncated": true,
+        "ingestJournalCap": 200
+      },
+      "ingestOutcomes": {
+        "applied": 3892,
+        "unchanged": 0,
+        "failed": 0
+      },
+      "ingestFailures": 0,
+      "workingSet": {
+        "heapUsedBytes": 204856512,
+        "rssBytes": 576425984,
+        "externalBytes": 10185546,
+        "arrayBuffersBytes": 209175
+      },
+      "readings": {
+        "ingest.full": {
+          "n": 5,
+          "samples": [
+            485.41,
+            479.772,
+            479.519,
+            478.473,
+            487.569
+          ],
+          "p50": 479.772,
+          "p95": 487.569,
+          "min": 478.473,
+          "max": 487.569,
+          "meanMs": 482.149,
+          "perSourceMs": 0.1233,
+          "sourceCount": 3892
+        },
+        "ingest.unchanged": {
+          "n": 5,
+          "samples": [
+            152.521,
+            151.44,
+            129.386,
+            128.796,
+            129.662
+          ],
+          "p50": 129.662,
+          "p95": 152.521,
+          "min": 128.796,
+          "max": 152.521,
+          "meanMs": 138.361
+        },
+        "ingest.delta-1": {
+          "n": 5,
+          "samples": [
+            56.244,
+            55.352,
+            44.406,
+            49.955,
+            50.456
+          ],
+          "p50": 50.456,
+          "p95": 56.244,
+          "min": 44.406,
+          "max": 56.244,
+          "meanMs": 51.283,
+          "changedSources": 1
+        },
+        "ingest.delta-10": {
+          "n": 5,
+          "samples": [
+            57.798,
+            54.407,
+            51.707,
+            54.564,
+            53.214
+          ],
+          "p50": 54.407,
+          "p95": 57.798,
+          "min": 51.707,
+          "max": 57.798,
+          "meanMs": 54.338,
+          "changedSources": 10
+        },
+        "ingest.delta-100": {
+          "n": 5,
+          "samples": [
+            67.435,
+            68.23,
+            68.766,
+            65.264,
+            62.873
+          ],
+          "p50": 67.435,
+          "p95": 68.766,
+          "min": 62.873,
+          "max": 68.766,
+          "meanMs": 66.514,
+          "changedSources": 100
+        },
+        "ingest.delta-all": {
+          "n": 5,
+          "samples": [
+            487.44,
+            461.16,
+            459.641,
+            456.193,
+            454.065
+          ],
+          "p50": 459.641,
+          "p95": 487.44,
+          "min": 454.065,
+          "max": 487.44,
+          "meanMs": 463.7,
+          "changedSources": 3892
+        },
+        "projection.all": {
+          "n": 5,
+          "samples": [
+            278.184,
+            262.087,
+            258.403,
+            267.217,
+            263.681
+          ],
+          "p50": 263.681,
+          "p95": 278.184,
+          "min": 258.403,
+          "max": 278.184,
+          "meanMs": 265.914
+        },
+        "projection.timeline": {
+          "n": 5,
+          "samples": [
+            68.9,
+            98.849,
+            68.669,
+            70.952,
+            70.401
+          ],
+          "p50": 70.401,
+          "p95": 98.849,
+          "min": 68.669,
+          "max": 98.849,
+          "meanMs": 75.554,
+          "rowsReturned": 200,
+          "rowsTotal": 3880,
+          "unknownCount": 2197
+        },
+        "projection.themes": {
+          "n": 5,
+          "samples": [
+            64.291,
+            60.538,
+            62.641,
+            59.79,
+            67.489
+          ],
+          "p50": 62.641,
+          "p95": 67.489,
+          "min": 59.79,
+          "max": 67.489,
+          "meanMs": 62.95,
+          "rowsReturned": 0,
+          "rowsTotal": 0,
+          "unknownCount": 1698
+        },
+        "projection.relations": {
+          "n": 5,
+          "samples": [
+            55.745,
+            60.596,
+            55.782,
+            61.396,
+            55.095
+          ],
+          "p50": 55.782,
+          "p95": 61.396,
+          "min": 55.095,
+          "max": 61.396,
+          "meanMs": 57.723,
+          "rowsReturned": 0,
+          "rowsTotal": 0,
+          "unknownCount": 1697
+        },
+        "projection.residuals": {
+          "n": 5,
+          "samples": [
+            66.157,
+            57.454,
+            62.738,
+            56.966,
+            62.852
+          ],
+          "p50": 62.738,
+          "p95": 66.157,
+          "min": 56.966,
+          "max": 66.157,
+          "meanMs": 61.233,
+          "rowsReturned": 0,
+          "rowsTotal": 0,
+          "unknownCount": 1697
+        },
+        "query.timeRange": {
+          "n": 5,
+          "samples": [
+            71.04,
+            65.243,
+            73.224,
+            65.753,
+            69.069
+          ],
+          "p50": 69.069,
+          "p95": 73.224,
+          "min": 65.243,
+          "max": 73.224,
+          "meanMs": 68.866,
+          "rowsReturned": 0,
+          "rowsTotal": 0,
+          "window": {
+            "from": "2026-12-27T00:00:00.000Z",
+            "to": "2026-12-27T23:59:59.999Z"
+          }
+        },
+        "query.theme": {
+          "state": "not-evaluated",
+          "reason": "this dataset's carriers assert no theme nodes (a task-file-only slice), so a theme query has nothing to answer — the themes view was still measured",
+          "blocking": false
+        },
+        "incremental.read": {
+          "n": 5,
+          "samples": [
+            37.302,
+            37.062,
+            42.222,
+            36.357,
+            36.514
+          ],
+          "p50": 37.062,
+          "p95": 42.222,
+          "min": 36.357,
+          "max": 42.222,
+          "meanMs": 37.891
+        },
+        "incremental.diff-0": {
+          "n": 5,
+          "samples": [
+            42.147,
+            43.904,
+            44.675,
+            43.639,
+            42.084
+          ],
+          "p50": 43.639,
+          "p95": 44.675,
+          "min": 42.084,
+          "max": 44.675,
+          "meanMs": 43.29,
+          "changedSources": 0,
+          "unchangedSources": 3892
+        },
+        "incremental.diff-0.diffOnly": {
+          "n": 5,
+          "samples": [
+            3.68,
+            3.665,
+            8.184,
+            3.542,
+            3.144
+          ],
+          "p50": 3.665,
+          "p95": 8.184,
+          "min": 3.144,
+          "max": 8.184,
+          "meanMs": 4.443,
+          "affectedNodeIds": 0,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-1": {
+          "n": 5,
+          "samples": [
+            41.593,
+            40.783,
+            43.538,
+            39.49,
+            39.516
+          ],
+          "p50": 40.783,
+          "p95": 43.538,
+          "min": 39.49,
+          "max": 43.538,
+          "meanMs": 40.984,
+          "changedSources": 1,
+          "unchangedSources": 3891
+        },
+        "incremental.diff-1.diffOnly": {
+          "n": 5,
+          "samples": [
+            3.103,
+            2.903,
+            6.727,
+            2.813,
+            2.646
+          ],
+          "p50": 2.903,
+          "p95": 6.727,
+          "min": 2.646,
+          "max": 6.727,
+          "meanMs": 3.638,
+          "affectedNodeIds": 1,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-10": {
+          "n": 5,
+          "samples": [
+            39.565,
+            45.326,
+            39.501,
+            39.631,
+            46.198
+          ],
+          "p50": 39.631,
+          "p95": 46.198,
+          "min": 39.501,
+          "max": 46.198,
+          "meanMs": 42.044,
+          "changedSources": 10,
+          "unchangedSources": 3882
+        },
+        "incremental.diff-10.diffOnly": {
+          "n": 5,
+          "samples": [
+            3.162,
+            2.978,
+            2.785,
+            2.668,
+            2.589
+          ],
+          "p50": 2.785,
+          "p95": 3.162,
+          "min": 2.589,
+          "max": 3.162,
+          "meanMs": 2.836,
+          "affectedNodeIds": 10,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-100": {
+          "n": 5,
+          "samples": [
+            44.794,
+            39.817,
+            39.381,
+            46.439,
+            39.073
+          ],
+          "p50": 39.817,
+          "p95": 46.439,
+          "min": 39.073,
+          "max": 46.439,
+          "meanMs": 41.901,
+          "changedSources": 100,
+          "unchangedSources": 3792
+        },
+        "incremental.diff-100.diffOnly": {
+          "n": 5,
+          "samples": [
+            2.944,
+            2.763,
+            2.585,
+            2.456,
+            2.379
+          ],
+          "p50": 2.585,
+          "p95": 2.944,
+          "min": 2.379,
+          "max": 2.944,
+          "meanMs": 2.625,
+          "affectedNodeIds": 100,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-all": {
+          "n": 5,
+          "samples": [
+            40.556,
+            41.301,
+            41.663,
+            44.009,
+            39.611
+          ],
+          "p50": 41.301,
+          "p95": 44.009,
+          "min": 39.611,
+          "max": 44.009,
+          "meanMs": 41.428,
+          "changedSources": 3892,
+          "unchangedSources": 0
+        },
+        "incremental.diff-all.diffOnly": {
+          "n": 5,
+          "samples": [
+            3.387,
+            3.089,
+            2.933,
+            2.875,
+            2.809
+          ],
+          "p50": 2.933,
+          "p95": 3.387,
+          "min": 2.809,
+          "max": 3.387,
+          "meanMs": 3.019,
+          "affectedNodeIds": 3880,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        }
+      }
+    },
+    {
+      "id": "synthetic-1000",
+      "kind": "synthetic",
+      "description": "1000 synthetic task files + a report overlay (themes/developments)",
+      "taskCount": 1000,
+      "sourceCounts": {
+        "total": 1001,
+        "taskFiles": 1000,
+        "reports": 1
+      },
+      "storeBytes": 5159752,
+      "composition": {
+        "nodeCount": 2100,
+        "relationCount": 2000,
+        "nodesByKind": {
+          "task": 1000,
+          "theme": 100,
+          "report-section": 1000
+        },
+        "relationsByKind": {
+          "belongs_to": 1000,
+          "evidenced_by": 1000
+        },
+        "sourceCount": 1001,
+        "zeroRelationSourceCount": 1000,
+        "zeroRelationSourceRatio": 0.999,
+        "zeroNodeSourceCount": 0,
+        "incompleteSourceCount": 0,
+        "undatedNodeCount": 1100,
+        "unknownNodeRatio": 0.5238,
+        "themeNodeCount": 100,
+        "relationEdgesPerTheme": 20,
+        "ingestJournalRecords": 200,
+        "ingestJournalTruncated": true,
+        "ingestJournalCap": 200
+      },
+      "ingestOutcomes": {
+        "applied": 1001,
+        "unchanged": 0,
+        "failed": 0
+      },
+      "ingestFailures": 0,
+      "workingSet": {
+        "heapUsedBytes": 481426552,
+        "rssBytes": 722993152,
+        "externalBytes": 10185586,
+        "arrayBuffersBytes": 209175
+      },
+      "readings": {
+        "ingest.full": {
+          "n": 5,
+          "samples": [
+            86.855,
+            88.046,
+            85.845,
+            85.786,
+            87.21
+          ],
+          "p50": 86.855,
+          "p95": 88.046,
+          "min": 85.786,
+          "max": 88.046,
+          "meanMs": 86.748,
+          "perSourceMs": 0.0868,
+          "sourceCount": 1001
+        },
+        "ingest.unchanged": {
+          "n": 5,
+          "samples": [
+            20.193,
+            22.785,
+            19.5,
+            19.187,
+            22.907
+          ],
+          "p50": 20.193,
+          "p95": 22.907,
+          "min": 19.187,
+          "max": 22.907,
+          "meanMs": 20.914
+        },
+        "ingest.delta-1": {
+          "n": 5,
+          "samples": [
+            19.069,
+            22.707,
+            19.012,
+            19.025,
+            23.889
+          ],
+          "p50": 19.069,
+          "p95": 23.889,
+          "min": 19.012,
+          "max": 23.889,
+          "meanMs": 20.74,
+          "changedSources": 1
+        },
+        "ingest.delta-10": {
+          "n": 5,
+          "samples": [
+            19.745,
+            21.903,
+            19.041,
+            19.006,
+            23.162
+          ],
+          "p50": 19.745,
+          "p95": 23.162,
+          "min": 19.006,
+          "max": 23.162,
+          "meanMs": 20.571,
+          "changedSources": 10
+        },
+        "ingest.delta-100": {
+          "n": 5,
+          "samples": [
+            26.581,
+            23.646,
+            27.128,
+            23.801,
+            31.083
+          ],
+          "p50": 26.581,
+          "p95": 31.083,
+          "min": 23.646,
+          "max": 31.083,
+          "meanMs": 26.448,
+          "changedSources": 100
+        },
+        "ingest.delta-all": {
+          "n": 5,
+          "samples": [
+            155.105,
+            155.287,
+            152.472,
+            152.132,
+            151.745
+          ],
+          "p50": 152.472,
+          "p95": 155.287,
+          "min": 151.745,
+          "max": 155.287,
+          "meanMs": 153.348,
+          "changedSources": 1001
+        },
+        "projection.all": {
+          "n": 5,
+          "samples": [
+            185.395,
+            187.654,
+            185.988,
+            191.413,
+            189.825
+          ],
+          "p50": 187.654,
+          "p95": 191.413,
+          "min": 185.395,
+          "max": 191.413,
+          "meanMs": 188.055
+        },
+        "projection.timeline": {
+          "n": 5,
+          "samples": [
+            47.876,
+            45.354,
+            50.397,
+            48.656,
+            44.155
+          ],
+          "p50": 47.876,
+          "p95": 50.397,
+          "min": 44.155,
+          "max": 50.397,
+          "meanMs": 47.288,
+          "rowsReturned": 200,
+          "rowsTotal": 4100,
+          "unknownCount": 500
+        },
+        "projection.themes": {
+          "n": 5,
+          "samples": [
+            75.103,
+            77.969,
+            78.287,
+            77.974,
+            76.67
+          ],
+          "p50": 77.969,
+          "p95": 78.287,
+          "min": 75.103,
+          "max": 78.287,
+          "meanMs": 77.201,
+          "rowsReturned": 100,
+          "rowsTotal": 100,
+          "unknownCount": 101
+        },
+        "projection.relations": {
+          "n": 5,
+          "samples": [
+            30.283,
+            31.379,
+            29.498,
+            29.667,
+            31.45
+          ],
+          "p50": 30.283,
+          "p95": 31.45,
+          "min": 29.498,
+          "max": 31.45,
+          "meanMs": 30.455,
+          "rowsReturned": 200,
+          "rowsTotal": 2000,
+          "unknownCount": 0
+        },
+        "projection.residuals": {
+          "n": 5,
+          "samples": [
+            28.452,
+            30.295,
+            28.123,
+            28.47,
+            34.538
+          ],
+          "p50": 28.47,
+          "p95": 34.538,
+          "min": 28.123,
+          "max": 34.538,
+          "meanMs": 29.976,
+          "rowsReturned": 0,
+          "rowsTotal": 0,
+          "unknownCount": 0
+        },
+        "query.timeRange": {
+          "n": 5,
+          "samples": [
+            56.169,
+            52.224,
+            48.447,
+            53.685,
+            52.397
+          ],
+          "p50": 52.397,
+          "p95": 56.169,
+          "min": 48.447,
+          "max": 56.169,
+          "meanMs": 52.584,
+          "rowsReturned": 200,
+          "rowsTotal": 3000,
+          "window": {
+            "from": "2026-12-27T00:00:00.000Z",
+            "to": "2026-12-27T23:59:59.999Z"
+          }
+        },
+        "query.theme": {
+          "n": 5,
+          "samples": [
+            33.805,
+            34.686,
+            33.222,
+            36.957,
+            33.571
+          ],
+          "p50": 33.805,
+          "p95": 36.957,
+          "min": 33.222,
+          "max": 36.957,
+          "meanMs": 34.448,
+          "themeId": "scale-theme-0",
+          "rowsTotal": 1
+        },
+        "incremental.read": {
+          "n": 5,
+          "samples": [
+            23.915,
+            17.702,
+            17.512,
+            17.645,
+            21.217
+          ],
+          "p50": 17.702,
+          "p95": 23.915,
+          "min": 17.512,
+          "max": 23.915,
+          "meanMs": 19.598
+        },
+        "incremental.diff-0": {
+          "n": 5,
+          "samples": [
+            17.529,
+            17.907,
+            21.831,
+            17.805,
+            17.737
+          ],
+          "p50": 17.805,
+          "p95": 21.831,
+          "min": 17.529,
+          "max": 21.831,
+          "meanMs": 18.562,
+          "changedSources": 0,
+          "unchangedSources": 1001
+        },
+        "incremental.diff-0.diffOnly": {
+          "n": 5,
+          "samples": [
+            0.512,
+            0.443,
+            0.38,
+            0.376,
+            0.342
+          ],
+          "p50": 0.38,
+          "p95": 0.512,
+          "min": 0.342,
+          "max": 0.512,
+          "meanMs": 0.411,
+          "affectedNodeIds": 0,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-1": {
+          "n": 5,
+          "samples": [
+            19.992,
+            17.924,
+            17.97,
+            17.744,
+            22.196
+          ],
+          "p50": 17.97,
+          "p95": 22.196,
+          "min": 17.744,
+          "max": 22.196,
+          "meanMs": 19.165,
+          "changedSources": 1,
+          "unchangedSources": 1000
+        },
+        "incremental.diff-1.diffOnly": {
+          "n": 5,
+          "samples": [
+            0.529,
+            0.473,
+            0.409,
+            0.409,
+            0.361
+          ],
+          "p50": 0.409,
+          "p95": 0.529,
+          "min": 0.361,
+          "max": 0.529,
+          "meanMs": 0.436,
+          "affectedNodeIds": 1,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-10": {
+          "n": 5,
+          "samples": [
+            17.754,
+            17.777,
+            20.176,
+            17.636,
+            17.643
+          ],
+          "p50": 17.754,
+          "p95": 20.176,
+          "min": 17.636,
+          "max": 20.176,
+          "meanMs": 18.197,
+          "changedSources": 10,
+          "unchangedSources": 991
+        },
+        "incremental.diff-10.diffOnly": {
+          "n": 5,
+          "samples": [
+            0.515,
+            0.43,
+            0.365,
+            0.348,
+            0.321
+          ],
+          "p50": 0.365,
+          "p95": 0.515,
+          "min": 0.321,
+          "max": 0.515,
+          "meanMs": 0.396,
+          "affectedNodeIds": 10,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-100": {
+          "n": 5,
+          "samples": [
+            19.895,
+            17.871,
+            17.405,
+            17.524,
+            24.354
+          ],
+          "p50": 17.871,
+          "p95": 24.354,
+          "min": 17.405,
+          "max": 24.354,
+          "meanMs": 19.41,
+          "changedSources": 100,
+          "unchangedSources": 901
+        },
+        "incremental.diff-100.diffOnly": {
+          "n": 5,
+          "samples": [
+            0.607,
+            0.52,
+            0.475,
+            0.425,
+            0.397
+          ],
+          "p50": 0.475,
+          "p95": 0.607,
+          "min": 0.397,
+          "max": 0.607,
+          "meanMs": 0.485,
+          "affectedNodeIds": 100,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-all": {
+          "n": 5,
+          "samples": [
+            19.184,
+            21.762,
+            18.488,
+            18.627,
+            18.673
+          ],
+          "p50": 18.673,
+          "p95": 21.762,
+          "min": 18.488,
+          "max": 21.762,
+          "meanMs": 19.347,
+          "changedSources": 1001,
+          "unchangedSources": 0
+        },
+        "incremental.diff-all.diffOnly": {
+          "n": 5,
+          "samples": [
+            1.051,
+            0.966,
+            0.873,
+            0.878,
+            0.762
+          ],
+          "p50": 0.878,
+          "p95": 1.051,
+          "min": 0.762,
+          "max": 1.051,
+          "meanMs": 0.906,
+          "affectedNodeIds": 2100,
+          "affectedRelationIds": 2000,
+          "journalTruncated": true
+        }
+      }
+    },
+    {
+      "id": "synthetic-3000",
+      "kind": "synthetic",
+      "description": "3000 synthetic task files + a report overlay — the growth pair's upper end",
+      "taskCount": 3000,
+      "sourceCounts": {
+        "total": 3001,
+        "taskFiles": 3000,
+        "reports": 1
+      },
+      "storeBytes": 15232952,
+      "composition": {
+        "nodeCount": 6300,
+        "relationCount": 6000,
+        "nodesByKind": {
+          "task": 3000,
+          "theme": 300,
+          "report-section": 3000
+        },
+        "relationsByKind": {
+          "belongs_to": 3000,
+          "evidenced_by": 3000
+        },
+        "sourceCount": 3001,
+        "zeroRelationSourceCount": 3000,
+        "zeroRelationSourceRatio": 0.9997,
+        "zeroNodeSourceCount": 0,
+        "incompleteSourceCount": 0,
+        "undatedNodeCount": 3300,
+        "unknownNodeRatio": 0.5238,
+        "themeNodeCount": 300,
+        "relationEdgesPerTheme": 20,
+        "ingestJournalRecords": 200,
+        "ingestJournalTruncated": true,
+        "ingestJournalCap": 200
+      },
+      "ingestOutcomes": {
+        "applied": 3001,
+        "unchanged": 0,
+        "failed": 0
+      },
+      "ingestFailures": 0,
+      "workingSet": {
+        "heapUsedBytes": 196848664,
+        "rssBytes": 666329088,
+        "externalBytes": 10184271,
+        "arrayBuffersBytes": 209175
+      },
+      "readings": {
+        "ingest.full": {
+          "n": 5,
+          "samples": [
+            258.385,
+            259.642,
+            259.381,
+            256.415,
+            284.523
+          ],
+          "p50": 259.381,
+          "p95": 284.523,
+          "min": 256.415,
+          "max": 284.523,
+          "meanMs": 263.669,
+          "perSourceMs": 0.0864,
+          "sourceCount": 3001
+        },
+        "ingest.unchanged": {
+          "n": 5,
+          "samples": [
+            71.263,
+            73.135,
+            67.012,
+            65.661,
+            66.711
+          ],
+          "p50": 67.012,
+          "p95": 73.135,
+          "min": 65.661,
+          "max": 73.135,
+          "meanMs": 68.756
+        },
+        "ingest.delta-1": {
+          "n": 5,
+          "samples": [
+            68.004,
+            67.797,
+            67.663,
+            66.686,
+            68.11
+          ],
+          "p50": 67.797,
+          "p95": 68.11,
+          "min": 66.686,
+          "max": 68.11,
+          "meanMs": 67.652,
+          "changedSources": 1
+        },
+        "ingest.delta-10": {
+          "n": 5,
+          "samples": [
+            65.372,
+            68.969,
+            68.259,
+            101.439,
+            70.827
+          ],
+          "p50": 68.969,
+          "p95": 101.439,
+          "min": 65.372,
+          "max": 101.439,
+          "meanMs": 74.973,
+          "changedSources": 10
+        },
+        "ingest.delta-100": {
+          "n": 5,
+          "samples": [
+            73.512,
+            75.726,
+            72.273,
+            82.472,
+            73.437
+          ],
+          "p50": 73.512,
+          "p95": 82.472,
+          "min": 72.273,
+          "max": 82.472,
+          "meanMs": 75.484,
+          "changedSources": 100
+        },
+        "ingest.delta-all": {
+          "n": 5,
+          "samples": [
+            612.897,
+            604.735,
+            634.387,
+            620.57,
+            622.858
+          ],
+          "p50": 620.57,
+          "p95": 634.387,
+          "min": 604.735,
+          "max": 634.387,
+          "meanMs": 619.089,
+          "changedSources": 3001
+        },
+        "projection.all": {
+          "n": 5,
+          "samples": [
+            1143.179,
+            1132.77,
+            1150.947,
+            1176.112,
+            1157.593
+          ],
+          "p50": 1150.947,
+          "p95": 1176.112,
+          "min": 1132.77,
+          "max": 1176.112,
+          "meanMs": 1152.12
+        },
+        "projection.timeline": {
+          "n": 5,
+          "samples": [
+            173.352,
+            166.621,
+            161.828,
+            158.439,
+            149.061
+          ],
+          "p50": 161.828,
+          "p95": 173.352,
+          "min": 149.061,
+          "max": 173.352,
+          "meanMs": 161.86,
+          "rowsReturned": 200,
+          "rowsTotal": 12300,
+          "unknownCount": 500
+        },
+        "projection.themes": {
+          "n": 5,
+          "samples": [
+            776.756,
+            787.088,
+            780.273,
+            776.103,
+            840.077
+          ],
+          "p50": 780.273,
+          "p95": 840.077,
+          "min": 776.103,
+          "max": 840.077,
+          "meanMs": 792.059,
+          "rowsReturned": 200,
+          "rowsTotal": 300,
+          "unknownCount": 301
+        },
+        "projection.relations": {
+          "n": 5,
+          "samples": [
+            106.188,
+            120.673,
+            98.577,
+            111.678,
+            100.486
+          ],
+          "p50": 106.188,
+          "p95": 120.673,
+          "min": 98.577,
+          "max": 120.673,
+          "meanMs": 107.52,
+          "rowsReturned": 200,
+          "rowsTotal": 6000,
+          "unknownCount": 0
+        },
+        "projection.residuals": {
+          "n": 5,
+          "samples": [
+            104.055,
+            94.61,
+            102.954,
+            108.312,
+            93.811
+          ],
+          "p50": 102.954,
+          "p95": 108.312,
+          "min": 93.811,
+          "max": 108.312,
+          "meanMs": 100.748,
+          "rowsReturned": 0,
+          "rowsTotal": 0,
+          "unknownCount": 0
+        },
+        "query.timeRange": {
+          "n": 5,
+          "samples": [
+            158.148,
+            154.013,
+            156.329,
+            197.424,
+            177.969
+          ],
+          "p50": 158.148,
+          "p95": 197.424,
+          "min": 154.013,
+          "max": 197.424,
+          "meanMs": 168.777,
+          "rowsReturned": 200,
+          "rowsTotal": 9000,
+          "window": {
+            "from": "2026-12-27T00:00:00.000Z",
+            "to": "2026-12-27T23:59:59.999Z"
+          }
+        },
+        "query.theme": {
+          "n": 5,
+          "samples": [
+            149.416,
+            132.415,
+            113.662,
+            125.452,
+            110.383
+          ],
+          "p50": 125.452,
+          "p95": 149.416,
+          "min": 110.383,
+          "max": 149.416,
+          "meanMs": 126.266,
+          "themeId": "scale-theme-0",
+          "rowsTotal": 1
+        },
+        "incremental.read": {
+          "n": 5,
+          "samples": [
+            61.038,
+            62.43,
+            59.036,
+            54.104,
+            71.421
+          ],
+          "p50": 61.038,
+          "p95": 71.421,
+          "min": 54.104,
+          "max": 71.421,
+          "meanMs": 61.606
+        },
+        "incremental.diff-0": {
+          "n": 5,
+          "samples": [
+            63.328,
+            67.989,
+            86.613,
+            101.288,
+            60.119
+          ],
+          "p50": 67.989,
+          "p95": 101.288,
+          "min": 60.119,
+          "max": 101.288,
+          "meanMs": 75.867,
+          "changedSources": 0,
+          "unchangedSources": 3001
+        },
+        "incremental.diff-0.diffOnly": {
+          "n": 5,
+          "samples": [
+            2.228,
+            2.073,
+            1.982,
+            1.925,
+            1.871
+          ],
+          "p50": 1.982,
+          "p95": 2.228,
+          "min": 1.871,
+          "max": 2.228,
+          "meanMs": 2.016,
+          "affectedNodeIds": 0,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-1": {
+          "n": 5,
+          "samples": [
+            62.376,
+            62.535,
+            57.595,
+            60.386,
+            67.952
+          ],
+          "p50": 62.376,
+          "p95": 67.952,
+          "min": 57.595,
+          "max": 67.952,
+          "meanMs": 62.169,
+          "changedSources": 1,
+          "unchangedSources": 3000
+        },
+        "incremental.diff-1.diffOnly": {
+          "n": 5,
+          "samples": [
+            3.237,
+            2.591,
+            2.283,
+            2.169,
+            2.105
+          ],
+          "p50": 2.283,
+          "p95": 3.237,
+          "min": 2.105,
+          "max": 3.237,
+          "meanMs": 2.477,
+          "affectedNodeIds": 1,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-10": {
+          "n": 5,
+          "samples": [
+            71.816,
+            68.443,
+            66.753,
+            65.875,
+            62.038
+          ],
+          "p50": 66.753,
+          "p95": 71.816,
+          "min": 62.038,
+          "max": 71.816,
+          "meanMs": 66.985,
+          "changedSources": 10,
+          "unchangedSources": 2991
+        },
+        "incremental.diff-10.diffOnly": {
+          "n": 5,
+          "samples": [
+            2.45,
+            5.927,
+            2.616,
+            2.399,
+            2.226
+          ],
+          "p50": 2.45,
+          "p95": 5.927,
+          "min": 2.226,
+          "max": 5.927,
+          "meanMs": 3.124,
+          "affectedNodeIds": 10,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-100": {
+          "n": 5,
+          "samples": [
+            66.717,
+            63.363,
+            61.04,
+            61.783,
+            60.79
+          ],
+          "p50": 61.783,
+          "p95": 66.717,
+          "min": 60.79,
+          "max": 66.717,
+          "meanMs": 62.739,
+          "changedSources": 100,
+          "unchangedSources": 2901
+        },
+        "incremental.diff-100.diffOnly": {
+          "n": 5,
+          "samples": [
+            2.416,
+            2.211,
+            2.161,
+            2.068,
+            1.989
+          ],
+          "p50": 2.161,
+          "p95": 2.416,
+          "min": 1.989,
+          "max": 2.416,
+          "meanMs": 2.169,
+          "affectedNodeIds": 100,
+          "affectedRelationIds": 0,
+          "journalTruncated": true
+        },
+        "incremental.diff-all": {
+          "n": 5,
+          "samples": [
+            64.984,
+            65.197,
+            57.657,
+            61.474,
+            104.262
+          ],
+          "p50": 64.984,
+          "p95": 104.262,
+          "min": 57.657,
+          "max": 104.262,
+          "meanMs": 70.715,
+          "changedSources": 3001,
+          "unchangedSources": 0
+        },
+        "incremental.diff-all.diffOnly": {
+          "n": 5,
+          "samples": [
+            3.844,
+            3.543,
+            3.585,
+            3.354,
+            3.334
+          ],
+          "p50": 3.543,
+          "p95": 3.844,
+          "min": 3.334,
+          "max": 3.844,
+          "meanMs": 3.532,
+          "affectedNodeIds": 6300,
+          "affectedRelationIds": 6000,
+          "journalTruncated": true
+        }
+      }
+    }
+  ],
+  "growth": {
+    "pair": [
+      "synthetic-1000",
+      "synthetic-3000"
+    ],
+    "taskRatio": 3,
+    "tolerance": 1.5,
+    "noiseFloorMs": 5,
+    "ops": [
+      {
+        "op": "incremental.diff-0",
+        "fromP50": 17.805,
+        "toP50": 67.989,
+        "timeRatio": 3.819,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 14.574,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "incremental.diff-0.diffOnly",
+        "fromP50": 0.38,
+        "toP50": 1.982,
+        "timeRatio": 5.216,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 0.842,
+        "classification": "within-noise"
+      },
+      {
+        "op": "incremental.diff-1",
+        "fromP50": 17.97,
+        "toP50": 62.376,
+        "timeRatio": 3.471,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 8.466,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "incremental.diff-1.diffOnly",
+        "fromP50": 0.409,
+        "toP50": 2.283,
+        "timeRatio": 5.582,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 1.056,
+        "classification": "within-noise"
+      },
+      {
+        "op": "incremental.diff-10",
+        "fromP50": 17.754,
+        "toP50": 66.753,
+        "timeRatio": 3.76,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 13.491,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "incremental.diff-10.diffOnly",
+        "fromP50": 0.365,
+        "toP50": 2.45,
+        "timeRatio": 6.712,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 1.355,
+        "classification": "within-noise"
+      },
+      {
+        "op": "incremental.diff-100",
+        "fromP50": 17.871,
+        "toP50": 61.783,
+        "timeRatio": 3.457,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 8.17,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "incremental.diff-100.diffOnly",
+        "fromP50": 0.475,
+        "toP50": 2.161,
+        "timeRatio": 4.549,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 0.736,
+        "classification": "within-noise"
+      },
+      {
+        "op": "incremental.diff-all",
+        "fromP50": 18.673,
+        "toP50": 64.984,
+        "timeRatio": 3.48,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 8.965,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "incremental.diff-all.diffOnly",
+        "fromP50": 0.878,
+        "toP50": 3.543,
+        "timeRatio": 4.035,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 0.909,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "incremental.read",
+        "fromP50": 17.702,
+        "toP50": 61.038,
+        "timeRatio": 3.448,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 7.932,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "ingest.delta-1",
+        "fromP50": 19.069,
+        "toP50": 67.797,
+        "timeRatio": 3.555,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 10.59,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "ingest.delta-10",
+        "fromP50": 19.745,
+        "toP50": 68.969,
+        "timeRatio": 3.493,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 9.734,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "ingest.delta-100",
+        "fromP50": 26.581,
+        "toP50": 73.512,
+        "timeRatio": 2.766,
+        "linearBound": 4.5,
+        "excessOverLinearMs": -6.231,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "ingest.delta-all",
+        "fromP50": 152.472,
+        "toP50": 620.57,
+        "timeRatio": 4.07,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 163.154,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "ingest.full",
+        "fromP50": 86.855,
+        "toP50": 259.381,
+        "timeRatio": 2.986,
+        "linearBound": 4.5,
+        "excessOverLinearMs": -1.184,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "ingest.unchanged",
+        "fromP50": 20.193,
+        "toP50": 67.012,
+        "timeRatio": 3.319,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 6.433,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "projection.all",
+        "fromP50": 187.654,
+        "toP50": 1150.947,
+        "timeRatio": 6.133,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 587.985,
+        "classification": "superlinear"
+      },
+      {
+        "op": "projection.relations",
+        "fromP50": 30.283,
+        "toP50": 106.188,
+        "timeRatio": 3.507,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 15.339,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "projection.residuals",
+        "fromP50": 28.47,
+        "toP50": 102.954,
+        "timeRatio": 3.616,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 17.544,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "projection.themes",
+        "fromP50": 77.969,
+        "toP50": 780.273,
+        "timeRatio": 10.007,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 546.366,
+        "classification": "superlinear"
+      },
+      {
+        "op": "projection.timeline",
+        "fromP50": 47.876,
+        "toP50": 161.828,
+        "timeRatio": 3.38,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 18.2,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "query.theme",
+        "fromP50": 33.805,
+        "toP50": 125.452,
+        "timeRatio": 3.711,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 24.037,
+        "classification": "linear-or-flat"
+      },
+      {
+        "op": "query.timeRange",
+        "fromP50": 52.397,
+        "toP50": 158.148,
+        "timeRatio": 3.018,
+        "linearBound": 4.5,
+        "excessOverLinearMs": 0.957,
+        "classification": "linear-or-flat"
+      }
+    ],
+    "superlinearOps": [
+      "projection.all",
+      "projection.themes"
+    ]
+  },
+  "defects": [
+    {
+      "id": "pec-009-superlinear-projection-all",
+      "kind": "superlinear-cost",
+      "op": "projection.all",
+      "reading": {
+        "fromP50": 187.654,
+        "toP50": 1150.947,
+        "timeRatio": 6.133,
+        "linearBound": 4.5,
+        "taskRatio": 3
+      },
+      "attribution": {
+        "hypothesis": "composite reading: the four views run in sequence, so `all` inherits `projection.themes`' quadratic term; the excess is attributed to that view, not to a second path",
+        "falsifier": "if `projection.themes` is fixed and `projection.all` keeps its ratio, this attribution is wrong",
+        "path": "packages/quay/src/semantic/graph-projection.ts:projectAll"
+      },
+      "disposition": "recorded, inputs NOT shrunk",
+      "followUpTask": "gap-theme-projection-quadratic-themescope-relations-scan"
+    },
+    {
+      "id": "pec-009-superlinear-projection-themes",
+      "kind": "superlinear-cost",
+      "op": "projection.themes",
+      "reading": {
+        "fromP50": 77.969,
+        "toP50": 780.273,
+        "timeRatio": 10.007,
+        "linearBound": 4.5,
+        "taskRatio": 3
+      },
+      "attribution": {
+        "hypothesis": "`themeScope` (history-query.ts) scans EVERY relation twice for EVERY theme row, so the theme view is O(themes × relations) — both grow with task count into a quadratic term",
+        "falsifier": "a run where the number of relations is held constant while themes grow (or the reverse) must NOT show the same ratio if this attribution holds",
+        "path": "packages/quay/src/semantic/history-query.ts:themeScope (called per theme row from graph-projection.ts:buildThemeRows)"
+      },
+      "disposition": "recorded, inputs NOT shrunk",
+      "followUpTask": "gap-theme-projection-quadratic-themescope-relations-scan"
+    }
+  ],
+  "limits": {
+    "scaleValidated": {
+      "datasets": [
+        "real-quay-slice",
+        "synthetic-1000",
+        "synthetic-3000"
+      ],
+      "maxTaskCount": 3892,
+      "maxNodeCount": 6300,
+      "note": "validated means MEASURED at this size, not promised"
+    },
+    "scaleCap": "measured up to 3892 task carriers / 6300 graph nodes in one store; beyond this no reading exists — the next size must be measured, not extrapolated",
+    "knownBottlenecks": [
+      {
+        "area": "themes projection",
+        "description": "superlinear in this run: see defects[] for the measured ratio and the attributed code path",
+        "reading": [
+          {
+            "dataset": "real-quay-slice",
+            "p50": 62.641
+          },
+          {
+            "dataset": "synthetic-1000",
+            "p50": 77.969
+          },
+          {
+            "dataset": "synthetic-3000",
+            "p50": 780.273
+          }
+        ]
+      },
+      {
+        "area": "carrier read",
+        "description": "every projection/query re-reads and re-parses the whole store file: O(store bytes) per call, independent of how much changed. The incremental query cannot avoid this term on its own — it is measured as `incremental.read` and is why `projectIncremental` also accepts an injected store",
+        "reading": [
+          {
+            "dataset": "real-quay-slice",
+            "storeBytes": 8634652,
+            "readP50": 37.062
+          },
+          {
+            "dataset": "synthetic-1000",
+            "storeBytes": 5159752,
+            "readP50": 17.702
+          },
+          {
+            "dataset": "synthetic-3000",
+            "storeBytes": 15232952,
+            "readP50": 61.038
+          }
+        ]
+      },
+      {
+        "area": "ingest journal",
+        "description": "PEC-003 caps the ingest journal at 200 records; reached by real-quay-slice, synthetic-1000, synthetic-3000. A delta derived from the journal would be incomplete at these sizes — the incremental query therefore derives from watermarks and reports journalTruncated instead",
+        "reading": [
+          {
+            "dataset": "real-quay-slice",
+            "records": 200,
+            "truncated": true
+          },
+          {
+            "dataset": "synthetic-1000",
+            "records": 200,
+            "truncated": true
+          },
+          {
+            "dataset": "synthetic-3000",
+            "records": 200,
+            "truncated": true
+          }
+        ]
+      }
+    ],
+    "externalGraphDatabase": false,
+    "storage": "the existing PEC-003 local store only (one JSON file per workspace); no graph database, no cache, no second graph",
+    "noTruncation": {
+      "allSourcesIngested": true,
+      "datasetIds": [
+        "real-quay-slice",
+        "synthetic-1000",
+        "synthetic-3000"
+      ],
+      "note": "every input source was ingested; failures would be counted, never dropped"
+    }
+  },
+  "reproducibility": {
+    "deterministicInputs": true,
+    "seed": null,
+    "note": "inputs are index-derived (no randomness, no clock); durations vary with host load, counts do not. Re-running at a smaller size exercises the same code path."
+  }
+}
