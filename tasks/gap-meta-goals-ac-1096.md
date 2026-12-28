@@ -2,7 +2,7 @@
 id: gap-meta-goals-ac-1096
 title: AC-1096's criterion judges the `achieved` population that contains
   itself, so it recurses and can never return a verdict
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
