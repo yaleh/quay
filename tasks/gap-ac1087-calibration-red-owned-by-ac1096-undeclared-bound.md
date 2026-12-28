@@ -3,7 +3,7 @@ id: gap-ac1087-calibration-red-owned-by-ac1096-undeclared-bound
 title: AC-1087 的全店成本标定现在只剩一条红：AC-1096 被 60000ms 默认界杀死且未声明 timeoutMs；修已在
   gap-meta-goals-ac-1096 worktree 备好但未进 develop，且声明界必须清掉全历史
   maxDurationMs=60060.9ms（≥100102ms）才算标定过
-status: todo
+status: ready
 labels:
   - gap
   - defect
