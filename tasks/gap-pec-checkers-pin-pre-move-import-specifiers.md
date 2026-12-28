@@ -119,15 +119,15 @@ commit `4fafa8377`（`refactor(semantic): extract semantic/graph/ …`，2026-12
 
 ## AC
 
-- [ ] `node scripts/analysis/pec-006-007-residual-decision.mjs --check` exit 0，`summary:` 行 `fail=0`，`verdict: pass`；贴该 summary 行原文与 `pec-006:no-redeclaration` 的 `[pass]` 行原文。
-- [ ] 断言位已无过期相对字面量：贴 `grep -n 'from "\./graph-contract\.ts"' scripts/analysis/pec-006-007-residual-decision.mjs` 命中数 = 0，并贴改写后的行原文（解析后比对的调用处 + `CONTRACT_REL` 的使用处）。
-- [ ] 目标缺失是独立取值：把契约目标常量临时指向不存在的路径，贴该臂 `[fail]` 读数，detail 含 `target-missing` 与期望路径；恢复后同一臂 `[pass]`。贴两次读数（证明它与「模块未 import 契约」不是同一个取值）。
-- [ ] 负臂仍在：向 `claim-residual.ts` 注入一条违规 import（或把契约 import 指向本地副本），`pec-006:no-redeclaration` 报红；恢复后转绿。贴两次读数。
-- [ ] 未靠削弱断言转绿：贴三份判据的 `git diff` 删除行清单，确认没有删除任何 `arm(` 注册、没有把 `FAIL` 改成 `NOT_EVALUATED`；贴 `grep -c 'arm("pec-006:'` 与 `grep -c 'arm("pec-007:'` 的前后计数相等。
-- [ ] 同一载体里的其它适用点已查并留痕：贴 `grep -rn '"\s*\(\.\.\?/\)[^"]*\.ts"' scripts/analysis/pec-*.mjs | grep -c 'graph-contract\|kernel/\|semantic-fingerprint'` 的命中数与前 3 条原文，说明其中哪些在本任务范围外（上表 #2-#9），**不重复实现**。
-- [ ] `node --test plugin/test/pec-checker-specifier-resolution.test.mjs` 全 pass；贴测试内实际执行判据的命令与断言片段，并证明该测试有负向断言（注入违规 ⇒ 断言失败，可用内部函数或临时副本实现）。
-- [ ] `bash scripts/test.sh --for-task gap-pec-checkers-pin-pre-move-import-specifiers` 通过（贴 summary 行与 exit code）。
-- [ ] 改动面只含本判据 + 新测试 + 本任务文件：贴 `git diff --stat`，无 `packages/**` 改动、无另两份判据改动。
+- [x] `node scripts/analysis/pec-006-007-residual-decision.mjs --check` exit 0，`summary:` 行 `fail=0`，`verdict: pass`；贴该 summary 行原文与 `pec-006:no-redeclaration` 的 `[pass]` 行原文。
+- [x] 断言位已无过期相对字面量：贴 `grep -n 'from "\./graph-contract\.ts"' scripts/analysis/pec-006-007-residual-decision.mjs` 命中数 = 0，并贴改写后的行原文（解析后比对的调用处 + `CONTRACT_REL` 的使用处）。
+- [x] 目标缺失是独立取值：把契约目标常量临时指向不存在的路径，贴该臂 `[fail]` 读数，detail 含 `target-missing` 与期望路径；恢复后同一臂 `[pass]`。贴两次读数（证明它与「模块未 import 契约」不是同一个取值）。
+- [x] 负臂仍在：向 `claim-residual.ts` 注入一条违规 import（或把契约 import 指向本地副本），`pec-006:no-redeclaration` 报红；恢复后转绿。贴两次读数。
+- [x] 未靠削弱断言转绿：贴三份判据的 `git diff` 删除行清单，确认没有删除任何 `arm(` 注册、没有把 `FAIL` 改成 `NOT_EVALUATED`；贴 `grep -c 'arm("pec-006:'` 与 `grep -c 'arm("pec-007:'` 的前后计数相等。
+- [x] 同一载体里的其它适用点已查并留痕：贴 `grep -rn '"\s*\(\.\.\?/\)[^"]*\.ts"' scripts/analysis/pec-*.mjs | grep -c 'graph-contract\|kernel/\|semantic-fingerprint'` 的命中数与前 3 条原文，说明其中哪些在本任务范围外（上表 #2-#9），**不重复实现**。
+- [x] `node --test plugin/test/pec-checker-specifier-resolution.test.mjs` 全 pass；贴测试内实际执行判据的命令与断言片段，并证明该测试有负向断言（注入违规 ⇒ 断言失败，可用内部函数或临时副本实现）。
+- [x] `bash scripts/test.sh --for-task gap-pec-checkers-pin-pre-move-import-specifiers` 通过（贴 summary 行与 exit code）。
+- [x] 改动面只含本判据 + 新测试 + 本任务文件：贴 `git diff --stat`，无 `packages/**` 改动、无另两份判据改动。
 
 ## DoD
 
@@ -138,6 +138,183 @@ commit `4fafa8377`（`refactor(semantic): extract semantic/graph/ …`，2026-12
 - 新测试进入 scoped suite 并通过；它执行的是判据本身（`--check`），不是又一层 fixture 回显（硬规则 4 推论三）。
 - 判据常量与代码布局的耦合降为**单点**：下次搬家只需改一个目标路径常量，改错会以 `target-missing` 红出来，
   而不是以「模块违规」的形状误报。
+
+## Evidence（本轮逐字读数）
+
+环境：`worktree=/home/yale/work/quay-worktrees/gap-pec-checkers-pin-pre-move-import-specifiers`，
+实现提交 `379215a70`（基于 develop `30eda99a9`），`node v24.21.0`。
+
+### AC1 — 判据转绿（DoD 第 1 条：真实工作树读数）
+
+```
+$ node scripts/analysis/pec-006-007-residual-decision.mjs --check ; echo EXIT=$?
+    [pass] pec-006:no-redeclaration — redefinitions=0 (none in the claim layer or the contract); imports packages/quay/src/semantic/graph/contract/graph-contract.ts via ./contract/graph-contract.ts@L35 (value), ./contract/graph-contract.ts@L46 (type) — matched on the resolved target, not the spelling (393ms)
+summary: arms=18 pass=18 fail=0 not-evaluated=0 (blocking=0)
+verdict: pass (exit 0)
+EXIT=0
+```
+
+（改动前同一命令：`summary: arms=18 pass=17 fail=1 not-evaluated=0 (blocking=0)` / `verdict: fail (exit 1)` / `EXIT=1`。）
+
+### AC2 — 断言位已无过期相对字面量
+
+```
+$ grep -n 'from "\./graph-contract\.ts"' scripts/analysis/pec-006-007-residual-decision.mjs ; echo HITS=...
+HITS=0
+```
+
+改写后的行原文（行号=改动后工作树）：
+
+```
+102:export const CONTRACT_REL = "packages/quay/src/semantic/graph/contract/graph-contract.ts";
+387:  const judged = judgeContractImport({ source, nodes, targetExists: fs.existsSync(path.join(REPO_ROOT, CONTRACT_REL)) });
+397:export function contractImportReading({ source, fromRel = CLAIM_REL, contractRel = CONTRACT_REL, nodes }) {
+400:    .map((entry) => ({ spec: entry.spec, line: entry.line, kind: entry.kind, target: resolveSpecifier(fromRel, entry.spec, nodeSet) }))
+414:export function judgeContractImport({ source, fromRel = CLAIM_REL, contractRel = CONTRACT_REL, nodes, targetExists = true }) {
+```
+
+### AC3 — `target-missing` 是独立取值（反证第一方向）
+
+把 `CONTRACT_REL` 临时指向不存在的路径：
+
+```
+    [fail] pec-006:no-redeclaration — redefinitions=0 (none in the claim layer or the contract); target-missing: the contract module packages/quay/src/semantic/graph/contract/DOES-NOT-EXIST.graph-contract.ts is not present (expected at /data/home/yale/work/quay-worktrees/gap-pec-checkers-pin-pre-move-import-specifiers/packages/quay/src/semantic/graph/contract/DOES-NOT-EXIST.graph-contract.ts) — the checker's target constant and the code layout disagree; this is NOT "the claim layer does not import the contract" (401ms)
+summary: arms=18 pass=17 fail=1 not-evaluated=0 (blocking=0)
+verdict: fail (exit 1)
+EXIT=1
+```
+
+恢复后（判据文件 sha256 前后一致 `9b7c7be6…`）：
+
+```
+    [pass] pec-006:no-redeclaration — … imports packages/quay/src/semantic/graph/contract/graph-contract.ts via ./contract/graph-contract.ts@L35 (value), ./contract/graph-contract.ts@L46 (type) — matched on the resolved target, not the spelling (389ms)
+summary: arms=18 pass=18 fail=0 not-evaluated=0 (blocking=0)
+verdict: pass (exit 0)
+EXIT=0
+```
+
+两种失败**取值不同**（不是同一句话换措辞）：AC4 的红读数里没有 `target-missing`（见下），
+且新测试对此有 `assert.notEqual(absentOnDisk.detail, moduleViolation.detail)`。
+
+### AC4 — 负臂仍在（反证第二方向）
+
+把 `claim-residual.ts` 的两条契约 import 指向同目录本地副本 `graph-contract.local-copy.ts`
+（内容 `export * from "./contract/graph-contract.ts";` —— 模块仍能加载，只是不再直接 import 共享契约）：
+
+```
+45:} from "./graph-contract.local-copy.ts";
+57:} from "./graph-contract.local-copy.ts";
+    [fail] pec-006:no-redeclaration — redefinitions=0 (none in the claim layer or the contract); packages/quay/src/semantic/graph/claim-residual.ts has no import edge that RESOLVES to packages/quay/src/semantic/graph/contract/graph-contract.ts (relative imports seen: ../../kernel/plain-record.ts@L64→packages/quay/src/kernel/plain-record.ts, ./graph-store.ts@L65→packages/quay/src/semantic/graph/graph-store.ts, ./graph-store.ts@L58→packages/quay/src/semantic/graph/graph-store.ts) — the claim layer must import the graph vocabulary, not restate it (427ms)
+summary: arms=18 pass=17 fail=1 not-evaluated=0 (blocking=0)
+verdict: fail (exit 1)
+EXIT=1
+```
+
+恢复（`claim-residual.ts` sha256 前后一致、临时副本已删，`git status` 只剩本任务的两个文件）后：
+
+```
+    [pass] pec-006:no-redeclaration — … imports packages/quay/src/semantic/graph/contract/graph-contract.ts via ./contract/graph-contract.ts@L35 (value), ./contract/graph-contract.ts@L46 (type) — matched on the resolved target, not the spelling (407ms)
+summary: arms=18 pass=18 fail=0 not-evaluated=0 (blocking=0)
+verdict: pass (exit 0)
+EXIT=0
+```
+
+### AC5 — 未靠削弱断言转绿
+
+`git diff` 的删除行（全部 5 行，逐字）：
+
+```
+-const CLAIM_REL = "packages/quay/src/semantic/graph/claim-residual.ts";
+-const CONTRACT_REL = "packages/quay/src/semantic/graph/contract/graph-contract.ts";
+-  if (!/from "\.\/graph-contract\.ts"/.test(source)) {
+-    return { state: STATE.FAIL, detail: `${CLAIM_REL} does not import ./graph-contract.ts` };
+-    detail: `redefinitions=${findings.length} (none in the claim layer or the contract); imports graph-contract.ts`,
+```
+
+- 没有删除任何 `arm(` 注册。前后计数相等：`grep -c 'arm("pec-006:'` = **9 → 9**，`arm("pec-007:` = **9 → 9**。
+- 没有把既有 `FAIL` 分支改成 `NOT_EVALUATED`：新增的唯一 `STATE.NOT_EVALUATED` 是**新分支**——
+  `git ls-files` 枚举失败 ⇒ 判据没看（该分支 `blocking` 默认 true ⇒ exit 3，⛔ 不是 pass）。
+  语义断言（「这一层 import 共享契约」）一个字未改，只换了测量方式。
+
+### AC6 — 同载体其它适用点已查（本任务范围外，不重复实现）
+
+```
+$ grep -rn '"\s*\(\.\.\?/\)[^"]*\.ts"' scripts/analysis/pec-*.mjs | grep -c 'graph-contract\|kernel/\|semantic-fingerprint'
+11
+```
+
+命中分布（按文件）：`pec-002-graph-contract.mjs` 1 / `pec-003-005-graph-history.mjs` 7 /
+`pec-006-007-residual-decision.mjs` 1 / `pec-008-009-projection-scale.mjs` 2。前 3 条原文：
+
+```
+scripts/analysis/pec-002-graph-contract.mjs:63:import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
+scripts/analysis/pec-003-005-graph-history.mjs:52:import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
+scripts/analysis/pec-003-005-graph-history.mjs:842:    spec === "./graph-contract.ts" ||
+```
+
+本文件那 1 条是**真实 import 语句**（第 82 行，已随 `4fafa8377` 更新），不是断言。其余 10 条落在上表
+#2-#9 的两份判据（`pec-003-005` 7 条、`pec-008-009` 2 条），归属 AC-1090 在飞载体
+`gap-pec-import-boundary-arm-layout-literal` 与待立案的 AC-1092 载体 —— **本任务不改**。
+
+### AC7 — 执行判据的测试（DoD 第 3 条）
+
+```
+$ node --test plugin/test/pec-checker-specifier-resolution.test.mjs
+✔ the PEC-006/007 judge runs green: --check exits 0 and reports no failing arm (617.606416ms)
+✔ the real claim layer's contract import is found by resolver, and the edge is reported (13.313238ms)
+✔ the judgment is the RESOLVED target, not the spelling: a .js-extension specifier resolves to the same node (8.165287ms)
+✔ negative: the pre-move literal (the 4fafa8377 spelling) no longer resolves ⇒ the arm fails (5.925842ms)
+✔ negative: a source with the contract import removed entirely ⇒ the arm fails for the module, not for the checker (7.042965ms)
+✔ target-missing: a contract module the resolver cannot see is reported as target-missing, with the expected path (7.580125ms)
+ℹ tests 6 / ℹ pass 6 / ℹ fail 0
+```
+
+测试内实际执行判据的语句（不是回显 fixture）：
+
+```
+const run = spawnSync(process.execPath, [CHECKER, "--check"], { cwd: REPO_ROOT, encoding: "utf8", timeout: 120_000 });
+assert.equal(run.status, 0, …);
+assert.ok(!/^\s*\[fail\]/m.test(stdout), …);
+assert.match(stdout, /\[pass\] pec-006:no-redeclaration/, …);
+assert.match(stdout, /^summary: .*\bfail=0\b/m);
+assert.match(stdout, /^verdict: pass/m);
+```
+
+负向断言：`negative: the pre-move literal …` 断言 `state === "fail"` 且 detail 不含 `target-missing`；
+`negative: … import removed entirely` 同；`target-missing: …` 断言两种失败取值可区分
+（`assert.notEqual(absentOnDisk.detail, moduleViolation.detail)`）。
+
+### AC8 — scoped gate
+
+```
+$ bash scripts/test.sh --for-task gap-pec-checkers-pin-pre-move-import-specifiers --allow-thin
+  … scoped static checks 全 PASS（含 `PASS — valueSccs=0 ≤ 0 …`、`PASS: no delta reference is in the dead set`）…
+  ℹ tests 6 / ℹ pass 6 / ℹ fail 0
+  SCOPED_GATE_EXIT=0
+```
+
+**同一命令不加 `--allow-thin` 时 exit 1，原因是选择器守卫、不是红测试**：
+`scripts/test.sh: --for-task … — test-selection-thin (selector exit 1); re-run with --allow-thin to suppress`
+（3 个 Touches 条目里只有测试文件映射到用例，另两个是判据脚本与本任务体）。驱动/fan-in 跑的就是
+`--allow-thin` 这一形态。
+
+### AC9 — 改动面
+
+```
+$ git diff --stat develop...HEAD
+ .../test/pec-checker-specifier-resolution.test.mjs | 122 +++++++++++++++++++++
+ scripts/analysis/pec-006-007-residual-decision.mjs |  72 +++++++++++-
+ 2 files changed, 188 insertions(+), 6 deletions(-)
+$ git diff --name-only develop...HEAD | grep -c '^packages/'
+0
+```
+
+无 `packages/**` 改动，无另两份判据（`pec-003-005`、`pec-008-009`）改动；本任务体 `tasks/…md` 由 ABI 写面提交，
+不在分支 diff 内。
+
+### ADR-007 暗轴记录
+
+- L_D archguard: cycles=0 (scopes 20cac347 plugin/scripts + 9451bdf8 plugin/test, evaluated=true, maxScc=1, staleness=fresh @379215a70724)
 
 ## Touches
 
