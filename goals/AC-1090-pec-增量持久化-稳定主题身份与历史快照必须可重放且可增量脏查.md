@@ -1,7 +1,7 @@
 ---
 id: AC-1090
 title: PEC 增量持久化、稳定主题身份与历史快照必须可重放且可增量脏查
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-931
 criterion: node scripts/analysis/pec-003-005-graph-history.mjs --check
@@ -19,6 +19,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T10:45:01.572Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
