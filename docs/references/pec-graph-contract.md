@@ -324,6 +324,38 @@ describeContract
 ③**仓库内除本契约外没有任何模块重新声明这些字段或枚举**（按位置判定，注释不算）。
 第 ③ 条在 `graph-store.ts` 落地后仍然生效 —— 它一旦另立一套 `NodeKind`，这个臂立刻变红。
 
+### 8.1 持久化落地：store 路径、写入与迁移规则（PEC-003）
+
+契约只说形状，不说位置；位置与迁移规则在这里定，且只有一处定义
+（`packages/quay/src/semantic/graph-store.ts` 的 `GRAPH_STORE_LAYOUT` / `STORE_MIGRATIONS`，
+本节的数字与路径由 `scripts/analysis/pec-003-005-graph-history.mjs` 的 `pec-003:surface` /
+`pec-003:restart` / `pec-003:corruption` 三个臂**实际跑出来**，不是抄写）。
+
+- **路径**：`<workspaceRoot>/.quay/semantic-graph/graph-store.json`（单文件；`storeFileFor(root)` 是唯一入口，
+  调用方不得自行拼路径）。单文件是为了「一次 `git`/`scp` 搬走整张图」，且写入是**原子**的
+  （先写 `*.tmp-<pid>-<rand>` 再 `rename`）：崩溃只会留下**上一份完整文件**，不会留下「看起来更小的图」。
+- **文件形状**：`{ storeSchemaVersion, contractVersion, graphId, workspaceScope, createdAt, updatedAt,
+  nodes, relations, watermarks, dirty, failures, ingests }`。`nodes`/`relations` 是**以自然键为 key 的 map**
+  （`node.id` / `"<kind>:<from>-><to>"`），所以去重规则就是 key 本身，不存在第二张需要同步的表。
+- **迁移规则**：`storeSchemaVersion` 用 `quay-pec-graph-store/vN`，当前是 `quay-pec-graph-store/v1`。
+  读到一个不是当前版本的 store 时，按 `STORE_MIGRATIONS` 里 `from→to` 的链逐级升级；**链断了就 `unsupported-version`（不是 `absent`、不是空图）**，
+  且拒绝原因里带上传入版本号。`contractVersion` 与 `GRAPH_CONTRACT_VERSION` 不符则 `contract-mismatch` ——
+  两者是**不同的拒绝态**，因为「文件形状变了」与「图词汇变了」需要两种修法。
+  ⚠️ **诚实状态**：v1 是首个形状，`STORE_MIGRATIONS` 当前**是空的**，即本仓库从未在生产上执行过一次迁移。
+  机制由注入的迁移证明可执行（测试与 `pec-003:corruption` 臂各注入一次并断言 `migratedFrom`），
+  那只证明「能跑」，不证明「跑过」。
+- **读不懂 = 未评估**：`readGraphStore` 返回五态 `ok|absent|unreadable|unsupported-version|contract-mismatch`，
+  只有 `ok` 带 store；`snapshotDocument` 对非 `ok` 的 reading 一律返回 `not-evaluated`。损坏的 store
+  **不修、不丢坏行**：每个存量 node/relation 都用契约自己的 `validateGraphNode`/`validateGraphRelation`
+  重判一遍，任何一条不合格 ⇒ 整份 `unreadable`（丢掉坏行后的「较小图」正是本任务要防的假空图）。
+- **增量与脏**：`watermarks[sourceKey]` 记录该源的 `sourceFingerprint`、`sliceHash`、它**贡献**的
+  `nodeIds`/`relationIds`、coverage 范围与未完成项。重复 ingest 幂等由两条独立机制保证：
+  ①指纹相同且无脏 ⇒ `unchanged`（连派生都不做）；②指纹变了但内容相同 ⇒ 按自然键**合并**
+  （证据取并集、`assertedAt` 取最早、`evidenceType` 只升不降）。失败/源缺席/内容不完整
+  只写 `dirty` 与 `failures`，**不动 nodes/relations**，下次可重试。
+- **无外部图数据库**：store 只用 `node:fs` 读写一个 JSON 文件；`pec-003:no-external-backend` 臂按位置
+  扫描 import 与后端标识符（0 命中）。
+
 ## 9. 非法样例
 
 四个样本，每个都会被真实校验器跑一遍并**必须**报出指定错误码。
