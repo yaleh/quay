@@ -3,7 +3,7 @@ id: gap-goal931-pec013-exit-clause-in-scope-carrier
 title: GOAL-931 充分性 insufficient 在「在域 AC 8 条」下复读：退出条件第二分句「PEC-013
   的多项目浏览器验收完成」的唯一载体 AC-1095 是 draft（判据能力 uncertifiable-executed-artifact）⇒ 提
   option (a) 新增 ONE 条在域可承载的 AC，⛔ 不改退出条件、⛔ 不降证据门槛
-status: todo
+status: needs-human
 labels:
   - gap
   - goal-sufficiency
