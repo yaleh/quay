@@ -33,6 +33,8 @@ import {
   goalAcFromEvidenceKey,
   collectGoalAcTasks,
   handlerKindFor,
+  attachDivergenceHandlers,
+  computeDivergences,
 } from '../scripts/meta-driver.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -299,4 +301,76 @@ test('AC1(裸数组名 取假臂): 标题点名 ≥2 条 AC ⇒ 落盘任务不�
   const links = collectGoalAcTasks(root);
   assert.equal(links.evaluated, true);
   assert.equal(links.links.find((l) => l.taskId === id), undefined, '该任务不得出现在 AC→任务链接读数里');
+});
+
+// ── gap-meta-parkedapplies: 静态-none 的 kind 也读【在办】链接 ────────────────────────────────────
+// THE DEFECT THIS PINS: `handlerKindFor` computed the live `todo`/`ready` link set but returned it only
+// for `active-but-failing`; the statically-`none` kinds fell through to `absent` unless a `needs-human`
+// carrier or a draft-GOAL adjudication existed. Measured 2026-12-28: AC-1090/1091/1092 each read
+// `handler.state: absent` ("nobody owns this") while three live carriers with `goal_ac:` on exactly
+// those ACs sat in the store — a reading that invites duplicate repair filings and hides real
+// ownership. The fix reuses the SAME `live` predicate (`status ∈ todo/ready ∧ parked !== true`) — no
+// parallel mechanism.
+//
+// BOTH arms are pinned, so the criterion can take false in BOTH directions:
+//   · a live, unparked carrier ⇒ the handler NAMES it (`taskId`);            (blanket "none" fails)
+//   · no live link, or a body-PARKED carrier, or another AC's carrier ⇒ still unowned (blanket
+//     "worker"/"parked" fails — `absent` must remain reachable for a genuinely orphaned AC).
+test('handlerKindFor(achieved-but-failing): 在办未 PARKED 的载体 ⇒ 具名；无链接/PARKED ⇒ 仍无人认领', () => {
+  const af = (id = 'AC-1090') => ({ id, kind: 'achieved-but-failing', status: 'achieved', verdict: 'fail', reason: 'exit 1' });
+  const on = [{ kind: 'worker', running: true, staleSecs: 5 }];
+  const link = (ac, taskId, status, parked = false) => ({ ac, taskId, status, blockingDeps: [], parked });
+  const routed = (links, id = 'AC-1090') => attachDivergenceHandlers([af(id)], on, links)[0].handler;
+
+  // ① 正臂（Finding 的形态）：ready、带 goal_ac、未 PARKED ⇒ worker/healthy + 具名 taskId。
+  assert.deepEqual(routed([link('AC-1090', 'carrier-live', 'ready')]),
+    { kind: 'worker', state: 'healthy', taskId: 'carrier-live' },
+    '一条 ready 的在办载体正在落地这条 AC 的工作 ⇒ handler ⛔ 不得报「没人管」');
+  // ② todo 同样是在办（flow interval），不是「没人管」。
+  assert.deepEqual(routed([link('AC-1090', 'carrier-todo', 'todo')]),
+    { kind: 'worker', state: 'healthy', taskId: 'carrier-todo' });
+  // ③ 取假臂：无该 AC 的链接 ⇒ 仍 none/absent（「升级」必须由一个读到的正向事实支撑）。
+  assert.deepEqual(routed([link('AC-9999', 'carrier-other', 'ready')]), { kind: 'none', state: 'absent' });
+  assert.deepEqual(routed([]), { kind: 'none', state: 'absent' });
+  // ④ 取假臂：body-PARKED 的载体仍在 ready，但已被派发池排除 ⇒ ⛔ 不得被点名（它不会落地）。
+  assert.deepEqual(routed([link('AC-1090', 'carrier-parked', 'ready', true)]),
+    { kind: 'none', state: 'absent' }, 'body-PARKED 载体不是 dispatcher，⛔ 不得具名');
+  // ⑤ 取假臂：done/superseded 是结束态 ⇒ 不再是在办处理者。
+  assert.deepEqual(routed([link('AC-1090', 'carrier-done', 'done')]), { kind: 'none', state: 'absent' });
+  // ⑥ 同一份读数里有在办载体与 needs-human 载体 ⇒ 在办者优先（与 active-but-failing 同序）。
+  assert.deepEqual(routed([link('AC-1090', 'carrier-park', 'needs-human'), link('AC-1090', 'carrier-live', 'todo')]),
+    { kind: 'worker', state: 'healthy', taskId: 'carrier-live' });
+  // ⑦ `handlerKindFor` 的直接面（AC 判据用的就是它）：taskId 必须被具名。
+  assert.equal(handlerKindFor(af(), [link('AC-1090', 'carrier-live', 'ready')]).taskId, 'carrier-live');
+  assert.equal(handlerKindFor(af('AC-9999'), [link('AC-1090', 'carrier-live', 'ready')]).taskId, null);
+  assert.equal(handlerKindFor(af(), [link('AC-1090', 'carrier-parked', 'ready', true)]).taskId, null);
+  // ⑧ 未提供链接读数（undefined）⇒ 静态映射照旧（旧调用方行为不变）。
+  assert.deepEqual(handlerKindFor(af(), undefined), { kind: 'none', taskId: null });
+});
+
+// 端到端：链接不是手工构造的，而是从真实 `tasks/*.md` 的 `goal_ac` + body `**PARKED**` 读出来的。
+test('collectGoalAcTasks + handler: 真实 ready 载体 ⇒ 具名；真实 body-PARKED 载体 ⇒ 仍 absent', (t) => {
+  const root = mkRoot(t);
+  const write = (name, text) => fs.writeFileSync(path.join(root, 'tasks', name), text, 'utf8');
+  write('t-live.md', '---\nid: t-live\nstatus: ready\ngoal_ac: AC-AF\n---\n## 背景\nordinary carrier\n');
+  write('t-parked.md', '---\nid: t-parked\nstatus: ready\ngoal_ac: AC-PARK\n---\n## 背景\n**PARKED** waiting on an upstream ruling\n');
+  const links = collectGoalAcTasks(root);
+  assert.equal(links.evaluated, true, '任务目录可读 ⇒ evaluated:true');
+  assert.equal(links.links.find((l) => l.taskId === 't-parked').parked, true,
+    '前提：body `**PARKED**` 必须被链接读数看见（否则本测试的取假臂测的是别的东西）');
+  const routed = attachDivergenceHandlers(
+    computeDivergences([
+      { id: 'AC-AF', title: null, goal: 'GOAL-X', status: 'achieved', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+      { id: 'AC-PARK', title: null, goal: 'GOAL-X', status: 'achieved', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+      { id: 'AC-ORPHAN', title: null, goal: 'GOAL-X', status: 'achieved', criterion: 'false', verdict: 'fail', reason: 'exit 1' },
+    ]),
+    [{ kind: 'worker', running: true, staleSecs: 5 }],
+    links.links,
+  );
+  assert.deepEqual(routed[0].handler, { kind: 'worker', state: 'healthy', taskId: 't-live' },
+    '真实 ready 载体必须被 handler 具名（AC-1090/1091/1092 的形态）');
+  assert.deepEqual(routed[1].handler, { kind: 'none', state: 'absent' },
+    'body-PARKED 载体已被派发池排除 ⇒ ⛔ 不得被说成在办 worker');
+  assert.deepEqual(routed[2].handler, { kind: 'none', state: 'absent' },
+    '负控制：真正没有任何载体的 AC 仍必须读成「没人管」（absent 不得变成不可达取值）');
 });

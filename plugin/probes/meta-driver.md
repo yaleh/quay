@@ -108,20 +108,29 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   not a verdict). It is the axis that decides what you output (see HANDLER ROUTING below):
     - `handler.kind` — the driver kind that owns this divergence: `goal` (pass-but-unflipped — the
       goal-driver flips `achieved` automatically), `worker` (no-criterion — the task→worker pipeline,
-      which needs an EXPLICIT trigger), or `none` (achieved-but-failing, active-but-failing,
-      not-evaluated, and achieved-but-superseder-unmet — no mechanism owns them). ⛔ `not-evaluated`
+      which needs an EXPLICIT trigger), or `none` (the STATIC DEFAULT for achieved-but-failing,
+      active-but-failing, not-evaluated, and achieved-but-superseder-unmet — no MECHANISM re-gates
+      them away; ⛔ that is NOT the same claim as "nobody is on it", see the `goalAcTasks`-proven
+      upgrade below). ⛔ `not-evaluated`
       is `none` ON PURPOSE: the goal-driver merely RE-RUNS an unmeasurable criterion every round —
       that is the failing instrument, not a handler for it. Person-territory (raise the deadline /
       repair the invocation / declare the capability). `active-but-failing` is NOT `goal` for the
       same kind of reason, from the other side: the goal-driver flips an AC ONLY when its criterion
       PASSES, so on a failing criterion it structurally does nothing — reporting it `goal/healthy`
       would let you suppress a divergence that is NOT a transient window (that suppression is the
-      290-round silence this kind exists to remove). It is `worker` **only when the `goalAcTasks`
-      reading proves it**: a task carrying `goal_ac: <this AC>` is in a live status (`todo`/`ready`)
+      290-round silence this kind exists to remove). `active-but-failing` is `worker` **only when the
+      `goalAcTasks` reading proves it**: a task carrying `goal_ac: <this AC>` is in a live status
+      (`todo`/`ready`)
       **and is not body-PARKED** (`parked:false` — a line-start `**PARKED**` marker excludes it from
       the dispatch pool while leaving its frontmatter `status` untouched, so a status-only reader
       would call a carrier that will never be dispatched a live worker), i.e. the task→worker
-      pipeline really is on it — `handler.taskId` then names that task. When the linked task is
+      pipeline really is on it — `handler.taskId` then names that task. The SAME proven upgrade
+      applies to the statically-`none` kinds (`achieved-but-failing`, `not-evaluated`,
+      `achieved-but-superseder-unmet`): such a live, unparked `goal_ac` carrier is the task→worker
+      pipeline landing the work that makes the criterion pass (or that lands the superseder), so
+      those kinds also read `handler.kind: worker` + `handler.taskId` — `kind: none` there means
+      "no mechanism re-gates it", ⛔ never "nobody is on it" (gap-meta-parkedapplies). When the
+      linked task is
       `needs-human` instead, the handler is a PERSON and `handler.state` is `parked`, with
       `handler.carrier` naming that task (⛔ this is NOT `absent`: "nobody owns this AC" and "an
       adjudication is waiting on a named task" are opposite dispositions). A GOAL-LEVEL adjudication
@@ -129,14 +138,15 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
       IS that goal (`handler.carrier` then names `{draftGoalId, subjectGoal}`), for this kind and for
       the kinds that are statically `none` (`achieved-but-failing`, `not-evaluated`,
       `achieved-but-superseder-unmet`); ⛔ it does NOT reroute `pass-but-unflipped` (the goal-driver
-      still flips a passing criterion) or `no-criterion` (a task must still be filed). With no linked
+      still flips a passing criterion) or `no-criterion` (a task must still be filed). With no live linked
       task and no such adjudication
       (none declares this AC, or the linked one is `done`/`superseded`, or it is body-PARKED), it
       stays `none` — the real escapes are landing the work that makes the
       criterion pass, or a PERSON re-scoping / retiring the AC (for a PARKED carrier: unparking it). ⛔
       `achieved-but-superseder-unmet` is `none` for the same
       kind of reason: re-gating the superseder does not LAND it — the goal-driver cannot do that.
-      Two real handlers only: the worker/fan-in pipeline landing the superseder's own task, or a
+      The two real handlers are the worker/fan-in pipeline landing the superseder's own task
+      (exactly what a live `goal_ac` link on the superseder names), or a
       person retiring the old AC. Do not read `handler.kind: none` as "nobody cares".
     - `handler.state` — one of: `healthy` (the handler is present AND running), `stalled` (present
       but NOT running — driver process dead / carrier stale), `absent` (no such handler exists),
@@ -168,13 +178,14 @@ your output and treat that dimension as unreadable, ⛔ do NOT fabricate a readi
   may legitimately be empty (= "checked, no task declares any AC"); `evaluated:false` + `cause` means
   the task store could NOT be read — in that case no conclusion about ownership may be drawn from a
   *missing* row, because absence of a reading is not evidence of absence. This reading is what makes
-  `active-but-failing`'s `handler.kind` decidable: a linked task in `todo`/`ready` with
+  `active-but-failing`'s `handler.kind` decidable — and, since gap-meta-parkedapplies, the
+  statically-`none` kinds' as well: a linked task in `todo`/`ready` with
   `parked:false` ⇒ `worker`; a linked task in `needs-human` ⇒ `handler.state: parked` +
   `handler.carrier` naming it (the handler is a PERSON — ⛔ not `absent` and ⛔ not `worker`); a
   linked task in `done`/`superseded`, or `parked:true`
   (a parking marker does NOT change `status`, but it does keep the carrier out of the dispatch pool,
-  so it will not land work), or no link at all ⇒ `none`/`absent`; an unreadable link
-  store ⇒ `handler.state: unreadable` (⛔ never `absent`). `blockingDeps` is the answer to "why is a
+  so it will not land work), or no link at all ⇒ `none`/`absent`; for `active-but-failing`, an
+  unreadable link store ⇒ `handler.state: unreadable` (⛔ never `absent`). `blockingDeps` is the answer to "why is a
   goal-linked carrier still sitting in `todo`/`ready`?" — a non-empty list NAMES the unmet
   prerequisite(s), so never write "cannot determine why it was not selected" when this list is
   non-empty; an EMPTY list on a stuck carrier means dependencies are NOT the reason and the cause lies
