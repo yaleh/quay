@@ -1,7 +1,7 @@
 ---
 id: AC-1094
 title: PEC 语义上下文注入与 residual 决策提案必须显式确认且保留执行反馈
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-931
 criterion: node scripts/analysis/pec-011-012-agent-decision.mjs --check
@@ -19,6 +19,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T17:40:13.194Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"

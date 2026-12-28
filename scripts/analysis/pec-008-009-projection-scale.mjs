@@ -35,7 +35,11 @@
 //                           `describeGraphProjection()` (not restated here).
 //   no-redeclaration   AC4  the graph vocabulary is IMPORTED from PEC-002 (PEC-002's own scanner,
 //                           reused) and the import direction is one-way: PEC-003..007 never import
-//                           the projection (no cycle, no second source of truth).
+//                           the projection (no cycle, no second source of truth). Every required
+//                           module is judged on its RESOLVED target (import-graph-check's
+//                           resolver), never on a specifier spelling, so a legal file move cannot
+//                           turn this arm red; a target the resolver cannot see is `target-missing`,
+//                           its OWN value (AC-1096 — 硬规则 3b).
 //   four-views         AC1  all four views answer `ok` over ONE real-shaped store, through the
 //                           PEC-003..007 modules, with their own rows.
 //   identity           AC2  a record carries the SAME store id in every view: every theme's
@@ -63,7 +67,9 @@
 //                           runs are byte-identical; `authority.writes` is empty behaviourally.
 //   serve-reader       AC4  the EXISTING report API/UI contract is unchanged (pinned exports, pinned
 //                           route literals, the display window still `report.frozenAt`), and the new
-//                           read-only endpoints answer from the same `projectView`.
+//                           read-only endpoints answer from the same `projectView`. The reader
+//                           direction (report-ui imports the projection) is judged on the RESOLVED
+//                           target, with `target-missing` as its own value (AC-1096).
 //   doc                DoD  the module HEADER carries the version, the four views, the CLI entry and
 //                           the time-basis rule; the predicate bites when the rule is removed.
 //   self-bite          —   the predicates above must go RED on mutated inputs.
@@ -83,6 +89,11 @@ import * as C from "../../packages/quay/src/semantic/graph/claim-residual.ts";
 import * as T from "../../packages/quay/src/semantic/graph/theme-identity.ts";
 import * as P from "../../packages/quay/src/semantic/graph/graph-projection.ts";
 import { findFieldRedefinitions } from "./pec-002-graph-contract.mjs";
+// The repo's own import instrument — `extractImports` is position-anchored (a commented-out import
+// is not an edge) and `resolveSpecifier` maps a relative specifier to a real node. Reused instead of
+// a hand-rolled `line.includes(...)` literal: the defect AC-1096 repairs was exactly such a literal,
+// and any hand-rolled replacement recovers the same class of bug one layout move later.
+import { extractImports, gitLsFiles, resolveSpecifier } from "../../plugin/scripts/import-graph-check.ts";
 import * as B from "./pec-009-scale-bench.mjs";
 import { THEME_REPORT_FIXTURE, THEME_REPORT_RUN_ID, themeReportFixture } from "./pec-003-005-graph-history.mjs";
 import { CLAIM_REPORT_FIXTURE, CLAIM_REPORT_FIXTURE_RUN_ID } from "./pec-006-007-residual-decision.mjs";
@@ -92,8 +103,8 @@ export const REPO_ROOT = path.resolve(HERE, "..", "..");
 
 export const STATE = Object.freeze({ PASS: "pass", FAIL: "fail", NOT_EVALUATED: "not-evaluated" });
 
-const PROJECTION_REL = "packages/quay/src/semantic/graph/graph-projection.ts";
-const REPORT_UI_REL = "packages/quay/src/serve/report-ui.ts";
+export const PROJECTION_REL = "packages/quay/src/semantic/graph/graph-projection.ts";
+export const REPORT_UI_REL = "packages/quay/src/serve/report-ui.ts";
 const REPORT_ROUTES_REL = "packages/quay/src/serve/report-routes.ts";
 const SEMANTIC_RELS = [
   "packages/quay/src/semantic/graph/graph-store.ts",
@@ -102,6 +113,18 @@ const SEMANTIC_RELS = [
   "packages/quay/src/semantic/graph/claim-residual.ts",
   "packages/quay/src/semantic/graph/status-assessment.ts",
 ];
+
+/**
+ * The ONE point where this checker couples to code LAYOUT. Commit 4fafa8377 moved the graph contract
+ * to `semantic/graph/contract/` and updated every real import, but the arm below still asserted the
+ * pre-move specifier `./graph-contract.ts` — so a legal move made the arm report "the projection does
+ * not import the contract" while it did. A move must update THIS line and nothing else; if it does
+ * not, the arm reports `target-missing` (its own value) instead of a module violation.
+ */
+export const PROJECTION_CONTRACT_REL = "packages/quay/src/semantic/graph/contract/graph-contract.ts";
+/** Every module the projection must IMPORT rather than re-derive, named by its RESOLVED
+ *  repo-relative target — never by the specifier's spelling (see judgeResolvedImport). */
+export const PROJECTION_REQUIRED_TARGETS = [PROJECTION_CONTRACT_REL, ...SEMANTIC_RELS];
 
 const H = (ch) => `sha256:${String(ch).repeat(64)}`;
 const REAL_TASK_IDS = ["PEC-001", "PEC-002", "PEC-003", "PEC-004", "PEC-005", "PEC-006", "PEC-007", "PEC-008"];
@@ -432,6 +455,123 @@ const pass = (detail) => ({ state: STATE.PASS, detail });
 const fail = (detail) => ({ state: STATE.FAIL, detail });
 const notEvaluated = (detail, blocking = false) => ({ state: STATE.NOT_EVALUATED, detail, blocking });
 
+// ── RESOLVED-TARGET JUDGMENT (AC-1096) ──────────────────────────────────────────────────────
+//
+// 「module A imports module B」 must be judged on the node the specifier RESOLVES to, never on the
+// specifier's spelling. The specifier is a pointer; the target is the fact. Judging the pointer made
+// a legal file move (4fafa8377) print a module violation that did not exist — the reading had stopped
+// reflecting the actual, and the reader had no way to tell that from "the layer really imports nothing"
+// (硬规则 4b / 4c).
+
+/**
+ * Resolve a module's relative import edges to repo-relative node ids. Only relative specifiers can
+ * name a repo node (`resolveSpecifier` returns null for `node:`/bare imports, which is not a verdict
+ * about the module). `extractImports` reads statement POSITION: a specifier written inside a comment
+ * or a string is not an edge (硬规则 2).
+ */
+export function resolvedRelativeEdges({ source, fromRel, nodes }) {
+  const nodeSet = nodes instanceof Set ? nodes : new Set(nodes ?? []);
+  return extractImports(source)
+    .map((entry) => ({ spec: entry.spec, line: entry.line, kind: entry.kind, target: resolveSpecifier(fromRel, entry.spec, nodeSet) }))
+    .filter((entry) => entry.target !== null);
+}
+
+/**
+ * THREE values, because the accident this repair exists for was one value standing for two facts
+ * (硬规则 3b):
+ *   pass   (`resolved-import`)  an import edge RESOLVES to the target module
+ *   fail   (`no-import`)        no edge resolves to it — the module really does not import the target
+ *   fail   (`target-missing`)   the target is absent from the node set / disk: the checker's CONSTANT
+ *                               and the code LAYOUT disagree. Never printed in the shape of
+ *                               `no-import`: that blames the module for the checker's own stale path.
+ * The two failure values are separately named in `value` AND distinguishable in `detail`, so a caller
+ * never has to re-derive which one it got.
+ */
+export function judgeResolvedImport({ edges, fromRel, targetRel, targetExists = true, consequence = "it would be re-deriving that layer" }) {
+  const expected = path.join(REPO_ROOT, targetRel);
+  // The checker-side fact is decided FIRST and independently of the edges: if the constant names a
+  // module the layout no longer has, the reading must say so even when some edge happens to resolve
+  // (a contradiction is still "the constant is stale"), never silently pass.
+  if (!targetExists) {
+    return {
+      state: STATE.FAIL,
+      value: "target-missing",
+      detail: `target-missing: ${targetRel} is not present (expected at ${expected}) — the checker's target constant and the code layout disagree; this is NOT "${fromRel} does not import it"`,
+    };
+  }
+  const hits = edges.filter((edge) => edge.target === targetRel);
+  if (hits.length === 0) {
+    const seen = edges.length === 0 ? "none" : edges.map((edge) => `${edge.spec}@L${edge.line}→${edge.target}`).join(", ");
+    return {
+      state: STATE.FAIL,
+      value: "no-import",
+      detail: `${fromRel} has no import edge that RESOLVES to ${targetRel} (relative imports seen: ${seen}) — ${consequence}`,
+    };
+  }
+  return {
+    state: STATE.PASS,
+    value: "resolved-import",
+    detail: `${fromRel} → ${targetRel} via ${hits.map((edge) => `${edge.spec}@L${edge.line} (${edge.kind})`).join(", ")} — matched on the resolved target, not the spelling`,
+  };
+}
+
+/** The node set for resolution, or a NOT-EVALUATED reading when the modules cannot be enumerated:
+ *  with no node set every specifier resolves to null and the arms would report "does not import" for
+ *  every module — a false red of exactly the kind this file is being repaired for. */
+function resolveNodes() {
+  try {
+    return { nodes: new Set(gitLsFiles(REPO_ROOT)) };
+  } catch (err) {
+    return { unevaluated: notEvaluated(`cannot enumerate repo modules (${err && err.message}) — the import targets could not be resolved, so this arm did not look`) };
+  }
+}
+
+function targetPresent(targetRel) {
+  return fs.existsSync(path.join(REPO_ROOT, targetRel));
+}
+
+/** The reader direction (AC4): report-ui must IMPORT the projection API. Judged on the resolved
+ *  target for the same reason as the projection's imports — the arm used to spell
+ *  `from "../semantic/graph-projection.ts"` and went red when the module moved into `graph/`. */
+export function judgeReaderDirection({ source, nodes, fromRel = REPORT_UI_REL, targetRel = PROJECTION_REL, targetExists = true }) {
+  return judgeResolvedImport({
+    edges: resolvedRelativeEdges({ source, fromRel, nodes }),
+    fromRel,
+    targetRel,
+    targetExists,
+    consequence: "the report surface must read the projection API, not a second reader",
+  });
+}
+
+/**
+ * Arm `pec-008:no-redeclaration`'s import predicate, as its OWN function so a test drives exactly
+ * what the arm runs (a re-implementation in the test would prove nothing about the arm).
+ * Every required module must be reachable through an import edge that RESOLVES to it; a required
+ * module the checker's constant cannot see is reported as `target-missing`, never as "does not
+ * import". `targetExists` is injectable for the same reason the reading is: the test must be able to
+ * drive the "constant and layout disagree" direction without deleting a file from the tree.
+ */
+export function judgeProjectionImports({ source, nodes, targetExists = (targetRel) => targetPresent(targetRel) && (nodes instanceof Set ? nodes : new Set(nodes ?? [])).has(targetRel) }) {
+  const nodeSet = nodes instanceof Set ? nodes : new Set(nodes ?? []);
+  const edges = resolvedRelativeEdges({ source, fromRel: PROJECTION_REL, nodes: nodeSet });
+  const problems = [];
+  const imported = [];
+  const targetMissing = [];
+  for (const targetRel of PROJECTION_REQUIRED_TARGETS) {
+    // One judgment per required module, always — the target's presence is checked before its edges,
+    // so a stale constant can never be masked by another module's healthy edge.
+    const judged = judgeResolvedImport({ edges, fromRel: PROJECTION_REL, targetRel, targetExists: targetExists(targetRel) });
+    if (judged.state === STATE.PASS) {
+      const hits = edges.filter((edge) => edge.target === targetRel);
+      imported.push(`${targetRel} via ${hits.map((edge) => `${edge.spec}@L${edge.line}`).join("+")}`);
+      continue;
+    }
+    problems.push(judged.detail);
+    if (judged.value === "target-missing") targetMissing.push(targetRel);
+  }
+  return { problems, imported, targetMissing, edges };
+}
+
 // ── ARMS: surface / reuse / views ───────────────────────────────────────────────────────────
 
 function armSurface() {
@@ -486,26 +626,30 @@ function armNoRedeclaration() {
   if (mine.length > 0) problems.push(`the projection restates the graph vocabulary: ${mine.map((f) => `${f.kind}:${f.detail}`).join(", ")}`);
 
   const source = fs.readFileSync(path.join(REPO_ROOT, PROJECTION_REL), "utf8");
-  const importLines = source.split(/\r?\n/).filter((line) => /^\s*import\s/.test(line));
-  for (const required of ["./graph-contract.ts", "./graph-store.ts", "./history-query.ts", "./theme-identity.ts", "./claim-residual.ts", "./status-assessment.ts"]) {
-    if (!importLines.some((line) => line.includes(required))) problems.push(`the projection does not import ${required} — it would be re-deriving that layer`);
-  }
-  // One-way dependency: none of PEC-003..007 imports the projection (that would be a cycle).
+  // The judgment is on the RESOLVED target (see the RESOLVED-TARGET JUDGMENT section): a required
+  // module is imported when SOME import edge of the projection resolves to that module's node — not
+  // when some line happens to contain a specifier string. A target that is absent from the layout is
+  // `target-missing`, its own value; if the modules cannot be enumerated at all, the arm says so
+  // instead of reporting six false "does not import"s.
+  const resolved = resolveNodes();
+  if (resolved.unevaluated) return resolved.unevaluated;
+  const judged = judgeProjectionImports({ source, nodes: resolved.nodes });
+  problems.push(...judged.problems);
+  // One-way dependency: none of PEC-003..007 imports the projection (that would be a cycle). Same
+  // rule as above — the other module's edge must RESOLVE to the projection, not merely spell it.
   for (const rel of SEMANTIC_RELS) {
     const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-    const importsProjection = text
-      .split(/\r?\n/)
-      .filter((line) => /^\s*import\s/.test(line))
-      .some((line) => line.includes("graph-projection"));
+    const importsProjection = resolvedRelativeEdges({ source: text, fromRel: rel, nodes: resolved.nodes }).some((edge) => edge.target === PROJECTION_REL);
     if (importsProjection) problems.push(`${rel} imports graph-projection — the projection is a CONSUMER, never a dependency`);
   }
   // No external graph database, by import position (comments mentioning it are not imports).
+  const importLines = source.split(/\r?\n/).filter((line) => /^\s*import\s/.test(line));
   for (const line of importLines) {
     if (/from\s+"(neo4j|arangojs|gremlin|dgraph|@aws-sdk\/client-neptune)/.test(line)) problems.push(`the projection imports an external graph database: ${line.trim()}`);
   }
   return problems.length === 0
-    ? pass(`redefinitions=${findings.length} (none in the projection); imports the five PEC modules; none of them imports it; no external graph database`)
-    : fail(problems.join("; "));
+    ? pass(`redefinitions=${findings.length} (none in the projection); imports ${PROJECTION_REQUIRED_TARGETS.length} modules on the RESOLVED target (${judged.imported.join(", ")}; contract target ${PROJECTION_CONTRACT_REL}); none of them imports it; no external graph database`)
+    : fail(`${judged.targetMissing.length > 0 ? `target-missing:${judged.targetMissing.length} ` : ""}${problems.join("; ")}`);
 }
 
 function armFourViews() {
@@ -1041,8 +1185,18 @@ async function armServeReader() {
   for (const routePath of existingPaths) if (!routeSource.includes(`"${routePath}"`)) problems.push(`report-routes no longer dispatches ${routePath}`);
   for (const added of ["/reports/api/projection", "/reports/graph-projection"]) if (!routeSource.includes(`"${added}"`)) problems.push(`the projection route ${added} is not dispatched`);
   // The reader direction: report-ui imports the projection; the projection never imports either.
+  // Judged on the RESOLVED target (AC-1096): the previous regex pinned the pre-move specifier
+  // `../semantic/graph-projection.ts` and reported "report-ui does not read the projection API" after
+  // 4fafa8377 moved the module into `semantic/graph/` — a stale red in the shape of a code defect.
+  const resolved = resolveNodes();
+  if (resolved.unevaluated) return resolved.unevaluated;
   const uiSource = fs.readFileSync(path.join(REPO_ROOT, REPORT_UI_REL), "utf8");
-  if (!/from\s+"\.\.\/semantic\/graph-projection\.ts"/.test(uiSource)) problems.push("report-ui does not read the projection API");
+  const reader = judgeReaderDirection({
+    source: uiSource,
+    nodes: resolved.nodes,
+    targetExists: targetPresent(REPORT_UI_REL) && targetPresent(PROJECTION_REL) && resolved.nodes.has(PROJECTION_REL),
+  });
+  if (reader.state !== STATE.PASS) problems.push(reader.detail);
   // (3) BEHAVIOUR: the new route answers from the SAME projectView over the served workspace.
   const fixture = buildProjectionFixtureStore({ label: "serve" });
   writeIdentityLedger(fixture.root, S.readGraphStore(fixture.root).store);
@@ -1096,7 +1250,7 @@ async function armServeReader() {
     problems.push("the refused projection body is not JSON");
   }
   return problems.length === 0
-    ? pass(`report-ui exports intact (${existingExports.length}); parseDisplayWindow still report.frozenAt; ${existingPaths.length} existing routes still dispatched; /reports/api/projection answered ${document ? document.page.total : "?"} relation row(s) from projectView; HTML page markers present; refused ⇒ 400 + code`)
+    ? pass(`report-ui exports intact (${existingExports.length}); parseDisplayWindow still report.frozenAt; ${existingPaths.length} existing routes still dispatched; ${reader.detail}; /reports/api/projection answered ${document ? document.page.total : "?"} relation row(s) from projectView; HTML page markers present; refused ⇒ 400 + code`)
     : fail(problems.join("; "));
 }
 
