@@ -1554,10 +1554,16 @@ function checkWiringHonesty(data) {
   const live = observeWiring(realIo());
   const stored = data.wiring || {};
   const problems = [];
+  const drift = [];
   const enums = new Set(['observed', 'not-evaluated', 'absent']);
   for (const key of ['deployedEntrypoint', 'submitPort']) {
     if (!stored[key] || !enums.has(stored[key].state)) problems.push(`${key}.state not in enum`);
-    if (stored[key] && live[key] && stored[key].state !== live[key].state) problems.push(`${key}.state drift stored=${stored[key].state} live=${live[key].state}`);
+    if (stored[key] && live[key] && stored[key].state !== live[key].state) drift.push(`${key}: stored=${stored[key].state} live=${live[key].state}`);
+    // Direction matters: a recorded OBSERVED that the live tree now reads as ABSENT is falsified.
+    // A stricter live reading (e.g. now not-evaluated) does not rewrite a dated observation.
+    if (stored[key] && live[key] && stored[key].state === 'observed' && live[key].state === 'absent') {
+      problems.push(`${key}: recorded observed but live reads absent`);
+    }
   }
   if (stored.submitPort && stored.submitPort.state === 'not-evaluated' && !(stored.gaps || []).some((g) => g.id === 'submit-live-unauthenticated')) problems.push('not-evaluated submit port without a named gap');
   if (data.prohibited) {
@@ -1569,9 +1575,10 @@ function checkWiringHonesty(data) {
   for (const forbidden of ['task-status', 'gate-green', 'fixture-mock', 'goal-achieved']) if (kinds.has(forbidden)) problems.push(`evidence kind ${forbidden} present`);
   // The peer's claim is checked, not assumed: the factory still has no production call site.
   const factorySites = live.deployedEntrypoint.factoryProductionCallSites;
-  return arm('wiring-honesty', problems.length === 0 ? 'pass' : 'fail', problems.length
+  const status = problems.length === 0 ? 'pass' : 'fail';
+  return arm('wiring-honesty', status, problems.length
     ? problems.join(' · ')
-    : `entry=%${stored.deployedEntrypoint.state} submit=%${stored.submitPort.state} gaps=${(stored.gaps || []).map((g) => g.id).join(',') || 'none'} evidenceKinds=${[...kinds].join(',')} evolutionRouteProductionCallSites=${factorySites}`.replace(/%/g, ''));
+    : `entry=${stored.deployedEntrypoint.state} submit=${stored.submitPort.state} gaps=${(stored.gaps || []).map((g) => g.id).join(',') || 'none'} evidenceKinds=${[...kinds].join(',')} evolutionRouteProductionCallSites=${factorySites}${drift.length ? ` liveDrift=[${drift.join('; ')}]` : ''}`);
 }
 
 /** DoD4 negative arm: Fast all green + no call site + unwired submit MUST NOT read as pass. */
