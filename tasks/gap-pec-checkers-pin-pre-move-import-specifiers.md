@@ -1,7 +1,8 @@
 ---
 id: gap-pec-checkers-pin-pre-move-import-specifiers
-title: PEC 判据把重构前的相对 import 字面量钉死（graph/contract/ 搬迁后 3 份判据 5 臂转红，含
-  AC-1091）——改为解析后比对目标路径
+title: AC-1091 判据假红：pec-006:no-redeclaration 钉住搬迁前的 `./graph-contract.ts`
+  字面量（4fafa8377 后模块实为 ./contract/graph-contract.ts）——改为解析后比对目标路径 + 补执行判据的测试；同病根另
+  4 臂的责任见任务体
 status: todo
 labels:
   - gap
