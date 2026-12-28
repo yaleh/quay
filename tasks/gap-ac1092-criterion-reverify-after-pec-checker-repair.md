@@ -2,7 +2,7 @@
 id: gap-ac1092-criterion-reverify-after-pec-checker-repair
 title: AC-1092 判据复验与留痕：两条红臂的修复由在飞任务
   gap-pec-checkers-pin-pre-move-import-specifiers 承担（⛔ 本任务不重复修判据）
-status: todo
+status: ready
 labels:
   - gap
   - defect
