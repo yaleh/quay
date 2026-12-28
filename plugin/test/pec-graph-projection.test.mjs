@@ -34,6 +34,9 @@
 //          existing exports and route literals — this file only judges the reader's words)
 //   DoD 1 (this file) + DoD 2 (real-slice readings live in the checker's `pec-008:live-sample`)
 //   Plan 3 (pagination / incremental cursor) → "the cursor walks the view exactly once"
+//   §9 judges a later change, not a PEC-008 AC: gap-theme-projection-quadratic-themescope-relations-scan
+//        → "the themes view's per-row scope is exactly what the row-by-row scan returned" (the themes
+//          view is O(themes × relations) no more; the reference is the PRE-FIX scan, kept verbatim)
 //
 // Run: scripts/test.sh plugin/test/pec-graph-projection.test.mjs
 
