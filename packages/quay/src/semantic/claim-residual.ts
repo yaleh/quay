@@ -1157,8 +1157,69 @@ export function readClaimLayer(store: GraphStoreFile): ClaimLayerReading {
   };
 }
 
+// ── RESIDUAL CLOSURE: read out, never written by a reader ──────────────────────────────────
+
+/** A residual as a READER sees it: its closure state, its own evidence, and nothing it could be
+ *  turned into. PEC-007's assessment consumes exactly this — which is why it is a separate type and
+ *  not just `GraphNode`: a node carries writers' fields (`id`/`kind`/`temporal`), and handing those to
+ *  an assessor invites it to "just fix one". */
+export interface ResidualReading {
+  residualId: string;
+  /** `unknown` when the node's `attrs.status` is absent or is not one of `RESIDUAL_STATES` — a
+   *  residual whose closure state cannot be read is NOT closed and is NOT open; it is unreadable, and
+   *  the difference matters to anyone deciding whether a goal may be called accepted. */
+  state: ResidualState | "unknown";
+  description: string;
+  category: string | null;
+  evidenceRefs: EvidenceRef[];
+}
+
+/**
+ * Normalise a raw closure word into the closed vocabulary. A word outside `RESIDUAL_STATES` is
+ * `unknown` — never `candidate` (which would invent an open gap) and never `closed`.
+ */
+export function residualStateOf(value: unknown): ResidualState | "unknown" {
+  return typeof value === "string" && (RESIDUAL_STATES as readonly string[]).includes(value) ? (value as ResidualState) : "unknown";
+}
+
+/**
+ * Which of the three closure buckets a residual state falls in — the ONE place that decides what
+ * "closed" means. `unknown` gets its own bucket because collapsing it into `open` would report a
+ * fabricated gap, and collapsing it into `closed` would report a fabrication of the dangerous kind
+ * (硬规则 3b: "could not read" must not share an output with "passed").
+ *
+ * A word outside `RESIDUAL_STATES` is `unknown`, NOT `open`: an unreadable state is not a member of
+ * the open set either, and treating every unrecognised word as "open" would let a typo in a producer
+ * become a fabricated gap (硬规则 3: enumerate, do not boolean).
+ */
+export function residualClosureOf(state: ResidualState | "unknown" | unknown): "open" | "closed" | "unknown" {
+  const normalised = residualStateOf(state);
+  if (normalised === "closed") return "closed";
+  if (normalised === "unknown") return "unknown";
+  return "open";
+}
+
+/** Read every residual node out of a store, in a stable (id-sorted) order so two runs over the same
+ *  store produce byte-identical assessments. Read-only: it takes `GraphStoreFile` and returns plain
+ *  data. */
+export function residualReadings(store: GraphStoreFile): ResidualReading[] {
+  const readings: ResidualReading[] = [];
+  for (const node of Object.values((store && store.nodes) || {})) {
+    if (nodeClassOf(node.id) !== "residual") continue;
+    const attrs = isPlainObject(node.attrs) ? node.attrs : {};
+    readings.push({
+      residualId: node.id,
+      state: residualStateOf(attrs.status),
+      description: typeof attrs.description === "string" && attrs.description !== "" ? attrs.description : String(node.label ?? ""),
+      category: typeof attrs.category === "string" && attrs.category !== "" ? attrs.category : null,
+      evidenceRefs: Array.isArray(node.evidenceRefs) ? node.evidenceRefs : [],
+    });
+  }
+  return readings.sort((left, right) => left.residualId.localeCompare(right.residualId));
+}
+
 /** The layer's own vocabulary, as data — the checker compares it against the CONTRACT's lists
- *  instead of restating them in prose (a subset relation, so the claim layer can never mint a
+ *  instead of restating it in prose (a subset relation, so the claim layer can never mint a
  *  relation kind the store would reject at write time). */
 export function describeClaimLayer(): {
   version: string;

@@ -9,15 +9,19 @@
 //
 // ── THE SEGMENTS ────────────────────────────────────────────────────────────────────────────────
 //   pec-006  the claim/residual layer (`packages/quay/src/semantic/claim-residual.ts`).
-//   pec-007  NOT-EVALUATED until `status-assessment.ts` lands; that task registers its arms here.
+//   pec-007  the status assessment ON TOP of it (`packages/quay/src/semantic/status-assessment.ts`):
+//            done / accepted / open / blocked / unknown, both polarities kept, conflict as its own
+//            value, and the ClaudeCodeUI "done but the user is still unsatisfied" regression.
 //
 // ── EXIT CODES (stated, because "not evaluated" must not look like "passed" — 硬规则 3b) ────────
 //   0  every blocking arm passed
 //   1  at least one arm FAILED
 //   3  no arm failed, but at least one blocking arm could not be evaluated (e.g. the real
 //      plantuml-js report is absent on this host). 3 is NOT a pass: it says the judge could not look.
-//      A NOT-REGISTERED segment (pec-007 today) is non-blocking on purpose: it reports
-//      not-evaluated without turning this task's verdict into "could not look".
+//      Arms that consume a host-specific checkout (the ClaudeCodeUI regression, the plantuml-js
+//      report) declare `blocking: false` when that carrier is absent: they then report
+//      not-evaluated WITHOUT turning the whole verdict into "could not look" — the same shape
+//      pec-006's live-sample arm already uses.
 //
 // ── WHAT EACH ARM IS FOR (each one names the AC/DoD clause it mechanizes) ──────────────────────
 //   surface           AC2  the four classes and the edge vocabulary exist, are IMPORTED from the
@@ -42,7 +46,34 @@
 //   live-sample       DoD  the REAL plantuml-js report + a REAL quay task file, ingested, with the
 //                          claim/evidence/residual/goal readings printed.
 //
-// Run: node scripts/analysis/pec-006-007-residual-decision.mjs --check [--segment pec-006]
+//   ── pec-007 (the assessment layer) ──
+//   vocabulary        AC2  six terminal states of which one is the CONFLICT (not a dimension), the
+//                          five dimensions, the polarity/source sets, an EXHAUSTIVE stance→polarity
+//                          table over the claim layer's edge kinds, and a fixed output key set.
+//   done-not-accepted AC2  `done` is read from the board; `accepted` needs an explicit act with
+//                          re-readable evidence AND an evaluated negative side. done≠accepted, and
+//                          the accepted path is exercised (so "never accepted" cannot pass).
+//   both-polarities   AC2  supporting / opposing / neutral come out of ONE input with their refs,
+//                          and an `undetermined` stance never lands in `supporting`.
+//   unknown           AC2  the fifth word is reachable and is NOT a synonym for done or open: no
+//                          reading, an unreadable status word, an uncited acceptance, an unevaluated
+//                          claim layer, an unreadable residual state — each reads `not-evaluated`.
+//   conflict          AC2  done ∧ open evidence = `done_with_open_evidence`, with done=yes AND
+//                          accepted=no in the same object; both halves are load-bearing (dropping
+//                          either side leaves the conflict).
+//   read-only         AC3  frozen input unchanged, residual states copied through (none invented as
+//                          closed), two runs byte-identical, output JSON-round-trippable with exactly
+//                          the declared keys and no writable field.
+//   doc               DoD  the module HEADER itself carries the vocabulary and the NOT-AUTO-CLOSE
+//                          constraint — the doc is an artifact the checker reads, not prose.
+//   claudecodeui      AC4  the REAL ClaudeCodeUI regression: the done task's `status: done` line,
+//                          the AC-omission line (`不改默认 filter…`), and the dissatisfaction line
+//                          are re-read from the checkout, hashed, validated, and assessed →
+//                          `done_with_open_evidence` linked to the original requirement.
+//   live-residuals    DoD  the REAL plantuml-js report's 11 open items read as 11 OPEN residuals
+//                          (not 0, not closed) through the real store, with a real goal assessed.
+//
+// Run: node scripts/analysis/pec-006-007-residual-decision.mjs --check [--segment pec-006|pec-007]
 
 import fs from "node:fs";
 import os from "node:os";
@@ -52,6 +83,7 @@ import { fileURLToPath } from "node:url";
 import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
 import * as S from "../../packages/quay/src/semantic/graph-store.ts";
 import * as C from "../../packages/quay/src/semantic/claim-residual.ts";
+import * as A from "../../packages/quay/src/semantic/status-assessment.ts";
 import { findFieldRedefinitions } from "./pec-002-graph-contract.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -750,6 +782,641 @@ function armLiveSample() {
     : { state: STATE.FAIL, detail: problems.join("; ") };
 }
 
+// ── PEC-007 FIXTURES: the assessment layer + the ClaudeCodeUI regression ──────────────────
+
+const STATUS_ASSESSMENT_REL = "packages/quay/src/semantic/status-assessment.ts";
+const CCUI_ROOT_DEFAULT = process.env.CLAUDECODEUI_ROOT || "/home/yale/work/claudecodeui";
+const CCUI_DONE_TASK = "architecture-empty-state-scope-causes";
+const CCUI_FIX_TASK = "gap-architecture-session-first-default";
+
+/**
+ * The regression that motivated PEC-007, as ANCHORS into the real ClaudeCodeUI checkout rather than
+ * as a rewritten story. Each anchor is `{file, section, phrase}`: the phrase must still occur in the
+ * file, on a line inside the named section, and the line is hashed into a `task-section` evidence ref
+ * whose locator is re-read and re-hashed before the assessment runs. A rewritten paraphrase would
+ * pass forever; an anchor that can no longer be found FAILS, because the carrier moved and the
+ * fixture is stale (the same discipline as pec-001's "exists in ClaudeCodeUI but the audit does not
+ * claim it" check).
+ *
+ * The shape being pinned:
+ *   original requirement  "首次进入 Architecture tab 即画出节点，无需点击"   → the fix task's DoD
+ *   done board fact       "status: done"                                  → the earlier task's frontmatter
+ *   AC omission           "不改默认 filter（functions 仍默认关闭）"          → its own §非目标 line
+ *   user dissatisfaction  "所以用户仍要先按一个按钮才看得到图"                 → the fix task's Proposal
+ */
+export const CLAUDE_CODE_UI_REGRESSION = Object.freeze({
+  scenario: "ClaudeCodeUI: a task reaches status=done with every AC ticked, the user is still unsatisfied, and the reason is that the ACs never covered the requirement",
+  defaultRoot: CCUI_ROOT_DEFAULT,
+  doneTaskId: CCUI_DONE_TASK,
+  fixTaskId: CCUI_FIX_TASK,
+  anchors: Object.freeze({
+    requirement: Object.freeze([
+      Object.freeze({ file: `tasks/${CCUI_FIX_TASK}.md`, section: "frontmatter", phrase: "函数-only 会话首开不空白", role: "the original requirement, in the user's words" }),
+      Object.freeze({ file: `tasks/${CCUI_FIX_TASK}.md`, section: "DoD", phrase: "首次进入 Architecture tab 即画出节点，无需点击", role: "the same requirement as an observable condition" }),
+    ]),
+    status: Object.freeze([Object.freeze({ file: `tasks/${CCUI_DONE_TASK}.md`, section: "frontmatter", phrase: "status: done", role: "the board fact that says done" })]),
+    dissatisfaction: Object.freeze([Object.freeze({ file: `tasks/${CCUI_FIX_TASK}.md`, section: "Proposal", phrase: "所以用户仍要先按一个按钮才看得到图", role: "the user is still unsatisfied" })]),
+    acOmission: Object.freeze([Object.freeze({ file: `tasks/${CCUI_DONE_TASK}.md`, section: "Proposal", phrase: "不改默认 filter（functions 仍默认关闭）", role: "the done task's AC never covered the requirement" })]),
+  }),
+});
+
+/** The four carrier lines, VERBATIM (captured 2026-12-28), so the offline test judges the same text
+ *  the real arm re-reads — one fixture, two judges. Only the line NUMBERS are a capture-time
+ *  snapshot; the real arm re-resolves them by phrase, which is why a drifted file cannot pass
+ *  silently. */
+export const CLAUDE_CODE_UI_REGRESSION_EXCERPTS = Object.freeze({
+  requirementTitle: Object.freeze({ taskId: CCUI_FIX_TASK, section: "frontmatter", line: 3, text: "title: 函数-only 会话首开不空白：把被提到的种类自动纳入默认视图" }),
+  requirementCondition: Object.freeze({
+    taskId: CCUI_FIX_TASK,
+    section: "DoD",
+    line: 29,
+    text: "真实浏览器打开一个只提到函数的会话（本会话即可），首次进入 Architecture tab 即画出节点，无需点击 `Show mentioned`；readout 说明自动包含了哪些种类与数量；手动关掉后重新打开不再自动。截图与 DOM 读数（`data-architecture-empty` 不存在、`[data-entity-id]` 数量 >0、自动标记文本）贴入任务；不修改服务端默认过滤、不新增第二套过滤器。",
+  }),
+  status: Object.freeze({ taskId: CCUI_DONE_TASK, section: "frontmatter", line: 4, text: "status: done" }),
+  dissatisfaction: Object.freeze({
+    taskId: CCUI_FIX_TASK,
+    section: "Proposal",
+    line: 14,
+    text: "Architecture tab 的默认元素过滤只开 `class / interface / enum / abstract`，关系预设是 `dependency`，`keepMentionedKinds` 为空；当一次会话只提到函数（本会话就是 13 个 function、0 个 class）时，首屏必然显示 “No nodes to draw in this view. 393 functions (13 mentioned in this session)”。上一轮 `architecture-empty-state-scope-causes` 只把空态原因讲清楚并加了 `Show mentioned (13)` 按钮，没有改默认，所以用户仍要先按一个按钮才看得到图。",
+  }),
+  acOmission: Object.freeze({
+    taskId: CCUI_DONE_TASK,
+    section: "Proposal",
+    line: 26,
+    text: "**非目标**：不改服务端/API；不做 unresolved reason taxonomy（JSON vs out-of-scope vs stale 的服务端精确分类，后续另立任务）；不改默认 filter（functions 仍默认关闭）；不修 cache/refresh；不修改 `.archguard` 或请求参数字段。",
+  }),
+});
+
+/** Build a contract-legal `task-section` ref from one excerpt (the hash is over the excerpt text, so
+ *  a re-reader that cannot reproduce it does not have evidence). */
+function taskSectionRefOf(excerpt) {
+  const ref = {
+    kind: "task-section",
+    taskId: excerpt.taskId,
+    section: excerpt.section,
+    startLine: excerpt.line,
+    endLine: excerpt.line,
+    excerptHash: S.fingerprintOfText(excerpt.text),
+    locator: "",
+  };
+  const locator = G.locatorFor(ref);
+  if (locator === null) throw new Error(`cannot derive a locator for ${excerpt.taskId}#${excerpt.section}@L${excerpt.line}`);
+  ref.locator = locator;
+  return ref;
+}
+
+/** The offline refs (used by plugin/test/pec-status-assessment.test.mjs). */
+export function claudeCodeUiSanitizedRefs() {
+  const E = CLAUDE_CODE_UI_REGRESSION_EXCERPTS;
+  return {
+    requirement: [taskSectionRefOf(E.requirementTitle), taskSectionRefOf(E.requirementCondition)],
+    status: [taskSectionRefOf(E.status)],
+    dissatisfaction: [taskSectionRefOf(E.dissatisfaction)],
+    acOmission: [taskSectionRefOf(E.acOmission)],
+  };
+}
+
+/**
+ * Re-read one `task-section` ref straight from the carrier and re-hash it. `{ok: true, excerpt}` or
+ * `{ok: false, reason}`. This is the instrument behind "证据路径" — a ref whose excerpt cannot be
+ * reproduced is not evidence, whatever it is labelled.
+ */
+export function rereadTaskSectionRef(root, ref) {
+  if (!ref || ref.kind !== "task-section") return { ok: false, reason: "not a task-section ref" };
+  const file = path.join(root, "tasks", `${ref.taskId}.md`);
+  if (!fs.existsSync(file)) return { ok: false, reason: `${file} is absent` };
+  const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);
+  if (!(ref.startLine >= 1) || ref.startLine > lines.length) return { ok: false, reason: `startLine ${ref.startLine} is outside ${file} (${lines.length} lines)` };
+  const excerpt = lines.slice(ref.startLine - 1, ref.endLine).join("\n");
+  const actual = S.fingerprintOfText(excerpt);
+  if (actual !== ref.excerptHash) return { ok: false, reason: `hash mismatch for ${ref.locator}: ref says ${ref.excerptHash}, re-read gives ${actual}` };
+  return { ok: true, excerpt };
+}
+
+/** Resolve every anchor against a real checkout. Returns the refs (in role order) plus any drift. */
+function resolveClaudeCodeUiAnchors(root) {
+  const resolved = { requirement: [], status: [], dissatisfaction: [], acOmission: [] };
+  const problems = [];
+  for (const [role, anchors] of Object.entries(CLAUDE_CODE_UI_REGRESSION.anchors)) {
+    for (const anchor of anchors) {
+      const file = path.join(root, anchor.file);
+      if (!fs.existsSync(file)) {
+        problems.push(`${anchor.file} is absent (${anchor.role})`);
+        continue;
+      }
+      const text = fs.readFileSync(file, "utf8");
+      const lines = text.split(/\r?\n/);
+      const lineIndex = lines.findIndex((line) => line.includes(anchor.phrase));
+      if (lineIndex < 0) {
+        problems.push(`anchor phrase ${JSON.stringify(anchor.phrase)} no longer occurs in ${anchor.file} (${anchor.role}) — re-read the carrier and update the fixture`);
+        continue;
+      }
+      // The line must sit INSIDE the section the ref names, or the ref's `section` is decoration.
+      if (anchor.section !== "frontmatter") {
+        const headings = lines.map((line) => /^(#{1,6})\s+(.*)$/.exec(line)).filter(Boolean).map((match) => match[2].trim());
+        const wanted = headings.find((heading) => heading.toLowerCase() === anchor.section.toLowerCase());
+        if (wanted === undefined) {
+          problems.push(`${anchor.file} has no "## ${anchor.section}" heading, so ${anchor.role} cannot be cited as being in that section`);
+          continue;
+        }
+        const span = S.sectionSpan(text, wanted);
+        const lineNumber = lineIndex + 1;
+        if (!span || lineNumber < span.startLine || lineNumber > span.endLine) {
+          problems.push(`${anchor.file}:${lineNumber} is not inside "## ${wanted}" (span ${span ? `${span.startLine}-${span.endLine}` : "none"}) — the ref would name a section the line is not in`);
+          continue;
+        }
+      }
+      const ref = taskSectionRefOf({ taskId: path.basename(anchor.file).replace(/\.md$/, ""), section: anchor.section, line: lineIndex + 1, text: lines[lineIndex] });
+      const issues = [];
+      G.validateEvidenceRef(ref, issues, `${anchor.file}:${lineIndex + 1}`);
+      if (issues.length > 0) {
+        problems.push(`${anchor.file}:${lineIndex + 1} resolved to an invalid ref: ${issues.map((issue) => `${issue.code}@${issue.path}`).join(",")}`);
+        continue;
+      }
+      const reread = rereadTaskSectionRef(root, ref);
+      if (!reread.ok) {
+        problems.push(`${anchor.file}:${lineIndex + 1} is not re-readable: ${reread.reason}`);
+        continue;
+      }
+      resolved[role].push({ ...ref, role: anchor.role, line: lineIndex + 1, file: anchor.file });
+    }
+  }
+  return { refs: resolved, problems };
+}
+
+/** A claim layer reading with the shapes the assessment consumes (relations `evaluated`, coverage). */
+function evaluatedLayer(options = {}) {
+  const relations = Array.isArray(options.relations) ? options.relations : [];
+  const coverage = options.coverage ?? { state: "full", scope: "workspace:pec-007-fixture", includedSources: ["tasks/"], excludedSources: [], note: null };
+  const edgeCountsByKind = {};
+  for (const kind of C.CLAIM_EDGE_KINDS) edgeCountsByKind[kind] = 0;
+  for (const relation of relations) edgeCountsByKind[relation.kind] = (edgeCountsByKind[relation.kind] ?? 0) + 1;
+  return {
+    schema: C.CLAIM_LAYER_VERSION,
+    graphId: "graph:pec-007-fixture",
+    workspaceScope: "workspace:pec-007-fixture",
+    nodeCounts: { goal: 1, claim: 0, evidence: 0, residual: 0 },
+    relationCount: relations.length,
+    relations: { state: "evaluated", relations, reason: null },
+    coverage,
+    edgeCountsByKind,
+    edgesWithoutEvidence: 0,
+    contractInvalidEdges: 0,
+  };
+}
+
+/** One claim-layer edge through PEC-006's own builder (so the matrix and evidence rules judge it). */
+function claimEdge(kind, from, to, evidenceRefs) {
+  const built = C.buildClaimEdge({ kind, from, to, evidenceType: "model", evidenceRefs, assertedAt: "unknown", datePrecision: "unknown", note: `pec-007 fixture edge (${kind})` });
+  if (built.state !== "built") throw new Error(`buildClaimEdge(${kind}, ${from}->${to}) → ${built.code}: ${built.detail}`);
+  return built.relation;
+}
+
+/** The subject of the regression: the task that was marked done. */
+const CCUI_SUBJECT = Object.freeze({ subjectId: `task:${CCUI_DONE_TASK}`, kind: "task", label: "架构空状态作用域修正（done，但用户仍不满）" });
+
+/**
+ * Build the assessment INPUT for the regression from resolved refs. Shared by the checker arm (real
+ * refs) and the unit test (sanitized refs with the same text), so the two cannot drift into judging
+ * two different scenarios.
+ */
+export function claudeCodeUiRegressionInput(refs) {
+  const requirement = refs.requirement;
+  const dissatisfaction = refs.dissatisfaction;
+  const acOmission = refs.acOmission;
+  const status = refs.status;
+  return {
+    subject: { ...CCUI_SUBJECT, requirementRefs: requirement },
+    taskStatus: { taskId: CCUI_DONE_TASK, status: "done", readFrom: `claudecodeui tasks/${CCUI_DONE_TASK}.md frontmatter`, evidenceRefs: status },
+    claimLayer: evaluatedLayer({
+      relations: [claimEdge("unresolved", "residual:ccui-default-filter-gap", "goal:pec-ccui-first-open", dissatisfaction)],
+      coverage: { state: "full", scope: "claudecodeui tasks/", includedSources: [`tasks/${CCUI_DONE_TASK}.md`, `tasks/${CCUI_FIX_TASK}.md`], excludedSources: [], note: null },
+    }),
+    residuals: [
+      {
+        residualId: "residual:ccui-default-filter-gap",
+        state: "candidate",
+        description: "用户仍要先按 Show mentioned 才能看到图：done 的任务没有改默认视图",
+        category: "needs-user-acceptance",
+        evidenceRefs: dissatisfaction,
+      },
+    ],
+    acceptances: [],
+    adverseSignals: [
+      { signalId: "ccui-user-dissatisfaction", kind: "user-dissatisfaction", detail: "上一轮 done 之后用户仍要先按一个按钮才看得到图", evidenceRefs: dissatisfaction },
+      { signalId: "ccui-ac-omission", kind: "ac-omission", detail: "该 done 任务自己把「不改默认 filter（functions 仍默认关闭）」列为非目标，所以它的 AC 从未覆盖原始需求", evidenceRefs: acOmission },
+    ],
+    evaluatedAt: "2026-12-28T00:00:00.000Z",
+  };
+}
+
+function deepFreeze(value) {
+  if (value === null || typeof value !== "object" || Object.isFrozen(value)) return value;
+  for (const key of Object.keys(value)) deepFreeze(value[key]);
+  return Object.freeze(value);
+}
+
+function sameKeySet(actual, expected) {
+  const left = [...actual].sort();
+  const right = [...expected].sort();
+  return left.length === right.length && left.every((key, index) => key === right[index]);
+}
+
+// ── PEC-007 ARMS ───────────────────────────────────────────────────────────────────────────
+
+function armAssessmentVocabulary() {
+  const problems = [];
+  const described = A.describeStatusAssessment();
+  const required = ["assessStatus", "assessStatusOfStore", "describeStatusAssessment", "ASSESSMENT_STATES", "ASSESSMENT_DIMENSIONS", "ASSESSMENT_CONFLICT_STATE", "ASSESSMENT_OUTPUT_KEYS", "CLAIM_STANCE_BEARING"];
+  for (const symbol of required) if (!(symbol in A)) problems.push(`missing export "${symbol}"`);
+
+  // Five dimensions + the composite conflict state: the conflict may not be one of the five, or a
+  // consumer could not tell "accepted" from "accepted but contested".
+  const five = ["done", "accepted", "open", "blocked", "unknown"];
+  if (described.dimensions.length !== five.length) problems.push(`dimensions=${described.dimensions.join("|")}, expected exactly ${five.length} (${five.join("|")})`);
+  for (const word of five) {
+    if (!described.dimensions.includes(word)) problems.push(`dimension "${word}" missing`);
+    if (!described.states.includes(word)) problems.push(`terminal state "${word}" missing (the five words must also be states)`);
+  }
+  if (!described.states.includes(A.ASSESSMENT_CONFLICT_STATE)) problems.push(`terminal state ${A.ASSESSMENT_CONFLICT_STATE} missing`);
+  if (described.dimensions.includes(A.ASSESSMENT_CONFLICT_STATE)) problems.push(`${A.ASSESSMENT_CONFLICT_STATE} is listed as a DIMENSION — it is the composite, not a fifth reading`);
+  if (described.states.length !== five.length + 1) problems.push(`states=${described.states.length}, expected ${five.length + 1} (five words + the conflict)`);
+
+  // Every claim-layer stance must be mapped, and neither "nobody judged" nor "partly true" may be
+  // counted as support (硬规则 3b).
+  if (described.unmappedClaimEdgeKinds.length > 0) problems.push(`claim-edge kinds with no assessment bearing: ${described.unmappedClaimEdgeKinds.join(",")}`);
+  for (const kind of C.CLAIM_EDGE_KINDS) if (!described.claimStanceBearing[kind]) problems.push(`stance "${kind}" has no bearing row`);
+  if (described.claimStanceBearing.undetermined.polarity !== "neutral") problems.push(`"undetermined" is ${described.claimStanceBearing.undetermined.polarity} — an unjudged stance must be neutral`);
+  if (described.claimStanceBearing.qualifies.polarity !== "neutral") problems.push(`"qualifies" is ${described.claimStanceBearing.qualifies.polarity} — a qualified claim is neither support nor opposition`);
+  if (described.claimStanceBearing.supports.polarity !== "supporting") problems.push(`"supports" is not supporting`);
+  for (const kind of ["opposes", "refutes", "unresolved", "partially_resolved"]) if (described.claimStanceBearing[kind].polarity !== "opposing") problems.push(`"${kind}" is not opposing`);
+
+  if (described.authority.writes.length !== 0) problems.push(`the declared write surface is ${described.authority.writes.join(",")} — the assessment must have none`);
+  if (described.outputKeys.length !== A.ASSESSMENT_OUTPUT_KEYS.length) problems.push("describe() and ASSESSMENT_OUTPUT_KEYS disagree about the output shape");
+
+  return problems.length === 0
+    ? { state: STATE.PASS, detail: `states=${described.states.join("|")} dimensions=${described.dimensions.join("|")} conflict=${described.conflictState} stances=${Object.keys(described.claimStanceBearing).length}/${C.CLAIM_EDGE_KINDS.length} writes=0 outputKeys=${described.outputKeys.length}` }
+    : { state: STATE.FAIL, detail: problems.join("; ") };
+}
+
+/** A board `done` reading + an evaluated, empty claim layer: the base every control starts from. */
+function doneAssessmentInput(overrides = {}) {
+  const ref = claudeCodeUiSanitizedRefs().status[0];
+  return {
+    subject: { subjectId: "task:pec-007-fixture", kind: "task" },
+    taskStatus: { taskId: "pec-007-fixture", status: "done", readFrom: "tasks/pec-007-fixture.md frontmatter", evidenceRefs: [ref] },
+    claimLayer: evaluatedLayer(),
+    residuals: [],
+    acceptances: [],
+    adverseSignals: [],
+    ...overrides,
+  };
+}
+
+const VALID_ACCEPTANCE = Object.freeze({ decisionId: "decision-ccui-1", acceptedBy: "operator", acceptedAt: "2026-12-28T00:00:00.000Z", evidenceRefs: [claudeCodeUiSanitizedRefs().status[0]] });
+
+function armDoneNotAccepted() {
+  const problems = [];
+  const ref = claudeCodeUiSanitizedRefs().status[0];
+
+  // (1) THE READING THE TASK EXISTS FOR: done, and NOT accepted.
+  const done = A.assessStatus(doneAssessmentInput());
+  if (done.state !== "done") problems.push(`done+no-acceptance read as ${done.state}, expected done (accepted must not be inferred)`);
+  if (done.dimensions.done.value !== "yes") problems.push(`done dimension=${done.dimensions.done.value} for a status=done reading`);
+  if (done.dimensions.accepted.value !== "no") problems.push(`accepted dimension=${done.dimensions.accepted.value}, expected no (no acceptance record exists)`);
+  if (done.conflict !== false) problems.push("done+no-acceptance reported as a conflict — there is nothing opposing it");
+
+  // (2) POSITIVE CONTROL: an explicit acceptance WITH re-readable evidence, an evaluated claim layer
+  // and full coverage DOES reach `accepted` — otherwise "never accepted" would pass the arm.
+  const accepted = A.assessStatus(doneAssessmentInput({ acceptances: [VALID_ACCEPTANCE] }));
+  if (accepted.state !== "accepted") problems.push(`explicit acceptance read as ${accepted.state}, expected accepted (control)`);
+  if (accepted.dimensions.accepted.value !== "yes") problems.push(`accepted dimension=${accepted.dimensions.accepted.value} for a valid acceptance (control)`);
+
+  // (3) `undefined` (never looked) is NOT `[]` (looked, none) — 硬规则 6.
+  const neverLooked = A.assessStatus(doneAssessmentInput({ acceptances: undefined }));
+  if (neverLooked.dimensions.accepted.value !== "not-evaluated") problems.push(`acceptances:undefined read as ${neverLooked.dimensions.accepted.value}, expected not-evaluated`);
+  if (!neverLooked.unevaluated.some((item) => item.aspect === "acceptances")) problems.push("acceptances:undefined left no unevaluated entry");
+  if (neverLooked.state !== "done") problems.push(`acceptances:undefined read as ${neverLooked.state} — an unlooked acceptance is not a granted one`);
+
+  // (4) An acceptance nobody can re-read is not an acceptance.
+  const uncited = A.assessStatus(doneAssessmentInput({ acceptances: [{ decisionId: "decision-uncited", acceptedBy: "operator", acceptedAt: "2026-12-28T00:00:00.000Z", evidenceRefs: [] }] }));
+  if (uncited.dimensions.accepted.value !== "no") problems.push(`an acceptance with no evidence read as ${uncited.dimensions.accepted.value}, expected no`);
+  if (uncited.state !== "done") problems.push(`an uncited acceptance produced state=${uncited.state}, expected done`);
+
+  // (5) Absence of opposing evidence only counts where the source is complete (硬规则 5).
+  const partial = A.assessStatus(doneAssessmentInput({ acceptances: [VALID_ACCEPTANCE], claimLayer: evaluatedLayer({ coverage: { state: "partial", scope: "workspace:pec-007-fixture", includedSources: ["tasks/"], excludedSources: ["reports/"], note: null } }) }));
+  if (partial.dimensions.accepted.value !== "not-evaluated") problems.push(`partial coverage + acceptance read as ${partial.dimensions.accepted.value}, expected not-evaluated`);
+  if (partial.state !== "done") problems.push(`partial coverage + acceptance produced state=${partial.state}, expected done`);
+
+  // (6) The board word is the ONLY source of `done`: the same acceptance over status=ready is open.
+  const ready = A.assessStatus(doneAssessmentInput({ taskStatus: { taskId: "pec-007-fixture", status: "ready", readFrom: "tasks/pec-007-fixture.md frontmatter", evidenceRefs: [ref] }, acceptances: [VALID_ACCEPTANCE] }));
+  if (ready.state !== "open") problems.push(`status=ready with an acceptance read as ${ready.state}, expected open (an acceptance cannot manufacture done)`);
+  if (ready.dimensions.done.value !== "no") problems.push(`status=ready read done=${ready.dimensions.done.value}`);
+
+  return problems.length === 0
+    ? { state: STATE.PASS, detail: `done=${done.state}/accepted=${done.dimensions.accepted.value}; explicit acceptance ⇒ ${accepted.state}; acceptances:undefined ⇒ ${neverLooked.dimensions.accepted.value}; uncited ⇒ ${uncited.dimensions.accepted.value}; partial coverage ⇒ ${partial.dimensions.accepted.value}; ready ⇒ ${ready.state}` }
+    : { state: STATE.FAIL, detail: problems.join("; ") };
+}
+
+function armBothPolarities() {
+  const problems = [];
+  const ref = claudeCodeUiSanitizedRefs().status[0];
+  const relations = [
+    claimEdge("supports", "claim:c1", "goal:g", [ref]),
+    claimEdge("opposes", "claim:c2", "goal:g", [ref]),
+    claimEdge("qualifies", "claim:c3", "goal:g", [ref]),
+    claimEdge("refutes", "evidence:e1", "claim:c1", [ref]),
+    claimEdge("undetermined", "evidence:e2", "claim:c2", [ref]),
+    claimEdge("unresolved", "residual:r1", "goal:g", [ref]),
+  ];
+  const assessment = A.assessStatus(doneAssessmentInput({ claimLayer: evaluatedLayer({ relations }) }));
+  const { supporting, opposing, neutral } = assessment.evidence;
+
+  if (supporting.length < 1) problems.push("no supporting evidence came out of an input with a `supports` edge");
+  if (opposing.length < 3) problems.push(`opposing=${opposing.length}, expected ≥3 (opposes + refutes + unresolved)`);
+  if (neutral.length < 2) problems.push(`neutral=${neutral.length}, expected ≥2 (qualifies + undetermined)`);
+  for (const item of [...supporting, ...opposing, ...neutral]) {
+    if (!Array.isArray(item.refs) || item.refs.length === 0) problems.push(`evidence ${item.source}/${item.kind ?? item.detail} carries no refs`);
+    if (!A.ASSESSMENT_POLARITIES.includes(item.polarity)) problems.push(`evidence polarity ${item.polarity} is not in the closed set`);
+    if (!A.ASSESSMENT_EVIDENCE_SOURCES.includes(item.source)) problems.push(`evidence source ${item.source} is not in the closed set`);
+  }
+  // The two laundering directions, both must be refused.
+  if (supporting.some((item) => item.kind === "undetermined" || item.kind === "qualifies")) problems.push("an unjudged/qualified stance landed in `supporting`");
+  if (opposing.some((item) => item.kind === "supports")) problems.push("a `supports` edge landed in `opposing`");
+  // Both polarities coexisting with done IS the conflict, and `open` reads yes.
+  if (assessment.state !== A.ASSESSMENT_CONFLICT_STATE) problems.push(`state=${assessment.state} with both polarities + done, expected ${A.ASSESSMENT_CONFLICT_STATE}`);
+  if (assessment.dimensions.open.value !== "yes") problems.push(`open=${assessment.dimensions.open.value}, expected yes with unresolved edges`);
+
+  return problems.length === 0
+    ? { state: STATE.PASS, detail: `supporting=${supporting.length} opposing=${opposing.length} neutral=${neutral.length} state=${assessment.state} open=${assessment.dimensions.open.value}` }
+    : { state: STATE.FAIL, detail: problems.join("; ") };
+}
+
+function armAssessmentUnknown() {
+  const problems = [];
+  const ref = claudeCodeUiSanitizedRefs().status[0];
+
+  // (1) No task-status reading at all.
+  const noStatus = A.assessStatus({ subject: { subjectId: "goal:g", kind: "goal" }, claimLayer: evaluatedLayer(), residuals: [], acceptances: [], adverseSignals: [] });
+  if (noStatus.state !== "unknown") problems.push(`no task-status reading read as ${noStatus.state}, expected unknown`);
+  if (noStatus.dimensions.done.value !== "not-evaluated") problems.push(`no task-status reading gave done=${noStatus.dimensions.done.value}`);
+  if (noStatus.dimensions.unknown.value !== "yes") problems.push("the unknown dimension is not yes for an unmade assessment");
+  if (!noStatus.unevaluated.some((item) => item.aspect === "taskStatus")) problems.push("no task-status reading left no unevaluated entry");
+
+  // (2) A status word this module does not know must not be coerced either way.
+  const oddWord = A.assessStatus(doneAssessmentInput({ taskStatus: { taskId: "pec-007-fixture", status: "probably-done", readFrom: "somewhere", evidenceRefs: [ref] } }));
+  if (oddWord.state !== "unknown") problems.push(`an unknown status word read as ${oddWord.state}, expected unknown`);
+  if (!oddWord.unevaluated.some((item) => /unknown task-status word/.test(item.reason))) problems.push("an unknown status word left no unevaluated entry naming it");
+
+  // (3) No claim layer ⇒ the negative side was not evaluated, so acceptance cannot be granted.
+  const noLayer = A.assessStatus({ subject: { subjectId: "task:pec-007-fixture", kind: "task" }, taskStatus: doneAssessmentInput().taskStatus, acceptances: [VALID_ACCEPTANCE], residual: undefined, adverseSignals: [] });
+  if (noLayer.dimensions.accepted.value !== "not-evaluated") problems.push(`no claim layer + acceptance read accepted=${noLayer.dimensions.accepted.value}, expected not-evaluated`);
+  if (noLayer.state !== "done") problems.push(`no claim layer + acceptance read state=${noLayer.state}, expected done`);
+
+  // (4) An unreadable residual state is neither open nor closed.
+  const unreadable = A.assessStatus(doneAssessmentInput({ residuals: [{ residualId: "residual:odd", state: "maybe-open", description: "unreadable", category: null, evidenceRefs: [ref] }], acceptances: [VALID_ACCEPTANCE] }));
+  if (unreadable.state !== "done") problems.push(`an unreadable residual produced state=${unreadable.state}, expected done (not a conflict — nothing says it is open)`);
+  if (unreadable.dimensions.accepted.value !== "not-evaluated") problems.push(`an unreadable residual still allowed accepted=${unreadable.dimensions.accepted.value}`);
+  if (unreadable.residuals.counts.unknown !== 1) problems.push(`an unreadable residual was counted as ${JSON.stringify(unreadable.residuals.counts)}`);
+
+  // (5) The non-done terminal words stay reachable and distinct.
+  const blocked = A.assessStatus(doneAssessmentInput({ taskStatus: { taskId: "pec-007-fixture", status: "needs-human", readFrom: "frontmatter", evidenceRefs: [ref] } }));
+  if (blocked.state !== "blocked") problems.push(`status=needs-human read as ${blocked.state}, expected blocked`);
+
+  return problems.length === 0
+    ? { state: STATE.PASS, detail: `no-reading ⇒ ${noStatus.state}; unknown word ⇒ ${oddWord.state}; no layer ⇒ accepted=${noLayer.dimensions.accepted.value}; unreadable residual ⇒ ${unreadable.state}/accepted=${unreadable.dimensions.accepted.value}; needs-human ⇒ ${blocked.state}` }
+    : { state: STATE.FAIL, detail: problems.join("; ") };
+}
+
+function armConflict() {
+  const problems = [];
+  const ref = claudeCodeUiSanitizedRefs().status[0];
+  const openResidual = { residualId: "residual:open", state: "candidate", description: "still open", category: null, evidenceRefs: [ref] };
+  const closedResidual = { residualId: "residual:closed", state: "closed", description: "closed explicitly", category: null, evidenceRefs: [ref] };
+  const adverse = { signalId: "signal-1", kind: "user-dissatisfaction", detail: "the user is still not satisfied", evidenceRefs: [ref] };
+
+  // (1) done + an OPEN residual: the conflict, and BOTH halves are visible in one object.
+  const byResidual = A.assessStatus(doneAssessmentInput({ residuals: [openResidual] }));
+  if (byResidual.state !== A.ASSESSMENT_CONFLICT_STATE) problems.push(`done + an open residual read as ${byResidual.state}`);
+  if (byResidual.conflict !== true) problems.push("the conflict flag is not set for done + an open residual");
+  if (byResidual.dimensions.done.value !== "yes" || byResidual.dimensions.accepted.value !== "no") {
+    problems.push(`the conflict does not carry done=yes AND accepted=no (done=${byResidual.dimensions.done.value}, accepted=${byResidual.dimensions.accepted.value})`);
+  }
+
+  // (2) The same conflict from an ADVERSE SIGNAL alone — so the state names the class of evidence,
+  // not one particular producer.
+  const bySignal = A.assessStatus(doneAssessmentInput({ residuals: [closedResidual], adverseSignals: [adverse] }));
+  if (bySignal.state !== A.ASSESSMENT_CONFLICT_STATE) problems.push(`done + a user-dissatisfaction signal + a CLOSED residual read as ${bySignal.state}`);
+
+  // (3) The conflict is not sticky: close the residual and drop the signal and it is plain done.
+  const control = A.assessStatus(doneAssessmentInput({ residuals: [closedResidual] }));
+  if (control.state !== "done") problems.push(`done + a closed residual read as ${control.state}, expected done (the conflict must not be sticky)`);
+  if (control.conflict !== false) problems.push("the control reports a conflict with nothing opposing it");
+
+  // (4) An acceptance cannot outvote the opposing evidence.
+  const contested = A.assessStatus(doneAssessmentInput({ residuals: [openResidual], acceptances: [VALID_ACCEPTANCE] }));
+  if (contested.state !== A.ASSESSMENT_CONFLICT_STATE) problems.push(`an acceptance coexisting with an open residual read as ${contested.state}, expected the conflict`);
+  if (contested.dimensions.accepted.value !== "no") problems.push(`accepted=${contested.dimensions.accepted.value} with an open residual, expected no`);
+
+  return problems.length === 0
+    ? { state: STATE.PASS, detail: `open residual ⇒ ${byResidual.state} (done=${byResidual.dimensions.done.value}, accepted=${byResidual.dimensions.accepted.value}); signal ⇒ ${bySignal.state}; control ⇒ ${control.state}; acceptance vs open residual ⇒ ${contested.state}` }
+    : { state: STATE.FAIL, detail: problems.join("; ") };
+}
+
+function armReadOnly() {
+  const problems = [];
+  const input = claudeCodeUiRegressionInput(claudeCodeUiSanitizedRefs());
+  const before = JSON.stringify(input);
+  deepFreeze(input);
+  let first;
+  let second;
+  try {
+    first = A.assessStatus(input);
+    second = A.assessStatus(input);
+  } catch (err) {
+    return { state: STATE.FAIL, detail: `assessing a FROZEN input threw — the assessment writes to its input: ${(err && err.message) || err}` };
+  }
+
+  if (JSON.stringify(input) !== before) problems.push("the input changed during the assessment");
+  if (JSON.stringify(first) !== JSON.stringify(second)) problems.push("two runs on the same input differ — the assessment is not a pure reading");
+
+  // The output's shape is closed, and it carries no field a caller could apply to the store.
+  const keys = Object.keys(first);
+  if (!sameKeySet(keys, A.ASSESSMENT_OUTPUT_KEYS)) problems.push(`output keys ${keys.join(",")} ≠ declared ${A.ASSESSMENT_OUTPUT_KEYS.join(",")}`);
+  for (const forbidden of ["status", "taskStatus", "mutations", "writes", "close", "closedResidualsToWrite"]) {
+    if (Object.prototype.hasOwnProperty.call(first, forbidden)) problems.push(`the output carries a writable-looking field "${forbidden}"`);
+  }
+
+  // Residual states are COPIED, never rewritten: a candidate stays a candidate and nothing is closed.
+  const outputResiduals = [...first.residuals.open, ...first.residuals.closed, ...first.residuals.unknown];
+  for (const residual of input.residuals) {
+    const seen = outputResiduals.find((entry) => entry.residualId === residual.residualId);
+    if (!seen) problems.push(`residual ${residual.residualId} vanished from the output`);
+    else if (seen.state !== residual.state) problems.push(`residual ${residual.residualId} came back as ${seen.state}, input said ${residual.state} — the assessment rewrote a closure state`);
+  }
+  if (first.residuals.closed.length !== 0) problems.push(`the assessment emitted ${first.residuals.closed.length} CLOSED residual(s) from an input with none closed`);
+
+  // Stable across the JSON boundary (PEC-008 will project it, not this module).
+  const roundTripped = JSON.parse(JSON.stringify(first));
+  if (JSON.stringify(roundTripped) !== JSON.stringify(first)) problems.push("the output is not JSON-round-trippable — a projection could not consume it");
+
+  return problems.length === 0
+    ? { state: STATE.PASS, detail: `frozen input unchanged; two runs identical; keys=${keys.length} closedResiduals=0 residualsCopied=${outputResiduals.length}; jsonRoundTrip=ok` }
+    : { state: STATE.FAIL, detail: problems.join("; ") };
+}
+
+/** The doc predicate, so the doc arm cannot pass vacuously: it must FAIL on a header with the
+ *  constraint removed. */
+function headerDocuments(text) {
+  // Normalise the comment block first (comment markers off, lines joined) so a clause that WRAPS in
+  // the source still reads as one sentence to the predicate — otherwise the check would be about
+  // line wrapping rather than about what the doc says.
+  const header = String(text)
+    .split(/^export /m)[0]
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^\s*\/\/\s?/, "").trim())
+    .join(" ")
+    .replace(/\s+/g, " ");
+  const missing = [];
+  for (const word of ["done", "accepted", "open", "blocked", "unknown", "done_with_open_evidence"]) {
+    if (!new RegExp(`(^|[^a-z_])${word}([^a-z_]|$)`, "m").test(header)) missing.push(`word "${word}"`);
+  }
+  if (!/NOT-AUTO-CLOSE/.test(header)) missing.push("the NOT-AUTO-CLOSE marker");
+  if (!/never writes a residual's state/i.test(header)) missing.push("the 'never writes a residual state' clause");
+  if (!/never flips a task's status/i.test(header)) missing.push("the 'never flips a task status' clause");
+  return { ok: missing.length === 0, missing };
+}
+
+function armDoc() {
+  const problems = [];
+  const source = fs.readFileSync(path.join(REPO_ROOT, STATUS_ASSESSMENT_REL), "utf8");
+  const real = headerDocuments(source);
+  if (!real.ok) problems.push(`the module header does not document ${real.missing.join(", ")}`);
+  // The predicate must bite: strip the marker and the same check has to fail.
+  const stripped = headerDocuments(source.replace(/NOT-AUTO-CLOSE/g, "not-a-rule"));
+  if (stripped.ok) problems.push("the doc predicate passed a header with the NOT-AUTO-CLOSE marker removed — it is not load-bearing");
+  return problems.length === 0
+    ? { state: STATE.PASS, detail: `vocabulary documented in the header; NOT-AUTO-CLOSE present; predicate bites when it is removed (missing=${stripped.missing.length})` }
+    : { state: STATE.FAIL, detail: problems.join("; ") };
+}
+
+function armClaudeCodeUiRegression() {
+  const root = CLAUDE_CODE_UI_REGRESSION.defaultRoot;
+  if (!fs.existsSync(path.join(root, "tasks"))) {
+    return {
+      state: STATE.NOT_EVALUATED,
+      blocking: false,
+      detail: `ClaudeCodeUI checkout absent (${root}) — set CLAUDECODEUI_ROOT to a checkout carrying tasks/${CCUI_DONE_TASK}.md and tasks/${CCUI_FIX_TASK}.md`,
+    };
+  }
+  const { refs, problems } = resolveClaudeCodeUiAnchors(root);
+  if (problems.length > 0) return { state: STATE.FAIL, detail: `anchor drift: ${problems.join("; ")}` };
+
+  // The real done task's own AC count must equal the claim count the fixture asserts (otherwise the
+  // fixture would be describing a task shape the carrier no longer has).
+  const doneTaskText = fs.readFileSync(path.join(root, "tasks", `${CCUI_DONE_TASK}.md`), "utf8");
+  const realAcCount = C.sliceFromTaskClaimLayer({ text: doneTaskText, taskId: CCUI_DONE_TASK, section: "AC" }).ledger.counts.claim;
+  if (realAcCount !== 4) problems.push(`the real done task carries ${realAcCount} AC claims, the regression fixture assumes 4 — re-read it`);
+
+  const input = claudeCodeUiRegressionInput(refs);
+  if (input.subject.requirementRefs.length !== refs.requirement.length) problems.push("the requirement refs were not carried into the subject");
+
+  const assessment = A.assessStatus(input);
+  if (assessment.state !== A.ASSESSMENT_CONFLICT_STATE) problems.push(`the regression read as ${assessment.state}, expected ${A.ASSESSMENT_CONFLICT_STATE}`);
+  if (assessment.dimensions.done.value !== "yes") problems.push(`done=${assessment.dimensions.done.value} for a task whose frontmatter says status: done`);
+  if (assessment.dimensions.accepted.value !== "no") problems.push(`accepted=${assessment.dimensions.accepted.value} — the user never accepted it`);
+
+  // The two links AC4 asks for: the ORIGINAL requirement, and the AC OMISSION.
+  const requirementLocators = input.subject.requirementRefs.map((ref) => ref.locator);
+  if (requirementLocators.length < 2) problems.push(`requirementRefs=${requirementLocators.length}, expected the requirement title AND its observable condition`);
+  for (const ref of input.subject.requirementRefs) {
+    const reread = rereadTaskSectionRef(root, ref);
+    if (!reread.ok) problems.push(`requirement ref ${ref.locator} is not re-readable: ${reread.reason}`);
+  }
+  const signalKinds = assessment.evidence.opposing.filter((item) => item.source === "adverse-signal").map((item) => item.kind ?? item.detail.split(":")[0]);
+  const detailKinds = assessment.evidence.opposing.filter((item) => item.source === "adverse-signal").map((item) => item.detail);
+  if (!detailKinds.some((detail) => detail.startsWith("user-dissatisfaction"))) problems.push("no user-dissatisfaction evidence item came out of the regression");
+  if (!detailKinds.some((detail) => detail.startsWith("ac-omission"))) problems.push("no ac-omission evidence item came out of the regression");
+  for (const item of assessment.evidence.opposing) {
+    for (const ref of item.refs) {
+      const reread = rereadTaskSectionRef(root, ref);
+      if (!reread.ok) problems.push(`opposing evidence ref ${ref.locator} is not re-readable: ${reread.reason}`);
+    }
+  }
+  if (assessment.residuals.counts.open !== 1) problems.push(`open residuals=${assessment.residuals.counts.open}, expected the one gap the user reported`);
+
+  // Positive control against THIS scenario: the same task WITH an acceptance and the gap closed
+  // reads `accepted` — so the conflict is the evidence, not a hard-wired answer.
+  const settled = A.assessStatus({
+    ...input,
+    acceptances: [{ decisionId: "decision-ccui-accepted", acceptedBy: "operator", acceptedAt: "2026-12-28T00:00:00.000Z", evidenceRefs: refs.requirement }],
+    residuals: [],
+    adverseSignals: [],
+    claimLayer: evaluatedLayer({ coverage: input.claimLayer.coverage }),
+  });
+  if (settled.state !== "accepted") problems.push(`the settled control read as ${settled.state}, expected accepted (the conflict is not hard-wired)`);
+
+  const statusRef = refs.status[0];
+  return problems.length === 0
+    ? {
+        state: STATE.PASS,
+        detail: `root=${root} doneRef=${statusRef.locator} doneHash=${statusRef.excerptHash.slice(0, 15)}… acCount=${realAcCount} requirementRefs=${requirementLocators.join(" , ")} evidence(supporting=${assessment.evidence.supporting.length} opposing=${assessment.evidence.opposing.length} neutral=${assessment.evidence.neutral.length}) signals=${signalKinds.length} residualsOpen=${assessment.residuals.counts.open} ⇒ state=${assessment.state} done=${assessment.dimensions.done.value} accepted=${assessment.dimensions.accepted.value}; settled control ⇒ ${settled.state}`,
+      }
+    : { state: STATE.FAIL, detail: problems.join("; ") };
+}
+
+function armLiveResiduals() {
+  const reportPath = DEFAULT_PLANTUML_REPORT;
+  if (!fs.existsSync(reportPath)) {
+    return { state: STATE.NOT_EVALUATED, blocking: false, detail: `real report absent (${reportPath}) — set PLANTUML_JS_ROOT to point at a checkout with the ${PLANTUML_RUN_ID} run` };
+  }
+  const problems = [];
+  let report;
+  try {
+    report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+  } catch (err) {
+    return { state: STATE.NOT_EVALUATED, blocking: false, detail: `real report is unreadable (${(err && err.message) || err})` };
+  }
+  const { root, store } = fixtureStore("pec007-live");
+  ingestClaimLayer(store, C.sliceFromReportClaimLayer({ report, reportRunId: PLANTUML_RUN_ID }), "live-report", "2026-12-28T00:00:01.000Z");
+  // The report carries goals only as CLAIMS-ABOUT-goals; the goal NODE comes from a real task file
+  // (same pairing pec-006's live-sample uses). Without it there is nothing to assess, and inventing
+  // a goal node here would be the fixture proving itself.
+  const taskFile = path.join(REPO_ROOT, REAL_TASK_REL);
+  if (!fs.existsSync(taskFile)) return { state: STATE.FAIL, detail: `${REAL_TASK_REL} is absent — no real goal node to assess` };
+  ingestClaimLayer(store, C.sliceFromTaskClaimLayer({ text: fs.readFileSync(taskFile, "utf8"), filePath: REAL_TASK_REL }), "live-task", "2026-12-28T00:00:01.500Z");
+  const written = S.writeGraphStore(root, store, "2026-12-28T00:00:02.000Z");
+  if (written && written.state && written.state !== "written") problems.push(`store write → ${written.state}`);
+  const read = S.readGraphStore(root);
+  if (read.state !== "ok") return { state: STATE.FAIL, detail: `the live store did not read back (${read.state}: ${read.reason ?? ""})` };
+
+  const goalId = Object.keys(read.store.nodes).find((id) => id.startsWith("goal:"));
+  if (!goalId) return { state: STATE.FAIL, detail: "the real plantuml-js report produced no goal node to assess" };
+  const assessment = A.assessStatusOfStore({
+    store: read.store,
+    subject: { subjectId: goalId, kind: "goal" },
+    acceptances: [],
+    adverseSignals: [],
+    evaluatedAt: "2026-12-28T00:00:03.000Z",
+  });
+
+  const openItems = Array.isArray(report.openItems) ? report.openItems.length : 0;
+  if (assessment.residuals.counts.open !== openItems) problems.push(`${assessment.residuals.counts.open} open residual(s) out of ${openItems} real open items`);
+  if (assessment.residuals.counts.closed !== 0) problems.push(`${assessment.residuals.counts.closed} residual(s) came back CLOSED from a report that closes none`);
+  if (assessment.residuals.open.some((residual) => residual.evidenceRefs.length === 0)) problems.push("an open residual carries no evidence ref");
+  if (assessment.dimensions.open.value !== "yes") problems.push(`open=${assessment.dimensions.open.value} with ${openItems} open items`);
+  if (assessment.state !== "unknown") problems.push(`state=${assessment.state}; with no task-status reading the honest terminal word is unknown`);
+  if (!assessment.unevaluated.some((item) => item.aspect === "taskStatus")) problems.push("the missing task-status reading was not recorded as unevaluated");
+  if (assessment.readings.relationState !== "evaluated") problems.push(`relationState=${assessment.readings.relationState}, expected evaluated`);
+
+  return problems.length === 0
+    ? {
+        state: STATE.PASS,
+        detail: `report=${PLANTUML_RUN_ID} goal=${goalId} openItems=${openItems} openResiduals=${assessment.residuals.counts.open} closed=0 opposing=${assessment.evidence.opposing.length} relationState=${assessment.readings.relationState} state=${assessment.state} (no board reading ⇒ unknown, not done)`,
+      }
+    : { state: STATE.FAIL, detail: problems.join("; ") };
+}
+
 // ── SEGMENTS ───────────────────────────────────────────────────────────────────────────────
 
 const SEGMENTS = [
@@ -772,8 +1439,18 @@ const SEGMENTS = [
   {
     id: "pec-007",
     task: "PEC-007",
-    module: "packages/quay/src/semantic/status-assessment.ts",
-    arms: null,
+    module: STATUS_ASSESSMENT_REL,
+    arms: () => [
+      arm("pec-007:vocabulary", armAssessmentVocabulary),
+      arm("pec-007:done-not-accepted", armDoneNotAccepted),
+      arm("pec-007:both-polarities", armBothPolarities),
+      arm("pec-007:unknown", armAssessmentUnknown),
+      arm("pec-007:conflict", armConflict),
+      arm("pec-007:read-only", armReadOnly),
+      arm("pec-007:doc", armDoc),
+      arm("pec-007:claudecodeui-regression", armClaudeCodeUiRegression),
+      arm("pec-007:live-residuals", armLiveResiduals),
+    ],
   },
 ];
 
