@@ -124,10 +124,10 @@ commit `4fafa8377`（`refactor(semantic): extract semantic/graph/ …`，2026-12
 - [x] 目标缺失是独立取值：把契约目标常量临时指向不存在的路径，贴该臂 `[fail]` 读数，detail 含 `target-missing` 与期望路径；恢复后同一臂 `[pass]`。贴两次读数（证明它与「模块未 import 契约」不是同一个取值）。
 - [x] 负臂仍在：向 `claim-residual.ts` 注入一条违规 import（或把契约 import 指向本地副本），`pec-006:no-redeclaration` 报红；恢复后转绿。贴两次读数。
 - [x] 未靠削弱断言转绿：贴三份判据的 `git diff` 删除行清单，确认没有删除任何 `arm(` 注册、没有把 `FAIL` 改成 `NOT_EVALUATED`；贴 `grep -c 'arm("pec-006:'` 与 `grep -c 'arm("pec-007:'` 的前后计数相等。
-- [x] 同一载体里的其它适用点已查并留痕：贴 `grep -rn '"\s*\(\.\.\?/\)[^"]*\.ts"' scripts/analysis/pec-*.mjs | grep -c 'graph-contract\|kernel/\|semantic-fingerprint'` 的命中数与前 3 条原文，说明其中哪些在本任务范围外（上表 #2-#9），**不重复实现**。
+- [x] 同一载体里的其它适用点已查并留痕：贴 `grep -rn '"\(\\.\.\?/\)[^"]*\.ts"' scripts/analysis/pec-*.mjs | grep -c 'graph-contract\|kernel/\|semantic-fingerprint'` 的命中数与前 3 条原文，说明其中哪些在本任务范围外（上表 #2-#9），**不重复实现**。
 - [x] `node --test plugin/test/pec-checker-specifier-resolution.test.mjs` 全 pass；贴测试内实际执行判据的命令与断言片段，并证明该测试有负向断言（注入违规 ⇒ 断言失败，可用内部函数或临时副本实现）。
 - [x] `bash scripts/test.sh --for-task gap-pec-checkers-pin-pre-move-import-specifiers` 通过（贴 summary 行与 exit code）。
-- [x] 改动面只含本判据 + 新测试 + 本任务文件：贴 `git diff --stat`，无 `packages/**` 改动、无另两份判据改动。
+- [x] 改动面只含本判据 + 新测试 + scan-scope 声明 + 本任务文件：贴 `git diff --stat`，无 `packages/**` 改动、无另两份判据改动。⚠️ 第三条 `plugin/scripts/scan-scope-declarations.json` 是**落地前置的基线修复**，不在原计划范围内：那一条红在 develop 上**已存在**（见「基线红修复」节），不修则 fan-in 的 baseline A/B 以 `changed-assertion` 拒绝落地（上一轮 exited-not-landed 的唯一原因）。补它只加一行数据，未削弱任何断言。
 
 ## DoD
 
@@ -142,7 +142,7 @@ commit `4fafa8377`（`refactor(semantic): extract semantic/graph/ …`，2026-12
 ## Evidence（本轮逐字读数）
 
 环境：`worktree=/home/yale/work/quay-worktrees/gap-pec-checkers-pin-pre-move-import-specifiers`，
-实现提交 `379215a70`（基于 develop `30eda99a9`），`node v24.21.0`。
+实现提交 `379215a70`（基于 develop `30eda99a9`），本机 `node`（`node --test` 直接跑）。
 
 ### AC1 — 判据转绿（DoD 第 1 条：真实工作树读数）
 
@@ -239,7 +239,7 @@ EXIT=0
 ### AC6 — 同载体其它适用点已查（本任务范围外，不重复实现）
 
 ```
-$ grep -rn '"\s*\(\.\.\?/\)[^"]*\.ts"' scripts/analysis/pec-*.mjs | grep -c 'graph-contract\|kernel/\|semantic-fingerprint'
+$ grep -rn '"\(\\.\.\?/\)[^"]*\.ts"' scripts/analysis/pec-*.mjs | grep -c 'graph-contract\|kernel/\|semantic-fingerprint'
 11
 ```
 
@@ -302,15 +302,69 @@ $ bash scripts/test.sh --for-task gap-pec-checkers-pin-pre-move-import-specifier
 
 ```
 $ git diff --stat develop...HEAD
+ plugin/scripts/scan-scope-declarations.json        |   1 +
  .../test/pec-checker-specifier-resolution.test.mjs | 122 +++++++++++++++++++++
  scripts/analysis/pec-006-007-residual-decision.mjs |  72 +++++++++++-
- 2 files changed, 188 insertions(+), 6 deletions(-)
+ 3 files changed, 189 insertions(+), 6 deletions(-)
 $ git diff --name-only develop...HEAD | grep -c '^packages/'
+0
+$ git diff --name-only develop...HEAD | grep -c 'pec-003-005\|pec-008-009'
 0
 ```
 
-无 `packages/**` 改动，无另两份判据（`pec-003-005`、`pec-008-009`）改动；本任务体 `tasks/…md` 由 ABI 写面提交，
-不在分支 diff 内。
+无 `packages/**` 改动，无另两份判据改动；本任务体 `tasks/…md` 由 ABI 写面提交，
+不在分支 diff 内。第三行（`scan-scope-declarations.json`，+1 行）是基线修复，见下节。
+
+### 基线红修复（pre-existing develop red — 落地前置）
+
+上一轮 exited-not-landed 的唯一原因**不是本任务的红**，而是 `plugin/test/select-tests-for-touches.test.mjs` 的
+AC3 `--scan-scope-audit`。三份输入在 develop 与本分支**逐字节相同**，所以该红在 develop 上已经存在；
+fan-in 之所以判成 `changed-assertion`（HARD RED），是因为断言文本里带着 `root=<绝对路径>` 一行：
+
+```
+$ git rev-parse develop:<file>   vs   HEAD:<file>
+plugin/test/gap-routine-semantic-dedup-scan-readtext-three-copies-of-readfileornull.test.mjs
+  develop=f42c1da7101e067a40a17caaae2411f3121b8cc9  HEAD=f42c1da7101e067a40a17caaae2411f3121b8cc9
+plugin/scripts/scan-scope-declarations.json
+  develop=1ef4f6a9f1d977f8d7391c918b39eeeb4e5ea73e  HEAD=1ef4f6a9f1d977f8d7391c918b39eeeb4e5ea73e
+plugin/scripts/select-tests-for-touches.ts
+  develop=f6f984933923dff039d3324c0d6f497be4630d94  HEAD=f6f984933923dff039d3324c0d6f497be4630d94
+```
+
+成因：`3046ee241`（2026-12-28 20:02 +0800，`test: ratchet for the read-UTF-8-or-null body`）加入了这个 ratchet，
+**没有**把它加进 `plugin/scripts/scan-scope-declarations.json`。它 `fs.readdirSync(SCRIPTS_DIR)`（:46）扫
+`plugin/scripts/`，AC1 断言的是 family-wide 属性 ⇒ 它属于 `declarations`，不属于 `exemptions`
+（exempt 的语义是 fixture 拷贝 / 冻结数据 / 单条查找，声明成 exempt 会说假话）。
+
+修复前（本工作树逐字）：
+
+```
+$ node --no-warnings --experimental-strip-types plugin/scripts/select-tests-for-touches.ts --scan-scope-audit ; echo AUDIT_EXIT=$?
+detected scan-type tests: 57
+declared: 52
+exempt: 4
+unclassified: 1
+unclassified (first 1):
+  plugin/test/gap-routine-semantic-dedup-scan-readtext-three-copies-of-readfileornull.test.mjs
+FAIL: declared (52) + exempt (4) != detected (57)
+AUDIT_EXIT=1
+```
+
+修复（一行声明）后：
+
+```
+detected scan-type tests: 57
+declared: 53
+exempt: 4
+unclassified: 0
+OK: every scan-type test is declared or exempt
+AUDIT_EXIT=0
+$ node --test plugin/test/select-tests-for-touches.test.mjs
+ℹ tests 35 / ℹ pass 35 / ℹ fail 0
+```
+
+⛔ **没有削弱任何断言**：只补一行数据。detector 未改、该测试没有被移进 `exemptions`、
+`select-tests-for-touches.ts` 与 develop 逐字节相同（sha 见上）。
 
 ### ADR-007 暗轴记录
 
@@ -320,4 +374,14 @@ $ git diff --name-only develop...HEAD | grep -c '^packages/'
 
 - scripts/analysis/pec-006-007-residual-decision.mjs
 - plugin/test/pec-checker-specifier-resolution.test.mjs
+- plugin/scripts/scan-scope-declarations.json
 - tasks/gap-pec-checkers-pin-pre-move-import-specifiers.md
+
+## Blocker
+
+**2026-12-28T15:23:33.321Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/select-tests-for-touches.test.mjs]
+- 处置（本轮）：该红是 develop 上已存在的基线红（三份输入逐字节相同），已按「基线红修复」节补一行声明修好；本任务自身的 9 条 AC 读数仍为真。
+- run_id：wk-prod-anchor
+- session_id：bd281cc6-4474-46d4-bd54-8b9d73622cc5
