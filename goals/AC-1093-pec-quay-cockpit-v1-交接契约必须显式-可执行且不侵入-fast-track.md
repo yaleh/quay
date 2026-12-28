@@ -1,7 +1,7 @@
 ---
 id: AC-1093
 title: PEC Quay→Cockpit V1 交接契约必须显式、可执行且不侵入 Fast Track
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-931
 criterion: node scripts/analysis/pec-010-handoff.mjs --check
@@ -21,6 +21,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T15:25:53.245Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
