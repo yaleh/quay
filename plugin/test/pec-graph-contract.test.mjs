@@ -98,6 +98,14 @@ test("AC1: each named document field is load-bearing (deleting it makes the docu
     const result = G.validateGraphDocument(doc);
     assert.equal(result.ok, false, `deleting "${field}" must be refused — otherwise it is decoration, not contract`);
   }
+  // Absence must be reported with the code the doc's table says absence gets: MISSING_FIELD, not
+  // the generic "must be an object" a validator only sees once handed `undefined`. A vocabulary the
+  // validator does not actually use is a vocabulary the doc invented.
+  for (const field of ["coverage", "unknown", "nodes", "graphId"]) {
+    const doc = goldenDocument();
+    delete doc[field];
+    assertRefused(doc, "MISSING_FIELD", `an absent "${field}" must be reported as MISSING_FIELD`);
+  }
   // datePrecision lives on both carriers and is load-bearing on each.
   for (const [where, mutate] of [
     ["nodes[0].temporal", (d) => delete d.nodes[0].temporal.datePrecision],

@@ -1013,11 +1013,20 @@ export function validateGraphDocument(value: unknown): ValidationResult {
     );
   }
 
-  validateCoverage(rec.coverage, issues, "coverage");
+  // Each top-level required field is checked for ABSENCE first, so an absent one reports
+  // MISSING_FIELD (what the doc's table says it means) rather than the generic "must be an object"
+  // a validator only sees once it is handed `undefined`.
+  if (!hasOwn(rec, "coverage")) {
+    push(issues, "MISSING_FIELD", "coverage", "required field \"coverage\" is absent");
+  } else {
+    validateCoverage(rec.coverage, issues, "coverage");
+  }
 
   const nodes = rec.nodes;
   const nodeIds = new Set<string>();
-  if (!Array.isArray(nodes)) {
+  if (!hasOwn(rec, "nodes")) {
+    push(issues, "MISSING_FIELD", "nodes", "required field \"nodes\" is absent (an empty graph is [])");
+  } else if (!Array.isArray(nodes)) {
     push(issues, "FIELD_WRONG_TYPE", "nodes", "nodes must be an array");
   } else {
     nodes.forEach((node, i) => {
@@ -1067,7 +1076,11 @@ export function validateGraphDocument(value: unknown): ValidationResult {
     }
   }
 
-  validateUnknownRecord(rec.unknown, issues, "unknown", nodeIds);
+  if (!hasOwn(rec, "unknown")) {
+    push(issues, "MISSING_FIELD", "unknown", 'required field "unknown" is absent — say {state:"none-recorded", items:[], note:null} to claim nothing is unknown');
+  } else {
+    validateUnknownRecord(rec.unknown, issues, "unknown", nodeIds);
+  }
 
   if (issues.length > 0) return { ok: false, issues };
   return { ok: true, document: rec as unknown as GraphDocument, issues: [] };
