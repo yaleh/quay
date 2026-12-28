@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-239-a5b35bd3
 title: "freshness-refresh: AC-239 has no separate command — it is produced by
   the same upgrade-face run as AC-238, so it ages on the same clock (same
   evidence record 2026-12-21T01:14:18Z, "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
