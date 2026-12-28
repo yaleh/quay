@@ -1,6 +1,6 @@
 # PEC 主张图：Goal / Claim / Evidence / Residual（`quay-pec-claim-residual/v1`）
 
-> **正本**：`packages/quay/src/semantic/claim-residual.ts`（类型 + 判定函数）。本文件是它的人读版本。
+> **正本**：`packages/quay/src/semantic/graph/claim-residual.ts`（类型 + 判定函数）。本文件是它的人读版本。
 > **本文件不是自证的**：`node scripts/analysis/pec-006-007-residual-decision.mjs --check` 的 `pec-006` 段
 > 会跑真实切片（plantuml-js 报告 + 本仓任务文件）并把读数打印出来；`plugin/test/pec-claim-residual.test.mjs`
 > 覆盖四类节点、正/反证据、0 关系与「候选不落任务」。图词汇本身仍只由

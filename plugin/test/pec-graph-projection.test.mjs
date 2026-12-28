@@ -48,9 +48,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import * as S from "../../packages/quay/src/semantic/graph-store.ts";
-import * as H from "../../packages/quay/src/semantic/history-query.ts";
-import * as P from "../../packages/quay/src/semantic/graph-projection.ts";
+import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as H from "../../packages/quay/src/semantic/graph/history-query.ts";
+import * as P from "../../packages/quay/src/semantic/graph/graph-projection.ts";
 import * as UI from "../../packages/quay/src/serve/report-ui.ts";
 import {
   REPO_ROOT,
@@ -66,7 +66,7 @@ import {
 } from "../../scripts/analysis/pec-008-009-projection-scale.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const CLI = path.join(REPO_ROOT, "packages/quay/src/semantic/graph-projection.ts");
+const CLI = path.join(REPO_ROOT, "packages/quay/src/semantic/graph/graph-projection.ts");
 
 /** Temp roots this file creates itself (test 9's synthetic store); the checker's own fixtures are
  *  cleaned by `cleanupProjectionFixtures`. Both go, so a run leaves no directories behind. */

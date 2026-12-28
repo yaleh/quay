@@ -42,7 +42,7 @@ import {
   precisionOfDateLiteral,
   validateEvidenceRef,
   validateGraphRelation,
-} from "./graph-contract.ts";
+} from "./contract/graph-contract.ts";
 import type {
   ContractIssue,
   Coverage,
@@ -54,14 +54,14 @@ import type {
   NodeTemporal,
   RelationKind,
   RelationReading,
-} from "./graph-contract.ts";
+} from "./contract/graph-contract.ts";
 import {
   fingerprintOfText,
   parseTaskFileText,
   sectionSpan,
   snapshotDocument,
 } from "./graph-store.ts";
-import { isPlainRecord as isPlainObject } from "../kernel/plain-record.ts";
+import { isPlainRecord as isPlainObject } from "../../kernel/plain-record.ts";
 import type { GraphSlice, GraphStoreFile, IncompleteItem } from "./graph-store.ts";
 
 // ── VERSION + CLOSED VOCABULARY ──────────────────────────────────────────────────────────────

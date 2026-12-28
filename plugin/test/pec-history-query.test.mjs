@@ -41,9 +41,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
-import * as S from "../../packages/quay/src/semantic/graph-store.ts";
-import * as H from "../../packages/quay/src/semantic/history-query.ts";
+import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
+import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as H from "../../packages/quay/src/semantic/graph/history-query.ts";
 import {
   REPORT_FIXTURE,
   REPORT_FIXTURE_FINGERPRINT,

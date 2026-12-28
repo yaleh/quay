@@ -46,10 +46,10 @@
 // the kernel sha256 leaf. No storage backend, no network, no external graph database: the single
 // file the PEC-003 store already owns is the whole substrate.
 
-import * as G from "./graph-contract.ts";
+import * as G from "./contract/graph-contract.ts";
 import * as S from "./graph-store.ts";
-import { sha256Hex } from "../kernel/sha256.ts";
-import { stableStringify } from "./semantic-fingerprint.ts";
+import { sha256Hex } from "../../kernel/sha256.ts";
+import { stableStringify } from "../semantic-fingerprint.ts";
 
 export const HISTORY_QUERY_SCHEMA_VERSION = "quay-pec-history-query/v1";
 

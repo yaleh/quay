@@ -53,8 +53,8 @@
 //   `claim-residual.ts` + `graph-contract.ts`; the stance→polarity table below is exhaustive over
 //   `CLAIM_EDGE_KINDS` (the checker fails if a new kind appears unmapped).
 
-import { validateEvidenceRef } from "./graph-contract.ts";
-import type { ContractIssue, Coverage, EvidenceRef, GraphRelation } from "./graph-contract.ts";
+import { validateEvidenceRef } from "./contract/graph-contract.ts";
+import type { ContractIssue, Coverage, EvidenceRef, GraphRelation } from "./contract/graph-contract.ts";
 import { CLAIM_EDGE_KINDS, residualClosureOf, readClaimLayer, residualReadings } from "./claim-residual.ts";
 import type { ClaimEdgeKind, ClaimLayerReading, ResidualReading } from "./claim-residual.ts";
 import type { GraphStoreFile, IncompleteItem } from "./graph-store.ts";

@@ -8,8 +8,8 @@
 // broken. One fixture set, one judge, two segments.
 //
 // ── THE SEGMENTS ────────────────────────────────────────────────────────────────────────────────
-//   pec-006  the claim/residual layer (`packages/quay/src/semantic/claim-residual.ts`).
-//   pec-007  the status assessment ON TOP of it (`packages/quay/src/semantic/status-assessment.ts`):
+//   pec-006  the claim/residual layer (`packages/quay/src/semantic/graph/claim-residual.ts`).
+//   pec-007  the status assessment ON TOP of it (`packages/quay/src/semantic/graph/status-assessment.ts`):
 //            done / accepted / open / blocked / unknown, both polarities kept, conflict as its own
 //            value, and the ClaudeCodeUI "done but the user is still unsatisfied" regression.
 //
@@ -80,10 +80,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
-import * as S from "../../packages/quay/src/semantic/graph-store.ts";
-import * as C from "../../packages/quay/src/semantic/claim-residual.ts";
-import * as A from "../../packages/quay/src/semantic/status-assessment.ts";
+import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
+import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as C from "../../packages/quay/src/semantic/graph/claim-residual.ts";
+import * as A from "../../packages/quay/src/semantic/graph/status-assessment.ts";
 import { findFieldRedefinitions } from "./pec-002-graph-contract.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -91,8 +91,8 @@ export const REPO_ROOT = path.resolve(HERE, "..", "..");
 
 export const STATE = Object.freeze({ PASS: "pass", FAIL: "fail", NOT_EVALUATED: "not-evaluated" });
 
-const CLAIM_REL = "packages/quay/src/semantic/claim-residual.ts";
-const CONTRACT_REL = "packages/quay/src/semantic/graph-contract.ts";
+const CLAIM_REL = "packages/quay/src/semantic/graph/claim-residual.ts";
+const CONTRACT_REL = "packages/quay/src/semantic/graph/contract/graph-contract.ts";
 const DEFAULT_PLANTUML_ROOT = process.env.PLANTUML_JS_ROOT || "/home/yale/work/plantuml-js";
 const PLANTUML_RUN_ID = "run-20261227T232252Z-a03121";
 const DEFAULT_PLANTUML_REPORT = path.join(DEFAULT_PLANTUML_ROOT, ".quay", "task-history-reports", PLANTUML_RUN_ID, "report.json");
@@ -784,7 +784,7 @@ function armLiveSample() {
 
 // ── PEC-007 FIXTURES: the assessment layer + the ClaudeCodeUI regression ──────────────────
 
-const STATUS_ASSESSMENT_REL = "packages/quay/src/semantic/status-assessment.ts";
+const STATUS_ASSESSMENT_REL = "packages/quay/src/semantic/graph/status-assessment.ts";
 const CCUI_ROOT_DEFAULT = process.env.CLAUDECODEUI_ROOT || "/home/yale/work/claudecodeui";
 const CCUI_DONE_TASK = "architecture-empty-state-scope-causes";
 const CCUI_FIX_TASK = "gap-architecture-session-first-default";

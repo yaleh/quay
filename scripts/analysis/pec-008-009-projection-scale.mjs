@@ -77,11 +77,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
-import * as S from "../../packages/quay/src/semantic/graph-store.ts";
-import * as C from "../../packages/quay/src/semantic/claim-residual.ts";
-import * as T from "../../packages/quay/src/semantic/theme-identity.ts";
-import * as P from "../../packages/quay/src/semantic/graph-projection.ts";
+import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
+import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as C from "../../packages/quay/src/semantic/graph/claim-residual.ts";
+import * as T from "../../packages/quay/src/semantic/graph/theme-identity.ts";
+import * as P from "../../packages/quay/src/semantic/graph/graph-projection.ts";
 import { findFieldRedefinitions } from "./pec-002-graph-contract.mjs";
 import * as B from "./pec-009-scale-bench.mjs";
 import { THEME_REPORT_FIXTURE, THEME_REPORT_RUN_ID, themeReportFixture } from "./pec-003-005-graph-history.mjs";
@@ -92,15 +92,15 @@ export const REPO_ROOT = path.resolve(HERE, "..", "..");
 
 export const STATE = Object.freeze({ PASS: "pass", FAIL: "fail", NOT_EVALUATED: "not-evaluated" });
 
-const PROJECTION_REL = "packages/quay/src/semantic/graph-projection.ts";
+const PROJECTION_REL = "packages/quay/src/semantic/graph/graph-projection.ts";
 const REPORT_UI_REL = "packages/quay/src/serve/report-ui.ts";
 const REPORT_ROUTES_REL = "packages/quay/src/serve/report-routes.ts";
 const SEMANTIC_RELS = [
-  "packages/quay/src/semantic/graph-store.ts",
-  "packages/quay/src/semantic/theme-identity.ts",
-  "packages/quay/src/semantic/history-query.ts",
-  "packages/quay/src/semantic/claim-residual.ts",
-  "packages/quay/src/semantic/status-assessment.ts",
+  "packages/quay/src/semantic/graph/graph-store.ts",
+  "packages/quay/src/semantic/graph/theme-identity.ts",
+  "packages/quay/src/semantic/graph/history-query.ts",
+  "packages/quay/src/semantic/graph/claim-residual.ts",
+  "packages/quay/src/semantic/graph/status-assessment.ts",
 ];
 
 const H = (ch) => `sha256:${String(ch).repeat(64)}`;

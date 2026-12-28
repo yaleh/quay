@@ -50,10 +50,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { sha256Hex } from "../kernel/sha256.ts";
-import { isPlainRecord as isPlainObject } from "../kernel/plain-record.ts";
+import { sha256Hex } from "../../kernel/sha256.ts";
+import { isPlainRecord as isPlainObject } from "../../kernel/plain-record.ts";
 import { themeAnchorProjections, unionEvidenceRefs } from "./graph-store.ts";
-import type { Coverage, EvidenceRef } from "./graph-contract.ts";
+import type { Coverage, EvidenceRef } from "./contract/graph-contract.ts";
 import type { GraphStoreFile, ThemeAnchorProjection } from "./graph-store.ts";
 
 // ── LAYOUT + VERSIONS ────────────────────────────────────────────────────────────────────────

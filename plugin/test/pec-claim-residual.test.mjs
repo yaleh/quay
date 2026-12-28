@@ -9,7 +9,7 @@
 //   3. a model open item stays a candidate: reaching a `task_todo` requires a decision that NAMES it,
 //   4. zero relations is a READING (`relationCount: 0` + an explicit state + coverage), not a
 //      dropped field.
-// Every test drives the real module (`packages/quay/src/semantic/claim-residual.ts`). The fixtures
+// Every test drives the real module (`packages/quay/src/semantic/graph/claim-residual.ts`). The fixtures
 // come from `scripts/analysis/pec-006-007-residual-decision.mjs` so this file and the AC checker
 // judge the SAME sample set — one definition of "a claim layer", not two.
 //
@@ -37,9 +37,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
-import * as S from "../../packages/quay/src/semantic/graph-store.ts";
-import * as C from "../../packages/quay/src/semantic/claim-residual.ts";
+import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
+import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as C from "../../packages/quay/src/semantic/graph/claim-residual.ts";
 import {
   CLAIM_REPORT_FIXTURE,
   CLAIM_REPORT_FIXTURE_RUN_ID,

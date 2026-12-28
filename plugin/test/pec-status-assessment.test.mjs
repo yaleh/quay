@@ -37,9 +37,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import * as S from "../../packages/quay/src/semantic/graph-store.ts";
-import * as C from "../../packages/quay/src/semantic/claim-residual.ts";
-import * as A from "../../packages/quay/src/semantic/status-assessment.ts";
+import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as C from "../../packages/quay/src/semantic/graph/claim-residual.ts";
+import * as A from "../../packages/quay/src/semantic/graph/status-assessment.ts";
 import {
   CLAUDE_CODE_UI_REGRESSION,
   claudeCodeUiRegressionInput,

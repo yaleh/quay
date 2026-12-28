@@ -8,7 +8,7 @@
 //   3. a failed derive is a recorded failure with retry state, never an empty graph,
 //   4. a restart reads the same graph back from DISK (and a store it cannot read is `not-evaluated`,
 //      never an empty graph).
-// Every test below drives the real module (`packages/quay/src/semantic/graph-store.ts`). The fixtures
+// Every test below drives the real module (`packages/quay/src/semantic/graph/graph-store.ts`). The fixtures
 // come from `scripts/analysis/pec-003-005-graph-history.mjs` so this file and the AC checker judge the
 // SAME sample set — one definition of "a valid store", not two.
 //
@@ -37,8 +37,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
-import * as S from "../../packages/quay/src/semantic/graph-store.ts";
+import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
+import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
 import {
   REPORT_FIXTURE,
   REPORT_FIXTURE_FINGERPRINT,

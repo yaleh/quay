@@ -39,10 +39,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { sha256Hex } from "../kernel/sha256.ts";
-import { isPlainRecord as isPlainObject } from "../kernel/plain-record.ts";
-import { parseFrontmatterCompletely } from "../kernel/frontmatter.ts";
-import { stableStringify, workspaceScopeFor } from "./semantic-fingerprint.ts";
+import { sha256Hex } from "../../kernel/sha256.ts";
+import { isPlainRecord as isPlainObject } from "../../kernel/plain-record.ts";
+import { parseFrontmatterCompletely } from "../../kernel/frontmatter.ts";
+import { stableStringify, workspaceScopeFor } from "../semantic-fingerprint.ts";
 import {
   GRAPH_CONTRACT_VERSION,
   createGraphDocument,
@@ -51,7 +51,7 @@ import {
   precisionOfDateLiteral,
   validateGraphNode,
   validateGraphRelation,
-} from "./graph-contract.ts";
+} from "./contract/graph-contract.ts";
 import type {
   ContractIssue,
   Coverage,
@@ -64,7 +64,7 @@ import type {
   UnknownItem,
   UnknownRecord,
   ValidationResult,
-} from "./graph-contract.ts";
+} from "./contract/graph-contract.ts";
 
 // ── LAYOUT + VERSIONS ────────────────────────────────────────────────────────────────────────────
 
