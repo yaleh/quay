@@ -62,6 +62,7 @@ GraphNode {
 | `theme` | `key` `title` | `key` 是 PEC-004 主题身份的前身 |
 | `goal` | `goalId` | |
 | `claim` | `claimId` `text` | |
+| `evidence` | `evidenceId` `summary` | 一条**证据节点**（不是 `EvidenceRef`：ref 是指向可重读载体的指针，evidence 节点是主张图里可被引用的实体；PEC-006 起用，见 `docs/references/pec-claim-residual.md`） |
 | `residual` | `description` | |
 
 ### 1.2 关系
@@ -93,10 +94,23 @@ GraphRelation {
 ## 2. 枚举（全部闭合；未列出的取值一律拒绝）
 
 **节点类别** `GRAPH_NODE_KINDS`：
-`task` · `commit` · `session` · `report-section` · `theme` · `goal` · `claim` · `residual`
+`task` · `commit` · `session` · `report-section` · `theme` · `goal` · `claim` · `evidence` · `residual`
 
 **关系类别** `GRAPH_RELATION_KINDS`：
-`derived_from` · `evidenced_by` · `belongs_to` · `relates_to` · `supersedes` · `blocks`
+`derived_from` · `evidenced_by` · `belongs_to` · `relates_to` · `supersedes` · `blocks` ·
+`supports` · `opposes` · `qualifies` · `refutes` · `undetermined` · `unresolved` · `partially_resolved`
+
+后七个是 PEC-006 的主张图词表，它们**为什么是 kind 而不是 `note` 里的散文**：PEC-007/PEC-008 必须能
+按立场筛（「把反对这个 goal 的证据给我」），写在散文里的立场没有人能查询。其中 `undetermined` 最吃重：
+「这条边存在、但立场没有被判定」是一个真实状态，它绝不能写成 `supports`（那是替别人下判断 —— 3b）。
+**合法的 (from 类, to 类, kind) 三元组不在这里穷举，唯一的判定器是
+`packages/quay/src/semantic/claim-residual.ts` 的 `CLAIM_EDGE_MATRIX`**（检查器会比对矩阵与上面两个闭合集）。
+
+> **新增闭合枚举成员不升版本号（PEC-006, 2026-12-28 细化）**：版本号防的是**静默误读**。往闭合枚举里
+> 加成员造不成静默误读 —— 旧读者碰到新值会**大声拒绝**（`UNKNOWN_NODE_KIND` / `UNKNOWN_RELATION_KIND`；
+> 存储层读回时逐行校验，所以那样的文件读成 `unreadable`，绝不读成「忽略了一条边」的图）。升版本反而
+> **保证**了坏结果：所有 v1 落盘 store 变成 `contract-mismatch`。所以：**含义变更与删除才升版本，闭合枚举
+> 的追加成员不升**。
 
 **证据强度** `EVIDENCE_TYPES`：`mechanical` · `model` · `proposed`
 
