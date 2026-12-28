@@ -3,7 +3,7 @@ id: AC-1096
 title: "No GOAL-931 AC recorded `achieved` may be refuted by its own criterion:
   every achieved AC's criterion must exit 0 on the current store, or the record
   must be re-opened/re-scoped"
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-931
 criterion: "node -e 'const
@@ -47,6 +47,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T18:04:15.061Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
