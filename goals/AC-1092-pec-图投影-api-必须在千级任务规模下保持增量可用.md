@@ -1,7 +1,7 @@
 ---
 id: AC-1092
 title: PEC 图投影 API 必须在千级任务规模下保持增量可用
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-931
 criterion: node scripts/analysis/pec-008-009-projection-scale.mjs --check
@@ -19,6 +19,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T13:34:29.912Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
