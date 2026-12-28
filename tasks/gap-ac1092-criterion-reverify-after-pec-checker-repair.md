@@ -194,3 +194,11 @@ $ git diff --name-only develop...HEAD -- scripts packages plugin | wc -l
 
 - tasks/gap-ac1092-criterion-reverify-after-pec-checker-repair.md
 - .quay/ac1092-verify/criterion.txt
+
+## Blocker
+
+**2026-12-28T16:36:46.320Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：AC 未全勾（checked 0/4，剩余未勾 4）——续做只需验证并勾选 AC
+- run_id：wk-prod-anchor
+- session_id：b18289c2-a321-49d7-8cde-cc618a3b3182
