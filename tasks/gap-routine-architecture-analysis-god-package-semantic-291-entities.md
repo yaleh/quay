@@ -42,20 +42,62 @@ Extract a self-contained semantic/graph/ subdirectory holding graph-contract, gr
 - statement: 修复后 `architecture-analysis|god-package-semantic-291-entities` 不再以同一 concept_key 复发（同 routine + concept_key 的后续记录数应为 0）
 - recorded_at: 2026-12-28T12:15:51.901Z
 
+## 处置（disposition）
+
+**结论：修掉（按 Requested action 的切法落地），不是「已有机制在管」。**
+
+布局（工作树 `task/gap-routine-architecture-analysis-god-package-semantic-291-entities`，提交 `4fafa8377`）：
+- `packages/quay/src/semantic/graph/`：graph-store、graph-projection、history-query、claim-residual、status-assessment、theme-identity
+- `packages/quay/src/semantic/graph/contract/`：graph-contract
+- `packages/quay/src/semantic/`（根，未动）：semantic-fingerprint、semantic-store、canonical-namespace、report-plan、task-semantic-service、section-contract
+
+落地时对裁决切法的两处**实测修正**（读数推翻预估，不是改判据）：
+1. 裁决里的「graph/ = 198 entities」是立案时快照（scope 26b300e9）的数；本次切完实测 **207**（树在立案后长大：graph-projection 1497 → 1774 行）。207 越过本任务的 `semantic/graph <=200`，于是把**唯一零 import 的 graph 成员** `graph-contract.ts`（32 entities）下沉一层到 `graph/contract/`：graph/ 降到 **175**，且不新增 parent↔child 边（contract 不 import 任何东西）。
+2. 同一读数同时封住另一条路：graph-contract 若上提到根，`semantic` 根会是 93+32=125 > 100 ⇒ 只能下沉，不能上提。
+   ⛔ 没有动 theme/residual/status-assessment/history-query：它们各自 import graph-store，挪出去正是 finding 点名要避免的 graph↔theme 目录 SCC。
+
+判据读数（archguard 显式 scope `85839061`，generatedAt `2026-12-28T14:07:55.107Z`，scopeInfo.staleness=fresh，staleScope=false；该 key 由**任务 worktree** 的 realpath 派生，与立案 scope 26b300e9 不同源，故按本 worktree 重分析后取数）：
+- L_G archguard: cycles=0（`archguard_detect_cycles` package 粒度：evaluated=true，cycles=[]，maxScc=1）
+- L_D phase-declare: docLines=12 codeLines=166 ratio=0.072 verdict=PASS（`--ld-reading` over `git diff --numstat develop..HEAD`）
+- 包体量：`semantic` = 93 entities / 6 files（AC <=100 ✓）；`semantic/graph` = 175 entities / 6 files（AC <=200 ✓）；`semantic/graph/contract` = 32 entities / 1 file
+- 根→子边：`grep -rn "semantic/graph/" packages/quay/src/semantic/*.ts` = **0 hits**（exit 1，无输出）
+- `node --test packages/quay/test/directory-cycle.test.mjs` = **13 pass / 0 fail**
+- `plugin/test/pec-*.test.mjs`（7 个模块测试）= **97 pass / 0 fail**
+- `node --no-warnings --experimental-strip-types plugin/scripts/import-graph-check.ts . --json` = valueSccs 0 / typeSccs 0 / reverseEdges 0 / `dangling: []` / `verdict.ok: true`（全仓库相对 import 均可解析——搬动没有留下悬空边）
+
+**残余读数（诚实登记，⛔ 不粉饰）**：`semantic/graph` 175 与 `semantic` 93 仍高于 archguard 自己的 50-entity 体量下限，因此下一次 architecture-analysis 例程仍会把它们列进 size-only god-package 集合；本任务满足的是 finding 明文写下的 `<=200` / `<=100` 两条界，**不是**「从此不出现在集合里」。再往下搬任何一个 graph 成员都会闭合 finding 点名的 SCC ⇒ 剩余收敛要靠**在 graph/ 内部按职责拆文件**（不是再搬目录），是另一个切口。
+
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `god-package-semantic-291-entities`（routine `architecture-analysis`，runId `architecture-analysis-1798460151901`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `god-package-semantic-291-entities`（routine `architecture-analysis`，runId `architecture-analysis-1798460151901`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
-- `packages/quay/src/semantic/graph-store.ts`
-- `packages/quay/src/semantic/graph-projection.ts`
-- `packages/quay/src/semantic/theme-identity.ts`
-- `packages/quay/src/semantic/history-query.ts`
-- `packages/quay/src/semantic/claim-residual.ts`
-- `packages/quay/src/semantic/graph-contract.ts`
+- `packages/quay/src/semantic/graph/graph-store.ts`
+- `packages/quay/src/semantic/graph/graph-projection.ts`
+- `packages/quay/src/semantic/graph/theme-identity.ts`
+- `packages/quay/src/semantic/graph/history-query.ts`
+- `packages/quay/src/semantic/graph/claim-residual.ts`
+- `packages/quay/src/semantic/graph/status-assessment.ts`
+- `packages/quay/src/semantic/graph/contract/graph-contract.ts`
 - `packages/quay/src/semantic/task-semantic-service.ts`
+- `packages/quay/src/serve/report-ui.ts`
+- `plugin/test/pec-graph-contract.test.mjs`
+- `plugin/test/pec-graph-store.test.mjs`
+- `plugin/test/pec-graph-projection.test.mjs`
+- `plugin/test/pec-history-query.test.mjs`
+- `plugin/test/pec-theme-identity.test.mjs`
+- `plugin/test/pec-claim-residual.test.mjs`
+- `plugin/test/pec-status-assessment.test.mjs`
+- `scripts/analysis/pec-002-graph-contract.mjs`
+- `scripts/analysis/pec-003-005-graph-history.mjs`
+- `scripts/analysis/pec-006-007-residual-decision.mjs`
+- `scripts/analysis/pec-008-009-projection-scale.mjs`
+- `scripts/analysis/pec-009-scale-bench.mjs`
+- `docs/references/pec-graph-contract.md`
+- `docs/references/pec-claim-residual.md`
+- `docs/references/pec-theme-identity.md`
 - `tasks/gap-routine-architecture-analysis-god-package-semantic-291-entities.md`
