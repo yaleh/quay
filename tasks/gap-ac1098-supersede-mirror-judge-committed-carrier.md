@@ -74,3 +74,11 @@ EXIT=1
 - plugin/scripts/capability-catalog-declarations.json
 - goals/AC-1098-the-two-way-supersede-mirroring-judge-must-be-carried-by-an.md
 - tasks/gap-ac1098-supersede-mirror-judge-committed-carrier.md
+
+## Blocker
+
+**2026-12-28T21:24:09.876Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: suite never started (0/818 files) — static-check red — failed checkers: rhythm-consumer-check(exit=1) (0 tests executed) — static gate failed closed on rhythm-consumer-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-ac1098-supersede-mirror-judge-committed-carrier~wk-prod-anchor~1798492772832-456b15.log
+- run_id：wk-prod-anchor
+- session_id：4849a75b-f118-4371-85b0-c282ad3f56a7
