@@ -400,15 +400,22 @@ export function assessStatus(input: StatusAssessmentInput): StatusAssessment {
         continue;
       }
       const closure = residualClosureOf(residual.state);
+      const residualRefs = usableRefs(residual.evidenceRefs);
+      if (residualRefs.rejected > 0) {
+        problems.push({ aspect: `residual:${String(residual.residualId ?? "")}`, reason: `${residualRefs.rejected} ref(s) on the residual did not validate against the contract`, affectedNodeIds: [] });
+      }
       const reading: ResidualReading = {
         residualId: String(residual.residualId ?? ""),
         state: residual.state,
         description: String(residual.description ?? ""),
         category: residual.category ?? null,
-        evidenceRefs: usableRefs(residual.evidenceRefs).refs,
+        evidenceRefs: residualRefs.refs,
       };
       buckets[closure].push(reading);
       if (closure === "open") {
+        if (residualRefs.refs.length === 0) {
+          problems.push({ aspect: `residual:${reading.residualId}`, reason: "the open residual cites no re-readable evidence — it still counts as open, but it cannot be audited", affectedNodeIds: [] });
+        }
         opposing.push({
           dimension: "open",
           polarity: "opposing",
@@ -543,15 +550,25 @@ export function assessStatus(input: StatusAssessmentInput): StatusAssessment {
     ? { value: "yes", reason: doneReading.reason }
     : { value: "no", reason: `the assessment was made (${state}): completion was read and the precedence resolved` };
 
+  // The subject's own requirement refs are carried through only when they are re-readable, and a
+  // rejected one is RECORDED rather than dropped: the link back to what was actually asked for must
+  // not disappear because its citation broke (硬规则 3b / 5).
+  const requirementRefs: EvidenceRef[] = [];
+  if (input && input.subject && Array.isArray(input.subject.requirementRefs)) {
+    const usableRequirements = usableRefs(input.subject.requirementRefs);
+    requirementRefs.push(...usableRequirements.refs);
+    if (usableRequirements.rejected > 0) {
+      problems.push({ aspect: "subject.requirementRefs", reason: `${usableRequirements.rejected} requirement ref(s) did not validate against the contract — the original requirement is under-cited`, affectedNodeIds: [] });
+    }
+  }
+
   return {
     schema: STATUS_ASSESSMENT_VERSION,
     subject: {
       subjectId: String(input && input.subject ? input.subject.subjectId : ""),
       kind: input && input.subject ? input.subject.kind : "goal",
       ...(input && input.subject && input.subject.label ? { label: input.subject.label } : {}),
-      ...(input && input.subject && Array.isArray(input.subject.requirementRefs) && usableRefs(input.subject.requirementRefs).refs.length > 0
-        ? { requirementRefs: usableRefs(input.subject.requirementRefs).refs }
-        : {}),
+      ...(requirementRefs.length > 0 ? { requirementRefs } : {}),
     },
     state,
     conflict: state === ASSESSMENT_CONFLICT_STATE,

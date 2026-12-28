@@ -1169,7 +1169,7 @@ function armAssessmentUnknown() {
   if (!oddWord.unevaluated.some((item) => /unknown task-status word/.test(item.reason))) problems.push("an unknown status word left no unevaluated entry naming it");
 
   // (3) No claim layer ⇒ the negative side was not evaluated, so acceptance cannot be granted.
-  const noLayer = A.assessStatus({ subject: { subjectId: "task:pec-007-fixture", kind: "task" }, taskStatus: doneAssessmentInput().taskStatus, acceptances: [VALID_ACCEPTANCE], residual: undefined, adverseSignals: [] });
+  const noLayer = A.assessStatus({ subject: { subjectId: "task:pec-007-fixture", kind: "task" }, taskStatus: doneAssessmentInput().taskStatus, acceptances: [VALID_ACCEPTANCE], residuals: undefined, adverseSignals: [] });
   if (noLayer.dimensions.accepted.value !== "not-evaluated") problems.push(`no claim layer + acceptance read accepted=${noLayer.dimensions.accepted.value}, expected not-evaluated`);
   if (noLayer.state !== "done") problems.push(`no claim layer + acceptance read state=${noLayer.state}, expected done`);
 
