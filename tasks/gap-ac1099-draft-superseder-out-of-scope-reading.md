@@ -2,7 +2,7 @@
 id: gap-ac1099-draft-superseder-out-of-scope-reading
 title: AC-1099：AC→task 归属读数只收 active/achieved AC ⇒ 在 draft superseder
   名下立案的载体结构性缺 goal_ac（今日 exit 1，同一载体连带 AC-1075 红）
-status: ready
+status: done
 labels:
   - gap
   - defect
