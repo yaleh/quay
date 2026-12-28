@@ -1,6 +1,6 @@
 {
   "schema": "quay-pec013-interaction-trace/v1",
-  "collectedAt": "2026-12-28T17:44:26.689Z",
+  "collectedAt": "2026-12-28T18:00:10.992Z",
   "url": "http://127.0.0.1:43061/docs/prototypes/interactive-project-evolution-cockpit-20261228.html?data=/docs/analysis/pec-013-evidence/cockpit-real-data.json",
   "tooling": {
     "driver": "chrome-devtools CLI (chrome-devtools-mcp 1.11.0)",
@@ -14,8 +14,8 @@
   "dataMode": {
     "realMode": true,
     "schema": "quay-pec013-cockpit-data/v1",
-    "generatedAt": "2026-12-28T17:43:18.622Z",
-    "banner": "真实数据 · 生成于 2026-12-28T17:43:18.622Z · 来源 4 个文件"
+    "generatedAt": "2026-12-28T17:59:44.801Z",
+    "banner": "真实数据 · 生成于 2026-12-28T17:59:44.801Z · 来源 4 个文件"
   },
   "note": "Driver steps are page-side DOM assertions; every screenshot in this directory was taken immediately after the matching step. The evidence-jump step compares the sha256 recomputed by the server from the real source (file or pinned git blob) against the recorded ref hash.",
   "steps": [
@@ -29,9 +29,9 @@
           "claudecodeui",
           "quay"
         ],
-        "dataGeneratedAt": "2026-12-28T17:43:18.622Z",
+        "dataGeneratedAt": "2026-12-28T17:59:44.801Z",
         "schema": "quay-pec013-cockpit-data/v1",
-        "bannerText": "真实数据 · 生成于 2026-12-28T17:43:18.622Z · 来源 4 个文件",
+        "bannerText": "真实数据 · 生成于 2026-12-28T17:59:44.801Z · 来源 4 个文件",
         "bannerReal": "1",
         "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.0.0 Safari/537.36",
         "viewport": [
@@ -121,9 +121,9 @@
         "title": "ClaudeCodeUI · 从需求到接受",
         "facts": [
           "2209 任务总数",
-          "2147 done",
+          "2148 done",
           "6 needs-human",
-          "5 ready"
+          "4 ready"
         ]
       }
     },
@@ -192,10 +192,10 @@
         "project": "quay",
         "title": "Quay · 本项目（大任务库）",
         "facts": [
-          "3903 任务文件",
-          "3785 Done",
-          "5 Needs-human",
-          "5 Ready"
+          "3904 任务文件",
+          "3787 Done",
+          "6 Needs-human",
+          "3 Ready"
         ]
       }
     },

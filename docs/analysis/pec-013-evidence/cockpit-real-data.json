@@ -1,6 +1,6 @@
 {
   "schema": "quay-pec013-cockpit-data/v1",
-  "generatedAt": "2026-12-28T17:43:18.622Z",
+  "generatedAt": "2026-12-28T17:59:44.801Z",
   "generator": {
     "script": "scripts/analysis/pec-013-multiproject-acceptance.mjs",
     "version": 1
@@ -25,30 +25,30 @@
       "id": "claude-task-store",
       "kind": "task-store",
       "repo": "/home/yale/work/claudecodeui",
-      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
+      "commit": "bae42eac6b5e387fa012a813cc6ee65284bf7c4a",
       "path": "/home/yale/work/claudecodeui/tasks",
       "sha256": null,
-      "note": "2209 files at 74382c45359f"
+      "note": "2209 files at bae42eac6b5e"
     },
     {
       "id": "quay-task-store",
       "kind": "task-store",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "path": "/data/home/yale/work/quay-worktrees/PEC-013/tasks",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "path": "/data/home/yale/work/quay/tasks",
       "sha256": null,
-      "note": "3903 files at 1c64d32d498e"
+      "note": "3904 files at 8a7834fd6581"
     }
   ],
   "snapshot": {
-    "capturedAt": "2026-12-28T17:43:18.623Z",
+    "capturedAt": "2026-12-28T17:59:44.803Z",
     "claudecodeui": {
       "repo": "/home/yale/work/claudecodeui",
-      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d"
+      "commit": "bae42eac6b5e387fa012a813cc6ee65284bf7c4a"
     },
     "quay": {
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93"
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71"
     },
     "rule": "task-store readings are pinned to an immutable commit; the live working tree keeps moving and is reported as drift, not as a failure"
   },
@@ -400,7 +400,7 @@
         },
         {
           "label": "done",
-          "value": "2147"
+          "value": "2148"
         },
         {
           "label": "needs-human",
@@ -408,7 +408,7 @@
         },
         {
           "label": "ready",
-          "value": "5"
+          "value": "4"
         }
       ],
       "dates": [
@@ -536,7 +536,7 @@
           ],
           "sourceTaskId": "CPV1-13",
           "status": "ready",
-          "at": "2026-12-29T00:57:16+08:00"
+          "at": "2026-12-29T01:51:37+08:00"
         }
       ],
       "relations": {
@@ -561,7 +561,7 @@
           "id": "cc-residual-fasttrack",
           "title": "CPV1-13：built-app 闭环（ready）",
           "state": "ready",
-          "opened": "2026-12-29T00:57:16+08:00",
+          "opened": "2026-12-29T01:51:37+08:00",
           "detail": "真实应用闭环仍未独立证明；Fast Track 的 achieved/done 不能替代。",
           "refs": [
             "claude-cpv113-fm"
@@ -616,7 +616,7 @@
           "fastTrackClosure": {
             "id": "CPV1-13",
             "status": "ready",
-            "date": "2026-12-29T00:57:16+08:00"
+            "date": "2026-12-29T01:51:37+08:00"
           },
           "productReview": {
             "id": "CPV1-15",
@@ -631,8 +631,8 @@
         },
         "taskCounts": {
           "total": 2209,
-          "done": 2147,
-          "ready": 5,
+          "done": 2148,
+          "ready": 4,
           "todo": 6,
           "superseded": 45,
           "needs-human": 6
@@ -643,23 +643,23 @@
     {
       "id": "quay",
       "title": "Quay · 本项目（大任务库）",
-      "summary": "真实任务库：3903 个任务文件，其中 done 3785、needs-human 5、ready 5、todo 3。时间线取 PEC 链真实提交时刻。",
+      "summary": "真实任务库：3904 个任务文件，其中 done 3787、needs-human 6、ready 3、todo 3。时间线取 PEC 链真实提交时刻。",
       "facts": [
         {
           "label": "任务文件",
-          "value": "3903"
+          "value": "3904"
         },
         {
           "label": "Done",
-          "value": "3785"
+          "value": "3787"
         },
         {
           "label": "Needs-human",
-          "value": "5"
+          "value": "6"
         },
         {
           "label": "Ready",
-          "value": "5"
+          "value": "3"
         }
       ],
       "dates": [
@@ -907,14 +907,14 @@
           "date": 5,
           "state": "open",
           "title": "PEC-013 真实多项目浏览器验收：plantuml-js / ClaudeCodeUI / Quay",
-          "what": "PEC-013 状态 ready；最后提交时刻 2026-12-29T01:31:30+08:00（git 读数）。标签：pec, foundation, acceptance。",
+          "what": "PEC-013 状态 ready；最后提交时刻 2026-12-29T01:48:06+08:00（git 读数）。标签：pec, foundation, acceptance。",
           "next": "仍未完成；不要用下游状态替代。",
           "refs": [
             "quay-PEC-013-fm"
           ],
           "sourceTaskId": "PEC-013",
           "status": "ready",
-          "at": "2026-12-29T01:31:30+08:00"
+          "at": "2026-12-29T01:48:06+08:00"
         }
       ],
       "relations": {
@@ -1045,7 +1045,7 @@
           "id": "quay-residual-PEC-013",
           "title": "PEC-013：真实多项目浏览器验收：plantuml-js / ClaudeCodeUI / Quay",
           "state": "ready",
-          "opened": "2026-12-29T01:31:30+08:00",
+          "opened": "2026-12-29T01:48:06+08:00",
           "detail": "状态 ready，仍未完成。",
           "refs": [
             "quay-PEC-013-fm"
@@ -1092,13 +1092,13 @@
         }
       ],
       "readings": {
-        "taskCount": 3903,
+        "taskCount": 3904,
         "statusCounts": {
-          "total": 3903,
-          "done": 3785,
+          "total": 3904,
+          "done": 3787,
           "superseded": 105,
-          "ready": 5,
-          "needs-human": 5,
+          "ready": 3,
+          "needs-human": 6,
           "todo": 3
         },
         "pecStatuses": {
@@ -1370,8 +1370,8 @@
       "kind": "task-file",
       "path": "tasks/THSR-004.md",
       "repo": "/home/yale/work/claudecodeui",
-      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
-      "display": "tasks/THSR-004.md@74382c45359f",
+      "commit": "bae42eac6b5e387fa012a813cc6ee65284bf7c4a",
+      "display": "tasks/THSR-004.md@bae42eac6b5e",
       "locator": "L24-L30",
       "sha256": "sha256:380ea1a40398e732aeda25671039cfd30326a6507d7fa92f33aaf7f48ed6a39f",
       "bytes": 713,
@@ -1382,8 +1382,8 @@
       "kind": "task-file",
       "path": "tasks/gap-task-history-theme-development-svg.md",
       "repo": "/home/yale/work/claudecodeui",
-      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
-      "display": "tasks/gap-task-history-theme-development-svg.md@74382c45359f",
+      "commit": "bae42eac6b5e387fa012a813cc6ee65284bf7c4a",
+      "display": "tasks/gap-task-history-theme-development-svg.md@bae42eac6b5e",
       "locator": "L14-L25",
       "sha256": "sha256:3ac9d71f1dbd19487a47068bbcfcde38033afa2deb0b3907acf094147cbd0f0d",
       "bytes": 2373,
@@ -1394,8 +1394,8 @@
       "kind": "task-file",
       "path": "tasks/gap-task-history-theme-development-svg.md",
       "repo": "/home/yale/work/claudecodeui",
-      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
-      "display": "tasks/gap-task-history-theme-development-svg.md@74382c45359f",
+      "commit": "bae42eac6b5e387fa012a813cc6ee65284bf7c4a",
+      "display": "tasks/gap-task-history-theme-development-svg.md@bae42eac6b5e",
       "locator": "L14-L25",
       "sha256": "sha256:3ac9d71f1dbd19487a47068bbcfcde38033afa2deb0b3907acf094147cbd0f0d",
       "bytes": 2373,
@@ -1406,8 +1406,8 @@
       "kind": "task-file",
       "path": "tasks/gap-cockpit-board-report-clipping-scroll-container.md",
       "repo": "/home/yale/work/claudecodeui",
-      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
-      "display": "tasks/gap-cockpit-board-report-clipping-scroll-container.md@74382c45359f",
+      "commit": "bae42eac6b5e387fa012a813cc6ee65284bf7c4a",
+      "display": "tasks/gap-cockpit-board-report-clipping-scroll-container.md@bae42eac6b5e",
       "locator": "L14-L20",
       "sha256": "sha256:f9503d4d8efd98491a5e31b3b2b90fcc0564663a7b3a77783ca1f7940355b03f",
       "bytes": 1593,
@@ -1418,8 +1418,8 @@
       "kind": "task-file",
       "path": "tasks/gap-ac622-user-experience-confirmation-gate.md",
       "repo": "/home/yale/work/claudecodeui",
-      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
-      "display": "tasks/gap-ac622-user-experience-confirmation-gate.md@74382c45359f",
+      "commit": "bae42eac6b5e387fa012a813cc6ee65284bf7c4a",
+      "display": "tasks/gap-ac622-user-experience-confirmation-gate.md@bae42eac6b5e",
       "locator": "L17-L25",
       "sha256": "sha256:db14c3f9719e49362b1c689e936bb52dd6f86b7ee32e468526d1ba0d8bb7a318",
       "bytes": 3185,
@@ -1430,8 +1430,8 @@
       "kind": "task-file",
       "path": "tasks/CPV1-13.md",
       "repo": "/home/yale/work/claudecodeui",
-      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
-      "display": "tasks/CPV1-13.md@74382c45359f",
+      "commit": "bae42eac6b5e387fa012a813cc6ee65284bf7c4a",
+      "display": "tasks/CPV1-13.md@bae42eac6b5e",
       "locator": "L19-L25",
       "sha256": "sha256:a696b623ae6815002f575efb36f50fbe1a18aaf0493a276b3c8e898542b773c2",
       "bytes": 2568,
@@ -1441,9 +1441,9 @@
     "quay-PEC-001-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-001.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-001.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-001.md@8a7834fd6581",
       "locator": "L1-L19",
       "sha256": "sha256:93512da5f75ee99b2d6e3b6886cf6fbb824d70c3af81c1d50d76d62b16f0ed57",
       "bytes": 318,
@@ -1453,9 +1453,9 @@
     "quay-PEC-002-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-002.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-002.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-002.md@8a7834fd6581",
       "locator": "L1-L20",
       "sha256": "sha256:1d9014ecc89a77994213928ca0571bdc5566685671c7405989b10cdca4948e8a",
       "bytes": 302,
@@ -1465,9 +1465,9 @@
     "quay-PEC-003-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-003.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-003.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-003.md@8a7834fd6581",
       "locator": "L1-L20",
       "sha256": "sha256:ccbd85cf84acbb4a2d199883eeded20e012468ebcb38df24e5d399dd83c91605",
       "bytes": 313,
@@ -1477,9 +1477,9 @@
     "quay-PEC-004-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-004.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-004.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-004.md@8a7834fd6581",
       "locator": "L1-L21",
       "sha256": "sha256:6a9e25bbfac78ec8348746a88f895ad1a498de736f1bcb9199d1200c41684df4",
       "bytes": 319,
@@ -1489,9 +1489,9 @@
     "quay-PEC-005-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-005.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-005.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-005.md@8a7834fd6581",
       "locator": "L1-L20",
       "sha256": "sha256:5836470e0f20de275273d0ccf9a89ef5654ebbbe2945b1f8a8e0227a66bef236",
       "bytes": 300,
@@ -1501,9 +1501,9 @@
     "quay-PEC-006-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-006.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-006.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-006.md@8a7834fd6581",
       "locator": "L1-L21",
       "sha256": "sha256:56e14f485bbdd5449ff55ec9b3a445cee3d7584dbee2174cd89b029f51d98134",
       "bytes": 315,
@@ -1513,9 +1513,9 @@
     "quay-PEC-007-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-007.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-007.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-007.md@8a7834fd6581",
       "locator": "L1-L21",
       "sha256": "sha256:59d3fc98592eb54bbd2bb183514c4756cd93cfdcef47b37b70559f0ddd90631c",
       "bytes": 320,
@@ -1525,9 +1525,9 @@
     "quay-PEC-008-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-008.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-008.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-008.md@8a7834fd6581",
       "locator": "L1-L23",
       "sha256": "sha256:625afd9065f7d69782508b5485ea551ac2fe33f0a883ff3b6c2b3aaa3d1fba71",
       "bytes": 342,
@@ -1537,9 +1537,9 @@
     "quay-PEC-009-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-009.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-009.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-009.md@8a7834fd6581",
       "locator": "L1-L20",
       "sha256": "sha256:19fbe3dfde735013b695cfc201e0e910b8e1653ceeec77325cfba99f14e25b2e",
       "bytes": 309,
@@ -1549,9 +1549,9 @@
     "quay-PEC-010-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-010.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-010.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-010.md@8a7834fd6581",
       "locator": "L1-L22",
       "sha256": "sha256:b67956fa4408187f6cc3356b838a1f76172addad109005f9234452e004fe7aee",
       "bytes": 370,
@@ -1561,9 +1561,9 @@
     "quay-PEC-011-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-011.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-011.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-011.md@8a7834fd6581",
       "locator": "L1-L20",
       "sha256": "sha256:ebf9514aa28303f16f202b87e5fb97c92683e363a2acc1215fd142ea6fafb103",
       "bytes": 335,
@@ -1573,9 +1573,9 @@
     "quay-PEC-012-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-012.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-012.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-012.md@8a7834fd6581",
       "locator": "L1-L21",
       "sha256": "sha256:f307c909a101e5e6aa452b6513691291ee2fce9174ee4adbfcccc377ef41adc1",
       "bytes": 341,
@@ -1585,9 +1585,9 @@
     "quay-PEC-013-fm": {
       "kind": "git-blob-task",
       "path": "tasks/PEC-013.md",
-      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
-      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
-      "display": "tasks/PEC-013.md@1c64d32d498e",
+      "repo": "/data/home/yale/work/quay",
+      "commit": "8a7834fd6581b22da649f5baa39cd9dcfe4c6c71",
+      "display": "tasks/PEC-013.md@8a7834fd6581",
       "locator": "L1-L23",
       "sha256": "sha256:64f492a0d70d1467c4dbf6e3bb40ec15fc4d2b78a46757681fffe803762dcb1f",
       "bytes": 361,

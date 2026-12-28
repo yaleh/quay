@@ -29,7 +29,8 @@ node scripts/analysis/pec-013-multiproject-acceptance.mjs --check     # exit 0 =
 | 判据自身的读数 | `docs/analysis/pec-013-evidence/check-output.txt` | 臂 `doc-consistency` |
 
 数据来自 4 个真实载体：plantuml-js 的报告 JSON（文件）、ClaudeCodeUI 任务库（**钉在 commit
-`74382c45` 的 git blob**）、Quay 任务库（**钉在 commit `1c64d32d` 的 git blob**）、部署中的 HTTP 面。
+`bae42eac` 的 git blob**）、Quay 任务库（**钉在 commit `8a7834fd` 的 git blob**）、部署中的 HTTP 面。
+> 两个任务库的 git 读取都走各自的**常驻检出**（`/home/yale/work/quay`、`/home/yale/work/claudecodeui`），不是本任务的临时 worktree——worktree 被 fan-in 清掉后证据仍然可核。
 
 > **为什么钉 commit 而不是读工作树**：这两个任务库是生产输入，driver 每几分钟翻转一次状态。
 > 读工作树的读数会在自己的证据下漂移，判据就变成“永远差最后一步”。钉定后读数不可变，
@@ -71,12 +72,12 @@ relations / 23 open items。它是更新的快照，**不是**基线漂移，也
 **done 不进入接受泳道**——臂 `three-project-coverage` 明确要求同一项目里同时存在 `done` 与 `open`
 两种事件，否则判据红。
 
-计数（真实任务库，钉 `74382c45`）：2209 个任务，done 2147，needs-human 6，ready 5。
+计数（真实任务库，钉 `bae42eac`）：2209 个任务，done 2148，needs-human 6，ready 4。
 这是**机械任务计数**，与上面的语义链条分开标注，二者不可互相替代。
 
 ## 4. Quay — 大项目：项目选择 / 三视图共享选择 / 时间回退 / 证据跳转 / draft 需确认
 
-Quay 视图用真实任务库（3903 个任务文件）与 PEC-001..013 的**真实提交时刻**（小时粒度，6 个日期桶），
+Quay 视图用真实任务库（3904 个任务文件）与 PEC-001..013 的**真实提交时刻**（小时粒度，6 个日期桶），
 13 个事件跨 5 条泳道，23 条真实 `depends_on` 边。
 
 浏览器轨迹逐项（`interaction-trace.json`，每一步都是页面内断言，不是“我点过了”）：

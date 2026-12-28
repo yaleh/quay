@@ -45,7 +45,10 @@ const REPORT_FILE = path.join(EVID, 'check-output.txt');
 const DOC_FILE = path.join(ROOT, 'docs/analysis/pec-013-multiproject-acceptance.md');
 const PROTOTYPE = path.join(ROOT, 'docs/prototypes/interactive-project-evolution-cockpit-20261228.html');
 
-const QUAY_ROOT = ROOT;
+// The task repo is read through its CANONICAL checkout, not this (ephemeral) worktree: fan-in
+// removes worktrees, and evidence refs pinned to a deleted path would stop being verifiable.
+const QUAY_REPO = process.env.PEC013_QUAY_REPO || '/data/home/yale/work/quay';
+const QUAY_ROOT = QUAY_REPO;
 const PUML_ROOT = process.env.PEC013_PLANTUML_ROOT || '/home/yale/work/plantuml-js';
 const CLAUDE_ROOT = process.env.PEC013_CLAUDE_ROOT || '/home/yale/work/claudecodeui';
 const CLAUDE_HTTP = process.env.PEC013_CLAUDE_HTTP || 'http://127.0.0.1:3001';
@@ -305,6 +308,12 @@ function countStatuses(tasksDir) {
 }
 
 const gitHead = (repo) => execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+/** Pin the snapshot on `develop` (the authoritative baseline), so the reading does not move with
+ *  whichever branch a checkout happens to be on. The commit object outlives later ff advances. */
+const gitDevelopHead = (repo) => {
+  try { return execFileSync('git', ['-C', repo, 'rev-parse', 'develop'], { encoding: 'utf8' }).trim(); }
+  catch { return gitHead(repo); }
+};
 
 /**
  * Read every task file as it existed at an IMMUTABLE commit. The two task stores are live
@@ -365,7 +374,7 @@ function readClaude(commit = gitHead(CLAUDE_ROOT)) {
   return { commit, tasksDir, files, statusCounts: countStatusesAtCommit(CLAUDE_ROOT, commit), liveStatusCounts: countStatuses(tasksDir) };
 }
 
-function readQuay(commit = gitHead(QUAY_ROOT)) {
+function readQuay(commit = gitDevelopHead(QUAY_REPO)) {
   const tasksDir = path.join(QUAY_ROOT, 'tasks');
   const blobs = tasksAtCommit(QUAY_ROOT, commit);
   const statusCounts = (() => {
