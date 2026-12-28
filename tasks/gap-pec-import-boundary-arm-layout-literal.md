@@ -96,6 +96,7 @@ history-query.ts:49-52  ./contract/graph-contract.ts · ./graph-store.ts · ../.
 - plugin/test/pec-history-query.test.mjs
 - plugin/test/pec-theme-identity.test.mjs
 - docs/references/pec-graph-contract.md
+- plugin/scripts/scan-scope-declarations.json
 - tasks/gap-pec-import-boundary-arm-layout-literal.md
 
 ## 验证记录
@@ -137,7 +138,7 @@ $ grep -n 'path.resolve' scripts/analysis/pec-003-005-graph-history.mjs
 59:export const REPO_ROOT = path.resolve(HERE, "..", "..");
 2323:  const rootAbs = path.resolve(repoRoot);
 2324:  const fileAbs = path.isAbsolute(filePath) ? path.resolve(filePath) : path.resolve(rootAbs, filePath);
-2333:    const resolved = path.resolve(path.dirname(fileAbs), spec);
+2333:  const resolved = path.resolve(path.dirname(fileAbs), spec);
 2477:  process.argv[1] !== undefined && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
 ```
 
@@ -290,7 +291,36 @@ AC9 EXIT=0
 - `anti-drift-touches-check.ts --task … --worktree <WT> --merge-target develop` ⇒ `ANTI-DRIFT OK: 3 actual file(s), all within declared Touches (6 glob(s))`，EXIT 0（文档同步前的读数；随后新增 `docs/references/pec-graph-contract.md`，该文件本就在 Touches 内）
 - `scripts/test.sh --for-task gap-pec-import-boundary-arm-layout-literal --allow-thin` ⇒ **EXIT 0**（scoped gate；首跑 exit 3 是 `PREBUILT_DIST_MISSING` —— worktree 未预置 gitignored `packages/*/dist`，按脚本提示真实 build 一次后重跑即绿：tests 59 / pass 59 / fail 0）
 
+### 驱动侧基线解锁（⛔ 不是 AC1-AC9 的交付）
+
+上一轮 exited-not-landed 的 suite 红是 `plugin/test/select-tests-for-touches.test.mjs::AC3 — the REAL repo: declared + exempt = detected, 0 unclassified (--scan-scope-audit)`，**与本任务的 delta 无关**，也与本 worktree 无关：
+
+- 该红点已由 `.quay/develop-red-set.json` 记为 **develop 自带**（firstSeen `2026-12-28T15:23:00Z`，blockedTasks 含本任务与 `gap-pec-checkers-pin-pre-move-import-specifiers`）；基线树上重跑出**同一份**读数（57 detected / 52 declared / 4 exempt / 1 unclassified，点名同一文件）。
+- 真实缺口：`plugin/test/gap-routine-semantic-dedup-scan-readtext-three-copies-of-readfileornull.test.mjs`（`3046ee241` 落地）是对 `plugin/scripts/*.ts` 的**整族 ratchet**（`fs.readdirSync(SCRIPTS_DIR)`，断言零份私有 `readFileOrNull`），但落地时没有进 `plugin/scripts/scan-scope-declarations.json` 的 `tests` 表 ⇒ 审计判它 unclassified。
+- 被误判成 `changed-assertion` 的机制成因（仅记录，本任务不修 `worker-fan-in.ts`）：同一个红点在本分支全量日志里有**两条签名**——spec 测试名 + `__PERFILE_FAILURE__` 派生的 `audit must be clean:`；基线重跑日志只发前者，于是按文件比对时「同 id、文本不同」⇒ 硬红。签名集合的实测差集（用导出的 `parseFailureSignatures` / `compareFailureSignatures` 逐字复算）：baseline `[测试名]`，task `[测试名, "audit must be clean:"]`。
+
+修法只补那一条声明（与 `gap-pec-checkers-pin-pre-move-import-specifiers` 分支上 `0f29a8fce` 的同名行**逐字相同**，避免两条在飞分支各写一份互不相同的行）：
+
+```
+$ node plugin/scripts/select-tests-for-touches.ts --scan-scope-audit --root <WT>
+detected scan-type tests: 57 / declared: 53 / exempt: 4 / unclassified: 0
+OK: every scan-type test is declared or exempt                         EXIT=0
+$ node --test plugin/test/select-tests-for-touches.test.mjs
+ℹ tests 35   ℹ pass 35   ℹ fail 0
+```
+
+⛔ 交付面不变：本任务的判据与两臂改动仍只有 `a99a44e5b`（+ 文档 `341938bed`）；这一条声明是**基线解锁**（develop 侧的既存红），修它的专属任务是 `gap-develop-baseline-fix-20261228t1505z`，本任务只补了那一行数据并把读数留在这里。
+
 ## ADR-007 暗轴记录
 
 - L_G archguard: cycles=0 maxScc=1 bridges=0 (scope packages/quay/src, package granularity, @a99a44e5b839, staleness=fresh)
 - L_D archguard: 该轴仍暗,理由:本任务改动落在 scripts/analysis/ 作用域，该 scope 的 package 级模块图 absent（detect_cycles evaluated:false），取不到目录级 L_D 读数
+
+## Blocker
+
+**2026-12-28T15:40:18.608Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/select-tests-for-touches.test.mjs]
+- run_id：wk-prod-anchor
+- session_id：89c0cc3c-ae30-4266-8f69-67f5c21fee0d
+- 归因（本轮实测）：develop 既存红 + 签名面双发；修法与读数见「驱动侧基线解锁」一节。
