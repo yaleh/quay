@@ -42,6 +42,18 @@
  * The contract version. Bumped whenever a field's MEANING changes; additive fields that older
  * readers may ignore do not bump it. PEC-003 persists this string with every document so a store
  * read by a newer build can refuse (`CONTRACT_VERSION_UNSUPPORTED`) instead of mis-reading.
+ *
+ * ── ADDITIVE CLOSED-ENUM MEMBERS DO NOT BUMP (rule refined by PEC-006, 2026-12-28) ─────────────
+ * The version's purpose is to prevent a SILENT mis-read. Adding a member to a closed enum cannot
+ * produce one: an older reader meets the new value and refuses it loudly (`UNKNOWN_NODE_KIND` /
+ * `UNKNOWN_RELATION_KIND` — the store re-validates rows on read, so such a file reads as
+ * `unreadable`, never as a graph with a quietly-ignored edge). Bumping would instead *guarantee* the
+ * bad outcome — every store persisted under v1 becomes `contract-mismatch` — and would cost the
+ * negative-control fixtures a placeholder version literal (`pec-002`'s `unsupported-contract-version`
+ * arm pins an arbitrary unsupported string). So: MEANING changes and REMOVALS bump; additive members
+ * of a closed enum do not. PEC-006 added `evidence` + the claim-edge kinds under this rule; the
+ * human-readable doc (`docs/references/pec-graph-contract.md`) is checked against the module in both
+ * directions, so those members are documented there in the same change.
  */
 export const GRAPH_CONTRACT_VERSION = "quay-pec-graph/v1";
 
@@ -50,7 +62,18 @@ export const GRAPH_CONTRACT_VERSION = "quay-pec-graph/v1";
 // through" unknown, because a value nobody declared is a value nobody can render (硬规则 3).
 
 /** Node categories the graph can carry. Chosen to cover the cockpit's questions, not to be
- *  extensible-by-accident: a new category is a contract version bump. */
+ *  extensible-by-accident: a new category is a meaning-level addition (see the additive-member rule
+ *  on GRAPH_CONTRACT_VERSION above).
+ *
+ *  `goal` / `claim` / `evidence` / `residual` are PEC-006's four claim-graph classes; the legal
+ *  edges between them are NOT free — they live in one table, `claim-residual.ts`'s
+ *  `CLAIM_EDGE_MATRIX`, and each member of that table is a subset of this list (the checker compares
+ *  the two, so a claim edge can never introduce a relation kind the contract does not know).
+ *  `evidence` is a NODE and not an `EvidenceRef`: a ref is a pointer to a re-readable carrier
+ *  (`task:PEC-002#Acceptance Criteria@L40-L44`), while an evidence node is an entity in the claim
+ *  graph that carries a stance toward a claim and can itself be cited. Collapsing the two would make
+ *  "the evidence for X" and "the pointer to where X's text lives" the same value, and PEC-007 needs
+ *  to count them separately. */
 export const GRAPH_NODE_KINDS = [
   "task",
   "commit",
@@ -59,13 +82,30 @@ export const GRAPH_NODE_KINDS = [
   "theme",
   "goal",
   "claim",
+  "evidence",
   "residual",
 ] as const;
 export type NodeKind = (typeof GRAPH_NODE_KINDS)[number];
 
 /** Relation categories. Each answers a distinct question, which is why they are not collapsed:
  *  `derived_from` (provenance) / `evidenced_by` (support) / `belongs_to` (composition) /
- *  `relates_to` (association) / `supersedes` (replacement) / `blocks` (ordering). */
+ *  `relates_to` (association) / `supersedes` (replacement) / `blocks` (ordering).
+ *
+ *  The last seven are PEC-006's claim-graph vocabulary, and they exist as KINDS rather than as a
+ *  free-text `note` on a generic edge because PEC-007/PEC-008 must FILTER by stance ("show me the
+ *  evidence that opposes this goal"); a stance carried in prose is a stance nobody can query.
+ *  `undetermined` is the load-bearing one: an edge whose stance the source states but does not
+ *  judge is a real edge, and it must not be reported as `supports` (that would be a judgement
+ *  nobody made — 硬规则 3b). It is a closed word, not a missing one.
+ *
+ *    claim    → goal      supports | opposes | qualifies
+ *    evidence → claim     supports | refutes  | undetermined
+ *    evidence → residual  supports | refutes  | undetermined
+ *    residual → claim     unresolved | partially_resolved
+ *    residual → goal      unresolved | partially_resolved
+ *
+ *  The matrix above is prose here for the reader; `CLAIM_EDGE_MATRIX` is the machine form and the
+ *  only judge. */
 export const GRAPH_RELATION_KINDS = [
   "derived_from",
   "evidenced_by",
@@ -73,6 +113,13 @@ export const GRAPH_RELATION_KINDS = [
   "relates_to",
   "supersedes",
   "blocks",
+  "supports",
+  "opposes",
+  "qualifies",
+  "refutes",
+  "undetermined",
+  "unresolved",
+  "partially_resolved",
 ] as const;
 export type RelationKind = (typeof GRAPH_RELATION_KINDS)[number];
 
@@ -216,6 +263,11 @@ export const NODE_ATTR_REQUIREMENTS: Readonly<Record<NodeKind, NodeAttrRequireme
   theme: { required: ["key", "title"], optional: ["summary", "taskIds"] },
   goal: { required: ["goalId"], optional: ["status", "statement"] },
   claim: { required: ["claimId", "text"], optional: ["verdict"] },
+  /** `evidenceId` + `summary` are required because an evidence node with no id cannot be an edge
+   *  endpoint and one with no summary renders as a blank row. `evidenceKind` (which carrier family)
+   *  and `stance` (the node's own declared posture) stay optional: the authoritative stance of an
+   *  evidence item is the KIND of its edge, and requiring it here would create a second truth. */
+  evidence: { required: ["evidenceId", "summary"], optional: ["evidenceKind", "stance"] },
   residual: { required: ["description"], optional: ["status", "owner"] },
 };
 
