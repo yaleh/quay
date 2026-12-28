@@ -9,7 +9,8 @@
 // ── THE SEGMENTS ─────────────────────────────────────────────────────────────────────────────────
 //   pec-003  the incremental graph store (`packages/quay/src/semantic/graph-store.ts`).
 //   pec-004  stable theme identity + merge/split lineage (`packages/quay/src/semantic/theme-identity.ts`).
-//   pec-005  NOT-EVALUATED until `history-query.ts` lands; that task registers its arms here.
+//   pec-005  snapshots + time/theme/relation queries (`packages/quay/src/semantic/history-query.ts`);
+//            its arms are listed in the `ARMS: pec-005` section, next to the code that implements them.
 //
 // ── EXIT CODES (stated, because "not evaluated" must not look like "passed" — 硬规则 3b) ─────────
 //   0  every blocking arm passed
@@ -51,6 +52,7 @@ import { fileURLToPath } from "node:url";
 import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
 import * as S from "../../packages/quay/src/semantic/graph-store.ts";
 import * as T from "../../packages/quay/src/semantic/theme-identity.ts";
+import * as HQ from "../../packages/quay/src/semantic/history-query.ts";
 import { findFieldRedefinitions } from "./pec-002-graph-contract.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -59,6 +61,7 @@ export const REPO_ROOT = path.resolve(HERE, "..", "..");
 export const STATE = Object.freeze({ PASS: "pass", FAIL: "fail", NOT_EVALUATED: "not-evaluated" });
 
 const STORE_REL = "packages/quay/src/semantic/graph-store.ts";
+const HISTORY_REL = "packages/quay/src/semantic/history-query.ts";
 const CONTRACT_REL = "packages/quay/src/semantic/graph-contract.ts";
 const PLANTUML_RUN_ID = "run-20261227T232252Z-a03121";
 const DEFAULT_PLANTUML_ROOT = process.env.PLANTUML_JS_ROOT || "/home/yale/work/plantuml-js";
@@ -1530,6 +1533,638 @@ function armThemeLiveSample(allowMissing) {
   );
 }
 
+// ── ARMS: pec-005 (history query: snapshots, as-of, ranges, unknown) ─────────────────────────
+//
+// Each arm names the AC clause it mechanizes:
+//   surface              AC1/AC3  the exported query surface and its closed vocabularies
+//   as-of-replay         AC2     the same store + the same instant give the same set, twice, and a
+//                                cutoff actually cuts (a store later appended by B still answers A)
+//   unknown-not-fabricated AC2/Plan 4  an untimed row is in `unknown` with a reason, never on a date;
+//                                and nothing in the module reads a clock
+//   range-theme-kind     AC3     the three filters compose (AND), and every result carries coverage,
+//                                excluded and per-precision counts
+//   precision-boundary   AC3     a day-wide claim that straddles the window is `undecided`, neither in
+//                                nor out — the alternative is inventing millisecond precision
+//   new-events           AC2/Plan 5  an event appended later does not change an earlier snapshot
+//   reference-not-copy   AC4     snapshots carry ids and journal metadata, never a node body; a pruned
+//                                row is named, not resurrected
+//   no-external-backend  AC4     semantic siblings + kernel only: no graph database, no network
+//   self-bite            —       four control readings that must DIFFER from the correct ones
+//   doc-alignment        DoD 3   the documented three clocks / precision / unknown vocabulary is the
+//                                code's own vocabulary
+//   live-sample          DoD 2   a real plantuml-js report + a real quay task file, with readings
+
+/** A store seeded by the REAL ingest path, with the two standard fixture ingests. Exported so
+ *  `plugin/test/pec-history-query.test.mjs` and the arms below judge the same data. */
+export function historyFixtureStore(label = "history") {
+  const { root, store } = seededStore(label);
+  return { root, store };
+}
+
+/** A store with only the fixture REPORT ingested, at a caller-chosen instant (the two-step cases
+ *  need the observation times under the caller's control). */
+export function reportOnlyStore(report, label, at = "2026-12-28T00:00:01.000Z") {
+  const root = tmpRoot(label);
+  const created = S.createGraphStore({ root, workspaceScope: `workspace:${label}`, at: "2026-12-28T00:00:00.000Z" });
+  if (created.state !== "created") throw new Error(`createGraphStore → ${created.state}`);
+  const outcome = S.ingestSlice(created.store, {
+    sourceKey: `task-history-report:${label}`,
+    sourceFingerprint: S.fingerprintOfText(JSON.stringify(report)),
+    slice: S.sliceFromTaskHistoryReport({ report, reportRunId: label }),
+    at,
+  });
+  if (outcome.state !== "applied") throw new Error(`report ingest → ${outcome.state}: ${outcome.reason}`);
+  return { root, store: created.store };
+}
+
+/** Ingest the fixture TASK file into an existing store at a chosen instant. */
+export function ingestFixtureTaskInto(store, at = "2026-12-28T00:00:02.000Z") {
+  const outcome = S.ingestSlice(store, {
+    sourceKey: TASK_FIXTURE_KEY,
+    sourceFingerprint: S.fingerprintOfText(TASK_FIXTURE_TEXT),
+    slice: S.sliceFromTaskFile({ text: TASK_FIXTURE_TEXT, filePath: "tasks/fixture-task.md" }),
+    at,
+  });
+  if (outcome.state !== "applied") throw new Error(`task ingest → ${outcome.state}: ${outcome.reason}`);
+  return outcome;
+}
+
+const historyIds = (result) => ({
+  nodes: result.rows.nodes.map((row) => row.id).sort(),
+  relations: result.rows.relations.map((row) => row.id).sort(),
+  unknown: result.unknown.items.map((item) => `${item.kind}:${item.id}:${item.aspect}`).sort(),
+  excluded: result.excluded.map((row) => `${row.kind}:${row.id}:${row.rowState}`).sort(),
+});
+
+function armHistorySurface() {
+  const problems = [];
+  const functions = [
+    "observedTimeline",
+    "graphVersionOf",
+    "buildSnapshotIndex",
+    "snapshotAt",
+    "visibleIdsAt",
+    "queryHistory",
+    "queryHistoryFromRoot",
+    "describeHistoryResult",
+    "describeHistoryQuery",
+    "instantOfLiteral",
+    "eventIntervalOf",
+    "boundInstant",
+    "themeScope",
+    "isMillisecondIso",
+  ];
+  for (const name of functions) if (typeof HQ[name] !== "function") problems.push(`missing export "${name}"`);
+  const values = [
+    "HISTORY_QUERY_SCHEMA_VERSION",
+    "HISTORY_CLOCKS",
+    "HISTORY_ROW_STATES",
+    "HISTORY_RESULT_STATES",
+    "HISTORY_REFUSAL_CODES",
+    "PRECISION_INTERVAL_MS",
+    "HISTORY_BODY_BASIS",
+    "MAX_HISTORY_ROWS",
+  ];
+  for (const name of values) if (!(name in HQ)) problems.push(`missing export "${name}"`);
+  if (problems.length > 0) return fail(problems.join("; "));
+
+  if (JSON.stringify(HQ.HISTORY_CLOCKS) !== JSON.stringify(["event", "observed"])) problems.push(`HISTORY_CLOCKS must be event|observed, got ${JSON.stringify(HQ.HISTORY_CLOCKS)}`);
+  // A boolean could not express "we could not decide"; six-plus distinct absence words can.
+  if (HQ.HISTORY_ROW_STATES.length < 8) problems.push(`HISTORY_ROW_STATES has ${HQ.HISTORY_ROW_STATES.length} states — absence is at least six different facts`);
+  for (const state of ["out-of-range", "undecided-precision", "unknown-time", "unobserved", "body-not-retained", "filtered-by-theme", "filtered-by-kind"]) {
+    if (!HQ.HISTORY_ROW_STATES.includes(state)) problems.push(`row state "${state}" missing from HISTORY_ROW_STATES`);
+  }
+  for (const state of ["ok", "refused", "not-evaluated"]) {
+    if (!HQ.HISTORY_RESULT_STATES.includes(state)) problems.push(`result state "${state}" missing`);
+  }
+  // "unknown" precision must have NO width: an interval would be a fabricated date.
+  if (HQ.PRECISION_INTERVAL_MS.unknown !== null) problems.push("PRECISION_INTERVAL_MS.unknown is not null — an unknown instant must have no width");
+  for (const precision of G.DATE_PRECISIONS.filter((entry) => entry !== "unknown")) {
+    if (!(precision in HQ.PRECISION_INTERVAL_MS)) problems.push(`PRECISION_INTERVAL_MS has no width for "${precision}"`);
+  }
+  const vocabulary = HQ.describeHistoryQuery();
+  for (const field of ["asOf", "from", "to", "clock", "themeId", "relationKind", "nodeKind", "includeUnknown"]) {
+    if (!vocabulary.queryFields.includes(field)) problems.push(`describeHistoryQuery().queryFields omits "${field}"`);
+  }
+  if (vocabulary.bodyBasis !== "current-store") problems.push(`bodyBasis must be "current-store" (the set is as-of, the body is current), got ${JSON.stringify(vocabulary.bodyBasis)}`);
+  return problems.length === 0
+    ? pass(
+        `exports functions=${functions.length} values=${values.length} · clocks=${HQ.HISTORY_CLOCKS.join("|")} rowStates=${HQ.HISTORY_ROW_STATES.length} refusalCodes=${HQ.HISTORY_REFUSAL_CODES.length} · bodyBasis=${HQ.HISTORY_BODY_BASIS} maxRows=${HQ.MAX_HISTORY_ROWS}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC2 — replayability: the same store and the same instant produce the same set, and a cutoff that
+ *  is EARLIER than a later ingest still answers only what was observed by then. */
+function armHistoryAsOfReplay() {
+  const problems = [];
+  const { store } = historyFixtureStore("history-as-of");
+  const cutoff = "2026-12-28T00:00:01.500Z"; // after the report ingest, before the task-file ingest
+  const first = HQ.queryHistory(store, { asOf: cutoff });
+  const second = HQ.queryHistory(JSON.parse(JSON.stringify(store)), { asOf: cutoff });
+  if (first.state !== "ok" || second.state !== "ok") return fail(`query state ${first.state}/${second.state}: ${first.reason ?? second.reason}`);
+  if (JSON.stringify(first) !== JSON.stringify(second)) problems.push("two runs of the same as-of query on the same store produced different results — the query is not replayable");
+  if (first.snapshot === null || first.snapshot.entryCount !== 1) {
+    problems.push(`asOf ${cutoff} does not select exactly the first ingest entry (entryCount=${first.snapshot?.entryCount})`);
+  }
+  const latest = HQ.queryHistory(store, { includeUnknown: true });
+  const lateIds = latest.rows.nodes.map((row) => row.id).filter((id) => !first.rows.nodes.some((early) => early.id === id));
+  if (lateIds.length === 0) problems.push("the later task-file ingest added no row — the cutoff comparison is vacuous");
+  const leaked = first.rows.nodes.filter((row) => typeof row.observedAt === "string" && row.observedAt > cutoff);
+  if (leaked.length > 0) problems.push(`${leaked.length} row(s) observed AFTER the cutoff appear in the as-of result: ${leaked.map((row) => row.id).join(",")}`);
+  if (!first.excluded.some((row) => row.rowState === "unobserved")) {
+    problems.push("no row was excluded as `unobserved` — a cutoff before an ingest must name what it could not see, not silently omit it");
+  }
+  // The cutoff is read from the STORE, never from the clock: an unchanged store answers identically
+  // across processes and across wall-clock time (the second run above is a clone, not a re-read).
+  if (first.snapshot.at !== cutoff) problems.push(`the result reports asOf ${first.snapshot.at}, not the requested ${cutoff}`);
+  return problems.length === 0
+    ? pass(
+        `replayIdentical=ok cutoff=${cutoff} entries=${first.snapshot.entryCount} nodes=${first.readings.nodeCount} unobserved=${first.readings.unobservedCount} laterOnly=${lateIds.length} excludedUnobserved=${first.excluded.filter((row) => row.rowState === "unobserved").length}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC2/Plan 4 — an untimed row is a LEDGER entry with a reason, never a dated row; and the module
+ *  cannot fabricate one because it reads no clock at all (position-based source scan). */
+function armHistoryUnknownNotFabricated() {
+  const problems = [];
+  const { store } = historyFixtureStore("history-unknown");
+  const untimed = Object.values(store.nodes).filter((node) => node.temporal.datePrecision === "unknown").map((node) => node.id);
+  const untimedRelations = Object.values(store.relations).filter((relation) => relation.datePrecision === "unknown").map((relation) => relation.id);
+  if (untimed.length === 0) return fail("the fixture carries no untimed node — the arm would assert nothing");
+
+  const strict = HQ.queryHistory(store, {});
+  for (const id of untimed) {
+    if (strict.rows.nodes.some((row) => row.id === id)) problems.push(`untimed node ${id} appears in rows (includeUnknown defaults to false)`);
+    const item = strict.unknown.items.find((entry) => entry.kind === "node" && entry.id === id);
+    if (!item) problems.push(`untimed node ${id} is missing from the unknown ledger`);
+    else if (item.aspect !== "event-time" || typeof item.reason !== "string" || item.reason.trim() === "") {
+      problems.push(`unknown item for ${id} lacks an aspect/reason (${JSON.stringify(item)})`);
+    }
+  }
+  for (const id of untimedRelations) {
+    if (!strict.unknown.items.some((entry) => entry.kind === "relation" && entry.id === id)) problems.push(`untimed relation ${id} is missing from the unknown ledger`);
+  }
+  if (strict.unknown.state !== "recorded") problems.push(`unknown.state is ${strict.unknown.state} while ${untimed.length} node(s) are untimed`);
+  if (strict.readings.unknownCount !== strict.unknown.items.length) problems.push("unknownCount disagrees with the ledger length");
+  if (strict.coverage.state !== "partial") problems.push(`coverage.state is ${strict.coverage.state} for a store with untimed rows — a partial answer must say so`);
+
+  // The opt-in must ADD rows, not change the ledger: the count of untimed rows is a fact either way.
+  const loose = HQ.queryHistory(store, { includeUnknown: true });
+  for (const id of untimed) {
+    if (!loose.rows.nodes.some((row) => row.id === id)) problems.push(`includeUnknown:true did not list untimed node ${id}`);
+  }
+  if (loose.unknown.items.length !== strict.unknown.items.length) problems.push("includeUnknown changed the unknown LEDGER — the flag must only decide whether untimed rows are listed");
+
+  // No fabricated instant: every returned row's eventAt is the node's own literal, byte for byte.
+  for (const row of strict.rows.nodes) {
+    const node = store.nodes[row.id];
+    if (node === undefined) continue;
+    if (row.eventAt !== node.temporal.at) problems.push(`row ${row.id} reports eventAt ${JSON.stringify(row.eventAt)} but the node carries ${JSON.stringify(node.temporal.at)}`);
+    if (row.datePrecision !== node.temporal.datePrecision) problems.push(`row ${row.id} reports precision ${row.datePrecision}, the node carries ${node.temporal.datePrecision}`);
+  }
+
+  // Position-based source scan: a clock read is the only way to fabricate "now".
+  const code = stripComments(fs.readFileSync(path.join(REPO_ROOT, HISTORY_REL), "utf8"));
+  for (const pattern of [/\bDate\.now\b/, /\bnew Date\(\s*\)/, /\bDate\.UTC\(/, /\.mtime\b/, /\bbirthtime\b/, /\bhrtime\b/]) {
+    const hit = pattern.exec(code);
+    if (hit) problems.push(`history-query.ts reads the wall clock / filesystem time (${hit[0]}) — an untimed row must stay untimed`);
+  }
+  return problems.length === 0
+    ? pass(
+        `untimedNodes=${untimed.length} untimedRelations=${untimedRelations.length} ledger=${strict.unknown.items.length} strictRows=${strict.readings.nodeCount}+${strict.readings.relationCount} looseRows=${loose.readings.nodeCount}+${loose.readings.relationCount} coverage=${strict.coverage.state} clockReads=0`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC3 — the window, the theme and the relation kind COMPOSE (each narrows the previous answer), and
+ *  every answer carries `coverage`, `excluded` and per-precision counts that add up. */
+function armHistoryRangeThemeKind() {
+  const problems = [];
+  const { store } = historyFixtureStore("history-compose");
+  // 10:30–12:00 UTC: the fixture's task-one (10:00) is outside it and task-two (11:00) inside, so the
+  // window genuinely narrows — a window that excludes nothing would let composition pass vacuously.
+  const window = { from: "2026-12-27T10:30:00.000Z", to: "2026-12-27T12:00:00.000Z" };
+  const base = HQ.queryHistory(store, {});
+  const ranged = HQ.queryHistory(store, window);
+  const themed = HQ.queryHistory(store, { themeId: "theme-aaaaaaaaaaaa" });
+  const kinded = HQ.queryHistory(store, { relationKind: "belongs_to" });
+  const combined = HQ.queryHistory(store, { ...window, themeId: "theme-aaaaaaaaaaaa", relationKind: "belongs_to" });
+
+  for (const [name, result] of Object.entries({ base, ranged, themed, kinded, combined })) {
+    if (result.state !== "ok") {
+      problems.push(`${name} query → ${result.state}: ${result.reason}`);
+      continue;
+    }
+    if (!result.coverage || typeof result.coverage.state !== "string") problems.push(`${name} carries no coverage.state`);
+    if (!Array.isArray(result.excluded)) problems.push(`${name} carries no excluded[]`);
+    if (!result.datePrecision || !result.datePrecision.nodes || !result.datePrecision.relations) problems.push(`${name} carries no datePrecision counts`);
+    // Counts must account for every listed row — a precision histogram that does not add up is a
+    // histogram of something else.
+    const nodeSum = Object.values(result.datePrecision.nodes).reduce((sum, value) => sum + value, 0);
+    const relationSum = Object.values(result.datePrecision.relations).reduce((sum, value) => sum + value, 0);
+    if (nodeSum !== result.rows.nodes.length) problems.push(`${name}: precision node counts sum to ${nodeSum} but ${result.rows.nodes.length} node row(s) were returned`);
+    if (relationSum !== result.rows.relations.length) problems.push(`${name}: precision relation counts sum to ${relationSum} but ${result.rows.relations.length} relation row(s) were returned`);
+  }
+  if (problems.length > 0) return fail(problems.join("; "));
+
+  const subset = (small, big) => small.every((id) => big.includes(id));
+  const baseNodes = base.rows.nodes.map((row) => row.id);
+  const baseRelations = base.rows.relations.map((row) => row.id);
+  if (!subset(ranged.rows.nodes.map((row) => row.id), baseNodes)) problems.push("the range query returned a node the unfiltered query did not");
+  if (!subset(themed.rows.nodes.map((row) => row.id), baseNodes)) problems.push("the theme query returned a node the unfiltered query did not");
+  if (!subset(kinded.rows.relations.map((row) => row.id), baseRelations)) problems.push("the kind query returned a relation the unfiltered query did not");
+  if (!subset(combined.rows.relations.map((row) => row.id), kinded.rows.relations.map((row) => row.id))) problems.push("combined result is not a subset of the kind-only result");
+  if (!subset(combined.rows.nodes.map((row) => row.id), themed.rows.nodes.map((row) => row.id))) problems.push("combined result is not a subset of the theme-only result");
+
+  // Compose = AND, verified against the store, not against another query's output.
+  const windowFrom = Date.parse(window.from);
+  const windowTo = Date.parse(window.to);
+  for (const row of combined.rows.nodes) {
+    if (row.datePrecision === "unknown") {
+      problems.push(`combined result carries untimed node ${row.id}`);
+      continue;
+    }
+    const at = Date.parse(row.eventAt);
+    if (!(at >= windowFrom && at <= windowTo)) problems.push(`combined result carries node ${row.id} whose event time ${row.eventAt} is outside the window`);
+  }
+  for (const row of combined.rows.relations) {
+    if (row.kind !== "belongs_to") problems.push(`combined result carries relation ${row.id} of kind ${row.kind}`);
+  }
+  if (combined.rows.nodes.length === 0) problems.push("the composed query returned nothing — composition is untested");
+  if (combined.readings.nodeCount >= themed.readings.nodeCount) problems.push("composing the window with the theme did not narrow the node answer");
+  if (ranged.readings.outOfRangeCount === 0) problems.push("the range query excluded nothing as out-of-range — the window is not narrowing anything");
+  for (const result of [ranged, themed, kinded, combined]) {
+    if (result.excluded.length !== result.readings.excludedCount) problems.push("excluded[] length disagrees with readings.excludedCount");
+  }
+  return problems.length === 0
+    ? pass(
+        `base=${base.readings.nodeCount}+${base.readings.relationCount} ranged=${ranged.readings.nodeCount}+${ranged.readings.relationCount}(outOfRange=${ranged.readings.outOfRangeCount}) themed=${themed.readings.nodeCount}+${themed.readings.relationCount} kinded=${kinded.readings.nodeCount}+${kinded.readings.relationCount} combined=${combined.readings.nodeCount}+${combined.readings.relationCount} coverage=${combined.coverage.state}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC3 — precision-aware boundaries. A `day`-wide claim that straddles the window is UNDECIDED;
+ *  the day-wide window that contains it is in-range; a millisecond row at the same instant is
+ *  decided. All three together are what "does not invent precision" means concretely. */
+function armHistoryPrecisionBoundary() {
+  const problems = [];
+  const report = themeReportFixture((copy) => {
+    // The real adapter derives the precision from the literal, so a bare date makes a day-wide claim.
+    copy.taskSemantics[0].lastEventAt = "2026-12-27";
+    copy.taskSemantics[0].timeSource = "status-event";
+  });
+  const { store } = reportOnlyStore(report, "pec005-precision");
+  const dayNode = Object.values(store.nodes).find((node) => node.temporal.datePrecision === "day");
+  if (!dayNode) return fail("the mutated report produced no day-precision node — the fixture does not exercise the boundary");
+
+  const midDay = HQ.queryHistory(store, { from: "2026-12-27T12:00:00.000Z", to: "2026-12-27T18:00:00.000Z" });
+  const wholeDay = HQ.queryHistory(store, { from: "2026-12-27", to: "2026-12-27" });
+  const exactSame = HQ.queryHistory(store, { from: "2026-12-27T00:00:00.000Z", to: "2026-12-27T23:59:59.999Z" });
+
+  const undecided = midDay.excluded.filter((row) => row.rowState === "undecided-precision").map((row) => row.id);
+  if (!undecided.includes(dayNode.id)) problems.push(`a day-precision node straddling the mid-day window is not reported as undecided (undecided=${undecided.join(",") || "none"})`);
+  if (midDay.rows.nodes.some((row) => row.id === dayNode.id)) problems.push("the day-precision node was placed INSIDE a window it may not fall in — that is a fabricated answer");
+  if (!wholeDay.rows.nodes.some((row) => row.id === dayNode.id)) problems.push("a day-wide window did not include the day-precision row");
+  if (!exactSame.rows.nodes.some((row) => row.id === dayNode.id)) problems.push("a millisecond window covering the whole day did not include the day-precision row");
+  const undecidedRow = midDay.excluded.find((row) => row.id === dayNode.id);
+  if (undecidedRow && !/precision|straddl/i.test(undecidedRow.reason)) problems.push(`the undecided reason does not explain the precision problem: ${undecidedRow?.reason}`);
+  if (midDay.readings.undecidedCount !== undecided.length) problems.push("readings.undecidedCount disagrees with the excluded undecided rows");
+
+  // The millisecond control: a node whose instant IS inside the window must come back, so the arm
+  // cannot pass by refusing everything.
+  const millisecondNode = Object.values(store.nodes).find((node) => node.temporal.datePrecision === "millisecond" && node.temporal.at !== null);
+  const inside = millisecondNode ? HQ.queryHistory(store, { from: millisecondNode.temporal.at, to: millisecondNode.temporal.at }) : null;
+  if (!millisecondNode) problems.push("the fixture has no millisecond-precision node — the positive control is missing");
+  else if (!inside.rows.nodes.some((row) => row.id === millisecondNode.id)) {
+    problems.push(`millisecond node ${millisecondNode.id} at ${millisecondNode.temporal.at} did not match a window of exactly that instant`);
+  }
+  return problems.length === 0
+    ? pass(
+        `dayNode=${dayNode.id}@${dayNode.temporal.at} midDayUndecided=${undecided.length} wholeDayIncluded=ok exactWindowIncluded=ok positiveControl=${millisecondNode.id}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC2/Plan 5 — a later ingest changes only the snapshots AFTER it: the earlier snapshot id, its
+ *  entries and the rows an earlier as-of query returns are byte-identical before and after. */
+function armHistoryNewEvents() {
+  const problems = [];
+  const root = tmpRoot("history-new-events");
+  const created = S.createGraphStore({ root, workspaceScope: "workspace:new-events", at: "2026-12-28T00:00:00.000Z" });
+  if (created.state !== "created") return fail(`createGraphStore → ${created.state}`);
+  const store = created.store;
+
+  const reportIngest = S.ingestSlice(store, {
+    sourceKey: REPORT_FIXTURE_KEY,
+    sourceFingerprint: REPORT_FIXTURE_FINGERPRINT,
+    slice: S.sliceFromTaskHistoryReport({ report: REPORT_FIXTURE, reportRunId: REPORT_FIXTURE_RUN_ID }),
+    at: "2026-12-28T00:00:01.000Z",
+  });
+  if (reportIngest.state !== "applied") return fail(`report ingest → ${reportIngest.state}`);
+
+  const cutoff = "2026-12-28T00:00:01.500Z";
+  const before = HQ.snapshotAt(store, cutoff);
+  const beforeQuery = HQ.queryHistory(store, { asOf: cutoff });
+  if (before.state !== "ok" || beforeQuery.state !== "ok") return fail(`pre-append snapshot → ${before.state} / ${beforeQuery.state}`);
+
+  ingestFixtureTaskInto(store, "2026-12-28T00:00:02.000Z");
+
+  const after = HQ.snapshotAt(store, cutoff);
+  const afterQuery = HQ.queryHistory(store, { asOf: cutoff });
+  if (after.state !== "ok" || afterQuery.state !== "ok") return fail(`post-append snapshot → ${after.state} / ${afterQuery.state}`);
+  if (before.snapshot.snapshotId !== after.snapshot.snapshotId) {
+    problems.push(`appending a later ingest moved the earlier snapshot id: ${before.snapshot.snapshotId} → ${after.snapshot.snapshotId}`);
+  }
+  if (JSON.stringify(before.snapshot.entries) !== JSON.stringify(after.snapshot.entries)) problems.push("appending a later ingest changed the earlier snapshot's journal prefix");
+  if (JSON.stringify(beforeQuery.rows) !== JSON.stringify(afterQuery.rows)) {
+    problems.push("appending a later ingest changed the rows an earlier as-of query returns");
+  }
+  // Every id the earlier answer already knew about must KEEP its classification: the append may add
+  // ids, never re-bucket an existing one.
+  const bucketOf = (result) => {
+    const buckets = new Map();
+    for (const row of result.rows.nodes) buckets.set(row.id, "row");
+    for (const row of result.rows.relations) buckets.set(row.id, "row");
+    for (const item of result.unknown.items) buckets.set(item.id, `unknown:${item.aspect}`);
+    for (const row of result.excluded) buckets.set(row.id, row.rowState);
+    return buckets;
+  };
+  const beforeBuckets = bucketOf(beforeQuery);
+  const afterBuckets = bucketOf(afterQuery);
+  const moved = [...beforeBuckets.entries()].filter(([id, bucket]) => afterBuckets.has(id) && afterBuckets.get(id) !== bucket).map(([id]) => id);
+  if (moved.length > 0) problems.push(`${moved.length} already-known id(s) changed classification after a later ingest: ${moved.join(",")}`);
+  // …and the NEW snapshot must actually differ, or the comparison above proves nothing.
+  const latest = HQ.snapshotAt(store);
+  if (latest.state !== "ok") return fail(`latest snapshot → ${latest.state}`);
+  if (latest.snapshot.snapshotId === after.snapshot.snapshotId) problems.push("the latest snapshot equals the earlier one after an ingest — the snapshot is not tracking the journal");
+  if (latest.snapshot.counts.entryCount !== after.snapshot.counts.entryCount + 1) {
+    problems.push(`the latest snapshot has ${latest.snapshot.counts.entryCount} entries, expected ${after.snapshot.counts.entryCount + 1}`);
+  }
+  const newlyVisible = HQ.queryHistory(store, { asOf: "2026-12-28T00:00:02.500Z", includeUnknown: true });
+  const knownBefore = new Set(bucketOf(beforeQuery).keys());
+  const appeared = [...bucketOf(newlyVisible).keys()].filter((id) => !knownBefore.has(id));
+  if (appeared.length === 0) problems.push("the post-ingest snapshot shows no additional id — the append is invisible");
+  return problems.length === 0
+    ? pass(
+        `snapshotBefore=${before.snapshot.snapshotId} entries=${before.snapshot.counts.entryCount} unchangedAfterAppend=ok latest=${latest.snapshot.snapshotId} entries=${latest.snapshot.counts.entryCount} newlyVisible=${appeared.length}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC4 — snapshots REFERENCE (graph version + journal ids), they do not copy the graph; and a row a
+ *  later ingest pruned is NAMED (`body-not-retained`), never silently resurrected or dropped. */
+function armHistoryReferenceNotCopy() {
+  const problems = [];
+  const small = reportOnlyStore(REPORT_FIXTURE, "pec005-ref-small");
+  const index = HQ.buildSnapshotIndex(small.store);
+  if (index.state !== "ok") return fail(`buildSnapshotIndex → ${index.state}: ${index.reason}`);
+  const serialized = JSON.stringify(index);
+  // The fixture's own words: if any of them survives serialisation, a body was copied.
+  for (const literal of ["Task one", "Task two", "Theme one", "Theme two", "first theme", "second theme", "fixture"]) {
+    if (serialized.includes(literal)) problems.push(`the snapshot index contains the node text ${JSON.stringify(literal)} — it copied a body instead of referencing it`);
+  }
+  for (const key of ["attrs", "evidenceRefs", "label\"", "excerptHash"]) {
+    if (serialized.includes(key)) problems.push(`the snapshot index carries the row field ${JSON.stringify(key)}`);
+  }
+  const allowedKeys = ["ordinal", "at", "ingestId", "sourceKey", "outcome", "nodeIds", "relationIds", "removedNodeIds", "removedRelationIds"];
+  for (const entry of index.entries) {
+    for (const key of Object.keys(entry)) if (!allowedKeys.includes(key)) problems.push(`snapshot entry carries the unexpected field ${JSON.stringify(key)}`);
+  }
+  if (index.entries.length !== (small.store.ingests ?? []).length) problems.push(`the index has ${index.entries.length} entries for a ${(small.store.ingests ?? []).length}-entry journal`);
+  const nodeRows = Object.keys(small.store.nodes).length;
+  const referenced = index.entries.reduce((sum, entry) => sum + entry.nodeIds.length + entry.removedNodeIds.length, 0);
+  if (referenced === 0) problems.push("the index references no node id — it cannot answer anything");
+
+  // Prune: re-ingest the same source with a report that no longer contains theme two.
+  const shrunk = themeReportFixture((copy) => {
+    copy.themes = copy.themes.filter((theme) => theme.id !== "theme-beta");
+    copy.taskSemantics = copy.taskSemantics.filter((task) => task.taskId !== "task-gamma");
+    copy.developments = copy.developments.filter((development) => development.taskId !== "task-gamma");
+  });
+  const pruned = S.ingestSlice(small.store, {
+    sourceKey: `task-history-report:pec005-ref-small`,
+    sourceFingerprint: S.fingerprintOfText(JSON.stringify(shrunk)),
+    slice: S.sliceFromTaskHistoryReport({ report: shrunk, reportRunId: "pec005-ref-small" }),
+    at: "2026-12-28T00:00:03.000Z",
+  });
+  if (pruned.state !== "applied") return fail(`shrunk re-ingest → ${pruned.state}: ${pruned.reason}`);
+  const lastEntry = (small.store.ingests ?? []).at(-1);
+  if (!Array.isArray(lastEntry?.removedNodeIds) || lastEntry.removedNodeIds.length === 0) {
+    problems.push("the pruning ingest journaled no removedNodeIds — an as-of replay cannot tell 'not yet ingested' from 'withdrawn'");
+  }
+  const afterPrune = HQ.queryHistory(small.store, { asOf: "2026-12-28T00:00:02.500Z" });
+  const retained = afterPrune.excluded.filter((row) => row.rowState === "body-not-retained");
+  if (retained.length === 0) problems.push("a row that existed at the cutoff and was pruned later is reported as neither a row nor `body-not-retained`");
+  if (afterPrune.rows.nodes.some((row) => row.id === "theme:theme-beta")) problems.push("a pruned node was resurrected from the snapshot");
+  for (const row of retained) {
+    if (!/reference|copy|body/i.test(row.reason)) problems.push(`body-not-retained row ${row.id} does not explain why the body is missing: ${row.reason}`);
+  }
+  return problems.length === 0
+    ? pass(
+        `indexEntries=${index.entries.length} nodeRefs=${referenced} graphRows=${nodeRows} bodyCopies=0 · prunedNodes=${lastEntry.removedNodeIds.length} prunedRelations=${(lastEntry.removedRelationIds ?? []).length} bodyNotRetained=${retained.length}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC4 — the query is a pure function over the store file: no graph database, no network, no
+ *  plugin-layer import. */
+function armHistoryNoExternalBackend() {
+  const problems = [];
+  const code = stripComments(fs.readFileSync(path.join(REPO_ROOT, HISTORY_REL), "utf8"));
+  const specifiers = [...new Set([...code.matchAll(/^import[^;]*?from\s+["']([^"']+)["']/gm)].map((match) => match[1]))].sort();
+  const allowed = (spec) =>
+    spec === "./graph-contract.ts" || spec === "./graph-store.ts" || spec === "./semantic-fingerprint.ts" || spec === "../kernel/sha256.ts";
+  for (const spec of specifiers) {
+    if (!allowed(spec)) problems.push(`unexpected import "${spec}" (semantic siblings + the sha256 kernel leaf only)`);
+  }
+  const backendPattern = /\b(neo4j|cayley|dgraph|janusgraph|arangodb|sqlite|better-sqlite3|postgres|mongodb|redis|graphql|cypher|fetch\(|node:http|node:https|node:net)\b/gi;
+  const hits = [...code.matchAll(backendPattern)].map((match) => match[0]);
+  if (hits.length > 0) problems.push(`external-backend identifier(s) in code: ${[...new Set(hits)].join(",")}`);
+  if (specifiers.length < 3) problems.push(`only ${specifiers.length} import(s) recognised — the scan is not reading the file`);
+  return problems.length === 0
+    ? pass(`imports=[${specifiers.join(", ")}] backendIdentifiers=0 network=0`)
+    : fail(problems.join("; "));
+}
+
+/** The judgements must be FALSIFIABLE: four deliberately-wrong readings, each of which the arms
+ *  above would reject. If a control equals the correct reading, that arm is measuring nothing. */
+function armHistorySelfBite() {
+  const problems = [];
+  const { store } = historyFixtureStore("history-bite");
+  let bites = 0;
+
+  // 1. "asOf ignored" — answering an early cutoff with the latest state must differ from the truth.
+  const early = HQ.queryHistory(store, { asOf: "2026-12-28T00:00:01.500Z", includeUnknown: true });
+  const latest = HQ.queryHistory(store, { includeUnknown: true });
+  const earlyIds = new Set([...early.rows.nodes, ...early.rows.relations].map((row) => row.id));
+  const earlyUnknown = new Set(early.unknown.items.map((item) => item.id));
+  const latestOnly = [...latest.rows.nodes, ...latest.rows.relations]
+    .map((row) => row.id)
+    .filter((id) => !earlyIds.has(id) && !earlyUnknown.has(id));
+  if (latestOnly.length > 0) bites += 1;
+  else problems.push("ignoring the cutoff changes no row — the as-of arm cannot detect a broken cutoff");
+
+  // 2. "untimed row given a fabricated instant" — the ledger must lose it and `rows` must gain it, so
+  //    the two readings are distinguishable. (A code path that invented a date for it would land on
+  //    the FABRICATED side of this control, and the unknown arm would reject it.)
+  const untimedNode = Object.values(store.nodes).find((node) => node.temporal.datePrecision === "unknown");
+  if (!untimedNode) problems.push("the fixture has no untimed node — the unknown control is missing");
+  else {
+    const fabricated = JSON.parse(JSON.stringify(store));
+    fabricated.nodes[untimedNode.id].temporal = { at: "2026-12-27T09:00:00.000Z", datePrecision: "millisecond", timeSource: "declared", reason: null };
+    const truth = HQ.queryHistory(store, {});
+    const lie = HQ.queryHistory(fabricated, {});
+    const truthLedgerOnly = !truth.rows.nodes.some((row) => row.id === untimedNode.id) && truth.unknown.items.some((item) => item.id === untimedNode.id);
+    const lieRowsOnly = lie.rows.nodes.some((row) => row.id === untimedNode.id) && !lie.unknown.items.some((item) => item.id === untimedNode.id);
+    if (truthLedgerOnly && lieRowsOnly) bites += 1;
+    else problems.push(`a fabricated instant does not move ${untimedNode.id} from the ledger to rows (truthLedgerOnly=${truthLedgerOnly} lieRowsOnly=${lieRowsOnly})`);
+  }
+
+  // 3. "day treated as midnight" — the naive reading of a day literal differs from the interval one.
+  const naiveIn = Date.parse("2026-12-27") >= Date.parse("2026-12-27T12:00:00.000Z");
+  const intervalIn = (() => {
+    const interval = HQ.eventIntervalOf("2026-12-27", "day");
+    return interval === null ? null : interval.start >= Date.parse("2026-12-27T12:00:00.000Z") || interval.end <= Date.parse("2026-12-27T12:00:00.000Z");
+  })();
+  if (intervalIn === false && naiveIn === false) bites += 1;
+  else problems.push("the day-interval reading does not differ from the instants-only reading");
+
+  // 4. "removal invisible" — a pruned id must be journalled, or the replay silently keeps it.
+  const root = tmpRoot("history-bite-prune");
+  const created = S.createGraphStore({ root, workspaceScope: "workspace:bite", at: "2026-12-28T00:00:00.000Z" });
+  if (created.state !== "created") return fail(`createGraphStore → ${created.state}`);
+  const prunedStore = created.store;
+  S.ingestSlice(prunedStore, {
+    sourceKey: "task-history-report:bite",
+    sourceFingerprint: S.fingerprintOfText(JSON.stringify(THEME_REPORT_FIXTURE)),
+    slice: S.sliceFromTaskHistoryReport({ report: THEME_REPORT_FIXTURE, reportRunId: "bite" }),
+    at: "2026-12-28T00:00:01.000Z",
+  });
+  const shrunk = themeReportFixture((copy) => {
+    copy.themes = copy.themes.filter((theme) => theme.id !== "theme-beta");
+    copy.taskSemantics = copy.taskSemantics.filter((task) => task.taskId !== "task-gamma");
+    copy.developments = copy.developments.filter((development) => development.taskId !== "task-gamma");
+  });
+  S.ingestSlice(prunedStore, {
+    sourceKey: "task-history-report:bite",
+    sourceFingerprint: S.fingerprintOfText(JSON.stringify(shrunk)),
+    slice: S.sliceFromTaskHistoryReport({ report: shrunk, reportRunId: "bite" }),
+    at: "2026-12-28T00:00:02.000Z",
+  });
+  const journaled = (prunedStore.ingests ?? []).some((entry) => (entry.removedNodeIds ?? []).length > 0 || (entry.removedRelationIds ?? []).length > 0);
+  const replay = HQ.queryHistory(prunedStore, { asOf: "2026-12-28T00:00:01.500Z" });
+  const namesIt = replay.excluded.some((row) => row.rowState === "body-not-retained") || replay.rows.nodes.some((row) => row.id === "theme:theme-beta");
+  if (journaled && namesIt) bites += 1;
+  else problems.push(`a pruned row is neither journalled (${journaled}) nor named by the replay (${namesIt}) — it would vanish without a trace`);
+
+  return problems.length === 0 && bites === 4
+    ? pass(`mutations=4 all bit (asOfIgnored, untimedInvented, dayAsMidnight, removalInvisible) earlyOnly=${latestOnly.length}`)
+    : fail(`${problems.join("; ")} (bites=${bites}/4)`);
+}
+
+/** DoD 3 — the documented time vocabulary must be the code's own, and it must state the three clocks,
+ *  the unknown state and the reference-not-copy trade-off. */
+function armHistoryDocAlignment() {
+  const problems = [];
+  const docRel = "docs/references/pec-graph-contract.md";
+  let doc;
+  try {
+    doc = fs.readFileSync(path.join(REPO_ROOT, docRel), "utf8");
+  } catch (err) {
+    return fail(`cannot read ${docRel}: ${(err && err.message) || err}`);
+  }
+  if (!doc.includes(HISTORY_REL)) problems.push(`${docRel} does not name ${HISTORY_REL}`);
+  if (!doc.includes(HQ.HISTORY_QUERY_SCHEMA_VERSION)) problems.push(`${docRel} does not state the query schema version ${HQ.HISTORY_QUERY_SCHEMA_VERSION}`);
+  for (const clock of HQ.HISTORY_CLOCKS) {
+    if (!doc.includes(clock)) problems.push(`${docRel} never names the "${clock}" clock`);
+  }
+  for (const word of ["事件时间", "观察时间", "日期精度", "unknown", "coverage", "excluded", "asOf", "includeUnknown"]) {
+    if (!doc.includes(word)) problems.push(`${docRel} does not document "${word}"`);
+  }
+  for (const state of HQ.HISTORY_ROW_STATES) {
+    if (!doc.includes(state)) problems.push(`${docRel} never names the row state "${state}" — a state a reader has not heard of reads as success`);
+  }
+  for (const state of HQ.HISTORY_RESULT_STATES) {
+    if (!doc.includes(state)) problems.push(`${docRel} never names the result state "${state}"`);
+  }
+  if (!doc.includes(HQ.HISTORY_BODY_BASIS)) problems.push(`${docRel} does not state bodyBasis=${HQ.HISTORY_BODY_BASIS} (the set is as-of, the body is current)`);
+  // The documented default of the one flag that changes what a caller SEES.
+  if (!/includeUnknown[^\n]{0,40}(默认|default)[^\n]{0,20}false/.test(doc)) {
+    problems.push(`${docRel} does not state that includeUnknown defaults to false`);
+  }
+  return problems.length === 0
+    ? pass(
+        `doc=${docRel} schema=${HQ.HISTORY_QUERY_SCHEMA_VERSION} clocks=${HQ.HISTORY_CLOCKS.length} rowStates=${HQ.HISTORY_ROW_STATES.length} resultStates=${HQ.HISTORY_RESULT_STATES.length} bodyBasis=${HQ.HISTORY_BODY_BASIS}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** DoD 2 — the readings come from REAL carriers: the plantuml-js task-history report and a real quay
+ *  task file, through the real adapter and the real ingest path. */
+function armHistoryLiveSample(allowMissing) {
+  let raw;
+  try {
+    raw = fs.readFileSync(DEFAULT_PLANTUML_REPORT, "utf8");
+  } catch (err) {
+    return notEvaluated(
+      `cannot read ${DEFAULT_PLANTUML_REPORT}: ${(err && err.message) || err} — the real-slice history reading cannot be taken on this machine`,
+      !allowMissing,
+    );
+  }
+  let report;
+  try {
+    report = JSON.parse(raw);
+  } catch (err) {
+    return fail(`the real report is not JSON: ${(err && err.message) || err}`);
+  }
+  let taskText;
+  try {
+    taskText = fs.readFileSync(path.join(REPO_ROOT, REAL_QUAY_TASK_REL), "utf8");
+  } catch (err) {
+    return notEvaluated(`cannot read ${REAL_QUAY_TASK_REL}: ${(err && err.message) || err}`, !allowMissing);
+  }
+
+  const root = tmpRoot("history-live");
+  const created = S.createGraphStore({ root, workspaceScope: "workspace:plantuml-js", at: "2026-12-28T00:00:00.000Z" });
+  if (created.state !== "created") return fail(`createGraphStore → ${created.state}`);
+  const store = created.store;
+  const reportIngest = S.ingestSlice(store, {
+    sourceKey: `task-history-report:${PLANTUML_RUN_ID}`,
+    sourceFingerprint: S.fingerprintOfText(raw),
+    slice: S.sliceFromTaskHistoryReport({ report, reportRunId: PLANTUML_RUN_ID }),
+    at: "2026-12-28T00:01:00.000Z",
+  });
+  if (reportIngest.state !== "applied") return fail(`real report ingest → ${reportIngest.state}: ${reportIngest.reason}`);
+  const taskIngest = S.ingestSlice(store, {
+    sourceKey: `task-file:${REAL_QUAY_TASK_REL}`,
+    sourceFingerprint: S.fingerprintOfText(taskText),
+    slice: S.sliceFromTaskFile({ text: taskText, filePath: REAL_QUAY_TASK_REL }),
+    at: "2026-12-28T00:02:00.000Z",
+  });
+  if (taskIngest.state !== "applied") return fail(`real task ingest → ${taskIngest.state}: ${taskIngest.reason}`);
+
+  const all = HQ.queryHistory(store, { includeUnknown: true });
+  if (all.state !== "ok") return fail(`live query → ${all.state}: ${all.reason}`);
+  const cutoff = "2026-12-28T00:01:30.000Z";
+  const early = HQ.queryHistory(store, { asOf: cutoff, includeUnknown: true });
+  const replay = HQ.queryHistory(store, { asOf: cutoff, includeUnknown: true });
+  if (JSON.stringify(historyIds(early)) !== JSON.stringify(historyIds(replay))) return fail("the live as-of query is not replayable");
+
+  const earlyIdsAll = new Set([...early.rows.nodes, ...early.rows.relations].map((row) => row.id));
+  const hidden = all.rows.nodes.filter((row) => !earlyIdsAll.has(row.id)).map((row) => row.id);
+  if (all.readings.nodeCount === 0) return fail("the real slice produced no node — the live reading is empty");
+  const taskNodeId = Object.keys(store.nodes).find((id) => id.includes("PEC-003")) ?? null;
+  if (taskNodeId !== null && !hidden.includes(taskNodeId)) {
+    return fail(`the real task node ${taskNodeId} is visible at asOf ${cutoff} although it was ingested after it`);
+  }
+  const stats = S.storeReadings(store);
+  return pass(
+    `report=${PLANTUML_RUN_ID} task=${REAL_QUAY_TASK_REL} storeNodes=${stats.nodeCount} storeRelations=${stats.relationCount} · all: nodes=${all.readings.nodeCount} relations=${all.readings.relationCount} unknown=${all.readings.unknownCount} coverage=${all.coverage.state} precisionNodes=${JSON.stringify(all.datePrecision.nodes)} · asOf=${cutoff}: nodes=${early.readings.nodeCount} relations=${early.readings.relationCount} hiddenAfterCutoff=${hidden.length} snapshot=${early.snapshot.snapshotId} replayIdentical=ok · taskNodeSeen=${taskNodeId ?? "none"}`,
+  );
+}
+
 
 // ── SEGMENTS ────────────────────────────────────────────────────────────────────────────────
 
@@ -1573,6 +2208,20 @@ const pec004Arms = () => [
   arm("pec-004:live-sample", () => armThemeLiveSample(OPTIONS.allowMissingLiveSample)),
 ];
 
+const pec005Arms = () => [
+  arm("pec-005:surface", armHistorySurface),
+  arm("pec-005:as-of-replay", armHistoryAsOfReplay),
+  arm("pec-005:unknown-not-fabricated", armHistoryUnknownNotFabricated),
+  arm("pec-005:range-theme-kind", armHistoryRangeThemeKind),
+  arm("pec-005:precision-boundary", armHistoryPrecisionBoundary),
+  arm("pec-005:new-events", armHistoryNewEvents),
+  arm("pec-005:reference-not-copy", armHistoryReferenceNotCopy),
+  arm("pec-005:no-external-backend", armHistoryNoExternalBackend),
+  arm("pec-005:self-bite", armHistorySelfBite),
+  arm("pec-005:doc-alignment", armHistoryDocAlignment),
+  arm("pec-005:live-sample", () => armHistoryLiveSample(OPTIONS.allowMissingLiveSample)),
+];
+
 /**
  * The segment registry. A task that lands a module registers its arms HERE — the runner refuses to
  * report a segment as passing on the strength of its module existing.
@@ -1593,8 +2242,8 @@ export const SEGMENTS = [
   {
     id: "pec-005",
     task: "PEC-005",
-    module: "packages/quay/src/semantic/history-query.ts",
-    arms: null,
+    module: HISTORY_REL,
+    arms: pec005Arms,
   },
 ];
 

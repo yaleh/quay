@@ -370,6 +370,98 @@ describeContract
 - **无外部图数据库**：store 只用 `node:fs` 读写一个 JSON 文件；`pec-003:no-external-backend` 臂按位置
   扫描 import 与后端标识符（0 命中）。
 
+### 8.2 历史快照与时间查询（PEC-005）
+
+`packages/quay/src/semantic/history-query.ts`（schema `quay-pec-history-query/v1`）回答驾驶舱那个问题：
+**在某个观察时刻，系统当时知道什么、不知道什么。** 它只读 PEC-003 的 store 文件，不引入第二个时钟源。
+
+#### 8.2.1 三个必须分开的东西
+
+| 概念 | 含义 | 载体 | 用在什么查询上 |
+|---|---|---|---|
+| **事件时间**（event time） | 这一行描述的事情**什么时候发生** | 行自己的 `temporal.at` / `assertedAt` + `datePrecision` | `from`/`to` 默认在这一时钟上（`clock: "event"`） |
+| **观察时间**（observed time） | 系统**什么时候才知道**这一行 | ingest journal 里写下它的那条记录的 `at` | `asOf` 只在这个时钟上；`clock: "observed"` 时 `from`/`to` 也可用它 |
+| **日期精度**（datePrecision） | 这个时间声称有多宽 | 见 §4 | 决定一行能否被放进某个窗口 |
+
+两者**不是一回事**：上周做完的任务可能今天才被 ingest。混用会产生一个自信但错误的答案，所以
+`from`/`to` 必须显式指定作用在哪个时钟上（`clock`），`asOf` 永远指观察时间。
+
+#### 8.2.2 精度即宽度：`undecided-precision`
+
+`day` 精度的行表示**一整天**，不是那一天零点。所以 `PRECISION_INTERVAL_MS` 给每个精度一个宽度
+（`millisecond`=1ms … `day`=86400000ms），`unknown` 的宽度是 `null` —— 没有宽度就没有位置，也就无法被放进任何窗口。
+
+放进窗口的判定因此是三值的：
+
+- 区间**完全落在**窗口内 ⇒ 在结果里（`in-range`）；
+- 区间与窗口**完全不相交** ⇒ 排除（`out-of-range`）；
+- 区间**跨过窗口边界** ⇒ `undecided-precision`：按它自己的精度确实说不清在哪一侧，**不许替它选一边**。
+
+#### 8.2.3 结果里「没回来的行」有六种，不是一个 `false`
+
+`HISTORY_ROW_STATES`（闭合集）：
+
+| 词 | 含义 |
+|---|---|
+| `in-range` | 在结果里（唯一的「在」） |
+| `out-of-range` | 判过了：时间落在窗口外 |
+| `undecided-precision` | 窗口边界落在它自己的精度区间内 —— 判不了，不是「不在」 |
+| `unknown-time` | 从来没有记录到时刻（见 `unknown` 台账） |
+| `unobserved` | 在 `asOf` 时刻还不存在，或在那之前已被撤回 |
+| `body-not-retained` | 快照知道这个 id、它当时存在，但**正文已被后来的 ingest 剪掉** |
+| `filtered-by-theme` | 不在所请求主题的作用域内 |
+| `filtered-by-kind` | 不是所请求的节点/关系类别 |
+
+查询结果本身的 `state` 也是三值：`ok`、`refused`（查询本身不合法/不可满足，带 `HISTORY_REFUSAL_CODES` 里的码）、
+`not-evaluated`（store 读不出来）。**`refused` 与 `ok`+空结果不是同一件事。**
+
+#### 8.2.4 `unknown` 台账：无时间的行不会被编一个日期
+
+没有任何时刻的行**不会**被赋一个日期：不读文件 mtime、不读当前时钟、不借文档的 `createdAt`
+（`pec-005:unknown-not-fabricated` 臂按位置扫描源文件，`Date.now` / `new Date()` / `mtime` / `birthtime` 零命中）。
+它们进入 `unknown` 台账，每条带 `aspect` 与 `reason`：`event-time`（这行从来没有时刻）与
+`observed-time`（没有任何保留的 ingest 记录写过这行）是**两种不同的缺席、两种不同的修法**。
+
+`includeUnknown`（默认 `false`）只决定这些行**是否也列进 `rows`**，从不改变台账本身 ——
+开或关，未知的行数都是同一个事实。
+
+#### 8.2.5 快照引用，不复制整图（`bodyBasis`）
+
+快照 = `{ graphVersion, cutoff, journal prefix }`，prefix 里每条只带那次 ingest 写下/剪掉的**行 id**，
+没有任何 label / `attrs` / evidence ref。因此：一万行的图和十行的图，快照一样便宜；后来的 ingest
+**改不动**更早的快照（prefix 只按时间取，`snapshotId` 只哈希 prefix）。
+
+代价必须写在脸上，而不是藏起来：正文不复制 ⇒ 每次查询结果都带 `bodyBasis: "current-store"`，
+即**集合是 as-of 的，文本是当前的**；被后来 ingest 剪掉正文的行报 `body-not-retained`，不会被复活，也不会悄悄消失。
+每行还带 `observedAt` / `lastObservedAt`，读者能看出这行的正文可能晚于 `asOf`。
+
+#### 8.2.6 结果必带的三样东西
+
+每次查询（含空结果）都返回：
+
+- **`coverage`**：`state` ∈ `full|partial|none|unknown` + `scope` + `includedSources`/`excludedSources` + `note`；
+  有任何未知/未决/未标注的行，或 journal 已到上限，就**不是** `full`。
+- **`excluded`**：每一行没回来的行 + 它被哪个 row state 挡住的理由（超过 `MAX_HISTORY_ROWS` 时另行报告截断，
+  不静默截短）。
+- **`datePrecision`**：按精度的行数直方图，节点与关系分开 —— 它的和必须等于返回的行数。
+
+查询字段（`asOf` / `from` / `to` / `clock` / `themeId` / `relationKind` / `nodeKind` / `includeUnknown`）之外
+的任何键都会被**拒绝**（`QUERY_UNKNOWN_FIELD`）：把拼错的过滤键当成「没有这个过滤」会返回调用方没要的行。
+
+#### 8.2.7 读法与臂
+
+```bash
+node --experimental-strip-types scripts/analysis/pec-003-005-graph-history.mjs --check --segment pec-005
+scripts/test.sh plugin/test/pec-history-query.test.mjs       # as-of / 范围 / unknown / 重放一致性
+```
+
+模块本身没有 CLI 入口（只是导出面）；读盘入口 `queryHistoryFromRoot(root, query)` 复用
+`graph-store.ts` 的 `readGraphStore`，读不出来时返回 `not-evaluated` 而不是空结果。
+
+`pec-005` 段 11 条臂：`surface` / `as-of-replay` / `unknown-not-fabricated` / `range-theme-kind` /
+`precision-boundary` / `new-events` / `reference-not-copy` / `no-external-backend` / `self-bite` /
+`doc-alignment` / `live-sample`。
+
 ## 9. 非法样例
 
 四个样本，每个都会被真实校验器跑一遍并**必须**报出指定错误码。
