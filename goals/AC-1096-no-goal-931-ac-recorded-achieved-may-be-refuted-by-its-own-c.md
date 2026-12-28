@@ -3,7 +3,7 @@ id: AC-1096
 title: "No GOAL-931 AC recorded `achieved` may be refuted by its own criterion:
   every achieved AC's criterion must exit 0 on the current store, or the record
   must be re-opened/re-scoped"
-status: draft
+status: active
 kind: criterion
 goal: GOAL-931
 criterion: "node -e 'const
@@ -40,4 +40,15 @@ origin: "This round's `divergences[1..3]`: AC-1090, AC-1091 and AC-1092 are each
   not a duplicate of `gap-ac1092-criterion-reverify-after-pec-checker-repair`
   (that task reverifies one AC after the repair; this measures whether the goal
   can ever notice the next one)."
+activatedAt: 2026-12-28T15:39:27.020Z
+statusLog:
+  - at: 2026-12-28T15:39:27.020Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-28T15:39:27.020Z
 ---
