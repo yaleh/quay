@@ -3,7 +3,7 @@ id: gap-pec008-checker-pins-moved-projection-specifiers
 title: AC-1096 的唯一缺口＝AC-1092 的两条假红臂：pec-008-009 检查器仍钉 4fafa8377 搬家前的
   `./graph-contract.ts` 与 `../semantic/graph-projection.ts` 字面量 ——
   改为「解析后比对目标」，`target-missing` 独立取值，并让该检查器被测试真正执行
-status: ready
+status: done
 labels:
   - gap
   - defect
