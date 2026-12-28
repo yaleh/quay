@@ -39,10 +39,12 @@
 //     the assertions below can take the false value, and that they are not keyword hits.
 //
 // ⛔ The per-file allowance table is a LITERAL, deliberately not derived from the sources (deriving it
-// would let one edit move both the code and the expectation green together). The single non-zero
-// `renameAllowance` (ci-runs-collect) is its JSONL *text* carrier re-write — read text → patch lines →
-// tmp + rename — which is not a JSON state write and which `writeJsonAtomic` (it serializes a VALUE)
-// cannot express. It is named here so a future reader can tell an allowance from an oversight.
+// would let one edit move both the code and the expectation green together). A non-zero `renameAllowance`
+// (ci-runs-collect) is its JSONL *text* carrier re-write — read text → patch lines → tmp + rename — which
+// is not a JSON state write and which `writeJsonAtomic` (it serializes a VALUE) cannot express. A
+// non-zero `plainJsonAllowance` (task-semantic-lock) is a CREATE-EXCLUSIVE `open(…, "wx")` write,
+// whose O_EXCL is the mutual exclusion itself. Both are named so a future reader can tell an allowance
+// from an oversight; every other entry is 0 on both readings, so a newly copied idiom still reds.
 //
 // Run: node --test plugin/test/writestate-single-implementation.test.mjs
 
@@ -58,7 +60,7 @@ const REPO = path.resolve(HERE, "..", "..");
 
 const KERNEL_REL = "packages/quay/src/kernel/write-json-atomic.ts";
 
-/** Every helper that writes a JSON state file, from the two findings this table pins. Each must
+/** Every helper that writes a JSON state file, from the three findings this table pins. Each must
  *  funnel through the kernel — there is no second implementation of the tmp+rename idiom. */
 const WRITERS = Object.freeze([
   {
@@ -96,6 +98,35 @@ const WRITERS = Object.freeze([
   },
   { rel: "packages/quay/src/semantic/semantic-store.ts", renameAllowance: 0 },
   { rel: "packages/quay/src/semantic/task-semantic-service.ts", renameAllowance: 0 },
+  // ── finding `semantic-dedup-scan|task-semantic-lock-private-writejsonatomic` (runId
+  //    `semantic-dedup-scan-1798458080879`, verdict `divergent-implementation`) ──────────────────
+  // The section lock kept the SECOND copy of the idiom — `Math.random()` suffix, a `{ok, reason}`
+  // return instead of a throw, and no unlink when the write (rather than the rename) failed. It now
+  // delegates, and its byte-identical sibling in the same `task-semantic-*` family was found by
+  // grepping the concept rather than trusting the one line the finding named (hard rule 5b: the
+  // manifest writer had the same body and the same missing cleanup, so fixing only the lock would
+  // have left this table's invariant false while reading green).
+  //
+  // ⚠️ The LOCK is the reason this table needed a second allowance dimension: its two
+  // `openSync(file, "wx")` + `writeFileSync(fd, JSON.stringify(…))` creates are the lock's
+  // SINGLE-FLIGHT primitive, not the plain O_TRUNC state write the `plainJsonWrite` reading hunts —
+  // and they must NOT be routed through the kernel, because a tmp+rename there would clobber a lock
+  // a racing caller had just created (the create-exclusive `wx` open IS the mutual exclusion). Both
+  // are named so a future reader can tell an allowance from an oversight; the default stays 0 for
+  // every other entry, so a bare `writeFileSync(JSON.stringify)` reappearing anywhere else still reds.
+  // ⚠️ On the PRE-FIX sources the same predicate reads the lock `{delegates:true, inlineAtomic:2,
+  // plainJsonWrite:3}` and the manifest `{delegates:false, inlineAtomic:1, plainJsonWrite:1}` — i.e.
+  // the `delegates` reading alone was a KEYWORD hit on the lock's private function's own NAME (it was
+  // called `writeJsonAtomic`), and the two counting readings are what actually caught it. That is why
+  // the allowances are per-reading and why both are counted rather than replaced by `delegates`.
+  {
+    rel: "plugin/scripts/task-semantic-lock.ts",
+    renameAllowance: 1,
+    allowWhy: "its stale-lock RECLAIM is a rename-based compare-and-swap (renameSync(file, privateName) + token compare) — a lock CAS, not a tmp+rename atomic write of a JSON value; routing it through writeJsonAtomic would destroy the CAS",
+    plainJsonAllowance: 2,
+    plainWhy: "its two `openSync(file, \"wx\")` + `writeFileSync(fd, …)` creates are the CREATE-EXCLUSIVE single-flight primitive (O_EXCL is the mutual exclusion); a tmp+rename would silently clobber a lock a racing caller just created",
+  },
+  { rel: "plugin/scripts/task-semantic-manifest.ts", renameAllowance: 0 },
 ]);
 
 /** Read a repo-relative file as CODE positions (comments blanked by the shared primitive). */
@@ -133,9 +164,12 @@ test("every writeState helper delegates to the kernel's single atomic writer", (
     );
     assert.equal(
       readings.plainJsonWrite,
-      0,
-      `${w.rel}: a plain writeFileSync of JSON.stringify (re)appeared — that is the non-atomic shape ` +
-        `(O_TRUNC ⇒ a concurrent reader observes zero-length/half-written state); route it through writeJsonAtomic`,
+      w.plainJsonAllowance ?? 0,
+      `${w.rel}: plain writeFileSync-of-JSON.stringify count ${readings.plainJsonWrite} ≠ allowance ` +
+        `${w.plainJsonAllowance ?? 0}` +
+        (w.plainWhy ? ` (allowance = ${w.plainWhy})` : "") +
+        ` — that is the non-atomic shape (O_TRUNC ⇒ a concurrent reader observes zero-length/half-written ` +
+        `state); route it through writeJsonAtomic`,
     );
   }
 });

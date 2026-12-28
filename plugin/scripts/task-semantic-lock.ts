@@ -40,11 +40,26 @@
 //   .quay/semantic-cache/routine/locks/<sha256(identity)>.lock
 // One JSON document per section identity. It is runtime state (gitignored with the rest of
 // `.quay/semantic-cache/`), never a task or a report.
+//
+// ── THE ATOMIC WRITE IS THE KERNEL'S, NOT THIS FILE'S ─────────────────────────────────────────
+// `.quay/routine-findings.jsonl` finding `semantic-dedup-scan|task-semantic-lock-private-writejsonatomic`
+// (routine `semantic-dedup-scan`, runId `semantic-dedup-scan-1798458080879`, verdict
+// `divergent-implementation`): this file carried a PRIVATE second copy of the tmp+rename idiom — with
+// `Math.random()` for the suffix (a second suffix convention), a `{ok, reason}` return instead of a
+// throw, and an `unlinkSync` only on the success path's sibling (`catch`). It is now the kernel's
+// `writeJsonAtomic` (one implementation, `randomBytes` suffix, debris cleaned on failure); the
+// `{ok, reason}` READING is preserved for `heartbeatSectionLock` by `tryWriteJsonAtomic` below.
+// ⛔ The two CREATE-EXCLUSIVE writes in `acquireSectionLock` (`openSync(file, "wx")` + `writeFileSync`)
+// are deliberately NOT routed through it: that is the lock's single-flight primitive, and a
+// tmp+rename would clobber a lock a racing caller had just created. They are named in
+// `plugin/test/writestate-single-implementation.test.mjs` as an allowance for exactly that reason.
 
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+// Forward edge (plugin → kernel); the re-export path is the one every mechanism-side caller uses.
+import { writeJsonAtomic } from "./write-json-atomic.ts";
 
 /** The lock directory, relative to a workspace root. */
 export const TASK_SEMANTIC_LOCK_DIR_REL = path.join(".quay", "semantic-cache", "routine", "locks");
@@ -167,15 +182,14 @@ interface WriteResult {
   reason: string | null;
 }
 
-function writeJsonAtomic(file: string, value: unknown): WriteResult {
-  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
+/** The kernel's single atomic write, reported as this module's `{ok, reason}` reading instead of a
+ *  throw — `heartbeatSectionLock` answers a failed renewal with `state: "unreadable"` + the reason,
+ *  which is what its caller needs to stop rather than crash. No second tmp+rename lives here. */
+function tryWriteJsonAtomic(file: string, value: unknown): WriteResult {
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
-    fs.renameSync(tmp, file);
+    writeJsonAtomic(file, value);
     return { ok: true, reason: null };
   } catch (e) {
-    try { fs.unlinkSync(tmp); } catch { /* debris may already be gone */ }
     return { ok: false, reason: (e as Error).message };
   }
 }
@@ -331,7 +345,7 @@ export function heartbeatSectionLock(
     heartbeatAt: now.toISOString(),
     leaseUntil: new Date(now.getTime() + leaseMs).toISOString(),
   };
-  const written = writeJsonAtomic(handle.path, renewed);
+  const written = tryWriteJsonAtomic(handle.path, renewed);
   if (!written.ok) return { ok: false, state: "unreadable", reason: written.reason, owner: current.owner };
   handle.owner = renewed;
   handle.leaseMs = leaseMs;

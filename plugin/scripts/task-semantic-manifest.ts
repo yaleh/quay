@@ -30,6 +30,13 @@
 // The manifest is a single small JSON document rewritten through temp+rename. An append-only log
 // would need a reader to fold it; the round's own reading (counts, last) is what an operator looks
 // at, and a torn append in the middle of a crash is exactly the shape this must avoid.
+// The temp+rename is the KERNEL's single implementation (`writeJsonAtomic`), not a private copy:
+// this file was the second instance of the idiom filed by `.quay/routine-findings.jsonl` finding
+// `semantic-dedup-scan|task-semantic-lock-private-writejsonatomic` (routine `semantic-dedup-scan`,
+// runId `semantic-dedup-scan-1798458080879`) — same `Math.random()` suffix, same body, and no
+// cleanup of a failed write's temp file (the kernel unlinks it). Hard rule 5b: the finding named
+// the lock's copy; this byte-identical sibling is why only fixing that one would have left the
+// divergent-implementation verdict true.
 //
 // ── `pass` AND `shard` ARE RECORDED, NOT INTERPRETED ───────────────────────────────────────────
 //   shard — index of the contiguous slice of the selected sections this round is working through
@@ -40,6 +47,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic } from "../../packages/quay/src/kernel/write-json-atomic.ts";
 import { servedModelReading, SERVED_MODEL_NOT_READ, SERVED_MODEL_NOT_REPORTED, type RoundManifestProvenance, type SemanticJobProvenance } from "../../packages/quay/src/core/profile-roles.ts";
 // The token/price vocabulary lives in the carrier layer — the SAME definitions the warmup drain's
 // run status publishes, so 「what did a call spend」 reads the same way on both planes (硬规则 5b).
@@ -206,10 +214,10 @@ export function readManifest(root: string, file?: string): ManifestRead {
 
 function writeManifest(root: string, manifest: RoundManifest, file?: string): { path: string } {
   const target = file ?? path.join(root, TASK_SEMANTIC_MANIFEST_REL);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  const tmp = `${target}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 10)}`;
-  fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2) + "\n", "utf8");
-  fs.renameSync(tmp, target);
+  // Delegation, not a copy: the kernel creates the parent directory, picks the unique suffix, renames
+  // atomically, and unlinks the temp file if the write or the rename throws (this function used to
+  // leave that debris behind while the kernel's own header claimed 「the ONE atomic write」).
+  writeJsonAtomic(target, manifest);
   return { path: target };
 }
 
