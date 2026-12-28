@@ -59,16 +59,29 @@ function cleanup(root) {
   try { fs.rmSync(root, { recursive: true, force: true }); } catch (_) { /* best-effort */ }
 }
 
-// The closure copier is the shared `./helpers/script-closure-copy.mjs` walker. This file used to
-// carry its own `copyModuleWithImports`, which followed ONLY `"./x"` specifiers into the fixture's
-// `plugin/scripts/`. That was correct until `capability-catalog.ts` reached the kernel leaf through
-// `gate-script-base.ts` → `./plain-record.ts`, whose re-export specifier is
-// `"../../packages/quay/src/kernel/plain-record.ts"`: the copy then died with ERR_MODULE_NOT_FOUND,
-// the catalog exited non-zero with EMPTY stdout, and AC2's `JSON.parse(gate.stdout)` threw — a
-// fixture defect wearing a product failure's shape (硬规则 3b's mirror), measured 2026-12-28 on
-// develop. The shared helper copies BYTES at each file's repo-relative path, so the temp tree
-// resolves every specifier exactly as the real tree does, at any depth, without a dependency list
-// (⛔ still: never hand-list deps, never rewrite a specifier).
+/**
+ * Copy a plugin/scripts module AND its transitive import closure into a fixture root at each file's
+ * repo-relative path. The fixture EXECUTES the copy, so every specifier it reaches must resolve there.
+ *
+ * ⛔ Do NOT hand-list the deps, and do not carry a local walker. A hand-list is right until the module
+ * gains an import; a local walker is right until the module reaches OUT of its own directory. Both
+ * failures land in the same shape: the copy dies with ERR_MODULE_NOT_FOUND, which in this file reads
+ * as "the catalog exited non-zero", so the AC2 assertion *passes* on a broken fixture while the
+ * ghost-script check it claims to pin never ran (硬规则 3b's mirror: a broken instrument wearing the
+ * pass's shape). That is what happened when capability-catalog.ts learned `./fs-walk.ts` (2026-11-08,
+ * tasks/gap-routine-semantic-dedup-scan-hand-rolled-directory-walkers), and again — as the last
+ * remaining site of the cluster — when `gate-script-base.ts` learned
+ * `../../packages/quay/src/kernel/plain-record.ts` (2026-12-28): this file's walker followed only
+ * `"./…"`, so the kernel leaf never got copied and AC2 here went red on develop while `--json`
+ * printed NOTHING. `copyScriptClosure` (plugin/test/helpers) is the ONE implementation: it copies
+ * BYTES at each file's repo-relative path, so the temp tree resolves every specifier exactly as the
+ * real tree does — `./`-relative, `../`-relative and kernel leaves alike, at any depth, following
+ * both import and export/re-export forms, with no dependency list (⛔ still: never hand-list deps,
+ * never rewrite a specifier).
+ */
+function copyModuleWithImports(root, rel) {
+  return copyScriptClosure(path.join(REPO_ROOT, rel), root, { repoRoot: REPO_ROOT });
+}
 
 function writeTask(root, id, body) {
   const f = path.join(root, "tasks", `${id}.md`);
@@ -212,13 +225,12 @@ t("AC2 — a task declaring a new script NOT in the catalog QUESTION table makes
   fs.mkdirSync(path.join(root, "plugin", "scripts"), { recursive: true });
   fs.copyFileSync(CATALOG, path.join(root, "plugin", "scripts", "capability-catalog.sh"));
   fs.copyFileSync(path.join(REPO_ROOT, "plugin", "scripts", "repo-root.sh"), path.join(root, "plugin", "scripts", "repo-root.sh"));
-  // The renderer + its transitive closure, at repo-relative paths — the copy is EXECUTED, so the
-  // kernel leaf it reaches through `./plain-record.ts` (a `../../packages/…` specifier) must land at
-  // that same path or the fixture dies with ERR_MODULE_NOT_FOUND.
-  copyScriptClosure(path.join(REPO_ROOT, "plugin", "scripts", "capability-catalog.ts"), root, { repoRoot: REPO_ROOT });
-  fs.copyFileSync(path.join(REPO_ROOT, "plugin", "scripts", "repo-root.ts"), path.join(root, "plugin", "scripts", "repo-root.ts"));
-  fs.copyFileSync(path.join(REPO_ROOT, "plugin", "scripts", "capability-catalog-declarations.json"),
-    path.join(root, "plugin", "scripts", "capability-catalog-declarations.json"));
+  // The renderer + its transitive import closure (repo-root.ts, fs-walk.ts, and — through
+  // gate-script-base.ts — the kernel leaf under `packages/quay/src/kernel/`). The copy is EXECUTED,
+  // so a hand-listed dep set goes stale the moment the renderer gains an import; `repo-root.ts` is
+  // carried by the closure itself, and the declarations JSON (data, never imported) is copied once
+  // below.
+  copyModuleWithImports(root, "plugin/scripts/capability-catalog.ts");
   fs.copyFileSync(path.join(REPO_ROOT, "plugin", "scripts", "capability-catalog-declarations.json"),
     path.join(root, "plugin", "scripts", "capability-catalog-declarations.json"));
   fs.writeFileSync(path.join(root, "plugin", "scripts", "ghost-check.sh"),
