@@ -3,7 +3,7 @@ id: AC-1099
 title: The AC→task ownership reading must also cover a DRAFT AC that declares
   `supersedes` on an achieved AC, so a needs-human carrier holding that
   disposition declares its goal_ac instead of reading as 'nobody owns this AC'
-status: draft
+status: active
 kind: criterion
 goal: GOAL-920
 criterion: |-
@@ -48,4 +48,15 @@ origin: "divergences[AC-1074] reads `handler.state: \"absent\"` with repeatCount
   AC-1097 but declares no goal_ac'. Additive, NOT a replacement: AC-1075's
   population is a strict subset of this one, AC-1075 is left untouched, and
   retiring it stays a human decision."
+activatedAt: 2026-12-28T22:32:30.188Z
+statusLog:
+  - at: 2026-12-28T22:32:30.188Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-28T22:32:30.188Z
 ---
