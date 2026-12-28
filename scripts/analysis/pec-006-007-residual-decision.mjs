@@ -27,7 +27,11 @@
 //   surface           AC2  the four classes and the edge vocabulary exist, are IMPORTED from the
 //                          contract (subset-checked, not restated), and describeClaimLayer() exposes
 //                          the matrix as data.
-//   no-redeclaration  AC2  no module re-declares the graph vocabulary (PEC-002's own scanner, reused).
+//   no-redeclaration  AC2  no module re-declares the graph vocabulary (PEC-002's own scanner, reused),
+//                          AND the claim layer imports the contract — judged on the RESOLVED target
+//                          (import-graph-check's resolver), never on a specifier spelling, so a legal
+//                          file move cannot turn this arm red. A contract module that the resolver
+//                          cannot see is `target-missing`: its own value, not "the module violates".
 //   four-classes      AC2  goal/claim/evidence/residual nodes are WRITTEN THROUGH PEC-003's store and
 //                          READ BACK with per-class counts ≥ 1.
 //   edge-evidence     AC2  every stored claim edge carries evidenceType + non-empty evidenceRefs, and
@@ -85,14 +89,21 @@ import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
 import * as C from "../../packages/quay/src/semantic/graph/claim-residual.ts";
 import * as A from "../../packages/quay/src/semantic/graph/status-assessment.ts";
 import { findFieldRedefinitions } from "./pec-002-graph-contract.mjs";
+// The repo's own import instrument — `extractImports` is position-anchored (a commented-out import
+// is not an edge) and `resolveSpecifier` maps a relative specifier to a real node. Reused instead of
+// a second regex: the defect this file repairs was a hand-rolled regex, and any hand-rolled
+// replacement recovers the same class of bug one layout move later.
+import { extractImports, gitLsFiles, resolveSpecifier } from "../../plugin/scripts/import-graph-check.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
 
 export const STATE = Object.freeze({ PASS: "pass", FAIL: "fail", NOT_EVALUATED: "not-evaluated" });
 
-const CLAIM_REL = "packages/quay/src/semantic/graph/claim-residual.ts";
-const CONTRACT_REL = "packages/quay/src/semantic/graph/contract/graph-contract.ts";
+export const CLAIM_REL = "packages/quay/src/semantic/graph/claim-residual.ts";
+/** The ONE point where this checker couples to code LAYOUT. A file move must update this line and
+ *  nothing else; if it does not, the arm reports `target-missing` (see judgeContractImport). */
+export const CONTRACT_REL = "packages/quay/src/semantic/graph/contract/graph-contract.ts";
 const DEFAULT_PLANTUML_ROOT = process.env.PLANTUML_JS_ROOT || "/home/yale/work/plantuml-js";
 const PLANTUML_RUN_ID = "run-20261227T232252Z-a03121";
 const DEFAULT_PLANTUML_REPORT = path.join(DEFAULT_PLANTUML_ROOT, ".quay", "task-history-reports", PLANTUML_RUN_ID, "report.json");
@@ -369,12 +380,61 @@ function armNoRedeclaration() {
   }
   // A file-scope import of the contract is the positive half: the layer's words come from there.
   const source = fs.readFileSync(path.join(REPO_ROOT, CLAIM_REL), "utf8");
-  if (!/from "\.\/graph-contract\.ts"/.test(source)) {
-    return { state: STATE.FAIL, detail: `${CLAIM_REL} does not import ./graph-contract.ts` };
+  let nodes;
+  try {
+    nodes = gitLsFiles(REPO_ROOT);
+  } catch (err) {
+    // "could not enumerate the modules" is its own reading (硬规则 3b): without the node set every
+    // specifier resolves to null and the arm would report "does not import" — a false red.
+    return { state: STATE.NOT_EVALUATED, detail: `cannot enumerate repo modules (${err && err.message}) — the import target could not be resolved, so this arm did not look` };
+  }
+  const judged = judgeContractImport({ source, nodes, targetExists: fs.existsSync(path.join(REPO_ROOT, CONTRACT_REL)) });
+  return { state: judged.state, detail: `redefinitions=${findings.length} (none in the claim layer or the contract); ${judged.detail}` };
+}
+
+/**
+ * Resolve a module's relative imports to repo-relative node ids. The comparison is on the RESOLVED
+ * TARGET, never on the specifier's spelling: `./contract/graph-contract.ts` and
+ * `./contract/graph-contract.js` name the same node, and a literal that names a file which no longer
+ * exists resolves to nothing.
+ */
+export function contractImportReading({ source, fromRel = CLAIM_REL, contractRel = CONTRACT_REL, nodes }) {
+  const nodeSet = nodes instanceof Set ? nodes : new Set(nodes ?? []);
+  const relativeEdges = extractImports(source)
+    .map((entry) => ({ spec: entry.spec, line: entry.line, kind: entry.kind, target: resolveSpecifier(fromRel, entry.spec, nodeSet) }))
+    .filter((entry) => entry.target !== null);
+  return { contractEdges: relativeEdges.filter((entry) => entry.target === contractRel), relativeEdges };
+}
+
+/**
+ * AC-1091's judgment. THREE distinct values, because the failure this repair exists for was one
+ * value standing for two facts (硬规则 3b):
+ *   pass          — an import edge RESOLVES to the contract module
+ *   fail          — the layer has no such edge (the module really does not import the contract)
+ *   fail:target-missing — the contract module is not in the resolved node set: the CONSTANT and the
+ *                         LAYOUT disagree. Never reported as "does not import": that would blame the
+ *                         module for the checker's own stale path (the 4fafa8377 accident).
+ */
+export function judgeContractImport({ source, fromRel = CLAIM_REL, contractRel = CONTRACT_REL, nodes, targetExists = true }) {
+  const expected = path.join(REPO_ROOT, contractRel);
+  const nodeSet = nodes instanceof Set ? nodes : new Set(nodes ?? []);
+  if (!targetExists || !nodeSet.has(contractRel)) {
+    return {
+      state: STATE.FAIL,
+      detail: `target-missing: the contract module ${contractRel} is not present (expected at ${expected}) — the checker's target constant and the code layout disagree; this is NOT "the claim layer does not import the contract"`,
+    };
+  }
+  const { contractEdges, relativeEdges } = contractImportReading({ source, fromRel, contractRel, nodes: nodeSet });
+  if (contractEdges.length === 0) {
+    const seen = relativeEdges.length === 0 ? "none" : relativeEdges.map((entry) => `${entry.spec}@L${entry.line}→${entry.target}`).join(", ");
+    return {
+      state: STATE.FAIL,
+      detail: `${fromRel} has no import edge that RESOLVES to ${contractRel} (relative imports seen: ${seen}) — the claim layer must import the graph vocabulary, not restate it`,
+    };
   }
   return {
     state: STATE.PASS,
-    detail: `redefinitions=${findings.length} (none in the claim layer or the contract); imports graph-contract.ts`,
+    detail: `imports ${contractRel} via ${contractEdges.map((entry) => `${entry.spec}@L${entry.line} (${entry.kind})`).join(", ")} — matched on the resolved target, not the spelling`,
   };
 }
 
