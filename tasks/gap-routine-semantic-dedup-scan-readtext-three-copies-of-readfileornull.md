@@ -66,14 +66,19 @@ merge
 
 **提交**：`55dcecd19`（实现，4 文件）· `3046ee241`（棘轮，1 文件）。
 
-## 证据（readings）
+## 证据（readings，2026-12-28 实跑）
 
+- **scoped 门（与 driver fan-in 同一入口）**：`bash scripts/test.sh --for-task
+  gap-routine-semantic-dedup-scan-readtext-three-copies-of-readfileornull --allow-thin`
+  ⇒ `tests 233 / pass 233 / fail 0`，`EXIT=0`（merge develop 之后跑；worktree 内先预构建 dist）。
 - 棘轮自体：`node --test plugin/test/gap-routine-semantic-dedup-scan-readtext-three-copies-of-readfileornull.test.mjs`
-  ⇒ `tests 5 / pass 5 / fail 0`
-- 同家族 parser 棘轮（未被本次改动破坏）：`plugin/test/gate-script-base-adoption.test.mjs` ⇒ `tests 30 / pass 30 / fail 0`
+  ⇒ `tests 5 / pass 5 / fail 0`；真树注入副本 ⇒ AC1 两条红，移除 ⇒ 复绿（读数可假，非回声）。
+- 同家族 parser 棘轮（未被本次改动破坏）：`plugin/test/gate-script-base-adoption.test.mjs` ⇒ `tests 30 / pass 30 / fail 0`。
 - 行为不变（真跑，不是断言）：`host-parity-check.ts --root .` ⇒ `RESULT: COMPATIBLE (exit 0)`；
   `codebuddy-stage1-selfcheck.ts --no-live` ⇒ `NOT-EVALUATED (exit 3)`（离线预期，⛔ 不是 pass）；
   `shell-exec-bench.ts` 的 `hostReadings()` 直调返回真实读数（cpuinfo/meminfo/psi 三条 null-reader 路径）。
+- `registry-bare-filename-scan.ts --check --root <worktree>` ⇒ `PASS … none in dead set (after=15)`，`EXIT=0`。
+- `anti-drift-touches-check.ts --merge-target develop` ⇒ `ANTI-DRIFT OK … 5 actual file(s), all within declared Touches`。
 - ⚠️ 观察（**未在本任务修**，属另一类，非本 finding 的同体重复）：`host-resource-adapter.ts:291`
   另有自己的二参 `readFileOrNull(dir, file)`（`path.join` + `.trim()`）—— 名字撞车、契约不同，
   因此棘轮按**函数体**而非名字判定。
@@ -84,12 +89,12 @@ merge
 - 该轴仍暗,理由:纯文件内 helper 重复消除，模块依赖图未变（added=0/removed=0），L_G 未在本 worktree 取 archguard 读数
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `readtext-three-copies-of-readfileornull`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798458080879`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `readtext-three-copies-of-readfileornull`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798458080879`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/codebuddy-stage1-selfcheck.ts`
