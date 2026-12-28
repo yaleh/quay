@@ -40,6 +40,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { sha256Hex } from "../kernel/sha256.ts";
+import { isPlainRecord as isPlainObject } from "../kernel/plain-record.ts";
 import { parseFrontmatterCompletely } from "../kernel/frontmatter.ts";
 import { stableStringify, workspaceScopeFor } from "./semantic-fingerprint.ts";
 import {
@@ -408,10 +409,6 @@ export function fingerprintOfFile(filePath: string): string {
 export function unfingerprinted(reason: string): string {
   if (reason.trim() === "") throw new GraphStoreError("STORE_SOURCE_FINGERPRINT_INVALID", "unfingerprinted() needs a reason");
   return `unfingerprinted:${reason.trim()}`;
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isoNow(at?: string): string {

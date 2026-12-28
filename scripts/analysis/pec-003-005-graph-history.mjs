@@ -716,7 +716,11 @@ function armNoExternalBackend() {
     spec === "./graph-contract.ts" ||
     spec === "./semantic-fingerprint.ts" ||
     spec === "../kernel/sha256.ts" ||
-    spec === "../kernel/frontmatter.ts";
+    spec === "../kernel/frontmatter.ts" ||
+    // The plain-record narrowing: a zero-import kernel leaf, the ONE home of a guard the
+    // repo-wide kernel-record-narrow test forbids re-declaring. Allowed here for the same reason
+    // sha256/frontmatter are — it is a kernel neighbour, not a backend.
+    spec === "../kernel/plain-record.ts";
   for (const spec of specifiers) {
     if (!allowed(spec)) problems.push(`unexpected import "${spec}" (the store may depend only on node:* and its semantic/kernel neighbours)`);
   }
