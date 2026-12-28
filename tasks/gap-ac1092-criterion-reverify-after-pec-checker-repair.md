@@ -16,7 +16,7 @@ goal_ac: AC-1092
 ---
 ## Proposal
 
-**结论：本任务不重复修复判据。** AC-1092 的两条红臂与 AC-1091 的红臂是**同一提交、同一病根的成簇缺陷**，修复已由在飞任务 `gap-pec-checkers-pin-pre-move-import-specifiers`（status: todo）承担——它的 `## Touches` 逐字包含本 AC 的判据文件 `scripts/analysis/pec-008-009-projection-scale.mjs`，其 AC 第 3 条逐字要求 `pec-008:no-redeclaration` 与 `pec-008:serve-reader` 两条臂转 `[pass]`，其 AC 还用 `:842`、`:1978`、`:1045` 三处点名了同一批断言位。再立一份修同一文件的判据任务，只会让两个任务在同两份文件上按 Touches 串行，白付一次固定成本、无并行收益。
+**结论：本任务不重复修复判据。** AC-1092 的两条红臂与 AC-1091 的红臂是**同一提交、同一病根的成簇缺陷**，修复已由在飞任务 `gap-pec-checkers-pin-pre-move-import-specifiers`（status: ready —— 本任务立案时是 todo，本文落笔时已 ready）承担——它的 `## Touches` 逐字包含本 AC 的判据文件 `scripts/analysis/pec-008-009-projection-scale.mjs`，其 AC 第 3 条逐字要求 `pec-008:no-redeclaration` 与 `pec-008:serve-reader` 两条臂转 `[pass]`，其 AC 还用 `:842`、`:1978`、`:1045` 三处点名了同一批断言位。再立一份修同一文件的判据任务，只会让两个任务在同两份文件上按 Touches 串行，白付一次固定成本、无并行收益。
 
 **本任务唯一的 deliverable：AC-1092 自己的证据闭环。** 在 peer 落地后，用**本 AC 的 criterion 原命令**独立复跑，核验三件事并逐字留痕：① 两条曾红臂真的转 `[pass]`；② 其余 23 臂没有因此变红；③ 判据的绿不是靠删断言或把 FAIL 改成 NOT-EVALUATED 换来的。
 
@@ -47,7 +47,7 @@ EXIT=1
 peer 的修法方向（原文）是「解析后比对目标路径」——把字面量换成解析后的绝对路径比对，并给「目标不存在」一个独立取值（`target-missing`），使下次搬家只需改一个常量、改错时以 `target-missing` 红出而不是误报成「模块违规」。这正是本 AC 需要的修法（它同时保住了两条臂的牙：缺 import 仍红、重声明仍红）。本任务不重写它，只在其落地后取证。
 
 <!-- dedup-ref -->
-去重/粒度决定：mechanism 查重命中 `gap-pec-checkers-pin-pre-move-import-specifiers`（todo，在飞）。按「同一机制不并立」，本任务不承担修复，只承担该修复在 AC-1092 判据上的独立复验与留痕；`task-granularity-advice --touches` 对本任务 Touches 返回 `peers: []`（无文件重叠：复验只读判据、只写证据文件）。
+去重/粒度决定：mechanism 查重命中 `gap-pec-checkers-pin-pre-move-import-specifiers`（立案时 todo，落笔时已 ready，仍在飞）。按「同一机制不并立」，本任务不承担修复，只承担该修复在 AC-1092 判据上的独立复验与留痕；`task-granularity-advice --touches` 对本任务 Touches 返回 `peers: []`（无文件重叠：复验只读判据、只写证据文件）。
 
 ## AC
 
