@@ -40,7 +40,7 @@
 //           recompute. Version: quay-pec-graph-projection-incremental/v1. It derives the delta from
 //           PEC-003's per-source watermarks (NOT from the capped ingest journal, whose truncation it
 //           reports) and never re-derives an unchanged source.
-//   CLI:  node --experimental-strip-types packages/quay/src/semantic/graph-projection.ts \
+//   CLI:  node --experimental-strip-types packages/quay/src/semantic/graph/graph-projection.ts \
 //           --root <workspaceRoot> --view <timeline|themes|relations|residuals> \
 //           [--from <ISO>] [--to <ISO>] [--clock event|observed] [--theme <themeId>] \
 //           [--relation-kind <kind>] [--node-kind <kind>] [--include-unknown] \
@@ -57,7 +57,7 @@
 // fingerprint is REFUSED as `PROJECTION_CURSOR_STALE` rather than silently resuming a shifted
 // page (silent resumption is how a paginated consumer loses rows and calls it complete).
 
-import * as G from "./graph-contract.ts";
+import * as G from "./contract/graph-contract.ts";
 import * as S from "./graph-store.ts";
 import * as H from "./history-query.ts";
 import * as T from "./theme-identity.ts";
@@ -66,7 +66,7 @@ import * as A from "./status-assessment.ts";
 // The plain-object narrowing lives in ONE kernel leaf — the local alias is the same blessed reading
 // label its siblings in this directory use (`theme-identity.ts`, `graph-store.ts`), never a copy
 // (kernel-record-narrow ①b: a private declaration fails regardless of its name).
-import { isPlainRecord as isPlainObject } from "../kernel/plain-record.ts";
+import { isPlainRecord as isPlainObject } from "../../kernel/plain-record.ts";
 
 // ── VERSION + CLOSED VOCABULARIES ───────────────────────────────────────────────────────────
 

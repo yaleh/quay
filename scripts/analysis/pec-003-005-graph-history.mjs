@@ -7,9 +7,9 @@
 // valid store looks like. One fixture, one judge, three segments.
 //
 // ── THE SEGMENTS ─────────────────────────────────────────────────────────────────────────────────
-//   pec-003  the incremental graph store (`packages/quay/src/semantic/graph-store.ts`).
-//   pec-004  stable theme identity + merge/split lineage (`packages/quay/src/semantic/theme-identity.ts`).
-//   pec-005  snapshots + time/theme/relation queries (`packages/quay/src/semantic/history-query.ts`);
+//   pec-003  the incremental graph store (`packages/quay/src/semantic/graph/graph-store.ts`).
+//   pec-004  stable theme identity + merge/split lineage (`packages/quay/src/semantic/graph/theme-identity.ts`).
+//   pec-005  snapshots + time/theme/relation queries (`packages/quay/src/semantic/graph/history-query.ts`);
 //            its arms are listed in the `ARMS: pec-005` section, next to the code that implements them.
 //
 // ── EXIT CODES (stated, because "not evaluated" must not look like "passed" — 硬规则 3b) ─────────
@@ -49,10 +49,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
-import * as S from "../../packages/quay/src/semantic/graph-store.ts";
-import * as T from "../../packages/quay/src/semantic/theme-identity.ts";
-import * as HQ from "../../packages/quay/src/semantic/history-query.ts";
+import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
+import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as T from "../../packages/quay/src/semantic/graph/theme-identity.ts";
+import * as HQ from "../../packages/quay/src/semantic/graph/history-query.ts";
 import { findFieldRedefinitions } from "./pec-002-graph-contract.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -60,9 +60,9 @@ export const REPO_ROOT = path.resolve(HERE, "..", "..");
 
 export const STATE = Object.freeze({ PASS: "pass", FAIL: "fail", NOT_EVALUATED: "not-evaluated" });
 
-const STORE_REL = "packages/quay/src/semantic/graph-store.ts";
-const HISTORY_REL = "packages/quay/src/semantic/history-query.ts";
-const CONTRACT_REL = "packages/quay/src/semantic/graph-contract.ts";
+const STORE_REL = "packages/quay/src/semantic/graph/graph-store.ts";
+const HISTORY_REL = "packages/quay/src/semantic/graph/history-query.ts";
+const CONTRACT_REL = "packages/quay/src/semantic/graph/contract/graph-contract.ts";
 const PLANTUML_RUN_ID = "run-20261227T232252Z-a03121";
 const DEFAULT_PLANTUML_ROOT = process.env.PLANTUML_JS_ROOT || "/home/yale/work/plantuml-js";
 const DEFAULT_PLANTUML_REPORT = path.join(DEFAULT_PLANTUML_ROOT, ".quay", "task-history-reports", PLANTUML_RUN_ID, "report.json");
@@ -165,7 +165,7 @@ export const TASK_FIXTURE_TEXT = [
   "",
   "## Touches",
   "",
-  "- packages/quay/src/semantic/graph-store.ts",
+  "- packages/quay/src/semantic/graph/graph-store.ts",
   "",
 ].join("\n");
 
@@ -2236,7 +2236,7 @@ export const SEGMENTS = [
   {
     id: "pec-004",
     task: "PEC-004",
-    module: "packages/quay/src/semantic/theme-identity.ts",
+    module: "packages/quay/src/semantic/graph/theme-identity.ts",
     arms: pec004Arms,
   },
   {

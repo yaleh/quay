@@ -3,7 +3,7 @@
 //
 // ── WHAT THIS FILE IS FOR ──────────────────────────────────────────────────────────────────────
 // The contract's value is entirely in what it REFUSES, so this file is mostly NEGATIVE arms: every
-// assertion below drives the real validator (`packages/quay/src/semantic/graph-contract.ts`) with
+// assertion below drives the real validator (`packages/quay/src/semantic/graph/contract/graph-contract.ts`) with
 // an input that must be refused, and asserts the EXACT code. A test that only checked "a good
 // document validates" would pass against a validator that returns ok for everything.
 //
@@ -31,7 +31,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
+import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
 import {
   VALID_FIXTURES,
   ILLEGAL_FIXTURES,

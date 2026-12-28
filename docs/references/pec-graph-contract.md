@@ -1,6 +1,6 @@
 # PEC 语义图契约（`quay-pec-graph/v1`）
 
-> **正本**：`packages/quay/src/semantic/graph-contract.ts`（类型 + 运行时校验器）。本文件是它的人读版本。
+> **正本**：`packages/quay/src/semantic/graph/contract/graph-contract.ts`（类型 + 运行时校验器）。本文件是它的人读版本。
 > **本文件不是自证的**：`scripts/analysis/pec-002-graph-contract.mjs --check` 会机械比对两侧 ——
 > 每个枚举成员必须在这里出现、错误码表必须与 `CONTRACT_ERROR_CODES` **双向**一致、下面每一个
 > fenced sample 都会被**真实校验器**跑一遍（标注为合法的必须通过，标注为非法的必须报出指定错误码）、
@@ -104,7 +104,7 @@ GraphRelation {
 按立场筛（「把反对这个 goal 的证据给我」），写在散文里的立场没有人能查询。其中 `undetermined` 最吃重：
 「这条边存在、但立场没有被判定」是一个真实状态，它绝不能写成 `supports`（那是替别人下判断 —— 3b）。
 **合法的 (from 类, to 类, kind) 三元组不在这里穷举，唯一的判定器是
-`packages/quay/src/semantic/claim-residual.ts` 的 `CLAIM_EDGE_MATRIX`**（检查器会比对矩阵与上面两个闭合集）。
+`packages/quay/src/semantic/graph/claim-residual.ts` 的 `CLAIM_EDGE_MATRIX`**（检查器会比对矩阵与上面两个闭合集）。
 
 > **新增闭合枚举成员不升版本号（PEC-006, 2026-12-28 细化）**：版本号防的是**静默误读**。往闭合枚举里
 > 加成员造不成静默误读 —— 旧读者碰到新值会**大声拒绝**（`UNKNOWN_NODE_KIND` / `UNKNOWN_RELATION_KIND`；
@@ -341,7 +341,7 @@ describeContract
 ### 8.1 持久化落地：store 路径、写入与迁移规则（PEC-003）
 
 契约只说形状，不说位置；位置与迁移规则在这里定，且只有一处定义
-（`packages/quay/src/semantic/graph-store.ts` 的 `GRAPH_STORE_LAYOUT` / `STORE_MIGRATIONS`，
+（`packages/quay/src/semantic/graph/graph-store.ts` 的 `GRAPH_STORE_LAYOUT` / `STORE_MIGRATIONS`，
 本节的数字与路径由 `scripts/analysis/pec-003-005-graph-history.mjs` 的 `pec-003:surface` /
 `pec-003:restart` / `pec-003:corruption` 三个臂**实际跑出来**，不是抄写）。
 
@@ -372,7 +372,7 @@ describeContract
 
 ### 8.2 历史快照与时间查询（PEC-005）
 
-`packages/quay/src/semantic/history-query.ts`（schema `quay-pec-history-query/v1`）回答驾驶舱那个问题：
+`packages/quay/src/semantic/graph/history-query.ts`（schema `quay-pec-history-query/v1`）回答驾驶舱那个问题：
 **在某个观察时刻，系统当时知道什么、不知道什么。** 它只读 PEC-003 的 store 文件，不引入第二个时钟源。
 
 #### 8.2.1 三个必须分开的东西

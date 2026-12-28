@@ -41,8 +41,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import * as S from "../../packages/quay/src/semantic/graph-store.ts";
-import * as T from "../../packages/quay/src/semantic/theme-identity.ts";
+import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as T from "../../packages/quay/src/semantic/graph/theme-identity.ts";
 import { THEME_REPORT_FIXTURE, THEME_REPORT_RUN_ID, themeReportFixture } from "../../scripts/analysis/pec-003-005-graph-history.mjs";
 
 // ── HARNESS ─────────────────────────────────────────────────────────────────────────────────

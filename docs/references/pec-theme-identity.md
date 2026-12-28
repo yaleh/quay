@@ -1,6 +1,6 @@
 # PEC 主题身份与谱系（`quay-pec-theme-identity/v1`）
 
-> **正本**：`packages/quay/src/semantic/theme-identity.ts`（类型 + 解析器 + 谱系重放）。
+> **正本**：`packages/quay/src/semantic/graph/theme-identity.ts`（类型 + 解析器 + 谱系重放）。
 > 本文件是它的人读版本，**不是自证的**：`scripts/analysis/pec-003-005-graph-history.mjs --check
 > --segment pec-004` 的 `pec-004:doc-alignment` 臂会机械比对两侧 —— 本节出现的路径、版本号、
 > 三个身份状态、九种事件 kind、三种锚点 kind 全部取自模块自己的常量；写错一个词它立刻变红。

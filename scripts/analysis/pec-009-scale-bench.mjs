@@ -47,8 +47,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import * as S from "../../packages/quay/src/semantic/graph-store.ts";
-import * as P from "../../packages/quay/src/semantic/graph-projection.ts";
+import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
+import * as P from "../../packages/quay/src/semantic/graph/graph-projection.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
@@ -541,17 +541,17 @@ const SUPERLINEAR_HYPOTHESES = {
     // the next investigator to a function that no longer scans, so the hypothesis follows the code.
     hypothesis: "the theme view now costs one relation-table pass (`buildThemeScopeIndex`) plus Σ degree over each theme's 1-hop neighbourhood, so a superlinear reading means a theme's NEIGHBOURHOOD grows with the input (a hub node), or a new per-row path was added beside it",
     falsifier: "hold the relation count constant while themes grow (and the reverse): if the ratio does not follow the per-theme incident-edge count, this attribution is wrong",
-    path: "packages/quay/src/semantic/history-query.ts:buildThemeScopeIndex (once) + themeScopeIn (per row, from graph-projection.ts:buildThemeRows)",
+    path: "packages/quay/src/semantic/graph/history-query.ts:buildThemeScopeIndex (once) + themeScopeIn (per row, from graph-projection.ts:buildThemeRows)",
   },
   "projection.all": {
     hypothesis: "composite reading: the four views run in sequence, so `all` inherits whichever view's term grew — read `growth.ops` for the superlinear view before attributing to this one",
     falsifier: "if every individual view is linear while `all` is superlinear, or if fixing the superlinear view leaves `all`'s ratio unchanged, this attribution is wrong",
-    path: "packages/quay/src/semantic/graph-projection.ts:projectAll",
+    path: "packages/quay/src/semantic/graph/graph-projection.ts:projectAll",
   },
   "projection.residuals": {
     hypothesis: "the residual view's per-row subject lookup scans the claim layer for every residual",
     falsifier: "hold residuals constant and grow unrelated nodes: the ratio should stay flat",
-    path: "packages/quay/src/semantic/graph-projection.ts:buildResidualRows",
+    path: "packages/quay/src/semantic/graph/graph-projection.ts:buildResidualRows",
   },
 };
 

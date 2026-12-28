@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // pec-002-graph-contract.mjs — PEC-002: the EXECUTABLE proof that the typed semantic-graph
-// contract (`packages/quay/src/semantic/graph-contract.ts`) is real, refuses the things it claims
+// contract (`packages/quay/src/semantic/graph/contract/graph-contract.ts`) is real, refuses the things it claims
 // to refuse, and that its doc (`docs/references/pec-graph-contract.md`) has not drifted from it.
 //
 // ── WHY A CHECKER AND NOT A DOCUMENT ───────────────────────────────────────────────────────────
@@ -60,13 +60,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
+import * as G from "../../packages/quay/src/semantic/graph/contract/graph-contract.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 
 const DOC_REL = "docs/references/pec-graph-contract.md";
-const CONTRACT_REL = "packages/quay/src/semantic/graph-contract.ts";
+const CONTRACT_REL = "packages/quay/src/semantic/graph/contract/graph-contract.ts";
 const PLANTUML_RUN_ID = "run-20261227T232252Z-a03121";
 const DEFAULT_PLANTUML_ROOT = process.env.PLANTUML_JS_ROOT || "/home/yale/work/plantuml-js";
 const DEFAULT_PLANTUML_REPORT = path.join(
@@ -998,7 +998,7 @@ function armConsumerPec003() {
   const redefinitions = findFieldRedefinitions(REPO_ROOT, ["scripts/analysis/pec-002-graph-contract.mjs"]);
   for (const finding of redefinitions) problems.push(`redefinition: ${finding.file} (${finding.kind}: ${finding.detail})`);
 
-  const storeRel = "packages/quay/src/semantic/graph-store.ts";
+  const storeRel = "packages/quay/src/semantic/graph/graph-store.ts";
   const storeExists = fs.existsSync(path.join(REPO_ROOT, storeRel));
   let storeNote = "graph-store.ts not present yet (PEC-003 todo) — no-redefinition guard covers this arm";
   if (storeExists) {
