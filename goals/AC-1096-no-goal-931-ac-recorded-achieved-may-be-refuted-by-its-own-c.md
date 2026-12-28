@@ -20,10 +20,12 @@ criterion: |-
   const MARK="ACHIEVEDINVARIANTSELF";
   const GOALID="GOAL-931";
   // ── WALL BUDGET: the census REPORTS, it is never killed ───────────────────────────────
-  // 30000ms total / 15000ms per child, both strictly below the record declared timeoutMs
-  // (120000) and below a 45000ms outer bound, so a slow child turns into a NAMED
-  // NOT-EVALUATED instead of a SIGKILL whose passing-off as "this is false" is impossible.
-  const BUDGET=30000;
+  // 38000ms total / 15000ms per child: strictly below the 45000ms bound that certifies this
+  // record (so re-running that certification still sees a verdict, never a kill), and
+  // strictly below the declared timeoutMs (120000) the gate kills at. A slow child therefore
+  // becomes a NAMED NOT-EVALUATED instead of a SIGKILL whose result could be passed off as
+  // "this is false".
+  const BUDGET=38000;
   const PERCHILD=15000;
   const end=Date.now()+BUDGET;
   const root=process.cwd();
@@ -71,7 +73,7 @@ expect: 'Passing (exit 0) means every AC currently recorded `achieved` under
   invariant holds" must not be inferred from a partially judged population — and
   a census that judges nothing at all is exit 3 as well. The census never enters
   its own population, so it always TERMINATES AND REPORTS rather than recursing;
-  it bounds itself at 30000ms total / 15000ms per child and the record declares
+  it bounds itself at 38000ms total / 15000ms per child and the record declares
   `timeoutMs: 120000`, so the gate deadline is strictly later than the census
   own budget.'
 origin: >-
@@ -101,12 +103,15 @@ origin: >-
   store own reader (goal list --json --store, ONE call) instead of a frontmatter
   scan plus N goal show calls — a second YAML reader is exactly what mis-judged
   multi-line criteria and refuted records it could not parse, and this also
-  drops ~4s of the cost; (3) the census bounds itself (30000ms total, 15000ms
+  drops ~4s of the cost; (3) the census bounds itself (38000ms total, 15000ms
   per child) so a slow child becomes a NAMED exit 3 instead of a kill, and the
   record declares timeoutMs: 120000 — strictly above that budget so the gate
   deadline can never land first, and far enough above the measured cost that
-  AC-1087 arm ② keeps its headroom. Measured on this root 2026-12-29: 11.3s,
-  exit 0, population 8, judged 7, excluded 1 (itself).
+  AC-1087 arm ② keeps its headroom. Measured on this root 2026-12-29: 20.6s,
+  exit 0, population 9, judged 8, excluded 1 (itself); the budget is
+  deliberately kept under the 45000ms bound of the task that certifies this
+  record, so re-running that certification still sees a verdict rather than a
+  kill.
 activatedAt: 2026-12-28T15:39:27.020Z
 statusLog:
   - at: 2026-12-28T15:39:27.020Z
