@@ -40,3 +40,7 @@ AC-1075's criterion exits 3 (not-evaluated) whenever zero tasks name an active-g
 - 变异负控（判据能取假）：`if(bad.length)→if(false)` 使牙臂从 1 翻 0；`process.exit(3)→process.exit(0)` 使「读不到」臂从 3 翻 0；抹掉 `measured-empty` 具名取值则空臂的 `population` 断言不再成立。
 
 - 该轴仍暗,理由:L_D/L_G 无 delta 可采 —— 本任务只改 goals/AC-1075 的判据串并新增一个 plugin/test 文件,packages/ 下 0 文件变化、无 import 边增删
+
+## 遗留读数（不在本任务 Touches，未修，报给上层）
+
+- `task_check`（MCP / provider 自己的 `check()`）对**本任务**报 `acTotal:0`，而同一份 body 经 `countCompletionCheckboxes`（fan-in ac-gate / flip 闸用的就是它）读到 `total=3 checked=3 sectionFound=true`。成因：`packages/quay-native/src/store.ts` 的 `check()` 用 `sectionAfterHeading(t.body, ["AC","Acceptance Criteria"])` 这两个**字面**标题，而 `packages/quay/src/kernel/shape-sections.ts` 为 `finding` 形状额外注册了 `AC（draft）`/`DoD（draft）` 变体 —— 单一判据与 provider 闸在这里**不同源**。翻 done 的实际闸（`fan-in-ac-completion-gate.ts`）走的是同源谓词，故本任务不受影响；但这个洞会让任何 finding 形状 + `（draft）` 标题的存量任务在 `task check` 上永远读到 0/0。
