@@ -3,7 +3,7 @@ id: gap-routine-freshness-refresh-freshness-stale-goal-009-ac-238-7391435f-r2026
 title: "freshness-refresh: AC-238's newest carrier record is
   2026-12-21T01:14:18Z (build eab47915, age 182.7h); recomputed with the
   declared delivery_face implementation against live tip 0"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
