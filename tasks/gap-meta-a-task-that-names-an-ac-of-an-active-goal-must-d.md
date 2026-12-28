@@ -18,13 +18,25 @@ AC-1075's criterion exits 3 (not-evaluated) whenever zero tasks name an active-g
 涉及机制关键词：`a-task-that-names-an-ac-of-an-active-goal-must-declare-that`（立案前已搜既有任务，无人认领）。
 
 ## AC（draft）
-- [ ] `node --test plugin/test/ac1075-empty-subject-measured.test.mjs` ⇒ The test executes AC-1075's stored criterion text in two fixture roots: with goals/ holding one active GOAL plus one active AC and tasks/ holding no task naming that AC it exits 0 and reports judged:0 (a measured empty population), while a todo task whose title names that AC but declares no goal_ac still exits 1 naming it — so the guard keeps its teeth and an empty population stops reading as unmeasurable.
+- [x] `node --test plugin/test/ac1075-empty-subject-measured.test.mjs` ⇒ The test executes AC-1075's stored criterion text in two fixture roots: with goals/ holding one active GOAL plus one active AC and tasks/ holding no task naming that AC it exits 0 and reports judged:0 (a measured empty population), while a todo task whose title names that AC but declares no goal_ac still exits 1 naming it — so the guard keeps its teeth and an empty population stops reading as unmeasurable.
 
 ## DoD（draft）
-- [ ] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
-- [ ] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
+- [x] 上面的判据实跑通过，且判据本身能取假（改坏实现时会红）
+- [x] 若结论是「已有机制在管、只是失败」，则修那个机制，⛔ 不新建并行机制
 
 ## Touches
 - `goals/AC-1075-a-task-that-names-an-ac-of-an-active-goal-must-declare-that.md`
 - `plugin/test/ac1075-empty-subject-measured.test.mjs`
 - `tasks/gap-meta-a-task-that-names-an-ac-of-an-active-goal-must-d.md`
+
+## 实现与证据（本轮）
+
+结论：**「已有机制在管、只是失败」**——在管的就是 AC-1075 自己的判据串，所以修的是那条判据，未新建并行机制（新增的 `plugin/test/ac1075-empty-subject-measured.test.mjs` 是它的回归锁，与 AC-940 同形，不是第二个守卫）。
+
+- 判据改了什么（唯一真相源 = `goals/AC-1075-…md` 的 `criterion`）：把 `judged===0 ⇒ exit 3 NOT-EVALUATED` 换成「扫描完成 ⇒ exit 0，输出 `judged:0` + `population:"measured-empty"` + `scan{goalFiles,acRecords,activeGoals,taskFiles,scopedAcs}」；同时把两处裸 `readdirSync`/`readFileSync` 收进 `try/catch ⇒ exit 3`，于是「读不到」第一次有了**自己的**取值（改前它以未捕获异常退出 1，与「判据为假」同形，硬规则 3b）。
+- 牙没变：任务命名 in-scope AC 而未声明 `goal_ac` 仍 `exit 1` 并点名（`UNMET: N of M … <file> [status] names AC-x`）。
+- 本轮实跑读数：`node --test plugin/test/ac1075-empty-subject-measured.test.mjs` ⇒ 9/9 通过。同一条判据串在生产检出上今天读到 `{"judged":1,"unlinked":0,"population":"measured","scan":{"goalFiles":483,"acRecords":415,"activeGoals":5,"taskFiles":3888,"scopedAcs":78}}`，exit 0（`judged` 已非零，因为本任务自身命名 AC-1075 且声明了 `goal_ac: AC-1075`）。
+- 改前读数来自生产台账 `.quay/gate-events.jsonl`（AC-1075 共 107 条事件）：末三条 verdict 均为 `not-evaluated`，reason 逐字为 `declared … exit 3 — NOT-EVALUATED: no queued or human-held task names an AC of an active goal`——命中的正是 `judged===0` 那一条分支，**不是读失败**。
+- 变异负控（判据能取假）：`if(bad.length)→if(false)` 使牙臂从 1 翻 0；`process.exit(3)→process.exit(0)` 使「读不到」臂从 3 翻 0；抹掉 `measured-empty` 具名取值则空臂的 `population` 断言不再成立。
+
+- 该轴仍暗,理由:L_D/L_G 无 delta 可采 —— 本任务只改 goals/AC-1075 的判据串并新增一个 plugin/test 文件,packages/ 下 0 文件变化、无 import 边增删
