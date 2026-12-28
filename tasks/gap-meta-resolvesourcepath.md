@@ -2,7 +2,7 @@
 id: gap-meta-resolvesourcepath
 title: PEC boundary audit pins an exact path into a foreign checkout, so a
   rename in claudecodeui refutes an achieved AC
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
