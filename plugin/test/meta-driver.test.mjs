@@ -3057,14 +3057,16 @@ test('handlerStateFor: 四值枚举且 absent≠unreadable（⛔ 读不懂不得
 });
 
 // AC2：三态双向能取假——三个断言缺一不可。
-test('attachDivergenceHandlers: 三态双向能取假；achieved-but-failing 恒 absent（处理者与 goal 无关）', () => {
+test('attachDivergenceHandlers: 三态双向能取假；未提供链接读数时 achieved-but-failing 恒 absent（处理者与 goal 无关）', () => {
   const pb = hDiv('AC-170', 'pass-but-unflipped');
   // ① goal 健康 ⇒ healthy。
   assert.deepEqual(attachDivergenceHandlers([pb], [drv(true)])[0].handler, { kind: 'goal', state: 'healthy' });
   // ② 同一读数改成 goal 缺席 ⇒ absent；改成 goal 停摆 ⇒ stalled。
   assert.deepEqual(attachDivergenceHandlers([pb], [{ ...drv(true), kind: 'promotion' }])[0].handler, { kind: 'goal', state: 'absent' });
   assert.deepEqual(attachDivergenceHandlers([pb], [drv(false)])[0].handler, { kind: 'goal', state: 'stalled' });
-  // ③ achieved-but-failing 在两种读数下都标 absent（它的处理者与 goal-driver 无关）。
+  // ③ 无链接读数（第三参数省略）⇒ achieved-but-failing 在两种 drivers 读数下都标 absent（它的处理者与
+  //    goal-driver 无关）。⚠️ 有 `goalAcTasks` 读数时它读同一份 `live` 链接（gap-meta-parkedapplies，
+  //    见下方「静态 none 的 kind」测试）——这里的「恒」只指 driver 活性这一维。
   const af = hDiv('AC-172', 'achieved-but-failing');
   assert.deepEqual(attachDivergenceHandlers([af], [drv(true)])[0].handler, { kind: 'none', state: 'absent' });
   assert.deepEqual(attachDivergenceHandlers([af], [])[0].handler, { kind: 'none', state: 'absent' });
@@ -3245,7 +3247,13 @@ test('handler(pass-but-unflipped): 唯一 needs-human 载体 ⇒ parked + carrie
 // 每轮建议「立一条任务」（重复立案的诱因）。⛔ 修法不新建机制：静态 none 的三个 kind 复用同一条
 // needs-human 裁定。两臂必须同时钉死（缺任一条就验不到）：有具名载体 ⇒ parked + carrier；
 // 无链接 / 别的 AC 的载体 ⇒ 仍 absent（⛔ 不得把所有静态 none 一律 parked）。
-test('handler(静态 none 的 kind): needs-human 载体 ⇒ parked + 具名 carrier；无链接/别的 AC ⇒ 仍 absent', () => {
+//
+// gap-meta-parkedapplies 追加同一族的另一半：静态 none 的 kind 也读【在办】链接（同
+// `active-but-failing` 已在用的 `live` 谓词）。缺陷原样：AC-1090/1091/1092 三条 AC 各有 ready、
+// 带 `goal_ac:`、未 PARKED 的载体，而 handler 全报 `none/absent` ⇒ 抹掉真实 owner、诱发重复立案。
+// ⇒ 在办且未 PARKED ⇒ worker + 具名 taskId；body-PARKED / done / 别的 AC / 无链接 ⇒ 仍 absent
+// （`absent` 必须仍可达，否则「确实没人管」这件事再也报不出来——硬规则 3b）。
+test('handler(静态 none 的 kind): 在办 ⇒ worker+taskId；needs-human ⇒ parked+carrier；无链接/别的 AC/PARKED ⇒ absent', () => {
   const on = [{ kind: 'worker', running: true, staleSecs: 5 }];
   const link = (ac, taskId, status, parked = false) => ({ ac, taskId, status, blockingDeps: [], parked });
   // 静态 none 的三个 kind（DIVERGENCE_HANDLER_KIND 里都是 "none"）。
@@ -3264,9 +3272,17 @@ test('handler(静态 none 的 kind): needs-human 载体 ⇒ parked + 具名 carr
     // ③ 按位置判定：别的 AC 的 needs-human 载体不得给本 AC 认领。
     assert.deepEqual(handlerOf(kind, [link('AC-OTHER', 't-park', 'needs-human')]), absent,
       `${kind}：别的 AC 的载体⛔ 不得被认领`);
-    // ④ 非 needs-human 载体不构成停放（done / 在办都不升级静态 none 的处理者）。
+    // ④ 非 needs-human 且不构成「在办」的载体不升级静态 none 的处理者：done 已结束；
+    //    body-PARKED 的载体仍在 todo/ready 但已被派发池排除（gap-meta-parkedapplies）。
     assert.deepEqual(handlerOf(kind, [link('AC-T', 't-done', 'done')]), absent);
-    assert.deepEqual(handlerOf(kind, [link('AC-T', 't-live', 'ready')]), absent);
+    assert.deepEqual(handlerOf(kind, [link('AC-T', 't-parked', 'ready', true)]), absent);
+    // ⑤ 正臂（gap-meta-parkedapplies）：在办且未 PARKED 的载体就是正在落地的 worker 流水线 ⇒
+    //    与 `active-but-failing` 同一条 `live` 裁定：worker/healthy + 具名 taskId（⛔ 不再是 absent）。
+    assert.deepEqual(handlerOf(kind, [link('AC-T', 't-live', 'ready')]),
+      { kind: 'worker', state: 'healthy', taskId: 't-live' },
+      `${kind}：在办载体正由 worker 流水线落地时 handler ⛔ 不得报「没人管」`);
+    assert.deepEqual(handlerOf(kind, [link('AC-T', 't-todo', 'todo')]),
+      { kind: 'worker', state: 'healthy', taskId: 't-todo' }, `${kind}：todo 同样是在办`);
   }
 
   // ⑤ 静态 worker（no-criterion）不参与这条升级：它要的是显式立任务，needs-human 不替代那次触发。
@@ -3291,6 +3307,27 @@ test('handler(静态 none 的 kind): needs-human 载体 ⇒ parked + 具名 carr
   assert.deepEqual(
     handlerKindFor({ id: 'AC-T', kind: 'not-evaluated', status: 'active', verdict: 'fail', reason: 'x' }, undefined),
     { kind: 'none', taskId: null },
+  );
+  // ⑩ 同一 AC 同时有在办载体与 needs-human 载体 ⇒ 在办者优先（与 `active-but-failing` 同序：
+  //    正在被落地的机制才是处理者，具名 needs-human 任务是更具体的【停放】对象，但没在落地）。
+  for (const kind of staticNoneKinds) {
+    assert.deepEqual(handlerOf(kind, [link('AC-T', 't-park', 'needs-human'), link('AC-T', 't-live', 'todo')]),
+      { kind: 'worker', state: 'healthy', taskId: 't-live' });
+  }
+  // ⑪ 处理者是 worker 流水线 ⇒ 状态随 worker 活性变（stalled 时仍点名 taskId，probe 才有对象）。
+  const stalled = attachDivergenceHandlers(
+    divOf('achieved-but-failing'), [{ kind: 'worker', running: false, staleSecs: 900 }],
+    [link('AC-T', 't-live', 'ready')],
+  )[0].handler;
+  assert.deepEqual(stalled, { kind: 'worker', state: 'stalled', taskId: 't-live' },
+    'worker 停摆时对象是那条具名载体，⛔ 不是「AC 没人管」');
+  // ⑫ 摘要必须随取值变：absent → worker/healthy 是结论变更（不进摘要 ⇒ 语义半不会被唤醒）。
+  const base = mkReadings('pass', 'n1');
+  const withState = (handler) => ({ ...base, divergences: [{ ...base.divergences[0], handler }] });
+  assert.notEqual(
+    readingsDigest(withState(absent)),
+    readingsDigest(withState({ kind: 'worker', state: 'healthy', taskId: 't-live' })),
+    '静态 none 的 absent → worker 必须改变摘要',
   );
 });
 
