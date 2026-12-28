@@ -8,7 +8,7 @@
 //
 // ── THE SEGMENTS ─────────────────────────────────────────────────────────────────────────────────
 //   pec-003  the incremental graph store (`packages/quay/src/semantic/graph-store.ts`).
-//   pec-004  NOT-EVALUATED until `theme-identity.ts` lands; that task registers its arms here.
+//   pec-004  stable theme identity + merge/split lineage (`packages/quay/src/semantic/theme-identity.ts`).
 //   pec-005  NOT-EVALUATED until `history-query.ts` lands; that task registers its arms here.
 //
 // ── EXIT CODES (stated, because "not evaluated" must not look like "passed" — 硬规则 3b) ─────────
@@ -50,6 +50,7 @@ import { fileURLToPath } from "node:url";
 
 import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
 import * as S from "../../packages/quay/src/semantic/graph-store.ts";
+import * as T from "../../packages/quay/src/semantic/theme-identity.ts";
 import { findFieldRedefinitions } from "./pec-002-graph-contract.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -165,6 +166,93 @@ export const TASK_FIXTURE_TEXT = [
   "",
 ].join("\n");
 
+// ── THE PEC-004 THEME FIXTURE (one definition, used by the arms AND by the test file) ──────
+
+/**
+ * A task-history report whose themes have DISJOINT anchor sets, so merge/split/shrink scenarios
+ * are expressible by mutating this object instead of hand-building nodes: every reader below goes
+ * through the REAL adapter (`sliceFromTaskHistoryReport`) and the REAL projection
+ * (`themeAnchorProjections`), so the arms judge the same path production uses.
+ *
+ * theme-alpha   task-alpha + task-beta (+ the sections its developments cite)
+ * theme-beta    task-gamma
+ * theme-noanchor  no taskIds, no evidenceRefs — the `proposed` case (Plan 4)
+ */
+export const THEME_REPORT_RUN_ID = "run-fixture-pec004";
+
+export const THEME_REPORT_FIXTURE = Object.freeze({
+  schema: "quay-task-history-report/v1",
+  schemaVersion: "1",
+  promptVersion: "fixture",
+  generatedAt: "2026-12-28T00:00:00.000Z",
+  snapshotHash: H("1"),
+  inputHash: H("2"),
+  reportHash: H("3"),
+  themes: [
+    {
+      id: "theme-alpha",
+      key: "duplication-consolidation",
+      title: "Duplication consolidation",
+      summary: "first anchored theme",
+      taskIds: ["task-alpha", "task-beta"],
+      evidenceRefs: [{ taskId: "task-alpha", section: "verification", startLine: 5, endLine: 8, excerptHash: H("4") }],
+    },
+    {
+      id: "theme-beta",
+      key: "structural-extraction",
+      title: "Structural extraction",
+      summary: "second anchored theme",
+      taskIds: ["task-gamma"],
+      evidenceRefs: [{ taskId: "task-gamma", section: "verification", startLine: 3, endLine: 6, excerptHash: H("5") }],
+    },
+    {
+      id: "theme-noanchor",
+      key: "unanchored-note",
+      title: "A theme with nothing verifiable",
+      summary: "no task ids and no evidence refs",
+      taskIds: [],
+      evidenceRefs: [],
+    },
+  ],
+  taskSemantics: [
+    { taskId: "task-alpha", title: "Task alpha", status: "done", labels: ["fixture"], dependsOn: [], lastEventAt: "2026-12-27T10:00:00.000Z", timeSource: "status-event" },
+    { taskId: "task-beta", title: "Task beta", status: "ready", labels: ["fixture"], dependsOn: [], lastEventAt: "2026-12-27T11:00:00.000Z", timeSource: "status-event" },
+    { taskId: "task-gamma", title: "Task gamma", status: "ready", labels: ["fixture"], dependsOn: [], lastEventAt: "2026-12-27T12:00:00.000Z", timeSource: "status-event" },
+  ],
+  developments: [
+    {
+      id: "dev-alpha-a",
+      themeId: "theme-alpha",
+      taskId: "task-alpha",
+      at: "2026-12-27T10:00:00.000Z",
+      evidence: [{ taskId: "task-alpha", section: "verification", startLine: 5, endLine: 8, excerptHash: H("4") }],
+    },
+    {
+      id: "dev-alpha-b",
+      themeId: "theme-alpha",
+      taskId: "task-beta",
+      at: "2026-12-27T11:00:00.000Z",
+      evidence: [{ taskId: "task-beta", section: "verification", startLine: 9, endLine: 12, excerptHash: H("6") }],
+    },
+    {
+      id: "dev-beta",
+      themeId: "theme-beta",
+      taskId: "task-gamma",
+      at: "2026-12-27T12:00:00.000Z",
+      evidence: [{ taskId: "task-gamma", section: "verification", startLine: 3, endLine: 6, excerptHash: H("5") }],
+    },
+  ],
+  openItems: [],
+});
+
+/** A deep copy of the theme fixture, optionally mutated — this is how merge/split/shrink/no-anchor
+ *  variants are expressed without a second hand-written report. */
+export function themeReportFixture(mutate) {
+  const copy = JSON.parse(JSON.stringify(THEME_REPORT_FIXTURE));
+  if (mutate) mutate(copy);
+  return copy;
+}
+
 // ── HARNESS ─────────────────────────────────────────────────────────────────────────────────
 
 const TEMP_ROOTS = [];
@@ -223,8 +311,43 @@ function seededStore(label = "seed") {
   return { root, store };
 }
 
-// ── ARMS: pec-003 ───────────────────────────────────────────────────────────────────────────
+/**
+ * Derive the PEC-004 observations for a report through the REAL path — create a store, ingest the
+ * report slice, project the themes — so the arms (and `plugin/test/pec-theme-identity.test.mjs`)
+ * judge the path production uses rather than a hand-built observation list.
+ */
+export function themeObservationsFor(report = THEME_REPORT_FIXTURE, label = "themes") {
+  const root = tmpRoot(label);
+  const created = S.createGraphStore({ root, workspaceScope: "workspace:theme-fixture", at: "2026-12-28T00:00:00.000Z" });
+  if (created.state !== "created") throw new Error(`createGraphStore → ${created.state}`);
+  const outcome = S.ingestSlice(created.store, {
+    sourceKey: `task-history-report:${THEME_REPORT_RUN_ID}`,
+    sourceFingerprint: S.fingerprintOfText(JSON.stringify(report)),
+    slice: S.sliceFromTaskHistoryReport({ report, reportRunId: THEME_REPORT_RUN_ID }),
+    at: "2026-12-28T00:00:01.000Z",
+  });
+  if (outcome.state !== "applied") throw new Error(`theme fixture ingest → ${outcome.state}: ${outcome.reason}`);
+  return { observations: T.observationsFromStore(created.store), store: created.store, root };
+}
 
+/** A fresh ledger built by the REAL constructor (`createThemeIdentityLedger`) — never a hand-copied
+ *  shape, so the arms cannot drift from the module's own layout. */
+export function emptyIdentityLedger(label = "identity-ledger") {
+  const root = tmpRoot(label);
+  const created = T.createThemeIdentityLedger({ root, workspaceScope: "workspace:theme-fixture", at: "2026-12-28T00:00:00.000Z" });
+  if (created.state !== "created") throw new Error(`createThemeIdentityLedger → ${created.state}`);
+  return { ledger: created.ledger, root };
+}
+
+/** Resolve, or throw with the module's own refusal reason (an arm must never treat `not-evaluated`
+ *  as a pass — 硬规则 3b). */
+export function resolveOrThrow(ledger, observations, at, decisions) {
+  const outcome = T.resolveThemeIdentities({ ledger, observations, at, decisions });
+  if (outcome.state !== "resolved") throw new Error(`resolveThemeIdentities → ${outcome.state}: ${outcome.reason}`);
+  return outcome;
+}
+
+// ── ARMS: pec-003 ───────────────────────────────────────────────────────────────────────────
 /** AC1 — the exported surface PEC-004/005 and the tests consume, plus the import rule that makes the
  *  contract the SINGLE definition of the graph vocabulary. */
 function armSurface() {
@@ -903,6 +1026,511 @@ function armLiveSample(allowMissing) {
   );
 }
 
+// ── ARMS: pec-004 (theme identity) ─────────────────────────────────────────────────────────
+
+const THEME_SURFACE_FUNCTIONS = [
+  "canonicalAnchors",
+  "taskAnchor",
+  "commitAnchor",
+  "sectionAnchor",
+  "themeIdentityIdFor",
+  "provisionalIdentityIdFor",
+  "observationsFromStore",
+  "observationsFromProjections",
+  "createThemeIdentityLedger",
+  "readThemeIdentityLedger",
+  "writeThemeIdentityLedger",
+  "serializeThemeIdentityLedger",
+  "validateThemeIdentityLedger",
+  "resolveThemeIdentities",
+  "replayThemeLineage",
+  "themeIdentityReadings",
+  "identityOfObservation",
+  "themeIdentityFileFor",
+];
+
+const THEME_SURFACE_VALUES = [
+  "THEME_IDENTITY_SCHEMA_VERSION",
+  "THEME_IDENTITY_LAYOUT",
+  "THEME_IDENTITY_STATES",
+  "THEME_EVENT_KINDS",
+  "THEME_ANCHOR_KINDS",
+  "THEME_IDENTITY_READ_STATES",
+  "THEME_IDENTITY_ERROR_CODES",
+  "MAX_THEME_EVENTS",
+];
+
+const themeId = (observations, node) => observations.find((observation) => observation.themeNodeId === node)?.anchors ?? [];
+
+/** AC1/parameter — the exported surface exists, the closed sets are complete, and the id is a
+ *  function of the ANCHOR SET only: order-insensitive, set-sensitive, de-duplicating, and refusing
+ *  to mint an anchored id from an empty set. */
+function armThemeSurface() {
+  const problems = [];
+  for (const name of THEME_SURFACE_FUNCTIONS) if (typeof T[name] !== "function") problems.push(`missing export "${name}"`);
+  for (const name of THEME_SURFACE_VALUES) if (!(name in T)) problems.push(`missing export "${name}"`);
+  if (problems.length > 0) return fail(problems.join("; "));
+
+  const orderA = T.themeIdentityIdFor(["task:b", "task:a", "commit:c"]);
+  const orderB = T.themeIdentityIdFor(["commit:c", "task:a", "task:b"]);
+  if (orderA !== orderB) problems.push("themeIdentityIdFor is order-SENSITIVE — an anchor set has no order, so the id would drift on a reshuffle");
+  if (T.themeIdentityIdFor(["task:a", "task:a"]) !== T.themeIdentityIdFor(["task:a"])) problems.push("themeIdentityIdFor does not de-duplicate — the same anchor twice yields a different id");
+  if (T.themeIdentityIdFor(["task:a"]) === T.themeIdentityIdFor(["task:a", "task:b"])) problems.push("themeIdentityIdFor ignores an added anchor — the id cannot be anchor-derived");
+  if (T.themeIdentityIdFor.length !== 1) problems.push(`themeIdentityIdFor takes ${T.themeIdentityIdFor.length} parameters — the id must be a function of the anchor set ALONE (a name parameter would make AC2 unsatisfiable)`);
+  let emptyThrew = false;
+  try {
+    T.themeIdentityIdFor([]);
+  } catch (err) {
+    emptyThrew = err?.code === "THEME_ANCHOR_INVALID";
+  }
+  if (!emptyThrew) problems.push("themeIdentityIdFor([]) did not refuse with THEME_ANCHOR_INVALID — an anchorless identity would look anchored");
+  let bareThrew = false;
+  try {
+    T.canonicalAnchors(["bare-task-id"]);
+  } catch (err) {
+    bareThrew = err?.code === "THEME_ANCHOR_INVALID";
+  }
+  if (!bareThrew) problems.push("canonicalAnchors accepted a bare task id — a malformed anchor must not become a stable-looking key");
+
+  for (const state of ["anchored", "proposed", "unresolved"]) if (!T.THEME_IDENTITY_STATES.includes(state)) problems.push(`state "${state}" missing from THEME_IDENTITY_STATES`);
+  for (const kind of ["created", "renamed", "anchors_extended", "anchors_retired", "merged_into", "split_from", "retired", "unresolved", "resolved"]) {
+    if (!T.THEME_EVENT_KINDS.includes(kind)) problems.push(`event kind "${kind}" missing from THEME_EVENT_KINDS`);
+  }
+  for (const kind of ["task", "commit", "section"]) if (!T.THEME_ANCHOR_KINDS.includes(kind)) problems.push(`anchor kind "${kind}" missing from THEME_ANCHOR_KINDS`);
+  if (T.THEME_IDENTITY_READ_STATES.length < 4) problems.push(`THEME_IDENTITY_READ_STATES has ${T.THEME_IDENTITY_READ_STATES.length} states — "absent" must not double as "unreadable"`);
+  if (!T.themeIdentityIdFor(["task:a"]).startsWith("theme-id:")) problems.push("an anchored id does not carry the theme-id: prefix");
+  if (!T.provisionalIdentityIdFor("k").startsWith("theme-key:")) problems.push("a provisional id does not carry the theme-key: prefix (it would be indistinguishable from an anchored one)");
+
+  return problems.length === 0
+    ? pass(
+        `exports functions=${THEME_SURFACE_FUNCTIONS.length} values=${THEME_SURFACE_VALUES.length} · idOrderInsensitive=ok idSetSensitive=ok dedupe=ok emptyThrows=ok · states=${T.THEME_IDENTITY_STATES.join("|")} eventKinds=${T.THEME_EVENT_KINDS.length} anchorKinds=${T.THEME_ANCHOR_KINDS.join("|")} readStates=${T.THEME_IDENTITY_READ_STATES.join("|")}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC2 — rerunning the same store changes nothing; rewriting every theme name changes nothing but
+ *  the names. The PROPOSED (unanchored) theme is the contrast case: its id DOES move, which is why
+ *  it may never claim to be stable. */
+function armThemeRerunStability() {
+  const problems = [];
+  const { observations } = themeObservationsFor();
+  const { ledger } = emptyIdentityLedger("theme-stability");
+  const run1 = resolveOrThrow(ledger, observations, "2026-12-28T01:00:00.000Z");
+  const anchored1 = T.themeIdentityReadings(run1.ledger).identityIds.filter((id) => id.startsWith("theme-id:"));
+  if (anchored1.length !== 2) problems.push(`the fixture produced ${anchored1.length} anchored identities (expected 2)`);
+  const proposed1 = run1.readings.proposedCount;
+  if (proposed1 !== 1) problems.push(`the fixture produced ${proposed1} proposed identities (expected 1: the theme with no anchors)`);
+
+  const run2 = resolveOrThrow(run1.ledger, observations, "2026-12-28T01:01:00.000Z");
+  const anchored2 = run2.readings.identityIds.filter((id) => id.startsWith("theme-id:"));
+  if (JSON.stringify(anchored2) !== JSON.stringify(anchored1)) problems.push(`a rerun of the same store moved the ids: ${anchored1.join(",")} → ${anchored2.join(",")}`);
+  if (run2.events.length !== 0) problems.push(`a rerun of the same store journaled ${run2.events.length} event(s): ${run2.events.map((event) => event.kind).join(",")}`);
+
+  // Rewrite EVERY declared name. The anchored ids must survive; the proposed one must not (there is
+  // nothing to anchor it to), and that difference is the documented V1 limit.
+  const renamed = themeReportFixture((report) => {
+    report.themes.forEach((theme, index) => {
+      theme.key = `rewritten-key-${index}`;
+      theme.title = `A completely different name ${index}`;
+    });
+  });
+  const { observations: renamedObservations } = themeObservationsFor(renamed, "theme-renamed");
+  const run3 = resolveOrThrow(run2.ledger, renamedObservations, "2026-12-28T01:02:00.000Z");
+  const anchored3 = run3.readings.identityIds.filter((id) => id.startsWith("theme-id:"));
+  if (JSON.stringify(anchored3) !== JSON.stringify(anchored1)) problems.push(`rewriting every theme name moved the anchored ids: ${anchored1.join(",")} → ${anchored3.join(",")}`);
+  const renamedEvents = run3.events.filter((event) => event.kind === "renamed");
+  if (renamedEvents.length !== 2) problems.push(`a full rename produced ${renamedEvents.length} renamed event(s) (expected 2 — one per anchored theme)`);
+  const aliases = Object.values(run3.ledger.identities).reduce((sum, record) => sum + record.aliases.length, 0);
+  if (aliases < 2) problems.push(`the rewrite left ${aliases} alias row(s) — the old names must stay readable, not be overwritten`);
+  const proposed3 = Object.values(run3.ledger.identities).filter((record) => record.state === "proposed" && !record.retired);
+  if (proposed3.length !== 1) problems.push(`after a rename there are ${proposed3.length} live proposed identities (expected exactly 1)`);
+  if (proposed3.length === 1 && anchored1.includes(proposed3[0].id)) problems.push("a proposed identity carries an anchored id — the two must not be confusable");
+
+  return problems.length === 0
+    ? pass(
+        `anchored=${anchored1.join(",")} · rerunEvents=${run2.events.length} renameEvents=${renamedEvents.length} aliases=${aliases} · proposedStableAcrossRename=${proposed3.length === 1 && run1.readings.identityIds.includes(proposed3[0].id)} (false is the documented V1 limit)`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC2/AC4 — a merge and a split are the ONLY ways an identity moves, they cite the original
+ *  evidence, and the resulting lineage replays out of the journal. */
+function armThemeMergeSplit() {
+  const problems = [];
+  const { observations } = themeObservationsFor();
+  const { ledger } = emptyIdentityLedger("theme-merge");
+  const run1 = resolveOrThrow(ledger, observations, "2026-12-28T02:00:00.000Z");
+  const alphaId = T.identityOfObservation(run1.ledger, observations.find((observation) => observation.themeNodeId === "theme:theme-alpha")).id;
+  const betaId = T.identityOfObservation(run1.ledger, observations.find((observation) => observation.themeNodeId === "theme:theme-beta")).id;
+  if (!alphaId || !betaId) return fail(`the fixture did not produce both anchored identities (alpha=${alphaId} beta=${betaId})`);
+
+  // MERGE: one theme whose anchors are the union of both.
+  const merged = themeReportFixture((report) => {
+    report.themes = [
+      {
+        id: "theme-merged",
+        key: "merged-subject",
+        title: "One subject out of two",
+        taskIds: ["task-alpha", "task-beta", "task-gamma"],
+        evidenceRefs: [
+          { taskId: "task-alpha", section: "verification", startLine: 5, endLine: 8, excerptHash: H("4") },
+          { taskId: "task-gamma", section: "verification", startLine: 3, endLine: 6, excerptHash: H("5") },
+        ],
+      },
+    ];
+    report.developments = report.developments.map((development) => ({ ...development, themeId: "theme-merged" }));
+  });
+  const { observations: mergedObservations } = themeObservationsFor(merged, "theme-merged");
+  const merge = resolveOrThrow(run1.ledger, mergedObservations, "2026-12-28T02:01:00.000Z");
+  const mergedEvents = merge.events.filter((event) => event.kind === "merged_into");
+  if (mergedEvents.length !== 2) problems.push(`the merge journaled ${mergedEvents.length} merged_into event(s) (expected 2 — one per absorbed identity)`);
+  const absorbedFrom = mergedEvents.map((event) => event.from[0]).sort();
+  if (JSON.stringify(absorbedFrom) !== JSON.stringify([alphaId, betaId].sort())) {
+    problems.push(`the merge's predecessors are ${JSON.stringify(absorbedFrom)} (expected ${JSON.stringify([alphaId, betaId].sort())})`);
+  }
+  for (const event of mergedEvents) {
+    if (!Array.isArray(event.evidenceRefs) || event.evidenceRefs.length === 0) problems.push(`merged_into ${event.from[0]} cites NO evidence — the lineage cannot be audited`);
+    if (!(event.from[0] in merge.ledger.identities) || !merge.ledger.identities[event.from[0]].retired) problems.push(`absorbed identity ${event.from[0]} was not retired`);
+  }
+  const successorId = mergedEvents[0]?.themeId ?? null;
+  const mergedReplay = T.replayThemeLineage(merge.ledger);
+  if (mergedReplay.state !== "ok") problems.push(`replaying the merged ledger → ${mergedReplay.state}: ${mergedReplay.reason}`);
+  if (mergedReplay.edges.filter((edge) => edge.kind === "merged_into").length !== 2) problems.push(`the replayed lineage has ${mergedReplay.edges.length} edge(s) (expected 2 merged_into)`);
+
+  // SPLIT: back to two disjoint pieces of the merged identity.
+  const split = themeReportFixture((report) => {
+    report.themes = [
+      {
+        id: "theme-alpha2",
+        key: "dup-again",
+        title: "Duplication, again",
+        taskIds: ["task-alpha", "task-beta"],
+        evidenceRefs: [{ taskId: "task-alpha", section: "verification", startLine: 5, endLine: 8, excerptHash: H("4") }],
+      },
+      {
+        id: "theme-beta2",
+        key: "structure-again",
+        title: "Structure, again",
+        taskIds: ["task-gamma"],
+        evidenceRefs: [{ taskId: "task-gamma", section: "verification", startLine: 3, endLine: 6, excerptHash: H("5") }],
+      },
+    ];
+    report.developments = report.developments.map((development) => ({
+      ...development,
+      themeId: development.taskId === "task-gamma" ? "theme-beta2" : "theme-alpha2",
+    }));
+  });
+  const { observations: splitObservations } = themeObservationsFor(split, "theme-split");
+  const splitRun = resolveOrThrow(merge.ledger, splitObservations, "2026-12-28T02:02:00.000Z");
+  const splitEvents = splitRun.events.filter((event) => event.kind === "split_from");
+  if (splitEvents.length !== 2) problems.push(`the split journaled ${splitEvents.length} split_from event(s) (expected 2 — one per piece)`);
+  for (const event of splitEvents) {
+    if (event.from[0] !== successorId) problems.push(`split child ${event.themeId} points at ${event.from[0]} (expected the merged identity ${successorId})`);
+    if (!Array.isArray(event.evidenceRefs) || event.evidenceRefs.length === 0) problems.push(`split_from ${event.themeId} cites NO evidence`);
+  }
+  if (successorId && !splitRun.ledger.identities[successorId]?.retired) problems.push("the split parent was not retired");
+  const splitReplay = T.replayThemeLineage(splitRun.ledger);
+  if (splitReplay.state !== "ok") problems.push(`replaying the split ledger → ${splitReplay.state}: ${splitReplay.reason}`);
+  if (splitReplay.edges.filter((edge) => edge.kind === "split_from").length !== 2) problems.push(`the replayed lineage has ${splitReplay.edges.filter((edge) => edge.kind === "split_from").length} split edge(s) (expected 2)`);
+
+  return problems.length === 0
+    ? pass(
+        `merge: ${mergedEvents.length} merged_into (evidenceRefs>0) → successor ${successorId} · split: ${splitEvents.length} split_from → ${splitEvents
+          .map((event) => event.themeId)
+          .join(",")} · replay merged=${mergedReplay.state} split=${splitReplay.state} edges=${splitReplay.edges.length}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC3 — an anchor set that only PARTIALLY overlaps a previous identity is `unresolved`, carries
+ *  its candidates + the overlapping anchors, and gets NO id. A rerun does not quietly allocate one,
+ *  and only an EXPLICIT decision can take it out of limbo. */
+function armThemeUnresolved() {
+  const problems = [];
+  const { observations } = themeObservationsFor();
+  const { ledger } = emptyIdentityLedger("theme-unresolved");
+  const run1 = resolveOrThrow(ledger, observations, "2026-12-28T03:00:00.000Z");
+  const alphaId = T.identityOfObservation(run1.ledger, observations.find((observation) => observation.themeNodeId === "theme:theme-alpha")).id;
+
+  // Partial overlap: task-alpha is shared, task-zeta is new, task-beta is gone. Neither set contains
+  // the other, so it is neither a rename, an extension, a shrink, a merge nor a split.
+  const partial = themeReportFixture((report) => {
+    report.themes = [
+      {
+        id: "theme-partial",
+        key: "partially-remembered",
+        title: "Partially remembered",
+        taskIds: ["task-alpha", "task-zeta"],
+        evidenceRefs: [{ taskId: "task-alpha", section: "verification", startLine: 5, endLine: 8, excerptHash: H("4") }],
+      },
+    ];
+    report.developments = report.developments.filter((development) => development.taskId === "task-alpha").map((development) => ({ ...development, themeId: "theme-partial" }));
+  });
+  const { observations: partialObservations } = themeObservationsFor(partial, "theme-partial");
+  const run2 = resolveOrThrow(run1.ledger, partialObservations, "2026-12-28T03:01:00.000Z");
+
+  if (run2.unresolved.length !== 1) problems.push(`a partial overlap produced ${run2.unresolved.length} unresolved observation(s) (expected 1)`);
+  const entry = run2.unresolved[0];
+  if (entry) {
+    if (!entry.reason || entry.reason.trim() === "") problems.push("the unresolved observation carries no reason");
+    if (entry.candidates.length === 0) problems.push("the unresolved observation names NO candidate identity");
+    if (!entry.candidates.some((candidate) => candidate.id === alphaId)) problems.push(`the candidate list does not include the overlapping identity ${alphaId}`);
+    if (entry.candidates.some((candidate) => candidate.anchors.length === 0)) problems.push("a candidate carries no anchors — the reader cannot tell WHY it was a candidate");
+    if (entry.overlappingAnchors.length === 0) problems.push("the unresolved observation does not name the overlapping anchors");
+    if (!entry.overlappingAnchors.includes("task:task-alpha")) problems.push(`the overlapping anchors are ${JSON.stringify(entry.overlappingAnchors)} (expected to include task:task-alpha)`);
+  }
+  // The decisive claim: NO id was allocated for the ambiguous anchors.
+  const allocated = Object.values(run2.ledger.identities).some((record) => record.anchors.includes("task:task-zeta") && !record.retired);
+  if (allocated) problems.push("an id was SILENTLY allocated for the ambiguous anchor set — that is the 'looks the same' new subject AC3 forbids");
+  const answer = T.identityOfObservation(run2.ledger, partialObservations[0]);
+  if (answer.state !== "unresolved" || answer.id !== null) problems.push(`identityOfObservation answered state=${answer.state} id=${answer.id} (expected unresolved with a null id)`);
+
+  // A rerun of the SAME ambiguity allocates nothing and does not spam the journal.
+  const run3 = resolveOrThrow(run2.ledger, partialObservations, "2026-12-28T03:02:00.000Z");
+  if (run3.unresolved.length !== 1) problems.push(`the rerun reported ${run3.unresolved.length} unresolved observation(s) (expected 1)`);
+  if (run3.events.filter((event) => event.kind === "unresolved").length !== 0) problems.push("the rerun journaled the SAME unresolved observation again");
+  if (Object.values(run3.ledger.identities).some((record) => !record.retired && record.anchors.includes("task:task-zeta"))) problems.push("the rerun allocated an id for the ambiguous anchors");
+
+  // Only an explicit decision takes it out of limbo.
+  const resolved = resolveOrThrow(run3.ledger, partialObservations, "2026-12-28T03:03:00.000Z", [
+    { anchors: partialObservations[0].anchors, action: "create" },
+  ]);
+  if (resolved.unresolved.length !== 0) problems.push(`an explicit create decision left ${resolved.unresolved.length} unresolved observation(s)`);
+  const decided = T.identityOfObservation(resolved.ledger, partialObservations[0]);
+  if (decided.state !== "anchored" || !decided.id) problems.push(`after the decision identityOfObservation answered state=${decided.state} id=${decided.id}`);
+  const replay = T.replayThemeLineage(resolved.ledger);
+  if (replay.state !== "ok") problems.push(`replaying the decided ledger → ${replay.state}: ${replay.reason}`);
+
+  return problems.length === 0
+    ? pass(
+        `partialOverlap→unresolved=1 candidates=${entry?.candidates.length} overlapping=${JSON.stringify(entry?.overlappingAnchors)} allocatedId=none rerunEvents=${run3.events.length} · decision→${decided.state} ${decided.id} replay=${replay.state}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** Plan 4 — a theme with no evidence may only be `proposed`: it must never borrow the authority of
+ *  an anchored identity, and gaining anchors later must not silently promote the provisional id. */
+function armThemeProposed() {
+  const problems = [];
+  const { observations } = themeObservationsFor();
+  const noAnchor = observations.find((observation) => observation.themeNodeId === "theme:theme-noanchor");
+  if (!noAnchor) return fail("the fixture did not project the anchorless theme");
+  if (noAnchor.anchors.length !== 0) problems.push(`the anchorless theme carries ${noAnchor.anchors.length} anchor(s): ${noAnchor.anchors.join(",")}`);
+  if (noAnchor.unknown.length === 0) problems.push("the projection did not record the missing anchors as an unknown");
+
+  const { ledger } = emptyIdentityLedger("theme-proposed");
+  const run1 = resolveOrThrow(ledger, observations, "2026-12-28T04:00:00.000Z");
+  const answer = T.identityOfObservation(run1.ledger, noAnchor);
+  if (answer.state !== "proposed") problems.push(`the anchorless theme resolved to state=${answer.state} (expected "proposed")`);
+  if (!answer.id || !answer.id.startsWith("theme-key:")) problems.push(`the anchorless theme got id ${JSON.stringify(answer.id)} (expected a theme-key: provisional id)`);
+
+  const anchoredWithNoAnchors = Object.values(run1.ledger.identities).filter((record) => record.state === "anchored" && record.anchors.length === 0);
+  if (anchoredWithNoAnchors.length > 0) problems.push(`${anchoredWithNoAnchors.length} ANCHORED identities carry no anchors — a proposal claimed mechanical authority`);
+  const anchoredWithoutEvidence = Object.values(run1.ledger.identities).filter((record) => record.state === "anchored" && record.evidenceRefs.length === 0);
+  if (anchoredWithoutEvidence.length > 0) problems.push(`${anchoredWithoutEvidence.length} anchored identit(ies) cite no evidence: ${anchoredWithoutEvidence.map((record) => record.id).join(",")}`);
+
+  // Gaining an anchor later: the theme becomes anchored under a NEW (anchor-derived) id. The
+  // provisional id must NOT be promoted to anchored — that is the "冒充 mechanical" failure.
+  const anchoredReport = themeReportFixture((report) => {
+    const theme = report.themes.find((entry) => entry.id === "theme-noanchor");
+    theme.taskIds = ["task-gamma"];
+    theme.evidenceRefs = [{ taskId: "task-gamma", section: "verification", startLine: 3, endLine: 6, excerptHash: H("5") }];
+    // No new development: `themes[].taskIds` already yields the `belongs_to` edge, and pushing a
+    // development for task-gamma would duplicate an existing relation id (the store refuses that).
+  });
+  const { observations: anchoredObservations } = themeObservationsFor(anchoredReport, "theme-proposed-anchored");
+  const run2 = resolveOrThrow(run1.ledger, anchoredObservations, "2026-12-28T04:01:00.000Z");
+  const provisionalRecord = answer.id ? run2.ledger.identities[answer.id] : null;
+  if (provisionalRecord && provisionalRecord.state === "anchored") problems.push(`the provisional id ${answer.id} was promoted to "anchored" once anchors appeared — a proposed identity must never be re-labelled`);
+  const promoted = T.identityOfObservation(run2.ledger, anchoredObservations.find((observation) => observation.themeNodeId === "theme:theme-noanchor"));
+  if (promoted.state !== "anchored" || !promoted.id?.startsWith("theme-id:")) problems.push(`the now-anchored theme answered state=${promoted.state} id=${promoted.id} (expected an anchored theme-id:)`);
+
+  return problems.length === 0
+    ? pass(
+        `anchorless→state=proposed id=${answer.id} unknownRecorded=ok anchoredWithoutEvidence=0 · afterGainingAnchors→${promoted.state} ${promoted.id} provisionalPromoted=${Boolean(provisionalRecord && provisionalRecord.state === "anchored")}`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** AC4 — the lineage replays out of the PERSISTED ledger, and a journal that does not describe the
+ *  ledger (doctored, truncated, dangling) is REFUSED rather than replayed into a confident lie. */
+function armThemeReplayFromStore() {
+  const problems = [];
+  const { root } = emptyIdentityLedger("theme-replay");
+  const { observations } = themeObservationsFor();
+  const created = T.createThemeIdentityLedger({ root, workspaceScope: "workspace:theme-fixture", at: "2026-12-28T05:00:00.000Z", overwrite: true });
+  if (created.state !== "created") return fail(`createThemeIdentityLedger → ${created.state}`);
+  const run1 = resolveOrThrow(created.ledger, observations, "2026-12-28T05:01:00.000Z");
+  T.writeThemeIdentityLedger(root, run1.ledger, "2026-12-28T05:02:00.000Z");
+  const readBack = T.readThemeIdentityLedger(root);
+  if (readBack.state !== "ok") return fail(`readThemeIdentityLedger → ${readBack.state}: ${readBack.reason}`);
+  const replay = T.replayThemeLineage(readBack.ledger);
+  if (replay.state !== "ok") problems.push(`replaying the ledger read from DISK → ${replay.state}: ${replay.reason}`);
+  const ids = Object.keys(readBack.ledger.identities).sort();
+  if (JSON.stringify(Object.keys(replay.identities ?? {}).sort()) !== JSON.stringify(ids)) problems.push("the replay rebuilt a different identity set than the ledger holds");
+
+  // (a) a DOCTORED journal (a `created` event whose anchors were changed) must be refused.
+  const doctored = JSON.parse(JSON.stringify(readBack.ledger));
+  const createdEvent = doctored.events.find((event) => event.kind === "created");
+  createdEvent.anchors = ["task:someone-else"];
+  const doctoredReplay = T.replayThemeLineage(doctored);
+  if (doctoredReplay.state !== "not-evaluated") problems.push(`a doctored journal replayed as ${doctoredReplay.state} (expected not-evaluated)`);
+
+  // (b) a TRUNCATED journal must be refused: the surviving suffix is not the history.
+  const truncated = JSON.parse(JSON.stringify(readBack.ledger));
+  truncated.eventsTruncated = true;
+  const truncatedReplay = T.replayThemeLineage(truncated);
+  if (truncatedReplay.state !== "not-evaluated") problems.push(`a truncated journal replayed as ${truncatedReplay.state} (expected not-evaluated)`);
+
+  // (c) an identity with no creating event must be refused.
+  const orphaned = JSON.parse(JSON.stringify(readBack.ledger));
+  orphaned.events = orphaned.events.filter((event) => event.kind !== "created");
+  const orphanReplay = T.replayThemeLineage(orphaned);
+  if (orphanReplay.state !== "not-evaluated") problems.push(`a journal with no creating events replayed as ${orphanReplay.state} (expected not-evaluated)`);
+
+  // (d) the read states are DISTINCT: absent / unsupported-version / unreadable are three answers.
+  const absentRoot = tmpRoot("theme-absent");
+  if (T.readThemeIdentityLedger(absentRoot).state !== "absent") problems.push("a root with no ledger is not `absent`");
+  const versionRoot = tmpRoot("theme-version");
+  T.createThemeIdentityLedger({ root: versionRoot, workspaceScope: "w", at: "2026-12-28T05:03:00.000Z" });
+  const versionFile = JSON.parse(fs.readFileSync(T.themeIdentityFileFor(versionRoot), "utf8"));
+  versionFile.schemaVersion = "quay-pec-theme-identity/v99";
+  fs.writeFileSync(T.themeIdentityFileFor(versionRoot), JSON.stringify(versionFile, null, 2), "utf8");
+  if (T.readThemeIdentityLedger(versionRoot).state !== "unsupported-version") problems.push("an unknown ledger version is not `unsupported-version`");
+  const brokenRoot = tmpRoot("theme-broken");
+  T.createThemeIdentityLedger({ root: brokenRoot, workspaceScope: "w", at: "2026-12-28T05:04:00.000Z" });
+  fs.writeFileSync(T.themeIdentityFileFor(brokenRoot), "{not json", "utf8");
+  if (T.readThemeIdentityLedger(brokenRoot).state !== "unreadable") problems.push("a corrupt ledger is not `unreadable`");
+
+  return problems.length === 0
+    ? pass(
+        `readBack=${readBack.state} identities=${ids.length} replay=${replay.state} edges=${replay.edges.length} · doctored=${doctoredReplay.state} truncated=${truncatedReplay.state} orphaned=${orphanReplay.state} · readStates=absent|unsupported-version|unreadable distinct`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** The arms above must be able to go RED. Four mutations, each aimed at one of their load-bearing
+ *  comparisons, must flip the corresponding judgement. */
+function armThemeSelfBite() {
+  const problems = [];
+  let bites = 0;
+
+  // 1. The id must distinguish a one-anchor change (otherwise rename/merge detection is decoration).
+  const base = T.themeIdentityIdFor(["task:a", "task:b"]);
+  const changed = T.themeIdentityIdFor(["task:a", "task:b", "task:c"]);
+  if (base === changed) problems.push("adding an anchor did not change the id — the merge/extend arms could not tell them apart");
+  else bites += 1;
+
+  // 2. A name-derived id must be TELLABLE APART from an anchor-derived one — this is the control for
+  //    AC2: if they coincided, "the id survived the rename" would be a coincidence, not a property.
+  const { observations } = themeObservationsFor();
+  const alpha = observations.find((observation) => observation.themeNodeId === "theme:theme-alpha");
+  const anchoredId = T.themeIdentityIdFor(alpha.anchors);
+  const nameDerivedId = "theme-id:" + alpha.title.replace(/\W+/g, "").slice(0, 16);
+  if (anchoredId === nameDerivedId) problems.push("a name-derived id equals the anchor-derived one — the rename arm cannot distinguish the two designs");
+  else bites += 1;
+
+  // 3. A doctored journal must be refused (replay must not be an echo).
+  const { ledger } = emptyIdentityLedger("theme-bite");
+  const run = resolveOrThrow(ledger, observations, "2026-12-28T06:00:00.000Z");
+  const doctored = JSON.parse(JSON.stringify(run.ledger));
+  doctored.events[0].anchors = ["task:impostor"];
+  if (T.replayThemeLineage(doctored).state === "not-evaluated") bites += 1;
+  else problems.push("a doctored journal was replayed as if it were the history");
+
+  // 4. The opposite direction: an UNdoctored ledger must replay, or the refusal above would be
+  //    constant-true and carry no information.
+  if (T.replayThemeLineage(run.ledger).state === "ok") bites += 1;
+  else problems.push("an untouched ledger failed to replay — the refusal check above cannot be falsified");
+
+  return problems.length === 0 && bites === 4
+    ? pass(`mutations=4 all bit (anchorSetSensitivity, nameVsAnchorId, doctoredJournalRefused, honestLedgerReplays)`)
+    : fail(`${problems.join("; ")} (bites=${bites}/4)`);
+}
+
+/** DoD 3 — the documentation states what V1 actually promises, and every name it states is the one
+ *  the code uses. A doc that promises more stability than the code delivers is drift. */
+function armThemeDocAlignment() {
+  const problems = [];
+  const docRel = "docs/references/pec-theme-identity.md";
+  let doc;
+  try {
+    doc = fs.readFileSync(path.join(REPO_ROOT, docRel), "utf8");
+  } catch (err) {
+    return fail(`cannot read ${docRel}: ${(err && err.message) || err}`);
+  }
+  const required = [
+    T.THEME_IDENTITY_LAYOUT.ledgerFile,
+    T.THEME_IDENTITY_SCHEMA_VERSION,
+    ...T.THEME_IDENTITY_STATES,
+    ...T.THEME_EVENT_KINDS,
+    ...T.THEME_ANCHOR_KINDS,
+    "theme-id:",
+    "theme-key:",
+    "不承诺跨报告的全量稳定",
+    "已锚定",
+  ];
+  for (const token of required) if (!doc.includes(token)) problems.push(`${docRel} does not state ${JSON.stringify(token)}`);
+  // The V1 limit must be stated as a LIMIT, not as a promise: a doc claiming a provisional id
+  // survives a rename would contradict the module (and the rename arm).
+  if (/proposed[^\n]{0,40}(保持稳定|保持不变|不会漂移)/.test(doc)) problems.push(`${docRel} claims a proposed identity is stable — the code + the rerun arm say it is not`);
+  if (T.THEME_IDENTITY_SCHEMA_VERSION !== doc.match(/`quay-pec-theme-identity\/v\d+`/)?.[0]?.replace(/`/g, "")) {
+    const documented = doc.match(/`quay-pec-theme-identity\/v\d+`/)?.[0];
+    if (documented) problems.push(`${docRel} documents ${documented} but the code writes ${T.THEME_IDENTITY_SCHEMA_VERSION}`);
+  }
+  return problems.length === 0
+    ? pass(
+        `doc=${docRel} ledger=${T.THEME_IDENTITY_LAYOUT.ledgerFile} schemaVersion=${T.THEME_IDENTITY_SCHEMA_VERSION} states=${T.THEME_IDENTITY_STATES.length} eventKinds=${T.THEME_EVENT_KINDS.length} anchorKinds=${T.THEME_ANCHOR_KINDS.length} v1LimitStated=ok`,
+      )
+    : fail(problems.join("; "));
+}
+
+/** DoD 2 — a REAL project slice: the plantuml-js report's two themes must come out with stable ids,
+ *  and rewriting both names must leave them alone. These are the numbers the task's Evidence quotes. */
+function armThemeLiveSample(allowMissing) {
+  let raw;
+  try {
+    raw = fs.readFileSync(DEFAULT_PLANTUML_REPORT, "utf8");
+  } catch (err) {
+    return notEvaluated(`cannot read ${DEFAULT_PLANTUML_REPORT}: ${(err && err.message) || err} — the real theme reading cannot be taken on this machine`, !allowMissing);
+  }
+  let report;
+  try {
+    report = JSON.parse(raw);
+  } catch (err) {
+    return fail(`the real report is not JSON: ${(err && err.message) || err}`);
+  }
+  const { observations } = themeObservationsFor(report, "theme-live");
+  if (observations.length === 0) return fail("the real report produced no theme observations");
+  const { ledger } = emptyIdentityLedger("theme-live-ledger");
+  const run = resolveOrThrow(ledger, observations, "2026-12-28T07:00:00.000Z");
+  const anchored = Object.values(run.ledger.identities).filter((record) => record.state === "anchored");
+  if (anchored.length !== observations.length) {
+    return fail(`${observations.length} real theme(s) produced ${anchored.length} anchored identit(ies) (unresolved=${run.unresolved.length})`);
+  }
+  const before = run.readings.identityIds;
+
+  const renamed = JSON.parse(JSON.stringify(report));
+  renamed.themes = renamed.themes.map((theme, index) => ({ ...theme, key: `${theme.key}-rewritten-${index}`, title: `Rewritten name ${index}` }));
+  const { observations: renamedObservations } = themeObservationsFor(renamed, "theme-live-renamed");
+  const after = resolveOrThrow(run.ledger, renamedObservations, "2026-12-28T07:01:00.000Z");
+  if (JSON.stringify(after.readings.identityIds) !== JSON.stringify(before)) {
+    return fail(`rewriting the real report's theme names moved the ids: ${before.join(",")} → ${after.readings.identityIds.join(",")}`);
+  }
+  const replay = T.replayThemeLineage(after.ledger);
+  if (replay.state !== "ok") return fail(`replaying the real-slice ledger → ${replay.state}: ${replay.reason}`);
+
+  return pass(
+    `report=${PLANTUML_RUN_ID} themes=${observations.length} ids=${before.join(",")} · anchors=${observations
+      .map((observation) => observation.anchors.length)
+      .join(",")} · evidenceRefs=${Object.values(after.ledger.identities)
+      .filter((record) => !record.retired)
+      .map((record) => record.evidenceRefs.length)
+      .join(",")} · renameEvents=${after.events.filter((event) => event.kind === "renamed").length} idsStableAcrossRename=ok replay=${replay.state}`,
+  );
+}
+
+
 // ── SEGMENTS ────────────────────────────────────────────────────────────────────────────────
 
 const pec003Arms = () => [
@@ -917,6 +1545,32 @@ const pec003Arms = () => [
   arm("pec-003:doc-alignment", armDocAlignment),
   arm("pec-003:self-bite", armSelfBite),
   arm("pec-003:live-sample", () => armLiveSample(OPTIONS.allowMissingLiveSample)),
+];
+
+/** PEC-004's arms. Each one names the AC clause it mechanizes:
+ *   surface       AC2/参数  the id is a function of the anchor set alone (order-insensitive,
+ *                           set-sensitive, no name parameter, empty set refused)
+ *   rerun-stability AC2     a rerun changes nothing; a full rename moves no anchored id
+ *   merge-split   AC2/AC4   a merge/split is the ONLY way an identity moves, and it cites evidence
+ *   unresolved    AC3       a partial overlap gets candidates + a reason and NO id; a rerun does not
+ *                           allocate one; only an explicit decision resolves it
+ *   proposed      Plan 4    a theme with no evidence is `proposed`, never `anchored`
+ *   replay        AC4       the lineage replays from the ledger read off DISK; doctored/truncated/
+ *                           orphaned journals are refused
+ *   self-bite     —         four mutations, each of which turns a judgement red
+ *   doc-alignment DoD 3     the documented V1 limit and vocabulary are the code's own names
+ *   live-sample   DoD 2     the REAL plantuml-js report's two themes keep their ids under a rename
+ */
+const pec004Arms = () => [
+  arm("pec-004:surface", armThemeSurface),
+  arm("pec-004:rerun-stability", armThemeRerunStability),
+  arm("pec-004:merge-split", armThemeMergeSplit),
+  arm("pec-004:unresolved", armThemeUnresolved),
+  arm("pec-004:proposed", armThemeProposed),
+  arm("pec-004:replay-from-store", armThemeReplayFromStore),
+  arm("pec-004:self-bite", armThemeSelfBite),
+  arm("pec-004:doc-alignment", armThemeDocAlignment),
+  arm("pec-004:live-sample", () => armThemeLiveSample(OPTIONS.allowMissingLiveSample)),
 ];
 
 /**
@@ -934,7 +1588,7 @@ export const SEGMENTS = [
     id: "pec-004",
     task: "PEC-004",
     module: "packages/quay/src/semantic/theme-identity.ts",
-    arms: null,
+    arms: pec004Arms,
   },
   {
     id: "pec-005",

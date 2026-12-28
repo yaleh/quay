@@ -1950,3 +1950,124 @@ export function sliceFromTaskFile(input: {
 
   return { nodes, relations: [], incomplete };
 }
+
+// ── THEME ANCHOR PROJECTION (what PEC-004's identity allocator reads) ───────────────────────
+
+/**
+ * One theme as the store ACTUALLY holds it, reduced to what an identity can be anchored to:
+ * the task ids that claim it and the sections its evidence cites. This is the ONE definition of
+ * "which relations/refs belong to a theme" — `theme-identity.ts` reads it rather than re-deriving
+ * the `belongs_to` join, so the store and the identity module cannot disagree about a theme's
+ * membership.
+ *
+ * ⚠️ `sectionKeys` deliberately carries `"<taskId>#<section>"` and NOT the line span: a line span
+ * moves whenever the cited body grows, so a span-keyed anchor would make every identity drift the
+ * moment anyone edited the section. The span stays in `evidenceRefs` (where it belongs — a citation)
+ * and is never an identity input.
+ */
+export interface ThemeAnchorProjection {
+  /** The store node id (`theme:<id>`). */
+  themeNodeId: string;
+  /** The id without the kind prefix, as the report declared it. */
+  themeId: string;
+  key: string | null;
+  title: string | null;
+  /** Union of `belongs_to` relation sources and the node's own `attrs.taskIds`. */
+  taskIds: string[];
+  /** `"<taskId>#<section>"` for every `task-section` ref cited by the node or its relations. */
+  sectionKeys: string[];
+  evidenceRefs: EvidenceRef[];
+  /** Which sources contributed this theme, and which of them are still PENDING — a theme computed
+   *  over a dirty/absent source is not fully covered, and saying so is the point. */
+  coverage: Coverage;
+  /** Structural gaps found while projecting (a theme with no anchors, a task named but not present). */
+  unknown: IncompleteItem[];
+}
+
+export function themeAnchorProjections(store: GraphStoreFile): ThemeAnchorProjection[] {
+  const sourcesByNode = new Map<string, string[]>();
+  const sourcesByRelation = new Map<string, string[]>();
+  for (const watermark of Object.values(store.watermarks)) {
+    for (const id of watermark.nodeIds) sourcesByNode.set(id, uniqueStrings([...(sourcesByNode.get(id) ?? []), watermark.sourceKey]));
+    for (const id of watermark.relationIds) sourcesByRelation.set(id, uniqueStrings([...(sourcesByRelation.get(id) ?? []), watermark.sourceKey]));
+  }
+  // PENDING = the same rule `snapshotDocument` derives coverage with (current state, not history):
+  // a dirty key, or a watermark whose last outcome was a failure.
+  const pending = new Set<string>(store.dirty.map((key) => key.sourceKey));
+  for (const watermark of Object.values(store.watermarks)) {
+    if (watermark.lastOutcome === "failed") pending.add(watermark.sourceKey);
+  }
+
+  const belongsToByTheme = new Map<string, GraphRelation[]>();
+  for (const relation of Object.values(store.relations)) {
+    if (relation.kind !== "belongs_to") continue;
+    belongsToByTheme.set(relation.to, [...(belongsToByTheme.get(relation.to) ?? []), relation]);
+  }
+
+  const projections: ThemeAnchorProjection[] = [];
+  for (const node of Object.values(store.nodes)) {
+    if (node.kind !== "theme") continue;
+    const themeId = node.id.startsWith("theme:") ? node.id.slice("theme:".length) : node.id;
+    const belongsTo = belongsToByTheme.get(node.id) ?? [];
+    const declaredTaskIds = Array.isArray(node.attrs.taskIds) ? node.attrs.taskIds.filter((v): v is string => typeof v === "string") : [];
+    const relationTaskIds = belongsTo.map((relation) => relation.from).filter((from) => from.startsWith("task:")).map((from) => from.slice("task:".length));
+    const taskIds = uniqueStrings([...relationTaskIds, ...declaredTaskIds]).sort();
+
+    const evidenceRefs = belongsTo.reduce(
+      (acc, relation) => unionEvidenceRefs(acc, relation.evidenceRefs),
+      unionEvidenceRefs([], node.evidenceRefs),
+    );
+    const sectionKeys = uniqueStrings(
+      evidenceRefs
+        .filter((ref) => ref.kind === "task-section" && typeof ref.taskId === "string" && typeof ref.section === "string")
+        .map((ref) => `${ref.taskId}#${ref.section}`),
+    ).sort();
+
+    const contributing = uniqueStrings([...(sourcesByNode.get(node.id) ?? []), ...belongsTo.flatMap((relation) => sourcesByRelation.get(relation.id) ?? [])]).sort();
+    const excludedSources = contributing.filter((sourceKey) => pending.has(sourceKey));
+    const includedSources = contributing.filter((sourceKey) => !pending.has(sourceKey));
+    const coverage: Coverage =
+      contributing.length === 0
+        ? {
+            state: "none",
+            scope: node.id,
+            includedSources: [],
+            excludedSources: [],
+            note: "no ingest watermark claims this theme node — it was written into the store by something other than an ingest, so its provenance is unknown",
+          }
+        : excludedSources.length > 0
+          ? { state: "partial", scope: node.id, includedSources, excludedSources, note: `${excludedSources.length} contributing source(s) are still pending` }
+          : { state: "full", scope: node.id, includedSources, excludedSources: [], note: null };
+
+    const unknown: IncompleteItem[] = [];
+    if (taskIds.length === 0 && sectionKeys.length === 0) {
+      unknown.push({
+        aspect: node.id,
+        reason: "no anchors: this theme has no task id and no cited section, so nothing verifiable ties it to anything (its identity can only be `proposed`)",
+        affectedNodeIds: [node.id],
+      });
+    }
+    const missingTaskNodes = taskIds.filter((taskId) => !(`task:${taskId}` in store.nodes));
+    if (missingTaskNodes.length > 0) {
+      unknown.push({
+        aspect: `${node.id}.taskIds`,
+        reason: `${missingTaskNodes.length} named task id(s) have no task node in this store: ${missingTaskNodes.join(", ")} (the anchor is kept — the theme's membership is asserted by the report — but it cannot be checked against the graph)`,
+        affectedNodeIds: [node.id],
+      });
+    }
+
+    projections.push({
+      themeNodeId: node.id,
+      themeId,
+      key: typeof node.attrs.key === "string" && node.attrs.key !== "" ? node.attrs.key : null,
+      title: typeof node.attrs.title === "string" && node.attrs.title !== "" ? node.attrs.title : node.label ?? null,
+      taskIds,
+      sectionKeys,
+      evidenceRefs,
+      coverage,
+      unknown,
+    });
+  }
+  return projections.sort((a, b) => a.themeNodeId.localeCompare(b.themeNodeId));
+}
+
