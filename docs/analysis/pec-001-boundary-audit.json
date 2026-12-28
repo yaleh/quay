@@ -488,7 +488,7 @@
       "id": "src:ccui/theme-development-graph",
       "kind": "source",
       "repo": "claudecodeui",
-      "path": "src/modules/quay/themeDevelopmentGraph.tsx",
+      "path": "src/modules/quay/task-history/themeDevelopmentGraph.tsx",
       "reader": "source-symbol",
       "symbols": ["function", "aria-label"],
       "coverage": {
@@ -599,7 +599,7 @@
       "object": "Cockpit task-history presentation incl. theme-development SVG (AC-503 + SVG gap task)",
       "owner": "claudecodeui",
       "evidence": [
-        { "repo": "claudecodeui", "path": "src/modules/quay/themeDevelopmentGraph.tsx" },
+        { "repo": "claudecodeui", "path": "src/modules/quay/task-history/themeDevelopmentGraph.tsx" },
         { "repo": "claudecodeui", "path": "tasks/gap-task-history-theme-development-svg.md" }
       ],
       "note": "Fast Track UI ownership. Quay must not build a second visual cockpit; PEC delivers projections/contracts and ClaudeCodeUI renders them."
@@ -740,7 +740,7 @@
       "id": "ccui.thsr.theme-development-svg",
       "owner": "claudecodeui",
       "surface": "UI",
-      "carrier": "src/modules/quay/themeDevelopmentGraph.tsx",
+      "carrier": "src/modules/quay/task-history/themeDevelopmentGraph.tsx",
       "probe": { "kind": "symbol", "symbol": "aria-label" },
       "status": "present"
     },
@@ -1021,7 +1021,7 @@
     {
       "object": "现有 SVG 能力 (theme-development time axis / swimlanes / relations)",
       "why": "The SVG already implements the time axis from `developments[].at`, one lane per theme, relation edges with 前置/互补/同主题 labels, an explicit 'no relations recorded' state, an accessible name and a hidden text alternative.",
-      "existingCarrier": "src/modules/quay/themeDevelopmentGraph.tsx",
+      "existingCarrier": "src/modules/quay/task-history/themeDevelopmentGraph.tsx",
       "pecAlternative": "PEC delivers a projection; ClaudeCodeUI renders it with the existing component."
     },
     {
