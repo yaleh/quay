@@ -3,7 +3,7 @@ id: gap-ac1098-supersede-mirror-judge-committed-carrier
 title: AC-1098 的两向 supersede 镜像判据只活在记录正文里（AC-1058 已 superseded 且退出 gated 人口、继任
   AC-1063 在 GOAL-930 不在评估面）：做成 plugin/scripts/supersede-mirror-check.ts 机件 +
   suite 承载的载体在位守卫，退役记录不得静默消音（AC-1098）
-status: ready
+status: done
 labels:
   - gap
   - defect
