@@ -2,7 +2,7 @@
 id: AC-1098
 title: The two-way supersede-mirroring judge must be carried by an in-scope AC,
   so retiring the record that holds the rule cannot silently silence it
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-926
 criterion: "node -e \"const
@@ -61,6 +61,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T22:44:07.600Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
