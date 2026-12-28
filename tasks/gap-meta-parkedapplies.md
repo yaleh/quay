@@ -3,7 +3,7 @@ id: gap-meta-parkedapplies
 title: "An `achieved-but-failing` AC with a live carrier must not be reported as
   unowned: give the statically-`none` handler kinds the same live-link reading
   `active-but-failing` already uses"
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate

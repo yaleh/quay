@@ -885,6 +885,16 @@ export function collectGoalAcTasks(root: string): GoalAcTasksReading {
 export const DIVERGENCE_HANDLER_KIND: Record<DivergenceKind, string> = {
   "pass-but-unflipped": "goal",
   "no-criterion": "worker",
+  // ⛔ "none" is the STATIC DEFAULT, not the final word: this kind (and the other two static-none
+  // kinds below) has no MECHANISM that re-gates it away, but a live `goal_ac: <this AC>` carrier
+  // (status `todo`/`ready`, not body-PARKED) IS a handler — the task→worker pipeline that lands the
+  // work making the criterion pass. 2026-12-28 (gap-meta-parkedapplies): `handlerKindFor` had only
+  // read the link reading for `active-but-failing`, so an achieved-but-failing AC with three live
+  // carriers sat at `handler.state: absent` ("nobody owns this") — the same shape as an genuinely
+  // orphaned AC, which invites duplicate repair filings and hides real ownership. The per-divergence
+  // routing now upgrades ALL static-none kinds to `worker` + `taskId` when that reading proves it;
+  // keep this default at "none": assuming ownership without a link is the "could not tell → it
+  // exists" failure (hard rule 3b).
   "achieved-but-failing": "none",
   // ⛔ "none" on purpose: re-running an unmeasurable criterion is what the goal-driver already does
   // every round — that is the FAILING instrument, not a handler for it. No driver kind resolves
@@ -969,6 +979,13 @@ export function handlerStateFor(handlerKind: string, drivers: DriverReading[] | 
  *  链接 ⇒ 仍落回静态 `none/absent`（「一律 parked」会把 `absent` 变成不可达取值）。静态 `worker`/
  *  `goal`（`no-criterion` / `pass-but-unflipped`）不参与：前者要的是显式立任务，后者由上两段处理。
  *
+ *  **静态 `none` 的 kind 也读同一条 `live` 链接**（gap-meta-parkedapplies）。静态映射说「没有机制
+ *  会来消解它」，⛔ 不是「没有人在办」：一条 status ∈ `todo`/`ready` 且未被 body-PARKED 的
+ *  `goal_ac` 载体就在 worker 流水线里，正是 `active-but-failing` 已在用的那个 `live` 谓词 ⇒
+ *  返回 `{kind:"worker", taskId}`（调用方按 worker 活性落 healthy/stalled，taskId 点名对象）。
+ *  ⛔ 仍然是**升级**而非保底：无链接 / 只有 `done`/`superseded` 载体 / 只有 body-PARKED 载体 ⇒
+ *  落回静态 `none/absent`（`absent` 必须仍可达，否则「没人管」这件事再也报不出来）。
+ *
  *  **第三维：目标级待裁定**（gap-meta-handlerkindfor-2）。`goal_ac` 链接只回答「有没有一条**任务**
  *  在办」，而同一份读数里还可能有**目标级**的待裁事实：一条 `status: draft` 的 GOAL 正由人裁定
  *  **这个 AC 的 goal**（`draftGoalPendingAdjudications` 在 goal 维上读到它；采集处已按 `criteria`
@@ -1043,12 +1060,18 @@ export function handlerKindFor(
     return parkedOnHuman ?? { kind: staticKind, taskId: null };
   }
   // 其余 kind 的处理者身份是静态的。静态 `none` 的那些（achieved-but-failing / not-evaluated /
-  // achieved-but-superseder-unmet）没有机制会来消解，只可能由人处置 ⇒ 人或已拿着一条具名
-  // `needs-human` 任务（更具体的对象，gap-meta-humanheld），或其 goal 正被人裁定时对象是那条
-  // draft GOAL——两者都是 parked，⛔ 不再是「没人管」；都没有才落回静态 none/absent。
-  // 静态 worker/goal 的两类见函数注释（它们不参与这条升级）。
+  // achieved-but-superseder-unmet）：静态映射那句「没有机制会来消解」说的是**机制**，⛔ 不是
+  // 「没有人在办」——而这里此前只读 `needs-human` / 目标级待裁两维，**已读到的在办链接却不看** ⇒
+  // 一条 `ready`（或 `todo`）、带 `goal_ac: <本 AC>`、未被 body `**PARKED**` 的载体正在 worker
+  // 流水线里跑，该 AC 仍报 `none/absent`（=「没人管」），与真正无人认领的 AC 同形（硬规则 3b）
+  // ⇒ 诱发重复立案、抹掉真实 owner（gap-meta-parkedapplies：AC-1090/1091/1092 本轮即此形态）。
+  // 修法是复用 `active-but-failing` 的同一份链接裁定（同一个 `live` 谓词：status ∈ todo/ready ∧
+  // 未被 body-PARKED），⛔ 不新建机制、⛔ 不加第二份谓词。
   if (staticKind !== "none") return { kind: staticKind, taskId: null };
-  // 顺序与 `active-but-failing` 一致：具名 needs-human 任务（更具体的停放对象）> 目标级待裁。
+  // 顺序与 `active-but-failing` 一致：在办载体（正在落地的机制）> 具名 needs-human 任务
+  // （更具体的停放对象）> 目标级待裁。都没有才落回静态 none/absent（「升级」必须由一个读到的
+  // 正向事实支撑，⛔ 不得把所有静态 none 一律报成有主）。
+  if (live) return { kind: "worker", taskId: live.taskId };
   return parkedOnHuman ?? parkedOnGoal ?? { kind: staticKind, taskId: null };
 }
 
@@ -1075,8 +1098,10 @@ function pendingAdjudicationsForCriteria(
  *   · 数组（可空）= 已读全 ⇒ 按链接升级 `active-but-failing`（在办 ⇒ worker）、
  *     `pass-but-unflipped`（无在办/已 done 载体、只有 needs-human 载体 ⇒ `state:"parked"` +
  *     具名 `carrier`；有在办或已有 done 载体 ⇒ 静态 goal），以及静态 `none` 的三个 kind
- *     （`not-evaluated` / `achieved-but-failing` / `achieved-but-superseder-unmet`：有具名
- *     needs-human 载体 ⇒ `parked` + 该 `carrier`，否则 `absent`——gap-meta-humanheld）的处理者；
+ *     （`not-evaluated` / `achieved-but-failing` / `achieved-but-superseder-unmet`：有在办且
+ *     未 body-PARKED 的载体 ⇒ `worker` + `taskId`（同 `active-but-failing` 的 `live` 判定，
+ *     gap-meta-parkedapplies）；否则有具名 needs-human 载体 ⇒ `parked` + 该 `carrier`；
+ *     都没有 ⇒ `absent`——gap-meta-humanheld）的处理者；
  *   · `null` = 读不懂 ⇒ `active-but-failing` 的 handler.state 是独立取值 `unreadable`（硬规则 3b：
  *     ⛔ 不冒充 absent =「确实没人管」——也⛔ 不冒充 parked =「停在人手上」）。`pass-but-unflipped`
  *     保持静态 goal：**读不懂≠停在人手上**（硬规则 3b），而「链接读数读不出」这件事由
