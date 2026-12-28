@@ -225,12 +225,16 @@ test("AC4: enumerate every <table> in serve-*.ts and annotate it — no unannota
     // gap-quay-report-webui-delivery (GOAL-920 S4): the /reports pages added three <table> sites.
     // Enumerated here because this inventory is the enumeration's single source of truth (硬规则 5b
     // — a new site that skips the list is exactly the unannotated item this AC exists to catch).
-    ["packages/quay/src/serve/report-ui.ts", 672, "待接（/reports run 列表：.quay/reports/runs/ 目录项 append-only，无上界；本任务只交付状态与报告正文）"],
-    ["packages/quay/src/serve/report-ui.ts", 804, "待接（报告详情页 task/section 表：完整报告默认显示全量 task，本任务 AC 要求完整报告不被裁剪）"],
-    ["packages/quay/src/serve/report-ui.ts", 861, "无需分页（上界=固定的 8 行 citation 字段：task/slot/occurrence/四个 sourceHash/carrier）"],
+    ["packages/quay/src/serve/report-ui.ts", 675, "待接（/reports run 列表：.quay/reports/runs/ 目录项 append-only，无上界；本任务只交付状态与报告正文）"],
+    ["packages/quay/src/serve/report-ui.ts", 807, "待接（报告详情页 task/section 表：完整报告默认显示全量 task，本任务 AC 要求完整报告不被裁剪）"],
+    ["packages/quay/src/serve/report-ui.ts", 864, "无需分页（上界=固定的 8 行 citation 字段：task/slot/occurrence/四个 sourceHash/carrier）"],
     // gap-quay-partial-report-during-warmup: the provisional-preview page added one <table> site (the
     // omissions list). It is enumerated here by the same 硬规则 5b rule as the three above.
-    ["packages/quay/src/serve/report-ui.ts", 1090, "待接（provisional preview 的 omissions 表：上界=冻结快照内缺 extraction 的 section 身份数，随任务总量增长、无小上界；本任务只交付 coverage 与原因枚举）"],
+    ["packages/quay/src/serve/report-ui.ts", 1093, "待接（provisional preview 的 omissions 表：上界=冻结快照内缺 extraction 的 section 身份数，随任务总量增长、无小上界；本任务只交付 coverage 与原因枚举）"],
+    // PEC-008: the /reports/graph-projection page added one <table> site (the projection rows).
+    // Enumerated by the same 硬规则 5b rule: it is ALREADY paginated by the projection API's opaque
+    // cursor (?limit/?cursor + the page's "Next page →" link), so it is not an unpaginated site.
+    ["packages/quay/src/serve/report-ui.ts", 1353, "已接分页（PEC-008 投影行表：?limit/?cursor 走投影 API 的 base64url cursor，stale 拒绝；页面渲染 Next page 链接）"],
   ];
 
   // The AC's literal command — `grep -rn "<table" packages/quay/src/serve/serve-*.ts` — needs a SHELL for

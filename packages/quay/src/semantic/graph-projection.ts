@@ -53,15 +53,16 @@
 // fingerprint is REFUSED as `PROJECTION_CURSOR_STALE` rather than silently resuming a shifted
 // page (silent resumption is how a paginated consumer loses rows and calls it complete).
 
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-
 import * as G from "./graph-contract.ts";
 import * as S from "./graph-store.ts";
 import * as H from "./history-query.ts";
 import * as T from "./theme-identity.ts";
 import * as C from "./claim-residual.ts";
 import * as A from "./status-assessment.ts";
+// The plain-object narrowing lives in ONE kernel leaf — the local alias is the same blessed reading
+// label its siblings in this directory use (`theme-identity.ts`, `graph-store.ts`), never a copy
+// (kernel-record-narrow ①b: a private declaration fails regardless of its name).
+import { isPlainRecord as isPlainObject } from "../kernel/plain-record.ts";
 
 // ── VERSION + CLOSED VOCABULARIES ───────────────────────────────────────────────────────────
 
@@ -349,10 +350,6 @@ const QUERY_FIELDS = new Set([
   "limit",
   "cursor",
 ]);
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function precisionCounts(): Record<string, number> {
   const counts: Record<string, number> = {};
@@ -1487,6 +1484,14 @@ function main(argv: string[]): void {
   process.exit(result.state === "refused" ? 2 : 3);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+// Direct-invocation guard — the BUNDLE-SURVIVING pattern (`meta-store.ts`, `goal-store.ts`).
+// `.endsWith("graph-projection.ts")` is true only when THIS source file is the entry script. It is
+// false under the bundled `dist/quay.js`, where every inlined module shares ONE `import.meta.url`:
+// a `path.resolve(argv[1]) === fileURLToPath(import.meta.url)` compare is TRUE there for every
+// bundled module, so this CLI would fire on every `quay <verb>` and exit with
+// `unknown argument "<verb>"` before the real verb ran (observed: `quay serve` ⇒
+// `graph-projection: unknown argument "serve"`).
+const isMain = process.argv[1] != null && process.argv[1].endsWith("graph-projection.ts");
+if (isMain) {
   main(process.argv.slice(2));
 }
