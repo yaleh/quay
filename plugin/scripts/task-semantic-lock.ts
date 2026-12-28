@@ -45,8 +45,8 @@
 // `.quay/routine-findings.jsonl` finding `semantic-dedup-scan|task-semantic-lock-private-writejsonatomic`
 // (routine `semantic-dedup-scan`, runId `semantic-dedup-scan-1798458080879`, verdict
 // `divergent-implementation`): this file carried a PRIVATE second copy of the tmp+rename idiom — with
-// `Math.random()` for the suffix (a second suffix convention), a `{ok, reason}` return instead of a
-// throw, and an `unlinkSync` only on the success path's sibling (`catch`). It is now the kernel's
+// `Math.random()` for the suffix (a second suffix convention beside the kernel's `randomBytes`) and a
+// `{ok, reason}` return instead of a throw. It is now the kernel's
 // `writeJsonAtomic` (one implementation, `randomBytes` suffix, debris cleaned on failure); the
 // `{ok, reason}` READING is preserved for `heartbeatSectionLock` by `tryWriteJsonAtomic` below.
 // ⛔ The two CREATE-EXCLUSIVE writes in `acquireSectionLock` (`openSync(file, "wx")` + `writeFileSync`)

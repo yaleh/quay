@@ -100,12 +100,12 @@ const WRITERS = Object.freeze([
   { rel: "packages/quay/src/semantic/task-semantic-service.ts", renameAllowance: 0 },
   // ── finding `semantic-dedup-scan|task-semantic-lock-private-writejsonatomic` (runId
   //    `semantic-dedup-scan-1798458080879`, verdict `divergent-implementation`) ──────────────────
-  // The section lock kept the SECOND copy of the idiom — `Math.random()` suffix, a `{ok, reason}`
-  // return instead of a throw, and no unlink when the write (rather than the rename) failed. It now
-  // delegates, and its byte-identical sibling in the same `task-semantic-*` family was found by
-  // grepping the concept rather than trusting the one line the finding named (hard rule 5b: the
-  // manifest writer had the same body and the same missing cleanup, so fixing only the lock would
-  // have left this table's invariant false while reading green).
+  // The section lock kept the SECOND copy of the idiom — a `Math.random()` suffix beside the kernel's
+  // `randomBytes`, and a `{ok, reason}` return instead of a throw — and its byte-identical sibling in
+  // the same `task-semantic-*` family (which ADDITIONALLY left a failed write's temp file on disk,
+  // where the lock's copy did clean up) was found by grepping the concept rather than trusting the one
+  // line the finding named (hard rule 5b: fixing only the lock would have left the invariant false
+  // while this table read green).
   //
   // ⚠️ The LOCK is the reason this table needed a second allowance dimension: its two
   // `openSync(file, "wx")` + `writeFileSync(fd, JSON.stringify(…))` creates are the lock's
