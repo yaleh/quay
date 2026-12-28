@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-task-semantic-lock-private-writejsonatomic
 title: "semantic-dedup-scan: the historical six-way writeState has converged to
   five callers of the kernel writer, but this one is still a private tmp+rename
   copy using Math.random instead"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
