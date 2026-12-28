@@ -1,7 +1,7 @@
 ---
 id: AC-1088
 title: PEC 现有语义/报告架构审计必须划清 Quay 与 ClaudeCodeUI 边界并防止重复立项
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-931
 criterion: node scripts/analysis/pec-001-boundary-audit.mjs --check
@@ -21,6 +21,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T07:37:07.477Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
