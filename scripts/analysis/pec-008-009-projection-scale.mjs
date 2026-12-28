@@ -1,0 +1,1354 @@
+// pec-008-009-projection-scale.mjs — the SHARED, segmented checker for the PEC projection/scale
+// track (PEC-008 projection API, PEC-009 scale validation).
+//
+// ── WHY ONE SCRIPT FOR TWO TASKS ────────────────────────────────────────────────────────────────
+// PEC-009 measures the SAME API PEC-008 defines. A scale number produced by a different reader
+// would be a measurement of a second implementation, so both tasks name this one `--check` and
+// each owns a segment. The `pec-009` segment registers NO arms until that task lands: it then
+// reports `not-evaluated` with `blocking: false` (the shape pec-003..005's and pec-006..007's
+// shared checkers already use), so PEC-008's verdict is its own and 「not looked」 never prints as
+// 「passed」 (硬规则 3b).
+//
+// ── THE ARMS (each names the AC/DoD clause it mechanizes) ──────────────────────────────────────
+//   surface            AC1  the exported API + the versioned vocabulary, compared as DATA through
+//                           `describeGraphProjection()` (not restated here).
+//   no-redeclaration   AC4  the graph vocabulary is IMPORTED from PEC-002 (PEC-002's own scanner,
+//                           reused) and the import direction is one-way: PEC-003..007 never import
+//                           the projection (no cycle, no second source of truth).
+//   four-views         AC1  all four views answer `ok` over ONE real-shaped store, through the
+//                           PEC-003..007 modules, with their own rows.
+//   identity           AC2  a record carries the SAME store id in every view: every theme's
+//                           nodeIds/relationIds and every residual/relation row is found in the
+//                           timeline, verbatim. The predicate has a mutation arm (self-bite).
+//   metadata           AC3  coverage + unknown + relationCount + relations + datePrecision are
+//                           present on ALL FOUR views, 0 included, and the predicate bites on each
+//                           removed field.
+//   empty-relations    AC3  a store nobody ingested reads `unknown` + reason; a store that ingested
+//                           a source asserting no edge reads `evaluated` 0; a store with edges reads
+//                           `evaluated` n. Three states, three answers — no fabricated emptiness.
+//   pagination         Plan3 a cursor walk returns every row exactly once; a STALE cursor (store
+//                           changed) and an INVALID/cross-view cursor are REFUSED, never resumed.
+//   refusals           Plan3 an unknown field / unknown view / inverted range / wrong scope / bad
+//                           bound is refused with its own code (never answered as if absent).
+//   time-basis         AC3  the timeline filters by an explicit window, `undecided-precision` is its
+//                           own reading, the observed clock works, and the report display window
+//                           (`report.frozenAt`) is NOT reused (PEC-001 C1/R2).
+//   themes-identity    Plan2 PEC-004's ledger is the only source of theme identity ids: absent ⇒
+//                           not-evaluated + a named unknown item; present ⇒ anchored/proposed ids;
+//                           a MERGE ⇒ lineage edges replay out of the journal.
+//   residuals          Plan2 open / closed / unreadable buckets AND the subject's PEC-007 decision
+//                           (conflict / accepted / not-evaluated). `closed` is NOT `accepted`.
+//   read-only          AC4  store + ledger bytes are identical after projecting all four views; two
+//                           runs are byte-identical; `authority.writes` is empty behaviourally.
+//   serve-reader       AC4  the EXISTING report API/UI contract is unchanged (pinned exports, pinned
+//                           route literals, the display window still `report.frozenAt`), and the new
+//                           read-only endpoints answer from the same `projectView`.
+//   doc                DoD  the module HEADER carries the version, the four views, the CLI entry and
+//                           the time-basis rule; the predicate bites when the rule is removed.
+//   self-bite          —   the predicates above must go RED on mutated inputs.
+//   live-sample        DoD  REAL Quay task slices (and the real plantuml-js report when present)
+//                           ingested and projected; per-view counts + coverage printed for Evidence.
+//
+// Run: node scripts/analysis/pec-008-009-projection-scale.mjs --check [--segment pec-008|pec-009]
+
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import * as G from "../../packages/quay/src/semantic/graph-contract.ts";
+import * as S from "../../packages/quay/src/semantic/graph-store.ts";
+import * as C from "../../packages/quay/src/semantic/claim-residual.ts";
+import * as T from "../../packages/quay/src/semantic/theme-identity.ts";
+import * as P from "../../packages/quay/src/semantic/graph-projection.ts";
+import { findFieldRedefinitions } from "./pec-002-graph-contract.mjs";
+import { THEME_REPORT_FIXTURE, THEME_REPORT_RUN_ID, themeReportFixture } from "./pec-003-005-graph-history.mjs";
+import { CLAIM_REPORT_FIXTURE, CLAIM_REPORT_FIXTURE_RUN_ID } from "./pec-006-007-residual-decision.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+export const REPO_ROOT = path.resolve(HERE, "..", "..");
+
+export const STATE = Object.freeze({ PASS: "pass", FAIL: "fail", NOT_EVALUATED: "not-evaluated" });
+
+const PROJECTION_REL = "packages/quay/src/semantic/graph-projection.ts";
+const REPORT_UI_REL = "packages/quay/src/serve/report-ui.ts";
+const REPORT_ROUTES_REL = "packages/quay/src/serve/report-routes.ts";
+const SEMANTIC_RELS = [
+  "packages/quay/src/semantic/graph-store.ts",
+  "packages/quay/src/semantic/theme-identity.ts",
+  "packages/quay/src/semantic/history-query.ts",
+  "packages/quay/src/semantic/claim-residual.ts",
+  "packages/quay/src/semantic/status-assessment.ts",
+];
+
+const H = (ch) => `sha256:${String(ch).repeat(64)}`;
+const REAL_TASK_IDS = ["PEC-001", "PEC-002", "PEC-003", "PEC-004", "PEC-005", "PEC-006", "PEC-007", "PEC-008"];
+const DEFAULT_PLANTUML_ROOT = process.env.PLANTUML_JS_ROOT || "/home/yale/work/plantuml-js";
+const PLANTUML_RUN_ID = "run-20261227T232252Z-a03121";
+const DEFAULT_PLANTUML_REPORT = path.join(DEFAULT_PLANTUML_ROOT, ".quay", "task-history-reports", PLANTUML_RUN_ID, "report.json");
+
+// ── FIXTURES (exported: plugin/test/pec-graph-projection.test.mjs judges the SAME shapes) ─────
+
+const TEMP_ROOTS = [];
+export function tempRootFor(label) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), `pec008-${label}-`));
+  TEMP_ROOTS.push(root);
+  return root;
+}
+
+export function cleanupProjectionFixtures() {
+  for (const root of TEMP_ROOTS) {
+    try {
+      fs.rmSync(root, { recursive: true, force: true });
+    } catch {
+      /* a scratch dir we cannot remove is not a verdict */
+    }
+  }
+  TEMP_ROOTS.length = 0;
+}
+
+function createStoreAt(root, scope, at = "2026-12-28T00:00:00.000Z") {
+  const created = S.createGraphStore({ root, workspaceScope: scope, at });
+  if (created.state !== "created") throw new Error(`createGraphStore → ${created.state}`);
+  return created.store;
+}
+
+function ingestOrThrow(store, { sourceKey, fingerprint, slice, at }) {
+  const outcome = S.ingestSlice(store, { sourceKey, sourceFingerprint: fingerprint, slice, at });
+  if (outcome.state !== "applied" && outcome.state !== "unchanged") {
+    throw new Error(`ingestSlice(${sourceKey}) → ${outcome.state}: ${outcome.reason ?? ""} ${(outcome.issues || []).map((i) => i.code).join(",")}`);
+  }
+  return outcome;
+}
+
+/** A task-section ref built through the CONTRACT's own locator derivation (no hand-built locators). */
+export function contractRef(fields) {
+  const ref = { kind: "task-section", locator: "", excerptHash: H("a"), ...fields };
+  ref.locator = G.locatorFor(ref);
+  if (ref.locator === null) throw new Error(`cannot derive a locator for ${JSON.stringify(fields)}`);
+  return ref;
+}
+
+/**
+ * ONE real-shaped store carrying every node class the four views need:
+ *   · the PEC-003 theme fixture (task + theme + report-section nodes, timed belongs_to/evidenced_by
+ *     edges) — cross-checked with PEC-004's fixture, so this file invented nothing;
+ *   · the PEC-006 claim fixture (claim / evidence / residual nodes);
+ *   · a goal node, claim→goal `supports` edges and ONE residual→goal `unresolved` edge.
+ * With all three in one store, a timeline/theme/relation/residual id can be compared in one place.
+ */
+export function buildProjectionFixtureStore({ label = "fixture", at = "2026-12-28T00:00:00.000Z" } = {}) {
+  const root = tempRootFor(label);
+  const store = createStoreAt(root, `workspace:${label}`, at);
+  const themeSlice = S.sliceFromTaskHistoryReport({ report: THEME_REPORT_FIXTURE, reportRunId: THEME_REPORT_RUN_ID });
+  ingestOrThrow(store, {
+    sourceKey: `task-history-report:${THEME_REPORT_RUN_ID}`,
+    fingerprint: S.fingerprintOfText(JSON.stringify(THEME_REPORT_FIXTURE)),
+    slice: themeSlice,
+    at: "2026-12-28T00:00:01.000Z",
+  });
+  const claimLayer = C.sliceFromReportClaimLayer({ report: CLAIM_REPORT_FIXTURE, reportRunId: CLAIM_REPORT_FIXTURE_RUN_ID });
+  ingestOrThrow(store, { sourceKey: claimLayer.ledger.sourceKey, fingerprint: S.fingerprintOfText("claim-fixture"), slice: claimLayer.slice, at: "2026-12-28T00:00:02.000Z" });
+
+  // The goal + its explicit links are the caller's assertions, built through PEC-006's builder.
+  const residual = claimLayer.slice.nodes.find((node) => node.kind === "residual" && node.id.endsWith("open-1111111111"));
+  if (!residual || residual.evidenceRefs.length === 0) throw new Error("the claim fixture produced no cited residual");
+  const goalNode = {
+    id: "goal:AC-1092",
+    kind: "goal",
+    label: "PEC-008 projection API",
+    attrs: { goalId: "AC-1092" },
+    evidenceRefs: [],
+    temporal: { at: "2026-12-20T00:00:00.000Z", datePrecision: "millisecond", timeSource: "declared", reason: null },
+  };
+  // `linkClaimsToGoal` links the claims IN THE SLICE, so the goal is appended to a COPY of the
+  // claim slice (never mutating the fixture the zero-edge readings are taken from).
+  const linked = C.linkClaimsToGoal(
+    {
+      ...claimLayer,
+      slice: { nodes: [...claimLayer.slice.nodes, goalNode], relations: [...claimLayer.slice.relations], incomplete: [...claimLayer.slice.incomplete] },
+    },
+    { goalId: "AC-1092", assertedAt: "2026-12-27T10:00:00.000Z", datePrecision: "millisecond" },
+  );
+  const supportEdges = linked.slice.relations.filter((relation) => relation.kind === "supports" && relation.to === "goal:AC-1092");
+  if (supportEdges.length === 0) throw new Error("linkClaimsToGoal asserted no claim→goal edge for the fixture");
+  const unresolved = C.buildClaimEdge({
+    kind: "unresolved",
+    from: residual.id,
+    to: "goal:AC-1092",
+    evidenceType: "model",
+    evidenceRefs: residual.evidenceRefs,
+    assertedAt: "2026-12-27T09:00:00.000Z",
+    datePrecision: "millisecond",
+    note: "PEC-008 fixture: this residual's subject is the goal",
+  });
+  if (unresolved.state !== "built") throw new Error(`buildClaimEdge(unresolved) → ${unresolved.code}`);
+  ingestOrThrow(store, {
+    sourceKey: "claim-layer:goal-links",
+    fingerprint: S.fingerprintOfText("goal-links"),
+    slice: { nodes: [goalNode], relations: [...supportEdges, unresolved.relation], incomplete: [] },
+    at: "2026-12-28T00:00:03.000Z",
+  });
+  S.writeGraphStore(root, store, "2026-12-28T00:00:04.000Z");
+  return { root, store };
+}
+
+/** Create + resolve + WRITE PEC-004's ledger for a store (the real path, so the projection reads a
+ *  ledger file rather than a hand-built object). */
+export function writeIdentityLedger(root, store, at = "2026-12-28T00:00:05.000Z") {
+  const created = T.createThemeIdentityLedger({ root, workspaceScope: store.workspaceScope, at });
+  if (created.state === "not-evaluated") throw new Error(`createThemeIdentityLedger → not-evaluated: ${created.reason}`);
+  // `exists` carries the READ, not a ledger — using `created.ledger` there would resolve against
+  // `undefined` and report not-evaluated for a perfectly readable ledger.
+  const ledger = created.state === "created" ? created.ledger : created.reading.ledger;
+  if (!ledger) throw new Error(`createThemeIdentityLedger → exists but the ledger is not readable: ${created.reading.reason ?? created.reading.state}`);
+  const observations = T.observationsFromStore(store);
+  const resolved = T.resolveThemeIdentities({ ledger, observations, at });
+  if (resolved.state !== "resolved") throw new Error(`resolveThemeIdentities → ${resolved.state}: ${resolved.reason}`);
+  T.writeThemeIdentityLedger(root, resolved.ledger, at);
+  return resolved;
+}
+
+/** A store with NO ingested source: create + write only. */
+export function bareGraphStore({ label = "bare" } = {}) {
+  const root = tempRootFor(label);
+  const store = createStoreAt(root, `workspace:${label}`);
+  S.writeGraphStore(root, store, "2026-12-28T00:00:01.000Z");
+  return { root, store };
+}
+
+/** A store that ingested a source which asserted NO edge — 「judged zero」, not 「not looked」. */
+export function taskOnlyGraphStore({ label = "task-only" } = {}) {
+  const root = tempRootFor(label);
+  const store = createStoreAt(root, `workspace:${label}`);
+  const text = ["---", "id: fixture-task", "title: A fixture task", "status: ready", "---", "", "## Acceptance Criteria", "", "- [ ] one claim", ""].join("\n");
+  ingestOrThrow(store, {
+    sourceKey: "task-file:fixture-task",
+    fingerprint: S.fingerprintOfText(text),
+    slice: S.sliceFromTaskFile({ text, taskId: "fixture-task", filePath: "tasks/fixture-task.md" }),
+    at: "2026-12-28T00:00:01.000Z",
+  });
+  S.writeGraphStore(root, store, "2026-12-28T00:00:02.000Z");
+  return { root, store };
+}
+
+/** A closed residual whose subject is supplied by the CALLER (no edge asserts it). Only THIS
+ *  residual: an acceptance cannot coexist with an unreadable residual state (PEC-007 refuses that
+ *  conclusion), so the unreadable case has its own store below. */
+export function closedResidualStore({ label = "closed-residual" } = {}) {
+  const root = tempRootFor(label);
+  const store = createStoreAt(root, `workspace:${label}`);
+  const ref = contractRef({ taskId: "PEC-008", section: "Acceptance Criteria", startLine: 36, endLine: 42 });
+  const nodes = [
+    {
+      id: "goal:AC-1092",
+      kind: "goal",
+      label: "PEC-008 projection API",
+      attrs: { goalId: "AC-1092" },
+      evidenceRefs: [],
+      temporal: { at: "2026-12-20T00:00:00.000Z", datePrecision: "millisecond", timeSource: "declared", reason: null },
+    },
+    {
+      id: "residual:r-closed",
+      kind: "residual",
+      label: "residual settled with evidence",
+      attrs: { description: "the residual this projection was asked to close", status: "closed", category: "scope" },
+      evidenceRefs: [ref],
+      temporal: { at: "2026-12-21T00:00:00.000Z", datePrecision: "millisecond", timeSource: "declared", reason: null },
+    },
+  ];
+  ingestOrThrow(store, { sourceKey: "claim-layer:closed-fixture", fingerprint: S.fingerprintOfText("closed"), slice: { nodes, relations: [], incomplete: [] }, at: "2026-12-28T00:00:01.000Z" });
+  S.writeGraphStore(root, store, "2026-12-28T00:00:02.000Z");
+  return { root, store, ref };
+}
+
+/** A residual whose closure word is outside RESIDUAL_STATES: neither open nor closed. */
+export function unreadableResidualStore({ label = "unreadable-residual" } = {}) {
+  const root = tempRootFor(label);
+  const store = createStoreAt(root, `workspace:${label}`);
+  const ref = contractRef({ taskId: "PEC-008", section: "Acceptance Criteria", startLine: 43, endLine: 47 });
+  const nodes = [
+    {
+      id: "goal:AC-1092",
+      kind: "goal",
+      label: "PEC-008 projection API",
+      attrs: { goalId: "AC-1092" },
+      evidenceRefs: [],
+      temporal: { at: "2026-12-20T00:00:00.000Z", datePrecision: "millisecond", timeSource: "declared", reason: null },
+    },
+    {
+      id: "residual:r-unreadable",
+      kind: "residual",
+      label: "residual with an unreadable closure word",
+      attrs: { description: "closure word is not in RESIDUAL_STATES", status: "maybe-open", category: "model" },
+      evidenceRefs: [ref],
+      temporal: { at: null, datePrecision: "unknown", timeSource: "unknown", reason: "fixture: no instant recorded" },
+    },
+  ];
+  ingestOrThrow(store, { sourceKey: "claim-layer:unreadable-fixture", fingerprint: S.fingerprintOfText("unreadable"), slice: { nodes, relations: [], incomplete: [] }, at: "2026-12-28T00:00:01.000Z" });
+  S.writeGraphStore(root, store, "2026-12-28T00:00:02.000Z");
+  return { root, store, ref };
+}
+
+/** A single day-precision node, for the `undecided-precision` arm. */
+export function dayPrecisionGraphStore({ label = "day-precision" } = {}) {
+  const root = tempRootFor(label);
+  const store = createStoreAt(root, `workspace:${label}`);
+  const nodes = [
+    {
+      id: "commit:abc1234",
+      kind: "commit",
+      label: "a commit known only to the day",
+      attrs: { sha: "abc1234" },
+      evidenceRefs: [contractRef({ kind: "git-commit", commit: "abc1234", excerptHash: H("b") })],
+      temporal: { at: "2026-12-27", datePrecision: "day", timeSource: "declared", reason: null },
+    },
+  ];
+  ingestOrThrow(store, { sourceKey: "commit:day-fixture", fingerprint: S.fingerprintOfText("day"), slice: { nodes, relations: [], incomplete: [] }, at: "2026-12-28T00:00:01.000Z" });
+  S.writeGraphStore(root, store, "2026-12-28T00:00:02.000Z");
+  return { root, store };
+}
+
+// ── PREDICATES SHARED BY THE ARMS, THE SELF-BITE AND THE UNIT TEST ───────────────────────────
+
+/** AC3 as one predicate: EVERY view carries coverage, unknown, an explicit relation count, its
+ *  relation reading and a date-precision reading. Absent = fail (an omitted field is not "none"). */
+export function carriesProjectionMetadata(result) {
+  if (!result || typeof result !== "object") return false;
+  if (!(P.PROJECTION_VIEWS || []).includes(result.view)) return false;
+  if (!(P.PROJECTION_STATES || []).includes(result.state)) return false;
+  if (!Object.prototype.hasOwnProperty.call(result, "relationCount")) return false;
+  if (typeof result.relationCount !== "number") return false;
+  const relations = result.relations;
+  if (!relations || typeof relations !== "object") return false;
+  if (!(G.RELATION_STATES || []).includes(relations.state)) return false;
+  if (!Array.isArray(relations.relations)) return false;
+  if (relations.state === "evaluated" && relations.reason !== null) return false;
+  if (relations.state !== "evaluated" && typeof relations.reason !== "string") return false;
+  const coverage = result.coverage;
+  if (!coverage || typeof coverage !== "object" || !(G.COVERAGE_STATES || []).includes(coverage.state)) return false;
+  if (!Array.isArray(coverage.includedSources) || !Array.isArray(coverage.excludedSources)) return false;
+  const unknown = result.unknown;
+  if (!unknown || typeof unknown !== "object" || !(G.UNKNOWN_STATES || []).includes(unknown.state)) return false;
+  if (typeof unknown.count !== "number" || !Array.isArray(unknown.items)) return false;
+  if (unknown.count < unknown.items.length) return false;
+  if (unknown.count > unknown.items.length && unknown.truncated !== true) return false;
+  const precision = result.datePrecision;
+  if (!precision || typeof precision !== "object") return false;
+  if (!precision.store || !precision.store.nodes || !precision.store.relations) return false;
+  if (!precision.rows || !precision.rows.nodes || !precision.rows.relations) return false;
+  if (typeof precision.undatedRowCount !== "number") return false;
+  const basis = result.timeBasis;
+  if (!basis || basis.perItemTimestamps !== true || basis.reportDisplayWindow !== false) return false;
+  return true;
+}
+
+/** AC3's other half: the relation reading is HONEST. `evaluated` may say 0 only when some source was
+ *  actually ingested; `unknown` must carry a reason and may not carry relations. */
+export function relationReadingIsHonest(result) {
+  if (!result || !result.relations) return false;
+  const { relations, relationCount, store } = result;
+  if (relations.state === "evaluated") {
+    if (relationCount !== relations.relations.length) return false;
+    if (relationCount === 0 && !(store.sourceCount > 0)) return false;
+    return relations.reason === null;
+  }
+  if (relations.state === "unknown") return relationCount === 0 && relations.relations.length === 0 && typeof relations.reason === "string" && relations.reason !== "";
+  return relationCount === 0 && relations.relations.length === 0 && typeof relations.reason === "string";
+}
+
+/** AC2 as one predicate: the id set each view exposes is a SUBSET of the timeline's id set (rows
+ *  AND the unknown ledger, which also names ids). A view-local id breaks it. */
+export function idsAgreeAcrossViews(views) {
+  const timeline = views.timeline;
+  if (!timeline || timeline.state !== "ok") return false;
+  const timelineIds = new Set([...timeline.rows.map((row) => row.id), ...timeline.unknown.items.flatMap((item) => item.affectedNodeIds)]);
+  const problems = [];
+  for (const row of views.themes ? views.themes.rows : []) {
+    if (!timelineIds.has(row.id)) problems.push(`theme row ${row.id}`);
+    for (const id of [...row.nodeIds, ...row.relationIds]) if (!timelineIds.has(id)) problems.push(`theme ${row.id} member ${id}`);
+  }
+  for (const row of views.relations ? views.relations.rows : []) {
+    if (!timelineIds.has(row.id)) problems.push(`relation row ${row.id}`);
+  }
+  for (const row of views.residuals ? views.residuals.rows : []) {
+    if (!timelineIds.has(row.id)) problems.push(`residual row ${row.id}`);
+    if (row.subjectId !== null && !timelineIds.has(row.subjectId) && !timelineIds.has(`task:${row.subjectId}`)) {
+      problems.push(`residual ${row.id} subject ${row.subjectId}`);
+    }
+  }
+  return problems.length === 0 ? true : problems;
+}
+
+function hasOwn(object, key) {
+  return Object.prototype.hasOwnProperty.call(object, key);
+}
+
+// ── HARNESS ─────────────────────────────────────────────────────────────────────────────────
+
+function arm(name, fn) {
+  const started = Date.now();
+  try {
+    const ran = fn();
+    return { name, state: ran.state, detail: ran.detail, blocking: ran.blocking !== false, ms: Date.now() - started };
+  } catch (err) {
+    return { name, state: STATE.FAIL, detail: `arm threw: ${(err && err.stack) || err}`, blocking: true, ms: Date.now() - started };
+  }
+}
+
+async function asyncArm(name, fn) {
+  const started = Date.now();
+  try {
+    const ran = await fn();
+    return { name, state: ran.state, detail: ran.detail, blocking: ran.blocking !== false, ms: Date.now() - started };
+  } catch (err) {
+    return { name, state: STATE.FAIL, detail: `arm threw: ${(err && err.stack) || err}`, blocking: true, ms: Date.now() - started };
+  }
+}
+
+const pass = (detail) => ({ state: STATE.PASS, detail });
+const fail = (detail) => ({ state: STATE.FAIL, detail });
+const notEvaluated = (detail, blocking = false) => ({ state: STATE.NOT_EVALUATED, detail, blocking });
+
+// ── ARMS: surface / reuse / views ───────────────────────────────────────────────────────────
+
+function armSurface() {
+  const problems = [];
+  const described = P.describeGraphProjection();
+  const required = ["projectView", "projectAll", "describeGraphProjection", "mintProjectionCursor", "PROJECTION_VIEWS", "PROJECTION_STATES", "PROJECTION_REFUSAL_CODES", "PROJECTION_TIME_BASIS", "GRAPH_PROJECTION_SCHEMA_VERSION"];
+  for (const symbol of required) if (!(symbol in P)) problems.push(`missing export "${symbol}"`);
+  if (described.version !== P.GRAPH_PROJECTION_SCHEMA_VERSION) problems.push("describeGraphProjection().version disagrees with the constant");
+  const four = ["timeline", "themes", "relations", "residuals"];
+  if (JSON.stringify([...described.views]) !== JSON.stringify(four)) problems.push(`views=${JSON.stringify(described.views)}, expected ${JSON.stringify(four)}`);
+  if (described.viewsOutsideContract.length > 0) problems.push(`views outside the declared set: ${described.viewsOutsideContract.join(",")}`);
+  if (described.states.length !== 3) problems.push(`states=${described.states.length}, expected 3 (ok|refused|not-evaluated)`);
+  if (described.authority.writes.length !== 0) problems.push(`the declared write surface is ${described.authority.writes.join(",")} — the projection must have none`);
+  if (described.authority.usesExternalGraphDatabase !== false) problems.push("the vocabulary declares an external graph database");
+  if (described.authority.reusesReportDisplayWindow !== false) problems.push("the vocabulary says the report display window is reused");
+  if (described.authority.createsReport !== false) problems.push("the vocabulary says a report is created");
+  if (described.timeBasis.perItemTimestamps !== true) problems.push("timeBasis.perItemTimestamps is not true");
+  if (described.timeBasis.reportDisplayWindow !== false) problems.push("timeBasis.reportDisplayWindow is not false");
+  // The refusal vocabulary must cover every state that is not ok — a code nobody declared could be
+  // pushed and a consumer could not enumerate it.
+  for (const code of ["PROJECTION_UNKNOWN_FIELD", "PROJECTION_CURSOR_STALE", "PROJECTION_CURSOR_INVALID", "PROJECTION_SCOPE_MISMATCH", "PROJECTION_STORE_ABSENT"]) {
+    if (!described.refusalCodes.includes(code)) problems.push(`refusal code ${code} is not declared`);
+  }
+  if (described.responseKeys.length !== P.PROJECTION_RESPONSE_KEYS.length) problems.push("describe() and PROJECTION_RESPONSE_KEYS disagree about the response shape");
+  // Per-view query fields: a view may only answer what it can evaluate, and every view must accept
+  // the shared pagination/window fields.
+  for (const view of described.views) {
+    const fields = P.VIEW_QUERY_FIELDS ? P.VIEW_QUERY_FIELDS[view] : null;
+    if (!fields) {
+      problems.push(`VIEW_QUERY_FIELDS has no entry for ${view}`);
+      continue;
+    }
+    for (const shared of ["view", "from", "to", "clock", "limit", "cursor"]) if (!fields.includes(shared)) problems.push(`${view} refuses the shared field ${shared}`);
+  }
+  // The response shape of every ANSWER must be the declared key set (no invented field, no omission).
+  const { root } = buildProjectionFixtureStore({ label: "surface" });
+  const result = P.projectView({ root, query: { view: "timeline" } });
+  const missing = described.responseKeys.filter((key) => !hasOwn(result, key));
+  const extra = Object.keys(result).filter((key) => !described.responseKeys.includes(key));
+  if (missing.length > 0) problems.push(`response omits declared key(s): ${missing.join(",")}`);
+  if (extra.length > 0) problems.push(`response carries undeclared key(s): ${extra.join(",")}`);
+  return problems.length === 0
+    ? pass(`version=${described.version} views=${described.views.join("|")} states=${described.states.join("|")} refusals=${described.refusalCodes.length} responseKeys=${described.responseKeys.length} writes=0`)
+    : fail(problems.join("; "));
+}
+
+function armNoRedeclaration() {
+  const problems = [];
+  // PEC-002's scanner, reused: the graph vocabulary must be IMPORTED, not restated.
+  const findings = findFieldRedefinitions(REPO_ROOT, ["scripts/analysis/pec-002-graph-contract.mjs", "scripts/analysis/pec-008-009-projection-scale.mjs"]);
+  const mine = findings.filter((finding) => finding.file === PROJECTION_REL);
+  if (mine.length > 0) problems.push(`the projection restates the graph vocabulary: ${mine.map((f) => `${f.kind}:${f.detail}`).join(", ")}`);
+
+  const source = fs.readFileSync(path.join(REPO_ROOT, PROJECTION_REL), "utf8");
+  const importLines = source.split(/\r?\n/).filter((line) => /^\s*import\s/.test(line));
+  for (const required of ["./graph-contract.ts", "./graph-store.ts", "./history-query.ts", "./theme-identity.ts", "./claim-residual.ts", "./status-assessment.ts"]) {
+    if (!importLines.some((line) => line.includes(required))) problems.push(`the projection does not import ${required} — it would be re-deriving that layer`);
+  }
+  // One-way dependency: none of PEC-003..007 imports the projection (that would be a cycle).
+  for (const rel of SEMANTIC_RELS) {
+    const text = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
+    const importsProjection = text
+      .split(/\r?\n/)
+      .filter((line) => /^\s*import\s/.test(line))
+      .some((line) => line.includes("graph-projection"));
+    if (importsProjection) problems.push(`${rel} imports graph-projection — the projection is a CONSUMER, never a dependency`);
+  }
+  // No external graph database, by import position (comments mentioning it are not imports).
+  for (const line of importLines) {
+    if (/from\s+"(neo4j|arangojs|gremlin|dgraph|@aws-sdk\/client-neptune)/.test(line)) problems.push(`the projection imports an external graph database: ${line.trim()}`);
+  }
+  return problems.length === 0
+    ? pass(`redefinitions=${findings.length} (none in the projection); imports the five PEC modules; none of them imports it; no external graph database`)
+    : fail(problems.join("; "));
+}
+
+function armFourViews() {
+  const problems = [];
+  const { root } = buildProjectionFixtureStore({ label: "four-views" });
+  writeIdentityLedger(root, S.readGraphStore(root).store);
+  const views = P.projectAll({ root, query: {} });
+  for (const view of ["timeline", "themes", "relations", "residuals"]) {
+    if (views[view].state !== "ok") problems.push(`${view} → ${views[view].state} ${views[view].code ?? ""}: ${views[view].reason ?? ""}`);
+    if (!carriesProjectionMetadata(views[view])) problems.push(`${view} omits part of the metadata contract`);
+    if (views[view].rows.length === 0) problems.push(`${view} returned NO row over a store that carries ${view} data`);
+  }
+  // Each view's readings must quote the store's own counts, not a view-local guess.
+  const relationCount = Object.keys(S.readGraphStore(root).store.relations).length;
+  for (const view of ["timeline", "themes", "relations", "residuals"]) {
+    if (views[view].relationCount !== relationCount) problems.push(`${view}.relationCount=${views[view].relationCount}, store has ${relationCount}`);
+    if (views[view].relationScope !== "store") problems.push(`${view}.relationScope is not "store"`);
+  }
+  if (views.relations.rows.length !== relationCount) problems.push(`relations view rows=${views.relations.rows.length}, store has ${relationCount} relation(s)`);
+  if (views.residuals.readings.decisionSource !== "not-supplied") problems.push("the residuals view did not say the decision source was not supplied");
+  if (views.residuals.rows.some((row) => row.decision.kind !== "not-evaluated")) problems.push("a residual decision was produced without any decision source");
+  return problems.length === 0
+    ? pass(`timeline=${views.timeline.page.total} themes=${views.themes.page.total} relations=${views.relations.page.total} residuals=${views.residuals.page.total} (store relations=${relationCount}) coverage=${views.timeline.coverage.state}`)
+    : fail(problems.join("; "));
+}
+
+function armIdentity() {
+  const problems = [];
+  const { root } = buildProjectionFixtureStore({ label: "identity" });
+  writeIdentityLedger(root, S.readGraphStore(root).store);
+  const views = P.projectAll({ root, query: {} });
+  const agreed = idsAgreeAcrossViews(views);
+  if (agreed !== true) problems.push(`ids do not agree across views: ${Array.isArray(agreed) ? agreed.join(", ") : String(agreed)}`);
+
+  // The id must BE the store's natural key, not a view ordinal: a theme row's id is `theme:<id>`,
+  // a relation row's id is the store's `<kind>:<from>-><to>`.
+  for (const row of views.themes.rows) {
+    if (row.id !== `theme:${row.themeId}`) problems.push(`theme row id ${row.id} is not theme:<themeId>`);
+  }
+  for (const row of views.relations.rows) {
+    if (!row.id.startsWith(`${row.kind}:`) || !row.id.includes("->")) problems.push(`relation row id ${row.id} is not <kind>:<from>-><to>`);
+  }
+  for (const row of views.residuals.rows) if (!row.id.startsWith("residual:")) problems.push(`residual row id ${row.id} is not a residual node id`);
+
+  // Same record in the TWO views the AC names explicitly.
+  const timelineRelationIds = new Set(views.timeline.rows.filter((row) => row.perspective === "relation").map((row) => row.id));
+  for (const row of views.relations.rows) if (!timelineRelationIds.has(row.id)) problems.push(`relation ${row.id} is not in the timeline`);
+  const timelineNodeIds = new Set([...views.timeline.rows.filter((row) => row.perspective === "node").map((row) => row.id), ...views.timeline.unknown.items.flatMap((item) => item.affectedNodeIds)]);
+  for (const row of views.themes.rows) if (!timelineNodeIds.has(row.id)) problems.push(`theme ${row.id} is not in the timeline`);
+
+  // The predicate must BITE: a view-local id must break it.
+  const mutated = JSON.parse(JSON.stringify(views));
+  mutated.themes.rows[0].id = "row-1";
+  if (idsAgreeAcrossViews(mutated) === true) problems.push("the identity predicate passed a theme row with a view-local id — it is not load-bearing");
+
+  return problems.length === 0
+    ? pass(`timeline ids=${views.timeline.rows.length}+${views.timeline.unknown.items.length} unknown; themes=${views.themes.rows.length} relations=${views.relations.rows.length} residuals=${views.residuals.rows.length}; every id found in the timeline; view-local id rejected`)
+    : fail(problems.join("; "));
+}
+
+function armMetadata() {
+  const problems = [];
+  const { root } = buildProjectionFixtureStore({ label: "metadata" });
+  writeIdentityLedger(root, S.readGraphStore(root).store);
+  const views = P.projectAll({ root, query: {} });
+  for (const view of P.PROJECTION_VIEWS) {
+    const result = views[view];
+    if (!carriesProjectionMetadata(result)) problems.push(`${view} fails the metadata predicate`);
+    if (!relationReadingIsHonest(result)) problems.push(`${view} carries a DISHONEST relation reading: ${JSON.stringify({ state: result.relations.state, relationCount: result.relationCount, sources: result.store.sourceCount, reason: result.relations.reason })}`);
+    if (result.datePrecision.store.nodes === undefined) problems.push(`${view} carries no store-wide date precision`);
+    for (const precision of Object.values(result.datePrecision.rows.nodes)) if (typeof precision !== "number") problems.push(`${view} datePrecision.rows.nodes carries a non-number`);
+  }
+  // The relation count must be present on EVERY view even when it is 0.
+  const bare = bareGraphStore({ label: "metadata-bare" });
+  const bareViews = P.projectAll({ root: bare.root, query: {} });
+  for (const view of P.PROJECTION_VIEWS) {
+    const result = bareViews[view];
+    if (!hasOwn(result, "relationCount") || result.relationCount !== 0) problems.push(`${view} over a bare store does not report relationCount 0 explicitly`);
+    if (!carriesProjectionMetadata(result)) problems.push(`${view} over a bare store fails the metadata predicate`);
+  }
+  // BITE: removing any one of the five fields must fail the predicate.
+  const healthy = JSON.parse(JSON.stringify(views.timeline));
+  if (!carriesProjectionMetadata(healthy)) problems.push("the healthy timeline fails the metadata predicate");
+  for (const field of ["coverage", "unknown", "relationCount", "relations", "datePrecision", "timeBasis"]) {
+    const mutated = JSON.parse(JSON.stringify(healthy));
+    delete mutated[field];
+    if (carriesProjectionMetadata(mutated)) problems.push(`the metadata predicate passed a result without ${field}`);
+  }
+  const booleanState = JSON.parse(JSON.stringify(healthy));
+  booleanState.relations.state = false;
+  if (carriesProjectionMetadata(booleanState)) problems.push("a boolean relation state passed the metadata predicate (false must not stand in for a state word)");
+  return problems.length === 0
+    ? pass(`four views carry coverage/unknown/relationCount/relations/datePrecision/timeBasis; bare store reports 0 explicitly; six mutations all bit`)
+    : fail(problems.join("; "));
+}
+
+function armEmptyRelations() {
+  const problems = [];
+  // (1) nobody ingested ⇒ unknown + reason (NOT "evaluated 0").
+  const bare = bareGraphStore({ label: "empty-bare" });
+  const bareResult = P.projectView({ root: bare.root, query: { view: "relations" } });
+  if (bareResult.state !== "ok") problems.push(`bare store projection → ${bareResult.state}`);
+  if (bareResult.relationCount !== 0) problems.push(`bare store relationCount=${bareResult.relationCount}, expected 0`);
+  if (bareResult.relations.state !== "unknown") problems.push(`bare store relations.state=${bareResult.relations.state}, expected unknown (nothing was looked at)`);
+  if (typeof bareResult.relations.reason !== "string" || bareResult.relations.reason === "") problems.push("the bare store's unknown relation reading carries no reason");
+  if (!relationReadingIsHonest(bareResult)) problems.push("the bare store's reading fails the honesty predicate");
+
+  // (2) a source WAS ingested and asserted no edge ⇒ evaluated 0, with full coverage.
+  const taskOnly = taskOnlyGraphStore({ label: "empty-task" });
+  const taskResult = P.projectView({ root: taskOnly.root, query: { view: "relations" } });
+  if (taskResult.relations.state !== "evaluated") problems.push(`task-only store relations.state=${taskResult.relations.state}, expected evaluated (a source was ingested)`);
+  if (taskResult.relationCount !== 0) problems.push(`task-only store relationCount=${taskResult.relationCount}, expected 0`);
+  if (taskResult.coverage.state !== "full") problems.push(`task-only store coverage=${taskResult.coverage.state}, expected full`);
+  if (!relationReadingIsHonest(taskResult)) problems.push("the task-only store's zero reading fails the honesty predicate");
+
+  // (3) positive control: edges present ⇒ evaluated n (so (2)'s zero is not an artifact).
+  const fixture = buildProjectionFixtureStore({ label: "empty-control" });
+  const control = P.projectView({ root: fixture.root, query: { view: "relations" } });
+  if (control.relations.state !== "evaluated" || control.relationCount === 0) problems.push(`control store reads ${control.relations.state}/${control.relationCount}, expected evaluated/>0`);
+  if (control.rows.length !== control.relationCount) problems.push(`control rows=${control.rows.length} ≠ relationCount=${control.relationCount}`);
+  for (const row of control.rows) {
+    if (row.evidenceRefs.length === 0) problems.push(`${row.id} carries no evidenceRef (a relation without re-readable evidence)`);
+    if (row.evidenceOk !== true) problems.push(`${row.id} is projected as not-re-readable`);
+  }
+
+  // (4) BITE: the honesty predicate must reject "evaluated 0" with no ingested source, and a count
+  //     that disagrees with its own relation list.
+  const disguised = JSON.parse(JSON.stringify(bareResult));
+  disguised.relations = { state: "evaluated", relations: [], reason: null };
+  if (relationReadingIsHonest(disguised)) problems.push('the honesty predicate accepted "evaluated 0" over a store with no ingested source');
+  const miscounted = JSON.parse(JSON.stringify(control));
+  miscounted.relationCount = 0;
+  if (relationReadingIsHonest(miscounted)) problems.push("the honesty predicate accepted a relation count that disagrees with its own relation list");
+
+  return problems.length === 0
+    ? pass(`no-ingest ⇒ unknown(0); task-only ⇒ evaluated(0) coverage=full; control ⇒ evaluated(${control.relationCount}) all edges re-readable; two mutations bit`)
+    : fail(problems.join("; "));
+}
+
+// ── ARMS: pagination / refusals / time basis ────────────────────────────────────────────────
+
+function walkAll(root, query) {
+  const ids = [];
+  let cursor = null;
+  const pages = [];
+  for (let page = 0; page < 50; page += 1) {
+    const result = P.projectView({ root, query: { ...query, cursor } });
+    if (result.state !== "ok") return { error: `${result.state}:${result.code}:${result.reason}` };
+    pages.push(result);
+    ids.push(...result.rows.map((row) => row.id));
+    cursor = result.page.nextCursor;
+    if (!cursor) return { ids, pages };
+  }
+  return { error: "the cursor walk did not terminate within 50 pages" };
+}
+
+function armPagination() {
+  const problems = [];
+  const fixture = buildProjectionFixtureStore({ label: "pagination" });
+  writeIdentityLedger(fixture.root, S.readGraphStore(fixture.root).store);
+  for (const view of P.PROJECTION_VIEWS) {
+    const whole = P.projectView({ root: fixture.root, query: { view, limit: 200 } });
+    // A page size BELOW the row count, so the walk is actually paginated even for a short view.
+    const limit = whole.page.total > 2 ? 2 : 1;
+    const walk = walkAll(fixture.root, { view, limit });
+    if (walk.error) {
+      problems.push(`${view}: ${walk.error}`);
+      continue;
+    }
+    if (walk.ids.length !== whole.page.total) problems.push(`${view}: cursor walk returned ${walk.ids.length} row(s), one page returned ${whole.page.total}`);
+    if (new Set(walk.ids).size !== walk.ids.length) problems.push(`${view}: the cursor walk repeated a row`);
+    if (JSON.stringify(walk.ids) !== JSON.stringify(whole.rows.map((row) => row.id))) problems.push(`${view}: the cursor walk is not the same ORDER as one big page`);
+    const expectedPages = whole.page.total === 0 ? 1 : Math.ceil(whole.page.total / limit);
+    if (walk.pages.length !== expectedPages) problems.push(`${view}: limit=${limit} produced ${walk.pages.length} page(s), expected ${expectedPages} over ${whole.page.total} row(s)`);
+    if (whole.page.total > limit && walk.pages.length < 2) problems.push(`${view}: pagination was not exercised`);
+    for (const page of walk.pages) {
+      if (page.page.limit !== limit) problems.push(`${view}: a page reports limit=${page.page.limit}`);
+      if (!carriesProjectionMetadata(page)) problems.push(`${view}: a page fails the metadata predicate`);
+    }
+  }
+
+  // A STALE cursor (the graph moved) must be refused, never resumed.
+  const first = P.projectView({ root: fixture.root, query: { view: "timeline", limit: 2 } });
+  if (!first.page.nextCursor) return fail("the fixture produced no nextCursor to test staleness with");
+  const store = S.readGraphStore(fixture.root).store;
+  ingestOrThrow(store, {
+    sourceKey: "task-file:late-arrival",
+    fingerprint: S.fingerprintOfText("late"),
+    slice: S.sliceFromTaskFile({ text: "---\nid: late\ntitle: Late\nstatus: todo\n---\n## Acceptance Criteria\n\n- [ ] late\n", taskId: "late", filePath: "tasks/late.md" }),
+    at: "2026-12-28T00:00:09.000Z",
+  });
+  S.writeGraphStore(fixture.root, store, "2026-12-28T00:00:10.000Z");
+  const stale = P.projectView({ root: fixture.root, query: { view: "timeline", limit: 2, cursor: first.page.nextCursor } });
+  if (stale.state !== "refused" || stale.code !== "PROJECTION_CURSOR_STALE") problems.push(`a cursor minted before an ingest → ${stale.state}/${stale.code}, expected refused/PROJECTION_CURSOR_STALE`);
+  if (stale.rows.length !== 0) problems.push("a stale cursor still returned rows");
+
+  // An INVALID token and a CROSS-VIEW cursor are refused with distinct codes.
+  const invalid = P.projectView({ root: fixture.root, query: { view: "timeline", cursor: "not-a-cursor" } });
+  if (invalid.state !== "refused" || invalid.code !== "PROJECTION_CURSOR_INVALID") problems.push(`a garbage cursor → ${invalid.state}/${invalid.code}`);
+  const themesCursor = P.projectView({ root: fixture.root, query: { view: "themes", limit: 1 } }).page.nextCursor;
+  if (themesCursor) {
+    const crossView = P.projectView({ root: fixture.root, query: { view: "timeline", cursor: themesCursor } });
+    if (crossView.state !== "refused" || crossView.code !== "PROJECTION_CURSOR_INVALID") problems.push(`a themes cursor presented to the timeline → ${crossView.state}/${crossView.code}`);
+  }
+  // A limit outside the declared range is refused, not silently clamped.
+  for (const limit of [0, -1, P.PROJECTION_PAGE_MAX_LIMIT + 1, 1.5]) {
+    const bad = P.projectView({ root: fixture.root, query: { view: "timeline", limit } });
+    if (bad.state !== "refused" || bad.code !== "PROJECTION_LIMIT_INVALID") problems.push(`limit=${limit} → ${bad.state}/${bad.code}, expected refused/PROJECTION_LIMIT_INVALID`);
+  }
+  return problems.length === 0
+    ? pass(`four views walked at limit=2 with no duplicate/omission and page metadata intact; stale → PROJECTION_CURSOR_STALE; garbage/cross-view → PROJECTION_CURSOR_INVALID; four bad limits refused`)
+    : fail(problems.join("; "));
+}
+
+function armRefusals() {
+  const problems = [];
+  const fixture = buildProjectionFixtureStore({ label: "refusals" });
+  const cases = [
+    { name: "unknown field", query: { view: "timeline", orderBy: "id" }, code: "PROJECTION_UNKNOWN_FIELD" },
+    { name: "unknown view", query: { view: "graph" }, code: "PROJECTION_VIEW_UNKNOWN" },
+    { name: "inverted range", query: { view: "timeline", from: "2026-12-28T00:00:00.000Z", to: "2026-12-27T00:00:00.000Z" }, code: "PROJECTION_RANGE_INVERTED" },
+    { name: "bad bound", query: { view: "timeline", from: "yesterday" }, code: "PROJECTION_BOUND_INVALID" },
+    { name: "bad clock", query: { view: "timeline", clock: "wall" }, code: "PROJECTION_QUERY_INVALID" },
+    { name: "bad relation kind", query: { view: "relations", relationKind: "proves" }, code: "PROJECTION_QUERY_INVALID" },
+    // A field a view CANNOT answer is refused, not silently ignored (`nodeKind` has no meaning for
+    // themes: every theme would come back and the caller would believe the filter was applied).
+    { name: "nodeKind on themes", query: { view: "themes", nodeKind: "task" }, code: "PROJECTION_QUERY_INVALID" },
+    { name: "includeUnknown on residuals", query: { view: "residuals", includeUnknown: true }, code: "PROJECTION_QUERY_INVALID" },
+  ];
+  for (const testCase of cases) {
+    const result = P.projectView({ root: fixture.root, query: testCase.query });
+    if (result.state !== "refused") problems.push(`${testCase.name} was ANSWERED (${result.state}) instead of refused`);
+    else if (result.code !== testCase.code) problems.push(`${testCase.name} → ${result.code}, expected ${testCase.code}`);
+    if (result.rows.length !== 0) problems.push(`${testCase.name} returned rows`);
+  }
+  // Scope mismatch: another workspace's scope is refused, never silently answered with these rows.
+  const scope = P.projectView({ root: fixture.root, query: { view: "timeline", workspaceScope: "workspace:someone-else" } });
+  if (scope.state !== "refused" || scope.code !== "PROJECTION_SCOPE_MISMATCH") problems.push(`a foreign workspaceScope → ${scope.state}/${scope.code}`);
+  const ownScope = P.projectView({ root: fixture.root, query: { view: "timeline", workspaceScope: S.readGraphStore(fixture.root).store.workspaceScope } });
+  if (ownScope.state !== "ok") problems.push(`the store's OWN workspaceScope was refused (${ownScope.code})`);
+  // An ABSENT store is `not-evaluated` with its own code — not a refusal and not an empty answer.
+  const emptyDir = tempRootFor("no-store");
+  const absent = P.projectView({ root: emptyDir, query: { view: "timeline" } });
+  if (absent.state !== "not-evaluated" || absent.code !== "PROJECTION_STORE_ABSENT") problems.push(`an absent store → ${absent.state}/${absent.code}`);
+  if (absent.rows.length !== 0) problems.push("an absent store returned rows");
+  return problems.length === 0
+    ? pass(`six malformed queries refused with their own codes; foreign scope refused; own scope accepted; absent store ⇒ not-evaluated/PROJECTION_STORE_ABSENT`)
+    : fail(problems.join("; "));
+}
+
+function armTimeBasis() {
+  const problems = [];
+  const fixture = buildProjectionFixtureStore({ label: "time-basis" });
+  // (1) An explicit event-time window is applied (PEC-005 is the judge).
+  const window = P.projectView({ root: fixture.root, query: { view: "timeline", from: "2026-12-27T10:30:00.000Z", to: "2026-12-27T11:30:00.000Z" } });
+  if (window.state !== "ok") problems.push(`windowed timeline → ${window.state}/${window.code}`);
+  if (window.rows.length === 0) problems.push("a window around 11:00 returned no row");
+  for (const row of window.rows) {
+    const ms = Date.parse(row.eventAt);
+    if (!(ms >= Date.parse("2026-12-27T10:30:00.000Z") && ms <= Date.parse("2026-12-27T11:30:00.000Z"))) problems.push(`row ${row.id} at ${row.eventAt} is outside the requested window`);
+  }
+  if (!(window.readings.outOfRangeCount > 0)) problems.push("the windowed reading does not report how many rows were out of range");
+  const unfiltered = P.projectView({ root: fixture.root, query: { view: "timeline" } });
+  if (!(unfiltered.page.total > window.page.total)) problems.push("the window did not narrow the timeline");
+
+  // (2) A day-wide claim straddling the boundary is `undecided`, not in and not out.
+  const day = dayPrecisionGraphStore({ label: "time-undecided" });
+  const straddle = P.projectView({ root: day.root, query: { view: "timeline", from: "2026-12-27T12:00:00.000Z" } });
+  if (straddle.state !== "ok") problems.push(`day-precision timeline → ${straddle.state}/${straddle.code}`);
+  if (straddle.rows.some((row) => row.id === "commit:abc1234")) problems.push("a day-precision row straddling the window boundary was placed INSIDE it");
+  if (!(straddle.readings.undecidedCount >= 1)) problems.push(`undecidedCount=${straddle.readings.undecidedCount}, expected ≥1 for a straddling day-precision row`);
+
+  // (3) The observed clock is a DIFFERENT, working reading.
+  const observed = P.projectView({ root: fixture.root, query: { view: "timeline", clock: "observed" } });
+  if (observed.state !== "ok") problems.push(`observed-clock timeline → ${observed.state}/${observed.code}`);
+  if (observed.timeBasis.clock !== "observed") problems.push(`observed-clock result declares clock=${observed.timeBasis.clock}`);
+  if (!observed.rows.some((row) => typeof row.observedAt === "string" && row.observedAt !== "")) problems.push("no observed-clock row carries an observedAt");
+
+  // (4) The report display window is NOT the projection's time basis (PEC-001 C1/R2).
+  if (unfiltered.timeBasis.reportDisplayWindow !== false) problems.push("the projection says it reuses report.frozenAt");
+  if (unfiltered.timeBasis.perItemTimestamps !== true) problems.push("the projection does not claim per-item timestamps");
+  const source = fs.readFileSync(path.join(REPO_ROOT, PROJECTION_REL), "utf8");
+  const importLines = source.split(/\r?\n/).filter((line) => /^\s*import\s/.test(line));
+  if (importLines.some((line) => /report-ui|report-routes|\.\.\/report\//.test(line))) problems.push("the projection imports the report layer — it would be reusing the display window");
+  // And the projection's rows DO carry per-item times (the positive half).
+  if (!unfiltered.rows.some((row) => typeof row.eventAt === "string")) problems.push("no timeline row carries a per-item eventAt");
+
+  return problems.length === 0
+    ? pass(`window narrowed ${unfiltered.page.total}→${window.page.total} rows (outOfRange=${window.readings.outOfRangeCount}); day-straddle ⇒ undecided=${straddle.readings.undecidedCount}; observed clock rows=${observed.rows.length}; reportDisplayWindow=false; no report import`)
+    : fail(problems.join("; "));
+}
+
+// ── ARMS: themes / residuals ────────────────────────────────────────────────────────────────
+
+function armThemesIdentity() {
+  const problems = [];
+  // (1) No ledger: identities are NOT evaluated, and that is NAMED.
+  const orphan = buildProjectionFixtureStore({ label: "themes-no-ledger" });
+  const noLedger = P.projectView({ root: orphan.root, query: { view: "themes" } });
+  if (noLedger.state !== "ok") problems.push(`themes without a ledger → ${noLedger.state}`);
+  if (noLedger.rows.length === 0) problems.push("no theme row came out of the theme fixture");
+  for (const row of noLedger.rows) {
+    if (row.identityState !== "not-evaluated") problems.push(`theme ${row.id} identityState=${row.identityState} with no ledger, expected not-evaluated`);
+    if (row.identityId !== null) problems.push(`theme ${row.id} carries an identityId with no ledger`);
+  }
+  if (!noLedger.unknown.items.some((item) => item.aspect === "theme-identity-ledger")) problems.push("the missing ledger was not named in the unknown ledger");
+  if (noLedger.readings.themeIdentity.state !== "absent") problems.push(`readings.themeIdentity.state=${noLedger.readings.themeIdentity.state}, expected absent`);
+
+  // (2) Ledger present: the ids come from PEC-004, anchored vs proposed stay distinct.
+  const fixture = buildProjectionFixtureStore({ label: "themes-ledger" });
+  const resolved = writeIdentityLedger(fixture.root, S.readGraphStore(fixture.root).store);
+  const withLedger = P.projectView({ root: fixture.root, query: { view: "themes" } });
+  const ledgerIds = new Set(Object.keys(resolved.ledger.identities));
+  for (const row of withLedger.rows) {
+    if (row.identityId === null) {
+      problems.push(`theme ${row.id} has no identityId although the ledger is readable (state=${row.identityState})`);
+      continue;
+    }
+    if (row.identityState === "unresolved") problems.push(`theme ${row.id} identity is unresolved although its anchor set was resolved: ${row.identityReason}`);
+    if (row.identityState === "anchored" && !row.identityId.startsWith("theme-id:")) problems.push(`anchored theme ${row.id} carries ${row.identityId}`);
+    if (row.identityState === "proposed" && !row.identityId.startsWith("theme-key:")) problems.push(`proposed theme ${row.id} carries ${row.identityId}`);
+    if (row.identityState === "anchored" && !ledgerIds.has(row.identityId)) problems.push(`theme ${row.id} carries ${row.identityId} which is not in the ledger`);
+    if (row.anchors.length === 0 && row.identityState === "anchored") problems.push(`anchored theme ${row.id} carries no anchors`);
+  }
+  if (!withLedger.rows.some((row) => row.identityState === "anchored")) problems.push("no theme read anchored with a resolved ledger");
+  if (!withLedger.rows.some((row) => row.identityState === "proposed")) problems.push("the anchorless theme did not read `proposed`");
+
+  // (3) A MERGE replays out of the journal into the theme row's lineage.
+  const mergeRoot = tempRootFor("themes-merge");
+  const mergedRoot = tempRootFor("themes-merge-result");
+  const originalStore = createStoreAt(mergeRoot, "workspace:themes-merge");
+  ingestOrThrow(originalStore, {
+    sourceKey: `task-history-report:${THEME_REPORT_RUN_ID}`,
+    fingerprint: S.fingerprintOfText(JSON.stringify(THEME_REPORT_FIXTURE)),
+    slice: S.sliceFromTaskHistoryReport({ report: THEME_REPORT_FIXTURE, reportRunId: THEME_REPORT_RUN_ID }),
+    at: "2026-12-28T00:00:01.000Z",
+  });
+  S.writeGraphStore(mergeRoot, originalStore, "2026-12-28T00:00:01.500Z");
+  const ledgerCreated = T.createThemeIdentityLedger({ root: mergeRoot, workspaceScope: "workspace:themes-merge", at: "2026-12-28T00:00:02.000Z" });
+  const before = T.resolveThemeIdentities({ ledger: ledgerCreated.ledger, observations: T.observationsFromStore(originalStore), at: "2026-12-28T00:00:03.000Z" });
+  if (before.state !== "resolved") return fail(`the pre-merge resolve → ${before.state}: ${before.reason}`);
+  const mergedReport = themeReportFixture((report) => {
+    report.themes = [
+      {
+        id: "theme-merged",
+        key: "merged-subject",
+        title: "One subject out of two",
+        taskIds: ["task-alpha", "task-beta", "task-gamma"],
+        evidenceRefs: [
+          { taskId: "task-alpha", section: "verification", startLine: 5, endLine: 8, excerptHash: H("4") },
+          { taskId: "task-gamma", section: "verification", startLine: 3, endLine: 6, excerptHash: H("5") },
+        ],
+      },
+    ];
+    report.developments = report.developments.map((development) => ({ ...development, themeId: "theme-merged" }));
+  });
+  const mergedStore = createStoreAt(mergedRoot, "workspace:themes-merge-result", "2026-12-28T00:00:04.000Z");
+  ingestOrThrow(mergedStore, {
+    sourceKey: `task-history-report:${THEME_REPORT_RUN_ID}`,
+    fingerprint: S.fingerprintOfText(JSON.stringify(mergedReport)),
+    slice: S.sliceFromTaskHistoryReport({ report: mergedReport, reportRunId: THEME_REPORT_RUN_ID }),
+    at: "2026-12-28T00:00:05.000Z",
+  });
+  S.writeGraphStore(mergedRoot, mergedStore, "2026-12-28T00:00:06.000Z");
+  const merge = T.resolveThemeIdentities({ ledger: before.ledger, observations: T.observationsFromStore(mergedStore), at: "2026-12-28T00:00:07.000Z" });
+  if (merge.state !== "resolved") return fail(`the merge resolve → ${merge.state}: ${merge.reason}`);
+  T.writeThemeIdentityLedger(mergedRoot, merge.ledger, "2026-12-28T00:00:08.000Z");
+  const merged = P.projectView({ root: mergedRoot, query: { view: "themes" } });
+  const mergedRow = merged.rows.find((row) => row.id === "theme:theme-merged");
+  if (!mergedRow) problems.push("the merged theme is not in the projection");
+  else {
+    if (mergedRow.identityState !== "anchored") problems.push(`the merged theme read ${mergedRow.identityState}, expected anchored`);
+    const mergedEdges = mergedRow.lineage.filter((edge) => edge.kind === "merged_into");
+    if (mergedEdges.length !== 2) problems.push(`the merged theme carries ${mergedEdges.length} merged_into lineage edge(s), expected 2`);
+    for (const edge of mergedEdges) {
+      if (edge.to !== mergedRow.identityId) problems.push(`lineage edge ${edge.from}->${edge.to} does not point at the projected identity ${mergedRow.identityId}`);
+      if (!Array.isArray(edge.evidenceRefs) || edge.evidenceRefs.length === 0) problems.push(`lineage edge ${edge.from}->${edge.to} cites no evidence`);
+    }
+  }
+
+  return problems.length === 0
+    ? pass(`no ledger ⇒ identity not-evaluated + named; with ledger anchored=${withLedger.rows.filter((r) => r.identityState === "anchored").length} proposed=${withLedger.rows.filter((r) => r.identityState === "proposed").length}; merge ⇒ ${merged.rows.find((r) => r.id === "theme:theme-merged")?.lineage.length ?? 0} lineage edge(s)`)
+    : fail(problems.join("; "));
+}
+
+function armResiduals() {
+  const problems = [];
+  // (1) No decision source: the residual's OWN closure is projected, the subject decision is not.
+  const fixture = buildProjectionFixtureStore({ label: "residuals" });
+  const noDecisions = P.projectView({ root: fixture.root, query: { view: "residuals" } });
+  if (noDecisions.rows.length === 0) problems.push("no residual row came out of the claim fixture");
+  for (const row of noDecisions.rows) {
+    if (row.decision.kind !== "not-evaluated") problems.push(`residual ${row.id} produced decision ${row.decision.kind} without a decision source`);
+    if (!(row.closure === "open" || row.closure === "closed" || row.closure === "unknown")) problems.push(`residual ${row.id} closure=${row.closure}`);
+  }
+  if (noDecisions.readings.decisionSource !== "not-supplied") problems.push("the readings do not say the decision source was not supplied");
+  if (!(P.PROJECTION_VIEWS || []).includes(noDecisions.view)) problems.push(`unknown view ${noDecisions.view}`);
+  for (const row of noDecisions.rows) {
+    if (!(C.RESIDUAL_STATES || []).includes(row.state) && row.state !== "unknown") problems.push(`residual ${row.id} carries state ${row.state}, which is neither a residual state nor unknown`);
+    const expectedClosure = C.residualClosureOf(row.state);
+    if (row.closure !== expectedClosure) problems.push(`residual ${row.id} closure=${row.closure} disagrees with residualClosureOf(${row.state})=${expectedClosure}`);
+  }
+
+  // (2) CONFLICT: done + an open residual with an asserted edge.
+  const conflict = P.projectView({
+    root: fixture.root,
+    query: { view: "residuals" },
+    decisions: { taskStatuses: [{ subjectId: "goal:AC-1092", taskId: "PEC-008", status: "done", readFrom: "fixture://board" }], acceptances: [], adverseSignals: [] },
+  });
+  const conflicted = conflict.rows.filter((row) => row.decision.kind === "conflict");
+  if (conflicted.length === 0) problems.push("done + an open residual did NOT read as a conflict");
+  else if (conflicted[0].decision.assessmentState !== "done_with_open_evidence") problems.push(`the conflict carries assessmentState=${conflicted[0].decision.assessmentState}`);
+
+  // (3) ACCEPTED: a CLOSED residual (with its subject SUPPLIED) + a valid acceptance reads accepted.
+  //     And the same closed residual WITHOUT a decision source stays not-evaluated — closed ≠ accepted.
+  const closed = closedResidualStore({ label: "residuals-closed" });
+  const notAccepted = P.projectView({ root: closed.root, query: { view: "residuals" } });
+  const closedRow = notAccepted.rows.find((row) => row.id === "residual:r-closed");
+  if (!closedRow) problems.push("the closed residual is missing");
+  else {
+    if (closedRow.closure !== "closed") problems.push(`residual:r-closed closure=${closedRow.closure}, expected closed`);
+    if (closedRow.decision.kind !== "not-evaluated") problems.push(`a CLOSED residual read decision=${closedRow.decision.kind} with no decision source — closed must not mean accepted`);
+  }
+  const accepted = P.projectView({
+    root: closed.root,
+    query: { view: "residuals" },
+    decisions: {
+      subjectOfResidual: { "residual:r-closed": "goal:AC-1092" },
+      taskStatuses: [{ subjectId: "goal:AC-1092", taskId: "PEC-008", status: "done", readFrom: "fixture://board" }],
+      acceptances: [{ decisionId: "DEC-1", acceptedBy: "operator", acceptedAt: "2026-12-28T00:00:00.000Z", evidenceRefs: [closed.ref] }],
+      adverseSignals: [],
+    },
+  });
+  const acceptedRow = accepted.rows.find((row) => row.id === "residual:r-closed");
+  if (!acceptedRow) problems.push("the closed residual vanished when decisions were supplied");
+  else if (acceptedRow.decision.kind !== "accepted") problems.push(`closed + acceptance + done → decision=${acceptedRow.decision.kind} (${acceptedRow.decision.reason})`);
+  if (accepted.readings.decisionCounts.accepted !== 1) problems.push(`decisionCounts.accepted=${accepted.readings.decisionCounts.accepted}, expected 1`);
+
+  // (4) An UNREADABLE closure word is its own bucket — never open, never closed.
+  const unreadableFixture = unreadableResidualStore({ label: "residuals-unreadable" });
+  const unreadableView = P.projectView({
+    root: unreadableFixture.root,
+    query: { view: "residuals" },
+    decisions: { taskStatuses: [], acceptances: [], adverseSignals: [] },
+  });
+  const unreadable = unreadableView.rows.find((row) => row.id === "residual:r-unreadable");
+  if (!unreadable) problems.push("the unreadable residual is missing");
+  else {
+    if (unreadable.closure !== "unknown") problems.push(`an unreadable residual closure=${unreadable.closure}, expected unknown`);
+    if (unreadable.state !== "unknown") problems.push(`an unreadable residual state=${unreadable.state}, expected unknown`);
+  }
+  if (!unreadableView.unknown.items.some((item) => item.aspect === "residual:state" && item.affectedNodeIds.includes("residual:r-unreadable"))) problems.push("the unreadable closure word was not named in the unknown ledger");
+
+  // (5) A residual with no subject relation and no supplied mapping is not assessed.
+  const subjectless = P.projectView({
+    root: unreadableFixture.root,
+    query: { view: "residuals" },
+    decisions: { taskStatuses: [], acceptances: [], adverseSignals: [] },
+  });
+  const subjectlessRow = subjectless.rows.find((row) => row.id === "residual:r-unreadable");
+  if (subjectlessRow && subjectlessRow.decision.kind !== "not-evaluated") problems.push(`a subjectless residual read decision=${subjectlessRow.decision.kind}`);
+  if (subjectlessRow && !/no relation links/.test(subjectlessRow.decision.reason)) problems.push("the subjectless residual's reason does not say no relation links it");
+
+  return problems.length === 0
+    ? pass(`no-decision ⇒ not-evaluated; done+open ⇒ conflict(${conflicted.length}); closed alone ⇒ not-evaluated; closed+acceptance ⇒ accepted; unreadable ⇒ unknown bucket + named; subjectless ⇒ not-evaluated`)
+    : fail(problems.join("; "));
+}
+
+// ── ARMS: read-only / serve contract ───────────────────────────────────────────────────────
+
+function armReadOnly() {
+  const problems = [];
+  const fixture = buildProjectionFixtureStore({ label: "read-only" });
+  writeIdentityLedger(fixture.root, S.readGraphStore(fixture.root).store);
+  const storeFile = S.storeFileFor(fixture.root);
+  const ledgerFile = T.themeIdentityFileFor(fixture.root);
+  const storeBefore = fs.readFileSync(storeFile);
+  const ledgerBefore = fs.readFileSync(ledgerFile);
+  let first;
+  let second;
+  try {
+    first = P.projectAll({ root: fixture.root, query: {} });
+    second = P.projectAll({ root: fixture.root, query: {} });
+  } catch (err) {
+    return fail(`projecting threw: ${(err && err.message) || err}`);
+  }
+  if (!fs.readFileSync(storeFile).equals(storeBefore)) problems.push("the store file changed during projection — the projection WRITES");
+  if (!fs.readFileSync(ledgerFile).equals(ledgerBefore)) problems.push("the theme-identity ledger changed during projection");
+  for (const view of P.PROJECTION_VIEWS) {
+    if (JSON.stringify(first[view]) !== JSON.stringify(second[view])) problems.push(`${view} is not deterministic: two runs differ`);
+    if (first[view].authority.writes.length !== 0) problems.push(`${view} declares a write surface`);
+    if (first[view].authority.reusesReportDisplayWindow !== false) problems.push(`${view} declares display-window reuse`);
+  }
+  // No new file is created anywhere under the workspace root, either.
+  const before = new Set(fs.readdirSync(path.join(fixture.root, ".quay", "semantic-graph")));
+  P.projectAll({ root: fixture.root, query: {} });
+  const after = new Set(fs.readdirSync(path.join(fixture.root, ".quay", "semantic-graph")));
+  const created = [...after].filter((name) => !before.has(name));
+  if (created.length > 0) problems.push(`projection created file(s) under .quay/semantic-graph: ${created.join(",")}`);
+  return problems.length === 0
+    ? pass(`store+ledger bytes unchanged; four views byte-identical across two runs; authority.writes=0; no file created`)
+    : fail(problems.join("; "));
+}
+
+async function armServeReader() {
+  const problems = [];
+  const ui = await import("../../packages/quay/src/serve/report-ui.ts");
+  const routes = await import("../../packages/quay/src/serve/report-routes.ts");
+  // (1) The EXISTING presentation surface is intact.
+  const existingExports = [
+    "buildReportView",
+    "buildPreviewView",
+    "parseDisplayWindow",
+    "resolveCitation",
+    "unavailableReportView",
+    "freshnessForReport",
+    "uiPhaseOf",
+    "isActiveUiPhase",
+    "citationHref",
+    "renderReportsListPage",
+    "renderReportDetailPage",
+    "renderReportPreviewPage",
+    "renderCitationPage",
+  ];
+  for (const symbol of existingExports) if (typeof ui[symbol] !== "function") problems.push(`report-ui no longer exports ${symbol}`);
+  if (typeof routes.handleReportRoutes !== "function") problems.push("report-routes no longer exports handleReportRoutes");
+  // The report display window still declares its own time basis (GOAL-920 is untouched).
+  const window = ui.parseDisplayWindow(new URLSearchParams(""), 0);
+  if (window.timeBasis !== "report.frozenAt") problems.push(`parseDisplayWindow timeBasis=${window.timeBasis}, expected "report.frozenAt"`);
+  // (2) Every pre-existing route literal is still dispatched, and the projection routes are ADDED.
+  const routeSource = fs.readFileSync(path.join(REPO_ROOT, REPORT_ROUTES_REL), "utf8");
+  const existingPaths = ["/reports/run", "/reports/api/run", "/reports/cancel", "/reports/api/cancel", "/reports/api/runs", "/reports/api/status", "/reports/api/show", "/reports/api/latest", "/reports/api/validate", "/reports/api/view", "/reports/api/preview", "/reports/api/previews", "/reports/api/citation"];
+  for (const routePath of existingPaths) if (!routeSource.includes(`"${routePath}"`)) problems.push(`report-routes no longer dispatches ${routePath}`);
+  for (const added of ["/reports/api/projection", "/reports/graph-projection"]) if (!routeSource.includes(`"${added}"`)) problems.push(`the projection route ${added} is not dispatched`);
+  // The reader direction: report-ui imports the projection; the projection never imports either.
+  const uiSource = fs.readFileSync(path.join(REPO_ROOT, REPORT_UI_REL), "utf8");
+  if (!/from\s+"\.\.\/semantic\/graph-projection\.ts"/.test(uiSource)) problems.push("report-ui does not read the projection API");
+  // (3) BEHAVIOUR: the new route answers from the SAME projectView over the served workspace.
+  const fixture = buildProjectionFixtureStore({ label: "serve" });
+  writeIdentityLedger(fixture.root, S.readGraphStore(fixture.root).store);
+  const makeRes = () => {
+    const res = {
+      statusCode: null,
+      headers: null,
+      body: "",
+      writeHead(status, headers) {
+        this.statusCode = status;
+        this.headers = headers;
+      },
+      end(body) {
+        this.body = String(body ?? "");
+      },
+    };
+    return res;
+  };
+  const cfg = { workspaceRoot: fixture.root, lang: "en", identity: null };
+  const jsonRes = makeRes();
+  const handled = await routes.handleReportRoutes({ method: "GET", headers: { accept: "application/json" } }, jsonRes, new URL("http://localhost/reports/api/projection?view=relations"), null, null, cfg);
+  if (handled !== true) problems.push("the projection API route was not handled");
+  if (jsonRes.statusCode !== 200) problems.push(`the projection API route answered ${jsonRes.statusCode}`);
+  let document = null;
+  try {
+    document = JSON.parse(jsonRes.body);
+  } catch {
+    problems.push("the projection API route did not answer JSON");
+  }
+  if (document) {
+    const direct = P.projectView({ root: fixture.root, query: { view: "relations" } });
+    if (document.schema !== P.GRAPH_PROJECTION_SCHEMA_VERSION) problems.push(`the route answered schema ${document.schema}`);
+    if (document.view !== "relations") problems.push(`the route answered view ${document.view}`);
+    if (document.page.total !== direct.page.total) problems.push(`the route answered ${document.page.total} row(s), the API ${direct.page.total}`);
+    if (!carriesProjectionMetadata(document)) problems.push("the route's document fails the metadata predicate");
+  }
+  const htmlRes = makeRes();
+  await routes.handleReportRoutes({ method: "GET", headers: {} }, htmlRes, new URL("http://localhost/reports/graph-projection?view=themes"), null, null, cfg);
+  if (htmlRes.statusCode !== 200) problems.push(`the projection page answered ${htmlRes.statusCode}`);
+  for (const marker of ["data-graph-projection", 'data-projection-view="themes"', "data-relation-state", "data-coverage-state"]) {
+    if (!htmlRes.body.includes(marker)) problems.push(`the projection page omits ${marker}`);
+  }
+  // A refused query is a 400 that still says WHY (not a 404 "nothing there").
+  const refusedRes = makeRes();
+  await routes.handleReportRoutes({ method: "GET", headers: {} }, refusedRes, new URL("http://localhost/reports/api/projection?view=graph"), null, null, cfg);
+  if (refusedRes.statusCode !== 400) problems.push(`a refused projection answered ${refusedRes.statusCode}, expected 400`);
+  try {
+    const refusedDoc = JSON.parse(refusedRes.body);
+    if (refusedDoc.code !== "PROJECTION_VIEW_UNKNOWN") problems.push(`the refused body carries code ${refusedDoc.code}`);
+  } catch {
+    problems.push("the refused projection body is not JSON");
+  }
+  return problems.length === 0
+    ? pass(`report-ui exports intact (${existingExports.length}); parseDisplayWindow still report.frozenAt; ${existingPaths.length} existing routes still dispatched; /reports/api/projection answered ${document ? document.page.total : "?"} relation row(s) from projectView; HTML page markers present; refused ⇒ 400 + code`)
+    : fail(problems.join("; "));
+}
+
+function armDoc() {
+  const source = fs.readFileSync(path.join(REPO_ROOT, PROJECTION_REL), "utf8");
+  const predicate = (text) => {
+    const header = String(text).split(/\r?\n(?:import|export)\s/)[0].replace(/\s+/g, " ");
+    const missing = [];
+    if (!header.includes(P.GRAPH_PROJECTION_SCHEMA_VERSION)) missing.push("the schema version");
+    for (const view of ["timeline", "themes", "relations", "residuals"]) if (!new RegExp(`(^|[^a-z])${view}([^a-z]|$)`).test(header)) missing.push(`view "${view}"`);
+    if (!/\bCLI\b/.test(header)) missing.push("the CLI entry");
+    if (!/--view/.test(header)) missing.push("the CLI --view flag");
+    if (!/report\.frozenAt/.test(header)) missing.push("the report-display-window rule (report.frozenAt)");
+    if (!/PROJECTION_CURSOR_STALE/.test(header)) missing.push("the stale-cursor rule");
+    if (!/[Nn]o external graph database|NO NEW STORAGE/.test(header)) missing.push("the no-new-storage rule");
+    if (!/never writes|writes/i.test(header)) missing.push("the read-only rule");
+    return missing;
+  };
+  const missing = predicate(source);
+  if (missing.length > 0) return fail(`the module header does not document ${missing.join(", ")}`);
+  // BITE: remove the frozenAt mention and the same predicate must go red.
+  const stripped = source.replace(/report\.frozenAt/g, "the report window (name removed)");
+  if (predicate(stripped).length === 0) return fail("the doc predicate passed a header with the report.frozenAt rule removed — it is not load-bearing");
+  return pass(`header documents version, four views, CLI entry (--view), report.frozenAt rule, stale-cursor rule, no-new-storage and read-only; predicate bites when the frozenAt rule is removed`);
+}
+
+function armSelfBite() {
+  const problems = [];
+  const fixture = buildProjectionFixtureStore({ label: "self-bite" });
+  writeIdentityLedger(fixture.root, S.readGraphStore(fixture.root).store);
+  const views = P.projectAll({ root: fixture.root, query: {} });
+  // The unmutated inputs must pass, or "it bit" means nothing.
+  if (!carriesProjectionMetadata(views.timeline)) problems.push("the healthy timeline failed the metadata predicate");
+  if (!relationReadingIsHonest(views.relations)) problems.push("the healthy relations view failed the honesty predicate");
+  if (idsAgreeAcrossViews(views) !== true) problems.push("the healthy views failed the identity predicate");
+
+  // 1. dropping relationCount
+  const noCount = JSON.parse(JSON.stringify(views.timeline));
+  delete noCount.relationCount;
+  if (carriesProjectionMetadata(noCount)) problems.push("mutation 1: a result without relationCount still passed");
+  // 2. a boolean relation state
+  const booleanState = JSON.parse(JSON.stringify(views.timeline));
+  booleanState.relations = { state: false, relations: [], reason: null };
+  if (carriesProjectionMetadata(booleanState)) problems.push("mutation 2: a boolean relation state still passed");
+  // 3. a count that disagrees with the relations it lists
+  const miscounted = JSON.parse(JSON.stringify(views.relations));
+  miscounted.relationCount = miscounted.relationCount + 1;
+  if (relationReadingIsHonest(miscounted)) problems.push("mutation 3: a relation count that disagrees with its list still passed");
+  // 4. a view-local id
+  const localId = JSON.parse(JSON.stringify(views));
+  localId.residuals.rows[0].id = "residual#0";
+  if (idsAgreeAcrossViews(localId) === true) problems.push("mutation 4: a view-local residual id still passed the identity predicate");
+  // 5. claiming the report display window is reused
+  const windowReuse = JSON.parse(JSON.stringify(views.timeline));
+  windowReuse.timeBasis.reportDisplayWindow = true;
+  if (carriesProjectionMetadata(windowReuse)) problems.push("mutation 5: reportDisplayWindow=true still passed the metadata predicate");
+
+  return problems.length === 0
+    ? pass("five mutations all bit; the unmutated metadata/relation/identity predicates stayed green")
+    : fail(`negative-control-arm-not-biting: ${problems.join("; ")}`);
+}
+
+// ── ARMS: live sample ──────────────────────────────────────────────────────────────────────
+
+function armLiveSample() {
+  const problems = [];
+  const root = tempRootFor("live");
+  const store = createStoreAt(root, "workspace:live-sample");
+  let taskCount = 0;
+  for (const taskId of REAL_TASK_IDS) {
+    const rel = `tasks/${taskId}.md`;
+    const file = path.join(REPO_ROOT, rel);
+    if (!fs.existsSync(file)) continue;
+    const text = fs.readFileSync(file, "utf8");
+    ingestOrThrow(store, {
+      sourceKey: `task-file:${taskId}`,
+      fingerprint: S.fingerprintOfText(text),
+      slice: S.sliceFromTaskFile({ text, taskId, filePath: rel }),
+      at: "2026-12-28T00:00:01.000Z",
+    });
+    taskCount += 1;
+  }
+  if (taskCount < 5) return notEvaluated(`only ${taskCount} real task file(s) present in this checkout — no real slice to project`, true);
+
+  // The real plantuml-js report, when this host has the checkout: it is the only REAL carrier with
+  // per-item event times, so the timeline arm is not vacuous. Absent ⇒ a recorded unknown, not a fail.
+  let reportIngested = false;
+  let realOpenItems = 0;
+  if (fs.existsSync(DEFAULT_PLANTUML_REPORT)) {
+    try {
+      const report = JSON.parse(fs.readFileSync(DEFAULT_PLANTUML_REPORT, "utf8"));
+      realOpenItems = Array.isArray(report.openItems) ? report.openItems.length : 0;
+      const layer = C.sliceFromReportClaimLayer({ report, reportRunId: PLANTUML_RUN_ID });
+      ingestOrThrow(store, { sourceKey: layer.ledger.sourceKey, fingerprint: S.fingerprintOfText(JSON.stringify(report)), slice: layer.slice, at: "2026-12-28T00:00:02.000Z" });
+      reportIngested = true;
+    } catch (err) {
+      problems.push(`the real report exists but could not be ingested: ${(err && err.message) || err}`);
+    }
+  }
+  S.writeGraphStore(root, store, "2026-12-28T00:00:03.000Z");
+
+  const views = P.projectAll({ root, query: {} });
+  for (const view of P.PROJECTION_VIEWS) {
+    if (views[view].state !== "ok") problems.push(`${view} → ${views[view].state}: ${views[view].reason ?? ""}`);
+    if (!carriesProjectionMetadata(views[view])) problems.push(`${view} fails the metadata predicate on the real slice`);
+  }
+  if (views.timeline.rows.length + views.timeline.unknown.items.length === 0) problems.push("the real slice produced no timeline row and no unknown item");
+  const timelineIds = new Set([...views.timeline.rows.map((row) => row.id), ...views.timeline.unknown.items.flatMap((item) => item.affectedNodeIds)]);
+  for (const taskId of REAL_TASK_IDS) {
+    if (!timelineIds.has(`task:${taskId}`)) problems.push(`real task node task:${taskId} is missing from the timeline/unknown ledger`);
+  }
+  // A real task file carries no event instant by design (PEC-003): the timeline must NAME that,
+  // not invent a date. This is the AC3 behaviour observed on REAL data.
+  const undatedTaskItems = views.timeline.unknown.items.filter((item) => item.aspect === "node:event-time" && item.affectedNodeIds.some((id) => id.startsWith("task:")));
+  if (undatedTaskItems.length === 0) problems.push("the real task nodes were not named as event-time unknown");
+  if (!views.relations.rows.every((row) => row.evidenceRefs.length > 0)) problems.push("a real relation row carries no evidenceRef");
+  if (reportIngested) {
+    if (views.residuals.rows.length === 0) problems.push("the real report produced no residual row");
+    if (realOpenItems > 0 && views.residuals.readings.closureCounts.open === 0) problems.push(`the real report's ${realOpenItems} open item(s) did not read as open residuals`);
+    if (views.timeline.rows.length === 0) problems.push("the real report produced no dated timeline row");
+  }
+  return problems.length === 0
+    ? pass(
+        `real tasks=${taskCount} report=${reportIngested ? PLANTUML_RUN_ID : "absent(non-blocking)"} openItems=${realOpenItems} · timeline rows=${views.timeline.rows.length} unknown=${views.timeline.unknown.count} · themes=${views.themes.rows.length} · relations=${views.relations.rows.length} (reading=${views.relations.relations.state}) · residuals=${views.residuals.rows.length} open=${views.residuals.readings.closureCounts.open} · coverage=${views.timeline.coverage.state} included=${views.timeline.coverage.includedSources.length}`,
+      )
+    : fail(problems.join("; "));
+}
+
+// ── SEGMENTS ───────────────────────────────────────────────────────────────────────────────
+
+const SEGMENTS = [
+  {
+    id: "pec-008",
+    task: "PEC-008",
+    module: PROJECTION_REL,
+    arms: async () => [
+      arm("pec-008:surface", armSurface),
+      arm("pec-008:no-redeclaration", armNoRedeclaration),
+      arm("pec-008:four-views", armFourViews),
+      arm("pec-008:identity", armIdentity),
+      arm("pec-008:metadata", armMetadata),
+      arm("pec-008:empty-relations", armEmptyRelations),
+      arm("pec-008:pagination", armPagination),
+      arm("pec-008:refusals", armRefusals),
+      arm("pec-008:time-basis", armTimeBasis),
+      arm("pec-008:themes-identity", armThemesIdentity),
+      arm("pec-008:residuals", armResiduals),
+      arm("pec-008:read-only", armReadOnly),
+      await asyncArm("pec-008:serve-reader", armServeReader),
+      arm("pec-008:doc", armDoc),
+      arm("pec-008:self-bite", armSelfBite),
+      arm("pec-008:live-sample", armLiveSample),
+    ],
+  },
+  {
+    id: "pec-009",
+    task: "PEC-009",
+    // PEC-009 has not registered arms: `run()` reports not-evaluated with blocking:false, so this
+    // segment says 「not looked」 instead of borrowing PEC-008's verdict.
+    module: "docs/analysis/pec-009-scale-bench.json",
+  },
+];
+
+// ── RUNNER ─────────────────────────────────────────────────────────────────────────────────
+
+async function run(segments) {
+  const results = [];
+  for (const segment of segments) {
+    const modulePath = path.join(REPO_ROOT, segment.module);
+    const moduleExists = fs.existsSync(modulePath);
+    if (!segment.arms) {
+      results.push({
+        segment: segment.id,
+        task: segment.task,
+        arms: [
+          {
+            name: `${segment.id}:segment`,
+            state: STATE.NOT_EVALUATED,
+            blocking: false,
+            ms: 0,
+            detail: moduleExists
+              ? `${segment.module} exists but ${segment.task} has not registered its arms in this script — register them here (this is the segment's extension point)`
+              : `${segment.module} not landed yet (${segment.task} is not done) — nothing to evaluate`,
+          },
+        ],
+      });
+      continue;
+    }
+    if (!moduleExists) {
+      results.push({
+        segment: segment.id,
+        task: segment.task,
+        arms: [{ name: `${segment.id}:segment`, state: STATE.FAIL, blocking: true, ms: 0, detail: `${segment.module} is missing but ${segment.task} registers arms against it` }],
+      });
+      continue;
+    }
+    results.push({ segment: segment.id, task: segment.task, arms: await segment.arms() });
+  }
+  return results;
+}
+
+function summarize(results) {
+  const arms = results.flatMap((result) => result.arms);
+  const failed = arms.filter((entry) => entry.state === STATE.FAIL);
+  const notEvaluated = arms.filter((entry) => entry.state === STATE.NOT_EVALUATED);
+  const blockingNotEvaluated = notEvaluated.filter((entry) => entry.blocking !== false);
+  const passed = arms.filter((entry) => entry.state === STATE.PASS);
+  let exitCode = 0;
+  let verdict = "pass";
+  if (failed.length > 0) {
+    exitCode = 1;
+    verdict = "fail";
+  } else if (blockingNotEvaluated.length > 0) {
+    exitCode = 3;
+    verdict = "not-evaluated";
+  }
+  return { arms, failed, passed, notEvaluated, blockingNotEvaluated, exitCode, verdict };
+}
+
+function render(results) {
+  const lines = [`pec-008..009 projection/scale · repo=${REPO_ROOT}`];
+  for (const result of results) {
+    lines.push(`  segment ${result.segment} (${result.task})`);
+    for (const entry of result.arms) lines.push(`    [${entry.state}] ${entry.name} — ${entry.detail} (${entry.ms}ms)`);
+  }
+  const summary = summarize(results);
+  lines.push(`summary: arms=${summary.arms.length} pass=${summary.passed.length} fail=${summary.failed.length} not-evaluated=${summary.notEvaluated.length} (blocking=${summary.blockingNotEvaluated.length})`);
+  lines.push(`verdict: ${summary.verdict} (exit ${summary.exitCode})`);
+  return { text: lines.join("\n"), summary };
+}
+
+function parseArgs(argv) {
+  const options = { check: false, segment: null, json: false };
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === "--check") options.check = true;
+    else if (arg === "--json") options.json = true;
+    else if (arg === "--segment") options.segment = argv[(i += 1)] ?? null;
+    else if (arg.startsWith("--segment=")) options.segment = arg.slice("--segment=".length);
+    else throw new Error(`unknown argument ${JSON.stringify(arg)}`);
+  }
+  return options;
+}
+
+async function main(argv) {
+  let options;
+  try {
+    options = parseArgs(argv);
+  } catch (err) {
+    process.stderr.write(`${(err && err.message) || err}\n`);
+    process.exit(2);
+  }
+  if (!options.check) {
+    process.stderr.write("nothing to do — pass --check (and optionally --segment <id>)\n");
+    process.exit(2);
+  }
+  const selected = options.segment ? SEGMENTS.filter((segment) => segment.id === options.segment) : SEGMENTS;
+  if (selected.length === 0) {
+    process.stderr.write(`unknown segment ${JSON.stringify(options.segment)} — known: ${SEGMENTS.map((s) => s.id).join(", ")}\n`);
+    process.exit(2);
+  }
+  try {
+    const results = await run(selected);
+    const { text, summary } = render(results);
+    process.stdout.write(text + "\n");
+    if (options.json) process.stdout.write(JSON.stringify(summary, null, 2) + "\n");
+    process.exit(summary.exitCode);
+  } catch (err) {
+    process.stderr.write(`checker crashed: ${(err && err.stack) || err}\n`);
+    process.exit(1);
+  } finally {
+    cleanupProjectionFixtures();
+  }
+}
+
+const invokedDirectly = process.argv[1] !== undefined && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+if (invokedDirectly) main(process.argv.slice(2));
