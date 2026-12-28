@@ -10,10 +10,12 @@
 //
 // ── THE SEGMENTS ────────────────────────────────────────────────────────────────────────────────
 //   pec-011  the agent context pack (`packages/quay/src/semantic/graph/agent-context.ts`).
-//   pec-012  residual → decision proposal (`packages/quay/src/semantic/decision-proposal.ts`).
-//            Registered with `arms: null` by PEC-011 on purpose: the runner then reports
-//            `not-evaluated` whether the module is absent or present-but-armless, so the sibling
-//            task's AC cannot be satisfied by this script's existence.
+//   pec-012  residual → decision proposal (`packages/quay/src/semantic/graph/decision-proposal.ts`).
+//            Registered armless by PEC-011 on purpose — until PEC-012 lands, the runner reports the
+//            segment `not-evaluated` whether the module is absent or present-but-armless, so the
+//            sibling task's AC cannot be satisfied by this script's existence. PEC-012 registers its
+//            own arms below, and the honesty arm moves with them (its premise — "the sibling has no
+//            arms" — is exactly what PEC-012's landing falsifies).
 //
 // ── EXIT CODES (stated, because "not evaluated" must not look like "passed") ───────────────────
 //   0  every blocking arm passed
@@ -48,8 +50,35 @@
 //                             (comments and string bodies stripped), zero import specifiers.
 //   live-sample          DoD2 a REAL Quay task slice (and the real plantuml-js report when this host
 //                             has it) ingested and read back, with the readings printed.
-//   segment-honesty      —    PEC-012 is registered armless and evaluates `not-evaluated`; the
-//                             pec-011 segment alone exits 0.
+//   segment-honesty      —    a segment with arms must have its module on disk; an armless segment
+//                             reports `not-evaluated`; the runner maps pass/not-evaluated/fail to
+//                             0/3/1. (Registered on pec-012 since it landed: its old premise was
+//                             "pec-012 has no arms", which its own arms falsify.)
+//
+// ── THE pec-012 ARMS (each names the AC/DoD clause it mechanizes) ──────────────────────────────
+//   surface              AC2  the module's vocabularies ARE the claim layer's (re-derived), the
+//                             proposal store's authority is literally false, describe() agrees.
+//   draft                AC2  open residuals draft; closed and unknown-closure ones are SKIPPED with
+//                             distinct reasons; a draft carries its source residual, re-read
+//                             evidence, priority + basis, risks and unknowns; two drafts are
+//                             byte-identical and the tasks/goals trees are untouched.
+//   confirmation         AC3  operator / decidedAt / reason / action each have their OWN refusal
+//                             code when missing; a short reason is refused; a complete record
+//                             confirms; the caller's store object is not mutated.
+//   state-machine        AC2  draft → confirmed|rejected only; terminated proposals never re-open;
+//                             execution requests exist only for confirmed proposals.
+//   no-auto-write        AC2+AC4 position-based scan of the module: no task/goal ABI call site, the
+//                             single write is the proposal store (path derived, never supplied), no
+//                             subprocess; and a confirmed proposal still creates no task/goal file.
+//   feedback-no-close    AC4  every execution event writes the residual back to `task-proposed` and
+//                             leaves it OPEN; `task-completed` only marks a closure candidate; a
+//                             caller asking to close is refused, and a doctored closed writeback is
+//                             refused by the store validator.
+//   live-sample          DoD2 a REAL report's residuals → drafts, with the task/goal counts of the
+//                             real checkout measured before and after (the negative arm).
+//   doc-consistency      DoD3 the doc's facts block equals the module's; every error code and every
+//                             boundary statement is named; no unknown PROPOSAL_* token appears.
+//   segment-honesty      —    see above.
 //
 // ── CLI ────────────────────────────────────────────────────────────────────────────────────────
 //   node scripts/analysis/pec-011-012-agent-decision.mjs --check [--segment pec-011] [--json]
@@ -57,7 +86,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import * as A from "../../packages/quay/src/semantic/graph/agent-context.ts";
 import * as S from "../../packages/quay/src/semantic/graph/graph-store.ts";
@@ -74,7 +103,17 @@ export const REPO_ROOT = path.resolve(HERE, "..", "..");
 export const STATE = Object.freeze({ PASS: "pass", FAIL: "fail", NOT_EVALUATED: "not-evaluated" });
 
 const CONTEXT_REL = "packages/quay/src/semantic/graph/agent-context.ts";
-const DECISION_REL = "packages/quay/src/semantic/decision-proposal.ts";
+// The REAL path, not the Plan's sketch: `semantic/decision-proposal.ts` would import `graph/*` and
+// close a `semantic ↔ semantic/graph` directory SCC (same fact as PEC-010/011 — see the module's
+// header and `packages/quay/test/directory-cycle.test.mjs` arm 1).
+const DECISION_REL = "packages/quay/src/semantic/graph/decision-proposal.ts";
+const DECISION_DOC_REL = "docs/references/pec-decision-proposal.md";
+// The PEC-012 module is imported DYNAMICALLY: while it is unlanded this script must still run and
+// report the segment `not-evaluated` rather than dying on a static import (硬规则 3b — "the module
+// is absent" is a reading, not a crash).
+export const D = await import(pathToFileURL(path.join(REPO_ROOT, DECISION_REL)).href)
+  .then((module) => module)
+  .catch(() => null);
 const DOC_REL = "docs/references/pec-agent-context.md";
 const AT = "2026-12-28T00:00:00.000Z";
 const PLANTUML_ROOT = process.env.PLANTUML_JS_ROOT || "/home/yale/work/plantuml-js";
@@ -251,6 +290,69 @@ export function standardWorkspace(label) {
   addTheme(ws, { themeId: "theme-alpha", title: "Alpha theme", linkedTaskIds: ["T-ALPHA"] });
   persist(ws);
   return ws;
+}
+
+/**
+ * Ingest ONE residual node — the shape a claim-layer adapter produces (PEC-006's
+ * `residualCandidateOf`): a `residual:` node, `attrs.status` in the closure vocabulary (or a word
+ * outside it, for the unknown-closure arm), and its own evidence refs.
+ */
+export function addResidual(ws, input) {
+  const refs = input.evidenceRefs ?? [];
+  const outcome = S.ingestSlice(ws.store, {
+    sourceKey: `residual-source:${input.residualId}`,
+    sourceFingerprint: S.fingerprintOfText(`residual-source:${input.residualId}`),
+    slice: {
+      nodes: [
+        {
+          id: `residual:${input.residualId}`,
+          kind: "residual",
+          label: input.description,
+          attrs: {
+            description: input.description,
+            status: input.status ?? "candidate",
+            ...(input.category === undefined ? {} : { category: input.category }),
+          },
+          evidenceRefs: refs,
+          temporal: { at: AT, datePrecision: "millisecond", timeSource: "declared", reason: null },
+        },
+      ],
+      relations: [],
+      incomplete: [],
+    },
+    at: AT,
+  });
+  if (outcome.state !== "applied") throw new Error(`residual ingest answered ${outcome.state}: ${outcome.reason}`);
+  return `residual:${input.residualId}`;
+}
+
+/** A citation this checker can re-read: a real file under the workspace, hashed now. */
+export function fileEvidenceRef(ws, relPath, text) {
+  const absolute = path.join(ws.root, relPath);
+  fs.mkdirSync(path.dirname(absolute), { recursive: true });
+  fs.writeFileSync(absolute, text);
+  return { kind: "file", path: relPath, excerptHash: S.fingerprintOfText(text), locator: `file:${relPath}` };
+}
+
+/** SHA-256 of a directory tree (relative paths + bytes), for the "nothing was written" arms. */
+export function treeDigest(root, relDir) {
+  const dir = path.join(root, relDir);
+  const rows = [];
+  const visit = (current) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+      const absolute = path.join(current, entry.name);
+      if (entry.isDirectory()) visit(absolute);
+      else if (entry.isFile()) rows.push(`${path.relative(root, absolute)}:${S.fingerprintOfText(fs.readFileSync(absolute, "utf8"))}`);
+    }
+  };
+  visit(dir);
+  return { files: rows.length, digest: S.fingerprintOfText(rows.join("\n")) };
 }
 
 // ── ARMS: pec-011 ─────────────────────────────────────────────────────────────────────────────
@@ -863,20 +965,501 @@ function addTaskGoals(ws, taskId, text) {
   if (outcome.state !== "applied") throw new Error(`goal-link ingest for ${taskId} answered ${outcome.state}: ${outcome.reason}`);
 }
 
+// ── ARMS: pec-012 ─────────────────────────────────────────────────────────────────────────────
+//
+// FIXTURE (shared by the arms and by `plugin/test/pec-decision-proposal.test.mjs`): one workspace
+// with an OPEN residual that cites a real carrier, an OPEN residual with no carrier at all, a
+// CLOSED one and one whose closure word is outside the vocabulary. Each of the four takes a
+// different branch in `draftProposals()`, so a change that collapses two branches shows up here.
+
+function residualWorkspace(label) {
+  const ws = makeWorkspace(label);
+  addTask(ws, { taskId: "T-RS", acLines: ["the residual source task"] });
+  const openRef = fileEvidenceRef(ws, "evidence/report.md", "the report says the coverage gap is still open\n");
+  addResidual(ws, { residualId: "R-OPEN", description: "the coverage gap is still open", status: "candidate", category: "coverage", evidenceRefs: [openRef] });
+  addResidual(ws, { residualId: "R-BARE", description: "a gap asserted with no carrier", status: "candidate" });
+  addResidual(ws, { residualId: "R-CLOSED", description: "a gap already closed", status: "closed", evidenceRefs: [openRef] });
+  addResidual(ws, { residualId: "R-WEIRD", description: "a gap with an unreadable closure word", status: "in-progress" });
+  persist(ws);
+  return ws;
+}
+
+const GOOD_CONFIRMATION = Object.freeze({
+  operator: "operator@fixture",
+  decidedAt: "2026-12-28T01:00:00.000Z",
+  reason: "the open coverage gap blocks the review this proposal belongs to",
+  action: "create-task",
+});
+
+function confirmedFixture(label) {
+  const ws = residualWorkspace(label);
+  const drafted = D.draftProposals({ root: ws.root, generatedAt: AT });
+  const target = drafted.store.proposals.find((proposal) => proposal.residual.id === "residual:R-OPEN");
+  const confirmed = D.confirmProposal(drafted.store, target.proposalId, GOOD_CONFIRMATION);
+  if (confirmed.state !== "confirmed") throw new Error(`fixture confirmation refused: ${confirmed.code}`);
+  return { ws, drafted, confirmed };
+}
+
+function armDecisionSurface() {
+  const problems = [];
+  const described = D.describeDecisionProposal();
+  if (!D || typeof D.draftProposals !== "function") return fail(`${DECISION_REL} did not load`);
+  if (described.version !== D.DECISION_PROPOSAL_VERSION) problems.push("describeDecisionProposal().version disagrees with DECISION_PROPOSAL_VERSION");
+  for (const key of ["draftProposals", "confirmProposal", "rejectProposal", "executionRequestOf", "recordExecutionFeedback", "validateProposalStore", "readProposalStore", "writeProposalStore", "describeDecisionProposal"]) {
+    if (typeof D[key] !== "function") problems.push(`${key} is not exported`);
+  }
+  // The vocabularies are the OTHER layers' — re-derived, never re-typed here.
+  for (const [label, actual, expected] of [
+    ["residualStates", described.residualStates, C.RESIDUAL_STATES],
+    ["states", described.states, D.PROPOSAL_STATES],
+    ["actions", described.actions, D.PROPOSAL_ACTIONS],
+    ["confirmationFields", described.confirmationFields, D.CONFIRMATION_FIELDS],
+    ["events", described.events, D.EXECUTION_EVENTS],
+    ["priorities", described.priorities, D.PRIORITY_VALUES],
+  ]) {
+    const want = [...expected].sort().join("|");
+    const got = [...actual].sort().join("|");
+    if (want !== got) problems.push(`${label} drifted: ${got} != ${want}`);
+  }
+  if (new Set(D.PROPOSAL_ERROR_CODES).size !== D.PROPOSAL_ERROR_CODES.length) problems.push("PROPOSAL_ERROR_CODES has duplicate members");
+  // The ABI verbs must be the EXISTING task surface, not a private one.
+  const abi = described.abi;
+  if (abi["create-task"] !== "task_write") problems.push(`create-task maps to ${JSON.stringify(abi["create-task"])}, expected the existing task_write verb`);
+  if (abi["activate-task"] !== "lifecycle_promote") problems.push(`activate-task maps to ${JSON.stringify(abi["activate-task"])}, expected the existing lifecycle_promote verb`);
+  // Authority is the CLAIM: four literal falses, re-checked at runtime by the store validator.
+  for (const [key, value] of Object.entries(described.authority)) {
+    if (value !== false) problems.push(`describeDecisionProposal().authority.${key} is ${JSON.stringify(value)}, must be false`);
+  }
+  const overclaim = D.validateProposalStore({
+    schema: D.DECISION_PROPOSAL_VERSION,
+    generatedAt: AT,
+    proposals: [],
+    authority: { writes: [], createsGoals: true, createsTasks: false, activatesTasks: false, closesResiduals: false },
+  });
+  if (!overclaim.issues.some((issue) => issue.code === "PROPOSAL_AUTHORITY_OVERCLAIM")) problems.push("a store declaring createsGoals: true was ACCEPTED");
+  return problems.length === 0
+    ? pass(`states=${described.states.join("|")} actions=${described.actions.join("|")} fields=${described.confirmationFields.length} events=${described.events.length} priorities=${described.priorities.join("|")} errors=${D.PROPOSAL_ERROR_CODES.length} · abi=${JSON.stringify(abi)}`)
+    : fail(problems.join("; "));
+}
+
+function armDraft() {
+  const problems = [];
+  const lines = [];
+  const ws = residualWorkspace("draft");
+  const tasksBefore = treeDigest(ws.root, "tasks");
+  const goalsBefore = treeDigest(ws.root, "goals");
+  const storeBefore = fs.readFileSync(S.storeFileFor(ws.root), "utf8");
+
+  const drafted = D.draftProposals({ root: ws.root, generatedAt: AT });
+  const again = D.draftProposals({ root: ws.root, generatedAt: AT });
+  if (JSON.stringify(drafted.store) !== JSON.stringify(again.store)) problems.push("two drafts over the same store produced different documents (a clock or an ordering leak)");
+  if (JSON.stringify(drafted.store) !== JSON.stringify(again.store)) lines.push("determinism=DRIFTED");
+
+  const ids = drafted.store.proposals.map((proposal) => proposal.residual.id);
+  const skipReasons = drafted.skipped.map((skip) => `${skip.residualId}:${skip.reason}`);
+  lines.push(`drafted=${ids.join(",")} skipped=${skipReasons.join(",")}`);
+  if (drafted.readings.residuals !== 4) problems.push(`the fixture has 4 residuals, the reading counted ${drafted.readings.residuals}`);
+  if (drafted.readings.drafted !== 2) problems.push(`2 open residuals should draft, got ${drafted.readings.drafted}`);
+  if (!ids.includes("residual:R-OPEN") || !ids.includes("residual:R-BARE")) problems.push(`the open residuals did not both draft: ${ids.join(",")}`);
+  if (!skipReasons.includes("residual:R-CLOSED:residual-closed")) problems.push("the closed residual was not skipped with reason residual-closed");
+  if (!skipReasons.includes("residual:R-WEIRD:closure-unknown")) problems.push("the unknown-closure residual was not skipped with reason closure-unknown (drafting from an unreadable closure invents a gap)");
+  if (drafted.readings.closed !== 1 || drafted.readings.unknownClosure !== 1) problems.push(`closed/unknown counting drifted: closed=${drafted.readings.closed} unknown=${drafted.readings.unknownClosure}`);
+
+  const open = drafted.store.proposals.find((proposal) => proposal.residual.id === "residual:R-OPEN");
+  if (open.state !== "draft") problems.push(`a fresh draft read state=${open.state}`);
+  if (open.confirmation !== null) problems.push("a draft carried a confirmation — the only door to one is confirmProposal()");
+  if (open.rejection !== null) problems.push("a draft carried a rejection");
+  if (!open.suggestion.title.includes("the coverage gap is still open")) problems.push("the draft's suggested title does not quote the residual description");
+  if (open.evidence.reachable.length !== 1) problems.push(`the open residual's cited carrier was not re-read as reachable (${JSON.stringify(open.evidence.reachable)})`);
+  if (!open.evidence.refs.every((ref) => typeof ref.locator === "string")) problems.push("evidence refs are not carried verbatim");
+  if (open.priority.value !== "P2" || open.priority.basis !== "category:coverage") problems.push(`priority read ${JSON.stringify(open.priority)} — the category rule did not apply`);
+  if (!open.risks.some((risk) => risk.startsWith("derived-priority:"))) problems.push("a derived priority did not raise a risk");
+  if (!open.risks.some((risk) => risk.startsWith("queue-cost:"))) problems.push("the queue-cost risk is missing");
+  if (open.unknowns.length !== 0) problems.push(`an evidenced residual invented ${open.unknowns.length} unknown item(s)`);
+  const bare = drafted.store.proposals.find((proposal) => proposal.residual.id === "residual:R-BARE");
+  if (!bare.risks.some((risk) => risk.startsWith("no-evidence:"))) problems.push("a residual with no carrier did not raise the no-evidence risk");
+  if (bare.priority.value !== "P3") problems.push(`an unprioritised residual read ${bare.priority.value} — an unprioritised gap must not look urgent`);
+  lines.push(`open: prio=${open.priority.value}(${open.priority.basis}) refs=${open.evidence.summary} risks=${open.risks.length}`);
+
+  // THE NEGATIVE ARM: drafting writes NOTHING.
+  if (fs.readFileSync(S.storeFileFor(ws.root), "utf8") !== storeBefore) problems.push("drafting changed the semantic graph store file");
+  const tasksAfter = treeDigest(ws.root, "tasks");
+  const goalsAfter = treeDigest(ws.root, "goals");
+  if (tasksAfter.digest !== tasksBefore.digest || tasksAfter.files !== tasksBefore.files) problems.push("drafting changed the tasks/ tree");
+  if (goalsAfter.digest !== goalsBefore.digest || goalsAfter.files !== goalsBefore.files) problems.push("drafting changed the goals/ tree");
+  const proposalStore = D.readProposalStore(ws.root);
+  if (proposalStore.state !== "absent") problems.push(`drafting created the proposal store (read answered ${proposalStore.state})`);
+  lines.push(`tasks=${tasksAfter.files} goals=${goalsAfter.files} proposalStore=${proposalStore.state}`);
+
+  // A null generatedAt must be refused, not defaulted to a clock reading.
+  let threw = false;
+  try {
+    D.draftProposals({ root: ws.root, generatedAt: "" });
+  } catch {
+    threw = true;
+  }
+  if (!threw) problems.push("draftProposals accepted an empty generatedAt (this module must not read a clock)");
+
+  return problems.length === 0 ? pass(lines.join(" · "), { readings: drafted.readings, skipped: skipReasons }) : fail(problems.join("; "));
+}
+
+function armConfirmation() {
+  const problems = [];
+  const lines = [];
+  const ws = residualWorkspace("confirm");
+  const drafted = D.draftProposals({ root: ws.root, generatedAt: AT });
+  const proposal = drafted.store.proposals.find((entry) => entry.residual.id === "residual:R-OPEN");
+  const id = proposal.proposalId;
+  const tasksBefore = treeDigest(ws.root, "tasks");
+  const goalsBefore = treeDigest(ws.root, "goals");
+
+  // EVERY missing field has its OWN code — a caller learns which one, not "invalid".
+  const cases = [
+    ["missing operator", { ...GOOD_CONFIRMATION, operator: "   " }, "PROPOSAL_CONFIRMATION_MISSING_OPERATOR"],
+    ["missing time", { ...GOOD_CONFIRMATION, decidedAt: "yesterday" }, "PROPOSAL_CONFIRMATION_MISSING_TIME"],
+    ["missing reason", { ...GOOD_CONFIRMATION, reason: "" }, "PROPOSAL_CONFIRMATION_MISSING_REASON"],
+    ["thin reason", { ...GOOD_CONFIRMATION, reason: "ok" }, "PROPOSAL_CONFIRMATION_MISSING_REASON"],
+    ["missing action", { ...GOOD_CONFIRMATION, action: "  " }, "PROPOSAL_CONFIRMATION_MISSING_ACTION"],
+    ["unknown action", { ...GOOD_CONFIRMATION, action: "delete-task" }, "PROPOSAL_CONFIRMATION_ACTION_UNKNOWN"],
+    ["no record at all", null, "PROPOSAL_CONFIRMATION_MISSING"],
+  ];
+  for (const [label, confirmation, expected] of cases) {
+    const outcome = D.confirmProposal(drafted.store, id, confirmation);
+    if (outcome.state !== "refused" || outcome.code !== expected) problems.push(`${label}: expected ${expected}, got ${outcome.state === "refused" ? outcome.code : outcome.state}`);
+  }
+  lines.push(`refusals=${cases.length}`);
+
+  const before = JSON.stringify(drafted.store);
+  const confirmed = D.confirmProposal(drafted.store, id, GOOD_CONFIRMATION);
+  if (confirmed.state !== "confirmed") return fail(`a complete confirmation was refused: ${confirmed.state === "refused" ? `${confirmed.code} (${confirmed.detail})` : confirmed.state}`);
+  if (JSON.stringify(drafted.store) !== before) problems.push("confirmProposal mutated the caller's store object (a pure update must not)");
+  const record = confirmed.proposal.confirmation;
+  if (record.operator !== GOOD_CONFIRMATION.operator || record.decidedAt !== GOOD_CONFIRMATION.decidedAt || record.action !== GOOD_CONFIRMATION.action) problems.push(`the stored confirmation lost a field: ${JSON.stringify(record)}`);
+  if (record.reason !== GOOD_CONFIRMATION.reason) problems.push("the stored confirmation lost its reason");
+  if (confirmed.proposal.state !== "confirmed") problems.push(`after a valid confirmation the state read ${confirmed.proposal.state}`);
+
+  // A CONFIRMED proposal still creates nothing.
+  const tasksAfter = treeDigest(ws.root, "tasks");
+  const goalsAfter = treeDigest(ws.root, "goals");
+  if (tasksAfter.digest !== tasksBefore.digest) problems.push("confirming a proposal changed the tasks/ tree (confirmation is not creation)");
+  if (goalsAfter.digest !== goalsBefore.digest) problems.push("confirming a proposal changed the goals/ tree");
+  if (D.readProposalStore(ws.root).state !== "absent") problems.push("confirming a proposal wrote the proposal store without writeProposalStore()");
+  lines.push(`confirmed operator=${record.operator} action=${record.action} · tasks/goals unchanged`);
+
+  // A proposition pointing at a residual that is not open cannot be confirmed.
+  const doctored = structuredClone(drafted.store);
+  doctored.proposals.find((entry) => entry.proposalId === id).residual.closure = "closed";
+  const closedOutcome = D.confirmProposal(doctored, id, GOOD_CONFIRMATION);
+  if (closedOutcome.state !== "refused" || closedOutcome.code !== "PROPOSAL_RESIDUAL_NOT_OPEN") problems.push(`a proposal over a closed residual was not refused with PROPOSAL_RESIDUAL_NOT_OPEN (got ${closedOutcome.state === "refused" ? closedOutcome.code : closedOutcome.state})`);
+
+  return problems.length === 0 ? pass(lines.join(" · ")) : fail(problems.join("; "));
+}
+
+function armStateMachine() {
+  const problems = [];
+  const lines = [];
+  const ws = residualWorkspace("states");
+  const drafted = D.draftProposals({ root: ws.root, generatedAt: AT });
+  const id = drafted.store.proposals.find((entry) => entry.residual.id === "residual:R-OPEN").proposalId;
+
+  // draft → execution request: refused (nothing was decided).
+  const early = D.executionRequestOf(drafted.store, id);
+  if (early.state !== "refused" || early.code !== "PROPOSAL_EXECUTION_REQUIRES_CONFIRMATION") problems.push(`an execution request for a DRAFT proposal answered ${early.state === "refused" ? early.code : early.state}`);
+  if (D.executionRequestOf(drafted.store, "proposal:nope").code !== "PROPOSAL_UNKNOWN") problems.push("an unknown proposal id did not answer PROPOSAL_UNKNOWN");
+
+  // draft → rejected, and a rejected proposal is terminal for both confirm and execute.
+  const rejected = D.rejectProposal(drafted.store, id, { operator: "operator@fixture", decidedAt: GOOD_CONFIRMATION.decidedAt, reason: "not worth a task this round" });
+  if (rejected.state !== "rejected") problems.push(`a valid rejection answered ${rejected.state === "refused" ? rejected.code : rejected.state}`);
+  if (rejected.state === "rejected") {
+    if (rejected.proposal.confirmation !== null) problems.push("a rejected proposal carries a confirmation");
+    if (rejected.proposal.rejection.reason !== "not worth a task this round") problems.push("the rejection record lost its reason");
+    const reConfirm = D.confirmProposal(rejected.store, id, GOOD_CONFIRMATION);
+    if (reConfirm.state !== "refused" || reConfirm.code !== "PROPOSAL_STATE_TRANSITION_INVALID") problems.push(`confirming a rejected proposal answered ${reConfirm.state === "refused" ? reConfirm.code : reConfirm.state}`);
+    const reRequest = D.executionRequestOf(rejected.store, id);
+    if (reRequest.state !== "refused" || reRequest.code !== "PROPOSAL_EXECUTION_REQUIRES_CONFIRMATION") problems.push("a rejected proposal produced an execution request");
+    const reReject = D.rejectProposal(rejected.store, id, { operator: "x@fixture", decidedAt: GOOD_CONFIRMATION.decidedAt, reason: "rejecting it twice should be refused" });
+    if (reReject.state !== "refused" || reReject.code !== "PROPOSAL_STATE_TRANSITION_INVALID") problems.push("a rejected proposal was rejected again");
+  }
+  // Missing-field rejections carry the same enumerated codes as confirmations.
+  const noOperator = D.rejectProposal(drafted.store, id, { decidedAt: GOOD_CONFIRMATION.decidedAt, reason: "no operator was named here" });
+  if (noOperator.code !== "PROPOSAL_CONFIRMATION_MISSING_OPERATOR") problems.push(`a rejection with no operator answered ${noOperator.code}`);
+  lines.push("draft→rejected·terminal");
+
+  // confirmed → confirmed is refused (a second confirmation is not a stronger one).
+  const confirmed = D.confirmProposal(drafted.store, id, GOOD_CONFIRMATION);
+  const second = D.confirmProposal(confirmed.store, id, GOOD_CONFIRMATION);
+  if (second.state !== "refused" || second.code !== "PROPOSAL_STATE_TRANSITION_INVALID") problems.push(`re-confirming answered ${second.state === "refused" ? second.code : second.state}`);
+  const rejectConfirmed = D.rejectProposal(confirmed.store, id, { operator: "x@fixture", decidedAt: GOOD_CONFIRMATION.decidedAt, reason: "rejecting a confirmed proposal" });
+  if (rejectConfirmed.code !== "PROPOSAL_STATE_TRANSITION_INVALID") problems.push("a confirmed proposal was rejected");
+
+  // The execution request DESCRIBES the existing ABI and claims no submission.
+  const request = D.executionRequestOf(confirmed.store, id);
+  if (request.state !== "ready-to-execute") problems.push(`a confirmed proposal did not produce a request (${request.state === "refused" ? request.code : request.state})`);
+  else {
+    if (request.abi.verb !== "task_write") problems.push(`the create-task request named ${request.abi.verb}, expected task_write`);
+    if (request.submittedByModule !== false) problems.push("the request claims the module submitted it");
+    if (request.confirmation.operator !== GOOD_CONFIRMATION.operator) problems.push("the request does not carry the confirmation it rests on");
+    const payload = request.abi.payload;
+    if (typeof payload.title !== "string" || payload.status !== "todo") problems.push(`the task_write payload is not a usable task (${JSON.stringify(payload).slice(0, 120)})`);
+    if (!String(payload.body).includes(GOOD_CONFIRMATION.reason)) problems.push("the task body does not carry the confirming reason");
+    lines.push(`request verb=${request.abi.verb} status=${payload.status}`);
+  }
+  // activate-task needs a target that already exists.
+  const activate = D.confirmProposal(drafted.store, id, { ...GOOD_CONFIRMATION, action: "activate-task" });
+  const noTarget = D.executionRequestOf(activate.store, id);
+  if (noTarget.state !== "refused" || noTarget.code !== "PROPOSAL_EXECUTION_TARGET_REQUIRED") problems.push(`activate-task without a taskId answered ${noTarget.state === "refused" ? noTarget.code : noTarget.state}`);
+  const withTarget = D.executionRequestOf(activate.store, id, { taskId: "T-RS" });
+  if (withTarget.state !== "ready-to-execute" || withTarget.abi.verb !== "lifecycle_promote") problems.push(`activate-task with a taskId did not produce lifecycle_promote (${JSON.stringify(withTarget).slice(0, 120)})`);
+  lines.push(`activate without target ⇒ refused`);
+  return problems.length === 0 ? pass(lines.join(" · ")) : fail(problems.join("; "));
+}
+
+function armNoAutoWrite() {
+  const problems = [];
+  const lines = [];
+  const source = fs.readFileSync(path.join(REPO_ROOT, DECISION_REL), "utf8");
+  const code = stripSource(source, { dropStrings: true });
+  const withStrings = stripSource(source);
+
+  // POSITION-BASED: a verb named in a comment, a string or (worst) the doc is not a call site.
+  for (const verb of ["task_write", "goal_write", "lifecycle_promote", "lifecycle_complete", "task_check"]) {
+    if (new RegExp(`\\b${verb}\\b`).test(code)) problems.push(`the module references the mutating verb ${verb} in a CODE position`);
+  }
+  for (const api of ["spawnSync", "execFileSync", "execSync", "child_process"]) {
+    if (new RegExp(`\\b${api}\\b`).test(code)) problems.push(`the module references ${api} — it makes no subprocess calls`);
+  }
+  // The verbs exist exactly once each, as DATA in EXECUTION_ABI (never as an invocation).
+  for (const verb of ["task_write", "lifecycle_promote"]) {
+    const count = [...withStrings.matchAll(new RegExp(`"${verb}"`, "g"))].length;
+    if (count !== 1) problems.push(`"${verb}" appears ${count} times as a string literal; exactly one (the EXECUTION_ABI data entry) is permitted`);
+  }
+  // Exactly one write call site, and ITS path is derived — the function body is read, not assumed.
+  const writeCalls = [...withStrings.matchAll(/\b(writeFileSync|appendFileSync|renameSync|createWriteStream|unlinkSync|rmSync)\s*\(/g)].map((match) => match[1]);
+  if (writeCalls.length !== 1 || writeCalls[0] !== "writeFileSync") problems.push(`expected exactly one writeFileSync, found [${writeCalls.join(",")}]`);
+  const writeBody = source.slice(source.indexOf("export function writeProposalStore"), source.indexOf("// ── VOCABULARY AS DATA"));
+  if (!writeBody.includes("proposalStoreFileFor(root)")) problems.push("writeProposalStore does not derive its path through proposalStoreFileFor(root)");
+  if (!writeBody.includes("writeFileSync(filePath")) problems.push("writeProposalStore's write does not target the derived filePath");
+  if ((source.match(/writeFileSync\(/g) ?? []).length !== 1) problems.push("a writeFileSync call exists outside writeProposalStore");
+  for (const forbidden of [`tasks/`, `goals/`]) {
+    if (writeBody.includes(`"${forbidden}"`) || writeBody.includes(`'${forbidden}'`)) problems.push(`writeProposalStore mentions the ${forbidden} path — it may only write the proposal store`);
+  }
+  lines.push(`source writeCalls=${writeCalls.length} verbs=${withStrings.includes('"task_write"')}/${withStrings.includes('"lifecycle_promote"')}`);
+
+  // The path guard itself: a store file is inside the layout, and `..` cannot escape it.
+  const layoutRoot = tempRootFor("layout");
+  const resolved = D.proposalStoreFileFor(layoutRoot);
+  if (!resolved.startsWith(path.join(layoutRoot, ".quay", "decision-proposals"))) problems.push(`proposalStoreFileFor escaped its layout: ${resolved}`);
+  lines.push(`storeFile=${D.PROPOSAL_STORE_LAYOUT.file}`);
+
+  // RUNTIME: a confirmed proposal still writes no task and no goal.
+  const fixture = confirmedFixture("noautowrite");
+  const tasksBefore = treeDigest(fixture.ws.root, "tasks");
+  const goalsBefore = treeDigest(fixture.ws.root, "goals");
+  D.executionRequestOf(fixture.confirmed.store, fixture.confirmed.proposal.proposalId);
+  D.recordExecutionFeedback(fixture.confirmed.store, { proposalId: fixture.confirmed.proposal.proposalId, event: "task-created", taskId: "T-NEW" });
+  const tasksAfter = treeDigest(fixture.ws.root, "tasks");
+  const goalsAfter = treeDigest(fixture.ws.root, "goals");
+  if (tasksAfter.digest !== tasksBefore.digest) problems.push("requesting execution + recording feedback changed the tasks/ tree");
+  if (goalsAfter.digest !== goalsBefore.digest) problems.push("requesting execution + recording feedback changed the goals/ tree");
+  if (D.readProposalStore(fixture.ws.root).state !== "absent") problems.push("a confirmed proposal wrote a proposal store without the caller asking");
+
+  // A store that records an execution on an unconfirmed proposal is refused (the property, at rest).
+  const doctored = structuredClone(fixture.drafted.store);
+  const draftOne = doctored.proposals.find((entry) => entry.state === "draft");
+  draftOne.feedback.push({ event: "task-created", at: AT, taskId: "T-NEW", note: null, residual: { residualId: draftOne.residual.id, stateBefore: "candidate", stateAfter: "task-proposed", closureBefore: "open", closureAfter: "open", autoClosed: false, closureCandidate: false, reason: "doctored" } });
+  if (!D.validateProposalStore(doctored).issues.some((issue) => issue.code === "PROPOSAL_EXECUTION_WITHOUT_CONFIRMATION")) problems.push("a store recording execution feedback on a DRAFT proposal was ACCEPTED");
+  const claimed = structuredClone(fixture.confirmed.store);
+  claimed.authority.createsTasks = true;
+  if (!D.validateProposalStore(claimed).issues.some((issue) => issue.code === "PROPOSAL_AUTHORITY_OVERCLAIM")) problems.push("a store claiming createsTasks: true was ACCEPTED");
+  lines.push(`tasks=${tasksAfter.files} goals=${goalsAfter.files} unchanged · doctored stores refused`);
+  return problems.length === 0 ? pass(lines.join(" · ")) : fail(problems.join("; "));
+}
+
+function armFeedbackNoClose() {
+  const problems = [];
+  const lines = [];
+  const fixture = confirmedFixture("feedback");
+  const id = fixture.confirmed.proposal.proposalId;
+
+  // Feedback on a proposal that was never confirmed is refused (no decision ⇒ no execution).
+  const draftId = fixture.drafted.store.proposals.find((entry) => entry.state === "draft").proposalId;
+  const early = D.recordExecutionFeedback(fixture.drafted.store, { proposalId: draftId, event: "task-created", taskId: "T-X" });
+  if (early.state !== "refused" || early.code !== "PROPOSAL_FEEDBACK_NOT_CONFIRMED") problems.push(`feedback on a draft proposal answered ${early.state === "refused" ? early.code : early.state}`);
+
+  const expectations = [
+    ["task-created", false],
+    ["task-activated", false],
+    ["task-failed", false],
+    ["task-completed", true],
+  ];
+  let store = fixture.confirmed.store;
+  for (const [event, closureCandidate] of expectations) {
+    const outcome = D.recordExecutionFeedback(store, { proposalId: id, event, at: "2026-12-28T02:00:00.000Z", taskId: `T-${event}` });
+    if (outcome.state !== "recorded") {
+      problems.push(`event ${event} was refused (${outcome.state === "refused" ? outcome.code : outcome.state})`);
+      continue;
+    }
+    store = outcome.store;
+    const writeback = outcome.writeback;
+    if (writeback.residualId !== "residual:R-OPEN") problems.push(`event ${event} wrote back the wrong residual (${writeback.residualId})`);
+    if (writeback.stateAfter !== "task-proposed") problems.push(`event ${event} set the residual state to ${writeback.stateAfter}, expected task-proposed`);
+    if (writeback.closureAfter !== "open") problems.push(`event ${event} set closureAfter=${writeback.closureAfter}, must stay open`);
+    if (writeback.autoClosed !== false) problems.push(`event ${event} reported autoClosed=${writeback.autoClosed}`);
+    if (writeback.closureCandidate !== closureCandidate) problems.push(`event ${event} reported closureCandidate=${writeback.closureCandidate}, expected ${closureCandidate}`);
+    lines.push(`${event}⇒${writeback.stateAfter}/${writeback.closureAfter}${writeback.closureCandidate ? " (closure candidate)" : ""}`);
+  }
+  const recorded = store.proposals.find((entry) => entry.proposalId === id);
+  if (recorded.feedback.length !== expectations.length) problems.push(`the proposal recorded ${recorded.feedback.length} feedback rows, expected ${expectations.length}`);
+  if (recorded.residual.closure !== "open") problems.push(`after four execution events the residual closure read ${recorded.residual.closure}`);
+  const validation = D.validateProposalStore(store);
+  if (!validation.ok) problems.push(`the honest post-feedback store does not validate: ${validation.issues.map((issue) => `${issue.code}@${issue.path}`).join(",")}`);
+
+  // A caller asking to close the residual is refused BY NAME.
+  const closing = D.recordExecutionFeedback(store, { proposalId: id, event: "task-completed", taskId: "T-DONE", closeResidual: true });
+  if (closing.state !== "refused" || closing.code !== "PROPOSAL_RESIDUAL_AUTO_CLOSE_REFUSED") problems.push(`closeResidual:true answered ${closing.state === "refused" ? closing.code : closing.state}`);
+
+  // An unknown event is refused, not defaulted.
+  const unknownEvent = D.recordExecutionFeedback(store, { proposalId: id, event: "task-vanished" });
+  if (unknownEvent.code !== "PROPOSAL_FEEDBACK_EVENT_UNKNOWN") problems.push(`an unknown event answered ${unknownEvent.code}`);
+
+  // A DOCTORED document whose writeback closed the residual is refused at rest.
+  const doctored = structuredClone(store);
+  doctored.proposals.find((entry) => entry.proposalId === id).feedback[0].residual.closureAfter = "closed";
+  if (!D.validateProposalStore(doctored).issues.some((issue) => issue.code === "PROPOSAL_RESIDUAL_AUTO_CLOSED")) problems.push("a store whose feedback closed a residual was ACCEPTED");
+
+  // The module has NO code path that produces `closed` for a residual writeback.
+  const source = stripSource(fs.readFileSync(path.join(REPO_ROOT, DECISION_REL), "utf8"), { dropStrings: true });
+  const closedAssignments = [...source.matchAll(/(stateAfter|closureAfter)\s*[:=]\s*"closed"/g)];
+  if (closedAssignments.length !== 0) problems.push(`the module assigns closed to a writeback (${closedAssignments.length} site(s))`);
+  const closedLiteral = [...stripSource(fs.readFileSync(path.join(REPO_ROOT, DECISION_REL), "utf8")).matchAll(/closureAfter\s*:\s*"closed"/g)];
+  if (closedLiteral.length !== 0) problems.push("the module contains a closureAfter: \"closed\" literal");
+  return problems.length === 0 ? pass(lines.join(" · ")) : fail(problems.join("; "));
+}
+
+/** Every report this host has, newest first — the live arm takes the first that parses. */
+function realReports() {
+  const dir = path.join(PLANTUML_ROOT, ".quay", "task-history-reports");
+  let entries;
+  try {
+    entries = fs.readdirSync(dir).sort().reverse();
+  } catch {
+    return [];
+  }
+  const reports = [];
+  for (const entry of entries) {
+    const file = path.join(dir, entry, "report.json");
+    if (fs.existsSync(file)) reports.push({ file, runId: entry });
+  }
+  return reports;
+}
+
+function armDecisionLiveSample() {
+  const problems = [];
+  const lines = [];
+  const reports = realReports();
+  const tasksBefore = countTaskFiles(REPO_ROOT);
+  const goalsBefore = countGoalFiles(REPO_ROOT);
+  if (reports.length === 0) {
+    return notEvaluated(`no real task-history report on this host (${path.join(PLANTUML_ROOT, ".quay", "task-history-reports")} is empty) — there is no real residual to draft from, and a fixture is not a measurement`, true);
+  }
+  const chosen = reports[0];
+  const reportRoot = tempRootFor("live-report");
+  const created = S.createGraphStore({ root: reportRoot, workspaceScope: "workspace:pec012-live", at: AT });
+  const report = JSON.parse(fs.readFileSync(chosen.file, "utf8"));
+  const layer = C.sliceFromReportClaimLayer({ report, reportRunId: chosen.runId });
+  const outcome = S.ingestSlice(created.store, { sourceKey: layer.ledger.sourceKey, sourceFingerprint: S.fingerprintOfText(JSON.stringify(report)), slice: layer.slice, at: AT });
+  if (outcome.state !== "applied") return fail(`report ingest answered ${outcome.state}: ${outcome.reason}`);
+  S.writeGraphStore(reportRoot, created.store, AT);
+
+  const drafted = D.draftProposals({ root: reportRoot, evidenceRoot: PLANTUML_ROOT, generatedAt: AT });
+  const first = drafted.store.proposals[0];
+  lines.push(`report=${path.relative(PLANTUML_ROOT, chosen.file)} residuals=${drafted.readings.residuals} open=${drafted.readings.open} drafted=${drafted.readings.drafted} skipped=${drafted.readings.skipped}`);
+  if (drafted.readings.residuals === 0) problems.push("the real report produced no residual — the draft has no subject");
+  if (drafted.readings.drafted === 0) problems.push("the real report produced no draft");
+  if (first !== undefined) {
+    lines.push(`first: ${first.proposalId} state=${first.state} prio=${first.priority.value}(${first.priority.basis}) evidence=${first.evidence.summary} risks=${first.risks.length} unknowns=${first.unknowns.length}`);
+    if (first.state !== "draft") problems.push(`a real residual drafted into state=${first.state}`);
+    if (first.confirmation !== null) problems.push("a real draft arrived already confirmed");
+    if (first.risks.length === 0) problems.push("a real draft carried no risk at all — the risk derivation is not running");
+  }
+  // THE NEGATIVE ARM on a REAL checkout: pretend nothing, count the real tree.
+  const tasksAfter = countTaskFiles(REPO_ROOT);
+  const goalsAfter = countGoalFiles(REPO_ROOT);
+  lines.push(`real checkout: tasks ${tasksBefore}→${tasksAfter} goals ${goalsBefore}→${goalsAfter}`);
+  if (tasksAfter !== tasksBefore) problems.push(`drafting changed the real checkout's task count (${tasksBefore}→${tasksAfter})`);
+  if (goalsAfter !== goalsBefore) problems.push(`drafting changed the real checkout's goal count (${goalsBefore}→${goalsAfter})`);
+  return problems.length === 0 ? pass(lines.join(" · "), { readings: drafted.readings, first: first === undefined ? null : { id: first.proposalId, priority: first.priority, evidence: first.evidence.summary } }) : fail(problems.join("; "));
+}
+
+function countTaskFiles(root) {
+  try {
+    return fs.readdirSync(path.join(root, "tasks")).filter((name) => name.endsWith(".md")).length;
+  } catch {
+    return 0;
+  }
+}
+
+function countGoalFiles(root) {
+  try {
+    return fs.readdirSync(path.join(root, "goals")).filter((name) => name.endsWith(".md")).length;
+  } catch {
+    return 0;
+  }
+}
+
+function armDecisionDocConsistency() {
+  let markdown;
+  try {
+    markdown = fs.readFileSync(path.join(REPO_ROOT, DECISION_DOC_REL), "utf8");
+  } catch (err) {
+    return fail(`cannot read ${DECISION_DOC_REL}: ${(err && err.message) || err}`);
+  }
+  const problems = [];
+  const facts = parseFactsBlock(markdown, "decision-proposal-facts");
+  if (!facts) problems.push("the doc has no parseable `decision-proposal-facts` block");
+  else {
+    for (const [key, expected] of Object.entries(D.DECISION_PROPOSAL_DOC_FACTS)) {
+      if (!Object.prototype.hasOwnProperty.call(facts, key)) problems.push(`fact "${key}" is missing from the doc`);
+      else if (facts[key] !== expected) problems.push(`fact "${key}": doc says ${JSON.stringify(facts[key])}, module says ${JSON.stringify(expected)}`);
+    }
+    for (const key of Object.keys(facts)) {
+      if (!Object.prototype.hasOwnProperty.call(D.DECISION_PROPOSAL_DOC_FACTS, key)) problems.push(`fact "${key}" exists in the doc but not in DECISION_PROPOSAL_DOC_FACTS`);
+    }
+  }
+  const missing = [...D.PROPOSAL_ERROR_CODES, ...D.PROPOSAL_STATES, ...D.PROPOSAL_ACTIONS, ...D.EXECUTION_EVENTS, ...D.CONFIRMATION_FIELDS].filter((token) => !markdown.includes(token));
+  if (missing.length > 0) problems.push(`the doc does not name: ${missing.slice(0, 8).join(" | ")}${missing.length > 8 ? ` (+${missing.length - 8} more)` : ""}`);
+  // The BOUNDARY statements are the DoD's third clause — verbatim, not paraphrased.
+  for (const [key, statement] of Object.entries(D.DECISION_PROPOSAL_BOUNDARY)) {
+    if (!markdown.includes(statement)) problems.push(`the doc does not carry the boundary statement "${key}" verbatim`);
+  }
+  // Reverse direction: a PROPOSAL_* token the module does not produce is drift, not documentation.
+  const exported = new Set(Object.keys(D));
+  const documented = new Set(markdown.match(/\bPROPOSAL_[A-Z0-9_]+\b/g) ?? []);
+  const unknown = [...documented].filter((token) => !D.PROPOSAL_ERROR_CODES.includes(token) && !exported.has(token));
+  if (unknown.length > 0) problems.push(`the doc names tokens the module does not produce: ${unknown.join(",")}`);
+  return problems.length === 0
+    ? pass(`facts=${Object.keys(D.DECISION_PROPOSAL_DOC_FACTS).length} namedTokens=${missing.length === 0 ? "all" : "missing"} errorCodes=${D.PROPOSAL_ERROR_CODES.length} boundary=${Object.keys(D.DECISION_PROPOSAL_BOUNDARY).length} docTokens=${documented.size}`, { docFacts: facts })
+    : fail(problems.join("; "));
+}
+
 function armSegmentHonesty() {
   const problems = [];
-  const pec011 = SEGMENTS.find((segment) => segment.id === "pec-011");
-  const pec012 = SEGMENTS.find((segment) => segment.id === "pec-012");
-  if (!pec011) problems.push("the pec-011 segment is not registered");
-  if (!pec012) problems.push("the pec-012 segment is not registered");
-  if (pec012 && pec012.arms !== null) problems.push("PEC-012 registered arms from PEC-011's change — its AC must be earned by its own implementation");
-  if (pec012) {
-    const evaluated = evaluateSegment(pec012);
-    const states = evaluated.arms.map((arm) => arm.state);
-    if (states.includes(STATE.PASS)) problems.push("the unlanded pec-012 segment reported a PASS");
-    if (!states.includes(STATE.NOT_EVALUATED)) problems.push("the unlanded pec-012 segment did not report not-evaluated");
-    if (fs.existsSync(path.join(REPO_ROOT, DECISION_REL))) problems.push(`${DECISION_REL} exists while this segment is registered armless — it must register its arms`);
+  // A registered segment whose module is missing has LANDED arms it cannot evaluate: that is a
+  // failure, not "not-evaluated" (硬规则 3b — an armless-looking green is the dangerous output).
+  for (const segment of SEGMENTS) {
+    const exists = fs.existsSync(path.join(REPO_ROOT, segment.module));
+    if (segment.arms !== null && !exists) problems.push(`segment ${segment.id} registers arms but ${segment.module} is missing`);
+    if (segment.arms === null && !exists) {
+      const evaluated = evaluateSegment(segment);
+      if (!evaluated.arms.every((arm) => arm.state === STATE.NOT_EVALUATED)) problems.push(`an armless segment over a missing module did not report not-evaluated (${segment.id})`);
+    }
   }
+  // An armless segment over a PRESENT module must say so, still as not-evaluated.
+  const syntheticArmless = evaluateSegment({ id: "synthetic", task: "SYNTHETIC", module: DECISION_REL, arms: null });
+  if (!syntheticArmless.arms.every((arm) => arm.state === STATE.NOT_EVALUATED)) problems.push("an armless segment over a present module reported something other than not-evaluated");
+  // A registered segment over a MISSING module must be a failure, not a skip.
+  const syntheticMissing = evaluateSegment({ id: "synthetic-missing", task: "SYNTHETIC", module: "packages/quay/src/semantic/graph/does-not-exist.ts", arms: () => [["x", () => pass("d")]] });
+  if (!syntheticMissing.arms.every((arm) => arm.state === STATE.FAIL)) problems.push("a segment with arms over a missing module did not fail");
   // The runner's exit mapping, exercised on synthetic results (NOT by re-running this segment —
   // a self-invocation here would recurse).
   const pasOnly = summarize([{ segment: "s", task: "S", arms: [{ name: "s:ok", state: STATE.PASS, detail: "d" }] }]);
@@ -886,7 +1469,7 @@ function armSegmentHonesty() {
   if (notEvaluatedOnly.exitCode !== 3) problems.push(`the runner mapped blocking not-evaluated to exit ${notEvaluatedOnly.exitCode} (expected 3 — not a pass)`);
   if (failed.exitCode !== 1) problems.push(`the runner mapped a failure to exit ${failed.exitCode} (expected 1)`);
   return problems.length === 0
-    ? pass(`registered=${SEGMENTS.length} · pec-012 armless ⇒ not-evaluated · exit map pass=0 / n-eval=3 / fail=1`)
+    ? pass(`registered=${SEGMENTS.length} · armless ⇒ not-evaluated · arms+missing-module ⇒ fail · exit map pass=0 / n-eval=3 / fail=1`)
     : fail(problems.join("; "));
 }
 
@@ -907,16 +1490,23 @@ export const SEGMENTS = [
       ["doc-consistency", armDocConsistency],
       ["no-consumer-product-code", armNoConsumerProductCode],
       ["live-sample", armLiveSample],
-      ["segment-honesty", armSegmentHonesty],
     ],
   },
   {
     id: "pec-012",
     task: "PEC-012",
     module: DECISION_REL,
-    // Deliberately armless: PEC-012 registers its arms when it lands. The runner reports this
-    // segment `not-evaluated` in both cases (module absent, or module present but armless).
-    arms: null,
+    arms: () => [
+      ["surface", armDecisionSurface],
+      ["draft", armDraft],
+      ["confirmation", armConfirmation],
+      ["state-machine", armStateMachine],
+      ["no-auto-write", armNoAutoWrite],
+      ["feedback-no-close", armFeedbackNoClose],
+      ["live-sample", armDecisionLiveSample],
+      ["doc-consistency", armDecisionDocConsistency],
+      ["segment-honesty", armSegmentHonesty],
+    ],
   },
 ];
 
