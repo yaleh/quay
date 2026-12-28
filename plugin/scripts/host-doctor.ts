@@ -50,7 +50,10 @@ import { spawnSync } from 'node:child_process'
 // `readJsonOrNull` — the shared parse-or-null reader; the local private `readJson` it replaces was
 // the same readText→JSON.parse→null-on-throw body as host-parity-check.ts's copy (architecture-analysis
 // finding `dup-readjson-private-pair-host-doctor-host-parity`).
-import { parseArgs as baseParseArgs, helpExit, readJsonOrNull } from './gate-script-base.ts'
+// `readFileOrNull` — the shared UTF-8 read-or-null reader. This file and host-parity-check.ts carried
+// byte-identical private `readText` bodies (semantic-dedup-scan, finding
+// `readtext-three-copies-of-readfileornull`); both already imported this module.
+import { parseArgs as baseParseArgs, helpExit, readFileOrNull, readJsonOrNull } from './gate-script-base.ts'
 // The CodeBuddy PACKAGE judgement and its install-tree reader are IMPORTED, never re-implemented:
 // `readInstalledPackage` walks the host's own `installed_plugins.json` and judges that directory with
 // the same `verifyPackage` the installer/verify path uses (硬规则 5b — one judgement, two callers).
@@ -117,14 +120,6 @@ const HOME = path.resolve(typeof parsed.flags.home === 'string' ? parsed.flags.h
 const ONLY = typeof parsed.flags.host === 'string' ? parsed.flags.host : null
 
 // ── small readers ─────────────────────────────────────────────────────────────────────────────────
-
-function readText(file: string): string | null {
-  try {
-    return fs.readFileSync(file, 'utf8')
-  } catch {
-    return null
-  }
-}
 
 function exists(file: string): boolean {
   try {
@@ -377,7 +372,7 @@ function doctorCodex(): HostReport {
   const workspaceConfig = path.join(WORKSPACE, h?.mcp?.projectConfig || '.codex/config.toml')
   const isDevWorkspace = IS_DEV_WORKSPACE
 
-  const userText = readText(userConfig)
+  const userText = readFileOrNull(userConfig)
   readings.userConfig = userConfig
   readings.devWorkspace = isDevWorkspace
   if (userText === null) {
@@ -412,7 +407,7 @@ function doctorCodex(): HostReport {
       : { name: 'codex.installedMcpEntry', state: 'failed', detail: `installed .mcp.json quay args[0]=${entry ?? 'missing'} does not resolve` })
   }
 
-  const wsText = readText(workspaceConfig)
+  const wsText = readFileOrNull(workspaceConfig)
   if (wsText === null) {
     // AC-932 reconciliation (2026-12-14): `quay init` lays this file ONLY when no user-level quay
     // MCP is detected, so its absence is the expected reading on a machine where the user-level
@@ -702,7 +697,7 @@ function doctorAgy(): HostReport {
   for (const name of portableNames()) {
     const f = skillFile(name)
     if (!f) continue
-    const bytes = Buffer.byteLength(readText(f) || '', 'utf8')
+    const bytes = Buffer.byteLength(readFileOrNull(f) || '', 'utf8')
     if (bytes > limit) oversized.push({ name, bytes })
   }
   readings.skillBodyLimit = limit
@@ -760,7 +755,7 @@ function doctorCodebuddy(): HostReport {
   readings.stableDist = dist
 
   const doc = readJsonOrNull<any>(configFile)
-  const text = readText(configFile)
+  const text = readFileOrNull(configFile)
   const entry = doc?.mcpServers?.quay
   const arg0 = Array.isArray(entry?.args) ? entry.args[0] : undefined
   const foreign = doc?.mcpServers && typeof doc.mcpServers === 'object' ? Object.keys(doc.mcpServers).filter((n) => n !== 'quay') : []

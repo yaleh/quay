@@ -69,7 +69,7 @@ import { fileURLToPath } from "node:url";
 import { repoRoot } from "./repo-root.ts";
 // 单一解析器（硬规则 5b）：⛔ 不在这里手写 token 循环 —— 家族级棘轮
 // （plugin/test/gate-script-base-adoption.test.mjs）会红。
-import { parseArgs as baseParseArgs, seededRng, isDirectEntry } from "./gate-script-base.ts";
+import { parseArgs as baseParseArgs, seededRng, isDirectEntry, readFileOrNull } from "./gate-script-base.ts";
 import { quantile, percentileOrNull, NOT_EVALUATED, type MaybeNum } from "./dist-stats.ts";
 
 export { NOT_EVALUATED, type MaybeNum };
@@ -340,10 +340,10 @@ export function measureResources(inv: Invocation, opts: RunOpts & { iterations?:
 }
 
 // ── host readings ──────────────────────────────────────────────────────────────────────────────
-function readTextFile(p: string): string | null {
-  try { return fs.readFileSync(p, "utf8"); } catch { return null; }
-}
-
+// `readFileOrNull` is IMPORTED from gate-script-base, never re-implemented: this file carried a
+// byte-identical private `readTextFile` (semantic-dedup-scan, finding
+// `readtext-three-copies-of-readfileornull` — the same body as codebuddy-stage1-selfcheck /
+// host-parity-check / host-doctor's `readText`, all four already importing gate-script-base).
 function firstLine(s: string | null): string | null {
   if (s === null) return null;
   const l = s.split("\n")[0].trim();
@@ -351,7 +351,7 @@ function firstLine(s: string | null): string | null {
 }
 
 function psi(resource: string): string | null {
-  const t = readTextFile(`/proc/pressure/${resource}`);
+  const t = readFileOrNull(`/proc/pressure/${resource}`);
   if (t === null) return null;
   const m = t.match(/some\s+avg10=([0-9.]+)/);
   return m ? m[1] : null;
@@ -359,11 +359,11 @@ function psi(resource: string): string | null {
 
 /** Host identity + the load/PSI readings AC2 requires. Missing ⇒ null (NOT-EVALUATED downstream). */
 export function hostReadings(now = new Date()): Record<string, unknown> {
-  const cpuinfo = readTextFile("/proc/cpuinfo");
+  const cpuinfo = readFileOrNull("/proc/cpuinfo");
   const model = cpuinfo ? (cpuinfo.match(/^model name\s*:\s*(.+)$/m)?.[1]?.trim() ?? null) : null;
-  const governor = readTextFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
+  const governor = readFileOrNull("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor");
   const shLink = (() => { try { return fs.realpathSync("/bin/sh"); } catch { return null; } })();
-  const memo = readTextFile("/proc/meminfo");
+  const memo = readFileOrNull("/proc/meminfo");
   const memKb = memo ? Number(memo.match(/^MemTotal:\s+(\d+)\s+kB$/m)?.[1] ?? NaN) : NaN;
   return {
     capturedAt: now.toISOString(),
