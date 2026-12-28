@@ -1,13 +1,21 @@
 <!--
-Provenance: user-provided interaction mock for the Interactive Project Evolution Cockpit.
+Provenance: derived from the user-provided interaction mock for the Interactive Project Evolution Cockpit.
 Source session: 84dee868-7218-48d8-ad5a-95adb20d7f74
 Source message: 25b77fe1-ab46-4a4c-84d7-4a701d46a510 (2026-12-28)
-Status: STATIC SAMPLE ONLY. Not production code, not a live API response, not real project data.
-Static numbers, hardcoded relations and future-looking relations in this file must not be treated as evidence.
+Status: PROTOTYPE. Two data modes only:
+  * ?data=<url>  — REAL data exported from three real projects (plantuml-js report.json,
+                   ClaudeCodeUI task store, this repository's task store mixed with git dates).
+                   Provenance, per-item evidence refs and hashes live in the JSON; this file
+                   renders them and never invents a reading.
+  * no ?data=    — the embedded SAMPLE below. CLEARLY LABELLED static sample; every number in it
+                   is a mock and must NOT be treated as evidence (PEC-013 AC5).
+The page performs no writes: the draft flow stops at an explicit confirmation step and reports
+"not submitted". PEC-013's checker (scripts/analysis/pec-013-multiproject-acceptance.mjs) verifies
+the real-data mode, the screenshots and the interaction trace.
 -->
 <!doctype html>
 <html lang="zh-CN">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Interactive Project Evolution Cockpit — static prototype</title></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Interactive Project Evolution Cockpit — real-data prototype</title></head>
 <body>
 <div id="qew">
 <style>
@@ -31,13 +39,13 @@ Static numbers, hardcoded relations and future-looking relations in this file mu
 #qew .facts{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
 #qew .facts span{white-space:nowrap;color:var(--dim);font-size:12px}
 #qew .facts b{font-size:15px;color:var(--ink)}
-#qew .layout{display:grid;grid-template-columns:minmax(0,1fr) 260px;min-height:520px;align-items:stretch}
+#qew .layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;min-height:520px;align-items:stretch}
 #qew .workspace{min-width:0;padding:13px}
 #qew .inspector{min-width:0;overflow-wrap:anywhere;background:var(--panel);border-left:1px solid var(--line);padding:14px}
 #qew .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin-bottom:12px}
 #qew .group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 #qew .timeline{border:1px solid var(--line);border-radius:8px;background:var(--panel);overflow:hidden}
-#qew .axis,#qew .lane{display:grid;grid-template-columns:116px repeat(var(--cols),minmax(0,1fr))}
+#qew .axis,#qew .lane{display:grid;grid-template-columns:130px repeat(var(--cols),minmax(0,1fr))}
 #qew .axis{background:var(--soft);border-bottom:1px solid var(--line)}
 #qew .axis div{padding:8px 6px;font-size:11px;color:var(--dim);text-align:center;border-left:1px solid var(--line)}
 #qew .axis div:first-child{text-align:left;border:0}
@@ -47,7 +55,6 @@ Static numbers, hardcoded relations and future-looking relations in this file mu
 #qew .laneHead strong{font-size:12px;display:block;margin-bottom:6px}
 #qew .laneHead small{color:var(--dim);font-size:11px}
 #qew .cell{padding:6px 4px;position:relative;min-height:72px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
-#qew .cell:empty:after{content:"";height:1px;background:var(--line);position:absolute;left:0;right:0;top:35px}
 #qew .ev{position:relative;text-align:left;width:100%;min-width:0;border-radius:6px;padding:6px!important;background:var(--panel);border:1px solid var(--line)!important;border-left:3px solid var(--st)!important;overflow-wrap:anywhere;line-height:1.35}
 #qew .ev:hover,#qew .ev.picked{outline:1px solid var(--blue);background:color-mix(in srgb,var(--blue) 8%,var(--panel))}
 #qew .ev b{display:block;font-size:12px;font-weight:600;margin-bottom:4px}
@@ -61,102 +68,209 @@ Static numbers, hardcoded relations and future-looking relations in this file mu
 #qew .detail{font-size:12px;line-height:1.55;margin-bottom:10px}
 #qew .evidence{border:1px solid var(--line);background:var(--soft);border-radius:6px;padding:9px;margin:7px 0;font-size:11px;overflow-wrap:anywhere}
 #qew .evidence strong{font-size:12px;display:block}
+#qew .evidence pre{margin:6px 0 0;white-space:pre-wrap;font-size:11px;max-height:240px;overflow:auto}
 #qew .actions{display:grid;gap:7px;margin-top:10px}
 #qew .questions{display:grid;gap:6px}
 #qew .question{display:flex;gap:10px;align-items:center;text-align:left;padding:9px 10px!important;width:100%;background:var(--panel)!important}
 #qew .question span{flex:1}
 #qew .relation{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px;display:grid;gap:12px}
-#qew .network{position:relative;height:360px;min-width:0;background:var(--soft);border-radius:7px;overflow:hidden}#qew .network svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}#qew .gnode{position:absolute;width:28%;transform:translate(-50%,-50%);z-index:1}#qew .relrow{display:grid;grid-template-columns:minmax(0,1fr) 90px minmax(0,1fr);align-items:center;gap:8px}
+#qew .relrow{display:grid;grid-template-columns:minmax(0,1fr) 110px minmax(0,1fr);align-items:center;gap:8px}
 #qew .relrow .arrow{text-align:center;font-size:11px;color:var(--dim)}
 #qew .relrow .arrow b{display:block;font-size:22px;color:var(--blue);line-height:1}
-#qew .relrow button{text-align:left;min-height:70px;overflow-wrap:anywhere}
+#qew .relrow button{text-align:left;min-height:60px;overflow-wrap:anywhere}
 #qew .relrow button b{display:block;font-size:12px;margin-bottom:4px}
 #qew .draft{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:10px;margin-top:10px}
-#qew textarea{width:100%;min-height:150px;padding:9px;border:1px solid var(--line);background:var(--panel);border-radius:5px;resize:vertical}
+#qew textarea{width:100%;min-height:120px;padding:9px;border:1px solid var(--line);background:var(--panel);border-radius:5px;resize:vertical}
 #qew .mini{font-size:11px;color:var(--dim);margin-top:6px}
 #qew .note{padding:8px 16px;border-top:1px solid var(--line);color:var(--dim);font-size:11px;background:var(--panel)}
 #qew .range{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
-#qew input[type=range]{width:92px;accent-color:var(--blue)}
-#qew .mobileDate{display:none}
-@media(max-width:820px){#qew .layout{grid-template-columns:minmax(0,1fr) 230px}#qew .axis,#qew .lane{grid-template-columns:90px repeat(var(--cols),minmax(0,1fr))}#qew .workspace{padding:9px}#qew .inspector{padding:10px}#qew .ev b{font-size:11px}}
-@media(max-width:820px){#qew .layout{display:block}#qew .inspector{border-left:0;border-top:1px solid var(--line)}}
-@media(max-width:620px){#qew .layout{display:block}#qew .inspector{border-left:0;border-top:1px solid var(--line)}#qew .axis{display:none}#qew .lane{display:grid;grid-template-columns:1fr 1fr;padding-bottom:5px}#qew .laneHead{grid-column:1/-1}#qew .cell{min-height:0;padding:5px;border:0}#qew .cell:empty{display:none}#qew .mobileDate{display:block;color:var(--dim);font-size:11px}#qew .ev b{font-size:12px}#qew .relrow{grid-template-columns:1fr 48px 1fr}#qew .network{height:410px}#qew .gnode{width:29%}#qew .context{align-items:flex-start}}
+#qew input[type=range]{width:120px;accent-color:var(--blue)}
+#qew .banner{padding:7px 16px;background:color-mix(in srgb,var(--amber) 16%,var(--panel));color:var(--amber);font-size:11px;border-bottom:1px solid var(--line)}
+@media(max-width:900px){#qew .layout{display:block}#qew .inspector{border-left:0;border-top:1px solid var(--line)}#qew .axis,#qew .lane{grid-template-columns:96px repeat(var(--cols),minmax(0,1fr))}}
 </style>
-<div class="top"><div class="brand"><i></i> Cockpit <span class="caption">/ 项目演进</span></div><div class="proj"><select id="qew-project" aria-label="项目"><option value="cc">ClaudeCodeUI</option><option value="puml">plantuml-js</option></select><span class="caption">原型 · 只读样本</span></div><div class="nav"><button data-view="timeline" aria-pressed="true">演进时间线</button><button data-view="relation" aria-pressed="false">主题关系</button><button data-view="decision" aria-pressed="false">待决策</button></div></div>
-<div class="context"><div><div class="headline" id="qew-title"></div><div class="caption" id="qew-summary"></div></div><div class="facts" id="qew-facts"></div></div>
-<div class="layout"><main class="workspace"><div class="toolbar"><div class="group"><select id="qew-theme" aria-label="主题筛选"></select><select id="qew-status" aria-label="节点类型"><option value="all">所有变化</option><option value="open">仅待验证 / 未闭合</option><option value="done">仅已落地</option></select></div><label class="range">回看 <input id="qew-time" type="range" min="0" max="4" value="4" aria-label="时间回看"/><span class="caption" id="qew-date"></span></label></div><div id="qew-main"></div><div class="legend"><span><i style="--st:var(--blue)"></i>需求 / 决策</span><span><i style="--st:var(--green)"></i>已落地</span><span><i style="--st:var(--purple)"></i>证据 / 观察</span><span><i style="--st:var(--amber)"></i>待验证 / 未闭合</span></div><div class="sub">需要关注</div><div class="questions" id="qew-questions"></div></main><aside class="inspector" aria-live="polite" id="qew-inspect"></aside></div>
-<div class="note">报告语义与 Quay 机械事实分别标注。日期沿用来源 UTC；历史节点可选择，回看只截至所选日期，不代表完整状态重建。原型内拟定的任务不会提交。</div>
+<div class="top"><div class="brand"><i></i> Cockpit <span class="caption">/ 项目演进</span></div><div class="proj"><select id="qew-project" data-pec="project-select" aria-label="项目"></select><span class="caption" id="qew-mode" data-pec="mode">数据来源</span></div><div class="nav"><button data-pec="view" data-view="timeline" aria-pressed="true">演进时间线</button><button data-pec="view" data-view="relations" aria-pressed="false">主题关系</button><button data-pec="view" data-view="residual" aria-pressed="false">待决策 / residual</button></div></div>
+<div class="banner" id="qew-banner" data-pec="banner">正在读取数据…</div>
+<div class="context"><div><div class="headline" id="qew-title" data-pec="title"></div><div class="caption" id="qew-summary" data-pec="summary"></div></div><div class="facts" id="qew-facts" data-pec="facts"></div></div>
+<div class="layout"><main class="workspace"><div class="toolbar"><div class="group"><select id="qew-theme" data-pec="theme" aria-label="主题筛选"></select><select id="qew-status" data-pec="status" aria-label="节点类型"><option value="all">所有变化</option><option value="open">仅待验证 / 未闭合</option><option value="done">仅已落地</option><option value="decision">仅决策</option></select></div><label class="range">回看 <input id="qew-time" data-pec="time-range" type="range" min="0" max="0" value="0" aria-label="时间回看"/><span class="caption" id="qew-date" data-pec="date"></span></label></div><div id="qew-main" data-pec="main"></div><div class="legend"><span><i style="--st:var(--blue)"></i>需求 / 决策</span><span><i style="--st:var(--green)"></i>已落地</span><span><i style="--st:var(--purple)"></i>观察 / 证据</span><span><i style="--st:var(--amber)"></i>待验证 / 未闭合</span></div><div class="sub">需要关注</div><div class="questions" id="qew-questions" data-pec="questions"></div></main><aside class="inspector" aria-live="polite" id="qew-inspect" data-pec="inspector"></aside></div>
+<div class="note" id="qew-note">真实模式下每个节点都带证据引用（路径 + 定位 + sha256）；证据跳转由本地服务读取真实文件后回显。报告语义与 Quay 机械事实分别标注；回看只截至所选日期，不代表完整状态重建。原型内拟定的任务永不提交。</div>
 <script>
 (()=>{
 const root=document.getElementById('qew');
 const $=id=>root.querySelector('#qew-'+id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const states={decision:['需求 / 决策','blue'],done:['已落地','green'],evidence:['观察 / 证据','purple'],open:['待验证 / 未闭合','amber']};
-const css=k=>'var(--'+states[k][1]+')';
-const ccE=[
-['c1',0,0,'decision','近期变化视图','从大量会话中识别发生了什么、是否需要人、如何打开对应会话。','agy c5bc4998 · 12/12 原始需求','采用真实任务作为主证据，可补充没有 Quay task 的会话。'],
-['c2',0,0,'decision','主题演进 + 状态','12/13 明确要求语义聚合主题，展示发展历史、相互关系、主题与任务状态。','agy c5bc4998 · 12/13 10:02–10:13 UTC','将语义项目视图置于 Cockpit，而非重复 Quay dashboard。'],
-['c3',1,1,'evidence','语义实验与 GOAL-061','要求重放实验并比较主题、发展转折、未闭合问题、证据支持度；随后建立 THSR goal/tasks。','agy c5bc4998 · GOAL-061 / THSR','验收项只保留 recent developments，时间轴和关系视觉漏入 AC。'],
-['c4',1,1,'decision','Quay 分担语义提取','Quay 维护 dirty task section 的增量 extraction；倾向完整语义报告，窗口仅用于展示。','quay 7aa124f4 · 12/16 讨论 / GOAL-920','与 ClaudeCodeUI THSR 的独立 direct HTTP 路径区分。'],
-['c5',1,1,'evidence','报告生成曾失败','12/14–15 的 12 次真实运行均失败；12/16–17 增强了截断重试及并发。','跨会话核查 · 7aa124f4','不把 Quay 语义预热实验结论当作 ClaudeCodeUI 的成功证据。'],
-['c6',1,2,'evidence','真实报告成功','plantuml-js 生成了 8 个 frozen task 的报告，2 个主题，11 个 open items，0 条 relations。','报告 run-20261227T232252Z-a03121','只证明一次报告生成成功；关系数据尚未记录。'],
-['c7',2,2,'evidence','发现裁切与缺图','Cockpit 报告过长裁切；项目切换反馈不足。原始视觉要求在 THSR AC 中漏项。','5be162ba · 12/28 核查','已明确需要独立修复，而非认为时间轴在 Quay tab 足够。'],
-['c8',2,3,'done','滚动容器修复','裁切及未注册项目反馈进入独立任务，完成 fan-in 并部署。','gap-cockpit-board-report-clipping-scroll-container','此前会话报告 landed a3f673c0d。'],
-['c9',2,3,'done','恢复主题 SVG','时间轴 / 泳道 / 关系显示任务已完成并合入，用户 build、重启后可见。','gap-task-history-theme-development-svg · Quay done','done 表示任务生命周期完成，不等于用户体验目标通过。'],
-['c10',2,3,'open','可读性仍未通过','线上图为 1046×172 px，12/27 三个任务重叠、主题名称硬截断，图与卡片不联动。','5be162ba · MCP 测量 / 用户反馈','下一步不宜只优化日格；应验证主题演进、追溯与驱动决策的整体交互。'],
-['c11',2,4,'open','演进工作台方案','建议将主题、事件、证据、未闭合问题和动作连接；先验证交互，再立案。','本次建议 · 未立案','拟定任务，先明确验收场景与证据口径，不自动修改 Quay。']
-];
-const pE=[
-['p1',0,0,'done','Chrome helper 去重','chromeBin() 在 3 个脚本重复，列入单源提取主题；机械状态 done。','gap-routine-architecture-analysis-dup-chrome-helper-triplicated','12/23 11:28 UTC · Quay fan-in landed；对应 inner suite green。'],
-['p2',0,1,'done','线段交叉谓词','多个实现重复的线段交叉 / span-overlap 逻辑。','gap-routine-architecture-analysis-dup-segment-crossing-and-span-overlap-four-imple','12/24 11:37 UTC · done；inner suite green。'],
-['p3',0,2,'done','正交谓词去重','两处正交检查使用同一 0.01 epsilon。','gap-routine-architecture-analysis-duplicate-orthogonality-predicate-layout-vs-edge','12/25 11:32 UTC · done；inner suite green。'],
-['p4',0,3,'done','样例目录发现','discoverPumlDirs 与 searchDirs 在归一化后相同。','gap-routine-architecture-analysis-dup-sampleslib-searchdirs-render-samples-discove','12/26 11:31 UTC · done；inner suite green。'],
-['p5',1,3,'done','Foundation 结构治理','发现 foundation god-package：12 files / 62 entities，报告归入结构治理主题。','gap-routine-architecture-analysis-god-package-foundation-12-files-62-entities','12/26 11:36 UTC · done；inner suite green。'],
-['p6',0,4,'done','共线点清理','重复的共线清理使用两种 epsilon，存在两套实现。','gap-routine-architecture-analysis-dup-collinear-cleanup-two-tolerances','12/27 11:31 UTC · done；inner suite green。'],
-['p7',0,4,'done','Dense spacing','36px 节点间距在同一 package 有 3 处声明。','gap-routine-architecture-analysis-dup-dense-node-spacing-three-copies','12/27 11:35 UTC · done；inner suite green。'],
-['p8',0,4,'done','pkg:: 单一常量','将 pkg:: 常量归入 foundation/layout.ts，其他位置 re-export；grep 单一 literal / export，typecheck 0，10 个 targeted suite 文件 / 65 tests。','gap-routine-architecture-analysis-dup-package-prefix-two-declarations','12/27 11:38 UTC · done；archguard 无 package/class cycle；全量 suite 延后，registry 检查 baseline-red 或未评估。'],
-['p9',2,4,'open','核实未闭合项','报告有 11 个 open items，但当前 Quay 66 个任务全部 done。两种计数不可互相替代。','报告 run-20261227T232252Z-a03121 + Quay snapshot','逐项核对语义 open item 的证据与对应任务；不要假设有 11 个 Quay 待办。'],
-['p10',2,4,'open','关系尚未记录','当前报告 relations=0，不能从同一主题或时间相邻直接推出任务依赖。','同一报告 · relations=0','建议在有引用证据时产生关系边；缺失关系应明确显示。']
-];
-const D={
-cc:{title:'任务历史语义报告 · 从需求到验收',summary:'已知历史切片：2026-12-12 → 12-28 · 含会话与 Quay task',facts:[['2,158','项目任务'],['2,103','Done'],['6','Needs-human']],dates:['12/12–13','12/14–16','12/27–28','12/28','拟议'],lanes:[['产品需求','原始需求 / THSR','blue'],['语义报告','抽取 / 生成 / 质量','purple'],['Cockpit 体验','交付 / 验收 / 迭代','green']],events:ccE,default:'c10',questions:['c10','c11'],relations:[['c2','转为验收需求','c3'],['c3','发现漏项','c7'],['c6','引发核查','c7'],['c7','裁切修复','c8'],['c7','恢复图形','c9'],['c9','用户反馈','c10'],['c10','建议后续','c11']]},
-puml:{title:'代码演进 · 架构治理',summary:'报告窗口：2026-12-23 → 12-27 · 2 个模型主题 / 8 个 frozen task',facts:[['66','项目 Done'],['8','窗口 Done'],['11','模型 open items']],dates:['12/23','12/24','12/25','12/26','12/27'],lanes:[['消除重复','7 个报告任务','blue'],['结构治理','1 个报告任务','purple'],['证据与风险','语义未闭合','amber']],events:pE,default:'p8',questions:['p9','p10'],relations:[]}
-};
-let project='cc',view='timeline',selected='c10',cut=4,theme='all',filter='all',draft=false;
-const get=()=>D[project], ev=id=>get().events.find(e=>e[0]===id);
-function visible(e){return e[2]<=cut&&(theme==='all'||Number(theme)===e[1])&&(filter==='all'||filter===e[3]);}
-function btn(e){return '<button class="ev '+(selected===e[0]?'picked':'')+'" style="--st:'+css(e[3])+'" data-event="'+e[0]+'" aria-pressed="'+(selected===e[0])+'"><b>'+esc(e[4])+'</b><span class="kind">'+states[e[3]][0]+'</span></button>'}
-function graph(rel){const pos={c2:[17,13],c3:[50,13],c6:[17,45],c7:[50,45],c8:[83,15],c9:[83,45],c10:[83,75],c11:[50,89]};
-const ids=[...new Set(rel.flatMap(r=>[r[0],r[2]]))];
-let paths=rel.map((r,i)=>{
-const a=pos[r[0]],b=pos[r[2]];
-const lit=r[0]===selected||r[2]===selected;
-return '<line x1="'+a[0]*10+'" y1="'+a[1]*10+'" x2="'+b[0]*10+'" y2="'+b[1]*10+'" stroke="'+(lit?'var(--blue)':'var(--dim)')+'" stroke-width="'+(lit?4:2)+'" stroke-dasharray="'+(r[2]==='c11'?'9 8':'none')+'" opacity="'+(lit?1:.65)+'" vector-effect="non-scaling-stroke"/>';
-}).join('');
-return '<div class="network"><svg viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">'+paths+'</svg>'+ids.map(id=>'<div class="gnode" style="left:'+pos[id][0]+'%;top:'+pos[id][1]+'%">'+btn(ev(id))+'</div>').join('')+'</div><div class="caption">实线：已记录的演进联系；虚线：拟议后续。选中节点查看相关证据。</div><div class="sub">当前节点的关系</div>'+rel.filter(r=>r[0]===selected||r[2]===selected).map(r=>'<div class="evidence">'+esc(ev(r[0])[4])+' → '+esc(r[1])+' → '+esc(ev(r[2])[4])+'</div>').join('');
+const STATES={decision:['需求 / 决策','blue'],done:['已落地','green'],evidence:['观察 / 证据','purple'],open:['待验证 / 未闭合','amber'],proposed:['拟议 / 未立案','amber']};
+const css=k=>'var(--'+((STATES[k]||STATES.evidence)[1])+')';
+const stName=k=>(STATES[k]||STATES.evidence)[0];
+
+// Embedded sample: ONLY for standalone viewing. The banner says so; no number here is evidence.
+const SAMPLE={schema:'sample',projects:[{id:'sample-cc',title:'静态样本（非证据）',summary:'未加载真实数据时的占位样本；PEC-013 验收必须使用 ?data= 模式。',facts:[{label:'样本任务',value:'0'}],dates:[{label:'样本 D1'}],lanes:[{key:'l1',title:'样本泳道',caption:'占位',accent:'blue'}],events:[{id:'s1',lane:'l1',date:0,state:'decision',title:'样本事件',what:'占位，不构成证据。',refs:[],next:''}],relations:{state:'not-evaluated',count:null,edges:[],basis:'sample mode'},residuals:[],drafts:[],unknowns:[{aspect:'data-source',detail:'未加载真实数据'}],readings:{sample:true}}],evidence:{}};
+
+let data=SAMPLE, project=null, view='timeline', selected=null, cut=0, theme='all', filter='all', draft=null, realMode=false;
+
+function projectById(id){return data.projects.find(p=>p.id===id)||data.projects[0];}
+const cur=()=>projectById(project);
+const ev=id=>(cur().events||[]).find(e=>e.id===id);
+const refOf=id=>(data.evidence||{})[id];
+function visible(e){return e.date<=cut&&(theme==='all'||theme===e.lane)&&(filter==='all'||filter===e.state);}
+function visibleEvents(){return (cur().events||[]).filter(visible);}
+
+function eventButton(e,extraClass){
+  const picked=selected===e.id;
+  return '<button class="ev'+(picked?' picked':'')+(extraClass?' '+extraClass:'')+'" data-pec="event" data-event-id="'+esc(e.id)+'" data-visible="1" data-state="'+esc(e.state)+'" style="--st:'+css(e.state)+'" aria-pressed="'+picked+'"><b>'+esc(e.title)+'</b><span class="kind">'+esc(stName(e.state))+'</span></button>';
 }
-function render(){const d=get();$('title').textContent=d.title;$('summary').textContent=d.summary;$('facts').innerHTML=d.facts.map(f=>'<span><b>'+esc(f[0])+'</b> '+esc(f[1])+'</span>').join('');$('date').textContent=d.dates[cut];$('time').value=cut;
-root.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===view));
-$('theme').innerHTML='<option value="all">全部主题</option>'+d.lanes.map((l,i)=>'<option value="'+i+'">'+esc(l[0])+'</option>').join('');$('theme').value=theme;$('status').value=filter;
-const es=d.events.filter(visible);
-if(view==='timeline'){$('main').innerHTML='<div class="timeline" style="--cols:'+d.dates.length+'"><div class="axis"><div>主题 / 时间</div>'+d.dates.map((date,i)=>'<div style="'+(i>cut?'opacity:.45':'')+'">'+esc(date)+'</div>').join('')+'</div>'+d.lanes.map((l,lane)=>theme!=='all'&&+theme!==lane?'':'<div class="lane"><div class="laneHead" style="--accentLane:var(--'+l[2]+')"><strong>'+esc(l[0])+'</strong><small>'+esc(l[1])+'</small></div>'+d.dates.map((date,i)=>{const items=es.filter(e=>e[1]===lane&&e[2]===i);return '<div class="cell">'+(items.length?'<span class="mobileDate">'+esc(date)+'</span>'+items.map(btn).join(''):'')+'</div>'}).join('')+'</div>').join('')+'</div>';}
-else if(view==='relation'){const rel=d.relations.filter(r=>visible(ev(r[0]))&&visible(ev(r[2])));$('main').innerHTML='<div class="relation"><div class="h2">'+(project==='cc'?'证据支持的演进路径':'报告主题与关联状态')+'</div><div class="caption">'+(project==='cc'?'以下为根据会话重建的语义演进关系，不是 Quay depends_on。最后一条是建议。':'当前报告没有已记录的关系边。保留主题聚合，不补画猜测的依赖。')+'</div>'+ (rel.length?graph(rel):project==='puml'?d.lanes.slice(0,2).map((l,i)=>'<div><div class="sub">'+esc(l[0])+'</div><div class="group">'+es.filter(e=>e[1]===i).map(e=>'<div style="width:calc(50% - 4px)">'+btn(e)+'</div>').join('')+'</div></div>').join(''):'<div class="caption">当前筛选无匹配关系。</div>')+'</div>';}
-else {$('main').innerHTML='<div class="relation"><div class="h2">决策与证据缺口</div>'+es.filter(e=>e[3]==='open').map(btn).join('')+(!es.some(e=>e[3]==='open')?'<div class="caption">此时间范围没有样本中的未闭合项。</div>':'')+'</div>'}
-$('questions').innerHTML=d.questions.filter(id=>ev(id)[2]<=cut).map(id=>'<button class="question" data-event="'+id+'"><span>'+esc(ev(id)[4])+'</span><small style="color:var(--amber)">查看 →</small></button>').join('')||'<div class="caption">此切片无待关注节点。</div>';
-inspect();
+
+function timelineHTML(){
+  const d=cur(), evs=visibleEvents();
+  const cols=d.dates.length||1;
+  const lanes=(d.lanes||[]).filter(l=>theme==='all'||theme===l.key);
+  return '<div class="timeline" data-pec="timeline" style="--cols:'+cols+'"><div class="axis"><div>主题 / 时间</div>'+d.dates.map((dt,i)=>'<div class="'+(i>cut?'future':'')+'" style="'+(i>cut?'opacity:.45':'')+'">'+esc(dt.label)+'</div>').join('')+'</div>'+
+    lanes.map(l=>'<div class="lane"><div class="laneHead" style="--accentLane:'+css(l.accent||'blue')+'"><strong>'+esc(l.title)+'</strong><small>'+esc(l.caption||'')+'</small></div>'+
+      d.dates.map((dt,i)=>'<div class="cell">'+evs.filter(e=>e.lane===l.key&&e.date===i).map(e=>eventButton(e)).join('')+'</div>').join('')+'</div>').join('')+
+    '</div>'+'<div class="caption" data-pec="visible-count">可见节点 '+evs.length+' / 全部 '+d.events.length+'；截至 '+esc(d.dates[cut]?d.dates[cut].label:'—')+'</div>';
 }
-function inspect(){const e=ev(selected);if(!e||e[2]>cut){$('inspect').innerHTML='<div class="h2">选择一个历史节点</div><div class="caption">查看事实、证据边界与后续动作。</div>';return;}
-$('inspect').innerHTML='<div class="caption">'+esc(get().lanes[e[1]][0])+' · '+esc(get().dates[e[2]])+'</div><div class="h2">'+esc(e[4])+'</div><span class="state" style="--st:'+css(e[3])+'">'+states[e[3]][0]+'</span><div class="sub">发生了什么</div><div class="detail">'+esc(e[5])+'</div><div class="sub">证据来源</div><div class="evidence"><strong>'+esc(e[6])+'</strong>'+esc(e[7])+'</div><div class="sub">下一步</div><div class="detail">'+(e[3]==='open'?'选择证据缺口，拟定明确可验收的后续任务。':'检查该事件与主题预期的差异；必要时派生验证任务。')+'</div><div class="actions"><button data-act="related">查看主题关系</button><button class="primary" data-act="draft">拟定验证任务</button></div>'+(draft?'<div class="draft"><div class="sub" style="margin-top:0">任务草稿（本地）</div><textarea aria-label="拟定任务草稿">'+esc('目标：验证「'+e[4]+'」\n证据：'+e[6]+'\n验收：基于原始证据确认结论，并明确未闭合项；不把 done 等同于验收通过。')+'</textarea><button data-act="close">收起草稿</button><div class="mini">未提交 Quay；实际创建前需确认范围、依赖及 AC。</div></div>':'');
+
+function relationsHTML(){
+  const d=cur(), rel=d.relations||{state:'missing',count:null,edges:[]};
+  if(rel.state!=='evaluated'){
+    return '<div class="relation" data-pec="relations"><div class="h2">主题关系</div><div class="evidence" data-pec="relation-state"><strong>关系读数：'+esc(rel.state)+'</strong>'+esc(rel.basis||'未评估：不补画猜测的依赖。')+'</div></div>';
+  }
+  if(!rel.edges.length){
+    return '<div class="relation" data-pec="relations"><div class="h2">主题关系</div><div class="evidence" data-pec="relation-state"><strong>已记录 0 条关系</strong>'+esc(rel.basis||'报告/任务存储中没有任何已记录的关系边；这是显式读数，不是缺失。')+'</div>'+
+      (rel.refs&&rel.refs.length?'<div class="sub">关系读数出处</div>'+rel.refs.map(r=>evidenceButton(r)).join(''):'')+'</div>';
+  }
+  return '<div class="relation" data-pec="relations"><div class="h2">已记录的关系（'+rel.count+'）</div><div class="caption">'+esc(rel.basis||'')+'</div>'+
+    rel.edges.map(e=>{const a=ev(e.from),b=ev(e.to);return '<div class="relrow" data-pec="relation-row" data-relation="'+esc(e.from)+'->'+esc(e.to)+'"><button data-pec="event" data-event-id="'+esc(e.from)+'" data-visible="'+(a?1:0)+'" aria-pressed="'+(selected===e.from)+'" style="--st:'+css(a?a.state:'evidence')+'"><b>'+esc(a?a.title:e.from)+'</b>'+esc(a?stName(a.state):'')+'</button><div class="arrow"><b>→</b>'+esc(e.label||'')+'</div><button data-pec="event" data-event-id="'+esc(e.to)+'" data-visible="'+(b?1:0)+'" aria-pressed="'+(selected===e.to)+'" style="--st:'+css(b?b.state:'evidence')+'"><b>'+esc(b?b.title:e.to)+'</b>'+esc(b?stName(b.state):'')+'</button></div>';}).join('')+'</div>';
 }
-root.addEventListener('click',event=>{const b=event.target.closest('button');if(!b)return;if(b.dataset.view){view=b.dataset.view;render()}else if(b.dataset.event){selected=b.dataset.event;draft=false;render()}else if(b.dataset.act==='related'){view='relation';theme='all';filter='all';render()}else if(b.dataset.act==='draft'){draft=true;inspect()}else if(b.dataset.act==='close'){draft=false;inspect()}});
-$('project').addEventListener('change',()=>{project=$('project').value;view='timeline';theme='all';filter='all';cut=4;selected=get().default;draft=false;render()});
-$('theme').addEventListener('change',()=>{theme=$('theme').value;render()});
-$('status').addEventListener('change',()=>{filter=$('status').value;render()});
-$('time').addEventListener('input',()=>{cut=+$('time').value;if(!ev(selected)||ev(selected)[2]>cut){selected=(get().events.filter(visible).slice(-1)[0]||[])[0];draft=false;}render()});
-render();
+
+function residualHTML(){
+  const d=cur();
+  const items=(d.residuals||[]).map(r=>'<button class="question" data-pec="residual" data-residual-id="'+esc(r.id)+'" data-state="'+esc(r.state)+'"><span>'+esc(r.title)+'<br><small class="caption">'+esc(r.state)+(r.opened?' · '+esc(r.opened):'')+'</small></span><small style="color:var(--amber)">查看 →</small></button>').join('');
+  const drafts=(d.drafts||[]).map(x=>'<button class="question" data-pec="draft-candidate" data-draft-id="'+esc(x.id)+'"><span>'+esc(x.title)+'<br><small class="caption">'+esc(x.subject||'')+'</small></span><small style="color:var(--blue)">拟定 →</small></button>').join('');
+  return '<div class="relation" data-pec="residual"><div class="h2">待决策 / residual</div><div class="caption">residual 只表示“仍有未闭合差异”，不会自动变成任务。</div>'+
+    (items?'<div class="sub">未闭合项（'+ (d.residuals||[]).length +'）</div><div class="questions">'+items+'</div>':'<div class="caption">该切片没有未闭合项。</div>')+
+    (drafts?'<div class="sub">可拟定任务的节点</div><div class="questions">'+drafts+'</div>':'')+
+    ((d.unknowns||[]).length?'<div class="sub">未知项</div>'+d.unknowns.map(u=>'<div class="evidence" data-pec="unknown"><strong>'+esc(u.aspect)+'</strong>'+esc(u.detail)+'</div>').join(''):'')+
+    '</div>';
+}
+
+function evidenceButton(id){
+  const r=refOf(id);
+  if(!r) return '';
+  return '<button data-pec="evidence-ref" data-ref-id="'+esc(id)+'">证据跳转 · '+esc(r.kind)+' · '+esc(r.path.split('/').slice(-2).join('/'))+'</button>';
+}
+
+function inspect(){
+  const e=selected?ev(selected):null;
+  if(!e){
+    $('inspect').innerHTML='<div class="h2">选择一个历史节点</div><div class="caption">查看事实、证据边界与后续动作。</div>';
+    return;
+  }
+  const lane=(cur().lanes||[]).find(l=>l.key===e.lane);
+  const date=cur().dates[e.date];
+  $('inspect').innerHTML='<div class="caption">'+esc(lane?lane.title:e.lane)+' · '+esc(date?date.label:'—')+'</div><div class="h2" data-pec="selected-title">'+esc(e.title)+'</div><span class="state" style="--st:'+css(e.state)+'">'+esc(stName(e.state))+'</span>'+
+    '<div class="sub">发生了什么</div><div class="detail">'+esc(e.what)+'</div>'+
+    '<div class="sub">证据来源</div>'+((e.refs||[]).map(r=>{const rr=refOf(r);return rr?'<div class="evidence" data-pec="ref"><strong>'+esc(rr.path)+'</strong>'+esc(rr.locator)+' · sha256:'+esc((rr.sha256||'').slice(7,23))+'<br>'+esc((rr.excerpt||'').slice(0,220))+'</div>':'';}).join('')||'<div class="caption">该节点没有可跳转证据。</div>')+
+    '<div class="actions">'+((e.refs||[]).map(evidenceButton).join(''))+'<button data-pec="draft-open" class="primary">拟定验证任务</button></div>'+
+    (draft&&draft.event===e.id?'<div class="draft" data-pec="draft">'+
+      '<div class="sub" style="margin-top:0">任务草稿（本地，未提交）</div>'+
+      '<textarea data-pec="draft-text" aria-label="拟定任务草稿">'+esc(draft.text)+'</textarea>'+
+      '<div class="actions"><button data-pec="draft-submit" class="primary">提交…</button><button data-pec="draft-cancel">取消</button></div>'+
+      (draft.confirm?'<div class="draft" data-pec="draft-confirm-panel"><div class="sub" style="margin-top:0">需要确认</div><div class="detail">确认后才会交给现有任务 ABI（本原型不提交）。</div><div class="actions"><button data-pec="draft-confirm" class="primary">确认提交</button><button data-pec="draft-cancel">仍不提交</button></div></div>':'')+
+      (draft.status?'<div class="mini" data-pec="draft-status" data-submitted="false">'+esc(draft.status)+'</div>':'')+
+      '</div>':'');
+}
+
+function evidencePanel(id){
+  const r=refOf(id);
+  if(!r){$('inspect').innerHTML='<div class="h2">证据不可用</div><div class="caption">该引用不存在。</div>';return;}
+  $('inspect').innerHTML='<div class="h2">证据跳转</div><div class="caption">本地服务读取真实文件后回显（不是页面内缓存）。</div>'+
+    '<div class="evidence" data-pec="evidence-panel" data-ref-id="'+esc(id)+'"><strong>'+esc(r.path)+'</strong>'+esc(r.locator)+'<br>sha256:'+esc(r.sha256)+
+    '<div data-pec="evidence-live" data-state="loading">读取中…</div><div class="mini" data-pec="evidence-hash-state">等待真实文件读数</div></div>'+
+    '<div class="actions"><button data-pec="draft-open" disabled>拟定验证任务</button><button data-pec="back">返回节点</button></div>';
+  fetch('/api/evidence?id='+encodeURIComponent(id)).then(res=>res.json()).then(body=>{
+    const holder=root.querySelector('[data-pec="evidence-live"]'); if(!holder) return;
+    const live=body&&body.sha256;
+    holder.dataset.state=body&&body.ok?'loaded':'error';
+    holder.innerHTML='<pre data-pec="evidence-text">'+esc(body&&body.text?body.text:'（读取失败：'+(body&&body.error||'unknown')+'）')+'</pre>';
+    const hs=root.querySelector('[data-pec="evidence-hash-state"]');
+    if(hs) hs.textContent='live sha256:'+(live||'—')+(live===r.sha256?' · 与记录一致':' · 与记录不一致');
+    if(hs) hs.dataset.match=live===r.sha256?'1':'0';
+  }).catch(err=>{
+    const hs=root.querySelector('[data-pec="evidence-hash-state"]'); if(hs){hs.dataset.match='0';hs.textContent='读取失败：'+err.message;}
+  });
+}
+
+function render(){
+  const d=cur();
+  $('mode').textContent=realMode?'真实数据 · '+(data.schema||''):'静态样本 · 非证据';
+  $('banner').textContent=realMode?('真实数据 · 生成于 '+(data.generatedAt||'—')+' · 来源 '+((data.sources||[]).length)+' 个文件'):'⚠️ 静态样本模式：所有数字为占位，不构成证据；验收必须使用 ?data= 指向导出的真实数据。';
+  $('banner').dataset.real=realMode?'1':'0';
+  $('title').textContent=d.title;$('summary').textContent=d.summary||'';
+  $('facts').innerHTML=(d.facts||[]).map(f=>'<span><b>'+esc(f.value)+'</b> '+esc(f.label)+'</span>').join('');
+  $('date').textContent=d.dates[cut]?d.dates[cut].label:'—';
+  const tr=$('time'); tr.max=String(Math.max(0,d.dates.length-1)); tr.value=String(cut);
+  root.querySelectorAll('[data-pec="view"]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===view));
+  const sel=$('theme'); sel.innerHTML='<option value="all">全部主题</option>'+(d.lanes||[]).map(l=>'<option value="'+esc(l.key)+'">'+esc(l.title)+'</option>').join(''); sel.value=theme;
+  $('status').value=filter;
+  $('main').innerHTML=view==='timeline'?timelineHTML():view==='relations'?relationsHTML():residualHTML();
+  const openish=(d.events||[]).filter(e=>e.state==='open'&&e.date<=cut).slice(0,4);
+  $('questions').innerHTML=openish.map(e=>'<button class="question" data-pec="event" data-event-id="'+esc(e.id)+'" data-visible="1" aria-pressed="'+(selected===e.id)+'"><span>'+esc(e.title)+'</span><small style="color:var(--amber)">查看 →</small></button>').join('')||'<div class="caption">该切片没有未闭合节点。</div>';
+  inspect();
+}
+
+function selectEvent(id){selected=id;draft=null;render();}
+function startDraft(id){
+  const e=ev(id); if(!e) return;
+  const ref=(e.refs&&e.refs[0])?refOf(e.refs[0]):null;
+  draft={event:id,text:'目标：验证「'+e.title+'」\n证据：'+(ref?ref.path+' '+ref.locator:'（该节点无引用证据）')+'\n验收：基于原始证据确认结论，并明确未闭合项；不把 done 等同于验收通过。',confirm:false,status:''};
+  inspect();
+}
+function setProject(id){project=id;view='timeline';theme='all';filter='all';cut=(cur().dates||[]).length-1;selected=((cur().events||[]).slice(-1)[0]||{}).id||null;draft=null;render();}
+
+root.addEventListener('click',event=>{
+  const b=event.target.closest('button'); if(!b||b.disabled) return;
+  if(b.dataset.view){view=b.dataset.view;render();}
+  else if(b.dataset.eventId){selectEvent(b.dataset.eventId);}
+  else if(b.dataset.refId){evidencePanel(b.dataset.refId);}
+  else if(b.dataset.pec==='residual'){const id=b.dataset.residualId;const r=(cur().residuals||[]).find(x=>x.id===id);$('inspect').innerHTML='<div class="h2">'+esc(r.title)+'</div><span class="state" style="--st:'+css('open')+'">'+esc(r.state)+'</span><div class="detail">'+esc(r.detail||'')+'</div>'+((r.refs||[]).map(rr=>{const x=refOf(rr);return x?'<div class="evidence"><strong>'+esc(x.path)+'</strong>'+esc(x.locator)+'</div>':'';}).join(''))+((r.refs||[]).map(evidenceButton).join(''));}
+  else if(b.dataset.pec==='draft-candidate'){const x=(cur().drafts||[]).find(y=>y.id===b.dataset.draftId);if(x&&x.event){selected=x.event;}startDraft(x?x.event:selected);}
+  else if(b.dataset.pec==='draft-open'){startDraft(selected);}
+  else if(b.dataset.pec==='draft-submit'){if(draft){draft.confirm=true;draft.status='';inspect();}}
+  else if(b.dataset.pec==='draft-confirm'){if(draft){draft.status='未提交：本原型没有写权限，确认后交由现有任务 ABI 执行。';draft.confirm=false;inspect();}}
+  else if(b.dataset.pec==='draft-cancel'){if(draft){draft.confirm=false;draft.status='已取消：没有提交任何内容。';inspect();}}
+  else if(b.dataset.pec==='back'){inspect();}
+});
+$('project').addEventListener('change',()=>setProject($('project').value));
+$('theme').addEventListener('change',()=>{theme=$('theme').value;render();});
+$('status').addEventListener('change',()=>{filter=$('status').value;render();});
+$('time').addEventListener('input',()=>{
+  cut=+$('time').value;
+  const e=selected?ev(selected):null;
+  if(!e||e.date>cut||!visible(e)){selected=(visibleEvents().slice(-1)[0]||{}).id||null;draft=null;}
+  render();
+});
+
+async function boot(){
+  const params=new URLSearchParams(location.search);
+  const src=params.get('data');
+  if(src){
+    try{
+      const res=await fetch(src,{cache:'no-store'});
+      if(!res.ok) throw new Error('HTTP '+res.status);
+      data=await res.json(); realMode=true;
+    }catch(err){
+      $('banner').textContent='真实数据读取失败：'+err.message+'（不退回样本，避免把样本当证据）';
+      $('banner').dataset.real='0'; data={schema:'unavailable',projects:[{id:'unavailable',title:'数据不可用',summary:'',facts:[],dates:[],lanes:[],events:[],relations:{state:'unknown',count:null,edges:[]},residuals:[],drafts:[],unknowns:[{aspect:'data-source',detail:err.message}],readings:{}}],evidence:{}}; realMode=false;
+    }
+  }
+  $('project').innerHTML=data.projects.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.title)+'</option>').join('');
+  setProject(data.projects[0]?data.projects[0].id:null);
+  root.dataset.ready=realMode?'real':'sample';
+}
+boot();
+window.__pec013={data:()=>data,project:()=>project,view:()=>view,selected:()=>selected,cut:()=>cut,setView:v=>{view=v;render();},select:id=>selectEvent(id),setProject:id=>{setProject(id);$('project').value=id;},setCut:n=>{cut=n;render();},visibleCount:()=>visibleEvents().length,realMode:()=>realMode};
 })();
 </script>
 </div>
-
 </body>
 </html>

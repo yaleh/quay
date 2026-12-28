@@ -1,0 +1,1668 @@
+{
+  "schema": "quay-pec013-cockpit-data/v1",
+  "generatedAt": "2026-12-28T17:43:18.622Z",
+  "generator": {
+    "script": "scripts/analysis/pec-013-multiproject-acceptance.mjs",
+    "version": 1
+  },
+  "mode": "real",
+  "sources": [
+    {
+      "id": "puml-report",
+      "kind": "task-history-report",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "sha256": "sha256:31e870d8fac9d5fe692a0c6342279ec9d462b5deddd6fc5fbea9e788159af920",
+      "note": "plantuml-js baseline run-20261227T232252Z-a03121"
+    },
+    {
+      "id": "puml-report-newer",
+      "kind": "task-history-report",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261228T113322Z-d8ddc5/report.json",
+      "sha256": "sha256:b37b1e037e90cf14aaf7d3f91943c85aa3fdb4031ca82a7d9dd94a483cdcf347",
+      "note": "run-20261228T113322Z-d8ddc5（次级读数）"
+    },
+    {
+      "id": "claude-task-store",
+      "kind": "task-store",
+      "repo": "/home/yale/work/claudecodeui",
+      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
+      "path": "/home/yale/work/claudecodeui/tasks",
+      "sha256": null,
+      "note": "2209 files at 74382c45359f"
+    },
+    {
+      "id": "quay-task-store",
+      "kind": "task-store",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "path": "/data/home/yale/work/quay-worktrees/PEC-013/tasks",
+      "sha256": null,
+      "note": "3903 files at 1c64d32d498e"
+    }
+  ],
+  "snapshot": {
+    "capturedAt": "2026-12-28T17:43:18.623Z",
+    "claudecodeui": {
+      "repo": "/home/yale/work/claudecodeui",
+      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d"
+    },
+    "quay": {
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93"
+    },
+    "rule": "task-store readings are pinned to an immutable commit; the live working tree keeps moving and is reported as drift, not as a failure"
+  },
+  "projects": [
+    {
+      "id": "plantuml-js",
+      "title": "plantuml-js · 架构治理报告",
+      "summary": "历史基线 run-20261227T232252Z-a03121（真实报告文件）。8 个 frozen report task、2 个模型主题、11 个模型 open item、0 条已记录关系。",
+      "facts": [
+        {
+          "label": "report tasks",
+          "value": "8",
+          "ref": "puml-relations"
+        },
+        {
+          "label": "themes",
+          "value": "2"
+        },
+        {
+          "label": "model open items",
+          "value": "11"
+        },
+        {
+          "label": "relations",
+          "value": "0"
+        }
+      ],
+      "dates": [
+        {
+          "label": "12/23",
+          "iso": "2026-12-23T11:27:55.058Z"
+        },
+        {
+          "label": "12/24",
+          "iso": "2026-12-24T11:36:42.462Z"
+        },
+        {
+          "label": "12/25",
+          "iso": "2026-12-25T11:31:56.408Z"
+        },
+        {
+          "label": "12/26",
+          "iso": "2026-12-26T11:31:04.413Z"
+        },
+        {
+          "label": "12/27",
+          "iso": "2026-12-27T11:31:18.963Z"
+        }
+      ],
+      "lanes": [
+        {
+          "key": "theme-ae0fffd19f8a",
+          "title": "Routine-filed architecture-analysis duplication findings reso…",
+          "caption": "7 个报告任务",
+          "accent": "blue"
+        },
+        {
+          "key": "theme-5bad7bb91680",
+          "title": "Structural god-package remediation under cycle constraints",
+          "caption": "1 个报告任务",
+          "accent": "purple"
+        }
+      ],
+      "events": [
+        {
+          "id": "puml:gap-routine-architecture-analysis-dup-chrome-helper-triplicated",
+          "lane": "theme-ae0fffd19f8a",
+          "date": 0,
+          "state": "done",
+          "title": "architecture-analysis: chromeBin() is byte-identical in 3 scripts (extracted b",
+          "what": "The chromeBin() triplication plus replicated headless-Chrome flags, MAX_PNG_PIXELS guard and screenshot() should be reviewed and disposed of, fixed or documented.",
+          "next": "Closed as done in commit 459da33 with grep count 1, chromeBinDefinitions=1, screenshotDefinitions=1, docs:check and render-samples exit 0; the effect prediction is recorded but not itself verified.",
+          "refs": [
+            "puml-task-0"
+          ],
+          "sourceTaskId": "gap-routine-architecture-analysis-dup-chrome-helper-triplicated",
+          "at": "2026-12-23T11:27:55.058Z"
+        },
+        {
+          "id": "puml:gap-routine-architecture-analysis-dup-collinear-cleanup-two-tolerances",
+          "lane": "theme-ae0fffd19f8a",
+          "date": 4,
+          "state": "done",
+          "title": "architecture-analysis: Collinear interior-point removal is implemented twice i",
+          "what": "Collinear interior-point removal implemented twice with different epsilons should be reviewed and disposed of, fixed or documented.",
+          "next": "Grep returns no local matches, typecheck exit 0, targeted suites 64/64, archguard cycles=0 and duplicateGroups=0; full suite deferred to the dispatch-chain fan-in.",
+          "refs": [
+            "puml-task-1"
+          ],
+          "sourceTaskId": "gap-routine-architecture-analysis-dup-collinear-cleanup-two-tolerances",
+          "at": "2026-12-27T11:31:18.963Z"
+        },
+        {
+          "id": "puml:gap-routine-architecture-analysis-dup-dense-node-spacing-three-copies",
+          "lane": "theme-ae0fffd19f8a",
+          "date": 4,
+          "state": "done",
+          "title": "architecture-analysis: The 36 px 'node gap inside packed (dense) blocks' is de",
+          "what": "The 36 px dense-block node spacing should have a single declaration shared by all compound layout modules.",
+          "next": "Targeted fix verified (one declaration, typecheck exit 0, 11/11 targeted vitest tests); the full suite is deferred to the dispatch-chain fan-in.",
+          "refs": [
+            "puml-task-2"
+          ],
+          "sourceTaskId": "gap-routine-architecture-analysis-dup-dense-node-spacing-three-copies",
+          "at": "2026-12-27T11:35:51.842Z"
+        },
+        {
+          "id": "puml:gap-routine-architecture-analysis-dup-package-prefix-two-declarations",
+          "lane": "theme-ae0fffd19f8a",
+          "date": 4,
+          "state": "done",
+          "title": "architecture-analysis: The package-id prefix 'pkg::' is declared twice as a pu",
+          "what": "The 'pkg::' package prefix should be declared exactly once in a foundation leaf with both prior sites importing or re-exporting it.",
+          "next": "Grep shows one literal and one export, typecheck exit 0, targeted suites 10 files/65 tests, archguard zero package/class cycles; full suite deferred and the registry-bare-filename check is baseline-red or not-evaluated.",
+          "refs": [
+            "puml-task-3"
+          ],
+          "sourceTaskId": "gap-routine-architecture-analysis-dup-package-prefix-two-declarations",
+          "at": "2026-12-27T11:38:07.755Z"
+        },
+        {
+          "id": "puml:gap-routine-architecture-analysis-dup-sampleslib-searchdirs-render-samples-discove",
+          "lane": "theme-ae0fffd19f8a",
+          "date": 3,
+          "state": "done",
+          "title": "architecture-analysis: scripts/render-samples.mjs:235 discoverPumlDirs(root) i",
+          "what": "discoverPumlDirs in render-samples.mjs, byte-identical to searchDirs in samples-lib.mjs, should be reviewed and disposed of.",
+          "next": "Grep count 0, samples-manifest tests 6 passed, node --check OK, merge with develop clean; the registry-bare-filename-scan exits 1 from a pre-existing missing KNOWN_SAMPLE carrier, and the L_D/L_G axis is declared still d",
+          "refs": [
+            "puml-task-4"
+          ],
+          "sourceTaskId": "gap-routine-architecture-analysis-dup-sampleslib-searchdirs-render-samples-discove",
+          "at": "2026-12-26T11:31:04.413Z"
+        },
+        {
+          "id": "puml:gap-routine-architecture-analysis-dup-segment-crossing-and-span-overlap-four-imple",
+          "lane": "theme-ae0fffd19f8a",
+          "date": 1,
+          "state": "done",
+          "title": "architecture-analysis: The proper-segment-crossing predicate is written twice ",
+          "what": "Segment-crossing predicates written twice, polyline crossing counting four times, runs-inside-rect twice and span-overlap inlined 14x should be reviewed and disposed of.",
+          "next": "Baseline 14 inline copies and 4 predicate definitions drop to 0 outside the new leaf; tsc exit 0, vitest 72 files/356 tests, 22 sample SVG sha256 unchanged, cycles empty with maxScc 1.",
+          "refs": [
+            "puml-task-5"
+          ],
+          "sourceTaskId": "gap-routine-architecture-analysis-dup-segment-crossing-and-span-overlap-four-imple",
+          "at": "2026-12-24T11:36:42.462Z"
+        },
+        {
+          "id": "puml:gap-routine-architecture-analysis-duplicate-orthogonality-predicate-layout-vs-edge",
+          "lane": "theme-ae0fffd19f8a",
+          "date": 2,
+          "state": "done",
+          "title": "architecture-analysis: Same predicate implemented twice with the same 0.01 eps",
+          "what": "The duplicated orthogonality predicate (isOrthogonal in layout.ts vs countNonOrthogonalSegments in edge-router.ts, both 0.01 epsilon) should be consolidated without closing a layout⇄edge-router file cycle.",
+          "next": "Fixed in commit d9ddd53 with A/B equivalence over 229 edges/899 segments showing 0 divergences, byte-identical SVGs and 54 targeted tests; --verify-run and --verify-rerun both read not-evaluated, so scoped verification w",
+          "refs": [
+            "puml-task-6"
+          ],
+          "sourceTaskId": "gap-routine-architecture-analysis-duplicate-orthogonality-predicate-layout-vs-edge",
+          "at": "2026-12-25T11:31:56.408Z"
+        },
+        {
+          "id": "puml:gap-routine-architecture-analysis-god-package-foundation-12-files-62-entities",
+          "lane": "theme-5bad7bb91680",
+          "date": 3,
+          "state": "done",
+          "title": "architecture-analysis: Fresh archguard scope a1122863 (generatedAt 2026-12-26T",
+          "what": "Extract src/foundation/{model,layers,relation-semantics}.ts into src/foundation/model/ and update importers so the size-only god-package query no longer flags foundation, while cycles stay empty and typecheck plus vitest stay green, without splitting the geometry files.",
+          "next": "Fixed against a freshly re-run archguard scope (key 59826762) rather than the finding's scope a1122863; post-fix godPackages=[], foundation 9 files/49 entities, foundation/model 3 files/13 entities, cycles=[] maxScc=1, t",
+          "refs": [
+            "puml-task-7"
+          ],
+          "sourceTaskId": "gap-routine-architecture-analysis-god-package-foundation-12-files-62-entities",
+          "at": "2026-12-26T11:36:43.412Z"
+        }
+      ],
+      "relations": {
+        "state": "evaluated",
+        "count": 0,
+        "edges": [],
+        "basis": "基线报告没有 relations 集合；mechanicalBaseline.explicitDependencies 与 dependencyEdges 均为空 ⇒ 已记录关系 = 0（显式读数，不是缺失）",
+        "refs": [
+          "puml-relations"
+        ]
+      },
+      "residuals": [
+        {
+          "id": "puml-open-0",
+          "title": "Has the effect prediction (concept_recurs_after_merge expected false for architecture-analysis|dup-chrome-helper-triplicated) been confirmed by later routine re",
+          "state": "pending-verification",
+          "opened": null,
+          "detail": "The effect prediction is recorded but the task's verification section only reports the immediate post-fix readings, not a later recurrence check.",
+          "refs": [
+            "puml-open-ref-0"
+          ]
+        },
+        {
+          "id": "puml-open-1",
+          "title": "Has the effect prediction (concept_recurs_after_merge expected false for architecture-analysis|dup-collinear-cleanup-two-tolerances) been confirmed by later rou",
+          "state": "pending-verification",
+          "opened": null,
+          "detail": "The effect prediction is recorded but the verification section does not report a later recurrence check.",
+          "refs": [
+            "puml-open-ref-1"
+          ]
+        },
+        {
+          "id": "puml-open-2",
+          "title": "Is the registry-bare-filename-scan exit 1 (missing KNOWN_SAMPLE carrier plugin/scripts/quay-deliver.ts) confirmed as pre-existing and unrelated on the develop m",
+          "state": "pending-verification",
+          "opened": null,
+          "detail": "The verification section states the scanner self-check exits 1 both in this workspace and on develop, but this is asserted rather than independently confirmed in the record.",
+          "refs": [
+            "puml-open-ref-2"
+          ]
+        },
+        {
+          "id": "puml-open-3",
+          "title": "Scoped verification was not evaluated (--verify-run: no-scoped-command-declared; --verify-rerun: verify-state-missing) — does the full-suite mechanical fan-in c",
+          "state": "pending-verification",
+          "opened": null,
+          "detail": "The evidence section records both verify readings as not-evaluated, so the AC/DoD 'criteria actually ran' claim rests on ad-hoc commands rather than the scoped verification gate.",
+          "refs": [
+            "puml-open-ref-3"
+          ]
+        },
+        {
+          "id": "puml-open-4",
+          "title": "The review was run against a newly generated archguard scope (key 59826762) rather than the finding's scope a1122863 — should the equivalence between the two sc",
+          "state": "pending-verification",
+          "opened": null,
+          "detail": "The evidence explicitly states the re-check used a fresh scope, not the finding's old scope, and the effect prediction is stated as expected rather than measured.",
+          "refs": [
+            "puml-open-ref-4"
+          ]
+        },
+        {
+          "id": "puml-open-5",
+          "title": "Has the full vitest suite been run and passed via the dispatch chain's fan-in, as the verification section defers it?",
+          "state": "open",
+          "opened": null,
+          "detail": "The verification section states the full suite is executed by the dispatch chain fan-in and only reports targeted suites (64/64) as run.",
+          "refs": [
+            "puml-open-ref-5"
+          ]
+        },
+        {
+          "id": "puml-open-6",
+          "title": "Did the full test suite pass via the dispatch-chain fan-in, as the verification section defers it?",
+          "state": "pending-verification",
+          "opened": null,
+          "detail": "Verification records only targeted vitest results and states the full suite is executed by the dispatch-chain fan-in; no full-suite result is present.",
+          "refs": [
+            "puml-open-ref-6"
+          ]
+        },
+        {
+          "id": "puml-open-7",
+          "title": "Did the full test suite pass via the dispatch-chain fan-in, as the verification section defers it?",
+          "state": "pending-verification",
+          "opened": null,
+          "detail": "Verification records only targeted vitest results and states the full suite is executed by the dispatch-chain fan-in; no full-suite result is present.",
+          "refs": [
+            "puml-open-ref-7"
+          ]
+        },
+        {
+          "id": "puml-open-8",
+          "title": "Is the registry-bare-filename-scan gate satisfied, given --check is baseline-red and --check-delta is not-evaluated?",
+          "state": "pending-verification",
+          "opened": null,
+          "detail": "The scan reports exit 1 only as a known-sample baseline red (same on pristine develop) and --check-delta exit 3 not-evaluated, so the gate outcome is not conclusively verified.",
+          "refs": [
+            "puml-open-ref-8"
+          ]
+        },
+        {
+          "id": "puml-open-9",
+          "title": "Has the effect prediction (concept_recurs_after_merge = false, no recurrence of the same concept_key) been observed after merge?",
+          "state": "open",
+          "opened": null,
+          "detail": "The effect prediction is recorded as an expectation only; no post-merge recurrence reading is present in the task sections.",
+          "refs": [
+            "puml-open-ref-9"
+          ]
+        },
+        {
+          "id": "puml-open-10",
+          "title": "Has the effect prediction (concept_recurs_after_merge = false, no recurrence of the same concept_key) been observed after merge?",
+          "state": "open",
+          "opened": null,
+          "detail": "The effect prediction is recorded as an expectation only; no post-merge recurrence reading is present in the task sections.",
+          "refs": [
+            "puml-open-ref-10"
+          ]
+        }
+      ],
+      "drafts": [],
+      "unknowns": [
+        {
+          "aspect": "relation-schema",
+          "detail": "基线报告没有 relations 集合；themes[].relationship 只是每主题的标签，不是边。因此 0 = 已记录边为 0，而非“关系不可读”。"
+        },
+        {
+          "aspect": "newer-capture",
+          "detail": "同一项目更新的报告 run-20261228T113322Z-d8ddc5 有 11 tasks / 16 themes / 18 relations / 23 open items。它是更新的快照，不是本基线的漂移，也不用于替换 AC2 的 8/2/11/0。"
+        },
+        {
+          "aspect": "counts-are-semantic",
+          "detail": "report tasks / themes / open items 是模型语义计数，与 Quay 的机械任务计数不可互相替代。"
+        }
+      ],
+      "readings": {
+        "baselineRun": "run-20261227T232252Z-a03121",
+        "reportTasks": 8,
+        "themes": 2,
+        "openItems": 11,
+        "developments": 8,
+        "relations": 0,
+        "hasRelationsCollection": false,
+        "explicitDependencies": 0,
+        "dependencyEdges": 0,
+        "statusCounts": {
+          "done": 8
+        },
+        "newerRun": {
+          "run": "run-20261228T113322Z-d8ddc5",
+          "reportTasks": 11,
+          "themes": 16,
+          "openItems": 23,
+          "relations": 18,
+          "hasRelationsCollection": true,
+          "statusCounts": {
+            "done": 9,
+            "ready": 2
+          }
+        }
+      }
+    },
+    {
+      "id": "claudecodeui",
+      "title": "ClaudeCodeUI · 从需求到接受",
+      "summary": "真实任务链：原始需求（THSR-004 done）→ AC 遗漏（gap-task-history-theme-development-svg）→ 修复 done（两项）→ 用户接受仍未确认（AC-622 needs-human / CPV1-13 ready）。",
+      "facts": [
+        {
+          "label": "任务总数",
+          "value": "2209"
+        },
+        {
+          "label": "done",
+          "value": "2147"
+        },
+        {
+          "label": "needs-human",
+          "value": "6"
+        },
+        {
+          "label": "ready",
+          "value": "5"
+        }
+      ],
+      "dates": [
+        {
+          "label": "12/14",
+          "iso": "2026-12-14T16:50:08+08:00"
+        },
+        {
+          "label": "12/28",
+          "iso": "2026-12-28T10:19:00+08:00"
+        }
+      ],
+      "lanes": [
+        {
+          "key": "requirement",
+          "title": "原始需求",
+          "caption": "THSR 链（已撰写 AC）",
+          "accent": "blue"
+        },
+        {
+          "key": "omission",
+          "title": "AC 遗漏",
+          "caption": "视觉要求丢失",
+          "accent": "purple"
+        },
+        {
+          "key": "repair",
+          "title": "修复 done",
+          "caption": "任务生命周期完成",
+          "accent": "green"
+        },
+        {
+          "key": "acceptance",
+          "title": "用户接受",
+          "caption": "仍未接受 / 未评估",
+          "accent": "amber"
+        }
+      ],
+      "events": [
+        {
+          "id": "cc:requirement",
+          "lane": "requirement",
+          "date": 0,
+          "state": "done",
+          "title": "原始需求：Cockpit 展示最新语义报告",
+          "what": "THSR-004 的 AC 要求“present recent developments, open items and human judgments”。它没有要求时间轴 / 主题泳道 / 关系图（这三点后来成为遗漏项）。",
+          "next": "把“展示报告”与“可读的演进视图”分开验收。",
+          "refs": [
+            "claude-requirement-ac"
+          ],
+          "sourceTaskId": "THSR-004",
+          "status": "done",
+          "at": "2026-12-14T16:50:08+08:00"
+        },
+        {
+          "id": "cc:omission",
+          "lane": "omission",
+          "date": 1,
+          "state": "done",
+          "title": "AC 遗漏被记录：可视化要求丢失",
+          "what": "gap-task-history-theme-development-svg 逐字保留了 2026-12-12/13 的用户原始要求（“按时间顺序展示变化”“更可视化地聚合主题…关系和发展历史”），并指出该视觉要求在 GOAL-061/THSR-001..004 撰写时丢失（AC-501 只要求生成、AC-503 只要求展示）。",
+          "next": "遗漏一旦记录，就必须由修复任务兑现，而不是把 done 当作已满足。",
+          "refs": [
+            "claude-omission-proposal"
+          ],
+          "sourceTaskId": "gap-task-history-theme-development-svg",
+          "status": "done",
+          "at": "2026-12-28T10:19:00+08:00"
+        },
+        {
+          "id": "cc:repair-svg",
+          "lane": "repair",
+          "date": 1,
+          "state": "done",
+          "title": "修复并落地：主题发展 SVG",
+          "what": "gap-task-history-theme-development-svg 状态 done：恢复时间轴 + 主题泳道 + 关系标注的 SVG。",
+          "next": "done 只表示任务生命周期结束，不表示用户已接受。",
+          "refs": [
+            "claude-repair-svg-fm"
+          ],
+          "sourceTaskId": "gap-task-history-theme-development-svg",
+          "status": "done",
+          "at": "2026-12-28T10:19:00+08:00"
+        },
+        {
+          "id": "cc:repair-clipping",
+          "lane": "repair",
+          "date": 1,
+          "state": "done",
+          "title": "修复并落地：报告裁切 / 未注册项目反馈",
+          "what": "gap-cockpit-board-report-clipping-scroll-container 状态 done：为过高的报告加滚动容器，并给未注册项目点击反馈。",
+          "next": "同一批修复里的两项都 done，但用户接受度仍单独判定。",
+          "refs": [
+            "claude-repair-clipping-fm"
+          ],
+          "sourceTaskId": "gap-cockpit-board-report-clipping-scroll-container",
+          "status": "done",
+          "at": "2026-12-28T09:42:45+08:00"
+        },
+        {
+          "id": "cc:acceptance-gate",
+          "lane": "acceptance",
+          "date": 1,
+          "state": "open",
+          "title": "用户接受仍未确认（AC-622 needs-human）",
+          "what": "gap-ac622-user-experience-confirmation-gate 状态 needs-human：显式 USER 对实际已独立评审的 Cockpit UI 接受必须晚于 AC-621 并由 coordinator 写入确认文件；在此之前判据 fail-closed。",
+          "next": "draft / done 都不能替代用户接受；下一步是独立评审 + 用户确认。",
+          "refs": [
+            "claude-gate-fm"
+          ],
+          "sourceTaskId": "gap-ac622-user-experience-confirmation-gate",
+          "status": "needs-human",
+          "at": "2026-12-28T21:54:49+08:00"
+        },
+        {
+          "id": "cc:fasttrack-closure",
+          "lane": "acceptance",
+          "date": 1,
+          "state": "open",
+          "title": "built-app 闭环仍未证明（CPV1-13 ready）",
+          "what": "CPV1-13 状态 ready：它要求“independently establish real application closure”，并把 harness/mock 证据标为历史。它未完成 ⇒ 早前 done 的 CPV1-10 不能当作 deployed app 的验收。",
+          "next": "PEC-013 自己在别处观察 deployed 入口与提交面，不借用 CPV1 状态。",
+          "refs": [
+            "claude-cpv113-fm"
+          ],
+          "sourceTaskId": "CPV1-13",
+          "status": "ready",
+          "at": "2026-12-29T00:57:16+08:00"
+        }
+      ],
+      "relations": {
+        "state": "evaluated",
+        "count": 0,
+        "edges": [],
+        "basis": "链上事件之间真实的 depends_on 边（从任务 frontmatter 读取）。链的先后顺序来自任务体与 git 日期，不是 depends_on；因此 0 = 已记录边为 0。",
+        "refs": []
+      },
+      "residuals": [
+        {
+          "id": "cc-residual-gate",
+          "title": "gap-ac622-user-experience-confirmation-gate：用户确认闸（needs-human）",
+          "state": "needs-human",
+          "opened": "2026-12-28T21:54:49+08:00",
+          "detail": "显式 USER 确认缺失；在此之前“用户仍不满/未接受”是准确读数。",
+          "refs": [
+            "claude-gate-fm"
+          ]
+        },
+        {
+          "id": "cc-residual-fasttrack",
+          "title": "CPV1-13：built-app 闭环（ready）",
+          "state": "ready",
+          "opened": "2026-12-29T00:57:16+08:00",
+          "detail": "真实应用闭环仍未独立证明；Fast Track 的 achieved/done 不能替代。",
+          "refs": [
+            "claude-cpv113-fm"
+          ]
+        },
+        {
+          "id": "cc-residual-product",
+          "title": "CPV1-15：独立产品体验验收（todo）",
+          "state": "todo",
+          "opened": "2026-12-28T21:54:49+08:00",
+          "detail": "独立评审者按原型矩阵验收实际应用；尚未执行。",
+          "refs": []
+        }
+      ],
+      "drafts": [],
+      "unknowns": [
+        {
+          "aspect": "user-voice",
+          "detail": "“用户仍不满”本身不是可机械读取的字段；本视图用真实状态承载：AC-622 needs-human、CPV1-13 ready、CPV1-15 todo。它们表示接受尚未发生，而不是用户已明确否决。"
+        },
+        {
+          "aspect": "relations-order",
+          "detail": "四段链条（需求→遗漏→修复→接受）的先后由任务体与日期承载；depends_on 只覆盖 CPV1 系列内部边，因此关系读数 0 不等于链条不存在。"
+        },
+        {
+          "aspect": "deployed-entry",
+          "detail": "本仓库不写 ClaudeCodeUI 产品代码，也不对其真实入口做交互式验收；deployed 入口/提交面的观察结果单独记在 wiring 段，未观察到即 not-evaluated。"
+        }
+      ],
+      "readings": {
+        "chain": {
+          "requirement": {
+            "id": "THSR-004",
+            "status": "done",
+            "date": "2026-12-14T16:50:08+08:00"
+          },
+          "omission": {
+            "id": "gap-task-history-theme-development-svg",
+            "status": "done",
+            "date": "2026-12-28T10:19:00+08:00"
+          },
+          "clippingFix": {
+            "id": "gap-cockpit-board-report-clipping-scroll-container",
+            "status": "done",
+            "date": "2026-12-28T09:42:45+08:00"
+          },
+          "acceptanceGate": {
+            "id": "gap-ac622-user-experience-confirmation-gate",
+            "status": "needs-human",
+            "date": "2026-12-28T21:54:49+08:00"
+          },
+          "fastTrackClosure": {
+            "id": "CPV1-13",
+            "status": "ready",
+            "date": "2026-12-29T00:57:16+08:00"
+          },
+          "productReview": {
+            "id": "CPV1-15",
+            "status": "todo",
+            "date": "2026-12-28T21:54:49+08:00"
+          },
+          "fixtureOnly": {
+            "id": "CPV1-10",
+            "status": "done",
+            "date": "2026-12-28T18:21:40+08:00"
+          }
+        },
+        "taskCounts": {
+          "total": 2209,
+          "done": 2147,
+          "ready": 5,
+          "todo": 6,
+          "superseded": 45,
+          "needs-human": 6
+        },
+        "dependsEdges": []
+      }
+    },
+    {
+      "id": "quay",
+      "title": "Quay · 本项目（大任务库）",
+      "summary": "真实任务库：3903 个任务文件，其中 done 3785、needs-human 5、ready 5、todo 3。时间线取 PEC 链真实提交时刻。",
+      "facts": [
+        {
+          "label": "任务文件",
+          "value": "3903"
+        },
+        {
+          "label": "Done",
+          "value": "3785"
+        },
+        {
+          "label": "Needs-human",
+          "value": "5"
+        },
+        {
+          "label": "Ready",
+          "value": "5"
+        }
+      ],
+      "dates": [
+        {
+          "label": "12/28 07h",
+          "iso": "2026-12-28T15:18:43+08:00"
+        },
+        {
+          "label": "12/28 09h",
+          "iso": "2026-12-28T17:18:18+08:00"
+        },
+        {
+          "label": "12/28 10h",
+          "iso": "2026-12-28T18:20:53+08:00"
+        },
+        {
+          "label": "12/28 12h",
+          "iso": "2026-12-28T20:11:46+08:00"
+        },
+        {
+          "label": "12/28 15h",
+          "iso": "2026-12-28T23:33:17+08:00"
+        },
+        {
+          "label": "12/28 17h",
+          "iso": "2026-12-29T01:18:41+08:00"
+        }
+      ],
+      "lanes": [
+        {
+          "key": "foundation",
+          "title": "Foundation",
+          "caption": "图/历史/残差基础件",
+          "accent": "blue"
+        },
+        {
+          "key": "scale",
+          "title": "大体量",
+          "caption": "千级任务规模",
+          "accent": "purple"
+        },
+        {
+          "key": "semantics",
+          "title": "语义与决策",
+          "caption": "上下文包 / 提案",
+          "accent": "green"
+        },
+        {
+          "key": "handoff",
+          "title": "交接面",
+          "caption": "Cockpit 契约",
+          "accent": "blue"
+        },
+        {
+          "key": "acceptance",
+          "title": "验收",
+          "caption": "真实多项目验收",
+          "accent": "amber"
+        }
+      ],
+      "events": [
+        {
+          "id": "quay:PEC-001",
+          "lane": "foundation",
+          "date": 0,
+          "state": "done",
+          "title": "PEC-001 审计现有语义抽取/报告架构，划清 Quay 与 ClaudeCodeUI 边界",
+          "what": "PEC-001 状态 done；最后提交时刻 2026-12-28T15:18:43+08:00（git 读数）。标签：pec, foundation, audit。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-001-fm"
+          ],
+          "sourceTaskId": "PEC-001",
+          "status": "done",
+          "at": "2026-12-28T15:18:43+08:00"
+        },
+        {
+          "id": "quay:PEC-002",
+          "lane": "foundation",
+          "date": 0,
+          "state": "done",
+          "title": "PEC-002 定义类型化语义图、证据与 API 契约",
+          "what": "PEC-002 状态 done；最后提交时刻 2026-12-28T15:47:44+08:00（git 读数）。标签：pec, foundation, contract。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-002-fm"
+          ],
+          "sourceTaskId": "PEC-002",
+          "status": "done",
+          "at": "2026-12-28T15:47:44+08:00"
+        },
+        {
+          "id": "quay:PEC-003",
+          "lane": "foundation",
+          "date": 1,
+          "state": "done",
+          "title": "PEC-003 实现语义图节点/关系的增量持久化与脏查",
+          "what": "PEC-003 状态 done；最后提交时刻 2026-12-28T17:18:18+08:00（git 读数）。标签：pec, foundation, persistence。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-003-fm"
+          ],
+          "sourceTaskId": "PEC-003",
+          "status": "done",
+          "at": "2026-12-28T17:18:18+08:00"
+        },
+        {
+          "id": "quay:PEC-004",
+          "lane": "foundation",
+          "date": 2,
+          "state": "done",
+          "title": "PEC-004 建立稳定主题身份与 merge/split 谱系",
+          "what": "PEC-004 状态 done；最后提交时刻 2026-12-28T18:20:53+08:00（git 读数）。标签：pec, foundation, theme-identity。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-004-fm"
+          ],
+          "sourceTaskId": "PEC-004",
+          "status": "done",
+          "at": "2026-12-28T18:20:53+08:00"
+        },
+        {
+          "id": "quay:PEC-005",
+          "lane": "foundation",
+          "date": 2,
+          "state": "done",
+          "title": "PEC-005 实现历史快照与时间/主题语义查询",
+          "what": "PEC-005 状态 done；最后提交时刻 2026-12-28T18:30:21+08:00（git 读数）。标签：pec, foundation, history。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-005-fm"
+          ],
+          "sourceTaskId": "PEC-005",
+          "status": "done",
+          "at": "2026-12-28T18:30:21+08:00"
+        },
+        {
+          "id": "quay:PEC-006",
+          "lane": "foundation",
+          "date": 1,
+          "state": "done",
+          "title": "PEC-006 建立 Goal/Claim/Evidence/Residual 类型关联",
+          "what": "PEC-006 状态 done；最后提交时刻 2026-12-28T17:50:55+08:00（git 读数）。标签：pec, foundation, residual。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-006-fm"
+          ],
+          "sourceTaskId": "PEC-006",
+          "status": "done",
+          "at": "2026-12-28T17:50:55+08:00"
+        },
+        {
+          "id": "quay:PEC-007",
+          "lane": "foundation",
+          "date": 2,
+          "state": "done",
+          "title": "PEC-007 实现状态评估、开放项识别与正反证据",
+          "what": "PEC-007 状态 done；最后提交时刻 2026-12-28T18:40:41+08:00（git 读数）。标签：pec, foundation, assessment。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-007-fm"
+          ],
+          "sourceTaskId": "PEC-007",
+          "status": "done",
+          "at": "2026-12-28T18:40:41+08:00"
+        },
+        {
+          "id": "quay:PEC-008",
+          "lane": "foundation",
+          "date": 3,
+          "state": "done",
+          "title": "PEC-008 提供时间/主题/关系/residual 图投影 API",
+          "what": "PEC-008 状态 done；最后提交时刻 2026-12-28T20:11:46+08:00（git 读数）。标签：pec, foundation, projection。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-008-fm"
+          ],
+          "sourceTaskId": "PEC-008",
+          "status": "done",
+          "at": "2026-12-28T20:11:46+08:00"
+        },
+        {
+          "id": "quay:PEC-009",
+          "lane": "scale",
+          "date": 3,
+          "state": "done",
+          "title": "PEC-009 验证千级任务规模下的语义聚合与增量查询",
+          "what": "PEC-009 状态 done；最后提交时刻 2026-12-28T20:58:24+08:00（git 读数）。标签：pec, foundation, scale。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-009-fm"
+          ],
+          "sourceTaskId": "PEC-009",
+          "status": "done",
+          "at": "2026-12-28T20:58:24+08:00"
+        },
+        {
+          "id": "quay:PEC-010",
+          "lane": "handoff",
+          "date": 4,
+          "state": "done",
+          "title": "PEC-010 Quay 投影 API 交接 Cockpit V1 适配契约与回执",
+          "what": "PEC-010 状态 done；最后提交时刻 2026-12-28T23:33:17+08:00（git 读数）。标签：pec, foundation, handoff。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-010-fm"
+          ],
+          "sourceTaskId": "PEC-010",
+          "status": "done",
+          "at": "2026-12-28T23:33:17+08:00"
+        },
+        {
+          "id": "quay:PEC-011",
+          "lane": "semantics",
+          "date": 5,
+          "state": "done",
+          "title": "PEC-011 为编码 agent 会话提供携带语义上下文的上下文包",
+          "what": "PEC-011 状态 done；最后提交时刻 2026-12-29T01:18:41+08:00（git 读数）。标签：pec, foundation, agent-context。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-011-fm"
+          ],
+          "sourceTaskId": "PEC-011",
+          "status": "done",
+          "at": "2026-12-29T01:18:41+08:00"
+        },
+        {
+          "id": "quay:PEC-012",
+          "lane": "semantics",
+          "date": 5,
+          "state": "done",
+          "title": "PEC-012 实现基于 residual 的 Goal/Task 决策提案与显式确认",
+          "what": "PEC-012 状态 done；最后提交时刻 2026-12-29T01:28:34+08:00（git 读数）。标签：pec, foundation, decision。",
+          "next": "已落地；验收读数需另行观察。",
+          "refs": [
+            "quay-PEC-012-fm"
+          ],
+          "sourceTaskId": "PEC-012",
+          "status": "done",
+          "at": "2026-12-29T01:28:34+08:00"
+        },
+        {
+          "id": "quay:PEC-013",
+          "lane": "acceptance",
+          "date": 5,
+          "state": "open",
+          "title": "PEC-013 真实多项目浏览器验收：plantuml-js / ClaudeCodeUI / Quay",
+          "what": "PEC-013 状态 ready；最后提交时刻 2026-12-29T01:31:30+08:00（git 读数）。标签：pec, foundation, acceptance。",
+          "next": "仍未完成；不要用下游状态替代。",
+          "refs": [
+            "quay-PEC-013-fm"
+          ],
+          "sourceTaskId": "PEC-013",
+          "status": "ready",
+          "at": "2026-12-29T01:31:30+08:00"
+        }
+      ],
+      "relations": {
+        "state": "evaluated",
+        "count": 23,
+        "edges": [
+          {
+            "from": "quay:PEC-001",
+            "to": "quay:PEC-002",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-002",
+            "to": "quay:PEC-003",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-002",
+            "to": "quay:PEC-004",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-003",
+            "to": "quay:PEC-004",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-003",
+            "to": "quay:PEC-005",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-002",
+            "to": "quay:PEC-006",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-003",
+            "to": "quay:PEC-006",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-004",
+            "to": "quay:PEC-007",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-006",
+            "to": "quay:PEC-007",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-004",
+            "to": "quay:PEC-008",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-005",
+            "to": "quay:PEC-008",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-006",
+            "to": "quay:PEC-008",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-007",
+            "to": "quay:PEC-008",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-008",
+            "to": "quay:PEC-009",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-008",
+            "to": "quay:PEC-010",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-009",
+            "to": "quay:PEC-010",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-010",
+            "to": "quay:PEC-011",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-010",
+            "to": "quay:PEC-012",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-011",
+            "to": "quay:PEC-012",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-009",
+            "to": "quay:PEC-013",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-010",
+            "to": "quay:PEC-013",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-011",
+            "to": "quay:PEC-013",
+            "label": "depends_on"
+          },
+          {
+            "from": "quay:PEC-012",
+            "to": "quay:PEC-013",
+            "label": "depends_on"
+          }
+        ],
+        "basis": "PEC 任务 frontmatter 的真实 depends_on 边。",
+        "refs": []
+      },
+      "residuals": [
+        {
+          "id": "quay-residual-PEC-013",
+          "title": "PEC-013：真实多项目浏览器验收：plantuml-js / ClaudeCodeUI / Quay",
+          "state": "ready",
+          "opened": "2026-12-29T01:31:30+08:00",
+          "detail": "状态 ready，仍未完成。",
+          "refs": [
+            "quay-PEC-013-fm"
+          ]
+        },
+        {
+          "id": "quay-needs-human-0",
+          "title": "gap-ac1092-criterion-reverify-after-pec-checker-repair：AC-1092 判据复验与留痕：两条红臂的修复由在飞任务",
+          "state": "needs-human",
+          "opened": null,
+          "detail": "needs-human 是终止态，表示需要人介入；不是通过。",
+          "refs": []
+        },
+        {
+          "id": "quay-needs-human-1",
+          "title": "gap-goal920-exit-condition5-shared-global-concurrency-fairness-uncovered：GOAL-920 充分性 insufficient：退出条件⑤的「多 workspace",
+          "state": "needs-human",
+          "opened": null,
+          "detail": "needs-human 是终止态，表示需要人介入；不是通过。",
+          "refs": []
+        },
+        {
+          "id": "quay-needs-human-2",
+          "title": "gap-goal929-exit-worker-role-permission-invariance-uncovered：GOAL-929 充分性 insufficient：退出条件「task-worker/fix-worker 的 role/argv/tool",
+          "state": "needs-human",
+          "opened": null,
+          "detail": "needs-human 是终止态，表示需要人介入；不是通过。",
+          "refs": []
+        }
+      ],
+      "drafts": [],
+      "unknowns": [
+        {
+          "aspect": "timestamps",
+          "detail": "任务体没有自带时间戳；时间线用的是 git 最后提交时刻（真实，但它是“最后修改”，不是“状态翻转”）。"
+        },
+        {
+          "aspect": "open-items-vs-tasks",
+          "detail": "这里显示的是机械任务状态，不是模型 open item 计数；两者不可互相替代。"
+        },
+        {
+          "aspect": "wiring",
+          "detail": "deployed 入口=observed，submit port=not-evaluated；未观察到的部分在文档里列为缺口。"
+        }
+      ],
+      "readings": {
+        "taskCount": 3903,
+        "statusCounts": {
+          "total": 3903,
+          "done": 3785,
+          "superseded": 105,
+          "ready": 5,
+          "needs-human": 5,
+          "todo": 3
+        },
+        "pecStatuses": {
+          "PEC-001": "done",
+          "PEC-002": "done",
+          "PEC-003": "done",
+          "PEC-004": "done",
+          "PEC-005": "done",
+          "PEC-006": "done",
+          "PEC-007": "done",
+          "PEC-008": "done",
+          "PEC-009": "done",
+          "PEC-010": "done",
+          "PEC-011": "done",
+          "PEC-012": "done",
+          "PEC-013": "ready"
+        },
+        "dependsEdges": 23,
+        "needsHumanSample": [
+          "gap-ac1092-criterion-reverify-after-pec-checker-repair",
+          "gap-goal920-exit-condition5-shared-global-concurrency-fairness-uncovered",
+          "gap-goal929-exit-worker-role-permission-invariance-uncovered"
+        ]
+      }
+    }
+  ],
+  "evidence": {
+    "puml-task-0": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/taskSemantics/0",
+      "sha256": "sha256:d06a078416d2b1f8f58d748e7b116afd0868f7c1378c731142174c2b9d879ddc",
+      "bytes": 4623,
+      "excerpt": "{\"taskId\":\"gap-routine-architecture-analysis-dup-chrome-helper-triplicated\",\"title\":\"\\\"architecture-analysis: chromeBin() is byte-identical in 3 scripts (extracted bodies diff only by one reflowed throw new Error(...)); the headless-Chrome flag list (--headless/--dis\\\"\",\"status\":\"done\",\"labels\":[\"architecture-analysis\",\"gap\",\"routine-filed\"],\"dependsOn\":[],\"selection\":\"status-event\",\"lastEventAt\":\"2026-12-23T11:27:55.058Z\",\"timeSource\":\"status-event\",\"themeKeys\":[\"architecture-analysis\",\"chrome-helper-extraction\",\"duplication\",\"routine-filed\"],\"development\":{\"expectation\":\"The routine finding dup-chrome-helper-triplicated (chromeBin() byte-identical in 3 scripts, plus replicated headless-Chrome flag list and MAX_PNG_PIXELS guard/screenshot()) should be reviewed and disposed of, either fixed or documented with the mechanism that governs it and where it fails.\",\"interpretation\":\"The duplication was confirmed before the change (grep count 3, chromeBin defined 3 times, screenshot 2 times); the fix was to extract scripts/chrome.mjs exporting chromeBin(), screenshot() and rawShotArgs() and import it from measure-svg-text.mjs, render-docs.mjs and render-samples.mjs, removing the local copies and unused imports.\",\"currentBoundary\":\"The task is closed as done with commit 459da33: after the change googleChromeStableFiles=1, chromeBinDefinitions=1, screenshotDefinitions=1, npm run docs:check exits 0 and node scripts/render-samples.mjs exits 0; the effect prediction (concept does not recur) is recorded but not itself verified in this task.\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-archit…",
+      "excerptTruncated": true
+    },
+    "puml-task-1": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/taskSemantics/1",
+      "sha256": "sha256:490a5cda64e0aa910addb51aaa3285a673de07a90b2dc6c1b280a98e9fb5550a",
+      "bytes": 4828,
+      "excerpt": "{\"taskId\":\"gap-routine-architecture-analysis-dup-collinear-cleanup-two-tolerances\",\"title\":\"\\\"architecture-analysis: Collinear interior-point removal is implemented twice in one directory with different epsilons (dropCollinear 1e-6 vs simplify 0.01 + its own repeat check) e\\\"\",\"status\":\"done\",\"labels\":[\"architecture-analysis\",\"gap\",\"routine-filed\"],\"dependsOn\":[],\"selection\":\"status-event\",\"lastEventAt\":\"2026-12-27T11:31:18.963Z\",\"timeSource\":\"status-event\",\"themeKeys\":[\"architecture-analysis\",\"collinear-cleanup-unification\",\"duplication\",\"routine-filed\"],\"development\":{\"expectation\":\"The routine finding dup-collinear-cleanup-two-tolerances (collinear interior-point removal implemented twice with different epsilons, dropCollinear 1e-6 vs simplify 0.01) should be reviewed and disposed of, either fixed or documented with the governing mechanism and where it fails.\",\"interpretation\":\"The finding was confirmed; the fix added a single simplifyPolyline helper (dedupe plus collinear interior points with one CLEANUP_EPSILON=0.01) in src/layout/routing/segments.ts and routed grid-router.ts (lattice path and dogLeg) and fanout-trunk.ts through it, deleting both local collinear splice loops.\",\"currentBoundary\":\"The task is closed as done: the grep for dropCollinear/function simplify/splice(i, 1) in grid-router.ts and fanout-trunk.ts returns no matches, typecheck exits 0, targeted vitest suites pass 64/64, and archguard reports cycles=0 and duplicateGroups=0; the full suite is left to the dispatch chain's fan-in.\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-colline…",
+      "excerptTruncated": true
+    },
+    "puml-task-2": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/taskSemantics/2",
+      "sha256": "sha256:e403906e104d0d02f6b3d8889e069457494e9e7a0f960aac85da124f392fe5c5",
+      "bytes": 4184,
+      "excerpt": "{\"taskId\":\"gap-routine-architecture-analysis-dup-dense-node-spacing-three-copies\",\"title\":\"\\\"architecture-analysis: The 36 px 'node gap inside packed (dense) blocks' is declared independently three times in one package — compound-block.ts:224 and nested.ts:119 feed it into\\\"\",\"status\":\"done\",\"labels\":[\"architecture-analysis\",\"gap\",\"routine-filed\"],\"dependsOn\":[],\"selection\":\"status-event\",\"lastEventAt\":\"2026-12-27T11:35:51.842Z\",\"timeSource\":\"status-event\",\"themeKeys\":[\"architecture-analysis\",\"duplication\",\"routine-filed-gap\",\"shared-constant-extraction\"],\"development\":{\"expectation\":\"The 36 px dense-block node spacing should have a single declaration shared by all compound layout modules, so the block and nested paths feed an identical elk.spacing.nodeNode value.\",\"interpretation\":\"The finding was confirmed: DENSE_NODE_SPACING = 36 was declared independently in box-pack.ts, compound-block.ts and nested.ts; the fix consolidates it into src/layout/compound/constants.ts and imports it in all three modules.\",\"currentBoundary\":\"The targeted fix and its assertions are verified (grep shows one declaration, typecheck exit 0, 11/11 targeted vitest tests pass); the full suite is left to the dispatch-chain fan-in and is not recorded here.\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-dense-node-spacing-three-copies\",\"section\":\"section-finding\",\"startLine\":15,\"endLine\":30,\"excerptHash\":\"sha256:611cb61f1eb8bdcbb34904e99043694ccc53a7d0da28298ba756a530cafc54c4\"},{\"taskId\":\"gap-routine-architecture-analysis-dup-dense-node-spacing-three-copies\",\"section\":\"section-reques…",
+      "excerptTruncated": true
+    },
+    "puml-task-3": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/taskSemantics/3",
+      "sha256": "sha256:81e6aa2666d93cec39cdb1ba314724d78d4f593096164c3abdf36a6a638747c0",
+      "bytes": 4090,
+      "excerpt": "{\"taskId\":\"gap-routine-architecture-analysis-dup-package-prefix-two-declarations\",\"title\":\"\\\"architecture-analysis: The package-id prefix 'pkg::' is declared twice as a public constant; compound/* node keys are built from the constants.ts copy while elk-result.ts:45 parses\\\"\",\"status\":\"done\",\"labels\":[\"architecture-analysis\",\"gap\",\"routine-filed\"],\"dependsOn\":[],\"selection\":\"status-event\",\"lastEventAt\":\"2026-12-27T11:38:07.755Z\",\"timeSource\":\"status-event\",\"themeKeys\":[\"architecture-analysis\",\"duplication\",\"foundation-leaf-consolidation\",\"routine-filed-gap\",\"shared-constant-extraction\"],\"development\":{\"expectation\":\"The 'pkg::' package prefix should be declared exactly once in a foundation leaf, with graph/elk-graph and compound/constants importing or re-exporting it, so package frames always map back to packages.\",\"interpretation\":\"The finding was confirmed: two public PACKAGE_PREFIX declarations existed and diverging literals would silently break package-frame mapping; the fix declares it once in src/foundation/layout.ts and has both prior sites re-export it without adding reverse dependency edges.\",\"currentBoundary\":\"Grep shows one 'pkg::' literal and one export, typecheck exits 0, targeted vitest suites pass 10 files/65 tests, and archguard reports zero package/class cycles; full suite remains with the dispatch-chain fan-in and the registry-bare-filename check is only baseline-red or not-evaluated.\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-package-prefix-two-declarations\",\"section\":\"section-finding\",\"startLine\":15,\"endLine\":30,\"excerptHash\":\"sha2…",
+      "excerptTruncated": true
+    },
+    "puml-task-4": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/taskSemantics/4",
+      "sha256": "sha256:de34de057ecb5928f5bfaac35f2831063de6dff35f9c1df376a49880f763e064",
+      "bytes": 5905,
+      "excerpt": "{\"taskId\":\"gap-routine-architecture-analysis-dup-sampleslib-searchdirs-render-samples-discove\",\"title\":\"\\\"architecture-analysis: scripts/render-samples.mjs:235 discoverPumlDirs(root) is byte-identical after identifier/literal normalization to scripts/samples-lib.mjs:26 searchDirs(root)\\\"\",\"status\":\"done\",\"labels\":[\"architecture-analysis\",\"gap\",\"routine-filed\"],\"dependsOn\":[],\"selection\":\"status-event\",\"lastEventAt\":\"2026-12-26T11:31:04.413Z\",\"timeSource\":\"status-event\",\"themeKeys\":[\"architecture-analysis\",\"deduplication-refactor\",\"duplication\",\"routine-filed\"],\"development\":{\"expectation\":\"The routine-filed duplication finding (discoverPumlDirs in render-samples.mjs byte-identical to searchDirs in samples-lib.mjs) is reviewed and disposed of, either fixed or documented with the mechanism that governs it and where it fails.\",\"interpretation\":\"The duplicate helper is treated as a pure-helper consolidation: export searchDirs from samples-lib.mjs, import it in render-samples.mjs, delete the local discoverPumlDirs and repoint its two call sites, keeping behavior identical.\",\"currentBoundary\":\"The fix is verified locally (grep count 0, samples-manifest tests 6 passed, node --check OK, direct searchDirs call behavior confirmed, merge with develop clean); the registry-bare-filename-scan self-check exits 1 due to a pre-existing missing KNOWN_SAMPLE carrier unrelated to this change, and the L_D/L_G axis is explicitly declared still dark because no doc/graph artifacts were produced.\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-sampleslib-searchdirs-render-samples-…",
+      "excerptTruncated": true
+    },
+    "puml-task-5": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/taskSemantics/5",
+      "sha256": "sha256:e73dc832ef9129102ce9adc3264948f01eb84903cbf56e4df494ecfcb83c3596",
+      "bytes": 5490,
+      "excerpt": "{\"taskId\":\"gap-routine-architecture-analysis-dup-segment-crossing-and-span-overlap-four-imple\",\"title\":\"\\\"architecture-analysis: The proper-segment-crossing predicate is written twice (orient()/segmentsCross at src/metrics/layout-metrics.ts:415-427 vs Math.sign()/crosses at src/layout/\\\"\",\"status\":\"done\",\"labels\":[\"architecture-analysis\",\"gap\",\"routine-filed\"],\"dependsOn\":[],\"selection\":\"status-event\",\"lastEventAt\":\"2026-12-24T11:36:42.462Z\",\"timeSource\":\"status-event\",\"themeKeys\":[\"architecture-analysis\",\"duplication\",\"foundation-extraction-refactor\",\"routine-filed\"],\"development\":{\"expectation\":\"The routine-filed duplication finding (segment-crossing predicate written twice, polyline crossing counting four times, runs-inside-rect twice, span-overlap inlined 14x) is reviewed and disposed of, either fixed or documented with the governing mechanism and its failure point.\",\"interpretation\":\"The duplication is resolved by extracting a foundation leaf src/foundation/segments.ts (axisSegments, segmentsCross, spanOverlap, polylineRunsInsideRect) and importing it from metrics, routing and bundling modules, keeping grid-router's binary-search sweep as a specialization and preserving zero directory cycles.\",\"currentBoundary\":\"The fix is complete and verified: baseline readings of 14 inline span-overlap copies and 4 predicate definitions drop to 0 outside the new leaf, tsc and vitest are green (72 files / 356 tests), 22 rendered sample SVG sha256 values are unchanged, and package/class cycle detection returns empty with maxScc 1.\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-a…",
+      "excerptTruncated": true
+    },
+    "puml-task-6": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/taskSemantics/6",
+      "sha256": "sha256:96e49e0a3875854db24f160a6775534d9fdc67434b27218e07556fa56bcf1e0f",
+      "bytes": 5334,
+      "excerpt": "{\"taskId\":\"gap-routine-architecture-analysis-duplicate-orthogonality-predicate-layout-vs-edge\",\"title\":\"\\\"architecture-analysis: Same predicate implemented twice with the same 0.01 epsilon: isOrthogonal(points) returns false iff any run has |dx|>0.01 && |dy|>0.01, and countNonOrthogona\\\"\",\"status\":\"done\",\"labels\":[\"architecture-analysis\",\"gap\",\"routine-filed\"],\"dependsOn\":[],\"selection\":\"status-event\",\"lastEventAt\":\"2026-12-25T11:31:56.408Z\",\"timeSource\":\"status-event\",\"themeKeys\":[\"architecture-analysis\",\"duplicate-predicate\",\"file-cycle-constraint\",\"single-source-extraction\",\"tolerance-drift\"],\"development\":{\"expectation\":\"Eliminate the duplicated orthogonality predicate (isOrthogonal in layout.ts vs countNonOrthogonalSegments in edge-router.ts, both with 0.01 epsilon) by moving Point into the leaf rect.ts and hosting one shared isOrthogonal/countNonOrthogonalSegments pair in a leaf importing only rect.ts, with predicate equivalence over the existing polyline corpus and the directory-cycle guard staying green.\",\"interpretation\":\"The finding is a confirmed duplicate with tolerance-drift risk, cycle-constrained because edge-router.ts imports from layout.ts, so the naive fix would close a layout⇄edge-router file cycle; the fix therefore extracts Point to rect.ts and creates a new leaf orthogonality.ts that both layout.ts and edge-router.ts import, with isOrthogonal(points) defined as countNonOrthogonalSegments(points) === 0.\",\"currentBoundary\":\"Resolution is claimed as fixed (not 'already managed by an existing mechanism') in commit d9ddd53; verification readings show --veri…",
+      "excerptTruncated": true
+    },
+    "puml-task-7": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/taskSemantics/7",
+      "sha256": "sha256:beaf7512b6d680bf91e2deb2f65018b8e89bcb5520421cfcc986803f2606a7df",
+      "bytes": 4963,
+      "excerpt": "{\"taskId\":\"gap-routine-architecture-analysis-god-package-foundation-12-files-62-entities\",\"title\":\"\\\"architecture-analysis: Fresh archguard scope a1122863 (generatedAt 2026-12-26T11:25:26Z, 200 entities / 834 relations, after HEAD 85aa0b7; staleness=fresh): the size-only god-packa\\\"\",\"status\":\"done\",\"labels\":[\"architecture-analysis\",\"gap\",\"routine-filed\"],\"dependsOn\":[],\"selection\":\"status-event\",\"lastEventAt\":\"2026-12-26T11:36:43.412Z\",\"timeSource\":\"status-event\",\"themeKeys\":[\"archguard-scope\",\"architecture-analysis\",\"god-package\",\"module-extraction\",\"scc-avoidance\"],\"development\":{\"expectation\":\"Extract src/foundation/{model,layers,relation-semantics}.ts into src/foundation/model/ and update importers layout.ts / labels.ts so the size-only god-package query no longer flags foundation, while package-scope cycles stay cycles=[] maxScc=1 and typecheck plus vitest stay green; the geometry files must not be split away from layout.ts.\",\"interpretation\":\"The self-contained 13-entity cluster (model.ts 6 + layers.ts 4 + relation-semantics.ts 3) whose only imports are ./model.js can be moved as a unit, adding only foundation→foundation/model edges and dropping foundation to 9 files / 49 entities without a new SCC; splitting the geometry files instead would re-form a foundation/geometry ⇄ foundation/placement SCC.\",\"currentBoundary\":\"Resolution is claimed as fixed against a freshly re-run archguard scope (key 59826762, 200 entities / 834 relations, staleness=fresh) rather than the finding's old scope a1122863; post-fix readings show godPackages=[], foundation 9 files / 49 entities, …",
+      "excerptTruncated": true
+    },
+    "puml-open-ref-0": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/0",
+      "sha256": "sha256:7f8225c8ca356a7504801e13bd022cb2d3ec7476f7261e928ee20dfddd271727",
+      "bytes": 997,
+      "excerpt": "{\"category\":\"needs-human-verification\",\"status\":\"pending-verification\",\"taskIds\":[\"gap-routine-architecture-analysis-dup-chrome-helper-triplicated\"],\"question\":\"Has the effect prediction (concept_recurs_after_merge expected false for architecture-analysis|dup-chrome-helper-triplicated) been confirmed by later routine records?\",\"reason\":\"The effect prediction is recorded but the task's verification section only reports the immediate post-fix readings, not a later recurrence check.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-chrome-helper-triplicated\",\"section\":\"section-effect-prediction\",\"startLine\":37,\"endLine\":41,\"excerptHash\":\"sha256:138dc5b57535c989d37afb84480ff27a9652a4b8367804aa50458a00c0269333\"},{\"taskId\":\"gap-routine-architecture-analysis-dup-chrome-helper-triplicated\",\"section\":\"verification\",\"startLine\":51,\"endLine\":62,\"excerptHash\":\"sha256:56f4afa1809020887946a6ef7b046f1ffd484db70852e98d8a10059095ad3dcb\"}],\"id\":\"open-33ca21473921\"}",
+      "excerptTruncated": false
+    },
+    "puml-open-ref-1": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/1",
+      "sha256": "sha256:fb4552db66e9d1a74dcff016881dd5b539372881a163e687b0016ddc00af614d",
+      "bytes": 984,
+      "excerpt": "{\"category\":\"needs-human-verification\",\"status\":\"pending-verification\",\"taskIds\":[\"gap-routine-architecture-analysis-dup-collinear-cleanup-two-tolerances\"],\"question\":\"Has the effect prediction (concept_recurs_after_merge expected false for architecture-analysis|dup-collinear-cleanup-two-tolerances) been confirmed by later routine records?\",\"reason\":\"The effect prediction is recorded but the verification section does not report a later recurrence check.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-collinear-cleanup-two-tolerances\",\"section\":\"section-effect-prediction\",\"startLine\":35,\"endLine\":39,\"excerptHash\":\"sha256:3f216856f87ad46decbba5a989d2cadc7cd34a582788dae619bf961dc62ff193\"},{\"taskId\":\"gap-routine-architecture-analysis-dup-collinear-cleanup-two-tolerances\",\"section\":\"verification\",\"startLine\":49,\"endLine\":56,\"excerptHash\":\"sha256:0972f5b5499d63aed1492e207a78631bf369337f348355a323fbde86f83d2d12\"}],\"id\":\"open-5cd1f36e90f3\"}",
+      "excerptTruncated": false
+    },
+    "puml-open-ref-2": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/2",
+      "sha256": "sha256:f643c45df4ec3dfa547a3a2cd110b8db0634cf1a7d505043475c700ce594ad26",
+      "bytes": 834,
+      "excerpt": "{\"category\":\"needs-human-verification\",\"status\":\"pending-verification\",\"taskIds\":[\"gap-routine-architecture-analysis-dup-sampleslib-searchdirs-render-samples-discove\"],\"question\":\"Is the registry-bare-filename-scan exit 1 (missing KNOWN_SAMPLE carrier plugin/scripts/quay-deliver.ts) confirmed as pre-existing and unrelated on the develop mainline?\",\"reason\":\"The verification section states the scanner self-check exits 1 both in this workspace and on develop, but this is asserted rather than independently confirmed in the record.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-sampleslib-searchdirs-render-samples-discove\",\"section\":\"verification\",\"startLine\":45,\"endLine\":53,\"excerptHash\":\"sha256:62b5a40cfded16ea6138a90e91208dd10e49acad9d6e752df87745f787a5d7de\"}],\"id\":\"open-83437906ff13\"}",
+      "excerptTruncated": false
+    },
+    "puml-open-ref-3": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/3",
+      "sha256": "sha256:c04a457c10f2a04c46cd4f210ee75b2311048a0668fb71c2a3c0f0d0faa2ae4a",
+      "bytes": 1167,
+      "excerpt": "{\"category\":\"needs-human-verification\",\"status\":\"pending-verification\",\"taskIds\":[\"gap-routine-architecture-analysis-duplicate-orthogonality-predicate-layout-vs-edge\"],\"question\":\"Scoped verification was not evaluated (--verify-run: no-scoped-command-declared; --verify-rerun: verify-state-missing) — does the full-suite mechanical fan-in confirm the fix, and is the effect prediction (concept does not recur) actually observed?\",\"reason\":\"The evidence section records both verify readings as not-evaluated, so the AC/DoD 'criteria actually ran' claim rests on ad-hoc commands rather than the scoped verification gate.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-duplicate-orthogonality-predicate-layout-vs-edge\",\"section\":\"evidence\",\"startLine\":58,\"endLine\":74,\"excerptHash\":\"sha256:e80f2a40f528464c0e9039db48c75d1e393910980b098cf84983b4a129e9fca2\"},{\"taskId\":\"gap-routine-architecture-analysis-duplicate-orthogonality-predicate-layout-vs-edge\",\"section\":\"section-effect-prediction\",\"startLine\":36,\"endLine\":40,\"excerptHash\":\"sha256:dcaed92e98397db4d52f3943b072b333e8dbfc0e61f84c5178a2276184d59ad9\"}],\"id\":\"open-dc5a55f43cd4\"}",
+      "excerptTruncated": false
+    },
+    "puml-open-ref-4": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/4",
+      "sha256": "sha256:390c425b073aef6cfd5254fbcb7a90db00a9baddb7c26a5dced1a5a4ba23d7af",
+      "bytes": 1139,
+      "excerpt": "{\"category\":\"needs-human-verification\",\"status\":\"pending-verification\",\"taskIds\":[\"gap-routine-architecture-analysis-god-package-foundation-12-files-62-entities\"],\"question\":\"The review was run against a newly generated archguard scope (key 59826762) rather than the finding's scope a1122863 — should the equivalence between the two scopes be confirmed, and is the effect prediction (concept does not recur) actually observed?\",\"reason\":\"The evidence explicitly states the re-check used a fresh scope, not the finding's old scope, and the effect prediction is stated as expected rather than measured.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-god-package-foundation-12-files-62-entities\",\"section\":\"evidence\",\"startLine\":51,\"endLine\":68,\"excerptHash\":\"sha256:4c8cf4e5c9b0852ffe5fc505ba6103ee7bd49fd0a809489913d712d3c41a576e\"},{\"taskId\":\"gap-routine-architecture-analysis-god-package-foundation-12-files-62-entities\",\"section\":\"section-effect-prediction\",\"startLine\":37,\"endLine\":41,\"excerptHash\":\"sha256:4a8818daf7a1824b041326a09fff84e7f7ab4fd97b989b71eead3c6a62d00bca\"}],\"id\":\"open-19ce90f2a7d4\"}",
+      "excerptTruncated": false
+    },
+    "puml-open-ref-5": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/5",
+      "sha256": "sha256:9f695b2e69dc7414efc9b48915a3c708838e8e26aa205ecbdcb1278b562459ea",
+      "bytes": 697,
+      "excerpt": "{\"category\":\"unfinished-task\",\"status\":\"open\",\"taskIds\":[\"gap-routine-architecture-analysis-dup-collinear-cleanup-two-tolerances\"],\"question\":\"Has the full vitest suite been run and passed via the dispatch chain's fan-in, as the verification section defers it?\",\"reason\":\"The verification section states the full suite is executed by the dispatch chain fan-in and only reports targeted suites (64/64) as run.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-collinear-cleanup-two-tolerances\",\"section\":\"verification\",\"startLine\":49,\"endLine\":56,\"excerptHash\":\"sha256:0972f5b5499d63aed1492e207a78631bf369337f348355a323fbde86f83d2d12\"}],\"id\":\"open-0dfbb9ceee3f\"}",
+      "excerptTruncated": false
+    },
+    "puml-open-ref-6": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/6",
+      "sha256": "sha256:f1c0fa38a3047c2256b92baa89f7105d7ec39fa9f30f96a9377ed03f9534aa62",
+      "bytes": 711,
+      "excerpt": "{\"category\":\"unknown-verification\",\"status\":\"pending-verification\",\"taskIds\":[\"gap-routine-architecture-analysis-dup-dense-node-spacing-three-copies\"],\"question\":\"Did the full test suite pass via the dispatch-chain fan-in, as the verification section defers it?\",\"reason\":\"Verification records only targeted vitest results and states the full suite is executed by the dispatch-chain fan-in; no full-suite result is present.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-dense-node-spacing-three-copies\",\"section\":\"verification\",\"startLine\":49,\"endLine\":56,\"excerptHash\":\"sha256:61fe4ba5b79d686ada70112af9762821c9a3da140432d4ec4c8e1bca88d56155\"}],\"id\":\"open-4f9a95237cf5\"}",
+      "excerptTruncated": false
+    },
+    "puml-open-ref-7": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/7",
+      "sha256": "sha256:61aa081c31b15ebbaafa28dbaa71b6aba1a7b07e32b9d1d6e2465e1738cbafbf",
+      "bytes": 711,
+      "excerpt": "{\"category\":\"unknown-verification\",\"status\":\"pending-verification\",\"taskIds\":[\"gap-routine-architecture-analysis-dup-package-prefix-two-declarations\"],\"question\":\"Did the full test suite pass via the dispatch-chain fan-in, as the verification section defers it?\",\"reason\":\"Verification records only targeted vitest results and states the full suite is executed by the dispatch-chain fan-in; no full-suite result is present.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-package-prefix-two-declarations\",\"section\":\"verification\",\"startLine\":49,\"endLine\":62,\"excerptHash\":\"sha256:5cd22f358b587bdde4f8b07125cf92ba9c3cba8f29f3d71c2bf7d577cfeff9b3\"}],\"id\":\"open-04ea577569d9\"}",
+      "excerptTruncated": false
+    },
+    "puml-open-ref-8": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/8",
+      "sha256": "sha256:947ba5b8b3d95bf4a2e611637ec90e963f6017ede517ced0d984990b01bf898b",
+      "bytes": 755,
+      "excerpt": "{\"category\":\"unknown-verification\",\"status\":\"pending-verification\",\"taskIds\":[\"gap-routine-architecture-analysis-dup-package-prefix-two-declarations\"],\"question\":\"Is the registry-bare-filename-scan gate satisfied, given --check is baseline-red and --check-delta is not-evaluated?\",\"reason\":\"The scan reports exit 1 only as a known-sample baseline red (same on pristine develop) and --check-delta exit 3 not-evaluated, so the gate outcome is not conclusively verified.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-package-prefix-two-declarations\",\"section\":\"verification\",\"startLine\":49,\"endLine\":62,\"excerptHash\":\"sha256:5cd22f358b587bdde4f8b07125cf92ba9c3cba8f29f3d71c2bf7d577cfeff9b3\"}],\"id\":\"open-c8fc39c95fd3\"}",
+      "excerptTruncated": false
+    },
+    "puml-open-ref-9": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/9",
+      "sha256": "sha256:b05f8e47878a387e1aa4af3ed0349674f24e12a46cdd0c5cb21f67cb8cd2e824",
+      "bytes": 737,
+      "excerpt": "{\"category\":\"unknown-verification\",\"status\":\"open\",\"taskIds\":[\"gap-routine-architecture-analysis-dup-sampleslib-searchdirs-render-samples-discove\"],\"question\":\"Has the effect prediction (concept_recurs_after_merge = false, no recurrence of the same concept_key) been observed after merge?\",\"reason\":\"The effect prediction is recorded as an expectation only; no post-merge recurrence reading is present in the task sections.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-sampleslib-searchdirs-render-samples-discove\",\"section\":\"section-effect-prediction\",\"startLine\":34,\"endLine\":38,\"excerptHash\":\"sha256:c003688c2e8b94ffd831165080ae37b7fe228e2b77b325c8173380feeb53f218\"}],\"id\":\"open-919d7334f703\"}",
+      "excerptTruncated": false
+    },
+    "puml-open-ref-10": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/openItems/10",
+      "sha256": "sha256:ed2b2dfeb30a9a26b6a94db238e74b74664c61bbf17694cdf393757e3a6e2a13",
+      "bytes": 737,
+      "excerpt": "{\"category\":\"unknown-verification\",\"status\":\"open\",\"taskIds\":[\"gap-routine-architecture-analysis-dup-segment-crossing-and-span-overlap-four-imple\"],\"question\":\"Has the effect prediction (concept_recurs_after_merge = false, no recurrence of the same concept_key) been observed after merge?\",\"reason\":\"The effect prediction is recorded as an expectation only; no post-merge recurrence reading is present in the task sections.\",\"source\":\"semantic\",\"evidenceRefs\":[{\"taskId\":\"gap-routine-architecture-analysis-dup-segment-crossing-and-span-overlap-four-imple\",\"section\":\"section-effect-prediction\",\"startLine\":42,\"endLine\":46,\"excerptHash\":\"sha256:d0fc1e52b0e2ab2f49c95847783f4c52adb155cae35b39707262faaa6734ad74\"}],\"id\":\"open-5c89a2fd180d\"}",
+      "excerptTruncated": false
+    },
+    "puml-relations": {
+      "kind": "report-json",
+      "path": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "repo": null,
+      "commit": null,
+      "display": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json",
+      "locator": "json:/mechanicalBaseline/explicitDependencies",
+      "sha256": "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "bytes": 2,
+      "excerpt": "[]",
+      "excerptTruncated": false
+    },
+    "claude-requirement-ac": {
+      "kind": "task-file",
+      "path": "tasks/THSR-004.md",
+      "repo": "/home/yale/work/claudecodeui",
+      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
+      "display": "tasks/THSR-004.md@74382c45359f",
+      "locator": "L24-L30",
+      "sha256": "sha256:380ea1a40398e732aeda25671039cfd30326a6507d7fa92f33aaf7f48ed6a39f",
+      "bytes": 713,
+      "excerpt": "## AC\n\n- [x] A real Cockpit project view loads the latest successful report and presents recent developments, open items, and human judgments ahead of duplicate Quay dashboard detail.\n- [x] Mechanical facts and semantic interpretation are visibly distinguishable, with model/prompt/snapshot provenance available.\n- [x] Evidence references link to the relevant Quay task; no task/session association is guessed.\n- [x] Stale and failed generation states are visible; a failed refresh preserves the last successful report and links to authoritative Quay status.\n- [x] Focused UI scenario and real-browser visual verification cover project switching, evidence navigation, judgment visibility, and stale/failed states.",
+      "excerptTruncated": false
+    },
+    "claude-omission-proposal": {
+      "kind": "task-file",
+      "path": "tasks/gap-task-history-theme-development-svg.md",
+      "repo": "/home/yale/work/claudecodeui",
+      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
+      "display": "tasks/gap-task-history-theme-development-svg.md@74382c45359f",
+      "locator": "L14-L25",
+      "sha256": "sha256:3ac9d71f1dbd19487a47068bbcfcde38033afa2deb0b3907acf094147cbd0f0d",
+      "bytes": 2373,
+      "excerpt": "## Proposal\n\nThe Cockpit task-history report shipped as a card list, but the original capability discussion asked for a VISUAL theme-development view. Origin evidence (agy session `c5bc4998-c63b-4e00-b02a-0ebff8c0c0b9`, provider session `b6c3712b-6422-4f64-8de8-d4a5236e2079`, project root `/data/home/yale/work/claudecodeui`; transcript `~/.gemini/antigravity-cli/brain/b6c3712b-6422-4f64-8de8-d4a5236e2079/.system_generated/logs/transcript_full.jsonl`):\n\n- 2026-12-12T15:20:59Z USER_INPUT: “选 8–12 个有证据的真实任务，**按时间顺序展示变化**……”\n- 2026-12-13T10:02:36Z USER_INPUT: “我希望尝试**更加可视化**的形式：使用更可视化的方法聚合主题，最好能看出它们之间的**关系和发展历史**；使用更可视化的方法展示这些主题/任务的状态”\n- 2026-12-13T10:02:59Z assistant PLANNER_RESPONSE (prototype step 95): “主体加入一周的 **SVG 主题发展图，带时间轴、主题泳道和「前置 / 互补 / 同主题」关系说明**”\n- 2026-12-13T10:13:14Z USER_INPUT: “这张 `主题发展与关系` 图不错。…我相信其内容是需要语义处理的，不可能仅用机械的处理过程实现。…我倾向在 Cockpit 中为每个项目优先展示这些内容而不是重复 quay dashboard。”\n\nThat visual requirement was lost when GOAL-061/THSR-001..004 were authored: AC-501 only requires generating themes/developments/open items, AC-503 only requires presenting them; the implemented UI (`TaskHistoryReportSections.tsx`) renders up to 5 development cards and no graph (live measurement: `reportSvgs = 0`). The data side already carries `themes` (id/key/title/summary/taskIds/evidenceRefs) and `developments` with `at` + `themeId`, but **no theme-to-theme relations** — quay's semantic report schema has no timeline either (quay's report exposes only a display-only `frozenAt` window), so this is a Cloudpit product-layer feature, not a quay contract change.\n\nScope: restore the “主题发展与关系” v…",
+      "excerptTruncated": true
+    },
+    "claude-repair-svg-fm": {
+      "kind": "task-file",
+      "path": "tasks/gap-task-history-theme-development-svg.md",
+      "repo": "/home/yale/work/claudecodeui",
+      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
+      "display": "tasks/gap-task-history-theme-development-svg.md@74382c45359f",
+      "locator": "L14-L25",
+      "sha256": "sha256:3ac9d71f1dbd19487a47068bbcfcde38033afa2deb0b3907acf094147cbd0f0d",
+      "bytes": 2373,
+      "excerpt": "## Proposal\n\nThe Cockpit task-history report shipped as a card list, but the original capability discussion asked for a VISUAL theme-development view. Origin evidence (agy session `c5bc4998-c63b-4e00-b02a-0ebff8c0c0b9`, provider session `b6c3712b-6422-4f64-8de8-d4a5236e2079`, project root `/data/home/yale/work/claudecodeui`; transcript `~/.gemini/antigravity-cli/brain/b6c3712b-6422-4f64-8de8-d4a5236e2079/.system_generated/logs/transcript_full.jsonl`):\n\n- 2026-12-12T15:20:59Z USER_INPUT: “选 8–12 个有证据的真实任务，**按时间顺序展示变化**……”\n- 2026-12-13T10:02:36Z USER_INPUT: “我希望尝试**更加可视化**的形式：使用更可视化的方法聚合主题，最好能看出它们之间的**关系和发展历史**；使用更可视化的方法展示这些主题/任务的状态”\n- 2026-12-13T10:02:59Z assistant PLANNER_RESPONSE (prototype step 95): “主体加入一周的 **SVG 主题发展图，带时间轴、主题泳道和「前置 / 互补 / 同主题」关系说明**”\n- 2026-12-13T10:13:14Z USER_INPUT: “这张 `主题发展与关系` 图不错。…我相信其内容是需要语义处理的，不可能仅用机械的处理过程实现。…我倾向在 Cockpit 中为每个项目优先展示这些内容而不是重复 quay dashboard。”\n\nThat visual requirement was lost when GOAL-061/THSR-001..004 were authored: AC-501 only requires generating themes/developments/open items, AC-503 only requires presenting them; the implemented UI (`TaskHistoryReportSections.tsx`) renders up to 5 development cards and no graph (live measurement: `reportSvgs = 0`). The data side already carries `themes` (id/key/title/summary/taskIds/evidenceRefs) and `developments` with `at` + `themeId`, but **no theme-to-theme relations** — quay's semantic report schema has no timeline either (quay's report exposes only a display-only `frozenAt` window), so this is a Cloudpit product-layer feature, not a quay contract change.\n\nScope: restore the “主题发展与关系” v…",
+      "excerptTruncated": true
+    },
+    "claude-repair-clipping-fm": {
+      "kind": "task-file",
+      "path": "tasks/gap-cockpit-board-report-clipping-scroll-container.md",
+      "repo": "/home/yale/work/claudecodeui",
+      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
+      "display": "tasks/gap-cockpit-board-report-clipping-scroll-container.md@74382c45359f",
+      "locator": "L14-L20",
+      "sha256": "sha256:f9503d4d8efd98491a5e31b3b2b90fcc0564663a7b3a77783ca1f7940355b03f",
+      "bytes": 1593,
+      "excerpt": "## Proposal\n\nReal-browser measurement on the running Cloudpit (dev origin, logged-in MCP browser, plantuml-js report `run-20261227T232252Z-a03121`): report state `fresh`, DOM has 5 development cards, 11 open items and 31 judgments, but the report section is 8446 px tall while the board container is 469 px and the viewport is 720 px. `document.documentElement.scrollHeight` equals the viewport (720), `body` is `overflow: hidden`, and **no ancestor of the report has `overflow-y: auto|scroll`**. The QuayPanel below is therefore unreachable, and scrolling cannot reveal the remaining developments/open items/judgments — the report looks truncated to its first card (this is exactly what the user reported after generating a report).\n\nRoot shape: `CockpitPage` root is `flex h-screen flex-col` (`src/modules/cockpit/workspace/CockpitPage.tsx:34`), the stage is `flex min-h-0 flex-1 flex-col` (`CockpitStage.tsx:146`), and `CockpitBoardView` adds another `flex min-h-0 flex-1 flex-col` (`CockpitBoardView.tsx:56`) — none of them scrolls; `html, body { overflow: hidden }` (`src/index.css:147`) removes the document scrollbar. `QuayPanel` already scrolls internally (`QuayPanel.tsx:955` `h-full flex-col overflow-y-auto`) but never receives a bounded scroll frame.\n\nSecond defect observed in the same live session: project-strip items with `data-project-openable=\"false\"` (e.g. meta-cc, cantus) are NOT disabled, yet clicking them silently does nothing: URL unchanged, no notice, no console error. Verified with a real click on meta-cc (`openable=false`, URL stayed on the previous project).",
+      "excerptTruncated": false
+    },
+    "claude-gate-fm": {
+      "kind": "task-file",
+      "path": "tasks/gap-ac622-user-experience-confirmation-gate.md",
+      "repo": "/home/yale/work/claudecodeui",
+      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
+      "display": "tasks/gap-ac622-user-experience-confirmation-gate.md@74382c45359f",
+      "locator": "L17-L25",
+      "sha256": "sha256:db14c3f9719e49362b1c689e936bb52dd6f86b7ee32e468526d1ba0d8bb7a318",
+      "bytes": 3185,
+      "excerpt": "## Proposal\n\n<!-- dedup-ref --> 机制去重读数（本轮立案实测）：`grep -rn '^goal_ac: AC-622' tasks/*.md` → **0 命中**（含 todo/ready/needs-human 任何状态）。全库 `grep -rn 'AC-622' tasks/` 只命中 CPV1-15（`goal_ac: AC-621`，其 Plan 第 7 步与 DoD 明文「worker MUST NOT write the user-experience-confirmation.json」）、CPV1-13 与 CPV1-11 的边界散文（「AC-622 is user-only and must remain unfinished」）——没有任务认领 AC-622。粒度工具读数：`task-granularity-advice.js --touches tasks/gap-ac622-user-experience-confirmation-gate.md --touches docs/evidence/interactive-cockpit-v1/AC-622/readings.json --json` ⇒ `peers: []`、`mentions: []`。与 CPV1-15 分开立案：CPV1-15 认领 AC-621（独立评审 + `scripts/interactive-cockpit-v1-independent-acceptance.mjs`），本条认领 AC-622（人决定）；一条任务只能携带一个 `goal_ac`，合进 CPV1-15 会让 AC-622 重新没有执行者。\n\n判据（逐字取自 goals/AC-622）：`node scripts/cockpit-product-design-gate.mjs --mode user`。goal 账最新读数 2026-12-28T13:50:13Z：`acceptance failed (exit 1) — NOT-EVALUATED: independent real-app acceptance verifier has not been delivered.`\n\n机制读数（`scripts/cockpit-product-design-gate.mjs`，逐字）：脚本先钉 P1/P3 两张规范原型的 sha256；`scripts/interactive-cockpit-v1-independent-acceptance.mjs` 不存在 ⇒ `NOT-EVALUATED` exit 1（这正是今天的红点，**不是**用户拒绝）；存在时先跑验证器 `--verify`，非零 ⇒ `FAILED` exit 1；`--mode independent` 到此 exit 0；`--mode user` 继续读 `docs/evidence/interactive-cockpit-v1/user-experience-confirmation.json`，逐项要求 `goal==='GOAL-078'`、`designVersion==='1.0.0'`、`decision==='accepted'`、`recordedBy==='coordinator-after-explicit-user-message'`、`buildSha` 为 40-hex、`runIds` 为非空数组、`sourceUserMessage` 去空白后 ≥16 字符、`independentReviewArtifact` 非空、`at` 可被 `Date.parse`；任一不满足 ⇒ `NEEDS-HUMAN` exit 1。满足后再跑验证器 `…",
+      "excerptTruncated": true
+    },
+    "claude-cpv113-fm": {
+      "kind": "task-file",
+      "path": "tasks/CPV1-13.md",
+      "repo": "/home/yale/work/claudecodeui",
+      "commit": "74382c45359f0d36751efd9b4a1a9d5d5a5b913d",
+      "display": "tasks/CPV1-13.md@74382c45359f",
+      "locator": "L19-L25",
+      "sha256": "sha256:a696b623ae6815002f575efb36f50fbe1a18aaf0493a276b3c8e898542b773c2",
+      "bytes": 2568,
+      "excerpt": "## Proposal\n\nDeliver the built-app INTEGRATION and gate-hardening slice (a later independent product review is separate): independently establish real application closure and make the goal's executable gate reject harness-only or self-attested completion. CPV1-09 tested assembled components with injected payloads, while CPV1-10 bundled evolutionRoute directly in a separate esbuild harness with fixture HTTP, HARNESS_CSS and an array-recording submit. Its claudecodeui/quay unavailable screens did not exercise their full histories, and mock confirmation did not prove real task/session writes. Preserve CPV1-01..10 done history as historical work; label its evidence honestly instead of rewriting it as real-app proof. Preserve the parent's current red-first AC-604/605 guard while extending it to complete behavioral closure.\n\n<!-- dedup-ref --> Earlier mechanism searches for evolution and the acceptance/gate scripts found no open equivalent. Keep separate from CPV1-11 and CPV1-12: entry/styles and authenticated submit have their own independently runnable browser acceptance; this task owns final three-project/full-history coverage, independent destination verification and fail-closed goal-evidence binding. The sole hard dependency is CPV1-12. Do not defer either predecessor's own actual-app tests here. Parent handles final schema/granularity shell checks and GOAL-078 lifecycle; this task does not modify goal or other task records.\n\nCoordinator-supplied live MCP observation, not independently rerun by this filer: regenerated plantuml report run-20261228T113322Z-d8ddc5 has 11 tasks/…",
+      "excerptTruncated": true
+    },
+    "quay-PEC-001-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-001.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-001.md@1c64d32d498e",
+      "locator": "L1-L19",
+      "sha256": "sha256:93512da5f75ee99b2d6e3b6886cf6fbb824d70c3af81c1d50d76d62b16f0ed57",
+      "bytes": 318,
+      "excerpt": "---\nid: PEC-001\ntitle: 审计现有语义抽取/报告架构，划清 Quay 与 ClaudeCodeUI 边界（PEC-001）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - audit\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P0\n  track: foundation\n  owner: quay\n  phase: PEC-1\ndepends_on: []\ngoal_ac: AC-1088\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-002-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-002.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-002.md@1c64d32d498e",
+      "locator": "L1-L20",
+      "sha256": "sha256:1d9014ecc89a77994213928ca0571bdc5566685671c7405989b10cdca4948e8a",
+      "bytes": 302,
+      "excerpt": "---\nid: PEC-002\ntitle: 定义类型化语义图、证据与 API 契约（PEC-002）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - contract\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P0\n  track: foundation\n  owner: quay\n  phase: PEC-2\ndepends_on:\n  - PEC-001\ngoal_ac: AC-1089\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-003-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-003.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-003.md@1c64d32d498e",
+      "locator": "L1-L20",
+      "sha256": "sha256:ccbd85cf84acbb4a2d199883eeded20e012468ebcb38df24e5d399dd83c91605",
+      "bytes": 313,
+      "excerpt": "---\nid: PEC-003\ntitle: 实现语义图节点/关系的增量持久化与脏查（PEC-003）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - persistence\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P0\n  track: foundation\n  owner: quay\n  phase: PEC-3\ndepends_on:\n  - PEC-002\ngoal_ac: AC-1090\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-004-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-004.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-004.md@1c64d32d498e",
+      "locator": "L1-L21",
+      "sha256": "sha256:6a9e25bbfac78ec8348746a88f895ad1a498de736f1bcb9199d1200c41684df4",
+      "bytes": 319,
+      "excerpt": "---\nid: PEC-004\ntitle: 建立稳定主题身份与 merge/split 谱系（PEC-004）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - theme-identity\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P0\n  track: foundation\n  owner: quay\n  phase: PEC-4\ndepends_on:\n  - PEC-002\n  - PEC-003\ngoal_ac: AC-1090\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-005-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-005.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-005.md@1c64d32d498e",
+      "locator": "L1-L20",
+      "sha256": "sha256:5836470e0f20de275273d0ccf9a89ef5654ebbbe2945b1f8a8e0227a66bef236",
+      "bytes": 300,
+      "excerpt": "---\nid: PEC-005\ntitle: 实现历史快照与时间/主题语义查询（PEC-005）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - history\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P0\n  track: foundation\n  owner: quay\n  phase: PEC-5\ndepends_on:\n  - PEC-003\ngoal_ac: AC-1090\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-006-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-006.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-006.md@1c64d32d498e",
+      "locator": "L1-L21",
+      "sha256": "sha256:56e14f485bbdd5449ff55ec9b3a445cee3d7584dbee2174cd89b029f51d98134",
+      "bytes": 315,
+      "excerpt": "---\nid: PEC-006\ntitle: 建立 Goal/Claim/Evidence/Residual 类型关联（PEC-006）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - residual\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P0\n  track: foundation\n  owner: quay\n  phase: PEC-6\ndepends_on:\n  - PEC-002\n  - PEC-003\ngoal_ac: AC-1091\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-007-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-007.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-007.md@1c64d32d498e",
+      "locator": "L1-L21",
+      "sha256": "sha256:59d3fc98592eb54bbd2bb183514c4756cd93cfdcef47b37b70559f0ddd90631c",
+      "bytes": 320,
+      "excerpt": "---\nid: PEC-007\ntitle: 实现状态评估、开放项识别与正反证据（PEC-007）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - assessment\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P0\n  track: foundation\n  owner: quay\n  phase: PEC-7\ndepends_on:\n  - PEC-004\n  - PEC-006\ngoal_ac: AC-1091\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-008-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-008.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-008.md@1c64d32d498e",
+      "locator": "L1-L23",
+      "sha256": "sha256:625afd9065f7d69782508b5485ea551ac2fe33f0a883ff3b6c2b3aaa3d1fba71",
+      "bytes": 342,
+      "excerpt": "---\nid: PEC-008\ntitle: 提供时间/主题/关系/residual 图投影 API（PEC-008）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - projection\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P0\n  track: foundation\n  owner: quay\n  phase: PEC-8\ndepends_on:\n  - PEC-004\n  - PEC-005\n  - PEC-006\n  - PEC-007\ngoal_ac: AC-1092\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-009-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-009.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-009.md@1c64d32d498e",
+      "locator": "L1-L20",
+      "sha256": "sha256:19fbe3dfde735013b695cfc201e0e910b8e1653ceeec77325cfba99f14e25b2e",
+      "bytes": 309,
+      "excerpt": "---\nid: PEC-009\ntitle: 验证千级任务规模下的语义聚合与增量查询（PEC-009）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - scale\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P0\n  track: foundation\n  owner: quay\n  phase: PEC-9\ndepends_on:\n  - PEC-008\ngoal_ac: AC-1092\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-010-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-010.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-010.md@1c64d32d498e",
+      "locator": "L1-L22",
+      "sha256": "sha256:b67956fa4408187f6cc3356b838a1f76172addad109005f9234452e004fe7aee",
+      "bytes": 370,
+      "excerpt": "---\nid: PEC-010\ntitle: Quay 投影 API 交接 Cockpit V1 适配契约与回执（PEC-010）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - handoff\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P1\n  track: foundation\n  owner: quay\n  handoffTo: claudecodeui\n  externalTaskOwnership: claudecodeui\ndepends_on:\n  - PEC-008\n  - PEC-009\ngoal_ac: AC-1093\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-011-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-011.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-011.md@1c64d32d498e",
+      "locator": "L1-L20",
+      "sha256": "sha256:ebf9514aa28303f16f202b87e5fb97c92683e363a2acc1215fd142ea6fafb103",
+      "bytes": 335,
+      "excerpt": "---\nid: PEC-011\ntitle: 为编码 agent 会话提供携带语义上下文的上下文包（PEC-011）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - agent-context\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P1\n  track: foundation\n  owner: quay\n  handoffTo: claudecodeui\ndepends_on:\n  - PEC-010\ngoal_ac: AC-1094\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-012-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-012.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-012.md@1c64d32d498e",
+      "locator": "L1-L21",
+      "sha256": "sha256:f307c909a101e5e6aa452b6513691291ee2fce9174ee4adbfcccc377ef41adc1",
+      "bytes": 341,
+      "excerpt": "---\nid: PEC-012\ntitle: 实现基于 residual 的 Goal/Task 决策提案与显式确认（PEC-012）\nstatus: done\nlabels:\n  - pec\n  - foundation\n  - decision\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P1\n  track: foundation\n  owner: quay\n  handoffTo: claudecodeui\ndepends_on:\n  - PEC-010\n  - PEC-011\ngoal_ac: AC-1094\n---",
+      "excerptTruncated": false
+    },
+    "quay-PEC-013-fm": {
+      "kind": "git-blob-task",
+      "path": "tasks/PEC-013.md",
+      "repo": "/data/home/yale/work/quay-worktrees/PEC-013",
+      "commit": "1c64d32d498ec516e1c4d45ee5e6c4fd6d548c93",
+      "display": "tasks/PEC-013.md@1c64d32d498e",
+      "locator": "L1-L23",
+      "sha256": "sha256:64f492a0d70d1467c4dbf6e3bb40ec15fc4d2b78a46757681fffe803762dcb1f",
+      "bytes": 361,
+      "excerpt": "---\nid: PEC-013\ntitle: 真实多项目浏览器验收：plantuml-js / ClaudeCodeUI / Quay（PEC-013）\nstatus: ready\nlabels:\n  - pec\n  - foundation\n  - acceptance\nparent: null\nchildren: []\nextra:\n  schema: execution\n  priority: P0\n  track: foundation\n  owner: quay\n  phase: PEC-13\ndepends_on:\n  - PEC-009\n  - PEC-010\n  - PEC-011\n  - PEC-012\ngoal_ac: AC-1095\n---",
+      "excerptTruncated": false
+    }
+  },
+  "wiring": {
+    "deployedEntrypoint": {
+      "state": "observed",
+      "mountInApp": true,
+      "mountsRouteComponent": true,
+      "servedEntryStatus": 200,
+      "factoryProductionCallSites": 0,
+      "factoryCallSiteLocations": []
+    },
+    "submitPort": {
+      "state": "not-evaluated",
+      "portDefaultThrows": false,
+      "hasProductionSubmit": true,
+      "serverMount": true,
+      "serverRouteVerbs": [
+        "/task",
+        "/discussion",
+        "/drafts/:draftId"
+      ],
+      "deployedChunksWithSubmitPath": [
+        {
+          "file": "index-Cii3FD1v.js",
+          "servedStatus": 200
+        }
+      ],
+      "liveProbe": {
+        "state": "not-evaluated",
+        "known": {
+          "status": 403,
+          "code": "SHARED_INSTANCE_ROUTE_UNCLASSIFIED",
+          "bodyLength": 93
+        },
+        "unknownEvolution": {
+          "status": 403,
+          "code": "SHARED_INSTANCE_ROUTE_UNCLASSIFIED",
+          "bodyLength": 93
+        },
+        "unknownApi": {
+          "status": 403,
+          "code": "SHARED_INSTANCE_ROUTE_UNCLASSIFIED",
+          "bodyLength": 93
+        },
+        "detail": "all three probes answered 403/SHARED_INSTANCE_ROUTE_UNCLASSIFIED, so the response cannot separate \"route exists\" from \"route absent\""
+      }
+    },
+    "gaps": [
+      {
+        "id": "submit-live-unauthenticated",
+        "detail": "live POST to /api/cockpit/evolution/task was NOT distinguishable from an absent route (all three probes answered 403/SHARED_INSTANCE_ROUTE_UNCLASSIFIED, so the response cannot separate \"route exists\" from \"route absent\"); a real confirmation could not be observed without credentials"
+      }
+    ],
+    "observedBy": "scripts/analysis/pec-013-multiproject-acceptance.mjs"
+  },
+  "prohibited": {
+    "fastTrackStatusUsedAsEvidence": false,
+    "cpv1_10FixtureSubmitUsedAsEvidence": false,
+    "svgPresenceUsedAsBrowserAcceptance": false,
+    "staticSampleUsedAsProjectData": false,
+    "fixtureDataUsedAsProjectData": false
+  },
+  "fastTrackBoundary": {
+    "tokens": [
+      "GOAL-078",
+      "CPV1-01..10",
+      "六 gate 绿",
+      "CPV1-10 fixture/mock submit"
+    ],
+    "usedAsEvidence": [],
+    "note": "这些状态只作为“不得当作 deployed 入口/提交已就绪”的反面锚点出现在文档里；数据不带它们作为证据。"
+  }
+}

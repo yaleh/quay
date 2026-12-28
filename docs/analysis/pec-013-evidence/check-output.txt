@@ -1,0 +1,17 @@
+PEC-013 multiproject acceptance — 2026-12-28T17:45:26.982Z
+root=/data/home/yale/work/quay-worktrees/PEC-013
+plantuml root=/home/yale/work/plantuml-js  claudecodeui root=/home/yale/work/claudecodeui  http=http://127.0.0.1:3001
+
+arm data-surface             pass           projects=3 events=8/6/13 evidenceRefs=39 unreferenced=0
+arm three-project-coverage   pass           puml events=8 residuals=11 lanes=2 relations=0 | claude chain=requirement:done,omission:done,clippingFix:done,acceptanceGate:needs-human,fastTrackClosure:ready,productReview:todo,fixtureOnly:done | quay events=13 tasks=3903 dependsEdges=23
+arm real-readings            pass           plantuml=8/2/11/0 (explicit) newer=11/16/18/23 claude=2209@74382c45 quay=3903@1c64d32d liveDrift={"claudecodeui":true,"quay":false} mutationCaught=true
+arm evidence-reachable       pass           refs=39/39 liveHashMatch=true negativeControlRejected=true
+arm screenshot-nonblank      pass           12 captures non-blank across 3 projects (01-plantuml-timeline.png=1440x941,colors=2472,sd=37.8 | 02-plantuml-relations.png=1440x941,colors=1980,sd=29.71 | 03-plantuml-residual.png=1440x1597,colors=1693,sd=31.05 …) uniformRasterControlBlank=true
+arm interaction-trace        pass           steps=21 projects=plantuml-js/claudecodeui/quay sharedSelection=true evidenceJump=hash-match rewindSteps=3 draftSubmitted=false
+arm wiring-honesty           pass           entry=observed submit=not-evaluated gaps=submit-live-unauthenticated evidenceKinds=report-json,task-file,git-blob-task evolutionRouteProductionCallSites=0
+arm fast-track-negative-arm  pass           green-but-unwired ⇒ entry=absent submit=absent (not pass); wired control ⇒ entry=observed submit=observed
+arm no-svg-substitution      pass           prototype loads real data; captures=12 png; trace validates DOM state
+arm doc-consistency          pass           doc=docs/analysis/pec-013-multiproject-acceptance.md tokens=ok
+
+summary: arms=10 pass=10 fail=0 not-evaluated=0
+verdict: pass (exit 0)

@@ -1,0 +1,295 @@
+{
+  "schema": "quay-pec013-interaction-trace/v1",
+  "collectedAt": "2026-12-28T17:44:26.689Z",
+  "url": "http://127.0.0.1:43061/docs/prototypes/interactive-project-evolution-cockpit-20261228.html?data=/docs/analysis/pec-013-evidence/cockpit-real-data.json",
+  "tooling": {
+    "driver": "chrome-devtools CLI (chrome-devtools-mcp 1.11.0)",
+    "browser": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.0.0 Safari/537.36",
+    "viewport": [
+      1440,
+      900
+    ],
+    "dpr": 1
+  },
+  "dataMode": {
+    "realMode": true,
+    "schema": "quay-pec013-cockpit-data/v1",
+    "generatedAt": "2026-12-28T17:43:18.622Z",
+    "banner": "真实数据 · 生成于 2026-12-28T17:43:18.622Z · 来源 4 个文件"
+  },
+  "note": "Driver steps are page-side DOM assertions; every screenshot in this directory was taken immediately after the matching step. The evidence-jump step compares the sha256 recomputed by the server from the real source (file or pinned git blob) against the recorded ref hash.",
+  "steps": [
+    {
+      "id": "boot",
+      "ok": true,
+      "assertions": {
+        "realMode": true,
+        "projectOptions": [
+          "plantuml-js",
+          "claudecodeui",
+          "quay"
+        ],
+        "dataGeneratedAt": "2026-12-28T17:43:18.622Z",
+        "schema": "quay-pec013-cockpit-data/v1",
+        "bannerText": "真实数据 · 生成于 2026-12-28T17:43:18.622Z · 来源 4 个文件",
+        "bannerReal": "1",
+        "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.0.0 Safari/537.36",
+        "viewport": [
+          1440,
+          900
+        ],
+        "dpr": 1
+      }
+    },
+    {
+      "id": "select:plantuml-js",
+      "ok": true,
+      "assertions": {
+        "project": "plantuml-js",
+        "title": "plantuml-js · 架构治理报告",
+        "facts": [
+          "8 report tasks",
+          "2 themes",
+          "11 model open items",
+          "0 relations"
+        ]
+      }
+    },
+    {
+      "id": "view:timeline",
+      "ok": true,
+      "assertions": {
+        "view": "timeline",
+        "nodes": 8,
+        "selected": "puml:gap-routine-architecture-analysis-god-package-foundation-12-files-62-entities",
+        "project": "plantuml-js",
+        "textLength": 836
+      }
+    },
+    {
+      "id": "rewind",
+      "ok": true,
+      "assertions": {
+        "project": "plantuml-js",
+        "maxCut": 4,
+        "before": 8,
+        "at0": 1,
+        "restored": 8,
+        "label0": "12/23"
+      }
+    },
+    {
+      "id": "view:relations",
+      "ok": true,
+      "assertions": {
+        "view": "relations",
+        "nodes": 1,
+        "selected": "puml:gap-routine-architecture-analysis-god-package-foundation-12-files-62-entities",
+        "project": "plantuml-js",
+        "textLength": 183
+      }
+    },
+    {
+      "id": "view:residual",
+      "ok": true,
+      "assertions": {
+        "view": "residual",
+        "nodes": 12,
+        "selected": "puml:gap-routine-architecture-analysis-god-package-foundation-12-files-62-entities",
+        "project": "plantuml-js",
+        "textLength": 2079
+      }
+    },
+    {
+      "id": "evidence-jump",
+      "ok": true,
+      "assertions": {
+        "project": "plantuml-js",
+        "refId": "puml-task-0",
+        "recordedSha": "sha256:d06a078416d2b1f8f58d748e7b116afd0868f7c1378c731142174c2b9d879ddc",
+        "liveMatch": "1",
+        "liveState": "loaded",
+        "liveTextBytes": 4623,
+        "panelPath": "/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json"
+      }
+    },
+    {
+      "id": "select:claudecodeui",
+      "ok": true,
+      "assertions": {
+        "project": "claudecodeui",
+        "title": "ClaudeCodeUI · 从需求到接受",
+        "facts": [
+          "2209 任务总数",
+          "2147 done",
+          "6 needs-human",
+          "5 ready"
+        ]
+      }
+    },
+    {
+      "id": "view:timeline",
+      "ok": true,
+      "assertions": {
+        "view": "timeline",
+        "nodes": 6,
+        "selected": "cc:fasttrack-closure",
+        "project": "claudecodeui",
+        "textLength": 257
+      }
+    },
+    {
+      "id": "rewind",
+      "ok": true,
+      "assertions": {
+        "project": "claudecodeui",
+        "maxCut": 1,
+        "before": 6,
+        "at0": 1,
+        "restored": 6,
+        "label0": "12/14"
+      }
+    },
+    {
+      "id": "view:relations",
+      "ok": true,
+      "assertions": {
+        "view": "relations",
+        "nodes": 1,
+        "selected": "cc:fasttrack-closure",
+        "project": "claudecodeui",
+        "textLength": 105
+      }
+    },
+    {
+      "id": "view:residual",
+      "ok": true,
+      "assertions": {
+        "view": "residual",
+        "nodes": 4,
+        "selected": "cc:fasttrack-closure",
+        "project": "claudecodeui",
+        "textLength": 587
+      }
+    },
+    {
+      "id": "evidence-jump",
+      "ok": true,
+      "assertions": {
+        "project": "claudecodeui",
+        "refId": "claude-requirement-ac",
+        "recordedSha": "sha256:380ea1a40398e732aeda25671039cfd30326a6507d7fa92f33aaf7f48ed6a39f",
+        "liveMatch": "1",
+        "liveState": "loaded",
+        "liveTextBytes": 713,
+        "panelPath": "tasks/THSR-004.md"
+      }
+    },
+    {
+      "id": "select:quay",
+      "ok": true,
+      "assertions": {
+        "project": "quay",
+        "title": "Quay · 本项目（大任务库）",
+        "facts": [
+          "3903 任务文件",
+          "3785 Done",
+          "5 Needs-human",
+          "5 Ready"
+        ]
+      }
+    },
+    {
+      "id": "view:timeline",
+      "ok": true,
+      "assertions": {
+        "view": "timeline",
+        "nodes": 13,
+        "selected": "quay:PEC-013",
+        "project": "quay",
+        "textLength": 657
+      }
+    },
+    {
+      "id": "rewind",
+      "ok": true,
+      "assertions": {
+        "project": "quay",
+        "maxCut": 5,
+        "before": 13,
+        "at0": 2,
+        "restored": 13,
+        "label0": "12/28 07h"
+      }
+    },
+    {
+      "id": "view:relations",
+      "ok": true,
+      "assertions": {
+        "view": "relations",
+        "nodes": 69,
+        "selected": "quay:PEC-013",
+        "project": "quay",
+        "textLength": 2086
+      }
+    },
+    {
+      "id": "shared-selection",
+      "ok": true,
+      "assertions": {
+        "project": "quay",
+        "targetId": "quay:PEC-001",
+        "targetTitle": "PEC-001 审计现有语义抽取/报告架构，划清 Quay 与 ClaudeCodeUI 边界",
+        "views": {
+          "timeline": {
+            "selected": "quay:PEC-001",
+            "inspectorTitle": "PEC-001 审计现有语义抽取/报告架构，划清 Quay 与 ClaudeCodeUI 边界"
+          },
+          "relations": {
+            "selected": "quay:PEC-001",
+            "inspectorTitle": "PEC-001 审计现有语义抽取/报告架构，划清 Quay 与 ClaudeCodeUI 边界"
+          },
+          "residual": {
+            "selected": "quay:PEC-001",
+            "inspectorTitle": "PEC-001 审计现有语义抽取/报告架构，划清 Quay 与 ClaudeCodeUI 边界"
+          }
+        }
+      }
+    },
+    {
+      "id": "view:residual",
+      "ok": true,
+      "assertions": {
+        "view": "residual",
+        "nodes": 5,
+        "selected": "quay:PEC-001",
+        "project": "quay",
+        "textLength": 710
+      }
+    },
+    {
+      "id": "evidence-jump",
+      "ok": true,
+      "assertions": {
+        "project": "quay",
+        "refId": "quay-PEC-001-fm",
+        "recordedSha": "sha256:93512da5f75ee99b2d6e3b6886cf6fbb824d70c3af81c1d50d76d62b16f0ed57",
+        "liveMatch": "1",
+        "liveState": "loaded",
+        "liveTextBytes": 278,
+        "panelPath": "tasks/PEC-001.md"
+      }
+    },
+    {
+      "id": "draft-confirm",
+      "ok": true,
+      "assertions": {
+        "project": "quay",
+        "confirmationShown": true,
+        "submittedBefore": null,
+        "statusAfter": "未提交：本原型没有写权限，确认后交由现有任务 ABI 执行。",
+        "submittedAfter": "false"
+      }
+    }
+  ]
+}
