@@ -1,7 +1,7 @@
 ---
 id: AC-1095
 title: PEC 真实多项目浏览器验收必须使用 plantuml-js、ClaudeCodeUI 与 Quay 大项目
-status: draft
+status: active
 kind: criterion
 goal: GOAL-931
 criterion: node scripts/analysis/pec-013-multiproject-acceptance.mjs --check
@@ -15,5 +15,16 @@ expect: "Acceptance runs against real project data, not only SVG existence:
 origin: 用户 2026-12-28：真实验收用 plantuml-js（8 report tasks / 2 themes / 11 open
   items / 0 relations）、ClaudeCodeUI（原始需求→AC 遗漏→修复 done→用户仍不满）、Quay
   大项目；检查真实浏览器截图与交互，不只看 SVG 是否存在。
+activatedAt: 2026-12-28T18:38:30.579Z
+statusLog:
+  - at: 2026-12-28T18:38:30.579Z
+    from: draft
+    to: active
+    actor: goal-driver
+    reason: "triage: activate"
+fidelity:
+  verdict: faithful
+  reason: "fidelity judge: faithful"
+  at: 2026-12-28T18:38:30.579Z
 timeoutMs: 600000
 ---
