@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-readtext-three-copies-of-readfileornull
 title: "semantic-dedup-scan: three byte-identical re-declarations of
   gate-script-base's exported readFileOrNull (same try/readFileSync/catch-null
   body) in three files that already import g"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
