@@ -43,6 +43,10 @@
 //   Test:     scripts/test.sh plugin/test/pec-cockpit-handoff.test.mjs
 
 import * as P from "./graph-projection.ts";
+// The plain-record narrowing is the kernel leaf's ONE implementation. It is imported under the local
+// name this module's call sites already read (`isPlainObject`) — an alias is a reading label, never a
+// second implementation; `packages/quay/test/kernel-record-narrow.test.mjs` ①b reds if a copy returns.
+import { isPlainRecord as isPlainObject } from "../kernel/plain-record.ts";
 
 // ── VERSIONS ────────────────────────────────────────────────────────────────────────────────
 
@@ -404,10 +408,6 @@ export const WIRING_RULES = Object.freeze({
 // ── SMALL HELPERS ──────────────────────────────────────────────────────────────────────────
 
 const MS_ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
