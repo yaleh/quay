@@ -27,6 +27,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
+import { copyScriptClosure } from "./helpers/script-closure-copy.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -59,29 +60,24 @@ function cleanup(root) {
 }
 
 /**
- * Copy a plugin/scripts module AND its transitive local-import closure into a fixture root's
- * `plugin/scripts/`. The fixture executes the copy, so every `./x.ts` it reaches must exist there.
+ * Copy a plugin/scripts module AND its transitive import closure into a fixture root at each file's
+ * repo-relative path. The fixture EXECUTES the copy, so every specifier it reaches must resolve there.
  *
- * ⛔ Do NOT hand-list the deps. A hand-list is right until the module gains an import, and then the
- * copy dies with ERR_MODULE_NOT_FOUND — which in this file reads as "the catalog exited non-zero",
- * i.e. the AC2 assertion *passes* on a broken fixture while the ghost-script check it claims to pin
- * never ran (硬规则 3b's mirror: a broken instrument wearing the pass's shape). That is exactly what
- * happened when capability-catalog.ts learned `./fs-walk.ts` (2026-11-08,
- * tasks/gap-routine-semantic-dedup-scan-hand-rolled-directory-walkers); the two
- * `checker-mutation-cases/*.sh` fixtures were fixed at the same time, and this was the third site
- * of the identical defect (硬规则 5b: one fix ≠ every site).
+ * ⛔ Do NOT hand-list the deps, and do not carry a local walker. A hand-list is right until the module
+ * gains an import; a local walker is right until the module reaches OUT of its own directory. Both
+ * failures land in the same shape: the copy dies with ERR_MODULE_NOT_FOUND, which in this file reads
+ * as "the catalog exited non-zero", so the AC2 assertion *passes* on a broken fixture while the
+ * ghost-script check it claims to pin never ran (硬规则 3b's mirror: a broken instrument wearing the
+ * pass's shape). That is what happened when capability-catalog.ts learned `./fs-walk.ts` (2026-11-08,
+ * tasks/gap-routine-semantic-dedup-scan-hand-rolled-directory-walkers), and again — as the last
+ * remaining site of the cluster — when `gate-script-base.ts` learned
+ * `../../packages/quay/src/kernel/plain-record.ts` (2026-12-28): this file's walker followed only
+ * `"./…"`, so the kernel leaf never got copied and AC2 here went red on develop while `--json`
+ * printed NOTHING. `copyScriptClosure` (plugin/test/helpers) is the ONE implementation: path
+ * preserving, `../`-following, both import and export/re-export forms.
  */
 function copyModuleWithImports(root, rel) {
-  const src = path.join(REPO_ROOT, rel);
-  const dest = path.join(root, rel);
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  fs.copyFileSync(src, dest);
-  for (const m of fs.readFileSync(src, "utf8").matchAll(/^[ \t]*import[^;\n]*?"\.\/([^"]+)"/gm)) {
-    const depRel = path.posix.join(path.posix.dirname(rel), m[1]);
-    if (fs.existsSync(path.join(root, depRel))) continue; // already carried by an earlier call
-    if (!fs.existsSync(path.join(REPO_ROOT, depRel))) continue; // a genuinely-missing import must surface
-    copyModuleWithImports(root, depRel);
-  }
+  return copyScriptClosure(path.join(REPO_ROOT, rel), root, { repoRoot: REPO_ROOT });
 }
 
 function writeTask(root, id, body) {
@@ -226,12 +222,10 @@ t("AC2 — a task declaring a new script NOT in the catalog QUESTION table makes
   fs.mkdirSync(path.join(root, "plugin", "scripts"), { recursive: true });
   fs.copyFileSync(CATALOG, path.join(root, "plugin", "scripts", "capability-catalog.sh"));
   fs.copyFileSync(path.join(REPO_ROOT, "plugin", "scripts", "repo-root.sh"), path.join(root, "plugin", "scripts", "repo-root.sh"));
-  // The renderer + its transitive local imports (repo-root.ts, fs-walk.ts, …) — the copy is EXECUTED,
+  // The renderer + its transitive import closure (repo-root.ts, fs-walk.ts, and — through
+  // gate-script-base.ts — the kernel leaf under `packages/quay/src/kernel/`). The copy is EXECUTED,
   // so a hand-listed dep set goes stale the moment the renderer gains an import.
   copyModuleWithImports(root, "plugin/scripts/capability-catalog.ts");
-  fs.copyFileSync(path.join(REPO_ROOT, "plugin", "scripts", "repo-root.ts"), path.join(root, "plugin", "scripts", "repo-root.ts"));
-  fs.copyFileSync(path.join(REPO_ROOT, "plugin", "scripts", "capability-catalog-declarations.json"),
-    path.join(root, "plugin", "scripts", "capability-catalog-declarations.json"));
   fs.copyFileSync(path.join(REPO_ROOT, "plugin", "scripts", "capability-catalog-declarations.json"),
     path.join(root, "plugin", "scripts", "capability-catalog-declarations.json"));
   fs.writeFileSync(path.join(root, "plugin", "scripts", "ghost-check.sh"),
