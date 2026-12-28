@@ -2,7 +2,7 @@
 id: gap-ac1036-cas-classification-precedence-bivalent-arms
 title: AC-1036 criterion 仍不是树的函数：CAS 分类的判定序把已决拒绝降级成
   ambiguous，载体里同一谓词的兄弟断言点仍是二值（AC3/AC9 未随 AC4 改成三态+回读）
-status: todo
+status: ready
 labels:
   - gap
   - defect
