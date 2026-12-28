@@ -77,8 +77,8 @@ EXIT=1
 
 ## Blocker
 
-**2026-12-28T21:24:09.876Z — worker 未落地（exited-not-landed）**
+**2026-12-28T22:05:52.521Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=suite: suite never started (0/818 files) — static-check red — failed checkers: rhythm-consumer-check(exit=1) (0 tests executed) — static gate failed closed on rhythm-consumer-check(exit=1) — a deterministic static-check failure, so lowering the suite concurrency cannot change it; fix the named checker(s), true-cause suite log: /data/home/yale/work/quay/.quay/fan-in-suite-gap-ac1098-supersede-mirror-judge-committed-carrier~wk-prod-anchor~1798492772832-456b15.log
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 109 sites > baseline 108 — fix the new one (process.exitCode), do NOT raise the baseline: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/stdout-pipe-exit-guard.test.mjs,plugin/test/stdout-pipe-exit-guard.test.mjs,packages/quay/test/kernel-record-narrow.test.mjs,packages/quay/test/kernel-record-narrow.test.mjs changed=-]
 - run_id：wk-prod-anchor
-- session_id：4849a75b-f118-4371-85b0-c282ad3f56a7
+- session_id：4fe8e920-5beb-40ac-957d-f596d18e455e
