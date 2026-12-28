@@ -282,6 +282,19 @@ export interface IngestRecord {
    *  another source are never in it, which is what "only recompute what changed" means concretely. */
   recomputedNodeIds: string[];
   recomputedRelationIds: string[];
+  /**
+   * Ids this ingest PRUNED — the source no longer contributes them and no other source owns them.
+   * Journaled for PEC-005's as-of replay, which must be able to tell "not yet ingested" from
+   * "ingested and later withdrawn": without this the two are the same absence, and a snapshot taken
+   * before the prune would silently keep showing a row the source had retracted.
+   *
+   * OPTIONAL BY HISTORY, not by intent: a store written before PEC-005 has journal entries without
+   * these fields. The replay treats such an entry as "removal information absent" and reports the
+   * as-of set as a LOWER BOUND (see `history-query.ts`'s `entriesWithoutRemovalInfo`) rather than
+   * reading the missing field as "nothing was removed".
+   */
+  removedNodeIds?: string[];
+  removedRelationIds?: string[];
   /** Ids marked dirty BEFORE being recomputed (the trace AC2 asks for: the store marked, then
    *  cleared). A non-empty list here with `outcome:"applied"` and `dirtyAfter:0` is the whole story. */
   dirtyMarkedNodeIds: string[];
@@ -838,6 +851,16 @@ export function validateStoreFile(file: Record<string, unknown>): StoreIssue[] {
     if (!isPlainObject(record)) issues.push(issue("STORE_FIELD_WRONG_TYPE", `ingests[${i}]`, "expected an object"));
     else if (typeof record.sourceKey !== "string" || typeof record.outcome !== "string") {
       issues.push(issue("STORE_FIELD_WRONG_TYPE", `ingests[${i}]`, "sourceKey and outcome must be strings"));
+    } else {
+      // Removals are optional BY HISTORY (a pre-PEC-005 journal row has no such field) but never by
+      // type: a present-but-wrong value would make the as-of replay treat "unreadable" as "nothing
+      // removed", which is precisely the lower-bound-vs-empty confusion the replay must avoid.
+      for (const key of ["removedNodeIds", "removedRelationIds"]) {
+        if (record[key] === undefined) continue;
+        if (!Array.isArray(record[key]) || record[key].some((id) => typeof id !== "string")) {
+          issues.push(issue("STORE_FIELD_WRONG_TYPE", `ingests[${i}].${key}`, "expected an array of id strings when present"));
+        }
+      }
     }
   }
   return issues;
@@ -1064,6 +1087,8 @@ export function ingestSlice(store: GraphStoreFile, input: IngestSliceInput): Ing
       coverageScope: input.coverageScope ?? previous?.coverageScope ?? sourceKey,
       recomputedNodeIds: [],
       recomputedRelationIds: [],
+      removedNodeIds: [],
+      removedRelationIds: [],
       dirtyMarkedNodeIds: dirtyFor(store, sourceKey).map((key) => key.nodeId).filter((id): id is string => id !== null),
       dirtyBefore,
       dirtyPeak: dirtyCount(store),
@@ -1114,12 +1139,21 @@ export function ingestSlice(store: GraphStoreFile, input: IngestSliceInput): Ing
     const existing = store.relations[relation.id];
     store.relations[relation.id] = existing ? mergeRelationRows(existing, relation) : relation;
   }
-  // Prune ONLY ids this source no longer contributes and nobody else owns.
+  // Prune ONLY ids this source no longer contributes and nobody else owns. The pruned ids are
+  // journaled (below) so an as-of replay can date the withdrawal, not merely observe its absence.
+  const prunedNodeIds: string[] = [];
+  const prunedRelationIds: string[] = [];
   for (const nodeId of removedNodeIds) {
-    if (!otherOwner(nodeId, "nodes")) delete store.nodes[nodeId];
+    if (!otherOwner(nodeId, "nodes")) {
+      delete store.nodes[nodeId];
+      prunedNodeIds.push(nodeId);
+    }
   }
   for (const relationId of removedRelationIds) {
-    if (!otherOwner(relationId, "relations")) delete store.relations[relationId];
+    if (!otherOwner(relationId, "relations")) {
+      delete store.relations[relationId];
+      prunedRelationIds.push(relationId);
+    }
   }
 
   const sliceHash = fingerprintOfText(stableStringify(input.slice));
@@ -1153,6 +1187,8 @@ export function ingestSlice(store: GraphStoreFile, input: IngestSliceInput): Ing
     coverageScope: store.watermarks[sourceKey].coverageScope,
     recomputedNodeIds: nextNodeIds,
     recomputedRelationIds: nextRelationIds,
+    removedNodeIds: prunedNodeIds,
+    removedRelationIds: prunedRelationIds,
     dirtyMarkedNodeIds: uniqueStrings(dirtyMarkedNodeIds),
     dirtyBefore,
     dirtyPeak,
