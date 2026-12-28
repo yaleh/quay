@@ -197,9 +197,13 @@ export function buildProjectionFixtureStore({ label = "fixture", at = "2026-12-2
  *  ledger file rather than a hand-built object). */
 export function writeIdentityLedger(root, store, at = "2026-12-28T00:00:05.000Z") {
   const created = T.createThemeIdentityLedger({ root, workspaceScope: store.workspaceScope, at });
-  if (created.state !== "created" && created.state !== "exists") throw new Error(`createThemeIdentityLedger → ${created.state}`);
+  if (created.state === "not-evaluated") throw new Error(`createThemeIdentityLedger → not-evaluated: ${created.reason}`);
+  // `exists` carries the READ, not a ledger — using `created.ledger` there would resolve against
+  // `undefined` and report not-evaluated for a perfectly readable ledger.
+  const ledger = created.state === "created" ? created.ledger : created.reading.ledger;
+  if (!ledger) throw new Error(`createThemeIdentityLedger → exists but the ledger is not readable: ${created.reading.reason ?? created.reading.state}`);
   const observations = T.observationsFromStore(store);
-  const resolved = T.resolveThemeIdentities({ ledger: created.ledger, observations, at });
+  const resolved = T.resolveThemeIdentities({ ledger, observations, at });
   if (resolved.state !== "resolved") throw new Error(`resolveThemeIdentities → ${resolved.state}: ${resolved.reason}`);
   T.writeThemeIdentityLedger(root, resolved.ledger, at);
   return resolved;
