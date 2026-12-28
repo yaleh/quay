@@ -2,7 +2,7 @@
 id: gap-pec-import-boundary-arm-layout-literal
 title: AC-1090 判据红：`no-external-backend` 两臂按旧目录字面量把仓内 kernel/semantic import
   判成「外部后端」（4fafa8377 搬迁语义包）⇒ 判定改为解析后比对，并以「注入外部后端必须仍判红」的咬合控制验收
-status: ready
+status: done
 labels:
   - gap
   - defect
@@ -315,12 +315,3 @@ $ node --test plugin/test/select-tests-for-touches.test.mjs
 
 - L_G archguard: cycles=0 maxScc=1 bridges=0 (scope packages/quay/src, package granularity, @a99a44e5b839, staleness=fresh)
 - L_D archguard: 该轴仍暗,理由:本任务改动落在 scripts/analysis/ 作用域，该 scope 的 package 级模块图 absent（detect_cycles evaluated:false），取不到目录级 L_D 读数
-
-## Blocker
-
-**2026-12-28T15:40:18.608Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: audit must be clean: [baseline A/B: HARD RED (changed-assertion) — the task's red set is NOT a subset of the develop baseline red set: added=- changed=plugin/test/select-tests-for-touches.test.mjs]
-- run_id：wk-prod-anchor
-- session_id：89c0cc3c-ae30-4266-8f69-67f5c21fee0d
-- 归因（本轮实测）：develop 既存红 + 签名面双发；修法与读数见「驱动侧基线解锁」一节。
