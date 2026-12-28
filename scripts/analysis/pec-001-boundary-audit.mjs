@@ -28,13 +28,27 @@
 // as "does not exist" (硬规则 5: a search that could not run is not a search that found nothing).
 // Overall: any fail ⇒ 1; else any not-evaluated ⇒ 3; else 0.
 //
+// ── CARRIERS, NOT PATHS (gap-meta-resolvesourcepath, 2026-12-28) ────────────────────────────────
+// A declared `path` is still tried FIRST and exactly. Only when that path is gone is the carrier
+// looked up by its BASENAME, and it is accepted only when EXACTLY ONE file in that repository
+// carries it: zero matches stay `fail` (a carrier that exists nowhere must still be falsifiable),
+// two or more stay `fail` (ambiguous ≠ resolved), and a listing that could not finish is
+// `not-evaluated` — never a pass and never "absent" (硬规则 5).
+// Why widen at all: these arms claim a CARRIER — a file's identity, not its location — and most of
+// the pinned carriers live in the ClaudeCodeUI checkout, which Quay does not own. A pure
+// existsSync pin let a rename over there refute a Quay goal AC (AC-1088 arm
+// `divergences[1].verdict = "fail"` at 2026-12-28T07:42:17Z, file moved to
+// `src/modules/quay/task-history/`). Every non-exact resolution is therefore REPORTED
+// (`relocated=<n>` + a reading line naming both paths) instead of being silently absorbed.
+//
 // ── WHY A GREEN FROM THIS FILE IS NOT VACUOUS (硬规则 4 推论三 / 硬规则 2 的"零计数"半边) ───────
-// `--check` also runs `self-bite`: seven in-memory MUTATIONS of the audit (flip a THSR status,
+// `--check` also runs `self-bite`: eight in-memory MUTATIONS of the audit (flip a THSR status,
 // drop a THSR source, invert the frozenAt claim, move Fast Track UI ownership to quay, point a
-// capability at a non-existent carrier, shrink mustNotRebuild below the floor, erase a source's
-// doesNotCover) must EACH turn the audit red. If a mutation does not bite, the corresponding
-// predicate is decoration and the whole run fails with `negative-control-arm-not-biting`. That is
-// the dry-run of each predicate against a known-bad sample, performed on every green.
+// capability or a source at a carrier that exists nowhere, shrink mustNotRebuild below the floor,
+// erase a source's doesNotCover) must EACH turn the audit red. If a mutation does not bite, the
+// corresponding predicate is decoration and the whole run fails with
+// `negative-control-arm-not-biting`. That is the dry-run of each predicate against a known-bad
+// sample, performed on every green.
 //
 // ── CLI ────────────────────────────────────────────────────────────────────────────────────────
 //   node scripts/analysis/pec-001-boundary-audit.mjs            human-readable verdict + readings
@@ -53,6 +67,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -188,22 +203,135 @@ function resolveRepos(audit, options) {
   return roots;
 }
 
+/** Directories the bounded fallback walk refuses to descend into. The walk only runs when git is
+ *  unavailable or the root is not a checkout, so these are cost guards, not policy: they hold build
+ *  output and vendored dependencies, and a claim about a carrier in there is a claim about an
+ *  artefact, not a source file. */
+const WALK_PRUNE = new Set([".git", "node_modules", "dist", "build", "coverage", ".next", ".cache", ".turbo", "out", "target"]);
+const WALK_FILE_CAP = 250_000;
+/** One file listing per repository root, shared by every arm (and every self-bite mutation) of a
+ *  run: the tree does not change while the audit is being taken. */
+const FILE_LIST_CACHE = new Map();
+
+function listRepoFiles(root) {
+  const cached = FILE_LIST_CACHE.get(root);
+  if (cached) return cached;
+  const listing = listRepoFilesUncached(root);
+  FILE_LIST_CACHE.set(root, listing);
+  return listing;
+}
+
+/**
+ * Every file under `root`, relative and `/`-separated — or `ok:false` when the listing could not be
+ * completed. An incomplete listing must NOT be read as "the file is not there" (硬规则 5): the
+ * caller turns `ok:false` into `not-evaluated`.
+ *
+ * `git ls-files -co --exclude-standard` (tracked + untracked-but-not-ignored) is preferred: it is
+ * exact, respects `.gitignore`, and costs milliseconds on a 9k-file checkout. The bounded walk is
+ * the fallback for a root that is not a git checkout.
+ */
+function listRepoFilesUncached(root) {
+  const git = spawnSync("git", ["-C", root, "ls-files", "-z", "-co", "--exclude-standard"], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (!git.error && git.status === 0 && typeof git.stdout === "string") {
+    return { ok: true, via: "git-ls-files", files: git.stdout.split("\0").filter(Boolean) };
+  }
+  const files = [];
+  const unreadable = [];
+  const stack = [""];
+  while (stack.length > 0) {
+    const rel = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(rel ? path.resolve(root, rel) : root, { withFileTypes: true });
+    } catch (error) {
+      unreadable.push(`${rel || "."}: ${error.code ?? error.message}`);
+      continue;
+    }
+    for (const entry of entries) {
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        if (!WALK_PRUNE.has(entry.name)) stack.push(childRel);
+      } else if (entry.isFile()) {
+        if (files.length >= WALK_FILE_CAP) {
+          return { ok: false, reason: `the fallback walk hit its ${WALK_FILE_CAP}-file cap before it finished` };
+        }
+        files.push(childRel);
+      }
+    }
+  }
+  if (unreadable.length > 0) {
+    return { ok: false, reason: `${unreadable.length} director(ies) could not be read: ${unreadable.slice(0, 3).join("; ")}` };
+  }
+  return { ok: true, via: "walk", files };
+}
+
+/** Report — never absorb — a carrier that was located by basename instead of at its declared path.
+ *  A silent fallback would make drift invisible, which is the failure this whole document exists
+ *  to prevent; so it lands in the arm's readings and in its `relocated` count. */
+function noteRelocation(a, subject, resolved) {
+  if (!resolved?.ok || resolved.resolvedVia !== "basename") return;
+  a.counts.relocated = (a.counts.relocated ?? 0) + 1;
+  a.readings.push(
+    `${subject}: declared path ${JSON.stringify(resolved.declaredPath)} no longer exists in the checkout; resolved to ${JSON.stringify(resolved.actualPath)} by unique basename (the claim names a carrier, not a path)`,
+  );
+}
+
+/**
+ * Resolve a declared carrier to a real file. Contract (see the header): exact path first; then a
+ * unique basename; zero matches `fail`, ≥2 matches `fail`, an unfinished listing `not-evaluated`.
+ */
 function resolveSourcePath(source, roots) {
   const repo = roots.get(source.repo);
   if (!repo || !repo.ok) {
     return { ok: false, state: STATE.NOT_EVALUATED, reason: repo?.reason ?? `unknown repo '${source.repo}'` };
   }
   const absPath = path.resolve(repo.root, source.path);
-  if (!fs.existsSync(absPath)) {
-    return { ok: false, state: STATE.FAIL, reason: `source file missing: ${source.repo}:${source.path}` };
+  if (fs.existsSync(absPath)) {
+    return { ok: true, absPath, resolvedVia: "exact", declaredPath: source.path };
   }
-  return { ok: true, absPath };
+  const wanted = path.basename(source.path);
+  const listing = listRepoFiles(repo.root);
+  if (!listing.ok) {
+    return {
+      ok: false,
+      state: STATE.NOT_EVALUATED,
+      reason: `source file missing at its declared path (${source.repo}:${source.path}) and the repository-wide search could not complete: ${listing.reason}`,
+    };
+  }
+  const matches = [...new Set(listing.files.filter((file) => path.basename(file) === wanted))].filter((file) =>
+    fs.existsSync(path.resolve(repo.root, file)),
+  );
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      state: STATE.FAIL,
+      reason: `source file missing: ${source.repo}:${source.path} (the declared path is gone and no file named '${wanted}' exists among the ${listing.files.length} files listed via ${listing.via})`,
+    };
+  }
+  if (matches.length > 1) {
+    const shown = matches.slice(0, 5).join(", ");
+    return {
+      ok: false,
+      state: STATE.FAIL,
+      reason: `source file missing: ${source.repo}:${source.path} (the declared path is gone and '${wanted}' is ambiguous — ${matches.length} candidates: ${shown}${matches.length > 5 ? ", …" : ""})`,
+    };
+  }
+  return {
+    ok: true,
+    absPath: path.resolve(repo.root, matches[0]),
+    resolvedVia: "basename",
+    declaredPath: source.path,
+    actualPath: matches[0],
+  };
 }
 
 // ── the audit itself ────────────────────────────────────────────────────────────────────────
 
 function newArm(name) {
-  return { arm: name, state: STATE.PASS, details: [], counts: {} };
+  return { arm: name, state: STATE.PASS, details: [], readings: [], counts: {} };
 }
 
 function fail(arm, detail) {
@@ -311,6 +439,7 @@ export function runAudit(audit, options = {}) {
         else fail(a, `source '${source.id}': ${resolved.reason}`);
         continue;
       }
+      noteRelocation(a, `source '${source.id}'`, resolved);
       const read = readText(resolved.absPath);
       if (!read.ok) {
         fail(a, `source '${source.id}': ${read.reason}`);
@@ -351,13 +480,14 @@ export function runAudit(audit, options = {}) {
         fail(a, `source '${source.id}': ${read.reason}`);
         continue;
       }
+      noteRelocation(a, `source '${source.id}'`, resolved);
       const code = probeText(resolved.absPath, read.text);
       const symbols = source.symbols ?? [];
       if (symbols.length === 0) fail(a, `source '${source.id}' declares no symbols to probe`);
       for (const symbol of symbols) {
         probes += 1;
         if (!code.includes(symbol)) {
-          fail(a, `source '${source.id}': symbol ${JSON.stringify(symbol)} is not in the CODE of ${source.path} (comment mentions do not count)`);
+          fail(a, `source '${source.id}': symbol ${JSON.stringify(symbol)} is not in the CODE of ${resolved.actualPath ?? source.path} (comment mentions do not count)`);
         }
       }
     }
@@ -425,6 +555,7 @@ export function runAudit(audit, options = {}) {
           }
           continue;
         }
+        noteRelocation(a, `ownership '${claim.object}' evidence ${item.repo}`, resolved);
         if (!item.contains) continue;
         const read = readText(resolved.absPath);
         if (!read.ok) {
@@ -433,7 +564,7 @@ export function runAudit(audit, options = {}) {
         }
         const code = probeText(resolved.absPath, read.text);
         if (!code.includes(item.contains)) {
-          fail(a, `ownership '${claim.object}': evidence ${item.repo}:${item.path} does not contain ${JSON.stringify(item.contains)} in its code`);
+          fail(a, `ownership '${claim.object}': evidence ${item.repo}:${resolved.actualPath ?? item.path} does not contain ${JSON.stringify(item.contains)} in its code`);
         }
       }
     }
@@ -455,7 +586,10 @@ export function runAudit(audit, options = {}) {
         continue;
       }
       const probe = capability.probe ?? {};
-      if (probe.kind === "presence") continue;
+      if (probe.kind === "presence") {
+        noteRelocation(a, `capability '${capability.id}'`, resolved);
+        continue;
+      }
       if (probe.kind !== "symbol") {
         fail(a, `capability '${capability.id}' has unknown probe kind '${probe.kind}'`);
         continue;
@@ -465,9 +599,10 @@ export function runAudit(audit, options = {}) {
         fail(a, `capability '${capability.id}': ${read.reason}`);
         continue;
       }
+      noteRelocation(a, `capability '${capability.id}'`, resolved);
       const code = probeText(resolved.absPath, read.text);
       if (!code.includes(probe.symbol)) {
-        fail(a, `capability '${capability.id}': symbol ${JSON.stringify(probe.symbol)} is not in the CODE of ${capability.carrier}`);
+        fail(a, `capability '${capability.id}': symbol ${JSON.stringify(probe.symbol)} is not in the CODE of ${resolved.actualPath ?? capability.carrier}`);
       }
     }
     a.counts.capabilities = (audit.capabilities ?? []).length;
@@ -561,15 +696,24 @@ export function runAudit(audit, options = {}) {
       if (!entry.object || !entry.why) fail(a, "a mustNotRebuild entry lacks object/why");
       if (!entry.pecAlternative) fail(a, `mustNotRebuild '${entry.object}' names no pecAlternative (a ban without a substitute becomes a wall)`);
       const resolved = resolveSourcePath({ repo: entry.carrierRepo ?? "quay", path: entry.existingCarrier }, roots);
-      if (!resolved.ok) {
-        // The THSR entry's carrier lives in the other repository.
-        const alt = resolveSourcePath({ repo: "claudecodeui", path: entry.existingCarrier }, roots);
-        if (alt.ok) continue;
-        if (resolved.state === STATE.NOT_EVALUATED || alt.state === STATE.NOT_EVALUATED) {
-          notEvaluated(a, `mustNotRebuild '${entry.object}': ${resolved.reason}`);
-        } else {
-          fail(a, `mustNotRebuild '${entry.object}': existingCarrier '${entry.existingCarrier}' exists in neither repository`);
-        }
+      if (resolved.ok) {
+        noteRelocation(a, `mustNotRebuild '${entry.object}'`, resolved);
+        continue;
+      }
+      // The THSR entry's carrier lives in the other repository.
+      const alt = resolveSourcePath({ repo: "claudecodeui", path: entry.existingCarrier }, roots);
+      if (alt.ok) {
+        noteRelocation(a, `mustNotRebuild '${entry.object}'`, alt);
+        continue;
+      }
+      const unevaluated = [resolved, alt].find((attempt) => attempt.state === STATE.NOT_EVALUATED);
+      if (unevaluated) {
+        notEvaluated(a, `mustNotRebuild '${entry.object}': ${unevaluated.reason}`);
+      } else {
+        fail(
+          a,
+          `mustNotRebuild '${entry.object}': existingCarrier '${entry.existingCarrier}' exists in neither repository — quay: ${resolved.reason}; claudecodeui: ${alt.reason}`,
+        );
       }
     }
     a.counts.entries = entries.length;
@@ -731,6 +875,20 @@ export const MUTATIONS = [
     },
   },
   {
+    id: "source-relocated-to-nowhere",
+    targets: "sources-source-symbol",
+    apply(audit) {
+      const source = (audit.sources ?? []).find((entry) => entry.reader === "source-symbol");
+      if (!source?.path) return false;
+      // The widened resolution must survive a MOVE, not launder an ABSENT carrier: a unique
+      // basename that exists in no repository has to stay `fail`. Without this mutation the
+      // basename fallback could be rewritten to "anything resolves" and every other arm would
+      // keep reporting green.
+      source.path = `${path.posix.dirname(source.path)}/__pec_absent_carrier__/absent-carrier-probe.tsx`;
+      return true;
+    },
+  },
+  {
     id: "must-not-rebuild-shrunk",
     targets: "must-not-rebuild",
     apply(audit) {
@@ -783,6 +941,7 @@ function printHuman(report, options) {
       .join(" ");
     lines.push(`  [${arm.state}] ${arm.arm}${counts ? `  (${counts})` : ""}`);
     for (const detail of arm.details) lines.push(`      - ${detail}`);
+    for (const reading of arm.readings ?? []) lines.push(`      · ${reading}`);
   }
   lines.push(`verdict: ${report.verdict} (exit ${report.exitCode})`);
   return lines.join("\n");

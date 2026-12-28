@@ -90,7 +90,7 @@ observed-time 载体，而不是重解释这个窗口）。
 | THSR 快照/冻结/机械基线（AC-500, THSR-001） | **claudecodeui** | `tasks/THSR-001.md` |
 | THSR 结构化语义生成：themes / developments / open items（AC-501, THSR-002） | **claudecodeui** | `task-history-generation.service.ts` |
 | THSR 主张校验 + 人工裁决队列（AC-502, THSR-003） | **claudecodeui** | `tasks/THSR-003.md` |
-| Cockpit 任务历史呈现 + theme-development SVG（AC-503, THSR-004 + SVG gap） | **claudecodeui** | `src/modules/quay/themeDevelopmentGraph.tsx` |
+| Cockpit 任务历史呈现 + theme-development SVG（AC-503, THSR-004 + SVG gap） | **claudecodeui** | `src/modules/quay/task-history/themeDevelopmentGraph.tsx` |
 | inference profile 设置 + write-only token + Settings UI（THSR-010/011） | **claudecodeui** | `tasks/THSR-010.md` / `THSR-011.md` |
 | 语义图平面（契约/存储/主题身份/观察时间/residual/投影） | **quay（PEC 新建）** | `tasks/PEC-002.md`..`PEC-009.md` |
 
@@ -165,7 +165,7 @@ ClaudeCodeUI 的 THSR 报告是 `themes + relations(precedes|complements|same-th
 3. **现有 SVG 能力**——theme-development 的真实时间轴 / 每主题泳道 / 前置·互补·同主题关系边。
    为什么：它已实现时间轴（来自 `developments[].at`）、每主题一条泳道、关系边与中文标签、
    显式的「no relations recorded」态、`role="img"` 无障碍名与隐藏文本替代表。
-   既有载体：`src/modules/quay/themeDevelopmentGraph.tsx`。
+   既有载体：`src/modules/quay/task-history/themeDevelopmentGraph.tsx`。
    PEC 的替代：PEC 交付投影，由 ClaudeCodeUI 用既有组件渲染。
 4. **Quay 报告控制面与 latest 晋升规则**（plan/run/status/cancel/show/latest/validate/preview）。
    为什么：8 个 MCP 工具与 7 个 CLI 动词已经是**同一份文档**的两个面；新面 = 同一问题的第二个答案。
