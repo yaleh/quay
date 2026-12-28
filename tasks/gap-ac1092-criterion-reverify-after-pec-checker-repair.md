@@ -153,7 +153,7 @@ $ goal_get AC-1092 → criterion
 node scripts/analysis/pec-008-009-projection-scale.mjs --check
 ```
 
-本轮立案前后两读逐字相同（本任务只写证据文件，未触碰 goal 与判据）。目标自身 `status: achieved`（goal-driver 于 `2026-12-28T13:23:27Z` 激活、`13:34:29Z` 以 `I2: criterion pass` 判 achieved），而 `4fafa8377`（`14:08:18Z`）在其后把该 criterion 翻红 ⇒ **「`achieved` ≠ 现在为真」的又一实例**，且 `goal_log` 里没有任何一条记录了这次翻红。
+本轮立案前后两读逐字相同（本任务只写证据文件，未触碰 goal 与判据）。目标自身 `status: achieved`（goal-driver 于 `2026-12-28T13:23:27Z` 激活、`13:34:29Z` 以 `I2: criterion pass` 判 achieved），而 `4fafa8377`（`14:08:18Z`）在其后把该 criterion 翻红 ⇒ **「`achieved` ≠ 现在为真」的又一实例**，且 `goal_log`（`statusLog` 两行：activate / achieved）里没有任何一条记录了这次翻红。
 
 ### 读数 6 — 改动面（DoD 第 2 条）
 
@@ -165,7 +165,7 @@ $ git diff --name-only develop...HEAD -- scripts packages plugin | wc -l
 0
 ```
 
-（任务体本身由 ABI 写面提交，不在分支 diff 内；worktree 内 `git status` 干净。）
+（任务体本身由 ABI 写面提交，不在分支 diff 内；worktree 内 `git status --short` 只输出分支行。）
 
 ## 判定：AC4 触发 —— 任务转 needs-human，不落地，不越界修判据
 
@@ -173,7 +173,7 @@ $ git diff --name-only develop...HEAD -- scripts packages plugin | wc -l
 
 1. **peer `gap-pec-checkers-pin-pre-move-import-specifiers` 已 `done`**，`379215a70` 已在 develop（`git merge-base --is-ancestor` = YES）。
 2. **本 AC 的两条臂仍红**（读数 1），红因是判据里的两个过期字面量（读数 2），不是被测对象违规。
-3. **peer 的 AC 从未承诺这两条臂**：其 AC 全部逐条点名 `pec-006:no-redeclaration` / `pec-006:*` / `pec-007:*` 与它自己的新测试，**没有任何一条**要求 `pec-008:no-redeclaration` 或 `pec-008:serve-reader` 转 pass；其 Proposal「范围」节逐字写着 AC-1092 的两臂「**目前没有在飞载体**（`PEC-008`/`PEC-009` 均 `done`，`gap-theme-projection-*` 亦 `done`），按驱动规则应由下一轮为它立案。**本任务不代劳**」，病灶清单表里 #8/#9 两行的「归属」列写的是「AC-1092 载体（尚未立案）」，并两次写「本任务不改」。
+3. **peer 的 AC 从未承诺这两条臂**：其 AC 每一项逐条点名 `pec-006:no-redeclaration` / `pec-006:*` / `pec-007:*` 与它自己的新测试，**没有任何一条**要求 `pec-008:no-redeclaration` 或 `pec-008:serve-reader` 转 pass；其 Proposal「范围」节逐字写着 AC-1092 的两臂「**目前没有在飞载体**（`PEC-008`/`PEC-009` 均 `done`，`gap-theme-projection-*` 亦 `done`），按驱动规则应由下一轮为它立案。**本任务不代劳**」，病灶清单表里 #8/#9 两行的「归属」列写的是「AC-1092 载体（尚未立案）」，其「同载体其它适用点已查」节结尾写「**本任务不改**」。
 
 ⇒ **本任务立案时的前提不成立**：「两条红臂的修复由 peer 承担、peer 的 AC 第 3 条逐字要求两臂转 pass」——peer 的体里没有任何这一条。peer 交付了 AC-1091 自己的判据修复，并按它自己写明的范围把 AC-1092 的两臂**留给了一个尚未立案的载体**。
 
