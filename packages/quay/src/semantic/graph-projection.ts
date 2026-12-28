@@ -529,6 +529,18 @@ export function mintProjectionCursor(input: {
 
 // ── QUERY NORMALISATION ────────────────────────────────────────────────────────────────────
 
+/**
+ * Which query fields each view can actually answer. A field a view cannot answer is REFUSED, not
+ * silently ignored: `nodeKind` on `themes` would otherwise look applied while every theme came
+ * back, which is the 「answered as if absent」 failure the whole module exists to avoid.
+ */
+export const VIEW_QUERY_FIELDS: Readonly<Record<ProjectionView, readonly string[]>> = Object.freeze({
+  timeline: Object.freeze(["view", "workspaceScope", "from", "to", "clock", "themeId", "relationKind", "nodeKind", "includeUnknown", "limit", "cursor"]),
+  themes: Object.freeze(["view", "workspaceScope", "from", "to", "clock", "themeId", "limit", "cursor"]),
+  relations: Object.freeze(["view", "workspaceScope", "from", "to", "clock", "themeId", "relationKind", "limit", "cursor"]),
+  residuals: Object.freeze(["view", "workspaceScope", "from", "to", "clock", "themeId", "limit", "cursor"]),
+});
+
 type Normalized = { ok: true; query: NormalizedProjectionQuery } | { ok: false; code: ProjectionRefusalCode; reason: string };
 
 function normalizeQuery(raw: ProjectionQuery): Normalized {
@@ -544,6 +556,21 @@ function normalizeQuery(raw: ProjectionQuery): Normalized {
   }
   if (typeof raw.view !== "string" || !(PROJECTION_VIEWS as readonly string[]).includes(raw.view)) {
     return { ok: false, code: "PROJECTION_VIEW_UNKNOWN", reason: `view must be one of ${PROJECTION_VIEWS.join("|")}, got ${JSON.stringify(raw.view)}` };
+  }
+  const allowed = VIEW_QUERY_FIELDS[raw.view as ProjectionView];
+  for (const key of Object.keys(raw)) {
+    if (allowed.includes(key)) continue;
+    const value = raw[key];
+    // A field carried as `null` (or the `includeUnknown: false` default) is NOT a request — an
+    // adapter that always emits the full field set is not asking the view to answer it. A non-null
+    // value IS a request, and a view that cannot evaluate it must refuse rather than ignore it.
+    if (value === null || value === undefined) continue;
+    if (key === "includeUnknown" && value === false) continue;
+    return {
+      ok: false,
+      code: "PROJECTION_QUERY_INVALID",
+      reason: `${JSON.stringify(key)}=${JSON.stringify(value)} is not a ${raw.view}-view field (a view only answers what it can evaluate)`,
+    };
   }
   const clock = raw.clock ?? "event";
   if (!(H.HISTORY_CLOCKS as readonly string[]).includes(clock)) {
@@ -792,8 +819,11 @@ export function projectView(input: ProjectionInput): ProjectionResult {
   if (query.cursor) {
     const decoded = decodeCursor(query.cursor);
     if (!decoded.ok) {
+      // `strictNullChecks` is off in this repo's tsconfig, so a boolean-literal discriminant does
+      // not narrow — the cast states the arm the `!decoded.ok` branch already proves.
+      const failure = decoded as Extract<typeof decoded, { ok: false }>;
       parts.coverage = unknownCoverage(store.workspaceScope, "the cursor was refused");
-      return baseResult(query.view, "refused", "PROJECTION_CURSOR_INVALID", decoded.reason, parts);
+      return baseResult(query.view, "refused", "PROJECTION_CURSOR_INVALID", failure.reason, parts);
     }
     if (decoded.payload.view !== query.view) {
       parts.coverage = unknownCoverage(store.workspaceScope, "the cursor was refused");
@@ -1434,7 +1464,8 @@ function parseCli(argv: string[]): { ok: true; options: Record<string, unknown> 
 function main(argv: string[]): void {
   const parsed = parseCli(argv);
   if (!parsed.ok) {
-    process.stderr.write(`graph-projection: ${parsed.reason}\n`);
+    const failure = parsed as Extract<typeof parsed, { ok: false }>;
+    process.stderr.write(`graph-projection: ${failure.reason}\n`);
     process.exit(2);
   }
   const options = parsed.options as Record<string, any>;

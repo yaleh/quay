@@ -430,6 +430,16 @@ function armSurface() {
     if (!described.refusalCodes.includes(code)) problems.push(`refusal code ${code} is not declared`);
   }
   if (described.responseKeys.length !== P.PROJECTION_RESPONSE_KEYS.length) problems.push("describe() and PROJECTION_RESPONSE_KEYS disagree about the response shape");
+  // Per-view query fields: a view may only answer what it can evaluate, and every view must accept
+  // the shared pagination/window fields.
+  for (const view of described.views) {
+    const fields = P.VIEW_QUERY_FIELDS ? P.VIEW_QUERY_FIELDS[view] : null;
+    if (!fields) {
+      problems.push(`VIEW_QUERY_FIELDS has no entry for ${view}`);
+      continue;
+    }
+    for (const shared of ["view", "from", "to", "clock", "limit", "cursor"]) if (!fields.includes(shared)) problems.push(`${view} refuses the shared field ${shared}`);
+  }
   // The response shape of every ANSWER must be the declared key set (no invented field, no omission).
   const { root } = buildProjectionFixtureStore({ label: "surface" });
   const result = P.projectView({ root, query: { view: "timeline" } });
@@ -694,6 +704,10 @@ function armRefusals() {
     { name: "bad bound", query: { view: "timeline", from: "yesterday" }, code: "PROJECTION_BOUND_INVALID" },
     { name: "bad clock", query: { view: "timeline", clock: "wall" }, code: "PROJECTION_QUERY_INVALID" },
     { name: "bad relation kind", query: { view: "relations", relationKind: "proves" }, code: "PROJECTION_QUERY_INVALID" },
+    // A field a view CANNOT answer is refused, not silently ignored (`nodeKind` has no meaning for
+    // themes: every theme would come back and the caller would believe the filter was applied).
+    { name: "nodeKind on themes", query: { view: "themes", nodeKind: "task" }, code: "PROJECTION_QUERY_INVALID" },
+    { name: "includeUnknown on residuals", query: { view: "residuals", includeUnknown: true }, code: "PROJECTION_QUERY_INVALID" },
   ];
   for (const testCase of cases) {
     const result = P.projectView({ root: fixture.root, query: testCase.query });
