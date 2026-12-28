@@ -90,38 +90,125 @@ export function stripSource(source, { dropStrings = false } = {}) {
   let out = "";
   let index = 0;
   const length = source.length;
+  // Frames: `template` = inside a template literal's text; `expr` = inside the `${ … }` of one.
+  // Template EXPRESSIONS are code: dropping them wholesale would hide a call site written as
+  // `${evolutionRoute(x)}` — a false NEGATIVE in a guard is the dangerous direction (硬规则 3b).
+  const stack = [];
+  const inCode = () => stack.length === 0 || stack[stack.length - 1].kind === "expr";
+  const prevSignificant = () => {
+    for (let at = index - 1; at >= 0; at -= 1) {
+      const ch = source[at];
+      if (!/\s/.test(ch)) return ch;
+    }
+    return "";
+  };
+  // A `/` begins a REGEX literal when the previous significant char cannot end an expression.
+  // Without this, `//` inside a regex (`/https?:\/\//`) truncates the rest of the line and the
+  // scan under-reports — the same silent-shortening defect this helper exists to avoid.
+  const slashIsRegex = () => !/[\w$)\]}'"`]/.test(prevSignificant());
+
   while (index < length) {
     const ch = source[index];
     const next = source[index + 1];
-    if (ch === "/" && next === "/") {
-      while (index < length && source[index] !== "\n") index += 1;
-      continue;
-    }
-    if (ch === "/" && next === "*") {
-      index += 2;
-      while (index < length && !(source[index] === "*" && source[index + 1] === "/")) index += 1;
-      index += 2;
-      continue;
-    }
-    if (ch === '"' || ch === "'" || ch === "`") {
-      const quote = ch;
+
+    if (inCode()) {
+      if (ch === "/" && next === "/") {
+        while (index < length && source[index] !== "\n") index += 1;
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        index += 2;
+        while (index < length && !(source[index] === "*" && source[index + 1] === "/")) index += 1;
+        index += 2;
+        continue;
+      }
+      if (ch === "/" && slashIsRegex()) {
+        out += ch;
+        index += 1;
+        let inClass = false;
+        while (index < length) {
+          const inner = source[index];
+          if (inner === "\\") {
+            if (!dropStrings) out += source[index] + (source[index + 1] ?? "");
+            index += 2;
+            continue;
+          }
+          index += 1;
+          if (inner === "[") inClass = true;
+          else if (inner === "]") inClass = false;
+          else if (inner === "/" && !inClass) break;
+          else if (inner === "\n") break; // not a regex literal after all; stop at the line end
+          if (!dropStrings) out += inner;
+        }
+        if (!dropStrings) out += "/";
+        // consume flags
+        while (index < length && /[a-z]/.test(source[index])) {
+          if (!dropStrings) out += source[index];
+          index += 1;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const quote = ch;
+        out += ch;
+        index += 1;
+        while (index < length) {
+          const inner = source[index];
+          if (inner === "\\") {
+            if (!dropStrings) out += source[index] + (source[index + 1] ?? "");
+            index += 2;
+            continue;
+          }
+          index += 1;
+          if (inner === quote) break;
+          if (!dropStrings) out += inner;
+        }
+        if (!dropStrings) out += quote;
+        continue;
+      }
+      if (ch === "`") {
+        out += ch;
+        index += 1;
+        stack.push({ kind: "template" });
+        continue;
+      }
+      const top = stack[stack.length - 1];
+      if (top && top.kind === "expr") {
+        if (ch === "{") top.depth += 1;
+        else if (ch === "}") {
+          if (top.depth === 0) {
+            stack.pop();
+            out += ch;
+            index += 1;
+            continue;
+          }
+          top.depth -= 1;
+        }
+      }
       out += ch;
       index += 1;
-      while (index < length) {
-        const inner = source[index];
-        if (inner === "\\") {
-          if (!dropStrings) out += source[index] + (source[index + 1] ?? "");
-          index += 2;
-          continue;
-        }
-        index += 1;
-        if (inner === quote) break;
-        if (!dropStrings) out += inner;
-      }
-      out += quote;
       continue;
     }
-    out += ch;
+
+    // ── template literal TEXT ──
+    if (ch === "\\") {
+      if (!dropStrings) out += source[index] + (source[index + 1] ?? "");
+      index += 2;
+      continue;
+    }
+    if (ch === "`") {
+      out += ch;
+      index += 1;
+      stack.pop();
+      continue;
+    }
+    if (ch === "$" && next === "{") {
+      out += "${";
+      index += 2;
+      stack.push({ kind: "expr", depth: 0 });
+      continue;
+    }
+    if (!dropStrings) out += ch;
     index += 1;
   }
   return out;
@@ -651,11 +738,19 @@ function armNoConsumerProductCode(root = REPO_ROOT) {
   const productFiles = files.filter((file) => /(^|[\\/])cockpit[^\\/]*\.(tsx|jsx|vue|svelte)$/i.test(file));
   if (productFiles.length > 0) problems.push(`cockpit product components present: ${productFiles.map((file) => path.relative(root, file)).join(",")}`);
 
-  // Dry-run half (硬规则 2): the identifier predicate must bite on a KNOWN-TRUE sample. The sample
-  // is ASSEMBLED so this file contains no bare code-position occurrence of the identifiers it
-  // scans for (otherwise the scanner reports itself — which is exactly how it was found).
-  const sample = `${"const x" + " = "}${forbiddenIdentifiers[0]}${"(a);"}`;
-  if (!new RegExp(`\\b${forbiddenIdentifiers[0]}\\b`).test(sample)) problems.push("the identifier predicate does not bit a known-true sample");
+  // Dry-run half (硬规则 2): the identifier predicate must bite on a KNOWN-TRUE sample, and the
+  // scanner must not manufacture false NEGATIVES (the dangerous direction for a guard). The samples
+  // are ASSEMBLED so this file contains no bare code-position occurrence of the identifiers it
+  // scans for — otherwise the scanner reports itself, which is exactly how that was found.
+  const ident = forbiddenIdentifiers[0];
+  const inComment = `// ${ident}(x)\nconst a = 1;`;
+  const inString = `const a = "${ident}(x)";`;
+  const inTemplateExpr = "const a = `x${" + `${ident}(x)` + "}`;";
+  const afterRegex = "const r = /https?:\\/\\//; " + `${ident}(y);`;
+  if (stripSource(inComment, { dropStrings: true }).includes(ident)) problems.push("a comment mention survived the identifier scan (false positive)");
+  if (stripSource(inString, { dropStrings: true }).includes(ident)) problems.push("a string literal survived the identifier scan (would be a false positive)");
+  if (!stripSource(inTemplateExpr, { dropStrings: true }).includes(ident)) problems.push("a template EXPRESSION was dropped (false negative)");
+  if (!stripSource(afterRegex, { dropStrings: true }).includes(ident)) problems.push("a regex literal hid the rest of its line (false negative)");
 
   return problems.length === 0
     ? {
