@@ -46,14 +46,14 @@ goal_ac: AC-1036
 
 ## AC
 
-- [ ] AC1 — 分类器的**原文可追**：`claim-task.ts` 的 CAS 写出路径把 `git push --porcelain` 的原始 stdout/stderr 交给调用方（例如 `authorizeClaimLanding({ …, onOutcome })`；缺省不改现有返回契约）。判据：`grep -c 'onOutcome' plugin/scripts/claim-task.ts` ≥ 2（定义 + 调用），且 `node --test --test-name-pattern='AC12' plugin/test/claim-fenced-landing.test.mjs` 退出 0。
-- [ ] AC2 — **红要自带解释**：新臂 `AC12` 在一次注入式 `ambiguous` 运行里用 `t.diagnostic("cas-text=" + …)` 打出分类器实际吃到的原文。判据：`node --test plugin/test/claim-fenced-landing.test.mjs 2>&1 | grep -c 'cas-text='` ≥ 1，且 `grep -E 'cas-text=.+'`（同一份输出）命中——空值不算。
-- [ ] AC3 — **有序判定双向钉死**（生产侧，一条臂两向）：新臂 `AC10` 先断言输入文本同时含 `[rejected]` 与一处 `AMBIGUOUS_RE` 命中短语（否则两条断言在测同一输入），再断言 ①混合文本 ⇒ `"contended"`；②纯噪声（无拒绝标记）⇒ `"ambiguous"`。判据：`node --test --test-name-pattern='AC10' plugin/test/claim-fenced-landing.test.mjs` 退出 0。
-- [ ] AC4 — **载体里不再有第二个二值点**：AC3/AC4 的 CAS 判定走**同一个共享辅助** `assertCasOutcome(...)`（执行者按此名实现，便于本卡逐字可查）。判据①：`grep -c '^function assertCasOutcome' plugin/test/claim-fenced-landing.test.mjs` = 1；判据②：`grep -c 'assertCasOutcome(' …` ≥ 3（定义 + 两个臂）；判据③（**位置判定**，非关键词）：`grep -n '"contended"' … | cut -d: -f1` 的**每个**行号都落在判据①那一行的函数体区间内（区间用 `awk` 判，命令与输出贴进证据）。
-- [ ] AC5 — **对账不是放行**：共享辅助对"回读显示我方确实写过（tip 不是任何事前观测值）"的合成输入必须抛错。判据：新臂 `AC11` 用 `assert.throws` 钉住两向（写过 ⇒ 抛；没写过 ⇒ 不抛），`node --test --test-name-pattern='AC11' plugin/test/claim-fenced-landing.test.mjs` 退出 0。
-- [ ] AC6 — **负臂仍能红**（⛔ 不许因本轮改动变绿）：`QUAY_CLAIM_LANDING_NEGATIVE_ARM=1 node --test plugin/test/claim-fenced-landing.test.mjs` 退出**非 0**。
-- [ ] AC7 — **criterion 本体稳定读数**：`node --test plugin/test/claim-fenced-landing.test.mjs` 连跑 20 次，20/20 退出 0 且每次 `fail 0`；证据里记下 `tests N / pass N`（N ≥ 13，含新增 AC10/AC11/AC12）。
-- [ ] AC8 — **既有两支不回退**：`classifyPushResult` 的 `applied`（status 0）与 `definite-failure` 两支仍各有断言，且真实 stale-lease 臂仍绿：`node --test --test-name-pattern='AC9' plugin/test/claim-fenced-landing.test.mjs` 退出 0。
+- [x] AC1 — 分类器的**原文可追**：`claim-task.ts` 的 CAS 写出路径把 `git push --porcelain` 的原始 stdout/stderr 交给调用方（例如 `authorizeClaimLanding({ …, onOutcome })`；缺省不改现有返回契约）。判据：`grep -c 'onOutcome' plugin/scripts/claim-task.ts` ≥ 2（定义 + 调用），且 `node --test --test-name-pattern='AC12' plugin/test/claim-fenced-landing.test.mjs` 退出 0。
+- [x] AC2 — **红要自带解释**：新臂 `AC12` 在一次注入式 `ambiguous` 运行里用 `t.diagnostic("cas-text=" + …)` 打出分类器实际吃到的原文。判据：`node --test plugin/test/claim-fenced-landing.test.mjs 2>&1 | grep -c 'cas-text='` ≥ 1，且 `grep -E 'cas-text=.+'`（同一份输出）命中——空值不算。
+- [x] AC3 — **有序判定双向钉死**（生产侧，一条臂两向）：新臂 `AC10` 先断言输入文本同时含 `[rejected]` 与一处 `AMBIGUOUS_RE` 命中短语（否则两条断言在测同一输入），再断言 ①混合文本 ⇒ `"contended"`；②纯噪声（无拒绝标记）⇒ `"ambiguous"`。判据：`node --test --test-name-pattern='AC10' plugin/test/claim-fenced-landing.test.mjs` 退出 0。
+- [x] AC4 — **载体里不再有第二个二值点**：AC3/AC4 的 CAS 判定走**同一个共享辅助** `assertCasOutcome(...)`（执行者按此名实现，便于本卡逐字可查）。判据①：`grep -c '^function assertCasOutcome' plugin/test/claim-fenced-landing.test.mjs` = 1；判据②：`grep -c 'assertCasOutcome(' …` ≥ 3（定义 + 两个臂）；判据③（**位置判定**，非关键词）：`grep -n '"contended"' … | cut -d: -f1` 的**每个**行号都落在判据①那一行的函数体区间内（区间用 `awk` 判，命令与输出贴进证据）。
+- [x] AC5 — **对账不是放行**：共享辅助对"回读显示我方确实写过（tip 不是任何事前观测值）"的合成输入必须抛错。判据：新臂 `AC11` 用 `assert.throws` 钉住两向（写过 ⇒ 抛；没写过 ⇒ 不抛），`node --test --test-name-pattern='AC11' plugin/test/claim-fenced-landing.test.mjs` 退出 0。
+- [x] AC6 — **负臂仍能红**（⛔ 不许因本轮改动变绿）：`QUAY_CLAIM_LANDING_NEGATIVE_ARM=1 node --test plugin/test/claim-fenced-landing.test.mjs` 退出**非 0**。
+- [x] AC7 — **criterion 本体稳定读数**：`node --test plugin/test/claim-fenced-landing.test.mjs` 连跑 20 次，20/20 退出 0 且每次 `fail 0`；证据里记下 `tests N / pass N`（N ≥ 13，含新增 AC10/AC11/AC12）。
+- [x] AC8 — **既有两支不回退**：`classifyPushResult` 的 `applied`（status 0）与 `definite-failure` 两支仍各有断言，且真实 stale-lease 臂仍绿：`node --test --test-name-pattern='AC9' plugin/test/claim-fenced-landing.test.mjs` 退出 0。
 
 ## Touches
 
@@ -67,3 +67,34 @@ goal_ac: AC-1036
 2. 真实落地：改动经 driver 机械 fan-in 回到 `goal/GOAL-926`，随后该树上 `evaluationRoot = /data/home/yale/work/quay-worktrees/goal-GOAL-926` 的 AC-1036 gate 事件出现 `verdict:"pass"`；且此后**任何**同树红都带 `cas-text=` 与回读值，不再只写 `actual:'ambiguous' expected:'contended'`。这两个读数由下一轮 gate 承载，本卡不把它们写进证据。
 3. 诚实边界（⛔ 必须写进证据节，不许改写成"已证明不再红"）：`develop` 上的载体仍是 134 行 base 版、`claim-landing-fence.ts` 在 develop 上不存在 ⇒ 本次修复的证据只存在于 `goal/GOAL-926`（pre-merge 阶段），不代表 develop 已验证；且 AC10/AC11/AC12 覆盖的是**注入式**输入，一次真实红里分类器到底吃到什么，仍要等第一份 `cas-text=` 读数。
 4. ADR-007 暗轴：改动只落在测试与一个纯函数的判定序上，`import-graph-check.ts` / `anti-drift-touches-check.ts` 在任务 HEAD 上保持 PASS（读数贴进证据，不写 prose 结论）。
+
+## Evidence
+
+**基线与提交**（worktree `/data/home/yale/work/quay-worktrees/gap-ac1036-cas-classification-precedence-bivalent-arms`）
+
+- 起点 `goal/GOAL-926` = `d72807fde`，tree = `1f349e41140cf6e04cb07081e97b8b01151d6be3`；动手前 `wc -l plugin/test/claim-fenced-landing.test.mjs` = **828**（不是 develop 的 134 行 base 版），`packages/quay/src/fan-in/claim-landing-fence.ts` 存在。
+- `9506502d2` 实现（父 = `d72807fde`，提交信息写明 tree `1f349e4110…`）；`e3975e30f` catch-up merge develop（两处冲突：`plugin/scripts/meta-driver.ts` 注释取并集，`plugin/test/meta-driver.test.mjs` 标题取 develop 措辞）；`3e0314b3f` 给 AC9 补钉 `definite-failure` 支。提交后 `wc -l` = **1044**（≥ 828 那一版）。
+
+**AC 逐条读数**
+
+- **AC1**：`grep -c 'onOutcome' plugin/scripts/claim-task.ts` = **7**（`casWriteLedger` 形参 + 其调用 + `authorizeClaimLanding` 形参 + 转发等）；`node --test --test-name-pattern='AC12' plugin/test/claim-fenced-landing.test.mjs` → tests 1 / pass 1 / fail 0，**exit 0**。
+- **AC2**：`node --test plugin/test/claim-fenced-landing.test.mjs 2>&1 | grep -c 'cas-text='` = **1**，且非空。实际读数：`cas-text="To /tmp/claimfence-ac12-outcome-text-…/shared.git\n!\t18bf642e…:refs/heads/quay/claim-ledger\t[remote rejected] (pre-receive hook declined)\nDone\n\nremote: RPC failed; the remote end hung up unexpectedly\nerror: failed to push some refs to '…'\n" cas=ambiguous status=1 expectedRevision=…`（`onOutcome` 由真实 `authorizeClaimLanding` 发出，不是 fixture 拼的字符串）。
+- **AC3**：`node --test --test-name-pattern='AC10' …` → pass 1 / fail 0，**exit 0**。臂内自控（证明一段输入同时带两套词表，两条断言不是同一输入）：`AC10 mixed=contended contendedMarker=true ambiguousMarker=true | noise=ambiguous contendedMarker=false ambiguousMarker=true`。
+- **AC4**：判据① `grep -c '^function assertCasOutcome' plugin/test/claim-fenced-landing.test.mjs` = **1**；判据② `grep -c 'assertCasOutcome(' …` = **13**；判据③ 位置判定：函数体区间 `awk`（`start=$(grep -n '^function assertCasOutcome' | cut -d: -f1)`；`awk -v s=$start 'NR>s && /^}/{print NR; exit}'`）= **[308,338]**，`grep -n '"contended"' … | cut -d: -f1` = **309 316 317 325 326**，**区间外命中 = 0**。
+- **AC5**：`node --test --test-name-pattern='AC11' …` → pass 1 / fail 0，**exit 0**；两向各一：回读 `writtenByUs`（事前未观测的 tip）⇒ `assert.throws(… /proof the CAS WROTE|reconciled by read-back/)`；回读 `preAttempt` tip ⇒ 不抛，返回 `{ cas:"ambiguous", readBack:<preAttempt>, decidedNoWrite:true }`。
+- **AC6**：`QUAY_CLAIM_LANDING_NEGATIVE_ARM=1 node --test plugin/test/claim-fenced-landing.test.mjs` **exit 1**（tests 13 / pass 9 / fail 4）。
+- **AC7**：最终树连跑 20 次 = **20/20 exit 0**，每次 `tests 13 / pass 13 / fail 0`（实现提交 `9506502d2` 树上另有一次 20/20 同读数）。
+- **AC8**：`node --test --test-name-pattern='AC9' …` → pass 1 / fail 0，**exit 0**；同一臂内三支各有断言：`status:0` ⇒ `applied`（控制项）、`fatal: unable to access … Could not resolve host` ⇒ `definite-failure`（且 `CONTENDED_RE` 不命中）、真实 `--force-with-lease` 拒绝 ⇒ decided refusal。
+
+**DoD 4 读数**（在任务 HEAD 上跑）
+
+- `plugin/scripts/import-graph-check.ts`：`PASS — valueSccs=0 ≤ 0, typeSccs=0 ≤ 0, reverseEdges=0 ≤ 0`（headBaseline 同值），`kernelChecked=true violations=0`、`retiredShimsChecked=true retiredShimHits=0`、`gateLayerChecked=true gateLayerViolations=0`，exit 0。
+- `plugin/scripts/registry-bare-filename-scan.ts --check`：`PASS: … none in dead set (after=15)`，exit 0（不是 exit 3 的 not-evaluated）。
+- `plugin/scripts/anti-drift-touches-check.ts --task gap-ac1036-cas-classification-precedence-bivalent-arms --merge-target goal/GOAL-926`：`ANTI-DRIFT OK … 2 actual file(s), all within declared Touches (3 glob(s))`，exit 0。
+- ADR-007 暗轴读数：`- L_D import-graph: valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0`
+
+**诚实边界（DoD 3，⛔ 不得读成"已证明不再红"）**
+
+- `develop` 上的 `plugin/test/claim-fenced-landing.test.mjs` 仍是 **134 行 base 版**、`packages/quay/src/fan-in/claim-landing-fence.ts` 在 develop 上**不存在** ⇒ 本卡证据只存在于 `goal/GOAL-926` 这条线（pre-merge 阶段），**不代表 develop 已验证**。
+- AC10/AC11/AC12 覆盖的是**注入式**输入：AC12 的 `ambiguous` 由 bare remote 的 `pre-receive` 钩子打印传输词并拒绝更新注入，不是真实网络中断；AC10 的两段文本是构造的；AC11 是合成回读值。一次**真实**红里分类器到底吃到什么，仍要等第一份来自生产路径的 `cas-text=` 读数。
+- 因此本卡的结论是**结构性的**：该取值不再由措辞混合决定（判定序换了方向 + 三个臂共用同一判定），而不是"连跑 20 次证明不会红"。20/20 是回归基线，不是因果证据。
