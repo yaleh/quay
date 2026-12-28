@@ -2,7 +2,7 @@
 id: gap-ac1036-cas-classification-precedence-bivalent-arms
 title: AC-1036 criterion 仍不是树的函数：CAS 分类的判定序把已决拒绝降级成
   ambiguous，载体里同一谓词的兄弟断言点仍是二值（AC3/AC9 未随 AC4 改成三态+回读）
-status: ready
+status: needs-human
 labels:
   - gap
   - defect
@@ -101,10 +101,19 @@ goal_ac: AC-1036
 
 ## Blocker
 
-**2026-12-28T23:03:35.818Z — worker 未落地（exited-not-landed）**
+**2026-12-28T23:31:18.392Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=catch-up-develop: Auto-merging tasks/gap-ac1036-cas-classification-precedence-bivalent-arms.md
-CONFLICT (content): Merge conflict in tasks/gap-ac1036-cas-classification-precedence-bivalent-arms.md
-Automatic merge failed; fix conflicts and then commit the result.
+- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the mutation must actually change the status line (else this arm would be a no-op) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/supersede-mirror-carrier.test.mjs,plugin/test/supersede-mirror-carrier.test.mjs changed=-]
 - run_id：wk-prod-anchor
-- session_id：709a74f0-799e-4db0-b8b6-8a80b6e67916
+- session_id：65dfc210-17d1-44b7-9b77-31f6f7b7063a
+
+## Needs-Human
+
+**执行 2026-12-28T23:31:18.784Z — 连续修满重试上限仍不合格（标 needs-human）**
+
+- 阻碍原因：worker-driver 连续 3 次 exited-not-landed 未落地（重试上限）
+- 失败步/判词：step=suite: AssertionError [ERR_ASSERTION]: the mutation must actually change the status line (else this arm would be a no-op) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/supersede-mirror-carrier.test.mjs,plugin/test/supersede-mirror-carrier.test.mjs changed=-]
+- run_id：wk-prod-anchor
+- session_id：65dfc210-17d1-44b7-9b77-31f6f7b7063a
+- suite 日志：/data/home/yale/work/quay/.quay/fan-in-suite-gap-ac1036-cas-classification-precedence-bivalent-arms~wk-prod-anchor~1798499735401-21cc9f.log
+- fan-in 日志：/data/home/yale/work/quay/.quay/fan-in-gap-ac1036-cas-classification-precedence-bivalent-arms-wk-prod-anchor.log
