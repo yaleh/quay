@@ -42,10 +42,10 @@ PEC-009 的规模读数（`docs/analysis/pec-009-scale-bench.json`）在 synthet
 
 ## Definition of Done
 
-- [ ] 上述四条判据实跑通过，命令与输出写入本任务 Evidence
-- [ ] 修复落点在 `themeScope` 的调用方（一次性建索引后按行取），⛔ 不改 `GraphStoreFile` 结构、⛔ 不引入缓存层/
+- [x] 上述四条判据实跑通过，命令与输出写入本任务 Evidence
+- [x] 修复落点在 `themeScope` 的调用方（一次性建索引后按行取），⛔ 不改 `GraphStoreFile` 结构、⛔ 不引入缓存层/
       第二份图/外部图数据库（PEC-008 AC4 的 no-new-storage 约束继续有效）
-- [ ] 硬规则 5b：修完在**同一载体**里 grep「逐行全表扫 store.relations」这一形状的其它适用点，
+- [x] 硬规则 5b：修完在**同一载体**里 grep「逐行全表扫 store.relations」这一形状的其它适用点，
       把命中数与前 3 条贴进提交（写不出这个数 = 只修了被报的那一处）
 
 ## Touches
