@@ -2,7 +2,7 @@
 id: gap-goal931-exit-conditions-in-domain-ac-precondition
 title: GOAL-931 充分性 insufficient（在域 AC 0 条）跨 judge+look 周期未变：八条 AC 全 draft 且 8/8
   判据载体在主干树中不解析 ⇒ 提 option (b) 改退出条件两处（可判定性前置 + PEC-013 验收执行面），⛔ 不新增 AC、⛔ 不降证据门槛
-status: todo
+status: needs-human
 labels:
   - gap
   - goal-sufficiency
