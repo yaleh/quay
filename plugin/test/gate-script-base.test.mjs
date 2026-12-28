@@ -56,6 +56,10 @@ function sourceOf(rel) {
   return fs.readFileSync(path.join(SCRIPTS_DIR, rel), "utf8");
 }
 
+/** The Core package's `src` — derived the same way (repo root is two levels above plugin/scripts), so
+ *  the cross-package ratchet below reads the file it NAMES rather than a hardcoded checkout path. */
+const CORE_SRC_DIR = path.resolve(SCRIPTS_DIR, "../../packages/quay/src");
+
 function captureStream(stream, fn) {
   const orig = process[stream].write;
   const chunks = [];
@@ -1848,15 +1852,34 @@ test("toEpochSeconds: shared ISO→epoch-seconds conversion, no private copy lef
 // and RE-EXPORTS it, because `sleep` is part of that kernel's public surface; a re-export is pinned
 // below to the SAME function object (a copy would be a different object).
 //
-// 硬规则 5b sweep — the same idiom grepped across `plugin/scripts/*.ts`: 8 hits (the 4 above + the base
-// + the 3 below), plus 1 outside the package. Recorded, NOT folded; each is a different
-// symbol/contract or outside the package boundary this task closes:
-//   • `start-drivers.ts:491` — one-liner with a different parameter name (`resolve`); the scanner did
-//     not group it into this byte-identical cluster.
-//   • `full-suite-runner.ts:2983` — `leakSweepDelay`, a distinct named bounded-wait contract.
-//   • `open-semantic-discovery-routine.ts:3922` — an inline `opts.sleepFn ??` fallback, no declaration.
-//   • `packages/quay/src/cli/server.ts:495` — a different package (Core cannot import plugin/scripts).
-// ⛔ If a later round rules those ARE the same concept, this list is where that sweep starts.
+// ── ROUND 2: the two residues the 5b sweep above RECORDED were re-filed and are now closed ──────────
+//
+// semantic-dedup-scan finding `sleep-duplicated-on-same-surface` (runId
+// `semantic-dedup-scan-1798458080879`, 2026-12-28, `byte-identical-body`, verdict
+// `real-duplication`, requested action `merge`) named exactly the two entries the note above left
+// standing — `start-drivers.ts` and `packages/quay/src/cli/server.ts` — beside the base. The note
+// ended with "⛔ If a later round rules those ARE the same concept, this list is where that sweep
+// starts": it did, and they are. Both are folded below, so the plugin package now has ONE `sleep`.
+//
+//   • `start-drivers.ts` — IS the base's concept (the old note's "different parameter name" was a
+//     byte-compare artifact, not a contract difference): it already imports from
+//     `./gate-script-base.ts`, so the shared one is imported there, zero new files.
+//   • `packages/quay/src/cli/server.ts` — the ONE residue the plugin-side export genuinely cannot
+//     absorb: Core sits BELOW the plugin, so `import … from plugin/scripts` is a layering inversion.
+//     The duplicate is removed at the other end instead — no body is declared at all; the file takes
+//     the same kernel primitive that one-liner wrapped (`setTimeout` from `node:timers/promises`).
+//
+// 硬规则 5b re-sweep (this round, `plugin/scripts/*.ts` + `packages/*/src`): the remaining hits are
+// recorded, NOT folded — each is a DIFFERENT symbol/contract, and folding them would be a
+// behavioural change dressed as dedup:
+//   • `full-suite-runner.ts` `leakSweepDelay` — a distinct named bounded-wait contract.
+//   • `open-semantic-discovery-routine.ts` `opts.sleepFn ??` — an inline injectable fallback, no declaration.
+//   • `task-semantic-lock.ts` / `effective-capacity-probe.ts` — same inline `opts.sleep ??` fallback shape.
+//   • `packages/quay/src/report/report-model-call.ts` `sleepReal` — Core-side injectable default
+//     (`options.sleep ?? sleepReal`) with its OWN symbol; a separate concept from this one and out of
+//     this task's declared Touches. Named here so the next round starts from a reading, not a grep.
+// The bare inline `await new Promise((r) => setTimeout(r, ms))` waits (driver-anchor, suite-state-
+// trigger, worker-driver, …) are NOT declarations of a shared helper and are out of this concept.
 
 /** The one-liner, whitespace-insensitive. Plain string compare beats a clever regex here: the copies
  *  differed only by the parameter name and the optional `Promise<void>` type argument. */
@@ -1886,12 +1909,15 @@ const SLEEP_PRE_EXTRACTION_SAMPLES = [
  *  code and get "fixed" by weakening it. */
 const NOT_A_SLEEP_SAMPLE = "const delay = setTimeout(() => resolve(), ms);";
 
-/** The four carriers the finding named. */
+/** Every `plugin/scripts` carrier either finding named (round 1's three + `driver-runtime.ts`, and
+ *  round 2's `start-drivers.ts`). `cli/server.ts` is NOT here — it is a different package with a
+ *  different disposition, pinned by its own test below. */
 const SLEEP_FORMER_CARRIERS = [
   "discovery-method-routine.ts",
   "psi-failure-correlation-check.ts",
   "suite-load-sampler.ts",
   "driver-runtime.ts",
+  "start-drivers.ts",
 ];
 
 test("sleep: the body predicate MATCHES every pre-extraction copy (guards against a vacuous ratchet)", () => {
@@ -1918,13 +1944,37 @@ test("sleep: no former carrier declares it, and each IMPORTS it from the base (e
     assert.equal(carriesSleepOneLiner(code), false, `${rel} still carries a copy of the sleep one-liner`);
     assert.doesNotMatch(code, SLEEP_DECL_RE, `${rel} still declares sleep`);
     // Deleting the private copy without importing the shared one would still link-check, so this half
-    // is not redundant — it distinguishes "extracted" from "deleted".
-    assert.match(sourceOf(rel), IMPORT_RE, `${rel} must import sleep from gate-script-base.ts`);
+    // is not redundant — it distinguishes "extracted" from "deleted". Match on the comment-blanked
+    // text (硬规则 2): otherwise a doc comment spelling the import would satisfy the ratchet.
+    assert.match(code, IMPORT_RE, `${rel} must import sleep from gate-script-base.ts`);
   }
   assert.match(
     codeOnlyText(sourceOf("gate-script-base.ts")),
     /export function sleep\s*\(/,
     "the shared definition lives in gate-script-base.ts",
+  );
+});
+
+test("sleep: cli/server.ts declares none and takes the stdlib primitive (Core cannot import the plugin)", () => {
+  // The disposition this pins, and WHY it is not "import the base like every other carrier": the
+  // dependency runs plugin → Core, so `packages/quay` importing `plugin/scripts` would invert the
+  // layering. The way to have no second body on that surface is to have no body at all.
+  const code = codeOnlyText(fs.readFileSync(path.join(CORE_SRC_DIR, "cli/server.ts"), "utf8"));
+  assert.equal(carriesSleepOneLiner(code), false, "cli/server.ts still carries a copy of the sleep one-liner");
+  assert.doesNotMatch(code, SLEEP_DECL_RE, "cli/server.ts still declares sleep");
+  assert.match(
+    code,
+    /import\s*\{\s*setTimeout\s+as\s+sleep\s*\}\s*from\s*"node:timers\/promises"/,
+    "cli/server.ts must take `setTimeout as sleep` from node:timers/promises",
+  );
+  // The negative control for the predicate above: the import is a CODE fact, so its presence must be
+  // what turns this green — a Core file that merely mentions the string in a comment must not pass.
+  assert.equal(
+    /import\s*\{\s*setTimeout\s+as\s+sleep\s*\}\s*from\s*"node:timers\/promises"/.test(
+      codeOnlyText('// import { setTimeout as sleep } from "node:timers/promises";\nconst x = 1;'),
+    ),
+    false,
+    "a commented-out import must NOT satisfy the pin (硬规则 2)",
   );
 });
 

@@ -36,6 +36,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
+// The delay primitive comes from the stdlib, not from a local one-liner
+// (semantic-dedup-scan finding `sleep-duplicated-on-same-surface`, runId
+// `semantic-dedup-scan-1798458080879`, 2026-12-28). ⛔ The plugin's canonical `sleep` lives in
+// `plugin/scripts/gate-script-base.ts`, which this package MUST NOT import (Core is the layer BELOW
+// the plugin — the dependency runs plugin → Core, never back), so "merge onto the existing export"
+// is not available on this surface; the duplication is removed at the other end by not declaring a
+// body at all. `setTimeout` here is the same kernel primitive that one-liner wrapped.
+import { setTimeout as sleep } from "node:timers/promises";
 import { findConfig } from "../config.ts";
 import {
   readServerState,
@@ -490,10 +498,6 @@ interface ServiceResult {
 const HOSTED_TRANSITION_TIMEOUT_MS = 20000;
 const DRIVER_TRANSITION_TIMEOUT_MS = 90000;
 const HOST_BOOT_TIMEOUT_MS = 30000;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
-}
 
 /** Poll `probe` until true or the deadline. Returns the last reading either way (⛔ 不吞掉读数). */
 async function waitUntil(probe: () => Promise<boolean>, timeoutMs: number): Promise<boolean> {
