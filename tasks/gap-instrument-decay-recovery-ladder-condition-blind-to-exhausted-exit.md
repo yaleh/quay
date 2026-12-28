@@ -52,7 +52,10 @@ decayed[]:
 
 **这不是写手腐烂，也不是「静默超节奏」**：两组写手路径 `:5615…` / `:5782` 在 HEAD 上原样在场；自 `2026-12-13T17:03:51.318Z` 起静默 **355.9h**（14.83 天），仍**短于** MANIFEST 记录的本组历史最大写入间隔 **616.9h / 616.1h**（比值 0.58）⇒ 按本仓裁定惯例，缺席仍在本组自身节奏之内；成因是「需要降档的轮次只发生过 1 次、而那一次没有更低档可降」。
 
-**发生次数（硬规则 12b，查历史而不是等下一轮）**：`suite-recovery-exhausted` 在载体全历史共 **2 条** —— `2026-11-06T13:27:15.265Z`（`task=gap-worktree-quay-snapshot-copies-multi-gb-ledgers`，`originalConcurrency=16` = 地板）与本条要处理的 `2026-12-28T11:34:38.163Z`。⇒ 这个出口至少从 2026-11-06 起就在生产上出现，条件命令从未建模过它；本次不是新写手路径，是一条长期未建模的出口第二次把裁定打回 `decayed[]`。
+**发生次数（硬规则 12b：查历史，不等下一轮）**：`suite-recovery-exhausted` 在载体全历史共 **2 条**，两次都收尾了一条**真 incomplete**（`terminal > 0`、非静默短路）——
+- `2026-11-06T13:27:15.265Z`：`task=gap-worktree-quay-snapshot-copies-multi-gb-ledgers`，同 task 的 `suite-incomplete`（`terminal=641`）在 **11ms 前**落盘，`originalConcurrency=16` = 地板；
+- `2026-12-28T11:34:38.163Z`：本次这条（`PEC-008`，`originalConcurrency=8`，`ladder=[64,48,32,16]`）。
+⇒ 这个出口至少从 2026-11-06 起就在生产上反复收尾真 incomplete，条件命令从未建模过它；本次不是新写手路径，而是一条**长期未建模的结论出口**第二次出现在窗口里。（⛔ 不声称 2026-11-06 那次当时也把裁定打回 `decayed[]`——那要读当时的 MANIFEST 与窗口起点，本轮未测。）
 
 **这是 5b 的同族第二实例，不是新问题类别**：`gap-instrument-decay-recovery-ladder-condition-blind-to-never-started`（done）补的是出口 (b)；本条的出口 (c) 是同一原则在同一条件命令里的兄弟实例——上一次只补了当时看到的那一条。并且 `gap-instrument-decay-fan-in-step-trace-adjudications-expired-20261227`（done）的 AC3④ 明写「断言末次写入之后没有『原轮并发 ≤ floor 的耗尽』记录」，**该断言已被今天这条生产记录推翻**（其 AC5① 的 `decayedCount === 0` 亦已不成立）：done ≠ absent。
 
