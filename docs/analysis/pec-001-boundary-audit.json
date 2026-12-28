@@ -1,0 +1,1120 @@
+{
+  "auditVersion": "pec-001-audit-v1",
+  "generatedAt": "2026-12-28T00:00:00.000Z",
+  "task": "PEC-001",
+  "kind": "read-only-boundary-audit",
+  "scope": {
+    "question": "Which semantic-extraction / full-history-report / task-history-visual capabilities already exist in Quay and in ClaudeCodeUI, who owns each fact, what is genuinely missing, and what must PEC-002..013 therefore reuse rather than rebuild?",
+    "method": "Read the production carriers of both repositories (goal files, task files, report sources, server modules, UI components) and record a claim per fact that this checker re-reads. Nothing here is a plan; every non-derivable statement names its carrier.",
+    "nonGoals": [
+      "No product code",
+      "No new long-running process",
+      "No modification of any other Goal or task body",
+      "No effort/wall-clock estimates: this audit measures STRUCTURE, not duration"
+    ]
+  },
+  "repositories": [
+    {
+      "id": "quay",
+      "root": ".",
+      "resolve": "repo-root-of-this-script"
+    },
+    {
+      "id": "claudecodeui",
+      "root": "/home/yale/work/claudecodeui",
+      "rootEnv": "CLAUDECODEUI_ROOT",
+      "resolve": "absolute-default-overridable-by-env"
+    }
+  ],
+  "coverageRule": "Every source declares BOTH what it was read FOR (covers) and what it was NOT read for (doesNotCover). A fact absent from this audit is absent because its source was never in scope, NOT because a search returned nothing (hard rule 5). A source that cannot be read is reported not-evaluated, never as 'does not exist'.",
+  "sources": [
+    {
+      "id": "GOAL-920",
+      "kind": "goal",
+      "repo": "quay",
+      "path": "goals/GOAL-920-quay-task-semantic-extraction-and-full-history-reporting.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "active", "kind": "goal" },
+      "coverage": {
+        "covers": [
+          "the canonical section contract / semantic cache plane (S1)",
+          "full-history immutable report generation with citation validation (S3)",
+          "Quay Web UI delivery of the report with a display window (S4)",
+          "continuous warmup drain + multi-workspace coordinator (S5)"
+        ],
+        "doesNotCover": [
+          "the per-item event timeline (the goal asks only for a 'display-only time window'; exit condition 2 asks for report versioning/staleness, not item timestamps)",
+          "any theme/development/relation synthesis (the goal's report body is section-level items + citations)",
+          "ClaudeCodeUI's Cockpit presentation"
+        ]
+      }
+    },
+    {
+      "id": "GOAL-923",
+      "kind": "goal",
+      "repo": "quay",
+      "path": "goals/GOAL-923-quay-的语义维护与报告生成是第一等平面-显式-role-job-provenance-一致控制面与单一-latest.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "achieved", "kind": "goal" },
+      "coverage": {
+        "covers": [
+          "semantic-extractor / report-synthesizer roles as first-class job identities (S1/S2)",
+          "run manifest job/role/declaredModel/servedModel/transport provenance (S2)",
+          "`quay semantic status` / `quay report status` as the authoritative control plane plus `driver status --all` read-only projection (S3)",
+          "single latest-promotion rule for periodic AND manual report paths (S4)"
+        ],
+        "doesNotCover": [
+          "report CONTENT shape (themes/relations/developments) — this goal is about identity/provenance/control plane",
+          "any graph store, theme identity or observed-time query"
+        ]
+      }
+    },
+    {
+      "id": "GOAL-929",
+      "kind": "goal",
+      "repo": "quay",
+      "path": "goals/GOAL-929-semantic-batch-inference-transport-direct-http-opt-in-保守-pro.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "achieved", "kind": "goal" },
+      "coverage": {
+        "covers": [
+          "direct HTTP batch transport as an explicit OPT-IN for semantic warmup/report inference (AC-1082)",
+          "versioned conservative prompt granularity (AC-1083)",
+          "Claude Code vs direct quality judge (AC-1084)",
+          "exact token/transport provenance readings (AC-1085)",
+          "cold 16/32/64/128 concurrency evidence with claude-code still the default (AC-1086)"
+        ],
+        "doesNotCover": [
+          "task-worker / fix-worker / selector execution transports ('范围只覆盖 semantic warmup / report 的 batch inference')",
+          "the ClaudeCodeUI llm-gateway: that is a SECOND, independent direct-HTTP implementation and is NOT this goal's carrier",
+          "any change to the code-level DEFAULT_WARMUP_TRANSPORT"
+        ]
+      }
+    },
+    {
+      "id": "src:quay/report-run-store",
+      "kind": "source",
+      "repo": "quay",
+      "path": "packages/quay/src/report/report-run-store.ts",
+      "reader": "source-symbol",
+      "symbols": ["interface ReportDocument", "frozenAt: string;", "reportId: string;"],
+      "coverage": {
+        "covers": [
+          "the immutable ReportDocument's total field set, including its ONE time coordinate `frozenAt`",
+          "the run carriers (run.json / report.json / journal) under .quay/"
+        ],
+        "doesNotCover": [
+          "presentation-layer filtering (that is serve/report-ui.ts)",
+          "theme/development/relation synthesis (no such field exists in this document)"
+        ]
+      }
+    },
+    {
+      "id": "src:quay/report-ui",
+      "kind": "source",
+      "repo": "quay",
+      "path": "packages/quay/src/serve/report-ui.ts",
+      "reader": "source-symbol",
+      "symbols": ["timeBasis: \"report.frozenAt\";", "perItemTimestamps: false;"],
+      "coverage": {
+        "covers": [
+          "the Web UI's display-only time window and its declared time basis",
+          "the UI phase vocabulary adding a DERIVED `cancel_requested`",
+          "citation resolution returning invalid/stale (never ok on mismatch)"
+        ],
+        "doesNotCover": [
+          "report generation (this file reads the same carriers the CLI/MCP read)",
+          "any per-item timestamp — the source states perItemTimestamps: false"
+        ]
+      }
+    },
+    {
+      "id": "src:quay/cli-report",
+      "kind": "source",
+      "repo": "quay",
+      "path": "packages/quay/src/cli/report.ts",
+      "reader": "source-symbol",
+      "symbols": ["plan", "run", "latest", "validate"],
+      "coverage": {
+        "covers": [
+          "the `quay report` verb family (plan/run/status/cancel/show/latest/validate) and its exit-code contract",
+          "that `report run --model` synthesises through the workspace launcher and never silently degrades"
+        ],
+        "doesNotCover": [
+          "the semantic warmup drain (cli/semantic-warmup.ts)",
+          "the MCP tool surface (mcp-handlers.ts)"
+        ]
+      }
+    },
+    {
+      "id": "src:quay/semantic-warmup",
+      "kind": "source",
+      "repo": "quay",
+      "path": "packages/quay/src/cli/semantic-warmup.ts",
+      "reader": "source-symbol",
+      "symbols": ["DEFAULT_WARMUP_TRANSPORT", "WARMUP_TRANSPORT_HTTP_ANTHROPIC", "createHttpAnthropicWarmupCallFn"],
+      "coverage": {
+        "covers": [
+          "the continuous warmup drain (plan/start/status/pause/resume/cancel) and its three carriers",
+          "the OPT-IN transport vocabulary and the code-level default (`claude-code`)",
+          "the direct HTTP Anthropic call function used by the drain"
+        ],
+        "doesNotCover": [
+          "ClaudeCodeUI's llm-gateway transport",
+          "task-worker/fix-worker inference"
+        ]
+      }
+    },
+    {
+      "id": "src:quay/task-semantic-routine",
+      "kind": "source",
+      "repo": "quay",
+      "path": "plugin/scripts/task-semantic-routine.ts",
+      "reader": "source-symbol",
+      "symbols": ["WARMUP_TRANSPORT_HTTP_ANTHROPIC", "transportFor"],
+      "coverage": {
+        "covers": [
+          "the warmup-drain RUNNER wiring: which call function each transport produces",
+          "the per-attempt journal shape (begin/end) used for resume"
+        ],
+        "doesNotCover": ["report generation", "UI"]
+      }
+    },
+    {
+      "id": "src:quay/mcp-handlers",
+      "kind": "source",
+      "repo": "quay",
+      "path": "packages/quay/src/mcp-handlers.ts",
+      "reader": "source-symbol",
+      "symbols": ["\"report_plan\"", "\"report_run\"", "\"report_status\"", "\"report_cancel\"", "\"report_show\"", "\"report_latest\"", "\"report_preview\"", "\"report_validate\""],
+      "coverage": {
+        "covers": [
+          "full CLI/MCP parity for the report plane: all eight report verbs exist as MCP tools"
+        ],
+        "doesNotCover": ["tool argument semantics (read cli/report.ts for those)"]
+      }
+    },
+    {
+      "id": "src:quay/report-map-reduce",
+      "kind": "source",
+      "repo": "quay",
+      "path": "packages/quay/src/report/report-map-reduce.ts",
+      "reader": "source-symbol",
+      "symbols": ["interface ReportSectionRow", "interface ReportTaskRow", "interface ReportItem"],
+      "coverage": {
+        "covers": [
+          "the row/item shapes the report carries: NO timestamp field on any of them",
+          "the item kinds the report can carry (summary|claim|entity|open-question|section)"
+        ],
+        "doesNotCover": [
+          "theme/development/relation synthesis — this schema has no such concepts at all"
+        ]
+      }
+    },
+    {
+      "id": "GOAL-061",
+      "kind": "goal",
+      "repo": "claudecodeui",
+      "path": "goals/GOAL-061-自动生成可重放的任务历史语义对比报告.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "achieved", "kind": "goal" },
+      "coverage": {
+        "covers": [
+          "ClaudeCodeUI's OWN task-history semantic-comparison report: read-only discovery, frozen replayable snapshot, mechanical baseline, controlled semantic generation, evidence validation + human-judgment queue, Cockpit presentation"
+        ],
+        "doesNotCover": [
+          "the theme-development SVG (lost when GOAL-061/THSR-001..004 were authored — see gap-task-history-theme-development-svg)",
+          "any Quay-side report content"
+        ]
+      }
+    },
+    {
+      "id": "AC-500",
+      "kind": "criterion",
+      "repo": "claudecodeui",
+      "path": "goals/AC-500-goal.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "achieved", "goal": "GOAL-061" },
+      "coverage": {
+        "covers": ["the executable gate for snapshot/freeze/baseline/offline-replay/read-only (task-history-goal-gate.mjs)"],
+        "doesNotCover": ["semantics of the report body (AC-501/502), presentation (AC-503)"]
+      }
+    },
+    {
+      "id": "AC-501",
+      "kind": "criterion",
+      "repo": "claudecodeui",
+      "path": "goals/AC-501-goal.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "achieved", "goal": "GOAL-061" },
+      "coverage": {
+        "covers": ["fixed auditable model/provider + prompt/schema versions producing themes, developments, open items over the frozen snapshot"],
+        "doesNotCover": ["claim validation (AC-502)", "Cockpit rendering (AC-503)", "theme-to-theme relations (added later by the SVG gap task)"]
+      }
+    },
+    {
+      "id": "AC-502",
+      "kind": "criterion",
+      "repo": "claudecodeui",
+      "path": "goals/AC-502-goal.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "achieved", "goal": "GOAL-061" },
+      "coverage": {
+        "covers": ["deterministic citation/excerpt-hash/schema validation and stable open-judgment records"],
+        "doesNotCover": ["automatic adjudication of high-impact ambiguity (explicitly a non-goal)"]
+      }
+    },
+    {
+      "id": "AC-503",
+      "kind": "criterion",
+      "repo": "claudecodeui",
+      "path": "goals/AC-503-goal.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "achieved", "goal": "GOAL-061" },
+      "coverage": {
+        "covers": ["Cockpit per-project latest-successful-report presentation with fact/interpretation split, evidence links, open judgments, stale/failed state"],
+        "doesNotCover": ["the SVG theme-development graph — AC-503 required only 'presenting' them, which the card list satisfied"]
+      }
+    },
+    {
+      "id": "THSR-001",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-001.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done", "goal_ac": "AC-500" },
+      "coverage": {
+        "covers": ["provider snapshot, explicit dependency closure, stable content hashes, deterministic mechanical baseline, offline replay"],
+        "doesNotCover": ["semantic generation", "claim validation", "any UI"]
+      }
+    },
+    {
+      "id": "THSR-002",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-002.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done", "goal_ac": "AC-501" },
+      "coverage": {
+        "covers": ["structured versioned-JSON semantic generation over the immutable snapshot: themes with membership/evidence, developments as expectation/evidence/interpretation/boundary events, open-item categories, comparison against the mechanical baseline"],
+        "doesNotCover": ["live task reads", "citation validation", "Cockpit presentation", "theme-to-theme relations"]
+      }
+    },
+    {
+      "id": "THSR-003",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-003.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done", "goal_ac": "AC-502" },
+      "coverage": {
+        "covers": ["deterministic claim/evidence validation (schema, task identity, locator, excerpt hash, mechanical-field agreement, snapshot completeness) and durable versioned human-judgment records"],
+        "doesNotCover": ["deciding whether evidence supports an interpretive claim (kept as an open judgment)", "UI"]
+      }
+    },
+    {
+      "id": "THSR-004",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-004.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done", "goal_ac": "AC-503" },
+      "coverage": {
+        "covers": ["Cockpit project view presenting the latest successful report, baseline-vs-semantic distinction, open judgments, stale/failed state, link back to Quay's authoritative status"],
+        "doesNotCover": ["generation logic (explicitly excluded)", "the SVG graph"]
+      }
+    },
+    {
+      "id": "THSR-005",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-005.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done" },
+      "coverage": {
+        "covers": ["manual in-page Generate/Regenerate trigger with asynchronous job state; command-provider boundary that fails closed with generation-not-configured"],
+        "doesNotCover": ["writing any Quay task/goal/session", "the transport used afterwards (superseded by THSR-006's llm-gateway)"]
+      }
+    },
+    {
+      "id": "THSR-006",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-006.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done" },
+      "coverage": {
+        "covers": ["ClaudeCodeUI's shared inference profile layer and the move of THSR generation onto `server/modules/llm-gateway` completeLlm (plain HTTP, no session/transcript/host process)"],
+        "doesNotCover": ["Quay's own semantic transport", "the Settings UI"]
+      }
+    },
+    {
+      "id": "THSR-007",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-007.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done" },
+      "coverage": {
+        "covers": ["backend inference settings service + HTTP surface with revision safety, write-only secret, fail-closed validation"],
+        "doesNotCover": ["any UI"]
+      }
+    },
+    {
+      "id": "THSR-008",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-008.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done" },
+      "coverage": {
+        "covers": ["Settings -> Inference UI (profile CRUD, test, revision conflicts) and the deep link from the report panel"],
+        "doesNotCover": ["the backend contract (THSR-007)"]
+      }
+    },
+    {
+      "id": "THSR-009",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-009.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done" },
+      "coverage": {
+        "covers": ["the task-history feature settings block (profile, model override, batchSize, maxSectionChars, budget) as a Settings object with explicit precedence"],
+        "doesNotCover": ["the shared profile document itself"]
+      }
+    },
+    {
+      "id": "THSR-010",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-010.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done" },
+      "coverage": {
+        "covers": ["inference v2: one provider, exactly two fixed profiles (`default`, `task-history`), write-only token in a 0600 secret file; legacy/migration/generic CRUD removed"],
+        "doesNotCover": ["UI (THSR-011)"]
+      }
+    },
+    {
+      "id": "THSR-011",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/THSR-011.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done" },
+      "coverage": {
+        "covers": ["Settings -> Inference as exactly three cards (Provider / Reply suggestions / Task history report) over the v2 document, plus the profile-unconfigured deep link"],
+        "doesNotCover": ["the backend contract (THSR-010)"]
+      }
+    },
+    {
+      "id": "gap-task-history-theme-development-svg",
+      "kind": "task",
+      "repo": "claudecodeui",
+      "path": "tasks/gap-task-history-theme-development-svg.md",
+      "reader": "yaml-frontmatter",
+      "fields": { "status": "done" },
+      "coverage": {
+        "covers": [
+          "the restored 主题发展与关系 SVG: real time axis from developments[].at, one swimlane per theme, event markers, and 前置/互补/同主题 relation edges with an explicit 'no relations recorded' state",
+          "the versioned `relations` field on themes and its validator arms (unknown kind / self-edge / dangling id / precedes cycle)",
+          "the source-of-truth statement that relations are semantic (synthesis), never derived mechanically from paths or ids"
+        ],
+        "doesNotCover": [
+          "any Quay report schema change — the task states quay's report exposes only a display-only frozenAt window",
+          "the report generation pipeline itself (THSR-002)"
+        ]
+      }
+    },
+    {
+      "id": "src:ccui/task-history-report.service",
+      "kind": "source",
+      "repo": "claudecodeui",
+      "path": "server/modules/quay-history/task-history-report.service.ts",
+      "reader": "source-symbol",
+      "symbols": ["REPORT_RUNS_DIRNAME"],
+      "coverage": {
+        "covers": [
+          "ClaudeCodeUI's OWN report store root: `<project>/.quay/task-history-reports/<runId>/`",
+          "the projection/serving path the Cockpit panel reads"
+        ],
+        "doesNotCover": ["Quay's report run store (`.quay/report-runs`-style carriers under packages/quay/src/report)"]
+      }
+    },
+    {
+      "id": "src:ccui/task-history-report.types",
+      "kind": "source",
+      "repo": "claudecodeui",
+      "path": "server/modules/quay-history/task-history-report.types.ts",
+      "reader": "source-symbol",
+      "symbols": ["themes: TaskHistoryReportTheme[];", "relations: TaskHistoryReportRelation[];", "developments: TaskHistoryReportDevelopment[];"],
+      "coverage": {
+        "covers": [
+          "the THSR report shape: themes + relations + developments — concepts Quay's ReportDocument does NOT have"
+        ],
+        "doesNotCover": ["rendering", "generation"]
+      }
+    },
+    {
+      "id": "src:ccui/llm-client",
+      "kind": "source",
+      "repo": "claudecodeui",
+      "path": "server/modules/llm-gateway/llm-client.ts",
+      "reader": "source-symbol",
+      "symbols": ["export async function completeLlm"],
+      "coverage": {
+        "covers": [
+          "ClaudeCodeUI's direct-HTTP completion transport (Anthropic Messages + OpenAI Chat Completions), the transport THSR generation actually uses"
+        ],
+        "doesNotCover": ["Quay's warmup transport", "any tool-use / agent-session inference"]
+      }
+    },
+    {
+      "id": "src:ccui/llm-protocols",
+      "kind": "source",
+      "repo": "claudecodeui",
+      "path": "server/modules/llm-gateway/llm-protocols.ts",
+      "reader": "source-symbol",
+      "symbols": ["LlmProtocolName"],
+      "coverage": {
+        "covers": [
+          "the two wire dialects and the stated reason the feature must not go through Claude Code/Codex/Agent SDK (no session, no transcript, no host process)"
+        ],
+        "doesNotCover": ["request budgeting or profile resolution (inference-* modules)"]
+      }
+    },
+    {
+      "id": "src:ccui/theme-development-graph",
+      "kind": "source",
+      "repo": "claudecodeui",
+      "path": "src/modules/quay/themeDevelopmentGraph.tsx",
+      "reader": "source-symbol",
+      "symbols": ["function", "aria-label"],
+      "coverage": {
+        "covers": [
+          "the existing SVG implementation: time axis, swimlanes, relation edges, accessible name + hidden table alternative"
+        ],
+        "doesNotCover": ["report data access", "the card list detail view (TaskHistoryReportSections.tsx)"]
+      }
+    }
+  ],
+  "timeCoordinates": {
+    "frozenAt": {
+      "carrier": "packages/quay/src/serve/report-ui.ts",
+      "declaredBasis": "report.frozenAt",
+      "displayOnly": true,
+      "perItemTimeline": false,
+      "statement": "Quay's report Web UI window is DISPLAY-ONLY: it filters the view of an already generated immutable report against the report's single `frozenAt` instant. It is not a per-item timeline — no task/section/item row in the v1 report schema carries a timestamp, and the view says so (`perItemTimestamps: false`).",
+      "consequence": "A 'time travel' / observed-time query (PEC-005) cannot be produced by widening this window; it needs its own observed-time carrier."
+    },
+    "reportDocumentCoordinates": ["frozenAt", "generatedAt"],
+    "perItemTimestampsInReportSchema": false,
+    "fastTrackUiOwner": "claudecodeui",
+    "fastTrackUiStatement": "The Fast Track / Cockpit UI that presents task history, themes, developments and relations belongs to ClaudeCodeUI. Quay owns the report facts and its own Web UI delivery; it must not build a second Cockpit."
+  },
+  "ownership": [
+    {
+      "object": "task semantic extraction (section-level contract, fingerprints, content-addressed cache)",
+      "owner": "quay",
+      "evidence": [
+        { "repo": "quay", "path": "packages/quay/src/semantic/section-contract.ts", "contains": "SHAPE_SECTIONS" },
+        { "repo": "quay", "path": "packages/quay/src/semantic/report-plan.ts" }
+      ],
+      "note": "The only place a section contract exists. ClaudeCodeUI consumes task bodies through the Quay provider ABI, not by re-deriving sections."
+    },
+    {
+      "object": "full-history report generation (freeze snapshot → map/reduce → immutable report + citation validation)",
+      "owner": "quay",
+      "evidence": [
+        { "repo": "quay", "path": "packages/quay/src/report/report-service.ts" },
+        { "repo": "quay", "path": "packages/quay/src/report/report-goal-carrier.ts", "contains": "goalStatesForRun" }
+      ],
+      "note": "Quay's report is section-level items + citations. It carries NO themes/developments/relations."
+    },
+    {
+      "object": "report control plane and latest promotion (plan/run/status/cancel/show/latest/validate/preview)",
+      "owner": "quay",
+      "evidence": [
+        { "repo": "quay", "path": "packages/quay/src/cli/report.ts" },
+        { "repo": "quay", "path": "packages/quay/src/mcp-handlers.ts", "contains": "\"report_latest\"" }
+      ],
+      "note": "CLI and MCP are two surfaces over ONE document; a second answer to the same question is drift."
+    },
+    {
+      "object": "report display window and its time basis",
+      "owner": "quay",
+      "evidence": [
+        { "repo": "quay", "path": "packages/quay/src/serve/report-ui.ts", "contains": "perItemTimestamps: false;" }
+      ],
+      "note": "Display-only; `frozenAt` is the single time coordinate. Must not be re-implemented by a consumer."
+    },
+    {
+      "object": "semantic warmup drain / cold start / resumability",
+      "owner": "quay",
+      "evidence": [
+        { "repo": "quay", "path": "packages/quay/src/cli/semantic-warmup.ts", "contains": "runWarmupDrain" }
+      ],
+      "note": "Three carriers (snapshot.json / run.json / journal.jsonl) under .quay/semantic-cache/warmup/<runId>/."
+    },
+    {
+      "object": "batch inference transport (direct HTTP)",
+      "owner": "per-repository",
+      "evidence": [
+        { "repo": "quay", "path": "packages/quay/src/cli/semantic-warmup.ts", "contains": "createHttpAnthropicWarmupCallFn" },
+        { "repo": "claudecodeui", "path": "server/modules/llm-gateway/llm-client.ts", "contains": "completeLlm" }
+      ],
+      "note": "TWO independent direct-HTTP implementations already exist, one per repository, with no shared ABI. Quay's defaults to claude-code and is opt-in; ClaudeCodeUI's is its production transport for THSR generation. Neither is a candidate for a third."
+    },
+    {
+      "object": "THSR report store path (.quay/task-history-reports/<runId>/)",
+      "owner": "claudecodeui",
+      "evidence": [
+        { "repo": "claudecodeui", "path": "server/modules/quay-history/task-history-report.service.ts", "contains": "REPORT_RUNS_DIRNAME" }
+      ],
+      "note": "Quay has ZERO references to this path (checked by name across packages/, plugin/, scripts/). It lives inside the project's .quay/ dir, i.e. NEXT TO Quay's own runtime carriers — a collision surface PEC-003 must avoid."
+    },
+    {
+      "object": "THSR snapshot / freeze / mechanical baseline (AC-500)",
+      "owner": "claudecodeui",
+      "evidence": [{ "repo": "claudecodeui", "path": "tasks/THSR-001.md" }],
+      "note": "Reached by `scripts/task-history-goal-gate.mjs --ac AC-500` in the ClaudeCodeUI repo."
+    },
+    {
+      "object": "THSR structured semantic generation: themes / developments / open items (AC-501)",
+      "owner": "claudecodeui",
+      "evidence": [
+        { "repo": "claudecodeui", "path": "tasks/THSR-002.md" },
+        { "repo": "claudecodeui", "path": "server/modules/quay-history/task-history-generation.service.ts" }
+      ],
+      "note": "A DIFFERENT report from Quay's. Any PEC graph contract that assumes Quay's report carries themes is assuming a field that does not exist."
+    },
+    {
+      "object": "THSR claim validation + human-judgment queue (AC-502)",
+      "owner": "claudecodeui",
+      "evidence": [{ "repo": "claudecodeui", "path": "tasks/THSR-003.md" }],
+      "note": "`residual` in PEC-006/007 must not be conflated with a THSR open judgment: the latter is a record in ClaudeCodeUI's store, the former is a graph node in Quay."
+    },
+    {
+      "object": "Cockpit task-history presentation incl. theme-development SVG (AC-503 + SVG gap task)",
+      "owner": "claudecodeui",
+      "evidence": [
+        { "repo": "claudecodeui", "path": "src/modules/quay/themeDevelopmentGraph.tsx" },
+        { "repo": "claudecodeui", "path": "tasks/gap-task-history-theme-development-svg.md" }
+      ],
+      "note": "Fast Track UI ownership. Quay must not build a second visual cockpit; PEC delivers projections/contracts and ClaudeCodeUI renders them."
+    },
+    {
+      "object": "inference profile settings + write-only token store + Settings UI",
+      "owner": "claudecodeui",
+      "evidence": [
+        { "repo": "claudecodeui", "path": "tasks/THSR-010.md" },
+        { "repo": "claudecodeui", "path": "tasks/THSR-011.md" }
+      ],
+      "note": "Quay's counterpart is role/profile declarations in .quay/config.yml (semantic-extractor / report-synthesizer) — a different mechanism, not a shared document."
+    },
+    {
+      "object": "semantic-graph plane (contract / store / theme identity / observed-time query / residual / projection)",
+      "owner": "quay",
+      "evidence": [
+        { "repo": "quay", "path": "tasks/PEC-002.md" },
+        { "repo": "quay", "path": "tasks/PEC-008.md" }
+      ],
+      "note": "NEW build in Quay (PEC-002..009). It does not exist today: packages/quay/src/semantic/ contains the section contract + fingerprinting, no graph store, no theme identity, no observed-time query."
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "quay.report.plan",
+      "owner": "quay",
+      "surface": "CLI + MCP",
+      "carrier": "packages/quay/src/cli/report.ts",
+      "probe": { "kind": "symbol", "symbol": "plan" },
+      "status": "present"
+    },
+    {
+      "id": "quay.report.run.model-synthesis",
+      "owner": "quay",
+      "surface": "CLI + MCP",
+      "carrier": "packages/quay/src/report/report-service.ts",
+      "probe": { "kind": "symbol", "symbol": "executeReportRun" },
+      "status": "present"
+    },
+    {
+      "id": "quay.report.latest-promotion",
+      "owner": "quay",
+      "surface": "CLI + MCP",
+      "carrier": "packages/quay/src/report/report-readings.ts",
+      "probe": { "kind": "symbol", "symbol": "latestReport" },
+      "status": "present"
+    },
+    {
+      "id": "quay.report.validate-citations",
+      "owner": "quay",
+      "surface": "CLI + MCP",
+      "carrier": "packages/quay/src/report/report-readings.ts",
+      "probe": { "kind": "symbol", "symbol": "validateReport" },
+      "status": "present"
+    },
+    {
+      "id": "quay.report.preview-partial",
+      "owner": "quay",
+      "surface": "CLI + MCP + Web UI",
+      "carrier": "packages/quay/src/report/report-preview.ts",
+      "probe": { "kind": "symbol", "symbol": "buildReportPreview" },
+      "status": "present"
+    },
+    {
+      "id": "quay.report.webui-display-window",
+      "owner": "quay",
+      "surface": "Web UI",
+      "carrier": "packages/quay/src/serve/report-ui.ts",
+      "probe": { "kind": "symbol", "symbol": "perItemTimestamps: false;" },
+      "status": "present"
+    },
+    {
+      "id": "quay.report.goal-states",
+      "owner": "quay",
+      "surface": "carrier",
+      "carrier": "packages/quay/src/report/report-goal-carrier.ts",
+      "probe": { "kind": "symbol", "symbol": "goalStatesForRun" },
+      "status": "present"
+    },
+    {
+      "id": "quay.semantic.section-contract",
+      "owner": "quay",
+      "surface": "library",
+      "carrier": "packages/quay/src/semantic/section-contract.ts",
+      "probe": { "kind": "symbol", "symbol": "SHAPE_SECTIONS" },
+      "status": "present"
+    },
+    {
+      "id": "quay.semantic.warmup-drain",
+      "owner": "quay",
+      "surface": "CLI",
+      "carrier": "packages/quay/src/cli/semantic-warmup.ts",
+      "probe": { "kind": "symbol", "symbol": "runWarmupDrain" },
+      "status": "present"
+    },
+    {
+      "id": "quay.semantic.direct-http-transport-optin",
+      "owner": "quay",
+      "surface": "CLI (opt-in)",
+      "carrier": "packages/quay/src/cli/semantic-warmup.ts",
+      "probe": { "kind": "symbol", "symbol": "createHttpAnthropicWarmupCallFn" },
+      "status": "present"
+    },
+    {
+      "id": "quay.driver.status-projection",
+      "owner": "quay",
+      "surface": "CLI",
+      "carrier": "packages/quay/src/cli/driver.ts",
+      "probe": { "kind": "symbol", "symbol": "status" },
+      "status": "present"
+    },
+    {
+      "id": "ccui.thsr.snapshot-freeze-baseline",
+      "owner": "claudecodeui",
+      "surface": "CLI scripts",
+      "carrier": "scripts/task-history-generate.ts",
+      "probe": { "kind": "presence" },
+      "status": "present"
+    },
+    {
+      "id": "ccui.thsr.store-and-projection",
+      "owner": "claudecodeui",
+      "surface": "server module",
+      "carrier": "server/modules/quay-history/task-history-report.projection.ts",
+      "probe": { "kind": "presence" },
+      "status": "present"
+    },
+    {
+      "id": "ccui.thsr.generation-async-job",
+      "owner": "claudecodeui",
+      "surface": "server module",
+      "carrier": "server/modules/quay-history/task-history-generation.service.ts",
+      "probe": { "kind": "presence" },
+      "status": "present"
+    },
+    {
+      "id": "ccui.thsr.theme-development-svg",
+      "owner": "claudecodeui",
+      "surface": "UI",
+      "carrier": "src/modules/quay/themeDevelopmentGraph.tsx",
+      "probe": { "kind": "symbol", "symbol": "aria-label" },
+      "status": "present"
+    },
+    {
+      "id": "ccui.inference.direct-http-gateway",
+      "owner": "claudecodeui",
+      "surface": "server module",
+      "carrier": "server/modules/llm-gateway/llm-client.ts",
+      "probe": { "kind": "symbol", "symbol": "completeLlm" },
+      "status": "present"
+    },
+    {
+      "id": "ccui.inference.profile-registry-v2",
+      "owner": "claudecodeui",
+      "surface": "server module + Settings UI",
+      "carrier": "server/modules/llm-gateway/inference-profile-registry.ts",
+      "probe": { "kind": "presence" },
+      "status": "present"
+    },
+    {
+      "id": "ccui.report.refresh-lock",
+      "owner": "claudecodeui",
+      "surface": "server module",
+      "carrier": "server/modules/quay-history/task-history-report.refresh.lock.ts",
+      "probe": { "kind": "presence" },
+      "status": "present"
+    }
+  ],
+  "reuse": [
+    {
+      "pecTask": "PEC-002",
+      "decision": "build-in-quay",
+      "reuse": [
+        "the canonical section contract + `buildTaskSemanticKeys` fingerprint identity as the node's addressable anchor (packages/quay/src/semantic/semantic-fingerprint.ts)",
+        "the report's citation ref shape (CitationRef with sourceHash) as the evidence-reference type instead of inventing a new one"
+      ],
+      "mustNotRebuild": ["a second task-body parser", "a second evidence-reference type"]
+    },
+    {
+      "pecTask": "PEC-003",
+      "decision": "build-in-quay",
+      "reuse": [
+        "the atomic-write + journal carrier idiom already used by report run stores and warmup runs (snapshot.json / run.json / journal.jsonl)",
+        "a NEW subdirectory under .quay/ chosen so it cannot collide with .quay/task-history-reports/ (ClaudeCodeUI's store)"
+      ],
+      "mustNotRebuild": ["an external graph database", "ClaudeCodeUI's task-history-report store"]
+    },
+    {
+      "pecTask": "PEC-004",
+      "decision": "build-in-quay",
+      "reuse": ["quay's existing stable-identity discipline (content-addressed ids + sourceHash) rather than model-chosen names"],
+      "mustNotRebuild": ["a second content-addressing scheme"]
+    },
+    {
+      "pecTask": "PEC-005",
+      "decision": "build-in-quay",
+      "reuse": [
+        "the frozen-snapshot replay idiom (report-snapshot.ts) for determinism",
+        "EXPLICITLY NOT the report display window: frozenAt is display-only and offers no per-item time"
+      ],
+      "mustNotRebuild": ["a per-item timestamp retrofit onto ReportItem/ReportTaskRow (that would make an existing, honest schema claim a timeline it does not have)"]
+    },
+    {
+      "pecTask": "PEC-006",
+      "decision": "build-in-quay",
+      "reuse": ["the report's `open-question` item kind as the ONLY existing analogue of a residual, consumed read-only"],
+      "mustNotRebuild": ["ClaudeCodeUI's human-judgment queue (it is a record store in another repo, not a Quay task)"]
+    },
+    {
+      "pecTask": "PEC-007",
+      "decision": "build-in-quay",
+      "reuse": ["Quay's task status/lifecycle facts through the Provider ABI — read as facts, never re-derived from report prose"],
+      "mustNotRebuild": ["a second task-status model"]
+    },
+    {
+      "pecTask": "PEC-008",
+      "decision": "build-in-quay",
+      "reuse": ["packages/quay/src/serve/report-ui.ts as the place a projection is RENDERED in Quay's own UI; a graph projection may be added there as a reader, never as a second generator"],
+      "mustNotRebuild": ["a report generator inside serve/", "a Cockpit clone"]
+    },
+    {
+      "pecTask": "PEC-009",
+      "decision": "build-in-quay",
+      "reuse": ["the real task store as the scale subject (not synthetic-only), the existing timing idiom from direct-warmup-bench.mjs"],
+      "mustNotRebuild": ["a new benchmark harness when scripts/analysis already holds the timer idiom"]
+    },
+    {
+      "pecTask": "PEC-010",
+      "decision": "contract-only",
+      "reuse": [
+        "the versioned projection contract as the handoff surface",
+        "ClaudeCodeUI's OWN llm-gateway/completeLlm and Cockpit as the consumer implementation (it already owns the transport and the UI)"
+      ],
+      "mustNotRebuild": ["any ClaudeCodeUI product code inside Quay", "a fake cross-project depends_on"]
+    },
+    {
+      "pecTask": "PEC-011",
+      "decision": "build-in-quay",
+      "reuse": ["the graph projection (PEC-008) as the pack's data source; the report's citation/evidence refs as the citation form"],
+      "mustNotRebuild": ["ClaudeCodeUI's session UI", "automatic context injection into an external session"]
+    },
+    {
+      "pecTask": "PEC-012",
+      "decision": "build-in-quay",
+      "reuse": ["the Quay task ABI (task_write) for any real task creation after explicit confirmation; a proposal draft is NOT a task and must not enter the ready pool"],
+      "mustNotRebuild": ["a second task store", "an auto-promotion path"]
+    },
+    {
+      "pecTask": "PEC-013",
+      "decision": "build-in-quay",
+      "reuse": [
+        "ClaudeCodeUI's real report store and SVG as the visual surface to observe",
+        "the multi-project task stores (plantuml-js, ClaudeCodeUI, Quay) as the acceptance subjects"
+      ],
+      "mustNotRebuild": ["the SVG", "the card list", "the Cockpit routing"]
+    }
+  ],
+  "gaps": [
+    {
+      "id": "G1-no-per-item-timeline",
+      "statement": "Quay's report has exactly one time coordinate (`frozenAt`) and NO per-item timestamp; the Web UI window is display-only. There is therefore nothing today that answers 'what did the system know at time T' per item.",
+      "severity": "high",
+      "evidence": [
+        { "repo": "quay", "path": "packages/quay/src/serve/report-ui.ts", "contains": "perItemTimestamps: false;" },
+        { "repo": "quay", "path": "packages/quay/src/report/report-map-reduce.ts", "contains": "interface ReportTaskRow" }
+      ],
+      "affectsTasks": ["PEC-005", "PEC-008"],
+      "note": "The fix is a NEW observed-time carrier (PEC-005), not a reinterpretation of the frozenAt window."
+    },
+    {
+      "id": "G2-two-independent-direct-http-transports",
+      "statement": "Two direct-HTTP inference transports already exist — Quay's `createHttpAnthropicWarmupCallFn` (opt-in, claude-code default) and ClaudeCodeUI's `completeLlm` (its THSR production path) — with no shared ABI and no shared quality evidence.",
+      "severity": "medium",
+      "evidence": [
+        { "repo": "quay", "path": "packages/quay/src/cli/semantic-warmup.ts", "contains": "createHttpAnthropicWarmupCallFn" },
+        { "repo": "claudecodeui", "path": "server/modules/llm-gateway/llm-client.ts", "contains": "completeLlm" }
+      ],
+      "affectsTasks": ["PEC-010", "PEC-011"],
+      "note": "A third transport inside PEC would make the duplication threefold. Neither goal asks for a merge, and GOAL-929's non-goals forbid changing the default."
+    },
+    {
+      "id": "G3-quay-has-no-task-history-report-store",
+      "statement": "Quay has no `task-history-reports` carrier at all; that path belongs entirely to ClaudeCodeUI. Meanwhile it lives inside the project's `.quay/` directory, next to Quay's own runtime carriers.",
+      "severity": "medium",
+      "evidence": [
+        { "repo": "claudecodeui", "path": "server/modules/quay-history/task-history-report.service.ts", "contains": "REPORT_RUNS_DIRNAME" }
+      ],
+      "affectsTasks": ["PEC-003", "PEC-008", "PEC-010"],
+      "note": "PEC-003 must pick a distinct subdirectory and must not read or write task-history-reports."
+    },
+    {
+      "id": "G4-two-structurally-different-report-schemas",
+      "statement": "Quay's ReportDocument carries tasks/sections/items (summary, claim, entity, open-question, section) with citations. ClaudeCodeUI's THSR report carries themes/relations/developments (expectation-evidence-interpretation-boundary events). Each side's report lacks the other's core concept.",
+      "severity": "high",
+      "evidence": [
+        { "repo": "quay", "path": "packages/quay/src/report/report-map-reduce.ts", "contains": "kind: \"summary\" | \"claim\" | \"entity\" | \"open-question\" | \"section\";" },
+        { "repo": "claudecodeui", "path": "server/modules/quay-history/task-history-report.types.ts", "contains": "developments: TaskHistoryReportDevelopment[];" }
+      ],
+      "affectsTasks": ["PEC-002", "PEC-006", "PEC-008"],
+      "note": "A PEC graph contract must define its own node/edge vocabulary. Reading either existing report as if it already were the graph is the duplication trap this audit exists to prevent."
+    },
+    {
+      "id": "G5-goal920-still-active",
+      "statement": "GOAL-920 (the plane that owns the report) is still `active`, while GOAL-923 and GOAL-929 are `achieved`. PEC must not cite the report plane as a closed, frozen contract.",
+      "severity": "medium",
+      "evidence": [{ "repo": "quay", "path": "goals/GOAL-920-quay-task-semantic-extraction-and-full-history-reporting.md", "contains": "status: active" }],
+      "affectsTasks": ["PEC-002", "PEC-008"],
+      "note": "A contract built on a still-moving plane should pin versions rather than assume finality (硬规则 4c: the quantity must survive every intervening layer)."
+    },
+    {
+      "id": "G6-relations-live-only-in-claudecodeui",
+      "statement": "The only theme-relation vocabulary in existence (`precedes` | `complements` | `same-theme`) lives in ClaudeCodeUI's report schema and validator, not in Quay.",
+      "severity": "medium",
+      "evidence": [
+        { "repo": "claudecodeui", "path": "server/modules/quay-history/task-history-report.types.ts", "contains": "relations: TaskHistoryReportRelation[];" },
+        { "repo": "claudecodeui", "path": "tasks/gap-task-history-theme-development-svg.md", "contains": "precedes" }
+      ],
+      "affectsTasks": ["PEC-002", "PEC-010"],
+      "note": "PEC's graph contract may ADOPT this vocabulary (it is evidence-backed and validated) but must not claim it was derived from Quay's report."
+    }
+  ],
+  "costs": {
+    "measurement": "structural-only",
+    "note": "No wall-clock or effort numbers are asserted: no such measurement exists for the not-yet-built PEC plane (硬规则 4: do not set numeric thresholds for quantities never measured). What IS measured here is structural: which carriers already exist and which PEC rows would otherwise have to build them.",
+    "rows": [
+      {
+        "id": "C1-frozenAt-window",
+        "reuseInstead": "read `timeBasis: \"report.frozenAt\"` + `perItemTimestamps: false` from the existing presentation model",
+        "costIfRebuilt": "a second display-window implementation whose time basis would diverge from the report's single coordinate",
+        "confidence": "by-construction",
+        "affectsTasks": ["PEC-005", "PEC-008"]
+      },
+      {
+        "id": "C2-thsr-visual-surface",
+        "reuseInstead": "ClaudeCodeUI's themeDevelopmentGraph.tsx + TaskHistoryReportSections.tsx as the rendering surface",
+        "costIfRebuilt": "a second cockpit SVG plus a second accessibility/text-alternative contract",
+        "confidence": "by-construction",
+        "affectsTasks": ["PEC-010", "PEC-013"]
+      },
+      {
+        "id": "C3-thsr-pipeline",
+        "reuseInstead": "ClaudeCodeUI's THSR-001..011 pipeline stays where it is; PEC consumes or hands off",
+        "costIfRebuilt": "re-implementing snapshot/freeze/generation/validation/judgments (5 stages) and the settings+token surface behind them",
+        "confidence": "by-construction",
+        "affectsTasks": ["PEC-010"]
+      },
+      {
+        "id": "C4-direct-http-transport",
+        "reuseInstead": "each repository keeps its own transport (quay: opt-in warmup carrier; ccui: completeLlm)",
+        "costIfRebuilt": "a third transport + a third provenance/token reading to keep consistent",
+        "confidence": "by-construction",
+        "affectsTasks": ["PEC-011"]
+      },
+      {
+        "id": "C5-section-contract",
+        "reuseInstead": "packages/quay/src/semantic/section-contract.ts + semantic-fingerprint.ts as the node anchor",
+        "costIfRebuilt": "a second body parser whose fingerprints would silently disagree with the extraction cache",
+        "confidence": "by-construction",
+        "affectsTasks": ["PEC-002", "PEC-003"]
+      }
+    ]
+  },
+  "risks": [
+    {
+      "id": "R1-duplicate-cockpit",
+      "statement": "PEC builds a Quay-side visual cockpit that competes with ClaudeCodeUI's Fast Track UI.",
+      "likelihood": "plausible",
+      "impact": "high",
+      "mitigation": "PEC-008/010 deliver projections and a handoff contract; rendering stays in ClaudeCodeUI (PEC-010 explicitly forbids writing ClaudeCodeUI product code from Quay).",
+      "affectsTasks": ["PEC-008", "PEC-010"]
+    },
+    {
+      "id": "R2-frozenAt-misread-as-timeline",
+      "statement": "A PEC task reads the display window as if it were a per-item timeline, then builds 'time travel' on a quantity that never carried per-item time.",
+      "likelihood": "observed-as-a-documented-risk",
+      "impact": "high",
+      "mitigation": "G1 records the displacement; PEC-005 must introduce its own observed-time carrier and PEC-008 must state the time basis explicitly.",
+      "affectsTasks": ["PEC-005", "PEC-008"]
+    },
+    {
+      "id": "R3-second-report-generator",
+      "statement": "A PEC task adds a new report generator or a second `task-history-reports` writer inside Quay, producing two answers to one question.",
+      "likelihood": "plausible",
+      "impact": "high",
+      "mitigation": "mustNotRebuild entries 1-3; reuse rows C1/C3; PEC-003 picks a distinct .quay subdirectory.",
+      "affectsTasks": ["PEC-003", "PEC-008"]
+    },
+    {
+      "id": "R4-schema-conflation",
+      "statement": "PEC's graph nodes are modelled as if Quay's report already had themes/developments, or as if ClaudeCodeUI's themes were Quay facts.",
+      "likelihood": "plausible",
+      "impact": "medium",
+      "mitigation": "G4 + G6; PEC-002 defines its own explicit node/edge vocabulary with a `source`/`evidenceType` on every edge.",
+      "affectsTasks": ["PEC-002", "PEC-006"]
+    },
+    {
+      "id": "R5-active-goal-snapshot",
+      "statement": "A PEC contract freezes against GOAL-920 while GOAL-920 is still active, so a later change silently invalidates the contract.",
+      "likelihood": "plausible",
+      "impact": "medium",
+      "mitigation": "G5; version the contract and pin the report schema/namespace it was derived from.",
+      "affectsTasks": ["PEC-002", "PEC-008"]
+    }
+  ],
+  "mustNotRebuild": [
+    {
+      "object": "GOAL-920 报告窗口语义 (display-only frozenAt window)",
+      "why": "The window is a presentation filter over one immutable instant. It carries no per-item time; a re-implementation would either duplicate the filter or, worse, imply a timeline the report does not have.",
+      "existingCarrier": "packages/quay/src/serve/report-ui.ts",
+      "pecAlternative": "Read the existing `timeBasis`/`perItemTimestamps` readings; build observed time in PEC-005's own carrier."
+    },
+    {
+      "object": "ClaudeCodeUI THSR 任务历史路径 (.quay/task-history-reports/<runId>/ + its pipeline)",
+      "why": "Five stages (snapshot/freeze/generate/validate/judge-queue) plus the store and its projection already exist and are owned end-to-end by another repository. Quay has no reference to this path; a parallel writer would create two truths about the same store.",
+      "existingCarrier": "server/modules/quay-history/task-history-report.service.ts",
+      "pecAlternative": "Hand off via PEC-010's versioned projection contract; never write into that directory."
+    },
+    {
+      "object": "现有 SVG 能力 (theme-development time axis / swimlanes / relations)",
+      "why": "The SVG already implements the time axis from `developments[].at`, one lane per theme, relation edges with 前置/互补/同主题 labels, an explicit 'no relations recorded' state, an accessible name and a hidden text alternative.",
+      "existingCarrier": "src/modules/quay/themeDevelopmentGraph.tsx",
+      "pecAlternative": "PEC delivers a projection; ClaudeCodeUI renders it with the existing component."
+    },
+    {
+      "object": "Quay 的 report 控制面与 latest 晋升规则 (plan/run/status/cancel/show/latest/validate/preview)",
+      "why": "Eight MCP tools and seven CLI verbs already expose ONE document. A new surface would be a second answer to the same question.",
+      "existingCarrier": "packages/quay/src/cli/report.ts",
+      "pecAlternative": "Add a NEW verb family for the graph plane; leave the report family untouched."
+    },
+    {
+      "object": "既有 direct HTTP transport (两份，各属其仓)",
+      "why": "Quay's opt-in warmup carrier and ClaudeCodeUI's completeLlm already implement direct HTTP with their own provenance readings. A third would inherit the same divergence without either goal asking for a merge.",
+      "existingCarrier": "packages/quay/src/cli/semantic-warmup.ts",
+      "pecAlternative": "Consume the existing transport; if PEC needs calls, route through the existing warmup transport."
+    },
+    {
+      "object": "canonical section contract 与语义指纹 (SHAPE_SECTIONS + buildTaskSemanticKeys)",
+      "why": "This is the single source of truth for what a semantic unit IS. A second parser produces fingerprints that silently disagree with the extraction cache.",
+      "existingCarrier": "packages/quay/src/semantic/section-contract.ts",
+      "pecAlternative": "Use the existing keys as node anchors."
+    }
+  ],
+  "pecBoundaries": [
+    {
+      "task": "PEC-002",
+      "decision": "build-in-quay",
+      "reuses": ["section-contract", "semantic-fingerprint", "CitationRef"],
+      "mustNot": ["assume Quay's report already has themes/developments", "reuse the report ItemKind enum as the graph node vocabulary"]
+    },
+    {
+      "task": "PEC-003",
+      "decision": "build-in-quay",
+      "reuses": ["atomic-write + journal carrier idiom", "content-addressed ids"],
+      "mustNot": ["read or write .quay/task-history-reports/", "introduce an external graph database"]
+    },
+    {
+      "task": "PEC-004",
+      "decision": "build-in-quay",
+      "reuses": ["content-addressing discipline"],
+      "mustNot": ["let the model assign theme ids without an anchor"]
+    },
+    {
+      "task": "PEC-005",
+      "decision": "build-in-quay",
+      "reuses": ["frozen-snapshot replay determinism"],
+      "mustNot": ["retrofit per-item timestamps onto ReportItem/ReportTaskRow", "reinterpret the frozenAt window as a timeline"]
+    },
+    {
+      "task": "PEC-006",
+      "decision": "build-in-quay",
+      "reuses": ["report open-question items (read-only analogue)"],
+      "mustNot": ["treat ClaudeCodeUI's judgment store as a Quay residual store", "auto-create tasks from residuals"]
+    },
+    {
+      "task": "PEC-007",
+      "decision": "build-in-quay",
+      "reuses": ["Quay task status/lifecycle facts via the Provider ABI"],
+      "mustNot": ["re-derive status from report prose", "auto-close a residual"]
+    },
+    {
+      "task": "PEC-008",
+      "decision": "build-in-quay",
+      "reuses": ["serve/report-ui.ts as a rendering location", "the existing coverage/unknown readings"],
+      "mustNot": ["add a report generator under serve/", "clone the Cockpit"]
+    },
+    {
+      "task": "PEC-009",
+      "decision": "build-in-quay",
+      "reuses": ["real task store as the subject", "existing timing idiom in scripts/analysis"],
+      "mustNot": ["assert numeric thresholds for never-measured quantities"]
+    },
+    {
+      "task": "PEC-010",
+      "decision": "contract-only",
+      "reuses": ["versioned projection contract", "ClaudeCodeUI's own transport/UI ownership"],
+      "mustNot": ["write ClaudeCodeUI product code from Quay", "fabricate a cross-project depends_on"]
+    },
+    {
+      "task": "PEC-011",
+      "decision": "build-in-quay",
+      "reuses": ["graph projection", "report citation/evidence refs"],
+      "mustNot": ["implement ClaudeCodeUI session UI", "auto-inject into an external session"]
+    },
+    {
+      "task": "PEC-012",
+      "decision": "build-in-quay",
+      "reuses": ["task ABI (task_write) for confirmed creation"],
+      "mustNot": ["let a proposal draft enter the ready pool", "auto-promote"]
+    },
+    {
+      "task": "PEC-013",
+      "decision": "build-in-quay",
+      "reuses": ["ClaudeCodeUI report store + SVG as the observed surface", "multi-project task stores as subjects"],
+      "mustNot": ["rebuild the SVG or the Cockpit", "count file existence as visual acceptance"]
+    }
+  ]
+}
