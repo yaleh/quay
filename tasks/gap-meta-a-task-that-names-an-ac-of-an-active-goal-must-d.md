@@ -2,7 +2,7 @@
 id: gap-meta-a-task-that-names-an-ac-of-an-active-goal-must-d
 title: AC-1075's empty-subject arm must report a MEASURED empty population as a
   pass, not as NOT-EVALUATED
-status: todo
+status: ready
 labels:
   - meta-driver
   - driver-candidate
