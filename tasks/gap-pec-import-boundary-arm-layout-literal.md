@@ -2,7 +2,7 @@
 id: gap-pec-import-boundary-arm-layout-literal
 title: AC-1090 判据红：`no-external-backend` 两臂按旧目录字面量把仓内 kernel/semantic import
   判成「外部后端」（4fafa8377 搬迁语义包）⇒ 判定改为解析后比对，并以「注入外部后端必须仍判红」的咬合控制验收
-status: todo
+status: ready
 labels:
   - gap
   - defect
