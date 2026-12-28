@@ -3,7 +3,7 @@ id: gap-routine-architecture-analysis-god-package-semantic-291-entities
 title: "architecture-analysis: packages/quay/src/semantic is the only
   size-qualified package with no prior god-package task: 291 entities across 13
   files (5.8x the 50-entity floor), 12,283"
-status: todo
+status: ready
 labels:
   - gap
   - routine-filed
