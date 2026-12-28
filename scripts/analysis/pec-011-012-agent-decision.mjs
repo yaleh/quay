@@ -92,13 +92,6 @@ function codesOf(validation) {
   return validation.issues.map((issue) => issue.code);
 }
 
-function refusalDetail(name, validation, expected) {
-  const codes = codesOf(validation);
-  if (validation.ok) return { state: STATE.FAIL, detail: `${name}: ACCEPTED but must be refused (${expected})` };
-  if (!codes.includes(expected)) return { state: STATE.FAIL, detail: `${name}: expected ${expected}, got ${codes.join(",") || "(no codes)"}` };
-  return { state: STATE.PASS, detail: `${name} → ${expected}` };
-}
-
 // ── FIXTURES (shared with plugin/test/pec-agent-context.test.mjs) ─────────────────────────────
 
 const TEMP_ROOTS = [];

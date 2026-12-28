@@ -1010,10 +1010,6 @@ const REQUIRED_PACK_KEYS = [
   "authority",
 ] as const;
 
-function isStateWord(value: unknown): value is string {
-  return typeof value === "string";
-}
-
 export function validateAgentContext(value: unknown): AgentContextValidation {
   const issues: AgentContextIssue[] = [];
   const fail = (code: AgentContextErrorCode, at: string, detail: string): void => {
