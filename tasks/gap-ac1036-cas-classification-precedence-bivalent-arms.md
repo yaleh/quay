@@ -98,3 +98,13 @@ goal_ac: AC-1036
 - `develop` 上的 `plugin/test/claim-fenced-landing.test.mjs` 仍是 **134 行 base 版**、`packages/quay/src/fan-in/claim-landing-fence.ts` 在 develop 上**不存在** ⇒ 本卡证据只存在于 `goal/GOAL-926` 这条线（pre-merge 阶段），**不代表 develop 已验证**。
 - AC10/AC11/AC12 覆盖的是**注入式**输入：AC12 的 `ambiguous` 由 bare remote 的 `pre-receive` 钩子打印传输词并拒绝更新注入，不是真实网络中断；AC10 的两段文本是构造的；AC11 是合成回读值。一次**真实**红里分类器到底吃到什么，仍要等第一份来自生产路径的 `cas-text=` 读数。
 - 因此本卡的结论是**结构性的**：该取值不再由措辞混合决定（判定序换了方向 + 三个臂共用同一判定），而不是"连跑 20 次证明不会红"。20/20 是回归基线，不是因果证据。
+
+## Blocker
+
+**2026-12-28T22:47:44.742Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：step=merge-develop: Auto-merging plugin/scripts/meta-driver.ts
+CONFLICT (content): Merge conflict in plugin/scripts/meta-driver.ts
+Automatic merge failed; fix conflicts and then commit the result.
+- run_id：wk-prod-anchor
+- session_id：452f156e-5a8a-45e0-822f-3bd8be912148
