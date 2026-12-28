@@ -1,0 +1,467 @@
+# PEC 语义图契约（`quay-pec-graph/v1`）
+
+> **正本**：`packages/quay/src/semantic/graph-contract.ts`（类型 + 运行时校验器）。本文件是它的人读版本。
+> **本文件不是自证的**：`scripts/analysis/pec-002-graph-contract.mjs --check` 会机械比对两侧 ——
+> 每个枚举成员必须在这里出现、错误码表必须与 `CONTRACT_ERROR_CODES` **双向**一致、下面每一个
+> fenced sample 都会被**真实校验器**跑一遍（标注为合法的必须通过，标注为非法的必须报出指定错误码）、
+> 第 8 节的消费方符号表必须逐个是模块的真实导出。因此本文件的任何漂移都会让 `--check` 变红。
+> 这是 ADR-004 的要求：散文会被改写掉，可重读的断言不会。
+
+## 0. 这份契约要防止的三件事
+
+| 反面 | 现实来源 | 本契约的拒绝方式 |
+|---|---|---|
+| **把「字段不存在」读成「数量为零」** | plantuml-js 真实报告 `run-20261227T232252Z-a03121/report.json`：`themes`/`developments`/`openItems` 都在，**没有任何 `relations` 键**；驾驶舱原型却记为「0 条 relations」 | `relations` 是必填对象；整块缺失 ⇒ `RELATIONS_OMITTED`。零关系只能写成 `state: evaluated` + `relations: []` |
+| **把「没判定」压成 `false`** | 布尔字段只能表达两态；`false` 会同时被读成「判定为无」与「无法判定」 | 所有状态位都是**闭合字符串枚举**；任何状态下传 `false` ⇒ `BOOLEAN_STATE_NOT_ALLOWED`（`verdictOf()` 是唯一判定入口） |
+| **没有可重读证据的关系** | 抽取产物里一条「A 影响 B」若不能指回具体段落与哈希，事后无法证伪 | `evidenceRefs` 必须非空；每个引用必须带 `excerptHash` 与**由字段推导出的** `locator` |
+
+## 1. 文档形状
+
+```ts
+GraphDocument {
+  contractVersion: "quay-pec-graph/v1"   // 与 GRAPH_CONTRACT_VERSION 同一字面量
+  graphId: string                        // 图标识；跨重启稳定（PEC-003 读回时用它比对）
+  workspaceScope: string                 // 哪个工作区
+  createdAt: string                      // 生成时刻，必为毫秒 ISO-8601 UTC（我们自己产生的量）
+  sourceFingerprint: string               // "sha256:<64 hex>" 或 "unfingerprinted:<理由>"
+  coverage: Coverage                     // 本次到底覆盖了什么
+  unknown: UnknownRecord                 // 本次显式承认不知道什么
+  nodes: GraphNode[]
+  relations: RelationReading             // 必填；见第 3 节
+}
+```
+
+**为什么 `createdAt` 不需要 `datePrecision`**：它是**生成**的时刻，精度由我们决定，恒为毫秒。
+`datePrecision` 只用于**观测到**的时刻（任务状态事件、提交、会话记录）——那些量的精度不是我们能定的。
+
+`sourceFingerprint` 的空串**不是**「没有指纹」的合法写法。合法写法是 `unfingerprinted:<理由>`；
+空串 ⇒ `SOURCE_FINGERPRINT_INVALID`。理由与第 0 节同构：**缺失必须有名字**。
+
+### 1.1 节点
+
+```ts
+GraphNode {
+  id: string                 // 自然键 "<kind>:<稳定键>"，前缀必须等于 kind
+  kind: NodeKind             // 第 2 节的闭合集
+  label: string
+  attrs: Record<string, …>   // 按 kind 的必填键，见 NODE_ATTR_REQUIREMENTS
+  evidenceRefs: EvidenceRef[]
+  temporal: NodeTemporal
+}
+```
+
+`id` 的 kind 前缀是**强制的**（不匹配 ⇒ `NODE_ID_KIND_MISMATCH`）：这样 PEC-003 只靠 `id` 就能去重，
+不必再维护第二张「id → 类型」表。各 kind 的 `attrs` 必填键：
+
+| kind | 必填 attrs | 说明 |
+|---|---|---|
+| `task` | `title` `status` | 任务的状态词取自 quay 生命周期（`done`/`ready`/…） |
+| `commit` | `sha` | |
+| `session` | `sessionId` | |
+| `report-section` | `reportRunId` `section` | 报告内的一节 |
+| `theme` | `key` `title` | `key` 是 PEC-004 主题身份的前身 |
+| `goal` | `goalId` | |
+| `claim` | `claimId` `text` | |
+| `residual` | `description` | |
+
+### 1.2 关系
+
+```ts
+GraphRelation {
+  id: string                 // 自然键 "<kind>:<from>-><to>"（即去重键）
+  kind: RelationKind
+  from: string; to: string   // 端点必须出现在 nodes 中
+  evidenceType: EvidenceType
+  evidenceRefs: EvidenceRef[]  // 必须非空
+  assertedAt: string
+  datePrecision: DatePrecision
+  note: string | null
+}
+```
+
+**同一 `(kind, from, to)` 只能有一行**：重复断言必须**合并**（并集 `evidenceRefs`，`assertedAt` 取最早），
+不是追加第二行（重复 ⇒ `DUPLICATE_RELATION_ID`）。这是 PEC-003「重复 ingest 计数不翻倍」的契约侧前提。
+
+`evidenceType` 是整个契约里最吃重的一个字段，它决定这条边**能不能被当事实渲染**：
+
+| 取值 | 含义 | 消费方必须怎么用 |
+|---|---|---|
+| `mechanical` | 由机械读到的事实推出（如 `developments[].themeId` ⇒ `belongs_to`） | 可重算、可信任，`relationAssertionLevel()` 返回 `mechanical-fact` |
+| `model` | 模型推断 | 必须与原抽取一起展示；`model-inference`，**不得**与 mechanical 并列计数 |
+| `proposed` | 假设 / 提案 | 只能是 `proposal`；PEC-007 的正反证据、PEC-008 的投影都必须能把它筛掉 |
+
+## 2. 枚举（全部闭合；未列出的取值一律拒绝）
+
+**节点类别** `GRAPH_NODE_KINDS`：
+`task` · `commit` · `session` · `report-section` · `theme` · `goal` · `claim` · `residual`
+
+**关系类别** `GRAPH_RELATION_KINDS`：
+`derived_from` · `evidenced_by` · `belongs_to` · `relates_to` · `supersedes` · `blocks`
+
+**证据强度** `EVIDENCE_TYPES`：`mechanical` · `model` · `proposed`
+
+**证据载体** `EVIDENCE_KINDS`：
+`task-section` · `git-commit` · `session-message` · `report-section` · `file` · `gate-event`
+
+**日期精度** `DATE_PRECISIONS`：`millisecond` · `second` · `minute` · `hour` · `day` · `unknown`
+
+**时间来源** `TIME_SOURCES**：
+`status-event` · `git-commit` · `session-transcript` · `file-mtime` · `declared` · `unknown`
+
+**关系读数状态** `RELATION_STATES`：`evaluated` · `missing` · `unknown` · `out-of-coverage`
+
+**覆盖状态** `COVERAGE_STATES`：`full` · `partial` · `none` · `unknown`
+
+**未知台账状态** `UNKNOWN_STATES`：`none-recorded` · `recorded` · `not-evaluated`
+
+**通用判定词** `VERDICTS`：`present` · `absent` · `unknown` · `not-evaluated`
+
+> `absent` 是**判定为无**，`unknown` 是**未判定**。`false` 表达不了这个差别，所以本契约里没有任何
+> 状态位接受布尔值。
+
+## 3. 关系读数：四个取值，零关系必须显式
+
+```ts
+RelationReading { state: RelationState; relations: GraphRelation[]; reason: string | null }
+```
+
+| state | 含义 | 约束 |
+|---|---|---|
+| `evaluated` | 覆盖范围内**判过了**；`relations` 可以为空，**空数组即「判定为零」** | `reason` 必须为 `null` |
+| `missing` | 来源**根本没有关系层**（字段不存在） | `relations` 必须为 `[]`，`reason` 必须非空 |
+| `unknown` | 尝试过判定，判不出来 | 同上 |
+| `out-of-coverage` | 声明的覆盖范围排除了这个问题 | 同上 |
+
+四条生成器是**唯一**合法的「没有关系」写法：`evaluatedZeroRelations()` / `missingRelations(reason)` /
+`unknownRelations(reason)` / `outOfCoverageRelations(reason)`。手写 `[]`（缺 `state`）与手写 `false`
+分别撞 `RELATIONS_OMITTED` 与 `BOOLEAN_STATE_NOT_ALLOWED`。
+
+**为什么 `missing` 必须与 `evaluated`+`[]` 分开**：见第 7 节的真实样本 —— 那份报告没有关系层，
+把它记成 0 关系是**来源没做过的推断**；记成 `missing` 才是诚实的读数。
+
+### 3.1 证据引用
+
+`evidenceRefs` 的每一项都必须能被**重新读到**：
+
+```ts
+EvidenceRef {
+  kind: EvidenceKind
+  locator: string          // 由该 kind 的必填字段推导，校验器会重推并比对
+  excerptHash: string      // "sha256:<64 hex>"，必填
+  …该 kind 的必填字段
+}
+```
+
+各 kind 的 `locator` 推导式（`EVIDENCE_LOCATOR_SPECS`）：
+
+| kind | 必填字段 | locator 形如 |
+|---|---|---|
+| `task-section` | `taskId` `section` `startLine` `endLine` | `task:<taskId>#<section>@L<startLine>-L<endLine>` |
+| `git-commit` | `commit` | `git:<commit>` |
+| `session-message` | `sessionId` `messageId` | `session:<sessionId>#<messageId>` |
+| `report-section` | `reportRunId` `section` | `report:<reportRunId>#<section>` |
+| `file` | `path` | `file:<path>` |
+| `gate-event` | `taskId` `eventId` | `gate:<eventId>@<taskId>` |
+
+`locator` 与自己的字段不一致 ⇒ `EVIDENCE_LOCATOR_MISMATCH`。理由：一个既能自由填写又与字段并存的
+定位串，是同一个事实的第二份表述，第一次写错就永久分叉。
+
+## 4. `datePrecision`：不许发明精度
+
+观测到的时刻必须携带**它实际有的**精度：
+
+| 字面量 | 精度 | 载体 |
+|---|---|---|
+| `2026-12-23T11:27:55.058Z` | `millisecond` | 任务状态事件、会话记录 |
+| `2026-12-23T11:27:55Z` | `second` | git 提交时间 |
+| `2026-12-23T11:27Z` | `minute` | |
+| `2026-12-23T11Z` | `hour` | |
+| `2026-12-23` | `day` | 只写日期的 frontmatter |
+
+规则（`PRECISION_RANK`）：
+
+- **声明精度高于字面量实际精度 ⇒ `PRECISION_MISMATCH`**（`2026-12-23` 标成 `millisecond` 就是发明精度）。
+- 声明精度**低于**实际精度是允许的（少声称不是撒谎）。
+- `datePrecision: unknown` 时 `at` 必须是 `null`，且 `reason` 必须非空
+  （`TEMPORAL_UNKNOWN_REASON_REQUIRED`）。**`1970-01-01`、空串、`0` 都不是「未知」**。
+- 只接受 `Z` 结尾的 UTC 与裸 `YYYY-MM-DD`。带偏移量的字面量会让同一时刻有两种写法、字符串比较却不等，
+  PEC-003 会把它当两个事件。
+
+## 5. `coverage` 与 `unknown`
+
+```ts
+Coverage { state: CoverageState; scope: string; includedSources: string[]; excludedSources: string[]; note: string | null }
+```
+
+- `full` 但 `excludedSources` 非空 ⇒ `COVERAGE_FULL_WITH_EXCLUSIONS`（典型的覆盖范围谎报）。
+- `partial` 却不写排除项 ⇒ `COVERAGE_PARTIAL_WITHOUT_EXCLUSIONS`。
+- `none` 不能有 `includedSources`；`unknown` 必须在 `note` 里写清没能确定什么。
+
+```ts
+UnknownRecord { state: UnknownState; items: UnknownItem[]; note: string | null }
+UnknownItem   { aspect: string; reason: string; affectedNodeIds: string[] }
+```
+
+`none-recorded`（**查过，没有未知**）与 `not-evaluated`（**没查**）是两个取值，不是同一个东西。
+`recorded` 必须至少有一条 item，且 item 指向的节点必须真实存在。
+
+## 6. 合法样例
+
+最小但完整的一张图：一个主题 + 一个任务，**关系判定为零并显式写出**。
+
+```json contract-sample:valid
+{
+  "contractVersion": "quay-pec-graph/v1",
+  "graphId": "graph:plantuml-zero",
+  "workspaceScope": "workspace:plantuml-js",
+  "createdAt": "2026-12-28T00:00:00.000Z",
+  "sourceFingerprint": "sha256:7aecacd6fc96af4da76be3e490bd172a1e42adc1d08ae8b54f8a6efc5ac5a50f",
+  "coverage": { "state": "full", "scope": "run-20261227T232252Z-a03121", "includedSources": ["report.json"], "excludedSources": [], "note": null },
+  "unknown": { "state": "none-recorded", "items": [], "note": null },
+  "nodes": [
+    {
+      "id": "theme:theme-ae0fffd19f8a",
+      "kind": "theme",
+      "label": "architecture-analysis-duplication-consolidation",
+      "attrs": { "key": "architecture-analysis-duplication-consolidation", "title": "Routine-filed architecture-analysis duplication findings resolved by single-source extraction" },
+      "evidenceRefs": [],
+      "temporal": { "at": "2026-12-23T11:27:55.058Z", "datePrecision": "millisecond", "timeSource": "status-event", "reason": null }
+    },
+    {
+      "id": "task:gap-routine-architecture-analysis-dup-chrome-helper-triplicated",
+      "kind": "task",
+      "label": "gap-routine-architecture-analysis-dup-chrome-helper-triplicated",
+      "attrs": { "title": "architecture-analysis dup-finding: chrome helper triplicated", "status": "done" },
+      "evidenceRefs": [],
+      "temporal": { "at": "2026-12-23", "datePrecision": "day", "timeSource": "declared", "reason": null }
+    }
+  ],
+  "relations": { "state": "evaluated", "relations": [], "reason": null }
+}
+```
+
+## 7. 真实 plantuml-js 样本：为什么「0 关系」必须显式
+
+真实来源（**只读**，本任务不改它）：
+
+| 量 | 读数 |
+|---|---|
+| 路径 | `/home/yale/work/plantuml-js/.quay/task-history-reports/run-20261227T232252Z-a03121/report.json` |
+| `snapshotHash` | `sha256:7aecacd6fc96af4da76be3e490bd172a1e42adc1d08ae8b54f8a6efc5ac5a50f` |
+| `generatedAt` | `2026-12-27T23:22:52.841Z` |
+| `themes` | 2 |
+| `developments` | 8 |
+| `taskSemantics` | 8 |
+| `openItems` | 11 |
+| `relations` 键 | **不存在** |
+| `determinism` 自述 | mechanical 冻结、semantic 依赖模型、可字节级重放 |
+
+驾驶舱原型把这份报告记成「0 条 relations」。但报告**没有关系层**，所以那是原型做的推断，
+不是报告给的事实。契约把两者分成两个 fixture，并且**必须不同**：
+
+- `plantuml-declared-relations-omitted` → `{ state: "missing", relations: [], reason: "report.json carries no relations key at all" }`
+- `plantuml-zero-relations-explicit` → `{ state: "evaluated", relations: [], reason: null }`
+
+第三类读数是报告**机械蕴含**的边：`developments[].themeId` ⇒ `task belongs_to theme`，
+`evidenceType: mechanical`，证据就是那一条真实 `evidenceRef`
+（`section-requested-action`，L34–35，`sha256:cf10cbd0…`）。这条边进 `plantuml-typed-relations` fixture。
+
+另一条真实约束：Task History 报告的形态是**没有 per-item 时间戳**的（PEC-001 审计：
+`report-ui.ts` 的 `timeSource: "report.frozenAt"` + `perItemTimestamps: false`）。因此
+`report-section` 节点的 `temporal` 只能是 `datePrecision: unknown` 且 `reason` 写明这一点 ——
+它的「未知」是**测出来的**，不是没实现。
+
+`--check` 的 `live-sample` 臂会在本机重读上面这份文件，核对这 6 个读数与真实 `excerptHash`；
+读不到（别的机器没有该工作区）⇒ **`not-evaluated`（exit 3）**，绝不降级成「报告没有关系」。
+
+## 8. 消费方：PEC-003 及之后
+
+PEC-003 的 `graph-store.ts` 只依赖本契约，**不重新定义图字段**。可依赖的运行时符号：
+
+```text contract-consumer-symbols
+GRAPH_CONTRACT_VERSION
+GRAPH_NODE_KINDS
+GRAPH_RELATION_KINDS
+EVIDENCE_TYPES
+EVIDENCE_KINDS
+DATE_PRECISIONS
+TIME_SOURCES
+RELATION_STATES
+COVERAGE_STATES
+UNKNOWN_STATES
+VERDICTS
+CONTRACT_ERROR_CODES
+NODE_ATTR_REQUIREMENTS
+EVIDENCE_LOCATOR_SPECS
+validateGraphDocument
+parseGraphDocument
+createGraphDocument
+validateGraphNode
+validateGraphRelation
+validateEvidenceRef
+validateNodeTemporal
+evaluatedZeroRelations
+missingRelations
+unknownRelations
+outOfCoverageRelations
+relationAssertionLevel
+locatorFor
+precisionOfDateLiteral
+verdictOf
+describeContract
+```
+
+约定：
+
+- **持久化**：整份 `GraphDocument` 序列化即存储单元；读回走 `parseGraphDocument`（不合法 ⇒ 带错误码拒绝，
+  不得静默当成空图）。`graphId` + `contractVersion` 是跨重启同一性判据。
+- **增量**：节点用 `validateGraphNode`、关系用 `validateGraphRelation` 逐条校验，不必整篇重验。
+- **版本**：`contractVersion` 只由 `GRAPH_CONTRACT_VERSION` 产生；`createGraphDocument` 负责盖章。
+- **无外部图数据库**：契约只描述内存/文件里的纯 JSON 形状，没有任何存储后端假设。
+
+`--check` 的 `consumer-pec003` 臂现在（PEC-003 之前）就证明三件事：①上面 22 个符号全部是真实导出；
+②序列化 → `parseGraphDocument` → 校验的往返不丢 `graphId`/`contractVersion`/节点/关系/证据；
+③**仓库内除本契约外没有任何模块重新声明这些字段或枚举**（按位置判定，注释不算）。
+第 ③ 条在 `graph-store.ts` 落地后仍然生效 —— 它一旦另立一套 `NodeKind`，这个臂立刻变红。
+
+## 9. 非法样例
+
+四个样本，每个都会被真实校验器跑一遍并**必须**报出指定错误码。
+
+**(a) 整块 `relations` 缺失** —— 最危险的一种：省略被读成「零关系」。
+
+```json contract-sample:illegal:RELATIONS_OMITTED
+{
+  "contractVersion": "quay-pec-graph/v1",
+  "graphId": "graph:defect-omitted",
+  "workspaceScope": "workspace:plantuml-js",
+  "createdAt": "2026-12-28T00:00:00.000Z",
+  "sourceFingerprint": "sha256:7aecacd6fc96af4da76be3e490bd172a1e42adc1d08ae8b54f8a6efc5ac5a50f",
+  "coverage": { "state": "full", "scope": "run-20261227T232252Z-a03121", "includedSources": ["report.json"], "excludedSources": [], "note": null },
+  "unknown": { "state": "none-recorded", "items": [], "note": null },
+  "nodes": []
+}
+```
+
+**(b) 未注册的节点类别**
+
+```json contract-sample:illegal:UNKNOWN_NODE_KIND
+{
+  "contractVersion": "quay-pec-graph/v1",
+  "graphId": "graph:defect-node-kind",
+  "workspaceScope": "workspace:plantuml-js",
+  "createdAt": "2026-12-28T00:00:00.000Z",
+  "sourceFingerprint": "sha256:7aecacd6fc96af4da76be3e490bd172a1e42adc1d08ae8b54f8a6efc5ac5a50f",
+  "coverage": { "state": "full", "scope": "run-20261227T232252Z-a03121", "includedSources": ["report.json"], "excludedSources": [], "note": null },
+  "unknown": { "state": "none-recorded", "items": [], "note": null },
+  "nodes": [
+    {
+      "id": "concept:whatever",
+      "kind": "concept",
+      "label": "a category nobody declared",
+      "attrs": {},
+      "evidenceRefs": [],
+      "temporal": { "at": null, "datePrecision": "unknown", "timeSource": "unknown", "reason": "no carrier" }
+    }
+  ],
+  "relations": { "state": "evaluated", "relations": [], "reason": null }
+}
+```
+
+**(c) 关系没有证据**
+
+```json contract-sample:illegal:RELATION_EVIDENCE_REQUIRED
+{
+  "contractVersion": "quay-pec-graph/v1",
+  "graphId": "graph:defect-no-evidence",
+  "workspaceScope": "workspace:plantuml-js",
+  "createdAt": "2026-12-28T00:00:00.000Z",
+  "sourceFingerprint": "sha256:7aecacd6fc96af4da76be3e490bd172a1e42adc1d08ae8b54f8a6efc5ac5a50f",
+  "coverage": { "state": "full", "scope": "run-20261227T232252Z-a03121", "includedSources": ["report.json"], "excludedSources": [], "note": null },
+  "unknown": { "state": "none-recorded", "items": [], "note": null },
+  "nodes": [
+    { "id": "theme:theme-ae0fffd19f8a", "kind": "theme", "label": "t", "attrs": { "key": "k", "title": "t" }, "evidenceRefs": [], "temporal": { "at": "2026-12-23", "datePrecision": "day", "timeSource": "declared", "reason": null } },
+    { "id": "task:t1", "kind": "task", "label": "t1", "attrs": { "title": "t1", "status": "done" }, "evidenceRefs": [], "temporal": { "at": "2026-12-23", "datePrecision": "day", "timeSource": "declared", "reason": null } }
+  ],
+  "relations": {
+    "state": "evaluated",
+    "relations": [
+      { "id": "belongs_to:task:t1->theme:theme-ae0fffd19f8a", "kind": "belongs_to", "from": "task:t1", "to": "theme:theme-ae0fffd19f8a", "evidenceType": "model", "assertedAt": "2026-12-23", "datePrecision": "day", "note": null }
+    ],
+    "reason": null
+  }
+}
+```
+
+**(d) 用布尔值冒充状态词**
+
+```json contract-sample:illegal:BOOLEAN_STATE_NOT_ALLOWED
+{
+  "contractVersion": "quay-pec-graph/v1",
+  "graphId": "graph:defect-boolean-state",
+  "workspaceScope": "workspace:plantuml-js",
+  "createdAt": "2026-12-28T00:00:00.000Z",
+  "sourceFingerprint": "sha256:7aecacd6fc96af4da76be3e490bd172a1e42adc1d08ae8b54f8a6efc5ac5a50f",
+  "coverage": { "state": "full", "scope": "run-20261227T232252Z-a03121", "includedSources": ["report.json"], "excludedSources": [], "note": null },
+  "unknown": { "state": false, "items": [], "note": null },
+  "nodes": [],
+  "relations": { "state": false, "relations": [], "reason": null }
+}
+```
+
+## 错误码
+
+校验器只会产出下表里的码（`CONTRACT_ERROR_CODES`），表里也不会出现校验器不产出的码 —— 检查器双向比对。
+
+| 码 | 含义 |
+|---|---|
+| `DOCUMENT_NOT_JSON` | 输入不是可解析的 JSON |
+| `DOCUMENT_NOT_OBJECT` | 顶层不是对象 |
+| `CONTRACT_VERSION_UNSUPPORTED` | `contractVersion` 不是本模块认的版本 |
+| `MISSING_FIELD` | 必填字段缺失 |
+| `FIELD_WRONG_TYPE` | 类型不符（含「应为非空字符串」/「应为数组」） |
+| `BOOLEAN_STATE_NOT_ALLOWED` | 状态位收到布尔值 —— `false` 既不是 «absent» 也不是 «unknown» |
+| `UNKNOWN_NODE_KIND` | 未注册的节点类别 |
+| `UNKNOWN_RELATION_KIND` | 未注册的关系类别 |
+| `UNKNOWN_EVIDENCE_KIND` | 未注册的证据载体 |
+| `UNKNOWN_EVIDENCE_TYPE` | 未注册的证据强度 |
+| `UNKNOWN_DATE_PRECISION` | 未注册的日期精度 |
+| `UNKNOWN_TIME_SOURCE` | 未注册的时间来源 |
+| `UNKNOWN_RELATION_STATE` | 未注册的关系读数状态 |
+| `UNKNOWN_COVERAGE_STATE` | 未注册的覆盖状态 |
+| `UNKNOWN_UNKNOWN_STATE` | 未注册的未知台账状态 |
+| `RELATIONS_OMITTED` | 整块 `relations` 缺失 —— 省略不等于零 |
+| `RELATIONS_NOT_EVALUATED_NONEMPTY` | 非 `evaluated` 状态却带着关系行 |
+| `RELATION_REASON_REQUIRED` | 非 `evaluated` 未写理由，或 `evaluated` 写了理由 |
+| `RELATION_EVIDENCE_REQUIRED` | 关系缺 `evidenceRefs` 或为空数组 |
+| `RELATION_ENDPOINT_DANGLING` | 关系端点（或未知项引用的节点）不在 `nodes` 里 |
+| `RELATION_ID_MISMATCH` | 关系 id 不等于它的自然键 `<kind>:<from>-><to>` |
+| `NODE_ID_KIND_MISMATCH` | 节点 id 的 kind 前缀与 `kind` 不一致 |
+| `DUPLICATE_NODE_ID` | 同一节点自然键出现多次 |
+| `DUPLICATE_RELATION_ID` | 同一关系自然键出现多次（应合并证据而非追加） |
+| `NODE_ATTR_REQUIRED` | 该 kind 的必填 `attrs` 缺失或为空 |
+| `PRECISION_MISMATCH` | 声明的 `datePrecision` 高于字面量实际精度，或 `unknown` 却给了非 `null` 的 `at` |
+| `DATE_UNPARSEABLE` | 日期字面量不是受支持的 ISO-8601 UTC 形式 |
+| `TEMPORAL_UNKNOWN_REASON_REQUIRED` | `datePrecision: unknown` 没写理由 |
+| `EVIDENCE_EXCERPT_HASH_INVALID` | `excerptHash` 不是 `sha256:<64 hex>` |
+| `EVIDENCE_LOCATOR_MISMATCH` | `locator` 与其自身字段推导出的值不一致，或无法推导 |
+| `COVERAGE_FULL_WITH_EXCLUSIONS` | 声称 `full` 却有排除项（或 `includedSources` 为空） |
+| `COVERAGE_PARTIAL_WITHOUT_EXCLUSIONS` | 声称 `partial` 却没写排除项 |
+| `UNKNOWN_ITEMS_REQUIRED` | `recorded` 却没有 items |
+| `UNKNOWN_NOTE_REQUIRED` | `not-evaluated`（或覆盖 `unknown`）没写清没查什么 |
+| `UNKNOWN_ITEM_REASON_REQUIRED` | 未知项没写原因 |
+| `SOURCE_FINGERPRINT_INVALID` | 既不是 `sha256:<64 hex>` 也不是 `unfingerprinted:<理由>` |
+
+## 10. 怎么跑
+
+```bash
+node scripts/analysis/pec-002-graph-contract.mjs --check     # AC 臂：exit 0 通过 / 1 漂移 / 3 未评估
+node scripts/analysis/pec-002-graph-contract.mjs --json      # 机器可读
+node scripts/analysis/pec-002-graph-contract.mjs --negative-control   # 只跑 self-bite 变异
+scripts/test.sh plugin/test/pec-graph-contract.test.mjs      # 单元测试（含负臂断言）
+```
+
+`--check` 的 8 条臂：`contract-surface`（AC1 命名字段逐个「删掉就必须被拒」）、`golden-valid`、
+`negative-arms`（28 个非法 fixture 报出指定码）、`self-bite`（9 个变异必须咬合）、
+`plantuml-zero-relations`（AC3）、`doc-consistency`（本文件与校验器双向一致）、
+`consumer-pec003`（AC4：导出面 + 往返 + 全仓无重复声明）、`live-sample`（真实样本读数）。
