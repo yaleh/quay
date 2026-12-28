@@ -91,7 +91,11 @@ import { resolveServeEnvelope, scopeLaunchArgv, serveScopeUnavailableReport } fr
 // explicit list), so importing a parser from it adds NO new file to any laid-down or shipped set.
 // The alternative — keep a private generic flag loop forever — is the duplication this task exists
 // to remove (semantic-dedup-scan `parseargs-handrolled-residuals`).
-import { parseArgs as baseParseArgs } from "./gate-script-base.ts";
+// `sleep` rides the SAME import (semantic-dedup-scan finding `sleep-duplicated-on-same-surface`,
+// runId `semantic-dedup-scan-1798458080879`, 2026-12-28): this file carried a private copy of the
+// base's one-liner (`new Promise(resolve => setTimeout(resolve, ms))`) while already importing from
+// the module that exports it. Zero new files, so the laydown-set argument above is untouched.
+import { parseArgs as baseParseArgs, sleep } from "./gate-script-base.ts";
 // ⛔ The install tiers are NOT re-derived here: `resolve-quay-cli.ts` is the ONE fact source for
 // "where is quay installed" (tasks/gap-skill-cli-fallback-hardcodes-author-repo-layout). A fifth
 // copy of the layout knowledge is exactly the drift this repo keeps removing (硬规则 5b).
@@ -578,10 +582,6 @@ export async function stopServeHost(
     await sleep(200);
   }
   return { state: "still-alive" };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export interface ServeStartResult {

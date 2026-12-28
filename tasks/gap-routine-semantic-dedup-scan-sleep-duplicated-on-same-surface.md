@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-sleep-duplicated-on-same-surface
 title: "semantic-dedup-scan: start-drivers.ts re-declares sleep byte-identically
   although it already imports parseArgs from the same module; cli/server.ts is
   the identical Core-side copy; "
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
