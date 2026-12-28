@@ -979,9 +979,10 @@ export function validateGraphDocument(value: unknown): ValidationResult {
     return { ok: false, issues };
   }
 
-  if (stateWord(rec, "contractVersion", [GRAPH_CONTRACT_VERSION] as const, "", issues, "CONTRACT_VERSION_UNSUPPORTED") === null) {
-    // stateWord already recorded either the missing/wrong/unsupported code.
-  }
+  // `contractVersion` is a state word over a ONE-member enum, so the same reader that refuses a
+  // boolean in every other state position also refuses one here, and an unknown version gets
+  // CONTRACT_VERSION_UNSUPPORTED rather than a generic type error.
+  stateWord(rec, "contractVersion", [GRAPH_CONTRACT_VERSION] as const, "", issues, "CONTRACT_VERSION_UNSUPPORTED");
   requiredString(rec, "graphId", "", issues);
   requiredString(rec, "workspaceScope", "", issues);
 
