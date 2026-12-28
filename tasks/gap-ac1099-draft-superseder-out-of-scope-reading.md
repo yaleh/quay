@@ -81,13 +81,15 @@ UNMET: 1 of 2 task(s) name an AC the ownership reading tracks but declare no goa
 
 ## Evidence
 
-### E1 — AC-1099 criterion：修复前 exit 1（本任务 worktree 起点 / 主检出同树）
+### E1 — AC-1099 criterion：修复前 exit 1
 
 ```
 $ bash /tmp/ac1099-criterion.sh        # goals/AC-1099-….md 的 criterion: 逐字
 UNMET: 1 of 5 task(s) name an AC the ownership reading tracks but declare no goal_ac: gap-meta-call-ac-1097-s-premise-expired-after-the-reco.md [needs-human] names AC-1097 but declares no goal_ac
 EXIT=1
 ```
+
+（Proposal 里记的是上一轮的 `1 of 2`；本轮同一命令读到的分母是 5 —— 同一读数，population 随其他载体长了一点点。）
 
 ### E2 — AC-1099 criterion：修复后 exit 0（cwd=主检出 `/data/home/yale/work/quay`）
 
@@ -128,18 +130,19 @@ $ grep -c '^## 人的裁定' tasks/gap-meta-call-ac-1097-s-premise-expired-after
 
 ```
 $ node --no-warnings --experimental-strip-types --test packages/quay-native/test/goal-ac-write-face.test.mjs
-✔ AC-1099-1 — a DRAFT AC superseding an ACHIEVED AC is in domain, and a needs-human task naming it gets goal_ac in the BYTES (68ms)
-✔ AC-1099-2 — the arm is NOT vacuous: a superseded / active / NON-EXISTENT target leaves the draft OUT of domain and derives nothing (142ms)
-✔ AC-1099-3 — the arm fires ONLY for a `draft` superseder: an ACTIVE one over the same achieved target does not enter through it (67ms)
-✔ AC-1099-4 — BOTH YAML `supersedes` shapes are read: inline `[AC-x]` and block `  - AC-x`, each deriving through the write path (110ms)
-✔ AC-1099-5 — a PARKED needs-human carrier of a draft superseder STILL derives (PARKED is not an exemption, as under AC-1075) (63ms)
-✔ AC-1099-6 — a title naming TWO in-domain draft superseders is still REFUSED (widening the reading did not weaken the ≥2 rule) (33ms)
+✔ AC-1099-1 — a DRAFT AC superseding an ACHIEVED AC is in domain, and a needs-human task naming it gets goal_ac in the BYTES (68.2ms)
+✔ AC-1099-2 — the arm is NOT vacuous: a superseded / active / NON-EXISTENT target leaves the draft OUT of domain and derives nothing (142.0ms)
+✔ AC-1099-3 — the arm fires ONLY for a `draft` superseder: an ACTIVE one over the same achieved target does not enter through it (66.9ms)
+✔ AC-1099-4 — BOTH YAML `supersedes` shapes are read: inline `[AC-x]` and block `  - AC-x`, each deriving through the write path (110.1ms)
+✔ AC-1099-5 — a PARKED needs-human carrier of a draft superseder STILL derives (PARKED is not an exemption, as under AC-1075) (62.7ms)
+✔ AC-1099-6 — a title naming TWO in-domain draft superseders is still REFUSED (widening the reading did not weaken the ≥2 rule) (33.2ms)
 ℹ tests 31
 ℹ pass 31
 ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
+ℹ duration_ms 9844.049981
 ```
 
 取真臂（AC-1099-1）断言的是 `fs.readFileSync(taskFile(ws,"gap-draft-superseder"))` ⇒ `^goal_ac: AC-3001$` 与 `git show HEAD:tasks/gap-draft-superseder.md` 同一行，⛔ 不是判官返回值。
@@ -150,7 +153,7 @@ $ node --no-warnings --experimental-strip-types --test packages/quay-native/test
 
 ```
 ✖ AC-1099-1 (draft superseder 不再入域 ⇒ 不派生)
-✔ AC-1099-2 (断言"不在域" —— 窄读数下当然仍成立)
+✔ AC-1099-2 (断言「不在域」—— 窄读数下当然仍成立)
 ✔ AC-1099-3 (同上，隔离臂)
 ✖ AC-1099-4 (两种 YAML 写法都读不到)
 ✖ AC-1099-5 (PARKED 载体不派生)
@@ -189,14 +192,16 @@ control: no links ⇒ handler = {"kind":"none","state":"absent"}
 $ grep -c 'AC_STATUS_LINE_RE' packages/quay-native/src/store.ts
 0
 $ node packages/quay/bin/quay.js goal gate AC-1001 --json
-{ "id": "AC-1001", "verdict": "pass", "cause": null, "reason": "acceptance passed (exit 0)", … }
+{ "id": "AC-1001", "verdict": "pass", "cause": null, "reason": "acceptance passed (exit 0)", "capabilityCode": null, "capabilityBypass": null, "timeoutMs": 60000, "timestamp": "2026-12-28T23:07:31.256Z", "dryRun": false, "event": { … } }
 EXIT=0
 ```
 
 ### E8 — `goals/` 未被改写（DoD）
 
 ```
-$ git diff --stat -- goals/            # worktree，且 vs develop 亦为空
+$ git diff --stat -- goals/            # worktree
+(empty)
+$ git diff --stat develop -- goals/    # worktree vs develop
 (empty)
 $ git diff --stat -- goals/            # 主检出
 (empty)
@@ -211,14 +216,16 @@ PASS: bare-filename scan found 11 referenced script(s) + 1093 extra-kind ref(s);
 $ bash <wt>/scripts/test.sh --for-task gap-ac1099-draft-superseder-out-of-scope-reading --allow-thin
 ℹ tests 139 / ℹ pass 139 / ℹ fail 0      GATE_EXIT=0
 $ node … worker-driver.ts --verify-run --task gap-ac1099-… --worktree <wt> --root /data/home/yale/work/quay
-{"event":"verify-run","exitCode":0,"classification":"green","mustFix":[],"baselineRed":[],"failingCount":0…}
+{"event":"verify-run","task":"gap-ac1099-draft-superseder-out-of-scope-reading","worktree":"/home/yale/work/quay-worktrees/gap-ac1099-draft-superseder-out-of-scope-reading","argv":["bash","/home/yale/work/quay-worktrees/gap-ac1099-draft-superseder-out-of-scope-reading/scripts/test.sh","--for-task","gap-ac1099-draft-superseder-out-of-scope-reading","--allow-thin"],"argvReason":null,"exitCode":0,"wallMs":98132,"classification":"green","mustFix":[],"baselineRed":[],"globalSurface":[],"baselineAvailable":true,"failures":[],"reason":null,"prebuiltSource":null,"build_dist_ms":null,"stateFile":null}   VERIFY_EXIT=0
 $ node … worker-driver.ts --verify-rerun --task gap-ac1099-… --worktree <wt>
-{"event":"verify-rerun","state":"not-evaluated","reason":"verify-state-missing","fellBackToScopedGate":true,"exitCode":0…}   # 无 must-fix ⇒ 保守退回完整 scoped 门，门绿
+{"event":"verify-rerun",…,"state":"not-evaluated","files":[],"exitCode":0,"wallMs":102144,"reason":"verify-state-missing","fellBackToScopedGate":true,…}   # must-fix 为空 ⇒ 无 state 文件 ⇒ 保守退回完整 scoped 门（该门 exit 0）
 $ node … worker-driver.ts --write-scoped-gate-cache --task gap-ac1099-… --develop-sha eb2e57f7d… --root /data/home/yale/work/quay
-{"event":"scoped-gate-cache-written","developSha":"eb2e57f7d417c9eed9dcc6cc9ed2253014cd5d8e"}
+{"event":"scoped-gate-cache-written","task":"gap-ac1099-draft-superseder-out-of-scope-reading","developSha":"eb2e57f7d417c9eed9dcc6cc9ed2253014cd5d8e","cacheFile":"/data/home/yale/work/quay/.quay/scoped-gate-cache.json"}   EXIT=0
 $ node … anti-drift-touches-check.ts --task gap-ac1099-… --worktree <wt> --merge-target develop
-ANTI-DRIFT OK — 3 actual file(s), all within declared Touches (5 glob(s))   EXIT=0
+ANTI-DRIFT OK: task gap-ac1099-draft-superseder-out-of-scope-reading — 3 actual file(s), all within declared Touches (5 glob(s))   EXIT=0
 ```
+
+（`scoped-gate-cache` 写在 `developSha=eb2e57f7d…`；写前先 `git merge develop` 把该 sha 并入并重跑 scoped 门 ⇒ 缓存对应的就是被门验过的那棵树。）
 
 ## Touches
 
