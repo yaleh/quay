@@ -31,6 +31,7 @@
 // (`window=all`, or omitting the params) restores the complete report by construction.
 
 import type { ReportDocument, ReportPreviewDocument, RunStatusDocument } from "../report/report-run-store.ts";
+import * as GraphProjection from "../semantic/graph-projection.ts";
 import type { TokenReading } from "../report/run-store/types.ts";
 import type { LatestDocument, ShowDocument, ValidateDocument } from "../report/report-readings.ts";
 import type { PreviewStalenessReading } from "../report/report-preview.ts";
@@ -1174,3 +1175,188 @@ export function renderReportPreviewPage(input: PreviewPageInput): string {
 
 /** Re-exported so a caller can type a freshness reading without importing report-service. */
 export type { LatestDocument, ShowDocument, ValidateDocument };
+
+// ── PEC-008: the semantic-graph projection READER ───────────────────────────────────────────
+// This is Quay's OWN read position for the projection API (`graph-projection.ts`, PEC-008). It adds
+// NO report generator and NO second time window: the documents it renders are the projection
+// responses verbatim, and it only decides how to SAY them.
+//
+// The one job the display layer must never get wrong: an unevaluated reading is never rendered as
+// an empty one. `relationCount: 0` with `relations.state: "evaluated"` is 「judged zero」 and says
+// so; `relations.state: "unknown"` renders as 「not evaluated」 + the reason, never as 「no
+// relations」 (PEC-002/PEC-006's rule, carried to the screen).
+
+export interface GraphProjectionDisplayRow {
+  id: string;
+  kind: string;
+  summary: string;
+  when: string;
+  precision: string;
+}
+
+export interface GraphProjectionDisplay {
+  view: GraphProjection.ProjectionView;
+  state: GraphProjection.ProjectionState;
+  code: string | null;
+  reason: string | null;
+  title: string;
+  relationLine: string;
+  coverageLine: string;
+  unknownLine: string;
+  pageLine: string;
+  notices: string[];
+  rows: GraphProjectionDisplayRow[];
+}
+
+function presentationRowOf(row: GraphProjection.ProjectionRow): GraphProjectionDisplayRow {
+  const when = row.eventAt === null ? "undated" : row.eventAt;
+  if (row.view === "timeline") {
+    return {
+      id: row.id,
+      kind: `${row.perspective}:${row.kind}`,
+      summary: row.perspective === "relation" ? `${row.from} → ${row.to}` : row.label ?? "—",
+      when,
+      precision: row.datePrecision,
+    };
+  }
+  if (row.view === "themes") {
+    return {
+      id: row.id,
+      kind: `theme (${row.identityState})`,
+      summary: `${row.title ?? row.key ?? "—"} · identity=${row.identityId ?? "none"} · nodes=${row.nodeIds.length} relations=${row.relationIds.length} lineage=${row.lineage.length}`,
+      when,
+      precision: row.datePrecision,
+    };
+  }
+  if (row.view === "relations") {
+    return {
+      id: row.id,
+      kind: row.kind,
+      summary: `${row.from} → ${row.to} · ${row.evidenceType} · evidenceRefs=${row.evidenceRefs.length}${row.evidenceOk ? "" : " (NOT re-readable)"}`,
+      when,
+      precision: row.datePrecision,
+    };
+  }
+  return {
+    id: row.id,
+    kind: `residual (${row.closure})`,
+    summary: `${row.description} · decision=${row.decision.kind}${row.decision.assessmentState ? ` (${row.decision.assessmentState})` : ""} · subject=${row.subjectId ?? "none"}`,
+    when,
+    precision: row.datePrecision,
+  };
+}
+
+/** Turn one projection response into what the page renders — including the sentences that keep an
+ *  unevaluated reading from reading as an empty one. */
+export function graphProjectionDisplayOf(result: GraphProjection.ProjectionResult): GraphProjectionDisplay {
+  const notices: string[] = [];
+  const relationLine =
+    result.relations.state === "evaluated"
+      ? `${result.relationCount} relation(s) — judged over the store (0 means the ingested sources asserted none)`
+      : `relations NOT evaluated (${result.relations.state})${result.relations.reason ? `: ${result.relations.reason}` : ""} — this is not "no relations"`;
+  if (result.relations.state !== "evaluated") notices.push("relation reading is not evaluated; the page must not present it as zero");
+  const coverageLine = `coverage=${result.coverage.state}${result.coverage.note ? ` (${result.coverage.note})` : ""} · included=${result.coverage.includedSources.length} excluded=${result.coverage.excludedSources.length}`;
+  const unknownLine = `unknown=${result.unknown.count} (${result.unknown.state})${result.unknown.truncated ? " — truncated, the list is incomplete" : ""}`;
+  const pageLine = `rows ${result.page.returned}/${result.page.total} · limit=${result.page.limit}${result.page.hasMore ? " · more pages available" : ""}`;
+  if (result.state !== "ok") notices.push(`projection state=${result.state}${result.code ? ` (${result.code})` : ""}: ${result.reason ?? "no reason recorded"}`);
+  if (result.datePrecision.undatedRowCount > 0) notices.push(`${result.datePrecision.undatedRowCount} row(s) carry NO event instant (datePrecision=unknown) and are ordered last, never placed on an invented date`);
+  if (result.timeBasis.reportDisplayWindow !== false) notices.push("the projection reports that it reuses the report display window — it must not");
+  return {
+    view: result.view,
+    state: result.state,
+    code: result.code,
+    reason: result.reason,
+    title: `Semantic graph — ${result.view}`,
+    relationLine,
+    coverageLine,
+    unknownLine,
+    pageLine,
+    notices,
+    rows: result.rows.map(presentationRowOf),
+  };
+}
+
+/** The query an HTTP request asks the projection API for. Only the projection's own field names are
+ *  mapped; a parameter the API does not know is simply not part of the query (the API's own
+ *  unknown-field refusal applies to the query OBJECT, which this adapter builds, not to a URL). */
+export function projectionQueryOf(params: URLSearchParams): GraphProjection.ProjectionQuery {
+  const value = (name: string): string | null => {
+    const raw = params.get(name);
+    return raw === null || raw === "" ? null : raw;
+  };
+  const limitRaw = params.get("limit");
+  const view = value("view") ?? "timeline";
+  return {
+    view: view as GraphProjection.ProjectionView,
+    workspaceScope: value("workspace-scope") ?? value("scope"),
+    from: value("from"),
+    to: value("to"),
+    clock: (value("clock") ?? "event") as GraphProjection.ProjectionQuery["clock"],
+    themeId: value("theme"),
+    relationKind: value("relation-kind") as GraphProjection.ProjectionQuery["relationKind"],
+    nodeKind: value("node-kind") as GraphProjection.ProjectionQuery["nodeKind"],
+    includeUnknown: params.get("include-unknown") === "1" || params.get("include-unknown") === "true",
+    limit: limitRaw === null ? undefined : Number(limitRaw),
+    cursor: value("cursor"),
+  };
+}
+
+/** The ONE read call the routes make: the projection API itself, over the served workspace. No
+ *  cache, no copy, no report generation. */
+export function readGraphProjection(root: string, query: GraphProjection.ProjectionQuery): GraphProjection.ProjectionResult {
+  return GraphProjection.projectView({ root, query });
+}
+
+export interface GraphProjectionPageInput {
+  result: GraphProjection.ProjectionResult;
+  identity: ServeIdentity | null;
+  lang?: Lang;
+}
+
+/** The read-only page for one projection view. Paging links carry the opaque cursor the API minted;
+ *  a stale cursor is rendered as the API's refusal, never as an empty page. */
+export function renderGraphProjectionPage(input: GraphProjectionPageInput): string {
+  const lang = input.lang ?? DEFAULT_LANG;
+  const display = graphProjectionDisplayOf(input.result);
+  const query = input.result.query;
+  const nextLink =
+    input.result.page.nextCursor && query
+      ? html`<p><a data-projection-next href="/reports/graph-projection?view=${encodeURIComponent(query.view)}&limit=${query.limit}&cursor=${encodeURIComponent(input.result.page.nextCursor)}">Next page →</a></p>`
+      : "";
+  const rowsHtml =
+    display.rows.length === 0
+      ? html`<tr><td colspan="5">${escapeHtml(display.state === "ok" ? "No rows in this view." : `No rows: the projection is ${display.state}.`)}</td></tr>`
+      : display.rows
+          .map(
+            (row) => html`<tr data-projection-row-id="${escapeHtml(row.id)}">
+              <td><code>${escapeHtml(row.id)}</code></td>
+              <td>${escapeHtml(row.kind)}</td>
+              <td>${escapeHtml(row.summary)}</td>
+              <td>${escapeHtml(row.when)}</td>
+              <td>${escapeHtml(row.precision)}</td>
+            </tr>`,
+          )
+          .join("\n");
+  const notices = display.notices.length === 0 ? "" : html`<ul data-projection-notices>${display.notices.map((note) => html`<li>${escapeHtml(note)}</li>`).join("")}</ul>`;
+  return html`<!doctype html>
+    ${docHead("Graph projection", input.identity, lang)}
+    <body>${renderMobileChrome("reports", "reports", lang)}${renderSiteNav("reports", lang)}<main id="main" data-graph-projection data-projection-view="${escapeHtml(display.view)}" data-projection-state="${escapeHtml(display.state)}" data-relation-count="${input.result.relationCount}" data-relation-state="${escapeHtml(input.result.relations.state)}" data-coverage-state="${escapeHtml(input.result.coverage.state)}" data-unknown-count="${input.result.unknown.count}" data-page-total="${input.result.page.total}">
+      <p class="meta"><a href="/reports">← Reports</a> · read-only projection (<code>${escapeHtml(input.result.schema)}</code>)</p>
+      <h1>${escapeHtml(display.title)}</h1>
+      <p data-projection-relation-reading>${escapeHtml(display.relationLine)}</p>
+      <p data-projection-coverage>${escapeHtml(display.coverageLine)}</p>
+      <p data-projection-unknown>${escapeHtml(display.unknownLine)}</p>
+      <p data-projection-page>${escapeHtml(display.pageLine)}</p>
+      ${notices}
+      <section>
+        <h2>Rows</h2>
+        ${tableWrap(html`<table>
+          <tr><th>id</th><th>kind</th><th>summary</th><th>event time</th><th>date precision</th></tr>
+          ${rowsHtml}
+        </table>`)}
+      </section>
+      ${nextLink}
+      <p class="meta">Time basis: ${escapeHtml(input.result.timeBasis.basis)} · report display window reused: ${input.result.timeBasis.reportDisplayWindow ? "yes" : "no"}</p>
+    </main></body></html>`;
+}
+
