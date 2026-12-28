@@ -637,7 +637,10 @@ export function sliceFromReportClaimLayer(input: { report: unknown; reportRunId:
           // A model open item ENTERS the graph as a candidate. Nothing here promotes it: promotion
           // needs a `DecisionConfirmation`, and `residualToTaskProposal()` is the only door.
           status: "candidate" satisfies ResidualState,
-          ...(typeof raw.category === "string" ? { owner: raw.category } : {}),
+          // `category` is an EXTRA attr (the contract tolerates extra keys). It must not be written
+          // as `owner`: a source category ("needs-human-verification") is not an owner, and
+          // overloading that word would make every consumer read a question-kind as an assignee.
+          ...(typeof raw.category === "string" ? { category: raw.category } : {}),
         },
         evidenceRefs: refs,
         temporal: unknownTemporal(`${residualId} is an open question; the report records no instant for open items`),
@@ -935,13 +938,15 @@ export function modelOpenItemsOfReport(report: unknown): { items: ModelOpenItem[
         continue;
       }
       const ref = taskSectionRef(
-        typeof rawRef.taskId === "string" ? rawRef.taskId : "-",
-        typeof rawRef.section === "string" ? rawRef.section : "-",
-        typeof rawRef.startLine === "number" ? rawRef.startLine : -1,
-        typeof rawRef.endLine === "number" ? rawRef.endLine : -1,
+        typeof rawRef.taskId === "string" ? rawRef.taskId : "",
+        typeof rawRef.section === "string" ? rawRef.section : "",
+        typeof rawRef.startLine === "number" ? rawRef.startLine : 0,
+        typeof rawRef.endLine === "number" ? rawRef.endLine : 0,
         typeof rawRef.excerptHash === "string" ? rawRef.excerptHash : "",
       );
       if (!ref) {
+        // ⛔ No placeholder locator (`task:-#-@L0-L0`): a citation-shaped string built out of missing
+        // fields is exactly the "evidence-shaped, not evidence" ref the contract refuses elsewhere.
         dropped.push({ aspect: `report.openItems[${index}].evidenceRefs[${refIndex}]`, reason: "evidence ref dropped: not re-readable", affectedNodeIds: [] });
         continue;
       }
@@ -973,7 +978,11 @@ export function residualCandidateOf(item: ModelOpenItem): ResidualCandidate {
     id: `residual:${item.openItemId}`,
     kind: "residual",
     label: item.question.length > 120 ? `${item.question.slice(0, 117)}…` : item.question,
-    attrs: { description: item.question, status: "candidate" satisfies ResidualState, ...(item.category !== "unknown" ? { owner: item.category } : {}) },
+    attrs: {
+      description: item.question,
+      status: "candidate" satisfies ResidualState,
+      ...(item.category !== "unknown" ? { category: item.category } : {}),
+    },
     evidenceRefs: item.evidenceRefs,
     temporal: unknownTemporal(`residual:${item.openItemId} is a model open item; the report records no instant for it`),
   };
