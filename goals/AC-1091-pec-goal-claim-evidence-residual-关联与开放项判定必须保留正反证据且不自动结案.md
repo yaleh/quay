@@ -1,7 +1,7 @@
 ---
 id: AC-1091
 title: PEC Goal/Claim/Evidence/Residual 关联与开放项判定必须保留正反证据且不自动结案
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-931
 criterion: node scripts/analysis/pec-006-007-residual-decision.mjs --check
@@ -19,6 +19,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T10:45:13.296Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
