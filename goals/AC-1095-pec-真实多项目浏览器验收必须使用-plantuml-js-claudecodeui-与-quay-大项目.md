@@ -1,7 +1,7 @@
 ---
 id: AC-1095
 title: PEC 真实多项目浏览器验收必须使用 plantuml-js、ClaudeCodeUI 与 Quay 大项目
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-931
 criterion: node scripts/analysis/pec-013-multiproject-acceptance.mjs --check
@@ -22,6 +22,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T18:49:28.636Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
