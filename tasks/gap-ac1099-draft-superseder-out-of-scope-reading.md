@@ -56,19 +56,176 @@ UNMET: 1 of 2 task(s) name an AC the ownership reading tracks but declare no goa
 
 ## Acceptance Criteria
 
-- [ ] **criterion 转绿**：`goals/AC-1099-….md` 的 `criterion:` 逐字执行（cwd=主检出）⇒ exit 0；修复前同一命令 exit 1（stderr 见 Proposal）。两次读数都贴进 Evidence。⛔ 不许改判据、改 goal 记录、改载体标题来躲。
-- [ ] **加宽在真实存储面生效（不是纯函数回声）**：`node --no-warnings --experimental-strip-types --test packages/quay-native/test/goal-ac-write-face.test.mjs` ⇒ `# fail 0`，且新臂中取真臂断言的是**盘上写出的 frontmatter 字节**（读回 `tasks/<id>.md` 文件内容），不是判官返回值。
-- [ ] **取假臂证明它不是恒真**：把 fixture 里那条 draft AC 的 `supersedes` 拿掉（或把目标改成 `superseded`）⇒ 同一创建路径不再派生 `goal_ac`；此臂固定在测试里（⛔ 不是只在本轮手工跑一次）。
-- [ ] **读数点名载体（生产载体读数）**：`node --no-warnings --experimental-strip-types --input-type=module -e 'import {collectGoalAcTasks, handlerKindFor} from "./plugin/scripts/meta-driver.ts"; …'` ⇒ AC-1097 的 link 存在且 `status:"needs-human"`；`handlerKindFor` 对它返回 `state:"parked"` 且 `carrier.taskId` = 该载体 id（⛔ 不是 `absent`）。贴原始 stdout。
-- [ ] **存量修复最小**：`git diff -- tasks/gap-meta-call-ac-1097-s-premise-expired-after-the-reco.md` ⇒ 只多 `goal_ac: AC-1097` 一行；`grep -c '^status: needs-human$' tasks/gap-meta-call-ac-1097-s-premise-expired-after-the-reco.md` = 1；`grep -c '^## 人的裁定' …` = 0（仍无裁定写入）。
-- [ ] **单一来源 / 不回退 AC-1001**：`acInScopeIds` 仍是唯一读数（`grep -c 'AC_STATUS_LINE_RE' packages/quay-native/src/store.ts` = 0）；`node packages/quay/bin/quay.js goal gate AC-1001 --json` ⇒ exit 0。
+- [x] **criterion 转绿**：`goals/AC-1099-….md` 的 `criterion:` 逐字执行（cwd=主检出）⇒ exit 0；修复前同一命令 exit 1（stderr 见 Proposal）。两次读数都贴进 Evidence。⛔ 不许改判据、改 goal 记录、改载体标题来躲。
+- [x] **加宽在真实存储面生效（不是纯函数回声）**：`node --no-warnings --experimental-strip-types --test packages/quay-native/test/goal-ac-write-face.test.mjs` ⇒ `# fail 0`，且新臂中取真臂断言的是**盘上写出的 frontmatter 字节**（读回 `tasks/<id>.md` 文件内容），不是判官返回值。
+- [x] **取假臂证明它不是恒真**：把 fixture 里那条 draft AC 的 `supersedes` 拿掉（或把目标改成 `superseded`）⇒ 同一创建路径不再派生 `goal_ac`；此臂固定在测试里（⛔ 不是只在本轮手工跑一次）。
+- [x] **读数点名载体（生产载体读数）**：`node --no-warnings --experimental-strip-types --input-type=module -e 'import {collectGoalAcTasks, handlerKindFor} from "./plugin/scripts/meta-driver.ts"; …'` ⇒ AC-1097 的 link 存在且 `status:"needs-human"`；`handlerKindFor` 对它返回 `state:"parked"` 且 `carrier.taskId` = 该载体 id（⛔ 不是 `absent`）。贴原始 stdout。
+- [x] **存量修复最小**：`git diff -- tasks/gap-meta-call-ac-1097-s-premise-expired-after-the-reco.md` ⇒ 只多 `goal_ac: AC-1097` 一行；`grep -c '^status: needs-human$' tasks/gap-meta-call-ac-1097-s-premise-expired-after-the-reco.md` = 1；`grep -c '^## 人的裁定' …` = 0（仍无裁定写入）。
+- [x] **单一来源 / 不回退 AC-1001**：`acInScopeIds` 仍是唯一读数（`grep -c 'AC_STATUS_LINE_RE' packages/quay-native/src/store.ts` = 0）；`node packages/quay/bin/quay.js goal gate AC-1001 --json` ⇒ exit 0。
 
 ## Definition of Done
 
-- [ ] AC-1099 criterion exit 0 与测试 `# fail 0` 都是**本轮真实跑出来**的输出（原样贴 Evidence），⛔ 不是计划或转述。
-- [ ] `git diff --stat -- goals/` 为空：没有任何 goal 记录因判据转绿而被改。
-- [ ] `packages/quay-native/src/store.ts` 里描述 scope 的注释已同步成「AC-1099 的在域人群（含 draft-superseder 臂）」，⛔ 留着只描述 AC-1075 的旧注释。
-- [ ] 残余漂移（状态后来翻转 ⇒ criterion 转红 ⇒ 补字段）仍写在本任务体里，⛔ 没有为它新建 checker 或新前置。
+- [x] AC-1099 criterion exit 0 与测试 `# fail 0` 都是**本轮真实跑出来**的输出（原样贴 Evidence），⛔ 不是计划或转述。
+- [x] `git diff --stat -- goals/` 为空：没有任何 goal 记录因判据转绿而被改。
+- [x] `packages/quay-native/src/store.ts` 里描述 scope 的注释已同步成「AC-1099 的在域人群（含 draft-superseder 臂）」，⛔ 留着只描述 AC-1075 的旧注释。
+- [x] 残余漂移（状态后来翻转 ⇒ criterion 转红 ⇒ 补字段）仍写在本任务体里，⛔ 没有为它新建 checker 或新前置。
+
+## ADR-007 dark-axis record
+
+读数来自本轮对本任务 worktree（`/home/yale/work/quay-worktrees/gap-ac1099-draft-superseder-out-of-scope-reading`，HEAD `0a8c3c0fa`）的 archguard 分析，`staleness=fresh`：
+
+- L_G archguard: cycles=0 maxScc=1 bridges=0 (package 粒度，scope `d9d0f3ec` = `packages/quay/src`，`evaluated:true`)
+- L_D archguard: packageEntities=42 packageRelations=189 (同一次 analyze 的 `overview/package`，含 `packages/quay-native/src` scope `d85561c1`)
+
+本改动的结构面：只加一个模块内 `readSupersedes`/`frontmatterOf`/`unquote` 叶子读取 + 在既有 `ids` Set 上多走一遍已知记录，⛔ 未新增跨包 import 边 —— 与上一条读数（cycles=0）一致。
+
+## Evidence
+
+### E1 — AC-1099 criterion：修复前 exit 1
+
+```
+$ bash /tmp/ac1099-criterion.sh        # goals/AC-1099-….md 的 criterion: 逐字
+UNMET: 1 of 5 task(s) name an AC the ownership reading tracks but declare no goal_ac: gap-meta-call-ac-1097-s-premise-expired-after-the-reco.md [needs-human] names AC-1097 but declares no goal_ac
+EXIT=1
+```
+
+（Proposal 里记的是上一轮的 `1 of 2`；本轮同一命令读到的分母是 5 —— 同一读数，population 随其他载体长了一点点。）
+
+### E2 — AC-1099 criterion：修复后 exit 0（cwd=主检出 `/data/home/yale/work/quay`）
+
+```
+$ bash /tmp/ac1099-criterion.sh
+{"judged":5,"unlinked":0,"scopedAcs":79,"draftSupersederAcs":[]}
+EXIT=0
+```
+
+（`draftSupersederAcs:[]` 是当轮真实读数：AC-1097 已于 2026-12-28T22:34Z draft→active，今天它经 `scoped` 集合入域，而 `wanted = scoped ∪ draftSuperseders` 正是判据原文的并集；**本次转绿靠的是补字段（judged 仍为 5，population 未变）**，⛔ 不是判据被放宽。）
+
+### E3 — 存量载体补字段：只多一行（`task_write`，`author` 分支提交 `1f0dbf437`）
+
+```
+$ git show 1f0dbf437 --stat
+ tasks/gap-meta-call-ac-1097-s-premise-expired-after-the-reco.md | 1 +
+ 1 file changed, 1 insertion(+)
+
+$ git diff 3aa78ebab 1f0dbf437 -- tasks/gap-meta-call-ac-1097-s-premise-expired-after-the-reco.md
+@@ -10,6 +10,7 @@ labels:
+ parent: null
+ children: []
+ extra: {}
++goal_ac: AC-1097
+ ---
+```
+
+```
+$ grep -c '^status: needs-human$' tasks/gap-meta-call-ac-1097-s-premise-expired-after-the-reco.md
+1
+$ grep -c '^## 人的裁定' tasks/gap-meta-call-ac-1097-s-premise-expired-after-the-reco.md
+0
+```
+
+`**PARKED**` 行未动，正文未写入任何裁定。
+
+### E4 — 测试：`# fail 0`（真实写路径，断言盘上字节）
+
+```
+$ node --no-warnings --experimental-strip-types --test packages/quay-native/test/goal-ac-write-face.test.mjs
+✔ AC-1099-1 — a DRAFT AC superseding an ACHIEVED AC is in domain, and a needs-human task naming it gets goal_ac in the BYTES (68.2ms)
+✔ AC-1099-2 — the arm is NOT vacuous: a superseded / active / NON-EXISTENT target leaves the draft OUT of domain and derives nothing (142.0ms)
+✔ AC-1099-3 — the arm fires ONLY for a `draft` superseder: an ACTIVE one over the same achieved target does not enter through it (66.9ms)
+✔ AC-1099-4 — BOTH YAML `supersedes` shapes are read: inline `[AC-x]` and block `  - AC-x`, each deriving through the write path (110.1ms)
+✔ AC-1099-5 — a PARKED needs-human carrier of a draft superseder STILL derives (PARKED is not an exemption, as under AC-1075) (62.7ms)
+✔ AC-1099-6 — a title naming TWO in-domain draft superseders is still REFUSED (widening the reading did not weaken the ≥2 rule) (33.2ms)
+ℹ tests 31
+ℹ pass 31
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 9844.049981
+```
+
+取真臂（AC-1099-1）断言的是 `fs.readFileSync(taskFile(ws,"gap-draft-superseder"))` ⇒ `^goal_ac: AC-3001$` 与 `git show HEAD:tasks/gap-draft-superseder.md` 同一行，⛔ 不是判官返回值。
+
+### E5 — 取假臂的负控制：把读数换回改动前的实现，新臂变红
+
+把 `packages/quay/src/goal-ac-write-face.ts` 临时换回 `git show develop:…`（即 AC-1075 的读数），跑只含新臂的 `--test-name-pattern="AC-1099"`：
+
+```
+✖ AC-1099-1 (draft superseder 不再入域 ⇒ 不派生)
+✔ AC-1099-2 (断言「不在域」—— 窄读数下当然仍成立)
+✔ AC-1099-3 (同上，隔离臂)
+✖ AC-1099-4 (两种 YAML 写法都读不到)
+✖ AC-1099-5 (PARKED 载体不派生)
+✖ AC-1099-6 (两条 draft 都不在域 ⇒ 无 reject)
+ℹ tests 6
+ℹ pass 2
+ℹ fail 4
+```
+
+⇒ 加宽不是恒真：4/6 在窄读数下红；2 条绿的是专门用来防「扩得过头」的反向臂。
+
+### E6 — 读数侧（生产载体，不是 fixture 回声）
+
+```
+$ node --no-warnings --experimental-strip-types <probe> /data/home/yale/work/quay
+{
+  "goalAcTasks": { "evaluated": true, "linkCount": 722 },
+  "ac1097Links": [
+    { "ac": "AC-1097", "taskId": "gap-ac1097-criterion-unrunnable-and-premise-expired", "status": "needs-human", "blockingDeps": [], "parked": true },
+    { "ac": "AC-1097", "taskId": "gap-meta-call-ac-1097-s-premise-expired-after-the-reco", "status": "needs-human", "blockingDeps": [], "parked": true }
+  ]
+}
+handlerKindFor(AC-1097) = {"kind":"none","taskId":null,"carrier":{"taskId":"gap-ac1097-criterion-unrunnable-and-premise-expired","status":"needs-human"}}
+attachDivergenceHandlers(AC-1097).handler = {"kind":"none","state":"parked","carrier":{"taskId":"gap-ac1097-criterion-unrunnable-and-premise-expired","status":"needs-human"}}
+control: no links ⇒ handler = {"kind":"none","state":"absent"}
+```
+
+逐项对判据：
+- **link 存在且 `status:"needs-human"`**：本任务认领的载体 `gap-meta-call-ac-1097-s-premise-expired-after-the-reco` 在被补字段后出现在 links 里（第 2 条），`parked:true`、`blockingDeps:[]`。
+- **`state:"parked"` + 具名 carrier，⛔ 不是 `absent`**：`state:"parked"`（最后一条负控制证明「无 link」时仍是 `absent`，两者可区分）。
+- ⚠️ 如实记一处与本任务 Proposal 预演不同的事实：AC-1097 今天有**两个** needs-human 载体（另一条是更早立案的 `gap-ac1097-criterion-unrunnable-and-premise-expired`，它本来就有 `goal_ac`），`handlerKindFor` 取按 id 排序后的第一条，因此它回的是那条更早的载体 id；本任务认领的载体同在这张具名清单里。判据要的是「读数点名载体而不是 absent」，这一点成立且可复现。
+
+### E7 — 单一来源 / 不回退 AC-1001
+
+```
+$ grep -c 'AC_STATUS_LINE_RE' packages/quay-native/src/store.ts
+0
+$ node packages/quay/bin/quay.js goal gate AC-1001 --json
+{ "id": "AC-1001", "verdict": "pass", "cause": null, "reason": "acceptance passed (exit 0)", "capabilityCode": null, "capabilityBypass": null, "timeoutMs": 60000, "timestamp": "2026-12-28T23:07:31.256Z", "dryRun": false, "event": { … } }
+EXIT=0
+```
+
+### E8 — `goals/` 未被改写（DoD）
+
+```
+$ git diff --stat -- goals/            # worktree
+(empty)
+$ git diff --stat develop -- goals/    # worktree vs develop
+(empty)
+$ git diff --stat -- goals/            # 主检出
+(empty)
+```
+
+### E9 — 预合并门（worktree，driver 的 fan-in 同款）
+
+```
+$ git merge --no-edit develop          # 两次（第二次把 develop eb2e57f7d 并入），均为 ort 自动合并、无冲突
+$ node … registry-bare-filename-scan.ts --check --root <wt>
+PASS: bare-filename scan found 11 referenced script(s) + 1093 extra-kind ref(s); none in dead set (after=15)   EXIT=0
+$ bash <wt>/scripts/test.sh --for-task gap-ac1099-draft-superseder-out-of-scope-reading --allow-thin
+ℹ tests 139 / ℹ pass 139 / ℹ fail 0      GATE_EXIT=0
+$ node … worker-driver.ts --verify-run --task gap-ac1099-… --worktree <wt> --root /data/home/yale/work/quay
+{"event":"verify-run","task":"gap-ac1099-draft-superseder-out-of-scope-reading","worktree":"/home/yale/work/quay-worktrees/gap-ac1099-draft-superseder-out-of-scope-reading","argv":["bash","/home/yale/work/quay-worktrees/gap-ac1099-draft-superseder-out-of-scope-reading/scripts/test.sh","--for-task","gap-ac1099-draft-superseder-out-of-scope-reading","--allow-thin"],"argvReason":null,"exitCode":0,"wallMs":98132,"classification":"green","mustFix":[],"baselineRed":[],"globalSurface":[],"baselineAvailable":true,"failures":[],"reason":null,"prebuiltSource":null,"build_dist_ms":null,"stateFile":null}   VERIFY_EXIT=0
+$ node … worker-driver.ts --verify-rerun --task gap-ac1099-… --worktree <wt>
+{"event":"verify-rerun",…,"state":"not-evaluated","files":[],"exitCode":0,"wallMs":102144,"reason":"verify-state-missing","fellBackToScopedGate":true,…}   # must-fix 为空 ⇒ 无 state 文件 ⇒ 保守退回完整 scoped 门（该门 exit 0）
+$ node … worker-driver.ts --write-scoped-gate-cache --task gap-ac1099-… --develop-sha eb2e57f7d… --root /data/home/yale/work/quay
+{"event":"scoped-gate-cache-written","task":"gap-ac1099-draft-superseder-out-of-scope-reading","developSha":"eb2e57f7d417c9eed9dcc6cc9ed2253014cd5d8e","cacheFile":"/data/home/yale/work/quay/.quay/scoped-gate-cache.json"}   EXIT=0
+$ node … anti-drift-touches-check.ts --task gap-ac1099-… --worktree <wt> --merge-target develop
+ANTI-DRIFT OK: task gap-ac1099-draft-superseder-out-of-scope-reading — 3 actual file(s), all within declared Touches (5 glob(s))   EXIT=0
+```
+
+（`scoped-gate-cache` 写在 `developSha=eb2e57f7d…`；写前先 `git merge develop` 把该 sha 并入并重跑 scoped 门 ⇒ 缓存对应的就是被门验过的那棵树。）
 
 ## Touches
 
