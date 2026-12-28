@@ -88,13 +88,3 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-27T20:42:0
 
 - AC1 ✅ **已满足**：合并后的树里该红文件 34/34 全绿（读数见上）。
 - AC2 ⏳ **仍未满足，且我不能代勾**：它要求 `.quay/develop-red-set.json` 的**下一次真实求值**写出 `state:"clean"` / `consecutiveNonClean:0`。当前载体（`evaluatedAt=2026-12-28T07:05:46Z`）仍是 `state:"not-evaluated", reasonKind:"no-observation-on-green-round", consecutiveNonClean:2` —— 那是一次**修复提交之前**的求值。按 worker 契约本轮不跑全量 suite、不调 fan-in，所以这一次求值只能由 driver 的下一次 `--mechanical-fan-in` 产生。（这条读数是本轮真实读到的，不是推断：`state:"not-evaluated"` 与 `"clean"` 是两种不同取值，没有被混为一谈 —— 硬规则 3b。）
-
-## Blocker
-
-~~**2026-12-28T07:08:29.682Z — worker 未落地（exited-not-landed）**~~ ⇒ **已在本轮（2026-12-28 续轮）解决**（语义并集 + `git commit --no-edit`，commit `d58cd35ef`，`git status` 无 `UU`/无未合并路径）。
-
-- 原未落地原因：step=merge-develop: Auto-merging plugin/test/select-static-checks-for-touches.test.mjs
-CONFLICT (content): Merge conflict in plugin/test/select-static-checks-for-touches.test.mjs
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor
-- session_id：6ef2ac94-d339-49a6-93ae-8622cda0a6e0
