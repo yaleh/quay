@@ -65,10 +65,36 @@ develop 基线已经连续 **2** 次求值非 clean（起点 `2026-12-27T20:42:0
 
 **遗留（不在本任务范围，本轮不代填）**：AC 第 2 项与 DoD 按任务自己的标注是 `（待外部）` —— 它们只能在修复提交进 develop 之后的**下一次真实求值**里成立，worker 无权代勾（CLAUDE.md：`（待外部）` 不是 done，执行者不得单方面放宽定义）。
 
+## Execution（2026-12-28 续轮，阶段 2 worker 第 2 轮 — 解决上一轮遗留的 merge 冲突）
+
+**上一轮为什么卡住**：`git merge develop` 在本文件的同一处冲突（`UU plugin/test/select-static-checks-for-touches.test.mjs`，两处 hunk：`copyModuleWithImports` 定义处 + AC2 的夹具构造处）。⇒ 不是实现没做完，是**同一夹具缺陷在 develop 上也被独立修了一遍**，两侧改了同几行。
+
+**怎么解的（语义并集，不是取一边）**：两侧修的是同一个 ESM 闭包夹具缺陷（develop 侧提交 `5d509e70 test(fixture): follow the shared closure walker so AC2 stops parsing empty stdout`），差别只在形态：
+
+- 保留本支的 `copyModuleWithImports` 包装函数（一处 helper，供 AC2 自定义夹具复用），把 develop 的解释文字（「按 repo 相对路径逐字节拷贝 ⇒ 任意深度的 `./` `/../` 与 kernel 叶子和真实树解析一致」「⛔ 仍不得手列依赖、不得改写 specifier」）并入其 docblock；
+- AC2 夹具构造处取并集后**只保留一次** `declarations.json` 拷贝（develop 侧多写了一遍，且它在 hunk 外已有一份），并去掉 `repo-root.ts` 的显式拷贝 —— 该文件由闭包自身跟随（`capability-catalog.ts:78 import { repoRoot } from "./repo-root.ts"`），显式拷贝是 2026-11-08 前的老做法的残留。
+
+**本轮读数（合并后的树，全部为真实命令输出）**：
+
+- 该文件：`node --test plugin/test/select-static-checks-for-touches.test.mjs` ⇒ **tests 34 / pass 34 / fail 0**。
+- scoped 门（与 fan-in 同一条命令）：`bash scripts/test.sh --for-task gap-develop-baseline-fix-20261227t2042z --allow-thin` ⇒ **exit 0**（该文件 34/34 全绿）。
+- `registry-bare-filename-scan.ts --check --root <worktree>` ⇒ **exit 0**，`PASS: … none in dead set (after=15)`。
+- `anti-drift-touches-check.ts --task … --merge-target develop` ⇒ **exit 0**：`1 actual file(s), all within declared Touches (2 glob(s))`。
+- L_D（ADR-007 暗轴，合并后重测）：`node --experimental-strip-types plugin/scripts/import-graph-check.ts --root .` ⇒ exit 0：
+- L_D import-graph-check: files=814 edges=2672 valueSccs=0 typeSccs=0 reverseEdges=0 kernelViolations=0 gateLayerViolations=0 verdict=PASS
+- scoped-gate cache 已按 `developSha=713a4fb49bc18ba320be35e7e0b2181e4d66a5f8` 写入 `.quay/scoped-gate-cache.json`。
+
+**AC 状态（逐条核对，不代填）**：
+
+- AC1 ✅ **已满足**：合并后的树里该红文件 34/34 全绿（读数见上）。
+- AC2 ⏳ **仍未满足，且我不能代勾**：它要求 `.quay/develop-red-set.json` 的**下一次真实求值**写出 `state:"clean"` / `consecutiveNonClean:0`。当前载体（`evaluatedAt=2026-12-28T07:05:46Z`）仍是 `state:"not-evaluated", reasonKind:"no-observation-on-green-round", consecutiveNonClean:2` —— 那是一次**修复提交之前**的求值。按 worker 契约本轮不跑全量 suite、不调 fan-in，所以这一次求值只能由 driver 的下一次 `--mechanical-fan-in` 产生。（这条读数是本轮真实读到的，不是推断：`state:"not-evaluated"` 与 `"clean"` 是两种不同取值，没有被混为一谈 —— 硬规则 3b。）
+
 ## Blocker
 
-**2026-12-28T06:38:18.341Z — worker 未落地（exited-not-landed）**
+~~**2026-12-28T07:08:29.682Z — worker 未落地（exited-not-landed）**~~ ⇒ **已在本轮（2026-12-28 续轮）解决**（语义并集 + `git commit --no-edit`，commit `d58cd35ef`，`git status` 无 `UU`/无未合并路径）。
 
-- 未落地原因：task status=ready (not done)
+- 原未落地原因：step=merge-develop: Auto-merging plugin/test/select-static-checks-for-touches.test.mjs
+CONFLICT (content): Merge conflict in plugin/test/select-static-checks-for-touches.test.mjs
+Automatic merge failed; fix conflicts and then commit the result.
 - run_id：wk-prod-anchor
-- session_id：823ad15e-1a7b-44d9-9225-7596d1d55679
+- session_id：6ef2ac94-d339-49a6-93ae-8622cda0a6e0
