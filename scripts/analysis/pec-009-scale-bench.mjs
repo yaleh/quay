@@ -536,13 +536,16 @@ export function growthAnalysis(datasets, fromId = "synthetic-1000", toId = "synt
  *  location and a falsifier — not a conclusion (硬规则 4 推论四). */
 const SUPERLINEAR_HYPOTHESES = {
   "projection.themes": {
-    hypothesis: "`themeScope` (history-query.ts) scans EVERY relation twice for EVERY theme row, so the theme view is O(themes × relations) — both grow with task count into a quadratic term",
-    falsifier: "a run where the number of relations is held constant while themes grow (or the reverse) must NOT show the same ratio if this attribution holds",
-    path: "packages/quay/src/semantic/history-query.ts:themeScope (called per theme row from graph-projection.ts:buildThemeRows)",
+    // The pre-fix shape (a full relation-table scan TWICE per theme row) was removed by
+    // gap-theme-projection-quadratic-themescope-relations-scan; keeping that sentence here would send
+    // the next investigator to a function that no longer scans, so the hypothesis follows the code.
+    hypothesis: "the theme view now costs one relation-table pass (`buildThemeScopeIndex`) plus Σ degree over each theme's 1-hop neighbourhood, so a superlinear reading means a theme's NEIGHBOURHOOD grows with the input (a hub node), or a new per-row path was added beside it",
+    falsifier: "hold the relation count constant while themes grow (and the reverse): if the ratio does not follow the per-theme incident-edge count, this attribution is wrong",
+    path: "packages/quay/src/semantic/history-query.ts:buildThemeScopeIndex (once) + themeScopeIn (per row, from graph-projection.ts:buildThemeRows)",
   },
   "projection.all": {
-    hypothesis: "composite reading: the four views run in sequence, so `all` inherits `projection.themes`' quadratic term; the excess is attributed to that view, not to a second path",
-    falsifier: "if `projection.themes` is fixed and `projection.all` keeps its ratio, this attribution is wrong",
+    hypothesis: "composite reading: the four views run in sequence, so `all` inherits whichever view's term grew — read `growth.ops` for the superlinear view before attributing to this one",
+    falsifier: "if every individual view is linear while `all` is superlinear, or if fixing the superlinear view leaves `all`'s ratio unchanged, this attribution is wrong",
     path: "packages/quay/src/semantic/graph-projection.ts:projectAll",
   },
   "projection.residuals": {
@@ -618,6 +621,24 @@ export function runBenchmark(options = {}) {
   };
 }
 
+/** The heaviest projection IN THIS RUN, read off the recorded samples. A limit sentence that names a
+ *  ranking nobody measured goes stale the moment one term is fixed: this artifact used to say 「the
+ *  theme view remains the heaviest projection」, and that stopped being true once
+ *  gap-theme-projection-quadratic-themescope-relations-scan hoisted the per-theme relation scan into
+ *  one index — `projection.timeline` overtook it. The sentence is derived now, not asserted. */
+function heaviestProjection(datasets) {
+  const ops = ["projection.timeline", "projection.themes", "projection.relations", "projection.residuals"];
+  let best = null;
+  for (const dataset of datasets) {
+    for (const op of ops) {
+      const p50 = dataset.readings?.[op]?.p50;
+      if (typeof p50 !== "number") continue;
+      if (best === null || p50 > best.p50) best = { op, p50, dataset: dataset.id };
+    }
+  }
+  return best === null ? "not-evaluated (no projection sample in this run)" : `${best.op} (p50 ${best.p50}ms on ${best.dataset})`;
+}
+
 /** DoD: the current scale ceiling and the known bottlenecks, in the artifact the checker reads. */
 function buildLimits(datasets, defects) {
   const maxTasks = datasets.reduce((max, dataset) => Math.max(max, dataset.taskCount), 0);
@@ -631,7 +652,7 @@ function buildLimits(datasets, defects) {
         area: "themes projection",
         description: defects.some((defect) => defect.op === "projection.themes")
           ? "superlinear in this run: see defects[] for the measured ratio and the attributed code path"
-          : "no superlinear reading in this run; the theme view remains the heaviest projection (see projection.themes samples)",
+          : `no superlinear reading in this run; the heaviest projection in this run is ${heaviestProjection(datasets)} (read off the samples, not asserted)`,
         reading: datasets.map((dataset) => ({ dataset: dataset.id, p50: dataset.readings["projection.themes"]?.p50 ?? null })),
       },
       {

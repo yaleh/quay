@@ -815,23 +815,66 @@ function normalizeQuery(query: HistoryQuery): Normalized {
 
 /** Node ids in a theme's scope: the theme node itself plus every node an edge connects to it. One
  *  hop, because that is what `belongs_to` asserts; a two-hop closure would quietly pull in a task's
- *  whole neighbourhood and call it "the theme". */
-export function themeScope(store: S.GraphStoreFile, themeId: string): { nodeIds: string[]; relationIds: string[] } | null {
-  const themeNodeId = `theme:${themeId}`;
-  if (!store.nodes || store.nodes[themeNodeId] === undefined) return null;
-  const nodeIds = new Set<string>([themeNodeId]);
-  const relationIds = new Set<string>();
+ *  whole neighbourhood and call it "the theme".
+ *
+ *  ── WHY THE INDEX BELOW EXISTS (gap-theme-projection-quadratic-themescope-relations-scan) ──────
+ *  The first shape of this function walked the WHOLE relation table TWICE per theme, so projecting
+ *  the theme view was O(themes × relations) and measured 10.0× for a 3× input (PEC-009 bench,
+ *  `projection.themes`). The scope only depends on the theme's own 1-hop neighbourhood, so the
+ *  table walk is hoisted into `buildThemeScopeIndex` — built ONCE by the caller, read per row.
+ *  The walk itself is not avoided, it is paid once: total work becomes O(relations + Σ degree over
+ *  each theme's neighbourhood), which is output-sensitive — a theme that reaches k edges already
+ *  RETURNS those k edges, so no cheaper answer exists. */
+export interface ThemeScopeIndex {
+  /** nodeId → every relation with that node at either end. Built in one pass over the table. */
+  incident: Map<string, G.GraphRelation[]>;
+  /** The store's node table, kept by reference: membership is the only thing scope asks of it. */
+  nodes: S.GraphStoreFile["nodes"];
+}
+
+/** Build the per-query index `themeScopeIn` reads. One pass over `store.relations`, so N theme rows
+ *  cost one table walk in total instead of N. Not a cache: it is built and dropped inside the
+ *  projection call that needs it, and never persisted (PEC-008 AC4's no-new-storage constraint). */
+export function buildThemeScopeIndex(store: S.GraphStoreFile): ThemeScopeIndex {
+  const incident = new Map<string, G.GraphRelation[]>();
   for (const relation of Object.values(store.relations ?? {})) {
-    if (relation.from === themeNodeId || relation.to === themeNodeId) {
-      relationIds.add(relation.id);
-      nodeIds.add(relation.from);
-      nodeIds.add(relation.to);
+    for (const endpoint of [relation.from, relation.to]) {
+      const list = incident.get(endpoint);
+      if (list === undefined) incident.set(endpoint, [relation]);
+      else list.push(relation);
     }
   }
-  for (const relation of Object.values(store.relations ?? {})) {
-    if (nodeIds.has(relation.from) && nodeIds.has(relation.to)) relationIds.add(relation.id);
+  return { incident, nodes: store.nodes };
+}
+
+/** `themeScope` against a prebuilt index. Identical output, by construction: pass one used to add
+ *  every edge touching the theme plus the theme itself; pass two used to add every edge whose BOTH
+ *  endpoints were already in that set. A relation can only satisfy pass two if it touches a node in
+ *  the set, so walking the neighbourhood's `incident` lists visits exactly the candidates pass two
+ *  could have accepted — and no relation outside them can have both ends in the set. */
+export function themeScopeIn(index: ThemeScopeIndex, themeId: string): { nodeIds: string[]; relationIds: string[] } | null {
+  const themeNodeId = `theme:${themeId}`;
+  if (!index.nodes || index.nodes[themeNodeId] === undefined) return null;
+  const nodeIds = new Set<string>([themeNodeId]);
+  const relationIds = new Set<string>();
+  for (const relation of index.incident.get(themeNodeId) ?? []) {
+    relationIds.add(relation.id);
+    nodeIds.add(relation.from);
+    nodeIds.add(relation.to);
+  }
+  for (const nodeId of nodeIds) {
+    for (const relation of index.incident.get(nodeId) ?? []) {
+      if (nodeIds.has(relation.from) && nodeIds.has(relation.to)) relationIds.add(relation.id);
+    }
   }
   return { nodeIds: [...nodeIds].sort(), relationIds: [...relationIds].sort() };
+}
+
+/** One theme's scope, for the single-call sites (a query filter, not a per-row loop). A caller that
+ *  projects MANY themes must build the index once and use `themeScopeIn` — calling this in a loop is
+ *  the quadratic path this file no longer takes. */
+export function themeScope(store: S.GraphStoreFile, themeId: string): { nodeIds: string[]; relationIds: string[] } | null {
+  return themeScopeIn(buildThemeScopeIndex(store), themeId);
 }
 
 interface RangeDecision {
