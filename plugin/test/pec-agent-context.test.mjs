@@ -369,7 +369,7 @@ test("the doc's facts block equals the module's, and the external ownership is s
 
 // ── 8. THE AC COMMAND ITSELF (AC1) ─────────────────────────────────────────────────────────
 
-test("the AC command is green for the pec-011 segment, and the unlanded pec-012 segment is not a pass", () => {
+test("the AC command is green for the pec-011 segment, and the sibling segment is never borrowed green from this side", () => {
   const script = path.join(REPO_ROOT, "scripts", "analysis", "pec-011-012-agent-decision.mjs");
   const stdout = execFileSync(process.execPath, [script, "--check", "--segment", "pec-011", "--json"], { cwd: REPO_ROOT, encoding: "utf8" });
   const result = JSON.parse(stdout);
@@ -377,7 +377,10 @@ test("the AC command is green for the pec-011 segment, and the unlanded pec-012 
   assert.equal(result.exitCode, 0);
   assert.ok(result.segments.every((segment) => segment.arms.every((arm) => arm.state === "pass")), "every pec-011 arm must pass");
 
-  // The sibling segment must never be reported as passing from this side.
+  // The sibling segment's verdict is READ, never assumed. PEC-011 must not be able to claim it —
+  // so the assertions below hold in BOTH worlds: while PEC-012 is unlanded the whole run is
+  // `not-evaluated` (exit 3, never 0), and once it has landed the run may only be all-pass (0) or
+  // an honest not-evaluated (3) — never a failure that PEC-011's green would be hiding.
   const full = (() => {
     try {
       return { code: 0, stdout: execFileSync(process.execPath, [script, "--check", "--json"], { cwd: REPO_ROOT, encoding: "utf8" }) };
@@ -385,10 +388,11 @@ test("the AC command is green for the pec-011 segment, and the unlanded pec-012 
       return { code: err.status, stdout: String(err.stdout ?? "") };
     }
   })();
-  assert.equal(full.code, 3, "with PEC-012 unlanded the whole run is not-evaluated (exit 3), never 0");
+  assert.ok([0, 3].includes(full.code), `the whole run must be all-pass (0) or honestly not-evaluated (3), got ${full.code}`);
   const fullResult = JSON.parse(full.stdout);
   const pec012 = fullResult.segments.find((segment) => segment.segment === "pec-012");
   assert.ok(pec012, "the pec-012 segment must be registered");
-  assert.ok(pec012.arms.every((arm) => arm.state === "not-evaluated"), "an unlanded segment reports not-evaluated");
-  assert.ok(pec012.arms.every((arm) => arm.state !== "pass"));
+  assert.equal(pec012.arms.some((arm) => arm.state === "fail"), false, "a failed sibling arm is a real failure, not PEC-011's business to absorb");
+  const anyNotPass = pec012.arms.some((arm) => arm.state !== "pass");
+  assert.equal(full.code === 3, anyNotPass, "the run's exit code must agree with the sibling's own arms (3 ⟺ some arm is not a pass)");
 });

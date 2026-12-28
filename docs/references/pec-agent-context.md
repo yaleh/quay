@@ -191,12 +191,12 @@ ClaudeCodeUI owns acceptance of how a pack is rendered into a coding session; Qu
 - 不实现 ClaudeCodeUI 的会话 UI，也不把包推送到外部会话。
 - 不写 `task_write` / `goal_write` / lifecycle：包不创建、不激活、不关闭任何任务。
 - 不做 residual → 决策提案。那是同一检查器里的另一个段（`pec-012`，
-  `packages/quay/src/semantic/decision-proposal.ts`）：它未落地时，整脚本 `--check` 返回 `3`
-  （not-evaluated）而不是 `0`，因为"没落地"与"通过"不能共用一个输出。
+  `packages/quay/src/semantic/graph/decision-proposal.ts`，见 `pec-decision-proposal.md`）：它未落地时，
+  整脚本 `--check` 返回 `3`（not-evaluated）而不是 `0`，因为"没落地"与"通过"不能共用一个输出。
 
 ## 12. 怎么被机械验证
 
-`node scripts/analysis/pec-011-012-agent-decision.mjs --check --segment pec-011` 的十条臂：
+`node scripts/analysis/pec-011-012-agent-decision.mjs --check --segment pec-011` 的九条臂：
 
 | 臂 | 验的是什么 |
 |---|---|
@@ -209,7 +209,11 @@ ClaudeCodeUI owns acceptance of how a pack is rendered into a coding session; Qu
 | `doc-consistency` | 事实块双向相等、每个错误码/轴/依据/scope 都被本文件点名、本文件不出现模块没有的词元 |
 | `no-consumer-product-code` | 按位置扫描无 ClaudeCodeUI 产品代码；归属声明逐字在本文件里 |
 | `live-sample` | 真实 Quay 任务切片（外加本机存在时的真实 plantuml-js 报告）构建上下文包并打印读数 |
-| `segment-honesty` | `pec-012` 未注册臂 ⇒ `not-evaluated`；运行器把 pass/not-evaluated/fail 映射成 `0/3/1` |
+
+> `segment-honesty`（`pec-012` 未注册臂 ⇒ `not-evaluated`；运行器把 pass/not-evaluated/fail 映射成
+> `0/3/1`）在 PEC-012 落地时**移交给了 `pec-012` 段**：那个断言的前提（兄弟段无臂）已被它自己的实现
+> 推翻，留在本段会变成一条永假臂。诚实性本身没有被删，只是搬到了它现在能成立的那一侧。
+
 
 单测 `plugin/test/pec-agent-context.test.mjs` 覆盖引用可达与漂移、unknown（缺库/坏库/主题不存在/
 无事件时刻）、proposed 与 unverified、数据不完整下的 coverage、只读与确定性、以及本文件事实块与模块相等。
