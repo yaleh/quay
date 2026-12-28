@@ -18,7 +18,7 @@
 //
 // Run: node --test plugin/test/ac1075-empty-subject-measured.test.mjs
 
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -50,6 +50,12 @@ const WORKSPACE_CONFIG = `providers:
 `;
 
 const tmpDirs = [];
+
+// mkdtemp 的配对清理（tmp-leak-pairing-check / test-isolation-check 的 `carrier-array + after()`
+// 形态）：每个 fixture 根都在这里被收走，⛔ 不留 /tmp 残骸。
+after(() => {
+  for (const d of tmpDirs) fs.rmSync(d, { recursive: true, force: true });
+});
 
 /**
  * 造一个 fixture 根。`goals`/`tasks` 传 `null` ⇒ 该目录**不存在**（「读不到」臂）。
