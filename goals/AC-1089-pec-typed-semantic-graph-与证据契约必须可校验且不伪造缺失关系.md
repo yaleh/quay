@@ -1,7 +1,7 @@
 ---
 id: AC-1089
 title: PEC typed semantic graph 与证据契约必须可校验且不伪造缺失关系
-status: active
+status: achieved
 kind: criterion
 goal: GOAL-931
 criterion: node scripts/analysis/pec-002-graph-contract.mjs --check
@@ -20,6 +20,11 @@ statusLog:
     to: active
     actor: goal-driver
     reason: "triage: activate"
+  - at: 2026-12-28T08:28:31.909Z
+    from: active
+    to: achieved
+    actor: goal-driver
+    reason: "I2: criterion pass"
 fidelity:
   verdict: faithful
   reason: "fidelity judge: faithful"
