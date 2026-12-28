@@ -3,7 +3,7 @@ id: gap-pec-checkers-pin-pre-move-import-specifiers
 title: AC-1091 判据假红：pec-006:no-redeclaration 钉住搬迁前的 `./graph-contract.ts`
   字面量（4fafa8377 后模块实为 ./contract/graph-contract.ts）——改为解析后比对目标路径 + 补执行判据的测试；同病根另
   4 臂的责任见任务体
-status: todo
+status: ready
 labels:
   - gap
   - defect
