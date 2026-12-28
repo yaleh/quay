@@ -50,10 +50,13 @@ import {
   freshnessForReport,
   isActiveUiPhase,
   parseDisplayWindow,
+  projectionQueryOf,
+  readGraphProjection,
   renderCitationPage,
   renderReportDetailPage,
   renderReportPreviewPage,
   renderReportsListPage,
+  renderGraphProjectionPage,
   resolveCitation,
   uiPhaseOf,
   unavailableReportView,
@@ -610,6 +613,22 @@ export async function handleReportRoutes(
     }
     const live = await readLiveTasks(client);
     sendJson(res, 200, resolveCitation({ root, report: show.report, itemId, liveTasks: live.tasks }));
+    return true;
+  }
+
+  // ── PEC-008: the semantic-graph projection (read-only; additive — no existing route changes) ──
+  // Both endpoints call the SAME `projectView` the CLI calls; neither writes, generates a report or
+  // touches the report carriers. `state: refused` is a 400, `not-evaluated` a 200 whose document
+  // SAYS it could not look (a 404 would read as 「nothing there」, which is a different claim).
+  if (p === "/reports/api/projection") {
+    const result = readGraphProjection(root, projectionQueryOf(url.searchParams));
+    sendJson(res, result.state === "refused" ? 400 : 200, result);
+    return true;
+  }
+
+  if (p === "/reports/graph-projection") {
+    const result = readGraphProjection(root, projectionQueryOf(url.searchParams));
+    sendHtml(res, result.state === "refused" ? 400 : 200, renderGraphProjectionPage({ result, identity, lang }));
     return true;
   }
 
