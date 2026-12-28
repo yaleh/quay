@@ -96,7 +96,7 @@ locator 在 `evidence` 里没有检查行 ⇒ `CONTEXT_EVIDENCE_CHECK_MISSING`�
 
 | kind | `reachable` 的判据 | 读不回来时 |
 |---|---|---|
-| `task-section` | 重读 `tasks/<taskId>.md`，按 `section` 切段，**摘录哈希与 `excerptHash` 相等**（整段正文与单行 AC 两种既有摘录形态都会被重新推导，命中的形态写进 `detail`） | 文件不在本工作区 ⇒ `not-evaluated`；段落没了或哈希漂移 ⇒ `unreachable` |
+| `task-section` | 重读 `tasks/<taskId>.md`，把**本仓库实际写出的三种摘录形态**都重算一遍并比对 `excerptHash`（`cited-line-span` = 引用声明的行区间、`cited-body` = 区间去掉首行、`section-body` = 整段正文；命中的形态写进 `detail`）。不先要求"必须存在 markdown 标题"——plantuml-js 报告引用的是它自己的 section-key 区间，按标题找会把它误报成漂移 | 文件不在本工作区 ⇒ `not-evaluated`；无行区间且无该标题、或三种形态哈希都不符 ⇒ `unreachable` |
 | `git-commit` | `git -C <root> cat-file -e <sha>^{commit}` 退出 0 | 无 `.git` ⇒ `not-evaluated`；解析不到 ⇒ `unreachable` |
 | `file` | 重读工作区相对路径的全文，哈希与 `excerptHash` 相等 | 不存在/已变 ⇒ `unreachable` |
 | `report-section` | `<root>/.quay/task-history-reports/<runId>/report.json` 里存在该 `section` 键 | 报告不在本工作区 ⇒ `not-evaluated`；键没了 ⇒ `unreachable` |
