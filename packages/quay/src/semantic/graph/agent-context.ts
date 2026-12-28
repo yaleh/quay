@@ -395,31 +395,35 @@ export function verifyEvidenceRef(ref: G.EvidenceRef, options: VerifyEvidenceOpt
       }
       const parsed = S.parseTaskFileText(carrier.text);
       const span = S.sectionSpan(parsed.body, ref.section);
-      if (span === null) return verdict("unreachable", `task ${ref.taskId} has no "## ${ref.section}" section any more`);
-      // Two legitimate excerpt forms exist in this repo and both are re-derived, not assumed:
-      //   · whole-section  — `sliceFromTaskFile` hashes the section BODY (heading excluded);
-      //   · single-line    — `sliceFromTaskClaimLayer` cites one AC line (startLine == endLine) and
-      //                      hashes THAT line. A verifier that only knew one form would report the
-      //                      other as drift, so both candidate extracts are tried and the matched
-      //                      form is named.
       const lines = carrier.text.split(/\r?\n/);
+      // Several legitimate excerpt forms exist in this repo and all are re-derived, not assumed:
+      //   · cited-line-span — the ref names startLine/endLine and hashes those lines (PEC-006's
+      //                       claim layer cites one AC line; the plantuml-js report cites a named
+      //                       section-key span that is NOT a markdown heading);
+      //   · section-body    — `sliceFromTaskFile` hashes the section BODY (heading excluded);
+      //   · section-inclusive — the hash covers the heading line too.
+      // A verifier that only knew one form would report the others as drift, and one that required
+      // a markdown heading first would declare a perfectly re-readable line-span citation dead.
       const candidates: Array<{ form: string; text: string }> = [];
-      if (typeof ref.startLine === "number" && typeof ref.endLine === "number" && ref.startLine >= 1 && ref.endLine >= ref.startLine) {
+      const hasSpan = typeof ref.startLine === "number" && typeof ref.endLine === "number" && ref.startLine >= 1 && ref.endLine >= ref.startLine;
+      if (hasSpan) {
         candidates.push({ form: "cited-line-span", text: lines.slice(ref.startLine - 1, ref.endLine).join("\n") });
-        if (ref.startLine !== ref.endLine) {
-          candidates.push({ form: "section-body", text: lines.slice(ref.startLine, ref.endLine).join("\n") });
-        }
+        if (ref.startLine !== ref.endLine) candidates.push({ form: "cited-body", text: lines.slice(ref.startLine, ref.endLine).join("\n") });
       }
-      candidates.push({ form: "section-body", text: span.body });
+      if (span !== null) {
+        // `span` is body-relative; `sliceFromTaskFile` adds `bodyStartLine` to get file lines.
+        candidates.push({ form: "section-body", text: span.body });
+      }
       const matched = candidates.find((candidate) => S.fingerprintOfText(candidate.text) === ref.excerptHash);
-      if (matched === undefined) {
-        const actual = S.fingerprintOfText(span.body);
-        return verdict(
-          "unreachable",
-          `the cited ${ref.taskId}#${ref.section} text changed: the ref recorded ${ref.excerptHash}, no cited extract matches (whole section body hashes to ${actual})`,
-        );
+      if (matched !== undefined) {
+        return verdict("reachable", `re-read tasks/${ref.taskId}.md "${ref.section}" (${matched.form}); excerpt hash matches`);
       }
-      return verdict("reachable", `re-read tasks/${ref.taskId}.md "${ref.section}" (${matched.form}); excerpt hash matches`);
+      if (!hasSpan && span === null) {
+        return verdict("unreachable", `task ${ref.taskId} has no "## ${ref.section}" heading and the ref declares no line span — nothing to re-read`);
+      }
+      const where = span === null ? "no such heading; the declared line span hashes differently" : "the cited text hashes differently";
+      const actual = span === null ? S.fingerprintOfText(hasSpan ? lines.slice(ref.startLine - 1, ref.endLine).join("\n") : "") : S.fingerprintOfText(span.body);
+      return verdict("unreachable", `the cited ${ref.taskId}#${ref.section} no longer matches: ${where} (re-read hashes to ${actual}, the ref recorded ${ref.excerptHash})`);
     }
     case "git-commit": {
       const commit = nonEmpty(ref.commit) ? ref.commit : "";

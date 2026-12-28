@@ -192,7 +192,7 @@ test("citations are re-read, and drift in the cited text drops the claim out of 
   const drilled = A.buildAgentContext({ root: ws.root, evidenceRoot: ws.root, generatedAt: AT });
   const drilledCheck = drilled.evidence.find((entry) => entry.locator === ref.locator);
   assert.equal(drilledCheck.state, "unreachable", "a citation whose text changed can no longer read as reachable");
-  assert.match(drilledCheck.detail, /changed/);
+  assert.match(drilledCheck.detail, /no longer matches|hashes differently/, "the reading must say what failed to match");
   assert.equal(
     drilled.claims.find((entry) => entry.id === claim.id).basis,
     "unverified",

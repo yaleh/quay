@@ -838,9 +838,12 @@ function armLiveSample() {
     readings.plantumlSlice = { report: PLANTUML_REPORT, state: "not-present-on-this-host" };
   }
 
+  const plantuml = readings.plantumlSlice.state
+    ? readings.plantumlSlice.state
+    : `coverage=${readings.plantumlSlice.coverage} claims=${readings.plantumlSlice.claims} residuals=${readings.plantumlSlice.residuals} refs=${JSON.stringify(readings.plantumlSlice.referenceSummary)}`;
   return problems.length === 0
     ? pass(
-        `quay-slice tasks=${readings.quaySlice.tasks.length} nodes=${readings.quaySlice.nodes} claims=${readings.quaySlice.claims} bases=${JSON.stringify(readings.quaySlice.bases)} refs=${JSON.stringify(readings.quaySlice.referenceSummary)} · plantuml=${JSON.stringify(readings.plantumlSlice.state ?? readings.plantumlSlice.claims + " claims/" + readings.plantumlSlice.residuals + " residuals")}`,
+        `quay-slice tasks=${readings.quaySlice.tasks.length} nodes=${readings.quaySlice.nodes} edges=${readings.quaySlice.edges} claims=${readings.quaySlice.claims} bases=${JSON.stringify(readings.quaySlice.bases)} refs=${JSON.stringify(readings.quaySlice.referenceSummary)} · plantuml ${plantuml}`,
         readings,
       )
     : fail(problems.join("; "));
