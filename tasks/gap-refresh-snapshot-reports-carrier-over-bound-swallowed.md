@@ -2,7 +2,7 @@
 id: gap-refresh-snapshot-reports-carrier-over-bound-swallowed
 title: .quay/reports 进了 worktree 快照(5.0 GB > 512 MiB 上限 9.3 倍)，报警持续打出却被 test.sh
   降级为 WARNING
-status: ready
+status: done
 labels:
   - gap
 parent: null
