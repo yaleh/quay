@@ -6102,6 +6102,11 @@ export async function runGoalRound(root: string, opts: GoalRoundOptions = {}): P
           `round completed at a stop boundary: ${criteria.length} criteria gated, ${flips.length} flip(s); ` +
           `stop observed at phase ${stopReading.phase} — deferred: [${stopReading.deferred.join(",")}]` +
           (stopReading.criteriaDeferred > 0 ? `, criteria deferred: ${stopReading.criteriaDeferred}` : "") +
+          // 请求者**同时**进人读的那一行（gap-meta-stopreading）：只写在结构化字段上时，翻
+          // `.quay/goal-round.jsonl` 的人仍然要自己解析 JSON 才知道「谁要求停的」；而这条 reason
+          // 正是 `quay driver status` / 轮记录速览最先看到的那一行。⛔ 未点名时**不写**这一段
+          // （⛔ 不落成 "by unknown"——那会把「没点名」伪装成一次具名归属，硬规则 3b）。
+          (stopReading.by === undefined ? "" : ` [stop requested by ${stopReading.by}]`) +
           ` (gaps + goal-next still computed for this round; ⛔ not a verified round)`,
       },
       sufficiencyFacts,
