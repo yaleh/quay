@@ -301,6 +301,10 @@ test("checkBaselineShrinkOnly: bootstrap / worktree-null / per-axis raise, with 
 // their `Baseline` type; import-graph-check#judge was that core plus three extra blocked axes it
 // ANDs onto `ok`. The core now lives here, so these arms pin what a consumer gets back — including
 // the arms a consumer's own test would only reach through a whole-store fixture.
+//
+// ⛔ The two FACADES were later deleted (the same routine's `judge-facade-pair` finding): each
+// consumer now calls `judgeRatchet(...)` with its own `BASELINE_AXES`, so the axis list a reader
+// needs is at the call site and no longer behind a same-bodied wrapper under a second name.
 
 test("judgeRatchet: green only when NO axis is over AND the baseline was not raised past HEAD", () => {
   const axes = ["userAcs", "violations"];

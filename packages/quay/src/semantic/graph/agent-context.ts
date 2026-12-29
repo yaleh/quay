@@ -60,6 +60,11 @@ import * as S from "./graph-store.ts";
 import * as HQ from "./history-query.ts";
 import * as C from "./claim-residual.ts";
 import { isPlainRecord } from "../../kernel/plain-record.ts";
+// The null-returning string-array narrowing is the `semantic/graph/` leaf's ONE implementation (this
+// module's private copy was byte-identical to cockpit-contract.ts's; routine `architecture-analysis`
+// finding `duplication-asstringarray-in-semantic-graph`). ⛔ Not `kernel/frontmatter.ts`'s namesake —
+// that one returns `[]` where this one returns `null`; see the leaf's header.
+import { asStringArray } from "./string-array.ts";
 import { workspaceScopeFor } from "../semantic-fingerprint.ts";
 
 // ── VERSION ─────────────────────────────────────────────────────────────────────────────────
@@ -332,16 +337,6 @@ export class AgentContextError extends Error {
 
 function sortedUnique(values: readonly string[]): string[] {
   return [...new Set(values)].sort((left, right) => left.localeCompare(right));
-}
-
-function asStringArray(value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
-  const out: string[] = [];
-  for (const item of value) {
-    if (typeof item !== "string") return null;
-    out.push(item);
-  }
-  return out;
 }
 
 function nonEmpty(value: unknown): value is string {

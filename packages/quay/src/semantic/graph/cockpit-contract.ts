@@ -52,6 +52,12 @@ import * as P from "./graph-projection.ts";
 // name this module's call sites already read (`isPlainObject`) — an alias is a reading label, never a
 // second implementation; `packages/quay/test/kernel-record-narrow.test.mjs` ①b reds if a copy returns.
 import { isPlainRecord as isPlainObject } from "../../kernel/plain-record.ts";
+// The null-returning string-array narrowing is the `semantic/graph/` leaf's ONE implementation (this
+// module's private copy was byte-identical to agent-context.ts's; routine `architecture-analysis`
+// finding `duplication-asstringarray-in-semantic-graph`). ⛔ Not `kernel/frontmatter.ts`'s namesake —
+// that one returns `[]` for a non-array, which would turn this module's refusal
+// (`RECEIPT_VIEW_UNKNOWN` / `RECEIPT_TIMESTAMP_INVALID`-style `fail(...)`) into an empty acceptance.
+import { asStringArray } from "./string-array.ts";
 
 // ── VERSIONS ────────────────────────────────────────────────────────────────────────────────
 
@@ -416,16 +422,6 @@ const MS_ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
-}
-
-function asStringArray(value: unknown): string[] | null {
-  if (!Array.isArray(value)) return null;
-  const out: string[] = [];
-  for (const item of value) {
-    if (typeof item !== "string") return null;
-    out.push(item);
-  }
-  return out;
 }
 
 function sameMembers(actual: readonly string[] | null, expected: readonly string[]): boolean {

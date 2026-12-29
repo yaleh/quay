@@ -61,7 +61,7 @@ import { helpExit, isDirectEntry, flagValue, compileGlobPattern, GLOB_DIALECTS }
 // baseline SCHEMA is.
 import { showFile } from "./git-runner.ts";
 import { countCodeLines } from "./sh-census-check.ts";
-import { judgeRatchet } from "./ratchet-baseline.ts";
+import { judgeRatchet, type RatchetJudgeVerdict } from "./ratchet-baseline.ts";
 
 export const RULES_FILE_REL = "plugin/shipped-set-rules.txt";
 export const BASELINE_FILE_REL = "plugin/shipped-set-baseline.json";
@@ -392,14 +392,11 @@ export function judgeShippedSize(measured: ShippedSetTotals, ceiling: ShippedSet
   };
 }
 
-export interface RatchetVerdict {
-  ok: boolean;
-  over: BaselineAxis[];
-  baselineRaised: BaselineAxis[];
-  /** The baseline git HEAD carries (null when HEAD has none, or no repo is resolvable). */
-  headBaseline: ShippedSetBaseline | null;
-  bootstrap: boolean;
-}
+/** The verdict shape is ratchet-baseline.ts's — declared ONCE (`RatchetJudgeVerdict`) and narrowed
+ * to this ratchet's axes. It used to be re-declared here field-for-field (and again in
+ * sh-census-check.ts); two copies of a five-field verdict is the same drift the body-level
+ * `judge-facade-pair` finding caught one level down. */
+export type RatchetVerdict = RatchetJudgeVerdict<BaselineAxis, ShippedSetBaseline>;
 
 function isBaseline(v: unknown): v is ShippedSetBaseline {
   const o = v as Partial<ShippedSetBaseline> | null;
@@ -445,14 +442,12 @@ export function readHeadBaseline(repoRoot: string, rel: string): ShippedSetBasel
   return readBaselineText(text);
 }
 
-export function judge(
-  measured: ShippedSetBaseline,
-  baseline: ShippedSetBaseline,
-  worktree: ShippedSetBaseline | null,
-  head: ShippedSetBaseline | null,
-): RatchetVerdict {
-  return judgeRatchet(measured, baseline, worktree, head, BASELINE_AXES);
-}
+// ⛔ No `judge` facade here (semantic-dedup-scan `judge-facade-pair`, runId
+// `semantic-dedup-scan-1798544557602`): this module's `judge` and sh-census-check's were the SAME
+// one-line body — `judgeRatchet(measured, baseline, worktree, head, BASELINE_AXES)` — differing
+// only in their `ShippedSetBaseline`-vs-`Baseline` type, and a third ratchet (import-graph-check)
+// had already dropped it. Callers call `judgeRatchet(…, BASELINE_AXES)` directly, so the axes each
+// ratchet passes are visible at its own call site rather than behind a name that hid nothing.
 
 /** The one reanchor command, quoted into every over-baseline failure message (AC3). */
 export function reanchorCommand(artifactRoot: string): string {
@@ -528,7 +523,7 @@ export function check(
   }
   const rel = BASELINE_FILE_REL;
   const head = repoRootForHead === null ? null : readHeadBaseline(repoRootForHead, rel);
-  const verdict = judge(measuredOf(reading), baseline, baseline, head);
+  const verdict = judgeRatchet(measuredOf(reading), baseline, baseline, head, BASELINE_AXES);
   const size = baseline.shipped ? judgeShippedSize(shippedOf(reading), baseline.shipped) : null;
   const code = reading.violations.length > 0 || !verdict.ok || (opts.sizeCeiling === true && size !== null && !size.ok) ? 1 : 0;
   return { reading, baseline, verdict, size, code };
