@@ -13,9 +13,13 @@
 // **不留**停机记录（`.quay/anchor-kind-stops.json` 当时为 `{}`）⇒ 取消信号是匿名的。
 //
 // 判据的臂（缺一条就只是回声）：
-//   ① 通道臂：**真**常驻循环 + `requestKindStop("goal")`（生产里 anchor 停机走的就是这条）⇒
-//      `goal-ring.value.stop.by === "anchor-kind-stop"`。这条臂同时钉住 `quality-gate-driver`
-//      的 `stopReason` 合成（只认盘上记录那一半时，本臂必然红）。
+//   ① 通道臂：**真**常驻循环 + `requestKindStop("goal", stopByAnchorKindStop("self-refresh"))`
+//      （生产里 anchor 停机走的就是这条，名字由 anchor 的 `startKindTask.stop(by)` 给）⇒
+//      `goal-ring.value.stop.by === "anchor-kind-stop:self-refresh"`。这条臂同时钉住
+//      `quality-gate-driver` 的 `stopReason` 合成（只认盘上记录那一半时，本臂必然红）。
+//   ①b 调用点臂：名字是在 **anchor 的**调用点给的，⛔ 不是登记表代填（`requestKindStop(kind)` 不带
+//      by 时轮记录上必须**匿名**——`quality-gate-driver-loop-watchdog.test.mjs` 的负臂钉死这一点，
+//      本条臂按「去注释后的代码位置」查 `driver-anchor.ts` 三个调用点，并对已知真假样本各干跑一次）。
 //   ② 负臂（判据能取假）：**同一份** fixture、只把取消信号换成**匿名** `abort()` ⇒ `value.stop`
 //      仍在、`by` **键缺席**。⇒ ①通过是因为机制在点名，不是因为这条测试怎么写都会绿；同时钉死
 //      「匿名停机 ⛔ 不得被写成一个编出来的来源」。
@@ -39,7 +43,7 @@ import { runResidentQualityGateLoop } from "../scripts/quality-gate-driver.ts";
 import { goalDriverRoutines, runGoalRound } from "../scripts/goal-driver.ts";
 import { runMetaRound } from "../scripts/meta-driver.ts";
 import { requestKindStop } from "../scripts/driver-runtime.ts";
-import { residentLoopStop, stopByProcessSignal, STOP_BY_ANCHOR_KIND_STOP } from "../scripts/driver-shared.ts";
+import { residentLoopStop, stopByAnchorKindStop, stopByProcessSignal, STOP_BY_ANCHOR_KIND_STOP } from "../scripts/driver-shared.ts";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** 仓库根（= `scriptRoot`：`goalCliResolvable` 要能解析出 `packages/quay/bin/quay.ts`）。 */
@@ -81,8 +85,8 @@ function stopOf(ring) {
   return stop;
 }
 
-// ── ① 通道臂：生产里 anchor 停机走的就是 `requestKindStop` ──────────────────────────────────────
-test("① 真常驻循环 + requestKindStop ⇒ goal-ring.value.stop.by = anchor-kind-stop", async () => {
+// ── ① 通道臂：生产里 anchor 停机走的就是 `requestKindStop`（名字由 anchor 给） ────────────────────
+test("① 真常驻循环 + requestKindStop(…, stopByAnchorKindStop(cause)) ⇒ goal-ring.value.stop.by 逐字落名", async () => {
   const root = makeRoot("stop-requester-channel-");
   const roundLog = path.join(root, ".quay", "goal-round.jsonl");
   const loopP = runResidentQualityGateLoop({
@@ -112,7 +116,9 @@ test("① 真常驻循环 + requestKindStop ⇒ goal-ring.value.stop.by = anchor
     stopPollMs: 10,
   });
   await sleep(80);
-  requestKindStop("goal");
+  // 生产形态：anchor 的 `startKindTask.stop(by)` 把「哪条通道 + 哪个成因」透传进登记表。
+  const expectedBy = stopByAnchorKindStop("self-refresh");
+  requestKindStop("goal", expectedBy);
   await loopP;
 
   const rec = JSON.parse(fs.readFileSync(roundLog, "utf8").split("\n").filter(Boolean)[0]);
@@ -121,12 +127,50 @@ test("① 真常驻循环 + requestKindStop ⇒ goal-ring.value.stop.by = anchor
   const stop = stopOf(ring);
   assert.equal(
     stop.by,
-    STOP_BY_ANCHOR_KIND_STOP,
-    "anchor 的进程内停机必须在轮记录上点名（缺这一位，这条轮与「空闲轮」在载体上逐字同形）",
+    expectedBy,
+    "anchor 的进程内停机必须在轮记录上点名（缺这一位，这条轮与「空闲轮」在载体上逐字同形；" +
+    "缺成因则「等自愈」与「查为什么被杀」同形）",
   );
 });
 
-// ── ② 负臂：同一份 fixture，只把取消信号换成匿名的 ──────────────────────────────────────────────
+// ── ①b 调用点臂：名字在 anchor 的调用点给，⛔ 登记表不代填 ────────────────────────────────────────
+test("①b driver-anchor.ts 的三个停机调用点各自点名（位置判定：去注释后的代码文本）", async () => {
+  const { codeOnlyText } = await import("../scripts/source-text-lib.ts");
+  const code = codeOnlyText(fs.readFileSync(path.join(REPO_ROOT, "plugin", "scripts", "driver-anchor.ts"), "utf8"));
+  // 每条：谓词 + 一个**已知为真**的样本（硬规则 2 的零计数半边：谓词必须对真样本命中，否则本臂空转）。
+  const arms = [
+    {
+      tag: "kind 停机路径把 by 透传给登记表",
+      needle: /requestKindStop\(\s*kind\s*,\s*by\s*\)/,
+      sample: "if (!requestKindStop(kind, by) && !x) { }",
+      missing: "if (!requestKindStop(kind) && !x) { }",
+    },
+    {
+      tag: "anchor 整体停机按成因点名",
+      needle: /\.stop\(\s*stopByAnchorKindStop\(\s*cause\s*\)\s*\)/,
+      sample: "for (const t of a.values()) t.stop(stopByAnchorKindStop(cause));",
+      missing: "for (const t of a.values()) t.stop();",
+    },
+    {
+      tag: "期望态移除点名 desired-absent",
+      needle: /\.stop\(\s*stopByAnchorKindStop\(\s*"desired-absent"\s*\)\s*\)/,
+      sample: 'active.get(kind)?.stop(stopByAnchorKindStop("desired-absent"));',
+      missing: "active.get(kind)?.stop();",
+    },
+  ];
+  for (const arm of arms) {
+    assert.match(arm.sample, arm.needle, `谓词对已知为真的样本必须命中（⛔ 否则本臂空转）：${arm.tag}`);
+    assert.doesNotMatch(arm.missing, arm.needle, `谓词必须对「没给名字」的样本不命中（⛔ 否则这条臂没有判别力）：${arm.tag}`);
+    assert.match(code, arm.needle, `driver-anchor.ts 的生产调用点必须${arm.tag}`);
+  }
+  // 位置判定（硬规则 2）：把这些调用写进注释 ⛔ 不算接线。
+  const commentOnly = codeOnlyText(
+    "// requestKindStop(kind, by)\n/* t.stop(stopByAnchorKindStop(cause)) */\nconst x = 1;",
+  );
+  for (const arm of arms) assert.doesNotMatch(commentOnly, arm.needle, `注释里提到调用点 ⛔ 不算命中：${arm.tag}`);
+});
+
+
 test("② 负控制：匿名 abort() ⇒ value.stop 仍在而 by 键【缺席】（判据能取假）", async () => {
   const root = makeRoot("stop-requester-anon-");
   const ac = new AbortController();

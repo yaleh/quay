@@ -184,9 +184,21 @@ export function stopReasonBy(signal: AbortSignal | undefined): string | undefine
   return message === "" ? r.name : `${r.name}: ${message}`;
 }
 
-/** 进程内通道的**具名来源**：anchor 经登记表要求本 kind 停机（`requestKindStop`）。
- *  ⛔ 不写成 `"anchor"`：这一位要回答的是「哪条通道要求的」，而通道名就是它。 */
+/** 进程内通道的**具名来源**前缀：anchor 经登记表要求本 kind 停机（`requestKindStop`）。
+ *  ⛔ 不写成 `"anchor"`：这一位要回答的是「哪条通道 + 哪个成因要求的」，而通道名就是前缀。
+ *
+ *  ⚠️ **名字由调用方给，⛔ 不由登记表编**（`driver-runtime.ts` 的 `requestKindStop(kind, by)`）：
+ *  登记表只知道「本进程里有人要求停这个 kind」，不知道是谁在要求——在那里填一个常量等于**合成**
+ *  归属（硬规则 3b），而 anchor 的信号停机与自刷新交棒要求完全不同的处置。 */
 export const STOP_BY_ANCHOR_KIND_STOP = "anchor-kind-stop";
+
+/** anchor 的 kind 停机路径 + **它的成因**（anchor 自己的 `stopCause` 词表，见 `driver-anchor.ts`
+ *  `requestAnchorStop`）：`anchor-kind-stop:self-refresh` 表示「等自愈（下一轮会接上）」，
+ *  `:signal` 表示「进程被信号停了，查谁发的」，`:desired-absent` 表示「期望态里没这个 kind」。 */
+export function stopByAnchorKindStop(cause?: string): string {
+  const c = typeof cause === "string" ? cause.trim() : "";
+  return c === "" ? STOP_BY_ANCHOR_KIND_STOP : `${STOP_BY_ANCHOR_KIND_STOP}:${c}`;
+}
 
 /** 进程信号通道的具名来源（`process.on("SIGTERM"|"SIGINT")`）。信号名承重：SIGTERM 与 SIGINT 在
  *  「谁在收尾」上不是一回事（systemd / 容器 / 人手 Ctrl-C），⛔ 折成一个 `"signal"`。 */

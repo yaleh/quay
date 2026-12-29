@@ -85,13 +85,18 @@ import {
   readDispatchStoreClassified,
   readRoutineInflightClassified,
   resolveWorkerProcessName,
+  // 停机请求者的具名取值（gap-meta-stopreading）：本文件的 kind 停机路径是 `requestKindStop` 的
+  // **唯一生产调用方** ⇒ 「谁要求停的」这个名字只能在这里给（登记表 ⛔ 不代填，它不知道是谁）。
+  stopByAnchorKindStop,
   type DispatchStoreReading,
   type RoutineInflightReading,
 } from "./driver-shared.ts";
 
 /** 一个 kind 循环的运行记录。 */
 interface KindTask {
-  stop: () => void;
+  /** 请求本 kind 停机；`by` = 请求者名（见 `stopByAnchorKindStop`）。缺省 ⇒ 本次停机在轮记录上匿名
+   *  （⛔ 不代填：见 `requestKindStop` 的注释）。 */
+  stop: (by?: string) => void;
   /** 循环任务结束（含 anchor 请求停机后的收尾）才会 resolve。 */
   done: Promise<void>;
 }
@@ -645,9 +650,11 @@ function startKindTask(
   // 上**同形**（硬规则 3b 的同族）。kind 的真正停机改由**盘上**通道承接（`kindStopProbe`，读
   // `.quay/anchor-kind-stops.json`），所以这里只需**具名报一次**这个分层事实，⛔ 不每趟刷屏。
   let noControllerLogged = false;
-  const stop = (): void => {
+  const stop = (by?: string): void => {
     stopRequested = true;
-    if (!requestKindStop(kind) && !noControllerLogged) {
+    // `by` 透传被停的那个 kind 的常驻循环：它的轮记录靠这一位回答「谁要求停的」（gap-meta-stopreading）。
+    // ⛔ 不在这里补缺省：本函数有两类调用者（anchor 整体停机 / 期望态移除），各自的成因见调用点。
+    if (!requestKindStop(kind, by) && !noControllerLogged) {
       noControllerLogged = true;
       log(
         `${ts()} anchor: kind=${kind} — requestKindStop() reached no in-process controller ` +
@@ -1586,8 +1593,10 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
     stopping = true;
     stopCause = cause;
     stopRequestedAt = Date.now();
-    log(`${ts()} anchor: stop requested — stopping ${active.size} kind loop(s) (in-flight worker children NOT killed, SPEC §6.9 inv.3)`);
-    for (const t of active.values()) t.stop();
+    // 成因**同时**进这一行日志与被停各 kind 的轮记录（gap-meta-stopreading）：只写在 `stopCause` 上时，
+    // 翻轮记录的人看到的仍是「一轮什么也没做」，要归因只能去翻 anchor 日志并对时间戳。
+    log(`${ts()} anchor: stop requested (cause=${cause}) — stopping ${active.size} kind loop(s) (in-flight worker children NOT killed, SPEC §6.9 inv.3)`);
+    for (const t of active.values()) t.stop(stopByAnchorKindStop(cause));
   };
   // ⛔ 箭头包装是承重的：`process.on` 会把信号名当第一实参传进来，直接挂 `requestAnchorStop` 会让
   //    `stopCause` 变成 `"SIGTERM"` 这种词表外取值（类型也拦不住运行时）。
@@ -1662,8 +1671,12 @@ export async function runAnchor(opts: AnchorOptions): Promise<number> {
       }
     }
     // 停：在跑而期望态里没有 ⇒ 只停那一个（§6.9 不变式 2：⛔ 不波及其余）。
+    // 请求者名点这条通道：kind 已被期望态移除（`desired-absent`）。⚠️ 与此并行，`updateDesired(
+    // present=false)` 还会写盘上停机记录（`by=quay-driver-stop` 等），而 `quality-gate-driver` 的
+    // `stopReason` 让**盘上那一位优先** ⇒ 操作员停机仍读作它自己的名字，这里只是补上「盘上没记录」
+    // 时的成因（gap-meta-stopreading）。
     for (const kind of [...active.keys()]) {
-      if (!wanted.includes(kind)) active.get(kind)?.stop();
+      if (!wanted.includes(kind)) active.get(kind)?.stop(stopByAnchorKindStop("desired-absent"));
     }
     // AC-255 能力半边：**静默脱离期望态**的 kind（既不在期望态里、又没有显式停机记录）。
     // ⛔ 这不是一个「动作」，只是一条读数：reconcile 的**行为**一行未动（它只起 `wanted`）。缺这条读数时，

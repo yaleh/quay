@@ -87,9 +87,9 @@ import {
   serveControlPlane,
   CONTROL_STATE_REL,
   PROMOTION_CONTROL_STATE_REL,
-  // 停机请求者的具名来源（gap-meta-stopreading）：两条通道各自点名，见 `registerKindStop`。
+  // 停机请求者的具名来源（gap-meta-stopreading）：进程信号通道自己点名；进程内通道由调用方点名
+  // （见 `requestKindStop` 的 `by`），登记表 ⛔ 不代填。
   stopByProcessSignal,
-  STOP_BY_ANCHOR_KIND_STOP,
   type ControlPlaneHandle,
   type DiskStopReading,
 } from "./driver-shared.ts";
@@ -1225,8 +1225,9 @@ export interface KindStopHandle {
  *  （与旧 driver 进程 `process.on(SIGINT/SIGTERM)` 的语义一致——单进程直跑时它就是全部）。
  *
  *  ⚠️ 两条通道各自**点名**（gap-meta-stopreading）：进程信号 ⇒ `process-signal:SIGTERM|SIGINT`，
- *  进程内登记表 ⇒ `STOP_BY_ANCHOR_KIND_STOP`。⛔ 都写成 `"signal"` 会让「systemd 停了 anchor」与
- *  「anchor 自己自刷新交棒」在轮记录里同形，而这两件事的处置完全不同。 */
+ *  进程内登记表 ⇒ **由调用方给的名字**（生产 = `stopByAnchorKindStop(cause)`）。⛔ 都写成 `"signal"`
+ *  会让「systemd 停了 anchor」与「anchor 自己自刷新交棒」在轮记录里同形，而这两件事的处置完全不同；
+ *  ⛔ 但登记表**自己**绝不填一个常量——它不知道是谁在要求（见 `requestKindStop`）。 */
 export function registerKindStop(kind: DriverKind, onStop?: (by?: string) => void): KindStopHandle {
   const ctl: KindStopController = {
     requested: false,
@@ -1249,11 +1250,17 @@ export function registerKindStop(kind: DriverKind, onStop?: (by?: string) => voi
   return { requested: () => ctl.requested, stop: (by?: string) => ctl.stop(by) };
 }
 
-/** 请求【单个】kind 停机。返回 false = 本进程里没有该 kind 的常驻循环（⛔ 不是「停成功了」）。 */
-export function requestKindStop(kind: DriverKind): boolean {
+/** 请求【单个】kind 停机。返回 false = 本进程里没有该 kind 的常驻循环（⛔ 不是「停成功了」）。
+ *
+ *  `by` = **请求者名，由调用方给**（生产调用方 = `driver-anchor.ts` 的 `startKindTask.stop()`，传
+ *  `stopByAnchorKindStop(cause)`）。⛔ 本函数**不**在缺省时填一个常量（旧实现填 `anchor-kind-stop`）：
+ *  登记表只知道「本进程里有人要求停」，不知道是谁——代填会让**任何**进程内调用者（含测试直接
+ *  `requestKindStop(kind)` 这种真·匿名请求）在轮记录上都读成一个具名 anchor 归属（硬规则 3b），
+ *  而 `quality-gate-driver-loop-watchdog.test.mjs` 的负臂正是钉死这一点的。 */
+export function requestKindStop(kind: DriverKind, by?: string): boolean {
   const ctl = KIND_STOP.get(kind);
   if (!ctl) return false;
-  ctl.stop(STOP_BY_ANCHOR_KIND_STOP);
+  ctl.stop(by);
   return true;
 }
 
