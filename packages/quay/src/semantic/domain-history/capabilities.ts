@@ -33,12 +33,14 @@ import {
   DOMAIN_HISTORY_CONTRACT_VERSION,
   DOMAIN_HISTORY_PRODUCER_VERSION,
   DEFAULT_ANALYSIS_KIND,
+  SOURCE_KINDS,
   describeDomainContract,
   validateCapabilitiesDocument,
   type AnalysisKind,
   type CapabilityDocument,
   type CapabilityKind,
   type CapabilitySource,
+  type SourceKind,
   type SourceState,
 } from "./contract.ts";
 import {
@@ -160,6 +162,86 @@ export function buildCapabilitiesDocument(
     };
   }
   return { ok: true, document: validated.value };
+}
+
+/** ONE source family's state in the task-only interim slice. */
+export interface TaskOnlyFamilyReading {
+  source: SourceKind;
+  /** `evaluated` for the family actually read; `not-collected` for the ones that are not. */
+  reading: "evaluated" | "not-collected";
+  /** The state a report may carry for it. `not-collected` ⇔ `unimported` (⛔ never `evaluated-zero`). */
+  state: SourceState;
+  note: string;
+}
+
+export interface TaskOnlyScopeReading {
+  schema: "quay-task-only-scope/v1";
+  scope: "task-only-interim";
+  /** The ONE family this slice collects. */
+  evaluatedFamilies: SourceKind[];
+  families: TaskOnlyFamilyReading[];
+  /** ⛔ A task-only slice is NOT evidence that the whole goal is met. */
+  fullGoalEstablished: false;
+  reason: string;
+}
+
+export type TaskOnlyScopeResult =
+  | { ok: true; reading: TaskOnlyScopeReading }
+  | { ok: false; code: "unknown-source" | "not-collected-family-claimed"; reason: string };
+
+/**
+ * THE TASK-ONLY DECLARATION, derived from the CONTRACT's own source vocabulary.
+ *
+ * This is the surface a consumer (or a CLI) reads instead of inferring the boundary from an absence:
+ * the analysis reads `task`, and every other family is `not-collected` with the state `unimported`.
+ * 硬规则 3: 「未采集」 is a different reading from 「采集了零条」 (`evaluated-zero`), so a caller must not
+ * be able to turn this document into full-goal evidence.
+ *
+ * ⛔ It deliberately does NOT widen `buildCapabilitiesDocument`: the SHIPPING analyzer registry still
+ * carries no domain generator (`run: unsupported`), because a task-only adapter needs an approved
+ * artifact + recorded replies and is registered BY ITS CALLER. This function advertises the SCOPE of
+ * that slice, never a shipped capability.
+ */
+export function taskOnlyScopeReading(options: {
+  evaluatedFamilies?: readonly string[];
+  reason?: string;
+} = {}): TaskOnlyScopeResult {
+  const evaluated = Array.isArray(options.evaluatedFamilies) ? options.evaluatedFamilies : ["task"];
+  for (const family of evaluated) {
+    if (!(SOURCE_KINDS as readonly string[]).includes(family)) {
+      return { ok: false, code: "unknown-source", reason: `${JSON.stringify(family)} is not a contract source family (${JSON.stringify(SOURCE_KINDS)})` };
+    }
+    if (family !== "task") {
+      return {
+        ok: false,
+        code: "not-collected-family-claimed",
+        reason: `${JSON.stringify(family)} is NOT collected by the task-only interim slice — advertising it as evaluated would turn 「未采集」 into a capability`,
+      };
+    }
+  }
+  const families: TaskOnlyFamilyReading[] = SOURCE_KINDS.map((source) =>
+    source === "task"
+      ? { source, reading: "evaluated", state: "evaluated-nonzero" as SourceState, note: "the frozen task store is the ONE family this slice reads" }
+      : {
+          source,
+          reading: "not-collected",
+          state: "unimported" as SourceState,
+          note: `${source}: no collector ships in the task-only interim slice — \`unimported\` (「存在但未接入」), never \`evaluated-zero\``,
+        },
+  );
+  return {
+    ok: true,
+    reading: {
+      schema: "quay-task-only-scope/v1",
+      scope: "task-only-interim",
+      evaluatedFamilies: ["task"],
+      families,
+      fullGoalEstablished: false,
+      reason:
+        options.reason ??
+        "the task-only slice reads the frozen task store; goal/commit/event/attempt/session-ref are uncollected, so a task-only success cannot establish full-goal completion",
+    },
+  };
 }
 
 /** The human-readable projection (⛔ never a second source of truth: it renders the SAME document,
