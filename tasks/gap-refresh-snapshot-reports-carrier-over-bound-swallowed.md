@@ -192,12 +192,3 @@ DIR-117.md（2）· DIR-120.md（1）· gap-ac118-ac119-cross-project-pixel-scre
 ### ADR-007 dark axis
 
 该轴仍暗,理由:本任务只改快照排除策略、调用点退出码与 Touches 注记解析，不增删模块/包结构，`packages/` 的 import 边与包划分未变，L_D/L_G 无新结构读数可测；本轮未跑 archguard。
-
-## Blocker
-
-**2026-12-29T18:37:48.091Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/sh-census-check.test.mjs,plugin/test/sh-census-check.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：b7fa5998-da18-4573-83bb-31c63c631608
-- **本轮处置**：已定位为 `plugin/sh-census-baseline.json` 的**向下重锚缺失**（本任务 AC4 把 census 读数降了 1 行，而 AC6 的相等臂要求基线 == 实时读数）。修复 commit `804ca4ad1`，见 §AC4；重跑 `plugin/test/sh-census-check.test.mjs` 26/26 通过。

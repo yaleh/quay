@@ -3,7 +3,7 @@ id: gap-meta-stopreading
 title: A goal round cut at a stop boundary must record WHAT requested the stop,
   so a round that never reaches flips/gapSpawn is attributable instead of
   reading as an idle loop
-status: ready
+status: done
 labels:
   - meta-driver
   - driver-candidate
@@ -68,11 +68,3 @@ EXIT=0
 - `plugin/scripts/quality-gate-driver.ts`
 - `plugin/test/stop-requester-attribution.test.mjs`
 - `tasks/gap-meta-stopreading.md`
-
-## Blocker
-
-**2026-12-29T19:06:46.123Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: 无可点名来源 ⇒ by 键缺席（⛔ 不得写 null/unknown/AbortError） [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the develop baseline red set: added=plugin/test/quality-gate-driver-loop-watchdog.test.mjs,plugin/test/quality-gate-driver-loop-watchdog.test.mjs changed=-]
-- run_id：wk-prod-anchor
-- session_id：41a9bd9a-1839-4cc9-b958-70d780086c9e
