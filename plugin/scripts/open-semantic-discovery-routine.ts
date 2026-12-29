@@ -157,7 +157,10 @@ import { isDue } from "./routine-scheduler.ts";
 import { importEngineModuleAt, makeEngineModuleLoader, resolveEngineModuleIn, requestedModelFromArgv } from "./routine-engine-module-loader.ts";
 import { launchArgv, readAnchorStart, STOPPED_MID_ROUND, StoppedMidRoundError, isStoppedMidRound, type AnchorStartReading, type Fact, type RoutineSpec } from "./driver-runtime.ts";
 import { ROUTINE_LAST_RUN_REL, readLastRunMap } from "./probe-routine.ts";
-import { isDirectEntry } from "./gate-script-base.ts";
+// The argv path-flag readers (`--root` / `--pin-tmp`) are shared, not copied (semantic-dedup-scan
+// finding `root-pintmproot-argv-dup`): this file and discovery-method-routine.ts carried
+// byte-identical private index IIFEs for both flags.
+import { flagValue, isDirectEntry, pathFlag, resolveRoot } from "./gate-script-base.ts";
 // The ONE "plain record" narrowing (kernel leaf, finding `asrecord-pair`, routine `semantic-dedup-scan`).
 import { isPlainRecord } from "../../packages/quay/src/kernel/plain-record.ts";
 // The bounded-stream recorder pair has ONE home (semantic-dedup-scan `tail-truncation-pair`): this
@@ -5592,9 +5595,14 @@ const USAGE = [
 ].join("\n");
 
 async function main(argv: string[]): Promise<number> {
-  const root = (() => { const i = argv.indexOf("--root"); return path.resolve(i >= 0 && argv[i + 1] ? argv[i + 1] : process.cwd()); })();
+  // Both flags read through the SHARED readers in gate-script-base (semantic-dedup-scan finding
+  // `root-pintmproot-argv-dup`): `--root` keeps resolveRoot's cwd default, `--pin-tmp` uses pathFlag so
+  // "not given" stays `undefined` and the module's own fallback chain answers it. The private index
+  // IIFEs are gone — the two routines now carry the same reading statement, so a future spelling
+  // change cannot be learned by one and missed by the other.
+  const root = resolveRoot(flagValue(argv, "--root"));
   const json = argv.includes("--json");
-  const pinTmpRoot = (() => { const i = argv.indexOf("--pin-tmp"); return i >= 0 && argv[i + 1] ? path.resolve(argv[i + 1]) : undefined; })();
+  const pinTmpRoot = pathFlag(argv, "--pin-tmp");
   // ── THE REPORT MODE: read the carrier and print the readings. ZERO spawns, ZERO writes. ─────────────
   // ⛔ An UNREADABLE carrier is a `failed` (exit 1), never an empty report: «the carrier could not be
   // read» and «the carrier holds no rounds» are different facts (硬规则 3b, and the same rule the round

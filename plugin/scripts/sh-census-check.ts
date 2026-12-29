@@ -62,7 +62,14 @@ import { headExists, showFile } from "./git-runner.ts";
 // `lineAt` was this file's own copy of the 1-based newline counter (semantic-dedup-scan
 // `lineof-lineat`); the family lives once in source-text-lib.ts under ONE name.
 import { lineOf } from "./source-text-lib.ts";
-import { baselinePath, judgeRatchet } from "./ratchet-baseline.ts";
+// `judgeRatchet` + its `RatchetJudgeVerdict` ARE the verdict (semantic-dedup-scan
+// `judge-facade-pair`, runId `semantic-dedup-scan-1798544557602`): this file used to export a
+// four-parameter `judge` whose whole body was `judgeRatchet(…, BASELINE_AXES)`, byte-identical to
+// shipped-set-rules' — two names, one mechanism, and a third ratchet (import-graph-check) had
+// already dropped the facade and called `judgeRatchet` directly. The facades are gone; what stays
+// local is what each ratchet genuinely OWNS (its `Baseline` type and its `BASELINE_AXES`), which is
+// exactly what the caller passes in.
+import { baselinePath, judgeRatchet, type RatchetJudgeVerdict } from "./ratchet-baseline.ts";
 // Its private `defaultRoot()` — the third byte-identical copy of "up exactly two levels from the
 // script dir" — was the same finding the semantic-dedup-scan routine filed as
 // `defaultroot-byte-identical-quad` (runId `semantic-dedup-scan-1792033478766`, verdict
@@ -866,18 +873,11 @@ export function measuredOf(r: CensusReading): Baseline {
   return { embeddedInterpreterLines: r.totals.embeddedInterpreterLines, duplicateCopies: r.totals.duplicateCopies };
 }
 
-export interface RatchetVerdict {
-  ok: boolean;
-  over: (keyof Baseline)[];
-  baselineRaised: (keyof Baseline)[];
-  headBaseline: Baseline | null;
-  /** true = HEAD 尚未携带该基线文件（bootstrap）—— 明写，不静默当作「无约束」。 */
-  bootstrap: boolean;
-}
-
-export function judge(measured: Baseline, baseline: Baseline, worktree: Baseline | null, head: Baseline | null): RatchetVerdict {
-  return judgeRatchet(measured, baseline, worktree, head, BASELINE_AXES);
-}
+/** The verdict shape is ratchet-baseline.ts's — declared ONCE (`RatchetJudgeVerdict`) and narrowed
+ * to this ratchet's axes. It used to be re-declared here field-for-field (and again in
+ * shipped-set-rules.ts); two copies of a five-field verdict is the same drift the body-level
+ * `judge-facade-pair` finding caught one level down. */
+export type RatchetVerdict = RatchetJudgeVerdict<(typeof BASELINE_AXES)[number], Baseline>;
 
 /**
  * 读工作树基线。`root` 给出时走与普查同一条 resilient 读路（工作树 → 有界重试 → git 索引），
@@ -945,7 +945,7 @@ export function decide(root: string, opts: CensusOptions & { baselineAbs?: strin
   // 与原来同一 fold：无 HEAD（全新 fixture 仓）或 git 不可问 ⇒ 保持 bootstrap。私有
   // `rev-parse --verify HEAD` 换成 git-runner 的三态 `headExists`。
   if (inRepo && headExists(root) === true) headBaseline = readHeadBaseline(root, relForHead);
-  const verdict = judge(measuredOf(reading), baseline, baseline, headBaseline);
+  const verdict = judgeRatchet(measuredOf(reading), baseline, baseline, headBaseline, BASELINE_AXES);
   return { reading, baseline, verdict, code: verdict.ok ? 0 : 1, relForHead };
 }
 

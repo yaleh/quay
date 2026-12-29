@@ -56,9 +56,16 @@ import { git, nonEmptyLines } from "./git-runner.ts";
 //
 // ⛔ This is a TWO-LAYER COPY BY DESIGN, the same shape as every other shipped plugin script: the
 // product reader lives in `packages/quay/src/core/config.ts` (used by `quay config validate` and
-// `quay init`), and the shipped carriers cannot import the product source tree. The shapes must
-// stay identical, and `plugin/test/release-model-check.test.mjs` holds the parity: both judges are
-// run over one table of inputs and must agree. Do not "fix" one without the other.
+// `quay init`), and the shipped carriers cannot import the product source tree.
+//
+// ⛔ MIRROR — the product home is `packages/quay/src/core/config.ts::parseReleaseConfig`. The two
+// bodies are TEXTUALLY IDENTICAL (whitespace/comments aside), NOT loosely equivalent: routine
+// `semantic-dedup-scan` filed them as `divergent-implementation` (finding `parse-release-config-twin`,
+// runId `semantic-dedup-scan-1798544557602`) because 121 normalized chars had drifted, and every
+// "just one arm" edit is exactly how a checker and Core start disagreeing. The parity is pinned by
+// `plugin/test/release-model-check.test.mjs`: ① comment-masked, whitespace-normalized body identity,
+// ② agreement over a generated ~1.7k-input cross-product corpus, ③ `RELEASE_CONFIG_DEFAULTS` /
+// `RELEASE_ADVANCE_VALUES` identity. Do not "fix" one without the other — that pin goes red.
 
 export type ReleaseAdvance = "ci" | "manual" | "none";
 
@@ -87,14 +94,19 @@ export type ReleaseModelResolution =
   | { state: "default"; config: ReleaseConfig; configPath: string | null; source: "default" }
   | { state: "unreadable"; reason: string; configPath: string | null };
 
-/** The single shape judge (twin of `parseReleaseConfig`). A PRESENT value is judged here; absence
- *  is the caller's decision. */
+/** The shipped shape judge — the MIRROR of `parseReleaseConfig` in
+ *  `packages/quay/src/core/config.ts` (see the MIRROR note at the head of this section). A PRESENT
+ *  value is judged here; absence is the caller's decision.
+ *  ⛔ The body below is kept BYTE-IDENTICAL to the product copy (comments/whitespace aside): every
+ *  arm — the eight reasons, their order, and the unknown-key sweep — must be edited in BOTH homes. */
 export function parseReleaseConfig(
   raw: unknown
 ): { ok: true; config: ReleaseConfig } | { ok: false; reason: string } {
   if (raw === undefined) return { ok: false, reason: "`release:` is absent (the caller decides what absence means)" };
   if (raw === null) return { ok: false, reason: "`release:` is empty — declare line/baseline/globs/tag_prefix/advance, or remove the key" };
-  if (typeof raw !== "object" || Array.isArray(raw)) return { ok: false, reason: "`release:` must be a mapping" };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, reason: "`release:` must be a mapping" };
+  }
   const r = raw as Record<string, unknown>;
   const str = (key: string): string | null => {
     const v = r[key];
@@ -102,12 +114,12 @@ export function parseReleaseConfig(
   };
   const line = str("line");
   const baseline = str("baseline");
-  const tagPrefix = r.tag_prefix === undefined
+  const tagPrefix = r["tag_prefix"] === undefined
     ? RELEASE_CONFIG_DEFAULTS.tag_prefix
-    : typeof r.tag_prefix === "string"
-      ? (r.tag_prefix as string)
+    : typeof r["tag_prefix"] === "string"
+      ? (r["tag_prefix"] as string)
       : null;
-  const advance = r.advance === undefined ? RELEASE_CONFIG_DEFAULTS.advance : r.advance;
+  const advance = r["advance"] === undefined ? RELEASE_CONFIG_DEFAULTS.advance : r["advance"];
   if (!line) return { ok: false, reason: "`release.line` must be a non-empty string" };
   if (!baseline) return { ok: false, reason: "`release.baseline` must be a non-empty string" };
   if (tagPrefix === null) return { ok: false, reason: "`release.tag_prefix` must be a string (may be empty)" };
@@ -122,12 +134,15 @@ export function parseReleaseConfig(
   } else {
     globs = r.globs as string[];
     for (const g of globs) {
-      if (typeof g !== "string" || g.trim() === "") return { ok: false, reason: "`release.globs` entries must be non-empty strings" };
+      if (typeof g !== "string" || g.trim() === "") {
+        return { ok: false, reason: "`release.globs` entries must be non-empty strings" };
+      }
     }
   }
-  const allowed = ["line", "baseline", "globs", "tag_prefix", "advance"];
-  const unknown = Object.keys(r).filter((k) => !allowed.includes(k));
-  if (unknown.length > 0) return { ok: false, reason: `unknown \`release:\` key(s): ${unknown.join(", ")}` };
+  const unknown = Object.keys(r).filter((k) => !["line", "baseline", "globs", "tag_prefix", "advance"].includes(k));
+  if (unknown.length > 0) {
+    return { ok: false, reason: `unknown \`release:\` key(s): ${unknown.join(", ")}` };
+  }
   return { ok: true, config: { line, baseline, globs, tag_prefix: tagPrefix, advance: advance as ReleaseAdvance } };
 }
 
