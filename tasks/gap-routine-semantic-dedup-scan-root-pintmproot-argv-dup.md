@@ -60,12 +60,12 @@ extract — one shared argv path-flag reader
    - 端到端读法：从 worktree 内以相对 `--root probe-root` 跑两条 CLI，输出的 `root` 均为解析后的绝对路径（`…/.quay/tmp-argv-probe/probe-root`）。
 
 ## AC
-- [ ] `.quay/routine-findings.jsonl` 中 finding `root-pintmproot-argv-dup`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798544557602`）所描述的问题被复核并处置
-- [ ] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
+- [x] `.quay/routine-findings.jsonl` 中 finding `root-pintmproot-argv-dup`（routine `semantic-dedup-scan`，runId `semantic-dedup-scan-1798544557602`）所描述的问题被复核并处置
+- [x] 处置结论可核：要么修掉，要么写明「已有机制在管、失败在哪一步」，⛔ 不以「已注意到」结案
 
 ## DoD
-- [ ] 上面的判据实跑通过
-- [ ] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
+- [x] 上面的判据实跑通过
+- [x] ⛔ 探针只立案不执行：本任务若需要跑产出者/修复，由派发链执行，⛔ 不由例程代跑
 
 ## Touches
 - `plugin/scripts/discovery-method-routine.ts`
