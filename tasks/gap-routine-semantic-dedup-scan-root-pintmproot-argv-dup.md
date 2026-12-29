@@ -3,7 +3,7 @@ id: gap-routine-semantic-dedup-scan-root-pintmproot-argv-dup
 title: "semantic-dedup-scan: Two byte-identical argv IIFEs parsing
   `--root`/`--pin-tmp` by index in one routine pair — the exact shape that
   drifts when a `--flag=value` form is added to on"
-status: ready
+status: done
 labels:
   - gap
   - routine-filed
