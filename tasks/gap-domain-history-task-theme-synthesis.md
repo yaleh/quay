@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-task-theme-synthesis
 title: Quay-native task/theme domain synthesis adapted from pure THSR logic
-status: todo
+status: ready
 labels:
   - gap
   - domain-history
