@@ -4543,8 +4543,12 @@ export async function runResidentQualityGateLoop(opts: QualityGateLoopOptions): 
           isStopRequested: () => stopCtl.isStopRequested(),
           pollMs: stopPollMs,
           graceMs: stopGraceMs,
-          // 「谁请求的停机」——本例程这一轮被取消时，名字随取消信号一起交给例程（见 `diskStopBy`）。
-          stopReason: () => diskStopBy,
+          // 「谁请求的停机」——本例程这一轮被取消时，名字随取消信号一起交给例程。
+          // 两个来源按「盘上记录优先、进程内通道补齐」合取（gap-meta-stopreading）：`diskStopBy`
+          // 只覆盖盘上停机记录那条通道，而实测截断 goal/meta 轮的是 **anchor 自刷新**——它走
+          // `requestKindStop` 的进程内登记，盘上**不留记录**（`.quay/anchor-kind-stops.json` 当时
+          // 为空）。缺了后半边，这类截断在轮记录上仍然是匿名的（硬规则 3b）。
+          stopReason: () => diskStopBy ?? stopCtl.stoppedBy(),
         }, { root, kind: kindOfLoop });
         // ② 这一轮「没跑完」有两条来源，⛔ 都不许与「跑完」同形（硬规则 3b）：
         //    ① **调用方放弃**（看门狗 wall-clock 超界 / 停机宽限到期）——由 `runRoutineWithWatchdog` 的

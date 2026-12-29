@@ -87,6 +87,9 @@ import {
   serveControlPlane,
   CONTROL_STATE_REL,
   PROMOTION_CONTROL_STATE_REL,
+  // 停机请求者的具名来源（gap-meta-stopreading）：两条通道各自点名，见 `registerKindStop`。
+  stopByProcessSignal,
+  STOP_BY_ANCHOR_KIND_STOP,
   type ControlPlaneHandle,
   type DiskStopReading,
 } from "./driver-shared.ts";
@@ -1203,7 +1206,11 @@ export async function serveKindControlPlane(
 
 interface KindStopController {
   requested: boolean;
-  signalers: Set<() => void>;
+  /** signalers 收 `by`：**谁**要求的停机（gap-meta-stopreading）。缺了它，「anchor 自刷新交棒」与
+   *  「进程收到 SIGTERM」在例程那一侧逐字同形（硬规则 3b）。 */
+  signalers: Set<(by?: string) => void>;
+  /** 具名停机（第一位具名请求为权威，⛔ 后来者不覆盖）。 */
+  stop(by?: string): void;
 }
 const KIND_STOP = new Map<DriverKind, KindStopController>();
 
@@ -1211,35 +1218,42 @@ export interface KindStopHandle {
   /** 本 kind 是否已被请求停机（常驻循环的条件用）。 */
   requested(): boolean;
   /** 请求本 kind 停机（登记表内部 + 单元测试用；生产路径用 requestKindStop）。 */
-  stop(): void;
+  stop(by?: string): void;
 }
 
 /** 登记一个 kind 的停机控制器（常驻循环进入时调用一次）。进程级 SIGINT/SIGTERM 仍然停该 kind
- *  （与旧 driver 进程 `process.on(SIGINT/SIGTERM)` 的语义一致——单进程直跑时它就是全部）。 */
-export function registerKindStop(kind: DriverKind, onStop?: () => void): KindStopHandle {
-  const ctl: KindStopController = { requested: false, signalers: new Set<() => void>() };
+ *  （与旧 driver 进程 `process.on(SIGINT/SIGTERM)` 的语义一致——单进程直跑时它就是全部）。
+ *
+ *  ⚠️ 两条通道各自**点名**（gap-meta-stopreading）：进程信号 ⇒ `process-signal:SIGTERM|SIGINT`，
+ *  进程内登记表 ⇒ `STOP_BY_ANCHOR_KIND_STOP`。⛔ 都写成 `"signal"` 会让「systemd 停了 anchor」与
+ *  「anchor 自己自刷新交棒」在轮记录里同形，而这两件事的处置完全不同。 */
+export function registerKindStop(kind: DriverKind, onStop?: (by?: string) => void): KindStopHandle {
+  const ctl: KindStopController = {
+    requested: false,
+    signalers: new Set<(by?: string) => void>(),
+    stop: (by?: string) => {
+      if (ctl.requested) return;
+      ctl.requested = true;
+      for (const f of ctl.signalers) {
+        try { f(by); } catch { /* 停机回调抛错不阻碍其余 signaler */ }
+      }
+    },
+  };
   if (onStop) ctl.signalers.add(onStop);
   KIND_STOP.set(kind, ctl);
-  const stop = (): void => {
-    if (ctl.requested) return;
-    ctl.requested = true;
-    for (const f of ctl.signalers) {
-      try { f(); } catch { /* 停机回调抛错不阻碍其余 signaler */ }
-    }
-  };
-  process.on("SIGINT", stop);
-  process.on("SIGTERM", stop);
-  return { requested: () => ctl.requested, stop };
+  // ⛔ 箭头包装是承重的：`process.on` 会把**信号名**当第一实参传给监听器，直接挂 `ctl.stop`
+  //    会让 `by` 变成 `"SIGTERM"` 这种词表外取值（既丢了 `process-signal:` 前缀，也把「参数
+  //    位置」当成了「来源」）。
+  process.on("SIGINT", () => ctl.stop(stopByProcessSignal("SIGINT")));
+  process.on("SIGTERM", () => ctl.stop(stopByProcessSignal("SIGTERM")));
+  return { requested: () => ctl.requested, stop: (by?: string) => ctl.stop(by) };
 }
 
 /** 请求【单个】kind 停机。返回 false = 本进程里没有该 kind 的常驻循环（⛔ 不是「停成功了」）。 */
 export function requestKindStop(kind: DriverKind): boolean {
   const ctl = KIND_STOP.get(kind);
   if (!ctl) return false;
-  ctl.requested = true;
-  for (const f of ctl.signalers) {
-    try { f(); } catch { /* 同上 */ }
-  }
+  ctl.stop(STOP_BY_ANCHOR_KIND_STOP);
   return true;
 }
 
