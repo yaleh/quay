@@ -29,6 +29,16 @@
 //
 // ISOLATION (test-isolation contract): per-run `mkdtempSync` roots, per-machine HOME, no fixed path,
 // no shared build artifact, no network remote, no `release`/`reclaim` invocation.
+//
+// HOST FORK EXHAUSTION (gap-claim-cas-ls-remote-fork-eagain). Every fixture-side git call forks
+// (`ls-remote`/`fetch` ⇒ `git-upload-pack`, `push` ⇒ `git-receive-pack`), and on a shared host that
+// fork can fail with `cannot fork() … Resource temporarily unavailable` — an environment property,
+// not a property of the CAS these arms measure. All of them now go through ONE path,
+// {@link gitSyncRetrying}, which retries ONLY that signature, BOUNDED by
+// {@link FORK_RETRY_MAX_ATTEMPTS}, and returns the last real failure when the budget is spent. Its
+// two negative controls below are what make the 20-run "0 hits" reading non-vacuous: a deterministic
+// error must still surface on the FIRST attempt, and the AC2/AC3 carrier proves the fixture's own
+// `ls-remote of the test remote must succeed` assertion can still fire.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -94,9 +104,118 @@ function hostEnv(cwd, extra = {}) {
   return env;
 }
 
+// ── the fixture's git call path: a BOUNDED retry for host fork exhaustion ───────────────────────
+//
+// WHY THIS EXISTS. Every fixture-side git call forks: `ls-remote` and `fetch` start
+// `git-upload-pack`, `push` starts `git-receive-pack`. On a shared host under fork pressure those
+// forks fail, and the failure arrives in one of two shapes:
+//   ① the LAUNCHER never ran  — `spawnSync` reports it with `error.code` (EAGAIN / ENOMEM / …) and
+//      `status: null`;
+//   ② git ran but could not fork its child — stderr carries
+//      `error: cannot fork() for git-upload-pack '<path>': Resource temporarily unavailable`
+//      (and git exits 128).
+// Neither shape is a property of the thing these arms measure (the claim CAS), so the call is
+// retried — BOUNDED, and ONLY for those two shapes (gap-claim-cas-ls-remote-fork-eagain).
+//
+// ⛔ AC4 — the retry budget is a CAP and the predicate is NARROW, both readable here:
+//   • {@link FORK_RETRY_MAX_ATTEMPTS} is the whole budget (never "retry until it works");
+//   • {@link isForkExhaustion} is the only thing that may consume it, and it requires the EAGAIN
+//     signature above — a remote that does not exist, an unresolvable path, a missing ref, an auth
+//     failure or this file's own shim refusals (exit 97/98) are DETERMINISTIC and are returned on the
+//     FIRST attempt, unchanged;
+//   • when the budget is spent the LAST REAL FAILURE is returned unchanged
+//     ({@link FORK_ONLY_POLICY.onExhausted}). A host that cannot fork therefore still fails the arm —
+//     it is never converted into an empty remote, which would make AC1's reading an echo (hard 规则
+//     3b / 4推论三: a check that cannot take false measures nothing).
+//   • a status-0 result is never retried (a success is not a failure), whatever the policy says.
+//
+// ⛔ TWO CONTROL SEAMS (off in every normal run — no arm sets either; both are read at call time):
+//   QUAY_CC_NEGCTL_REMOTE=<path>   — makes the AC2 carrier arm run {@link lsRemoteRefs} against
+//                                    `<path>`; pointed at a path that does not exist, that arm
+//                                    reproduces the FIXTURE'S OWN assertion (`ls-remote of the test
+//                                    remote must succeed`) as a RED reading.
+//   QUAY_CC_RETRY_PREDICATE=all    — replaces {@link FORK_ONLY_POLICY} with
+//                                    {@link RETRY_EVERYTHING_POLICY}, the AC3 mutation: "retry every
+//                                    error", including what that mutation must imply (once every error
+//                                    is retryable, "budget spent" can no longer mean "the host cannot
+//                                    fork", so the mutation lets the call through). AC3 requires the
+//                                    carrier to turn GREEN under it and RED again once restored.
+export const FORK_RETRY_MAX_ATTEMPTS = 4;
+/** Linear backoff between attempts: 25/50/75 ms ⇒ ≤150 ms of added latency for the whole budget. */
+export const FORK_RETRY_BACKOFF_MS = 25;
+/** `spawnSync`'s own failure codes that mean "this host could not give us a process". */
+const SPAWN_EXHAUSTION_CODES = new Set(["EAGAIN", "ENOMEM", "EMFILE", "ENFILE"]);
+/** The transport children git forks for the three remote verbs this fixture uses. */
+const FORKED_TRANSPORT = /(?:git-upload-pack|git-receive-pack|upload-pack|receive-pack)/;
+
+/** AC4's predicate: does this result carry the signature of a HOST that could not fork? */
+export function isForkExhaustion(r) {
+  if (!r || r.status === 0) return false; // a success is never retried
+  if (SPAWN_EXHAUSTION_CODES.has(String(r.error?.code ?? ""))) return true; // ① launcher never ran
+  const stderr = String(r.stderr ?? "");
+  if (/cannot fork\(\)/i.test(stderr)) return true; // ② git ran, its child did not
+  return /Resource temporarily unavailable/i.test(stderr) && FORKED_TRANSPORT.test(stderr);
+}
+
+/** A retry policy = (a) what may consume the budget, (b) what a spent budget means. */
+export const FORK_ONLY_POLICY = {
+  name: "fork-only",
+  matches: isForkExhaustion,
+  /** Bounded: the last real failure travels unchanged, so the arm still reds. */
+  onExhausted: (last) => last,
+};
+
+/** ⛔ THE AC3 MUTATION — never the shipped predicate. Widening the predicate to "every error" also
+ *  removes the only meaning the spent budget had, so this mutant admits the call. It exists so the
+ *  negative control can be shown to DISTINGUISH the two predicates (AC3's three readings); it is
+ *  reachable only through `QUAY_CC_RETRY_PREDICATE=all`. */
+export const RETRY_EVERYTHING_POLICY = {
+  name: "retry-everything",
+  matches: (r) => r.status !== 0,
+  onExhausted: () => ({ status: 0, stdout: "", stderr: "", error: null }),
+};
+
+/** Which policy this process uses. An unknown value keeps the SHIPPED predicate (a typo must never
+ *  widen the classifier). */
+export function activeRetryPolicy() {
+  return (process.env.QUAY_CC_RETRY_PREDICATE ?? "") === "all" ? RETRY_EVERYTHING_POLICY : FORK_ONLY_POLICY;
+}
+
+/** Legible accounting: how many attempts the budget actually bought, and on what. Printed by the
+ *  file's REPORT block so a run says out loud whether the retry fired. */
+const forkRetry = { attempts: 0, retried: 0 };
+export function forkRetryReadout() {
+  return { policy: activeRetryPolicy().name, maxAttempts: FORK_RETRY_MAX_ATTEMPTS, ...forkRetry };
+}
+
+/** Synchronous sleep — this call path is `spawnSync`-shaped, so `setTimeout` is not available. */
+function syncSleep(ms) {
+  if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/** THE fixture's git call path. `{status, stdout, stderr, error, attempts}` — `attempts` is the
+ *  reading AC4 needs ("was this retried?"), and is 1 for every deterministic error.
+ *  `opts.attempt` is the seam the positive control uses to drive the CI's OWN stderr signature
+ *  through the shipped classifier without needing a host that actually cannot fork. */
+export function gitSyncRetrying(cwd, args, opts = {}) {
+  const policy = opts.policy ?? activeRetryPolicy();
+  const maxAttempts = Math.max(1, Math.trunc(opts.attempts ?? FORK_RETRY_MAX_ATTEMPTS));
+  const env = opts.env ?? hostEnv(cwd);
+  const attempt = opts.attempt ?? ((argv) => spawnSync("git", argv, { encoding: "utf8", env }));
+  let last = null;
+  for (let n = 1; n <= maxAttempts; n += 1) {
+    const res = attempt(["-C", cwd, ...args]) ?? {};
+    last = { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "", error: res.error ?? null, attempts: n };
+    forkRetry.attempts += 1;
+    if (!policy.matches(last)) return last;
+    forkRetry.retried += 1;
+    if (n < maxAttempts) syncSleep(FORK_RETRY_BACKOFF_MS * n);
+  }
+  return { ...policy.onExhausted(last), attempts: maxAttempts };
+}
+
 function gitAt(cwd, ...args) {
-  const res = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", env: hostEnv(cwd) });
-  return { status: res.status, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+  return gitSyncRetrying(cwd, args);
 }
 
 function writeTask(dir, id, touchesLines) {
@@ -268,7 +387,7 @@ async function withWorld(prefix, fn) {
         root: w.root,
         shared: w.sharedReal,
         claims: guard.claims.filter((c) => c.remote.startsWith(w.root + sep)).length,
-        bare: spawnSync("git", ["-C", w.sharedReal, "rev-parse", "--is-bare-repository"], { encoding: "utf8" }).stdout.trim(),
+        bare: gitAt(w.sharedReal, "rev-parse", "--is-bare-repository").stdout.trim(),
         gitInvocations: lines.length,
         guardable: lines.filter((l) => /^git (ls-remote|fetch|push) /.test(l)).length,
         violations: lines.filter((l) => l.startsWith("violation:")),
@@ -367,11 +486,17 @@ async function waitFor(predicate, label, timeoutMs = 30000) {
   throw new Error(`barrier timeout: ${label}`);
 }
 
-/** The remote's `task/*` marker refs and the canonical ref, read without the shim (no barrier). */
-function remoteRefs(w) {
-  const r = spawnSync("git", ["-C", w.a, "ls-remote", "--heads", w.shared], { encoding: "utf8", env: hostEnv(w.a) });
+/** The remote's refs, read through the fixture's bounded-retry path (no shim ⇒ no barrier).
+ *  This is the ONE assertion the fork-exhaustion arm used to red on; it lives here so the AC2
+ *  carrier arm can raise the identical text against a path that does not exist. */
+function lsRemoteRefs(cwd, remote) {
+  const r = gitAt(cwd, "ls-remote", "--heads", remote);
   assert.equal(r.status, 0, `ls-remote of the test remote must succeed: ${r.stderr}`);
   return r.stdout.split("\n").map((s) => s.trim()).filter(Boolean).map((l) => l.split("\t")[1]);
+}
+
+function remoteRefs(w) {
+  return lsRemoteRefs(w.a, w.shared);
 }
 
 function markerRefs(w) {
@@ -382,9 +507,9 @@ function markerRefs(w) {
 function ledgerEntries(w) {
   const ref = remoteRefs(w).find((r) => r === CLAIM_LEDGER_REF);
   if (!ref) return null;
-  const fetched = spawnSync("git", ["-C", w.a, "fetch", "-q", w.shared, CLAIM_LEDGER_REF], { encoding: "utf8", env: hostEnv(w.a) });
+  const fetched = gitAt(w.a, "fetch", "-q", w.shared, CLAIM_LEDGER_REF);
   assert.equal(fetched.status, 0, `the canonical ref must be fetchable: ${fetched.stderr}`);
-  const shown = spawnSync("git", ["-C", w.a, "show", `FETCH_HEAD:${CLAIM_LEDGER_FILE}`], { encoding: "utf8", env: hostEnv(w.a) });
+  const shown = gitAt(w.a, "show", `FETCH_HEAD:${CLAIM_LEDGER_FILE}`);
   assert.equal(shown.status, 0, `the ledger document must be readable: ${shown.stderr}`);
   return decodeLedger(shown.stdout);
 }
@@ -650,7 +775,7 @@ test("AC3 isolation: every remote touched is a bare repo this test created under
     assert.equal(claim.remoteArgReal, w.sharedReal, "the claim's --remote must resolve to THIS test-created bare repo");
     assert.ok(claim.remoteArgReal.startsWith(TMP_REAL + sep), "and it must live under os.tmpdir()");
     assert.ok(claim.remoteArgReal.startsWith(w.root + sep), "and inside this test's own world");
-    assert.equal(spawnSync("git", ["-C", w.sharedReal, "rev-parse", "--is-bare-repository"], { encoding: "utf8" }).stdout.trim(), "true");
+    assert.equal(gitAt(w.sharedReal, "rev-parse", "--is-bare-repository").stdout.trim(), "true");
     const lines = readFileSync(w.auditFile, "utf8").split("\n").filter(Boolean);
     assert.deepEqual(lines.filter((l) => l.startsWith("violation:")), [], "zero remote-scope violations in this world");
     assert.ok(
@@ -661,7 +786,7 @@ test("AC3 isolation: every remote touched is a bare repo this test created under
   });
 
   // Production remotes configured in THIS checkout, if any, must never be named by any claim run.
-  const remoteOut = spawnSync("git", ["-C", repoRoot, "remote", "-v"], { encoding: "utf8" }).stdout ?? "";
+  const remoteOut = gitAt(repoRoot, "remote", "-v").stdout;
   const productionUrls = remoteOut.split("\n").map((l) => l.trim().split(/\s+/)[1]).filter(Boolean);
 
   assert.ok(guard.worlds.length >= 1, `the guard must cover every world this file built (got ${guard.worlds.length})`);
@@ -713,12 +838,12 @@ test("AC3 isolation: every remote touched is a bare repo this test created under
     chmodSync(join(shimDir, "git"), 0o755);
     const env = { ...process.env, PATH: `${shimDir}:${process.env.PATH}`, QUAY_CC_BARRIER: "", QUAY_CC_PUSH_MODE: "" };
     delete env.QUAY_CLAIM_REMOTE;
-    const refused = spawnSync("git", ["-C", decoyRoot, "ls-remote", "--heads", decoy, "refs/heads/task/*"], { encoding: "utf8", env });
+    const refused = gitSyncRetrying(decoyRoot, ["ls-remote", "--heads", decoy, "refs/heads/task/*"], { env });
     assert.equal(refused.status, 97, `the shim must refuse a non-allowed remote (exit 97); got ${refused.status}: ${refused.stderr}`);
     const violations = readFileSync(decoyAudit, "utf8").split("\n").filter((l) => l.startsWith("violation:"));
     assert.equal(violations.length, 1, "the refusal must be recorded as a violation");
     assert.match(violations[0], /outside the test-created bare repo/);
-    const refsInDecoy = spawnSync("git", ["-C", decoy, "for-each-ref"], { encoding: "utf8" }).stdout.trim();
+    const refsInDecoy = gitAt(decoy, "for-each-ref").stdout.trim();
     assert.equal(refsInDecoy, "", "the refused command must not have written anything to the decoy repo");
   } finally {
     cleanup(decoyRoot);
@@ -731,10 +856,126 @@ test("AC3 isolation: every remote touched is a bare repo this test created under
     `REPORT claims: ${guard.claims.length} processes, every --remote under ${TMP_REAL}, production-remotes-named=0`,
     `REPORT arms: same-task/overlap/disjoint synchronized (one admission / one admission + full re-evaluation / both admitted), definite remote failure (exit 2, state untouched), ambiguous CAS (reconciled, 1 ledger push, 1 marker push), unset-remote unchanged (exit 2, no remote contact)`,
     `REPORT guard-negative-control: a second test-created bare repo that is NOT the allowed remote is refused (exit 97) and recorded`,
+    // The fork-exhaustion retry says out loud whether it fired. A NON-zero count is the only way this
+    // line reads anything but 0, so 0 is "the condition did not occur", not "the retry is healthy"
+    // (hard rule 4: a reading that cannot take false is not a measurement — the negative-control arms
+    // below are what prove the path can fail).
+    `REPORT fork-retry: ${(() => {
+      const r = forkRetryReadout();
+      return `policy=${r.policy} attempts-max=${r.maxAttempts} retried=${r.retried} attempts-run=${r.attempts}`;
+    })()}`,
   ];
   for (const line of lines) console.log(line);
   const text = lines.join("\n");
   assert.match(text, /REPORT admission-boundary: canonical-ref=refs\/heads\/quay\/claim-ledger policy=expected-old-OID CAS/);
   assert.match(text, /REPORT claims: \d+ processes, every --remote under \//);
   assert.match(text, /REPORT guard-negative-control: a second test-created bare repo/);
+  assert.match(text, /REPORT fork-retry: policy=(?:fork-only|retry-everything) attempts-max=\d+ retried=\d+ attempts-run=\d+/);
 });
+
+// ── AC2/AC3: the retry path must not be able to turn a REAL error into a pass ────────────────────
+
+/** The CI reading this task was filed on, verbatim (the signature the predicate must match). */
+const CI_FORK_EAGAIN_STDERR =
+  "error: cannot fork() for git-upload-pack '/…/shared.git': Resource temporarily unavailable\nfatal: Could not read from remote repository.\n";
+
+/**
+ * AC1 POSITIVE CONTROL (hard rule 4推论三): without it, "0 hits in 20 runs" would be indistinguishable
+ * from "the retry never fires" — the retry could be dead code and the reading would still be green.
+ * Three scripted attempts through the SHIPPED policy:
+ *   ① the exact CI signature twice, then a success ⇒ the call ends green at attempt 3;
+ *   ② the same signature always            ⇒ the budget ENDS the loop, the LAST REAL FAILURE is
+ *                                            returned (status 128, stderr intact) — never a
+ *                                            manufactured success;
+ *   ③ the launcher-never-ran shape         ⇒ classified too (`error.code === "EAGAIN"`, status null).
+ */
+test("AC1 positive control: the CI's fork-exhaustion signature is retried within a bound, and exhaustion is not a success", () => {
+  const signature = () => ({ status: 128, stdout: "", stderr: CI_FORK_EAGAIN_STDERR, error: null });
+  const ok = () => ({ status: 0, stdout: "refs/heads/task/x\n", stderr: "", error: null });
+
+  // ① retried until the fork succeeds, within the budget.
+  const script = [signature(), signature(), ok()];
+  let calls = 0;
+  const recovered = gitSyncRetrying(process.cwd(), ["ls-remote", "--heads", "/x"], {
+    attempt: () => script[calls++],
+  });
+  assert.equal(calls, 3, `the CI signature must be RETRIED until the fork succeeds (attempts run: ${calls})`);
+  assert.equal(recovered.status, 0, "the recovered call succeeds");
+  assert.equal(recovered.attempts, 3, "and reports how many attempts it cost");
+
+  // ② the budget is a cap: exhaustion returns the last REAL failure, unchanged.
+  let exhaustedCalls = 0;
+  const exhausted = gitSyncRetrying(process.cwd(), ["ls-remote", "--heads", "/x"], {
+    attempt: () => {
+      exhaustedCalls += 1;
+      return signature();
+    },
+  });
+  assert.equal(exhaustedCalls, FORK_RETRY_MAX_ATTEMPTS, `the budget must be exactly ${FORK_RETRY_MAX_ATTEMPTS} attempts (ran ${exhaustedCalls})`);
+  assert.equal(exhausted.status, 128, `an exhausted budget must return the real failure, not a success (got ${exhausted.status})`);
+  assert.match(exhausted.stderr, /cannot fork\(\)/, "and the host's own message must survive to the assertion message");
+
+  // ③ the launcher-never-ran shape is the same class.
+  assert.equal(isForkExhaustion({ status: null, stderr: "", error: { code: "EAGAIN" } }), true, "a spawn-level EAGAIN is fork exhaustion");
+  // …and the deterministic shapes are NOT.
+  assert.equal(isForkExhaustion({ status: 128, stderr: "fatal: '/nope' does not appear to be a git repository\n", error: null }), false, "a missing remote is not retried");
+  assert.equal(isForkExhaustion({ status: 97, stderr: "violation: non-local remote\n", error: null }), false, "the shim's refusal is not retried");
+  assert.equal(isForkExhaustion({ status: 0, stderr: "", error: null }), false, "a success is not retried");
+});
+
+/**
+ * AC2 + AC4, and the arm that stays on: a DETERMINISTIC git failure (a remote that does not exist)
+ * consuming the retry budget must still surface — on the FIRST attempt, unchanged, with the fixture's
+ * own `ls-remote of the test remote must succeed` text. This is the property AC1's 20-run reading
+ * depends on: if the path could swallow a genuine error, "0 hits" would be an echo, not a measurement
+ * (hard rule 4推论三), and a host that truly cannot fork would be reported as a healthy remote.
+ */
+test("AC2 negative control: a deterministic git error is never retried into a pass", () => {
+  const root = makeTmp("negctl-invariant");
+  try {
+    const missing = join(root, "no-such-remote.git"); // never created: the error is genuine
+    const r = gitSyncRetrying(root, ["ls-remote", "--heads", missing]);
+    assert.notEqual(r.status, 0, `a missing remote must SURFACE as a failure (got status 0, stdout ${JSON.stringify(r.stdout)})`);
+    assert.equal(r.attempts, 1, `a deterministic error must not consume the retry budget (attempts=${r.attempts})`);
+    assert.match(String(r.stderr), /(?:does not appear to be a git repository|Could not read from remote)/i, `the failure must name its real cause (stderr ${JSON.stringify(r.stderr)})`);
+
+    // The same path, raised through the fixture's OWN assertion: the text must survive verbatim.
+    assert.throws(
+      () => lsRemoteRefs(root, missing),
+      /ls-remote of the test remote must succeed/,
+      "the fixture's own assertion must still fire on a genuine error",
+    );
+  } finally {
+    cleanup(root);
+  }
+});
+
+/**
+ * AC2/AC3 CARRIER (seam-gated, skipped in every normal run). It is the fixture's own `ls-remote`
+ * assertion — the one that reds under host fork exhaustion — pointed at a path that does NOT exist:
+ *   shipped predicate  ⇒ the error is not retryable ⇒ the assertion fires ⇒ RED (AC2's reading);
+ *   widened predicate  ⇒ {@link RETRY_EVERYTHING_POLICY} admits the call ⇒ the assertion passes
+ *   ⇒ GREEN (AC3's reading: the widening turns the control green, which is exactly how the control
+ *   shows it can tell the two predicates apart);
+ *   restored           ⇒ RED again.
+ */
+test(
+  "AC2 negative control (carrier): the fixture's ls-remote assertion on a genuine error",
+  {
+    skip:
+      (process.env.QUAY_CC_NEGCTL_REMOTE ?? "") === ""
+        ? "AC2/AC3 carrier — set QUAY_CC_NEGCTL_REMOTE=<a path that does not exist> to run it"
+        : false,
+  },
+  () => {
+    const root = makeTmp("negctl-carrier");
+    try {
+      const target = process.env.QUAY_CC_NEGCTL_REMOTE;
+      assert.ok(!existsSync(target), `the carrier's target must NOT exist, or the error would not be genuine (${target})`);
+      // ⛔ THE FIXTURE'S OWN ASSERTION — its red/green is the reading.
+      lsRemoteRefs(root, target);
+    } finally {
+      cleanup(root);
+    }
+  },
+);
