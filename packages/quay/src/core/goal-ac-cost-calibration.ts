@@ -43,6 +43,10 @@ import {
 //     reason + the declaration in force then, accumulated over the ledger's FULL history;
 //   · `ledgerBytesScanned` — the RESUME POINT, so a cold carrier is filled by one INTERRUPTIBLE,
 //     RE-ENTRANT scan that continues from where it stopped (⛔ never a full re-scan every round);
+//   · `derivation` — WHICH FOLD wrote those bytes (`GOAL_AC_COST_CALIBRATION_DERIVATION_VERSION`).
+//     ⛔ Resume-only + monotone `killCount` means a corrected predicate can never retract its
+//     predecessor's readings; a derivation mismatch is therefore the ONE thing that forces the
+//     accumulator to be rebuilt from byte 0 (see the constant's comment);
 //   · `recordAcCostEvent` — the O(1) append hook the sweep calls right after `appendGateEvent`,
 //     so steady-state cost is proportional to one event, not to the ledger (309MB / 973k events).
 // WHY IT LIVES HERE: the carrier is a DERIVED READING OF THE LEDGER, the same family as `gateTails`
@@ -101,6 +105,38 @@ export function isGoalAcCostKill(row: GoalLedgerRow): boolean {
   return GOAL_AC_COST_KILL_REASON_RE.test(typeof p.reason === "string" ? p.reason : "");
 }
 
+/** THE DERIVATION VERSION of the carrier — which revision of the FOLD (the kill predicate above, in
+ *  particular) folded the bytes currently in `.quay/goal-ac-cost-calibration.json`.
+ *
+ *  ⛔ WHY THIS EXISTS (the defect it closes). The carrier is RESUME-ONLY derived state:
+ *  `openAcCostCalibration` continues from `ledgerBytesScanned` and by design never re-folds a byte it
+ *  has already folded. `killCount` is monotone. So when `isGoalAcCostKill` was corrected (the
+ *  substring → cause-first/head-anchored fix, `gap-meta-applygoaleventtocalibration`), the WRONG kills
+ *  the old predicate had already folded stayed in the carrier forever: measured 2026-12-30,
+ *  AC-1112 sat at `killCount:6` (max duration 1.2ms — a kill at a 60000ms bound is arithmetically
+ *  impossible) and AC-927 at `killCount:52`, and the AC-1087 criterion stayed red AFTER the predicate
+ *  was fixed. A fixed instrument that cannot retract its predecessor's readings is not fixed; the
+ *  derived state needs a way to say "I was folded by a predicate that is no longer the current one".
+ *
+ *  ⛔ IT IS NOT `schema`. `schema` answers "is this the carrier at all?" (a reader that does not
+ *  recognise it must REFUSE, reporting `foreign-schema`); `derivation` answers "was this carrier
+ *  folded by the predicate I am running?" (a mismatch must REBUILD, which is a normal, expected
+ *  event). Collapsing the two would make the `foreign-schema` arm lie about our own stale carrier.
+ *
+ *  ⛔ BUMP THIS WHENEVER `isGoalAcCostKill` / `GOAL_AC_COST_KILL_CAUSES` / `GOAL_AC_COST_KILL_REASON_RE`
+ *  CHANGES MEANING — i.e. whenever the set of rows folded as kills can differ. Re-folding is then
+ *  forced on the next `openAcCostCalibration` (same existing cold-rebuild path, from byte 0), which is
+ *  the ONLY way the previous predicate's monotone `killCount` can be retracted.
+ *  `plugin/test/goal-ac-cost-calibration-derivation.test.mjs` holds the pairing: it registers the
+ *  predicate's decision vectors under each version, so a semantics change WITHOUT a bump makes that
+ *  test red (a bump without registering is red too — the registry has no entry for the new version).
+ *
+ *  Version history:
+ *    1 — cause-first (`payload.cause`) + head-anchored reason fallback. Everything folded by the
+ *        version-less (substring `/timeout|SIGKILL|spawn/i`) predicate is `derivation: null` ⇒ stale.
+ */
+export const GOAL_AC_COST_CALIBRATION_DERIVATION_VERSION = 1;
+
 /** How many bytes one rebuild folds before checkpointing `ledgerBytesScanned`. Small enough that a
  *  kill loses seconds of work, large enough that a 309MB ledger costs ~39 carrier writes. */
 export const GOAL_AC_COST_CHECKPOINT_BYTES = 8 << 20;
@@ -118,6 +154,7 @@ export function acCostCalibrationPathFor(goalDir: string): string {
 export function freshAcCostCalibration(): GoalAcCostCalibration {
   return {
     schema: GOAL_AC_COST_CALIBRATION_SCHEMA,
+    derivation: GOAL_AC_COST_CALIBRATION_DERIVATION_VERSION,
     producedBy: "",
     ledgerBytesScanned: 0,
     skippedLines: 0,
@@ -193,6 +230,11 @@ export function readAcCostCalibrationState(goalDir: string): AcCostCalibrationRe
     state: "ok",
     carrier: {
       schema: GOAL_AC_COST_CALIBRATION_SCHEMA,
+      // ⛔ A carrier that predates the stamp, and one whose stamp is not a finite number, both mean
+      // the same thing — "an UNKNOWN fold wrote these bytes" — and both are STALE by definition
+      // (`openAcCostCalibration` re-folds). They are deliberately NOT a fifth failure state: the
+      // carrier is perfectly usable, its derivation is merely not the current one.
+      derivation: Number.isFinite(o.derivation) ? (o.derivation as number) : null,
       producedBy: typeof o.producedBy === "string" ? o.producedBy : "",
       ledgerBytesScanned: Number.isFinite(o.ledgerBytesScanned) ? (o.ledgerBytesScanned as number) : 0,
       skippedLines: Number.isFinite(o.skippedLines) ? (o.skippedLines as number) : 0,
@@ -298,8 +340,16 @@ export function clearAcCostProducerFailure(goalDir: string): void {
 
 /** Write the carrier ATOMICALLY (tmp + rename in the same directory): a reader must never observe
  *  half a carrier, and a crash mid-write must leave the PREVIOUS one intact (the resume point is
- *  the carrier's whole value — a torn one would silently re-fold or skip bytes). */
+ *  the carrier's whole value — a torn one would silently re-fold or skip bytes).
+ *
+ *  ⛔ THE ONE PLACE `derivation` IS STAMPED. Every byte in this carrier was folded by THIS version's
+ *  predicate — the writer is downstream of exactly one fold function — so the stamp belongs here and
+ *  nowhere else: a caller cannot accidentally write a carrier that claims a version it was not folded
+ *  by, and a caller cannot forget the field either. (A caller that wanted to write a STALE carrier
+ *  has to write the file by hand, which is precisely what the invalidation arm of
+ *  `plugin/test/goal-ac-cost-calibration-derivation.test.mjs` does to reproduce a legacy carrier.) */
 export function writeAcCostCalibration(goalDir: string, cal: GoalAcCostCalibration): void {
+  cal.derivation = GOAL_AC_COST_CALIBRATION_DERIVATION_VERSION;
   const file = acCostCalibrationPathFor(goalDir);
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
@@ -464,10 +514,17 @@ export function scanGoalLedgerFrom(
 /**
  * Bring the carrier up to the LEDGER's current end — the cold-start / catch-up entry point.
  *
- * Two cases, one code path:
+ * Three cases, one code path:
  *   · no usable carrier (missing / torn / foreign schema / resume point beyond EOF because the
  *     ledger was rotated) ⇒ start from byte 0 with an empty accumulator;
- *   · a usable carrier ⇒ continue from `ledgerBytesScanned`.
+ *   · a usable carrier folded by a DIFFERENT derivation (`derivation` ≠ the current
+ *     `GOAL_AC_COST_CALIBRATION_DERIVATION_VERSION`, including the version-less legacy carrier whose
+ *     stamp is `null`) ⇒ ALSO start from byte 0, through this same rebuild path: its `acs` are not
+ *     readings of the current predicate, and since `killCount` is monotone a resumed fold could never
+ *     retract them. ⛔ A version mismatch that kept the old accumulator would reproduce the exact
+ *     defect this field exists to close;
+ *   · a usable carrier whose `derivation` matches ⇒ continue from `ledgerBytesScanned` (the O(1)
+ *     steady-state path — ⛔ a matching version must NEVER trigger a full re-scan).
  * The scan CHECKPOINTS every `GOAL_AC_COST_CHECKPOINT_BYTES`, so an interrupted rebuild keeps
  * everything it folded; `producedBy` names which writer last touched the carrier (`rebuild` here),
  * because a reading whose provenance is unknown must not be indistinguishable from a calibrated one.
@@ -494,7 +551,12 @@ export function openAcCostCalibration(
     size = 0; // no ledger: an empty carrier at offset 0 is the honest reading (hard rule 6)
   }
   const loaded = readAcCostCalibration(goalDir);
-  const resumed = loaded !== null && loaded.ledgerBytesScanned <= size;
+  // ⛔ THREE conditions. The third is what makes a corrected predicate able to RETRACT an older
+  // predicate's monotone readings; dropping it re-opens AC-1112/AC-927 (a 1.2ms "kill at a 60000ms
+  // bound" surviving forever). The first two are the pre-existing resume guards — a resume point past
+  // EOF (rotated ledger) is just as unusable as a missing carrier.
+  const derivationCurrent = loaded !== null && loaded.derivation === GOAL_AC_COST_CALIBRATION_DERIVATION_VERSION;
+  const resumed = derivationCurrent && (loaded as GoalAcCostCalibration).ledgerBytesScanned <= size;
   const cal: GoalAcCostCalibration = resumed
     ? { ...(loaded as GoalAcCostCalibration), acs: { ...(loaded as GoalAcCostCalibration).acs } }
     : freshAcCostCalibration();

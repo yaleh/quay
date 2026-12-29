@@ -229,6 +229,18 @@ export interface GoalAcCostCalibrationEntry {
  *  folded into `acs`, so an interrupted rebuild continues from there instead of re-reading 300MB. */
 export interface GoalAcCostCalibration {
   schema: number;
+  /** WHICH FOLD produced these bytes — the value of `GOAL_AC_COST_CALIBRATION_DERIVATION_VERSION`
+   *  (in `goal-ac-cost-calibration.ts`) at the moment the rows were folded.
+   *
+   *  ⛔ NOT `schema`, and the two must never be merged. `schema` answers "is this carrier at all?"
+   *  (a reader that does not recognise it must refuse); `derivation` answers "was this carrier folded
+   *  by the predicate I am running now?" (a reader that does not match it must REBUILD). Merging them
+   *  would make the existing `foreign-schema` arm report "someone else's file" for what is in fact our
+   *  own, merely stale, carrier (hard rule 3b: a state whose name is wrong is as bad as a missing one).
+   *
+   *  `null` ⇔ the carrier predates this stamp, i.e. an UNKNOWN fold (the substring-era predicate).
+   *  An unknown fold is always STALE — it is never treated as current. */
+  derivation: number | null;
   /** Which production path wrote this carrier last (`"goal-store:append-hook"` /
    *  `"goal-store:ledger-rebuild"`). ⛔ Never empty: a carrier of unknown provenance must not read
    *  as a calibrated one, so the checker treats an empty value as NOT-EVALUATED. */
