@@ -68,7 +68,19 @@ const WRITERS = Object.freeze([
     renameAllowance: 1,
     allowWhy: "its JSONL text-carrier ENRICHMENT rewrite (read text → patch lines → tmp + rename) — a line-oriented TEXT carrier, not a JSON state write, so writeJsonAtomic cannot express it",
   },
-  { rel: "plugin/scripts/driver-anchor.ts", renameAllowance: 0 },
+  {
+    // ⚠️ 2026-12-29 (task `gap-meta-claimanchorstartlock`): this file gained ONE `renameSync` — the
+    // stale start-lock RECLAIM. It is a LOCK CAS, not a state write: `rename(file, privateTomb)` is
+    // the exclusive move that IS the compare-and-swap, followed by an inode+pid comparison of what
+    // was actually moved and a `link` restore when a racing starter had rotated the lock between our
+    // read and our move. Routing it through `writeJsonAtomic` would re-create the very bug it fixes:
+    // a value-write over the lock NAME would clobber a lock a racing starter created in the gap (same
+    // reasoning as `task-semantic-lock`'s stale-lock reclaim below). Its JSON state write
+    // (`anchor-state.json`) still funnels through the kernel — the `delegates` reading pins that.
+    rel: "plugin/scripts/driver-anchor.ts",
+    renameAllowance: 1,
+    allowWhy: "its stale start-lock RECLAIM is a rename-based compare-and-swap (rename to a private tombstone + inode/pid compare + link restore) — a lock CAS, not a tmp+rename atomic write of a JSON value; a writeJsonAtomic there would clobber a lock a racing starter had just created",
+  },
   { rel: "plugin/scripts/meta-driver.ts", renameAllowance: 0 },
   {
     // NOT `writeJsonAtomic` directly any more: the triage routes its write through
