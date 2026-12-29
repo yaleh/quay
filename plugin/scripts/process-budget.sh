@@ -125,7 +125,8 @@
 #                                     200..2000 so the read stays well inside the 5 s timeout its
 #                                     consumer `testProcessesInUse()` allows).
 #
-# Test seams (env overrides; for the unit test in plugin/test/resource-gate.test.mjs):
+# Test seams (env overrides; for the unit test in plugin/test/process-budget-liveness.test.mjs —
+# ⛔ the pointer this line used to carry, plugin/test/resource-gate.test.mjs, does not exist):
 #   RESOURCE_GATE_TEST_NPROC         — override nproc (integer)
 #   RESOURCE_GATE_TEST_NODE_PROCS    — override the FINAL in_use count (integer; the legacy seam —
 #                                      pins in_use directly, exactly as the old pgrep-count seam did)
@@ -265,26 +266,25 @@ read_test_procs() {
 
 # ── LIVENESS WINDOW (gap-process-budget-counts-hung-test-processes-as-in-use +
 #    gap-process-budget-in-use-undercounts-real-test-load) ────────────────────────────────────────
-# PROC_STAT_AWK — print "pid<TAB>ppid<TAB>utime+stime<TAB>starttime" for each pid named on stdin (one
-# per line), reading /proc/<pid>/stat directly. A DIRECT kernel-reported quantity — the process is
-# never asked about itself (硬规则 4b: a quantity produced by the observed object cannot judge the
-# observed object). ONE awk for the WHOLE process table (not one spawn per pid, and not only the
-# candidates): the descendant half of the liveness axis needs every pid's PPID + CPU delta.
+# PROC_STAT_PARSE_AWK — print "pid<TAB>ppid<TAB>utime+stime<TAB>starttime" for each record on stdin,
+# where one record is "pid<TAB><the raw line of /proc/<pid>/stat>" (the shell sampler below read the
+# file; this awk only PARSES). A DIRECT kernel-reported quantity — the process is never asked about
+# itself (硬规则 4b: a quantity produced by the observed object cannot judge the observed object). ONE
+# awk for the WHOLE process table (not one spawn per pid, and not only the candidates): the descendant
+# half of the liveness axis needs every pid's PPID + CPU delta.
 # The comm field (stat field 2) is parenthesised and MAY CONTAIN SPACES AND PARENTHESES (a Node
 # process that sets process.title does), so the field-split is anchored on the LAST ')' — a naive
 # `$14 + $15` split mis-reads the CPU fields for such a process (and the naive split is exactly the
 # 硬规则 4 「读数看似合理但是错的」 shape: it still returns a number). After the comm is dropped the
 # first token is stat field 3, so fd 4 (ppid) is token 2, fd 14+15 (utime+stime) are tokens 12+13, and
 # fd 22 (starttime, in clock ticks since boot) is token 20.
-# A pid whose /proc entry is gone is simply absent from the output (fail-open — never wedges).
-readonly PROC_STAT_AWK='
+# ⛔ The /proc READ is deliberately NOT here (it used to be `getline line < path`): see sample_proc_stats.
+readonly PROC_STAT_PARSE_AWK='
   {
     pid = $1
     if (pid == "") next
-    path = "/proc/" pid "/stat"
-    line = ""
-    if ((getline line < path) <= 0) { close(path); next }
-    close(path)
+    line = $0
+    sub(/^[^ \t]+[ \t]+/, "", line)
     sub(/^.*\)[ \t]*/, "", line)
     n = split(line, f, /[ \t]+/)
     if (n < 20) next
@@ -365,11 +365,32 @@ ts_field() {
   printf '%s' "${s:0:160}"
 }
 
-# sample_proc_stats — stdin = one pid per line; stdout = a PROC_STAT_AWK record per pid still readable
-# at sample time. Pids that vanished between the ps snapshot and the sample are simply absent from the
-# output (never wedges the budget). One awk for the whole table.
+# sample_proc_stats — stdin = one pid per line; stdout = a PROC_STAT_PARSE_AWK record per pid still
+# readable at sample time. Pids that vanished between the ps snapshot and the sample are simply absent
+# from the output (fail-open — never wedges the budget).
+# ⛔ The /proc read happens in the SHELL's `read` builtin, NOT in awk's `getline < file` (the pre-fix
+# shape, which this task reproduced on CI). A pid that exits between the OPEN and the READ makes that
+# read fail with ESRCH, and awk flavors disagree about what a read error means: gawk returns -1 from
+# `getline` (the `<= 0` branch handled it), MAWK EXITS 2 printing `awk: read error (No such process)`
+# — MEASURED 2026-12-29 in CI run 52448811501 (`awk` = mawk in the runner image): `bash
+# process-budget.sh --json` returned status 2 with EMPTY stdout and that stderr, so the `--json`
+# consumer saw "Command failed" instead of a budget (≈1 of 8 samples; invisible on a gawk host).
+# Because the two samples run in a pipefail + `set -e` pipeline, that fatal read error also aborted
+# the whole script — an `awk`-flavor-dependent instrument (硬规则 4 推论二 / 4b: the READING is the
+# kernel's, the TRANSPORT must be ours). The builtin has no fatal path: an unreadable /proc entry is
+# just a non-zero status, handled by `|| continue`. The parse stays one awk FOR THE WHOLE TABLE (it
+# now reads a pipe, where read errors cannot happen).
 sample_proc_stats() {
-  awk "${PROC_STAT_AWK}"
+  local pid line
+  while IFS= read -r pid; do
+    [ -n "${pid}" ] || continue
+    line=""
+    { IFS= read -r line < "/proc/${pid}/stat"; } 2>/dev/null || continue
+    # `if` (not `[ … ] && printf`): a bare AND-list as the loop body's last command returns non-zero
+    # when the test fails, and under `set -e` that is a trap whose outcome depends on whether the loop
+    # sits in a pipeline (measured here 2026-12-29: same body aborts standalone, survives piped).
+    if [ -n "${line}" ]; then printf '%s\t%s\n' "${pid}" "${line}"; fi
+  done | awk "${PROC_STAT_PARSE_AWK}"
 }
 
 # all_pids — every numeric /proc entry (the sampling universe for the process-tree axis). A shell glob,
