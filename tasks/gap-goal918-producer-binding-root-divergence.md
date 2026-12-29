@@ -166,4 +166,5 @@ before（主检出，改变之前）：
 - **同源内联**：四条 criterion 的守卫块逐字相同；新测试 `the four measurement criteria carry the identical declared-producerRoot guard` 用 `yaml` 解析四条记录（与 goal store 同一个序列化器）抽出守卫块并两两比对，同时要求块内含 `pb.producerRoot` / `branch-scoped carrier root` / `LINKED WORKTREE` / `produced by plugin/scripts/throughput-ab.ts@` —— 任一条丢新臂、丢守卫或只改三条，这条测试就红。
 - **与写侧邻任务不重复**：`gap-goal918-canonical-carrier-install-guard` 此刻仍是 `ready`，没有做过 canonical 重测 ⇒ 本任务的 M1/M2 是这次重测的记录（不是重做它的判据）。本任务未改 `judgeCarrierWrite`、未改 AC-977 判据文本。
 - **恢复 ≠ 修复**：M1/M2 只让载体**当下**自洽（`root == producerRoot == eval root`，`producerSha` == 主检出 blob）。下一次「在 worktree 里产出 → 装进 canonical 路径」仍会产生同一形状的载体；承担它的是步骤 3 的具名拒绝（AC3 的实跑读数：同样一份 carrier 在修前 exit 1、修后 exit 3），**不是**这次重测。另：M2 之后本任务一落到 develop，主检出的 producer blob 就会变，canonical 载体的 `producerSha` 随之变旧 —— 这是「恢复」的一次性本质，refresh routine 会按 `producerIdentityForcesRemeasure` 重测；而 AC-982 的 matched 臂那时仍绿，因为它按 `producerRoot`（= eval root）解析，不再看载体躺在哪。
-- **ADR-007 暗轴**：L_D/L_G 该轴仍暗,理由: 本任务只改四条判据的内联守卫文本与 `producerBinding` 的一个声明字段（无新增模块依赖、无拆分/合并任何 god-package），本轮未运行 archguard 读数，L_D/L_G 无本任务读数。
+- **ADR-007 暗轴（一条声明，不是读数）**：
+  - L_D 该轴仍暗,理由: 本任务只改四条判据的内联守卫文本与 `producerBinding` 的一个声明字段（无新增模块依赖、无拆分/合并任何 god-package），本轮未运行 archguard 的 L_D/L_G 探针，故没有本任务的 L_D 读数。
