@@ -32,6 +32,8 @@ import { fileURLToPath } from "node:url";
 import {
   acCostCalibrationPathFor,
   acCostProducerFailurePathFor,
+  applyGoalEventToCalibration,
+  isGoalAcCostKill,
   openAcCostCalibration,
   readAcCostProducerFailure,
   recordAcCostProducerFailure,
@@ -82,10 +84,11 @@ const appendRows = (root, rows) => {
 };
 
 let seq = 0;
-const goalRow = ({ id, verdict, reason, durationMs, at }) => {
+const goalRow = ({ id, verdict, reason, durationMs, cause, at }) => {
   seq += 1;
   const payload = { reason };
   if (durationMs !== undefined) payload.durationMs = durationMs;
+  if (cause !== undefined) payload.cause = cause;
   return {
     id: `evt-${seq}`,
     item_id: id,
@@ -400,3 +403,97 @@ test("arm ② — the SAME 40000ms record with timeoutMs 100000 is GREEN (the ar
   assert.equal(r.json.over60, 0);
   assert.equal(r.json.measured, 1);
 });
+
+// ── gap-meta-applygoaleventtocalibration: a refusal BEFORE execution is not a gate-bound kill ────
+// THE DEFECT. The kill predicate was `/timeout|SIGKILL|spawn/i` tested against the WHOLE free-text
+// reason, so it decided by KEYWORD: a capability refusal whose ARTIFACT NAME contains `timeoutms`
+// (live: AC-1112 via `plugin/test/goal-ac-timeoutms-admission.test.mjs`) was folded as a kill — and
+// `killCount` is monotone, so the false entry is permanent. Measured over this repo's live ledger
+// (`.quay/gate-events.jsonl`, 2026-12-30; 23,319 not-evaluated goal rows): the substring form called
+// 60 rows kills that the producer's own `payload.cause` says are NOT kills (56 of them capability
+// refusals), while a real kill phrased `timed out` matched nothing at all.
+//
+// ⇒ A kill is decided STRUCTURALLY (`payload.cause ∈ {timeout, spawn}`) when the producer recorded
+// one, and by the HEAD of the message for the pre-`cause` history — never by a keyword scan, so a
+// token inside an artifact path cannot reach it.
+
+/** The live AC-1112 refusal, verbatim in shape: a refusal that NEVER RAN, whose artifact name
+ *  carries the kill token `timeoutms`. */
+const CAPABILITY_REFUSAL_REASON =
+  "criterion-capability-unevaluable: criterion refused BEFORE execution — it is not a reading. " +
+  "uncertifiable-executed-artifact: plugin/test/goal-ac-timeoutms-admission.test.mjs (does not resolve under the criterion cwd)";
+
+const foldRow = (cal, { id, reason, durationMs, cause }) =>
+  applyGoalEventToCalibration(
+    cal,
+    { id, verdict: "not-evaluated", payload: { reason, ...(durationMs === undefined ? {} : { durationMs }), ...(cause === undefined ? {} : { cause }) } },
+    null,
+    "2026-12-30T00:00:00.000Z",
+  );
+
+test("kill predicate — a pre-execution refusal is not a kill AND a real spawn kill is (both arms, one run)", () => {
+  const cal = { schema: 1, producedBy: "", ledgerBytesScanned: 0, skippedLines: 0, updatedAt: "", acs: {} };
+  foldRow(cal, { id: "AC-CAP", reason: CAPABILITY_REFUSAL_REASON });
+  foldRow(cal, { id: "AC-KILL", reason: KILL_REASON });
+  // The refusal creates NO entry at all (nothing measured, nothing killed) — ⛔ not an entry with 0.
+  assert.equal(cal.acs["AC-CAP"], undefined, "a refusal that measured nothing and killed nothing must not create a carrier entry");
+  assert.equal(cal.acs["AC-KILL"].killCount, 1, "the genuine spawn/timeout kill is still counted — this arm fails if the kill side is disabled");
+});
+
+test("kill predicate — `payload.cause` decides structurally, whatever the message happens to spell", () => {
+  const cal = { schema: 1, producedBy: "", ledgerBytesScanned: 0, skippedLines: 0, updatedAt: "", acs: {} };
+  // The producer's own cause is authoritative in BOTH directions.
+  foldRow(cal, { id: "AC-C1", reason: CAPABILITY_REFUSAL_REASON, cause: "capability" });
+  foldRow(cal, { id: "AC-C2", reason: "acceptance failed (exit 3) — NOT-EVALUATED: no spawn evidence yet", cause: "declared" });
+  foldRow(cal, { id: "AC-T1", reason: "acceptance timed out after 60000ms (killed)", cause: "timeout", durationMs: 60000 });
+  foldRow(cal, { id: "AC-S1", reason: "acceptance failed (exit null, signal SIGKILL)", cause: "spawn", durationMs: 12 });
+  assert.equal(cal.acs["AC-C1"], undefined, "cause=capability is a refusal, never a kill");
+  assert.equal(cal.acs["AC-C2"], undefined, "cause=declared is a not-evaluated that did not die at a bound");
+  assert.equal(cal.acs["AC-T1"].killCount, 1, "cause=timeout is a kill even without the word `timeout` in the reason");
+  assert.equal(cal.acs["AC-S1"].killCount, 1, "cause=spawn is a kill even without the word `spawn` in the reason");
+});
+
+test("kill predicate — a pre-`cause` kill phrased `timed out` is counted (the old substring form missed it)", () => {
+  // ⛔ Deliberately carries NONE of `timeout` / `SIGKILL` / `spawn`: the substring predicate called
+  // this "no kill", so a real bound kill was filed as an ordinary not-evaluated.
+  const legacyKill = "acceptance timed out after 60000ms (killed) — raise the declared bound";
+  assert.equal(isGoalAcCostKill({ id: "AC-L1", verdict: "not-evaluated", payload: { reason: legacyKill } }), true);
+  // …and the refusal arm is untouched by that widening: its head is the stable CODE.
+  assert.equal(isGoalAcCostKill({ id: "AC-C3", verdict: "not-evaluated", payload: { reason: CAPABILITY_REFUSAL_REASON } }), false);
+  // A kill token NOT at the head is prose, not a verdict (hard rule 2 — 按位置判定).
+  assert.equal(isGoalAcCostKill({ id: "AC-C4", verdict: "not-evaluated", payload: { reason: "no evidence in spawn.log yet" } }), false);
+  // A pass that mentions a kill is still a pass.
+  assert.equal(isGoalAcCostKill({ id: "AC-P1", verdict: "pass", payload: { reason: "the criterion survived its timeout budget" } }), false);
+});
+
+test("end-to-end — a refusal-only history is NOT an undeclared-kill violation (exit 3, never exit 1)", () => {
+  const root = mkTmp();
+  writeAc(root, "AC-9010"); // declares no timeoutMs — the arm that made a false kill visible
+  appendRows(root, [goalRow({ id: "AC-9010", verdict: "not-evaluated", reason: CAPABILITY_REFUSAL_REASON, cause: "capability" })]);
+  const carrier = produceCarrier(root);
+  assert.ok(carrier.ledgerBytesScanned > 0, "precondition: the producer folded the refusal row");
+  assert.equal(carrier.acs["AC-9010"], undefined, "a refusal is not a reading and not a kill — it must not enter the carrier as either");
+  const r = runChecker(root);
+  assert.equal(r.code, 3, `a store whose only history is a refusal has nothing to calibrate (exit 3), got ${r.code}; stderr=${r.stderr}`);
+  assert.match(r.stderr, /CAUSE=no-judged-ac/);
+  assert.doesNotMatch(r.stdout, /killed at the gate bound/, "the refusal must never be reported as a kill");
+});
+
+test("end-to-end — refusals beside a real kill for the SAME AC count exactly ONE kill", () => {
+  const root = mkTmp();
+  writeAc(root, "AC-9011"); // no declared timeoutMs
+  // The live AC-1112 trajectory: many refusals, then one real gate-bound kill.
+  appendRows(root, [
+    goalRow({ id: "AC-9011", verdict: "not-evaluated", reason: CAPABILITY_REFUSAL_REASON, cause: "capability" }),
+    goalRow({ id: "AC-9011", verdict: "not-evaluated", reason: CAPABILITY_REFUSAL_REASON }),
+    goalRow({ id: "AC-9011", verdict: "not-evaluated", reason: CAPABILITY_REFUSAL_REASON, cause: "capability" }),
+    goalRow({ id: "AC-9011", verdict: "not-evaluated", reason: "not-evaluated (timeout): acceptance timed out after 60000ms (killed)", cause: "timeout", durationMs: 60000 }),
+  ]);
+  const carrier = produceCarrier(root);
+  assert.equal(carrier.acs["AC-9011"].killCount, 1, "exactly the one real kill — ⛔ not 4 (the three refusals must not be folded)");
+  assert.equal(carrier.acs["AC-9011"].lastKillReason.includes("timed out"), true);
+  const r = runChecker(root);
+  assert.equal(r.code, 1, "the real undeclared kill is still RED");
+  assert.equal(r.json.undeclaredKill, 1);
+});
+
