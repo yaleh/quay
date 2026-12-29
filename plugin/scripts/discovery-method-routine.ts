@@ -179,6 +179,10 @@ import { ROUTINE_LAST_RUN_REL, readLastRunMap } from "./probe-routine.ts";
 // `sleep` rides the same base import (semantic-dedup-scan finding `sleep-duplicates-existing-export`,
 // 2026-11-07): the budget lock's wait window used a private byte-identical copy of `gate-script-base.sleep`.
 import { isDirectEntry, sleep } from "./gate-script-base.ts";
+// The argv path-flag readers (`--root` / `--pin-tmp`) are shared, not copied (semantic-dedup-scan
+// finding `root-pintmproot-argv-dup`): this file and open-semantic-discovery-routine.ts carried
+// byte-identical private index IIFEs for both flags.
+import { flagValue, pathFlag, resolveRoot } from "./gate-script-base.ts";
 // The batch-appender body is shared, not copied (semantic-dedup-scan finding `jsonl-batch-appenders`,
 // 硬规则 5b): this file had TWO copies (carrier + ledger) of the same ensure-dir / stringify+newline /
 // single-append / return-count body. Both exported names below stay — sibling routines
@@ -2163,9 +2167,14 @@ const USAGE = [
 ].join("\n");
 
 async function main(argv: string[]): Promise<number> {
-  const root = (() => { const i = argv.indexOf("--root"); return path.resolve(i >= 0 && argv[i + 1] ? argv[i + 1] : process.cwd()); })();
+  // Both flags read through the SHARED readers in gate-script-base (semantic-dedup-scan finding
+  // `root-pintmproot-argv-dup`): `--root` keeps resolveRoot's cwd default, `--pin-tmp` uses pathFlag so
+  // "not given" stays `undefined` and the module's own fallback chain answers it. The private index
+  // IIFEs are gone — the two routines now carry the same reading statement, so a future spelling
+  // change cannot be learned by one and missed by the other.
+  const root = resolveRoot(flagValue(argv, "--root"));
   const json = argv.includes("--json");
-  const pinTmpRoot = (() => { const i = argv.indexOf("--pin-tmp"); return i >= 0 && argv[i + 1] ? path.resolve(argv[i + 1]) : undefined; })();
+  const pinTmpRoot = pathFlag(argv, "--pin-tmp");
   // ⛔ The config is read BEFORE the seam so `verifier_max_turns` reaches the verifier launcher: the
   // turn budget is declared, not baked into whichever launcher happened to be built first.
   const read = readDiscoveryMethodConfig(root);

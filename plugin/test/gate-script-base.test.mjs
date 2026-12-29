@@ -28,6 +28,7 @@ import {
   flagValue,
   stringFlag,
   resolveRoot,
+  pathFlag,
   parseJsonArg,
   createSelftest,
   createAssertionAccumulator,
@@ -409,6 +410,130 @@ test("resolveRoot: the two repo-root callers carry no private copy of the OLD ru
       `${caller} declares its own resolveRoot — it must import the shared one`,
     );
   }
+});
+
+// ── pathFlag ────────────────────────────────────────────────────────────────────────────────────────
+// The extraction under task gap-routine-semantic-dedup-scan-root-pintmproot-argv-dup (semantic-dedup-scan
+// finding `root-pintmproot-argv-dup`, runId `semantic-dedup-scan-1798544557602`, concept_key
+// `semantic-dedup-scan|root-pintmproot-argv-dup`, verdict `real-duplication`, suggestedAction `extract`):
+// `discovery-method-routine.ts` and `open-semantic-discovery-routine.ts` carried BYTE-IDENTICAL private
+// argv IIFEs matching `--root` and `--pin-tmp` BY INDEX. The first six tests pin the READING RULE; the
+// last four are the ratchet that makes the drift the finding names structurally impossible (a spelling
+// learned by one copy and missed by the other).
+
+test("pathFlag: an ABSOLUTE value is resolved to itself", () => {
+  assert.equal(pathFlag(["--pin-tmp", "/tmp/some/tmp"], "--pin-tmp"), path.resolve("/tmp/some/tmp"));
+  assert.ok(path.isAbsolute(pathFlag(["--pin-tmp", "/tmp/some/tmp"], "--pin-tmp")));
+});
+
+test("pathFlag: a RELATIVE value resolves against cwd, NOT against this module's directory", () => {
+  // Same decision resolveRoot encodes: an invoked-from-anywhere checker lands on the directory the
+  // user named. If the helper had used the module dir, callers would silently read plugin/scripts.
+  const got = pathFlag(["--pin-tmp", "rel/tmp"], "--pin-tmp");
+  assert.equal(got, path.resolve(process.cwd(), "rel/tmp"));
+  assert.notEqual(got, path.join(SCRIPTS_DIR, "rel/tmp"));
+});
+
+test("pathFlag: an ABSENT flag is undefined — never cwd (the 3b half that resolveRoot does NOT cover)", () => {
+  // The division of labour with resolveRoot, stated as a test: a caller that needs a default uses
+  // resolveRoot; a caller for which "not given" is a distinct answer gets `undefined` here, so the
+  // module's own fallback chain (env var, os.tmpdir()) answers instead of an invented path.
+  assert.equal(pathFlag([], "--pin-tmp"), undefined);
+  assert.equal(pathFlag(["--json"], "--pin-tmp"), undefined);
+  assert.equal(pathFlag(["--pin-tmp"], "--pin-tmp"), undefined); // flag with no following token
+});
+
+test("pathFlag: a flag-LOOKING token is NOT read as the value", () => {
+  // `--pin-tmp --json` answers undefined, where the retired IIFE answered `<cwd>/--json`. That is
+  // flagValue's documented "a `--…` token is never a value" contract, not a new rule.
+  assert.equal(pathFlag(["--pin-tmp", "--json"], "--pin-tmp"), undefined);
+  assert.equal(pathFlag(["--pin-tmp", "--root", "/tmp/x"], "--pin-tmp"), undefined);
+});
+
+test("pathFlag: the `--flag=value` spelling is NOT accepted (flagValue's input language)", () => {
+  // The finding's drift scenario is a future round teaching ONE copy the `=` spelling. If that lands it
+  // must land in flagValue, where both routines see it at once — so this pins the current contract RED
+  // on purpose: a caller needing `=` must go through parseArgs()'s spec-driven path instead.
+  assert.equal(pathFlag(["--pin-tmp=/tmp/x"], "--pin-tmp"), undefined);
+  assert.equal(pathFlag(["--pin-tmp="], "--pin-tmp"), undefined);
+});
+
+test("pathFlag: an explicitly-passed empty string resolves to cwd (recorded reading, not an accident)", () => {
+  // The retired IIFE read `--pin-tmp ""` as ABSENT (falsy `argv[i + 1]`). pathFlag reads it as cwd,
+  // because flagValue returns the passed "" and path.resolve("") is cwd — the same reading resolveRoot
+  // documents for `--root ""`. Deliberate: the falsy form is exactly the "caller gave a value, module
+  // read it as not given" shape this module retired.
+  assert.equal(pathFlag(["--pin-tmp", ""], "--pin-tmp"), path.resolve(process.cwd()));
+});
+
+test("pathFlag: the definition lives in the base ONLY (硬规则 8 — no shadowing private copy)", () => {
+  // Positional/comment-blanked: a comment mentioning the name does not count, and a private copy under
+  // another spelling is caught by the arity check on the definition regex.
+  const DECL_RE = /(?:export\s+)?function\s+pathFlag\s*\(/;
+  const definers = scriptTsFiles().filter((f) => DECL_RE.test(codeOnlyText(sourceOf(f))));
+  assert.deepEqual(definers, ["gate-script-base.ts"], `pathFlag must be DEFINED only in the base, found in: ${JSON.stringify(definers)}`);
+  assert.equal(
+    (codeOnlyText(sourceOf("gate-script-base.ts")).match(/export function pathFlag\s*\(/g) || []).length,
+    1,
+    "the base must export pathFlag exactly once",
+  );
+});
+
+// The retired shapes, kept as data so both the negative ratchet and its known-true dry run read the
+// SAME predicate (硬规则 2: a zero count means nothing until the predicate is shown to match a true one).
+const INDEX_PARSE_RE = /argv\.indexOf\(\s*"--(?:root|pin-tmp)"\s*\)/;
+const TWO_ROUTINES = ["discovery-method-routine.ts", "open-semantic-discovery-routine.ts"];
+const RETIRED_IIFE_SAMPLES = [
+  'const pinTmpRoot = (() => { const i = argv.indexOf("--pin-tmp"); return i >= 0 && argv[i + 1] ? path.resolve(argv[i + 1]) : undefined; })();',
+  'const root = (() => { const i = argv.indexOf("--root"); return i >= 0 && argv[i + 1] ? path.resolve(argv[i + 1]) : process.cwd()); })();',
+];
+
+test("pathFlag: the index-parse predicate MATCHES the retired IIFE (known-true dry run, 硬规则 2)", () => {
+  // The zero-count half of the ratchet below is only evidence if the predicate can be true. Both retired
+  // shapes must trip it, and both flags must be covered.
+  for (const sample of RETIRED_IIFE_SAMPLES) {
+    assert.match(codeOnlyText(sample), INDEX_PARSE_RE, `predicate failed to match a known-true sample: ${sample}`);
+  }
+  assert.match(codeOnlyText('const i = argv.indexOf("--root");'), INDEX_PARSE_RE);
+  assert.match(codeOnlyText('const i = argv.indexOf( "--pin-tmp" );'), INDEX_PARSE_RE);
+  // ... and it does NOT fire on a DIFFERENT indexOf flag (the same files legitimately read --window).
+  assert.doesNotMatch(codeOnlyText('const wIdx = argv.indexOf("--window");'), INDEX_PARSE_RE);
+});
+
+test("pathFlag: neither routine parses --root / --pin-tmp by index any more", () => {
+  for (const rel of TWO_ROUTINES) {
+    const code = codeOnlyText(sourceOf(rel));
+    const hits = (code.match(INDEX_PARSE_RE) || []).length;
+    assert.equal(hits, 0, `${rel} still matches a path flag by index — the drift surface the finding names`);
+    // Deleting the private IIFE without importing the shared readers would still link-check, so this
+    // half is not redundant — it distinguishes "extracted" from "deleted".
+    assert.match(sourceOf(rel), /import \{[^}]*\bflagValue\b[^}]*\} from "\.\/gate-script-base\.ts"/, `${rel} must import flagValue`);
+    assert.match(sourceOf(rel), /import \{[^}]*\bpathFlag\b[^}]*\} from "\.\/gate-script-base\.ts"/, `${rel} must import pathFlag`);
+    assert.match(sourceOf(rel), /import \{[^}]*\bresolveRoot\b[^}]*\} from "\.\/gate-script-base\.ts"/, `${rel} must import resolveRoot`);
+  }
+});
+
+test("pathFlag: both routines carry the SAME shared reading statements (drift ⇒ RED)", () => {
+  // The finding's actual failure mode: one routine learns a new spelling and the other does not. Pinning
+  // each file's two lines to the SAME text means any future edit to one of them turns this test red
+  // before the pair can diverge in production.
+  const SHARED_READS = [
+    'const root = resolveRoot(flagValue(argv, "--root"));',
+    'const pinTmpRoot = pathFlag(argv, "--pin-tmp");',
+  ];
+  const readings = TWO_ROUTINES.map((rel) => {
+    const lines = sourceOf(rel).split("\n").map((l) => l.trim());
+    return { rel, lines };
+  });
+  for (const { rel, lines } of readings) {
+    for (const stmt of SHARED_READS) {
+      assert.equal(lines.filter((l) => l === stmt).length, 1, `${rel} must carry exactly one copy of: ${stmt}`);
+    }
+  }
+  // The statements are byte-identical across the pair — the whole point of "one shared reader".
+  const perFile = readings.map(({ lines }) => SHARED_READS.filter((s) => lines.includes(s)).join("\n"));
+  assert.equal(perFile[0], perFile[1], "the two routines' flag-reading statements have diverged");
+  assert.equal(perFile[0], SHARED_READS.join("\n"), "a routine is missing one of the shared reading statements");
 });
 
 // ── parseJsonArg ────────────────────────────────────────────────────────────────────────────────────
