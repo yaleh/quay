@@ -244,11 +244,3 @@ Reproduction precondition and method: on candidate `09d29bff7`, load `plugin/tes
 Interpretation and checkbox disposition: the historical 17 passing tests and 7 passing checker arms above remain preserved as observations of the then-existing fixtures and checks. They DO NOT prove that real semantic payload, honest unknown/read-failure coverage, or partial collections retaining known items are representable. Original AC1 (all required Plan 2-3 fields/states and lossless round-trip) and DoD1 (established contract correctness) are therefore unchecked again. Other historical narrow command/fixture checks remain checked only for what their recorded evidence actually establishes; they are not an overall acceptance verdict. No new AC, changed acceptance wording, scope/Touches expansion, status change or goal binding change is made by this correction.
 
 Required continuation within ORIGINAL Q1: complete the already-approved lossless semantic contract and honest coverage semantics; make all three valid scenarios above positive arms in the existing test/fixture/checker files. Preserve original semantic content and per-item authority using explicit fields or a genuinely lossless equivalent representation; do not solve rejection by discarding fields/items, fabricating zero or encoding domain structure in claim strings. Wrong/unknown state tokens, contradictory state/count/omission metadata, malformed payload/provenance, lost semantic fields/direction/evidence, and hash/cursor/scope tampering must remain negative controls. Rerun the original commands through scripts/test.sh and the existing criterion against the corrected final candidate, recording actual results before restoring the affected checkboxes. Q1 remains ready and unfinished; do not claim the complete lossless contract accepted/stable, mark done or bypass fan-in on the old green fixture set.
-
-## Blocker
-
-**2026-12-29T18:39:47.785Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=ac-precheck: AC 未全勾（5/7）——suite 前 fail-fast 拒翻
-- run_id：wk-prod-anchor
-- session_id：6df6ab08-d06c-4f9c-9b03-cc865fd5b260
