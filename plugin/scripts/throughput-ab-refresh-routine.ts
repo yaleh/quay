@@ -1068,8 +1068,9 @@ export function readCarrierContinueBudget(rec: Record<string, unknown>): GoalOut
 // M+1-th conclusion of a negative that already has M of them, which is exactly "a settled verdict
 // re-measured in the shape of still measuring". The round therefore publishes NOTHING, leaves the
 // carrier byte-identical, and says `awaiting-adjudication` in a NAMED action — a measured refusal,
-// ⛔ not a silent no-op and ⛔ not homogeneity with `current` (the carrier is NOT fresh; it is done
-// being re-measured).
+// ⛔ never a silent no-op and ⛔ never `current`, which would report "this carrier needs nothing from
+// the wheel" for a wheel that is parked on a human decision (reported whether or not the carrier is
+// still fresh, so the parked state is visible from the first round after the ceiling).
 //
 // The reading is FOUR-state for the same reason `continueBudget` is: `absent` ("the carrier published
 // no budget" — a non-not-achieved carrier, or one written before AC-1100) must not read as
