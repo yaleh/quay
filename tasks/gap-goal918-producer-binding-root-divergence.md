@@ -61,19 +61,19 @@ gate 事件同证：`2026-12-29T01:29:20Z` 与 `01:41:53Z` 两次 fail，reason 
 
 ## Acceptance Criteria
 
-- [ ] AC1 恢复面读数：在 `/data/home/yale/work/quay` 先记 `git hash-object plugin/scripts/throughput-ab.ts` 与 `jq -c '{root,sha:.producerBinding.producerSha,generatedAt}' .quay/throughput-ab.json`；载体 `root` 不是 `/data/home/yale/work/quay` 时用盘上生产者重测一次 `node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /data/home/yale/work/quay/.quay/throughput-ab.json` 并记退出码；然后 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-982 --root /data/home/yale/work/quay` ⇒ **exit 0**。命令、四条判据的两臂 exit code、`generatedAt` 逐字贴进 Evidence。
-- [ ] AC2 负控（这个绿不是拆守卫换来的）：把 canonical 载体拷进 `mkdtemp`、把 `producerBinding.producerSha` 换成 40 个 `0`，逐条 `bash -c "<AC-968/973/974/975 的 criterion 原文>"` ⇒ 四条**各 exit 3**，stderr 含 `produced by plugin/scripts/throughput-ab.ts@000000000000`。四条 exit code 与首行 stderr 贴进 Evidence。
-- [ ] AC3 复发臂（本次事故形态）：同一 harness，只把载体的 `root` 改成一个 linked worktree 路径、`producerSha` 保持主检出的真实 sha ⇒ 四条**各 exit 3**，且 stderr 的理由**不是** stale-producer 那一句（新词表须与它可区分；硬规则 3b）。四条 exit code 与首行 stderr 贴进 Evidence；若这一臂返回 0/1，即 worktree 产出的载体仍被当工作区测量，AC3 未达成。
-- [ ] AC4 声明的根：重测后 `jq -r '.producerBinding.producerRoot' /data/home/yale/work/quay/.quay/throughput-ab.json` 为绝对路径且等于重测用的 `--root`；`node --test --test-reporter=tap --test-name-pattern 'producerRoot' plugin/test/throughput-ab.test.mjs` ⇒ `# fail 0` 且 `# pass ≥ 1`。两条读数贴进 Evidence。
-- [ ] AC5 不回归：`node --test plugin/test/throughput-ab.test.mjs` ⇒ `# fail 0`（现有 producer 契约：`judgeCarrierWrite` 两支、`producerBinding` 存在性与 40-hex 规则、carrier schema 不变）。
+- [x] AC1 恢复面读数：在 `/data/home/yale/work/quay` 先记 `git hash-object plugin/scripts/throughput-ab.ts` 与 `jq -c '{root,sha:.producerBinding.producerSha,generatedAt}' .quay/throughput-ab.json`；载体 `root` 不是 `/data/home/yale/work/quay` 时用盘上生产者重测一次 `node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /data/home/yale/work/quay/.quay/throughput-ab.json` 并记退出码；然后 `node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-982 --root /data/home/yale/work/quay` ⇒ **exit 0**。命令、四条判据的两臂 exit code、`generatedAt` 逐字贴进 Evidence。
+- [x] AC2 负控（这个绿不是拆守卫换来的）：把 canonical 载体拷进 `mkdtemp`、把 `producerBinding.producerSha` 换成 40 个 `0`，逐条 `bash -c "<AC-968/973/974/975 的 criterion 原文>"` ⇒ 四条**各 exit 3**，stderr 含 `produced by plugin/scripts/throughput-ab.ts@000000000000`。四条 exit code 与首行 stderr 贴进 Evidence。
+- [x] AC3 复发臂（本次事故形态）：同一 harness，只把载体的 `root` 改成一个 linked worktree 路径、`producerSha` 保持主检出的真实 sha ⇒ 四条**各 exit 3**，且 stderr 的理由**不是** stale-producer 那一句（新词表须与它可区分；硬规则 3b）。四条 exit code 与首行 stderr 贴进 Evidence；若这一臂返回 0/1，即 worktree 产出的载体仍被当工作区测量，AC3 未达成。
+- [x] AC4 声明的根：重测后 `jq -r '.producerBinding.producerRoot' /data/home/yale/work/quay/.quay/throughput-ab.json` 为绝对路径且等于重测用的 `--root`；`node --test --test-reporter=tap --test-name-pattern 'producerRoot' plugin/test/throughput-ab.test.mjs` ⇒ `# fail 0` 且 `# pass ≥ 1`。两条读数贴进 Evidence。
+- [x] AC5 不回归：`node --test plugin/test/throughput-ab.test.mjs` ⇒ `# fail 0`（现有 producer 契约：`judgeCarrierWrite` 两支、`producerBinding` 存在性与 40-hex 规则、carrier schema 不变）。
 
 ## Definition of Done
 
-- [ ] AC1 的读数是**在 eval root（`/data/home/yale/work/quay`）上**取的，不只是任务 worktree 的夹具；四条判据 per-arm exit code 逐条贴出。上一次修法正是只在 worktree 里验过，这是它没守住的原因，本轮不得重犯。
-- [ ] AC-982 的绿**不依赖「载体恰好躺在 canonical 路径」**：AC3 的具名拒绝有实跑读数，且它与 stale-producer 的理由词表可分（硬规则 3b：读不懂 / 不属于本工作区的载体不得与「合格」同形）。
-- [ ] ⛔ 未改 AC-982 判据文本、未删四条守卫、未写死任何 sha；四条判据的改动同源内联（AC-982 动态读这四条并两臂判，任一条丢守卫或丢新臂即红）。
-- [ ] 与 `gap-goal918-canonical-carrier-install-guard`（`ready`，`goal_ac: AC-977`，认领写侧）不重复：未改 `judgeCarrierWrite`、未重做其 `root≠目的地` 判据；若它已完成 canonical 重测，本任务记录该事实并跳过写入。
-- [ ] 任务体记录一条「恢复 ≠ 修复」的读数：重测只让载体当下自洽，下一次从 worktree 产出并装到 canonical 的载体仍会出事 —— 那一条由步骤 3 / AC3 的机制承担，不是靠这次重测。
+- [x] AC1 的读数是**在 eval root（`/data/home/yale/work/quay`）上**取的，不只是任务 worktree 的夹具；四条判据 per-arm exit code 逐条贴出。上一次修法正是只在 worktree 里验过，这是它没守住的原因，本轮不得重犯。
+- [x] AC-982 的绿**不依赖「载体恰好躺在 canonical 路径」**：AC3 的具名拒绝有实跑读数，且它与 stale-producer 的理由词表可分（硬规则 3b：读不懂 / 不属于本工作区的载体不得与「合格」同形）。
+- [x] ⛔ 未改 AC-982 判据文本、未删四条守卫、未写死任何 sha；四条判据的改动同源内联（AC-982 动态读这四条并两臂判，任一条丢守卫或丢新臂即红）。
+- [x] 与 `gap-goal918-canonical-carrier-install-guard`（`ready`，`goal_ac: AC-977`，认领写侧）不重复：未改 `judgeCarrierWrite`、未重做其 `root≠目的地` 判据；若它已完成 canonical 重测，本任务记录该事实并跳过写入。
+- [x] 任务体记录一条「恢复 ≠ 修复」的读数：重测只让载体当下自洽，下一次从 worktree 产出并装到 canonical 的载体仍会出事 —— 那一条由步骤 3 / AC3 的机制承担，不是靠这次重测。
 
 ## Touches
 
@@ -84,3 +84,86 @@ gate 事件同证：`2026-12-29T01:29:20Z` 与 `01:41:53Z` 两次 fail，reason 
 - goals/AC-974-goal-918-的退出条件-点估计至少-10-必须由两臂重算-相对提升-10-且与载体自带-claim-对账-而不只判.md
 - goals/AC-975-goal-918-的主指标必须按复杂度匹配-a-b-改进须在-changed-lines-touches-test-ti.md
 - tasks/gap-goal918-producer-binding-root-divergence.md
+
+## Evidence
+
+全部读数在 **eval root `/data/home/yale/work/quay`** 上取（不是任务 worktree 的夹具）。harness 与 AC-982 的判据同形：把载体拷进 `mkdtemp/.quay/throughput-ab.json`，用 `bash -c "<criterion 原文>"` 在 mktemp 里跑。
+
+### AC1 恢复面（before → 事故复现 → 重测 → 绿）
+
+before（主检出，改变之前）：
+
+- `git hash-object plugin/scripts/throughput-ab.ts` ⇒ `0b9d0143580343b52aed358a8519b751f78bfc1d`
+- 载体 `{"root":"/home/yale/work/quay-worktrees/gap-goal-outcome-not-achieved-disposition-budget","sha":"c09d75f0480a59da54d721a6daf3ff216dbbb105","generatedAt":"2026-12-29T01:26:57.388Z"}`（无 `producerRoot`；sha256 `cacecbd226aa4885b90dc5b7f0e142912af3a97f47bf4a31bf84a9d4ac617c6a`，mtime `2026-12-29 09:26:57.479552580 +0800`）—— 与事故读数逐字相同，事故**当场复现**。
+- 事故复现：`node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-982 --root /data/home/yale/work/quay` ⇒ **exit 1**，reason = `acceptance failed (exit 1) — AC-968: not-evaluated even with a MATCHING producer => the gate would be vacuous | AC-973: … | AC-974: … | AC-975: …`（timestamp `2026-12-29T01:55:32.787Z`，payload.durationMs `7740.18`，evaluationRoot `/data/home/yale/work/quay`）。
+
+重测 M1（主检出**自己的**生产者 = AC1 的字面命令）：
+
+- `cd /data/home/yale/work/quay && node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /data/home/yale/work/quay/.quay/throughput-ab.json` ⇒ **exit 0**，stdout `throughput-ab: evaluated baseline=1.611111 candidateLanded=450 candidate=1.1452503695245755 ciLow=-0.7821084914446788 …`
+- 结果载体：`{root:"/data/home/yale/work/quay", producerSha:"0b9d0143580343b52aed358a8519b751f78bfc1d", generatedAt:"2026-12-29T01:56:10.959Z", evaluated:true}`（该版无 `producerRoot` —— 主检出此刻仍是旧代码，符合预期）
+- M1 之后 `goal gate AC-982 --root /data/home/yale/work/quay` ⇒ **exit 0 / verdict=pass / reason `acceptance passed (exit 0)`**（timestamp `2026-12-29T01:56:24.781Z`）⇒ **恢复面单独就足以让 AC-982 转绿**。
+
+重测 M2（分支生产者，为 AC4 记下 `producerRoot`；`--root` 仍是 eval root，⛔ 不是 worktree）：
+
+- `cd <任务 worktree> && node --experimental-strip-types plugin/scripts/throughput-ab.ts --root /data/home/yale/work/quay --out /data/home/yale/work/quay/.quay/throughput-ab.json` ⇒ **exit 0**，`throughput-ab: evaluated baseline=1.611111 candidateLanded=450 candidate=1.1452094240196842 ciLow=-0.7821525306099395 …`
+- 最终载体：`generatedAt="2026-12-29T01:57:02.003Z"`、`readAt="2026-12-29T01:56:28.429Z"`、`root="/data/home/yale/work/quay"`、`producerBinding={producerSha:"0b9d0143…", producerRoot:"/data/home/yale/work/quay", reason:null}`、`evaluated=true`。
+
+最终（AC1 判据）：`node --experimental-strip-types packages/quay/bin/quay.ts goal gate AC-982 --root /data/home/yale/work/quay` ⇒ **exit 0**，verdict `pass`，reason `acceptance passed (exit 0)`，timestamp `2026-12-29T01:59:57.921Z`，payload.evaluationRoot `/data/home/yale/work/quay`，payload.durationMs `7971.07`。
+
+四条判据 per-arm exit code，**matched 臂**在 eval root（`cwd=/data/home/yale/work/quay`，载体 = canonical）：
+
+| 判据 | matched 臂 exit | 首行 stderr |
+|---|---|---|
+| AC-968 | **1** | `improvement CI lower bound not > 0: {"evaluated":true,…}` |
+| AC-973 | **1** | `guardrails not satisfied: firstLandingRate: dropped 3.55pp > 2pp` |
+| AC-974 | **1** | `point estimate below the exit condition: -28.92% < +10% (bootstrap ciLow>0 alone is not the exit condition)` |
+| AC-975 | **1** | `complexity matching not established: matched changedLines/0-50: candidate 0.1171 landed/h vs baseline 0.2778 landed/h => ratio 0.421 < 1 …` |
+
+四条全为 exit 1（**判了、不达标**），不是 exit 3（**没判**）—— 这正是 AC-982 matched 臂要的形态；stale 臂见 AC2。同一 carrier 的 stale 臂在 AC-982 harness 下四条各 exit 3，gate 因此 exit 0。
+
+### AC2 负控（stale 臂，sha=40 个 0）
+
+载体 = canonical 拷进 `mkdtemp`，`producerBinding.producerSha="000…0"`（40 位），root/producerRoot 不变。逐条 `bash -c "<criterion 原文>"`：
+
+| 判据 | exit | 首行 stderr |
+|---|---|---|
+| AC-968 | **3** | `carrier not evaluated — produced by plugin/scripts/throughput-ab.ts@000000000000 but the producer on disk is 0b9d01435803 -> re-measure before judging this carrier` |
+| AC-973 | **3** | 同上（逐字） |
+| AC-974 | **3** | 同上（逐字） |
+| AC-975 | **3** | 同上（逐字） |
+
+⇒ 守卫仍在：sha 一旦不匹配，四条都以同一个具名理由拒绝评判（exit 3），不是 pass、也不是 fail。
+
+### AC3 复发臂（本次事故形态）
+
+载体 = canonical，只把 `root` 改成 linked worktree 路径、`producerSha` 保持主检出真实 sha `0b9d0143…`；`producerRoot` 仍为 `/data/home/yale/work/quay`。
+
+| 判据 | exit | 首行 stderr |
+|---|---|---|
+| AC-968 | **3** | `carrier not evaluated — branch-scoped carrier root: this carrier declares root="/home/yale/work/quay-worktrees/gap-goal918-producer-binding-root-divergence" which is a LINKED WORKTREE (git-dir "/data/home/yale/work/quay/.git/worktrees/gap-goal918-producer-binding-root-divergence" != git-common-dir "/data/home/yale/work/quay/.git"), i.e. a branch-scoped reading, not a workspace measurement -> re-measure at the workspace root before judging this carrier` |
+| AC-973 | **3** | 同上（逐字，root 同值） |
+| AC-974 | **3** | 同上 |
+| AC-975 | **3** | 同上 |
+
+- 理由可区分性：新词表**不含** `produced by plugin/scripts/throughput-ab.ts@`（stale 支的句子），也不含 `carrier not evaluated — producer binding unreadable`（不可读支）；它是第三条具名取值 `branch-scoped carrier root`（硬规则 3b：既不与「合格」同形，也不与「stale producer」同形）。
+- 同一形态换成事故 worktree（`root=/home/yale/work/quay-worktrees/gap-goal-outcome-not-achieved-disposition-budget`、`producerSha=c09d75f0480a…` = 该 worktree 自己的真实 blob，`git-dir …/.git/worktrees/gap-goal-outcome-…` ≠ `git-common-dir /data/home/yale/work/quay/.git`）：
+  - **修复前**的四条判据（eval root 现存的旧文本）⇒ AC-968/973/974/975 各 **exit 1** —— 一份分支作用域读数被当成了工作区测量（这就是洞）。
+  - **修复后**的四条判据 ⇒ 各 **exit 3**，首行 stderr 为上面那句 `branch-scoped carrier root: …`。同一夹具、同一载体，红色臂在修复前后由 1 变成 3 —— 这条臂确实在判，不是摆设。
+
+### AC4 声明的根
+
+- `jq -r '.producerBinding.producerRoot' /data/home/yale/work/quay/.quay/throughput-ab.json` ⇒ `/data/home/yale/work/quay`（绝对路径，逐字等于 M2 用的 `--root`）。
+- `node --test --test-reporter=tap --test-name-pattern 'producerRoot' plugin/test/throughput-ab.test.mjs` ⇒ `1..2 / # pass 2 / # fail 0`（两条：`producerRoot records the ABSOLUTE root producerSha was read at`（含「传相对 root，必须记绝对树」的控制臂）+ `the four measurement criteria carry the identical declared-producerRoot guard`）。
+
+### AC5 不回归
+
+- `node --test plugin/test/throughput-ab.test.mjs` ⇒ `1..73 / # pass 73 / # fail 0`（原有 71 条含 `judgeCarrierWrite` 两支、`producerBinding` 存在性/40-hex/`rule` 非空、fixture 与真 artifact 的各臂；新增 2 条）。
+- `git diff develop -- plugin/scripts/throughput-ab.ts | grep judgeCarrierWrite` ⇒ 空（写侧未动，未重做 `root≠目的地` 判据）。
+- `git diff develop --stat -- 'goals/AC-982*'` ⇒ 空（AC-982 判据文本未改）。
+
+### DoD 补充读数
+
+- **同源内联**：四条 criterion 的守卫块逐字相同；新测试 `the four measurement criteria carry the identical declared-producerRoot guard` 用 `yaml` 解析四条记录（与 goal store 同一个序列化器）抽出守卫块并两两比对，同时要求块内含 `pb.producerRoot` / `branch-scoped carrier root` / `LINKED WORKTREE` / `produced by plugin/scripts/throughput-ab.ts@` —— 任一条丢新臂、丢守卫或只改三条，这条测试就红。
+- **与写侧邻任务不重复**：`gap-goal918-canonical-carrier-install-guard` 此刻仍是 `ready`，没有做过 canonical 重测 ⇒ 本任务的 M1/M2 是这次重测的记录（不是重做它的判据）。本任务未改 `judgeCarrierWrite`、未改 AC-977 判据文本。
+- **恢复 ≠ 修复**：M1/M2 只让载体**当下**自洽（`root == producerRoot == eval root`，`producerSha` == 主检出 blob）。下一次「在 worktree 里产出 → 装进 canonical 路径」仍会产生同一形状的载体；承担它的是步骤 3 的具名拒绝（AC3 的实跑读数：同样一份 carrier 在修前 exit 1、修后 exit 3），**不是**这次重测。另：M2 之后本任务一落到 develop，主检出的 producer blob 就会变，canonical 载体的 `producerSha` 随之变旧 —— 这是「恢复」的一次性本质，refresh routine 会按 `producerIdentityForcesRemeasure` 重测；而 AC-982 的 matched 臂那时仍绿，因为它按 `producerRoot`（= eval root）解析，不再看载体躺在哪。
+- **ADR-007 暗轴**：L_D/L_G 该轴仍暗,理由: 本任务只改四条判据的内联守卫文本与 `producerBinding` 的一个声明字段（无新增模块依赖、无拆分/合并任何 god-package），本轮未运行 archguard 读数，L_D/L_G 无本任务读数。
