@@ -1,7 +1,7 @@
 ---
 id: gap-claim-settlement-recovery-canonical-ref-write-failed
 title: "`AC-1038/b` 恢复臂红：`canonical ref write failed definitively at <sha>`"
-status: ready
+status: done
 labels:
   - gap
 parent: null
