@@ -101,6 +101,17 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 
 **载体自己先咬到的一件事（负控制可复现）**：第一版只给 `release` 接了诊断、reclaim 的 `cas-contended` 出口引用了同一状态变量，但该变量只在 `releaseMain` 里声明 ⇒ reclaim 的失败路径是未声明变量赋值，实测 `ReferenceError: lastWriteFailure is not defined`（`claim-task.ts:1739`）。这类分支**平时不被任何臂走到**（成功路径不触发，绿着的 verify-run 也就看不见）。补上声明后绿；负控制：把该修复 stash 掉重跑同一条断言，逐字复现该 ReferenceError ⇒ 新臂咬得住，不是空转。
 
+### 融合红（非本任务实现引入，但确实落在本任务 delta 上）：`supersede-mirror-carrier` 臂② 的 `active` 字面量
+
+前一轮 exited-not-landed 的 suite 红**不是**上面这条 Finding 的实现引入的，也**不是**环境噪声（已在 worktree 单文件复跑，逐次复现）：
+
+- 红臂：`plugin/test/supersede-mirror-carrier.test.mjs:121`，`AssertionError [ERR_ASSERTION]: the mutation must actually change the status line (else this arm would be a no-op)`；`actual` 与 `expected` 逐字相同。
+- 成因（读原文即可判定，无需推断）：该臂用 `before.replace(/^status:[ ]*active[ \t]*$/m, \`status: ${planted}\`)` 把 AC-1098 的 status 改成非 gated 值。而 develop 上 goal-driver 已把 AC-1098 翻到 `achieved`（`c28e4fa2e goals: AC-1098 status active→achieved by cli:1310240`）⇒ 正则匹配不到任何行 ⇒ 变异成了 no-op。
+- **为什么红在本分支、不红在基线**：该测试文件随 `goal/GOAL-926` 合入本分支（`2dcfa9c49` / `a093ca2a6`，两个提交都在 goal 线、都不在 develop），而 `goal/GOAL-926` 上 AC-1098 仍是 `status: active`；本分支同时带着 develop 的 `achieved` ⇒ **两个各自正确的半边合起来才红**。所以 baseline A/B 报 `added=` 是对的：它确实只在本分支的合并结果上红。
+- 这是**潜在雷**、不是本任务造成：goal 线一旦再合一次 develop 就会同样红，届时与本任务无关。
+- 处置：把「被替换的值」改成**从记录里读出**（`/^status:[ \t]*(\S+)[ \t]*$/m`），并显式断言它当前是个 **gated** 值（否则这臂根本无法把记录移出人口 —— arm ① 会先红）。臂的目的（planted ⇒ not-carried ⇒ 点名 id 与状态）与它自带的 no-op 自咬断言**都保留**，只去掉对某个具体状态字面量的依赖。
+- **负控制**：修前那条 `the mutation must actually change the status line` 断言**就是**这条臂的负控制 —— 它逐字咬到了 no-op（红的是断言而不是臂本身空转）。修后 `node --test plugin/test/supersede-mirror-carrier.test.mjs` ⇒ `ℹ tests 5 / ℹ pass 5 / ℹ fail 0`。
+
 ## AC
 
 - [x] AC1 **取假读数**：把该 ref 写入失败的真实 `git` stderr（截断到合理长度）与退出码带进断言消息。改前读数：消息中不含 `stderr=` / `exit=` ⇒ 改后必须含；贴出改前/改后两条消息原文。→ 见「AC1」：改前 `stderr=`/`exit=` 各 0 次；改后 `stage=hash-object exit=128 … stderr="fatal: shim-injected object store failure"`（stderr 取第一条非空行、截断 300 字符）。
@@ -113,8 +124,9 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 - [x] AC2 的判据、命令、读数与「若为假则不同」的对照贴入任务体 → 见「AC2」判别命令 1/2、四条结论与各自对照。
 - [x] `node --test plugin/test/claim-settlement-recovery.test.mjs` 全绿（`# fail 0`）→ 实测 `ℹ tests 8 / ℹ pass 8 / ℹ fail 0`（含新增 `AC-1038/h`）。
 - [x] 该文件自带的注入臂仍能把它驱动成红：至少贴 `QUAY_AC1038_ARMS` 中一条（如 `settle-wrong-identity` 或 `late-unqualified`）的 exit 与失败行，证明绿不是空转 → `QUAY_AC1038_ARMS=settle-wrong-identity` ⇒ `exit=1`，`AssertionError: AC-1038/c the replacement claim must survive a stale recovery: the canonical entry changed` / `AC-1038/d a delayed settlement must not touch the newer claim: the canonical entry changed` / `AC-1038/e a late settlement removed a newer generation: the replacement marker oid changed`（3 red）；`QUAY_AC1038_ARMS=late-unqualified` ⇒ `exit=1`，同三条臂红（`… the marker oid changed`）；`QUAY_AC1038_ARMS=replay-double` ⇒ `exit=1`，`AC-1038/b crash replay applied the terminal effect twice: …`（1 red）。默认（无注入）⇒ 8/8 绿。
+- [x] 融合红（`supersede-mirror-carrier` 臂②）已修并留负控制 → 见「融合红」：单文件修前 `fail 1`（咬在 no-op 自咬断言）、修后 `tests 5 / pass 5 / fail 0`。
 
-该轴仍暗,理由:本次改动只在单文件 `plugin/scripts/claim-task.ts` 内新增失败诊断取值与消息字段（外加其载体的测试臂），未新增模块间依赖；未运行 archguard，故没有真实 L_D/L_G 读数。
+该轴仍暗,理由:本次改动只在单文件 `plugin/scripts/claim-task.ts` 内新增失败诊断取值与消息字段（外加其载体的测试臂与一个测试字面量硬化），未新增模块间依赖；未运行 archguard，故没有真实 L_D/L_G 读数。
 
 ## Touches
 
@@ -123,6 +135,7 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 - `plugin/scripts/claim-task.ts`
 - `plugin/scripts/claim-task.sh`
 - `plugin/scripts/release-task.sh`
+- `plugin/test/supersede-mirror-carrier.test.mjs`
 
 ## Blocker
 
@@ -131,3 +144,4 @@ ambiguous        <- real fork EAGAIN, receive-pack (same host condition, push si
 - 未落地原因：step=suite: AssertionError [ERR_ASSERTION]: the mutation must actually change the status line (else this arm would be a no-op) [baseline A/B: HARD RED (task-introduced-red) — the task's red set is NOT a subset of the goal/GOAL-926 baseline red set: added=plugin/test/supersede-mirror-carrier.test.mjs,plugin/test/supersede-mirror-carrier.test.mjs changed=-]
 - run_id：wk-prod-anchor
 - session_id：6dd40cf6-14f7-4746-8388-bc0fa872b733
+- 已处置 → 见「融合红」小节：该红与上面 Finding 的实现无关，是 `active` 字面量与 develop 的 `achieved` 状态融合所致；已在 `plugin/test/supersede-mirror-carrier.test.mjs` 修掉并留负控制。
