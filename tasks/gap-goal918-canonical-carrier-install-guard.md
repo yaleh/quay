@@ -2,7 +2,7 @@
 id: gap-goal918-canonical-carrier-install-guard
 title: GOAL-918 AC-977 载体安装闸：任务 worktree 写出的载体（blob 只存在于在飞分支）覆盖了 canonical 载体 ⇒
   写入路径必须拒绝 root≠目的工作区
-status: todo
+status: ready
 labels:
   - gap
   - defect
