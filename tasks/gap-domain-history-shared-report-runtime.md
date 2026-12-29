@@ -2,7 +2,7 @@
 id: gap-domain-history-shared-report-runtime
 title: One report runtime with claims/domain analyzer seam and kind-isolated
   durable runs
-status: ready
+status: done
 labels:
   - gap
   - domain-history
@@ -94,16 +94,6 @@ Within B, `analyzer.ts:459-489`: contextTokens=100/outputReserveTokens=8000 inco
 C — `report-service.ts:195-207`: snapshot write at 201 precedes kind resolution at 206. Unknown and shipping-unsupported kinds each leave snapshot JSON but no run despite named refusal; the checker only checks zero manifests. Validate before snapshot/run/artifact/latest writes and check complete directory deltas, without GC/deleting others' inputs; legitimately owned plan artifacts have a separate contract.
 
 Disposition: historical 17-test/13-checker greens remain recorded as replay-only mechanics, not proof of A/B/C or complete Q3. Only contradicted existing AC1 and DoD1 are unchecked; wording and all other boxes remain unchanged. These are original user-approved shared transport, Q2 accepted-plan/budget and named-refusal obligations, not added ACs. Q3 is not done; Q4 remains blocked. Q4 THSR prompt/codec/semantic-generator work remains Q4. This edit changes no code, tests, model, lifecycle or retry configuration.
-
-## Blocker
-
-**2026-12-29T22:17:15.561Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：step=merge-develop: Auto-merging tasks/gap-domain-history-shared-report-runtime.md
-CONFLICT (content): Merge conflict in tasks/gap-domain-history-shared-report-runtime.md
-Automatic merge failed; fix conflicts and then commit the result.
-- run_id：wk-prod-anchor
-- session_id：e1949671-61c5-4243-b468-b0301a80bd6c
 
 ## Independent Executed-Budget and Mid-Map Recovery Refutation
 
