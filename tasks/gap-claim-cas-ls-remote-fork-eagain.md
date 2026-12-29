@@ -2,7 +2,7 @@
 id: gap-claim-cas-ls-remote-fork-eagain
 title: "claim CAS 臂在宿主 fork 争用下红：`ls-remote of the test remote must succeed:
   cannot fork()`"
-status: todo
+status: ready
 labels:
   - gap
 parent: null
