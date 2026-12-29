@@ -197,10 +197,8 @@ AC2 判定既不是仓库态敏感缺陷、也不是装配实现缺陷 ⇒ 处�
 
 ## Blocker
 
-**2026-12-29T11:54:51.615Z — worker 未落地（exited-not-landed）**
+**2026-12-29T12:06:03.069Z — worker 未落地（exited-not-landed）**
 
-- 未落地原因：step=ff: fan-in-ff-merge: inert base advance RECOVERED — 49eb7e8872ea2ee86ba36253eb9c6c323fdb7f29 advanced over a6e358cabf02ea2be156d85671e9311faceaf22f with 5 inert path(s); merged into the verified candidate f8f00a5f7b86d0dab576ac249ff0d6112d781cf1 inside the lock ⇒ landing 5d07f8dfc09dae4fbef10494fb2c4b034d06c173 (code tree unchanged, advance preserved)
-fan-in-ff-merge: FF FAILED — ! [rejected]            5d07f8dfc09dae4fbef10494fb2c4b034d06c173 -> develop (stale info); not a fast-forward. Retry record written (attempt 1). Return to 无锁段 step 1 (merge develop again — 必须 merge 不得 rebase, AC75), re-judge the delta (step 2) and re-run.
-fan-in-ff-merge: measure ff_only_locked=false
+- 未落地原因：step=merge-develop: fatal: update_ref failed for ref 'ORIG_HEAD': cannot lock ref 'ORIG_HEAD': Unable to create '/data/home/yale/work/quay/.git/worktrees/gap-codebuddy-package-assemble-fails-verify-divergent-mcp/ORIG_HEAD.lock': Disk quota exceeded
 - run_id：wk-prod-anchor
-- session_id：89a879ed-f9b9-493e-80cf-88a3ca411379
+- session_id：adb24fd9-9bc7-4076-b218-8755c944153e
