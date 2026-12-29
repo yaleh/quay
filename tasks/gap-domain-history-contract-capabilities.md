@@ -1,7 +1,7 @@
 ---
 id: gap-domain-history-contract-capabilities
 title: Domain-history versioned lossless domain contract and zero-model capabilities
-status: todo
+status: ready
 labels:
   - gap
   - domain-history
