@@ -410,6 +410,61 @@ export function resolveRoot(rootArg: string | undefined, defaultRoot: string = p
   return path.resolve(rootArg ?? defaultRoot);
 }
 
+// ── pathFlag ────────────────────────────────────────────────────────────────────────────────────────
+// Read an OPTIONAL path-valued flag out of RAW argv: `flagValue(argv, name)`, then `path.resolve`, and
+// `undefined` when the flag was not given. It is the path-valued sibling of flagValue, and the division
+// of labour with resolveRoot is the whole point:
+//   • a flag with a MEANINGFUL DEFAULT keeps reading `resolveRoot(flagValue(argv, "--root"))` — the
+//     default lives at the call site, visible in resolveRoot's own parameter;
+//   • a flag whose ABSENCE IS ITSELF THE ANSWER (the module's own fallback chain decides, e.g.
+//     `--pin-tmp`) reads `pathFlag(argv, "--pin-tmp")`, so "the caller named nothing" stays
+//     representable instead of being collapsed into a path some default invented.
+// ⛔ That is also why this is NOT "resolveRoot with a second parameter": folding the two would give
+// every call site the return type `string`, including the ones where no root means no run — the 硬规则
+// 3b shape, a forced value that reads exactly like a deliberate one.
+//
+// WHY THIS EXPORT EXISTS — an extraction, not a new idea. A `semantic-dedup-scan` pass
+// (.quay/routine-findings.jsonl, routine `semantic-dedup-scan`, runId
+// `semantic-dedup-scan-1798544557602`, finding `root-pintmproot-argv-dup`, concept_key
+// `semantic-dedup-scan|root-pintmproot-argv-dup`, verdict `real-duplication`, suggestedAction
+// `extract`) found `discovery-method-routine.ts` and `open-semantic-discovery-routine.ts` carrying
+// BYTE-IDENTICAL private argv IIFEs that matched `--root` and `--pin-tmp` BY INDEX. Both routines
+// ALREADY imported this module, so the shared home existed and the copies were pure maintainability
+// debt. The specific drift the finding names — one copy learns a new spelling and the other does not,
+// because each owns its own token match — is now structurally impossible: token ownership of both
+// flags is `flagValue`'s, once.
+//
+// RECORDED BEHAVIOUR DELTA (deliberate — it is the reading this module already retired): the old IIFEs
+// read `--pin-tmp ""` as ABSENT (the falsy `argv[i + 1]` form); pathFlag reads it as cwd, because
+// flagValue returns the passed `""` and `path.resolve("")` is cwd — exactly what resolveRoot documents
+// for `--root ""`. A flag-LOOKING token is likewise no longer a value: `--pin-tmp --json` read
+// `<cwd>/--json` before and reads `undefined` now. Both halves come from flagValue's documented
+// contract, and they hold for EVERY flag routed through it, `--root` included.
+//
+// ⛔ What this helper deliberately does NOT do:
+//   • It does NOT supply a default. Absence is `undefined`; a default belongs at the call site, and for
+//     a flag whose default is "the cwd" that call site is resolveRoot.
+//   • It does NOT accept the `--flag=value` spelling — same reason flagValue does not (the copies it
+//     replaces matched the exact token too, so gaining `=` here would move every caller's input
+//     language at once). Use parseArgs()'s spec-driven path where `=` must be supported.
+//   • It does NOT `path.resolve` a value it did not get: an absent flag is `undefined`, never cwd.
+//
+// 硬规则 5b sweep — after this extraction, `plugin/scripts/*.ts` still read a path flag BY INDEX in 16
+// files / 16 lines (comment-blanked via `codeOnlyText`, 硬规则 2). First three:
+// adr016-screen-use-check.ts:404, commit-message-verified-check.ts:202,
+// config-key-consumer-check.ts:370 (the two routines are no longer among them). RECORDED, NOT FOLDED:
+// those 16 are a DIFFERENT contract in each case (three emit a usage FAIL on a malformed form,
+// prod-data-audit answers `null`, repo-root-derivation-check keeps the caller's root when no value is
+// given). Folding them into pathFlag would silently rewrite each one's absent/malformed semantics. The
+// one genuinely foldable candidate — `quay-init-closure-assertion.ts:290`, whose
+// `args.includes("--root") ? args[args.indexOf("--root") + 1] : repoRoot()` is the same rule as
+// `resolveRoot(flagValue(...), repoRoot())` — is left for a later round, outside this task's Touches.
+// ⛔ If a later round rules any of those IS the same concept, this list is where that sweep starts.
+export function pathFlag(argv: readonly string[], name: string): string | undefined {
+  const value = flagValue(argv, name);
+  return value === undefined ? undefined : path.resolve(value);
+}
+
 // ── codedError ──────────────────────────────────────────────────────────────────────────────────────
 // The ONE `new Error(message)` + structured `.code` constructor. run-identity.ts and stage-receipt.ts
 // each carried a byte-identical private copy (`identityError` / `receiptError` — routine

@@ -157,9 +157,20 @@ export type ReleaseConfigResolution =
   | { state: "unreadable"; reason: string; configPath: string | null };
 
 /**
- * Judge ONE raw `release:` value (already YAML-parsed). THE single shape judge — the runtime reader,
- * `config-validate`, and the shipped `release-model-check.ts` meter all ask THIS question, so a
- * config that one accepts and another rejects is impossible by construction.
+ * Judge ONE raw `release:` value (already YAML-parsed). THE single SEMANTIC definition of the
+ * `release:` shape: the runtime reader and `config-validate` ask THIS function.
+ *
+ * ⛔ MIRROR — the shipped meter (`plugin/scripts/release-model-check.ts::parseReleaseConfig`) must
+ * be able to run from the plugin alone and so cannot import this module; it carries a TEXTUAL TWIN
+ * of the body below (comments/whitespace aside). That copy is NOT "impossible to disagree by
+ * construction" (the claim this doc used to make, which was false — routine `semantic-dedup-scan`
+ * finding `parse-release-config-twin`, runId `semantic-dedup-scan-1798544557602`, found 121
+ * normalized chars of drift between the two bodies): the agreement is a MECHANICALLY PINNED
+ * INVARIANT, owned by
+ * `plugin/test/release-model-check.test.mjs` — ① comment-masked, whitespace-normalized body identity,
+ * ② agreement over a generated cross-product corpus, ③ `RELEASE_CONFIG_DEFAULTS` /
+ * `RELEASE_ADVANCE_VALUES` identity. Edit one home without the other and that pin goes red; if the
+ * two ever genuinely must diverge, update the pin consciously instead of letting them drift.
  *
  * This judges a PRESENT value only: absence (`undefined`) is the caller's decision (carriers treat
  * it as the historical default, the meter as `not-configured`), while a present-but-empty key
