@@ -51,14 +51,88 @@
 #
 # Usage:
 #   bash plugin/scripts/refresh-worktree-quay.sh <worktree> [--root <main-repo>] [--dry-run]
+#   bash plugin/scripts/refresh-worktree-quay.sh --quota-reflink-check [--probe-dir <dir>]
 #
 # Exit codes: 0 = refreshed (or no-op); 2 = usage/env error; 3 = snapshot exceeds
 # REFRESH_SNAPSHOT_MAX_BYTES (the copy already happened; the caller should surface it, not ignore it).
+# --quota-reflink-check: 0 = the 口径 HOLDS (reflink charged full, hardlink ≈0); 4 = NOT-EVALUATED
+# (no quota / no reflink support — a DISTINCT value, never the passing shape, 硬规则 3b);
+# 5 = a half FAILED (the 口径 this script reports savings in does not hold on this host).
+
+# ── SAVINGS 口径 self-check (AC6) ───────────────────────────────────────────────────────────────
+# The whole point of this task's numbers is that they are SAVINGS, and a saving is a quota reading:
+#   · `du -sb`              = an UPPER BOUND on what a snapshot holds (apparent bytes).
+#   · `quota -v` blocks     = the DIRECT quantity (1K blocks the kernel charges this uid).
+#   · reflink               = shares EXTENTS; the XFS user quota charges it IN FULL. So a reflink
+#                             copy is NOT free and `cp --reflink=auto` proves nothing.
+#   · hardlink / not copying= the ONLY zero-cost outcomes.
+# This mode is the 64 MiB controlled experiment that keeps the claim falsifiable instead of a slogan:
+# write 64 MiB, reflink it, hardlink it, and read the quota delta at every step. ⛔ The probe MUST be
+# on the SAME FILESYSTEM as the quota'd mount — on this host `/tmp` is the un-quota'd ext4 root, so a
+# probe there reads a delta of 0 for every arm and the experiment would be vacuous (硬规则 4 推论二).
+_quota_blocks_kib() {
+  command -v quota >/dev/null 2>&1 || return 1
+  quota -v 2>/dev/null | awk 'NF>=3 && $1 ~ /^\/dev\// && $2 ~ /^[0-9]+$/ { print $2; exit }'
+}
+_quota_reflink_check() {
+  local probe_dir="${1:-}" q0 q1 q2 q3 write_d reflink_d hard_d
+  command -v du >/dev/null 2>&1 || { echo "quota-reflink-check: NOT-EVALUATED — du missing" >&2; return 4; }
+  command -v dd >/dev/null 2>&1 || { echo "quota-reflink-check: NOT-EVALUATED — dd missing" >&2; return 4; }
+  command -v quota >/dev/null 2>&1 || { echo "quota-reflink-check: NOT-EVALUATED — quota(1) missing (no user quota on this host)" >&2; return 4; }
+  q0="$(_quota_blocks_kib)" || { echo "quota-reflink-check: NOT-EVALUATED — quota -v names no quota'd filesystem" >&2; return 4; }
+  [ -n "${q0}" ] || { echo "quota-reflink-check: NOT-EVALUATED — quota -v names no quota'd filesystem" >&2; return 4; }
+  [ -n "${probe_dir}" ] || probe_dir="$(pwd -P)"
+  [ -d "${probe_dir}" ] || { echo "quota-reflink-check: NOT-EVALUATED — probe dir not found: ${probe_dir}" >&2; return 4; }
+  _probe="$(mktemp -d "${probe_dir%/}/quota-reflink-probe-XXXXXXXX")" || { echo "quota-reflink-check: NOT-EVALUATED — cannot create a probe dir" >&2; return 4; }
+  trap 'rm -rf "${_probe:-}"' EXIT
+  dd if=/dev/zero of="${_probe}/src.bin" bs=1M count=64 conv=fsync status=none 2>/dev/null \
+    || { echo "quota-reflink-check: NOT-EVALUATED — cannot write the 64 MiB probe" >&2; return 4; }
+  q1="$(_quota_blocks_kib)"
+  # If the probe's filesystem carries no quota, every delta reads 0 ⇒ NOT-EVALUATED, not "hardlink ok".
+  write_d=$(( ${q1:-0} - ${q0:-0} ))
+  if [ "${write_d}" -lt 65536 ]; then
+    echo "quota-reflink-check: NOT-EVALUATED — writing 64 MiB moved the quota by only ${write_d} KiB; this probe is NOT on the quota'd filesystem, so no arm below would mean anything" >&2
+    return 4
+  fi
+  if ! cp --reflink=always "${_probe}/src.bin" "${_probe}/reflink.bin" 2>/dev/null; then
+    echo "quota-reflink-check: NOT-EVALUATED — this filesystem cannot reflink (cp --reflink=always failed)" >&2
+    return 4
+  fi
+  q2="$(_quota_blocks_kib)"
+  reflink_d=$(( ${q2:-0} - ${q1:-0} ))
+  # The hardlink arm is read BEFORE the reflink copy is removed — removing it frees the (fully
+  # charged) 64 MiB and would masquerade as a hardlink "cost" of −65,536 KiB.
+  ln "${_probe}/src.bin" "${_probe}/hard.bin" || { echo "quota-reflink-check: NOT-EVALUATED — hardlink failed" >&2; return 4; }
+  q3="$(_quota_blocks_kib)"
+  hard_d=$(( ${q3:-0} - ${q2:-0} ))
+  echo "quota-reflink-check: 64 MiB probe on $(cd "${probe_dir}" && pwd -P) — write=${write_d} KiB · reflink=${reflink_d} KiB · hardlink=${hard_d} KiB" >&2
+  if [ "${reflink_d}" -lt 58982 ] || [ "${hard_d}" -gt 4096 ] || [ "${hard_d}" -lt -4096 ]; then
+    echo "quota-reflink-check: 口径 FAILED — expected reflink≈+65,536 KiB (charged FULL) and hardlink≈0; reflink=${reflink_d} hardlink=${hard_d}" >&2
+    return 5
+  fi
+  echo "quota-reflink-check: 口径 HOLDS — reflink=${reflink_d} KiB (full ⇒ quota charges reflinks in full) · hardlink=${hard_d} KiB (≈0) ⇒ report savings in quota blocks, never in du/reflink" >&2
+  return 0
+}
+
+if [ "${1:-}" = "--quota-reflink-check" ]; then
+  shift
+  _qc_probe=""
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --probe-dir) _qc_probe="${2:-}"; shift 2 ;;
+      *) echo "refresh-worktree-quay: unexpected arg for --quota-reflink-check: $1" >&2; exit 2 ;;
+    esac
+  done
+  _quota_reflink_check "${_qc_probe}"
+  exit $?
+fi
 
 if [ "${1:-}" = "--help" ] || [ "${1:-}" = "-h" ]; then
   echo "refresh-worktree-quay.sh — snapshot the main checkout's .quay/ (config/gates/runtime carriers) into a linked worktree so the full suite running there reads the same data as a main run"
   echo "usage: bash plugin/scripts/refresh-worktree-quay.sh <worktree> [--root <main-repo>] [--dry-run]"
+  echo "       bash plugin/scripts/refresh-worktree-quay.sh --quota-reflink-check [--probe-dir <dir>]"
   echo "exit: 0 refreshed/no-op; 2 usage/env error; 3 snapshot over REFRESH_SNAPSHOT_MAX_BYTES (base: NOT-EVALUATED)"
+  echo "exit (--quota-reflink-check): 0 口径 holds (reflink charged full, hardlink≈0); 4 NOT-EVALUATED; 5 口径 FAILED"
   exit 0
 fi
 
@@ -93,6 +167,24 @@ REFRESH_SNAPSHOT_EXCLUDE=(
   # ruled that live-window readings are accepted (`.quay/config.yml:556-564`). NOT `!`-prefixed ⇒ it is
   # also PRUNED from worktree snapshots made before this policy (second semantics below).
   "archive/**"
+  # ── `reports/**` 的 report/run-store 载体（commit 8047248d2, 2026-12-23 引入）───────────────
+  # WHY (gap-refresh-snapshot-reports-carrier-over-bound-swallowed): `reports/` 是【在排除声明之后】
+  # 新增的载体类，按本声明的语义「新载体自动进快照」，它一出现就进了每一个 worktree 快照 —— 生产实测
+  # worktree `.quay` 4587 / 9035 / 4810 MiB = 512 MiB 上限的 9–17 倍，其中 `reports/runs` +
+  # `reports/snapshots` 的 worktree 独有 inode 占 **4.47 GiB**。它不是 worktree 自产的（census：
+  # worktree 中主仓不存在的 runs/snapshots 路径 = 0），是一次纯冗余复制。
+  # `runs/**` + `snapshots/**` 是 append-only 的【每次 run 的历史】，与上面的 `*-round.jsonl` /
+  # `archive/**` 同类：快照要的是当前状态，不是历史 ⇒ 非 `!`（不复制 **且** 从存量 worktree prune）。
+  "reports/runs/**"
+  "reports/snapshots/**"
+  # `reports/model-shards/**` 是 CACHE 类，不是历史：不复制（worktree 不该拿主仓的 resume cache），
+  # 但各自副本保留（`!`）—— 删掉正在写的分片会把一次进行中的 run 打断。代价明确记录：worktree
+  # 拿不到主仓分片，续跑要重算。
+  "!reports/model-shards/**"
+  # ⛔ `reports/latest.json` 与 `reports/previews/**` 有意【不写进】本清单：它们是【当前状态】载体，
+  # 被**按位置**读 —— `plugin/scripts/report-refresh-routine.ts` 的 `LATEST_POINTER_REL` =
+  # `.quay/reports/latest.json`，AC-1008 读 `.quay/reports/previews/<revisionId>.json`。把清单写成
+  # `reports/**` 会把它们一起掐掉（`plugin/test/refresh-worktree-quay.test.mjs` 的 AC2r 反例臂钉死）。
   # 活着的 `git worktree`（`worker-fan-in.ts` 的 goal→develop 并入父根 `<root>/.quay/goal-merge-worktrees`）：
   # 复制进来的是【一次进行中的并入】的碎片，prune 掉也只是删掉目标里的陈旧副本（原树在源侧）。与
   # `packages/quay/src/goal-preview.ts` 的 `PREVIEW_SNAPSHOT_SKIP_DIRS` 同名同理。
@@ -113,6 +205,13 @@ REFRESH_SNAPSHOT_EXCLUDE=(
 
 # Upper bound on the snapshot size (bytes). Measured with `du -sb` over `<worktree>/.quay` (the
 # cache class excluded — it is the worktree's own). Over ⇒ exit 3. Unmeasurable ⇒ NOT-EVALUATED.
+# ── 口径（⛔ 后人别再误算 —— AC6）─────────────────────────────────────────────────────────────
+#   · 体积门 = `du -sb` = **上界**（它问的是「这份快照有多大」，允许假大，不允许假小）。
+#   · 节省 = `quota -v` 的 **blocks** = **直接量**（内核记账，与 `du` 的 apparent/allocated 都不是
+#     同一个量）。⛔ 报节省必须用它，并扣除同期被 reaper 删掉的 worktree。
+#   · ⛔ **不得用 reflink 折扣报节省**：本机 XFS 用户配额对 reflink 副本**按满额计费**（受控实验：
+#     200 MiB reflink +204,800 KiB / hardlink +0）。reflink 只省 extent，不省配额；
+#     `cp --reflink=auto` 因此既不是「免费复制」也不是「直接量」的证据。
 REFRESH_SNAPSHOT_MAX_BYTES=$((512 * 1024 * 1024))
 # <<< REFRESH_SNAPSHOT_POLICY
 
@@ -151,6 +250,20 @@ _snapshot_policy_matches() {
     # top-level walk) — without it `node-compile-cache/**` failed to match `node-compile-cache` and
     # the worktree's own 700M cache was counted as snapshot bytes (caught by AC1b).
     case "${rel}/" in ${glob}) return 0 ;; esac
+  done
+  return 1
+}
+
+# $1 = repo-relative DIRECTORY path: does any declared glob live BELOW it? The size measure needs this
+# to know when it must descend instead of taking a directory's `du -sb` as one lump: `reports/**` holds
+# a CACHE-class child (`!reports/model-shards/**`) that is the worktree's own and must NOT be counted.
+# A top-level `du` of `reports` would fold the worktree's own model-shards into the snapshot reading —
+# the exact accounting error the `!` class exists to prevent.
+_snapshot_policy_has_descendant() {
+  local rel="${1#.quay/}" raw glob
+  for raw in "${REFRESH_SNAPSHOT_EXCLUDE[@]}"; do
+    glob="${raw#!}"
+    case "${glob}" in "${rel%/}"/*) return 0 ;; esac
   done
   return 1
 }
@@ -260,25 +373,47 @@ done < <(git -C "${root}" -c core.quotepath=false ls-files --others --ignored --
 echo "refresh-worktree-quay: copied ${copied} file(s) (${skipped} excluded by snapshot policy, ${pruned} stale pruned) from ${root}/.quay into ${worktree}/.quay" >&2
 
 # ── Snapshot size bound (three-state: within / over / NOT-EVALUATED) ─────────────────────────
-# Sums the top-level entries of the worktree `.quay/`, skipping the cache class — the worktree's own
+# Sums the worktree `.quay/` tree, skipping anything the policy excludes — the worktree's own
 # NODE_COMPILE_CACHE is legitimately multi-GB after a suite run and is not part of "the snapshot".
-_snapshot_bytes=""
+# DESCENT: a directory is taken as ONE `du -sb` lump UNLESS the declaration places a glob below it
+# (`_snapshot_policy_has_descendant`) — `reports/` carries the cache-class `reports/model-shards/**`,
+# so it must be split, or the worktree's OWN shards would be counted as snapshot bytes (硬规则 4c:
+# the quantity has to survive every intermediate layer it passes through).
+# 口径钉死（AC6 / 硬规则 4 推论）：体积门用 `du -sb` = 上界；`quota -v` 的 blocks 才是直接量；
+# ⛔ 不得用 reflink 折扣报节省 —— 本机 XFS 用户配额对 reflink 副本按满额计费（受控实验：200 MiB
+# reflink +204,800 KiB / hardlink +0，见 plugin/test/refresh-worktree-quay.test.mjs 的 AC6 臂）。
+_snapshot_bytes=0
 _snapshot_measurable=1
-if command -v du >/dev/null 2>&1; then
-  _du_out="$(du -sb -- "${worktree}/.quay"/* "${worktree}/.quay"/.[!.]* 2>/dev/null)"
-  if [ -n "${_du_out}" ]; then
-    while IFS=$'\t' read -r _bytes _path; do
-      case "${_bytes}" in ''|*[!0-9]*) _snapshot_measurable=0; continue ;; esac
-      [ -n "${_path}" ] || continue
-      # Anything the policy excludes and that is STILL in the worktree is the cache class (the copy
-      # loop wrote none of the others and the prune pass deleted the stale ones) — it belongs to the
-      # worktree, not to the snapshot, so it is not counted.
-      if _snapshot_policy_matches "${_path#"${worktree}/"}" copy; then continue; fi
-      _snapshot_bytes=$(( ${_snapshot_bytes:-0} + _bytes ))
-    done <<< "${_du_out}"
-  else
-    _snapshot_measurable=0
+_snapshot_measure_depth=0
+_measure_dir() {
+  local _dir="$1" _du_out _bytes _path _rel
+  _du_out="$(du -sb -- "${_dir}"/* "${_dir}"/.[!.]* 2>/dev/null)"
+  if [ -z "${_du_out}" ]; then
+    # Empty output at the TOP level = `du` could not read the snapshot at all ⇒ NOT-EVALUATED (the
+    # historical three-state contract, pinned by AC4's `du` shim). An empty NESTED directory is just
+    # an empty directory (0 bytes), not a failed measurement.
+    [ "${_snapshot_measure_depth}" -gt 0 ] || _snapshot_measurable=0
+    return 0
   fi
+  _snapshot_measure_depth=$((_snapshot_measure_depth + 1))
+  while IFS=$'\t' read -r _bytes _path; do
+    case "${_bytes}" in ''|*[!0-9]*) _snapshot_measurable=0; continue ;; esac
+    [ -n "${_path}" ] || continue
+    _rel="${_path#"${worktree}/"}"
+    # Anything the policy excludes and that is STILL in the worktree is the cache class (the copy
+    # loop wrote none of the others and the prune pass deleted the stale ones) — it belongs to the
+    # worktree, not to the snapshot, so it is not counted.
+    if _snapshot_policy_matches "${_rel}" copy; then continue; fi
+    if [ -d "${_path}" ] && _snapshot_policy_has_descendant "${_rel}"; then
+      _measure_dir "${_path}"
+      continue
+    fi
+    _snapshot_bytes=$(( _snapshot_bytes + _bytes ))
+  done <<< "${_du_out}"
+  _snapshot_measure_depth=$((_snapshot_measure_depth - 1))
+}
+if command -v du >/dev/null 2>&1; then
+  _measure_dir "${worktree}/.quay"
 else
   _snapshot_measurable=0
 fi
