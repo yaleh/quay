@@ -648,7 +648,12 @@ test("AC-1075 — acInScopeIds keeps all three states distinguishable (in-scope 
   ]);
   const reading = acInScopeIds(ws.goalDir);
   assert.equal(reading.evaluated, true, "the directory was readable");
-  assert.deepEqual(reading.ids, ["AC-1", "AC-2001", "AC-2002"], "active AND achieved ACs of an ACTIVE goal are in scope (AC-1 is the base fixture's own achieved AC under the same ACTIVE GOAL-1); superseded/draft are not");
+  // ⚠️ UPDATED by tasks/gap-ac1075-in-scope-set-grows-after-filing: `AC-2004` (draft) is now IN
+  // scope. Until that task the expectation here was ["AC-1","AC-2001","AC-2002"] with "superseded/
+  // draft are not" — the write face now admits every `draft` AC by STATUS alone (the criterion's
+  // population is untouched; the write face may be WIDER than the criterion it enforces). `superseded`
+  // (AC-2003) remains the out-of-scope value, so the three-state distinction is still exercised.
+  assert.deepEqual(reading.ids, ["AC-1", "AC-2001", "AC-2002", "AC-2004"], "active AND achieved ACs of an ACTIVE goal are in scope (AC-1 is the base fixture's own achieved AC under the same ACTIVE GOAL-1), plus every `draft` AC by status alone (AC-2004); `superseded` (AC-2003) is not");
   assert.deepEqual(reading.unreadable, []);
 
   // GOAL file missing ⇒ that AC is OUT of scope (the criterion's own "not in the set"), ⛔ not "unreadable"
@@ -664,7 +669,7 @@ test("AC-1075 — acInScopeIds keeps all three states distinguishable (in-scope 
   fs.writeFileSync(path.join(ws.goalDir, "AC-broken1075-fixture.md"), "---\nstatus: achieved\n---\n");
   const withBroken = acInScopeIds(ws.goalDir);
   assert.deepEqual(withBroken.unreadable, ["AC-broken1075-fixture.md"], "the id-less carrier is enumerated, never silently folded out of scope");
-  assert.deepEqual(withBroken.ids, ["AC-1", "AC-2001", "AC-2002"], "the readable part of the set is still a real reading");
+  assert.deepEqual(withBroken.ids, ["AC-1", "AC-2001", "AC-2002", "AC-2004"], "the readable part of the set is still a real reading (AC-2004 = the draft arm's id)");
 
   // missing directory ⇒ evaluated:false — ⛔ NOT the same value as "zero in-scope ACs"
   const missing = acInScopeIds(path.join(ws.root, "no-goals-here"));
@@ -719,7 +724,14 @@ test("AC-1099-1 — a DRAFT AC superseding an ACHIEVED AC is in domain, and a ne
   assert.match(git(ws.root, "show", "HEAD:tasks/gap-draft-superseder.md"), /^goal_ac: AC-3001$/m, "…and the created commit carries it");
 });
 
-test("AC-1099-2 — the arm is NOT vacuous: a superseded / active / NON-EXISTENT target leaves the draft OUT of domain and derives nothing", () => {
+// ⚠️ REWRITTEN by tasks/gap-ac1075-in-scope-set-grows-after-filing. This case used to assert that a
+// `draft` whose `supersedes` names no `achieved` record stayed OUT of domain; AC-1075's DRAFT arm
+// (a `draft` AC is in scope by STATUS alone) SUBSUMES the superseder arm, so those three drafts are
+// now in domain and the superseder target no longer decides membership. The old expectation could not
+// survive the widening: it was an assertion about the READING this task deliberately widens, not an
+// independent property. What still discriminates is asserted instead — and the store-level
+// out-of-domain value moved to a TERMINAL status (`superseded`/`retired`), see AC-1075-draft-2 below.
+test("AC-1099-2 — the superseder arm is now a SUBSET of AC-1075's draft arm: every `draft` AC is in domain whatever its `supersedes` target", () => {
   const ws = makeWorkspaceWithAcs([]);
   writeAcCarrier(ws, { id: "AC-3012", status: "superseded" });
   writeAcCarrier(ws, { id: "AC-3013", status: "active" });
@@ -729,15 +741,18 @@ test("AC-1099-2 — the arm is NOT vacuous: a superseded / active / NON-EXISTENT
 
   const reading = acInScopeIds(ws.goalDir);
   for (const id of ["AC-3011", "AC-3014", "AC-3015"]) {
-    assert.equal(reading.ids.includes(id), false, `${id} supersedes no ACHIEVED record ⇒ stays at AC-1075's scope`);
+    assert.equal(reading.ids.includes(id), true, `${id} is a \`draft\` ⇒ in domain through AC-1075's draft arm (the target record no longer decides)`);
   }
+  // ⛔ The terminal statuses stay OUT: this is the arm that still takes the value false.
+  assert.equal(reading.ids.includes("AC-3012"), false, "a `superseded` AC is out of domain");
+  assert.equal(reading.ids.includes("AC-3013"), true, "a merely `active` AC under the ACTIVE GOAL-1 is in domain via AC-1075's first arm (⛔ not via the draft arm)");
   assert.deepEqual(reading.unreadable, [], "a superseded id with NO record is 'not in the set' — ⛔ never an unreadable carrier");
 
   for (const id of ["AC-3011", "AC-3014", "AC-3015"]) {
-    const taskId = `gap-out-of-domain-${id.slice(3)}`;
+    const taskId = `gap-draft-in-domain-${id.slice(3)}`;
     const written = ws.store.write(taskId, { title: `${id} x`, status: "needs-human" }, { create: true });
-    assert.ok(!written?.goal_ac, `${id} is out of domain ⇒ allow, no derivation`);
-    assert.doesNotMatch(fs.readFileSync(taskFile(ws, taskId), "utf8"), /^goal_ac:/m, `${id}: the bytes gain no field either`);
+    assert.equal(written?.goal_ac, id, `${id} is in domain ⇒ the write face derives it`);
+    assert.match(fs.readFileSync(taskFile(ws, taskId), "utf8"), new RegExp(`^goal_ac: ${id}$`, "m"), `${id}: the bytes carry the field`);
   }
 });
 
@@ -800,6 +815,82 @@ test("AC-1099-6 — a title naming TWO in-domain draft superseders is still REFU
     "two in-domain ACs ⇒ refuse, never guess — the rule the widening inherits unchanged",
   );
   assert.equal(fs.existsSync(taskFile(ws, "gap-two-drafts")), false, "a refusal writes nothing (zero-write property)");
+});
+
+// ── AC-1075 write face, THIRD arm: the in-scope set GROWS AFTER FILING (draft AC) ──────────────────
+// (tasks/gap-ac1075-in-scope-set-grows-after-filing). The defect this arm closes is a TIMING one, not
+// a missing clause: `goals/AC-1097-…` was created `status: draft`, the carrier naming it was filed
+// while it was still draft (so the creation-time judge correctly said "the title names no in-scope
+// goal AC"), and the AC only became `active` 1h46m LATER — through a GOAL-STORE write that never
+// reaches this write face. There is no second judgment, so the carrier keeps no link forever and the
+// criterion reports it as unowned. The fix therefore widens the READING the write face uses: a `draft`
+// AC is in the write face's population by STATUS ALONE (⛔ its `goal:` and that GOAL's `status` are
+// NOT consulted — `draft → active` is exactly the input that changes underneath us).
+// ⛔ The criterion itself is untouched: the write face is allowed to be WIDER than the criterion it
+// enforces (it writes a link; the criterion counts a population); the dangerous direction is the
+// reverse. Every case below goes through the REAL write path (`store.write()`), ⛔ the pure arm
+// proving "can derive" is not the same as "did derive" (硬规则 4 推论三).
+
+test("AC-1075-draft-1 — a `draft` AC is in domain whatever its GOAL says, and a needs-human carrier gets goal_ac in the BYTES and the committed blob", () => {
+  // Three GOAL shapes, one per the criterion's own silence about them: an ACTIVE goal, a `draft`
+  // goal, and a `goal:` naming a carrier that does not exist at all.
+  const shapes = [
+    { name: "active-goal", make: () => makeWorkspaceWithAcs([["AC-4001", "draft"]]) },
+    { name: "draft-goal", make: () => makeWorkspaceWithAcs([["AC-4002", "draft"]], { goalStatus: "draft" }) },
+    {
+      name: "no-goal-record",
+      make: () => {
+        const ws = makeWorkspaceWithAcs([]);
+        writeAcCarrier(ws, { id: "AC-4003", status: "draft", goal: "GOAL-404" });
+        return ws;
+      },
+    },
+  ];
+  for (const { name, make } of shapes) {
+    const acId = { "active-goal": "AC-4001", "draft-goal": "AC-4002", "no-goal-record": "AC-4003" }[name];
+    const ws = make();
+    assert.equal(
+      acInScopeIds(ws.goalDir).ids.includes(acId),
+      true,
+      `${name}: a \`draft\` AC is in domain by STATUS alone — the GOAL is not consulted`,
+    );
+    const taskId = `gap-draft-arm-${name}`;
+    const written = ws.store.write(taskId, { title: `${acId} 的裁定`, status: "needs-human" }, { create: true });
+    assert.equal(written?.goal_ac, acId, `${name}: the write face derives the one in-domain draft AC`);
+    // ⛔ the real assertion: the field is in the WRITTEN BYTES, not only in the return value…
+    assert.match(fs.readFileSync(taskFile(ws, taskId), "utf8"), new RegExp(`^goal_ac: ${acId}$`, "m"), `${name}: the bytes carry it`);
+    // …and in the blob the store committed.
+    assert.match(
+      git(ws.root, "show", `HEAD:tasks/${taskId}.md`),
+      new RegExp(`^goal_ac: ${acId}$`, "m"),
+      `${name}: the created commit carries it`,
+    );
+  }
+});
+
+test("AC-1075-draft-2 — the arm is NOT vacuous: a `superseded` / `retired` AC stays OUT of domain and derives nothing", () => {
+  const ws = makeWorkspaceWithAcs([
+    ["AC-4011", "superseded"],
+    ["AC-4012", "retired"],
+  ]);
+  const reading = acInScopeIds(ws.goalDir);
+  for (const id of ["AC-4011", "AC-4012"]) {
+    assert.equal(reading.ids.includes(id), false, `${id} is a terminal status ⇒ not in the write face's population`);
+    const taskId = `gap-terminal-${id.slice(3)}`;
+    const written = ws.store.write(taskId, { title: `${id} 的裁定`, status: "needs-human" }, { create: true });
+    assert.ok(!written?.goal_ac, `${id} is out of domain ⇒ allow, no derivation`);
+    assert.doesNotMatch(fs.readFileSync(taskFile(ws, taskId), "utf8"), /^goal_ac:/m, `${id}: the bytes gain no field either`);
+  }
+});
+
+test("AC-1075-draft-3 — a title naming an AC id with NO record derives nothing (the arm never invents a link)", () => {
+  const ws = makeWorkspaceWithAcs([]);
+  // `AC-9999` has no carrier anywhere; the achieved `AC-1` (base fixture) is in domain, so the title
+  // naming ONLY the missing id must stay allowed — an unknown id is "not in the set", not a derivation.
+  assert.equal(acInScopeIds(ws.goalDir).ids.includes("AC-9999"), false);
+  const written = ws.store.write("gap-unknown-ac", { title: "AC-9999 的裁定", status: "needs-human" }, { create: true });
+  assert.ok(!written?.goal_ac, "an id with no record carries no AC to derive ⇒ allow");
+  assert.doesNotMatch(fs.readFileSync(taskFile(ws, "gap-unknown-ac"), "utf8"), /^goal_ac:/m);
 });
 
 

@@ -2057,16 +2057,19 @@ export function createStore(tasksDir: string, opts?: { defaultStatus?: string })
       // reading say "no producer exists" while the work is queued or human-held. The first fix derived
       // the field on ONE producer's path (meta-driver autoDrive); this is the point every producer
       // (task_write / CLI / driver filing) passes.
-      //   SCOPE = AC-1099's in-domain population (the widest reading, which CONTAINS AC-1075's):
-      //   in-scope ACs are {active, achieved} ACs of an ACTIVE goal PLUS every `draft` AC whose
-      //   frontmatter `supersedes` names an ACHIEVED AC (the draft-superseder arm; it asks nothing of
-      //   the draft's own `goal:`), judged task statuses are {todo, ready, needs-human}, and a
-      //   `**PARKED**` body is NOT an exemption. AC-1001's narrower scope ({active} ACs, {todo, ready},
-      //   PARKED exempt) structurally could not see an achieved AC held by a human — that shape is
-      //   exactly what AC-1075's criterion failed on; AC-1075's scope in turn could not see a task
-      //   naming a still-`draft` superseder — the shape AC-1099 failed on. The narrower scopes stay
-      //   available as values (`AC1001_SCOPE` / `AC1075_SCOPE`) for readers of the older rules; ⛔ this
-      //   is one judge with those scopes, not a third judgment.
+      //   SCOPE = the WIDEST reading this module has (it CONTAINS AC-1075's and AC-1099's):
+      //   in-scope ACs are {active, achieved} ACs of an ACTIVE goal PLUS every `draft` AC by STATUS
+      //   ALONE (tasks/gap-ac1075-in-scope-set-grows-after-filing — the set GROWS AFTER FILING:
+      //   `draft → active` is a goal-store write that never reaches this face, so a creation-time
+      //   judgment can only see the draft as it is today; ⛔ that arm reads neither the draft's `goal:`
+      //   nor that GOAL's status; AC-1099's draft-superseder arm is a strict SUBSET of it), judged task
+      //   statuses are {todo, ready, needs-human}, and a `**PARKED**` body is NOT an exemption.
+      //   AC-1001's narrower scope ({active} ACs, {todo, ready}, PARKED exempt) structurally could not
+      //   see an achieved AC held by a human — that shape is exactly what AC-1075's criterion failed
+      //   on; AC-1075's scope in turn could not see a task naming a still-`draft` AC — the shape AC-1099
+      //   and then this task's criterion failed on. The narrower scopes stay available as values
+      //   (`AC1001_SCOPE` / `AC1075_SCOPE`) for readers of the older rules; ⛔ this is one judge with
+      //   those scopes, not a third judgment.
       //   ⛔ ORDER IS THE POINT: this judgment must sit BEFORE `serialize` below, because a `derive`
       //   verdict has to put the field INTO the bytes. AC-190's refusal further down deliberately sits
       //   AFTER the file write — it can only refuse. Copying that position here would report a

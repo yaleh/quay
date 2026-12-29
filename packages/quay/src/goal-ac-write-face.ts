@@ -11,6 +11,14 @@
 //     "a human holds the carrier" shape, so an achieved AC whose only carrier is a needs-human task
 //     still read as "nobody owns this AC". Both scopes are values of ONE judge (`AC1001_SCOPE` /
 //     `AC1075_SCOPE`) so the two rules cannot drift; the store runs the wider one.
+//     A LATER recurrence (tasks/gap-ac1075-in-scope-set-grows-after-filing) added the set's THIRD arm:
+//     the criterion's in-scope set GROWS AFTER FILING (`draft → active` is a goal-store write that
+//     never reaches the task write face), so a carrier filed while its AC was still `draft` passed the
+//     creation-time judgment and only turned red later — via its criterion, not its writer. The write
+//     face's reading therefore ALSO admits every `draft` AC by status alone (⛔ it does not consult
+//     that draft's `goal:`/GOAL status). ⛔ The criterion itself is untouched: a write face is allowed
+//     to be WIDER than the criterion it enforces (it writes a link; the criterion counts a
+//     population); the dangerous direction is the reverse.
 //   · AC-1099 (goals/AC-1099-…): the SAME judge over the SAME task statuses, but a WIDER READING of
 //     the in-scope AC set — a `draft` AC that declares `supersedes` on an ACHIEVED AC is in scope too,
 //     with NO requirement on that draft AC's own `goal:`. The timestamp shows why the creation-time
@@ -360,6 +368,19 @@ const AC_GOAL_LINE_RE = /^goal:[ \t]*(GOAL-[0-9]+)/m;
 /** The AC statuses AC-1075 puts in scope — an `achieved` AC still needs an owner. */
 const AC1075_AC_STATUSES: ReadonlySet<string> = new Set(["active", "achieved"]);
 
+/**
+ * AC-1075's DRAFT arm (tasks/gap-ac1075-in-scope-set-grows-after-filing): a `draft` AC is in the
+ * WRITE FACE's population by its STATUS ALONE. ⛔ This arm deliberately consults NEITHER the draft's
+ * own `goal:` NOR that GOAL's status — a draft AC is precisely the shape that will enter the
+ * criterion's set LATER, and asking the GOAL store for a second, mutable input would give this axis
+ * an input that changes underneath the reading (AC-1099's arm needs `supersedes` ⇒ `achieved`, and
+ * measured 7 of the 8 `draft` ACs in this store do not carry that shape at all).
+ *
+ * The statuses that must NOT enter are the terminal ones — `superseded` / `retired` / `needs-human`
+ * — because those are the goal layer's own way of saying "this AC no longer needs an owner".
+ */
+const AC1075_DRAFT_STATUS = "draft";
+
 /** The task statuses AC-1075 judges — queued PLUS human-held (`needs-human`). */
 const AC1075_TASK_STATUSES: ReadonlySet<string> = new Set(["todo", "ready", "needs-human"]);
 
@@ -413,14 +434,24 @@ function readSupersedes(frontmatter: string): string[] {
 }
 
 /**
- * The IN-SCOPE goal-AC set of a workspace's goal layer, read exactly as `goal gate AC-1099` reads it.
- * Two coupled readings, ONE set (a union — AC-1099 is ADDITIVE over AC-1075):
+ * The IN-SCOPE goal-AC set of a workspace's goal layer, read exactly as `goal gate AC-1099` reads it,
+ * PLUS the write face's own draft arm. TWO coupled readings of the criterion's shape, ONE set:
  *
  *   AC-1075's arm — AC status ∈ {active, achieved} ∧ the AC's GOAL is `active`.
  *   AC-1099's arm — AC status = `draft` ∧ one id in its frontmatter `supersedes` list names a record
  *                   whose status is `achieved`. ⛔ NO requirement on this draft AC's own `goal:` (the
  *                   criterion asks nothing of it) and ⛔ a superseded id with NO record is simply
  *                   "not in the set" — it does not make any carrier unreadable.
+ *   AC-1075's DRAFT arm (the write face's widening, ⛔ not part of any criterion's population) —
+ *                   AC status = `draft`, by status alone. The write face may be WIDER than the
+ *                   criteria it enforces (it writes a LINK; a criterion only counts a population),
+ *                   and the direction that would be wrong is the other one: a write face NARROWER
+ *                   than a criterion would let a carrier through that the criterion then reports
+ *                   as unowned. This arm is what covers the defect AC-1075's criterion was born
+ *                   from: the in-scope set GROWS AFTER FILING (`draft → active` is a goal-store
+ *                   write, not a task write), so a creation-time judgment that only reads the
+ *                   criterion's own statuses cannot see a draft the task names today. AC-1099's arm
+ *                   is a strict subset of this one; it stays because it is AC-1099's own reading.
  *
  * Three states, never two:
  *
@@ -429,8 +460,9 @@ function readSupersedes(frontmatter: string): string[] {
  *   `unreadable`      — carrier files that could not be read or carry no `id` line. The rest of the
  *                       set is still a real reading; these are REPORTED rather than silently treated
  *                       as "not in scope".
- *   `ids`             — the in-scope ids. An AC whose GOAL carrier is missing or is not `active` is
- *                       NOT here — that is the criterion's own "not in the set" (not `unreadable`).
+ *   `ids`             — the in-scope ids. An ACTIVE/ACHIEVED AC whose GOAL carrier is missing or is
+ *                       not `active` is NOT here — that is the criterion's own "not in the set" (not
+ *                       `unreadable`). A `draft` AC IS here regardless of its `goal:` (see the arm).
  */
 export function acInScopeIds(goalDir: string | null | undefined): {
   evaluated: boolean;
@@ -483,6 +515,14 @@ export function acInScopeIds(goalDir: string | null | undefined): {
     const status = (text.match(AC_STATUS_LINE_RE) || [])[1];
     const frontmatter = frontmatterOf(text);
     records.set(id, { status, supersedes: frontmatter === null ? [] : readSupersedes(frontmatter) });
+    // AC-1075's DRAFT arm — by STATUS alone. ⛔ Returns before the `goal:` reading below, because
+    // asking a draft's GOAL (and that GOAL's status) for permission is exactly the second, mutable
+    // input this arm exists to avoid: `draft → active` is a goal-store write that never reaches this
+    // write face, so a creation-time judgment can only see the draft as it is TODAY.
+    if (status === AC1075_DRAFT_STATUS) {
+      ids.add(id);
+      continue;
+    }
     if (!AC1075_AC_STATUSES.has(status ?? "")) continue;
     const goal = (text.match(AC_GOAL_LINE_RE) || [])[1];
     // GOAL missing from the map ⇒ out of scope, exactly as the criterion reads it.
