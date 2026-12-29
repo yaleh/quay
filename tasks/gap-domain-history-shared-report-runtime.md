@@ -66,3 +66,11 @@ Extend the existing report-service with a bounded analyzer seam at input buildin
 ## Filing boundary
 
 Create todo only; drivers choose readiness from the exact dependency chain. This task owns shared runtime mechanics, not real model runs, build/release, Cloudpit acceptance or goal completion.
+
+## Blocker
+
+**2026-12-29T21:04:42.346Z — worker 未落地（exited-not-landed）**
+
+- 未落地原因：task status=ready (not done)
+- run_id：wk-prod-anchor
+- session_id：a6d9db22-ad8e-43be-b31e-2c6673b54460

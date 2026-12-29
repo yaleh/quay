@@ -94,13 +94,6 @@ Isolated `mkdtemp` workspace, a real `git init -b develop`, `.quay/config.yml` d
 
 Initially todo, parent null, exact same-store dependencies only. Read-back absent-on-merge-target is synchronization pending, not evidence of implementation completion. Drivers control subsequent readiness; the filer does not run acceptance commands.
 
-## Blocker
-
-**2026-12-29T20:30:01.940Z — worker 未落地（exited-not-landed）**
-
-- 未落地原因：AC 未全勾（checked 0/7，剩余未勾 7）——续做只需验证并勾选 AC
-- run_id：wk-prod-anchor
-
 ## Independent Snapshot Refutation Evidence
 
 2026-12-30 — Append-only record of the parent's independent review of original Q2 scope; not a completion verdict. Reference JSON: `/tmp/quay-q2-independent-refutation-20261230.json`. Implementation revision: `b87754141`; candidate/merge revision: `1402b136d`. Worker `3606943` exited at 04:29; candidate and merge commits exist, but authoritative worker testEvidence/completion/outcome is absent. The exit cause is unestablished; a generic `unrecognized_model` warning does not establish why the worker exited.
