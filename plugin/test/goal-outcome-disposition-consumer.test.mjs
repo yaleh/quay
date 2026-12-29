@@ -54,10 +54,27 @@
 //       the same instant and exit 0 once the round has ended. That is what makes (f) a measurement
 //       of the flush rather than of a criterion that is always true.
 //
+// ── AND THE WINDOW THAT DEFEATED (a)-(g) + THE ODD ONE OUT: the record is emitted by the REFRESH
+// ROUTINE'S return value, so it exists only on rounds where that routine is INVOKED — and its cadence
+// is 120m. The carrier, meanwhile, is also written by two paths that never enter the routine
+// (tasks/gap-goal-outcome-disposition-tied-to-routine-cadence, production reading 2026-12-29T02:26:49Z:
+// 32 quality rounds after the carrier's window end carried ZERO dispositions, next routine invocation
+// ≈2h away). So:
+//   (h) POSITIVE, shape ① — the refresh routine is IN THE TABLE but NOT DUE, and between two rounds
+//       of ONE driver process a carrier produced elsewhere is COPIED onto the canonical path. The
+//       next round must already carry a disposition naming that new goal+verdict, at/after its
+//       window end, and AC-988's criterion must exit 0.
+//   (h′) NEGATIVE CONTROL — the same fixture and the same two rounds with the per-round
+//       reconciliation turned OFF (≡ "only the routine emits"): the criterion must exit 1.
+//   (i) POSITIVE, shape ② — a carrier written by RUNNING THE REAL PRODUCER
+//       (`throughput-ab.ts --root <root> --out <root>/.quay/throughput-ab.json`) on a fixture git
+//       repo, again with the routine present but never invoked. Same assertions: the disposition
+//       exists in the very next round and AC-988's criterion exits 0.
+//
 // Run: node --no-warnings --experimental-strip-types --test plugin/test/goal-outcome-disposition-consumer.test.mjs
 
 import { test, after } from 'node:test';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { parse as parseYaml } from 'yaml';
 import {
   assert,
@@ -76,6 +93,7 @@ import {
   consumeGoalOutcomeDisposition,
 } from '../scripts/goal-driver.ts';
 import {
+  CARRIER_DISPOSITION_RECONCILE_PRODUCER,
   CARRIER_REL,
   CARRIER_SCHEMA,
   GOAL_OUTCOME_DISPOSITION_FACT,
@@ -84,6 +102,8 @@ import {
   buildThroughputAbRefreshRoutine,
   readThroughputAbCarrier,
 } from '../scripts/throughput-ab-refresh-routine.ts';
+import { BASELINE_WINDOW, BASELINE_ARTIFACT_REL, quantizeArtifactRate } from '../scripts/throughput-ab.ts';
+import { ROUTINE_LAST_RUN_REL } from '../scripts/probe-routine.ts';
 import { QUALITY_CONTROL_STATE_REL } from '../scripts/quality-gate-driver.ts';
 
 // Every temp root is recorded here and removed once, after the last test — the carrier-array +
@@ -472,5 +492,381 @@ test('(g) 负控制：关掉即时落盘（≡ 删掉这段实现）⇒ 同一 f
 
   // 轮末的记录确实带这条处置 ⇒ 判据本身可满足，正臂的 exit 0 来自「即时落盘」而不是判据恒真。
   assert.equal(runCriterion(root, criterion).status, 0, '轮末再跑同一判据 ⇒ exit 0（读数只是晚到）');
+});
+
+// ── (h)(h′)(i) 例程未被调用的轮：载体经别的路径落地 ⇒ 同一进程的下一轮就已处置 ────────────────────
+//
+// 靶子（tasks/gap-goal-outcome-disposition-tied-to-routine-cadence；生产读数 2026-12-29T02:26:49Z，
+// 主检出）：处置记录过去只由刷新例程的 `run()` 返回值发出 ⇒ 只在**例程被调用的轮**存在，而例程
+// 120 分钟才被调用一次。载体的写入却有两条**不经过例程**的路：
+//   ① 把别处产出的载体拷到 canonical 路径；
+//   ② 直接跑 `throughput-ab.ts --root <root> --out <root>/.quay/throughput-ab.json`。
+// 实测：载体窗口终点之后的 32 个 quality 轮处置记录 0 条，而下一次例程调用 ≈2 小时后 ⇒ AC-988 判据
+// exit 1 最长 2 小时。⇒ 处置能力必须挂在「载体比末条 disposition 新」这个事实上，⛔ 不挂在例程节拍上。
+//
+// 这两条臂把「例程未被调用」做成**结构事实**：刷新例程留在例程表里，但 durable 窗口刚写过 ⇒ 间隔
+// 未到 ⇒ 它整轮不会跑（下面的断言还会证明零 spawn）。于是新窗口的处置记录只可能来自逐轮对账。
+
+const OLD_WINDOW = isoAgo(10 * 60_000);
+const NEW_WINDOW = isoAgo(30_000);
+
+/** A carrier as the producer writes it, with an explicit window so the "new window" is a real reading
+ *  (⛔ not the fixed `WINDOW_END` of the arms above, which is the SAME window on every arm).
+ *
+ *  `notMet` is EMPTY on purpose: these fixtures' goal set is empty, and a non-empty `notMet` would be
+ *  a goal-AC-set MISMATCH — which is the routine's ⑤d force-due trigger, i.e. it would make the
+ *  refresh routine run in round 1 and emit the disposition itself, destroying the very property
+ *  these arms measure ("the routine is NOT invoked"). */
+function carrierDocFor(windowEnd, verdict) {
+  return {
+    schema: CARRIER_SCHEMA,
+    evaluated: true,
+    goalOutcome: {
+      evaluated: true,
+      goal: 'GOAL-918',
+      verdict,
+      notMet: [],
+      guardrailViolations: [],
+      contradictedAchieved: [],
+      reason: 'fixture: a window produced outside the refresh routine',
+    },
+    candidate: { windowEnd, landedTasks: 64, acceptedLandedTasksPerHour: 1.879 },
+    baseline: { acceptedLandedTasksPerHour: 0.5 },
+  };
+}
+
+function writeCarrierFor(root, doc) {
+  fs.mkdirSync(path.join(root, '.quay'), { recursive: true });
+  fs.writeFileSync(carrierFile(root), `${JSON.stringify(doc, null, 2)}\n`, 'utf8');
+}
+
+/** A historical disposition row describing `windowEnd` — so "the NEW window has no disposition" is a
+ *  readable fact rather than "the log is empty" (硬规则 3b: the two must not share a shape). */
+function seedAlreadyDisposed(root, windowEnd) {
+  const log = roundLogFile(root);
+  fs.mkdirSync(path.dirname(log), { recursive: true });
+  const rec = {
+    round: 0,
+    run_id: 'seed',
+    pid: 0,
+    ts: isoAgo(9 * 60_000),
+    facts: [{
+      name: GOAL_OUTCOME_DISPOSITION_FACT,
+      value: { mode: 'goal-outcome-disposition', disposition: 'recorded', goal: 'GOAL-918', verdict: 'not-achieved', carrierWindowEnd: windowEnd },
+      state: 'verified',
+      reason: 'fixture: the incumbent window was disposed of by a previous routine invocation',
+    }],
+  };
+  fs.writeFileSync(log, `${JSON.stringify(rec)}\n`, 'utf8');
+}
+
+/** The durable 120m window: an attempt 60s ago ⇒ the interval alone is NOT due, so the refresh
+ *  routine stays in the table yet is never invoked by these rounds. */
+function seedNotDue(root) {
+  const p = path.join(root, ROUTINE_LAST_RUN_REL);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, JSON.stringify({ [ROUTINE_NAME]: Date.now() - 60_000 }), 'utf8');
+}
+
+/** A producer fixture that LOGS every spawn (so "the routine was never invoked" is measurable) and
+ *  prints a carrier whose verdict is deliberately DIFFERENT (`achieved`): if the routine ever ran,
+ *  the arm would read its window instead of the externally written one. */
+function trappingProducer(root) {
+  const logFile = path.join(root, 'producer-spawns.log');
+  const script = path.join(root, 'producer-fixture.cjs');
+  fs.writeFileSync(
+    script,
+    [
+      `const fs = require("node:fs");`,
+      `fs.appendFileSync(${JSON.stringify(logFile)}, "spawn\\n");`,
+      `process.stdout.write(JSON.stringify(${JSON.stringify({
+        schema: CARRIER_SCHEMA,
+        evaluated: true,
+        goalOutcome: { evaluated: true, goal: 'GOAL-918', verdict: 'achieved', notMet: [], guardrailViolations: [], contradictedAchieved: [] },
+        candidate: { windowEnd: new Date(Date.now() + 60_000).toISOString() },
+      })}));`,
+      ``,
+    ].join('\n'),
+    'utf8',
+  );
+  return { argv: [process.execPath, script], spawns: () => (fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').split('\n').filter((l) => l.trim()).length : 0) };
+}
+
+const readRecords = (root) => {
+  const log = roundLogFile(root);
+  return fs.existsSync(log)
+    ? fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l))
+    : [];
+};
+
+/** Two rounds of ONE resident loop. The refresh routine is in the table but never due; the FIRST
+ *  routine of the table replaces the carrier on its SECOND invocation — i.e. BETWEEN the two rounds,
+ *  by a path that is not the routine (shape ① copies, shape ② runs the producer). */
+async function runRoundsAcrossCarrierReplacement(root, replaceCarrier, { reconcile = true } = {}) {
+  const producer = trappingProducer(root);
+  const refresh = buildThroughputAbRefreshRoutine(
+    root,
+    { present: true, config: { enabled: true, intervalMinutes: 120, maxAgeHours: 6 }, error: null },
+    { producerArgv: producer.argv, timeoutMs: 60_000 },
+  );
+  let calls = 0;
+  const replacer = {
+    name: 'carrier-replacer',
+    schedule: { kind: 'interval', minutes: 0 },
+    run: async () => {
+      calls += 1;
+      const replaced = calls === 2;
+      if (replaced) await replaceCarrier();
+      return [{
+        name: 'carrier-replacer',
+        value: { invocation: calls, replaced },
+        state: 'verified',
+      }];
+    },
+  };
+  const code = await runResidentQualityGateLoop({
+    root,
+    intervalMs: 1,
+    once: false,
+    maxRounds: 2,
+    roundLogFile: roundLogFile(root),
+    runId: 'reconcile-rounds',
+    json: false,
+    routines: [replacer, refresh],
+    controlStateRel: QUALITY_CONTROL_STATE_REL,
+    routineWatchdogMs: 60_000,
+    ...(reconcile === undefined ? {} : { reconcileCarrierDisposition: reconcile }),
+  });
+  assert.equal(code, 0, '常驻循环两轮应正常退出');
+  return producer;
+}
+
+/** The shared assertions of the two positive arms: the disposition exists in the SECOND round, names
+ *  the new carrier's goal+verdict, is placed at/after its window end, and satisfies AC-988. */
+function judgeReconciledRound(root, produced, { producer, criterion }) {
+  const records = readRecords(root);
+  const rounds = records.filter((r) => r.kind !== 'immediate-fact');
+  const driverRounds = rounds.filter((r) => r.run_id === 'reconcile-rounds');
+  assert.equal(driverRounds.length, 2, `两轮真 driver 轮记录（得到 ${driverRounds.length}）`);
+  const [r1, r2] = driverRounds;
+
+  // 第 1 轮：载体与末条处置同窗 ⇒ 对账**跑了**、没有要处置的（在场且具名，⛔ 不是静默跳过）。
+  assert.deepEqual(
+    { evaluated: r1.carrierDispositionReconcile?.evaluated, emitted: r1.carrierDispositionReconcile?.emitted, reason: r1.carrierDispositionReconcile?.reason },
+    { evaluated: true, emitted: false, reason: 'already-disposed' },
+    '第 1 轮：载体不比末条 disposition 新 ⇒ 对账读过、不处置',
+  );
+  // 第 2 轮：载体在轮之间被换掉 ⇒ 同一进程的**这一轮**里就已经处置。
+  assert.deepEqual(
+    { evaluated: r2.carrierDispositionReconcile?.evaluated, emitted: r2.carrierDispositionReconcile?.emitted, reason: r2.carrierDispositionReconcile?.reason },
+    { evaluated: true, emitted: true, reason: 'carrier-newer' },
+    '第 2 轮：载体比末条 disposition 新 ⇒ 现在就处置',
+  );
+  assert.equal(r2.carrierDispositionReconcile.carrierWindowEnd, produced.candidate.windowEnd, '读数点名它判读的那个窗口');
+  assert.equal(r2.carrierDispositionReconcile.lastDispositionWindowEnd, OLD_WINDOW, '上一条处置描述的是旧窗口');
+
+  // 处置记录本身：即时落盘一行（与例程同一条路、同一种形状），而不是等到轮末。
+  const immediate = records.filter((r) => r.kind === 'immediate-fact' && r.routine === CARRIER_DISPOSITION_RECONCILE_PRODUCER);
+  assert.equal(immediate.length, 1, `对账产出的处置恰好一条即时记录（得到 ${immediate.length}）`);
+  const rec = immediate[0];
+  const fact = (rec.facts ?? []).find((f) => f?.name === GOAL_OUTCOME_DISPOSITION_FACT);
+  assert.ok(fact, '即时记录带处置那条 Fact');
+  assert.equal(fact.value.disposition, 'recorded', '新载体带已评估结论 ⇒ recorded');
+  assert.equal(fact.value.goal, produced.goalOutcome.goal, 'goal 逐字取自新载体');
+  assert.equal(fact.value.verdict, produced.goalOutcome.verdict, 'verdict 逐字取自新载体');
+  assert.equal(fact.value.carrierWindowEnd, produced.candidate.windowEnd, '记录点名它所描述的那个窗口');
+  assert.ok(
+    Date.parse(rec.ts) >= Date.parse(produced.candidate.windowEnd),
+    `记录 ts (${rec.ts}) 必须 >= 新载体 windowEnd (${produced.candidate.windowEnd})`,
+  );
+  const deltaMs = Date.parse(rec.ts) - Date.parse(produced.candidate.windowEnd);
+  assert.ok(deltaMs <= 60_000, `ts - windowEnd 必须 ≤ 一个轮周期（实测 ${deltaMs}ms）`);
+
+  // 同一个 builder（⛔ 第二个处置词表）：对同一份载体、同一个 reader 造出来的是**同一条** Fact。
+  assert.deepEqual(
+    fact,
+    buildGoalOutcomeDispositionFact(root, readThroughputAbCarrier(root)),
+    '对账复用例程的 readThroughputAbCarrier + buildGoalOutcomeDispositionFact（⛔ 第二份定义）',
+  );
+
+  // 轮记录同样带这条处置（两条载体路径并存，⛔ 不是替换关系）。
+  assert.ok(
+    (r2.facts ?? []).some((f) => f?.name === GOAL_OUTCOME_DISPOSITION_FACT && f.value?.verdict === produced.goalOutcome.verdict),
+    '轮记录也带这条处置',
+  );
+
+  // 刷新例程整轮**没被调用**：轮记录里没有它的 Fact，生产者零 spawn（改坏=让例程替它发，会红）。
+  assert.equal(
+    driverRounds.some((r) => (r.facts ?? []).some((f) => f?.name === ROUTINE_NAME)),
+    false,
+    '刷新例程没有被调用（间隔未到）⇒ 处置只可能来自逐轮对账',
+  );
+  assert.equal(producer.spawns(), 0, '例程零 spawn（对账 ⛔ 不跑 producer）');
+
+  // 判据本体：这条 fixture 上 AC-988 exit 0。
+  const run = runCriterion(root, criterion);
+  assert.equal(run.status, 0, `AC-988 判据必须 exit 0（实际 ${run.status}：${run.stderr}）`);
+  return { records, r2 };
+}
+
+test('(h) 形状①：别处产出的载体被拷进 canonical 路径 ⇒ 例程未调用的下一轮就已处置（判据 exit 0）', async () => {
+  const root = tmpdir('reconcile-copy');
+  writeCarrierFor(root, carrierDocFor(OLD_WINDOW, 'not-achieved'));
+  seedAlreadyDisposed(root, OLD_WINDOW);
+  seedNotDue(root);
+
+  // 「别处产出」：先落到 fixture 之外的目录，再**拷**进 canonical 路径（生产里的发布路径①）。
+  const elsewhere = path.join(tmpdir('reconcile-elsewhere'), 'throughput-ab.json');
+  const produced = carrierDocFor(NEW_WINDOW, 'continue');
+  fs.writeFileSync(elsewhere, `${JSON.stringify(produced, null, 2)}\n`, 'utf8');
+
+  const producer = await runRoundsAcrossCarrierReplacement(root, () => fs.copyFileSync(elsewhere, carrierFile(root)));
+  // 前提断言（硬规则 2）：canonical 路径上的字节确实等于「别处那份」——否则下面测的不是拷贝路径。
+  assert.deepEqual(JSON.parse(fs.readFileSync(carrierFile(root), 'utf8')), produced, 'canonical 载体就是拷进来的那一份');
+
+  judgeReconciledRound(root, produced, { producer, criterion: ac988Criterion() });
+});
+
+test('(h′) 负控制：关掉逐轮对账（恢复「只有例程发射」）⇒ 同一 fixture 上判据 exit 1', async () => {
+  const root = tmpdir('reconcile-off');
+  writeCarrierFor(root, carrierDocFor(OLD_WINDOW, 'not-achieved'));
+  seedAlreadyDisposed(root, OLD_WINDOW);
+  seedNotDue(root);
+
+  const elsewhere = path.join(tmpdir('reconcile-off-elsewhere'), 'throughput-ab.json');
+  const produced = carrierDocFor(NEW_WINDOW, 'continue');
+  fs.writeFileSync(elsewhere, `${JSON.stringify(produced, null, 2)}\n`, 'utf8');
+
+  const producer = await runRoundsAcrossCarrierReplacement(
+    root,
+    () => fs.copyFileSync(elsewhere, carrierFile(root)),
+    { reconcile: false },
+  );
+
+  const records = readRecords(root);
+  const driverRounds = records.filter((r) => r.kind !== 'immediate-fact' && r.run_id === 'reconcile-rounds');
+  assert.equal(driverRounds.length, 2, '两轮同样跑了（否则下面的「判据 exit 1」可能来自别的破坏）');
+  // 机制关掉 ⇒ 轮记录**不带**该读数：⛔ 「没开这个机制」与「开了、没有要处置的」同形（硬规则 3b）。
+  for (const rec of driverRounds) {
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(rec, 'carrierDispositionReconcile'),
+      false,
+      '对账关掉 ⇒ 轮记录不带 carrierDispositionReconcile',
+    );
+  }
+  const newWindowRows = records.filter((r) => (r.facts ?? []).some(
+    (f) => f?.name === GOAL_OUTCOME_DISPOSITION_FACT && f.value?.carrierWindowEnd === produced.candidate.windowEnd,
+  ));
+  assert.equal(newWindowRows.length, 0, '只有例程发射 ⇒ 新窗口一条处置记录都没有');
+  assert.equal(producer.spawns(), 0, '例程仍然没被调用（负控制不是因为例程跑了）');
+
+  const run = runCriterion(root, ac988Criterion());
+  assert.equal(run.status, 1, `判据此刻必须为假（实际 ${run.status}：${run.stderr}）`);
+  assert.match(
+    run.stderr,
+    /no goal-outcome-disposition record carries verdict continue/,
+    '判据给出的拒因正是本任务要消灭的那个形态',
+  );
+});
+
+// ── (i) 形状②：载体由**直接跑 producer** 落地 ──────────────────────────────────────────────────
+
+const GIT_ENV = { GIT_AUTHOR_NAME: 'fixture', GIT_AUTHOR_EMAIL: 'fixture@example.test', GIT_COMMITTER_NAME: 'fixture', GIT_COMMITTER_EMAIL: 'fixture@example.test' };
+const isoAt = (ms) => new Date(ms).toISOString();
+const BASELINE_START_MS = Date.parse(BASELINE_WINDOW.startIso);
+const BASELINE_END_MS = Date.parse(BASELINE_WINDOW.endIso);
+
+/** A fixture the REAL producer evaluates: a git repo on `develop` with a change anchor before the
+ *  frozen window, `baselineCount` landings inside it and `extras` after it, the frozen control
+ *  artifact at the producer's own path, and an (empty) `goals/` so the AC set is READ (an absent
+ *  `goals/` refuses the goal-outcome block as `goal-ac-set-unreadable`). Times come from
+ *  `BASELINE_WINDOW`, never literals (a refrozen window must move the fixture with it). */
+function producerEvaluableRepo(tag) {
+  const root = tmpdir(tag);
+  const git = (args, env = {}) => execFileSync('git', ['-C', root, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...GIT_ENV, ...env },
+  });
+  git(['init', '-q']);
+  git(['config', 'user.email', GIT_ENV.GIT_AUTHOR_EMAIL]);
+  git(['config', 'user.name', GIT_ENV.GIT_AUTHOR_NAME]);
+  git(['config', 'commit.gpgsign', 'false']);
+  git(['checkout', '-q', '-b', 'develop']);
+  const commit = (rel, content, date, subject) => {
+    const abs = path.join(root, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    fs.writeFileSync(abs, content, 'utf8');
+    git(['add', '-A']);
+    git(['commit', '-q', '-m', subject], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+  };
+  const taskFile = (id, fm = '') => `---\nid: ${id}\n${fm}---\n## Proposal\nfixture landing\n`;
+  const doneSubject = (id) => `tasks: 翻 ${id} done（fixture fan-in）`;
+  commit('README.md', 'fixture\n', '2026-12-06T00:00:00Z', 'init fixture');
+  // The change anchor: the first done-flip whose own task file carries the goal's AC family.
+  commit('tasks/anchor-task.md', taskFile('anchor-task', 'goal_ac: AC-951\n'), '2026-12-07T02:06:01Z', doneSubject('anchor-task'));
+  const step = Math.floor((BASELINE_END_MS - BASELINE_START_MS) / 37);
+  for (let i = 0; i < 36; i += 1) {
+    commit(`tasks/fixture-base-${i}.md`, taskFile(`fixture-base-${i}`), isoAt(BASELINE_START_MS + (i + 1) * step), doneSubject(`fixture-base-${i}`));
+  }
+  for (let i = 0; i < 40; i += 1) {
+    commit(`tasks/fixture-extra-${i}.md`, taskFile(`fixture-extra-${i}`), isoAt(BASELINE_END_MS + (i + 5) * 60_000), doneSubject(`fixture-extra-${i}`));
+  }
+  // The frozen control the healthy fixture reproduces (window/hours verbatim, quay landed 36/72h).
+  const artifact = {
+    schema: 'quay.execution-throughput-profile',
+    version: 1,
+    generatedAt: '2026-12-11T00:08:13.371Z',
+    window: { start: BASELINE_WINDOW.startIso, end: BASELINE_WINDOW.endIso, hours: BASELINE_WINDOW.hours, timezone: 'UTC' },
+    projects: [{
+      id: 'quay',
+      evaluated: true,
+      reason: null,
+      landed: { acceptedTasks: 36, landedCommits: 36, windowHours: BASELINE_WINDOW.hours, tasksPerHour: quantizeArtifactRate(36 / BASELINE_WINDOW.hours), denominator: 'distinct done-flip task ids / 72h window' },
+      retry: { nTasks: 36, nRounds: 55, roundsPerTaskP50: 1, roundsPerTaskP95: 3 },
+      complexity: { evaluated: true, reason: null, buckets: [{ axis: 'changedLines', bucket: '0-50', n: 2, insufficientSample: true, reason: 'insufficient', stats: null, denominator: 'n=2' }] },
+    }],
+  };
+  fs.mkdirSync(path.join(root, path.dirname(BASELINE_ARTIFACT_REL)), { recursive: true });
+  fs.writeFileSync(path.join(root, BASELINE_ARTIFACT_REL), JSON.stringify(artifact, null, 2), 'utf8');
+  // The AC set must be READABLE for the producer to conclude (`active === null` refuses).
+  fs.mkdirSync(path.join(root, 'goals'), { recursive: true });
+  return root;
+}
+
+test('(i) 形状②：直接跑 producer 写 canonical 载体 ⇒ 例程未调用的下一轮就已处置（判据 exit 0）', async () => {
+  const root = producerEvaluableRepo('reconcile-producer');
+  // Incumbent: a window already disposed of. The producer will replace these bytes wholesale.
+  writeCarrierFor(root, carrierDocFor(OLD_WINDOW, 'not-achieved'));
+  seedAlreadyDisposed(root, OLD_WINDOW);
+  seedNotDue(root);
+
+  let produced = null;
+  const producer = await runRoundsAcrossCarrierReplacement(root, () => {
+    // THE production recovery path (tasks/gap-goal918-producer-binding-root-divergence §修法1):
+    // run the producer directly against the canonical output path. ⛔ Not the routine.
+    const run = spawnSync(
+      process.execPath,
+      ['--no-warnings', '--experimental-strip-types', path.join(repoRoot, 'plugin', 'scripts', 'throughput-ab.ts'), '--root', root, '--out', carrierFile(root)],
+      { cwd: root, encoding: 'utf8' },
+    );
+    assert.equal(run.status, 0, `producer 必须成功（exit ${run.status}）：${run.stderr}`);
+    produced = JSON.parse(fs.readFileSync(carrierFile(root), 'utf8'));
+  });
+
+  // 前提断言（硬规则 2 的两半）：生产者的产物**真的**带一个已评估的 goal 级结论，且窗口严格新于旧载体。
+  // 少了这一条，整条臂会在「载体本来就不可判读」的空转下变绿。
+  assert.ok(produced, 'producer 确实写了载体');
+  assert.equal(produced.evaluated, true, 'producer 的产物是已评估的');
+  assert.equal(produced.goalOutcome?.evaluated, true, `producer 的 goalOutcome 必须已评估（实际 reason=${JSON.stringify(produced.goalOutcome?.reason)}）`);
+  assert.ok(
+    ['achieved', 'continue', 'not-achieved'].includes(produced.goalOutcome.verdict),
+    `verdict 必须在生产者闭集内（实际 ${JSON.stringify(produced.goalOutcome.verdict)}）`,
+  );
+  assert.ok(
+    Date.parse(produced.candidate.windowEnd) > Date.parse(OLD_WINDOW),
+    `producer 的窗口必须严格新于旧载体（${produced.candidate.windowEnd} > ${OLD_WINDOW}）`,
+  );
+
+  judgeReconciledRound(root, produced, { producer, criterion: ac988Criterion() });
 });
 
