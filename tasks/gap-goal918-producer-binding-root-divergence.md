@@ -2,7 +2,7 @@
 id: gap-goal918-producer-binding-root-divergence
 title: AC-982 的 matched 臂翻红：四条主指标判据按「载体自述 root」解析盘上生产者，任务 worktree 产出的载体被读成
   not-evaluated（守卫仍在，红在根分叉）
-status: ready
+status: done
 labels:
   - gap
   - defect
