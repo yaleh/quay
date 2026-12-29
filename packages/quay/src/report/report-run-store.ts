@@ -24,11 +24,13 @@ import path from "node:path";
 import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { stableStringify } from "../semantic/semantic-fingerprint.ts";
 import { sha256Hex } from "./report-snapshot.ts";
-import { REPORT_LAYOUT, reportFilePath } from "./run-store/layout.ts";
+import { REPORT_LAYOUT, analyzerReportFilePath, reportFilePath } from "./run-store/layout.ts";
+import { isPlainRecord as isRecord } from "../kernel/plain-record.ts";
 import { readRun } from "./run-store/run-manifest.ts";
 import { readCancel } from "./run-store/cancel-fact.ts";
 import { readLatest } from "./run-store/latest-pointer.ts";
 import type {
+  AnalyzerRunState,
   CarrierState,
   ContractVersions,
   GoalCarrierInstallState,
@@ -181,6 +183,75 @@ export function readReport(root: string, runId: string): ReportRead {
     return { state: "unreadable", report: null, intact: false, reason: "the report's content does not hash to its reportId" };
   }
   return { state: "ok", report: parsed, intact: true, reason: null };
+}
+
+// ── THE ANALYZER ARTIFACT CARRIER (GOAL-932 / AC-1103) ──────────────────────────────────────
+//
+// A registered analyzer's product is IMMUTABLE and CONTENT-ADDRESSED by its own contract (the
+// domain contract owns `reportHash`/`reportId` and the validator that re-derives them). This carrier
+// stays GENERIC — it never spells a domain field and never imports the domain validator — because
+// the contract belongs to the analyzer, and a second reader that re-implemented it here would be a
+// second definition of the artifact (硬规则 5b). It owns exactly two things:
+//   1. the write is IMMUTABLE (same content = no-op, different content = named throw);
+//   2. the read takes the analyzer's OWN `verify` and never returns `ok` when it refuses.
+export interface AnalyzerArtifactRead {
+  state: CarrierState;
+  document: unknown;
+  reportId: string | null;
+  reportHash: string | null;
+  reason: string | null;
+}
+
+export function writeAnalyzerArtifact(
+  root: string,
+  runId: string,
+  artifact: { document: unknown; reportId: string; reportHash: string },
+): { path: string; created: boolean } {
+  const file = analyzerReportFilePath(root, runId);
+  if (fs.existsSync(file)) {
+    let existing: Record<string, unknown>;
+    try {
+      existing = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown>;
+    } catch (e) {
+      throw new Error(`analyzer store: ${file} exists but is unparseable (${(e as Error).message})`);
+    }
+    const identity = isRecord(existing?.identity) ? (existing.identity as Record<string, unknown>) : {};
+    if (identity.reportId !== artifact.reportId) {
+      throw new Error(`analyzer store: run ${runId} already has a DIFFERENT analyzer artifact (${String(identity.reportId)}); artifacts are immutable`);
+    }
+    return { path: file, created: false };
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  writeJsonAtomic(file, artifact.document);
+  return { path: file, created: true };
+}
+
+/** Read the run's analyzer artifact and let the ANALYZER judge it. `verify` is required: a carrier
+ *  that returned `ok` without the analyzer's own validator would be the 「读不懂 ⇒ 合格」 shape. */
+export function readAnalyzerArtifact(
+  root: string,
+  runId: string,
+  verify: (document: unknown) => { ok: boolean; code?: string; issues?: unknown[] },
+): AnalyzerArtifactRead {
+  const file = analyzerReportFilePath(root, runId);
+  if (!fs.existsSync(file)) return { state: "absent", document: null, reportId: null, reportHash: null, reason: `run ${runId} has no analyzer artifact` };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    return { state: "unreadable", document: null, reportId: null, reportHash: null, reason: `unparseable JSON: ${(e as Error).message}` };
+  }
+  const identity = isRecord(parsed) && isRecord((parsed as Record<string, unknown>).identity) ? ((parsed as Record<string, unknown>).identity as Record<string, unknown>) : null;
+  const reportId = typeof identity?.reportId === "string" ? identity.reportId : null;
+  const reportHash = typeof identity?.reportHash === "string" ? identity.reportHash : null;
+  if (reportId === null || reportHash === null) {
+    return { state: "unreadable", document: parsed, reportId, reportHash, reason: "the artifact carries no identity.reportId/reportHash" };
+  }
+  const verdict = verify(parsed);
+  if (verdict.ok !== true) {
+    return { state: "unreadable", document: parsed, reportId, reportHash, reason: `${verdict.code ?? "artifact-refused"}: the analyzer refused the persisted artifact` };
+  }
+  return { state: "ok", document: parsed, reportId, reportHash, reason: null };
 }
 
 // ── THE LATEST-PROMOTION GATE (AC-1004, task gap-goal920-latest-promotion-model-citation-gate) ──
@@ -422,6 +493,11 @@ export interface RunStatusDocument {
   };
   /** A succeeded run whose report is present and intact. */
   reportReady: boolean;
+  /** WHICH ANALYZER this run is and what the seam persisted (GOAL-932 / AC-1103). `null` ⇔ the
+   *  manifest predates the seam (a legacy claims run), ⛔ never a fabricated claims block. */
+  analyzer: AnalyzerRunState | null;
+  /** The analyzer artifact's carrier state (kind-isolated; ⛔ not `report.json`). */
+  analyzerArtifact: CarrierState;
   evaluated: boolean;
   reason: string | null;
 }
@@ -469,9 +545,26 @@ export function buildRunStatus(root: string, runId: string): RunStatusDocument |
     modelCalls: run.modelCalls,
     carriers: { run: read.state, report: report.state, cancel: cancel.state, latest: latest.state },
     reportReady,
+    analyzer: run.analyzer ?? null,
+    analyzerArtifact: analyzerArtifactState(root, runId),
     evaluated: run.phase !== "queued",
     reason: run.error,
   };
+}
+
+/** The analyzer artifact's carrier state WITHOUT judging its domain content: status is a CARRIER
+ *  reading (present / absent / unreadable), while 「is this document valid」 belongs to the analyzer's
+ *  own validator (`readAnalyzerArtifact`) and to the checker. A status projection that silently
+ *  implied validity would be the 「读不懂 ⇒ 合格」 shape. */
+function analyzerArtifactState(root: string, runId: string): CarrierState {
+  const file = analyzerReportFilePath(root, runId);
+  if (!fs.existsSync(file)) return "absent";
+  try {
+    JSON.parse(fs.readFileSync(file, "utf8"));
+    return "ok";
+  } catch {
+    return "unreadable";
+  }
 }
 
 /** A helper for consumers that want the section row of one citation without re-scanning. */

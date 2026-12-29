@@ -52,6 +52,16 @@ import type { PlannerBudget } from "../report/report-planner.ts";
 import { DEFAULT_MODEL_LIMITS, REPORT_MODEL_ROLE, type ReportModelLimits } from "../report/report-model-call.ts";
 import type { SynthesisPlan } from "../report/run-store/types.ts";
 import { executeReportRun, prepareReportRun, resumeReportRun, type ExecuteRunResult } from "../report/report-service.ts";
+import {
+  createAnalyzerAdapterRegistry,
+  createDomainReplayAnalyzer,
+  isAnalyzerRefusal,
+  registerAnalyzerAdapter,
+  validateDomainArtifact,
+  LEGACY_CLAIMS_KIND,
+  DOMAIN_ANALYZER_KIND as DOMAIN_HISTORY_KIND,
+  type AnalyzerAdapterRegistry,
+} from "../semantic/domain-history/analyzer.ts";
 import { resolveExtractionNamespace, type NamespaceResolution } from "../report/report-namespace.ts";
 import { latestReport, showReport, validateReport, type LatestDocument, type ShowDocument, type ValidateDocument } from "../report/report-readings.ts";
 import {
@@ -64,8 +74,9 @@ import {
   type PreviewShowDocument,
 } from "../report/report-preview.ts";
 import { listWarmupRunIds } from "./semantic-warmup.ts";
-import { buildRunStatus, type RunStatusDocument } from "../report/report-run-store.ts";
+import { buildRunStatus, readAnalyzerArtifact, type RunStatusDocument } from "../report/report-run-store.ts";
 import { latestRunId, listRunIds, readRun } from "../report/run-store/run-manifest.ts";
+import * as LP from "../report/run-store/latest-pointer.ts";
 import { readCancel, requestCancel } from "../report/run-store/cancel-fact.ts";
 import { buildCapabilitiesDocument, renderCapabilitiesText, type CapabilityRefusal } from "../semantic/domain-history/capabilities.ts";
 import { DOMAIN_HISTORY_CAPABILITIES_SCHEMA, type CapabilityDocument } from "../semantic/domain-history/contract.ts";
@@ -230,6 +241,37 @@ export interface ReportRunOutcome {
   exitCode: number;
 }
 
+/**
+ * ── THE ANALYZER ADAPTERS A PROCESS MAY EXECUTE (GOAL-932 / AC-1103) ────────────────────────
+ *
+ * The SHIPPING registry carries the legacy claims analyzer and nothing else, so a domain run is
+ * never reachable by accident. A caller that HAS recorded answers (a drill, the runtime checker, a
+ * detached child the drill itself forked) points this variable at a JSON file
+ * `{ recordedAt?, responses: { "<inputHash>:<shardId>": <answer> } }`, and the runtime registers a
+ * recorded-answer adapter for THIS process only.
+ *
+ * ⛔ This is not a generator and not a capability: the file must carry the exact frozen-input hashes
+ * the run was accepted against, so an answer cannot be replayed onto a different corpus. A missing
+ * file is a NAMED failure (the run fails closed), never 「no adapter ⇒ run as claims」.
+ */
+export const REPORT_ANALYZER_REPLAY_ENV = "QUAY_REPORT_ANALYZER_REPLAY";
+
+export function analyzerAdaptersFromEnv(env: NodeJS.ProcessEnv = process.env): AnalyzerAdapterRegistry | undefined {
+  const file = env[REPORT_ANALYZER_REPLAY_ENV];
+  if (!file || file.trim() === "") return undefined;
+  let parsed: { recordedAt?: string; responses?: Record<string, unknown> };
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, "utf8")) as { recordedAt?: string; responses?: Record<string, unknown> };
+  } catch (e) {
+    throw new Error(`${REPORT_ANALYZER_REPLAY_ENV}=${file}: the recorded-answer file is unreadable (${(e as Error).message}) — an analyzer run may not fall back to another analyzer`);
+  }
+  const responses = parsed?.responses && typeof parsed.responses === "object" ? parsed.responses : parsed;
+  const registry = createAnalyzerAdapterRegistry();
+  const registered = registerAnalyzerAdapter(registry, createDomainReplayAnalyzer({ responses: responses as Record<string, unknown>, ...(parsed.recordedAt ? { recordedAt: parsed.recordedAt } : {}) }));
+  if (isAnalyzerRefusal(registered)) throw new Error(`${REPORT_ANALYZER_REPLAY_ENV}=${file}: ${registered.code}: ${registered.reason}`);
+  return registry;
+}
+
 /** `report run --execute-run <id>`: the detached child (and a useful capture form). No store read —
  *  the FROZEN snapshot is the only input. */
 export async function executeDetachedRun(root: string, runId: string, budget: Partial<PlannerBudget>): Promise<ExecuteRunResult> {
@@ -242,7 +284,8 @@ export async function executeDetachedRun(root: string, runId: string, budget: Pa
       cancelled: false,
     };
   }
-  return executeReportRun({ root, runId, budget });
+  const adapters = analyzerAdaptersFromEnv();
+  return executeReportRun({ root, runId, budget, ...(adapters ? { analyzerAdapters: adapters } : {}) });
 }
 
 async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOutcome> {
@@ -270,12 +313,19 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
   // entry untestable (the arm that must be able to fail would always pass).
   if (resumeRun !== null) {
     const root = executionRoot(flags);
-    const resumed = await resumeReportRun({
-      root,
-      runId: resumeRun,
-      budget: budgetParsed.budget,
-      ...(refreshParsed.value !== null ? { refreshIntervalMinutes: refreshParsed.value } : {}),
-    });
+    let resumed: Awaited<ReturnType<typeof resumeReportRun>>;
+    const resumeAdapters = analyzerAdaptersFromEnv();
+    try {
+      resumed = await resumeReportRun({
+        root,
+        runId: resumeRun,
+        budget: budgetParsed.budget,
+        ...(refreshParsed.value !== null ? { refreshIntervalMinutes: refreshParsed.value } : {}),
+        ...(resumeAdapters ? { analyzerAdapters: resumeAdapters } : {}),
+      });
+    } catch (e) {
+      return { runId: resumeRun, phase: "failed", reportId: null, error: `report run --resume: ${(e as Error).message}`, cancelled: false, stdout: "", exitCode: 1 };
+    }
     const status = buildRunStatus(root, resumeRun);
     const phase = resumed.result.run?.phase ?? "unknown";
     const stdout = wantJson
@@ -306,6 +356,16 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
   }
 
   const detach = flags.detach === true;
+  // ── THE ANALYZER KIND FLAG (`report run --kind <analysis-kind>`) ──────────────────────────
+  // ⛔ An unreadable value is NOT defaulted to claims: 「问错了 kind」 and 「按 claims 跑」 must never
+  // be the same outcome.
+  const kindFlag = str(flags, "kind");
+  let adaptersFromEnv: AnalyzerAdapterRegistry | undefined;
+  try {
+    adaptersFromEnv = analyzerAdaptersFromEnv();
+  } catch (e) {
+    return { runId: "", phase: "failed", reportId: null, error: `report run: ${(e as Error).message}`, cancelled: false, stdout: "", exitCode: 1 };
+  }
   const rootArg = typeof flags.root === "string" ? flags.root : undefined;
   const explicitNamespace = {
     ...(str(flags, "model") ? { servedModel: str(flags, "model")! } : {}),
@@ -340,7 +400,8 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
         return;
       }
       const snapshot = await readTaskSnapshot(client);
-      prepared = prepareReportRun({
+      try {
+        prepared = prepareReportRun({
         root,
         tasks: snapshot.tasks,
         malformed: snapshot.malformed,
@@ -350,7 +411,16 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
         // The synthesis plan is FROZEN into the manifest: the detached child re-reads it from there,
         // so a run launched with `--detach` executes what the caller asked for, not a default.
         synthesis: synthesisParsed.synthesis,
-      });
+        // WHICH ANALYZER (GOAL-932 / AC-1103). An omitted kind is the legacy claims analyzer; a kind
+        // this process has no executable adapter for is refused BY NAME (below), never downgraded.
+        ...(kindFlag !== null ? { analyzerKind: kindFlag } : {}),
+        ...(kindFlag !== null && adaptersFromEnv ? { analyzerAdapters: adaptersFromEnv } : {}),
+        });
+      } catch (e) {
+        // A NAMED analyzer refusal at prepare time: no run is minted, so nothing downstream can read
+        // it as 「queued」. The code travels in the message (the CLI's one-line failure surface).
+        failure = `report run: ${(e as Error).message}`;
+      }
     },
     { providerId: flags.provider, root: rootArg },
   );
@@ -396,7 +466,17 @@ async function runReportCommand(flags: Record<string, any>): Promise<ReportRunOu
   }
 
   const root = resolvedRoot(flags);
-  const result = await executeReportRun({ root, runId: ready.runId, budget: budgetParsed.budget });
+  let result: ExecuteRunResult;
+  try {
+    result = await executeReportRun({
+      root,
+      runId: ready.runId,
+      budget: budgetParsed.budget,
+      ...(adaptersFromEnv ? { analyzerAdapters: adaptersFromEnv } : {}),
+    });
+  } catch (e) {
+    return { runId: ready.runId, phase: "failed", reportId: null, error: `report run: ${(e as Error).message}`, cancelled: false, stdout: "", exitCode: 1 };
+  }
   const status = buildRunStatus(root, ready.runId);
   const stdout = wantJson
     ? JSON.stringify({ command: "report run", schema: "quay-report-run-result/v1", runId: ready.runId, snapshotId: ready.snapshot.snapshotId, execution: "inline", status }, null, 2) + "\n"
@@ -590,6 +670,13 @@ export async function handleReport({ sub, flags }: CliCtx) {
     else {
       process.stdout.write(`run ${doc.runId}: ${doc.phase}${doc.error ? ` (${doc.error})` : ""}\n`);
       process.stdout.write(`  snapshot ${doc.snapshotId}\n  report ${doc.reportId ?? "(none)"}\n  tokens: actual=${doc.usage.actual ?? "unavailable"} estimated=${doc.usage.estimated ?? "none"}\n`);
+      if (doc.analyzer) {
+        // WHICH ANALYZER (GOAL-932 / AC-1103): a status reader must not have to infer it from files.
+        const seam = doc.analyzer;
+        process.stdout.write(
+          `  analyzer: ${seam.kind} (${seam.schema}, ${seam.implementation}, transport=${seam.transport.mode})${seam.plan ? ` plan=${seam.plan.fingerprint.slice(0, 12)}… shards=${seam.plan.shards.length}` : ""}${seam.shards ? ` replayed=${seam.shards.replayed} reused=${seam.shards.reused}` : ""}${seam.latest ? ` latest=${seam.latest.moved ? "moved" : `not moved (${seam.latest.reasons.join("; ")})`}` : ""}${seam.refusal ? ` refusal=${seam.refusal.code}` : ""} artifact=${doc.analyzerArtifact}\n`,
+        );
+      }
       // The execution/recovery ledger is its own line: a phase that only STARTED is not printed as
       // finished, and a resumed run is visible as resumed (⛔ never folded into `phase`).
       process.stdout.write(
@@ -642,6 +729,47 @@ export async function handleReport({ sub, flags }: CliCtx) {
 
   if (sub === "show") {
     const root = resolvedRoot(flags);
+    // ── `report show --kind <analysis-kind> [--run <id>]` — THE KIND-ISOLATED READER (AC-1103) ──
+    // An analyzer artifact is a different document under a different pointer; the CLAIMS reader above
+    // stays byte-identical when `--kind` is omitted. The artifact is judged by the analyzer's OWN
+    // validator, so a tampered document reads `unreadable`, never 「ok」 with a wrong reportId.
+    const showKind = str(flags, "kind");
+    if (showKind !== null && showKind !== LEGACY_CLAIMS_KIND) {
+      if (showKind !== DOMAIN_HISTORY_KIND) {
+        process.stderr.write(`report show: no reader is registered for analysis kind ${JSON.stringify(showKind)}\n`);
+        process.exitCode = 1;
+        return;
+      }
+      const pointer = LP.readAnalyzerLatest(root, showKind);
+      const id = runFlag ?? (pointer.state === "ok" ? pointer.pointer.runId : null);
+      if (id === null) {
+        if (wantJson) writeJson({ command: "report show", kind: showKind, state: "absent", evaluated: false, reason: pointer.reason ?? `no ${showKind} analysis has been published` });
+        else process.stderr.write(`absent: ${pointer.reason ?? `no ${showKind} analysis has been published`}\n`);
+        process.exitCode = 3;
+        return;
+      }
+      const artifact = readAnalyzerArtifact(root, id, validateDomainArtifact);
+      const status = buildRunStatus(root, id);
+      const doc = {
+        command: "report show",
+        kind: showKind,
+        runId: id,
+        artifactSchema: status?.analyzer?.schema ?? null,
+        state: artifact.state,
+        reportId: artifact.reportId,
+        reportHash: artifact.reportHash,
+        identity: artifact.state === "ok" ? (artifact.document as { identity?: unknown }).identity ?? null : null,
+        pointer: pointer.state === "ok" ? pointer.pointer : null,
+        evaluated: artifact.state === "ok",
+        reason: artifact.reason,
+      };
+      if (wantJson) writeJson(doc);
+      else if (artifact.state === "ok") {
+        process.stdout.write(`${showKind} artifact ${artifact.reportId} (run ${id})\n  reportHash ${artifact.reportHash}\n`);
+      } else process.stderr.write(`${artifact.state}: ${artifact.reason ?? ""}\n`);
+      process.exitCode = artifact.state === "ok" ? 0 : artifact.state === "unreadable" ? 1 : 3;
+      return;
+    }
     const doc: ShowDocument = showReport(root, runFlag);
     if (wantJson) writeJson(doc);
     else if (doc.state === "ok" && doc.report) {
@@ -700,17 +828,20 @@ export async function handleReport({ sub, flags }: CliCtx) {
       "  preview   [--warmup-run <id>] [--workspace <name|path>] [--list] [--show] [--revision <id>]\n" +
       "            [--no-write] [--root <ws>] [--provider <id>] [--json]\n" +
       "  plan      [--root <ws>] [--provider <id>] [--model <namespace>] [--summary] [--rebuild] [--json]\n" +
-      "  run       [--root <ws>] [--provider <id>] [--model <ns>] [--prompt-schema <id>]\n" +
+      "  run       [--root <ws>] [--provider <id>] [--model <ns>] [--prompt-schema <id>] [--kind <analysis-kind>]\n" +
       "            [--context-tokens N] [--output-reserve-tokens N] [--detach] [--json]\n" +
       "            [--no-model-synthesis] [--model-timeout-ms N] [--model-max-wall-ms N]\n" +
       "            [--model-concurrency N] [--model-retries N] [--model-max-turns N]\n" +
       "            [--resume <runId>] [--refresh-interval-minutes N]   (resume a non-terminal run)\n" +
       "  namespace: --model names the EXTRACTION namespace (the cache key), not the synthesis model.\n" +
+      "  --kind names the ANALYSIS kind (default report-claims). A kind this runtime ships no executable\n" +
+      "         adapter for is refused by name: it is never downgraded to the claims analyzer.\n" +
       "            Omitted => loop.semantic_warmup.served_model in .quay/config.yml (canonical),\n" +
       "            else the single namespace the extraction cache holds, else 'unassigned'.\n" +
       "  status    [--root <ws>] [--run <runId>] [--json]\n" +
       "  cancel    [--root <ws>] [--run <runId>] [--reason <text>] [--json]\n" +
-      "  show      [--root <ws>] [--run <runId>] [--json]\n" +
+      "  show      [--root <ws>] [--run <runId>] [--kind <analysis-kind>] [--json]\n" +
+      "            --kind reads a KIND-ISOLATED analyzer artifact (default: the claims report)\n" +
       "  latest    [--root <ws>] [--provider <id>] [--json]\n" +
       "  validate  [--root <ws>] [--run <runId>] [--provider <id>] [--json]\n",
   );

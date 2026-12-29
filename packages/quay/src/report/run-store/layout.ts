@@ -76,3 +76,64 @@ export function modelShardDir(root: string, snapshotId: string): string {
 export function modelShardPath(root: string, snapshotId: string, inputKey: string): string {
   return path.join(modelShardDir(root, snapshotId), `${inputKey}.json`);
 }
+
+// ── the ANALYZER store (GOAL-932 / AC-1103) ─────────────────────────────────────────────────
+//   .quay/reports/runs/<runId>/analyzer-report.json        ← the kind's immutable artifact
+//   .quay/reports/analyzers/<kind>/latest.json            ← the kind-isolated pointer
+//   .quay/reports/analyzers/<kind>/shards/<key>.json      ← the analyzer shard cache
+//
+// ⛔ KIND-ISOLATION IS STRUCTURAL, not a rule someone remembers: the kind is a DIRECTORY segment of
+// both the pointer and the shard cache, so a domain run cannot read — or move — the claims
+// `latest.json`. The legacy claims carriers above are unchanged: an analyzer-less run keeps writing
+// exactly the files it always wrote.
+export const ANALYZER_LAYOUT = {
+  dir: path.join(".quay", "reports", "analyzers"),
+  /** The report document inside a run directory (beside `run.json`, never `report.json`). */
+  reportFile: "analyzer-report.json",
+  latestFile: "latest.json",
+  shardsDir: "shards",
+} as const;
+
+/** A contract kind is a closed-vocabulary token; the sanitiser is for a foreign/corrupt manifest. */
+export function analyzerKindSegment(kind: string): string {
+  return String(kind ?? "").replace(/[^A-Za-z0-9._-]/g, "_") || "_";
+}
+
+export function analyzerDir(root: string, kind: string): string {
+  return path.join(root, ANALYZER_LAYOUT.dir, analyzerKindSegment(kind));
+}
+
+export function analyzerLatestFilePath(root: string, kind: string): string {
+  return path.join(analyzerDir(root, kind), ANALYZER_LAYOUT.latestFile);
+}
+
+export function analyzerShardDir(root: string, kind: string): string {
+  return path.join(analyzerDir(root, kind), ANALYZER_LAYOUT.shardsDir);
+}
+
+export function analyzerShardPath(root: string, kind: string, key: string): string {
+  return path.join(analyzerShardDir(root, kind), `${key.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+}
+
+export function analyzerReportFilePath(root: string, runId: string): string {
+  return path.join(runDir(root, runId), ANALYZER_LAYOUT.reportFile);
+}
+
+// ── the ACCEPTED HANDOFF store (case B) ─────────────────────────────────────────────────────
+//   .quay/reports/snapshots/domain/<snapshotId>.json      ← the APPROVED authority-aware snapshot
+//
+// The Q2 artifact (`semantic/domain-history/snapshot.ts`) is the accepted INPUT of a domain run; a
+// run prepared from it persists it BY CONTENT ADDRESS here, so a later execution/resume reads the
+// SAME approved document instead of re-freezing a legacy `quay-report-snapshot/v1` projection of the
+// same rows. It is a distinct directory from `snapshots/<id>.json` because the two documents are
+// different artifacts with different addresses — one must never be read as the other.
+export const DOMAIN_SNAPSHOT_LAYOUT = path.join(".quay", "reports", "snapshots", "domain");
+
+export function domainSnapshotDir(root: string): string {
+  return path.join(root, DOMAIN_SNAPSHOT_LAYOUT);
+}
+
+export function domainSnapshotFilePath(root: string, snapshotId: string): string {
+  return path.join(domainSnapshotDir(root), `${snapshotId.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+}
+

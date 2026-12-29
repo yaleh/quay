@@ -27,6 +27,7 @@ import {
   emptyProgress,
   REPORT_RUN_SCHEMA,
   tokenReading,
+  type AnalyzerRunState,
   type ModelCallRecord,
   type RunManifest,
   type RunRead,
@@ -60,6 +61,9 @@ export function createRunManifest(input: {
   synthesis?: SynthesisPlan;
   /** The run's provenance block when it will carry batch calls; `null`/omitted ⇔ deterministic. */
   provenance?: ReportJobProvenance | null;
+  /** WHICH ANALYZER this run executes (GOAL-932 / AC-1103). Omitted ⇒ a legacy claims run and the
+   *  field stays ABSENT (硬规则 6 — the service only writes it when an adapter was resolved). */
+  analyzer?: AnalyzerRunState | null;
 }): RunManifest {
   const at = input.now().toISOString();
   const run: RunManifest = {
@@ -87,6 +91,9 @@ export function createRunManifest(input: {
     recovery: null,
     refreshIntervalMinutes: null,
   };
+  // Only a run that an adapter was resolved for carries the block; an omitted one stays ABSENT so a
+  // legacy claims row and an explicit claims run are not forced into the same file shape.
+  if (input.analyzer !== undefined && input.analyzer !== null) run.analyzer = input.analyzer;
   // A `source:"model"` run carries its provenance block from the FIRST write — with the served
   // reading honestly `null` + 「not read yet」 until a call's stream has been read, and the
   // transport the executor declared (a caller that injected nothing gets the production seam).

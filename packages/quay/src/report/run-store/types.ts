@@ -187,6 +187,153 @@ export interface ModelShardRecord {
   recordedAt: string;
 }
 
+// ── THE ANALYZER SEAM'S PERSISTED STATE (GOAL-932 / AC-1103) ────────────────────────────────
+//
+// ONE report runtime, TWO analyzers. Everything an analyzer-run needs a later reader (or a resumed
+// execution) to know is here, on the manifest: WHICH analyzer, WHICH schema/codec/prompt versions,
+// the FROZEN INPUT it was accepted against, the ACCEPTED PLAN with its budgets and fingerprint, the
+// shard cache identity axes, and the shard reading (replayed vs reused). ⛔ These are READINGS, not
+// declarations: `shards.replayed` is written by the execution that actually replayed a shard, and
+// `latest.moved` by the write phase that actually moved the pointer.
+//
+// `RunManifest.analyzer` is OPTIONAL: a manifest written before the seam existed carries none, and
+// that absence means 「legacy claims run」 (硬规则 6 — absence is not a value, so nothing here
+// back-fills it). A run created by the seam ALWAYS carries the block, including the default kind.
+export const ANALYZER_IMPLEMENTATIONS = ["legacy-claims", "replay", "model"] as const;
+export type AnalyzerImplementation = (typeof ANALYZER_IMPLEMENTATIONS)[number];
+
+/** HOW a shard's answer is carried (closed vocabulary; see `semantic/domain-history/analyzer.ts`). */
+export const ANALYZER_TRANSPORTS = ["none", "replay", "model"] as const;
+export type AnalyzerTransport = (typeof ANALYZER_TRANSPORTS)[number];
+
+/** One frozen input family's digest. `hash: null` ⇔ the family was NOT read (the state says why). */
+export interface AnalyzerFrozenInputRow {
+  source: string;
+  state: string;
+  hash: string | null;
+  records: number | null;
+}
+
+export interface AnalyzerFrozenInputState {
+  /** sha256 over the frozen rows + the snapshot identity: the INPUT ADDRESS a plan is accepted for. */
+  inputHash: string;
+  /** The observation cutoff the frozen input was entitled to read to (`snapshot.frozenAt`). */
+  observedThrough: string | null;
+  rows: AnalyzerFrozenInputRow[];
+  /** WHICH artifact the frozen input was built from: the legacy `quay-report-snapshot/v1`
+   *  projection, or the APPROVED authority-aware domain snapshot. The two are different inputs and
+   *  cannot share an address (case B). */
+  source?: "legacy-snapshot" | "domain-snapshot";
+  /** The authority-aware snapshot's manifest hash, when `source === "domain-snapshot"` (it is part
+   *  of the input address). Omitted for a legacy snapshot — absence is not a fabricated hash. */
+  manifestHash?: string | null;
+}
+
+/** ONE planned shard of the analyzer's frozen plan. */
+export interface AnalyzerShardPlan {
+  shardId: string;
+  kind: "map" | "reduce";
+  level: number;
+  /** sha256 of the shard's OWN frozen input (the plan's acceptance binding). */
+  inputHash: string;
+  /** sha256 of the prompt bytes the analyzer's codec produces for this shard. */
+  promptHash: string;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
+}
+
+/** The ACCEPTED plan (persisted BEFORE execution returns — the detached-start requirement). */
+export interface AnalyzerPlanState {
+  fingerprint: string;
+  budget: { contextTokens: number; outputReserveTokens: number; callOverheadTokens: number; unitOverheadTokens: number };
+  estimatedTokens: number;
+  shards: AnalyzerShardPlan[];
+}
+
+/**
+ * The shard cache identity axes (GOAL-932 Plan 3). A shard may be reused ONLY when ALL of them
+ * match: a hit cannot cross kinds, schemas, codecs/prompts, model configurations, plans or frozen
+ * inputs. Kept on the manifest so a reader can re-derive a cache key (or prove why it missed).
+ */
+export interface AnalyzerCacheIdentityState {
+  kind: string;
+  schema: string;
+  codecVersion: string;
+  promptVersion: string;
+  /** The model identity/configuration this run's shards were carried under (`replay:<id>` for a
+   *  recorded-answer run, ⛔ never a model name it did not use). */
+  model: string;
+  planFingerprint: string;
+}
+
+/** What the execution actually did with its shards. Counts, never booleans (硬规则 3). */
+export interface AnalyzerShardReading {
+  planned: number;
+  /** Shards answered by the analyzer's own codec (a replay invocation — NOT a model call). */
+  replayed: number;
+  /** Shards served from the persisted analyzer cache (nothing was invoked). */
+  reused: number;
+  /** CALLER ATTEMPTS the shards cost (a retried shard counts every attempt). `0` ⇔ no shard was
+   *  answered in this execution (all reused, or the run failed before the map phase). */
+  attempts?: number;
+  /** Launcher invocations actually spent (⛔ a replay spends none). */
+  invocations?: number;
+}
+
+/**
+ * The ACCEPTED HANDOFF a run was prepared from (case B): the APPROVED authority-aware snapshot, the
+ * plan/budget accepted for it, and the reference/protection values the acceptance was made under.
+ * Persisted so a later execution (a detached child, a resume, a reader) re-checks against the SAME
+ * acceptance instead of re-freezing a weaker projection or silently swapping a budget.
+ */
+export interface AnalyzerAcceptedHandoff {
+  /** WHICH artifact the frozen input came from. Both are accepted, neither is a fallback. */
+  source: "legacy-snapshot" | "domain-snapshot";
+  snapshotId: string;
+  /** The authority-aware manifest hash (null ⇔ the legacy snapshot route). */
+  manifestHash: string | null;
+  /** The accepted ANALYZER plan's fingerprint (⛔ never re-planned in place). */
+  planFingerprint: string;
+  /** The Q2 REPORT plan the snapshot was bound to (`snapshot.planBinding.planFingerprint`) — a
+   *  different vocabulary from the analyzer plan above, and the reason both are recorded. `null` ⇔
+   *  the legacy-snapshot route, which has no Q2 binding. */
+  reportPlanFingerprint: string | null;
+  /** The EXACT budget the plan was accepted under, with all four values present. */
+  budget: { contextTokens: number; outputReserveTokens: number; callOverheadTokens: number; unitOverheadTokens: number };
+  /** The merge-target reference the acceptance was made against (snapshot route only). */
+  reference: { ref: string | null; refSha: string | null } | null;
+  /** The protection values the acceptance fixed (snapshot route only). */
+  protection: { complete: boolean; contractVersion: string | null; producerVersion: string | null; counts: { tasks: number; coverage: number; spans: number } } | null;
+}
+
+export interface AnalyzerRunState {
+  kind: string;
+  registrationId: string;
+  schema: string;
+  producerVersion: string;
+  codecVersion: string;
+  promptVersion: string;
+  implementation: AnalyzerImplementation;
+  /** HOW the shard answers are carried. `replay` ⇔ recorded answers (zero model calls);
+   *  `model` ⇔ the shared async caller port (the runtime's attempt/retry/usage path). */
+  transport: { mode: AnalyzerTransport; reason: string };
+  /** WHICH ACCEPTED HANDOFF this run executes, when its input did not come from the runtime's own
+   *  in-memory freeze. Present on every analyzer run (both routes), so 「what was accepted」 is a
+   *  persisted reading rather than a recomputation. */
+  accepted?: AnalyzerAcceptedHandoff | null;
+  frozenInput: AnalyzerFrozenInputState | null;
+  plan: AnalyzerPlanState | null;
+  cacheIdentity: AnalyzerCacheIdentityState | null;
+  shards: AnalyzerShardReading | null;
+  /** The immutable artifact this run installed (kind-isolated; ⛔ never the legacy claims report). */
+  publication: { file: string; reportId: string; reportHash: string } | null;
+  /** WHAT HAPPENED TO THE KIND-ISOLATED POINTER. `moved:false` + named reasons, or null ⇔ this
+   *  execution never reached a write phase. */
+  latest: { moved: boolean; reasons: string[] } | null;
+  /** A NAMED refusal that stopped the analyzer path before any shard ran. */
+  refusal: { code: string; reason: string } | null;
+}
+
 export interface RunManifest {
   schema: typeof REPORT_RUN_SCHEMA;
   runId: string;
@@ -207,6 +354,9 @@ export interface RunManifest {
   durationMs: number | null;
   /** HOW this run synthesises (see `SynthesisPlan`). Absent on legacy manifests ⇒ deterministic. */
   synthesis: SynthesisPlan;
+  /** WHICH ANALYZER this run executes and everything the seam persisted (see `AnalyzerRunState`).
+   *  ABSENT ⇔ the manifest predates the seam ⇒ a legacy claims run (硬规则 6: never back-filled). */
+  analyzer?: AnalyzerRunState | null;
   /**
    * WHAT JOB THIS RUN IS, WHO WAS LAUNCHED FOR IT, WHICH MODEL THE ARGV DECLARED, HOW THE CALLS
    * WERE CARRIED AND WHO ANSWERED THEM (GOAL-923 / AC-1045 + AC-1046).

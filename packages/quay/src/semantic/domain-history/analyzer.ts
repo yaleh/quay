@@ -1,0 +1,793 @@
+// semantic/domain-history/analyzer.ts — THE ANALYZER SEAM of the ONE report runtime
+// (GOAL-932 / AC-1103; task gap-domain-history-shared-report-runtime, Plan 1).
+//
+// ── WHAT THIS IS ──────────────────────────────────────────────────────────────────────────────
+// There is ONE report runtime (`report/report-service.ts`): it owns the durable run, the phases,
+// cancellation, recovery, the shard cache, publication and the pointer. This module is the BOUNDED
+// seam through which an analyzer plugs into that runtime — it is ⛔ NOT a second driver, a second
+// model host, a retry loop or a store:
+//
+//   FROZEN INPUT   `buildFrozenInput(source)` → the input address a plan is accepted for;
+//   PLAN           `plan(input, budget)`       → the frozen shards + budgets (persisted BEFORE
+//                                                a start returns, so a detached child runs the
+//                                                SAME plan the caller accepted);
+//   CODEC          `promptFor` / `decode`      → the prompt bytes and the answer shape;
+//   ASSEMBLE       `assemble(input, plan, answers)` → the deterministic reduce (⛔ never a model);
+//   STAMP          `stamp(body, identity)`     → the report's own identity (scope, run, hashes);
+//   VALIDATE       `validate(report)`          → the contract's OWN validator, never a second one.
+//
+// ── THE SHARDS GO THROUGH ONE AWAITED PORT ───────────────────────────────────────────────────
+// `call` is the adapter's own caller and `ExecuteRunOptions.call` the caller-injected one; the
+// RUNTIME owns the attempt loop, the bounded retry, the usage reading and the cancel boundary, and
+// the codec decodes the RETURNED TEXT synchronously. A replay's caller answers with recorded bytes
+// and `invocations: 0`; a `model` transport answers with the caller's own attempts/usage. ⛔ An
+// adapter never answers out of its own state.
+//
+// ── WHAT SHIPS, AND WHAT DELIBERATELY DOES NOT ───────────────────────────────────────────────
+// This module ships the GENERIC seam (registry + refusal vocabulary + the frozen-input/plan/codec
+// vocabulary) and a REFERENCE DOMAIN ADAPTER that answers from RECORDED responses
+// (`createDomainReplayAnalyzer`). ⛔ It does not ship a domain generator: the replay adapter is
+// constructed by a caller who HAS recorded answers (a test, a drill, the runtime checker), and the
+// SHIPPING registry carries only the legacy claims analyzer. So 「合同可用」 still cannot be read as
+// 「生成器可用」: `quay report capabilities` is unchanged, and `report run --kind domain-history`
+// against the shipping registry is a named `unimplemented-kind` refusal — never an empty report.
+//
+// ── REFUSALS ARE NAMED (硬规则 3b) ────────────────────────────────────────────────────────────
+//   unknown-kind          the kind is not in the contract's ANALYSIS_KINDS at all
+//   unregistered-kind     a contract kind NOTHING registered in this runtime
+//   unimplemented-kind    registered, but its `implementation` is not executable by this runtime
+//   malformed-registration / duplicate-registration
+//   input-unreadable / plan-unbuildable
+//   answer-absent         the replay adapter has NO recorded answer for this frozen input + shard
+//   answer-invalid        a recorded answer does not satisfy this adapter's own codec
+// ⛔ None of them is a boolean, and none of them is an empty successful report.
+
+import {
+  ANALYSIS_KINDS,
+  DEFAULT_ANALYSIS_KIND,
+  DOMAIN_HISTORY_CONTRACT_VERSION,
+  DOMAIN_HISTORY_PRODUCER_VERSION,
+  DOMAIN_HISTORY_SCHEMA,
+  SOURCE_STATES,
+  canonicalJson,
+  computeReportHash,
+  domainReportIdFor,
+  validateDomainReport,
+  type AnalysisKind,
+  type DomainHistoryReport,
+  type ValidationIssue,
+} from "./contract.ts";
+import { sha256Hex } from "../../kernel/sha256.ts";
+// The ONE plain-object narrowing (kernel leaf). A private copy in this module was caught by
+// `packages/quay/test/kernel-record-narrow.test.mjs` (arm ①b): the leaf is the only home.
+import { isPlainRecord } from "../../kernel/plain-record.ts";
+
+// ── the seam's persisted vocabulary (mirrors `report/run-store/types.ts` structurally) ────────
+// The run-store OWNS the persisted shapes; this module declares the structural subset it produces,
+// so the semantic slice never imports the report layer (the dependency direction is one-way:
+// report → semantic/domain-history, never the reverse).
+
+export interface AnalyzerFrozenInput {
+  /** sha256 over the frozen rows + the snapshot identity. */
+  inputHash: string;
+  observedThrough: string | null;
+  rows: Array<{ source: string; state: string; hash: string | null; records: number | null }>;
+}
+
+export interface AnalyzerPlannerBudget {
+  contextTokens: number;
+  outputReserveTokens: number;
+  callOverheadTokens: number;
+  unitOverheadTokens: number;
+}
+
+export interface AnalyzerShard {
+  shardId: string;
+  kind: "map" | "reduce";
+  level: number;
+  inputHash: string;
+  promptHash: string;
+  estimatedInputTokens: number;
+  estimatedOutputTokens: number;
+}
+
+export interface AnalyzerPlan {
+  fingerprint: string;
+  budget: AnalyzerPlannerBudget;
+  estimatedTokens: number;
+  shards: AnalyzerShard[];
+}
+
+export type AnalyzerImplementation = "legacy-claims" | "replay" | "model";
+
+/** HOW a shard's answer is carried (a closed three-value vocabulary, ⛔ never a boolean):
+ *   `none`   — the legacy claims pipeline answers through its own map/reduce, not this seam;
+ *   `replay` — a RECORDED answer is decoded: zero model invocations (`invocations:0`);
+ *   `model`  — a production-shaped caller port is awaited (the shared attempt/retry/usage path).
+ *  The distinction is persisted and gates the usage reading: a replay is NOT a model invocation. */
+export type AnalyzerTransportMode = "none" | "replay" | "model";
+
+export type AnalyzerRefusalCode =
+  | "unknown-kind"
+  | "unregistered-kind"
+  | "unimplemented-kind"
+  | "malformed-registration"
+  | "duplicate-registration"
+  | "input-unreadable"
+  | "plan-unbuildable"
+  | "answer-absent"
+  | "answer-invalid"
+  | "caller-absent"
+  // ── the ACCEPTED HANDOFF (case B). Each refusal is a different reading of 「the approved
+  //    artifact/plan/reference you handed over does not authorise this run」, never one merged
+  //    "invalid handoff".
+  | "handoff-kind-mismatch"
+  | "handoff-malformed"
+  | "handoff-invalid"
+  | "handoff-workspace-mismatch"
+  | "handoff-plan-unbound"
+  | "handoff-plan-mismatch"
+  | "handoff-reference-mismatch"
+  | "handoff-protection-mismatch"
+  | "accepted-source-drift";
+
+export interface AnalyzerRefusal {
+  ok: false;
+  code: AnalyzerRefusalCode;
+  subject: string;
+  reason: string;
+}
+
+export interface AnalyzerOk<T> {
+  ok: true;
+  value: T;
+}
+
+export function refuseAnalyzer(code: AnalyzerRefusalCode, subject: string, reason: string): AnalyzerRefusal {
+  return { ok: false, code, subject, reason };
+}
+
+/** The boolean discriminant does NOT narrow a union under this repo's tsconfig (`strict:false` ⇒
+ *  `strictNullChecks:false`), so every caller reads a seam result through this guard rather than a
+ *  cast scattered at each call site. `ok:true` is the ONLY accepted state; anything else is a named
+ *  refusal (硬规则 3b: 「读不懂」 must not be read as 「合格」). */
+export function isAnalyzerRefusal(result: { ok: boolean } | null | undefined): result is AnalyzerRefusal {
+  return !result || result.ok !== true;
+}
+
+/** The structural source a frozen input is built from (the report snapshot satisfies it). */
+export interface AnalyzerFrozenSource {
+  snapshotId: string;
+  frozenAt: string;
+  workspaceScope: string;
+  complete: boolean;
+  tasks: ReadonlyArray<{ taskId: string; recordHash: string; bodyHash: string }>;
+  malformed: ReadonlyArray<{ file: string; error: string }>;
+  /** The AUTHORITY-AWARE snapshot's manifest hash (`semantic/domain-history/snapshot.ts`), when the
+   *  source IS that artifact. It folds the manifest — selection, per-field authority, coverage, spans —
+   *  into the input address, so a plan accepted over an APPROVED corpus cannot be replayed against a
+   *  legacy `quay-report-snapshot/v1` projection of the same rows. Omitted/NULL ⇔ the legacy snapshot
+   *  route, whose address is (as before) the rows alone: absence is not a fabricated hash (硬规则 6). */
+  manifestHash?: string | null;
+}
+
+/** The frozen source a plan is accepted against. `snapshotId` is the STALENESS anchor: a plan whose
+ *  snapshot no longer matches the run's is refused by name (⛔ never executed against a shifted
+ *  corpus), while an unchanged source replays to the same `inputHash` (cache hits are possible). */
+export interface AnalyzerStampedIdentity {
+  workspaceScope: string;
+  analysisId: string;
+  /** The durable run this document is the product of (`null` ⇔ a contract/fixture-stage report). */
+  runId: string | null;
+  sourceHash: string;
+  observedThrough: string | null;
+  generatedAt: string;
+  /** Launcher invocations this document's shards cost. `0`/omitted ⇔ a replay (synthesis "none"):
+   *  the contract refuses `synthesis:"none"` with a non-zero count, so the two are the SAME reading
+   *  and cannot disagree. */
+  modelCalls?: number;
+}
+
+// ── THE SHARED ASYNC CALLER PORT (Plan 3; independent refutation case A) ────────────────────
+//
+// ⛔ The adapter NEVER answers a shard synchronously out of its own state and calls that "the run".
+// A shard goes through ONE awaited port, and the RUNTIME — not the adapter — owns the attempt loop,
+// the bounded retry, the usage reading and the cancel boundary. That is what makes a production
+// (model) analyzer and a recorded replay distinguishable BY THEIR ANSWERS while sharing one code
+// path: a replay answers with `invocations: 0` and no usage; a model transport answers with the
+// caller's own attempt/usage readings.
+//
+// The request/answer shapes mirror `report-map-reduce.ts#ModelCall`/`ModelAnswer` field for field
+// (⛔ this module may not import `report/`: the dependency direction is report → semantic). The
+// runtime adapts the EXISTING `ExecuteRunOptions.call` seam onto this port, so a test fake and the
+// production launcher are the same seam — not a second one invented for analyzers.
+export interface AnalyzerShardRequest {
+  readonly kind: "analyzer-shard";
+  /** The recording/cache identity of THIS shard under THIS frozen input (`<inputHash>:<shardId>`). */
+  readonly id: string;
+  readonly shardId: string;
+  readonly inputHash: string;
+  readonly prompt: string;
+  readonly maxOutputTokens: number;
+}
+
+export interface AnalyzerShardAnswer {
+  /** The answer TEXT (`null` ⇔ the port produced none — a NAMED refusal downstream, ⛔ never an
+   *  empty payload). The codec decodes it synchronously; pure synchronous decoding after the caller
+   *  returns text is the contract, not a shortcut. */
+  readonly text?: string | null;
+  /** What the caller reported about the tokens it spent. Absent ⇒ nothing reported (unavailable). */
+  readonly usage?: { readonly actualTokens?: number | null } | null;
+  /** Attempts the CALLER took for this shard (`1` ⇔ no internal retry). */
+  readonly attempts?: number;
+  /** Launcher invocations this answer cost. `0` ⇔ this was a replay (⛔ not a model call). */
+  readonly invocations?: number;
+  readonly reused?: boolean;
+  readonly servedModel?: string | null;
+  /** A NAMED terminal. Absent/`"ok"` ⇔ the caller produced an answer; anything else is a failure
+   *  the runtime may retry (bounded) or report. */
+  readonly terminal?: string | null;
+}
+
+export type AnalyzerCall = (request: AnalyzerShardRequest) => Promise<AnalyzerShardAnswer>;
+
+/** ONE analyzer, as the shared runtime sees it. Every method is a PURE function of its arguments. */
+export interface AnalyzerAdapter {
+  readonly kind: AnalysisKind;
+  readonly registrationId: string;
+  readonly schema: string;
+  readonly producerVersion: string;
+  readonly codecVersion: string;
+  readonly promptVersion: string;
+  readonly implementation: AnalyzerImplementation;
+  /** What the shard answers are carried by. `replay` ⇔ recorded answers ⇒ zero model calls. */
+  readonly transport: { mode: AnalyzerTransportMode; reason: string };
+  /** The model identity/configuration axis of the shard cache key. A replay adapter names the
+   *  replay, ⛔ never a model it did not call. */
+  modelIdentity(): string;
+  buildFrozenInput(source: AnalyzerFrozenSource): AnalyzerOk<AnalyzerFrozenInput> | AnalyzerRefusal;
+  /** The ACCEPTED plan. Deterministic for one frozen input + budget. */
+  plan(input: AnalyzerFrozenInput, budget?: Partial<AnalyzerPlannerBudget>): AnalyzerOk<AnalyzerPlan> | AnalyzerRefusal;
+  /** The prompt bytes for one shard — the codec's encode half. */
+  promptFor(shard: AnalyzerShard, input: AnalyzerFrozenInput): string;
+  /** The port request for one shard (the codec's encode half, request-shaped). */
+  requestFor(shard: AnalyzerShard, input: AnalyzerFrozenInput): AnalyzerShardRequest;
+  /** The adapter's OWN caller (a replay's recorded answers, or a production launcher). The runtime
+   *  uses `ExecuteRunOptions.call` when the caller supplied one — the SAME seam, never a second. */
+  call: AnalyzerCall | null;
+  /** The codec's decode half: answer TEXT → the shard payload. `null` text ⇔ nothing recorded (a
+   *  NAMED `answer-absent` refusal, never an empty answer). */
+  decode(shard: AnalyzerShard, input: AnalyzerFrozenInput, text: string | null | undefined): AnalyzerOk<{ payload: unknown; digest: string }> | AnalyzerRefusal;
+  /** The deterministic reduce: every shard answer → the analyzer's report body. */
+  assemble(input: AnalyzerFrozenInput, plan: AnalyzerPlan, answers: ReadonlyMap<string, unknown>): AnalyzerOk<unknown> | AnalyzerRefusal;
+  /** Stamp the run's own identity onto the assembled body. */
+  stamp(body: unknown, identity: AnalyzerStampedIdentity): AnalyzerOk<{ report: unknown; reportId: string; reportHash: string }> | AnalyzerRefusal;
+  /** `ok` is the ONLY verdict; a refusal names a code and the validator's own issues. The shape is
+   *  deliberately a flat record (not a discriminated union): this repo's `strict:false` tsconfig does
+   *  not narrow a boolean discriminant, and a validator that cannot be read is not a reading. */
+  validate(report: unknown): { ok: boolean; code?: string; issues?: ValidationIssue[] };
+}
+
+// ── the registry (a map lookup, never a switch) ─────────────────────────────────────────────
+
+export interface AnalyzerAdapterRegistry {
+  readonly kind: "quay-report-analyzer-adapters/v1";
+  readonly adapters: ReadonlyMap<AnalysisKind, AnalyzerAdapter>;
+}
+
+export function createAnalyzerAdapterRegistry(): AnalyzerAdapterRegistry {
+  return { kind: "quay-report-analyzer-adapters/v1", adapters: new Map() };
+}
+
+function isKnownKind(value: unknown): value is AnalysisKind {
+  return typeof value === "string" && (ANALYSIS_KINDS as readonly string[]).includes(value);
+}
+
+export function registerAnalyzerAdapter(registry: AnalyzerAdapterRegistry, adapter: unknown): AnalyzerOk<null> | AnalyzerRefusal {
+  if (typeof adapter !== "object" || adapter === null || Array.isArray(adapter)) {
+    return refuseAnalyzer("malformed-registration", "analyzer-adapter", "an analyzer adapter must be an object");
+  }
+  const candidate = adapter as Partial<AnalyzerAdapter>;
+  if (!isKnownKind(candidate.kind)) {
+    return refuseAnalyzer("unknown-kind", String(candidate.kind ?? "(missing)"), `kind must be one of ${JSON.stringify(ANALYSIS_KINDS)} — an unlisted kind has no report contract`);
+  }
+  for (const method of ["modelIdentity", "buildFrozenInput", "plan", "promptFor", "requestFor", "decode", "assemble", "stamp", "validate"] as const) {
+    if (typeof (candidate as Record<string, unknown>)[method] !== "function") {
+      return refuseAnalyzer("malformed-registration", candidate.kind, `${method} must be a function — a registration that cannot do the work advertises a capability it does not have`);
+    }
+  }
+  if (typeof candidate.registrationId !== "string" || candidate.registrationId.trim() === "") {
+    return refuseAnalyzer("malformed-registration", candidate.kind, "registrationId must be a non-empty string");
+  }
+  // ⛔ THREE implementations are executable, and the closed check is about the CONTRACT, not about
+  // what ships: `model` is a production-shaped adapter whose shards go through the shared async
+  // caller port. Accepting the registration does NOT make a domain generator SHIPPED — the shipping
+  // registry still carries none, and `report capabilities` is unchanged.
+  if (candidate.implementation !== "legacy-claims" && candidate.implementation !== "replay" && candidate.implementation !== "model") {
+    return refuseAnalyzer("unimplemented-kind", candidate.kind, `implementation ${JSON.stringify(candidate.implementation)} is not executable by this runtime (it can run legacy-claims, recorded replay and model-caller analyses)`);
+  }
+  if (candidate.implementation !== "legacy-claims") {
+    const transport = candidate.transport as Partial<AnalyzerAdapter["transport"]> | undefined;
+    const modes: readonly AnalyzerTransportMode[] = ["none", "replay", "model"];
+    if (!transport || typeof transport !== "object" || !modes.includes(transport.mode as AnalyzerTransportMode) || typeof transport.reason !== "string" || transport.reason.trim() === "") {
+      return refuseAnalyzer("malformed-registration", candidate.kind, `transport must name one of ${JSON.stringify(modes)} and a non-empty reason — 「how are the answers carried」 is a reading, never a default`);
+    }
+    // A shard is answered ONLY through the port; a replay/model adapter that carries no caller is a
+    // registration whose runs could never execute (named here, not discovered at map time).
+    if (typeof candidate.call !== "function") {
+      return refuseAnalyzer("malformed-registration", candidate.kind, `call must be a function: a ${transport.mode} adapter answers its shards through the shared async caller port, ⛔ never out of its own state`);
+    }
+  }
+  const map = registry.adapters as Map<AnalysisKind, AnalyzerAdapter>;
+  if (map.has(candidate.kind)) {
+    return refuseAnalyzer("duplicate-registration", candidate.kind, `an adapter for ${candidate.kind} is already registered as ${JSON.stringify(map.get(candidate.kind)!.registrationId)}`);
+  }
+  map.set(candidate.kind, candidate as AnalyzerAdapter);
+  return { ok: true, value: null };
+}
+
+/** Address one analyzer by kind. The three refusals stay distinguishable: a typo (`unknown-kind`),
+ *  a contract kind nothing implements (`unregistered-kind`), and a registered-but-inexecutable
+ *  kind (`unimplemented-kind`) are three different things a caller must be able to tell apart. */
+export function dispatchAnalyzerAdapter(registry: AnalyzerAdapterRegistry, kind: unknown): AnalyzerOk<AnalyzerAdapter> | AnalyzerRefusal {
+  if (!isKnownKind(kind)) {
+    return refuseAnalyzer("unknown-kind", String(kind ?? "(missing)"), `kind must be one of ${JSON.stringify(ANALYSIS_KINDS)}`);
+  }
+  const adapter = registry.adapters.get(kind);
+  if (!adapter) {
+    return refuseAnalyzer("unregistered-kind", kind, `no analyzer is registered for kind ${kind} in this runtime — 「尚未实现」 is a named refusal, never an empty successful report`);
+  }
+  if (adapter.implementation !== "legacy-claims" && adapter.implementation !== "replay" && adapter.implementation !== "model") {
+    return refuseAnalyzer("unimplemented-kind", kind, `the registered ${kind} adapter is ${JSON.stringify(adapter.implementation)} — not executable by this runtime`);
+  }
+  return { ok: true, value: adapter };
+}
+
+// ── the frozen input / plan (shared by every adapter) ───────────────────────────────────────
+
+/** The fixed plan budget. ⛔ NOT a host-dependent literal pretending to be 「unlimited」: it bounds
+ *  one shard's prompt, and a budget that cannot hold the frozen input is a named
+ *  `plan-unbuildable`, never a silently dropped tail. */
+export const DOMAIN_PLANNER_BUDGET: AnalyzerPlannerBudget = {
+  contextTokens: 60_000,
+  outputReserveTokens: 8_000,
+  callOverheadTokens: 900,
+  unitOverheadTokens: 0,
+};
+
+/** Rough token estimate: the runtime's planner uses the same order of magnitude, and a plan that
+ *  does not fit is refused rather than truncated. */
+export function estimatePromptTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+/** Frozen input rows → the canonical address. Sorted by source so a reorder cannot change it.
+ *  `manifestHash` is folded in when the source IS the authority-aware snapshot: the ADDRESS then
+ *  covers selection/authority/coverage/spans, so an approved corpus and a legacy projection of the
+ *  same rows are two different inputs (⛔ never one address shared by two readings). */
+export function frozenInputHash(input: {
+  snapshotId: string;
+  workspaceScope: string;
+  rows: ReadonlyArray<{ source: string; state: string; hash: string | null; records: number | null }>;
+  manifestHash?: string | null;
+}): string {
+  const manifestHash = typeof input.manifestHash === "string" && input.manifestHash !== "" ? input.manifestHash : null;
+  return sha256Hex(
+    canonicalJson({
+      schema: "quay-analyzer-frozen-input/v1",
+      snapshotId: input.snapshotId,
+      workspaceScope: input.workspaceScope,
+      ...(manifestHash === null ? {} : { manifestHash }),
+      rows: [...input.rows].sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0)),
+    }),
+  );
+}
+
+/** A planner budget REFUSED BY NAME when it cannot mean what it says (case B's second half).
+ *
+ *  The report planner's `contextTokens` is the WHOLE context window and the output reserve lives
+ *  INSIDE it — the original service has always read it that way. This seam therefore checks
+ *  capacity as `contextTokens`, ⛔ not `contextTokens + outputReserveTokens`: the old sum let
+ *  `contextTokens=100, outputReserveTokens=8000` pass while reserving 8000 output tokens in a
+ *  100-token window. A budget that cannot be honoured is `plan-unbuildable`, never a durable plan. */
+export function validatePlannerBudget(budget: AnalyzerPlannerBudget): AnalyzerRefusal | null {
+  const fields = ["contextTokens", "outputReserveTokens", "callOverheadTokens", "unitOverheadTokens"] as const;
+  for (const field of fields) {
+    const value = budget?.[field];
+    if (typeof value !== "number" || !Number.isFinite(value) || !Number.isInteger(value) || value < 0) {
+      return refuseAnalyzer("plan-unbuildable", `budget.${field}`, `${field} must be a non-negative integer (got ${JSON.stringify(value)}) — a budget that is not a number bounds nothing`);
+    }
+  }
+  if (budget.outputReserveTokens > budget.contextTokens) {
+    return refuseAnalyzer(
+      "plan-unbuildable",
+      "budget.outputReserveTokens",
+      `outputReserveTokens=${budget.outputReserveTokens} does not fit inside contextTokens=${budget.contextTokens} — the reserve lives INSIDE the context window (the report planner's own semantics), so this budget cannot be honoured`,
+    );
+  }
+  return null;
+}
+
+/** The per-shard capacity a plan may use: the WHOLE context window (reserve included). */
+export function plannerCapacityTokens(budget: AnalyzerPlannerBudget): number {
+  return budget.contextTokens;
+}
+
+export function fingerprintPlan(inputHash: string, budget: AnalyzerPlannerBudget, shards: ReadonlyArray<AnalyzerShard>): string {
+  return sha256Hex(
+    canonicalJson({
+      schema: "quay-analyzer-plan/v1",
+      inputHash,
+      budget,
+      shards: shards.map((s) => ({ shardId: s.shardId, kind: s.kind, level: s.level, inputHash: s.inputHash, promptHash: s.promptHash })),
+    }),
+  );
+}
+
+// ── the DOMAIN analyzer: a bounded adapter to the domain-history CONTRACT ────────────────────
+//
+// The codec is deliberately narrow and explicit:
+//   shard `domain:sources`    answers `{ selection, coverage }`      (the corpus + per-source reads)
+//   shard `domain:semantics`  answers the five collections + comparison (the semantic payload)
+// and the deterministic reduce merges the two into the contract's document, which the CONTRACT's own
+// `validateDomainReport` then judges. There is ⛔ no second validator and no second document shape.
+
+export const DOMAIN_ANALYZER_KIND: AnalysisKind = "domain-history";
+export const DOMAIN_ANALYZER_REGISTRATION_ID = "analyzer/domain-history-replay/v1";
+export const DOMAIN_ANALYZER_CODEC_VERSION = "quay-domain-history-codec/v1";
+export const DOMAIN_ANALYZER_PROMPT_VERSION = "quay-domain-history-prompt/v1";
+export const DOMAIN_SHARD_ANSWER_SCHEMA = "quay-domain-history-shard-answer/v1";
+
+/** The two shards' ids — contract-free labels the codec owns (⛔ they are NOT analysis kinds). */
+export const DOMAIN_SHARD_IDS = ["domain:sources", "domain:semantics"] as const;
+export type DomainShardId = (typeof DOMAIN_SHARD_IDS)[number];
+
+/** The planner's minimum output reservation for ONE shard. */
+const DOMAIN_SHARD_OUTPUT_FLOOR = 1_024;
+
+/**
+ * The output reservation ONE shard is planned for AND the ceiling it may ask its caller for.
+ *
+ * ONE function because these two numbers must not disagree: `plan` reserves
+ * `ceil(budget.outputReserveTokens / shards)` and `requestFor` asks for it, and a `requestFor` that
+ * read the shipping DEFAULT budget instead is exactly how an approved 2500/2000 plan still sent
+ * `maxOutputTokens=4000` to the caller (independent refutation case A). A shard that carries no
+ * planned reservation (constructed outside a plan) gets the floor — the same number `plan` would
+ * have reserved for it.
+ */
+function domainShardOutputReservation(plannedOutputTokens: number): number {
+  const planned = Number.isFinite(plannedOutputTokens) ? Math.trunc(plannedOutputTokens) : 0;
+  return Math.max(DOMAIN_SHARD_OUTPUT_FLOOR, planned);
+}
+
+export interface DomainReplayResponses {
+  /** key = `domainReplayKey(inputHash, shardId)`. */
+  readonly [key: string]: unknown;
+}
+
+/** The recording key: an answer recorded for a DIFFERENT frozen input can never be read as this
+ *  run's answer (the input hash is part of the key, not metadata beside it). */
+export function domainReplayKey(inputHash: string, shardId: string): string {
+  return `${inputHash}:${shardId}`;
+}
+
+const SOURCE_STATE_SET = new Set<string>(SOURCE_STATES);
+
+/** Build the frozen input the domain plan is accepted against: ONE row per task record plus one
+ *  row for the malformed-file reading. An UNREAD family is `absent` with `hash:null`, ⛔ never a
+ *  zero record count (硬规则 3: 未采集 不得携带计数). */
+export function buildDomainFrozenInput(source: AnalyzerFrozenSource): AnalyzerOk<AnalyzerFrozenInput> | AnalyzerRefusal {
+  if (!source || typeof source !== "object" || typeof source.snapshotId !== "string" || source.snapshotId === "") {
+    return refuseAnalyzer("input-unreadable", "frozen-source", "the frozen snapshot is unreadable (no snapshotId) — a plan cannot be accepted against an input nobody has");
+  }
+  if (!Array.isArray(source.tasks)) {
+    return refuseAnalyzer("input-unreadable", source.snapshotId, "the frozen snapshot carries no task array");
+  }
+  const rows: AnalyzerFrozenInput["rows"] = source.tasks
+    .map((task) => ({
+      source: `task:${task.taskId}`,
+      state: "evaluated-nonzero",
+      hash: typeof task.recordHash === "string" ? task.recordHash : null,
+      records: 1,
+    }))
+    .sort((a, b) => (a.source < b.source ? -1 : a.source > b.source ? 1 : 0));
+  const malformed = Array.isArray(source.malformed) ? source.malformed : [];
+  rows.push({
+    source: "malformed-files",
+    state: malformed.length === 0 ? "evaluated-zero" : "truncated",
+    hash: malformed.length === 0 ? sha256Hex(canonicalJson([])) : sha256Hex(canonicalJson(malformed.map((m) => ({ file: m.file, error: m.error })))),
+    records: malformed.length,
+  });
+  if (source.complete === false) {
+    // An INCOMPLETE snapshot is a stated truncation: the row keeps what was read and counts the
+    // rest, so a plan accepted against it can never be mistaken for a complete-corpus plan.
+    rows.push({ source: "snapshot-completeness", state: "truncated", hash: sha256Hex(source.snapshotId), records: rows.length });
+  }
+  const inputHash = frozenInputHash({ snapshotId: source.snapshotId, workspaceScope: source.workspaceScope, rows, manifestHash: source.manifestHash ?? null });
+  return {
+    ok: true,
+    value: { inputHash, observedThrough: typeof source.frozenAt === "string" ? source.frozenAt : null, rows },
+  };
+}
+
+/** The prompt bytes of one shard. Deterministic: the same frozen input + the same shard yield the
+ *  same bytes, which is what makes `promptHash` a real cache axis (and a codec change a real miss). */
+export function domainShardPrompt(shard: AnalyzerShard, input: AnalyzerFrozenInput, source?: AnalyzerFrozenSource): string {
+  const header = {
+    codec: DOMAIN_ANALYZER_CODEC_VERSION,
+    prompt: DOMAIN_ANALYZER_PROMPT_VERSION,
+    shardId: shard.shardId,
+    shardKind: shard.kind,
+    answerSchema: DOMAIN_SHARD_ANSWER_SCHEMA,
+    inputHash: input.inputHash,
+    // The RELEVANT frozen rows (a shard prompt is a function of the input it answers, not of the
+    // whole store): `domain:sources` sees the record hashes, `domain:semantics` sees the snapshot.
+    rows: shard.shardId === "domain:sources" ? input.rows : input.rows.map((r) => ({ source: r.source, state: r.state })),
+  };
+  const instruction =
+    shard.shardId === "domain:sources"
+      ? "Return the corpus selection and one coverage reading per source family. Every UNEVALUATED family carries recordCount=null and a named diagnostic."
+      : "Return the five domain collections and the optional mechanical comparison. Keep every reading's own state; never encode a relation as a claim string.";
+  return `${JSON.stringify(header, null, 2)}\n\n${instruction}\n`;
+}
+
+/** The answers the deterministic reduce consumes. `domain:sources` and `domain:semantics` are the
+ *  two halves of ONE document — an adapter that answered only one of them cannot publish. */
+function domainShardAnswerShape(shardId: string, payload: unknown): string | null {
+  if (!isPlainRecord(payload)) return "the answer must be an object";
+  if (payload.schema !== DOMAIN_SHARD_ANSWER_SCHEMA) return `schema must be ${JSON.stringify(DOMAIN_SHARD_ANSWER_SCHEMA)} (got ${JSON.stringify(payload.schema)})`;
+  if (payload.shardId !== shardId) return `shardId must be ${JSON.stringify(shardId)} (got ${JSON.stringify(payload.shardId)})`;
+  if (shardId === "domain:sources") {
+    if (!isPlainRecord(payload.selection)) return "selection must be an object";
+    if (!Array.isArray(payload.coverage) || payload.coverage.length === 0) return "coverage must be a non-empty array";
+    for (const [i, entry] of payload.coverage.entries()) {
+      if (!isPlainRecord(entry)) return `coverage[${i}] must be an object`;
+      if (!SOURCE_STATE_SET.has(String(entry.state))) return `coverage[${i}].state ${JSON.stringify(entry.state)} is not a contract source state`;
+      if (entry.state === "evaluated-zero") {
+        if (entry.recordCount !== 0) return `coverage[${i}] is evaluated-zero, so recordCount must be 0 (got ${JSON.stringify(entry.recordCount)})`;
+      } else if (entry.state === "evaluated-nonzero") {
+        if (typeof entry.recordCount !== "number" || !Number.isInteger(entry.recordCount) || entry.recordCount <= 0) {
+          return `coverage[${i}] is evaluated-nonzero, so recordCount must be a positive integer (got ${JSON.stringify(entry.recordCount)})`;
+        }
+      } else if (entry.state === "truncated") {
+        if (typeof entry.recordCount !== "number" || !Number.isInteger(entry.recordCount) || entry.recordCount < 0) return `coverage[${i}] is truncated, so recordCount must be the integer count it KEPT`;
+        if (typeof entry.omitted !== "number" || !Number.isInteger(entry.omitted) || entry.omitted <= 0) return `coverage[${i}] is truncated, so omitted must count what was NOT read`;
+      } else if (entry.recordCount !== null) {
+        return `coverage[${i}].state=${entry.state} requires recordCount=null (未采集 不得携带计数)`;
+      }
+    }
+    return null;
+  }
+  for (const name of ["taskSemantics", "themes", "relations", "developments", "openItems"]) {
+    const collection = payload[name];
+    if (!isPlainRecord(collection)) return `${name} must be a collection object {state, reason, items, omitted}`;
+    if (!SOURCE_STATE_SET.has(String(collection.state))) return `${name}.state ${JSON.stringify(collection.state)} is not a contract source state`;
+    if (!Array.isArray(collection.items)) return `${name}.items must be an array`;
+  }
+  if (!("comparison" in payload)) return "comparison must be present (null when no mechanical comparison exists)";
+  return null;
+}
+
+/** Rewrite every evidence locator's workspace scope to the report's own. A locator may not cite
+ *  another workspace's bytes (`evidence-scope-mismatch`), and a recorded answer was produced under
+ *  the RECORDING workspace's scope — re-scoping is what makes it a reading of THIS workspace. The
+ *  rewrite is confined to `evidence[].locator.workspaceScope`; nothing else is touched. */
+function restampScope(node: unknown, scope: string): void {
+  if (Array.isArray(node)) {
+    for (const child of node) restampScope(child, scope);
+    return;
+  }
+  if (!isPlainRecord(node)) return;
+  if (isPlainRecord(node.locator) && typeof node.locator.workspaceScope === "string") {
+    node.locator.workspaceScope = scope;
+  }
+  for (const child of Object.values(node)) restampScope(child, scope);
+}
+
+export interface DomainReplayOptions {
+  responses: DomainReplayResponses;
+  /** Recorded at — carried on the answer so 「when was this replayed」 is a reading, not a guess. */
+  recordedAt?: string;
+}
+
+/** The REFERENCE domain adapter: it executes the CONTRACT's document shape from RECORDED shard
+ *  answers. ⛔ It is not a generator and it is not registered by the shipping runtime: a caller that
+ *  has no recorded answers gets a named `answer-absent`, never an empty domain artifact. */
+export function createDomainReplayAnalyzer(options: DomainReplayOptions): AnalyzerAdapter {
+  const responses = options.responses ?? {};
+  const modelIdentity = `replay:${DOMAIN_ANALYZER_REGISTRATION_ID}`;
+  return {
+    kind: DOMAIN_ANALYZER_KIND,
+    registrationId: DOMAIN_ANALYZER_REGISTRATION_ID,
+    schema: DOMAIN_HISTORY_SCHEMA,
+    producerVersion: DOMAIN_HISTORY_PRODUCER_VERSION,
+    codecVersion: DOMAIN_ANALYZER_CODEC_VERSION,
+    promptVersion: DOMAIN_ANALYZER_PROMPT_VERSION,
+    implementation: "replay",
+    transport: {
+      mode: "replay",
+      reason: `the shards are answered from recorded responses (${options.recordedAt ?? "recording instant not stated"}); zero model calls were made — a replay is NOT a model invocation`,
+    },
+    modelIdentity: () => modelIdentity,
+    buildFrozenInput: (source) => buildDomainFrozenInput(source),
+    plan: (input, budgetOverride) => {
+      const budget: AnalyzerPlannerBudget = { ...DOMAIN_PLANNER_BUDGET, ...(budgetOverride ?? {}) };
+      const budgetProblem = validatePlannerBudget(budget);
+      if (budgetProblem !== null) return budgetProblem;
+      const shards: AnalyzerShard[] = DOMAIN_SHARD_IDS.map((shardId) => {
+        const base: AnalyzerShard = {
+          shardId,
+          kind: "map",
+          level: 0,
+          inputHash: input.inputHash,
+          promptHash: "",
+          estimatedInputTokens: 0,
+          estimatedOutputTokens: 0,
+        };
+        const prompt = domainShardPrompt(base, input);
+        return {
+          ...base,
+          promptHash: sha256Hex(prompt),
+          estimatedInputTokens: estimatePromptTokens(prompt),
+          estimatedOutputTokens: domainShardOutputReservation(Math.ceil(budget.outputReserveTokens / DOMAIN_SHARD_IDS.length)),
+        };
+      });
+      const estimatedTokens = shards.reduce((sum, s) => sum + s.estimatedInputTokens + s.estimatedOutputTokens, 0);
+      // The reserve lives INSIDE the context window (see `validatePlannerBudget`).
+      const capacity = plannerCapacityTokens(budget);
+      const tooBig = shards.filter((s) => s.estimatedInputTokens + s.estimatedOutputTokens > capacity);
+      if (tooBig.length > 0) {
+        return refuseAnalyzer(
+          "plan-unbuildable",
+          tooBig[0].shardId,
+          `the shard needs ${tooBig[0].estimatedInputTokens + tooBig[0].estimatedOutputTokens} token(s) but the budget allows ${capacity} — a plan that does not fit is refused by name, ⛔ never truncated`,
+        );
+      }
+      return { ok: true, value: { fingerprint: fingerprintPlan(input.inputHash, budget, shards), budget, estimatedTokens, shards } };
+    },
+    promptFor: (shard, input) => domainShardPrompt(shard, input),
+    requestFor: (shard, input) => ({
+      kind: "analyzer-shard",
+      id: domainReplayKey(input.inputHash, shard.shardId),
+      shardId: shard.shardId,
+      inputHash: input.inputHash,
+      prompt: domainShardPrompt(shard, input),
+      // ⛔ THE ACCEPTED PLAN'S OWN RESERVATION, never the shipping default. A handoff approved at
+      // `contextTokens=2500 / outputReserveTokens=2000` plans 1024 output tokens per shard; asking
+      // the caller for the DEFAULT budget's 4000 meant the accepted budget stopped at the manifest
+      // and never reached the actual request (independent refutation case A). `plan` and
+      // `requestFor` now read ONE reservation function, so they cannot disagree about it.
+      maxOutputTokens: domainShardOutputReservation(shard.estimatedOutputTokens),
+    }),
+    // ⛔ A REPLAY'S CALLER: it awaits, and it answers with the RECORDED bytes. `invocations: 0` is
+    // the reading that keeps 「重放」 and 「模型调用」 apart all the way into the usage block.
+    call: async (request) => {
+      const recorded = Object.prototype.hasOwnProperty.call(responses, request.id) ? responses[request.id] : null;
+      return {
+        text: recorded === null ? null : JSON.stringify(recorded),
+        attempts: 1,
+        invocations: 0,
+        reused: false,
+        servedModel: null,
+        terminal: "ok",
+      };
+    },
+    decode: (shard, input, text) => {
+      const key = domainReplayKey(input.inputHash, shard.shardId);
+      if (typeof text !== "string" || text === "") {
+        return refuseAnalyzer(
+          "answer-absent",
+          key,
+          `no recorded answer exists for frozen input ${input.inputHash.slice(0, 12)}… shard ${JSON.stringify(shard.shardId)} — the domain GENERATOR is not implemented at this stage, so a run without a recorded answer is refused by name (⛔ never an empty successful report)`,
+        );
+      }
+      let payload: unknown;
+      try {
+        payload = JSON.parse(text);
+      } catch (e) {
+        return refuseAnalyzer("answer-invalid", key, `the answer is not JSON (${(e as Error).message}) — a malformed answer is refused by name, ⛔ never read as an empty one`);
+      }
+      const shapeProblem = domainShardAnswerShape(shard.shardId, payload);
+      if (shapeProblem !== null) return refuseAnalyzer("answer-invalid", key, shapeProblem);
+      return { ok: true, value: { payload, digest: sha256Hex(canonicalJson(payload)) } };
+    },
+    assemble: (input, plan, answers) => {
+      const byShard = new Map<string, Record<string, unknown>>();
+      for (const shard of plan.shards) {
+        const payload = answers.get(shard.shardId);
+        const shapeProblem = domainShardAnswerShape(shard.shardId, payload);
+        if (payload === undefined) {
+          return refuseAnalyzer("answer-absent", shard.shardId, `the reduce has no answer for planned shard ${JSON.stringify(shard.shardId)} — a deterministic reduce over a partial plan would publish a partial document`);
+        }
+        if (shapeProblem !== null) return refuseAnalyzer("answer-invalid", shard.shardId, shapeProblem);
+        byShard.set(shard.shardId, payload as Record<string, unknown>);
+      }
+      const sources = byShard.get("domain:sources");
+      const semantics = byShard.get("domain:semantics");
+      if (!sources || !semantics) {
+        return refuseAnalyzer("answer-absent", "domain-report", "the two shard halves are both required to assemble one document");
+      }
+      return {
+        ok: true,
+        value: {
+          schema: DOMAIN_HISTORY_SCHEMA,
+          contractVersion: DOMAIN_HISTORY_CONTRACT_VERSION,
+          producerVersion: DOMAIN_HISTORY_PRODUCER_VERSION,
+          selection: sources.selection,
+          coverage: sources.coverage,
+          taskSemantics: semantics.taskSemantics,
+          themes: semantics.themes,
+          relations: semantics.relations,
+          developments: semantics.developments,
+          openItems: semantics.openItems,
+          comparison: semantics.comparison,
+        },
+      };
+    },
+    stamp: (body, identity) => {
+      if (!isPlainRecord(body)) return refuseAnalyzer("answer-invalid", "report-body", "the assembled body must be an object");
+      const scopeProblem = typeof identity.workspaceScope === "string" && identity.workspaceScope !== "" ? null : "the report identity carries no workspace scope";
+      if (scopeProblem !== null) return refuseAnalyzer("input-unreadable", "identity", scopeProblem);
+      const modelCalls = Number.isInteger(identity.modelCalls) && identity.modelCalls > 0 ? identity.modelCalls : 0;
+      // A CLONE: re-scoping rewrites the evidence locators, and the recorded answer this body came
+      // from is the caller's data (and, on a cache hit, the payload the store must keep verbatim).
+      const document: Record<string, unknown> = JSON.parse(JSON.stringify({
+        ...body,
+        identity: {
+          workspaceScope: identity.workspaceScope,
+          analysisId: identity.analysisId,
+          runId: identity.runId,
+          reportId: "",
+          sourceHash: identity.sourceHash,
+          reportHash: "",
+          observedThrough: identity.observedThrough,
+          clocks: {
+            event: { basis: "event", precision: "unknown", at: null, interval: null },
+            observed: identity.observedThrough === null
+              ? { basis: "observed", precision: "unknown", at: null, interval: null }
+              : { basis: "observed", precision: "second", at: identity.observedThrough, interval: null },
+            generated: { basis: "generated", precision: "second", at: identity.generatedAt, interval: null },
+          },
+        },
+        analysis: { kind: DOMAIN_ANALYZER_KIND, synthesis: modelCalls > 0 ? "model" : "none", modelCalls },
+      }));
+      // Re-scope the recorded evidence to THIS workspace (see `restampScope`).
+      restampScope(document, identity.workspaceScope);
+      const reportHash = computeReportHash(document as never);
+      const identityBlock = document.identity as Record<string, unknown>;
+      identityBlock.reportHash = reportHash;
+      identityBlock.reportId = domainReportIdFor(reportHash);
+      return {
+        ok: true,
+        value: { report: document, reportId: domainReportIdFor(reportHash), reportHash },
+      };
+    },
+    validate: (report) => {
+      const result = validateDomainReport(report);
+      if (result.ok) return { ok: true };
+      return { ok: false, code: result.issues[0]?.code ?? "domain-report-invalid", issues: result.issues };
+    },
+  };
+}
+
+/** The LEGACY claims analyzer's registration record. It has NO adapter methods because the runtime
+ *  executes the claims pipeline itself (`report-service.ts` owns that path); registering it keeps
+ *  the kind resolvable and `--kind report-claims` an explicit, accepted request. */
+export const LEGACY_CLAIMS_KIND: AnalysisKind = DEFAULT_ANALYSIS_KIND;
+
+/** The SHIPPING registry: the legacy claims analyzer and NOTHING else. ⛔ The domain replay adapter
+ *  is deliberately absent — a recorded-answer adapter in the shipping registry would let a caller
+ *  read 「可以运行」 as 「有生成器」, which is exactly the capability lie Q1/Q3 exist to prevent. A
+ *  test/drill/checker registers the replay adapter into its OWN registry and passes it in. */
+export function shippingAnalyzerAdapters(): AnalyzerAdapterRegistry {
+  return createAnalyzerAdapterRegistry();
+}
+
+/** Is this report a DOMAIN report the contract accepts? Used by readers that must not guess. */
+export function validateDomainArtifact(report: unknown): { ok: true } | { ok: false; code: string; issues: ValidationIssue[] } {
+  const result = validateDomainReport(report);
+  if (result.ok) return { ok: true };
+  return { ok: false, code: result.issues[0]?.code ?? "domain-report-invalid", issues: result.issues };
+}
+
+export type { DomainHistoryReport };

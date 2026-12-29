@@ -98,7 +98,10 @@ import {
 } from "../report-plan.ts";
 import { stableStringify, workspaceScopeFor, type TaskLike } from "../semantic-fingerprint.ts";
 import { sha256Hex } from "../../kernel/sha256.ts";
-import type { AuthorityCarrier, CarrierTaskFields } from "../../report/report-snapshot.ts";
+// The carrier SHAPE is a semantic-layer leaf (`semantic/carrier-types.ts`), NOT `report/`: the
+// report layer imports THIS slice (report → semantic/domain-history), so a type edge back into
+// `report/` closes a directory cycle (guard: `packages/quay/test/directory-cycle.test.mjs`).
+import type { AuthorityCarrier, CarrierTaskFields } from "../carrier-types.ts";
 
 // ── identity of the artifacts ────────────────────────────────────────────────────────────────
 
