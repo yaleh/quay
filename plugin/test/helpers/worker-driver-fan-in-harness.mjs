@@ -260,6 +260,23 @@ const SLOT_LIB = path.join(REPO_ROOT, "plugin", "scripts", "suite-slot-lib.sh");
 // worker-driver pathToFileURL()s it). Same pin as fan-in-driver-mechanical-orchestration.test.mjs.
 const FF_MERGE_MODULE = path.join(REPO_ROOT, "packages", "quay", "src", "fan-in", "ff-merge.ts");
 
+/**
+ * The silence budget for a FIXTURE suite that exits almost immediately (`echo suite-running; exit 0`).
+ *
+ * ⛔ 500 ms was measuring PROCESS STARTUP LATENCY, not silence. The runner starts this window when it
+ * spawns the suite; the fixture then has to be scheduled, start `bash`, write its first line, and have
+ * it read back. On a loaded box that takes longer than half a second, so the watchdog declared
+ * `reason=suite hung` about a suite that had not even finished starting — measured 2026-12-29, run
+ * 52463258189: `AssertionError: must land (step=suite reason=suite hung: silence watchdog killed the
+ * suite (no output ≥ silence timeout))` in worker-driver-fan-in-s13, whose suite command is `echo`.
+ *
+ * 5 s keeps the arm able to take false — a REAL hang of an instant fixture still trips it (the
+ * deliberate-hang arms set their own `silenceMs: 400` around a `sleep 100`, and stay as they are) —
+ * while no longer depending on how busy the host is. ⛔ One constant, imported by the fixtures: the
+ * 500 was hand-copied into seven files, which is exactly the drift this repo forbids.
+ */
+export const FIXTURE_SUITE_SILENCE_MS = 5_000;
+
 function makeMechRepo(tag, taskId = "gap-mfh", opts = {}) {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), `mechfanin-${tag}-`));
   const repo = path.join(base, "repo");
@@ -337,7 +354,7 @@ function mechOpts(m, runId, overrides = {}) {
     scriptsDir: path.join(REPO_ROOT, "plugin", "scripts"),
     slotBase: m.slotBase,
     slotLib: SLOT_LIB,
-    silenceMs: 500,
+    silenceMs: FIXTURE_SUITE_SILENCE_MS,
     ffMergeModule: FF_MERGE_MODULE,
     suiteCapture: m.capture,
     suiteLogFile: path.join(m.base, "suite.log"),
