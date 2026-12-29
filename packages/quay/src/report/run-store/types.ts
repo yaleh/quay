@@ -199,8 +199,12 @@ export interface ModelShardRecord {
 // `RunManifest.analyzer` is OPTIONAL: a manifest written before the seam existed carries none, and
 // that absence means 「legacy claims run」 (硬规则 6 — absence is not a value, so nothing here
 // back-fills it). A run created by the seam ALWAYS carries the block, including the default kind.
-export const ANALYZER_IMPLEMENTATIONS = ["legacy-claims", "replay"] as const;
+export const ANALYZER_IMPLEMENTATIONS = ["legacy-claims", "replay", "model"] as const;
 export type AnalyzerImplementation = (typeof ANALYZER_IMPLEMENTATIONS)[number];
+
+/** HOW a shard's answer is carried (closed vocabulary; see `semantic/domain-history/analyzer.ts`). */
+export const ANALYZER_TRANSPORTS = ["none", "replay", "model"] as const;
+export type AnalyzerTransport = (typeof ANALYZER_TRANSPORTS)[number];
 
 /** One frozen input family's digest. `hash: null` ⇔ the family was NOT read (the state says why). */
 export interface AnalyzerFrozenInputRow {
@@ -216,6 +220,13 @@ export interface AnalyzerFrozenInputState {
   /** The observation cutoff the frozen input was entitled to read to (`snapshot.frozenAt`). */
   observedThrough: string | null;
   rows: AnalyzerFrozenInputRow[];
+  /** WHICH artifact the frozen input was built from: the legacy `quay-report-snapshot/v1`
+   *  projection, or the APPROVED authority-aware domain snapshot. The two are different inputs and
+   *  cannot share an address (case B). */
+  source?: "legacy-snapshot" | "domain-snapshot";
+  /** The authority-aware snapshot's manifest hash, when `source === "domain-snapshot"` (it is part
+   *  of the input address). Omitted for a legacy snapshot — absence is not a fabricated hash. */
+  manifestHash?: string | null;
 }
 
 /** ONE planned shard of the analyzer's frozen plan. */
@@ -262,6 +273,37 @@ export interface AnalyzerShardReading {
   replayed: number;
   /** Shards served from the persisted analyzer cache (nothing was invoked). */
   reused: number;
+  /** CALLER ATTEMPTS the shards cost (a retried shard counts every attempt). `0` ⇔ no shard was
+   *  answered in this execution (all reused, or the run failed before the map phase). */
+  attempts?: number;
+  /** Launcher invocations actually spent (⛔ a replay spends none). */
+  invocations?: number;
+}
+
+/**
+ * The ACCEPTED HANDOFF a run was prepared from (case B): the APPROVED authority-aware snapshot, the
+ * plan/budget accepted for it, and the reference/protection values the acceptance was made under.
+ * Persisted so a later execution (a detached child, a resume, a reader) re-checks against the SAME
+ * acceptance instead of re-freezing a weaker projection or silently swapping a budget.
+ */
+export interface AnalyzerAcceptedHandoff {
+  /** WHICH artifact the frozen input came from. Both are accepted, neither is a fallback. */
+  source: "legacy-snapshot" | "domain-snapshot";
+  snapshotId: string;
+  /** The authority-aware manifest hash (null ⇔ the legacy snapshot route). */
+  manifestHash: string | null;
+  /** The accepted ANALYZER plan's fingerprint (⛔ never re-planned in place). */
+  planFingerprint: string;
+  /** The Q2 REPORT plan the snapshot was bound to (`snapshot.planBinding.planFingerprint`) — a
+   *  different vocabulary from the analyzer plan above, and the reason both are recorded. `null` ⇔
+   *  the legacy-snapshot route, which has no Q2 binding. */
+  reportPlanFingerprint: string | null;
+  /** The EXACT budget the plan was accepted under, with all four values present. */
+  budget: { contextTokens: number; outputReserveTokens: number; callOverheadTokens: number; unitOverheadTokens: number };
+  /** The merge-target reference the acceptance was made against (snapshot route only). */
+  reference: { ref: string | null; refSha: string | null } | null;
+  /** The protection values the acceptance fixed (snapshot route only). */
+  protection: { complete: boolean; contractVersion: string | null; producerVersion: string | null; counts: { tasks: number; coverage: number; spans: number } } | null;
 }
 
 export interface AnalyzerRunState {
@@ -272,8 +314,13 @@ export interface AnalyzerRunState {
   codecVersion: string;
   promptVersion: string;
   implementation: AnalyzerImplementation;
-  /** HOW the shard answers are carried. `replay` ⇔ recorded answers (zero model calls). */
-  transport: { mode: "replay" | "none"; reason: string };
+  /** HOW the shard answers are carried. `replay` ⇔ recorded answers (zero model calls);
+   *  `model` ⇔ the shared async caller port (the runtime's attempt/retry/usage path). */
+  transport: { mode: AnalyzerTransport; reason: string };
+  /** WHICH ACCEPTED HANDOFF this run executes, when its input did not come from the runtime's own
+   *  in-memory freeze. Present on every analyzer run (both routes), so 「what was accepted」 is a
+   *  persisted reading rather than a recomputation. */
+  accepted?: AnalyzerAcceptedHandoff | null;
   frozenInput: AnalyzerFrozenInputState | null;
   plan: AnalyzerPlanState | null;
   cacheIdentity: AnalyzerCacheIdentityState | null;

@@ -119,3 +119,21 @@ export function analyzerReportFilePath(root: string, runId: string): string {
   return path.join(runDir(root, runId), ANALYZER_LAYOUT.reportFile);
 }
 
+// ── the ACCEPTED HANDOFF store (case B) ─────────────────────────────────────────────────────
+//   .quay/reports/snapshots/domain/<snapshotId>.json      ← the APPROVED authority-aware snapshot
+//
+// The Q2 artifact (`semantic/domain-history/snapshot.ts`) is the accepted INPUT of a domain run; a
+// run prepared from it persists it BY CONTENT ADDRESS here, so a later execution/resume reads the
+// SAME approved document instead of re-freezing a legacy `quay-report-snapshot/v1` projection of the
+// same rows. It is a distinct directory from `snapshots/<id>.json` because the two documents are
+// different artifacts with different addresses — one must never be read as the other.
+export const DOMAIN_SNAPSHOT_LAYOUT = path.join(".quay", "reports", "snapshots", "domain");
+
+export function domainSnapshotDir(root: string): string {
+  return path.join(root, DOMAIN_SNAPSHOT_LAYOUT);
+}
+
+export function domainSnapshotFilePath(root: string, snapshotId: string): string {
+  return path.join(domainSnapshotDir(root), `${snapshotId.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
+}
+

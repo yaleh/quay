@@ -548,6 +548,11 @@ export interface ModelReduceRequest {
 export interface ModelAnswer {
   /** Map: each claim must cite a unitId from the request. Reduce: each claim must cite a claimId. */
   claims: Array<{ text: string; unitId?: string; claimId?: string }>;
+  /** The contract-shaped answer TEXT of a NON-claims analyzer shard (GOAL-932 / AC-1103). ONE caller
+   *  port carries both jobs: the claims map/reduce path never sets or reads this field, and an
+   *  analyzer shard reads ONLY it (its payload is decoded by its own codec, not canonicalized into
+   *  claims). Absent/null ⇔ the caller produced no answer — a NAMED refusal downstream. */
+  text?: string | null;
   usage?: { actualTokens?: number | null };
   /** The model the launcher reported SERVING this call (null/absent = it reported none). This is a
    *  reading of the stream, ⛔ never the requested alias — 「请求的模型」 and 「实际服务的模型」 are

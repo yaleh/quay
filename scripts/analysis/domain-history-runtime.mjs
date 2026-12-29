@@ -25,8 +25,19 @@
 //                     the manifest's own cache identity + that shard's input hash;
 //   CACHE-ISOLATION   an unchanged input replays to reused=planned/replayed=0 with the shard files
 //                     UNCHANGED on disk, while a changed codec identity misses every shard;
+//   CALLER            a PRODUCTION-SHAPED adapter (implementation/transport `model`) registers and its
+//                     shards are carried by the SHARED async caller seam (`ExecuteRunOptions.call`)
+//                     with the runtime's own attempt/usage ledger — while a replay stays 0-invocation;
+//   HANDOFF           the APPROVED Q2 snapshot is accepted, persisted BY CONTENT ADDRESS and executed
+//                     under the EXACT accepted plan/budget (作者/authority, selection, coverage and
+//                     spans preserved; ⛔ no legacy projection re-frozen over it);
+//   BUDGET            the reserve lives INSIDE the context window (the planner's own semantics):
+//                     reserve>context is a NAMED `plan-unbuildable`, reserve==context is legal;
+//   WRITE-DELTA       every named prepare refusal leaves a COMPLETE zero file delta (⛔ no orphan
+//                     snapshot/run written before the refusal);
 //   CONTROL-*         four forgeries of the PERSISTED carriers (manifest JSON, accepted plan
-//                     fingerprint, a shard's stored identity, the artifact's bytes) are each refused
+//                     fingerprint, a shard's stored identity, the artifact's bytes), plus one for the
+//                     caller, the handoff, the budget semantics and the write delta, are each refused
 //                     by a NAMED code, with the untampered run kept as the negative control;
 //   CONTROL-NO-IMPLEMENTATION  an unknown kind AND a contract kind the shipping runtime cannot
 //                     execute are both NAMED refusals that mint NO run — never an empty report;
@@ -120,6 +131,7 @@ let RM;
 let RRS;
 let CAPREG;
 let CAPABILITIES;
+let SNAP;
 try {
   A = await load("packages/quay/src/semantic/domain-history/analyzer.ts");
   C = await load("packages/quay/src/semantic/domain-history/contract.ts");
@@ -131,6 +143,7 @@ try {
   RRS = await load("packages/quay/src/report/report-run-store.ts");
   CAPREG = await load("packages/quay/src/semantic/domain-history/registry.ts");
   CAPABILITIES = await load("packages/quay/src/semantic/domain-history/capabilities.ts");
+  SNAP = await load("packages/quay/src/semantic/domain-history/snapshot.ts");
   const { CANONICALIZATION_VERSION, EXTRACTION_CONTRACT_VERSION, EXTRACTION_PROMPT_SCHEMA } = await load("packages/quay/src/semantic/section-contract.ts");
   pass("IMPORT", `analyzer / contract / report-service / run-store (layout, shards, latest, manifest) / report-run-store / domain registry imported from the shipping tree; schema ${C.DOMAIN_HISTORY_SCHEMA}`);
   void CANONICALIZATION_VERSION;
@@ -650,6 +663,376 @@ await controlArm("CONTROL-NO-IMPLEMENTATION", "no-implementation", async () => {
     fail("ANTIROLLBACK", "ANTIROLLBACK-PROBE-THREW", `${(err && err.message) || String(err)}`);
   }
 }
+
+// ══ CASE A: THE SHARED ASYNC CALLER PORT ═════════════════════════════════════════════════════
+// A production-shaped adapter (`implementation:"model"`, transport `model`) must REGISTER, and its
+// shards must be carried by the EXISTING async caller seam (`ExecuteRunOptions.call`) with the
+// runtime's own attempt/retry/usage/cancellation path. ⛔ No launcher is spawned: the caller here is
+// a fake, exactly as the refutation's requirement states.
+
+function modelAdapterFor(responses, patch = {}) {
+  const base = A.createDomainReplayAnalyzer({ responses, recordedAt: "2026-12-30T00:00:00.000Z" });
+  return {
+    ...base,
+    registrationId: "analyzer/domain-history-model/v1",
+    implementation: "model",
+    transport: { mode: "model", reason: "a production-shaped transport carried by the shared async caller port" },
+    modelIdentity: () => "model:fake-domain/v1",
+    ...patch,
+  };
+}
+
+function registryOfModel(adapter) {
+  const registry = A.createAnalyzerAdapterRegistry();
+  const registered = A.registerAnalyzerAdapter(registry, adapter);
+  if (registered.ok !== true) throw new Error(`the model-shaped adapter could not be registered: ${JSON.stringify(registered)}`);
+  return registry;
+}
+
+/** The shard a port request addresses. Through the shared `ModelCall` seam the identity travels as
+ *  the request `id` (`<inputHash>:<shardId>`), the SAME recording key the codec uses. */
+function shardOfRequest(request) {
+  return String(request.id).split(":").slice(1).join(":");
+}
+
+function fakeCallerFor(responses, hooks = {}) {
+  const calls = [];
+  const call = async (request) => {
+    calls.push(request);
+    const injected = hooks.onCall ? hooks.onCall({ request, index: calls.length - 1, calls }) : null;
+    if (injected !== null && injected !== undefined) return injected;
+    const recorded = Object.prototype.hasOwnProperty.call(responses, request.id) ? JSON.stringify(responses[request.id]) : null;
+    return { claims: [], text: recorded, usage: { actualTokens: 100 }, attempts: 1, invocations: 1, servedModel: "fake-domain-model", terminal: "ok" };
+  };
+  return { call, calls };
+}
+
+/** A canonical JSON spelling for structural equality (key order is not a reading). */
+function stableStringifyJson(value) {
+  const order = (node) => {
+    if (Array.isArray(node)) return node.map(order);
+    if (node && typeof node === "object") {
+      const out = {};
+      for (const key of Object.keys(node).sort()) out[key] = order(node[key]);
+      return out;
+    }
+    return node;
+  };
+  return JSON.stringify(order(value));
+}
+
+/** Every file under `root`, content-hashed: the delta a refusal is judged by. */
+function treeOf(root) {
+  const out = {};
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      out[path.relative(root, full).split(path.sep).join("/")] = sha256Hex(fs.readFileSync(full));
+    }
+  };
+  walk(root);
+  return out;
+}
+
+{
+  let detail = null;
+  try {
+    const ws = makeWorkspace("caller");
+    const adapter = modelAdapterFor({});
+    const prepared = S.prepareReportRun({
+      root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+      analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOfModel(adapter),
+    });
+    const responses = responsesFor(prepared.run.analyzer.frozenInput.inputHash);
+    const fake = fakeCallerFor(responses);
+    const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfModel(adapter) });
+    const manifest = RM.readRun(ws.root, prepared.runId).run;
+    const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+    const problems = [];
+    if (result.run.phase !== "succeeded") problems.push(`the model-transport run ended ${result.run.phase}: ${result.error}`);
+    if (manifest.analyzer?.implementation !== "model" || manifest.analyzer?.transport?.mode !== "model") problems.push(`the manifest recorded implementation=${JSON.stringify(manifest.analyzer?.implementation)} transport=${JSON.stringify(manifest.analyzer?.transport?.mode)}`);
+    if (manifest.analyzer?.shards?.attempts !== 2 || manifest.analyzer?.shards?.invocations !== 2) problems.push(`the shard reading is ${JSON.stringify(manifest.analyzer?.shards)} — two awaited caller attempts were expected`);
+    if (fake.calls.length !== 2) problems.push(`the injected caller was awaited ${fake.calls.length} time(s) for 2 shards`);
+    const ledger = Array.isArray(manifest.modelCalls) ? manifest.modelCalls : [];
+    if (ledger.length !== 2) problems.push(`the per-attempt ledger carries ${ledger.length} record(s), not 2`);
+    if (ledger.some((record) => record.job !== S.REPORT_ANALYZER_SHARD_JOB || record.status !== "ok" || record.actualTokens !== 100)) problems.push("a ledger record does not carry the analyzer job / ok status / reported usage");
+    if (manifest.usage?.actual !== 200 || manifest.usage?.unavailable !== false) problems.push(`usage reads actual=${JSON.stringify(manifest.usage?.actual)} unavailable=${JSON.stringify(manifest.usage?.unavailable)}`);
+    if (artifact.state !== "ok") problems.push(`the artifact reads ${artifact.state}: ${artifact.reason}`);
+    else if (artifact.document?.analysis?.synthesis !== "model" || artifact.document?.analysis?.modelCalls !== 2) problems.push(`the document's analysis block reads ${JSON.stringify(artifact.document?.analysis)}`);
+    // A REPLAY through the SAME runtime stays zero-invocation.
+    const replay = await runDomain(ws);
+    const replayManifest = replay.manifest.run;
+    if (replay.result.run.phase !== "succeeded") problems.push(`the replay comparison run ended ${replay.result.run.phase}: ${replay.result.error}`);
+    if (replayManifest.modelCalls?.length !== 0 || replayManifest.progress?.modelCalls !== 0 || replayManifest.usage?.actual !== null) problems.push(`a replay recorded modelCalls=${replayManifest.modelCalls?.length} progress=${replayManifest.progress?.modelCalls} actual=${JSON.stringify(replayManifest.usage?.actual)} — a replay is NOT an invocation`);
+    if (problems.length > 0) fail("CALLER", "CALLER-PATH-BROKEN", problems.join("; "));
+    else detail = `a model-shaped adapter registered and executed: 2 awaited caller attempts, ledger job=${S.REPORT_ANALYZER_SHARD_JOB}, usage actual=200 unavailable=false, analysis.synthesis=model (modelCalls=2); the same runtime's replay stayed invocations=0 / actual=null`;
+  } catch (err) {
+    fail("CALLER", "CALLER-PROBE-THREW", `${(err && err.message) || String(err)}`);
+    detail = null;
+  }
+  if (detail !== null) pass("CALLER", detail);
+}
+
+// ── CONTROL-CALLER: a caller that answers NOTHING is a NAMED refusal, never a published report ─
+await controlArm("CONTROL-CALLER", "caller", async () => {
+  const ws = makeWorkspace("ctl-caller");
+  const silent = modelAdapterFor({}, { call: async () => ({ claims: [], text: null, attempts: 1, invocations: 0, terminal: "NO_ANSWER" }) });
+  const prepared = S.prepareReportRun({
+    root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+    analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOfModel(silent),
+  });
+  // ⛔ No `options.call`: the adapter's own (silent) caller is the port. The runtime must NOT decode
+  // a missing answer into an empty shard.
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, analyzerAdapters: registryOfModel(silent) });
+  if (result.run.phase !== "failed") {
+    return { ok: false, code: "SILENT-CALLER-PUBLISHED", detail: `a caller that produced no text ended ${result.run.phase} (${result.error ?? "no error"})` };
+  }
+  if (!/^(model-call-terminal|answer-absent):/.test(String(result.error))) {
+    return { ok: false, code: "SILENT-CALLER-WRONG-CODE", detail: `the refusal is ${JSON.stringify(result.error)} — expected a named terminal/answer-absent refusal` };
+  }
+  const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+  if (artifact.state !== "absent") return { ok: false, code: "SILENT-CALLER-ARTIFACT", detail: `a run with no answer still installed an artifact (${artifact.state})` };
+  return { ok: true, detail: `an answer-less caller → ${String(result.error).slice(0, 80)}…; no artifact written` };
+});
+
+// ══ CASE B: THE ACCEPTED Q2 HANDOFF (snapshot + plan + budget + reference/protection) ════════
+
+function freezeBoundQ2(workspace) {
+  const frozen = SNAP.freezeDomainHistorySnapshot({
+    root: workspace.root,
+    provider: "native",
+    tasks: workspace.tasks.map((task) => ({ ...task })),
+    malformed: [],
+    carrier: null,
+    request: { ...SNAP.DEFAULT_SNAPSHOT_REQUEST },
+    // The checker's workspace carries the store as ABI rows; the Q2 freeze runs over the
+    // provider-only surface (no `tasks/*.md` locator checks to refuse).
+    tasksDir: null,
+    now: () => new Date("2026-12-30T00:00:00.000Z"),
+  });
+  if (frozen.ok !== true) throw new Error(`Q2 freeze refused: ${JSON.stringify(frozen)}`);
+  const plan = SNAP.planFromFrozenSnapshot(frozen.snapshot, { root: workspace.root, now: () => new Date("2026-12-30T00:00:00.000Z") });
+  const bound = SNAP.bindPlanToSnapshot(frozen.snapshot, plan);
+  if (bound.ok !== true) throw new Error(`Q2 bind refused: ${JSON.stringify(bound)}`);
+  return bound.snapshot;
+}
+
+const HANDOFF_BUDGET = { contextTokens: 12000, outputReserveTokens: 2000, callOverheadTokens: 900, unitOverheadTokens: 0 };
+
+function acceptedAnalyzerPlanFor(snapshot, budget = HANDOFF_BUDGET) {
+  const adapter = A.createDomainReplayAnalyzer({ responses: {} });
+  const input = adapter.buildFrozenInput(S.domainSnapshotFrozenSource(snapshot));
+  if (input.ok !== true) throw new Error(`the approved input did not freeze: ${JSON.stringify(input)}`);
+  const plan = adapter.plan(input.value, budget);
+  if (plan.ok !== true) throw new Error(`the accepted plan did not build: ${JSON.stringify(plan)}`);
+  return plan.value;
+}
+
+{
+  let detail = null;
+  try {
+    const ws = makeWorkspace("handoff");
+    const snapshot = freezeBoundQ2(ws);
+    const plan = acceptedAnalyzerPlanFor(snapshot);
+    const adapter = modelAdapterFor({});
+    const prepared = S.prepareReportRun({
+      root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+      analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOfModel(adapter),
+      domainHandoff: {
+        snapshot,
+        plan,
+        reference: { ref: snapshot.manifest.authority?.ref ?? null, refSha: snapshot.manifest.authority?.refSha ?? null },
+        protection: S.domainSnapshotProtection(snapshot),
+      },
+    });
+    const manifest = RM.readRun(ws.root, prepared.runId).run;
+    const approvedFile = LAYOUT.domainSnapshotFilePath(ws.root, snapshot.snapshotId);
+    const installed = fs.existsSync(approvedFile) ? JSON.parse(fs.readFileSync(approvedFile, "utf8")) : null;
+    const legacySnapshotFiles = fs.readdirSync(path.join(ws.root, ".quay", "reports", "snapshots")).filter((name) => name !== "domain");
+    const fake = fakeCallerFor(responsesFor(manifest.analyzer?.frozenInput?.inputHash));
+    const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfModel(adapter) });
+    const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+    const problems = [];
+    if (manifest.snapshotId !== snapshot.snapshotId) problems.push(`the run names snapshot ${manifest.snapshotId}, not the approved ${snapshot.snapshotId}`);
+    if (manifest.analyzer?.accepted?.source !== "domain-snapshot") problems.push(`accepted.source=${JSON.stringify(manifest.analyzer?.accepted?.source)}`);
+    if (manifest.analyzer?.accepted?.manifestHash !== snapshot.manifestHash) problems.push("the accepted manifest hash is not the approved artifact's");
+    if (manifest.analyzer?.accepted?.reportPlanFingerprint !== snapshot.planBinding?.planFingerprint) problems.push("the Q2 plan binding was not preserved on the run");
+    if (stableStringifyJson(manifest.analyzer?.plan?.budget) !== stableStringifyJson(HANDOFF_BUDGET)) problems.push(`the persisted budget is ${JSON.stringify(manifest.analyzer?.plan?.budget)} — the EXACT accepted budget was ${JSON.stringify(HANDOFF_BUDGET)}`);
+    if (manifest.analyzer?.frozenInput?.source !== "domain-snapshot" || manifest.analyzer?.frozenInput?.manifestHash !== snapshot.manifestHash) problems.push(`the frozen input reads source=${JSON.stringify(manifest.analyzer?.frozenInput?.source)} manifest=${JSON.stringify(manifest.analyzer?.frozenInput?.manifestHash)}`);
+    if (installed === null) problems.push("the approved snapshot was not installed at its content address");
+    else {
+      if (stableStringifyJson(installed.manifest?.authority) !== stableStringifyJson(snapshot.manifest.authority)) problems.push("the installed artifact's AUTHORITY differs");
+      if (stableStringifyJson(installed.manifest?.selection) !== stableStringifyJson(snapshot.manifest.selection)) problems.push("the installed artifact's SELECTION differs");
+      if (stableStringifyJson(installed.manifest?.sources) !== stableStringifyJson(snapshot.manifest.sources)) problems.push("the installed artifact's COVERAGE differs");
+      const spans = installed.tasks.reduce((count, task) => count + task.sections.filter((section) => section.contentSpan !== null || section.headingSpan !== null).length, 0);
+      if (!(spans > 0)) problems.push("the installed artifact carries no SPANS");
+      if (spans > 0) detail = { spans };
+    }
+    if (legacySnapshotFiles.length !== 0) problems.push(`a legacy quay-report-snapshot/v1 was written for the approved corpus: ${JSON.stringify(legacySnapshotFiles)}`);
+    const defaultPlan = acceptedAnalyzerPlanFor(snapshot, A.DOMAIN_PLANNER_BUDGET);
+    if (defaultPlan.fingerprint === plan.fingerprint) problems.push("the default-budget plan has the SAME fingerprint as the accepted 12000/2000 plan — a silent budget swap would be invisible");
+    if (result.run.phase !== "succeeded") problems.push(`the handoff execution ended ${result.run.phase}: ${result.error}`);
+    if (stableStringifyJson(result.run.analyzer?.plan?.budget) !== stableStringifyJson(HANDOFF_BUDGET) || result.run.analyzer?.plan?.fingerprint !== plan.fingerprint) problems.push("execution did not re-plan under the ACCEPTED budget/fingerprint");
+    if (artifact.state !== "ok") problems.push(`the artifact reads ${artifact.state}: ${artifact.reason}`);
+    else if (artifact.document?.identity?.sourceHash !== manifest.analyzer?.frozenInput?.inputHash) problems.push("the artifact's sourceHash is not the frozen input address");
+    if (problems.length > 0) fail("HANDOFF", "ACCEPTED-HANDOFF-NOT-HONOURED", problems.join("; "));
+    else detail = `Q2 freeze→bind→prepare→disk readback→execute: snapshot ${snapshot.snapshotId.slice(0, 14)}… installed with authority/selection/coverage and ${detail.spans} span(s); accepted budget ${JSON.stringify(HANDOFF_BUDGET)} persisted and re-derived; ZERO legacy snapshots; the default plan fingerprint differs`;
+  } catch (err) {
+    fail("HANDOFF", "HANDOFF-PROBE-THREW", `${(err && err.message) || String(err)}`);
+    detail = null;
+  }
+  if (detail !== null) pass("HANDOFF", detail);
+}
+
+// ── CONTROL-HANDOFF: a plan whose fingerprint was built under ANOTHER budget is refused ──────
+await controlArm("CONTROL-HANDOFF", "handoff", async () => {
+  const ws = makeWorkspace("ctl-handoff");
+  const snapshot = freezeBoundQ2(ws);
+  const swapped = { ...acceptedAnalyzerPlanFor(snapshot, A.DOMAIN_PLANNER_BUDGET), budget: { ...HANDOFF_BUDGET } };
+  let seen = null;
+  try {
+    S.prepareReportRun({
+      root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+      analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOf({}),
+      domainHandoff: { snapshot, plan: swapped },
+    });
+  } catch (err) {
+    seen = err;
+  }
+  if (seen === null) return { ok: false, code: "SWAPPED-BUDGET-ACCEPTED", detail: "a plan fingerprinted under the default budget but declaring 12000/2000 was ACCEPTED" };
+  if (seen.code !== "handoff-plan-mismatch") return { ok: false, code: "SWAPPED-BUDGET-WRONG-CODE", detail: `the refusal is ${JSON.stringify(seen.code)}: ${seen.message}` };
+  // An UNBOUND snapshot has no accepted plan at all.
+  const unbound = SNAP.freezeDomainHistorySnapshot({
+    root: ws.root, provider: "native", tasks: ws.tasks.map((task) => ({ ...task })), malformed: [], carrier: null,
+    request: { ...SNAP.DEFAULT_SNAPSHOT_REQUEST }, tasksDir: null, now: () => new Date("2026-12-30T00:00:00.000Z"),
+  });
+  let unboundError = null;
+  try {
+    S.prepareReportRun({
+      root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+      analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOf({}),
+      domainHandoff: { snapshot: unbound.snapshot, plan: acceptedAnalyzerPlanFor(snapshot) },
+    });
+  } catch (err) {
+    unboundError = err;
+  }
+  if (unboundError?.code !== "handoff-plan-unbound") return { ok: false, code: "UNBOUND-SNAPSHOT-ACCEPTED", detail: `an unbound snapshot read ${JSON.stringify(unboundError?.code)}: ${unboundError?.message}` };
+  return { ok: true, detail: `swapped budget → handoff-plan-mismatch; unbound snapshot → handoff-plan-unbound` };
+});
+
+// ══ CASE B (second half): THE BUDGET'S OWN SEMANTICS ═════════════════════════════════════════
+
+{
+  let detail = null;
+  try {
+    const ws = makeWorkspace("budget");
+    const accepted = S.prepareReportRun({
+      root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+      analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOf({}),
+      analyzerBudget: { contextTokens: 12000, outputReserveTokens: 2000 },
+    });
+    const adapter = A.createDomainReplayAnalyzer({ responses: {} });
+    const edge = adapter.plan(accepted.run.analyzer.frozenInput, { contextTokens: 8000, outputReserveTokens: 8000 });
+    const overflow = adapter.plan(accepted.run.analyzer.frozenInput, { contextTokens: 100, outputReserveTokens: 8000 });
+    const before = treeOf(ws.root);
+    let refused = null;
+    try {
+      S.prepareReportRun({
+        root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+        analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOf({}),
+        analyzerBudget: { contextTokens: 100, outputReserveTokens: 8000 },
+      });
+    } catch (err) {
+      refused = err;
+    }
+    const problems = [];
+    const expectedBudget = { ...A.DOMAIN_PLANNER_BUDGET, contextTokens: 12000, outputReserveTokens: 2000 };
+    if (stableStringifyJson(accepted.run.analyzer.plan.budget) !== stableStringifyJson(expectedBudget)) problems.push(`a caller-supplied budget persisted as ${JSON.stringify(accepted.run.analyzer.plan.budget)}`);
+    if (edge.ok !== true) problems.push(`reserve==context (8000/8000) was refused: ${JSON.stringify(edge)}`);
+    if (overflow.ok !== false || overflow.code !== "plan-unbuildable") problems.push(`contextTokens=100 with outputReserveTokens=8000 read ${JSON.stringify(overflow.ok)} / ${JSON.stringify(overflow.code)} — the reserve lives INSIDE the window, so this budget cannot be honoured`);
+    else if (!/does not fit inside contextTokens=100/.test(overflow.reason)) problems.push(`the refusal does not say why: ${overflow.reason}`);
+    if (refused?.code !== "plan-unbuildable") problems.push(`prepare over the overflow budget read ${JSON.stringify(refused?.code)}: ${refused?.message}`);
+    if (stableStringifyJson(treeOf(ws.root)) !== stableStringifyJson(before)) problems.push("the refused budget still wrote something");
+    if (problems.length > 0) fail("BUDGET", "BUDGET-SEMANTICS-BROKEN", problems.join("; "));
+    else detail = `caller budget 12000/2000 persisted exactly; reserve==context accepted; reserve>context → plan-unbuildable ("does not fit inside contextTokens=100") and a ZERO file delta`;
+  } catch (err) {
+    fail("BUDGET", "BUDGET-PROBE-THREW", `${(err && err.message) || String(err)}`);
+    detail = null;
+  }
+  if (detail !== null) pass("BUDGET", detail);
+}
+
+// ── CONTROL-BUDGET: the defect shape is representable — the sum-capacity reading is gone ─────
+await controlArm("CONTROL-BUDGET", "budget", async () => {
+  const ws = makeWorkspace("ctl-budget");
+  const prepared = S.prepareReportRun({
+    root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+    analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOf({}),
+  });
+  const adapter = A.createDomainReplayAnalyzer({ responses: {} });
+  const overflow = adapter.plan(prepared.run.analyzer.frozenInput, { contextTokens: 100, outputReserveTokens: 8000 });
+  if (overflow.ok === true) {
+    return { ok: false, code: "SUM-CAPACITY-REGRESSED", detail: "contextTokens=100 + outputReserveTokens=8000 was accepted — capacity is being read as the SUM again" };
+  }
+  // The negative control for the CONTROL itself: the same shard SET really does fit a 8100-token
+  // SUM (the old reading), so the refusal above is about the semantics, not about shard size.
+  const fitsAsSum = adapter.plan(prepared.run.analyzer.frozenInput, { contextTokens: 8100, outputReserveTokens: 8000 });
+  if (fitsAsSum.ok !== true) return { ok: false, code: "CONTROL-NOT-DISCRIMINATING", detail: `the forgery's own arithmetic is wrong: 8100/8000 was refused too (${JSON.stringify(fitsAsSum)})` };
+  return { ok: true, detail: `100/8000 → ${overflow.code}; the same shards DO fit the old SUM reading (8100/8000) — the refusal is the reserve-inside-context semantics` };
+});
+
+// ══ CASE C: A NAMED REFUSAL LEAVES NO ORPHAN WRITES ══════════════════════════════════════════
+
+{
+  let detail = null;
+  try {
+    const ws = makeWorkspace("delta");
+    const before = treeOf(ws.root);
+    const attempts = [
+      ["unknown-kind", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: "not-a-kind" })],
+      ["unimplemented-kind", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND })],
+      ["plan-unbuildable", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND, analyzerAdapters: registryOf({}), analyzerBudget: { contextTokens: 100, outputReserveTokens: 8000 } })],
+      ["handoff-kind-mismatch", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, domainHandoff: { snapshot: {}, plan: {} } })],
+    ];
+    const problems = [];
+    for (const [code, attempt] of attempts) {
+      let seen = null;
+      try {
+        attempt();
+      } catch (err) {
+        seen = err;
+      }
+      if (seen?.code !== code) problems.push(`${code}: read ${JSON.stringify(seen?.code)} (${seen?.message})`);
+    }
+    const delta = Object.keys(treeOf(ws.root)).filter((file) => !Object.prototype.hasOwnProperty.call(before, file));
+    if (delta.length > 0) problems.push(`the refusals left ${delta.length} orphan file(s): ${JSON.stringify(delta.slice(0, 5))}`);
+    if (problems.length > 0) fail("WRITE-DELTA", "REFUSAL-WROTE-SOMETHING", problems.join("; "));
+    else detail = `four named refusals (unknown-kind, unimplemented-kind, plan-unbuildable, handoff-kind-mismatch) left a COMPLETE zero delta over ${Object.keys(before).length} file(s) — no orphan snapshot, no run, no pointer`;
+  } catch (err) {
+    fail("WRITE-DELTA", "WRITE-DELTA-PROBE-THREW", `${(err && err.message) || String(err)}`);
+    detail = null;
+  }
+  if (detail !== null) pass("WRITE-DELTA", detail);
+}
+
+// ── CONTROL-WRITE-DELTA: the OLD order really does leave an orphan snapshot (the arm can see it) ─
+await controlArm("CONTROL-WRITE-DELTA", "write-delta", async () => {
+  const ws = makeWorkspace("ctl-delta");
+  const rs = await load("packages/quay/src/report/report-snapshot.ts");
+  const before = treeOf(ws.root);
+  // THE DEFECT SHAPE, reproduced by the control itself: freeze + PERSIST first, resolve/refuse after.
+  const snapshot = rs.freezeTaskReading({ tasks: ws.tasks, malformed: [], provider: "native" }, { root: ws.root, now: () => new Date("2026-12-30T00:00:00.000Z") });
+  rs.writeFrozenSnapshot(ws.root, snapshot);
+  const delta = Object.keys(treeOf(ws.root)).filter((file) => !Object.prototype.hasOwnProperty.call(before, file));
+  if (delta.length === 0) {
+    return { ok: false, code: "DEFECT-NOT-REPRODUCIBLE", detail: "writing a snapshot first left NO file — the delta measurement cannot see the defect it is meant to catch" };
+  }
+  return { ok: true, detail: `the pre-resolution write leaves ${delta.length} orphan file(s) (${delta[0]}) — the WRITE-DELTA arm's measurement is able to observe the defect, and the runtime no longer does it` };
+});
 
 // ── aggregate ──────────────────────────────────────────────────────────────────────────────
 function output() {

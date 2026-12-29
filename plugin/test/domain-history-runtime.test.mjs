@@ -32,12 +32,21 @@
 //                                  reports every arm pass — and the SAME checker exits 1 under an
 //                                  injected control failure (a criterion that cannot fail is not a
 //                                  measurement).
+//   9 SHARED-CALLER-PORT           a PRODUCTION-SHAPED adapter (`model`) registers and its shards go
+//                                  through the EXISTING async caller seam, with bounded retry, the
+//                                  per-attempt ledger, usage (unavailable ≠ 0), cancellation between
+//                                  attempts and recovery — while a replay stays 0-invocation.
+//  10 ACCEPTED-Q2-HANDOFF          the APPROVED authority-aware snapshot + bound plan + EXACT budget
+//                                  are validated BEFORE any write, persisted by content address and
+//                                  executed as accepted (⛔ no legacy re-freeze, no default budget).
+//  11 REFUSAL-LEAVES-NO-ORPHAN     every named prepare refusal leaves a complete zero file delta.
 //
 // Run: bash scripts/test.sh plugin/test/domain-history-runtime.test.mjs
 //      (⛔ no test spawns a model, and no test invokes a build)
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
@@ -55,6 +64,7 @@ const FIXTURE_PATH = path.join(REPO_ROOT, "plugin", "test", "fixtures", "domain-
 const A = await import(mod("packages/quay/src/semantic/domain-history/analyzer.ts"));
 const C = await import(mod("packages/quay/src/semantic/domain-history/contract.ts"));
 const S = await import(mod("packages/quay/src/report/report-service.ts"));
+const SNAP = await import(mod("packages/quay/src/semantic/domain-history/snapshot.ts"));
 const LAYOUT = await import(mod("packages/quay/src/report/run-store/layout.ts"));
 const MS = await import(mod("packages/quay/src/report/run-store/model-shards.ts"));
 const LP = await import(mod("packages/quay/src/report/run-store/latest-pointer.ts"));
@@ -688,8 +698,405 @@ test("7b malformed recorded output never publishes, and an absent graph never bl
   assert.equal(LP.readAnalyzerLatest(ws.root, DOMAIN_KIND).pointer.runId, ok.prepared.runId, "the previous eligible latest stays");
 });
 
-// ══ 8. THE CHECKER ══════════════════════════════════════════════════════════════════════════
+// ══ 9. THE SHARED ASYNC CALLER PORT (independent refutation case A) ═════════════════════════
 
+/** A PRODUCTION-SHAPED analyzer: `implementation:"model"`, a `model` transport, and shards carried
+ *  by the SHARED async caller port. ⛔ No test spawns a model — `options.call` is the fake. */
+function modelAdapter(responses, patch = {}) {
+  const base = A.createDomainReplayAnalyzer({ responses, recordedAt: "2026-12-30T00:00:00.000Z" });
+  return {
+    ...base,
+    registrationId: "analyzer/domain-history-model/v1",
+    implementation: "model",
+    transport: { mode: "model", reason: "a production-shaped transport whose shards are carried by the shared async caller port (this test injects the caller)" },
+    modelIdentity: () => "model:fake-domain/v1",
+    ...patch,
+  };
+}
+
+function registryOfAdapter(adapter) {
+  const registry = A.createAnalyzerAdapterRegistry();
+  const registered = A.registerAnalyzerAdapter(registry, adapter);
+  assert.equal(registered.ok, true, `the adapter must register: ${JSON.stringify(registered)}`);
+  return registry;
+}
+
+/** The shard a request addresses. Through the shared `ModelCall` seam the shard identity travels as
+ *  the request `id` (`<inputHash>:<shardId>`), which is the SAME recording key the codec uses. */
+function shardOf(request) {
+  return String(request.id).split(":").slice(1).join(":");
+}
+
+function textAnswer(responses, request) {
+  return Object.prototype.hasOwnProperty.call(responses, request.id) ? JSON.stringify(responses[request.id]) : null;
+}
+
+/** A fake async caller. `onCall` may return a canned answer (a malformed one, a failure, …). */
+function fakeCaller(responses, hooks = {}) {
+  const calls = [];
+  const call = async (request) => {
+    calls.push(request);
+    const injected = hooks.onCall ? hooks.onCall({ request, index: calls.length - 1, calls }) : null;
+    if (injected !== null && injected !== undefined) return injected;
+    return {
+      claims: [],
+      text: textAnswer(responses, request),
+      usage: { actualTokens: hooks.tokens ?? 100 },
+      attempts: 1,
+      invocations: 1,
+      servedModel: "fake-domain-model",
+      terminal: "ok",
+    };
+  };
+  return { call, calls };
+}
+
+function prepareModelDomain(workspace, adapter) {
+  return S.prepareReportRun({
+    root: workspace.root,
+    tasks: workspace.tasks,
+    provider: "native",
+    namespace: workspace.namespace,
+    analyzerKind: DOMAIN_KIND,
+    analyzerAdapters: registryOfAdapter(adapter),
+  });
+}
+
+test("9a a PRODUCTION-SHAPED adapter registers and its shards run through the SHARED async caller path", async () => {
+  const ws = fixture("model-port");
+  const adapter = modelAdapter({});
+  const prepared = prepareModelDomain(ws, adapter);
+  const responses = responsesFor(prepared.run.analyzer.frozenInput.inputHash);
+  const fake = fakeCaller(responses);
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfAdapter(adapter) });
+
+  assert.equal(result.run.phase, "succeeded", result.error);
+  assert.equal(result.run.analyzer.implementation, "model", "a model-shaped registration is EXECUTABLE (⛔ never `unimplemented-kind`)");
+  assert.equal(result.run.analyzer.transport.mode, "model");
+  assert.deepEqual(result.run.analyzer.shards, { planned: 2, replayed: 0, reused: 0, attempts: 2, invocations: 2 });
+  assert.equal(fake.calls.length, 2, "the caller is awaited once per shard");
+  assert.deepEqual(fake.calls.map(shardOf).sort(), ["domain:semantics", "domain:sources"]);
+  assert.ok(String(fake.calls[0].id).startsWith(`${prepared.run.analyzer.frozenInput.inputHash}:`), "the port request id IS the shard's recording identity");
+
+  // THE EXISTING PER-ATTEMPT LEDGER carries the domain attempts (same carrier as the claims job).
+  assert.equal(result.run.modelCalls.length, 2);
+  for (const record of result.run.modelCalls) {
+    assert.equal(record.job, S.REPORT_ANALYZER_SHARD_JOB);
+    assert.equal(record.status, "ok");
+    assert.equal(record.actualTokens, 100);
+    assert.equal(record.servedModel, "fake-domain-model");
+    assert.equal(record.role, null, "a replay-side fake launches no profile role");
+  }
+  assert.equal(result.run.usage.actual, 200);
+  assert.equal(result.run.usage.unavailable, false);
+  assert.equal(result.run.progress.modelCalls, 2);
+  const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+  assert.equal(artifact.state, "ok", artifact.reason);
+  assert.equal(artifact.document.analysis.synthesis, "model");
+  assert.equal(artifact.document.analysis.modelCalls, 2);
+  assert.equal(LP.readAnalyzerLatest(ws.root, DOMAIN_KIND).state, "ok");
+
+  // The SAME runtime's replay path stays zero-invocation: 「重放」 and 「调用」 never merge.
+  const replay = await fullDomainRun(ws, "model-port-replay");
+  assert.equal(replay.result.run.progress.modelCalls, 0);
+  assert.equal(replay.result.run.modelCalls.length, 0);
+  assert.equal(replay.result.run.usage.actual, null);
+  assert.equal(replay.result.run.usage.unavailable, true);
+});
+
+test("9b a malformed model answer is RETRIED once, and the failed attempt is ON the ledger", async () => {
+  const ws = fixture("model-retry");
+  const adapter = modelAdapter({});
+  const prepared = prepareModelDomain(ws, adapter);
+  const responses = responsesFor(prepared.run.analyzer.frozenInput.inputHash);
+  let malformed = 1;
+  const fake = fakeCaller(responses, {
+    onCall: ({ request }) => {
+      if (shardOf(request) === "domain:semantics" && malformed > 0) {
+        malformed -= 1;
+        return { claims: [], text: "{not json", usage: { actualTokens: 120 }, attempts: 1, invocations: 1, servedModel: "fake-domain-model", terminal: "ok" };
+      }
+      return null;
+    },
+  });
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfAdapter(adapter) });
+
+  assert.equal(result.run.phase, "succeeded", result.error);
+  assert.deepEqual(result.run.analyzer.shards, { planned: 2, replayed: 0, reused: 0, attempts: 3, invocations: 3 }, "the malformed shard was asked twice; the other once");
+  assert.equal(fake.calls.length, 3);
+  const failed = result.run.modelCalls.filter((record) => record.status === "failed");
+  assert.equal(failed.length, 1, "the failed attempt is RECORDED, not overwritten by the successful retry");
+  assert.equal(failed[0].terminal, "answer-invalid");
+  assert.match(failed[0].reason, /^answer-invalid:/);
+  assert.equal(result.run.modelCalls.filter((record) => record.status === "ok").length, 2);
+  assert.equal(result.run.usage.actual, 320, "every attempt's reported usage is summed (100 + 120 + 100)");
+});
+
+test("9c a cancellation arriving between caller attempts is observed at that boundary", async () => {
+  const ws = fixture("model-cancel");
+  const adapter = modelAdapter({});
+  const prepared = prepareModelDomain(ws, adapter);
+  const responses = responsesFor(prepared.run.analyzer.frozenInput.inputHash);
+  const { requestCancel } = await import(mod("packages/quay/src/report/run-store/cancel-fact.ts"));
+  const fake = fakeCaller(responses, {
+    onCall: ({ index }) => {
+      if (index === 0) requestCancel(ws.root, prepared.runId, "caller-boundary cancel");
+      return null;
+    },
+  });
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfAdapter(adapter) });
+
+  assert.equal(result.run.phase, "cancelled", `expected cancelled, got ${result.run.phase}: ${result.run.error}`);
+  assert.equal(fake.calls.length, 1, "the cancel is observed at the next boundary — the second shard is never asked");
+  assert.equal(result.run.modelCalls.length, 1);
+  assert.equal(fs.existsSync(LAYOUT.analyzerReportFilePath(ws.root, prepared.runId)), false);
+  assert.equal(LP.readAnalyzerLatest(ws.root, DOMAIN_KIND).state, "absent");
+});
+
+test("9d an interrupted MODEL-transport run resumes through the SAME caller path and records recovery", async () => {
+  const ws = fixture("model-recover");
+  const adapter = modelAdapter({});
+  const prepared = prepareModelDomain(ws, adapter);
+  const responses = responsesFor(prepared.run.analyzer.frozenInput.inputHash);
+  const fake = fakeCaller(responses);
+  process.env.QUAY_REPORT_CHECKPOINT_PHASE = "map";
+  try {
+    const first = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfAdapter(adapter) });
+    assert.equal(first.run.phase, "running", `the checkpoint leaves the run non-terminal (${first.error})`);
+    assert.equal(fake.calls.length, 0, "the checkpoint stops BEFORE a shard is asked");
+  } finally {
+    delete process.env.QUAY_REPORT_CHECKPOINT_PHASE;
+  }
+  const resumed = await S.resumeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfAdapter(adapter) });
+  assert.equal(resumed.outcome, "resumed", JSON.stringify(resumed.result?.error));
+  assert.equal(resumed.result.run.phase, "succeeded", resumed.result.error);
+  assert.equal(resumed.result.run.recovery.state, "recovered");
+  assert.equal(resumed.result.run.recovery.resumedFromPhase, "map");
+  assert.equal(fake.calls.length, 2, "the resumed execution asks the caller for the two shards it never got");
+  assert.equal(resumed.result.run.modelCalls.length, 2);
+  assert.equal(resumed.result.run.usage.actual, 200);
+  const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+  assert.equal(artifact.state, "ok", artifact.reason);
+});
+
+// ══ 10. THE ACCEPTED Q2 HANDOFF (independent refutation case B) ══════════════════════════════
+
+/** A REAL authority-aware snapshot, frozen and bound by the Q2 module's own functions. */
+function freezeQ2(workspace, { bind = true, now = () => new Date("2026-12-30T00:00:00.000Z") } = {}) {
+  const frozen = SNAP.freezeDomainHistorySnapshot({
+    root: workspace.root,
+    provider: "native",
+    tasks: workspace.tasks.map((task) => ({ ...task })),
+    malformed: [],
+    carrier: null,
+    request: { ...SNAP.DEFAULT_SNAPSHOT_REQUEST },
+    // The fixture workspace carries the store as ABI rows, not as `tasks/*.md` files, so the Q2
+    // freeze is driven over the provider-only surface (no file locator checks to refuse).
+    tasksDir: null,
+    now,
+  });
+  assert.equal(frozen.ok, true, `the Q2 freeze must succeed: ${JSON.stringify(frozen)}`);
+  if (!bind) return frozen.snapshot;
+  const plan = SNAP.planFromFrozenSnapshot(frozen.snapshot, { root: workspace.root, now });
+  const bound = SNAP.bindPlanToSnapshot(frozen.snapshot, plan);
+  assert.equal(bound.ok, true, `the Q2 bind must succeed: ${JSON.stringify(bound)}`);
+  return bound.snapshot;
+}
+
+const DOMAIN_BUDGET = { contextTokens: 12000, outputReserveTokens: 2000, callOverheadTokens: 900, unitOverheadTokens: 0 };
+
+function acceptedAnalyzerPlan(snapshot, budget = DOMAIN_BUDGET) {
+  const adapter = A.createDomainReplayAnalyzer({ responses: {} });
+  const input = adapter.buildFrozenInput(S.domainSnapshotFrozenSource(snapshot));
+  assert.equal(input.ok, true, JSON.stringify(input));
+  const plan = adapter.plan(input.value, budget);
+  assert.equal(plan.ok, true, JSON.stringify(plan));
+  return plan.value;
+}
+
+function prepareHandoff(workspace, snapshot, plan, extra = {}) {
+  return S.prepareReportRun({
+    root: workspace.root,
+    tasks: workspace.tasks,
+    provider: "native",
+    namespace: workspace.namespace,
+    analyzerKind: DOMAIN_KIND,
+    analyzerAdapters: registryOfAdapter(modelAdapter({})),
+    domainHandoff: { snapshot, plan, ...extra },
+  });
+}
+
+/** Every file under `root`, content-hashed — the delta measurement a refusal is judged by. */
+function treeOf(root) {
+  const out = {};
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      out[path.relative(root, full).split(path.sep).join("/")] = crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex");
+    }
+  };
+  walk(root);
+  return out;
+}
+
+test("10a an APPROVED Q2 artifact is accepted, persisted and executed: exact budget, authority/selection/coverage/spans preserved", async () => {
+  const ws = fixture("handoff");
+  const snapshot = freezeQ2(ws);
+  const plan = acceptedAnalyzerPlan(snapshot);
+  const prepared = prepareHandoff(ws, snapshot, plan);
+
+  // THE APPROVED ARTIFACT IS THE INPUT — persisted by content address, with its manifest intact.
+  const approvedFile = LAYOUT.domainSnapshotFilePath(ws.root, snapshot.snapshotId);
+  assert.equal(fs.existsSync(approvedFile), true, "the approved snapshot is installed at its own address");
+  const installed = JSON.parse(fs.readFileSync(approvedFile, "utf8"));
+  assert.equal(installed.manifestHash, snapshot.manifestHash);
+  assert.deepEqual(installed.manifest.authority, snapshot.manifest.authority);
+  assert.deepEqual(installed.manifest.selection, snapshot.manifest.selection);
+  assert.deepEqual(installed.manifest.sources, snapshot.manifest.sources);
+  const spans = installed.tasks.reduce((count, task) => count + task.sections.filter((section) => section.contentSpan !== null || section.headingSpan !== null).length, 0);
+  assert.ok(spans > 0, "the approved artifact keeps its SPANS");
+  const snapshotDirFiles = fs.readdirSync(path.join(ws.root, ".quay", "reports", "snapshots"));
+  assert.deepEqual(snapshotDirFiles, ["domain"], "NO legacy quay-report-snapshot/v1 was frozen over the approved corpus");
+
+  const manifest = RM.readRun(ws.root, prepared.runId).run;
+  assert.equal(manifest.snapshotId, snapshot.snapshotId);
+  assert.equal(manifest.analyzer.accepted.source, "domain-snapshot");
+  assert.equal(manifest.analyzer.accepted.manifestHash, snapshot.manifestHash);
+  assert.equal(manifest.analyzer.accepted.reportPlanFingerprint, snapshot.planBinding.planFingerprint, "the Q2 binding is preserved on the run");
+  assert.deepEqual(manifest.analyzer.plan.budget, DOMAIN_BUDGET, "the EXACT accepted budget is persisted");
+  assert.equal(manifest.analyzer.frozenInput.source, "domain-snapshot");
+  assert.equal(manifest.analyzer.frozenInput.manifestHash, snapshot.manifestHash);
+  // The default-budget plan is a DIFFERENT plan: a silent swap would be detectable, not invisible.
+  const defaultPlan = acceptedAnalyzerPlan(snapshot, A.DOMAIN_PLANNER_BUDGET);
+  assert.notEqual(defaultPlan.fingerprint, plan.fingerprint, "an accepted 12000/2000 plan is NOT the default 60000/8000 plan");
+
+  // EXECUTE over the accepted input through the shared async caller port.
+  const responses = responsesFor(manifest.analyzer.frozenInput.inputHash);
+  const fake = fakeCaller(responses);
+  const result = await S.executeReportRun({ root: ws.root, runId: prepared.runId, call: fake.call, analyzerAdapters: registryOfAdapter(modelAdapter({})) });
+  assert.equal(result.run.phase, "succeeded", result.error);
+  assert.deepEqual(result.run.analyzer.plan.budget, DOMAIN_BUDGET, "execution re-plans under the ACCEPTED budget");
+  assert.equal(result.run.analyzer.plan.fingerprint, plan.fingerprint);
+  assert.equal(result.run.analyzer.frozenInput.inputHash, manifest.analyzer.frozenInput.inputHash);
+  assert.equal(fake.calls.length, 2);
+  const artifact = RRS.readAnalyzerArtifact(ws.root, prepared.runId, A.validateDomainArtifact);
+  assert.equal(artifact.state, "ok", artifact.reason);
+  assert.equal(artifact.document.identity.sourceHash, manifest.analyzer.frozenInput.inputHash);
+
+  // THE PUBLIC STATUS READER publishes the acceptance, not a recomputation.
+  const status = spawnSync(process.execPath, ["--no-warnings", "--experimental-strip-types", CLI, "report", "status", "--run", prepared.runId, "--root", ws.root, "--json"], { encoding: "utf8" });
+  assert.equal(status.status, 0, status.stderr);
+  const statusDoc = JSON.parse(status.stdout);
+  assert.equal(statusDoc.analyzer.accepted.source, "domain-snapshot");
+  assert.equal(statusDoc.analyzer.accepted.budget.contextTokens, 12000);
+  assert.equal(statusDoc.analyzer.accepted.planFingerprint, plan.fingerprint);
+});
+
+test("10b the accepted handoff is CHECKED before any write, and every refusal leaves a ZERO delta", () => {
+  const ws = fixture("handoff-refusals");
+  const bound = freezeQ2(ws);
+  const unbound = freezeQ2(ws, { bind: false });
+  const plan = acceptedAnalyzerPlan(bound);
+  const tree = treeOf(ws.root);
+
+  const cases = [
+    ["handoff-plan-unbound", { snapshot: unbound, plan }],
+    // A plan whose FINGERPRINT was computed under one budget but which DECLARES another: the exact
+    // silent-swap shape (accept 60000/8000 planning, persist 12000/2000) — refused by name.
+    ["handoff-plan-mismatch", { snapshot: bound, plan: { ...acceptedAnalyzerPlan(bound, A.DOMAIN_PLANNER_BUDGET), budget: DOMAIN_BUDGET } }],
+    ["handoff-malformed", { snapshot: bound, plan, unexpected: true }],
+    ["handoff-reference-mismatch", { snapshot: bound, plan, reference: { ref: "develop", refSha: "0".repeat(40) } }],
+    ["handoff-protection-mismatch", { snapshot: bound, plan, protection: { complete: true, contractVersion: bound.contractVersion, producerVersion: bound.producerVersion, counts: { tasks: 99, coverage: 0, spans: 0 } } }],
+  ];
+  for (const [code, handoff] of cases) {
+    let seen = null;
+    try {
+      prepareHandoff(ws, handoff.snapshot, handoff.plan, handoff);
+    } catch (err) {
+      seen = err;
+    }
+    assert.ok(seen, `${code}: the handoff must be refused`);
+    assert.equal(seen.code, code, `${code}: saw ${seen.code}: ${seen.message}`);
+  }
+  // A CORRUPT artifact is refused by the Q2 verifier itself (a tampered record hash).
+  const corrupt = JSON.parse(JSON.stringify(bound));
+  corrupt.tasks[0].recordHash = "0".repeat(64);
+  let corruptError = null;
+  try {
+    prepareHandoff(ws, corrupt, plan);
+  } catch (err) {
+    corruptError = err;
+  }
+  assert.equal(corruptError?.code, "handoff-invalid", `a corrupt approved artifact is handoff-invalid: ${corruptError?.message}`);
+
+  assert.deepEqual(treeOf(ws.root), tree, "a refused handoff writes NOTHING (no snapshot, no run)");
+});
+
+test("10c the planner budget keeps the report planner's semantics: the reserve lives INSIDE the context window", () => {
+  const ws = fixture("budget");
+  const accepted = S.prepareReportRun({
+    root: ws.root,
+    tasks: ws.tasks,
+    provider: "native",
+    namespace: ws.namespace,
+    analyzerKind: DOMAIN_KIND,
+    analyzerAdapters: replayRegistry({}),
+    analyzerBudget: { contextTokens: 12000, outputReserveTokens: 2000 },
+  });
+  assert.deepEqual(accepted.run.analyzer.plan.budget, { ...A.DOMAIN_PLANNER_BUDGET, contextTokens: 12000, outputReserveTokens: 2000 }, "a caller-supplied budget is the accepted budget, never silently the default");
+  const adapter = A.createDomainReplayAnalyzer({ responses: {} });
+  // reserve == context is legal (both inside the window) …
+  const edge = adapter.plan(accepted.run.analyzer.frozenInput, { contextTokens: 8000, outputReserveTokens: 8000 });
+  assert.equal(edge.ok, true, JSON.stringify(edge));
+  // … while a reserve that does not fit is a NAMED refusal, never a durable plan.
+  const overflow = adapter.plan(accepted.run.analyzer.frozenInput, { contextTokens: 100, outputReserveTokens: 8000 });
+  assert.equal(overflow.ok, false);
+  assert.equal(overflow.code, "plan-unbuildable");
+  assert.match(overflow.reason, /does not fit inside contextTokens=100/);
+
+  const tree = treeOf(ws.root);
+  let refused = null;
+  try {
+    S.prepareReportRun({
+      root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace,
+      analyzerKind: DOMAIN_KIND, analyzerAdapters: replayRegistry({}),
+      analyzerBudget: { contextTokens: 100, outputReserveTokens: 8000 },
+    });
+  } catch (err) {
+    refused = err;
+  }
+  assert.equal(refused?.code, "plan-unbuildable", refused?.message);
+  assert.deepEqual(treeOf(ws.root), tree, "an impossible budget mints no run and freezes no snapshot");
+});
+
+// ══ 11. NAMED REFUSALS LEAVE NO ORPHAN WRITES (independent refutation case C) ════════════════
+
+test("11a a refused prepare leaves a COMPLETE zero delta: no snapshot, no run, no artifact, no pointer", () => {
+  const ws = fixture("write-delta");
+  const tree = treeOf(ws.root);
+  const refusals = [
+    ["unknown-kind", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: "not-a-kind" })],
+    ["unimplemented-kind", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND })],
+    ["plan-unbuildable", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, analyzerKind: DOMAIN_KIND, analyzerAdapters: replayRegistry({}), analyzerBudget: { contextTokens: 100, outputReserveTokens: 8000 } })],
+    ["handoff-kind-mismatch", () => S.prepareReportRun({ root: ws.root, tasks: ws.tasks, provider: "native", namespace: ws.namespace, domainHandoff: { snapshot: {}, plan: {} } })],
+  ];
+  for (const [code, attempt] of refusals) {
+    let seen = null;
+    try {
+      attempt();
+    } catch (err) {
+      seen = err;
+    }
+    assert.equal(seen?.code, code, `${code}: saw ${seen?.code}: ${seen?.message}`);
+  }
+  assert.deepEqual(treeOf(ws.root), tree, "no orphan snapshot/run/artifact/pointer was written by any refusal");
+});
+
+// ══ 8. THE CHECKER ══════════════════════════════════════════════════════════════════════════
 test("8a the criterion checker exits 0 and reports every arm pass", () => {
   const run = spawnSync(process.execPath, ["--no-warnings", CHECKER, "--check", "--json"], { encoding: "utf8", timeout: 240_000 });
   assert.equal(run.status, 0, `checker must pass (stdout ${run.stdout}\nstderr ${run.stderr})`);

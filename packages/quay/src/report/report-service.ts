@@ -23,8 +23,10 @@
 //
 
 import { createSemanticStore } from "../semantic/semantic-store.ts";
-import type { TaskLike } from "../semantic/semantic-fingerprint.ts";
+import { stableStringify, workspaceScopeFor, type TaskLike } from "../semantic/semantic-fingerprint.ts";
+import fs from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic } from "../kernel/write-json-atomic.ts";
 import { freezeTaskReading, readFrozenSnapshot, sha256Hex, writeFrozenSnapshot, REPORT_LAYOUT, type FrozenSnapshot } from "./report-snapshot.ts";
 import { planMapReduce, type MapReducePlan, type PlannerBudget } from "./report-planner.ts";
 import { buildReportUnits, deterministicExecute, executeWithModel, REPORT_CANCELLED_MESSAGE, verifyClaims, type BuiltUnits, type CitationVerification, type ModelCall, type ReportCoverage, type ReportItem, type ReportTaskRow, type SectionItem } from "./report-map-reduce.ts";
@@ -34,24 +36,38 @@ import { danglingStartedPhase, executorAlive, resumedFromPhaseOf } from "./run-s
 import { isCancelRequested } from "./run-store/cancel-fact.ts";
 import { writeAnalyzerLatest, writeLatest } from "./run-store/latest-pointer.ts";
 import { analyzerShardCacheKey, readAnalyzerShard, writeAnalyzerShard, ANALYZER_SHARD_SCHEMA, type AnalyzerShardIdentity } from "./run-store/model-shards.ts";
-import { analyzerReportFilePath } from "./run-store/layout.ts";
+import { analyzerReportFilePath, domainSnapshotFilePath } from "./run-store/layout.ts";
 import {
   LEGACY_CLAIMS_KIND,
   dispatchAnalyzerAdapter,
   isAnalyzerRefusal,
   refuseAnalyzer,
   shippingAnalyzerAdapters,
+  estimatePromptTokens,
+  validatePlannerBudget,
   type AnalyzerAdapter,
   type AnalyzerAdapterRegistry,
+  type AnalyzerCall,
+  type AnalyzerFrozenInput,
+  type AnalyzerFrozenSource,
   type AnalyzerPlan,
+  type AnalyzerPlannerBudget,
   type AnalyzerRefusal,
+  type AnalyzerShard,
+  type AnalyzerShardAnswer,
+  type AnalyzerShardRequest,
 } from "../semantic/domain-history/analyzer.ts";
+import {
+  verifyDomainHistorySnapshot,
+  type DomainHistorySnapshot,
+} from "../semantic/domain-history/snapshot.ts";
 import {
   DETERMINISTIC_SYNTHESIS,
   RUN_STEPS,
   emptyProgress,
   tokenReading,
   type AnalyzerRunState,
+  type AnalyzerAcceptedHandoff,
   type AnalyzerShardPlan,
   type ContractVersions,
   type ModelCallRecord,
@@ -69,6 +85,10 @@ import { buildGoalCarrier, writeGoalCarrier } from "./report-goal-carrier.ts";
 
 export const REPORT_HISTORY_COMMAND = "report run";
 
+/** The JOB an analyzer shard attempt ran as. ⛔ NOT the claims map/reduce job (`REPORT_MAP_REDUCE_JOB`):
+ *  a reader must be able to tell 「a domain shard was asked」 from 「the claims batch ran」. */
+export const REPORT_ANALYZER_SHARD_JOB = "report-analyzer-shard";
+
 export interface PrepareRunOptions {
   root: string;
   tasks: TaskLike[];
@@ -85,11 +105,48 @@ export interface PrepareRunOptions {
    *  behaviour and carriers are unchanged. A kind this runtime has no EXECUTABLE adapter for is a
    *  named refusal at prepare time — ⛔ never a run that would later publish an empty report. */
   analyzerKind?: string;
+  /** The planner budget the analyzer's accepted plan is BUILT under. Omitted ⇒ the analyzer's own
+   *  documented default; ⛔ it is never silently substituted once an accepted plan exists. */
+  analyzerBudget?: Partial<AnalyzerPlannerBudget>;
+  /** The APPROVED handoff (case B): the Q2 authority-aware snapshot + the plan/reference/protection
+   *  the acceptance was made under. A domain run that arrives with one is prepared from THAT
+   *  artifact — ⛔ the runtime never re-freezes a weaker legacy projection over an approved corpus,
+   *  and it never swaps in a default budget the acceptance did not name. */
+  domainHandoff?: DomainAcceptedHandoffInput;
   /** The analyzer adapters this process may execute. Omitted ⇒ the SHIPPING registry, which carries
    *  the legacy claims path and NOTHING else: a domain run is therefore only reachable when a caller
    *  registers its own (recorded-answer) adapter — 「不是发货能力」 is the point. */
   analyzerAdapters?: AnalyzerAdapterRegistry;
 }
+
+/** The merge-target the acceptance was made against (the snapshot's own authority reading). */
+export interface DomainHandoffReference {
+  ref: string | null;
+  refSha: string | null;
+}
+
+/** The protection values the acceptance fixed. `counts` are counts, not claims: a handoff whose
+ *  snapshot no longer carries them is refused by name, ⛔ never re-read as "close enough". */
+export interface DomainHandoffProtection {
+  complete: boolean;
+  contractVersion: string | null;
+  producerVersion: string | null;
+  counts: { tasks: number; coverage: number; spans: number };
+}
+
+/** The explicitly accepted handoff. Every field is CHECKED before anything is persisted; an
+ *  unknown field is a refusal, not something to ignore (case B: 「不能忽略任意额外字段」). */
+export interface DomainAcceptedHandoffInput {
+  snapshot: DomainHistorySnapshot;
+  plan: AnalyzerPlan;
+  reference?: DomainHandoffReference | null;
+  protection?: DomainHandoffProtection | null;
+}
+
+export const DOMAIN_HANDOFF_KEYS = ["snapshot", "plan", "reference", "protection"] as const;
+export const DOMAIN_HANDOFF_REFERENCE_KEYS = ["ref", "refSha"] as const;
+export const DOMAIN_HANDOFF_PROTECTION_KEYS = ["complete", "contractVersion", "producerVersion", "counts"] as const;
+export const DOMAIN_HANDOFF_PROTECTION_COUNT_KEYS = ["tasks", "coverage", "spans"] as const;
 
 /** A NAMED analyzer refusal. It carries the seam's closed `code`, so a caller (and the CLI's exit
  *  code) can tell 「问错了 kind」 from 「这个 kind 还不能运行」 without parsing prose. */
@@ -106,7 +163,10 @@ export class AnalyzerRefusalError extends Error {
 
 export interface PreparedRun {
   run: RunManifest;
-  snapshot: FrozenSnapshot;
+  /** WHICH frozen input this run was prepared against. A legacy prepare freezes a
+   *  `quay-report-snapshot/v1`; an accepted handoff (case B) hands back the Q2 authority-aware
+   *  snapshot itself — ⛔ never a legacy projection of it. Both carry `snapshotId`. */
+  snapshot: FrozenSnapshot | DomainHistorySnapshot;
   runId: string;
 }
 
@@ -139,6 +199,7 @@ function initialAnalyzerState(kind: string, adapter: AnalyzerAdapter | null): An
       publication: null,
       latest: null,
       refusal: null,
+      accepted: null,
     };
   }
   return {
@@ -157,6 +218,7 @@ function initialAnalyzerState(kind: string, adapter: AnalyzerAdapter | null): An
     publication: null,
     latest: null,
     refusal: null,
+    accepted: null,
   };
 }
 
@@ -191,38 +253,294 @@ export function resolveAnalyzerAdapterFor(
   return { ok: true, adapter: dispatched.value };
 }
 
+// ── THE ACCEPTED HANDOFF (case B) ────────────────────────────────────────────────────────────
+//
+// An APPROVED Q2 artifact is a different thing from a re-freeze of the same rows: it carries the
+// manifest (selection, per-field authority, coverage, spans) and a plan BINDING. The runtime may
+// accept it only by CHECKING it, in this order, before ANY write:
+//   1 the artifact verifies (`verifyDomainHistorySnapshot` — the Q2 contract's own verdict);
+//   2 the plan the caller accepted is BOUND to that artifact, and its budget is complete;
+//   3 the reference/protection values the acceptance named still match the artifact;
+//   4 the accepted plan RE-DERIVES from the approved input under the EXACT accepted budget.
+// ⛔ Nothing is re-planned silently, no default budget is substituted, and an extra handoff field
+// is refused rather than ignored.
+
+/** The frozen source an APPROVED domain snapshot contributes. `manifestHash` is folded into the
+ *  input address, so this input can never collide with a legacy projection of the same rows. */
+export function domainSnapshotFrozenSource(snapshot: DomainHistorySnapshot): AnalyzerFrozenSource {
+  return {
+    snapshotId: snapshot.snapshotId,
+    frozenAt: snapshot.frozenAt,
+    workspaceScope: snapshot.manifest.workspaceScope,
+    complete: snapshot.manifest.complete === true,
+    tasks: snapshot.tasks.map((task) => ({
+      taskId: task.taskId,
+      recordHash: task.recordHash,
+      bodyHash: task.body && typeof task.body.hash === "string" ? task.body.hash : "",
+    })),
+    malformed: Array.isArray(snapshot.manifest?.malformed) ? snapshot.manifest.malformed : [],
+    manifestHash: snapshot.manifestHash,
+  };
+}
+
+/** The protection values a snapshot actually carries (counts, never claims). */
+export function domainSnapshotProtection(snapshot: DomainHistorySnapshot): DomainHandoffProtection {
+  const spans = snapshot.tasks.reduce(
+    (count, task) =>
+      count + task.sections.filter((section) => section.contentSpan !== null || section.headingSpan !== null).length,
+    0,
+  );
+  return {
+    complete: snapshot.manifest.complete === true,
+    contractVersion: typeof snapshot.contractVersion === "string" ? snapshot.contractVersion : null,
+    producerVersion: typeof snapshot.producerVersion === "string" ? snapshot.producerVersion : null,
+    counts: {
+      tasks: snapshot.tasks.length,
+      coverage: Array.isArray(snapshot.manifest.sources) ? snapshot.manifest.sources.length : 0,
+      spans,
+    },
+  };
+}
+
+function ownKeysProblem(
+  value: unknown,
+  required: readonly string[],
+  optional: readonly string[],
+  code: string,
+  subject: string,
+): AnalyzerRefusal | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return refuseAnalyzer(code as never, subject, "must be an object");
+  }
+  const actual = Object.keys(value as Record<string, unknown>);
+  const unknown = actual.filter((key) => !required.includes(key) && !optional.includes(key)).sort();
+  if (unknown.length > 0) {
+    return refuseAnalyzer(
+      code as never,
+      subject,
+      `carries the unrecognised field(s) ${JSON.stringify(unknown)}; allowed ${JSON.stringify([...required, ...optional])} — an unrecognised field is a refusal, ⛔ never ignored`,
+    );
+  }
+  const missing = required.filter((key) => !actual.includes(key)).sort();
+  if (missing.length > 0) {
+    return refuseAnalyzer(code as never, subject, `is missing the required field(s) ${JSON.stringify(missing)}`);
+  }
+  return null;
+}
+
+function isFingerprint(value: unknown): boolean {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+interface ValidatedDomainHandoff {
+  snapshot: DomainHistorySnapshot;
+  frozen: AnalyzerFrozenInput;
+  plan: AnalyzerPlan;
+  accepted: AnalyzerAcceptedHandoff;
+}
+
+/** Validate the accepted handoff. THROWS an `AnalyzerRefusalError`; never returns a partial accept. */
+export function validateDomainHandoff(
+  adapter: AnalyzerAdapter,
+  handoff: unknown,
+  root: string,
+): ValidatedDomainHandoff {
+  const shapeProblem = ownKeysProblem(handoff, ["snapshot", "plan"], ["reference", "protection"], "handoff-malformed", "domainHandoff");
+  if (shapeProblem !== null) throw new AnalyzerRefusalError(shapeProblem);
+  const input = handoff as DomainAcceptedHandoffInput & Record<string, unknown>;
+  if (!("snapshot" in input) || input.snapshot === null || typeof input.snapshot !== "object") {
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-malformed", "domainHandoff.snapshot", "the APPROVED snapshot artifact is required — a handoff without it is not an acceptance"));
+  }
+  if (!("plan" in input) || input.plan === null || typeof input.plan !== "object") {
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-malformed", "domainHandoff.plan", "the ACCEPTED plan is required — the runtime does not re-plan an approved corpus on the caller's behalf"));
+  }
+  // ── 1. the artifact itself ────────────────────────────────────────────────────────────────
+  const verified = verifyDomainHistorySnapshot(input.snapshot);
+  if (verified.state !== "ok" || !verified.snapshot) {
+    const sample = verified.issues.slice(0, 3).map((issue) => `${issue.code}@${issue.path}`).join(", ");
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-invalid", "domainHandoff.snapshot", `the approved snapshot does not verify (${verified.state})${sample === "" ? "" : `: ${sample}`}`));
+  }
+  const snapshot = verified.snapshot;
+  const scope = workspaceScopeFor(root);
+  if (snapshot.manifest.workspaceScope !== scope) {
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-workspace-mismatch", "domainHandoff.snapshot", `the snapshot was frozen for ${JSON.stringify(snapshot.manifest.workspaceScope)}, this workspace is ${JSON.stringify(scope)}`));
+  }
+  // ── 2. the ACCEPTED plan: complete budget, bound to this artifact ─────────────────────────
+  const plan = input.plan as AnalyzerPlan;
+  if (!isFingerprint(plan.fingerprint)) {
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-malformed", "domainHandoff.plan.fingerprint", `must be a 64-hex sha256 (got ${JSON.stringify(plan.fingerprint)})`));
+  }
+  if (!Array.isArray(plan.shards) || plan.shards.length === 0) {
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-malformed", "domainHandoff.plan.shards", "the accepted plan carries no shards — an empty plan is not an acceptance"));
+  }
+  const budgetProblem = validatePlannerBudget(plan.budget as AnalyzerPlannerBudget);
+  if (budgetProblem !== null) throw new AnalyzerRefusalError(budgetProblem);
+  const binding = snapshot.planBinding;
+  if (!binding || binding.state !== "bound") {
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-plan-unbound", "domainHandoff.snapshot", `the snapshot's Q2 plan binding is ${JSON.stringify(binding?.state ?? null)} — an unbound snapshot has no accepted plan (bind it with \`bindPlanToSnapshot\` before handing it over)`));
+  }
+  if (binding.manifestHash !== snapshot.manifestHash) {
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-plan-mismatch", "domainHandoff.snapshot.planBinding", `the plan binding names manifest ${JSON.stringify(binding.manifestHash)}, the snapshot is ${JSON.stringify(snapshot.manifestHash)} — the binding belongs to another artifact`));
+  }
+  if (typeof binding.planFingerprint !== "string" || binding.planFingerprint !== snapshot.planFingerprint) {
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-plan-mismatch", "domainHandoff.snapshot.planBinding", `the binding names plan ${JSON.stringify(binding.planFingerprint)}, the snapshot carries ${JSON.stringify(snapshot.planFingerprint)} — one artifact, two plan readings`));
+  }
+  // ── 3. the reference / protection the acceptance named ───────────────────────────────────
+  if ("reference" in input && input.reference !== null && input.reference !== undefined) {
+    const referenceProblem = ownKeysProblem(input.reference, DOMAIN_HANDOFF_REFERENCE_KEYS, [], "handoff-malformed", "domainHandoff.reference");
+    if (referenceProblem !== null) throw new AnalyzerRefusalError(referenceProblem);
+    const authority = snapshot.manifest.authority;
+    if ((authority?.ref ?? null) !== input.reference.ref || (authority?.refSha ?? null) !== input.reference.refSha) {
+      throw new AnalyzerRefusalError(refuseAnalyzer("handoff-reference-mismatch", "domainHandoff.reference", `the acceptance names ref=${JSON.stringify(input.reference.ref)}@${JSON.stringify(input.reference.refSha)}, the snapshot was frozen at ${JSON.stringify(authority?.ref ?? null)}@${JSON.stringify(authority?.refSha ?? null)}`));
+    }
+  }
+  if ("protection" in input && input.protection !== null && input.protection !== undefined) {
+    const protectionProblem = ownKeysProblem(input.protection, DOMAIN_HANDOFF_PROTECTION_KEYS, [], "handoff-malformed", "domainHandoff.protection");
+    if (protectionProblem !== null) throw new AnalyzerRefusalError(protectionProblem);
+    const countsProblem = ownKeysProblem(input.protection.counts, DOMAIN_HANDOFF_PROTECTION_COUNT_KEYS, [], "handoff-malformed", "domainHandoff.protection.counts");
+    if (countsProblem !== null) throw new AnalyzerRefusalError(countsProblem);
+    const actual = domainSnapshotProtection(snapshot);
+    const expected = input.protection;
+    const mismatched = (["complete", "contractVersion", "producerVersion", "counts"] as const).filter(
+      (field) => stableStringify(expected[field] as never) !== stableStringify(actual[field] as never),
+    );
+    if (mismatched.length > 0) {
+      throw new AnalyzerRefusalError(refuseAnalyzer("handoff-protection-mismatch", "domainHandoff.protection", `${mismatched.join(", ")} no longer match(es) the artifact (protection ${stableStringify(expected as never)} vs artifact ${stableStringify(actual as never)})`));
+    }
+  }
+  // ── 4. the accepted plan RE-DERIVES from the APPROVED input under the EXACT budget ───────
+  const frozen = adapter.buildFrozenInput(domainSnapshotFrozenSource(snapshot));
+  if (isAnalyzerRefusal(frozen)) throw new AnalyzerRefusalError(frozen);
+  const replanned = adapter.plan(frozen.value, plan.budget);
+  if (isAnalyzerRefusal(replanned)) throw new AnalyzerRefusalError(replanned);
+  if (replanned.value.fingerprint !== plan.fingerprint) {
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-plan-mismatch", "domainHandoff.plan", `the approved input re-plans to ${replanned.value.fingerprint.slice(0, 16)}… under the accepted budget ${JSON.stringify(plan.budget)}, but the handoff names ${plan.fingerprint.slice(0, 16)}…`));
+  }
+  if (stableStringify(replanned.value.shards as never) !== stableStringify(plan.shards as never)) {
+    throw new AnalyzerRefusalError(refuseAnalyzer("handoff-plan-mismatch", "domainHandoff.plan.shards", "the accepted shard list differs from the one the approved input re-derives — the execution would not run the plan that was reviewed"));
+  }
+  return {
+    snapshot,
+    frozen: frozen.value,
+    plan: replanned.value,
+    accepted: {
+      source: "domain-snapshot",
+      snapshotId: snapshot.snapshotId,
+      manifestHash: snapshot.manifestHash,
+      planFingerprint: replanned.value.fingerprint,
+      reportPlanFingerprint: typeof snapshot.planBinding?.planFingerprint === "string" ? snapshot.planBinding.planFingerprint : (snapshot.planFingerprint ?? null),
+      budget: { ...replanned.value.budget },
+      reference: snapshot.manifest.authority
+        ? { ref: snapshot.manifest.authority.ref ?? null, refSha: snapshot.manifest.authority.refSha ?? null }
+        : null,
+      protection: domainSnapshotProtection(snapshot),
+    },
+  };
+}
+
+/** Persist the APPROVED snapshot BY CONTENT ADDRESS. A different document under one id is a
+ *  collision, not an overwrite: the installed input of an accepted run is immutable. */
+export function writeDomainSnapshot(root: string, snapshot: DomainHistorySnapshot): { path: string; created: boolean } {
+  const file = domainSnapshotFilePath(root, snapshot.snapshotId);
+  if (fs.existsSync(file)) {
+    let existing: unknown = null;
+    try {
+      existing = JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      throw new Error(`approved snapshot ${snapshot.snapshotId}: the installed document is unreadable — refusing to overwrite it`);
+    }
+    if (stableStringify(existing as never) !== stableStringify(snapshot as never)) {
+      throw new Error(`approved snapshot ${snapshot.snapshotId}: a DIFFERENT document is already installed under this address — refusing to overwrite the approved input`);
+    }
+    return { path: file, created: false };
+  }
+  writeJsonAtomic(file, snapshot as never);
+  return { path: file, created: true };
+}
+
+/** Read the APPROVED snapshot a handoff run was prepared from (execution/resume side). */
+export function readDomainSnapshot(root: string, snapshotId: string): { state: "ok" | "absent" | "unreadable" | "invalid"; snapshot: DomainHistorySnapshot | null; reason: string | null } {
+  const file = domainSnapshotFilePath(root, snapshotId);
+  if (!fs.existsSync(file)) return { state: "absent", snapshot: null, reason: `no approved domain snapshot ${snapshotId} in this workspace` };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (e) {
+    return { state: "unreadable", snapshot: null, reason: `unreadable: ${(e as Error).message}` };
+  }
+  const verified = verifyDomainHistorySnapshot(parsed);
+  if (verified.state !== "ok" || !verified.snapshot) {
+    return { state: "invalid", snapshot: null, reason: `the installed document does not verify (${verified.state}): ${verified.issues.slice(0, 2).map((i) => `${i.code}@${i.path}`).join(", ")}` };
+  }
+  return { state: "ok", snapshot: verified.snapshot, reason: null };
+}
+
 /** Freeze the store ONCE and persist the run in `queued` — the step every execution path shares. */
 export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
   const now = options.now ?? (() => new Date());
-  const snapshot = freezeTaskReading(
-    { tasks: options.tasks, malformed: options.malformed, provider: options.provider },
-    { root: options.root, now },
-  );
-  writeFrozenSnapshot(options.root, snapshot);
-  const runId = options.runId ?? makeRunId(now);
-  // ── THE ANALYZER IS RESOLVED BEFORE ANYTHING IS PERSISTED ──────────────────────────────────
-  // A refusal here leaves NO run on disk: 「问了一个跑不了的 kind」 does not mint a durable id that a
-  // later reader could mistake for a run in progress.
+  // ── (C) THE ANALYZER IS RESOLVED BEFORE ANYTHING IS PERSISTED ─────────────────────────────
+  // This used to happen AFTER the legacy freeze was written, so a named refusal for an unknown or
+  // unsupported kind still left `.quay/reports/snapshots/<hash>.json` behind — an orphan input
+  // nobody owned (case C). Resolution + validation now run FIRST; the writes below are reached only
+  // when every refusal has already been ruled out, so a refused prepare produces a ZERO delta.
   const resolved = resolveAnalyzerAdapterFor(options.analyzerAdapters ?? shippingAnalyzerAdapters(), options.analyzerKind);
   if (isAnalyzerRefusal(resolved)) throw new AnalyzerRefusalError(resolved);
   const adapter = resolved.adapter;
-  const analyzer = initialAnalyzerState(options.analyzerKind ?? LEGACY_CLAIMS_KIND, adapter);
-  // ── THE FROZEN PLAN IS ACCEPTED *BEFORE* PREPARE RETURNS (Plan 4) ─────────────────────────
-  // A detached start must hand back a run whose plan/budgets/frozen-input are already durable, so
-  // the child executes what the caller accepted — ⛔ it never re-plans. A plan that cannot be built
-  // (unreadable input, a shard that does not fit the budget) is a named refusal here, too.
-  if (adapter !== null) {
-    const frozen = adapter.buildFrozenInput(snapshot);
-    if (isAnalyzerRefusal(frozen)) throw new AnalyzerRefusalError(frozen);
-    const planned = adapter.plan(frozen.value);
-    if (isAnalyzerRefusal(planned)) throw new AnalyzerRefusalError(planned);
-    analyzer.frozenInput = { inputHash: frozen.value.inputHash, observedThrough: frozen.value.observedThrough, rows: frozen.value.rows };
-    analyzer.plan = { fingerprint: planned.value.fingerprint, budget: planned.value.budget, estimatedTokens: planned.value.estimatedTokens, shards: planned.value.shards };
-    analyzer.cacheIdentity = analyzerCacheIdentity(adapter, planned.value.fingerprint);
+  if (options.domainHandoff !== undefined && adapter === null) {
+    throw new AnalyzerRefusalError(refuseAnalyzer(
+      "handoff-kind-mismatch",
+      String(options.analyzerKind ?? LEGACY_CLAIMS_KIND),
+      "an accepted domain handoff was supplied for a run whose analyzer is the legacy claims pipeline — the handoff names a different analyzer",
+    ));
   }
+  const analyzer = initialAnalyzerState(options.analyzerKind ?? LEGACY_CLAIMS_KIND, adapter);
+  let snapshot: FrozenSnapshot | null = null;
+  let domainSnapshot: DomainHistorySnapshot | null = null;
+  if (adapter !== null && options.domainHandoff !== undefined) {
+    const handoff = validateDomainHandoff(adapter, options.domainHandoff, options.root);
+    domainSnapshot = handoff.snapshot;
+    analyzer.frozenInput = { inputHash: handoff.frozen.inputHash, observedThrough: handoff.frozen.observedThrough, rows: handoff.frozen.rows, source: "domain-snapshot", manifestHash: handoff.snapshot.manifestHash };
+    analyzer.plan = { fingerprint: handoff.plan.fingerprint, budget: handoff.plan.budget, estimatedTokens: handoff.plan.estimatedTokens, shards: handoff.plan.shards };
+    analyzer.accepted = handoff.accepted;
+    analyzer.cacheIdentity = analyzerCacheIdentity(adapter, handoff.plan.fingerprint);
+  } else {
+    // IN MEMORY FIRST: a freeze that cannot be followed by an accepted plan must leave no file.
+    snapshot = freezeTaskReading(
+      { tasks: options.tasks, malformed: options.malformed, provider: options.provider },
+      { root: options.root, now },
+    );
+    // ── THE FROZEN PLAN IS ACCEPTED *BEFORE* PREPARE RETURNS (Plan 4) ───────────────────────
+    // A detached start must hand back a run whose plan/budgets/frozen-input are already durable, so
+    // the child executes what the caller accepted — ⛔ it never re-plans. The BUDGET is part of the
+    // acceptance: omitting it means the analyzer's documented default, never a silent swap after a
+    // caller-supplied plan was accepted.
+    if (adapter !== null) {
+      const frozen = adapter.buildFrozenInput(snapshot);
+      if (isAnalyzerRefusal(frozen)) throw new AnalyzerRefusalError(frozen);
+      const planned = adapter.plan(frozen.value, options.analyzerBudget);
+      if (isAnalyzerRefusal(planned)) throw new AnalyzerRefusalError(planned);
+      analyzer.frozenInput = { inputHash: frozen.value.inputHash, observedThrough: frozen.value.observedThrough, rows: frozen.value.rows, source: "legacy-snapshot", manifestHash: null };
+      analyzer.plan = { fingerprint: planned.value.fingerprint, budget: planned.value.budget, estimatedTokens: planned.value.estimatedTokens, shards: planned.value.shards };
+      analyzer.accepted = {
+        source: "legacy-snapshot",
+        snapshotId: snapshot.snapshotId,
+        manifestHash: null,
+        planFingerprint: planned.value.fingerprint,
+        reportPlanFingerprint: null,
+        budget: { ...planned.value.budget },
+        reference: null,
+        protection: null,
+      };
+      analyzer.cacheIdentity = analyzerCacheIdentity(adapter, planned.value.fingerprint);
+    }
+  }
+  // ── PERSIST (nothing below can refuse) ────────────────────────────────────────────────────
+  if (snapshot !== null) writeFrozenSnapshot(options.root, snapshot);
+  if (domainSnapshot !== null) writeDomainSnapshot(options.root, domainSnapshot);
+  const runId = options.runId ?? makeRunId(now);
   const run = createRunManifest({
     runId,
-    snapshotId: snapshot.snapshotId,
+    snapshotId: snapshot !== null ? snapshot.snapshotId : domainSnapshot!.snapshotId,
     provider: options.provider,
     namespace: options.namespace,
     execution: options.execution ?? "inline",
@@ -231,7 +549,7 @@ export function prepareReportRun(options: PrepareRunOptions): PreparedRun {
     analyzer,
   });
   writeRun(options.root, run);
-  return { run, snapshot, runId };
+  return { run, snapshot: snapshot !== null ? snapshot : domainSnapshot!, runId };
 }
 
 /** The shard cache identity axes a run's shards are keyed under (Plan 3). Computed once, persisted
@@ -406,11 +724,36 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
   run.phase = "running";
   run.updatedAt = now().toISOString();
   writeRun(root, run);
-  const snapshotRead = readFrozenSnapshot(root, run.snapshotId);
-  if (snapshotRead.state !== "ok" || !snapshotRead.snapshot) {
-    return finalise(root, run, "failed", { now, error: `frozen snapshot ${run.snapshotId} is ${snapshotRead.state}: ${snapshotRead.reason ?? ""}`, report: null, cancelled: false });
+  // ── WHICH FROZEN INPUT THIS RUN EXECUTES OVER (case B) ───────────────────────────────────
+  // A handoff run's input is the APPROVED Q2 snapshot; every other run reads the legacy
+  // `quay-report-snapshot/v1` its manifest names. ⛔ The handoff route never falls back to the
+  // legacy path (or the reverse): `accepted.source` is persisted, so 「which artifact was accepted」
+  // is a reading, and a drifted/missing artifact is a NAMED failure rather than a re-freeze.
+  const accepted = run.analyzer?.accepted ?? null;
+  const domainRoute = accepted?.source === "domain-snapshot";
+  let snapshot: FrozenSnapshot | null = null;
+  let domainSnapshot: DomainHistorySnapshot | null = null;
+  if (domainRoute) {
+    const approved = readDomainSnapshot(root, run.snapshotId);
+    if (approved.state !== "ok" || !approved.snapshot) {
+      return finalise(root, run, "failed", { now, error: `accepted-source-drift: the approved domain snapshot ${run.snapshotId} is ${approved.state}: ${approved.reason ?? ""}`, report: null, cancelled: false });
+    }
+    if (approved.snapshot.snapshotId !== accepted.snapshotId || approved.snapshot.manifestHash !== accepted.manifestHash) {
+      return finalise(root, run, "failed", {
+        now,
+        error: `accepted-source-drift: the installed artifact at ${run.snapshotId} names snapshot ${approved.snapshot.snapshotId} / manifest ${approved.snapshot.manifestHash}, the accepted handoff named ${accepted.snapshotId} / ${accepted.manifestHash} — a run may not execute over an input nobody accepted`,
+        report: null,
+        cancelled: false,
+      });
+    }
+    domainSnapshot = approved.snapshot;
+  } else {
+    const snapshotRead = readFrozenSnapshot(root, run.snapshotId);
+    if (snapshotRead.state !== "ok" || !snapshotRead.snapshot) {
+      return finalise(root, run, "failed", { now, error: `frozen snapshot ${run.snapshotId} is ${snapshotRead.state}: ${snapshotRead.reason ?? ""}`, report: null, cancelled: false });
+    }
+    snapshot = snapshotRead.snapshot;
   }
-  const snapshot = snapshotRead.snapshot;
   const cancelCheck = options.cancelCheck ?? (() => isCancelRequested(root, run.runId));
   const startedAll = Date.now();
   const versions: ContractVersions = {
@@ -498,6 +841,7 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
       root,
       run,
       snapshot,
+      domainSnapshot,
       now,
       begin,
       finish,
@@ -943,7 +1287,10 @@ export async function executeReportRun(options: ExecuteRunOptions): Promise<Exec
 interface AnalyzerExecutionContext {
   root: string;
   run: RunManifest;
-  snapshot: FrozenSnapshot;
+  /** WHICH frozen input the run executes over: exactly one of these is non-null (the accepted
+   *  handoff route yields the Q2 artifact, every other run the legacy snapshot). */
+  snapshot: FrozenSnapshot | null;
+  domainSnapshot: DomainHistorySnapshot | null;
   now: () => Date;
   begin: (step: RunStep) => number | null;
   finish: (step: RunStep, attempt: number | null, tokens: TokenReading, note: string | null) => void;
@@ -955,8 +1302,145 @@ interface AnalyzerExecutionContext {
   startedAll: number;
 }
 
+interface AnalyzerShardOutcome {
+  payload: unknown;
+  digest: string;
+  /** Caller attempts this shard cost (`1` ⇔ the first answer decoded). */
+  attempts: number;
+  /** Launcher invocations (`0` ⇔ a replay's recorded answer). */
+  invocations: number;
+  /** Tokens the caller reported, or null when it reported none (⛔ never a fabricated 0). */
+  actualTokens: number | null;
+}
+
+/** ONE shard through the SHARED async caller port, with a BOUNDED retry and a cancel boundary.
+ *
+ *  This is the single place a shard's answer is produced — a replay's recorded bytes and a
+ *  production launcher's text take the same path, so 「attempts」, 「usage」, 「retry」 and
+ *  「cancellation」 are read off the same loop instead of being re-implemented per adapter.
+ *  A decoded answer is terminal: `answer-absent` is a NAMED refusal and is never retried (asking
+ *  again for a recording that does not exist cannot produce one).
+ */
+const MAX_ANALYZER_SHARD_ATTEMPTS = 2;
+const RETRYABLE_ANALYZER_TERMINALS = new Set(["THREW", "SCHEMA_INVALID", "PAYLOAD_NOT_JSON", "PAYLOAD_UNPARSEABLE", "SPAWN_ERROR", "TIMEOUT"]);
+
+async function answerAnalyzerShard(args: {
+  adapter: AnalyzerAdapter;
+  port: AnalyzerCall;
+  shard: AnalyzerShardPlan;
+  input: AnalyzerFrozenInput;
+  cacheKey: string;
+  checkCancel: () => void;
+  now: () => Date;
+  run: RunManifest;
+}): Promise<AnalyzerShardOutcome> {
+  const request = args.adapter.requestFor(args.shard as unknown as AnalyzerShard, args.input);
+  let attempts = 0;
+  let invocations = 0;
+  let actualTokens: number | null = null;
+  let sawUsage = false;
+  let lastError: string | null = null;
+  for (let attempt = 1; attempt <= MAX_ANALYZER_SHARD_ATTEMPTS; attempt += 1) {
+    // A RETRY IS A BOUNDARY: a cancel arriving between attempts stops the shard before it re-asks.
+    if (attempt > 1) args.checkCancel();
+    const startedAt = args.now().toISOString();
+    const started = Date.now();
+    let answer: AnalyzerShardAnswer = {};
+    let threw: string | null = null;
+    try {
+      answer = await args.port(request);
+    } catch (err) {
+      threw = err instanceof Error ? err.message : String(err);
+      answer = { text: null, terminal: "THREW" };
+    }
+    const terminal = typeof answer.terminal === "string" && answer.terminal !== "" ? answer.terminal : "ok";
+    const reused = answer.reused === true;
+    const attemptInvocations = reused
+      ? 0
+      : typeof answer.invocations === "number" && Number.isFinite(answer.invocations)
+        ? Math.max(0, Math.trunc(answer.invocations))
+        : args.adapter.transport.mode === "replay"
+          ? 0
+          : 1;
+    const attemptAttempts = typeof answer.attempts === "number" && Number.isFinite(answer.attempts) ? Math.max(1, Math.trunc(answer.attempts)) : 1;
+    const reported = answer.usage && typeof answer.usage.actualTokens === "number" && Number.isFinite(answer.usage.actualTokens)
+      ? answer.usage.actualTokens
+      : null;
+    if (reported === null) {
+      // 「没报」 is not 「0」: one unreported attempt makes the shard's actual reading unavailable.
+      if (attemptInvocations > 0) sawUsage = true;
+    } else {
+      actualTokens = (actualTokens ?? 0) + Math.max(0, reported);
+    }
+    attempts += attemptAttempts;
+    invocations += attemptInvocations;
+    const servedModel = typeof answer.servedModel === "string" && answer.servedModel !== "" ? answer.servedModel : null;
+    // The ATTEMPT'S OUTCOME is decided BEFORE it is recorded, so a decode refusal is a FAILED
+    // attempt on the ledger — ⛔ not an "ok" invocation whose failure only shows up later.
+    let failure: string | null = null;
+    let failureCode: string | null = null;
+    let decoded: ReturnType<AnalyzerAdapter["decode"]> | null = null;
+    if (terminal !== "ok") {
+      failureCode = threw !== null ? "THREW" : terminal;
+      failure = threw !== null
+        ? `model-call-failed: shard ${JSON.stringify(args.shard.shardId)}: the caller threw: ${threw}`
+        : `model-call-terminal: shard ${JSON.stringify(args.shard.shardId)}: the caller reported terminal ${JSON.stringify(terminal)}`;
+    } else {
+      decoded = args.adapter.decode(args.shard as unknown as AnalyzerShard, args.input, answer.text ?? null);
+      if (isAnalyzerRefusal(decoded)) {
+        failureCode = decoded.code;
+        failure = `${decoded.code}: ${decoded.subject}: ${decoded.reason}`;
+      }
+    }
+
+    // The LEDGER is the existing per-attempt carrier (`RunManifest.modelCalls`). A replay's answer
+    // records nothing here — it spent no invocation — while a real call (or a FAILED attempt) does.
+    if (attemptInvocations > 0 || failure !== null) {
+      const record: ModelCallRecord = {
+        callId: `${args.shard.shardId}`,
+        kind: "map",
+        level: args.shard.level,
+        job: REPORT_ANALYZER_SHARD_JOB,
+        role: null,
+        attempt,
+        status: failure === null ? "ok" : "failed",
+        terminal: threw === null ? (failureCode ?? "ok") : `THREW: ${threw.slice(0, 200)}`,
+        inputKey: args.cacheKey,
+        startedAt,
+        endedAt: args.now().toISOString(),
+        wallMs: Date.now() - started,
+        promptChars: request.prompt.length,
+        estimatedTokens: estimatePromptTokens(request.prompt),
+        actualTokens: reported,
+        servedModel,
+        declaredModel: null,
+        launcher: null,
+        claims: 0,
+        reason: failure,
+      };
+      if (!Array.isArray(args.run.modelCalls)) args.run.modelCalls = [];
+      args.run.modelCalls.push(record);
+    }
+
+    if (failure === null && decoded !== null && !isAnalyzerRefusal(decoded)) {
+      return { payload: decoded.value.payload, digest: decoded.value.digest, attempts, invocations, actualTokens: sawUsage ? null : actualTokens };
+    }
+    lastError = failure;
+    // `answer-absent` is TERMINAL: a replay cannot conjure a recording, and a model that returned no
+    // text did not answer — asking again would be a second call, not a retry of a malformed one.
+    if (failureCode === "answer-absent") throw new Error(lastError);
+    // A transport terminal is retryable when it names a transport-class failure; a malformed answer
+    // is retryable only on a model transport (a replay's recorded bytes would decode identically).
+    const retryable = failureCode === "THREW" || RETRYABLE_ANALYZER_TERMINALS.has(failureCode ?? "");
+    const decodeRetryable = failureCode !== null && !retryable && args.adapter.transport.mode === "model";
+    if (attempt < MAX_ANALYZER_SHARD_ATTEMPTS && (retryable || decodeRetryable)) continue;
+    throw new Error(lastError ?? "answer-absent: the shard was never answered");
+  }
+  throw new Error(lastError ?? "answer-absent: the shard was never answered");
+}
+
 async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<ExecuteRunResult> {
-  const { root, run, snapshot, now, begin, finish, checkCancel, options, startedAll } = context;
+  const { root, run, snapshot, domainSnapshot, now, begin, finish, checkCancel, options, startedAll } = context;
   const state = run.analyzer;
   if (!state) {
     // Structurally unreachable (the branch is guarded by `run.analyzer?.kind`), but if a manifest is
@@ -980,31 +1464,64 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
       startedAll,
     });
   }
+  // ── WHICH FRESHLY-READ INPUT, AND THE SHARED CALLER PORT (cases A + B) ───────────────────
+  // The source is the artifact the run ACCEPTED (`accepted.source`), never a guess: the Q2 snapshot
+  // route feeds the approved manifest + authority/selection/coverage; the legacy route feeds the
+  // legacy snapshot. The port is `ExecuteRunOptions.call` (the EXISTING seam) when the caller
+  // supplied one, else the adapter's own caller — there is no third, analyzer-only port.
+  const frozenSource: AnalyzerFrozenSource = snapshot !== null ? snapshot : domainSnapshotFrozenSource(domainSnapshot!);
+  const port: AnalyzerCall | null = typeof options.call === "function"
+    ? async (request: AnalyzerShardRequest) => {
+        // ⛔ ONE SEAM: the analyzer's port request is carried through the EXISTING `ModelCall`
+        // shape. `id` is the shard's recording/cache identity (`<inputHash>:<shardId>`), so the
+        // caller can still address exactly one shard; the claims-only fields describe a non-claims
+        // shard honestly (no units, and the answer's `text` — not `claims` — is read back).
+        const answer = await options.call!({ kind: "map", id: request.id, prompt: request.prompt, maxOutputTokens: request.maxOutputTokens, units: [] });
+        return {
+          text: typeof answer.text === "string" ? answer.text : null,
+          usage: answer.usage ?? null,
+          attempts: answer.attempts,
+          invocations: answer.invocations,
+          reused: answer.reused,
+          servedModel: answer.servedModel ?? null,
+          terminal: answer.terminal ?? "ok",
+        };
+      }
+    : adapter.call;
   try {
     checkCancel();
+    if (port === null) throw new Error("caller-absent: this adapter carries no async caller and the execution supplied none — a shard is never answered out of the adapter's own state");
     const freezeAttempt = begin("freeze");
-    finish("freeze", freezeAttempt, phaseTokens("none", null, null, "the frozen snapshot is read back; no model call"), `snapshot ${snapshot.snapshotId} froze ${snapshot.taskCount} task(s)`);
+    finish("freeze", freezeAttempt, phaseTokens("none", null, null, "the frozen snapshot is read back; no model call"), `snapshot ${frozenSource.snapshotId} froze ${frozenSource.tasks.length} task(s) (${snapshot !== null ? "legacy-snapshot" : "domain-snapshot"})`);
     if (options.failAt === "freeze") throw new Error("injected failure at freeze (test seam)");
 
     checkCancel();
     const scanAttempt = begin("scan");
-    const frozen = adapter.buildFrozenInput(snapshot);
+    const frozen = adapter.buildFrozenInput(frozenSource);
     if (isAnalyzerRefusal(frozen)) throw new Error(`${frozen.code}: ${frozen.subject}: ${frozen.reason}`);
-    const recomputed = adapter.plan(frozen.value);
-    if (isAnalyzerRefusal(recomputed)) throw new Error(`${recomputed.code}: ${recomputed.subject}: ${recomputed.reason}`);
-    const accepted = state.plan;
-    if (!accepted || !Array.isArray(accepted.shards)) {
+    const acceptedPlan = state.plan;
+    if (!acceptedPlan || !Array.isArray(acceptedPlan.shards)) {
       throw new Error(`plan-absent: this ${state.kind} run carries no accepted plan — a corpus may not be re-planned in place, so a run without its frozen plan must be filed anew`);
     }
-    if (accepted.fingerprint !== recomputed.value.fingerprint) {
+    // ⛔ The ACCEPTED BUDGET, not a fresh default: re-planning under the default was how an approved
+    // 12000/2000 plan silently became 60000/8000 (case B).
+    const recomputed = adapter.plan(frozen.value, acceptedPlan.budget);
+    if (isAnalyzerRefusal(recomputed)) throw new Error(`${recomputed.code}: ${recomputed.subject}: ${recomputed.reason}`);
+    if (acceptedPlan.fingerprint !== recomputed.value.fingerprint) {
       throw new Error(
-        `plan-fingerprint-mismatch: the accepted plan (${accepted.fingerprint.slice(0, 16)}…) does not re-derive from the frozen input (${recomputed.value.fingerprint.slice(0, 16)}…) — the persisted plan and the corpus disagree, so neither may be executed against the other`,
+        `plan-fingerprint-mismatch: the accepted plan (${acceptedPlan.fingerprint.slice(0, 16)}…) does not re-derive from the frozen input (${recomputed.value.fingerprint.slice(0, 16)}…) under its own accepted budget — the persisted plan and the corpus disagree, so neither may be executed against the other`,
       );
     }
     const planned: AnalyzerPlan = recomputed.value;
     run.analyzer = {
       ...state,
-      frozenInput: { inputHash: frozen.value.inputHash, observedThrough: frozen.value.observedThrough, rows: frozen.value.rows },
+      frozenInput: {
+        inputHash: frozen.value.inputHash,
+        observedThrough: frozen.value.observedThrough,
+        rows: frozen.value.rows,
+        source: snapshot !== null ? "legacy-snapshot" : "domain-snapshot",
+        manifestHash: snapshot !== null ? null : (domainSnapshot?.manifestHash ?? null),
+      },
       plan: { fingerprint: planned.fingerprint, budget: planned.budget, estimatedTokens: planned.estimatedTokens, shards: planned.shards },
       cacheIdentity: analyzerCacheIdentity(adapter, planned.fingerprint),
       shards: { planned: planned.shards.length, replayed: 0, reused: 0 },
@@ -1042,6 +1559,9 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     const answers = new Map<string, unknown>();
     let replayed = 0;
     let reused = 0;
+    let attempts = 0;
+    let invocations = 0;
+    const usage = { tokens: 0 as number | null, unavailable: false };
     for (const shard of planned.shards as AnalyzerShardPlan[]) {
       checkCancel();
       const identity: AnalyzerShardIdentity = {
@@ -1064,9 +1584,23 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
         answers.set(shard.shardId, cached.record.payload);
         reused += 1;
       } else {
-        const decoded = adapter.decode(shard, frozen.value);
-        if (isAnalyzerRefusal(decoded)) throw new Error(`${decoded.code}: ${decoded.subject}: ${decoded.reason}`);
-        answers.set(shard.shardId, decoded.value.payload);
+        // THE SHARED ASYNC CALLER PORT — awaited, with bounded retries and a cancel boundary. The
+        // adapter decodes the RETURNED TEXT; it never answers out of its own state (case A).
+        const outcome = await answerAnalyzerShard({
+          adapter,
+          port,
+          shard,
+          input: frozen.value,
+          cacheKey: key,
+          checkCancel,
+          now,
+          run,
+        });
+        answers.set(shard.shardId, outcome.payload);
+        attempts += outcome.attempts;
+        invocations += outcome.invocations;
+        if (outcome.actualTokens === null) usage.unavailable = true;
+        else usage.tokens = (usage.tokens ?? 0) + outcome.actualTokens;
         writeAnalyzerShard(root, {
           schema: ANALYZER_SHARD_SCHEMA,
           key,
@@ -1074,23 +1608,37 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
           shardId: shard.shardId,
           shardKind: shard.kind,
           level: shard.level,
-          payload: decoded.value.payload,
-          digest: decoded.value.digest,
+          payload: outcome.payload,
+          digest: outcome.digest,
           recordedAt: now().toISOString(),
         });
-        replayed += 1;
+        if (adapter.transport.mode === "replay") replayed += 1;
       }
       // Persist the shard reading as it happens: a kill mid-map leaves the shards it answered, which
       // is exactly what the recovery execution reuses (and what `replayed` then honestly drops to 0).
-      run.analyzer = { ...run.analyzer!, shards: { planned: planned.shards.length, replayed, reused } };
+      run.analyzer = {
+        ...run.analyzer!,
+        shards: {
+          planned: planned.shards.length,
+          replayed,
+          reused,
+          // The attempt/invocation readings are MODEL-transport readings only: a replay's answers
+          // are not caller attempts, and adding them here would make 「重放」 read as 「调用」.
+          ...(adapter.transport.mode === "model" ? { attempts, invocations } : {}),
+        },
+      };
       run.progress.reusedShards = reused;
+      run.progress.modelCalls = invocations;
       writeRun(root, run);
     }
+    const callCount = invocations;
     finish(
       "map",
       mapAttempt,
-      phaseTokens("none", planned.estimatedTokens, null, "the analyzer's codec answered every shard from recorded responses; zero model calls"),
-      `${planned.shards.length} shard(s): replayed=${replayed} reused=${reused}`,
+      callCount > 0
+        ? phaseTokens("model", planned.estimatedTokens, usage.unavailable ? null : usage.tokens, `the shared async caller port answered the shards (${invocations} invocation(s), ${attempts} attempt(s)); actual usage ${usage.unavailable ? "unavailable" : `${usage.tokens}`}`)
+        : phaseTokens("none", planned.estimatedTokens, null, "the analyzer's codec answered every shard from recorded responses; zero model calls"),
+      `${planned.shards.length} shard(s): replayed=${replayed} reused=${reused}${adapter.transport.mode === "model" ? ` attempts=${attempts} invocations=${invocations}` : ""}`,
     );
     if (options.failAt === "map") throw new Error("injected failure at map (test seam)");
 
@@ -1110,12 +1658,15 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     const verifyAttempt = begin("verify");
     const analysisId = `domain-analysis:${sha256Hex(`${frozen.value.inputHash}\u0000${planned.fingerprint}`).slice(0, 16)}`;
     const stamped = adapter.stamp(assembled.value, {
-      workspaceScope: snapshot.workspaceScope,
+      workspaceScope: frozenSource.workspaceScope,
       analysisId,
       runId: run.runId,
       sourceHash: frozen.value.inputHash,
       observedThrough: frozen.value.observedThrough,
       generatedAt: now().toISOString(),
+      // A MODEL transport's invocations are the document's own `analysis.modelCalls` (the contract
+      // refuses `synthesis:"none"` with a non-zero count, so these two readings are one statement).
+      modelCalls: callCount,
     });
     if (isAnalyzerRefusal(stamped)) throw new Error(`${stamped.code}: ${stamped.subject}: ${stamped.reason}`);
     const verdict = adapter.validate(stamped.value.report);
@@ -1159,7 +1710,7 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
     const eligibilityReasons: string[] = [];
     eligibilityReasons.push(...(verdict.ok === true ? [] : [`contract refused the document (${verdict.code ?? "artifact-invalid"})`]));
     if (typeof stamped.value.reportHash !== "string" || !/^[0-9a-f]{64}$/.test(stamped.value.reportHash)) eligibilityReasons.push("the artifact carries no re-derivable reportHash");
-    if (typeof snapshot.workspaceScope !== "string" || snapshot.workspaceScope === "") eligibilityReasons.push("the report carries no workspace scope");
+    if (typeof frozenSource.workspaceScope !== "string" || frozenSource.workspaceScope === "") eligibilityReasons.push("the report carries no workspace scope");
     const moved = eligibilityReasons.length === 0;
     if (moved) {
       writeAnalyzerLatest(root, state.kind, {
@@ -1179,7 +1730,18 @@ async function executeAnalyzerRun(context: AnalyzerExecutionContext): Promise<Ex
       latest: { moved, reasons: eligibilityReasons },
     };
     run.reportId = stamped.value.reportId;
-    run.usage = tokenReading({ actual: null, estimated: planned.estimatedTokens, reason: `the ${state.kind} shards were answered from recorded responses (${replayed} replayed, ${reused} reused); no model was invoked, so no usage exists` });
+    // USAGE IS THE TRANSPORT'S OWN READING (case A): a model transport reports what its caller
+    // answered (tokens, or unavailable — ⛔ never a fabricated 0); a replay spent no invocation, so
+    // it carries no actual reading at all. The two are never the same statement.
+    run.usage = callCount > 0
+      ? tokenReading({
+          actual: usage.unavailable ? null : usage.tokens,
+          estimated: planned.estimatedTokens,
+          reason: usage.unavailable
+            ? `the shared caller port answered ${invocations} invocation(s) across ${attempts} attempt(s); at least one reported no token usage, so the actual reading is unavailable`
+            : `the shared caller port reported ${usage.tokens} token(s) across ${invocations} invocation(s) and ${attempts} attempt(s)`,
+        })
+      : tokenReading({ actual: null, estimated: planned.estimatedTokens, reason: `the ${state.kind} shards were answered from recorded responses (${replayed} replayed, ${reused} reused); no model was invoked, so no usage exists` });
     run.progress.claims = 0;
     // ⛔ The GOAL-920 production carrier is a CLAIMS projection. An analyzer run records why it did
     // not install it, so 「skipped」 is never confused with 「installed」 (硬规则 3b).
@@ -1257,7 +1819,7 @@ function finalise(
 export async function runReportInline(
   prepare: PrepareRunOptions,
   execute: Omit<ExecuteRunOptions, "root" | "runId">,
-): Promise<ExecuteRunResult & { snapshot: FrozenSnapshot }> {
+): Promise<ExecuteRunResult & { snapshot: FrozenSnapshot | DomainHistorySnapshot }> {
   const prepared = prepareReportRun(prepare);
   const result = await executeReportRun({ ...execute, root: prepare.root, runId: prepared.runId });
   return { ...result, snapshot: prepared.snapshot };
