@@ -64,6 +64,7 @@ EXIT=0
 - `plugin/scripts/goal-driver.ts`
 - `plugin/scripts/meta-driver.ts`
 - `plugin/scripts/driver-shared.ts`
+- `plugin/scripts/driver-anchor.ts`
 - `plugin/scripts/driver-runtime.ts`
 - `plugin/scripts/quality-gate-driver.ts`
 - `plugin/test/stop-requester-attribution.test.mjs`
