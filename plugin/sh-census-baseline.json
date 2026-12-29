@@ -808,8 +808,25 @@
         "embeddedInterpreterLines": "-40 = plugin/scripts/claim-task.sh 177 -> 137 code lines, embedded [node] on both sides; the checker --json files[] reports {path: plugin/scripts/claim-task.sh, codeLines: 137, embedded: [node], exception: false}. plugin/scripts/release-task.sh 63 -> 51 code lines carries embedded: [], so this axis does not charge it (it relays through claim-task.sh and never invokes node). Residual = 0.",
         "structural": "plugin/scripts/claim-task.sh 177 -> 137 code lines, embedded [node] on both sides; the dropped shell reclaim/ledger logic now lives in the .ts sibling (reclaimMain/releaseMain)."
       }
+    },
+    {
+      "when": "2026-12-30 (gap-refresh-snapshot-reports-carrier-over-bound-swallowed)",
+      "from": {
+        "embeddedInterpreterLines": 6908,
+        "duplicateCopies": 0
+      },
+      "to": {
+        "embeddedInterpreterLines": 6907,
+        "duplicateCopies": 0
+      },
+      "why": "DOWNWARD re-anchor (-1) — AC4 of this task split the refresh invocation's THREE outcomes (0 / 3 = over-bound / 2-or-127 = could-not-run) into a real red vs. a WARNING. The first landing wrote that classification as a multi-line `case` arm and redded the shrink-only gate (6921 > 6908), so it was collapsed onto ONE `|| { …; }` line; the net of the block is one code line SHORTER than develop. The live reading (6907) therefore sits one below the committed baseline (6908) and AC6's EQUALITY assertion — not the gate's shrink-only verdict, which stays green — reds as `actual(live) 6907 / expected(baseline) 6908`. Lowering is the intended direction of the ratchet; it still has to be a committed act, so the baseline is re-anchored to the checker's own reading on the merged tree (merge of develop @ dfb49ead3).",
+      "attribution": {
+        "embeddedInterpreterLines": "-1 = scripts/test.sh (the three-arm refresh classification collapsed onto one line). `git diff --name-status develop...HEAD -- '*.sh'` names exactly two files: scripts/test.sh (the -1; the checker --json files[] reports {path: scripts/test.sh, codeLines: 686, embedded: [node], exception: false}) and plugin/scripts/refresh-worktree-quay.sh (which the checker --json files[] reports embedded: [] — this axis does not charge it, so its added declaration lines cost nothing here). Residual = 0.",
+        "duplicateCopies": "0 -> 0: no new same-basename copy (symlinkedCopies stays 61, orphanCandidates 0, scripts stays 149, exceptionLines stays 7497)"
+      },
+      "structural": "scripts/test.sh: the `elif [ -f … ]` guard + `bash … \\` + `|| echo WARNING` (3 lines) became `else` + `bash … || { … }` (1 code line) — net -1 charged code line."
     }
   ],
-  "embeddedInterpreterLines": 6908,
+  "embeddedInterpreterLines": 6907,
   "duplicateCopies": 0
 }
