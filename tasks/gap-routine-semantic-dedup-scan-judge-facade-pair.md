@@ -11,6 +11,8 @@ labels:
 parent: null
 children: []
 extra: {}
+depends_on:
+  - gap-develop-baseline-fix-20261229t1444z
 ---
 ## Finding
 Both bodies are exactly `return judgeRatchet(measured, baseline, worktree, head, BASELINE_AXES);` — a one-line facade over the already-single-homed `judgeRatchet`, differing only in their own axis table; a third consumer already bypasses the facade and calls judgeRatchet directly
