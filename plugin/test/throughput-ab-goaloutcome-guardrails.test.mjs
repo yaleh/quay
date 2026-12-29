@@ -56,11 +56,20 @@ import { fileURLToPath } from "node:url";
 import { parseFrontmatter } from "../../packages/quay/src/core/frontmatter-store-base.ts";
 import {
   CONTINUE_BUDGET_MAX_ROUNDS,
+  DISPOSITION_BUDGET_MAX_ROUNDS,
   GOAL_ID,
   buildGoalOutcome,
   deriveContinueBudget,
+  deriveDispositionBudget,
+  readDraftAdjudicationSync,
   readPriorGoalOutcomeSync,
 } from "../scripts/throughput-ab.ts";
+import {
+  CARRIER_SCHEMA,
+  dispositionBudgetBlocksRemeasure,
+  readCarrierDispositionBudget,
+  runThroughputAbRefreshRound,
+} from "../scripts/throughput-ab-refresh-routine.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
@@ -116,23 +125,31 @@ function guardrailsBlock(verdicts, { evaluated = true } = {}) {
 const BOOTSTRAP_CLEARS = { evaluated: true, ciLow: 0.9, ciHigh: 1.4, pointEstimate: 1.2 };
 const BASELINE_RATE = 0.5;
 
+/** A bootstrap whose interval lies ENTIRELY below the +10% exit condition:
+ *  relativeImprovement = 0.02/0.5 = 4%, relativeCiHigh = 0.03/0.5 = 6% < 10%. This is the
+ *  MEASURED-NEGATIVE branch — the verdict that AC-1100 is about. */
+const BOOTSTRAP_NEGATIVE = { evaluated: true, ciLow: 0.01, ciHigh: 0.03, pointEstimate: 0.02 };
+
 function derive({
   verdicts = ALL_PASS,
   evaluated = true,
   mainMetricEvaluated = true,
   goalFacts = [],
   priorGoalOutcome,
+  draftAdjudication,
+  bootstrap = BOOTSTRAP_CLEARS,
 } = {}) {
   return buildGoalOutcome({
     root: path.join(REPO_ROOT, "plugin"),
     goalFacts,
     mainMetricEvaluated,
     baselineRate: BASELINE_RATE,
-    bootstrap: BOOTSTRAP_CLEARS,
+    bootstrap,
     guardrails: guardrailsBlock(verdicts, { evaluated }),
     // OMITTED (not undefined) when the arm means "this build did not read an incumbent": the
     // producer's NAMED absence must be exercised, not papered over by a fixture default.
     ...(priorGoalOutcome === undefined ? {} : { priorGoalOutcome }),
+    ...(draftAdjudication === undefined ? {} : { draftAdjudication }),
   });
 }
 
@@ -142,8 +159,11 @@ const ONE_GUARDRAIL_FAIL = { ...ALL_PASS, workerRoundsPerTaskP50: "fail" };
 
 /** A readable incumbent reading built by hand (the shape `readPriorGoalOutcomeSync` returns). */
 function incumbent(over = {}) {
-  return { evaluated: true, verdict: "continue", consecutiveRounds: 3, detail: null, ...over };
+  return { evaluated: true, verdict: "continue", consecutiveRounds: 3, disposition: null, detail: null, ...over };
 }
+
+/** The REAL `goals/` reading — the draft GOAL records that link themselves to GOAL-918. */
+const realDraftAdjudication = () => readDraftAdjudicationSync(REPO_ROOT);
 
 // ── (a) a measured fail arm is NAMED on the conclusion and forbids `achieved` ────────────────────
 
@@ -502,7 +522,9 @@ test("(j) readPriorGoalOutcomeSync reads the incumbent carrier document — abse
     JSON.stringify({ schema: "quay.goal918-throughput-ab", evaluated: true, goalOutcome: produced }),
   );
   const read = readPriorGoalOutcomeSync(root);
-  assert.deepEqual(read, { evaluated: true, verdict: "continue", consecutiveRounds: 6, detail: null });
+  // `disposition: null` is the AC-1100 half of the same reading: a `continue` carrier publishes no
+  // dispositionBudget BY CONTRACT, so the incumbent's re-measurement chain is absent (⛔ not "0").
+  assert.deepEqual(read, { evaluated: true, verdict: "continue", consecutiveRounds: 6, disposition: null, detail: null });
   const next = derive({ verdicts: ONE_GUARDRAIL_FAIL, priorGoalOutcome: read });
   assert.equal(next.continueBudget.consecutiveRounds, 7, "the producer's next round is the incumbent's count + 1");
 
@@ -515,4 +537,359 @@ test("(j) readPriorGoalOutcomeSync reads the incumbent carrier document — abse
   assert.equal(noBudget.consecutiveRounds, null);
   assert.match(noBudget.detail, /written before AC-992/);
   assert.equal(derive({ verdicts: ONE_GUARDRAIL_FAIL, priorGoalOutcome: noBudget }).continueBudget.consecutiveRounds, 2);
+});
+
+// ── AC-1100 · the `not-achieved` disposition budget ────────────────────────────────────────────
+//
+// gap-goal-outcome-not-achieved-disposition-budget. AC-992 bounded the `continue` HOLD and then
+// removed `continueBudget` on the very round the hold expired — so from that round on the carrier
+// published a settled `not-achieved` with nothing saying WHO was adjudicating it or HOW MANY times
+// it had already been re-measured (production reading 2026-12-29T00:50:54Z: verdict `not-achieved`,
+// relative −28.72%, four active ACs, no such field anywhere in `goalOutcome`).
+//
+//   (k)  the measured-negative path publishes `dispositionBudget` naming a REAL draft GOAL, with
+//        integer round counts inside the ceiling, and AC-1100's SHIPPED criterion exits 0 on it;
+//   (k2) AC-992's expired-hold path publishes the SAME derived value (⛔ never a second derivation
+//        or a copied literal — the two are compared field-by-field against one call to the demo);
+//   (l)  `continue` / `achieved` / refusal publish `dispositionBudget === null`;
+//   (m)  the criterion is LOAD-BEARING: the same round with the field removed exits 1 naming
+//        `carries no dispositionBudget`, and a budget past its ceiling exits 1 naming
+//        `re-measured for`;
+//   (n)  the chain is CARRIED FORWARD from the incumbent's own budget and every restart is NAMED;
+//   (o)  `draftGoalId` comes ONLY from the record's frontmatter `subjectGoal` — a title that names
+//        another GOAL does not move it, and a record that only *mentions* GOAL-918 in its title is
+//        not an adjudicator;
+//   (p)  the PUBLISHER refuses the M+1-th round: at the ceiling it spawns nothing, leaves the
+//        carrier byte-identical and reports `awaiting-adjudication`.
+//
+// Run: node --test plugin/test/throughput-ab-goaloutcome-guardrails.test.mjs
+
+/** The real draft adjudication, and the invariant AC-1100 depends on: the id it names is a REAL
+ *  `status: draft` record whose OWN frontmatter links it to the goal. */
+function assertRealDraftAdjudicator(draftGoalId) {
+  assert.match(String(draftGoalId), /^GOAL-[0-9]+$/, `draftGoalId=${JSON.stringify(draftGoalId)} is not a GOAL id`);
+  const file = fs.readdirSync(GOALS_DIR).find((f) => f.startsWith(`${draftGoalId}-`) && f.endsWith(".md"));
+  assert.ok(file, `no goal record for ${draftGoalId} under ${GOALS_DIR}`);
+  const { frontmatter } = parseFrontmatter(fs.readFileSync(path.join(GOALS_DIR, file), "utf8"));
+  assert.equal(frontmatter.status, "draft", `${draftGoalId} must be a DRAFT record`);
+  assert.equal(frontmatter.subjectGoal, GOAL_ID, `${draftGoalId} must carry subjectGoal: ${GOAL_ID}`);
+}
+
+/** A measured-negative round: the bootstrap interval lies entirely below the exit threshold. */
+function measuredNegative(opts = {}) {
+  return derive({ bootstrap: BOOTSTRAP_NEGATIVE, draftAdjudication: realDraftAdjudication(), ...opts });
+}
+
+test("(k) the measured-negative verdict carries dispositionBudget naming the REAL draft GOAL, and AC-1100 exits 0", () => {
+  const o = measuredNegative();
+  assert.equal(o.evaluated, true, `premise: the reading is evaluated (${o.reason})`);
+  assert.equal(o.verdict, "not-achieved", `premise: measured negative (${o.reason})`);
+
+  const b = o.dispositionBudget;
+  assert.equal(b !== null && typeof b, "object", "a settled negative MUST carry the disposition object");
+  assertRealDraftAdjudicator(b.draftGoalId);
+  assert.equal(Number.isInteger(b.consecutiveRounds), true, `consecutiveRounds=${JSON.stringify(b.consecutiveRounds)}`);
+  assert.equal(Number.isInteger(b.maxConsecutiveRounds), true, `maxConsecutiveRounds=${JSON.stringify(b.maxConsecutiveRounds)}`);
+  assert.equal(b.maxConsecutiveRounds, DISPOSITION_BUDGET_MAX_ROUNDS, "the ceiling is the producer's ONE constant");
+  assert.equal(b.maxConsecutiveRounds, CONTINUE_BUDGET_MAX_ROUNDS, "the safety net is the SAME one AC-992 derived from the cadence");
+  assert.ok(b.consecutiveRounds >= 1 && b.consecutiveRounds <= b.maxConsecutiveRounds, "this round is INSIDE the budget");
+  // Omitted prior ⇒ the chain starts at this round AND says why (⛔ never a silent "1").
+  assert.equal(b.consecutiveRounds, 1);
+  assert.equal(b.source, "fresh");
+  assert.match(b.detail, /did not read an incumbent carrier document/, "the restart names its cause");
+  // The carrier's OWN prose carries it too, so a reader of the reason alone sees who is deciding.
+  assert.match(o.reason, /dispositionBudget 1\/8 consecutive not-achieved rounds/);
+  assert.match(o.reason, new RegExp(`adjudicated by ${b.draftGoalId}`));
+
+  // GREEN — the SHIPPED AC-1100 criterion (read from `goals/`, ⛔ never copied) reconciles the output.
+  const green = runCriterionOnCarrier(criterionOf("AC-1100"), { goalOutcome: o });
+  assert.equal(green.code, 0, `AC-1100 must accept the producer's own disposition budget: ${green.stderr}`);
+  assert.deepEqual(JSON.parse(green.stdout), { verdict: "not-achieved", dispositionBudget: b });
+});
+
+test("(k2) AC-992's expired-hold path publishes the SAME derivation — one value, two publication paths", () => {
+  const draft = realDraftAdjudication();
+  const prior = incumbent({ consecutiveRounds: CONTINUE_BUDGET_MAX_ROUNDS, disposition: null });
+  const o = derive({ verdicts: ONE_GUARDRAIL_FAIL, priorGoalOutcome: prior, draftAdjudication: draft });
+  // The hold's expiry is the OTHER producer of `not-achieved` (AC-992's ladder).
+  assert.equal(o.verdict, "not-achieved", `premise: the expired hold concludes (${o.reason})`);
+  assert.equal(o.continueBudget, null, "premise: the expired hold publishes no continue budget");
+
+  const expected = deriveDispositionBudget(prior, draft);
+  assert.deepEqual(o.dispositionBudget, expected, "⛔ a second derivation at this site would drift from the first");
+  assertRealDraftAdjudicator(o.dispositionBudget.draftGoalId);
+  assert.match(o.reason, /dispositionBudget 1\/8 consecutive not-achieved rounds/);
+  const green = runCriterionOnCarrier(criterionOf("AC-1100"), { goalOutcome: o });
+  assert.equal(green.code, 0, `AC-1100 must accept the expired-hold conclusion too: ${green.stderr}`);
+});
+
+test("(l) continue / achieved / refusal publish dispositionBudget === null — no settled negative, no budget", () => {
+  assert.equal(derive({ verdicts: ONE_GUARDRAIL_FAIL, draftAdjudication: realDraftAdjudication() }).dispositionBudget, null, "a `continue` hold has no settled negative");
+  assert.equal(derive({ verdicts: ALL_PASS, draftAdjudication: realDraftAdjudication() }).dispositionBudget, null, "an `achieved` verdict has no negative to dispose of");
+  assert.equal(derive({ goalFacts: null, draftAdjudication: realDraftAdjudication() }).dispositionBudget, null, "a refusal has no verdict — null, ⛔ not a fabricated adjudication pointer");
+  assert.equal(derive({ mainMetricEvaluated: false, draftAdjudication: realDraftAdjudication() }).dispositionBudget, null, "the not-evaluated refusal carries none either");
+});
+
+test("(m) the criterion is LOAD-BEARING — the pre-fix shape and an over-ceiling count both red it", () => {
+  const criterion = criterionOf("AC-1100");
+  const o = measuredNegative();
+
+  // NEGATIVE CONTROL #1 — the exact document the producer wrote BEFORE this task: the field absent.
+  const { dispositionBudget: _dropped, ...withoutField } = o;
+  const red = runCriterionOnCarrier(criterion, { goalOutcome: withoutField });
+  assert.equal(red.code, 1, "the pre-fix carrier MUST fail AC-1100");
+  assert.match(red.stderr, /carries no dispositionBudget/);
+
+  // NEGATIVE CONTROL #2 — the M+1 shape the ceiling exists to prevent.
+  const overCeiling = runCriterionOnCarrier(criterion, {
+    goalOutcome: { ...o, dispositionBudget: { ...o.dispositionBudget, consecutiveRounds: o.dispositionBudget.maxConsecutiveRounds + 1 } },
+  });
+  assert.equal(overCeiling.code, 1, "a count past its own ceiling MUST fail AC-1100");
+  assert.match(overCeiling.stderr, /re-measured for/);
+
+  // NEGATIVE CONTROL #3 — a `draftGoalId` that is prose rather than a GOAL id.
+  const prose = runCriterionOnCarrier(criterion, { goalOutcome: { ...o, dispositionBudget: { ...o.dispositionBudget, draftGoalId: "the one about the negative" } } });
+  assert.equal(prose.code, 1, "a prose adjudicator MUST fail AC-1100");
+  assert.match(prose.stderr, /does not name the adjudication/);
+
+  // …and the criterion is not red-by-default: another verdict is `not-required`.
+  const other = runCriterionOnCarrier(criterion, { goalOutcome: derive({ verdicts: ONE_GUARDRAIL_FAIL }) });
+  assert.equal(other.code, 0);
+  assert.deepEqual(JSON.parse(other.stdout), { verdict: "continue", dispositionBudget: "not-required" });
+});
+
+test("(n) the chain is carried forward from the incumbent's own budget, and every restart is NAMED", () => {
+  const draft = realDraftAdjudication();
+  const [draftGoalId] = [deriveDispositionBudget(incumbent(), draft).draftGoalId];
+  assertRealDraftAdjudicator(draftGoalId);
+
+  // n → n+1 on the SAME adjudication.
+  const carried = deriveDispositionBudget(
+    incumbent({ verdict: "not-achieved", consecutiveRounds: null, disposition: { state: "readable", draftGoalId, consecutiveRounds: 3 } }),
+    draft,
+  );
+  assert.equal(carried.consecutiveRounds, 4, "a counter restarted every round would be a constant 1");
+  assert.equal(carried.source, "carried-forward");
+  assert.equal(carried.detail, null);
+  // …a real chain, not one increment: 3 → 4 → 5 → 6.
+  let prior = carried;
+  for (const expected of [5, 6]) {
+    prior = deriveDispositionBudget(
+      incumbent({ verdict: "not-achieved", consecutiveRounds: null, disposition: { state: "readable", draftGoalId, consecutiveRounds: prior.consecutiveRounds } }),
+      draft,
+    );
+    assert.equal(prior.consecutiveRounds, expected);
+    assert.equal(prior.source, "carried-forward");
+  }
+
+  // A DIFFERENT draft GOAL is a restart, and the incumbent's id is NAMED (⛔ a silent round 1).
+  const other = deriveDispositionBudget(
+    incumbent({ verdict: "not-achieved", consecutiveRounds: null, disposition: { state: "readable", draftGoalId: "GOAL-919", consecutiveRounds: 3 } }),
+    draft,
+  );
+  assert.equal(other.consecutiveRounds, 1);
+  assert.equal(other.source, "fresh");
+  assert.equal(other.draftGoalId, draftGoalId);
+  assert.match(other.detail, /GOAL-919/, "the restart must name the adjudication the incumbent's rounds belonged to");
+  assert.match(other.detail, /different adjudication/);
+
+  // NO incumbent budget (a carrier written before AC-1100, or one that concluded something else).
+  const noBudget = deriveDispositionBudget(incumbent({ verdict: "continue" }), draft);
+  assert.equal(noBudget.consecutiveRounds, 1);
+  assert.equal(noBudget.source, "fresh");
+  assert.match(noBudget.detail, /published no dispositionBudget/);
+
+  // An UNREADABLE incumbent budget is a named restart, never folded into "absent".
+  const unreadable = deriveDispositionBudget(incumbent({ disposition: { state: "unreadable", detail: "consecutiveRounds=\"three\"" } }), draft);
+  assert.equal(unreadable.consecutiveRounds, 1);
+  assert.equal(unreadable.source, "fresh");
+  assert.match(unreadable.detail, /consecutiveRounds="three"/);
+
+  // NO draft GOAL at all: a MEASURED absence — the id stays null and the cause is named.
+  const noAdjudicator = deriveDispositionBudget(incumbent(), { evaluated: true, draftGoalIds: [], detail: null });
+  assert.equal(noAdjudicator.draftGoalId, null, "⛔ never a synthesised id");
+  assert.match(noAdjudicator.detail, /names no status:draft GOAL record/);
+
+  // …and an UNREADABLE goals/ is its own named state (硬规则 3b).
+  const unreadableGoals = deriveDispositionBudget(incumbent(), { evaluated: false, draftGoalIds: null, detail: "goals/ cannot be enumerated (EACCES)" });
+  assert.equal(unreadableGoals.draftGoalId, null);
+  assert.match(unreadableGoals.detail, /EACCES/);
+
+  // At the ceiling the publication does NOT become M+1: the round is not a new counted round.
+  const atCeiling = deriveDispositionBudget(
+    incumbent({ verdict: "not-achieved", consecutiveRounds: null, disposition: { state: "readable", draftGoalId, consecutiveRounds: DISPOSITION_BUDGET_MAX_ROUNDS } }),
+    draft,
+  );
+  assert.equal(atCeiling.consecutiveRounds, DISPOSITION_BUDGET_MAX_ROUNDS, "a published carrier never carries a count past its ceiling");
+  assert.equal(atCeiling.source, "ceiling-reached");
+  assert.match(atCeiling.detail, /ceiling of 8/);
+});
+
+/** Write a GOAL record fixture with the two fields the reading may look at — and, for the negative
+ *  control, prose in the title that names a DIFFERENT goal. */
+function goalRecord(dir, { id, status = "draft", title = "", subjectGoal = null }) {
+  fs.mkdirSync(dir, { recursive: true });
+  const fm = [
+    "---",
+    `id: ${id}`,
+    `title: ${JSON.stringify(title)}`,
+    `status: ${status}`,
+    ...(subjectGoal === null ? [] : [`subjectGoal: ${subjectGoal}`]),
+    "---",
+    "",
+    "fixture goal record",
+    "",
+  ].join("\n");
+  fs.writeFileSync(path.join(dir, `${id}-fixture.md`), fm, "utf8");
+}
+
+test("(o) draftGoalId comes ONLY from the record's frontmatter subjectGoal — never from a title or prose", () => {
+  const root = tmp("throughput-ab-adjudication-");
+  const goals = path.join(root, "goals");
+  goalRecord(goals, { id: "GOAL-922", title: `${GOAL_ID} 的主指标已被完整评估且读数为负`, subjectGoal: GOAL_ID });
+  goalRecord(goals, { id: "GOAL-919", title: "另一个更早的 draft", subjectGoal: GOAL_ID });
+  // Not an adjudicator: ACTIVE (adjudication already taken) …
+  goalRecord(goals, { id: "GOAL-930", status: "active", title: `the ${GOAL_ID} question, decided`, subjectGoal: GOAL_ID });
+  // … and a draft whose TITLE names the goal but which carries NO subjectGoal back-link.
+  goalRecord(goals, { id: "GOAL-9299", title: `should ${GOAL_ID} be retired? (no back-link)`, subjectGoal: null });
+
+  const before = readDraftAdjudicationSync(root);
+  assert.deepEqual(before.draftGoalIds, ["GOAL-919", "GOAL-922"], "only draft records carrying the back-link are candidates");
+  const budget = deriveDispositionBudget(incumbent(), before);
+  assert.equal(budget.draftGoalId, "GOAL-922", "the HIGHEST linked draft id is named, deterministically");
+
+  // NEGATIVE CONTROL: rewrite GOAL-922's title so it names ANOTHER goal in prose. Nothing may move —
+  // an id scraped from a title would read a re-worded restatement as a different adjudication.
+  goalRecord(goals, { id: "GOAL-922", title: "GOAL-999 says the negative stands", subjectGoal: GOAL_ID });
+  const after = readDraftAdjudicationSync(root);
+  assert.deepEqual(after.draftGoalIds, before.draftGoalIds, "a title naming another GOAL must not change the reading");
+  assert.equal(deriveDispositionBudget(incumbent(), after).draftGoalId, "GOAL-922");
+
+  // …and the title alone is never enough: drop the back-link and the record stops being an adjudicator.
+  goalRecord(goals, { id: "GOAL-922", title: `GOAL-999 ${GOAL_ID}`, subjectGoal: null });
+  assert.deepEqual(readDraftAdjudicationSync(root).draftGoalIds, ["GOAL-919"], "a title that names the goal is NOT a back-link");
+
+  // An unreadable goals/ is its own state, ⛔ never [] ("nobody adjudicates it").
+  const missing = readDraftAdjudicationSync(path.join(root, "no-such-dir"));
+  assert.equal(missing.evaluated, false);
+  assert.equal(missing.draftGoalIds, null);
+  assert.match(missing.detail, /cannot be enumerated/);
+});
+
+// ── (p) the PUBLISHER refuses the M+1-th round at the ceiling ───────────────────────────────────
+
+/** A carrier as the refresh routine reads it. Only the fields it actually inspects need to be real. */
+function refreshCarrier(windowEnd, goalOutcome) {
+  return {
+    schema: CARRIER_SCHEMA,
+    version: 1,
+    evaluated: true,
+    reason: null,
+    candidate: { windowEnd, landedTasks: 64, acceptedLandedTasksPerHour: 1.879, windowStart: "2026-12-10T23:00:00.000Z" },
+    baseline: { acceptedLandedTasksPerHour: 0.5, windowEnd: "2026-12-10T23:00:00.000Z" },
+    bootstrap: { ciLow: 0.906 },
+    ...(goalOutcome === undefined ? {} : { goalOutcome }),
+  };
+}
+
+/** A producer fixture: writes a marker file when it RUNS (so "zero spawn" is measurable), then
+ *  prints `doc`. */
+function fakeProducer(dir, doc) {
+  // The marker is PER INSTANCE: two rounds in one temp root must not share one spawn record, or the
+  // second round's "zero spawn" assertion would read the first round's spawn.
+  const tag = Math.random().toString(36).slice(2);
+  const marker = path.join(dir, `spawned-${tag}.marker`);
+  const file = path.join(dir, `fake-producer-${tag}.cjs`);
+  fs.writeFileSync(
+    file,
+    `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n` +
+      `process.stdout.write(${JSON.stringify(JSON.stringify(doc))}, () => process.exit(0));\n`,
+    "utf8",
+  );
+  return { script: file, marker };
+}
+
+const hoursAgo = (h) => new Date(Date.now() - h * 3_600_000).toISOString();
+
+test("(p) the publisher refuses the M+1-th round: nothing spawned, carrier byte-identical, `awaiting-adjudication`", async () => {
+  const root = tmp("throughput-ab-disposition-ceiling-");
+  const draftGoalId = deriveDispositionBudget(incumbent(), realDraftAdjudication()).draftGoalId;
+  assertRealDraftAdjudicator(draftGoalId);
+
+  const atCeiling = {
+    evaluated: true,
+    goal: GOAL_ID,
+    verdict: "not-achieved",
+    dispositionBudget: {
+      draftGoalId,
+      consecutiveRounds: DISPOSITION_BUDGET_MAX_ROUNDS,
+      maxConsecutiveRounds: DISPOSITION_BUDGET_MAX_ROUNDS,
+      source: "carried-forward",
+      detail: null,
+    },
+    reason: "measured negative",
+  };
+  const carrierFile = path.join(root, ".quay", "throughput-ab.json");
+  fs.mkdirSync(path.dirname(carrierFile), { recursive: true });
+  // STALE on purpose: the age gate is due, so ONLY the disposition ceiling can stop the round.
+  fs.writeFileSync(carrierFile, `${JSON.stringify(refreshCarrier(hoursAgo(10), atCeiling), null, 2)}\n`, "utf8");
+  const before = fs.readFileSync(carrierFile, "utf8");
+  const after = refreshCarrier(hoursAgo(0), { ...atCeiling, dispositionBudget: { ...atCeiling.dispositionBudget, consecutiveRounds: DISPOSITION_BUDGET_MAX_ROUNDS + 1 } });
+
+  const producer = fakeProducer(root, after);
+  const round = await runThroughputAbRefreshRound({ root, producerArgv: [process.execPath, producer.script], timeoutMs: 30_000 });
+
+  assert.equal(round.value.action, "awaiting-adjudication", `the round must REFUSE, not re-measure: ${round.reason}`);
+  assert.equal(round.state, "not-evaluated");
+  assert.equal(round.value.carrierDispositionBudget, "at-ceiling");
+  assert.match(round.reason, /budget is spent/);
+  assert.match(round.reason, new RegExp(draftGoalId), "the refusal names the adjudication it is waiting on");
+  assert.equal(fs.existsSync(producer.marker), false, "⛔ zero spawn: the producer must not be asked for M+1");
+  assert.equal(fs.readFileSync(carrierFile, "utf8"), before, "the carrier is byte-identical after a refused round");
+  // …and the carrier STILL satisfies AC-1100 (the ceiling state is publishable; M+1 is not).
+  const green = runCriterionOnCarrier(criterionOf("AC-1100"), JSON.parse(fs.readFileSync(carrierFile, "utf8")));
+  assert.equal(green.code, 0, `AC-1100 still exits 0 at the ceiling: ${green.stderr}`);
+
+  // The reader's own four states, so a pre-AC-1100 carrier never reads as "the budget has room".
+  assert.equal(readCarrierDispositionBudget({ verdict: "not-achieved" }).state, "absent");
+  assert.equal(readCarrierDispositionBudget({ verdict: "continue" }).state, "absent");
+  assert.equal(readCarrierDispositionBudget({ dispositionBudget: { consecutiveRounds: "3", maxConsecutiveRounds: 8 } }).state, "unreadable");
+  assert.equal(dispositionBudgetBlocksRemeasure(readCarrierDispositionBudget({ verdict: "not-achieved" })), false, "absent must stay rebuildable");
+  assert.equal(dispositionBudgetBlocksRemeasure(readCarrierDispositionBudget({ dispositionBudget: atCeiling.dispositionBudget })), true);
+  assert.equal(
+    dispositionBudgetBlocksRemeasure(readCarrierDispositionBudget({ dispositionBudget: { ...atCeiling.dispositionBudget, consecutiveRounds: 3 } })),
+    false,
+    "a budget with room does not block",
+  );
+});
+
+test("(p2) one round BELOW the ceiling is still published (M-1 → M), and the next round then refuses", async () => {
+  const root = tmp("throughput-ab-disposition-ceiling-step-");
+  const draftGoalId = deriveDispositionBudget(incumbent(), realDraftAdjudication()).draftGoalId;
+  const budgetAt = (rounds) => ({
+    evaluated: true,
+    goal: GOAL_ID,
+    verdict: "not-achieved",
+    dispositionBudget: { draftGoalId, consecutiveRounds: rounds, maxConsecutiveRounds: DISPOSITION_BUDGET_MAX_ROUNDS, source: "carried-forward", detail: null },
+    reason: "measured negative",
+  });
+  const carrierFile = path.join(root, ".quay", "throughput-ab.json");
+  fs.mkdirSync(path.dirname(carrierFile), { recursive: true });
+  fs.writeFileSync(carrierFile, `${JSON.stringify(refreshCarrier(hoursAgo(10), budgetAt(DISPOSITION_BUDGET_MAX_ROUNDS - 1)))}\n`, "utf8");
+
+  // Round 1: the ceiling is NOT yet reached, so the round really re-measures and promotes M.
+  const publisher = fakeProducer(root, refreshCarrier(hoursAgo(0), budgetAt(DISPOSITION_BUDGET_MAX_ROUNDS)));
+  const first = await runThroughputAbRefreshRound({ root, producerArgv: [process.execPath, publisher.script], timeoutMs: 30_000 });
+  assert.equal(first.value.action, "refreshed", `the last counted round must still publish: ${first.reason}`);
+  const promoted = JSON.parse(fs.readFileSync(carrierFile, "utf8"));
+  assert.equal(promoted.goalOutcome.dispositionBudget.consecutiveRounds, DISPOSITION_BUDGET_MAX_ROUNDS, "M is published, M+1 is not");
+  assert.equal(runCriterionOnCarrier(criterionOf("AC-1100"), promoted).code, 0);
+
+  // Round 2: the carrier now sits AT the ceiling ⇒ refuse, spawn nothing.
+  const before2 = fs.readFileSync(carrierFile, "utf8");
+  const second = fakeProducer(root, refreshCarrier(hoursAgo(0), budgetAt(DISPOSITION_BUDGET_MAX_ROUNDS + 1)));
+  const secondRound = await runThroughputAbRefreshRound({ root, producerArgv: [process.execPath, second.script], timeoutMs: 30_000 });
+  assert.equal(secondRound.value.action, "awaiting-adjudication", `round 2 must refuse: ${secondRound.reason}`);
+  assert.equal(fs.existsSync(second.marker), false, "zero spawn at the ceiling");
+  assert.equal(fs.readFileSync(carrierFile, "utf8"), before2, "the M carrier survives the refused round byte-identically");
 });

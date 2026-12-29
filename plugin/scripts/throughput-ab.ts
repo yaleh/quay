@@ -126,6 +126,10 @@ import { finiteNumberOrNull as numOf, isFiniteNumber as num } from "../../packag
 // `semantic-dedup-scan`).
 import { recordOrNull } from "../../packages/quay/src/kernel/plain-record.ts";
 import { isDirectEntry, seededRng, parseArgs, readFrontmatter, type CliSpec } from "./gate-script-base.ts";
+// AC-1100: the draft GOAL record's OWN back-link field spelling is imported, not re-typed — the same
+// field `derivePendingAdjudication` ② reads, so "which draft GOAL is deciding this goal" has ONE
+// spelling in the tree and the two readers cannot drift apart.
+import { GOAL_RECORD_SUBJECT_GOAL_FIELD } from "./meta-goal-outcome-disposition.ts";
 // AC-983: the ONE PSI window aggregation (`samplesInWindow` / `windowMeanStall` — psi-window-join.ts is
 // its single declaration, imported by psi-failure-correlation-check.ts for the same reason). ⛔ This
 // module must not carry a second window-join implementation.
@@ -2897,9 +2901,25 @@ export interface PriorGoalOutcomeReading {
   /** The incumbent's own `continueBudget.consecutiveRounds`; `null` when it carried none (a carrier
    *  written before AC-992) or when the field is not a non-negative integer. */
   consecutiveRounds: number | null;
+  /** AC-1100: the incumbent's own `goalOutcome.dispositionBudget` — the SAME incumbent document, the
+   *  SAME read, so the two budgets cannot ride two different histories. `null` ⇔ the incumbent
+   *  published no `dispositionBudget` object at all (a non-`not-achieved` carrier, or one written
+   *  before AC-1100); `unreadable` ⇔ it published one whose two integers are not usable. 硬规则 3b:
+   *  "published none" and "published something unusable" are different facts and both are named. */
+  disposition: PriorDispositionReading | null;
   /** WHY the chain could not be read / could not be carried (`null` when it was). */
   detail: string | null;
 }
+
+/** AC-1100's half of the incumbent reading — the `not-achieved` re-measurement chain. */
+export type PriorDispositionReading =
+  | {
+      state: "readable";
+      /** The draft GOAL the incumbent's own budget named (`null` when it named none). */
+      draftGoalId: string | null;
+      consecutiveRounds: number;
+    }
+  | { state: "unreadable"; detail: string };
 
 /** The reading for a caller that did not read an incumbent — a NAMED state, so a build that never
  *  looked cannot be confused with one that looked and found a non-`continue` round. */
@@ -2907,6 +2927,7 @@ export const PRIOR_GOAL_OUTCOME_NOT_READ: PriorGoalOutcomeReading = {
   evaluated: false,
   verdict: null,
   consecutiveRounds: null,
+  disposition: null,
   detail: "this build did not read an incumbent carrier document (no prior round was available)",
 };
 
@@ -2924,6 +2945,7 @@ export function readPriorGoalOutcomeSync(root: string): PriorGoalOutcomeReading 
       evaluated: false,
       verdict: null,
       consecutiveRounds: null,
+      disposition: null,
       detail: `no readable incumbent carrier at ${file} (${code})`,
     };
   }
@@ -2935,6 +2957,7 @@ export function readPriorGoalOutcomeSync(root: string): PriorGoalOutcomeReading 
       evaluated: false,
       verdict: null,
       consecutiveRounds: null,
+      disposition: null,
       detail: `the incumbent carrier at ${file} is not parseable JSON (${(e as Error).message})`,
     };
   }
@@ -2944,10 +2967,11 @@ export function readPriorGoalOutcomeSync(root: string): PriorGoalOutcomeReading 
       evaluated: false,
       verdict: null,
       consecutiveRounds: null,
+      disposition: null,
       detail: `the incumbent carrier at ${file} carries no goalOutcome block (written before AC-981, or foreign)`,
     };
   }
-  const b = block as { verdict?: unknown; continueBudget?: unknown };
+  const b = block as { verdict?: unknown; continueBudget?: unknown; dispositionBudget?: unknown };
   const verdict = typeof b.verdict === "string" ? b.verdict : null;
   const budget =
     b.continueBudget && typeof b.continueBudget === "object"
@@ -2960,10 +2984,36 @@ export function readPriorGoalOutcomeSync(root: string): PriorGoalOutcomeReading 
     evaluated: true,
     verdict,
     consecutiveRounds,
+    disposition: readPriorDispositionBudget(b.dispositionBudget),
     detail:
       verdict === "continue" && consecutiveRounds === null
         ? "the incumbent carrier read continue but carried no readable continueBudget (written before AC-992); its own round is counted once"
         : null,
+  };
+}
+
+/** AC-1100: the incumbent's `goalOutcome.dispositionBudget`, read from the SAME block the continue
+ *  chain is read from (one document, one read — ⛔ two reads could see two histories). `null` ⇔ no
+ *  object was published at all; `unreadable` ⇔ one was published but its round count is not a usable
+ *  non-negative integer. The two states must not collapse into "the chain restarts here" silently:
+ *  the derivation names each (see `deriveDispositionBudget`). Pure. */
+function readPriorDispositionBudget(raw: unknown): PriorDispositionReading | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { state: "unreadable", detail: `goalOutcome.dispositionBudget is ${Array.isArray(raw) ? "an array" : typeof raw}, not an object` };
+  }
+  const d = raw as { draftGoalId?: unknown; consecutiveRounds?: unknown };
+  const rounds = d.consecutiveRounds;
+  if (typeof rounds !== "number" || !Number.isInteger(rounds) || rounds < 0) {
+    return {
+      state: "unreadable",
+      detail: `goalOutcome.dispositionBudget carries consecutiveRounds=${JSON.stringify(rounds ?? null)}, which is not a non-negative integer`,
+    };
+  }
+  return {
+    state: "readable",
+    draftGoalId: typeof d.draftGoalId === "string" ? d.draftGoalId : null,
+    consecutiveRounds: rounds,
   };
 }
 
@@ -3030,6 +3080,204 @@ export function continueBudgetClause(b: ContinueBudget): string {
   return `; continueBudget ${b.consecutiveRounds}/${b.maxConsecutiveRounds} consecutive continue rounds`;
 }
 
+// ── AC-1100 · the `not-achieved` DISPOSITION budget (a settled negative names its adjudicator) ──
+//
+// AC-992 bounded the `continue` HOLD. It said nothing about what happens AFTER the hold expires: the
+// verdict becomes `not-achieved` and `continueBudget` goes `null` on that very round, so the one
+// reading that could bound the repetition is removed exactly when repetition starts. The measured
+// shape (2026-12-29T00:50Z carrier): `goalOutcome.verdict="not-achieved"` with a reason quoting a
+// −28.72% relative effect and four active ACs, and NOTHING on the artifact saying who was deciding
+// it or how many times it had already been concluded. A settled negative re-measured round after
+// round is then indistinguishable from a measurement still in progress (硬规则 3b / 9).
+//
+// So a `not-achieved` verdict carries `dispositionBudget` = {draftGoalId, consecutiveRounds,
+// maxConsecutiveRounds, source, detail}:
+//
+//   · `draftGoalId` NAMES the adjudication — read ONLY from a `goals/GOAL-*.md` record that is
+//     `status: draft` and whose own frontmatter `subjectGoal` names this goal. That is the RECORD'S
+//     OWN persistent back-link (`GOAL_RECORD_SUBJECT_GOAL_FIELD`, the field
+//     `derivePendingAdjudication` ② already reads): ⛔ never an id scraped out of a title or a
+//     sentence — a re-worded restatement of the same adjudication would then read as a new case
+//     (exactly the duplication gap-meta-derivependingadjudication removed). ⛔ No new adjudication
+//     carrier is introduced: `.quay/meta-driver-round.jsonl` AND the goal records already are it.
+//   · `consecutiveRounds` rides the SAME chain as `continueBudget` — the incumbent carrier document
+//     is the ONLY retained chain of published rounds (each refresh overwrites it), so a counter kept
+//     anywhere else would be a second, silently diverging history. The chain continues only while
+//     `draftGoalId` is unchanged; a different/absent/unreadable incumbent chain restarts at 1 and
+//     NAMES its cause (`source:"fresh"` + `detail`), ⛔ never a silent round 1.
+//   · the ceiling is a SAFETY NET, not a tuned value (硬规则 4 推论一): it counts CARRIER PUBLICATIONS
+//     on the same cadence AC-992's derivation already used (the refresh routine publishes at most
+//     once per DEFAULT_INTERVAL_MINUTES=120m and at least once per DEFAULT_MAX_AGE_HOURS=6h), so the
+//     two budgets need the SAME number of publications to mean "longer than a working day of
+//     repetition". Hence it IS `CONTINUE_BUDGET_MAX_ROUNDS` (⛔ no freshly invented constant).
+//   · ⛔ A published carrier NEVER carries `consecutiveRounds > maxConsecutiveRounds`. At the ceiling
+//     the round is not a new counted round: the publication is REFUSED (by
+//     `throughput-ab-refresh-routine.ts`, which computes with `--no-write` and only then decides to
+//     write) and reported as a named `awaiting-adjudication` state. The carrier therefore stops at M
+//     with `source:"ceiling-reached"` + a `detail` that SAYS SO — ⛔ not a quietly truncated counter
+//     (that would hide the repetition inside a number) and ⛔ not an M+1 publication that only the
+//     criterion catches.
+export const DISPOSITION_BUDGET_MAX_ROUNDS = CONTINUE_BUDGET_MAX_ROUNDS;
+
+/** The draft GOAL records `goals/` says are adjudicating THIS goal — read from the RECORD'S OWN
+ *  `subjectGoal` back-link field (the same spelling `meta-goal-outcome-disposition.ts` uses, imported
+ *  so the two readers cannot drift). Reader-side three-state: `evaluated:false` + `detail` when
+ *  `goals/` cannot be enumerated (硬规则 3b — "no adjudicator" and "cannot read the goal store" must
+ *  not share a shape). */
+export interface DraftAdjudicationReading {
+  evaluated: boolean;
+  /** The draft GOAL ids whose frontmatter `subjectGoal` names this goal, ASCENDING. `[]` is the
+   *  MEASURED "nobody is adjudicating it"; `null` is "could not read" (`evaluated:false`). */
+  draftGoalIds: string[] | null;
+  detail: string | null;
+}
+
+/** The reading for a caller that did not read `goals/` — a NAMED state, never a silent `[]`. */
+export const DRAFT_ADJUDICATION_NOT_READ: DraftAdjudicationReading = {
+  evaluated: false,
+  draftGoalIds: null,
+  detail: "this build did not read the draft GOAL records (no goals/ reading was taken)",
+};
+
+const DRAFT_GOAL_RECORD_RE = /^GOAL-[0-9]+$/;
+
+/** Read `goals/GOAL-*.md` and keep the ones that are `status: draft` AND whose frontmatter
+ *  `subjectGoal` is this goal. Pure fs READ; ⛔ never parses titles/prose. */
+export function readDraftAdjudicationSync(root: string): DraftAdjudicationReading {
+  const dir = path.join(path.resolve(root), "goals");
+  let files: string[];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.startsWith("GOAL-") && f.endsWith(".md"));
+  } catch (e) {
+    return {
+      evaluated: false,
+      draftGoalIds: null,
+      detail: `${dir} cannot be enumerated (${(e as Error).message}), so no draft GOAL can be named`,
+    };
+  }
+  const ids: string[] = [];
+  for (const f of files) {
+    const fm = readFrontmatter(path.join(dir, f));
+    if (!fm) continue;
+    const id = typeof fm.id === "string" ? fm.id.trim() : "";
+    if (id === "" || !DRAFT_GOAL_RECORD_RE.test(id)) continue;
+    if (typeof fm.status !== "string" || fm.status.trim() !== "draft") continue;
+    const link = fm[GOAL_RECORD_SUBJECT_GOAL_FIELD];
+    if (typeof link !== "string" || link.trim() !== GOAL_ID) continue;
+    ids.push(id);
+  }
+  ids.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return { evaluated: true, draftGoalIds: ids, detail: null };
+}
+
+/** AC-1100: the disposition reading a `not-achieved` verdict carries. */
+export interface DispositionBudget {
+  /** The draft GOAL adjudicating this negative — `null` ⇔ `goals/` names no draft record for this
+   *  goal (a MEASURED absence: a settled negative nobody is deciding, which AC-1100's criterion
+   *  reds on BY DESIGN — ⛔ never a synthesised id). */
+  draftGoalId: string | null;
+  /** Published rounds concluding `not-achieved` on the SAME draft GOAL, INCLUDING this one. Never
+   *  exceeds `maxConsecutiveRounds` (the ceiling round says `source:"ceiling-reached"`). */
+  consecutiveRounds: number;
+  maxConsecutiveRounds: number;
+  /** `carried-forward` — the incumbent concluded on the SAME draft GOAL and its own budget advanced
+   *  this round; `fresh` — the chain starts here (named cause); `ceiling-reached` — the budget is
+   *  spent, this is NOT a new counted round and the publication of another one is refused. */
+  source: "carried-forward" | "fresh" | "ceiling-reached";
+  /** NAMED reason for a restart / an unusable incumbent / the ceiling (`null` when it advanced cleanly). */
+  detail: string | null;
+}
+
+/** The adjudicator this round names: the HIGHEST draft GOAL id whose record links to this goal.
+ *  Deterministic, and the same "latest wins, ties by id" reading `derivePendingAdjudication` uses —
+ *  two open drafts both naming the goal is a real state (GOAL-919 and GOAL-922 both did), and the
+ *  carrier must name ONE of them reproducibly rather than the first directory entry. */
+function pickDraftAdjudicator(draft: DraftAdjudicationReading): string | null {
+  if (!draft.evaluated || draft.draftGoalIds === null || draft.draftGoalIds.length === 0) return null;
+  return draft.draftGoalIds[draft.draftGoalIds.length - 1];
+}
+
+/** Derive this round's disposition budget from the incumbent reading + the draft adjudication.
+ *  Pure. */
+export function deriveDispositionBudget(
+  prior: PriorGoalOutcomeReading,
+  draft: DraftAdjudicationReading,
+): DispositionBudget {
+  const max = DISPOSITION_BUDGET_MAX_ROUNDS;
+  const draftGoalId = pickDraftAdjudicator(draft);
+  const fresh = (detail: string): DispositionBudget => ({
+    draftGoalId,
+    consecutiveRounds: 1,
+    maxConsecutiveRounds: max,
+    source: "fresh",
+    detail,
+  });
+  if (draftGoalId === null) {
+    return fresh(
+      draft.evaluated
+        ? `goals/ names no status:draft GOAL record whose frontmatter ` +
+          `${GOAL_RECORD_SUBJECT_GOAL_FIELD} is ${GOAL_ID} — the negative verdict has NO named adjudicator` +
+          ` (the chain starts at this round)`
+        : (draft.detail ?? DRAFT_ADJUDICATION_NOT_READ.detail),
+    );
+  }
+  const p = prior.disposition;
+  if (p === null) {
+    return fresh(
+      prior.evaluated
+        ? `the incumbent carrier's goalOutcome.verdict is ${JSON.stringify(prior.verdict)} and it published no ` +
+          `dispositionBudget (written before AC-1100, or concluded something other than not-achieved) — the ` +
+          `chain starts at this round on ${draftGoalId}`
+        : (prior.detail ?? PRIOR_GOAL_OUTCOME_NOT_READ.detail),
+    );
+  }
+  if (p.state === "unreadable") {
+    return fresh(`${p.detail} — the chain cannot be carried, so it restarts at this round on ${draftGoalId}`);
+  }
+  if (p.draftGoalId !== draftGoalId) {
+    return fresh(
+      `the incumbent carrier's dispositionBudget names draft GOAL ${JSON.stringify(p.draftGoalId)} while ` +
+        `goals/ now names ${draftGoalId} — a different adjudication took the negative, so its chain starts at ` +
+        `this round (the incumbent's ${p.consecutiveRounds} round(s) belong to the other adjudication)`,
+    );
+  }
+  const next = p.consecutiveRounds + 1;
+  if (next > max) {
+    return {
+      draftGoalId,
+      // ⛔ NOT `next`: a published carrier may never carry a count past its own ceiling (that is the
+      // shape AC-1100's criterion reds on). The refusal is NAMED instead of hidden in the number.
+      consecutiveRounds: max,
+      maxConsecutiveRounds: max,
+      source: "ceiling-reached",
+      detail:
+        `${draftGoalId} has concluded this negative for ${p.consecutiveRounds} consecutive published rounds, ` +
+        `which is the ceiling of ${max}: this round is NOT a new counted round, its publication is refused ` +
+        `(the refresh routine stops re-measuring and reports awaiting-adjudication), and only a recorded ` +
+        `adjudication on ${draftGoalId} can start a new chain`,
+    };
+  }
+  return { draftGoalId, consecutiveRounds: next, maxConsecutiveRounds: max, source: "carried-forward", detail: null };
+}
+
+/** The disposition budget, said on the carrier's own prose (AC-1100) — so a reader of the reason alone
+ *  sees who is deciding the negative and how much of the budget is left. */
+export function dispositionBudgetClause(b: DispositionBudget): string {
+  if (b.source === "ceiling-reached") {
+    return (
+      `; dispositionBudget ${b.consecutiveRounds}/${b.maxConsecutiveRounds} EXHAUSTED on ` +
+      `${b.draftGoalId ?? "NO named draft GOAL"} — the re-measurement budget for this settled negative is ` +
+      `spent, so no further round is published; the carrier reports awaiting-adjudication until ` +
+      `${b.draftGoalId ?? "a draft GOAL"} records a decision`
+    );
+  }
+  const restart = b.detail === null ? "" : ` (${b.detail})`;
+  return (
+    `; dispositionBudget ${b.consecutiveRounds}/${b.maxConsecutiveRounds} consecutive not-achieved rounds ` +
+    `adjudicated by ${b.draftGoalId ?? "NO named draft GOAL"}${restart}`
+  );
+}
+
 /** The readings the verdict was derived from — every number the carrier published, so a verdict can
  *  be re-checked without re-reading the arms. */
 export interface GoalOutcomeInputs {
@@ -3087,6 +3335,14 @@ export interface GoalOutcomeBlock {
    *  `achieved` / `not-achieved` / a refusal (no hold exists to budget). An unbounded `continue` and
    *  an ongoing measurement must not share one shape on the carrier. */
   continueBudget: ContinueBudget | null;
+  /** AC-1100: the settled negative's adjudication reading — an OBJECT iff `verdict ===
+   *  "not-achieved"`, `null` on `continue` / `achieved` / a refusal (there is no settled negative to
+   *  dispose of). It names the draft GOAL deciding the negative and carries the bounded
+   *  `(consecutiveRounds, maxConsecutiveRounds)` pair, so "a settled negative being re-measured" and
+   *  "a measurement still in progress" cannot share one shape. BOTH not-achieved origins — the
+   *  measured-negative branch and AC-992's expired-hold branch — publish THIS one derived value
+   *  (⛔ never a second derivation: two judges of one budget would drift silently). */
+  dispositionBudget: DispositionBudget | null;
   /** Reading-derived prose when evaluated; the NAMED refusal token when not evaluated. */
   reason: string | null;
   /** The refusal's specifics (`null` when evaluated). */
@@ -3116,6 +3372,11 @@ export interface GoalOutcomeOptions {
    *  OMITTED ⇒ `PRIOR_GOAL_OUTCOME_NOT_READ`, and a `continue` verdict starts the chain at 1 with
    *  that absence NAMED in `continueBudget.detail` — never a silent "round 1". */
   priorGoalOutcome?: PriorGoalOutcomeReading;
+  /** AC-1100: WHICH draft GOAL record is adjudicating this goal, taken by the caller from
+   *  `goals/GOAL-*.md` frontmatter (the derivation stays pure). OMITTED ⇒
+   *  `DRAFT_ADJUDICATION_NOT_READ`, and a `not-achieved` verdict then names NO adjudicator with the
+   *  absence NAMED in `dispositionBudget.detail` — never a silent null. */
+  draftAdjudication?: DraftAdjudicationReading;
 }
 
 /** Derive the goal-level conclusion from readings only. Pure (no fs/git): the AC set is passed in by
@@ -3160,6 +3421,14 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
   // AC-992: the hold's expiry, carried on the incumbent carrier's own budget. Derived for every
   // evaluated path and PUBLISHED only on `continue` (see the Interface note); a refusal has no hold.
   const continueBudget = deriveContinueBudget(opts.priorGoalOutcome ?? PRIOR_GOAL_OUTCOME_NOT_READ);
+  // AC-1100: the settled negative's adjudication + its bounded re-measurement budget. ONE derived
+  // value, read by BOTH not-achieved origins below (the measured-negative branch and the
+  // expired-hold branch) through the single publication point at the return — a second derivation
+  // at either site would be a second judge of one budget and the two would drift silently.
+  const dispositionBudget = deriveDispositionBudget(
+    opts.priorGoalOutcome ?? PRIOR_GOAL_OUTCOME_NOT_READ,
+    opts.draftAdjudication ?? DRAFT_ADJUDICATION_NOT_READ,
+  );
   // AC-992: `continue` is publishable ONLY inside its ceiling. Past the ceiling the expiry is itself
   // the conclusion the carrier must record, so every holding branch below publishes THIS value instead
   // of a hard-coded `continue` — the expiry is read in the same place the reason is written, so the
@@ -3224,6 +3493,9 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     // AC-992: a refusal carries no verdict, so there is no hold to budget — `null`, not a fabricated
     // round-1 reading (the refusal's own `reason` is the named state).
     continueBudget: null,
+    // AC-1100: a refusal carries no verdict, so there is no settled negative to dispose of — `null`,
+    // ⛔ not a fabricated adjudication pointer (the refusal's own `reason` is the named state).
+    dispositionBudget: null,
     reason,
     detail,
     inputs,
@@ -3317,6 +3589,11 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     // above already published `not-achieved` for it, so the prose cannot outrun the verdict.
     reason += continueBudgetClause(continueBudget);
   }
+  // AC-1100: a settled negative names WHO is deciding it and how many rounds it has been re-measured.
+  // Appended at ONE point so every not-achieved origin (measured negative, confounded A/B on an
+  // expired hold, expired holding branch) speaks through the same derived value — the verdict, the
+  // published object and this prose cannot disagree. A refusal / continue / achieved carries none.
+  if (verdict === "not-achieved") reason += dispositionBudgetClause(dispositionBudget);
   return {
     evaluated: true,
     goal,
@@ -3326,6 +3603,7 @@ export function buildGoalOutcome(opts: GoalOutcomeOptions): GoalOutcomeBlock {
     contradictedAchieved,
     capacityConfounded,
     continueBudget: verdict === "continue" ? continueBudget : null,
+    dispositionBudget: verdict === "not-achieved" ? dispositionBudget : null,
     reason,
     detail: null,
     inputs,
@@ -4320,6 +4598,10 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
   // workspace the runtime carriers come from — `root` in production). It is the chain the continue
   // budget is carried on; ⛔ not a fresh counter, see the constant block above.
   const priorGoalOutcome = readPriorGoalOutcomeSync(carriersRoot);
+  // AC-1100: WHICH draft GOAL record is adjudicating this goal, read from `goals/` frontmatter (the
+  // record's OWN `subjectGoal` back-link). Read HERE, passed in, so the derivation stays pure and
+  // the same reading feeds both passes below — ⛔ never scraped from a title or a reason sentence.
+  const draftAdjudication = readDraftAdjudicationSync(root);
   const goalOutcomeBase = {
     root,
     goalFacts,
@@ -4329,6 +4611,7 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
     guardrails,
     capacityConfounded,
     priorGoalOutcome,
+    draftAdjudication,
   } as const;
   const draftGoalOutcome = buildGoalOutcome({
     ...goalOutcomeBase,
@@ -4476,7 +4759,30 @@ export function buildCarrier(opts: CarrierOptions): CarrierDoc {
           "are unchanged). Extending an expired hold requires a RECORDED adjudication and ⛔ no adjudication " +
           "carrier is introduced here: the existing records (the goal record's own status, the task store, the " +
           "outstanding AC set) are where a renewal is written down, so this producer never renews a ceiling on " +
-          "its own — an unadjudicated expiry keeps concluding until a human rules it.",
+          "its own — an unadjudicated expiry keeps concluding until a human rules it. " +
+          "dispositionBudget (AC-1100) is an OBJECT iff verdict='not-achieved' and null on continue / achieved / " +
+          "a refusal: {draftGoalId, consecutiveRounds, maxConsecutiveRounds, source, detail}. A SETTLED NEGATIVE " +
+          "must say who is adjudicating it and how many rounds it has been re-measured — otherwise a negative " +
+          "that keeps being re-measured is indistinguishable on the artifact from a measurement still in progress " +
+          "(the shape that removed continueBudget at the exact round the hold expired). draftGoalId is the id of " +
+          "the goals/GOAL-*.md record that is status:draft and whose own frontmatter subjectGoal names this goal " +
+          "(the record's OWN persistent back-link — ⛔ never an id scraped from a title or a reason sentence, and " +
+          "⛔ no new adjudication carrier); when several draft records link to it, the HIGHEST id is named " +
+          "(deterministic, the same 'latest wins, ties by id' reading derivePendingAdjudication uses); when NONE " +
+          "does, draftGoalId is null and detail names that absence — a settled negative nobody is adjudicating, " +
+          "which AC-1100's criterion reds on by design rather than a synthesised id. consecutiveRounds counts the " +
+          "consecutive published carriers (THIS one included) whose verdict was 'not-achieved' on the SAME " +
+          "draftGoalId, carried forward from the incumbent carrier document's own dispositionBudget (the only " +
+          "retained chain of published rounds); a chain restart — a different draftGoalId, no incumbent budget, " +
+          "or an unreadable one — starts at 1 with its cause NAMED in detail. maxConsecutiveRounds is " +
+          "DISPOSITION_BUDGET_MAX_ROUNDS = CONTINUE_BUDGET_MAX_ROUNDS (a SAFETY NET, not a tuned value: it counts " +
+          "the same carrier publications on the same cadence — at most one per 120m, at least one per 6h — so the " +
+          "two budgets need the same number of rounds to mean 'longer than a working day of repetition'). A " +
+          "published carrier NEVER carries consecutiveRounds > maxConsecutiveRounds: at the ceiling the round is " +
+          "not a new counted round, it publishes source='ceiling-reached' with consecutiveRounds=" +
+          "maxConsecutiveRounds and a detail saying so, and the PUBLISHER (throughput-ab-refresh-routine.ts) " +
+          "refuses to re-measure it and reports awaiting-adjudication — ⛔ not a quietly truncated counter, " +
+          "⛔ not an M+1 publication.",
       },
     },
     inputs: {

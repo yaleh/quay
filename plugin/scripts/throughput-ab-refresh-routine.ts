@@ -1058,6 +1058,98 @@ export function readCarrierContinueBudget(rec: Record<string, unknown>): GoalOut
   };
 }
 
+// ── AC-1100 · the settled negative's re-measurement budget, read by the PUBLISHER ────────────────
+//
+// AC-992 bounded the `continue` HOLD; AC-1100 bounds what happens after it: a `not-achieved` verdict
+// carries `dispositionBudget` naming the draft GOAL adjudicating it and the round count against its
+// ceiling. The producer can only SAY that (it counts publications). Whether another round is even
+// measured is this routine's decision — it is the artifact's only writer — so the ceiling is enforced
+// HERE: at `consecutiveRounds === maxConsecutiveRounds` a further re-measurement would produce an
+// M+1-th conclusion of a negative that already has M of them, which is exactly "a settled verdict
+// re-measured in the shape of still measuring". The round therefore publishes NOTHING, leaves the
+// carrier byte-identical, and says `awaiting-adjudication` in a NAMED action — a measured refusal,
+// ⛔ not a silent no-op and ⛔ not homogeneity with `current` (the carrier is NOT fresh; it is done
+// being re-measured).
+//
+// The reading is FOUR-state for the same reason `continueBudget` is: `absent` ("the carrier published
+// no budget" — a non-not-achieved carrier, or one written before AC-1100) must not read as
+// `within-budget` ("the budget was measured and has room"). ⛔ No comparison happens in the reader:
+// the predicate is `isDispositionBudgetSpent` below, ONE spelling, consumed by the round gate.
+
+/** The carrier's `goalOutcome.dispositionBudget` (AC-1100), read into the publisher's four states. */
+export type GoalOutcomeDispositionBudgetReading =
+  | {
+      state: "within-budget" | "at-ceiling";
+      /** The draft GOAL the carrier named as adjudicating the negative (`null` ⇔ it named none). */
+      draftGoalId: string | null;
+      consecutiveRounds: number;
+      maxConsecutiveRounds: number;
+      source: string | null;
+      detail: string | null;
+    }
+  | { state: "absent"; detail: string }
+  | { state: "unreadable"; detail: string };
+
+/** The ceiling predicate — ONE spelling. `>=` (not `>`) because the next publication would make the
+ *  count M+1, and a published carrier may never carry a count past its own ceiling. */
+export function isDispositionBudgetSpent(b: { consecutiveRounds: number; maxConsecutiveRounds: number }): boolean {
+  return b.consecutiveRounds >= b.maxConsecutiveRounds;
+}
+
+/** Read `goalOutcome.dispositionBudget` verbatim from an already-read goal-level block. Pure. */
+export function readCarrierDispositionBudget(rec: Record<string, unknown>): GoalOutcomeDispositionBudgetReading {
+  const raw = rec.dispositionBudget;
+  if (raw === null || raw === undefined) {
+    const verdict = nonEmptyStringOrNull(rec.verdict);
+    return {
+      state: "absent",
+      detail:
+        verdict === "not-achieved"
+          ? "the carrier read not-achieved but published no dispositionBudget (written before AC-1100) — its re-measurement budget was never measured"
+          : `the carrier's verdict is ${JSON.stringify(rec.verdict ?? null)} — no settled negative exists to budget (dispositionBudget is published only on not-achieved)`,
+    };
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return {
+      state: "unreadable",
+      detail: `goalOutcome.dispositionBudget is ${Array.isArray(raw) ? "an array" : typeof raw}, not an object`,
+    };
+  }
+  const b = raw as Record<string, unknown>;
+  const consecutiveRounds =
+    typeof b.consecutiveRounds === "number" && Number.isInteger(b.consecutiveRounds) && b.consecutiveRounds >= 0
+      ? b.consecutiveRounds
+      : null;
+  const maxConsecutiveRounds =
+    typeof b.maxConsecutiveRounds === "number" && Number.isInteger(b.maxConsecutiveRounds) && b.maxConsecutiveRounds >= 1
+      ? b.maxConsecutiveRounds
+      : null;
+  if (consecutiveRounds === null || maxConsecutiveRounds === null) {
+    return {
+      state: "unreadable",
+      detail:
+        `goalOutcome.dispositionBudget carries consecutiveRounds=${JSON.stringify(b.consecutiveRounds ?? null)} / ` +
+        `maxConsecutiveRounds=${JSON.stringify(b.maxConsecutiveRounds ?? null)} — consecutiveRounds must be a ` +
+        "non-negative integer and maxConsecutiveRounds a positive one, so whether the budget is spent is NOT measured",
+    };
+  }
+  return {
+    state: isDispositionBudgetSpent({ consecutiveRounds, maxConsecutiveRounds }) ? "at-ceiling" : "within-budget",
+    draftGoalId: nonEmptyStringOrNull(b.draftGoalId),
+    consecutiveRounds,
+    maxConsecutiveRounds,
+    source: nonEmptyStringOrNull(b.source),
+    detail: nonEmptyStringOrNull(b.detail),
+  };
+}
+
+/** Does this reading REFUSE the next re-measurement? `true` only for `at-ceiling`: `absent` and
+ *  `unreadable` are named states that do NOT block (a carrier written before AC-1100 must still be
+ *  rebuildable into one that has the budget), and the round reports which state it saw. */
+export function dispositionBudgetBlocksRemeasure(r: GoalOutcomeDispositionBudgetReading): boolean {
+  return r.state === "at-ceiling";
+}
+
 /** Build the disposition Fact from ONE carrier read. Pure. The caller passes the read it made
  *  (⛔ never a document held from before a promotion — see the call site). */
 export function buildGoalOutcomeDispositionFact(root: string, carrier: CarrierRead): Fact<GoalOutcomeDispositionValue> {
@@ -1173,7 +1265,7 @@ export interface ThroughputAbRefreshFactValue {
   mode: "throughput-ab-refresh-round";
   /** What this round DID — enumerated (a bare state string cannot say "refreshed" vs "still current"
    *  vs "the re-measure failed"). AC(b)/(c) read this field. */
-  action: "current" | "refreshed" | "failed" | "disabled" | "not-due" | "halted" | "no-carrier" | "carrier-unreadable" | "foreign-schema" | "stopped-mid-round";
+  action: "current" | "refreshed" | "failed" | "disabled" | "not-due" | "halted" | "no-carrier" | "carrier-unreadable" | "foreign-schema" | "stopped-mid-round" | "awaiting-adjudication";
   carrierPath: string;
   stagingPath: string;
   schema: string;
@@ -1228,6 +1320,11 @@ export interface ThroughputAbRefreshFactValue {
   /** ⑤e: the newest marker's own timestamp (`null` ⇔ no marker) — the quantity the "newer than the
    *  carrier" test is made on. */
   goalOutcomeInvalidationTs: string | null;
+  /** AC-1100: the incumbent's `goalOutcome.dispositionBudget` state, read on every round whose carrier
+   *  was readable (`within-budget` / `at-ceiling` / `absent` / `unreadable`). `at-ceiling` is what
+   *  makes the round `awaiting-adjudication`; `absent` and `unreadable` never block (a pre-AC-1100
+   *  carrier must stay rebuildable) and must not read as `within-budget`. */
+  carrierDispositionBudget: GoalOutcomeDispositionBudgetReading["state"];
   /** Is the incumbent carrier a MEASUREMENT? Read at the START of this round (before any promotion),
    *  so `current` / `failed` / `halted` / `not-due` / `refreshed` can all say whether the carrier
    *  they were talking about was a measurement or merely a document. `unknown` covers absent /
@@ -1298,6 +1395,9 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
     goalOutcomeInvalidation: "none",
     goalOutcomeInvalidationSignature: null,
     goalOutcomeInvalidationTs: null,
+    // AC-1100: the round only ever reads a disposition budget once it has a readable carrier, so every
+    // pre-carrier exit (missing / unreadable / foreign schema) reports the named `absent` state.
+    carrierDispositionBudget: "absent",
     carrierMeasurement: "unknown",
     afterProducerSha: null,
     producerReason: null,
@@ -1442,12 +1542,28 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   //    it is due.
   const invalidation = readGoalOutcomeInvalidation(root);
   const invalidationForces = goalOutcomeInvalidationForcesRemeasure(invalidation, carrier.windowEndMs);
+  // ⑦a AC-1100: is the incumbent carrier's settled negative ALREADY at its re-measurement ceiling?
+  //     Read here (before the trigger is composed) because this reading REFUSES the round rather than
+  //     forcing it; the block is `{}` when the carrier is unreadable, which reads as `absent` (the
+  //     named state that does NOT block — a pre-AC-1100 carrier must stay rebuildable).
+  const incumbentBlock = carrier.carrier?.goalOutcome;
+  const dispositionBudget = readCarrierDispositionBudget(
+    incumbentBlock !== null && typeof incumbentBlock === "object" && !Array.isArray(incumbentBlock)
+      ? (incumbentBlock as Record<string, unknown>)
+      : {},
+  );
   const withInvalidation: ThroughputAbRefreshFactValue = {
     ...withGoalOutcome,
     goalOutcomeInvalidation: invalidation.state,
     goalOutcomeInvalidationSignature: invalidation.last?.signature ?? null,
     goalOutcomeInvalidationTs: invalidation.last?.ts ?? null,
+    carrierDispositionBudget: dispositionBudget.state,
   };
+  /** AC-1100: the settled negative's budget as ONE clause every reason can name. */
+  const dispositionClause =
+    dispositionBudget.state === "within-budget" || dispositionBudget.state === "at-ceiling"
+      ? `dispositionBudget ${dispositionBudget.consecutiveRounds}/${dispositionBudget.maxConsecutiveRounds} (${dispositionBudget.state}) on ${dispositionBudget.draftGoalId ?? "NO named draft GOAL"}`
+      : `dispositionBudget ${dispositionBudget.state} (${dispositionBudget.detail})`;
   /** The write-path half of the due judgment, as one clause every reason can name. */
   const invalidationClause =
     invalidation.state === "none"
@@ -1470,10 +1586,13 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
   });
 
   // ⑥ fresh enough AND bound to the producer on disk AND a measurement AND the published AC set still
-  //   agrees with the live one AND no write-path marker is newer than the carrier — ZERO spawn, and
-  //   the Fact says so explicitly. ⛔ Only the literal `evaluated:true` reads as current, and only an
-  //   EQUAL AC set (and a folded-in marker) does.
-  if (!ageDue && !identityForces && !measurementNotEvaluated && !goalOutcomeForces && !invalidationForces) {
+  //   agrees with the live one AND no write-path marker is newer than the carrier AND the carrier is
+  //   not a settled negative sitting at its re-measurement ceiling — ZERO spawn, and the Fact says so
+  //   explicitly. ⛔ Only the literal `evaluated:true` reads as current, and only an EQUAL AC set (and
+  //   a folded-in marker) does. AC-1100: a carrier whose `not-achieved` budget is spent is NOT
+  //   `current` — nothing will be measured again until a human adjudicates — so it falls through to
+  //   ⑦b and says so (⛔ the two states must not share one word, 硬规则 9).
+  if (!ageDue && !identityForces && !measurementNotEvaluated && !goalOutcomeForces && !invalidationForces && !dispositionBudgetBlocksRemeasure(dispositionBudget)) {
     return stampFactOutcome(
       fact(
         "verified",
@@ -1490,6 +1609,31 @@ export async function runThroughputAbRefreshRound(opts: RunThroughputAbRefreshOp
       "not-evaluated",
       { ...withInvalidation, action: "halted", ageHours: round(ageHours), trigger },
       `halted: producer spawn suppressed while due by ${trigger} (${identityClause}; ${measurementClause}; ${goalOutcomeClause}; ${invalidationClause}; halt gates the spawn, not the routine track) — nothing spawned`,
+    );
+  }
+
+  // ⑦b AC-1100 — a SETTLED NEGATIVE AT ITS CEILING is not re-measured. This is the publisher side of
+  //    the budget: past the ceiling the producer may only re-publish the same conclusion, so the round
+  //    would produce an M+1-th `not-achieved` for a negative that already has M of them. That is the
+  //    defect AC-1100 names, and the ceiling is enforced HERE because this routine is the artifact's
+  //    ONLY writer. Nothing is spawned, the carrier stays byte-identical, and the round reports
+  //    `awaiting-adjudication` — a MEASURED refusal with a named action, ⛔ not a silent no-op and ⛔
+  //    not folded into `current`: `current` says "this carrier needs nothing from the wheel", while
+  //    this reports that the wheel is PARKED on a human decision (and it is reported whether or not
+  //    the carrier is stale, so the parked state is visible from the first round after the ceiling).
+  //    The block clears by itself the moment a recorded adjudication changes the chain (a new/renamed
+  //    draft GOAL restarts `consecutiveRounds`, so the reading stops being `at-ceiling`).
+  if (dispositionBudgetBlocksRemeasure(dispositionBudget)) {
+    return stampFactOutcome(
+      fact(
+        "not-evaluated",
+        { ...withInvalidation, action: "awaiting-adjudication", ageHours: round(ageHours), trigger },
+        `awaiting-adjudication: the carrier's goalOutcome.verdict is not-achieved and its re-measurement ` +
+          `budget is spent — ${dispositionClause}; another round would publish conclusion ` +
+          `${(dispositionBudget as { consecutiveRounds: number }).consecutiveRounds + 1} of a settled negative, so the ` +
+          `re-measure is REFUSED and the carrier is left untouched until ${(dispositionBudget as { draftGoalId: string | null }).draftGoalId ?? "a draft GOAL"} records a decision (carrier window ended ${round(ageHours)}h ago against a ${config.maxAgeHours}h threshold; ${trigger === null ? "no gate other than the disposition ceiling made this round due" : `also due by ${trigger}`}; ${identityClause}; ${measurementClause}; ${goalOutcomeClause}; ${invalidationClause}) — nothing spawned`,
+      ),
+      "ran-empty",
     );
   }
 
